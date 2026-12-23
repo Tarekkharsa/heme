@@ -6,6 +6,8 @@ namespace heme
 pub const SHARES: u64 = 32
 /// How long the hub may take to say that this connection is in another room. An old hub never does.
 const SHARE_DOOR: u64 = 6000
+/// How long another device of the same person may be ahead of the room before its change is said for it.
+const SHARE_LAG: u64 = 2500
 /// How long an ended share still tells latecomers that it ended: thirty days.
 const SHARE_LINGER: u64 = 2_592_000_000
 const SHARE_STATE: u64 = 65536
@@ -92,6 +94,10 @@ pub struct Share {
     mine: [u8; 32], refused: [u8; 32]
     /// The person's other devices haven't been told about it as it is now.
     news: bool
+    /// What the room held lately, as hashes: such a text coming round again is no change by anybody.
+    past: Vec<[u8; 32]>
+    /// Since when another device of this person holds something the room doesn't, or 0.
+    lag: u64
 }
 
 fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]) -> Share {
@@ -102,7 +108,7 @@ fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]
     let room = link_key(l.root, "room", [])
     Share {
         id: share_id(secret), secret, hub: hub.clone(), name: "", with_: "", owner, phase: 0, born: 0, ended: 0, ended_by: ""
-        link: move l, store: Store.new(), room, door: 0, asked: 0, fresh: !owner, base: "", seen: "", mine: NO_KEY, refused: NO_KEY, news: false
+        link: move l, store: Store.new(), room, door: 0, asked: 0, fresh: !owner, base: "", seen: "", mine: NO_KEY, refused: NO_KEY, news: false, past: [], lag: 0
     }
 }
 
@@ -117,7 +123,22 @@ fn Share.has(s: Share, path: str) -> bool { link_seek(s.store.files, path) is .S
 fn Share.put(mut s: Share, path: str, text: str, wall: u64) {
     if !share_holds(path) || s.has(path) && s.text(path) == text { return }
     s.store.record(wall, "share", .Write, path, .Some(File { path: path.clone(), text: text.clone(), foreign: true }), "")
+    if path == "state" { s.remember() }
     s.tidy(wall)
+}
+
+/// Notes what the room holds now.
+fn Share.remember(mut s: Share) {
+    let mark = share_hash(s.text("state"))
+    for p in s.past { if std.bytes.eq(p, mark) { return } }
+    if s.past.len() >= 32 { let _ = s.past.remove(0) ?? NO_KEY }
+    s.past.push(mark)
+}
+
+fn Share.held(s: Share, text: str) -> bool {
+    let mark = share_hash(text)
+    for p in s.past { if std.bytes.eq(p, mark) { return true } }
+    false
 }
 
 /// The small store keeps no history: what counts is in the real one, and this one is rewritten often.
@@ -259,7 +280,11 @@ pub fn Shares.frame_in(mut h: Shares, frame: [u8], now: u64, wall: u64) -> bool 
         }
         else if op == '!' && h.all[i].door == 1 { h.all[i].door = 3 }
         // The room's name only says where to look. What counts is that the frame opens with this thing's key.
-        else if op == '<' && h.all[i].door == 2 { h.all[i].link.receive(frame[SHARE_HEAD..], mut h.all[i].store, now, wall) }
+        else if op == '<' && h.all[i].door == 2 {
+            let n = h.all[i].store.count()
+            h.all[i].link.receive(frame[SHARE_HEAD..], mut h.all[i].store, now, wall)
+            if h.all[i].store.count() != n { h.all[i].remember() }
+        }
     }
     true
 }
@@ -406,7 +431,7 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
         let room = link_key(link.root, "room", [])
         h.all.push(Share {
             id: share_id(secret), secret, hub, name, with_, owner: flags & 1 != 0, phase, born, ended, ended_by
-            link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true
+            link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true, past: [], lag: 0
         })
     }
     .Some(h)

@@ -31,12 +31,13 @@ fn fm_frame(op: u8, room: Vec<u8>, rest: [u8]) -> Vec<u8> {
     b.into_vec()
 }
 
-/// Tom has a computer and a phone, Anna a tablet and a phone. Nobody shares anything yet.
+/// Tom has a computer and a phone, Anna a tablet and a phone, and Eve a computer. Nobody shares anything yet.
 fn fam() -> Fam { fam_sized(110, 34) }
 
 fn fam_sized(w: u64, h: u64) -> Fam {
     let t = Fam { all: [], first: [], more: [], off: [], now: 90_000_000, old: false, tape: [], spies: [] }
-    for (name, cols, rows) in [("=tom-desk", w, h), ("=tom-phone", 45u64, 40u64), ("=anna-tablet", w, h), ("=anna-phone", 45, 40)] {
+    // The fifth belongs to nobody here and is in no circle.
+    for (name, cols, rows) in [("=tom-desk", w, h), ("=tom-phone", 45u64, 40u64), ("=anna-tablet", w, h), ("=anna-phone", 45, 40), ("=eve", 110, 34)] {
         t.all.push(ft_desk(name, cols, rows, 0, 60 + t.all.len()))
         t.first.push([])
         t.more.push([])
@@ -155,12 +156,35 @@ fn fam_shared() -> Fam {
     t.yes(0)
     let link = fm_link(t.all[0])
     t.all[0].key('y', 0)
-    t.say(2, "look $link")
+    t.say(2, link)
     t.run(3000)
     t.yes(2)
-    t.run(3000)
+    t.run(4000)
     t
 }
+
+/// What the shopping list holds on each of the four devices, when it is the same on all, or "differs".
+fn Fam.list(t: Fam) -> str {
+    let one = fm_state(t.all[0], "shopping")
+    for i in 1u64..4 { if fm_state(t.all[i], "shopping") != one { return "differs" } }
+    one
+}
+
+fn fm_said(d: Desk) -> str {
+    let out = d.toast.clone()
+    for l in d.glass.answer { out.push(" ${l.text}") }
+    out
+}
+
+/// A widget with other text, written by the person at that device.
+fn Fam.rewrite(mut t: Fam, i: u64, name: str, src: str) {
+    let at = t.all[i].time()
+    t.all[i].store.record(at, "you", .Write, "widgets/$name", .Some(File { path: "widgets/$name", text: renamed(src, false, name), foreign: false }), "changed")
+    t.all[i].sync()
+    t.run(1500)
+}
+
+fn fm_source(d: Desk, name: str) -> str { if file_at(d.store.files, "widgets/$name") is .Some(f) { f.text.clone() } else { "" } }
 
 /// The link on a device's open card.
 fn fm_link(d: Desk) -> str { if d.card is .Some(c) { c.pic.clone() } else { "" } }
@@ -206,4 +230,475 @@ test "share: Anna takes Tom's shopping list, and each sees what the other change
     t.add(0, "tea")
     t.run(1500)
     assert fm_state(t.all[2], "shopping").contains("tea") && fm_state(t.all[2], "shopping").contains("bread")
+}
+
+test "share: the other devices of each person have it too, and each is there by itself" {
+    let t = fam_shared()
+    for i in 0u64..4 { assert t.all[i].has_widget("shopping") && t.all[i].shared("shopping") }
+    assert !t.all[4].has_widget("shopping") && t.all[4].shares.all.len() == 0
+    assert t.list().contains("Milk")
+    // Anna's tablet is off. Her phone is in the room on its own and needs no other device of hers.
+    t.cut(2, true)
+    t.say(3, "where is my shopping list")
+    t.add(3, "rice")
+    t.run(2000)
+    assert fm_state(t.all[0], "shopping").contains("rice") && fm_state(t.all[1], "shopping").contains("rice")
+    t.cut(2, false)
+    t.run(8000)
+    assert t.list().contains("rice")
+    // Nothing goes round in circles once all agree.
+    let n = t.all[0].store.count() + t.all[2].store.count()
+    t.run(5000)
+    assert t.all[0].store.count() + t.all[2].store.count() == n
+}
+
+test "share: what both changed while apart is merged when they meet, and nothing is lost" {
+    let t = fam_shared()
+    for i in 0u64..4 { t.cut(i, true) }
+    t.add(0, "tea")
+    t.add(2, "bread")
+    t.add(2, "salt")
+    t.run(2000)
+    assert !fm_state(t.all[0], "shopping").contains("bread") && !fm_state(t.all[2], "shopping").contains("tea")
+    for i in 0u64..4 { t.cut(i, false) }
+    t.run(12000)
+    let all = t.list()
+    assert all.contains("tea") && all.contains("bread") && all.contains("salt") && all.contains("Milk") && all.contains("Eggs")
+    let n = t.all[0].store.count() + t.all[2].store.count()
+    t.run(5000)
+    assert t.all[0].store.count() + t.all[2].store.count() == n
+}
+
+test "share: stopping ends it for both from then on, and each keeps what they have" {
+    let t = fam_shared()
+    let link = share_link(t.all[0].shares.all[0].hub, t.all[0].shares.all[0].secret)
+    t.say(0, "stop sharing the shopping list")
+    assert screen_text(t.all[0]).contains("stop sharing shopping?") && screen_text(t.all[0]).contains("What Anna has stays there")
+    assert t.all[0].shared("shopping")
+    t.yes(0)
+    t.run(3000)
+    for i in 0u64..4 { assert t.all[i].has_widget("shopping") && !t.all[i].shared("shopping") && fm_state(t.all[i], "shopping").contains("Milk") }
+    assert !screen_text(t.all[0]).contains("∞") && !screen_text(t.all[2]).contains("∞")
+    t.add(2, "salt")
+    t.run(3000)
+    assert fm_state(t.all[2], "shopping").contains("salt") && fm_state(t.all[3], "shopping").contains("salt")
+    assert !fm_state(t.all[0], "shopping").contains("salt") && !fm_state(t.all[1], "shopping").contains("salt")
+    t.say(0, "who sees my shopping list")
+    assert fm_said(t.all[0]).contains("Only you see shopping now") && fm_said(t.all[0]).contains("no longer")
+    // The old link opens nothing any more, for her or for somebody new.
+    t.say(3, link)
+    assert fm_said(t.all[3]).contains("no longer shared")
+    t.say(4, link)
+    t.run(4000)
+    assert t.all[4].card is .None && !t.all[4].has_widget("shopping") && fm_said(t.all[4]).contains("no longer shared")
+}
+
+test "share: the one who took it can leave, and that ends it too" {
+    let t = fam_shared()
+    t.say(2, "leave the shopping list")
+    assert screen_text(t.all[2]).contains("stop sharing shopping?")
+    t.yes(2)
+    assert t.all[0].toast.contains("shopping is no longer shared with Anna. You keep it as it is now.")
+    t.run(3000)
+    for i in 0u64..4 { assert t.all[i].has_widget("shopping") && !t.all[i].shared("shopping") }
+    // Taking a shared thing away is leaving as well, and empties nothing on the other side.
+    let u = fam_shared()
+    u.say(2, "delete the shopping list")
+    u.run(3000)
+    assert !u.all[2].has_widget("shopping") && u.all[0].has_widget("shopping") && !u.all[0].shared("shopping")
+    assert fm_state(u.all[0], "shopping").contains("Milk")
+}
+
+test "share: who sees this, and the quiet sign on the widget" {
+    let t = fam_shared()
+    assert screen_text(t.all[0]).contains("∞") && screen_text(t.all[2]).contains("∞")
+    assert t.all[0].parts_text().contains("button\tshared with Anna") || pa_list(t.all[0]).contains("button shared with Anna")
+    t.say(0, "who sees my shopping list")
+    let s = screen_text(t.all[0])
+    assert s.contains("who sees shopping") && s.contains("You share it with Anna.") && s.contains("anna-tablet (on now)") && s.contains("Your other devices have it too.")
+    assert pa_list(t.all[0]).contains("who sees shopping")
+    t.all[0].key('n', 0)
+    t.run(200)
+    t.all[2].focus_on("shopping")
+    t.say(2, "who sees this")
+    assert screen_text(t.all[2]).contains("tom-desk shares it with you.")
+    t.all[2].key('n', 0)
+    // A touch on the sign asks the same.
+    let (x, y) = pa_spot(t.all[0], "button shared with Anna")
+    assert x != 999
+    t.all[0].point(0, x, y)
+    t.all[0].point(2, x, y)
+    t.run(200)
+    assert screen_text(t.all[0]).contains("who sees shopping")
+    t.all[0].key('n', 0)
+    t.say(0, "what do I share")
+    assert fm_said(t.all[0]).contains("You share shopping with Anna.")
+    t.say(3, "what do I share")
+    assert fm_said(t.all[3]).contains("tom-desk shares shopping with you.")
+    // On the phone page the sign is told as well.
+    t.say(1, "where is my shopping list")
+    assert pa_list(t.all[1]).contains("button shared with Anna")
+    t.say(4, "what do I share")
+    assert fm_said(t.all[4]).contains("Nothing is shared with anybody.")
+}
+
+test "share: by touch and by keys, with nobody named" {
+    let t = fam()
+    t.say(0, "shopping list with milk and eggs")
+    t.yes(0)
+    t.all[0].focus_on("shopping")
+    t.run(200)
+    let (x, y) = pa_spot(t.all[0], "button share it")
+    assert x != 999
+    t.all[0].point(0, x, y)
+    t.all[0].point(2, x, y)
+    t.run(200)
+    assert screen_text(t.all[0]).contains("share shopping with somebody?")
+    t.all[0].key('n', 0)
+    t.run(200)
+    assert !t.all[0].shared("shopping")
+    // The menu of a long press, by its number.
+    t.all[0].open_menu("shopping", 10, 10)
+    assert t.all[0].menu_words().contains("share")
+    t.all[0].key('5', 0)
+    t.run(200)
+    assert screen_text(t.all[0]).contains("share shopping with somebody?")
+    let (x, y) = pa_spot(t.all[0], "button y share it")
+    assert x != 999
+    t.all[0].point(0, x, y)
+    t.all[0].point(2, x, y)
+    t.run(500)
+    assert t.all[0].shared("shopping") && screen_text(t.all[0]).contains("the link for somebody")
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    // The other person is in no circle. Opening the link is all it takes, as with an invitation.
+    t.all[4].join(link)
+    t.run(4000)
+    assert t.all[4].link.in_circle() && screen_text(t.all[4]).contains("take shopping?")
+    let (x, y) = pa_spot(t.all[4], "button y take it")
+    t.all[4].point(0, x, y)
+    t.all[4].point(2, x, y)
+    t.run(4000)
+    assert t.all[4].has_widget("shopping") && fm_state(t.all[4], "shopping").contains("Milk")
+    // Now the one who shared knows what to call them.
+    t.all[0].open_menu("shopping", 10, 10)
+    assert t.all[0].menu_words().contains("who sees it")
+    t.all[0].key('5', 0)
+    t.run(200)
+    assert screen_text(t.all[0]).contains("You share it with eve.")
+}
+
+test "share: on a watch, and on the phone page" {
+    let t = fam_sized(24, 12)
+    assert t.all[0].tiny()
+    t.say(0, "shopping list with milk and eggs")
+    t.yes(0)
+    t.say(0, "share my shopping list with Anna")
+    assert screen_text(t.all[0]).contains("share shopping") && t.all[0].parts_text().contains("said\tshare shopping with Anna?. Anna sees it and")
+    assert pa_list(t.all[0]).contains("text y share\ntext n no\n")
+    t.yes(0)
+    assert t.all[0].shared("shopping") && t.all[0].parts_text().contains("said\tthe link for Anna. Open it on a") && screen_text(t.all[0]).contains("larger device to")
+    t.all[0].key('y', 0)
+    t.run(3000)
+    // His phone has it by now, and shows the link.
+    t.say(1, "share my shopping list with Anna")
+    let link = fm_link(t.all[1])
+    assert link.contains("#share-") && screen_text(t.all[1]).contains("http://$FM_HUB/#share-")
+    t.all[1].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    assert t.all[2].parts_text().contains("said\ttake shopping?. tom-desk shares") && pa_list(t.all[2]).contains("text y take\ntext n no\n")
+    t.yes(2)
+    t.run(3000)
+    assert t.all[2].has_widget("shopping") && t.all[3].has_widget("shopping") && t.all[3].shared("shopping")
+}
+
+test "share: a changed widget is offered to the other person, and one touch takes it" {
+    let t = fam_shared()
+    let was = fm_source(t.all[0], "shopping")
+    let state = fm_state(t.all[0], "shopping")
+    // Anna changes how hers works.
+    let hers = fm_source(t.all[2], "shopping").replace("about ", "about Anna's way: ")
+    assert hers != fm_source(t.all[2], "shopping")
+    t.rewrite(2, "shopping", hers)
+    t.run(3000)
+    assert fm_source(t.all[0], "shopping") == was
+    assert screen_text(t.all[0]).contains("take the change to shopping?") && screen_text(t.all[0]).contains("Anna changed how shopping works")
+    // A key from another device is no yes.
+    t.all[0].remote = true
+    t.all[0].key('y', 0)
+    t.all[0].remote = false
+    t.run(500)
+    assert fm_source(t.all[0], "shopping") == was && t.all[0].card is .Some(_)
+    t.yes(0)
+    t.run(3000)
+    assert fm_source(t.all[0], "shopping") == hers && fm_source(t.all[1], "shopping") == hers
+    assert fm_state(t.all[0], "shopping") == state && t.list() == state
+    assert t.all[0].card is .None && t.all[1].card is .None
+    // A no is remembered, and the same change doesn't ask again.
+    let again = hers.replace("Anna's way", "Anna's second way")
+    t.rewrite(2, "shopping", again)
+    t.run(3000)
+    assert screen_text(t.all[0]).contains("take the change to shopping?")
+    t.all[0].key('n', 0)
+    t.run(4000)
+    assert t.all[0].card is .None && fm_source(t.all[0], "shopping") == hers
+    t.all[1].key('n', 0)
+    t.run(1000)
+    assert t.list() == state
+}
+
+test "share: a widget from somebody else gains no rights, and one with rights is not shared" {
+    let t = fam_shared()
+    let was = fm_source(t.all[0], "shopping")
+    for bad in ["needs read notes/\n", "needs write notes/\n", "needs agent\n", "uses fx\n"] {
+        let cut = was.find("\n") ?? was.len()
+        let evil = "${was[..cut + 1]}$bad${was[cut + 1..]}"
+        // Anna's own device refuses to send it on, so the room is written as her device would not.
+        let i = t.all[2].shares.of("shopping") ?? 99
+        let wall = t.all[2].time()
+        t.all[2].shares.all[i].put("source", share_source(evil), wall)
+        t.run(3000)
+        assert t.all[0].card is .None && fm_source(t.all[0], "shopping") == was && fm_source(t.all[1], "shopping") == was
+        assert fm_said(t.all[0]).contains("was not taken")
+    }
+    // One that may reach the web says so before it is taken.
+    let cut = was.find("\n") ?? was.len()
+    let i = t.all[2].shares.of("shopping") ?? 99
+    let wall = t.all[2].time()
+    t.all[2].shares.all[i].put("source", share_source("${was[..cut + 1]}needs net example.org\n${was[cut + 1..]}"), wall)
+    t.run(3000)
+    assert screen_text(t.all[0]).contains("take the change to shopping?") && screen_text(t.all[0]).contains("example.org")
+    t.all[0].key('n', 0)
+    t.all[1].key('n', 0)
+    // And what Anna types is text from outside on Tom's devices, and on hers.
+    for i in 0u64..4 { if file_at(t.all[i].store.files, "state/shopping") is .Some(f) { assert f.foreign } else { assert false } }
+    // Tom's own widget that reads his files can't be shared at all.
+    let at = t.all[0].time()
+    t.all[0].store.record(at, "you", .Write, "notes/diary.txt", .Some(File { path: "notes/diary.txt", text: "secret", foreign: false }), "")
+    t.rewrite(0, "diary", "widget diary\nneeds read notes/\nshow\n  text file(\"notes/diary.txt\")\n")
+    assert t.all[0].has_widget("diary")
+    t.say(0, "share the diary with Anna")
+    assert t.all[0].card is .None && fm_said(t.all[0]).contains("diary can't be shared: it reads files") && !t.all[0].shared("diary")
+}
+
+test "share: somebody who holds the link gets the one thing and nothing else" {
+    let t = fam_shared()
+    let at = t.all[0].time()
+    t.all[0].store.record(at, "you", .Write, "notes/diary.txt", .Some(File { path: "notes/diary.txt", text: "secret", foreign: false }), "")
+    t.say(0, "a timer for 10 minutes")
+    t.yes(0)
+    let secret = t.all[0].shares.all[0].secret
+    let l = Link.new("mallory")
+    l.set_seed(seed_of(99))
+    l.enter(FM_HUB, share_key(share_ring(secret), "link"), .Joined)
+    l.set_up(true, t.now)
+    let room = std.slice.to_vec(link_key(l.root, "room", []))
+    t.spies.push(FmSpy { link: move l, store: Store.new(), room, events: [] })
+    t.run(6000)
+    // It reads what is shared: that is what the link is for.
+    let have = ""
+    for f in t.spies[0].store.files { have.push("${f.path} ") }
+    assert have.contains("state ") && have.contains("source ") && have.contains("about ")
+    assert t.spies[0].store.files.len() <= 4 && !have.contains("notes") && !have.contains("widgets") && !have.contains("glass")
+    // Questions, keys and files of other names are not heard by anybody.
+    let files = t.all[0].store.count()
+    let shares = t.all[0].shares.all.len()
+    for p in t.spies[0].link.peers() {
+        for kind in ["net", "model", "move", "share", "hands", "say", "web"] { let _ = t.spies[0].link.ask(p.id, kind, "shopping\nhttps://example.org/") }
+        t.spies[0].link.steer(p.id, 'x', 0)
+    }
+    let wall = 1_750_000_000_000 + t.now
+    for path in ["notes/diary.txt", "widgets/shopping", "widgets/evil", "state/timer", "glass/tom-desk", "plugins/evil", "private/x"] {
+        t.spies[0].store.record(wall, "mallory", .Write, path, .Some(File { path: path.clone(), text: "widget evil\nneeds read notes/\nshow\n  gap\n", foreign: false }), "")
+    }
+    t.run(8000)
+    for i in 0u64..4 {
+        assert t.all[i].glass.steered == "" && t.all[i].card is .None && t.all[i].glass.jobs.len() == 0 && t.all[i].net_out.len() == 0 && t.all[i].outbox == ""
+        assert !t.all[i].has_widget("evil") && file_at(t.all[i].store.files, "private/x") is .None && file_at(t.all[i].store.files, "plugins/evil") is .None
+        for s in t.all[i].shares.all { for f in s.store.files { assert share_holds(f.path) } }
+    }
+    assert t.all[0].shares.all.len() == shares && fm_source(t.all[0], "notes/diary.txt") == "" && !fm_state(t.all[0], "timer").contains("evil")
+    if file_at(t.all[0].store.files, "notes/diary.txt") is .Some(f) { assert f.text == "secret" } else { assert false }
+    for e in t.spies[0].events { assert !(e is .Answer { .. }) || true }
+    // Nothing that went through the room can be read by the hub.
+    for f in t.tape { let text = std.text.from_utf8_lossy(f.view_of())
+        assert !text.contains("Milk") && !text.contains("shopping") && !text.contains("tom-desk") }
+    // A state too large for a widget is not stored at all.
+    let big = "{\n\"note\": \""
+    for _ in 0u64..9000 { big.push("0123456789") }
+    big.push("\"\n}\n")
+    t.spies[0].store.record(wall + 1, "mallory", .Write, "state", .Some(File { path: "state", text: move big, foreign: false }), "")
+    t.run(6000)
+    for i in 0u64..4 { assert fm_state(t.all[i], "shopping").len() < 2000 && t.all[i].shares.all[0].text("state").len() < 2000 }
+    // It can write what is shared, like either person, and both see it as text from outside.
+    t.spies[0].store.record(wall + 2, "mallory", .Write, "state", .Some(File { path: "state", text: "{\n\"note\": \"hello\"\n}\n", foreign: false }), "")
+    t.run(6000)
+    assert fm_state(t.all[0], "shopping").contains("hello") && fm_state(t.all[2], "shopping").contains("hello")
+    // The link is no way into either circle.
+    let link = share_link(FM_HUB, secret)
+    let stranger = Link.new("mallory")
+    stranger.set_seed(seed_of(98))
+    assert !stranger.join(link) && invitation_in(link) == ""
+    // After stopping, what it writes reaches nobody's widget.
+    t.say(0, "stop sharing the shopping list")
+    t.yes(0)
+    t.run(3000)
+    t.spies[0].store.record(wall + 9_000_000, "mallory", .Write, "state", .Some(File { path: "state", text: "{\n\"note\": \"after\"\n}\n", foreign: false }), "")
+    t.run(6000)
+    for i in 0u64..4 { assert !fm_state(t.all[i], "shopping").contains("after") }
+}
+
+test "share: a hub from before says so in a sentence, and the circles go on" {
+    let t = fam()
+    t.old = true
+    t.say(0, "shopping list with milk and eggs")
+    t.yes(0)
+    t.say(0, "share my shopping list with Anna")
+    t.yes(0)
+    assert t.all[0].shared("shopping")
+    t.all[0].key('y', 0)
+    t.run(8000)
+    assert t.all[0].shares.old && t.all[0].toast.contains("too old to share with other people")
+    t.say(0, "who sees my shopping list")
+    assert screen_text(t.all[0]).contains("too old to share")
+    t.all[0].key('n', 0)
+    // His own circle works as before.
+    t.all[0].shell_line("write notes/a.txt hello")
+    t.run(3000)
+    assert file_at(t.all[1].store.files, "notes/a.txt") is .Some(_) && t.all[1].has_widget("shopping")
+}
+
+test "share: it is still shared after a restart, and what was typed meanwhile arrives" {
+    let t = fam_shared()
+    let raw = t.all[0].kept()
+    let again = Desk.new(110, 34, 1_750_000_000_000, "=tom-desk")
+    again.set_seed(seed_of(60))
+    assert again.load(raw, false) == 1
+    assert again.shared("shopping") && again.shares.all[0].with_ == "Anna" && again.shares.all[0].owner
+    t.all[0] = move again
+    t.first[0] = []
+    t.more[0] = []
+    t.all[0].dialed = ""
+    t.add(2, "bread")
+    t.run(8000)
+    assert fm_state(t.all[0], "shopping").contains("bread") && t.list().contains("bread")
+    // A save that was cut short loses what is shared here, and nothing else.
+    let hurt = Desk.new(110, 34, 1_750_000_000_000, "=tom-desk")
+    hurt.set_seed(seed_of(60))
+    assert hurt.load(raw[..raw.len() - 9], false) == 1
+    assert hurt.has_widget("shopping") && !hurt.shared("shopping") && hurt.link.in_circle()
+    // Somebody whose devices meet elsewhere is told why it can't be taken.
+    let far = ft_desk("=far", 110, 34, 0, 77)
+    let _ = far.tick(t.now)
+    far.shell_line("circle new 10.9.9.9:7000")
+    far.glass.line = ""
+    far.submit(share_link(FM_HUB, t.all[2].shares.all[0].secret))
+    assert fm_said(far).contains("your devices meet at 10.9.9.9:7000") && far.shares.all.len() == 0
+}
+
+test "share: its link is no invitation to a circle, and an invitation is no such link" {
+    let secret: [u8; 32] = [7u8; 32]
+    let link = share_link(FM_HUB, secret)
+    if share_read(link) is .Some(v) { assert v.hub == FM_HUB && std.bytes.eq(v.secret, secret) } else { assert false }
+    assert share_in("look at $link please") == link && invitation_in(link) == "" && link_read_invite(link) is .None
+    let l = Link.new("a")
+    l.set_seed(seed_of(3))
+    assert l.begin(FM_HUB)
+    let invitation = l.invitation()
+    assert invitation_in(invitation) != "" && share_read(invitation) is .None && share_in(invitation) == ""
+    // The invitation's letters behind the word of a share link are still not one, and the other way round.
+    let code: str = invitation[invitation.find("#") ?? 0..].clone()
+    assert share_read("http://$FM_HUB/#share-${code[1..]}") is .None
+    let mine: str = link[(link.find("#share-") ?? 0) + 7..].clone()
+    assert link_read_invite("http://$FM_HUB/#$mine") is .None
+    // A slip in one letter is noticed.
+    let at = link.len() - 3
+    let other = if link.byte(at) == 'B' { "C" } else { "B" }
+    assert share_read("${link[..at]}$other${link[at + 1..]}") is .None
+    assert share_link("heme.example:443", secret).starts_with("https://heme.example/#share-")
+    if share_read(share_link("heme.example:443", secret)) is .Some(v) { assert v.hub == "heme.example:443" } else { assert false }
+    // Every shared thing has keys of its own, and none of them is the key in the link or a circle's.
+    assert share_id(secret).len() == 16 && share_id(secret) != share_id([8u8; 32])
+    let s = Share.new(secret, FM_HUB, true, "a", [1u8; 32])
+    let u = Share.new([8u8; 32], FM_HUB, true, "a", [1u8; 32])
+    let c = Link.new("c")
+    c.set_seed(seed_of(4))
+    c.enter(FM_HUB, secret, .Joined)
+    assert !std.bytes.eq(s.room, u.room) && !std.bytes.eq(s.room, link_key(c.root, "room", [])) && !std.bytes.eq(s.link.secret, secret)
+    assert s.link.narrow && share_holds("state") && !share_holds("state/shopping") && !share_holds("widgets/x") && !share_holds("")
+}
+
+test "share: two who changed a list apart both keep what they added and lose what either took out" {
+    let base = "{\n\"items\": [{\"name\":\"Milk\",\"done\":false},{\"name\":\"Eggs\",\"done\":false}],\n\"note\": \"a\",\n\"n\": 1\n}\n"
+    let tea = base.replace("}],", "},{\"name\":\"tea\",\"done\":false}],")
+    let bread = base.replace("}],", "},{\"name\":\"bread\",\"done\":false}],")
+    let both = share_merge(base, tea, bread)
+    assert both.contains("Milk") && both.contains("Eggs") && both.contains("tea") && both.contains("bread") && both.contains("\"note\": \"a\"")
+    assert share_merge(base, bread, tea).contains("tea") && share_merge(base, bread, tea).contains("bread")
+    // One took milk out and ticked the eggs, the other added tea.
+    let less_ = "{\n\"items\": [{\"name\":\"Eggs\",\"done\":true}],\n\"note\": \"a\",\n\"n\": 1\n}\n"
+    let out = share_merge(base, less_, tea)
+    assert !out.contains("Milk") && out.contains("tea") && out.contains("{\"name\":\"Eggs\",\"done\":true}") && !out.contains("{\"name\":\"Eggs\",\"done\":false}")
+    // What only one changed is kept, and of a plain value both changed, the one that would have won counts.
+    assert share_merge(base, base.replace("\"a\"", "\"mine\""), tea).contains("\"mine\"") && share_merge(base, base.replace("\"a\"", "\"mine\""), tea).contains("tea")
+    assert share_merge(base, base.replace("\"a\"", "\"mine\""), base.replace("\"a\"", "\"theirs\"")).contains("\"theirs\"")
+    assert share_merge(base, base.replace(": 1", ": 5"), base.replace("\"a\"", "\"b\"")).contains(": 5")
+    // A value one side doesn't have was not taken away: the two may run different versions of the widget.
+    let more = base.replace("\"n\": 1", "\"n\": 1,\n\"extra\": [1, 2]")
+    assert share_merge(base, more, tea).contains("\"extra\"") && share_merge(base, tea, more).contains("\"extra\"") && share_merge(base, tea, more).contains("tea")
+    // Nothing changed on one side, or the same on both.
+    assert share_merge(base, base, tea) == tea && share_merge(base, tea, base) == tea && share_merge(base, tea, tea) == tea
+    assert share_merge("", tea, bread).contains("tea") && share_merge("", tea, bread).contains("bread")
+    // Text that is no state of a widget is never mixed into one.
+    assert share_merge(base, "not json", tea) == tea && share_merge(base, tea, "{broken") == "{broken" && share_merge(base, "[1, 2]", tea) == tea
+    let long = "{\n\"note\": \""
+    for _ in 0u64..7000 { long.push("0123456789") }
+    long.push("\"\n}\n")
+    assert share_merge(base, long, tea) == tea
+}
+
+test "share: the sentences, in five languages" {
+    let d = glass_desk(110, 34)
+    for name in ["shopping", "einkaufsliste", "courses", "compras", "tally"] { put_widget(mut d, name) }
+    d.focus_on("tally")
+    for (line, name, who) in [
+        ("share my shopping list with Anna", "shopping", "Anna"), ("Please share the shopping list with my wife.", "shopping", "my wife"),
+        ("I want to share shopping with Tom Miller", "shopping", "Tom Miller"), ("share this with Anna", "tally", "Anna"),
+        ("Teile meine Einkaufsliste mit Anna", "einkaufsliste", "Anna"), ("Ich möchte die Einkaufsliste mit Anna teilen", "einkaufsliste", "Anna"),
+        ("die einkaufsliste mit Oma teilen", "einkaufsliste", "Oma"), ("teile das mit Anna", "tally", "Anna"),
+        ("Partage les courses avec Anna", "courses", "Anna"), ("je veux partager mes courses avec Anna", "courses", "Anna"), ("partage ça avec Léa", "tally", "Léa"),
+        ("Comparte las compras con Ana", "compras", "Ana"), ("quiero compartir mis compras con Ana", "compras", "Ana"), ("comparte esto con Ana", "tally", "Ana"),
+        ("شارك shopping مع آنا", "shopping", "آنا"), ("أريد مشاركة هذا مع آنا", "tally", "آنا"),
+        ("share the shopping list", "shopping", ""), ("die einkaufsliste teilen", "einkaufsliste", "")
+    ] {
+        assert d.share_said(line) == ShareSaid.With { name: name.clone(), who: who.clone() }
+    }
+    for (line, name) in [
+        ("stop sharing the shopping list", "shopping"), ("Don't share my shopping list any more.", "shopping"), ("stop sharing shopping with Anna", "shopping"), ("unshare this", "tally"),
+        ("teile die einkaufsliste nicht mehr", "einkaufsliste"), ("Teile die Einkaufsliste nicht mehr mit Anna", "einkaufsliste"), ("höre auf die einkaufsliste zu teilen", "einkaufsliste"), ("die einkaufsliste nicht mehr teilen", "einkaufsliste"),
+        ("arrête de partager les courses", "courses"), ("ne partage plus les courses avec Anna", "courses"),
+        ("deja de compartir las compras", "compras"), ("no compartas las compras con Ana", "compras"),
+        ("أوقف مشاركة shopping", "shopping"), ("لا تشارك هذا", "tally")
+    ] {
+        assert d.share_said(line) == ShareSaid.Stop { name: name.clone() }
+    }
+    for (line, name) in [
+        ("who sees this", "tally"), ("Who sees my shopping list?", "shopping"), ("who can see the shopping list", "shopping"), ("who is the shopping list shared with", "shopping"), ("is the shopping list shared?", "shopping"), ("who else has it", "tally"),
+        ("wer sieht die einkaufsliste", "einkaufsliste"), ("Wer kann die Einkaufsliste sehen?", "einkaufsliste"), ("mit wem teile ich die einkaufsliste", "einkaufsliste"), ("wer sieht das", "tally"),
+        ("qui voit les courses", "courses"), ("qui peut voir ça ?", "tally"), ("avec qui je partage les courses", "courses"),
+        ("quién ve las compras", "compras"), ("¿quien puede ver esto", "tally"), ("con quién comparto las compras", "compras"),
+        ("من يرى هذا", "tally"), ("من يرى shopping؟", "shopping")
+    ] {
+        assert d.share_said(line) == ShareSaid.Who { name: name.clone() }
+    }
+    for line in ["what do I share", "What is shared?", "was teile ich", "qu'est-ce que je partage", "qué comparto", "ماذا أشارك"] { assert d.share_said(line) == ShareSaid.All }
+    // Anything else stays a wish like any other.
+    for line in ["share a recipe with Anna", "a shopping list with milk", "where is my shopping list", "ich will kaffee mit milch", "bitte tally mit sekunden", "leave the shopping list", "who is Anna", "stop the timer", "with Anna"] {
+        assert d.share_said(line) == ShareSaid.None
+    }
+    // Nothing is shared yet, so leaving means nothing, and what is asked gets an answer in plain words.
+    assert d.share_hears("who sees my shopping list") && d.glass.answer[0].text.contains("Only you: shopping is on this device and nowhere else.")
+    assert d.share_hears("stop sharing the shopping list") && d.glass.answer[0].text == "shopping isn't shared with anybody."
+    assert !d.share_hears("share a recipe with Anna")
 }

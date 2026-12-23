@@ -94,6 +94,10 @@ fn Desk.share_sync(mut d: Desk, i: u64) {
         if !d.shares.all[i].fresh && !d.is_draft(name) { d.share_over(i, d.share_me(), true) }
         return
     }
+    // What it holds is two people's text now, also what was in it before.
+    if file_at(d.store.files, "state/$name") is .Some(f) {
+        if !f.foreign { d.store.record(wall, "share", .Merge, "state/$name", .Some(File { path: f.path.clone(), text: f.text.clone(), foreign: true }), "shared") }
+    }
     if d.shares.all[i].with_ == "" {
         let by = share_about(d.shares.all[i].text("about"), "by")
         if by != "" {
@@ -127,19 +131,37 @@ fn Desk.share_sync(mut d: Desk, i: u64) {
         return
     }
     let seen = d.shares.all[i].seen.clone()
+    let lag = d.shares.all[i].lag
+    d.shares.all[i].lag = 0
     if real == mini { seen = real }
     // Nothing here is no change: a widget that starts again must not empty the other person's.
-    else if real == "" {
+    else if real == "" || real == seen {
         d.share_state_in(i, mini)
         seen = mini
+    }
+    else if !d.share_here(name, real) {
+        // The circle brought it from another device of this person, which is in the room itself.
+        if d.shares.all[i].held(real) {
+            // Something the room held before. The circle goes by the clock and may bring an old one back.
+            d.share_state_in(i, mini)
+            seen = mini
+        }
+        else if lag == 0 || d.now < lag + SHARE_LAG {
+            // New: that device says it in the room in a moment. Until then nothing is said twice.
+            d.shares.all[i].lag = if lag == 0 { d.now } else { lag }
+            d.shares.wait = true
+        }
+        else {
+            // It never came: a device from before sharing, which can't say it. It is said for it.
+            let merged = share_merge(seen, real, mini)
+            d.shares.all[i].put("state", merged, wall)
+            if merged != real { d.share_state_in(i, merged) }
+            seen = merged
+        }
     }
     else if mini == seen {
         d.shares.all[i].put("state", real, wall)
         seen = real
-    }
-    else if real == seen {
-        d.share_state_in(i, mini)
-        seen = mini
     }
     else {
         // Both changed since they were last the same.
@@ -160,6 +182,15 @@ fn Desk.share_sync(mut d: Desk, i: u64) {
         }
     }
     d.share_works(i)
+}
+
+/// Whether what a widget holds was last written at this device, and not brought by the circle.
+fn Desk.share_here(d: Desk, name: str, real: str) -> bool {
+    let .Some(f) = file_at(d.store.files, "state/$name") else { return true }
+    let .Some(e) = d.link.files.index.get_view("state/$name") else { return true }
+    // Newer than the circle knows: it was written here a moment ago.
+    if e.v.gone || !std.bytes.eq(e.v.hash, link_hash(f.foreign, real)) { return true }
+    e.v.dot.dev == d.link.dev
 }
 
 /// Puts what the room holds into the widget's own file, by the name of the other person.
@@ -245,7 +276,7 @@ fn Desk.share_offer(mut d: Desk, i: u64, offered: str) {
     if move again is .Some(g) { for r in rights_rows(g, [], true, before) { rows.push(r.clone()) } }
     rows.push(Line { text: "Until you say yes, yours works as it does now.", tone: 1 })
     if d.tiny() { rows = [Line { text: "$who changed how it works.", tone: 0 }] }
-    d.show_card(Card { title: "take the change to $thing?", rows: move rows, yes: "take it", no: "keep mine", act: .ShareChange { id: d.shares.all[i].id.clone(), mark } })
+    d.show_card(Card { title: "take the change to $thing?", rows: move rows, yes: if d.tiny() { "take" } else { "take it" }, no: if d.tiny() { "keep" } else { "keep mine" }, act: .ShareChange { id: d.shares.all[i].id.clone(), mark } })
 }
 
 /// The person said yes to a changed source.
@@ -293,7 +324,7 @@ fn Desk.share_arrived(mut d: Desk, i: u64) {
     rows.push(Line { text: "Nothing else of yours can be seen or used through it.", tone: 1 })
     rows.push(Line { text: "Take it only if $who gave you the link.", tone: 6 })
     if d.tiny() { rows = [Line { text: "$who shares it. You both change it.", tone: 0 }] }
-    d.show_card(Card { title: "take $thing?", rows: move rows, yes: "take it", no: "don't", act: .ShareTake { id: d.shares.all[i].id.clone() } })
+    d.show_card(Card { title: "take $thing?", rows: move rows, yes: if d.tiny() { "take" } else { "take it" }, no: if d.tiny() { "no" } else { "don't" }, act: .ShareTake { id: d.shares.all[i].id.clone() } })
 }
 
 /// The person said yes: the widget is theirs now, under a name that is free here.
@@ -393,7 +424,7 @@ pub fn Desk.share_ask(mut d: Desk, name: str, who: str) {
         Line { text: "You get a link to give to ${if who == "" { "them" } else { who.clone() }}. Whoever has that link takes part.", tone: 6 }
     ]
     if d.tiny() { rows = [Line { text: "$them sees it and can change it. Nothing else.", tone: 0 }] }
-    d.show_card(Card { title: if who == "" { "share $thing with somebody?" } else { "share $thing with $who?" }, rows: move rows, yes: "share it", no: "don't", act: .ShareMake { name: name.clone(), who: who.clone() } })
+    d.show_card(Card { title: if who == "" { "share $thing with somebody?" } else { "share $thing with $who?" }, rows: move rows, yes: if d.tiny() { "share" } else { "share it" }, no: if d.tiny() { "no" } else { "don't" }, act: .ShareMake { name: name.clone(), who: who.clone() } })
 }
 
 /// The person said yes: a key and a room of its own for this one thing.
@@ -485,7 +516,7 @@ pub fn Desk.share_who(mut d: Desk, name: str) {
         return
     }
     if d.tiny() { rows = [rows[0].clone()] }
-    d.show_card(Card { title: "who sees $thing", rows: move rows, yes: "show the link", no: "close", act: .ShareShow { id: first } })
+    d.show_card(Card { title: "who sees $thing", rows: move rows, yes: if d.tiny() { "link" } else { "show the link" }, no: "close", act: .ShareShow { id: first } })
 }
 
 /// Everything that is shared, in a few lines.
