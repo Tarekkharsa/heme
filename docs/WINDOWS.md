@@ -16,6 +16,7 @@ the other devices do; it does not show who made it.
 | Whole screen | F11 or Alt+Enter |
 | Paste | Ctrl+V or Shift+Insert. Pasted text is only text: it can't press Enter at the end |
 | Mouse, touch, pen | one finger or the left button; the wheel turns pages |
+| Talk | hold F9. The microphone is open only then |
 | Everything else | F1 shows the keys |
 
 `--help` lists the options. The ones you may want:
@@ -77,6 +78,7 @@ Web requests carry no cookies, no names and no Windows passwords, and follow no 
 
 - **Windows Hello.** Confirming with a fingerprint or face is not used, so other devices see this one as having no screen lock.
 - **Understanding speech.** Windows' own voice speaks, but turning speech into words needs a program given with `--ears`.
+- **Bringing things in.** This program doesn't answer yet when Heme asks what is on this computer to bring along.
 - **A hub with a certificate on another port than 443** works when given with `--hub https://HOST:PORT`, not from an invitation, which carries only host and port.
 - **Text being composed** with an input method appears near the bottom of the window, not at the cursor.
 - **Screen readers** can't read the window: it is one picture.
@@ -89,4 +91,5 @@ Web requests carry no cookies, no names and no Windows passwords, and follow no 
 
 `body/windows/imports.txt` is the whole list of what the program asks of Windows. `.github/workflows/windows.yml` builds
 it and runs the same tests on real Windows, for both processors. Wine calls every window an administrator's and has no
-sound here, so typing into another window, sound, touch and the browser are only tried there.
+sound here, so typing into another window, the voice, touch and the browser are only tried there. Those machines have
+no microphone and no speaker: hearing and playing sound have not been tried on a real one yet.

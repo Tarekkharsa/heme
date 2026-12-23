@@ -115,6 +115,9 @@ static uint32_t named(WPARAM vk) {
   }
   return vk >= VK_F1 && vk <= VK_F12 ? K_F0 + 1 + (uint32_t)(vk - VK_F1) : 0;
 }
+/* F9 is held to talk. When another window takes the keys, Windows doesn't say that it was let go. */
+static bool talking;
+static void talked(void) { if (talking) { talking = false; key(K_TALKED, 0); } }
 /* True when the key was used. */
 static bool key_down(WPARAM vk, LPARAM l) {
   bool again = l >> 30 & 1, shift = pressed(VK_SHIFT), ctrl = pressed(VK_CONTROL), alt = pressed(VK_MENU) || l >> 29 & 1;
@@ -123,6 +126,7 @@ static bool key_down(WPARAM vk, LPARAM l) {
   if ((vk == VK_F11 && !ctrl && !alt) || (vk == VK_RETURN && alt && !ctrl)) { if (!again) window_full(); return true; }
   if (vk == VK_F4 && alt) return false; /* Windows closes the window */
   if ((vk == 'V' && ctrl && !alt) || (vk == VK_INSERT && shift && !ctrl && !alt)) { paste(); return true; }
+  if (vk == VK_F9 && !mods) { if (!talking) { talking = true; key(K_F0 + 9, 0); } return true; }
   uint32_t c = named(vk);
   if (c) { key(c, mods); return true; }
   if (ctrl == alt) return false; /* plain text; Ctrl and Alt together are AltGr */
@@ -178,8 +182,9 @@ static LRESULT CALLBACK handle(HWND w, UINT m, WPARAM a, LPARAM l) {
     case WM_DPICHANGED: { RECT* r = (RECT*)l; SetWindowPos(w, 0, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); window_size(); return 0; }
     case WM_KEYDOWN: eaten = key_down(a, l); return 0;
     case WM_SYSKEYDOWN: eaten = key_down(a, l); if (eaten || a == VK_MENU || a == VK_F10) return 0; break;
-    case WM_KEYUP: eaten = false; return 0;
-    case WM_SYSKEYUP: eaten = false; if (a == VK_MENU || a == VK_F10) return 0; break; /* or the next key would go to a menu */
+    case WM_KILLFOCUS: talked(); break;
+    case WM_KEYUP: eaten = false; if (a == VK_F9) talked(); return 0;
+    case WM_SYSKEYUP: eaten = false; if (a == VK_F9) talked(); if (a == VK_MENU || a == VK_F10) return 0; break; /* or the next key would go to a menu */
     case WM_CHAR: if (!eaten) character((uint32_t)a); return 0;
     case WM_SYSCHAR: return 0; /* no beep */
     case WM_DEADCHAR: case WM_SYSDEADCHAR: return 0;

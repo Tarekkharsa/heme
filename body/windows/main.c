@@ -328,7 +328,7 @@ __attribute__((used)) void start(void) {
   /* The pixels live in the kernel's memory: room for the biggest screen, twice, since a second
      screen may be plugged in later. */
   size_t screen = (size_t)GetSystemMetrics(SM_CXVIRTUALSCREEN) * (size_t)GetSystemMetrics(SM_CYVIRTUALSCREEN) * 4;
-  K.arena_size = (64u << 20) + (screen * 2 > (64u << 20) ? screen * 2 & ~(size_t)65535 : 64u << 20);
+  K.arena_size = (256u << 20) + (screen * 2 & ~(size_t)65535);
   K.arena = VirtualAlloc(0, K.arena_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
   if (!K.arena || !K.saved || !wake) { explain(L"There is not enough memory."); ExitProcess(1); }
 #if defined(__aarch64__)
