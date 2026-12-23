@@ -23,13 +23,11 @@ typedef struct TCP {
 typedef struct SB { ST (API *create)(struct SB*, H*); ST (API *destroy)(struct SB*, H); } SB;
 typedef struct IPCFG { ST (API *set)(struct IPCFG*, uint32_t kind, UN, void*); ST (API *get)(struct IPCFG*, uint32_t kind, UN*, void*); } IPCFG;
 typedef struct { C16 name[32]; uint8_t type; uint32_t hw_size; uint8_t hw[32], station[4], mask[4]; uint32_t routes_size; void* routes; } IPINFO;
-typedef struct PCI { void* a[6]; ST (API *read)(struct PCI*, uint32_t width, uint32_t at, UN n, void*); } PCI;
 
 static GUID g_tcp_sb = {0x00720665, 0x67eb, 0x4a99, {0xba, 0xf7, 0xd3, 0xc3, 0x3a, 0x1c, 0x7c, 0xc9}};
 static GUID g_tcp = {0x65530bc7, 0xa359, 0x410f, {0xb0, 0x10, 0x5a, 0xad, 0xc7, 0xec, 0x2b, 0x62}};
 static GUID g_ipcfg = {0x5b446ed1, 0xe30b, 0x4faa, {0x87, 0x1a, 0x36, 0x54, 0xec, 0xa3, 0x60, 0x80}};
 static GUID g_snp = {0xa19832b9, 0xac25, 0x11d3, {0x9a, 0x2d, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}};
-static GUID g_pci = {0x4cf5b200, 0x68b8, 0x4ca5, {0x9e, 0xec, 0xb2, 0x3e, 0x3f, 0x50, 0x02, 0x9a}};
 
 enum { FRAME = 65536, ROOM = 2 * (FRAME + 4), CARDS = 8 };
 static enum { IDLE, SEARCH, DIALING, UP, CLOSING, WAITING } state;
@@ -121,15 +119,9 @@ static void ask_address(void) {
   if (!valid && address[0]) TRY(kernel_note(&K, "This machine can't look up names. The hub's address must be numbers, like 192.168.1.5:8080."));
 }
 
-/* Firmware that starts in a hurry leaves the network cards alone until somebody asks. */
 static void wake_cards(void) {
-  H* list; UN n = handles(&g_pci, &list);
-  for (UN i = 0; i < n; i++) {
-    PCI* p; uint32_t v = 0;
-    if (!EFI_ERR(bs->handle(list[i], &g_pci, (void**)&p)) && !EFI_ERR(p->read(p, 2, 8, 1, &v)) && v >> 24 == 2) bs->connect(list[i], 0, 0, true);
-  }
-  if (n) bs->free_pool(list);
-  n = handles(&g_snp, &list); /* the ones on USB */
+  wake(2);
+  H* list; UN n = handles(&g_snp, &list); /* the ones on USB */
   for (UN i = 0; i < n; i++) bs->connect(list[i], 0, 0, true);
   if (n) bs->free_pool(list);
 }

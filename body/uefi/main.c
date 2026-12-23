@@ -5,10 +5,11 @@
 static GUID g_gop = {0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}};
 static GUID g_inx = {0xdd9e7534, 0x7762, 0x4698, {0x8c, 0x14, 0xf5, 0x85, 0x17, 0xa6, 0x25, 0xaa}};
 static GUID g_image = {0x5b1b31a1, 0x9562, 0x11d2, {0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
-static GUID g_fs = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
+GUID g_fs = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 static GUID g_serial = {0xbb25cf6f, 0xf1d4, 0x11d2, {0x9a, 0x0c, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0xfd}};
 
 static GUID g_rng = {0x3152bca5, 0xeade, 0x433d, {0x86, 0x2e, 0xc0, 0x1c, 0xdc, 0x29, 0x1f, 0x44}};
+static GUID g_pci = {0x4cf5b200, 0x68b8, 0x4ca5, {0x9e, 0xec, 0xb2, 0x3e, 0x3f, 0x50, 0x02, 0x9a}};
 /* The firmware's name for "a clock pretending to be random". */
 static GUID g_unsafe = {0x869f728c, 0x409d, 0x4ab4, {0xac, 0x03, 0x71, 0xd3, 0x09, 0xc1, 0xb3, 0xf4}};
 
@@ -16,7 +17,8 @@ SYS* sys;
 BS* bs;
 kernel_t K;
 static SERIAL* serial;
-static FILE_* root;
+FILE_* root;
+IMAGE* image;
 static uint64_t hz, t0;
 
 void say(const char* s) { if (serial) { UN n = str_len(s); serial->write(serial, &n, (void*)s); } }
@@ -37,7 +39,17 @@ UN handles(GUID* g, H** list) {
   return EFI_ERR(bs->locate_buffer(2, g, 0, &n, list)) ? 0 : n;
 }
 
-static uint64_t wall(void) {
+void wake(uint32_t pci_class) {
+  typedef struct PCI { void* a[6]; ST (API *read)(struct PCI*, uint32_t width, uint32_t at, UN n, void*); } PCI;
+  H* list; UN n = handles(&g_pci, &list);
+  for (UN i = 0; i < n; i++) {
+    PCI* p; uint32_t v = 0;
+    if (!EFI_ERR(bs->handle(list[i], &g_pci, (void**)&p)) && !EFI_ERR(p->read(p, 2, 8, 1, &v)) && v >> 24 == pci_class) bs->connect(list[i], 0, 0, true);
+  }
+  if (n) bs->free_pool(list);
+}
+
+uint64_t wall(void) {
   TIME t;
   if (EFI_ERR(sys->rt->get_time(&t, 0)) || t.y < 1970) return 0;
   int64_t y = t.y - (t.mo <= 2), era = y / 400, yoe = y - era * 400;
@@ -78,8 +90,7 @@ static bool cpu_random(uint64_t* v) { (void)v; return false; }
 
 static bool alike(const uint64_t v[4]) { return v[0] == v[1] && v[1] == v[2] && v[2] == v[3]; }
 
-/* Fills the kernel's seed with true randomness, or leaves it without one. */
-static const char* seed(void) {
+const char* random32(uint8_t out[32]) {
   const char* from = 0;
   uint64_t v[4] = {0};
   H* list; UN n = handles(&g_rng, &list);
@@ -92,14 +103,21 @@ static const char* seed(void) {
   }
   if (n) bs->free_pool(list);
   if (!from && cpu_random(&v[0]) && cpu_random(&v[1]) && cpu_random(&v[2]) && cpu_random(&v[3]) && !alike(v)) from = "processor";
+  if (from) memcpy(out, v, 32);
+  return from;
+}
+
+/* Without true randomness the kernel gets none, and then there is no circle. */
+static const char* seed(void) {
+  const char* from = random32(K.seed);
   K.seeded = from != 0;
-  memcpy(K.seed, v, 32);
   return from;
 }
 
 /* The ledger is kept twice, each copy numbered. A save replaces the older one, so losing
    power while saving still leaves the other. */
-static C16* const names[2] = {u"\\heme-a.ledger", u"\\heme-b.ledger"};
+static C16* names[2] = {u"\\heme-a.ledger", u"\\heme-b.ledger"};
+static C16* const installed[2] = {u"\\EFI\\heme\\heme-a.ledger", u"\\EFI\\heme\\heme-b.ledger"};
 static uint64_t seq;
 static uint8_t* disk;
 static size_t disk_cap;
@@ -178,7 +196,7 @@ void revive(void) {
   link_forget();
 }
 
-ST API efi_main(H image, SYS* st) {
+ST API efi_main(H self, SYS* st) {
   sys = st; bs = st->bs;
   uint64_t start = ticks();
   bs->watchdog(0, 0, 0, 0);
@@ -192,9 +210,13 @@ ST API efi_main(H image, SYS* st) {
   uint32_t w = gop->st->info->w, h = gop->st->info->h, scale = w >= 2400 ? 2 : 1;
   TEXTINX* inx = 0;
   bs->handle(st->in_h, &g_inx, (void**)&inx);
-  IMAGE* img; FS* fs;
-  if (!EFI_ERR(bs->handle(image, &g_image, (void**)&img)) && !EFI_ERR(bs->handle(img->device, &g_fs, (void**)&fs)))
+  FS* fs; FILE_* mark;
+  if (EFI_ERR(bs->handle(self, &g_image, (void**)&image))) image = 0;
+  if (image && !EFI_ERR(bs->handle(image->device, &g_fs, (void**)&fs)))
     if (EFI_ERR(fs->volume(fs, &root))) root = 0;
+  /* On a disk it was installed to, Heme keeps to its own folder. */
+  if (root && !EFI_ERR(root->open(root, &mark, u"\\EFI\\heme", 1, 0))) { mark->close(mark); names[0] = installed[0]; names[1] = installed[1]; }
+  if (root && !EFI_ERR(root->open(root, &mark, u"\\heme-install", 1, 0))) { mark->close(mark); install(); }
 
   uint32_t stride = w;
   disk_cap = LEDGER_MAX + 16;
@@ -209,9 +231,8 @@ ST API efi_main(H image, SYS* st) {
   if (from) { put_str(put_str(put_str(line, "HEME seed from the "), from), "\r\n"); say(line); }
   else say("HEME: no source of randomness here, so no circle\r\n");
   uint64_t hash = 0, a = ticks();
-  FILE_* marker;
-  if (root && !EFI_ERR(root->open(root, &marker, u"\\heme-selftest", 1, 0))) {
-    marker->close(marker);
+  if (root && !EFI_ERR(root->open(root, &mark, u"\\heme-selftest", 1, 0))) {
+    mark->close(mark);
   if (kernel_selftest(&K, &hash)) {
     o = put_str(line, "HEME selftest "); o = put_hex(o, hash); o = put_str(o, " in "); o = put_num(o, (ticks() - a) * 1000 / hz); put_str(o, " ms\r\n");
   } else put_str(put_str(put_str(line, "HEME selftest trapped: "), K.trap), "\r\n");
@@ -245,22 +266,30 @@ ST API efi_main(H image, SYS* st) {
   uint32_t black = 0;
   gop->blt(gop, &black, 0, 0, 0, 0, 0, w, h, 0);
 
-  bool first = true, dirty = false; uint64_t saved_at = 0; uint32_t fails = 0;
+  bool first = true, setup = false, dirty = false; uint64_t saved_at = 0; uint32_t fails = 0;
   for (;;) {
     for (int n = 0; n < 32; n++) {
       uint32_t code = 0, mods = 0;
       if (inx) {
         KEYX k = {{0, 0}, 0, 0};
         if (EFI_ERR(inx->read(inx, &k))) break;
+        if (ms() < 2000 && (k.key.scan == 7 || k.key.scan == 0x16)) { setup = true; continue; } /* Insert or F12 */
         code = k.key.scan ? scan_key(k.key.scan) : k.key.ch;
         if (k.shift >> 31) mods = (k.shift & 3 ? M_SHIFT : 0) | (k.shift & 12 ? M_CTRL : 0) | (k.shift & 0x30 ? M_ALT : 0) | (k.shift & 0xc0 ? M_SUPER : 0);
       } else {
         KEY k;
         if (EFI_ERR(st->in->read(st->in, &k))) break;
+        if (ms() < 2000 && (k.scan == 7 || k.scan == 0x16)) { setup = true; continue; }
         code = k.scan ? scan_key(k.scan) : k.ch;
       }
       if (mods & M_ALT && code >= 'A' && code <= 'Z') code += 32;
       if (code) TRY(kernel_key(&K, code, mods));
+    }
+    if (setup) {
+      setup = false;
+      install();
+      gop->blt(gop, &black, 0, 0, 0, 0, 0, w, h, 0);
+      if (!first) pointer_blt(gop, (uint32_t*)kernel_at(&K, K.px), stride, scale, 0, K.rows * 20 * scale);
     }
     if (!first) pointer_poll(scale);
     uint32_t want = 0, rows = 0;
