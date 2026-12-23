@@ -1,0 +1,525 @@
+/// File sync for the circle. Every file has a version; the highest version wins on every
+/// device, whatever order things arrive in, and a text that loses without having been seen by
+/// the winner is kept beside it under a version of its own that every device works out alike.
+namespace heme
+
+const LINK_FILES: u64 = 2000
+const LINK_GONE: u64 = 4000
+const LINK_TOTAL: u64 = 33_554_432
+/// Bytes asked for and not here yet. The hub closes a client that has 1 MB waiting.
+const LINK_WINDOW: u64 = 262_144
+const LINK_FLIGHTS: u64 = 64
+
+/// How the files here relate to the circle's when they are first looked at.
+@derive(Copy, Eq)
+pub enum LinkStart {
+    /// Already looked at.
+    Known
+    /// The circle's versions win, and what differs here is kept beside them.
+    Joined
+    /// There is nothing else yet.
+    Began
+}
+
+pub struct LinkEntry { v: LinkVersion, mark: u64 }
+
+struct LinkWant { v: LinkVersion, dev: u64, tries: u64 }
+
+/// A file on its way in, piece by piece.
+struct LinkFlight {
+    path: str, v: LinkVersion, dev: u64, tries: u64, at: u64
+    bytes: Vec<u8>, got: Vec<bool>, left: u64, next: u64, asked: u64
+}
+
+pub struct LinkFiles {
+    index: Map<str, LinkEntry>
+    /// One number for each sixteenth of the files, equal on two devices that agree on it.
+    marks: [u64; 16]
+    clock: u64, live: u64, gone: u64, total: u64
+    /// How much of the ledger has been looked at, and the mark of its last entry then.
+    seen: u64, seen_mark: [u8; 32], start: LinkStart
+    news: Vec<str>
+    wants: Map<str, LinkWant>, flights: Vec<LinkFlight>, moved_at: u64
+    edition: u64
+}
+
+fn LinkFiles.new() -> LinkFiles {
+    LinkFiles {
+        index: Map.new(), marks: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], clock: 0, live: 0, gone: 0, total: 0
+        seen: 0, seen_mark: NO_KEY, start: .Joined, news: [], wants: Map.new(), flights: [], moved_at: 0, edition: 0
+    }
+}
+
+fn link_part_of(path: str) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..path.len() { h = (h ^ path.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    (h >> 32) & 15
+}
+
+fn link_mark(path: str, v: LinkVersion) -> u64 {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(v.dot.dev)
+    b.push_u64_le(v.dot.count)
+    b.push_byte(if v.gone { 1 } else { 0 })
+    b.push_bytes(v.hash)
+    b.push_str(path)
+    let sum = std.crypto.sha256(b)
+    std.bytes.load_u64_le(sum, 0)
+}
+
+/// Sets what is known of `path` and keeps the marks and counts right.
+fn LinkFiles.set(mut f: LinkFiles, path: str, move v: LinkVersion) {
+    f.forget(path)
+    if v.dot.count > f.clock { f.clock = v.dot.count }
+    let mark = link_mark(path, v)
+    let part = link_part_of(path)
+    f.marks[part] = f.marks[part] ^ mark
+    if v.gone { f.gone += 1 }
+    else {
+        f.live += 1
+        f.total += v.size
+    }
+    f.index.insert(path.clone(), LinkEntry { v: move v, mark })
+    f.edition += 1
+    if f.gone > LINK_GONE { f.forget_oldest() }
+}
+
+fn LinkFiles.forget(mut f: LinkFiles, path: str) {
+    let .Some(old) = f.index.remove(path) else { return }
+    let part = link_part_of(path)
+    f.marks[part] = f.marks[part] ^ old.mark
+    if old.v.gone { f.gone -= 1 }
+    else {
+        f.live -= 1
+        f.total -= old.v.size
+    }
+}
+
+/// Only so many removals are remembered. The oldest goes, the same one on every device.
+fn LinkFiles.forget_oldest(mut f: LinkFiles) {
+    let low = ""
+    let dot = LinkDot { dev: 0, count: LINK_COUNT }
+    f.index.for_each { path, e =>
+        if e.v.gone && (e.v.dot.count < dot.count || e.v.dot.count == dot.count && e.v.dot.dev < dot.dev) {
+            low = path.clone()
+            dot = e.v.dot
+        }
+    }
+    f.forget(low)
+}
+
+/// Whether a new file of this size still fits.
+fn LinkFiles.fits(f: LinkFiles, size: u64) -> bool { f.live < LINK_FILES && f.total + size <= LINK_TOTAL }
+
+/// These follow the person around and are rewritten all the time: the newest is enough.
+fn link_quiet(path: str) -> bool { path.starts_with("state/") || path.starts_with("glass/") }
+
+/// Finds a file in the tree, which is sorted by path.
+fn link_seek(files: Vec<File>, path: str) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = files.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if files[mid].path < path { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < files.len() && files[lo].path == path { .Some(lo) } else { .None }
+}
+
+/// Gives every file that changed here since the last look a new version. Reads only the new
+/// part of the ledger, so it costs nothing when nothing happened.
+fn Link.notice(mut l: Link, s: Store, wall: u64) {
+    let n = s.log.len()
+    let seen = l.files.seen
+    if seen > 0 && (seen > n || !std.bytes.eq(s.log[seen - 1].mark, l.files.seen_mark)) {
+        // This isn't the ledger we knew: an old copy, or a new one after a loss. Whatever is
+        // missing from it was not removed by anyone, so start over like a newcomer.
+        l.files = LinkFiles.new()
+        l.renew()
+        seen = 0
+    }
+    if seen == n && l.files.start == .Known { return }
+    let done: Set<str> = Set.new()
+    for i in seen..n {
+        if s.log[i].verb is .Write | .Remove | .Merge | .Rewind {
+            if done.insert(s.log[i].path.clone()) { l.look_at(s, s.log[i].path, wall) }
+        }
+    }
+    l.files.start = .Known
+    l.caught_up(s)
+}
+
+/// What the ledger holds now is known, our own merges included, so they don't echo.
+fn Link.caught_up(mut l: Link, s: Store) {
+    let n = s.log.len()
+    l.files.seen = n
+    if n > 0 { l.files.seen_mark = s.log[n - 1].mark }
+    l.files.edition += 1
+}
+
+fn Link.look_at(mut l: Link, s: Store, path: str, wall: u64) {
+    if !link_shares(path) { return }
+    let old = l.files.index.get_view(path)
+    let live = false
+    let known: Vec<LinkDot> = []
+    if old is .Some(e) {
+        live = !e.v.gone
+        known = e.v.known.clone()
+    }
+    let gone = true
+    let foreign = false
+    let size: u64 = 0
+    let hash = NO_KEY
+    if link_seek(s.files, path) is .Some(k) {
+        gone = false
+        foreign = s.files[k].foreign
+        size = s.files[k].text.len()
+        if size > LINK_TEXT { return }
+        hash = link_hash(foreign, s.files[k].text)
+        if live { if l.files.index.get_view(path) is .Some(e) { if std.bytes.eq(e.v.hash, hash) { return } } }
+        else if !l.files.fits(size) { return }
+    }
+    else if !live { return }
+    // Later by the wall clock wins, except that a clock behind what was already seen can't
+    // lose to it. A newcomer's files are as old as can be.
+    let count: u64 = 1
+    if l.files.start != .Joined {
+        count = l.files.clock + 1
+        if wall > count && wall < LINK_COUNT / 2 { count = wall }
+        if count >= LINK_COUNT { count = LINK_COUNT - 1 }
+    }
+    let dot = LinkDot { dev: l.dev, count }
+    link_learn(mut known, [dot])
+    l.files.set(path, LinkVersion { dot, hash, gone, foreign, size, by: link_name(l.shown(), 48), known })
+    l.files.news.push(path.clone())
+}
+
+/// Keeps the text of a version that lost. The copy has the loser's own version, so every
+/// device that does this makes the very same file, and one the person removed or changed
+/// stays removed or changed. Answers where, or "" when it couldn't be kept.
+fn Link.keep_loser(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, wall: u64) -> str {
+    let to = "$path.from-${v.by}"
+    if !clean_path(to) { to = "lost/${hex(v.hash, 8)}" }
+    let copy = LinkVersion {
+        dot: v.dot, hash: v.hash, gone: false, foreign: v.foreign, size: v.size, by: v.by.clone(), known: [v.dot]
+    }
+    let kept = l.settle(mut s, to, copy, text, v.by, wall, true)
+    if kept { l.files.news.push(to.clone()) }
+    if link_seek(s.files, to) is .Some(_) { to } else { "" }
+}
+
+/// Merges one version into ours. `holding` says that the text is ours to lose: if it loses
+/// here nobody else will keep it. Answers whether the file here changed.
+fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, who: str, wall: u64, holding: bool) -> bool {
+    let known = v.known.clone()
+    let mine: Option<LinkVersion> = .None
+    if l.files.index.get_view(path) is .Some(e) { mine = .Some(e.v.clone()) }
+    let live = false
+    if mine is .Some(m) {
+        live = !m.gone
+        let apart = !link_covers(v.known, m.dot) && !link_covers(m.known, v.dot)
+        let differs = m.gone || v.gone || !std.bytes.eq(m.hash, v.hash)
+        if !link_beats(v, m) {
+            if holding && !link_same(v, m) && apart && differs && !v.gone { let _ = l.keep_loser(mut s, path, v, text, wall) }
+            if holding || link_same(v, m) { l.learn(path, v.known) }
+            return false
+        }
+        if apart && differs && !m.gone && !link_quiet(path) {
+            if link_seek(s.files, path) is .Some(k) {
+                let old = s.files[k].text.clone()
+                if old != "" && old.len() == m.size {
+                    let kept = l.keep_loser(mut s, path, m, old, wall)
+                    l.tell(.Clash { path: path.clone(), kept })
+                }
+            }
+        }
+        link_learn(mut known, m.known)
+    }
+    if !v.gone && !live && !l.files.fits(v.size) { return false }
+    if live || !v.gone { l.spare(mut s, path, live, wall) }
+    let at = link_seek(s.files, path)
+    if v.gone {
+        if at is .Some(_) && live { s.record(wall, who, .Merge, path, .None, "") }
+    }
+    else {
+        let equal = false
+        if at is .Some(k) { equal = s.files[k].foreign == v.foreign && s.files[k].text == text }
+        if !equal { s.record(wall, who, .Merge, path, .Some(File { path: path.clone(), text: text.clone(), foreign: v.foreign }), "") }
+    }
+    l.files.set(path, LinkVersion { known: move known, ..v.clone() })
+    l.caught_up(s)
+    true
+}
+
+/// A file here that was too large or one too many has no version. Before another device's
+/// takes its place it is put aside, on this device only.
+fn Link.spare(mut l: Link, mut s: Store, path: str, live: bool, wall: u64) {
+    let .Some(k) = link_seek(s.files, path) else { return }
+    if live && s.files[k].text.len() <= LINK_TEXT { return }
+    let to = "$path.from-${link_name(l.shown(), 48)}"
+    if !clean_path(to) || link_seek(s.files, to) is .Some(_) { return }
+    let f = File { path: to.clone(), text: s.files[k].text.clone(), foreign: s.files[k].foreign }
+    s.record(wall, l.shown(), .Merge, to, .Some(move f), "")
+    l.tell(.Clash { path: path.clone(), kept: to })
+}
+
+fn Link.learn(mut l: Link, path: str, more: Vec<LinkDot>) {
+    let _ = l.files.index.modify(path) { mut e => link_learn(mut e.v.known, more) }
+}
+
+/// Another device's list of versions. Takes what needs no text and wants the rest.
+fn Link.hear_listing(mut l: Link, m: u64, start: std.bytes.Reader, mut s: Store, wall: u64) {
+    l.notice(s, wall)
+    l.mates[m].listed = true
+    let r = start
+    while r.remaining() > 0 {
+        let .Some(one) = link_get_version(mut r) else { return }
+        if one.v.dot.count > l.files.clock { l.files.clock = one.v.dot.count }
+        l.consider(m, one.path, one.v, mut s, wall)
+    }
+}
+
+fn Link.consider(mut l: Link, m: u64, path: str, v: LinkVersion, mut s: Store, wall: u64) {
+    let text = ""
+    let have = v.gone || v.size == 0
+    let live = false
+    if l.files.index.get_view(path) is .Some(e) {
+        live = !e.v.gone
+        if !link_beats(v, e.v) {
+            if link_same(e.v, v) { l.learn(path, v.known) }
+            return
+        }
+        if live && !v.gone && std.bytes.eq(e.v.hash, v.hash) { have = true }
+    }
+    if have {
+        if !v.gone && v.size > 0 { if link_seek(s.files, path) is .Some(k) { text = s.files[k].text.clone() } }
+        if !v.gone && !std.bytes.eq(link_hash(v.foreign, text), v.hash) { return }
+        let who = l.shown_as(l.mates[m].dev, l.mates[m].name)
+        let _ = l.settle(mut s, path, v, text, who, wall, false)
+        return
+    }
+    if !live && !l.files.fits(v.size) { return }
+    let dev = l.mates[m].dev
+    for x in l.files.flights { if x.path == path && !link_beats(v, x.v) { return } }
+    l.files.flights.retain { x => x.path != path }
+    if l.files.wants.get_view(path) is .Some(w) { if link_beats(w.v, v) { return } }
+    else if l.files.wants.len() >= LINK_FILES * 2 { return }
+    l.files.wants.insert(path.clone(), LinkWant { v: v.clone(), dev, tries: 0 })
+}
+
+/// Forgets what was wanted from a device that is gone. Another one will show it has them.
+fn LinkFiles.forget_from(mut f: LinkFiles, dev: u64) {
+    f.flights.retain { x => x.dev != dev }
+    f.wants.retain { _, w => w.dev != dev }
+}
+
+fn link_piece_len(size: u64, k: u64) -> u64 {
+    let from_ = k * LINK_PIECE
+    if size - from_ < LINK_PIECE { size - from_ } else { LINK_PIECE }
+}
+
+fn Link.sync(mut l: Link) {
+    l.spread_news()
+    for m in 0..l.mates.len() {
+        if !l.mates[m].here { continue }
+        let mask: u16 = 0
+        let one: u16 = 1
+        for k in 0u64..16 { if l.mates[m].marks[k] != l.files.marks[k] { mask = mask | (one << k.to_u16()) } }
+        if mask == 0 {
+            l.mates[m].told = true
+            l.mates[m].ask_at = 0
+            l.mates[m].tries = 0
+            continue
+        }
+        if l.mates[m].ask_at == 0 { l.mates[m].ask_at = l.now + 700 }
+        if l.now < l.mates[m].ask_at || l.files.busy_with(l.mates[m].dev) { continue }
+        let .Some(b) = l.message_to(m, TELL) else { continue }
+        b.push_u16_le(mask)
+        let _ = l.queue(b.into_vec(), true)
+        l.mates[m].told = true
+        // Two devices can go on differing, when one has no room for a file of the other. Ask
+        // less and less then, but not when the question or its answer just got lost.
+        if l.mates[m].listed && l.mates[m].tries < 5 { l.mates[m].tries += 1 }
+        l.mates[m].listed = false
+        l.mates[m].ask_at = l.now + (2000u64 << l.mates[m].tries)
+    }
+    l.fetch()
+}
+
+fn LinkFiles.busy_with(f: LinkFiles, dev: u64) -> bool {
+    for x in f.flights { if x.dev == dev { return true } }
+    let found = false
+    f.wants.for_each { _, w => if w.dev == dev { found = true } }
+    found
+}
+
+/// Tells everyone at once about files that changed here. If it gets lost the marks will show it.
+fn Link.spread_news(mut l: Link) {
+    if l.files.news.len() == 0 { return }
+    let news = std.mem.replace(mut l.files.news, [])
+    let here = false
+    for m in l.mates { if m.here { here = true } }
+    if here { l.list(news, true) }
+}
+
+fn Link.list(mut l: Link, paths: Vec<str>, fast: bool) {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(LISTING)
+    for p in paths {
+        if l.files.index.get_view(p) is .Some(e) { link_put_version(mut b, p, e.v) }
+        if b.len() > LINK_PIECE {
+            if !l.queue(b.view_of().to_vec(), fast) { return }
+            b.clear()
+            b.push_byte(LISTING)
+        }
+    }
+    // Even an empty list is an answer.
+    if b.len() > 1 || !fast { let _ = l.queue(b.into_vec(), fast) }
+}
+
+fn Link.answer_tell(mut l: Link, m: u64, mask: u16, s: Store, wall: u64) {
+    if l.mates[m].listed_at + 1000 > l.now && l.mates[m].listed_at > 0 || l.waiting > LINK_BULK { return }
+    l.mates[m].listed_at = l.now
+    l.notice(s, wall)
+    let paths: Vec<str> = []
+    let one: u16 = 1
+    for p in l.files.index.keys_view() { if mask & (one << link_part_of(p).to_u16()) != 0 { paths.push(p.clone()) } }
+    l.list(paths, false)
+}
+
+/// Sends the pieces asked for, as long as there is room. What doesn't fit is asked for again.
+fn Link.answer_fetch(mut l: Link, start: std.bytes.Reader, s: Store, wall: u64) {
+    l.notice(s, wall)
+    let r = start
+    while r.remaining() > 0 && l.waiting < LINK_BULK {
+        let .Some(path) = link_get_short(mut r) else { return }
+        let .Some(dot) = link_get_dot(mut r) else { return }
+        let k = (r.u8() ?? 255).to_u64()
+        let .Some(e) = l.files.index.get_view(path) else { continue }
+        if e.v.gone || e.v.dot != dot || k * LINK_PIECE >= e.v.size { continue }
+        let .Some(at) = link_seek(s.files, path) else { continue }
+        let text: [u8] = s.files[at].text
+        if text.len() != e.v.size { continue }
+        let b = std.bytes.Bytes.new()
+        b.push_byte(PIECE)
+        link_put_short(mut b, path)
+        b.push_u64_le(dot.dev)
+        b.push_u64_le(dot.count)
+        b.push_byte(k.to_u8())
+        b.push_bytes(text[k * LINK_PIECE..k * LINK_PIECE + link_piece_len(text.len(), k)])
+        let small = text.len() < 2000
+        if !l.queue(b.into_vec(), small) { return }
+    }
+}
+
+fn Link.hear_piece(mut l: Link, m: u64, body: [u8], mut s: Store, wall: u64) {
+    let r = std.bytes.Reader.new(body)
+    let _ = r.skip(1)
+    let .Some(path) = link_get_short(mut r) else { return }
+    let .Some(dot) = link_get_dot(mut r) else { return }
+    let k = (r.u8() ?? 255).to_u64()
+    let data = body[r.pos()..]
+    let i = l.files.flights.find_index({ x => x.path == path && x.v.dot == dot }) ?? l.files.flights.len()
+    if i == l.files.flights.len() { return }
+    if k >= l.files.flights[i].got.len() || l.files.flights[i].got[k] { return }
+    if data.len() != link_piece_len(l.files.flights[i].v.size, k) { return }
+    l.files.flights[i].bytes.copy_from_slice(k * LINK_PIECE, data, 0, data.len())
+    l.files.flights[i].got[k] = true
+    l.files.flights[i].left -= 1
+    l.files.flights[i].asked = less(l.files.flights[i].asked, data.len())
+    l.files.flights[i].at = l.now
+    l.files.moved_at = l.now
+    if l.files.flights[i].left > 0 { return }
+    let .Some(x) = (try l.files.flights.remove(i)).ok() else { return }
+    let text = (try std.text.from_utf8_slice(x.bytes)).ok()
+    if text is .Some(t) {
+        if std.bytes.eq(link_hash(x.v.foreign, t), x.v.hash) {
+            l.notice(s, wall)
+            let who = l.shown_as(l.mates[m].dev, l.mates[m].name)
+            let _ = l.settle(mut s, path, x.v, t, who, wall, false)
+        }
+    }
+}
+
+/// Asks for more pieces while fewer than a window's worth are under way.
+fn Link.fetch(mut l: Link) {
+    for i in 0..l.files.flights.len() {
+        let still = l.now - l.files.flights[i].at
+        if still > 4000 && l.now - l.files.moved_at > 4000 || still > 20_000 {
+            l.files.flights[i].at = l.now
+            l.files.flights[i].asked = 0
+            l.files.flights[i].next = 0
+            l.files.flights[i].tries += 1
+            if l.mate_at(l.files.flights[i].dev) is .Some(m) { l.mates[m].tries = 0 }
+        }
+    }
+    l.files.flights.retain { x => x.tries <= 4 }
+    let window: u64 = 0
+    for x in l.files.flights { window += x.asked }
+    while window < LINK_WINDOW {
+        let ready = l.files.flights.len()
+        for j in 0..l.files.flights.len() { if l.files.flights[j].next < l.files.flights[j].got.len() { ready = j } }
+        if ready == l.files.flights.len() {
+            if ready >= LINK_FLIGHTS || !l.files.take_off(l.now) { return }
+        }
+        window += l.ask_pieces(ready, LINK_WINDOW - window)
+    }
+}
+
+/// Starts on the next wanted file.
+fn LinkFiles.take_off(mut f: LinkFiles, now: u64) -> bool {
+    let n = f.wants.len()
+    if n == 0 { return false }
+    let path = f.wants.keys_view()[n - 1].clone()
+    let .Some(w) = f.wants.remove(path) else { return false }
+    let pieces = (w.v.size + LINK_PIECE - 1) / LINK_PIECE
+    f.flights.push(LinkFlight {
+        path, v: w.v.clone(), dev: w.dev, tries: w.tries, at: now, bytes: Vec.zeroed_u8(w.v.size)
+        got: Vec.filled(pieces, false), left: pieces, next: 0, asked: 0
+    })
+    true
+}
+
+/// Asks for pieces of one file up to `room` bytes, and at least one. Answers how many bytes.
+fn Link.ask_pieces(mut l: Link, i: u64, room: u64) -> u64 {
+    let sum: u64 = 0
+    let m = l.mate_at(l.files.flights[i].dev) ?? 0
+    if m >= l.mates.len() { return LINK_WINDOW }
+    let .Some(b) = l.message_to(m, FETCH) else { return LINK_WINDOW }
+    while l.files.flights[i].next < l.files.flights[i].got.len() && sum < room {
+        let k = l.files.flights[i].next
+        l.files.flights[i].next += 1
+        if l.files.flights[i].got[k] { continue }
+        link_put_short(mut b, l.files.flights[i].path)
+        b.push_u64_le(l.files.flights[i].v.dot.dev)
+        b.push_u64_le(l.files.flights[i].v.dot.count)
+        b.push_byte(k.to_u8())
+        sum += link_piece_len(l.files.flights[i].v.size, k)
+    }
+    l.files.flights[i].asked += sum
+    if sum > 0 { let _ = l.queue(b.into_vec(), true) }
+    sum
+}
+
+fn LinkFiles.put(f: LinkFiles, mut b: std.bytes.Bytes) {
+    b.push_u64_le(f.clock)
+    b.push_u64_le(f.seen)
+    b.push_bytes(f.seen_mark)
+    b.push_byte(match f.start { .Known => 0, .Joined => 1, .Began => 2 })
+    b.push_u32_le(f.index.len().to_u32())
+    f.index.for_each { path, e => link_put_version(mut b, path, e.v) }
+}
+
+fn link_get_files(mut r: std.bytes.Reader) -> Option<LinkFiles> {
+    let f = LinkFiles.new()
+    let clock = r.u64_le()?
+    f.seen = r.u64_le()?
+    f.seen_mark = link_get_key(mut r)?
+    f.start = match r.u8()? { 0 => .Known, 1 => .Joined, _ => .Began }
+    let n = r.u32_le()?
+    for _ in 0..n {
+        let one = link_get_version(mut r)?
+        f.set(one.path, one.v.clone())
+    }
+    if clock > f.clock && clock < LINK_COUNT { f.clock = clock }
+    .Some(f)
+}
