@@ -58,6 +58,10 @@ test "meaning: what Heme can't make alone a model writes" {
     let _ = thinks(mut d, "ein aquarium", "MAKE an aquarium with fish")
     assert d.glass.making is .Some(k) && k.round == 1
     assert d.outbox.contains("You make widgets") && d.outbox.contains("ein aquarium")
+    // A small one can't, and says so: then Heme tells what works, and nothing failed.
+    d.reply("FAIL This needs a larger AI than the one on this computer.")
+    assert d.glass.making is .None && d.glass.answer.len() > 0
+    for l in d.glass.answer { assert !l.text.contains("fail") && !l.text.contains("larger AI") }
     // One that writes the widget at once is welcome too.
     d = thinker()
     let _ = thinks(mut d, "ein aquarium", "Here it is.\n```\nwidget aquarium\nshow\n  text \"fish\"\n```\n")
@@ -77,5 +81,53 @@ test "meaning: an odd reply is an answer or nothing, never a trap" {
     for r in ["", "   ", "MAKE", "DO:", "SAY", "MAKE \"", "</think>", "{\"a\":1}", "SAY:x", "\u{feff}SAY é", "MAKE ."] { let _ = read_meant(r) }
     assert read_meant("Paris is the capital.") is .Say { text } && text == "Paris is the capital."
     assert read_meant("{\"a\":1}") is .Nothing
+    assert read_meant("SAY MAKE a clock") is .Make { wish } && wish == "a clock"
+    assert read_meant("MAKE larger text") is .Do { deed } && deed == "larger text"
     assert read_meant("SAY: one\n\ntwo") is .Say { text } && text == "one two"
+}
+
+test "meaning: a wish without its word is still a wish, and an answer stays one" {
+    let d = thinker()
+    let _ = thinks(mut d, "qwe rty uio", "SAY a timer for 15 minutes")
+    assert d.glass.draft is .Some(_) && d.glass.answer[0].text.starts_with("A timer for 15 minutes")
+    d = thinker()
+    let _ = thinks(mut d, "qwe rty uio", "Split 230 by 5")
+    assert d.glass.draft is .Some(_) || d.glass.answer.len() > 0 && d.glass.answer[0].text.contains("46")
+    for reply in ["SAY Canberra is the capital of Australia.", "SAY Boil the egg for 10 minutes.", "SAY Milk is on the shopping list.", "SAY There are 366 days.", "SAY Call the emergency number now and stay with your baby.", "SAY Call a doctor now.", "SAY Take a walk, then try a breathing exercise."] {
+        let d = thinker()
+        let _ = thinks(mut d, "qwe rty uio", reply)
+        assert d.glass.draft is .None && reply.contains(d.glass.answer[0].text)
+    }
+}
+
+test "meaning: every wish that the rules name is one Heme makes or answers alone" {
+    let at = MEANT_RULES.find("Wishes\n") ?? 0
+    let end = MEANT_RULES.find("\nFor anything else") ?? 0
+    let wrong = ""
+    for wish in MEANT_RULES[at + 7..end].split(" | ") {
+        let d = thinker()
+        let _ = thinks(mut d, "qwe rty uio", "MAKE $wish")
+        if d.outbox != "" || d.glass.draft is .None && d.glass.answer.len() == 0 { wrong.push("[$wish] ") }
+    }
+    assert wrong == ""
+}
+
+/// What Gemma 4 E2B and E4B really answered, and what must come of it: the widget holds these words.
+test "meaning: how small models write a wish is understood" {
+    let wrong = ""
+    for (reply, holds) in [
+        ("a reminder to call the doctor at 5", "all the doctor"), ("a reminder to take out the trash tonight at 20:00.", "ake out the trash")
+        ("a reminder to take out the trash outside tomorrow at 8:00.", "ake out the trash"), ("remind me to zum Zahnarzt gehen tomorrow at 9:00", "um Zahnarzt")
+        ("remind me to take my pills every day at 21", "ake my pills"), ("remind me to sortir les poubelles tonight at 20:00", "ortir les poubelles")
+        ("a note saying the wifi password is on the fridge.", "he wifi password is on the fridge"), ("a notes saying the key is under the blue bowl", "he key is under the blue bowl")
+        ("notes saying the wifi password is on the fridge", "he wifi password is on the fridge"), ("a timer for 20 minutes", "20"), ("a timer for 15 minutes called 15 minutes", "15")
+        ("a shopping list with 牛奶 and 鸡蛋", "鸡蛋"), ("days until 24 December", "let day = 24"), ("days until Easter", "Easter Sunday"), ("the weather in Dubai", "ubai"), ("split 230 by 5", "230"), ("50 USD to EUR", "EUR")
+        ("a habit tracker with push ups", "ush ups"), ("a chore plan for Tom and Mia", "Mia"), ("a chore plan for Tom and Mia to do the dishes.", "Mia"), ("a breathing exercise", "reath"), ("birthdays with mom on 4 March", "om"), ("a birthday reminder for mama on 3 June", "ama")
+    ] {
+        let d = thinker()
+        let _ = thinks(mut d, "qwe rty uio", "MAKE $reply")
+        let got = if d.glass.draft is .Some(m) { m.live.source.clone() } else if d.glass.answer.len() > 0 { "said: ${d.glass.answer[0].text}" } else { "nothing" }
+        if !got.contains(holds) { wrong.push("[$reply: ${clipped(guest_words(got, 400), 90)}] ") }
+    }
+    assert wrong == ""
 }

@@ -229,6 +229,21 @@ Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 409
 
 A body whose model failed replies `FAIL ` and one line that says why, best the model program's own. The person sees it, also on a
 device that only borrowed the model.
+### A sentence in any language
+
+What Heme's own maker understands whole, it makes at once and asks nobody. Any other sentence goes to a model as a short question
+(`core/understand.blood`), and the model answers with one line:
+
+| Line | What comes of it |
+| --- | --- |
+| `SAY` an answer | it is shown, or spoken when it was asked aloud |
+| `MAKE` a wish in simple English | Heme's own maker makes it, like a wish somebody typed, and the person sees it before it is kept |
+| `DO` a deed in simple English | only deeds from a short list that can be seen and undone: larger text, a dark look, "delete the …". Never one that gives a right, sends something or lets somebody in |
+
+So a small model is enough: it needs to understand, not to write programs. Only a wish that the maker can't fulfil goes on to the long question,
+which asks for a widget's source. A small model fails that with words that hold `larger AI`, and Heme says what it can do instead of an error.
+The question holds what is on the glass, marked as data; widgets that hold text from outside are left out.
+
 A web request is a GET. The body never follows a redirect, keeps at most 256 KB, and gives up after 15 s.
 
 ## Rest

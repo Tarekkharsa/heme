@@ -1,6 +1,6 @@
-# The companion: ears, voice and hands on a computer
+# The companion: ears, voice, hands and an AI on a computer
 
-`companion/heme-companion` is one command that a Heme device on someone's normal computer starts to hear, speak and act.
+`companion/heme-companion` is one command that a Heme device on someone's normal computer starts to hear, speak, act and think.
 It needs Node 24 and nothing else, except for Kokoro's libraries, which `setup` fetches after a yes. Ideas and parts of
 the code come from [Relay](https://github.com/Tarekkharsa/relay-voice) (MIT, same author).
 
@@ -18,6 +18,7 @@ Write the input to its stdin, close stdin, read stdout to the end, then read the
 | --- | --- | --- | --- |
 | `ears` | a WAV, 10 MB (5 minutes at 16 kHz) | the words, one line, empty when nobody spoke | 270 s |
 | `voice` | `VOICE SPEED\n` + text, 4,000 bytes of text | a WAV, 24 kHz mono 16-bit | 390 s |
+| `think` | a question, 256 KB | the answer | 280 s |
 | `offers` | nothing | one JSON record per line | 30 s |
 | `do` | one JSON record, 64,000 bytes | text for the person, about 8,000 bytes | 310 s |
 | `needs` | nothing | one JSON record per line, at most 50 | 120 s |
@@ -28,6 +29,7 @@ Write the input to its stdin, close stdin, read stdout to the end, then read the
 - **To stop a job, send SIGTERM.** It takes everything it started with it. After SIGKILL it cannot. What was asked for a time, such as a power mode, goes on: see below.
 - The limits are long because models may have to load. Normal jobs end by themselves much earlier, with their own limits.
 - `offers` lists only what is allowed and also works on this desktop. Ask again after `setup`.
+- A body uses `think` only when `~/.local/share/heme-companion/thinks` is there, which `setup ai` writes and removes, and when no `--model` was named.
 - To warm up, start `heme-companion serve --idle 1800` when hands are turned on. It is not needed: the first `ears` or `voice` starts it.
 
 **`do` checks the request, not the right to make it.** Who may ask, the level, and the yes on a card for `ask` are the
@@ -41,7 +43,7 @@ characters that would make the card show something else than what happens.
 | --- | --- |
 | `~/.config/heme/hands.json` | what is allowed |
 | `~/.config/heme/companion.json` | which ears and voice, and where to look for what waits |
-| `~/.local/share/heme-companion/` | Hex, Kokoro, the key for T3 Code, the desktop's token for typing |
+| `~/.local/share/heme-companion/` | Hex, Kokoro, the small AI, the key for T3 Code, the desktop's token for typing |
 | `~/.local/share/heme-companion/keep/` | what ends by itself: which process, until when, and what to put back. Never a password |
 | `$XDG_RUNTIME_DIR/heme-companion/` | the socket, and sound on its way through a program |
 
@@ -53,6 +55,7 @@ A settings file that somebody else owns or may write to is refused. Without `han
 {
   "ears": { "kind": "command", "run": ["whisper-cli", "-m", "/models/base.bin", "-nt", "-np", "-f", "{wav}"], "seconds": 60 },
   "voice": { "kind": "command", "run": ["piper", "--model", "/models/voice.onnx", "--output_file", "{wav}"] },
+  "think": { "kind": "own", "model": "gemma-4-e2b-q4_0.gguf" },
   "needs": { "t3": true, "run": [["my-reminders"]] }
 }
 ```
@@ -60,6 +63,7 @@ A settings file that somebody else owns or may write to is refused. Without `han
 - `ears.kind`: `hex` (`model`, `language`; with `"app": true` it uses the Hex app when that is open) or `command`. Without `{wav}` the program gets the WAV on stdin.
 - `voice.kind`: `kokoro` (`voice` is used when a device asks for one that does not exist), `command`, `espeak` or `none`. A program gets the text on
   stdin, and may use `{voice}`, `{speed}` and `{wav}`. Any common WAV is fine; it is converted.
+- `think.kind`: `own` (the small AI, `model` is its file), `command` (`run` gets the question on stdin and prints the answer, `seconds`) or `none`.
 - `needs.run`: programs that print the contract's lines. One that fails does not stop the others.
 
 ### Your own actions
@@ -180,8 +184,8 @@ X11 and Sway were tested for real. The GNOME and KDE columns say what those desk
 
 ## The process with the models
 
-`ears` with Hex and `voice` with Kokoro talk to `heme-companion serve`, which starts at the first use and ends after 30 quiet minutes. `setup login` can start it at login instead.
-Together the models take about 1.3 GB of memory.
+`ears` with Hex, `voice` with Kokoro and `think` with the small AI talk to `heme-companion serve`, which starts at the first use and ends after 30 quiet minutes. `setup login` can start it at login instead.
+Together the speech models take about 1.3 GB of memory. The small AI takes about as much as its file is large, and only once somebody asks it something.
 
 - The socket is `0600` in a `0700` folder that must belong to this user, so the system lets nobody else connect.
 - Node cannot ask who is on the other end (`SO_PEERCRED`). Instead both ends prove that they can read a `0600` key made at each start. That is a proof of the
@@ -196,7 +200,22 @@ Together the models take about 1.3 GB of memory.
 | Hex 3.9.1 from its GitHub release | 151 MB | SHA-256 in `setup.js` |
 | Hex's speech model | about 700 MB | Hex's own check |
 | Kokoro's model, one exact version from Hugging Face | 326 MB | SHA-256 in `setup.js` |
+| llama.cpp b13368 from its GitHub release | about 25 MB | SHA-256 in `setup.js` |
+| Gemma 4 E2B or E4B, one exact version from Hugging Face | 3.4 or 5.2 GB | SHA-256 in `setup.js` |
 | Kokoro's libraries from npm, without their install scripts | about 410 MB on disk | `companion/kokoro/package-lock.json` |
+
+## The AI
+
+`setup ai` offers four things, and nothing is chosen until the person chooses:
+
+1. **A small one of its own.** llama.cpp and a Gemma 4 that fits this computer's memory. It listens on a socket in the folder above and on no network,
+   started with `--offline`, so what is said stays in the circle. It understands sentences in any language and answers short questions. It does not
+   write new widgets: a question longer than 20,000 bytes fails with "This needs a larger AI", and Heme then says what it can do instead.
+2. **Claude**, through the person's own Claude Code, without tools, connected services or a kept session. It also writes widgets.
+3. **Any program** that reads a question and prints an answer.
+4. **None.** Heme keeps to its own rules.
+
+The other devices of the circle borrow it, as they borrow any model. The contract for the question and the answer is in [DESIGN.md](DESIGN.md).
 
 ## T3 Code
 

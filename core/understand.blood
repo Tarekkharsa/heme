@@ -14,14 +14,14 @@ const MEANT_TALK: u64 = 3
 const MEANT_RULES: str = "You are Heme, a calm helper on one person's own screen. The person may be a child or a grandparent and may write any language. Answer with exactly ONE line, in one of these three forms:
 
 SAY the answer
-  For a question, a chat, a text to write or translate, or something you can't do. Answer in the person's language, in plain words, at most 60 words, no markup. When you are not sure, say so. Never invent news, prices, weather, places, phone numbers or anything about the person.
+  For a question, a chat, a recipe, a story, a text to write or translate, or something you can't do. Answer in the person's language, in plain words, at most 60 words, no markup. Give the thing itself: the recipe, the story, the translation. When you are not sure, say so. Never invent news, prices, weather, places, phone numbers or anything about the person. When somebody may be very ill or in danger, say in their language to call a doctor or the emergency number now.
 MAKE one wish in simple English
-  When the person wants to have, keep, count, track, remember or see something on the screen. Use one of the wishes below and fill in what the person said. Names and items stay in the person's language.
+  When the person wants to have, keep, count, track, remember or see something on the screen, also the weather, money in another currency, a bill to split or how long it is until a day: never count days yourself. Write it like one of the wishes below, word for word, and put in what this person said and nothing else. Names, items and what to remember stay in the person's language.
 DO one deed in simple English
   When the person wants to change Heme itself or something that is there. Use one of the deeds below.
 
 Wishes
-a timer for 10 minutes | a timer for 5 minutes called Tea | remind me to call Anna at 17:00 | remind me to take my pills at 8:00 every day | a clock | a world clock for Tokyo and Paris | the weather in Cairo | a shopping list with milk and bread | a list called Holiday with sunscreen and hat | notes saying the key is under the pot | days until 24 December | a counter called Coffee | a habit tracker with walk and read | a medicine list | birthdays | a dinner plan | a chore plan for Tom and Mia | a calculator | convert 5 miles to km | 100 USD to EUR | split 90 by 4 | shared costs | a breathing exercise | a pomodoro | a stopwatch | a mood log | a savings goal of 500 | the news | a dice | pick one of pizza, pasta, soup | a calendar | snake
+a timer for 10 minutes | a timer for 5 minutes called Tea | remind me to call Anna at 17:00 | remind me to take my pills at 8:00 every day | a clock | a world clock for Tokyo and Paris | the weather in Cairo | a shopping list with milk and bread | a list called Holiday with sunscreen and hat | notes saying the key is under the pot | days until 24 December | a counter called Coffee | a habit tracker with walk and read | a medicine list | birthdays with Mia on 4 May | a dinner plan | a chore plan for Tom and Mia | a calculator | convert 5 miles to km | 100 USD to EUR | split 90 by 4 | shared costs | a breathing exercise | a pomodoro | a stopwatch | a mood log | a savings goal of 500 | the news | a dice | pick one of pizza, pasta, soup | a calendar | snake
 For anything else that belongs on the screen: MAKE and say it in a few English words.
 
 Deeds
@@ -30,9 +30,18 @@ larger text | smaller text | normal text | a dark look | a light look | another 
 Examples
 hola, necesito comprar huevos y arroz => MAKE a shopping list with huevos and arroz
 çamaşır bitince haber ver, 40 dakika => MAKE a timer for 40 minutes called Çamaşır
-wie viele Beine hat eine Spinne => SAY Eine Spinne hat acht Beine.
+recuérdame regar las plantas todos los días a las 19 => MAKE remind me to regar las plantas at 19:00 every day
+morgen um 10 muss ich zur Bank => MAKE remind me to zur Bank gehen tomorrow at 10:00
+fait-il froid à Lyon ? => MAKE the weather in Lyon
+quanto sono 20 sterline in dollari => MAKE 20 GBP to USD
+we were 3 and dinner cost 96 => MAKE split 96 by 3
+combien de jours avant le 14 juillet => MAKE days until 14 July
+I should read more => MAKE a habit tracker with read
+quita la lista de libros => DO delete the lista de libros
 the letters are tiny => DO larger text
-why is the sky blue => SAY Sunlight is a mix of colours. The air scatters blue light more than the others, so blue comes to us from everywhere in the sky.
+wie viele Beine hat eine Spinne => SAY Eine Spinne hat acht Beine.
+my baby is not breathing => SAY Call the emergency number now and stay with your baby.
+how do I make lemonade => SAY Squeeze 4 lemons, stir in 100 g of sugar and a litre of cold water, and add ice.
 call my son => SAY I can't make calls yet. The phone app on your phone can.
 "
 
@@ -74,12 +83,16 @@ pub fn read_meant(reply: str) -> Meant {
     let lines = text.split("\n")
     for i in 0..lines.len() {
         let l = lines[i].replace("**", "").replace("`", "").trim().clone()
-        for form in ["SAY", "MAKE", "DO"] {
+        for word in ["SAY", "MAKE", "DO"] {
+            let form = word.clone()
             if !l.starts_with(form) || l.len() <= form.len() { continue }
             let after = l.byte(form.len())
             if after != ' ' && after != ':' { continue }
             let rest = l[form.len() + 1..l.len()].trim().clone()
             if rest == "" { continue }
+            // Small models say it twice: "SAY MAKE a clock", and call a deed a wish.
+            if form == "SAY" && (rest.starts_with("MAKE ") || rest.starts_with("DO ")) { return read_meant(rest) }
+            if form == "MAKE" && meant_may(meant_bare(rest)) && !lower(rest).starts_with("add ") { form = "DO" }
             if form == "MAKE" { return .Make { wish: guest_words(meant_bare(rest), 600) } }
             if form == "DO" { return .Do { deed: guest_words(meant_bare(rest), 200) } }
             // A poem or a letter has more lines.
@@ -102,7 +115,7 @@ fn meant_bare(s: str) -> str {
 
 /// Deeds that a model may ask for: all of them can be seen, and taken back. Nothing here gives a right,
 /// sends something or lets somebody in.
-const MEANT_DEEDS: str = "larger text|smaller text|normal text|a dark look|a light look|another look|undo that|show my devices|what happened today"
+const MEANT_DEEDS: str = "larger text|smaller text|normal text|a dark look|a light look|dark look|light look|another look|undo that|show my devices|what happened today"
 
 fn meant_may(deed: str) -> bool {
     let low = lower(deed)
@@ -140,7 +153,15 @@ fn Desk.ask_meaning(mut d: Desk, words: str) -> bool {
 
 /// The model told what a sentence means.
 fn Desk.understood(mut d: Desk, words: str, reply: str) {
-    match read_meant(reply) {
+    let meant = read_meant(reply)
+    // "Split 90 by 3" is no answer: a small model forgot which of the three it is.
+    if meant is .Say { text } && text.len() < 200 && lower(text) != lower(words) {
+        let bare = meant_bare(text)
+        let left: Vec<str> = []
+        if meant_may(bare) { meant = .Do { deed: bare } }
+        else if lower(bare).starts_with("split ") || lower(bare).starts_with("convert ") || make_partly(bare, "", d.store.files, mut left) is .Some(_) && left.len() == 0 { meant = .Make { wish: bare } }
+    }
+    match meant {
         .Say { text } => {
             d.errand_drop()
             d.glass.talk.push((words.clone(), "SAY $text"))
@@ -171,6 +192,8 @@ fn Desk.understood(mut d: Desk, words: str, reply: str) {
 
 /// Makes a wish that a model said again in English. What Heme can't make alone, a model writes.
 fn Desk.meant_make(mut d: Desk, words: str, wish: str) {
+    // "Days until Easter" has its answer here, as when a person types it.
+    if d.answers(wish) { return }
     if asks_town(wish) && d.ask_town(wish) { return }
     // A reminder that would ring at the wrong time is worse than none.
     if ring_cannot(wish).0 != "" {

@@ -1085,6 +1085,81 @@ test("TuneD without power-profiles-daemon, and nothing at all", async () => {
   } finally { h.stop(); w.end() }
 })
 
+describe("the AI", () => {
+  let w
+  const engine = () => join(w.data, "ai/llama-b13368/llama-server")
+  /** As much of llama.cpp's server as Heme uses: it listens on a socket and says what it was asked. */
+  const fake = (more = "") => put(engine(), `#!${node}
+const http = require("http"), fs = require("fs"), argv = process.argv.slice(2)
+fs.appendFileSync(${JSON.stringify(join(w.home, "engine.jsonl"))}, JSON.stringify(argv) + "\\n")
+${more}
+let asked = 0
+http.createServer((q, s) => {
+  if (q.url === "/health") return s.writeHead(++asked < 3 ? 503 : 200).end("{}")
+  let body = ""
+  q.on("data", (part) => body += part).on("end", () => {
+    const { messages } = JSON.parse(body), said = messages[0].content
+    if (said === "die") process.exit(1)
+    if (said === "full") return s.writeHead(400).end('{"error":{"type":"exceed_context_size_error"}}')
+    s.end(JSON.stringify({ choices: [{ message: { content: said === "odd" ? null : "SAY you said " + said } }] }))
+  })
+}).listen(argv[argv.indexOf("--host") + 1])`, 0o755)
+  const started = () => existsSync(join(w.home, "engine.jsonl")) ? readFileSync(join(w.home, "engine.jsonl"), "utf8").trim().split("\n").length : 0
+  before(() => { w = world({ PATH: system }); w.env.PATH = `${join(w.home, "bin")}:${system}` })
+  after(() => w.end())
+
+  test("none is set up", async () => {
+    refused(await w.heme(["think"], "hello"), /No AI is set up on this computer/)
+    assert.match((await w.heme(["check"])).out, /- AI +not set up/)
+  })
+  test("a program of the person's own gets the question, and nothing else", async () => {
+    w.tool("brain", `console.log("MAKE a clock")`)
+    done(await w.heme(["setup", "ai"], "3\n[\"brain\", \"-p\", \"a b\"]\n"), /Saved/)
+    done(await w.heme(["think"], "¿qué hora es?"), /^MAKE a clock/)
+    assert.deepEqual(w.calls().at(-1), ["brain", ["-p", "a b"], "¿qué hora es?"])
+    assert.ok(existsSync(join(w.data, "thinks")))
+    refused(await w.heme(["think"], " \n"), /no question/)
+    w.tool("brain", "process.exit(3)")
+    refused(await w.heme(["think"], "x"), /did not work/)
+  })
+  test("no AI is a choice", async () => {
+    done(await w.heme(["setup", "ai"], "4\n"), /simple rules/)
+    assert.ok(!existsSync(join(w.data, "thinks")))
+    refused(await w.heme(["think"], "x"), /No AI is set up/)
+    done(await w.heme(["setup", "ai"], "\n"), /AI/)
+    assert.ok(!existsSync(join(w.data, "thinks")))
+  })
+  test("the small one answers over a private socket, stays loaded, and says what is too much", async () => {
+    const { brains } = await import("../companion/lib/setup.js")
+    fake()
+    for (const one of brains) put(join(w.data, "ai", one.file), "x")
+    own(w.home)
+    done(await w.heme(["setup", "ai"], "1\n"), /Saved/)
+    assert.match((await w.heme(["check"])).out, /✓ AI +a small one that runs here/)
+    done(await w.heme(["think"], "مرحبا"), /^SAY you said مرحبا/)
+    done(await w.heme(["think"], "again"), /^SAY you said again/)
+    assert.equal(started(), 1)
+    const argv = JSON.parse(readFileSync(join(w.home, "engine.jsonl"), "utf8").split("\n")[0]), socket = argv[argv.indexOf("--host") + 1]
+    assert.ok(socket.startsWith(w.run) && !argv.includes("--port") && argv.includes("--offline"))
+    assert.equal(statSync(w.run).mode & 0o777, 0o700)
+    refused(await w.heme(["think"], "x".repeat(20_001)), /larger AI/)
+    refused(await w.heme(["think"], "full"), /larger AI/)
+    refused(await w.heme(["think"], "odd"), /strange/)
+    refused(await w.heme(["think"], "die"), /did not answer/)
+    done(await w.heme(["think"], "back"), /^SAY you said back/)
+    assert.equal(started(), 2)
+  })
+  test("one that does not start, or is not there, is said", async () => {
+    spawnSync("pkill", ["-KILL", "-u", String(user)])
+    fake("process.exit(1)"); own(w.home)
+    refused(await w.heme(["think"], "x"), /did not start/)
+    spawnSync("pkill", ["-KILL", "-u", String(user)])
+    rmSync(engine())
+    refused(await w.heme(["think"], "x"), /No AI is set up/)
+    assert.match((await w.heme(["check"])).out, /✗ AI +it is missing/)
+  })
+})
+
 test("espeak-ng speaks without any download", async () => {
   const w = world({ PATH: system })
   assert.ok(isWav((await w.heme(["voice"], "bm_george 1.2\nHello from Heme.")).bytes, 24_000) > 0.5)

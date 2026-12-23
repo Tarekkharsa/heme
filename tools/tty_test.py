@@ -247,6 +247,16 @@ esac
     a = time.time(); t.send("z"); check("keys work while requests run", t.log(r"^key 122 0") and "late" not in t.lines(), t.seen())
     t.until(lambda: os.path.exists(f"{d}/pids") and len(open(f"{d}/pids").readlines()) >= 4); t.pump(0.1); n = len(open(f"{d}/pids").readlines())
     check("four at once, the rest wait", n == 4 and len(t.log(r"^net \d+ 200 .*late", 6)) == 6, (n, t.lines()[-1500:]))
+    # It is a model too once `setup ai` left its mark, and not before.
+    thinker = script("my thinker", """case $1 in think) read -r q; case $q in *write*) echo 'This needs a larger AI than the one on this computer.'; exit 1;; *) echo "SAY you said $q";; esac;; esac\n""")
+    os.makedirs(f"{d}/data/heme-companion"); mark = f"{d}/data/heme-companion/thinks"
+    t = Fake("--no-net", "--companion", thinker, env={"XDG_DATA_HOME": f"{d}/data"}); check("a companion without an AI is no model", " powers=28 " in t.lines(), t.seen()); t.end()
+    open(mark, "w").close()
+    t = Fake("--no-net", "--companion", thinker, env={"XDG_DATA_HOME": f"{d}/data"}); check("a companion with an AI is a model", " powers=29 " in t.lines(), t.seen())
+    t.order("ask hello"); check("it answers", t.shows("SAY you said"), t.seen()); t.end()
+    t = Fake("--no-net", "--companion", thinker, env={"XDG_DATA_HOME": f"{d}/data"})
+    t.order("ask write"); check("and says why it can't", t.shows("larger AI"), t.seen()); t.end()
+    t = Fake("--no-net", "--companion", thinker, "--model", "echo mine", env={"XDG_DATA_HOME": f"{d}/data"}); t.order("ask hello"); check("a model that was named goes first", t.shows("mine"), t.seen()); t.end()
     t.send("\r"); hangs = f"{d}/hangs"
     def hang():
         if os.path.exists(hangs): os.remove(hangs)

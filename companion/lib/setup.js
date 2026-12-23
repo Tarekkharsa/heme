@@ -227,14 +227,15 @@ const engines = {
   "linux-arm64": ["ubuntu-arm64", "d8d87879ea308f4f3e6bfcd2ed2b913e39da20d1da890958607be6aa51494580", 20],
   "darwin-arm64": ["macos-arm64", "615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c", 18]
 }
-/** name, where, SHA-256, gigabytes to download, gigabytes of memory the computer should have. Smallest first. */
-const brains = [
-@@BRAINS@@
+/** `size` is gigabytes to download, `memory` gigabytes the computer should have. Smallest first. */
+export const brains = [
+  { name: "Gemma 4 E2B", file: "gemma-4-e2b-q4_0.gguf", url: "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf", sum: "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634", size: 3.4, memory: 7, note: " This computer has room for the smallest one: it understands simple sentences, and is wrong more often." },
+  { name: "Gemma 4 E4B", file: "gemma-4-e4b-q4_0.gguf", url: "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf", sum: "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee", size: 5.2, memory: 15 }
 ]
 const setupAi = async () => {
   const memory = totalmem() / 2 ** 30, fits = brains.filter((one) => one.memory <= memory), best = fits.at(-1), claude = which("claude")
   say("\nAI: what answers questions, and understands wishes in any language. Your other devices use it too, through your own circle.")
-  say(best ? `  1  A small one that runs on this computer. What you say stays with you. Downloads ${best.size} GB, once` : "  1  (This computer has too little memory for one of its own.)")
+  say(best ? `  1  A small one that runs on this computer. What you say stays with you. Downloads ${best.size} GB, once.${best.note ?? ""}` : "  1  (This computer has too little memory for one of its own.)")
   say(`  2  Claude, from Anthropic. It knows and can do much more. What you ask goes to Anthropic, under your own account${claude ? "" : " (its program, Claude Code, is not installed here)"}`)
   say("  3  A program you have, such as ollama")
   say("  4  No AI")
@@ -243,7 +244,7 @@ const setupAi = async () => {
   if (choice === "2") {
     if (!claude) return say("Install Claude Code and sign in there first. Then come back. Nothing changed.")
     // No tools, no files of a project, and nothing kept: it only answers.
-    save("think", { kind: "command", run: ["claude", "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence"] })
+    save("think", { kind: "command", run: ["claude", "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--system-prompt", "Answer exactly in the form the message asks for, and with nothing else."] })
   } else if (choice === "3") {
     const list = await words("The program and its arguments. The question comes on its stdin, and it prints the answer.\nSuch as [\"ollama\", \"run\", \"NAME\"]")
     if (!list) return
