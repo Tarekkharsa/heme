@@ -132,7 +132,14 @@ typedef struct { uint32_t age, id; char kind[16]; size_t len; char text[]; } job
 static volatile LONG thinking;
 static DWORD WINAPI think(void* with) {
   job_t* j = with; const char* why; ran_t r = run(model_command, 0, j->text, j->len, 1 << 18, 300, false, &why);
-  if (!r.started) { static const char sorry[] = "SAY The model command didn't start.\nDONE"; post(I_MODEL, j->age, 0, 0, sorry, sizeof sorry - 1); }
+  if (!r.started) { static const char sorry[] = "FAIL Its program didn't start."; post(I_MODEL, j->age, 0, 0, sorry, sizeof sorry - 1); }
+  else if (r.late || !r.ended_well) { /* its last words, or how it ended */
+    static char sorry[420]; size_t n = 5, at = 0; memcpy(sorry, "FAIL ", 5);
+    while (at < r.len && (uint8_t)r.text[at] <= ' ') at++;
+    while (at < r.len && n < 400 && r.text[at] != '\r' && r.text[at] != '\n') sorry[n++] = r.text[at++];
+    const char* how = r.late ? "It took too long and was stopped." : "Its program reported a failure."; if (n == 5 || r.late) { n = 5 + str_len(how); memcpy(sorry + 5, how, n - 5); }
+    post(I_MODEL, j->age, 0, 0, sorry, n);
+  }
   else { lines_only(r.text, &r.len); post(I_MODEL, j->age, 0, 0, r.text, r.len); }
   drop(r.text); drop(j); InterlockedExchange(&thinking, 0); return 0;
 }

@@ -100,33 +100,43 @@ static int task_pump(task_t* t, uint64_t now) {
 /* The model: any command that reads a prompt and writes a reply. */
 const char* model_command;
 enum { TEXT = 1 << 18 };
-static int to = -1, from = -1; static long model;
+static int to = -1, from = -1; static long model; static bool model_gone; static int model_status; static uint64_t model_until; /* its end is waited for that long, to know how it went */
 static char ask_text[TEXT], reply_text[TEXT]; static size_t ask_len, ask_at, reply_len;
 
 void model_start(uint32_t len) {
-  if (from >= 0) return;
+  if (model) return;
   ask_len = len < TEXT ? len : TEXT; ask_at = reply_len = 0;
   memcpy(ask_text, kernel_at(&K, K.buf), ask_len);
   const char* argv[] = {"sh", "-c", model_command, 0};
-  model = spawn("/bin/sh", argv, &to, &from, 0);
+  model_gone = false; model = spawn("/bin/sh", argv, &to, &from, 0);
   event("model asked", "");
-  static const char sorry[] = "SAY The model command didn't start.\nDONE";
+  static const char sorry[] = "FAIL Its program didn't start.";
   if (!model) ok(kernel_reply(&K, sorry, sizeof sorry - 1));
 }
 static void model_pump(uint64_t now) {
-  if (from < 0) return;
+  if (!model) return;
   if (to >= 0) {
     long r = SYS(write, to, ask_text + ask_at, ask_len - ask_at, 0);
     if (r > 0) ask_at += r;
     if (ask_at >= ask_len || (r < 0 && r != AGAIN)) shut(&to);
   }
-  for (;;) {
+  while (from >= 0) {
     long r = reply_len < TEXT ? SYS(read, from, reply_text + reply_len, TEXT - reply_len, 0) : 0;
     if (r > 0) { reply_len += r; continue; }
     if (r == AGAIN) return;
-    break;
+    shut(&to); shut(&from); model_until = now + 1000;
   }
-  shut(&to); shut(&from); retire(model, now); model = 0;
+  if (!model_gone && now < model_until) return;
+  int status = model_gone ? model_status : 0;
+  retire(model, now); model = 0;
+  if (status) {
+    /* Its last words, or how it ended. */
+    static char sorry[600]; uint32_t at = 0, n = 0; char* o = put_str(sorry, "FAIL ");
+    while (at < reply_len && (reply_text[at] == ' ' || reply_text[at] == '\n')) at++;
+    while (at < reply_len && n < 400 && reply_text[at] != '\n') { *o++ = reply_text[at++]; n++; }
+    *o = 0; if (!n) put_str(put_num(put_str(o, "Its program ended with code "), status & 127 ? 128 + (status & 127) : status >> 8 & 255), ".");
+    event("model failed", ""); ok(kernel_reply(&K, sorry, (uint32_t)str_len(sorry))); return;
+  }
   event("model answered", "");
   ok(kernel_reply(&K, reply_text, (uint32_t)reply_len));
 }
@@ -381,6 +391,7 @@ void children_pump(uint64_t now) {
   while ((pid = SYS(wait4, -1, &status, 1, 0)) > 0) {
     for (int i = 0; i < TASKS; i++) reaped(&nets[i], pid, status);
     for (int i = 0; i < HELPERS; i++) reaped(&helpers[i], pid, status);
+    if (model == pid) { model_gone = true; model_status = status; }
     reaped(&mic, pid, status); reaped(&speaker, pid, status);
   }
   for (int i = 0; i < 8; i++) if (fading[i].pid && now > fading[i].at) { slay(fading[i].pid, SIGKILL_); fading[i].pid = 0; }

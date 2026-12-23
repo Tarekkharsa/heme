@@ -198,6 +198,9 @@ start the microphone. The kernel takes the bit with any character, and every oth
 `heme_paint(h, px, stride, scale, mode)`: `scale` 1 to 6 are cells of 10x20 pixels times that; from 10 to 64 it is the width of a cell, which is twice as high.
 
 Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64.
+
+A body whose model failed replies `FAIL ` and one line that says why, best the model program's own. The person sees it, also on a
+device that only borrowed the model.
 A web request is a GET. The body never follows a redirect, keeps at most 256 KB, and gives up after 15 s.
 
 ## The hub

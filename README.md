@@ -7,6 +7,10 @@ devices act as one.
 **This is an early version.** Nobody independent has checked how safe it is, and most of it has only run in virtual
 machines, emulators and headless browsers. Keep nothing important in it. [What is tested](#what-is-tested-and-what-isnt) says exactly what.
 
+![A phone: listening, the answer from the computer, and a card that asks before a risky action](docs/img/phone.png)
+
+*A phone in a circle with a computer. It hears a wish, the computer does it, and what could do harm waits for a touch.*
+
 ## Ideas
 
 - **No apps.** There are *widgets*, small programs in Heme's own language that you ask for in words, and *plugins*, which teach
@@ -42,7 +46,7 @@ Every other way:
 | Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static) |
 | Windows 10 and 11 | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
 | Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
-| with a model | add `--model 'COMMAND'`: it gets the prompt on stdin and answers on stdout |
+| with a model | `./heme --model claude` if you have Claude Code, or `--model 'COMMAND'`: any program that reads the prompt on stdin and answers on stdout, such as `ollama run NAME` |
 | with ears, a voice and hands | add `--companion companion/heme-companion` ([setup](docs/COMPANION.md)) |
 | A PC without any other system | write `out/heme.img` to a USB stick and start from it, or [install it](docs/INSTALL-PC.md) |
 | A PC with Linux's drivers underneath | `tools/build-linux.sh`, then write `out/heme-linux-pc.img` ([more](docs/INSTALL-LINUX.md)) |
@@ -58,6 +62,10 @@ Writing an image erases the whole stick.
 3. Hold the button on the phone and talk.
 
 A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.md) says how to get that.
+
+![Widgets beside a program made for Linux](docs/img/desktop.png)
+
+*The desktop of a Linux computer: widgets, and beside them a program made for Linux, in a window that Heme places.*
 
 ## Read more
 

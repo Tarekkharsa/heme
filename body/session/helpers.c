@@ -100,14 +100,20 @@ const char* model_command; static task_t model;
 void model_start(uint32_t len) {
   if (model.pid) return;
   char* argv[] = {"sh", "-c", (char*)model_command, 0}; model.what = "model";
-  static const char sorry[] = "SAY The model command didn't start.\nDONE";
+  static const char sorry[] = "FAIL Its program didn't start.";
   if (!task_start(&model, "/bin/sh", argv, kernel_at(&K, K.buf), len, 1 << 18, 0, 0)) ok(kernel_reply(&K, sorry, sizeof sorry - 1));
   model.until = 0;
 }
 static void model_pump(uint64_t now) {
   if (!model.pid) return;
-  int r = task_pump(&model, now); if (r == BUSY && model.out >= 0) return;
+  int r = task_pump(&model, now); if (r == BUSY && model.out < 0 && !model.until) model.until = now + 1000; /* it said all, so its end comes soon */
+  if (r == BUSY) return;
   size_t n = model.len < 1 << 18 ? model.len : 1 << 18; uint8_t* text = model.got; model.got = 0;
+  if (r == DONE && model.status) { /* its last words, or how it ended */
+    char* said = strndup(text ? (char*)text : "", n); char* line = said + strspn(said, " \r\n\t"); line[strcspn(line, "\r\n")] = 0;
+    char* sorry = text_of("FAIL %.400s", *line ? line : reason(&model)); free(said); free(text);
+    task_end(&model, SIGKILL); event("model failed", ""); ok(kernel_reply(&K, sorry, (uint32_t)strlen(sorry))); free(sorry); return;
+  }
   task_end(&model, SIGKILL); ok(kernel_reply(&K, text ? text : (uint8_t*)"", (uint32_t)n)); free(text);
 }
 
