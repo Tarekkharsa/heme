@@ -5,10 +5,12 @@
 #include <sys/mman.h>
 #include <time.h>
 
-bool kernel_shape(kernel_t*, uint32_t round); /* built only when the kernel has heme_shape */
+/* Built only when the kernel has heme_shape and heme_text. */
+bool kernel_shape(kernel_t*, uint32_t round);
+bool kernel_text(kernel_t*, uint32_t* len);
 
-enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY };  /* Core.java has the same lists */
-enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX };
+enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED, NOW, BATTERY, STRAIN };  /* Core.java has the same lists */
+enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT, LOG };
 enum { ROOM = 1 << 18, WIDEST = 8192 };
 
 static kernel_t K;
@@ -41,15 +43,15 @@ FN(jboolean, boot)(JNIEnv* e, jclass c, jbyteArray saved, jbyteArray label) {
     K.arena = a; K.saved = s;
   }
   K.saved_len = copy_in(e, saved, K.saved, (uint32_t)K.saved_cap);
-  name[copy_in(e, label, name, 40)] = 0; K.name = name; K.powers = 2;
+  name[copy_in(e, label, name, 40)] = 0; K.name = name;
   return true;
 }
 /* Answers what heme_load did with the ledger, or -1 when the kernel can't start.
    The seed must be fresh each time: a restarted kernel may not repeat its random numbers. */
-FN(jint, start)(JNIEnv* e, jclass c, jbyteArray seed, jlong wall, jint zone, jint cols, jint rows, jboolean crashed, jboolean round) {
+FN(jint, start)(JNIEnv* e, jclass c, jint powers, jbyteArray seed, jlong wall, jint zone, jint cols, jint rows, jboolean crashed, jboolean round) {
   uint32_t r = 0;
   if (crashed && kernel_hopeless(&K, ms())) return -1;
-  K.seeded = copy_in(e, seed, K.seed, 32) == 32; K.zone = zone; K.cols = (uint32_t)cols; K.rows = (uint32_t)rows;
+  K.seeded = copy_in(e, seed, K.seed, 32) == 32; K.powers = (uint32_t)powers; K.zone = zone; K.cols = (uint32_t)cols; K.rows = (uint32_t)rows;
   if (!kernel_start(&K, (uint64_t)wall, crashed, &r)) return -1;
 #ifdef HEME_HAS_SHAPE
   if (round && !kernel_shape(&K, 1)) return -1;
@@ -77,6 +79,12 @@ FN(jboolean, call)(JNIEnv* e, jclass c, jint what, jint x, jint y, jint z, jbyte
     case LINK_IN: return kernel_link_in(&K, data, n);
     case NET_IN: return kernel_net_in(&K, (uint32_t)x, (uint32_t)y, data, n);
     case REPLY: return kernel_reply(&K, data, n);
+    case HEAR: { bool ok = kernel_hear(&K, data, n); memset(data, 0, n); return ok; }
+    case JOB_IN: return kernel_job_in(&K, (uint32_t)x, (uint32_t)y, data, n);
+    case UNLOCKED: return kernel_unlocked(&K, (uint32_t)x);
+    case NOW: return kernel_now(&K, (uint64_t)(uint32_t)y << 32 | (uint32_t)x);
+    case BATTERY: return kernel_battery(&K, (uint32_t)x, (uint32_t)y);
+    case STRAIN: return kernel_strain(&K, (uint32_t)x, (uint32_t)y, (uint32_t)z);
   }
   return true;
 }
@@ -89,17 +97,31 @@ FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
     case LINK_OUT: ok = kernel_link_out(&K, &n); break;
     case NET_OUT: ok = kernel_net_out(&K, &n); break;
     case OUTBOX: ok = kernel_outbox(&K, &n); break;
+    case PLAY: ok = kernel_play_out(&K, &n); break;
+    case JOB_OUT: ok = kernel_job_out(&K, &n); break;
+    case LOG: ok = kernel_log_out(&K, &n); break;
+    case TEXT:
+#ifdef HEME_HAS_TEXT
+      ok = kernel_text(&K, &n);
+#else
+      ok = true;
+#endif
+      break;
   }
   return ok ? copy_out(e, kernel_at(&K, K.buf), n) : 0;
 }
 FN(jint, tick)(JNIEnv* e, jclass c, jlong now) { uint32_t want; return kernel_tick(&K, (uint64_t)now, &want) ? (jint)want : -1; }
+/* How many ms nothing will happen by itself, or -1 after a trap. */
+FN(jint, rest)(JNIEnv* e, jclass c) { uint32_t rest; return kernel_rest(&K, &rest) ? (jint)(rest < 60000 ? rest : 60000) : -1; }
 FN(jstring, why)(JNIEnv* e, jclass c) { return (*e)->NewStringUTF(e, K.trap ? K.trap : ""); }
-FN(jlong, selftest)(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }
+#ifdef HOOKS /* only in heme-debug.apk, for body/android/debug */
+JNIEXPORT jlong JNICALL Java_os_heme_Hooks_selftest(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }
+#endif
 
-/* One row of the kernel's pixels, stretched. Its font has two sizes, so larger cells are made
+/* One row of the kernel's pixels, stretched. Its commonest letters are pictures in two sizes, so larger cells are made
    from those: 3 for each 2 with the middle one mixed, or whole pixels repeated. */
 static void stretch(uint32_t* to, const uint32_t* px, uint32_t w, uint32_t drawn, uint32_t scale) {
-  if (scale == 3) {
+  if (scale == 30) {
     for (uint32_t x = 0; x + 1 < w; x += 2) {
       uint32_t a = px[x], b = px[x + 1];
       *to++ = a; *to++ = (a & b) + (((a ^ b) & 0xfefefefeu) >> 1); *to++ = b;
@@ -112,15 +134,15 @@ static void stretch(uint32_t* to, const uint32_t* px, uint32_t w, uint32_t drawn
 }
 static void mix(uint32_t* a, const uint32_t* b, uint32_t n) { for (uint32_t i = 0; i < n; i++) a[i] = (a[i] & b[i]) + (((a[i] ^ b[i]) & 0xfefefefeu) >> 1); }
 
-/* Paints what changed and shows it. A cell is 10 by 20 pixels times `scale`. Answers 0 when
+/* Paints what changed and shows it. A cell is `cell` pixels wide and twice as high. Answers 0 when
    done, 1 when the Surface wasn't ready and everything must be drawn later, -1 after a trap. */
-FN(jint, draw)(JNIEnv* e, jclass c, jobject surface, jint left, jint top, jint scale, jint most, jboolean all) {
-  uint32_t s = (uint32_t)scale, p = s % 2 ? (s == 1 ? 1 : 2) : 2, rows, changed;
-  if (s > 3 && s % 2) p = 1;
-  uint32_t w = K.cols * 10 * p, h = K.rows * 20 * p;
+FN(jint, draw)(JNIEnv* e, jclass c, jobject surface, jint left, jint top, jint cell, jint most, jboolean all) {
+  /* The kernel draws cells of `p`, and those are stretched. 15 it draws itself: nothing smaller looks like it. */
+  uint32_t s = (uint32_t)cell, p = s == 15 ? 15 : s == 10 || (s > 30 && s % 20) ? 10 : 20, rows, changed;
+  uint32_t w = K.cols * p, h = K.rows * 2 * p;
   /* `most` is the whole screen, so that turning it needs no second buffer. */
   uint32_t room = (uint32_t)((uint64_t)(uint32_t)most * p * p / (s * s));
-  if (!kernel_pixels(&K, room > w * h ? room : w * h) || !kernel_paint(&K, w, p, 1, &rows)) return -1;
+  if (!kernel_pixels(&K, room > w * h ? room : w * h) || !kernel_paint(&K, w, p == 15 ? 15 : p / 10, 1, &rows)) return -1;
   changed = rows;
   const uint32_t* px = (const uint32_t*)kernel_at(&K, K.px);
   if (px[0] != edge) { edge = px[0]; all = true; }
@@ -128,20 +150,20 @@ FN(jint, draw)(JNIEnv* e, jclass c, jobject surface, jint left, jint top, jint s
   ANativeWindow* win = ANativeWindow_fromSurface(e, surface);
   if (!win) return 1;
   ANativeWindow_Buffer b;
-  ARect d = {0, all ? 0 : top + (int32_t)((changed >> 16) * 20 * s), ANativeWindow_getWidth(win), all ? ANativeWindow_getHeight(win) : top + (int32_t)((changed & 0xffff) * 20 * s)};
+  ARect d = {0, all ? 0 : top + (int32_t)((changed >> 16) * 2 * s), ANativeWindow_getWidth(win), all ? ANativeWindow_getHeight(win) : top + (int32_t)((changed & 0xffff) * 2 * s)};
   if (ANativeWindow_lock(win, &b, &d) < 0) { ANativeWindow_release(win); return 1; }
   /* Android may ask for more rows than were offered, when this buffer is not the last one shown. */
   int32_t wide = b.width < WIDEST ? b.width : WIDEST, x1 = left + (int32_t)(w * s / p);
   int32_t y1 = d.bottom < b.height ? d.bottom : b.height, held = -1;
   if (x1 > wide || left < 0 || top < 0) { wide = 0; } /* a size that is already out of date: the next one follows */
   for (int32_t y = d.top < 0 ? 0 : d.top; y < y1 && wide; y++) {
-    int32_t in = y - top, from = in < 0 || in >= (int32_t)(h * s / p) ? -2 : s == 3 ? in : in / (int32_t)(s / p);
+    int32_t in = y - top, from = in < 0 || in >= (int32_t)(h * s / p) ? -2 : s == 30 ? in : in / (int32_t)(s / p);
     if (from != held) {
       held = from;
       for (int32_t x = 0; x < (from == -2 ? wide : left); x++) line[x] = edge;
       if (from != -2) {
         for (int32_t x = x1; x < wide; x++) line[x] = edge;
-        if (s == 3) {
+        if (s == 30) {
           uint32_t at = (uint32_t)from / 3 * 2 + (from % 3 == 2);
           stretch(line + left, px + at * w, w, p, s);
           if (from % 3 == 1) { static uint32_t below[WIDEST]; stretch(below, px + (at + 1) * w, w, p, s); mix(line + left, below, w * 3 / 2); }

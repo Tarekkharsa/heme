@@ -1,10 +1,12 @@
 package os.heme;
 
+import android.Manifest;
 import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
@@ -51,12 +53,28 @@ public final class Heme extends Activity implements Core.Host {
         return true;
     }
 
-    @Override protected void onStart() { super.onStart(); core.host = this; core.show(); }
+    @Override protected void onStart() { super.onStart(); screen.removeCallbacks(tooLate); core.host = this; core.show(); }
     // A home screen that finishes is started anew, and the new one may be here before the old one stops.
-    @Override protected void onStop() { super.onStop(); if (core.host == this) core.hide(); }
-    @Override protected void onDestroy() { if (asking != null) asking.dismiss(); if (core.host == this) core.host = null; super.onDestroy(); }
+    @Override protected void onStop() {
+        super.onStop();
+        if (core.host != this) return;
+        screen.letGo();
+        if (proving == 0) core.hide();
+        // The question about the lock covers Heme, but the circle must be there for the answer. Not for long, though.
+        else screen.postDelayed(tooLate, 60_000);
+    }
+    @Override protected void onResume() { super.onResume(); core.front(); }
+    // Android may take seconds to say that Heme stopped, and a microphone can't wait for that.
+    @Override protected void onPause() { super.onPause(); screen.letGo(); core.covered(); }
+    @Override protected void onDestroy() {
+        proved(false);
+        screen.removeCallbacks(tooLate);
+        if (asking != null) asking.dismiss();
+        if (core.host == this) core.host = null;
+        super.onDestroy();
+    }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); handle(i); }
-    @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) fullScreen(); }
+    @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) fullScreen(); else screen.letGo(); }
     @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); screen.measureCells(); }
 
     @SuppressWarnings("deprecation")
@@ -79,7 +97,7 @@ public final class Heme extends Activity implements Core.Host {
 
     private void handle(Intent i) {
         if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) hooks(i);
+        Hooks.handle(i, core, screen); // does nothing in the app people get
         CharSequence text = null;
         if (Intent.ACTION_VIEW.equals(i.getAction())) text = i.getDataString();
         else if (Intent.ACTION_SEND.equals(i.getAction())) text = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
@@ -107,19 +125,36 @@ public final class Heme extends Activity implements Core.Host {
         asking.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
     }
 
-    /** For tools/android_test.py, and only in a debuggable build. */
-    private void hooks(Intent i) {
-        if (i.getBooleanExtra("selftest", false)) core.test();
-        if (i.getBooleanExtra("state", false)) core.describe();
-        String at = i.getStringExtra("echo");
-        if (at != null) core.echo(at);
-        String url = i.getStringExtra("fetch");
-        if (url != null) core.fetch(url);
-        String steps = i.getStringExtra("edit");
-        if (steps != null) screen.edit(steps);
-        if (i.hasExtra("round")) screen.round(i.getBooleanExtra("round", false));
+    // What the kernel asks for.
+
+    private static final int LOCK = 1, MICROPHONE = 2;
+    private int proving; // the kernel that waits for the lock, or 0
+    private final Runnable tooLate = () -> { finishActivity(LOCK); proved(false); core.hide(); };
+
+    @Override public void askMicrophone() {
+        if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MICROPHONE);
+        else core.microphone(false);
+    }
+    @Override public void onRequestPermissionsResult(int what, String[] names, int[] answers) {
+        if (what == MICROPHONE) core.microphone(answers.length > 0 && answers[0] == PackageManager.PERMISSION_GRANTED);
     }
 
+    /** Android's own question for the PIN, pattern, password, finger or face. It needs no permission and is on every version. */
+    @SuppressWarnings("deprecation")
+    @Override public void unlock(int life) {
+        proved(false);
+        proving = life;
+        KeyguardManager lock = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        Intent ask = lock == null ? null : lock.createConfirmDeviceCredentialIntent(getString(R.string.lock_title), getString(R.string.lock_text));
+        try { if (ask != null) { startActivityForResult(ask, LOCK); return; } } catch (RuntimeException e) { android.util.Log.w(Core.TAG, "no screen lock", e); }
+        proved(false);
+    }
+    @Override protected void onActivityResult(int what, int result, Intent data) { if (what == LOCK) proved(result == RESULT_OK); }
+    private void proved(boolean yes) { if (proving != 0) { core.unlocked(proving, yes); proving = 0; } }
+
+    @Override public void type() { screen.keyboard(true); }
+    @Override public void calling(boolean on) { screen.setKeepScreenOn(on); }
+    @Override public void words(String all) { screen.words(all); }
     @Override public void off() { finish(); }
     @Override public void hopeless() {
         if (isFinishing()) return;
