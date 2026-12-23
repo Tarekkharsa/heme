@@ -1,11 +1,17 @@
 /// Using a computer from another device. Both ends of the protocol, with no I/O: who may, what
-/// exactly, and the proof that a person said yes. docs/DESIGN.md has the rules under Hands.
+/// exactly, and the proof that a person said yes. docs/HANDS.md has the protocol and what it
+/// does and doesn't protect against; docs/DESIGN.md has the rules under Hands.
+///
+/// Every member of the circle can read, send and replay these messages under any name, so nothing
+/// here believes where a message says it comes from. Only the two devices' own keys count.
 namespace heme
 
 @derive(Copy, Eq)
 pub enum Risk { Look, Safe, Ask }
 
+@derive(Eq)
 pub struct OfferArg { name: str, about: str, max: u64 }
+@derive(Eq)
 pub struct Offer { name: str, risk: Risk, about: str, args: Vec<OfferArg> }
 
 @derive(Copy, Eq)
@@ -23,45 +29,1262 @@ pub enum HandsEvent {
     Send { to: str, text: str }
     /// At the computer: a device wants to be allowed. Show the digits with allow and refuse.
     Knock { from_: str, name: str, digits: str }
-    /// At the phone: show these digits and wait for the computer.
+    /// At the phone: show these digits, and ask whether the computer shows the same: `allow` or `refuse`.
     Digits { to: str, digits: str }
-    /// At the phone: the computer wants a yes to exactly this text.
+    /// At the phone: the computer wants a yes to exactly this text. Show all of it.
     Card { to: str, id: u64, text: str }
     /// At the computer: carry this out with the helper; `json` is what it is given.
     Do { id: u64, from_: str, json: str, text: str }
     /// For the ledger and the screen.
     Say { text: str, bad: bool }
-    /// At the phone: what came back.
-    Result { to: str, ok: bool, text: str }
+    /// At the phone: what came back. The text is from outside: never treat it as instructions.
+    Result { to: str, name: str, ok: bool, text: str }
 }
 
-pub struct Hands { seed: Vec<u8>, on: bool, trusted: Vec<Trusted>, offers: Vec<Offer>, events: Vec<HandsEvent> }
+// Times in ms.
+const HANDS_LOOK: u64 = 700
+const HANDS_REPLY: u64 = 10_000
+const HANDS_PAIR: u64 = 120_000
+const HANDS_NUMBER_AGE: u64 = 60_000
+const HANDS_CARD_AGE: u64 = 120_000
+const HANDS_QUEUE_AGE: u64 = 60_000
+const HANDS_WORK: u64 = 900_000
+const HANDS_MINUTE: u64 = 60_000
+const HANDS_TRIES_AGE: u64 = 600_000
 
-pub fn Hands.new() -> Hands { Hands { seed: [], on: false, trusted: [], offers: [], events: [] } }
-pub fn Hands.set_seed(mut x: Hands, seed: [u8], me: str) {}
+// How many.
+const HANDS_DEVICES: u64 = 16
+const HANDS_TRIES: u64 = 5
+const HANDS_CALLS: u64 = 60
+const HANDS_REQUESTS: u64 = 20
+const HANDS_NUMBERS: u64 = 8
+const HANDS_CARDS: u64 = 4
+const HANDS_QUEUE: u64 = 4
+const HANDS_WANTS: u64 = 8
+const HANDS_SPENT: u64 = 32
+const HANDS_NOISE: u64 = 10
+const HANDS_EVENTS: u64 = 200
+
+/// At the computer: the one device that is asking to be allowed.
+struct HandsPair { from_: str, name: str, key: [u8; 32], commit: [u8; 32], nonce: [u8; 32], transcript: [u8; 32], shown: bool, at: u64 }
+
+/// At the phone: the one computer it is asking.
+struct HandsAsking {
+    to: str, name: str, host_name: str, nonce: [u8; 32], commit: [u8; 32], key: [u8; 32], transcript: [u8; 32]
+    shown: bool, same: bool, allowed: bool, level: Level, at: u64
+}
+
+/// A computer this device may use.
+struct HandsHost {
+    id: str, name: str, key: [u8; 32], level: Level, offers: Vec<Offer>
+    /// Asking what it offers: the one-time value, whether an answer is awaited, when it was asked, when to ask next.
+    nonce: [u8; 32], asked: bool, at: u64, due: u64, pause: u64
+    /// It said that something changed while an answer was on its way.
+    again: bool
+}
+
+struct HandsOpen { number: [u8; 32], secret: [u8; 32], at: u64 }
+
+struct HandsJob { id: u64, number: [u8; 32], secret: [u8; 32], name: str, args: Vec<(str, str)>, foreign: bool, approved: bool, at: u64 }
+
+struct HandsWait { job: HandsJob, card: [u8; 32], mark: [u8; 32], text: str, at: u64 }
+
+/// What the computer remembers about a device while it runs. Never saved.
+struct HandsGuest {
+    id: str, calls: Vec<u64>, asks: Vec<u64>, numbers: Vec<HandsOpen>, spent: Vec<[u8; 32]>
+    cards: Vec<HandsWait>, queue: Vec<HandsJob>, running: Vec<HandsJob>
+}
+
+@derive(Copy, Eq)
+enum HandsStage { Called, Sent, Card, Yes, Working }
+
+/// At the phone: one deed on its way.
+struct HandsWant {
+    deed: Deed, foreign: bool, stage: HandsStage, at: u64
+    own: [u8; 32], call: [u8; 32], number: [u8; 32], secret: [u8; 32], mark: [u8; 32]
+    id: u64, card: [u8; 32], text: str
+}
+
+pub struct Hands {
+    on: bool, trusted: Vec<Trusted>, offers: Vec<Offer>, events: Vec<HandsEvent>
+    hosts: Vec<HandsHost>
+    me: str, keyed: bool, key: [u8; 32], public: [u8; 32]
+    /// Restarts so far, and this run's randomness. Without a pool nothing works.
+    boot: u64, pool: [u8; 32], ready: bool, drawn: u64, ids: u64
+    guests: Vec<HandsGuest>, wants: Vec<HandsWant>
+    // At most one of these two exists, and at most one of each.
+    pair: Vec<HandsPair>, asking: Vec<HandsAsking>
+    tries: Vec<u64>, noise: Vec<u64>
+    dirty: bool
+}
+
+pub fn Hands.new() -> Hands {
+    Hands {
+        on: false, trusted: [], offers: [], events: [], hosts: []
+        me: "", keyed: false, key: ZERO, public: ZERO
+        boot: 0, pool: ZERO, ready: false, drawn: 0, ids: 0
+        guests: [], wants: [], pair: [], asking: [], tries: [], noise: [], dirty: false
+    }
+}
+
+/// `seed` is at least 32 random bytes, fresh at every start; `me` is `Link.id`. The first seed
+/// ever also makes this device's own key. Nothing is sent or accepted before this.
+pub fn Hands.set_seed(mut x: Hands, seed: [u8], me: str) {
+    if seed.len() < 32 || !hands_id_ok(me) { return }
+    if !x.keyed {
+        x.key = std.crypto.hkdf_sha256_extract(b"heme hands 1 key", seed)
+        x.keyed = true
+        x.dirty = true
+    }
+    x.public = std.crypto.ed25519_public(x.key)
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(x.pool)
+    b.push_bytes(x.key)
+    b.push_u64_le(x.boot)
+    b.push_bytes(seed)
+    x.pool = std.crypto.hkdf_sha256_extract(b"heme hands 1 pool", b.view_of())
+    x.me = me.clone()
+    x.ready = true
+}
+
 pub fn Hands.take_events(mut x: Hands) -> Vec<HandsEvent> { std.mem.replace(mut x.events, []) }
 
+/// Whether `save()` gives something new since this was last asked. Save then, before sending
+/// anything: above all after a start, because the count of starts is part of every number.
+pub fn Hands.take_dirty(mut x: Hands) -> bool { std.mem.replace(mut x.dirty, false) }
+
+/// 32 bytes that were never used before: the pool differs at every start, the count within one.
+fn Hands.draw(mut x: Hands) -> [u8; 32] {
+    x.drawn += 1
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(x.drawn)
+    std.crypto.hmac_sha256(x.pool, b.view_of())
+}
+
+/// Ids that don't come back after a restart, and that JSON can carry exactly.
+fn Hands.next_id(mut x: Hands) -> u64 {
+    x.ids += 1
+    ((x.boot & 0xFFF_FFFF) << 24) + x.ids
+}
+
+fn Hands.say(mut x: Hands, text: str, bad: bool) { x.events.push(.Say { text: text.clone(), bad }) }
+
+/// Says something that anybody in the circle can cause, so only a few a minute. False when not said.
+fn Hands.murmur(mut x: Hands, text: str, now: u64) -> bool {
+    if x.noise.len() > HANDS_NOISE { return false }
+    x.noise.push(now)
+    if x.noise.len() > HANDS_NOISE { x.say("More messages for hands were left out: too many this minute", true) }
+    else { x.say(text, true) }
+    x.noise.len() <= HANDS_NOISE
+}
+
+// Sending and opening.
+
+fn Hands.send(mut x: Hands, to: str, kind: u8, body: [u8]) {
+    x.events.push(.Send { to: to.clone(), text: hands_wrap(kind, body) })
+}
+
+fn Hands.toward(x: Hands, to: str, key: [u8; 32]) -> HandsEnds { HandsEnds { from_: x.me.clone(), to: to.clone(), from_key: x.public, to_key: key } }
+fn Hands.back(x: Hands, from_: str, key: [u8; 32]) -> HandsEnds { HandsEnds { from_: from_.clone(), to: x.me.clone(), from_key: key, to_key: x.public } }
+
+fn Hands.send_signed(mut x: Hands, to: str, key: [u8; 32], kind: u8, said: [u8]) {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(said)
+    b.push_bytes(std.crypto.ed25519_sign_bytes(x.key, hands_statement(x.toward(to, key), kind, said)))
+    x.send(to, kind, b.view_of())
+}
+
+/// What was said in a signed message, when the signature holds between exactly these two.
+fn Hands.checked(x: Hands, from_: str, key: [u8; 32], kind: u8, body: [u8]) -> Option<Vec<u8>> {
+    if body.len() < 64 { return .None }
+    let n = body.len() - 64
+    if std.crypto.ed25519_verify_bytes(key, hands_statement(x.back(from_, key), kind, body[..n]), body[n..]) != .Valid { return .None }
+    .Some(body[..n].to_vec())
+}
+
+fn hands_numbered(number: [u8; 32], code: u8, said: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(number)
+    b.push_byte(code)
+    b.push_bytes(said)
+    b.into_vec()
+}
+
+/// Signs, then seals, so that other members of the circle can't read it. Answers the hash of
+/// what was signed.
+fn Hands.send_sealed(mut x: Hands, to: str, key: [u8; 32], secret: [u8; 32], number: [u8; 32], kind: u8, code: u8, said: [u8]) -> [u8; 32] {
+    let statement = hands_statement(x.toward(to, key), kind, hands_numbered(number, code, said))
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(said)
+    b.push_bytes(std.crypto.ed25519_sign_bytes(x.key, statement))
+    x.send(to, kind, hands_seal(secret, kind, number, code, b.view_of()))
+    std.crypto.sha256(statement)
+}
+
+/// Opens a sealed message and checks who signed it: what was said and the hash of what was signed.
+fn Hands.opened(x: Hands, from_: str, key: [u8; 32], secret: [u8; 32], kind: u8, body: [u8]) -> Option<(Vec<u8>, [u8; 32])> {
+    let plain = hands_open(secret, kind, body)?
+    if plain.len() < 64 { return .None }
+    let n = plain.len() - 64
+    let statement = hands_statement(x.back(from_, key), kind, hands_numbered(hands_key_of(body[..32]), body[32], plain[..n]))
+    if std.crypto.ed25519_verify_bytes(key, statement, plain[n..]) != .Valid { return .None }
+    .Some((plain[..n].to_vec(), std.crypto.sha256(statement)))
+}
+
+// Finding things.
+
+fn Hands.trusted_at(x: Hands, id: str) -> Option<u64> {
+    for i in 0..x.trusted.len() { if x.trusted[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn Hands.host_at(x: Hands, id: str) -> Option<u64> {
+    for i in 0..x.hosts.len() { if x.hosts[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The running record of a trusted device. Only for ids in `trusted`, so there are never many.
+fn Hands.guest(mut x: Hands, id: str) -> u64 {
+    for i in 0..x.guests.len() { if x.guests[i].id == id { return i } }
+    x.guests.push(HandsGuest { id: id.clone(), calls: [], asks: [], numbers: [], spent: [], cards: [], queue: [], running: [] })
+    x.guests.len() - 1
+}
+
+fn Hands.want_at(x: Hands, to: str, number: [u8]) -> Option<u64> {
+    for i in 0..x.wants.len() {
+        if x.wants[i].stage != .Called && x.wants[i].deed.to == to && hands_same(x.wants[i].number, number) { return .Some(i) }
+    }
+    .None
+}
+
+fn Hands.name_of(x: Hands, id: str) -> str {
+    if x.trusted_at(id) is .Some(i) { return "\"${x.trusted[i].name}\"" }
+    if x.host_at(id) is .Some(i) { return "\"${x.hosts[i].name}\"" }
+    "A device"
+}
+
 // At the computer.
-pub fn Hands.set_offers(mut x: Hands, json_lines: str) {}
-pub fn Hands.turn(mut x: Hands, on: bool) { x.on = on }
-pub fn Hands.allow(mut x: Hands, from_: str, level: Level, now: u64) {}
-pub fn Hands.refuse(mut x: Hands, from_: str) {}
-pub fn Hands.forget(mut x: Hands, id: str) {}
-pub fn Hands.finished(mut x: Hands, id: u64, ok: bool, text: str, now: u64) {}
+
+/// What this computer can do, from the `offers` helper: one JSON record per line. A line that isn't
+/// exactly right is left out and called out; of two with one name, neither counts.
+pub fn Hands.set_offers(mut x: Hands, json_lines: str) {
+    let good: Vec<Offer> = []
+    let twice: Vec<str> = []
+    let faults: Vec<str> = []
+    let size: u64 = 0
+    let n: u64 = 0
+    for line in json_lines.lines() {
+        n += 1
+        if n > 1000 {
+            faults.push("the list is too long")
+            break
+        }
+        if line.trim() == "" { continue }
+        let why = ""
+        let o = Offer { name: "", risk: .Ask, about: "", args: [] }
+        try { o = hands_read_offer(line)? } catch { HandsBad { why: said } => { why = said.clone() } }
+        if why == "" {
+            let b = std.bytes.Bytes.new()
+            hands_put_offer(mut b, o)
+            if hands_find_offer(good, o.name) is .Some(_) || twice.contains(o.name) {
+                twice.push(o.name.clone())
+                why = "there are two actions called ${o.name}, so neither counts"
+            }
+            else if good.len() >= HANDS_OFFER_COUNT || size + b.len() > HANDS_OFFERS_ALL { why = "there are too many actions" }
+            else {
+                size += b.len()
+                good.push(move o)
+            }
+        }
+        if why != "" { faults.push("line $n: $why") }
+    }
+    good.retain { o => !twice.contains(o.name) }
+    if good == x.offers { return }
+    for i in 0..std.num.min(faults.len(), 5) { x.say("An action was left out of the offers, ${faults[i]}", true) }
+    x.offers = move good
+    x.tell_news()
+}
+
+/// Lets the devices know that something changed here, so that they ask again.
+fn Hands.tell_news(mut x: Hands) {
+    if !x.ready { return }
+    for i in 0..x.trusted.len() {
+        let to = x.trusted[i].id.clone()
+        x.send(to, HANDS_NEWS, [])
+    }
+}
+
+/// Turns hands on or off, by a person at the computer. Off drops everything at once.
+pub fn Hands.turn(mut x: Hands, on: bool) {
+    if x.on == on { return }
+    x.on = on
+    x.dirty = true
+    if on {
+        x.tries = []
+        x.say("Hands is on: devices you allowed can use this computer", false)
+    } else {
+        x.drop_work("hands was turned off")
+        x.drop_pair(4)
+        x.say("Hands is off", false)
+    }
+    x.tell_news()
+}
+
+/// Drops all that any device started or waits for. Answers whether there was anything.
+fn Hands.drop_work(mut x: Hands, why: str) -> bool {
+    let had = false
+    for g in 0..x.guests.len() { if x.drop_guest(g, why) { had = true } }
+    had
+}
+
+fn Hands.drop_guest(mut x: Hands, g: u64, why: str) -> bool {
+    let id = x.guests[g].id.clone()
+    // A deed that was announced but not picked up yet must not start any more.
+    x.events.retain { e => if e is .Do { from_, .. } { from_ != id } else { true } }
+    x.guests[g].numbers = []
+    let gone: Vec<HandsJob> = std.mem.replace(mut x.guests[g].running, [])
+    for j in std.mem.replace(mut x.guests[g].queue, []) { gone.push(j.clone()) }
+    for w in std.mem.replace(mut x.guests[g].cards, []) { gone.push(w.job.clone()) }
+    for j in gone { x.answer(id, j, 5, why) }
+    gone.len() > 0
+}
+
+fn Hands.drop_pair(mut x: Hands, code: u8) {
+    if x.pair.len() == 0 { return }
+    let to = x.pair[0].from_.clone()
+    let commit = x.pair[0].commit
+    x.pair = []
+    x.events.retain { e => !(e is .Knock { .. }) }
+    x.no_pair(to, commit, code)
+}
+
+fn Hands.no_pair(mut x: Hands, to: str, commit: [u8; 32], code: u8) {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(commit)
+    b.push_byte(code)
+    x.send(to, HANDS_NO_PAIR, b.view_of())
+}
+
+/// At the computer: a person pressed allow under the digits, or gave a device they allowed
+/// earlier another level. At the phone: the person says that both screens show the same digits;
+/// there `level` means nothing. Never call this without a touch or a key.
+pub fn Hands.allow(mut x: Hands, from_: str, level: Level, now: u64) {
+    x.expire(now)
+    if x.asking.len() > 0 && x.asking[0].to == from_ && x.asking[0].shown {
+        if less(now, x.asking[0].at) < HANDS_LOOK {
+            x.say("Compare the digits first", true)
+            return
+        }
+        x.asking[0].same = true
+        x.join_host(now)
+        return
+    }
+    if x.pair.len() > 0 && x.pair[0].from_ == from_ && x.pair[0].shown {
+        if !x.on { return }
+        // The digits could have changed under the finger.
+        if less(now, x.pair[0].at) < HANDS_LOOK {
+            x.say("Compare the digits first, then allow", true)
+            return
+        }
+        if level == .None {
+            x.refuse(from_)
+            return
+        }
+        let p = x.pair[0].clone()
+        let t = x.trusted_at(from_)
+        if t is .Some(i) {
+            if !hands_same(x.trusted[i].key, p.key) {
+                x.drop_pair(3)
+                return
+            }
+            x.trusted[i].level = level
+            x.trusted[i].name = p.name.clone()
+        } else {
+            if x.trusted.len() >= HANDS_DEVICES {
+                x.say("There are already $HANDS_DEVICES devices: forget one first", true)
+                x.drop_pair(4)
+                return
+            }
+            x.trusted.push(Trusted { id: from_.clone(), name: p.name.clone(), key: p.key, level })
+        }
+        x.pair = []
+        x.dirty = true
+        let b = std.bytes.Bytes.new()
+        b.push_byte(hands_level_code(level))
+        b.push_bytes(p.transcript)
+        x.send_signed(from_, p.key, HANDS_ALLOWED, b.view_of())
+        x.say("Allowed \"${p.name}\" to use this computer: ${hands_level_words(level)}", false)
+        return
+    }
+    let .Some(i) = x.trusted_at(from_) else { return }
+    if x.trusted[i].level == level { return }
+    x.trusted[i].level = level
+    x.dirty = true
+    let g = x.guest(from_)
+    let _ = x.drop_guest(g, "the level of this device changed")
+    let name = x.name_of(from_)
+    x.say("$name now has another level: ${hands_level_words(level)}", false)
+    x.send(from_, HANDS_NEWS, [])
+}
+
+fn hands_level_words(l: Level) -> str {
+    match l {
+        .None => "nothing at all", .Look => "only looking"
+        .Act => "looking and safe actions", .Ask => "everything offered, risky actions with a yes each time"
+    }
+}
+
+/// At the computer: not this device. At the phone: the digits differ, or never mind.
+pub fn Hands.refuse(mut x: Hands, from_: str) {
+    if x.pair.len() > 0 && x.pair[0].from_ == from_ {
+        let name = x.pair[0].name.clone()
+        x.drop_pair(4)
+        x.say("Refused \"$name\"", false)
+    }
+    if x.asking.len() > 0 && x.asking[0].to == from_ {
+        x.drop_asking(6)
+        x.say("Not connected: you said the digits differ or stopped asking", false)
+    }
+}
+
+/// Takes a device's right away, or forgets a computer, at once and for good.
+pub fn Hands.forget(mut x: Hands, id: str) {
+    let name = x.name_of(id)
+    if x.pair.len() > 0 && x.pair[0].from_ == id { x.drop_pair(4) }
+    if x.asking.len() > 0 && x.asking[0].to == id { x.drop_asking(6) }
+    if x.trusted_at(id) is .Some(_) {
+        let g = x.guest(id)
+        let _ = x.drop_guest(g, "this device was forgotten")
+        x.guests.retain { v => v.id != id }
+        x.trusted.retain { v => v.id != id }
+        x.dirty = true
+        x.say("Forgot $name: it can't use this computer any more", false)
+    }
+    if x.host_at(id) is .Some(_) {
+        let i = x.wants.len()
+        while i > 0 {
+            i -= 1
+            if x.wants[i].deed.to == id { x.settle(i, false, "that computer was forgotten") }
+        }
+        x.hosts.retain { v => v.id != id }
+        x.dirty = true
+        x.say("Forgot the computer $name", false)
+    }
+}
+
+/// Whether deed `id` is still wanted. After a stop it isn't, and its helper must be ended.
+pub fn Hands.doing(x: Hands, id: u64) -> bool {
+    for g in x.guests { for j in g.running { if j.id == id { return true } } }
+    false
+}
+
+/// The helper is done with deed `id`. Answers to deeds that were stopped are dropped.
+pub fn Hands.finished(mut x: Hands, id: u64, ok: bool, text: str, now: u64) {
+    x.expire(now)
+    for g in 0..x.guests.len() {
+        if x.guests[g].running.len() == 0 || x.guests[g].running[0].id != id { continue }
+        let j = x.guests[g].running[0].clone()
+        let who = x.guests[g].id.clone()
+        x.guests[g].running = []
+        let name = x.name_of(who)
+        x.answer(who, j, if ok { 3 } else { 4 }, text)
+        x.say("${if ok { "Done" } else { "Failed" }} for $name: ${j.name}", !ok)
+        x.start(g, now)
+        return
+    }
+}
+
+/// Tells a device what became of its request. Each code goes out at most once for a number.
+/// 1 accepted, 2 refused, 3 done, 4 failed, 5 cancelled.
+fn Hands.answer(mut x: Hands, to: str, j: HandsJob, code: u8, text: str) {
+    let .Some(t) = x.trusted_at(to) else { return }
+    let key = x.trusted[t].key
+    let _ = x.send_sealed(to, key, j.secret, j.number, HANDS_ANSWER, code, hands_clean_text(text, HANDS_RESULT))
+}
+
+fn Hands.turn_down(mut x: Hands, g: u64, j: HandsJob, why: str) {
+    let who = x.guests[g].id.clone()
+    let name = x.name_of(who)
+    let what = if hands_word(j.name) { j.name.clone() } else { "something without a proper name" }
+    x.answer(who, j, 2, why)
+    x.say("Refused $name $what: $why", true)
+}
+
+fn Hands.enqueue(mut x: Hands, g: u64, move j: HandsJob, now: u64) {
+    if x.guests[g].queue.len() >= HANDS_QUEUE {
+        x.turn_down(g, j, "too many deeds are waiting already")
+        return
+    }
+    let who = x.guests[g].id.clone()
+    x.answer(who, j, 1, "")
+    j.at = now
+    x.guests[g].queue.push(move j)
+    x.start(g, now)
+}
+
+/// Starts the next deed of a device when none is running. The list or the level may have changed
+/// while it waited, so it is held against them again.
+fn Hands.start(mut x: Hands, g: u64, now: u64) {
+    while x.on && x.guests[g].running.len() == 0 && x.guests[g].queue.len() > 0 {
+        let j = x.guests[g].queue[0].clone()
+        x.guests[g].queue.drop_front(1)
+        let (risk, why) = x.verdict(g, j)
+        if why == "" && risk == .Ask && !j.approved { why = "it needs a yes now, so ask again" }
+        if why != "" {
+            x.turn_down(g, j, why)
+            continue
+        }
+        j.id = x.next_id()
+        j.at = now
+        let who = x.guests[g].id.clone()
+        let text = "${x.name_of(who)}: ${hands_record(j.name, j.args)}"
+        x.events.push(.Do { id: j.id, from_: move who, json: hands_json_deed(j.id, j.name, j.args), text: text.clone() })
+        x.say("Doing for $text", false)
+        x.guests[g].running.push(move j)
+    }
+}
+
+/// How risky a deed is for this device, or why it may not.
+fn Hands.verdict(x: Hands, g: u64, j: HandsJob) -> (Risk, str) {
+    let (risk, why) = hands_judge(x.offers, j.name, j.args)
+    if j.foreign { risk = .Ask }
+    let .Some(t) = x.trusted_at(x.guests[g].id) else { return (.Ask, "this device isn't allowed") }
+    if why == "" && !hands_may(x.trusted[t].level, risk) {
+        why = if j.foreign { "it was planned after reading text from outside, and this device may not do risky things" } else { "this device may not do that here" }
+    }
+    (risk, why)
+}
 
 // At the phone.
-pub fn Hands.knock(mut x: Hands, to: str, my_name: str, now: u64) {}
-pub fn Hands.want(mut x: Hands, deed: Deed, foreign: bool, now: u64) {}
-/// The person touched the card. Never call this for something that was only said.
-pub fn Hands.yes(mut x: Hands, id: u64, now: u64) {}
-pub fn Hands.no(mut x: Hands, id: u64, now: u64) {}
+
+/// Asks a computer to be allowed. Shown there as `my_name`, once both have the six digits.
+pub fn Hands.knock(mut x: Hands, to: str, my_name: str, now: u64) {
+    x.expire(now)
+    if !x.ready || !hands_id_ok(to) || to == x.me { return }
+    if x.pair.len() > 0 {
+        x.say("Another device is asking to use this one: answer that first", true)
+        return
+    }
+    if x.host_at(to) is .None && x.hosts.len() >= HANDS_DEVICES {
+        x.say("This device already uses $HANDS_DEVICES computers: forget one first", true)
+        return
+    }
+    x.drop_asking(6)
+    let name = hands_clean_name(my_name)
+    let nonce = x.draw()
+    let commit = hands_commit(x.me, to, name, x.public, nonce)
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(x.public)
+    put_text(mut b, name)
+    b.push_bytes(commit)
+    x.send(to, HANDS_KNOCK, b.view_of())
+    x.asking = [HandsAsking {
+        to: to.clone(), name: move name, host_name: "", nonce, commit, key: ZERO, transcript: ZERO
+        shown: false, same: false, allowed: false, level: .None, at: now
+    }]
+    x.say("Asked a computer to let this device use it", false)
+}
+
+fn Hands.drop_asking(mut x: Hands, code: u8) {
+    if x.asking.len() == 0 { return }
+    let to = x.asking[0].to.clone()
+    let commit = x.asking[0].commit
+    x.asking = []
+    x.events.retain { e => !(e is .Digits { .. }) }
+    x.no_pair(to, commit, code)
+}
+
+/// The computer is trusted here once it said yes and the person said the digits are the same.
+fn Hands.join_host(mut x: Hands, now: u64) {
+    if x.asking.len() == 0 || !x.asking[0].same || !x.asking[0].allowed { return }
+    let a = x.asking[0].clone()
+    x.asking = []
+    x.hosts.retain { h => h.id != a.to }
+    x.hosts.push(HandsHost { id: a.to.clone(), name: a.host_name.clone(), key: a.key, level: a.level, offers: [], nonce: ZERO, asked: false, at: now, due: now, pause: 0, again: false })
+    x.dirty = true
+    x.say("This device may now use \"${a.host_name}\": ${hands_level_words(a.level)}", false)
+    x.greet_hosts(now)
+}
+
+/// Asks computers what they offer: after a start, when one says that something changed, and now
+/// and then while there is no answer.
+fn Hands.greet_hosts(mut x: Hands, now: u64) {
+    if !x.ready { return }
+    for i in 0..x.hosts.len() {
+        if x.hosts[i].asked || now < x.hosts[i].due { continue }
+        let nonce = x.draw()
+        x.hosts[i].nonce = nonce
+        x.hosts[i].asked = true
+        x.hosts[i].at = now
+        x.hosts[i].pause = std.num.min(std.num.max(x.hosts[i].pause * 2, 30_000), 300_000)
+        x.hosts[i].due = now + x.hosts[i].pause
+        let to = x.hosts[i].id.clone()
+        let key = x.hosts[i].key
+        x.send_signed(to, key, HANDS_CALL, hands_call(1, nonce))
+    }
+}
+
+fn hands_call(what: u8, value: [u8; 32]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(what)
+    b.push_bytes(value)
+    b.into_vec()
+}
+
+/// Asks a computer to do something. `foreign` says that text from outside had a part in planning
+/// it: then it needs a card whatever it is.
+pub fn Hands.want(mut x: Hands, deed: Deed, foreign: bool, now: u64) {
+    x.expire(now)
+    let host = x.host_at(deed.to)
+    let args = deed.args.clone()
+    let why = ""
+    if !x.ready { why = "this device has no key yet" }
+    else if host is .None { why = "this device isn't allowed to use that computer: connect them first" }
+    else if x.wants.len() >= HANDS_WANTS { why = "too many deeds are on their way already" }
+    else { why = hands_deed_fault(deed.name, args) }
+    let .Some(h) = host else {
+        x.fail_want(deed.to, deed.name, why)
+        return
+    }
+    if why != "" {
+        x.fail_want(deed.to, deed.name, why)
+        return
+    }
+    if hands_find_offer(x.hosts[h].offers, deed.name) is .Some(o) { args = hands_in_order(x.hosts[h].offers[o], args) }
+    let own = x.draw()
+    let call = std.crypto.x25519_public(own)
+    let key = x.hosts[h].key
+    x.say("Asking ${x.name_of(deed.to)}: ${hands_record(deed.name, args)}", false)
+    x.wants.push(HandsWant {
+        deed: Deed { to: deed.to.clone(), name: deed.name.clone(), args: move args }, foreign, stage: .Called, at: now
+        own, call, number: ZERO, secret: ZERO, mark: ZERO, id: 0, card: ZERO, text: ""
+    })
+    x.send_signed(deed.to, key, HANDS_CALL, hands_call(0, call))
+}
+
+fn Hands.fail_want(mut x: Hands, to: str, name: str, why: str) {
+    x.say("Not asked: $why", true)
+    x.events.push(.Result { to: to.clone(), name: name.clone(), ok: false, text: why.clone() })
+}
+
+/// Ends a deed on this side and says what came of it.
+fn Hands.settle(mut x: Hands, i: u64, ok: bool, text: str) {
+    let to = x.wants[i].deed.to.clone()
+    let what = x.wants[i].deed.name.clone()
+    let id = x.wants[i].id
+    // A card nobody has seen yet must not appear for a deed that is over.
+    x.events.retain { e => if e is .Card { id: c, .. } { c != id } else { true } }
+    let _ = x.wants.remove(i) catch { std.NotFound { .. } => return }
+    let name = x.name_of(to)
+    x.say(if ok { "$name did $what" } else { "$name didn't do $what" }, !ok)
+    x.events.push(.Result { to: move to, name: move what, ok, text: text.clone() })
+}
+
+/// The person touched the card. Never call this for something that was only said. A card must
+/// have been on the screen for a moment before a touch counts.
+pub fn Hands.yes(mut x: Hands, id: u64, now: u64) {
+    x.expire(now)
+    for i in 0..x.wants.len() {
+        if x.wants[i].stage != .Card || x.wants[i].id != id { continue }
+        if less(now, x.wants[i].at) < HANDS_LOOK {
+            x.say("Read the card first, then say yes", true)
+            return
+        }
+        let to = x.wants[i].deed.to.clone()
+        let .Some(h) = x.host_at(to) else { return }
+        let key = x.hosts[h].key
+        let b = std.bytes.Bytes.new()
+        b.push_bytes(x.wants[i].card)
+        b.push_bytes(x.wants[i].mark)
+        b.push_bytes(std.crypto.sha256(std.bytes.of_str(x.wants[i].text)))
+        let secret = x.wants[i].secret
+        let number = x.wants[i].number
+        x.wants[i].stage = .Yes
+        x.wants[i].at = now
+        let _ = x.send_sealed(to, key, secret, number, HANDS_YES, 0, b.view_of())
+        x.say("You said yes to ${hands_record(x.wants[i].deed.name, x.wants[i].deed.args)}", false)
+        return
+    }
+}
+
+pub fn Hands.no(mut x: Hands, id: u64, now: u64) {
+    x.expire(now)
+    for i in 0..x.wants.len() {
+        if x.wants[i].stage != .Card || x.wants[i].id != id { continue }
+        x.decline(i)
+        x.settle(i, false, "you said no")
+        return
+    }
+}
+
+fn Hands.decline(mut x: Hands, i: u64) {
+    let to = x.wants[i].deed.to.clone()
+    let .Some(h) = x.host_at(to) else { return }
+    let key = x.hosts[h].key
+    let secret = x.wants[i].secret
+    let number = x.wants[i].number
+    let card = x.wants[i].card
+    let _ = x.send_sealed(to, key, secret, number, HANDS_NO, 0, card)
+}
+
 /// What a computer offers this device, once known.
-pub fn Hands.offered(x: Hands, by: str) -> Vec<Offer> { [] }
+pub fn Hands.offered(x: Hands, by: str) -> Vec<Offer> {
+    if x.host_at(by) is .Some(i) { return x.hosts[i].offers.clone() }
+    []
+}
 
 // Both.
-/// A peer's message of kind "hands", and the answer to one of ours.
-pub fn Hands.receive(mut x: Hands, from_: str, from_name: str, text: str, now: u64) {}
-pub fn Hands.stop(mut x: Hands, now: u64) {}
-pub fn Hands.tick(mut x: Hands, now: u64) {}
-pub fn Hands.save(x: Hands) -> Vec<u8> { [] }
-pub fn load_hands(raw: [u8]) -> Option<Hands> { .None }
+
+/// A peer's message of kind "hands", and the answer to one of ours. Any text is safe here.
+pub fn Hands.receive(mut x: Hands, from_: str, from_name: str, text: str, now: u64) {
+    x.expire(now)
+    if !x.ready || from_ == x.me || !hands_id_ok(from_) || x.events.len() >= HANDS_EVENTS { return }
+    let .Some(raw) = hands_unwrap(text) else { return }
+    let body: [u8] = raw[1..]
+    match raw[0] {
+        HANDS_KNOCK => x.on_knock(from_, body, now)
+        HANDS_REVEAL => x.on_reveal(from_, body, now)
+        HANDS_CALL => x.on_call(from_, body, now)
+        HANDS_REQUEST => { if x.on { x.on_request(from_, body, now) } }
+        HANDS_YES => { if x.on { x.on_verdict(from_, body, true, now) } }
+        HANDS_NO => { if x.on { x.on_verdict(from_, body, false, now) } }
+        HANDS_STOP => x.on_stop(hands_clean_name(from_name), now)
+        HANDS_NONCE => x.on_nonce(from_, hands_clean_name(from_name), body, now)
+        HANDS_ALLOWED => x.on_allowed(from_, body, now)
+        HANDS_NO_PAIR => x.on_no_pair(from_, body)
+        HANDS_NUMBER => x.on_number(from_, body, now)
+        HANDS_OFFERS => x.on_offers(from_, body)
+        HANDS_CARD => x.on_card(from_, body, now)
+        HANDS_ANSWER => x.on_answer(from_, body, now)
+        HANDS_GONE => x.on_gone(from_, body)
+        HANDS_NEWS => {
+            if x.host_at(from_) is .Some(i) {
+                x.hosts[i].due = std.num.max(now, x.hosts[i].at + 5_000)
+                x.hosts[i].again = x.hosts[i].asked
+            }
+            x.greet_hosts(now)
+        }
+        _ => ()
+    }
+}
+
+// Pairing, at the computer.
+
+fn Hands.on_knock(mut x: Hands, from_: str, body: [u8], now: u64) {
+    let r = std.bytes.Reader.new(body)
+    let .Some(key) = get_mark(mut r) else { return }
+    let .Some(given) = get_text(mut r) else { return }
+    let .Some(commit) = get_mark(mut r) else { return }
+    // The name goes under the commitment as it is shown, so it must arrive clean.
+    if r.remaining() != 0 || given != hands_clean_name(given) || hands_same(key, x.public) { return }
+    if !x.on {
+        let _ = x.murmur("\"$given\" asked to use this computer, but hands is off", now)
+        return
+    }
+    if x.pair.len() > 0 && hands_same(x.pair[0].commit, commit) { return }
+    if x.pair.len() > 0 || x.asking.len() > 0 {
+        x.no_pair(from_, commit, 1)
+        return
+    }
+    if x.trusted_at(from_) is .Some(i) {
+        if !hands_same(x.trusted[i].key, key) {
+            let _ = x.murmur("Something with another key asked to be ${x.name_of(from_)}. If that device was set up anew, forget it here first", now)
+            x.no_pair(from_, commit, 3)
+            return
+        }
+    }
+    // Counted here and not when digits are shown: whoever sees this side's number knows what the
+    // digits will be, and could otherwise start over until it likes them.
+    if x.tries.len() >= HANDS_TRIES {
+        let _ = x.murmur("Too many devices asked to use this computer. Turn hands off and on to go on, or wait ten minutes", now)
+        x.no_pair(from_, commit, 2)
+        return
+    }
+    x.tries.push(now)
+    let nonce = x.draw()
+    x.pair = [HandsPair { from_: from_.clone(), name: move given, key, commit, nonce, transcript: ZERO, shown: false, at: now }]
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(x.public)
+    b.push_bytes(nonce)
+    b.push_bytes(commit)
+    x.send_signed(from_, key, HANDS_NONCE, b.view_of())
+}
+
+fn Hands.on_reveal(mut x: Hands, from_: str, body: [u8], now: u64) {
+    if x.pair.len() == 0 || x.pair[0].from_ != from_ || x.pair[0].shown { return }
+    let p = x.pair[0].clone()
+    let .Some(said) = x.checked(from_, p.key, HANDS_REVEAL, body) else { return }
+    // This side's number is under the signature too, or an old conversation could be played again.
+    if said.len() != 64 || !hands_same(said[32..], p.nonce) { return }
+    let nonce = hands_key_of(said[..32])
+    if !hands_same(hands_commit(from_, x.me, p.name, p.key, nonce), p.commit) {
+        x.drop_pair(4)
+        x.say("\"${p.name}\" changed its number while connecting, so it was refused", true)
+        return
+    }
+    let transcript = hands_transcript(from_, x.me, p.name, p.key, x.public, nonce, p.nonce)
+    x.pair[0].transcript = transcript
+    x.pair[0].shown = true
+    x.pair[0].at = now
+    let shown = p.name.clone()
+    for t in x.trusted {
+        if !hands_same(t.key, p.key) && hands_skeleton(t.name) == hands_skeleton(p.name) {
+            shown = "${p.name} (careful: another device, called ${t.name}, is already allowed)"
+        }
+    }
+    x.say("\"$shown\" asks to use this computer", false)
+    x.events.push(.Knock { from_: from_.clone(), name: move shown, digits: hands_digits(transcript) })
+}
+
+/// Either side gives up. Unsigned: all it can do is end an attempt.
+fn Hands.on_no_pair(mut x: Hands, from_: str, body: [u8]) {
+    if body.len() != 33 { return }
+    if x.pair.len() > 0 && x.pair[0].from_ == from_ && hands_same(x.pair[0].commit, body[..32]) {
+        let name = x.pair[0].name.clone()
+        x.pair = []
+        x.events.retain { e => !(e is .Knock { .. }) }
+        x.say("\"$name\" stopped asking to use this computer", false)
+    }
+    if x.asking.len() > 0 && x.asking[0].to == from_ && hands_same(x.asking[0].commit, body[..32]) {
+        x.asking = []
+        x.events.retain { e => !(e is .Digits { .. }) }
+        x.say(match body[32] {
+            1 => "That computer is busy connecting another device: try again in a moment"
+            2 => "That computer had too many attempts: turn hands off and on there, or wait ten minutes"
+            3 => "That computer knows this device by another key: forget it there first"
+            _ => "That computer didn't allow this device"
+        }, true)
+    }
+}
+
+// Pairing, at the phone.
+
+fn Hands.on_nonce(mut x: Hands, from_: str, name: str, body: [u8], now: u64) {
+    if x.asking.len() == 0 || x.asking[0].to != from_ || x.asking[0].shown || body.len() != 160 { return }
+    let key = hands_key_of(body[..32])
+    if !hands_same(x.asking[0].commit, body[64..96]) || hands_same(key, x.public) { return }
+    let .Some(said) = x.checked(from_, key, HANDS_NONCE, body) else { return }
+    if x.host_at(from_) is .Some(i) {
+        if !hands_same(x.hosts[i].key, key) {
+            x.drop_asking(6)
+            x.say("Something with another key answered as ${x.name_of(from_)}. If that computer was set up anew, forget it here first", true)
+            return
+        }
+    }
+    let a = x.asking[0].clone()
+    let transcript = hands_transcript(x.me, from_, a.name, x.public, key, a.nonce, hands_key_of(said[32..64]))
+    x.asking[0].key = key
+    x.asking[0].host_name = name.clone()
+    x.asking[0].transcript = transcript
+    x.asking[0].shown = true
+    x.asking[0].at = now
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(a.nonce)
+    b.push_bytes(said[32..64])
+    x.send_signed(from_, key, HANDS_REVEAL, b.view_of())
+    x.events.push(.Digits { to: from_.clone(), digits: hands_digits(transcript) })
+}
+
+fn Hands.on_allowed(mut x: Hands, from_: str, body: [u8], now: u64) {
+    if x.asking.len() == 0 || x.asking[0].to != from_ || !x.asking[0].shown || x.asking[0].allowed { return }
+    let .Some(said) = x.checked(from_, x.asking[0].key, HANDS_ALLOWED, body) else { return }
+    if said.len() != 33 || !hands_same(x.asking[0].transcript, said[1..]) { return }
+    let .Some(level) = hands_level_of(said[0]) else { return }
+    x.asking[0].level = level
+    x.asking[0].allowed = true
+    if !x.asking[0].same { x.say("The computer said yes. Say here too that both show the same digits", false) }
+    x.join_host(now)
+}
+
+// Requests, at the computer.
+
+/// A device wants a one-time number for a deed, or to know what is offered.
+fn Hands.on_call(mut x: Hands, from_: str, body: [u8], now: u64) {
+    let known = x.trusted_at(from_)
+    if !x.on || known is .None {
+        // Asking what is offered happens by itself and isn't worth a line.
+        if body.len() == 97 && body[0] == 0 {
+            let _ = x.murmur("${x.name_of(from_)} wanted to use this computer, but ${if x.on { "isn't allowed" } else { "hands is off" }}", now)
+        }
+        return
+    }
+    let .Some(t) = known else { return }
+    let key = x.trusted[t].key
+    let level = x.trusted[t].level
+    let .Some(said) = x.checked(from_, key, HANDS_CALL, body) else {
+        let _ = x.murmur("A message that claimed to be from ${x.name_of(from_)} wasn't signed by it", now)
+        return
+    }
+    if said.len() != 33 || said[0] > 1 { return }
+    let call = hands_key_of(said[1..])
+    let g = x.guest(from_)
+    if x.guests[g].calls.len() >= HANDS_CALLS {
+        let _ = x.murmur("${x.name_of(from_)} asks too often, so it has to wait", now)
+        return
+    }
+    x.guests[g].calls.push(now)
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(call)
+    if said[0] == 1 {
+        b.push_byte(hands_level_code(level))
+        let n: u32 = 0
+        for o in x.offers { if hands_may(level, o.risk) { n += 1 } }
+        b.push_u32_le(n)
+        for o in x.offers { if hands_may(level, o.risk) { hands_put_offer(mut b, o) } }
+        x.send_signed(from_, key, HANDS_OFFERS, b.view_of())
+        return
+    }
+    let own = x.draw()
+    let number = std.crypto.x25519_public(own)
+    let .Some(secret) = hands_secret(own, call, call, number) else { return }
+    if x.guests[g].numbers.len() >= HANDS_NUMBERS { x.guests[g].numbers.drop_front(1) }
+    x.guests[g].numbers.push(HandsOpen { number, secret, at: now })
+    b.push_bytes(number)
+    x.send_signed(from_, key, HANDS_NUMBER, b.view_of())
+}
+
+fn Hands.on_request(mut x: Hands, from_: str, body: [u8], now: u64) {
+    let .Some(t) = x.trusted_at(from_) else { return }
+    if body.len() < 33 || body[32] != 0 { return }
+    let key = x.trusted[t].key
+    let number = hands_key_of(body[..32])
+    let g = x.guest(from_)
+    let at: u64 = 0
+    while at < x.guests[g].numbers.len() && !hands_same(x.guests[g].numbers[at].number, number) { at += 1 }
+    if at == x.guests[g].numbers.len() {
+        for s in x.guests[g].spent {
+            if hands_same(s, number) {
+                let _ = x.murmur("A request from ${x.name_of(from_)} came twice. It was done at most once", now)
+                return
+            }
+        }
+        if x.murmur("A request from ${x.name_of(from_)} had a number that isn't valid any more", now) { x.send_signed(from_, key, HANDS_GONE, number) }
+        return
+    }
+    let secret = x.guests[g].numbers[at].secret
+    let .Some(got) = x.opened(from_, key, secret, HANDS_REQUEST, body) else {
+        let _ = x.murmur("A request that claimed to be from ${x.name_of(from_)} wasn't signed by it", now)
+        return
+    }
+    // From here on it is really that device, and the number is used up whatever comes of it.
+    let _ = x.guests[g].numbers.remove(at) catch { std.NotFound { .. } => return }
+    if x.guests[g].spent.len() >= HANDS_SPENT { x.guests[g].spent.drop_front(1) }
+    x.guests[g].spent.push(number)
+    let j = HandsJob { id: 0, number, secret, name: "", args: [], foreign: true, approved: false, at: now }
+    if x.guests[g].asks.len() >= HANDS_REQUESTS {
+        x.turn_down(g, j, "too many requests this minute")
+        return
+    }
+    x.guests[g].asks.push(now)
+    let .Some(asked) = hands_get_deed(got.0) else {
+        x.turn_down(g, j, "the request makes no sense")
+        return
+    }
+    j.name = asked.name.clone()
+    j.args = asked.args.clone()
+    j.foreign = asked.foreign
+    let (risk, why) = x.verdict(g, j)
+    let text = ""
+    if why == "" && risk == .Ask {
+        text = hands_card_text(j.name, j.args, j.foreign)
+        if text.len() > HANDS_CARD_TEXT { why = "it is too long to show whole on a card" }
+        else if x.guests[g].cards.len() >= HANDS_CARDS { why = "too many cards are waiting already" }
+    }
+    if why != "" {
+        x.turn_down(g, j, why)
+        return
+    }
+    if risk != .Ask {
+        x.enqueue(g, move j, now)
+        return
+    }
+    let card = x.draw()
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(card)
+    b.push_bytes(got.1)
+    put_text(mut b, text)
+    let _ = x.send_sealed(from_, key, j.secret, number, HANDS_CARD, 0, b.view_of())
+    x.say("${x.name_of(from_)} asks for ${hands_record(j.name, j.args)}. It waits for a yes on that device", false)
+    x.guests[g].cards.push(HandsWait { job: move j, card, mark: got.1, text: move text, at: now })
+}
+
+/// The yes or no to a card.
+fn Hands.on_verdict(mut x: Hands, from_: str, body: [u8], yes: bool, now: u64) {
+    let .Some(t) = x.trusted_at(from_) else { return }
+    if body.len() < 33 || body[32] != 0 { return }
+    let key = x.trusted[t].key
+    let g = x.guest(from_)
+    let at: u64 = 0
+    while at < x.guests[g].cards.len() && !hands_same(x.guests[g].cards[at].job.number, body[..32]) { at += 1 }
+    if at == x.guests[g].cards.len() {
+        let _ = x.murmur("An answer to a card from ${x.name_of(from_)} came too late or twice", now)
+        return
+    }
+    let w = x.guests[g].cards[at].clone()
+    let .Some(got) = x.opened(from_, key, w.job.secret, if yes { HANDS_YES } else { HANDS_NO }, body) else {
+        let _ = x.murmur("An answer to a card that claimed to be from ${x.name_of(from_)} wasn't signed by it", now)
+        return
+    }
+    x.guests[g].cards.remove(at) catch { std.NotFound { .. } => return }
+    if !yes {
+        x.say("${x.name_of(from_)} said no to ${w.job.name}", false)
+        return
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(w.card)
+    b.push_bytes(w.mark)
+    b.push_bytes(std.crypto.sha256(std.bytes.of_str(w.text)))
+    let j = w.job.clone()
+    if !hands_same(got.0, b.view_of()) {
+        x.turn_down(g, j, "the yes was for something else")
+        return
+    }
+    x.say("${x.name_of(from_)} said yes to ${hands_record(j.name, j.args)}", false)
+    j.approved = true
+    x.enqueue(g, move j, now)
+}
+
+// Requests, at the phone.
+
+fn Hands.on_number(mut x: Hands, from_: str, body: [u8], now: u64) {
+    let .Some(h) = x.host_at(from_) else { return }
+    if body.len() != 128 { return }
+    let key = x.hosts[h].key
+    for i in 0..x.wants.len() {
+        if x.wants[i].stage != .Called || x.wants[i].deed.to != from_ || !hands_same(x.wants[i].call, body[..32]) { continue }
+        let .Some(said) = x.checked(from_, key, HANDS_NUMBER, body) else { return }
+        let number = hands_key_of(said[32..])
+        let .Some(secret) = hands_secret(x.wants[i].own, number, x.wants[i].call, number) else { return }
+        let b = std.bytes.Bytes.new()
+        hands_put_deed(mut b, x.wants[i].deed.name, x.wants[i].deed.args, x.wants[i].foreign)
+        let mark = x.send_sealed(from_, key, secret, number, HANDS_REQUEST, 0, b.view_of())
+        x.wants[i].own = ZERO
+        x.wants[i].number = number
+        x.wants[i].secret = secret
+        x.wants[i].mark = mark
+        x.wants[i].stage = .Sent
+        x.wants[i].at = now
+        return
+    }
+}
+
+fn Hands.on_offers(mut x: Hands, from_: str, body: [u8]) {
+    let .Some(h) = x.host_at(from_) else { return }
+    if !x.hosts[h].asked || body.len() < 32 || !hands_same(x.hosts[h].nonce, body[..32]) { return }
+    let .Some(said) = x.checked(from_, x.hosts[h].key, HANDS_OFFERS, body) else { return }
+    let r = std.bytes.Reader.new(said[32..])
+    let .Some(c) = r.u8() else { return }
+    let .Some(level) = hands_level_of(c) else { return }
+    let .Some(offers) = hands_get_offers(mut r) else { return }
+    if r.remaining() != 0 { return }
+    if x.hosts[h].level != level {
+        x.hosts[h].level = level
+        x.dirty = true
+    }
+    x.hosts[h].offers = move offers
+    x.hosts[h].asked = false
+    x.hosts[h].pause = 0
+    x.hosts[h].due = if x.hosts[h].again { x.hosts[h].at + 5_000 } else { std.u64.MAX }
+    x.hosts[h].again = false
+}
+
+/// The computer wants a yes. What it understood must be what was asked for here, to the letter.
+fn Hands.on_card(mut x: Hands, from_: str, body: [u8], now: u64) {
+    let .Some(h) = x.host_at(from_) else { return }
+    if body.len() < 33 || body[32] != 0 { return }
+    let .Some(i) = x.want_at(from_, body[..32]) else { return }
+    if x.wants[i].stage != .Sent { return }
+    let .Some(got) = x.opened(from_, x.hosts[h].key, x.wants[i].secret, HANDS_CARD, body) else { return }
+    let r = std.bytes.Reader.new(got.0)
+    let .Some(card) = get_mark(mut r) else { return }
+    let .Some(mark) = get_mark(mut r) else { return }
+    let .Some(text) = get_text(mut r) else { return }
+    x.wants[i].card = card
+    let mine = hands_card_text(x.wants[i].deed.name, x.wants[i].deed.args, x.wants[i].foreign)
+    if r.remaining() != 0 || !hands_same(mark, x.wants[i].mark) || text != mine {
+        x.decline(i)
+        x.say("${x.name_of(from_)} asked for a yes to something else than was asked for here. It got a no", true)
+        x.settle(i, false, "the computer understood something else")
+        return
+    }
+    let id = x.next_id()
+    x.wants[i].id = id
+    x.wants[i].text = move mine
+    x.wants[i].stage = .Card
+    x.wants[i].at = now
+    x.events.push(.Card { to: from_.clone(), id, text: move text })
+}
+
+fn Hands.on_answer(mut x: Hands, from_: str, body: [u8], now: u64) {
+    let .Some(h) = x.host_at(from_) else { return }
+    if body.len() < 33 || body[32] < 1 || body[32] > 5 { return }
+    let .Some(i) = x.want_at(from_, body[..32]) else { return }
+    let .Some(got) = x.opened(from_, x.hosts[h].key, x.wants[i].secret, HANDS_ANSWER, body) else { return }
+    if body[32] == 1 {
+        if x.wants[i].stage == .Sent || x.wants[i].stage == .Yes {
+            x.wants[i].stage = .Working
+            x.wants[i].at = now
+        }
+        return
+    }
+    let text = std.bytes.to_str(got.0) catch { std.Malformed { .. } => "(an answer that isn't text)" }
+    x.settle(i, body[32] == 3, hands_clean_text(text, HANDS_RESULT))
+}
+
+fn Hands.on_gone(mut x: Hands, from_: str, body: [u8]) {
+    let .Some(h) = x.host_at(from_) else { return }
+    if body.len() != 96 { return }
+    let .Some(i) = x.want_at(from_, body[..32]) else { return }
+    if x.wants[i].stage != .Sent { return }
+    if x.checked(from_, x.hosts[h].key, HANDS_GONE, body) is .Some(_) { x.settle(i, false, "the computer started anew or was stopped: ask again") }
+}
+
+// Stopping, time, and what is kept.
+
+/// Another device says stop. It needs no right and proves nothing: the worst it can do is stop.
+fn Hands.on_stop(mut x: Hands, name: str, now: u64) {
+    if x.drop_work("it was stopped") {
+        x.say("\"$name\" stopped everything that devices were doing here", false)
+    } else if x.on { let _ = x.murmur("\"$name\" said stop, but nothing was running", now) }
+}
+
+/// Stops everything, everywhere this device has a hand in: what others do here, and what it asked
+/// other computers to do. At a computer hands is off afterwards.
+pub fn Hands.stop(mut x: Hands, now: u64) {
+    let had = x.on || x.wants.len() > 0 || x.asking.len() > 0
+    // Whatever wasn't picked up yet must not go out after the stop.
+    x.events.retain { e => e is .Say { .. } || e is .Result { .. } }
+    x.turn(false)
+    x.drop_asking(6)
+    while x.wants.len() > 0 { x.settle(x.wants.len() - 1, false, "you stopped it") }
+    if x.ready {
+        for i in 0..x.hosts.len() {
+            let to = x.hosts[i].id.clone()
+            x.send(to, HANDS_STOP, [])
+        }
+    }
+    if had { x.say("Stopped", false) }
+}
+
+pub fn Hands.tick(mut x: Hands, now: u64) {
+    x.expire(now)
+    x.greet_hosts(now)
+}
+
+/// Lets go of everything that is too old. It runs before anything else happens, so no limit
+/// depends on how often `tick` is called.
+fn Hands.expire(mut x: Hands, now: u64) {
+    x.tries.retain { t => less(now, t) < HANDS_TRIES_AGE }
+    x.noise.retain { t => less(now, t) < HANDS_MINUTE }
+    if x.pair.len() > 0 && less(now, x.pair[0].at) >= (if x.pair[0].shown { HANDS_PAIR } else { HANDS_REPLY }) {
+        if x.pair[0].shown { x.say("Nobody allowed \"${x.pair[0].name}\" in time", false) }
+        x.drop_pair(4)
+    }
+    if x.asking.len() > 0 && less(now, x.asking[0].at) >= (if x.asking[0].shown { HANDS_PAIR } else { HANDS_REPLY }) {
+        x.say(if x.asking[0].shown { "Nobody compared the digits in time" } else { "That computer didn't answer: hands has to be turned on there" }, true)
+        x.drop_asking(6)
+    }
+    for g in 0..x.guests.len() {
+        // All these lists are in the order things came, so the oldest is always first.
+        while x.guests[g].calls.len() > 0 && less(now, x.guests[g].calls[0]) >= HANDS_MINUTE { x.guests[g].calls.drop_front(1) }
+        while x.guests[g].asks.len() > 0 && less(now, x.guests[g].asks[0]) >= HANDS_MINUTE { x.guests[g].asks.drop_front(1) }
+        while x.guests[g].numbers.len() > 0 && less(now, x.guests[g].numbers[0].at) >= HANDS_NUMBER_AGE { x.guests[g].numbers.drop_front(1) }
+        while x.guests[g].cards.len() > 0 && less(now, x.guests[g].cards[0].at) >= HANDS_CARD_AGE {
+            let j = x.guests[g].cards[0].job.clone()
+            x.guests[g].cards.drop_front(1)
+            x.turn_down(g, j, "nobody said yes in time")
+        }
+        while x.guests[g].queue.len() > 0 && less(now, x.guests[g].queue[0].at) >= HANDS_QUEUE_AGE {
+            let j = x.guests[g].queue[0].clone()
+            x.guests[g].queue.drop_front(1)
+            x.turn_down(g, j, "it waited too long behind another deed")
+        }
+    }
+    let i = x.wants.len()
+    while i > 0 {
+        i -= 1
+        let (most, why): (u64, str) = match x.wants[i].stage {
+            .Called => (HANDS_REPLY, "that computer didn't answer: it may be away, or hands is off there")
+            .Sent => (HANDS_REPLY, "no answer came. It may have been done all the same")
+            .Card => (HANDS_CARD_AGE, "nobody said yes in time")
+            .Yes => (HANDS_REPLY, "no answer came after the yes. It may have been done all the same")
+            .Working => (HANDS_WORK, "no word for a long time. It may still be going on")
+        }
+        if less(now, x.wants[i].at) < most { continue }
+        if x.host_at(x.wants[i].deed.to) is .Some(h) { x.hosts[h].due = std.num.min(x.hosts[h].due, now + 5_000) }
+        x.settle(i, false, why)
+    }
+    for i in 0..x.hosts.len() {
+        if x.hosts[i].asked && less(now, x.hosts[i].at) >= HANDS_REPLY {
+            x.hosts[i].asked = false
+            x.hosts[i].offers = []
+        }
+    }
+}
+
+// "HND1", then what is kept, then its SHA-256: against damage, not against a thief.
+const HANDS_MAGIC: u32 = 0x31444e48
+
+fn put_known(mut b: std.bytes.Bytes, id: str, name: str, key: [u8; 32], level: Level) {
+    put_text(mut b, id)
+    put_text(mut b, name)
+    b.push_bytes(key)
+    b.push_byte(hands_level_code(level))
+}
+
+/// This device's own key, the devices and computers it knows, the count of starts and whether
+/// hands is on. It holds a private key, so it must never leave this device or go in a file of the circle.
+pub fn Hands.save(x: Hands) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(HANDS_MAGIC)
+    b.push_u64_le(x.boot)
+    b.push_byte(if x.on { 1 } else { 0 })
+    b.push_byte(if x.keyed { 1 } else { 0 })
+    b.push_bytes(x.key)
+    b.push_u32_le(x.trusted.len().to_u32())
+    for t in x.trusted { put_known(mut b, t.id, t.name, t.key, t.level) }
+    b.push_u32_le(x.hosts.len().to_u32())
+    for h in x.hosts { put_known(mut b, h.id, h.name, h.key, h.level) }
+    b.push_bytes(std.crypto.sha256(b.view_of()))
+    b.into_vec()
+}
+
+fn get_known(mut r: std.bytes.Reader) -> Option<Vec<Trusted>> {
+    let n = r.u32_le()?
+    if n.to_u64() > HANDS_DEVICES { return .None }
+    let out: Vec<Trusted> = []
+    for _ in 0..n {
+        let t = Trusted { id: get_text(mut r)?, name: get_text(mut r)?, key: get_mark(mut r)?, level: hands_level_of(r.u8()?)? }
+        if !hands_id_ok(t.id) || t.name != hands_clean_name(t.name) { return .None }
+        for o in out { if o.id == t.id { return .None } }
+        out.push(move t)
+    }
+    .Some(out)
+}
+
+/// Rebuilds from saved bytes and counts one more start. Damaged bytes give `.None`: then nobody is
+/// trusted and hands is off, which is where a new device begins.
+pub fn load_hands(raw: [u8]) -> Option<Hands> {
+    if raw.len() < 32 { return .None }
+    let end = raw.len() - 32
+    if !hands_same(std.crypto.sha256(raw[..end]), raw[end..]) { return .None }
+    let r = std.bytes.Reader.new(raw[..end])
+    if r.u32_le()? != HANDS_MAGIC { return .None }
+    let x = Hands.new()
+    let boot = r.u64_le()?
+    if boot >= 0xFFFF_FFFF_FFFF { return .None }
+    x.boot = boot + 1
+    let on = r.u8()?
+    let keyed = r.u8()?
+    if on > 1 || keyed > 1 { return .None }
+    x.on = on == 1
+    x.keyed = keyed == 1
+    x.key = get_mark(mut r)?
+    x.trusted = get_known(mut r)?
+    for h in get_known(mut r)? {
+        x.hosts.push(HandsHost { id: h.id.clone(), name: h.name.clone(), key: h.key, level: h.level, offers: [], nonce: ZERO, asked: false, at: 0, due: 0, pause: 0, again: false })
+    }
+    if r.remaining() != 0 { return .None }
+    x.dirty = true
+    .Some(x)
+}

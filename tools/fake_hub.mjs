@@ -8,6 +8,17 @@ import fs from 'fs'
 import { createHash } from 'crypto'
 
 const FRAME = 1 << 16
+// Pages come with the real hub's rules about what they may do. What the page needs beyond them is
+// added here and listed in `lacking`, which web_test.mjs prints until the hub allows it itself.
+export const lacking = []
+let policy = fs.readFileSync(new URL('../hub/conn.blood', import.meta.url), 'utf8').match(/POLICY: str = "(.*)"/)[1]
+for (const [rule, source, why] of [['script-src', 'blob:', 'the microphone'], ['manifest-src', 'data:', 'installing as an app']]) {
+  const have = policy.split('; ').find(r => r.startsWith(rule + ' '))
+  if (have?.split(' ').includes(source)) continue
+  lacking.push(`${rule} ${source} (${why})`)
+  policy = have ? policy.replace(have, `${have} ${source}`) : `${policy}; ${rule} ${source}`
+}
+
 // The same sum the fake kernel writes down.
 export const sum = b => { let h = 2166136261; for (const v of b) h = Math.imul(h ^ v, 16777619) >>> 0; return h }
 export const pattern = (size, k = 0) => Buffer.from(Uint8Array.from({ length: size }, (_, i) => k * 7 + i * 31 + (i >> 8)))
@@ -37,7 +48,7 @@ export function startHub({ pages = {}, say = () => {} } = {}) {
   const web = http.createServer((q, r) => {
     const u = new URL(q.url, 'http://x'), open = { 'access-control-allow-origin': '*' }
     say({ http: q.url, method: q.method, headers: q.headers })
-    if (pages[u.pathname]) { r.writeHead(200, { 'content-type': 'text/html' }); return r.end(fs.readFileSync(pages[u.pathname])) }
+    if (pages[u.pathname]) { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': policy }); return r.end(fs.readFileSync(pages[u.pathname])) }
     if (u.pathname === '/hello') { r.writeHead(200, { ...open, 'set-cookie': 'spy=1' }); return r.end('{"hello": "world"}') }
     if (u.pathname === '/closed') return r.end('no other pages')
     if (u.pathname === '/teapot') { r.writeHead(418, open); return r.end('short\nand stout') }

@@ -1,0 +1,343 @@
+# Writing a widget
+
+A widget is one short text file. It says what it needs, what it remembers and what it shows. You can write
+one by hand, or ask the agent for it and read what it wrote. Every example on this page is run by a test.
+
+## The smallest one
+
+```
+widget hello
+show
+  text "Hello, it is {clock("HH:MM")}"
+```
+
+- The first line gives the name: lower-case letters, digits and `-`.
+- What belongs to a line goes below it, set in by two spaces.
+- Text stands in double quotes. `{…}` inside puts in a value. `{{` is a plain brace.
+- A line that starts with `#` is a comment.
+
+A widget that reads the clock is drawn again every second. All others are drawn when something changes.
+
+## Remember something
+
+```
+widget counter
+about Counts whatever you like
+size 26 9
+keep count = 0
+
+show
+  big count
+  row
+    button "-" -> change(-1)
+    button "+" -> change(1)
+    button "reset" -> reset
+
+on change(by)
+  count += by
+
+on reset
+  count = 0
+```
+
+- `keep` makes a value that lasts. It is saved, and it moves with the widget to your other devices.
+- `button LABEL -> EVENT` runs the block `on EVENT`. Values go in brackets on both sides.
+- `row` puts things side by side. What stands above each other in rows that look alike lines up like a table.
+- `size 26 9` is the size you would like, in cells, frame included. The picture adapts to any other size.
+
+If you later change `keep count = 0` to `keep count = 10`, the widget starts from 10. Other saved values stay.
+
+## A list
+
+```
+widget to-do
+about Things to do
+size 34 14
+keep items = []
+let left = len([t for t in items if not t.done])
+
+show
+  input task "what to do" -> enter
+  for t, i in items
+    row
+      check t.done t.name -> toggle(i)
+      button "x" -> remove(i)
+  if len(items) == 0
+    dim "nothing to do"
+  else
+    dim "{left} left"
+
+on enter
+  add (name: typed, done: false) to items
+
+on toggle(i)
+  set items[i].done = not items[i].done
+
+on remove(i)
+  drop i from items
+```
+
+- `input NAME HINT -> EVENT` is a text field. Enter runs the event, and there `typed` is what was entered. An empty field sends nothing.
+- `check ON LABEL -> EVENT` is a box. It shows `ON` and changes nothing by itself; the event does.
+- `for t, i in items` also counts, from 0.
+- `(name: typed, done: false)` is a record: a value with named fields.
+- `let` is a value worked out each time it is read. Use it to give a name to a longer expression.
+
+If an event goes wrong halfway, nothing it did counts. The widget says which line failed, and a tap brings it back.
+
+## Something from the web
+
+```
+widget weather
+about Weather for one city
+size 36 14
+needs net api.open-meteo.com
+keep lat = 25.2
+keep lon = 55.3
+get now every 30m "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,weather_code&hourly=temperature_2m&forecast_days=1"
+let code = now.current.weather_code
+let sky = "clear" if code < 2 else "cloudy" if code < 50 else "rain" if code < 70 else "snow or storm"
+
+show
+  if now.ready
+    row
+      big "{round(now.current.temperature_2m)}°"
+      dim sky
+    spark now.hourly.temperature_2m
+    dim "{round(min(now.hourly.temperature_2m))}° to {round(max(now.hourly.temperature_2m))}°"
+  else
+    dim now.why
+  button "refresh" -> refresh
+
+on refresh
+  fetch now
+```
+
+- `needs net HOST` asks for the right to reach one exact host. Without it the address is refused.
+- `get NAME every 30m "ADDRESS"` asks again every 30 minutes, and at once when a value inside the address changes.
+  Values are encoded, so what someone types cannot change where the request goes.
+- `NAME.ready` says whether an answer is there. `NAME.why` says what is going on when it is not. `NAME.text` is the raw answer.
+- Everything else after the dot is read from the JSON answer. When the answer is a list, `NAME[0]`, `len(NAME)` and `for x in NAME` work.
+- When a server fails, the old answer stays and Heme tries again after 15 seconds, then 30, 60 and so on.
+
+One source may use another. It waits until the first has answered:
+
+```
+widget top-story
+about The first story on Hacker News
+size 44 8
+needs net hacker-news.firebaseio.com
+get ids every 15m "https://hacker-news.firebaseio.com/v0/topstories.json"
+get story every 15m "https://hacker-news.firebaseio.com/v0/item/{ids[0]}.json"
+
+show
+  if story.ready
+    text story.title
+    dim "{story.score} points by {story.by}"
+  else
+    dim story.why
+```
+
+## Time
+
+```
+widget tea
+about Tells you when the tea is ready
+size 28 10
+keep minutes = 4
+keep ends = 0
+let left = max(0, ends - now)
+
+show
+  if ends > 0
+    big "{floor(left / 60)}:{pad(left % 60, 2) if left % 60 > 9 else "0{left % 60}"}"
+    bar minutes * 60 - left of minutes * 60
+    button "stop" -> stop
+  else
+    big "{minutes} min"
+    row
+      button "-" -> change(-1)
+      button "+" -> change(1)
+      button "start" -> start
+
+on change(by)
+  minutes = max(1, minutes + by)
+
+on start
+  ends = now + minutes * 60
+
+on stop
+  ends = 0
+
+every 1s
+  if ends > 0 and now >= ends
+    ends = 0
+    tell "the tea is ready"
+```
+
+- `now` counts seconds since 1970. `today` has `.year .month .day .weekday .hour .minute .second`; Sunday is 0.
+- `clock("DDDD D MMMM")` writes the time. `HH H12 MM SS AM` are the time, `DDDD DDD D MMMM MMM MO YYYY` the date.
+  `MM` is minutes and `MO` is the number of the month. `clock("HH:MM", 9)` is the time nine hours east of UTC.
+- `every 10s` runs its block on a timer. Lengths are `10s 5m 2h 1d`, or `1h30m`.
+
+## Pictures
+
+```
+widget shapes
+size 34 18
+keep days = [3, 5, 2, 8, 6, 9, 4]
+
+show
+  title "This week"
+  spark days
+  bar sum(days) of 50
+  line
+  dots [".xx.xx.", "xxxxxxx", ".xxxxx.", "...x..."]
+  row
+    good "done"
+    warn "soon"
+    bad "late"
+    hot "new"
+```
+
+| Line | Draws |
+| --- | --- |
+| `text X` `dim X` `title X` | plain, quiet, and heading |
+| `hot X` `good X` `warn X` `bad X` | in the accent colour, and in green, yellow and red of the theme |
+| `big X` | large digits and capitals, or plain text where they do not fit |
+| `bar X of MAX` | how much of the whole |
+| `spark LIST` | numbers as a small chart |
+| `dots LIST` | a picture from texts; any character but a space and `.` is a lit dot |
+| `line` `gap` | a rule, and some air |
+
+When a widget is too small for all of it, air goes first, then large letters, then long texts are cut with `…`.
+After that it scrolls.
+
+## Files, notices and the agent
+
+```
+widget journal
+about One line a day
+size 40 12
+needs read notes/
+needs write notes/
+needs agent
+let path = "notes/{clock("YYYY-MO-DD")}.txt"
+
+show
+  title clock("DDDD D MMMM")
+  text file(path) if file(path) != none else "nothing yet"
+  input entry "what happened" -> save
+  button "sum up" -> summary
+
+on save
+  write path (file(path) + "\n" if file(path) != none else "") + typed
+  tell "saved"
+
+on summary
+  ask "Sum up {path} in one sentence."
+```
+
+- `needs read PREFIX` and `needs write PREFIX` open the files whose path starts so. `file(path)` is `none` when there is no such file.
+- `write PATH TEXT` replaces a file. `widgets/`, `plugins/`, `glass/` and `system/` stay closed to every widget.
+- `tell X` shows a short notice. `ask X` hands words to the agent and needs `needs agent`.
+
+What stands after `needs` is all a widget may do, and you see it before you keep the widget.
+
+## Plugins
+
+A plugin draws nothing. It gives functions to widgets and words to the prompt.
+
+```
+plugin rates
+about Exchange rates
+needs net api.frankfurter.dev
+get quote every 6h "https://api.frankfurter.dev/v2/rate/{from}/{to}"
+
+give convert(n, from, to) = n * quote.rate if quote.ready else none
+  about n of one currency in another, or none while it loads
+
+command eur rest = "{rest} EUR is {fixed(convert(number(rest), "EUR", "USD"), 2)} USD" if convert(1, "EUR", "USD") != none else "still loading"
+```
+
+```
+widget rent
+about What the rent is in euros
+size 30 8
+uses rates
+keep rent = 1500
+let euros = rates.convert(rent, "USD", "EUR")
+
+show
+  text "${rent} is"
+  if euros == none
+    dim "loading…"
+  else
+    big round(euros)
+  input amount "another amount" -> change
+
+on change
+  rent = number(typed) if number(typed) != none else rent
+```
+
+- `uses rates` lets the widget call `rates.convert(…)`. The plugin needs its own rights; the widget does not repeat them.
+- A plugin's `get` may use the values its `give` or `command` was called with. Each different address is a source of its own, at most 8 for one widget.
+- `command WORD REST = X` answers a line typed at the prompt. `REST` is what came after the word.
+
+## An engine in a widget
+
+`runs NAME` in place of `show` puts an engine inside the frame. See [ENGINES.md](ENGINES.md).
+
+## Values
+
+| Kind | Written |
+| --- | --- |
+| number | `12`, `-0.5`. Exact to six decimals, up to ±9,223,372,036,854 |
+| text | `"a {b}"`, with `\"`, `\\` and `\n` |
+| yes or no | `true`, `false` |
+| list | `[1, 2]`. `x[0]` is the first, `x[-1]` the last |
+| record | `(name: "x", done: false)`. `x.name`, or `x["name"]` |
+| nothing | `none`: what a missing field, item, file or number is |
+
+`+ - * / %` count; `+` also joins texts and lists. `== != < <= > >= and or not` compare. `A if COND else B` chooses.
+`[t.name for t in items if t.done]` makes a list from a list. Arithmetic on `none` is an error, so check first.
+
+| Function | Gives |
+| --- | --- |
+| `round(x)` `round(x, places)` `floor(x)` `ceil(x)` `abs(x)` | a number near `x` |
+| `min(a, b)` `max(a, b)` `sum(list)` | also `min(list)` and `max(list)` |
+| `len(x)` | the length of a text, list or record |
+| `upper(s)` `lower(s)` `trim(s)` | the text changed |
+| `join(list, sep)` `split(s, sep)` | a text from a list, and back |
+| `slice(x, from, to)` | a part of a text or list; `slice(x, -3)` is the last three |
+| `contains(x, y)` | whether a text, list or record has `y` |
+| `range(n)` `sort(list)` | `0` to `n-1`, and the list in order |
+| `number(s)` `text(x)` `fixed(x, places)` | `number("abc")` is `none`; `fixed(2, 2)` is `2.00` |
+| `pad(x, width)` | spaces in front up to `width`; with `-width` they go behind |
+| `clock(format)` `clock(format, hours)` | the time as text |
+| `random(n)` | a whole number from 0 to `n-1` |
+| `file(path)` | a file's text |
+
+`device` is the name of the device it runs on.
+
+## In an event
+
+`NAME = X`, `NAME += X`, `NAME -= X`, `add X to LIST`, `drop INDEX from LIST`, `set LIST[I].FIELD = X`, `fetch NAME`,
+`tell X`, `write PATH X`, `ask X`, `if`, `for`. Only a `keep` can change.
+
+## Limits
+
+| What | Most |
+| --- | --- |
+| source | 16 KB |
+| saved values | 64 KB |
+| steps in one event or picture | 20,000 |
+| a list | 2,000 items; a longer one from the web is cut |
+| things in one picture | 400 |
+| an answer from the web | 256 KB |
+| `tell`, `write` and `ask` | 8 in one event |
+| web sources, timers, plugins | 8 of each |
+| blocks inside blocks | 12 |
+
+There is no `while`, no `? :`, and no `x.method()`: write `len(x)`. A mistake names its line and says what to write instead.
+An error is shown inside the widget and never leaves it.

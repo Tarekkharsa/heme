@@ -1,0 +1,864 @@
+/// Your devices used as one: a held button on one becomes words on another and a deed on a third.
+/// This joins the voice (`voice.blood`), the rights (`hands.blood`), helper programs of the body
+/// and the circle. It holds the rule that matters most: a yes counts only when it comes from this
+/// device's own keys or screen. Voices, steered keys, widgets and agents never reach `panel_key`.
+namespace heme
+
+@derive(Copy, Eq)
+pub enum PanelKind { Knock, Digits, Card, Mine }
+
+/// A question only the person at this device can answer. Nothing else on the screen works meanwhile.
+pub struct Panel { kind: PanelKind, who: str, name: str, id: u64, text: str, at: u64, skip: u64, deed: Option<Deed> }
+
+@derive(Copy, Eq)
+enum FarWork { Ears, Voice, Offers, Do, Mine, Needs, GuestNeeds }
+
+/// A helper program at work. `peer` and `ask` say whom to answer; without a peer it is for here.
+/// `begun` once the body has it.
+struct FarJob { id: u64, work: FarWork, peer: str, ask: u64, deed: u64, text: str, until: u64, begun: bool }
+struct FarOut { id: u64, kind: str, body: Vec<u8> }
+
+@derive(Copy, Eq)
+enum FarAskKind { Hands, Sound, Words, Say }
+/// A question to another device that hasn't been answered.
+struct FarAsk { id: u64, kind: FarAskKind, take: u64 }
+/// Sound made for another device, kept while it fetches it in pieces.
+struct FarSaid { peer: str, text: str, wav: Vec<u8> }
+
+pub struct Far {
+    voice: Voice, hands: Hands
+    /// What of `hands` is saved. Nothing is sent before the first save, so that no number repeats.
+    hands_new: bool, hands_kept: bool
+    out: Vec<FarOut>, jobs: Vec<FarJob>, asks: Vec<FarAsk>, next: u64
+    panels: Vec<Panel>, pressed: bool, holding: bool
+    /// The panel whose yes waits for the device's own lock.
+    unlocking: bool, unlock_due: bool
+    /// The device that writes down what is said now, "" for this one.
+    ear: str, aloud: bool
+    say_to: str, say_text: str, wav: Vec<u8>, saids: Vec<FarSaid>
+    cards: Vec<NeedCard>, needs_left: u64, needs_until: u64
+    offers_at: u64, hands_at: u64
+}
+
+const FAR_EARS: u32 = 4
+const FAR_VOICE: u32 = 8
+const FAR_HANDS: u32 = 16
+const FAR_MIC: u32 = 32
+const FAR_SPEAKER: u32 = 64
+const FAR_LOCK: u32 = 128
+
+const FAR_LENT: u64 = 4
+const FAR_AT_WORK: u64 = 3
+const FAR_JOB_AGE: u64 = 400_000
+/// Raw bytes of sound in one answer; as text they stay below what the circle carries at once.
+const FAR_PIECE: u64 = 180_000
+/// About a minute of speech.
+const FAR_WAV: u64 = 3_000_000
+/// A press before this was meant for what was there before.
+const FAR_LOOK: u64 = 700
+pub const TALK: u32 = 0x10029
+pub const TALKED: u32 = 0x10049
+
+pub fn Far.new() -> Far {
+    Far {
+        voice: Voice.new(), hands: Hands.new(), hands_new: false, hands_kept: false
+        out: [], jobs: [], asks: [], next: 1, panels: [], pressed: false, holding: false
+        unlocking: false, unlock_due: false, ear: "", aloud: false
+        say_to: "", say_text: "", wav: [], saids: [], cards: [], needs_left: 0, needs_until: 0
+        offers_at: 0, hands_at: 0
+    }
+}
+
+// Helper programs
+
+fn Desk.far_job(mut d: Desk, work: FarWork, kind: str, move body: Vec<u8>, peer: str, ask: u64, deed: u64, text: str) {
+    let id = d.far.next
+    d.far.next += 1
+    d.far.jobs.push(FarJob { id, work, peer: peer.clone(), ask, deed, text: text.clone(), until: d.now + FAR_JOB_AGE, begun: false })
+    d.far.out.push(FarOut { id, kind: kind.clone(), body: move body })
+}
+
+fn far_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.of_str(s).view_of())
+    out
+}
+
+/// Work done for other devices that hasn't ended.
+fn Desk.far_lent(d: Desk) -> u64 {
+    let n: u64 = 0
+    for j in d.far.jobs { if j.ask != 0 { n += 1 } }
+    n
+}
+
+/// Drops a job, and tells the body to end its program.
+fn Desk.far_end_job(mut d: Desk, id: u64) {
+    d.far.jobs.retain { j => j.id != id }
+    let had = d.far.out.len()
+    d.far.out.retain { o => o.id != id }
+    if d.far.out.len() == had { d.far.out.push(FarOut { id, kind: "stop", body: [] }) }
+}
+
+/// Which job may go to the body now: a stop at once, anything else while fewer than three run.
+fn Desk.far_due(d: Desk) -> Option<u64> {
+    for i in 0..d.far.out.len() { if d.far.out[i].kind == "stop" { return .Some(i) } }
+    let n: u64 = 0
+    for j in d.far.jobs { if j.begun { n += 1 } }
+    if d.far.out.len() > 0 && n < FAR_AT_WORK { .Some(0) } else { .None }
+}
+
+/// The next job for the body, as `ID KIND`, a new line and bytes.
+pub fn Desk.next_job(mut d: Desk) -> Option<Vec<u8>> {
+    let i = d.far_due()?
+    let o = d.far.out.remove(i) catch { std.NotFound { .. } => return .None }
+    for j in mut d.far.jobs { if j.id == o.id { j.begun = true } }
+    let out = far_bytes("${o.id} ${o.kind}\n")
+    out.push_bytes(o.body.view_of())
+    .Some(move out)
+}
+
+/// A helper is done. With status 0 the bytes say why it failed.
+pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
+    let at: Option<u64> = .None
+    for i in 0..d.far.jobs.len() { if d.far.jobs[i].id == id { at = .Some(i) } }
+    let .Some(i) = at else { return }
+    let j = d.far.jobs.remove(i) catch { std.NotFound { .. } => return }
+    d.stale = true
+    let ok = status != 0
+    let text = if j.work == .Voice && ok { "" } else { std.text.from_utf8_lossy(body) }
+    match j.work {
+        .Ears => {
+            if j.ask != 0 { d.link.answer(j.peer, j.ask, status, clipped(text, 4000)) }
+            else if j.deed == d.far.voice.take { if ok { d.far_words(text) } else { d.far.voice.fail(text, d.now) } }
+        }
+        .Voice => {
+            if j.ask != 0 {
+                if !ok || body.len() > FAR_WAV { d.link.answer(j.peer, j.ask, 0, if ok { "that is too long to say" } else { text }) }
+                else {
+                    if d.far.saids.len() >= 4 { d.far.saids.drop_front(1) }
+                    let wav: Vec<u8> = []
+                    wav.push_bytes(body)
+                    d.far.saids.push(FarSaid { peer: j.peer.clone(), text: j.text.clone(), wav: move wav })
+                    d.far_give_sound(j.peer, j.ask, 0, j.text)
+                }
+            }
+            // Without its sound the answer still stands on the screen.
+            else if ok && j.text == d.far.say_text { let _ = d.far.voice.speak(body, d.now) }
+        }
+        .Offers => if ok { d.far_offers(text) }
+        .Do => { d.far.hands.finished(j.deed, ok, text, d.now) }
+        .GuestNeeds => { d.far.hands.finished(j.deed, ok, text, d.now) }
+        .Mine => d.far_result(ok, text)
+        .Needs => d.far_needs_in(d.link.id(), if ok { text } else { "" })
+    }
+}
+
+/// What can be done at this computer. "needs" is ours: it goes the sealed way that deeds go,
+/// because the titles of a person's work are nobody else's business.
+fn Desk.far_offers(mut d: Desk, lines: str) {
+    d.far.hands.set_offers("$lines\n{\"name\":\"needs\",\"risk\":\"look\",\"about\":\"Says what is waiting for the person\",\"args\":[]}\n")
+}
+
+// Talking
+
+/// Who can write down speech: "" is this device.
+fn Desk.far_lender(d: Desk, power: u32) -> Option<str> {
+    if d.powers & power != 0 { return .Some("") }
+    for p in d.link.peers() { if p.here && p.powers & power != 0 { return .Some(p.id.clone()) } }
+    .None
+}
+
+/// The talk button went down or up.
+pub fn Desk.talk(mut d: Desk, down: bool) {
+    d.stale = true
+    if !down {
+        d.far.voice.hold(false, d.now)
+        return
+    }
+    if d.far.voice.phase == .Speaking { d.far.voice.hush() }
+    let .Some(ear) = d.far_lender(FAR_EARS) else {
+        d.far.voice.fail(if d.link.in_circle() { "None of your devices here can write down speech. On your computer, start Heme with --companion." } else { "Join your computer's circle first. It writes down what you say." }, d.now)
+        return
+    }
+    d.far.ear = ear.clone()
+    d.far.aloud = false
+    d.far.voice.hold(true, d.now)
+}
+
+/// Passes recorded sound on to whoever has ears.
+fn Desk.far_sound(mut d: Desk) {
+    while d.far.voice.next_sound() is .Some(piece) {
+        let take = d.far.voice.take
+        if d.far.ear == "" {
+            let wav = d.far.voice.collect("", take, piece.0, piece.1, piece.2, d.now)
+            if move wav is .Some(w) { d.far_job(.Ears, "ears", w.clone(), "", 0, take, "") }
+        } else {
+            let end = if piece.1 { "1" } else { "0" }
+            let id = d.link.ask(d.far.ear, "hear", "$take ${piece.0} $end\n${std.enc.base64_str(piece.2.view_of(), .Standard)}")
+            d.far.asks.push(FarAsk { id, kind: if piece.1 { .Words } else { .Sound }, take })
+        }
+    }
+}
+
+/// Another device wants its sound written down.
+fn Desk.far_hear(mut d: Desk, from_: str, id: u64, text: str) -> str {
+    if d.powers & FAR_EARS == 0 { return "no ears here" }
+    let nl = text.find("\n") ?? 0
+    let head = text[0..nl].clone()
+    let w = head.split(" ")
+    if w.len() != 3 { return "not a sound" }
+    let take = std.num.parse_u64(w[0]) ?? 0
+    let seq = std.num.parse_u64(w[1]) ?? 0
+    let last = w[2] == "1"
+    let .Some(pcm) = decode64(text[nl..].trim()) else { return "not a sound" }
+    if last && d.far_lent() >= FAR_LENT { return "busy" }
+    let wav = d.far.voice.collect(from_, take, seq, last, pcm, d.now)
+    if !last { d.link.answer(from_, id, 200, "") }
+    else if move wav is .Some(f) { d.far_job(.Ears, "ears", f.clone(), from_, id, 0, "") }
+    else { return "a piece of the sound is missing. Please say it again" }
+    ""
+}
+
+/// The words are known.
+fn Desk.far_words(mut d: Desk, words: str) {
+    d.far.voice.understood(words, d.now)
+    if d.far.voice.phase != .Thinking { return }
+    d.far.aloud = true
+    if asks_needs(d.far.voice.words) {
+        d.far_ask_needs()
+        return
+    }
+    let said = d.far.voice.words.clone()
+    let means = intent(said, d.computers(), d.far_id(), d.far.cards)
+    if means is .Unsure { why } {
+        // The rules are sure of what they know. For the rest a model may look, if there is one.
+        let id = d.far.voice.take
+        if d.think(Asker { kind: .Voice, id, peer: "" }, intent_prompt(said, d.computers(), d.far.cards)) { return }
+        d.far_answer(why)
+        return
+    }
+    d.far_act(means, false)
+}
+
+/// A model said what the words meant.
+pub fn Desk.far_meant(mut d: Desk, take: u64, reply: str) {
+    if take != d.far.voice.take || d.far.voice.phase != .Thinking { return }
+    if reply == "" {
+        d.far_answer("The model didn't answer.")
+        return
+    }
+    let means = read_intent(reply, d.computers())
+    if means is .Reply { id, text } { if !voice_may_answer(d.far.cards, id, text) {
+        d.far_answer("That needs a touch.")
+        return
+    } }
+    // The model read the cards, which others wrote.
+    d.far_act(means, d.far.cards.len() > 0)
+}
+
+fn Desk.far_act(mut d: Desk, means: Intent, foreign: bool) {
+    match means {
+        .Deed { deed } => d.far_deed(deed, foreign)
+        .Make { words } => {
+            // A voice asks like a remote key does: it can't give rights.
+            d.remote = true
+            d.submit(words)
+            d.remote = false
+            d.far_answer("Here it comes.")
+        }
+        .Reply { .. } => d.far_answer("Answer that one where it was asked, for now.")
+        .Stop => d.stop_all()
+        .Undo => {
+            d.remote = true
+            d.submit("undo")
+            d.remote = false
+            d.far_answer("Undone.")
+        }
+        .Unsure { why } => d.far_answer(why)
+    }
+}
+
+/// Shows an answer, and says it aloud when it was asked aloud.
+fn Desk.far_answer(mut d: Desk, text: str) {
+    d.stale = true
+    d.far.voice.answered(text, d.now)
+    if !d.far.aloud { return }
+    d.far.aloud = false
+    let said = aloud(text)
+    if said == "" || d.powers & FAR_SPEAKER == 0 { return }
+    let .Some(who) = d.far_lender(FAR_VOICE) else { return }
+    d.far.say_text = said.clone()
+    d.far.say_to = who.clone()
+    d.far.wav = []
+    if who == "" { d.far_job(.Voice, "voice", far_bytes("default 1.0\n$said"), "", 0, 0, said) }
+    else { d.far_fetch_sound() }
+}
+
+/// Fetches the next piece of an answer's sound.
+fn Desk.far_fetch_sound(mut d: Desk) {
+    let id = d.link.ask(d.far.say_to, "say", "${d.far.wav.len()}\n${d.far.say_text}")
+    d.far.asks.push(FarAsk { id, kind: .Say, take: d.far.voice.take })
+}
+
+fn Desk.far_sound_in(mut d: Desk, text: str) {
+    let nl = text.find("\n") ?? 0
+    let whole = std.num.parse_u64(text[0..nl]) ?? 0
+    let .Some(piece) = decode64(text[nl..].trim()) else { return }
+    if piece.len() == 0 || whole > FAR_WAV || d.far.wav.len() + piece.len() > whole { return }
+    d.far.wav.push_bytes(piece.view_of())
+    if d.far.wav.len() < whole {
+        d.far_fetch_sound()
+        return
+    }
+    let wav = std.mem.replace(mut d.far.wav, [])
+    let _ = d.far.voice.speak(wav, d.now)
+}
+
+/// Another device wants text made into sound. It asks again for each further piece.
+fn Desk.far_say(mut d: Desk, from_: str, id: u64, text: str) -> str {
+    if d.powers & FAR_VOICE == 0 { return "no voice here" }
+    let nl = text.find("\n") ?? 0
+    let at = std.num.parse_u64(text[0..nl]) ?? 0
+    let said = text[nl..].trim()
+    if said == "" || said.len() > 4000 { return "nothing to say" }
+    for s in d.far.saids { if s.peer == from_ && s.text == said {
+        d.far_give_sound(from_, id, at, said)
+        return ""
+    } }
+    if at != 0 { return "that sound is gone" }
+    if d.far_lent() >= FAR_LENT { return "busy" }
+    d.far_job(.Voice, "voice", far_bytes("default 1.0\n$said"), from_, id, 0, said)
+    ""
+}
+
+fn Desk.far_give_sound(mut d: Desk, peer: str, ask: u64, at: u64, text: str) {
+    for i in 0..d.far.saids.len() {
+        if d.far.saids[i].peer != peer || d.far.saids[i].text != text { continue }
+        let n = d.far.saids[i].wav.len()
+        if at >= n { break }
+        let end = smaller(at + FAR_PIECE, n)
+        let piece = std.enc.base64_str(d.far.saids[i].wav.view_range(at, end), .Standard)
+        if end == n { d.far.saids.retain { s => !(s.peer == peer && s.text == text) } }
+        d.link.answer(peer, ask, 200, "$n\n$piece")
+        return
+    }
+    d.link.answer(peer, ask, 0, "that sound is gone")
+}
+
+// Doing
+
+/// This device's id for deeds, also when it is in no circle.
+fn Desk.far_id(d: Desk) -> str { if d.link.id() == "" { "here" } else { d.link.id() } }
+
+/// Every computer this device may use, itself included, with what each offers.
+pub fn Desk.computers(d: Desk) -> Vec<(str, str, Vec<Offer>)> {
+    let out: Vec<(str, str, Vec<Offer>)> = []
+    if d.powers & FAR_HANDS != 0 && d.far.hands.offers.len() > 0 { out.push((d.far_id(), d.link.name.clone(), d.far.hands.offers.clone())) }
+    for h in d.far.hands.hosts {
+        if d.peer_named(h.id) is .Some(p) { if p.here && h.offers.len() > 0 { out.push((h.id.clone(), p.name.clone(), h.offers.clone())) } }
+    }
+    out
+}
+
+/// Does something at a computer. At another one its own rules decide. Here a risky deed asks first.
+pub fn Desk.far_deed(mut d: Desk, deed: Deed, foreign: bool) {
+    d.far.voice.doing(d.now)
+    if deed.to != d.far_id() {
+        d.far.hands.want(deed, foreign, d.now)
+        return
+    }
+    let args = deed.args.clone()
+    if hands_find_offer(d.far.hands.offers, deed.name) is .Some(i) { args = hands_in_order(d.far.hands.offers[i], deed.args) }
+    let (risk, why) = hands_judge(d.far.hands.offers, deed.name, args)
+    if why != "" {
+        d.far_result(false, why)
+        return
+    }
+    let mine = Deed { to: deed.to.clone(), name: deed.name.clone(), args: move args }
+    if risk == .Ask || foreign {
+        d.far_panel(Panel { kind: .Mine, who: "", name: d.link.name.clone(), id: 0, text: hands_card_text(mine.name, mine.args, foreign), at: d.now, skip: 0, deed: .Some(move mine) })
+        return
+    }
+    d.far_do(mine)
+}
+
+fn Desk.far_do(mut d: Desk, deed: Deed) {
+    if deed.name == "needs" {
+        d.far_ask_needs()
+        return
+    }
+    d.far_note(hands_record(deed.name, deed.args), false)
+    let id = d.far.next
+    d.far_job(.Mine, "do", far_bytes(hands_json_deed(id, deed.name, deed.args)), "", 0, 0, "")
+}
+
+fn Desk.far_result(mut d: Desk, ok: bool, text: str) {
+    let said = if text.trim() != "" { text.clone() } else if ok { "Done." } else { "That didn't work." }
+    if d.far.voice.phase is .Doing | .Thinking { d.far_answer(said) } else { d.say(clipped(said, 300)) }
+}
+
+/// Every request, refusal and result is written down on both sides, never the secret parts.
+fn Desk.far_note(mut d: Desk, text: str, bad: bool) {
+    d.store.record(d.time(), "hands", if bad { .Blocked } else { .Send }, "", .None, clipped(text, 400))
+}
+
+/// Stops everything on all devices this one has a hand in.
+pub fn Desk.stop_all(mut d: Desk) {
+    d.far.hands.stop(d.now)
+    d.far.voice.hush()
+    d.far.aloud = false
+    let mine: Vec<u64> = []
+    for j in d.far.jobs { if j.work == .Mine { mine.push(j.id) } }
+    for id in mine { d.far_end_job(id) }
+    d.far.panels = []
+    d.far.unlocking = false
+    d.far.voice.answered("Stopped.", d.now)
+    d.stale = true
+}
+
+/// Asks every computer what waits for the person.
+pub fn Desk.far_ask_needs(mut d: Desk) {
+    d.far.voice.doing(d.now)
+    d.far.cards = []
+    d.far.needs_left = 0
+    d.far.needs_until = d.now + 25_000
+    for c in d.computers() {
+        if hands_find_offer(c.2, "needs") is .None { continue }
+        d.far.needs_left += 1
+        if c.0 == d.far_id() { d.far_job(.Needs, "needs", [], "", 0, 0, "") }
+        else { d.far.hands.want(Deed { to: c.0.clone(), name: "needs", args: [] }, false, d.now) }
+    }
+    if d.far.needs_left == 0 { d.far_answer("No computer here can tell me. Say: use, and the name of your computer.") }
+}
+
+fn Desk.far_needs_in(mut d: Desk, from_: str, lines: str) {
+    d.far.cards.retain { c => c.from_ != from_ }
+    for c in read_needs(lines, from_) { d.far.cards.push(c.clone()) }
+    if d.far.needs_left == 0 { return }
+    d.far.needs_left -= 1
+    if d.far.needs_left == 0 { d.far_answer(needs_aloud(d.far.cards)) }
+}
+
+// The circle
+
+/// A question of a kind that belongs here. Answers whether it was one.
+pub fn Desk.far_asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) -> bool {
+    if kind == "hands" {
+        // Answered at once, since what hands has to say comes as a message of its own.
+        d.link.answer(from_, id, 200, "")
+        d.far.hands.receive(from_, d.peer_name(from_), text, d.now)
+        return true
+    }
+    let why = if kind == "hear" { d.far_hear(from_, id, text) } else if kind == "say" { d.far_say(from_, id, text) } else { return false }
+    if why != "" { d.link.answer(from_, id, 0, why) }
+    true
+}
+
+/// An answer to one of our questions. Answers whether it was ours.
+pub fn Desk.far_answered(mut d: Desk, id: u64, status: u32, text: str) -> bool {
+    let at: Option<u64> = .None
+    for i in 0..d.far.asks.len() { if d.far.asks[i].id == id { at = .Some(i) } }
+    let .Some(i) = at else { return false }
+    let a = d.far.asks.remove(i) catch { std.NotFound { .. } => return true }
+    if a.kind == .Hands || a.take != d.far.voice.take { return true }
+    let hearing = d.far.voice.phase is .Listening | .Hearing
+    match a.kind {
+        .Sound => if status == 0 && hearing { d.far.voice.fail(text, d.now) }
+        .Words => if hearing { if status == 0 { d.far.voice.fail(text, d.now) } else { d.far_words(text) } }
+        .Say => if status != 0 { d.far_sound_in(text) }
+        .Hands => {}
+    }
+    true
+}
+
+/// What hands wants done.
+fn Desk.far_events(mut d: Desk) {
+    // The save holds the count of starts. Until it is written, nothing goes out.
+    if !d.far.hands_kept { return }
+    let events = d.far.hands.take_events()
+    for e in move events {
+        d.stale = true
+        match move e {
+            .Send { to, text } => {
+                let id = d.link.ask(to, "hands", text)
+                d.far.asks.push(FarAsk { id, kind: .Hands, take: 0 })
+            }
+            .Knock { from_, name, digits } => d.far_panel(Panel { kind: .Knock, who: from_.clone(), name: name.clone(), id: 0, text: digits.clone(), at: d.now, skip: 0, deed: .None })
+            .Digits { to, digits } => d.far_panel(Panel { kind: .Digits, who: to.clone(), name: d.peer_name(to), id: 0, text: digits.clone(), at: d.now, skip: 0, deed: .None })
+            .Card { to, id, text } => d.far_panel(Panel { kind: .Card, who: to.clone(), name: d.peer_name(to), id, text: text.clone(), at: d.now, skip: 0, deed: .None })
+            .Do { id, json, .. } => {
+                // A quote inside an argument is always escaped, so only the name itself can match.
+                if json.contains("\"name\":\"needs\"") { d.far_job(.GuestNeeds, "needs", [], "", 0, id, "") }
+                else { d.far_job(.Do, "do", far_bytes(json), "", 0, id, "") }
+            }
+            .Say { text, bad } => {
+                d.far_note(text, bad)
+                if d.far.voice.phase != .Doing { d.say(text) }
+            }
+            .Result { to, name, ok, text } => {
+                if name == "needs" { d.far_needs_in(to, if ok { text.clone() } else { "" }) } else { d.far_result(ok, text) }
+            }
+        }
+    }
+    let over: Vec<u64> = []
+    for j in d.far.jobs { if j.work is .Do | .GuestNeeds { if !d.far.hands.doing(j.deed) { over.push(j.id) } } }
+    for id in over { d.far_end_job(id) }
+}
+
+/// Everything here that happens by itself.
+pub fn Desk.far_tick(mut d: Desk) {
+    if d.far.voice.tick(d.now) { d.stale = true }
+    d.far_sound()
+    if d.now >= d.far.hands_at + 1000 {
+        d.far.hands_at = d.now
+        d.far.hands.tick(d.now)
+    }
+    d.far_events()
+    if d.far.hands.take_dirty() { d.far.hands_new = true }
+    if d.powers & FAR_HANDS != 0 && (d.far.offers_at == 0 || d.now >= d.far.offers_at) {
+        d.far.offers_at = d.now + 600_000
+        d.far_job(.Offers, "offers", [], "", 0, 0, "")
+    }
+    if d.far.needs_left > 0 && d.now >= d.far.needs_until {
+        d.far.needs_left = 0
+        d.far_answer(needs_aloud(d.far.cards))
+    }
+    let late: Vec<u64> = []
+    for j in d.far.jobs { if d.now >= j.until { late.push(j.id) } }
+    for id in late { d.job_done(id, 0, std.bytes.of_str("The helper gave no answer.").view_of()) }
+    let had = d.far.panels.len()
+    let kept: Vec<Panel> = []
+    for p in d.far.panels { if d.far_open(p) { kept.push(p.clone()) } }
+    d.far.panels = move kept
+    if d.far.panels.len() != had {
+        d.stale = true
+        d.far.unlocking = false
+        // The next one wasn't seen yet, so it gets its own moment before a press counts.
+        if d.far.panels.len() > 0 { d.far.panels[0].at = d.now }
+    }
+}
+
+/// What the body has to do for this. Added to the answer of the desk's tick.
+pub fn Desk.far_wants(mut d: Desk) -> u32 {
+    let out: u32 = 0
+    if d.far.voice.wants_mic() { out = out | WANT_LISTEN }
+    if d.far.voice.phase == .Speaking { out = out | WANT_PLAY }
+    if d.far_due() is .Some(_) { out = out | WANT_JOB }
+    if d.far.hands_new { out = out | WANT_SAVE }
+    if d.far.unlock_due {
+        d.far.unlock_due = false
+        out = out | WANT_UNLOCK
+    }
+    out
+}
+
+/// Random bytes at a start: after the saved keys are back, and before anything is sent. A new
+/// circle gives this device a new id. Then the hands start anew too, with a key that nobody can
+/// connect with the old circle, and nobody allowed.
+pub fn Desk.far_seed(mut d: Desk) {
+    let id = d.link.id()
+    if d.seed.len() < 32 || !d.loaded || id == "" || d.far.hands.ready && d.far.hands.me == id { return }
+    if d.far.hands.ready {
+        let offers = d.far.hands.offers.clone()
+        d.far.hands = Hands.new()
+        d.far.hands.offers = move offers
+        d.far.panels = []
+    }
+    // Not the seed itself, which also makes the circle's keys.
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme hands")
+    b.push_bytes(d.seed)
+    b.push_str(id)
+    let mark = std.crypto.sha256(b.view_of())
+    d.far.hands.set_seed(mark, id)
+    d.far.hands_kept = false
+    d.far.hands_new = true
+}
+
+/// The body wrote, or was given, everything that is kept.
+pub fn Desk.far_saved(mut d: Desk) {
+    d.far.hands_new = false
+    if d.far.hands.ready { d.far.hands_kept = true }
+}
+
+// What only the person here may answer
+
+fn Desk.far_panel(mut d: Desk, move p: Panel) {
+    d.far.panels.retain { x => !(x.kind == p.kind && x.who == p.who && x.id == p.id) }
+    d.far.panels.push(move p)
+    d.stale = true
+}
+
+/// Whether a panel still asks for something.
+fn Desk.far_open(d: Desk, p: Panel) -> bool {
+    match p.kind {
+        .Knock => { for x in d.far.hands.pair { if x.from_ == p.who && x.shown { return true } } }
+        .Digits => { for x in d.far.hands.asking { if x.to == p.who && x.shown && !x.same { return true } } }
+        .Card => { for x in d.far.hands.wants { if x.id == p.id && x.stage == .Card { return true } } }
+        .Mine => return less(d.now, p.at) < 120_000
+    }
+    false
+}
+
+pub fn Desk.asks_person(d: Desk) -> bool { d.far.panels.len() > 0 }
+
+fn far_add(mut rows: Vec<str>, w: u64, s: str) { for r in wrap(s, w) { rows.push(r.clone()) } }
+
+/// The words of a panel, and its choices as (key, label).
+fn Desk.panel_words(d: Desk, w: u64) -> (str, Vec<str>, Vec<(u32, str)>) {
+    let p = d.far.panels[0].clone()
+    let rows: Vec<str> = []
+    match p.kind {
+        .Knock => {
+            far_add(mut rows, w, "“${p.name}” wants to use this computer. Does it show these digits?")
+            rows.push("")
+            rows.push("   ${p.text}")
+            rows.push("")
+            far_add(mut rows, w, "If they differ, somebody is in between. Say no.")
+            return ("a device asks", move rows, [('1', "1 look"), ('2', "2 act"), ('3', "3 ask first"), ('n', "n no")])
+        }
+        .Digits => {
+            far_add(mut rows, w, "Does ${p.name} show these digits?")
+            rows.push("")
+            rows.push("   ${p.text}")
+            rows.push("")
+            far_add(mut rows, w, "Say the same thing on both devices.")
+            return ("is it really yours", move rows, [('y', "y the same"), ('n', "n different")])
+        }
+        _ => {
+            far_add(mut rows, w, "On ${p.name}, exactly this:")
+            rows.push("")
+            for l in p.text.lines() { far_add(mut rows, w, l) }
+            return ("do this?", move rows, [('y', if d.far.unlocking { "…" } else { "y do it" }), ('n', "n no")])
+        }
+    }
+}
+
+/// The panel's place, how many rows of words fit, and where its buttons are.
+fn Desk.panel_plan(d: Desk) -> (Rect, u64, Vec<(Rect, u32, str)>) {
+    let w = smaller(d.grid.w, 60)
+    let (_, rows, keys) = d.panel_words(less(w, 4))
+    let tall: u64 = if d.grid.h >= 14 { 3 } else { 1 }
+    let h = smaller(rows.len() + tall + 3, d.grid.h)
+    let r = Rect { x: (d.grid.w - w) / 2, y: (d.grid.h - h) / 2, w, h }
+    let out: Vec<(Rect, u32, str)> = []
+    let each = less(w, 3) / keys.len()
+    for i in 0..keys.len() { out.push((Rect { x: r.x + 2 + i * each, y: less(r.y + h, tall + 1), w: less(each, 1), h: tall }, keys[i].0, keys[i].1.clone())) }
+    (r, less(h, tall + 3), move out)
+}
+
+pub fn Desk.draw_panel(mut d: Desk, t: Theme) {
+    if d.far.panels.len() == 0 { return }
+    let (r, room, keys) = d.panel_plan()
+    let (title, rows, _) = d.panel_words(less(r.w, 4))
+    let skip = smaller(d.far.panels[0].skip, less(rows.len(), room))
+    d.grid.frame(r, title, t.warn, t.warn, t.panel)
+    for k in 0..smaller(room, rows.len() - skip) { let _ = d.grid.text(r.x + 2, r.y + 1 + k, rows[skip + k], t.fg, t.panel, less(r.w, 4)) }
+    if skip + room < rows.len() { let _ = d.grid.text(r.x + 2, r.y + 1 + room, "↓ more: read all of it first", t.warn, t.panel, less(r.w, 4)) }
+    for (b, key, label) in keys {
+        let no = key == 'n'
+        let bg = if no { t.line } else { t.hot }
+        d.grid.fill(b, 32, t.fg, bg)
+        let n = columns(label)
+        let _ = d.grid.text(b.x + less(b.w, n) / 2, b.y + b.h / 2, label, if no { t.fg } else { t.panel }, bg, b.w)
+    }
+}
+
+/// A key of this device's own keyboard, or a touch on a button. Nothing else may call this.
+pub fn Desk.panel_key(mut d: Desk, code: u32) {
+    d.stale = true
+    if d.far.panels.len() == 0 { return }
+    let (r, room, _) = d.panel_plan()
+    let (_, rows, _) = d.panel_words(less(r.w, 4))
+    let most = less(rows.len(), room)
+    if code == DOWN || code == PGDN || code == ' ' { d.far.panels[0].skip = smaller(d.far.panels[0].skip + (if code == DOWN { 1 } else { larger(room, 1) }), most) }
+    if code == UP || code == PGUP { d.far.panels[0].skip = less(d.far.panels[0].skip, if code == UP { 1 } else { larger(room, 1) }) }
+    let p = d.far.panels[0].clone()
+    let no = code == 'n' || code == 'N' || code == ESC
+    if !no && less(d.now, p.at) < FAR_LOOK { return }
+    let yes = code == 'y' || code == 'Y'
+    match p.kind {
+        .Knock => {
+            if no { d.far.hands.refuse(p.who) }
+            else if code >= '1' && code <= '3' { d.far.hands.allow(p.who, if code == '1' { .Look } else if code == '2' { .Act } else { .Ask }, d.now) }
+            else { return }
+        }
+        .Digits => { if no { d.far.hands.refuse(p.who) } else if yes { d.far.hands.allow(p.who, .None, d.now) } else { return } }
+        .Card | .Mine => {
+            if no { d.panel_no() }
+            else if !yes { return }
+            else if p.skip < most {
+                d.say("There is more to read first.")
+                return
+            }
+            else if d.powers & FAR_LOCK != 0 {
+                if !d.far.unlocking { d.far.unlock_due = true }
+                d.far.unlocking = true
+                return
+            }
+            else { d.panel_yes() }
+        }
+    }
+    d.panel_close()
+}
+
+fn Desk.panel_close(mut d: Desk) {
+    d.far.panels.drop_front(smaller(d.far.panels.len(), 1))
+    d.far.unlocking = false
+    if d.far.panels.len() > 0 { d.far.panels[0].at = d.now }
+}
+
+fn Desk.panel_no(mut d: Desk) {
+    let p = d.far.panels[0].clone()
+    if p.kind == .Card { d.far.hands.no(p.id, d.now) } else { d.far_result(false, "All right, I leave it.") }
+}
+
+fn Desk.panel_yes(mut d: Desk) {
+    let p = d.far.panels[0].clone()
+    if p.kind == .Card { d.far.hands.yes(p.id, d.now) }
+    else if p.deed is .Some(deed) { d.far_do(deed) }
+}
+
+/// The device's lock said whether it is really the person. Without that nothing is allowed.
+pub fn Desk.unlocked(mut d: Desk, ok: bool) {
+    if !d.far.unlocking || d.far.panels.len() == 0 { return }
+    d.far.unlocking = false
+    d.stale = true
+    if !ok || !(d.far.panels[0].kind is .Card | .Mine) { return }
+    d.panel_yes()
+    d.panel_close()
+}
+
+// The talk button
+
+/// Where the voice is drawn: nothing while it rests on a device without a microphone.
+fn Desk.voice_place(d: Desk) -> Option<Rect> {
+    let v = d.far.voice.phase
+    let busy = v != .Idle || d.far.voice.why != "" || d.far.voice.answer != "" || d.far.voice.words != ""
+    let w = d.grid.w
+    let h = d.grid.h
+    if d.tiny() { return if h > 3 && (busy || d.glass.focus == "" && d.glass.line == "" && d.powers & FAR_MIC != 0) && d.space == 0 { .Some(Rect { x: 0, y: 1, w, h: h - 1 }) } else { .None } }
+    if !busy || h < 12 || w < 24 { return .None }
+    let wide = smaller(w - 2, 64)
+    let rows: u64 = if d.far.voice.answer.len() > 60 { 8 } else { 3 }
+    let tall = smaller(rows + if wide < 28 { 3 } else { 5 }, h - 4)
+    .Some(Rect { x: (w - wide) / 2, y: h - 3 - tall, w: wide, h: tall })
+}
+
+/// The small button while nobody talks.
+fn Desk.talk_chip(d: Desk) -> Option<Rect> {
+    if d.powers & FAR_MIC == 0 || d.tiny() || d.grid.h < 12 || d.glass.line != "" || d.space != 0 || d.voice_place() is .Some(_) { return .None }
+    let w: u64 = if d.by_finger() { 14 } else { 11 }
+    .Some(Rect { x: less(d.grid.w, w + 1), y: d.grid.h - 2, w, h: 2 })
+}
+
+pub fn Desk.draw_voice(mut d: Desk, t: Theme) {
+    if d.voice_place() is .Some(r) {
+        d.far.voice.draw(mut d.grid, r, t, d.now)
+        return
+    }
+    if d.talk_chip() is .Some(c) {
+        d.grid.fill(c, 32, t.panel, t.hot)
+        let label = if d.by_finger() { "hold to talk" } else { "F9 to talk" }
+        let _ = d.grid.text(c.x + less(c.w, columns(label)) / 2 , c.y, label, t.panel, t.hot, c.w)
+    }
+}
+
+/// A finger or the mouse, before the glass sees it. Answers whether it was for here.
+pub fn Desk.far_point(mut d: Desk, kind: u32, x: u64, y: u64) -> bool {
+    if d.far.holding {
+        if kind == 2 {
+            d.far.holding = false
+            d.talk(false)
+        }
+        return true
+    }
+    if d.asks_person() {
+        if kind == 0 { d.far.pressed = true }
+        else if kind == 2 {
+            // A press that began before the panel came was meant for something else.
+            let began = d.far.pressed
+            d.far.pressed = false
+            if began { for (r, key, _) in d.panel_plan().2 { if inside(r, x, y) { d.panel_key(key); break } } }
+        }
+        return true
+    }
+    d.far.pressed = false
+    if kind != 0 { return false }
+    if d.voice_place() is .Some(r) {
+        if d.powers & FAR_MIC != 0 && inside(voice_button(r), x, y) {
+            d.far.holding = true
+            d.talk(true)
+            return true
+        }
+        if inside(r, x, y) {
+            d.voice_away()
+            return true
+        }
+    }
+    if d.talk_chip() is .Some(c) { if inside(c, x, y) {
+        d.far.holding = true
+        d.talk(true)
+        return true
+    } }
+    false
+}
+
+/// Puts an answer away that was read.
+pub fn Desk.voice_away(mut d: Desk) {
+    if !(d.far.voice.phase is .Idle | .Speaking | .Failed) { return }
+    d.far.voice.hush()
+    d.far.voice.words = ""
+    d.far.voice.answer = ""
+    d.far.voice.why = ""
+    if d.far.voice.phase == .Failed { d.far.voice.phase = .Idle }
+    d.stale = true
+}
+
+// Commands
+
+/// hands, hands on, hands off, hands forget DEVICE, use DEVICE and stop.
+pub fn Desk.hands_shell(mut d: Desk, c: str, a: str, b: str, mut out: Vec<Line>) {
+    if c == "stop" {
+        d.stop_all()
+        put(mut out, 3, "stopped")
+        return
+    }
+    if (c == "use" || a != "") && d.only_here() { return }
+    if !d.far.hands.ready {
+        put(mut out, 4, if d.link.in_circle() { "this device has no random numbers, so it has no hands" } else { "join your devices first: circle new, or circle join LINK" })
+        return
+    }
+    if c == "use" {
+        if d.peer_named(a) is .Some(p) { d.far.hands.knock(p.id, d.link.name, d.now) }
+        else { put(mut out, 4, "there is no device called $a in the circle") }
+        return
+    }
+    if a == "on" {
+        if d.powers & FAR_HANDS == 0 { put(mut out, 4, "this device has no helper that could do anything. Start Heme with --companion PATH") }
+        else {
+            d.far.hands.turn(true)
+            put(mut out, 3, "your devices may ask to use this computer. On the phone type: use ${d.link.name}")
+        }
+        return
+    }
+    if a == "off" {
+        d.far.hands.turn(false)
+        put(mut out, 3, "nobody can use this computer now")
+        return
+    }
+    if a == "forget" {
+        let id = ""
+        for x in d.far.hands.trusted { if lower(x.name) == lower(b) || x.id == b { id = x.id.clone() } }
+        for x in d.far.hands.hosts { if lower(x.name) == lower(b) || x.id == b { id = x.id.clone() } }
+        if id == "" { put(mut out, 4, "no device called $b is allowed here") }
+        else {
+            d.far.hands.forget(id)
+            put(mut out, 3, "forgot $b")
+        }
+        return
+    }
+    put(mut out, 2, if d.far.hands.on { "hands are on: devices below may use this computer" } else { "hands are off. Turn them on at a computer with: hands on" })
+    for x in d.far.hands.trusted { put(mut out, 0, "${pad(x.name, 18)} here: ${hands_level_words(x.level)}") }
+    for x in d.far.hands.hosts { put(mut out, 0, "${pad(x.name, 18)} from here: ${x.offers.len()} actions") }
+}

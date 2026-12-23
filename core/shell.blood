@@ -15,20 +15,7 @@ fn Desk.term_key(mut d: Desk, i: u64, code: u32, mods: u32) {
         d.wins[i].lines.push(Line { text: "› $cmd", tone: 2 })
         if cmd.trim() != "" { d.wins[i].past.push(cmd.clone()) }
         d.wins[i].past_at = d.wins[i].past.len()
-        let id = d.wins[i].id
-        let out: Vec<Line> = []
-        d.shell(cmd.trim(), mut out)
-        // The command may have opened or closed windows.
-        if d.at(id) is .Some(j) {
-            for l in move out { d.wins[j].lines.push(move l) }
-            let n = d.wins[j].lines.len()
-            if n > 500 {
-                let kept: Vec<Line> = []
-                for k in n - 400..n { kept.push(d.wins[j].lines[k].clone()) }
-                d.wins[j].lines = move kept
-            }
-            if cmd.trim() == "clear" { d.wins[j].lines.clear() }
-        }
+        d.answer_term(d.wins[i].id, cmd)
     }
     else if code == BACK { d.wins[i].input = drop_last(d.wins[i].input) }
     else if code == UP || code == DOWN {
@@ -44,7 +31,30 @@ fn Desk.term_key(mut d: Desk, i: u64, code: u32, mods: u32) {
     else if code >= 32 && code < 0x10000 { d.wins[i].input.push(char_text(code)) }
 }
 
-const COMMANDS: str = "help ls cat write rm edit ask run apps grant revoke caps trust log undo rewind verify theme about crash off clear"
+/// Runs a line in the terminal `id` as if it had been typed there.
+fn Desk.term_run(mut d: Desk, id: u64, cmd: str) {
+    let .Some(i) = d.at(id) else { return }
+    d.wins[i].scroll = 0
+    d.wins[i].lines.push(Line { text: "› $cmd", tone: 2 })
+    d.answer_term(id, cmd)
+}
+
+fn Desk.answer_term(mut d: Desk, id: u64, cmd: str) {
+    let out: Vec<Line> = []
+    d.shell(cmd.trim(), mut out)
+    // The command may have opened or closed windows.
+    let .Some(j) = d.at(id) else { return }
+    for l in move out { d.wins[j].lines.push(move l) }
+    let n = d.wins[j].lines.len()
+    if n > 500 {
+        let kept: Vec<Line> = []
+        for k in n - 400..n { kept.push(d.wins[j].lines[k].clone()) }
+        d.wins[j].lines = move kept
+    }
+    if cmd.trim() == "clear" { d.wins[j].lines.clear() }
+}
+
+pub const COMMANDS: str = "help ls cat write rm edit forget make ask widgets put remove move circle name steer grant revoke caps trust log undo rewind verify theme about crash off clear hands use stop"
 
 fn Desk.complete(d: Desk, s: str) -> str {
     let words = s.split(" ")
@@ -70,18 +80,25 @@ fn rest(s: str, n: u64) -> str {
     s[at..s.len()].clone()
 }
 
+pub fn shell_words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in s.split(" ") { if x.trim() != "" { out.push(x.trim()) } }
+    out
+}
+
 pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
-    let w: Vec<str> = []
-    for x in cmd.split(" ") { if x != "" { w.push(x.clone()) } }
+    d.sync()
+    let w = shell_words(cmd)
     if w.len() == 0 { return }
     let c = w[0].clone()
     let a = if w.len() > 1 { w[1].clone() } else { "" }
     let t = d.time()
     if c == "help" {
         for l in [
+            "make WORDS  widgets                      something new for the glass", "put W  remove W  move W DEVICE           a widget here, gone, or elsewhere",
             "ls  cat F  write F TEXT  edit F  rm F      files", "ask REQUEST                              give an agent a job, on a copy",
-            "run life | snake | rogue                 sandboxed apps", "caps  grant WHO POWER PATH  revoke WHO    who may do what",
-            "log  undo  rewind N  verify              the ledger", "trust F                                  a file from outside is fine",
+            "circle  circle new  circle join LINK      your devices", "circle leave  name NEWNAME  steer DEVICE", "caps  grant WHO POWER PATH  revoke WHO    who may do what",
+            "log  undo  rewind N  verify              the ledger", "forget F F                               erase a file and its history for good", "trust F                                  a file from outside is fine",
             "theme NAME  about  crash  off            the machine",
         ] { put(mut out, 0, l) }
         put(mut out, 1, "Alt K shows the keys.")
@@ -97,8 +114,9 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         else { put(mut out, 4, "no file $a") }
     }
     else if c == "write" {
+        let text = rest(cmd, 2)
+        if gives_rights(a, text) && d.only_here() { return }
         if clean_path(a) {
-            let text = rest(cmd, 2)
             d.store.write(t, "you", a, "$text\n")
             put(mut out, 3, "wrote $a")
         } else { put(mut out, 4, "usage: write FILE TEXT") }
@@ -109,10 +127,68 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
             put(mut out, 3, "removed $a (undo brings it back)")
         } else { put(mut out, 4, "no file $a") }
     }
+    else if c == "forget" {
+        // Twice, since this is the one thing that a rewind can't bring back.
+        if a == "" || w.len() != 3 || w[2] != a { put(mut out, 4, "usage: forget FILE FILE. It erases every version of the file and the whole history, for good.") }
+        else if d.forget_file(a) {
+            put(mut out, 3, "forgot $a. No version of it is kept here.")
+            if d.link.in_circle() { put(mut out, 1, "Your other devices remove the file, but their ledgers still have it. Forget it there too.") }
+        }
+        else { put(mut out, 4, "no version of $a is kept") }
+    }
     else if c == "edit" { d.edit(a) }
     else if c == "ask" { d.ask(rest(cmd, 1)) }
-    else if c == "run" { if !d.start_app(a) { put(mut out, 4, "no app $a. There are life, snake and rogue.") } }
-    else if c == "apps" { put(mut out, 0, "life  snake  rogue") }
+    else if c == "make" { d.make(rest(cmd, 1), "") }
+    else if c == "widgets" {
+        let n: u64 = 0
+        let copies: Vec<str> = []
+        for f in d.store.files {
+            if !f.path.starts_with("widgets/") { continue }
+            if is_copy(f.path) {
+                copies.push(f.path.clone())
+                continue
+            }
+            n += 1
+            let name = f.path[8..f.path.len()].clone()
+            let about = if d.live_at(name) is .Some(i) { d.glass.live[i].w.about.clone() } else { "" }
+            if d.broken_at(f.path) is .Some(k) { about = "line ${d.glass.broken[k].line}: ${d.glass.broken[k].why}" }
+            put(mut out, if d.on_glass(name) { 0 } else { 1 }, "${pad(name, 18)} ${if d.on_glass(name) { "on the glass " } else { "off the glass" }}  $about")
+        }
+        if n == 0 { put(mut out, 1, "none yet. Say what you want on the glass.") }
+        for c in copies { put(mut out, 1, "$c is another version, from when two devices changed it") }
+    }
+    else if c == "put" {
+        if d.has_widget(a) { d.put_on(a) } else { put(mut out, 4, "no widget $a") }
+    }
+    else if c == "remove" {
+        if d.remove_widget(a) { put(mut out, 3, "removed $a (undo brings it back)") } else { put(mut out, 4, "no widget $a") }
+    }
+    else if c == "move" {
+        if w.len() != 3 { put(mut out, 4, "usage: move WIDGET DEVICE") }
+        else {
+            let why = d.move_to(a, w[2])
+            put(mut out, if why == "" { 3 } else { 4 }, if why == "" { "moved $a to ${w[2]}" } else { why })
+        }
+    }
+    else if c == "circle" { d.circle_shell(a, rest(cmd, 2), mut out) }
+    else if c == "name" {
+        if a == "" { put(mut out, 0, "this device is ${d.link.name}") }
+        else {
+            let why = d.rename(rest(cmd, 1))
+            put(mut out, if why == "" { 3 } else { 4 }, if why == "" { "this device is ${d.link.name} now" } else { why })
+        }
+    }
+    else if c == "hands" || c == "use" || c == "stop" { d.hands_shell(c, a, rest(cmd, 2), mut out) }
+    else if c == "steer" {
+        // Otherwise one device could send this keyboard's keys to another.
+        if d.only_here() { return }
+        if d.peer_named(a) is .Some(p) {
+            if p.here {
+                d.glass.steer = p.id.clone()
+                d.glass.esc = false
+            } else { put(mut out, 4, "${p.name} is away") }
+        } else { put(mut out, 4, "usage: steer DEVICE, one of the circle") }
+    }
     else if c == "caps" {
         for l in d.leashes {
             put(mut out, 2, l.name)
@@ -125,6 +201,7 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         }
     }
     else if c == "grant" {
+        if d.only_here() { return }
         if w.len() == 4 {
             if power_named(w[2]) is .Some(p) {
                 if d.leash_of(a) is .Some(i) {
@@ -135,7 +212,7 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
                 }
             }
         }
-        put(mut out, 4, "usage: grant agent|APP read|write|remove|send PATH")
+        put(mut out, 4, "usage: grant agent|WIDGET read|write|remove|send PATH")
     }
     else if c == "revoke" {
         if d.leash_of(a) is .Some(i) {
@@ -145,6 +222,7 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         } else { put(mut out, 4, "nobody called $a") }
     }
     else if c == "trust" {
+        if d.only_here() { return }
         if file_at(d.store.files, a) is .Some(f) {
             let g = File { foreign: false, ..f }
             d.store.record(t, "you", .Write, a, .Some(move g), "trusted")
@@ -155,7 +233,7 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         let n = d.store.log.len()
         for i in less(n, 12)..n {
             let e = d.store.log[i].clone()
-            put(mut out, if e.verb == .Blocked { 4 } else { 0 }, entry_line(e, i))
+            put(mut out, if e.verb == .Blocked { 4 } else { 0 }, entry_line(e, d.store.first() + i))
         }
     }
     else if c == "undo" {
@@ -164,17 +242,25 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         while i > 0 {
             i -= 1
             if d.store.log[i].verb is .Write | .Remove | .Merge | .Rewind {
-                let path = d.store.log[i].path.clone()
-                let was = d.store.log[i].was.clone()
-                d.store.record(t, "you", .Rewind, path, move was, "undo #${i + 1}")
-                put(mut out, 3, "undid #${i + 1} ($path)")
+                // One action can be several entries, such as a widget, its state and its place.
+                let first = i
+                let from_ = d.store.first()
+                while first > 0 && same_action(d.store.log[first - 1], d.store.log[i]) { first -= 1 }
+                let path = d.store.log[first].path.clone()
+                let k = i + 1
+                while k > first {
+                    k -= 1
+                    let was = d.store.log[k].was.clone()
+                    d.store.record(t, "you", .Rewind, d.store.log[k].path.clone(), move was, "undo #${from_ + k + 1}")
+                }
+                put(mut out, 3, if first == i { "undid #${from_ + i + 1} ($path)" } else { "undid #${from_ + first + 1} to #${from_ + i + 1} (${d.store.log[i].note})" })
                 return
             }
         }
     }
     else if c == "rewind" {
         let n = std.num.parse_u64(a) ?? 0
-        if n > 0 && n <= d.store.log.len() {
+        if n > 0 && n >= d.store.first() && n <= d.store.count() {
             let k = d.store.rewind(n, t, "you")
             put(mut out, 3, "back to #$n: $k files changed")
         } else { put(mut out, 4, "usage: rewind N, with N from the log") }
@@ -183,27 +269,86 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         if d.store.broken() is .Some(i) { put(mut out, 4, "entry #${i + 1} does not match its hash") }
         else {
             let n = d.store.log.len()
-            put(mut out, 3, "all $n entries match. head ${if n > 0 { hex(d.store.log[n - 1].mark, 16) } else { "-" }}")
+            let old = if d.store.first() > 0 { ", the first ${d.store.first()} as a snapshot" } else { "" }
+            put(mut out, 3, "all ${d.store.count()} entries match$old. head ${if n > 0 { hex(d.store.log[n - 1].mark, 16) } else { "-" }}")
         }
     }
     else if c == "theme" {
-        if theme_named(a) is .Some(_) { d.store.write(t, "you", THEME_FILE, a) }
+        if theme_named(a) is .Some(_) { d.set_theme(a) }
         else { put(mut out, 0, "hemoglobin  oxygen  marrow  plasma  vein") }
     }
     else if c == "about" {
-        put(mut out, 2, "  ▄██▄   heme 0.1")
+        put(mut out, 2, "  ▄██▄   heme 0.2")
         put(mut out, 2, " ██  ██  one Blood kernel, no imports, every machine")
         put(mut out, 2, "  ▀██▀   on ${d.body}")
-        put(mut out, 1, "         ${d.grid.w}x${d.grid.h} cells, up ${(d.now - d.born) / 1000}s, ${d.store.log.len()} ledger entries")
+        put(mut out, 1, "         ${d.grid.w}x${d.grid.h} cells, up ${(d.now - d.born) / 1000}s, ${d.store.count()} ledger entries")
     }
     else if c == "crash" {
         // On purpose: shows that the body can restart the kernel from the ledger.
         let none: Vec<u64> = []
         put(mut out, 0, "${none[t]}")
     }
-    else if c == "off" { d.power = 1 }
+    else if c == "off" { d.turn_off() }
     else if c == "clear" {}
-    else { put(mut out, 4, "no command $c. Try help, or: ask $cmd") }
+    else { put(mut out, 4, "no command $c. Try help, or: make $cmd") }
+}
+
+fn same_action(a: Entry, b: Entry) -> bool {
+    a.at == b.at && a.who == b.who && a.note != "" && a.note == b.note && a.verb is .Write | .Remove | .Merge | .Rewind
+}
+
+/// circle, circle new, circle join and circle leave.
+fn Desk.circle_shell(mut d: Desk, what: str, arg: str, mut out: Vec<Line>) {
+    if what is "new" | "join" | "leave" && d.only_here() { return }
+    if what == "new" {
+        let hub = if arg != "" { arg.clone() } else { d.hub.clone() }
+        if d.link.in_circle() { put(mut out, 4, "this device is already in a circle. circle leave comes first") }
+        else if d.seed.len() == 0 { put(mut out, 4, "this machine has no random numbers, so it can't start a circle") }
+        else if hub == "" { put(mut out, 4, "no hub is known here. Say where one runs: circle new HOST:PORT") }
+        else if d.link.begin(hub) {
+            d.circle_changed()
+            put(mut out, 3, "a new circle. Others join with this link, or by scanning it (Alt C):")
+            put(mut out, 0, d.link.invitation())
+        }
+        else { put(mut out, 4, "a circle can't start through $hub") }
+        return
+    }
+    if what == "join" {
+        if d.link.join(arg) {
+            d.circle_changed()
+            put(mut out, 3, "joining the circle")
+        }
+        else { put(mut out, 4, "that is not an invitation. It looks like http://HOST:PORT/#CODE") }
+        return
+    }
+    if what == "leave" {
+        if !d.link.in_circle() { put(mut out, 1, "this device is in no circle") }
+        else {
+            d.link.leave()
+            d.circle_changed()
+            put(mut out, 3, "left the circle. The files stay here.")
+        }
+        return
+    }
+    if what != "" {
+        put(mut out, 4, "usage: circle [new [HOST:PORT] | join LINK | leave]")
+        return
+    }
+    put(mut out, 2, "${pad(d.link.name, 18)} this device")
+    for p in d.link.peers() { put(mut out, if p.here { 0 } else { 1 }, "${pad(p.name, 18)} ${peer_words(p)}") }
+    if d.link.in_circle() { put(mut out, 1, d.link.invitation()) }
+    else { put(mut out, 1, "in no circle yet. Try: circle new, or circle join LINK") }
+}
+
+/// What a peer is good for, in a few words.
+pub fn peer_words(p: Peer) -> str {
+    if !p.here { return "away" }
+    let out = "here, ${p.cols}x${p.rows}"
+    if p.powers & 1 != 0 { out.push(", has a model") }
+    if p.powers & 2 != 0 { out.push(", has the net") }
+    if p.powers & 4 != 0 { out.push(", hears") }
+    if p.powers & 16 != 0 { out.push(", can be used") }
+    out
 }
 
 pub fn pad(s: str, n: u64) -> str {
@@ -226,4 +371,24 @@ pub fn clock(ms: u64) -> str {
 pub fn entry_line(e: Entry, i: u64) -> str {
     let note = if e.note == "" { "" } else { "  ${e.note}" }
     "${pad("#${i + 1}", 5)} ${clock(e.at)} ${pad(e.who, 6)} ${pad(e.verb.word(), 7)} ${e.path}$note"
+}
+
+/// Erases a file and its history. The circle is told that the file is gone, and that the ledger
+/// it knew was rewritten: otherwise it would take it for a lost one and start over.
+fn Desk.forget_file(mut d: Desk, path: str) -> bool {
+    let t = d.time()
+    if d.link.in_circle() { d.link.notice(d.store, t) }
+    if !d.store.forget(path) { return false }
+    if d.link.in_circle() {
+        d.link.look_at(d.store, path, t)
+        d.link.caught_up(d.store)
+    }
+    true
+}
+
+/// Folds the oldest entries when the ledger takes more than `room` bytes.
+pub fn Desk.fold_ledger(mut d: Desk, room: u64) {
+    let t = d.time()
+    if d.link.in_circle() { d.link.notice(d.store, t) }
+    if d.store.compact(room) > 0 && d.link.in_circle() { d.link.caught_up(d.store) }
 }

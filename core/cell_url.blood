@@ -1,0 +1,85 @@
+/// Web addresses. A widget may only ask the hosts at its top, so an address is read strictly:
+/// whatever two programs could read in two ways is refused.
+namespace heme
+
+pub struct WHost { name: str, port: u64 }
+
+/// Reads `HOST` or `HOST:PORT` in lower case. Port 0 means none was written.
+pub fn w_host(s: str) -> Option<WHost> {
+    let name = std.text.ascii_lower_str(s)
+    let port: u64 = 0
+    for i in 0..name.len() {
+        if name.byte(i) == ':' {
+            let digits = name[i + 1..name.len()].clone()
+            if digits.len() == 0 || digits.len() > 5 { return .None }
+            for k in 0..digits.len() { if digits.byte(k) < '0' || digits.byte(k) > '9' { return .None } }
+            port = std.num.parse_u64(digits) ?? 0
+            if port == 0 || port > 65535 { return .None }
+            name = name[0..i].clone()
+            break
+        }
+    }
+    if name.len() == 0 || name.len() > 253 { return .None }
+    let label: u64 = 0
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '.' {
+            if label == 0 || i + 1 == name.len() { return .None }
+            label = 0
+            continue
+        }
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') { return .None }
+        label += 1
+        if label > 63 { return .None }
+    }
+    .Some(WHost { name: name.clone(), port })
+}
+
+/// The host and the port an address goes to, or `.None` when it is not a plain web address.
+pub fn w_url_host(url: str) -> Option<WHost> {
+    if url.len() > 4000 { return .None }
+    for i in 0..url.len() {
+        let c = url.byte(i)
+        if c <= 32 || c >= 127 || c == '\\' || c == '#' || c == '"' || c == '<' || c == '>' { return .None }
+    }
+    let secure = url.starts_with("https://")
+    if !secure && !url.starts_with("http://") { return .None }
+    let from: u64 = if secure { 8 } else { 7 }
+    let end = from
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' { end += 1 }
+    let .Some(h) = w_host(url[from..end].clone()) else { return .None }
+    // `..` would climb out of the path the address was written with.
+    let stop = end
+    while stop < url.len() && url.byte(stop) != '?' { stop += 1 }
+    let path = url[end..stop].clone()
+    for part in path.split("/") {
+        let plain = std.text.ascii_lower_str(part).replace("%2e", ".")
+        if plain == "." || plain == ".." { return .None }
+    }
+    let port = if h.port > 0 { h.port } else if secure { 443 } else { 80 }
+    .Some(WHost { name: h.name.clone(), port })
+}
+
+/// Whether one `needs net` target covers an address. Without a port it means the usual one.
+pub fn w_covers(target: str, url: str) -> bool {
+    let .Some(to) = w_url_host(url) else { return false }
+    let .Some(own) = w_host(target) else { return false }
+    let usual: u64 = if url.starts_with("https://") { 443 } else { 80 }
+    own.name == to.name && (if own.port > 0 { own.port } else { usual }) == to.port
+}
+
+/// A value inside an address: everything but plain letters, digits and `-_.~` is encoded, so
+/// it can never end the part of the address it stands in.
+pub fn w_encode(mut out: str, s: str, whole: bool) {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let plain = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == '~'
+        // The written part of an address keeps its own marks and only loses what no address may hold.
+        if plain || !whole && c > 32 && c < 127 && c != '"' && c != '<' && c != '>' {
+            out.push(char_text(c.to_u32()))
+            continue
+        }
+        out.push("%")
+        out.push(std.text.ascii_upper_str(hex([c], 1)))
+    }
+}

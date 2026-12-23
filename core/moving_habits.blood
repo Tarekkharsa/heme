@@ -1,0 +1,284 @@
+/// Habits: requests that come back at the same time of day or on the same weekday. Everything here
+/// stays in `private/habits` on this device, is forgotten after a while, and is never a secret.
+namespace heme
+
+/// `state`: "new", "told" (offered, no answer yet), "later", "never", "yes".
+/// `day` is when that was, or for "yes" the day it was last made ready. `weekday` 7 is every day.
+struct HabitLine { words: str, state: str, day: u64, times: u64, minute: u64, weekday: u64, marks: Vec<u64> }
+
+/// Notices requests that come back. `private/habits` holds it and never leaves the device.
+/// All times are what `Desk.time` says: milliseconds since 1970, on the local clock.
+pub struct Habits {
+    lines: Vec<HabitLine>
+    off: bool
+    /// For what it says; not kept in the file.
+    language: str, clock: u64
+}
+
+/// With the line that says "off" the file never has more than two hundred.
+const HABIT_LINES: u64 = 199
+const HABIT_MARKS: u64 = 16
+const HABIT_WORDS: u64 = 80
+/// Days after which a request is forgotten: long enough to see the same weekday four times.
+const HABIT_AGE: u64 = 35
+
+pub fn read_habits(text: str) -> Habits {
+    let h = Habits { lines: [], off: false, language: "", clock: 24 }
+    if text.len() > 131_072 { return h }
+    for l in text.split("\n") {
+        if l == "off" { h.off = true }
+        if h.lines.len() >= HABIT_LINES { break }
+        if read_habit(l) is .Some(x) { if h.at(x.words) is .None { h.lines.push(x.clone()) } }
+    }
+    h
+}
+
+fn read_habit(line: str) -> Option<HabitLine> {
+    if line.len() > 500 { return .None }
+    let p = line.split(" ")
+    if p.len() < 7 || !ask_listed("new told later never yes", p[0]) || p[0] == "" { return .None }
+    let n: Vec<u64> = []
+    for i in 1u64..5 {
+        let .Some(v) = moving_number(p[i]) else { return .None }
+        n.push(v)
+    }
+    if n[2] >= MOVING_DAY || n[3] > 7 { return .None }
+    let marks: Vec<u64> = []
+    if p[5] != "-" {
+        for m in p[5].split(",") {
+            let .Some(v) = moving_number(m) else { return .None }
+            if marks.len() < HABIT_MARKS { marks.push(v) }
+        }
+    }
+    let from: u64 = 6
+    for i in 0u64..6 { from += p[i].len() }
+    let words = line[from..line.len()].clone()
+    if habit_words(words) != words || words == "" { return .None }
+    .Some(HabitLine { words: move words, state: p[0].clone(), day: n[0], times: std.num.min(n[1], 9), minute: n[2], weekday: n[3], marks: move marks })
+}
+
+pub fn Habits.text(h: Habits) -> str {
+    let out = if h.off { "off\n" } else { "" }
+    for x in h.lines {
+        let marks: Vec<str> = []
+        for v in x.marks { marks.push("$v") }
+        out.push("${x.state} ${x.day} ${x.times} ${x.minute} ${x.weekday} ${if marks.len() == 0 { "-" } else { std.text.join(marks, ",") }} ${x.words}\n")
+    }
+    out
+}
+
+/// Everything noticed so far is gone, with the refusals.
+pub fn Habits.forget(mut h: Habits) { h.lines = [] }
+
+fn Habits.at(h: Habits, words: str) -> Option<u64> {
+    for i in 0..h.lines.len() { if h.lines[i].words == words { return .Some(i) } }
+    .None
+}
+
+/// Two ways of asking for the same thing give the same words. "" means it is not to be kept.
+fn habit_words(raw: str) -> str {
+    if raw.len() > 200 || habit_secret(raw) { return "" }
+    let out = comfort_said(raw)
+    // Dictation and pasted text are no habits, and may be private. What is written has to be read
+    // back the same, so the tidied words are looked at once more.
+    if out.len() > HABIT_WORDS || habit_secret(out) || comfort_said(out) != out { "" } else { out }
+}
+
+const HABIT_PRIVATE: str = "password passwords passwort kennwort passcode passphrase pass pwd pw pin pins code codes otp secret secrets secretly token tokens key apikey api-key cvv cvc iban ssn login credentials contraseña senha motdepasse mdp codice clave سر السر سري كلمة المرور رمز الرمز رقمي"
+
+/// Whether a request may hold something nobody should find in a file: a long number, however it is
+/// spaced, a word about passwords, an address, or a word that looks made by a machine.
+fn habit_secret(raw: str) -> bool {
+    if raw.contains("://") { return true }
+    let run: u64 = 0
+    for c in raw.chars() {
+        let digit = c >= '0' && c <= '9' || c >= 0x660 && c <= 0x669 || c >= 0x6F0 && c <= 0x6F9
+        if digit { run += 1 }
+        else if !(c == ' ' || c == '-' || c == '.' || c == '/' || c == '_') { run = 0 }
+        // Four digits are a time or a year; six are a code that somebody was sent.
+        if run >= 6 { return true }
+        if c == '@' || c == '\\' || c == '=' { return true }
+    }
+    for w in lower(raw).replace(":", " ").replace("\t", " ").replace("\n", " ").split(" ") {
+        let p = moving_bare_word(w)
+        if p == "" { continue }
+        if ask_listed(HABIT_PRIVATE, p) || p.contains("password") { return true }
+        let letters = false
+        let digits = false
+        for i in 0..p.len() {
+            let b = p.byte(i)
+            if b >= '0' && b <= '9' { digits = true }
+            if b >= 'a' && b <= 'z' { letters = true }
+        }
+        if p.len() >= 7 && letters && digits || p.len() >= 28 { return true }
+    }
+    false
+}
+
+/// Drops what is older than a few weeks, and what lies ahead because a clock was wrong.
+fn Habits.fade(mut h: Habits, now: u64) {
+    for x in mut h.lines {
+        let kept: Vec<u64> = []
+        for v in x.marks { if v <= now + MOVING_DAY && v + HABIT_AGE * MOVING_DAY >= now { kept.push(v) } }
+        x.marks = move kept
+    }
+    let today = now / MOVING_DAY
+    h.lines.retain { x => x.marks.len() > 0 || x.state == "yes" || x.state == "never" || x.state == "later" && x.day <= today && today - x.day < 200 }
+}
+
+/// How many different days a request was made on.
+fn HabitLine.span(x: HabitLine) -> u64 {
+    let n: u64 = 0
+    let last: u64 = 0
+    for v in x.marks {
+        let d = v / MOVING_DAY + 1
+        if d != last { n += 1 }
+        last = d
+    }
+    n
+}
+
+/// Makes room by dropping what matters least: a request made on one day only, the oldest first.
+fn Habits.make_room(mut h: Habits) {
+    while h.lines.len() >= HABIT_LINES {
+        let worst: u64 = 0
+        let least: u64 = std.u64.MAX
+        for i in 0..h.lines.len() {
+            let x = h.lines[i].clone()
+            let last = if x.marks.len() > 0 { x.marks[x.marks.len() - 1] } else { x.day * MOVING_DAY }
+            let rank = if x.state == "yes" { 90u64 } else if x.state == "never" || x.state == "later" { 80u64 } else { std.num.min(x.span(), 9) }
+            let score = rank * 1_000_000_000_000_000 + last
+            if score < least {
+                least = score
+                worst = i
+            }
+        }
+        let _ = h.lines.try_remove(worst)
+    }
+}
+
+fn habit_minutes(wall: u64) -> u64 { std.num.min(wall / 60_000, 99_999_999_999) }
+
+pub fn Habits.saw(mut h: Habits, words: str, wall: u64) {
+    if h.off { return }
+    let now = habit_minutes(wall)
+    h.fade(now)
+    let said = habit_words(words)
+    if said == "" { return }
+    if h.at(said) is .Some(i) {
+        let n = h.lines[i].marks.len()
+        // Asking three times in a row because the first answer was wrong is one request.
+        if n > 0 && now < h.lines[i].marks[n - 1] + 10 { return }
+        h.lines[i].marks.push(now)
+        if n + 1 > HABIT_MARKS { let _ = h.lines[i].marks.try_remove(0) }
+        return
+    }
+    h.make_room()
+    h.lines.push(HabitLine { words: move said, state: "new", day: 0, times: 0, minute: 0, weekday: 7, marks: [now] })
+}
+
+/// How a request comes back around the present minute: on which weekday (7 is every day), when, and
+/// on how many days it was seen. A new habit shows after four days of a week, or three of the same
+/// weekday. Most of the requests for it in two weeks, or four, must fall there too: somebody who asks
+/// at any hour will hit the same one now and then.
+fn HabitLine.pattern(x: HabitLine, now: u64) -> Option<(u64, u64, u64)> {
+    let minute = now % MOVING_DAY
+    // Shifted so that each mark falls into the day whose middle is this time of day. Midnight is no edge then.
+    let today = (now + MOVING_DAY + 720 - minute) / MOVING_DAY
+    for weekly in [false, true] {
+        let days: Vec<u64> = []
+        let near: u64 = 0
+        let all: u64 = 0
+        let sum: u64 = 0
+        let back: u64 = if weekly { 28 } else { 14 }
+        for v in x.marks {
+            let at = v + MOVING_DAY + 720 - minute
+            let day = at / MOVING_DAY
+            if day > today || day + back <= today { continue }
+            all += 1
+            let off = at % MOVING_DAY
+            let wide: u64 = if weekly { 60 } else { 45 }
+            if off + wide < 720 || off > 720 + wide || weekly && (today - day) % 7 != 0 { continue }
+            near += 1
+            sum += off
+            if (weekly || day + 7 > today) && !days.contains(day) { days.push(day) }
+        }
+        let enough: u64 = if weekly { 3 } else { 4 }
+        if days.len() < enough || near * 5 < all * 4 { continue }
+        let usual = (minute + MOVING_DAY + sum / near - 720) % MOVING_DAY
+        return .Some((if weekly { (now / MOVING_DAY + 3) % 7 } else { 7u64 }, usual, days.len()))
+    }
+    .None
+}
+
+/// A time to the nearest ten minutes, since "about 07:58" claims too much.
+fn habit_time(minute: u64, clock: u64) -> str {
+    let m = (minute + 5) / 10 * 10 % MOVING_DAY
+    let h = m / 60
+    if clock != 12 { return "${two(h)}:${two(m % 60)}" }
+    let half = if h % 12 == 0 { 12u64 } else { h % 12 }
+    "$half:${two(m % 60)} ${if h < 12 { "am" } else { "pm" }}"
+}
+
+/// Something to offer at this hour, said once and not again for a while when refused.
+/// The answer goes to `Habits.choose`; its id begins with "habit ".
+pub fn Habits.offer(mut h: Habits, wall: u64) -> Option<SetupAsk> {
+    if h.off { return .None }
+    let now = habit_minutes(wall)
+    let today = now / MOVING_DAY
+    h.fade(now)
+    let best: Option<(u64, u64, u64)> = .None
+    let most: u64 = 0
+    for i in 0..h.lines.len() {
+        let x = h.lines[i].clone()
+        // One offer a day, whatever it is about.
+        if x.state == "told" && x.day == today { return .None }
+        if x.state == "yes" || x.state == "never" || x.times >= 4 { continue }
+        let wait: u64 = if x.state == "told" { 7 } else if x.state == "later" { 14 * std.num.max(x.times, 1) } else { 0 }
+        if wait > 0 && (today < x.day || today - x.day < wait) { continue }
+        let .Some(p) = x.pattern(now) else { continue }
+        if p.2 <= most { continue }
+        most = p.2
+        best = .Some((i, p.0, p.1))
+    }
+    let .Some(b) = best else { return .None }
+    let i = b.0
+    h.lines[i].state = "told"
+    h.lines[i].day = today
+    h.lines[i].times = std.num.min(h.lines[i].times + 1, 9)
+    h.lines[i].weekday = b.1
+    h.lines[i].minute = b.2
+    let say = h.language.clone()
+    let words = h.lines[i].words.clone()
+    let text = moving_say(say, if b.1 == 7 { "habit.daily" } else { "habit.weekly" }).replace("{time}", habit_time(b.2, h.clock)).replace("{day}", moving_say(say, "day.${b.1}"))
+    let picks: Vec<SetupPick> = [SetupPick { key: "yes", label: moving_say(say, "habit.yes") }]
+    for k in ["later", "never"] { picks.push(SetupPick { key: k.clone(), label: moving_say(say, "pick.$k") }) }
+    .Some(SetupAsk { id: "habit $words", title: moving_say(say, "habit.title"), text: text.replace("{words}", words), picks: move picks, why: moving_say(say, "habit.why") })
+}
+
+/// Takes the answer to an offer.
+pub fn Habits.choose(mut h: Habits, id: str, key: str, wall: u64, mut out: Vec<Stride>) {
+    if !id.starts_with("habit ") || !ask_listed("yes later never", key) || key == "" { return }
+    let .Some(i) = h.at(id[6..id.len()]) else { return }
+    h.lines[i].state = key.clone()
+    h.lines[i].day = habit_minutes(wall) / MOVING_DAY
+    if key == "yes" { out.push(.Make(h.lines[i].words.clone())) }
+}
+
+/// The requests to have ready now, each once on its day, from ten minutes before its time.
+/// The desk runs them like typed ones, and shows what is already there instead of making it twice.
+pub fn Habits.due(mut h: Habits, wall: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if h.off { return out }
+    let now = habit_minutes(wall)
+    let today = now / MOVING_DAY
+    for x in mut h.lines {
+        if x.state != "yes" || x.day == today || out.len() >= 8 { continue }
+        if x.weekday != 7 && x.weekday != (today + 3) % 7 { continue }
+        let at = now % MOVING_DAY
+        if at + 10 < x.minute || at > x.minute + 60 { continue }
+        x.day = today
+        out.push(x.words.clone())
+    }
+    out
+}

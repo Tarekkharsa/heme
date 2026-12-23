@@ -14,7 +14,7 @@ kernel_t K;
 char** env;
 static char ledger[600], partial[610];
 static uint32_t old_tio[16];
-static bool raw;
+static bool raw, quiet;
 
 static void out(const char* s, size_t n) { while (n) { long r = SYS(write, 1, s, n, 0); if (r == INTR || r == AGAIN) continue; if (r <= 0) return; s += r; n -= r; } }
 static void say(const char* s) { out(s, str_len(s)); }
@@ -36,7 +36,18 @@ static char** find(const char* k) {
 }
 const char* getvar(const char* k) { char** e = find(k); return e ? *e + str_len(k) + 1 : 0; }
 bool same(const char* a, const char* b) { size_t n = str_len(a); return n == str_len(b) && !memcmp(a, b, n); }
-static void* map(size_t n) { long p = sys6(S_mmap, 0, (long)n, 3, 0x22, -1, 0); return p < 0 && p > -4096 ? 0 : (void*)p; }
+/* Reserved, not used: pages cost nothing until they are touched. */
+void* map(size_t n) { long p = sys6(S_mmap, 0, (long)n, 3, 0x4022, -1, 0); return p < 0 && p > -4096 ? 0 : (void*)p; }
+
+void event(const char* what, const char* more) {
+  char line[700]; size_t n = str_len(what), m = str_len(more);
+  if (!quiet) return;
+  if (m > 500) m = 500;
+  char* o = put_str(line, "heme: "); memcpy(o, what, n); o += n;
+  if (m) { *o++ = ' '; memcpy(o, more, m); for (size_t i = 0; i < m; i++, o++) if ((uint8_t)*o < 32) *o = ' '; }
+  *o++ = '\n'; SYS(write, 2, line, o - line, 0);
+}
+bool tell(const char* note) { event("note:", note); return ok(kernel_note(&K, note)); }
 
 /* Handlers never return here, so none needs the way back that a C library would give. */
 void on_signal(int sig, void (*what)(int)) {
@@ -88,11 +99,13 @@ static bool dial_due;
 bool ok(bool worked) {
   if (worked) return true;
   link_drop(); children_drop(); input_reset(); dial_due = true;
-  do if (kernel_hopeless(&K, clock_ms(1))) { restore(); say("Heme keeps crashing, so it stopped. The ledger is untouched.\n"); quit(3); } while (!born(true, 0));
+  event("the kernel crashed and starts again:", K.trap ? K.trap : "");
+  do if (kernel_hopeless(&K, clock_ms(1))) { restore(); if (quiet) event("the kernel keeps crashing, stopping; the ledger is untouched", ""); else say("Heme keeps crashing, so it stopped. The ledger is untouched.\n"); quit(3); } while (!born(true, 0));
   return false;
 }
 
 static void size(uint32_t* c, uint32_t* r) {
+  if (quiet) { *c = 120; *r = 40; return; }
   uint16_t w[4] = {0, 0, 0, 0}; SYS(ioctl, 1, 0x5413, w, 0);
   *c = w[1] ? w[1] : 100; *r = w[0] ? w[0] : 30;
   if (*c > 400) *c = 400; if (*r > 150) *r = 150; if (*c < 20) *c = 20; if (*r < 8) *r = 8;
@@ -104,16 +117,55 @@ static char invitation[2048];
 static void take_secret(char* s) { size_t n = str_len(s); if (n < sizeof invitation) put_str(invitation, s); memset(s, 0, n); }
 
 static const char help[] =
-  "heme [--ledger FILE] [--model COMMAND] [--hub HOST:PORT] [--net COMMAND | --no-net] [--selftest]\n\n"
+  "heme [OPTIONS]\n\n"
   "  --ledger FILE    where everything is kept (~/.heme/ledger)\n"
   "  --model COMMAND  answers the agent: reads a prompt, writes a reply\n"
   "  --hub HOST:PORT  the hub for a circle started here\n"
   "  --net COMMAND    the program that fetches web pages, called like curl (curl, if it is found)\n"
   "  --no-net         no web requests\n"
+  "  --quiet          no screen and no keys: only lend this computer's powers to the circle\n"
   "  --selftest       check that this machine computes what the others do\n\n"
+  "Helper programs. They are started directly, not by a shell; quotes keep words together.\n\n"
+  "  --companion PATH   does all three: PATH ears, PATH voice, PATH offers|do|needs\n"
+  "  --ears COMMAND     a WAV file in, the words out\n"
+  "  --voice COMMAND    `VOICE SPEED`, a line end and text in, a WAV file out\n"
+  "  --hands COMMAND    called with offers, do or needs as its last word\n"
+  "  --mic COMMAND      raw 16-bit sound out, one channel, 16000 a second:\n"
+  "                     'arecord -q -t raw -f S16_LE -r 16000 -c 1'\n"
+  "  --speaker COMMAND  raw 16-bit sound in, one channel, 24000 a second:\n"
+  "                     'aplay -q -t raw -f S16_LE -r 24000 -c 1'\n\n"
   "  HEME_JOIN=LINK heme    join the circle of an invitation. There is also --join LINK, but other\n"
   "                         users of this machine may see it, and your shell remembers it\n"
   "  HEME_UTC_OFFSET=3600   seconds east of UTC\n";
+
+/* Two at once would overwrite each other's ledger. The lock is a file of its own, because the
+   ledger is replaced by a new one whenever it is written. */
+static bool alone(void) {
+  char path[620]; put_str(put_str(path, ledger), ".lock");
+  long fd = SYS(openat, CWD, path, O_WR | O_CREAT_ | O_CLOEXEC_, 0600);
+  return fd < 0 || SYS(flock, fd, 2 | 4, 0, 0) != AGAIN; /* held until this program ends */
+}
+
+static void terminal(void) {
+  static const uint8_t fatal[] = {1, 2, 3, 4, 6, 7, 8, 11, 15}; /* the terminal is put back whatever ends this */
+  for (size_t i = 0; i < sizeof fatal; i++) on_signal(fatal[i], caught);
+  uint32_t t[16]; memcpy(t, old_tio, sizeof t);
+  uint8_t* cc = (uint8_t*)t + 17;
+  t[0] &= ~(uint32_t)(01 | 02 | 010 | 020 | 040 | 0100 | 0200 | 0400 | 02000); t[1] &= ~1u; t[3] &= ~(uint32_t)(01 | 02 | 010 | 0100 | 0100000); t[2] = (t[2] & ~0460u) | 060;
+  cc[6] = 0; cc[5] = 0;
+  raw = true; SYS(ioctl, 0, 0x5402, t, 0);
+  /* Another screen, no cursor, mouse with drags, and pasted text marked as such. */
+  say("\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[2J");
+}
+
+static bool helper(const char* option, const char* command) {
+  static const char* const names[PROGRAMS] = {"--ears", "--voice", "--hands", "--mic", "--speaker"};
+  for (int i = 0; i < PROGRAMS; i++) if (same(option, names[i])) {
+    if (!program_set(i, command, 0)) { say(option); say(": there is no program "); say(command); say("\n"); quit(2); }
+    return true;
+  }
+  return false;
+}
 
 __attribute__((used)) void start_c(long* sp) {
   long argc = sp[0]; char** argv = (char**)(sp + 1); env = argv + argc + 1;
@@ -128,14 +180,22 @@ __attribute__((used)) void start_c(long* sp) {
     else if (same(argv[i], "--net") && more) net = argv[++i];
     else if (same(argv[i], "--no-net")) no_net = true;
     else if (same(argv[i], "--hub") && more) { K.hub = argv[++i]; if (!host_port(K.hub)) { say("--hub needs HOST:PORT\n"); quit(2); } }
+    else if (same(argv[i], "--quiet")) quiet = true;
+    else if (same(argv[i], "--companion") && more) {
+      char* p = argv[++i];
+      if (!program_set(EARS, p, "ears") || !program_set(VOICE, p, "voice") || !program_set(HANDS, p, "")) { say("--companion: there is no program "); say(p); say("\n"); quit(2); }
+    }
+    else if (more && helper(argv[i], argv[i + 1])) i++;
     else if (same(argv[i], "--selftest")) test = true;
     else { say(help); quit(same(argv[i], "--help") ? 0 : 2); }
   }
-  K.arena_size = 64u << 20; K.arena = map(K.arena_size); K.saved_cap = LEDGER_MAX; K.saved = map(K.saved_cap);
+  K.arena_size = 256u << 20; K.arena = map(K.arena_size); K.saved_cap = LEDGER_MAX; K.saved = map(K.saved_cap);
   if (!K.arena || !K.saved) { say("not enough memory\n"); quit(1); }
   bool web = !no_net && net_find(net ? net : "curl");
   if (net && !no_net && !web) { say("--net: there is no program "); say(net); say("\n"); quit(2); }
-  K.name = "Linux " ARCH; K.powers = (model_command != 0) | (web ? 2 : 0); K.zone = (int32_t)(offset() / 60);
+  K.name = "Linux " ARCH; K.powers = (model_command != 0) | (web ? 2 : 0);
+  for (int i = 0; i < PROGRAMS; i++) if (program_known(i)) K.powers |= 4u << i;
+  K.zone = (int32_t)(offset() / 60);
   if (test) {
     uint64_t h, a = clock_ms(1); char line[120];
     if (!kernel_selftest(&K, &h)) { say("HEME selftest trapped: "); say(K.trap); say("\n"); quit(1); }
@@ -147,29 +207,30 @@ __attribute__((used)) void start_c(long* sp) {
     char* o = put_str(put_str(ledger, home), "/.heme"); SYS(mkdirat, CWD, ledger, 0700, 0); put_str(o, "/ledger");
   }
   put_str(put_str(partial, ledger), ".new");
-  if (SYS(ioctl, 0, 0x5401, old_tio, 0) < 0) { say("heme needs a terminal\n"); quit(1); }
-  static const uint8_t fatal[] = {1, 2, 3, 4, 6, 7, 8, 11, 15}; /* the terminal is put back whatever ends this */
-  for (size_t i = 0; i < sizeof fatal; i++) on_signal(fatal[i], caught);
+  if (!quiet && SYS(ioctl, 0, 0x5401, old_tio, 0) < 0) { say("heme needs a terminal, or --quiet\n"); quit(1); }
+  if (!alone()) { static const char no[] = "Heme is already running with this ledger: "; if (quiet) event(no, ledger); else { say(no); say(ledger); say("\n"); } quit(4); }
   on_signal(SIGPIPE_, (void (*)(int))1); /* a child or a hub that hung up is an ordinary error */
-  uint32_t t[16]; memcpy(t, old_tio, sizeof t);
-  uint8_t* cc = (uint8_t*)t + 17;
-  t[0] &= ~(uint32_t)(01 | 02 | 010 | 020 | 040 | 0100 | 0200 | 0400 | 02000); t[1] &= ~1u; t[3] &= ~(uint32_t)(01 | 02 | 010 | 0100 | 0100000); t[2] = (t[2] & ~0460u) | 060;
-  cc[6] = 0; cc[5] = 0;
-  raw = true; SYS(ioctl, 0, 0x5402, t, 0);
-  /* Another screen, no cursor, mouse with drags, and pasted text marked as such. */
-  say("\x1b[?1049h\x1b[?25l\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[2J");
+  uint64_t stops = 1 << (1 - 1) | 1 << (2 - 1) | 1 << (15 - 1);
+  if (quiet) SYS(sigprocmask, 0, &stops, 0, 8); /* asked for in the loop, so the ledger is written first */
+  else terminal();
   size(&K.cols, &K.rows);
   K.saved_len = slurp(ledger, K.saved, K.saved_cap);
   uint32_t result = 0; dial_due = true;
   ok(born(false, &result));
   if (invitation[0]) { ok(kernel_join(&K, invitation)); memset(invitation, 0, sizeof invitation); }
+  event("started with ledger", ledger);
   uint64_t t0 = clock_ms(1), ticked = 0;
   for (;;) {
-    poll_t p[POLLS] = {{0, POLL_IN, 0}};
+    poll_t p[POLLS] = {{quiet ? -1 : 0, POLL_IN, 0}};
     int n = 1; n += children_poll(p + n); n += link_poll(p + n);
-    int64_t wait[2] = {0, 16000000};
+    /* Without a screen there are no frames: messages wake it at once, and the rest can wait. */
+    int64_t wait[2] = {0, quiet && !children_lively() ? 100000000 : 16000000};
     long woke = sys6(S_ppoll, (long)p, n, (long)wait, 0, 8, 0);
     uint64_t now = clock_ms(1);
+    if (quiet) {
+      int64_t none[2] = {0, 0};
+      if (SYS(sigtimedwait, &stops, 0, none, 8) > 0) { if (kernel_save(&K)) store(); event("asked to stop, stopped", ""); quit(0); }
+    }
     if (woke > 0 && p[0].got) {
       uint8_t b[4096]; long r = SYS(read, 0, b, sizeof b, 0);
       if (r > 0) input_feed(b, r, now);
@@ -178,16 +239,19 @@ __attribute__((used)) void start_c(long* sp) {
     input_idle(now);
     uint32_t c, r; size(&c, &r);
     if (c != K.cols || r != K.rows) { say("\x1b[0m\x1b[2J"); ok(kernel_resize(&K, c, r)); }
-    children_pump(now); link_pump(now);
+    children_pump(now); link_pump(now); talk_pump(now);
     uint32_t want = 0, len = 0;
     ticked = now - t0 > ticked ? now - t0 : ticked + 1; /* two rounds may share a millisecond */
     if (!ok(kernel_tick(&K, ticked, &want))) continue;
-    if (want & DREW && ok(kernel_ansi(&K, &len))) out((char*)kernel_at(&K, K.buf), len);
-    if (want & WANT_SAVE) { static bool told; ok(kernel_save(&K)); if (!store() && !told) { told = true; ok(kernel_note(&K, "The ledger file can't be written. Changes will be lost.")); } }
+    if (want & DREW && !quiet && ok(kernel_ansi(&K, &len))) out((char*)kernel_at(&K, K.buf), len);
+    if (want & WANT_SAVE) { static bool told; ok(kernel_save(&K)); if (!store() && !told) { told = true; tell("The ledger file can't be written. Changes will be lost."); } }
     if (want & WANT_MODEL) { len = 0; if (ok(kernel_outbox(&K, &len)) && len && model_command) model_start(len); }
     if (want & WANT_DIAL || dial_due) { dial_due = false; link_dial(now); }
     if (want & WANT_LINK) link_send(now);
     if (want & WANT_NET) net_take(now);
-    if (want & WANT_OFF) quit(0);
+    if (want & WANT_JOB) jobs_take(now);
+    sound(want & WANT_LISTEN, want & WANT_PLAY, now);
+    if (want & WANT_UNLOCK) ok(kernel_unlocked(&K, 0)); /* a terminal has no such proof */
+    if (want & WANT_OFF) { event("switched off", ""); quit(0); }
   }
 }

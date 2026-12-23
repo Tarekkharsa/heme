@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#120a0d">
+<title>Heme</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Heme">
+<style>
+  :root { color-scheme: dark }
+  html { background: #120a0d; color: #f2e4e1; font: 16px/1.5 ui-monospace, monospace }
+  body { max-width: 38em; margin: 0 auto; padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)) }
+  h1 { font-size: 20px; line-height: 1.3 }
+  dt { color: #b79f9b; margin-top: 16px } dd { margin: 0; overflow-wrap: anywhere }
+  button { min-height: 44px; margin: 16px 12px 0 0; padding: 8px 16px; border: 1px solid #ff4d5e; border-radius: 8px; background: #1b1014; color: inherit; font: inherit }
+  button:focus-visible, a:focus-visible { outline: 3px solid #f2e4e1; outline-offset: 2px }
+  a { color: #ff8b96 }
+</style>
+</head>
+<body>
+<main id="main" aria-live="polite"><p>Getting Heme…</p></main>
+<noscript>Heme needs JavaScript.</noscript>
+<script type="module">
+/* The only thing the server gives out at its front door. It fetches Heme once, by its hash, hands it
+   to the guard (sw.js) to keep, and steps aside. Later it only shows up with a question. */
+const LIST = 'https://github.com/Tarekkharsa/heme/blob/main/hub-cloud/HASHES';
+const main = document.getElementById('main'), about = new URLSearchParams(location.search).has('about');
+const el = (tag, words = '', more = {}) => Object.assign(document.createElement(tag), { textContent: words, ...more });
+const show = (...parts) => { main.replaceChildren(...parts); main.querySelector('button')?.focus(); };
+const button = (words, does) => {
+  const b = el('button', words, { type: 'button' });
+  b.onclick = async () => { b.disabled = true; try { await does(); } catch (err) { b.disabled = false; main.querySelector('[role=alert]')?.remove(); main.append(el('p', `That didn't work: ${err.message}.`, { role: 'alert' })); } };
+  return b;
+};
+const grouped = hash => hash.match(/.{4}/g).join(' ');
+const hashes = pairs => { const d = el('dl'); for (const [what, hash] of pairs) d.append(el('dt', what), el('dd', grouped(hash))); return d; };
+const list = () => { const p = el('p', 'You can compare these with '); p.append(el('a', 'the list in the project', { href: LIST, rel: 'noopener noreferrer', target: '_blank' }), '.'); return p; };
+const home = () => { if (location.search) location.replace('/' + location.hash); else location.reload(); };
+const late = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(no, ms, Error('it took too long')))]);
+
+let guard = null;
+const ask = (does, page) => new Promise((yes, no) => {
+  const c = new MessageChannel(); c.port1.onmessage = m => { c.port1.close(); 'ok' in m.data ? yes(m.data.ok) : no(Error(m.data.why)); };
+  guard.postMessage({ does, page }, [c.port2]);
+});
+const latest = async () => {
+  const r = await fetch('/version.json', { cache: 'no-store', credentials: 'omit' }); if (!r.ok) throw Error(`the server answered ${r.status}`);
+  const { page } = await r.json(); if (!/^[0-9a-f]{64}$/.test(page)) throw Error('the server names no version'); return page;
+};
+
+/* Without a guard (a private window, plain http) Heme still opens, but nothing is kept: each visit
+   takes what the server has. */
+async function unguarded() {
+  const page = await latest(), only = 'sha256-' + btoa(String.fromCharCode(...page.match(/../g).map(h => parseInt(h, 16))));
+  const r = await fetch(`/p/${page}.txt`, { integrity: only, credentials: 'omit' }); if (!r.ok) throw Error(`the server answered ${r.status}`);
+  const body = await r.text();
+  document.open(); document.write(body); document.close();
+}
+async function save() {
+  const { body } = await ask('copy'); if (!body) throw Error('there is no page to save');
+  const a = el('a', '', { href: URL.createObjectURL(new Blob([body], { type: 'text/html' })), download: 'heme.html' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+function question(s) {
+  show(el('h1', 'The server has a different Heme. Take it?'),
+    el('p', 'That is normal after an update. If you don’t know why it changed, keep yours: a page made to spy could read everything in your circle.'),
+    hashes([['Yours, kept on this device', s.page], ['The one the server has now', s.offer]]), list(),
+    button('Keep mine', async () => { await ask('keep', s.offer); home(); }),
+    button('Take the new one', async () => { await ask('take', s.offer); home(); }));
+}
+function tell(s) {
+  const other = s.offer && s.offer !== s.page;
+  show(el('h1', 'About this Heme'),
+    hashes([['Kept on this device', s.page], ...(other ? [['The server has a different one', s.offer]] : [])]), list(),
+    button('Open Heme', home), ...(other ? [button('Take the new one', async () => { await ask('take', s.offer); home(); })] : []),
+    button('Save it as a file', save));
+}
+async function start() {
+  if (navigator.serviceWorker) try {
+    guard = (await late(navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready), 15000)).active;
+  } catch { guard = null; }
+  if (!guard) return unguarded();
+  let s = await ask('recall');
+  if (!s.page) { await ask('take', await latest()); navigator.storage?.persist?.().catch(() => {}); if (!about) return home(); }
+  /* The server may have changed its mind since it was last asked. */
+  s = await late(ask('check'), 5000).catch(() => ask('recall'));
+  if (about) return tell(s);
+  if (s.offer && !s.refused.includes(s.offer)) return question(s);
+  if (!(await ask('copy')).body) await ask('take', s.page); /* the browser lost it, or it was damaged */
+  home();
+}
+const go = () => start().catch(err => show(el('h1', 'Heme can’t be fetched'), el('p', `${navigator.onLine ? 'This is what went wrong' : 'This device is offline'}: ${err.message}.`), button('Try again', () => location.reload())));
+go();
+</script>
+</body>
+</html>

@@ -2,6 +2,8 @@
 /// body asks for pixels, a terminal body asks for ANSI text.
 namespace heme
 
+/// `ch` is a character, and in its upper bits whether this is half of a wide one or which marks sit
+/// on it: see `cell_char` and `cell_marks` in core/writing.blood.
 @derive(Copy, Eq)
 pub struct Cell { ch: u32, fg: u32, bg: u32 }
 
@@ -19,13 +21,27 @@ pub fn Grid.new(w: u64, h: u64) -> Grid {
     Grid { w, h, cells: move cells }
 }
 
+/// Puts one cell. What is left of a wide character when half of it is written over becomes a space.
 pub fn Grid.put(mut g: Grid, x: u64, y: u64, ch: u32, fg: u32, bg: u32) {
-    if x < g.w && y < g.h { g.cells[y * g.w + x] = Cell { ch, fg, bg } }
+    if x >= g.w || y >= g.h { return }
+    let i = y * g.w + x
+    let half = g.cells[i].ch >> 21
+    if half == CELL_LEFT && x + 1 < g.w && g.cells[i + 1].ch >> 21 == CELL_RIGHT { g.cells[i + 1].ch = 32 }
+    if half == CELL_RIGHT && x > 0 && g.cells[i - 1].ch >> 21 == CELL_LEFT && ch != CELL_RIGHT << 21 | cell_char(g.cells[i - 1].ch) { g.cells[i - 1].ch = 32 }
+    g.cells[i] = Cell { ch, fg, bg }
 }
 
-/// Writes `s` from (x, y), at most `max` columns. Returns the columns used.
+/// Writes `s` from (x, y), at most `max` columns. Returns the columns used. Wide characters take two,
+/// marks none, and Arabic and Hebrew are written as they are read.
 pub fn Grid.text(mut g: Grid, x: u64, y: u64, s: str, fg: u32, bg: u32, max: u64) -> u64 {
     let n: u64 = 0
+    if !is_plain(s) {
+        for t in line_within(s, .Auto, max).spots {
+            g.put(x + n, y, t.ch, fg, bg)
+            n += 1
+        }
+        return n
+    }
     for c in s.chars() {
         if n >= max { return n }
         g.put(x + n, y, if c < 32 { 32 } else { c }, fg, bg)
@@ -63,12 +79,6 @@ pub fn Grid.frame(mut g: Grid, r: Rect, title: str, line: u32, name: u32, bg: u3
         g.put(r.x + 2, r.y, 32, name, bg)
         g.put(r.x + 3 + n, r.y, 32, name, bg)
     }
-}
-
-pub fn columns(s: str) -> u64 {
-    let n: u64 = 0
-    for _ in s.chars() { n += 1 }
-    n
 }
 
 @derive(Copy)

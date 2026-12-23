@@ -1,0 +1,681 @@
+namespace heme
+
+/// One device in a story: what is true of it, what was answered, and the clock.
+struct MovingTale { m: Moving, s: Sight }
+
+const MOVING_TEST_DAY: u64 = 20_000
+
+fn moving_tale(body: str, language: str) -> MovingTale {
+    MovingTale { m: Moving.new(), s: Sight {
+        body: body.clone(), cols: 100, rows: 40, touch: false, keys: true, powers: 2, in_circle: false, peers: 0, peer_powers: 0
+        widgets: [], language: language.clone(), hour: 0, days: 0, wall: MOVING_TEST_DAY * 86_400_000
+    } }
+}
+
+/// "12 18:05": the day of the story and the time on it.
+fn MovingTale.at(mut t: MovingTale, when: str) {
+    let p = when.split(" ")
+    let c = p[1].split(":")
+    t.s.days = ask_small_number(p[0])
+    t.s.hour = ask_small_number(c[0])
+    t.s.wall = ((MOVING_TEST_DAY + t.s.days) * 1440 + t.s.hour * 60 + ask_small_number(c[1])) * 60_000
+}
+
+fn moving_stride_text(x: Stride) -> str {
+    match x {
+        .Make(words) => "make $words"
+        .Set { path, text } => "$path = $text"
+        .Job(what) => "job $what"
+        .Open(panel) => "open $panel"
+        .Say(text) => "say $text"
+    }
+}
+
+fn moving_strides_text(out: Vec<Stride>) -> str {
+    let all: Vec<str> = []
+    for x in out { all.push(moving_stride_text(x)) }
+    std.text.join(all, "; ")
+}
+
+/// Something becomes true of the device.
+fn MovingTale.fact(mut t: MovingTale, fact: str) {
+    if fact == "in a circle" { t.s.in_circle = true; t.s.peers = 1 }
+    else if fact == "out of the circle" { t.s.in_circle = false; t.s.peers = 0 }
+    else if fact == "joined by invitation" { t.s.in_circle = true; t.s.peers = 1; t.s.joined = true }
+    else if fact == "three widgets" { t.s.widgets = ["clock", "shopping", "weather"] }
+    else if fact == "one widget" { t.s.widgets = ["clock"] }
+    else if fact == "folders shared" { t.s.shelves = 2 }
+    else if fact == "folders not shared" { t.s.shelves = 0 }
+    else if fact == "things brought" { t.s.brought = true }
+    else if fact == "is home" { t.s.home = true }
+    else if fact == "is not home" { t.s.home = false }
+    else if fact == "restarts" { t.m = read_moving(t.m.person_text(), t.m.device_text()) }
+    else { let _ = dbg("no such fact: $fact"); assert false }
+}
+
+/// Each line is `WHEN | QUESTION | ANSWER | WHAT HAPPENS`, `WHEN | nothing`, `now | FACT`,
+/// `stair | N`, or `say | WORDS | WHAT HAPPENS`. Questions and answers are the words a person reads.
+fn check_tale(mut t: MovingTale, script: str) {
+    let h = read_habits("")
+    for l in script.split("\n") {
+        if l.trim() == "" { continue }
+        let p: Vec<str> = []
+        for x in l.split("|") { p.push(x.trim()) }
+        let out: Vec<Stride> = []
+        if p[0] == "now" { t.fact(p[1]); continue }
+        if p[0] == "stair" {
+            let is = t.m.stair(t.s)
+            if "${is.0}" != p[1] { let _ = dbg("$l: is ${is.0}") }
+            assert "${is.0}" == p[1] && is.1 != ""
+            continue
+        }
+        if p[0] == "say" {
+            assert moving_hears(p[1], t.s, mut t.m, mut h, mut out)
+            if moving_strides_text(out) != p[2] { let _ = dbg("$l: ${moving_strides_text(out)}") }
+            assert moving_strides_text(out) == p[2]
+            continue
+        }
+        t.at(p[0])
+        // Everything has to survive a restart between any two lines.
+        if !t.m.eager {
+            let finds = t.m.finds.clone()
+            t.m = read_moving(t.m.person_text(), t.m.device_text())
+            t.m.found(finds)
+        }
+        let next = t.m.next(t.s)
+        if p[1] == "nothing" {
+            if next is .Some(q) { let _ = dbg("$l: asks ${q.title}") }
+            assert next is .None
+            continue
+        }
+        if next is .None { let _ = dbg("$l: asks nothing") }
+        let .Some(q) = next else { assert false; return }
+        if q.title != p[1] { let _ = dbg("$l: asks ${q.title}") }
+        assert q.title == p[1]
+        let key = ""
+        for k in q.picks { if k.label == p[2] { key = k.key.clone() } }
+        if p[2].starts_with("types ") { key = "type ${p[2][6..p[2].len()]}" }
+        if key == "" { let _ = dbg("$l: has no such answer") }
+        t.m.choose(q.id, key, t.s, mut out)
+        if moving_strides_text(out) != p[3] { let _ = dbg("$l: ${moving_strides_text(out)}") }
+        assert moving_strides_text(out) == p[3]
+    }
+}
+
+test "moving: a teenager with only a phone" {
+    let t = moving_tale("phone", "en-GB")
+    t.s.touch = true
+    t.s.keys = false
+    t.s.cols = 45
+    t.s.powers = 2 | 32
+    check_tale(mut t, "
+        0 16:00 | What would you like to see first? | A shopping list | make a shopping list
+        now     | one widget
+        0 16:01 | Is this text a comfortable size? | It is fine | system/text = normal
+        0 16:02 | Do you use Heme on another device too? | Just this one | say Fine. When you have a second device, say: setup.
+        0 16:03 | What shall I call you? | types Mia {x} | system/name = Mia x; say Hello Mia x.
+        0 16:04 | nothing
+        0 23:00 | nothing
+        1 08:00 | Which hand holds this device? | The left | system/hand = left
+        1 08:20 | nothing
+        1 19:00 | Shall the screen be dark in the evening? | Always dark | system/light = dark
+        stair   | 1
+        3 12:00 | nothing
+        now     | three widgets
+        4 12:00 | Make Heme your home screen? | Show me how | open home
+        now     | is home
+        stair   | 5
+        9 19:00 | nothing
+        90 19:00 | nothing
+    ")
+    // Nobody is asked to talk to a device whose words nothing can turn into text.
+    t.s.peer_powers = 4
+    check_tale(mut t, "91 12:00 | Would you like to talk to Heme? | Yes, with a button | system/voice = on")
+}
+
+test "moving: a grandparent with an old PC, in Arabic" {
+    let t = moving_tale("windows", "ar-EG")
+    check_tale(mut t, "
+        0 10:00 | ما أول شيء يظهر هنا؟ | الطقس | make the weather
+        now     | one widget
+        0 10:02 | هل حجم هذا النص مريح؟ | كبير جدا بألوان قوية | system/text = largest; system/contrast = high
+        0 10:04 | هل يوجد Heme على جهاز آخر لك أيضا؟ | ليس الآن |
+        0 10:30 | nothing
+        0 11:05 | بأي اسم أناديك؟ | لا تسألني مرة أخرى |
+        say     | نص عادي | system/text = normal; system/contrast = normal; say تم.
+        1 09:00 | هل يمكنني النظر إلى ما على هذا الحاسوب؟ | نعم، يمكنك النظر | job finds
+    ")
+    t.m.found(read_finds("{\"kind\":\"program\",\"name\":\"Solitaire\",\"id\":\"sol\"}\n{\"kind\":\"contacts\",\"name\":\"People\",\"id\":\"c1\",\"count\":31}\n{\"kind\":\"calendar\",\"name\":\"Family\",\"id\":\"k1\",\"count\":4}\nnot a record"))
+    check_tale(mut t, "
+        1 09:02 | nothing
+        1 10:05 | ماذا أحضر إلى هنا؟ | كل شيء | job bring contacts c1; job bring calendar k1
+        now     | things brought
+        stair   | 4
+        1 11:10 | هل نراجع برامجك؟ | أرني | open programs
+        1 18:10 | هل تكون الشاشة داكنة في المساء؟ | نعم، حسب الساعة | system/light = auto
+        6 10:00 | nothing
+        7 10:20 | هل يوجد Heme على جهاز آخر لك أيضا؟ | لا تسألني مرة أخرى |
+        now     | three widgets
+        8 10:20 | هل نثبت Heme بجانب نظامك القديم؟ | ليس الآن |
+        14 10:20 | nothing
+        15 10:21 | هل نثبت Heme بجانب نظامك القديم؟ | ليس الآن |
+        42 10:21 | nothing
+        43 10:22 | هل نثبت Heme بجانب نظامك القديم؟ | ليس الآن |
+        400 10:22 | nothing
+    ")
+}
+
+test "moving: a developer with three machines answers about themselves once" {
+    let laptop = moving_tale("terminal", "C")
+    laptop.s.powers = 1 | 2 | 16
+    check_tale(mut laptop, "
+        0 09:00 | What would you like to see first? / ما أول شيء يظهر هنا؟ | A clock / ساعة | make a clock
+        now     | one widget
+        0 09:01 | Which language do you prefer? / ما اللغة المفضلة؟ | English | system/language = en
+        0 09:02 | Do you use Heme on another device too? | No, but add one now | open invite
+        now     | in a circle
+        0 09:03 | What shall I call you? | Not now |
+        0 09:04 | How do you like to read the time? | 15:30 | system/clock = 24
+        0 10:10 | Shall your other devices see folders from this computer? | Pick folders | job shelves
+        now     | folders shared
+        stair   | 3
+    ")
+    let mac = moving_tale("mac", "en-US")
+    mac.m = read_moving(laptop.m.person_text(), "")
+    mac.s.powers = 2 | 16 | 32 | 4
+    check_tale(mut mac, "
+        now     | joined by invitation
+        0 12:00 | Shall your other devices see folders from this computer? | Not now |
+        0 12:01 | nothing
+        8 12:01 | nothing
+        99 19:01 | nothing
+        say     | setup | say One question at a time. Say: enough, to stop.
+        99 19:02 | What would you like to see first? | A to-do list | make a to-do list
+        99 19:02 | Is this text a comfortable size? | It is fine | system/text = normal
+        99 19:02 | What shall I call you? | types Sam | system/name = Sam; say Hello Sam.
+        say     | enough | say No more questions for now.
+        100 09:00 | nothing
+    ")
+    let server = moving_tale("terminal", "")
+    server.m = read_moving(mac.m.person_text(), "")
+    check_tale(mut server, "
+        now     | in a circle
+        0 13:00 | Shall your other devices see folders from this computer? | Do not ask again |
+        50 13:00 | nothing
+    ")
+    // The answer given last is the one that every device ends up with.
+    let both = read_moving("${laptop.m.person_text()}${mac.m.person_text()}", "")
+    assert both.picked("name") == "given" && both.picked("hours") == "24"
+}
+
+test "moving: a watch joins a circle and is left alone" {
+    let t = moving_tale("watch", "en-US")
+    t.s.touch = true
+    t.s.powers = 2 | 32 | 4
+    t.s.cols = 20
+    check_tale(mut t, "
+        stair   | 1
+        0 08:00 | Do you use Heme on another device too? | Yes, join it | open circle
+        now     | in a circle
+        0 08:01 | nothing
+        3 20:00 | nothing
+        now     | three widgets
+        40 20:00 | nothing
+        stair   | 2
+    ")
+}
+
+test "moving: somebody who says not now to everything is left in peace" {
+    let t = moving_tale("phone", "en-US")
+    t.s.touch = true
+    check_tale(mut t, "
+        0 10:00 | What would you like to see first? | Not now |
+        0 10:00 | Is this text a comfortable size? | Not now |
+        0 10:01 | Do you use Heme on another device too? | Not now |
+        0 10:02 | nothing
+        0 23:00 | nothing
+        1 10:02 | What shall I call you? | Not now |
+        1 12:00 | nothing
+        2 10:02 | Which hand holds this device? | Not now |
+        3 10:02 | nothing
+        3 19:00 | Shall the screen be dark in the evening? | Not now |
+        7 10:01 | What would you like to see first? | Not now |
+        8 10:02 | Is this text a comfortable size? | Not now |
+        9 10:03 | Do you use Heme on another device too? | Not now |
+        10 10:03 | What shall I call you? | Not now |
+        11 10:03 | Which hand holds this device? | Not now |
+        12 19:00 | Shall the screen be dark in the evening? | Not now |
+        20 10:00 | nothing
+        36 10:03 | What would you like to see first? | Not now |
+        37 10:03 | Is this text a comfortable size? | Not now |
+        38 10:03 | Do you use Heme on another device too? | Not now |
+        39 10:03 | What shall I call you? | Not now |
+        40 10:03 | Which hand holds this device? | Not now |
+        41 19:00 | Shall the screen be dark in the evening? | Not now |
+        43 10:03 | nothing
+        500 10:03 | nothing
+    ")
+}
+
+test "moving: somebody goes back down the staircase and nobody argues" {
+    let t = moving_tale("terminal", "en-US")
+    t.s.powers = 2
+    check_tale(mut t, "
+        0 10:00 | What would you like to see first? | A calendar | make a calendar
+        now     | three widgets
+        0 10:01 | Do you use Heme on another device too? | Yes, join it | open circle
+        now     | in a circle
+        0 11:10 | Shall your other devices see folders from this computer? | Pick folders | job shelves
+        now     | folders shared
+        say     | setup | say One question at a time. Say: enough, to stop.
+        5 11:10 | What shall I call you? | Not now |
+        5 11:10 | Shall the screen be dark in the evening? | Not now |
+        5 11:10 | May I look at what is on this computer? | Yes, have a look | job finds
+        5 11:10 | Make Heme your desktop? | Show me how | open home
+        5 11:10 | Install Heme beside your old system? | Do not ask again |
+        now     | is home
+        stair   | 5
+        now     | is not home
+        stair   | 3
+        now     | folders not shared
+        stair   | 2
+        now     | out of the circle
+        stair   | 1
+        6 12:00 | nothing
+        13 13:00 | What shall I call you? | Do not ask again |
+        20 19:00 | Shall the screen be dark in the evening? | Always light | system/light = light
+        30 12:00 | nothing
+        300 12:00 | nothing
+    ")
+}
+
+test "moving: whatever is answered, questions stay few, skippable and come to an end" (seed: u64) {
+    let r = seed * 7919 + 17
+    for body in ["browser", "phone", "watch", "tv", "terminal", "windows", "mac", "session", "bare", ""] {
+        let t = moving_tale(body, ["", "en", "ar", "de_DE", "C"][moving_dice(mut r, 5)])
+        t.s.touch = moving_dice(mut r, 2) == 0
+        t.s.cols = 30 + moving_dice(mut r, 100)
+        t.s.powers = moving_dice(mut r, 512).to_u32()
+        t.s.peer_powers = moving_dice(mut r, 512).to_u32()
+        let minute = MOVING_TEST_DAY * 1440 + moving_dice(mut r, 1440)
+        let first = minute
+        let last: u64 = 0
+        let put_off: Vec<(str, u64)> = []
+        let refused: Vec<str> = []
+        let asked: u64 = 0
+        for _ in 0u64..400 {
+            minute += [1u64, 7, 61, 700, 3000][moving_dice(mut r, 5)]
+            t.s.wall = minute * 60_000
+            t.s.hour = minute % 1440 / 60
+            t.s.days = (minute - first) / 1440
+            // The world changes under it.
+            if moving_dice(mut r, 12) == 0 { t.s.widgets.push("w") }
+            if moving_dice(mut r, 40) == 0 { t.s.in_circle = !t.s.in_circle }
+            t.s.peers = if t.s.in_circle { 1 } else { 0 }
+            if moving_dice(mut r, 60) == 0 { t.s.home = !t.s.home }
+            if moving_dice(mut r, 60) == 0 { t.s.old_system = !t.s.old_system }
+            if moving_dice(mut r, 30) == 0 { t.m.found([Find { kind: "notes", name: "n", id: "i", count: 3, bytes: 0, detail: "" }]) }
+            let is = t.m.stair(t.s)
+            assert is.0 >= 1 && is.0 <= 6 && is.1 != ""
+            let next = t.m.next(t.s)
+            let .Some(q) = next else { continue }
+            asked += 1
+            assert q.title != "" && q.text != "" && q.why != "" && q.picks.len() >= 3
+            assert q.picks[q.picks.len() - 2].key == "later" && q.picks[q.picks.len() - 1].key == "never"
+            // The first question on a device is something to have, never something to fill in.
+            if asked == 1 { assert ask_listed("first tongue size circle", q.id) && (q.id == "first" || body == "watch" || t.s.widgets.len() > 0 || t.s.in_circle) }
+            assert body != "bare" || q.id != "page" && q.id != "home"
+            assert body != "watch" || q.id == "circle"
+            assert !refused.contains(q.id)
+            for x in put_off { if x.0 == q.id { assert minute - x.1 >= 10_080 } }
+            if last > 0 && minute - t.m.begun >= 5 { assert minute - last >= 60 }
+            last = minute
+            let key = q.picks[moving_dice(mut r, q.picks.len())].key.clone()
+            if key == "type" { key = "type Kim" }
+            let out: Vec<Stride> = []
+            t.m.choose(q.id, key, t.s, mut out)
+            assert (key == "later" || key == "never") == (out.len() == 0)
+            for x in out { if x is .Set { path, text } { assert path.starts_with("system/") && clean_path(path) && !text.contains("\n") } }
+            if key == "later" { put_off.push((q.id.clone(), minute)) }
+            else { refused.push(q.id.clone()) }
+            // Answered means gone: the same question never follows itself.
+            if t.m.next(t.s) is .Some(n) { assert n.id != q.id }
+            let back = read_moving(t.m.person_text(), t.m.device_text())
+            assert back.person_text() == t.m.person_text() && back.device_text() == t.m.device_text()
+        }
+        // Eighteen questions, each put off at most three times.
+        assert asked <= 54
+        t.m.setup()
+        let n: u64 = 0
+        while t.m.next(t.s) is .Some(q) {
+            n += 1
+            assert n <= 18
+            let out: Vec<Stride> = []
+            t.m.choose(q.id, if moving_dice(mut r, 2) == 0 { "later" } else { q.picks[0].key.clone() }, t.s, mut out)
+            if q.id == "name" { t.m.choose(q.id, "never", t.s, mut out) }
+        }
+    }
+}
+
+@overflow(wrap)
+fn moving_dice(mut r: u64, n: u64) -> u64 {
+    r = r * 6364136223846793005 + 1442695040888963407
+    (r >> 33) % n
+}
+
+const MOVING_ODD: str = "~ ~\n~|~|a b~first~first clock~first clock x 1~first clock 99999999999999999999999 1~size large 1 1 1~did~did ask~did ask -1~begun 1~last 999999999999~joined 7~refusals 999999999999~\0~é\u{202e}~الطقس~type ~type \"{}\\~later~never~habit ~habit x~setup~call me ~call me \u{1F600}~forget my name~yes 1 1 1 1 1 ~new 1 1 1 7 1,2,3 weather~new 1 1 1440 7 - x~off~{}~{\"kind\":\"program\"}~{\"kind\":\"program\",\"count\":-1}~{\"kind\":\"notes\",\"name\":\"a\\nb\",\"id\":\"x\\ny\"}~[[[[~\"~12:~(~\u{200f}~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+test "moving: no text and no clock can stop it" (seed: u64) {
+    let r = seed + 3
+    let odd = MOVING_ODD.split("~")
+    let checked: u64 = 0
+    for _ in 0u64..60 {
+        let text = ""
+        for _ in 0..moving_dice(mut r, 6) {
+            text.push(odd[moving_dice(mut r, odd.len())])
+            text.push(["\n", " ", "", "~"][moving_dice(mut r, 4)])
+        }
+        let one = odd[moving_dice(mut r, odd.len())].clone()
+        let wall = [0u64, 1, 60_000, 1_750_000_000_000, std.u64.MAX, std.u64.MAX / 2][moving_dice(mut r, 6)]
+        let t = moving_tale(one, text)
+        t.s.wall = wall
+        t.s.days = [0u64, 5, std.u64.MAX][moving_dice(mut r, 3)]
+        t.s.hour = [0u64, 23, std.u64.MAX][moving_dice(mut r, 3)]
+        t.s.widgets = [text.clone()]
+        t.m = read_moving(text, one)
+        t.m.found(read_finds(text))
+        let out: Vec<Stride> = []
+        for id in "$MOVING_ORDER habit x $one".split(" ") { t.m.choose(id, one, t.s, mut out) }
+        t.m.did(one, t.s, mut out)
+        let _ = t.m.next(t.s)
+        let _ = t.m.stair(t.s)
+        let h = read_habits(text)
+        let _ = moving_hears(one, t.s, mut t.m, mut h, mut out)
+        let _ = moving_hears(text, t.s, mut t.m, mut h, mut out)
+        h.saw(one, wall)
+        h.saw(text, wall)
+        let _ = h.offer(wall)
+        h.choose(one, "yes", wall, mut out)
+        let _ = h.due(wall)
+        assert read_habits(h.text()).text() == h.text()
+        for a in advise_in([Find { kind: "program", name: one.clone(), id: text.clone(), count: 0, bytes: 0, detail: "" }], true, one) { assert a.why != "" }
+        let c = read_comfort([File { path: "system/light", text: text.clone(), foreign: true }, File { path: "system/name", text: one.clone(), foreign: true }])
+        assert c.text == 0
+        let _ = moving_hours(text)
+        checked += 1
+    }
+    assert checked == 60
+}
+
+test "moving: an answer nobody was asked for changes nothing" {
+    let t = moving_tale("phone", "en-US")
+    let out: Vec<Stride> = []
+    for x in ["first|cloak", "first|", "nonsense|yes", "|", "name|type", "name|type   ", "bring|all", "bring|notes", "size|true"] {
+        let p = x.split("|")
+        t.m.choose(p[0], p[1], t.s, mut out)
+    }
+    assert out.len() == 0 && t.m.person_text() == "" && t.m.device_text() == ""
+    // A peer writes the shared file. It may not answer what only this device can.
+    let m = read_moving("reach yes 5 0\nhands yes 5 0\nsize large 5 0\nbegun 5", "size largest 9 0\nreach never 5 0")
+    assert m.person_text() == "size large 5 0\n" && m.device_text() == "reach never 5 0\n"
+}
+
+/// What a name must lead to: `NAME => WAY` with the words, or a piece of the sentence.
+fn check_advice(rows: Vec<str>, guests: bool) {
+    for row in rows {
+        let p = row.split(" => ")
+        let q = p[1].split(": ")
+        let is = p[0].split(" # ")
+        let got = advise_in([Find { kind: "program", name: is[0].clone(), id: if is.len() > 1 { is[1].clone() } else { "" }, count: 0, bytes: 0, detail: "" }], guests, "en")
+        assert got.len() == 1
+        let a = got[0].clone()
+        let way = match a.way { .Widget => "widget", .Guest => "guest", .Page => "page", .Keep => "keep", .Skip => "skip" }
+        if way != q[0] || !a.why.contains(q[1]) && a.words != q[1] { let _ = dbg("$row: $way ${a.words}, ${a.why}") }
+        assert way == q[0] && (a.why.contains(q[1]) || a.words == q[1])
+    }
+}
+
+test "moving: programs get honest advice, whatever they are called" {
+    check_advice([
+        "Calculator => widget: a calculator"
+        "Mozilla Firefox (x64 en-US) => guest: Mozilla Firefox exists for Linux"
+        "x # org.mozilla.firefox.desktop => guest: exists for Linux"
+        "Firefox # Mozilla.Firefox => guest: Firefox exists"
+        "Telegram Desktop # org.telegram.desktop => guest: your chats follow"
+        " # Microsoft.Todos_8wekyb3d8bbwe!App => widget: a to-do list"
+        "Microsoft Word 2016 => page: The web version opens the same files"
+        "Adobe Photoshop 2025 => keep: Adobe Photoshop is professional work"
+        "Adobe Premiere Pro 2024 => keep: Serious video work needs Adobe Premiere Pro"
+        "VALORANT => keep: checks the computer for cheating"
+        "Counter-Strike 2 => guest: Counter-Strike 2 exists"
+        "WinRAR 6.24 (64-bit) => guest: PeaZip does the same work"
+        "Emirates NBD => keep: Keep it on your phone"
+        "First Village Bank => keep: Keep it on your phone"
+        "Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.38 => skip: You do not need it"
+        "Wordle => page: Wordle works as a web page"
+        "Wordlist Maker 3 => keep: I do not know Wordlist Maker."
+        "Code Red => keep: I do not know Code Red."
+        "{name} {other} => keep: I do not know {name} {other}."
+    ], true)
+    check_advice([
+        "Spotify => keep: This device cannot do that"
+        "WinRAR => keep: PeaZip does the same work there. This device cannot"
+        "Netflix => keep: works as a web page in any browser"
+        "Clock => widget: a clock"
+    ], false)
+    let twice = advise([
+        Find { kind: "program", name: "GIMP", id: "", count: 0, bytes: 0, detail: "" }
+        Find { kind: "program", name: "gimp 2.10", id: "", count: 0, bytes: 0, detail: "" }
+        Find { kind: "folder", name: "GIMP", id: "", count: 0, bytes: 0, detail: "" }
+        Find { kind: "program", name: " ", id: "", count: 0, bytes: 0, detail: "" }
+    ], true)
+    assert twice.len() == 1 && twice[0].program == "GIMP"
+    if advise_about("spotify", true, "ar") is .Some(a) { assert a.why == "Spotify متوفر لنظام Linux، لذلك يمكن أن يعمل داخل Heme كما هو." } else { assert false }
+}
+
+test "moving: every program has its sentence in both languages, and every widget can be made" {
+    let rows = PROGRAM_TABLE.split("\n")
+    assert rows.len() >= 200
+    let made: Set<str> = Set.new()
+    for row in rows {
+        let p = row.split("~")
+        assert p.len() == 5
+        for language in ["en", "ar"] {
+            let text = moving_say(language, "way.${p[2]}")
+            if text == "" { let _ = dbg("no sentence for ${p[0]}") }
+            assert text != ""
+        }
+        if p[1] == "widget" && made.insert(p[3].clone()) {
+            if make_offline(p[3], "", []) is .None { let _ = dbg("cannot make ${p[3]}") }
+            assert make_offline(p[3], "", []) is .Some(_)
+        }
+    }
+    let t = moving_tale("phone", "en")
+    for touch in [true, false] {
+        t.s.touch = touch
+        for powers in [0u32, 2] {
+            t.s.powers = powers
+            for p in t.m.ask("first", t.s).picks {
+                let out: Vec<Stride> = []
+                let m = Moving.new()
+                m.choose("first", p.key, t.s, mut out)
+                for x in out { if x is .Make(words) { assert make_offline(words, "", []) is .Some(_) } }
+                assert p.key == "later" || p.key == "never" || out.len() == 1
+            }
+        }
+    }
+}
+
+test "moving: both languages say the same things, plainly" {
+    let english = MOVING_ENGLISH.split("\n")
+    let arabic = MOVING_ARABIC.split("\n")
+    assert english.len() == arabic.len()
+    for i in 0..english.len() {
+        let e = english[i].split("|")
+        let a = arabic[i].split("|")
+        if e[0] != a[0] { let _ = dbg("${e[0]} is not ${a[0]}") }
+        assert e.len() == 2 && a.len() == 2 && e[0] == a[0] && e[1] != "" && a[1] != ""
+        assert moving_say("ar-SA", e[0]) == a[1] && moving_say("fr", e[0]) == e[1]
+        for hole in ["{n}", "{name}", "{other}", "{words}", "{time}", "{day}"] {
+            // Some Arabic sentences leave a name out where it would only be repeated.
+            if a[1].contains(hole) != e[1].contains(hole) { let _ = dbg("${e[0]} differs in $hole") }
+            assert a[1].contains(hole) == e[1].contains(hole)
+        }
+        assert !e[1].contains("!") && !a[1].contains("!") && e[1].trim() == e[1]
+        for jargon in ["kernel", "UEFI", "sync", "encrypt", "partition", "boot", "WebAssembly", "daemon", "compositor"] { assert !e[1].contains(jargon) }
+        if e[0].ends_with(".why") || e[0].ends_with(".text") { assert e[1].ends_with(".") && a[1].ends_with(".") }
+    }
+    // The steps that can cost somebody their files say so first.
+    for id in ["beside.text", "whole.text"] { assert moving_say("en", id).contains("critical") && moving_say("en", id).contains("nobody independent has checked") }
+    assert moving_say("en", "whole.text").starts_with("This erases")
+}
+
+test "moving: plain words change the settings, and others can read them" {
+    let t = moving_tale("phone", "en-US")
+    let h = read_habits("")
+    let files: Vec<File> = []
+    for x in ["Larger text, please", "bigger text", "high contrast", "Dark at night", "left hand", "read to me", "less motion", "explain less", "use 24 hours", "Call me Zoë.", "all keys"] {
+        let out: Vec<Stride> = []
+        assert moving_hears(x, t.s, mut t.m, mut h, mut out)
+        for o in out { if o is .Set { path, text } { set_file(mut files, path, .Some(File { path: path.clone(), text: text.clone(), foreign: false })) } }
+    }
+    let c = read_comfort(files)
+    assert c.name == "Zoë" && c.text == 2 && c.strong && c.light == "auto" && c.left && c.full_keys && c.explain == 1 && c.calm && c.voice == 2 && c.clock == 24
+    assert c.dark(22) == .Some(true) && c.dark(12) == .Some(false) && read_comfort([]).dark(22) is .None && read_comfort([]).explain == 2
+    for x in ["a clock", "call me back tomorrow", "make the clock larger", "", "what is setup"] {
+        let out: Vec<Stride> = []
+        assert !moving_hears(x, t.s, mut t.m, mut h, mut out) && out.len() == 0
+    }
+    // What was said is not asked.
+    for id in ["size", "light", "hand", "voice", "hours", "name"] { assert t.m.picked(id) != "" }
+    assert moving_hours("en-US") == 12 && moving_hours("en_GB.UTF-8") == 24 && moving_hours("en") == 0 && moving_hours("de") == 24 && moving_hours("C.UTF-8") == 0 && moving_hours("ar-AE") == 12
+}
+
+test "moving: it explains less to somebody who knows, and more again to somebody who asks" {
+    let t = moving_tale("phone", "en-US")
+    let out: Vec<Stride> = []
+    for _ in 0u64..12 { t.m.did("ask", t.s, mut out) }
+    assert out.len() == 0
+    for _ in 0u64..3 { t.m.did("keep", t.s, mut out) }
+    assert moving_strides_text(out) == "system/explain = some"
+    for _ in 0u64..20 { t.m.did("ask", t.s, mut out) }
+    for _ in 0u64..6 { t.m.did("source", t.s, mut out) }
+    assert moving_strides_text(out) == "system/explain = some; system/explain = little"
+    out = []
+    for _ in 0u64..3 { t.m.did("help", t.s, mut out) }
+    assert moving_strides_text(out) == "system/explain = some"
+    // A choice made in words is not overruled.
+    out = []
+    let h = read_habits("")
+    assert moving_hears("explain more", t.s, mut t.m, mut h, mut out)
+    for _ in 0u64..50 { for x in ["ask", "keep", "source"] { t.m.did(x, t.s, mut out) } }
+    assert moving_strides_text(out) == "system/explain = full; say Done."
+}
+
+/// `DAY HH:MM WORDS` on each line; day 0 is a Monday.
+fn habit_tale(script: str) -> Habits {
+    let h = read_habits("")
+    for l in script.split("\n") {
+        let p = l.trim().split(" ")
+        if p.len() < 3 { continue }
+        h.saw(std.text.join(p.slice(2, p.len()), " "), habit_wall("${p[0]} ${p[1]}"))
+    }
+    h
+}
+
+fn habit_wall(when: str) -> u64 {
+    let p = when.split(" ")
+    let c = p[1].split(":")
+    ((20_003 + ask_small_number(p[0])) * 1440 + ask_small_number(c[0]) * 60 + ask_small_number(c[1])) * 60_000
+}
+
+test "habits: the same wish every morning is offered once, and then kept ready" {
+    let h = habit_tale("0 08:02 Weather in Dubai, please!\n1 07:50 weather in dubai\n2 08:10 weather in Dubai\n2 08:12 weather in Dubai")
+    assert h.offer(habit_wall("2 08:12")) is .None
+    h.saw("weather in dubai", habit_wall("3 08:05"))
+    // At another hour it says nothing.
+    assert h.offer(habit_wall("3 15:00")) is .None
+    let .Some(q) = h.offer(habit_wall("3 08:06")) else { assert false; return }
+    assert q.text == "You often ask for \"weather in dubai\" at about 08:00."
+    assert h.offer(habit_wall("3 08:07")) is .None
+    let out: Vec<Stride> = []
+    h.choose(q.id, "yes", habit_wall("3 08:08"), mut out)
+    assert moving_strides_text(out) == "make weather in dubai"
+    h = read_habits(h.text())
+    assert h.due(habit_wall("3 08:09")).len() == 0 && h.due(habit_wall("4 07:30")).len() == 0
+    assert h.due(habit_wall("4 07:52")) == ["weather in dubai"] && h.due(habit_wall("4 07:53")).len() == 0
+    h.forget()
+    assert h.text() == "" && h.due(habit_wall("5 08:00")).len() == 0
+}
+
+test "habits: a weekday is noticed, across midnight too" {
+    let h = habit_tale("4 18:00 shopping list\n11 18:20 shopping list\n18 17:45 shopping list")
+    h.clock = 12
+    if h.offer(habit_wall("18 18:00")) is .Some(q) { assert q.text == "You often ask for \"shopping list\" on Fridays, at about 6:00 pm." } else { assert false }
+    let night = habit_tale("0 23:55 a breathing exercise\n2 00:05 a breathing exercise\n2 23:50 a breathing exercise\n4 00:10 a breathing exercise")
+    if night.offer(habit_wall("4 00:11")) is .Some(q) { assert q.text.contains("at about 00:00") } else { assert false }
+}
+
+test "habits: a refusal is respected, and coincidence is not a habit" (seed: u64) {
+    let days = "0 08:00 news\n1 08:00 news\n2 08:00 news\n3 08:00 news\n4 08:00 news"
+    let out: Vec<Stride> = []
+    let h = habit_tale(days)
+    let .Some(q) = h.offer(habit_wall("4 08:01")) else { assert false; return }
+    h.choose(q.id, "never", habit_wall("4 08:01"), mut out)
+    let g = habit_tale(days)
+    let _ = g.offer(habit_wall("4 08:01"))
+    g.choose(q.id, "later", habit_wall("4 08:01"), mut out)
+    let again: Vec<u64> = []
+    for d in 5u64..120 {
+        for x in ["08:00", "08:20"] {
+            h.saw("news", habit_wall("$d $x"))
+            g.saw("news", habit_wall("$d $x"))
+            assert h.offer(habit_wall("$d $x")) is .None
+            if g.offer(habit_wall("$d $x")) is .Some(o) {
+                again.push(d)
+                g.choose(o.id, "later", habit_wall("$d $x"), mut out)
+            }
+        }
+    }
+    assert again == [18, 46, 88]
+    // A person who asks at any hour of the day has no habit.
+    let r = seed + 11
+    let offers: u64 = 0
+    let any = read_habits("")
+    for d in 0u64..60 {
+        for _ in 0..moving_dice(mut r, 4) {
+            let wall = habit_wall("$d ${two(7 + moving_dice(mut r, 16))}:${two(moving_dice(mut r, 60))}")
+            any.saw("weather", wall)
+            any.saw("clock", wall)
+            if any.offer(wall) is .Some(_) { offers += 1 }
+        }
+    }
+    assert offers == 0
+}
+
+test "habits: nothing secret is kept, the file stays small, and off means off" {
+    let h = read_habits("")
+    for x in [
+        "my password is hunter2", "pin 4821", "card 4111 1111 1111 1111", "call +971-50-123-4567", "open sesame99x", "token abc", "code: 991 223"
+        "mail bob@example.com", "كلمة السر هي سمسم", "رمز ٤٨٢١", "٠٥٠ ١٢٣ ٤٥٦٧", "https://example.com/x", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "PASSWORDS"
+    ] {
+        h.saw(x, habit_wall("0 08:00"))
+        if h.lines.len() > 0 { let _ = dbg("kept $x") }
+        assert h.text() == ""
+    }
+    // Four mornings survive a flood of things asked once.
+    for d in 0u64..4 {
+        h.saw("the weather", habit_wall("$d 08:00"))
+        for i in 0u64..120 { h.saw("thing number $i of day $d", habit_wall("$d 12:00")) }
+        assert h.text().split("\n").len() <= 201
+    }
+    assert h.offer(habit_wall("3 08:00")) is .Some(_)
+    h.saw("tea", habit_wall("60 08:00"))
+    assert h.text().split("\n").len() == 2
+    let t = moving_tale("phone", "en")
+    let out: Vec<Stride> = []
+    assert moving_hears("Stop noticing my habits", t.s, mut t.m, mut h, mut out)
+    h = read_habits(h.text())
+    h.saw("tea", habit_wall("61 08:00"))
+    assert h.text() == "off\n"
+}
