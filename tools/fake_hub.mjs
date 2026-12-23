@@ -2,6 +2,7 @@
 // and a small web to read from. Everything that happens is told to `say` as an object.
 // As a program it writes those as lines of JSON and takes the same orders as lines on stdin:
 //   send TEXT | big SIZE | split TEXT | bogus | cut | refuse | accept
+// With HUB_TIMES set it also says when, and when a connection came before anything was said on it.
 import http from 'http'
 import net from 'net'
 import fs from 'fs'
@@ -74,6 +75,7 @@ export function startHub({ pages = {}, say = () => {} } = {}) {
 
   const server = net.createServer(socket => {
     if (refusing) return socket.destroy()
+    if (process.env.HUB_TIMES) say({ taken: socket.remotePort })
     sockets.add(socket); socket.on('error', () => {}); socket.on('close', () => sockets.delete(socket))
     let head = Buffer.alloc(0)
     const sniff = b => {
@@ -100,7 +102,7 @@ export function startHub({ pages = {}, say = () => {} } = {}) {
 }
 
 if (process.argv[1]?.endsWith('fake_hub.mjs')) {
-  const hub = await startHub({ say: o => console.log(JSON.stringify(o)) })
+  const hub = await startHub({ say: o => console.log(JSON.stringify(o.port || !process.env.HUB_TIMES ? o : { ...o, ms: Math.round(performance.now()) })) })
   let held = ''
   process.stdin.on('data', d => {
     held += d; const lines = held.split('\n'); held = lines.pop()

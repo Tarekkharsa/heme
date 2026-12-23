@@ -160,8 +160,9 @@ final class NetTests: HostCase {
         let two = link(hub) { if case .up = $0 { up += 1 }; if case .down = $0 { down += 1 }; if case .frame(let f) = $0 { b.append(f) } }
         until("both connected") { up == 2 }
         one.send(room); two.send(room)
-        // The hub may take one of them in later than the other.
-        until("the first frame") { two.send(Data("here".utf8)); RunLoop.current.run(until: Date() + 0.2); return !a.isEmpty }
+        // On GitHub's Macs one of two connections made at once has reached the hub 17 seconds after the
+        // other, though both were open here. Its frames then came whole and in order.
+        until("the first frame", within: 60) { two.send(Data("here".utf8)); RunLoop.current.run(until: Date() + 0.2); return !a.isEmpty }
         XCTAssertEqual(a.first, Data("here".utf8))
         RunLoop.current.run(until: Date() + 0.3)
         a = []
@@ -225,7 +226,7 @@ final class StandInTests: HostCase {
         defer { other.close() }
         until("another device") { up }
         other.send(Data("HEME1".utf8) + Data(repeating: 114, count: 32))
-        until("a frame for the kernel") { other.send(Data("good evening".utf8)); RunLoop.current.run(until: Date() + 0.3); return said().contains(" good evening") }
+        until("a frame for the kernel", within: 60) { other.send(Data("good evening".utf8)); RunLoop.current.run(until: Date() + 0.3); return said().contains(" good evening") }
         h.type("send good morning\n")
         until("a frame from the kernel") { got == [Data("good morning".utf8)] }
         h.type("burst 300 60000\n")
