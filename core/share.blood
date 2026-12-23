@@ -96,8 +96,8 @@ pub struct Share {
     news: bool
     /// What the room held lately, as hashes: such a text coming round again is no change by anybody.
     past: Vec<[u8; 32]>
-    /// Since when another device of this person holds something the room doesn't, or 0.
-    lag: u64
+    /// Since when another device of this person holds something the room doesn't, or 0, and what that is.
+    lag: u64, came: str
 }
 
 fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]) -> Share {
@@ -108,7 +108,7 @@ fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]
     let room = link_key(l.root, "room", [])
     Share {
         id: share_id(secret), secret, hub: hub.clone(), name: "", with_: "", owner, phase: 0, born: 0, ended: 0, ended_by: ""
-        link: move l, store: Store.new(), room, door: 0, asked: 0, fresh: !owner, base: "", seen: "", mine: NO_KEY, refused: NO_KEY, news: false, past: [], lag: 0
+        link: move l, store: Store.new(), room, door: 0, asked: 0, fresh: !owner, base: "", seen: "", mine: NO_KEY, refused: NO_KEY, news: false, past: [], lag: 0, came: ""
     }
 }
 
@@ -378,6 +378,8 @@ pub fn Shares.save(h: Shares) -> Vec<u8> {
         b.push_u64_le(s.ended)
         b.push_bytes(s.mine)
         b.push_bytes(s.refused)
+        b.push_byte(s.past.len().to_u8())
+        for p in s.past { b.push_bytes(p) }
         let link = s.link.save()
         b.push_u32_le(link.len().to_u32())
         b.push_bytes(link)
@@ -414,6 +416,8 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
         let ended = r.u64_le()?
         let mine = link_get_key(mut r)?
         let refused = link_get_key(mut r)?
+        let past: Vec<[u8; 32]> = []
+        for _ in 0..r.u8()?.to_u64() { past.push(link_get_key(mut r)?) }
         let size = r.u32_le()?.to_u64()
         let link = load_link(r.take(size)?)?
         if !link.inside || phase > 2 { return .None }
@@ -431,7 +435,7 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
         let room = link_key(link.root, "room", [])
         h.all.push(Share {
             id: share_id(secret), secret, hub, name, with_, owner: flags & 1 != 0, phase, born, ended, ended_by
-            link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true, past: [], lag: 0
+            link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true, past, lag: 0, came: ""
         })
     }
     .Some(h)
@@ -495,10 +499,10 @@ fn share_listed(xs: Vec<WVal>, x: WVal) -> bool {
 
 /// A list that two changed apart keeps what either added and loses what either took out. The order is
 /// that of `theirs`, with what `mine` added behind it.
-fn share_merge_list(base: Vec<WVal>, mine: Vec<WVal>, theirs: Vec<WVal>) -> Vec<WVal> {
+fn share_merge_list(base: Vec<WVal>, mine: Vec<WVal>, theirs: Vec<WVal>, adds: bool) -> Vec<WVal> {
     let out: Vec<WVal> = []
     for x in theirs {
-        if share_listed(base, x) && !share_listed(mine, x) { continue }
+        if !adds && share_listed(base, x) && !share_listed(mine, x) { continue }
         if out.len() < W_LIST { out.push(x.clone()) }
     }
     for x in mine { if !share_listed(base, x) && !share_listed(out, x) && out.len() < W_LIST { out.push(x.clone()) } }
@@ -522,9 +526,16 @@ fn share_state_text(ps: Vec<WPair>) -> str {
 /// would win alone. Value by value: what only one changed is kept; a list that both changed is merged;
 /// of anything else that both changed, theirs counts. A value that one side doesn't have was not taken
 /// away: the two may run different versions of the widget.
-pub fn share_merge(base: str, mine: str, theirs: str) -> str {
+pub fn share_merge(base: str, mine: str, theirs: str) -> str { share_merged(base, mine, theirs, false) }
+
+/// The same for a text of which nobody knows what it grew from: one that a person's circle brought
+/// from another of their devices while the room held something else. It may only add: what it lacks
+/// was perhaps never in it, and taking that for taken out would lose what somebody typed.
+pub fn share_add(base: str, mine: str, theirs: str) -> str { share_merged(base, mine, theirs, true) }
+
+fn share_merged(base: str, mine: str, theirs: str, adds: bool) -> str {
     if mine == theirs || mine == base { return theirs.clone() }
-    if theirs == base { return mine.clone() }
+    if theirs == base && !adds { return mine.clone() }
     let .Some(t) = share_rec(theirs) else { return theirs.clone() }
     let .Some(m) = share_rec(mine) else { return theirs.clone() }
     let b = share_rec(base) ?? []
@@ -535,13 +546,13 @@ pub fn share_merge(base: str, mine: str, theirs: str) -> str {
             let old: WVal = if share_slot(b, p.name) is .Some(j) { b[j].value.clone() } else { .None }
             let known = share_slot(b, p.name) is .Some(_)
             if w_same(m[k].value, v) || known && w_same(m[k].value, old) {}
-            else if known && w_same(v, old) { v = m[k].value.clone() }
             else if v is .List(theirs_) {
                 if m[k].value is .List(mine_) {
                     let from_: Vec<WVal> = if old is .List(o) { o.clone() } else { [] }
-                    v = .List(share_merge_list(from_, mine_, theirs_))
+                    v = .List(share_merge_list(from_, mine_, theirs_, adds))
                 }
             }
+            else if known && w_same(v, old) && !adds { v = m[k].value.clone() }
         }
         out.push(WPair { name: p.name.clone(), value: move v })
     }

@@ -60,19 +60,23 @@ pub fn Desk.share_tick(mut d: Desk) {
     }
     // Comparing reads whole files, so only when something could have changed, or a card waits to be shown.
     let sum = d.store.count() + d.shares.version()
-    if d.shares.stir || sum != d.shares.mark || d.shares.wait && d.now >= d.shares.looked + 1000 {
-        d.shares.stir = false
-        d.shares.wait = false
-        d.shares.looked = d.now
-        let i: u64 = 0
-        while i < d.shares.all.len() {
-            let n = d.shares.all.len()
-            d.share_sync(i)
-            if d.shares.all.len() == n { i += 1 }
-        }
-        d.shares.mark = d.store.count() + d.shares.version()
-    }
+    if d.shares.stir || sum != d.shares.mark || d.shares.wait && d.now >= d.shares.looked + 1000 { d.share_look() }
     d.share_tell()
+}
+
+/// Looks at every shared thing once. Also right after the circle brought files, before anything can be
+/// typed on top of them: only then is it known which text the circle brought and which was typed here.
+pub fn Desk.share_look(mut d: Desk) {
+    d.shares.stir = false
+    d.shares.wait = false
+    d.shares.looked = d.now
+    let i: u64 = 0
+    while i < d.shares.all.len() {
+        let n = d.shares.all.len()
+        d.share_sync(i)
+        if d.shares.all.len() == n { i += 1 }
+    }
+    d.shares.mark = d.store.count() + d.shares.version()
 }
 
 /// Copies what a widget holds between its own file and the room. How it works is only ever offered.
@@ -132,6 +136,7 @@ fn Desk.share_sync(mut d: Desk, i: u64) {
     }
     let seen = d.shares.all[i].seen.clone()
     let lag = d.shares.all[i].lag
+    let came = std.mem.replace(mut d.shares.all[i].came, "")
     d.shares.all[i].lag = 0
     if real == mini { seen = real }
     // Nothing here is no change: a widget that starts again must not empty the other person's.
@@ -146,18 +151,28 @@ fn Desk.share_sync(mut d: Desk, i: u64) {
             d.share_state_in(i, mini)
             seen = mini
         }
-        else if lag == 0 || d.now < lag + SHARE_LAG {
+        else if lag == 0 || came != real || d.now < lag + SHARE_LAG {
             // New: that device says it in the room in a moment. Until then nothing is said twice.
-            d.shares.all[i].lag = if lag == 0 { d.now } else { lag }
+            d.shares.all[i].lag = if lag == 0 || came != real { d.now } else { lag }
+            d.shares.all[i].came = real.clone()
             d.shares.wait = true
         }
         else {
-            // It never came: a device from before sharing, which can't say it. It is said for it.
-            let merged = share_merge(seen, real, mini)
+            // The room never got it: that device can't say it there (a Heme from before sharing), or the
+            // room is behind. Nobody knows what this text grew from, so it only adds to what the room has.
+            let merged = share_add(d.shares.all[i].base, real, mini)
             d.shares.all[i].put("state", merged, wall)
             if merged != real { d.share_state_in(i, merged) }
             seen = merged
         }
+    }
+    else if lag != 0 && came != "" {
+        // Typed here on top of such a text. First that text joins what the room has, then the change counts in full.
+        let joined = share_add(d.shares.all[i].base, came, mini)
+        let merged = share_merge(came, real, joined)
+        d.shares.all[i].put("state", merged, wall)
+        if merged != real { d.share_state_in(i, merged) }
+        seen = merged
     }
     else if mini == seen {
         d.shares.all[i].put("state", real, wall)

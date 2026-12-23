@@ -167,7 +167,9 @@ circle lets the later clock win, whole file by whole file. The room merges. So a
 - **Written here** (typed, ticked, changed by an agent): it goes to the room at once, merged with what the room has if that changed too.
 - **Brought by the circle, and the room held exactly that before**: an old text coming round again. The room's is put back, and nothing is sent.
 - **Brought by the circle, and new**: another device of this person changed it and is saying so in the room itself. This one waits. If the room hasn't got it
-  after two and a half seconds, that device can't say it (it runs a Heme from before sharing) and this one says it for it.
+  after two and a half seconds, that device can't say it (it runs a Heme from before sharing) or the room is behind, and this one says it for it. Nobody
+  knows what such a text grew from: the circle's later clock may have put a list without the salt over one with it, and nobody took the salt out. So it
+  only adds to what the room has. The price: something taken out on a device that can't say so in the room comes back once.
 
 A device that only heard of a shared thing from its siblings sends nothing of its own until it has agreed once with a device in the room. Then it merges what
 was changed on it meanwhile, starting from what it held when it heard.
@@ -225,7 +227,7 @@ three who have it all take part, and "who sees this" lists every device that cam
 
 - `core/share_tests.blood`: two circles of two devices and a fifth device in none, through a hub model with several rooms. Taking, both directions, the other
   devices, changes made apart, stopping and leaving, who sees it, touch and keys, a watch, a changed widget and its yes, rights that are refused, an old hub, a
-  restart, and somebody who holds only the link and a whole (not narrow) link to go with it.
+  restart, a room that is slower than the circle, and somebody who holds only the link and a whole (not narrow) link to go with it.
 - `tools/share_test.py`: four real Hemes in two circles through the real hub, which is also stopped and started again in the middle.
 - `hub/conn_tests.blood` and `tools/hub_test.mjs`: several rooms on one connection.
 
