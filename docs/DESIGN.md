@@ -263,3 +263,21 @@ on the glass like a widget; the body draws it there. The kernel never sees its p
 Power bit 256: this body can show guests. While a guest has the focus the body sends it all keys except those with Super,
 which stay the system's. Guests have no rights in Heme: no files, no circle, no hands. The clipboard passes between guests, and to
 Heme only when the person pastes.
+
+## Moving in
+
+**Steps.** `core/moving.blood` decides which one question is worth asking now, from what this device is and what has been
+answered. Answers are in `system/moving` (for the person) and `private/moving` (for this device). Every step can be skipped, asked for
+again (`setup`), and undone. The prompt works before, during and without any of it.
+
+**Finds.** A helper on the old system (`bring/`) says what is there; job kind `finds`, one JSON record per line:
+`{"kind","name","id","count","bytes","detail"}`. Kinds: `program`, `folder`, `notes`, `calendar`, `contacts`, `bookmarks`, `theme`, `locale`.
+It never looks for passwords, keys, cookies, messages or browsing history, and says so.
+
+**Bringing.** Job kind `bring` with `{"kind","id"}` answers records `{"path","text"}`, one per line. They are shown as one change to
+keep or drop, like an agent's, and they count as text from outside.
+
+**Reach.** Large or many files stay where they are. A device offers *shelves*: folders the person picked there. Job and ask kind `shelf`,
+one JSON record: `{"do":"shelves"}`, `{"do":"list","shelf","path","from"}`, `{"do":"find","shelf","words"}`,
+`{"do":"read","shelf","path","at","n"}` (n up to 128 KB, answered as base64), `{"do":"picture","shelf","path","w","h"}` (a small picture as rows of colours). Read-only.
+A device must be allowed (as in Hands) before it may look at a shelf. `keep` copies one file into the reader's own store.
