@@ -275,7 +275,7 @@ def keys():
         press(0x26); press(0x70); press(0x11, 0x41); press(0x10, 9); press(0x2E); press(8); press(27); got = after(r"^key 27 "); check("named keys and Ctrl", got == ["key 65537 0", "key 65569 0", "key 97 2", "key 9 1", "key 65545 0", "key 8 0", "key 27 0"], got)
         press(0x12, 0x58); press(0x12, 0x10, 0x58); press(0x12, 0x20); press(0x12); press(0x51); got = after(r"^key 113 "); check("Alt reaches the kernel and opens no menu", got == ["key 120 4", "key 120 5", "key 32 4", "key 113 0"], got)
         clipboard("a\tb\r\nc\x1b[31m\u00e9😀\r\n"); press(0x11, 0x56); press(0x51); got = after(r"^key 113 "); check("pasted text is only text", got == [f"key {ord(c)} 0" for c in "a  b\rc[31mé😀q"], got)
-        press(0x78); u.PostMessageW(w, 0x100, 0x78, 0); u.PostMessageW(w, 0x100, 0x78, 1 << 30); u.PostMessageW(w, 8, 0, 0); u.PostMessageW(w, 0x101, 0x78, 0); u.PostMessageW(w, 0x102, 0x71, 0); got = after(r"^key 113 ")
+        press(0x78); got = after(r"^key 65609 "); u.PostMessageW(w, 0x100, 0x78, 0); u.PostMessageW(w, 0x100, 0x78, 1 << 30); u.PostMessageW(w, 8, 0, 0); u.PostMessageW(w, 0x101, 0x78, 0); u.PostMessageW(w, 0x102, 0x71, 0); got += after(r"^key 113 ")
         check("F9 is held to talk, and ends when let go or when the window loses the keys", got == ["key 65577 0", "key 65609 0"] * 2 + ["key 113 0"], got)
         dead(h, after)
     def at(x, y): return (y * 20 + 7) << 16 | (x * 10 + 3)
@@ -420,7 +420,7 @@ def sound():
     a0 = time.time(); h.order("tone 1500"); time.sleep(0.5); h.order("z"); check("the screen goes on while sound plays", h.log(r"^key 122 "), h.seen)
     s, t = (0, "") if WINE else h.job("voice", "David 1.2^Hello & <b>welcome</b>.", 60)
     if WINE: print("     Wine's voice says nothing")
-    elif powers & 8: size = re.search(r"^job \d+ 1 RIFF.*WAVEfmt", h.lines(), re.M); check("Windows' own voice makes a WAV file", s == 1 and size and len(t) > 15000, (s, t[-300:]))
+    elif powers & 8: size = re.search(r"^job \d+ 1 size=(\d+) .*RIFF.*WAVEfmt", h.lines(), re.M); check("Windows' own voice makes a WAV file", s == 1 and size and int(size[1]) > 15000, h.seen)
     else: check("without a voice it says so", s == 0 and "no helper program" in t, (s, t))
     check("leaves cleanly", h.end() == 0)
 
