@@ -289,7 +289,8 @@ def rings():
         return [r for r in re.split(r"(?=NotificationRecord\()", out) if f"pkg={APP} " in r]
     alarm = lambda: [int(v) // 1000 for v in re.findall(r"tag=\*walarm\*:os\.heme\.RING\n(?:.*\n){1,4}?.*?triggerTime=(\d+)", sh("dumpsys alarm"))]
     def remind(what):
-        text(f"remind me to {what}"); key("KEYCODE_ENTER"); time.sleep(0.8); seen = flat(); text("y"); time.sleep(0.8); return seen
+        # Just installed, Heme is some seconds behind the typing: wait for the whole sentence to come back.
+        text(f"remind me to {what}"); key("KEYCODE_ENTER"); until(lambda: "Reminds you " + what[what.index("in "):] in flat() and "remind me to" not in flat()); time.sleep(0.8); seen = flat(); text("y"); time.sleep(0.8); return seen
     def fresh():
         sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); adb("install", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
     asleep = lambda: "mWakefulness=Awake" not in sh("dumpsys power")
