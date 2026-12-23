@@ -11,8 +11,9 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Least privilege, deny by default, allowlist | has | a widget names what it touches; helpers and actions are lists ([hands](HANDS.md)) |
 | Sandbox | has | the kernel and engines are WebAssembly without imports; guests on Linux can run in a cage |
 | End-to-end encryption, replay attack | half | [the circle](CIRCLE.md); nobody has audited it |
-| Forward secrecy, key rotation, revocation | missing | who has the secret is in the circle for good; the way out is a new circle |
-| Post-quantum | half | a circle uses only a shared secret, no public keys. The signatures of hands are Ed25519, which a quantum computer would break |
+| Revocation, key rotation | has | `circle without PHONE` goes on with new keys ([the circle](CIRCLE.md)) |
+| Forward secrecy | missing | who gets the secret can read what was recorded before |
+| Post-quantum | half | a circle's messages use only a shared secret. Putting a device out and the signatures of hands use curves that a quantum computer would break |
 | Encryption at rest | missing | the ledger is readable on the disk |
 | Prompt injection | has | outside text is marked, and an agent that read some can't act on it alone |
 | Human in the loop, step-up authentication | has | a card for risky deeds, only a touch says yes, with the screen lock if asked |
@@ -86,7 +87,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 
 ## What this says to do next
 
-1. Encrypt the ledger on the disk, and a way to put one device out of a circle.
+1. Encrypt the ledger on the disk.
 2. Record and replay, then fuzzing on top of it.
 3. Signed images, and an update that can go back.
 4. Answers that start before they are finished.

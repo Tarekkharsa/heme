@@ -1,0 +1,227 @@
+/// Putting one device out of the circle. Everybody in a circle holds the same secret, so the only way
+/// to lose somebody is to go on with a new one. The device whose person says so draws it and gives it
+/// to each of the others on its own, sealed with keys the one that is left behind doesn't have. Then
+/// each asks its own person before it follows, or a stolen device could take the others away.
+namespace heme
+
+/// The key a device showed when it was first met. A later one under the same id is not believed.
+pub struct LinkPin { dev: u64, key: [u8; 32] }
+
+pub struct LinkMove { secret: [u8; 32], out: str }
+
+/// A move that was begun here, until everybody has the new secret or it has waited long enough.
+pub struct Parting { secret: [u8; 32], out: str, name: str, asked: Vec<(u64, str)>, came: u64, until: u64 }
+
+const LINK_PINS: u64 = 64
+const LINK_OLD: u64 = 16
+const MOVE_WAIT: u64 = 8000
+
+/// This device's key for the circle. Made once, and kept with the secret.
+fn Link.make_box(mut l: Link) {
+    if std.bytes.eq(l.box, NO_KEY) {
+        l.box = l.draw()
+        l.edition += 1
+    }
+    l.open = std.crypto.x25519_public(l.box)
+}
+
+/// Whether `key` is the one this device has always had.
+fn Link.pin(mut l: Link, dev: u64, key: [u8; 32]) -> bool {
+    for p in l.pins { if p.dev == dev { return std.bytes.eq(p.key, key) } }
+    if l.pins.len() >= LINK_PINS || std.bytes.eq(key, NO_KEY) { return false }
+    l.pins.push(LinkPin { dev, key })
+    l.edition += 1
+    true
+}
+
+/// The key for one note: from a number used once, which hides it from whoever learns the secret of
+/// the circle, and from both devices' own keys, which says who wrote it.
+fn link_move_key(once: [u8; 32], long: [u8; 32], number: [u8; 32], from_: [u8; 32], to: [u8; 32]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    for part in [once, long, number, from_, to] { b.push_bytes(part) }
+    let key = std.crypto.hkdf_sha256_extract(b"heme circle move 1", b.view_of())
+    b.zeroize()
+    key
+}
+
+fn link_shared(mine: [u8; 32], theirs: [u8; 32]) -> Option<[u8; 32]> {
+    let shared = std.crypto.x25519_shared(mine, theirs) catch { std.crypto.X25519Error.LowOrderPoint => return .None }
+    .Some(shared)
+}
+
+fn link_move_head(from_: u64, to: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme move 1")
+    b.push_u64_le(from_)
+    b.push_u64_le(to)
+    b.into_vec()
+}
+
+/// The new secret for one of the others, as text for a question. `out` is who stays behind.
+fn Link.move_note(mut l: Link, to: str, secret: [u8; 32], out: str) -> Option<str> {
+    let m = l.mate_named(to)?
+    if !l.mates[m].here || !l.mates[m].sure { return .None }
+    let dev = l.mates[m].dev
+    let theirs = NO_KEY
+    for p in l.pins { if p.dev == dev { theirs = p.key } }
+    let own = l.draw()
+    let number = std.crypto.x25519_public(own)
+    let key = link_move_key(link_shared(own, theirs)?, link_shared(l.box, theirs)?, number, l.open, theirs)
+    let said = std.bytes.Bytes.new()
+    said.push_bytes(secret)
+    said.push_str(out)
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(number)
+    // Each key seals one thing, so the count can stay the same.
+    let sealed = (try std.crypto.chacha20_poly1305_seal(key, link_nonce(1), link_move_head(l.dev, dev), said.view_of(), mut b)).is_ok()
+    said.zeroize()
+    std.mem.volatile_zero(mut own)
+    if sealed { .Some(std.enc.base64_str(b.view_of(), .UrlNoPad)) } else { .None }
+}
+
+/// Reads such a note. `.None` unless exactly this device wrote it for this one.
+fn Link.read_move(l: Link, from_: str, text: str) -> Option<LinkMove> {
+    if !l.inside || text.len() > 400 { return .None }
+    let m = l.mate_named(from_)?
+    if !l.mates[m].sure { return .None }
+    let dev = l.mates[m].dev
+    let theirs = NO_KEY
+    for p in l.pins { if p.dev == dev { theirs = p.key } }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(text), .UrlNoPad) catch { std.Malformed { .. } => return .None }
+    if raw.len() != 32 + 32 + 16 + LINK_TAG { return .None }
+    let number = NO_KEY
+    for i in 0u64..32 { number[i] = raw[i] }
+    let key = link_move_key(link_shared(l.box, number)?, link_shared(l.box, theirs)?, number, theirs, l.open)
+    let said = std.bytes.Bytes.new()
+    if !(try std.crypto.chacha20_poly1305_open(key, link_nonce(1), link_move_head(dev, l.dev), raw[32..], mut said)).is_ok() { return .None }
+    let v = said.into_vec()
+    let secret = NO_KEY
+    for i in 0u64..32 { secret[i] = v[i] }
+    let out = std.text.from_utf8_lossy(v[32..])
+    if out == l.id() || std.bytes.eq(secret, l.secret) { return .None }
+    .Some(LinkMove { secret, out })
+}
+
+/// Goes on with a new secret and without `out`. The files, this device's id and what was allowed
+/// stay as they are: only the keys and the room are others.
+fn Link.move_on(mut l: Link, secret: [u8; 32], out: str) {
+    if !l.inside { return }
+    if l.old.len() >= LINK_OLD { l.old.drop_front(1) }
+    l.old.push(link_check(l.secret))
+    if l.up {
+        l.sent += 1
+        if link_seal(l.key, l.dev, l.salt, l.sent, [BYE]) is .Some(f) { l.raw.push(f.clone()) }
+    }
+    l.hold = l.hold || l.up
+    l.up = false
+    l.drop_waiting()
+    l.sessions = []
+    l.parts = []
+    l.mates.retain { m => link_id(m.dev) != out }
+    l.pins.retain { p => link_id(p.dev) != out }
+    for m in mut l.mates {
+        m.here = false
+        m.on = false
+        l.files.forget_from(m.dev)
+    }
+    std.mem.volatile_zero(mut l.key)
+    l.secret = secret
+    l.root = std.crypto.hkdf_sha256_extract(b"heme circle", secret)
+    l.edition += 1
+}
+
+/// Whether an invitation is for a circle this device has moved on from.
+pub fn Link.was_left(l: Link, invitation: str) -> bool {
+    let .Some(i) = link_read_invite(invitation) else { return false }
+    let mark = link_check(i.secret)
+    for o in l.old { if std.bytes.eq(o, mark) { return true } }
+    false
+}
+
+// What the person sees of it
+
+/// `circle without DEVICE`: shows what it means before anything happens.
+pub fn Desk.ask_without(mut d: Desk, who: str) -> str {
+    if d.only_here() { return "" }
+    if !d.link.in_circle() { return "this device is in no circle" }
+    if d.glass.moving is .Some(_) { return "the circle is already moving" }
+    let .Some(m) = d.link.mate_named(who) else { return "usage: circle without DEVICE, one of the circle. Type circle to see them" }
+    let id = link_id(d.link.mates[m].dev)
+    let name = d.peer_name(id)
+    let along = ""
+    let later = ""
+    for p in d.link.peers() {
+        if p.id == id { continue }
+        let sure = false
+        if d.link.mate_named(p.id) is .Some(k) { sure = d.link.mates[k].sure }
+        if p.here && sure { along.push("${if along == "" { "" } else { ", " }}${p.name}") }
+        else { later.push("${if later == "" { "" } else { ", " }}${p.name}") }
+    }
+    let rows: Vec<Line> = [Line { text: "It gets nothing new, sends nothing and can't use your devices any more.", tone: 0 }, Line { text: "What it has already stays on it.", tone: 6 }]
+    if along != "" { rows.push(Line { text: "These come along once you say yes on each of them: $along", tone: 0 }) }
+    if later != "" { rows.push(Line { text: "These aren't here now and have to join again: $later", tone: 6 }) }
+    if d.tiny() { rows = [Line { text: "The circle goes on without it. Say yes on each other device too.", tone: 0 }] }
+    d.show_card(Card { title: "put $name out?", rows: move rows, yes: "put it out", no: "don't", act: .Without { out: move id } })
+    ""
+}
+
+/// The person said yes: everybody but one gets the new secret.
+fn Desk.go_without(mut d: Desk, out: str) {
+    if d.link.mate_named(out) is .None { return }
+    let secret = d.link.draw()
+    let name = d.peer_name(out)
+    let asked: Vec<(u64, str)> = []
+    for p in d.link.peers() {
+        if p.id == out || !p.here { continue }
+        if d.link.move_note(p.id, secret, out) is .Some(note) { asked.push((d.link.ask(p.id, "move", note), p.name.clone())) }
+    }
+    d.log_note(.Info, "circle", "goes on without one", [("asked", log_num(asked.len()))])
+    // From this moment on it may do nothing here, whatever the others say.
+    d.far.hands.forget(out)
+    d.glass.moving = .Some(Parting { secret, out: out.clone(), name, asked: move asked, came: 0, until: d.now + MOVE_WAIT })
+}
+
+/// Whether an answer belonged to a move.
+fn Desk.move_answered(mut d: Desk, id: u64, status: u32) -> bool {
+    let .Some(m) = d.glass.moving.clone() else { return false }
+    let n = m.asked.len()
+    m.asked.retain { a => a.0 != id }
+    if m.asked.len() == n { return false }
+    if status != 0 { m.came += 1 }
+    d.glass.moving = .Some(move m)
+    true
+}
+
+fn Desk.move_tick(mut d: Desk) {
+    let .Some(m) = d.glass.moving.clone() else { return }
+    if m.asked.len() > 0 && d.now < m.until { return }
+    d.glass.moving = .None
+    d.link.move_on(m.secret, m.out)
+    d.circle_changed()
+    d.say(if m.came == 0 { "${m.name} is out. Show the others the new code: Alt C." } else { "${m.name} is out. Say yes on ${if m.came == 1 { "the other device" } else { "the ${m.came} others" }} now." })
+}
+
+/// Another device asks this one to come along. Answers why not, or "".
+fn Desk.asked_to_move(mut d: Desk, from_: str, text: str) -> str {
+    let .Some(m) = d.link.read_move(from_, text) else { return "refused" }
+    if d.card is .Some(_) || d.asks_person() { return "busy" }
+    let by = d.peer_name(from_)
+    let out = d.peer_name(m.out)
+    d.show_card(Card {
+        title: "go on without $out?"
+        rows: [
+            Line { text: "$by has put $out out of your circle.", tone: 0 }
+            Line { text: "With yes this device goes along, and $out gets nothing new from it.", tone: 0 }
+            Line { text: "If that wasn't you, say no and look at $by.", tone: 6 }
+        ]
+        yes: "go along", no: "stay", act: .Follow { secret: m.secret, out: m.out.clone() }
+    })
+    ""
+}
+
+fn Desk.follow_move(mut d: Desk, secret: [u8; 32], out: str) {
+    d.far.hands.forget(out)
+    d.link.move_on(secret, out)
+    d.circle_changed()
+    d.say("This device goes on with the others.")
+}
