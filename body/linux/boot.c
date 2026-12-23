@@ -15,6 +15,8 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 
+#define STOP_NOW "  To switch off now, press Ctrl+Alt+Del, then the power button.\n"
+
 #define DATA "/data"
 #define BOOT "/boot"
 
@@ -308,9 +310,11 @@ void boot_main(void) {
       if (now - burst_at > 30000) { burst = 0; burst_at = now; }
       bool blind = WIFEXITED(status) && WEXITSTATUS(status) == LEAVE_NO_SCREEN;
       if (blind || ++burst >= 5 || (WIFEXITED(status) && WEXITSTATUS(status) == LEAVE_BROKEN)) {
+        char at[8]; bool kept = read_text(RUN "/ready", at, sizeof at) && !strncmp(at, "data", 4);
         stuck = true; held_until = now + (blind ? 5000 : 30000);
         message(blind ? "\n\n  Heme can't draw on this screen.\n\n  It keeps trying. If nothing changes, choose \"simple graphics\" when the machine starts.\n"
-                      : "\n\n  Heme stopped several times in a row, so it is waiting for half a minute.\n\n  Your files are kept. It will then try again by itself.\n  To switch off now, press Ctrl+Alt+Del and turn the machine off when it restarts.\n");
+                      : kept ? "\n\n  Heme stopped several times in a row, so it is waiting for half a minute.\n\n  Your files are kept. It will then try again by itself.\n" STOP_NOW
+                      : "\n\n  Heme stopped several times in a row, so it is waiting for half a minute.\n\n  It will then try again by itself. There is no disk to keep files on.\n" STOP_NOW);
       } else held_until = now + (now - face_at < 1000 ? 500 : 0);
     }
   }

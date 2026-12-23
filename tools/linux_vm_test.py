@@ -5,7 +5,7 @@ arm64 and pi start themselves again in the build container, which has QEMU for A
 Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
 Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
 is not checked, since that changes; the pictures land in OUTDIR to be looked at."""
-import json, os, re, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, zlib
+import base64, hashlib, json, os, re, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, zlib
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 KEYS = {" ": "spc", "\n": "ret", ".": "dot", "/": "slash", "-": "minus", ",": "comma"}
 
@@ -227,12 +227,22 @@ def whole(name, out):
             check("the file system was left clean again", m.files()[1])
     finally: m.stop(); shutil.rmtree(folder)
 
+def invitation(port):
+    """An invitation as docs/CIRCLE.md describes it."""
+    secret = os.urandom(32); code = base64.b32encode(secret + hashlib.sha256(b"heme invitation " + secret).digest()[:3]).decode()
+    return f"http://10.0.2.2:{port}/#" + code.translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "0123456789ABCDEFGHJKMNPQRSTVWXYZ"))
+
 def simple(name, out):
+    hub = Hub()
     m = Machine(name, out, "console=ttyS0", touch=False)
     conf = m.fat("mtype", "::/limine.conf").decode().replace("default_entry: 1", "default_entry: 2"); open(f"{m.tmp}/limine.conf", "w").write(conf); m.fat("mcopy", "-o", f"{m.tmp}/limine.conf", "::/limine.conf")
     with open(m.disk, "r+b") as d: d.seek(446 + 24); d.seek(struct.unpack("<I", d.read(4))[0] * 512 + 1144); d.write(b"OTHER".ljust(16, b"\0"))
+    m.setting("circle", invitation(hub.port) + "\n")
     try:
         m.start(); check("simple graphics start to a picture without a data partition", m.wait("picture up", 60)); check("the picture is not empty", colors(m.settle("1-nothing-kept")) > 8); check("without a graphics driver", "card1" not in m.text())
+        end = time.time() + 20
+        while time.time() < end and len(hub.frames) < 2: time.sleep(0.5)
+        check("the kernel's own circle reaches the hub", hub.hello == b"HEME1\n" and len(hub.frames) > 1 and len(hub.frames[0]) == 37 and hub.frames[0][:5] == b"HEME1", [len(f) for f in hub.frames[:4]])
         for _ in range(5): m.press("alt", "sysrq", "i"); m.wait("ended with signal 9", 10); time.sleep(1)
         check("after stopping five times it says so in words", m.wait("HEME says: \\s*Heme stopped", 10)); time.sleep(1); check("and they can be read", colors(m.shot("2-message")) > 1)
         check("and half a minute later it is back", m.wait("picture up", 45)); m.settle("3-back")

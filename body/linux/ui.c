@@ -49,11 +49,24 @@ static void count_cells(void) {
   off_x = ((int)screen.w - (int)K.cols * cell_w) / 2; off_y = board ? 0 : (use_h - (int)K.rows * cell_h) / 2;
 }
 
+static char probe_hub[300];
+/* An invitation in the settings counts only while the kernel knows no circle, so one joined later
+   stays. Asked at every start of the kernel, since it may come back without the circle it had. */
+static void enter_circle(void) {
+  static char to[400]; uint32_t len = 0;
+  if (probe_hub[0]) return;
+  link_to(""); /* a new kernel starts with a new connection */
+  if (!kernel_dial(&K, &len)) return;
+  if (len && len < sizeof to) { memcpy(to, kernel_at(&K, K.buf), len); to[len] = 0; link_to(to); return; }
+  if (setting("circle", to, sizeof to) && !kernel_join(&K, to)) say("HEME kernel: the invitation in the settings stopped it");
+  explicit_bzero(to, sizeof to);
+}
+
 static void revive(void) {
   say("HEME kernel trapped: %s; starting it again from the ledger", K.trap ? K.trap : "?");
   if (kernel_hopeless(&K, now_ms())) { say("HEME kernel keeps failing; the ledger is untouched"); _exit(LEAVE_BROKEN); }
   if (!kernel_start(&K, wall(), true, 0)) { say("HEME kernel did not start again: %s", K.trap ? K.trap : "?"); _exit(LEAVE_BROKEN); }
-  all_dirty = true;
+  enter_circle(); all_dirty = true;
 }
 #define TRY(call) do { if (!(call)) revive(); } while (0)
 
@@ -198,7 +211,6 @@ static bool online(void) {
 }
 
 static uint32_t probe_frames; enum { PROBE_ID = 0xFFFFFFF0u };
-static char probe_hub[300];
 void on_link(bool up) {
   if (probe_hub[0]) {
     say("HEME probe link %s", up ? "up" : "down");
@@ -274,7 +286,7 @@ int ui_main(void) {
   mouse_x = screen.w / 2; mouse_y = screen.h / 2;
   uint64_t t0 = now_ms(), net_at = 0; K.powers = (online() ? 2u : 0u);
   int64_t clock_gap = (int64_t)unix_ms() - (int64_t)t0;
-  wake_kernel(); awake = true; used_at = 0;
+  wake_kernel(); enter_circle(); awake = true; used_at = 0;
   if (!keeping) TRY(kernel_note(&K, "No disk for your files was found, so nothing is kept after switching off."));
   if (shared->failures) TRY(kernel_note(&K, "Heme stopped unexpectedly and was started again."));
   for (;;) {
@@ -302,7 +314,7 @@ int ui_main(void) {
       if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
         K.powers = have; clock_gap = gap;
         TRY(kernel_save(&K)); TRY(kernel_start(&K, wall(), false, 0)); all_dirty = true;
-        if (!probe_hub[0]) link_to(""); /* the kernel asks for its hub again */
+        enter_circle();
         say("HEME kernel: started again with%s the network", have ? "" : "out");
       }
     }

@@ -69,8 +69,9 @@ Plain text files with no ending, in the folder `heme` on `HEME-BOOT`, or on `HEM
 | `scale` | size of the letters: 1, 2, 3 … |
 | `turn` | 0, 90, 180 or 270, when the picture is not the right way up |
 | `hub` | `HOST:PORT` of your own hub |
+| `circle` | an invitation, to join your other devices. Read only while this machine is in no circle. Remove the file afterwards |
 
-The Wi-Fi password is readable by anyone who has the stick. A cable needs no settings: the address comes by DHCP.
+The Wi-Fi password and the invitation are readable by anyone who has the stick, and whoever has the invitation is in your circle for good. A cable needs no settings: the address comes by DHCP.
 Heme contacts nobody by itself, with one exception: a machine whose clock is plainly wrong, such as a Pi, asks
 `pool.ntp.org` for the time, because secure pages can't be checked without it.
 
@@ -129,6 +130,9 @@ Everything here ran in QEMU, driven by `tools/linux_vm_test.py`, and nowhere els
 | Files kept, clean switch off | yes | yes | yes | yes | switch off only |
 | Kernel crash, program killed, restarted | yes | yes | yes | yes | no |
 | Link frames, HTTPS with a checked certificate | yes | yes | yes | yes | no |
+
+The link and HTTPS were tried with test frames and addresses named at boot, not by the kernel. One virtual PC also
+joined a circle from the `circle` file, and its first two frames reached a hub; syncing files with a second device was not tried.
 
 A tall phone-sized screen and a panel built in sideways were tried on the virtual PC. On the Pi board QEMU loads the kernel
 itself, so the Pi's own start files, `config.txt` and the HDMI driver have not run. Never run at all: Wi-Fi (only
