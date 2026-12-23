@@ -306,7 +306,7 @@ pub enum AskerKind { Nobody, Agent, Maker, Peer }
 /// Who gets a model's answer. Without it a late answer could reach the wrong one.
 pub struct Asker { kind: AskerKind, id: u64, peer: str }
 
-pub struct Question { by: Asker, text: str }
+pub struct ModelAsk { by: Asker, text: str }
 
 @derive(Copy, Eq)
 pub enum JobKind { Get, Lend, Think }
@@ -329,7 +329,7 @@ pub struct Glass {
     /// The widget whose menu is open, where, and whether it lists places to move to.
     menu: str, menu_x: u64, menu_y: u64, menu_moves: bool
     jobs: Vec<Job>, ready: Vec<Ready>, next: u64
-    questions: Vec<Question>, asked: Option<Question>
+    questions: Vec<ModelAsk>, asked: Option<ModelAsk>
     steer: str, esc: bool, steered: str, steered_until: u64
     rand: u64, ticked: u64
 }
@@ -462,7 +462,19 @@ pub fn Desk.broken_at(d: Desk, path: str) -> Option<u64> {
     .None
 }
 
-pub fn Desk.has_widget(d: Desk, name: str) -> bool { find_file(d.store.files, "widgets/$name") is .Some(_) }
+/// The other version of a file that two devices changed. It is kept to be read, not to run.
+pub fn is_copy(path: str) -> bool { path.contains(".from-") }
+
+/// Whether writing this file gives a program rights. Plugins always count, since they work inside
+/// widgets that have some.
+pub fn gives_rights(path: str, text: str) -> bool {
+    if path.starts_with("plugins/") { return true }
+    if !path.starts_with("widgets/") { return false }
+    for l in text.lines() { for w in ["needs", "uses"] { if l.trim() == w || l.trim().starts_with("$w ") { return true } } }
+    false
+}
+
+pub fn Desk.has_widget(d: Desk, name: str) -> bool { !is_copy(name) && find_file(d.store.files, "widgets/$name") is .Some(_) }
 
 pub fn Desk.on_glass(d: Desk, name: str) -> bool {
     for s in d.glass.spots { if s.name == name { return true } }
@@ -495,7 +507,7 @@ pub fn Desk.sync(mut d: Desk) {
     let plugins: Vec<Widget> = []
     let old_plugins = std.mem.replace(mut d.glass.plugins, [])
     for f in d.store.files {
-        if !f.path.starts_with("plugins/") || f.path.ends_with(".engine") { continue }
+        if !f.path.starts_with("plugins/") || f.path.ends_with(".engine") || is_copy(f.path) { continue }
         if f.foreign {
             broken.push(from_outside(f.path))
             continue
@@ -534,7 +546,7 @@ pub fn Desk.sync(mut d: Desk) {
         } else { gone.push(l.name.clone()) }
     }
     for f in d.store.files {
-        if !f.path.starts_with("widgets/") { continue }
+        if !f.path.starts_with("widgets/") || is_copy(f.path) { continue }
         let name = f.path[8..f.path.len()].clone()
         let there = false
         for l in live { if l.name == name { there = true } }
@@ -587,7 +599,7 @@ fn Desk.is_draft(d: Desk, name: str) -> bool { if d.glass.draft is .Some(m) { m.
 
 // The layout file
 
-pub fn Desk.glass_file(d: Desk) -> str { "glass/${d.link.name}" }
+pub fn Desk.glass_file(d: Desk) -> str { "glass/${d.link.shown()}" }
 
 pub fn Desk.tiny(d: Desk) -> bool { is_tiny(d.grid.w, d.grid.h) }
 
@@ -903,8 +915,15 @@ pub fn Desk.draft_shape(d: Desk) -> DraftShape {
 /// How many of `room` rows go to a draft's rights. The picture gives way first.
 pub fn rights_room(rows: u64, room: u64) -> u64 { smaller(rows, less(room, smaller(room / 2, 3))) }
 
+/// Whether keeping the draft would allow anything.
+fn Desk.draft_asks(d: Desk) -> bool {
+    let .Some(m) = d.glass.draft else { return false }
+    m.live.w.plugin || m.live.w.uses.len() > 0 || reach_of(m.live.w, d.glass.plugins).len() > 0
+}
+
 /// Keeps the draft. This is the only place where a made widget gets its rights.
 pub fn Desk.keep_draft(mut d: Desk) {
+    if d.draft_asks() && d.only_here() { return }
     let shape = d.draft_shape()
     let r = shape.r
     let rows = shape.rows.len()
@@ -1023,7 +1042,7 @@ pub fn Desk.think(mut d: Desk, move by: Asker, text: str) -> bool {
     if text == "" { return false }
     let .Some(peer) = d.brain() else { return false }
     if peer == "" {
-        d.glass.questions.push(Question { by: move by, text: text.clone() })
+        d.glass.questions.push(ModelAsk { by: move by, text: text.clone() })
         d.pump()
         return true
     }
@@ -1036,7 +1055,7 @@ pub fn Desk.think(mut d: Desk, move by: Asker, text: str) -> bool {
 fn Desk.pump(mut d: Desk) {
     if d.glass.asked is .Some(_) || d.glass.questions.len() == 0 { return }
     let q = d.glass.questions[0].clone()
-    let kept: Vec<Question> = []
+    let kept: Vec<ModelAsk> = []
     for i in 1..d.glass.questions.len() { kept.push(d.glass.questions[i].clone()) }
     d.glass.questions = move kept
     d.outbox = q.text.clone()
@@ -1305,56 +1324,73 @@ fn Desk.peer_name(d: Desk, id: str) -> str {
     "a device"
 }
 
-/// A peer wants our network or our model. The rights are checked here, on our own copy of the
-/// widget: a peer's word that it may is worth nothing.
-fn Desk.lend(mut d: Desk, from_: str, id: u64, kind: str, text: str) {
-    let why = ""
+/// A peer asks for something. This is the one place that knows the kinds of questions.
+fn Desk.asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) {
+    let why = if kind == "net" { d.lend_net(from_, id, text) }
+        else if kind == "model" { d.lend_model(from_, id, text) }
+        else { "refused" }
+    if why != "" { d.link.answer(from_, id, 0, why) }
+}
+
+/// Lends our network. The rights are checked here, on our own copy of the widget: a peer's word
+/// that it may is worth nothing. Answers why not, or "".
+fn Desk.lend_net(mut d: Desk, from_: str, id: u64, text: str) -> str {
     let lent: u64 = 0
     for j in d.glass.jobs { if j.kind == .Lend { lent += 1 } }
-    if kind == "net" {
-        let cut = text.find("\n") ?? text.len()
-        let name = text[0..cut].clone()
-        let url = if cut < text.len() { text[cut + 1..text.len()].clone() } else { "" }
-        let may = false
-        if d.live_at(name) is .Some(i) { may = clean_url(url) && may_get(d.glass.live[i].w, d.glass.plugins, url) }
-        if d.powers & 2 == 0 { why = "no network here either" }
-        else if !may { why = "refused: that widget may not reach that address" }
-        else if lent >= 16 { why = "busy" }
-        else {
-            let n = d.next_id_of()
-            d.net_out.push(NetAsk { id: n.to_u32(), url: move url })
-            d.glass.jobs.push(Job { id: n, far: false, kind: .Lend, widget: "", key: "", by: Asker { kind: .Peer, id, peer: from_.clone() }, until: d.now + NET_WAIT })
-        }
-    }
-    else if kind == "model" {
-        if d.powers & 1 == 0 { why = "no model here" }
-        else if d.glass.questions.len() >= 8 || text.len() > 262144 { why = "busy" }
-        else {
-            d.glass.questions.push(Question { by: Asker { kind: .Peer, id, peer: from_.clone() }, text: text.clone() })
-            d.pump()
-        }
-    }
-    else { why = "refused" }
-    if why != "" { d.link.answer(from_, id, 0, why) }
+    let cut = text.find("\n") ?? text.len()
+    let name = text[0..cut].clone()
+    let url = if cut < text.len() { text[cut + 1..text.len()].clone() } else { "" }
+    let may = false
+    if d.live_at(name) is .Some(i) { may = clean_url(url) && may_get(d.glass.live[i].w, d.glass.plugins, url) }
+    if d.powers & 2 == 0 { return "no network here either" }
+    if !may { return "refused: that widget may not reach that address" }
+    if lent >= 16 { return "busy" }
+    let n = d.next_id_of()
+    d.net_out.push(NetAsk { id: n.to_u32(), url: move url })
+    d.glass.jobs.push(Job { id: n, far: false, kind: .Lend, widget: "", key: "", by: Asker { kind: .Peer, id, peer: from_.clone() }, until: d.now + NET_WAIT })
+    ""
+}
+
+fn Desk.lend_model(mut d: Desk, from_: str, id: u64, text: str) -> str {
+    if d.powers & 1 == 0 { return "no model here" }
+    if d.glass.questions.len() >= 8 || text.len() > 262144 { return "busy" }
+    d.glass.questions.push(ModelAsk { by: Asker { kind: .Peer, id, peer: from_.clone() }, text: text.clone() })
+    d.pump()
+    ""
+}
+
+/// Another device has this one's name too. One of the two takes a name of its own for good, so
+/// that both keep their glass and everybody means the same device by it.
+pub fn Desk.keep_name(mut d: Desk) {
+    let name = d.link.name.clone()
+    if d.link.shown() == name { return }
+    let id = d.link.id()
+    if id.len() < 4 { return }
+    let own = plain_name("${name[0..name.floor_char_boundary(smaller(name.len(), 19))]}-${id[0..4]}")
+    d.link.rename(own)
+    // The old file is the other device's. What is on this glass was read before that came.
+    d.put_layout("you", "$name is another device")
+    d.tell_circle()
+    d.say("Another device is called $name, so this one is $own now. To change it: name NEWNAME")
 }
 
 pub fn Desk.link_event(mut d: Desk, move e: LinkEvent) {
     d.stale = true
     match move e {
-        .Ask { from_, id, kind, text } => d.lend(from_, id, kind, text)
+        .Ask { from_, id, kind, text } => d.asked(from_, id, kind, text)
         .Answer { id, status, text } => d.finish(true, id, status, text)
         .Key { from_, code, mods } => {
             d.glass.steered = d.peer_name(from_)
             d.glass.steered_until = d.now + 5000
             // Never passed on, or two devices steering each other would never stop.
-            d.local_key(code, mods)
+            d.remote_key(code, mods)
         }
-        .Joined(name) => d.say(if name == d.link.name { "Another device is called $name too. Rename one: name NEWNAME" } else { "$name joined" })
+        .Joined(name) => d.say("$name joined")
         .Left(name) => {
             d.say("$name left")
             if d.glass.steer != "" { if d.peer_named(d.glass.steer) is .Some(p) { if !p.here { d.glass.steer = "" } } else { d.glass.steer = "" } }
         }
-        .Clash { path, kept } => d.say("Two devices changed $path. The other version is $kept")
+        .Clash { path, kept } => d.say(if kept == "" { "Two devices changed $path. The other version is only in the ledger." } else { "Two devices changed $path. The other version is $kept" })
     }
 }
 
@@ -1457,6 +1493,7 @@ pub fn Desk.flush(mut d: Desk) {
 
 /// Everything on the glass that happens by itself.
 fn Desk.glass_tick(mut d: Desk) {
+    d.keep_name()
     d.sync()
     let events = d.link.take_events()
     for e in move events { d.link_event(move e) }
@@ -1842,6 +1879,12 @@ pub fn Desk.meaning(d: Desk, line: str) -> Meaning {
     .Make
 }
 
+/// The invitation to a circle in a line, or "".
+pub fn invitation_in(line: str) -> str {
+    for w in shell_words(line) { if link_read_invite(w) is .Some(_) { return w.clone() } }
+    if link_read_invite(line) is .Some(_) { line.clone() } else { "" }
+}
+
 /// Does what a line at the prompt asks.
 pub fn Desk.submit(mut d: Desk, text: str) {
     let line = text.trim()
@@ -1850,6 +1893,12 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     d.glass.answer = []
     d.stale = true
     if line == "" { return }
+    // Before anything remembers the line or shows it to a model: it holds the circle's secret.
+    let invitation = invitation_in(line)
+    if invitation != "" {
+        d.ask_join(invitation)
+        return
+    }
     d.glass.past.push(line.clone())
     if d.glass.past.len() > 100 { let _ = d.glass.past.remove(0) ?? "" }
     d.glass.past_at = d.glass.past.len()

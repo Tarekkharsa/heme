@@ -635,3 +635,207 @@ test "a finger gets larger targets, until a key is used" {
     d.key('a', 0)
     assert !d.by_finger()
 }
+
+// The circle, with real links and a hub that only passes frames on
+
+priv struct Pair { a: Desk, b: Desk, now: u64, opened: bool }
+
+priv fn seeded_desk(name: str, seed: [u8]) -> Desk {
+    let d = Desk.new(100, 30, 1_750_000_000_000, "test")
+    d.set_seed(seed)
+    d.link.rename(name)
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d
+}
+
+/// Moves what the first sends to the second. The first frame is the room's name, for the hub.
+priv fn hand_over(mut from_: Desk, mut to: Desk) {
+    while from_.link.has_out() {
+        let .Some(f) = from_.link.next_out() else { return }
+        to.frame_in(f)
+    }
+}
+
+priv fn Pair.pass(mut p: Pair, ms: u64) {
+    if !p.opened {
+        p.a.link.set_up(true, p.now)
+        p.b.link.set_up(true, p.now)
+        let _ = p.a.link.next_out()
+        let _ = p.b.link.next_out()
+        p.opened = true
+    }
+    let end = p.now + ms
+    while p.now < end {
+        p.now += 200
+        let _ = p.a.tick(p.now)
+        let _ = p.b.tick(p.now)
+        hand_over(mut p.a, mut p.b)
+        hand_over(mut p.b, mut p.a)
+    }
+}
+
+priv fn pair(first: str, second: str) -> Pair {
+    let a = seeded_desk(first, b"0123456789abcdef0123456789abcdef")
+    let b = seeded_desk(second, b"another seed of thirty-two bytes")
+    let _ = a.link.begin("10.0.0.1:7000")
+    a.circle_changed()
+    b.join(a.link.invitation())
+    Pair { a: move a, b: move b, now: 1000, opened: false }
+}
+
+priv fn holds(d: Desk, path: str) -> str { if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" } }
+
+test "a widget made on one device is on the other, and moves to its glass with its state" {
+    let p = pair("desk", "phone")
+    put_widget(mut p.a, "tally")
+    p.a.store.write(p.a.time(), "tally", "state/tally", "n 3")
+    p.pass(8000)
+    assert p.b.has_widget("tally") && !p.b.on_glass("tally") && holds(p.b, "state/tally") == "n 3"
+    let c = p.a.chips()
+    assert c.len() == 1 && c[0].name == "phone" && c[0].here
+    assert p.a.move_to("tally", "phone") == ""
+    p.pass(8000)
+    assert p.b.on_glass("tally") && !p.a.on_glass("tally")
+}
+
+test "two devices of one name keep a glass each, also after a restart alone" {
+    let p = pair("phone", "phone")
+    put_widget(mut p.a, "mine")
+    put_widget(mut p.b, "yours")
+    p.pass(8000)
+    assert p.a.link.name != p.b.link.name && p.a.glass_file() != p.b.glass_file()
+    assert p.a.link.name == "phone" || p.b.link.name == "phone"
+    assert p.a.on_glass("mine") && !p.a.on_glass("yours")
+    assert p.b.on_glass("yours") && !p.b.on_glass("mine")
+    for d in [p.a.clone(), p.b.clone()] {
+        let e = Desk.new(100, 30, 1_750_000_100_000, "test")
+        e.set_seed(b"a third seed that is 32 bytes ok")
+        assert e.load(pack_kept(d.store, d.link.save(), d.link.name).view_of(), false) == 1
+        assert e.glass_file() == d.glass_file() && e.glass.spots.len() == d.glass.spots.len()
+        assert e.link.dial() == "10.0.0.1:7000"
+    }
+}
+
+test "keys from another device type, move and open, and decide nothing" {
+    let p = pair("desk", "phone")
+    p.pass(8000)
+    typed(mut p.a, "steer phone\r")
+    assert p.a.glass.steer != ""
+    typed(mut p.a, "write notes/a.txt hi\r")
+    p.pass(2000)
+    assert holds(p.b, "notes/a.txt") == "hi\n" && !p.b.remote && p.b.glass.steered == "desk"
+    let d = move p.b
+    // The secret of the circle, the rights of agents and widgets, and where this keyboard's keys go.
+    for line in ["circle leave", "circle new", "circle join x", "grant agent remove notes/", "trust notes/a.txt", "steer desk", "write widgets/x widget x", "write plugins/x plugin x"] {
+        d.go(0)
+        d.toast = ""
+        let n = d.store.count()
+        for c in "/$line\r".chars() { d.remote_key(c, 0) }
+        if line.starts_with("write widgets/") { assert d.store.count() == n + 1 }
+        else { assert d.toast.contains("only be done at this device") && d.store.count() == n }
+    }
+    assert d.link.in_circle() && d.glass.steer == "" && d.leashes[0].leash.grants.len() == 4
+    assert gives_rights("widgets/a", "widget a\n needs net x.com") && gives_rights("widgets/a", "widget a\nuses b") && !gives_rights("widgets/a", PLAIN) && !gives_rights("notes/a", "needs net")
+    // A person here can do the same.
+    d.go(0)
+    typed(mut d, "/grant agent remove notes/\r")
+    assert d.leashes[0].leash.grants.len() == 5
+}
+
+test "only the person here keeps a draft that asks for rights" {
+    let d = glass_desk(100, 30)
+    assert d.propose(Made { path: "", source: PLAIN, say: "" }, "", "count") == ""
+    if d.glass.draft is .Some(m) {
+        let n = m.clone()
+        n.live.w.needs = [Need { power: "net", target: "a.example" }]
+        d.glass.draft = .Some(move n)
+    }
+    d.remote_key('y', 0)
+    assert d.glass.draft is .Some(_) && d.toast.contains("only be done at this device")
+    d.focus_on("")
+    for c in "keep\r".chars() { d.remote_key(c, 0) }
+    assert d.glass.draft is .Some(_) && !d.has_widget("tally")
+    d.keep_draft()
+    assert d.has_widget("tally")
+    // One that asks for nothing may be kept from afar.
+    let e = glass_desk(100, 30)
+    assert e.propose(Made { path: "", source: PLAIN, say: "" }, "", "count") == ""
+    e.remote_key('y', 0)
+    assert e.has_widget("tally")
+}
+
+test "keys from another device can't approve what the agent did or was refused" {
+    let d = glass_desk(100, 30)
+    d.store.write(5, "you", "notes/a.txt", "x")
+    d.ask("write system/x saying hi")
+    if d.dream is .Some(m) { assert m.phase == .Ready && m.held.len() == 1 } else { assert false }
+    d.remote_key('1', 0)
+    if d.dream is .Some(m) { assert m.held.len() == 1 } else { assert false }
+    d.remote_key('y', 0)
+    if d.dream is .Some(m) { assert m.phase == .Ready } else { assert false }
+    d.key('1', 0)
+    if d.dream is .Some(m) { assert m.held.len() == 0 } else { assert false }
+    d.key('y', 0)
+    assert holds(d, "system/x").contains("hi")
+}
+
+test "a pasted invitation joins after a yes from here, and is remembered nowhere" {
+    let a = seeded_desk("desk", b"0123456789abcdef0123456789abcdef")
+    let _ = a.link.begin("10.0.0.1:7000")
+    let link = a.link.invitation()
+    let d = seeded_desk("phone", b"another seed of thirty-two bytes")
+    for c in "$link\r".chars() { d.remote_key(c, 0) }
+    assert d.over == .None && !d.link.in_circle()
+    d.glass.line = ""
+    typed(mut d, "$link\r")
+    let _ = d.tick(1100)
+    assert d.over == .Card && screen_text(d).contains("join this circle?") && screen_text(d).contains("y join") && !d.link.in_circle()
+    d.key(F0 + 1, 0)
+    d.remote_key('y', 0)
+    d.remote_key(ESC, 0)
+    assert d.over == .Card && !d.link.in_circle()
+    d.key('n', 0)
+    assert d.over == .None && d.card is .None && !d.link.in_circle()
+    typed(mut d, "join $link\r")
+    let (r, row) = d.card_shape()
+    d.touch(r.x + 1, r.y + 1)
+    assert d.over == .Card
+    d.touch(r.x + 4, row)
+    assert d.link.in_circle() && d.link.dial() == "10.0.0.1:7000" && d.link_saved != d.link.version()
+    assert d.glass.past.len() == 0
+    let code = link[link.len() - 20..link.len()].clone()
+    for e in d.store.log { assert !e.note.contains(code) }
+    for f in d.store.files { assert !f.text.contains(code) }
+    assert invitation_in("a clock") == "" && invitation_in("the weather in Dubai") == ""
+}
+
+test "folding the ledger or forgetting a file doesn't look like a lost ledger to the circle" {
+    let p = pair("desk", "phone")
+    for k in 0u64..60 { p.a.store.write(p.a.time(), "you", "notes/a.txt", "version $k of a text that takes some room") }
+    p.a.store.write(p.a.time(), "you", "notes/secret.txt", "x")
+    p.pass(8000)
+    p.a.fold_ledger(p.a.store.save_size() / 2)
+    assert p.a.store.first() > 0
+    p.a.store.write(p.a.time(), "you", "notes/a.txt", "after")
+    p.pass(8000)
+    assert holds(p.b, "notes/a.txt") == "after"
+    assert p.a.forget_file("notes/secret.txt")
+    p.pass(8000)
+    assert file_at(p.b.store.files, "notes/secret.txt") is .None && file_at(p.a.store.files, "notes/secret.txt") is .None
+    for d in [p.a.clone(), p.b.clone()] { for f in d.store.files { assert !is_copy(f.path) } }
+}
+
+test "the other version of a widget is kept and named, not run" {
+    let d = glass_desk(100, 30)
+    put_widget(mut d, "tally")
+    d.store.write(9, "you", "widgets/tally.from-phone", PLAIN)
+    d.sync()
+    assert d.glass.live.len() == 1 && d.glass.broken.len() == 0 && !d.has_widget("tally.from-phone")
+    for c in d.choices() { assert !c.run.contains("put tally.from") }
+    let out: Vec<Line> = []
+    d.shell("widgets", mut out)
+    assert out.len() == 2 && out[1].text.contains("widgets/tally.from-phone")
+    d.link_event(.Clash { path: "notes/a", kept: "" })
+    assert d.toast.contains("only in the ledger")
+}

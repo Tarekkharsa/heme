@@ -114,8 +114,9 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         else { put(mut out, 4, "no file $a") }
     }
     else if c == "write" {
+        let text = rest(cmd, 2)
+        if gives_rights(a, text) && d.only_here() { return }
         if clean_path(a) {
-            let text = rest(cmd, 2)
             d.store.write(t, "you", a, "$text\n")
             put(mut out, 3, "wrote $a")
         } else { put(mut out, 4, "usage: write FILE TEXT") }
@@ -129,7 +130,10 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
     else if c == "forget" {
         // Twice, since this is the one thing that a rewind can't bring back.
         if a == "" || w.len() != 3 || w[2] != a { put(mut out, 4, "usage: forget FILE FILE. It erases every version of the file and the whole history, for good.") }
-        else if d.store.forget(a) { put(mut out, 3, "forgot $a. No version of it is kept.") }
+        else if d.forget_file(a) {
+            put(mut out, 3, "forgot $a. No version of it is kept here.")
+            if d.link.in_circle() { put(mut out, 1, "Your other devices remove the file, but their ledgers still have it. Forget it there too.") }
+        }
         else { put(mut out, 4, "no version of $a is kept") }
     }
     else if c == "edit" { d.edit(a) }
@@ -137,8 +141,13 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
     else if c == "make" { d.make(rest(cmd, 1), "") }
     else if c == "widgets" {
         let n: u64 = 0
+        let copies: Vec<str> = []
         for f in d.store.files {
             if !f.path.starts_with("widgets/") { continue }
+            if is_copy(f.path) {
+                copies.push(f.path.clone())
+                continue
+            }
             n += 1
             let name = f.path[8..f.path.len()].clone()
             let about = if d.live_at(name) is .Some(i) { d.glass.live[i].w.about.clone() } else { "" }
@@ -146,6 +155,7 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
             put(mut out, if d.on_glass(name) { 0 } else { 1 }, "${pad(name, 18)} ${if d.on_glass(name) { "on the glass " } else { "off the glass" }}  $about")
         }
         if n == 0 { put(mut out, 1, "none yet. Say what you want on the glass.") }
+        for c in copies { put(mut out, 1, "$c is another version, from when two devices changed it") }
     }
     else if c == "put" {
         if d.has_widget(a) { d.put_on(a) } else { put(mut out, 4, "no widget $a") }
@@ -169,6 +179,8 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         }
     }
     else if c == "steer" {
+        // Otherwise one device could send this keyboard's keys to another.
+        if d.only_here() { return }
         if d.peer_named(a) is .Some(p) {
             if p.here {
                 d.glass.steer = p.id.clone()
@@ -188,6 +200,7 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         }
     }
     else if c == "grant" {
+        if d.only_here() { return }
         if w.len() == 4 {
             if power_named(w[2]) is .Some(p) {
                 if d.leash_of(a) is .Some(i) {
@@ -208,6 +221,7 @@ pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
         } else { put(mut out, 4, "nobody called $a") }
     }
     else if c == "trust" {
+        if d.only_here() { return }
         if file_at(d.store.files, a) is .Some(f) {
             let g = File { foreign: false, ..f }
             d.store.record(t, "you", .Write, a, .Some(move g), "trusted")
@@ -284,13 +298,14 @@ fn same_action(a: Entry, b: Entry) -> bool {
 
 /// circle, circle new, circle join and circle leave.
 fn Desk.circle_shell(mut d: Desk, what: str, arg: str, mut out: Vec<Line>) {
+    if what is "new" | "join" | "leave" && d.only_here() { return }
     if what == "new" {
         let hub = if arg != "" { arg.clone() } else { d.hub.clone() }
         if d.link.in_circle() { put(mut out, 4, "this device is already in a circle. circle leave comes first") }
         else if d.seed.len() == 0 { put(mut out, 4, "this machine has no random numbers, so it can't start a circle") }
         else if hub == "" { put(mut out, 4, "no hub is known here. Say where one runs: circle new HOST:PORT") }
         else if d.link.begin(hub) {
-            d.tell_circle()
+            d.circle_changed()
             put(mut out, 3, "a new circle. Others join with this link, or by scanning it (Alt C):")
             put(mut out, 0, d.link.invitation())
         }
@@ -299,7 +314,7 @@ fn Desk.circle_shell(mut d: Desk, what: str, arg: str, mut out: Vec<Line>) {
     }
     if what == "join" {
         if d.link.join(arg) {
-            d.tell_circle()
+            d.circle_changed()
             put(mut out, 3, "joining the circle")
         }
         else { put(mut out, 4, "that is not an invitation. It looks like http://HOST:PORT/#CODE") }
@@ -309,7 +324,7 @@ fn Desk.circle_shell(mut d: Desk, what: str, arg: str, mut out: Vec<Line>) {
         if !d.link.in_circle() { put(mut out, 1, "this device is in no circle") }
         else {
             d.link.leave()
-            d.glass.steer = ""
+            d.circle_changed()
             put(mut out, 3, "left the circle. The files stay here.")
         }
         return
@@ -353,4 +368,24 @@ pub fn clock(ms: u64) -> str {
 pub fn entry_line(e: Entry, i: u64) -> str {
     let note = if e.note == "" { "" } else { "  ${e.note}" }
     "${pad("#${i + 1}", 5)} ${clock(e.at)} ${pad(e.who, 6)} ${pad(e.verb.word(), 7)} ${e.path}$note"
+}
+
+/// Erases a file and its history. The circle is told that the file is gone, and that the ledger
+/// it knew was rewritten: otherwise it would take it for a lost one and start over.
+fn Desk.forget_file(mut d: Desk, path: str) -> bool {
+    let t = d.time()
+    if d.link.in_circle() { d.link.notice(d.store, t) }
+    if !d.store.forget(path) { return false }
+    if d.link.in_circle() {
+        d.link.look_at(d.store, path, t)
+        d.link.caught_up(d.store)
+    }
+    true
+}
+
+/// Folds the oldest entries when the ledger takes more than `room` bytes.
+pub fn Desk.fold_ledger(mut d: Desk, room: u64) {
+    let t = d.time()
+    if d.link.in_circle() { d.link.notice(d.store, t) }
+    if d.store.compact(room) > 0 && d.link.in_circle() { d.link.caught_up(d.store) }
 }

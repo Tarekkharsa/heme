@@ -20,7 +20,14 @@ pub struct Win {
 pub struct Named { name: str, leash: Leash }
 
 @derive(Copy, Eq)
-pub enum Over { None, Launcher, Help, Rewind, Circle, Menu }
+pub enum Over { None, Launcher, Help, Rewind, Circle, Menu, Card }
+
+/// What a yes on a card does.
+pub enum CardYes { Join { invitation: str } }
+
+/// A question only the person at this device can answer: with its own keys, mouse or screen,
+/// never by keys from another device. Everything that decides about safety asks this way.
+pub struct Card { title: str, rows: Vec<Line>, yes: str, no: str, act: CardYes }
 
 pub struct Desk {
     grid: Grid, shown: Vec<Cell>
@@ -37,8 +44,11 @@ pub struct Desk {
     glass: Glass
     /// The body's random bytes, kept because loading a saved circle replaces the link.
     seed: Vec<u8>
-    /// What the link last saved, and whether it has changed since.
-    link_kept: Vec<u8>, link_new: bool, link_at: u64
+    /// The version of the link that was last saved.
+    link_saved: u64
+    card: Option<Card>
+    /// True while a key from another device is carried out. See `only_here`.
+    remote: bool
     /// Set once the ledger is loaded. An invitation that comes earlier waits in `invited`.
     loaded: bool, invited: str
     /// Whether a finger or a key of this device was ever used.
@@ -61,7 +71,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         wins: [], next_id: 1, space: 0, focus: 0, over: .None, query: "", pick: 0
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
-        glass: Glass.new(), seed: [], link_kept: [], link_new: false, link_at: 0, loaded: false, invited: ""
+        glass: Glass.new(), seed: [], link_saved: 0, card: .None, remote: false, loaded: false, invited: ""
         touched: false, keyed: false, round: false, face: Grid.new(0, 0)
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
@@ -147,10 +157,57 @@ pub fn Desk.join(mut d: Desk, invitation: str) {
         return
     }
     if d.link.join(invitation) {
-        d.tell_circle()
+        d.circle_changed()
         d.say("joining the circle")
     }
     else { d.say(if d.seed.len() == 0 { "This machine has no random numbers, so it can't join a circle." } else { "That is not an invitation to a circle." }) }
+}
+
+/// After joining, starting or leaving a circle. The secret must be saved, or be gone from what is
+/// saved, whatever the link's version says.
+pub fn Desk.circle_changed(mut d: Desk) {
+    d.link_saved = std.u64.MAX
+    d.glass.steer = ""
+    d.tell_circle()
+}
+
+/// Asks before joining, since from then on the files are shared.
+pub fn Desk.ask_join(mut d: Desk, invitation: str) {
+    if d.only_here() { return }
+    let rows: Vec<Line> = [
+        Line { text: "The devices of that circle get every file here except private/, and you get theirs.", tone: 0 }
+        Line { text: "Where both have a file, the circle's one is used and yours is kept beside it.", tone: 1 }
+        Line { text: "Only join a circle of your own devices.", tone: 6 }
+    ]
+    if d.link.in_circle() { rows.push(Line { text: "This device leaves the circle it is in now.", tone: 6 }) }
+    d.show_card(Card { title: "join this circle?", rows: move rows, yes: "join", no: "don't", act: .Join { invitation: invitation.clone() } })
+}
+
+pub fn Desk.show_card(mut d: Desk, move c: Card) {
+    d.card = .Some(move c)
+    d.over = .Card
+    d.stale = true
+}
+
+/// The one place where a card is answered.
+fn Desk.card_answer(mut d: Desk, yes: bool) {
+    if d.only_here() { return }
+    let taken = std.mem.replace(mut d.card, .None)
+    d.over = .None
+    d.stale = true
+    let .Some(c) = move taken else { return }
+    if !yes { return }
+    match c.act { .Join { invitation } => d.join(invitation) }
+}
+
+/// The columns of a card's two answers, from the left of its text.
+pub fn Card.words(c: Card) -> (str, str) { ("y ${c.yes}", "n ${c.no}") }
+
+/// Keys from another device may type, move and open things. They may not decide about safety:
+/// True, with a notice, when such a key is what tries. Every such decision asks this first.
+pub fn Desk.only_here(mut d: Desk) -> bool {
+    if d.remote { d.say("That can only be done at this device.") }
+    d.remote
 }
 
 /// Milliseconds since 1970 as the body's clock tells it.
@@ -292,10 +349,22 @@ pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
     if d.glass.steer != "" { d.steer_key(code, mods) } else { d.local_key(code, mods) }
 }
 
-/// A key for this device, from its own keyboard or from a peer that steers it.
+/// A key from another device. Whatever it sets off runs with `remote` set.
+pub fn Desk.remote_key(mut d: Desk, code: u32, mods: u32) {
+    d.remote = true
+    d.local_key(code, mods)
+    d.remote = false
+}
+
+/// A key for this device, from its own keyboard or, with `remote` set, from a peer that steers it.
 pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
     d.stale = true
     d.sync()
+    // First, so that no other key can put a card away.
+    if d.over == .Card {
+        if code == 'y' { d.card_answer(true) } else if code == 'n' || code == ESC { d.card_answer(false) }
+        return
+    }
     let cmd = mods & (ALT | SUPER) != 0
     if code > F0 && code <= F0 + 12 {
         d.function(code - F0)
@@ -450,6 +519,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
             }
         }
         .Launcher => d.launcher_key(code)
+        .Card => {}
         .Rewind => {
             let n = d.store.count()
             let back = d.oldest_pick()
@@ -484,6 +554,7 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
     let out: Vec<Choice> = []
     for f in d.store.files {
         if !f.path.starts_with("widgets/") { continue }
+        if is_copy(f.path) { continue }
         let name = f.path[8..f.path.len()].clone()
         if fuzzy(q, name) { out.push(Choice { name: name.clone(), hint: if d.on_glass(name) { "widget" } else { "bring back" }, run: "put $name" }) }
     }
@@ -625,6 +696,8 @@ fn Desk.edit_key(mut d: Desk, i: u64, code: u32, mods: u32) {
     if mods & CTRL != 0 && (code == 's' || code == 19) || code == 19 {
         let path = d.wins[i].path.clone()
         let text = d.wins[i].text()
+        // Saving a program is keeping it, rights and all.
+        if gives_rights(path, text) && d.only_here() { return }
         // Text from outside stays marked when it is edited; `trust` is the way to unmark it.
         let foreign = if file_at(d.store.files, path) is .Some(f) { f.foreign } else { false }
         d.store.record(d.time(), "you", .Write, path, .Some(File { path: path.clone(), text: move text, foreign }), "")
@@ -801,6 +874,10 @@ fn Desk.agent_key(mut d: Desk, i: u64, code: u32) {
     let taken = std.mem.replace(mut d.dream, .None)
     if move taken is .Some(dream) {
         if dream.phase == .Ready && d.wins[i].input == "" {
+            if (code == 'y' || code >= '1' && code <= '9') && d.only_here() {
+                d.dream = .Some(move dream)
+                return
+            }
             if code == 'y' {
                 let clash = accept(mut dream, mut d.store, d.time())
                 if clash is .Some(p) { d.say("$p changed while the agent worked. Nothing was applied.") }
@@ -858,10 +935,6 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     let time = d.time()
     d.link.tick(mut d.store, now, time)
     d.glass_tick()
-    if now >= d.link_at + 1000 {
-        d.link_at = now
-        d.link_new = d.link_new || d.link.save() != d.link_kept
-    }
     let out: u32 = 0
     if d.stale || now >= d.drawn_at + 33 {
         let spent = d.run_engines()
@@ -879,7 +952,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
         d.drawn_at = now
         d.stale = false
     }
-    if d.store.count() != d.saved || d.link_new { out = out | WANT_SAVE }
+    if d.store.count() != d.saved || d.link.version() != d.link_saved { out = out | WANT_SAVE }
     if d.outbox != "" { out = out | WANT_MODEL }
     if d.power == 1 { out = out | WANT_OFF }
     if d.link.dial() != d.dialed { out = out | WANT_DIAL }
@@ -938,6 +1011,19 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
     }
     if d.over == .Menu {
         d.menu_tap(x, y)
+        return
+    }
+    if d.over == .Card {
+        if d.card is .Some(c) {
+            let (r, row) = d.card_shape()
+            let (yes, no) = c.words()
+            let at = r.x + 3 + columns(yes) + 3
+            // A finger may also hit the row beside the words. Anywhere else nothing happens.
+            if y + 1 >= row && y <= row + 1 && x >= r.x && x < r.x + r.w {
+                if x + 1 < at { d.card_answer(true) } else if x < at + columns(no) + 2 { d.card_answer(false) }
+            }
+        }
+        else { d.over = .None }
         return
     }
     if d.over != .None {
