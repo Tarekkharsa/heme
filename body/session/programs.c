@@ -283,7 +283,7 @@ char* programs_start(const char* id) {
   if (!argv && !why) why = "Too many programs are running.";
   if (argv) {
     char** env = guest_env(in_cage); const char* dir = e->dir && *e->dir == '/' && !in_cage ? e->dir : getenv("HOME");
-    pid_t pid = start_program(&(start_t){.argv = argv, .env = env, .path = path, .dir = dir});
+    pid_t pid = start_program(&(start_t){.argv = argv, .env = env, .path = path, .dir = dir, .way = SPARE});
     if (pid) { started[slot] = (running_t){pid, strdup(id), clock_ms(CLOCK_MONOTONIC), false}; event(in_cage ? "started in a cage:" : "started:", id); }
     else why = "This computer has no room for another program.";
     words_free(env); words_free(argv);

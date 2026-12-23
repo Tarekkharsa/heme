@@ -2,6 +2,7 @@
    its own, so that whatever happens here, the one that started it can start it again. */
 #include "init.h"
 #include "battery.h"
+#include "strain.h"
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -311,6 +312,8 @@ int ui_main(void) {
     input_read(p + 1, inputs);
     now = now_ms();
     if (!charged || now - charged > 50000) { uint32_t percent, state = battery_look(0, slurp, &percent); charged = now; TRY(kernel_battery(&K, percent, state)); }
+    static uint64_t strained;
+    if (!strained || now - strained > 10000) { uint32_t cpu, memory, heat; strain_look(0, slurp, &cpu, &memory, &heat); strained = now; TRY(kernel_strain(&K, cpu, memory, heat)); }
     if (p[0].revents || !screen.open) {
       static char m[8192]; ssize_t r; bool look = !screen.open;
       while ((r = recv(heard, m, sizeof m - 1, 0)) > 0) { m[r] = 0; for (char* w = m; w < m + r; w += strlen(w) + 1) if (!strcmp(w, "SUBSYSTEM=drm") || !strcmp(w, "SUBSYSTEM=graphics")) look = true; }

@@ -144,6 +144,8 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
     d.stale = true
     let ok = status != 0
     d.step_ends("job $id", ok, [("bytes", log_num(body.len()))])
+    let heavy = if j.work is .Ears | .CallEars { FAR_EARS } else if j.work is .Voice | .CallVoice { FAR_VOICE } else { 0 }
+    if heavy != 0 { d.work_went("", heavy, ok, less(d.now, less(j.until, FAR_JOB_AGE))) }
     let text = if j.work is .Voice | .CallVoice && ok { "" } else { std.text.from_utf8_lossy(body) }
     match j.work {
         .Ears => {
@@ -193,8 +195,7 @@ fn Desk.far_offers(mut d: Desk, lines: str) {
 
 /// Who can write down speech: "" is this device.
 fn Desk.far_lender(d: Desk, power: u32) -> Option<str> {
-    if d.powers & power != 0 { return .Some("") }
-    d.lender(power)
+    d.place(power)
 }
 
 /// The talk button went down or up. Twice in a row starts a call.
@@ -229,6 +230,7 @@ fn Desk.far_sound(mut d: Desk) {
             let end = if piece.1 { "1" } else { "0" }
             let id = d.link.ask(d.far.ear, "hear", "$take ${piece.0} $end\n${std.enc.base64_str(piece.2.view_of(), .Standard)}")
             d.far.asks.push(FarAsk { id, kind: if piece.1 { .Words } else { .Sound }, take })
+            if piece.1 { d.work_asked(id, d.far.ear, FAR_EARS) }
         }
     }
 }
@@ -346,6 +348,7 @@ fn Desk.far_answer(mut d: Desk, text: str) {
 fn Desk.far_fetch_sound(mut d: Desk) {
     let id = d.link.ask(d.far.say_to, "say", "${d.far.wav.len()}\n${d.far.say_text}")
     d.far.asks.push(FarAsk { id, kind: .Say, take: d.far.voice.take })
+    d.work_asked(id, d.far.say_to, FAR_VOICE)
 }
 
 fn Desk.far_sound_in(mut d: Desk, text: str) {
@@ -618,8 +621,10 @@ pub fn Desk.far_tick(mut d: Desk) {
     d.far_events()
     if d.far.hands.take_dirty() { d.far.hands_new = true }
     if d.powers & FAR_HANDS != 0 && (d.far.offers_at == 0 || d.now >= d.far.offers_at) {
-        d.far.offers_at = d.now + 600_000
-        d.far_job(.Offers, "offers", [], "", 0, 0, "")
+        // The first time it is needed. Later it only looks whether something is new.
+        let later = d.far.offers_at != 0 && d.puts_off()
+        d.far.offers_at = d.now + if later { LATER_MS } else { 600_000 }
+        if !later { d.far_job(.Offers, "offers", [], "", 0, 0, "") }
     }
     if d.far.needs_left > 0 && d.now >= d.far.needs_until {
         d.far.needs_left = 0

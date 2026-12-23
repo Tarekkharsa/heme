@@ -111,6 +111,25 @@ case "$p" in *"Contents you asked for"*) echo 'WRITE notes/short.txt | three ide
     t.send(SCREEN["apply"]); check("the person applies it", t.shows(SCREEN["applied"]), t.text); t.end()
 def real_broken_model():
     t = Term("--ledger", f"{d}/three", "--model", "exit 1"); t.shell().send(SCREEN["agent"] + "anything\r"); check("a broken model is reported", t.shows(SCREEN["no model"]), t.text); t.end()
+def real_log():
+    """What came of each wish is written down, and nothing of what was said in it."""
+    log = f"{d}/log.jsonl"; m = script("odd.sh", "cat > /dev/null; echo 'READ notes/zebra.txt'; echo DONE\n")
+    t = Term("--ledger", f"{d}/four", "--model", m, "--log", log); t.shell().send(SCREEN["agent"] + "find my zebra\r")
+    lines = lambda: [json.loads(l) for l in open(log).read().splitlines()]
+    check("the log says what came of a wish", t.until(lambda: any("model" in json.dumps(l) for l in lines()), 8), lambda: open(log).read())
+    t.end(); check("and none of its words", len(lines()) > 1 and "zebra" not in open(log).read(), lambda: open(log).read())
+    check("nobody else may read it", os.stat(log).st_mode & 0o077 == 0, oct(os.stat(log).st_mode))
+    r = subprocess.run([HEME, "--ledger", f"{d}/five", "--quiet", "--log", f"{d}/none/x"], capture_output=True, text=True, stdin=subprocess.DEVNULL); check("a log that can't be written is said at once", r.returncode == 2 and "can't write" in r.stdout + r.stderr, r)
+def real_strain():
+    """A computer that waits for its processor says so, and its helpers give way."""
+    root = f"{d}/busy"; os.makedirs(f"{root}/proc/pressure"); zone = f"{root}/sys/class/thermal/thermal_zone0"; os.makedirs(zone)
+    for path, text in ((f"{root}/proc/pressure/cpu", "some avg10=83.20 avg60=9.00 avg300=1.00 total=5\n"), (f"{root}/proc/pressure/memory", "some avg10=2.00 avg60=0.00 avg300=0.00 total=5\n"),
+                       (f"{root}/proc/meminfo", "MemTotal:       16000000 kB\nMemFree:  9 kB\nMemAvailable:    8000000 kB\n"), (f"{zone}/temp", "45000\n")):
+        with open(path, "w") as f: f.write(text)
+    t = Term("--ledger", f"{d}/six", env={"HEME_STRAIN": root}); t.shell().send("work\r"); check("tells how strained it is", t.shows("83% busy", "put off"), t.text); t.end()
+    out = f"{d}/gives"; m = script("gives.sh", f"cat > /dev/null; cat /proc/self/oom_score_adj > {out}; echo DONE\n")
+    t = Term("--ledger", f"{d}/seven", "--model", m); t.shell().send(SCREEN["agent"] + "anything\r")
+    check("without memory a helper goes first, not Heme", t.until(lambda: os.path.exists(out) and open(out).read().strip() == "500", 8) and open(f"/proc/{t.p.pid}/oom_score_adj").read().strip() != "500"); t.end()
 
 # --- the body alone ---
 def start():
@@ -333,7 +352,7 @@ def quiet():
 def guarded(f):
     try: f()
     except Exception: check(f.__name__, False, traceback.format_exc())
-threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_model, real_broken_model, start, keys, ends, link, names, net, net_stub, net_slow, model, helpers, helper_words, old_system, helper_hangs, microphone, speaker, quiet)]
+threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_model, real_broken_model, real_log, real_strain, start, keys, ends, link, names, net, net_stub, net_slow, model, helpers, helper_words, old_system, helper_hangs, microphone, speaker, quiet)]
 for t in threads: t.start()
 for t in threads: t.join()
 shutil.rmtree(d, ignore_errors=True); print("failed:", bad); sys.exit(bad > 0)

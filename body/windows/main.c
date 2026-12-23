@@ -163,6 +163,19 @@ void beat(void) {
     SYSTEM_POWER_STATUS s; bool has = GetSystemPowerStatus(&s) && s.BatteryFlag < 128 && s.BatteryLifePercent <= 100; /* 128 is no battery, 255 unknown */
     charged = now; ok(kernel_battery(&K, has ? s.BatteryLifePercent : 0, !has ? 0 : s.ACLineStatus == 1 ? 2 : 1));
   }
+  static uint64_t looked, had[2];
+  if (!looked || now - looked > 10000) {
+    /* Windows doesn't say how long anybody waited, so what counts is how little is left of each. */
+    FILETIME idle, kern, user; MEMORYSTATUSEX m = {.dwLength = sizeof m}; uint32_t cpu = 0, memory = 0;
+    if (GetSystemTimes(&idle, &kern, &user)) {
+#define BOTH(t) ((uint64_t)(t).dwHighDateTime << 32 | (t).dwLowDateTime)
+      uint64_t none = BOTH(idle), all = BOTH(kern) + BOTH(user), done = all - had[1];
+      if (looked && done) { uint64_t busy = 100 - (none - had[0]) * 100 / done; cpu = busy <= 60 ? 0 : busy > 100 ? 100 : (uint32_t)(busy - 60) * 5 / 2; }
+      had[0] = none; had[1] = all;
+    }
+    if (GlobalMemoryStatusEx(&m) && m.dwMemoryLoad > 80) memory = (m.dwMemoryLoad - 80) * 5;
+    looked = now; ok(kernel_strain(&K, cpu, memory, 0));
+  }
   uint32_t want = 0, len = 0; rest = 0;
   ticked = now - t0 > ticked ? now - t0 : ticked + 1; /* two rounds may share a millisecond */
   if (!ok(kernel_tick(&K, ticked, &want))) { beating = false; due = true; return; }

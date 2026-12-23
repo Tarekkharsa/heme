@@ -21,6 +21,9 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **Your voice, their hands.** Hold a button on the phone and say "open Firefox on my computer". You allow each device once, at the
   computer, by comparing six digits. A risky action shows a card with exactly what will be done, and only a touch says yes. A voice never does.
 - **Agents propose, people decide.** Text from outside is marked, and an agent that read some can't act on it alone.
+- **All of them work as one.** Work goes to the device that does it best now: by battery, heat, how busy it is and how fast it answered before.
+  A device where nothing happens really sleeps.
+- **You can see what happened.** `trace` shows what came of a wish, `why` where it failed, and each device keeps its part. Never what was said in it.
 - **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 

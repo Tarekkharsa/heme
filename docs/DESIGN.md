@@ -194,6 +194,8 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_rest(h)` | how many milliseconds the body may sleep after a tick when nothing happens, at least 1 and at most a minute |
 | `heme_now(h, now_ms)` | the time by the clock of `heme_tick`, told on waking and before what happened is handed over |
 | `heme_battery(h, percent, state)` | 0 there is none, 1 it is being used, 2 it is being charged or full. Again when it changes |
+| `heme_strain(h, cpu, memory, heat)` | 0 to 100 each: how much this device suffers. About every 10 seconds while it is awake anyway, see "Who does what" |
+| `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
 
 `heme_key(h, code, mods)`: a character is sent as its Unicode number, and a key without one as a number from 0x10000 to 0x100FF
 (`core/keys.blood`). 256 characters of an old script, Linear B, have those numbers too, so a body sends them with the bit 0x200000 set. **Text
@@ -222,7 +224,37 @@ sleeps beside one that never does, with the same keys, and their screens must be
 - **Saving power** starts by itself at 20% without a charger, or when somebody says "save power". Then engines move ten times a second instead
   of thirty, sources of widgets are asked a quarter as often, and pictures that only decorate stand still. "full power" ends it, and "normal
   power" leaves it to the battery.
-- **Lending**: the model, the net, ears and voice come from the device that can afford it: one at the mains first, then the fullest battery.
+- **Lending**: the model, the net, ears and voice come from whichever device serves it best, see below.
+
+## Who does what
+
+One steward for all devices of a person (`core/steward.blood`), so that each gives its best and none is worn out. `work` in a shell shows it.
+
+- **A body says how strained its device is** (`heme_strain`). On Linux this is how long something had to *wait* for the processor or for memory
+  (`/proc/pressure`), the memory that is left, and the heat between 60 degrees and the point where the computer switches itself off
+  (`body/rt/strain.h`). A processor that works while nobody waits still has room. Windows tells only how busy it is and how much memory is used.
+  A page asks Chrome (`PressureObserver`); other browsers don't tell.
+- **Where.** Questions to a model, hearing, speaking and the web go to the device that serves them best now: its strain, its battery, how long
+  its answers usually take, and whether it failed in the last minute. A device does what it can itself, unless another one is clearly better off.
+- **How much.** An engine gets as much work a frame as its device really finishes in time, from a quarter of the usual up to four times as much.
+  Nothing guesses the kind of device: a fast one shows it by being fast.
+- **When.** What nobody waits for (the offers of other programs, counts of shelves) is put off while a device is strained or saves power.
+- **Strained** begins at 70 and ends below 50, so that it doesn't flicker. The circle hears it with the usual hello; no radio wakes up for it.
+- **When memory runs out** Linux ends a helper or a guest first, never the desktop with everybody's windows (`oom_score_adj`). Helpers that work
+  ahead also take the processor only when nobody else wants it. A program that a person starts gets neither, so it runs as everywhere.
+
+## The log
+
+`trace` lists the last wishes, `trace N` shows all that came of one, and `why` goes to where the last failed one broke. A wish
+spoken to the phone and the deed at the computer are one story: its id travels with each question of the circle, and each device keeps its own
+part under that id.
+
+- **Records are values**, with the levels, the trace ids and the JSON lines of Blood's own `std.log` and `pkg/log`. Its `Log` capability wasn't used: it
+  would stand in the signature of everything down to each test, and here the kernel has no output of its own, only answers for its body.
+- **Never the words.** A record holds names, counts, times and results. `log_word` lets only a short plain name through and counts anything else;
+  an address is cut to its host. `core/log_tests.blood` looks for what was typed, a key and an invitation.
+- **It stays small**: the last 512 in memory. A body may take them out: `--log FILE` in a terminal (`-` is stderr), `heme.log(true)` in the
+  console of a page. Nothing is sent anywhere.
 
 ## The hub
 

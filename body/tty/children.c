@@ -4,6 +4,11 @@
 
 /* A child in its own session, so it can't touch this terminal and dies as a whole. Each of the
    three is the end for this side; a null one is /dev/null. */
+/* How a child gives way. SPARE: when memory runs out the system ends it, not Heme. LATE_ON: it also takes
+   the processor only when nobody else wants it. What starts programs for the person is neither, because
+   those inherit it. */
+enum { EQUAL, SPARE, LATE_ON };
+static int gives_way = SPARE;
 static long spawn(const char* path, const char** argv, int* in, int* out, int* err) {
   int p[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}}; int* end[3] = {in, out, err}; bool good = true;
   for (int i = 0; i < 3; i++) if (end[i] && SYS(pipe2, p[i], O_CLOEXEC_, 0, 0) < 0) good = false;
@@ -13,6 +18,8 @@ static long spawn(const char* path, const char** argv, int* in, int* out, int* e
     for (int i = 0; i < 3; i++) SYS(dup3, end[i] ? p[i][i != 0] : null, i, 0, 0);
     SYS(setsid, 0, 0, 0, 0);
     SYS(prctl, 1, SIGTERM_, 0, 0); /* if this program is killed, the child ends too */
+    if (gives_way) { long f = SYS(openat, CWD, "/proc/self/oom_score_adj", 1 | O_CLOEXEC_, 0); if (f >= 0) SYS(write, f, "500", 3, 0); }
+    if (gives_way == LATE_ON) SYS(setpriority, 0, 0, 10, 0);
     on_signal(SIGPIPE_, 0); SYS(sigprocmask, 2, &none, 0, 8);
     SYS(execve, path, argv, env, 0); SYS(exit, 127, 0, 0, 0);
   }
@@ -250,11 +257,11 @@ static bool program_start(int which, task_t* t, const char* kind, bool in, bool 
 }
 
 enum { HELP_MAX = 20 << 20 };
-static const struct { const char *kind, *what; int program; uint32_t seconds; } kinds[] = {
-  {"ears", "ears helper", EARS, 120}, {"voice", "voice helper", VOICE, 120},
-  {"offers", "hands helper", HANDS, 30}, {"do", "hands helper", HANDS, 330}, {"needs", "hands helper", HANDS, 120},
-  {"finds", "bring helper", BRING, 25}, {"bring", "bring helper", BRING, 40}, {"shelf", "bring helper", BRING, 20},
-  {"web", "web helper", WEB, 130}}; /* it waits up to 100 seconds for a page to change */
+static const struct { const char *kind, *what; int program; uint32_t seconds; int way; } kinds[] = {
+  {"ears", "ears helper", EARS, 120, SPARE}, {"voice", "voice helper", VOICE, 120, SPARE},
+  {"offers", "hands helper", HANDS, 30, LATE_ON}, {"do", "hands helper", HANDS, 330, EQUAL}, {"needs", "hands helper", HANDS, 120, EQUAL},
+  {"finds", "bring helper", BRING, 25, LATE_ON}, {"bring", "bring helper", BRING, 40, LATE_ON}, {"shelf", "bring helper", BRING, 20, LATE_ON},
+  {"web", "web helper", WEB, 130, SPARE}}; /* it waits up to 100 seconds for a page to change */
 enum { KINDS = sizeof kinds / sizeof *kinds };
 
 static bool job_fail(uint32_t id, const char* what, const char* why) { event(what, why); return ok(kernel_job_in(&K, id, 0, why, (uint32_t)str_len(why))); }
@@ -286,7 +293,10 @@ void jobs_take(uint64_t now) {
       if (!t->give) { t->area = 0; why = "There is not enough memory for the helper program."; }
       else {
         t->text = t->give + t->give_len; memcpy(t->give, s + at, t->give_len);
-        if (!program_start(kinds[k].program, t, kinds[k].program == HANDS || kinds[k].program == BRING || kinds[k].program == WEB ? kinds[k].kind : 0, true, true, now + kinds[k].seconds * 1000)) { task_free(t); why = "The helper program did not start."; }
+        gives_way = kinds[k].way;
+        bool begun = program_start(kinds[k].program, t, kinds[k].program == HANDS || kinds[k].program == BRING || kinds[k].program == WEB ? kinds[k].kind : 0, true, true, now + kinds[k].seconds * 1000);
+        gives_way = SPARE;
+        if (!begun) { task_free(t); why = "The helper program did not start."; }
         else event("helper started:", kinds[k].kind);
       }
     }

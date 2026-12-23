@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -22,6 +23,8 @@ pid_t start_program(const start_t* s) {
     for (int i = 1; i < 32; i++) signal(i, SIG_DFL);
     close_range(3, ~0u, 0);
     if (s->dir && chdir(s->dir)) {}
+    if (s->way) { int f = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC); if (f >= 0 && write(f, "500", 3) < 0) {} if (f >= 0) close(f); }
+    if (s->way == LATE_ON) setpriority(PRIO_PROCESS, 0, 10);
     execve(s->path, s->argv, s->env); _exit(127);
   }
   for (int i = 0; i < 3; i++) if (want[i]) {
@@ -45,6 +48,7 @@ bool find_program(const char* name, char* to, size_t cap) {
   return false;
 }
 
+static int gives_way = SPARE;
 typedef struct { pid_t pid; int in, out, err, status; bool ended; uint32_t id; const char* what; uint8_t *give, *got; size_t give_len, give_at, len, room, most; char why[400]; size_t why_len; uint64_t until; uint32_t seconds; char kind[16]; } task_t;
 static bool isdigit_c(char c) { return c >= '0' && c <= '9'; }
 enum { BUSY, DONE, FLOOD, LATE };
@@ -53,7 +57,7 @@ static bool task_start(task_t* t, const char* path, char** argv, const void* giv
   uint32_t id = t->id; const char* what = t->what; memset(t, 0, sizeof *t); t->id = id; t->what = what; t->in = t->out = t->err = -1;
   if (give && n) { if (!(t->give = malloc(n))) return false; memcpy(t->give, give, n); t->give_len = n; }
   t->most = most; t->seconds = seconds; t->until = now + seconds * 1000;
-  t->pid = start_program(&(start_t){.argv = argv, .env = environ, .path = path, .in = give ? &t->in : 0, .out = &t->out, .err = &t->err, .own_death = true});
+  t->pid = start_program(&(start_t){.argv = argv, .env = environ, .path = path, .in = give ? &t->in : 0, .out = &t->out, .err = &t->err, .own_death = true, .way = gives_way});
   if (!t->pid) { free(t->give); t->give = 0; }
   return t->pid != 0;
 }
@@ -181,8 +185,8 @@ static char** helper_words(int which, const char* kind) { static char* a[36]; in
 
 enum { JOBS = 4, JOB_MOST = 20 << 20 }; /* the kernel has three at work, so there is always a place to read a stop from */
 static task_t jobs[JOBS];
-static const struct { const char* kind; int program; uint32_t seconds; } kinds[] = {{"ears", H_EARS, 120}, {"voice", H_VOICE, 120}, {"offers", H_HANDS, 30}, {"do", H_HANDS, 330}, {"needs", H_HANDS, 120},
-  {"finds", H_BRING, 25}, {"bring", H_BRING, 40}, {"shelf", H_BRING, 20}};
+static const struct { const char* kind; int program; uint32_t seconds; int way; } kinds[] = {{"ears", H_EARS, 120, SPARE}, {"voice", H_VOICE, 120, SPARE}, {"offers", H_HANDS, 30, LATE_ON}, {"do", H_HANDS, 330, EQUAL}, {"needs", H_HANDS, 120, EQUAL},
+  {"finds", H_BRING, 25, LATE_ON}, {"bring", H_BRING, 40, LATE_ON}, {"shelf", H_BRING, 20, LATE_ON}};
 enum { KINDS = sizeof kinds / sizeof *kinds };
 void job_answer(uint32_t id, bool good, const char* text) { if (!good) event("helper failed:", text); hurry = true; ok(kernel_job_in(&K, id, good ? 200 : 0, text, (uint32_t)strlen(text))); }
 void jobs_take(uint64_t now) {
@@ -206,7 +210,9 @@ void jobs_take(uint64_t now) {
     if (same(kind, "needs") && !known) { job_answer(id, true, ""); if (K.restarts != crashes) return; i--; continue; }
     const char* why = known ? len - at > JOB_MOST ? "That is more than 20 MB." : 0 : "This device has no helper program for that.";
     t->id = id; t->what = "helper program";
+    if (!why) gives_way = kinds[k].way;
     if (!why && !task_start(t, programs[kinds[k].program].path, helper_words(kinds[k].program, kinds[k].program == H_HANDS || kinds[k].program == H_BRING ? kinds[k].kind : 0), s + at, len - at, JOB_MOST, kinds[k].seconds, now)) why = "The helper program did not start.";
+    gives_way = SPARE;
     if (!why) snprintf(t->kind, sizeof t->kind, "%s", kind);
     if (why) { job_answer(id, false, why); if (K.restarts != crashes) return; i--; }
   }
@@ -231,7 +237,7 @@ static task_t mic, speaker; static bool listening, playing, speaker_broken; stat
 static uint8_t heard[PIECE], *piece; static size_t heard_len, piece_len, piece_at;
 static bool sound_start(task_t* t, int which, const char* what, bool in) {
   memset(t, 0, sizeof *t); t->what = what; t->in = t->out = t->err = -1;
-  t->pid = start_program(&(start_t){.argv = helper_words(which, 0), .env = environ, .path = programs[which].path, .in = in ? &t->in : 0, .out = in ? 0 : &t->out, .err = &t->err, .own_death = true});
+  t->pid = start_program(&(start_t){.argv = helper_words(which, 0), .env = environ, .path = programs[which].path, .in = in ? &t->in : 0, .out = in ? 0 : &t->out, .err = &t->err, .own_death = true, .way = SPARE});
   return t->pid != 0;
 }
 static void hear_error(task_t* t) {

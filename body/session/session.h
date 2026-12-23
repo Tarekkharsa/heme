@@ -124,7 +124,11 @@ void sound(bool listen, bool play, uint64_t now);
 void helpers_pump(uint64_t now);
 bool helpers_busy(void);
 void helpers_drop(void);
-typedef struct { char** argv; char** env; const char* path; const char* dir; int *in, *out, *err; bool own_death; } start_t;
+/* How a child gives way. SPARE: when memory runs out the system ends it and not the desktop. LATE_ON: it
+   also takes the processor only when nobody else wants it. What starts programs for the person is
+   neither, because those inherit it. */
+enum { EQUAL, SPARE, LATE_ON };
+typedef struct { char** argv; char** env; const char* path; const char* dir; int *in, *out, *err; bool own_death; int way; } start_t;
 pid_t start_program(const start_t* s); /* in a session of its own; 0 when it can't */
 
 /* hands.c: what another device may ask of this desktop. */

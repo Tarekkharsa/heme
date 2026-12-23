@@ -43,6 +43,7 @@ bool kernel_tick(kernel_t*, uint64_t now_ms, uint32_t* want);
 bool kernel_rest(kernel_t*, uint32_t* ms);
 /* On waking, before what happened is handed over. The same clock as kernel_tick. */
 bool kernel_now(kernel_t*, uint64_t now_ms);
+bool kernel_strain(kernel_t*, uint32_t cpu, uint32_t memory, uint32_t heat); /* 0 to 100 each, now and then */
 bool kernel_battery(kernel_t*, uint32_t percent, uint32_t state); /* 0 none, 1 used, 2 charged or full */
 /* Pixels live at kernel_at(k, k->px). Answers changed rows as first << 16 | end. */
 bool kernel_pixels(kernel_t*, uint32_t count);
@@ -50,6 +51,7 @@ bool kernel_paint(kernel_t*, uint32_t stride, uint32_t scale, uint32_t mode, uin
 bool kernel_ansi(kernel_t*, uint32_t* len);       /* text at kernel_at(k, k->buf) */
 bool kernel_save(kernel_t*);                      /* fills saved and saved_len */
 bool kernel_outbox(kernel_t*, uint32_t* len);     /* text at kernel_at(k, k->buf) */
+bool kernel_log_out(kernel_t*, uint32_t* len);    /* the same, lines of JSON, until 0 */
 bool kernel_note(kernel_t*, const char* text);
 bool kernel_reply(kernel_t*, const void* text, uint32_t len);
 bool kernel_pointer(kernel_t*, uint32_t kind, uint32_t x, uint32_t y);

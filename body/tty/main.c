@@ -2,6 +2,7 @@
    Linux directly, so one static file runs on every distribution. */
 #include "sys.h"
 #include "battery.h"
+#include "strain.h"
 
 #if defined(__x86_64__)
 __asm__(".globl _start\n_start:\nmov %rsp,%rdi\nand $-16,%rsp\ncall start_c\n");
@@ -16,6 +17,7 @@ char** env;
 static char ledger[600], partial[610];
 static uint32_t old_tio[16];
 static bool raw, quiet;
+static int log_to = -1;
 
 static void out(const char* s, size_t n) { while (n) { long r = SYS(write, 1, s, n, 0); if (r == INTR || r == AGAIN) continue; if (r <= 0) return; s += r; n -= r; } }
 static void say(const char* s) { out(s, str_len(s)); }
@@ -48,6 +50,14 @@ void event(const char* what, const char* more) {
   char* o = put_str(line, "heme: "); memcpy(o, what, n); o += n;
   if (m) { *o++ = ' '; memcpy(o, more, m); for (size_t i = 0; i < m; i++, o++) if ((uint8_t)*o < 32) *o = ' '; }
   *o++ = '\n'; SYS(write, 2, line, o - line, 0);
+}
+/* What a person could ask about later. When the file can't take more, that is said once and not again. */
+void log_take(void) {
+  uint32_t len = 0;
+  while (log_to >= 0 && ok(kernel_log_out(&K, &len)) && len) {
+    const char* s = (const char*)kernel_at(&K, K.buf);
+    while (len) { long r = SYS(write, log_to, s, len, 0); if (r == INTR) continue; if (r <= 0) { log_to = -1; tell("The log file can't be written."); return; } s += r; len -= (uint32_t)r; }
+  }
 }
 bool tell(const char* note) { event("note:", note); return ok(kernel_note(&K, note)); }
 
@@ -125,6 +135,7 @@ static const char help[] =
   "  --hub HOST:PORT  the hub for a circle started here\n"
   "  --net COMMAND    the program that fetches web pages, called like curl (curl, if it is found)\n"
   "  --no-net         no web requests\n"
+  "  --log FILE       writes down what came of each wish, as lines of JSON without any contents; - is stderr\n"
   "  --quiet          no screen and no keys: only lend this computer's powers to the circle\n"
   "  --selftest       check that this machine computes what the others do\n\n"
   "Helper programs. They are started directly, not by a shell; quotes keep words together.\n\n"
@@ -173,13 +184,14 @@ static bool helper(const char* option, const char* command) {
 
 __attribute__((used)) void start_c(long* sp) {
   long argc = sp[0]; char** argv = (char**)(sp + 1); env = argv + argc + 1;
-  const char *path = 0, *net = 0; bool test = false, no_net = false;
+  const char *path = 0, *net = 0, *log = 0; bool test = false, no_net = false;
   char** secret = find("HEME_JOIN");
   if (secret) { take_secret(*secret + 10); do secret[0] = secret[1]; while (*secret++); }
   for (long i = 1; i < argc; i++) {
     bool more = i + 1 < argc;
     if (same(argv[i], "--model") && more) model_command = argv[++i];
     else if (same(argv[i], "--ledger") && more) path = argv[++i];
+    else if (same(argv[i], "--log") && more) log = argv[++i];
     else if (same(argv[i], "--join") && more) take_secret(argv[++i]);
     else if (same(argv[i], "--net") && more) net = argv[++i];
     else if (same(argv[i], "--no-net")) no_net = true;
@@ -213,6 +225,10 @@ __attribute__((used)) void start_c(long* sp) {
   put_str(put_str(partial, ledger), ".new");
   if (!quiet && SYS(ioctl, 0, 0x5401, old_tio, 0) < 0) { say("heme needs a terminal, or --quiet\n"); quit(1); }
   if (!alone()) { static const char no[] = "Heme is already running with this ledger: "; if (quiet) event(no, ledger); else { say(no); say(ledger); say("\n"); } quit(4); }
+  if (log) {
+    log_to = same(log, "-") ? 2 : (int)SYS(openat, CWD, log, O_WR | O_CREAT_ | O_APPEND_ | O_CLOEXEC_, 0600);
+    if (log_to < 0) { say("--log can't write "); say(log); say("\n"); quit(2); }
+  }
   on_signal(SIGPIPE_, (void (*)(int))1); /* a child or a hub that hung up is an ordinary error */
   uint64_t stops = 1 << (1 - 1) | 1 << (2 - 1) | 1 << (15 - 1);
   if (quiet) SYS(sigprocmask, 0, &stops, 0, 8); /* asked for in the loop, so the ledger is written first */
@@ -223,7 +239,7 @@ __attribute__((used)) void start_c(long* sp) {
   ok(born(false, &result));
   if (invitation[0]) { ok(kernel_join(&K, invitation)); memset(invitation, 0, sizeof invitation); }
   event("started with ledger", ledger);
-  uint64_t t0 = clock_ms(1), ticked = 0, battery_at = 0; uint32_t rest = 0;
+  uint64_t t0 = clock_ms(1), ticked = 0, battery_at = 0, strain_at = 0; uint32_t rest = 0;
   /* A window of another size, the end of a child and a wish to stop come as something to read, so
      that they end the sleep like everything else. */
   uint64_t told = 1ull << (28 - 1) | 1 << (17 - 1) | (quiet ? stops : 0);
@@ -255,6 +271,10 @@ __attribute__((used)) void start_c(long* sp) {
       uint32_t percent, state = battery_look(getvar("HEME_POWER_SUPPLY"), slurp, &percent);
       battery_at = now; ok(kernel_battery(&K, percent, state));
     }
+    if (!strain_at || now - strain_at > 10000) { /* never a reason to wake up */
+      uint32_t cpu, memory, heat; strain_look(getvar("HEME_STRAIN"), slurp, &cpu, &memory, &heat);
+      strain_at = now; ok(kernel_strain(&K, cpu, memory, heat));
+    }
     if (woke > 0 && p[0].got) {
       uint8_t b[4096]; long r = SYS(read, 0, b, sizeof b, 0);
       if (r > 0) input_feed(b, r, now);
@@ -276,6 +296,7 @@ __attribute__((used)) void start_c(long* sp) {
     if (want & WANT_JOB) jobs_take(now);
     sound(want & WANT_LISTEN, want & WANT_PLAY, now);
     if (want & WANT_UNLOCK) ok(kernel_unlocked(&K, 0)); /* a terminal has no such proof */
+    log_take();
     if (want & WANT_OFF) { event("switched off", ""); quit(0); }
     ok(kernel_rest(&K, &rest));
   }

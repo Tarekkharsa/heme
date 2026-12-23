@@ -2,6 +2,7 @@
    start, the screens, the ledger and the round that keeps the kernel going. */
 #include "session.h"
 #include "battery.h"
+#include "strain.h"
 #include <poll.h>
 #include <sys/epoll.h>
 #include <drm_fourcc.h>
@@ -423,6 +424,8 @@ static void round_once(void) {
   hurry = false; last = now; rest = 0; woke();
   static uint64_t charged;
   if (!charged || now - charged > 50000) { uint32_t percent, state = battery_look(getenv("HEME_POWER_SUPPLY"), slurp, &percent); charged = now; ok(kernel_battery(&K, percent, state)); }
+  static uint64_t strained;
+  if (!strained || now - strained > 10000) { uint32_t cpu, memory, heat; strain_look(getenv("HEME_STRAIN"), slurp, &cpu, &memory, &heat); strained = now; ok(kernel_strain(&K, cpu, memory, heat)); }
   programs_tell(now, false); guests_tell(now);
   uint32_t want = 0;
   ticked = now - t0 > ticked ? now - t0 : ticked + 1; /* two rounds may share a millisecond */

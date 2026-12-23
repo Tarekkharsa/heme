@@ -306,7 +306,7 @@ pub enum AskerKind { Nobody, Agent, Maker, Peer, Voice, Web }
 /// Who gets a model's answer. Without it a late answer could reach the wrong one.
 pub struct Asker { kind: AskerKind, id: u64, peer: str }
 
-pub struct ModelAsk { by: Asker, text: str, step: str }
+pub struct ModelAsk { by: Asker, text: str, step: str, at: u64 }
 
 @derive(Copy, Eq)
 pub enum JobKind { Get, Lend, Think, Say }
@@ -1069,8 +1069,7 @@ fn Desk.draft_key(mut d: Desk, code: u32) -> bool {
 
 /// Where questions for a model go: "" is this device's own model, else a peer's id.
 pub fn Desk.brain(d: Desk) -> Option<str> {
-    if d.powers & 1 != 0 { return .Some("") }
-    d.lender(1)
+    d.place(1)
 }
 
 /// The files a model may be told about. `private/` never leaves the device.
@@ -1091,7 +1090,7 @@ pub fn Desk.think(mut d: Desk, move by: Asker, text: str) -> bool {
     let .Some(peer) = d.brain() else { return false }
     if peer == "" {
         let step = d.model_step(by.kind, text)
-        d.glass.questions.push(ModelAsk { by: move by, text: text.clone(), step: move step })
+        d.glass.questions.push(ModelAsk { by: move by, text: text.clone(), step: move step, at: d.now })
         d.pump()
         return true
     }
@@ -1116,7 +1115,9 @@ pub fn Desk.reply(mut d: Desk, text: str) {
     let taken = std.mem.replace(mut d.glass.asked, .None)
     d.pump()
     if move taken is .Some(q) {
-        d.step_ends(q.step, text != "" && !text.starts_with("FAIL "), [("bytes", log_num(text.len()))])
+        let good = text != "" && !text.starts_with("FAIL ")
+        d.work_went("", 1, good, less(d.now, q.at))
+        d.step_ends(q.step, good, [("bytes", log_num(text.len()))])
         d.answered(q.by, text)
     }
 }
@@ -1137,6 +1138,7 @@ fn Desk.ask_peer(mut d: Desk, peer: str, kind: str, text: str) -> u64 {
     d.step_on(key)
     let id = d.link.ask(peer, kind, text)
     d.step_named(key, "ask $id")
+    d.work_asked(id, peer, if kind == "model" { 1 } else { 2 })
     d.story_is(was)
     id
 }
@@ -1474,7 +1476,7 @@ fn Desk.lend_model(mut d: Desk, from_: str, id: u64, text: str) -> str {
     if d.powers & 1 == 0 { return "no model here" }
     if d.glass.questions.len() >= 8 || text.len() > 262144 { return "busy" }
     let step = d.model_step(.Peer, text)
-    d.glass.questions.push(ModelAsk { by: Asker { kind: .Peer, id, peer: from_.clone() }, text: text.clone(), step: move step })
+    d.glass.questions.push(ModelAsk { by: Asker { kind: .Peer, id, peer: from_.clone() }, text: text.clone(), step: move step, at: d.now })
     d.pump()
     ""
 }
@@ -1507,6 +1509,7 @@ pub fn Desk.link_event(mut d: Desk, move e: LinkEvent) {
             if !d.far_asked(from_, id, kind, text) { d.asked(from_, id, kind, text) }
         }
         .Answer { id, status, text } => {
+            d.work_answered(id, status != 0)
             d.step_ends("ask $id", status != 0, [("status", log_num(status.to_u64())), ("bytes", log_num(text.len()))])
             if !d.far_answered(id, status, text) { d.finish(true, id, status, text) }
         }
@@ -1924,7 +1927,7 @@ fn Desk.run_engines(mut d: Desk) -> u64 {
     }
     let drafted = false
     if d.glass.draft is .Some(m) { drafted = m.live.w.runs != "" }
-    let share = FUEL / larger(names.len() + (if drafted { 1 } else { 0 }), 1)
+    let share = d.engine_fuel() / larger(names.len() + (if drafted { 1 } else { 0 }), 1)
     let spent: u64 = 0
     for (name, w, h) in names {
         let .Some(i) = d.live_at(name) else { continue }
@@ -1975,7 +1978,7 @@ fn Desk.is_shell(d: Desk, w: Vec<str>) -> bool {
     let c = w[0].clone()
     let n = w.len()
     if !in_list(COMMANDS, c) { return false }
-    if in_list("help ls caps log trace why undo verify theme about crash off clear circle widgets steer hands stop", c) && n == 1 { return true }
+    if in_list("help ls caps log trace why work undo verify theme about crash off clear circle widgets steer hands stop", c) && n == 1 { return true }
     if n < 2 { return false }
     let a = w[1].clone()
     if c == "trace" { return n == 2 && a.len() < 4 && ask_all_digits(a) }
