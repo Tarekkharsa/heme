@@ -108,14 +108,13 @@ final class ScreenView: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = finger, touches.contains(t) else { return }
         finger = nil
-        host?.pointer(2, cell.0, cell.1)
-        // The prompt is at the bottom. Elsewhere the keyboard would only be in the way.
-        if !moved && cell.1 >= glass.rows - 4 { field.becomeFirstResponder() }
+        // Elsewhere the keyboard would only be in the way.
+        host?.pointer(2, cell.0, cell.1, text: moved ? nil : { [weak self] in _ = self?.field.becomeFirstResponder() })
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let t = finger, touches.contains(t) else { return }
         finger = nil
-        host?.pointer(2, cell.0, cell.1)
+        host?.pointer(3, cell.0, cell.1)
     }
 
     private var before = 1.0

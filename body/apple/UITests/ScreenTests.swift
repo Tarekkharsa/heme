@@ -65,6 +65,16 @@ final class ScreenTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testKeyboardOpensOnlyForText() {
+        start()
+        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        // The prompt is just above the row of buttons.
+        let up = app.buttons["keyboard"].frame.minY - screen.frame.minY - 35
+        screen.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 60, dy: up)).tap()
+        until("the keyboard") { app.keyboards.firstMatch.exists }
+    }
     func testInvitationIsAskedAbout() {
         start()
         app.open(URL(string: "heme://192.168.1.5:7000/#ABCDEFGHJKMNPQRSTVWXYZ0123456789")!)

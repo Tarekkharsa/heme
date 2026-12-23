@@ -59,6 +59,7 @@ final class KernelHost: NSObject {
 
     private var glass = Glass()
     private var shown = false, running = false, ended = false, gone = false
+    private var forText = false // whether the finger came down on something text goes into
     private var life = 0 // which kernel this is, so an answer for the one before a restart is dropped
     private var zone = 0, skew: Int64 = 0, born: UInt64 = 0, ticked: UInt64 = 0
     private var redraw = true, fetching = 0, listening = false, asked = false, told = false
@@ -133,12 +134,18 @@ final class KernelHost: NSObject {
         }
     }
     func type(_ text: String, pasted: Bool = false) { keys(Words.keys(text, pasted: pasted)) }
-    /// 0 down, 1 move while down, 2 up.
-    func pointer(_ kind: UInt32, _ x: Int, _ y: Int) {
+    /// 0 down, 1 move while down, 2 up, 3 the system took the touch away, which presses nothing.
+    /// `text` is called on the main thread after an up, when the finger came down on something text goes into.
+    func pointer(_ kind: UInt32, _ x: Int, _ y: Int, text: (() -> Void)? = nil) {
         post { host in
             guard host.running, host.glass.cols > 0 else { return }
             let x = min(max(x, 0), host.glass.cols - 1), y = min(max(y, 0), host.glass.rows - 1)
+            if kind == 0 {
+                var say: UInt32 = 0
+                host.forText = host.ok(kernel_typing(host.k, UInt32(x), UInt32(y), &say)) && say & 1 != 0
+            }
             host.ok(kernel_pointer(host.k, kind, UInt32(x), UInt32(y)))
+            if let text, host.forText { DispatchQueue.main.async(execute: text) }
             host.stir()
         }
     }
