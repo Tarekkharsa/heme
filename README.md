@@ -74,9 +74,9 @@ Writing an image erases the whole stick.
 
 A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.md) says how to get that.
 
-![Widgets beside a program made for Linux](docs/img/desktop.png)
+![The desktop of a Linux computer, with the names of ten other devices at its top](docs/img/together.png)
 
-*The desktop of a Linux computer: widgets, and beside them a program made for Linux, in a window that Heme places.*
+*The desktop of a Linux computer in a circle with ten other devices. Another one's AI answered it.*
 
 ## Read more
 
