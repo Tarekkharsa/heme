@@ -179,24 +179,24 @@ final class NetTests: HostCase {
     func testFrames() throws {
         let hub = try given("HEME_HUB")
         let room = Data("HEME1".utf8) + bytes(32, 5)
+        // Said again and again until it arrives, so more of them can come late: only the first counts.
+        let here = Data("here".utf8)
         var up = 0, a: [Data] = [], b: [Data] = [], down = 0
-        let one = link(hub) { if case .up = $0 { up += 1 }; if case .frame(let f) = $0 { a.append(f) } }
+        let one = link(hub) { if case .up = $0 { up += 1 }; if case .frame(let f) = $0, f != here || a.isEmpty { a.append(f) } }
         let two = link(hub) { if case .up = $0 { up += 1 }; if case .down = $0 { down += 1 }; if case .frame(let f) = $0 { b.append(f) } }
         until("both connected") { up == 2 }
         one.send(room); two.send(room)
         // On GitHub's Macs one of two connections made at once has reached the hub 17 seconds after the
         // other, though both were open here. Its frames then came whole and in order.
-        until("the first frame", within: 60) { two.send(Data("here".utf8)); RunLoop.current.run(until: Date() + 0.2); return !a.isEmpty }
-        XCTAssertEqual(a.first, Data("here".utf8))
-        RunLoop.current.run(until: Date() + 0.3)
-        a = []
+        until("the first frame", within: 60) { two.send(here); RunLoop.current.run(until: Date() + 0.2); return !a.isEmpty }
+        XCTAssertEqual(a, [here])
         let frames = [bytes(1, 1), bytes(1000, 2), bytes(65536, 3), bytes(4096, 4)]
         frames.forEach { one.send($0) }
         until("the frames") { b.count == frames.count }
         XCTAssertEqual(b, frames)
         two.send(Data("back".utf8))
-        until("the answer") { a.count == 1 }
-        XCTAssertEqual(a, [Data("back".utf8)])
+        until("the answer") { a.count == 2 }
+        XCTAssertEqual(a, [here, Data("back".utf8)])
         // The stand-in hangs up on a frame that is too large, and then the link comes back.
         two.send(bytes(65537))
         until("the end and a new start") { down == 1 && up == 3 }

@@ -60,7 +60,7 @@ Every other way:
 | Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
 | iPhone, iPad, Apple Watch, Mac | needs a Mac with Xcode 26 and an Apple ID, a free one is enough ([how](docs/APPLE.md)) |
 | with a model | `./heme --model claude` if you have Claude Code, or `--model 'COMMAND'`: any program that reads the prompt on stdin and answers on stdout, such as `ollama run NAME` |
-| with an AI of its own | run `companion/heme-companion setup ai` once, then `./heme` ([more](docs/COMPANION.md#the-ai)) |
+| with an AI of its own | `./heme` asks at its first start; later, `companion/heme-companion setup ai` ([more](docs/COMPANION.md#the-ai)) |
 | with ears, a voice and hands | add `--companion companion/heme-companion` ([setup](docs/COMPANION.md)) |
 | A PC without any other system | write `out/heme.img` to a USB stick and start from it, or [install it](docs/INSTALL-PC.md) |
 | A PC with Linux's drivers underneath | `tools/build-linux.sh`, then write `out/heme-linux-pc.img` ([more](docs/INSTALL-LINUX.md)) |

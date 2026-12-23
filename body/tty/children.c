@@ -113,9 +113,7 @@ const char* companion_thinks(const char* program) {
   if (!data || *data != '/') data = 0;
   if ((!data && !home) || str_len(data ? data : home) > 600 || str_len(program) > 1000) return 0;
   put_str(put_str(line, data ? data : home), data ? "/heme-companion/thinks" : "/.local/share/heme-companion/thinks");
-  long fd = SYS(openat, CWD, line, O_CLOEXEC_, 0);
-  if (fd < 0) return 0;
-  SYS(close, fd);
+  if (SYS(faccessat, CWD, line, 4, 0) < 0) return 0;
   for (const char* c = program; *c; c++) if (*c == '\'') return 0;
   *put_str(put_str(put_str(line, "exec '"), program), "' think") = 0;
   return line;

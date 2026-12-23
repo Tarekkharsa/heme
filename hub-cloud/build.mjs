@@ -12,7 +12,7 @@ const here = import.meta.dirname
 export const sha256 = b => createHash('sha256').update(b).digest('hex')
 
 // The policy of hub/conn.blood, and what installing needs: a manifest, a service worker, an icon.
-export const POLICY = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src data: blob:; worker-src 'self' blob:; manifest-src 'self' data:; connect-src http: https: ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+export const POLICY = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src data: blob:; worker-src 'self' blob:; manifest-src 'self' data:; connect-src http: https: ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 /// A red blood cell: a disc with a hollow. PNG, because iPhones take no SVG; no transparency and a
 /// wide edge, because every system cuts its own shape out of it. The same picture as in tools/build-web.py.
