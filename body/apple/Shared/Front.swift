@@ -1,6 +1,9 @@
 import AppIntents
 import Network
 import SwiftUI
+#if os(watchOS)
+import WatchKit
+#endif
 
 /// What stands between the person and the kernel: what other apps send, and questions that only a
 /// touch or a key may answer.
@@ -34,6 +37,14 @@ final class Front: ObservableObject {
         #if !os(watchOS)
         powers |= KernelHost.LETTERS
         #endif
+        #if os(iOS)
+        powers |= KernelHost.WEB
+        if UIDevice.current.userInterfaceIdiom == .phone { powers |= KernelHost.PHONE }
+        #elseif os(watchOS)
+        powers |= KernelHost.PHONE
+        #else
+        powers |= KernelHost.WEB
+        #endif
         if Helpers.ears { powers |= KernelHost.EARS }
         if Sound.mayListen { powers |= KernelHost.MIC }
         if KernelHost.hasLock { powers |= KernelHost.LOCK }
@@ -54,6 +65,7 @@ final class Front: ObservableObject {
             host = h
             Rings.shared.follow(h)
             h.stopped = { [weak self] why in self?.stopped = why }
+            h.opens = { [weak h] at in Front.leave(to: at) { h?.say("No app on this device opens that.") } }
             h.talks = { [weak self] on in self?.stayAwake(on) }
             Battery.follow { h.battery($0) }
             Front.locked { h.hangUp() }
@@ -91,6 +103,18 @@ final class Front: ObservableObject {
     private var awake: NSObjectProtocol?
     #endif
 
+    /// A call, a message, a page or a map, in the app for it. The person presses call or send there.
+    private static func leave(to at: String, not: @escaping () -> Void) {
+        guard let url = Words.address(at) else { return not() }
+        #if os(iOS)
+        UIApplication.shared.open(url) { if !$0 { not() } }
+        #elseif os(watchOS)
+        // A watch opens nothing else.
+        if at.hasPrefix("tel:") || at.hasPrefix("sms:") { WKApplication.shared().openSystemURL(url) } else { not() }
+        #else
+        if !NSWorkspace.shared.open(url) { not() }
+        #endif
+    }
     /// Any app and any web page can send a link, so a person decides.
     func open(_ url: URL) { offer(url.absoluteString) }
     func offer(_ text: String) {

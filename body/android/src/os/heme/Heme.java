@@ -7,8 +7,10 @@ import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
@@ -154,6 +156,31 @@ public final class Heme extends Activity implements Core.Host {
     @Override protected void onActivityResult(int what, int result, Intent data) { if (what == LOCK) proved(result == RESULT_OK); }
     private void proved(boolean yes) { if (proving != 0) { core.unlocked(proving, yes); proving = 0; } }
 
+    /** The person calls or sends in that app, so Heme needs no permission for either. */
+    @Override public void open(String at) {
+        Uri u = Uri.parse(at);
+        String kind = at.substring(0, Math.max(0, at.indexOf(':')));
+        for (char c : at.toCharArray()) if (c <= ' ' || c > '~') return;
+        switch (kind) {
+            case "https": go(new Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)); break;
+            case "geo": go(new Intent(Intent.ACTION_VIEW, u)); break;
+            case "mailto": go(new Intent(Intent.ACTION_SENDTO, u)); break;
+            case "tel": go(new Intent(Intent.ACTION_DIAL, at.length() > 4 ? u : null)); break;
+            case "sms": {
+                int q = at.indexOf('?');
+                Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + at.substring(4, q < 0 ? at.length() : q)));
+                if (at.startsWith("?body=", Math.max(0, q))) i.putExtra("sms_body", Uri.decode(at.substring(q + 6)));
+                go(i); break;
+            }
+            case "camera": go(new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)); break;
+            case "photos": go(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY), new Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)); break;
+        }
+    }
+    /** The first one that there is an app for. */
+    private void go(Intent... ways) {
+        for (Intent i : ways) try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; } catch (RuntimeException e) { android.util.Log.w(Core.TAG, "no app", e); }
+        core.send(Core.NOTE, 0, 0, 0, "No app on this device opens that.".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    }
     @Override public void type() { screen.keyboard(true); }
     @Override public void letters() { screen.measureCells(); }
     @Override public void calling(boolean on) { screen.setKeepScreenOn(on); }

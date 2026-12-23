@@ -44,6 +44,16 @@ enum Words {
         return first.uppercased() + words.dropFirst()
     }
 
+    /// What the kernel wants opened, the way Apple writes it. Nothing but these is ever opened.
+    static func address(_ at: String) -> URL? {
+        guard at.utf8.count <= 2000, at.unicodeScalars.allSatisfy({ $0.value > 32 && $0.value < 127 }) else { return nil }
+        for kind in ["https://", "mailto:", "tel:", "sms:"] where at.hasPrefix(kind) && at.count > kind.count {
+            return URL(string: kind == "sms:" ? at.replacingOccurrences(of: "?body=", with: "&body=") : at)
+        }
+        let map = "geo:0,0?q="
+        return at.hasPrefix(map) ? URL(string: "https://maps.apple.com/?q=" + at.dropFirst(map.count)) : nil
+    }
+
     /// The whole screen, out of the kernel's terminal codes.
     static func screen(_ ansi: String, cols: Int, rows: Int) -> String {
         var grid = Array(repeating: Array(repeating: Character(" "), count: cols), count: rows)

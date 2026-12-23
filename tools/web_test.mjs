@@ -120,7 +120,7 @@ async function served() {
   check('a page from a hub has no secure context, like at home', await p.js('isSecureContext') === false)
   await p.log('^join'); let out = await p.kept()
   check('the kernel gets its seed, zone, hub and invitation, in order', (out.match(/^(boot|seed|zone|hub|load|join)\b/gm) ?? []).join() === 'boot,seed,zone,hub,load,join', out)
-  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=2114 /.test(out), out)
+  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=10306 /.test(out), out)
   check('the invitation arrives whole', out.includes(`\njoin ${home}#secret-code\n`), out)
   const history = (await p.send('Page.getNavigationHistory')).result.entries.map(e => e.url)
   check('and leaves the address and the history', await p.js('location.href') === home && !history.some(u => u.includes('secret')), history)
@@ -206,7 +206,7 @@ async function served() {
   await q.order('unlock'); check('and the lock proves nothing', (await q.log('^unlocked 0')).length === 1)
   await q.order('job do'); check('a browser has no helpers', (await q.log('^job 1 0 .*no helper')).length === 1)
   check('over plain http nothing keeps the screen awake', await q.js(`'wakeLock' in navigator`) === false)
-  await Promise.all([trusted(home.replace('heme.test', 'localhost')), calls(home.replace('heme.test', 'localhost'))])
+  await Promise.all([trusted(home.replace('heme.test', 'localhost')), calls(home.replace('heme.test', 'localhost')), leaves(home)])
   hub.close(); other.close()
 }
 // The things that need a secure context: https, or this machine.
@@ -223,7 +223,7 @@ async function trusted(local) {
   check('Chrome reads the manifest', !m.errors.length && seen.start_url === local && seen.icons[0].src.startsWith('data:image/png'), m.errors)
   const why = (await p.send('Page.getInstallabilityErrors')).result.installabilityErrors.map(e => e.errorId).filter(e => e !== 'in-incognito'); check('Chrome would install it', why.length === 0, why)
   check('the screen can be kept awake', await until(() => p.js(`awake !== null && typeof awake === 'object' && !awake.released`)), await p.js('String(awake)'))
-  await p.log('^load'); check('microphone, speaker and screen lock are powers', / powers=2274 /.test(await p.kept()), (await p.kept()).slice(0, 200))
+  await p.log('^load'); check('microphone, speaker and screen lock are powers', / powers=10466 /.test(await p.kept()), (await p.kept()).slice(0, 200))
 
   const f9 = (type, more) => p.send('Input.dispatchKeyEvent', { type, key: 'F9', code: 'F9', windowsVirtualKeyCode: 120, ...more })
   const heard = async n => (await p.log('^heard size=(\\d+) most=(\\d+) rises=(\\d+) peak=(\\d+) jump=(\\d+)', n))[n - 1]?.slice(1).map(Number) ?? []
@@ -269,6 +269,20 @@ async function calls(home) {
   const q = await openPage(ctx); await until(() => p.js('document.hidden')); await p.order('ringing on')
   check('one in the background gives a notice, once', await until(async () => (await notices()).length) && (await sleep(1500), (await notices()).join('|')) === 'Reminder,Take pills,true', await notices())
   await p.order('ringing off'); await list(`8^${at + 9e6}^0^Call`); check('which goes away when it was answered', await until(async () => (await notices()).join('|') === 'Reminder,Take pills,false', 3000), await notices())
+}
+// Other apps and other pages. Whatever would leave the page is written down instead.
+async function leaves(home) {
+  const p = await openPage(await context())
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.left = []; window.open = (...a) => { left.push(a.join(' ')); return null }` })
+  await p.go(home); await p.log('^load'); await p.js(`heme.leave = at => { left.push(at) }`)
+  const left = async n => { await until(() => p.js(`left.length >= ${n}`), 3000); return p.js('left') }
+  await p.order('open https://example.org/a?b=c'); check('a page opens in another tab, which learns nothing of this one', (await left(1))[0] === 'https://example.org/a?b=c _blank noopener,noreferrer', await p.js('left'))
+  await p.order('open tel:+971501234567'); await left(2); await p.order('open mailto:a@b.example?body=hi%20there'); check('a call and a letter go to their apps', (await left(3)).slice(1).join() === 'tel:+971501234567,mailto:a@b.example?body=hi%20there', await p.js('left'))
+  for (const bad of ['javascript:left.push(1)', 'file:///etc/hosts', 'http://example.org/', 'data:text/html,x', 'camera:', 'https://a b']) { await p.order('open ' + bad); await sleep(60) }
+  await sleep(300); check('and nothing else does', (await p.js('left.length')) === 3, await p.js('left'))
+  await sleep(5500); await p.send('Runtime.evaluate', { expression: `(() => { const s = 'open https://late.example/'; for (const c of s) heme.key(c.charCodeAt(0)); heme.key(13) })()` })
+  check('what was only spoken waits for a press', (await p.log('^note Press once more')).length === 1 && (await p.js('left.length')) === 3, await p.js('left'))
+  await p.tap(200, 200); check('and then opens', (await left(4))[3]?.startsWith('https://late.example/'), await p.js('left'))
 }
 // The filter in front of the microphone, without a browser.
 function filter() {

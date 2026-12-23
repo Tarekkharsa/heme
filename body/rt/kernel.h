@@ -8,7 +8,8 @@
 
 enum { WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64,
   WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, WANT_GUESTS = 2048,
-  RINGING = 4096, WANT_RINGS = 8192 }; /* something rings right now; what rings has changed */
+  RINGING = 4096, WANT_RINGS = 8192, /* something rings right now; what rings has changed */
+  WANT_OPEN = 16384 }; /* an address for an app of the system */
 enum { K_UP = 0x10001, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DELETE, K_F0 = 0x10020, K_TALKED = 0x10049 }; /* F9 is held to talk, and K_TALKED says it was let go */
 /* A code from 0x10000 to 0x100FF is a key. The few characters with those numbers are sent with a bit
    that says so, or pasted text could press keys. */
@@ -30,7 +31,7 @@ typedef struct {
   const char* trap; uint32_t restarts; uint64_t restart_at; uint32_t burst;
 } kernel_t;
 
-enum { LEDGER_MAX = 8 << 20, POWER_LETTERS = 2048 };
+enum { LEDGER_MAX = 8 << 20, POWER_LETTERS = 2048, POWER_WEB = 8192, POWER_PHONE = 16384, POWER_CAMERA = 32768 };
 /* True when the kernel keeps crashing right after it restarts, so restarting again is no use. */
 bool kernel_hopeless(kernel_t*, uint64_t now_ms);
 /* Every call answers false when the kernel trapped; call kernel_start again to restart it. */
@@ -86,6 +87,7 @@ bool kernel_guest_programs(kernel_t*, const char* text);
 bool kernel_guest_out(kernel_t*, uint32_t* len);
 /* What rings: see Rings in docs/DESIGN.md. */
 bool kernel_rings(kernel_t*, uint32_t* len);      /* text at kernel_at(k, k->buf) */
+bool kernel_open(kernel_t*, uint32_t* len);       /* the same, after WANT_OPEN */
 bool kernel_rang(kernel_t*, const char* text);    /* "done KEY AT", "later KEY AT", "rang KEY AT", "why" or "no" */
 uint8_t* kernel_at(kernel_t*, uint32_t p);
 

@@ -13,7 +13,7 @@ from term import Term
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Android/Sdk")
 ap = argparse.ArgumentParser(); ap.add_argument("--keep", action="store_true", help="leave the emulator running"); ap.add_argument("--serial", help="use this running emulator, started by --keep"); ap.add_argument("--shots", default=f"{ROOT}/out/android/shots")
-ap.add_argument("--part", choices=("alone", "rings", "circle", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
+ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
 opt = ap.parse_args()
 APP, MAIN = "os.heme", "os.heme/.Heme"
 os.makedirs(opt.shots, exist_ok=True)
@@ -254,6 +254,21 @@ def alone():
 
     adb("uninstall", APP)
 
+def leaves():
+    """Calls, messages, pages, maps and the camera, in the apps that are there already."""
+    words = lambda: " ".join(adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False).split())
+    sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); adb("install", "-g", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
+    powers = int(state()["powers"]); print("     telephone", bool(powers & 16384), "browser", bool(powers & 8192), "camera", bool(powers & 32768))
+    def goes(line, name, bit, held=None):
+        if not powers & bit: return
+        text(line); key("KEYCODE_ENTER"); ok = until(lambda: "mCurrentFocus=Window" in focus() and APP not in focus(), 12); time.sleep(3); shot("leaves-" + name); check(f"{name}: another app is in front", ok, (focus(), words()))
+        if held: sh("uiautomator dump /sdcard/w.xml", check=False); seen = re.sub(r"[^\w ]", "", sh("cat /sdcard/w.xml", check=False)); check(f"{name}: filled in", held in seen, seen[-1500:])
+        sh("input keyevent KEYCODE_HOME"); time.sleep(1); start("--ez words true"); time.sleep(1.5); check(f"{name}: Heme is as it was", APP in focus() and state()["running"] == "true", focus())
+    text("Anna's number is 050 123 4567"); key("KEYCODE_ENTER"); check("a number is kept", until(lambda: "0501234567" in words(), 6), words())
+    goes("call Anna", "call", 16384); goes("text Anna saying on my way", "message", 16384, "on my way")
+    goes("open wikipedia.org", "page", 8192); goes("directions to Dubai Mall", "map", 16384); goes("take a photo", "camera", 32768); goes("my photos", "photos", 32768)
+    adb("uninstall", APP)
+
 def set_(): return "os.heme.RING" in sh("dumpsys alarm").split("Past-due")[0] # Android has an alarm of ours
 
 def rings():
@@ -445,7 +460,7 @@ try:
     if not serial: begin()
     for s in ("secure immersive_mode_confirmations confirmed", "system accelerometer_rotation 0", "system user_rotation 0", "global auto_time 0", "global auto_time_zone 0", "secure show_ime_with_hard_keyboard 1"): sh("settings put " + s)
     if opt.join: member(opt.join)
-    for part in () if opt.join else (alone, rings, circle, plain):
+    for part in () if opt.join else (alone, leaves, rings, circle, plain):
         if opt.part in (None, part.__name__): part()
     print("failed:", bad)
 finally:

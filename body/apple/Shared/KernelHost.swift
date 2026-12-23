@@ -39,7 +39,7 @@ final class KernelHost: NSObject {
             #endif
         }()
     }
-    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128, LETTERS: UInt32 = 2048, CLOSED: UInt32 = 4096
+    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128, LETTERS: UInt32 = 2048, CLOSED: UInt32 = 4096, WEB: UInt32 = 8192, PHONE: UInt32 = 16384
 
     // Told on the main thread.
     var picture: ((CGImage, Glass) -> Void)?
@@ -55,6 +55,8 @@ final class KernelHost: NSObject {
 
     /// The coming moments that ring, whenever they change.
     var rings: ((String) -> Void)?
+    /// An address for another app, that the person in front of the screen asked for.
+    var opens: ((String) -> Void)?
 
     private let thread = KernelThread()
     private let setup: Setup
@@ -439,6 +441,10 @@ final class KernelHost: NSObject {
         if running && has(WANT_RINGS), let list = take({ kernel_rings(k, $0) }) {
             let s = String(decoding: list, as: UTF8.self)
             DispatchQueue.main.async { [self] in rings?(s) }
+        }
+        if running && has(WANT_OPEN), let at = take({ kernel_open(k, $0) }), !at.isEmpty {
+            let s = String(decoding: at, as: UTF8.self)
+            DispatchQueue.main.async { [self] in opens?(s) }
         }
         if setup.log {
             while running, let d = take({ kernel_log_out(k, $0) }), !d.isEmpty {

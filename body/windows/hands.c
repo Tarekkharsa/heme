@@ -131,6 +131,14 @@ static bool open_app(wchar_t** v, out_t* o) {
   drop(a.all); return good;
 }
 
+/* What the person here asked for: a page or a letter, in the browser and the mail program. */
+static DWORD WINAPI opening(void* what) { CoInitializeEx(0, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); start(what); drop(what); CoUninitialize(); return 0; }
+void hands_open(const char* s, size_t n) {
+  if (n > 2000 || !((n > 8 && !memcmp(s, "https://", 8)) || (n > 7 && !memcmp(s, "mailto:", 7)))) return;
+  for (size_t i = 0; i < n; i++) if (s[i] <= 32 || s[i] >= 127 || s[i] == '"') return;
+  wchar_t* w = wide(s, n); HANDLE t = CreateThread(0, 0, opening, w, 0, 0); /* starting a browser can take a second */
+  if (t) CloseHandle(t); else drop(w);
+}
 static bool open_url(wchar_t** v, out_t* o) {
   const wchar_t* u = v[0]; size_t scheme = wfind(u, L"https://") == u ? 8 : wfind(u, L"http://") == u ? 7 : 0; bool host = true;
   if (!scheme || !u[scheme]) return no(o, "Only http and https addresses are opened.");

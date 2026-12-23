@@ -1,0 +1,97 @@
+namespace heme
+
+priv fn ot_phone(powers: u32) -> Desk {
+    let d = Desk.new(60, 40, 1_750_000_000_000, "phone")
+    d.powers = powers
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d
+}
+/// What a line opens, or what Heme says.
+priv fn ot_says(mut d: Desk, line: str) -> str {
+    d.glass.line = ""
+    d.submit(line)
+    let want = d.tick(d.now + 100)
+    let at = d.outward_take()
+    assert (want & WANT_OPEN != 0) == (at != "")
+    if at != "" { return at }
+    let out = if d.glass.answer.len() > 0 { d.glass.answer[0].text.clone() } else { "" }
+    for n in d.glass.next_up.all { out.push(" [${n.say}]") }
+    if d.glass.line != "" { out.push(" › ${d.glass.line}") }
+    out
+}
+
+test "outside: a call and a message in five languages, with a number that is told once" {
+    let d = ot_phone(OUT_WEB | OUT_PHONE)
+    assert ot_says(mut d, "call my mom") == "I don't know the number yet. Write it here once, and I keep it. [open the telephone] › Mom's number is "
+    assert ot_says(mut d, "Mom's number is +971 50 123-4567").contains("Mom, +971501234567. [call Mom]")
+    for line in ["call mom", "Call my Mom", "can you call mom", "ruf Mom an", "appelle mom", "llama a mom", "اتصل بmom", "phone mom"] { assert ot_says(mut d, line) == "tel:+971501234567" }
+    assert ot_says(mut d, "text mom saying I'm late, 5 min & sorry") == "sms:+971501234567?body=I%27m%20late%2C%205%20min%20%26%20sorry"
+    assert ot_says(mut d, "envoie un message à mom : j'arrive") == "sms:+971501234567?body=j%27arrive"
+    assert ot_says(mut d, "what is mom's number").starts_with("mom: +971501234567") || ot_says(mut d, "what is mom's number").starts_with("Mom: +971501234567")
+    let _ = ot_says(mut d, "le numéro de Papa est 06 12 34 56 78")
+    assert ot_says(mut d, "appelle papa") == "tel:0612345678"
+    let _ = ot_says(mut d, "رقم أحمد هو ٠٥٠١٢٣٤٥٦٧")
+    assert ot_says(mut d, "اتصل بأحمد") == "tel:0501234567"
+    let _ = ot_says(mut d, "mom's number is 044445555")
+    assert ot_says(mut d, "call mom") == "tel:044445555"
+}
+
+test "outside: only plain numbers and addresses get out" {
+    let d = ot_phone(OUT_WEB | OUT_PHONE | OUT_CAMERA)
+    assert ot_says(mut d, "call 050 123 4567") == "tel:0501234567"
+    for bad in ["call *#06#", "call **21*0501234567#", "call 1;ext=2", "call 5,,1234567"] { assert !ot_says(mut d, bad).starts_with("tel:") }
+    assert out_number("12") == "" && out_number("1234567890123456") == "" && out_number("+1 (555) 010-9999") == "+15550109999"
+    assert out_mailbox("a@b.c?bcc=x") == "" && out_mailbox("a@@b.c") == ""
+    assert ot_says(mut d, "email anna@example.com saying see you & bye").starts_with("mailto:anna@example.com?body=see%20you%20%26%20bye")
+    assert ot_says(mut d, "take a photo") == "camera:" && ot_says(mut d, "meine Fotos") == "photos:"
+    assert ot_says(mut d, "open youtube") == "https://youtube.com" && ot_says(mut d, "search for pancake recipes") == "https://duckduckgo.com/?q=pancake+recipes"
+    assert ot_says(mut d, "directions to Dubai Mall") == "geo:0,0?q=Dubai%20Mall"
+    for line in ["a timer for 10 minutes", "call it a day", "a phone case on my shopping list", "message board"] { assert !ot_says(mut d, line).contains(":0") && d.outward == "" }
+}
+
+test "outside: an emergency has its buttons, and nothing is dialled before one is pressed" {
+    for (zone, first) in [(240i64, "112"), (-300, "911")] {
+        let d = ot_phone(OUT_PHONE)
+        d.zone = zone
+        assert ot_says(mut d, "call an ambulance").contains("[call $first]")
+        assert d.glass.draft is .None
+        d.submit("call $first")
+        assert d.outward_take() == "tel:$first"
+    }
+    // Without a telephone the numbers stay what they were.
+    let d = ot_phone(OUT_WEB)
+    let _ = ot_says(mut d, "call an ambulance")
+    assert d.glass.draft is .Some(m) && m.live.name == "emergency"
+}
+
+test "outside: another device and a model only get a button, and only a person here can press it" {
+    let d = ot_phone(OUT_WEB | OUT_PHONE)
+    let _ = ot_says(mut d, "Anna's number is 0501234567")
+    d.glass.next_up = NextSteps.new()
+    d.remote = true
+    assert ot_says(mut d, "call Anna") == "Press the button to open it. [call Anna]"
+    assert ot_says(mut d, "call Anna") != "tel:0501234567"
+    d.submit("call Anna")
+    assert d.outward == ""
+    d.remote = false
+    d.powers = d.powers | 1
+    d.glass.next_up = NextSteps.new()
+    d.submit("rabbit zork anna")
+    assert d.outbox.contains("DO call NAME")
+    let _ = std.mem.replace(mut d.outbox, "")
+    d.reply("DO call Anna")
+    assert d.outward == "" && d.glass.next_up.all.len() == 1 && d.glass.next_up.all[0].does == .Out
+    d.submit("rabbit zork page")
+    let _ = std.mem.replace(mut d.outbox, "")
+    d.reply("DO open example.com/?q=secret")
+    assert d.outward == ""
+}
+
+test "outside: a device that can't says so as before" {
+    let d = ot_phone(2)
+    for line in ["call mom", "text mom", "take a photo", "open youtube"] { assert ot_says(mut d, line).contains("can't") }
+    let _ = ot_says(mut d, "Mom's number is 0501234567")
+    assert ot_says(mut d, "call mom") == "This device has no telephone. Mom: 0501234567. Your phone can do it."
+}

@@ -13,12 +13,14 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
@@ -41,9 +43,9 @@ import java.util.concurrent.atomic.AtomicReference;
 final class Core implements Runnable {
     static final String TAG = "Heme";
     static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15;
-    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9;
-    private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192;
-    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096; // powers
+    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9, OPEN = 10;
+    private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192, WANT_OPEN = 16384;
+    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768; // powers
     static final int TEST = -1; // the kernel a test speaks for
     private static final long FOREVER = Long.MAX_VALUE;
 
@@ -72,6 +74,8 @@ final class Core implements Runnable {
         void unlock(int life);
         /** Asks the person for notifications and answers with `mayRing`. */
         void askNotifications();
+        /** Shows an address in the app for it. */
+        void open(String address);
         /** The prompt was tapped. */
         void type();
         /** A call began or ended. Meanwhile the screen stays on, since turning it off hangs up. */
@@ -357,6 +361,11 @@ final class Core implements Runnable {
                 main.postDelayed(() -> { if (host != null) host.askNotifications(); else mayRing(false); }, 2500);
             }
         }
+        if ((want & WANT_OPEN) != 0) {
+            byte[] b = take(OPEN); if (b == null) { revive(); return; }
+            // Only for somebody who looks at Heme: nothing opens over another app.
+            if (shown && b.length > 0) { String at = text(b); main.post(() -> { if (host != null) host.open(at); }); }
+        }
         ringing = (want & RINGING) != 0;
         if (ringing && shown && now - shookAt >= 2500) { shookAt = now; shake(); }
         // Nobody sees this one, and Android already rings for it.
@@ -524,8 +533,12 @@ final class Core implements Runnable {
             | (has.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) ? MICROPHONE : 0)
             | (has.hasSystemFeature(PackageManager.FEATURE_AUDIO_OUTPUT) ? SPEAKER : 0)
             | (lock != null && (Build.VERSION.SDK_INT >= 23 ? lock.isDeviceSecure() : lock.isKeyguardSecure()) ? LOCK : 0)
-            | (Rings.closed(app) ? CLOSED : 0);
+            | (Rings.closed(app) ? CLOSED : 0)
+            | (opens(has, new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")).addCategory(Intent.CATEGORY_BROWSABLE)) ? BROWSER : 0)
+            | (has.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && opens(has, new Intent(Intent.ACTION_DIAL)) ? PHONE : 0)
+            | (opens(has, new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ? CAMERA : 0);
     }
+    private static boolean opens(PackageManager has, Intent i) { return has.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY) != null; }
 
     /** The microphone is open exactly while the kernel listens, so Android's own mark for it tells the truth. */
     private void listen(boolean on, boolean playing) {

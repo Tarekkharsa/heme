@@ -1,0 +1,307 @@
+/// What the device under Heme does better itself: a call, a message, the camera, a page of the web, a map.
+/// Heme only opens that app with everything filled in. The person presses call or send there, so nothing goes
+/// out by itself. Opening is for the person in front of the device: another device that types here, or a model,
+/// only gets a button that this person can press.
+namespace heme
+
+/// Bits of `powers`: the system opens web pages, it has a telephone, it has a camera app and photos.
+pub const OUT_WEB: u32 = 8192
+pub const OUT_PHONE: u32 = 16384
+pub const OUT_CAMERA: u32 = 32768
+/// The tick bit that says an address waits for `heme_open`.
+pub const WANT_OPEN: u32 = 16384
+
+/// Numbers that somebody told, one in a line: "Anna: +971501234567".
+const OUT_NUMBERS: str = "notes/numbers.txt"
+const OUT_LONGEST: u64 = 1900
+
+const OUT_CALL: str = "call |phone |dial |telephone |give a call to |appelle |appeler |telephone a |ruf |rufe |llama a |llama al |llamar a |llama |اتصل ب|اتصل علي |كلم "
+const OUT_TEXT: str = "send a message to |send a text to |send a text message to |send an sms to |text |message |sms |envoie un message a |envoie un sms a |ecris a |schicke eine nachricht an |schick eine nachricht an |sende eine nachricht an |manda un mensaje a |envia un mensaje a |escribe a |ارسل رساله الي |ابعث رساله الي |اكتب رساله الي "
+const OUT_MAIL: str = "send an email to |write an email to |send a mail to |email |mail |envoie un e-mail a |envoie un email a |schreibe eine e-mail an |schreib eine e-mail an |manda un correo a |ارسل بريدا الي "
+/// Between whom it goes to and what it says.
+const OUT_SAYING: str = " saying that | saying | that says | and say that | and say | pour dire que | disant que | mit dem text | dass | diciendo que | que diga | وقل | يقول |: "
+const OUT_FIND: str = "search the web for |search the internet for |search for |google |look up |cherche sur internet |cherche |suche im internet nach |suche nach |busca en internet |busca |ابحث عن "
+const OUT_WAY: str = "directions to |give me directions to |show me the way to |navigate to |how do i get to |map of |show me a map of |itineraire vers |comment aller a |weg nach |wie komme ich nach |wie komme ich zum |wie komme ich zur |como llego a |como ir a |الطريق الي |كيف اصل الي "
+const OUT_PHOTO: str = "take a photo|take a picture|take a selfie|open the camera|camera|record a video|take a video|prends une photo|ouvre l'appareil photo|appareil photo|mach ein foto|offne die kamera|kamera|haz una foto|saca una foto|abre la camara|camara|التقط صوره|افتح الكاميرا|الكاميرا"
+const OUT_PHOTOS: str = "show my photos|my photos|show me my photos|show my pictures|open my photos|mes photos|montre mes photos|meine fotos|zeig mir meine fotos|mis fotos|muestrame mis fotos|صوري"
+
+/// "my mom" is "mom". What stands before a name in the languages above.
+const OUT_SMALL: str = "my the mon ma mes le la les meine meinen meiner mein den die der mi mis el"
+/// Words after "call" and "text" that make it something else.
+const OUT_NOT: str = "a an it me us them him her back for size number numbers bill book board list widget case called named the in on at une un ein eine una"
+
+/// What a line wants of another app.
+enum Outward { Call { who: str }, Text { who: str, words: str }, Mail { to: str, words: str }, Camera, Photos, Find { words: str }, Way { to: str } }
+
+/// The rest of `line` behind a beginning of `n` bytes of `low`, with its own letters when both have as many.
+fn out_rest(line: str, low: str, n: u64) -> str {
+    let a: u64 = 0
+    let b: u64 = 0
+    let skip: u64 = 0
+    let at: u64 = 0
+    for c in low.chars() {
+        if at < n { skip += 1 }
+        at += char_text(c).len()
+        a += 1
+    }
+    for _ in line.chars() { b += 1 }
+    if a != b { return low[n..low.len()].trim().clone() }
+    let out = ""
+    let i: u64 = 0
+    for c in line.chars() {
+        if i >= skip { out.push(char_text(c)) }
+        i += 1
+    }
+    out.trim().clone()
+}
+
+/// What follows the longest beginning of `ways` that the line has.
+fn out_after(line: str, ways: str) -> str {
+    let low = tongue_fold(line)
+    let best: u64 = 0
+    for w in ways.split("|") { if w.len() > best && low.len() > w.len() && low.starts_with(w) { best = w.len() } }
+    if best == 0 { "" } else { out_rest(line, low, best) }
+}
+
+/// Who it goes to and what it says.
+fn out_split(rest: str) -> (str, str) {
+    let low = tongue_fold(rest)
+    let at = low.len()
+    let n: u64 = 0
+    for s in OUT_SAYING.split("|") {
+        let i = low.find(s) ?? low.len()
+        if i < at || i == at && i < low.len() && s.len() > n {
+            at = i
+            n = s.len()
+        }
+    }
+    if at >= low.len() { return (rest.clone(), "") }
+    let words = out_rest(rest, low, at + n)
+    (rest[0..rest.len()].clone().replace(out_rest(rest, low, at), "").trim().clone(), move words)
+}
+
+/// A name as it is looked up, or "" when it is none.
+fn out_who(s: str) -> str {
+    let w: Vec<str> = []
+    for x in shell_words(s) { w.push(moving_bare_word(x)) }
+    while w.len() > 1 && in_list(OUT_SMALL, tongue_fold(w[0])) { let _ = w.remove(0) ?? "" }
+    // "ruf Anna an"
+    if w.len() > 1 && in_list("an please bitte por favor", lower(w[w.len() - 1])) { let _ = w.remove(w.len() - 1) ?? "" }
+    if w.len() == 0 || w.len() > 4 || in_list(OUT_NOT, tongue_fold(w[0])) { return "" }
+    std.text.join(w, " ").trim().clone()
+}
+
+/// A telephone number in its short form, or "". Only digits and a plus in front: with stars and hashes
+/// a number can change the settings of a telephone.
+fn out_number(s: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in tongue_digits(s).trim().chars() {
+        if c >= '0' && c <= '9' {
+            out.push(char_text(c))
+            n += 1
+        }
+        else if c == '+' && out == "" { out.push("+") }
+        else if !(c == ' ' || c == '-' || c == '(' || c == ')' || c == '.' || c == '/' || c == 0xA0 || c == 0x200E || c == 0x202A || c == 0x202C) { return "" }
+    }
+    if n < 3 || n > 15 { "" } else { out }
+}
+
+/// An address for mail, with nothing in it that means more.
+fn out_mailbox(s: str) -> str {
+    let at: u64 = 0
+    for c in s.chars() {
+        if c == '@' { at += 1 }
+        else if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == '+') { return "" }
+    }
+    if at == 1 && s.contains(".") && s.len() < 200 { s.clone() } else { "" }
+}
+
+fn out_escape(s: str) -> str { web_escape(s).replace("+", "%20") }
+
+fn out_wish(line: str) -> Option<Outward> {
+    if line.len() > 600 || line.contains("\n") { return .None }
+    let said = answer_said(line)
+    if in_list_of(OUT_PHOTO, said) { return .Some(.Camera) }
+    if in_list_of(OUT_PHOTOS, said) { return .Some(.Photos) }
+    let bare = line.trim().clone()
+    for lead in ["can you ", "could you ", "please "] { if lower(bare).starts_with(lead) { bare = bare[lead.len()..bare.len()].trim().clone() } }
+    let mail = out_split(out_after(bare, OUT_MAIL))
+    if out_mailbox(mail.0) != "" { return .Some(.Mail { to: mail.0, words: mail.1 }) }
+    let text = out_split(out_after(bare, OUT_TEXT))
+    if out_who(text.0) != "" { return .Some(.Text { who: out_who(text.0), words: text.1 }) }
+    let call = out_after(bare, OUT_CALL)
+    if out_number(call) != "" { return .Some(.Call { who: call }) }
+    if out_who(call) != "" { return .Some(.Call { who: out_who(call) }) }
+    let find = out_after(bare, OUT_FIND)
+    if find != "" { return .Some(.Find { words: find }) }
+    let way = out_after(bare, OUT_WAY)
+    if way != "" { return .Some(.Way { to: way.replace("?", "").trim() }) }
+    .None
+}
+
+// Numbers
+
+/// "Anna's number is 050 123 4567", "le numéro de Papa est 06…": whose, and which. Two "" when it is no such line.
+fn out_told(line: str) -> (str, str) {
+    if line.len() > 200 { return ("", "") }
+    let low = tongue_fold(line)
+    let at = low.len()
+    let i: u64 = 0
+    for c in low.chars() {
+        if at == low.len() && (c == '+' || c >= '0' && c <= '9' || c >= 0x660 && c <= 0x669) { at = i }
+        i += char_text(c).len()
+    }
+    if at >= low.len() { return ("", "") }
+    let number = out_number(low[at..low.len()])
+    if number.len() < 5 { return ("", "") }
+    let who = out_whose(out_front(line, low, at))
+    if who == "" { ("", "") } else { (who, number) }
+}
+
+/// The part of `line` before byte `n` of `low`.
+fn out_front(line: str, low: str, n: u64) -> str {
+    let rest = out_rest(line, low, n)
+    let t = line.trim().clone()
+    if rest != "" && t.len() > rest.len() && t.ends_with(rest) { t[0..t.len() - rest.len()].clone() } else { low[0..n].clone() }
+}
+
+const OUT_FILLER: str = "number numero nummer رقم my the save is of for telephone phone mobile mobil le la de du est die von meine meiner mein ist el es mi هو هاتف what what's whats quel wie lautet cual ما : ="
+
+/// Whose number a line speaks of, or "".
+fn out_whose(words: str) -> str {
+    let speaks = false
+    let name: Vec<str> = []
+    for w in shell_words(words.replace(":", " ").replace("?", " ").replace("’", "'")) {
+        let low = tongue_fold(w)
+        if in_list("number numero nummer telefonnummer handynummer رقم", low) { speaks = true }
+        else if in_list(OUT_FILLER, low) || low == "telefonnummer" || low == "handynummer" {}
+        else if low.ends_with("'s") && w.len() > 2 { name.push(w[0..w.len() - 2].clone()) }
+        else if low.starts_with("d'") && w.len() > 2 { name.push(w[2..w.len()].clone()) }
+        else { name.push(w.clone()) }
+    }
+    if !speaks || name.len() == 0 || name.len() > 4 { "" } else { std.text.join(name, " ") }
+}
+
+fn Desk.out_number_of(d: Desk, who: str) -> (str, str) {
+    let want = tongue_fold(who)
+    let .Some(f) = file_at(d.store.files, OUT_NUMBERS) else { return ("", "") }
+    for l in f.text.split("\n") {
+        let cut = l.find(":") ?? l.len()
+        if cut >= l.len() || tongue_fold(l[0..cut].trim()) != want { continue }
+        return (l[0..cut].trim().clone(), out_number(l[cut + 1..l.len()]))
+    }
+    ("", "")
+}
+
+fn Desk.out_keep(mut d: Desk, who: str, number: str) {
+    let out: Vec<str> = []
+    let old = if file_at(d.store.files, OUT_NUMBERS) is .Some(f) { f.text.clone() } else { "" }
+    for l in old.split("\n") { if l.trim() != "" && tongue_fold(l[0..l.find(":") ?? l.len()].trim()) != tongue_fold(who) { out.push(l.clone()) } }
+    out.push("${clipped(who.replace(":", " "), 60)}: $number")
+    d.store.write(d.time(), "you", OUT_NUMBERS, "${std.text.join(out, "\n")}\n")
+}
+
+// Doing it
+
+/// Opens `at` in the app for it, or offers a button when it wasn't the person here who asked.
+fn Desk.goes_out(mut d: Desk, at: str, say: str, button: str) {
+    if at.len() > OUT_LONGEST {
+        d.glass.answer = [Line { text: "That is too long for one message.", tone: 4 }]
+        return
+    }
+    if d.remote || d.glass.meaning_done {
+        d.glass.answer = [Line { text: "Press the button to open it.", tone: 0 }]
+        d.offer([NextUp { say: button.clone(), line: at.clone(), does: .Out }], "")
+        return
+    }
+    d.outward = at.clone()
+    d.glass.answer = [Line { text: say.clone(), tone: 0 }]
+}
+
+/// The buttons in an emergency. Nothing is dialled before one is pressed, and then once more on the telephone.
+fn Desk.out_help(mut d: Desk) {
+    // In the Americas it is 911. Mobile phones know 112 almost everywhere.
+    let first = if d.zone >= -600 && d.zone <= -240 { "911" } else { "112" }
+    let second = if first == "112" { "911" } else { "112" }
+    d.glass.answer = [Line { text: "Press to call $first now. Say where you are first.", tone: 4 }, Line { text: "Britain 999. Emirates: ambulance 998, police 999.", tone: 1 }]
+    d.offer([NextUp { say: "call $first", line: "tel:$first", does: .Out }, NextUp { say: "call $second", line: "tel:$second", does: .Out }], "")
+}
+
+/// A line at the prompt. Answers whether it was for an app of the device or about a number.
+pub fn Desk.outside_hears(mut d: Desk, line: str) -> bool {
+    let told = out_told(line)
+    if told.0 != "" {
+        d.out_keep(told.0, told.1)
+        d.glass.answer = [Line { text: "Kept, for all your devices: ${told.0}, ${told.1}.", tone: 0 }]
+        if d.powers & OUT_PHONE != 0 { d.offer([NextUp { say: "call ${clipped(told.0, 20)}", line: "tel:${told.1}", does: .Out }], "") }
+        return true
+    }
+    let low = tongue_fold(line)
+    for ask in ["what is ", "what's ", "show ", "quel est ", "wie ist ", "wie lautet ", "cual es ", "ما "] {
+        if !low.starts_with(ask) { continue }
+        let who = out_whose(line)
+        let (name, number) = d.out_number_of(who)
+        if number == "" { continue }
+        d.glass.answer = [Line { text: "$name: $number", tone: 0 }]
+        if d.powers & OUT_PHONE != 0 { d.offer([NextUp { say: "call ${clipped(name, 20)}", line: "tel:$number", does: .Out }], "") }
+        return true
+    }
+    let .Some(wish) = out_wish(line) else { return false }
+    match wish {
+        .Call { who } => d.out_person(who, "", false)
+        .Text { who, words } => d.out_person(who, words, true)
+        .Mail { to, words } => {
+            if d.powers & OUT_WEB == 0 { return false }
+            d.goes_out("mailto:$to${if words == "" { "" } else { "?body=${out_escape(words)}" }}", "The mail to $to is ready. You send it there.", "write to ${clipped(to, 24)}")
+            true
+        }
+        .Camera => d.out_app("camera:", "open the camera")
+        .Photos => d.out_app("photos:", "open my photos")
+        .Find { words } => {
+            if d.powers & OUT_WEB == 0 || d.web_lender() is .Some(_) { return false }
+            d.goes_out("https://duckduckgo.com/?q=${web_escape(words)}", "Looking on the web for ${clipped(words, 60)}.", "look on the web")
+            true
+        }
+        .Way { to } => {
+            if d.powers & (OUT_WEB | OUT_PHONE) == 0 { return false }
+            let at = if d.powers & OUT_PHONE != 0 { "geo:0,0?q=${out_escape(to)}" } else { "https://www.openstreetmap.org/search?query=${out_escape(to)}" }
+            d.goes_out(at, "The map shows ${clipped(to, 60)}.", "open the map")
+            true
+        }
+    }
+}
+
+fn Desk.out_app(mut d: Desk, at: str, button: str) -> bool {
+    if d.powers & OUT_CAMERA == 0 { return false }
+    d.goes_out(at, "The app of this device has it.", button)
+    true
+}
+
+/// A call or a message to a person or a number.
+fn Desk.out_person(mut d: Desk, who: str, words: str, text: bool) -> bool {
+    let (name, number) = d.out_number_of(who)
+    let given = out_number(who)
+    if number == "" && given != "" {
+        name = given.clone()
+        number = given
+    }
+    if d.powers & OUT_PHONE == 0 {
+        if number == "" || name == number { return false }
+        d.glass.answer = [Line { text: "This device has no telephone. $name: $number. Your phone can do it.", tone: 0 }]
+        return true
+    }
+    if number == "" {
+        // Written once, it is known on every device. It stands in the line already, so only the digits are missing.
+        d.glass.answer = [Line { text: "I don't know the number yet. Write it here once, and I keep it.", tone: 0 }]
+        d.offer([NextUp { say: "open the telephone", line: "tel:", does: .Out }], "")
+        if !d.remote { d.glass.line = "${ask_capital(who)}'s number is " }
+        return true
+    }
+    if text { d.goes_out("sms:$number${if words == "" { "" } else { "?body=${out_escape(words)}" }}", "The message to $name is ready. You send it there.", "write to ${clipped(name, 20)}") }
+    else { d.goes_out("tel:$number", "The telephone has the number of $name. Press call there.", "call ${clipped(name, 20)}") }
+    true
+}
+
+/// The address that waits for the body, once.
+pub fn Desk.outward_take(mut d: Desk) -> str { std.mem.replace(mut d.outward, "") }

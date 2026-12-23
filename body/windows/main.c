@@ -206,6 +206,7 @@ void beat(void) {
   if (STILL && want & WANT_JOB) jobs_take();
   if (STILL) { sound_listen(want & WANT_LISTEN); sound_play(want & WANT_PLAY); }
   if (STILL) ring(want & RINGING);
+  if (STILL && want & WANT_OPEN && ok(kernel_open(&K, &len)) && len && !hands_off && IsWindowVisible(window)) hands_open((const char*)kernel_at(&K, K.buf), len);
   if (STILL && want & WANT_OFF) { save_now(); quit(0); }
   if (STILL && !quiet) window_letters();
   if (STILL) ok(kernel_rest(&K, &rest));
@@ -394,7 +395,7 @@ __attribute__((used)) void start(void) {
   }
   if (raised && level >= SECURITY_MANDATORY_HIGH_RID && !hands_off) hands_off = "Heme runs as administrator there, so its hands are off. Start it normally to use them.";
   sapi = !voice_command && speak_can();
-  K.powers = (quiet ? 0 : POWER_LETTERS) | (model_command != 0) | (no_net ? 0 : 2) | (ears_command ? 4 : 0) | (voice_command || sapi ? 8 : 0) | (hands_off ? 0 : 16) | (sound_has(true) ? 32 : 0) | (sound_has(false) ? 64 : 0);
+  K.powers = (quiet ? 0 : POWER_LETTERS) | (model_command != 0) | (no_net ? 0 : 2) | (ears_command ? 4 : 0) | (voice_command || sapi ? 8 : 0) | (hands_off ? 0 : 16) | (hands_off ? 0 : POWER_WEB) | (sound_has(true) ? 32 : 0) | (sound_has(false) ? 64 : 0);
   K.hub = hub; K.cols = 100; K.rows = 30;
   window_make();
   uint64_t at = (uint64_t)(uintptr_t)window; WriteFile(lock, &at, 8, &n, 0);

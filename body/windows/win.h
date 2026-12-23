@@ -107,6 +107,7 @@ void lines_only(char* s, size_t* n); /* CR LF to LF */
 extern bool commands_allowed;
 extern const char* hands_off;        /* why there are none, or 0 */
 char* hands_offers(void);
+void hands_open(const char* address, size_t len); /* what the kernel wants shown in another program */
 /* Carries out one `do` record. Answers a new text for the person. */
 char* hands_do(char* json, bool* good);
 

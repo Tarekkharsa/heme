@@ -25,6 +25,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **Your devices are a circle.** One link or QR code joins a device. What you make is on all of them. Everything between them
   is sealed, so the hub that passes it on can't read it. No account.
 - **One device lends to another.** A browser without a model uses your computer's. A phone without the net borrows it.
+- **It uses what your phone already has.** "Call Anna", "text Anna saying on my way", "take a photo", "directions to the station": the phone's
+  own app opens with everything filled in, and you press call or send. Heme never does that by itself.
 - **Say it in your language.** An AI understands the sentences that Heme's own rules don't, and answers questions. A small one can run on
   your own computer, for all your devices, so nothing you say leaves them. Claude is there if you choose it. Without any AI Heme still works.
 - **Your voice, their hands.** Hold a button on the phone and say "open Firefox on my computer". You allow each device once, at the

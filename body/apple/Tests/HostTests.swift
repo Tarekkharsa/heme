@@ -403,6 +403,13 @@ final class PartTests: XCTestCase {
         XCTAssertEqual(Words.spoken("weather"), "weather")
         XCTAssertEqual(Words.screen("\u{1b}[1;2H\u{1b}[38;2;1;2;3mab\u{1b}[2;1Hc", cols: 4, rows: 2), " ab\nc")
     }
+    func testAddressesOfOtherApps() {
+        XCTAssertEqual(Words.address("tel:+971501234567")?.absoluteString, "tel:+971501234567")
+        XCTAssertEqual(Words.address("sms:123?body=on%20my%20way")?.absoluteString, "sms:123&body=on%20my%20way")
+        XCTAssertEqual(Words.address("geo:0,0?q=Dubai%20Mall")?.absoluteString, "https://maps.apple.com/?q=Dubai%20Mall")
+        XCTAssertEqual(Words.address("https://example.org/a?b=c")?.absoluteString, "https://example.org/a?b=c")
+        for bad in ["", "tel:", "file:///etc/hosts", "javascript:alert(1)", "http://example.org", "https://a b", "camera:"] { XCTAssertNil(Words.address(bad), bad) }
+    }
     func testStrainAndBattery() {
         let states: [ProcessInfo.ThermalState] = [.nominal, .fair, .serious, .critical]
         XCTAssertEqual(states.map(Strain.heat), [0, 40, 75, 95])

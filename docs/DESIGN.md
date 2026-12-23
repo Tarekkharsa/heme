@@ -216,6 +216,7 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_strain(h, cpu, memory, heat)` | 0 to 100 each: how much this device suffers. About every 10 seconds while it is awake anyway, see "Who does what" |
 | `heme_rings(h, out)` | what rings and what will, see "Rings". Ask when tick says RINGS (8192) |
 | `heme_rang(h, line)` | `done KEY AT`, `later KEY AT`, `rang KEY AT`, `why` or `no`, see "Rings" |
+| `heme_open(h, out)` | an address for another app, see "The apps that are there already". Ask when tick says OPEN (16384) |
 | `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
 
 `heme_key(h, code, mods)`: a character is sent as its Unicode number, and a key without one as a number from 0x10000 to 0x100FF
@@ -225,7 +226,7 @@ start the microphone. The kernel takes the bit with any character, and every oth
 
 `heme_paint(h, px, stride, scale, mode)`: `scale` 1 to 6 are cells of 10x20 pixels times that; from 10 to 64 it is the width of a cell, which is twice as high.
 
-Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 4096, RINGS 8192. The others are with what they belong to.
+Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 4096, RINGS 8192, OPEN 16384. The others are with what they belong to.
 
 A body whose model failed replies `FAIL ` and one line that says why, best the model program's own. The person sees it, also on a
 device that only borrowed the model.
@@ -298,6 +299,32 @@ what could hide or turn text. It needs no right, since it can only call the pers
 What each body does: Android `docs/ANDROID.md`, Apple `docs/APPLE.md`. A page adds a notification, if allowed, and the name of its tab; while it is closed nothing
 rings. A terminal without a speaker rings its bell. Windows adds a note at the tray. The session wakes a dark screen. A computer that starts straight into Heme shows the card, and has no sound.
 
+## The apps that are there already
+
+A phone can call, write messages, take pictures and show maps better than Heme will soon. So on top of another
+system Heme uses those apps: "call Anna", "text Anna saying on my way", "write to a@b.example", "open wikipedia.org",
+"directions to Dubai Mall", "take a photo", "my photos". `core/outside.blood` turns the sentence into an address, the
+body opens it.
+
+| Address | Opens |
+| --- | --- |
+| `tel:NUMBER`, `tel:` | the telephone with the number typed in, or empty |
+| `sms:NUMBER?body=TEXT` | the message, written |
+| `mailto:ADDRESS?body=TEXT` | the letter, written |
+| `https://...` | the page |
+| `geo:0,0?q=PLACE` | the map; without a telephone it is a page of OpenStreetMap |
+| `camera:`, `photos:` | those apps |
+
+- **The person sends.** Nothing is called, sent or bought by Heme: the last press is always in the other app. So Heme
+  needs no permission for calls, messages, contacts or the camera.
+- **Only for who is there.** Asked from another device, or by a model, the line becomes a button that only the person in
+  front of the device can press.
+- **Numbers.** "Anna's number is 050 123 4567" is kept in `notes/numbers.txt`, for the whole circle. A number is digits
+  and a plus: stars and hashes could change the settings of a telephone.
+- **Emergencies.** On a telephone the answer is two buttons, 112 and 911, the one for this part of the world first.
+- **For the body.** Open these kinds and no others, only while Heme is in sight, and say so when there is no app for it.
+  A browser opens other apps only shortly after a press, so what was spoken there waits for one more.
+
 ## Who does what
 
 One steward for all devices of a person (`core/steward.blood`), so that each gives its best and none is worn out. `work` in a shell shows it.
@@ -356,7 +383,8 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 
 Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock,
 256 guests, 512 can look at an old system, 1024 lends a web browser, 2048 can make its letters larger,
-4096 the system under it also rings what the kernel lists when Heme is closed.
+4096 the system under it also rings what the kernel lists when Heme is closed,
+8192 it opens web pages, 16384 it has a telephone, 32768 it has a camera app and photos.
 
 Helper programs (the terminal body starts them, each without a shell):
 
