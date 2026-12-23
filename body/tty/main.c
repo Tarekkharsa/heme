@@ -132,6 +132,7 @@ static const char help[] =
   "  --hands COMMAND    called with offers, do or needs as its last word\n"
   "  --mic COMMAND      raw 16-bit sound out, one channel, 16000 a second:\n"
   "                     'arecord -q -t raw -f S16_LE -r 16000 -c 1'\n"
+  "  --bring PATH       looks at the old system for Heme: PATH finds|bring|shelf (bring/heme-bring)\n"
   "  --speaker COMMAND  raw 16-bit sound in, one channel, 24000 a second:\n"
   "                     'aplay -q -t raw -f S16_LE -r 24000 -c 1'\n\n"
   "  HEME_JOIN=LINK heme    join the circle of an invitation. There is also --join LINK, but other\n"
@@ -159,9 +160,9 @@ static void terminal(void) {
 }
 
 static bool helper(const char* option, const char* command) {
-  static const char* const names[PROGRAMS] = {"--ears", "--voice", "--hands", "--mic", "--speaker"};
+  static const char* const names[PROGRAMS] = {"--ears", "--voice", "--hands", "--mic", "--speaker", "--bring"};
   for (int i = 0; i < PROGRAMS; i++) if (same(option, names[i])) {
-    if (!program_set(i, command, 0)) { say(option); say(": there is no program "); say(command); say("\n"); quit(2); }
+    if (!program_set(i, command, i == BRING ? "" : 0)) { say(option); say(": there is no program "); say(command); say("\n"); quit(2); }
     return true;
   }
   return false;
@@ -194,7 +195,7 @@ __attribute__((used)) void start_c(long* sp) {
   bool web = !no_net && net_find(net ? net : "curl");
   if (net && !no_net && !web) { say("--net: there is no program "); say(net); say("\n"); quit(2); }
   K.name = "Linux " ARCH; K.powers = (model_command != 0) | (web ? 2 : 0);
-  for (int i = 0; i < PROGRAMS; i++) if (program_known(i)) K.powers |= 4u << i;
+  for (int i = 0; i < PROGRAMS; i++) if (program_known(i)) K.powers |= i == BRING ? 512 : 4u << i;
   K.zone = (int32_t)(offset() / 60);
   if (test) {
     uint64_t h, a = clock_ms(1); char line[120];

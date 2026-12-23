@@ -117,6 +117,25 @@ One JSON record per line from the `offers` helper: `{"name","risk","about","args
 - A wrong line is left out and called out. Of two actions with the same name neither counts.
 - An argument named `secret` or `password` is whole on the card and dots in every record and on the computer's screen.
 
+## Shelves
+
+Looking into shared folders (`docs/BRING.md`) needs more room and more questions than deeds have. So a deed only opens the door:
+
+1. A computer that has shelves offers `open-shelves`, risk `look`. A device does it like any deed: signed, checked against the level, sealed.
+2. The result is a fresh key of 32 bytes, as hex. It is never shown and never written down. A new one replaces the old one.
+3. Every question goes as `Link.ask` kind `shelf`, text `N\n` + base64, and is answered with status 200 and base64. Both are sealed with
+   ChaCha20-Poly1305. The keys are HMAC-SHA-256 of the given key over `heme shelf 1 ask` and `heme shelf 1 answer`. The nonce is N, and both
+   ids with their lengths, sender first, are bound to it. Inside an answer the first byte is the status, then comes the JSON.
+4. N grows with each question. The computer ignores a number it has seen or passed.
+5. Without a good key the computer answers status 0 and `key`, whoever asks. The phone then does the deed again and repeats the question.
+
+The computer forgets the key after 30 minutes without a question, and at once when hands go off, the device is forgotten, its level
+is taken away or its signing key changes. What is under way then gets no answer. Any level is enough, because shelves can only be read.
+
+A hostile member of the circle can hold these messages back, or send `key` to make the phone ask for another one. It sees who
+looks, when, and how much. It can't look itself, read a name or a file, change an answer, or play an old question again.
+Unlike with deeds, one key serves many questions: somebody who takes it out of a running device can read what was sent with it.
+
 ## Limits
 
 | | |

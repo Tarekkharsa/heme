@@ -69,6 +69,8 @@ It knows a few hundred programs. When it doesn't know one, it says so and doesn'
 It looks at the names of programs and folders, and at how many notes, dates, contacts and bookmarks there are. It never looks for
 passwords, messages or the pages you visited.
 
+Say "what about my programs?" to see the list, and "my files" to look into the folders you share.
+
 ## Habits
 
 If you ask for the same thing at about the same time on four days of a week, or on the same weekday three weeks running, Heme offers once

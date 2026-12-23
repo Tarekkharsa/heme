@@ -275,6 +275,11 @@ def helper_words():
     t = Fake("--no-net", "--hands", fails); t.order("bigjob do 3000000"); check("one that ends early says why", t.log(r"^job 1 0 size=\d+ sum=\d+ no such window$"), t.seen())
     t.order("job offers"); check("or how", t.log(r"^job 2 0 .*ended with code 7"), t.seen()); t.end()
     r = subprocess.run([HEME, "--ears", "no-such-helper x"], capture_output=True, text=True); check("a missing helper is an error", r.returncode == 2 and "no-such-helper" in r.stdout, r)
+def old_system():
+    s = script("bring here", f"""case $1 in finds) echo "$# finds";; bring) cat; echo; echo gone >&2; exit 1;; shelf) q=$(cat); echo '{{"why":"no"}}'; echo complaint >&2; [ "$q" = fine ];; esac""")
+    t = Fake("--no-net", "--bring", s); check("looking at an old system is a power", " powers=512 " in t.lines(), t.seen())
+    t.order("job finds"); check("finds", t.log(r"^job 1 200 .* 1 finds~$"), t.seen()); t.order("job bring x"); check("a find that can't be brought says why", t.log(r"^job 2 0 .* gone$"), t.seen())
+    t.order("job shelf fine"); check("a shelf answers", t.log(r'^job 3 200 .* {"why":"no"}~$'), t.seen()); t.order("job shelf bad"); check("a refusal is its answer, not its complaint", t.log(r'^job 4 0 .* {"why":"no"}~$'), t.seen()); t.end()
 def helper_hangs():
     s = script("stubborn", f"trap '' TERM; echo $$ >> {d}/$1.pid; (trap '' TERM; echo $(exec sh -c 'echo $PPID') >> {d}/$1.pid; while :; do sleep 1; done) & while :; do sleep 1; done")
     t = Fake("--no-net", "--hands", s); a = time.time(); t.order("job offers"); t.order("job offers")
@@ -323,7 +328,7 @@ def quiet():
 def guarded(f):
     try: f()
     except Exception: check(f.__name__, False, traceback.format_exc())
-threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_model, real_broken_model, start, keys, ends, link, names, net, net_stub, net_slow, model, helpers, helper_words, helper_hangs, microphone, speaker, quiet)]
+threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_model, real_broken_model, start, keys, ends, link, names, net, net_stub, net_slow, model, helpers, helper_words, old_system, helper_hangs, microphone, speaker, quiet)]
 for t in threads: t.start()
 for t in threads: t.join()
 shutil.rmtree(d, ignore_errors=True); print("failed:", bad); sys.exit(bad > 0)

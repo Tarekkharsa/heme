@@ -14,7 +14,7 @@ enum { M_SHIFT = 1, M_CTRL = 2, M_ALT = 4, M_SUPER = 8 };
 typedef struct {
   /* Given by the body. */
   uint8_t* arena; size_t arena_size;   /* the kernel's whole world: its linear memory */
-  const char* name; uint32_t cols, rows; uint32_t powers; /* 1 a model answers, 2 the net answers, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock, 256 guests */
+  const char* name; uint32_t cols, rows; uint32_t powers; /* 1 a model answers, 2 the net answers, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock, 256 guests, 512 can look at an old system */
   uint8_t* saved; size_t saved_cap;    /* the newest ledger, so a crash can restart from it */
   uint8_t seed[32]; bool seeded;       /* true randomness; without it there is no circle */
   int32_t zone;                        /* minutes east of UTC */

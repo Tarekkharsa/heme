@@ -1,0 +1,335 @@
+/// File shelves between devices. `shelf.blood` has the panel (`Nook`) and the door before the files
+/// (`NookDoor`); this puts the circle, the hands and the helper between them.
+///
+/// A question of the circle only proves that its sender knows the circle's secret, not which device it
+/// is, and answers here are a person's files. So a shelf is only opened to a device that a person allowed
+/// in hands, and that is proven like a deed: the device asks for the deed "open-shelves", which hands
+/// signs and seals, and its result is a fresh key. Every question and answer is sealed with that key, so
+/// nobody else in the circle can ask, read, change or repeat one. docs/HANDS.md has the exact form.
+namespace heme
+
+const SHELF_DEED: str = "open-shelves"
+/// A key nobody used for this long is worth nothing.
+const SHELF_AGE: u64 = 1_800_000
+const SHELF_WAIT: u64 = 20_000
+/// The most that still fits in one answer of the circle after sealing.
+const SHELF_MOST: u64 = 196_000
+
+/// A key between two devices. At the door, `who` is the signing key it was given to and `last` the
+/// highest number used; at the asking end `last` is the number of the newest question.
+struct ShelfLock { peer: str, key: [u8; 32], who: [u8; 32], last: u64, until: u64 }
+/// A question that waits for a key.
+struct ShelfWait { id: u64, to: str, text: str, until: u64 }
+/// A question on its way: `link` is the circle's number for it, `id` ours.
+struct ShelfAsk { link: u64, wait: ShelfWait, n: u64 }
+/// A question at the door that has no answer yet.
+struct ShelfOpen { peer: str, id: u64, n: u64 }
+
+pub struct ShelfDesk {
+    nook: Nook, door: NookDoor, peers: str
+    ids: u64, waits: Vec<ShelfWait>, asks: Vec<ShelfAsk>, got: Vec<ShelfLock>
+    /// Who was asked for a key, and until when an answer is awaited.
+    keys: Vec<(str, u64)>
+    given: Vec<ShelfLock>, opens: Vec<ShelfOpen>
+    /// How many folders this device shares, and when to ask again.
+    count: u64, count_at: u64
+}
+
+pub fn ShelfDesk.new() -> ShelfDesk {
+    ShelfDesk { nook: Nook.new(), door: NookDoor.new(), peers: "?", ids: 0, waits: [], asks: [], got: [], keys: [], given: [], opens: [], count: 0, count_at: 0 }
+}
+
+// Sealing
+
+/// A key for each direction, so that a question can't come back as an answer.
+fn shelf_lock(key: [u8; 32], answer: bool) -> [u8; 32] { std.crypto.hmac_sha256(key, std.bytes.of_str(if answer { "heme shelf 1 answer" } else { "heme shelf 1 ask" })) }
+
+fn shelf_ends(from_: str, to: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    put_text(mut b, from_)
+    put_text(mut b, to)
+    b.into_vec()
+}
+
+/// Each number is used once in each direction, so no key and number ever meet two texts.
+fn shelf_seal(key: [u8; 32], answer: bool, from_: str, to: str, n: u64, plain: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_seal(shelf_lock(key, answer), link_nonce(n), shelf_ends(from_, to), plain, mut out) catch { std.crypto.AeadSealError.InputTooLong => return "" }
+    std.enc.base64_str(out.view_of(), .Standard)
+}
+
+fn shelf_unseal(key: [u8; 32], answer: bool, from_: str, to: str, n: u64, text: str) -> Option<Vec<u8>> {
+    let raw = decode64(text)?
+    let out = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_open(shelf_lock(key, answer), link_nonce(n), shelf_ends(from_, to), raw, mut out) catch { std.crypto.AeadOpenError.BadTag | std.crypto.AeadOpenError.InputTooLong => return .None }
+    .Some(out.into_vec())
+}
+
+fn shelf_why(why: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"why\":")
+    std.json.push_str(mut b, why)
+    b.push_str("}")
+    b.to_str() ?? ""
+}
+
+// At the computer that has the files
+
+/// The signing key of a device that may look here now, or none.
+fn Desk.shelf_allows(d: Desk, peer: str) -> Option<[u8; 32]> {
+    if !d.far.hands.on || d.powers & SETTLE_LOOK == 0 { return .None }
+    let i = d.far.hands.trusted_at(peer)?
+    if d.far.hands.trusted[i].level == .None { .None } else { .Some(d.far.hands.trusted[i].key) }
+}
+
+/// Hands says that this is really that device and that a person allowed it. The key travels as the
+/// deed's result, which only that device can open.
+pub fn Desk.shelf_give(mut d: Desk, peer: str, deed: u64) {
+    let .Some(who) = d.shelf_allows(peer) else {
+        d.far.hands.finished(deed, false, "no folders are shared here", d.now)
+        return
+    }
+    let key = d.far.hands.draw()
+    d.settle.shelf.given.retain { l => l.peer != peer }
+    // Answers that are still being made belong to the old key.
+    d.settle.shelf.opens.retain { o => o.peer != peer }
+    d.settle.shelf.door.shut(peer)
+    d.settle.shelf.given.push(ShelfLock { peer: peer.clone(), key, who, last: 0, until: d.now + SHELF_AGE })
+    d.far.hands.finished(deed, true, hex(key, 32), d.now)
+}
+
+/// A question of kind "shelf".
+pub fn Desk.shelf_asked(mut d: Desk, from_: str, id: u64, text: str) {
+    let nl = text.find("\n") ?? 0
+    let n = std.num.parse_u64(text[0..nl]) ?? 0
+    let who = d.shelf_allows(from_)
+    for i in 0..d.settle.shelf.given.len() {
+        let l = d.settle.shelf.given[i]
+        if l.peer != from_ || d.now >= l.until { continue }
+        let .Some(key) = who else { break }
+        if !hands_same(key, l.who) { break }
+        // An old number is a question that somebody plays again.
+        if n <= l.last || n > 0xFFFF_FFFF { return }
+        let .Some(raw) = shelf_unseal(l.key, false, from_, d.link.id(), n, text[nl..].trim()) else { break }
+        d.settle.shelf.given[i].last = n
+        d.settle.shelf.given[i].until = d.now + SHELF_AGE
+        d.settle.shelf.opens.push(ShelfOpen { peer: from_.clone(), id, n })
+        d.settle.shelf.door.receive(from_, d.peer_name(from_), id, std.text.from_utf8_lossy(raw.view_of()), true, d.now)
+        for note in d.settle.shelf.door.take_notes() { d.far_note(note, false) }
+        return
+    }
+    // Says nothing about who is allowed. A device that is gets a new key and asks again.
+    d.link.answer(from_, id, 0, "key")
+}
+
+fn Desk.shelf_reply(mut d: Desk, r: NookReply) {
+    if r.to == d.far_id() {
+        let _ = d.settle.shelf.nook.answered(r.id, r.status, r.text, d.now)
+        return
+    }
+    let n: u64 = 0
+    for o in d.settle.shelf.opens { if o.peer == r.to && o.id == r.id { n = o.n } }
+    d.settle.shelf.opens.retain { o => !(o.peer == r.to && o.id == r.id) }
+    if n == 0 { return }
+    for l in d.settle.shelf.given {
+        if l.peer != r.to { continue }
+        let big = r.text.len() > SHELF_MOST
+        let b = std.bytes.Bytes.new()
+        b.push_byte(if big { NOOK_NO.to_u8() } else { r.status.to_u8() })
+        b.push_str(if big { shelf_why("that is too much for one answer") } else { r.text })
+        d.link.answer(r.to, r.id, 200, shelf_seal(l.key, true, d.link.id(), r.to, n, b.view_of()))
+        return
+    }
+}
+
+/// Closes the door for whoever may not look any more, at once and whatever is under way.
+fn Desk.shelf_guard(mut d: Desk) {
+    let gone: Vec<str> = []
+    for l in d.settle.shelf.given {
+        let good = false
+        if d.shelf_allows(l.peer) is .Some(key) { good = hands_same(key, l.who) && d.now < l.until }
+        if !good { gone.push(l.peer.clone()) }
+    }
+    for g in gone {
+        d.settle.shelf.given.retain { l => l.peer != g }
+        d.settle.shelf.opens.retain { o => o.peer != g }
+        d.settle.shelf.door.shut(g)
+    }
+}
+
+pub fn Desk.shelf_done(mut d: Desk, job: u64, ok: bool, text: str) { d.settle.shelf.door.finished(job, ok, text, d.now) }
+
+pub fn Desk.shelf_counted(mut d: Desk, ok: bool, text: str) {
+    if !ok { return }
+    if nook_read_shelves(text) is .Some(l) { d.settle.shelf.count = l.items.len() }
+}
+
+// At the device that looks
+
+/// Who offers shelves to this device, itself included.
+fn Desk.shelf_peers(d: Desk) -> Vec<NookPeer> {
+    let out: Vec<NookPeer> = []
+    if d.powers & SETTLE_LOOK != 0 { out.push(NookPeer { id: d.far_id(), name: d.link.name.clone(), here: true }) }
+    for h in d.far.hands.hosts {
+        if hands_find_offer(h.offers, SHELF_DEED) is .None { continue }
+        for p in d.link.peers() { if p.id == h.id { out.push(NookPeer { id: h.id.clone(), name: p.name.clone(), here: p.here }) } }
+    }
+    out
+}
+
+/// Opens the panel, at one device when it is named.
+pub fn Desk.shelf_open(mut d: Desk, name: str) {
+    // A device that types here could keep a file, and so have it copied into the circle.
+    if d.only_here() { return }
+    let peers = d.shelf_peers()
+    let at: Option<str> = .None
+    let want = lower(name)
+    for p in peers {
+        if lower(p.name) == want || peers.len() == 1 && ask_listed("computer laptop desktop pc الكمبيوتر", want.replace("my ", "").replace("the ", "")) { at = .Some(p.id.clone()) }
+        if p.id == d.far_id() && comfort_is(want, "this|this device|this computer|here|هذا الجهاز") { at = .Some(p.id.clone()) }
+    }
+    if peers.len() == 0 && name == "" {
+        d.settle_show(d.settle_word("settle.shelf.none"), 6)
+        return
+    }
+    if name != "" && at is .None {
+        d.settle_show(d.settle_word("settle.shelf.none.name").replace("{name}", moving_one_line(name, 60)), 6)
+        return
+    }
+    d.settle.shelf.nook.set_peers(peers, d.now)
+    d.settle.shelf.count_at = 0
+    d.settle_open(.Shelves)
+    if at is .Some(id) { d.settle.shelf.nook.go_to(id, d.now) }
+    else if d.settle.shelf.nook.place() == .Peers && peers.len() == 1 { d.settle.shelf.nook.go_to(peers[0].id, d.now) }
+}
+
+fn Desk.shelf_key(mut d: Desk, code: u32, mods: u32) {
+    if d.only_here() { return }
+    if !d.settle.shelf.nook.key(code, mods, d.now) && code is ESC | LEFT | BACK { d.over = .None }
+}
+
+fn Desk.shelf_draw(mut d: Desk, a: Rect, t: Theme) {
+    d.settle.shelf.nook.touch = d.by_finger() && !d.tiny()
+    d.settle.shelf.nook.draw(mut d.grid, a, t, true)
+}
+
+fn Desk.shelf_send(mut d: Desk, w: ShelfWait) -> bool {
+    for i in 0..d.settle.shelf.got.len() {
+        if d.settle.shelf.got[i].peer != w.to { continue }
+        d.settle.shelf.got[i].last += 1
+        let l = d.settle.shelf.got[i]
+        let sealed = shelf_seal(l.key, false, d.link.id(), w.to, l.last, std.bytes.of_str(w.text))
+        let link = d.link.ask(w.to, "shelf", "${l.last}\n$sealed")
+        d.settle.shelf.asks.push(ShelfAsk { link, wait: w.clone(), n: l.last })
+        return true
+    }
+    false
+}
+
+/// Asks for a key by the way deeds go, once in a while and not twice at the same time.
+fn Desk.shelf_want(mut d: Desk, to: str) {
+    let now = d.now
+    d.settle.shelf.keys.retain { k => k.1 > now }
+    for k in d.settle.shelf.keys { if k.0 == to { return } }
+    d.settle.shelf.keys.push((to.clone(), now + 6000))
+    d.far.hands.want(Deed { to: to.clone(), name: SHELF_DEED.clone(), args: [] }, false, now)
+}
+
+/// The deed's result: the key, or why there is none.
+pub fn Desk.shelf_got(mut d: Desk, from_: str, ok: bool, text: str) {
+    let key = ZERO
+    let good = ok && text.len() == 64
+    if good {
+        for i in 0u64..32 {
+            let v: u32 = 0
+            for c in std.bytes.of_str(text)[i * 2..i * 2 + 2] {
+                if c >= '0' && c <= '9' { v = v * 16 + (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { v = v * 16 + (c - 'a').to_u32() + 10 } else { good = false }
+            }
+            key[i] = (v & 255).to_u8()
+        }
+    }
+    d.settle.shelf.got.retain { l => l.peer != from_ }
+    if good {
+        d.settle.shelf.got.push(ShelfLock { peer: from_.clone(), key, who: ZERO, last: 0, until: 0 })
+        return
+    }
+    let waits = std.mem.replace(mut d.settle.shelf.waits, [])
+    for w in move waits {
+        if w.to == from_ { let _ = d.settle.shelf.nook.answered(w.id, NOOK_NO, shelf_why(nook_short(text, 160)), d.now) }
+        else { d.settle.shelf.waits.push(w.clone()) }
+    }
+}
+
+/// An answer of the circle. True when it belongs to a shelf. Only what opens with the key is believed;
+/// anything else is a question that got lost.
+pub fn Desk.shelf_answered(mut d: Desk, link: u64, status: u32, text: str) -> bool {
+    let at = d.settle.shelf.asks.len()
+    for i in 0..d.settle.shelf.asks.len() { if d.settle.shelf.asks[i].link == link { at = i } }
+    if at == d.settle.shelf.asks.len() { return false }
+    let .Some(a) = (try d.settle.shelf.asks.remove(at)).ok() else { return true }
+    d.stale = true
+    if status == 0 && text == "key" {
+        // The computer started anew, or the key grew old: another one, and the question again.
+        d.settle.shelf.got.retain { l => !(l.peer == a.wait.to && l.last <= a.n + NOOK_WINDOW) }
+        d.settle.shelf.waits.push(a.wait.clone())
+        return true
+    }
+    for l in d.settle.shelf.got {
+        if status == 0 || l.peer != a.wait.to { continue }
+        if shelf_unseal(l.key, true, a.wait.to, d.link.id(), a.n, text) is .Some(raw) {
+            if raw.len() > 0 {
+                let _ = d.settle.shelf.nook.answered(a.wait.id, raw[0].to_u32(), std.text.from_utf8_lossy(raw.view_range(1, raw.len())), d.now)
+                return true
+            }
+        }
+    }
+    let _ = d.settle.shelf.nook.answered(a.wait.id, 0, "", d.now)
+    true
+}
+
+/// Everything here that happens by itself.
+fn Desk.shelf_tick(mut d: Desk) {
+    d.shelf_guard()
+    if d.powers & SETTLE_LOOK != 0 {
+        // Without a companion nothing else says what this computer offers.
+        if d.powers & FAR_HANDS == 0 && d.far.hands.offers.len() == 0 { d.far_offers("") }
+        if d.settle.shelf.count_at == 0 || d.now >= d.settle.shelf.count_at {
+            d.settle.shelf.count_at = d.now + 3_600_000
+            d.far_job(.Shelves, "shelf", far_bytes("{\"do\":\"shelves\"}"), "", 0, 0, "")
+        }
+    }
+    let seen = d.over == .Settle && d.settle.view == .Shelves
+    if seen || d.settle.shelf.nook.asks.len() > 0 || d.settle.shelf.nook.page.keep {
+        let peers = d.shelf_peers()
+        let mark = ""
+        for p in peers { mark.push("${p.id} ${p.here} ${p.name}\n") }
+        if mark != d.settle.shelf.peers {
+            d.settle.shelf.peers = move mark
+            d.settle.shelf.nook.set_peers(peers, d.now)
+        }
+        if d.settle.shelf.nook.tick(d.now) { d.stale = true }
+    }
+    while d.settle.shelf.nook.next_ask() is .Some(a) {
+        d.settle.shelf.ids += 1
+        let id = d.settle.shelf.ids
+        d.settle.shelf.nook.asked(a.tag, id, d.now)
+        if a.to == d.far_id() {
+            d.settle.shelf.door.receive(a.to, d.link.name, id, a.text, d.powers & SETTLE_LOOK != 0, d.now)
+            // Nobody needs a record of looking at their own files.
+            let _ = d.settle.shelf.door.take_notes()
+        }
+        else if d.settle.shelf.waits.len() < 16 { d.settle.shelf.waits.push(ShelfWait { id, to: a.to.clone(), text: a.text.clone(), until: d.now + SHELF_WAIT }) }
+    }
+    let waits = std.mem.replace(mut d.settle.shelf.waits, [])
+    for w in move waits {
+        if d.now >= w.until || d.shelf_send(w) { continue }
+        d.shelf_want(w.to)
+        d.settle.shelf.waits.push(w.clone())
+    }
+    let now = d.now
+    d.settle.shelf.asks.retain { a => a.wait.until + 60_000 > now }
+    d.settle.shelf.door.tick(d.now)
+    while d.settle.shelf.door.next_job() is .Some(j) { d.far_job(.Shelf, "shelf", far_bytes(j.1), "", 0, j.0, "") }
+    while d.settle.shelf.door.next_reply() is .Some(r) { d.shelf_reply(r) }
+    if d.settle.shelf.nook.settle(mut d.store, d.time()) > 0 { d.stale = true }
+}
