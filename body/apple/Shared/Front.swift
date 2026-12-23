@@ -1,0 +1,164 @@
+import AppIntents
+import Network
+import SwiftUI
+
+/// What stands between the person and the kernel: what other apps send, and questions that only a
+/// touch or a key may answer.
+@MainActor
+final class Front: ObservableObject {
+    static let shared = Front()
+
+    @Published var invitation: Invitation?
+    /// Words from Siri, a shortcut or the Action button.
+    @Published var words: String?
+    @Published var stopped: String?
+    @Published var scanning = false
+
+    /// Missing in the unit tests, which make their own.
+    let host: KernelHost?
+    private let paths = NWPathMonitor()
+
+    private init() {
+        var device = "Mac", most = 0, powers = KernelHost.NET | KernelHost.VOICE | KernelHost.SPEAKER
+        #if os(iOS)
+        device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        let s = UIScreen.main.nativeBounds
+        most = Int(s.width * s.height)
+        #elseif os(watchOS)
+        device = "Watch"
+        #else
+        most = NSScreen.screens.map { Int($0.frame.width * $0.frame.height * $0.backingScaleFactor * $0.backingScaleFactor) }.max() ?? 0
+        #endif
+        // A window can be a little larger than its screen, and a cell drawn smaller than it was made.
+        most += most / 2
+        if Helpers.ears { powers |= KernelHost.EARS }
+        if Sound.mayListen { powers |= KernelHost.MIC }
+        if KernelHost.hasLock { powers |= KernelHost.LOCK }
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { host = nil; return }
+        do {
+            let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            // The tests that press real buttons start with their own empty folder: -HemeFolder NAME.
+            let folder = UserDefaults.standard.string(forKey: "HemeFolder") ?? "Heme"
+            // -HemeName NAME counts when Heme starts for the first time. Later it is renamed from inside.
+            let chosen = Words.clean(UserDefaults.standard.string(forKey: "HemeName") ?? "")
+            var setup = KernelHost.Setup(ledger: try Ledger(folder: base.appendingPathComponent(folder, isDirectory: true)), name: chosen.isEmpty ? device : "=" + chosen, powers: powers, most: most)
+            setup.log = UserDefaults.standard.bool(forKey: "HemeLog") // -HemeLog YES
+            #if os(iOS) || os(watchOS)
+            setup.pipes = Relay.pipe
+            Relay.shared.start()
+            #endif
+            let h = KernelHost(setup)
+            host = h
+            h.stopped = { [weak self] why in self?.stopped = why }
+            h.talks = { [weak self] on in self?.stayAwake(on) }
+            Battery.follow { h.battery($0) }
+            Front.locked { h.hangUp() }
+            paths.pathUpdateHandler = { path in if path.status == .satisfied { h.moved() } }
+            paths.start(queue: .global(qos: .utility))
+        } catch {
+            host = nil
+            stopped = "Heme has no place to keep anything: \(error.localizedDescription)"
+        }
+    }
+
+    /// Calls `told` when the device is locked: it must not go on listening then.
+    private static func locked(_ told: @escaping () -> Void) {
+        #if os(iOS)
+        // Some seconds after the lock. Heme still runs then only if it is in a call.
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { _ in told() }
+        #elseif os(macOS)
+        for n in [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { _ in told() }
+        }
+        // Apple doesn't document this one. Without it the screen going dark ends the call a little later.
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in told() }
+        #endif
+    }
+    /// Who talks doesn't touch the device, and one that falls asleep would end the call.
+    private func stayAwake(_ on: Bool) {
+        #if os(iOS)
+        UIApplication.shared.isIdleTimerDisabled = on
+        #elseif os(macOS)
+        if let a = awake { ProcessInfo.processInfo.endActivity(a); awake = nil }
+        if on { awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Somebody talks with Heme") }
+        #endif
+    }
+    #if os(macOS)
+    private var awake: NSObjectProtocol?
+    #endif
+
+    /// Any app and any web page can send a link, so a person decides.
+    func open(_ url: URL) { offer(url.absoluteString) }
+    func offer(_ text: String) {
+        if let i = Invitation(text) { invitation = i } else { host?.say("There is no invitation in that.") }
+    }
+    /// Only after a touch or a key on the question.
+    func say(_ words: String) {
+        host?.type(Words.spoken(words))
+        host?.key(Key.enter)
+    }
+    /// Whether somebody listens to the screen instead of looking at it.
+    static var speaking: Bool {
+        if UserDefaults.standard.bool(forKey: "HemeText") { return true }
+        #if os(iOS)
+        return UIAccessibility.isVoiceOverRunning
+        #elseif os(macOS)
+        return NSWorkspace.shared.isVoiceOverEnabled
+        #else
+        return false // the watch's own view knows
+        #endif
+    }
+}
+
+/// The questions, over whatever is on the screen.
+struct Questions: ViewModifier {
+    @ObservedObject var front = Front.shared
+
+    private func open<T>(_ path: ReferenceWritableKeyPath<Front, T?>) -> Binding<Bool> {
+        Binding(get: { front[keyPath: path] != nil }, set: { if !$0 { front[keyPath: path] = nil } })
+    }
+    func body(content: Content) -> some View {
+        content
+            .onOpenURL { front.open($0) }
+            .alert("Join this circle?", isPresented: open(\.invitation), presenting: front.invitation) { i in
+                Button("Join") { front.host?.join(i) }
+                #if os(iOS)
+                if Relay.shared.hasWatch { Button("Join, and ask on the watch too") { front.host?.join(i); Relay.shared.pass(i) } }
+                #endif
+                Button("Cancel", role: .cancel) {}
+            } message: { i in
+                Text("Its hub is \(i.hub). The devices of a circle share everything you make. Join only a circle of your own.")
+            }
+            .alert("Ask Heme this?", isPresented: open(\.words), presenting: front.words) { w in
+                Button("Ask") { front.say(w) }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text($0) }
+            .alert("Heme stopped", isPresented: open(\.stopped), presenting: front.stopped) { _ in
+                Button("Start again") { front.host?.show() }
+            } message: { Text($0) }
+    }
+}
+
+/// "Ask Heme" for Siri, Shortcuts and the Action button. It only brings the words: they are shown,
+/// and a touch sends them, because a voice can be misheard.
+struct AskHeme: AppIntent {
+    static let title: LocalizedStringResource = "Ask Heme"
+    static let description = IntentDescription("Opens Heme with something you want.")
+    static let openAppWhenRun = true
+
+    @Parameter(title: "What you want", requestValueDialog: "What do you want?")
+    var words: String
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let line = Words.clean(words)
+        if !line.isEmpty { Front.shared.words = line }
+        return .result()
+    }
+}
+
+struct HemeShortcuts: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: AskHeme(), phrases: ["Ask \(.applicationName)", "Tell \(.applicationName)"], shortTitle: "Ask Heme", systemImageName: "circle.circle")
+    }
+}
