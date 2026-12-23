@@ -1,0 +1,155 @@
+/* The native half of the Android body: it hands events to the kernel and its picture to a
+   Surface. Only the kernel's own thread calls it, so nothing here needs a lock. */
+#include "kernel.h"
+#include <android/native_window_jni.h>
+#include <sys/mman.h>
+#include <time.h>
+
+bool kernel_shape(kernel_t*, uint32_t round); /* built only when the kernel has heme_shape */
+
+enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY };  /* Core.java has the same lists */
+enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX };
+enum { ROOM = 1 << 18, WIDEST = 8192 };
+
+static kernel_t K;
+static uint8_t data[ROOM + 1];
+static char name[41];
+static uint32_t line[WIDEST];
+static uint32_t edge;  /* the colour around the cells: whatever the first pixel has */
+
+#define FN(r, n) JNIEXPORT r JNICALL Java_os_heme_Core_##n
+static uint64_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static uint32_t copy_in(JNIEnv* e, jbyteArray from, void* to, uint32_t cap) {
+  uint32_t n = from ? (uint32_t)(*e)->GetArrayLength(e, from) : 0;
+  if (n > cap) n = cap;
+  if (n) (*e)->GetByteArrayRegion(e, from, 0, (jsize)n, to);
+  return n;
+}
+static jbyteArray copy_out(JNIEnv* e, const void* from, uint32_t n) {
+  jbyteArray a = (*e)->NewByteArray(e, (jsize)n);
+  if (a) (*e)->SetByteArrayRegion(e, a, 0, (jsize)n, from);
+  return a;
+}
+
+/* Memory and the ledger of last time, once for each process. */
+FN(jboolean, boot)(JNIEnv* e, jclass c, jbyteArray saved, jbyteArray label) {
+  if (!K.arena) {
+    K.arena_size = 96u << 20; K.saved_cap = LEDGER_MAX;
+    void* a = mmap(0, K.arena_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    void* s = mmap(0, K.saved_cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (a == MAP_FAILED || s == MAP_FAILED) return false;
+    K.arena = a; K.saved = s;
+  }
+  K.saved_len = copy_in(e, saved, K.saved, (uint32_t)K.saved_cap);
+  name[copy_in(e, label, name, 40)] = 0; K.name = name; K.powers = 2;
+  return true;
+}
+/* Answers what heme_load did with the ledger, or -1 when the kernel can't start.
+   The seed must be fresh each time: a restarted kernel may not repeat its random numbers. */
+FN(jint, start)(JNIEnv* e, jclass c, jbyteArray seed, jlong wall, jint zone, jint cols, jint rows, jboolean crashed, jboolean round) {
+  uint32_t r = 0;
+  if (crashed && kernel_hopeless(&K, ms())) return -1;
+  K.seeded = copy_in(e, seed, K.seed, 32) == 32; K.zone = zone; K.cols = (uint32_t)cols; K.rows = (uint32_t)rows;
+  if (!kernel_start(&K, (uint64_t)wall, crashed, &r)) return -1;
+#ifdef HEME_HAS_SHAPE
+  if (round && !kernel_shape(&K, 1)) return -1;
+#endif
+  return (jint)r;
+}
+FN(jboolean, knowsRound)(JNIEnv* e, jclass c) {
+#ifdef HEME_HAS_SHAPE
+  return true;
+#else
+  return false;
+#endif
+}
+/* Everything that goes in. False means the kernel trapped. */
+FN(jboolean, call)(JNIEnv* e, jclass c, jint what, jint x, jint y, jint z, jbyteArray bytes) {
+  uint32_t n = copy_in(e, bytes, data, ROOM);
+  data[n] = 0;
+  switch (what) {
+    case KEY: return kernel_key(&K, (uint32_t)x, (uint32_t)y);
+    case POINTER: return kernel_pointer(&K, (uint32_t)x, (uint32_t)y, (uint32_t)z);
+    case RESIZE: return kernel_resize(&K, (uint32_t)x, (uint32_t)y);
+    case NOTE: return kernel_note(&K, (char*)data);
+    case JOIN: return kernel_join(&K, (char*)data);
+    case LINKED: return kernel_linked(&K, (uint32_t)x);
+    case LINK_IN: return kernel_link_in(&K, data, n);
+    case NET_IN: return kernel_net_in(&K, (uint32_t)x, (uint32_t)y, data, n);
+    case REPLY: return kernel_reply(&K, data, n);
+  }
+  return true;
+}
+/* Everything that comes out: null after a trap, empty when there is nothing. */
+FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
+  uint32_t n = 0; bool ok = false;
+  switch (what) {
+    case SAVE: return kernel_save(&K) ? copy_out(e, K.saved, (uint32_t)K.saved_len) : 0;
+    case DIAL: ok = kernel_dial(&K, &n); break;
+    case LINK_OUT: ok = kernel_link_out(&K, &n); break;
+    case NET_OUT: ok = kernel_net_out(&K, &n); break;
+    case OUTBOX: ok = kernel_outbox(&K, &n); break;
+  }
+  return ok ? copy_out(e, kernel_at(&K, K.buf), n) : 0;
+}
+FN(jint, tick)(JNIEnv* e, jclass c, jlong now) { uint32_t want; return kernel_tick(&K, (uint64_t)now, &want) ? (jint)want : -1; }
+FN(jstring, why)(JNIEnv* e, jclass c) { return (*e)->NewStringUTF(e, K.trap ? K.trap : ""); }
+FN(jlong, selftest)(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }
+
+/* One row of the kernel's pixels, stretched. Its font has two sizes, so larger cells are made
+   from those: 3 for each 2 with the middle one mixed, or whole pixels repeated. */
+static void stretch(uint32_t* to, const uint32_t* px, uint32_t w, uint32_t drawn, uint32_t scale) {
+  if (scale == 3) {
+    for (uint32_t x = 0; x + 1 < w; x += 2) {
+      uint32_t a = px[x], b = px[x + 1];
+      *to++ = a; *to++ = (a & b) + (((a ^ b) & 0xfefefefeu) >> 1); *to++ = b;
+    }
+    return;
+  }
+  uint32_t k = scale / drawn;
+  if (k == 1) { memcpy(to, px, w * 4); return; }
+  for (uint32_t x = 0; x < w; x++) for (uint32_t i = 0; i < k; i++) *to++ = px[x];
+}
+static void mix(uint32_t* a, const uint32_t* b, uint32_t n) { for (uint32_t i = 0; i < n; i++) a[i] = (a[i] & b[i]) + (((a[i] ^ b[i]) & 0xfefefefeu) >> 1); }
+
+/* Paints what changed and shows it. A cell is 10 by 20 pixels times `scale`. Answers 0 when
+   done, 1 when the Surface wasn't ready and everything must be drawn later, -1 after a trap. */
+FN(jint, draw)(JNIEnv* e, jclass c, jobject surface, jint left, jint top, jint scale, jint most, jboolean all) {
+  uint32_t s = (uint32_t)scale, p = s % 2 ? (s == 1 ? 1 : 2) : 2, rows, changed;
+  if (s > 3 && s % 2) p = 1;
+  uint32_t w = K.cols * 10 * p, h = K.rows * 20 * p;
+  /* `most` is the whole screen, so that turning it needs no second buffer. */
+  uint32_t room = (uint32_t)((uint64_t)(uint32_t)most * p * p / (s * s));
+  if (!kernel_pixels(&K, room > w * h ? room : w * h) || !kernel_paint(&K, w, p, 1, &rows)) return -1;
+  changed = rows;
+  const uint32_t* px = (const uint32_t*)kernel_at(&K, K.px);
+  if (px[0] != edge) { edge = px[0]; all = true; }
+  if (!changed && !all) return 0;
+  ANativeWindow* win = ANativeWindow_fromSurface(e, surface);
+  if (!win) return 1;
+  ANativeWindow_Buffer b;
+  ARect d = {0, all ? 0 : top + (int32_t)((changed >> 16) * 20 * s), ANativeWindow_getWidth(win), all ? ANativeWindow_getHeight(win) : top + (int32_t)((changed & 0xffff) * 20 * s)};
+  if (ANativeWindow_lock(win, &b, &d) < 0) { ANativeWindow_release(win); return 1; }
+  /* Android may ask for more rows than were offered, when this buffer is not the last one shown. */
+  int32_t wide = b.width < WIDEST ? b.width : WIDEST, x1 = left + (int32_t)(w * s / p);
+  int32_t y1 = d.bottom < b.height ? d.bottom : b.height, held = -1;
+  if (x1 > wide || left < 0 || top < 0) { wide = 0; } /* a size that is already out of date: the next one follows */
+  for (int32_t y = d.top < 0 ? 0 : d.top; y < y1 && wide; y++) {
+    int32_t in = y - top, from = in < 0 || in >= (int32_t)(h * s / p) ? -2 : s == 3 ? in : in / (int32_t)(s / p);
+    if (from != held) {
+      held = from;
+      for (int32_t x = 0; x < (from == -2 ? wide : left); x++) line[x] = edge;
+      if (from != -2) {
+        for (int32_t x = x1; x < wide; x++) line[x] = edge;
+        if (s == 3) {
+          uint32_t at = (uint32_t)from / 3 * 2 + (from % 3 == 2);
+          stretch(line + left, px + at * w, w, p, s);
+          if (from % 3 == 1) { static uint32_t below[WIDEST]; stretch(below, px + (at + 1) * w, w, p, s); mix(line + left, below, w * 3 / 2); }
+        } else stretch(line + left, px + (uint32_t)from * w, w, p, s);
+      }
+    }
+    memcpy((uint32_t*)b.bits + (size_t)y * (size_t)b.stride, line, (size_t)wide * 4);
+  }
+  ANativeWindow_unlockAndPost(win); ANativeWindow_release(win);
+  return wide ? 0 : 1;
+}
