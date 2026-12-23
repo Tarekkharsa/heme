@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+// Helps a person move into Heme without losing anything. Runs on the old computer, reads, and never
+// changes what it finds. docs/BRING.md says what it answers.
+import { line } from './formats.mjs';
+import { Closed, folderAt, readOwn, readStdin, say, writeOwn } from './eyes.mjs';
+
+const [what, ...rest] = process.argv.slice(2);
+const HELP = `heme-bring helps you move into Heme. It only reads, and never opens passwords, keys, cookies,
+messages, mail or browsing history.
+
+  heme-bring shelves add FOLDER [NAME]   let your other devices look into this folder
+  heme-bring shelves remove NAME         stop that
+  heme-bring shelves list                what they can look into now
+  heme-bring finds [FOLDER]              what is here that Heme could bring; a FOLDER with an
+                                         export (Google Keep, Apple Notes) is looked at from now on
+
+Heme itself starts: finds, bring, shelf.
+`;
+const record = r => JSON.stringify(r) + '\n';
+
+async function main() {
+  if (what === 'finds') {
+    const { FINDERS } = await import('./finds.mjs');
+    if (rest[0]) writeOwn('exports.json', [...new Set([...readOwn('exports.json'), folderAt(rest[0])])].slice(-20));
+    // One kind that goes wrong doesn't hide the others.
+    let wrong = 0;
+    for (const [kind, find] of Object.entries(FINDERS)) {
+      let all = [];
+      try { all = await find(); } catch (e) { wrong++; say(`${kind}: ${e instanceof Closed ? e.message : 'something went wrong'}\n`, 2); }
+      say(all.map(({ take, ...r }) => record(r)).join(''));
+    }
+    return wrong === Object.keys(FINDERS).length ? 1 : 0;
+  }
+  if (what === 'bring') {
+    let q = null;
+    try { q = JSON.parse(readStdin(4096) ?? ''); } catch {}
+    const { FINDERS } = await import('./finds.mjs');
+    if (typeof q?.id !== 'string' || !Object.hasOwn(FINDERS, q?.kind ?? '')) throw new Closed('the question makes no sense');
+    const find = (await FINDERS[q.kind]()).find(x => x.id === q.id);
+    if (!find) throw new Closed('that isn’t here any more; look again');
+    say((await find.take()).map(record).join(''));
+    return 0;
+  }
+  if (what === 'shelf') {
+    const { answer } = await import('./shelf.mjs');
+    try { say(record(answer(readStdin(16384) ?? ''))); return 0; } catch (e) {
+      if (!(e instanceof Closed)) throw e;
+      say(record({ why: e.message }));
+      return 1;
+    }
+  }
+  if (what === 'shelves') {
+    const { shelves, addShelf, removeShelf } = await import('./shelf.mjs');
+    if (rest[0] === 'add' && rest[1]) { const s = addShelf(rest[1], rest[2]); say(`Your devices can now look into ${line(s.path, 500)}, called ${s.name}. They can\'t change anything in it.\n`); return 0; }
+    if (rest[0] === 'remove' && rest[1]) { removeShelf(rest[1]); say(`${line(rest[1], 60)} is no longer a shelf. Nothing was moved.\n`); return 0; }
+    if (rest[0] === 'list' || !rest.length) { const all = shelves(); say(all.length ? all.map(s => `${s.name}  ${line(s.path, 500)}\n`).join('') : 'No shelves. Your devices can\'t look into anything here.\n'); return 0; }
+  }
+  say(HELP, what === undefined || what === '--help' || what === 'help' ? 1 : 2);
+  return what === undefined || what === '--help' || what === 'help' ? 0 : 2;
+}
+
+try { process.exitCode = await main(); } catch (e) {
+  say(`${e instanceof Closed ? e.message : 'something went wrong'}\n`, 2);
+  if (!(e instanceof Closed) && process.env.HEME_BRING_DEBUG) say(e.stack + '\n', 2);
+  process.exitCode = 1;
+}
