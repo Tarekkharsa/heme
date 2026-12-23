@@ -34,7 +34,7 @@ class HostCase: XCTestCase {
         return h
     }
     func ledger() throws -> Data { try Data(contentsOf: folder.appendingPathComponent("ledger")) }
-    func until(_ seconds: Double = 10, _ what: String, _ yes: () throws -> Bool) rethrows {
+    func until(_ what: String, within seconds: Double = 10, _ yes: () throws -> Bool) rethrows {
         let end = Date() + seconds
         while Date() < end { if try yes() { return }; RunLoop.current.run(until: Date() + 0.05) }
         XCTFail("waited \(seconds) s for: \(what)")
@@ -172,7 +172,7 @@ final class NetTests: HostCase {
     func testNobodyThere() {
         var why: String?
         _ = link("127.0.0.1:9") { if case .down(let w) = $0 { why = w } }
-        until(15, "the reason") { why != nil }
+        until("the reason", within: 15) { why != nil }
     }
 
     func testWeb() throws {
@@ -181,7 +181,7 @@ final class NetTests: HostCase {
         func get(_ url: String) -> (Int, String) {
             var got: (Int, Data)?
             web.get(url) { s, d in DispatchQueue.main.async { got = (s, d) } }
-            until(20, url) { got != nil }
+            until(url, within: 20) { got != nil }
             return (got?.0 ?? -1, String(decoding: got?.1 ?? Data(), as: UTF8.self))
         }
         XCTAssertTrue(get("\(at)/hello") == (200, "{\"hello\": \"world\"}"))
@@ -221,7 +221,7 @@ final class StandInTests: HostCase {
         h.type("send good morning\n")
         until("a frame from the kernel") { got == [Data("good morning".utf8)] }
         h.type("burst 300 60000\n")
-        until(30, "many large frames") { got.count == 301 }
+        until("many large frames", within: 30) { got.count == 301 }
         XCTAssertEqual(got.last, bytes(60000, 299))
         other.send(Data("good evening".utf8))
         until("a frame for the kernel") { said().contains(" good evening") }

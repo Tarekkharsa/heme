@@ -11,7 +11,7 @@ final class ScreenTests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-HemeFolder", "test-\(UUID().uuidString)", "-HemeText", "YES"]
     }
-    private func until(_ seconds: Double = 20, _ what: String, _ yes: () -> Bool) {
+    private func until(_ what: String, within seconds: Double = 20, _ yes: () -> Bool) {
         let end = Date() + seconds
         while Date() < end { if yes() { return }; RunLoop.current.run(until: Date() + 0.2) }
         shot("failed")
@@ -25,7 +25,7 @@ final class ScreenTests: XCTestCase {
     private func start() {
         app.launch()
         XCTAssertTrue(screen.waitForExistence(timeout: 60))
-        until(60, "the kernel's first picture") { !text.isEmpty }
+        until("the kernel's first picture", within: 60) { !text.isEmpty }
         Thread.sleep(forTimeInterval: 1)
     }
 
