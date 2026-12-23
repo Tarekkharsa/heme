@@ -20,7 +20,7 @@ pub struct Win {
 pub struct Named { name: str, leash: Leash }
 
 @derive(Copy, Eq)
-pub enum Over { None, Launcher, Help, Rewind, Circle }
+pub enum Over { None, Launcher, Help, Rewind, Circle, Menu }
 
 pub struct Desk {
     grid: Grid, shown: Vec<Cell>
@@ -41,6 +41,10 @@ pub struct Desk {
     link_kept: Vec<u8>, link_new: bool, link_at: u64
     /// Set once the ledger is loaded. An invitation that comes earlier waits in `invited`.
     loaded: bool, invited: str
+    /// Whether a finger or a key of this device was ever used.
+    touched: bool, keyed: bool
+    /// A round screen shows `grid` in the middle of `face`, which is as large as the glass is.
+    round: bool, face: Grid
 }
 
 pub struct NetAsk { id: u32, url: str }
@@ -58,6 +62,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_kept: [], link_new: false, link_at: 0, loaded: false, invited: ""
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0)
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -70,16 +75,41 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
 }
 
 fn Desk.clear_shown(mut d: Desk) {
-    d.shown = Vec.filled(d.grid.w * d.grid.h, Cell { ch: 0, fg: 1, bg: 1 })
+    let n = if d.round { d.face.w * d.face.h } else { d.grid.w * d.grid.h }
+    d.shown = Vec.filled(n, Cell { ch: 0, fg: 1, bg: 1 })
     d.stale = true
 }
 
 pub fn Desk.resize(mut d: Desk, w: u64, h: u64) {
-    d.grid = Grid.new(w, h)
+    if d.round {
+        let r = round_box(w, h)
+        d.face = Grid.new(w, h)
+        d.grid = Grid.new(r.w, r.h)
+    }
+    else { d.grid = Grid.new(w, h) }
     d.clear_shown()
     d.glass.press = .None
     d.clamp_scroll()
     d.tell_circle()
+}
+
+/// A round screen gets a smaller desktop, inside the circle.
+pub fn Desk.shape(mut d: Desk, round: bool) {
+    if round == d.round { return }
+    let (w, h) = if d.round { (d.face.w, d.face.h) } else { (d.grid.w, d.grid.h) }
+    d.round = round
+    d.resize(w, h)
+}
+
+/// Puts the desktop in the middle of a round screen.
+fn Desk.fill_face(mut d: Desk) {
+    let bg = d.theme().bg
+    let r = round_box(d.face.w, d.face.h)
+    d.face.fill(Rect { x: 0, y: 0, w: d.face.w, h: d.face.h }, 32, bg, bg)
+    for y in 0..d.grid.h { for x in 0..d.grid.w {
+        let c = d.grid.cells[y * d.grid.w + x]
+        d.face.put(r.x + x, r.y + y, c.ch, c.fg, c.bg)
+    } }
 }
 
 const FRIENDLY: [str; 32] = [
@@ -238,7 +268,7 @@ pub fn tile(n: u64, area: Rect) -> Vec<Rect> {
     out
 }
 
-fn Desk.area(d: Desk) -> Rect { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, 2) } }
+fn Desk.area(d: Desk) -> Rect { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, if d.tiny() { 1 } else { 2 }) } }
 
 /// Which windows are visible and where.
 pub fn Desk.places(d: Desk) -> Vec<(u64, Rect)> {
@@ -258,6 +288,7 @@ pub fn Desk.places(d: Desk) -> Vec<(u64, Rect)> {
 
 pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
     d.stale = true
+    d.keyed = true
     if d.glass.steer != "" { d.steer_key(code, mods) } else { d.local_key(code, mods) }
 }
 
@@ -345,7 +376,7 @@ fn Desk.command(mut d: Desk, code: u32, mods: u32) {
         d.go(n)
         return
     }
-    if d.space == 0 && code is LEFT | RIGHT | UP | DOWN {
+    if d.space == 0 && !d.tiny() && code is LEFT | RIGHT | UP | DOWN {
         d.move_focused(code, mods & SHIFT != 0)
         return
     }
@@ -383,7 +414,7 @@ pub fn Desk.open_term(mut d: Desk) {
     }
 }
 
-fn Desk.launch(mut d: Desk) {
+pub fn Desk.launch(mut d: Desk) {
     d.over = .Launcher
     d.query = ""
     d.pick = 0
@@ -405,6 +436,10 @@ fn Desk.over_key(mut d: Desk, code: u32) {
     }
     match d.over {
         .Help => { d.over = .None }
+        .Menu => {
+            d.over = .None
+            if code >= '1' && code <= '9' { d.menu_do((code - '1').to_u64()) }
+        }
         .Circle => {
             d.over = .None
             if code == 'n' && !d.link.in_circle() {
@@ -769,7 +804,7 @@ fn Desk.agent_key(mut d: Desk, i: u64, code: u32) {
             if code == 'y' {
                 let clash = accept(mut dream, mut d.store, d.time())
                 if clash is .Some(p) { d.say("$p changed while the agent worked. Nothing was applied.") }
-                else { d.say("applied. Alt Z undoes it.") }
+                else { d.say("applied. undo takes it back.") }
                 d.dream = .Some(move dream)
                 return
             }
@@ -838,6 +873,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
         d.frames += 1
         if d.stale || moving || now / 1000 != d.drawn_at / 1000 {
             d.draw()
+            if d.round { d.fill_face() }
             out = out | DREW
         }
         d.drawn_at = now
@@ -853,38 +889,55 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
 }
 
 /// 0 down, 1 move while down, 2 up. What was pressed happens when it is let go.
-pub fn Desk.point(mut d: Desk, kind: u32, x: u64, y: u64) {
+pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     d.stale = true
+    d.touched = true
+    let at = if d.round { round_box(d.face.w, d.face.h) } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
+    let x = smaller(less(ax, at.x), less(at.w, 1))
+    let y = smaller(less(ay, at.y), less(at.h, 1))
     if kind == 0 {
         let plain = d.space == 0 && d.over == .None
-        d.glass.press = .Some(if plain { d.glass_down(x, y) } else { Press { x, y, nx: x, ny: y, moved: false, grab: .Nothing, name: "", r: Rect { x: 0, y: 0, w: 0, h: 0 }, scroll: 0 } })
+        let none = Rect { x: 0, y: 0, w: 0, h: 0 }
+        d.glass.press = .Some(if plain { d.glass_down(x, y) } else { Press { x, y, nx: x, ny: y, moved: false, grab: .Nothing, name: "", r: none, scroll: 0, at: d.now, long: false } })
         return
     }
     let taken = std.mem.replace(mut d.glass.press, .None)
     let .Some(p) = move taken else { return }
     p.nx = x
     p.ny = y
-    if x != p.x || y != p.y { p.moved = true }
+    // A title or a corner follows at once. Anywhere else a finger may tremble by a cell.
+    let held = p.grab is .Move | .Size
+    if (x != p.x || y != p.y) && (held && !p.long || swipe_of(p.x, p.y, x, y) != .Tap || less(y, p.y) + less(p.y, y) > 1) { p.moved = true }
     if p.moved && p.grab != .Nothing { d.glass_drag(p) }
     if kind == 1 {
         d.glass.press = .Some(move p)
         return
     }
-    if !p.moved || p.grab == .Nothing { d.touch(p.x, p.y) } else { d.glass_drop(p) }
+    if p.moved && p.grab is .Move | .Size { d.glass_drop(p) }
+    else if p.moved && p.grab == .Nothing { d.swiped(swipe_of(p.x, p.y, x, y), p) }
+    else if p.long { d.open_menu(p.name, p.x, p.y) }
+    else if !p.moved { d.touch(p.x, p.y) }
 }
 
-/// A click or tap on a cell.
+/// A click or tap on a cell of the desktop.
 pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
     d.stale = true
     if d.over == .Launcher {
         let r = launcher_rect(d.grid)
-        let rows = less(r.h, 5)
+        let (skip, rows) = d.launcher_rows()
         let top = if d.pick >= rows { d.pick + 1 - rows } else { 0 }
-        if x > r.x && x < r.x + r.w && y >= r.y + 3 && y < r.y + 3 + rows && top + y - r.y - 3 < d.choices().len() {
-            d.pick = top + y - r.y - 3
-            d.launcher_key(ENTER)
+        let k = less(top + y, r.y + skip)
+        if inside(r, x, y) {
+            if y >= r.y + skip && y < r.y + skip + rows && k < d.choices().len() {
+                d.pick = k
+                d.launcher_key(ENTER)
+            }
         }
-        else if !(x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) { d.over = .None }
+        else { d.over = .None }
+        return
+    }
+    if d.over == .Menu {
+        d.menu_tap(x, y)
         return
     }
     if d.over != .None {
@@ -893,7 +946,7 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
     }
     if y == 0 {
         if x < 8 { d.launch() }
-        else if x < 8 + SPACES * 3 && d.shows_spaces() { d.go((x - 8) / 3) }
+        else if x < 8 + SPACES * d.space_wide() && d.shows_spaces() { d.go((x - 8) / d.space_wide()) }
         else { for c in d.chips() { if x >= c.x && x < c.x + c.w { d.over = .Circle } } }
         return
     }
@@ -935,6 +988,12 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
 /// The numbers of the spaces are only shown when there is something on more than one.
 pub fn Desk.shows_spaces(d: Desk) -> bool { d.space != 0 || d.wins.len() > 0 }
 
+/// The columns each number takes in the top bar.
+pub fn Desk.space_wide(d: Desk) -> u64 { if d.by_finger() { 4 } else { 3 } }
+
+/// The first row of the launcher's list in its box, and how many rows it has.
+pub fn Desk.launcher_rows(d: Desk) -> (u64, u64) { if d.tiny() { (1, less(d.grid.h, 1)) } else { (3, less(launcher_rect(d.grid).h, 5)) } }
+
 /// A device of the circle in the top bar.
 pub struct Chip { id: str, name: str, here: bool, x: u64, w: u64 }
 
@@ -953,4 +1012,7 @@ pub fn chip_row(peers: Vec<Peer>, left: u64, right: u64) -> Vec<Chip> {
     out
 }
 
-pub fn Desk.chips(d: Desk) -> Vec<Chip> { chip_row(d.link.peers(), if d.shows_spaces() { 8 + SPACES * 3 } else { 8 }, less(d.grid.w, 7)) }
+pub fn Desk.chips(d: Desk) -> Vec<Chip> {
+    if d.tiny() { return [] }
+    chip_row(d.link.peers(), if d.shows_spaces() { 8 + SPACES * d.space_wide() } else { 8 }, less(d.grid.w, 7))
+}

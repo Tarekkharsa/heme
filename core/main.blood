@@ -97,6 +97,9 @@ pub fn Desk.load(mut d: Desk, raw: [u8], after_crash: bool) -> u32 {
     d.loaded = true
     d.tell_circle()
     d.sync()
+    // A watch starts on its first widget, not on a question.
+    if d.tiny() { let places = d.glass_places()
+        if places.len() > 0 { d.focus_on(places[0].name.clone()) } }
     if after_crash { d.say("The kernel crashed and restarted from the ledger.") }
     else if was == 2 { d.say("The saved ledger was damaged, so a new one was started.") }
     else if hurt { d.say("The circle's keys were damaged. Your files are fine. Join the circle again.") }
@@ -112,6 +115,15 @@ pub fn heme_resize(h: u64, cols: u32, rows: u32) {
     d.resize(cols.to_u64(), rows.to_u64())
 }
 
+/// 1 for a round screen, such as a watch: nothing is put where it has no corners. Called after
+/// `heme_boot`, before or after `heme_load`.
+@export("heme_shape")
+pub fn heme_shape(h: u64, round: u32) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.shape(round == 1)
+}
+
 @export("heme_key")
 pub fn heme_key(h: u64, code: u32, mods: u32) {
     let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
@@ -123,7 +135,8 @@ pub fn heme_key(h: u64, code: u32, mods: u32) {
 pub fn heme_touch(h: u64, x: u32, y: u32) {
     let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
     defer { std.hot.box_put<Desk>(h, move d) }
-    d.touch(x.to_u64(), y.to_u64())
+    d.point(0, x.to_u64(), y.to_u64())
+    d.point(2, x.to_u64(), y.to_u64())
 }
 
 /// `now_ms` only has to go up. Answers WANT_SAVE, WANT_MODEL, WANT_OFF and DREW bits.
@@ -139,6 +152,7 @@ pub fn heme_tick(h: u64, now_ms: u64) -> u32 {
 pub fn heme_paint(h: u64, mut px: [u32], stride: u32, scale: u32, mode: u32) -> u32 {
     let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
     defer { std.hot.box_put<Desk>(h, move d) }
+    if d.round { return paint(d.face, mut d.shown, mut px, stride.to_u64(), scale.to_u64(), mode) }
     paint(d.grid, mut d.shown, mut px, stride.to_u64(), scale.to_u64(), mode)
 }
 
@@ -148,7 +162,7 @@ pub fn heme_ansi(h: u64, mut out: [u8]) -> u32 {
     let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
     defer { std.hot.box_put<Desk>(h, move d) }
     let b = std.bytes.Bytes.new()
-    ansi(d.grid, mut d.shown, mut b)
+    if d.round { ansi(d.face, mut d.shown, mut b) } else { ansi(d.grid, mut d.shown, mut b) }
     if b.len() > out.len() {
         d.clear_shown()
         return 0
@@ -349,7 +363,7 @@ fn rehearse() -> u64 {
     d.rehearse_rest(mut now, mut sum)
     // A draft is tried, tapped and kept, and what it counted stays.
     mix_in(mut sum, d.propose(Made { path: "widgets/tally", source: REHEARSED, say: "" }, "", "count my taps").len())
-    let r = d.draft_rect()
+    let r = d.draft_shape().r
     d.point(0, r.x + 4, r.y + 3)
     d.point(2, r.x + 4, r.y + 3)
     d.rehearse_rest(mut now, mut sum)
@@ -378,6 +392,15 @@ fn rehearse() -> u64 {
     }
     d.resize(40, 30)
     d.rehearse_rest(mut now, mut sum)
+    // The same glass on a round watch, turned by swipes.
+    d.shape(true)
+    d.resize(22, 11)
+    for _ in 0u64..3 {
+        d.point(0, 16, 5)
+        d.point(1, 10, 5)
+        d.point(2, 6, 5)
+        d.rehearse_rest(mut now, mut sum)
+    }
     for f in d.store.files { for c in f.path.chars() { mix_in(mut sum, c.to_u64()) } }
     for b in d.store.log[d.store.log.len() - 1].mark { mix_in(mut sum, b.to_u64()) }
     sum

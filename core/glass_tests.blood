@@ -484,3 +484,154 @@ test "the picture to scan is black on white with a quiet border in every theme" 
     for x in 0u64..11 { assert g.cells[x].fg == 0xFFFFFF && g.cells[x].bg == 0xFFFFFF }
     for y in 0u64..5 { assert g.cells[y * 20 + 3].fg == 0xFFFFFF && g.cells[y * 20 + 7].fg == 0xFFFFFF }
 }
+
+priv fn slide(mut d: Desk, x0: u64, y0: u64, x1: u64, y1: u64) {
+    d.point(0, x0, y0)
+    d.point(1, (x0 + x1) / 2, (y0 + y1) / 2)
+    d.point(2, x1, y1)
+}
+
+test "swipes are told from taps by how far the finger went" {
+    assert swipe_of(10, 5, 10, 5) == .Tap && swipe_of(10, 5, 13, 6) == .Tap
+    assert swipe_of(10, 5, 4, 5) == .Left && swipe_of(4, 5, 10, 6) == .Right
+    assert swipe_of(10, 9, 11, 3) == .Up && swipe_of(10, 3, 12, 9) == .Down
+    // A row counts as two columns.
+    assert swipe_of(10, 5, 16, 9) == .Down && swipe_of(10, 5, 18, 9) == .Right
+}
+
+test "nothing of a round screen's desktop is outside the circle" {
+    for (w, h) in [(22u64, 11u64), (24u64, 12u64), (45u64, 22u64), (10u64, 5u64), (3u64, 3u64), (1u64, 1u64)] {
+        let r = round_box(w, h)
+        assert r.w > 0 && r.h > 0 && r.x + r.w <= w && r.y + r.h <= h && less(w, 2 * r.x) == r.w
+        if w >= 10 {
+            // Corner to centre, in half cells, is never longer than the radius.
+            assert r.w * r.w * h * h + r.h * r.h * w * w <= w * w * h * h
+            assert r.w * r.h * 5 >= w * h * 2
+        }
+    }
+}
+
+test "a round screen keeps its corners empty and hears taps in the right place" {
+    let d = glass_desk(22, 11)
+    d.shape(true)
+    let _ = d.tick(1100)
+    assert d.face.w == 22 && d.shown.len() == 242 && d.grid.w == round_box(22, 11).w
+    let bg = d.theme().bg
+    for i in [0u64, 21, 22 * 10, 241] { assert d.face.cells[i] == Cell { ch: 32, fg: bg, bg } }
+    // A tap on the top row of the content, which isn't the top row of the screen.
+    d.point(0, 11, round_box(22, 11).y)
+    d.point(2, 11, round_box(22, 11).y)
+    d.point(0, 0, 0)
+    d.point(2, 0, 0)
+    d.shape(false)
+    assert d.grid.w == 22 && d.grid.h == 11
+}
+
+test "a watch shows one widget at a time, and swipes and the wheel turn the pages" {
+    let d = glass_desk(22, 11)
+    assert is_tiny(22, 11) && is_tiny(100, 12) && !is_tiny(40, 28)
+    for n in ["a", "b"] { put_widget(mut d, n) }
+    d.focus_on("a")
+    let _ = d.tick(1100)
+    assert !screen_text(d).contains("─") && !screen_text(d).contains("What do you want?") && screen_text(d).contains("●··")
+    slide(mut d, 18, 5, 4, 5)
+    assert d.glass.focus == "b"
+    slide(mut d, 18, 5, 4, 5)
+    let _ = d.tick(1200)
+    assert d.glass.focus == "" && screen_text(d).contains("What do you want?")
+    slide(mut d, 4, 5, 18, 5)
+    assert d.glass.focus == "b"
+    d.key(PGUP, 0)
+    assert d.glass.focus == "a"
+    d.key('n', ALT)
+    assert d.glass.focus == "b"
+    // Up from the bottom edge is the prompt, from anywhere. Up in the middle isn't.
+    slide(mut d, 10, 7, 10, 2)
+    assert d.glass.focus == "b"
+    slide(mut d, 10, 10, 10, 4)
+    assert d.glass.focus == ""
+    // The layout for larger screens is not made of full pages.
+    d.resize(100, 30)
+    assert no_overlap(d.glass_places(), 100, 26)
+}
+
+test "a draft can be read and kept on a watch" {
+    let d = glass_desk(15, 7)
+    let _ = d.propose(Made { path: "", source: PLAIN, say: "" }, "", "count")
+    let shape = d.draft_shape()
+    assert shape.room > 0 && shape.pic + shape.room + 1 == shape.r.h && draft_words(shape.w) == "keep edit drop"
+    let turns: u64 = 0
+    while d.is_draft("tally") && turns < 9 {
+        d.touch(1, 6)
+        turns += 1
+    }
+    assert d.has_widget("tally") && turns >= 1
+}
+
+test "the words under a draft mean the same to a finger and to the keyboard" {
+    for w in [15u64, 40u64] {
+        let words = draft_words(w)
+        let keys: Vec<(str, u32)> = [("keep", 'y'), ("drop", 'n')]
+        for (word, key) in keys {
+            let at = words.find(word) ?? 99
+            // The ellipsis is one column but three bytes.
+            let x = columns(words[0..at])
+            for k in 0u64..4 { assert draft_word(w, x + k) == key }
+        }
+    }
+    assert draft_word(15, 6) == 'e' && draft_word(40, 14) == 'e' && draft_word(40, 35) == 0
+}
+
+test "a long press opens a widget's menu, or picks it up when the finger moves on" {
+    let d = glass_desk(100, 30)
+    put_widget(mut d, "a")
+    let a = d.place_of("a") ?? Rect { x: 0, y: 0, w: 0, h: 0 }
+    d.point(0, a.x + 6, a.y + 3)
+    let _ = d.tick(1400)
+    assert d.over == .None
+    let _ = d.tick(1600)
+    d.point(2, a.x + 6, a.y + 3)
+    assert d.over == .Menu && d.glass.menu == "a"
+    let (r, each) = d.menu_shape()
+    assert each == 2 && r.w >= 12 && r.x + r.w <= 100 && r.y + r.h <= 30
+    let _ = d.tick(1700)
+    assert screen_text(d).contains("take off")
+    d.point(0, r.x + 3, r.y + 1)
+    d.point(2, r.x + 3, r.y + 1)
+    assert d.over == .None && !d.on_glass("a")
+    d.put_on("a")
+    d.point(0, a.x + 6, a.y + 3)
+    let _ = d.tick(2300)
+    d.point(1, a.x + 16, a.y + 3)
+    d.point(2, a.x + 26, a.y + 8)
+    assert d.over == .None && d.place_of("a") == .Some(Rect { x: a.x + 20, y: a.y + 5, ..a })
+    // A quick tap opens nothing.
+    d.point(0, a.x + 26, a.y + 9)
+    d.point(2, a.x + 26, a.y + 9)
+    assert d.over == .None
+}
+
+test "in a column the menu changes the order" {
+    let d = glass_desk(40, 30)
+    for n in ["a", "b"] { put_widget(mut d, n) }
+    d.glass.menu = "b"
+    d.menu_do(3)
+    assert d.over == .Menu
+    d.menu_do(0)
+    assert d.glass.spots[0].name == "b" && d.glass_places()[1].name == "a"
+}
+
+test "a finger gets larger targets, until a key is used" {
+    let r = Rect { x: 10, y: 5, w: 20, h: 6 }
+    assert on_corner(r, 26, 9, true) && !on_corner(r, 26, 9, false) && on_corner(r, 29, 10, false) && !on_corner(r, 30, 10, true)
+    assert on_close(r, 26, 5) && !on_close(r, 25, 5) && !on_close(r, 26, 6)
+    assert menu_box(4, 8, 0, 0, 100, 30, true).1 == 2 && menu_box(4, 8, 0, 0, 22, 9, true).1 == 1 && menu_box(4, 8, 0, 0, 100, 30, false).1 == 1
+    let d = glass_desk(100, 30)
+    assert !d.by_finger()
+    d.touch(50, 20)
+    d.point(0, 50, 20)
+    d.point(2, 50, 20)
+    assert d.by_finger()
+    d.key('a', 0)
+    assert !d.by_finger()
+}
