@@ -329,3 +329,72 @@ test "far: the hints fit the hands and the microphone" {
     p.point(2, 1, 1)
     assert !p.key_hint().contains("F")
 }
+
+test "far: a touch that was taken away presses nothing" {
+    let t = ft_two(FAR_MIC)
+    t.pc.shell_line("hands on")
+    t.run(1000)
+    t.phone.shell_line("use ${t.pc.link.name}")
+    t.run(2000)
+    assert t.phone.far.panels.len() == 1
+    let spot: Option<Rect> = .None
+    for (r, k, _) in t.phone.panel_plan().2 { if k == 'y' { spot = .Some(r) } }
+    let .Some(r) = spot else { assert false; return }
+    t.phone.point(0, r.x + 1, r.y)
+    t.phone.point(3, r.x + 1, r.y)
+    // An up that comes after it belongs to nothing.
+    t.phone.point(2, r.x + 1, r.y)
+    t.run(500)
+    assert t.phone.far.panels.len() == 1
+    t.touch_phone('n')
+    assert t.phone.far.panels.len() == 0
+    let .Some(c) = t.phone.talk_chip() else { assert false; return }
+    t.phone.point(0, c.x + 3, c.y)
+    assert t.phone.far.holding
+    t.phone.point(3, c.x + 3, c.y)
+    assert !t.phone.far.holding
+    // In the launcher too.
+    let d = ft_desk("pc", 110, 34, 0, 7)
+    d.key(F0 + 2, 0)
+    let l = launcher_rect(d.grid)
+    let (skip, _) = d.launcher_rows()
+    d.point(0, l.x + 4, l.y + skip)
+    d.point(3, l.x + 4, l.y + skip)
+    assert d.over == .Launcher && d.wins.len() == 0
+}
+
+test "far: a phone knows where text goes" {
+    let d = ft_desk("phone", 44, 40, FAR_MIC, 9)
+    d.point(0, 1, 5)
+    d.point(2, 1, 5)
+    let .Some(c) = d.talk_chip() else { assert false; return }
+    assert d.takes_text(3, 38) && !d.takes_text(3, 10) && !d.takes_text(c.x + 3, c.y + 1)
+    let .Some(b) = d.call_chip() else { assert false; return }
+    assert !d.takes_text(b.x + 1, b.y + 1)
+    let _ = d.open(.Term, "terminal")
+    assert d.takes_text(3, 10) && !d.takes_text(3, 0)
+    let _ = d.open(.Ledger, "ledger")
+    assert !d.takes_text(3, 10)
+    d.over = .Menu
+    assert !d.takes_text(3, 10)
+}
+
+test "far: a computer that comes back is asked at once" {
+    let t = ft_two(FAR_MIC)
+    t.pair('2')
+    t.phone.far.hands.hosts[0].offers = []
+    t.phone.far.hands.hosts[0].asked = true
+    t.phone.far.hands.hosts[0].due = t.phone.now + 300_000
+    t.phone.link_event(.Joined(t.pc.link.name.clone()))
+    t.run(2000)
+    assert t.phone.far.hands.hosts[0].offers.len() > 0
+}
+
+test "far: what the system says is seen after a long answer" {
+    let d = ft_desk("pc", 60, 20, 0, 3)
+    for k in 0..30 { d.glass.answer.push(Line { text: "line $k", tone: 0 }) }
+    d.say("Saved for later.")
+    d.now += 100
+    let _ = d.tick(d.now)
+    assert d.ft_screen().contains("Saved for later.") && d.ft_screen().contains("line 0")
+}

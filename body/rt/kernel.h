@@ -55,6 +55,7 @@ bool kernel_log_out(kernel_t*, uint32_t* len);    /* the same, lines of JSON, un
 bool kernel_note(kernel_t*, const char* text);
 bool kernel_reply(kernel_t*, const void* text, uint32_t len);
 bool kernel_pointer(kernel_t*, uint32_t kind, uint32_t x, uint32_t y);
+bool kernel_typing(kernel_t*, uint32_t x, uint32_t y, uint32_t* say);
 bool kernel_join(kernel_t*, const char* invitation);
 /* The next three leave text or bytes at kernel_at(k, k->buf). */
 bool kernel_dial(kernel_t*, uint32_t* len);

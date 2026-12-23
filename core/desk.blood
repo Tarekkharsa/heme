@@ -1056,6 +1056,10 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     let at = if d.round { round_box(d.face.w, d.face.h) } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
     let x = smaller(less(ax, at.x), less(at.w, 1))
     let y = smaller(less(ay, at.y), less(at.h, 1))
+    if kind >= 3 {
+        d.let_go()
+        return
+    }
     if d.far_point(kind, x, y) {
         d.glass.press = .None
         return
@@ -1092,6 +1096,42 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     else if p.moved && p.grab == .Nothing { d.swiped(swipe_of(p.x, p.y, x, y), p) }
     else if p.long { d.open_menu(p.name, p.x, p.y) }
     else if !p.moved { d.touch(p.x, p.y) }
+}
+
+/// The system took the touch away: a call came in, or the finger began a gesture of its own. Whatever
+/// was pressed isn't any more, and nothing is said yes to. What was being moved stays where it was let go.
+fn Desk.let_go(mut d: Desk) {
+    if d.far.holding {
+        d.far.holding = false
+        d.talk(false)
+    }
+    d.far.pressed = false
+    d.far.call.pressed = false
+    d.settle.pressed = false
+    d.settle.shelf.nook.held = .None
+    d.web.press = .None
+    let taken = std.mem.replace(mut d.glass.press, .None)
+    if move taken is .Some(p) { if p.moved && p.grab is .Move | .Size { d.glass_drop(p) } }
+}
+
+/// Whether a tap here is on something that text goes into, so that a phone opens its keyboard.
+pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
+    let at = if d.round { round_box(d.face.w, d.face.h) } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
+    let x = less(ax, at.x)
+    let y = less(ay, at.y)
+    if d.asks_person() || y == 0 { return false }
+    if d.over == .Launcher { return inside(launcher_rect(d.grid), x, y) }
+    if d.over != .None { return false }
+    if d.space != 0 { return d.text_window_at(x, y) }
+    // The buttons to talk and to call are beside the prompt.
+    for r in [d.voice_place(), d.talk_chip(), d.call_chip()] { if r is .Some(b) { if inside(b, x, y) { return false } } }
+    // The prompt is at the end of the glass, with its help under it, and a finger covers more than one row.
+    y + 4 >= d.grid.h && d.guest_full() is .None
+}
+
+fn Desk.text_window_at(d: Desk, x: u64, y: u64) -> bool {
+    for p in d.places() { if inside(p.1, x, y) { return d.wins[p.0].kind is .Term | .Agent | .Edit } }
+    false
 }
 
 /// A click or tap on a cell of the desktop.
@@ -1136,7 +1176,10 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
     if y == 0 {
         if x < 8 { d.launch() }
         else if x < 8 + SPACES * d.space_wide() && d.shows_spaces() { d.go((x - 8) / d.space_wide()) }
-        else { for c in d.chips() { if x >= c.x && x < c.x + c.w { d.over = .Circle } } }
+        else {
+            for c in d.chips() { if x >= c.x && x < c.x + c.w { d.over = .Circle } }
+            if d.chips_more() is .Some(c) { if x >= c.x && x < c.x + c.w { d.over = .Circle } }
+        }
         return
     }
     if d.space == 0 {
@@ -1209,5 +1252,20 @@ pub fn chip_row(peers: Vec<Peer>, left: u64, right: u64) -> Vec<Chip> {
 
 pub fn Desk.chips(d: Desk) -> Vec<Chip> {
     if d.tiny() { return [] }
-    chip_row(d.link.peers(), if d.shows_spaces() { 8 + SPACES * d.space_wide() } else { 8 }, less(d.grid.w, columns(d.settle_clock()) + 2))
+    let peers = d.link.peers()
+    let left = if d.shows_spaces() { 8 + SPACES * d.space_wide() } else { 8 }
+    let right = less(d.grid.w, columns(d.settle_clock()) + 2)
+    let all = chip_row(peers, left, right)
+    // Whoever has no room is counted in front of the others.
+    if all.len() < peers.len() { chip_row(peers, left + 5, right) } else { all }
+}
+
+/// How many devices of the circle have no chip, and where that is written.
+pub fn Desk.chips_more(d: Desk) -> Option<Chip> {
+    let shown = d.chips()
+    let rest = less(d.link.peers().len(), shown.len())
+    if rest == 0 || d.tiny() || shown.len() == 0 { return .None }
+    let name = "+$rest"
+    let w = columns(name) + 1
+    .Some(Chip { id: "", name, here: true, x: less(shown[shown.len() - 1].x, w), w })
 }

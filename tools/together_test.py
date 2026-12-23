@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Every body this computer can hold, at once, in one circle: together_test.py [NAME...]
-A terminal on three processors, a phone's page, a Windows program, the Linux desktop, the Linux stick
+A terminal on three processors, a phone's page, the Android app, a Windows program, the Linux desktop, the Linux stick
 and bare metal, the last two on two processors. All run the real kernel and meet through the real hub.
 Each is named on its own keyboard. Then the desk's keyboard types on every one of them: each writes a
 file that has to come to all the others, and asks a question that only the desk can answer.
 
-Needs what build-all, build-session, build-windows and build-linux make. Not one key, sound or window
+Needs what build-all, build-session, build-windows, build-linux and build-android make, and the Android SDK. Not one key, sound or window
 of the computer itself is touched. `--member KIND` is this file inside a container."""
 import atexit, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); sys.path.insert(0, HERE)
@@ -88,7 +88,7 @@ def metal(kind, link):
 if sys.argv[1:2] == ["--member"]: os.chdir(ROOT); member(sys.argv[2], sys.argv[3]); os._exit(0) if sys.argv[2] == "windows" else sys.exit()
 
 # --- on this computer ---
-ALL = ["phone", "arm", "risc", "windows", "desktop", "stick", "stick-arm", "metal", "metal-arm"]
+ALL = ["phone", "android", "arm", "risc", "windows", "desktop", "stick", "stick-arm", "metal", "metal-arm"]
 IMAGE = {"arm": "heme-build", "risc": "heme-build", "windows": "heme-wine", "desktop": "heme-session-test", "stick-arm": "heme-build", "metal-arm": "heme-build"}
 wanted = sys.argv[1:] or ALL; bad = 0; begun = time.time()
 def check(name, ok, seen=""):
@@ -97,7 +97,10 @@ def check(name, ok, seen=""):
     if not ok: bad += 1; print(str(seen() if callable(seen) else seen)[-3500:], flush=True)
     return ok
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-shutil.rmtree(OUT, ignore_errors=True); os.makedirs(OUT); d = tempfile.mkdtemp(prefix="heme-together-"); atexit.register(shutil.rmtree, d, True)
+# Docker Desktop goes on showing a folder that was removed and made again as it was, so this one stays and is emptied.
+os.makedirs(OUT, exist_ok=True)
+for n in os.listdir(OUT): shutil.rmtree(f"{OUT}/{n}") if os.path.isdir(f"{OUT}/{n}") else os.remove(f"{OUT}/{n}")
+d = tempfile.mkdtemp(prefix="heme-together-"); atexit.register(shutil.rmtree, d, True)
 with open(f"{d}/model", "w") as f: f.write(f"""#!/bin/sh
 f=$(mktemp {d}/asked.XXXXXX); cat > $f
 if grep -q 'Contents you asked for' $f; then echo "SAY thank you"; echo DONE; else {" ".join(f"echo 'READ notes/from-{k}.txt';" for k in wanted)} fi
@@ -115,6 +118,8 @@ def join(kind):
     log = open(f"{OUT}/{kind}.out", "w")
     if kind == "phone":
         p = subprocess.Popen(["google-chrome", "--headless=new", "--password-store=basic", "--no-first-run", "--window-size=412,892", "--remote-debugging-port=0", f"--user-data-dir={d}/chrome", link], stdout=log, stderr=log); atexit.register(p.kill)
+    elif kind == "android":
+        p = subprocess.Popen([sys.executable, f"{HERE}/android_test.py", "--shots", OUT, "--join", link], stdin=subprocess.PIPE, stdout=log, stderr=log); atexit.register(p.wait); atexit.register(p.stdin.close)
     elif kind == "stick": stick(kind, link)
     elif kind == "metal": metal(kind, link)
     else:

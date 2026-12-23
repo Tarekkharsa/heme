@@ -13,7 +13,7 @@ from term import Term
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Android/Sdk")
 ap = argparse.ArgumentParser(); ap.add_argument("--keep", action="store_true", help="leave the emulator running"); ap.add_argument("--serial", help="use this running emulator, started by --keep"); ap.add_argument("--shots", default=f"{ROOT}/out/android/shots")
-ap.add_argument("--part", choices=("alone", "circle", "plain"))
+ap.add_argument("--part", choices=("alone", "circle", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
 opt = ap.parse_args()
 APP, MAIN = "os.heme", "os.heme/.Heme"
 os.makedirs(opt.shots, exist_ok=True)
@@ -370,10 +370,17 @@ def plain():
     check("the plain build has no hooks and keeps its files", "HEME" not in adb("logcat", "-d", "-v", "raw", "-s", "Heme") and "not debuggable" in sh(f"run-as {APP} ls 2>&1", check=False) and APP in focus())
     check("nothing crashed on the way", "FATAL EXCEPTION" not in adb("logcat", "-d", "-b", "crash"), adb("logcat", "-d", "-b", "crash")[-1500:])
 
+def member(link):
+    """The plain app, as a person has it: opened by the invitation, named on its own keyboard."""
+    port = re.search(r":(\d+)/", link)[1]; adb("install", f"{ROOT}/out/heme.apk"); adb("reverse", f"tcp:{port}", f"tcp:{port}")
+    start(); time.sleep(3); sh(f"am start -W -a android.intent.action.VIEW -d {q(link.replace('http', 'heme', 1))}"); tap_text("join"); time.sleep(2)
+    text("name android"); key("KEYCODE_ENTER"); time.sleep(1); shot("android"); print("up", flush=True); sys.stdin.read(); shot("android-end")
+
 try:
     if not serial: begin()
     for s in ("secure immersive_mode_confirmations confirmed", "system accelerometer_rotation 0", "system user_rotation 0", "global auto_time 0", "global auto_time_zone 0", "secure show_ime_with_hard_keyboard 1"): sh("settings put " + s)
-    for part in (alone, circle, plain):
+    if opt.join: member(opt.join)
+    for part in () if opt.join else (alone, circle, plain):
         if opt.part in (None, part.__name__): part()
     print("failed:", bad)
 finally:

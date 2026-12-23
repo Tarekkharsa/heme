@@ -217,7 +217,7 @@ async function trusted(local) {
   await f9('rawKeyDown'); await until(() => p.js('streams.length === 2')); await p.js(`dispatchEvent(new Event('blur'))`); check('leaving the window lets go', (await heard(2)).length === 5 && await until(closed)); await f9('keyUp')
   await f9('rawKeyDown'); await f9('keyUp'); check('a short press leaves nothing open', (await heard(3)).length === 5 && await until(async () => await p.js('streams.length') === 3 && await closed()))
   await p.view(390, 844, 3, true); await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] }); await p.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
-  const touch = (await p.log('^pointer (\\d)', 2)).map(m => m[1]).join(); check('a touch the system takes away is let go', touch === '0,2', touch); await p.view(1440, 900, 1, false)
+  const touch = (await p.log('^pointer (\\d)', 2)).map(m => m[1]).join(); check('a touch the system takes away is let go, and presses nothing', touch === '0,3', touch); await p.view(1440, 900, 1, false)
   await raw('Browser.setPermission', { permission: { name: 'microphone' }, setting: 'denied', browserContextId: ctx }); await p.order('listen on')
   check('a refusal is explained', (await p.log('^note .*Allow it in the settings')).length === 1, (await p.kept()).slice(-300)); await p.order('listen off')
 

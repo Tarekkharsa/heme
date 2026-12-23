@@ -172,9 +172,7 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         if (talking) { talking = false; core.key(TALKED, 0); }
         if (!pressed) return;
         pressed = false;
-        // The kernel knows only "up", and an up on a button presses it. So this one comes far from
-        // where the finger was: a touch that was taken away must never say yes to anything.
-        core.point(2, cellX, cellY >= 2 ? 0 : cellY + 2, false);
+        core.point(3, cellX, cellY, false); // taken away: it must never say yes to anything
     }
 
     void keyboard(boolean open) {

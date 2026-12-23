@@ -184,7 +184,8 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_zone(h, minutes + 1440)` | minutes east of UTC. `wall_ms` is local time |
 | `heme_hub(h, "host:port")` | a hub this body can reach, used by a new circle |
 | `heme_join(h, link)` | join the circle of this link |
-| `heme_pointer(h, kind, x, y)` | 0 down, 1 move while down, 2 up |
+| `heme_pointer(h, kind, x, y)` | 0 down, 1 move while down, 2 up, 3 the system took the touch away: nothing is pressed |
+| `heme_typing(h, x, y)` | For a keyboard on the screen. Bit 1: a tap on this cell is on something text goes into. Bit 2: a call is on |
 | `heme_dial(h, out)` | the hub to be connected to, or nothing. Ask when tick says DIAL |
 | `heme_linked(h, up)` | the connection to the hub opened (1) or closed (0) |
 | `heme_link_out(h, out)` | next frame for the hub, 0 when none. Ask when tick says LINK, until 0 |

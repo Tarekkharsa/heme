@@ -88,6 +88,8 @@ FN(jboolean, call)(JNIEnv* e, jclass c, jint what, jint x, jint y, jint z, jbyte
   }
   return true;
 }
+/* Whether a tap there is on something text goes into (1), and whether a call is on (2). */
+FN(jint, typing)(JNIEnv* e, jclass c, jint x, jint y) { uint32_t say; return kernel_typing(&K, (uint32_t)x, (uint32_t)y, &say) ? (jint)say : 0; }
 /* Everything that comes out: null after a trap, empty when there is nothing. */
 FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
   uint32_t n = 0; bool ok = false;

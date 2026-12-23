@@ -73,9 +73,8 @@ the clock; `Ear` and `Mouth` are the microphone and the speaker; `Screen` has th
 
 - A cell is 10x20, 15x30 or 20x40 pixels, and larger ones are stretched from those. On a phone it is about 8 dp wide.
 - The kernel is told the time only when it starts. When the clock or the time zone changes, it starts again from the ledger.
-- `wantsText` in `Core.java` reads the rows under the finger to know whether the keyboard is wanted. It is the one place to change when the kernel says so
-  itself. Until then it knows only the prompt: for another field, hold the middle button of a remote or use a real keyboard.
-- When Android takes a touch away, the kernel gets an "up" far from the finger, since it has no word for "cancelled" and an up on a button presses it.
+- The keyboard opens after a tap when the kernel says that text goes there (`heme_typing`): the prompt, a terminal, the editor, the agent.
+- When Android takes a touch away, the kernel hears that, and nothing is pressed.
 - A screen lock is known when Heme starts or comes to the front. If it was set or removed, the kernel starts again from the ledger.
 - The kernel hears of the battery about every 50 seconds and of memory and heat every 10, but only when it is awake anyway. Android doesn't tell apps how busy
   the processor is, so that stays 0.

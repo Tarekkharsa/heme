@@ -36,7 +36,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Pattern;
 
 /** The kernel and its thread. There is one for the whole process, so a new Activity finds everything as it was. */
 final class Core implements Runnable {
@@ -57,6 +56,7 @@ final class Core implements Runnable {
     private static native int tick(long now);
     private static native int rest();
     private static native int draw(Surface s, int left, int top, int cell, int most, boolean all);
+    private static native int typing(int x, int y);
     private static native String why();
 
     /** What the Activity does for the kernel. Called on the main thread. */
@@ -118,7 +118,8 @@ final class Core implements Runnable {
     volatile boolean logs; // only a test turns this on
     long heard, played; // bytes
     int powers;
-    private String said = "", under = ""; // the screen when the finger came down
+    private String said = "";
+    private boolean forText; // whether the finger came down on something text goes into
     private int readEvery;
 
     private Core(Context app) {
@@ -137,11 +138,11 @@ final class Core implements Runnable {
         post(() -> {
             if (!running) return;
             if (kind == 1) { tell(POINTER, 1, x, y, null); return; }
-            if (kind == 0) { talked = false; under = words(); }
+            if (kind == 0) { talked = false; forText = (typing(x, y) & 1) != 0; }
             tell(POINTER, kind, x, y, null);
             // At once: what a press starts, such as listening, must not wait for the next picture.
             if (shown && !stopped && running) step();
-            if (tap && !talked && wantsText(under, x, y)) main.post(() -> { if (host != null) host.type(); });
+            if (tap && !talked && forText) main.post(() -> { if (host != null) host.type(); });
         });
     }
     void answer(int life, int id, int status, byte[] body) {
@@ -195,8 +196,7 @@ final class Core implements Runnable {
     }
     /** The kernel shows a call in its first row, whatever else is there: "● 0:12" or "○ 0:12 muted".
      *  THE PLACE TO CHANGE when it says so itself. */
-    private boolean inCall() { return running && !stopped && CALL.matcher(words()).find(); }
-    private static final Pattern CALL = Pattern.compile("^\\s*[\u25cf\u25cb] ?\\d+:\\d\\d");
+    private boolean inCall() { return running && !stopped && (typing(0, 0) & 2) != 0; }
 
     void join(String invitation) { post(() -> { if (running) tell(JOIN, 0, 0, 0, invitation.getBytes(StandardCharsets.UTF_8)); }); }
 
@@ -423,43 +423,6 @@ final class Core implements Runnable {
     /** Gives the screen as text to the Activity from now on, at most once in so many ms; 0 is never. */
     void read(int every) { post(() -> { readEvery = every; said = ""; wordsAt = every > 0 ? 0 : FOREVER; }); }
     String words() { byte[] b = running ? take(TEXT) : null; return b == null ? "" : text(b); }
-
-    /** On the glass the prompt has no frame, and what was said, in one, begins with the same sign.
-     *  A terminal has its prompt in its frame, and then no other is on the screen. */
-    private static boolean[] prompts(String[] rows) {
-        boolean[] bare = new boolean[rows.length], any = new boolean[rows.length];
-        boolean glass = false;
-        for (int y = 0; y < rows.length; y++) {
-            int at = rows[y].indexOf('\u203a');
-            any[y] = bare[y] = at >= 0;
-            for (int i = 0; i < at; i++) if (rows[y].charAt(i) >= '\u2500' && rows[y].charAt(i) < '\u2580') bare[y] = false;
-            glass |= bare[y];
-        }
-        return glass ? bare : any;
-    }
-    /**
-     * Whether a tap on this row is meant for typing: on a prompt, which starts with that sign, or right
-     * beside one, or on the empty space under it. A finger covers more than one row.
-     * THE PLACE TO CHANGE when the kernel says itself that it wants text (`heme_typing`): ask it
-     * after each tick, and open or close the keyboard when its answer changes.
-     */
-    static boolean wantsText(String screen, int col, int row) {
-        String[] rows = screen.split("\n");
-        boolean[] prompt = prompts(rows);
-        boolean near = false;
-        for (int y = Math.max(0, row - 1); y <= row + 1 && y < rows.length; y++) {
-            // The buttons "call" and "hold to talk" are beside the prompt, on the side of the thumb.
-            int talk = rows[y].indexOf("to talk");
-            if (talk >= 0 && (talk > rows[y].length() / 2 ? col >= talk - 14 : col <= talk + 16)) return false;
-            near |= prompt[y];
-        }
-        if (near) return true;
-        for (int y = Math.min(row, rows.length - 1); y >= 0; y--) {
-            if (prompt[y]) return true;
-            if (!rows[y].replaceAll("[\\s\u2500-\u25ff]", "").isEmpty()) return false;
-        }
-        return false;
-    }
 
     // Sound and the screen lock.
 

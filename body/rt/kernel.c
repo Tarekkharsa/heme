@@ -203,6 +203,7 @@ bool kernel_note(kernel_t* k, const char* s) {
   return true;
 }
 bool kernel_pointer(kernel_t* k, uint32_t kind, uint32_t x, uint32_t y) { GUARD(k); w2c_heme_heme_pointer(&inst, k->h, kind, x, y); return true; }
+bool kernel_typing(kernel_t* k, uint32_t x, uint32_t y, uint32_t* say) { GUARD(k); *say = w2c_heme_heme_typing(&inst, k->h, x, y); return true; }
 bool kernel_dial(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_dial(&inst, k->h, k->buf, k->buf_cap); return true; }
 bool kernel_link_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_link_out(&inst, k->h, k->buf, k->buf_cap); return true; }
 bool kernel_net_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_net_out(&inst, k->h, k->buf, k->buf_cap); return true; }
