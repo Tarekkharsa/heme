@@ -225,7 +225,8 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 | `heme_job_in(h, id, status, bytes)` | its answer; status 0 is failure and then the bytes say why |
 | `heme_unlocked(h, ok)` | the person proved to the device that it is them (fingerprint or screen lock); asked for by tick bit UNLOCK (1024) |
 
-Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock, 256 guests.
+Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock,
+256 guests, 512 can look at an old system.
 
 Helper programs (the terminal body starts them, each without a shell):
 
@@ -236,8 +237,15 @@ Helper programs (the terminal body starts them, each without a shell):
 | `offers` | nothing | one JSON record per line: `{"name","risk","about","args":[{"name","about","max"}]}` |
 | `do` | one JSON record `{"id","name","args":{...}}` | text for the person; exit status 0 when done |
 | `needs` | nothing | one JSON record per line: `{"id","kind","title","text","options":[],"link"}` |
+| `finds` | nothing | one JSON record per line, see "Moving in". 25 s |
+| `bring` | one JSON record `{"kind","id"}` | one JSON record per line: `{"path","text"}`. 40 s |
+| `shelf` | one JSON record, the question | one JSON record. 20 s. When it refuses, its stdout `{"why"}` is the reason, not its stderr |
+
+`finds`, `bring` and `shelf` are one program of its own (`--bring PATH` in the terminal body, power bit 512), so a computer can lend
+its folders without lending its hands.
 
 Between devices all of this travels as `Link.ask` with kinds `hear` (`ID SEQ LAST\n` + base64), `say`, `hands`, `needs`.
+`shelf` is sealed as well, with a key from hands: `docs/HANDS.md`.
 
 ## Hands
 
@@ -298,16 +306,20 @@ Guests have no rights in Heme: no files, no circle, no hands. The clipboard pass
 
 **Steps.** `core/moving.blood` decides which one question is worth asking now, from what this device is and what has been
 answered. Answers are in `system/moving` (for the person) and `private/moving` (for this device). Every step can be skipped, asked for
-again (`setup`), and undone. The prompt works before, during and without any of it.
+again (`setup`), and undone. The prompt works before, during and without any of it. `core/settle.blood` puts it on the desk: one small card
+where the glass is free, or one line above the prompt, gone while someone types. Tab at the empty prompt or a touch goes to it; no other key does.
+What this device noticed about habits is in `private/habits`, and never leaves it.
 
 **Finds.** A helper on the old system (`bring/`) says what is there; job kind `finds`, one JSON record per line:
 `{"kind","name","id","count","bytes","detail"}`. Kinds: `program`, `folder`, `notes`, `calendar`, `contacts`, `bookmarks`, `theme`, `locale`.
 It never looks for passwords, keys, cookies, messages or browsing history, and says so.
 
 **Bringing.** Job kind `bring` with `{"kind","id"}` answers records `{"path","text"}`, one per line. They are shown as one change to
-keep or drop, like an agent's, and they count as text from outside.
+keep or drop, like an agent's, and they count as text from outside. Only `notes/ calendar/ people/ links/ brought/` can be written, and
+nothing that is there is replaced: a file whose name is taken gets a number.
 
 **Reach.** Large or many files stay where they are. A device offers *shelves*: folders the person picked there. Job and ask kind `shelf`,
 one JSON record: `{"do":"shelves"}`, `{"do":"list","shelf","path","from"}`, `{"do":"find","shelf","words"}`,
 `{"do":"read","shelf","path","at","n"}` (n up to 128 KB, answered as base64), `{"do":"picture","shelf","path","w","h"}` (a small picture as rows of colours). Read-only.
-A device must be allowed (as in Hands) before it may look at a shelf. `keep` copies one file into the reader's own store.
+A device must be allowed (as in Hands, level `look` or more, hands turned on) before it may look at a shelf, and proves with a signed
+deed which device it is. A computer looks at its own shelves without any of that. `keep` copies one file into the reader's own store.

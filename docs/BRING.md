@@ -18,7 +18,8 @@ There are no shelves until someone adds one. Heme can't add one: `shelves` isn't
 
 ## How a body starts it
 
-Directly, without a shell, in the person's own session (it needs `HOME`, and on Linux `XDG_*`, `LANG`, `DBUS_*`).
+The terminal body has the option `--bring PATH`, such as `heme --bring ~/heme/bring/heme-bring`. Without it nothing here is ever started.
+A body that has it sets power bit 512. It starts the program directly, without a shell, in the person's own session (it needs `HOME`, and on Linux `XDG_*`, `LANG`, `DBUS_*`).
 
 | Job kind | Command | stdin | Time limit | Answer |
 | --- | --- | --- | --- | --- |
@@ -66,7 +67,10 @@ Texts may be UTF-8, UTF-16 or the old Windows alphabet. Paths have no spaces, at
 does, so pieces with different stamps don't belong together. The last piece of a file up to 8 MB carries `sum`, the SHA-256 of the
 whole file.
 
-Between devices the same question and answer travel as `Link.ask` kind `shelf`. The answer's status is 1 for yes and 2 for no.
+Between devices the same question and answer travel as `Link.ask` kind `shelf`, sealed so that only the two devices can read, ask or
+answer: a question of the circle proves that somebody is in the circle, not which device it is. The key comes from hands, so the
+asking device must be allowed there, and hands must be on. `docs/HANDS.md` has the form under "Shelves". Inside the seal the
+answer's status is 1 for yes and 2 for no. An answer above 196,000 bytes is refused, so ask for at most 131,072 bytes of a file.
 
 ## What it never opens
 
@@ -98,10 +102,12 @@ What it can't see: a hard link that someone who can write in the shelf made to a
 ## In the kernel
 
 `core/shelf.blood` has `Nook`, the panel that looks, and `NookDoor`, which stands before the helper. The top of the file says how to wire
-them. The door takes `allowed` with every question, from hands. The panel holds at most 1 MB of a file and 1 MB of answers it has seen,
+them, and `core/settle_shelf.blood` does it. The door takes `allowed` with every question, from hands. The panel holds at most 1 MB of a file and 1 MB of answers it has seen,
 and asks again for what got lost.
 
 `keep` makes `kept/NAME`: text up to 1 MB, anything else up to 768 KB as base64 in `kept/NAME.base64`. It counts as text from outside.
+
+"My files", or "files on desk", opens the panel. "What about my programs?" shows what `finds` said about programs, and "bring my notes" fetches.
 
 ## Tested
 

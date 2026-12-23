@@ -338,6 +338,13 @@ def hands():
     with Session("--all-keys", programs={"t": "Exec=foot"}) as s:
         s.order("start t"); s.guests(1); time.sleep(0.5); s.type(f"echo e > {s.d}/e"); r = s.do("press_other_keys", keys="Enter"); check("press_other_keys, when turned on", r[0] == 200 and s.until(lambda: read(f"{s.d}/e") == "e\n"), r); check("never Super", s.do("press_other_keys", keys="super+a")[0] == 0)
         check("without a companion it says so", s.do("volume", change="up")[0] == 0 and s.job("needs") == (200, ""), "")
+        check("nor does it look at an old system by itself", s.job("finds")[0] == 0, "")
+    old = "/tmp/heme-old"
+    with open(old, "w") as f: f.write('#!/bin/sh\ncase $1 in finds) echo "old things";; shelf) echo "closed: no"; exit 1;; *) echo why >&2; exit 1;; esac\n')
+    os.chmod(old, 0o755)
+    with Session("--bring", old) as s:
+        r = s.job("finds"); check("--bring looks at the old system", r[0] == 200 and "old things" in r[1], r)
+        r = s.job("shelf"); check("a refused shelf says what it said", r[0] == 0 and "closed: no" in r[1], r)
 
 def screens():
     with Session(programs={"g": f"Exec=python3 {GTK} popup /tmp/x", "t": "Exec=foot"}, env={"WLR_HEADLESS_OUTPUTS": "2"}) as s:

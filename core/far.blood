@@ -11,7 +11,7 @@ pub enum PanelKind { Knock, Digits, Card, Mine }
 pub struct Panel { kind: PanelKind, who: str, name: str, id: u64, text: str, at: u64, skip: u64, deed: Option<Deed> }
 
 @derive(Copy, Eq)
-enum FarWork { Ears, Voice, Offers, Do, Mine, Needs, GuestNeeds }
+enum FarWork { Ears, Voice, Offers, Do, Mine, Needs, GuestNeeds, Finds, Bring, Shelf, Shelves }
 
 /// A helper program at work. `peer` and `ask` say whom to answer; without a peer it is for here.
 /// `begun` once the body has it.
@@ -150,13 +150,20 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
         .GuestNeeds => { d.far.hands.finished(j.deed, ok, text, d.now) }
         .Mine => d.far_result(ok, text)
         .Needs => d.far_needs_in(d.link.id(), if ok { text } else { "" })
+        .Finds => d.settle_found(ok, text)
+        .Bring => d.settle_carried(ok, text)
+        .Shelf => d.shelf_done(j.deed, ok, text)
+        .Shelves => d.shelf_counted(ok, text)
     }
 }
 
 /// What can be done at this computer. "needs" is ours: it goes the sealed way that deeds go,
-/// because the titles of a person's work are nobody else's business.
+/// because the titles of a person's work are nobody else's business. "open-shelves" is ours too.
 fn Desk.far_offers(mut d: Desk, lines: str) {
-    d.far.hands.set_offers("$lines\n{\"name\":\"needs\",\"risk\":\"look\",\"about\":\"Says what is waiting for the person\",\"args\":[]}\n")
+    let all = lines.clone()
+    if d.powers & FAR_HANDS != 0 { all.push("\n{\"name\":\"needs\",\"risk\":\"look\",\"about\":\"Says what is waiting for the person\",\"args\":[]}") }
+    if d.powers & SETTLE_LOOK != 0 { all.push("\n{\"name\":\"$SHELF_DEED\",\"risk\":\"look\",\"about\":\"Lets a device look into the folders shared here\",\"args\":[]}") }
+    d.far.hands.set_offers(all)
 }
 
 // Talking
@@ -413,8 +420,9 @@ pub fn Desk.stop_all(mut d: Desk) {
     d.far.voice.hush()
     d.far.aloud = false
     let mine: Vec<u64> = []
-    for j in d.far.jobs { if j.work == .Mine { mine.push(j.id) } }
+    for j in d.far.jobs { if j.work is .Mine | .Finds | .Bring | .Shelf { mine.push(j.id) } }
     for id in mine { d.far_end_job(id) }
+    d.settle_stop()
     d.far.panels = []
     d.far.unlocking = false
     d.far.voice.answered("Stopped.", d.now)
@@ -454,6 +462,10 @@ pub fn Desk.far_asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) ->
         d.far.hands.receive(from_, d.peer_name(from_), text, d.now)
         return true
     }
+    if kind == "shelf" {
+        d.shelf_asked(from_, id, text)
+        return true
+    }
     let why = if kind == "hear" { d.far_hear(from_, id, text) } else if kind == "say" { d.far_say(from_, id, text) } else { return false }
     if why != "" { d.link.answer(from_, id, 0, why) }
     true
@@ -461,6 +473,7 @@ pub fn Desk.far_asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) ->
 
 /// An answer to one of our questions. Answers whether it was ours.
 pub fn Desk.far_answered(mut d: Desk, id: u64, status: u32, text: str) -> bool {
+    if d.shelf_answered(id, status, text) { return true }
     let at: Option<u64> = .None
     for i in 0..d.far.asks.len() { if d.far.asks[i].id == id { at = .Some(i) } }
     let .Some(i) = at else { return false }
@@ -491,9 +504,10 @@ fn Desk.far_events(mut d: Desk) {
             .Knock { from_, name, digits } => d.far_panel(Panel { kind: .Knock, who: from_.clone(), name: name.clone(), id: 0, text: digits.clone(), at: d.now, skip: 0, deed: .None })
             .Digits { to, digits } => d.far_panel(Panel { kind: .Digits, who: to.clone(), name: d.peer_name(to), id: 0, text: digits.clone(), at: d.now, skip: 0, deed: .None })
             .Card { to, id, text } => d.far_panel(Panel { kind: .Card, who: to.clone(), name: d.peer_name(to), id, text: text.clone(), at: d.now, skip: 0, deed: .None })
-            .Do { id, json, .. } => {
+            .Do { id, from_, json, .. } => {
                 // A quote inside an argument is always escaped, so only the name itself can match.
                 if json.contains("\"name\":\"needs\"") { d.far_job(.GuestNeeds, "needs", [], "", 0, id, "") }
+                else if json.contains("\"name\":\"$SHELF_DEED\"") { d.shelf_give(from_, id) }
                 else { d.far_job(.Do, "do", far_bytes(json), "", 0, id, "") }
             }
             .Say { text, bad } => {
@@ -501,7 +515,9 @@ fn Desk.far_events(mut d: Desk) {
                 if d.far.voice.phase != .Doing { d.say(text) }
             }
             .Result { to, name, ok, text } => {
-                if name == "needs" { d.far_needs_in(to, if ok { text.clone() } else { "" }) } else { d.far_result(ok, text) }
+                if name == "needs" { d.far_needs_in(to, if ok { text.clone() } else { "" }) }
+                else if name == SHELF_DEED { d.shelf_got(to, ok, text) }
+                else { d.far_result(ok, text) }
             }
         }
     }
@@ -762,20 +778,23 @@ fn Desk.voice_place(d: Desk) -> Option<Rect> {
 
 /// The small button while nobody talks.
 fn Desk.talk_chip(d: Desk) -> Option<Rect> {
-    if d.powers & FAR_MIC == 0 || d.tiny() || d.grid.h < 12 || d.glass.line != "" || d.space != 0 || d.voice_place() is .Some(_) { return .None }
+    if d.powers & FAR_MIC == 0 || d.settle_silent() || d.tiny() || d.grid.h < 12 || d.glass.line != "" || d.space != 0 || d.voice_place() is .Some(_) { return .None }
     // A thumb needs more room than a mouse, also after its keyboard was used.
     let big = d.touched || d.narrow()
     let w: u64 = if big { 16 } else { 12 }
     let h: u64 = if big { 3 } else { 1 }
-    .Some(Rect { x: less(d.grid.w, w + 1), y: d.grid.h - (if big { 3 } else { 2 }), w, h })
+    .Some(Rect { x: if d.settle.comfort.left { 1 } else { less(d.grid.w, w + 1) }, y: d.grid.h - (if big { 3 } else { 2 }), w, h })
 }
 
-/// Columns at the right of the prompt that belong to the button.
+/// Columns of the prompt's rows that belong to the button.
 pub fn Desk.talk_room(d: Desk) -> u64 { if d.talk_chip() is .Some(c) { c.w + 1 } else { 0 } }
+
+/// How far the prompt moves to the right, when the button is under a left thumb.
+pub fn Desk.talk_left(d: Desk) -> u64 { if d.settle.comfort.left { d.talk_room() } else { 0 } }
 
 pub fn Desk.draw_voice(mut d: Desk, t: Theme) {
     if d.voice_place() is .Some(r) {
-        d.far.voice.draw(mut d.grid, r, t, d.now)
+        d.far.voice.draw(mut d.grid, r, t, d.settle_motion())
         return
     }
     if d.talk_chip() is .Some(c) {
@@ -856,7 +875,7 @@ pub fn Desk.hands_shell(mut d: Desk, c: str, a: str, b: str, mut out: Vec<Line>)
         return
     }
     if a == "on" {
-        if d.powers & FAR_HANDS == 0 { put(mut out, 4, "this device has no helper that could do anything. Start Heme with --companion PATH") }
+        if d.powers & (FAR_HANDS | SETTLE_LOOK) == 0 { put(mut out, 4, "this device has no helper that could do anything. Start Heme with --companion PATH") }
         else {
             d.far.hands.turn(true)
             put(mut out, 3, "your devices may ask to use this computer. On the phone type: use ${d.link.name}")

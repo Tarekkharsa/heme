@@ -175,7 +175,9 @@ static char** helper_words(int which, const char* kind) { static char* a[36]; in
 
 enum { JOBS = 4, JOB_MOST = 20 << 20 }; /* the kernel has three at work, so there is always a place to read a stop from */
 static task_t jobs[JOBS];
-static const struct { const char* kind; int program; uint32_t seconds; } kinds[] = {{"ears", H_EARS, 120}, {"voice", H_VOICE, 120}, {"offers", H_HANDS, 30}, {"do", H_HANDS, 330}, {"needs", H_HANDS, 120}};
+static const struct { const char* kind; int program; uint32_t seconds; } kinds[] = {{"ears", H_EARS, 120}, {"voice", H_VOICE, 120}, {"offers", H_HANDS, 30}, {"do", H_HANDS, 330}, {"needs", H_HANDS, 120},
+  {"finds", H_BRING, 25}, {"bring", H_BRING, 40}, {"shelf", H_BRING, 20}};
+enum { KINDS = sizeof kinds / sizeof *kinds };
 void job_answer(uint32_t id, bool good, const char* text) { if (!good) event("helper failed:", text); hurry = true; ok(kernel_job_in(&K, id, good ? 200 : 0, text, (uint32_t)strlen(text))); }
 void jobs_take(uint64_t now) {
   for (int i = 0; i < JOBS; i++) {
@@ -191,14 +193,14 @@ void jobs_take(uint64_t now) {
       for (int j = 0; j < JOBS; j++) if (jobs[j].pid && jobs[j].id == id) { event("helper stopped:", jobs[j].kind); if (!jobs[j].ended) retire(jobs[j].pid, now); jobs[j].pid = 0; task_end(&jobs[j], 0); }
       i--; continue;
     }
-    size_t k = 0; while (k < 5 && !same(kinds[k].kind, kind)) k++;
-    bool offers = same(kind, "offers"), known = k < 5 && helper_known(kinds[k].program);
+    size_t k = 0; while (k < KINDS && !same(kinds[k].kind, kind)) k++;
+    bool offers = same(kind, "offers"), known = k < KINDS && helper_known(kinds[k].program);
     if (same(kind, "do")) { char* record = strndup(s + at, len - at); bool ours = hands_do(id, record, len - at); free(record); if (K.restarts != crashes) return; if (ours) { i--; continue; } s = (const char*)kernel_at(&K, K.buf); }
     if (offers && !known) { char* mine = hands_offers(""); job_answer(id, true, mine); free(mine); if (K.restarts != crashes) return; i--; continue; }
     if (same(kind, "needs") && !known) { job_answer(id, true, ""); if (K.restarts != crashes) return; i--; continue; }
     const char* why = known ? len - at > JOB_MOST ? "That is more than 20 MB." : 0 : "This device has no helper program for that.";
     t->id = id; t->what = "helper program";
-    if (!why && !task_start(t, programs[kinds[k].program].path, helper_words(kinds[k].program, kinds[k].program == H_HANDS ? kinds[k].kind : 0), s + at, len - at, JOB_MOST, kinds[k].seconds, now)) why = "The helper program did not start.";
+    if (!why && !task_start(t, programs[kinds[k].program].path, helper_words(kinds[k].program, kinds[k].program == H_HANDS || kinds[k].program == H_BRING ? kinds[k].kind : 0), s + at, len - at, JOB_MOST, kinds[k].seconds, now)) why = "The helper program did not start.";
     if (!why) snprintf(t->kind, sizeof t->kind, "%s", kind);
     if (why) { job_answer(id, false, why); if (K.restarts != crashes) return; i--; }
   }
@@ -211,7 +213,8 @@ static void job_pump(task_t* t, uint64_t now) {
   if (offers) { /* ours work also when the companion doesn't */
     char *theirs = good ? strndup((char*)text, n) : strdup(""), *all = hands_offers(theirs); if (!good) event("the companion offers nothing:", why);
     job_answer(id, true, all); free(theirs); free(all);
-  } else if (good) { hurry = true; ok(kernel_job_in(&K, id, 200, text ? text : (uint8_t*)"", (uint32_t)n)); }
+  } else if (r == DONE && !good && n && same(t->kind, "shelf")) { event("helper refused:", t->kind); hurry = true; ok(kernel_job_in(&K, id, 0, text, (uint32_t)n)); }
+  else if (good) { hurry = true; ok(kernel_job_in(&K, id, 200, text ? text : (uint8_t*)"", (uint32_t)n)); }
   else job_answer(id, false, why);
   free(text);
 }

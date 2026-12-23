@@ -46,7 +46,8 @@ To remove it, delete those two files.
 `heme-session --help` lists them. A login screen gives none, so they can also stand in
 `~/.config/heme/session`, one on a line, without the dashes:
 
-    companion /home/me/heme/companion/heme-helper
+    companion /home/me/heme/companion/heme-companion
+    bring /home/me/heme/bring/heme-bring
     blank 10
     scale 1.5
 

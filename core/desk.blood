@@ -22,7 +22,7 @@ pub struct Win {
 pub struct Named { name: str, leash: Leash }
 
 @derive(Copy, Eq)
-pub enum Over { None, Launcher, Help, Rewind, Circle, Menu, Card }
+pub enum Over { None, Launcher, Help, Rewind, Circle, Menu, Card, Settle }
 
 /// What a yes on a card does.
 pub enum CardYes { Join { invitation: str } }
@@ -65,6 +65,8 @@ pub struct Desk {
     fonts: Fonts, packs: Vec<File>
     /// Windows of programs made for other systems.
     guests: Guests
+    /// Moving in, habits, comfort and the file shelves.
+    settle: Settle
 }
 
 pub struct NetAsk { id: u32, url: str }
@@ -82,7 +84,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], guests: Guests.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], guests: Guests.new(), settle: Settle.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -168,6 +170,7 @@ pub fn Desk.join(mut d: Desk, invitation: str) {
     }
     if d.link.join(invitation) {
         d.circle_changed()
+        d.settle_circle(true)
         d.say("joining the circle")
     }
     else { d.say(if d.seed.len() == 0 { "This machine has no random numbers, so it can't join a circle." } else { "That is not an invitation to a circle." }) }
@@ -235,8 +238,8 @@ pub fn Desk.time(d: Desk) -> u64 { d.wall + d.now - d.born }
 pub fn Desk.first_files(mut d: Desk) { d.store.write(d.time(), "heme", THEME_FILE, theme_name(0)) }
 
 pub fn Desk.theme(d: Desk) -> Theme {
-    if file_at(d.store.files, THEME_FILE) is .Some(f) { if theme_named(f.text) is .Some(i) { return look(i) } }
-    look(0)
+    if file_at(d.store.files, THEME_FILE) is .Some(f) { if theme_named(f.text) is .Some(i) { return d.settle_look(i) } }
+    d.settle_look(0)
 }
 
 pub fn Desk.say(mut d: Desk, s: str) {
@@ -399,7 +402,7 @@ pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
         return
     }
     if d.over != .None {
-        d.over_key(code)
+        if d.over == .Settle { d.settle_over(code, mods) } else { d.over_key(code) }
         return
     }
     if cmd {
@@ -451,6 +454,7 @@ fn Desk.next(mut d: Desk, step: u64) { if d.space == 0 { d.focus_step(step) } el
 
 /// The function keys do everything the Alt keys do, for firmware that has no Alt.
 fn Desk.function(mut d: Desk, n: u32) {
+    d.settle_did(if n == 1 { "help" } else { "key" })
     match n {
         1 => { d.over = if d.over == .Help { .None } else { .Help } }
         2 => d.launch()
@@ -468,6 +472,7 @@ fn Desk.function(mut d: Desk, n: u32) {
 }
 
 fn Desk.command(mut d: Desk, code: u32, mods: u32) {
+    d.settle_did(if code == 'k' { "help" } else { "key" })
     if code >= '1' && code <= '5' {
         let n = (code - '1').to_u64()
         // Tools have no place on the glass.
@@ -504,6 +509,7 @@ pub fn Desk.next_theme(mut d: Desk) { d.set_theme(theme_name(d.theme().id + 1)) 
 pub fn Desk.set_theme(mut d: Desk, name: str) {
     if theme_named(name) is .None { return }
     d.store.write(d.time(), "you", THEME_FILE, name)
+    if theme_named(name) is .Some(i) { d.settle_theme(i) }
     d.say("theme $name")
 }
 
@@ -551,7 +557,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
             }
         }
         .Launcher => d.launcher_key(code)
-        .Card => {}
+        .Card | .Settle => {}
         .Rewind => {
             let n = d.store.count()
             let back = d.oldest_pick()
@@ -597,9 +603,10 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
         ("monitor", "Alt M", "monitor"), ("circle of devices", "Alt C", "circle"), ("rewind time", "Alt Z", "rewind"), ("keys", "Alt K", "keys"),
     ]
     for (n, h, r) in fixed { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    for (n, h, r) in settle_choices() { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     for i in 0..THEMES {
         let n = "theme ${theme_name(i)}"
-        if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: if d.theme().id == i { "now" } else { "look" }, run: n.clone() }) }
+        if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
     }
     for (n, h, r) in [("close this", "Alt W", "close"), ("power off", "", "off")] { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     if q == "" { d.program_choices(q, mut out) }
@@ -649,6 +656,7 @@ pub fn Desk.action(mut d: Desk, run: str) {
     else if run == "off" { d.turn_off() }
     else if run.starts_with("start ") { d.start_program(rest(run, 1)) }
     else if run.starts_with("guest ") { d.guest_show("guest:${rest(run, 1)}") }
+    else if d.settle_action(run) {}
     else if run.starts_with("put ") { d.put_on(rest(run, 1)) }
     else if run.starts_with("say ") { d.submit(rest(run, 1)) }
     else if run.starts_with("make ") { d.make(rest(run, 1), "") }
@@ -734,6 +742,7 @@ fn Desk.edit_key(mut d: Desk, i: u64, code: u32, mods: u32) {
         let foreign = if file_at(d.store.files, path) is .Some(f) { f.foreign } else { false }
         d.store.record(d.time(), "you", .Write, path, .Some(File { path: path.clone(), text: move text, foreign }), "")
         d.wins[i].dirty = false
+        if path.starts_with("widgets/") || path.starts_with("plugins/") { d.settle_did("source") }
         d.sync()
         d.check_edit(i)
         if d.wins[i].why == "" { d.say("saved $path") }
@@ -974,6 +983,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.glass_tick()
     d.far_seed()
     d.far_tick()
+    d.settle_tick()
     let out: u32 = 0
     if d.stale || now >= d.drawn_at + 33 {
         let spent = d.run_engines()
@@ -1009,6 +1019,11 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     let y = smaller(less(ay, at.y), less(at.h, 1))
     if d.far_point(kind, x, y) {
         d.glass.press = .None
+        return
+    }
+    if d.over == .Settle {
+        d.glass.press = .None
+        d.settle_point(kind, x, y)
         return
     }
     if kind == 0 {
@@ -1150,5 +1165,5 @@ pub fn chip_row(peers: Vec<Peer>, left: u64, right: u64) -> Vec<Chip> {
 
 pub fn Desk.chips(d: Desk) -> Vec<Chip> {
     if d.tiny() { return [] }
-    chip_row(d.link.peers(), if d.shows_spaces() { 8 + SPACES * d.space_wide() } else { 8 }, less(d.grid.w, 7))
+    chip_row(d.link.peers(), if d.shows_spaces() { 8 + SPACES * d.space_wide() } else { 8 }, less(d.grid.w, columns(d.settle_clock()) + 2))
 }

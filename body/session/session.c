@@ -417,6 +417,7 @@ static const char help[] =
   "  --hub HOST:PORT  the hub for a circle started here\n"
   "  --net COMMAND    the program that fetches web pages, called like curl (curl, if it is found)\n"
   "  --no-net         no web requests by Heme itself\n"
+  "  --bring PATH     looks at the old system for Heme (bring/heme-bring)\n"
   "  --companion PATH, --ears, --voice, --hands, --mic, --speaker COMMAND\n"
   "                   helper programs, as in the terminal version. With a companion the microphone\n"
   "                   and the speaker are arecord and aplay, unless you name others\n\n"
@@ -435,7 +436,7 @@ static void usage(const char* wrong) { if (wrong) fprintf(stderr, "heme-session:
 static bool host_port(const char* s) { const char* c = strchr(s, ':'); return c && c[1] && c[1 + strspn(c + 1, "0123456789")] == 0; }
 /* Answers how many words it used, 0 when it doesn't know the option. */
 static int option(const char* name, char* value) {
-  static const char* const commands[HELPERS] = {"ears", "voice", "hands", "mic", "speaker"};
+  static const char* const commands[HELPERS] = {"ears", "voice", "hands", "mic", "speaker", "bring"};
   if (same(name, "no-net")) return no_net = true, 1;
   if (same(name, "no-x11")) return no_x11 = true, 1;
   if (same(name, "all-keys")) return hands_all_keys = true, 1;
@@ -451,7 +452,7 @@ static int option(const char* name, char* value) {
   else if (same(name, "mod")) { if (!same(value, "alt") && !same(value, "super")) usage("--mod needs alt or super"); alt_mod = same(value, "alt"); }
   else if (same(name, "companion")) { if (!helper_set(H_EARS, value, "ears") || !helper_set(H_VOICE, value, "voice") || !helper_set(H_HANDS, value, "")) event("there is no companion", value); else companion = true; }
   else {
-    for (int i = 0; i < HELPERS; i++) if (same(name, commands[i])) { if (!helper_set(i, value, 0)) event("there is no such helper program:", value); return 2; }
+    for (int i = 0; i < HELPERS; i++) if (same(name, commands[i])) { if (!helper_set(i, value, i == H_BRING ? "" : 0)) event("there is no such helper program:", value); return 2; }
     return 0;
   }
   return 2;
@@ -507,7 +508,7 @@ int main(int argc, char** argv) {
   if (companion && !helper_known(H_MIC) && !helper_set(H_MIC, "arecord -q -t raw -f S16_LE -r 16000 -c 1", 0)) helper_set(H_MIC, "pw-record --raw --format s16 --rate 16000 --channels 1 -", 0);
   if (companion && !helper_known(H_SPEAKER) && !helper_set(H_SPEAKER, "aplay -q -t raw -f S16_LE -r 24000 -c 1", 0)) helper_set(H_SPEAKER, "pw-play --raw --format s16 --rate 24000 --channels 1 -", 0);
   K.powers = (model_command != 0) | (web ? 2 : 0) | 16 | 256; /* hands: this body has its own */
-  for (int i = 0; i < HELPERS; i++) if (helper_known(i)) K.powers |= 4u << i;
+  for (int i = 0; i < HELPERS; i++) if (helper_known(i)) K.powers |= i == H_BRING ? 512u : 4u << i;
   if (path_option) snprintf(ledger, sizeof ledger, "%s", path_option);
   else {
     const char* home = getenv("HOME"); snprintf(ledger, sizeof ledger, "%s/.heme", home ? home : ".");

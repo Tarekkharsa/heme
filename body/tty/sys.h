@@ -61,7 +61,7 @@ void input_reset(void);
 
 /* children.c: the model, web requests, helper programs and sound, each a child process. */
 extern const char* model_command;
-enum { EARS, VOICE, HANDS, MIC, SPEAKER, PROGRAMS };
+enum { EARS, VOICE, HANDS, MIC, SPEAKER, BRING, PROGRAMS };
 bool net_find(const char* command); /* false when there is no such program */
 /* Splits a command into words, or with `kind` takes all of it as a path and adds that word. */
 bool program_set(int which, const char* command, const char* kind);

@@ -40,7 +40,7 @@ static void retire(long pid, uint64_t now) {
 typedef struct {
   long pid; int to, from, err; uint32_t id, seconds; const char* what;
   char *give, *text; uint32_t give_len, give_at, len, cap; size_t area;
-  char why[256]; uint32_t why_len; bool ended, drained; int status; uint64_t until;
+  char why[256]; uint32_t why_len; bool ended, drained, says; /* its answer, not its complaint, says why it refused */ int status; uint64_t until;
 } task_t;
 enum { BUSY, DONE, FLOOD, LATE };
 enum { TASKS = 4, HELPERS = 4 }; /* the kernel has three at work, so there is always a place to read a stop from */
@@ -242,7 +242,9 @@ static bool program_start(int which, task_t* t, const char* kind, bool in, bool 
 enum { HELP_MAX = 20 << 20 };
 static const struct { const char *kind, *what; int program; uint32_t seconds; } kinds[] = {
   {"ears", "ears helper", EARS, 120}, {"voice", "voice helper", VOICE, 120},
-  {"offers", "hands helper", HANDS, 30}, {"do", "hands helper", HANDS, 330}, {"needs", "hands helper", HANDS, 120}};
+  {"offers", "hands helper", HANDS, 30}, {"do", "hands helper", HANDS, 330}, {"needs", "hands helper", HANDS, 120},
+  {"finds", "bring helper", BRING, 25}, {"bring", "bring helper", BRING, 40}, {"shelf", "bring helper", BRING, 20}};
+enum { KINDS = sizeof kinds / sizeof *kinds };
 
 static bool job_fail(uint32_t id, const char* what, const char* why) { event(what, why); return ok(kernel_job_in(&K, id, 0, why, (uint32_t)str_len(why))); }
 void jobs_take(uint64_t now) {
@@ -261,17 +263,17 @@ void jobs_take(uint64_t now) {
       for (int j = 0; j < HELPERS; j++) if (helpers[j].pid && helpers[j].id == id) { retire(helpers[j].pid, now); task_end(&helpers[j], 0); task_free(&helpers[j]); event("helper stopped:", helpers[j].what); }
       i--; continue;
     }
-    size_t k = 0; while (k < 5 && !same(kinds[k].kind, kind)) k++;
+    size_t k = 0; while (k < KINDS && !same(kinds[k].kind, kind)) k++;
     const char* why = 0;
-    if (k == 5 || !program_known(kinds[k].program)) why = "This device has no helper program for that.";
+    if (k == KINDS || !program_known(kinds[k].program)) why = "This device has no helper program for that.";
     else if (len - at > HELP_MAX) why = "That is more than 20 MB.";
     if (!why) {
-      t->id = id; t->what = kinds[k].what; t->seconds = kinds[k].seconds; t->give_len = len - at; t->cap = HELP_MAX + 1; t->area = t->give_len + t->cap;
+      t->id = id; t->what = kinds[k].what; t->says = same(kind, "shelf"); t->seconds = kinds[k].seconds; t->give_len = len - at; t->cap = HELP_MAX + 1; t->area = t->give_len + t->cap;
       t->give = map(t->area);
       if (!t->give) { t->area = 0; why = "There is not enough memory for the helper program."; }
       else {
         t->text = t->give + t->give_len; memcpy(t->give, s + at, t->give_len);
-        if (!program_start(kinds[k].program, t, kinds[k].program == HANDS ? kinds[k].kind : 0, true, true, now + kinds[k].seconds * 1000)) { task_free(t); why = "The helper program did not start."; }
+        if (!program_start(kinds[k].program, t, kinds[k].program == HANDS || kinds[k].program == BRING ? kinds[k].kind : 0, true, true, now + kinds[k].seconds * 1000)) { task_free(t); why = "The helper program did not start."; }
         else event("helper started:", kinds[k].kind);
       }
     }
@@ -284,6 +286,7 @@ static void job_pump(task_t* t, uint64_t now) {
   /* One that ended by itself may have opened a program for the person, and that stays. */
   task_end(t, r == DONE ? 0 : SIGKILL_);
   if (r == DONE && !t->status) { event("helper done:", t->what); ok(kernel_job_in(&K, t->id, 200, t->text, t->len)); }
+  else if (r == DONE && t->says && t->len) { event("helper refused:", t->what); ok(kernel_job_in(&K, t->id, 0, t->text, t->len)); }
   else if (r == DONE) job_fail(t->id, "helper failed:", reason(t));
   else if (r == FLOOD) { put_str(put_str(put_str(why, "The "), t->what), " answered with more than 20 MB."); job_fail(t->id, "helper failed:", why); }
   else { put_str(put_num(put_str(put_str(put_str(why, "The "), t->what), " gave no answer within "), t->seconds), " seconds."); job_fail(t->id, "helper failed:", why); }

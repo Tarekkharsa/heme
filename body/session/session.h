@@ -107,7 +107,7 @@ void programs_name(pid_t pid, const char* says, char* to, size_t cap);
 int programs_print(const char* id);
 
 /* helpers.c: the model, the web, voice, hands and sound, each a child process. */
-enum { H_EARS, H_VOICE, H_HANDS, H_MIC, H_SPEAKER, HELPERS };
+enum { H_EARS, H_VOICE, H_HANDS, H_MIC, H_SPEAKER, H_BRING, HELPERS };
 extern const char* model_command;
 bool find_program(const char* name, char* to, size_t cap);
 bool helper_set(int which, const char* command, const char* kind);
