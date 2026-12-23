@@ -1,0 +1,1065 @@
+/// Running a widget: working out values, changing state, and keeping its web sources fresh.
+/// Everything counts against a budget, so no source can hold the kernel up.
+namespace heme
+
+/// Steps of one event or picture, and the bytes it may copy on the way.
+const W_STEPS: u64 = 20000
+const W_WORK: u64 = 6_000_000
+const W_NESTED: u64 = 64
+const W_STATE: u64 = 65536
+const W_SOURCES: u64 = 24
+const W_REPLY: u64 = 262144
+/// How long a value fetched for an event or a command is kept without being drawn.
+const W_HOLD: u64 = 600_000
+
+/// One address being kept fresh. `owner` is the plugin it belongs to, or "" for the widget's own.
+pub struct WSource {
+    owner: str, slot: u64, name: str, url: str, every: u64
+    data: WVal, text: str, ready: bool, why: str
+    asked: str, serial: u64, waiting: bool, since: u64, next: u64, fails: u64, force: bool
+    drawn: bool, hold: u64
+    /// Changes of address are free up to a point, then slowed down.
+    rush: u64, rush_at: u64
+}
+
+/// A file the last picture read, with a hash of what it held.
+struct WSeen { path: str, hash: u64 }
+
+pub struct WRun {
+    vars: Vec<WVal>, lets: Vec<Option<WVal>>, srcs: Vec<WSource>
+    locals: Vec<WVal>, base: u64
+    /// What a give or command was called with: the names, and where the values start in `locals`.
+    args: Vec<str>, args_at: u64
+    steps: u64, work: u64, rolls: u64, serial: u64
+    typed: str, out: Vec<Want>
+    /// How often the picture changes by itself: 0 never, 1 each minute, 2 each second.
+    clocked: u64
+    seen: Vec<WSeen>
+    drawing: bool
+    /// The plugin whose code is running, or none for the widget's own.
+    unit: Option<u64>
+}
+
+pub fn WRun.new() -> WRun {
+    WRun {
+        vars: [], lets: [], srcs: [], locals: [], base: 0, args: [], args_at: 0, steps: 0, work: 0, rolls: 0, serial: 0
+        typed: "", out: [], clocked: 0, seen: [], drawing: false, unit: .None
+    }
+}
+
+fn WRun.fresh(mut m: WRun, c: WCode) {
+    m.locals = []
+    m.base = 0
+    m.args = []
+    m.args_at = 0
+    m.steps = 0
+    m.work = 0
+    m.typed = ""
+    m.out = []
+    m.unit = .None
+    m.forget(c)
+}
+
+fn WRun.forget(mut m: WRun, c: WCode) {
+    m.lets = []
+    for _ in 0..c.lets.len() { m.lets.push(.None) }
+}
+
+fn w_fail(line: u64, why: str) -> Mistake { Mistake { line, why: why.clone() } }
+
+fn WRun.spend(mut m: WRun, bytes: u64, line: u64) fails { Mistake } {
+    m.work += bytes
+    if m.work > W_WORK { fail w_fail(line, "this copies too much in one go; use smaller lists or texts") }
+}
+
+fn WRun.step(mut m: WRun, line: u64) fails { Mistake } {
+    m.steps += 1
+    if m.steps > W_STEPS { fail w_fail(line, "this took more than 20000 steps, the most for one event or picture") }
+}
+
+enum WStep { Key(str), At(i64) }
+
+fn w_place(n: i64, len: u64) -> Option<u64> {
+    let i = if n < 0 { n + len.to_i64() } else { n }
+    if i >= 0 && i.to_u64() < len { .Some(i.to_u64()) } else { .None }
+}
+
+/// The value at the end of a path, or `none` when there is nothing there.
+fn w_walk(v: WVal, path: Vec<WStep>, k: u64) -> WVal {
+    if k >= path.len() { return v.clone() }
+    match path[k] {
+        .Key(name) => {
+            if w_field(v, name) is .Some(i) { if v is .Rec(ps) { return w_walk(ps[i].value, path, k + 1) } }
+            if name == "length" || name == "len" {
+                if v is .List(xs) { return .Num(xs.len().to_i64() * W_ONE) }
+                if v is .Text(s) { return .Num(columns(s).to_i64() * W_ONE) }
+            }
+        }
+        .At(n) => {
+            if v is .List(xs) { if w_place(n, xs.len()) is .Some(i) { return w_walk(xs[i], path, k + 1) } }
+            if v is .Text(s) {
+                if w_place(n, columns(s)) is .Some(want) {
+                    let i: u64 = 0
+                    for c in s.chars() {
+                        if i == want { return .Text(char_text(c)) }
+                        i += 1
+                    }
+                }
+            }
+        }
+    }
+    .None
+}
+
+fn w_whole(v: WVal, line: u64, what: str) -> i64 fails { Mistake } {
+    let .Num(n) = v else { fail w_fail(line, "$what must be a number, but it is ${w_kind(v)}") }
+    if n % W_ONE != 0 { fail w_fail(line, "$what must be a whole number, but it is ${w_num_text(n, 9)}") }
+    n / W_ONE
+}
+
+fn w_truth(v: WVal, line: u64) -> bool fails { Mistake } {
+    match v {
+        .Bool(b) => b
+        .None => false
+        _ => fail w_fail(line, "a condition must be true or false, but this is ${w_kind(v)}. Compare it: x != 0, or x != \"\"")
+    }
+}
+
+fn w_hash(s: str) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..s.len() { h = (h ^ s.byte(i).to_u64()).wrapping_mul(1099511628211) }
+    h
+}
+
+fn w_ev(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) -> WVal fails { Mistake } {
+    let line = c.ex[i].line
+    m.step(line)?
+    if deep >= W_NESTED { fail w_fail(line, "values refer to each other too deeply; look for a let or give that uses itself") }
+    let op = c.ex[i].op
+    match op {
+        .None => .None
+        .Num => .Num(c.ex[i].n)
+        .Bool => .Bool(c.ex[i].n == 1)
+        .Text => .Text(c.ex[i].s.clone())
+        .Typed => .Text(m.typed.clone())
+        .Device => .Text(e.device.clone())
+        .Now => {
+            m.clocked = 2
+            .Num(w_seconds(e.utc) * W_ONE)
+        }
+        .Name => fail w_fail(line, "there is nothing called ${c.ex[i].s}")
+        .Local | .Arg | .Keep | .Let | .Get | .Today | .Field | .Index => w_look(mut m, c, i, e, files, plugins, deep)?
+        .List => {
+            let xs: Vec<WVal> = []
+            for k in c.ex[i].kids { xs.push(w_ev(mut m, c, k, e, files, plugins, deep + 1)?) }
+            m.built(.List(move xs), line)?
+        }
+        .Rec => {
+            let ps: Vec<WPair> = []
+            for k in 0..c.ex[i].kids.len() {
+                let value = w_ev(mut m, c, c.ex[i].kids[k], e, files, plugins, deep + 1)?
+                ps.push(WPair { name: c.ex[i].names[k].clone(), value: move value })
+            }
+            m.built(.Rec(move ps), line)?
+        }
+        .Join => {
+            let out = ""
+            for k in c.ex[i].kids {
+                if c.ex[k].op == .Text { out.push(c.ex[k].s) }
+                else { out.push(w_show(w_ev(mut m, c, k, e, files, plugins, deep + 1)?)) }
+                if out.len() > W_TEXT { fail w_fail(line, "this text is over 64 KB") }
+            }
+            m.spend(out.len(), line)?
+            .Text(move out)
+        }
+        .And | .Or => {
+            let left = w_truth(w_ev(mut m, c, c.ex[i].kids[0], e, files, plugins, deep + 1)?, line)?
+            if left == (op == .Or) { return .Bool(left) }
+            .Bool(w_truth(w_ev(mut m, c, c.ex[i].kids[1], e, files, plugins, deep + 1)?, line)?)
+        }
+        .Not => .Bool(!w_truth(w_ev(mut m, c, c.ex[i].kids[0], e, files, plugins, deep + 1)?, line)?)
+        .Pick => {
+            let yes = w_truth(w_ev(mut m, c, c.ex[i].kids[0], e, files, plugins, deep + 1)?, line)?
+            let side: u64 = if yes { 1 } else { 2 }
+            w_ev(mut m, c, c.ex[i].kids[side], e, files, plugins, deep + 1)?
+        }
+        .Neg => {
+            let v = w_ev(mut m, c, c.ex[i].kids[0], e, files, plugins, deep + 1)?
+            let .Num(n) = v else { fail w_fail(line, "- needs a number, but this is ${w_kind(v)}") }
+            .Num(0 - n)
+        }
+        .Each => {
+            let xs = w_each(w_ev(mut m, c, c.ex[i].kids[1], e, files, plugins, deep + 1)?, line)?
+            let out: Vec<WVal> = []
+            let top = m.locals.len()
+            for k in 0..xs.len() {
+                m.locals.push(xs[k].clone())
+                if c.ex[i].names.len() > 1 { m.locals.push(.Num(k.to_i64() * W_ONE)) }
+                let yes = c.ex[i].kids.len() < 3 || w_truth(w_ev(mut m, c, c.ex[i].kids[2], e, files, plugins, deep + 1)?, line)?
+                if yes { out.push(w_ev(mut m, c, c.ex[i].kids[0], e, files, plugins, deep + 1)?) }
+                m.locals.truncate(top)
+            }
+            m.built(.List(move out), line)?
+        }
+        .Give => w_give(mut m, c, i, e, files, plugins, deep)?
+        .Call => {
+            let args: Vec<WVal> = []
+            for k in c.ex[i].kids { args.push(w_ev(mut m, c, k, e, files, plugins, deep + 1)?) }
+            w_call(mut m, c, c.ex[i].n.to_u64(), args, line, e, files)?
+        }
+        _ => {
+            let a = w_ev(mut m, c, c.ex[i].kids[0], e, files, plugins, deep + 1)?
+            let b = w_ev(mut m, c, c.ex[i].kids[1], e, files, plugins, deep + 1)?
+            w_math(mut m, op, a, b, line)?
+        }
+    }
+}
+
+/// A new list or record, if it is not too deep.
+fn WRun.built(mut m: WRun, move v: WVal, line: u64) -> WVal fails { Mistake } {
+    let n = w_size(v)
+    if n.deep > W_DEEP { fail w_fail(line, "lists and records are nested too deeply here") }
+    m.spend(n.bytes, line)?
+    v
+}
+
+fn w_math(mut m: WRun, op: WOp, a: WVal, b: WVal, line: u64) -> WVal fails { Mistake } {
+    if op == .Eq { return .Bool(w_same(a, b)) }
+    if op == .Ne { return .Bool(!w_same(a, b)) }
+    let sign = match op { .Add => "+", .Sub => "-", .Mul => "*", .Div => "/", .Mod => "%", .Lt => "<", .Le => "<=", .Gt => ">", _ => ">=" }
+    if a is .Num(x) {
+        if b is .Num(y) {
+            let got = match op {
+                .Add => w_add(x, y)
+                .Sub => w_sub(x, y)
+                .Mul => w_mul(x, y)
+                .Div => w_div(x, y)
+                .Mod => w_mod(x, y)
+                .Lt => { return .Bool(x < y) }
+                .Le => { return .Bool(x <= y) }
+                .Gt => { return .Bool(x > y) }
+                _ => { return .Bool(x >= y) }
+            }
+            if got is .Some(n) { return .Num(n) }
+            if y == 0 { fail w_fail(line, "${w_num_text(x, 9)} $sign 0: nothing can be divided by zero") }
+            fail w_fail(line, "the answer of ${w_num_text(x, 9)} $sign ${w_num_text(y, 9)} is too large")
+        }
+    }
+    if op == .Add && !(a is .None) && !(b is .None) {
+        if a is .Text(_) || b is .Text(_) {
+            let out = w_show(a)
+            out.push(w_show(b))
+            if out.len() > W_TEXT { fail w_fail(line, "this text is over 64 KB") }
+            m.spend(out.len(), line)?
+            return .Text(move out)
+        }
+        if a is .List(xs) {
+            if b is .List(ys) {
+                if xs.len() + ys.len() > W_LIST { fail w_fail(line, "a list holds at most $W_LIST items") }
+                m.spend(w_size(a).bytes + w_size(b).bytes, line)?
+                let all = xs.clone()
+                for y in ys { all.push(y.clone()) }
+                return .List(move all)
+            }
+            fail w_fail(line, "a list is joined with a list: write + [value]")
+        }
+    }
+    if a is .Text(x) { if b is .Text(y) {
+        if op == .Lt { return .Bool(x < y) }
+        if op == .Le { return .Bool(x <= y) }
+        if op == .Gt { return .Bool(x > y) }
+        if op == .Ge { return .Bool(x >= y) }
+    } }
+    let hint = if a is .None || b is .None { ". Check for none first, or for .ready when it comes from a get" } else if a is .Text(_) || b is .Text(_) { ". number(x) turns text into a number" } else { "" }
+    fail w_fail(line, "$sign does not work with ${w_kind(a)} and ${w_kind(b)}$hint")
+}
+
+/// A name and the fields and indexes after it, copying only what is asked for.
+fn w_look(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) -> WVal fails { Mistake } {
+    let line = c.ex[i].line
+    let path: Vec<WStep> = []
+    let at = i
+    while c.ex[at].op == .Field || c.ex[at].op == .Index {
+        if c.ex[at].op == .Field { path.push(.Key(c.ex[at].s.clone())) }
+        else {
+            let k = w_ev(mut m, c, c.ex[at].kids[1], e, files, plugins, deep + 1)?
+            path.push(w_step(k, line)?)
+        }
+        at = c.ex[at].kids[0]
+    }
+    path.reverse()
+    let n = c.ex[at].n.to_u64()
+    let got = match c.ex[at].op {
+        .Local => if m.base + n < m.locals.len() { w_walk(m.locals[m.base + n], path, 0) } else { WVal.None }
+        .Arg => {
+            let hit: Option<u64> = .None
+            for k in 0..m.args.len() { if m.args[k] == c.ex[at].s { hit = .Some(k) } }
+            let .Some(k) = hit else { fail w_fail(line, "this address needs ${c.ex[at].s}, which only a give or command with that value has") }
+            if m.args_at + k < m.locals.len() { w_walk(m.locals[m.args_at + k], path, 0) } else { WVal.None }
+        }
+        .Keep => {
+            if m.unit is .Some(p) { if n < plugins[p].run.vars.len() { w_walk(plugins[p].run.vars[n], path, 0) } else { WVal.None } }
+            else if n < m.vars.len() { w_walk(m.vars[n], path, 0) }
+            else { WVal.None }
+        }
+        .Let => w_let(mut m, c, n, path, e, files, plugins, deep)?
+        .Get => w_web(mut m, c, n, path, e, files, plugins, deep)?
+        .Today => {
+            let d = w_date(w_seconds(e.utc), e.zone)
+            let exact = path.len() == 0
+            if path.len() > 0 { if path[0] is .Key(k) { exact = k == "second" } }
+            m.clocked = std.num.max(m.clocked, if exact { 2 } else { 1 })
+            let ps: Vec<WPair> = []
+            for p in [("year", d.year), ("month", d.month), ("day", d.day), ("weekday", d.weekday), ("hour", d.hour), ("minute", d.minute), ("second", d.second)] {
+                ps.push(WPair { name: p.0.clone(), value: .Num(p.1 * W_ONE) })
+            }
+            w_walk(.Rec(move ps), path, 0)
+        }
+        _ => {
+            let v = w_ev(mut m, c, at, e, files, plugins, deep + 1)?
+            w_walk(v, path, 0)
+        }
+    }
+    m.spend(w_size(got).bytes, line)?
+    got
+}
+
+fn w_step(v: WVal, line: u64) -> WStep fails { Mistake } {
+    if v is .Text(s) { return .Key(s.clone()) }
+    .At(w_whole(v, line, "a place in a list")?)
+}
+
+fn w_plugin(plugins: Vec<Widget>, name: str) -> Option<u64> {
+    for i in 0..plugins.len() { if plugins[i].plugin && plugins[i].name == name { return .Some(i) } }
+    .None
+}
+
+fn w_let(mut m: WRun, c: WCode, n: u64, path: Vec<WStep>, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) -> WVal fails { Mistake } {
+    let own = m.unit is .None && n < m.lets.len()
+    if own { if m.lets[n] is .Some(v) { return w_walk(v, path, 0) } }
+    let rolls = m.rolls
+    // A let sees none of the names around the place that reads it.
+    let base = m.base
+    m.base = m.locals.len()
+    let v = w_ev(mut m, c, c.lets[n].ex, e, files, plugins, deep + 1)?
+    m.base = base
+    let got = w_walk(v, path, 0)
+    // Within one run nothing it reads can change unnoticed, except chance.
+    if own && rolls == m.rolls { m.lets[n] = .Some(move v) }
+    got
+}
+
+fn w_give(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) -> WVal fails { Mistake } {
+    let line = c.ex[i].line
+    let plugin = c.ex[i].s.clone()
+    let name = c.ex[i].names[0].clone()
+    let args: Vec<WVal> = []
+    for k in c.ex[i].kids { args.push(w_ev(mut m, c, k, e, files, plugins, deep + 1)?) }
+    let unit = m.unit
+    if plugin != "" {
+        unit = w_plugin(plugins, plugin)
+        if unit is .None { fail w_fail(line, "the plugin $plugin is not here") }
+    }
+    let base = m.base
+    let names = m.args.clone()
+    let was = m.unit
+    let from = m.locals.len()
+    let args_at = m.args_at
+    m.base = from
+    m.args_at = from
+    m.unit = unit
+    m.locals.append_move(move args)
+    let got = if plugin == "" { try w_given(mut m, c, name, line, e, files, plugins, deep) }
+        else if unit is .Some(p) { try w_given(mut m, plugins[p].code, name, line, e, files, plugins, deep) }
+        else { return .None }
+    m.base = base
+    m.args_at = args_at
+    m.args = move names
+    m.unit = was
+    m.locals.truncate(from)
+    match move got {
+        .Ok(v) => v
+        .Err(x) => fail if plugin == "" { x } else { w_fail(line, "$plugin.$name, line ${x.line}: ${x.why}") }
+    }
+}
+
+fn w_given(mut m: WRun, c: WCode, name: str, line: u64, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) -> WVal fails { Mistake } {
+    let .Some(g) = w_def_at(c.gives, name) else {
+        let all: Vec<str> = []
+        for d in c.gives { all.push(d.name.clone()) }
+        fail w_fail(line, "${c.name} has no function $name. It has: ${std.text.join(all, ", ")}")
+    }
+    let have = m.locals.len() - m.base
+    if have != c.gives[g].args.len() { fail w_fail(line, "${c.name}.$name takes ${c.gives[g].args.len()} values, not $have") }
+    m.args = c.gives[g].args.clone()
+    w_ev(mut m, c, c.gives[g].ex, e, files, plugins, deep + 1)?
+}
+
+/// The address of a source, or `.None` while a value it needs is not there yet. Values are
+/// encoded, so they cannot reach past the part of the address they stand in.
+fn w_address(mut m: WRun, c: WCode, at: u64, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) -> Option<str> fails { Mistake } {
+    let out = ""
+    let whole: Vec<u64> = [at]
+    let kids = if c.ex[at].op == .Join { c.ex[at].kids.clone() } else { move whole }
+    for k in kids {
+        if c.ex[k].op == .Text {
+            w_encode(mut out, c.ex[k].s, false)
+            continue
+        }
+        let v = w_ev(mut m, c, k, e, files, plugins, deep + 1)?
+        if v is .None { return .None }
+        w_encode(mut out, w_show(v), true)
+        if out.len() > 4000 { fail w_fail(c.ex[at].line, "this address is over 4000 characters") }
+    }
+    .Some(out)
+}
+
+fn w_source(owner: str, slot: u64, d: WDef) -> WSource {
+    WSource {
+        owner: owner.clone(), slot, name: d.name.clone(), url: "", every: d.every
+        data: .None, text: "", ready: false, why: "loading…"
+        asked: "", serial: 0, waiting: false, since: 0, next: 0, fails: 0, force: false
+        drawn: false, hold: 0, rush: 0, rush_at: 0
+    }
+}
+
+/// What a `get` holds. A widget has one source for each; a plugin's may depend on who asks,
+/// so it has one for each address, kept by the widget that asked.
+fn w_web(mut m: WRun, c: WCode, n: u64, path: Vec<WStep>, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) -> WVal fails { Mistake } {
+    let at = n
+    if c.plugin {
+        let base = m.base
+        m.base = m.locals.len()
+        let url = w_address(mut m, c, c.gets[n].ex, e, files, plugins, deep)?
+        m.base = base
+        let .Some(u) = url else {
+            if path.len() > 0 { if path[0] is .Key(k) {
+                if k == "ready" { return .Bool(false) }
+                if k == "why" { return .Text("waiting…") }
+            } }
+            return .None
+        }
+        at = m.srcs.len()
+        for i in 0..m.srcs.len() { if m.srcs[i].slot == n && m.srcs[i].url == u && m.srcs[i].owner == c.name { at = i } }
+        if at == m.srcs.len() {
+            if at >= W_SOURCES { fail w_fail(c.gets[n].line, "this asks more than $W_SOURCES different addresses at once") }
+            let s = w_source(c.name, n, c.gets[n])
+            s.url = move u
+            m.srcs.push(move s)
+        }
+        if m.drawing { m.srcs[at].drawn = true } else { m.srcs[at].hold = e.utc.saturating_add(W_HOLD) }
+    }
+    if at >= m.srcs.len() { return .None }
+    if path.len() > 0 { if path[0] is .Key(k) {
+        if k == "ready" { return .Bool(m.srcs[at].ready) }
+        if k == "why" { return .Text(m.srcs[at].why.clone()) }
+        if k == "text" { return .Text(m.srcs[at].text.clone()) }
+        if k == "json" { return w_walk(m.srcs[at].data, path, 1) }
+    } }
+    w_walk(m.srcs[at].data, path, 0)
+}
+
+fn w_num(v: WVal, f: u64, line: u64) -> i64 fails { Mistake } {
+    if v is .Num(n) { return n }
+    let hint = if v is .None { ". Check .ready first when it comes from a get" } else if v is .Text(_) { ". number(x) turns text into a number" } else { "" }
+    fail w_fail(line, "${W_FNS[f]} needs a number, but got ${w_kind(v)}$hint")
+}
+
+fn w_words_of(v: WVal, f: u64, line: u64) -> str fails { Mistake } {
+    match v {
+        .Text(s) => s.clone()
+        .Num(_) | .Bool(_) => w_show(v)
+        _ => fail w_fail(line, "${W_FNS[f]} needs text, but got ${w_kind(v)}")
+    }
+}
+
+/// The part of `len` between two places; negative ones count from the end.
+fn w_span(args: Vec<WVal>, len: u64, line: u64) -> (u64, u64) fails { Mistake } {
+    let from = w_whole(args[1], line, "where slice starts")?
+    let to = len.to_i64()
+    if args.len() > 2 { if !(args[2] is .None) { to = w_whole(args[2], line, "where slice ends")? } }
+    let all = len.to_i64()
+    if from < 0 { from += all }
+    if to < 0 { to += all }
+    let a = std.num.clamp(from, 0, all)
+    (a.to_u64(), std.num.clamp(to, a, all).to_u64())
+}
+
+fn w_call(mut m: WRun, c: WCode, f: u64, args: Vec<WVal>, line: u64, e: Env, files: Vec<File>) -> WVal fails { Mistake } {
+    let big = "the answer is too large"
+    match W_FNS[f] {
+        "round" => {
+            let places = if args.len() > 1 { std.num.clamp(w_whole(args[1], line, "the places")?, 0, 6).to_u64() } else { 0 }
+            let .Some(n) = w_round(w_num(args[0], f, line)?, places) else { fail w_fail(line, big) }
+            .Num(n)
+        }
+        "floor" | "ceil" => {
+            let n = w_num(args[0], f, line)?
+            let whole = if W_FNS[f] == "floor" { w_floor(n) } else { 0 - w_floor(0 - n) }
+            let .Some(v) = w_units(whole) else { fail w_fail(line, big) }
+            .Num(v)
+        }
+        "abs" => {
+            let n = w_num(args[0], f, line)?
+            .Num(if n < 0 { 0 - n } else { n })
+        }
+        "min" | "max" => {
+            let all: Vec<i64> = []
+            for a in args {
+                if a is .List(xs) { for x in xs { if !(x is .None) { all.push(w_num(x, f, line)?) } } }
+                else { all.push(w_num(a, f, line)?) }
+            }
+            if all.len() == 0 { return .None }
+            let best = all[0]
+            for n in all { if W_FNS[f] == "min" && n < best || W_FNS[f] == "max" && n > best { best = n } }
+            .Num(best)
+        }
+        "sum" => {
+            let .List(xs) = args[0] else { fail w_fail(line, "sum needs a list, but got ${w_kind(args[0])}") }
+            let all: i64 = 0
+            for x in xs {
+                let .Some(n) = w_add(all, w_num(x, f, line)?) else { fail w_fail(line, big) }
+                all = n
+            }
+            .Num(all)
+        }
+        "len" => {
+            let n = match args[0] {
+                .Text(s) => columns(s)
+                .List(xs) => xs.len()
+                .Rec(ps) => ps.len()
+                _ => fail w_fail(line, "len needs a list or text, but got ${w_kind(args[0])}")
+            }
+            .Num(n.to_i64() * W_ONE)
+        }
+        "upper" => .Text(std.text.upper(w_words_of(args[0], f, line)?).clone())
+        "lower" => .Text(std.text.lower(w_words_of(args[0], f, line)?).clone())
+        "trim" => .Text(w_words_of(args[0], f, line)?.trim().clone())
+        "join" => {
+            let .List(xs) = args[0] else { fail w_fail(line, "join needs a list, but got ${w_kind(args[0])}") }
+            let sep = if args.len() > 1 { w_words_of(args[1], f, line)? } else { "" }
+            let out = ""
+            for i in 0..xs.len() {
+                if i > 0 { out.push(sep) }
+                out.push(w_show(xs[i]))
+                if out.len() > W_TEXT { fail w_fail(line, "this text is over 64 KB") }
+            }
+            m.spend(out.len(), line)?
+            .Text(move out)
+        }
+        "split" => {
+            let s = w_words_of(args[0], f, line)?
+            let sep = w_words_of(args[1], f, line)?
+            m.spend(s.len() * 4, line)?
+            let out: Vec<WVal> = []
+            if sep == "" { for ch in s.chars() { if out.len() <= W_LIST { out.push(.Text(char_text(ch))) } } }
+            else {
+                let at: u64 = 0
+                loop {
+                    let end = s.find_from(sep, at) ?? s.len()
+                    out.push(.Text(s[at..end].clone()))
+                    if out.len() > W_LIST || end >= s.len() { break }
+                    at = end + sep.len()
+                }
+            }
+            if out.len() > W_LIST { fail w_fail(line, "a list holds at most $W_LIST items") }
+            .List(move out)
+        }
+        "slice" => {
+            match args[0] {
+                .List(xs) => {
+                    let r = w_span(args, xs.len(), line)?
+                    .List(xs.slice(r.0, r.1))
+                }
+                .Text(s) => {
+                    let r = w_span(args, columns(s), line)?
+                    let out = ""
+                    let i: u64 = 0
+                    for ch in s.chars() {
+                        if i >= r.0 && i < r.1 { out.push_scalar(ch) }
+                        i += 1
+                    }
+                    .Text(move out)
+                }
+                _ => fail w_fail(line, "slice needs a list or text, but got ${w_kind(args[0])}")
+            }
+        }
+        "contains" => {
+            match args[0] {
+                .List(xs) => {
+                    for x in xs { if w_same(x, args[1]) { return .Bool(true) } }
+                    .Bool(false)
+                }
+                .Rec(_) => .Bool(w_field(args[0], w_show(args[1])) is .Some(_))
+                .Text(s) => {
+                    m.spend(s.len(), line)?
+                    .Bool(s.contains(w_words_of(args[1], f, line)?))
+                }
+                .None => .Bool(false)
+                _ => fail w_fail(line, "contains needs a list or text, but got ${w_kind(args[0])}")
+            }
+        }
+        "range" => {
+            let from: i64 = 0
+            let to = w_whole(args[0], line, "the size of range")?
+            if args.len() > 1 {
+                from = to
+                to = w_whole(args[1], line, "the end of range")?
+            }
+            let out: Vec<WVal> = []
+            if to > from && (to - from).to_u64() > W_LIST { fail w_fail(line, "a list holds at most $W_LIST items") }
+            while from < to {
+                out.push(.Num(from * W_ONE))
+                from += 1
+            }
+            m.spend(out.len() * 16, line)?
+            .List(move out)
+        }
+        "sort" => {
+            let .List(xs) = args[0] else { fail w_fail(line, "sort needs a list, but got ${w_kind(args[0])}") }
+            m.steps += xs.len()
+            let nums: Vec<i64> = []
+            let texts: Vec<str> = []
+            for x in xs {
+                if x is .Num(n) { nums.push(n) }
+                if x is .Text(s) { texts.push(s.clone()) }
+            }
+            if nums.len() == xs.len() {
+                nums.sort()
+                return .List([WVal.Num(n) for n in nums])
+            }
+            if texts.len() < xs.len() { fail w_fail(line, "sort needs a list of only numbers or only texts") }
+            texts.sort()
+            .List([WVal.Text(t.clone()) for t in texts])
+        }
+        "number" => {
+            match args[0] {
+                .Num(n) => .Num(n)
+                .Bool(b) => .Num(if b { W_ONE } else { 0 })
+                .Text(s) => if w_read_num(s.trim()) is .Some(n) { .Num(n) } else { .None }
+                _ => .None
+            }
+        }
+        "text" => .Text(w_show(args[0]))
+        "fixed" => {
+            let n = w_num(args[0], f, line)?
+            .Text(w_num_text(n, std.num.clamp(w_whole(args[1], line, "the places")?, 0, 6).to_u64()))
+        }
+        "pad" => {
+            let width = w_whole(args[1], line, "the width")?
+            if width > 400 || width < -400 { fail w_fail(line, "the width of pad is at most 400") }
+            let s = w_show(args[0])
+            let left = width < 0
+            let want = (if left { 0 - width } else { width }).to_u64()
+            let more = less(want, columns(s))
+            if args[0] is .Num(n) {
+                if !left {
+                    let digits = if n < 0 { s[1..s.len()].clone() } else { s.clone() }
+                    return .Text("${if n < 0 { "-" } else { "" }}${std.text.repeat("0", more)}$digits")
+                }
+            }
+            let space = std.text.repeat(" ", more)
+            .Text(if left { "$space$s" } else { "$s$space" })
+        }
+        "clock" => {
+            let format = w_words_of(args[0], f, line)?
+            if format.len() > 200 { fail w_fail(line, "the format of clock is too long") }
+            m.clocked = std.num.max(m.clocked, if format.contains("SS") || format.contains("ss") { 2 } else { 1 })
+            let zone = e.zone
+            if args.len() > 1 {
+                let h = w_num(args[1], f, line)?
+                if h < -26 * W_ONE || h > 26 * W_ONE { fail w_fail(line, "the hours of clock go from -26 to 26") }
+                zone = h * 60 / W_ONE
+            }
+            .Text(w_clock(format, w_date(w_seconds(e.utc), zone)))
+        }
+        "random" => {
+            let n = w_whole(args[0], line, "the size of random")?
+            if n < 1 { fail w_fail(line, "random(n) needs n of 1 or more") }
+            let r = w_mix(e.seed, m.rolls) % n.to_u64()
+            m.rolls = m.rolls.wrapping_add(1)
+            .Num(r.to_i64() * W_ONE)
+        }
+        _ => {
+            let path = w_words_of(args[0], f, line)?
+            let ok = false
+            for n in c.needs { if n.power == "read" && path.starts_with(n.target) { ok = true } }
+            if !ok { fail w_fail(line, "this may not read $path. A right for it goes at the top: needs read $path") }
+            let at = find_file(files, path)
+            if m.drawing && m.seen.len() < 32 { m.seen.push(WSeen { path: path.clone(), hash: w_file_hash(files, path) }) }
+            let .Some(i) = at else { return .None }
+            if files[i].text.len() > W_TEXT { fail w_fail(line, "$path is over 64 KB") }
+            m.spend(files[i].text.len(), line)?
+            .Text(files[i].text.clone())
+        }
+    }
+}
+
+fn w_file_hash(files: Vec<File>, path: str) -> u64 {
+    let .Some(i) = find_file(files, path) else { return 0 }
+    // Long files count by their length and start: a widget cannot read them anyway.
+    if files[i].text.len() > W_TEXT { files[i].text.len() } else { w_hash(files[i].text) }
+}
+
+enum WEdit { Set(WVal), Add(WVal), Drop(WStep) }
+
+/// Changes what is at the end of a path. Answers what is wrong, or "". A failed change may
+/// leave the value broken, so the caller puts the old state back.
+fn w_edit(mut at: WVal, path: Vec<WStep>, k: u64, edit: WEdit) -> str {
+    if k >= path.len() {
+        match edit {
+            .Set(v) => { at = v.clone() }
+            .Add(v) => {
+                let .List(xs) = std.mem.replace(mut at, WVal.None) else { return "add needs a list" }
+                if xs.len() >= W_LIST { return "a list holds at most $W_LIST items" }
+                xs.push(v.clone())
+                at = .List(move xs)
+            }
+            .Drop(step) => {
+                let kind = w_kind(at)
+                let whole = std.mem.replace(mut at, WVal.None)
+                if step is .Key(name) {
+                    let spot = w_field(whole, name)
+                    let .Rec(ps) = move whole else { return "drop needs a list and a place in it, but this is $kind" }
+                    if spot is .Some(i) { let _ = ps.try_remove(i) }
+                    at = .Rec(move ps)
+                } else if step is .At(n) {
+                    let .List(xs) = move whole else { return "drop needs a list, but this is $kind" }
+                    let .Some(i) = w_place(n, xs.len()) else { return "there is no item $n in a list of ${xs.len()}" }
+                    let _ = xs.try_remove(i)
+                    at = .List(move xs)
+                }
+            }
+        }
+        return ""
+    }
+    let kind = w_kind(at)
+    let whole = std.mem.replace(mut at, WVal.None)
+    match path[k] {
+        .Key(name) => {
+            let spot = w_field(whole, name)
+            let .Rec(ps) = move whole else { return "$kind has no field $name to change" }
+            let i = ps.len()
+            if spot is .Some(n) { i = n } else {
+                if k + 1 < path.len() { return "there is no field $name here" }
+                if i >= W_LIST { return "a record holds at most $W_LIST fields" }
+                ps.push(WPair { name: name.clone(), value: .None })
+            }
+            let bad = w_edit(mut ps[i].value, path, k + 1, edit)
+            at = .Rec(move ps)
+            bad
+        }
+        .At(n) => {
+            let .List(xs) = move whole else { return "$kind has no item $n to change" }
+            let .Some(i) = w_place(n, xs.len()) else { return "there is no item $n in a list of ${xs.len()}" }
+            let bad = w_edit(mut xs[i], path, k + 1, edit)
+            at = .List(move xs)
+            bad
+        }
+    }
+}
+
+fn w_exec(mut m: WRun, c: WCode, ids: Vec<u64>, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) fails { Mistake } {
+    let had = m.locals.len()
+    for id in ids {
+        let line = c.st[id].line
+        m.step(line)?
+        match c.st[id].does {
+            .Let => {
+                let v = w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?
+                m.locals.push(move v)
+            }
+            .If => {
+                let yes = w_truth(w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?, line)?
+                w_exec(mut m, c, if yes { c.st[id].kids } else { c.st[id].other }, e, files, plugins, deep + 1)?
+            }
+            .For => {
+                let xs = w_each(w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?, line)?
+                let top = m.locals.len()
+                for i in 0..xs.len() {
+                    m.locals.push(xs[i].clone())
+                    if c.st[id].names.len() > 1 { m.locals.push(.Num(i.to_i64() * W_ONE)) }
+                    w_exec(mut m, c, c.st[id].kids, e, files, plugins, deep + 1)?
+                    m.locals.truncate(top)
+                }
+            }
+            .Put | .Add | .Drop => w_change(mut m, c, id, e, files, plugins, deep)?
+            .Fetch => { for s in mut m.srcs { if s.slot == c.st[id].n && (!c.plugin || s.owner == c.name) { s.force = true } } }
+            _ => {
+                if m.out.len() >= 8 { fail w_fail(line, "one event can tell, ask and write 8 times at most") }
+                let v = w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?
+                let first = w_show(v)
+                if c.st[id].does == .Tell { m.out.push(.Tell(w_cut(first, 500))) }
+                else if c.st[id].does == .Ask { m.out.push(.Ask(w_cut(first, 4000))) }
+                else {
+                    w_may_write(c, first, line)?
+                    let text = w_show(w_ev(mut m, c, c.st[id].ex[1], e, files, plugins, deep + 1)?)
+                    m.out.push(.Write { path: move first, text: move text })
+                }
+            }
+        }
+    }
+    m.locals.truncate(had)
+}
+
+fn w_cut(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    "${s[0..s.floor_char_boundary(most)]}…"
+}
+
+fn w_may_write(c: WCode, path: str, line: u64) fails { Mistake } {
+    let plain = path.len() > 0 && path.len() <= 200 && !path.ends_with("/") && !path.contains("//")
+    for ch in path.chars() { if ch < 32 || !w_clean(ch) { plain = false } }
+    if !plain || w_closed(path) { fail w_fail(line, "a widget cannot write to ${w_cut(path, 60)}") }
+    for n in c.needs { if n.power == "write" && path.starts_with(n.target) { return } }
+    fail w_fail(line, "this may not write ${w_cut(path, 60)}. Its rights are the needs lines at the top")
+}
+
+/// The items a `for` goes over: a list, or the names of a record's fields.
+fn w_each(v: WVal, line: u64) -> Vec<WVal> fails { Mistake } {
+    match v {
+        .List(xs) => xs.clone()
+        .Rec(ps) => {
+            let out: Vec<WVal> = []
+            for p in ps { out.push(.Text(p.name.clone())) }
+            out
+        }
+        .Num(_) => fail w_fail(line, "for goes over a list. To count, write: for i in range(n)")
+        .None => fail w_fail(line, "for goes over a list, but this is none. Check .ready first when it comes from a get")
+        _ => fail w_fail(line, "for goes over a list, but this is ${w_kind(v)}")
+    }
+}
+
+fn w_change(mut m: WRun, c: WCode, id: u64, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) fails { Mistake } {
+    let line = c.st[id].line
+    let does = c.st[id].does
+    let v = w_ev(mut m, c, c.st[id].ex[if does == .Put { 1 } else { 0 }], e, files, plugins, deep + 1)?
+    let path: Vec<WStep> = []
+    let at = c.st[id].ex[if does == .Put { 0 } else { 1 }]
+    while c.ex[at].kids.len() > 0 {
+        if c.ex[at].op == .Field { path.push(.Key(c.ex[at].s.clone())) }
+        else {
+            let k = w_ev(mut m, c, c.ex[at].kids[1], e, files, plugins, deep + 1)?
+            path.push(w_step(k, line)?)
+        }
+        at = c.ex[at].kids[0]
+    }
+    path.reverse()
+    let n = c.ex[at].n.to_u64()
+    if n >= m.vars.len() { return }
+    if path.len() + w_size(v).deep + 1 > W_DEEP { fail w_fail(line, "lists and records are nested too deeply here") }
+    let name = c.ex[at].s.clone()
+    if does == .Add { if !(w_walk(m.vars[n], path, 0) is .List(_)) { fail w_fail(line, "add needs a list, but ${name} here is ${w_kind(w_walk(m.vars[n], path, 0))}") } }
+    let edit = if does == .Put { WEdit.Set(move v) } else if does == .Add { WEdit.Add(move v) } else { WEdit.Drop(w_step(v, line)?) }
+    let bad = w_edit(mut m.vars[n], path, 0, edit)
+    if bad != "" { fail w_fail(line, "$name: $bad") }
+    m.forget(c)
+}
+
+/// The first values of the keeps.
+fn w_first_values(c: WCode) -> Vec<WVal> fails { Mistake } {
+    let m = WRun.new()
+    m.fresh(c)
+    let e = Env { utc: 0, zone: 0, device: "", seed: 0 }
+    for d in c.keeps {
+        let v = w_ev(mut m, c, d.ex, e, [], [], 0)?
+        m.vars.push(move v)
+    }
+    if w_state_text(c, m.vars).len() > W_STATE { fail w_fail(1, "the keeps start with more than 64 KB") }
+    std.mem.take(mut m.vars)
+}
+
+/// One field to a line, so that two versions of a state can be compared.
+fn w_state_text(c: WCode, vars: Vec<WVal>) -> str {
+    if c.keeps.len() == 0 { return "" }
+    let out = "{"
+    for i in 0..c.keeps.len() {
+        out.push(if i == 0 { "\n" } else { ",\n" })
+        w_quote(mut out, c.keeps[i].name)
+        out.push(": ")
+        if i < vars.len() { w_write(mut out, vars[i]) } else { out.push("null") }
+    }
+    out.push("\n}\n")
+    out
+}
+
+/// Which line block an event is: a named one with its values, or a timer.
+fn w_happen(mut w: Widget, ids: Vec<u64>, args: Vec<WVal>, typed: str, e: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool {
+    let before = w.run.vars.clone()
+    w.run.fresh(w.code)
+    w.run.drawing = false
+    w.run.typed = typed.clone()
+    w.run.locals = args.clone()
+    let did = try w_exec(mut w.run, w.code, ids, e, files, plugins, 0)
+    let bad: Option<Mistake> = .None
+    if did is .Err(x) { bad = .Some(x.clone()) }
+    else {
+        let size: u64 = 0
+        for v in w.run.vars { size += w_size(v).bytes }
+        // The text can be several times the size only for odd characters.
+        if size > W_STATE / 8 { if w_state_text(w.code, w.run.vars).len() > W_STATE { bad = .Some(w_fail(if ids.len() > 0 { w.code.st[ids[0]].line } else { 1 }, "the keeps would hold more than 64 KB")) } }
+    }
+    if bad is .Some(x) {
+        // An event that goes wrong changes nothing.
+        w.run.vars = move before
+        for s in mut w.run.srcs { s.force = false }
+        w.fault = "line ${x.line}: ${x.why}"
+        w.hurt = 2
+        return false
+    }
+    w.fault = ""
+    w.hurt = 0
+    for x in w.run.out { out.push(x.clone()) }
+    w.run.out = []
+    w_refresh(mut w, e, files, plugins, mut out)
+    true
+}
+
+fn WSource.failed(mut s: WSource, why: str, utc: u64) {
+    s.waiting = false
+    s.why = w_cut(why, 160)
+    s.fails += 1
+    let wait: u64 = 15_000
+    for _ in 1..std.num.min(s.fails, 12) { wait *= 2 }
+    s.next = utc.saturating_add(std.num.min(wait, std.num.max(s.every, 300_000)))
+}
+
+/// Asks for every source that is due, new, or whose address changed. True when a source looks
+/// different than before.
+fn w_refresh(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool {
+    let moved = false
+    if !w.plugin && w.code.gets.len() > 0 {
+        w.run.fresh(w.code)
+        w.run.drawing = false
+        let rolls = w.run.rolls
+        for i in 0..w.code.gets.len() {
+            w.run.rolls = 0
+            w.run.steps = 0
+            let got = try w_address(mut w.run, w.code, w.code.gets[i].ex, e, files, plugins, 0)
+            if i >= w.run.srcs.len() { break }
+            match got {
+                .Ok(url) => {
+                    let to = if url is .Some(u) { u.clone() } else { "" }
+                    if to != w.run.srcs[i].url {
+                        w.run.srcs[i].url = move to
+                        w.run.srcs[i].ready = false
+                        w.run.srcs[i].data = .None
+                        w.run.srcs[i].text = ""
+                        w.run.srcs[i].why = "loading…"
+                        w.run.srcs[i].fails = 0
+                        moved = true
+                    }
+                    if url is .None { w.run.srcs[i].why = "waiting…" }
+                }
+                .Err(x) => {
+                    let why = "line ${x.line}: ${x.why}"
+                    if w.run.srcs[i].why != why { moved = true }
+                    w.run.srcs[i].why = move why
+                    w.run.srcs[i].url = ""
+                    w.run.srcs[i].ready = false
+                    w.run.srcs[i].data = .None
+                }
+            }
+        }
+        w.run.rolls = rolls
+    }
+    for i in 0..w.run.srcs.len() {
+        let s = w.run.srcs[i].clone()
+        if s.url == "" { continue }
+        if s.waiting && s.asked == s.url {
+            if e.utc < s.since.saturating_add(60_000) && e.utc >= s.since { continue }
+            w.run.srcs[i].failed("no answer", e.utc)
+            moved = true
+            continue
+        }
+        let fresh = s.asked != s.url
+        // A clock that was set back must not stop a source for years.
+        let stuck = s.next > e.utc.saturating_add(std.num.max(s.every, 300_000))
+        if !fresh && !s.force && e.utc < s.next && !stuck { continue }
+        if fresh || s.force {
+            let rush = less(s.rush, less(e.utc, s.rush_at) / 10_000)
+            if rush >= 6 { continue }
+            w.run.srcs[i].rush = rush + 1
+            w.run.srcs[i].rush_at = e.utc
+        }
+        w.run.srcs[i].force = false
+        w.run.srcs[i].asked = s.url.clone()
+        if !w_owner_may(w, plugins, s.owner, s.url) {
+            w.run.srcs[i].failed(if w_url_host(s.url) is .Some(h) { "${h.name} is not named in a needs net line" } else { "this is not a plain web address: ${w_cut(s.url, 80)}" }, e.utc)
+            moved = true
+            continue
+        }
+        w.run.serial += 1
+        w.run.srcs[i].serial = w.run.serial
+        w.run.srcs[i].waiting = true
+        w.run.srcs[i].since = e.utc
+        out.push(.Get { key: w_key(w.run.srcs[i]), url: s.url.clone() })
+    }
+    moved
+}
+
+fn w_key(s: WSource) -> str { "${s.name}#${s.serial}" }
+
+/// A plugin's source is held to the plugin's own rights, not to those of who called it.
+fn w_owner_may(w: Widget, plugins: Vec<Widget>, owner: str, url: str) -> bool {
+    if owner == "" || owner == w.name && w.plugin { return w_net(w.needs, url) }
+    if w_plugin(plugins, owner) is .Some(p) { w_net(plugins[p].needs, url) } else { false }
+}
+
+fn w_net(needs: Vec<Need>, url: str) -> bool {
+    for n in needs { if n.power == "net" && w_covers(n.target, url) { return true } }
+    false
+}
+
+fn w_answer(mut w: Widget, key: str, status: u32, body: str, e: Env) -> bool {
+    for i in 0..w.run.srcs.len() {
+        if !w.run.srcs[i].waiting || w_key(w.run.srcs[i]) != key { continue }
+        if status < 200 || status > 299 {
+            let said = ""
+            for c in w_cut(body, 200).chars() { if c >= 32 && w_clean(c) { said.push_scalar(c) } }
+            w.run.srcs[i].failed(if status > 0 { "the server answered $status" } else if said == "" { "no network" } else { said }, e.utc)
+            return true
+        }
+        if body.len() > W_REPLY {
+            w.run.srcs[i].failed("the reply is too big", e.utc)
+            return true
+        }
+        let data: WVal = .None
+        let start = w_cut(body, 40).trim()
+        let got = try w_json(body, 60000)
+        if got is .Ok(v) { data = v.clone() }
+        else if got is .Err(x) {
+            // A reply that starts like JSON should be JSON all the way. Anything else is text.
+            if start.starts_with("{") || start.starts_with("[") {
+                w.run.srcs[i].failed("the reply cannot be read: ${x.why}", e.utc)
+                return true
+            }
+        }
+        w.run.srcs[i].data = move data
+        w.run.srcs[i].text = if body.len() > W_TEXT { body[0..body.floor_char_boundary(W_TEXT)].clone() } else { body.clone() }
+        w.run.srcs[i].ready = true
+        w.run.srcs[i].why = ""
+        w.run.srcs[i].fails = 0
+        w.run.srcs[i].waiting = false
+        w.run.srcs[i].next = e.utc.saturating_add(w.run.srcs[i].every)
+        return true
+    }
+    false
+}
+
+fn w_timers(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool {
+    let ran = false
+    for i in 0..w.code.timers.len() {
+        let every = w.code.timers[i].every
+        if i >= w.due.len() { w.due.push(e.utc.saturating_add(every)) }
+        // After a long sleep a timer runs once, not once for every time it missed.
+        if w.due[i] > e.utc.saturating_add(every) { w.due[i] = e.utc.saturating_add(every) }
+        if e.utc < w.due[i] { continue }
+        let next = w.due[i].saturating_add(every)
+        w.due[i] = if next > e.utc { next } else { e.utc.saturating_add(every) }
+        let ids = w.code.timers[i].kids.clone()
+        let _ = w_happen(mut w, ids, [], "", e, files, plugins, mut out)
+        ran = true
+    }
+    ran
+}

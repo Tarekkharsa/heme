@@ -1,0 +1,854 @@
+/// The picture of a widget. `show` is worked out into items, the items are given room, and
+/// only then is anything painted, so the same lines look right in a corner and full screen.
+namespace heme
+
+/// One thing to draw, with every value already worked out.
+struct WItem {
+    does: WDo, role: str, chars: Vec<u32>
+    /// The filled part of a bar, in millionths.
+    part: i64
+    nums: Vec<i64>, dots: Vec<Vec<u32>>, on: bool
+    event: str, args: Vec<WVal>, name: str
+    kids: Vec<WItem>
+}
+
+struct WControl { does: WDo, x: u64, y: u64, w: u64, event: str, args: Vec<WVal>, name: str }
+
+/// What has been typed into an input and not sent yet. `caret` counts characters.
+struct WField { name: str, chars: Vec<u32>, caret: u64 }
+
+pub struct WView {
+    at: Rect, theme: Theme, on: bool
+    controls: Vec<WControl>, fields: Vec<WField>, focus: u64
+    scroll: u64, tall: u64
+    /// Set when the focus moved: the next picture scrolls to it.
+    snap: bool
+    /// When it was drawn, to know when a clock in it is out of date.
+    secs: i64, zone: i64
+}
+
+pub fn WView.new() -> WView {
+    WView {
+        at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0
+        scroll: 0, tall: 0, snap: true, secs: 0, zone: 0
+    }
+}
+
+const W_ITEMS: u64 = 400
+const W_ROWS: u64 = 600
+
+fn w_item(does: WDo) -> WItem {
+    WItem { does, role: "", chars: [], part: 0, nums: [], dots: [], on: false, event: "", args: [], name: "", kids: [] }
+}
+
+fn w_chars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        if out.len() >= 4000 { break }
+        if w_clean(c) { out.push(if c == 9 { 32 } else { c }) }
+    }
+    out
+}
+
+/// Works out the lines of a `show` block. `count` is how many items there are so far.
+fn w_items(mut m: WRun, c: WCode, ids: Vec<u64>, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64, mut count: u64) -> Vec<WItem> fails { Mistake } {
+    let out: Vec<WItem> = []
+    let had = m.locals.len()
+    for id in ids {
+        let line = c.st[id].line
+        let does = c.st[id].does
+        m.step(line)?
+        count += 1
+        if count > W_ITEMS { fail w_fail(line, "this draws more than $W_ITEMS things; show fewer, for example with slice(list, 0, 20)") }
+        let vals: Vec<WVal> = []
+        if does != .If && does != .For {
+            for k in c.st[id].ex { vals.push(w_ev(mut m, c, k, e, files, plugins, deep + 1)?) }
+        }
+        if does == .Let {
+            m.locals.push(vals[0].clone())
+            continue
+        }
+        if does == .If {
+            let yes = w_truth(w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?, line)?
+            out.append_move(w_items(mut m, c, if yes { c.st[id].kids } else { c.st[id].other }, e, files, plugins, deep + 1, mut count)?)
+            continue
+        }
+        if does == .For {
+            let xs = w_each(w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?, line)?
+            let top = m.locals.len()
+            for i in 0..xs.len() {
+                m.locals.push(xs[i].clone())
+                if c.st[id].names.len() > 1 { m.locals.push(.Num(i.to_i64() * W_ONE)) }
+                out.append_move(w_items(mut m, c, c.st[id].kids, e, files, plugins, deep + 1, mut count)?)
+                m.locals.truncate(top)
+            }
+            continue
+        }
+        let it = w_item(does)
+        it.role = c.st[id].s.clone()
+        match does {
+            .Say | .Button => { it.chars = w_chars(w_show(vals[0])) }
+            .Check => {
+                it.on = w_truth(vals[0], line)?
+                it.chars = w_chars(w_show(vals[1]))
+            }
+            .Input => {
+                it.name = c.st[id].names[0].clone()
+                it.chars = w_chars(w_show(vals[0]))
+            }
+            .Bar => {
+                let .Num(a) = vals[0] else { fail w_fail(line, "bar needs a number, but got ${w_kind(vals[0])}") }
+                let .Num(b) = vals[1] else { fail w_fail(line, "bar needs a number after of, but got ${w_kind(vals[1])}") }
+                it.part = if b <= 0 || a <= 0 { 0 } else if a >= b { W_ONE } else { w_div(a, b) ?? 0 }
+            }
+            .Spark => {
+                let .List(xs) = vals[0] else { fail w_fail(line, "spark needs a list of numbers, but got ${w_kind(vals[0])}") }
+                for x in xs {
+                    if x is .Num(n) { it.nums.push(n) }
+                    else if !(x is .None) { fail w_fail(line, "spark needs a list of numbers, but it holds ${w_kind(x)}") }
+                }
+            }
+            .Dots => {
+                if vals[0] is .Text(s) { for l in s.split("\n") { it.dots.push(w_chars(l)) } }
+                else {
+                    let .List(xs) = vals[0] else { fail w_fail(line, "dots needs a list of texts, but got ${w_kind(vals[0])}") }
+                    for x in xs { if it.dots.len() < 400 { it.dots.push(w_chars(w_show(x))) } }
+                }
+            }
+            .Row => { it.kids = w_items(mut m, c, c.st[id].kids, e, files, plugins, deep + 1, mut count)? }
+            _ => {}
+        }
+        if does == .Button || does == .Check || does == .Input {
+            it.event = c.st[id].s.clone()
+            for k in c.st[id].args { it.args.push(w_ev(mut m, c, k, e, files, plugins, deep + 1)?) }
+        }
+        out.push(move it)
+    }
+    m.locals.truncate(had)
+    out
+}
+
+/// Large letters, five squares high. Two squares fit in one cell, so they take three rows,
+/// or five at double size.
+fn w_big(c: u32) -> str {
+    let up = if c >= 'a' && c <= 'z' { c - 32 } else { c }
+    match up {
+        '0' | 'O' => "###/#.#/#.#/#.#/###", '1' => "##./.#./.#./.#./###", '2' => "###/..#/###/#../###"
+        '3' => "###/..#/.##/..#/###", '4' => "#.#/#.#/###/..#/..#", '5' | 'S' => "###/#../###/..#/###"
+        '6' => "###/#../###/#.#/###", '7' => "###/..#/..#/..#/..#", '8' => "###/#.#/###/#.#/###"
+        '9' => "###/#.#/###/..#/###", 'A' => "###/#.#/###/#.#/#.#", 'B' => "##./#.#/##./#.#/##."
+        'C' => "###/#../#../#../###", 'D' => "##./#.#/#.#/#.#/##.", 'E' => "###/#../##./#../###"
+        'F' => "###/#../##./#../#..", 'G' => "####/#.../#.##/#..#/####", 'H' => "#.#/#.#/###/#.#/#.#"
+        'I' => "#/#/#/#/#", 'J' => "..#/..#/..#/#.#/###", 'K' => "#.#/#.#/##./#.#/#.#", 'L' => "#../#../#../#../###"
+        'M' => "#...#/##.##/#.#.#/#...#/#...#", 'N' => "#..#/##.#/#.##/#..#/#..#", 'P' => "###/#.#/###/#../#.."
+        'Q' => "####/#..#/#..#/#.##/####", 'R' => "###/#.#/##./#.#/#.#", 'T' => "###/.#./.#./.#./.#."
+        'U' => "#.#/#.#/#.#/#.#/###", 'V' => "#.#/#.#/#.#/#.#/.#.", 'W' => "#...#/#...#/#.#.#/##.##/#...#"
+        'X' => "#.#/#.#/.#./#.#/#.#", 'Y' => "#.#/#.#/.#./.#./.#.", 'Z' => "###/..#/.#./#../###"
+        0xB0 => "###/#.#/###/.../...", ':' => "./#/./#/.", '.' => "././././#", ',' => "../../../.#/#."
+        '-' | 0x2212 | 0x2013 => ".../.../###/.../...", '+' => ".../.#./###/.#./...", '=' => ".../###/.../###/..."
+        '%' => "#.#/..#/.#./#../#.#", '/' => "..#/..#/.#./#../#..", '!' => "#/#/#/./#", '?' => "###/..#/.##/.../.#."
+        '\'' => "#/#/././.", '(' => ".#/#./#./#./.#", ')' => "#./.#/.#/.#/#.", '$' => ".####/#.#../.###./..#.#/####."
+        0x20AC => ".##/#../##./#../.##", 0xA3 => ".##/.#./###/.#./###", '#' => "#.#/###/#.#/###/#.#", ' ' => "../../../../.."
+        _ => ""
+    }
+}
+
+/// How many cells wide large letters are at single size, or 0 when one of them has no large form.
+fn w_big_width(chars: Vec<u32>) -> u64 {
+    let n: u64 = 0
+    for c in chars {
+        let g = w_big(c)
+        if g == "" { return 0 }
+        n += (g.len() - 4) / 5 + 1
+    }
+    less(n, 1)
+}
+
+/// Large letters at double size, at single size, or 0 for plain text.
+fn w_scale(it: WItem, w: u64, mode: u64) -> u64 {
+    let n = w_big_width(it.chars)
+    if n == 0 || mode >= 6 || n > w { return 0 }
+    if mode <= 1 && n * 2 <= w { 2 } else { 1 }
+}
+
+/// Where each line of a wrapped text starts and ends.
+fn w_wrap(chars: Vec<u32>, w: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if w == 0 { return out }
+    let from: u64 = 0
+    let i: u64 = 0
+    // The last place a line may break: after a space.
+    let gap: u64 = 0
+    while i < chars.len() {
+        if chars[i] == 10 {
+            out.push((from, i))
+            from = i + 1
+            gap = from
+            i += 1
+            continue
+        }
+        if i - from >= w {
+            if chars[i] == 32 {
+                out.push((from, i))
+                from = i + 1
+            } else if gap > from {
+                out.push((from, gap - 1))
+                from = gap
+            } else {
+                out.push((from, i))
+                from = i
+            }
+            gap = from
+            if from > i { i = from }
+            continue
+        }
+        if chars[i] == 32 { gap = i + 1 }
+        i += 1
+    }
+    if from < chars.len() || out.len() == 0 { out.push((from, chars.len())) }
+    out
+}
+
+/// Rows an item takes at a width. The higher `mode`, the less room there is: 1 no air between
+/// things, 2 no double size, 3 no gaps, 4 at most two lines of text, 5 one line, 6 no large letters.
+fn w_tall(it: WItem, w: u64, mode: u64) -> u64 {
+    match it.does {
+        .Say => {
+            if it.role == "big" {
+                let s = w_scale(it, w, mode)
+                if s > 0 { return if s == 2 { 5 } else { 3 } }
+            }
+            if mode >= 5 { return 1 }
+            let n = w_wrap(it.chars, w).len()
+            if mode == 4 { std.num.min(n, 2) } else { n }
+        }
+        .Gap => if mode >= 3 { 0 } else { 1 }
+        .Spark => if mode <= 1 { 2 } else { 1 }
+        .Dots => (it.dots.len() + 1) / 2
+        .Row => {
+            let ws = w_share(it.kids, w, mode)
+            let most: u64 = 0
+            for i in 0..it.kids.len() { if ws[i] > 0 { most = std.num.max(most, w_tall(it.kids[i], ws[i], std.num.max(mode, 2))) } }
+            most
+        }
+        _ => 1
+    }
+}
+
+fn w_control(it: WItem) -> bool {
+    if it.does == .Row { return it.kids.any({ k => k.does == .Button }) }
+    it.does == .Button || it.does == .Input || it.does == .Check
+}
+
+/// A free row above an item, where two things would touch.
+fn w_air(items: Vec<WItem>, i: u64, w: u64, mode: u64) -> u64 {
+    if mode > 0 || i == 0 { return 0 }
+    let a = items[i - 1]
+    let b = items[i]
+    if a.does == .Gap || b.does == .Gap || a.does == .Line || b.does == .Line { return 0 }
+    let art = a.does == .Dots || b.does == .Dots || a.does == .Say && a.role == "big" && w_scale(a, w, mode) == 2
+    if art || w_control(a) != w_control(b) { 1 } else { 0 }
+}
+
+/// The width an item would like, and whether it takes what is left over.
+fn w_wish(it: WItem, mode: u64) -> (u64, bool) {
+    match it.does {
+        .Say => {
+            if it.role == "big" && mode < 6 {
+                let n = w_big_width(it.chars)
+                if n > 0 { return (n, false) }
+            }
+            let most: u64 = 0
+            for l in w_wrap(it.chars, 4000) { most = std.num.max(most, l.1 - l.0) }
+            (std.num.max(most, 1), false)
+        }
+        .Button => (it.chars.len() + 4, false)
+        .Check => (it.chars.len() + 2, false)
+        .Dots => {
+            let most: u64 = 1
+            for l in it.dots { most = std.num.max(most, l.len()) }
+            (most, false)
+        }
+        .Input => (10, true)
+        .Bar | .Spark | .Line => (6, true)
+        .Gap => (1, false)
+        _ => {
+            let all: u64 = 0
+            for k in it.kids { all += w_wish(k, mode).0 + 1 }
+            (std.num.max(less(all, 1), 1), false)
+        }
+    }
+}
+
+fn w_between(a: WItem, b: WItem) -> u64 { if a.does == .Button && b.does == .Button { 1 } else { 2 } }
+
+/// Shares a width among things side by side. 0 means there was no room for one.
+fn w_share(kids: Vec<WItem>, w: u64, mode: u64) -> Vec<u64> {
+    let ws: Vec<u64> = []
+    let gaps: u64 = 0
+    let all: u64 = 0
+    let greedy: u64 = 0
+    let buttons: u64 = 0
+    let widest: u64 = 0
+    for i in 0..kids.len() {
+        let n = w_wish(kids[i], std.num.max(mode, 2))
+        ws.push(n.0)
+        all += n.0
+        widest = std.num.max(widest, n.0)
+        if n.1 { greedy += 1 }
+        if kids[i].does == .Button { buttons += 1 }
+        if i > 0 { gaps += w_between(kids[i - 1], kids[i]) }
+    }
+    let n = kids.len()
+    if n == 0 { return ws }
+    // Not even one cell each: the last ones are left out.
+    if gaps + n > w {
+        let left = w
+        for i in 0..n {
+            let need = 1 + (if i > 0 { w_between(kids[i - 1], kids[i]) } else { 0 })
+            if left >= need {
+                left -= need
+                ws[i] = 1
+            } else {
+                left = 0
+                ws[i] = 0
+            }
+        }
+        return ws
+    }
+    let room = w - gaps
+    if all > room {
+        // The widest give way first, buttons last.
+        let cap = widest
+        while cap > 1 {
+            let sum: u64 = 0
+            for i in 0..n { sum += if kids[i].does == .Button { ws[i] } else { std.num.min(ws[i], cap) } }
+            if sum <= room { break }
+            cap -= 1
+        }
+        let sum: u64 = 0
+        for i in 0..n {
+            if kids[i].does != .Button { ws[i] = std.num.min(ws[i], cap) }
+            sum += ws[i]
+        }
+        while sum > room {
+            let big: u64 = 0
+            for i in 0..n { if ws[i] > ws[big] { big = i } }
+            ws[big] -= 1
+            sum -= 1
+        }
+        let i: u64 = 0
+        while sum < room && i < n {
+            if ws[i] == cap && kids[i].does != .Button {
+                ws[i] += 1
+                sum += 1
+            }
+            i += 1
+        }
+        return ws
+    }
+    let left = room - all
+    if greedy > 0 {
+        let k: u64 = 0
+        for i in 0..n {
+            if !w_wish(kids[i], mode).1 { continue }
+            ws[i] += left / greedy + (if k < left % greedy { 1 } else { 0 })
+            k += 1
+        }
+        return ws
+    }
+    if buttons == n { return ws }
+    if buttons == 0 && widest * n <= room {
+        // Even columns, so that rows below each other line up.
+        for i in 0..n { ws[i] = room / n + (if i < room % n { 1 } else { 0 }) }
+        return ws
+    }
+    for i in 0..n {
+        if kids[i].does == .Button || kids[i].does == .Gap { continue }
+        ws[i] += left
+        break
+    }
+    ws
+}
+
+fn w_role(role: str, t: Theme) -> u32 {
+    match role { "title" => t.cool, "dim" => t.dim, "hot" | "big" => t.hot, "good" => t.good, "warn" => t.warn, "bad" => t.bad, _ => t.fg }
+}
+
+/// One line of characters, cut with an ellipsis when it is too long.
+fn w_line(mut g: Grid, x: u64, y: u64, chars: Vec<u32>, from: u64, to: u64, w: u64, more: bool, fg: u32, bg: u32) {
+    let n = to - from
+    for i in 0..std.num.min(n, w) {
+        let cut = i + 1 == w && (n > w || more)
+        g.put(x + i, y, if cut { 0x2026 } else { chars[from + i] }, fg, bg)
+    }
+    if more && n < w { g.put(x + n, y, 0x2026, fg, bg) }
+}
+
+/// A lit upper and lower half in one cell.
+fn w_halves(mut g: Grid, x: u64, y: u64, up: bool, down: bool, a: u32, b: u32, bg: u32) {
+    if up && down { g.put(x, y, 0x2580, a, b) }
+    else if up { g.put(x, y, 0x2580, a, bg) }
+    else if down { g.put(x, y, 0x2584, b, bg) }
+}
+
+fn w_tone(row: u64) -> u32 { std.num.min(row * 3 + 3, 15).to_u32() }
+
+/// Whether a square of a large letter is lit. At double size the outer corners are rounded off.
+fn w_ink(art: str, wide: u64, x: u64, y: u64, s: u64) -> bool {
+    let col = (x / s).to_i64()
+    let row = (y / s).to_i64()
+    if !w_lit(art, wide, col, row) { return false }
+    if s < 2 { return true }
+    let side: i64 = if x % s == 0 { -1 } else { 1 }
+    let end: i64 = if y % s == 0 { -1 } else { 1 }
+    let corner = !w_lit(art, wide, col + side, row) && !w_lit(art, wide, col, row + end)
+    !(corner && w_lit(art, wide, col - side, row) && w_lit(art, wide, col, row - end))
+}
+
+fn w_lit(art: str, wide: u64, col: i64, row: i64) -> bool {
+    if col < 0 || row < 0 || row > 4 || col >= wide.to_i64() { return false }
+    art.byte(row.to_u64() * (wide + 1) + col.to_u64()) == '#'
+}
+
+fn w_paint_big(mut g: Grid, chars: Vec<u32>, x: u64, y: u64, s: u64, t: Theme) {
+    let at = x
+    let half = mix(t.fg, t.hot, 7)
+    for c in chars {
+        let art = w_big(c)
+        let wide = (art.len() - 4) / 5
+        for r in 0..5 * s / 2 + s % 2 {
+            for k in 0..wide * s {
+                let a = r * 2 / s
+                let b = (r * 2 + 1) / s
+                let up = w_ink(art, wide, k, r * 2, s)
+                let down = w_ink(art, wide, k, r * 2 + 1, s)
+                // Bright at the top, the theme's own colour at the foot.
+                w_halves(mut g, at + k, y + r, up, down, mix(t.hot, half, w_tone(a)), mix(t.hot, half, w_tone(b)), t.panel)
+            }
+        }
+        at += (wide + 1) * s
+    }
+}
+
+/// Columns of eighths, `h` rows high, across the whole width. A few values become bars; more
+/// are joined up, and more than there are cells are averaged.
+fn w_paint_spark(mut g: Grid, all: Vec<i64>, x: u64, y: u64, w: u64, h: u64, t: Theme) {
+    let n = all.len()
+    if n == 0 || w == 0 { return }
+    // Far fewer bits are drawn than a number has, so there is room to multiply.
+    let far = all.any({ v => v > 0x0002_0000_0000_0000 || v < -0x0002_0000_0000_0000 })
+    let nums = if far { all.map { v => v / 16384 } } else { all.clone() }
+    let cols: Vec<i64> = []
+    let bar: u64 = if n * 3 <= w { std.num.min(w / n, 6) } else { 1 }
+    if n * 3 <= w || n == w { cols = nums.clone() }
+    else if n < w {
+        for i in 0..w {
+            let at = i * (n - 1)
+            let k = at / (w - 1)
+            let next = std.num.min(k + 1, n - 1)
+            cols.push(nums[k] + (nums[next] - nums[k]) * (at % (w - 1)).to_i64() / (w - 1).to_i64())
+        }
+    } else {
+        for i in 0..w {
+            let from = i * n / w
+            let to = std.num.max((i + 1) * n / w, from + 1)
+            let sum: i64 = 0
+            for k in from..to { sum += nums[k] }
+            cols.push(sum / (to - from).to_i64())
+        }
+    }
+    let lo = cols[0]
+    let hi = cols[0]
+    for c in cols {
+        lo = std.num.min(lo, c)
+        hi = std.num.max(hi, c)
+    }
+    let levels = h * 8
+    for i in 0..cols.len() {
+        let up = if hi == lo { levels / 2 } else { 1 + (cols[i] - lo).to_u64() * (levels - 1) / (hi - lo).to_u64() }
+        for r in 0..h {
+            let below = r * 8
+            if up <= below { break }
+            let ch: u32 = 0x2580 + std.num.min(up - below, 8).to_u32()
+            let fg = if i + 1 == cols.len() { t.hot } else if r == 0 && h > 1 { mix(t.cool, t.panel, 11) } else { t.cool }
+            for k in 0..std.num.max(less(bar, 1), 1) { g.put(x + i * bar + k, y + h - 1 - r, ch, fg, t.panel) }
+        }
+    }
+}
+
+fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64, mode: u64) {
+    let t = v.theme
+    if w == 0 || h == 0 { return }
+    let live = false
+    if it.does == .Button || it.does == .Check || it.does == .Input {
+        live = v.on && v.controls.len() == v.focus
+        let wide = if it.does == .Button { std.num.min(it.chars.len() + 4, w) } else { w }
+        v.controls.push(WControl { does: it.does, x, y, w: wide, event: it.event.clone(), args: it.args.clone(), name: it.name.clone() })
+    }
+    match it.does {
+        .Say => {
+            if it.role == "big" {
+                let s = w_scale(it, w, mode)
+                if s > 0 {
+                    w_paint_big(mut g, it.chars, x, y, s, t)
+                    return
+                }
+            }
+            let lines = w_wrap(it.chars, w)
+            for i in 0..std.num.min(lines.len(), h) {
+                let more = i + 1 == h && lines.len() > h
+                w_line(mut g, x, y + i, it.chars, lines[i].0, lines[i].1, w, more, w_role(it.role, t), t.panel)
+            }
+        }
+        .Line => { for i in 0..w { g.put(x + i, y, 0x2500, t.line, t.panel) } }
+        .Bar => {
+            // The last cell is coloured by how much of it is full.
+            let fill = w.to_i64() * 15 * it.part / W_ONE
+            for i in 0..w {
+                let a = std.num.clamp(fill - i.to_i64() * 15, 0, 15).to_u32()
+                g.put(x + i, y, 0x2584, mix(t.hot, t.line, a), t.panel)
+            }
+        }
+        .Spark => w_paint_spark(mut g, it.nums, x, y, w, h, t)
+        .Dots => {
+            for r in 0..h {
+                for i in 0..w {
+                    let lit: [bool; 2] = [false, false]
+                    for k in 0u64..2 {
+                        let row = r * 2 + k
+                        if row < it.dots.len() { if i < it.dots[row].len() { lit[k] = it.dots[row][i] != ' ' && it.dots[row][i] != '.' } }
+                    }
+                    w_halves(mut g, x + i, y + r, lit[0], lit[1], t.hot, t.hot, t.panel)
+                }
+            }
+        }
+        .Button => {
+            let bg = if live { t.hot } else { t.line }
+            let fg = if live { t.panel } else { t.fg }
+            let n = it.chars.len()
+            if w < 5 {
+                for i in 0..w { g.put(x + i, y, 32, fg, bg) }
+                w_line(mut g, x, y, it.chars, 0, n, w, false, fg, bg)
+                return
+            }
+            let wide = std.num.min(n + 4, w)
+            for i in 0..wide { g.put(x + i, y, 32, fg, bg) }
+            g.put(x, y, 0x2590, bg, t.panel)
+            g.put(x + wide - 1, y, 0x258C, bg, t.panel)
+            w_line(mut g, x + 2, y, it.chars, 0, n, wide - 4, false, fg, bg)
+        }
+        .Check => {
+            let bg = if live { t.line } else { t.panel }
+            for i in 0..w { g.put(x + i, y, 32, t.fg, bg) }
+            g.put(x, y, if it.on { 0x2713 } else { 0x25CB }, if it.on { t.good } else { t.cool }, bg)
+            if w > 2 { w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), w - 2, false, if it.on { t.dim } else { t.fg }, bg) }
+        }
+        .Input => {
+            let bg = mix(t.line, t.panel, 8)
+            for i in 0..w { g.put(x + i, y, 32, t.fg, bg) }
+            g.put(x, y, 0x203A, if live { t.hot } else { t.dim }, bg)
+            if w < 4 { return }
+            let room = w - 3
+            let f = v.field(it.name)
+            let chars = v.fields[f].chars.clone()
+            let caret = v.fields[f].caret
+            if chars.len() == 0 { w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), room, false, t.dim, bg) }
+            // Long text slides so that the caret stays in sight.
+            let from = less(caret + 1, room)
+            for i in from..std.num.min(chars.len(), from + room) { g.put(x + 2 + i - from, y, chars[i], t.fg, bg) }
+            if live {
+                let under: u32 = if caret < chars.len() { chars[caret] } else if chars.len() == 0 && it.chars.len() > 0 { it.chars[0] } else { 32 }
+                g.put(x + 2 + caret - from, y, under, t.panel, t.hot)
+            }
+        }
+        .Row => {
+            let ws = w_share(it.kids, w, mode)
+            let at = x
+            let inner = std.num.max(mode, 2)
+            for i in 0..it.kids.len() {
+                if i > 0 { at += w_between(it.kids[i - 1], it.kids[i]) }
+                if ws[i] == 0 { continue }
+                let own = std.num.min(w_tall(it.kids[i], ws[i], inner), h)
+                // Low things stand in the middle beside tall ones.
+                let grows = it.kids[i].does == .Spark
+                let down = if grows { 0 } else { (h - own) / 2 }
+                w_paint(mut g, mut v, it.kids[i], at, y + down, ws[i], if grows { h } else { own }, inner)
+                at += ws[i]
+            }
+        }
+        _ => {}
+    }
+}
+
+fn WView.field(mut v: WView, name: str) -> u64 {
+    for i in 0..v.fields.len() { if v.fields[i].name == name { return i } }
+    v.fields.push(WField { name: name.clone(), chars: [], caret: 0 })
+    v.fields.len() - 1
+}
+
+/// Cells kept free at the left and right.
+fn w_margin(w: u64) -> u64 { if w >= 12 { 1 } else { 0 } }
+
+/// Gives every item its room on a canvas as tall as it needs, and finds the controls.
+fn w_layout(mut v: WView, items: Vec<WItem>) -> Grid {
+    let w = v.at.w - 2 * w_margin(v.at.w)
+    let h = v.at.h
+    let mode: u64 = 0
+    let tall: u64 = 0
+    loop {
+        tall = 0
+        for i in 0..items.len() { tall += w_tall(items[i], w, mode) + w_air(items, i, w, mode) }
+        if tall <= h || mode >= 6 { break }
+        mode += 1
+    }
+    // It has to scroll anyway, so large letters may stay.
+    if tall > h {
+        mode = 5
+        tall = 0
+        for i in 0..items.len() { tall += w_tall(items[i], w, mode) + w_air(items, i, w, mode) }
+    }
+    let graphs: u64 = 0
+    for it in items { if it.does == .Spark { graphs += 1 } }
+    let more: u64 = if graphs > 0 { std.num.min(less(h, tall) / graphs, 3) } else { 0 }
+    tall = std.num.min(tall + more * graphs, W_ROWS)
+    let g = Grid.new(w, tall)
+    g.fill(Rect { x: 0, y: 0, w, h: tall }, 32, v.theme.fg, v.theme.panel)
+    v.tall = tall
+    v.controls = []
+    let y: u64 = 0
+    for i in 0..items.len() {
+        let it = items[i]
+        y += w_air(items, i, w, mode)
+        let own = w_tall(it, w, mode) + (if it.does == .Spark { more } else { 0 })
+        w_paint(mut g, mut v, it, 0, y, w, own, mode)
+        y += own
+    }
+    g
+}
+
+fn w_say(role: str, s: str) -> WItem {
+    let it = w_item(.Say)
+    it.role = role.clone()
+    it.chars = w_chars(s)
+    it
+}
+
+/// Works out the whole picture at the place last drawn. Used for drawing, and after an event
+/// so that the next key or tap meets the controls as they are now.
+fn w_arrange(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>) -> Grid {
+    w.view.secs = w_seconds(e.utc)
+    w.view.zone = e.zone
+    let items: Vec<WItem> = []
+    if w.hurt != 2 {
+        w.run.fresh(w.code)
+        w.run.clocked = 0
+        w.run.seen = []
+        w.run.drawing = true
+        for s in mut w.run.srcs { s.drawn = false }
+        // The same picture draws the same chances, apart from those of events.
+        let rolls = w.run.rolls
+        w.run.rolls = 0x1_0000_0000
+        let count: u64 = 0
+        let got = try w_items(mut w.run, w.code, w.code.show, e, files, plugins, 0, mut count)
+        w.run.rolls = rolls
+        w.run.drawing = false
+        w.run.locals = []
+        w.run.srcs.retain { s => s.owner == "" || s.drawn || s.hold > e.utc }
+        match move got {
+            .Ok(all) => {
+                items = move all
+                w.hurt = 0
+                w.fault = ""
+            }
+            .Err(x) => {
+                w.hurt = 1
+                w.fault = "line ${x.line}: ${x.why}"
+            }
+        }
+    }
+    if w.hurt != 0 {
+        items = [w_say("bad", "✗ ${w.name} stopped"), w_say("text", w.fault)]
+        if w.hurt == 2 { items.push(w_say("dim", "tap to go on")) }
+    }
+    let g = w_layout(mut w.view, items)
+    let n = w.view.controls.len()
+    if w.view.focus >= n { w.view.focus = less(n, 1) }
+    let h = w.view.at.h
+    if w.view.on && w.view.snap && n > 0 && w.hurt == 0 {
+        w.view.snap = false
+        let y = w.view.controls[w.view.focus].y
+        // The first control shows what stands above it too.
+        if w.view.focus == 0 && y < h { w.view.scroll = 0 }
+        if y < w.view.scroll { w.view.scroll = y }
+        if y >= w.view.scroll + h { w.view.scroll = y + 1 - h }
+    }
+    w.view.scroll = std.num.min(w.view.scroll, less(w.view.tall, h))
+    g
+}
+
+fn w_draw(mut w: Widget, mut g: Grid, r: Rect, t: Theme, on: bool, e: Env, files: Vec<File>, plugins: Vec<Widget>) {
+    if w.runs != "" || w.plugin { return }
+    // The rect may reach past the grid; nothing is worked out for cells that do not exist.
+    let own = Rect { x: r.x, y: r.y, w: std.num.min(r.w, less(g.w, r.x)), h: std.num.min(r.h, less(g.h, r.y)) }
+    if own.w == 0 || own.h == 0 { return }
+    w.view.at = own
+    w.view.theme = t
+    w.view.on = on
+    let c = w_arrange(mut w, e, files, plugins)
+    g.fill(own, 32, t.fg, t.panel)
+    let side = w_margin(own.w)
+    let top = w.view.scroll
+    for y in 0..std.num.min(own.h, less(c.h, top)) {
+        for x in 0..c.w {
+            let p = c.cells[(y + top) * c.w + x]
+            g.put(own.x + side + x, own.y + y, p.ch, p.fg, p.bg)
+        }
+    }
+    if side > 0 && top > 0 { g.put(own.x + own.w - 1, own.y, 0x2191, t.dim, t.panel) }
+    if side > 0 && c.h > top + own.h { g.put(own.x + own.w - 1, own.y + own.h - 1, 0x2193, t.dim, t.panel) }
+}
+
+/// True when a clock or a file in the last picture has moved on.
+fn w_aged(w: Widget, e: Env, files: Vec<File>) -> bool {
+    let secs = w_seconds(e.utc)
+    if w.run.clocked > 0 && w.view.zone != e.zone { return true }
+    if w.run.clocked == 2 && secs != w.view.secs { return true }
+    if w.run.clocked == 1 && secs / 60 != w.view.secs / 60 { return true }
+    for s in w.run.seen { if w_file_hash(files, s.path) != s.hash { return true } }
+    false
+}
+
+/// Does what a button, check or input asks for.
+fn w_press(mut w: Widget, i: u64, typed: str, e: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) {
+    let .Some(n) = w_def_at(w.code.events, w.view.controls[i].event) else { return }
+    let ids = w.code.events[n].kids.clone()
+    let args = w.view.controls[i].args.clone()
+    let _ = w_happen(mut w, ids, args, typed, e, files, plugins, mut out)
+    w.view.snap = true
+    let _ = w_arrange(mut w, e, files, plugins)
+}
+
+fn w_tap(mut w: Widget, x: u64, y: u64, e: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool {
+    let r = w.view.at
+    if x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h { return false }
+    if w.hurt == 2 { return w_go_on(mut w, e, files, plugins) }
+    let cx = x - r.x
+    if cx < w_margin(r.w) { return false }
+    cx -= w_margin(r.w)
+    let cy = y - r.y + w.view.scroll
+    for i in 0..w.view.controls.len() {
+        let c = w.view.controls[i]
+        if cy != c.y || cx < c.x || cx >= c.x + c.w { continue }
+        let input = c.does == .Input
+        let name = c.name.clone()
+        w.view.focus = i
+        w.view.snap = true
+        if input {
+            let f = w.view.field(name)
+            let left = w.view.controls[i].x + 2
+            let had = w.view.fields[f].chars.len()
+            w.view.fields[f].caret = if had + 3 < w.view.controls[i].w { std.num.min(less(cx, left), had) } else { had }
+        } else { w_press(mut w, i, "", e, files, plugins, mut out) }
+        return true
+    }
+    false
+}
+
+/// Puts away the error of an event and shows the widget again.
+fn w_go_on(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>) -> bool {
+    w.hurt = 0
+    w.fault = ""
+    let _ = w_arrange(mut w, e, files, plugins)
+    true
+}
+
+fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool {
+    if w.view.at.w == 0 { return false }
+    if w.hurt == 2 { return if code == ENTER || code == ESC || code == ' ' { w_go_on(mut w, e, files, plugins) } else { false } }
+    let n = w.view.controls.len()
+    if n == 0 { return w.view.scrolled(code) }
+    let i = std.num.min(w.view.focus, n - 1)
+    let letter = code >= 32 && code < 0x10000 && w_clean(code)
+    if letter && w.view.controls[i].does != .Input && code != ' ' {
+        // Letters look for a text field by themselves.
+        let k: u64 = 0
+        while k < n && w.view.controls[k].does != .Input { k += 1 }
+        if k == n { return false }
+        w.view.focus = k
+        w.view.snap = true
+        i = k
+    }
+    if w.view.controls[i].does == .Input {
+        let name = w.view.controls[i].name.clone()
+        let f = w.view.field(name)
+        let caret = std.num.min(w.view.fields[f].caret, w.view.fields[f].chars.len())
+        let len = w.view.fields[f].chars.len()
+        if letter {
+            if len < 500 {
+                let _ = try w.view.fields[f].chars.insert(caret, code)
+                w.view.fields[f].caret = caret + 1
+            }
+            return true
+        }
+        if code == BACK {
+            if caret > 0 {
+                let _ = w.view.fields[f].chars.try_remove(caret - 1)
+                w.view.fields[f].caret = caret - 1
+            }
+            return true
+        }
+        if code == DELETE && caret < len {
+            let _ = w.view.fields[f].chars.try_remove(caret)
+            return true
+        }
+        if code == LEFT && caret > 0 || code == RIGHT && caret < len || code == HOME && len > 0 || code == END && len > 0 {
+            w.view.fields[f].caret = if code == LEFT { caret - 1 } else if code == RIGHT { caret + 1 } else if code == HOME { 0 } else { len }
+            return true
+        }
+        if code == ESC && len > 0 {
+            w.view.fields[f].chars = []
+            w.view.fields[f].caret = 0
+            return true
+        }
+        if code == ENTER {
+            let typed = ""
+            let was = w.view.fields[f].chars.clone()
+            for c in was { typed.push_scalar(c) }
+            // Nothing typed is nothing sent.
+            if typed.trim().len() == 0 { return true }
+            w.view.fields[f].chars = []
+            w.view.fields[f].caret = 0
+            w_press(mut w, i, typed.trim().clone(), e, files, plugins, mut out)
+            // What was typed is not lost when the event goes wrong.
+            if w.hurt == 2 {
+                w.view.fields[f].chars = move was
+                w.view.fields[f].caret = len
+            }
+            return true
+        }
+    }
+    let to = i
+    if code == TAB { to = (i + 1) % n }
+    else if code == DOWN || code == RIGHT { to = std.num.min(i + 1, n - 1) }
+    else if code == UP || code == LEFT { to = less(i, 1) }
+    else if code == ENTER || code == ' ' {
+        w_press(mut w, i, "", e, files, plugins, mut out)
+        return true
+    }
+    if to == i { return w.view.scrolled(code) }
+    w.view.focus = to
+    w.view.snap = true
+    true
+}
+
+/// Moves over a picture that is taller than its place.
+fn WView.scrolled(mut v: WView, code: u32) -> bool {
+    let last = less(v.tall, v.at.h)
+    let was = v.scroll
+    if code == UP { v.scroll = less(was, 1) }
+    if code == DOWN { v.scroll = std.num.min(was + 1, last) }
+    if code == PGUP { v.scroll = less(was, v.at.h) }
+    if code == PGDN { v.scroll = std.num.min(was + v.at.h, last) }
+    v.scroll != was
+}

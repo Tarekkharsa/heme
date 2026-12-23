@@ -1,0 +1,447 @@
+/// Values of the widget language: decimal numbers without floats, text, and the JSON that
+/// replies and saved state are written in. All of it is made for input nobody vouches for.
+namespace heme
+
+pub enum WVal {
+    None
+    Num(i64)
+    Bool(bool)
+    Text(str)
+    List(Vec<WVal>)
+    Rec(Vec<WPair>)
+}
+
+pub struct WPair { name: str, value: WVal }
+
+/// A number is this many units to one: six exact decimal places.
+pub const W_ONE: i64 = 1_000_000
+pub const W_LIST: u64 = 2000
+pub const W_TEXT: u64 = 65536
+pub const W_DEEP: u64 = 32
+
+pub fn w_kind(v: WVal) -> str {
+    match v { .None => "none", .Num(_) => "a number", .Bool(_) => "true or false", .Text(_) => "text", .List(_) => "a list", .Rec(_) => "a record" }
+}
+
+pub fn w_same(a: WVal, b: WVal) -> bool {
+    match a {
+        .None => b is .None
+        .Num(x) => if b is .Num(y) { x == y } else { false }
+        .Bool(x) => if b is .Bool(y) { x == y } else { false }
+        .Text(x) => if b is .Text(y) { x == y } else { false }
+        .List(x) => {
+            let .List(y) = b else { return false }
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if !w_same(x[i], y[i]) { return false } }
+            true
+        }
+        .Rec(x) => {
+            let .Rec(y) = b else { return false }
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if x[i].name != y[i].name || !w_same(x[i].value, y[i].value) { return false } }
+            true
+        }
+    }
+}
+
+/// How much memory a value holds, roughly in bytes, and how deep it goes.
+@derive(Copy)
+pub struct WSize { bytes: u64, deep: u64 }
+
+pub fn w_size(v: WVal) -> WSize {
+    match v {
+        .Text(s) => WSize { bytes: 16 + s.len(), deep: 0 }
+        .List(xs) => {
+            let all: u64 = 32
+            let deep: u64 = 0
+            for x in xs {
+                let n = w_size(x)
+                all += n.bytes
+                if n.deep > deep { deep = n.deep }
+            }
+            WSize { bytes: all, deep: deep + 1 }
+        }
+        .Rec(ps) => {
+            let all: u64 = 32
+            let deep: u64 = 0
+            for p in ps {
+                let n = w_size(p.value)
+                all += n.bytes + p.name.len() + 16
+                if n.deep > deep { deep = n.deep }
+            }
+            WSize { bytes: all, deep: deep + 1 }
+        }
+        _ => WSize { bytes: 16, deep: 0 }
+    }
+}
+
+pub fn w_field(v: WVal, name: str) -> Option<u64> {
+    if v is .Rec(ps) { for i in 0..ps.len() { if ps[i].name == name { return .Some(i) } } }
+    .None
+}
+
+fn w_mag(n: i64) -> u64 { if n < 0 { (0u64).wrapping_sub(n.to_u64()) } else { n.to_u64() } }
+
+fn w_signed(minus: bool, m: u64) -> Option<i64> {
+    if m > 0x7FFF_FFFF_FFFF_FFFF { return .None }
+    let n = m.to_i64()
+    .Some(if minus { 0 - n } else { n })
+}
+
+/// The one i64 without a positive twin is never a number here, so `0 - n` is always safe.
+fn w_sound(n: Option<i64>) -> Option<i64> { if n is .Some(v) { if v != std.i64.MIN { return .Some(v) } }; .None }
+
+pub fn w_add(a: i64, b: i64) -> Option<i64> { w_sound((try a.checked_add(b)).ok()) }
+
+pub fn w_sub(a: i64, b: i64) -> Option<i64> { w_sound((try a.checked_sub(b)).ok()) }
+
+/// A whole number as a value.
+pub fn w_units(n: i64) -> Option<i64> { w_sound((try n.checked_mul(W_ONE)).ok()) }
+
+/// `a * b / c` through 128 bits, rounded to the nearest unit.
+fn w_ratio(a: i64, b: i64, c: i64) -> Option<i64> {
+    let d = w_mag(c)
+    if d == 0 { return .None }
+    let wide = std.u64.mul_wide(w_mag(a), w_mag(b))
+    let parts: Option<(u64, u64)> = try std.u64.div_rem_wide(wide, d)
+    let .Some(qr) = parts else { return .None }
+    let q = qr.0
+    if qr.1 >= d - qr.1 && qr.1 > 0 {
+        if q == std.u64.MAX { return .None }
+        q += 1
+    }
+    w_signed((a < 0) != (b < 0) != (c < 0), q)
+}
+
+pub fn w_mul(a: i64, b: i64) -> Option<i64> { w_ratio(a, b, W_ONE) }
+
+pub fn w_div(a: i64, b: i64) -> Option<i64> { w_ratio(a, W_ONE, b) }
+
+/// The remainder has the sign of `b`, so `-1 % 7` is 6.
+pub fn w_mod(a: i64, b: i64) -> Option<i64> {
+    if b == 0 { return .None }
+    if b == -1 { return .Some(0) }
+    let r = a % b
+    .Some(if r != 0 && (r < 0) != (b < 0) { r + b } else { r })
+}
+
+pub fn w_floor(a: i64) -> i64 {
+    let q = a / W_ONE
+    if a % W_ONE < 0 { q - 1 } else { q }
+}
+
+/// To `places` decimals, halves away from zero.
+pub fn w_round(a: i64, places: u64) -> Option<i64> {
+    let step: u64 = 1
+    for _ in places..6u64 { step *= 10 }
+    let m = w_mag(a)
+    let r = m % step
+    let down = m - r
+    w_signed(a < 0, if r * 2 >= step && r > 0 { down + step } else { down })
+}
+
+/// As text with `places` decimals, or with as many as it needs when `places` is 9.
+pub fn w_num_text(n: i64, places: u64) -> str {
+    let v = if places < 6 { w_round(n, places) ?? n } else { n }
+    let m = w_mag(v)
+    let out = if v < 0 { "-" } else { "" }
+    out.push_u64(m / 1_000_000)
+    let frac = m % 1_000_000
+    let show = places
+    if places == 9 {
+        show = 6
+        let f = frac
+        while show > 0 && f % 10 == 0 {
+            f /= 10
+            show -= 1
+        }
+    }
+    if show == 0 { return out }
+    out.push(".")
+    let unit: u64 = 100_000
+    for i in 0..show {
+        if unit == 0 { out.push("0") }
+        else {
+            out.push_u64(frac / unit % 10)
+            unit /= 10
+        }
+    }
+    out
+}
+
+/// Reads a decimal number with an optional exponent that fills all of `s`. `.None` when it is
+/// not one, or is too large to hold.
+pub fn w_read_num(s: str) -> Option<i64> {
+    let i: u64 = 0
+    let n = s.len()
+    let minus = false
+    if n > 0 && (s.byte(0) == '-' || s.byte(0) == '+') {
+        minus = s.byte(0) == '-'
+        i = 1
+    }
+    let m: u64 = 0
+    let kept: u64 = 0
+    let exp: i64 = 0
+    let seen = false
+    let dot = false
+    while i < n {
+        let c = s.byte(i)
+        if c == '.' {
+            if dot { return .None }
+            dot = true
+        } else if c >= '0' && c <= '9' {
+            seen = true
+            if kept < 19 {
+                m = m * 10 + (c - '0').to_u64()
+                if m > 0 { kept += 1 }
+                if dot { exp -= 1 }
+            } else if !dot { exp += 1 }
+        } else { break }
+        i += 1
+    }
+    if !seen { return .None }
+    if i < n {
+        if s.byte(i) != 'e' && s.byte(i) != 'E' { return .None }
+        i += 1
+        let down = false
+        if i < n && (s.byte(i) == '-' || s.byte(i) == '+') {
+            down = s.byte(i) == '-'
+            i += 1
+        }
+        if i >= n { return .None }
+        let e: i64 = 0
+        while i < n {
+            let c = s.byte(i)
+            if c < '0' || c > '9' { return .None }
+            if e < 1_000_000 { e = e * 10 + (c - '0').to_i64() }
+            i += 1
+        }
+        exp += if down { 0 - e } else { e }
+    }
+    if m == 0 { return .Some(0) }
+    exp += 6
+    while exp > 0 {
+        if m > 0x0CCC_CCCC_CCCC_CCCC { return .None }
+        m *= 10
+        exp -= 1
+    }
+    if exp < 0 {
+        if exp < -19 { return .Some(0) }
+        while exp < -1 {
+            m /= 10
+            exp += 1
+        }
+        m = (m + 5) / 10
+    }
+    w_signed(minus, m)
+}
+
+/// Text made fit to show: no control, direction or invisible characters. Line breaks stay.
+pub fn w_clean(c: u32) -> bool {
+    if c < 32 { return c == 10 || c == 9 }
+    if c < 0x7F { return true }
+    if c < 0xA0 || c == 0xAD || c == 0xFEFF { return false }
+    if c >= 0x300 && c <= 0x36F { return false }
+    if c >= 0x200B && c <= 0x200F || c >= 0x2028 && c <= 0x202E || c >= 0x2060 && c <= 0x206F { return false }
+    !(c >= 0xFE00 && c <= 0xFE0F) && c < 0xE0000
+}
+
+pub fn w_quote(mut out: str, s: str) {
+    out.push("\"")
+    for c in s.chars() {
+        if c == '"' { out.push("\\\"") }
+        else if c == '\\' { out.push("\\\\") }
+        else if c == 10 { out.push("\\n") }
+        else if c < 32 || c == 127 {
+            out.push("\\u00")
+            out.push(char_text(HEX[(c >> 4u32 & 15).to_u64()].to_u32()))
+            out.push(char_text(HEX[(c & 15).to_u64()].to_u32()))
+        } else { out.push_scalar(c) }
+    }
+    out.push("\"")
+}
+
+pub fn w_write(mut out: str, v: WVal) {
+    match v {
+        .None => out.push("null")
+        .Num(n) => out.push(w_num_text(n, 9))
+        .Bool(b) => out.push(if b { "true" } else { "false" })
+        .Text(s) => w_quote(mut out, s)
+        .List(xs) => {
+            out.push("[")
+            for i in 0..xs.len() {
+                if i > 0 { out.push(",") }
+                w_write(mut out, xs[i])
+            }
+            out.push("]")
+        }
+        .Rec(ps) => {
+            out.push("{")
+            for i in 0..ps.len() {
+                if i > 0 { out.push(",") }
+                w_quote(mut out, ps[i].name)
+                out.push(":")
+                w_write(mut out, ps[i].value)
+            }
+            out.push("}")
+        }
+    }
+}
+
+/// What a value looks like on the screen.
+pub fn w_show(v: WVal) -> str {
+    match v {
+        .None => "none"
+        .Num(n) => w_num_text(n, 9)
+        .Bool(b) => if b { "true" } else { "false" }
+        .Text(s) => s.clone()
+        _ => {
+            let out = ""
+            w_write(mut out, v)
+            out
+        }
+    }
+}
+
+pub struct WBad { why: str }
+
+fn w_space(s: str, mut at: u64) {
+    while at < s.len() && (s.byte(at) == ' ' || s.byte(at) == 10 || s.byte(at) == 13 || s.byte(at) == 9) { at += 1 }
+}
+
+fn w_hex4(s: str, at: u64) -> Option<u32> {
+    if at + 4 > s.len() { return .None }
+    let n: u32 = 0
+    for i in at..at + 4 {
+        let c = s.byte(i).to_u32()
+        let d = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        n = n * 16 + d
+    }
+    .Some(n)
+}
+
+/// A JSON string whose opening quote is at `at`.
+fn w_json_text(s: str, mut at: u64) -> str fails { WBad } {
+    at += 1
+    let from = at
+    while at < s.len() && s.byte(at) != '"' && s.byte(at) != '\\' { at += 1 }
+    if at >= s.len() { fail WBad { why: "text without an end" } }
+    if s.byte(at) == '"' {
+        at += 1
+        return s[from..at - 1].clone()
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str(s[from..at])
+    while at < s.len() {
+        let c = s.byte(at)
+        at += 1
+        if c == '"' { return std.text.from_utf8_lossy(b.view_of()) }
+        if c != '\\' {
+            b.push_byte(c)
+            continue
+        }
+        if at >= s.len() { break }
+        let e = s.byte(at)
+        at += 1
+        match e {
+            'n' => b.push_byte(10)
+            't' => b.push_byte(9)
+            'r' => b.push_byte(13)
+            'b' | 'f' => b.push_byte(' ')
+            '"' | '\\' | '/' => b.push_byte(e)
+            'u' => {
+                let .Some(u) = w_hex4(s, at) else { fail WBad { why: "a bad \\u code" } }
+                at += 4
+                if u >= 0xD800 && u < 0xDC00 && at + 6 <= s.len() && s.byte(at) == '\\' && s.byte(at + 1) == 'u' {
+                    if w_hex4(s, at + 2) is .Some(lo) {
+                        if lo >= 0xDC00 && lo < 0xE000 {
+                            u = 0x10000 + (u - 0xD800) * 1024 + lo - 0xDC00
+                            at += 6
+                        }
+                    }
+                }
+                b.push_str(std.text.from_scalar(u))
+            }
+            _ => fail WBad { why: "a bad escape in text" }
+        }
+    }
+    fail WBad { why: "text without an end" }
+}
+
+fn w_word(s: str, mut at: u64, word: str) -> bool {
+    if at + word.len() > s.len() { return false }
+    for i in 0..word.len() { if s.byte(at + i) != word.byte(i) { return false } }
+    at += word.len()
+    true
+}
+
+/// `left` counts down the values one document may hold.
+fn w_json_value(s: str, mut at: u64, mut left: u64, deep: u64) -> WVal fails { WBad } {
+    w_space(s, mut at)
+    if at >= s.len() { fail WBad { why: "it ends too early" } }
+    if left == 0 { fail WBad { why: "it holds too many values" } }
+    left -= 1
+    let c = s.byte(at)
+    if c == '"' { return .Text(w_json_text(s, mut at)?) }
+    if c == '{' || c == '[' {
+        if deep >= W_DEEP { fail WBad { why: "it is nested too deeply" } }
+        let rec = c == '{'
+        at += 1
+        let ps: Vec<WPair> = []
+        let xs: Vec<WVal> = []
+        w_space(s, mut at)
+        if at < s.len() && s.byte(at) == (if rec { '}' } else { ']' }) {
+            at += 1
+            return if rec { .Rec(move ps) } else { .List(move xs) }
+        }
+        loop {
+            if rec {
+                w_space(s, mut at)
+                if at >= s.len() || s.byte(at) != '"' { fail WBad { why: "a field without a name" } }
+                let name = w_json_text(s, mut at)?
+                w_space(s, mut at)
+                if at >= s.len() || s.byte(at) != ':' { fail WBad { why: "a field without a value" } }
+                at += 1
+                let value = w_json_value(s, mut at, mut left, deep + 1)?
+                if ps.len() < W_LIST { ps.push(WPair { name: move name, value: move value }) }
+            } else {
+                let value = w_json_value(s, mut at, mut left, deep + 1)?
+                if xs.len() < W_LIST { xs.push(move value) }
+            }
+            w_space(s, mut at)
+            if at >= s.len() { fail WBad { why: "it ends too early" } }
+            let d = s.byte(at)
+            at += 1
+            if d == ',' { continue }
+            if d == (if rec { '}' } else { ']' }) { break }
+            fail WBad { why: "a comma is missing" }
+        }
+        return if rec { .Rec(move ps) } else { .List(move xs) }
+    }
+    if c == '-' || c >= '0' && c <= '9' {
+        let from = at
+        while at < s.len() {
+            let d = s.byte(at)
+            if d >= '0' && d <= '9' || d == '.' || d == '-' || d == '+' || d == 'e' || d == 'E' { at += 1 } else { break }
+        }
+        let raw = s[from..at].clone()
+        if w_read_num(raw) is .Some(n) { return .Num(n) }
+        // Ids are often longer than a number can hold. As text they still work.
+        if raw.len() <= 40 { return .Text(move raw) }
+        fail WBad { why: "a number is too long" }
+    }
+    if w_word(s, mut at, "true") { return .Bool(true) }
+    if w_word(s, mut at, "false") { return .Bool(false) }
+    if w_word(s, mut at, "null") { return .None }
+    fail WBad { why: "it is not JSON" }
+}
+
+pub fn w_json(s: str, most: u64) -> WVal fails { WBad } {
+    let at: u64 = 0
+    let left = most
+    if s.starts_with("\u{FEFF}") { at = 3 }
+    let v = w_json_value(s, mut at, mut left, 0)?
+    w_space(s, mut at)
+    if at < s.len() { fail WBad { why: "something follows its end" } }
+    v
+}

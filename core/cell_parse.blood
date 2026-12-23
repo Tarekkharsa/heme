@@ -1,0 +1,1088 @@
+/// From source text to a tree. Models write most of this source, so the parser takes small
+/// slips where the meaning is clear, and every error names a line and says what to write.
+namespace heme
+
+@derive(Copy, Eq)
+pub enum WOp {
+    None, Num, Bool, Text, List, Rec, Join
+    Add, Sub, Mul, Div, Mod, Eq, Ne, Lt, Le, Gt, Ge, And, Or, Not, Neg, Pick
+    Field, Index, Call, Give, Each
+    Name, Local, Arg, Keep, Let, Get, Typed, Now, Today, Device
+}
+
+/// One node of an expression. `n` is a number, a slot or a function, `s` a text or a name.
+pub struct WExpr { op: WOp, line: u64, n: i64, s: str, kids: Vec<u64>, names: Vec<str>, deep: u64 }
+
+@derive(Copy, Eq)
+pub enum WDo { Say, Bar, Spark, Dots, Line, Gap, Button, Check, Input, Row, If, For, Put, Add, Drop, Fetch, Tell, Write, Ask, Let }
+
+/// One line of a block. `s` is a colour role, an event or a name; `kids` the block under it.
+pub struct WStmt { does: WDo, line: u64, s: str, n: u64, names: Vec<str>, ex: Vec<u64>, args: Vec<u64>, kids: Vec<u64>, other: Vec<u64> }
+
+/// A named thing at the top level. `every` is in milliseconds.
+pub struct WDef { name: str, line: u64, args: Vec<str>, ex: u64, kids: Vec<u64>, every: u64 }
+
+pub struct WCode {
+    ex: Vec<WExpr>, st: Vec<WStmt>
+    keeps: Vec<WDef>, lets: Vec<WDef>, gets: Vec<WDef>, timers: Vec<WDef>
+    events: Vec<WDef>, gives: Vec<WDef>, commands: Vec<WDef>
+    show: Vec<u64>
+    name: str, plugin: bool, needs: Vec<Need>
+}
+
+pub fn WCode.new() -> WCode {
+    WCode { name: "", plugin: false, needs: [], ex: [], st: [], keeps: [], lets: [], gets: [], timers: [], events: [], gives: [], commands: [], show: [] }
+}
+
+@derive(Copy, Eq)
+enum WTk { End, Name, Num, Time, Text, Mark }
+
+struct WTok { kind: WTk, s: str, n: i64, line: u64, tight: bool }
+
+struct WLine { n: u64, indent: u64, text: str }
+
+struct WParse { lines: Vec<WLine>, at: u64, toks: Vec<WTok>, t: u64, line: u64, code: WCode, deep: u64, plugin: bool }
+
+/// Deepest nesting of one expression, and of blocks.
+const W_NEST: u64 = 32
+const W_BLOCKS: u64 = 12
+
+fn w_oops(line: u64, why: str) -> Mistake { Mistake { line, why: why.clone() } }
+
+/// Every function with the fewest and most values it takes, and how to write it.
+const W_FNS: [str; 28] = ["round", "floor", "ceil", "abs", "min", "max", "sum", "len", "upper", "lower", "trim", "join", "split", "slice", "contains", "range", "sort", "number", "text", "fixed", "pad", "clock", "random", "file", "", "", "", ""]
+const W_USE: [str; 24] = [
+    "round(x)", "floor(x)", "ceil(x)", "abs(x)", "min(a, b)", "max(a, b)", "sum(list)", "len(x)", "upper(text)", "lower(text)", "trim(text)"
+    "join(list, sep)", "split(text, sep)", "slice(x, from, to)", "contains(x, y)", "range(n)", "sort(list)", "number(text)", "text(x)"
+    "fixed(x, places)", "pad(x, width)", "clock(format, hours)", "random(n)", "file(path)"
+]
+const W_LEAST: [u64; 24] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1]
+const W_MOST: [u64; 24] = [2, 1, 1, 1, 8, 8, 1, 1, 1, 1, 1, 2, 2, 3, 2, 2, 1, 1, 1, 2, 2, 2, 1, 1]
+
+fn w_fn(name: str) -> Option<u64> {
+    let known = match name { "str" | "string" => "text", "length" | "count" => "len", "int" => "floor", "num" | "float" => "number", "uppercase" => "upper", "lowercase" => "lower", "substring" | "substr" => "slice", "includes" => "contains", _ => name.clone() }
+    for i in 0u64..24 { if W_FNS[i] == known { return .Some(i) } }
+    .None
+}
+
+fn w_letter(c: u32) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c >= 0xC0 && c < 0x2000 }
+fn w_digit(c: u32) -> bool { c >= '0' && c <= '9' }
+
+/// A name for a file or a plugin: lower-case letters, digits and `-`.
+fn w_file_name(s: str) -> Option<str> {
+    let out = ""
+    for c in std.text.ascii_lower_str(s.trim()).chars() {
+        if c == ' ' || c == '_' || c == '-' { out.push("-") }
+        else if c >= 'a' && c <= 'z' || w_digit(c) { out.push_scalar(c) }
+        else { return .None }
+    }
+    if out.len() == 0 || out.len() > 40 || out.starts_with("-") { .None } else { .Some(out) }
+}
+
+fn w_nearest(name: str, all: Vec<str>) -> Option<str> {
+    let best: Option<str> = .None
+    let least: u64 = if name.len() < 4 { 1 } else { 2 }
+    if name.len() > 40 { return .None }
+    for a in all {
+        if a.len() == 0 || a.len() > 40 { continue }
+        if std.text.eq_ignore_ascii_case(a, name) { return .Some(a.clone()) }
+        if std.text.damerau_levenshtein(name, a, least) is .Some(d) {
+            if d <= least {
+                if d > 0 { least = d - 1 }
+                best = .Some(a.clone())
+            }
+        }
+    }
+    best
+}
+
+/// The place just after the quote that ends the text opened before `at`. Text in `{ }` may
+/// itself hold quotes.
+fn w_text_end(s: str, at: u64, quote: u8, deep: u64) -> Option<u64> {
+    if deep > 6 { return .None }
+    let i = at
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            i += 2
+            continue
+        }
+        if c == quote { return .Some(i + 1) }
+        if c == '{' {
+            if i + 1 < s.len() && s.byte(i + 1) == '{' {
+                i += 2
+                continue
+            }
+            let .Some(end) = w_hole_end(s, i + 1, deep) else { return .None }
+            i = end
+            continue
+        }
+        i += 1
+    }
+    .None
+}
+
+/// The place just after the `}` that closes a hole opened before `at`.
+fn w_hole_end(s: str, at: u64, deep: u64) -> Option<u64> {
+    let i = at
+    let nest: u64 = 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' { i += 1 }
+        else if c == '"' || c == '\'' {
+            let .Some(end) = w_text_end(s, i + 1, c, deep + 1) else { return .None }
+            i = end
+            continue
+        }
+        else if c == '{' { nest += 1 }
+        else if c == '}' {
+            nest -= 1
+            if nest == 0 { return .Some(i + 1) }
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Cuts one line into tokens. Answers how many brackets it leaves open.
+fn w_lex(line: WLine, mut toks: Vec<WTok>, before: i64) -> i64 fails { Mistake } {
+    let open = before
+    let s = line.text.clone()
+    let i: u64 = 0
+    let tight = false
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        let c: u32 = d.c
+        let from = i
+        if c <= 32 || c == 0xA0 {
+            i += d.len
+            tight = false
+            continue
+        }
+        if c == '#' { return open }
+        if w_letter(c) {
+            while i < s.len() {
+                let k = std.text.decode_char(s, i)
+                let kc: u32 = k.c
+                if !w_letter(kc) && !w_digit(kc) { break }
+                i += k.len
+            }
+            toks.push(WTok { kind: .Name, s: s[from..i].clone(), n: 0, line: line.n, tight })
+            tight = true
+            continue
+        }
+        if w_digit(c) || c == '.' && i + 1 < s.len() && w_digit(s.byte(i + 1).to_u32()) {
+            let digits = ""
+            while i < s.len() {
+                let k = s.byte(i).to_u32()
+                if w_digit(k) || k == '.' && i + 1 < s.len() && w_digit(s.byte(i + 1).to_u32()) { digits.push_scalar(k) }
+                else if k != '_' { break }
+                i += 1
+            }
+            let had = i
+            while i < s.len() && (w_letter(s.byte(i).to_u32()) || i > had && w_digit(s.byte(i).to_u32())) && s.byte(i) < 128 { i += 1 }
+            if i > had { toks.push(WTok { kind: .Time, s: s[from..i].clone(), n: 0, line: line.n, tight }) }
+            else {
+                let .Some(n) = w_read_num(digits) else { fail w_oops(line.n, "$digits is not a number that fits; the largest is about 9000000000000") }
+                toks.push(WTok { kind: .Num, s: move digits, n, line: line.n, tight })
+            }
+            tight = true
+            continue
+        }
+        if c == '"' || c == '\'' || c == 0x201C || c == 0x201D {
+            let quote: u8 = if c == '\'' { '\'' } else { '"' }
+            i += d.len
+            let end = w_text_end(s, i, quote, 0)
+            if end is .Some(e) {
+                toks.push(WTok { kind: .Text, s: s[i..e - 1].clone(), n: 0, line: line.n, tight })
+                i = e
+                tight = true
+                continue
+            }
+            fail w_oops(line.n, "this text has no closing quote, or a { in it has no }. For a plain brace write {{")
+        }
+        let two = if i + 1 < s.len() && s.is_char_boundary(i + 2) { s[i..i + 2] } else { "" }
+        let mark = match two { "->" | "=>" => "->", "==" => "==", "!=" => "!=", "<=" => "<=", ">=" => ">=", "+=" => "+=", "-=" => "-=", "*=" => "*=", "/=" => "/=", "&&" => "and", "||" => "or", _ => "" }
+        if mark != "" {
+            i += 2
+            if mark == "==" && i < s.len() && s.byte(i) == '=' { i += 1 }
+        } else {
+            i += d.len
+            if c == 0x2192 { mark = "->" }
+            else if c == 0xD7 { mark = "*" }
+            else if c == 0x2212 { mark = "-" }
+            else if c < 128 && "+-*/%<>=()[],.:{}!;".contains(char_text(c)) { mark = char_text(c) }
+            else if c == '?' { fail w_oops(line.n, "there is no ? here. A choice is written: a if condition else b") }
+            else if c == '`' { fail w_oops(line.n, "text goes in double quotes: \"like {this}\"") }
+            else { fail w_oops(line.n, "the character ${char_text(c)} has no meaning here. Text goes in double quotes") }
+        }
+        if mark == "(" || mark == "[" || mark == "{" { open += 1 }
+        if mark == ")" || mark == "]" || mark == "}" { open -= 1 }
+        toks.push(WTok { kind: if mark == "and" || mark == "or" { .Name } else { .Mark }, s: move mark, n: 0, line: line.n, tight })
+        tight = true
+    }
+    open
+}
+
+/// Reads the statement at the cursor, going on over line ends while a bracket is open.
+fn WParse.take(mut p: WParse) fails { Mistake } {
+    p.toks = []
+    p.t = 0
+    let from = p.lines[p.at].n
+    p.line = from
+    let open: i64 = 0
+    while p.at < p.lines.len() {
+        open = w_lex(p.lines[p.at], mut p.toks, open)?
+        p.at += 1
+        if open <= 0 { break }
+    }
+    if open > 0 { fail w_oops(from, "a bracket is opened on this line and never closed") }
+    // A colon or semicolon at the end changes nothing.
+    while p.toks.len() > 0 && p.toks[p.toks.len() - 1].kind == .Mark && (p.toks[p.toks.len() - 1].s == ":" || p.toks[p.toks.len() - 1].s == ";") { p.toks.truncate(p.toks.len() - 1) }
+}
+
+fn WParse.kind(p: WParse, ahead: u64) -> WTk { if p.t + ahead < p.toks.len() { p.toks[p.t + ahead].kind } else { .End } }
+fn WParse.mark(p: WParse, s: str) -> bool { p.t < p.toks.len() && p.toks[p.t].kind == .Mark && p.toks[p.t].s == s }
+fn WParse.word(p: WParse, s: str) -> bool { p.t < p.toks.len() && p.toks[p.t].kind == .Name && p.toks[p.t].s == s }
+fn WParse.tight(p: WParse) -> bool { p.t < p.toks.len() && p.toks[p.t].tight }
+
+fn WParse.eat(mut p: WParse, s: str) -> bool {
+    if p.mark(s) || p.word(s) {
+        p.t += 1
+        return true
+    }
+    false
+}
+
+/// The token at the cursor as it was written, for error messages.
+fn WParse.here(p: WParse) -> str {
+    if p.t >= p.toks.len() { return "the end of the line" }
+    let t = p.toks[p.t].s.clone()
+    if t.len() > 24 { t = "${t[0..t.floor_char_boundary(24)]}…" }
+    if p.toks[p.t].kind == .Text { "\"$t\"" } else { t }
+}
+
+fn WParse.now_line(p: WParse) -> u64 { if p.t < p.toks.len() { p.toks[p.t].line } else { p.line } }
+
+fn WParse.stop(p: WParse, why: str) -> Mistake { Mistake { line: p.now_line(), why: why.clone() } }
+
+fn WParse.name(mut p: WParse, what: str) -> str fails { Mistake } {
+    if p.kind(0) != .Name { fail p.stop("$what goes here, but found ${p.here()}") }
+    let s = p.toks[p.t].s.clone()
+    if w_reserved(s) { fail p.stop("$s has its own meaning; choose another name") }
+    p.t += 1
+    if p.mark("-") && p.tight() { fail p.stop("names use letters, digits and _ but not -") }
+    s
+}
+
+fn w_reserved(s: str) -> bool { s == "if" || s == "else" || s == "for" || s == "in" || s == "and" || s == "or" || s == "not" || s == "true" || s == "false" || s == "none" }
+
+fn WParse.done(p: WParse, hint: str) fails { Mistake } {
+    if p.t < p.toks.len() { fail p.stop("${p.here()} was not expected here. $hint") }
+}
+
+fn WParse.node(mut p: WParse, op: WOp, line: u64, n: i64, move s: str, move kids: Vec<u64>) -> u64 fails { Mistake } {
+    let deep: u64 = 0
+    for k in kids { if p.code.ex[k].deep > deep { deep = p.code.ex[k].deep } }
+    if deep >= W_NEST { fail w_oops(line, "this is too much for one line; give a part of it a name with let") }
+    p.code.ex.push(WExpr { op, line, n, s: move s, kids: move kids, names: [], deep: deep + 1 })
+    p.code.ex.len() - 1
+}
+
+/// Which operator is at the cursor and how tightly it binds; 0 when there is none.
+fn WParse.binds(p: WParse) -> (u64, WOp) {
+    if p.t >= p.toks.len() { return (0, .None) }
+    let k = p.toks[p.t].kind
+    if k != .Mark && k != .Name { return (0, .None) }
+    match p.toks[p.t].s {
+        "or" => (1, .Or)
+        "and" => (2, .And)
+        "==" => (4, .Eq)
+        "!=" => (4, .Ne)
+        "<" => (4, .Lt)
+        "<=" => (4, .Le)
+        ">" => (4, .Gt)
+        ">=" => (4, .Ge)
+        "+" => (5, .Add)
+        "-" => (5, .Sub)
+        "*" => (6, .Mul)
+        "/" => (6, .Div)
+        "%" => (6, .Mod)
+        _ => (0, .None)
+    }
+}
+
+fn WParse.expr(mut p: WParse, min: u64) -> u64 fails { Mistake } {
+    p.deep += 1
+    if p.deep > W_NEST { fail p.stop("this is nested too deeply; give a part of it a name with let") }
+    let left = p.one()?
+    loop {
+        let b = p.binds()
+        if b.0 == 0 || b.0 <= min { break }
+        let line = p.now_line()
+        p.t += 1
+        let right = p.expr(b.0)?
+        left = p.node(b.1, line, 0, "", [left, right])?
+    }
+    if min == 0 && p.word("if") {
+        let line = p.now_line()
+        p.t += 1
+        let cond = p.expr(0)?
+        if !p.eat("else") { fail p.stop("a choice needs both sides: a if condition else b") }
+        let other = p.expr(0)?
+        left = p.node(.Pick, line, 0, "", [cond, left, other])?
+    }
+    p.deep -= 1
+    left
+}
+
+/// Values between brackets, up to and with the closing `end`.
+fn WParse.list(mut p: WParse, end: str) -> Vec<u64> fails { Mistake } {
+    let out: Vec<u64> = []
+    while !p.eat(end) {
+        if p.kind(0) == .End { fail p.stop("a $end is missing") }
+        let line = p.now_line()
+        out.push(p.expr(0)?)
+        if out.len() == 1 && p.word("for") {
+            if !p.each(mut out, line)? { fail p.stop("write: [item.name for item in list if condition]") }
+            if !p.eat(end) { fail p.stop("a $end is missing, found ${p.here()}") }
+            return out
+        }
+        if !p.eat(",") && !p.mark(end) { fail p.stop("a , or $end goes here, but found ${p.here()}") }
+    }
+    out
+}
+
+/// The rest of `[value for item in list if condition]`. `out` holds the value and gets the list.
+fn WParse.each(mut p: WParse, mut out: Vec<u64>, line: u64) -> bool fails { Mistake } {
+    p.t += 1
+    let names: Vec<str> = [p.name("a name for each item")?]
+    if p.eat(",") { names.push(p.name("a name for the place in the list")?) }
+    if !p.eat("in") { return false }
+    let kids: Vec<u64> = [out[0], p.expr(1)?]
+    if p.eat("if") { kids.push(p.expr(0)?) }
+    let i = p.node(.Each, line, 0, "", move kids)?
+    p.code.ex[i].names = move names
+    out = [i]
+    true
+}
+
+fn WParse.record(mut p: WParse, line: u64, end: str) -> u64 fails { Mistake } {
+    let names: Vec<str> = []
+    let kids: Vec<u64> = []
+    while !p.eat(end) {
+        if p.kind(0) != .Name && p.kind(0) != .Text { fail p.stop("a record is written (name: \"x\", done: false), but found ${p.here()}") }
+        let name = p.toks[p.t].s.clone()
+        p.t += 1
+        if !p.eat(":") && !p.eat("=") { fail p.stop("a : goes after $name") }
+        if names.contains(name) { fail p.stop("$name is in this record twice") }
+        names.push(move name)
+        kids.push(p.expr(0)?)
+        if !p.eat(",") && !p.mark(end) { fail p.stop("a , or $end goes here, but found ${p.here()}") }
+    }
+    let i = p.node(.Rec, line, 0, "", move kids)?
+    p.code.ex[i].names = move names
+    i
+}
+
+/// One value with the fields and indexes that follow it.
+fn WParse.one(mut p: WParse) -> u64 fails { Mistake } {
+    let left = p.start()?
+    while p.t < p.toks.len() {
+        let line = p.now_line()
+        if p.mark(".") && (p.kind(1) == .Name || p.kind(1) == .Num) {
+            p.t += 1
+            let name = p.toks[p.t].s.clone()
+            let number = p.kind(0) == .Num
+            let n = p.toks[p.t].n
+            p.t += 1
+            if number {
+                let at = p.node(.Num, line, n, "", [])?
+                left = p.node(.Index, line, 0, "", [left, at])?
+                continue
+            }
+            if p.mark("(") && p.tight() {
+                p.t += 1
+                let args = p.list(")")?
+                if p.code.ex[left].op != .Name { fail w_oops(line, "only a plugin is called with a dot. Write $name(value) instead of value.$name()") }
+                let plugin = p.code.ex[left].s.clone()
+                left = p.node(.Give, line, 0, move plugin, move args)?
+                p.code.ex[left].names = [move name]
+                continue
+            }
+            left = p.node(.Field, line, 0, move name, [left])?
+            continue
+        }
+        if p.mark("[") && p.tight() {
+            p.t += 1
+            let at = p.expr(0)?
+            if p.mark(":") { fail p.stop("write slice(x, from, to) for a part of a list or text") }
+            if !p.eat("]") { fail p.stop("a ] is missing, found ${p.here()}") }
+            left = p.node(.Index, line, 0, "", [left, at])?
+            continue
+        }
+        break
+    }
+    left
+}
+
+fn WParse.start(mut p: WParse) -> u64 fails { Mistake } {
+    let line = p.now_line()
+    if p.t >= p.toks.len() { fail p.stop("a value is missing at the end of the line") }
+    let kind = p.toks[p.t].kind
+    let s = p.toks[p.t].s.clone()
+    if kind == .Time { fail p.stop("$s is not a value; a time like that only goes after every") }
+    if kind == .Num {
+        let n = p.toks[p.t].n
+        p.t += 1
+        return p.node(.Num, line, n, "", [])?
+    }
+    if kind == .Text {
+        p.t += 1
+        return p.text(s, line)?
+    }
+    if kind == .Name {
+        p.t += 1
+        match s {
+            "true" | "True" => { return p.node(.Bool, line, 1, "", [])? }
+            "false" | "False" => { return p.node(.Bool, line, 0, "", [])? }
+            "none" | "None" | "null" | "nil" => { return p.node(.None, line, 0, "", [])? }
+            "not" => {
+                let of = p.expr(3)?
+                return p.node(.Not, line, 0, "", [of])?
+            }
+            "if" => { fail w_oops(line, "a choice is written: a if condition else b") }
+            "else" | "for" | "in" | "and" | "or" => { fail w_oops(line, "a value goes before $s") }
+            _ => {}
+        }
+        if p.mark("(") && (p.tight() || w_fn(s) is .Some(_)) {
+            p.t += 1
+            let args = p.list(")")?
+            return p.node(.Call, line, 0, move s, move args)?
+        }
+        return p.node(.Name, line, 0, move s, [])?
+    }
+    p.t += 1
+    match s {
+        "(" => {
+            if (p.kind(0) == .Name || p.kind(0) == .Text) && p.kind(1) == .Mark && p.toks[p.t + 1].s == ":" { return p.record(line, ")")? }
+            let inner = p.expr(0)?
+            if p.mark(",") { fail p.stop("a list is written [a, b] and a record (name: value)") }
+            if !p.eat(")") { fail p.stop("a ) is missing, found ${p.here()}") }
+            inner
+        }
+        "[" => {
+            let kids = p.list("]")?
+            if kids.len() == 1 { if p.code.ex[kids[0]].op == .Each { return kids[0] } }
+            p.node(.List, line, 0, "", move kids)?
+        }
+        "{" => p.record(line, "}")?
+        "-" => {
+            let of = p.expr(6)?
+            if p.code.ex[of].op == .Num {
+                p.code.ex[of].n = 0 - p.code.ex[of].n
+                return of
+            }
+            p.node(.Neg, line, 0, "", [of])?
+        }
+        "+" => p.expr(6)?
+        "!" => {
+            let of = p.expr(6)?
+            p.node(.Not, line, 0, "", [of])?
+        }
+        _ => {
+            p.t -= 1
+            fail p.stop("a value goes here, but found $s")
+        }
+    }
+}
+
+/// Text with its escapes read and its `{holes}` parsed. Plain text becomes one node.
+fn WParse.text(mut p: WParse, s: str, line: u64) -> u64 fails { Mistake } {
+    let kids: Vec<u64> = []
+    let plain = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        let c: u32 = d.c
+        if c == '\\' && i + 1 < s.len() {
+            let e = std.text.decode_char(s, i + 1)
+            i += 1 + e.len
+            let ec: u32 = e.c
+            if ec == 'n' { plain.push("\n") }
+            else if ec == 't' { plain.push("  ") }
+            else if ec == 'u' {
+                if w_hex4(s, i) is .Some(u) {
+                    plain.push(std.text.from_scalar(u))
+                    i += 4
+                }
+            }
+            else { plain.push(char_text(ec)) }
+            continue
+        }
+        if (c == '{' || c == '}') && i + 1 < s.len() && s.byte(i + 1).to_u32() == c {
+            plain.push(char_text(c))
+            i += 2
+            continue
+        }
+        if c == '{' {
+            let .Some(end) = w_hole_end(s, i + 1, 0) else { fail w_oops(line, "a { in this text has no }. For a plain brace write {{") }
+            let inner = s[i + 1..end - 1].clone().replace("\\\"", "\"")
+            if inner.trim().len() == 0 { fail w_oops(line, "there is nothing between { and }. For a plain brace write {{") }
+            if plain.len() > 0 {
+                kids.push(p.node(.Text, line, 0, move plain, [])?)
+                plain = ""
+            }
+            let toks: Vec<WTok> = []
+            let _ = w_lex(WLine { n: line, indent: 0, text: move inner }, mut toks, 0)?
+            std.mem.swap(mut p.toks, mut toks)
+            let back = p.t
+            p.t = 0
+            kids.push(p.expr(0)?)
+            if p.mark(":") { fail p.stop("to shape a number write {fixed(x, 1)}") }
+            p.done("One value goes between { and }.")?
+            p.t = back
+            std.mem.swap(mut p.toks, mut toks)
+            i = end
+            continue
+        }
+        plain.push_scalar(c)
+        i += d.len
+    }
+    if kids.len() == 0 { return p.node(.Text, line, 0, move plain, [])? }
+    if plain.len() > 0 { kids.push(p.node(.Text, line, 0, move plain, [])?) }
+    p.node(.Join, line, 0, "", move kids)?
+}
+
+/// `30m`, `1h30m`, `10 seconds`. In milliseconds.
+fn WParse.period(mut p: WParse) -> u64 fails { Mistake } {
+    let all: u64 = 0
+    let some = false
+    while p.kind(0) == .Time || p.kind(0) == .Num {
+        let raw = p.toks[p.t].s.clone()
+        p.t += 1
+        if p.kind(0) == .Name && p.toks[p.t - 1].kind == .Num {
+            raw.push(p.toks[p.t].s)
+            p.t += 1
+        }
+        let i: u64 = 0
+        while i < raw.len() {
+            let from = i
+            while i < raw.len() && (w_digit(raw.byte(i).to_u32()) || raw.byte(i) == '.') { i += 1 }
+            let n = w_read_num(raw[from..i]) ?? 0
+            let u = i
+            while i < raw.len() && !w_digit(raw.byte(i).to_u32()) { i += 1 }
+            let unit: u64 = match raw[u..i] {
+                "s" | "sec" | "secs" | "second" | "seconds" => 1
+                "m" | "min" | "mins" | "minute" | "minutes" => 60
+                "h" | "hr" | "hour" | "hours" => 3600
+                "d" | "day" | "days" => 86400
+                _ => 0
+            }
+            if unit == 0 || n < 0 || n > 1_000_000_000_000 { fail p.stop("$raw is not a time. Write it like 10s, 5m, 2h or 1d") }
+            all += n.to_u64() / 1000 * unit
+        }
+        some = true
+    }
+    if !some { fail p.stop("a time goes here, like 10s, 5m, 2h or 1d, but found ${p.here()}") }
+    if all < 1000 { fail p.stop("the shortest time is 1s") }
+    if all > 86_400_000 * 366 { fail p.stop("the longest time is 366d") }
+    all
+}
+
+fn w_stmt(does: WDo, line: u64) -> WStmt { WStmt { does, line, s: "", n: 0, names: [], ex: [], args: [], kids: [], other: [] } }
+
+/// The lines set in under a line at `indent`.
+fn WParse.block(mut p: WParse, indent: u64, show: bool, deep: u64) -> Vec<u64> fails { Mistake } {
+    let out: Vec<u64> = []
+    let line = p.line
+    if deep > W_BLOCKS { fail w_oops(line, "blocks are nested too deeply") }
+    if p.at >= p.lines.len() || p.lines[p.at].indent <= indent { fail w_oops(line, "the lines that belong to this one go below it, set in by two spaces") }
+    let own = p.lines[p.at].indent
+    while p.at < p.lines.len() && p.lines[p.at].indent > indent {
+        if p.lines[p.at].indent != own { fail w_oops(p.lines[p.at].n, "this line does not line up with the lines above it") }
+        p.take()?
+        if p.toks.len() == 0 { continue }
+        out.push(p.stmt(own, show, deep)?)
+    }
+    out
+}
+
+/// The block of an `if` or `for`: what follows a colon on the same line, or the lines below.
+fn WParse.body(mut p: WParse, indent: u64, show: bool, deep: u64) -> Vec<u64> fails { Mistake } {
+    if p.eat(":") && p.t < p.toks.len() { return [p.stmt(indent, show, deep + 1)?] }
+    p.done("The lines it is about go below, set in by two spaces.")?
+    p.block(indent, show, deep + 1)?
+}
+
+fn WParse.branch(mut p: WParse, indent: u64, show: bool, deep: u64) -> u64 fails { Mistake } {
+    let st = w_stmt(.If, p.line)
+    if deep > W_BLOCKS * 2 { fail w_oops(p.line, "there are too many else if in a row") }
+    st.ex.push(p.expr(0)?)
+    st.kids = p.body(indent, show, deep)?
+    if p.at < p.lines.len() && p.lines[p.at].indent == indent && w_first(p.lines[p.at].text) is "else" | "elif" | "elsif" | "elseif" {
+        p.take()?
+        let short = !p.word("else")
+        p.t += 1
+        if short || p.eat("if") { st.other = [p.branch(indent, show, deep + 1)?] }
+        else { st.other = p.body(indent, show, deep)? }
+    }
+    p.code.st.push(move st)
+    p.code.st.len() - 1
+}
+
+/// The first word of a line.
+fn w_first(s: str) -> str {
+    let end: u64 = 0
+    while end < s.len() && w_letter(s.byte(end).to_u32()) && s.byte(end) < 128 { end += 1 }
+    s[0..end].clone()
+}
+
+/// `-> EVENT(a, b)`
+fn WParse.arrow(mut p: WParse, mut st: WStmt, how: str) fails { Mistake } {
+    if !p.eat("->") { fail p.stop("-> and the name of an on block go here, but found ${p.here()}. Write: $how") }
+    st.s = p.name("the name of an on block")?
+    if p.eat("(") { st.args = p.list(")")? }
+    p.done("After -> goes only the name of an on block, like: $how")?
+}
+
+const W_SHOWS: str = "text big title dim hot good warn bad bar spark dots line gap button check input row if for"
+const W_ACTS: str = "add drop set fetch tell write ask if for, or NAME = value"
+
+fn WParse.stmt(mut p: WParse, indent: u64, show: bool, deep: u64) -> u64 fails { Mistake } {
+    let line = p.now_line()
+    let word = if p.kind(0) == .Name { p.toks[p.t].s.clone() } else { "" }
+    let assigns = p.kind(1) == .Mark && (p.toks[p.t + 1].s == "=" || p.toks[p.t + 1].s == "+=" || p.toks[p.t + 1].s == "-=")
+    let st = w_stmt(.Say, line)
+    if deep > W_BLOCKS * 2 { fail w_oops(line, "blocks are nested too deeply") }
+    if !assigns {
+        if word == "if" {
+            p.t += 1
+            return p.branch(indent, show, deep)?
+        }
+        if word == "else" || word == "elif" { fail w_oops(line, "this $word has no if above it at the same depth") }
+        if word == "for" {
+            p.t += 1
+            st.does = .For
+            st.names.push(p.name("a name for each item")?)
+            if p.eat(",") { st.names.push(p.name("a name for the place in the list")?) }
+            if !p.eat("in") { fail p.stop("write: for item in list") }
+            st.ex.push(p.expr(0)?)
+            st.kids = p.body(indent, show, deep)?
+            p.code.st.push(move st)
+            return p.code.st.len() - 1
+        }
+        if word == "let" {
+            p.t += 1
+            st.does = .Let
+            st.names.push(p.name("a name")?)
+            if !p.eat("=") { fail p.stop("write: let NAME = value") }
+            st.ex.push(p.expr(0)?)
+            p.done("One value goes after =.")?
+            p.code.st.push(move st)
+            return p.code.st.len() - 1
+        }
+        if word == "pass" && p.toks.len() == 1 {
+            st.does = .If
+            let no = p.node(.Bool, line, 0, "", [])?
+            st.ex.push(no)
+            p.code.st.push(move st)
+            return p.code.st.len() - 1
+        }
+    }
+    if show { p.element(mut st, word, indent, deep)? } else { p.action(mut st, if assigns { "" } else { word })? }
+    p.code.st.push(move st)
+    p.code.st.len() - 1
+}
+
+fn WParse.element(mut p: WParse, mut st: WStmt, word: str, indent: u64, deep: u64) fails { Mistake } {
+    if word != "" { p.t += 1 }
+    match word {
+        "text" | "big" | "title" | "dim" | "hot" | "good" | "warn" | "bad" | "" => {
+            if word == "" && p.kind(0) != .Text { fail w_oops(st.line, "each line of show starts with one of: $W_SHOWS") }
+            st.s = if word == "" { "text" } else { word.clone() }
+            st.ex.push(p.expr(0)?)
+            p.done("One value goes after ${st.s}; put more into one text: \"{a} and {b}\"")?
+        }
+        "bar" => {
+            st.does = .Bar
+            st.ex.push(p.expr(0)?)
+            if !p.eat("of") { fail p.stop("write: bar 3 of 10") }
+            st.ex.push(p.expr(0)?)
+            p.done("Write: bar 3 of 10")?
+        }
+        "spark" | "dots" => {
+            st.does = if word == "spark" { .Spark } else { .Dots }
+            st.ex.push(p.expr(0)?)
+            p.done("One list goes after $word.")?
+        }
+        "line" | "gap" => {
+            st.does = if word == "line" { .Line } else { .Gap }
+            p.done("$word stands alone on its line.")?
+        }
+        "row" => {
+            st.does = .Row
+            p.done("What stands side by side goes below row, one per line, set in by two spaces.")?
+            st.kids = p.block(indent, true, deep + 1)?
+        }
+        "button" => {
+            st.does = .Button
+            st.ex.push(p.expr(0)?)
+            p.arrow(mut st, "button \"refresh\" -> refresh")?
+        }
+        "check" => {
+            st.does = .Check
+            st.ex.push(p.expr(0)?)
+            let _ = p.eat(",")
+            st.ex.push(p.expr(0)?)
+            p.arrow(mut st, "check item.done item.name -> toggle(i)")?
+        }
+        "input" => {
+            st.does = .Input
+            st.names.push(p.name("a name for the field")?)
+            let _ = p.eat(",")
+            if p.mark("->") {
+                let hint = p.node(.Text, st.line, 0, "", [])?
+                st.ex.push(hint)
+            } else { st.ex.push(p.expr(0)?) }
+            p.arrow(mut st, "input task \"what to do\" -> add_task")?
+        }
+        "add" | "drop" | "set" | "fetch" | "tell" | "write" | "ask" => { fail w_oops(st.line, "$word does something, so it goes in an on block, not in show") }
+        _ => {
+            let near = w_nearest(word, W_SHOWS.split(" "))
+            fail w_oops(st.line, if near is .Some(n) { "show has no $word; did you mean $n?" } else { "show has no $word. It has: $W_SHOWS" })
+        }
+    }
+}
+
+/// `NAME`, `NAME.field` or `NAME[i].field`, something that can be changed.
+fn WParse.target(mut p: WParse) -> u64 fails { Mistake } {
+    let i = p.one()?
+    let at = i
+    while p.code.ex[at].op is .Field | .Index { at = p.code.ex[at].kids[0] }
+    if p.code.ex[at].op != .Name { fail w_oops(p.line, "only something with a name can be changed, like count or todos[i].done") }
+    i
+}
+
+fn WParse.action(mut p: WParse, mut st: WStmt, word: str) fails { Mistake } {
+    if word != "" && word != "set" { p.t += 1 }
+    match word {
+        "add" => {
+            st.does = .Add
+            st.ex.push(p.expr(0)?)
+            if !p.eat("to") { fail p.stop("write: add value to NAME") }
+            st.ex.push(p.target()?)
+            p.done("Write: add value to NAME")?
+        }
+        "drop" => {
+            st.does = .Drop
+            st.ex.push(p.expr(0)?)
+            if !p.eat("from") { fail p.stop("write: drop i from NAME, where i counts from 0") }
+            st.ex.push(p.target()?)
+            p.done("Write: drop i from NAME")?
+        }
+        "fetch" => {
+            st.does = .Fetch
+            st.s = p.name("the name of a get")?
+            p.done("Write: fetch NAME")?
+        }
+        "tell" | "ask" => {
+            st.does = if word == "tell" { .Tell } else { .Ask }
+            st.ex.push(p.expr(0)?)
+            p.done("One text goes after $word.")?
+        }
+        "write" => {
+            st.does = .Write
+            st.ex.push(p.expr(0)?)
+            let _ = p.eat(",")
+            st.ex.push(p.expr(0)?)
+            p.done("Write: write \"notes/x.txt\" text")?
+        }
+        "text" | "big" | "title" | "dim" | "hot" | "good" | "warn" | "bad" | "button" | "row" if p.kind(0) != .Mark => {
+            fail w_oops(st.line, "$word draws something, so it goes in show. Here you can change a keep, and show will follow")
+        }
+        _ => {
+            if word == "set" { p.t += 1 }
+            else if word != "" { p.t -= 1 }
+            if p.kind(0) != .Name { fail w_oops(st.line, "each line here is one of: $W_ACTS") }
+            st.does = .Put
+            let name = p.here()
+            let to = p.target()?
+            let op = p.binds()
+            if (op.1 == .Add || op.1 == .Sub) && p.t + 2 == p.toks.len() && p.toks[p.t + 1].s == p.toks[p.t].s {
+                let one = p.node(.Num, st.line, W_ONE, "", [])?
+                st.ex = [to, p.node(op.1, st.line, 0, "", [to, one])?]
+                return
+            }
+            for pair in [("+=", WOp.Add), ("-=", .Sub), ("*=", .Mul), ("/=", .Div)] {
+                if p.eat(pair.0) {
+                    let by = p.expr(0)?
+                    p.done("One value goes after ${pair.0}.")?
+                    st.ex = [to, p.node(pair.1, st.line, 0, "", [to, by])?]
+                    return
+                }
+            }
+            if !p.eat("=") {
+                fail w_oops(st.line, if p.code.ex[to].op == .Name && p.t < p.toks.len() || p.mark("(") { "$name is not something an on block can do. Each line is one of: $W_ACTS" } else { "= and a value go after $name" })
+            }
+            st.ex = [to, p.expr(0)?]
+            p.done("One value goes after =.")?
+        }
+    }
+}
+
+fn w_no_quotes(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2 && (t.starts_with("\"") && t.ends_with("\"") || t.starts_with("'") && t.ends_with("'")) { t[1..t.len() - 1].trim() } else { t }
+}
+
+fn w_words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in s.replace(",", " ").replace("\t", " ").split(" ") { if w.len() > 0 { out.push(w.clone()) } }
+    out
+}
+
+const W_TOPS: str = "about size needs uses keep let get every on show runs"
+
+/// Where a widget may never write, whatever it asks for.
+pub fn w_closed(path: str) -> bool {
+    for p in ["widgets/", "plugins/", "glass/", "system/"] { if path.starts_with(p) || p.starts_with(path) { return true } }
+    path.starts_with("/") || path.contains("..")
+}
+
+fn w_need(line: u64, words: Vec<str>, mut needs: Vec<Need>) fails { Mistake } {
+    let how = "write one of: needs net api.example.com, needs read notes/, needs write notes/, needs agent"
+    if words.len() == 0 { fail w_oops(line, how) }
+    let power = std.text.ascii_lower_str(words[0])
+    if power == "network" || power == "web" || power == "http" { power = "net" }
+    if power == "agent" {
+        needs.push(Need { power: "agent", target: "" })
+        return
+    }
+    if power != "net" && power != "read" && power != "write" { fail w_oops(line, "there is no right called ${words[0]}; $how") }
+    if words.len() < 2 { fail w_oops(line, "say what it needs to $power; $how") }
+    for raw in words.view_of()[1..words.len()] {
+        let t = w_no_quotes(raw).clone()
+        if power == "net" {
+            if t.starts_with("https://") { t = t[8..t.len()].clone() } else if t.starts_with("http://") { t = t[7..t.len()].clone() }
+            if t.ends_with("/") { t = t[0..t.len() - 1].clone() }
+            if t.contains("*") { fail w_oops(line, "each host is written in full, without *") }
+            let .Some(h) = w_host(t) else { fail w_oops(line, "$t is not a host. Write only the host: needs net api.example.com") }
+            t = if h.port > 0 { "${h.name}:${h.port}" } else { h.name.clone() }
+        } else {
+            if t == "*" || t == "/" || t.starts_with("/") || t.contains("..") { fail w_oops(line, "say which files, like: needs $power notes/") }
+            if power == "write" && w_closed(t) { fail w_oops(line, "a widget can never write to $t. Choose a place of its own, like notes/") }
+        }
+        let one = Need { power: power.clone(), target: t.clone() }
+        if !needs.contains(one) { needs.push(move one) }
+    }
+}
+
+fn w_split_lines(src: str) -> Vec<WLine> {
+    let out: Vec<WLine> = []
+    let n: u64 = 0
+    for raw in src.split("\n") {
+        n += 1
+        let indent: u64 = 0
+        let i: u64 = 0
+        while i < raw.len() {
+            let c = raw.byte(i)
+            if c == ' ' { indent += 1 }
+            else if c == 9 { indent += 2 - indent % 2 }
+            else if i == 0 && raw.starts_with("\u{FEFF}") { i += 2 }
+            else { break }
+            i += 1
+        }
+        let text = raw[i..raw.len()].trim()
+        if text.len() == 0 || text.starts_with("#") || text.starts_with("//") || text.starts_with("```") { continue }
+        out.push(WLine { n, indent, text: text.clone() })
+    }
+    out
+}
+
+fn w_def(move name: str, line: u64) -> WDef { WDef { name: move name, line, args: [], ex: 0, kids: [], every: 0 } }
+
+fn WParse.params(mut p: WParse) -> Vec<str> fails { Mistake } {
+    let out: Vec<str> = []
+    if !p.eat("(") { return out }
+    while !p.eat(")") {
+        let n = p.name("a name")?
+        if out.contains(n) { fail p.stop("$n is here twice") }
+        out.push(move n)
+        if !p.eat(",") && !p.mark(")") { fail p.stop("a , or ) goes here, but found ${p.here()}") }
+    }
+    out
+}
+
+fn w_taken(c: WCode, uses: Vec<str>, name: str) -> bool {
+    for d in c.keeps { if d.name == name { return true } }
+    for d in c.lets { if d.name == name { return true } }
+    for d in c.gets { if d.name == name { return true } }
+    uses.contains(name)
+}
+
+/// The whole tree of a source, checked. `w` gets everything but its starting values.
+pub fn w_parse(src: str, mut w: Widget) -> WCode fails { Mistake } {
+    let p = WParse { lines: w_split_lines(src), at: 0, toks: [], t: 0, line: 1, code: WCode.new(), deep: 0, plugin: false }
+    if p.lines.len() == 0 { fail w_oops(1, "it is empty; the first line is: widget NAME") }
+    let base = p.lines[0].indent
+    let head = w_first(p.lines[0].text)
+    if head != "widget" && head != "plugin" { fail w_oops(p.lines[0].n, "the first line must be: widget NAME") }
+    let rest = p.lines[0].text[head.len()..p.lines[0].text.len()].trim()
+    if rest.starts_with(":") { rest = rest[1..rest.len()].trim() }
+    if rest.ends_with(":") { rest = rest[0..rest.len() - 1].clone() }
+    let .Some(own) = w_file_name(w_no_quotes(rest)) else { fail w_oops(p.lines[0].n, "a name goes after $head, in lower-case letters, digits and -, like: $head my-$head") }
+    w.name = move own
+    p.plugin = head == "plugin"
+    w.plugin = p.plugin
+    p.at = 1
+    let shown = false
+    while p.at < p.lines.len() {
+        let line = p.lines[p.at].n
+        p.line = line
+        let word = w_first(p.lines[p.at].text)
+        if p.lines[p.at].indent != base { fail w_oops(line, "this line is set in but belongs to nothing; put it under on, every or show, or move it to the left edge") }
+        let rest = p.lines[p.at].text[word.len()..p.lines[p.at].text.len()].trim()
+        if rest.starts_with(":") { rest = rest[1..rest.len()].trim() }
+        if p.plugin && (word == "show" || word == "runs") { fail w_oops(line, "a plugin is not drawn; $word belongs in a widget") }
+        if !p.plugin && (word == "give" || word == "command") { fail w_oops(line, "only a plugin has $word. Its first line is: plugin NAME") }
+        match word {
+            "about" => {
+                p.at += 1
+                w.about = w_cut(w_no_quotes(rest), 300)
+            }
+            "size" => {
+                p.at += 1
+                let got: Vec<u64> = []
+                for t in w_words(rest.replace("x", " ").replace("×", " ")) { got.push(std.num.parse_u64(t) ?? 0) }
+                if got.len() != 2 || got[0] == 0 || got[1] == 0 { fail w_oops(line, "write the size in cells, width then height: size 30 9") }
+                w.w = std.num.clamp(got[0], 10, 200)
+                w.h = std.num.clamp(got[1], 3, 80)
+            }
+            "needs" => {
+                p.at += 1
+                w_need(line, w_words(rest), mut w.needs)?
+                if w.needs.len() > 16 { fail w_oops(line, "16 rights are the most") }
+            }
+            "uses" => {
+                p.at += 1
+                if w_words(rest).len() == 0 { fail w_oops(line, "write the plugin's name: uses NAME") }
+                for u in w_words(rest) {
+                    let .Some(n) = w_file_name(u) else { fail w_oops(line, "$u is not the name of a plugin") }
+                    if w_taken(p.code, w.uses, n) { fail w_oops(line, "$n is already declared") }
+                    w.uses.push(move n)
+                }
+                if w.uses.len() > 8 { fail w_oops(line, "8 plugins are the most") }
+            }
+            "runs" => {
+                p.at += 1
+                let .Some(n) = w_file_name(w_no_quotes(rest)) else { fail w_oops(line, "write the engine's name: runs NAME") }
+                w.runs = move n
+            }
+            "keep" | "let" => {
+                p.take()?
+                p.t = 1
+                let name = p.name("a name")?
+                if w_taken(p.code, w.uses, name) { fail w_oops(line, "$name is already declared") }
+                if !p.eat("=") && !p.eat(":") { fail p.stop("write: $word $name = value") }
+                let d = w_def(move name, line)
+                d.ex = p.expr(0)?
+                p.done("One value goes after =.")?
+                if word == "keep" { p.code.keeps.push(move d) } else { p.code.lets.push(move d) }
+            }
+            "get" => {
+                p.take()?
+                p.t = 1
+                let name = p.name("a name")?
+                if w_taken(p.code, w.uses, name) { fail w_oops(line, "$name is already declared") }
+                let d = w_def(move name, line)
+                let how = "write: get ${d.name} every 30m \"https://…\""
+                let has = false
+                while p.t < p.toks.len() {
+                    if p.eat("every") { d.every = p.period()? }
+                    else if p.kind(0) == .Text && !has {
+                        d.ex = p.start()?
+                        has = true
+                    } else if !p.eat("from") && !p.eat("=") { fail p.stop("${p.here()} was not expected; $how") }
+                }
+                if d.every == 0 || !has { fail w_oops(line, how) }
+                p.code.gets.push(move d)
+                if p.code.gets.len() > 8 { fail w_oops(line, "8 web sources are the most") }
+            }
+            "every" => {
+                p.take()?
+                p.t = 1
+                let d = w_def("", line)
+                d.every = p.period()?
+                d.kids = p.body(base, false, 0)?
+                p.code.timers.push(move d)
+                if p.code.timers.len() > 8 { fail w_oops(line, "8 timers are the most") }
+            }
+            "on" => {
+                p.take()?
+                p.t = 1
+                let d = w_def(p.name("a name for what happens")?, line)
+                for e in p.code.events { if e.name == d.name { fail w_oops(line, "there is already an on ${d.name}") } }
+                d.args = p.params()?
+                d.kids = p.body(base, false, 0)?
+                p.code.events.push(move d)
+            }
+            "show" => {
+                p.take()?
+                p.t = 1
+                if shown { fail w_oops(line, "there is already a show; put everything in one") }
+                shown = true
+                p.done("What is drawn goes below show, set in by two spaces.")?
+                p.code.show = p.block(base, true, 0)?
+            }
+            "give" => {
+                p.take()?
+                p.t = 1
+                let d = w_def(p.name("a name for the function")?, line)
+                for e in p.code.gives { if e.name == d.name { fail w_oops(line, "there is already a give ${d.name}") } }
+                d.args = p.params()?
+                if !p.eat("=") { fail p.stop("write: give ${d.name}(a, b) = value") }
+                d.ex = p.expr(0)?
+                p.done("One value goes after =.")?
+                let about = ""
+                if p.at < p.lines.len() && p.lines[p.at].indent > base && w_first(p.lines[p.at].text) == "about" {
+                    about = w_no_quotes(p.lines[p.at].text[5..p.lines[p.at].text.len()])
+                    p.at += 1
+                }
+                w.gives.push(Give { name: d.name.clone(), args: d.args.clone(), about: move about })
+                p.code.gives.push(move d)
+            }
+            "command" => {
+                p.take()?
+                p.t = 1
+                let d = w_def(p.name("the word that is typed")?, line)
+                d.name = std.text.ascii_lower_str(d.name)
+                let _ = p.eat("(")
+                if p.kind(0) == .Name { d.args.push(p.name("a name for the rest")?) }
+                let _ = p.eat(")")
+                if !p.eat("=") { fail p.stop("write: command ${d.name} rest = value") }
+                d.ex = p.expr(0)?
+                p.done("One value goes after =.")?
+                w.commands.push(d.name.clone())
+                p.code.commands.push(move d)
+            }
+            _ => {
+                let all = W_TOPS.split(" ")
+                all.push("give")
+                all.push("command")
+                let near = w_nearest(word, all)
+                if W_SHOWS.split(" ").contains(word) { fail w_oops(line, "$word goes below show, set in by two spaces") }
+                let what = if word == "" { "this line" } else { word.clone() }
+                fail w_oops(line, if near is .Some(n) { "a line cannot start with $what; did you mean $n?" } else { "a line cannot start with $what. It starts with one of: $W_TOPS" })
+            }
+        }
+    }
+    if !p.plugin && !shown && w.runs == "" { fail w_oops(p.lines[p.lines.len() - 1].n, "a widget needs a show block that says what is drawn") }
+    p.code.name = w.name.clone()
+    p.code.plugin = p.plugin
+    p.code.needs = w.needs.clone()
+    w_check(mut p.code, w)?
+    std.mem.take(mut p.code)
+}
+
+impl std.Default for WCode { fn default() -> WCode { WCode.new() } }
