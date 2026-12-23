@@ -1,0 +1,337 @@
+/// The Heme hub: it passes sealed frames between the devices of a room and serves the page.
+/// One thread, one queue. It keeps nothing, and says nothing about what passes through.
+namespace hub
+
+const CLIENTS: u64 = 64
+/// Connections that have not joined yet may fill the rest. The oldest makes way for a new one.
+const CONNS: u64 = 128
+/// Bytes that may wait for one client.
+const WAITING: u64 = 1048576
+/// Milliseconds: to join, or to take the next bytes of an answer; to say goodbye; between
+/// pings; and how long a silent WebSocket counts as alive.
+const PATIENCE: u64 = 10000
+const GOODBYE: u64 = 2000
+const PING: u64 = 25000
+const SILENCE: u64 = 75000
+
+const LISTENER: u64 = 0
+const SIGNALS: u64 = 1
+
+const USAGE: str = "usage: heme-hub [--port 7777] [--lan] [--page out/heme.html]"
+
+pub struct Hub { conns: Vec<Conn>, page: std.bytes.Bytes, poll: std.sys.Poller, next: u64, now: u64 }
+
+struct Options { port: u16 = 7777, lan: bool = false, page: str = "out/heme.html", help: bool = false }
+
+struct Refused { why: str }
+
+priv fn options(args: Vec<str>) -> Options fails { Refused } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a: view str = args[i]
+        if a == "--lan" {
+            o.lan = true
+        } else if a == "--help" || a == "-h" {
+            o.help = true
+        } else if a == "--port" || a == "--page" {
+            i += 1
+            if i == args.len() { fail Refused { why: "$a needs a value" } }
+            if a == "--page" {
+                o.page = args[i].clone()
+            } else {
+                let n = std.num.parse_u64(args[i]) ?? 65536
+                if n > 65535 { fail Refused { why: "--port must be 0 to 65535" } }
+                o.port = n.to_u16()
+            }
+        } else {
+            fail Refused { why: "unknown option $a" }
+        }
+        i += 1
+    }
+    o
+}
+
+priv fn clock() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1000000 }
+
+/// Calls that would wait answer `.None`, a broken connection fails.
+priv fn soft(move e: std.sys.IoError) -> Option<u64> fails { std.sys.IoError } {
+    match e.kind {
+        .WouldBlock => .None,
+        .Other(code) if code == std.os.EINTR => .None,
+        _ => fail e,
+    }
+}
+
+priv fn read_some(fd: i32, mut into: std.bytes.Bytes) -> Option<u64> needs { std.sys.Net } fails { std.sys.IoError } {
+    let f = std.os.from_raw(fd)
+    defer { let _ = std.os.into_raw(move f) }
+    try { .Some(std.sys.Net.recv_upto(f, mut into, FRAME)?) } catch { e => soft(move e)? }
+}
+
+priv fn write_some(fd: i32, from: std.bytes.Bytes, at: u64) -> Option<u64> needs { std.sys.Net } fails { std.sys.IoError } {
+    let f = std.os.from_raw(fd)
+    defer { let _ = std.os.into_raw(move f) }
+    try { .Some(std.sys.Net.send_from(f, from, at)?) } catch { e => soft(move e)? }
+}
+
+priv fn token(raw: u64) -> std.sys.Token { std.sys.Token { raw } }
+
+/// Watches for what `c` can use now: bytes until they close, room to write while it is full.
+priv fn Hub.watch(mut h: Hub, i: u64) needs { std.sys.Poll } {
+    let want = std.sys.Interest.empty()
+    if !h.conns[i].eof { want = want.with(.Readable) }
+    if h.conns[i].full { want = want.with(.Writable) }
+    std.sys.Poll.modify(mut h.poll, h.conns[i].fd, token(h.conns[i].id), want) catch { std.sys.IoError { .. } => h.conns[i].dead = true }
+}
+
+/// Sends what waits for client `i`, and drops it when too much is left.
+priv fn Hub.flush(mut h: Hub, i: u64) needs { std.sys.Net, std.sys.Poll } {
+    if h.conns[i].dead || h.conns[i].shut { return }
+    let was = h.conns[i].full
+    let fd = h.conns[i].fd
+    let sent: u64 = 0
+    let moved = false
+    h.conns[i].full = false
+    try {
+        while sent < h.conns[i].out.len() && !h.conns[i].full {
+            match write_some(fd, h.conns[i].out, sent)? {
+                .Some(n) => {
+                    sent += n
+                    moved = true
+                }
+                .None => h.conns[i].full = true
+            }
+        }
+        while h.conns[i].page_at < h.conns[i].page_end && !h.conns[i].full {
+            match write_some(fd, h.page, h.conns[i].page_at)? {
+                .Some(n) => {
+                    h.conns[i].page_at += n
+                    moved = true
+                }
+                .None => h.conns[i].full = true
+            }
+        }
+        h.conns[i].out.consume(sent)
+        if h.conns[i].out.len() > WAITING { h.conns[i].dead = true }
+        if h.conns[i].ending {
+            if moved { h.conns[i].deadline = h.now + PATIENCE }
+            if !h.conns[i].full {
+                // Closing while they still send would throw away what we said last. So shut our
+                // side, and wait a little for theirs.
+                if h.conns[i].eof { h.conns[i].dead = true } else { shut(fd)? }
+                h.conns[i].shut = true
+                h.conns[i].deadline = h.now + GOODBYE
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => h.conns[i].dead = true
+    }
+    if h.conns[i].full != was && !h.conns[i].dead { h.watch(i) }
+}
+
+priv fn shut(fd: i32) needs { std.sys.Net } fails { std.sys.IoError } {
+    let f = std.os.from_raw(fd)
+    defer { let _ = std.os.into_raw(move f) }
+    std.sys.Net.shutdown_write(f)?
+}
+
+priv fn Hub.read(mut h: Hub, i: u64) needs { std.sys.Net, std.sys.Poll } {
+    if h.conns[i].dead || h.conns[i].eof { return }
+    let got = read_some(h.conns[i].fd, mut h.conns[i].inbox) catch { std.sys.IoError { .. } => .Some(0) }
+    let .Some(n) = got else { return }
+    h.conns[i].heard = h.now
+    if n == 0 {
+        // Someone may ask for the page and shut their side at once. Everyone else has left.
+        h.conns[i].eof = true
+        if h.conns[i].ending && !h.conns[i].shut { h.watch(i) } else { h.conns[i].dead = true }
+        return
+    }
+    let was = h.conns[i].ending
+    while h.conns[i].next(h.page.len()) is .Some(frame) { h.take(i, frame) }
+    h.conns[i].settle()
+    if h.conns[i].ending && !was { h.conns[i].deadline = h.now + PATIENCE }
+    for j in 0..h.conns.len() {
+        let waits = h.conns[j].out.len() > 0 || h.conns[j].ending
+        if waits && !h.conns[j].full { h.flush(j) } else if h.conns[j].out.len() > WAITING { h.conns[j].dead = true }
+    }
+}
+
+/// A frame from client `i`: the first one names its room, the others go to everyone else there.
+priv fn Hub.take(mut h: Hub, i: u64, frame: Vec<u8>) {
+    if h.conns[i].room.len() == 0 {
+        let hello = frame.len() == HELLO.len() + ROOM && std.slice.eq(frame.view_of()[..HELLO.len()], HELLO)
+        if !hello {
+            h.conns[i].end(1008)
+        } else if h.conns.count({ c => c.joined() }) >= CLIENTS {
+            h.conns[i].end(1013)
+        } else {
+            h.conns[i].room = frame.slice(HELLO.len(), frame.len())
+            h.conns[i].deadline = std.u64.MAX
+        }
+        return
+    }
+    let room = h.conns[i].room.clone()
+    for j in 0..h.conns.len() {
+        if j != i && h.conns[j].joined() && h.conns[j].room == room { h.conns[j].push(frame) }
+    }
+}
+
+priv fn Hub.accept(mut h: Hub, listener: i32) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    loop {
+        let l = std.os.from_raw(listener)
+        let got: Option<i32> = try { .Some(std.os.into_raw(tuned(std.sys.Net.accept_nonblocking(l)?))) } catch { std.sys.IoError { .. } => .None }
+        let _ = std.os.into_raw(move l)
+        let .Some(fd) = got else { break }
+        if h.conns.len() >= CONNS {
+            let oldest = h.conns.find_index({ c => c.room.len() == 0 }) ?? 0
+            h.drop(oldest)
+        }
+        let id = h.next
+        h.next += 1
+        std.sys.Poll.register(mut h.poll, fd, token(id), std.sys.Interest.of(.Readable)) catch {
+            std.sys.IoError { .. } => {
+                close(fd)
+                continue
+            }
+        }
+        h.conns.push(Conn { id, fd, heard: h.now, pinged: h.now, deadline: h.now + PATIENCE })
+    }
+}
+
+/// Lets the kernel notice a peer that vanished without a word, on the raw pipe too.
+priv fn tuned(move fd: std.os.Fd) -> std.os.Fd needs { std.os.Libc } {
+    // SO_KEEPALIVE, TCP_KEEPIDLE, TCP_KEEPINTVL, TCP_KEEPCNT, TCP_USER_TIMEOUT
+    for o in [(1i32, 9i32, 1i32), (6, 4, 30), (6, 5, 10), (6, 6, 4), (6, 18, 60000)] {
+        std.os.set_option(fd, o.0, o.1, o.2) ?? ()
+    }
+    fd
+}
+
+priv fn close(fd: i32) needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    std.sys.Net.close_quiet(move f)
+}
+
+priv fn Hub.drop(mut h: Hub, i: u64) needs { std.sys.Net, std.sys.Poll } {
+    let fd = h.conns[i].fd
+    std.sys.Poll.deregister(mut h.poll, fd) ?? ()
+    close(fd)
+    let _ = h.conns.try_remove(i)
+}
+
+priv fn Hub.reap(mut h: Hub) needs { std.sys.Net, std.sys.Poll } {
+    let i: u64 = 0
+    while i < h.conns.len() {
+        if h.conns[i].dead { h.drop(i) } else { i += 1 }
+    }
+}
+
+/// Drops the late and the silent, and asks the quiet whether they live.
+priv fn Hub.tick(mut h: Hub) needs { std.sys.Net, std.sys.Poll } {
+    for i in 0..h.conns.len() {
+        if h.now > h.conns[i].deadline { h.conns[i].dead = true }
+        if h.conns[i].joined() && h.conns[i].kind is .Socket {
+            if h.now - h.conns[i].heard > SILENCE {
+                h.conns[i].dead = true
+            } else if h.now - h.conns[i].heard > PING && h.now - h.conns[i].pinged > PING {
+                h.conns[i].pinged = h.now
+                h.conns[i].ping()
+                if !h.conns[i].full { h.flush(i) }
+            }
+        }
+    }
+}
+
+/// Serves until a signal says stop.
+priv fn Hub.run(mut h: Hub, listener: i32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let ready: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let last = clock()
+    loop {
+        ready.clear()
+        let _ = std.sys.Poll.wait(mut h.poll, mut ready, if h.conns.is_empty() { .None } else { .Some(1000000000) })?
+        h.now = clock()
+        for e in ready {
+            if e.token.raw == SIGNALS { return }
+            if e.token.raw == LISTENER {
+                h.accept(listener)
+                continue
+            }
+            // Ids are never used twice, so an event for a connection that just closed finds nobody.
+            if h.conns.find_index({ c => c.id == e.token.raw }) is .Some(i) {
+                if h.conns[i].eof && (e.hangup || e.error) { h.conns[i].dead = true }
+                if e.writable { h.flush(i) }
+                if e.readable { h.read(i) }
+            }
+            h.reap()
+        }
+        if h.now - last >= 1000 {
+            last = h.now
+            h.tick()
+            h.reap()
+        }
+    }
+}
+
+priv fn Hub.goodbye(mut h: Hub) needs { std.sys.Net, std.sys.Poll } {
+    for i in 0..h.conns.len() {
+        h.conns[i].end(1001)
+        h.flush(i)
+    }
+    while h.conns.len() > 0 { h.drop(h.conns.len() - 1) }
+}
+
+/// Where to open the page.
+priv fn addresses(lan: bool, port: u16) -> str needs { std.sys.Net } {
+    let s = "Heme hub\n  this machine  http://127.0.0.1:$port/\n"
+    if lan {
+        let found: Vec<std.sys.Ipv4Addr> = std.sys.Net.local_addrs() ?? []
+        for a in found {
+            let o = a.octets()
+            // Loopback, and addresses nobody handed out.
+            if o[0] != 127 && !(o[0] == 169 && o[1] == 254) { s.push("  other devices http://${a.text()}:$port/\n") }
+        }
+    } else {
+        s.push("  other devices can't reach it: start it with --lan\n")
+    }
+    s
+}
+
+priv fn serve(o: Options, move page: std.bytes.Bytes) needs { std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    let ip = std.sys.Ipv4Addr.from_octets(if o.lan { [0, 0, 0, 0] } else { [127, 0, 0, 1] })
+    let l = std.sys.Net.listen(std.sys.SocketAddr.v4(ip, o.port), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move l)
+    std.sys.Net.set_nonblocking(l, true)?
+    let port = std.sys.Net.local_port(l)?
+    let stop = std.sys.Signals.open([.Term, .Int, .Hup])?
+    defer std.sys.Signals.close(move stop) ?? ()
+    let h = Hub { conns: [], page: move page, poll: std.sys.Poll.open()?, next: 2, now: clock() }
+    std.sys.Poll.register(mut h.poll, l.borrow().raw_fd(), token(LISTENER), std.sys.Interest.of(.Readable))?
+    if std.sys.Signals.poll_fd(stop) is .Some(fd) { std.sys.Poll.register(mut h.poll, fd.raw_fd(), token(SIGNALS), std.sys.Interest.of(.Readable))? }
+    std.sys.Stdio.write_out(addresses(o.lan, port))?
+    h.run(l.borrow().raw_fd())?
+    h.goodbye()
+    std.sys.Poll.close(mut h.poll) ?? ()
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    try {
+        let o = options(std.os.args())?
+        if o.help {
+            std.sys.Stdio.write_out("$USAGE\n")?
+            return 0
+        }
+        let page = std.sys.Fs.read(o.page) catch { std.sys.IoError { .. } => fail Refused { why: "can't read the page ${o.page}: build it, or name another with --page" } }
+        serve(o, std.bytes.Bytes.from_vec(move page))?
+        0
+    } catch {
+        Refused { why } => {
+            std.sys.Stdio.eprintln("heme-hub: $why\n$USAGE")
+            2
+        }
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("heme-hub: ${std.sys.IoKind.message(kind)}")
+            1
+        }
+    }
+}
