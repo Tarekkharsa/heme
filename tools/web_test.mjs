@@ -27,7 +27,8 @@ const tone = (hz, rate, n, loud = 0.5) => Float32Array.from({ length: n }, (_, i
   for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round((low[i] + high[i]) * 32767), 44 + i * 2)
   fs.writeFileSync(`${dir}/mic.wav`, wav)
 }
-const chrome = spawn('google-chrome', ['--headless=new', '--no-first-run', '--remote-debugging-port=0', '--host-resolver-rules=MAP heme.test 127.0.0.1', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/mic.wav`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+const chrome = spawn('google-chrome', ['--headless=new', '--password-store=basic', '--no-first-run', '--remote-debugging-port=0', '--host-resolver-rules=MAP heme.test 127.0.0.1', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/mic.wav`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+process.on('exit', () => chrome.kill()) // also when a test throws
 const url = await new Promise(r => { let s = ''; chrome.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/\S+/); if (m) r(m[0]) }) })
 const ws = new WebSocket(url); await new Promise(r => ws.onopen = r)
 let id = 0; const waiting = new Map(), errors = []

@@ -34,7 +34,8 @@ const pc = o => new Promise(r => { answers.push(r); pcProcess.stdin.write(JSON.s
 const pcLine = s => pc({ send: ['\x1b', ...s, '\r'] })
 const pcShows = async (re, t) => until(async () => re.exec(await pc({})), t)
 
-const chrome = spawn('google-chrome', ['--headless=new', '--no-first-run', '--remote-debugging-port=0', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/mic.wav`, '--autoplay-policy=no-user-gesture-required', `--user-data-dir=${dir}/chrome`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+const chrome = spawn('google-chrome', ['--headless=new', '--password-store=basic', '--no-first-run', '--remote-debugging-port=0', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/mic.wav`, '--autoplay-policy=no-user-gesture-required', `--user-data-dir=${dir}/chrome`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+process.on('exit', () => chrome.kill()) // also when a test throws
 const url = await new Promise(r => { let s = ''; chrome.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/\S+/); if (m) r(m[0]) }) })
 const ws = new WebSocket(url); await new Promise(r => ws.onopen = r)
 let id = 0; const waiting = new Map(), errors = []

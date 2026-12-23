@@ -178,7 +178,7 @@ const doors = ({ at }) => test('60 connections a minute from one address', async
 
 // Chrome, over the DevTools protocol.
 async function browser() {
-  const p = spawn('google-chrome', ['--headless=new', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${dir}/chrome`, 'about:blank'], { detached: true, stdio: ['ignore', 'ignore', 'pipe'] })
+  const p = spawn('google-chrome', ['--headless=new', '--password-store=basic', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${dir}/chrome`, 'about:blank'], { detached: true, stdio: ['ignore', 'ignore', 'pipe'] })
   children.push(p)
   const url = await within(new Promise(r => { let s = ''; p.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/\S+/); if (m) r(m[0]) }) }), 'Chrome', 20000)
   const ws = new WebSocket(url); await new Promise(r => { ws.onopen = r })

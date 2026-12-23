@@ -65,7 +65,8 @@ const pc = await (async () => {
 })()
 
 // Chrome
-const chrome = spawn('google-chrome', ['--headless=new', '--mute-audio', '--no-first-run', '--remote-debugging-port=0', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/mic.wav`, `--user-data-dir=${dir}/chrome`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+const chrome = spawn('google-chrome', ['--headless=new', '--password-store=basic', '--mute-audio', '--no-first-run', '--remote-debugging-port=0', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/mic.wav`, `--user-data-dir=${dir}/chrome`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+process.on('exit', () => chrome.kill()) // also when a test throws
 const url = await new Promise(r => { let s = ''; chrome.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/\S+/); if (m) r(m[0]) }) })
 const cdp = new WebSocket(url); await new Promise(r => cdp.onopen = r)
 let id = 0; const waiting = new Map(), errors = []
