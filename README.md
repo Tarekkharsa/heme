@@ -93,13 +93,18 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     node tools/lent_web_test.mjs
     python3 tools/lent_circle_test.py
     node tools/world_test.mjs
+    python3 tools/together_test.py
+
+The last one puts ten devices of every kind this computer can hold into one circle. It also needs `tools/build-session.sh test`,
+`tools/build-windows.sh` and `tools/build-linux.sh`, and the test images of `tools/windows_test.sh` and `tools/session_test.sh`.
 
 ## What is tested, and what isn't
 
 - **Tested by programs:** the kernel; the Linux terminal; Chrome without a window; bare metal in QEMU on x86-64, ARM64 and RISC-V; the Linux image
   in QEMU; the desktop session without a screen; Windows on x64 and ARM64
   machines of GitHub; Android in an emulator; a phone and a computer as two processes in one circle, from a spoken sentence to
-  the deed and back.
+  the deed and back; and ten devices at once (a terminal on three processors, a phone's page, Windows, the Linux desktop, the Linux image and
+  bare metal, both on two processors), where each gets the files of all others and asks the model of one.
 - **Not tried yet:** any real phone, watch, graphics card, Wi-Fi or microphone; a PC of a person; Firefox and Safari; an installation on a real disk.
 - **Not reviewed:** the protocols and Blood's cryptography. A hub can't read your circle, but it can hold messages back.
 - **Not finished:** letters of Devanagari aren't joined.

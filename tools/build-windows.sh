@@ -19,7 +19,7 @@ F="-O2 -std=gnu11 -ffreestanding -nostdlibinc -fshort-wchar -fno-stack-protector
 B="$F -fstack-protector-strong -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -isystem /usr/share/mingw-w64/include -Wall -Wextra -Werror -Wno-missing-field-initializers -Wno-misleading-indentation -Wno-cast-function-type"
 # The fake kernel asks for nothing but what fake_kernel.c knows; windows_test.c stands before it and adds the rest.
 T="-Dw2c_heme_heme_boot=test_boot -Dw2c_heme_heme_key=test_key -Dw2c_heme_heme_tick=test_tick -Dw2c_heme_heme_job_out=test_job_out -Dw2c_heme_heme_job_in=test_job_in -Dw2c_heme_heme_play_out=test_play_out"
-cc() { clang "$@" || touch $W/failed; }
+cc() { tools/cc "$@" || touch $W/failed; }
 one() { # name, clang's name, dlltool's name, lld-link's name
   o=$W/$1; mkdir -p $o/fake $o/lib; t="-target $2-w64-windows-gnu"
   for d in $(grep -v '^#' body/windows/imports.txt | cut -d' ' -f1 | sort -u); do

@@ -17,7 +17,7 @@ S="$(ls out/c/*.c | tr "\n" " ") body/rt/kernel.c $B"
 mkdir -p out/o $ESP/EFI/BOOT; rm -f $ESP/EFI/BOOT/*.EFI out/o/failed
 one() { # arch, flags
   mkdir -p out/o/$1$T
-  for s in $S; do (clang $2 $F -c $s -o out/o/$1$T/$(basename $s .c).o || touch out/o/failed) & done; wait
+  for s in $S; do (tools/cc $2 $F -c $s -o out/o/$1$T/$(basename $s .c).o || touch out/o/failed) & done; wait
   [ ! -e out/o/failed ]
 }
 objs() { # the test takes everything but the body from the real build

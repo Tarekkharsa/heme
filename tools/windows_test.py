@@ -339,7 +339,10 @@ def shortcut(path, exe, args):
     if o.CoCreateInstance(guid("{00021401-0000-0000-C000-000000000046}"), None, 1, guid("{000214F9-0000-0000-C000-000000000046}"), C.byref(l)): return False
     call(l, 20, C.c_wchar_p(exe)); call(l, 11, C.c_wchar_p(args)); call(l, 0, C.cast(guid("{0000010B-0000-0000-C000-000000000046}"), P), C.cast(C.byref(f), P)); call(f, 6, C.c_wchar_p(path), C.c_int(1)); return os.path.exists(path)
 def typing(h, w, f):
-    said = 'h\u00e9llo "w\u00f6rld" & %PATH% \U0001F600 \\"'; js = json.dumps({"id": 1, "name": "type_text", "args": {"text": said}}); r = h.job("do", js); check("type_text writes exactly that", r == (1, "Typed.") and until(lambda: open(f, "rb").read().decode() == said), lambda: (r, open(f, "rb").read())); picture(None, "hands-typed")
+    said = 'h\u00e9llo "w\u00f6rld" & %PATH% \U0001F600 \\"'; js = json.dumps({"id": 1, "name": "type_text", "args": {"text": said}}); r = h.job("do", js); same = lambda: until(lambda: open(f, "rb").read().decode() == said)
+    # GitHub's machines have programs of their own that can take the keyboard for a moment. Only when not one letter came is it tried again, and said.
+    if r == (1, "Typed.") and not same() and open(f, "rb").read() == b"": print("     nothing arrived; in front now:", title(u.GetForegroundWindow()), flush=True); front(w); time.sleep(1); r = h.job("do", js)
+    check("type_text writes exactly that", r == (1, "Typed.") and same(), lambda: (r, open(f, "rb").read())); picture(None, "hands-typed")
     r = [h.do("press_keys", key="ctrl+a"), h.do("press_keys", key="delete")]; check("press_keys", [x[0] for x in r] == [1, 1] and until(lambda: open(f, "rb").read() == b""), r)
     for q in ("win+r", "alt+f4", "ctrl+alt+del", "ctrl"): r = h.do("press_keys", key=q); check(f"{q} is not on the list", r[0] == 0 and "not on the list" in r[1], r)
     r = h.do("type_text", text="a\nb"); check("no line ends", r[0] == 0 and "control characters" in r[1], r)

@@ -272,14 +272,14 @@ static bool wait_ready(int heard, char* state, size_t size) {
 }
 
 int ui_main(void) {
-  static char body_name[41], hub[300], state[32]; bool dirty = false, picture_seen = false; uint64_t saved_at = 0;
+  static char body_name[42] = "=", hub[300], state[32]; bool dirty = false, picture_seen = false; uint64_t saved_at = 0;
   struct sigaction act = {.sa_handler = on_term}; sigaction(SIGTERM, &act, 0); sigaction(SIGINT, &act, 0); sigaction(SIGHUP, &act, 0); signal(SIGPIPE, SIG_IGN);
   if (!opt.system) prctl(PR_SET_PDEATHSIG, SIGTERM);
   int heard = uevents();
   snprintf(half, sizeof half, "%s.new", opt.ledger);
   if (!wait_ready(heard, state, sizeof state)) return LEAVE_OFF;
   bool keeping = !opt.system || !strncmp(state, "data", 4);
-  K.name = setting("name", body_name, sizeof body_name) ? body_name : "Linux " ARCH;
+  K.name = setting("name", body_name + 1, sizeof body_name - 1) ? body_name : "Linux " ARCH;
   K.hub = setting("hub", hub, sizeof hub) ? hub : 0;
   K.zone = (int32_t)zone_minutes(); K.saved_cap = LEDGER_MAX;
   K.seeded = getrandom(K.seed, 32, 0) == 32; /* waits until the kernel has gathered enough */

@@ -24,7 +24,7 @@ W="-O2 -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-misleading-indenta
 # The kernel brings its own memcpy and friends. They get names of their own, or every library in this program would use them.
 N="-Dmemcpy=heme_memcpy -Dmemmove=heme_memmove -Dmemset=heme_memset -Dmemcmp=heme_memcmp"
 K="-O2 -std=gnu11 -ffreestanding -fno-math-errno -fPIE -Ibody/rt/inc -Ibody/rt -Wno-everything $N"
-cc() { clang "$@" || touch $O/failed; }
+cc() { tools/cc "$@" || touch $O/failed; }
 
 wasm2c out/heme.wasm -n heme --disable-simd --num-outputs=8 -o $O/real/c/heme.c
 if [ "$2" = test ]; then

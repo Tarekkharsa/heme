@@ -179,7 +179,7 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 
 | Export | Meaning |
 | --- | --- |
-| `heme_boot(cols, rows, wall_ms, powers, body)` | `powers`: 1 a model answers, 2 the net answers |
+| `heme_boot(cols, rows, wall_ms, powers, body)` | `powers`: 1 a model answers, 2 the net answers. `body`: the kind of device, or `=NAME` when the person has named it |
 | `heme_seed(h, 32 bytes)` | true randomness. Without it there is no circle |
 | `heme_zone(h, minutes + 1440)` | minutes east of UTC. `wall_ms` is local time |
 | `heme_hub(h, "host:port")` | a hub this body can reach, used by a new circle |
