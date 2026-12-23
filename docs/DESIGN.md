@@ -58,6 +58,11 @@ theme are files, so they follow you without a feature each.
 - **Lend.** A device without a network or a model uses another's. The lender checks the request itself.
 - **Steer.** One keyboard drives any device in the circle.
 - **Drift and mend.** Devices work alone and merge when they meet. When two changed the same file, both versions are kept.
+
+**One thing for another person.** "Share my shopping list with Anna" gives a link to that one widget and what it holds. Anna's devices are a circle of
+their own and stay one: the shared thing is a small circle beside both, with its own key, its own room at the hub and four files, and no way to ask,
+steer, borrow or name anything else. What comes from another person needs a yes at the device, may never reach files, an agent or a plugin, and what it
+holds counts as text from outside. Two who change it apart are merged. `docs/SHARING.md` has all of it.
 - **Blind hub.** Something must pass messages between devices. It sees only sealed bytes.
 
 `private/` never leaves a device.
@@ -479,6 +484,9 @@ UTF-8, else base64, and of a buffer for answers only its size is written.
 - `GET /` serves the browser version, so joining needs no install. `GET /ws` opens a WebSocket: one binary message is one frame.
 - On the same port a connection whose first bytes are `HEME1\n` is a raw pipe: from then on each frame is a little-endian u32 length and that many bytes, both ways.
 - The first frame a client sends is `HEME1` + a 32-byte room name. The hub answers nothing. Every later frame goes to everyone else in the room, unchanged.
+- A connection can be in up to 32 more rooms, for things shared with other people. `HEME2+` room asks (answered `HEME2=` room, or `HEME2!` room), `HEME2-`
+  room leaves, `HEME2>` room frame passes a frame there, and what comes from such a room arrives as `HEME2<` room frame. A hub from before answers none of
+  it, and the kernel then says that it is too old for sharing. The hub on Cloudflare is such a hub for now.
 - Frames are at most 64 KB. Limits: 64 clients, 1 MB waiting per client (then it is closed).
 - Listens on 127.0.0.1 unless told `--lan`.
 

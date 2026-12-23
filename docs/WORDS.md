@@ -43,7 +43,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Event sourcing, write-ahead log, point-in-time restore | has | the ledger; rewind to any moment |
 | Crash recovery, process death | has | a crash is a restart from the ledger |
 | Offline first, eventual consistency | has | each device has all of it; the circle evens it out |
-| Conflict resolution (CRDT) | half | the newest version of a file wins, two edits of one file aren't merged |
+| Conflict resolution (CRDT) | half | the newest version of a file wins, two edits of one file aren't merged. What a widget shared with another person holds is merged value by value ([sharing](SHARING.md)) |
 | Timeout, retry with backoff, idempotent | has | the circle and helpers |
 | Structured logging, distributed trace | has | [the log](DESIGN.md#the-log) |
 | Metrics, SLO | missing | `work` shows usual answer times, nothing is kept |

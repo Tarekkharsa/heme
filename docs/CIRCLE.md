@@ -38,7 +38,9 @@ something that must not leak.
 
 ## Frames
 
-The first frame of a connection is `HEME1` + the room name. Every other one is:
+The first frame of a connection is `HEME1` + the room name. A frame that begins with `HEME2` is about another room on the same connection, for one thing
+shared with another person: `docs/SHARING.md`. Such a thing is a circle too, made by this very code with a key of its own, but a narrow one
+(`Link.narrow`): it knows four files and drops every question and every key unread. Every other frame is:
 
 | Bytes | Holds |
 | --- | --- |

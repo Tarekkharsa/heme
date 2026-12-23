@@ -26,6 +26,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
   the system new words and data. A widget says what it may touch, and you see that before you keep it.
 - **Your devices are a circle.** One link or QR code joins a device. What you make is on all of them. Everything between them
   is sealed, so the hub that passes it on can't read it. No account.
+- **One thing for somebody else.** "Share my shopping list with Anna" gives a link to that list and nothing else. Anna keeps her own
+  circle, both change the list, and either can stop.
 - **One device lends to another.** A browser without a model uses your computer's. A phone without the net borrows it.
 - **It uses what your phone already has.** "Call Anna", "text Anna saying on my way", "take a photo", "directions to the station": the phone's
   own app opens with everything filled in, and you press call or send. Heme never does that by itself.
@@ -105,6 +107,7 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     node tools/web_test.mjs
     node tools/hub_test.mjs
     python3 tools/circle_test.py
+    python3 tools/share_test.py
     python3 tools/call_test.py
     node tools/call_web_test.mjs
     node tools/lent_web_test.mjs
