@@ -28,7 +28,8 @@ themselves so agents can use them; a broken plugin is left out and never stops t
 What we do differently: Roam's docs say it has no sandbox yet and a server that owns the data. Here a
 widget or plugin has only the rights written at its top, and there is no server that can read anything.
 
-From [Omarchy](https://omarchy.org): keyboard first, a launcher as the front door, themes for everything. How it looks is in `docs/LOOK.md`.
+From [Omarchy](https://omarchy.org): a launcher as the front door, a key for everything, themes for everything. What we do differently: it is for
+everybody, not only for developers, so a mouse alone or a plain sentence reaches the same things. How it looks is in `docs/LOOK.md`.
 
 From Apple's Continuity: it should just work when devices are near. What we drop: one brand, one account,
 and a separate feature for each trick.
@@ -169,7 +170,7 @@ needs `net` (or uses a plugin that does).
 | `widgets/NAME`, `plugins/NAME` | source |
 | `plugins/NAME.engine` | an engine, base64 WebAssembly |
 | `state/NAME` | the widget's `keep` values |
-| `glass/DEVICE` | lines `NAME X Y W H`, in the order made |
+| `glass/DEVICE` | lines `NAME X Y W H`, in the order made. A first line `page W H` says for which size; without it the places count as they are |
 | `system/theme` | the look |
 | `fonts/NAME.pack` | letters the kernel doesn't have, see `docs/WRITING.md` |
 

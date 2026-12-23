@@ -1,0 +1,320 @@
+/// The page: how things stand on a wide screen. One thing may be the large one in the middle, the rest
+/// stands around it in columns. The columns come from the size of the page and from nothing else, and a
+/// new thing takes a free place in them, so nothing that is there already ever has to move.
+/// Tools open as sheets side by side, and the top row names what is open.
+namespace heme
+
+/// The columns of a page. `mid` is the middle one, with width 0 when the page is too small to have one.
+/// `sides` are where the others begin, the nearest first, each `wide` cells. Things begin at row `top`.
+pub struct Columns { mid: Rect, sides: Vec<u64>, wide: u64, top: u64 }
+
+/// A widget is at most this wide in most cases, so a column is no narrower.
+const COLUMN: u64 = 40
+
+pub fn page_columns(w: u64, h: u64) -> Columns {
+    let sides: Vec<u64> = []
+    if w < 3 * COLUMN || h < 24 {
+        let n = larger(w / (COLUMN - 2), 1)
+        let wide = smaller(less(w, (n - 1) * 2) / n, 46) / 2 * 2
+        let x = less(w, n * wide + (n - 1) * 2) / 2 / 2 * 2
+        for k in 0..n { sides.push(x + k * (wide + 2)) }
+        return Columns { mid: Rect { x: 0, y: 0, w: 0, h: 0 }, sides: move sides, wide, top: if h < 30 { 1 } else { h / 10 } }
+    }
+    let m = smaller(larger(w * 35 / 100, 60), w - 2 * COLUMN) / 2 * 2
+    let x = (w - m) / 4 * 2
+    let n = larger(x / (COLUMN + 1), 1)
+    let wide = smaller(less(x / n, 1), 46) / 2 * 2
+    let air = larger(less(x, n * wide) / (n + 1), 1)
+    for k in 0..n {
+        sides.push(smaller((x + m + air + k * (wide + air) + 1) / 2 * 2, w - wide))
+        sides.push(less(x, (k + 1) * (wide + air)) / 2 * 2)
+    }
+    let top = h / 5
+    Columns { mid: Rect { x, y: top, w: m, h: h - top }, sides: move sides, wide, top }
+}
+
+/// The large place in the middle for something of this size. What gets better with room fills the column.
+fn Columns.large(c: Columns, w: u64, h: u64, grows: bool, ah: u64) -> Rect {
+    let tall = smaller(if grows && w <= c.mid.w { if ah >= 60 { h * 2 } else { h * 3 / 2 } } else { h }, ah)
+    let wide = if grows { larger(w, c.mid.w) } else { w }
+    Rect { x: less(c.mid.x + c.mid.w / 2, wide / 2) / 2 * 2, y: smaller(c.top, ah - tall), w: wide, h: tall }
+}
+
+/// Where a new thing goes: the middle while that is free, then the free place in the columns that is
+/// nearest to the line all of them begin at.
+pub fn page_spot(others: Vec<Rect>, want_w: u64, want_h: u64, grows: bool, aw: u64, ah: u64) -> Rect {
+    let w = smaller(want_w, aw)
+    let h = smaller(want_h, ah)
+    let c = page_columns(aw, ah)
+    if c.mid.w > 0 {
+        let r = c.large(w, h, grows, ah)
+        if r.w <= aw && clear_of(r, others, 0, 0) { return r }
+    }
+    let best: Option<Rect> = .None
+    let cost: u64 = std.u64.MAX
+    for gap in [1u64, 0u64] {
+        for k in 0..c.sides.len() + 2 {
+            let at_mid = k >= c.sides.len()
+            if at_mid && (c.mid.w == 0 || w > c.mid.w) { continue }
+            // In the middle column two narrow things may stand side by side, one at each edge.
+            let x = if k == c.sides.len() { c.mid.x } else if at_mid { (c.mid.x + c.mid.w - w) / 2 * 2 } else { c.sides[k] }
+            if !at_mid && w > c.wide {
+                // Too wide for the column: away from the middle, over the next one.
+                if c.mid.w > 0 && x < c.mid.x {
+                    if w > x + c.wide { continue }
+                    x = (x + c.wide - w) / 2 * 2
+                }
+            }
+            if x + w > aw { continue }
+            let ys: Vec<u64> = [c.top]
+            for o in others {
+                if o.x >= x + w || x >= o.x + o.w { continue }
+                ys.push(o.y + o.h + gap)
+                if o.y >= h + gap { ys.push(o.y - h - gap) }
+            }
+            for y in ys {
+                if y + h > ah { continue }
+                let r = Rect { x, y, w, h }
+                let far = if y < c.top { (c.top - y) * 3 + 6 } else { (y - c.top) * 3 }
+                let n = far + (if at_mid { 8 + k - c.sides.len() } else { k })
+                if n < cost && clear_of(r, others, 0, gap) {
+                    cost = n
+                    best = .Some(r)
+                }
+            }
+        }
+        if best is .Some(r) { return r }
+    }
+    free_spot(others, w, h, aw, ah)
+}
+
+/// Whether a widget says more when it is larger: figures, curves and pictures do, lists and keys don't.
+pub fn gets_better(w: Widget) -> bool {
+    if w.runs != "" { return false }
+    let keys: u64 = 0
+    let grand = false
+    for l in w.source.lines() {
+        let s = l.trim()
+        if s.starts_with("big ") || s.starts_with("spark ") { grand = true }
+        if s.starts_with("button ") { keys += 1 }
+    }
+    grand && keys < 5
+}
+
+// The size a page was made for
+
+/// The first line of a layout file says that. Whoever doesn't know the line skips it.
+pub fn read_page(text: str) -> (u64, u64) {
+    for l in text.lines() {
+        let w = shell_words(l)
+        if w.len() != 3 || w[0] != "page" { continue }
+        let a = std.num.parse_u64(w[1]) ?? 0
+        let b = std.num.parse_u64(w[2]) ?? 0
+        if a >= WIDE && a < 1000 && b > 0 && b < 1000 { return (a, b) }
+    }
+    (0, 0)
+}
+
+pub fn write_page(page: (u64, u64), spots: Vec<Spot>) -> str { if page.0 == 0 || spots.len() == 0 { write_spots(spots) } else { "page ${page.0} ${page.1}\n${write_spots(spots)}" } }
+
+/// The same page on a sheet of another size: what stood in a column stands in that column again, and
+/// the large one is as wide as its column. Nothing that had a place of its own loses it to another.
+pub fn turn_page(spots: Vec<Spot>, from_: (u64, u64), aw: u64, ah: u64) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    if from_.0 == 0 || from_ == (aw, ah) {
+        for s in spots { out.push(s.clone()) }
+        return out
+    }
+    let old = page_columns(from_.0, from_.1)
+    let new = page_columns(aw, ah)
+    let taken: Vec<Rect> = []
+    for s in spots {
+        let r = s.r
+        let k = old.sides.len()
+        for i in 0..old.sides.len() { if old.sides[i] == r.x { k = i } }
+        let large = old.mid.w > 0 && new.mid.w > 0 && r.x == old.mid.x && r.w == old.mid.w
+        if large { r = Rect { x: new.mid.x, w: new.mid.w, ..r } }
+        else if k < new.sides.len() && k < old.sides.len() && (old.mid.w > 0) == (new.mid.w > 0) { r.x = new.sides[k] }
+        else { r.x = less((2 * r.x + r.w) * aw / from_.0, r.w) / 2 }
+        r.y = if r.y >= old.top { new.top + r.y - old.top } else { less(new.top, old.top - r.y) }
+        r = settle(taken, r, aw, ah)
+        taken.push(r)
+        out.push(Spot { name: s.name.clone(), r })
+    }
+    out
+}
+
+/// What is seen becomes what is written, before a person changes it on a screen of another size.
+fn Desk.take_page(mut d: Desk) {
+    if d.narrow() {
+        // What a phone keeps is the page it would have when it is turned.
+        if d.glass.spots.len() == 0 { d.glass.page = (WIDE, larger(d.glass_area().h, 20)) }
+        return
+    }
+    let a = d.glass_area()
+    if d.glass.page == (a.w, a.h) { return }
+    d.glass.spots = turn_page(d.glass.spots, d.glass.page, a.w, a.h)
+    d.glass.page = (a.w, a.h)
+}
+
+/// The size new places are worked out for.
+fn Desk.page_size(d: Desk) -> (u64, u64) {
+    let a = d.glass_area()
+    if !d.narrow() { (a.w, a.h) } else if d.glass.page.0 > 0 && d.glass.spots.len() > 0 { d.glass.page } else { (larger(a.w, WIDE), larger(a.h, 20)) }
+}
+
+/// Where something new goes on this device.
+pub fn Desk.new_spot(d: Desk, name: str, w: u64, h: u64, grows: bool) -> Rect {
+    let (aw, ah) = d.page_size()
+    page_spot(d.others_of(name), w, h, grows && !d.narrow(), aw, ah)
+}
+
+/// A thing let go within two cells of a column or of a neighbour's top edge meant that line.
+pub fn line_up(r: Rect, others: Vec<Rect>, aw: u64, ah: u64) -> Rect {
+    let c = page_columns(aw, ah)
+    let xs = c.sides.clone()
+    if c.mid.w > 0 { xs.push(c.mid.x) }
+    let ys: Vec<u64> = [c.top]
+    for o in others { ys.push(o.y) }
+    let to = r
+    let near: u64 = 3
+    for x in xs {
+        let far = less(x, r.x) + less(r.x, x)
+        if far < near && x + r.w <= aw {
+            near = far
+            to.x = x
+        }
+    }
+    for y in ys { if less(y, r.y) + less(r.y, y) == 1 && y + r.h <= ah { to.y = y } }
+    to
+}
+
+/// Makes the page again. With a widget in focus that one becomes the large one, and only what stood
+/// there moves; at the prompt everything gets a new place, in the order it came.
+pub fn Desk.arrange(mut d: Desk) {
+    d.sync()
+    d.go(0)
+    if d.narrow() {
+        d.say("This screen shows one column, so there is nothing to arrange.")
+        return
+    }
+    if d.glass.spots.len() == 0 { return }
+    d.take_page()
+    let a = d.glass_area()
+    let c = page_columns(a.w, a.h)
+    let had = d.glass.spots.clone()
+    let first = if d.on_glass(d.glass.focus) { d.glass.focus.clone() } else { "" }
+    let alone = first != "" && c.mid.w > 0
+    // The large one now, which also stays the large one when everything is arranged.
+    let mid = ""
+    for s in had { if mid == "" && s.r.w == c.mid.w && s.r.x == c.mid.x && c.mid.w > 0 { mid = s.name.clone() } }
+    if first == "" { first = mid.clone() }
+    if first == "" { first = had[0].name.clone() }
+    let taken: Vec<Rect> = [g.r for g in d.guest_spots()]
+    let to: Vec<Spot> = []
+    let large = d.arranged(first, page_spot(taken, d.size_of(first).0, d.size_of(first).1, d.grows(first), a.w, a.h))
+    taken.push(large.r)
+    to.push(move large)
+    if alone { for s in had { if s.name != first && s.name != mid && clear_of(s.r, taken, 0, 0) {
+        taken.push(s.r)
+        to.push(s.clone())
+    } } }
+    for s in had {
+        let there = false
+        for x in to { if x.name == s.name { there = true } }
+        if there { continue }
+        let (w, h) = if s.name == mid { d.size_of(s.name) } else { (s.r.w, s.r.h) }
+        let r = page_spot(taken, w, h, false, a.w, a.h)
+        taken.push(r)
+        to.push(Spot { name: s.name.clone(), r })
+    }
+    // The file keeps its order, which is also the order of Tab and of the column on a phone.
+    for s in mut d.glass.spots { for x in to { if x.name == s.name { s.r = x.r } } }
+    d.put_layout("you", if alone { "put $first in the middle" } else { "tidied up the screen" })
+    d.stale = true
+}
+
+fn Desk.arranged(d: Desk, name: str, r: Rect) -> Spot { Spot { name: name.clone(), r } }
+fn Desk.size_of(d: Desk, name: str) -> (u64, u64) { if d.live_at(name) is .Some(i) { wanted(d.glass.live[i].w) } else { (40, 6) } }
+fn Desk.grows(d: Desk, name: str) -> bool { if d.live_at(name) is .Some(i) { gets_better(d.glass.live[i].w) } else { false } }
+
+// Tools
+
+/// Nobody reads lines longer than this with ease, and below the other a terminal is no use.
+const SHEET_MOST: u64 = 120
+const SHEET_LEAST: u64 = 70
+
+/// Which of `n` tools are in sight while number `at` is used, and where: side by side and all as tall.
+/// Who has no room isn't made smaller, it waits, and the top row has its name.
+pub fn sheets(n: u64, at: u64, area: Rect) -> Vec<(u64, Rect)> {
+    let out: Vec<(u64, Rect)> = []
+    if n == 0 { return out }
+    let fits = smaller(larger(area.w / SHEET_LEAST, 1), n)
+    let w = smaller(area.w / fits, SHEET_MOST)
+    let first = smaller(at / fits * fits, n - fits)
+    let x = (area.w - fits * w) / 2
+    let air: u64 = if area.h > 34 { 1 } else { 0 }
+    for k in 0..fits { out.push((first + k, Rect { x: area.x + x + k * w, y: area.y + air, w, h: less(area.h, 2 * air) })) }
+    out
+}
+
+/// A place in the top row: the glass, or the tools that are open together, by their names.
+pub struct Room { space: u64, name: str, x: u64, w: u64 }
+
+const ROOMS_AT: u64 = 9
+
+fn Win.short(w: Win) -> str {
+    if w.kind is .Agent | .Ledger | .Monitor { return easy_title(w.kind, w.title) }
+    let at = w.title.rfind("/") ?? w.title.len()
+    let name = if at + 1 < w.title.len() { w.title[at + 1..w.title.len()].clone() } else { w.title.clone() }
+    clipped(name, 16)
+}
+
+/// Nothing while only the glass is in use.
+pub fn Desk.rooms(d: Desk) -> Vec<Room> {
+    let out: Vec<Room> = []
+    if d.narrow() || !d.shows_spaces() { return out }
+    let x = ROOMS_AT
+    for s in 0..SPACES {
+        let names: Vec<str> = if s == 0 { ["home"] } else { [] }
+        let more: u64 = 0
+        for v in d.wins { if v.space == s { if names.len() < 2 { names.push(v.short()) } else { more += 1 } } }
+        if names.len() == 0 && s != d.space { continue }
+        let name = if names.len() == 0 { "empty" } else { std.text.join(names, ", ") }
+        if more > 0 { name.push(" +$more") }
+        let w = columns(name)
+        if x + w + 30 > d.grid.w { break }
+        out.push(Room { space: s, name: move name, x, w })
+        x += w + 3
+    }
+    out
+}
+
+fn Desk.draw_rooms(mut d: Desk, t: Theme) {
+    for r in d.rooms() {
+        let on = r.space == d.space
+        let _ = d.grid.text(r.x, 0, r.name, if on { t.fg } else { t.dim }, t.bg, r.w)
+        if on && head_has(r.name) {
+            let a = art(.Head, Rect { x: r.x, y: 0, w: r.w, h: 1 }, t.fg, t.bg)
+            a.text = r.name.clone()
+            a.a = t.hot.to_i64()
+            d.grid.add_art(move a)
+        }
+    }
+}
+
+/// Where the devices in the top row may begin.
+fn Desk.bar_left(d: Desk) -> u64 {
+    if !d.shows_spaces() { return 8 }
+    if d.narrow() { return 8 + SPACES * d.space_wide() }
+    let end: u64 = 8
+    for r in d.rooms() { end = r.x + r.w + 2 }
+    end
+}
+
+/// The time in the top row, and the day where there is room for it.
+fn Desk.bar_time(d: Desk) -> str {
+    if d.grid.w < 100 { return d.settle_clock() }
+    let e = d.env()
+    "${w_clock("DDD D MMM", w_date(w_seconds(e.utc), e.zone))}   ${d.settle_clock()}"
+}

@@ -27,12 +27,14 @@ pub struct WView {
     snap: bool
     /// When it was drawn, to know when a clock in it is out of date.
     secs: i64, zone: i64
+    /// On a wide screen, see `on_wide`.
+    wide: bool
 }
 
 pub fn WView.new() -> WView {
     WView {
         at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0
-        scroll: 0, tall: 0, snap: true, secs: 0, zone: 0
+        scroll: 0, tall: 0, snap: true, secs: 0, zone: 0, wide: false
     }
 }
 
@@ -169,10 +171,14 @@ fn w_big_width(chars: Vec<u32>) -> u64 {
     less(n, 1)
 }
 
+/// Marks large words that may take three times the size: on a wide screen, when the rest still fits.
+const W_HUGE: i64 = 3
+
 /// Large letters at double size, at single size, or 0 for plain text.
 fn w_scale(it: WItem, w: u64, mode: u64) -> u64 {
     let n = w_big_width(it.chars)
     if n == 0 || mode >= 6 || n > w { return 0 }
+    if mode == 0 && it.part == W_HUGE && n * 3 <= w { return 3 }
     if mode == 0 && n * 2 <= w { 2 } else { 1 }
 }
 
@@ -266,7 +272,7 @@ fn w_tall(it: WItem, w: u64, mode: u64) -> u64 {
         .Say => {
             if it.role == "big" {
                 let s = w_scale(it, w, mode)
-                if s > 0 { return if s == 2 { 5 } else { 3 } }
+                if s > 0 { return 5 * s / 2 + s % 2 }
                 if w_alone(it, w, mode) { return 3 }
             }
             if mode >= 5 { return 1 }
@@ -300,7 +306,7 @@ fn w_air(items: Vec<WItem>, i: u64, w: u64, mode: u64) -> u64 {
     let a = items[i - 1]
     let b = items[i]
     if a.does == .Gap || b.does == .Gap || a.does == .Line || b.does == .Line { return 0 }
-    let art = a.does == .Dots || b.does == .Dots || a.does == .Say && a.role == "big" && w_scale(a, w, mode) == 2
+    let art = a.does == .Dots || b.does == .Dots || a.does == .Say && a.role == "big" && w_scale(a, w, mode) >= 2
     let keys = w_keys(a) && w_keys(b) || a.does == .Input && b.does != .Input && b.does != .Check
     if art || keys || w_control(a) != w_control(b) { 1 } else { 0 }
 }
@@ -584,8 +590,9 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             if it.role == "big" {
                 let s = w_scale(it, w, mode)
                 if s > 0 {
-                    w_paint_big(mut g, it.chars, x, y, s, t)
-                    let a = art(.Big, Rect { x, y, w, h: 5 * s / 2 + s % 2 }, t.fg, t.panel)
+                    let own = 5 * s / 2 + s % 2
+                    w_paint_big(mut g, it.chars, x, y + less(h, own) / 2, s, t)
+                    let a = art(.Big, Rect { x, y, w, h: std.num.max(h, own) }, t.fg, t.panel)
                     a.text = w_str(it.chars, 0, it.chars.len())
                     g.add_art(move a)
                     return
@@ -725,10 +732,17 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     let h = v.at.h
     let mode: u64 = 0
     let tall: u64 = 0
+    let huge = v.wide && w >= 52
+    if huge { for it in mut items { if it.role == "big" { it.part = W_HUGE } } }
     loop {
         tall = 0
         for i in 0..items.len() { tall += w_tall(items[i], w, mode) + w_air(items, i, w, mode) }
         if tall <= h || mode >= 6 { break }
+        if huge {
+            huge = false
+            for it in mut items { if it.role == "big" { it.part = 0 } }
+            continue
+        }
         mode += 1
     }
     // It has to scroll anyway, so large letters may stay.
@@ -737,6 +751,17 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
         tall = 0
         for i in 0..items.len() { tall += w_tall(items[i], w, mode) + w_air(items, i, w, mode) }
     }
+    // The first large words get the rows that are left, as many as their width can fill.
+    let extra: u64 = 0
+    let grand = items.len()
+    if huge && mode == 0 && tall < h { for i in 0..items.len() {
+        if grand < items.len() || items[i].role != "big" { continue }
+        let n = w_big_width(items[i].chars)
+        if n == 0 { continue }
+        grand = i
+        extra = std.num.min(h - tall, less(std.num.min(w * 4 / n, 14), w_tall(items[i], w, mode)))
+    } }
+    tall += extra
     let graphs: u64 = 0
     for it in items { if it.does == .Spark { graphs += 1 } }
     let more: u64 = if graphs > 0 { std.num.min(less(h, tall) / graphs, 3) } else { 0 }
@@ -749,7 +774,7 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     for i in 0..items.len() {
         let it = items[i]
         y += w_air(items, i, w, mode)
-        let own = w_tall(it, w, mode) + (if it.does == .Spark { more } else { 0 })
+        let own = w_tall(it, w, mode) + (if it.does == .Spark { more } else if i == grand { extra } else { 0 })
         w_paint(mut g, mut v, it, 0, y, w, own, mode)
         y += own
     }

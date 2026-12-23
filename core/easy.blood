@@ -1,0 +1,420 @@
+/// What a mouse, a finger or a plain sentence can do on a wide screen. Everything is reached this way:
+/// the foot of the screen says in ordinary words what can be done now, and each word is a button. The
+/// keys stand beside them for who likes them, and nothing needs one. Narrow screens have their own ways.
+namespace heme
+
+/// A word at the foot that can be pressed. `key` does the same.
+pub struct Button { r: Rect, label: str, key: str, run: str }
+
+fn own_word(label: str, key: str, run: str) -> (str, str, str) { (label.clone(), key.clone(), run.clone()) }
+
+/// Whether a person changed something that undo could take back.
+fn Desk.did_something(d: Desk) -> bool {
+    for e in d.store.log { if e.who != "heme" && e.verb is .Write | .Remove | .Merge { return true } }
+    false
+}
+
+/// What can be done now: the word, its key and what it runs. What matters least comes last, since a
+/// row that is too short loses its end.
+fn Desk.foot_words(d: Desk) -> Vec<(str, str, str)> {
+    if d.narrow() || d.asks_person() { return [] }
+    if d.glass.steer != "" { return [own_word("type here again", "Esc Esc", "here")] }
+    match d.over {
+        .None => {}
+        .Launcher | .Help => { return [own_word("close", "Esc", "esc")] }
+        .Circle => { return d.circle_words() }
+        .Rewind => {
+            let out: Vec<(str, str, str)> = [own_word("earlier", "←", "earlier"), own_word("later", "→", "later"), own_word("close", "Esc", "esc")]
+            if d.pick > 0 { out = [own_word("earlier", "←", "earlier"), own_word("later", "→", "later"), own_word("go back to this", "Enter", "enter"), own_word("close", "Esc", "esc"), own_word(if d.query == "" { "every line" } else { "in short" }, "d", "lines")] }
+            return out
+        }
+        _ => { return [] }
+    }
+    let f9 = d.powers & FAR_MIC == 0
+    if d.space != 0 {
+        let out: Vec<(str, str, str)> = [own_word("home", "Esc", "home")]
+        if d.at(d.focus) is .Some(i) {
+            if d.wins[i].kind == .Files {
+                out.push(own_word("open it", "Enter", "enter"))
+                out.push(own_word("delete it", "x", "x"))
+            }
+            if d.wins[i].kind == .Edit { out.push(own_word("save", "Ctrl S", "save")) }
+            out.push(own_word("close it", if f9 { "F9" } else { "Alt W" }, "close"))
+        }
+        if d.here().len() > 1 { out.push(own_word("the next one", "F6", "next")) }
+        out.push(own_word("find", "F2", "find"))
+        out.push(own_word("help", "F1", "help"))
+        return out
+    }
+    if d.glass.line != "" {
+        let out: Vec<(str, str, str)> = []
+        let does = d.enter_easy()
+        if does != "" { out.push(own_word(does, "Enter", "enter")) }
+        if d.goes_on() != "" { out.push(own_word("finish it", "Tab", "tab")) }
+        out.push(own_word("clear", "Esc", "esc"))
+        return out
+    }
+    if d.glass.making is .Some(_) { return [own_word("stop", "Esc", "esc")] }
+    let focus = d.glass.focus.clone()
+    if d.is_draft(focus) { return [] }
+    if d.guest_at(focus) is .Some(i) {
+        if d.guests.all[i].full { return [] }
+        return [own_word("bigger", "", "bigger"), own_word("smaller", "", "smaller"), own_word("close it", "Super W", "off"), own_word("put it aside", "", "aside"), own_word("done", "Super Esc", "esc")]
+    }
+    if focus != "" {
+        let out: Vec<(str, str, str)> = [own_word("bigger", "", "bigger"), own_word("smaller", "", "smaller"), own_word("change it", "e", "change"), own_word("put it away", if f9 { "F9" } else { "Alt W" }, "off"), own_word("done", "Esc", "esc")]
+        let mid = page_columns(d.glass_area().w, d.glass_area().h).mid
+        let there = if d.place_of(focus) is .Some(r) { less(2 * r.x + r.w, 2 * mid.x + mid.w + 3) == 0 && less(2 * mid.x + mid.w, 2 * r.x + r.w + 3) == 0 } else { true }
+        if mid.w > 0 && !there { out.push(own_word("in the middle", "Alt G", "main")) }
+        if d.link.peers().len() > 0 { out.push(own_word("send it", "", "send")) }
+        return out
+    }
+    // Somebody who needs no explaining gets a quiet row.
+    if d.settle.comfort.explain == 0 { return [] }
+    let out: Vec<(str, str, str)> = [own_word("find", "F2", "find"), own_word("help", "F1", "help")]
+    if d.did_something() { out.push(own_word("undo", "", "undo")) }
+    out.push(own_word("your devices", "Alt C", "circle"))
+    if d.did_something() { out.push(own_word("go back", "F8", "rewind")) }
+    if d.glass_places().len() > 1 { out.push(own_word("tidy up", "Alt G", "tidy")) }
+    out
+}
+
+/// A sentence for the hand, after the words, while there is room.
+fn Desk.foot_says(d: Desk) -> str {
+    if d.over == .Circle && d.link.peers().len() > 0 { return "Press a device to choose it." }
+    if d.over == .None && d.space == 0 && d.glass.line == "" && d.glass.focus != "" && d.on_glass(d.glass.focus) { return "Drag it to move it, or its corner." }
+    ""
+}
+
+/// The columns at each end of the last row that belong to the button to talk.
+fn Desk.beside_talk(d: Desk) -> (u64, u64) {
+    if d.over != .None { return (0, 0) }
+    let left = d.talk_left()
+    (left, less(d.talk_room(), left))
+}
+
+/// Where the words stand. The keys beside them go first when it gets tight.
+pub fn Desk.foot(d: Desk) -> Vec<Button> {
+    let words = d.foot_words()
+    let out: Vec<Button> = []
+    // The button to talk has its own place, but only at home.
+    let (left, right) = d.beside_talk()
+    let x0 = 3 + left
+    let end = less(d.grid.w, 2 + right)
+    let y = less(d.grid.h, 1)
+    let whole = x0
+    for w in words { whole += columns(w.0) + (if w.1 == "" { 0 } else { columns(w.1) + 1 }) + 4 }
+    let keys = whole <= end + 4
+    let air: u64 = if d.grid.w >= 110 { 4 } else { 3 }
+    let x = x0
+    for w in words {
+        let n = columns(w.0) + (if keys && w.1 != "" { columns(w.1) + 1 } else { 0 })
+        if x + n > end { continue }
+        out.push(Button { r: Rect { x, y, w: n, h: 1 }, label: w.0.clone(), key: if keys { w.1.clone() } else { "" }, run: w.2.clone() })
+        x += n + air
+    }
+    out
+}
+
+fn Desk.draw_foot(mut d: Desk, t: Theme) {
+    let y = less(d.grid.h, 1)
+    let x: u64 = 0
+    for b in d.foot() {
+        let n = columns(b.label)
+        let soft = mix(t.line, t.bg, 11)
+        d.grid.add_art(art(.Key, Rect { x: b.r.x, y, w: n, h: 1 }, soft, soft))
+        let _ = d.grid.text(b.r.x, y, b.label, t.fg, t.bg, n)
+        if b.key != "" { let _ = d.grid.text(b.r.x + n + 1, y, b.key, mix(t.dim, t.bg, 11), t.bg, columns(b.key)) }
+        x = b.r.x + b.r.w + 4
+    }
+    let says = d.foot_says()
+    if x > 0 && x + columns(says) + 2 + d.beside_talk().1 <= d.grid.w { let _ = d.grid.text(x, y, says, t.dim, t.bg, columns(says)) }
+}
+
+/// A press on one of the words at the foot. A hand may land one column beside it, or in the row above
+/// while something is open, since nothing else is there.
+fn Desk.foot_tap(mut d: Desk, x: u64, y: u64) -> bool {
+    if y + 1 != d.grid.h && !(y + 2 == d.grid.h && d.over != .None) { return false }
+    for b in d.foot() { if x + 1 >= b.r.x && x <= b.r.x + b.r.w {
+        d.hand(b.run)
+        return true
+    } }
+    false
+}
+
+/// Does what a word at the foot, or a plain sentence, asks for.
+pub fn Desk.hand(mut d: Desk, run: str) {
+    d.stale = true
+    match run {
+        "esc" => d.local_key(ESC, 0)
+        "enter" => d.local_key(ENTER, 0)
+        "tab" => d.local_key(TAB, 0)
+        "save" => d.local_key('s', CTRL)
+        "x" => d.local_key('x', 0)
+        "earlier" => d.local_key(LEFT, 0)
+        "later" => d.local_key(RIGHT, 0)
+        "lines" => d.local_key('d', 0)
+        "home" => {
+            d.over = .None
+            d.go(0)
+            d.focus_on("")
+        }
+        "next" => d.next(1)
+        "close" => d.close_focused()
+        "find" => d.launch()
+        "help" => { d.over = .Help }
+        "circle" => { d.over = .Circle }
+        "rewind" => d.open_rewind()
+        "undo" => {
+            let out: Vec<Line> = []
+            d.shell("undo", mut out)
+            d.glass.answer = move out
+        }
+        "tidy" => {
+            d.focus_on("")
+            d.arrange()
+        }
+        "main" => d.arrange()
+        "bigger" => d.grow(true)
+        "smaller" => d.grow(false)
+        "change" => d.begin_change()
+        "off" => {
+            let name = d.glass.focus.clone()
+            d.take_off(name)
+        }
+        "aside" => { if d.guest_at(d.glass.focus) is .Some(i) { d.guest_aside(i) } }
+        "send" => {
+            // The menu of places to send it to opens above the word.
+            let name = d.glass.focus.clone()
+            let x: u64 = 60
+            for b in d.foot() { if b.run == "send" { x = b.r.x + 4 } }
+            d.open_menu(name, x, less(d.grid.h, d.link.peers().len() + 5))
+            d.glass.menu_moves = true
+        }
+        "here" => {
+            d.glass.steer = ""
+            d.glass.esc = false
+            d.say("This keyboard is back here.")
+        }
+        _ => { if !d.circle_hand(run) { d.action(run) } }
+    }
+}
+
+/// The widget in focus about a fifth larger or smaller. When its neighbours leave no room, it goes to
+/// the nearest place that has some; nobody else moves.
+pub fn Desk.grow(mut d: Desk, more: bool) {
+    let name = d.glass.focus.clone()
+    let .Some(r) = d.place_of(name) else { return }
+    if d.narrow() { return }
+    let a = d.glass_area()
+    let others = d.others_of(name)
+    let dw = larger(r.w / 5, 4)
+    let dh = larger(r.h / 5, 2)
+    let (w, h) = if more { (smaller(r.w + dw, a.w), smaller(r.h + dh, a.h)) } else { (larger(less(r.w, dw), LEAST_W), larger(less(r.h, dh), LEAST_H)) }
+    let to = stretch(others, r, w, h, a.w, a.h)
+    if more && (to.w < w || to.h < h) {
+        let far = settle(others, clamp_in(Rect { x: less(r.x, (w - r.w) / 2), y: less(r.y, (h - r.h) / 2), w, h }, a.w, a.h), a.w, a.h)
+        if clear_of(far, others, 0, 0) { to = far }
+    }
+    if to == r {
+        d.say(if more { "There is no room for it to grow. Make something else smaller, or put it away." } else { "It can't get any smaller." })
+        return
+    }
+    d.set_spot(name, to)
+    if d.guest_at(name) is .None { d.put_layout("you", if more { "made $name bigger" } else { "made $name smaller" }) }
+}
+
+// Plain sentences at the prompt
+
+fn said_as(said: str, all: str) -> bool {
+    for x in all.split("|") { if x == said { return true } }
+    false
+}
+
+/// The widget that some words name, or "". "it" is the one in focus, or the one that was kept last.
+fn Desk.meant(d: Desk, words: str) -> str {
+    let s = words.trim()
+    for x in ["the ", "my ", "this "] { if s.starts_with(x) { s = s[x.len()..s.len()].trim() } }
+    if s.ends_with(" widget") { s = s[0..s.len() - 7].trim() }
+    if s == "it" || s == "this" || s == "that" { return d.about() }
+    let name = std.text.join(s.split(" "), "-")
+    if d.has_widget(name) { name } else { "" }
+}
+
+/// What a line means that asks for something the mouse can do too, or "". Only whole sentences about
+/// what is there, so that a wish for something new is never taken for one.
+pub fn Desk.easy_wish(d: Desk, line: str) -> str {
+    if d.narrow() { return "" }
+    let s = lower(line.trim())
+    if s.ends_with(".") || s.ends_with("!") || s.ends_with("?") { s = s[0..s.len() - 1].clone() }
+    if s.starts_with("please ") { s = s[7..s.len()].clone() }
+    if s.len() > 80 { return "" }
+    if said_as(s, "find|search|show everything|what is there") { return "find" }
+    if said_as(s, "help|help me|what can i do|what can you do|how does this work|how do i use this") { return "help" }
+    if said_as(s, "tidy the screen|tidy up the screen|clean up the screen|arrange everything|line everything up") { return "tidy" }
+    if said_as(s, "go back|go back in time|back in time|show me yesterday|what did i change") { return "rewind" }
+    if said_as(s, "devices|my devices|your devices|show my devices|add a device|add another device") { return "circle" }
+    if said_as(s, "home|go home|show my screen") { return "home" }
+    if said_as(s, "terminal|a terminal|open a terminal|open the terminal|command line") { return "term" }
+    if said_as(s, "files|my files|show my files|open my files") { return "files" }
+    if said_as(s, "monitor|how busy is this|how busy are you") { return "monitor" }
+    if said_as(s, "ledger|history|what happened|show everything that happened") { return "ledger" }
+    if said_as(s, "another look|the next look|change the look|change the colours|change the colors|other colours|other colors") { return "theme" }
+    if said_as(s, "turn off|turn it off|switch off|power off|shut down") { return "off" }
+    let part = ""
+    let does = ""
+    for (from_, to, run) in [
+        ("make ", " bigger", "bigger"), ("make ", " larger", "bigger"), ("make ", " smaller", "smaller"), ("make ", " the large one", "main"), ("make ", " the main one", "main")
+        ("move ", " to the middle", "main"), ("put ", " in the middle", "main"), ("move ", " to the left", "left"), ("move ", " to the right", "right"), ("move ", " left", "left"), ("move ", " right", "right")
+        ("move ", " up", "up"), ("move ", " down", "down"), ("take ", " off the screen", "away"), ("take ", " off", "away"), ("take ", " away", "away"), ("put ", " away", "away")
+        ("bring ", " back", "put"), ("take off ", "", "away"), ("take away ", "", "away"), ("put away ", "", "away"), ("hide ", "", "away"), ("close ", "", "away"), ("bring back ", "", "put"), ("show ", "", "put"),
+    ] {
+        if does != "" || s.len() <= from_.len() + to.len() || !s.starts_with(from_) || !s.ends_with(to) { continue }
+        let name = d.meant(s[from_.len()..s.len() - to.len()])
+        if name == "" || run != "put" && !d.on_glass(name) { continue }
+        does = run.clone()
+        part = name.clone()
+    }
+    if does == "" { "" } else { "$does $part" }
+}
+
+/// Carries out what `easy_wish` found.
+fn Desk.easy_do(mut d: Desk, run: str) {
+    let w = shell_words(run)
+    if w.len() < 2 || w[0] == "put" {
+        d.hand(run)
+        return
+    }
+    let name = w[1].clone()
+    if w[0] == "away" {
+        d.take_off(name)
+        return
+    }
+    d.focus_on(name)
+    match w[0] {
+        "left" => d.walk(LEFT)
+        "right" => d.walk(RIGHT)
+        "up" => d.walk(UP)
+        "down" => d.walk(DOWN)
+        _ => d.hand(w[0])
+    }
+}
+
+/// As far as a person means when they say "left": a good step, not one cell.
+fn Desk.walk(mut d: Desk, way: u32) { for _ in 0u64..(if way == LEFT || way == RIGHT { 8 } else { 5 }) { d.move_focused(way, false) } }
+
+/// What Enter does with the line, without words from inside the system.
+fn Desk.enter_easy(d: Desk) -> str {
+    if d.easy_wish(d.glass.line) != "" { return "do it" }
+    match d.meaning(d.glass.line) {
+        .Nothing => ""
+        .Agent => "give it to the helper"
+        .Change => if d.change_of(d.glass.line).1 == "" { "choose it" } else { "change ${d.change_of(d.glass.line).0}" }
+        .Make => if intent(d.glass.line, d.computers(), d.far_id(), []) is .Deed { .. } { "do it" } else { "make it" }
+        _ => "do it"
+    }
+}
+
+// The top row
+
+/// What needs a person now, or what goes on, with its tone and what a press on it runs.
+fn Desk.bar_state(d: Desk) -> (str, u32, str) {
+    let easy = !d.narrow()
+    if d.guest_full() is .Some(i) && d.glass.steered == "" { return ("${clipped(d.guest_label(i), 60)}   Super Esc makes it small", 6, "esc") }
+    if d.glass.steered != "" { return ("${d.glass.steered} is typing here", 6, "") }
+    if d.dream is .Some(m) {
+        if m.phase == .Thinking { return (if easy { "the helper is at work" } else { "agent working" }, 5, "agent") }
+        if m.phase == .Ready { return (if easy { "the helper has a question" } else { "agent waits for you" }, 6, "agent") }
+    }
+    ("", 0, "")
+}
+
+/// Where that stands: before the devices and the time. It has no room beside too many of them.
+fn Desk.bar_state_at(d: Desk) -> Option<Rect> {
+    let n = columns(d.bar_state().0)
+    let left = less(d.grid.w, columns(d.battery_text()) + columns(d.bar_time()) + 2)
+    for c in d.chips() { left = smaller(left, c.x) }
+    if d.chips_more() is .Some(m) { left = m.x }
+    if n == 0 || left <= n + 26 { return .None }
+    .Some(Rect { x: left - n - 2, y: 0, w: n, h: 1 })
+}
+
+/// The name of a tool as anybody would say it.
+fn easy_title(kind: Kind, title: str) -> str {
+    match kind { .Agent => "helper", .Ledger => "what happened", .Monitor => "how busy", _ => title.clone() }
+}
+
+// What the launcher offers
+
+/// Whether what was typed means this one, by its own name or by one of those it is known by.
+fn easy_finds(q: str, name: str, known: str) -> bool { q == "" || fuzzy(q, lower(name)) || known.contains(q) }
+
+/// What everybody may want to do.
+fn Desk.easy_choices(d: Desk, q: str, mut out: Vec<Choice>) {
+    let all: Vec<(str, str, str, str)> = [
+        ("your devices", "Alt C", "circle", "circle of devices phone tablet add connect"), ("go back in time", "F8", "rewind", "rewind time undo history yesterday")
+        ("tidy up the screen", "Alt G", "arrange", "arrange the glass order"), ("what you can do here", "F1", "keys", "help keys mouse keyboard shortcuts"),
+    ]
+    for (n, h, r, known) in all { if easy_finds(q, n, known) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    for (n, h, r) in settle_choices() {
+        let easy = match r { "settle programs" => "the programs you had before", "settle files" => "files on your other devices", "settle setup" => "make it fit you", _ => n.clone() }
+        if easy_finds(q, easy, "$n $h settings") { out.push(Choice { name: easy.clone(), hint: if r == "settle setup" { "a few questions" } else { "" }, run: r.clone() }) }
+    }
+}
+
+/// What is for people who like to see how it works. It comes after everything else.
+fn Desk.inside_choices(d: Desk, q: str, mut out: Vec<Choice>) {
+    let all: Vec<(str, str, str, str)> = [
+        ("a helper for longer jobs", "F4", "agent", "agent ai"), ("files", "Alt F", "files", "files folders"), ("terminal", "F3", "term", "terminal shell command line")
+        ("all that ever happened", "Alt L", "ledger", "ledger log history"), ("how busy this device is", "Alt M", "monitor", "monitor memory speed"),
+    ]
+    for (n, h, r, known) in all { if easy_finds(q, n, known) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+}
+
+// Going back in time, in plain words
+
+/// A file as a person knows it.
+fn Desk.easy_path(d: Desk, path: str) -> str {
+    let at = path.find("/") ?? 0
+    let name = if at > 0 { path[at + 1..path.len()].clone() } else { path.clone() }
+    if path == THEME_FILE { return "the look" }
+    if path == d.glass_file() { return "where things stand" }
+    if path.starts_with("widgets/") { return name }
+    if path.starts_with("state/") { return "what $name remembers" }
+    if path.starts_with("glass/") { return "where things stand on $name" }
+    if path.starts_with("system/") { return "a setting" }
+    path.clone()
+}
+
+/// Who did what, as one would tell it.
+fn Desk.easy_entry(d: Desk, e: Entry) -> str {
+    let who = if e.who == "you" { "You" } else if e.who == "agent" || e.who == "heme" { "Heme" } else { e.who.clone() }
+    if e.note != "" && !e.note.contains("#") { return "$who: ${e.note.replace("on the glass", "on the screen").replace("off the glass", "off the screen")}" }
+    let what = d.easy_path(e.path)
+    match e.verb {
+        .Write => "$who changed $what", .Remove => "$who removed $what", .Merge => "Two devices changed $what, and both were joined", .Rewind => "$who went back in time", .Boot => "$who started"
+        .Grant => "$who allowed something", .Blocked => "Heme stopped something", .Send => "$who sent $what", .Fold => "Heme put old moments away", .Forget => "$who erased something for good"
+    }
+}
+
+/// What going back would mean. One line for each thing, not for each line of its file.
+fn Desk.easy_changes(d: Desk, changes: Vec<Change>) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let small: u64 = 0
+    for c in changes {
+        let what = d.easy_path(c.path)
+        if c.path.starts_with("widgets/") {
+            if c.now is .None { out.push(Row { text: "$what goes, it wasn't made yet", tone: 6 }) }
+            else if c.was is .None { out.push(Row { text: "$what comes back", tone: 3 }) }
+            else { out.push(Row { text: "$what is as it was before", tone: 0 }) }
+        }
+        else if c.path == THEME_FILE { out.push(Row { text: "the look is ${if c.now is .Some(f) { f.text.trim() } else { "the first one" }}", tone: 0 }) }
+        else if c.path == d.glass_file() { out.push(Row { text: "everything stands where it stood", tone: 0 }) }
+        else if c.path.starts_with("state/") || c.path.starts_with("glass/") || c.path.starts_with("system/") { small += 1 }
+        else if c.now is .None { out.push(Row { text: "the file $what goes", tone: 6 }) }
+        else if c.was is .None { out.push(Row { text: "the file $what comes back", tone: 3 }) }
+        else { out.push(Row { text: "the file $what is as it was before", tone: 0 }) }
+    }
+    if small > 0 { out.push(Row { text: if out.len() == 0 { "a few small things are as they were" } else { "and a few small things with it" }, tone: 1 }) }
+    out
+}

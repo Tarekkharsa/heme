@@ -1,0 +1,107 @@
+/// How the tools look on a wide screen: sheets that stand open on the ground, with an edge only around
+/// the one in use, and what matters most written large. What they do is in core/desk.blood.
+namespace heme
+
+/// The frame of a tool. With nothing beside it, it needs no edge to be told apart.
+fn Desk.sheet_frame(mut d: Desk, r: Rect, title: str, on: bool, alone: bool, t: Theme) {
+    let edge = if on && !(alone && !d.narrow()) { t.hot } else { t.line }
+    d.grid.frame(r, title, edge, if on { if d.narrow() { t.hot } else { t.fg } } else { t.dim }, t.panel)
+    if d.narrow() || on && !alone { return }
+    let n = d.grid.art.len()
+    for k in less(n, 2)..n {
+        if d.grid.art[k].kind == .Card { d.grid.art[k].a = 1 }
+        if d.grid.art[k].kind == .Head && on { d.grid.art[k].a = t.hot.to_i64() }
+    }
+}
+
+/// The room inside a tool's frame, with more air when there is enough of it.
+pub fn Desk.sheet_inside(d: Desk, r: Rect) -> Rect { if d.narrow() || r.w < 70 || r.h < 34 { inner(r) } else { Rect { x: r.x + 3, y: r.y + 2, w: r.w - 6, h: r.h - 4 } } }
+
+/// A path with its folder in the background, since the name is what a person looks for.
+fn draw_path(mut g: Grid, x: u64, y: u64, f: File, hit: bool, w: u64, t: Theme, bg: u32) {
+    let at = f.path.rfind("/") ?? 0
+    let folder = if at > 0 { f.path[0..at + 1].clone() } else { "" }
+    let n = g.text(x, y, folder, if hit { t.bg } else { t.dim }, bg, w)
+    let _ = g.text(x + n, y, f.path[folder.len()..f.path.len()], if hit { t.bg } else if f.foreign { t.warn } else { t.fg }, bg, less(w, n))
+}
+
+/// The list at the left and the chosen file beside it, with its name written large.
+fn Desk.draw_file_sheet(mut d: Desk, i: u64, a: Rect, t: Theme, on: bool) {
+    let pick = d.wins[i].pick
+    let n = d.store.files.len()
+    let list = if a.w > 60 { a.w * 2 / 5 } else { a.w }
+    let rows = less(a.h, 1)
+    let top = less(pick + 1, rows)
+    for k in top..smaller(n, top + rows) {
+        let hit = k == pick && on
+        let bg = if hit { t.hot } else { t.panel }
+        d.grid.fill(Rect { x: a.x, y: a.y + k - top, w: list, h: 1 }, 32, t.fg, bg)
+        let f = d.store.files[k].clone()
+        draw_path(mut d.grid, a.x + 1, a.y + k - top, f, hit, less(list, 2), t, bg)
+    }
+    if a.w <= 60 || pick >= n { return }
+    let f = d.store.files[pick].clone()
+    let x = a.x + list + 3
+    let room = less(a.w, list + 3)
+    let at = f.path.rfind("/") ?? 0
+    let name = if at > 0 { f.path[at + 1..f.path.len()].clone() } else { f.path.clone() }
+    let tall: u64 = if a.h > 24 { 3 } else { 1 }
+    d.grid.headline(Rect { x, y: a.y, w: room, h: tall }, name, BIG, 0, t.fg, t.panel)
+    let y = a.y + tall
+    let _ = d.grid.text(x, y, if f.foreign { "came from outside" } else { "${f.text.lines().len()} lines, ${f.text.len()} bytes" }, if f.foreign { t.warn } else { t.dim }, t.panel, room)
+    y += 2
+    for l in f.text.lines() {
+        for p in wrap(l, room) {
+            if y >= a.y + rows { return }
+            d.grid.text_aligned(x, y, room, p, .Auto, t.fg, t.panel)
+            y += 1
+        }
+    }
+}
+
+/// How hard this device works: one large figure, the line behind it, and the facts below.
+fn Desk.draw_pulse(mut d: Desk, a: Rect, t: Theme) {
+    let last = if d.fuel.len() > 0 { d.fuel[d.fuel.len() - 1] } else { 0 }
+    let peak: u64 = 0
+    for v in d.fuel { peak = larger(peak, v) }
+    let y = a.y
+    let tall: u64 = if a.h >= 30 { 6 } else { 3 }
+    d.grid.headline(Rect { x: a.x, y, w: smaller(a.w, 28), h: tall }, "${last * 100 / FUEL}%", BIG, 0, t.fg, t.panel)
+    y += tall
+    let _ = d.grid.text(a.x, y, "busy with what is on the screen", t.cool, t.panel, a.w)
+    y += 2
+    let high: u64 = if a.h >= 30 { 6 } else { 3 }
+    if d.fuel.len() > 1 && peak > 0 {
+        let nums: Vec<i64> = [v.to_i64() for v in d.fuel]
+        w_paint_spark(mut d.grid, nums, a.x, y, a.w, high, t)
+        let c = art(.Curve, Rect { x: a.x, y, w: a.w, h: high }, t.hot, t.panel)
+        c.nums = move nums
+        d.grid.add_art(move c)
+        y += high
+    }
+    let _ = d.grid.text(a.x, y, if peak > 0 { "${peak * 100 / FUEL}% at the most" } else { "Nothing that keeps it busy is running." }, t.dim, t.panel, a.w)
+    y += 2
+    let bytes: u64 = 0
+    for f in d.store.files { bytes += f.text.len() }
+    let up = (d.now - d.born) / 1000
+    let folded = d.store.first()
+    let facts = [
+        ("runs in", d.body.clone()), ("awake", if up < 120 { "$up seconds" } else { "${up / 60} minutes" }), ("drawn", "${d.frames} frames"), ("files", "${d.store.files.len()}, $bytes bytes")
+        ("changes", "${d.store.count()} kept${if folded > 0 { ", $folded put away" } else { "" }}"), ("widgets", "${d.glass.live.len()}, ${d.glass.spots.len()} on the screen"),
+    ]
+    for (k, v) in facts {
+        if y >= a.y + a.h { return }
+        let _ = d.grid.text(a.x, y, k, t.dim, t.panel, 9)
+        let _ = d.grid.text(a.x + 10, y, v, t.fg, t.panel, less(a.w, 10))
+        y += 1
+    }
+    y += 1
+    for l in d.glass.live {
+        let .Some(e) = l.engine else { continue }
+        if y >= a.y + a.h { return }
+        let state = if e.why != "" { "stopped" } else if e.stuck > 45 { "contained" } else { "running" }
+        let pages = if e.vm is .Some(v) { v.pages() } else { 0 }
+        let _ = d.grid.text(a.x, y, "${pad(l.name, 12)} ${pad(state, 10)} ${pages * 64} KB, ${e.refused.len()} refused", if state == "running" { t.good } else { t.warn }, t.panel, a.w)
+        y += 1
+    }
+}

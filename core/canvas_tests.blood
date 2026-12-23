@@ -1,0 +1,365 @@
+/// Tests of the computer's screen: the page, what comes up over it, and that a mouse alone or the
+/// prompt alone reaches everything.
+namespace heme
+
+const PAGE_TALLY: str = "widget tally\nabout Counts\nsize 24 6\nkeep n = 0\n\nshow\n  text \"{n}\"\n"
+
+priv fn page_desk(w: u64, h: u64) -> Desk {
+    let d = Desk.new(w, h, 1_750_000_000_000, "Linux test")
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d
+}
+
+priv fn page_put(mut d: Desk, name: str) {
+    d.store.write(d.time(), "you", "widgets/$name", renamed(PAGE_TALLY, false, name))
+    d.put_on(name)
+}
+
+priv fn page_apart(rs: Vec<Rect>, w: u64, h: u64) -> bool {
+    for i in 0..rs.len() {
+        if rs[i].x + rs[i].w > w || rs[i].y + rs[i].h > h { return false }
+        for j in 0..i { if too_near(rs[i], rs[j], 0, 0) { return false } }
+    }
+    true
+}
+
+priv fn page_text(mut d: Desk) -> str {
+    d.draw()
+    let out = ""
+    for y in 0..d.grid.h {
+        for x in 0..d.grid.w { out.push(char_text(d.grid.cells[y * d.grid.w + x].ch)) }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn page_click(mut d: Desk, x: u64, y: u64) {
+    d.point(0, x, y)
+    d.point(2, x, y)
+}
+
+priv fn page_drag(mut d: Desk, x0: u64, y0: u64, x1: u64, y1: u64) {
+    d.point(0, x0, y0)
+    d.point(1, (x0 + x1) / 2, (y0 + y1) / 2)
+    d.point(1, x1, y1)
+    d.point(2, x1, y1)
+}
+
+/// In the middle column of a page of 144 by 41, on the line where things begin.
+priv fn page_middle(r: Rect) -> bool {
+    let c = page_columns(144, 41)
+    let a = 2 * r.x + r.w
+    let b = 2 * c.mid.x + c.mid.w
+    less(a, b) + less(b, a) <= 3 && r.y == c.top
+}
+
+/// Presses the word at the foot that says this. False when it isn't there.
+priv fn page_press(mut d: Desk, label: str) -> bool {
+    for b in d.foot() { if b.label == label {
+        page_click(mut d, b.r.x + 1, b.r.y)
+        return true
+    } }
+    false
+}
+
+/// There is a way on for the mouse, on the screen, and no two of its words touch.
+priv fn page_foot(d: Desk) -> bool {
+    let end: u64 = 0
+    for b in d.foot() {
+        if b.r.x <= end || b.r.x + b.r.w > d.grid.w { return false }
+        end = b.r.x + b.r.w
+    }
+    end > 0
+}
+
+priv fn page_say(mut d: Desk, s: str) {
+    for c in s.chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+}
+
+test "canvas: the page is composed, and nothing on it ever covers anything" {
+    for (w, h) in [(144u64, 41u64), (256, 68), (120, 30), (80, 20), (76, 14), (200, 24)] {
+        let rs: Vec<Rect> = []
+        for k in 0u64..7 {
+            let r = page_spot(rs, 28, 6, k == 0, w, h)
+            if !clear_of(r, rs, 0, 0) { break }
+            rs.push(r)
+            assert page_apart(rs, w, h)
+        }
+        assert rs.len() >= 3
+    }
+    // The first that gets better by it is the large one in the middle, and its neighbours begin on its line.
+    let first = page_spot([], 40, 9, true, 144, 41)
+    let mid = page_columns(144, 41).mid
+    assert first.x == mid.x && first.w == mid.w
+    let next = page_spot([first], 30, 9, false, 144, 41)
+    assert next.y == first.y
+}
+
+test "canvas: what is there stays where it is when something is added" {
+    let d = page_desk(144, 45)
+    page_put(mut d, "one")
+    page_put(mut d, "two")
+    let had = d.glass.spots.clone()
+    page_put(mut d, "three")
+    for s in had { let .Some(r) = d.place_of(s.name) else { assert false; return }
+        assert r == s.r }
+    // Also what a person put somewhere odd.
+    d.set_spot("two", Rect { x: 91, y: 27, w: 24, h: 6 })
+    d.put_layout("you", "moved two")
+    page_put(mut d, "four")
+    assert d.place_of("two") == Option<Rect>.Some(Rect { x: 91, y: 27, w: 24, h: 6 })
+}
+
+test "canvas: a layout says for which page it was made, and old ones still count" {
+    let spots = [Spot { name: "one", r: Rect { x: 10, y: 5, w: 24, h: 6 } }]
+    let text = write_page((144, 41), spots.to_vec())
+    assert read_page(text) == (144, 41) && read_spots(text).len() == 1
+    assert read_page("one 10 5 24 6\n") == (0, 0)
+    assert read_page("page x 3\n") == (0, 0) && read_page("page 99999999999999999999 3") == (0, 0)
+    // The same page on another size keeps everything on it and apart.
+    for (w, h) in [(256u64, 68u64), (120, 30)] {
+        let rs = [s.r for s in turn_page([Spot { name: "one", r: Rect { x: 42, y: 8, w: 60, h: 12 } }, Spot { name: "two", r: Rect { x: 104, y: 8, w: 36, h: 12 } }], (144, 41), w, h)]
+        assert rs.len() == 2 && page_apart(rs, w, h)
+    }
+}
+
+test "canvas: tidying up gives everything a place again and undo takes it back" {
+    let d = page_desk(144, 45)
+    for n in ["one", "two", "three"] { page_put(mut d, n) }
+    d.set_spot("two", Rect { x: 91, y: 27, w: 24, h: 6 })
+    d.put_layout("you", "moved two")
+    d.hand("tidy")
+    assert d.place_of("two") != Option<Rect>.Some(Rect { x: 91, y: 27, w: 24, h: 6 })
+    assert page_apart([s.r for s in d.glass.spots], 144, 41)
+    d.hand("undo")
+    d.sync()
+    assert d.place_of("two") == Option<Rect>.Some(Rect { x: 91, y: 27, w: 24, h: 6 })
+    d.focus_on("three")
+    d.arrange()
+    let .Some(r) = d.place_of("three") else { assert false; return }
+    assert page_middle(r)
+}
+
+test "canvas: a mouse alone moves, sizes, puts away and brings back" {
+    let d = page_desk(144, 45)
+    page_put(mut d, "one")
+    d.focus_on("")
+    let .Some(r) = d.place_of("one") else { assert false; return }
+    // Anywhere on it, not only at its name.
+    page_drag(mut d, r.x + 5, r.y + 1 + 3, r.x + 25, r.y + 1 + 13)
+    let .Some(to) = d.place_of("one") else { assert false; return }
+    assert to.x > r.x + 10 && to.y > r.y + 5 && to.w == r.w
+    // A hand that trembles by one cell has clicked.
+    d.point(0, to.x + 5, to.y + 1 + 3)
+    d.point(1, to.x + 6, to.y + 1 + 3)
+    d.point(2, to.x + 6, to.y + 1 + 3)
+    assert d.place_of("one") == Option<Rect>.Some(to) && d.glass.focus == "one"
+    assert page_press(mut d, "bigger")
+    let .Some(more) = d.place_of("one") else { assert false; return }
+    assert more.w > to.w && more.h > to.h
+    assert page_press(mut d, "smaller")
+    let .Some(back) = d.place_of("one") else { assert false; return }
+    assert back.w < more.w && back.h < more.h
+    page_drag(mut d, back.x + back.w - 1, back.y + back.h, back.x + back.w + 7, back.y + back.h + 2)
+    let .Some(wide) = d.place_of("one") else { assert false; return }
+    assert wide.w == back.w + 8 && wide.h == back.h + 2
+    assert page_press(mut d, "in the middle")
+    let .Some(mid) = d.place_of("one") else { assert false; return }
+    assert page_middle(mid)
+    assert page_press(mut d, "put it away") && !d.on_glass("one")
+    assert page_press(mut d, "undo")
+    d.sync()
+    assert d.on_glass("one")
+    d.take_off("one")
+    assert page_press(mut d, "find") && d.over == .Launcher
+    let b = find_box(d.grid)
+    page_click(mut d, b.x + 6, b.y + d.launcher_rows().0)
+    assert d.over == .None && d.on_glass("one")
+}
+
+test "canvas: a mouse alone opens and closes everything" {
+    for (w, h) in [(144u64, 45u64), (80, 24)] {
+        let d = page_desk(w, h)
+        page_put(mut d, "one")
+        d.focus_on("")
+        for (word, over) in [("find", Over.Launcher), ("help", Over.Help), ("your devices", Over.Circle), ("go back", Over.Rewind)] {
+            assert page_press(mut d, word) && d.over == over
+            d.draw()
+            assert page_press(mut d, "close") && d.over == .None
+        }
+        // Every line of the launcher can be got to and chosen, also those out of sight.
+        d.launch()
+        let c = d.choices()
+        let b = find_box(d.grid)
+        let (skip, rows) = d.launcher_rows()
+        for _ in 0u64..12 { page_click(mut d, b.x + 4, b.y + skip + rows) }
+        assert d.over == .Launcher && d.pick + 1 == c.len()
+        page_click(mut d, b.x + 4, b.y + skip - 1)
+        assert d.over == .Launcher && d.pick + 1 < c.len()
+        d.over = .None
+        d.action("files")
+        d.action("term")
+        assert d.space != 0 && page_press(mut d, "close it") && page_press(mut d, "home") && d.space == 0
+        // The names in the top row go there too.
+        let rooms = d.rooms()
+        assert rooms.len() == 2 && rooms[0].name == "home"
+        page_click(mut d, rooms[1].x + 1, 0)
+        assert d.space == rooms[1].space
+    }
+}
+
+test "canvas: a press on the time line looks at that moment, and one more goes back" {
+    let d = page_desk(144, 45)
+    for n in ["one", "two", "three"] { page_put(mut d, n) }
+    d.focus_on("")
+    d.sync()
+    assert page_press(mut d, "go back")
+    let p = past_parts(d.grid)
+    page_click(mut d, p.line.x, p.line.y + 1)
+    assert d.pick == d.oldest_pick()
+    let text = page_text(mut d)
+    assert text.contains("If you go back:") && !text.contains("widget tally") && !text.contains("glass/")
+    assert page_press(mut d, "every line") && page_text(mut d).contains("widgets/")
+    assert page_press(mut d, "go back to this") && d.over == .None
+    d.sync()
+    assert !d.on_glass("one")
+    assert page_press(mut d, "undo")
+    d.sync()
+    assert d.on_glass("one")
+}
+
+test "canvas: the prompt alone reaches everything in plain words" {
+    let d = page_desk(144, 45)
+    for n in ["one", "big-two"] { page_put(mut d, n) }
+    d.focus_on("")
+    let .Some(r) = d.place_of("big-two") else { assert false; return }
+    page_say(mut d, "make the big two bigger")
+    let .Some(to) = d.place_of("big-two") else { assert false; return }
+    assert to.w > r.w
+    d.focus_on("")
+    page_say(mut d, "move the big two to the middle.")
+    let .Some(mid) = d.place_of("big-two") else { assert false; return }
+    assert page_middle(mid)
+    page_say(mut d, "put it away")
+    assert !d.on_glass("big-two")
+    page_say(mut d, "bring back big two")
+    assert d.on_glass("big-two")
+    for (words, over) in [("help", Over.Help), ("find", Over.Launcher), ("my devices", Over.Circle), ("go back in time", Over.Rewind)] {
+        d.over = .None
+        d.focus_on("")
+        page_say(mut d, words)
+        assert d.over == over
+    }
+    d.over = .None
+    d.focus_on("")
+    page_say(mut d, "open a terminal")
+    assert d.space != 0
+    // A wish for something new is still one.
+    for s in ["a bigger clock", "make a clock bigger than the other", "move my files left", "hide and seek", "show the weather in Dubai", "a map of my devices", "take a photo off"] { assert d.easy_wish(s) == "" }
+    // A narrow screen keeps its own ways.
+    assert page_desk(44, 40).easy_wish("help") == ""
+}
+
+test "canvas: a new person sees no word from inside the system" {
+    let d = page_desk(144, 45)
+    page_put(mut d, "one")
+    let seen = page_text(mut d)
+    for run in ["find", "help", "circle", "rewind"] {
+        d.hand(run)
+        seen.push(page_text(mut d))
+        d.over = .None
+    }
+    d.launch()
+    for c in d.choices() {
+        seen.push(c.name)
+        seen.push(d.find_says(c))
+    }
+    let low = lower(seen)
+    for word in ["ledger", "kernel", "glass", "widget", "agent"] { assert !low.contains(word) }
+    // What is for makers comes after what is for everybody, and its old names still find it.
+    let all = d.choices()
+    let term = all.len()
+    let devices = all.len()
+    for i in 0..all.len() {
+        if all[i].run == "term" { term = i }
+        if all[i].run == "circle" { devices = i }
+    }
+    assert devices < term && term < all.len()
+    for (q, run) in [("ledger", "ledger"), ("agent", "agent"), ("rewind", "rewind"), ("circle", "circle"), ("theme oxygen", "theme oxygen"), ("setup", "settle setup")] {
+        d.query = q.clone()
+        let hit = false
+        for c in d.choices() { if c.run == run { hit = true } }
+        assert hit
+    }
+}
+
+test "canvas: tools stand side by side while there is room, and the one in use is always seen" {
+    let area = Rect { x: 0, y: 1, w: 144, h: 43 }
+    for at in 0u64..5 {
+        let s = sheets(5, at, area)
+        let seen = false
+        for (k, _) in s { if k == at { seen = true } }
+        assert seen && s.len() == 2 && page_apart([x.1 for x in s], 144, 45)
+    }
+    assert sheets(3, 0, Rect { w: 80, ..area }).len() == 1 && sheets(0, 0, area).len() == 0
+    let one = sheets(1, 0, Rect { w: 256, ..area })
+    assert one[0].1.w <= 120
+}
+
+test "canvas: every overlay draws at every size, with and without a page" {
+    for (w, h) in [(76u64, 14u64), (76, 20), (80, 24), (81, 25), (100, 28), (112, 28), (120, 36), (139, 40), (144, 45), (200, 15), (256, 72), (300, 100)] {
+        for some in [false, true] {
+            let d = page_desk(w, h)
+            if some { for n in ["one", "two"] { page_put(mut d, n) } }
+            for o in [Over.Launcher, Over.Help, Over.Circle, Over.Rewind] {
+                d.over = o
+                d.pick = 0
+                assert page_text(mut d).contains("● heme") && page_foot(d)
+                d.key(DOWN, 0)
+                d.draw()
+                // A press anywhere does no harm.
+                for x in [0u64, w / 3, w / 2, w - 1] { for y in [0u64, h / 2, h - 2] {
+                    d.over = o
+                    page_click(mut d, x, y)
+                    d.draw()
+                } }
+            }
+            d.over = .None
+            for run in ["term", "agent", "files", "ledger", "monitor"] {
+                d.action(run)
+                assert page_text(mut d).contains(" home") && page_foot(d)
+            }
+        }
+    }
+}
+
+test "canvas: the invitation stays black on white and whole" {
+    let d = page_desk(144, 45)
+    d.set_seed([7u8; 32])
+    let out: Vec<Line> = []
+    d.shell("circle new 127.0.0.1:7700", mut out)
+    d.over = .Circle
+    d.draw()
+    let .Some(q) = qr(d.link.invitation()) else { assert false; return }
+    let g = Grid.new(q.n + 8, (q.n + 9) / 2)
+    draw_qr(mut g, q, 0, 0)
+    // It is on the screen cell for cell, and no picture lies over it.
+    let found = false
+    for y in 0..d.grid.h - g.h { for x in 0..d.grid.w - g.w {
+        if found || d.grid.cells[y * d.grid.w + x].ch != 0x2580 || d.grid.cells[y * d.grid.w + x].fg != 0xFFFFFF { continue }
+        let same = true
+        for k in 0..g.w * g.h { if same && d.grid.cells[(y + k / g.w) * d.grid.w + x + k % g.w] != g.cells[k] { same = false } }
+        if !same { continue }
+        found = true
+        // What lies under a cover is gone.
+        let over = false
+        for a in d.grid.art {
+            let both = rect_both(a.seen(d.grid.w, d.grid.h), Rect { x, y, w: g.w, h: g.h })
+            if both.w > 0 && both.h > 0 { over = a.kind != .Cover }
+        }
+        assert !over
+    } }
+    assert found
+}

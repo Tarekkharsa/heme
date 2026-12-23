@@ -1,0 +1,725 @@
+/// What comes up over the page on a wide screen: finding something, the keys, the devices around this
+/// one, and going back in time. None of them is a box. The page makes room, one thing is written large,
+/// and the rest stands around it with air. Narrow screens keep the panels of core/draw.blood.
+namespace heme
+
+/// The page steps back: bare ground below the top row.
+fn Desk.make_room(mut d: Desk, t: Theme) {
+    let w = d.grid.w
+    d.grid.fill(Rect { x: 0, y: 1, w, h: less(d.grid.h, 1) }, 32, t.fg, t.bg)
+}
+
+/// Words in one of the two display faces, `r.h` rows high; without pixels they are one plain line in
+/// the middle row of `r`. `side` is 0 for the left, 1 for the middle and 2 for the right.
+pub fn Grid.headline(mut g: Grid, r: Rect, words: str, face: u64, side: u64, fg: u32, bg: u32) {
+    if r.w == 0 || r.h == 0 || words == "" { return }
+    let n = smaller(columns(words), r.w)
+    let x = if side == 0 { r.x } else if side == 1 { r.x + (r.w - n) / 2 } else { r.x + r.w - n }
+    let _ = g.text(x, r.y + (r.h - 1) / 2, words, fg, bg, n)
+    // A letter these faces don't have leaves the words as they are.
+    for c in words.chars() { if letter(face, capital(c)) is .None { return } }
+    let a = art(.Title, r, fg, bg)
+    a.text = words.clone()
+    a.a = face.to_i64()
+    a.b = side.to_i64()
+    g.add_art(move a)
+}
+
+/// A lit thing in cells, and dots of light over it where there are pixels.
+fn Grid.lit_thing(mut g: Grid, r: Rect, name: str, turn: i64, loud: u32, t: Theme, bg: u32) {
+    let dots = lit_dots(if turn >= 0 { "ball" } else { name })
+    if dots.len() == 0 || r.w == 0 || r.h == 0 { return }
+    let n = dots.len()
+    for y in 0..r.h { for x in 0..r.w {
+        let up = dots[y * 2 * n / (r.h * 2)][x * n / r.w] != 32
+        let low = dots[(y * 2 + 1) * n / (r.h * 2)][x * n / r.w] != 32
+        w_halves(mut g, r.x + x, r.y + y, up, low, loud, loud, bg)
+    } }
+    g.add_lit(r, name, turn, Theme { hot: loud, ..t }, bg)
+}
+
+/// The words of a key, with the box of a key around them. Answers how wide it is.
+fn Grid.keycap(mut g: Grid, x: u64, y: u64, words: str, t: Theme, loud: bool) -> u64 {
+    let n = columns(words)
+    if n == 0 { return 0 }
+    g.add_art(art(.Key, Rect { x, y, w: n, h: 1 }, if loud { t.hot } else { t.line }, if loud { mix(t.hot, t.bg, 5) } else { t.panel }))
+    g.text(x, y, words, t.fg, t.bg, n)
+}
+
+// --- finding something
+
+/// Whether there is room for a picture of what is chosen beside the list.
+fn finds_wide(g: Grid) -> bool { g.w >= 112 && g.h >= 28 }
+
+/// The list of the launcher on a wide screen. Its line to type on is in the second row.
+fn find_box(g: Grid) -> Rect {
+    let y = if g.h >= 40 { g.h / 9 } else { 1 }
+    let h = less(g.h, y + (if g.h >= 40 { 5 } else { 2 }))
+    if finds_wide(g) { return Rect { x: (g.w - smaller(g.w - 4, 136)) / 2 + 12, y, w: 54, h } }
+    Rect { x: (g.w - 56) / 2 + 4, y, w: 56, h }
+}
+
+/// Where the picture of what is chosen stands.
+fn find_picture(g: Grid) -> Option<Rect> {
+    if !finds_wide(g) { return .None }
+    let r = find_box(g)
+    let x = r.x + r.w + 8
+    .Some(Rect { x, y: r.y + 3, w: smaller(less(g.w, x + 2), 64), h: less(r.h, 3) })
+}
+
+fn find_group(run: str) -> str {
+    if run.starts_with("put ") || run.starts_with("guest ") { "yours" }
+    else if run.starts_with("say ") { "ideas" }
+    else if run.starts_with("theme ") { "looks" }
+    else if run.starts_with("start ") { "programs" }
+    else if run.starts_with("edit ") { "files" }
+    else if run.starts_with("make ") || run.starts_with("ask ") { "new" }
+    else if run == "close" || run == "off" { "leave" }
+    else if said_as(run, "agent|files|term|ledger|monitor") { "inside" }
+    else { "do" }
+}
+
+fn Desk.draw_find(mut d: Desk, t: Theme) {
+    d.make_room(t)
+    let c = d.choices()
+    let r = find_box(d.grid)
+    let (skip, rows) = d.launcher_rows()
+    d.grid.add_art(art(.Field, Rect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: 1 }, mix(t.hot, t.line, 6), t.panel))
+    d.grid.prompt(r.x + 3, r.y + 1, r.w - 6, "› ", d.query, d.query_back, t.fg, t.hot, t.bg, true)
+    if d.query == "" { let _ = d.grid.text(r.x + 7, r.y + 1, "Find it, or say what you want", t.dim, t.bg, less(r.w, 10)) }
+    let was = ""
+    let last: u64 = 0
+    let first = c.len()
+    for (k, row) in find_lines(d.grid, c, d.pick, rows) {
+        first = smaller(first, k)
+        let hit = k == d.pick
+        let y = r.y + skip + row
+        last = k + 1
+        let bg = if hit { t.hot } else { t.bg }
+        d.grid.fill(Rect { x: r.x + 1, y, w: r.w - 2, h: 1 }, 32, t.fg, bg)
+        let own = columns(c[k].hint)
+        let _ = d.grid.text(r.x + 3, y, clip_words(c[k].name, less(r.w, own + 8)), if hit { t.bg } else { t.fg }, bg, less(r.w, own + 8))
+        let _ = d.grid.text(r.x + less(r.w, own + 3), y, c[k].hint, if hit { t.bg } else { t.dim }, bg, own)
+        // The name of a group stands in the margin, once.
+        let group = find_group(c[k].run)
+        if group != was && r.x > 10 { d.grid.headline(Rect { x: r.x - 10, y, w: 9, h: 1 }, group, HEAD, 2, t.dim, t.bg) }
+        was = move group
+    }
+    if last < c.len() { let _ = d.grid.text(r.x + 3, r.y + skip + rows, "↓ ${c.len() - last} more", t.cool, t.bg, 20) }
+    if first > 0 && first < c.len() { let _ = d.grid.text(r.x + 3, r.y + skip - 1, "↑ $first before", t.cool, t.bg, 20) }
+    if find_picture(d.grid) is .Some(p) { if d.pick < c.len() { d.draw_found(c[d.pick], p, t) } }
+}
+
+/// Which choices are in sight, and in which row of the list. On a tall screen a free row stands
+/// between two groups.
+fn find_lines(g: Grid, c: Vec<Choice>, pick: u64, rows: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let y: u64 = 0
+    let at: u64 = 0
+    for k in 0..c.len() {
+        if k > 0 && g.h >= 36 { if find_group(c[k].run) != find_group(c[k - 1].run) { y += 1 } }
+        if k == pick { at = y }
+        out.push((k, y))
+        y += 1
+    }
+    let top = less(at + 1, rows)
+    let seen: Vec<(u64, u64)> = []
+    for (k, row) in out { if row >= top && row < top + rows { seen.push((k, row - top)) } }
+    seen
+}
+
+fn clip_words(s: str, w: u64) -> str { if columns(s) <= w { s.clone() } else { "${s[0..fit_head(s, less(w, 1))]}…" } }
+
+/// What choosing it does, in one sentence.
+fn Desk.find_says(d: Desk, c: Choice) -> str {
+    let r = c.run
+    if r.starts_with("put ") {
+        if d.live_at(c.name) is .Some(i) { return d.glass.live[i].w.about.clone() }
+        return "It isn't on the screen. This brings it back."
+    }
+    if r.starts_with("say ") { return "Heme makes this, and you see it before you keep it." }
+    if r.starts_with("make ") { return "Makes it from your words, and you see it before you keep it." }
+    if r.starts_with("ask ") { return "A helper works on a copy of your files. You decide what comes of it." }
+    if r.starts_with("theme ") { return "Everything takes on this look, on all your devices." }
+    if r.starts_with("start ") { return "Starts this program in a window of its own." }
+    if r.starts_with("guest ") { return "This program is running." }
+    if r.starts_with("edit ") { return "Opens this file to read and change it." }
+    match r {
+        "term" => "A line for commands, for people who like to type them."
+        "agent" => "Give it a longer job. It works on a copy of your files, and you decide what comes of it."
+        "files" => "Everything you made is a file, and your devices share them."
+        "ledger" => "Every change here, who made it and when."
+        "monitor" => "What this device is doing just now."
+        "circle" => "Your phone, your computers and your watch, and the way in for another one."
+        "rewind" => "Every moment is kept. Look at any of them, and go back if you like."
+        "keys" => "What to say, what to do with the mouse, and the keys that are faster."
+        "arrange" => "Gives everything on the screen a good place again. Undo puts it back."
+        "close" => "Closes what is in use, or puts away what you picked. Nothing is lost."
+        "off" => "Saves everything and stops."
+        "settle files" => "Files that are on your other devices."
+        "settle programs" => "What becomes of the programs you had before."
+        "settle setup" => "A few questions, so that Heme fits you."
+        _ => ""
+    }
+}
+
+/// The chosen one, large, with what it is and how it looks.
+fn Desk.draw_found(mut d: Desk, c: Choice, r: Rect, t: Theme) {
+    let run = c.run
+    let name = if run.starts_with("make ") || run.starts_with("ask ") { d.query.clone() } else if run.starts_with("theme ") { rest(run, 1) } else { c.name.clone() }
+    d.grid.headline(Rect { h: 4, ..r }, name, BIG, 0, t.fg, t.bg)
+    let y = r.y + 5
+    for l in wrap(d.find_says(c), r.w) {
+        let _ = d.grid.text(r.x, y, l, t.dim, t.bg, r.w)
+        y += 1
+    }
+    y += 1
+    let room = Rect { x: r.x, y, w: r.w, h: less(r.y + r.h, y) }
+    if room.h < 4 { return }
+    if run.starts_with("theme ") { if theme_named(rest(run, 1)) is .Some(i) { d.draw_look(i, room) } }
+    else if run.starts_with("put ") {
+        let .Some(i) = d.live_at(c.name) else { return }
+        if d.glass.live[i].w.runs != "" { return }
+        let (w, h) = wanted(d.glass.live[i].w)
+        let q = Rect { w: smaller(w - 2, room.w), h: smaller(h - 2, room.h), ..room }
+        d.picture_of(i, q.w, q.h, false, t)
+        let g = d.glass.live[i].pic.clone()
+        g.on_ground(t)
+        paste(mut d.grid, g, q.x - 1, q.y, 0, Rect { x: q.x - 1, ..q })
+    }
+    else if run.starts_with("say ") || run.starts_with("make ") {
+        // What this device would make of it by itself. A model may make something better.
+        let words = rest(run, 1)
+        if d.found.0 != words { d.found = (words.clone(), d.would_make(words)) }
+        let taken = std.mem.replace(mut d.found.1, .None)
+        let .Some(l) = move taken else { return }
+        let (w, h) = wanted(l.w)
+        let q = Rect { w: smaller(w - 2, room.w), h: smaller(h - 2, room.h), ..room }
+        let env = d.env()
+        picture(mut l, q.w, q.h, false, t, env, [], d.glass.plugins)
+        let g = l.pic.clone()
+        g.on_ground(t)
+        paste(mut d.grid, g, q.x - 1, q.y, 0, Rect { x: q.x - 1, ..q })
+        d.found.1 = .Some(move l)
+    }
+}
+
+/// A widget's picture is made on a card. This puts it on the bare ground.
+fn Grid.on_ground(mut g: Grid, t: Theme) {
+    for c in mut g.cells { if c.bg == t.panel { c.bg = t.bg } }
+    for a in mut g.art { if a.bg == t.panel { a.bg = t.bg } }
+}
+
+/// The widget these words give without a model, tried once and with no rights.
+fn Desk.would_make(d: Desk, words: str) -> Option<LiveWidget> {
+    if words.len() > 400 { return .None }
+    let .Some(m) = make_offline(words, "", d.store.files) else { return .None }
+    if !m.path.starts_with("widgets/") { return .None }
+    let name = m.path[8..m.path.len()].clone()
+    let (w, _, _) = read_widget(name, m.source, false)
+    let .Some(good) = move w else { return .None }
+    if good.runs != "" || good.plugin || trial(good.clone(), d.env(), d.glass.plugins, "") != "" { return .None }
+    .Some(revive(name, m.source, move good, "", d.now))
+}
+
+/// A look in its own colours: its ground, a ball under its light, and words in each.
+fn Desk.draw_look(mut d: Desk, i: u64, r: Rect) {
+    let t = look(i)
+    let box = Rect { w: smaller(r.w, 48), h: smaller(r.h, 14), ..r }
+    d.grid.fill(box, 32, t.fg, t.bg)
+    d.grid.add_art(art(.Cover, box, t.bg, t.bg))
+    let ball = smaller(box.h - 2, 8)
+    if ball >= 3 && box.w > ball * 2 + 20 { d.grid.lit_thing(Rect { x: box.x + 2, y: box.y + (box.h - ball) / 2, w: ball * 2, h: ball }, "ball", -1, t.hot, t, t.bg) }
+    let x = box.x + ball * 2 + 6
+    let y = box.y + less(box.h, 6) / 2
+    for (k, words, c) in [(0u64, "what is said", t.fg), (1, "what is quiet", t.dim), (2, "what is in use", t.hot), (3, "what is new", t.cool), (4, "what went well", t.good), (5, "what needs you", t.warn)] {
+        if y + k < box.y + box.h { let _ = d.grid.text(x, y + k, words, c, t.bg, less(box.x + box.w, x)) }
+    }
+}
+
+// --- what one can do here
+
+const HELP_POINT: [(str, str); 6] = [
+    ("click", "choose it"), ("drag", "move it"), ("its corner", "bigger or smaller"), ("×", "put it away"), ("hold", "its menu"), ("HEME", "find anything"),
+]
+const HELP_KEYS: [(str, str, str); 16] = [
+    ("Alt Space", "F2", "find anything"), ("Tab", "F6", "the next thing"), ("Alt arrows", "", "move it"), ("Shift Alt ← →", "", "size it"), ("Alt G", "", "put it in the middle"), ("e", "", "change it"), ("Alt W", "F9", "put it away"),
+    ("Alt Z", "F8", "go back in time"), ("Alt T", "F5", "the next look"), ("Alt C", "", "your devices"), ("Alt A", "F4", "a helper"), ("Alt F", "F10", "files"), ("Alt Enter", "F3", "terminal"), ("Alt L", "F11", "what happened"),
+    ("Alt M", "F12", "how busy it is"), ("Alt 1 to 5", "F7", "home, then your tools"),
+]
+const HELP_SAID: u64 = 4
+
+/// The three parts: what to say, what to do with the mouse, and the keys. With the rows of each step apart.
+struct Help { head: Option<Rect>, say: Rect, point: Rect, keys: Rect, step: u64 }
+
+fn help_parts(g: Grid) -> Help {
+    let step: u64 = if g.h >= 40 { 2 } else { 1 }
+    if g.w >= 140 && g.h >= 36 {
+        let each = smaller((g.w - 8) / 3, 50)
+        let x = (g.w - 3 * each) / 2 + 2
+        let y = less(g.h, 36) / 3 + 2
+        return Help { head: .Some(Rect { x, y, w: each * 3 - 4, h: 5 }), say: Rect { x, y: y + 8, w: each - 4, h: 14 }, point: Rect { x: x + each, y: y + 8, w: each - 4, h: 18 }, keys: Rect { x: x + 2 * each, y: y + 8, w: each - 2, h: 18 }, step }
+    }
+    let w = smaller(g.w - 4, 104)
+    let x = (g.w - w) / 2
+    let y = less(g.h, 22) / 2 + 1
+    let left = less(w, 41)
+    let air: u64 = if g.h >= 26 { 1 } else { 0 }
+    Help { head: .None, say: Rect { x, y, w: left - 2, h: 6 }, point: Rect { x, y: y + 7 + air, w: left - 2, h: 8 }, keys: Rect { x: x + left, y, w: 41, h: 18 }, step: 1 }
+}
+
+/// Examples that can be pressed, and where they stand.
+fn help_says(g: Grid) -> Vec<(str, Rect)> {
+    let h = help_parts(g)
+    let out: Vec<(str, Rect)> = []
+    for s in short_starters(h.say.w) { if out.len() < HELP_SAID { out.push((s.clone(), Rect { x: h.say.x, y: h.say.y + h.step * (out.len() + 1), w: columns(s), h: 1 })) } }
+    out
+}
+
+fn Desk.draw_keys(mut d: Desk, t: Theme) {
+    d.make_room(t)
+    let h = help_parts(d.grid)
+    let mic = d.powers & FAR_MIC != 0
+    if h.head is .Some(r) { d.grid.headline(r, "Just say what you want", BIG, 0, t.fg, t.bg) }
+    for (r, name) in [(h.say, "Say it"), (h.point, "Point at it"), (h.keys, "Or use keys")] { d.grid.headline(Rect { y: less(r.y, h.step - 1), w: smaller(r.w, 30), h: h.step, ..r }, name, HEAD, 0, t.hot, t.bg) }
+    for (s, r) in help_says(d.grid) { let _ = d.grid.text(r.x, r.y, s, t.cool, t.bg, r.w) }
+    let y = h.say.y + h.step * (HELP_SAID + 1)
+    let more = if mic { "Type it below, or hold F9 and speak. Then say what should be different." } else { "Type it below. Then say what should be different." }
+    if h.step > 1 { for l in wrap(more, h.say.w) {
+        let _ = d.grid.text(h.say.x, y, l, t.dim, t.bg, h.say.w)
+        y += 1
+    } }
+    for i in 0..HELP_POINT.len() {
+        let y = h.point.y + h.step * (i + 1)
+        let _ = d.grid.keycap(h.point.x + 1, y, HELP_POINT[i].0, t, false)
+        let _ = d.grid.text(h.point.x + 14, y, HELP_POINT[i].1, t.dim, t.bg, less(h.point.w, 14))
+    }
+    for i in 0..HELP_KEYS.len() {
+        let y = h.keys.y + h.step + i
+        if y + 1 >= d.grid.h { break }
+        let (key, f, says) = HELP_KEYS[i]
+        let _ = d.grid.text(h.keys.x, y, key, t.fg, t.bg, 14)
+        // With a microphone F9 is for talking.
+        if !(f == "F9" && mic) { let _ = d.grid.text(h.keys.x + 15, y, f, t.cool, t.bg, 3) }
+        let _ = d.grid.text(h.keys.x + 20, y, says, t.dim, t.bg, less(h.keys.w, 20))
+    }
+}
+
+// --- the devices around this one
+
+/// A quarter turn in 16 steps, in 256ths.
+const SINES: [i64; 17] = [0, 25, 50, 74, 98, 121, 142, 162, 181, 198, 213, 226, 237, 245, 251, 255, 256]
+fn sine(a: u64) -> i64 {
+    let k = a % 64
+    match a / 16 % 4 { 0 => SINES[k], 1 => SINES[32 - k], 2 => 0 - SINES[k - 32], _ => 0 - SINES[64 - k] }
+}
+/// A place on a ring, `a` 64ths of a turn on from the top, in 256ths of its half width and height.
+pub fn on_ring(a: u64) -> (i64, i64) { (sine(a), 0 - sine(a + 16)) }
+
+/// Where device `k` of `n` stands on the ring in `r`: the middle of its ball.
+fn ring_place(r: Rect, k: u64, n: u64) -> (u64, u64) {
+    // The first one to the right of the top, so that the names of two stand beside each other.
+    let (x, y) = on_ring((k * 64 / larger(n, 1) + (if n == 1 { 12 } else if n == 2 { 16 } else { 6 })) % 64)
+    let rx = (r.w / 2).to_i64()
+    let ry = (r.h / 2).to_i64()
+    ((r.x.to_i64() + rx + rx * x / 256).to_u64(), (r.y.to_i64() + ry + ry * y / 256).to_u64())
+}
+
+const RING_MOST: u64 = 10
+
+/// What a device can do for the others, in short.
+fn peer_can(p: Peer) -> str {
+    let can: Vec<str> = []
+    if p.powers & 1 != 0 { can.push("thinks") }
+    if p.powers & 4 != 0 { can.push("hears") }
+    if p.powers & 16 != 0 { can.push("has hands") }
+    if p.powers & WEB_LEND != 0 { can.push("lends a browser") }
+    std.text.join(can, ", ")
+}
+
+/// The room for the ring and the room for the invitation.
+fn circle_parts(g: Grid, side: u64) -> (Rect, Rect) {
+    // On a very large screen they stay near each other.
+    let wide = smaller(g.w - 4, 168)
+    let all = Rect { x: (g.w - wide) / 2, y: 2, w: wide, h: less(g.h, 3) }
+    if side == 0 { return (all, Rect { h: 0, ..all }) }
+    let right = smaller(larger(side, 40) + 6, all.w)
+    if all.w < right + 38 { return (Rect { h: less(all.h, 5), ..all }, Rect { y: all.y + less(all.h, 5), h: smaller(all.h, 5), ..all }) }
+    (Rect { w: all.w - right, ..all }, Rect { x: all.x + all.w - right, w: right, ..all })
+}
+
+fn Desk.draw_around(mut d: Desk, t: Theme) {
+    d.make_room(t)
+    let code = d.link.invitation()
+    let pic = if code == "" { Option<Qr>.None } else { qr(code) }
+    let side: u64 = if pic is .Some(q) { q.n + 8 } else { 0 }
+    let (a, b) = circle_parts(d.grid, if side == 0 && d.link.in_circle() { 0 } else { larger(side, 40) })
+    d.draw_ring(a, t)
+    let beside = b.x > a.x
+    if !d.link.in_circle() {
+        let x = b.x
+        let y = if beside { b.y + less(b.h, 14) / 2 } else { b.y }
+        if beside { d.grid.headline(Rect { x, y, w: b.w, h: 4 }, "Only this one", BIG, 0, t.fg, t.bg) }
+        if beside { y += 5 }
+        for l in wrap("Your phone, computers and watch can share everything you make. There is no account and nothing to install.", b.w - 2) {
+            let _ = d.grid.text(x, y, l, t.dim, t.bg, b.w)
+            y += 1
+        }
+        if beside { y += 1 }
+        for l in [if d.hub != "" { "Add your first device with the button below." } else { "Say: circle new HOST:PORT, with the address of your hub." }, "Have you one already? Open its invitation here."] {
+            let _ = d.grid.text(x, y, l, t.cool, t.bg, b.w)
+            y += 1
+        }
+        return
+    }
+    let .Some(q) = pic else {
+        if code == "" { let _ = d.grid.text(3, d.grid.h - 1, "The invitation will be here when the hub answers.", t.dim, t.bg, d.grid.w - 4) }
+        return
+    }
+    let tall = (side + 1) / 2
+    let words = wrap("Open this on another device or scan the picture. Whoever has it gets all your files.", less(b.w, 2))
+    let link = wrap(code, less(b.w, 2))
+    let y = b.y
+    if beside && b.h >= tall {
+        let all = tall + 1 + words.len() + link.len()
+        let head: u64 = if b.h >= all + 6 { 4 } else { 0 }
+        y += less(b.h, all + head + (if head > 0 { 1 } else { 0 })) / 2
+        if head > 0 {
+            d.grid.headline(Rect { x: b.x, y, w: b.w, h: head }, "Add a device", BIG, 0, t.fg, t.bg)
+            y += head + 1
+        }
+        draw_qr(mut d.grid, q, b.x, y)
+        y += tall + 1
+    }
+    for l in words {
+        if y < d.grid.h { let _ = d.grid.text(b.x, y, l, t.dim, t.bg, b.w) }
+        y += 1
+    }
+    for l in link {
+        if y < d.grid.h { let _ = d.grid.text(b.x, y, l, t.cool, t.bg, b.w) }
+        y += 1
+    }
+    if (!beside || b.h < tall) && y < d.grid.h { let _ = d.grid.text(b.x, y, "The window is too small for the picture.", t.warn, t.bg, b.w) }
+}
+
+/// The ring in `a`, and how tall the thing in its middle and those on it are.
+fn ring_sizes(a: Rect) -> (Rect, u64, u64) {
+    let big: u64 = if a.h >= 34 && a.w >= 70 { 10 } else if a.h >= 20 { 6 } else { 3 }
+    let small: u64 = if a.h >= 30 { 4 } else if a.h >= 20 { 2 } else { 1 }
+    // Room for the ball above the ring and the name below it.
+    let w = less(smaller(a.w, 104), 24)
+    let room = less(a.h, small + 5)
+    // A row is as tall as two columns are wide, and a ring is round where there is room.
+    let h = smaller(room, larger(w / 2, 9))
+    (Rect { x: a.x + (a.w - w) / 2, y: a.y + small / 2 + 1 + (room - h) / 2, w, h }, big, small)
+}
+
+/// The rooms of the circle as it is now.
+fn Desk.circle_now(d: Desk) -> (Rect, Rect) {
+    let code = d.link.invitation()
+    let side: u64 = if code == "" { 0 } else if qr(code) is .Some(q) { q.n + 8 } else { 0 }
+    circle_parts(d.grid, if side == 0 && d.link.in_circle() { 0 } else { larger(side, 40) })
+}
+
+/// What can be done here, and with the device that was pressed. `query` holds its id.
+fn Desk.circle_words(d: Desk) -> Vec<(str, str, str)> {
+    let out: Vec<(str, str, str)> = []
+    if !d.link.in_circle() { if d.hub != "" { out.push(own_word("add your first device", "n", "start")) } }
+    else if d.query == "me" { out.push(own_word("leave these devices", "", "leave")) }
+    for p in d.link.peers() { if p.id == d.query {
+        if p.here { out.push(own_word("type on ${clip_words(p.name, 20)}", "", "there")) }
+        out.push(own_word("take ${clip_words(p.name, 20)} out", "", "out"))
+    } }
+    out.push(own_word("close", "Esc", "esc"))
+    out
+}
+
+fn Desk.circle_hand(mut d: Desk, run: str) -> bool {
+    if !(run == "start" || run == "leave" || run == "there" || run == "out") { return false }
+    if run == "start" {
+        d.over_key('n')
+        // What it says is already here.
+        if d.over == .Circle { d.glass.answer = [] }
+        return true
+    }
+    let name = ""
+    for p in d.link.peers() { if p.id == d.query { name = p.name.clone() } }
+    if name == "" && run != "leave" { return true }
+    d.query = ""
+    d.over = .None
+    let out: Vec<Line> = []
+    d.shell(if run == "leave" { "circle leave" } else if run == "there" { "steer $name" } else { "circle without $name" }, mut out)
+    d.glass.answer = move out
+    true
+}
+
+/// A press on a device chooses it, and another one lets it go. One that misses does nothing, since what
+/// stands here is for reading and scanning; the word at the foot closes it.
+fn Desk.circle_tap(mut d: Desk, x: u64, y: u64) {
+    let a = d.circle_now().0
+    let (ring, big, small) = ring_sizes(a)
+    let peers = d.link.peers()
+    let n = smaller(peers.len(), RING_MOST)
+    let hit = ""
+    if inside(Rect { x: less(ring.x + ring.w / 2, big), y: less(ring.y + ring.h / 2, big / 2), w: 2 * big, h: big + 2 }, x, y) { hit = "me" }
+    for k in 0..n {
+        let (px, py) = ring_place(ring, k, n)
+        if inside(Rect { x: less(px, 10), y: less(py, small / 2), w: 20, h: small + 2 }, x, y) { hit = peers[k].id.clone() }
+    }
+    if hit != "" { d.query = if d.query == hit { "" } else { hit } }
+}
+
+/// This device in the middle, the others on a ring around it.
+fn Desk.draw_ring(mut d: Desk, a: Rect, t: Theme) {
+    let peers = d.link.peers()
+    let n = smaller(peers.len(), RING_MOST)
+    let (ring, big, small) = ring_sizes(a)
+    let chosen = d.query.clone()
+    let cx = ring.x + ring.w / 2
+    let cy = ring.y + ring.h / 2
+    let c = art(.Ring, ring, if n == 0 { t.line } else { mix(t.fg, t.bg, 5) }, t.bg)
+    d.grid.add_art(move c)
+    let middle = Rect { x: less(cx, big), y: less(cy, big / 2), w: big * 2, h: big }
+    d.grid.lit_thing(middle, "", 2, t.hot, t, t.bg)
+    let y = middle.y + big
+    let r = Rect { x: less(cx, 16), y, w: 32, h: if big == 10 { 2 } else { 1 } }
+    d.grid.headline(r, d.link.name, BIG, 1, if chosen == "me" { t.hot } else { t.fg }, t.bg)
+    d.grid.middle_text(cx, y + r.h, "this device", t.dim, t.bg, 24)
+    for k in 0..n {
+        let p = peers[k]
+        let (x, y) = ring_place(ring, k, n)
+        let ball = Rect { x: less(x, small), y: less(y, small / 2), w: small * 2, h: small }
+        d.grid.lit_thing(ball, "ball", -1, if p.here { t.hot } else { t.dim }, t, t.bg)
+        let name = Rect { x: less(x, 10), y: ball.y + small, w: 20, h: 1 }
+        d.grid.headline(name, clip_words(p.name, 20), HEAD, 1, if p.id == chosen { t.hot } else if p.here { t.fg } else { t.dim }, t.bg)
+        d.grid.middle_text(x, name.y + 1, if p.here { "here" } else { "away" }, if p.here { t.good } else { t.dim }, t.bg, 20)
+        let can = peer_can(p)
+        if can != "" && p.here && small > 1 { d.grid.middle_text(x, name.y + 2, clip_words(can, 24), t.dim, t.bg, 24) }
+    }
+    if peers.len() > n { d.grid.middle_text(cx, a.y + less(a.h, 1), "and ${peers.len() - n} more", t.dim, t.bg, 20) }
+}
+
+fn Grid.middle_text(mut g: Grid, cx: u64, y: u64, s: str, fg: u32, bg: u32, most: u64) {
+    let n = smaller(columns(s), most)
+    let x = smaller(less(cx, n / 2), less(g.w, n))
+    let _ = g.text(x, y, s, fg, bg, n)
+}
+
+// --- going back in time
+
+/// Where the parts of the time line stand: the large time, the page as it was, what is different, and
+/// the line itself.
+struct Past { time: Rect, page: Rect, says: Rect, line: Rect }
+
+fn past_parts(g: Grid) -> Past {
+    let side: u64 = if g.w >= 120 { 8 } else { 3 }
+    let w = g.w - 2 * side
+    let tall: u64 = if g.h >= 36 { 6 } else { 3 }
+    let bars: u64 = if g.h >= 36 { 5 } else { 3 }
+    let line = Rect { x: side, y: less(g.h, bars + 4), w, h: bars }
+    let y = if g.h >= 36 { 4u64 } else { 2 }
+    let room = less(line.y, y + 1)
+    // The page keeps its shape, and the words get at least a third.
+    let pw = smaller(w * 55 / 100, room * g.w / larger(g.h, 1))
+    let page = Rect { x: side + w - pw, y, w: pw, h: room }
+    Past {
+        time: Rect { x: side, y, w: less(w, pw + 4), h: tall }, page
+        says: Rect { x: side, y: y + tall + 1, w: less(w, pw + 4), h: less(room, tall + 1) }, line
+    }
+}
+
+/// How much a change weighs, 1 to 8: a mark on the line is as high.
+fn entry_weight(e: Entry) -> u64 {
+    if !e.verb.moves() { return 1 }
+    if e.verb == .Rewind { return 8 }
+    let n = if e.now is .Some(f) { f.text.len() } else { 0 }
+    let was = if e.was is .Some(f) { f.text.len() } else { 0 }
+    let k: u64 = if e.path.starts_with("widgets/") || e.path.starts_with("plugins/") { 4 } else { 1 }
+    let far = less(n, was) + less(was, n)
+    while far > 24 && k < 8 {
+        far = far / 4
+        k += 1
+    }
+    k
+}
+
+const TICK_TONES: u64 = 8
+fn entry_tone(e: Entry) -> u64 { match e.verb { .Blocked => 4, .Merge => 5, .Rewind | .Forget => 6, .Grant => 3, _ => if e.path.starts_with("state/") || e.path.starts_with("glass/") { 1 } else { 0 } } }
+
+/// The oldest moment on the line, and the newest.
+fn Desk.past_ends(d: Desk) -> (u64, u64) { (larger(d.store.first(), 1), d.store.count()) }
+
+fn past_column(k: u64, ends: (u64, u64), w: u64) -> u64 { less(k, ends.0) * less(w, 1) / larger(less(ends.1, ends.0), 1) }
+
+/// Which moment a tap at column `x` of the line means.
+fn past_at(x: u64, ends: (u64, u64), w: u64) -> u64 {
+    let far = less(ends.1, ends.0)
+    smaller(ends.0 + (x * far + less(w, 1) / 2) / larger(less(w, 1), 1), ends.1)
+}
+
+fn Desk.draw_past(mut d: Desk, t: Theme) {
+    d.make_room(t)
+    let n = d.store.count()
+    if n == 0 { return }
+    let p = past_parts(d.grid)
+    let to = n - smaller(d.pick, n - 1)
+    // Every line of every file is there for who asks for it.
+    let lines = d.query == "lines"
+    let ends = d.past_ends()
+    let e = if d.store.entry(to) is .Some(x) { Option<Entry>.Some(x.to_owned()) } else { Option<Entry>.None }
+    // The time, large, and how far back that is.
+    let at = if e is .Some(x) { x.at } else { 0 }
+    d.grid.headline(p.time, if at > 0 { clock(at) } else { "the first" }, BIG, 0, if d.pick == 0 { t.fg } else { t.hot }, t.bg)
+    let day = if at > 0 { w_clock(if p.says.w < 44 { "DDD, D MMM" } else { "DDDD, D MMMM" }, w_date(w_seconds(at), 0)) } else { "the oldest moment that is kept" }
+    let y = p.says.y
+    let _ = d.grid.text(p.says.x, y, if d.pick == 0 { "$day, now" } else { "$day, ${d.pick} ${if d.pick == 1 { "change" } else { "changes" }} back" }, t.cool, t.bg, p.says.w)
+    y += 1
+    if e is .Some(x) {
+        let what = if !lines { d.easy_entry(x) } else if x.note != "" { "#$to ${x.who}: ${x.note}" } else { "#$to ${x.who}: ${x.verb.word()} ${x.path}" }
+        for l in wrap(what, p.says.w) { if y < p.says.y + 4 {
+            let _ = d.grid.text(p.says.x, y, l, t.fg, t.bg, p.says.w)
+            y += 1
+        } }
+    }
+    let old = d.store.tree_at(to)
+    let rows: Vec<Row> = []
+    let changes = diff_trees(d.store.files, old)
+    if changes.len() == 0 { rows.push(Row { text: if d.pick == 0 { "This is now. Press an earlier moment on the line below, and see how it was." } else { "Everything was the same as now." }, tone: 1 }) } else { rows.push(Row { text: "If you go back:", tone: 1 }) }
+    if lines { for c in changes { change_rows(c, 8, mut rows) } } else {
+        let first = wrap(rows[0].text, p.says.w)
+        rows = [Row { text: r.clone(), tone: 1 } for r in first]
+        for r in d.easy_changes(changes) { for l in wrap(r.text, p.says.w) { rows.push(Row { text: l.clone(), tone: r.tone }) } }
+    }
+    y += 1
+    let end = p.says.y + p.says.h
+    for k in 0..rows.len() {
+        if y + 1 >= end && k + 1 < rows.len() {
+            if y < end { let _ = d.grid.text(p.says.x, y, "… and ${rows.len() - k} lines more", t.dim, t.bg, p.says.w) }
+            break
+        }
+        if y >= end { break }
+        let _ = d.grid.text(p.says.x, y, clip_words(rows[k].text, p.says.w), tone(t, rows[k].tone), t.bg, p.says.w)
+        y += 1
+    }
+    d.draw_page_then(old, p.page, t)
+    d.draw_time_line(p.line, ends, to, t)
+}
+
+/// The page as it was, small: a card for each thing that stood there.
+fn Desk.draw_page_then(mut d: Desk, files: Vec<File>, r: Rect, t: Theme) {
+    if r.w < 16 || r.h < 6 { return }
+    d.grid.frame(r, "", t.line, t.dim, t.panel)
+    let text = if file_at(files, d.glass_file()) is .Some(f) { f.text.clone() } else { "" }
+    let a = d.glass_area()
+    let spots: Vec<Spot> = []
+    for s in turn_page(read_spots(text), read_page(text), a.w, a.h) { if find_file(files, "widgets/${s.name}") is .Some(_) { spots.push(s.clone()) } }
+    if spots.len() == 0 {
+        d.grid.middle_text(r.x + r.w / 2, r.y + r.h / 2, "nothing was here yet", t.dim, t.panel, r.w - 4)
+        return
+    }
+    let q = Rect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }
+    let aw = larger(a.w, 1)
+    let ah = larger(a.h, 1)
+    for s in spots {
+        let x = smaller(s.r.x, aw) * q.w / aw
+        let y = smaller(s.r.y, ah) * q.h / ah
+        let w = smaller(larger(s.r.w * q.w / aw, 8), q.w - smaller(x, q.w))
+        let h = smaller(larger(s.r.h * q.h / ah, 2), q.h - smaller(y, q.h))
+        if w < 4 || h == 0 { continue }
+        let same = file_at(files, "widgets/${s.name}") is .Some(_) && d.on_glass(s.name)
+        // What isn't there any more is what a person looks for here.
+        let c = if same { t.line } else { t.hot }
+        if h >= 3 { d.grid.frame(Rect { x: q.x + x, y: q.y + y, w, h }, "", c, c, t.panel) }
+        d.grid.headline(Rect { x: q.x + x + 1, y: q.y + y + (h - 1) / 2, w: w - 2, h: 1 }, clip_words(s.name, w - 2), HEAD, 1, if same { t.dim } else { t.fg }, t.panel)
+    }
+}
+
+/// Every change is a mark, as high as it is large, and the chosen moment stands out of the line.
+fn Desk.draw_time_line(mut d: Desk, r: Rect, ends: (u64, u64), to: u64, t: Theme) {
+    if r.w < 2 || r.h == 0 { return }
+    let marks: Vec<(u64, u64)> = Vec.filled(r.w, (0u64, 0u64))
+    for k in ends.0..ends.1 + 1 {
+        let .Some(e) = d.store.entry(k) else { continue }
+        let x = past_column(k, ends, r.w)
+        let n = entry_weight(e)
+        if n > marks[x].0 { marks[x] = (n, entry_tone(e)) }
+    }
+    let here = past_column(to, ends, r.w)
+    let a = art(.Trace, r, t.hot, t.bg)
+    a.a = here.to_i64()
+    for x in 0..r.w {
+        let (n, c) = marks[x]
+        a.nums.push((n * TICK_TONES + c).to_i64())
+        let up = n * r.h
+        for k in 0..r.h {
+            let full = less(up, k * 8)
+            let past = x > here
+            if full > 0 { d.grid.put(r.x + x, r.y + r.h - 1 - k, BARS[smaller(full, 8) - 1], if past { t.line } else { tone(t, c.to_u32()) }, t.bg) }
+            if x == here { d.grid.put(r.x + x, r.y + r.h - 1 - k, 0x2588, t.hot, t.bg) }
+        }
+    }
+    d.grid.add_art(move a)
+    let y = r.y + r.h
+    if y + 1 >= d.grid.h { return }
+    // The oldest and the newest, unless the chosen one stands there.
+    let first = if d.store.entry(ends.0) is .Some(e) { w_clock("D MMM HH:MM", w_date(w_seconds(e.at), 0)) } else { "oldest" }
+    if here > columns(first) + 4 { let _ = d.grid.text(r.x, y, first, t.dim, t.bg, r.w) }
+    if here + 8 < r.w { let _ = d.grid.text(r.x + r.w - 3, y, "now", t.dim, t.bg, 3) }
+    let own = "here"
+    let _ = d.grid.text(r.x + smaller(less(here, columns(own) / 2), less(r.w, columns(own))), y, own, t.hot, t.bg, columns(own))
+}
+
+/// A tap while something is over a wide page. True when it was on something here.
+pub fn Desk.over_tap(mut d: Desk, x: u64, y: u64) -> bool {
+    if d.narrow() { return false }
+    if d.foot_tap(x, y) { return true }
+    if d.over == .Circle && y > 0 {
+        d.circle_tap(x, y)
+        return true
+    }
+    if d.over == .Help { for (s, r) in help_says(d.grid) { if inside(Rect { x: less(r.x, 1), w: r.w + 2, ..r }, x, y) {
+        d.over = .None
+        d.go(0)
+        d.submit(s)
+        return true
+    } } }
+    if d.over == .Launcher {
+        let c = d.choices()
+        let r = find_box(d.grid)
+        let (skip, rows) = d.launcher_rows()
+        // The picture means the same as its line in the list.
+        if find_picture(d.grid) is .Some(p) { if inside(p, x, y) && d.pick < c.len() {
+            d.launcher_key(ENTER)
+            return true
+        } }
+        // What is out of sight above and below is one press away.
+        if inside(r, x, y) && y == r.y + skip + rows {
+            d.pick = smaller(d.pick + rows, less(c.len(), 1))
+            return true
+        }
+        if inside(r, x, y) && y + 1 == r.y + skip {
+            for (k, _) in find_lines(d.grid, c, d.pick, rows) {
+                d.pick = less(k, rows)
+                break
+            }
+            return true
+        }
+        if !inside(r, x, y) || y < r.y + skip { return false }
+        for (k, row) in find_lines(d.grid, c, d.pick, rows) { if r.y + skip + row == y {
+            d.pick = k
+            d.launcher_key(ENTER)
+            break
+        } }
+        return true
+    }
+    if d.over == .Rewind {
+        let p = past_parts(d.grid)
+        let line = Rect { y: less(p.line.y, 1), h: p.line.h + 2, ..p.line }
+        if inside(line, x, y) {
+            d.pick = less(d.store.count(), past_at(x - line.x, d.past_ends(), line.w))
+            return true
+        }
+        return true
+    }
+    false
+}
