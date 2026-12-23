@@ -1,0 +1,88 @@
+/// Answers that need no widget, and the languages that the maker reads.
+namespace heme
+
+priv fn answers_desk() -> Desk {
+    let d = Desk.new(120, 40, 1_750_000_000_000, "pc")
+    d.powers = 2
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d
+}
+
+priv fn answers_say(mut d: Desk, line: str) -> str {
+    d.submit(line)
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    if d.glass.answer.len() > 0 { d.glass.answer[0].text.clone() } else { d.toast.clone() }
+}
+
+test "answers: sums keep their order, and dates and names are none" {
+    for (said, result) in [("2 + 3 * 4", "14"), ("10 - 4 / 2", "8"), ("7 / 2", "3.5"), ("1000 x 1000", "1000000"), ("15 percent of 80", "12")] {
+        assert answer_sum(said).ends_with("= $result")
+    }
+    for said in ["24/12/2026", "3-4-5", "555-1234-99", "a clock", "12", "route 66 - north", "2 eggs + milk", "", "5 +"] { assert answer_sum(said) == "" }
+    assert answer_sum("4 / 0").contains("0") && answer_sum("999999999 * 999999999 * 9").contains("too large")
+}
+
+test "answers: a list that is there gets what is said" {
+    let d = answers_desk()
+    let _ = answers_say(mut d, "a shopping list with milk")
+    d.keep_draft()
+    let said = answers_say(mut d, "add eggs to my shopping list")
+    assert d.glass.draft is .None && !said.contains("can't")
+    let .Some(i) = d.live_at("shopping") else { assert false; return }
+    assert d.glass.live[i].w.state().contains("Eggs") || d.glass.live[i].w.state().contains("eggs")
+    // What is typed next is still for the prompt.
+    d.key('x', 0)
+    assert d.glass.line == "x"
+}
+
+test "answers: danger is heard in a sentence, and not in a list or a reminder" {
+    for s in ["please call an ambulance", "help my mother is not breathing call an ambulance", "الاسعاف", "Hilfe, Notfall!", "¡socorro!"] { assert answer_danger(answer_said(s)) }
+    for s in ["remind me to call the police about the bike", "a list of emergency contacts", "a shopping list", "a countdown to the fire drill"] { assert !answer_danger(answer_said(s)) }
+}
+
+test "answers: the weather asks for the town once" {
+    let d = answers_desk()
+    d.zone = 60
+    assert answers_say(mut d, "the weather") == "For which town?"
+    assert d.glass.line == "the weather in " && d.glass.next_up.all.len() > 0
+    for n in d.glass.next_up.all { assert !n.say.contains("Dubai") }
+    let _ = answers_say(mut d, "the weather in Lisbon")
+    d.keep_draft()
+    // The one that is there is shown, and another one is for the same town.
+    let _ = answers_say(mut d, "the weather")
+    assert d.glass.draft is .None && d.glass.focus == "weather"
+    let _ = answers_say(mut d, "do i need an umbrella")
+    assert d.glass.draft is .Some(_) && d.home_town() == "Lisbon"
+}
+
+test "answers: nothing is undone where a person did nothing" {
+    let d = answers_desk()
+    let look = d.theme().id
+    let had = d.store.count()
+    let _ = answers_say(mut d, "undo that")
+    assert d.store.count() == had && d.theme().id == look
+}
+
+test "answers: feasts that move are where the calendar has them" {
+    for (y, m, day) in [(2024i64, 3i64, 31i64), (2025, 4, 20), (2026, 4, 5), (2027, 3, 28), (2038, 4, 25)] { assert answer_easter(y) == answer_days(y, m, day) }
+    assert answer_days(1970, 1, 1) == 0 && answer_days(2000, 3, 1) == 11017
+    // Within a day of when it was seen.
+    for (y, m, day, at) in [(1446i64, 9i64, 1i64, answer_days(2025, 3, 1)), (1447, 9, 1, answer_days(2026, 2, 18)), (1446, 12, 10, answer_days(2025, 6, 6))] {
+        let off = answer_moon(y, m, day) - at
+        assert off >= -1 && off <= 1
+    }
+}
+
+test "answers: an English sentence is left alone by the other languages" {
+    for s in ["a timer for 10 minutes", "notes for the die casting", "a note", "taxi to Paris", "a clock", "weather in Paris", "a menu for monday", ""] { assert tongue_english(s) == "" || !s.contains(" for ") && s != "a clock" }
+    assert tongue_english("un minuteur de 10 minutes") == "timer 10 minutes"
+    assert tongue_english("Einkaufsliste mit Milch und Brot") == "shopping list with Milch and Brot"
+}
+
+test "answers: a slip is mended, another word is not" {
+    assert mended("a tiemr for 10 minuts") == "a timer for 10 minutes"
+    for s in ["a clock that shows the tide", "do it later", "a timer", "Tiemr"] { let m = mended(s); assert m == "" || s == "Tiemr" }
+}

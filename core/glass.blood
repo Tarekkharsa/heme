@@ -1274,6 +1274,7 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
         d.glass.answer = [Line { text: "This reminder is set already. Press × beside it, and say the new one: remind me to…", tone: 6 }]
         return
     }
+    if target == "" && asks_town(words) && d.ask_town(words) { return }
     let made = make_partly(words, now, d.store.files, mut left)
     if made is .None && target == "" { made = engine_made(words, d.store.files) }
     // Only the person knows the day.
@@ -1282,6 +1283,20 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
         d.glass.line = if day_wanted(words) == "it" { "${words.trim_end()} " } else { "${words.trim_end()} on " }
         return
     }
+    let meant = ""
+    if (made is .None || left.len() > 0) && target == "" && d.brain() is .None {
+        // A slip of the finger: "a tiemr for 10 minuts".
+        let read = mended(words)
+        if read != "" {
+            let kept: Vec<str> = []
+            let again = make_partly(read, "", d.store.files, mut kept)
+            if again is .Some(_) && (made is .None || kept.len() < left.len()) {
+                made = move again
+                left = move kept
+                meant = move read
+            }
+        }
+    }
     if (made is .None || left.len() > 0) && d.make_asking(words, target) { return }
     let .Some(m) = move made else {
         d.cannot(words, target)
@@ -1289,7 +1304,8 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
     }
     let fault = d.propose(m, target, words)
     if fault != "" { d.glass.answer = [Line { text: "That didn't work. $fault", tone: 4 }] }
-    else if left.len() > 0 { d.glass.answer.push(Line { text: "I don't know ${quoted_words(left)}, so I left that out.", tone: 6 }) }
+    else if meant != "" { d.glass.answer.push(Line { text: "I read that as “$meant”.", tone: 1 }) }
+    if fault == "" && left.len() > 0 { d.glass.answer.push(Line { text: "I don't know ${quoted_words(left)}, so I left that out.", tone: 6 }) }
 }
 
 /// Asks a model for a widget. False when there is none.
@@ -2167,11 +2183,12 @@ pub fn Desk.meaning(d: Desk, line: str) -> Meaning {
     if c == "change" && w.len() > 1 && d.change_of(line.trim()).0 != "" { return .Change }
     if d.is_shell(shell_words(line)) { return if in_list(QUIET, c) { .Quiet } else { .Shell } }
     if low.contains("widget") || low.contains("plugin") { return .Make }
-    if in_list("note remember tidy delete", c) || low.starts_with("clean up") { return .Agent }
+    if in_list("remember tidy", c) || low.starts_with("clean up") { return .Agent }
+    if in_list("note delete", c) && (path_in(d.store.files, line) is .Some(_) || low.contains("notes")) { return .Agent }
     if c == "theme" || low.contains("theme to ") { return .Agent }
     let path = path_in(d.store.files, line) is .Some(_)
     if in_list("read send forward summarize summarise handle follow remove write", c) && (path || low.contains(" saying ")) { return .Agent }
-    if (c == "send" || c == "forward") && low.contains(" to ") { return .Agent }
+    if (c == "send" || c == "forward") && low.contains(" to ") && path { return .Agent }
     if d.changes(line) is .Some(_) { .Change } else { .Make }
 }
 
@@ -2221,7 +2238,7 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     if line != "undo" && d.next_hears(line) { return }
     d.glass.next_up = NextSteps.new()
     if d.glass.errand is .Some(e) { if e.ended != 0 { d.glass.errand = .None } }
-    if d.call_hears(line) || d.web_hears(line) || d.settle.typing == "" && d.plain_hears(line) || d.settle_hears(line) { return }
+    if d.answers(line) || d.call_hears(line) || d.web_hears(line) || d.settle.typing == "" && d.plain_hears(line) || d.settle_hears(line) { return }
     let easy = d.easy_wish(line)
     if easy != "" {
         d.easy_do(easy)

@@ -24,7 +24,7 @@ timer;timer|timers|countdown|count down|egg timer;egg|kitchen|cooking|timer|coun
 weather;weather|forecast|temperature|will it rain|how hot|how cold|how warm;today|tomorrow|days|next|few|current|live|local|outside|report|city|weather|forecast|temperature|celsius|week|hot|cold
 currency;currency|currencies|exchange rate|exchange rates|exchange|money|rate|rates;converter|convert|conversion|calculator|into|live|current|today|between|worth|much|currency|currencies|money|exchange|rate|rates
 converter;unit converter|units|unit|convert|converter|conversion|converting;into|between|unit|units|converter|convert|conversion|calculator|measurements
-split;tip|split the bill|bill splitter|bill split|splitter|share the bill|bill;tip|tips|calculator|calculate|split|splits|splitting|splitter|restaurant|between|share|bill|percent|people|dinner
+split;tip|split the bill|split the rent|split the cost|bill splitter|bill split|splitter|share the bill|bill;tip|tips|calculator|calculate|split|splits|splitting|splitter|restaurant|between|share|bill|percent|people|dinner|rent|cost|costs|lunch|flatmates|flatmate|roommates|roommate|friends|friend|of|by|way|ways
 dice;dice|die;roll|roller|rolls|rolling|sided|sides|dice|game|random|throw|board
 picker;random picker|picker|pick|choose|chooser|decide|decider|picks;random|randomly|decide|options|list|choice|choices|decision|decisions|maker|picker
 calculator;calculator|calc;simple|pocket|basic|sums|numbers
@@ -39,7 +39,8 @@ goal;goal|goals|water|drink|reading|steps|daily target|target;daily|day|every|tr
 breathe;breathing exercise|breathing|breathe|breath|box breathing;exercise|exercises|box|calm|relax|relaxing|slow|deep|down|guide
 life;game of life|conway's|conway|life;game|conway's|conway|cellular|automaton|play|john
 snake;snake;game|play|classic|old|nokia
-headlines;headlines|hacker news|news|headline|top stories|hn;reader|top|latest|tech|technology|stories|today|today's|front|page|hacker|news|read|feed|people|headlines
+headlines;hacker news|hn|tech news|technology news;reader|top|latest|tech|technology|stories|today|today's|front|page|hacker|news|read|feed|people|headlines
+news;news|headlines|headline|top stories|the world today;world|latest|today|today's|stories|read|top|me|what|is|happening|front|page|show|daily
 world-clock;world clock|world clocks|world time|time zones|timezones|time zone|timezone;clocks|clock|times|time|cities|zones|different|several|around|world|two|three|four
 to-do;list|lists;items|things|simple
 clock;clock|time|date and time|what time;time|date|current|digital|big|wall|clock|hours|hour|today|local|day"
@@ -82,6 +83,9 @@ fn ask_with_value(src: str, name: str, value: str) -> str {
     }
     std.text.join(out, "\n")
 }
+
+/// A plain number of a source in millionths, or 0.
+fn ask_number_of(s: str) -> i64 { answer_number(s) ?? 0 }
 
 fn ask_quoted(s: str) -> str { "\"${ask_plain(s)}\"" }
 
@@ -352,6 +356,7 @@ fn make_widget(move r: AskText, files: Vec<File>, mut left: Vec<str>) -> Option<
             if share.take("split|divide|share") && share.number() != "" && share.has("by|between|among") {
                 kind = "split"
                 let _ = r.take("split|divide|share|among|by")
+                for _ in 0u64..3 { let _ = r.take("rent|cost|costs|dinner|lunch|flatmates|flatmate|roommates|roommate|friends|people|of|between") }
             }
             // A length and nothing else can only be a timer.
             let long = r.clone()
@@ -514,6 +519,13 @@ fn make_widget(move r: AskText, files: Vec<File>, mut left: Vec<str>) -> Option<
             let _ = r.take("percent|people|persons|friends|person|ways")
         }
         say = "Adds a tip and shares the bill."
+        // Nobody asked for a tip, so none is added in silence.
+        let all = ask_number_of(ask_value_of(src, "bill"))
+        let heads = ask_number_of(ask_value_of(src, "people"))
+        if !whole.has("tip|tips") && whole.number() != "" {
+            src = ask_with_value(src, "tip", "0")
+            if heads > 0 { if w_div(all, heads) is .Some(each) { say = "${answer_shown(all)} between ${answer_shown(heads)} is ${answer_shown(each)} each. Press + to add a tip." } }
+        }
     } else if kind == "dice" {
         let number: u64 = 2
         let sides: u64 = 6
@@ -623,6 +635,8 @@ fn make_widget(move r: AskText, files: Vec<File>, mut left: Vec<str>) -> Option<
         say = "Write a name and a day, like Anna 14 March, and it counts the days."
     } else if kind == "chores" {
         let who = r.items("for|between|among|with")
+        // "For my kids": they have names, which nobody said yet.
+        if who.len() == 1 && in_list("my our the me us", lower(who[0])) { who = [] }
         if who.len() > 8 { return .None }
         if who.len() > 0 { src = ask_with_value(src, "people", ask_texts(who)) }
         say = "Who does what this week. The turns change every Monday."
@@ -639,6 +653,8 @@ fn make_widget(move r: AskText, files: Vec<File>, mut left: Vec<str>) -> Option<
         say = "The game of life."
     } else if kind == "snake" {
         say = "Snake. Steer with the arrow keys."
+    } else if kind == "news" {
+        say = "What happens in the world, in a few sentences from Wikipedia."
     } else if kind == "headlines" {
         say = "What people read on Hacker News."
     }
@@ -661,7 +677,7 @@ fn AskText.goes_further(r: AskText) -> bool {
     false
 }
 
-/// What a timer without a length is for: "a tea timer".
+/// What a timer without a length is for: "a tea timer", "a timer for tea".
 fn AskText.timer_for(mut r: AskText) -> str {
     for at in 1..r.words.len() {
         if r.words[at].low != "timer" || !r.words[at].used { continue }
@@ -671,7 +687,10 @@ fn AskText.timer_for(mut r: AskText) -> str {
             if r.words[from - 1].used || ask_listed(ASK_FILLER, w) || ask_listed("better best fancy cool cooler special custom smart different", w) || ask_number_word(w) != "" { break }
             from -= 1
         }
-        return if from < at { ask_capital(r.chunk(from, at - from)) } else { "" }
+        if from < at { return ask_capital(r.chunk(from, at - from)) }
+        // "a timer for tea"
+        if at + 2 < r.words.len() && r.words[at + 1].low == "for" && !r.words[at + 2].used && ask_number_word(r.words[at + 2].low) == "" { return ask_capital(r.chunk(at + 2, 3)) }
+        return ""
     }
     ""
 }

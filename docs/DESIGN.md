@@ -296,10 +296,11 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 | `heme_play_out(h, out)` | the next piece of sound to play, same format at 24,000 a second. Ask when tick says PLAY (256), until 0 |
 | `heme_job_out(h, out)` | the next job for a helper program as `ID KIND\n` + bytes. Ask when tick says JOB (512), until 0 |
 | `heme_job_in(h, id, status, bytes)` | its answer; status 0 is failure and then the bytes say why |
+| `heme_letters(h)` | how large the letters should be: 0, 1 or 2. For a body with power bit 2048, which then calls `heme_resize` |
 | `heme_unlocked(h, ok)` | the person proved to the device that it is them (fingerprint or screen lock); asked for by tick bit UNLOCK (1024) |
 
 Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock,
-256 guests, 512 can look at an old system, 1024 lends a web browser.
+256 guests, 512 can look at an old system, 1024 lends a web browser, 2048 can make its letters larger.
 
 Helper programs (the terminal body starts them, each without a shell):
 
