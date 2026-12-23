@@ -1,0 +1,523 @@
+/// Taking a request apart. Words are used up as they are understood, so what is left over at the
+/// end says whether the request was understood at all.
+namespace heme
+
+pub struct AskWord { raw: str, low: str, comma: bool, colon: bool, used: bool }
+
+pub struct AskText { words: Vec<AskWord> }
+
+@derive(Copy, Eq)
+pub struct AskDay { year: u64, month: u64, day: u64 }
+
+pub struct AskCity { name: str, lat: str, lon: str, hours: str, rule: str }
+
+/// Longer requests than this are for a model.
+const ASK_MAX_WORDS: u64 = 50
+
+const ASK_NUMBERS: str = "one 1 two 2 three 3 four 4 five 5 six 6 seven 7 eight 8 nine 9 ten 10 eleven 11 twelve 12 fifteen 15 twenty 20 twenty-five 25 thirty 30 forty 40 forty-five 45 fifty 50 sixty 60 ninety 90 hundred 100 dozen 12"
+
+/// Words that carry nothing by themselves.
+const ASK_FILLER: str = "a an the i i'd i'm im want would like love need please me my mine our give show make create build add get have having can could you put see let let's lets us with some nice simple beautiful pretty clean minimal good great cool useful new another one widget app plugin tool thing something that which to for of on in at from screen desktop desk here now it is what what's whats when tells tell shows showing showed displays display displaying help helps and also just by its this be able keep keeps using hey hi heme thanks so quick handy do does know find out look"
+
+fn ask_is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+pub fn ask_all_digits(s: str) -> bool {
+    if s.len() == 0 { return false }
+    for i in 0..s.len() { if !ask_is_digit(s.byte(i)) { return false } }
+    true
+}
+
+/// Whether `word` is one of the words of `list`.
+pub fn ask_listed(list: str, word: str) -> bool {
+    for w in list.split(" ") { if w == word { return true } }
+    false
+}
+
+/// The word after `key` in a list of pairs, or "".
+fn ask_pair_of(list: str, key: str) -> str {
+    let all = list.split(" ")
+    let i: u64 = 0
+    while i + 1 < all.len() {
+        if all[i] == key { return all[i + 1].clone() }
+        i += 2
+    }
+    ""
+}
+
+pub fn ask_small_number(s: str) -> u64 { if s.len() <= 9 && ask_all_digits(s) { std.num.parse_u64(s) ?? 0 } else { 0 } }
+
+/// Text from a person, safe inside a text of a widget: nothing in it can end the text or start an expression.
+pub fn ask_plain(s: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if c < 32 || c == 127 || c == '"' || c == '{' || c == '}' || c == '\\' { continue }
+        if n >= 60 { break }
+        out.push(char_text(c))
+        n += 1
+    }
+    out.trim()
+}
+
+pub fn ask_capital(s: str) -> str {
+    if s.len() == 0 { return "" }
+    let b = s.byte(0)
+    if b < 'a' || b > 'z' { return s.clone() }
+    let out = char_text(b.to_u32() - 32)
+    out.push(s[1..s.len()])
+    out
+}
+
+/// A name a file may have, or "" when nothing of the text can be used.
+pub fn ask_slug(s: str) -> str {
+    let out = ""
+    let low = lower(s)
+    for i in 0..low.len() {
+        let b = low.byte(i)
+        if b >= 'a' && b <= 'z' || ask_is_digit(b) { out.push(char_text(b.to_u32())) }
+        else if (b == ' ' || b == '-') && out.len() > 0 && !out.ends_with("-") { out.push("-") }
+        if out.len() >= 24 { break }
+    }
+    while out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+fn ask_push_word(mut out: Vec<AskWord>, raw: str, comma: bool, colon: bool) {
+    if raw == "" { return }
+    out.push(AskWord { raw: raw.clone(), low: lower(raw), comma, colon, used: false })
+}
+
+const ASK_EDGE: str = "\"'`()[]<>*.,;:!?"
+
+fn ask_edge(b: u8) -> bool {
+    for i in 0..ASK_EDGE.len() { if ASK_EDGE.byte(i) == b { return true } }
+    false
+}
+
+/// `.None` when the request is too long to be a simple one.
+pub fn ask_read(text: str) -> Option<AskText> {
+    if text.len() > 600 { return .None }
+    let out: Vec<AskWord> = []
+    let flat = text.replace("\n", " ").replace("\r", " ").replace("\t", " ").replace("’", "'").replace("“", "\"").replace("”", "\"").replace(",", ", ").replace("&", " and ")
+    for p in flat.split(" ") {
+        let from: u64 = 0
+        let to = p.len()
+        let comma = false
+        let colon = false
+        while to > from && ask_edge(p.byte(to - 1)) {
+            if p.byte(to - 1) == ',' || p.byte(to - 1) == ';' { comma = true }
+            if p.byte(to - 1) == ':' { colon = true }
+            to -= 1
+        }
+        while from < to && ask_edge(p.byte(from)) { from += 1 }
+        if from >= to {
+            if out.len() > 0 {
+                let last = out.len() - 1
+                if comma { out[last].comma = true }
+                if colon { out[last].colon = true }
+            }
+            continue
+        }
+        let raw = p[from..to].clone()
+        // "10-minute" is two words, "to-do" is one.
+        let dash = raw.find("-") ?? raw.len()
+        if dash > 0 && dash + 1 < raw.len() && ask_number_word(lower(raw[0..dash])) != "" && ask_unit_seconds(lower(raw[dash + 1..raw.len()])) > 0 {
+            let left = raw[0..dash].clone()
+            let right = raw[dash + 1..raw.len()].clone()
+            ask_push_word(mut out, left, false, false)
+            ask_push_word(mut out, right, comma, colon)
+        } else {
+            ask_push_word(mut out, raw, comma, colon)
+        }
+        if out.len() > ASK_MAX_WORDS { return .None }
+    }
+    if out.len() == 0 { return .None }
+    .Some(AskText { words: move out })
+}
+
+/// A number written in digits (perhaps with a point) or as a word, in digits; else "".
+pub fn ask_number_word(low: str) -> str {
+    if low.len() == 0 || low.len() > 9 && !low.contains("-") { return "" }
+    let named = ask_pair_of(ASK_NUMBERS, low)
+    if named != "" { return named }
+    let bare = low.replace(",", "")
+    let dots: u64 = 0
+    for i in 0..bare.len() {
+        if bare.byte(i) == '.' { dots += 1 } else if !ask_is_digit(bare.byte(i)) { return "" }
+    }
+    if dots > 1 || bare.starts_with(".") || bare.ends_with(".") || bare.len() > 9 { return "" }
+    bare
+}
+
+pub fn ask_unit_seconds(low: str) -> u64 {
+    if ask_listed("s sec secs second seconds", low) { return 1 }
+    if ask_listed("m min mins minute minutes", low) { return 60 }
+    if ask_listed("h hr hrs hour hours", low) { return 3600 }
+    0
+}
+
+/// `n` (digits, perhaps with a point) times `by`, rounded down.
+fn ask_times(n: str, by: u64) -> u64 {
+    let dot = n.find(".") ?? n.len()
+    let whole = ask_small_number(n[0..dot]) * by
+    if dot >= n.len() { return whole }
+    let part = n[dot + 1..n.len()].clone()
+    let ten: u64 = 1
+    for _ in 0..part.len() { ten *= 10 }
+    whole + ask_small_number(part) * by / ten
+}
+
+/// Where the words of `phrase` stand next to each other and unused.
+pub fn AskText.at(r: AskText, phrase: str) -> Option<u64> {
+    let want = phrase.split(" ")
+    let i: u64 = 0
+    while i + want.len() <= r.words.len() {
+        let same = true
+        for j in 0..want.len() {
+            if r.words[i + j].used || r.words[i + j].low != want[j] { same = false }
+        }
+        if same { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+pub fn AskText.use_words(mut r: AskText, from: u64, n: u64) {
+    for i in from..from + n { if i < r.words.len() { r.words[i].used = true } }
+}
+
+/// Uses up every place where one of the phrases of `list` ("a|b c") stands. True when there was one.
+pub fn AskText.take(mut r: AskText, list: str) -> bool {
+    let any = false
+    for p in list.split("|") {
+        let n = p.split(" ").len()
+        while r.at(p) is .Some(i) {
+            r.use_words(i, n)
+            any = true
+        }
+    }
+    any
+}
+
+pub fn AskText.has(r: AskText, list: str) -> bool {
+    for p in list.split("|") { if r.at(p) is .Some(_) { return true } }
+    false
+}
+
+/// Nothing but filler is left.
+pub fn AskText.empty(r: AskText) -> bool {
+    for w in r.words { if !w.used && !ask_listed(ASK_FILLER, w.low) { return false } }
+    true
+}
+
+/// A run of words that mean something, in order; it stops at filler, a used word or a comma.
+pub fn AskText.chunk(mut r: AskText, from: u64, max: u64) -> str {
+    let i = from
+    while i < r.words.len() && (r.words[i].used || ask_listed(ASK_FILLER, r.words[i].low)) { i += 1 }
+    let out = ""
+    let n: u64 = 0
+    while i < r.words.len() && !r.words[i].used && !ask_listed(ASK_FILLER, r.words[i].low) && n < max {
+        if out != "" { out.push(" ") }
+        out.push(r.words[i].raw)
+        r.words[i].used = true
+        n += 1
+        if r.words[i].comma || r.words[i].colon { break }
+        i += 1
+    }
+    ask_plain(out)
+}
+
+/// The name after "called", up to a comma, a colon or "with".
+pub fn AskText.title(mut r: AskText, phrases: str) -> str {
+    for p in phrases.split("|") {
+        if r.at(p) is .Some(at) {
+            let n = p.split(" ").len()
+            r.use_words(at, n)
+            let out = ""
+            let i = at + n
+            let count: u64 = 0
+            while i < r.words.len() && !r.words[i].used && count < 6 {
+                let w = r.words[i].low.clone()
+                if w == "with" || w == "containing" { break }
+                if (w == "for" || w == "in" || w == "of") && i + 1 < r.words.len() && ask_number_word(r.words[i + 1].low) != "" { break }
+                if w == "and" && i + 1 < r.words.len() && ask_listed("make change use show add set", r.words[i + 1].low) { break }
+                if out != "" { out.push(" ") }
+                out.push(r.words[i].raw)
+                let stop = r.words[i].comma || r.words[i].colon
+                r.words[i].used = true
+                count += 1
+                i += 1
+                if stop { break }
+            }
+            return ask_capital(ask_plain(out))
+        }
+    }
+    ""
+}
+
+/// The things after a colon, or after the first of `starts`: "milk, eggs and bread".
+pub fn AskText.items(mut r: AskText, starts: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from = r.words.len()
+    for i in 0..r.words.len() { if r.words[i].colon && i + 1 < from { from = i + 1 } }
+    if from >= r.words.len() {
+        for p in starts.split("|") {
+            if r.at(p) is .Some(i) {
+                let n = p.split(" ").len()
+                if i + n < from {
+                    from = i + n
+                    r.use_words(i, n)
+                }
+            }
+        }
+    }
+    let one = ""
+    for i in from..r.words.len() {
+        if r.words[i].used { continue }
+        let joins = r.words[i].low == "and" || r.words[i].low == "or"
+        if !joins {
+            if one != "" { one.push(" ") }
+            one.push(r.words[i].raw)
+        }
+        r.words[i].used = true
+        if joins || r.words[i].comma || r.words[i].colon {
+            if ask_plain(one) != "" { out.push(ask_plain(one)) }
+            one = ""
+        }
+    }
+    if ask_plain(one) != "" { out.push(ask_plain(one)) }
+    out
+}
+
+/// The first number that stands alone, or "".
+pub fn AskText.number(mut r: AskText) -> str {
+    for i in 0..r.words.len() {
+        if r.words[i].used || r.words[i].low == "one" { continue }
+        let n = ask_number_word(r.words[i].low)
+        if n != "" {
+            r.words[i].used = true
+            return n
+        }
+    }
+    ""
+}
+
+/// "1h30m", "90s", "10min": seconds, or 0.
+fn ask_compact(low: str) -> u64 {
+    let sum: u64 = 0
+    let i: u64 = 0
+    while i < low.len() {
+        let from = i
+        while i < low.len() && ask_is_digit(low.byte(i)) { i += 1 }
+        if i == from || i - from > 5 { return 0 }
+        let n = ask_small_number(low[from..i])
+        let u = i
+        while i < low.len() && low.byte(i) >= 'a' && low.byte(i) <= 'z' { i += 1 }
+        let by = ask_unit_seconds(low[u..i])
+        if by == 0 { return 0 }
+        sum += n * by
+    }
+    sum
+}
+
+/// How long, in seconds: "10 minutes", "1 hour and 30 minutes", "half an hour", "90s". At most a day.
+pub fn AskText.duration(mut r: AskText) -> Option<u64> {
+    let sum: u64 = 0
+    let i: u64 = 0
+    while i < r.words.len() {
+        if r.words[i].used { i += 1; continue }
+        let low = r.words[i].low.clone()
+        let next = if i + 1 < r.words.len() && !r.words[i + 1].used { r.words[i + 1].low.clone() } else { "" }
+        let third = if i + 2 < r.words.len() && !r.words[i + 2].used { r.words[i + 2].low.clone() } else { "" }
+        let got: u64 = 0
+        let n: u64 = 1
+        let number = ask_number_word(low)
+        if number != "" && ask_unit_seconds(next) > 0 { got = ask_times(number, ask_unit_seconds(next)); n = 2 }
+        else if low == "half" && (next == "an" || next == "a") && ask_unit_seconds(third) > 0 { got = ask_unit_seconds(third) / 2; n = 3 }
+        else if low == "quarter" && next == "hour" { got = 900; n = 2 }
+        else if (low == "an" || low == "a") && ask_listed("hour minute second", next) { got = ask_unit_seconds(next); n = 2 }
+        else if low.len() > 1 && ask_is_digit(low.byte(0)) { got = ask_compact(low) }
+        if got > 0 {
+            r.use_words(i, n)
+            i += n
+            sum += got
+            if i + 2 < r.words.len() && r.words[i].low == "and" && r.words[i + 1].low == "a" && r.words[i + 2].low == "half" {
+                sum += got / 2
+                r.use_words(i, 3)
+                i += 3
+            }
+        } else if sum > 0 && low != "and" { break } else { i += 1 }
+    }
+    if sum == 0 || sum > 86400 { return .None }
+    .Some(sum)
+}
+
+/// A time of day in minutes: "at 7", "14:30", "7:30 pm", "7pm", "noon".
+pub fn AskText.time_of_day(mut r: AskText) -> Option<u64> {
+    for i in 0..r.words.len() {
+        if r.words[i].used { continue }
+        let low = r.words[i].low.clone()
+        if low == "noon" || low == "midnight" {
+            r.words[i].used = true
+            return .Some(if low == "noon" { 720 } else { 0 })
+        }
+        let half = ""
+        if low.ends_with("am") || low.ends_with("pm") {
+            half = low[low.len() - 2..low.len()].clone()
+            low = low[0..low.len() - 2].clone()
+        }
+        let more: u64 = 1
+        if half == "" && i + 1 < r.words.len() && ask_listed("am pm a.m p.m", r.words[i + 1].low) {
+            half = r.words[i + 1].low.replace(".", "")
+            more = 2
+        }
+        let mark = low.find(":") ?? low.len()
+        let hour = low[0..mark].clone()
+        let minute = if mark < low.len() { low[mark + 1..low.len()].clone() } else { "00" }
+        if !ask_all_digits(hour) || hour.len() > 2 || minute.len() != 2 || !ask_all_digits(minute) { continue }
+        let after_at = i > 0 && r.words[i - 1].low == "at"
+        if mark >= low.len() && half == "" && !after_at { continue }
+        let h = ask_small_number(hour)
+        let m = ask_small_number(minute)
+        if half != "" && (h == 0 || h > 12) || h > 23 || m > 59 { continue }
+        if half == "pm" && h < 12 { h += 12 }
+        if half == "am" && h == 12 { h = 0 }
+        r.use_words(i, more)
+        return .Some(h * 60 + m)
+    }
+    .None
+}
+
+pub const ASK_MONTHS: str = "january february march april may june july august september october november december"
+
+pub fn ask_month_name(m: u64) -> str {
+    let all = ASK_MONTHS.split(" ")
+    if m == 0 || m > all.len() { return "" }
+    ask_capital(all[m - 1])
+}
+
+fn ask_month_named(low: str) -> u64 {
+    if low.len() < 3 { return 0 }
+    let all = ASK_MONTHS.split(" ")
+    for i in 0..all.len() { if all[i] == low || low.len() <= 4 && all[i].starts_with(low) { return i + 1 } }
+    0
+}
+
+fn ask_day_named(low: str) -> u64 {
+    let s = low.clone()
+    if s.len() > 2 && (s.ends_with("st") || s.ends_with("nd") || s.ends_with("rd") || s.ends_with("th")) { s = s[0..s.len() - 2].clone() }
+    if s.len() > 2 { return 0 }
+    ask_small_number(s)
+}
+
+fn ask_real_day(d: AskDay) -> bool {
+    if d.month == 0 || d.month > 12 || d.day == 0 { return false }
+    if d.year != 0 && (d.year < 1901 || d.year > 2099) { return false }
+    let leap = d.year == 0 || d.year % 4 == 0
+    let most: u64 = if d.month == 2 { if leap { 29 } else { 28 } } else if d.month == 4 || d.month == 6 || d.month == 9 || d.month == 11 { 30 } else { 31 }
+    d.day <= most
+}
+
+const ASK_FEASTS: str = "new year's eve|31|12|New Year's Eve;new years eve|31|12|New Year's Eve;new year's day|1|1|New Year;new year's|1|1|New Year;new years|1|1|New Year;new year|1|1|New Year;christmas eve|24|12|Christmas Eve;christmas day|25|12|Christmas;christmas|25|12|Christmas;xmas|25|12|Christmas;halloween|31|10|Halloween;valentine's day|14|2|Valentine's Day;valentines day|14|2|Valentine's Day"
+
+/// A day and what it is called. Year 0 means every year. A date that could be read two ways is not read.
+pub fn AskText.date(mut r: AskText) -> Option<(AskDay, str)> {
+    let got: Option<(AskDay, str)> = .None
+    for f in ASK_FEASTS.split(";") {
+        let p = f.split("|")
+        if p.len() == 4 && r.at(p[0]) is .Some(i) {
+            r.use_words(i, p[0].split(" ").len())
+            let d = AskDay { year: 0, month: ask_small_number(p[2]), day: ask_small_number(p[1]) }
+            if i + p[0].split(" ").len() < r.words.len() {
+                let y = r.words[i + p[0].split(" ").len()].low.clone()
+                if y.len() == 4 && ask_all_digits(y) {
+                    d.year = ask_small_number(y)
+                    r.use_words(i + p[0].split(" ").len(), 1)
+                }
+            }
+            if !ask_real_day(d) { return .None }
+            return .Some((d, p[3].clone()))
+        }
+    }
+    for i in 0..r.words.len() {
+        if r.words[i].used { continue }
+        let low = r.words[i].low.clone()
+        let parts = low.replace("/", "-").replace(".", "-").split("-")
+        if parts.len() == 3 && ask_all_digits(parts[0]) && ask_all_digits(parts[1]) && ask_all_digits(parts[2]) {
+            let a = ask_small_number(parts[0])
+            let b = ask_small_number(parts[1])
+            let c = ask_small_number(parts[2])
+            let d = AskDay { year: 0, month: 0, day: 0 }
+            if parts[0].len() == 4 { d = AskDay { year: a, month: b, day: c } }
+            else if parts[2].len() == 4 && a > 12 { d = AskDay { year: c, month: b, day: a } }
+            else if parts[2].len() == 4 && b > 12 { d = AskDay { year: c, month: a, day: b } }
+            if d.year == 0 || !ask_real_day(d) { return .None }
+            r.words[i].used = true
+            return .Some((d, ask_day_text(d)))
+        }
+        let m = ask_month_named(low)
+        if m == 0 { continue }
+        // The day stands before the month ("1 January", "1st of January") or after it.
+        let first = i
+        let last = i
+        let day: u64 = 0
+        if i > 0 && !r.words[i - 1].used && ask_day_named(r.words[i - 1].low) > 0 { day = ask_day_named(r.words[i - 1].low); first = i - 1 }
+        else if i > 1 && r.words[i - 1].low == "of" && !r.words[i - 2].used && ask_day_named(r.words[i - 2].low) > 0 { day = ask_day_named(r.words[i - 2].low); first = i - 2 }
+        else if i + 1 < r.words.len() && !r.words[i + 1].used && ask_day_named(r.words[i + 1].low) > 0 { day = ask_day_named(r.words[i + 1].low); last = i + 1 }
+        if day == 0 { continue }
+        let d = AskDay { year: 0, month: m, day }
+        if last + 1 < r.words.len() && r.words[last + 1].low.len() == 4 && ask_all_digits(r.words[last + 1].low) {
+            d.year = ask_small_number(r.words[last + 1].low)
+            last += 1
+        }
+        if !ask_real_day(d) { return .None }
+        r.use_words(first, last + 1 - first)
+        got = .Some((d, ask_day_text(d)))
+        break
+    }
+    got
+}
+
+pub fn ask_day_text(d: AskDay) -> str { if d.year == 0 { "${d.day} ${ask_month_name(d.month)}" } else { "${d.day} ${ask_month_name(d.month)} ${d.year}" } }
+
+/// The known cities named in the request, in its order.
+pub fn AskText.cities(mut r: AskText) -> Vec<AskCity> {
+    let out: Vec<AskCity> = []
+    let rows = ASK_CITIES.split("\n")
+    let i: u64 = 0
+    while i < r.words.len() {
+        let best: u64 = 0
+        let which: u64 = 0
+        for k in 0..rows.len() {
+            for a in rows[k].split("|")[1].split("/") {
+                let want = a.split(" ")
+                if want.len() <= best || i + want.len() > r.words.len() { continue }
+                let same = true
+                for j in 0..want.len() {
+                    if r.words[i + j].used || r.words[i + j].low != want[j] { same = false }
+                    if j + 1 < want.len() && r.words[i + j].comma { same = false }
+                }
+                if same { best = want.len(); which = k }
+            }
+        }
+        if best == 0 { i += 1; continue }
+        r.use_words(i, best)
+        i += best
+        let f = rows[which].split("|")
+        if f.len() == 6 { out.push(AskCity { name: f[0].clone(), lat: f[2].clone(), lon: f[3].clone(), hours: f[4].clone(), rule: f[5].clone() }) }
+    }
+    out
+}
+
+/// The words after "in", "at" or "for": a place this machine doesn't know.
+pub fn AskText.place(mut r: AskText) -> str {
+    for i in 0..r.words.len() {
+        if r.words[i].used || !ask_listed("in at for", r.words[i].low) || i + 1 >= r.words.len() { continue }
+        if r.words[i + 1].used || ask_listed(ASK_FILLER, r.words[i + 1].low) { continue }
+        let name = r.chunk(i + 1, 4)
+        // The name goes into a web address, where these would end it.
+        if name.contains("#") || name.contains("&") || name.contains("%") || name.contains("?") { return "" }
+        return ask_capital(name)
+    }
+    ""
+}

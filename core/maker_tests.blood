@@ -1,0 +1,268 @@
+namespace heme
+
+fn made_file(path: str) -> File { File { path: path.clone(), text: "x", foreign: false } }
+
+/// Each row is a request, the path it must give, and pieces the source must hold, split by "~".
+fn check_requests(rows: Vec<str>) {
+    for row in rows {
+        let p = row.split("~")
+        let made = make_offline(p[0], "", [])
+        if p[1] == "" {
+            if made is .Some(m) { let _ = dbg("${p[0]} gave ${m.path}") }
+            assert made is .None
+            continue
+        }
+        if made is .None { let _ = dbg("${p[0]} gave nothing") }
+        let .Some(m) = made else { assert false; return }
+        if m.path != p[1] { let _ = dbg("${p[0]} gave ${m.path}") }
+        assert m.path == p[1]
+        assert m.say.len() > 0 && m.say.ends_with(".")
+        assert read_made(m.source) is .Some(_)
+        for i in 2..p.len() {
+            if !m.source.contains(p[i]) { let _ = dbg("${p[0]} has no ${p[i]} in\n${m.source}") }
+            assert m.source.contains(p[i])
+        }
+    }
+}
+
+/// Rows of a change, the entry it is made to, and pieces of the result. No pieces: not understood.
+fn check_changes(rows: Vec<str>) {
+    for row in rows {
+        let p = row.split("~")
+        let old = catalogue_source(p[1])
+        assert old != ""
+        let made = make_offline(p[0], old, [made_file("widgets/${p[1]}")])
+        if p.len() == 2 {
+            if made is .Some(m) { let _ = dbg("${p[0]} gave\n${m.source}") }
+            assert made is .None
+            continue
+        }
+        if made is .None { let _ = dbg("${p[0]} gave nothing") }
+        let .Some(m) = made else { assert false; return }
+        assert m.path == "widgets/${p[1]}"
+        assert m.say.starts_with("It now ")
+        for i in 2..p.len() {
+            if !m.source.contains(p[i]) { let _ = dbg("${p[0]} has no ${p[i]} in\n${m.source}") }
+            assert m.source.contains(p[i])
+        }
+    }
+}
+
+test "maker: times and dates are understood loosely" {
+    check_requests([
+        "I want a clock~widgets/clock~widget clock\n"
+        "a 12 hour clock without seconds, please~widgets/clock~let hours24 = false~let seconds = false"
+        "World clock for Tokyo, Paris and New York~widgets/world-clock~[(name: \"Tokyo\", hours: 9, rule: \"\"), (name: \"Paris\", hours: 1, rule: \"eu\"), (name: \"New York\", hours: -5, rule: \"us\")]"
+        "what time is it in Tokyo?~widgets/world-clock~[(name: \"Tokyo\", hours: 9, rule: \"\")]"
+        "the time in Cairo~widgets/world-clock~let note = \"no summer time: Cairo\""
+        "timer 10 minutes~widgets/timer~let length = 600\n"
+        "a 90-second timer~widgets/timer~let length = 90\n"
+        "10 minute tea timer~widgets/timer~let length = 600\n~let title = \"Tea\""
+        "set a timer for an hour and a half~widgets/timer~let length = 5400\n"
+        "timer 1h30m~widgets/timer~let length = 5400\n"
+        "countdown 5 minutes~widgets/timer~let length = 300\n"
+        "a timer called Eggs for 7 minutes~widgets/eggs~let length = 420\n~let title = \"Eggs\""
+        "countdown to 1 January 2027~widgets/countdown~let year = 2027\nlet month = 1\nlet day = 1\n~let title = \"1 January 2027\""
+        "days until Christmas~widgets/countdown~let year = 0\nlet month = 12\nlet day = 25\n~let title = \"Christmas\""
+        "countdown to my birthday on May 5th~widgets/countdown~let month = 5\nlet day = 5\n~let title = \"Birthday\""
+        "how many days until 2027-03-20~widgets/countdown~let year = 2027\nlet month = 3\nlet day = 20\n"
+        "countdown to 03/04/2027~"
+        "countdown to 31 February 2027~"
+        "calendar starting on sunday~widgets/calendar~let monday = false"
+        "stopwatch~widgets/stopwatch"
+        "pomodoro 50 minutes work 10 minutes rest~widgets/pomodoro~let work = 50\nlet rest = 10\n"
+        "remind me to call the bank in 20 minutes~widgets/reminder~what: \"Call the bank\", at: 0, after: 1200, by: -1"
+        "remind me to take my pills at 9:30 pm~widgets/reminder~what: \"Take my pills\", at: 0, after: -1, by: 1290"
+        "remind me to call mom tomorrow~"
+    ])
+}
+
+test "maker: lists, numbers and the web" {
+    check_requests([
+        "show me the weather in Riyadh~widgets/weather~let home = \"Riyadh\"\nlet homelat = 24.69\nlet homelon = 46.72"
+        "weather in New York in fahrenheit~widgets/weather~let home = \"New York\"~let unit = \"fahrenheit\""
+        "what's the weather like in Reykjavik today?~widgets/weather~let home = \"\"~keep city = \"Reykjavik\""
+        "weather in London and Paris~"
+        "convert 100 usd to aed~widgets/currency~let have = \"USD\"\nlet want = \"AED\"\nlet start = 100\n"
+        "pounds to euros~widgets/currency~let have = \"GBP\"\nlet want = \"EUR\"\n"
+        "km to miles~widgets/converter~let start = 0\nlet back = false"
+        "convert 5 pounds to kg~widgets/converter~let start = 1\nlet back = true~keep amount = 5\n"
+        "km to kg~"
+        "a to-do list called groceries~widgets/groceries~widget groceries\n~let title = \"Groceries\""
+        "todo list with call mom, buy milk and pay rent~widgets/to-do~[(name: \"Call mom\", done: false), (name: \"Buy milk\", done: false), (name: \"Pay rent\", done: false)]"
+        "shopping list: milk, eggs and bread~widgets/shopping~[(name: \"Milk\", done: false), (name: \"Eggs\", done: false), (name: \"Bread\", done: false)]"
+        "a list called {evil} \"x\"~widgets/evil-x~let title = \"Evil x\""
+        "count my coffees~widgets/counter~let title = \"Coffees\""
+        "drink 2 litres of water a day~widgets/goal~let title = \"Water\"~let unit = \"litres\"\nlet goal = 2\nlet step = 0.25"
+        "reading goal of 30 pages~widgets/goal~let title = \"Reading\"~let goal = 30\nlet step = 5"
+        "habit tracker for reading, running and sleep~widgets/habits~(name: \"Running\", last: 0, run: 0, days: [])"
+        "split a bill between 4 people with 15% tip~widgets/split~keep tip = 15\nkeep people = 4"
+        "roll 2d20~widgets/dice~let sides = 20\nlet dice = 2"
+        "a d12~widgets/dice~let sides = 12\nlet dice = 1\nkeep rolled = [1]"
+        "pick between pizza, sushi and tacos~widgets/picker~keep items = [\"Pizza\", \"Sushi\", \"Tacos\"]"
+        "4-7-8 breathing~widgets/breathe~let hold = 7\nlet exhale = 8\nlet pause = 0"
+        "notes called Ideas~widgets/ideas"
+        "calculator~widgets/calculator"
+        "mood log~widgets/mood"
+        "game of life~widgets/life~runs life"
+        "snake~widgets/snake~runs snake"
+        "hacker news headlines~widgets/headlines"
+        "a weather plugin~plugins/weather~plugin weather\n"
+        "money plugin~plugins/money"
+        "a plugin that converts units~plugins/units"
+        "plugin to count days between dates~plugins/dates"
+        "a command to roll dice~plugins/tools"
+    ])
+}
+
+test "maker: what it doesn't understand it leaves alone" {
+    check_requests([
+        "~", "   ~", "a chess clock~", "a clock that shows the tide~", "clock and weather~", "play music~"
+        "don't show a clock~", "translate this to French~", "an email widget~", "timer 99999999999999999999 minutes~"
+        "a counter of every word in all my files~", "a plugin that sends mail~", "roll 999d999~"
+    ])
+    let long = ""
+    for _ in 0..200 { long.push("a clock ") }
+    assert make_offline(long, "", []) is .None
+    // Odd input must not trap: a trap restarts the kernel.
+    for s in ["°", "“”", "é clock", "-", "--", "1-", "-1 minutes", "a:b:c", "12:", "at 7:", ":", "d", "0d0", "1.", ".5 minutes", "1/2/3", "//", "0000-00-00", "timer 5.123456789 minutes", "in", "weather in", "called", "with", "%", "tip %", "99:99 pm", "am", "pm alarm", "clock ×"] {
+        let _ = make_offline(s, "", [])
+        let _ = make_offline(s, catalogue_source("timer"), [])
+        let _ = make_offline("clock", s, [])
+        let _ = read_made(s)
+    }
+}
+
+test "maker: a name that is taken gets a number" {
+    let .Some(a) = make_offline("a clock", "", [made_file("widgets/clock")]) else { assert false; return }
+    assert a.path == "widgets/clock-2" && a.source.starts_with("widget clock-2\n")
+    let .Some(b) = make_offline("a clock", "", [made_file("widgets/clock"), made_file("state/clock-2")]) else { assert false; return }
+    assert b.path == "widgets/clock-3"
+}
+
+test "maker: simple changes" {
+    check_changes([
+        "make it bigger~clock~size 49 10"
+        "smaller please~calendar~size 27 10"
+        "call it Kitchen~timer~let title = \"Kitchen\""
+        "change the title to Tea time and make it bigger~timer~let title = \"Tea time\"~size 44 14"
+        "call it Home~clock~show\n  title \"Home\"\n"
+        "use 12 hours~clock~let hours24 = false"
+        "hide the seconds~clock~let seconds = false"
+        "make it 15 minutes~timer~let length = 900\n"
+        "show Riyadh instead~weather~let home = \"Riyadh\"\nlet homelat = 24.69"
+        "change the city to Reykjavik~weather~keep city = \"Reykjavik\"~let home = \"\""
+        "in fahrenheit~weather~let unit = \"fahrenheit\""
+        "add Riyadh~world-clock~(name: \"Tokyo\", hours: 9, rule: \"\"), (name: \"Riyadh\", hours: 3, rule: \"\")]"
+        "remove London~world-clock~[(name: \"Dubai\", hours: 4, rule: \"\"), (name: \"New York\""
+        "only Paris and Rome~world-clock~let cities = [(name: \"Paris\", hours: 1, rule: \"eu\"), (name: \"Rome\", hours: 1, rule: \"eu\")]"
+        "count to 5 May 2027~countdown~let year = 2027\nlet month = 5\nlet day = 5\n~let title = \"5 May 2027\""
+        "make it green~timer~show\n  good title\n"
+        "another colour~timer~show\n  hot title\n"
+        "10 glasses~goal~let goal = 10\n"
+        "euros to dirhams~currency~let have = \"EUR\"\nlet want = \"AED\""
+        "start on sunday~calendar~let monday = false"
+        "3 dice~dice~let sides = 6\nlet dice = 3"
+        "show the tide too~clock"
+        "use 12 hours~timer"
+        "make it sing~counter"
+    ])
+}
+
+test "maker: a source is found in any reply" {
+    let src = "widget tea\nabout Tea\nsize 20 6\n\nshow\n  text \"hi\"\n"
+    for reply in [
+        "Here is your tea.\n\n```\n${src}```\n"
+        "Here is your tea.\n```cell\n$src\n```\nEnjoy! It shows hi."
+        "Here is your tea.\r\n\r\n```\r\n${src.replace("\n", "\r\n")}```\r\n"
+        "Here is your tea.\n$src"
+        "Here is your tea.\n\n$src\nI hope you like it.\n"
+        "Here is your tea.\n```\necho first\n```\nand\n```\n$src```"
+        "Here is your tea.\n```\nwidget old\nshow\n  text \"old\"\n```\nBetter:\n```\n$src```"
+        "Here is your tea.\n\n   ```\n   ${src.trim().replace("\n", "\n   ")}\n   ```"
+        "Here is your tea.\n```\n$src"
+    ] {
+        let .Some(m) = read_made(reply) else { let _ = dbg("$reply"); assert false; return }
+        if m.source != src { let _ = dbg("${m.source}") }
+        assert m.path == "widgets/tea"
+        assert m.source == src
+        assert m.say.starts_with("Here is your tea")
+    }
+    let .Some(p) = read_made("plugin sums\ngive two() = 2\n  about two\n") else { assert false; return }
+    assert p.path == "plugins/sums" && p.say == ""
+    for bad in ["", "no source here", "```\nwidget Bad\nshow\n  text \"x\"\n```", "```\nwidget ../x\nshow\n  text \"x\"\n```", "```\nwidget a b\nshow\n  text \"x\"\n```", "```\nwidget \nshow\n```", "The widget tea\nis nice"] {
+        assert read_made(bad) is .None
+    }
+    let big = "widget big\nshow\n"
+    for _ in 0..2000 { big.push("  text \"a line\"\n") }
+    assert read_made("```\n$big```") is .None
+}
+
+test "maker: the prompt says what a model needs" {
+    let plugin = Widget {
+        name: "money", about: "Turns money around", plugin: true, w: 0, h: 0, needs: [], uses: []
+        gives: [Give { name: "convert", args: ["amount", "a", "b"], about: "in currency b" }]
+        commands: [], runs: "", fault: "", source: ""
+    }
+    let p = maker_prompt("a tea timer", "", [made_file("widgets/clock"), made_file("notes/secret.txt")], [move plugin], "", "")
+    assert p.contains("a tea timer") && p.contains("money.convert(amount, a, b) in currency b") && p.contains("clock")
+    assert !p.contains("secret")
+    assert p.contains(cell_guide())
+    assert p.len() < 9000 + less(cell_guide().len(), 5000)
+    let again = maker_prompt("bigger", "widget tea\nshow\n  text 1\n", [], [], "widget tea\nshow\n  txt 1", "line 3: no such thing as txt")
+    assert again.contains("  text 1\n") && again.contains("  txt 1") && again.contains("line 3: no such thing as txt")
+    let many: Vec<File> = []
+    for i in 0..500 { many.push(made_file("widgets/a-rather-long-name-$i")) }
+    assert maker_prompt("x", "", many, [], "", "").len() < p.len() + 700
+}
+
+test "maker: the first requests work without a model" {
+    let all = starters()
+    assert all.len() >= 6 && all.len() <= 8
+    for s in all { assert make_offline(s, "", []) is .Some(_) }
+}
+
+test "maker: every entry is well formed" {
+    let names = catalogue_names()
+    assert names.len() > 25
+    for n in names {
+        let src = catalogue_source(n)
+        let .Some(m) = read_made(src) else { let _ = dbg("$n"); assert false; return }
+        assert m.source == src
+        assert m.path == (if n.starts_with("plugin-") { "plugins/${n[7..n.len()]}" } else { "widgets/$n" })
+        assert src.contains("\nabout ")
+        assert !src.contains("\t") && !src.contains(" \n")
+    }
+}
+
+/// Runs an entry for a while and presses what it has. Ends at the first fault.
+fn check_runs(src: str) {
+    let w = parse_widget(src) catch { Mistake { line, why } => { let _ = dbg("line $line: $why in\n$src"); assert false; return } }
+    let out: Vec<Want> = []
+    let t = look(0)
+    for minute in 0..3 {
+        for second in 0..3 {
+            let env = Env { utc: 1_798_003_815_000 + minute * 60_000 + second * 1000, zone: 240, device: "test", seed: 7 + second }
+            let _ = w.tick(env, [], [], mut out)
+            if !w.plugin && w.runs == "" {
+                let g = Grid.new(60, 30)
+                w.draw(mut g, Rect { x: 0, y: 0, w: less(w.w, 4), h: less(w.h, 2) }, t, true, env, [], [])
+                for y in 0..less(w.h, 2) { for x in 0..less(w.w, 4) { if (x + y + second) % 7 == 0 { let _ = w.tap(x, y, env, [], [], mut out) } } }
+            }
+            if w.fault != "" { let _ = dbg("${w.name}: ${w.fault}") }
+            assert w.fault == ""
+        }
+    }
+    for want in out { if want is .Get { url, .. } { assert may_get(w, [], url) } }
+}
+
+test "maker: every entry runs" {
+    // The language is a stub until its own work lands; then this switches itself on.
+    if cell_guide() == "" { return }
+    for n in catalogue_names() { check_runs(catalogue_source(n)) }
+    for s in starters() { if make_offline(s, "", []) is .Some(m) { check_runs(m.source) } }
+    for s in ["the time in Cairo", "six dice", "a d20", "remind me to rest in 5 minutes", "remind me to rest at 9:30 pm", "drink 2 litres of water a day", "weather in Reykjavik", "4-7-8 breathing", "a clock called Home"] {
+        let .Some(m) = make_offline(s, "", []) else { let _ = dbg("$s"); assert false; return }
+        check_runs(m.source)
+    }
+}
