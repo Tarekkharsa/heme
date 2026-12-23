@@ -1,0 +1,130 @@
+namespace heme
+
+/// Everything a device wrote down, as a body would take it.
+fn lt_all(mut d: Desk) -> str {
+    let out = ""
+    while true {
+        let b = d.log_out(600)
+        if b.len() == 0 { break }
+        out.push(std.text.from_utf8_lossy(b.view_of()))
+    }
+    out
+}
+
+fn lt_trace(line: str) -> str {
+    let at = line.find("\"trace_id\":\"") ?? line.len()
+    if at == line.len() { "" } else { line[at + 12..at + 44].clone() }
+}
+
+/// The lines that hold this.
+fn lt_with(all: str, what: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in all.lines() { if l.contains(what) { out.push(l.clone()) } }
+    out
+}
+
+fn lt_shown(d: Desk, which: str) -> str {
+    let out: Vec<Line> = []
+    d.log_show(which, mut out)
+    let s = ""
+    for l in out { s.push("${l.text}\n") }
+    s
+}
+
+test "log: a word spoken to the phone and the deed at the computer are one story, without the words" {
+    let t = ft_two(FAR_MIC | FAR_SPEAKER)
+    t.pair('2')
+    let _ = lt_all(mut t.phone)
+    let _ = lt_all(mut t.pc)
+    t.say("Open Firefox on my computer.")
+    t.run(3000)
+    let phone = lt_all(mut t.phone)
+    let pc = lt_all(mut t.pc)
+    let spoke = lt_with(phone, "\"msg\":\"spoke\"")
+    assert spoke.len() == 1
+    let story = lt_trace(spoke[0])
+    assert story.len() == 32
+    let asked = lt_with(phone, "\"msg\":\"asks for\"")
+    assert asked.len() == 1 && lt_trace(asked[0]) == story
+    assert asked[0].contains("\"what\":\"open_app\"") && asked[0].contains("\"status\":\"ok\"") && asked[0].contains("\"duration_ns\":")
+    // The ears, the deed and the voice of the computer, all for the same wish.
+    for what in ["\"what\":\"ears\"", "\"what\":\"do\"", "\"what\":\"voice\""] {
+        let l = lt_with(pc, what)
+        if l.len() != 1 || lt_trace(l[0]) != story { assert "$what $story" == pc }
+    }
+    assert !phone.contains("irefox") && !pc.contains("irefox") && !pc.contains("Opened")
+    assert lt_shown(t.phone, "").contains("you spoke")
+    let whole = lt_shown(t.phone, "1")
+    assert whole.contains(story) && whole.contains("hands asks for open_app")
+    assert lt_shown(t.phone, "why").contains("Nothing went wrong")
+}
+
+test "log: why shows the wish that failed, and the way to where it did" {
+    let d = Desk.new(100, 30, 1_750_000_000_000, "Linux test")
+    d.powers = 1
+    d.set_seed(seed_of(3))
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d.submit("make a clock widget with a pink face")
+    let _ = d.tick(2000)
+    d.reply("widget w\nshow\n  text \"ok\"\n")
+    let _ = d.tick(2100)
+    d.submit("make a widget about sk-secret-4711 for my bank")
+    let _ = d.tick(9000)
+    d.reply("FAIL no key")
+    let why = lt_shown(d, "why")
+    let lines = why.lines()
+    if lines.len() != 3 || !lines[1].contains("you asked make") || !lines[2].contains("    model asked maker") || !lines[2].contains("6.9 s  went wrong") { assert "" == why }
+    let list = lt_shown(d, "")
+    if !list.contains("1   ") || !list.contains("went wrong") || !list.contains("2   ") { assert "" == list }
+    let all = lt_all(mut d)
+    for no in ["secret", "4711", "bank", "pink", "no key", "sk-"] { assert !all.contains(no) }
+}
+
+test "log: names come through, and nothing else does" {
+    let words = [("weather-2", "weather-2"), ("open_app", "open_app"), ("my pin is 12", "(12 bytes)"), ("", "(0 bytes)"), ("a\nb", "(3 bytes)"), ("سر", "(4 bytes)")]
+    for w in words { if log_word(w.0) is .Word(s) { assert s == w.1 } else { assert false } }
+    let hosts = [("https://api.example.com/v1?key=abc", "api.example.com"), ("https://example.com?key=abc", "example.com"), ("https://me:pw@example.com/x", "(hidden)"), ("https://10.0.0.1:80", "10.0.0.1:80"), ("x", "(none)"), ("", "(none)")]
+    for h in hosts { if log_host(h.0) is .Word(s) { if s != h.1 { assert "${h.0} $s" == "" } } else { assert false } }
+}
+
+test "log: an invitation and a circle's secret never get in" {
+    let t = ft_two(0)
+    let secret = t.pc.link.invitation()
+    let cut = secret.find("#") ?? 0
+    t.phone.submit(secret)
+    t.phone.submit(secret[0..secret.len() - 3])
+    t.phone.shell_line("circle join $secret")
+    t.run(500)
+    let all = "${lt_all(mut t.phone)}${lt_all(mut t.pc)}"
+    assert cut > 0 && all.len() > 0 && !all.contains(secret[cut + 1..cut + 12]) && !all.contains("10.0.0.1")
+}
+
+test "log: it stays small, and a body that takes it in time misses nothing" {
+    let d = Desk.new(80, 24, 1_750_000_000_000, "Linux test")
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    let taken: u64 = 0
+    for i in 0u64..2000 {
+        d.log_note(.Info, "test", "counts", [("n", log_num(i))])
+        if i % 100 == 0 { taken += lt_with(lt_all(mut d), "\"counts\"").len() }
+    }
+    taken += lt_with(lt_all(mut d), "\"counts\"").len()
+    assert taken == 2000 && d.log.notes.len() <= LOG_ROOM
+    for i in 0u64..200 { d.step_begins("s$i", "test", "waits", []) }
+    assert d.log.steps.len() == LOG_STEPS
+    // Nobody took these: the oldest are gone, the rest is whole.
+    for i in 0u64..2000 { d.log_note(.Info, "test", "again", [("n", log_num(i))]) }
+    let left = lt_with(lt_all(mut d), "\"again\"")
+    assert left.len() > 400 && left.len() <= LOG_ROOM && left[left.len() - 1].contains("\"n\":1999}") && left[0].starts_with("{\"ts\":\"2025-06-15T")
+}
+
+test "log: a widget's fault is written once, with its line and not its words" {
+    let d = Desk.new(80, 24, 1_750_000_000_000, "Linux test")
+    let _ = d.load([], false)
+    for i in 0u64..5 { d.log_health("tally", "line 12: hunter2 is no number") }
+    d.log_health("tally", "")
+    d.log_health("tally", "line 3: no")
+    let all = lt_with(lt_all(mut d), "\"fault\"")
+    assert all.len() == 2 && all[0].contains("\"name\":\"tally\",\"line\":12}") && all[1].contains("\"line\":3}") && !all[0].contains("hunter2")
+}

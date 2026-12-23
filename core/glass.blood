@@ -306,7 +306,7 @@ pub enum AskerKind { Nobody, Agent, Maker, Peer, Voice }
 /// Who gets a model's answer. Without it a late answer could reach the wrong one.
 pub struct Asker { kind: AskerKind, id: u64, peer: str }
 
-pub struct ModelAsk { by: Asker, text: str }
+pub struct ModelAsk { by: Asker, text: str, step: str }
 
 @derive(Copy, Eq)
 pub enum JobKind { Get, Lend, Think, Say }
@@ -1090,11 +1090,12 @@ pub fn Desk.think(mut d: Desk, move by: Asker, text: str) -> bool {
     if text == "" { return false }
     let .Some(peer) = d.brain() else { return false }
     if peer == "" {
-        d.glass.questions.push(ModelAsk { by: move by, text: text.clone() })
+        let step = d.model_step(by.kind, text)
+        d.glass.questions.push(ModelAsk { by: move by, text: text.clone(), step: move step })
         d.pump()
         return true
     }
-    let id = d.link.ask(peer, "model", text)
+    let id = d.ask_peer(peer, "model", text)
     d.glass.jobs.push(Job { id, far: true, kind: .Think, widget: "", key: "", by: move by, until: d.now + MODEL_WAIT })
     true
 }
@@ -1114,7 +1115,30 @@ fn Desk.pump(mut d: Desk) {
 pub fn Desk.reply(mut d: Desk, text: str) {
     let taken = std.mem.replace(mut d.glass.asked, .None)
     d.pump()
-    if move taken is .Some(q) { d.answered(q.by, text) }
+    if move taken is .Some(q) {
+        d.step_ends(q.step, text != "" && !text.starts_with("FAIL "), [("bytes", log_num(text.len()))])
+        d.answered(q.by, text)
+    }
+}
+
+/// Begins the log's step for a question to this device's own model, and answers its key.
+fn Desk.model_step(mut d: Desk, by: AskerKind, text: str) -> str {
+    let key = "model ${d.next_id_of()}"
+    let who = match by { .Agent => "agent", .Maker => "maker", .Voice => "voice", .Peer => "circle", .Nobody => "nobody" }
+    d.step_begins(key, "model", "asked", [("for", log_word(who)), ("bytes", log_num(text.len()))])
+    key
+}
+
+/// Asks another device. The step in the log ends with the answer.
+fn Desk.ask_peer(mut d: Desk, peer: str, kind: str, text: str) -> u64 {
+    let was = d.log.story
+    let key = "ask new"
+    d.step_begins(key, "circle", "asks", [("for", log_word(kind)), ("bytes", log_num(text.len()))])
+    d.step_on(key)
+    let id = d.link.ask(peer, kind, text)
+    d.step_named(key, "ask $id")
+    d.story_is(was)
+    id
 }
 
 fn Desk.answered(mut d: Desk, by: Asker, text: str) {
@@ -1204,6 +1228,7 @@ fn Desk.made(mut d: Desk, reply: str) {
     let fault = "there was no widget in the reply"
     if read_made(reply) is .Some(m) {
         fault = d.propose(m, k.target, k.words)
+        d.log_note(if fault == "" { .Info } else { .Warn }, "maker", if fault == "" { "made it" } else { "made a mistake" }, [("round", log_num(k.round))])
         if fault == "" { return }
         k.tried = m.source.clone()
     }
@@ -1323,17 +1348,19 @@ fn Desk.send_get(mut d: Desk, kind: JobKind, name: str, key: str, url: str) -> s
     if d.powers & 2 != 0 {
         let id = d.next_id_of()
         d.net_out.push(NetAsk { id: id.to_u32(), url: url.clone() })
+        d.step_begins("net $id", "net", "asked", [("for", log_word(name)), ("host", log_host(url))])
         d.glass.jobs.push(Job { id, far: false, kind, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
         return ""
     }
     let .Some(peer) = d.lender(2) else { return "no network here" }
-    let id = d.link.ask(peer, "net", "$name\n$url")
+    let id = d.ask_peer(peer, "net", "$name\n$url")
     d.glass.jobs.push(Job { id, far: true, kind, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
     ""
 }
 
 /// An answer came for one of our requests. Answers nobody waits for are ignored.
 fn Desk.finish(mut d: Desk, far: bool, id: u64, status: u32, body: str) {
+    if !far { d.step_ends("net $id", status >= 200 && status < 400, [("status", log_num(status.to_u64())), ("bytes", log_num(body.len()))]) }
     let hit: Option<Job> = .None
     for j in d.glass.jobs { if j.far == far && j.id == id { hit = .Some(j.clone()) } }
     let .Some(j) = move hit else { return }
@@ -1436,6 +1463,7 @@ fn Desk.lend_net(mut d: Desk, from_: str, id: u64, text: str) -> str {
     if !may { return "refused: that widget may not reach that address" }
     if lent >= 16 { return "busy" }
     let n = d.next_id_of()
+    d.step_begins("net $n", "net", "asked", [("for", log_word(name)), ("host", log_host(url))])
     d.net_out.push(NetAsk { id: n.to_u32(), url: move url })
     d.glass.jobs.push(Job { id: n, far: false, kind: .Lend, widget: "", key: "", by: Asker { kind: .Peer, id, peer: from_.clone() }, until: d.now + NET_WAIT })
     ""
@@ -1444,7 +1472,8 @@ fn Desk.lend_net(mut d: Desk, from_: str, id: u64, text: str) -> str {
 fn Desk.lend_model(mut d: Desk, from_: str, id: u64, text: str) -> str {
     if d.powers & 1 == 0 { return "no model here" }
     if d.glass.questions.len() >= 8 || text.len() > 262144 { return "busy" }
-    d.glass.questions.push(ModelAsk { by: Asker { kind: .Peer, id, peer: from_.clone() }, text: text.clone() })
+    let step = d.model_step(.Peer, text)
+    d.glass.questions.push(ModelAsk { by: Asker { kind: .Peer, id, peer: from_.clone() }, text: text.clone(), step: move step })
     d.pump()
     ""
 }
@@ -1466,9 +1495,20 @@ pub fn Desk.keep_name(mut d: Desk) {
 
 pub fn Desk.link_event(mut d: Desk, move e: LinkEvent) {
     d.stale = true
+    d.story_over()
     match move e {
-        .Ask { from_, id, kind, text } => { if !d.far_asked(from_, id, kind, text) { d.asked(from_, id, kind, text) } }
-        .Answer { id, status, text } => { if !d.far_answered(id, status, text) { d.finish(true, id, status, text) } }
+        .Ask { from_, id, kind, text, story } => {
+            d.story_came(from_, story)
+            // A deed takes several messages, and a sound comes in many pieces. What comes of them is written down.
+            if !(kind is "hands" | "hear" | "say") {
+                d.log_note(.Info, "circle", "is asked", [("by", log_word(from_)), ("for", log_word(kind))])
+            }
+            if !d.far_asked(from_, id, kind, text) { d.asked(from_, id, kind, text) }
+        }
+        .Answer { id, status, text } => {
+            d.step_ends("ask $id", status != 0, [("status", log_num(status.to_u64())), ("bytes", log_num(text.len()))])
+            if !d.far_answered(id, status, text) { d.finish(true, id, status, text) }
+        }
         .Key { from_, code, mods } => {
             d.glass.steered = d.peer_name(from_)
             d.glass.steered_until = d.now + 5000
@@ -1476,12 +1516,19 @@ pub fn Desk.link_event(mut d: Desk, move e: LinkEvent) {
             // While this device asks its person something, nobody else types here.
             if !d.asks_person() && code != TALK && code != TALKED { d.remote_key(code, mods) }
         }
-        .Joined(name) => d.say("$name joined")
+        .Joined(name) => {
+            d.log_note(.Info, "circle", "joined", [("name", log_word(name))])
+            d.say("$name joined")
+        }
         .Left(name) => {
+            d.log_note(.Info, "circle", "left", [("name", log_word(name))])
             d.say("$name left")
             if d.glass.steer != "" { if d.peer_named(d.glass.steer) is .Some(p) { if !p.here { d.glass.steer = "" } } else { d.glass.steer = "" } }
         }
-        .Clash { path, kept } => d.say(if kept == "" { "Two devices changed $path. The other version is only in the ledger." } else { "Two devices changed $path. The other version is $kept" })
+        .Clash { path, kept } => {
+            d.log_note(.Warn, "circle", "clash", [])
+            d.say(if kept == "" { "Two devices changed $path. The other version is only in the ledger." } else { "Two devices changed $path. The other version is $kept" })
+        }
     }
 }
 
@@ -1591,11 +1638,13 @@ fn Desk.glass_tick(mut d: Desk) {
     for e in move events { d.link_event(move e) }
     let came = std.mem.replace(mut d.net_in, [])
     for a in came { d.finish(false, a.id.to_u64(), a.status, a.body) }
+    d.story_over()
     let ready = std.mem.replace(mut d.glass.ready, [])
     for r in ready { d.deliver(r.widget, r.key, 0, r.why, r.draft) }
     let late: Vec<Job> = []
     for j in d.glass.jobs { if d.now >= j.until { late.push(j.clone()) } }
     for j in late { d.finish(j.far, j.id, 0, "no answer") }
+    d.story_over()
     if d.glass.steered != "" && d.now >= d.glass.steered_until {
         d.glass.steered = ""
         d.stale = true
@@ -1621,6 +1670,7 @@ fn Desk.glass_tick(mut d: Desk) {
             }
         }
         d.wants(name, move out, .Timer)
+        if d.live_at(name) is .Some(j) { d.log_health(name, d.glass.live[j].w.fault) }
         if d.live_at(name) is .Some(j) {
             if (d.glass.live[j].dirty || d.glass.live[j].later.len() > 0) && d.now >= d.glass.live[j].kept_at + STATE_EVERY { d.flush_live(j) }
         }
@@ -1924,9 +1974,10 @@ fn Desk.is_shell(d: Desk, w: Vec<str>) -> bool {
     let c = w[0].clone()
     let n = w.len()
     if !in_list(COMMANDS, c) { return false }
-    if in_list("help ls caps log undo verify theme about crash off clear circle widgets steer hands stop", c) && n == 1 { return true }
+    if in_list("help ls caps log trace why undo verify theme about crash off clear circle widgets steer hands stop", c) && n == 1 { return true }
     if n < 2 { return false }
     let a = w[1].clone()
+    if c == "trace" { return n == 2 && a.len() < 4 && ask_all_digits(a) }
     let file = find_file(d.store.files, a) is .Some(_)
     let pathy = a.contains("/") && clean_path(a)
     match n {
@@ -2014,7 +2065,11 @@ pub fn Desk.submit(mut d: Desk, text: str) {
         }
     }
     if d.settle_hears(line) { return }
-    match d.meaning(line) {
+    let means = d.meaning(line)
+    // A voice already began a story, and looking at the log is none.
+    let word = match means { .Plugin => "plugin", .Quiet | .Shell => "command", .Agent => "agent", .Make => "make", .Change => "change", .Nothing => "nothing" }
+    if !d.log.story.is_valid() && !in_list("trace why /trace /why", lower(shell_words(line)[0])) { d.story_begins("you", "asked", [("for", log_word(word))]) }
+    match means {
         .Nothing => {}
         .Plugin => {
             let word = lower(shell_words(line)[0])

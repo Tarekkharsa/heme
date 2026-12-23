@@ -81,6 +81,7 @@ fn Desk.far_job(mut d: Desk, work: FarWork, kind: str, move body: Vec<u8>, peer:
     let id = d.far.next
     d.far.next += 1
     d.far.jobs.push(FarJob { id, work, peer: peer.clone(), ask, deed, text: text.clone(), until: d.now + FAR_JOB_AGE, begun: false })
+    d.step_begins("job $id", "helper", "does", [("what", log_word(kind)), ("bytes", log_num(body.len()))])
     d.far.out.push(FarOut { id, kind: kind.clone(), body: move body })
 }
 
@@ -100,6 +101,7 @@ fn Desk.far_lent(d: Desk) -> u64 {
 /// Drops a job, and tells the body to end its program.
 fn Desk.far_end_job(mut d: Desk, id: u64) {
     d.far.jobs.retain { j => j.id != id }
+    d.step_ends("job $id", false, [("stopped", log_num(1))])
     let had = d.far.out.len()
     d.far.out.retain { o => o.id != id }
     if d.far.out.len() == had { d.far.out.push(FarOut { id, kind: "stop", body: [] }) }
@@ -131,6 +133,7 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
     let j = d.far.jobs.remove(i) catch { std.NotFound { .. } => return }
     d.stale = true
     let ok = status != 0
+    d.step_ends("job $id", ok, [("bytes", log_num(body.len()))])
     let text = if j.work == .Voice && ok { "" } else { std.text.from_utf8_lossy(body) }
     match j.work {
         .Ears => {
@@ -195,10 +198,15 @@ pub fn Desk.talk(mut d: Desk, down: bool) {
     d.far.ear = ear.clone()
     d.far.aloud = false
     d.far.voice.hold(true, d.now)
+    d.story_begins("you", "spoke", [])
+    d.log.voice = d.log.story
 }
 
 /// Passes recorded sound on to whoever has ears.
 fn Desk.far_sound(mut d: Desk) {
+    // The questions and jobs below belong to what is being said.
+    d.story_is(d.log.voice)
+    defer d.story_over()
     while d.far.voice.next_sound() is .Some(piece) {
         let take = d.far.voice.take
         if d.far.ear == "" {
@@ -233,6 +241,8 @@ fn Desk.far_hear(mut d: Desk, from_: str, id: u64, text: str) -> str {
 
 /// The words are known.
 fn Desk.far_words(mut d: Desk, words: str) {
+    d.story_is(d.log.voice)
+    d.log_note(.Info, "voice", "understood", [("bytes", log_num(words.len()))])
     d.far.voice.understood(words, d.now)
     if d.far.voice.phase != .Thinking { return }
     d.far.aloud = true
@@ -381,6 +391,7 @@ pub fn Desk.far_deed(mut d: Desk, deed: Deed, foreign: bool) {
     if !foreign && deed.to == d.far_id() && d.guest_deed(deed) { return }
     d.far.voice.doing(d.now)
     if deed.to != d.far_id() {
+        d.step_begins("deed ${deed.to} ${deed.name}", "hands", "asks for", [("what", log_word(deed.name))])
         d.far.hands.want(deed, foreign, d.now)
         return
     }
@@ -405,6 +416,7 @@ fn Desk.far_do(mut d: Desk, deed: Deed) {
         return
     }
     d.far_note(hands_record(deed.name, deed.args), false)
+    d.log_note(.Info, "hands", "does", [("what", log_word(deed.name))])
     let id = d.far.next
     d.far_job(.Mine, "do", far_bytes(hands_json_deed(id, deed.name, deed.args)), "", 0, 0, "")
 }
@@ -510,6 +522,9 @@ fn Desk.far_events(mut d: Desk) {
         d.stale = true
         match move e {
             .Send { to, text } => {
+                // Here a deed asked for there, or there the answer to one from here.
+                d.story_of(to)
+                d.step_on_newest("deed $to ")
                 let id = d.link.ask(to, "hands", text)
                 d.far.asks.push(FarAsk { id, kind: .Hands, take: 0 })
             }
@@ -517,6 +532,8 @@ fn Desk.far_events(mut d: Desk) {
             .Digits { to, digits } => d.far_panel(Panel { kind: .Digits, who: to.clone(), name: d.peer_name(to), id: 0, text: digits.clone(), at: d.now, skip: 0, deed: .None })
             .Card { to, id, text } => d.far_panel(Panel { kind: .Card, who: to.clone(), name: d.peer_name(to), id, text: text.clone(), at: d.now, skip: 0, deed: .None })
             .Do { id, from_, json, .. } => {
+                d.story_of(from_)
+                d.log_note(.Info, "hands", "may do it", [("for", log_word(from_))])
                 // A quote inside an argument is always escaped, so only the name itself can match.
                 if json.contains("\"name\":\"needs\"") { d.far_job(.GuestNeeds, "needs", [], "", 0, id, "") }
                 else if json.contains("\"name\":\"$SHELF_DEED\"") { d.shelf_give(from_, id) }
@@ -527,6 +544,8 @@ fn Desk.far_events(mut d: Desk) {
                 if d.far.voice.phase != .Doing { d.say(text) }
             }
             .Result { to, name, ok, text } => {
+                d.story_over()
+                d.step_ends("deed $to $name", ok, [])
                 if name == "needs" { d.far_needs_in(to, if ok { text.clone() } else { "" }) }
                 else if name == SHELF_DEED { d.shelf_got(to, ok, text) }
                 else { d.far_result(ok, text) }

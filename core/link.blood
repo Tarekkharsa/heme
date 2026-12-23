@@ -8,8 +8,8 @@ pub struct Peer { id: str, name: str, cols: u64, rows: u64, powers: u32, here: b
 
 pub enum LinkEvent {
     /// A peer wants to borrow: kind "net" (text is WIDGET\nURL) or "model" (text is the prompt).
-    /// `from_` is the peer's id, to give back to `answer`.
-    Ask { from_: str, id: u64, kind: str, text: str }
+    /// `from_` is the peer's id, to give back to `answer`. `story` is what it belongs to there.
+    Ask { from_: str, id: u64, kind: str, text: str, story: std.log.SpanContext }
     Answer { id: u64, status: u32, text: str }
     /// A peer is steering this device.
     Key { from_: str, code: u32, mods: u32 }
@@ -77,11 +77,13 @@ pub struct LinkMate {
 }
 
 /// A long question or answer on its way in.
-pub struct LinkPart { dev: u64, what: u8, id: u64, status: u32, kind: str, at: u64, left: u64, bytes: Vec<Vec<u8>> }
+pub struct LinkPart { dev: u64, what: u8, id: u64, status: u32, kind: str, story: std.log.SpanContext, at: u64, left: u64, bytes: Vec<Vec<u8>> }
 
 pub struct LinkWait { id: u64, dev: u64, until: u64, why: str }
 
 pub struct Link {
+    /// What the questions asked now belong to, see log.blood.
+    story: std.log.SpanContext
     name: str, hub: str, events: Vec<LinkEvent>, untaken: u64
     /// Randomness: a pool that is replaced on every draw, so what was drawn can't be drawn again.
     pool: [u8; 32], seeded: bool, boots: u64
@@ -102,7 +104,7 @@ pub struct Link {
 
 pub fn Link.new(name: str) -> Link {
     Link {
-        name: name.clone(), hub: "", events: [], untaken: 0, pool: NO_KEY, seeded: false, boots: 1
+        story: no_story(), name: name.clone(), hub: "", events: [], untaken: 0, pool: NO_KEY, seeded: false, boots: 1
         dev: 0, inside: false, secret: NO_KEY, root: NO_KEY, cols: 0, rows: 0, powers: 0, state: LINK_USED
         up: false, now: 0, hold: false, salt: NO_SALT, key: NO_KEY, sent: 0
         raw: [], quick: std.VecDeque.new(), talk: std.VecDeque.new(), bulk: std.VecDeque.new(), waiting: 0
@@ -708,6 +710,11 @@ fn Link.say(mut l: Link, m: u64, what: u8, id: u64, status: u32, kind: str, text
         b.push_u64_le(id)
         b.push_u32_le(status)
         link_put_short(mut b, kind)
+        if what == 0 {
+            b.push_u64_le(l.story.trace_id.hi())
+            b.push_u64_le(l.story.trace_id.lo())
+            b.push_u64_le(l.story.span_id.as_u64())
+        }
         b.push_byte(k.to_u8())
         b.push_byte(total.to_u8())
         let end = if (k + 1) * LINK_PIECE < bytes.len() { (k + 1) * LINK_PIECE } else { bytes.len() }
@@ -726,6 +733,13 @@ fn Link.hear_said(mut l: Link, m: u64, age: u64, body: [u8]) {
     let id = r.u64_le() ?? 0
     let status = r.u32_le() ?? 0
     let .Some(kind) = link_get_short(mut r) else { return }
+    let story = no_story()
+    if what == 0 {
+        story.trace_id = std.log.TraceId.from_u64s(r.u64_le() ?? 0, r.u64_le() ?? 0)
+        story.span_id = std.log.SpanId.from_u64(r.u64_le() ?? 0)
+        story.flags = 1
+        if !story.is_valid() { story = no_story() }
+    }
     let k = (r.u8() ?? 0).to_u64()
     let total = (r.u8() ?? 0).to_u64()
     let data = body[r.pos()..]
@@ -742,7 +756,7 @@ fn Link.hear_said(mut l: Link, m: u64, age: u64, body: [u8]) {
             held += p.bytes.len() * LINK_PIECE
         }
         if mine >= LINK_PARTS || held > LINK_UNTAKEN { return }
-        l.parts.push(LinkPart { dev, what, id, status, kind, at: l.now, left: total, bytes: Vec.filled(total, []) })
+        l.parts.push(LinkPart { dev, what, id, status, kind, story, at: l.now, left: total, bytes: Vec.filled(total, []) })
     }
     if l.parts[at].bytes.len() != total { return }
     // An empty piece is only right when there is one piece. Then `left` is all that counts.
@@ -757,7 +771,7 @@ fn Link.hear_said(mut l: Link, m: u64, age: u64, body: [u8]) {
     if all.len() > LINK_SAID { return }
     let .Some(text) = (try all.to_str()).ok() else { return }
     if what == 0 {
-        l.tell(.Ask { from_: link_id(dev), id, kind: p.kind.clone(), text })
+        l.tell(.Ask { from_: link_id(dev), id, kind: p.kind.clone(), text, story: p.story })
         return
     }
     l.waits.retain { w => w.id != id }

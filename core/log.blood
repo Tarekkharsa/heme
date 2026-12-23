@@ -1,0 +1,368 @@
+/// What this device did and why: every person's wish, and all that came of it, on one string.
+///
+/// It is made like the rest of the kernel, events in and values out. Blood's own `std.Log` is a
+/// service that each caller up to the root has to ask for, and behind a kernel without imports
+/// there is no root to provide it. So a record here is a value: it has the levels, the trace ids
+/// and the JSON lines of Blood's log, the desk keeps the last of them, and the body that wants
+/// them takes them (`heme_log_out`) and provides whatever sink it likes.
+///
+/// A story starts where somebody wants something, and goes with every question to a model, the
+/// web, a helper program or another device. A word spoken into a phone and the deed it starts at a
+/// computer are one story, and both devices know it by the same number.
+///
+/// No content is ever written down: not what was typed, said, asked or answered, no files, keys
+/// or invitations. `log_word` lets through single plain words only, of the rest it tells the length.
+/// So use it for names and never for what somebody wrote.
+namespace heme
+
+const LOG_ROOM: u64 = 512
+/// How many of the oldest go at once.
+const LOG_FOLD: u64 = 64
+const LOG_STEPS: u64 = 64
+const LOG_SHOWN: u64 = 12
+
+pub enum LogFact { Word(str), Count(u64) }
+
+/// One record. A step is written down when it has ended, and `took` says how long it was.
+pub struct LogNote {
+    at: u64, level: std.log.Level, part: str, what: str
+    story: std.log.SpanContext, parent: std.log.SpanId
+    step: bool, took: u64, ok: bool, facts: Vec<(str, LogFact)>
+}
+
+/// Something that was begun and hasn't ended.
+pub struct LogStep { key: str, part: str, what: str, story: std.log.SpanContext, parent: std.log.SpanId, at: u64, facts: Vec<(str, LogFact)> }
+
+pub struct Log {
+    /// The first of `notes` is number `first`. Everything before number `taken` went to the body.
+    notes: Vec<LogNote>, first: u64, taken: u64
+    steps: Vec<LogStep>
+    /// What happens now belongs to this.
+    story: std.log.SpanContext
+    /// The last thing that was said to this device, and what other devices asked for last.
+    voice: std.log.SpanContext, heard: Vec<(str, std.log.SpanContext)>
+    base: u64, drawn: u64
+    /// Widgets whose fault is written down already.
+    ill: Vec<str>
+}
+
+pub fn no_story() -> std.log.SpanContext { std.log.SpanContext { trace_id: std.log.TraceId.zero(), span_id: std.log.SpanId.zero(), flags: 0 } }
+
+pub fn Log.new() -> Log {
+    Log { notes: [], first: 0, taken: 0, steps: [], story: no_story(), voice: no_story(), heard: [], base: 0, drawn: 0, ill: [] }
+}
+
+/// The body's random bytes make the numbers of this device's stories unlike any other's.
+pub fn Log.set_seed(mut g: Log, seed: [u8]) {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme log")
+    b.push_bytes(seed)
+    let mark = std.crypto.sha256(b.view_of())
+    g.base = std.bytes.load_u64_le(mark, 0)
+}
+
+@overflow(wrap)
+fn Log.draw(mut g: Log) -> u64 {
+    g.drawn += 1
+    let x = g.base + g.drawn * 0x9E3779B97F4A7C15
+    x = (x ^ x >> 30u8) * 0xBF58476D1CE4E5B9
+    x = (x ^ x >> 27u8) * 0x94D049BB133111EB
+    x = x ^ x >> 31u8
+    if x == 0 { 1 } else { x }
+}
+
+/// A place in the story that is on, or in a new one.
+fn Log.place(mut g: Log) -> std.log.SpanContext {
+    let trace = if g.story.trace_id.is_valid() { g.story.trace_id } else { std.log.TraceId.from_u64s(g.draw(), g.draw()) }
+    std.log.SpanContext { trace_id: trace, span_id: std.log.SpanId.from_u64(g.draw()), flags: 1 }
+}
+
+fn Log.put(mut g: Log, move n: LogNote) {
+    g.notes.push(move n)
+    if g.notes.len() > LOG_ROOM {
+        g.notes.drop_front(LOG_FOLD)
+        g.first += LOG_FOLD
+        g.taken = larger(g.taken, g.first)
+    }
+}
+
+pub fn log_num(n: u64) -> LogFact { .Count(n) }
+
+/// A name: of a widget, a deed, a host. Whatever looks like more than that is only counted.
+pub fn log_word(s: str) -> LogFact {
+    let plain = s.len() > 0 && s.len() <= 40
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' || c == ':') { plain = false }
+    }
+    if plain { .Word(s.clone()) } else { .Word("(${s.len()} bytes)") }
+}
+
+/// The host of an address. The rest of one can hold anything, also a key.
+pub fn log_host(url: str) -> LogFact {
+    let at = (url.find("://") ?? url.len()) + 3
+    if at > url.len() { return .Word("(none)") }
+    let end = at
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' { end += 1 }
+    // What stands before an @ is a name and a password.
+    let host = url[at..end].clone()
+    if host.contains("@") { .Word("(hidden)") } else { log_word(host) }
+}
+
+// What the desk calls
+
+/// What comes now belongs to no story, until one begins.
+pub fn Desk.story_over(mut d: Desk) { d.story_is(no_story()) }
+
+pub fn Desk.story_is(mut d: Desk, s: std.log.SpanContext) {
+    d.log.story = s
+    // Questions to other devices carry it.
+    d.link.story = s
+}
+
+/// Somebody wants something. All that comes of it belongs to this.
+pub fn Desk.story_begins(mut d: Desk, part: str, what: str, move facts: Vec<(str, LogFact)>) {
+    d.story_over()
+    let s = d.log.place()
+    let at = d.time()
+    d.log.put(LogNote { at, level: .Info, part: part.clone(), what: what.clone(), story: s, parent: std.log.SpanId.zero(), step: false, took: 0, ok: true, facts: move facts })
+    d.story_is(s)
+}
+
+pub fn Desk.log_note(mut d: Desk, level: std.log.Level, part: str, what: str, move facts: Vec<(str, LogFact)>) {
+    let on = d.log.story.is_valid()
+    let story = if on { d.log.place() } else { no_story() }
+    let parent = d.log.story.span_id
+    let at = d.time()
+    d.log.put(LogNote { at, level, part: part.clone(), what: what.clone(), story, parent, step: false, took: 0, ok: !(level is .Warn | .Error), facts: move facts })
+}
+
+/// Something begins that ends later, with the same key.
+pub fn Desk.step_begins(mut d: Desk, key: str, part: str, what: str, move facts: Vec<(str, LogFact)>) {
+    let parent = d.log.story.span_id
+    let story = d.log.place()
+    if d.log.steps.len() >= LOG_STEPS { d.log.steps.drop_front(1) }
+    d.log.steps.push(LogStep { key: key.clone(), part: part.clone(), what: what.clone(), story, parent, at: d.now, facts: move facts })
+}
+
+fn Log.step_at(g: Log, key: str) -> Option<u64> {
+    for i in 0..g.steps.len() { if g.steps[i].key == key { return .Some(i) } }
+    .None
+}
+
+/// A step gets the key that its end will come with.
+pub fn Desk.step_named(mut d: Desk, key: str, now: str) { if d.log.step_at(key) is .Some(i) { d.log.steps[i].key = now.clone() } }
+
+/// What comes now belongs to a step that was begun before.
+pub fn Desk.step_on(mut d: Desk, key: str) { if d.log.step_at(key) is .Some(i) { d.story_is(d.log.steps[i].story) } }
+
+/// The same for the newest step whose key starts like this.
+pub fn Desk.step_on_newest(mut d: Desk, start: str) {
+    let i = d.log.steps.len()
+    while i > 0 {
+        i -= 1
+        if d.log.steps[i].key.starts_with(start) {
+            d.story_is(d.log.steps[i].story)
+            return
+        }
+    }
+}
+
+/// It ended. What comes now is because of its answer.
+pub fn Desk.step_ends(mut d: Desk, key: str, ok: bool, move facts: Vec<(str, LogFact)>) {
+    let .Some(i) = d.log.step_at(key) else { return }
+    let s = d.log.steps.remove(i) catch { std.NotFound { .. } => return }
+    let all = s.facts.clone()
+    for f in facts { all.push(f.clone()) }
+    let at = d.time()
+    d.log.put(LogNote { at, level: if ok { .Info } else { .Error }, part: s.part.clone(), what: s.what.clone(), story: s.story, parent: s.parent, step: true, took: less(d.now, s.at), ok, facts: move all })
+    d.story_is(s.story)
+}
+
+/// Another device asked for something, and said which story of its that belongs to.
+pub fn Desk.story_came(mut d: Desk, from_: str, s: std.log.SpanContext) {
+    d.story_is(s)
+    d.log.heard.retain { h => h.0 != from_ }
+    if d.log.heard.len() >= 16 { d.log.heard.drop_front(1) }
+    d.log.heard.push((from_.clone(), s))
+}
+
+/// Something that a device asked for before goes on.
+pub fn Desk.story_of(mut d: Desk, from_: str) {
+    for h in d.log.heard.clone() { if h.0 == from_ { d.story_is(h.1) } }
+}
+
+/// Writes a widget's fault down once, until the widget works again. Only the line: what a fault
+/// says can quote what is in the widget.
+pub fn Desk.log_health(mut d: Desk, name: str, fault: str) {
+    let known = false
+    for x in d.log.ill { if x == name { known = true } }
+    if fault == "" {
+        if known { d.log.ill.retain { x => x != name } }
+        return
+    }
+    if known { return }
+    if d.log.ill.len() >= 64 { d.log.ill.drop_front(1) }
+    d.log.ill.push(name.clone())
+    let line: u64 = 0
+    if fault.starts_with("line ") { line = std.num.parse_u64(fault[5..fault.find(":") ?? 5]) ?? 0 }
+    d.log_note(.Error, "widget", "fault", [("name", log_word(name)), ("line", log_num(line))])
+}
+
+// For the body
+
+/// `zone`: how many minutes the desk's clock is ahead of UTC.
+fn log_json(n: LogNote, zone: i64, mut out: std.bytes.Bytes) {
+    out.push_str("{\"ts\":")
+    std.json.push_str(mut out, std.time.format_rfc3339(std.time.Timestamp { ns: (n.at.to_i64() - zone * 60_000) * 1_000_000 }))
+    out.push_str(",\"level\":\"${n.level.as_str()}\",\"kind\":\"${if n.step { "span_end" } else { "event" }}\",\"target\":")
+    std.json.push_str(mut out, n.part)
+    if n.story.is_valid() { out.push_str(",\"trace_id\":\"${n.story.trace_id.to_hex()}\",\"span_id\":\"${n.story.span_id.to_hex()}\"") }
+    if n.parent.is_valid() { out.push_str(",\"parent_id\":\"${n.parent.to_hex()}\"") }
+    out.push_str(",\"msg\":")
+    std.json.push_str(mut out, n.what)
+    if n.step { out.push_str(",\"duration_ns\":${n.took * 1_000_000},\"status\":\"${if n.ok { "ok" } else { "error" }}\"") }
+    if n.facts.len() > 0 {
+        out.push_str(",\"fields\":{")
+        for i in 0..n.facts.len() {
+            if i > 0 { out.push_str(",") }
+            std.json.push_str(mut out, n.facts[i].0)
+            out.push_str(":")
+            match n.facts[i].1 {
+                .Word(w) => std.json.push_str(mut out, w)
+                .Count(c) => out.push_str("$c")
+            }
+        }
+        out.push_str("}")
+    }
+    out.push_str("}\n")
+}
+
+/// The records the body doesn't have yet, one JSON object a line as Blood's own log writes them.
+/// As many as fit in `room`.
+pub fn Desk.log_out(mut d: Desk, room: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    while d.log.taken < d.log.first + d.log.notes.len() {
+        let one = std.bytes.Bytes.new()
+        log_json(d.log.notes[d.log.taken - d.log.first], d.zone, mut one)
+        if out.len() + one.len() > room {
+            // One that can never fit would stop all others.
+            if out.len() == 0 { d.log.taken += 1 }
+            break
+        }
+        out.push_bytes(one.view_of())
+        d.log.taken += 1
+    }
+    out
+}
+
+// For the person
+
+/// A story as the list shows it. `far`: another device began it.
+struct LogTale { trace: std.log.TraceId, at: u64, end: u64, name: str, steps: u64, bad: u64, wish: bool }
+
+/// The newest first. What a timer did by itself and went well is only counted.
+fn Desk.log_tales(d: Desk) -> (Vec<LogTale>, u64) {
+    let all: Vec<LogTale> = []
+    for n in d.log.notes {
+        if !n.story.is_valid() { continue }
+        let at = all.len()
+        // A story's notes are near each other, so the search from the end is short.
+        let i = all.len()
+        while i > 0 {
+            i -= 1
+            if all[i].trace == n.story.trace_id {
+                at = i
+                break
+            }
+        }
+        let from_ = less(n.at, n.took)
+        if at == all.len() { all.push(LogTale { trace: n.story.trace_id, at: from_, end: n.at, name: log_line(n), steps: 0, bad: 0, wish: false }) }
+        all[at].steps += 1
+        all[at].at = smaller(all[at].at, from_)
+        all[at].end = larger(all[at].end, n.at)
+        if !n.ok { all[at].bad += 1 }
+        if !all[at].wish && n.part is "you" | "circle" {
+            all[at].wish = true
+            all[at].name = log_line(n)
+        }
+    }
+    let out: Vec<LogTale> = []
+    let quiet: u64 = 0
+    let i = all.len()
+    while i > 0 {
+        i -= 1
+        if all[i].wish || all[i].bad > 0 { out.push(all[i].clone()) } else { quiet += 1 }
+    }
+    (move out, quiet)
+}
+
+fn log_line(n: LogNote) -> str {
+    let out = "${n.part} ${n.what}"
+    for f in n.facts {
+        match f.1 {
+            .Word(w) => out.push(" $w")
+            .Count(c) => if f.0 == "bytes" { out.push(" $c B") } else { out.push(" ${f.0} $c") }
+        }
+    }
+    out
+}
+
+fn log_took(ms: u64) -> str { if ms < 1000 { "$ms ms" } else { "${ms / 1000}.${ms % 1000 / 100} s" } }
+
+/// `trace`: the last stories. `trace 2`: all of the second. `why`: the last one that went wrong.
+pub fn Desk.log_show(d: Desk, which: str, mut out: Vec<Line>) {
+    let (tales, quiet) = d.log_tales()
+    if which == "why" {
+        for t in tales { if t.bad > 0 {
+            d.log_tale(t.trace, mut out)
+            return
+        } }
+        put(mut out, 3, "Nothing went wrong lately.")
+        return
+    }
+    if which != "" {
+        let n = std.num.parse_u64(which) ?? 0
+        if n == 0 || n > tales.len() { put(mut out, 4, "usage: trace, trace NUMBER or why") } else { d.log_tale(tales[n - 1].trace, mut out) }
+        return
+    }
+    if tales.len() == 0 { put(mut out, 1, "Nothing yet.") }
+    for i in 0..smaller(tales.len(), LOG_SHOWN) {
+        let t = tales[i].clone()
+        put(mut out, if t.bad > 0 { 4 } else { 0 }, "${pad("${i + 1}", 3)} ${log_clock(t.at)}  ${pad(t.name, 34)} ${t.steps} ${if t.steps == 1 { "step" } else { "steps" }}, ${log_took(less(t.end, t.at))}${if t.bad > 0 { ", went wrong" } else { "" }}")
+    }
+    if quiet > 0 { put(mut out, 1, "$quiet more by timers, all well") }
+    put(mut out, 1, "trace NUMBER shows one, why shows the last that went wrong")
+}
+
+fn log_clock(at: u64) -> str { "${clock(at)}:${two(at / 1000 % 60)}" }
+
+/// One story as a tree: what came of what, in the order it began.
+fn Desk.log_tale(d: Desk, trace: std.log.TraceId, mut out: Vec<Line>) {
+    let notes: Vec<LogNote> = []
+    for n in d.log.notes { if n.story.trace_id == trace { notes.push(n.clone()) } }
+    // Steps are written down at their end, so they are put back to where they began.
+    for i in 1..larger(notes.len(), 1) {
+        let k = i
+        while k > 0 && less(notes[k].at, notes[k].took) < less(notes[k - 1].at, notes[k - 1].took) {
+            let was = notes[k].clone()
+            notes[k] = notes[k - 1].clone()
+            notes[k - 1] = move was
+            k -= 1
+        }
+    }
+    put(mut out, 1, "story ${trace.to_hex()}")
+    for n in notes {
+        let deep: u64 = 0
+        let up = n.parent
+        while up.is_valid() && deep < 8 {
+            let next = std.log.SpanId.zero()
+            for m in notes { if m.story.span_id == up { next = m.parent } }
+            for s in d.log.steps { if s.story.span_id == up { next = s.parent } }
+            deep += 1
+            up = next
+        }
+        put(mut out, if n.ok { 0 } else { 4 }, "${log_clock(less(n.at, n.took))}  ${std.text.repeat("  ", deep)}${log_line(n)}${if n.step { "  ${log_took(n.took)}" } else { "" }}${if n.ok { "" } else { "  went wrong" }}")
+    }
+    for s in d.log.steps { if s.story.trace_id == trace { put(mut out, 6, "still going: ${s.part} ${s.what}  ${log_took(less(d.now, s.at))}") } }
+}
