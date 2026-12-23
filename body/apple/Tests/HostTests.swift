@@ -79,7 +79,11 @@ final class DeskTests: HostCase {
         let kept = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("ledger").path)
         XCTAssertEqual(kept[.protectionKey] as? FileProtectionType, .complete)
         #endif
+        #if os(macOS)
+        XCTAssertGreaterThan(getxattr(folder.path, "com.apple.metadata:com_apple_backup_excludeItem", nil, 0, 0, 0), 0, "Time Machine would keep it")
+        #else
         XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        #endif
         h.end()
 
         h = try start()
@@ -156,7 +160,11 @@ final class NetTests: HostCase {
         let two = link(hub) { if case .up = $0 { up += 1 }; if case .down = $0 { down += 1 }; if case .frame(let f) = $0 { b.append(f) } }
         until("both connected") { up == 2 }
         one.send(room); two.send(room)
+        // The hub may take one of them in later than the other.
+        until("the first frame") { two.send(Data("here".utf8)); RunLoop.current.run(until: Date() + 0.2); return !a.isEmpty }
+        XCTAssertEqual(a.first, Data("here".utf8))
         RunLoop.current.run(until: Date() + 0.3)
+        a = []
         let frames = [bytes(1, 1), bytes(1000, 2), bytes(65536, 3), bytes(4096, 4)]
         frames.forEach { one.send($0) }
         until("the frames") { b.count == frames.count }
@@ -217,14 +225,12 @@ final class StandInTests: HostCase {
         defer { other.close() }
         until("another device") { up }
         other.send(Data("HEME1".utf8) + Data(repeating: 114, count: 32))
-        RunLoop.current.run(until: Date() + 0.3)
+        until("a frame for the kernel") { other.send(Data("good evening".utf8)); RunLoop.current.run(until: Date() + 0.3); return said().contains(" good evening") }
         h.type("send good morning\n")
         until("a frame from the kernel") { got == [Data("good morning".utf8)] }
         h.type("burst 300 60000\n")
         until("many large frames", within: 30) { got.count == 301 }
         XCTAssertEqual(got.last, bytes(60000, 299))
-        other.send(Data("good evening".utf8))
-        until("a frame for the kernel") { said().contains(" good evening") }
 
         h.type("get http://\(hub)/hello\n")
         until("the web") { said().contains("net 1 200 size=18 {\"hello\": \"world\"}") }

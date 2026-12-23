@@ -62,7 +62,7 @@ check() {
     mac) to="platform=macOS" ;;
     standin) to="platform=macOS"; more="HEME_C=$PWD/$at/fake/c -only-testing:HemeTests/StandInTests" ;;
     iphone) sim=$(simulator "${DEVICE:-iPhone 17 Pro}"); to="platform=iOS Simulator,id=$sim" ;;
-    ipad) sim=$(simulator "${DEVICE:-iPad Air 11-inch (M4)}"); to="platform=iOS Simulator,id=$sim" ;;
+    ipad) sim=$(simulator "${DEVICE:-iPad Pro 11-inch (M5)}"); to="platform=iOS Simulator,id=$sim" ;;
     watch) sim=$(simulator "${DEVICE:-Apple Watch Series 11 (46mm)}"); to="platform=watchOS Simulator,id=$sim"; scheme=HemeWatch ;;
     *) echo "test what? mac, standin, iphone, ipad or watch" >&2; exit 2 ;;
   esac
@@ -70,6 +70,7 @@ check() {
   sleep 3000 | node tools/fake_hub.mjs > $at/hub.log & hub=$!
   trap 'kill $hub 2>/dev/null || true' EXIT
   for _ in 1 2 3 4 5 6 7 8 9 10; do port=$(sed -n 's/^{"port":\([0-9]*\)}.*/\1/p' $at/hub.log); [ -n "$port" ] && break; sleep 1; done
+  unset TEST_RUNNER_HEME_FAKE TEST_RUNNER_HEME_SELFTEST
   if [ "$1" = standin ]; then export TEST_RUNNER_HEME_FAKE=1; else TEST_RUNNER_HEME_SELFTEST=$(cat $at/selftest.txt); export TEST_RUNNER_HEME_SELFTEST; fi
   export TEST_RUNNER_HEME_HUB="127.0.0.1:$port"
   rm -rf $at/results/$1.xcresult $at/shots/$1 && mkdir -p $at/results $at/shots/$1

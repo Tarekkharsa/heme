@@ -12,6 +12,7 @@ struct HemeApp: App {
         Window("Heme", id: "heme") {
             Screen()
                 .frame(minWidth: 400, minHeight: 300)
+                .preferredColorScheme(.dark)
                 .modifier(Questions())
         }
         .defaultSize(width: 1000, height: 700)

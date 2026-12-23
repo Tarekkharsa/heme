@@ -36,6 +36,8 @@ final class ScreenTests: XCTestCase {
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0) // wakes the finger's part of the glass
         app.buttons["keyboard"].tap()
         until("the keyboard") { app.keyboards.firstMatch.exists }
+        // A new phone first explains its keyboard.
+        if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
         app.buttons["esc"].tap()
         app.keyboards.buttons["Return"].tap()
         for letter in ["p", "e", "a", "r", "l"] { app.keyboards.keys[letter].tap() }
