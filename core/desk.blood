@@ -10,7 +10,7 @@ pub struct Line { text: str, tone: u32 }
 
 pub struct Win {
     id: u64, kind: Kind, space: u64, title: str
-    lines: Vec<Line>, input: str, past: Vec<str>, past_at: u64
+    lines: Vec<Line>, input: str, back: u64, past: Vec<str>, past_at: u64
     scroll: u64, pick: u64
     path: str, row: u64, col: u64, dirty: bool
     /// What is wrong with the widget in the editor, and on which line. 0 is none.
@@ -35,7 +35,7 @@ pub struct Desk {
     store: Store, saved: u64
     leashes: Vec<Named>, dream: Option<Dream>, dream_id: u64, outbox: str
     wins: Vec<Win>, next_id: u64, space: u64, focus: u64
-    over: Over, query: str, pick: u64
+    over: Over, query: str, query_back: u64, pick: u64
     toast: str, toast_until: u64
     fuel: Vec<u64>, power: u32, body: str
     /// 1 a model answers, 2 the net answers.
@@ -47,6 +47,8 @@ pub struct Desk {
     /// The version of the link that was last saved.
     link_saved: u64
     card: Option<Card>
+    /// The first row that is shown of a card without room for all of it.
+    card_skip: u64
     /// True while a key from another device is carried out. See `only_here`.
     remote: bool
     /// Set once the ledger is loaded. An invitation that comes earlier waits in `invited`.
@@ -57,6 +59,8 @@ pub struct Desk {
     round: bool, face: Grid
     /// This device's voice, its hands and what they ask of the others.
     far: Far
+    /// Letters that were drawn, and the font packs in fonts/ as they were taken in.
+    fonts: Fonts, packs: Vec<File>
 }
 
 pub struct NetAsk { id: u32, url: str }
@@ -70,11 +74,11 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         grid: Grid.new(w, h), shown: [], now: 0, born: 0, wall, frames: 0, drawn_at: 0, stale: true
         store: Store.new(), saved: 0
         leashes: [], dream: .None, dream_id: 0, outbox: ""
-        wins: [], next_id: 1, space: 0, focus: 0, over: .None, query: "", pick: 0
+        wins: [], next_id: 1, space: 0, focus: 0, over: .None, query: "", query_back: 0, pick: 0
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
-        glass: Glass.new(), seed: [], link_saved: 0, card: .None, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new()
+        glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: []
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -188,6 +192,7 @@ pub fn Desk.ask_join(mut d: Desk, invitation: str) {
 
 pub fn Desk.show_card(mut d: Desk, move c: Card) {
     d.card = .Some(move c)
+    d.card_skip = 0
     d.over = .Card
     d.stale = true
 }
@@ -195,6 +200,12 @@ pub fn Desk.show_card(mut d: Desk, move c: Card) {
 /// The one place where a card is answered.
 fn Desk.card_answer(mut d: Desk, yes: bool) {
     if d.only_here() { return }
+    if yes && d.card_part().1 {
+        // Not all of it was on the screen yet, so this only reads on.
+        d.card_skip += larger(less(d.card_shape().0.h, 5), 1)
+        d.stale = true
+        return
+    }
     let taken = std.mem.replace(mut d.card, .None)
     d.over = .None
     d.stale = true
@@ -241,7 +252,7 @@ pub fn Desk.open(mut d: Desk, kind: Kind, title: str) -> u64 {
     let id = d.next_id
     d.next_id += 1
     d.wins.push(Win {
-        id, kind, space: d.space, title: title.clone(), lines: [], input: "", past: [], past_at: 0, scroll: 0, pick: 0
+        id, kind, space: d.space, title: title.clone(), lines: [], input: "", back: 0, past: [], past_at: 0, scroll: 0, pick: 0
         path: "", row: 0, col: 0, dirty: false, why: "", wrong: 0
     })
     d.focus = id
@@ -499,6 +510,7 @@ pub fn Desk.open_term(mut d: Desk) {
 pub fn Desk.launch(mut d: Desk) {
     d.over = .Launcher
     d.query = ""
+    d.query_back = 0
     d.pick = 0
 }
 
@@ -593,10 +605,6 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
 fn Desk.launcher_key(mut d: Desk, code: u32) {
     if code == UP { d.pick = less(d.pick, 1) }
     else if code == DOWN || code == TAB { d.pick += 1 }
-    else if code == BACK {
-        d.query = drop_last(d.query)
-        d.pick = 0
-    }
     else if code == ENTER {
         let c = d.choices()
         d.over = .None
@@ -605,9 +613,9 @@ fn Desk.launcher_key(mut d: Desk, code: u32) {
             d.action(c[i].run)
         }
     }
-    else if code >= 32 && code < 0x10000 {
-        d.query.push(char_text(code))
-        d.pick = 0
+    else {
+        let was = d.query.clone()
+        if line_key(mut d.query, mut d.query_back, code, 4000) && d.query != was { d.pick = 0 }
     }
     let n = d.choices().len()
     if d.pick >= n { d.pick = less(n, 1) }
@@ -736,18 +744,15 @@ fn Win.type_key(mut w: Win, code: u32) {
     let line = w.lines[w.row].text.clone()
     let left = line[0..w.col].clone()
     let right = line[w.col..line.len()].clone()
-    if code == LEFT {
-        if w.col > 0 { w.col = line.floor_char_boundary(w.col - 1) }
+    if (code == LEFT || code == RIGHT) && !goes_on(line, code) {
+        if w.col > 0 { w.col = prev_stop(line, w.col) }
         else if w.row > 0 {
             w.row -= 1
             w.col = w.lines[w.row].text.len()
         }
     }
-    else if code == RIGHT {
-        if w.col < line.len() {
-            w.col += 1
-            while w.col < line.len() && !line.is_char_boundary(w.col) { w.col += 1 }
-        }
+    else if code == LEFT || code == RIGHT {
+        if w.col < line.len() { w.col = next_stop(line, w.col) }
         else if w.row + 1 < w.lines.len() {
             w.row += 1
             w.col = 0
@@ -757,8 +762,7 @@ fn Win.type_key(mut w: Win, code: u32) {
         let step: u64 = if code == PGUP || code == PGDN { 15 } else { 1 }
         w.row = if code == UP || code == PGUP { less(w.row, step) } else { w.row + step }
         if w.row >= w.lines.len() { w.row = w.lines.len() - 1 }
-        let t = w.lines[w.row].text.clone()
-        w.col = if w.col < t.len() { t.floor_char_boundary(w.col) } else { t.len() }
+        w.col = fit_head(w.lines[w.row].text, columns(left))
     }
     else if code == HOME { w.col = 0 }
     else if code == END { w.col = line.len() }
@@ -793,8 +797,8 @@ fn Win.type_key(mut w: Win, code: u32) {
         }
         w.dirty = true
     }
-    else if code >= 32 && code < 0x10000 {
-        let c = char_text(code)
+    else if typed_char(code) != 0 {
+        let c = char_text(typed_char(code))
         w.col += c.len()
         w.lines[w.row].text = "$left$c$right"
         w.dirty = true
@@ -921,10 +925,10 @@ fn Desk.agent_key(mut d: Desk, i: u64, code: u32) {
     if code == ENTER {
         let goal = d.wins[i].input.clone()
         d.wins[i].input = ""
+        d.wins[i].back = 0
         d.ask(goal)
     }
-    else if code == BACK { d.wins[i].input = drop_last(d.wins[i].input) }
-    else if code >= 32 && code < 0x10000 { d.wins[i].input.push(char_text(code)) }
+    else { let _ = line_key(mut d.wins[i].input, mut d.wins[i].back, code, 65536) }
 }
 
 // The frame loop
@@ -1024,6 +1028,7 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
         let top = if d.pick >= rows { d.pick + 1 - rows } else { 0 }
         let k = less(top + y, r.y + skip)
         if inside(r, x, y) {
+            if y + (if d.tiny() { 1 } else { 2 }) == r.y + skip { d.query_back = prompt_tap(if d.tiny() { r.x } else { r.x + 3 }, less(r.w, if d.tiny() { 0 } else { 6 }), "› ", d.query, d.query_back, x) }
             if y >= r.y + skip && y < r.y + skip + rows && k < d.choices().len() {
                 d.pick = k
                 d.launcher_key(ENTER)
@@ -1081,6 +1086,12 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
                 // The words on the review line are buttons.
                 if x >= a.x && x < a.x + 9 { d.agent_key(p.0, 'y') }
                 else if x >= a.x + 9 && x < a.x + 23 { d.agent_key(p.0, 'n') }
+            }
+            if d.wins[p.0].kind == .Edit && y >= a.y && y < a.y + less(a.h, 1) {
+                let k = smaller(d.wins[p.0].top(less(a.h, 1)) + y - a.y, less(d.wins[p.0].lines.len(), 1))
+                let col = d.wins[p.0].seen(k, less(a.w, 4)).tap(less(x, a.x + 4))
+                d.wins[p.0].row = k
+                d.wins[p.0].col = col
             }
             if d.wins[p.0].kind == .Files && y >= a.y && y < a.y + less(a.h, 1) {
                 let top = less(d.wins[p.0].pick + 1, less(a.h, 1))

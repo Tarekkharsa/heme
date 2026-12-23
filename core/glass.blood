@@ -328,6 +328,8 @@ pub struct Glass {
     focus: str, scroll: u64
     /// The widget that was kept last, which "change" means while the prompt has the keyboard.
     last: str, saying: Option<Saying>
+    /// How many bytes of the line come after the cursor.
+    back: u64
     line: str, past: Vec<str>, past_at: u64, answer: Vec<Line>
     draft: Option<Draft>, making: Option<Making>
     press: Option<Press>
@@ -342,7 +344,7 @@ pub struct Glass {
 pub fn Glass.new() -> Glass {
     Glass {
         live: [], plugins: [], broken: [], spots: [], synced: 0, layout_at: 0, focus: "", scroll: 0, last: "", saying: .None
-        line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, press: .None, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
+        back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, press: .None, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
     }
@@ -508,6 +510,7 @@ pub fn Desk.sync(mut d: Desk) {
     if d.glass.synced == n { return }
     d.glass.synced = n
     d.stale = true
+    d.sync_fonts()
     let broken: Vec<Broken> = []
     let plugins: Vec<Widget> = []
     let old_plugins = std.mem.replace(mut d.glass.plugins, [])
@@ -894,7 +897,9 @@ pub fn Desk.draft_rows(d: Desk, w: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     if d.glass.draft is .Some(m) {
         for l in rights_rows(m.live.w, d.glass.plugins, m.base != "", m.before) {
-            for p in wrap(l.text, w) { out.push(Line { text: p.clone(), tone: l.tone }) }
+            // What it asks for comes from whoever wrote it. A name in other letters stands alone.
+            let at = first_foreign(l.text)
+            for q in apart(l.text[0..at], l.text[at..l.text.len()]) { for p in wrap(q, w) { out.push(Line { text: p.clone(), tone: l.tone }) } }
         }
     }
     out
@@ -1011,6 +1016,7 @@ pub fn Desk.begin_change(mut d: Desk) {
     if d.glass.focus == "" { return }
     d.go(0)
     d.glass.line = "change "
+    d.glass.back = 0
     d.stale = true
 }
 
@@ -1963,6 +1969,7 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     d.sync()
     d.stop_saying()
     d.glass.line = ""
+    d.glass.back = 0
     d.glass.answer = []
     d.stale = true
     if line == "" { return }
@@ -2050,6 +2057,7 @@ fn Desk.guess(d: Desk) -> str {
 fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
     if mods & CTRL != 0 {
         if code == 'u' { d.glass.line = "" }
+        d.glass.back = 0
         return
     }
     if d.glass.line == "" {
@@ -2090,6 +2098,7 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
             return
         }
     }
+    if code is ESC | TAB | UP | DOWN { d.glass.back = 0 }
     if code == ESC {
         if d.glass.line != "" { d.glass.line = "" }
         else if d.glass.making is .Some(_) {
@@ -2103,7 +2112,6 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
         else { d.glass.focus = "" }
     }
     else if code == ENTER { d.submit(d.glass.line.clone()) }
-    else if code == BACK { d.glass.line = drop_last(d.glass.line) }
     else if code == TAB { d.glass.line = d.guess() }
     else if code == UP || code == DOWN {
         let n = d.glass.past.len()
@@ -2112,7 +2120,7 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
         d.glass.past_at = at
         d.glass.line = if at < n { d.glass.past[at].clone() } else { "" }
     }
-    else if code >= 32 && code < 0x10000 && !(code == ' ' && d.glass.line == "") && d.glass.line.len() < 4000 { d.glass.line.push(char_text(code)) }
+    else if code != ' ' || d.glass.line != "" { let _ = line_key(mut d.glass.line, mut d.glass.back, code, 4000) }
 }
 
 // The pointer
@@ -2212,8 +2220,9 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
         return
     }
     if y >= a.y + a.h {
-        // The prompt gets the keyboard back.
+        // The prompt gets the keyboard back, with the cursor where it was touched.
         d.glass.focus = ""
+        if y + 2 == d.grid.h { d.glass.back = prompt_tap(2, less(d.grid.w, 4), "› ", d.glass.line, d.glass.back, x) }
         return
     }
     let gx = x
@@ -2273,6 +2282,7 @@ fn Desk.tiny_tap(mut d: Desk, x: u64, y: u64) {
             d.submit(text)
             return
         } }
+        if y + 1 == d.grid.h { d.glass.back = prompt_tap(0, d.grid.w, "› ", d.glass.line, d.glass.back, x) }
         return
     }
     if d.is_draft(name) { d.draft_tap(d.draft_shape(), x, y - 1) }

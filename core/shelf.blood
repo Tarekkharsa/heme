@@ -93,7 +93,7 @@ struct NookHit { r: Rect, tap: NookTap }
 pub struct Nook {
     peers: Vec<NookPeer>, peer: str, shelf: str, path: str
     /// What is being searched for, or "" in a folder. `typed` while it is written.
-    words: str, typing: bool, typed: str
+    words: str, typing: bool, typed: str, typed_back: u64
     list: NookList, open: bool, page: NookPage
     /// The entry to stand on when the list arrives.
     came: str
@@ -110,7 +110,7 @@ fn nook_page() -> NookPage { NookPage { bytes: [], early: [], rows: [], dots: []
 
 pub fn Nook.new() -> Nook {
     Nook {
-        peers: [], peer: "", shelf: "", path: "", words: "", typing: false, typed: "", list: nook_list(), open: false, page: nook_page(), came: ""
+        peers: [], peer: "", shelf: "", path: "", words: "", typing: false, typed: "", typed_back: 0, list: nook_list(), open: false, page: nook_page(), came: ""
         asks: [], tag: 0, memos: [], kept: [], said: "", said_until: 0, now: 0, dirty: true, touch: false
         hits: [], view_w: 0, view_h: 0, list_h: 10, held: .None, dragged: false
     }
@@ -140,23 +140,11 @@ pub fn nook_safe(s: str) -> str {
 
 /// The same in at most `max` columns. The middle goes, because the end says what kind it is.
 pub fn nook_short(s: str, max: u64) -> str {
-    let all: Vec<u32> = []
     let clean = nook_safe(s)
-    for c in clean.chars() {
-        let v: u32 = c
-        all.push(v)
-    }
-    let out = ""
-    let n = all.len()
+    if max == 0 { return "" }
+    if columns(clean) <= max { return clean }
     let tail = if max > 12 { max / 3 } else { 0 }
-    for i in 0..n {
-        if n > max {
-            if i + tail + 1 == max { out.push("…") }
-            if i + tail + 1 >= max && i + tail < n { continue }
-        }
-        out.push(std.text.from_scalar(all[i]))
-    }
-    if max == 0 { "" } else { out }
+    "${clean[0..fit_head(clean, max - tail - 1)]}…${clean[fit_tail(clean, tail)..clean.len()]}"
 }
 
 pub fn nook_size(n: u64) -> str {
@@ -919,6 +907,7 @@ fn Nook.start_find(mut x: Nook) {
     if x.shelf == "" { return }
     x.typing = true
     x.typed = ""
+    x.typed_back = 0
     x.dirty = true
 }
 
@@ -964,9 +953,7 @@ pub fn Nook.key(mut x: Nook, code: u32, mods: u32, now: u64) -> bool {
             let w = x.typed.clone()
             if w.trim() == "" { x.typing = false } else { x.find(w) }
         }
-        else if code == BACK { x.typed = drop_last(x.typed) }
-        else if code >= 32 && code < 0x10000 && code != 127 && mods & (CTRL | ALT | SUPER) == 0 { if x.typed.len() < 160 { x.typed.push(char_text(code)) } }
-        else { return false }
+        else { return mods & (CTRL | ALT | SUPER) == 0 && line_key(mut x.typed, mut x.typed_back, code, 160) }
         return true
     }
     if mods & (CTRL | ALT | SUPER) != 0 { return false }
@@ -1140,16 +1127,8 @@ pub fn Nook.draw(mut x: Nook, mut g: Grid, r: Rect, t: Theme, on: bool) {
     x.draw_crumbs(mut g, r, t)
     let y = r.y + 1
     if x.typing {
-        let room = less(r.w, 9)
-        let shown = x.typed.clone()
-        while columns(shown) > room {
-            let first = std.text.decode_char(shown, 0)
-            shown = shown[first.len..].clone()
-        }
-        let n = g.text(r.x, y, "find › ", t.hot, t.panel, r.w)
-        let m = g.text(r.x + n, y, shown, t.fg, t.panel, room)
-        if on { g.put(r.x + n + m, y, 0x2588, t.hot, t.panel) }
-        if x.typed == "" { let _ = g.text(r.x + n + 2, y, "part of a name", t.dim, t.panel, less(room, 2)) }
+        g.prompt(r.x, y, r.w, "find › ", x.typed, x.typed_back, t.fg, t.hot, t.panel, on)
+        if x.typed == "" { let _ = g.text(r.x + 9, y, "part of a name", t.dim, t.panel, less(r.w, 11)) }
     } else {
         let (s, c) = x.standing(t)
         let lines = wrap(s, r.w)
@@ -1316,7 +1295,7 @@ fn Nook.draw_page(mut x: Nook, mut g: Grid, r: Rect, t: Theme) {
         let n = x.page.rows.len()
         for k in 0..r.h {
             if x.page.top + k >= n { break }
-            let _ = g.text(r.x, r.y + k, x.page.rows[x.page.top + k], t.fg, t.panel, r.w)
+            g.text_aligned(r.x, r.y + k, r.w, x.page.rows[x.page.top + k], .Auto, t.fg, t.panel)
         }
         if x.page.top + r.h >= n && x.page.size > NOOK_KEEP && x.page.bytes.len() >= NOOK_KEEP {
             g.fill(Rect { x: r.x, y: r.y + r.h - 1, w: r.w, h: 1 }, 32, t.dim, t.panel)

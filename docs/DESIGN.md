@@ -169,6 +169,7 @@ needs `net` (or uses a plugin that does).
 | `state/NAME` | the widget's `keep` values |
 | `glass/DEVICE` | lines `NAME X Y W H`, in the order made |
 | `system/theme` | the look |
+| `fonts/NAME.pack` | letters the kernel doesn't have, see `docs/WRITING.md` |
 
 ## The border (exports)
 
@@ -188,6 +189,13 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_link_in(h, frame)` | a frame from the hub |
 | `heme_net_out(h, out)` | next web request as `ID\nURL`, 0 when none. Ask when tick says NET, until 0 |
 | `heme_net_in(h, id, status, body)` | its answer; status 0 when it failed, and then body says why |
+
+`heme_key(h, code, mods)`: a character is sent as its Unicode number, and a key without one as a number from 0x10000 to 0x100FF
+(`core/keys.blood`). 256 characters of an old script, Linear B, have those numbers too, so a body sends them with the bit 0x200000 set. **Text
+must go through that rule wherever it comes from** (`typed` in `body/rt/kernel.h` and in the page): a pasted U+10029 would otherwise press F9 and
+start the microphone. The kernel takes the bit with any character, and every other number for nothing. Text that is still being composed stays in the body; the kernel gets it once, when it is finished.
+
+`heme_paint(h, px, stride, scale, mode)`: `scale` 1 to 6 are cells of 10x20 pixels times that; from 10 to 64 it is the width of a cell, which is twice as high.
 
 Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64.
 A web request is a GET. The body never follows a redirect, keeps at most 256 KB, and gives up after 15 s.

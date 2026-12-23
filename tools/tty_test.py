@@ -3,7 +3,7 @@
 
 The first half runs the real kernel. The second runs a fake one (fake_kernel.c) that writes down
 what the body does, against a fake hub and a small web, so it doesn't depend on any screen."""
-import fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, threading, time, traceback
+import fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, threading, time, traceback, unicodedata
 from term import Term as Screen
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 HEME = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else f"{ROOT}/out/heme-linux-x64")
@@ -92,6 +92,8 @@ def real_ledger():
     led = f"{d}/ledger"; t = Term("--ledger", led)
     check("starts with its first screen", t.shows(SCREEN["start"]), t.text)
     t.shell().send("write notes/keep.txt remember me\r").send("cat notes/keep.txt\r"); check("runs commands", t.shows("remember me", times=2), t.text)
+    t.send("cat 日本語🙂x\r"); check("wide letters take their two columns", t.shows("cat 日本語🙂x") and "no file" in t.text() and all(sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l) == t.cols for l in t.text().split("\n")), t.text)
+    t.send("cat سلام\r"); check("Arabic comes joined and in the order it is read", t.shows("ﻡﻼﺳ") and b"\x1b[8l" in t.raw, t.text)
     t.send("crash\r"); check("survives a kernel crash", t.shows(SCREEN["crashed"]), t.text)
     t.shell().send("cat notes/keep.txt\r"); check("lost nothing in the crash", t.shows("remember me"), t.text)
     t.send("verify\r"); check("the ledger still verifies", t.shows(SCREEN["verified"]), t.text)
@@ -141,6 +143,7 @@ def keys():
     got = after(["\x1b[<0;12", ";3", "M", "\x1b", "[<0;12;3m"], r"^pointer 2"); check("a sequence may come in pieces", got == ["pointer 0 11 2", "pointer 2 11 2"], got)
     got = after("\x1b[200~a\x1b[31mb\r\nc\td\x03é\n\x1b[201~q", r"^key 113"); want = [f"key {ord(c)} 0" for c in "a[31mb\rc  déq"]
     check("pasted text is only text", got == want, got)
+    got = after("\x1b[200~日🙂𐁁\x1b[201~𐁁q", r"^key 113"); check("a character with the number of a key is no key", got == [f"key {c} 0" for c in (0x65E5, 0x1F642, 0x210041, 0x210041, 113)], got)
     got = after([b"\xe2", b"\x82\xac"], r"^key 8364"); check("a letter may come in pieces", got == ["key 8364 0"], got)
     got = after(["\x1b"], r"^key 27", 0.1); check("Esc alone", got == ["key 27 0"], got)
     got = after("\x1bOP\x1b[15~\x1b[1;5C\x1bx\x1bX\x01\x1b[Z\x7f", r"^key 8 "); check("function keys and modifiers", got == ["key 65569 0", "key 65573 0", "key 65540 2", "key 120 4", "key 120 5", "key 97 2", "key 9 1", "key 8 0"], got)

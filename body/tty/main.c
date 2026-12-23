@@ -18,10 +18,11 @@ static bool raw, quiet;
 
 static void out(const char* s, size_t n) { while (n) { long r = SYS(write, 1, s, n, 0); if (r == INTR || r == AGAIN) continue; if (r <= 0) return; s += r; n -= r; } }
 static void say(const char* s) { out(s, str_len(s)); }
+/* CSI 8 h: the terminal may order Arabic and Hebrew by itself again, which heme_ansi switched off. */
 static void restore(void) {
   if (!raw) return;
   raw = false;
-  say("\x1b[0m\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?25h\x1b[?1049l");
+  say("\x1b[0m\x1b[8h\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?25h\x1b[?1049l");
   SYS(ioctl, 0, 0x5404, old_tio, 0); /* and forget unread input: a late mouse report is not for the shell */
 }
 void quit(int code) {
