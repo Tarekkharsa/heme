@@ -1,0 +1,162 @@
+/// What a sensible friend would say about each program of the old system. The table is
+/// tools/programs.tsv; the sentences are in moving_words.blood.
+namespace heme
+
+/// A name the way the table has it: lower case, single spaces, without marks that say nothing.
+fn advice_key(name: str) -> str {
+    let out = ""
+    for w in lower(moving_one_line(name, 200)).replace("®", " ").replace("™", " ").replace("©", " ").replace("\"", " ").split(" ") {
+        if w == "" { continue }
+        if out != "" { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
+
+/// Whether the last word of a name only says which version it is: "2024", "v8.1.2", "(x64)", "64-bit".
+fn advice_is_version(word: str) -> bool {
+    if word == "" { return false }
+    let w = word.replace("(", "").replace(")", "").replace(",", "")
+    if w == "" || ask_listed("x64 x86 x86_64 amd64 arm64 64-bit 32-bit 64bit 32bit bit user machine - version beta preview stable lts en-us en-gb app launcher setup msix msstore", w) { return true }
+    let digits = false
+    for i in 0..w.len() {
+        let b = w.byte(i)
+        if b >= '0' && b <= '9' { digits = true } else if !(b == '.' || b == '-' || b == '_' || i == 0 && (b == 'v' || b == 'r')) { return false }
+    }
+    digits
+}
+
+/// An id without its ending: "org.gnome.Calculator.desktop", "Microsoft.Todos_8wekyb3d8bbwe!App".
+fn advice_id(id: str) -> str {
+    let out = advice_key(id)
+    for end in [".desktop", ".exe", ".app", ".lnk", ".msi"] {
+        // Telegram's id itself ends in ".desktop".
+        if out.ends_with(end) && out != "org.telegram.desktop" { out = out[0..out.len() - end.len()].clone() }
+    }
+    let slash = out.rfind("/") ?? out.len()
+    if slash < out.len() { out = out[slash + 1..out.len()].clone() }
+    let publisher = out.find("_8wek") ?? out.len()
+    out[0..publisher].clone()
+}
+
+struct AdviceTable { rows: Vec<str>, keys: Map<str, u64> }
+
+fn advice_table() -> AdviceTable {
+    let t = AdviceTable { rows: PROGRAM_TABLE.split("\n"), keys: Map.new() }
+    for i in 0..t.rows.len() {
+        let f = t.rows[i].split("~")
+        if f.len() != 5 { continue }
+        for k in f[4].split("|") { t.keys.insert(k.clone(), i) }
+    }
+    t
+}
+
+/// The row of a name, taking versions and then the maker's name off until one is known. A name that
+/// only begins like a known one is not that one.
+fn AdviceTable.row(t: AdviceTable, name: str) -> Option<u64> {
+    let words = advice_key(name).split(" ")
+    let from: u64 = 0
+    for _ in 0u64..2 {
+        let to = words.len()
+        while to > from {
+            let s = ""
+            for i in from..to {
+                if i > from { s.push(" ") }
+                s.push(words[i])
+            }
+            if t.keys.lookup(s) is .Some(i) { return .Some(i) }
+            if !advice_is_version(words[to - 1]) { break }
+            to -= 1
+        }
+        if words.len() < 2 || !ask_listed("microsoft google adobe apple mozilla autodesk gnome kde jetbrains samsung ms the", words[0]) { break }
+        from = 1
+    }
+    .None
+}
+
+fn AdviceTable.find(t: AdviceTable, f: Find) -> Option<u64> {
+    let id = advice_id(f.id)
+    if t.row(id) is .Some(i) { return .Some(i) }
+    if t.row(f.name) is .Some(i) { return .Some(i) }
+    // "Mozilla.Firefox", as Windows' own list of programs writes it.
+    if id.split(".").len() == 2 { t.row(id.replace(".", " ")) } else { .None }
+}
+
+/// The name for the person: as the old system wrote it, without the version.
+fn advice_shown(name: str, known: str) -> str {
+    let flat = moving_one_line(name, 60)
+    if flat == "" || flat.contains(".") && !flat.contains(" ") && known != "" { return known.clone() }
+    let words = flat.split(" ")
+    let to = words.len()
+    while to > 1 && advice_is_version(lower(words[to - 1])) { to -= 1 }
+    words.truncate(to)
+    // "Counter-Strike 2" loses nothing it needs: a known name comes back whole.
+    if known != "" && lower(known).starts_with(lower(std.text.join(words, " "))) { return known.clone() }
+    std.text.join(words, " ")
+}
+
+fn advice_way(s: str) -> Way {
+    if s == "widget" { return .Widget }
+    if s == "guest" { return .Guest }
+    if s == "page" { return .Page }
+    if s == "skip" { return .Skip }
+    .Keep
+}
+
+/// Words that say what kind of thing an unknown program is, where the kind alone decides the answer.
+fn advice_by_kind(name: str) -> str {
+    for w in advice_key(name).split(" ") {
+        let p = moving_bare_word(w)
+        if ask_listed("bank banking banque banco sparkasse بنك مصرف", p) { return "bank" }
+        if ask_listed("redistributable runtime runtimes", p) { return "part" }
+    }
+    "unknown"
+}
+
+/// Advice in the person's language. `guests` says whether this device can show guests.
+pub fn advise_in(finds: Vec<Find>, guests: bool, language: str) -> Vec<Advice> {
+    let out: Vec<Advice> = []
+    let seen: Set<str> = Set.new()
+    let t = advice_table()
+    for f in finds {
+        if f.kind != "program" || f.name.trim() == "" && f.id.trim() == "" { continue }
+        if out.len() >= MOVING_FINDS { break }
+        let row = t.find(f)
+        let known = ""
+        let way = Way.Keep
+        let why = advice_by_kind(f.name)
+        let words = ""
+        if why == "part" { way = .Skip }
+        if row is .Some(i) {
+            let p = t.rows[i].split("~")
+            known = p[0].clone()
+            way = advice_way(p[1])
+            why = p[2].clone()
+            words = p[3].clone()
+        }
+        let program = advice_shown(if f.name.trim() == "" { f.id.clone() } else { f.name.clone() }, known)
+        // The old system may list a program once for each place it is installed in.
+        if program == "" || !seen.insert(lower(program)) { continue }
+        if !guests && way == .Page {
+            way = .Keep
+            why = "not-yet-page"
+        }
+        if !guests && way == .Guest {
+            way = .Keep
+            why = if why == "other" { "not-yet-other" } else { "not-yet" }
+        }
+        let text = moving_say(language, "way.$why").replace("{other}", words)
+        // The name goes in last: it is not ours, and may hold anything.
+        text = text.replace("{name}", program)
+        out.push(Advice { program: move program, way, words: if way == .Widget { words } else { "" }, why: move text })
+    }
+    out
+}
+
+pub fn advise(finds: Vec<Find>, guests: bool) -> Vec<Advice> { advise_in(finds, guests, "en") }
+
+/// For somebody who asks about one program by name.
+pub fn advise_about(name: str, guests: bool, language: str) -> Option<Advice> {
+    let all = advise_in([Find { kind: "program", name: name.clone(), id: "", count: 0, bytes: 0, detail: "" }], guests, language)
+    if all.len() == 0 { .None } else { .Some(all[0].clone()) }
+}
