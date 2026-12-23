@@ -21,6 +21,8 @@ pub struct NextSteps { all: Vec<NextUp>, about: str, until: u64 }
 pub fn NextSteps.new() -> NextSteps { NextSteps { all: [], about: "", until: 0 } }
 
 const NEXT_STAY: u64 = 180_000
+/// On a phone they cover the end of the page, so they don't stay as long.
+const NEXT_STAY_PAGE: u64 = 30_000
 
 fn next_add(mut out: Vec<NextUp>, say: str, line: str) { out.push(NextUp { say: say.clone(), line: line.clone(), does: .Line }) }
 
@@ -122,7 +124,7 @@ fn Desk.next_for(d: Desk, name: str, src: str, words: str, kept: bool, here: boo
 }
 
 pub fn Desk.offer(mut d: Desk, move all: Vec<NextUp>, about: str) {
-    d.glass.next_up = NextSteps { all: move all, about: about.clone(), until: d.now + NEXT_STAY }
+    d.glass.next_up = NextSteps { all: move all, about: about.clone(), until: d.now + (if d.paged() { NEXT_STAY_PAGE } else { NEXT_STAY }) }
     d.stale = true
 }
 
@@ -156,21 +158,27 @@ pub fn Desk.next_places(d: Desk) -> Vec<(NextUp, Rect)> {
     let voice = d.voice_busy()
     if d.far.call.on || voice && d.far.voice.phase is .Listening | .Hearing | .Thinking | .Doing { return out }
     // While the voice shows something, its small button isn't there.
-    let above = if voice { 0 } else { d.talk_above() }
-    let x = 3 + (if above == 0 { 0 } else { d.talk_left() })
+    let thumb = d.paged()
+    // What isn't kept yet has buttons of its own, and on a small phone its picture needs the room.
+    if thumb && d.glass.draft is .Some(_) && d.grid.h < 40 { return out }
+    let above = if voice || thumb { 0 } else { d.talk_above() }
+    let x = (if thumb { 1 } else { 3 }) + (if above == 0 { 0 } else { d.talk_left() })
     let end = less(d.grid.w, 1 + (if above == 0 { 0 } else { less(above, d.talk_left()) }))
     for s in d.next_now() {
         let w = columns(s.say) + 2
         // Whole or not at all: half a word can't be pressed with trust.
         if x + w > end { continue }
-        out.push((s.clone(), Rect { x, y: d.grid.h - 2 - d.next_room(), w, h: 1 }))
-        x += w + 2
+        out.push((s.clone(), Rect { x, y: d.next_top(), w, h: if thumb { 2 } else { 1 } }))
+        x += w + (if thumb { 1 } else { 2 })
     }
     out
 }
 
 /// With an empty row to the prompt, a finger doesn't meet both.
-fn Desk.next_room(d: Desk) -> u64 { if d.grid.h < 28 { 1 } else { 2 } }
+fn Desk.next_room(d: Desk) -> u64 { if d.paged() { 3 } else if d.grid.h < 28 { 1 } else { 2 } }
+
+/// The first of those rows. The prompt of a phone is three rows high.
+fn Desk.next_top(d: Desk) -> u64 { less(d.grid.h, (if d.paged() { 3 } else { 2 }) + d.next_room()) }
 
 /// Rows above the prompt that the presses take.
 fn Desk.next_rows(d: Desk) -> u64 { if d.next_places().len() > 0 { d.next_room() } else { 0 } }
@@ -178,9 +186,13 @@ fn Desk.next_rows(d: Desk) -> u64 { if d.next_places().len() > 0 { d.next_room()
 fn Desk.draw_next(mut d: Desk, t: Theme) {
     let all = d.next_places()
     if all.len() == 0 { return }
-    d.grid.fill(Rect { x: 0, y: d.grid.h - 2 - d.next_room(), w: less(d.grid.w, d.talk_above()), h: d.next_room() }, 32, t.fg, t.bg)
+    d.grid.fill(Rect { x: 0, y: d.next_top(), w: less(d.grid.w, d.talk_above()), h: d.next_room() }, 32, t.fg, t.bg)
     for (s, r) in all {
         let c = match s.does { .Stop => t.bad, .Undo => t.warn, .Line | .Better | .Again => t.cool, _ => t.fg }
+        if d.paged() {
+            stamp_words(mut d.grid, r, s.say, c, t.line)
+            continue
+        }
         d.grid.fill(r, 32, c, t.line)
         let _ = d.grid.text(r.x + 1, r.y, s.say, c, t.line, r.w)
         d.grid.add_art(art(.Key, r, t.line, t.line))
@@ -190,7 +202,7 @@ fn Desk.draw_next(mut d: Desk, t: Theme) {
 /// A tap in the row of presses, or just above it: a finger isn't that exact.
 fn Desk.next_tap(mut d: Desk, x: u64, y: u64) -> bool {
     for (s, r) in d.next_places() {
-        let near = y == r.y || (d.by_finger() || d.narrow()) && (y + 1 == r.y || y == r.y + 1 && d.next_room() > 1)
+        let near = y >= r.y && y < r.y + r.h || (d.by_finger() || d.narrow()) && (y + 1 == r.y || y == r.y + 1 && d.next_room() > 1)
         if near && x + 1 >= r.x && x < r.x + r.w + 1 {
             d.next_do(s)
             return true
