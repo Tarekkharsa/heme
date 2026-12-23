@@ -1,0 +1,303 @@
+/// One connection as bytes in and bytes out: HTTP, WebSocket (RFC 6455) and the raw pipe.
+/// Nothing here touches a socket or a clock, so tests can feed it anything.
+namespace hub
+
+/// The largest frame, for every transport.
+pub const FRAME: u64 = 65536
+pub const HEAD: u64 = 16384
+pub const HELLO: [u8; 5] = b"HEME1"
+pub const RAW: [u8; 6] = b"HEME1\n"
+pub const ROOM: u64 = 32
+
+/// What the page may do: run its own inline script, compile the kernel and connect out (widgets
+/// ask the web, and the hub may be another machine). Nobody may frame it.
+const POLICY: str = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; worker-src blob:; connect-src http: https: ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+@derive(Copy)
+pub enum Kind { New, Web, Raw, Socket }
+
+pub struct Conn {
+    id: u64
+    fd: i32
+    kind: Kind = .New
+    /// Empty until the first frame names it.
+    room: Vec<u8> = []
+    inbox: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// How much of `inbox` has been taken.
+    at: u64 = 0
+    out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// The part of the page still to send after `out`.
+    page_at: u64 = 0
+    page_end: u64 = 0
+    /// A message that is arriving in fragments.
+    part: Vec<u8> = []
+    parting: bool = false
+    /// Nothing more is taken; what waits is sent and then the connection closes.
+    ending: bool = false
+    /// Our side is shut, theirs is still open.
+    shut: bool = false
+    /// Their side is shut.
+    eof: bool = false
+    dead: bool = false
+    /// The socket is full: wait until it takes more.
+    full: bool = false
+    /// Milliseconds.
+    heard: u64 = 0
+    pinged: u64 = 0
+    deadline: u64 = 0
+}
+
+pub fn Conn.joined(c: Conn) -> bool { !c.ending && !c.dead && c.room.len() > 0 }
+
+/// The next whole frame, or `.None` when more bytes are needed or the connection is ending.
+pub fn Conn.next(mut c: Conn, page: u64) -> Option<Vec<u8>> {
+    if c.kind is .New { c.open(page) }
+    if c.ending { return .None }
+    match c.kind {
+        .Raw => c.next_raw(),
+        .Socket => c.next_message(),
+        _ => .None,
+    }
+}
+
+/// Forgets the taken bytes.
+pub fn Conn.settle(mut c: Conn) {
+    if c.ending { c.inbox.clear() } else { c.inbox.consume(c.at) }
+    c.at = 0
+}
+
+/// Queues `frame` in this connection's own wrapping.
+pub fn Conn.push(mut c: Conn, frame: [u8]) {
+    let n = frame.len()
+    if c.kind is .Raw {
+        c.out.push_u32_le(n.to_u32())
+    } else {
+        c.out.push_byte(0x82)
+        if n < 126 {
+            c.out.push_byte(n.to_u8())
+        } else if n < 65536 {
+            c.out.push_byte(126)
+            c.out.push_u16_be(n.to_u16())
+        } else {
+            c.out.push_byte(127)
+            c.out.push_u64_be(n)
+        }
+    }
+    c.out.push_bytes(frame)
+}
+
+pub fn Conn.ping(mut c: Conn) {
+    c.out.push_byte(0x89)
+    c.out.push_byte(0)
+}
+
+/// Ends the connection. A WebSocket is told why.
+pub fn Conn.end(mut c: Conn, code: u16) {
+    if c.ending { return }
+    c.ending = true
+    if c.kind is .Socket {
+        c.out.push_byte(0x88)
+        c.out.push_byte(2)
+        c.out.push_u16_be(code)
+    }
+}
+
+/// Finds out what this connection speaks.
+priv fn Conn.open(mut c: Conn, page: u64) {
+    let have = c.inbox.len() - c.at
+    let n = std.num.min(have, RAW.len())
+    let same = true
+    for i in 0..n { if c.inbox.byte(c.at + i) != RAW[i] { same = false } }
+    if same {
+        if n == RAW.len() {
+            c.at += n
+            c.kind = .Raw
+        }
+        return
+    }
+    let end = std.bytes.find(c.inbox, c.at, c.inbox.len(), b"\r\n\r\n")
+    if end - c.at > HEAD {
+        c.answer("431 Request Header Fields Too Large", "", "too long\n")
+        return
+    }
+    if end == c.inbox.len() { return }
+    let head = c.inbox.to_str_range(c.at, end) ?? ""
+    c.at = end + 4
+    c.request(head, page)
+}
+
+priv fn Conn.request(mut c: Conn, head: str, page: u64) {
+    let lines = head.split("\r\n")
+    let words = lines[0].split(" ")
+    if words.len() != 3 || !words[2].starts_with("HTTP/1.") {
+        c.answer("400 Bad Request", "", "not HTTP/1.1\n")
+        return
+    }
+    let bare = words[0] == "HEAD"
+    if words[0] != "GET" && !bare {
+        c.answer("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "GET only\n")
+        return
+    }
+    let path = words[1].split("?")[0].clone()
+    if path == "/" {
+        c.kind = .Web
+        c.ending = true
+        c.out.push_str("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: $page\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: $POLICY\r\nConnection: close\r\n\r\n")
+        if !bare { c.page_end = page }
+    } else if path == "/ws" && !bare {
+        c.upgrade(lines)
+    } else {
+        c.answer("404 Not Found", "", if bare { "" } else { "nothing here\n" })
+    }
+}
+
+priv fn Conn.answer(mut c: Conn, status: str, extra: str, text: str) {
+    c.kind = .Web
+    c.ending = true
+    c.out.push_str("HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${text.len()}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n${extra}Connection: close\r\n\r\n$text")
+}
+
+priv fn Conn.upgrade(mut c: Conn, lines: Vec<str>) {
+    let key = field(lines, "sec-websocket-key")
+    // Any web page may connect: a frame means nothing without the circle's key, a room needs its
+    // 32-byte name, and the browser sends no cookie or right that this hub would honour.
+    let origin = field(lines, "origin")
+    if !(origin == "" || origin == "null" || origin.starts_with("http://") || origin.starts_with("https://")) {
+        c.answer("403 Forbidden", "", "origin refused\n")
+        return
+    }
+    if !lists(field(lines, "upgrade"), "websocket") || !lists(field(lines, "connection"), "upgrade") {
+        c.answer("426 Upgrade Required", "Upgrade: websocket\r\n", "a WebSocket lives here\n")
+        return
+    }
+    if field(lines, "sec-websocket-version") != "13" {
+        c.answer("426 Upgrade Required", "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n", "version 13 only\n")
+        return
+    }
+    let raw: Vec<u8> = std.enc.base64_decode_vec(std.bytes.of_str(key), .Standard) ?? []
+    if raw.len() != 16 {
+        c.answer("400 Bad Request", "", "bad key\n")
+        return
+    }
+    c.kind = .Socket
+    c.out.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept_key(key)}\r\n\r\n")
+}
+
+/// The proof that we understood a WebSocket handshake (RFC 6455, 4.2.2).
+pub fn accept_key(key: str) -> str {
+    let hash = std.crypto.sha1(std.bytes.of_str("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+    let s = ""
+    std.enc.push_base64(mut s, hash, 20, .Standard)
+    s
+}
+
+/// A header's value, or "". Repeated ones are joined with commas, as HTTP says.
+priv fn field(lines: Vec<str>, name: str) -> str {
+    let got = ""
+    for i in 1..lines.len() {
+        let pair = lines[i].split_once(":") catch { std.NotFound {} => std.text.Pair { before: "", after: "" } }
+        if std.text.eq_ignore_ascii_case(pair.before, name) {
+            if got != "" { got.push(", ") }
+            got.push(pair.after.trim())
+        }
+    }
+    got
+}
+
+/// Whether a comma-separated header names `word`.
+priv fn lists(value: str, word: str) -> bool {
+    for part in value.split(",") {
+        if std.text.eq_ignore_ascii_case(part.trim(), word) { return true }
+    }
+    false
+}
+
+priv fn Conn.next_raw(mut c: Conn) -> Option<Vec<u8>> {
+    if c.inbox.len() - c.at < 4 { return .None }
+    let n: u64 = 0
+    for i in 0..4 { n |= c.inbox.byte(c.at + i).to_u64() << (8 * i) }
+    if n > FRAME {
+        c.end(1009)
+        return .None
+    }
+    if c.inbox.len() - c.at - 4 < n { return .None }
+    let from = c.at + 4
+    c.at = from + n
+    let frame: Vec<u8> = Vec.with_capacity(n)
+    frame.push_bytes(c.inbox.view_range(from, from + n))
+    .Some(frame)
+}
+
+/// Takes WebSocket frames until they make a whole message. Control frames may sit between the
+/// fragments of a message and are dealt with here.
+priv fn Conn.next_message(mut c: Conn) -> Option<Vec<u8>> {
+    while !c.ending {
+        let have = c.inbox.len() - c.at
+        if have < 2 { return .None }
+        let a = c.inbox.byte(c.at)
+        let b = c.inbox.byte(c.at + 1)
+        let op = a & 15
+        let fin = a & 0x80 != 0
+        let control = op >= 8
+        let short = (b & 0x7f).to_u64()
+        let known = op <= 2 || (op >= 8 && op <= 10)
+        // Reserved bits need an extension, and we offer none. A client must mask.
+        if a & 0x70 != 0 || !known || b & 0x80 == 0 || (control && (!fin || short > 125)) || (!control && (op == 0) != c.parting) {
+            c.end(1002)
+            return .None
+        }
+        if op == 1 {
+            c.end(1003)
+            return .None
+        }
+        let wide: u64 = if short == 126 { 2 } else if short == 127 { 8 } else { 0 }
+        if have < 2 + wide { return .None }
+        let n = short
+        if wide > 0 {
+            n = 0
+            // The top bit must be clear, which also keeps the sums below from overflowing.
+            for i in 0..wide { n = (n << 8) | c.inbox.byte(c.at + 2 + i).to_u64() }
+            if n < 126 || (wide == 8 && n < 65536) || n >> 63 != 0 {
+                c.end(1002)
+                return .None
+            }
+        }
+        if n > FRAME - c.part.len() {
+            c.end(1009)
+            return .None
+        }
+        if have < 6 + wide + n { return .None }
+        let mask = c.at + 2 + wide
+        let from = mask + 4
+        let body: Vec<u8> = Vec.with_capacity(n)
+        for i in 0..n { body.push(c.inbox.byte(from + i) ^ c.inbox.byte(mask + (i & 3))) }
+        c.at = from + n
+        if op == 8 {
+            c.end(close_code(body))
+        } else if op == 9 {
+            c.out.push_byte(0x8a)
+            c.out.push_byte(n.to_u8())
+            c.out.push_bytes(body)
+        } else if op == 10 {
+            // A pong only shows that they live, and any byte does that.
+        } else if fin && !c.parting {
+            return .Some(body)
+        } else {
+            c.part.push_bytes(body)
+            c.parting = !fin
+            if fin { return .Some(std.mem.replace(mut c.part, [])) }
+        }
+    }
+    .None
+}
+
+/// The code to answer a close frame with: theirs when it is one a peer may send.
+priv fn close_code(body: Vec<u8>) -> u16 {
+    if body.len() == 0 { return 1000 }
+    if body.len() == 1 { return 1002 }
+    let code = (body[0].to_u16() << 8) | body[1].to_u16()
+    let may = (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999)
+    if !may { return 1002 }
+    if !std.bytes.is_valid_utf8(body.view_of()[2..]) { return 1007 }
+    code
+}

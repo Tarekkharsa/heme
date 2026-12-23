@@ -1,0 +1,95 @@
+namespace hub
+
+fn fed(bytes: [u8]) -> Conn {
+    let c = Conn { id: 2, fd: -1 }
+    c.inbox.push_bytes(bytes)
+    c
+}
+
+fn socket(bytes: [u8]) -> Conn {
+    let c = fed(bytes)
+    c.kind = .Socket
+    c
+}
+
+/// The last thing said is a close with this code.
+fn check_closed(c: Conn, code: u64) {
+    let n = c.out.len()
+    assert c.ending && n >= 4
+    assert c.out.byte(n - 4) == 0x88 && c.out.byte(n - 2).to_u64() * 256 + c.out.byte(n - 1).to_u64() == code
+}
+
+test "the handshake answers as RFC 6455 shows" {
+    assert accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+    let c = fed(b"GET /ws HTTP/1.1\r\nHost: x\r\nupgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+    assert c.next(9) is .None
+    assert c.kind is .Socket && !c.ending
+    assert (c.out.to_str() ?? "").contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
+}
+
+test "a foreign origin and a bad key are refused" {
+    let a = fed(b"GET /ws HTTP/1.1\r\nOrigin: file://x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+    let _ = a.next(9)
+    assert a.ending && (a.out.to_str() ?? "").starts_with("HTTP/1.1 403")
+    let b = fed(b"GET /ws HTTP/1.1\r\nOrigin: null\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: short\r\n\r\n")
+    let _ = b.next(9)
+    assert b.ending && (b.out.to_str() ?? "").starts_with("HTTP/1.1 400")
+}
+
+test "a message split by a ping comes out whole, one byte at a time" {
+    // "He", ping "!", "y", all with the mask 1 2 3 4.
+    let bytes: Vec<u8> = b"\x02\x82\x01\x02\x03\x04\x49\x67\x89\x81\x01\x02\x03\x04\x20\x80\x81\x01\x02\x03\x04\x78"
+    let c = socket([])
+    let got: Vec<Vec<u8>> = []
+    for x in bytes {
+        c.inbox.push_byte(x)
+        while c.next(0) is .Some(f) { got.push(f.clone()) }
+        c.settle()
+    }
+    let want: Vec<u8> = b"Hey"
+    assert got.len() == 1 && got[0] == want
+    let pong: Vec<u8> = b"\x8a\x01!"
+    assert c.out.into_vec() == pong
+}
+
+test "what RFC 6455 forbids ends the connection" {
+    let unmasked = socket(b"\x82\x01x")
+    assert unmasked.next(0) is .None
+    check_closed(unmasked, 1002)
+    let reserved = socket(b"\xc2\x80\x00\x00\x00\x00")
+    assert reserved.next(0) is .None
+    check_closed(reserved, 1002)
+    let stray = socket(b"\x80\x80\x00\x00\x00\x00")
+    assert stray.next(0) is .None
+    check_closed(stray, 1002)
+    let split_ping = socket(b"\x09\x80\x00\x00\x00\x00")
+    assert split_ping.next(0) is .None
+    check_closed(split_ping, 1002)
+    let padded = socket(b"\x82\xfe\x00\x05")
+    assert padded.next(0) is .None
+    check_closed(padded, 1002)
+    let huge = socket(b"\x82\xff\xff\xff\xff\xff\xff\xff\xff\xff")
+    assert huge.next(0) is .None
+    check_closed(huge, 1002)
+    let large = socket(b"\x82\xff\x00\x00\x00\x00\x00\x01\x00\x01")
+    assert large.next(0) is .None
+    check_closed(large, 1009)
+    let words = socket(b"\x81\x80\x00\x00\x00\x00")
+    assert words.next(0) is .None
+    check_closed(words, 1003)
+    let bye = socket(b"\x88\x82\x00\x00\x00\x00\x0f\xa0")
+    assert bye.next(0) is .None
+    check_closed(bye, 4000)
+}
+
+test "the raw pipe takes whole frames only" {
+    let c = fed(b"HEME1\n\x02\x00\x00\x00hi\x00\x00\x00\x00\x03\x00\x00\x00a")
+    let hi: Vec<u8> = b"hi"
+    assert (c.next(0) ?? []) == hi
+    assert (c.next(0) ?? hi).len() == 0
+    assert c.next(0) is .None
+    assert !c.ending
+    let large = fed(b"HEME1\n\x01\x00\x01\x00")
+    assert large.next(0) is .None
+    assert large.ending && large.out.len() == 0
+}

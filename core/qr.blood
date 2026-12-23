@@ -4,5 +4,289 @@ namespace heme
 /// `n` modules on a side, without the quiet border. Row by row, true is dark.
 pub struct Qr { n: u64, dark: Vec<bool> }
 
+/// Versions 1 to 10 at error correction M: all codewords, how many of them correct errors in
+/// each block, and the number of blocks (ISO/IEC 18004, table 9).
+const QR_CODEWORDS: [u64; 10] = [26, 44, 70, 100, 134, 172, 196, 242, 292, 346]
+const QR_EC: [u64; 10] = [10, 16, 26, 18, 24, 16, 18, 22, 22, 26]
+const QR_BLOCKS: [u64; 10] = [1, 1, 1, 2, 2, 4, 4, 4, 5, 5]
+/// Where the alignment patterns sit: 6, the middle one (0 when there is none), the last one.
+const QR_MIDDLE: [u64; 10] = [0, 0, 0, 0, 0, 0, 22, 24, 26, 28]
+
+/// A code being drawn. `fixed` marks the modules that carry no data and are never masked.
+struct QrDraft { n: u64, dark: Vec<bool>, fixed: Vec<bool> }
+
+priv fn QrDraft.fix(mut q: QrDraft, x: u64, y: u64, dark: bool) {
+    q.dark[y * q.n + x] = dark
+    q.fixed[y * q.n + x] = true
+}
+
 /// Byte mode, error correction M, the smallest version that fits, up to version 10.
-pub fn qr(text: str) -> Option<Qr> { .None }
+pub fn qr(text: str) -> Option<Qr> {
+    for v in 1..=10 {
+        let room = QR_CODEWORDS[v - 1] - QR_EC[v - 1] * QR_BLOCKS[v - 1]
+        let header: u64 = if v < 10 { 12 } else { 20 }
+        if header + text.len() * 8 > room * 8 { continue }
+        let q = qr_frame(v)
+        q.place(qr_codewords(text, v, room))
+        let best: u64 = 0
+        let least = std.u64.MAX
+        for m in 0..8 {
+            // Masking twice gives back what was there.
+            q.mask(m)
+            q.format(m)
+            let bad = qr_penalty(q.dark, q.n)
+            if bad < least {
+                least = bad
+                best = m
+            }
+            q.mask(m)
+        }
+        q.mask(best)
+        q.format(best)
+        return .Some(Qr { n: q.n, dark: q.dark.clone() })
+    }
+    .None
+}
+
+/// Everything but the data: finders, timing, alignment and, from version 7, the version.
+priv fn qr_frame(v: u64) -> QrDraft {
+    let n = 17 + 4 * v
+    let q = QrDraft { n, dark: Vec.filled(n * n, false), fixed: Vec.filled(n * n, false) }
+    for i in 0..n {
+        q.fix(6, i, i % 2 == 0)
+        q.fix(i, 6, i % 2 == 0)
+    }
+    // Each finder with its light border fills 8 by 8 modules of a corner.
+    for y in 0..8 {
+        for x in 0..8 {
+            let far = std.num.max(qr_apart(x, 3), qr_apart(y, 3))
+            let dark = far != 2 && far != 4
+            q.fix(x, y, dark)
+            q.fix(n - 1 - x, y, dark)
+            q.fix(x, n - 1 - y, dark)
+        }
+    }
+    if v > 1 {
+        let last = n - 7
+        let middle = QR_MIDDLE[v - 1]
+        let spots: [u64; 3] = [6, middle, last]
+        for cy in spots {
+            for cx in spots {
+                // The finders already fill the other three corners.
+                let corner = (cx == 6 && (cy == 6 || cy == last)) || (cx == last && cy == 6)
+                if cx == 0 || cy == 0 || corner { continue }
+                for y in 0..5 {
+                    for x in 0..5 { q.fix(cx + x - 2, cy + y - 2, std.num.max(qr_apart(x, 2), qr_apart(y, 2)) != 1) }
+                }
+            }
+        }
+    }
+    // Holds the places; the real bits come with the mask.
+    q.format(0)
+    if v >= 7 {
+        let bits = (v << 12) | qr_remainder(v, 12, 0x1f25)
+        for i in 0..18 {
+            let on = (bits >> i) & 1 == 1
+            q.fix(n - 11 + i % 3, i / 3, on)
+            q.fix(i / 3, n - 11 + i % 3, on)
+        }
+    }
+    q
+}
+
+priv fn qr_apart(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// What is left of `value`, moved up by `degree` bits, after dividing by a BCH generator.
+priv fn qr_remainder(value: u64, degree: u64, generator: u64) -> u64 {
+    let r = value
+    for _ in 0..degree { r = (r << 1) ^ (if (r >> (degree - 1)) & 1 == 1 { generator } else { 0 }) }
+    r & ((1 << degree) - 1)
+}
+
+/// Writes which mask is used, twice. Level M is 00, so the mask is the whole value.
+priv fn QrDraft.format(mut q: QrDraft, mask: u64) {
+    let bits = ((mask << 10) | qr_remainder(mask, 10, 0x537)) ^ 0x5412
+    let n = q.n
+    for i in 0..15 {
+        let on = (bits >> i) & 1 == 1
+        // Around the top left finder, stepping over the timing lines.
+        if i < 6 { q.fix(8, i, on) } else if i < 8 { q.fix(8, i + 1, on) } else if i == 8 { q.fix(7, 8, on) } else { q.fix(14 - i, 8, on) }
+        if i < 8 { q.fix(n - 1 - i, 8, on) } else { q.fix(8, n - 15 + i, on) }
+    }
+    q.fix(8, n - 8, true)
+}
+
+/// The text with its header, padding and error correction, blocks interleaved.
+priv fn qr_codewords(text: str, v: u64, room: u64) -> Vec<u8> {
+    let data: Vec<u8> = Vec.with_capacity(room + 3)
+    // Mode 4 fills half a byte, so everything after it sits between two bytes.
+    let n = text.len()
+    let half: u64 = 4
+    if v >= 10 {
+        data.push(((half << 4) | (n >> 12)).to_u8())
+        half = (n >> 8) & 15
+    }
+    data.push(((half << 4) | ((n >> 4) & 15)).to_u8())
+    half = n & 15
+    for i in 0..n {
+        let b = text.byte(i).to_u64()
+        data.push(((half << 4) | (b >> 4)).to_u8())
+        half = b & 15
+    }
+    // The end mark is four zero bits, which always fit here.
+    data.push((half << 4).to_u8())
+    let pad: u8 = 0xec
+    while data.len() < room {
+        data.push(pad)
+        pad ^= 0xec ^ 0x11
+    }
+
+    let blocks = QR_BLOCKS[v - 1]
+    let ec = QR_EC[v - 1]
+    let generator = qr_generator(ec)
+    // The last blocks hold one byte more when the data doesn't divide evenly.
+    let short = room / blocks
+    let longer = room % blocks
+    let checks: Vec<Vec<u8>> = []
+    let starts: Vec<u64> = [0]
+    for b in 0..blocks {
+        let end = starts[b] + short + (if b >= blocks - longer { 1 } else { 0 })
+        checks.push(qr_check(data.view_of()[starts[b]..end], generator))
+        starts.push(end)
+    }
+    let out: Vec<u8> = Vec.with_capacity(QR_CODEWORDS[v - 1])
+    for i in 0..=short {
+        for b in 0..blocks { if starts[b] + i < starts[b + 1] { out.push(data[starts[b] + i]) } }
+    }
+    for i in 0..ec {
+        for b in 0..blocks { out.push(checks[b][i]) }
+    }
+    out
+}
+
+/// Multiplies in the field QR codes use, GF(256) modulo 0x11d.
+priv fn qr_times(a: u8, b: u8) -> u8 {
+    let r: u64 = 0
+    for i in 0..8 {
+        r = (r << 1) ^ ((r >> 7) * 0x11d)
+        if (b >> (7 - i).to_u8()) & 1 == 1 { r ^= a.to_u64() }
+    }
+    r.to_u8()
+}
+
+/// The Reed-Solomon generator of a degree, highest power first, its leading 1 left out.
+priv fn qr_generator(degree: u64) -> Vec<u8> {
+    let g: Vec<u8> = Vec.filled(degree, 0)
+    g[degree - 1] = 1
+    let root: u8 = 1
+    for _ in 0..degree {
+        for j in 0..degree {
+            g[j] = qr_times(g[j], root)
+            if j + 1 < degree { g[j] = g[j] ^ g[j + 1] }
+        }
+        root = qr_times(root, 2)
+    }
+    g
+}
+
+priv fn qr_check(data: [u8], generator: Vec<u8>) -> Vec<u8> {
+    let n = generator.len()
+    let r: Vec<u8> = Vec.filled(n, 0)
+    for b in data {
+        let f = b ^ r[0]
+        for i in 0..n { r[i] = (if i + 1 < n { r[i + 1] } else { 0 }) ^ qr_times(generator[i], f) }
+    }
+    r
+}
+
+/// Writes the codewords in pairs of columns from the right, up and down in turn.
+priv fn QrDraft.place(mut q: QrDraft, words: Vec<u8>) {
+    let n = q.n
+    let at: u64 = 0
+    for pair in 0..(n - 1) / 2 {
+        // The column of the timing line is skipped.
+        let right = n - 1 - 2 * pair
+        if right <= 6 { right -= 1 }
+        for i in 0..n {
+            let y = if pair % 2 == 0 { n - 1 - i } else { i }
+            for x in [right, right - 1] {
+                if q.fixed[y * n + x] || at >= words.len() * 8 { continue }
+                q.dark[y * n + x] = (words[at / 8] >> (7 - at % 8).to_u8()) & 1 == 1
+                at += 1
+            }
+        }
+    }
+}
+
+priv fn QrDraft.mask(mut q: QrDraft, m: u64) {
+    for y in 0..q.n {
+        for x in 0..q.n {
+            let flip = match m {
+                0 => (x + y) % 2 == 0,
+                1 => y % 2 == 0,
+                2 => x % 3 == 0,
+                3 => (x + y) % 3 == 0,
+                4 => (x / 3 + y / 2) % 2 == 0,
+                5 => x * y % 2 + x * y % 3 == 0,
+                6 => (x * y % 2 + x * y % 3) % 2 == 0,
+                _ => ((x + y) % 2 + x * y % 3) % 2 == 0,
+            }
+            let i = y * q.n + x
+            if flip && !q.fixed[i] { q.dark[i] = !q.dark[i] }
+        }
+    }
+}
+
+/// How hard this picture is to read: long runs, blocks, things that look like a finder, and too
+/// much of one shade. The mask with the lowest sum is used.
+priv fn qr_penalty(dark: Vec<bool>, n: u64) -> u64 {
+    let sum: u64 = 0
+    let count: u64 = 0
+    for a in 0..n {
+        sum += qr_line(dark, n, a * n, 1) + qr_line(dark, n, a, n)
+        for b in 0..n {
+            let on = dark[a * n + b]
+            if on { count += 1 }
+            if a + 1 < n && b + 1 < n && dark[a * n + b + 1] == on && dark[a * n + n + b] == on && dark[a * n + n + b + 1] == on { sum += 3 }
+        }
+    }
+    // 10 for every whole 5 % away from half.
+    let all = n * n
+    let off = qr_apart(count * 20, all * 10)
+    if off > 0 { sum += (off - 1) / all * 10 }
+    sum
+}
+
+/// The penalty of one row or column.
+priv fn qr_line(dark: Vec<bool>, n: u64, from: u64, step: u64) -> u64 {
+    let sum: u64 = 0
+    // Light and dark in turn, light at both ends even when that run is empty.
+    let runs: Vec<u64> = [0]
+    let shade = false
+    for i in 0..n {
+        if dark[from + i * step] == shade {
+            runs[runs.len() - 1] += 1
+        } else {
+            runs.push(1)
+            shade = !shade
+        }
+    }
+    if shade { runs.push(0) }
+    for r in runs { if r >= 5 { sum += r - 2 } }
+    // The quiet border is light too.
+    let last = runs.len() - 1
+    runs[0] += n
+    runs[last] += n
+    let k: u64 = 1
+    while k + 5 <= last {
+        let u = runs[k]
+        if runs[k + 1] == u && runs[k + 2] == 3 * u && runs[k + 3] == u && runs[k + 4] == u {
+            let before = runs[k - 1]
+            let after = runs[k + 5]
+            if before >= 4 * u && after >= u { sum += 40 }
+            if after >= 4 * u && before >= u { sum += 40 }
+        }
+        k += 2
+    }
+    sum
+}
