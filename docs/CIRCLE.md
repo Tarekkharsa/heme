@@ -10,14 +10,31 @@ something that must not leak.
 
 ## Secret and invitation
 
-- The secret is 32 random bytes. Whoever has it is in the circle, for good. There are no other keys to steal
-  or lose, and no way to put one device out: to do that, start a new circle.
+- The secret is 32 random bytes. Whoever has it is in the circle, until the others move on without them.
 - An invitation is `http://HOST:PORT/#CODE`. The code is the secret and three check bytes in Crockford's
   base32: 56 letters in groups of eight. Case, blanks, `-`, `_` and `.` don't matter, `O` reads as 0 and `I`, `L`
   as 1. A typo gets through once in 16 million. `heme://`, `https://` and `HOST:PORT CODE` work too.
 - A browser doesn't send what follows `#`. It does keep it in its history, and a page served by a bad hub can read it.
 - `root = HKDF-Extract("heme circle", secret)`. Every other value is `HKDF-Expand(root, "heme circle 1 " + label + more)`.
 - The room name is the one with label `room`. The hub sees it and can't get back to the secret.
+
+## Putting one device out
+
+`circle without PHONE`, for one that was lost or sold. Everybody holds the same secret, so the others go on with a new one
+(`core/link_move.blood`).
+
+- Every device has an X25519 key of its own, kept in its save, and shows the public half in its hellos. The others remember the first one
+  they saw for an id and never believe a second.
+- The person reads who comes along, who isn't here now and what it means, and says yes at that device. It draws a new secret and seals it for each of
+  the others: ChaCha20-Poly1305 with a key from HKDF over two shared numbers, one from a number used once and one from both devices' own keys. The first
+  keeps it from everybody who holds the circle's secret, the second says who wrote it.
+- **Each device asks its own person** before it follows, and names who says so and who is to stay behind. Without that a stolen phone could take the
+  others away. Keys that arrive by steering, words and agents can't say yes.
+- Files, ids and what was allowed stay. The rights of the one put out end on each device that follows.
+- A device that isn't here at that moment, or doesn't answer within 8 seconds, joins again with the new code. The code of the circle before is refused by every
+  device that moved, so an old stick or link can't lead it back.
+- What the lost device already has stays on it, and it can read what was sent before. A device it had slipped in under a new id
+  would come along: look at the names on the card.
 
 ## Frames
 
@@ -69,7 +86,7 @@ Until a session is proven all it gets is a hello, at most five a second.
 
 | Kind | To | Holds |
 | --- | --- | --- |
-| 1 hello | all | clock, name, screen, powers, battery and strain, 16 file marks, then salt + clock of each session heard |
+| 1 hello | all | clock, name, screen, powers, battery and strain, 16 file marks, own public key, then salt + clock of each session heard |
 | 2 tell | one | a mask: list your versions in these sixteenths |
 | 3 listing | all | paths with versions |
 | 4 fetch | one | path, version, piece number, repeated |

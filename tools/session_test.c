@@ -69,6 +69,7 @@ u32 EXPORT(heme_load)(u64 h, const u8* raw, u32 n, u32 crashed) {
 void EXPORT(heme_resize)(u64 h, u32 c, u32 r) { cols = c; rows = r; nums("resize", c, r, 0); arrange(); end(); }
 void EXPORT(heme_key)(u64 h, u32 code, u32 mods) { nums("key", code, mods, 0); end(); }
 void EXPORT(heme_touch)(u64 h, u32 x, u32 y) {}
+u32 EXPORT(heme_typing)(u64 h, u32 x, u32 y) { return 0; }
 void EXPORT(heme_pointer)(u64 h, u32 kind, u32 x, u32 y) {
   nums("pointer", kind, x, y); end();
   if (kind) return;

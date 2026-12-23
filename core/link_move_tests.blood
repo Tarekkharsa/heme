@@ -1,0 +1,161 @@
+/// Several whole devices and a hub that keeps the rooms apart and writes everything down.
+namespace heme
+
+struct Many { all: Vec<Desk>, rooms: Vec<Vec<u8>>, dead: Vec<bool>, now: u64, tape: Vec<Vec<u8>> }
+
+fn many(names: [str]) -> Many {
+    let t = Many { all: [], rooms: [], dead: [], now: 90_000_000, tape: [] }
+    for i in 0..names.len() {
+        t.all.push(ft_desk("=${names[i]}", 100, 34, 0, 40 + i))
+        t.rooms.push([])
+        t.dead.push(false)
+    }
+    t.run(300)
+    t.all[0].shell_line("circle new 10.0.0.1:7000")
+    for i in 1..t.all.len() { t.all[i].join(t.all[0].link.invitation()) }
+    t.run(6000)
+    t
+}
+
+fn Many.run(mut t: Many, ms: u64) {
+    let end = t.now + ms
+    while t.now < end {
+        t.now += 50
+        for i in 0..t.all.len() {
+            if t.dead[i] { continue }
+            let w = t.all[i].tick(t.now)
+            if w & WANT_SAVE != 0 { t.all[i].ft_save() }
+            if w & WANT_DIAL != 0 {
+                t.all[i].dialed = t.all[i].link.dial()
+                t.all[i].link.set_up(t.all[i].dialed != "", t.now)
+                t.rooms[i] = []
+            }
+        }
+        for i in 0..t.all.len() {
+            if t.dead[i] { continue }
+            while t.all[i].link.next_out() is .Some(f) {
+                if t.rooms[i].len() == 0 {
+                    t.rooms[i] = f.clone()
+                    continue
+                }
+                t.tape.push(f.clone())
+                for j in 0..t.all.len() {
+                    if j == i || t.dead[j] || !std.bytes.eq(t.rooms[i], t.rooms[j]) { continue }
+                    let wall = t.all[j].time()
+                    t.all[j].link.receive(f, mut t.all[j].store, t.now, wall)
+                }
+            }
+        }
+    }
+}
+
+fn Many.sees(t: Many, i: u64) -> str {
+    let out = ""
+    for p in t.all[i].link.peers() { if p.here { out.push("${p.name} ") } }
+    out
+}
+
+fn Many.has(t: Many, i: u64, path: str) -> bool { file_at(t.all[i].store.files, path) is .Some(_) }
+
+test "circle without: the others go on together, and the lost one hears nothing more" {
+    let t = many(["desk", "phone", "tablet", "lost"])
+    assert t.sees(0).contains("phone ") && t.sees(0).contains("tablet ") && t.sees(0).contains("lost ")
+    t.all[1].shell_line("write notes/before.txt all of us")
+    t.run(3000)
+    assert t.has(3, "notes/before.txt")
+    let old = t.all[0].link.invitation()
+    let ids = "${t.all[0].link.id()} ${t.all[1].link.id()}"
+    t.all[0].shell_line("circle without lost")
+    // Nothing happens before a person has read what it means.
+    t.run(100)
+    assert t.all[0].card is .Some(_) && screen_text(t.all[0]).contains("put lost out?") && screen_text(t.all[0]).contains("yes on each of them")
+    t.run(1000)
+    assert t.all[0].link.invitation() == old
+    t.all[0].key('y', 0)
+    t.run(1500)
+    assert t.all[0].link.invitation() != old && t.all[0].link.peers().len() == 2
+    assert screen_text(t.all[1]).contains("go on without lost?") && screen_text(t.all[2]).contains("desk has put lost out")
+    assert t.all[3].card is .None
+    t.all[1].key('y', 0)
+    t.all[2].key('y', 0)
+    t.run(8000)
+    assert t.sees(0) == "phone tablet " || t.sees(0) == "tablet phone "
+    assert !t.sees(1).contains("lost") && t.sees(1).contains("desk ") && t.sees(3) == ""
+    assert "${t.all[0].link.id()} ${t.all[1].link.id()}" == ids
+    // News goes to everyone but it.
+    t.all[2].shell_line("write notes/after.txt only us")
+    t.run(4000)
+    assert t.has(0, "notes/after.txt") && t.has(1, "notes/after.txt") && !t.has(3, "notes/after.txt")
+    // The old code is no way back, neither for one that moved nor into the new circle.
+    t.all[1].join(old)
+    t.run(100)
+    assert screen_text(t.all[1]).contains("circle before") && t.all[1].link.invitation() == t.all[0].link.invitation()
+    // And a device saved now comes back with all of it.
+    let l = load_link(t.all[1].link.save()) ?? Link.new("")
+    assert l.invitation() == t.all[1].link.invitation() && l.was_left(old) && std.bytes.eq(l.box, t.all[1].link.box) && l.pins.len() == t.all[1].link.pins.len()
+}
+
+test "circle without: whoever is away or says no stays behind, and can join again" {
+    let t = many(["desk", "phone", "tablet", "lost"])
+    t.dead[2] = true
+    t.run(40_000)
+    t.all[0].shell_line("circle without lost")
+    let card = ""
+    if t.all[0].card is .Some(c) { for r in c.rows { card.push("${r.text}\n") } }
+    if !card.contains("join again: tablet") { assert "" == card }
+    t.all[0].key('y', 0)
+    t.run(1500)
+    t.all[1].key('n', 0)
+    t.run(30_000)
+    assert t.sees(0) == "" && t.sees(1) == "lost "
+    // The new code brings it in, though it was in the old circle.
+    t.dead[2] = false
+    t.all[2].join(t.all[0].link.invitation())
+    t.run(8000)
+    assert t.sees(0) == "tablet "
+}
+
+test "circle without: a thief can neither read the new secret nor give one in another's name" {
+    let t = many(["desk", "phone", "lost"])
+    let phone = t.all[1].link.id()
+    let desk = t.all[0].link.id()
+    let lost = t.all[2].link.id()
+    let secret = seed_of(77)
+    let fresh = NO_KEY
+    for i in 0u64..32 { fresh[i] = secret[i] }
+    let note = t.all[0].link.move_note(phone, fresh, lost) ?? ""
+    assert note != ""
+    // The right one reads it. The lost one, who holds the circle's secret and its own key, doesn't.
+    assert (t.all[1].link.read_move(desk, note) is .Some(_)) && (t.all[2].link.read_move(desk, note) is .None)
+    // Nor does it count as coming from anybody else, or with one letter changed.
+    assert t.all[1].link.read_move(lost, note) is .None
+    let bent = if note.starts_with("A") { "B${note[1..]}" } else { "A${note[1..]}" }
+    assert (t.all[1].link.read_move(desk, bent) is .None) && (t.all[1].link.read_move(desk, "") is .None) && (t.all[1].link.read_move(desk, "%%%") is .None)
+    // What the thief writes itself says that it was the thief, and a person is asked.
+    let own = t.all[2].link.move_note(phone, fresh, desk) ?? ""
+    assert t.all[1].link.read_move(desk, own) is .None
+    let _ = t.all[2].link.ask(phone, "move", own)
+    t.run(1000)
+    assert screen_text(t.all[1]).contains("lost has put desk out")
+    t.all[1].key('n', 0)
+    t.run(1000)
+    assert t.sees(1).contains("desk ")
+    // Under the desk's id with a key of its own it is not believed.
+    let fake = Link.new("desk")
+    fake.set_seed(seed_of(5))
+    assert !t.all[1].link.pin(std.num.parse_u64_radix(desk, 16) ?? 0, fake.open)
+}
+
+test "circle without: only a person at the device can begin it or say yes" {
+    let t = many(["desk", "phone", "lost"])
+    let before = t.all[0].link.invitation()
+    t.all[1].shell_line("steer desk")
+    for c in "circle without lost".chars() { t.all[1].key(c, 0) }
+    t.all[1].key(ENTER, 0)
+    t.run(1500)
+    assert t.all[0].card is .None
+    t.all[0].shell_line("circle without lost")
+    t.all[1].key('y', 0)
+    t.run(1500)
+    assert t.all[0].card is .Some(_) && t.all[0].link.invitation() == before
+}

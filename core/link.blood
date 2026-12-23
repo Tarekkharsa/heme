@@ -75,6 +75,8 @@ pub struct LinkMate {
     marks: [u64; 16], told: bool, ask_at: u64, tries: u64, listed_at: u64
     /// Whether it has listed anything since we last asked.
     listed: bool
+    /// It shows the key it had when it was first met.
+    sure: bool
 }
 
 /// A long question or answer on its way in.
@@ -101,6 +103,8 @@ pub struct Link {
     files: LinkFiles
     parts: Vec<LinkPart>, waits: Vec<LinkWait>
     edition: u64
+    /// This device's own key and the one it shows, those of the others, and marks of circles left behind, see link_move.blood.
+    box: [u8; 32], open: [u8; 32], pins: Vec<LinkPin>, old: Vec<[u8; 32]>
 }
 
 pub fn Link.new(name: str) -> Link {
@@ -111,6 +115,7 @@ pub fn Link.new(name: str) -> Link {
         raw: [], quick: std.VecDeque.new(), talk: std.VecDeque.new(), bulk: std.VecDeque.new(), waiting: 0
         sessions: [], mates: [], beat_at: 0, greet: false, greets: 0, greets_at: 0, easing: 0
         files: LinkFiles.new(), parts: [], waits: [], edition: 0
+        box: NO_KEY, open: NO_KEY, pins: [], old: []
     }
 }
 
@@ -128,6 +133,7 @@ pub fn Link.set_seed(mut l: Link, seed: [u8]) {
     l.seeded = true
     b.zeroize()
     if l.dev == 0 { l.dev = l.draw_dev() }
+    l.make_box()
 }
 
 fn Link.draw(mut l: Link) -> [u8; 32] {
@@ -165,6 +171,7 @@ pub fn Link.join(mut l: Link, invitation: str) -> bool {
         l.edition += 1
         return true
     }
+    if l.was_left(invitation) { return false }
     l.enter(i.hub, i.secret, .Joined)
     true
 }
@@ -198,6 +205,7 @@ pub fn Link.leave(mut l: Link) {
     l.drop_waiting()
     l.sessions = []
     l.mates = []
+    l.pins = []
     l.parts = []
     l.files = LinkFiles.new()
     for w in mut l.waits { w.until = 0 }
@@ -402,6 +410,7 @@ fn Link.say_hello(mut l: Link) {
     b.push_u32_le(l.powers)
     b.push_u32_le(l.state)
     for m in l.files.marks { b.push_u64_le(m) }
+    b.push_bytes(l.open)
     for s in l.sessions {
         if s.retired { continue }
         b.push_bytes(s.salt)
@@ -536,7 +545,7 @@ fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
             if at >= LINK_MATES { return }
             l.mates.push(LinkMate {
                 dev, name: h.name.clone(), cols: 0, rows: 0, powers: 0, state: LINK_USED, here: false, on: false, salt: NO_SALT, heard: 0
-                marks: h.marks, told: false, ask_at: 0, tries: 0, listed_at: 0, listed: false
+                marks: h.marks, told: false, ask_at: 0, tries: 0, listed_at: 0, listed: false, sure: false
             })
         }
         if l.mates[at].on {
@@ -565,6 +574,7 @@ fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
     l.mates[m].cols = h.cols
     l.mates[m].rows = h.rows
     l.mates[m].powers = h.powers
+    l.mates[m].sure = l.pin(dev, h.open)
     // Whoever is used now needs our clock fresh: keys and questions carry it back, and old ones count for nothing.
     if h.state & LINK_USED != 0 && l.mates[m].state & LINK_USED == 0 { l.greet = true }
     l.mates[m].state = h.state
@@ -583,7 +593,7 @@ fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
     }
 }
 
-struct LinkHello { clock: u64, name: str, cols: u64, rows: u64, powers: u32, state: u32, marks: [u64; 16], echo: Option<u64> }
+struct LinkHello { clock: u64, name: str, cols: u64, rows: u64, powers: u32, state: u32, marks: [u64; 16], open: [u8; 32], echo: Option<u64> }
 
 fn link_get_hello(body: [u8], salt: [u8; 16]) -> Option<LinkHello> {
     let r = std.bytes.Reader.new(body)
@@ -596,13 +606,14 @@ fn link_get_hello(body: [u8], salt: [u8; 16]) -> Option<LinkHello> {
     let state = r.u32_le()?
     let marks: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for i in 0u64..16 { marks[i] = r.u64_le()? }
+    let open = link_get_key(mut r)?
     let echo: Option<u64> = .None
     while r.remaining() > 0 {
         let one = link_get_salt(mut r)?
         let at = r.u64_le()?
         if std.bytes.eq(one, salt) { echo = .Some(at) }
     }
-    .Some(LinkHello { clock, name: link_name(raw, 24), cols: cols.to_u64(), rows: rows.to_u64(), powers, state, marks, echo })
+    .Some(LinkHello { clock, name: link_name(raw, 24), cols: cols.to_u64(), rows: rows.to_u64(), powers, state, marks, open, echo })
 }
 
 /// A message of a proven session. Those for one device carry its salt and its clock.
@@ -841,6 +852,14 @@ pub fn Link.save(l: Link) -> Vec<u8> {
     put_text(mut b, l.name)
     put_text(mut b, l.hub)
     l.files.put(mut b)
+    b.push_bytes(l.box)
+    b.push_byte(l.pins.len().to_u8())
+    for p in l.pins {
+        b.push_u64_le(p.dev)
+        b.push_bytes(p.key)
+    }
+    b.push_byte(l.old.len().to_u8())
+    for o in l.old { b.push_bytes(o) }
     b.push_bytes(std.crypto.sha256(b.view_of()))
     b.into_vec()
 }
@@ -860,6 +879,12 @@ pub fn load_link(raw: [u8]) -> Option<Link> {
     l.name = get_text(mut r)?
     l.hub = get_text(mut r)?
     l.files = link_get_files(mut r)?
+    // Older saves end here. The key is then made with the first randomness.
+    if r.remaining() > 0 {
+        l.box = link_get_key(mut r)?
+        for _ in 0u8..r.u8()? { l.pins.push(LinkPin { dev: r.u64_le()?, key: link_get_key(mut r)? }) }
+        for _ in 0u8..r.u8()? { l.old.push(link_get_key(mut r)?) }
+    }
     if l.inside {
         if l.dev == 0 { return .None }
         l.root = std.crypto.hkdf_sha256_extract(b"heme circle", l.secret)

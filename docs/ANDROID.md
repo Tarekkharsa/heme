@@ -39,7 +39,9 @@ Heme doesn't list Android's apps yet. As the home screen, reach them from the ov
 | You do | Heme gets |
 | --- | --- |
 | tap, drag | the same |
-| tap near the bottom | the keyboard opens |
+| tap the prompt | the keyboard opens. A tap on a button or a card never opens it |
+| hold the talk button, or F9 | it listens until you let go. A short tap listens until you stop talking |
+| tap "call", or press talk twice | a call: it listens and answers until you hang up. Tapping talk mutes it |
 | Back | Esc. It never leaves Heme; Home does, unless Heme is the home screen |
 | crown, bezel or mouse wheel, channel up and down | PgUp and PgDn |
 | Menu on a remote | the launcher |
@@ -51,19 +53,33 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
 
 ## What it may do, and what it keeps
 
-- Permissions: the internet, and knowing whether there is a network. Nothing else.
+- Permissions: the internet, knowing whether there is a network, and the microphone. Nothing else.
+- **Microphone.** Android asks when you first want to talk, not before. It is open only while Heme shows that it listens, and it closes at once when you
+  let go, leave Heme or a call takes it. Coming back never opens it again by itself. After two refusals Android stops asking: allow it in
+  Settings, Apps, Heme, Permissions. Heme keeps no sound; it goes to the computer in your circle that writes it down.
+- **A call** goes on for 30 seconds while you look at another app, and ends at once when the screen goes off. The screen stays on during a call. Newer Android gives
+  an app that isn't in sight only silence from the microphone, so it hears you again when you come back.
+- **Screen lock.** When the device has a PIN, pattern or password, a yes to something risky also asks for that (or your finger or face), in Android's own window.
+  Cancelling is a no: nothing is done, and the card stays until you answer it. Without a lock, a touch on yes is enough.
+- **Screen readers.** With TalkBack on, the whole screen can be read, and new lines are said once a second at most. Lines where only a number moved are not.
 - The ledger is `files/ledger` in the app's private folder. It holds the secret of your circle, so it is kept out of Android's backups and transfers to a new phone.
 - A damaged ledger is kept beside the new one as `ledger.damaged`.
-- While hidden, Heme leaves the hub and does nothing at all. It catches up when it is seen again. With a still picture it wakes about three times a second.
+- While hidden, Heme leaves the hub and does nothing at all. It catches up when it is seen again. In sight, it sleeps as long as the kernel says nothing will happen.
 
 ## Inside
 
 `jni.c` is the native half: events in, bytes out, one function that draws. In Java, `Core` has the kernel's thread, the ledger and
-the clock; `Screen` has the picture and all input; `Link` is the connection to the hub; `Web` does the web requests; `Heme` is the Activity.
+the clock; `Ear` and `Mouth` are the microphone and the speaker; `Screen` has the picture and all input; `Link` is the connection to the hub; `Web` does the web requests; `Heme` is the Activity.
 
-- The kernel's font has two sizes. Larger cells are stretched from those.
+- A cell is 10x20, 15x30 or 20x40 pixels, and larger ones are stretched from those. On a phone it is about 8 dp wide.
 - The kernel is told the time only when it starts. When the clock or the time zone changes, it starts again from the ledger.
-- `wantsText` in `Screen.java` guesses when the keyboard is wanted. It is the one place to change when the kernel says so itself.
+- The keyboard opens after a tap when the kernel says that text goes there (`heme_typing`): the prompt, a terminal, the editor, the agent.
+- When Android takes a touch away, the kernel hears that, and nothing is pressed.
+- A screen lock is known when Heme starts or comes to the front. If it was set or removed, the kernel starts again from the ledger.
+- The kernel hears of the battery about every 50 seconds and of memory and heat every 10, but only when it is awake anyway. Android doesn't tell apps how busy
+  the processor is, so that stays 0.
+- `inCall` in `Core.java` reads the kernel's first row to know that there is a call. The kernel's log goes to logcat only in the debug build, and only when asked.
+- `body/android/debug` has the hooks for the tests, such as a file in place of the microphone. `heme.apk` is compiled without them.
 - On a round screen the picture fills the circle when the kernel has `heme_shape`, and otherwise the largest square in it.
 - `targetSdk` is 36. From 37 on, Android asks the person before an app may reach the local network, where the hub is
   (`ACCESS_LOCAL_NETWORK`). Going there means asking for that when the first circle is joined.
@@ -75,6 +91,8 @@ python3 tools/android_test.py
 ```
 
 It makes an emulator of its own in a temporary folder in `out` and removes it at the end. Pictures go to `out/android/shots`.
+It has three parts, and `--part` runs one: `alone`, `circle` (with a real hub and a computer in a terminal; needs `out/heme-hub`
+and `out/heme-linux-x64`) and `plain`. The microphone is a file, and the emulator has no sound, so nobody has heard Heme on Android yet.
 That emulator runs x86-64, and arm64 translated. The kernels for all four CPUs run without Android too:
 
 ```

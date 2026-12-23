@@ -102,6 +102,7 @@ void EXPORT(heme_key)(u64 h, u32 code, u32 mods) {
 }
 void EXPORT(heme_touch)(u64 h, u32 x, u32 y) { str("touch "); num(x); ch(' '); num(y); end(); }
 void EXPORT(heme_pointer)(u64 h, u32 kind, u32 x, u32 y) { str("pointer "); num(kind); ch(' '); num(x); ch(' '); num(y); end(); }
+u32 EXPORT(heme_typing)(u64 h, u32 x, u32 y) { return 0; }
 u32 EXPORT(heme_tick)(u64 h, u64 now) {
   static u64 last;
   if (now <= last) { str("TIME WENT BACK"); end(); }

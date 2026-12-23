@@ -94,6 +94,10 @@ try {
   check('a phone joins the circle', await has('● linux-', 8000), await text()); await sleep(1500)
   check('a phone has the big button and a small one beside it', await has('hold to talk') && /call/.test(await text()), await text()); await shot('call-before')
 
+  const typed = () => js('document.activeElement === typing')
+  await js('typing.blur()'); await tap([195, 300]); await sleep(300); check('a tap beside any text leaves the keyboard closed', !(await typed()))
+  await tap(await spot('What do you')); check('a tap on the prompt opens it', await until(typed), await text()); await js('typing.blur()'); await sleep(300)
+
   const button = await spot('hold to talk'); await tap(button); await sleep(120); await tap(button)
   check('two taps on the talk button start a call', await has('hang up'), await text())
   check('the microphone is open, with the browser taking out the echo', await until(async () => await open() === 1) && (await js('wants[0]')).includes('"echoCancellation":true'), await js('wants'))
