@@ -55,11 +55,14 @@ export async function person(o = {}) {
     text() { return out(e.heme_text) },
     parts() { return out(e.heme_parts) },
     /// Where words are: the cell of their first letter, or nothing.
-    find(re) { const lines = p.text().split('\n'); for (let y = 0; y < lines.length; y++) { const m = re.exec(lines[y]); if (m) return [[...lines[y].slice(0, m.index)].length, y, [...m[0]].length] } return null },
+    find(re, last = false) { const lines = p.text().split('\n'); for (let k = 0; k < lines.length; k++) { const y = last ? lines.length - 1 - k : k, m = re.exec(lines[y]); if (m) return [[...lines[y].slice(0, m.index)].length, y, [...m[0]].length] } return null },
     down(x, y) { e.heme_pointer(h, 0, x, y); p.tick() }, up(x, y) { e.heme_pointer(h, 2, x, y); p.tick(2) },
+    move(x, y) { e.heme_pointer(h, 1, x, y); p.tick() },
     tap(x, y) { p.down(x, y); p.up(x, y); return p },
+    // A finger that lands, slides a cell and lets go a little later: somebody whose hand shakes.
+    shaky(x, y, sx = 1, sy = 0, ms = 250) { p.down(x, y); p.wait(ms / 2); p.move(Math.max(0, x + sx), Math.max(0, y + sy)); p.wait(ms / 2); p.up(Math.max(0, x + sx), Math.max(0, y + sy)); return p },
     /// A finger on the middle of some words, or `dx`, `dy` cells beside it. False when they aren't there.
-    press(re, dx = 0, dy = 0) { const at = p.find(re); if (!at) return false; p.tap(Math.max(0, at[0] + Math.floor(at[2] / 2) + dx), Math.max(0, at[1] + dy)); return true },
+    press(re, dx = 0, dy = 0, last = false) { const at = p.find(re, last); if (!at) return false; p.tap(Math.max(0, at[0] + Math.floor(at[2] / 2) + dx), Math.max(0, at[1] + dy)); return true },
     hold(x, y, ms = 900) { p.down(x, y); p.wait(ms); p.up(x, y); return p },
     shows(re) { return re.test(p.text()) },
     /// A picture of the screen, as a body would show it, with `cell` pixels to a column.

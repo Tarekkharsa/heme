@@ -14,6 +14,7 @@ DAY = [
     # where one lives
     ("place.ask", "Where do you live?", "أين تسكن؟", "Wo wohnen Sie?", "Où habitez-vous ?", "¿Dónde vive?"),
     ("place.why", "Type your town. It is used for the weather and stays on your own devices.", "اكتب اسم مدينتك. تُستخدم للطقس وتبقى على أجهزتك فقط.", "Schreiben Sie Ihren Ort. Er wird für das Wetter gebraucht und bleibt auf Ihren Geräten.", "Écrivez votre ville. Elle sert à la météo et reste sur vos appareils.", "Escriba su ciudad. Se usa para el tiempo y se queda en sus dispositivos."),
+    ("place.why.tiny", "Say your town.", "قل اسم مدينتك.", "Sagen Sie Ihren Ort.", "Dites votre ville.", "Diga su ciudad."),
     ("place.kept", "I will remember that you live in {name}. Say: forget where I live, to remove it.", "سأتذكر أنك تسكن في {name}. للحذف قل: انس أين أسكن.", "Ich merke mir, dass Sie in {name} wohnen. Zum Löschen sagen Sie: vergiss wo ich wohne.", "Je retiens que vous habitez à {name}. Pour l’effacer, dites : oublie où j’habite.", "Recordaré que vive en {name}. Para borrarlo diga: olvida dónde vivo."),
     ("place.is", "You told me that you live in {name}.", "قلت لي أنك تسكن في {name}.", "Sie haben mir gesagt, dass Sie in {name} wohnen.", "Vous m’avez dit que vous habitez à {name}.", "Me dijo que vive en {name}."),
     ("place.none", "I don't know where you live. Say: I live in, and your town.", "لا أعرف أين تسكن. قل: أسكن في، ثم اسم مدينتك.", "Ich weiß nicht, wo Sie wohnen. Sagen Sie: ich wohne in, und Ihren Ort.", "Je ne sais pas où vous habitez. Dites : j’habite à, puis votre ville.", "No sé dónde vive. Diga: vivo en, y su ciudad."),
@@ -134,6 +135,7 @@ DAY = [
 LABELS = [
     ("undo", "تراجع", "rückgängig", "annuler", "deshacer"),
     ("find", "ابحث", "suchen", "chercher", "buscar"),
+    ("a clock", "ساعة", "eine Uhr", "une horloge", "un reloj"),
     ("help", "مساعدة", "Hilfe", "aide", "ayuda"),
     ("close", "أغلق", "schließen", "fermer", "cerrar"),
     ("your devices", "أجهزتك", "Ihre Geräte", "vos appareils", "sus dispositivos"),
@@ -364,7 +366,7 @@ FIRST = [
     ("plain.undone", "Rückgängig gemacht. Es ist wie vorher.", "Annulé. C’est comme avant.", "Deshecho. Está como antes."),
     ("plain.nothing", "Es gibt nichts rückgängig zu machen.", "Il n’y a rien à annuler.", "No hay nada que deshacer."),
     ("draft.asks", "Lesen Sie erst, worum es bittet. Dann drücken Sie behalten, oder verwerfen.", "Lisez d’abord ce qu’il demande. Puis appuyez sur garder, ou jeter.", "Lea primero lo que pide. Luego pulse guardar, o descartar."),
-    ("plain.help.tiny", "Sagen Sie, was Sie möchten, etwa: ein Timer für 10 Minuten.", "Dites ce que vous voulez, comme : un minuteur de 10 minutes.", "Diga lo que quiere, como: un temporizador de 10 minutos."),
+    ("plain.help.tiny", "Sagen Sie es: ein Timer.", "Dites-le : un minuteur.", "Dígalo: un temporizador."),
     ("plain.help.1", "Sagen oder schreiben Sie in eigenen Worten, was Sie möchten. Es entsteht, während Sie zusehen.", "Dites ou écrivez ce que vous voulez avec vos mots. Cela se fait sous vos yeux.", "Diga o escriba lo que quiere con sus palabras. Se hace mientras mira."),
     ("plain.help.2", "Zum Beispiel: ein Timer für 10 Minuten.", "Par exemple : un minuteur de 10 minutes.", "Por ejemplo: un temporizador de 10 minutos."),
     ("plain.help.3", "Nicht zu finden? Sagen Sie: wo ist meine Einkaufsliste.", "Introuvable ? Dites : où est ma liste de courses.", "¿No lo encuentra? Diga: dónde está mi lista de la compra."),

@@ -350,8 +350,8 @@ async function told(home) {
   const q = await openPage(await context(), `file://${root}/out/heme.html`), idea = `[...document.querySelectorAll('#words button')].find(x => x.textContent === 'a timer for 10 minutes')`
   check('the ideas of an empty screen are buttons', await until(() => q.js(`!!${idea}`)), await all(q))
   await q.js(`window.aloud = []; new MutationObserver(() => aloud.push(document.getElementById('say').textContent)).observe(document.getElementById('say'), { childList: true }); ${idea}.click()`)
-  check('and making one is told', await until(() => q.js(`aloud.join().includes('timer is ready')`)), [await q.js('aloud'), await all(q)])
-  check('with its name as a heading', await until(async () => /h2,,,[^|]*timer/.test(await all(q))), await all(q))
+  check('and making one is told', await until(() => q.js(`aloud.join().toLowerCase().includes('timer is ready')`)), [await q.js('aloud'), await all(q)])
+  check('with its name as a heading', await until(async () => /h2,,,[^|]*timer/i.test(await all(q))), await all(q))
 }
 // The filter in front of the microphone, without a browser.
 function filter() {

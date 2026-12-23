@@ -127,7 +127,7 @@ final class DeskTests: HostCase {
         guard let idea = now.all.first(where: { $0.text == "a timer for 10 minutes" }) else { return }
         let before = now, at = idea.middle
         h.pointer(0, at.0, at.1); h.pointer(2, at.0, at.1)
-        until("a timer that is told") { now.fresh(since: before)?.contains("timer is ready") == true && now.all.contains { $0.what == "head" && $0.text.contains("timer") } }
+        until("a timer that is told") { now.fresh(since: before)?.lowercased().contains("timer is ready") == true && now.all.contains { $0.what == "head" && $0.text.lowercased().contains("timer") } }
     }
 
     func testCrash() throws {

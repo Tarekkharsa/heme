@@ -1,0 +1,76 @@
+// Five people on their first day, played on the real kernel: `node tools/people_test.mjs` after
+// tools/build-core.sh. Each one only types sentences and taps. Pictures go to out/shots/people-*.png.
+import path from 'path'
+import { person } from './person.mjs'
+
+const shots = path.resolve(import.meta.dirname, '../out/shots')
+const phone = { cols: 53, rows: 52, body: 'browser', powers: 2 | 2048 | 8192 | 16384 }
+const weather = url => url.includes('geocoding')
+  ? JSON.stringify({ results: [{ name: 'Lyon', latitude: 45.7, longitude: 4.8 }] })
+  : JSON.stringify({ utc_offset_seconds: 3600, current: { temperature_2m: 7.4, apparent_temperature: 5.1, relative_humidity_2m: 80, wind_speed_10m: 12, weather_code: 3 }, daily: { time: ['a', 'b', 'c', 'd'], temperature_2m_max: [9, 10, 11, 8], temperature_2m_min: [2, 3, 4, 1], precipitation_probability_max: [10, 20, 30, 40] } })
+let failed = 0
+const check = (who, what, ok, p) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${who}: ${what}`); if (!ok) { failed++; console.log(p.text().split('\n').filter(l => l.trim()).join('\n')) } }
+// Words of the engine room that nobody should meet on a first day.
+const engine = /widgets\/|\.cell\b|undefined|\bnull\b|trap|panic|reminder-\d|[a-z]+_[a-z]+\(/
+const plain = (who, p) => check(who, 'no word from the engine room', !engine.test(p.text()), p)
+
+{ // A grandparent on a phone, whose clock could be in Dubai.
+  const who = 'grandparent', p = await person({ ...phone, zone: 240, web: weather })
+  check(who, 'no town is on the empty screen', !p.shows(/Dubai/), p)
+  p.say("what's the weather today"); p.wait(400)
+  check(who, 'the weather asks where one lives', p.shows(/Where do you live\?/) && p.shows(/Dubai\?/), p)
+  p.say('Lyon'); p.wait(900)
+  check(who, 'the answer is kept and said', p.shows(/remember that you live in Lyon/) && p.shows(/Lyon/), p)
+  p.press(/keep/, 0, 0, true); p.wait(1200)
+  p.say('remind me to call the dentist at 5'); p.wait(500); p.press(/keep/, 0, 0, true); p.wait(1200)
+  check(who, 'the reminder is called what it says', p.shows(/Call the dentist/) && !p.shows(/reminder-?\d|REMINDER/), p)
+  p.say('larger text'); p.wait(300)
+  check(who, 'a setting says how to go back', p.shows(/normal text/), p)
+  p.say('undo'); p.wait(300); plain(who, p)
+  p.wait(2500); p.shot(`${shots}/people-grandparent.png`, 16)
+}
+{ // A child of eight.
+  const who = 'child', p = await person(phone)
+  p.say('i want a game'); p.wait(500)
+  check(who, 'a game comes', p.shows(/Snake/), p)
+  p.key(27); p.wait(300)
+  for (const s of ['whats 7 times 8', 'a timmer for 5 minuts', 'what time is it', 'help']) { p.say(s); p.wait(500); plain(who, p) }
+}
+{ // Somebody who only reads Arabic: nothing was chosen, the first sentence chooses.
+  const who = 'arabic', p = await person(phone)
+  p.say('مؤقت لمدة 10 دقائق'); p.wait(500)
+  check(who, 'the screen turns to Arabic', !p.shows(/What do you want|keep|drop|not kept/), p)
+  p.key('y'.codePointAt(0)); p.wait(1200)
+  p.say('كم الساعة'); p.wait(300)
+  check(who, 'the day is said in Arabic', !p.shows(/Sunday|December/), p)
+  p.say('احذف المؤقت'); p.wait(300)
+  check(who, 'the timer is found by its Arabic name', !/Timer|⣿/.test(p.text()), p)
+  p.say('مؤقت لمدة 10 دقائق'); p.wait(2500); p.shot(`${shots}/people-arabic.png`, 16)
+}
+{ // Somebody whose hand shakes: beside the button, sliding, twice.
+  const who = 'shaking hand', p = await person(phone)
+  p.press(/a timer/, 0, 1); p.wait(400)
+  const keep = p.find(/keep/, true); p.shaky(keep[0] + 6, keep[1], 2, 1); p.wait(1200)
+  check(who, 'a slide beside keep keeps', p.shows(/Kept/), p)
+  const plus = p.find(/\+1 min/)
+  p.tap(plus[0] + 9, plus[1] + 1); p.wait(300); p.tap(plus[0] + 9, plus[1] + 1); p.wait(400)
+  check(who, 'two taps two columns beside a button count', p.shows(/12:00/), p)
+  p.say('lager text'); p.wait(400)
+  check(who, 'a missed key is read as it was meant', p.shows(/larger text/) && !p.shows(/messages/), p)
+  p.say('whats the wether'); p.wait(400)
+  check(who, 'a misspelt weather asks for the town', p.shows(/Where do you live\?/), p)
+  p.wait(2500); p.shot(`${shots}/people-shaking.png`, 16)
+}
+{ // Somebody with a watch only.
+  const who = 'watch', p = await person({ cols: 22, rows: 11, body: 'wear', round: true, web: weather })
+  p.say('help'); p.wait(300)
+  check(who, 'help fits the screen', p.shows(/a timer/) && !p.shows(/…/), p)
+  p.say('the weather'); p.wait(400)
+  check(who, 'the town is said, not typed', p.shows(/Say your town/) && !p.shows(/Type/), p)
+  p.say('a timer for 1 minute'); p.wait(500); p.press(/keep/, 0, 0, true); p.wait(1200)
+  p.press(/start/); p.wait(62000)
+  check(who, 'the timer rings on the watch', p.shows(/time/i) && p.shows(/done/), p)
+  p.wait(2500); p.shot(`${shots}/people-watch.png`, 20)
+}
+console.log(failed ? `${failed} failed` : 'all five got through')
+process.exit(failed ? 1 : 0)

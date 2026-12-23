@@ -207,7 +207,7 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_zone(h, minutes + 1440)` | minutes east of UTC. `wall_ms` is local time |
 | `heme_hub(h, "host:port")` | a hub this body can reach, used by a new circle |
 | `heme_join(h, link)` | join the circle of this link |
-| `heme_pointer(h, kind, x, y)` | 0 down, 1 move while down, 2 up, 3 the system took the touch away: nothing is pressed |
+| `heme_pointer(h, kind, x, y)` | 0 down, 1 move while down, 2 up, 3 the system took the touch away: nothing is pressed, 4 the menu is wanted here: the other button of a mouse, two fingers on a pad, the menu key. The kernel never sees which button it was, so a body sends 4 in place of a press; a kernel that doesn't know 4 presses nothing |
 | `heme_typing(h, x, y)` | For a keyboard on the screen. Bit 1: a tap on this cell is on something text goes into. Bit 2: a call is on. Bit 3: that something is a tool, where arrows and Esc help |
 | `heme_dial(h, out)` | the hub to be connected to, or nothing. Ask when tick says DIAL |
 | `heme_linked(h, up)` | the connection to the hub opened (1) or closed (0) |
@@ -254,6 +254,28 @@ What Heme's own maker understands whole, it makes at once and asks nobody. Any o
 So a small model is enough: it needs to understand, not to write programs. Only a wish that the maker can't fulfil goes on to the long question,
 which asks for a widget's source. A small model fails that with words that hold `larger AI`, and Heme says what it can do instead of an error.
 The question holds what is on the glass, marked as data; widgets that hold text from outside are left out.
+
+### Heme's own words
+
+What Heme says itself is in one table of keys and sentences, in English, Arabic, German, French and Spanish
+(`core/words.blood`; the tables are written by `tools/words.py`, which is where a sentence is added or changed, and
+`--check` fails when a table is older than the list). The language is the file `system/language`. A person sets it by
+answering the question, by saying a language ("auf Deutsch"), or by writing Arabic letters when nothing was chosen. A
+language that has no line for a key gets the English one, and a kernel test fails when one of the five lacks a line.
+
+- **Made widgets.** What Heme's own maker writes is put into the person's language before it is shown
+  (`core/widgets_in.blood`): the words between quotes that the table knows, never names, addresses or code. A model is
+  asked to write its sentence and the widget's words in that language. A widget that is kept stays as it was written.
+- **Days and numbers.** `clock(...)` and the calendar take the names of days and months from the language of the
+  person (`Env.tongue`), and Arabic lines begin at the right.
+- **What a thing is called.** A file stays `reminder-2`. A person sees what it says: its one reminder ("Call the
+  dentist"), else its title, else what kind of thing it is in their language (`core/titles.blood`). Both names are
+  understood in "where is my …" and "delete the …".
+- **Where one lives.** Nothing guesses it: the weather of a wrong town looks like the right one. The first wish that
+  needs it asks "Where do you live?", keeps the answer in `system/place` for all of the person's devices and says how
+  to take it back. Towns that fit the device's clock are offered to press, as questions (`core/where.blood`).
+- **A missed key.** A saying about Heme itself that is one letter off ("lager text") is done and read back. A press
+  that lands two columns or a row beside a widget's button on a phone counts for it when nothing else is there.
 
 A web request is a GET. The body never follows a redirect, keeps at most 256 KB, and gives up after 15 s.
 

@@ -31,7 +31,7 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **One device lends to another.** A browser without a model uses your computer's. A phone without the net borrows it.
 - **It uses what your phone already has.** "Call Anna", "text Anna saying on my way", "take a photo", "directions to the station": the phone's
   own app opens with everything filled in, and you press call or send. Heme never does that by itself.
-- **Say it in your language.** An AI understands the sentences that Heme's own rules don't, and answers questions. A small one can run on
+- **Say it in your language.** The screen itself is in English, Arabic, German, French or Spanish: say which. An AI understands the sentences that Heme's own rules don't, and answers questions. A small one can run on
   your own computer, for all your devices, so nothing you say leaves them. Claude is there if you choose it. Without any AI Heme still works.
 - **Your voice, their hands.** Hold a button on the phone and say "open Firefox on my computer". You allow each device once, at the
   computer, by comparing six digits. A risky action shows a card with exactly what will be done, and only a touch says yes. A voice never does.
@@ -113,6 +113,7 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     node tools/lent_web_test.mjs
     python3 tools/lent_circle_test.py
     node tools/world_test.mjs
+    node tools/people_test.mjs
     python3 tools/together_test.py
 
 `node tools/fuzz.mjs --minutes 30` fuzzes the kernel for longer, and `node tools/replay.mjs FILE` plays a recording again:

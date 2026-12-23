@@ -58,7 +58,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Contrast, dark mode, reduced motion | has | [say it](MOVING.md) |
 | Dynamic type (the system's letter size) | missing | |
 | Touch target, responsive design | has | |
-| Right-to-left, input method, i18n | half | [writing](WRITING.md); Devanagari isn't joined, and Heme itself speaks English |
+| Right-to-left, input method, i18n | half | [writing](WRITING.md); Devanagari isn't joined. Heme itself speaks English, Arabic, German, French and Spanish on a first day; its answers to questions, the tools and an agent's window are English |
 | Empty state, onboarding | has | empty on purpose, and one question at a time that can be skipped |
 | Push notification while it is closed | missing | |
 | Voice activity detection, echo cancellation, barge-in | half | [calls](DESIGN.md#calls); tested with recorded sound, never in a room |

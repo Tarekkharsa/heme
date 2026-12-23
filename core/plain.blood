@@ -9,8 +9,8 @@ pub enum Plain { None, Show { name: str }, Away { name: str }, Delete { name: st
 const PLAIN_SHOW: str = "where is|where's|wheres|where are|where did i put|where did my|show|show me|bring back|bring|get back|get|find|find me|open|go to|take me to|put back|i lost|i can't find|i cannot find|i can't see|i want to see|let me see|what happened to|wo ist|wo sind|zeig|zeig mir|zeige mir|öffne|où est|ou est|où sont|montre|montre-moi|ouvre|dónde está|donde esta|dónde están|muestra|muéstrame|muestrame|abre|أين|اين|أرني|ارني|افتح"
 const PLAIN_AWAY: str = "put away|hide|close|take away|clear away|put|take|räum weg|verstecke|schließe|range|cache|ferme|guarda|esconde|cierra|أخف|اخف|أغلق|اغلق"
 const PLAIN_DELETE: str = "delete|remove|throw away|throw out|get rid of|erase|i don't need|i do not need|i don't want|lösche|entferne|supprime|efface|borra|elimina|احذف"
-const PLAIN_UNDO: str = "undo that|undo this|undo it|undo the last thing|take that back|take it back|put it back|bring it back|get it back|that was a mistake|that was wrong|i made a mistake|i didn't mean that|i did not mean that|i didn't want that|oops|deshacer|deshaz eso|annuler|annule ça|annule|rückgängig|rückgängig machen|mach das rückgängig|تراجع"
-const PLAIN_HELP: str = "help|help me|i need help|what can you do|what can i do|what can i do here|what can i say|what can i ask|what can i type|how does this work|how does it work|how do i use this|how do i use it|how do i start|i am lost|i'm lost|i'm stuck|i am stuck|i don't know what to do|what is this|what do i do|what do i do now|what now|ayuda|ayúdame|necesito ayuda|aide|aide-moi|à l'aide|hilfe|hilf mir|مساعدة|ساعدني|ماذا تستطيع أن تفعل|كيف يعمل هذا"
+const PLAIN_UNDO: str = "undo|undo that|undo this|undo it|undo the last thing|take that back|take it back|put it back|bring it back|get it back|that was a mistake|that was wrong|i made a mistake|i didn't mean that|i did not mean that|i didn't want that|oops|deshacer|deshaz eso|annuler|annule ça|annule|rückgängig|rückgängig machen|mach das rückgängig|تراجع"
+const PLAIN_HELP: str = "help|help me|i need help|what can you do|what can i do|what can i do here|what can i say|what can i ask|what can i type|how does this work|how does it work|how do i use this|how do i use it|how do i start|hlep|hepl|hekp|helpp|heelp|i am lost|i'm lost|i'm stuck|i am stuck|i don't know what to do|what is this|what do i do|what do i do now|what now|ayuda|ayúdame|necesito ayuda|aide|aide-moi|à l'aide|hilfe|hilf mir|مساعدة|ساعدني|ماذا تستطيع أن تفعل|كيف يعمل هذا"
 const PLAIN_PAST: str = "what happened|what happened today|what happened yesterday|what did i do|what did i do today|what did i do yesterday|what have i done|what changed|what has changed|go back in time|show me what happened|show me yesterday|was ist passiert|was ist heute passiert|que s'est-il passé|que s'est-il passe|qué pasó|que paso|qué ha pasado hoy|ماذا حدث"
 const PLAIN_DEVICES: str = "meine geräte|mes appareils|mis dispositivos|my devices|show my devices|show me my devices|where are my devices|add a device|add another device|add my phone|add my watch|add my computer|add my tablet|connect a device|connect another device|connect my phone|connect my watch|connect my computer|connect my tablet|أجهزتي"
 
@@ -77,12 +77,33 @@ fn Desk.plain_thing(d: Desk, words: str) -> str {
 /// A name or the words for it in one form: "my to-do list" and `todo-2` are the same with `short`.
 fn plain_key(words: str, short: bool) -> str {
     let out = ""
-    for w in lower(words).replace("-", " ").split(" ") {
-        if w == "" || in_list("the my our this that your", w) { continue }
+    for word in tongue_fold(words).replace("-", " ").split(" ") {
+        // "المؤقت" is "the timer" in one word.
+        let w = if word.starts_with("ال") && word.len() > 6 { word[4..word.len()].clone() } else { word.clone() }
+        if w == "" || in_list("the my our this that your der die das den mein meine meinen le la les mon ma mes el los las mi mis", w) { continue }
         if short && (in_list("list widget app page thing panel program", w) || w.byte(0) >= '0' && w.byte(0) <= '9') { continue }
         out.push(w)
     }
     out
+}
+
+/// What a line about Heme itself was meant to be when one key was missed: "lager text", "undo taht". Only
+/// long sayings count: a short word one letter away is another word.
+pub fn slip_said(line: str) -> str {
+    let said = comfort_said(line)
+    if said.len() < 8 { return "" }
+    let all = "$PLAIN_HELP|$PLAIN_UNDO|$PLAIN_PAST|$COMFORT_BIGGER|$COMFORT_SMALLER"
+    for l in COMFORT_SAID.split("\n") { all.push("|${l[0..l.find(";") ?? 0]}") }
+    for p in all.split("|") { if p.len() >= 8 && one_slip(said, p) { return p.clone() } }
+    ""
+}
+
+/// Takes back the last thing and says so, also when there was nothing: silence looks like a broken key.
+pub fn Desk.undo_last(mut d: Desk) {
+    let out: Vec<Line> = []
+    d.shell("undo", mut out)
+    d.sync()
+    d.say(d.settle_word(if out.len() > 0 && out[0].tone == 3 { "plain.undone" } else { "plain.nothing" }))
 }
 
 /// Does it. False when the line is something else.
@@ -97,13 +118,9 @@ fn Desk.plain_hears(mut d: Desk, line: str) -> bool {
             d.say(d.plain_word("plain.here", name))
         }
         .Away { name } => { d.take_off(name) }
-        .Delete { name } => { if d.remove_widget(name) { d.say(d.plain_word("plain.deleted", name)) } }
-        .Undo => {
-            let out: Vec<Line> = []
-            d.shell("undo", mut out)
-            d.sync()
-            d.say(d.settle_word(if out.len() > 0 && out[0].tone == 3 { "plain.undone" } else { "plain.nothing" }))
-        }
+        // What it was called is read while it is still there.
+        .Delete { name } => { let gone = d.plain_word("plain.deleted", name); if d.remove_widget(name) { d.say(gone) } }
+        .Undo => d.undo_last()
         .Help => {
             if !d.narrow() { d.over = .Help }
             else if d.tiny() { d.say(d.settle_word("plain.help.tiny")) }
