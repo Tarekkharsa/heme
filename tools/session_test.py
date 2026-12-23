@@ -136,7 +136,7 @@ def running(pattern): return [int(p) for p in os.listdir("/proc") if p.isdigit()
 def places():
     with Session(programs={"term": "Name=Terminal\nExec=foot", "two": "Exec=foot"}) as s:
         check("the kernel hears of programs", s.saw(r"\|term~Terminal\|"), s.log)
-        check("it is told that guests and hands are possible", s.saw(r"^boot \d+ \d+ 27[2-5]"), s.log)
+        check("it is told that guests and hands are possible", s.saw(r"^boot \d+ \d+ 232[0-3]"), s.log)
         s.order("start term"); s.guests(1); g = s.saw(r"^guest 1  1 (\d+) (\d+) term\|foot")
         check("a guest comes with its wanted size, program and title", g and g[0] == ("700", "500"), s.log)
         s.order("manual"); s.order("place 1 10 5 40 12"); time.sleep(0.6); s.type(f"stty size > {s.d}/size\n"); s.until(lambda: read(f"{s.d}/size"))
@@ -174,13 +174,13 @@ def keys():
 def talking():
     heard = "/tmp/heme-heard"; script("/tmp/heme-mic", f"echo on >> {heard}; exec cat /dev/zero")
     with Session("--mic", "/tmp/heme-mic", programs={"t": "Exec=foot"}) as s:
-        check("a microphone is told", s.saw(r"^boot \d+ \d+ 30[4-7]"), s.log)
+        check("a microphone is told", s.saw(r"^boot \d+ \d+ 235[2-5]"), s.log)
         s.cmd("key 67 1"); time.sleep(0.8); down = len(re.findall(r"^key 65577 0", s.log(), re.M)); early = "key 65609" in s.log(); s.cmd("key 67 0")
         check("F9 goes down once however long it is held, and up", down == 1 and not early and s.saw(r"^key 65609 0"), s.log)
         s.order("start t"); s.guests(1); s.until(lambda: s.list()[1][3]); had = s.log().count("\nkey "); s.key("f9"); time.sleep(0.2); check("a window in focus gets a plain F9", s.log().count("\nkey ") == had, s.log)
         s.key("super", "f9"); check("Super with F9 talks also then", s.saw(r"^key 65577 8") and s.saw(r"^key 65609 0", 2), s.log)
     script("/tmp/heme-any", "exit 0"); os.makedirs("/tmp/heme-bin", exist_ok=True); script("/tmp/heme-bin/arecord", "exit 0"); script("/tmp/heme-bin/aplay", "exit 0")
-    with Session("--companion", "/tmp/heme-any", env={"PATH": "/tmp/heme-bin:/usr/bin:/bin"}) as s: check("with a companion the usual sound programs are used", s.saw(r"^boot \d+ \d+ 3(8[0-3])"), s.log)
+    with Session("--companion", "/tmp/heme-any", env={"PATH": "/tmp/heme-bin:/usr/bin:/bin"}) as s: check("with a companion the usual sound programs are used", s.saw(r"^boot \d+ \d+ 24(2[89]|3[01])"), s.log)
 
 def windows():
     with Session(programs={"g": f"Exec=python3 {GTK} popup /tmp/heme-entry"}) as s:

@@ -105,7 +105,7 @@ async function reminder() {
   await p.go(`file://${root}/out/heme.html`)
   const shows = s => until(async () => ((await p.js('heme.text()')) ?? '').includes(s))
   await p.type('remind me to water the plants in 1 minute\n'); check('a reminder is repeated back', await shows('Reminds you in 1 minute'), await p.js('heme.text()'))
-  await p.type('y'); await sleep(400); check('and says that a closed page is silent', await p.js('sounds2') === 0 && !(await p.js('heme.text()')).includes('in 10 minutes'), await p.js('heme.text()'))
+  await p.type('y'); await until(async () => !(await p.js('heme.text()')).includes('not kept yet')); check('and says that a closed page is silent', await p.js('sounds2') === 0 && !(await p.js('heme.text()')).includes('in 10 minutes'), await p.js('heme.text()'))
   await p.js('later = 65000'); check('it rings when it is due, also after a sleep', await shows('in 10 minutes') && await shows('Water the plants'), await p.js('heme.text()'))
   check('aloud, and in the name of the tab', await until(() => p.js('sounds2')) > 0 && await p.js('document.title') === '● Water the plants', await p.js('document.title')); await p.shot('rings')
   await sleep(1000); await p.js(`heme.key(9)`); await p.js(`heme.key(13)`); check('done ends it', await until(async () => await p.js('document.title') === 'Heme' && !(await p.js('heme.text()')).includes('in 10 minutes')), await p.js('heme.text()'))

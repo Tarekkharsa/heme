@@ -165,7 +165,8 @@ const type = async (desk, text) => {
 const press = async (desk, { key, held }) => {
   const { way } = await desk.typing(), failed = "The keys could not be pressed."
   if (way === "xdotool") await must(["xdotool", "key", "--clearmodifiers", [...held.map((h) => h[0]), key[0]].join("+")], {}, failed)
-  else if (way === "wtype") await must(["wtype", ...held.flatMap((h) => ["-M", h[3]]), "-k", key[0], ...held.flatMap((h) => ["-m", h[3]])], {}, failed)
+  // Its keyboard is gone right after the key. A window that has not learned of it by then loses the key.
+  else if (way === "wtype") await must(["wtype", "-s", "60", ...held.flatMap((h) => ["-M", h[3]]), "-k", key[0], ...held.flatMap((h) => ["-m", h[3]]), "-s", "60"], {}, failed)
   else if (way === "ydotool") {
     const codes = [...held.map((h) => h[2]), key[2]]
     await must(["ydotool", "key", ...codes.map((c) => `${c}:1`), ...codes.toReversed().map((c) => `${c}:0`)], {}, failed)
