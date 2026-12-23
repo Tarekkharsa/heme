@@ -1,0 +1,112 @@
+namespace heme
+
+fn look_of(d: Desk, mut l: Look, mut px: [u32], mut fonts: Fonts) -> u32 {
+    let g = if d.round { d.face.clone() } else { d.grid.clone() }
+    l.paint(g, d.theme(), mut px, g.w * 10, 10, 0, false, mut fonts)
+}
+
+/// Lets the desk move on and draws only what changed. That has to give the picture a fresh start gives.
+fn look_step(mut d: Desk, mut l: Look, mut px: Vec<u32>, mut fonts: Fonts, now: u64) {
+    let _ = d.tick(now)
+    let _ = look_of(d, mut l, mut px, mut fonts)
+    let other = Look.new()
+    let fresh: Vec<u32> = Vec.filled(px.len(), 0u32)
+    let _ = look_of(d, mut other, mut fresh, mut fonts)
+    let g_w = (if d.round { d.face.w } else { d.grid.w }) * 10
+    assert fresh.any({ c => c != 0 })
+    for i in 0..px.len() { if px[i] != fresh[i] { let _ = dbg("at $now pixel ${i % g_w} ${i / (g_w)}"); assert false; return } }
+    assert look_of(d, mut l, mut px, mut fonts) == 0
+}
+
+test "look: drawing what changed gives the whole picture" {
+    for (w, h) in [(90u64, 30u64), (44, 34), (22, 10)] {
+        let d = ft_desk("Browser test", w, h, FAR_MIC | FAR_SPEAKER, 3)
+        let l = Look.new()
+        let fonts = Fonts.new()
+        let px: Vec<u32> = Vec.filled(w * h * 200, 0u32)
+        let now = d.now
+        for keys in ["", "a clock\n", "y", "\u{1B}", "a timer for 10 minutes\n", "y", "\u{1B}", "\t", "\t", "\u{1B}", "count my coffees\n", "n", "call\n", "theme marrow\n", "help\n"] {
+            for c in keys.chars() { d.key(if c == 10 { ENTER } else { c }, 0) }
+            for _ in 0u64..2 {
+                now += 700
+                look_step(mut d, mut l, mut px, mut fonts, now)
+            }
+        }
+        for f in [1u32, 2, 3, 8] {
+            d.key(F0 + f, 0)
+            now += 700
+            look_step(mut d, mut l, mut px, mut fonts, now)
+            d.key(ESC, 0)
+        }
+    }
+}
+
+test "look: every letter can be drawn at every size" {
+    let l = Look.new()
+    for face in 0u64..4 {
+        let n = font_u16(FACES, FACE_AT[face])
+        assert n > 180
+        for k in 0..n {
+            let ch = font_u16(FACES, FACE_AT[face] + 2 + k * 7).to_u32()
+            for size in [80i64, 266, 2200] {
+                let .Some(i) = l.ink(face, ch, size, 2) else { assert false; return }
+                assert ch == 32 || ch == 0xA0 || l.slots[i].w > 0 && l.slots[i].h < size / 8 + 4
+            }
+        }
+    }
+    // The middle of a ring is empty.
+    let .Some(i) = l.ink(TEXT, 0xB0, 1600, 0) else { assert false; return }
+    let k = l.slots[i]
+    assert l.inks[k.at + (k.h / 2 * k.w + k.w / 2).to_u64()] == 0
+}
+
+test "look: art that lies outside the screen is left out" {
+    let g = Grid.new(10, 4)
+    let t = look(0)
+    for kind in [ArtKind.Card, .Cover, .Field, .Key, .Stamp, .Head, .Big, .Bar, .Curve, .Lit, .Logo] {
+        for (x, y, w, h) in [(-30i64, -9i64, 25i64, 40i64), (9, 3, 50, 50), (-3, 2, 6, 1), (400, 400, 5, 5), (2, 1, 0, 0), (0, 0, 10, 4)] {
+            let a = art(kind, Rect { x: 0, y: 0, w: w.to_u64(), h: h.to_u64() }, t.hot, t.panel)
+            a.x = x
+            a.y = y
+            a.text = "12:34 Ab"
+            a.nums = [5, -7, 9_000_000_000_000_000, 3]
+            a.a = 3
+            a.b = -1
+            g.add_art(move a)
+        }
+    }
+    let l = Look.new()
+    let fonts = Fonts.new()
+    let px: Vec<u32> = Vec.filled(10 * 4 * 200, 0u32)
+    assert l.paint(g, t, mut px, 100, 10, 1, true, mut fonts) == 4
+    // Too little room for the picture: nothing is drawn.
+    assert l.paint(g, t, mut px, 90, 10, 1, true, mut fonts) == 0
+}
+
+test "look: a new thing comes up in steps and then rests" {
+    let g = Grid.new(10, 4)
+    let t = look(0)
+    g.fill(Rect { x: 0, y: 0, w: 10, h: 4 }, 32, t.fg, t.bg)
+    let l = Look.new()
+    let fonts = Fonts.new()
+    let px: Vec<u32> = Vec.filled(10 * 4 * 200, 0u32)
+    let _ = l.paint(g, t, mut px, 100, 10, 0, true, mut fonts)
+    assert !l.fading()
+    let _ = g.text(2, 1, "hi", t.fg, t.bg, 9)
+    let n: u64 = 0
+    while l.paint(g, t, mut px, 100, 10, 0, true, mut fonts) != 0 { n += 1 }
+    assert n == FADE_STEPS && !l.fading()
+    let other: Vec<u32> = Vec.filled(10 * 4 * 200, 0u32)
+    l.forget()
+    let _ = l.paint(g, t, mut other, 100, 10, 0, true, mut fonts)
+    for i in 0..px.len() { assert px[i] == other[i] }
+}
+
+test "look: a named picture is also there without pixels" {
+    for name in ["sun", "moon", "cloud", "partly", "rain", "snow", "storm", "drop", "ball"] {
+        let lit: u64 = 0
+        for row in lit_dots(name) { for c in row { if c != 32 { lit += 1 } } }
+        if lit < 20 { assert name == "" }
+    }
+    assert lit_dots("a sun").len() == 0
+}

@@ -111,7 +111,10 @@ fn w_items(mut m: WRun, c: WCode, ids: Vec<u64>, e: Env, files: Vec<File>, plugi
                 }
             }
             .Dots => {
-                if vals[0] is .Text(s) { for l in s.split("\n") { it.dots.push(w_chars(l)) } }
+                if vals[0] is .Text(s) {
+                    it.dots = lit_dots(s)
+                    if it.dots.len() > 0 { it.name = s.clone() } else { for l in s.split("\n") { it.dots.push(w_chars(l)) } }
+                }
                 else {
                     let .List(xs) = vals[0] else { fail w_fail(line, "dots needs a list of texts, but got ${w_kind(vals[0])}") }
                     for x in xs { if it.dots.len() < 400 { it.dots.push(w_chars(w_show(x))) } }
@@ -172,6 +175,10 @@ fn w_scale(it: WItem, w: u64, mode: u64) -> u64 {
     if n == 0 || mode >= 6 || n > w { return 0 }
     if mode == 0 && n * 2 <= w { 2 } else { 1 }
 }
+
+/// Large words on a screen too narrow for large letters of cells: one line of plain ones with air around it, which a
+/// screen with pixels fills.
+fn w_alone(it: WItem, w: u64, mode: u64) -> bool { it.role == "big" && w < 26 && mode < 3 && w_plain(it.chars) && it.chars.len() > 0 && it.chars.len() <= w }
 
 fn w_str(chars: Vec<u32>, from: u64, to: u64) -> str {
     let s = ""
@@ -260,6 +267,7 @@ fn w_tall(it: WItem, w: u64, mode: u64) -> u64 {
             if it.role == "big" {
                 let s = w_scale(it, w, mode)
                 if s > 0 { return if s == 2 { 5 } else { 3 } }
+                if w_alone(it, w, mode) { return 3 }
             }
             if mode >= 5 { return 1 }
             let n = w_wrap(it.chars, w).len()
@@ -577,6 +585,16 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                 let s = w_scale(it, w, mode)
                 if s > 0 {
                     w_paint_big(mut g, it.chars, x, y, s, t)
+                    let a = art(.Big, Rect { x, y, w, h: 5 * s / 2 + s % 2 }, t.fg, t.panel)
+                    a.text = w_str(it.chars, 0, it.chars.len())
+                    g.add_art(move a)
+                    return
+                }
+                if h == 3 && w_alone(it, w, mode) {
+                    w_line(mut g, x, y + 1, it.chars, 0, it.chars.len(), w, false, .Auto, t.hot, t.panel)
+                    let a = art(.Big, Rect { x, y, w, h: 3 }, t.fg, t.panel)
+                    a.text = w_str(it.chars, 0, it.chars.len())
+                    g.add_art(move a)
                     return
                 }
             }
@@ -595,8 +613,19 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                 let a = std.num.clamp(fill - i.to_i64() * 15, 0, 15).to_u32()
                 g.put(x + i, y, 0x2584, mix(t.hot, t.line, a), t.panel)
             }
+            let b = art(.Bar, Rect { x, y, w, h: 1 }, t.hot, t.panel)
+            b.a = it.part
+            g.add_art(move b)
         }
-        .Spark => w_paint_spark(mut g, it.nums, x, y, w, h, t)
+        .Spark => {
+            w_paint_spark(mut g, it.nums, x, y, w, h, t)
+            // A few values stay bars, which say more than a line through them.
+            if it.nums.len() * 3 > w {
+                let a = art(.Curve, Rect { x, y, w, h }, t.hot, t.panel)
+                a.nums = it.nums.clone()
+                g.add_art(move a)
+            }
+        }
         .Dots => {
             for r in 0..h {
                 for i in 0..w {
@@ -608,6 +637,7 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                     w_halves(mut g, x + i, y + r, lit[0], lit[1], t.hot, t.hot, t.panel)
                 }
             }
+            if it.name != "" { g.add_lit(Rect { x, y, w, h }, it.name, -1, t, t.panel) }
         }
         .Button => {
             let bg = if live { t.hot } else { t.line }
@@ -805,6 +835,7 @@ fn w_draw(mut w: Widget, mut g: Grid, r: Rect, t: Theme, on: bool, e: Env, files
             g.put(own.x + side + x, own.y + y, p.ch, p.fg, p.bg)
         }
     }
+    g.take_art(c, own.x + side, own.y, top, own)
     if side > 0 && top > 0 { g.put(own.x + own.w - 1, own.y, 0x2191, t.dim, t.panel) }
     if side > 0 && c.h > top + own.h { g.put(own.x + own.w - 1, own.y + own.h - 1, 0x2193, t.dim, t.panel) }
 }

@@ -73,7 +73,7 @@ A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.
 ## Read more
 
 [Widgets](docs/WIDGETS.md) · [Circle](docs/CIRCLE.md) · [Voice](docs/VOICE.md) · [Hands](docs/HANDS.md) · [Sharing](docs/SHARING.md) · [Moving in](docs/MOVING.md) ·
-[Bringing your files](docs/BRING.md) · [A lent browser](docs/WEB.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
+[Bringing your files](docs/BRING.md) · [A lent browser](docs/WEB.md) · [Look](docs/LOOK.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
 
 `core/` is the kernel, `body/` the part for each machine, `hub/` and `hub-cloud/` pass messages, `companion/`, `bring/` and `browse/` help on a
 computer with another system, `linux/` makes a full system on Linux's drivers, `tools/` builds and tests.
@@ -109,3 +109,8 @@ The last one puts eleven devices of every kind this computer can hold into one c
 - **Not reviewed:** the protocols and Blood's cryptography. A hub can't read your circle, but it can hold messages back.
 - **Not finished:** letters of Devanagari aren't joined.
 - The ledger isn't encrypted on the disk. The images aren't signed for Secure Boot. Blood itself is an early pre-release.
+
+## Thanks
+
+The look follows the [Blood website](https://blood-lang.org). The letters are [OpenMono](https://github.com/anomalyco/openmono) and
+[Anton](https://github.com/googlefonts/AntonFont), both under the SIL Open Font License; the texts are in `licenses/`.

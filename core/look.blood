@@ -1,0 +1,879 @@
+/// The picture for screens with pixels. The cells say what stands where; this makes cards, stamps, letters
+/// and lit things out of them, in the manner of the website of the language it is written in. A terminal
+/// shows the same cells as they are, so nothing here may hold what the cells don't say. See docs/LOOK.md.
+namespace heme
+
+/// What a piece of art is. Card and Cover hide what was drawn before them. Field and Key lie under their
+/// cells, the others stand in their place.
+@derive(Copy, Eq)
+pub enum ArtKind { Card, Cover, Field, Key, Stamp, Head, Big, Bar, Curve, Lit, Logo }
+
+/// Something drawn in pixels. Places are in cells and may lie outside the screen when a widget is
+/// scrolled; only what is inside `clip` is seen.
+@derive(Eq)
+pub struct Art {
+    kind: ArtKind, x: i64, y: i64, w: i64, h: i64, clip: Rect
+    text: str, nums: Vec<i64>, a: i64, b: i64, fg: u32, bg: u32
+}
+
+const ALL_CELLS: Rect = Rect { x: 0, y: 0, w: 100_000, h: 100_000 }
+
+pub fn art(kind: ArtKind, r: Rect, fg: u32, bg: u32) -> Art {
+    Art { kind, x: r.x.to_i64(), y: r.y.to_i64(), w: r.w.to_i64(), h: r.h.to_i64(), clip: ALL_CELLS, text: "", nums: [], a: 0, b: 0, fg, bg }
+}
+
+/// The part of `a` that is also in `b`.
+fn rect_both(a: Rect, b: Rect) -> Rect {
+    let x = larger(a.x, b.x)
+    let y = larger(a.y, b.y)
+    Rect { x, y, w: less(smaller(a.x + a.w, b.x + b.w), x), h: less(smaller(a.y + a.h, b.y + b.h), y) }
+}
+
+/// Which cells of the screen a piece of art takes.
+fn Art.seen(a: Art, w: u64, h: u64) -> Rect {
+    let x0 = std.num.clamp(a.x, 0, w.to_i64()).to_u64()
+    let y0 = std.num.clamp(a.y, 0, h.to_i64()).to_u64()
+    let x1 = std.num.clamp(a.x + a.w, 0, w.to_i64()).to_u64()
+    let y1 = std.num.clamp(a.y + a.h, 0, h.to_i64()).to_u64()
+    rect_both(Rect { x: x0, y: y0, w: less(x1, x0), h: less(y1, y0) }, a.clip)
+}
+
+const MAX_ART: u64 = 600
+
+pub fn Grid.add_art(mut g: Grid, move a: Art) { if g.art.len() < MAX_ART { g.art.push(move a) } }
+
+/// Takes over the art of a picture that was copied to (x, y) of this one, `skip` rows down in it.
+pub fn Grid.take_art(mut g: Grid, from_: Grid, x: u64, y: u64, skip: u64, clip: Rect) {
+    for a in from_.art {
+        let c = a.clone()
+        c.x += x.to_i64()
+        c.y += y.to_i64() - skip.to_i64()
+        c.clip = clip
+        // What it was cut to inside its own picture moves along.
+        if a.clip.w < ALL_CELLS.w {
+            let top = less(a.clip.y, skip)
+            c.clip = rect_both(clip, Rect { x: a.clip.x + x, y: top + y, w: a.clip.w, h: less(a.clip.y + a.clip.h, skip + top) })
+        }
+        g.add_art(move c)
+    }
+}
+
+/// A cover where something is written over, so that art under it is gone as well.
+fn Grid.cover_art(mut g: Grid, r: Rect, bg: u32) {
+    if g.art.len() == 0 { return }
+    if r.x == 0 && r.y == 0 && r.w >= g.w && r.h >= g.h {
+        g.art.clear()
+        return
+    }
+    let hit = false
+    for a in g.art {
+        let s = rect_both(a.seen(g.w, g.h), r)
+        if s.w > 0 && s.h > 0 { hit = true }
+    }
+    if hit { g.add_art(art(.Cover, r, bg, bg)) }
+}
+
+/// Takes the box away from a picture whose first art is its card: it stands on the bare ground.
+pub fn Grid.open_art(mut g: Grid, t: Theme) {
+    for a in mut g.art {
+        if a.kind == .Card { a.a = 1 }
+        else {
+            if a.bg == t.panel { a.bg = t.bg }
+            if a.kind == .Head { a.fg = t.fg }
+        }
+    }
+}
+
+/// Words on a button that fills `r`.
+pub fn Grid.add_stamp(mut g: Grid, r: Rect, words: str, fg: u32, bg: u32) {
+    let a = art(.Stamp, r, fg, bg)
+    a.text = words.clone()
+    a.a = 1
+    g.add_art(move a)
+}
+
+/// The picture a name means, at `r`: one or two layers, some in the loud colour. `turn` is for the cell, or -1.
+pub fn Grid.add_lit(mut g: Grid, r: Rect, name: str, turn: i64, t: Theme, bg: u32) {
+    let layers: Vec<(u64, bool)> = if turn >= 0 { [(0, true)] } else { lit_named(name) }
+    for (which, loud) in layers {
+        let a = art(.Lit, r, if loud { t.hot } else { mix(t.fg, t.dim, 9) }, bg)
+        a.a = which.to_i64()
+        a.b = turn
+        g.add_art(move a)
+    }
+}
+
+/// How large a picture is on a screen without pixels, in dots.
+const LIT_DOTS: u64 = 12
+
+/// The same picture for such a screen: a dot where most of its place is taken.
+fn lit_dots(name: str) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    let layers = lit_named(name)
+    if layers.len() == 0 { return out }
+    let each = LIT_SIDE / LIT_DOTS
+    for y in 0..LIT_DOTS {
+        let row: Vec<u32> = []
+        for x in 0..LIT_DOTS {
+            let n: u64 = 0
+            for (which, _) in layers {
+                for k in 0..each * each {
+                    let i = which * LIT_SIDE * LIT_SIDE + (y * LIT_SIDE / LIT_DOTS + k / each) * LIT_SIDE + x * LIT_SIDE / LIT_DOTS + k % each
+                    if LIT_THINGS[i / 2] >> (if i & 1 == 0 { 4u8 } else { 0u8 }) & 15 != 0 { n += 1 }
+                }
+            }
+            row.push(if n * 3 > each * each { 35 } else { 32 })
+        }
+        out.push(move row)
+    }
+    out
+}
+
+// --- the letters
+
+/// One letter of one size, drawn: how much of each pixel it fills, 0 to 255.
+struct Ink { key: u64, at: u64, w: i64, h: i64, x: i64, y: i64 }
+
+pub struct Look {
+    want: Vec<u32>, w: u64, h: u64
+    /// The cells and the art of the last picture.
+    cells: Vec<Cell>, art: Vec<Art>, theme: u64, cell: u64
+    inks: Vec<u8>, slots: Vec<Ink>, used: u64
+    /// Places still on their way to `want`, and how many steps they have left.
+    fades: Vec<(Box4, u64)>
+}
+
+const INK_KEYS: u64 = 1024
+const LOOK_INKS: u64 = 3 * 1024 * 1024
+const FADE_STEPS: u64 = 4
+
+pub fn Look.new() -> Look { Look { want: [], w: 0, h: 0, cells: [], art: [], theme: 99, cell: 0, inks: [], slots: [], used: 0, fades: [] } }
+/// Everything is drawn again next time.
+pub fn Look.forget(mut l: Look) { l.w = 0 }
+pub fn Look.fading(l: Look) -> bool { l.fades.len() > 0 }
+
+/// Pixels from (x0, y0) up to but not including (x1, y1).
+@derive(Copy, Eq)
+struct Box4 { x0: i64, y0: i64, x1: i64, y1: i64 }
+fn box_both(a: Box4, b: Box4) -> Box4 { Box4 { x0: std.num.max(a.x0, b.x0), y0: std.num.max(a.y0, b.y0), x1: std.num.min(a.x1, b.x1), y1: std.num.min(a.y1, b.y1) } }
+fn box_around(a: Box4, b: Box4) -> Box4 { Box4 { x0: std.num.min(a.x0, b.x0), y0: std.num.min(a.y0, b.y0), x1: std.num.max(a.x1, b.x1), y1: std.num.max(a.y1, b.y1) } }
+fn Box4.none(b: Box4) -> bool { b.x0 >= b.x1 || b.y0 >= b.y1 }
+
+/// The faces: text, bold text, narrow capitals for names, and the heavy one for large figures.
+const TEXT: u64 = 0
+const BOLD: u64 = 1
+const HEAD: u64 = 2
+const BIG: u64 = 3
+/// How far the next letter stands, in thousandths of the size, and where the outline is.
+fn letter(face: u64, ch: u32) -> Option<(i64, u64)> {
+    let first = FACE_AT[face]
+    let n = font_u16(FACES, first)
+    let lo: u64 = 0
+    let hi = n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let at = first + 2 + mid * 7
+        let c = font_u16(FACES, at)
+        if c == ch.to_u64() { return .Some((font_u16(FACES, at + 2).to_i64(), first + 2 + n * 7 + font_u24(FACES, at + 4))) }
+        if c < ch.to_u64() { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+fn capital(c: u32) -> u32 { if c >= 97 && c <= 122 || c >= 0xE0 && c <= 0xFE && c != 0xF7 { c - 32 } else { c } }
+/// Whether a name can be written in the face for names.
+fn head_has(s: str) -> bool {
+    for c in s.chars() { if letter(HEAD, capital(c)) is .None { return false } }
+    true
+}
+
+fn signed8(b: u8) -> i64 { if b > 127 { b.to_i64() - 256 } else { b.to_i64() } }
+
+/// The picture of a letter, `size` in 16ths of a pixel, shifted right by `part` quarters of a pixel.
+fn Look.ink(mut l: Look, face: u64, ch: u32, size: i64, part: i64) -> Option<u64> {
+    let key = face << 62 | size.to_u64() << 26 | part.to_u64() << 22 | ch.to_u64()
+    if l.slots.len() == 0 || l.used * 2 > INK_KEYS || l.inks.len() > LOOK_INKS {
+        l.slots = Vec.filled(INK_KEYS, Ink { key: std.u64.MAX, at: 0, w: 0, h: 0, x: 0, y: 0 })
+        l.inks.clear()
+        l.used = 0
+    }
+    let i = ink_slot(ch ^ (size.to_u32() << 8) ^ (part.to_u32() << 18) ^ (face.to_u32() << 16)) % INK_KEYS
+    while l.slots[i].key != std.u64.MAX {
+        if l.slots[i].key == key { return .Some(i) }
+        i = (i + 1) % INK_KEYS
+    }
+    let .Some((_, at)) = letter(face, ch) else { return .None }
+    // Points in 256ths of a pixel, before it is known where the picture begins.
+    let xs: Vec<i64> = []
+    let ys: Vec<i64> = []
+    let on: Vec<bool> = []
+    let ends: Vec<u64> = []
+    let p = at + 1
+    for _ in 0..FACES[at] {
+        let n = FACES[p].to_u64()
+        p += 1
+        let x: i64 = 0
+        let y: i64 = 0
+        for _ in 0..n {
+            let f = FACES[p]
+            p += 1
+            if f & 2 != 0 {
+                x += short_at(p)
+                p += 2
+            } else {
+                x += signed8(FACES[p])
+                p += 1
+            }
+            if f & 4 != 0 {
+                y += short_at(p)
+                p += 2
+            } else {
+                y += signed8(FACES[p])
+                p += 1
+            }
+            xs.push(floor_div(x * size * 16, 1000) + part * 64)
+            ys.push(floor_div(y * size * 16, 1000))
+            on.push(f & 1 != 0)
+        }
+        ends.push(xs.len())
+    }
+    let out = Ink { key, at: l.inks.len(), w: 0, h: 0, x: 0, y: 0 }
+    if xs.len() > 0 {
+        let q = Box4 { x0: xs[0], y0: ys[0], x1: xs[0], y1: ys[0] }
+        for k in 1..xs.len() { q = box_around(q, Box4 { x0: xs[k], y0: ys[k], x1: xs[k], y1: ys[k] }) }
+        out.x = floor_div(q.x0, 256)
+        out.y = floor_div(q.y0, 256)
+        out.w = std.num.min(floor_div(q.x1, 256) - out.x + 1, 2000)
+        out.h = std.num.min(floor_div(q.y1, 256) - out.y + 1, 2000)
+        for k in 0..xs.len() {
+            xs[k] -= out.x * 256
+            ys[k] -= out.y * 256
+        }
+        ink_fill(xs, ys, on, ends, out.w, out.h, mut l.inks)
+    }
+    l.slots[i] = out
+    l.used += 1
+    .Some(i)
+}
+
+fn short_at(p: u64) -> i64 { let v = font_u16(FACES, p).to_i64(); if v > 32767 { v - 65536 } else { v } }
+fn floor_div(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { 0 - (0 - a + b - 1) / b } }
+
+/// Fills closed curves given in 256ths of a pixel.
+fn ink_fill(xs: Vec<i64>, ys: Vec<i64>, on: Vec<bool>, ends: Vec<u64>, w: i64, h: i64, mut out: Vec<u8>) {
+    let k = InkField { sums: Vec.filled(((w + 2) * h).to_u64(), 0i64), w, h }
+    let start: u64 = 0
+    for end in ends {
+        let n = end - start
+        if n > 2 {
+            // It may begin with a point that isn't on the line.
+            let x = if on[start] { xs[start] } else { (xs[start] + xs[end - 1]) / 2 }
+            let y = if on[start] { ys[start] } else { (ys[start] + ys[end - 1]) / 2 }
+            let (x0, y0) = (x, y)
+            let i: u64 = if on[start] { 1 } else { 0 }
+            while i < n {
+                let j = start + i
+                if on[j] {
+                    k.edge(x, y, xs[j], ys[j])
+                    x = xs[j]
+                    y = ys[j]
+                    i += 1
+                    continue
+                }
+                let last = i + 1 >= n
+                let q = if last { start } else { j + 1 }
+                let whole = last || on[q]
+                let bx = if last { x0 } else if whole { xs[q] } else { (xs[j] + xs[q]) / 2 }
+                let by = if last { y0 } else if whole { ys[q] } else { (ys[j] + ys[q]) / 2 }
+                k.curve(x, y, xs[j], ys[j], bx, by)
+                x = bx
+                y = by
+                i += if whole { 2 } else { 1 }
+            }
+            k.edge(x, y, x0, y0)
+        }
+        start = end
+    }
+    for row in 0..h.to_u64() {
+        let sum: i64 = 0
+        for col in 0..w.to_u64() {
+            sum += k.sums[row * (w.to_u64() + 2) + col]
+            let a = (sum.abs() * 255 + 65536) / 131072
+            out.push(if a > 255 { 255 } else { a.to_u8() })
+        }
+    }
+}
+
+// --- putting colour on the picture
+
+/// `a` of 256 parts of `c` on `under`.
+@overflow(wrap)
+fn tint(under: u32, c: u32, a: u32) -> u32 {
+    let b = 256 - a
+    ((c & 0xFF00FF) * a + (under & 0xFF00FF) * b + 0x800080) >> 8 & 0xFF00FF | ((c & 0xFF00) * a + (under & 0xFF00) * b + 0x8000) >> 8 & 0xFF00
+}
+
+/// The order in which dots appear as the light grows: neighbours come far apart.
+const DOTS8: [u8; 64] = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21]
+fn dot_at(x: i64, y: i64) -> i64 { DOTS8[((y & 7) * 8 + (x & 7)).to_u64()].to_i64() }
+
+/// The same place always answers the same, and neighbours have nothing to do with each other: 0 to 255.
+@overflow(wrap)
+fn grain(x: i64, y: i64) -> i64 {
+    let h = (x.to_u64() * 0x9E3779B97F4A7C15) ^ (y.to_u64() * 0xC2B2AE3D27D4EB4F)
+    h = (h ^ h >> 29) * 0xBF58476D1CE4E5B9
+    (h >> 40 & 255).to_i64()
+}
+/// The same, but gliding from one step of `every` pixels to the next.
+fn wander(x: i64, seed: i64, every: i64) -> i64 {
+    let k = floor_div(x, every)
+    let f = x - k * every
+    (grain(k, seed) * (every - f) + grain(k + 1, seed) * f) / every
+}
+
+/// The ground everything stands on, with a little dust.
+fn Look.ground(mut l: Look, t: Theme, b: Box4) {
+    let s = std.num.max(l.cell.to_i64() / 8, 1)
+    let every = l.cell.to_i64() * 3
+    let dust = mix(t.fg, t.bg, 3)
+    for y in b.y0..b.y1 {
+        let at = y * l.w.to_i64()
+        for x in b.x0..b.x1 { l.want[(at + x).to_u64()] = t.bg }
+    }
+    for cy in b.y0 / every..b.y1 / every + 1 {
+        for cx in b.x0 / every..b.x1 / every + 1 {
+            if grain(cx, cy * 3 + 1) > 34 { continue }
+            let x = cx * every + grain(cx, cy + 9000) * (every - s) / 256
+            let y = cy * every + grain(cx + 9000, cy) * (every - s) / 256
+            l.block(b, Box4 { x0: x, y0: y, x1: x + s, y1: y + s }, dust)
+        }
+    }
+}
+
+fn Look.block(mut l: Look, clip: Box4, b: Box4, c: u32) {
+    let q = box_both(clip, b)
+    if q.none() { return }
+    for y in q.y0..q.y1 { for x in q.x0..q.x1 { l.want[(y * l.w.to_i64() + x).to_u64()] = c } }
+}
+
+/// How far a point lies outside a round-cornered box, in 16ths of a pixel; inside it is negative.
+fn round_far(x: i64, y: i64, b: Box4, r: i64) -> i64 {
+    let px = x * 16 + 8
+    let py = y * 16 + 8
+    let dx = std.num.max((b.x0 + r) * 16 - px, px - (b.x1 - r) * 16)
+    let dy = std.num.max((b.y0 + r) * 16 - py, py - (b.y1 - r) * 16)
+    if dx <= 0 || dy <= 0 { return std.num.max(dx, dy) - r * 16 }
+    isqrt((dx * dx + dy * dy).to_u64()).to_i64() - r * 16
+}
+
+/// A box with round corners and an edge `wide` pixels thick.
+fn Look.round(mut l: Look, clip: Box4, b: Box4, r: i64, fill: u32, line: u32, wide: i64) {
+    let q = box_both(clip, b)
+    if q.none() { return }
+    let edge = std.num.max(r, wide + 1)
+    let at = Box4 { x0: b.x0 + wide + 1, y0: b.y0 + edge, x1: b.x1 - wide - 1, y1: b.y1 - edge }
+    for y in q.y0..q.y1 {
+        let row = y * l.w.to_i64()
+        for x in q.x0..q.x1 {
+            let i = (row + x).to_u64()
+            if y >= at.y0 && y < at.y1 && x >= at.x0 && x < at.x1 {
+                l.want[i] = fill
+                continue
+            }
+            let d = round_far(x, y, b, r)
+            let a = std.num.clamp(8 - d, 0, 16) * 16
+            if a == 0 { continue }
+            let c = if wide > 0 { tint(fill, line, (std.num.clamp(d + wide * 16 + 8, 0, 16) * 16).to_u32()) } else { fill }
+            l.want[i] = tint(l.want[i], c, a.to_u32())
+        }
+    }
+}
+
+/// A stamp in ink: the edges are not straight and some specks took no colour.
+fn Look.stamp(mut l: Look, clip: Box4, b: Box4, c: u32) {
+    let cw = l.cell.to_i64()
+    let q = box_both(clip, Box4 { x0: b.x0 - cw / 4, y0: b.y0 - cw / 4, x1: b.x1 + cw / 4, y1: b.y1 + cw / 4 })
+    if q.none() { return }
+    let s = std.num.max(cw / 10, 1)
+    let every = std.num.max(cw / 3, 3)
+    let far = std.num.max(cw / 5, 2)
+    let worn = mix(c, 0, 12)
+    for y in q.y0..q.y1 {
+        let left = b.x0 + (wander(y, b.x0, every) - 128) * far / 256
+        let right = b.x1 + (wander(y, b.x1 + 7, every) - 128) * far / 256
+        for x in std.num.max(q.x0, left)..std.num.min(q.x1, right) {
+            if y < b.y0 + (wander(x, b.y0, every * 2) - 128) * far / 256 || y >= b.y1 + (wander(x, b.y1 + 3, every * 2) - 128) * far / 256 { continue }
+            let g = grain(x / s, y / s)
+            l.want[(y * l.w.to_i64() + x).to_u64()] = if g < 9 { worn } else { c }
+        }
+    }
+}
+
+/// A line drawn by hand from x0 to x1.
+fn Look.scratch(mut l: Look, clip: Box4, x0: i64, x1: i64, y: i64, thick: i64, c: u32) {
+    let cw = l.cell.to_i64()
+    for x in std.num.max(clip.x0, x0)..std.num.min(clip.x1, x1) {
+        let top = y * 16 + (wander(x, y, cw * 3 / 2) - 128) * thick / 24
+        let foot = top + thick * 16 + (wander(x, y + 5, cw * 2 / 3 + 1) - 160) * thick / 24
+        for k in std.num.max(top / 16, clip.y0)..std.num.min(foot / 16 + 1, clip.y1) {
+            let a = std.num.clamp(std.num.min(foot, k * 16 + 16) - std.num.max(top, k * 16), 0, 16)
+            let i = (k * l.w.to_i64() + x).to_u64()
+            l.want[i] = tint(l.want[i], c, (a * 16).to_u32())
+        }
+    }
+}
+
+/// One letter, its left foot at (x in 256ths, y).
+fn Look.put_ink(mut l: Look, clip: Box4, face: u64, ch: u32, size: i64, x: i64, y: i64, c: u32) {
+    let whole = floor_div(x, 256)
+    let .Some(i) = l.ink(face, ch, size, (x - whole * 256) / 64) else { return }
+    let at = Box4 { x0: whole + l.slots[i].x, y0: y + l.slots[i].y, x1: whole + l.slots[i].x + l.slots[i].w, y1: y + l.slots[i].y + l.slots[i].h }
+    let q = box_both(clip, at)
+    if q.none() { return }
+    let first = l.slots[i].at.to_i64()
+    for py in q.y0..q.y1 {
+        let from_ = first + (py - at.y0) * (at.x1 - at.x0) - at.x0
+        for px in q.x0..q.x1 {
+            let a = l.inks[(from_ + px).to_u64()].to_u32()
+            if a == 0 { continue }
+            let j = (py * l.w.to_i64() + px).to_u64()
+            l.want[j] = tint(l.want[j], c, a + (a >> 7))
+        }
+    }
+}
+
+/// How far from one letter to the next. Figures of the heavy face take the same room, so a clock stands still.
+fn step_of(face: u64, ch: u32) -> i64 {
+    if face == BIG && ch >= 48 && ch <= 57 { return 500 }
+    if letter(face, ch) is .Some((w, _)) { w } else { 500 }
+}
+fn text_wide(face: u64, s: Vec<u32>, size: i64) -> i64 {
+    let n: i64 = 0
+    for c in s { n += step_of(face, c) }
+    n * size * 16 / 1000
+}
+
+/// Letters in a row from `x` (256ths) on.
+fn Look.words(mut l: Look, clip: Box4, face: u64, s: Vec<u32>, size: i64, x: i64, y: i64, c: u32) {
+    let n: i64 = 0
+    for ch in s {
+        let step = step_of(face, ch)
+        let own = if letter(face, ch) is .Some((w, _)) { w } else { step }
+        l.put_ink(clip, face, ch, size, x + (n + (step - own) / 2) * size * 16 / 1000, y, c)
+        n += step
+    }
+}
+
+/// A picture of LIT_THINGS or, with `turn` from 0 on, the cell. It is made of dots, more where more light falls.
+@overflow(wrap)
+fn Look.lit(mut l: Look, clip: Box4, b: Box4, which: u64, turn: i64, colour: u32, ground: u32) {
+    let side = std.num.min(b.x1 - b.x0, b.y1 - b.y0)
+    if side < 8 { return }
+    let s = std.num.max((side + 30) / 88, 1)
+    let n = side / s
+    let x0 = (b.x0 + b.x1 - n * s) / 2
+    let y0 = (b.y0 + b.y1 - n * s) / 2
+    let q = box_both(clip, Box4 { x0, y0, x1: x0 + n * s, y1: y0 + n * s })
+    if q.none() { return }
+    let gap: i64 = if s > 2 { 1 } else { 0 }
+    let first = if turn >= 0 { (turn % LIT_TURN.to_i64()).to_u64() } else { which } * LIT_SIDE * LIT_SIDE
+    let dark = mix(colour, ground, 7)
+    let bright = mix(0xffffff, colour, 12)
+    for y in q.y0..q.y1 {
+        let dy = (y - y0) / s
+        if gap > 0 && (y - y0) % s == 0 { continue }
+        let row = first + (dy * LIT_SIDE.to_i64() / n).to_u64() * LIT_SIDE
+        for x in q.x0..q.x1 {
+            if gap > 0 && (x - x0) % s == 0 { continue }
+            let dx = (x - x0) / s
+            let i = row + (dx * LIT_SIDE.to_i64() / n).to_u64()
+            let two = if turn >= 0 { LIT_CELL[i / 2] } else { LIT_THINGS[i / 2] }
+            let v = (if i & 1 == 0 { two >> 4u8 } else { two & 15 }).to_i64()
+            if v == 0 { continue }
+            // Three colours one after the other, each growing until all its dots are there.
+            let d = dot_at(dx, dy)
+            let j = (y * l.w.to_i64() + x).to_u64()
+            // Nothing behind it shines through.
+            let c = ground
+            if (v - 1) * 14 > d { c = dark }
+            if (v - 5) * 11 > d { c = colour }
+            if (v - 10) * 14 > d { c = bright }
+            l.want[j] = c
+        }
+    }
+}
+
+// --- the whole picture
+
+/// A stretch of cells with a colour of its own behind them. `words` when letters stand on it.
+@derive(Copy)
+struct Patch { b: Box4, c: u32, rows: u64, words: bool, ends: bool }
+
+struct Page { hide: Vec<bool>, panel: Vec<u32>, blocks: Vec<Patch> }
+
+/// The caret is a cell in the loudest colour between two others.
+fn is_caret(g: Grid, t: Theme, x: u64, y: u64) -> bool {
+    let i = y * g.w + x
+    g.cells[i].bg == t.hot && (x == 0 || g.cells[i - 1].bg != t.hot && g.cells[i - 1].ch != 0x2590) && (x + 1 >= g.w || g.cells[i + 1].bg != t.hot && g.cells[i + 1].ch != 0x258C)
+}
+
+fn is_frame_sign(c: u32) -> bool { c >= 0x2500 && c <= 0x2570 }
+
+/// What the art says about each cell: whether it stands in its place, and which colour lies under it.
+fn look_page(g: Grid, t: Theme, cw: i64) -> Page {
+    let n = g.w * g.h
+    let p = Page { hide: Vec.filled(n, false), panel: Vec.filled(n, t.bg), blocks: [] }
+    for a in g.art {
+        let r = a.seen(g.w, g.h)
+        for y in r.y..r.y + r.h {
+            for x in r.x..r.x + r.w {
+                let i = y * g.w + x
+                match a.kind {
+                    .Card | .Cover => {
+                        let rim = y.to_i64() == a.y || y.to_i64() == a.y + a.h - 1 || x.to_i64() == a.x || x.to_i64() == a.x + a.w - 1
+                        // The frame was drawn with signs; the card has an edge of its own.
+                        p.hide[i] = a.kind == .Card && rim && is_frame_sign(g.cells[i].ch)
+                        p.panel[i] = a.bg
+                    }
+                    .Field | .Key => {}
+                    _ => { p.hide[i] = true }
+                }
+            }
+        }
+    }
+    for y in 0..g.h {
+        let x: u64 = 0
+        while x < g.w {
+            let i = y * g.w + x
+            let c = g.cells[i].bg
+            if p.hide[i] || c == p.panel[i] || is_caret(g, t, x, y) {
+                x += 1
+                continue
+            }
+            let from_ = x
+            let words = false
+            while x < g.w && g.cells[y * g.w + x].bg == c && !p.hide[y * g.w + x] {
+                let ch = g.cells[y * g.w + x].ch
+                if ch > 32 && (ch < 0x2500 || ch > 0x25FF) { words = true }
+                x += 1
+            }
+            let b = Box4 { x0: from_.to_i64() * cw, y0: y.to_i64() * 2 * cw, x1: x.to_i64() * cw, y1: (y.to_i64() + 1) * 2 * cw }
+            // Half a cell more on each side when the sign there says so.
+            let ends = false
+            if from_ > 0 && g.cells[i - 1].ch == 0x2590 && g.cells[i - 1].fg == c {
+                b.x0 -= cw / 2
+                ends = true
+            }
+            if x < g.w && g.cells[y * g.w + x].ch == 0x258C && g.cells[y * g.w + x].fg == c { b.x1 += cw / 2 }
+            let grown = false
+            for k in mut p.blocks {
+                if k.c == c && k.b.x0 == b.x0 && k.b.x1 == b.x1 && k.b.y1 == b.y0 && !k.ends {
+                    k.b.y1 = b.y1
+                    k.rows += 1
+                    k.words = k.words || words
+                    grown = true
+                }
+            }
+            if !grown { p.blocks.push(Patch { b, c, rows: 1, words, ends }) }
+        }
+    }
+    p
+}
+
+/// The cells of one row that are not art.
+fn Look.row_words(mut l: Look, g: Grid, p: Page, t: Theme, y: u64, clip: Box4, mut fonts: Fonts) {
+    let cw = l.cell.to_i64()
+    let top = y.to_i64() * 2 * cw
+    // A cell is six tenths of the size wide.
+    let size = cw * 80 / 3
+    for x in 0..g.w {
+        let i = y * g.w + x
+        let x0 = x.to_i64() * cw
+        if x0 + cw * 2 <= clip.x0 || x0 - cw >= clip.x1 || p.hide[i] { continue }
+        let c = g.cells[i]
+        let caret = is_caret(g, t, x, y)
+        if caret { l.stamp(clip, Box4 { x0, y0: top + cw / 5, x1: x0 + cw, y1: top + 2 * cw - cw / 5 }, t.hot) }
+        if c.ch == 32 || c.ch == 0 { continue }
+        if (c.ch == 0x2590 || c.ch == 0x258C) && (x + 1 < g.w && g.cells[i + 1].bg == c.fg || x > 0 && g.cells[i - 1].bg == c.fg) { continue }
+        let loud = c.bg == t.hot && c.bg != p.panel[i]
+        let face = if loud { BOLD } else { TEXT }
+        let .Some((wide, _)) = letter(face, c.ch) else {
+            l.old_sign(clip, c.ch, x, y, c.fg, mut fonts)
+            continue
+        }
+        // Arrows and dots of this face are made for two cells; here they have one.
+        if wide > 600 { l.put_ink(clip, face, c.ch, size * 600 / wide, x0 * 256, top + cw * 29 / 20 - cw * 3 / 5 * (wide - 600) / wide, c.fg) }
+        else { l.put_ink(clip, face, c.ch, size, x0 * 256, top + cw * 29 / 20, c.fg) }
+    }
+}
+
+/// A sign the typeface doesn't have: other alphabets, pictures, and what is drawn by rule.
+fn Look.old_sign(mut l: Look, clip: Box4, ch: u32, x: u64, y: u64, fg: u32, mut fonts: Fonts) {
+    let cw = l.cell
+    let at = Box4 { x0: (x * cw).to_i64(), y0: (y * 2 * cw).to_i64(), x1: ((x + 1) * cw).to_i64(), y1: ((y + 1) * 2 * cw).to_i64() }
+    let q = box_both(clip, at)
+    if q.none() { return }
+    let rule = by_rule(ch)
+    let ink = if rule { 0 } else { fonts.ink(ch, cw) }
+    for py in q.y0..q.y1 {
+        for px in q.x0..q.x1 {
+            let cx = (px - at.x0).to_u64()
+            let cy = (py - at.y0).to_u64()
+            let a = if rule { drawn(ch, cx, cy, cw, 2 * cw) } else { (fonts.inks[ink + cy * cw + cx] & 15).to_u32() }
+            if a == 0 { continue }
+            let j = py.to_u64() * l.w + px.to_u64()
+            l.want[j] = tint(l.want[j], fg, a * 17 + 1)
+        }
+    }
+}
+
+/// A drop, `tall` pixels high, that ends at (x, y1) with its middle.
+fn Look.drop(mut l: Look, clip: Box4, x: i64, y1: i64, tall: i64, c: u32) {
+    let r = tall * 16 * 33 / 100
+    let cy = y1 * 16 - r
+    for y in std.num.max(clip.y0, y1 - tall)..std.num.min(clip.y1, y1) {
+        let py = y * 16 + 8
+        // Below its widest place it is round, above it runs to a point.
+        let up = cy - py
+        let half = if up < r / 3 { isqrt(less((r * r).to_u64(), (up * up).to_u64())).to_i64() } else {
+            let left = tall * 16 - r - up
+            std.num.max(left, 0) * (r * 15 / 16) / (tall * 16 - r - r / 3) * (tall * 16 - r + std.num.max(up, 0)) / (tall * 16 - r + r / 3)
+        }
+        for px in std.num.max(clip.x0, x - tall)..std.num.min(clip.x1, x + tall) {
+            let a = std.num.clamp(half - (px * 16 + 8 - x * 16).abs() + 8, 0, 16)
+            let i = (y * l.w.to_i64() + px).to_u64()
+            l.want[i] = tint(l.want[i], c, (a * 16).to_u32())
+        }
+    }
+}
+
+fn Look.paint_art(mut l: Look, clip: Box4, g: Grid, a: Art, t: Theme) {
+    let cw = l.cell.to_i64()
+    let seen = a.seen(g.w, g.h)
+    let b = Box4 { x0: a.x * cw, y0: a.y * 2 * cw, x1: (a.x + a.w) * cw, y1: (a.y + a.h) * 2 * cw }
+    let cut = Box4 { x0: seen.x.to_i64() * cw, y0: seen.y.to_i64() * 2 * cw, x1: (seen.x + seen.w).to_i64() * cw, y1: (seen.y + seen.h).to_i64() * 2 * cw }
+    // Only what stands free may reach past its cells.
+    if a.kind == .Field { cut = Box4 { y0: cut.y0 - cw / 4, y1: cut.y1 + cw / 4, ..cut } }
+    if a.kind == .Key { cut = Box4 { x0: cut.x0 - cw / 2, x1: cut.x1 + cw / 2, ..cut } }
+    let q = box_both(clip, cut)
+    if q.none() { return }
+    let one = std.num.max(cw / 10, 1)
+    match a.kind {
+        .Card => {
+            if a.a == 1 {
+                l.ground(t, box_both(q, b))
+                return
+            }
+            l.round(q, Box4 { x0: b.x0 + cw / 4, y0: b.y0, x1: b.x1 - cw / 4, y1: b.y1 - cw / 5 }, std.num.max(cw / 4, 2), a.bg, a.fg, one)
+        }
+        .Cover => { if a.bg == t.bg { l.ground(t, box_both(q, b)) } else { l.block(q, b, a.bg) } }
+        .Field => { l.round(q, Box4 { x0: b.x0, y0: b.y0 - cw / 4, x1: b.x1, y1: b.y1 + cw / 4 }, std.num.max(cw / 5, 2), a.bg, a.fg, one) }
+        .Key => { l.round(q, Box4 { x0: b.x0 - cw / 2, y0: b.y0 + one, x1: b.x1 + cw / 2, y1: b.y1 - one }, std.num.max(cw / 5, 2), a.bg, a.fg, one) }
+        .Stamp => {
+            // Around its words only, or all of its place when `a` says so.
+            let s = w_chars(a.text)
+            let size = cw * 80 / 3
+            let wide = text_wide(BOLD, s, size) / 256
+            let x0 = (b.x0 + b.x1 - wide) / 2
+            let k = if a.a == 1 { Box4 { y0: b.y0 + one, y1: b.y1 - one, ..b } } else { Box4 { x0: x0 - cw * 3 / 2, y0: b.y0 + one, x1: x0 + wide + cw * 3 / 2, y1: b.y0 + 2 * cw - one } }
+            if a.bg == t.line { l.round(q, k, std.num.max(cw / 5, 2), a.bg, a.bg, 0) } else { l.stamp(q, k, a.bg) }
+            l.words(q, BOLD, s, size, x0 * 256, (k.y0 + k.y1) / 2 + cw * 9 / 20, a.fg)
+        }
+        .Head => {
+            // A name in capitals with a line drawn under it by hand; thick in the loud colour when it is the one in use.
+            let s: Vec<u32> = []
+            for c in a.text.chars() { s.push(capital(c)) }
+            let size = cw * 80 / 3
+            let wide = text_wide(HEAD, s, size) / 256
+            let y = b.y0 + cw * 29 / 20
+            l.words(q, HEAD, s, size, b.x0 * 256, y, a.fg)
+            if a.a != t.line.to_i64() { l.scratch(q, b.x0, b.x0 + wide, y + cw / 3, std.num.max(cw / 5, 2), t.hot) }
+            else { l.block(q, Box4 { x0: b.x0, y0: y + cw * 2 / 5, x1: b.x0 + wide, y1: y + cw * 2 / 5 + one }, t.line) }
+        }
+        .Logo => {
+            let s: Vec<u32> = [72, 69, 77, 69]
+            l.drop(q, b.x0 + cw / 2, b.y0 + cw * 33 / 20, cw * 3 / 2, a.fg)
+            l.words(q, BIG, s, cw * 27, (b.x0 + cw * 5 / 4) * 256, b.y0 + cw * 33 / 20, a.fg)
+        }
+        .Big => {
+            let s = w_chars(a.text)
+            // Capitals of this face are 86 hundredths of its size high.
+            let size = (b.y1 - b.y0) * 16
+            let wide = text_wide(BIG, s, size)
+            let room = (b.x1 - b.x0) * 256
+            if wide > room { size = size * room / wide }
+            l.words(q, BIG, s, size, b.x0 * 256, (b.y0 + b.y1) / 2 + size * 43 / 1600, a.fg)
+        }
+        .Bar => {
+            let y0 = (b.y0 + b.y1) / 2 - cw * 2 / 5
+            let y1 = y0 + cw * 4 / 5
+            // What is missing is hatched.
+            let s = std.num.max(cw / 6, 1)
+            for y in std.num.max(q.y0, y0)..std.num.min(q.y1, y1) { for x in q.x0..q.x1 { if (x / s + y / s) % 4 == 0 { l.want[(y * l.w.to_i64() + x).to_u64()] = mix(t.dim, a.bg, 6) } } }
+            let to = b.x0 + (b.x1 - b.x0) * std.num.clamp(a.a, 0, W_ONE) / W_ONE
+            let grit = mix(a.fg, 0, 10)
+            for x in std.num.max(q.x0, b.x0)..std.num.min(q.x1, to) {
+                // The ink thins out along long strokes.
+                for y in std.num.max(q.y0, y0)..std.num.min(q.y1, y1) {
+                    let n = grain(x / (s * 5), y / s) * 3 / 4 + grain(x / s, y / s) / 4
+                    l.want[(y * l.w.to_i64() + x).to_u64()] = if n < 70 { grit } else { a.fg }
+                }
+            }
+        }
+        .Curve => l.curve(q, b, a, t)
+        .Lit => l.lit(q, b, a.a.to_u64(), a.b, a.fg, a.bg)
+    }
+}
+
+/// How far down the line is at `x`, in 16ths of a pixel. It leaves and reaches every point level.
+fn curve_at(ys: Vec<i64>, x: i64, wide: i64) -> i64 {
+    let n = ys.len()
+    let p = std.num.clamp(x, 0, wide) * (n - 1).to_i64()
+    let k = (p / wide).to_u64()
+    let f = (p % wide) * 256 / wide
+    let e = f * f * (768 - 2 * f) >> 16
+    ys[k] + (ys[std.num.min(k + 1, n - 1)] - ys[k]) * e / 256
+}
+
+/// A line through all the numbers, with light under it that breaks up into dots.
+@overflow(wrap)
+fn Look.curve(mut l: Look, clip: Box4, b: Box4, a: Art, t: Theme) {
+    let n = a.nums.len()
+    if n == 0 { return }
+    let cw = l.cell.to_i64()
+    let lo = a.nums[0]
+    let hi = lo
+    for v in a.nums {
+        lo = std.num.min(lo, v)
+        hi = std.num.max(hi, v)
+    }
+    let thick = std.num.max(cw * 16 / 5, 24)
+    let top = b.y0 + cw / 3
+    let tall = b.y1 - top - cw / 3
+    let s = std.num.max(cw / 5, 2)
+    let wide = std.num.max(b.x1 - b.x0 - 1, 1)
+    // In 16ths of a pixel from the top; numbers are small enough to multiply after this.
+    let ys: Vec<i64> = []
+    for v in a.nums { ys.push(top * 16 + (if hi == lo { tall * 8 } else { (hi / 1024 - v / 1024) * tall * 16 / std.num.max(hi / 1024 - lo / 1024, 1) })) }
+    for x in clip.x0..clip.x1 {
+        let c = curve_at(ys, x - b.x0, wide)
+        let slope = curve_at(ys, x + 1 - b.x0, wide) - curve_at(ys, x - 1 - b.x0, wide)
+        let half = thick * isqrt((slope * slope + 1024).to_u64()).to_i64() / 64
+        for y in clip.y0..clip.y1 {
+            let j = (y * l.w.to_i64() + x).to_u64()
+            let py = y * 16 + 8
+            let d = (py - c).abs() - half
+            if d < 8 { l.want[j] = tint(l.want[j], a.fg, (std.num.clamp(8 - d, 0, 16) * 16).to_u32()) }
+            else if py > c {
+                let v = (b.y1 * 16 - py) * 40 / std.num.max(b.y1 * 16 - c, 1)
+                if v > dot_at(x / s, y / s) && (s < 3 || x % s != 0 && y % s != 0) { l.want[j] = tint(l.want[j], a.fg, 110) }
+            }
+        }
+    }
+}
+
+/// The pixels of some cells and a little around them.
+fn around(r: Rect, cw: i64) -> Box4 {
+    Box4 { x0: (r.x.to_i64() - 1) * cw, y0: r.y.to_i64() * 2 * cw - cw, x1: (r.x + r.w + 1).to_i64() * cw, y1: (r.y + r.h).to_i64() * 2 * cw + cw }
+}
+
+/// Which places are different from the last picture, in pixels.
+fn Look.changed(l: Look, g: Grid) -> Vec<Box4> {
+    let cw = l.cell.to_i64()
+    let out: Vec<Box4> = []
+    for k in 0..larger(l.art.len(), g.art.len()) {
+        if k < l.art.len() && k < g.art.len() { if l.art[k] == g.art[k] { continue } }
+        if k < l.art.len() { out.push(around(l.art[k].seen(g.w, g.h), cw)) }
+        if k < g.art.len() { out.push(around(g.art[k].seen(g.w, g.h), cw)) }
+    }
+    for y in 0..g.h {
+        let a = g.w
+        let b: u64 = 0
+        for x in 0..g.w {
+            let i = y * g.w + x
+            if l.cells[i] == g.cells[i] { continue }
+            if a > x { a = x }
+            b = x + 1
+        }
+        if b > 0 { out.push(around(Rect { x: a, y, w: b - a, h: 1 }, cw)) }
+    }
+    // What touches is drawn as one place, and there are never many.
+    let i: u64 = 0
+    while i < out.len() {
+        let j = i + 1
+        while j < out.len() {
+            if out.len() > 12 || !box_both(out[i], out[j]).none() {
+                out[i] = box_around(out[i], out[j])
+                let _ = out.remove(j) ?? out[i]
+                j = i + 1
+            } else { j += 1 }
+        }
+        i += 1
+    }
+    out
+}
+
+fn swap_red(c: u32) -> u32 { (c & 255) << 16 | c & 0xFF00 | c >> 16 & 255 }
+
+/// Draws what changed. `soft` lets new things come up in a few steps instead of at once. Answers the
+/// changed rows of cells as `first << 16 | end`, or 0, like `paint`.
+pub fn Look.paint(mut l: Look, g: Grid, t: Theme, mut px: [u32], stride: u64, scale: u64, mode: u32, soft: bool, mut fonts: Fonts) -> u32 {
+    let cw = cell_width(scale)
+    let w = g.w * cw
+    let h = g.h * 2 * cw
+    if w > stride || h * stride > px.len() + stride - w || g.cells.len() == 0 { return 0 }
+    let whole = Box4 { x0: 0, y0: 0, x1: w.to_i64(), y1: h.to_i64() }
+    let fresh = l.w != w || l.h != h || l.cell != cw || l.theme != t.id || l.cells.len() != g.cells.len()
+    let places: Vec<Box4> = [whole]
+    if fresh {
+        l.want = Vec.filled(w * h, t.bg)
+        l.w = w
+        l.h = h
+        l.cell = cw
+        l.theme = t.id
+        l.fades = []
+    } else { places = l.changed(g) }
+    if places.len() > 0 {
+        let page = look_page(g, t, cw.to_i64())
+        let one = std.num.max(cw.to_i64() / 8, 1)
+        let two = (2 * cw).to_i64()
+        for q in places {
+            let c = box_both(q, whole)
+            if c.none() { continue }
+            l.ground(t, c)
+            for a in g.art { l.paint_art(c, g, a, t) }
+            for k in page.blocks {
+                let b = if k.rows == 1 && k.words { Box4 { y0: k.b.y0 + one, y1: k.b.y1 - one, ..k.b } } else { k.b }
+                if k.c == t.hot && k.words { l.stamp(c, b, k.c) }
+                else { l.round(c, b, if k.ends { one * 2 } else { 0 }, k.c, k.c, 0) }
+            }
+            for y in (c.y0 / two).to_u64()..smaller(((c.y1 + two - 1) / two).to_u64(), g.h) { l.row_words(g, page, t, y, c, mut fonts) }
+            l.fades.retain { f => box_both(f.0, c) != f.0 }
+            l.fades.push((c, if soft && !fresh { FADE_STEPS } else { 1 }))
+        }
+        l.cells = g.cells.clone()
+        l.art = g.art.clone()
+    }
+    let first = h
+    let last: u64 = 0
+    let left: Vec<(Box4, u64)> = []
+    for (b, n) in l.fades {
+        for y in b.y0.to_u64()..b.y1.to_u64() {
+            for x in b.x0.to_u64()..b.x1.to_u64() {
+                let c = l.want[y * w + x]
+                let j = y * stride + x
+                if n > 1 {
+                    let was = if mode == 0 { px[j] & 0xFFFFFF } else { swap_red(px[j]) }
+                    if was != c { c = tint(was, c, 256 / n.to_u32() + 40) }
+                }
+                px[j] = encode(c, mode)
+            }
+        }
+        first = smaller(first, b.y0.to_u64())
+        last = larger(last, b.y1.to_u64())
+        if n > 1 { left.push((b, n - 1)) }
+    }
+    l.fades = move left
+    if last == 0 { return 0 }
+    (first / (2 * cw) << 16 | smaller((last + 2 * cw - 1) / (2 * cw), g.h)).to_u32()
+}

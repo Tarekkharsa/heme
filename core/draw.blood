@@ -75,6 +75,7 @@ fn paste(mut g: Grid, from_: Grid, x: u64, y: u64, skip: u64, clip: Rect) {
         if row >= clip.y + clip.h { return }
         for i in 0..from_.w { if x + i < clip.x + clip.w { g.cells[row * g.w + x + i] = from_.cells[k * from_.w + i] } }
     }
+    g.take_art(from_, x, y, skip, rect_both(clip, Rect { x, y, w: from_.w, h: from_.h }))
 }
 
 fn Desk.draw_glass(mut d: Desk, t: Theme) {
@@ -107,16 +108,41 @@ fn Desk.draw_glass(mut d: Desk, t: Theme) {
     for (text, r) in d.ideas() {
         if r.y >= 3 + a.y && heading {
             heading = false
-            let _ = d.grid.text(less(a.w, 18) / 2, r.y - 3, "Nothing here yet.", t.fg, t.bg, a.w)
-            let _ = d.grid.text(less(a.w, 34) / 2, r.y - 2, "Say what you want. For example:", t.dim, t.bg, a.w)
+            if d.front() is .Some(y) {
+                d.draw_cell_above(a, y - 1, t)
+                let _ = d.grid.text(r.x, r.y - 2, "Nothing here yet. For example:", t.dim, t.bg, a.w)
+            } else {
+                d.draw_cell_above(a, r.y - 4, t)
+                let _ = d.grid.text(less(a.w, 18) / 2, r.y - 3, "Nothing here yet.", t.fg, t.bg, a.w)
+                let _ = d.grid.text(less(a.w, 34) / 2, r.y - 2, "Say what you want. For example:", t.dim, t.bg, a.w)
+            }
         }
         let _ = d.grid.text(r.x, r.y, text, t.cool, t.bg, r.w)
     }
-    if places.len() == 0 && heading && d.glass.draft is .None && d.glass.making is .None {
+    if places.len() == 0 && heading && d.glass.forming is .None && d.glass.draft is .None && d.glass.making is .None {
         let _ = d.grid.text(less(a.w, 17) / 2, a.y + a.h / 2, "Nothing here yet.", t.dim, t.bg, a.w)
     }
     if d.glass.draft is .Some(m) { d.draw_draft(if ghost is .Some(r) { if held == m.live.name { r } else { d.draft_shape().r } } else { d.draft_shape().r }, t) }
+    d.draw_forming(t)
     d.draw_prompt(t)
+}
+
+/// The cell this system is named after, on an empty glass that has the room. It turns for a while after
+/// somebody was here and then stands still, so that it costs nothing.
+fn Desk.draw_cell_above(mut d: Desk, a: Rect, foot: u64, t: Theme) {
+    let tall = smaller(less(foot, a.y), 11)
+    if tall < 5 || d.over != .None || a.w < 2 * tall { return }
+    let turn = if d.settle.comfort.calm || d.saves() { 2 } else { smaller(d.now / TURN_EVERY, d.turns_until()) }
+    d.grid.add_lit(Rect { x: (a.w - 2 * tall) / 2, y: foot - tall, w: 2 * tall, h: tall }, "", turn.to_i64(), t, t.bg)
+}
+
+const TURN_EVERY: u64 = 90
+const TURNS_FOR: u64 = 12_000
+/// It stops where it shows most of itself.
+fn Desk.turns_until(d: Desk) -> u64 { (d.used_at + TURNS_FOR) / TURN_EVERY / LIT_TURN * LIT_TURN + 2 }
+/// Whether something on the glass turns just now.
+fn Desk.turns(d: Desk) -> bool {
+    d.now / TURN_EVERY < d.turns_until() && !d.settle.comfort.calm && !d.saves() && d.space == 0 && d.over == .None && !d.far.call.on && d.ideas().len() > 0 && !d.tiny()
 }
 
 /// One widget in its frame. `r` is in glass cells, so it may be partly scrolled away.
@@ -148,6 +174,8 @@ fn Desk.draw_widget(mut d: Desk, name: str, r: Rect, on: bool, t: Theme) {
         }
         fault = d.glass.live[i].w.fault.clone()
     }
+    // What nobody uses just now stands open on the ground, without a box.
+    if !on { g.open_art(t) }
     // On the frame, so that a widget can't draw over the fact that it failed.
     if fault != "" && r.w > 8 { let _ = g.text(2, r.h - 1, " $fault ", t.bad, t.panel, r.w - 4) }
     d.lay_frame(g, r)
@@ -222,6 +250,9 @@ fn Desk.draft_inside(mut d: Desk, mut g: Grid, shape: DraftShape, x: u64, y: u64
     let words = draft_words(shape.w)
     let last = first + shape.room
     let _ = g.text(x, last, words, t.fg, t.panel, shape.w)
+    if shape.w >= 28 { for (at, n) in [(0u64, 6u64), (9, 9), (21, 6)] {
+        g.add_art(art(.Key, Rect { x: x + at, y: last, w: n, h: 1 }, if at == 0 { t.hot } else { t.line }, if at == 0 { mix(t.hot, t.panel, 5) } else { t.line }))
+    } }
     let was: u32 = 0
     for k in 0..smaller(shape.w, columns(words)) {
         let key = draft_word(shape.w, k)
@@ -255,7 +286,13 @@ fn Desk.draw_tiny(mut d: Desk, t: Theme) {
     if h < 3 { return }
     let a = d.glass_area()
     let name = d.glass.focus.clone()
-    if name != "" { d.grid.fill(a, 32, t.fg, t.panel) }
+    if name != "" {
+        d.grid.fill(a, 32, t.fg, t.panel)
+        // Its one thing stands on the bare ground.
+        let open = art(.Card, a, t.line, t.panel)
+        open.a = 1
+        d.grid.add_art(move open)
+    }
     if name == "" { d.tiny_prompt(t) }
     else if d.is_draft(name) {
         let g = Grid.new(a.w, a.h)
@@ -311,6 +348,22 @@ fn Desk.draw_menu(mut d: Desk, t: Theme) {
     }
 }
 
+/// The wish while it is typed. It is drawn without rights, like a draft.
+fn Desk.draw_forming(mut d: Desk, t: Theme) {
+    let .Some(r) = d.forming_at() else { return }
+    if r.w < 6 || r.h < 3 { return }
+    let env = d.env()
+    let taken = std.mem.replace(mut d.glass.forming, .None)
+    let .Some(f) = move taken else { return }
+    picture(mut f.live, r.w - 4, r.h - 2, false, t, env, [], d.glass.plugins)
+    let g = Grid.new(r.w, r.h)
+    g.frame(Rect { x: 0, y: 0, w: r.w, h: r.h }, f.live.name, mix(t.hot, t.bg, 8), t.fg, t.panel)
+    paste(mut g, f.live.pic, 2, 1, 0, Rect { x: 0, y: 0, w: r.w, h: r.h })
+    let a = d.glass_area()
+    paste(mut d.grid, g, r.x, r.y, 0, a)
+    d.glass.forming = .Some(move f)
+}
+
 /// The last three rows of the glass: what was said last, the line to type on, and a hint.
 fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     let w = d.grid.w
@@ -320,7 +373,11 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     let rows: Vec<Line> = []
     let room = less(w, 6 + d.talk_room())
     let x = 2 + d.talk_left()
-    for l in d.glass.answer { for p in wrap(l.text, room) { rows.push(Line { text: p.clone(), tone: l.tone }) } }
+    let above = less(w, 6 + d.talk_above())
+    let side = if d.talk_above() == 0 { 2 } else { x }
+    // While something forms above the prompt, what was said before makes room.
+    let quiet = d.glass.forming is .Some(_)
+    if !quiet { for l in d.glass.answer { for p in wrap(l.text, above) { rows.push(Line { text: p.clone(), tone: l.tone }) } } }
     if d.glass.making is .Some(k) {
         rows.clear()
         let dots = std.text.repeat(".", d.settle_motion() / 400 % 4)
@@ -328,8 +385,8 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     }
     let most = larger(less(h, 4) / 2, 1)
     // What the system says goes away by itself, so a long answer makes room for it.
-    if d.toast != "" {
-        let said = wrap(d.toast, room)
+    if d.toast != "" && !quiet {
+        let said = wrap(d.toast, above)
         rows.truncate(less(most, said.len()))
         for p in said { rows.push(Line { text: p.clone(), tone: 2 }) }
     }
@@ -337,26 +394,38 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     let y = h - 2 - n
     d.guests.words_at = if n > 1 { less(y, 1) } else { h }
     if n > 1 { d.grid.fill(Rect { x: 0, y: less(y, 1), w, h: n + 1 }, 32, t.fg, t.bg) }
-    for k in 0..n { d.grid.text_aligned(x + 2, y + k, room, if k + 1 == n && rows.len() > n { "…" } else { rows[k].text.clone() }, .Auto, tone(t, rows[k].tone), t.bg) }
+    for k in 0..n { d.grid.text_aligned(side + 2, y + k, above, if k + 1 == n && rows.len() > n { "…" } else { rows[k].text.clone() }, .Auto, tone(t, rows[k].tone), t.bg) }
+    let front = d.front() is .Some(_)
+    let p = d.prompt_at()
+    let own = if d.glass.line == "" && !front { d.talk_room() } else { 0 }
+    let left = if front || d.glass.line != "" { 0 } else { d.talk_left() }
+    if p.w > own { d.grid.add_art(art(.Field, Rect { x: p.x - 1 + left, y: p.y, w: p.w + 2 - own, h: 1 }, if on { mix(t.hot, t.line, 6) } else { t.line }, t.panel)) }
     if d.glass.line == "" {
-        let m = d.grid.text(x, h - 2, "› ", if on { t.hot } else { t.dim }, t.bg, w)
+        let x = p.x + left
+        let m = d.grid.text(x, p.y, "› ", if on { t.hot } else { t.dim }, t.bg, w)
         let about = d.about()
-        let hint = if about == "" { "What do you want?" } else { "What do you want? Or: change $about" }
-        let _ = d.grid.text(x + m, h - 2, hint, t.dim, t.bg, room)
-        if on { d.grid.put(x + m, h - 2, 'W', t.bg, t.hot) }
-    } else { d.grid.prompt(2, h - 2, less(w, 4), "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.bg, true) }
+        let hint = if about == "" || columns(about) + 34 > room { "What do you want?" } else { "What do you want? Or: change $about" }
+        let _ = d.grid.text(x + m, p.y, hint, t.dim, t.bg, room)
+        if on { d.grid.put(x + m, p.y, 'W', t.bg, t.hot) }
+    } else {
+        d.grid.prompt(p.x, p.y, p.w, "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.bg, true)
+        // How the line would go on, which Tab takes.
+        let more = d.goes_on()
+        let at = 2 + columns(d.glass.line)
+        if more != "" && at + 2 < p.w { let _ = d.grid.text(p.x + at + 1, p.y, more[1..more.len()], t.dim, t.bg, p.w - at - 1) }
+    }
 }
 
 /// What the keys do right now, or what a finger does.
 fn Desk.key_hint(d: Desk) -> str {
-    if d.by_finger() || d.touched && d.narrow() {
+    if d.by_finger() || d.narrow() && (d.touched || !d.keyed) {
         if d.space != 0 || d.glass.line != "" || d.glass.making is .Some(_) || d.is_draft(d.glass.focus) { return "" }
         return if d.glass_places().len() > 0 { "Hold a widget for its menu" } else { "" }
     }
     // With a microphone F9 talks, so it can't close.
     let off = if d.powers & FAR_MIC != 0 { "Alt W" } else { "F9" }
     if d.space != 0 { return if d.grid.w > 100 { "Esc glass   F2 launch   F3 terminal   F4 agent   F6 next   F7 space   F8 rewind   $off close" } else { "Esc glass  F2 launch  F6 next  $off close" } }
-    if d.glass.line != "" { return "Enter send   Tab complete   Esc clear" }
+    if d.glass.line != "" { return "${d.enter_does()}   Tab complete   Esc clear" }
     if d.glass.making is .Some(_) { return "Esc stop" }
     if d.glass.focus == "" { return if d.glass_places().len() > 0 { "F1 keys   F2 launch   Tab widgets" } else { "F1 keys   F2 launch" } }
     if d.is_draft(d.glass.focus) { return "Esc to the prompt" }
@@ -404,6 +473,7 @@ fn Desk.draw_bar(mut d: Desk, t: Theme) {
         return
     }
     let _ = d.grid.text(1, 0, "● heme", t.hot, t.bg, w)
+    d.grid.add_art(art(.Logo, Rect { x: 1, y: 0, w: 6, h: 1 }, t.hot, t.bg))
     if d.shows_spaces() {
         for s in 0..SPACES {
             let used = s == 0

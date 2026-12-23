@@ -208,6 +208,7 @@ show
 | `bar X of MAX` | how much of the whole |
 | `spark LIST` | numbers as a small chart |
 | `dots LIST` | a picture from texts; any character but a space and `.` is a lit dot |
+| `dots "rain"` | a picture by name: sun, moon, cloud, partly, rain, snow, storm, drop, ball |
 | `line` `gap` | a rule, and some air |
 
 When a widget is too small for all of it, air goes first, then large letters, then long texts are cut with `…`.

@@ -28,7 +28,7 @@ themselves so agents can use them; a broken plugin is left out and never stops t
 What we do differently: Roam's docs say it has no sandbox yet and a server that owns the data. Here a
 widget or plugin has only the rights written at its top, and there is no server that can read anything.
 
-From [Omarchy](https://omarchy.org): keyboard first, a launcher as the front door, themes for everything.
+From [Omarchy](https://omarchy.org): keyboard first, a launcher as the front door, themes for everything. How it looks is in `docs/LOOK.md`.
 
 From Apple's Continuity: it should just work when devices are near. What we drop: one brand, one account,
 and a separate feature for each trick.

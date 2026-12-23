@@ -287,6 +287,9 @@ pub struct Draft {
     trying: bool
 }
 
+/// A picture of a wish that isn't finished. It has no rights, isn't in the ledger, and nothing can press it.
+pub struct Forming { live: LiveWidget, base: str }
+
 pub struct Making { id: u64, words: str, now: str, target: str, tried: str, fault: str, round: u64 }
 
 pub const ROUNDS: u64 = 4
@@ -332,6 +335,8 @@ pub struct Glass {
     back: u64
     line: str, past: Vec<str>, past_at: u64, answer: Vec<Line>
     draft: Option<Draft>, making: Option<Making>
+    /// What Enter would make of the line, shown while it is typed, and the line this was worked out for.
+    forming: Option<Forming>, formed: str
     press: Option<Press>
     /// The widget whose menu is open, where, and whether it lists places to move to.
     menu: str, menu_x: u64, menu_y: u64, menu_moves: bool
@@ -345,7 +350,7 @@ pub struct Glass {
 pub fn Glass.new() -> Glass {
     Glass {
         live: [], plugins: [], broken: [], spots: [], synced: 0, layout_at: 0, focus: "", scroll: 0, last: "", saying: .None
-        back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, press: .None, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
+        back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, forming: .None, formed: "", press: .None, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         moving: .None, steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
     }
@@ -1031,6 +1036,99 @@ pub fn Desk.begin_change(mut d: Desk) {
     d.glass.line = "change "
     d.glass.back = 0
     d.stale = true
+}
+
+// The front door, and wishes while they are typed
+
+/// The row of the prompt on a large screen with nothing on it yet: there it stands in the middle.
+pub fn Desk.front(d: Desk) -> Option<u64> {
+    if d.space != 0 || d.narrow() || d.grid.h < 28 || d.glass.draft is .Some(_) || d.glass.making is .Some(_) || d.glass.answer.len() > 0 || d.glass_places().len() > 0 { return .None }
+    let a = d.glass_area()
+    .Some(a.y + less(a.h, 22) / 2 + 12)
+}
+
+/// Where the prompt is typed, without its button.
+pub fn Desk.prompt_at(d: Desk) -> Rect {
+    if d.front() is .Some(y) {
+        let w = smaller(d.grid.w - 4, 72)
+        return Rect { x: (d.grid.w - w) / 2, y, w, h: 1 }
+    }
+    Rect { x: 2, y: less(d.grid.h, 2), w: less(d.grid.w, 4), h: 1 }
+}
+
+/// Works out again what the line would make. Only what this device can make by itself, at once and always the
+/// same; a model may still make something better of it.
+fn Desk.form(mut d: Desk) {
+    if d.glass.formed == d.glass.line { return }
+    let line = d.glass.line.clone()
+    let was = std.mem.replace(mut d.glass.formed, line.clone())
+    // Between two words that make sense it stays what it was.
+    let on = was != "" && line.starts_with(was)
+    if !on { d.glass.forming = .None }
+    if line.trim() == "" || d.space != 0 || d.over != .None || d.tiny() || d.glass.draft is .Some(_) || d.glass.making is .Some(_) || line.len() > 400 || line.contains("/#") {
+        d.glass.forming = .None
+        return
+    }
+    let target = ""
+    let words = line.clone()
+    match d.meaning(line) {
+        .Make => { if intent(line, d.computers(), d.far_id(), []) is .Deed { .. } { d.glass.forming = .None; return } }
+        .Change => {
+            let (name, what) = d.change_of(line)
+            target = name.clone()
+            words = what.clone()
+        }
+        _ => {
+            d.glass.forming = .None
+            return
+        }
+    }
+    let now = if file_at(d.store.files, "widgets/$target") is .Some(f) { f.text.clone() } else { "" }
+    if target != "" && now == "" || words.trim() == "" { return }
+    // Half a wish shows what it would be when it goes on as expected.
+    let made = make_offline(words, now, d.store.files)
+    if made is .None && target == "" { let more = d.goes_on(); if more != "" { made = make_offline("$line$more", now, d.store.files) } }
+    let .Some(m) = move made else { return }
+    let name = if target != "" { target.clone() } else if m.path.starts_with("widgets/") { m.path[8..m.path.len()].clone() } else { return }
+    let (w, _, _) = read_widget(name, m.source, false)
+    let .Some(good) = move w else { return }
+    if good.runs != "" || good.plugin { return }
+    let state = if d.live_at(target) is .Some(i) { d.glass.live[i].w.state() } else { "" }
+    if trial(good.clone(), d.env(), d.glass.plugins, state) != "" { return }
+    d.glass.forming = .Some(Forming { live: revive(name, m.source, move good, state, d.now), base: target })
+}
+
+/// The rest of the line when it begins like something that is known, or "". It begins with the letter under the caret.
+pub fn Desk.goes_on(d: Desk) -> str {
+    if d.glass.back != 0 || d.glass.line.len() < 3 || !is_plain(d.glass.line) || d.glass.line.starts_with("change ") { return "" }
+    let all = d.guess()
+    if all.len() <= d.glass.line.len() + 1 || !is_plain(all) || !lower(all).starts_with(lower(d.glass.line)) { "" } else { all[d.glass.line.len()..all.len()].clone() }
+}
+
+/// Where it forms: under the prompt in the middle, above the prompt at the foot, or in place of what it changes.
+pub fn Desk.forming_at(d: Desk) -> Option<Rect> {
+    let .Some(f) = d.glass.forming else { return .None }
+    let a = d.glass_area()
+    let (w, h) = wanted(f.live.w)
+    let p = d.prompt_at()
+    if d.front() is .Some(y) { return .Some(Rect { x: (a.w - smaller(w, a.w)) / 2, y: y + 2, w: smaller(w, a.w), h: smaller(h, less(a.y + a.h, y + 2)) }) }
+    if d.narrow() { return .Some(Rect { x: 0, y: less(a.y + a.h, h), w: a.w, h: smaller(h, a.h) }) }
+    if d.place_of(f.base) is .Some(r) { return .Some(clamp_in(Rect { x: r.x, y: r.y + a.y, w, h }, a.w, a.y + a.h)) }
+    let r = free_spot(d.others_of(""), w, h, a.w, a.h)
+    .Some(Rect { y: r.y + a.y, ..r })
+}
+
+/// What Enter does with the line as it is now.
+pub fn Desk.enter_does(d: Desk) -> str {
+    let line = d.glass.line.clone()
+    match d.meaning(line) {
+        .Nothing => ""
+        .Plugin => "Enter asks your plugin"
+        .Quiet | .Shell => "Enter runs this command"
+        .Agent => "Enter gives this to the agent"
+        .Change => if d.change_of(line).1 == "" { "Enter chooses it" } else { "Enter changes ${d.change_of(line).0}" }
+        .Make => if intent(line, d.computers(), d.far_id(), []) is .Deed { .. } { "Enter does it" } else if d.brain() is .Some(_) { "Enter asks the model" } else { "Enter makes it" }
+    }
 }
 
 /// The words on the last row of a draft, and shorter ones for a very small screen.
@@ -2308,8 +2406,17 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
     if y >= a.y + a.h {
         // The prompt gets the keyboard back, with the cursor where it was touched.
         d.glass.focus = ""
-        if y + 2 == d.grid.h { d.glass.back = prompt_tap(2, less(d.grid.w, 4), "› ", d.glass.line, d.glass.back, x) }
+        let p = d.prompt_at()
+        if y == p.y { d.glass.back = prompt_tap(p.x, p.w, "› ", d.glass.line, d.glass.back, x) }
         return
+    }
+    if d.front() is .Some(_) {
+        let p = d.prompt_at()
+        if inside(p, x, y) {
+            d.glass.focus = ""
+            d.glass.back = prompt_tap(p.x, p.w, "› ", d.glass.line, d.glass.back, x)
+            return
+        }
     }
     let gx = x
     if d.glass.draft is .Some(m) {
@@ -2530,14 +2637,14 @@ pub fn Desk.ideas(d: Desk) -> Vec<(str, Rect)> {
         for i in 0..some.len() { if i + 3 < d.grid.h { out.push((some[i].clone(), Rect { x: 0, y: 1 + i, w: d.grid.w, h: 1 })) } }
         return out
     }
-    if d.glass.draft is .Some(_) || d.glass.making is .Some(_) || d.glass_places().len() > 0 { return out }
+    if d.glass.draft is .Some(_) || d.glass.making is .Some(_) || d.glass_places().len() > 0 || d.glass.forming is .Some(_) { return out }
     let a = d.glass_area()
     let some = short_starters(less(a.w, 4))
     let n = smaller(smaller(some.len(), 6), less(a.h, 6))
     let wide: u64 = 0
     for i in 0..n { wide = larger(wide, columns(some[i])) }
     let x = less(a.w, wide) / 2
-    let y = a.y + less(a.h, n + 3) / 2 + 3
+    let y = if d.front() is .Some(p) { p + 4 } else { a.y + less(a.h, n + 3) / 2 + 3 }
     for i in 0..n { out.push((some[i].clone(), Rect { x, y: y + i, w: wide, h: 1 })) }
     out
 }

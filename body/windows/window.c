@@ -55,7 +55,7 @@ void window_paint(void) {
 /* The strip around the cells has the colour of the picture's corner. */
 static void draw(HDC to) {
   BitBlt(to, left, top, (int)wide_px, (int)high_px, canvas, 0, 0, SRCCOPY);
-  uint32_t c = bits ? bits[0] : 0x120a0d; HBRUSH b = CreateSolidBrush(RGB(c >> 16 & 255, c >> 8 & 255, c & 255));
+  uint32_t c = bits ? bits[0] : 0x0a0a0a; HBRUSH b = CreateSolidBrush(RGB(c >> 16 & 255, c >> 8 & 255, c & 255));
   int r = left + (int)wide_px, l = top + (int)high_px;
   RECT edge[4] = {{0, 0, client_w, top}, {0, l, client_w, client_h}, {0, top, left, l}, {r, top, client_w, l}};
   for (int i = 0; i < 4; i++) if (edge[i].right > edge[i].left && edge[i].bottom > edge[i].top) FillRect(to, &edge[i], b);
