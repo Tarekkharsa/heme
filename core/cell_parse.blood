@@ -17,7 +17,7 @@ pub struct WExpr { op: WOp, line: u64, n: i64, s: str, kids: Vec<u64>, names: Ve
 pub enum WDo { Say, Bar, Spark, Dots, Line, Gap, Button, Check, Input, Row, If, For, Put, Add, Drop, Fetch, Tell, Write, Ask, Let }
 
 /// One line of a block. `s` is a colour role, an event or a name; `kids` the block under it.
-pub struct WStmt { does: WDo, line: u64, s: str, n: u64, names: Vec<str>, ex: Vec<u64>, args: Vec<u64>, kids: Vec<u64>, other: Vec<u64> }
+pub struct WStmt { does: WDo, line: u64, s: str, n: u64, names: Vec<str>, ex: Vec<u64>, args: Vec<u64>, kids: Vec<u64>, elifs: Vec<u64>, other: Vec<u64> }
 
 /// A named thing at the top level. `every` is in milliseconds.
 pub struct WDef { name: str, line: u64, args: Vec<str>, ex: u64, kids: Vec<u64>, every: u64 }
@@ -590,7 +590,7 @@ fn WParse.period(mut p: WParse) -> u64 fails { Mistake } {
     all
 }
 
-fn w_stmt(does: WDo, line: u64) -> WStmt { WStmt { does, line, s: "", n: 0, names: [], ex: [], args: [], kids: [], other: [] } }
+fn w_stmt(does: WDo, line: u64) -> WStmt { WStmt { does, line, s: "", n: 0, names: [], ex: [], args: [], kids: [], elifs: [], other: [] } }
 
 /// The lines set in under a line at `indent`.
 fn WParse.block(mut p: WParse, indent: u64, show: bool, deep: u64) -> Vec<u64> fails { Mistake } {
@@ -615,17 +615,24 @@ fn WParse.body(mut p: WParse, indent: u64, show: bool, deep: u64) -> Vec<u64> fa
     p.block(indent, show, deep + 1)?
 }
 
+/// An `if` with its `else if` lines, which are statements of their own in `elifs`, and its `else`.
 fn WParse.branch(mut p: WParse, indent: u64, show: bool, deep: u64) -> u64 fails { Mistake } {
     let st = w_stmt(.If, p.line)
-    if deep > W_BLOCKS * 2 { fail w_oops(p.line, "there are too many else if in a row") }
     st.ex.push(p.expr(0)?)
     st.kids = p.body(indent, show, deep)?
-    if p.at < p.lines.len() && p.lines[p.at].indent == indent && w_first(p.lines[p.at].text) is "else" | "elif" | "elsif" | "elseif" {
+    while p.at < p.lines.len() && p.lines[p.at].indent == indent && w_first(p.lines[p.at].text) is "else" | "elif" | "elsif" | "elseif" {
         p.take()?
         let short = !p.word("else")
         p.t += 1
-        if short || p.eat("if") { st.other = [p.branch(indent, show, deep + 1)?] }
-        else { st.other = p.body(indent, show, deep)? }
+        if !short && !p.eat("if") {
+            st.other = p.body(indent, show, deep)?
+            break
+        }
+        let more = w_stmt(.If, p.line)
+        more.ex.push(p.expr(0)?)
+        more.kids = p.body(indent, show, deep)?
+        p.code.st.push(move more)
+        st.elifs.push(p.code.st.len() - 1)
     }
     p.code.st.push(move st)
     p.code.st.len() - 1
@@ -654,7 +661,7 @@ fn WParse.stmt(mut p: WParse, indent: u64, show: bool, deep: u64) -> u64 fails {
     let word = if p.kind(0) == .Name { p.toks[p.t].s.clone() } else { "" }
     let assigns = p.kind(1) == .Mark && (p.toks[p.t + 1].s == "=" || p.toks[p.t + 1].s == "+=" || p.toks[p.t + 1].s == "-=")
     let st = w_stmt(.Say, line)
-    if deep > W_BLOCKS * 2 { fail w_oops(line, "blocks are nested too deeply") }
+    if deep > W_BLOCKS { fail w_oops(line, "blocks are nested too deeply") }
     if !assigns {
         if word == "if" {
             p.t += 1

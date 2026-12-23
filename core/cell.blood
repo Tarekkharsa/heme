@@ -28,14 +28,16 @@ pub struct Widget {
     /// The last error while running, with its line, or "".
     fault: str
     source: str
-    priv code: WCode
-    priv run: WRun
+    priv code: WCode = WCode.new()
+    priv run: WRun = WRun.new()
     /// When each timer runs next.
-    priv due: Vec<u64>
+    priv due: Vec<u64> = []
     /// What kind of fault: 1 while drawing, 2 in an event. 0 is none. The first heals by itself
     /// when the picture works again, the second stays until it is seen.
-    priv hurt: u64
-    priv view: WView
+    priv hurt: u64 = 0
+    priv view: WView = WView.new()
+    /// A mark for the first value of each keep, to see later whether the source gave it a new one.
+    priv firsts: Vec<str> = []
 }
 
 pub fn parse_widget(src: str) -> Widget fails { Mistake } {
@@ -43,19 +45,21 @@ pub fn parse_widget(src: str) -> Widget fails { Mistake } {
     let w = Widget {
         name: "", about: "", plugin: false, w: 24, h: 6
         needs: [], uses: [], gives: [], commands: [], runs: "", fault: "", source: src.clone()
-        code: WCode.new(), run: WRun.new(), due: [], hurt: 0, view: WView.new()
     }
     let code = w_parse(src, mut w)?
     w.run.vars = w_first_values(code)?
+    for v in w.run.vars { w.firsts.push(w_mark_of(v)) }
+    if w_state_text(code, w.run.vars, w.firsts).len() > W_STATE { fail Mistake { line: 1, why: "the keeps start with more than 64 KB" } }
     if !w.plugin { for i in 0..code.gets.len() { w.run.srcs.push(w_source("", i, code.gets[i])) } }
     w.code = move code
     w
 }
 
 /// The `keep` values as text, the same text for the same values.
-pub fn Widget.state(w: Widget) -> str { w_state_text(w.code, w.run.vars) }
+pub fn Widget.state(w: Widget) -> str { w_state_text(w.code, w.run.vars, w.firsts) }
 
-/// Damaged state is ignored and the widget starts from its first values.
+/// Damaged state is ignored and the widget starts from its first values. When the source gives a
+/// keep another first value than the one the state was saved with, the new one wins.
 pub fn Widget.set_state(mut w: Widget, text: str) {
     let vars = w_first_values(w.code) ?? []
     if text.len() <= W_STATE * 2 {
@@ -63,7 +67,10 @@ pub fn Widget.set_state(mut w: Widget, text: str) {
         if got is .Ok(v) {
             for i in 0..w.code.keeps.len() {
                 if i >= vars.len() { break }
-                if w_field(v, w.code.keeps[i].name) is .Some(k) { if v is .Rec(ps) { vars[i] = ps[k].value.clone() } }
+                let name = w.code.keeps[i].name.clone()
+                let mark = w_walk(v, [.Key("#"), .Key(name.clone())], 0)
+                if mark is .Text(m) { if i < w.firsts.len() && m != w.firsts[i] { continue } }
+                if w_field(v, name) is .Some(k) { if v is .Rec(ps) { vars[i] = ps[k].value.clone() } }
             }
         }
     }

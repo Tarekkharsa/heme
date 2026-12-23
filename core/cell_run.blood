@@ -7,7 +7,8 @@ const W_STEPS: u64 = 20000
 const W_WORK: u64 = 6_000_000
 const W_NESTED: u64 = 64
 const W_STATE: u64 = 65536
-const W_SOURCES: u64 = 24
+/// The most addresses the plugins of one widget keep fresh at once.
+const W_SOURCES: u64 = 8
 const W_REPLY: u64 = 262144
 /// How long a value fetched for an event or a command is kept without being drawn.
 const W_HOLD: u64 = 600_000
@@ -32,8 +33,8 @@ pub struct WRun {
     args: Vec<str>, args_at: u64
     steps: u64, work: u64, rolls: u64, serial: u64
     typed: str, out: Vec<Want>
-    /// How often the picture changes by itself: 0 never, 1 each minute, 2 each second.
-    clocked: u64
+    /// The last picture read the time, so the next second needs a new one.
+    clocked: bool
     seen: Vec<WSeen>
     drawing: bool
     /// The plugin whose code is running, or none for the widget's own.
@@ -43,7 +44,7 @@ pub struct WRun {
 pub fn WRun.new() -> WRun {
     WRun {
         vars: [], lets: [], srcs: [], locals: [], base: 0, args: [], args_at: 0, steps: 0, work: 0, rolls: 0, serial: 0
-        typed: "", out: [], clocked: 0, seen: [], drawing: false, unit: .None
+        typed: "", out: [], clocked: false, seen: [], drawing: false, unit: .None
     }
 }
 
@@ -144,7 +145,7 @@ fn w_ev(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<Wi
         .Typed => .Text(m.typed.clone())
         .Device => .Text(e.device.clone())
         .Now => {
-            m.clocked = 2
+            m.clocked = true
             .Num(w_seconds(e.utc) * W_ONE)
         }
         .Name => fail w_fail(line, "there is nothing called ${c.ex[i].s}")
@@ -306,9 +307,7 @@ fn w_look(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<
         .Get => w_web(mut m, c, n, path, e, files, plugins, deep)?
         .Today => {
             let d = w_date(w_seconds(e.utc), e.zone)
-            let exact = path.len() == 0
-            if path.len() > 0 { if path[0] is .Key(k) { exact = k == "second" } }
-            m.clocked = std.num.max(m.clocked, if exact { 2 } else { 1 })
+            m.clocked = true
             let ps: Vec<WPair> = []
             for p in [("year", d.year), ("month", d.month), ("day", d.day), ("weekday", d.weekday), ("hour", d.hour), ("minute", d.minute), ("second", d.second)] {
                 ps.push(WPair { name: p.0.clone(), value: .Num(p.1 * W_ONE) })
@@ -379,7 +378,8 @@ fn w_give(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<
     m.locals.truncate(from)
     match move got {
         .Ok(v) => v
-        .Err(x) => fail if plugin == "" { x } else { w_fail(line, "$plugin.$name, line ${x.line}: ${x.why}") }
+        // Line 0 is about the call itself.
+        .Err(x) => fail if x.line == 0 { w_fail(line, x.why) } else if plugin == "" { x } else { w_fail(line, "$plugin.$name, line ${x.line}: ${x.why}") }
     }
 }
 
@@ -387,10 +387,10 @@ fn w_given(mut m: WRun, c: WCode, name: str, line: u64, e: Env, files: Vec<File>
     let .Some(g) = w_def_at(c.gives, name) else {
         let all: Vec<str> = []
         for d in c.gives { all.push(d.name.clone()) }
-        fail w_fail(line, "${c.name} has no function $name. It has: ${std.text.join(all, ", ")}")
+        fail w_fail(0, "${c.name} has no function $name. It has: ${std.text.join(all, ", ")}")
     }
     let have = m.locals.len() - m.base
-    if have != c.gives[g].args.len() { fail w_fail(line, "${c.name}.$name takes ${c.gives[g].args.len()} values, not $have") }
+    if have != c.gives[g].args.len() { fail w_fail(0, "${c.name}.$name takes ${c.gives[g].args.len()} values, not $have") }
     m.args = c.gives[g].args.clone()
     w_ev(mut m, c, c.gives[g].ex, e, files, plugins, deep + 1)?
 }
@@ -412,6 +412,22 @@ fn w_address(mut m: WRun, c: WCode, at: u64, e: Env, files: Vec<File>, plugins: 
         if out.len() > 4000 { fail w_fail(c.ex[at].line, "this address is over 4000 characters") }
     }
     .Some(out)
+}
+
+/// Leaves out the plugin source that was used longest ago, never one of the current picture.
+fn WRun.make_room(mut m: WRun) -> bool {
+    let count: u64 = 0
+    let old: Option<u64> = .None
+    for i in 0..m.srcs.len() {
+        if m.srcs[i].owner == "" { continue }
+        count += 1
+        if m.srcs[i].drawn { continue }
+        if old is .Some(o) { if m.srcs[o].hold <= m.srcs[i].hold { continue } }
+        old = .Some(i)
+    }
+    if count < W_SOURCES { return true }
+    if old is .Some(o) { return m.srcs.try_remove(o) is .Some(_) }
+    false
 }
 
 fn w_source(owner: str, slot: u64, d: WDef) -> WSource {
@@ -442,7 +458,8 @@ fn w_web(mut m: WRun, c: WCode, n: u64, path: Vec<WStep>, e: Env, files: Vec<Fil
         at = m.srcs.len()
         for i in 0..m.srcs.len() { if m.srcs[i].slot == n && m.srcs[i].url == u && m.srcs[i].owner == c.name { at = i } }
         if at == m.srcs.len() {
-            if at >= W_SOURCES { fail w_fail(c.gets[n].line, "this asks more than $W_SOURCES different addresses at once") }
+            if !m.make_room() { fail w_fail(c.gets[n].line, "this asks more than $W_SOURCES different addresses at once") }
+            at = m.srcs.len()
             let s = w_source(c.name, n, c.gets[n])
             s.url = move u
             m.srcs.push(move s)
@@ -649,26 +666,21 @@ fn w_call(mut m: WRun, c: WCode, f: u64, args: Vec<WVal>, line: u64, e: Env, fil
             let width = w_whole(args[1], line, "the width")?
             if width > 400 || width < -400 { fail w_fail(line, "the width of pad is at most 400") }
             let s = w_show(args[0])
-            let left = width < 0
-            let want = (if left { 0 - width } else { width }).to_u64()
+            let after = width < 0
+            let want = (if after { 0 - width } else { width }).to_u64()
             let more = less(want, columns(s))
-            if args[0] is .Num(n) {
-                if !left {
-                    let digits = if n < 0 { s[1..s.len()].clone() } else { s.clone() }
-                    return .Text("${if n < 0 { "-" } else { "" }}${std.text.repeat("0", more)}$digits")
-                }
-            }
             let space = std.text.repeat(" ", more)
-            .Text(if left { "$space$s" } else { "$s$space" })
+            .Text(if after { "$s$space" } else { "$space$s" })
         }
         "clock" => {
             let format = w_words_of(args[0], f, line)?
             if format.len() > 200 { fail w_fail(line, "the format of clock is too long") }
-            m.clocked = std.num.max(m.clocked, if format.contains("SS") || format.contains("ss") { 2 } else { 1 })
+            m.clocked = true
             let zone = e.zone
             if args.len() > 1 {
                 let h = w_num(args[1], f, line)?
-                if h < -26 * W_ONE || h > 26 * W_ONE { fail w_fail(line, "the hours of clock go from -26 to 26") }
+                // Adding 24 is how a widget names tomorrow, so many days are fine.
+                if h < -90_000 * W_ONE || h > 90_000 * W_ONE { fail w_fail(line, "the hours of clock go from -90000 to 90000") }
                 zone = h * 60 / W_ONE
             }
             .Text(w_clock(format, w_date(w_seconds(e.utc), zone)))
@@ -759,6 +771,13 @@ fn w_edit(mut at: WVal, path: Vec<WStep>, k: u64, edit: WEdit) -> str {
     }
 }
 
+/// The lines an `if` leads to.
+fn w_side(mut m: WRun, c: WCode, id: u64, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) -> Vec<u64> fails { Mistake } {
+    if w_truth(w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?, c.st[id].line)? { return c.st[id].kids.clone() }
+    for k in c.st[id].elifs { if w_truth(w_ev(mut m, c, c.st[k].ex[0], e, files, plugins, deep + 1)?, c.st[k].line)? { return c.st[k].kids.clone() } }
+    c.st[id].other.clone()
+}
+
 fn w_exec(mut m: WRun, c: WCode, ids: Vec<u64>, e: Env, files: Vec<File>, plugins: Vec<Widget>, deep: u64) fails { Mistake } {
     let had = m.locals.len()
     for id in ids {
@@ -770,8 +789,8 @@ fn w_exec(mut m: WRun, c: WCode, ids: Vec<u64>, e: Env, files: Vec<File>, plugin
                 m.locals.push(move v)
             }
             .If => {
-                let yes = w_truth(w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?, line)?
-                w_exec(mut m, c, if yes { c.st[id].kids } else { c.st[id].other }, e, files, plugins, deep + 1)?
+                let side = w_side(mut m, c, id, e, files, plugins, deep)?
+                w_exec(mut m, c, side, e, files, plugins, deep + 1)?
             }
             .For => {
                 let xs = w_each(w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?, line)?
@@ -865,12 +884,11 @@ fn w_first_values(c: WCode) -> Vec<WVal> fails { Mistake } {
         let v = w_ev(mut m, c, d.ex, e, [], [], 0)?
         m.vars.push(move v)
     }
-    if w_state_text(c, m.vars).len() > W_STATE { fail w_fail(1, "the keeps start with more than 64 KB") }
     std.mem.take(mut m.vars)
 }
 
 /// One field to a line, so that two versions of a state can be compared.
-fn w_state_text(c: WCode, vars: Vec<WVal>) -> str {
+fn w_state_text(c: WCode, vars: Vec<WVal>, firsts: Vec<str>) -> str {
     if c.keeps.len() == 0 { return "" }
     let out = "{"
     for i in 0..c.keeps.len() {
@@ -879,8 +897,23 @@ fn w_state_text(c: WCode, vars: Vec<WVal>) -> str {
         out.push(": ")
         if i < vars.len() { w_write(mut out, vars[i]) } else { out.push("null") }
     }
-    out.push("\n}\n")
+    // No keep can have this name.
+    out.push(",\n\"#\": {")
+    for i in 0..std.num.min(c.keeps.len(), firsts.len()) {
+        if i > 0 { out.push(",") }
+        w_quote(mut out, c.keeps[i].name)
+        out.push(":")
+        w_quote(mut out, firsts[i])
+    }
+    out.push("}\n}\n")
     out
+}
+
+fn w_mark_of(v: WVal) -> str {
+    let s = ""
+    w_write(mut s, v)
+    let h = w_hash(s)
+    hex([(h >> 24 & 255).to_u8(), (h >> 16 & 255).to_u8(), (h >> 8 & 255).to_u8(), (h & 255).to_u8()], 4)
 }
 
 /// Which line block an event is: a named one with its values, or a timer.
@@ -897,7 +930,7 @@ fn w_happen(mut w: Widget, ids: Vec<u64>, args: Vec<WVal>, typed: str, e: Env, f
         let size: u64 = 0
         for v in w.run.vars { size += w_size(v).bytes }
         // The text can be several times the size only for odd characters.
-        if size > W_STATE / 8 { if w_state_text(w.code, w.run.vars).len() > W_STATE { bad = .Some(w_fail(if ids.len() > 0 { w.code.st[ids[0]].line } else { 1 }, "the keeps would hold more than 64 KB")) } }
+        if size > W_STATE / 8 { if w_state_text(w.code, w.run.vars, w.firsts).len() > W_STATE { bad = .Some(w_fail(if ids.len() > 0 { w.code.st[ids[0]].line } else { 1 }, "the keeps would hold more than 64 KB")) } }
     }
     if bad is .Some(x) {
         // An event that goes wrong changes nothing.

@@ -10,6 +10,8 @@ struct WItem {
     nums: Vec<i64>, dots: Vec<Vec<u32>>, on: bool
     event: str, args: Vec<WVal>, name: str
     kids: Vec<WItem>
+    /// Widths this row shares with the rows around it, so that they line up like a table.
+    cols: Vec<u64>
 }
 
 struct WControl { does: WDo, x: u64, y: u64, w: u64, event: str, args: Vec<WVal>, name: str }
@@ -38,7 +40,7 @@ const W_ITEMS: u64 = 400
 const W_ROWS: u64 = 600
 
 fn w_item(does: WDo) -> WItem {
-    WItem { does, role: "", chars: [], part: 0, nums: [], dots: [], on: false, event: "", args: [], name: "", kids: [] }
+    WItem { does, role: "", chars: [], part: 0, nums: [], dots: [], on: false, event: "", args: [], name: "", kids: [], cols: [] }
 }
 
 fn w_chars(s: str) -> Vec<u32> {
@@ -69,8 +71,8 @@ fn w_items(mut m: WRun, c: WCode, ids: Vec<u64>, e: Env, files: Vec<File>, plugi
             continue
         }
         if does == .If {
-            let yes = w_truth(w_ev(mut m, c, c.st[id].ex[0], e, files, plugins, deep + 1)?, line)?
-            out.append_move(w_items(mut m, c, if yes { c.st[id].kids } else { c.st[id].other }, e, files, plugins, deep + 1, mut count)?)
+            let side = w_side(mut m, c, id, e, files, plugins, deep)?
+            out.append_move(w_items(mut m, c, side, e, files, plugins, deep + 1, mut count)?)
             continue
         }
         if does == .For {
@@ -168,7 +170,7 @@ fn w_big_width(chars: Vec<u32>) -> u64 {
 fn w_scale(it: WItem, w: u64, mode: u64) -> u64 {
     let n = w_big_width(it.chars)
     if n == 0 || mode >= 6 || n > w { return 0 }
-    if mode <= 1 && n * 2 <= w { 2 } else { 1 }
+    if mode == 0 && n * 2 <= w { 2 } else { 1 }
 }
 
 /// Where each line of a wrapped text starts and ends.
@@ -209,8 +211,8 @@ fn w_wrap(chars: Vec<u32>, w: u64) -> Vec<(u64, u64)> {
     out
 }
 
-/// Rows an item takes at a width. The higher `mode`, the less room there is: 1 no air between
-/// things, 2 no double size, 3 no gaps, 4 at most two lines of text, 5 one line, 6 no large letters.
+/// Rows an item takes at a width. The higher `mode`, the less room there is: 1 no double size,
+/// 2 no air between things, 3 no gaps, 4 at most two lines of text, 5 one line, 6 no large letters.
 fn w_tall(it: WItem, w: u64, mode: u64) -> u64 {
     match it.does {
         .Say => {
@@ -226,7 +228,7 @@ fn w_tall(it: WItem, w: u64, mode: u64) -> u64 {
         .Spark => if mode <= 1 { 2 } else { 1 }
         .Dots => (it.dots.len() + 1) / 2
         .Row => {
-            let ws = w_share(it.kids, w, mode)
+            let ws = w_share(it.kids, it.cols, w, mode)
             let most: u64 = 0
             for i in 0..it.kids.len() { if ws[i] > 0 { most = std.num.max(most, w_tall(it.kids[i], ws[i], std.num.max(mode, 2))) } }
             most
@@ -240,14 +242,18 @@ fn w_control(it: WItem) -> bool {
     it.does == .Button || it.does == .Input || it.does == .Check
 }
 
+/// Nothing but buttons.
+fn w_keys(it: WItem) -> bool { it.does == .Button || it.does == .Row && it.kids.all({ k => k.does == .Button }) }
+
 /// A free row above an item, where two things would touch.
 fn w_air(items: Vec<WItem>, i: u64, w: u64, mode: u64) -> u64 {
-    if mode > 0 || i == 0 { return 0 }
+    if mode > 1 || i == 0 { return 0 }
     let a = items[i - 1]
     let b = items[i]
     if a.does == .Gap || b.does == .Gap || a.does == .Line || b.does == .Line { return 0 }
     let art = a.does == .Dots || b.does == .Dots || a.does == .Say && a.role == "big" && w_scale(a, w, mode) == 2
-    if art || w_control(a) != w_control(b) { 1 } else { 0 }
+    let keys = w_keys(a) && w_keys(b) || a.does == .Input && b.does != .Input && b.does != .Check
+    if art || keys || w_control(a) != w_control(b) { 1 } else { 0 }
 }
 
 /// The width an item would like, and whether it takes what is left over.
@@ -283,20 +289,23 @@ fn w_wish(it: WItem, mode: u64) -> (u64, bool) {
 fn w_between(a: WItem, b: WItem) -> u64 { if a.does == .Button && b.does == .Button { 1 } else { 2 } }
 
 /// Shares a width among things side by side. 0 means there was no room for one.
-fn w_share(kids: Vec<WItem>, w: u64, mode: u64) -> Vec<u64> {
+fn w_share(kids: Vec<WItem>, cols: Vec<u64>, w: u64, mode: u64) -> Vec<u64> {
     let ws: Vec<u64> = []
     let gaps: u64 = 0
     let all: u64 = 0
     let greedy: u64 = 0
     let buttons: u64 = 0
+    let arts: u64 = 0
     let widest: u64 = 0
     for i in 0..kids.len() {
-        let n = w_wish(kids[i], std.num.max(mode, 2))
+        let own = w_wish(kids[i], std.num.max(mode, 2))
+        let n = (if i < cols.len() { std.num.max(own.0, cols[i]) } else { own.0 }, own.1)
         ws.push(n.0)
         all += n.0
         widest = std.num.max(widest, n.0)
         if n.1 { greedy += 1 }
         if kids[i].does == .Button { buttons += 1 }
+        if kids[i].does == .Dots { arts += 1 }
         if i > 0 { gaps += w_between(kids[i - 1], kids[i]) }
     }
     let n = kids.len()
@@ -357,18 +366,45 @@ fn w_share(kids: Vec<WItem>, w: u64, mode: u64) -> Vec<u64> {
         }
         return ws
     }
-    if buttons == n { return ws }
+    if buttons == n || arts == n { return ws }
     if buttons == 0 && widest * n <= room {
         // Even columns, so that rows below each other line up.
         for i in 0..n { ws[i] = room / n + (if i < room % n { 1 } else { 0 }) }
         return ws
     }
+    // What is left goes to the longest text, so buttons and short things keep to the sides.
+    let long = n
     for i in 0..n {
         if kids[i].does == .Button || kids[i].does == .Gap { continue }
-        ws[i] += left
-        break
+        if long < n { if ws[i] <= ws[long] { continue } }
+        long = i
     }
+    if long < n { ws[long] += left }
     ws
+}
+
+/// Gives rows of the same make that follow each other the same columns.
+fn w_table(mut items: Vec<WItem>) {
+    let from: u64 = 0
+    while from < items.len() {
+        let to = from + 1
+        if items[from].does == .Row {
+            let cols: Vec<u64> = []
+            for k in items[from].kids { cols.push(w_wish(k, 2).0) }
+            while to < items.len() && w_alike(items[from], items[to]) {
+                for i in 0..cols.len() { cols[i] = std.num.max(cols[i], w_wish(items[to].kids[i], 2).0) }
+                to += 1
+            }
+            if to > from + 1 { for i in from..to { items[i].cols = cols.clone() } }
+        }
+        from = to
+    }
+}
+
+fn w_alike(a: WItem, b: WItem) -> bool {
+    if a.does != b.does || a.kids.len() != b.kids.len() { return false }
+    for i in 0..a.kids.len() { if a.kids[i].does != b.kids[i].does { return false } }
+    true
 }
 
 fn w_role(role: str, t: Theme) -> u32 {
@@ -563,16 +599,17 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             }
         }
         .Row => {
-            let ws = w_share(it.kids, w, mode)
+            let ws = w_share(it.kids, it.cols, w, mode)
             let at = x
+            let art = it.kids.any({ k => k.does == .Dots || k.role == "big" })
             let inner = std.num.max(mode, 2)
             for i in 0..it.kids.len() {
                 if i > 0 { at += w_between(it.kids[i - 1], it.kids[i]) }
                 if ws[i] == 0 { continue }
                 let own = std.num.min(w_tall(it.kids[i], ws[i], inner), h)
-                // Low things stand in the middle beside tall ones.
+                // Low things stand in the middle beside a picture, and at the top beside long text.
                 let grows = it.kids[i].does == .Spark
-                let down = if grows { 0 } else { (h - own) / 2 }
+                let down = if grows || !art { 0 } else { (h - own) / 2 }
                 w_paint(mut g, mut v, it.kids[i], at, y + down, ws[i], if grows { h } else { own }, inner)
                 at += ws[i]
             }
@@ -591,7 +628,8 @@ fn WView.field(mut v: WView, name: str) -> u64 {
 fn w_margin(w: u64) -> u64 { if w >= 12 { 1 } else { 0 } }
 
 /// Gives every item its room on a canvas as tall as it needs, and finds the controls.
-fn w_layout(mut v: WView, items: Vec<WItem>) -> Grid {
+fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
+    w_table(mut items)
     let w = v.at.w - 2 * w_margin(v.at.w)
     let h = v.at.h
     let mode: u64 = 0
@@ -642,7 +680,7 @@ fn w_arrange(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>) -> G
     let items: Vec<WItem> = []
     if w.hurt != 2 {
         w.run.fresh(w.code)
-        w.run.clocked = 0
+        w.run.clocked = false
         w.run.seen = []
         w.run.drawing = true
         for s in mut w.run.srcs { s.drawn = false }
@@ -671,7 +709,7 @@ fn w_arrange(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>) -> G
         items = [w_say("bad", "✗ ${w.name} stopped"), w_say("text", w.fault)]
         if w.hurt == 2 { items.push(w_say("dim", "tap to go on")) }
     }
-    let g = w_layout(mut w.view, items)
+    let g = w_layout(mut w.view, mut items)
     let n = w.view.controls.len()
     if w.view.focus >= n { w.view.focus = less(n, 1) }
     let h = w.view.at.h
@@ -711,10 +749,7 @@ fn w_draw(mut w: Widget, mut g: Grid, r: Rect, t: Theme, on: bool, e: Env, files
 
 /// True when a clock or a file in the last picture has moved on.
 fn w_aged(w: Widget, e: Env, files: Vec<File>) -> bool {
-    let secs = w_seconds(e.utc)
-    if w.run.clocked > 0 && w.view.zone != e.zone { return true }
-    if w.run.clocked == 2 && secs != w.view.secs { return true }
-    if w.run.clocked == 1 && secs / 60 != w.view.secs / 60 { return true }
+    if w.run.clocked && (w_seconds(e.utc) != w.view.secs || w.view.zone != e.zone) { return true }
     for s in w.run.seen { if w_file_hash(files, s.path) != s.hash { return true } }
     false
 }
@@ -815,10 +850,10 @@ fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Wid
             let typed = ""
             let was = w.view.fields[f].chars.clone()
             for c in was { typed.push_scalar(c) }
-            // Nothing typed is nothing sent.
-            if typed.trim().len() == 0 { return true }
             w.view.fields[f].chars = []
             w.view.fields[f].caret = 0
+            // Nothing typed is nothing sent.
+            if typed.trim().len() == 0 { return true }
             w_press(mut w, i, typed.trim().clone(), e, files, plugins, mut out)
             // What was typed is not lost when the event goes wrong.
             if w.hurt == 2 {
