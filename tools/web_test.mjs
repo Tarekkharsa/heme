@@ -125,6 +125,28 @@ async function tomorrow() {
   await p.type('show me tomorrow\n'); check('also on a phone', await shows('Tomorrow', '9:10 Call the dentist', 'next day'), await p.js('heme.text()')); await sleep(1200); await p.shot('tomorrow-phone')
   await p.view(200, 200, 2, true); await sleep(1500); await p.shot('tomorrow-watch')
 }
+// One list shared between two people, each in a browser of their own with the real kernel, through a hub.
+async function shared() {
+  const hub = await startHub({ pages: { '/': `${root}/out/heme.html` } }), home = `http://heme.test:${hub.port}/`
+  const text = async p => (await p.js('heme.text()')) ?? '', shows = (p, ...s) => until(async () => { const t = await text(p); return s.every(x => t.includes(x)) }, 10000)
+  const tom = await openPage(await context(), home), anna = await openPage(await context(), home)
+  await tom.type('a shopping list with milk and eggs\n'); await shows(tom, 'not kept yet'); await sleep(300); await tom.type('y'); await until(async () => !(await text(tom)).includes('not kept yet'))
+  await tom.type('share my shopping list with Anna\n'); check('sharing one thing asks first', await shows(tom, 'share shopping with Anna?', 'Nothing else of yours'), await text(tom)); await sleep(600); await tom.shot('share-ask')
+  await tom.type('y'); check('and gives a link with its picture', await shows(tom, 'the link for Anna', '#share-', '▀'.repeat(20)), await text(tom)); await sleep(800); await tom.shot('share-link')
+  // The link is broken over rows, with the picture beside it.
+  const rows = (await text(tom)).split('\n'), at = rows.findIndex(r => r.includes('#share-')), from = rows[at]?.indexOf('http') ?? 0
+  let link = rows[at]?.slice(from).match(/^\S+/)?.[0] ?? ''
+  for (const r of rows.slice(at + 1)) { const m = r.slice(from).match(/^([0-9A-Z-]+)(\s|$)/); if (!m) break; link += m[1] }
+  await tom.type('y')
+  await anna.type(link + '\n'); check('the other person reads who shares what before it is theirs', await shows(anna, 'take shopping?', 'shares it with you', 'Nothing else of yours'), await text(anna)); await sleep(800); await anna.shot('share-take')
+  await anna.type('y'); check('a yes puts it on their page, with the sign that it is shared', await shows(anna, 'Milk', 'Eggs', '∞'), await text(anna)); await sleep(1000); await anna.shot('shared')
+  await tom.type('who sees my shopping list\n'); check('who sees this', await shows(tom, 'You share it with Anna.', 'on now'), await text(tom)); await sleep(600); await tom.shot('share-who'); await tom.type('n')
+  await anna.view(390, 844, 3, true); check('on a phone', await shows(anna, 'Milk', '∞'), await text(anna)); await sleep(1000); await anna.shot('shared-phone')
+  await anna.view(200, 200, 2, true); await sleep(1500); await anna.shot('shared-watch')
+  await tom.type('stop sharing the shopping list\n'); check('stopping says what it cannot undo', await shows(tom, 'stop sharing shopping?', 'stays there'), await text(tom)); await sleep(600); await tom.shot('share-stop')
+  await tom.type('y'); check('and the sign is gone', await until(async () => !(await text(tom)).includes('∞')), await text(tom))
+  hub.close?.()
+}
 async function served() {
   const events = [], hub = await startHub({ pages: { '/': `${root}/out/fake/heme.html` }, say: e => events.push(e) })
   const other = await startHub({ say: e => events.push(e) }) // another origin
@@ -348,6 +370,6 @@ function filter() {
 }
 
 filter()
-for (const [i, r] of (await Promise.allSettled([real(), reminder(), served(), tomorrow()])).entries()) if (r.status === 'rejected') check(['real', 'reminder', 'served', 'tomorrow'][i], false, r.reason.stack)
+for (const [i, r] of (await Promise.allSettled([real(), reminder(), served(), tomorrow(), shared()])).entries()) if (r.status === 'rejected') check(['real', 'reminder', 'served', 'tomorrow', 'shared'][i], false, r.reason.stack)
 check('no page errors', errors.length === 0, errors.join('\n'))
 ws.close(); chrome.kill(); await sleep(300); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (lacking.length) console.log('note: the policy in hub/conn.blood still lacks', lacking.join(' and ')); console.log('failed:', bad); process.exit(bad ? 1 : 0)
