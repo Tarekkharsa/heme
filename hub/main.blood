@@ -157,7 +157,8 @@ priv fn Hub.read(mut h: Hub, i: u64) needs { std.sys.Net, std.sys.Poll } {
     }
 }
 
-/// A frame from client `i`: the first one names its room, the others go to everyone else there.
+/// A frame from client `i`: the first one names its room, the others go to everyone else there, or to
+/// another room that they name.
 priv fn Hub.take(mut h: Hub, i: u64, frame: Vec<u8>) {
     if h.conns[i].room.len() == 0 {
         let hello = frame.len() == HELLO.len() + ROOM && std.slice.eq(frame.view_of()[..HELLO.len()], HELLO)
@@ -171,9 +172,29 @@ priv fn Hub.take(mut h: Hub, i: u64, frame: Vec<u8>) {
         }
         return
     }
-    let room = h.conns[i].room.clone()
+    let head = ALSO.len() + 1
+    match also(frame) {
+        .None => h.pass(i, h.conns[i].room.clone(), frame),
+        .Some(op) => {
+            let room: Vec<u8> = frame.slice(head, head + ROOM)
+            if op == '>' {
+                // Only who is in a room may speak in it.
+                if h.conns[i].in_also(room) { h.pass(i, room, frame.view_of()[head + ROOM..]) }
+            } else {
+                let said = h.conns[i].set_also(op, room)
+                if said != 0 { h.conns[i].push(also_frame(said, room, [])) }
+            }
+        }
+    }
+}
+
+/// Gives a frame of client `i` to everyone else in `room`: as it is where that is their first room, and
+/// with the room's name in front where it is one of their others.
+priv fn Hub.pass(mut h: Hub, i: u64, room: Vec<u8>, frame: [u8]) {
     for j in 0..h.conns.len() {
-        if j != i && h.conns[j].joined() && h.conns[j].room == room { h.conns[j].push(frame) }
+        if j == i || !h.conns[j].joined() { continue }
+        if h.conns[j].room == room { h.conns[j].push(frame) }
+        else if h.conns[j].in_also(room) && frame.len() + ALSO.len() + 1 + ROOM <= FRAME { h.conns[j].push(also_frame('<', room, frame)) }
     }
 }
 

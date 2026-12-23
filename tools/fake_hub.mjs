@@ -24,10 +24,10 @@ for (const [rule, source, why] of [['script-src', 'blob:', 'the microphone'], ['
 export const sum = b => { let h = 2166136261; for (const v of b) h = Math.imul(h ^ v, 16777619) >>> 0; return h }
 export const pattern = (size, k = 0) => Buffer.from(Uint8Array.from({ length: size }, (_, i) => k * 7 + i * 31 + (i >> 8)))
 
-export function startHub({ pages = {}, say = () => {} } = {}) {
+export function startHub({ pages = {}, say = () => {}, old = false } = {}) {
   const clients = new Set(), sockets = new Set(); let refusing = false, count = 0
   const join = (kind, write, end) => {
-    const c = { id: ++count, kind, room: null, write, end }
+    const c = { id: ++count, kind, room: null, more: new Set(), write, end }
     clients.add(c); say({ open: c.id, kind }); return c
   }
   const gone = c => { if (clients.delete(c)) say({ close: c.id }) }
@@ -35,7 +35,19 @@ export function startHub({ pages = {}, say = () => {} } = {}) {
     say({ frame: c.id, size: b.length, sum: sum(b), text: b.subarray(0, 60).toString('latin1') })
     if (b.length > FRAME) return c.end()
     if (c.room === null) { if (b.length !== 37 || b.subarray(0, 5).toString() !== 'HEME1') return c.end(); c.room = b.toString('hex'); return }
-    for (const o of clients) if (o !== c && o.room === c.room) o.write(b)
+    // Other rooms on the same connection, as the real hub has them: docs/SHARING.md. `old` makes this the hub of before.
+    const op = !old && b.length >= 38 && b.subarray(0, 5).toString() === 'HEME2' ? String.fromCharCode(b[5]) : '', name = b.subarray(6, 38)
+    const room = 'HEME1' + name.toString('latin1'), also = (o, r) => Buffer.concat([Buffer.from('HEME2' + o), r])
+    if ((op === '+' || op === '-') && b.length === 38) {
+      const key = Buffer.from(room, 'latin1').toString('hex')
+      if (op === '-') return void c.more.delete(key)
+      const fine = key !== c.room && (c.more.has(key) || c.more.size < 32)
+      if (fine) c.more.add(key)
+      return c.write(also(fine ? '=' : '!', name))
+    }
+    const to = op === '>' ? Buffer.from(room, 'latin1').toString('hex') : c.room, body = op === '>' ? b.subarray(38) : b
+    if (op === '>' && !c.more.has(to)) return
+    for (const o of clients) if (o !== c) { if (o.room === to) o.write(body); else if (o.more.has(to)) o.write(Buffer.concat([also('<', name), body])) }
   }
 
   const raw = socket => {

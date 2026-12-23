@@ -206,6 +206,36 @@ await test('64 clients and no more', async ({ web, raw, room }) => {
   all.pop().close(); await sleep(100);
   await meet(web(room), all[0]);
 });
+await test('one connection in several rooms, and each room hears only its own', async ({ web, raw, room }) => {
+  const shared = randomBytes(32), other = randomBytes(32), also = (op, r, rest = '') => Buffer.concat([Buffer.from('HEME2' + op), r, Buffer.from(rest)]);
+  // Two circles, each with two devices. One device of each is in the shared room too.
+  const [a1, a2] = await meet(web(room), raw(room)), [b1, b2] = await meet(raw(other), web(other));
+  a1.send(also('+', shared)); same(await a1.next('a yes'), also('=', shared), 'a1 is told that it is in');
+  b1.send(also('+', shared)); same(await b1.next('a yes'), also('=', shared), 'b1 too, over the raw pipe');
+  a1.send(also('+', shared)); same(await a1.next(), also('=', shared), 'asking twice is fine');
+  a1.send(also('+', room)); same(await a1.next(), also('!', room), 'its own first room is not another one');
+  a1.send(also('>', shared, 'for the two of us'));
+  same(await b1.next('the shared frame'), also('<', shared, 'for the two of us'), 'it comes with the name of its room');
+  b1.send(also('>', shared, 'and back')); same(await a1.next(), also('<', shared, 'and back'), 'and back');
+  // What belongs to a circle stays in it, and the shared room reaches nobody else there.
+  a1.send(Buffer.from('circle a')); same(await a2.next(), Buffer.from('circle a'), 'a2 hears its circle');
+  b1.send(Buffer.from('circle b')); same(await b2.next(), Buffer.from('circle b'), 'b2 hears its circle');
+  await sleep(150);
+  ok(a1.got.length + a2.got.length + b1.got.length + b2.got.length === 0, 'a frame went to a room it was not for');
+  // Whoever is not in a room can't speak into it, and a room that is left is silent.
+  a2.send(also('>', shared, 'let me in')); a2.send(also('>', other, 'or here')); await sleep(150);
+  ok(a1.got.length + b1.got.length + b2.got.length === 0, 'a stranger spoke into a room');
+  b1.send(also('-', shared)); await sleep(50);
+  a1.send(also('>', shared, 'anybody?')); b1.send(also('>', shared, 'after leaving')); await sleep(150);
+  ok(a1.got.length + b1.got.length === 0, 'a room that was left still passes frames');
+  // Thirty-two others and no more. A device whose first room is the shared one gets its frames bare.
+  for (let i = 0; i < 31; i++) a1.send(also('+', randomBytes(32)));
+  for (let i = 0; i < 31; i++) ok((await a1.next())[5] === 0x3d, 'one of 32 was refused');
+  const one = randomBytes(32); a1.send(also('+', one)); same(await a1.next(), also('!', one), 'the 34th room');
+  const [lone] = await meet(web(shared));
+  a1.send(also('>', shared, 'bare')); same(await lone.next(), Buffer.from('bare'), 'a first room gets frames as they are');
+  lone.send(Buffer.from('sealed')); same(await a1.next(), also('<', shared, 'sealed'), 'and what it says is named for the others');
+});
 await test('a client that never says anything makes way', async ({ web, room }) => {
   const idle = Array.from({ length: 140 }, () => { const s = net.connect(port, '127.0.0.1'); s.on('error', () => {}); return s; });
   await sleep(200);

@@ -8,6 +8,9 @@ pub const HEAD: u64 = 16384
 pub const HELLO: [u8; 5] = b"HEME1"
 pub const RAW: [u8; 6] = b"HEME1\n"
 pub const ROOM: u64 = 32
+/// A connection can be in more rooms than its first: docs/SHARING.md, "Rooms".
+pub const ALSO: [u8; 5] = b"HEME2"
+pub const ROOMS: u64 = 32
 
 /// What the page may do: run its own inline script, compile the kernel and connect out (widgets
 /// ask the web, and the hub may be another machine). Nobody may frame it.
@@ -22,6 +25,8 @@ pub struct Conn {
     kind: Kind = .New
     /// Empty until the first frame names it.
     room: Vec<u8> = []
+    /// The rooms it is in besides. Their frames come and go with the room's name in front.
+    more: Vec<Vec<u8>> = []
     inbox: std.bytes.Bytes = std.bytes.Bytes.new()
     /// How much of `inbox` has been taken.
     at: u64 = 0
@@ -48,6 +53,44 @@ pub struct Conn {
 }
 
 pub fn Conn.joined(c: Conn) -> bool { !c.ending && !c.dead && c.room.len() > 0 }
+
+/// What a frame about another room asks: `+` to be in it, `-` to leave it, `>` to pass on what follows.
+/// `.None` for every other frame, which belongs to the first room.
+pub fn also(frame: [u8]) -> Option<u8> {
+    let n = ALSO.len()
+    if frame.len() < n + 1 + ROOM || !std.slice.eq(frame[..n], ALSO) { return .None }
+    let op = frame[n]
+    if op == '>' || (op == '+' || op == '-') && frame.len() == n + 1 + ROOM { .Some(op) } else { .None }
+}
+
+/// A frame for the client itself, or one that came from another room: `HEME2`, what it is, the room and the rest.
+pub fn also_frame(op: u8, room: [u8], rest: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(ALSO.len() + 1 + room.len() + rest.len())
+    out.push_bytes(ALSO)
+    out.push(op)
+    out.push_bytes(room)
+    out.push_bytes(rest)
+    out
+}
+
+pub fn Conn.in_also(c: Conn, room: [u8]) -> bool {
+    for r in c.more { if std.slice.eq(r.view_of(), room) { return true } }
+    false
+}
+
+/// Joins or leaves another room. Answers what to tell the client: `=` it is in, `!` it has too many, 0 nothing.
+pub fn Conn.set_also(mut c: Conn, op: u8, room: [u8]) -> u8 {
+    if op == '-' {
+        c.more.retain { r => !std.slice.eq(r.view_of(), room) }
+        return 0
+    }
+    // Its first room is not another one, and frames for it would come twice.
+    if std.slice.eq(c.room.view_of(), room) { return '!' }
+    if c.in_also(room) { return '=' }
+    if c.more.len() >= ROOMS { return '!' }
+    c.more.push(room.to_vec())
+    '='
+}
 
 /// The next whole frame, or `.None` when more bytes are needed or the connection is ending.
 pub fn Conn.next(mut c: Conn, page: u64) -> Option<Vec<u8>> {
