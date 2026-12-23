@@ -13,8 +13,13 @@ __asm__(".text\n.globl __chkstk\n__chkstk:\n"
   "lsl x16,x15,#4\nmov x17,sp\n1:\nsub x17,x17,#4096\nsubs x16,x16,#4096\nldr xzr,[x17]\nb.gt 1b\nret\n");
 #endif
 
-/* Tells Windows, before anything of this program runs, to load libraries from its own folder only. */
-__attribute__((used)) const IMAGE_LOAD_CONFIG_DIRECTORY64 _load_config_used = {.Size = sizeof(IMAGE_LOAD_CONFIG_DIRECTORY64), .DependentLoadFlags = 0x800};
+/* Windows writes a random number over this one before the program starts, and refuses a program for
+   Windows 10 that has none. Every function with a buffer checks it before it returns. */
+uintptr_t __stack_chk_guard = 0x00002B992DDFA232;
+__attribute__((noreturn)) void __stack_chk_fail(void) { __fastfail(2); }
+/* The second line: libraries are loaded from Windows' own folder only, also before anything here runs. */
+__attribute__((used)) const IMAGE_LOAD_CONFIG_DIRECTORY64 _load_config_used = {.Size = sizeof(IMAGE_LOAD_CONFIG_DIRECTORY64), .SecurityCookie = (ULONGLONG)&__stack_chk_guard,
+  .DependentLoadFlags = 0x800};
 
 void* take(size_t n) {
   void* p = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n ? n : 1);

@@ -238,8 +238,9 @@ class Page(http.server.BaseHTTPRequestHandler):
 # --- the real kernel ---
 def real():
     r = subprocess.run([REAL, "--selftest"], capture_output=True, text=True, timeout=120); got = re.search(r"HEME selftest ([0-9a-f]{16}) in (\d+) ms", r.stdout); check("computes what node computes" + (f" ({got[2]} ms)" if got else ""), got and got[1] == HASH and r.returncode == 0, (r, HASH))
+    if r.returncode > 0xC0000000: print("it does not even start"); sys.exit(1)
     r = subprocess.run([REAL, "--help"], capture_output=True, text=True); check("--help", r.returncode == 0 and "--quiet" in r.stdout, r); r = subprocess.run([REAL, "--nonsense"], capture_output=True, text=True); check("an unknown option is an error", r.returncode == 2, r)
-    led = f"{d}\\real"; h = Heme(exe=REAL, ledger=led); check("opens a window", h.w and u.IsWindowVisible(h.w)); front(h.w); time.sleep(1); shot = picture(h.w, "real-start"); check("and paints", colours(shot) > 20, colours(shot)); picture(None, "real-start-screen")
+    led = f"{d}\\real"; h = Heme(exe=REAL, ledger=led); check("opens a window", h.w and until(lambda: u.IsWindowVisible(h.w))); front(h.w); time.sleep(1); shot = picture(h.w, "real-start"); check("and paints", colours(shot) > 20, colours(shot)); picture(None, "real-start-screen")
     has = lambda s: until(lambda: s in unseal(led)); h.key(13); time.sleep(0.4); h.order("write notes/keep.txt remember me"); check("typing reaches the ledger", has(b"remember me"), unseal(led)[-500:])
     h.order("cat notes/keep.txt"); time.sleep(0.6); after = picture(h.w, "real-typed"); check("the picture changed", after[2] != shot[2])
     raw = read(led); check("the ledger is sealed on the disk", raw[:8] == b"HEMEWIN1" and b"remember me" not in raw and b"notes/keep" not in raw)
@@ -247,7 +248,7 @@ def real():
     cpu = lambda: (lambda t: (k.GetProcessTimes(o, *[C.byref(v) for v in t]), sum((v.dwHighDateTime << 32 | v.dwLowDateTime) for v in t[2:]) / 1e7)[1])([W.FILETIME() for _ in range(4)]); o = P(k.OpenProcess(0x1000, False, h.pid)); time.sleep(1); was = cpu(); time.sleep(4); used = cpu() - was; check(f"rests when nothing moves ({used / 4 * 100:.1f}% of a core)", used < 0.6)
     u.ShowWindow(h.w, 6); time.sleep(0.6); was = cpu(); time.sleep(3); used = cpu() - was; check(f"and minimised ({used / 3 * 100:.1f}%)", used < 0.4); u.ShowWindow(h.w, 9); time.sleep(0.5)
     check("closes cleanly", h.end() == 0); h = Heme(exe=REAL, ledger=led); h.key(13); time.sleep(0.4); h.order("cat notes/keep.txt"); time.sleep(0.6); picture(h.w, "real-again"); check("remembers after a restart", b"remember me" in unseal(led) and b"still here" in unseal(led))
-    h.order("write notes/third.txt before the kill"); has(b"before the kill"); h.kill(); h = Heme(exe=REAL, ledger=led); check("starts after being killed", h.w and b"before the kill" in unseal(led) and u.IsWindowVisible(h.w))
+    h.order("write notes/third.txt before the kill"); has(b"before the kill"); h.kill(); h = Heme(exe=REAL, ledger=led); check("starts after being killed", h.w and b"before the kill" in unseal(led) and until(lambda: u.IsWindowVisible(h.w)))
     u.SendMessageW(h.w, 0x104, 13, 1 << 29); time.sleep(0.8); r = W.RECT(); u.GetWindowRect(h.w, C.byref(r)); check("Alt+Enter takes the whole screen", (r.left, r.top, r.right, r.bottom) == (0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1)), (r.left, r.top, r.right, r.bottom)); picture(None, "real-full"); u.SendMessageW(h.w, 0x100, 0x7A, 1); time.sleep(0.4); u.GetWindowRect(h.w, C.byref(r)); check("F11 gives it back", (r.right, r.bottom) != (u.GetSystemMetrics(0), u.GetSystemMetrics(1)))
     h.key(13); time.sleep(0.4); h.order("off"); check("switching off ends it", h.wait() == 0)
 
