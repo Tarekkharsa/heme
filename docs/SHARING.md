@@ -1,3 +1,8 @@
+# Sharing
+
+Two things are called sharing here. [Lending](#what-one-device-can-lend-another) is between the devices of one person. [A shared thing](#one-thing-shared-with-another-person)
+is between two people, and is the only way anything leaves a circle.
+
 # What one device can lend another
 
 A research note from December 2026: which parts of its hardware a device can honestly lend another one today, how, and what each system forbids.
@@ -76,3 +81,107 @@ What Heme can do is spend less: let the device on a cable do the work of the one
 3. **The phone's position for the computer.** Small: a few bytes a minute, after a yes on the phone, handed to GeoClue on the computer. Maps, weather and the time zone then fit.
 
 Not worth it now: a hotspot from the phone (forbidden), a whole phone's traffic over another device (a VPN app of its own, with all its duties), and lending the processor for anything (single jobs, as now, are easier to make safe).
+
+# One thing, shared with another person
+
+A circle is the devices of one person. "Share my shopping list with Anna" lets one widget, and only that, live in two circles at once. The code is `core/share*.blood`;
+the circle's own code (`core/link*.blood`) does the sealing and the merging, and `docs/CIRCLE.md` says what that is worth.
+
+## What the two people see
+
+- **"Share my shopping list with Anna"** shows a link and its picture to scan, like an invitation. It is the key to that one thing: whoever opens it can take part.
+  Give it to Anna herself.
+- **Anna opens it** on any of her devices, in her own circle or in none (it then starts one, of this one device). A card says who shares what and what the
+  thing may do there. One touch puts it on her page. Until that touch nothing is written, run or shown.
+- **Both change the same list.** A change is on the other's screen within a second or two. Changes made apart are merged when the two meet again: a list keeps
+  what both added and loses what either took out; of a single value that both changed, the later one counts.
+- **Each person's other devices have it too**, because the widget and what it holds are files of their circle.
+- **"Who sees this"** names who a thing is shared with and which of their devices have come for it. A shared widget wears a small sign.
+- **"Stop sharing the shopping list"**, by either of them, ends it for both. Each keeps the thing as it was at that moment, and it goes on working alone.
+- **A change to the widget itself** is never taken by itself. It appears on the other side as a card that one touch accepts, with what it would newly be allowed.
+
+## Rooms
+
+A body holds one connection to a hub, and until now that meant one room. A shared thing needs a room that both circles can reach, so **a connection can now be
+in several rooms** (`hub/`, `hub-cloud/`). No body changes: it passes frames as before, and the kernel does the rest.
+
+After the first frame, a client may send frames that begin with `HEME2` and one more byte:
+
+| From the client | Meaning |
+| --- | --- |
+| `HEME2+` room | be in this room too. The hub answers `HEME2=` room, or `HEME2!` room when that is one too many (32) |
+| `HEME2-` room | no longer |
+| `HEME2>` room frame | pass `frame` to everyone else in that room |
+
+A client that is in a room this way gets its frames as `HEME2<` room frame. Frames without `HEME2` go to and come from the first room, as ever.
+The hub stays blind: a room is 32 bytes that mean nothing to it, and every frame is sealed with a key it never sees.
+
+- **An old hub** passes `HEME2+` on to the circle like any frame, where it is ignored, and never answers `HEME2=`. After six seconds the kernel says that this
+  meeting place is too old to share with other people, and tries again at the next connection. The circle itself works as before.
+- **An old kernel** reads a share link as a damaged invitation and says so. It can't mistake it for a circle: the code has another length and another check.
+- **Both circles must meet at the same hub**, since a body dials one. A device whose circle meets somewhere else says that, and takes nothing.
+
+## Keys
+
+Nothing here is new cryptography, and none of it is audited: see the warning in `docs/CIRCLE.md`.
+
+- Each shared thing has a secret of its own, 32 random bytes, made on the device where sharing was asked for. It has nothing to do with either circle's secret.
+- The link is `http://HOST:PORT/#share-CODE`: the secret and three check bytes in the letters of an invitation, 61 letters with the word in front.
+- `ring = HKDF-Extract("heme share", secret)`. From it come the thing's name among a person's own devices (`HKDF-Expand(ring, "heme share 1 id")`, 8 bytes) and the
+  secret of a small circle of its own (`"heme share 1 link"`). That circle is a `Link` like the large one: its own room name, session keys, proof of freshness and
+  file versions. So a frame for one shared thing can't be opened, replayed or answered in another, or in either circle.
+- A device takes a new id for each shared thing, so nothing ties its ids together except the connection they arrive on.
+
+## What travels
+
+The small circle is **narrow**. It knows four files and no others, and understands no questions and no keys:
+
+| File | Holds |
+| --- | --- |
+| `source` | the widget's text |
+| `state` | what it remembers |
+| `about` | its name, and what the two call each other. Written once, by the one who shares |
+| `end` | exists once somebody stopped it |
+
+- A listing or a piece for any other path is dropped before anything is looked up. Borrowing the net, a model, ears, a voice or hands, a shelf, a browser and
+  steering are questions and keys, and a narrow circle throws those away unread. There is no way to name a file, a device or a deed of either circle through it.
+- The four files live in a small store beside the real one. `state` is copied to and from the widget's own file. `source` is only ever *compared* with it.
+- The names differ: Anna may have a shopping list already, and hers gets another name.
+
+## A thing from somebody else
+
+- **It runs only after a yes at the device**, by its own keys, mouse or screen: not by keys that arrive by steering, words, a voice or an agent.
+- **It may ask for less than a widget of your own.** A widget that reads or writes files, talks to an agent, uses a plugin or runs an engine can't be shared and can't
+  be taken, and a change that adds one of those is refused. What it remembers goes to the other person, so reading a file would be sending it. The net is allowed,
+  named on the card, because it is the widget's own business and not a way into the circle.
+- **A changed source needs a new yes there.** Until then each side runs the text it agreed to, on the same state.
+- **What it holds is text from outside**, on both sides and always: it is left out of what a model is told, and an agent that has read it must ask for everything.
+- **Names are claims.** "Tarek" on the card is what the link's holder wrote. The link is the proof, so it matters who handed it over.
+
+## Stopping
+
+Stopping writes `end`, which every device of both people takes as the last word, and the secret is forgotten. For thirty days the devices still tell `end` to
+latecomers, and nothing else.
+
+What stopping can't undo, and the screen says so:
+
+- The other person keeps the thing as it was, with everything that was ever in it.
+- Whoever has the link can go on using it with others who have it. Nothing of yours gets there any more.
+- A device of yours that was switched off when you stopped may send what it changed meanwhile when it returns, if it comes back before it hears from your others.
+
+## Who can do what
+
+**Somebody who has the link**, whether the one it was meant for or not, before it is stopped:
+- can read and change what the thing holds, and offer a change of the widget, which needs a yes. That is all of it: the two circles' secrets, files, devices and
+  deeds are not reachable, because the small circle has no message that names them.
+- sees the devices that come for it: their names for this thing, when they are there, and how often it changes.
+- can fill the state up to its limit (64 KB), ring you if the widget rings, and write text meant to fool a reader or a model. It is shown as data and marked as from outside.
+- can't make the thing do more than its card said, on a device that didn't say yes.
+
+**One of the two people** can do all of that, and stop it. Neither can prove to a third who wrote what: both hold the same key.
+
+**The hub** learns one more thing than before: which connections are in a shared room together, so which circles share something, how often and how much. It still reads nothing.
+
+**Not covered:** a person who took the thing and is then put out of it keeps the key. Stopping ends it for everybody, and sharing again with the others makes a new link.
+Somebody who gets a device gets its shared things with it.
+
