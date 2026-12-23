@@ -36,7 +36,7 @@ final class Front: ObservableObject {
         if KernelHost.hasLock { powers |= KernelHost.LOCK }
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { host = nil; return }
         do {
-            let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMode, appropriateFor: nil, create: true)
+            let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             // The tests that press real buttons start with their own empty folder: -HemeFolder NAME.
             let folder = UserDefaults.standard.string(forKey: "HemeFolder") ?? "Heme"
             var setup = KernelHost.Setup(ledger: try Ledger(folder: base.appendingPathComponent(folder, isDirectory: true)), name: device, powers: powers, most: most)

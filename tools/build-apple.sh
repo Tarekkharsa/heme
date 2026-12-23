@@ -42,14 +42,27 @@ build() {
   run "build-$1" xcodebuild build -project $project -scheme "$2" -destination "$3" -configuration Release -derivedDataPath $at/release CODE_SIGNING_ALLOWED=NO
 }
 
+# The id of a simulator, on the newest system there is. A machine that just started needs a while to
+# find any.
+simulator() {
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    id=$(xcrun simctl list devices available -j | python3 -c '
+import json, re, sys
+found = [([int(n) for n in re.findall("[0-9]+", system)], d["udid"]) for system, all in json.load(sys.stdin)["devices"].items() for d in all if d["name"] == sys.argv[1]]
+print(max(found)[1] if found else "")' "$1") && [ -n "$id" ] && { echo "$id"; return 0; }
+    sleep 10
+  done
+  echo "there is no simulator called $1" >&2; xcrun simctl list devices >&2; return 1
+}
+
 check() {
   scheme=Heme; more=
   case $1 in
     mac) to="platform=macOS" ;;
     standin) to="platform=macOS"; more="HEME_C=$PWD/$at/fake/c -only-testing:HemeTests/StandInTests" ;;
-    iphone) to="platform=iOS Simulator,name=${DEVICE:-iPhone 17 Pro}" ;;
-    ipad) to="platform=iOS Simulator,name=${DEVICE:-iPad Air 11-inch (M4)}" ;;
-    watch) to="platform=watchOS Simulator,name=${DEVICE:-Apple Watch Series 11 (46mm)}"; scheme=HemeWatch ;;
+    iphone) sim=$(simulator "${DEVICE:-iPhone 17 Pro}"); to="platform=iOS Simulator,id=$sim" ;;
+    ipad) sim=$(simulator "${DEVICE:-iPad Air 11-inch (M4)}"); to="platform=iOS Simulator,id=$sim" ;;
+    watch) sim=$(simulator "${DEVICE:-Apple Watch Series 11 (46mm)}"); to="platform=watchOS Simulator,id=$sim"; scheme=HemeWatch ;;
     *) echo "test what? mac, standin, iphone, ipad or watch" >&2; exit 2 ;;
   esac
   # A hub and a small web, for as long as the test takes.

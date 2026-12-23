@@ -23,7 +23,7 @@ final class Ledger {
     }
 
     static func usual() throws -> Ledger {
-        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMode, appropriateFor: nil, create: true)
+        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         return try Ledger(folder: base.appendingPathComponent("Heme", isDirectory: true))
     }
 
