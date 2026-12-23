@@ -79,15 +79,14 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Words | State | Where, or what is missing |
 | --- | --- | --- |
 | Unit, integration and end-to-end tests | has | for each body, with pretended hubs, webs and models |
-| CI | half | GitHub tests Windows and Apple; Linux, the page and the kernel are tested by hand before a push |
+| CI | half | GitHub tests Windows and Apple, and fuzzes the kernel for a minute; Linux and the page are tested by hand before a push |
 | Reproducible build | half | a container with fixed tools; nobody has compared two builds |
 | Deterministic simulation, fault injection | half | circles of several kernels run on one pretended clock; no random faults |
-| Fuzzing, shrinking | missing | |
-| Record and replay | missing | events in, frames out would make it easy: a bug would be a file |
+| Fuzzing, shrinking | has | [every export](DESIGN.md#record-and-replay), with a member of the circle who lies; a crash shrinks to a few calls and becomes a kernel test |
+| Record and replay | half | [a bug is a file](DESIGN.md#record-and-replay); the page and the tools record, the other bodies don't |
 
 ## What this says to do next
 
 1. Encrypt the ledger on the disk.
-2. Record and replay, then fuzzing on top of it.
-3. Signed images, and an update that can go back.
-4. Answers that start before they are finished.
+2. Signed images, and an update that can go back.
+3. Answers that start before they are finished.

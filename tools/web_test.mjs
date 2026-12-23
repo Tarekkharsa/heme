@@ -2,6 +2,7 @@
 // kernel from a file. The other runs a fake kernel (fake_kernel.c) that writes down what the page
 // does, against a fake hub and a small web, so it doesn't depend on any screen.
 import { boot } from './probe.mjs'
+import { play, fromFile } from './replay.mjs'
 import { startHub, pattern, sum, lacking } from './fake_hub.mjs'
 import { spawn } from 'child_process'
 import fs from 'fs'
@@ -76,6 +77,10 @@ async function real() {
   check('restarts a crashed kernel', await until(() => p.js('heme.restarts === 1'))); await p.shot('crash')
   await p.reload()
   check('remembers after a reload', await keeps('kept in the browser'))
+  await p.js('heme.record(true)'); await p.type('write notes/rec.txt a recorded line\n'); await sleep(300)
+  const tape = await p.js(`new Promise(r => { const o = URL.createObjectURL; URL.createObjectURL = b => { URL.createObjectURL = o; b.text().then(r); return o(b) }; heme.record(false) })`)
+  const again = play(fromFile(tape).calls)
+  check('a recording of the page plays back the same in node', !again.trap && !again.differs && again.k.text('heme_text').includes('recorded line'), JSON.stringify(again.differs ?? again.trap))
   await p.js(`heme.model = async p => p.includes('Contents you asked for') ? 'WRITE notes/x.txt | from a model\\nDONE' : 'READ notes/web.txt'; heme.reboot(); window.toldLog = []; console.debug = l => toldLog.push(l); heme.log(true)`)
   await p.js(SCREEN.agent); await p.type(SCREEN.ask); await sleep(300); await p.type(SCREEN.apply)
   check('a model works in the browser', await keeps('from a model')); await p.shot('model')

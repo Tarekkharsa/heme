@@ -366,6 +366,28 @@ part under that id.
 - **It stays small**: the last 512 in memory. A body may take them out: `--log FILE` in a terminal (`-` is stderr), `heme.log(true)` in the
   console of a page. Nothing is sent anywhere.
 
+## Record and replay
+
+The kernel is deterministic, so a session is a list of calls of its border, and a crash is a file that crashes again
+(`tools/replay.mjs`). The file has one JSON line for each call, with its arguments and its answer; bytes are text when they are
+UTF-8, else base64, and of a buffer for answers only its size is written.
+
+- **Nothing records unless asked.** A recording holds everything that went in: what was typed and said, the answers of the web
+  and the model, and the whole ledger it loaded, with the circle's secret. Whoever has the file can read all of it and can join
+  that circle. In a page `heme.record(true)` in the console starts the kernel again and records, and `heme.record(false)` saves
+  the file. The other bodies don't record.
+- **Playing.** `node tools/replay.mjs FILE` plays it on a new kernel and says whether every answer, the words on the screen, the
+  picture and the ledger came out the same. `--shrink FILE OUT` keeps the fewest calls that crash in the same way, and
+  `--blood FILE NAME` writes them as a kernel test, where Blood names the expression that trapped and its values.
+- **Fuzzing.** `tools/fuzz.mjs` drives every export with sensible and hostile input: keys, pointers, sizes down to 1 by 1, time
+  that jumps or goes back, zones, ledgers that are cut, flipped or older, frames of a member that holds the secret and of a
+  stranger (`tools/circle_peer.mjs` is a member written in JavaScript), answers of the web, the model and the helpers, guests,
+  rings, sound, sentences in five languages and widget sources changed from the catalogue's. After every step: no trap, memory
+  under a limit, paint inside its buffer, `heme_parts` well formed and inside the grid, and `heme_rest` between 1 and a minute.
+  Every save must load again to the same files, and an hour without input must neither grow memory nor keep the body awake.
+  What fails is written to `out/fuzz/` and shrunk. `tools/fuzz_test.mjs` runs fixed seeds for a minute, also on GitHub;
+  `node tools/fuzz.mjs --minutes 30` runs new seeds by hand. Each trap it found is a test in `core/fuzz_tests.blood`.
+
 ## The hub
 
 `hub/` is a small server. It passes frames between the devices of a room and knows nothing else.
