@@ -1,0 +1,94 @@
+package os.heme;
+
+import android.content.Intent;
+import android.os.Build;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+/** What tools/android_test.py needs, asked for with extras of an intent. Only in heme-debug.apk. */
+final class Hooks {
+    private static native long selftest();
+
+    static void handle(Intent i, Core core, Screen screen) {
+        if (i.getBooleanExtra("selftest", false)) test(core);
+        if (i.getBooleanExtra("state", false)) describe(core);
+        String at = i.getStringExtra("echo"), url = i.getStringExtra("fetch"), steps = i.getStringExtra("edit"), sound = i.getStringExtra("mic");
+        if (at != null) echo(core, at);
+        if (url != null) core.web.ask("1\n" + url, Core.TEST);
+        if (steps != null) edit(screen, steps);
+        if (i.hasExtra("round")) { screen.asRound = i.getBooleanExtra("round", false); screen.measureCells(); }
+        if (sound != null) core.post(() -> core.microphone = c -> new Tape(c, new File(screen.getContext().getFilesDir(), sound)));
+        if (i.hasExtra("words")) watch(core, new File(screen.getContext().getFilesDir(), "screen.txt"));
+    }
+
+    /** A file in place of the microphone, as fast as a voice. The real one stays closed. */
+    private static final class Tape extends Thread implements Core.Mic {
+        private final Core core; private final File file; private volatile boolean open = true;
+        Tape(Core core, File file) { this.core = core; this.file = file; start(); }
+        @Override public void run() {
+            Log.i(Core.TAG, "HEME mic open");
+            try (DataInputStream in = new DataInputStream(new FileInputStream(file))) {
+                while (open) { byte[] b = new byte[1280]; in.readFully(b); core.heard(this, b); sleep(40); }
+            } catch (IOException | InterruptedException e) { Log.i(Core.TAG, "HEME mic: " + e); }
+        }
+        @Override public void close() { open = false; Log.i(Core.TAG, "HEME mic closed"); }
+    }
+
+    private static void test(Core core) {
+        core.post(() -> {
+            long t = SystemClock.elapsedRealtime();
+            String h = Long.toHexString(selftest());
+            Log.i(Core.TAG, "HEME selftest " + h + " in " + (SystemClock.elapsedRealtime() - t) + " ms " + Build.SUPPORTED_ABIS[0]);
+            core.hangUp();
+            core.running = false; // the self-test used the kernel's memory
+        });
+    }
+    private static void describe(Core c) {
+        c.post(() -> Log.i(Core.TAG, "HEME state cols=" + c.cols + " rows=" + c.rows + " scale=" + c.scale + " left=" + c.left + " top=" + c.top + " restarts=" + c.restarts + " running=" + (c.running && c.shown && !c.stopped)
+            + " round=" + c.round + " zone=" + c.zone + " life=" + c.life + " heard=" + c.heard + " played=" + c.played + " powers=" + c.powers + " linked=" + (c.link != null && c.link.up)));
+    }
+    /** Dials a server that isn't a circle, says hello and sends back whatever comes. */
+    private static void echo(Core core, String at) {
+        core.post(() -> {
+            core.hangUp();
+            byte[] hello = new byte[37];
+            System.arraycopy("HEME1".getBytes(StandardCharsets.US_ASCII), 0, hello, 0, 5);
+            Link l = new Link(core, at);
+            l.echo = true; l.hello = hello;
+            core.link = l;
+        });
+    }
+    /** Edits as a soft keyboard would: "c" composes, "t" commits, "d" deletes before the cursor, "e" is the action key. */
+    private static void edit(Screen screen, String steps) {
+        InputConnection k = screen.onCreateInputConnection(new EditorInfo());
+        for (String step : steps.split("\\|")) {
+            String s = step.substring(1);
+            switch (step.charAt(0)) {
+                case 'c': k.setComposingText(s, 1); break;
+                case 't': k.commitText(s, 1); break;
+                case 'd': k.deleteSurroundingText(Integer.parseInt(s), 0); break;
+                case 'e': k.performEditorAction(EditorInfo.IME_ACTION_GO); break;
+            }
+        }
+    }
+    private static boolean watching;
+    /** Keeps the screen as text in a file. Asking through an intent instead would take a held finger away. */
+    private static void watch(Core core, File f) {
+        if (watching) return;
+        watching = true;
+        new Thread(() -> { for (String[] was = {null}; ; SystemClock.sleep(400)) core.post(() -> { String s = core.words(); if (!s.equals(was[0])) write(f, was[0] = s); }); }, "watch").start();
+    }
+    private static void write(File f, String s) {
+        try (FileOutputStream out = new FileOutputStream(f.getPath() + ".new")) { out.write(s.getBytes(StandardCharsets.UTF_8)); }
+        catch (IOException e) { Log.w(Core.TAG, "no text", e); }
+        new File(f.getPath() + ".new").renameTo(f);
+    }
+}

@@ -1,6 +1,9 @@
 package os.heme;
 
+import android.Manifest;
+import android.app.KeyguardManager;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -30,24 +33,39 @@ import java.util.concurrent.atomic.AtomicReference;
 /** The kernel and its thread. There is one for the whole process, so a new Activity finds everything as it was. */
 final class Core implements Runnable {
     static final String TAG = "Heme";
-    static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8;
-    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4;
-    private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64;
+    static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11;
+    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7;
+    private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024;
+    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128; // powers
+    static final int TEST = -1; // the kernel a test speaks for
     private static final long FOREVER = Long.MAX_VALUE;
 
     static { System.loadLibrary("heme"); }
     private static native boolean boot(byte[] saved, byte[] name);
-    private static native int start(byte[] seed, long wall, int zone, int cols, int rows, boolean crashed, boolean round);
+    private static native int start(int powers, byte[] seed, long wall, int zone, int cols, int rows, boolean crashed, boolean round);
     static native boolean knowsRound();
     private static native boolean call(int what, int a, int b, int c, byte[] data);
     private static native byte[] take(int what);
     private static native int tick(long now);
     private static native int draw(Surface s, int left, int top, int scale, int most, boolean all);
     private static native String why();
-    private static native long selftest();
 
     /** What the Activity does for the kernel. Called on the main thread. */
-    interface Host { void off(); void hopeless(); }
+    interface Host {
+        void off();
+        void hopeless();
+        /** Asks the person for the microphone and answers with `microphone`. */
+        void askMicrophone();
+        /** Asks for the device's own lock and answers with `unlocked`. */
+        void unlock(int life);
+        /** The prompt was tapped. */
+        void type();
+        /** The screen as text, for a screen reader. */
+        void words(String all);
+    }
+    /** Something that records until it is closed, and gives what it hears to `heard`. */
+    interface Mic { void close(); }
+    interface MicMaker { Mic open(Core core) throws Exception; }
 
     private static Core one;
     static synchronized Core of(Context c) {
@@ -60,7 +78,7 @@ final class Core implements Runnable {
     private final LinkedBlockingQueue<Runnable> inbox = new LinkedBlockingQueue<>();
     private final ExecutorService disk = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Web web = new Web(this);
+    final Web web = new Web(this);
     volatile Host host;
 
     // Shared with the main thread, which may take the Surface away at any moment.
@@ -68,15 +86,24 @@ final class Core implements Runnable {
     private Surface surface;
 
     // The rest belongs to the kernel's thread.
-    private int cols, rows, scale, left, top, most;
-    private boolean round, shown, running, stopped, redraw = true, busy;
+    int cols, rows, scale, left, top, most;
+    boolean round, shown, running, stopped, redraw = true, busy;
     private long next, writeAt = FOREVER, wrote, skew;
-    private int zone, restarts;
+    int zone, restarts;
     private final AtomicReference<byte[]> unsaved = new AtomicReference<>();
     private boolean told;
-    private int life; // which kernel this is, so an answer for the one before a restart is dropped
-    private Link link;
+    int life; // which kernel this is, so an answer for the one before a restart is dropped
+    Link link;
     private String dialed = "", hub = "";
+    MicMaker microphone = Ear::new; // a test puts a file here
+    private Mic mic;
+    private Mouth mouth;
+    private boolean listening, asked, talked; // asked: this listening gets no microphone, or not yet
+    private long playUntil, ticked, wordsAt = FOREVER;
+    long heard, played; // bytes
+    int powers;
+    private String said = "", under = ""; // the screen when the finger came down
+    private int readEvery;
 
     private Core(Context app) {
         this.app = app;
@@ -89,11 +116,26 @@ final class Core implements Runnable {
 
     /** An event for the kernel, from any thread. */
     void send(int what, int a, int b, int c, byte[] data) { post(() -> { if (running) tell(what, a, b, c, data); }); }
+    /** A finger: 0 down, 1 moved, 2 up. */
+    void point(int kind, int x, int y, boolean tap) {
+        post(() -> {
+            if (!running) return;
+            if (kind == 1) { tell(POINTER, 1, x, y, null); return; }
+            fresh();
+            if (kind == 0) { talked = false; under = words(); }
+            tell(POINTER, kind, x, y, null);
+            // At once: what a press starts, such as listening, must not wait for the next picture.
+            if (shown && !stopped && running) step();
+            if (tap && !talked && wantsText(under, x, y)) main.post(() -> { if (host != null) host.type(); });
+        });
+    }
     void answer(int life, int id, int status, byte[] body) {
-        if (life < 0) { Log.i(TAG, "HEME web status=" + status + " bytes=" + body.length + " " + text(body).substring(0, Math.min(60, body.length)).replace('\n', ' ')); return; } // asked by a test
+        if (life == TEST) { Log.i(TAG, "HEME web status=" + status + " bytes=" + body.length + " " + text(body).substring(0, Math.min(60, body.length)).replace('\n', ' ')); return; } // asked by a test
         post(() -> { if (running && life == this.life) tell(NET_IN, id, status, 0, body); });
     }
-    void key(int code, int mods) { send(KEY, code, mods, 0, null); }
+    void key(int code, int mods) { post(() -> { if (running) { fresh(); tell(KEY, code, mods, 0, null); } }); }
+    /** The kernel measures a press by its last tick, which was a while ago when the picture is still. */
+    private void fresh() { if (shown && !stopped && SystemClock.elapsedRealtime() - ticked > 50) step(); }
 
     /** The size of everything, in pixels and cells. */
     void shape(int cols, int rows, int scale, int left, int top, int most, boolean round) {
@@ -113,6 +155,7 @@ final class Core implements Runnable {
     void show() {
         post(() -> {
             shown = true; redraw = true;
+            if (running && powers != powersNow()) renew(); // a screen lock was set or removed
             watchNetwork(true);
             if (stopped) { stopped = false; running = false; }
             // The kernel says once where to dial, so after a pause the hub is still known here.
@@ -126,6 +169,7 @@ final class Core implements Runnable {
         post(() -> {
             if (running && !stopped) step();
             shown = false;
+            quiet();
             flush();
             if (!dialed.isEmpty()) hub = dialed;
             hangUp();
@@ -162,7 +206,9 @@ final class Core implements Runnable {
         long wall = System.currentTimeMillis();
         zone = zoneNow();
         skew = wall - SystemClock.elapsedRealtime();
-        int was = start(seed, wall + zone * 60000L, zone, cols, rows, crashed, round);
+        quiet();
+        powers = powersNow();
+        int was = start(powers, seed, wall + zone * 60000L, zone, cols, rows, crashed, round);
         if (was < 0) {
             Log.e(TAG, "the kernel can't start: " + why());
             running = false; stopped = true;
@@ -183,18 +229,24 @@ final class Core implements Runnable {
         begin(true);
     }
 
+    /** The same ledger with a new kernel. */
+    void renew() {
+        byte[] b = take(SAVE);
+        if (b == null) { revive(); return; }
+        keep(b);
+        hangUp();
+        begin(false);
+    }
+
     private void step() {
         long now = SystemClock.elapsedRealtime(), wall = System.currentTimeMillis();
         // The kernel is told the time once and counts from there. When the clock was set, or the
         // device came to another time zone, it starts again from the ledger with the right time.
         if (Math.abs(wall - now - skew) > 10_000 || zoneNow() != zone) {
-            byte[] b = take(SAVE);
-            if (b == null) { revive(); return; }
-            keep(b);
-            hangUp();
-            begin(false);
+            renew();
             if (!running) return;
         }
+        ticked = now;
         int want = tick(now);
         if (want < 0) { revive(); return; }
         if ((want & WANT_SAVE) != 0) { byte[] b = take(SAVE); if (b == null) { revive(); return; } keep(b); }
@@ -203,8 +255,18 @@ final class Core implements Runnable {
         if ((want & WANT_NET) != 0) for (byte[] b; ; ) { b = take(NET_OUT); if (b == null) { revive(); return; } if (b.length == 0) break; web.ask(text(b), life); }
         // No model runs here, so a question that still comes out has no answer.
         if ((want & WANT_MODEL) != 0) { if (take(OUTBOX) == null) { revive(); return; } tell(REPLY, 0, 0, 0, "SAY There is no model on this device.\nDONE".getBytes(StandardCharsets.US_ASCII)); }
+        if ((want & WANT_JOB) != 0) for (byte[] b; ; ) {
+            b = take(JOB_OUT); if (b == null) { revive(); return; } if (b.length == 0) break;
+            int id = 0;
+            for (int i = 0; i < b.length && b[i] >= '0' && b[i] <= '9'; i++) id = id * 10 + b[i] - '0';
+            tell(JOB_IN, id, 0, 0, "Android has no helper programs.".getBytes(StandardCharsets.US_ASCII));
+        }
+        listening = (want & WANT_LISTEN) != 0;
+        listen(listening);
+        if (!play((want & WANT_PLAY) != 0, now)) { revive(); return; }
+        if ((want & WANT_UNLOCK) != 0) { int mine = life; main.post(() -> { if (host != null) host.unlock(mine); else unlocked(mine, false); }); }
         if ((want & WANT_OFF) != 0) {
-            flush(); hangUp(); stopped = true;
+            flush(); hangUp(); quiet(); stopped = true;
             main.post(() -> { if (host != null) host.off(); });
             return;
         }
@@ -217,8 +279,15 @@ final class Core implements Runnable {
         }
         // Something that moves draws on every tick, 30 times a second. A still picture is drawn
         // when its second changes and not on the tick after, so then two looks a second are enough.
-        boolean moving = busy || redraw || (want & DREW) != 0;
+        if (readEvery > 0 && wordsAt == FOREVER && (want & DREW) != 0) wordsAt = now + readEvery;
+        if (now >= wordsAt) {
+            wordsAt = FOREVER;
+            String s = words();
+            if (!s.equals(said)) { said = s; main.post(() -> { if (host != null) host.words(s); }); }
+        }
+        boolean moving = (want & (WANT_LISTEN | WANT_PLAY)) != 0 || busy || redraw || (want & DREW) != 0;
         next = moving ? now + 34 : Math.min(now + 500, now / 1000 * 1000 + 1000);
+        next = Math.min(next, wordsAt);
         busy = false;
     }
 
@@ -263,6 +332,105 @@ final class Core implements Runnable {
         } catch (Exception e) { Log.e(TAG, "the ledger can't be written", e); return false; }
     }
 
+    // The screen as text.
+
+    /** Gives the screen as text to the Activity from now on, at most once in so many ms; 0 is never. */
+    void read(int every) { post(() -> { readEvery = every; said = ""; wordsAt = every > 0 ? 0 : FOREVER; }); }
+    String words() { byte[] b = running ? take(TEXT) : null; return b == null ? "" : text(b); }
+
+    private static final char PROMPT = '\u203a';
+    /**
+     * Whether a tap on this row is meant for typing: on a prompt, which starts with that sign, or right
+     * beside one, or on the empty space under it. A finger covers more than one row.
+     * THE PLACE TO CHANGE when the kernel says itself that it wants text (`heme_typing`): ask it
+     * after each tick, and open or close the keyboard when its answer changes.
+     */
+    static boolean wantsText(String screen, int col, int row) {
+        String[] rows = screen.split("\n");
+        boolean near = false;
+        for (int y = Math.max(0, row - 1); y <= row + 1 && y < rows.length; y++) {
+            int talk = rows[y].indexOf("to talk"); // the button beside the prompt
+            if (talk >= 0 && col >= talk - 7) return false;
+            near |= rows[y].indexOf(PROMPT) >= 0;
+        }
+        if (near) return true;
+        for (int y = Math.min(row, rows.length - 1); y >= 0; y--) {
+            if (rows[y].indexOf(PROMPT) >= 0) return true;
+            if (!rows[y].replaceAll("[\\s\u2500-\u25ff]", "").isEmpty()) return false;
+        }
+        return false;
+    }
+
+    // Sound and the screen lock.
+
+    private int powersNow() {
+        PackageManager has = app.getPackageManager();
+        KeyguardManager lock = (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
+        return NET | (has.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) ? MICROPHONE : 0)
+            | (has.hasSystemFeature(PackageManager.FEATURE_AUDIO_OUTPUT) ? SPEAKER : 0)
+            | (lock != null && (Build.VERSION.SDK_INT >= 23 ? lock.isDeviceSecure() : lock.isKeyguardSecure()) ? LOCK : 0);
+    }
+
+    /** The microphone is open exactly while the kernel listens, so Android's own mark for it tells the truth. */
+    private void listen(boolean on) {
+        if (!on) { asked = false; if (mic != null) { mic.close(); mic = null; } return; }
+        talked = true;
+        if (mic != null || asked) return;
+        if (mouth != null) { mouth.hush(); mouth = null; }
+        // Android asks the person, once, when they first want to talk.
+        if (app.checkCallingOrSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            asked = true;
+            main.post(() -> { if (host != null) host.askMicrophone(); });
+            return;
+        }
+        try { mic = microphone.open(this); }
+        catch (Exception e) { Log.w(TAG, "no microphone", e); asked = true; post(() -> deaf("The microphone can't be used. Does another app have it?")); }
+    }
+    /** What the person said to Android's question. If the kernel still listens, the microphone opens now. */
+    void microphone(boolean yes) { post(() -> { if (yes) asked = false; else deaf("Android doesn't let Heme use the microphone. Allow it in Settings, Apps, Heme, Permissions."); }); }
+    private void deaf(String why) {
+        endTalk();
+        if (running) tell(NOTE, 0, 0, 0, why.getBytes(StandardCharsets.US_ASCII));
+    }
+    /** Letting go ends the listening, except after a short press, which began to listen without a hand. That needs a second press. */
+    private void endTalk() {
+        for (int i = 0; i < 2 && listening && running && shown && !stopped; i++) {
+            if (i > 0) tell(KEY, Screen.TALK, 0, 0, null);
+            tell(KEY, Screen.TALKED, 0, 0, null);
+            step();
+        }
+    }
+    /** 16-bit mono at 16,000 a second. */
+    void heard(Mic from, byte[] pcm) {
+        post(() -> {
+            if (from == mic && running) { heard += pcm.length; tell(HEAR, 0, 0, 0, pcm); }
+            java.util.Arrays.fill(pcm, (byte) 0);
+        });
+    }
+    void lost(Mic from) { post(() -> { if (from == mic) { mic.close(); mic = null; asked = true; deaf("The microphone was taken away."); } }); }
+
+    /** Takes sound from the kernel only a fifth of a second before its time, so that it ends soon after the kernel does. */
+    private boolean play(boolean on, long now) {
+        if (!on) { if (mouth != null) { mouth.end(); mouth = null; } playUntil = 0; return true; }
+        while (playUntil - now < 200) {
+            byte[] b = take(PLAY);
+            if (b == null) return false;
+            if (b.length == 0) break;
+            if (mouth == null) mouth = new Mouth(app);
+            mouth.say(b);
+            played += b.length;
+            playUntil = Math.max(playUntil, now + 40) + b.length / 48;
+        }
+        return true;
+    }
+    /** No sound in or out from here on. */
+    private void quiet() { listen(false); if (mouth != null) { mouth.hush(); mouth = null; } playUntil = 0; }
+    /** Heme is no longer in front. It must not listen again by itself when it comes back. */
+    void silence() { post(() -> { endTalk(); quiet(); }); }
+
+    /** An answer for a kernel that is gone doesn't count. */
+    void unlocked(int life, boolean yes) { post(() -> { if (running && life == this.life) tell(UNLOCKED, yes ? 1 : 0, 0, 0, null); }); }
+
     // The circle.
 
     private void dial(String at) {
@@ -271,7 +439,7 @@ final class Core implements Runnable {
         dialed = at;
         if (!at.isEmpty() && shown) link = new Link(this, at);
     }
-    private void hangUp() {
+    void hangUp() {
         Link l = link;
         link = null; dialed = "";
         if (l != null) { l.close(); if (l.up && running) { l.up = false; tell(LINKED, 0, 0, 0, null); } }
@@ -306,28 +474,5 @@ final class Core implements Runnable {
             else net.registerNetworkCallback(new NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb);
             watching = cb;
         } catch (RuntimeException e) { Log.w(TAG, "no news about the network", e); }
-    }
-
-    // For tests; the Activity only calls these when the app is debuggable.
-
-    void test() {
-        post(() -> {
-            long t = SystemClock.elapsedRealtime();
-            String h = Long.toHexString(selftest());
-            Log.i(TAG, "HEME selftest " + h + " in " + (SystemClock.elapsedRealtime() - t) + " ms " + Build.SUPPORTED_ABIS[0] + "/" + System.getProperty("os.arch"));
-            hangUp();
-            running = false; // the self-test used the kernel's memory
-        });
-    }
-    void describe() { post(() -> Log.i(TAG, "HEME state cols=" + cols + " rows=" + rows + " scale=" + scale + " left=" + left + " top=" + top + " restarts=" + restarts + " running=" + (running && shown && !stopped) + " round=" + round + " zone=" + zone + " life=" + life + " linked=" + (link != null && link.up))); }
-    void fetch(String url) { web.ask("1\n" + url, -1); }
-    /** Dials a server that isn't a circle, says hello and sends back whatever comes. */
-    void echo(String at) {
-        post(() -> {
-            hangUp();
-            byte[] hello = new byte[37];
-            System.arraycopy("HEME1".getBytes(StandardCharsets.US_ASCII), 0, hello, 0, 5);
-            link = new Link(this, at); link.echo = true; link.hello = hello;
-        });
     }
 }

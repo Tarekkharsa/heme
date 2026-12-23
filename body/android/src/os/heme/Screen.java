@@ -19,16 +19,20 @@ import android.view.RoundedCorner;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.WindowInsets;
+import android.view.accessibility.AccessibilityManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Where the kernel is seen, and where fingers, keys and the soft keyboard come in. */
 @SuppressLint("ViewConstructor")
 final class Screen extends SurfaceView implements SurfaceHolder.Callback {
     static final int ENTER = 13, ESC = 27, BACK = 8, TAB = 9;
     private static final int UP = 0x10001, DOWN = 0x10002, LEFT = 0x10003, RIGHT = 0x10004, HOME = 0x10005, END = 0x10006, PGUP = 0x10007, PGDN = 0x10008, DELETE = 0x10009, F0 = 0x10020;
+    static final int TALK = 0x10029, TALKED = 0x10049; // F9 is held to talk, and the second says it was let go
     private static final int SHIFT = 1, CTRL = 2, ALT = 4, SUPER = 8;
 
     private final Core core;
@@ -36,10 +40,11 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
     private int cols, rows, scale = 1, left, top;
     private int inL, inT, inR, inB, keyboard; // what the edges and the soft keyboard cover
     private int cellX, cellY;
-    private boolean pressed, moved;
+    private boolean pressed, moved, talking;
+    private int finger;
     private float turned;
     private Typed typed;
-    private boolean asRound; // only for tests
+    boolean asRound; // only for tests
 
     Screen(Context c, Core core) {
         super(c);
@@ -49,7 +54,7 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         getHolder().addCallback(this);
         setFocusable(true); setFocusableInTouchMode(true);
         if (Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);
-        setKeepScreenOn(false);
+        reader = (AccessibilityManager) c.getSystemService(Context.ACCESSIBILITY_SERVICE);
     }
 
     // Size.
@@ -128,35 +133,49 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
     // Fingers.
 
     @SuppressLint("ClickableViewAccessibility")
+    @SuppressWarnings("fallthrough")
     @Override public boolean onTouchEvent(MotionEvent e) {
-        int x = (int) Math.floor((e.getX() - left) / (10f * scale)), y = (int) Math.floor((e.getY() - top) / (20f * scale));
+        // Only the first finger counts, also when another one stays longer.
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) finger = e.getPointerId(0);
+        int at = e.findPointerIndex(finger);
+        if (at < 0) return true;
+        int x = (int) Math.floor((e.getX(at) - left) / (10f * scale)), y = (int) Math.floor((e.getY(at) - top) / (20f * scale));
         x = Math.max(0, Math.min(cols - 1, x)); y = Math.max(0, Math.min(rows - 1, y));
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 pressed = true; moved = false; cellX = x; cellY = y;
                 requestFocus();
                 forget();
-                core.send(Core.POINTER, 0, x, y, null);
+                core.point(0, x, y, false);
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (!pressed || x == cellX && y == cellY) return true;
                 moved = true; cellX = x; cellY = y;
-                core.send(Core.POINTER, 1, x, y, null);
+                core.point(1, x, y, false);
                 return true;
+            case MotionEvent.ACTION_POINTER_UP:
+                if (e.getActionIndex() != at) return true;
             case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
                 if (!pressed) return true;
                 pressed = false;
-                core.send(Core.POINTER, 2, x, y, null);
-                if (e.getActionMasked() == MotionEvent.ACTION_UP && !moved && wantsText(y)) keyboard(true);
+                core.point(2, x, y, !moved);
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                letGo();
                 return true;
         }
         return true;
     }
 
-    /** THE PLACE TO CHANGE when the kernel exports `heme_typing`: ask it, and open or close the
-     *  keyboard whenever its answer changes. Until then a tap near the prompt, at the bottom, opens it. */
-    private boolean wantsText(int row) { return row >= rows - 4; }
+    /** Ends whatever is held: a touch that Android took away, or a talk key when Heme lost the keyboard. */
+    void letGo() {
+        if (talking) { talking = false; core.key(TALKED, 0); }
+        if (!pressed) return;
+        pressed = false;
+        // The kernel knows only "up", and an up on a button presses it. So this one comes far from
+        // where the finger was: a touch that was taken away must never say yes to anything.
+        core.point(2, cellX, cellY >= 2 ? 0 : cellY + 2, false);
+    }
 
     void keyboard(boolean open) {
         if (open) { requestFocus(); typing.showSoftInput(this, 0); }
@@ -170,6 +189,37 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         for (; turned >= 1; turned--) core.key(PGUP, 0);
         for (; turned <= -1; turned++) core.key(PGDN, 0);
         return true;
+    }
+
+    // For people who hear the screen.
+
+    private final AccessibilityManager reader;
+    private final AccessibilityManager.AccessibilityStateChangeListener reads = this::read;
+    private Set<String> known = new HashSet<>();
+    private void read(boolean on) { core.read(on ? 1000 : 0); }
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (reader != null) { reader.addAccessibilityStateChangeListener(reads); read(reader.isEnabled()); }
+    }
+    @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); if (reader != null) reader.removeAccessibilityStateChangeListener(reads); }
+
+    /** The whole screen can be read by touching it. Only lines that are new are said by themselves,
+     *  and a line in which just a number moved, such as a clock, is not new. */
+    @SuppressWarnings("deprecation")
+    void words(String all) {
+        StringBuilder text = new StringBuilder(), fresh = new StringBuilder();
+        Set<String> now = new HashSet<>();
+        for (String row : all.split("\n")) {
+            String line = row.replaceAll("[\u2500-\u25ff]+", " ").replaceAll("\\s+", " ").trim();
+            if (line.isEmpty()) continue;
+            text.append(line).append('\n');
+            String same = line.replaceAll("[0-9]+", "0");
+            now.add(same);
+            if (!known.contains(same)) fresh.append(line).append('\n');
+        }
+        setContentDescription(text);
+        if (!known.isEmpty() && fresh.length() > 0) announceForAccessibility(fresh);
+        known = now;
     }
 
     // Keys.
@@ -207,6 +257,10 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         }
         int mods = (e.isShiftPressed() ? SHIFT : 0) | (e.isCtrlPressed() ? CTRL : 0) | (e.isAltPressed() ? ALT : 0) | (e.isMetaPressed() ? SUPER : 0);
         int k = plain(code);
+        if (k == TALK) {
+            if (e.getRepeatCount() == 0 && !talking) { talking = true; core.key(TALK, mods); }
+            return true;
+        }
         if (k != 0) {
             if (k == BACK && typed != null) typed.rubOut(); else forget();
             core.key(k, mods);
@@ -228,6 +282,10 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
     @Override public boolean onKeyUp(int code, KeyEvent e) {
         if (code == KeyEvent.KEYCODE_DPAD_CENTER) {
             if (!held && !e.isCanceled()) { forget(); core.key(ENTER, 0); }
+            return true;
+        }
+        if (plain(code) == TALK) {
+            if (talking) { talking = false; core.key(TALKED, 0); }
             return true;
         }
         return super.onKeyUp(code, e);
@@ -306,23 +364,5 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
             return pass(super.deleteSurroundingText(before, 0));
         }
         @Override public boolean performEditorAction(int action) { finishComposingText(); clear(); typing.restartInput(Screen.this); core.key(ENTER, 0); return true; }
-    }
-
-    // For tests; the Activity only calls these when the app is debuggable.
-
-    void round(boolean on) { asRound = on; measureCells(); }
-    /** Edits as a soft keyboard would: "c" composes, "t" commits, "d" deletes before the cursor, "e" is the action key. */
-    void edit(String steps) {
-        InputConnection k = onCreateInputConnection(new EditorInfo());
-        for (String step : steps.split("\\|")) {
-            String s = step.substring(1);
-            switch (step.charAt(0)) {
-                case 'c': k.setComposingText(s, 1); break;
-                case 't': k.commitText(s, 1); break;
-                case 'd': k.deleteSurroundingText(Integer.parseInt(s), 0); break;
-                case 'r': k.setComposingRegion(0, Integer.parseInt(s)); break;
-                case 'e': k.performEditorAction(EditorInfo.IME_ACTION_GO); break;
-            }
-        }
     }
 }

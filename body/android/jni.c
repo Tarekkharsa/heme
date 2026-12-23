@@ -5,10 +5,12 @@
 #include <sys/mman.h>
 #include <time.h>
 
-bool kernel_shape(kernel_t*, uint32_t round); /* built only when the kernel has heme_shape */
+/* Built only when the kernel has heme_shape and heme_text. */
+bool kernel_shape(kernel_t*, uint32_t round);
+bool kernel_text(kernel_t*, uint32_t* len);
 
-enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY };  /* Core.java has the same lists */
-enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX };
+enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED };  /* Core.java has the same lists */
+enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT };
 enum { ROOM = 1 << 18, WIDEST = 8192 };
 
 static kernel_t K;
@@ -41,15 +43,15 @@ FN(jboolean, boot)(JNIEnv* e, jclass c, jbyteArray saved, jbyteArray label) {
     K.arena = a; K.saved = s;
   }
   K.saved_len = copy_in(e, saved, K.saved, (uint32_t)K.saved_cap);
-  name[copy_in(e, label, name, 40)] = 0; K.name = name; K.powers = 2;
+  name[copy_in(e, label, name, 40)] = 0; K.name = name;
   return true;
 }
 /* Answers what heme_load did with the ledger, or -1 when the kernel can't start.
    The seed must be fresh each time: a restarted kernel may not repeat its random numbers. */
-FN(jint, start)(JNIEnv* e, jclass c, jbyteArray seed, jlong wall, jint zone, jint cols, jint rows, jboolean crashed, jboolean round) {
+FN(jint, start)(JNIEnv* e, jclass c, jint powers, jbyteArray seed, jlong wall, jint zone, jint cols, jint rows, jboolean crashed, jboolean round) {
   uint32_t r = 0;
   if (crashed && kernel_hopeless(&K, ms())) return -1;
-  K.seeded = copy_in(e, seed, K.seed, 32) == 32; K.zone = zone; K.cols = (uint32_t)cols; K.rows = (uint32_t)rows;
+  K.seeded = copy_in(e, seed, K.seed, 32) == 32; K.powers = (uint32_t)powers; K.zone = zone; K.cols = (uint32_t)cols; K.rows = (uint32_t)rows;
   if (!kernel_start(&K, (uint64_t)wall, crashed, &r)) return -1;
 #ifdef HEME_HAS_SHAPE
   if (round && !kernel_shape(&K, 1)) return -1;
@@ -77,6 +79,9 @@ FN(jboolean, call)(JNIEnv* e, jclass c, jint what, jint x, jint y, jint z, jbyte
     case LINK_IN: return kernel_link_in(&K, data, n);
     case NET_IN: return kernel_net_in(&K, (uint32_t)x, (uint32_t)y, data, n);
     case REPLY: return kernel_reply(&K, data, n);
+    case HEAR: { bool ok = kernel_hear(&K, data, n); memset(data, 0, n); return ok; }
+    case JOB_IN: return kernel_job_in(&K, (uint32_t)x, (uint32_t)y, data, n);
+    case UNLOCKED: return kernel_unlocked(&K, (uint32_t)x);
   }
   return true;
 }
@@ -89,12 +94,23 @@ FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
     case LINK_OUT: ok = kernel_link_out(&K, &n); break;
     case NET_OUT: ok = kernel_net_out(&K, &n); break;
     case OUTBOX: ok = kernel_outbox(&K, &n); break;
+    case PLAY: ok = kernel_play_out(&K, &n); break;
+    case JOB_OUT: ok = kernel_job_out(&K, &n); break;
+    case TEXT:
+#ifdef HEME_HAS_TEXT
+      ok = kernel_text(&K, &n);
+#else
+      ok = true;
+#endif
+      break;
   }
   return ok ? copy_out(e, kernel_at(&K, K.buf), n) : 0;
 }
 FN(jint, tick)(JNIEnv* e, jclass c, jlong now) { uint32_t want; return kernel_tick(&K, (uint64_t)now, &want) ? (jint)want : -1; }
 FN(jstring, why)(JNIEnv* e, jclass c) { return (*e)->NewStringUTF(e, K.trap ? K.trap : ""); }
-FN(jlong, selftest)(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }
+#ifdef HOOKS /* only in heme-debug.apk, for body/android/debug */
+JNIEXPORT jlong JNICALL Java_os_heme_Hooks_selftest(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }
+#endif
 
 /* One row of the kernel's pixels, stretched. Its font has two sizes, so larger cells are made
    from those: 3 for each 2 with the middle one mixed, or whole pixels repeated. */
