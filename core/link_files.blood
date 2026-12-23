@@ -41,12 +41,14 @@ pub struct LinkFiles {
     news: Vec<str>
     wants: Map<str, LinkWant>, flights: Vec<LinkFlight>, moved_at: u64
     edition: u64
+    /// For a narrow link: texts that lost to a change made apart, for whoever can merge them.
+    aside: Vec<File>
 }
 
 fn LinkFiles.new() -> LinkFiles {
     LinkFiles {
         index: Map.new(), marks: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], clock: 0, live: 0, gone: 0, total: 0
-        seen: 0, seen_mark: NO_KEY, start: .Joined, news: [], wants: Map.new(), flights: [], moved_at: 0, edition: 0
+        seen: 0, seen_mark: NO_KEY, start: .Joined, news: [], wants: Map.new(), flights: [], moved_at: 0, edition: 0, aside: []
     }
 }
 
@@ -157,7 +159,7 @@ fn Link.caught_up(mut l: Link, s: Store) {
 }
 
 fn Link.look_at(mut l: Link, s: Store, path: str, wall: u64) {
-    if !link_shares(path) { return }
+    if !link_shares(path) || l.narrow && !share_holds(path) { return }
     let old = l.files.index.get_view(path)
     let live = false
     let known: Vec<LinkDot> = []
@@ -197,6 +199,11 @@ fn Link.look_at(mut l: Link, s: Store, path: str, wall: u64) {
 /// device that does this makes the very same file, and one the person removed or changed
 /// stays removed or changed. Answers where, or "" when it couldn't be kept.
 fn Link.keep_loser(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, wall: u64) -> str {
+    if l.narrow {
+        // No file beside it: the few that a narrow link knows are all there may be.
+        if l.files.aside.len() < 8 { l.files.aside.push(File { path: path.clone(), text: text.clone(), foreign: v.foreign }) }
+        return ""
+    }
     let to = "$path.from-${v.by}"
     if !clean_path(to) { to = "lost/${hex(v.hash, 8)}" }
     let copy = LinkVersion {
@@ -254,7 +261,7 @@ fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, 
 /// takes its place it is put aside, on this device only.
 fn Link.spare(mut l: Link, mut s: Store, path: str, live: bool, wall: u64) {
     let .Some(k) = link_seek(s.files, path) else { return }
-    if live && s.files[k].text.len() <= LINK_TEXT { return }
+    if live && s.files[k].text.len() <= LINK_TEXT || l.narrow { return }
     let to = "$path.from-${link_name(l.shown(), 48)}"
     if !clean_path(to) || link_seek(s.files, to) is .Some(_) { return }
     let f = File { path: to.clone(), text: s.files[k].text.clone(), foreign: s.files[k].foreign }
@@ -279,6 +286,8 @@ fn Link.hear_listing(mut l: Link, m: u64, start: std.bytes.Reader, mut s: Store,
 }
 
 fn Link.consider(mut l: Link, m: u64, path: str, v: LinkVersion, mut s: Store, wall: u64) {
+    // A shared thing is four small files, whatever a device in its room says there is.
+    if l.narrow && (!share_holds(path) || v.size > SHARE_STATE) { return }
     let text = ""
     let have = v.gone || v.size == 0
     let live = false

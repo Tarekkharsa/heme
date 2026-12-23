@@ -1,0 +1,546 @@
+/// One thing shared with another person: a widget and what it holds, in a small circle of its own.
+/// A circle is the devices of one person, and this is the only way anything leaves it. What it
+/// protects against, and what it doesn't, is in docs/SHARING.md.
+namespace heme
+
+pub const SHARES: u64 = 32
+/// How long the hub may take to say that this connection is in another room. An old hub never does.
+const SHARE_DOOR: u64 = 6000
+/// How long an ended share still tells latecomers that it ended: thirty days.
+const SHARE_LINGER: u64 = 2_592_000_000
+const SHARE_STATE: u64 = 65536
+const SHARE_SOURCE: u64 = 16384
+const SHARE_HEAD: u64 = 38
+const SHARE_MAGIC: u32 = 0x31524853
+
+/// The files a shared thing's own circle knows. No other path gets in or out through it.
+pub fn share_holds(path: str) -> bool { path == "source" || path == "state" || path == "about" || path == "end" }
+
+fn share_ring(secret: [u8; 32]) -> [u8; 32] { std.crypto.hkdf_sha256_extract(b"heme share", secret) }
+
+fn share_key(ring: [u8; 32], label: str) -> [u8; 32] {
+    let info = std.bytes.Bytes.new()
+    info.push_str("heme share 1 ")
+    info.push_str(label)
+    let raw = std.crypto.hkdf_sha256_expand(ring, info, 32) ?? []
+    let out = NO_KEY
+    // An empty answer would trap here: better than a key of zeros.
+    for i in 0u64..32 { out[i] = raw[i] }
+    out
+}
+
+/// What a person's own devices call a shared thing among themselves. It says nothing about the key.
+pub fn share_id(secret: [u8; 32]) -> str { hex(share_key(share_ring(secret), "id"), 8) }
+
+fn share_check(secret: [u8; 32]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme share link ")
+    b.push_bytes(secret)
+    std.crypto.sha256(b)
+}
+
+/// The link to give to the other person. It is the key: whoever opens it takes part.
+pub fn share_link(hub: str, secret: [u8; 32]) -> str {
+    let code = link_spell(secret, share_check(secret))
+    if hub.ends_with(":443") { return "https://${hub[..hub.len() - 4]}/#share-$code" }
+    "http://$hub/#share-$code"
+}
+
+pub struct ShareInvite { hub: str, secret: [u8; 32] }
+
+/// Reads such a link. An invitation to a circle is not one, and this is not an invitation: the
+/// word in front and the check differ, so a device can't be led out of its circle with it.
+pub fn share_read(raw: str) -> Option<ShareInvite> {
+    let p = link_place(raw)?
+    let at = (try p.rest.find("#")).ok()?
+    let rest: str = p.rest[at + 1..].clone()
+    if !std.text.ascii_lower_str(rest).starts_with("share-") { return .None }
+    let all = link_unspell(rest[6..])?
+    let secret = NO_KEY
+    for i in 0u64..32 { secret[i] = all[i] }
+    let sum = share_check(secret)
+    for i in 0u64..3 { if sum[i] != all[32 + i] { return .None } }
+    .Some(ShareInvite { hub: p.hub.clone(), secret })
+}
+
+/// The share link in a line, or "".
+pub fn share_in(line: str) -> str {
+    for w in shell_words(line) { if share_read(w) is .Some(_) { return w.clone() } }
+    ""
+}
+
+/// One shared thing on this device.
+pub struct Share {
+    id: str, secret: [u8; 32], hub: str
+    /// The widget's name here, or "" while it is only looked at.
+    name: str
+    /// What the other person is called here.
+    with_: str
+    /// This person shared it. Otherwise it was taken from somebody.
+    owner: bool
+    /// 0 looked at and not taken yet, 1 shared, 2 ended.
+    phase: u8
+    born: u64, ended: u64, ended_by: str
+    link: Link, store: Store, room: [u8; 32]
+    /// Whether the hub has put this connection into the room: 0 not asked, 1 asked at `asked`, 2 it has, 3 it won't.
+    door: u8, asked: u64
+    /// Until this device has agreed with another one once, it sends nothing of its own.
+    fresh: bool
+    /// The state as the devices last agreed on it, and as it last was the same in the widget and in the room.
+    base: str, seen: str
+    /// The source here as it was last looked at, and an offered one that was refused, as hashes.
+    mine: [u8; 32], refused: [u8; 32]
+    /// The person's other devices haven't been told about it as it is now.
+    news: bool
+}
+
+fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]) -> Share {
+    let l = Link.new(label)
+    l.narrow = true
+    l.set_seed(seed)
+    l.enter(hub, share_key(share_ring(secret), "link"), if owner { .Began } else { .Joined })
+    let room = link_key(l.root, "room", [])
+    Share {
+        id: share_id(secret), secret, hub: hub.clone(), name: "", with_: "", owner, phase: 0, born: 0, ended: 0, ended_by: ""
+        link: move l, store: Store.new(), room, door: 0, asked: 0, fresh: !owner, base: "", seen: "", mine: NO_KEY, refused: NO_KEY, news: false
+    }
+}
+
+/// A file of the small store, or "".
+pub fn Share.text(s: Share, path: str) -> str {
+    if link_seek(s.store.files, path) is .Some(k) { s.store.files[k].text.clone() } else { "" }
+}
+
+fn Share.has(s: Share, path: str) -> bool { link_seek(s.store.files, path) is .Some(_) }
+
+/// Writes a file of the small store. All of it counts as text from outside: two people write it.
+fn Share.put(mut s: Share, path: str, text: str, wall: u64) {
+    if !share_holds(path) || s.has(path) && s.text(path) == text { return }
+    s.store.record(wall, "share", .Write, path, .Some(File { path: path.clone(), text: text.clone(), foreign: true }), "")
+    s.tidy(wall)
+}
+
+/// The small store keeps no history: what counts is in the real one, and this one is rewritten often.
+fn Share.tidy(mut s: Share, wall: u64) {
+    if s.store.log.len() < 24 { return }
+    s.link.notice(s.store, wall)
+    let again = Store.new()
+    for f in s.store.files { again.record(wall, "share", .Write, f.path, .Some(f.clone()), "") }
+    s.store = move again
+    s.link.caught_up(s.store)
+}
+
+/// Whether another device that is here holds exactly what this one holds, and that is a whole shared thing.
+pub fn Share.agrees(s: Share) -> bool {
+    if !s.has("about") || s.link.files.wants.len() + s.link.files.flights.len() > 0 { return false }
+    for m in s.link.mates {
+        if !m.here || !m.on { continue }
+        let same = true
+        for k in 0u64..16 { if m.marks[k] != s.link.files.marks[k] { same = false } }
+        if same { return true }
+    }
+    false
+}
+
+/// Texts of this device that lost to a change made apart, to be merged in.
+fn Share.lost(mut s: Share, path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let all = std.mem.replace(mut s.link.files.aside, [])
+    for f in all { if f.path == path { out.push(f.text.clone()) } else { s.link.files.aside.push(f.clone()) } }
+    out
+}
+
+/// The devices that came for it, as the other side names them: (name, on this person's side, here now).
+pub fn Share.who(s: Share) -> Vec<(str, bool, bool)> {
+    let out: Vec<(str, bool, bool)> = []
+    for p in s.link.peers() { out.push((p.name.clone(), (p.powers & 1 != 0) == s.owner, p.here)) }
+    out
+}
+
+/// One line of `about`: what follows `key`, cleaned, or "".
+pub fn share_about(text: str, key: str) -> str {
+    for l in text.split("\n") { if l.starts_with("$key ") { return share_plain(l[key.len() + 1..], 40) } }
+    ""
+}
+
+/// A name from outside, fit to stand in a sentence: one line, nothing that hides or turns text, not long.
+pub fn share_plain(raw: str, most: u64) -> str {
+    let out = ""
+    for c in raw.chars() {
+        let odd = c < 32 || c == 127 || c >= 0x200B && c <= 0x200F || c >= 0x202A && c <= 0x202E || c >= 0x2066 && c <= 0x2069 || c == 0xFEFF
+        let one = if odd { " " } else { std.text.from_scalar(c) }
+        if out.len() + one.len() > most { break }
+        out.push(one)
+    }
+    out.trim()
+}
+
+/// Everything shared on this device, and its place on the one connection to the hub.
+pub struct Shares {
+    all: Vec<Share>
+    up: bool
+    /// The hub never said yes to another room: it is one from before, and `said` that the person knows.
+    old: bool, said: bool
+    /// Requests to the hub that wait to go out.
+    out: Vec<Vec<u8>>
+    turn: u64, edition: u64
+    /// Questions to this person's own devices, whose answers mean nothing.
+    asked: Vec<u64>
+    /// How many of them were here when they were last told, and the hub this device's circle meets at.
+    heard: u64, at: str
+    /// Something came from a room; what the stores counted when they were last compared; a card waits for a free moment.
+    stir: bool, mark: u64, wait: bool, looked: u64
+}
+
+pub fn Shares.new() -> Shares { Shares { all: [], up: false, old: false, said: false, out: [], turn: 0, edition: 0, asked: [], heard: 0, at: "", stir: true, mark: 0, wait: false, looked: 0 } }
+
+pub fn Shares.at(h: Shares, id: str) -> Option<u64> {
+    for i in 0..h.all.len() { if h.all[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The share of a widget that is going on, if any.
+pub fn Shares.of(h: Shares, name: str) -> Option<u64> {
+    for i in 0..h.all.len() { if h.all[i].phase == 1 && h.all[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// Makes room for one more. Those that ended go first, the oldest of them.
+fn Shares.room_for(mut h: Shares) -> bool {
+    if h.all.len() < SHARES { return true }
+    let at = h.all.len()
+    for i in 0..h.all.len() { if h.all[i].phase == 2 && (at == h.all.len() || h.all[i].ended < h.all[at].ended) { at = i } }
+    if at == h.all.len() { return false }
+    h.drop(at)
+    true
+}
+
+fn Shares.drop(mut h: Shares, i: u64) {
+    if i >= h.all.len() { return }
+    if h.up && h.all[i].door > 0 { h.out.push(share_frame('-', h.all[i].room, [])) }
+    h.all[i].link.leave()
+    std.mem.volatile_zero(mut h.all[i].secret)
+    let _ = h.all.remove(i) ?? Share.new(NO_KEY, "", false, "", NO_KEY)
+    h.edition += 1
+}
+
+/// `HEME2`, what it is, the room, and the frame for it.
+fn share_frame(op: u8, room: [u8; 32], rest: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(SHARE_HEAD + rest.len())
+    b.push_str("HEME2")
+    b.push_byte(op)
+    b.push_bytes(room)
+    b.push_bytes(rest)
+    b.into_vec()
+}
+
+/// The connection to the hub opened or closed. Each room has to be asked for again.
+pub fn Shares.set_up(mut h: Shares, up: bool, now: u64) {
+    h.up = up
+    h.out = []
+    h.old = false
+    for i in 0..h.all.len() {
+        h.all[i].link.set_up(false, now)
+        h.all[i].door = 0
+    }
+}
+
+/// A frame from the hub. True when it was about another room, whatever came of it.
+pub fn Shares.frame_in(mut h: Shares, frame: [u8], now: u64, wall: u64) -> bool {
+    if frame.len() < SHARE_HEAD || !std.bytes.eq(frame[..5], b"HEME2") { return false }
+    let op = frame[5]
+    let room = frame[6..SHARE_HEAD]
+    h.stir = true
+    for i in 0..h.all.len() {
+        if !std.bytes.eq(h.all[i].room, room) { continue }
+        if op == '=' && h.all[i].door == 1 {
+            h.all[i].door = 2
+            h.all[i].link.set_up(true, now)
+        }
+        else if op == '!' && h.all[i].door == 1 { h.all[i].door = 3 }
+        // The room's name only says where to look. What counts is that the frame opens with this thing's key.
+        else if op == '<' && h.all[i].door == 2 { h.all[i].link.receive(frame[SHARE_HEAD..], mut h.all[i].store, now, wall) }
+    }
+    true
+}
+
+pub fn Shares.has_out(h: Shares) -> bool {
+    if h.out.len() > 0 { return true }
+    for s in h.all { if s.door == 2 && s.link.has_out() { return true } }
+    false
+}
+
+/// The next frame for the hub, each shared thing in its turn.
+pub fn Shares.next_out(mut h: Shares) -> Option<Vec<u8>> {
+    if h.out.len() > 0 { return (try h.out.remove(0)).ok() }
+    let n = h.all.len()
+    for k in 0..n {
+        let i = (h.turn + k) % n
+        if h.all[i].door != 2 { continue }
+        while h.all[i].link.next_out() is .Some(f) {
+            // A link names its room as the first frame of a connection would. The hub was asked in another way.
+            if f.len() == 37 && f[0] == 'H' { continue }
+            h.turn = i + 1
+            return .Some(share_frame('>', h.all[i].room, f))
+        }
+    }
+    .None
+}
+
+/// Asks for rooms, notices a hub that never answers, and lets each small circle do what is due.
+/// `hub` is where this device's circle meets, "" in none: a thing shared elsewhere waits.
+pub fn Shares.tick(mut h: Shares, now: u64, wall: u64, used: bool, hub: str) {
+    if h.at != hub { h.at = hub.clone() }
+    let i: u64 = 0
+    while i < h.all.len() {
+        if h.all[i].phase == 2 && wall > h.all[i].ended + SHARE_LINGER {
+            h.drop(i)
+            continue
+        }
+        if h.up && h.all[i].door == 0 && h.all[i].hub == hub {
+            h.out.push(share_frame('+', h.all[i].room, []))
+            h.all[i].door = 1
+            h.all[i].asked = now
+        }
+        if h.all[i].door == 1 && now >= h.all[i].asked + SHARE_DOOR { h.old = true }
+        h.all[i].link.rouse(used, 0, 0)
+        h.all[i].link.tick(mut h.all[i].store, now, wall)
+        // Who comes and goes there is told when somebody asks, not as it happens.
+        let _ = h.all[i].link.take_events()
+        i += 1
+    }
+}
+
+pub fn Shares.rest(h: Shares, now: u64) -> u64 {
+    let least: u64 = 60_000
+    for s in h.all {
+        if s.door == 2 { least = std.num.min(least, s.link.rest()) }
+        if s.door == 1 && !h.old { least = std.num.min(least, less(s.asked + SHARE_DOOR, now) + 1) }
+        if s.door == 0 && h.up && s.hub == h.at { least = 1 }
+    }
+    if h.wait { least = std.num.min(least, 1000) }
+    least
+}
+
+/// Goes up whenever what `save` writes has changed.
+pub fn Shares.version(h: Shares) -> u64 {
+    let sum = h.edition
+    for s in h.all { sum += s.link.version() + s.store.count() }
+    sum
+}
+
+/// New randomness for every small circle, drawn from the large one's.
+pub fn Shares.seed(mut h: Shares, mut from_: Link) {
+    for i in 0..h.all.len() { h.all[i].link.set_seed(from_.draw()) }
+}
+
+/// What must survive a restart. It holds the keys of the shared things, so it is as secret as they are.
+pub fn Shares.save(h: Shares) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(SHARE_MAGIC)
+    b.push_byte(h.all.len().to_u8())
+    for s in h.all {
+        b.push_bytes(s.secret)
+        put_text(mut b, s.hub)
+        put_text(mut b, s.name)
+        put_text(mut b, s.with_)
+        put_text(mut b, s.ended_by)
+        put_text(mut b, s.base)
+        put_text(mut b, s.seen)
+        b.push_byte((if s.owner { 1u8 } else { 0u8 }) | (if s.fresh { 2u8 } else { 0u8 }))
+        b.push_byte(s.phase)
+        b.push_u64_le(s.born)
+        b.push_u64_le(s.ended)
+        b.push_bytes(s.mine)
+        b.push_bytes(s.refused)
+        let link = s.link.save()
+        b.push_u32_le(link.len().to_u32())
+        b.push_bytes(link)
+        b.push_byte(s.store.files.len().to_u8())
+        for f in s.store.files {
+            put_text(mut b, f.path)
+            put_text(mut b, f.text)
+        }
+    }
+    b.push_bytes(std.crypto.sha256(b.view_of()))
+    b.into_vec()
+}
+
+pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
+    if raw.len() < 40 { return .None }
+    let end = raw.len() - 32
+    if !std.bytes.eq(std.crypto.sha256(raw[..end]), raw[end..]) { return .None }
+    let r = std.bytes.Reader.new(raw[..end])
+    if r.u32_le()? != SHARE_MAGIC { return .None }
+    let h = Shares.new()
+    let n = r.u8()?.to_u64()
+    if n > SHARES { return .None }
+    for _ in 0..n {
+        let secret = link_get_key(mut r)?
+        let hub = get_text(mut r)?
+        let name = get_text(mut r)?
+        let with_ = get_text(mut r)?
+        let ended_by = get_text(mut r)?
+        let base = get_text(mut r)?
+        let seen = get_text(mut r)?
+        let flags = r.u8()?
+        let phase = r.u8()?
+        let born = r.u64_le()?
+        let ended = r.u64_le()?
+        let mine = link_get_key(mut r)?
+        let refused = link_get_key(mut r)?
+        let size = r.u32_le()?.to_u64()
+        let link = load_link(r.take(size)?)?
+        if !link.inside || phase > 2 { return .None }
+        link.narrow = true
+        link.describe(0, 0, (flags & 1).to_u32())
+        let store = Store.new()
+        for _ in 0..r.u8()?.to_u64() {
+            let path = get_text(mut r)?
+            let text = get_text(mut r)?
+            if !share_holds(path) { return .None }
+            store.record(wall, "share", .Write, path, .Some(File { path: path.clone(), text, foreign: true }), "")
+        }
+        // The index was saved after the last look at these files, so it is right for them.
+        link.caught_up(store)
+        let room = link_key(link.root, "room", [])
+        h.all.push(Share {
+            id: share_id(secret), secret, hub, name, with_, owner: flags & 1 != 0, phase, born, ended, ended_by
+            link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true
+        })
+    }
+    .Some(h)
+}
+
+/// What a person's own devices tell each other about a shared thing: all of it, the key too. They
+/// are one person, and what goes between them is sealed with their circle's key.
+pub fn Share.word(s: Share) -> str {
+    "${s.id}\t${share_link(s.hub, s.secret)}\t${s.name}\t${share_plain(s.with_, 40)}\t${if s.owner { "o" } else { "g" }}\t${s.phase}\t${s.born}\t${s.ended}\t${share_plain(s.ended_by, 40)}"
+}
+
+pub struct ShareWord { id: str, hub: str, secret: [u8; 32], name: str, with_: str, owner: bool, phase: u8, born: u64, ended: u64, ended_by: str }
+
+pub fn share_words(text: str) -> Vec<ShareWord> {
+    let out: Vec<ShareWord> = []
+    if text.len() > 16384 { return out }
+    for l in text.split("\n") {
+        let w = l.split("\t")
+        if w.len() != 9 || out.len() >= SHARES { continue }
+        let .Some(i) = share_read(w[1]) else { continue }
+        let phase = std.num.parse_u64(w[5]) ?? 9
+        // A thing that is only looked at is no news: each device asks its own person.
+        if share_id(i.secret) != w[0] || phase != 1 && phase != 2 || !share_named(w[2]) { continue }
+        out.push(ShareWord {
+            id: w[0].clone(), hub: i.hub.clone(), secret: i.secret, name: w[2].clone(), with_: share_plain(w[3], 40), owner: w[4] == "o"
+            phase: phase.to_u8(), born: std.num.parse_u64(w[6]) ?? 0, ended: std.num.parse_u64(w[7]) ?? 0, ended_by: share_plain(w[8], 40)
+        })
+    }
+    out
+}
+
+/// A widget's name as the language allows it: lower-case letters, digits and `-`.
+fn share_named(name: str) -> bool {
+    if name.len() == 0 || name.len() > 40 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+// Merging what two people changed apart
+
+fn share_rec(text: str) -> Option<Vec<WPair>> {
+    if text == "" { return .Some([]) }
+    if text.len() > SHARE_STATE * 2 { return .None }
+    let got = try w_json(text, 60000)
+    if got is .Ok(v) { if v is .Rec(ps) { return .Some(ps.clone()) } }
+    .None
+}
+
+fn share_slot(ps: Vec<WPair>, name: str) -> Option<u64> {
+    for i in 0..ps.len() { if ps[i].name == name { return .Some(i) } }
+    .None
+}
+
+fn share_listed(xs: Vec<WVal>, x: WVal) -> bool {
+    for y in xs { if w_same(x, y) { return true } }
+    false
+}
+
+/// A list that two changed apart keeps what either added and loses what either took out. The order is
+/// that of `theirs`, with what `mine` added behind it.
+fn share_merge_list(base: Vec<WVal>, mine: Vec<WVal>, theirs: Vec<WVal>) -> Vec<WVal> {
+    let out: Vec<WVal> = []
+    for x in theirs {
+        if share_listed(base, x) && !share_listed(mine, x) { continue }
+        if out.len() < W_LIST { out.push(x.clone()) }
+    }
+    for x in mine { if !share_listed(base, x) && !share_listed(out, x) && out.len() < W_LIST { out.push(x.clone()) } }
+    out
+}
+
+fn share_state_text(ps: Vec<WPair>) -> str {
+    if ps.len() == 0 { return "" }
+    let out = "{"
+    for i in 0..ps.len() {
+        out.push(if i == 0 { "\n" } else { ",\n" })
+        w_quote(mut out, ps[i].name)
+        out.push(": ")
+        w_write(mut out, ps[i].value)
+    }
+    out.push("\n}\n")
+    out
+}
+
+/// What a widget holds after two people changed it apart, starting from `base`. `theirs` is the one that
+/// would win alone. Value by value: what only one changed is kept; a list that both changed is merged;
+/// of anything else that both changed, theirs counts. A value that one side doesn't have was not taken
+/// away: the two may run different versions of the widget.
+pub fn share_merge(base: str, mine: str, theirs: str) -> str {
+    if mine == theirs || mine == base { return theirs.clone() }
+    if theirs == base { return mine.clone() }
+    let .Some(t) = share_rec(theirs) else { return theirs.clone() }
+    let .Some(m) = share_rec(mine) else { return theirs.clone() }
+    let b = share_rec(base) ?? []
+    let out: Vec<WPair> = []
+    for p in t {
+        let v = p.value.clone()
+        if share_slot(m, p.name) is .Some(k) {
+            let old: WVal = if share_slot(b, p.name) is .Some(j) { b[j].value.clone() } else { .None }
+            let known = share_slot(b, p.name) is .Some(_)
+            if w_same(m[k].value, v) || known && w_same(m[k].value, old) {}
+            else if known && w_same(v, old) { v = m[k].value.clone() }
+            else if v is .List(theirs_) {
+                if m[k].value is .List(mine_) {
+                    let from_: Vec<WVal> = if old is .List(o) { o.clone() } else { [] }
+                    v = .List(share_merge_list(from_, mine_, theirs_))
+                }
+            }
+        }
+        out.push(WPair { name: p.name.clone(), value: move v })
+    }
+    for p in m { if share_slot(t, p.name) is .None { out.push(p.clone()) } }
+    let text = share_state_text(out)
+    if text.len() > SHARE_STATE { theirs.clone() } else { text }
+}
+
+/// A widget's source as it travels: its name is each person's own business.
+pub fn share_source(src: str) -> str { renamed(src, false, "shared") }
+
+fn share_hash(text: str) -> [u8; 32] { std.crypto.sha256(std.bytes.of_str(text).view_of()) }
+
+/// Why a widget may not be shared or taken, or "". What it holds goes to another person, so anything
+/// that reaches into a circle is out: files, an agent, plugins, an engine.
+pub fn share_refuses(w: Widget) -> str {
+    if w.plugin { return "a plugin" }
+    for n in w.needs {
+        if n.power == "read" { return "it reads files" }
+        if n.power == "write" { return "it writes files" }
+        if n.power == "agent" { return "it talks to an agent" }
+        if n.power != "net" { return "it needs ${n.power}" }
+    }
+    if w.uses.len() > 0 { return "it uses the plugin ${w.uses[0]}" }
+    if w.runs != "" { return "it runs an engine" }
+    ""
+}
