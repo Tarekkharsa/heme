@@ -7,7 +7,7 @@ static enum { IDLE, ASKING, OPENING, UP } state;
 static int fd = -1;
 static char target[300], host[256]; static uint32_t port;
 static uint64_t next_try, until, since; static uint32_t tries;
-static bool told;
+static bool told, down;
 static uint8_t in[FRAME + 4], waiting[FRAME + 4]; static size_t in_len, out_len, out_at;
 
 static void drop_socket(void) { if (fd >= 0) SYS(close, fd, 0, 0, 0); fd = -1; state = IDLE; in_len = out_len = out_at = 0; }
@@ -24,6 +24,8 @@ static void later(uint64_t now) {
 static void lost(uint64_t now) {
   bool was = state == UP;
   if (was && now - since > 10000) tries = 0; /* a hub that hangs up at once must not be hammered */
+  if (was) event("connection lost:", target); else if (!down) event("hub not reached, trying again:", target);
+  down = !was;
   drop_socket(); later(now);
   if (was) ok(kernel_linked(&K, 0));
 }
@@ -33,7 +35,7 @@ static void explain(const char* why) {
   if (told) return;
   told = true;
   put_str(put_str(put_str(put_str(line, "Can't reach the hub "), target), ": "), why);
-  ok(kernel_note(&K, line));
+  tell(line);
 }
 
 typedef struct { uint16_t family, port; uint32_t ip; uint8_t zero[8]; } address_t;
@@ -148,7 +150,8 @@ void link_dial(uint64_t now) {
   memcpy(to, kernel_at(&K, K.buf), n); to[n] = 0;
   if (same(to, target)) return;
   bool was = state == UP;
-  link_drop(); put_str(target, to);
+  if (was) event("connection closed:", target);
+  link_drop(); put_str(target, to); down = false;
   if (was && !ok(kernel_linked(&K, 0))) return;
   if (n) next_try = now;
 }
@@ -173,7 +176,7 @@ static void opened(uint64_t now) {
   static const int options[][3] = {{6, 1, 1}, {1, 9, 1}, {6, 4, 20}, {6, 5, 5}, {6, 6, 4}, {6, 18, 40000}};
   /* No delay for small frames, and a peer that vanished is noticed within 40 seconds. */
   for (int i = 0; i < 6; i++) sys6(S_setsockopt, fd, options[i][0], options[i][1], (long)&options[i][2], 4, 0);
-  state = UP; since = now; told = false;
+  state = UP; since = now; told = down = false; event("connected to", target);
   memcpy(waiting, "HEME1\n", 6); out_len = 6;
   if (flush(now) || state == UP) ok(kernel_linked(&K, 1));
 }

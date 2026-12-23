@@ -167,7 +167,7 @@ def keys():
     t = Fake("--no-net"); had = len(t.lines())
     def after(data, last, gap=0):
         nonlocal had
-        for part in data if isinstance(data, list) else [data]: t.send(part, gap or 0.02)
+        for part in data if isinstance(data, list) else [data]: t.send(part, gap or 0.005)
         t.until(lambda: re.search(last, t.lines()[had:], re.M)); out = t.lines()[had:]; had = len(t.lines()); return re.findall(r"^(?:key|pointer) .*$", out, re.M)
     got = after("\x1b[<0;5;7M\x1b[<32;6;7M\x1b[<32;8;9M\x1b[<0;8;9m", r"^pointer 2"); check("a drag is down, moves, up", got == ["pointer 0 4 6", "pointer 1 5 6", "pointer 1 7 8", "pointer 2 7 8"], got)
     got = after("\x1b[<64;5;7M\x1b[<65;5;7M\x1b[<2;5;7M\x1b[<2;5;7mz", r"^key 122"); check("the wheel turns pages, other buttons do nothing", got == ["key 65543 0", "key 65544 0", "key 122 0"], got)
@@ -262,10 +262,101 @@ def model():
     check("a model that doesn't read its prompt is no harm", t.log(r"^reply fine"), t.seen())
     t.send("z"); check("a model that won't end doesn't stop the screen", t.log(r"^key 122 0", t=1), t.seen()); check("and is ended", gone(int(open(f"{d}/model.pid").read()), 4)); t.end()
 
+# --- helper programs and sound ---
+def pids(path, n): 
+    end = time.time() + 5
+    while time.time() < end:
+        try:
+            if len(got := [int(p) for p in open(path).read().split()]) >= n: return got
+        except FileNotFoundError: pass
+        time.sleep(0.02)
+    return []
+def tone(hz, seconds, rate): # a triangle in whole numbers
+    n = int(rate * seconds); return b"".join(struct.pack("<h", int((abs((i * hz / rate) % 1 - 0.5) * 4 - 1) * 8000)) for i in range(n))
+def helpers():
+    path = script("my companion", f"""case $1 in
+  ears) wc -c; env | grep -c HEME_JOIN; echo "$# args";;
+  voice) cat;;
+  offers) echo '{{"name":"open"}}';;
+  needs) echo $$ >> {d}/needs; sleep 0.4; echo late;;
+  do) r=$(cat); case $r in
+    early) ;;
+    leave) sleep 20 >/dev/null 2>&1 & echo $! > {d}/left; echo opened;;
+    flood) yes 'more and more';;
+    *) echo "did $r";;
+  esac;;
+esac
+""")
+    t = Fake("--no-net", "--companion", path, env={"HEME_JOIN": "http://h:1/#s"})
+    check("a companion gives ears, voice and hands", " powers=28 " in t.lines(), t.seen())
+    t.order("bigjob ears 3000000"); check("ears get all bytes, no secrets and one word", t.log(r"^job 1 200 .* 3000000~0~1 args~$"), t.seen())
+    t.order("bigjob voice 3000000"); check("bytes pass both ways unchanged", t.log(r"^job 2 200 size=3000000 sum=(\d+)", t=15) == [str(checksum(bytes((k * 31 + (k >> 8)) & 255 for k in range(3000000))))], lambda: t.lines()[-300:])
+    t.order("job offers"); check("offers", t.log(r'^job 3 200 .* {"name":"open"}~$'), t.seen())
+    t.order("job do turn it off"); check("do gets the record", t.log(r"^job 4 200 .* did turn it off~$"), t.seen())
+    t.order("job sing la"); check("an unknown kind is refused", t.log(r"^job 5 0 .*no helper program"), t.seen())
+    t.order("job do leave"); t.log(r"^job 6 200 .* opened~$"); left = pids(f"{d}/left", 1); check("what a helper opened stays open", left and alive(left[0]), left); left and os.kill(left[0], 9)
+    t.order("job do flood"); check("a flooding helper is stopped", t.log(r"^job 7 0 .*more than 20 MB", t=15), t.seen())
+    for _ in range(5): os.write(t.fd, b"job needs\r")
+    t.until(lambda: os.path.exists(f"{d}/needs") and len(open(f"{d}/needs").readlines()) >= 3); t.pump(0.1); n = len(open(f"{d}/needs").readlines())
+    check("three at once, the rest wait", n == 3 and len(t.log(r"^job \d+ 200 .* late~", 5)) == 5, (n, t.lines()[-600:])); t.end()
+def helper_words():
+    s = script("words", 'cat >/dev/null; for a; do printf "[%s]" "$a"; done')
+    t = Fake("--no-net", "--ears", f"{s} one 'two  words' \"it's\" $HOME *  a'b c'd ; id", "--hands", f"'{s}' x", env={"PATH": "/usr/bin:/bin"}); check("single helpers", " powers=20 " in t.lines(), t.seen())
+    t.order("job ears"); check("words are split without a shell", t.log(r"^job 1 200 .*") and "[one][two  words][it's][$HOME][*][ab cd][;][id]" in t.lines(), t.seen())
+    t.order("job do"); check("hands get the kind last", t.log(r"^job 2 200 .* \[x\]\[do\]$"), t.seen()); t.end()
+    fails = script("fails", f"exec 0<&-; [ $1 = do ] && {{ echo 'no such window' >&2; echo more >&2; exit 3; }}; exit 7")
+    t = Fake("--no-net", "--hands", fails); t.order("bigjob do 3000000"); check("one that ends early says why", t.log(r"^job 1 0 size=\d+ sum=\d+ no such window$"), t.seen())
+    t.order("job offers"); check("or how", t.log(r"^job 2 0 .*ended with code 7"), t.seen()); t.end()
+    r = subprocess.run([HEME, "--ears", "no-such-helper x"], capture_output=True, text=True); check("a missing helper is an error", r.returncode == 2 and "no-such-helper" in r.stdout, r)
+def helper_hangs():
+    s = script("stubborn", f"trap '' TERM; echo $$ >> {d}/$1.pid; (trap '' TERM; echo $(exec sh -c 'echo $PPID') >> {d}/$1.pid; while :; do sleep 1; done) & while :; do sleep 1; done")
+    t = Fake("--no-net", "--hands", s); a = time.time(); t.order("job do"); t.order("job offers")
+    got = pids(f"{d}/do.pid", 2); check("a helper that hangs ends after 30 seconds", t.log(r"^job 1 0 .*within 30 seconds", t=35) and 29 < time.time() - a < 33, t.seen()); check("with all it started, whatever it ignores", got and all(gone(p) for p in got), got)
+    t.order("job needs"); got = pids(f"{d}/needs.pid", 2); t.order("trap"); t.log(r"crashed=1"); check("a crash ends helpers", got and all(gone(p) for p in got), (got, t.lines()[-900:]))
+    t.end()
+def microphone():
+    open(f"{d}/tone", "wb").write(tone(440, 1, 16000))
+    s = script("mic", f"echo $$ >> {d}/mic.pid; dd if={d}/tone bs=333 2>/dev/null; trap '' TERM; while :; do sleep 0.1; done"); t = Fake("--no-net", "--mic", s)
+    check("a microphone is a power", " powers=32 " in t.lines(), t.seen()); t.pump(0.2); check("and is off until asked for", not os.path.exists(f"{d}/mic.pid"))
+    t.order("listen on"); t.pump(1.5); t.order("listen off"); got = t.log(r"^heard size=(\d+) most=(\d+) rises=(\d+) peak=(\d+) jump=(\d+)"); size, most, rises, peak, jump = map(int, got[0] if got else [0] * 5)
+    check("a tone arrives whole", size == 32000 and most <= 8192 and 438 <= rises <= 441 and 7900 < peak <= 8000 and jump < 1000 and "BAD SOUND" not in t.lines(), got)
+    check("the microphone ends when it is no longer wanted", all(gone(p, 4) for p in pids(f"{d}/mic.pid", 1)))
+    t.end()
+    t = Fake("--no-net", "--mic", "yes"); t.order("listen on"); t.pump(0.6); t.send("z"); check("a flooding one doesn't drown the rest", t.log(r"^key 122", t=1)); t.send("\r"); t.order("listen off"); got = t.log(r"^heard size=(\d+)"); check("and is slowed down", got and 20000 < int(got[0]) < 200000, got); t.end()
+    s = script("nomic", f"echo x >> {d}/tries; echo 'no such device' >&2; exit 1"); t = Fake("--no-net", "--mic", s); t.order("listen on"); check("a broken one says why", t.log(r"^note .*microphone program stopped: no such device"), t.seen()); t.pump(0.4)
+    check("once, until it is asked for again", len(open(f"{d}/tries").readlines()) == 1); t.order("listen off"); t.order("listen on"); t.log(r"^note ", 2); check("and then it is tried again", len(open(f"{d}/tries").readlines()) == 2); t.end()
+    t = Fake("--no-net"); t.order("listen on"); check("without one it says what to do", t.log(r"^note .*--mic"), t.seen()); t.end()
+def speaker():
+    want = b"".join(struct.pack("<h", (k - 10 if (k := i % 40) < 20 else 30 - k) * 800) for i in range(24000))
+    s = script("speaker", f"echo $$ > {d}/speaker.pid; exec cat > {d}/said"); t = Fake("--no-net", "--speaker", s)
+    check("a speaker is a power", " powers=64 " in t.lines(), t.seen()); a = time.time(); t.order("play 10 4800"); t.pump(0.4); half = os.path.getsize(f"{d}/said")
+    check("sound is given in time, not at once", 9600 <= half <= 35000, half); who = pids(f"{d}/speaker.pid", 1); check("the speaker ends after the last sound", gone(who[0], 4) and time.time() - a > 1); check("every sample arrives", open(f"{d}/said", "rb").read() == want)
+    t.order("play 100 4800"); t.pump(0.5); t.order("hush"); t.pump(0.3); n = os.path.getsize(f"{d}/said"); t.pump(0.3); check("falls silent when the kernel does", n == os.path.getsize(f"{d}/said") and n < 60000, n); t.end()
+    t = Fake("--no-net", "--speaker", script("nospeaker", "echo 'no card' >&2; exit 1")); t.order("play 200 4800"); check("a broken speaker says why", t.log(r"^note .*speaker program stopped: no card"), t.seen()); t.pump(0.3); t.order("job x"); check("and the kernel isn't kept waiting", t.log(r"^job 1 0") and len(t.log("^note")) == 1, t.seen()); t.end()
+    t = Fake("--no-net"); t.order("unlock"); check("a terminal proves nothing", t.log(r"^unlocked 0$"), t.seen()); t.end()
+
+def quiet():
+    hub = Hub(); led = f"{d}/quiet"; open(led, "w").write(f"cmd dial {hub.at}\n"); s = script("lend", "echo lent")
+    run = lambda *a, exe=FAKE: subprocess.Popen([exe, "--quiet", "--no-net", "--ledger", led, *a], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    p = run("--ears", s); check("without a terminal it connects", hub.count(lambda e: e.get("size") == 37) == 1, hub.events)
+    text = lambda: open(led, encoding="latin1").read()
+    def log(pattern, t=5):
+        end = time.time() + t
+        while not re.search(pattern, text(), re.M) and time.time() < end: time.sleep(0.02)
+        return re.search(pattern, text(), re.M)
+    check("on a grid of 120 by 40", "boot cols=120 rows=40" in text(), text)
+    hub.order("send run job ears"); check("lends its helpers", log(r"^job 1 200 .* lent~"), text)
+    q = run(); out, err = q.communicate(timeout=5); check("one at a time for each ledger", q.returncode == 4 and b"already running" in err, (q.returncode, err))
+    t = Term("--ledger", led, exe=FAKE); check("in a terminal too", t.wait() == 4 and b"already running" in t.raw, t.raw); t.close()
+    q = run("--ledger", f"{d}/other"); time.sleep(0.3); check("another ledger is no problem", q.poll() is None); q.send_signal(signal.SIGINT); check("Ctrl C ends it cleanly", q.wait(5) == 0)
+    hub.order("send run trap"); hub.count(lambda e: e.get("size") == 37, 2); hub.order("cut"); time.sleep(1.2); p.send_signal(signal.SIGTERM); out, err = p.communicate(timeout=5); err = err.decode()
+    check("SIGTERM ends it cleanly", p.returncode == 0, (p.returncode, err)); check("nothing on stdout, a line for each event on stderr", out == b"" and all(l.startswith("heme: ") for l in err.splitlines()) and all(w in err for w in ("started", "connected to", "helper started: ears", "helper done", "crashed", "connection lost", "stopped")), (out[:80], err))
+    p = run(); time.sleep(0.3); check("then the ledger is free again", p.poll() is None); p.terminate(); p.wait(5); hub.close()
+
 def guarded(f):
     try: f()
     except Exception: check(f.__name__, False, traceback.format_exc())
-threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_model, real_broken_model, start, keys, ends, link, names, net, net_stub, net_slow, model)]
+threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_model, real_broken_model, start, keys, ends, link, names, net, net_stub, net_slow, model, helpers, helper_words, helper_hangs, microphone, speaker, quiet)]
 for t in threads: t.start()
 for t in threads: t.join()
 shutil.rmtree(d, ignore_errors=True); print("failed:", bad); sys.exit(bad > 0)
