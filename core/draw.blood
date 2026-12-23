@@ -348,22 +348,6 @@ fn Desk.draw_menu(mut d: Desk, t: Theme) {
     }
 }
 
-/// The wish while it is typed. It is drawn without rights, like a draft.
-fn Desk.draw_forming(mut d: Desk, t: Theme) {
-    let .Some(r) = d.forming_at() else { return }
-    if r.w < 6 || r.h < 3 { return }
-    let env = d.env()
-    let taken = std.mem.replace(mut d.glass.forming, .None)
-    let .Some(f) = move taken else { return }
-    picture(mut f.live, r.w - 4, r.h - 2, false, t, env, [], d.glass.plugins)
-    let g = Grid.new(r.w, r.h)
-    g.frame(Rect { x: 0, y: 0, w: r.w, h: r.h }, f.live.name, mix(t.hot, t.bg, 8), t.fg, t.panel)
-    paste(mut g, f.live.pic, 2, 1, 0, Rect { x: 0, y: 0, w: r.w, h: r.h })
-    let a = d.glass_area()
-    paste(mut d.grid, g, r.x, r.y, 0, a)
-    d.glass.forming = .Some(move f)
-}
-
 /// The last three rows of the glass: what was said last, the line to type on, and a hint.
 fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     let w = d.grid.w
@@ -377,23 +361,26 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     let side = if d.talk_above() == 0 { 2 } else { x }
     // While something forms above the prompt, what was said before makes room.
     let quiet = d.glass.forming is .Some(_)
-    if !quiet { for l in d.glass.answer { for p in wrap(l.text, above) { rows.push(Line { text: p.clone(), tone: l.tone }) } } }
-    if d.glass.making is .Some(k) {
-        rows.clear()
-        let dots = std.text.repeat(".", d.settle_motion() / 400 % 4)
-        rows.push(Line { text: if k.fault == "" { "asking the model$dots" } else { "try ${k.round} of $ROUNDS$dots  ${k.fault}" }, tone: 5 })
+    if d.errand_shown() is .Some(e) {
+        quiet = false
+        for l in d.errand_rows(e, above) { for p in wrap(l.text, above) { rows.push(Line { text: p.clone(), tone: l.tone }) } }
     }
+    // The voice shows the same words.
+    if !quiet { for l in d.glass.answer { if d.far.voice.answer != "" && d.far.voice.answer.contains(l.text) { continue }; for p in wrap(l.text, above) { rows.push(Line { text: p.clone(), tone: l.tone }) } } }
     let most = larger(less(h, 4) / 2, 1)
     // What the system says goes away by itself, so a long answer makes room for it.
-    if d.toast != "" && !quiet {
+    let over = if d.errand_shown() is .Some(e) { e.ended != 0 } else { false }
+    if d.toast != "" && !quiet && !over {
         let said = wrap(d.toast, above)
         rows.truncate(less(most, said.len()))
-        for p in said { rows.push(Line { text: p.clone(), tone: 2 }) }
+        for p in said { rows.push(Line { text: p.clone(), tone: 0 }) }
     }
     let n = smaller(rows.len(), most)
-    let y = h - 2 - n
-    d.guests.words_at = if n > 1 { less(y, 1) } else { h }
+    let press = d.next_rows()
+    let y = less(h, 2 + n + press)
+    d.guests.words_at = if n > 1 { less(y, 1) } else if press > 0 { h - 2 - press } else { h }
     if n > 1 { d.grid.fill(Rect { x: 0, y: less(y, 1), w, h: n + 1 }, 32, t.fg, t.bg) }
+    d.draw_next(t)
     for k in 0..n { d.grid.text_aligned(side + 2, y + k, above, if k + 1 == n && rows.len() > n { "…" } else { rows[k].text.clone() }, .Auto, tone(t, rows[k].tone), t.bg) }
     let front = d.front() is .Some(_)
     let p = d.prompt_at()
@@ -409,10 +396,16 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
         if on { d.grid.put(x + m, p.y, 'W', t.bg, t.hot) }
     } else {
         d.grid.prompt(p.x, p.y, p.w, "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.bg, true)
-        // How the line would go on, which Tab takes.
-        let more = d.goes_on()
+        // How the line goes on. What Enter takes as well is brighter than what is only there for Tab.
+        let (more, taken) = d.goes_on()
         let at = 2 + columns(d.glass.line)
-        if more != "" && at + 2 < p.w { let _ = d.grid.text(p.x + at + 1, p.y, more[1..more.len()], t.dim, t.bg, p.w - at - 1) }
+        if more != "" && at + 2 < p.w {
+            let c = if taken { t.cool } else { t.dim }
+            // The cursor stands on the first letter of it.
+            if more.byte(0) != ' ' { d.grid.put(p.x + at, p.y, more.byte(0).to_u32(), t.bg, t.hot) }
+            let first = if more.byte(0) >= 128 { 0u64 } else { 1u64 }
+            let _ = d.grid.text(p.x + at + 1, p.y, more[first..more.len()], c, t.bg, p.w - at - 1)
+        }
     }
 }
 
@@ -426,7 +419,7 @@ fn Desk.key_hint(d: Desk) -> str {
     let off = if d.powers & FAR_MIC != 0 { "Alt W" } else { "F9" }
     if d.space != 0 { return if d.grid.w > 100 { "Esc glass   F2 launch   F3 terminal   F4 agent   F6 next   F7 space   F8 rewind   $off close" } else { "Esc glass  F2 launch  F6 next  $off close" } }
     if d.glass.line != "" { return "${d.enter_does()}   Tab complete   Esc clear" }
-    if d.glass.making is .Some(_) { return "Esc stop" }
+    if d.errand_works() { return "Esc stop" }
     if d.glass.focus == "" { return if d.glass_places().len() > 0 { "F1 keys   F2 launch   Tab widgets" } else { "F1 keys   F2 launch" } }
     if d.is_draft(d.glass.focus) { return "Esc to the prompt" }
     if d.guest_at(d.glass.focus) is .Some(_) { return if d.grid.w < WIDE { "Super Tab next   Super Esc prompt" } else { "Super ←↑↓→ move   Super Shift ←↑↓→ size   Super W close   Super Tab next   Super Esc prompt" } }
@@ -504,9 +497,9 @@ fn Desk.draw_bar(mut d: Desk, t: Theme) {
     let state = ""
     let c = t.cool
     if d.dream is .Some(m) {
-        if m.phase == .Thinking { state = "agent working" }
+        if m.phase == .Thinking { state = "the AI is at work" }
         if m.phase == .Ready {
-            state = "agent waits for you"
+            state = "the AI waits for you"
             c = t.warn
         }
     }
@@ -667,21 +660,25 @@ fn draw_agent(mut g: Grid, w: Win, dream: Option<Dream>, leash: Named, model: bo
     if dream is .Some(m) {
         ready = m.phase == .Ready
         rows.push(Row { text: "› ${m.goal}", tone: 2 })
-        for s in m.said { for p in wrap("  $s", a.w) { rows.push(Row { text: p.clone(), tone: 1 }) } }
-        if m.phase == .Thinking { rows.push(Row { text: "  asking the model…", tone: 5 }) }
+        for s in m.said { for p in wrap("  ${agent_said(s)}", a.w) { rows.push(Row { text: p.clone(), tone: 1 }) } }
+        if m.phase == .Thinking { rows.push(Row { text: "  ▸ it thinks…   Esc stops it", tone: 5 }) }
         if m.foreign != "" { for p in wrap("It read ${m.foreign}, which came from outside. Removing and sending now need you.", a.w) { rows.push(Row { text: p.clone(), tone: 6 }) } }
-        if m.phase == .Accepted { rows.push(Row { text: "✓ applied", tone: 3 }) }
-        else if m.phase == .Rejected { rows.push(Row { text: "✗ thrown away", tone: 4 }) }
+        if m.phase == .Accepted { rows.push(Row { text: "✓ Done, as you said yes", tone: 3 }) }
+        else if m.phase == .Rejected { rows.push(Row { text: "✗ Thrown away. Nothing changed.", tone: 4 }) }
         else {
-            for c in m.changes() { change_rows(c, 2000, mut rows) }
+            for c in m.changes() {
+                for p in wrap(agent_would(c), a.w) { rows.push(Row { text: p.clone(), tone: 0 }) }
+                change_rows(c, 2000, mut rows)
+            }
             for s in m.sends { if s is .Send { to, text } {
                 for p in apart("→ send ${text.len()} bytes to ", to) { rows.push(Row { text: p.clone(), tone: 6 }) }
                 rows.push(Row { text: "  (kept in the ledger; there is no network yet)", tone: 1 })
                 for l in text.lines() { rows.push(Row { text: "  ${own_line(l)}", tone: 0 }) } } }
             for k in 0..m.held.len() {
-                for p in apart("✗ held ${k + 1}: ${act_word(m.held[k].act)} ", act_target(m.held[k].act)) { rows.push(Row { text: p.clone(), tone: 4 }) }
+                for p in wrap("May it ${errand_held(m.held[k].act)}? Press ${k + 1} to allow it.", a.w) { rows.push(Row { text: p.clone(), tone: 6 }) }
+                for p in apart("  ${act_word(m.held[k].act)} ", act_target(m.held[k].act)) { rows.push(Row { text: p.clone(), tone: 4 }) }
                 if m.held[k].act is .Send { text, .. } { for l in text.lines() { rows.push(Row { text: "  ${own_line(l)}", tone: 0 }) } }
-                rows.push(Row { text: "    ${m.held[k].why}. Press ${k + 1} to allow it.", tone: 1 })
+                rows.push(Row { text: "  It has to ask, because: ${m.held[k].why}.", tone: 1 })
             }
         }
     } else {
@@ -690,7 +687,7 @@ fn draw_agent(mut g: Grid, w: Win, dream: Option<Dream>, leash: Named, model: bo
         rows.push(Row { text: "It may:", tone: 1 })
         for gr in leash.leash.grants { rows.push(Row { text: "  ${gr.power.word()} ${if gr.prefix == "" { "anything" } else { gr.prefix }}", tone: 5 }) }
         rows.push(Row { text: "", tone: 0 })
-        for p in wrap(if model { "A model is connected." } else { "No model is connected, so simple built-in rules answer. Try: tidy up" }, a.w) { rows.push(Row { text: p.clone(), tone: 1 }) }
+        for p in wrap(if model { "An AI is connected." } else { "No AI is connected, so simple rules of this device answer. Try: tidy up" }, a.w) { rows.push(Row { text: p.clone(), tone: 1 }) }
     }
     let foot: u64 = if ready { 2 } else { 1 }
     // Nothing the person is asked to approve may be cut off, and hidden rows are announced.
@@ -707,7 +704,12 @@ fn draw_agent(mut g: Grid, w: Win, dream: Option<Dream>, leash: Named, model: bo
     }
     if ready {
         let held = if dream is .Some(m) { m.held.len() } else { 0 }
-        let _ = g.text(a.x, a.y + a.h - 2, if held > 0 { "y apply   n throw away   1-9 allow a held one" } else { "y apply   n throw away" }, t.warn, t.panel, a.w)
+        let foot_ = a.y + a.h - 2
+        let _ = g.text(a.x, foot_, if held > 0 && a.w > 60 { "$AGENT_YES   $AGENT_NO   1-9 allow what it asks" } else { "$AGENT_YES   $AGENT_NO" }, t.fg, t.panel, a.w)
+        g.add_art(art(.Key, Rect { x: a.x, y: foot_, w: columns(AGENT_YES), h: 1 }, t.hot, mix(t.hot, t.panel, 5)))
+        g.add_art(art(.Key, Rect { x: a.x + columns(AGENT_YES) + 3, y: foot_, w: columns(AGENT_NO), h: 1 }, t.line, t.line))
+        g.put(a.x, foot_, 'y', t.good, t.panel)
+        g.put(a.x + columns(AGENT_YES) + 3, foot_, 'n', t.bad, t.panel)
     }
     g.prompt(a.x, a.y + a.h - 1, a.w, "ask › ", w.input, w.back, t.fg, t.hot, t.panel, on)
     (back, above, room, whole.len())

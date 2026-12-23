@@ -17,6 +17,9 @@ Hold the button, say what you want, let go. Heme shows the words it heard, does 
 The face shows what is going on: it listens with round eyes, looks around while it thinks, and moves its mouth while it
 speaks. On a watch the whole face is the button.
 
+**The words appear while you still talk**, if the computer that listens for you is fast enough, and a widget you wish for forms from them.
+Nothing is done before you have finished. What Heme offers next on a button you can also say.
+
 ## What you can say
 
 These work without any AI model. You can say them in your own way, with "please" or "could you", in English.

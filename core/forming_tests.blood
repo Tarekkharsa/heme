@@ -1,0 +1,142 @@
+/// Tests of wishes while they are typed: what forms, what stays, and what is only asked.
+namespace heme
+
+fn fo_desk() -> Desk {
+    let d = Desk.new(120, 44, 1_750_000_000_000, "Linux test")
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d
+}
+
+fn fo_type(mut d: Desk, s: str) {
+    for c in s.chars() {
+        d.key(c, 0)
+        d.now += 40
+        let _ = d.tick(d.now)
+    }
+}
+
+/// Makes and keeps.
+fn fo_keep(mut d: Desk, wish: str) {
+    fo_type(mut d, "$wish\r")
+    fo_type(mut d, "y")
+    assert d.glass.draft is .None
+}
+
+fn fo_made(words: str) -> str { if sketch(words, "", []) is .Some(s) { s.made.source.clone() } else { "" } }
+
+test "forming: what people say makes what they mean" {
+    let told = [
+        ("remind me to take my pills at 8", "by: 480"), ("don't let me forget the pills in the evening at 8", "by: 1200"), ("wake me up at 7", "Wake up"), ("split the bill between 4", "people = 4")
+        ("what time is it for my daughter in Paris", "Daughter"), ("do I need an umbrella", "homelat"), ("we need to buy milk", "Milk"), ("flip a coin", "Heads"), ("how many days until 4 may", "4 May")
+        ("my daughter's birthday is on 4 may", "Daughter's birthday"), ("how long before my holiday on 3 august", "Holiday"), ("4 minute tea timer", "length = 240"), ("I'm bored", "runs snake"), ("20 minutes", "length = 1200")
+    ]
+    for (words, part) in told {
+        let .Some(m) = make_offline(words, "", []) else { assert words == "was understood"; return }
+        assert m.source.contains(part) || "$words: ${m.source}" == part
+    }
+}
+
+test "forming: any words and any beginning of them are taken without a fault" {
+    let d = fo_desk()
+    for line in ["how long until school starts", "change it to 25 minutes", "make it bigger", "remind me at 25:99 to", "split 120 by 0", "a timer for 99999999999 hours", "“x” ’s until – 4 … may", "to to in at on until", "wake me", "ñandú clock في باريس"] {
+        fo_type(mut d, line)
+        d.key(ESC, 0)
+        assert d.glass.line == "" && d.glass.draft is .None
+    }
+}
+
+test "forming: a picture that doesn't change isn't made again, and half a word shows nothing new" {
+    let d = fo_desk()
+    fo_type(mut d, "a 5 minute t")
+    let .Some(a) = d.glass.forming else { assert false; return }
+    let was = a.live.source.clone()
+    fo_type(mut d, "imer")
+    let .Some(b) = d.glass.forming else { assert false; return }
+    assert b.live.source == was && was.contains("length = 300")
+}
+
+test "forming: without its day a countdown asks for it, and Enter makes nothing up" {
+    let d = fo_desk()
+    fo_type(mut d, "how long until school starts")
+    let .Some(f) = d.glass.forming else { assert false; return }
+    assert f.asks.starts_with("Which day?")
+    d.key(ENTER, 0)
+    assert d.glass.draft is .None && d.glass.line == "how long until school starts on "
+    fo_type(mut d, "1 september\r")
+    let .Some(m) = d.glass.draft else { assert false; return }
+    assert m.live.source.contains("month = 9") && m.live.source.contains("School")
+}
+
+test "forming: Enter makes what is shown, also what was only half typed" {
+    let d = fo_desk()
+    fo_type(mut d, "a timer for 25 mi")
+    assert d.goes_on() == ("nutes", true)
+    d.key(ENTER, 0)
+    let .Some(m) = d.glass.draft else { assert false; return }
+    assert m.live.source.contains("length = 1500")
+}
+
+test "forming: a change stands beside what is kept, and is said in words" {
+    let d = fo_desk()
+    fo_keep(mut d, "a 5 minute timer")
+    let n = d.store.count()
+    for line in ["change it to 25", "make the timer 25 minutes", "make it 25 minutes", "change timer to 25 minutes"] {
+        fo_type(mut d, line)
+        let .Some(f) = d.glass.forming else { assert line == "formed"; return }
+        assert f.base == "timer" && f.rows.len() == 1 && f.rows[0].text == "length  5 minutes → 25 minutes"
+        d.draw()
+        let s = glass_screen(d)
+        assert s.contains("now") && s.contains("then") && s.contains("Enter changes timer here, at once")
+        d.key(ESC, 0)
+    }
+    // To look is not to change.
+    assert d.store.count() == n
+    fo_type(mut d, "bigg")
+    let .Some(f) = d.glass.forming else { assert false; return }
+    assert f.base == "timer" && f.rows[0].text.contains("bigger")
+}
+
+test "forming: a clock moves to another city, and a reminder that waits is not changed in secret" {
+    let d = fo_desk()
+    fo_keep(mut d, "a clock")
+    fo_type(mut d, "make it in Tokyo\r")
+    let .Some(m) = d.glass.draft else { assert false; return }
+    assert m.live.name == "clock" && m.live.source.contains("Time in Tokyo")
+    let e = fo_desk()
+    fo_keep(mut e, "remind me to call home at 8")
+    fo_type(mut e, "make it at 9\r")
+    assert e.glass.draft is .None && e.glass.answer.len() == 1 && e.glass.answer[0].text.contains("set already")
+}
+
+fn glass_screen(d: Desk) -> str {
+    let out = ""
+    for y in 0..d.grid.h {
+        for x in 0..d.grid.w { out.push(char_text(d.grid.cells[y * d.grid.w + x].ch)) }
+        out.push("\n")
+    }
+    out
+}
+
+test "forming: what can't be done is said plainly, with the nearest that can, and never a command" {
+    for (words, part) in [("call mom", "can't phone"), ("turn on the lights", "can't switch"), ("play some music", "can't play"), ("order a pizza", "can't order"), ("blorf the quux", "can't make that")] {
+        let d = fo_desk()
+        fo_type(mut d, "$words\r")
+        assert d.glass.draft is .None && d.glass.answer.len() > 0
+        assert d.glass.answer[0].text.contains(part) || "$words: ${d.glass.answer[0].text}" == part
+        assert d.glass.next_up.all.len() > 0
+        for s in d.glass.next_up.all { assert make_offline(s.line, "", []) is .Some(_) }
+        for l in d.glass.answer { assert !l.text.contains("Type ") && !l.text.contains("/") }
+    }
+}
+
+test "differences: rights come first, and what isn't known by name is counted" {
+    let a = "widget x\nsize 20 5\nlet length = 300\nshow\n  text \"a\"\n"
+    let b = "widget x\nneeds net example.com\nsize 30 5\nlet length = 600\nshow\n  good \"a\"\n  text \"b\"\n"
+    let rows = differences(a, b)
+    assert rows[0].text == "new: may reach example.com" && rows[0].tone == 6
+    let all = std.text.join(rows.map({ r => r.text.clone() }), "\n")
+    assert all.contains("it gets wider") && all.contains("5 minutes → 10 minutes") && all.contains("colour  plain → green") && all.contains("other")
+    assert differences(b, a)[0].text == "no longer may reach example.com"
+    assert differences(a, a).len() == 0
+}

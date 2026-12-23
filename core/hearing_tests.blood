@@ -1,0 +1,78 @@
+/// Tests of words that are shown while they are still being spoken.
+namespace heme
+
+/// Speaks for `ms` without letting go of the button.
+fn hr_speak(mut t: Two, words: str, ms: u64) {
+    t.heard = words.clone()
+    let k: u64 = 0
+    while k * 50 < ms {
+        let b = std.bytes.Bytes.new()
+        for i in 0u64..800 { b.push_u16_le(if (i / 20 + k) % 2 == 0 { 4000 } else { 61536 }) }
+        t.phone.far.voice.hear(b.view_of(), t.now)
+        t.run(50)
+        k += 1
+    }
+}
+
+test "hearing: the words appear while somebody speaks, the thing forms, and nothing is done yet" {
+    let t = ft_two(FAR_MIC)
+    t.phone.key(TALK, 0)
+    hr_speak(mut t, "Remind me to take", 1500)
+    assert t.phone.hearing() == "Remind me to take"
+    let n = t.phone.store.count()
+    hr_speak(mut t, "Remind me to take my pills at 8.", 1500)
+    assert t.phone.hearing() == "Remind me to take my pills at 8."
+    let .Some(f) = t.phone.glass.forming else { assert false; return }
+    assert f.heard && f.live.source.contains("Take my pills") && f.live.source.contains("by: 480")
+    assert t.phone.glass.draft is .None && t.phone.store.count() == n
+    let s = t.phone.ft_screen()
+    assert s.contains("pills at 8") && s.contains("not kept") == false
+    t.phone.key(TALKED, 0)
+    t.run(3000)
+    assert t.phone.hearing() == "" && t.phone.glass.draft is .Some(_)
+    assert t.phone.far.voice.answer.contains("Reminds you at 08:00") && t.phone.far.voice.answer.contains("keep")
+}
+
+test "hearing: words so far that name a deed do nothing, not even form" {
+    let t = ft_two(FAR_MIC)
+    t.pair('2')
+    t.phone.key(TALK, 0)
+    hr_speak(mut t, "Open Firefox on my computer.", 2500)
+    assert t.phone.hearing() != "" && t.phone.glass.forming is .None && t.done.len() == 0
+    hr_speak(mut t, "Stop.", 1500)
+    assert t.phone.far.voice.phase == .Listening
+    // What was meant is only what the whole sentence says.
+    t.heard = "Make a clock."
+    t.phone.key(TALKED, 0)
+    t.run(3000)
+    assert t.done.len() == 0 && t.phone.glass.draft is .Some(_)
+}
+
+test "hearing: a strained computer, a noise and a late answer change nothing" {
+    let t = ft_two(FAR_MIC)
+    t.pc.steward.strained = true
+    t.phone.key(TALK, 0)
+    hr_speak(mut t, "a clock", 2500)
+    assert t.phone.hearing() == ""
+    t.pc.steward.strained = false
+    let take = t.phone.far.voice.take
+    t.phone.heard_so_far(take, "[BLANK_AUDIO]")
+    t.phone.heard_so_far(take + 1, "a timer")
+    assert t.phone.hearing() == ""
+    t.phone.key(TALKED, 0)
+    t.run(3000)
+    t.phone.heard_so_far(take, "a timer")
+    assert t.phone.hearing() == "" && t.phone.far.heard.text == ""
+}
+
+test "hearing: one offer can be said, but keeping needs a touch" {
+    let t = ft_two(FAR_MIC)
+    t.say("A 5 minute timer.")
+    let .Some(a) = t.phone.glass.draft else { assert false; return }
+    assert a.live.source.contains("length = 300")
+    t.say("Ten minutes.")
+    let .Some(b) = t.phone.glass.draft else { assert false; return }
+    assert b.live.source.contains("length = 600")
+    t.say("Keep.")
+    assert t.phone.glass.draft is .Some(_) && !t.phone.has_widget("timer")
+}

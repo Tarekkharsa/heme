@@ -1,0 +1,142 @@
+/// What a change to a widget changes, in words: `length  5 minutes → 10 minutes`. Worked out from the two
+/// sources, so it holds for what this device makes and for what a model sent.
+namespace heme
+
+/// A line of a source that sets something: `let NAME = VALUE` or `keep NAME = VALUE`.
+fn differs_slot(line: str) -> Option<(str, str)> {
+    for head in ["let ", "keep "] {
+        if !line.starts_with(head) { continue }
+        let eq = line.find(" = ") ?? 0
+        if eq > head.len() { return .Some((line[head.len()..eq].clone(), line[eq + 3..line.len()].clone())) }
+    }
+    .None
+}
+
+fn differs_value(src: str, name: str) -> Option<str> {
+    for l in src.split("\n") { if differs_slot(l) is .Some(p) { if p.0 == name { return .Some(p.1.clone()) } } }
+    .None
+}
+
+/// The names in a list of records: `[(name: "Dubai", hours: 4)]` is "Dubai".
+fn differs_names(value: str) -> str {
+    let out: Vec<str> = []
+    for p in value.split("name: \"") {
+        let end = p.find("\"") ?? p.len()
+        if !p.starts_with("[") && end < p.len() { out.push(p[0..end].clone()) }
+    }
+    if out.len() > 3 { "${out[0]}, ${out[1]} and ${out.len() - 2} more" } else { std.text.join(out, ", ") }
+}
+
+/// A slot of the catalogue's widgets in the words of a person: what it is, and its value.
+fn differs_words(name: str, value: str) -> (str, str) {
+    let plain = clipped(value.replace("\"", ""), 28)
+    let n = ask_small_number(value)
+    let yes = value == "true"
+    if name == "length" && n > 0 { return ("length", ask_spoken(n)) }
+    if (name == "work" || name == "rest" || name == "long") && n > 0 { return (name.clone(), ask_spoken(n * 60)) }
+    if name == "hours24" && (yes || value == "false") { return ("hours", if yes { "24" } else { "12, AM and PM" }) }
+    if name == "seconds" && (yes || value == "false") { return ("seconds", if yes { "shown" } else { "hidden" }) }
+    if name == "monday" { return ("week starts", if yes { "Monday" } else { "Sunday" }) }
+    if name == "home" { return ("place", plain) }
+    if name == "unit" { return ("unit", if plain == "celsius" { "°C" } else if plain == "fahrenheit" { "°F" } else { plain }) }
+    if name == "cities" { return ("cities", differs_names(value)) }
+    if name == "have" { return ("from", plain) }
+    if name == "want" { return ("to", plain) }
+    if name == "month" { return ("month", if n > 0 && n < 13 { ask_month_name(n) } else { plain }) }
+    if value.starts_with("[") { return (name.clone(), "${value.split("(").len()} parts") }
+    (name.clone(), plain)
+}
+
+fn differs_role(role: str) -> str {
+    match role { "bad" => "red", "good" => "green", "warn" => "yellow", "dim" => "grey", "hot" => "loud", "title" => "quiet", _ => "plain" }
+}
+
+/// The lines of `a` that `b` doesn't have, each as often as it is missing.
+fn differs_lines(a: str, b: str) -> Vec<str> {
+    let have = b.split("\n")
+    let out: Vec<str> = []
+    for l in a.split("\n") {
+        let at = have.len()
+        for i in 0..have.len() { if at == have.len() && have[i] == l { at = i } }
+        if at < have.len() { let _ = have.remove(at) ?? "" } else { out.push(l.clone()) }
+    }
+    out
+}
+
+/// A line that asks for a right, as one says it. A power that means nothing here is shown as it is written.
+fn differs_right(line: str) -> str {
+    let w = shell_words(line)
+    if w[0] == "needs" && w.len() > 1 && in_list("net read write agent", w[1]) { return right_words(Need { power: w[1].clone(), target: if w.len() > 2 { w[2].clone() } else { "" } }) }
+    clipped(line, 60)
+}
+
+fn differs_size(line: str) -> (u64, u64) {
+    let f = line.split(" ")
+    if f.len() < 3 { (0u64, 0u64) } else { (ask_small_number(f[1]), ask_small_number(f[2])) }
+}
+
+/// Which lines say how a thing was reached or repeat what another row says.
+const DIFFERS_QUIET: str = "homelat homelon note year"
+
+/// What is different in `new`, the most telling first. Rights are always named, and first.
+pub fn differences(old: str, new: str) -> Vec<Line> {
+    let gone = differs_lines(old, new)
+    let came = differs_lines(new, old)
+    let rights: Vec<Line> = []
+    let rows: Vec<Line> = []
+    let used: u64 = 0
+    for l in came { if l.starts_with("needs ") || l.starts_with("uses ") { rights.push(Line { text: "new: ${differs_right(l)}", tone: 6 }) } }
+    for l in gone { if l.starts_with("needs ") || l.starts_with("uses ") { rights.push(Line { text: "no longer ${differs_right(l)}", tone: 3 }) } }
+    used += rights.len()
+    for l in came {
+        if differs_slot(l) is .Some(p) {
+            let (name, value) = p
+            let had = differs_value(old, name)
+            if had is .Some(before) {
+                used += 2
+                if ask_listed(DIFFERS_QUIET, name) || name == "home" && value == "\"\"" { continue }
+                // A place that only the net knows stands in another slot than those known here.
+                if name == "city" {
+                    if value != "\"\"" { rows.push(Line { text: "place  ${differs_words("home", differs_value(old, "home") ?? "").1} → ${differs_words("home", value).1}", tone: 0 }) }
+                    continue
+                }
+                let (what, now) = differs_words(name, value)
+                let (_, was) = differs_words(name, before)
+                rows.push(Line { text: "$what  ${if was == "" { "none" } else { was }} → ${if now == "" { "none" } else { now }}", tone: 0 })
+            }
+        } else if l.starts_with("size ") {
+            let (w, h) = differs_size(l)
+            for g in gone { if g.starts_with("size ") {
+                used += 2
+                let (ow, oh) = differs_size(g)
+                rows.push(Line { text: if w >= ow && h >= oh { if h == oh { "it gets wider" } else if w == ow { "it gets taller" } else { "it gets bigger" } } else if w <= ow && h <= oh { if h == oh { "it gets narrower" } else if w == ow { "it gets lower" } else { "it gets smaller" } } else { "it gets another shape" }, tone: 0 })
+            } }
+        } else if ask_role_of(l) != "" {
+            // The same words in another colour.
+            let role = ask_role_of(l)
+            for g in gone {
+                let had = ask_role_of(g)
+                if had == "" || had == role { continue }
+                if g.trim()[had.len()..].clone() == l.trim()[role.len()..].clone() {
+                    used += 2
+                    rows.push(Line { text: "colour  ${differs_role(had)} → ${differs_role(role)}", tone: 0 })
+                    break
+                }
+            }
+        }
+    }
+    let other = less(gone.len() + came.len(), used)
+    if other > 0 { rows.push(Line { text: if rows.len() == 0 { "$other lines are different" } else { "and $other other lines" }, tone: 1 }) }
+    for r in rows { rights.push(r.clone()) }
+    rights
+}
+
+/// The first `n` of them, and how many more there are.
+pub fn differences_in(old: str, new: str, n: u64) -> Vec<Line> {
+    let all = differences(old, new)
+    if all.len() <= n { return all }
+    let out: Vec<Line> = []
+    for i in 0..less(n, 1) { out.push(all[i].clone()) }
+    out.push(Line { text: "and ${all.len() - out.len()} more things", tone: 1 })
+    out
+}

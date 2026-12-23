@@ -43,10 +43,17 @@ const ASK_COLOURS: str = "red bad green good yellow warn orange warn amber warn 
 /// Makes something from the catalogue, or `.None` when nothing in it fits. `now` is the file
 /// being changed when the person is changing an existing widget, else "".
 pub fn make_offline(words: str, now: str, files: Vec<File>) -> Option<Made> {
-    let .Some(r) = ask_read(words) else { return .None }
-    if now.trim() != "" { return change_made(move r, now.replace("\r\n", "\n")) }
+    let left: Vec<str> = []
+    let made = make_partly(words, now, files, mut left)
+    if left.len() > 0 { .None } else { made }
+}
+
+/// Like `make_offline`, but a few words that mean nothing to it don't stop it: they come back in `left`.
+pub fn make_partly(words: str, now: str, files: Vec<File>, mut left: Vec<str>) -> Option<Made> {
+    let .Some(r) = ask_read(if now == "" { everyday(words) } else { words.clone() }) else { return .None }
+    if now.trim() != "" { return change_made(move r, now.replace("\r\n", "\n"), mut left) }
     if r.has("plugin|plugins|command|commands|prompt") { return make_plugin(move r, files) }
-    make_widget(move r, files)
+    make_widget(move r, files, mut left)
 }
 
 /// The value written for a `let` or `keep` of a source, or "" when it has none by that name.
@@ -286,10 +293,35 @@ fn ask_texts(items: Vec<str>) -> str {
     "[${std.text.join(out, ", ")}]"
 }
 
-fn make_widget(move r: AskText, files: Vec<File>) -> Option<Made> {
+/// Colours that somebody says of a whole widget. The others of ASK_COLOURS also mean something else.
+const ASK_PAINT: str = "red green yellow orange gray grey white"
+/// In these a colour at the end is about the widget. Elsewhere it may be a thing on a list or a name.
+const ASK_PAINTED: str = "clock timer countdown calendar stopwatch pomodoro dice calculator"
+
+/// The role of a colour that is said of the widget itself: "a red clock", "a timer in green", but not
+/// "a timer for green tea". Uses the word up.
+fn ask_paint(mut r: AskText, kind: str, src: str) -> str {
+    for i in 0..r.words.len() {
+        if r.words[i].used || !ask_listed(ASK_PAINT, r.words[i].low) { continue }
+        let end = i + 1 >= r.words.len()
+        let before = !end && r.words[i + 1].used
+        let after = (end || ask_listed("text numbers digits colour color with and in called", r.words[i + 1].low)) && ask_listed(ASK_PAINTED, kind) && !(i > 0 && ask_listed("for of about called", r.words[i - 1].low))
+        let role = ask_pair_of(ASK_COLOURS, r.words[i].low)
+        if !before && !after || ask_with_colour(src, role) == src { continue }
+        r.words[i].used = true
+        let _ = r.take("colour|color|text|numbers|digits")
+        return role
+    }
+    ""
+}
+
+fn make_widget(move r: AskText, files: Vec<File>, mut left: Vec<str>) -> Option<Made> {
     // "10 minutes", "24 hours" and the like must go before a kind can take a word of them.
     let w = ask_wishes(mut r)
+    let whole = r.clone()
     let kind = ask_kind_of(mut r)
+    // "4 minute tea": a timer perhaps, but nobody said so.
+    let bare = false
     let cities: Vec<AskCity> = []
     let money: Vec<str> = []
     if kind == "" {
@@ -301,6 +333,19 @@ fn make_widget(move r: AskText, files: Vec<File>) -> Option<Made> {
         } else if ask_units_in(mut trial).len() == 2 {
             kind = "converter"
             let _ = r.take("convert|converting|into")
+        } else {
+            let share = r.clone()
+            // "split 120 by 4"
+            if share.take("split|divide|share") && share.number() != "" && share.has("by|between|among") {
+                kind = "split"
+                let _ = r.take("split|divide|share|among|by")
+            }
+            // A length and nothing else can only be a timer.
+            let long = r.clone()
+            if long.duration() is .Some(_) && (long.empty() || long.leftover().len() is 1 | 2) {
+                kind = "timer"
+                bare = !long.empty()
+            }
         }
     }
     if kind == "" || kind == "converter" || kind == "currency" {
@@ -321,6 +366,8 @@ fn make_widget(move r: AskText, files: Vec<File>) -> Option<Made> {
     let named = if w.title != "" { ask_slug(w.title) } else { "" }
     let title = w.title.clone()
     let say = ""
+    let paint = ask_paint(mut r, kind, src)
+    if title == "" && ask_listed("clock world-clock weather calendar", kind) { title = r.person() }
 
     if kind == "clock" {
         if w.seconds != "" { src = ask_with_value(src, "seconds", w.seconds) }
@@ -359,7 +406,11 @@ fn make_widget(move r: AskText, files: Vec<File>) -> Option<Made> {
         if long is .Some(s) {
             src = ask_with_value(src, "length", "$s")
             say = "A timer for ${ask_spoken(s)}. Press start."
-            if title == "" { title = ask_capital(r.chunk(0, 3)) }
+            // "and play jazz" asks for more and is no name.
+            if title == "" && !bare && !r.goes_further() { title = ask_capital(r.chunk(0, 3)) }
+        } else if title == "" {
+            title = r.timer_for()
+            if title != "" { say = "A 5-minute timer called ${ask_plain(title)}. Press start." }
         }
     } else if kind == "stopwatch" {
         say = "A stopwatch with laps."
@@ -371,14 +422,23 @@ fn make_widget(move r: AskText, files: Vec<File>) -> Option<Made> {
             if r.duration_at_first() is .Some(rest) { src = ask_with_value(src, "rest", "${std.num.max(rest / 60, 1)}") }
         } else { say = "25 minutes of work, 5 of rest, and a long rest after four rounds." }
     } else if kind == "reminder" {
+        let again = whole.has("every|each|daily")
+        if again { let _ = r.take("day|morning|evening|night|daily|each") }
         let after = r.duration()
         let by: Option<u64> = .None
-        if after is .None { by = r.time_of_day() }
+        if after is .None {
+            by = r.time_of_day()
+            if by is .Some(m) {
+                if r.take("in the evening|in the afternoon|at night|tonight|this evening|this afternoon") { if m < 720 { by = .Some(m + 720) } }
+                else { let _ = r.take("in the morning|this morning") }
+            }
+        }
         let timed = after is .Some(_) || by is .Some(_)
         if !timed { say = "Write what to remember and choose in how many minutes." }
         if timed {
             // The words of the reminder itself keep their small words: "call the bank".
             let what = r.rest_of_text()
+            if (what == "" || what == "at" || what == "for") && whole.has("wake") { what = "Wake up" }
             if what == "" { what = if title != "" { title.clone() } else { "Time is up" } }
             title = ""
             named = ""
@@ -388,6 +448,7 @@ fn make_widget(move r: AskText, files: Vec<File>) -> Option<Made> {
             say = "Reminds you: ${ask_plain(what)}."
             if after is .Some(s) { say = "Reminds you in ${ask_spoken(s)}: ${ask_plain(what)}." }
             if by is .Some(m) { say = "Reminds you at ${two(m / 60)}:${two(m % 60)}: ${ask_plain(what)}." }
+            if again { say = "$say Only once: I can't repeat it by myself yet." }
         }
     } else if kind == "weather" {
         if r.take("in fahrenheit|fahrenheit") { src = ask_with_value(src, "unit", "\"fahrenheit\"") }
@@ -474,6 +535,16 @@ fn make_widget(move r: AskText, files: Vec<File>) -> Option<Made> {
         if items.len() > 0 { say = "A list that starts with ${ask_in_words(items)}." }
         else if title != "" { say = "A list called ${ask_plain(title)}." }
     } else if kind == "notes" {
+        // "a note saying the plumber comes at 5" keeps all of its words.
+        if r.at("saying") is .Some(i) {
+            let what = ""
+            for k in i + 1..r.words.len() {
+                if what != "" { what.push(" ") }
+                what.push(r.words[k].raw)
+            }
+            r.use_words(i, r.words.len() - i)
+            if what != "" { src = ask_with_value(src, "notes", "[(what: ${ask_quoted(ask_capital(what))}, when: \"\")]") }
+        }
         if title == "" { if r.at("about") is .Some(i) { r.use_words(i, 1); title = ask_capital(r.chunk(i + 1, 3)) } }
         say = "Short notes. Press Enter to keep one."
     } else if kind == "habits" {
@@ -537,11 +608,50 @@ fn make_widget(move r: AskText, files: Vec<File>) -> Option<Made> {
     }
 
     let _ = r.take("today|daily")
-    if !r.empty() { return .None }
+    if !r.empty() {
+        left = r.leftover()
+        if left.len() == 0 { return .None }
+    }
+    if paint != "" { src = ask_with_colour(src, paint) }
     if title != "" {
         if ask_value_of(src, "title") == "" { src = ask_add_title(src, title) } else { src = ask_with_value(src, "title", ask_quoted(title)) }
     }
     ask_finish(kind, src, named, w, files, move say)
+}
+
+/// Whether the words nobody used yet begin another request: "and play jazz".
+fn AskText.goes_further(r: AskText) -> bool {
+    for i in 1..r.words.len() { if !r.words[i].used && !ask_listed(ASK_FILLER, r.words[i].low) { return ask_listed("and that which then when", r.words[i - 1].low) } }
+    false
+}
+
+/// What a timer without a length is for: "a tea timer".
+fn AskText.timer_for(mut r: AskText) -> str {
+    for at in 1..r.words.len() {
+        if r.words[at].low != "timer" || !r.words[at].used { continue }
+        let from = at
+        while from > 0 && at - from < 2 {
+            let w = r.words[from - 1].low.clone()
+            if r.words[from - 1].used || ask_listed(ASK_FILLER, w) || ask_listed("better best fancy cool cooler special custom smart different", w) || ask_number_word(w) != "" { break }
+            from -= 1
+        }
+        return if from < at { ask_capital(r.chunk(from, at - from)) } else { "" }
+    }
+    ""
+}
+
+/// The words that nobody understood, when they are few and come after something that was understood.
+/// Words before it say that the request is about something else: "a photo of a clock".
+fn AskText.leftover(r: AskText) -> Vec<str> {
+    let out: Vec<str> = []
+    let any = false
+    for w in r.words {
+        if w.used { any = true; continue }
+        if ask_listed(ASK_FILLER, w.low) { continue }
+        if !any || out.len() >= 6 { return [] }
+        out.push(ask_plain(w.raw))
+    }
+    out
 }
 
 /// The first length in the request alone, so that two of them can be told apart.
@@ -577,7 +687,7 @@ fn AskText.rest_of_text(mut r: AskText) -> str {
     // A small word that stood before the time is left hanging: "call mom in" 20 minutes.
     while true {
         let cut = false
-        for t in [" in", " at", " and"] { if out.ends_with(t) { out = out[0..out.len() - t.len()].clone(); cut = true } }
+        for t in [" in", " at", " and", " the", " this", " on", " by"] { if out.ends_with(t) { out = out[0..out.len() - t.len()].clone(); cut = true } }
         if !cut { break }
     }
     if out == "" { return r.chunk(0, 6) }
@@ -631,7 +741,7 @@ fn ask_with_colour(src: str, role: str) -> str {
 fn ask_numeric(src: str, name: str) -> bool { ask_all_digits(ask_value_of(src, name)) }
 
 /// Simple changes to a widget: how it looks, its title, and the slots the catalogue's entries have.
-fn change_made(move r: AskText, now: str) -> Option<Made> {
+fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
     let .Some(path) = ask_path_of(now) else { return .None }
     let src = now.clone()
     let said: Vec<str> = []
@@ -678,7 +788,23 @@ fn change_made(move r: AskText, now: str) -> Option<Made> {
             if place != "" { src = ask_with_place(src, place); said.push("shows $place") }
         }
     }
-    if ask_value_of(src, "cities") != "" && ask_value_of(src, "hours24") != "" {
+    // A clock on the wall knows one time only. For another place it becomes a clock of that place.
+    if ask_value_of(src, "hours24") != "" && ask_value_of(src, "cities") == "" && src.contains("big clock(") {
+        let c = r.cities()
+        if c.len() > 0 {
+            let names: Vec<str> = []
+            for x in c { names.push(x.name.clone()) }
+            let world = catalogue_source("world-clock")
+            let first = src.find("\n") ?? 0
+            let hours = ask_value_of(src, "hours24")
+            world = "${src[0..first]}${world[world.find("\n") ?? 0..world.len()]}"
+            world = ask_with_value(ask_with_cities(world, c), "hours24", hours)
+            world = ask_with_value(world, "title", ask_quoted("Time in ${ask_in_words(names)}"))
+            src = ask_with_line(world, "size ", "size 36 ${c.len() + 8 + (if ask_odd_ones(c) == "" { 0u64 } else { 1u64 })}")
+            said.push("shows the time in ${ask_in_words(names)}")
+            let _ = r.take("time|times|clock|clocks|instead|local")
+        }
+    } else if ask_value_of(src, "cities") != "" && ask_value_of(src, "hours24") != "" {
         let c = r.cities()
         if c.len() > 0 {
             let had = ask_known_cities(ask_value_of(src, "cities"))
@@ -695,6 +821,19 @@ fn change_made(move r: AskText, now: str) -> Option<Made> {
             said.push("shows ${ask_in_words(names)}")
             let _ = r.take("only|instead|clock|clocks|time|times|cities|city|plus")
         }
+    }
+    if reminder_time(src, "by") != "" {
+        let some = ask_value_of(src, "items")
+        let from_ = "after: ${reminder_time(src, "after")}, by: ${reminder_time(src, "by")}"
+        if r.duration() is .Some(s) {
+            src = ask_with_value(src, "items", some.replace(from_, "after: $s, by: -1"))
+            said.push("reminds you in ${ask_spoken(s)}")
+        } else if r.time_of_day() is .Some(m) {
+            if m < 720 && r.take("in the evening|in the afternoon|at night|tonight") { m += 720 }
+            src = ask_with_value(src, "items", some.replace(from_, "after: -1, by: $m"))
+            said.push("reminds you at ${two(m / 60)}:${two(m % 60)}")
+        }
+        let _ = r.take("in the morning|remind|remind me|reminder")
     }
     if ask_numeric(src, "length") && ask_value_of(src, "extra") != "" {
         if r.duration() is .Some(s) { src = ask_with_value(src, "length", "$s"); said.push("runs for ${ask_spoken(s)}") }
@@ -763,8 +902,22 @@ fn change_made(move r: AskText, now: str) -> Option<Made> {
         said.push("has another colour")
     }
     let _ = r.take("use|change|turn|set|switch|title|widget|colour|color|bit|little|much|instead|into|be|size|text|until|minutes")
-    if said.len() == 0 || !r.empty() || src.len() > ASK_MAX_SOURCE { return .None }
+    if said.len() == 0 || src.len() > ASK_MAX_SOURCE { return .None }
+    if !r.empty() {
+        left = r.leftover()
+        if left.len() == 0 { return .None }
+    }
     .Some(Made { path: move path, source: move src, say: "It now ${ask_in_words(said)}." })
+}
+
+/// The time of a reminder that was made with one, as it is written: "after" in seconds or "by" as a minute of
+/// the day. "" when the source has none, or more than one.
+fn reminder_time(src: str, which: str) -> str {
+    let f = ask_value_of(src, "items").split(", $which: ")
+    if f.len() != 2 { return "" }
+    let end = f[1].find(",") ?? 0
+    let n = f[1][0..end].clone()
+    if n == "-1" || ask_all_digits(n) { n } else { "" }
 }
 
 fn ask_clone_city(c: AskCity) -> AskCity { AskCity { name: c.name.clone(), lat: c.lat.clone(), lon: c.lon.clone(), hours: c.hours.clone(), rule: c.rule.clone() } }

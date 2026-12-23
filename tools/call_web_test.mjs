@@ -53,7 +53,8 @@ const pc = await (async () => {
     if (want & 2) { const n = e.heme_outbox(h, buf, cap); if (n) { asked.push(out(n).toString()); pass(Buffer.from('SAY I hear you well. What shall we do next?'), (p, k) => e.heme_reply(h, p, k)) } }
     if (want & 512) for (let n; (n = e.heme_job_out(h, buf, cap));) {
       const b = out(n), nl = b.indexOf(10), [id, kind] = b.toString('latin1', 0, nl).split(' '); let r = Buffer.alloc(0)
-      if (kind === 'ears') { ears.push({ at: Date.now(), ms: (b.length - nl - 45) / 32 }); r = Buffer.from('Good morning to you, how are things today?') }
+      // Whole seconds come while somebody still speaks, to show the words early. Those are not sentences.
+      if (kind === 'ears') { const ms = (b.length - nl - 45) / 32; if (ms % 1000) ears.push({ at: Date.now(), ms }); r = Buffer.from('Good morning to you, how are things today?') }
       if (kind === 'voice') { spoken.push({ at: Date.now(), text: b.toString().split('\n').pop() }); r = answer }
       pass(r, (p, k) => e.heme_job_in(h, +id, 200, p, k))
     }
