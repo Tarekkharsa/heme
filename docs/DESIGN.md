@@ -59,10 +59,12 @@ One kernel, several ways in. The body is the only part that differs.
 | PC or Intel Mac with UEFI | the USB image, then "install" beside the old system or on the whole disk | the operating system |
 | Older PC without UEFI, Raspberry Pi, phones that can run a mainline Linux kernel | the Linux image: a Linux kernel for its drivers, with Heme as its only program | the operating system |
 | Linux terminal, or a server over SSH | the static program | nothing |
-| iPhone, iPad | the page, on the home screen | nothing: Apple allows no other system |
+| Linux with a screen | Heme as the desktop session; programs made for Linux run as guests | the desktop, not Linux |
+| Windows | the Windows body, a small program; or WSL, or the page | nothing |
+| Mac, iPhone, iPad, Apple Watch | the Apple body, built with Apple's tools. Without a paid account it must be installed again every 7 days | nothing |
+| iPhone, iPad without that | the page, on the home screen | nothing |
 
-Not possible today: Apple Watch (no browser, and its apps need Apple's tools and a paid account), and Apple Silicon
-Macs or locked Android phones as a full system.
+Not possible today: replacing the system itself on Apple's phones, watches and Apple Silicon Macs, or on locked Android phones.
 
 ## Voice and hands
 
@@ -244,3 +246,18 @@ secret is not enough to use a computer.
 - **Stop.** Any device may send stop; it needs no right. At the computer one key drops everything and turns hands off.
 - **Record.** Both sides write every request, refusal and result in the ledger, without the spoken words.
 - **Foreign text.** When the agent that plans has read text from outside, every action it plans is treated as `ask`.
+
+## Guests
+
+A guest is a window of a program made for another system, on a body that is a desktop itself. The kernel gives it a place
+on the glass like a widget; the body draws it there. The kernel never sees its pixels.
+
+| Export | Meaning |
+| --- | --- |
+| `heme_guest(h, id, state, w, h, text)` | a guest window: state 0 gone, 1 here, 2 wants attention; wanted size in pixels; `text` is `PROGRAM\nTITLE` |
+| `heme_guest_programs(h, text)` | what could be started: lines `ID\tNAME` |
+| `heme_guest_out(h, out)` | lines for the body, 0 when none: `place ID X Y W H` (cells, inside the frame), `hide ID`, `focus ID` (0 for none), `close ID`, `start PROGRAM`. Ask when tick says GUESTS (2048), until 0 |
+
+Power bit 256: this body can show guests. While a guest has the focus the body sends it all keys except those with Super,
+which stay the system's. Guests have no rights in Heme: no files, no circle, no hands. The clipboard passes between guests, and to
+Heme only when the person pastes.
