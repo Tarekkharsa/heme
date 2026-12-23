@@ -223,16 +223,16 @@ test "timers write to the ledger at most once a minute, a person's tap at once" 
 test "requests are matched to who asked, and give up after a while" {
     let d = glass_desk(100, 30)
     put_widget(mut d, "tally")
-    assert d.send_get("tally", "now", "https://a.b/") == "no network here"
+    assert d.send_get(.Get, "tally", "now", "https://a.b/") == "no network here"
     d.powers = 2
-    assert d.send_get("tally", "now", "https://a.b/") == "" && d.net_out.len() == 1 && d.glass.jobs.len() == 1
+    assert d.send_get(.Get, "tally", "now", "https://a.b/") == "" && d.net_out.len() == 1 && d.glass.jobs.len() == 1
     d.net_in.push(NetAnswer { id: 9999, status: 200, body: "for nobody" })
     let _ = d.tick(2000)
     assert d.glass.jobs.len() == 1
     d.net_in.push(NetAnswer { id: d.net_out[0].id, status: 200, body: "yes" })
     let _ = d.tick(2100)
     assert d.glass.jobs.len() == 0
-    assert d.send_get("tally", "now", "https://a.b/") == ""
+    assert d.send_get(.Get, "tally", "now", "https://a.b/") == ""
     let _ = d.tick(2200 + 20_000)
     assert d.glass.jobs.len() == 0
     assert !clean_url("ftp://a") && !clean_url("https://a.b/x y") && !clean_url("https://a.b/\nGET") && clean_url("https://a.b/c?d=1")
@@ -803,6 +803,9 @@ test "a pasted invitation joins after a yes from here, and is remembered nowhere
     assert d.over == .Card
     d.touch(r.x + 4, row)
     assert d.link.in_circle() && d.link.dial() == "10.0.0.1:7000" && d.link_saved != d.link.version()
+    d.powers = 1
+    typed(mut d, "${link[0..link.len() - 5]}\r")
+    assert d.glass.answer.len() == 1 && d.outbox == "" && d.over == .None
     assert d.glass.past.len() == 0
     let code = link[link.len() - 20..link.len()].clone()
     for e in d.store.log { assert !e.note.contains(code) }
@@ -838,4 +841,74 @@ test "the other version of a widget is kept and named, not run" {
     assert out.len() == 2 && out[1].text.contains("widgets/tally.from-phone")
     d.link_event(.Clash { path: "notes/a", kept: "" })
     assert d.toast.contains("only in the ledger")
+}
+
+priv const GROCERIES: str = "widget groceries\nabout A list\nsize 34 10\nkeep items = []\n\nshow\n  input new \"add\" -> put\n  for x in items\n    text x\n\non put\n  add typed to items\n"
+
+test "after keeping or dropping something the next wish goes to the prompt" {
+    let d = glass_desk(100, 30)
+    typed(mut d, "a to-do list called groceries\r")
+    assert d.is_draft("groceries")
+    typed(mut d, "y")
+    let _ = d.tick(1200)
+    assert d.on_glass("groceries") && d.glass.focus == "" && screen_text(d).contains("Or: change groceries")
+    let before = holds(d, "state/groceries")
+    typed(mut d, "weather in Riyadh")
+    assert d.glass.line == "weather in Riyadh"
+    d.key(ENTER, 0)
+    assert d.glass.draft is .Some(_) && holds(d, "state/groceries") == before && !d.is_draft("groceries")
+    typed(mut d, "n")
+    assert d.glass.draft is .None && d.glass.focus == ""
+    typed(mut d, "count my coffees\r")
+    assert d.glass.draft is .Some(_)
+}
+
+test "a widget with a text field gets the keyboard by Tab or a tap, and change means what was kept last" {
+    let d = glass_desk(100, 30)
+    assert d.propose(Made { path: "", source: GROCERIES, say: "" }, "", "groceries") == ""
+    d.key('y', 0)
+    d.key(TAB, 0)
+    // A widget knows its fields once it was drawn.
+    let _ = d.tick(1200)
+    typed(mut d, "milk\r")
+    assert d.glass.focus == "groceries" && holds(d, "state/groceries").contains("milk") && d.glass.line == ""
+    d.focus_on("")
+    assert d.change_of("change bigger please") == ("groceries", "bigger please") && d.change_of("change groceries to red") == ("groceries", "to red")
+    assert d.meaning("change it") == .Change
+    typed(mut d, "change groceries\r")
+    assert d.glass.focus == "groceries" && d.glass.line == "change "
+    d.key(ESC, 0)
+    d.take_off("groceries")
+    assert d.about() == ""
+}
+
+test "a plugin's command asks the net and then answers" {
+    let d = glass_desk(100, 30)
+    d.store.write(5, "you", "plugins/fx", "plugin fx\nneeds net rates.example\nget rate every 1h \"https://rates.example/{a}\"\ngive of(a) = rate.value\ncommand fx x = \"{x} is {fx_of(x)}\"\n".replace("fx_of", "of"))
+    d.sync()
+    assert d.glass.broken.len() == 0
+    typed(mut d, "fx usd\r")
+    assert d.glass.answer.len() == 1 && d.glass.answer[0].text == "usd is none" && d.glass.jobs.len() == 0
+    d.powers = 2
+    typed(mut d, "fx usd\r")
+    assert d.net_out.len() == 1 && d.net_out[0].url == "https://rates.example/usd"
+    d.net_in.push(NetAnswer { id: d.net_out[0].id, status: 200, body: "{\"value\": 0.5}" })
+    let _ = d.tick(1200)
+    assert d.glass.answer[0].text == "usd is 0.5" && d.glass.jobs.len() == 0 && d.glass.saying is .None
+    // The next line ends the wait, so a late answer changes nothing.
+    typed(mut d, "fx eur\r")
+    typed(mut d, "undo\r")
+    let said = d.glass.answer[0].text.clone()
+    d.net_in.push(NetAnswer { id: d.net_out[1].id, status: 200, body: "{\"value\": 9}" })
+    let _ = d.tick(1400)
+    assert d.glass.answer[0].text == said
+}
+
+test "what is said while loading is shown, however long the body's clock has run" {
+    let d = Desk.new(100, 30, 1_750_000_000_000, "test")
+    let _ = d.load([], true)
+    let _ = d.tick(5_000_000)
+    assert screen_text(d).contains("crashed and restarted")
+    let _ = d.tick(5_005_000)
+    assert !screen_text(d).contains("crashed and restarted")
 }

@@ -309,10 +309,13 @@ pub struct Asker { kind: AskerKind, id: u64, peer: str }
 pub struct ModelAsk { by: Asker, text: str }
 
 @derive(Copy, Eq)
-pub enum JobKind { Get, Lend, Think }
+pub enum JobKind { Get, Lend, Think, Say }
 
 /// Something asked of the body or of a peer (`far`) that hasn't been answered.
 pub struct Job { id: u64, far: bool, kind: JobKind, widget: str, key: str, by: Asker, until: u64 }
+
+/// A plugin's command that waits for the net: a copy of the plugin, and the line it answers.
+pub struct Saying { w: Widget, line: str }
 
 /// An answer for a widget that needs no asking, such as a refusal.
 pub struct Ready { widget: str, key: str, why: str, draft: bool }
@@ -323,6 +326,8 @@ pub struct Glass {
     /// When a layout changed by keys should be written. 0 when it is.
     layout_at: u64
     focus: str, scroll: u64
+    /// The widget that was kept last, which "change" means while the prompt has the keyboard.
+    last: str, saying: Option<Saying>
     line: str, past: Vec<str>, past_at: u64, answer: Vec<Line>
     draft: Option<Draft>, making: Option<Making>
     press: Option<Press>
@@ -336,7 +341,7 @@ pub struct Glass {
 
 pub fn Glass.new() -> Glass {
     Glass {
-        live: [], plugins: [], broken: [], spots: [], synced: 0, layout_at: 0, focus: "", scroll: 0
+        live: [], plugins: [], broken: [], spots: [], synced: 0, layout_at: 0, focus: "", scroll: 0, last: "", saying: .None
         line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, press: .None, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
@@ -754,7 +759,12 @@ fn Desk.move_focused(mut d: Desk, code: u32, resize: bool) {
 pub fn Desk.focus_on(mut d: Desk, name: str) {
     d.stale = true
     d.glass.focus = name.clone()
-    if !d.narrow() || d.tiny() || name == "" || d.is_draft(name) { return }
+    if name != "" && !d.is_draft(name) { d.reveal(name) }
+}
+
+/// Scrolls a column to a widget.
+fn Desk.reveal(mut d: Desk, name: str) {
+    if !d.narrow() || d.tiny() { return }
     if d.place_of(name) is .Some(r) {
         let h = d.glass_area().h
         if r.y < d.glass.scroll { d.glass.scroll = r.y }
@@ -963,7 +973,13 @@ pub fn Desk.keep_draft(mut d: Desk) {
         d.say(if m.live.w.commands.len() > 0 { "kept. Type ${m.live.w.commands[0]} to use it." } else { "kept $name" })
         return
     }
-    d.focus_on(name)
+    d.glass.last = name.clone()
+    // The next thing a person types is most often the next wish, so the prompt gets the keyboard.
+    // A watch shows only what is in focus.
+    if d.tiny() { d.focus_on(name) } else {
+        d.glass.focus = ""
+        d.reveal(name)
+    }
     d.say("kept $name. Say undo to take it back.")
 }
 
@@ -973,6 +989,21 @@ pub fn Desk.drop_draft(mut d: Desk) {
     d.glass.focus = ""
     d.glass.answer = []
     d.say("dropped. Nothing was kept.")
+}
+
+/// The widget that "change" is about when it isn't named, or "".
+pub fn Desk.about(d: Desk) -> str {
+    if d.glass.focus != "" { return d.glass.focus.clone() }
+    if d.on_glass(d.glass.last) && d.has_widget(d.glass.last) { d.glass.last.clone() } else { "" }
+}
+
+/// What a line that starts with "change" is about, and what to change.
+fn Desk.change_of(d: Desk, line: str) -> (str, str) {
+    let w = shell_words(line)
+    if w.len() < 2 { return (d.about(), "") }
+    let name = lower(w[1])
+    if d.has_widget(name) || d.is_draft(name) { return (name, rest(line, 2)) }
+    (d.about(), rest(line, 1))
 }
 
 /// Puts "change " in the prompt, about the widget in focus.
@@ -1254,25 +1285,25 @@ fn Desk.want_get(mut d: Desk, name: str, key: str, url: str, draft: bool) {
         for j in d.glass.jobs { if j.kind == .Get && j.widget == name { busy += 1 } }
         if !clean_url(url) || !may_get(d.glass.live[i].w, d.glass.plugins, url) { why = "it may not reach that address" }
         else if busy >= 8 { why = "too many requests at once" }
-        else { why = d.send_get(name, key, url) }
+        else { why = d.send_get(.Get, name, key, url) }
     }
     else { return }
     if why != "" { d.glass.ready.push(Ready { widget: name.clone(), key: key.clone(), why: move why, draft }) }
 }
 
 /// Sends a request that was already checked. Answers why it can't, or "".
-fn Desk.send_get(mut d: Desk, name: str, key: str, url: str) -> str {
+fn Desk.send_get(mut d: Desk, kind: JobKind, name: str, key: str, url: str) -> str {
     let nobody = Asker { kind: .Nobody, id: 0, peer: "" }
     if d.powers & 2 != 0 {
         let id = d.next_id_of()
         d.net_out.push(NetAsk { id: id.to_u32(), url: url.clone() })
-        d.glass.jobs.push(Job { id, far: false, kind: .Get, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
+        d.glass.jobs.push(Job { id, far: false, kind, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
         return ""
     }
     for p in d.link.peers() {
         if p.here && p.powers & 2 != 0 {
             let id = d.link.ask(p.id, "net", "$name\n$url")
-            d.glass.jobs.push(Job { id, far: true, kind: .Get, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
+            d.glass.jobs.push(Job { id, far: true, kind, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
             return ""
         }
     }
@@ -1287,6 +1318,13 @@ fn Desk.finish(mut d: Desk, far: bool, id: u64, status: u32, body: str) {
     d.glass.jobs.retain { x => !(x.far == far && x.id == id) }
     match j.kind {
         .Get => d.deliver(j.widget, j.key, status, body, false)
+        .Say => {
+            let taken = std.mem.replace(mut d.glass.saying, .None)
+            let .Some(s) = move taken else { return }
+            let more: Vec<Want> = []
+            s.w.got(j.key, status, body, d.env(), d.store.files, d.glass.plugins, mut more)
+            d.run_command(s.w.clone(), s.line)
+        }
         .Lend => d.link.answer(j.by.peer, j.by.id, status, body)
         .Think => d.answered(j.by, if status == 0 { "" } else { body })
     }
@@ -1310,6 +1348,35 @@ fn Desk.deliver(mut d: Desk, name: str, key: str, status: u32, body: str, draft:
     }
     d.stale = true
     d.wants(name, move out, if draft { .Draft } else { .Timer })
+}
+
+/// Shows what a plugin's command says. When it needs the net, it says so again with each answer.
+fn Desk.run_command(mut d: Desk, move p: Widget, line: str) {
+    let env = d.env()
+    let said = p.command(line, env, d.store.files, d.glass.plugins)
+    let out: Vec<Want> = []
+    let _ = p.tick(env, d.store.files, d.glass.plugins, mut out)
+    let refused = false
+    for x in out { if x is .Get { key, url } {
+        let why = if clean_url(url) && may_get(p, d.glass.plugins, url) { d.send_get(.Say, p.name, key, url) } else { "it may not reach that address" }
+        if why == "" { continue }
+        refused = true
+        let more: Vec<Want> = []
+        p.got(key, 0, why, env, d.store.files, d.glass.plugins, mut more)
+    } }
+    if refused { said = p.command(line, env, d.store.files, d.glass.plugins) }
+    let text = said ?? "It had no answer to that."
+    d.glass.answer = []
+    for l in clipped(text, 4000).lines() { d.glass.answer.push(Line { text: l.clone(), tone: 0 }) }
+    let waits = false
+    for j in d.glass.jobs { if j.kind == .Say { waits = true } }
+    d.glass.saying = if waits { .Some(Saying { w: move p, line: line.clone() }) } else { .None }
+    d.stale = true
+}
+
+fn Desk.stop_saying(mut d: Desk) {
+    d.glass.saying = .None
+    d.glass.jobs.retain { j => j.kind != .Say }
 }
 
 // The circle
@@ -1342,6 +1409,7 @@ fn Desk.lend_net(mut d: Desk, from_: str, id: u64, text: str) -> str {
     let url = if cut < text.len() { text[cut + 1..text.len()].clone() } else { "" }
     let may = false
     if d.live_at(name) is .Some(i) { may = clean_url(url) && may_get(d.glass.live[i].w, d.glass.plugins, url) }
+    for p in d.glass.plugins { if p.name == name && clean_url(url) && may_get(p, d.glass.plugins, url) { may = true } }
     if d.powers & 2 == 0 { return "no network here either" }
     if !may { return "refused: that widget may not reach that address" }
     if lent >= 16 { return "busy" }
@@ -1868,7 +1936,7 @@ pub fn Desk.meaning(d: Desk, line: str) -> Meaning {
     let c = w[0].clone()
     // A plugin can't take the name of a command people rely on, such as undo.
     if !in_list(COMMANDS, c) { for p in d.glass.plugins { if p.commands.contains(c) { return .Plugin } } }
-    if c == "change" && w.len() > 1 && d.glass.focus != "" { return .Change }
+    if c == "change" && w.len() > 1 && d.change_of(line.trim()).0 != "" { return .Change }
     if d.is_shell(shell_words(line)) { return if in_list(QUIET, c) { .Quiet } else { .Shell } }
     if low.contains("widget") || low.contains("plugin") { return .Make }
     if in_list("note remember tidy delete", c) || low.starts_with("clean up") { return .Agent }
@@ -1889,6 +1957,7 @@ pub fn invitation_in(line: str) -> str {
 pub fn Desk.submit(mut d: Desk, text: str) {
     let line = text.trim()
     d.sync()
+    d.stop_saying()
     d.glass.line = ""
     d.glass.answer = []
     d.stale = true
@@ -1897,6 +1966,11 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     let invitation = invitation_in(line)
     if invitation != "" {
         d.ask_join(invitation)
+        return
+    }
+    // One with a slip in it still holds most of the secret.
+    if line.contains("/#") || lower(line).contains("heme://") {
+        d.glass.answer = [Line { text: "That looks like an invitation to a circle, but part of it is missing or wrong. Copy it again.", tone: 4 }]
         return
     }
     d.glass.past.push(line.clone())
@@ -1915,16 +1989,13 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     match d.meaning(line) {
         .Nothing => {}
         .Plugin => {
-            let env = d.env()
-            for k in 0..d.glass.plugins.len() {
-                let p = d.glass.plugins[k].clone()
-                if p.command(line, env, d.store.files, d.glass.plugins) is .Some(a) {
-                    d.glass.answer = []
-                    for l in clipped(a, 4000).lines() { d.glass.answer.push(Line { text: l.clone(), tone: 0 }) }
+            let word = lower(shell_words(line)[0])
+            for p in d.glass.plugins.clone() {
+                if p.commands.contains(word) {
+                    d.run_command(p.clone(), line)
                     return
                 }
             }
-            d.glass.answer = [Line { text: "It had no answer to that.", tone: 1 }]
         }
         .Quiet => {
             if line == "circle" {
@@ -1941,7 +2012,14 @@ pub fn Desk.submit(mut d: Desk, text: str) {
             d.term_run(id, cmd)
         }
         .Agent => d.ask(line)
-        .Change => d.make(rest(line, 1), d.glass.focus.clone())
+        .Change => {
+            let (name, words) = d.change_of(line)
+            if words != "" { d.make(words, name) }
+            else {
+                d.focus_on(name)
+                d.begin_change()
+            }
+        }
         .Make => d.make(line, "")
     }
 }
@@ -1983,11 +2061,12 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
             d.begin_change()
             return
         }
-        if code == TAB || code == RIGHT {
+        // A widget says no to Up and Down when there is nothing further that way in it.
+        if code == TAB || code == RIGHT || code == DOWN && focus != "" {
             d.focus_step(1)
             return
         }
-        if code == LEFT {
+        if code == LEFT || code == UP && focus != "" {
             d.focus_step(0)
             return
         }
@@ -2009,7 +2088,10 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
             d.glass.making = .None
             d.say("stopped")
         }
-        else if d.glass.answer.len() > 0 && d.glass.draft is .None { d.glass.answer = [] }
+        else if d.glass.answer.len() > 0 && d.glass.draft is .None {
+            d.stop_saying()
+            d.glass.answer = []
+        }
         else { d.glass.focus = "" }
     }
     else if code == ENTER { d.submit(d.glass.line.clone()) }
