@@ -1,0 +1,106 @@
+/// Coloured plasma, two dots to a character cell. Copy this folder to start an engine of your
+/// own: docs/ENGINES.md says what each call does. A key moves to the next colours.
+///
+/// There are no floats in an engine, so waves come from a table and colours are mixed in
+/// whole numbers. That also makes every machine draw the same picture.
+namespace plasma
+
+/// Everything the outside offers that needs no rights.
+pub extern service Heme {
+    fn cell(x: u32, y: u32, ch: u32, fg: u32, bg: u32) -> () = "heme_cell";
+    fn size() -> u32 = "heme_size";
+}
+
+/// A quarter of a sine wave, 0 to 127 in 64 steps.
+const QUARTER: [u8; 64] = [
+    0, 3, 6, 9, 12, 16, 19, 22, 25, 28, 31, 34, 37, 40, 43, 46
+    49, 51, 54, 57, 60, 63, 65, 68, 71, 73, 76, 78, 81, 83, 85, 88
+    90, 92, 94, 96, 98, 100, 102, 104, 106, 107, 109, 111, 112, 113, 115, 116
+    117, 118, 120, 121, 122, 122, 123, 124, 125, 125, 126, 126, 126, 127, 127, 127
+]
+
+/// Each row is a loop of colours, dark to bright and back.
+const LOOKS: [[u32; 6]; 4] = [
+    [0x14060C, 0x6B0F2A, 0xE0344A, 0xFFB08A, 0xC2274F, 0x3A0A1E]
+    [0x04101C, 0x0B3C5D, 0x1FA2B8, 0xBFF3E0, 0x2D7FB0, 0x0A2038]
+    [0x0D0716, 0x3B1466, 0x9C3FC4, 0xFFC1E8, 0x5B3FD0, 0x180E30]
+    [0x08120A, 0x1D4A2A, 0x7FB545, 0xFBF0A0, 0x3E8F5A, 0x0E2416]
+]
+
+struct Plasma { tick: u32, look: u64, across: Vec<u32>, shades: Vec<u32> }
+
+/// A wave from 0 to 254 that repeats every 256 steps.
+fn wave(a: u32) -> u32 {
+    let step = (a & 63).to_u64()
+    let v: u32 = match a >> 6 & 3 {
+        0 => 127 + QUARTER[step].to_u32()
+        1 => 127 + QUARTER[63 - step].to_u32()
+        2 => 127 - QUARTER[step].to_u32()
+        _ => 127 - QUARTER[63 - step].to_u32()
+    }
+    v
+}
+
+/// `part` of 256 on the way from colour `a` to colour `b`.
+fn mix(a: u32, b: u32, part: u32) -> u32 {
+    let out: u32 = 0
+    for sh in [16u32, 8, 0] {
+        let x = a >> sh & 255
+        let y = b >> sh & 255
+        out = out | (x * (256 - part) + y * part) >> 8 << sh
+    }
+    out
+}
+
+/// The 256 colours of a look, worked out once so that a dot costs one lookup.
+fn shades_of(look: u64) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(256)
+    for i in 0u32..256 {
+        let at = i * 6
+        let k = (at >> 8).to_u64()
+        out.push(mix(LOOKS[look][k], LOOKS[look][(k + 1) % 6], at & 255))
+    }
+    out
+}
+
+/// Called once. What it answers comes back as `h` with every frame.
+@export("app_new") pub fn app_new(seed: u32) -> u64 {
+    let look = (seed % 4).to_u64()
+    std.hot.box_new<Plasma>(Plasma { tick: seed & 4095, look, across: [], shades: shades_of(look) })
+}
+
+/// Called for every picture. `key` is the key pressed since the last one, or 0.
+@export("app_frame") pub fn app_frame(h: u64, key: u32) {
+    let .Some(p) = std.hot.try_box_take<Plasma>(h) else { return }
+    defer { std.hot.box_put<Plasma>(h, move p) }
+    provide { Heme } {
+        let size = Heme.size()
+        let w = size >> 16
+        let rows = size & 0xFFFF
+        if key != 0 {
+            p.look = (p.look + 1) % 4
+            p.shades = shades_of(p.look)
+        }
+        p.tick = (p.tick + 1) & 0xFFFFFF
+        let t = p.tick
+        // The part of a dot's colour that only depends on its column.
+        p.across.clear()
+        for x in 0..w { p.across.push(wave(x * 5 + t) + wave(x * 3 + 1024 - (t >> 1 & 255))) }
+        for y in 0..rows {
+            let up = y * 2
+            let down = y * 2 + 1
+            let up_part = wave(up * 6 + t * 2) + t * 2
+            let down_part = wave(down * 6 + t * 2) + t * 2
+            for x in 0..w {
+                let a = p.across[x.to_u64()]
+                // The slanted wave is bent by the others, which makes the folds.
+                let top = a + up_part + wave(x * 4 + up * 5 + a)
+                let low = a + down_part + wave(x * 4 + down * 5 + a)
+                // The upper half block: the letter's colour is the top dot, the paper the lower.
+                Heme.cell(x, y, 0x2580, p.shades[(top >> 1 & 255).to_u64()], p.shades[(low >> 1 & 255).to_u64()])
+            }
+        }
+    }
+}
+
+pub fn main() {}

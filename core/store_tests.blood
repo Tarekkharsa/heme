@@ -1,0 +1,215 @@
+namespace heme
+
+/// A saved ledger made by Heme 0.1: a boot, two writes and a removal.
+const OLD_LEDGER: str = "484d453104000000e803000000000000060400000068656d6500000000060000006f6e207474790000badb0fb04fd0aff2f3018e9b8c16f9e8b0fb8edbcc41cfe44efde81d358b35bbd0070000000000000003000000796f7505000000612e74787400000000000105000000612e747874030000006f6e6540cac9742d0a7714377403786e4eb79bb9daf413e6db595303c9fc9fe985ff72b80b00000000000000040000006d61696c05000000622e7478740400000063616d65000205000000622e74787402000000c3a96921cd21e7766c749fa21d9e50dfaad9d1b11c1c5dfe932afff05069d7e82c29a00f0000000000000103000000796f7505000000612e747874000000000105000000612e747874030000006f6e650046cfc1656a087d995ee553bf6e44a3473bd35a3bed601578f2f88fc289ce8187"
+
+@overflow(wrap)
+priv fn test_dice(mut s: u64, sides: u64) -> u64 {
+    s = s ^ s << 13
+    s = s ^ s >> 7
+    s = s ^ s << 17
+    (s >> 11) % sides
+}
+
+/// One random thing a person, a widget or an agent could do.
+priv fn ledger_step(mut s: Store, mut seed: u64, at: u64) {
+    let paths = ["notes/a", "notes/b", "state/clock", "state/todo", "z", "widgets/é"]
+    let path = paths[test_dice(mut seed, 6)]
+    let what = test_dice(mut seed, 10)
+    if what < 6 {
+        let text = ""
+        for _ in 0..test_dice(mut seed, 40) { text.push("w${test_dice(mut seed, 1000)} ") }
+        s.record(at, "you", if what == 0 { .Merge } else { .Write }, path, .Some(File { path: path.clone(), text: move text, foreign: what == 1 }), "")
+    }
+    else if what == 6 { s.record(at, "you", .Remove, path, .None, "gone") }
+    else if what == 7 { s.record(at, "life", .Blocked, path, .None, "read refused") }
+    else if what == 8 {
+        let back = s.first() + test_dice(mut seed, s.count() - s.first() + 1)
+        let _ = s.rewind(back, at, "you")
+    }
+    else { s.record(at, "heme", .Boot, "", .None, "on tests") }
+}
+
+priv fn random_ledger(seed: u64, steps: u64) -> Store {
+    let s = Store.new()
+    let dial = seed * 7919 + 1
+    for i in 0..steps { ledger_step(mut s, mut dial, 1000 + i) }
+    s
+}
+
+priv fn saved_and_loaded(s: Store) -> Store {
+    let b = s.save()
+    load_store(b.view_of()) ?? Store.new()
+}
+
+priv fn expect_sound_ledger(s: Store) {
+    let b = s.save()
+    assert b.len() == s.save_size()
+    assert s.broken() is .None
+    let back = saved_and_loaded(s)
+    assert back.files == s.files && back.count() == s.count() && back.first() == s.first()
+    assert back.save_size() == s.save_size()
+}
+
+test "folding changes no tree that can still be reached, and no number" {
+    for seed in 1u64..40 {
+        let s = random_ledger(seed, 60)
+        let dial = seed
+        for _ in 0u64..4 {
+            let trees = [s.tree_at(n) for n in 0..s.count() + 1]
+            let marks: Vec<str> = []
+            for n in 1..s.count() + 1 { marks.push(if s.entry(n) is .Some(e) { hex(e.mark, 32) } else { "" }) }
+            let was = s.count()
+            let first = s.first()
+            let size = s.save_size()
+            let room = 200 + test_dice(mut dial, size + 100)
+            let folded = s.compact(room)
+            assert s.first() == first + folded
+            if folded == 0 { assert s.count() == was && s.save_size() == size }
+            else { assert s.count() == was + 1 && s.save_size() < size }
+            if size <= room { assert folded == 0 }
+            assert s.files == trees[was]
+            for n in s.first()..was + 1 { assert s.tree_at(n) == trees[n] }
+            for n in s.first() + 1..was + 1 { if s.entry(n) is .Some(e) { assert hex(e.mark, 32) == marks[n - 1] } else { assert false } }
+            assert s.entry(s.first()) is .None && s.entry(s.count() + 1) is .None && s.entry(0) is .None
+            expect_sound_ledger(s)
+            s = saved_and_loaded(s)
+            for i in 0u64..15 { ledger_step(mut s, mut dial, 5000 + i) }
+            expect_sound_ledger(s)
+        }
+    }
+}
+
+test "a rewind to the oldest kept moment works, and an older one is refused" {
+    let s = Store.new()
+    for i in 0u64..200 { s.write(i, "clock", "state/clock", "tick $i, and some more words to fill it up") }
+    s.write(300, "you", "notes/a", "mine")
+    let first = s.compact(8000)
+    assert first > 0 && s.save_size() <= 8000 && s.first() == first
+    let there = s.tree_at(first)
+    let n = s.count()
+    assert s.rewind(first - 1, 400, "you") == 0 && s.count() == n
+    assert s.rewind(n + 1, 400, "you") == 0 && s.count() == n
+    assert s.rewind(first, 400, "you") == 2
+    assert s.files == there
+    expect_sound_ledger(s)
+}
+
+test "a ledger that can't be made to fit doesn't grow by trying" {
+    let s = Store.new()
+    let big = ""
+    for _ in 0u64..100 { big.push("0123456789") }
+    for i in 0u64..5 { s.write(i, "you", "f$i", big) }
+    assert s.compact(2000) == 5
+    let size = s.save_size()
+    for _ in 0u64..3 { assert s.compact(2000) == 0 && s.save_size() == size }
+    assert s.compact(0) == 0
+    expect_sound_ledger(s)
+}
+
+test "a full ledger stays under its bound however long a widget keeps saving" {
+    let s = Store.new()
+    s.write(0, "you", "notes/a", "kept")
+    let folds: u64 = 0
+    for i in 0u64..3000 {
+        s.write(i, "todo", "state/todo", "item $i with a few words")
+        if s.compact(20_000) > 0 { folds += 1 }
+        assert s.save_size() <= 20_000
+    }
+    // Rarely, not at every change.
+    assert folds > 5 && folds < 100
+    assert s.count() == 3001 + folds
+    assert s.files.len() == 2
+    expect_sound_ledger(s)
+}
+
+/// Tries every byte of `raw` with several changes and counts those that were not refused.
+priv fn ledger_slips(raw: [u8]) -> u64 {
+    let bytes = std.slice.to_vec(raw)
+    let found: u64 = 0
+    for i in 0..bytes.len() {
+        let old = bytes[i]
+        for flip in [1u8, 2, 3, 4, 9, 16, 32, 128, 255] {
+            bytes[i] = old ^ flip
+            if load_store(bytes) is .Some(_) { found += 1 }
+        }
+        bytes[i] = old
+    }
+    found
+}
+
+test "every single-byte change of a saved ledger is refused" {
+    for seed in 1u64..4 {
+        let s = random_ledger(seed, 14)
+        let whole = s.save()
+        assert ledger_slips(whole.view_of()) == 0
+        assert s.compact(s.save_size() / 2) > 0
+        for i in 0u64..3 { ledger_step(mut s, mut seed, 90 + i) }
+        let folded = s.save()
+        assert load_store(folded.view_of()) is .Some(_)
+        assert ledger_slips(folded.view_of()) == 0
+    }
+    let empty = Store.new().save()
+    assert load_store(empty.view_of()) is .Some(_)
+    assert ledger_slips(empty.view_of()) == 0
+}
+
+test "a cut or longer ledger is refused" {
+    let s = random_ledger(5, 14)
+    let _ = s.compact(s.save_size() / 2)
+    let raw = s.save().into_vec()
+    for n in 0..raw.len() { assert load_store(raw.view_of()[0..n]) is .None }
+    raw.push(0)
+    assert load_store(raw) is .None
+}
+
+test "a snapshot swapped for another is noticed even when it is well formed" {
+    let s = random_ledger(6, 40)
+    assert s.compact(s.save_size() / 2) > 0
+    set_file(mut s.base.files, "notes/planted", .Some(File { path: "notes/planted", text: "x", foreign: false }))
+    assert s.broken() == .Some(s.first() - 1)
+    let b = s.save()
+    assert load_store(b.view_of()) is .None
+}
+
+priv fn ledger_from_hex(s: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let _ = b.push_hex_decoded(s) ?? 0
+    b.into_vec()
+}
+
+test "a ledger saved by Heme 0.1 loads, and any change to it is refused" {
+    let raw = ledger_from_hex(OLD_LEDGER)
+    assert raw.len() == 314
+    let s = load_store(raw) ?? Store.new()
+    assert s.count() == 4 && s.first() == 0
+    assert s.files == [File { path: "b.txt", text: "é", foreign: true }]
+    assert s.tree_at(2) == [File { path: "a.txt", text: "one", foreign: false }]
+    expect_sound_ledger(s)
+    assert ledger_slips(raw) == 0
+}
+
+test "what is forgotten is gone from the saved bytes" {
+    for seed in 1u64..12 {
+        let s = random_ledger(seed, 30)
+        s.write(100, "you", "notes/secret", "the password is swordfish")
+        s.write(101, "you", "notes/secret", "swordfish again")
+        if seed % 2 == 0 { let _ = s.compact(s.save_size() / 2) }
+        if seed % 3 != 0 { s.record(102, "you", .Remove, "notes/secret", .None, "") }
+        let kept: Vec<File> = []
+        for f in s.files { if f.path != "notes/secret" { kept.push(f.clone()) } }
+        let n = s.count()
+        assert s.forget("notes/secret")
+        assert s.files == kept && s.first() == n && s.count() == n + 2
+        if s.entry(n + 2) is .Some(e) { assert e.verb == .Forget && e.path == "notes/secret" } else { assert false }
+        let b = s.save()
+        assert !std.text.from_utf8_lossy(b.view_of()).contains("swordfish")
+        for m in s.first()..s.count() + 1 { assert find_file(s.tree_at(m), "notes/secret") is .None }
+        expect_sound_ledger(s)
+        // Nothing is left to forget, so nothing more is lost.
+        assert !s.forget("notes/secret") && s.count() == n + 2
+    }
+    let s = random_ledger(3, 10)
+    let n = s.count()
+    assert !s.forget("never/was") && s.count() == n && s.first() == 0
+}
