@@ -189,6 +189,9 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_link_in(h, frame)` | a frame from the hub |
 | `heme_net_out(h, out)` | next web request as `ID\nURL`, 0 when none. Ask when tick says NET, until 0 |
 | `heme_net_in(h, id, status, body)` | its answer; status 0 when it failed, and then body says why |
+| `heme_rest(h)` | how many milliseconds the body may sleep after a tick when nothing happens, at least 1 and at most a minute |
+| `heme_now(h, now_ms)` | the time by the clock of `heme_tick`, told on waking and before what happened is handed over |
+| `heme_battery(h, percent, state)` | 0 there is none, 1 it is being used, 2 it is being charged or full. Again when it changes |
 
 `heme_key(h, code, mods)`: a character is sent as its Unicode number, and a key without one as a number from 0x10000 to 0x100FF
 (`core/keys.blood`). 256 characters of an old script, Linear B, have those numbers too, so a body sends them with the bit 0x200000 set. **Text
@@ -202,6 +205,22 @@ Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64.
 A body whose model failed replies `FAIL ` and one line that says why, best the model program's own. The person sees it, also on a
 device that only borrowed the model.
 A web request is a GET. The body never follows a redirect, keeps at most 256 KB, and gives up after 15 s.
+
+## Rest
+
+A computer that is woken sixty times a second never sleeps deeply, and that empties its battery while nobody does anything. So after each
+tick a body asks `heme_rest` and sleeps that long, or until a key, a finger, a frame of the hub or a helper wakes it. The kernel knows every
+clock it has: a widget that shows seconds, a source that is due, a notice that ends, the next hello. `core/rest_tests.blood` runs a Heme that
+sleeps beside one that never does, with the same keys, and their screens must be the same. A body that ignores all this still works.
+
+- **Widgets**: only what shows seconds is drawn each second. `clock("HH:MM")` and `today.day` wait for the minute.
+- **The circle**: a device says hello every 3 seconds while anybody uses any of them, and every 12 seconds while nobody does. The last word of
+  a hello says whether its device is used, and its battery. When one starts being used the others answer at once, so that keys and questions
+  carry a young clock: the limits against delayed ones are as strict as before.
+- **Saving power** starts by itself at 20% without a charger, or when somebody says "save power". Then engines move ten times a second instead
+  of thirty, sources of widgets are asked a quarter as often, and pictures that only decorate stand still. "full power" ends it, and "normal
+  power" leaves it to the battery.
+- **Lending**: the model, the net, ears and voice come from the device that can afford it: one at the mains first, then the fullest battery.
 
 ## The hub
 

@@ -67,6 +67,10 @@ pub struct Desk {
     guests: Guests
     /// Moving in, habits, comfort and the file shelves.
     settle: Settle
+    /// Until when everything is looked at often, because something happened. And when somebody last used this device.
+    awake: u64, used_at: u64
+    /// This device's battery as in `Peer`.
+    battery: u32
 }
 
 pub struct NetAsk { id: u32, url: str }
@@ -84,7 +88,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], guests: Guests.new(), settle: Settle.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], guests: Guests.new(), settle: Settle.new(), awake: 0, used_at: 0, battery: 0
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -366,6 +370,7 @@ pub fn Desk.places(d: Desk) -> Vec<(u64, Rect)> {
 
 pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
     d.stale = true
+    d.used_at = d.now
     // Letting go of the talk button is no key press of its own.
     if code == TALKED || code == TALK && d.powers & FAR_MIC != 0 {
         d.talk(code == TALK)
@@ -970,10 +975,15 @@ pub const WANT_NET: u32 = 64
 pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     if d.born == 0 {
         d.born = now
+        d.used_at = now
+        d.drawn_at = now
         // What was said before the first tick was timed from 0.
         if d.toast != "" { d.toast_until += now }
     }
+    let turned = d.wall + d.drawn_at - d.born
     d.now = now
+    if d.stale { d.awake = larger(d.awake, now + 2500) }
+    d.link.rouse(now < d.used_at + 20_000, d.battery)
     if d.toast != "" && now > d.toast_until {
         d.toast = ""
         d.stale = true
@@ -985,7 +995,8 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.far_tick()
     d.settle_tick()
     let out: u32 = 0
-    if d.stale || now >= d.drawn_at + 33 {
+    let second = d.shows_seconds() && time / 1000 != turned / 1000
+    if d.stale || second || time / 60_000 != turned / 60_000 || now >= d.drawn_at + d.frame_gap() {
         let spent = d.run_engines()
         let moving = spent > 0
         if d.frames % 4 == 0 || spent > 0 {
@@ -993,7 +1004,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
             d.fuel.push(spent)
         }
         d.frames += 1
-        if d.stale || moving || now / 1000 != d.drawn_at / 1000 {
+        if d.stale || moving || second || time / 60_000 != turned / 60_000 {
             d.draw()
             if d.round { d.fill_face() }
             out = out | DREW
@@ -1014,6 +1025,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
 pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     d.stale = true
     d.touched = true
+    d.used_at = d.now
     let at = if d.round { round_box(d.face.w, d.face.h) } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
     let x = smaller(less(ax, at.x), less(at.w, 1))
     let y = smaller(less(ay, at.y), less(at.h, 1))

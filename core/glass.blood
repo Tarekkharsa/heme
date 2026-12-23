@@ -1070,8 +1070,7 @@ fn Desk.draft_key(mut d: Desk, code: u32) -> bool {
 /// Where questions for a model go: "" is this device's own model, else a peer's id.
 pub fn Desk.brain(d: Desk) -> Option<str> {
     if d.powers & 1 != 0 { return .Some("") }
-    for p in d.link.peers() { if p.here && p.powers & 1 != 0 { return .Some(p.id.clone()) } }
-    .None
+    d.lender(1)
 }
 
 /// The files a model may be told about. `private/` never leaves the device.
@@ -1327,14 +1326,10 @@ fn Desk.send_get(mut d: Desk, kind: JobKind, name: str, key: str, url: str) -> s
         d.glass.jobs.push(Job { id, far: false, kind, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
         return ""
     }
-    for p in d.link.peers() {
-        if p.here && p.powers & 2 != 0 {
-            let id = d.link.ask(p.id, "net", "$name\n$url")
-            d.glass.jobs.push(Job { id, far: true, kind, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
-            return ""
-        }
-    }
-    "no network here"
+    let .Some(peer) = d.lender(2) else { return "no network here" }
+    let id = d.link.ask(peer, "net", "$name\n$url")
+    d.glass.jobs.push(Job { id, far: true, kind, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
+    ""
 }
 
 /// An answer came for one of our requests. Answers nobody waits for are ignored.
@@ -1608,8 +1603,6 @@ fn Desk.glass_tick(mut d: Desk) {
     if d.glass.layout_at != 0 && d.now >= d.glass.layout_at && d.glass.press is .None { d.put_layout("you", "") }
     d.long_press()
     if d.now < d.glass.ticked + 100 { return }
-    // A picture may show the time, so each is drawn again when the second turns.
-    if d.now / 1000 != d.glass.ticked / 1000 { for l in mut d.glass.live { l.fresh = false } }
     d.glass.ticked = d.now
     d.stir()
     let env = d.env()
@@ -1619,10 +1612,12 @@ fn Desk.glass_tick(mut d: Desk) {
         let .Some(i) = d.live_at(name) else { continue }
         let out: Vec<Want> = []
         if d.glass.live[i].w.runs == "" {
+            d.glass.live[i].w.thrift = d.thrift()
             if d.glass.live[i].w.tick(env, d.store.files, d.glass.plugins, mut out) {
+                // One that is not in sight stays old, and that is no reason to draw the rest again.
+                d.stale = d.stale || d.space == 0 && d.glass.live[i].fresh
                 d.glass.live[i].fresh = false
                 d.glass.live[i].dirty = true
-                d.stale = d.stale || d.space == 0
             }
         }
         d.wants(name, move out, .Timer)

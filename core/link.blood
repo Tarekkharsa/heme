@@ -3,7 +3,8 @@
 /// The protocol, and what it does and doesn't protect against, is in docs/CIRCLE.md.
 namespace heme
 
-pub struct Peer { id: str, name: str, cols: u64, rows: u64, powers: u32, here: bool }
+/// `battery` is 0 when it has none, or its percent plus 128, and 256 more while it is charged.
+pub struct Peer { id: str, name: str, cols: u64, rows: u64, powers: u32, here: bool, battery: u32 }
 
 pub enum LinkEvent {
     /// A peer wants to borrow: kind "net" (text is WIDGET\nURL) or "model" (text is the prompt).
@@ -20,7 +21,11 @@ pub enum LinkEvent {
 }
 
 const LINK_BEAT: u64 = 3000
+/// While nobody uses any device of the circle. An echo of a hello this old is still young enough.
+const LINK_REST: u64 = 12_000
 const LINK_SILENT: u64 = 10_000
+/// In a hello's last word: somebody uses this device now.
+const LINK_USED: u32 = 0x10000
 /// How old an echo of our own clock may be before a peer's words count as delayed.
 const LINK_STALE: u64 = 20_000
 const LINK_KEY_AGE: u64 = 10_000
@@ -64,7 +69,7 @@ pub struct LinkSession {
 
 /// A device of the circle, over all its sessions.
 pub struct LinkMate {
-    dev: u64, name: str, cols: u64, rows: u64, powers: u32
+    dev: u64, name: str, cols: u64, rows: u64, powers: u32, state: u32
     here: bool, on: bool, salt: [u8; 16], heard: u64
     marks: [u64; 16], told: bool, ask_at: u64, tries: u64, listed_at: u64
     /// Whether it has listed anything since we last asked.
@@ -81,7 +86,7 @@ pub struct Link {
     /// Randomness: a pool that is replaced on every draw, so what was drawn can't be drawn again.
     pool: [u8; 32], seeded: bool, boots: u64
     dev: u64, inside: bool, secret: [u8; 32], root: [u8; 32]
-    cols: u64, rows: u64, powers: u32
+    cols: u64, rows: u64, powers: u32, state: u32
     up: bool, now: u64, hold: bool
     salt: [u8; 16], key: [u8; 32], sent: u64
     /// Frames ready as they are, then small messages, then questions and answers in the order
@@ -89,7 +94,7 @@ pub struct Link {
     /// out in order.
     raw: Vec<Vec<u8>>, quick: std.VecDeque<Vec<u8>>, talk: std.VecDeque<Vec<u8>>, bulk: std.VecDeque<Vec<u8>>, waiting: u64
     sessions: Vec<LinkSession>, mates: Vec<LinkMate>
-    beat_at: u64, greet: bool, greets: u64, greets_at: u64
+    beat_at: u64, greet: bool, greets: u64, greets_at: u64, easing: u64
     files: LinkFiles
     parts: Vec<LinkPart>, waits: Vec<LinkWait>
     edition: u64
@@ -98,10 +103,10 @@ pub struct Link {
 pub fn Link.new(name: str) -> Link {
     Link {
         name: name.clone(), hub: "", events: [], untaken: 0, pool: NO_KEY, seeded: false, boots: 1
-        dev: 0, inside: false, secret: NO_KEY, root: NO_KEY, cols: 0, rows: 0, powers: 0
+        dev: 0, inside: false, secret: NO_KEY, root: NO_KEY, cols: 0, rows: 0, powers: 0, state: LINK_USED
         up: false, now: 0, hold: false, salt: NO_SALT, key: NO_KEY, sent: 0
         raw: [], quick: std.VecDeque.new(), talk: std.VecDeque.new(), bulk: std.VecDeque.new(), waiting: 0
-        sessions: [], mates: [], beat_at: 0, greet: false, greets: 0, greets_at: 0
+        sessions: [], mates: [], beat_at: 0, greet: false, greets: 0, greets_at: 0, easing: 0
         files: LinkFiles.new(), parts: [], waits: [], edition: 0
     }
 }
@@ -250,6 +255,55 @@ pub fn Link.describe(mut l: Link, cols: u64, rows: u64, powers: u32) {
     l.greet = true
 }
 
+/// Whether somebody uses this device, and its battery as in `Peer`.
+pub fn Link.rouse(mut l: Link, used: bool, battery: u32) {
+    let state = battery & 0xffff | (if used { LINK_USED } else { 0 })
+    if state == l.state { return }
+    if used != (l.state & LINK_USED != 0) {
+        l.greet = true
+        // The others hear more than once that the pauses get longer, or a lost word would look like leaving.
+        l.easing = if used { 0 } else { 3 }
+    }
+    l.state = state
+}
+
+/// How long a device may say nothing before it counts as gone: two hellos that got lost.
+fn LinkMate.patience(m: LinkMate) -> u64 { if m.state & LINK_USED != 0 { LINK_SILENT } else { 2 * LINK_REST + 4000 } }
+
+/// How long until the next hello: short while anybody uses any of the devices.
+fn Link.beat(l: Link) -> u64 {
+    if l.state & LINK_USED != 0 || l.easing > 0 { return LINK_BEAT }
+    for m in l.mates { if m.here && m.state & LINK_USED != 0 { return LINK_BEAT } }
+    LINK_REST
+}
+
+/// How many milliseconds `tick` has nothing to do when nothing arrives.
+pub fn Link.rest(l: Link) -> u64 {
+    let least = std.u64.MAX
+    for p in l.parts { least = std.num.min(least, p.at + LINK_ASK_AGE + 1) }
+    for w in l.waits { least = std.num.min(least, w.until) }
+    if l.inside && l.seeded {
+        for m in l.mates { if m.here { least = std.num.min(least, m.heard + m.patience() + 1) } }
+        if l.up {
+            least = std.num.min(least, l.beat_at)
+            if l.greet { least = std.num.min(least, l.greets_at + 1000) }
+            for m in l.mates { if m.here && m.ask_at != 0 { least = std.num.min(least, m.ask_at) } }
+            if l.files.flights.len() + l.files.wants.len() > 0 { least = std.num.min(least, l.now + 250) }
+        }
+    }
+    less(least, l.now)
+}
+
+/// One number for everything of the others that may be seen, so that a hello that says nothing new draws nothing.
+pub fn Link.looks(l: Link) -> u64 {
+    let sum: u64 = l.mates.len() ^ l.untaken << 20u8 ^ l.events.len() << 40u8
+    for m in l.mates { sum = link_mix(link_mix(link_mix(link_mix(sum, m.dev), m.cols << 32u8 | m.rows), m.powers.to_u64() << 1u8 | (if m.here { 1u64 } else { 0 })), w_hash(m.name)) }
+    sum
+}
+
+@overflow(wrap)
+fn link_mix(a: u64, b: u64) -> u64 { (a ^ b) * 1099511628211 ^ a >> 29u8 }
+
 pub fn Link.set_up(mut l: Link, up: bool, now: u64) {
     if now > l.now { l.now = now }
     l.raw = []
@@ -325,7 +379,7 @@ pub fn Link.take_events(mut l: Link) -> Vec<LinkEvent> {
 pub fn Link.peers(l: Link) -> Vec<Peer> {
     let out: Vec<Peer> = []
     for m in l.mates {
-        out.push(Peer { id: link_id(m.dev), name: l.shown_as(m.dev, m.name), cols: m.cols, rows: m.rows, powers: m.powers, here: m.here })
+        out.push(Peer { id: link_id(m.dev), name: l.shown_as(m.dev, m.name), cols: m.cols, rows: m.rows, powers: m.powers, here: m.here, battery: m.state & 0xffff })
     }
     out
 }
@@ -334,7 +388,8 @@ pub fn Link.peers(l: Link) -> Vec<Peer> {
 /// salt and clock back to it: that is our proof to them.
 fn Link.say_hello(mut l: Link) {
     l.greet = false
-    l.beat_at = l.now + LINK_BEAT
+    l.beat_at = l.now + l.beat()
+    l.easing = less(l.easing, 1)
     let b = std.bytes.Bytes.new()
     b.push_byte(HELLO)
     b.push_u64_le(l.now)
@@ -342,6 +397,7 @@ fn Link.say_hello(mut l: Link) {
     b.push_u32_le(l.cols.to_u32())
     b.push_u32_le(l.rows.to_u32())
     b.push_u32_le(l.powers)
+    b.push_u32_le(l.state)
     for m in l.files.marks { b.push_u64_le(m) }
     for s in l.sessions {
         if s.retired { continue }
@@ -476,7 +532,7 @@ fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
         if at == l.mates.len() {
             if at >= LINK_MATES { return }
             l.mates.push(LinkMate {
-                dev, name: h.name.clone(), cols: 0, rows: 0, powers: 0, here: false, on: false, salt: NO_SALT, heard: 0
+                dev, name: h.name.clone(), cols: 0, rows: 0, powers: 0, state: LINK_USED, here: false, on: false, salt: NO_SALT, heard: 0
                 marks: h.marks, told: false, ask_at: 0, tries: 0, listed_at: 0, listed: false
             })
         }
@@ -506,6 +562,9 @@ fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
     l.mates[m].cols = h.cols
     l.mates[m].rows = h.rows
     l.mates[m].powers = h.powers
+    // Whoever is used now needs our clock fresh: keys and questions carry it back, and old ones count for nothing.
+    if h.state & LINK_USED != 0 && l.mates[m].state & LINK_USED == 0 { l.greet = true }
+    l.mates[m].state = h.state
     for k in 0u64..16 {
         if l.mates[m].marks[k] != h.marks[k] {
             l.mates[m].marks[k] = h.marks[k]
@@ -521,7 +580,7 @@ fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
     }
 }
 
-struct LinkHello { clock: u64, name: str, cols: u64, rows: u64, powers: u32, marks: [u64; 16], echo: Option<u64> }
+struct LinkHello { clock: u64, name: str, cols: u64, rows: u64, powers: u32, state: u32, marks: [u64; 16], echo: Option<u64> }
 
 fn link_get_hello(body: [u8], salt: [u8; 16]) -> Option<LinkHello> {
     let r = std.bytes.Reader.new(body)
@@ -531,6 +590,7 @@ fn link_get_hello(body: [u8], salt: [u8; 16]) -> Option<LinkHello> {
     let cols = r.u32_le()?
     let rows = r.u32_le()?
     let powers = r.u32_le()?
+    let state = r.u32_le()?
     let marks: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for i in 0u64..16 { marks[i] = r.u64_le()? }
     let echo: Option<u64> = .None
@@ -539,7 +599,7 @@ fn link_get_hello(body: [u8], salt: [u8; 16]) -> Option<LinkHello> {
         let at = r.u64_le()?
         if std.bytes.eq(one, salt) { echo = .Some(at) }
     }
-    .Some(LinkHello { clock, name: link_name(raw, 24), cols: cols.to_u64(), rows: rows.to_u64(), powers, marks, echo })
+    .Some(LinkHello { clock, name: link_name(raw, 24), cols: cols.to_u64(), rows: rows.to_u64(), powers, state, marks, echo })
 }
 
 /// A message of a proven session. Those for one device carry its salt and its clock.
@@ -601,7 +661,7 @@ pub fn Link.tick(mut l: Link, mut s: Store, now: u64, wall: u64) {
     l.expire()
     if !l.inside || !l.seeded { return }
     l.notice(s, wall)
-    for m in 0..l.mates.len() { if l.mates[m].here && l.now - l.mates[m].heard > LINK_SILENT { l.lose(m) } }
+    for m in 0..l.mates.len() { if l.mates[m].here && l.now - l.mates[m].heard > l.mates[m].patience() { l.lose(m) } }
     if l.up && l.now >= l.beat_at { l.say_hello() }
     l.think(mut s, wall)
 }
