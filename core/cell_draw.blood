@@ -12,6 +12,8 @@ struct WItem {
     kids: Vec<WItem>
     /// Widths this row shares with the rows around it, so that they line up like a table.
     cols: Vec<u64>
+    /// Rows of something round, and whether it stands in the middle of a narrow screen.
+    size: u64, mid: bool
 }
 
 struct WControl { does: WDo, x: u64, y: u64, w: u64, event: str, args: Vec<WVal>, name: str }
@@ -25,6 +27,8 @@ pub struct WView {
     scroll: u64, tall: u64
     /// Set when the focus moved: the next picture scrolls to it.
     snap: bool
+    /// Without a margin: a month needs every cell of a watch.
+    bare: bool
     /// When it was drawn, to know when a clock in it is out of date.
     secs: i64, zone: i64
 }
@@ -32,7 +36,7 @@ pub struct WView {
 pub fn WView.new() -> WView {
     WView {
         at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0
-        scroll: 0, tall: 0, snap: true, secs: 0, zone: 0
+        scroll: 0, tall: 0, snap: true, bare: false, secs: 0, zone: 0
     }
 }
 
@@ -40,7 +44,7 @@ const W_ITEMS: u64 = 400
 const W_ROWS: u64 = 600
 
 fn w_item(does: WDo) -> WItem {
-    WItem { does, role: "", chars: [], part: 0, nums: [], dots: [], on: false, event: "", args: [], name: "", kids: [], cols: [] }
+    WItem { does, role: "", chars: [], part: 0, nums: [], dots: [], on: false, event: "", args: [], name: "", kids: [], cols: [], size: 0, mid: false }
 }
 
 fn w_chars(s: str) -> Vec<u32> {
@@ -50,6 +54,13 @@ fn w_chars(s: str) -> Vec<u32> {
         if w_clean(c) { out.push(if c == 9 { 32 } else { c }) }
     }
     out
+}
+
+/// How much of `b` the value `a` is, in millionths.
+fn w_part(a: WVal, b: WVal, line: u64, word: str) -> i64 fails { Mistake } {
+    let .Num(x) = a else { fail w_fail(line, "$word needs a number, but got ${w_kind(a)}") }
+    let .Num(y) = b else { fail w_fail(line, "$word needs a number after of, but got ${w_kind(b)}") }
+    if y <= 0 || x <= 0 { 0 } else if x >= y { W_ONE } else { w_div(x, y) ?? 0 }
 }
 
 /// Works out the lines of a `show` block. `count` is how many items there are so far.
@@ -90,6 +101,24 @@ fn w_items(mut m: WRun, c: WCode, ids: Vec<u64>, e: Env, files: Vec<File>, plugi
         it.role = c.st[id].s.clone()
         match does {
             .Say | .Button => { it.chars = w_chars(w_show(vals[0])) }
+            .Pair => {
+                it.chars = w_chars(w_show(vals[0]))
+                it.dots = [w_chars(w_show(vals[1]))]
+            }
+            .Face => {
+                let .Some(f) = face_time(w_show(vals[0])) else { fail w_fail(line, "face needs a time as text, like face clock(\"HH:MM\"), but got ${w_show(vals[0])}") }
+                it.nums = [f.0, f.1, f.2]
+            }
+            .Month => {
+                let .Num(n) = vals[0] else { fail w_fail(line, "month needs how many months from now, 0 for this one, but got ${w_kind(vals[0])}") }
+                let marks: Vec<WVal> = []
+                let sunday = false
+                for k in 1..vals.len() {
+                    if vals[k] is .List(xs) { marks = xs.clone() } else if w_show(vals[k]) == "sunday" { sunday = true }
+                }
+                m.clocked = true
+                month_item(mut it, w_date(w_seconds(e.utc), e.zone), n / W_ONE, marks, sunday)
+            }
             .Check => {
                 it.on = w_truth(vals[0], line)?
                 it.chars = w_chars(w_show(vals[1]))
@@ -98,29 +127,28 @@ fn w_items(mut m: WRun, c: WCode, ids: Vec<u64>, e: Env, files: Vec<File>, plugi
                 it.name = c.st[id].names[0].clone()
                 it.chars = w_chars(w_show(vals[0]))
             }
-            .Bar => {
-                let .Num(a) = vals[0] else { fail w_fail(line, "bar needs a number, but got ${w_kind(vals[0])}") }
-                let .Num(b) = vals[1] else { fail w_fail(line, "bar needs a number after of, but got ${w_kind(vals[1])}") }
-                it.part = if b <= 0 || a <= 0 { 0 } else if a >= b { W_ONE } else { w_div(a, b) ?? 0 }
+            .Bar | .Dial => {
+                it.part = w_part(vals[0], vals[1], line, if does == .Bar { "bar" } else { "dial" })?
+                if vals.len() > 2 { it.chars = w_chars(w_show(vals[2])) }
             }
-            .Spark => {
-                let .List(xs) = vals[0] else { fail w_fail(line, "spark needs a list of numbers, but got ${w_kind(vals[0])}") }
+            .Spark | .Bars => {
+                let word = if does == .Spark { "spark" } else { "bars" }
+                let .List(xs) = vals[0] else { fail w_fail(line, "$word needs a list of numbers, but got ${w_kind(vals[0])}") }
                 for x in xs {
                     if x is .Num(n) { it.nums.push(n) }
-                    else if !(x is .None) { fail w_fail(line, "spark needs a list of numbers, but it holds ${w_kind(x)}") }
+                    else if !(x is .None) { fail w_fail(line, "$word needs a list of numbers, but it holds ${w_kind(x)}") }
                 }
+                if vals.len() > 1 { if vals[1] is .List(names) { for x in names { if it.dots.len() < 400 { it.dots.push(w_chars(w_show(x))) } } } }
             }
             .Dots => {
-                if vals[0] is .Text(s) {
-                    it.dots = lit_dots(s)
-                    if it.dots.len() > 0 { it.name = s.clone() } else { for l in s.split("\n") { it.dots.push(w_chars(l)) } }
-                }
+                it.part = if vals.len() > 2 { w_part(vals[1], vals[2], line, "dots")? } else { W_ONE }
+                if vals[0] is .Text(s) { if is_lit_name(s) { it.name = s.clone() } else { for l in s.split("\n") { it.dots.push(w_chars(l)) } } }
                 else {
                     let .List(xs) = vals[0] else { fail w_fail(line, "dots needs a list of texts, but got ${w_kind(vals[0])}") }
                     for x in xs { if it.dots.len() < 400 { it.dots.push(w_chars(w_show(x))) } }
                 }
             }
-            .Row => { it.kids = w_items(mut m, c, c.st[id].kids, e, files, plugins, deep + 1, mut count)? }
+            .Row | .Column => { it.kids = w_items(mut m, c, c.st[id].kids, e, files, plugins, deep + 1, mut count)? }
             _ => {}
         }
         if does == .Button || does == .Check || does == .Input {
@@ -262,8 +290,10 @@ fn w_wrap(chars: Vec<u32>, w: u64) -> Vec<(u64, u64)> {
 /// Rows an item takes at a width. The higher `mode`, the less room there is: 1 no double size,
 /// 2 no air between things, 3 no gaps, 4 at most two lines of text, 5 one line, 6 no large letters.
 fn w_tall(it: WItem, w: u64, mode: u64) -> u64 {
+    if w_sized(it) { return if it.does == .Dial && !dial_round(it, w) { if it.chars.len() > 0 { 2 } else { 1 } } else { it.size } }
     match it.does {
         .Say => {
+            if it.role == "stamp" { return 1 }
             if it.role == "big" {
                 let s = w_scale(it, w, mode)
                 if s > 0 { return if s == 2 { 5 } else { 3 } }
@@ -276,6 +306,13 @@ fn w_tall(it: WItem, w: u64, mode: u64) -> u64 {
         .Gap => if mode >= 3 { 0 } else { 1 }
         .Spark => if mode <= 1 { 2 } else { 1 }
         .Dots => (it.dots.len() + 1) / 2
+        .Bars => (if mode == 0 { 4 } else { 3 }) + (if it.dots.len() > 0 { 1 } else { 0 })
+        .Month => month_rows(it)
+        .Column => {
+            let all: u64 = 0
+            for k in it.kids { all += w_tall(k, w, mode) }
+            all
+        }
         .Row => {
             let ws = w_share(it.kids, it.cols, w, mode)
             let most: u64 = 0
@@ -287,7 +324,7 @@ fn w_tall(it: WItem, w: u64, mode: u64) -> u64 {
 }
 
 fn w_control(it: WItem) -> bool {
-    if it.does == .Row { return it.kids.any({ k => k.does == .Button }) }
+    if it.does == .Row { return !it.kids.any({ k => k.does == .Column }) && it.kids.any({ k => k.does == .Button }) }
     it.does == .Button || it.does == .Input || it.does == .Check
 }
 
@@ -300,13 +337,15 @@ fn w_air(items: Vec<WItem>, i: u64, w: u64, mode: u64) -> u64 {
     let a = items[i - 1]
     let b = items[i]
     if a.does == .Gap || b.does == .Gap || a.does == .Line || b.does == .Line { return 0 }
-    let art = a.does == .Dots || b.does == .Dots || a.does == .Say && a.role == "big" && w_scale(a, w, mode) == 2
+    if (w_sized(a) || w_sized(b)) && mode > 0 { return 0 }
+    let art = a.does == .Dots || w_has_sized(a) || a.does == .Bars || a.does == .Month || b.does == .Dots || a.does == .Say && a.role == "big" && w_scale(a, w, mode) == 2
     let keys = w_keys(a) && w_keys(b) || a.does == .Input && b.does != .Input && b.does != .Check
     if art || keys || w_control(a) != w_control(b) { 1 } else { 0 }
 }
 
 /// The width an item would like, and whether it takes what is left over.
 fn w_wish(it: WItem, mode: u64) -> (u64, bool) {
+    if w_sized(it) { return (2 * it.size, false) }
     match it.does {
         .Say => {
             if it.role == "big" && mode < 6 {
@@ -315,7 +354,20 @@ fn w_wish(it: WItem, mode: u64) -> (u64, bool) {
             }
             let most: u64 = 0
             for l in w_wrap(it.chars, 4000) { most = std.num.max(most, w_cells(it.chars, l.0, l.1)) }
-            (std.num.max(most, 1), false)
+            (std.num.max(most, 1) + (if it.role == "stamp" { 2 } else { 0 }), false)
+        }
+        .Pair => (w_cells(it.chars, 0, it.chars.len()) + (if it.dots.len() > 0 { w_cells(it.dots[0], 0, it.dots[0].len()) } else { 0 }) + 3, true)
+        .Bars => (std.num.max(it.nums.len(), 1) * 3 - 1, false)
+        .Month => (20, true)
+        .Column => {
+            let most: u64 = 1
+            let grows = false
+            for k in it.kids {
+                let own = w_wish(k, mode)
+                most = std.num.max(most, own.0)
+                grows = grows || own.1
+            }
+            (most, grows)
         }
         .Button => (w_cells(it.chars, 0, it.chars.len()) + 4, false)
         .Check => (w_cells(it.chars, 0, it.chars.len()) + 2, false)
@@ -354,7 +406,7 @@ fn w_share(kids: Vec<WItem>, cols: Vec<u64>, w: u64, mode: u64) -> Vec<u64> {
         widest = std.num.max(widest, n.0)
         if n.1 { greedy += 1 }
         if kids[i].does == .Button { buttons += 1 }
-        if kids[i].does == .Dots { arts += 1 }
+        if kids[i].does == .Dots || w_sized(kids[i]) { arts += 1 }
         if i > 0 { gaps += w_between(kids[i - 1], kids[i]) }
     }
     let n = kids.len()
@@ -375,6 +427,18 @@ fn w_share(kids: Vec<WItem>, cols: Vec<u64>, w: u64, mode: u64) -> Vec<u64> {
         return ws
     }
     let room = w - gaps
+    // The keys of a keypad share the whole width.
+    if buttons == n && n > 2 && cols.len() == n {
+        for i in 0..n { ws[i] = room / n }
+        return ws
+    }
+    if all > room && w < 26 {
+        // On a watch buttons are no wider than they must be.
+        for i in 0..n { if kids[i].does == .Button && ws[i] > 4 {
+            ws[i] -= 2
+            all -= 2
+        } }
+    }
     if all > room {
         // The widest give way first, buttons last.
         let cap = widest
@@ -416,15 +480,21 @@ fn w_share(kids: Vec<WItem>, cols: Vec<u64>, w: u64, mode: u64) -> Vec<u64> {
         return ws
     }
     if buttons == n || arts == n { return ws }
-    if buttons == 0 && widest * n <= room {
+    if buttons == 0 && arts == 0 && widest * n <= room {
         // Even columns, so that rows below each other line up.
         for i in 0..n { ws[i] = room / n + (if i < room % n { 1 } else { 0 }) }
         return ws
     }
     // What is left goes to the longest text, so buttons and short things keep to the sides.
+    // Words beside something round stay next to it.
     let long = n
+    let beside = kids.any({ k => w_sized(k) })
     for i in 0..n {
         if kids[i].does == .Button || kids[i].does == .Gap { continue }
+        if beside {
+            if !w_sized(kids[i]) { long = i }
+            continue
+        }
         if long < n { if ws[i] <= ws[long] { continue } }
         long = i
     }
@@ -457,7 +527,7 @@ fn w_alike(a: WItem, b: WItem) -> bool {
 }
 
 fn w_role(role: str, t: Theme) -> u32 {
-    match role { "title" => t.cool, "dim" => t.dim, "hot" | "big" => t.hot, "good" => t.good, "warn" => t.warn, "bad" => t.bad, _ => t.fg }
+    match role { "title" => t.cool, "stamp" => t.panel, "dim" => t.dim, "hot" | "big" => t.hot, "good" => t.good, "warn" => t.warn, "bad" => t.bad, _ => t.fg }
 }
 
 /// One line of characters, cut with an ellipsis when it is too long. `side` is where the whole text
@@ -570,23 +640,46 @@ fn w_paint_spark(mut g: Grid, all: Vec<i64>, x: u64, y: u64, w: u64, h: u64, t: 
     }
 }
 
+fn w_paint_bar(mut g: Grid, part: i64, x: u64, y: u64, w: u64, t: Theme) {
+    // The last cell is coloured by how much of it is full.
+    let fill = w.to_i64() * 15 * part / W_ONE
+    for i in 0..w {
+        let a = std.num.clamp(fill - i.to_i64() * 15, 0, 15).to_u32()
+        g.put(x + i, y, 0x2584, mix(t.hot, t.line, a), t.panel)
+    }
+    let b = art(.Bar, Rect { x, y, w, h: 1 }, t.hot, t.panel)
+    b.a = part
+    g.add_art(move b)
+}
+
 fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64, mode: u64) {
     let t = v.theme
     if w == 0 || h == 0 { return }
     let live = false
     if it.does == .Button || it.does == .Check || it.does == .Input {
         live = v.on && v.controls.len() == v.focus
-        let wide = if it.does == .Button { std.num.min(w_cells(it.chars, 0, it.chars.len()) + 4, w) } else { w }
-        v.controls.push(WControl { does: it.does, x, y, w: wide, event: it.event.clone(), args: it.args.clone(), name: it.name.clone() })
+        v.controls.push(WControl { does: it.does, x, y, w, event: it.event.clone(), args: it.args.clone(), name: it.name.clone() })
+    }
+    if w_sized(it) {
+        if it.does == .Dial && !dial_round(it, w) { w_paint_flat_dial(mut g, it, x, y, w, h, t) } else { w_paint_sized(mut g, it, x, y, w, h, t) }
+        return
     }
     match it.does {
         .Say => {
+            if it.role == "stamp" {
+                let wide = std.num.min(w_cells(it.chars, 0, it.chars.len()) + 2, w)
+                let at = if it.mid { x + (w - wide) / 2 } else { x }
+                for i in 0..wide { g.put(at + i, y, 32, t.panel, t.hot) }
+                w_line(mut g, if wide > 2 { at + 1 } else { at }, y, it.chars, 0, it.chars.len(), if wide > 2 { wide - 2 } else { wide }, false, .Auto, t.panel, t.hot)
+                return
+            }
             if it.role == "big" {
                 let s = w_scale(it, w, mode)
                 if s > 0 {
-                    w_paint_big(mut g, it.chars, x, y, s, t)
+                    w_paint_big(mut g, it.chars, if it.mid { x + less(w, w_big_width(it.chars) * s) / 2 } else { x }, y, s, t)
                     let a = art(.Big, Rect { x, y, w, h: 5 * s / 2 + s % 2 }, t.fg, t.panel)
                     a.text = w_str(it.chars, 0, it.chars.len())
+                    a.a = if it.mid { 1 } else { 0 }
                     g.add_art(move a)
                     return
                 }
@@ -594,6 +687,7 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                     w_line(mut g, x, y + 1, it.chars, 0, it.chars.len(), w, false, .Auto, t.hot, t.panel)
                     let a = art(.Big, Rect { x, y, w, h: 3 }, t.fg, t.panel)
                     a.text = w_str(it.chars, 0, it.chars.len())
+                    a.a = if it.mid { 1 } else { 0 }
                     g.add_art(move a)
                     return
                 }
@@ -602,20 +696,26 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             let side = w_begins(it.chars)
             for i in 0..std.num.min(lines.len(), h) {
                 let more = i + 1 == h && lines.len() > h
-                w_line(mut g, x, y + i, it.chars, lines[i].0, lines[i].1, w, more, side, w_role(it.role, t), t.panel)
+                let own = w_cells(it.chars, lines[i].0, lines[i].1)
+                let at = if it.mid && own < w && side != .Rtl { (w - own) / 2 } else { 0 }
+                w_line(mut g, x + at, y + i, it.chars, lines[i].0, lines[i].1, w - at, more, side, w_role(it.role, t), t.panel)
             }
         }
         .Line => { for i in 0..w { g.put(x + i, y, 0x2500, t.line, t.panel) } }
-        .Bar => {
-            // The last cell is coloured by how much of it is full.
-            let fill = w.to_i64() * 15 * it.part / W_ONE
-            for i in 0..w {
-                let a = std.num.clamp(fill - i.to_i64() * 15, 0, 15).to_u32()
-                g.put(x + i, y, 0x2584, mix(t.hot, t.line, a), t.panel)
+        .Bar => w_paint_bar(mut g, it.part, x, y, w, t)
+        .Bars => w_paint_bars(mut g, it, x, y, w, h, t)
+        .Month => w_paint_month(mut g, it, x, y, w, h, t)
+        .Pair => w_paint_pair(mut g, it, x, y, w, t)
+        .Column => {
+            let at = y
+            // Buttons below each other are all as wide as the widest.
+            let widest: u64 = 0
+            for k in it.kids { if k.does == .Button { widest = std.num.max(widest, w_wish(k, mode).0) } }
+            for k in it.kids {
+                let own = std.num.min(w_tall(k, w, mode), less(y + h, at))
+                w_paint(mut g, mut v, k, x, at, if k.does == .Button { std.num.min(widest, w) } else { w }, own, mode)
+                at += own
             }
-            let b = art(.Bar, Rect { x, y, w, h: 1 }, t.hot, t.panel)
-            b.a = it.part
-            g.add_art(move b)
         }
         .Spark => {
             w_paint_spark(mut g, it.nums, x, y, w, h, t)
@@ -637,28 +737,32 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                     w_halves(mut g, x + i, y + r, lit[0], lit[1], t.hot, t.hot, t.panel)
                 }
             }
-            if it.name != "" { g.add_lit(Rect { x, y, w, h }, it.name, -1, t, t.panel) }
         }
         .Button => {
             let bg = if live { t.hot } else { t.line }
             let fg = if live { t.panel } else { t.fg }
             let n = it.chars.len()
-            if w < 5 {
-                for i in 0..w { g.put(x + i, y, 32, fg, bg) }
-                w_line(mut g, x, y, it.chars, 0, n, w, false, .Auto, fg, bg)
-                return
+            for i in 0..w { g.put(x + i, y, 32, fg, bg) }
+            if w >= 5 {
+                g.put(x, y, 0x2590, bg, t.panel)
+                g.put(x + w - 1, y, 0x258C, bg, t.panel)
             }
-            let wide = std.num.min(w_cells(it.chars, 0, n) + 4, w)
-            for i in 0..wide { g.put(x + i, y, 32, fg, bg) }
-            g.put(x, y, 0x2590, bg, t.panel)
-            g.put(x + wide - 1, y, 0x258C, bg, t.panel)
-            w_line(mut g, x + 2, y, it.chars, 0, n, wide - 4, false, .Auto, fg, bg)
+            let room = if w >= 5 { w - 2 } else { w }
+            let long = std.num.min(w_cells(it.chars, 0, n), room)
+            w_line(mut g, x + (w - long) / 2, y, it.chars, 0, n, long, false, .Auto, fg, bg)
         }
         .Check => {
             let bg = if live { t.line } else { t.panel }
             for i in 0..w { g.put(x + i, y, 32, t.fg, bg) }
             g.put(x, y, if it.on { 0x2713 } else { 0x25CB }, if it.on { t.good } else { t.cool }, bg)
-            if w > 2 { w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), w - 2, false, .Auto, if it.on { t.dim } else { t.fg }, bg) }
+            if w > 2 {
+                w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), w - 2, false, .Auto, if it.on { t.dim } else { t.fg }, bg)
+                let a = art(.Tick, Rect { x, y, w: 2, h: 1 }, if live { t.hot } else { t.dim }, bg)
+                a.a = if it.on { 1 } else { 0 }
+                g.add_art(move a)
+                // A line through what is done.
+                if it.on { g.add_art(art(.Strike, Rect { x: x + 2, y, w: std.num.min(w_cells(it.chars, 0, it.chars.len()), w - 2), h: 1 }, t.dim, bg)) }
+            }
         }
         .Input => {
             let bg = mix(t.line, t.panel, 8)
@@ -679,7 +783,12 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
         .Row => {
             let ws = w_share(it.kids, it.cols, w, mode)
             let at = x
-            let art = it.kids.any({ k => k.does == .Dots || k.role == "big" })
+            if it.mid && w_keys(it) {
+                let all: u64 = 0
+                for i in 0..ws.len() { all += ws[i] + (if i > 0 { 1 } else { 0 }) }
+                at += less(w, all) / 2
+            }
+            let art = it.kids.any({ k => k.does == .Dots || k.role == "big" || w_has_sized(k) })
             let inner = std.num.max(mode, 2)
             for i in 0..it.kids.len() {
                 if i > 0 { at += w_between(it.kids[i - 1], it.kids[i]) }
@@ -717,28 +826,89 @@ fn WView.field(mut v: WView, name: str) -> u64 {
 
 /// Cells kept free at the left and right.
 fn w_margin(w: u64) -> u64 { if w >= 12 { 1 } else { 0 } }
+fn WView.side(v: WView) -> u64 { if v.bare { 0 } else { w_margin(v.at.w) } }
+
+/// How large the round things of a watch are when the rest scrolls: the first button is still in sight below them.
+fn w_first_size(items: Vec<WItem>, w: u64, h: u64) -> u64 {
+    let words: u64 = 0
+    let round: u64 = 0
+    let pressed = false
+    for it in items {
+        if w_has_sized(it) { round += 1 } else { words += w_tall(it, w, 5) }
+        if w_control(it) {
+            pressed = true
+            break
+        }
+    }
+    let least = if items[0].does == .Dial { std.num.max(dial_least(items[0]), 3) } else { 3 }
+    if !pressed && !items.any({ it => it.role == "big" }) { return std.num.max(less(h, 1), least) }
+    std.num.max(less(h, words) / std.num.max(round, 1), least)
+}
 
 /// Gives every item its room on a canvas as tall as it needs, and finds the controls.
 fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
-    w_table(mut items)
-    let w = v.at.w - 2 * w_margin(v.at.w)
+    v.bare = v.at.w >= 20 && v.at.w < 24 && items.any({ it => it.does == .Month })
+    let w = v.at.w - 2 * v.side()
     let h = v.at.h
+    items = w_fold(std.mem.take(mut items), w)
+    // On a watch the one large thing stands in the middle, and the words around it too.
+    let narrow = w < 26
+    let large = false
+    for i in 0..std.num.min(items.len(), 2) { if w_sized(items[i]) || items[i].role == "big" { large = true } }
+    if narrow && large { for it in mut items { it.mid = true } }
+    let round: u64 = 0
+    for it in items { if w_has_sized(it) { round += 1 } }
+    let large_words = items.any({ it => it.role == "big" && w_big_width(it.chars) > 0 && w_big_width(it.chars) <= w })
     let mode: u64 = 0
     let tall: u64 = 0
     loop {
-        tall = 0
-        for i in 0..items.len() { tall += w_tall(items[i], w, mode) + w_air(items, i, w, mode) }
-        if tall <= h || mode >= 6 { break }
+        // What is round takes the rows that are left over, and gives some away before others lose theirs.
+        let rest: u64 = 0
+        for i in 0..items.len() { rest += w_air(items, i, w, mode) + (if w_has_sized(items[i]) { 0 } else { w_tall(items[i], w, mode) }) }
+        let n: u64 = if round > 0 { 11 } else { 1 }
+        let least: u64 = if round == 0 { 1 } else if mode < 3 { 4 } else { 3 }
+        // On a watch a dial stays round, and what is below it scrolls.
+        if narrow && round > 0 { if items[0].does == .Dial && h >= dial_least(items[0]) + 2 { least = std.num.max(least, dial_least(items[0])) } }
+        loop {
+            tall = rest
+            if round > 0 {
+                for it in mut items { if w_has_sized(it) {
+                    w_set_size(mut it, n, w)
+                    tall += w_tall(it, w, mode)
+                } }
+            }
+            if tall <= h || n <= least { break }
+            n -= 1
+        }
+        // Large words stay large on a watch: rather the rest scrolls.
+        if tall <= h || mode >= 6 || mode == 5 && narrow && round > 0 && large_words { break }
         mode += 1
     }
-    // It has to scroll anyway, so large letters may stay.
+    // It has to scroll anyway, so large letters may stay. A dial or a clock comes first and fills a small screen.
     if tall > h {
         mode = 5
         tall = 0
+        // A picture or a clock face that has no room above the large words and the first button is left out.
+        if narrow && round > 0 && large_words {
+            let left = w_first_size(items, w, h)
+            let words: u64 = 0
+            for it in items {
+                if !w_has_sized(it) { words += w_tall(it, w, 5) }
+                if w_control(it) { break }
+            }
+            if words <= h && words + left > h && items.any({ it => w_control(it) }) {
+                items.retain({ it => it.does == .Dial || !w_sized(it) })
+                round = 0
+                for it in items { if w_has_sized(it) { round += 1 } }
+            }
+        }
+        let n: u64 = if narrow && round > 0 { w_first_size(items, w, h) } else { 4 }
+        for it in mut items { w_set_size(mut it, n, w) }
         for i in 0..items.len() { tall += w_tall(items[i], w, mode) + w_air(items, i, w, mode) }
     }
+    w_table(mut items)
     let graphs: u64 = 0
-    for it in items { if it.does == .Spark { graphs += 1 } }
+    for it in items { if it.does == .Spark || it.does == .Bars { graphs += 1 } }
     let more: u64 = if graphs > 0 { std.num.min(less(h, tall) / graphs, 3) } else { 0 }
     tall = std.num.min(tall + more * graphs, W_ROWS)
     let g = Grid.new(w, tall)
@@ -749,8 +919,10 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     for i in 0..items.len() {
         let it = items[i]
         y += w_air(items, i, w, mode)
-        let own = w_tall(it, w, mode) + (if it.does == .Spark { more } else { 0 })
-        w_paint(mut g, mut v, it, 0, y, w, own, mode)
+        let own = w_tall(it, w, mode) + (if it.does == .Spark || it.does == .Bars { more } else { 0 })
+        // A button that stands alone is as wide as its words.
+        let wide = if it.does == .Button { std.num.min(w_wish(it, mode).0, w) } else { w }
+        w_paint(mut g, mut v, it, if it.mid { (w - wide) / 2 } else { 0 }, y, wide, own, mode)
         y += own
     }
     g
@@ -788,6 +960,7 @@ fn w_arrange(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>) -> G
         match move got {
             .Ok(all) => {
                 items = move all
+                if items.len() > 1 { if items[0].role is "title" | "dim" && w_same_name(items[0].chars, w.name) { let _ = items.try_remove(0) } }
                 w.hurt = 0
                 w.fault = ""
             }
@@ -827,7 +1000,7 @@ fn w_draw(mut w: Widget, mut g: Grid, r: Rect, t: Theme, on: bool, e: Env, files
     w.view.on = on
     let c = w_arrange(mut w, e, files, plugins)
     g.fill(own, 32, t.fg, t.panel)
-    let side = w_margin(own.w)
+    let side = w.view.side()
     let top = w.view.scroll
     for y in 0..std.num.min(own.h, less(c.h, top)) {
         for x in 0..c.w {
@@ -863,8 +1036,8 @@ fn w_tap(mut w: Widget, x: u64, y: u64, e: Env, files: Vec<File>, plugins: Vec<W
     if x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h { return false }
     if w.hurt == 2 { return w_go_on(mut w, e, files, plugins) }
     let cx = x - r.x
-    if cx < w_margin(r.w) { return false }
-    cx -= w_margin(r.w)
+    if cx < w.view.side() { return false }
+    cx -= w.view.side()
     let cy = y - r.y + w.view.scroll
     for i in 0..w.view.controls.len() {
         let c = w.view.controls[i]

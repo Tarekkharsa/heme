@@ -204,12 +204,55 @@ show
 | --- | --- |
 | `text X` `dim X` `title X` | plain, quiet, and heading |
 | `hot X` `good X` `warn X` `bad X` | in the accent colour, and in green, yellow and red of the theme |
+| `stamp X` | a red label for one or two words |
 | `big X` | large digits and capitals, or plain text where they do not fit |
+| `pair LEFT, RIGHT` | a name and what belongs to it, at both ends of a line |
 | `bar X of MAX` | how much of the whole |
+| `dial X of MAX, TEXT` | the same as a ring, with a short text inside |
+| `face "10:08"` | a clock with hands; with seconds it has a third one |
+| `month N, DATES` | the days of this month, or of the one `N` months on; `DATES` such as `["2026-01-31"]` are marked, and `"sunday"` as a third value starts the week there |
 | `spark LIST` | numbers as a small chart |
+| `bars LIST, NAMES` | numbers as columns side by side, the last one in red, with names below if you give them |
 | `dots LIST` | a picture from texts; any character but a space and `.` is a lit dot |
-| `dots "rain"` | a picture by name: sun, moon, cloud, partly, rain, snow, storm, drop, ball |
+| `dots "rain"` | a picture by name, see below |
+| `dots "ball", X of MAX` | the same, as large as `X` of `MAX` |
 | `line` `gap` | a rule, and some air |
+
+The pictures: `sun` `moon` `cloud` `partly` `rain` `snow` `storm` `drop` `ball` `die1` to `die6` `mood1` (sad) to `mood5` (happy)
+`cup` `glass` `basket` `hourglass` `heart` `bell` `coin` `globe` `book` `flame` `note` `target` `star` `gift` `pill` `plate`.
+
+### Make it look designed
+
+One large thing first: a dial, a clock, a picture or a big number. Beside it a `column` with the few words that belong to it.
+
+```
+widget water
+about Glasses of water today
+size 38 12
+keep glasses = 3
+
+show
+  row
+    dial glasses of 8, text(glasses)
+    column
+      if glasses >= 8
+        stamp "DONE"
+      else
+        text "{8 - glasses} to go"
+      dim "of 8 glasses"
+      gap
+      button "+1" -> more
+  bars [5, 8, 6, glasses], ["Mo", "Tu", "We", "Th"]
+
+on more
+  glasses += 1
+```
+
+- `row` puts things side by side, and `column` inside a row puts them below each other.
+- Dials, clocks and pictures take the room that is left, so they are large on a computer and still round on a watch.
+- On a watch a row with a picture becomes lines in the middle, and the first button stays in sight.
+- The name of the widget already stands above it. A title that only says it again is left out.
+- Say with a word what a colour says: `hot "not yet"`, not just something red.
 
 When a widget is too small for all of it, air goes first, then large letters, then long texts are cut with `…`.
 After that it scrolls.

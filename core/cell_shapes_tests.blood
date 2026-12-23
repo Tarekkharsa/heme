@@ -1,0 +1,200 @@
+namespace heme
+
+priv fn shape_env(utc: u64) -> Env { Env { utc, zone: 0, device: "desk", seed: 7 } }
+
+/// 23 December 2026, 10:00 UTC, a Wednesday.
+const SHAPE_NOW: u64 = 1_798_020_000_000
+
+priv fn shape_widget(src: str) -> Widget {
+    let got = try parse_widget(src)
+    if move got is .Ok(w) { return w }
+    let _ = dbg("$src")
+    assert false
+    Widget { name: "", about: "", plugin: false, w: 0, h: 0, needs: [], uses: [], gives: [], commands: [], runs: "", fault: "", source: "" }
+}
+
+/// What a widget shows, one line of text for each row, without what is behind the last letter.
+priv fn shape_draw(mut w: Widget, cols: u64, rows: u64, utc: u64) -> Vec<str> {
+    let g = Grid.new(cols, rows)
+    w.draw(mut g, Rect { x: 0, y: 0, w: cols, h: rows }, look(0), true, shape_env(utc), [], [])
+    if w.fault != "" { let _ = dbg("${w.name}: ${w.fault}") }
+    assert w.fault == ""
+    let out: Vec<str> = []
+    for y in 0..rows {
+        let row = ""
+        for x in 0..cols { row.push_scalar(g.cells[y * cols + x].ch) }
+        out.push(row.trim_end().clone())
+    }
+    out
+}
+
+priv fn shape_has(rows: Vec<str>, s: str) -> bool {
+    if rows.any({ r => r.contains(s) }) { return true }
+    let _ = dbg("no $s in\n${std.text.join(rows, "\n")}")
+    false
+}
+
+/// Whether something made of small dots is there.
+priv fn shape_dotted(rows: Vec<str>) -> bool {
+    for r in rows { for c in r.chars() { if c > 0x2800 && c < 0x2900 { return true } } }
+    false
+}
+
+test "shapes: hands and arcs point where they should" {
+    assert turn_to(0) == (0, -1024) && turn_to(W_ONE / 4) == (1024, 0) && turn_to(W_ONE / 2) == (0, 1024) && turn_to(W_ONE * 3 / 4) == (-1024, 0)
+    assert turn_to(W_ONE) == turn_to(0) && turn_to(0 - W_ONE / 4) == turn_to(W_ONE * 3 / 4)
+    for k in 0i64..100 {
+        let (x, y) = turn_to(k * W_ONE / 100)
+        assert isqrt((x * x + y * y).to_u64()) >= 1010 && isqrt((x * x + y * y).to_u64()) <= 1028
+        // The point just before the end of an arc is in it, and the one just after is not.
+        if k < 2 || k > 97 { continue }
+        let end = turn_to(k * W_ONE / 100)
+        let a = turn_to((k - 1) * W_ONE / 100)
+        let b = turn_to((k + 1) * W_ONE / 100)
+        assert in_arc(a.0, a.1, k * W_ONE / 100, end) && !in_arc(b.0, b.1, k * W_ONE / 100, end)
+    }
+    assert !in_arc(5, 5, 0, turn_to(0)) && in_arc(5, 5, W_ONE, turn_to(0))
+}
+
+test "shapes: a clock reads only a time" {
+    assert face_time("10:08") == .Some((10, 8, -1)) && face_time("22:08:39") == .Some((10, 8, 39)) && face_time("9:05 PM") == .Some((9, 5, -1))
+    for s in ["", "10", ":", "10:", "25:00", "10:60", "10:10:61", "noon", "123:00", "-1:00", "٣:٤"] { assert face_time(s) is .None }
+    // Half past nine: the hour hand stands between nine and ten.
+    let h = face_hands([9, 30, -1])
+    assert h.0 == W_ONE * 19 / 24 && h.1 == W_ONE / 2 && h.2 == -1
+    // What is not a time is said in the widget.
+    let w = shape_widget("widget t\nshow\n  face \"soon\"\n")
+    let g = Grid.new(30, 9)
+    w.draw(mut g, Rect { x: 0, y: 0, w: 30, h: 9 }, look(0), true, shape_env(SHAPE_NOW), [], [])
+    assert w.fault.contains("line 3") && w.fault.contains("face needs a time")
+}
+
+test "shapes: months begin on the right day" {
+    assert days_to(1970, 1, 1) == 0 && days_to(2000, 3, 1) == 11017 && days_to(2026, 12, 23) == (SHAPE_NOW / 86_400_000).to_i64()
+    let w = shape_widget("widget c\nkeep n = 0\nshow\n  month n, [\"2026-12-25\", \"2026-13-1\", \"x\", none], \"monday\"\n")
+    let rows = shape_draw(mut w, 34, 8, SHAPE_NOW)
+    assert rows[0].contains("December 2026") && rows[1].trim() == "Mo   Tu   We   Th   Fr   Sa   Su"
+    assert rows[2].trim().starts_with("1 ") && rows[2].trim().ends_with("6") && rows[5].contains("23") && rows[5].contains("▐25▌")
+    // February of a leap year has 29 days. In 2027 it has 28 and starts on a Monday.
+    let feb = shape_widget("widget c\nshow\n  month 14\n")
+    let four = shape_draw(mut feb, 34, 8, SHAPE_NOW)
+    assert four[0].contains("February 2028") && shape_has(four, "29") && !four.any({ r => r.contains("30") })
+    let three = shape_widget("widget c\nshow\n  month 2, [], \"sunday\"\n")
+    let sunday = shape_draw(mut three, 34, 8, SHAPE_NOW)
+    assert sunday[0].contains("February 2027") && sunday[1].trim().starts_with("Su") && !sunday.any({ r => r.contains("29") })
+    // A watch shows all seven columns.
+    let small = shape_draw(mut w, 20, 8, SHAPE_NOW)
+    assert small[1] == "Mo Tu We Th Fr Sa Su" && small[5].starts_with("21 22 23 24 25 26 27")
+}
+
+test "shapes: a dial is round where there is room, and words and a bar where there is none" {
+    let w = shape_widget("widget d\nshow\n  dial 3 of 4, \"12:34\"\n")
+    let round = shape_draw(mut w, 30, 9, SHAPE_NOW)
+    assert shape_dotted(round) && shape_has(round, "12:34")
+    let flat = shape_draw(mut w, 30, 2, SHAPE_NOW)
+    assert !shape_dotted(flat) && flat[0].trim() == "12:34" && flat[1].contains("▄")
+    // More than all of it, less than nothing and a share of nothing are drawn too.
+    for s in ["9 of 4", "-3 of 4", "1 of 0", "9000000000000 of 1", "none of 3"] {
+        let odd = try parse_widget("widget d\nshow\n  dial $s, \"x\"\n")
+        if move odd is .Ok(o) { for h in 1u64..8 { let g = Grid.new(20, h); o.draw(mut g, Rect { x: 0, y: 0, w: 20, h }, look(1), true, shape_env(SHAPE_NOW), [], []) } }
+    }
+}
+
+test "shapes: pairs, columns and bars" {
+    let w = shape_widget("widget p\nshow\n  pair \"wind\", \"14 km/h\"\n  bars [1, 2, 4], [\"a\", \"b\", \"c\"]\n")
+    let rows = shape_draw(mut w, 24, 8, SHAPE_NOW)
+    assert rows[0].starts_with(" wind") && rows[0].ends_with("14 km/h") && rows[0].contains("·")
+    assert shape_has(rows, "█") && shape_has(rows, "a") && shape_has(rows, "c")
+    // An amount is never cut to make room for a name.
+    let narrow = shape_widget("widget p\nshow\n  pair \"Grandfather\", \"owes 1234.50\"\n")
+    assert shape_draw(mut narrow, 20, 3, SHAPE_NOW)[0].ends_with("owes 1234.50")
+    for s in ["[]", "[0]", "[-5, 3]", "range(90)", "[9000000000000, 1]", "[none, 2]"] {
+        let b = shape_widget("widget b\nshow\n  bars $s\n")
+        for (a, h) in [(1u64, 1u64), (7, 3), (40, 9)] { let _ = shape_draw(mut b, a, h, SHAPE_NOW) }
+    }
+}
+
+test "shapes: a watch puts below each other what stands side by side" {
+    let src = "widget x\nkeep n = 0\nshow\n  row\n    dots \"cup\"\n    column\n      big \"12\"\n      dim \"cups\"\n      gap\n      button \"less\" -> less\n      gap\n      button \"more\" -> more\non less\n  n -= 1\non more\n  n += 1\n"
+    let w = shape_widget(src)
+    let wide = shape_draw(mut w, 40, 12, SHAPE_NOW)
+    assert !wide.any({ r => r.contains("less") && r.contains("more") })
+    let small = shape_draw(mut w, 20, 8, SHAPE_NOW)
+    // The buttons share a line, and all of it is in sight.
+    assert small.any({ r => r.contains("less") && r.contains("more") }) && shape_has(small, "cups") && shape_has(small, "▀")
+}
+
+test "shapes: a title doesn't repeat the name" {
+    let src = "widget to-do-2\nlet title = \"To do\"\nshow\n  title title\n  text \"one\"\n"
+    let w = shape_widget(src)
+    assert shape_draw(mut w, 20, 4, SHAPE_NOW)[0].trim() == "one"
+    let other = shape_widget(src.replace("\"To do\"", "\"Garden\""))
+    assert shape_draw(mut other, 20, 4, SHAPE_NOW)[0].trim() == "Garden"
+    // Alone it stays, or nothing would be left.
+    let only = shape_widget("widget hi\nshow\n  title \"Hi\"\n")
+    assert shape_draw(mut only, 20, 4, SHAPE_NOW)[0].trim() == "Hi"
+}
+
+test "shapes: a list of lists stays one" {
+    let w = shape_widget("widget l\nkeep xs = [1, 2, 3]\nshow\n  text len([[x for x in xs]])\n  text len([[x, x] for x in xs])\n  text sum([x for x in xs if x > 1])\n  for a in [[x for x in xs]]\n    text \"all {len(a)}\"\n")
+    let rows = shape_draw(mut w, 20, 6, SHAPE_NOW)
+    assert rows[0].trim() == "1" && rows[1].trim() == "3" && rows[2].trim() == "5" && rows[3].trim() == "all 3"
+}
+
+/// Types a line into the text field of a widget.
+priv fn shape_type(mut w: Widget, s: str) {
+    let out: Vec<Want> = []
+    for c in s.chars() { let _ = w.key(c, shape_env(SHAPE_NOW), [], [], mut out) }
+    let _ = w.key(ENTER, shape_env(SHAPE_NOW), [], [], mut out)
+    if w.fault != "" { let _ = dbg("$s: ${w.fault}") }
+    assert w.fault == ""
+}
+
+test "shapes: the widgets of everyday life understand what people write" {
+    let b = shape_widget(catalogue_source("birthdays"))
+    let _ = shape_draw(mut b, 38, 14, SHAPE_NOW)
+    for s in ["May 3 March", "Ben 1st of May", "Grandma December 23", "Leo 29 feb", "nobody", "Eve 31 June", "Ann 14 Smarch", "14 March", "é"] { shape_type(mut b, s) }
+    let rows = shape_draw(mut b, 38, 20, SHAPE_NOW)
+    assert shape_has(rows, "TODAY") && shape_has(rows, "Grandma") && shape_has(rows, "3 Mar") && shape_has(rows, "1 May") && shape_has(rows, "29 Feb")
+    assert !rows.any({ r => r.contains("Eve") || r.contains("Ann ") || r.contains("nobody") })
+
+    let c = shape_widget(catalogue_source("shared-costs"))
+    let _ = shape_draw(mut c, 38, 14, SHAPE_NOW)
+    for s in ["Anna 60", "ben 12.50", "Leo", "Ben 0", "12", "anna 0.01"] { shape_type(mut c, s) }
+    let costs = shape_draw(mut c, 38, 16, SHAPE_NOW)
+    assert shape_has(costs, "each, of 72.51") && costs.any({ r => r.contains("Anna") && r.contains("gets 35.84") }) && costs.any({ r => r.contains("Leo") && r.contains("owes 24.17") })
+
+    let m = shape_widget(catalogue_source("medicine").replace("keep editing = false", "keep editing = true"))
+    let _ = shape_draw(mut m, 38, 14, SHAPE_NOW)
+    for s in ["Eye drops 14:30", "Syrup 7:15 pm", "Tea 12:00 am", "Bad 25:00", "Worse", "10:00", "x :", "x 9:"] {
+        // The letters go to the text field wherever the focus is.
+        shape_type(mut m, s)
+    }
+    let taken = shape_draw(mut m, 38, 20, SHAPE_NOW)
+    assert shape_has(taken, "14:30 Eye drops") && shape_has(taken, "19:15 Syrup") && shape_has(taken, "0:00 Tea") && !taken.any({ r => r.contains("Bad") || r.contains("Worse") })
+
+    let d = shape_widget(catalogue_source("dinners"))
+    let _ = shape_draw(mut d, 38, 17, SHAPE_NOW)
+    for s in ["Soup", "Rice"] { shape_type(mut d, s) }
+    let week = shape_draw(mut d, 38, 17, SHAPE_NOW)
+    assert week.any({ r => r.contains("Wed") && r.contains("Soup") }) && week.any({ r => r.contains("Thu") && r.contains("Rice") }) && shape_has(week, "Dinner on Friday")
+    // A day later the first line is gone.
+    let next = shape_draw(mut d, 38, 17, SHAPE_NOW + 86_400_000)
+    assert !next.any({ r => r.contains("Soup") }) && next.any({ r => r.contains("Thu") && r.contains("Rice") })
+}
+
+test "shapes: every widget is whole at the size it asks for, and fits a phone and a watch" {
+    for n in catalogue_names() {
+        if n.starts_with("plugin-") { continue }
+        let w = shape_widget(catalogue_source(n))
+        if w.runs != "" { continue }
+        let _ = shape_draw(mut w, w.w - 4, w.h - 2, SHAPE_NOW)
+        if w.view.tall > w.h - 2 { let _ = dbg("$n needs ${w.view.tall} rows and asks for ${w.h - 2}") }
+        assert w.view.tall <= w.h - 2
+        // A phone gives a widget all of its 44 columns, or as many as it asks for.
+        assert w.w <= 56
+        for (cols, rows) in [(40u64, w.h - 2), (20, 8), (18, 7), (30, 5), (11, 3)] { let _ = shape_draw(mut w, cols, rows, SHAPE_NOW) }
+        let small = shape_draw(mut w, 20, 8, SHAPE_NOW)
+        assert std.text.join(small, "").trim().len() > 0
+    }
+}

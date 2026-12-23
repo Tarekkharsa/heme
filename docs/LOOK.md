@@ -17,8 +17,10 @@ While something draws its cells, it may add **art**: what a screen with pixels s
 | `Stamp` | words on a button | the words on a colour |
 | `Head` | the name of a panel, underlined in red when it is in use | the name |
 | `Big` | large figures in one heavy face | figures of half blocks |
-| `Bar` `Curve` | how much, and a line through numbers | half blocks, and eighths |
-| `Lit` | a solid thing under a lamp, made of dots | the same shape in half blocks |
+| `Bar` `Curve` `Bars` | how much, a line through numbers, and numbers side by side | half blocks, and eighths |
+| `Dial` `Face` | a ring that is partly full, and a clock with hands | the same in the small dots of braille signs |
+| `Tick` `Strike` | the box of something to tick, and the line through what is done | `○` or `✓` |
+| `Lit` | a solid thing under a lamp, made of dots | the same shape in small dots |
 | `Logo` | the drop and the name | `● heme` |
 
 **Nothing in the art may say what the cells don't.** Someone who listens to the screen has to get all of it. A press
@@ -40,7 +42,9 @@ The cell on an empty glass turns for 12 seconds after somebody was there. Then i
 
 ## Pictures by name
 
-A widget can show one of these: `sun`, `moon`, `cloud`, `partly`, `rain`, `snow`, `storm`, `drop`, `ball`.
+A widget can show one of these: `sun` `moon` `cloud` `partly` `rain` `snow` `storm` `drop` `ball`, `die1` to `die6`,
+`mood1` to `mood5`, `cup` `glass` `basket` `hourglass` `heart` `bell` `coin` `globe` `book` `flame` `note` `target` `star` `gift`
+`pill` `plate`. A new one is a few shapes in `tools/genlook_things.py`; each takes about 4 KB for every colour it has.
 
 ```
 show

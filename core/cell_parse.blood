@@ -14,7 +14,7 @@ pub enum WOp {
 pub struct WExpr { op: WOp, line: u64, n: i64, s: str, kids: Vec<u64>, names: Vec<str>, deep: u64 }
 
 @derive(Copy, Eq)
-pub enum WDo { Say, Bar, Spark, Dots, Line, Gap, Button, Check, Input, Row, If, For, Put, Add, Drop, Fetch, Tell, Write, Ask, Let }
+pub enum WDo { Say, Bar, Spark, Dots, Line, Gap, Button, Check, Input, Row, Column, Dial, Face, Month, Bars, Pair, If, For, Put, Add, Drop, Fetch, Tell, Write, Ask, Let }
 
 /// One line of a block. `s` is a colour role, an event or a name; `kids` the block under it.
 pub struct WStmt { does: WDo, line: u64, s: str, n: u64, names: Vec<str>, ex: Vec<u64>, args: Vec<u64>, kids: Vec<u64>, elifs: Vec<u64>, other: Vec<u64> }
@@ -41,7 +41,11 @@ struct WTok { kind: WTk, s: str, n: i64, line: u64, tight: bool }
 
 struct WLine { n: u64, indent: u64, text: str }
 
-struct WParse { lines: Vec<WLine>, at: u64, toks: Vec<WTok>, t: u64, line: u64, code: WCode, deep: u64, plugin: bool }
+struct WParse {
+    lines: Vec<WLine>, at: u64, toks: Vec<WTok>, t: u64, line: u64, code: WCode, deep: u64, plugin: bool
+    /// Whether the brackets read last held `value for item in list`, which is a whole list already.
+    whole: bool
+}
 
 /// Deepest nesting of one expression, and of blocks.
 const W_NEST: u64 = 32
@@ -346,10 +350,12 @@ fn WParse.list(mut p: WParse, end: str) -> Vec<u64> fails { Mistake } {
         if out.len() == 1 && p.word("for") {
             if !p.each(mut out, line)? { fail p.stop("write: [item.name for item in list if condition]") }
             if !p.eat(end) { fail p.stop("a $end is missing, found ${p.here()}") }
+            p.whole = true
             return out
         }
         if !p.eat(",") && !p.mark(end) { fail p.stop("a , or $end goes here, but found ${p.here()}") }
     }
+    p.whole = false
     out
 }
 
@@ -473,7 +479,7 @@ fn WParse.start(mut p: WParse) -> u64 fails { Mistake } {
         }
         "[" => {
             let kids = p.list("]")?
-            if kids.len() == 1 { if p.code.ex[kids[0]].op == .Each { return kids[0] } }
+            if p.whole { return kids[0] }
             p.node(.List, line, 0, "", move kids)?
         }
         "{" => p.record(line, "}")?
@@ -653,7 +659,7 @@ fn WParse.arrow(mut p: WParse, mut st: WStmt, how: str) fails { Mistake } {
     p.done("After -> goes only the name of an on block, like: $how")?
 }
 
-const W_SHOWS: str = "text big title dim hot good warn bad bar spark dots line gap button check input row if for"
+const W_SHOWS: str = "text big title dim hot good warn bad stamp pair bar bars spark dial face month dots line gap button check input row column if for"
 const W_ACTS: str = "add drop set fetch tell write ask if for, or NAME = value"
 
 fn WParse.stmt(mut p: WParse, indent: u64, show: bool, deep: u64) -> u64 fails { Mistake } {
@@ -702,34 +708,68 @@ fn WParse.stmt(mut p: WParse, indent: u64, show: bool, deep: u64) -> u64 fails {
     p.code.st.len() - 1
 }
 
+/// Up to `n` more values after a comma.
+fn WParse.more(mut p: WParse, mut st: WStmt, n: u64) fails { Mistake } {
+    for _ in 0..n {
+        if p.t >= p.toks.len() { return }
+        let _ = p.eat(",")
+        st.ex.push(p.expr(0)?)
+    }
+}
+
 fn WParse.element(mut p: WParse, mut st: WStmt, word: str, indent: u64, deep: u64) fails { Mistake } {
     if word != "" { p.t += 1 }
     match word {
-        "text" | "big" | "title" | "dim" | "hot" | "good" | "warn" | "bad" | "" => {
+        "text" | "big" | "title" | "dim" | "hot" | "good" | "warn" | "bad" | "stamp" | "" => {
             if word == "" && p.kind(0) != .Text { fail w_oops(st.line, "each line of show starts with one of: $W_SHOWS") }
             st.s = if word == "" { "text" } else { word.clone() }
             st.ex.push(p.expr(0)?)
             p.done("One value goes after ${st.s}; put more into one text: \"{a} and {b}\"")?
         }
-        "bar" => {
-            st.does = .Bar
+        "bar" | "dial" => {
+            st.does = if word == "bar" { .Bar } else { .Dial }
+            let how = if word == "bar" { "bar 3 of 10" } else { "dial 3 of 10, \"3\"" }
             st.ex.push(p.expr(0)?)
-            if !p.eat("of") { fail p.stop("write: bar 3 of 10") }
+            if !p.eat("of") { fail p.stop("write: $how") }
             st.ex.push(p.expr(0)?)
-            p.done("Write: bar 3 of 10")?
+            if word == "dial" { p.more(mut st, 1)? }
+            p.done("Write: $how")?
         }
-        "spark" | "dots" => {
-            st.does = if word == "spark" { .Spark } else { .Dots }
+        "spark" | "face" => {
+            st.does = if word == "spark" { .Spark } else { .Face }
             st.ex.push(p.expr(0)?)
-            p.done("One list goes after $word.")?
+            p.done(if word == "spark" { "One list goes after spark." } else { "One time goes after face: face clock(\"HH:MM\")" })?
+        }
+        "bars" | "month" => {
+            st.does = if word == "bars" { .Bars } else { .Month }
+            st.ex.push(p.expr(0)?)
+            p.more(mut st, if word == "bars" { 1 } else { 2 })?
+            p.done(if word == "bars" { "Write: bars [3, 5], [\"Mo\", \"Tu\"]" } else { "Write: month 0, [\"2027-01-31\"]" })?
+        }
+        "pair" => {
+            st.does = .Pair
+            st.ex.push(p.expr(0)?)
+            let _ = p.eat(",")
+            st.ex.push(p.expr(0)?)
+            p.done("Write: pair \"left\", \"right\"")?
+        }
+        "dots" => {
+            st.does = .Dots
+            st.ex.push(p.expr(0)?)
+            p.more(mut st, 1)?
+            if st.ex.len() > 1 {
+                if !p.eat("of") { fail p.stop("write: dots \"ball\", 3 of 4") }
+                st.ex.push(p.expr(0)?)
+            }
+            p.done("One list goes after dots, or a name and its size: dots \"ball\", 3 of 4")?
         }
         "line" | "gap" => {
             st.does = if word == "line" { .Line } else { .Gap }
             p.done("$word stands alone on its line.")?
         }
-        "row" => {
-            st.does = .Row
-            p.done("What stands side by side goes below row, one per line, set in by two spaces.")?
+        "row" | "column" => {
+            st.does = if word == "row" { .Row } else { .Column }
+            p.done("What stands ${if word == "row" { "side by side" } else { "one below the other" }} goes below $word, one per line, set in by two spaces.")?
             st.kids = p.block(indent, true, deep + 1)?
         }
         "button" => {
@@ -805,7 +845,7 @@ fn WParse.action(mut p: WParse, mut st: WStmt, word: str) fails { Mistake } {
             st.ex.push(p.expr(0)?)
             p.done("Write: write \"notes/x.txt\" text")?
         }
-        "text" | "big" | "title" | "dim" | "hot" | "good" | "warn" | "bad" | "button" | "row" if p.kind(0) != .Mark => {
+        "text" | "big" | "title" | "dim" | "hot" | "good" | "warn" | "bad" | "stamp" | "button" | "row" if p.kind(0) != .Mark => {
             fail w_oops(st.line, "$word draws something, so it goes in show. Here you can change a keep, and show will follow")
         }
         _ => {
@@ -930,7 +970,7 @@ fn w_taken(c: WCode, uses: Vec<str>, name: str) -> bool {
 
 /// The whole tree of a source, checked. `w` gets everything but its starting values.
 pub fn w_parse(src: str, mut w: Widget) -> WCode fails { Mistake } {
-    let p = WParse { lines: w_split_lines(src), at: 0, toks: [], t: 0, line: 1, code: WCode.new(), deep: 0, plugin: false }
+    let p = WParse { lines: w_split_lines(src), at: 0, toks: [], t: 0, line: 1, code: WCode.new(), deep: 0, plugin: false, whole: false }
     if p.lines.len() == 0 { fail w_oops(1, "it is empty; the first line is: widget NAME") }
     let base = p.lines[0].indent
     let head = w_first(p.lines[0].text)

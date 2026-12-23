@@ -3,10 +3,10 @@
 /// shows the same cells as they are, so nothing here may hold what the cells don't say. See docs/LOOK.md.
 namespace heme
 
-/// What a piece of art is. Card and Cover hide what was drawn before them. Field and Key lie under their
-/// cells, the others stand in their place.
+/// What a piece of art is. Card and Cover hide what was drawn before them. Field, Key and Strike lie under
+/// their cells, the others stand in their place.
 @derive(Copy, Eq)
-pub enum ArtKind { Card, Cover, Field, Key, Stamp, Head, Big, Bar, Curve, Lit, Logo }
+pub enum ArtKind { Card, Cover, Field, Key, Stamp, Head, Big, Bar, Curve, Lit, Logo, Dial, Face, Bars, Tick, Strike }
 
 /// Something drawn in pixels. Places are in cells and may lie outside the screen when a widget is
 /// scrolled; only what is inside `clip` is seen.
@@ -93,40 +93,16 @@ pub fn Grid.add_stamp(mut g: Grid, r: Rect, words: str, fg: u32, bg: u32) {
 }
 
 /// The picture a name means, at `r`: one or two layers, some in the loud colour. `turn` is for the cell, or -1.
-pub fn Grid.add_lit(mut g: Grid, r: Rect, name: str, turn: i64, t: Theme, bg: u32) {
+/// `part` is how large it is in its place, in millionths.
+pub fn Grid.add_lit(mut g: Grid, r: Rect, name: str, turn: i64, part: i64, t: Theme, bg: u32) {
     let layers: Vec<(u64, bool)> = if turn >= 0 { [(0, true)] } else { lit_named(name) }
     for (which, loud) in layers {
         let a = art(.Lit, r, if loud { t.hot } else { mix(t.fg, t.dim, 9) }, bg)
         a.a = which.to_i64()
         a.b = turn
+        a.nums = [part]
         g.add_art(move a)
     }
-}
-
-/// How large a picture is on a screen without pixels, in dots.
-const LIT_DOTS: u64 = 12
-
-/// The same picture for such a screen: a dot where most of its place is taken.
-fn lit_dots(name: str) -> Vec<Vec<u32>> {
-    let out: Vec<Vec<u32>> = []
-    let layers = lit_named(name)
-    if layers.len() == 0 { return out }
-    let each = LIT_SIDE / LIT_DOTS
-    for y in 0..LIT_DOTS {
-        let row: Vec<u32> = []
-        for x in 0..LIT_DOTS {
-            let n: u64 = 0
-            for (which, _) in layers {
-                for k in 0..each * each {
-                    let i = which * LIT_SIDE * LIT_SIDE + (y * LIT_SIDE / LIT_DOTS + k / each) * LIT_SIDE + x * LIT_SIDE / LIT_DOTS + k % each
-                    if LIT_THINGS[i / 2] >> (if i & 1 == 0 { 4u8 } else { 0u8 }) & 15 != 0 { n += 1 }
-                }
-            }
-            row.push(if n * 3 > each * each { 35 } else { 32 })
-        }
-        out.push(move row)
-    }
-    out
 }
 
 // --- the letters
@@ -535,7 +511,7 @@ fn look_page(g: Grid, t: Theme, cw: i64) -> Page {
                         p.hide[i] = a.kind == .Card && rim && is_frame_sign(g.cells[i].ch)
                         p.panel[i] = a.bg
                     }
-                    .Field | .Key => {}
+                    .Field | .Key | .Strike => {}
                     _ => { p.hide[i] = true }
                 }
             }
@@ -702,7 +678,9 @@ fn Look.paint_art(mut l: Look, clip: Box4, g: Grid, a: Art, t: Theme) {
             let wide = text_wide(BIG, s, size)
             let room = (b.x1 - b.x0) * 256
             if wide > room { size = size * room / wide }
-            l.words(q, BIG, s, size, b.x0 * 256, (b.y0 + b.y1) / 2 + size * 43 / 1600, a.fg)
+            // On a watch it stands in the middle.
+            let at = if a.a == 1 { b.x0 * 256 + (room - text_wide(BIG, s, size)) / 2 } else { b.x0 * 256 }
+            l.words(q, BIG, s, size, at, (b.y0 + b.y1) / 2 + size * 43 / 1600, a.fg)
         }
         .Bar => {
             let y0 = (b.y0 + b.y1) / 2 - cw * 2 / 5
@@ -721,7 +699,17 @@ fn Look.paint_art(mut l: Look, clip: Box4, g: Grid, a: Art, t: Theme) {
             }
         }
         .Curve => l.curve(q, b, a, t)
-        .Lit => l.lit(q, b, a.a.to_u64(), a.b, a.fg, a.bg)
+        .Lit => {
+            // It may stand smaller in its place.
+            let part = if a.nums.len() > 0 && a.b < 0 { std.num.clamp(a.nums[0], W_ONE / 12, W_ONE) } else { W_ONE }
+            let off = std.num.min(b.x1 - b.x0, b.y1 - b.y0) * (W_ONE - part) / W_ONE / 2
+            l.lit(q, Box4 { x0: b.x0 + off, y0: b.y0 + off, x1: b.x1 - off, y1: b.y1 - off }, a.a.to_u64(), a.b, a.fg, a.bg)
+        }
+        .Dial => l.dial(q, b, a, t)
+        .Face => l.face(q, b, a, t)
+        .Bars => l.bars(q, b, a, t)
+        .Tick => l.tick(q, b, a, t)
+        .Strike => l.scratch(q, b.x0 - cw / 4, b.x1 + cw / 4, b.y0 + cw * 11 / 10, std.num.max(cw / 7, 1), a.fg)
     }
 }
 
