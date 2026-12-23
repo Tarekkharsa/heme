@@ -47,6 +47,7 @@ final class Link implements Runnable {
             Socket s = new Socket();
             synchronized (this) { if (closed) return; socket = s; out.clear(); size = 0; hurry = false; }
             boolean met = false;
+            long since = 0;
             try {
                 s.connect(new InetSocketAddress(host, port), 10_000);
                 s.setTcpNoDelay(true); s.setKeepAlive(true);
@@ -54,12 +55,14 @@ final class Link implements Runnable {
                 if (hello != null) send(hello);
                 Thread w = new Thread(() -> write(s), "link-out");
                 w.start();
-                met = true; pause = 1000;
+                met = true; since = System.nanoTime();
                 core.post(() -> core.linked(this, true));
                 read(s);
-            } catch (IOException | RuntimeException e) { Log.i(Core.TAG, "link: " + e.getMessage()); }
+            } catch (IOException | RuntimeException e) { Log.i(Core.TAG, "link: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())); }
             finally {
                 drop(s);
+                // A hub that hangs up at once is not asked again every second.
+                if (met && System.nanoTime() - since > 10_000_000_000L) pause = 1000;
                 if (met) core.post(() -> core.linked(this, false));
             }
             synchronized (this) {

@@ -19,13 +19,15 @@ mkdir -p $O; rm -rf $O/c $O/o $O/lib $O/gen $O/classes $O/dex $O/*.apk $O/res.zi
 [ -e out/heme.wasm ] || ./in.sh tools/build-core.sh
 mkdir -p $O/c && ./in.sh wasm2c out/heme.wasm -n heme --disable-simd --num-outputs=8 -o $O/c/heme.c
 SHAPE=; ! grep -q w2c_heme_heme_shape $O/c/heme.h || SHAPE=-DHEME_HAS_SHAPE
+# kernel.c may already know exports this kernel doesn't have yet. Nothing here calls those, so they do nothing.
+for f in $(grep -o 'w2c_heme_heme_[a-z_]*' body/rt/kernel.c | sort -u); do grep -q "$f(" $O/c/heme.h || echo "#define $f(...) 0"; done > $O/c/later.h
 
 # The kernel, once for each CPU, as a library for the app and as a small program for qemu-user.
 # Pages are 16 KB on some new devices, so the library is laid out for that.
 F="-O2 -std=gnu11 -fPIC -fvisibility=hidden -ffunction-sections -fno-math-errno -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables $SHAPE -Ibody/rt -Wno-everything"
 one() { # ABI, target
   mkdir -p $O/o/$1 $O/lib/$1
-  for s in $O/c/*.c body/rt/kernel.c; do ("$NDK/clang" --target=$2 $F -Ibody/rt/inc -I$O/c -c $s -o $O/o/$1/$(basename $s .c).o || touch $O/failed) & done; wait
+  for s in $O/c/*.c body/rt/kernel.c; do ("$NDK/clang" --target=$2 $F -Ibody/rt/inc -I$O/c -include $O/c/later.h -c $s -o $O/o/$1/$(basename $s .c).o || touch $O/failed) & done; wait
   "$NDK/clang" --target=$2 $F -Wall -Wno-unused-parameter -c body/android/jni.c -o $O/o/jni-$1.o
   "$NDK/clang" --target=$2 $F -fno-emulated-tls -c body/android/cpu_test.c -o $O/o/cpu_test-$1.o
   [ ! -e $O/failed ]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests out/heme-debug.apk on an emulator of its own: python3 tools/android_test.py [--keep] [--shots DIR]
 
-It makes a new virtual device in a temporary directory from the newest x86_64 system image, runs it
+It makes a new virtual device in a temporary directory in out/ from the newest x86_64 system image, runs it
 without a window on a free port, and removes it at the end. Your own devices and your adb server are
 left alone. Needs the Android SDK, KVM, node and Pillow. What is on the screen is never read as
 words, since those change: the ledger, the log and pictures say what happened."""
@@ -14,7 +14,7 @@ ap = argparse.ArgumentParser(); ap.add_argument("--keep", action="store_true", h
 opt = ap.parse_args()
 APP, MAIN = "os.heme", "os.heme/.Heme"
 os.makedirs(opt.shots, exist_ok=True)
-work = tempfile.mkdtemp(prefix="heme-android-")
+work = tempfile.mkdtemp(prefix="emulator-", dir=f"{ROOT}/out") # the device needs a few GB, more than some /tmp have
 
 def free(first, step=1):
     for p in range(first, first + 200, step):
@@ -46,7 +46,7 @@ hw.lcd.height=2400
 hw.lcd.density=420
 image.sysdir.1={os.path.relpath(image, SDK)}/
 tag.id={image.split('/')[-2]}
-disk.dataPartition.size=4G
+disk.dataPartition.size=2G
 """)
     port = free(5640, 2); serial = f"emulator-{port}"
     emulator = subprocess.Popen([f"{SDK}/emulator/emulator", "-avd", "heme", "-port", str(port), "-no-window", "-no-audio", "-no-snapshot", "-no-boot-anim", "-gpu", "swiftshader_indirect"], env=env, stdout=open(f"{work}/emulator.log", "w"), stderr=subprocess.STDOUT)
@@ -140,6 +140,11 @@ def switches():
     out = sh(f"run-as {APP} sh -c 'for t in /proc/{pid()}/task/*; do read n < $t/comm; case $n in kernel) grep ^volu $t/status;; esac; done; true'")
     return int(re.search(r"(\d+)", out).group(1))
 
+def invitation(secret):
+    """The code in an invitation: the secret and three check bytes, five bits to a letter."""
+    n = int.from_bytes(secret + hashlib.sha256(b"heme invitation " + secret).digest()[:3], "big")
+    return "".join("0123456789ABCDEFGHJKMNPQRSTVWXYZ"[n >> 5 * (55 - i) & 31] for i in range(56))
+
 def want_hash():
     out = subprocess.run(["node", f"{ROOT}/tools/probe.mjs"], capture_output=True, text=True).stdout
     return re.search(r"selftest (\w+)", out).group(1)
@@ -170,7 +175,8 @@ def tests():
     check("a trap restarts the kernel, not the app", int(a["restarts"]) == n + 1 and pid() == old and a["running"] == "true", a); check("and loses nothing", holds("remember-me"))
     run("write notes/after.txt still-here"); check("and it goes on", holds("still-here")); 
     a = shot(); one = state()
-    sh("settings put system user_rotation 1"); time.sleep(3); t = state(); shot("phone-turned"); sh("settings put system user_rotation 0"); time.sleep(3); b = shot(); two = state()
+    sh("cmd window user-rotation lock 1"); until(lambda: int(state()["cols"]) > int(one["cols"]), 20); t = state(); shot("phone-turned")
+    sh("cmd window user-rotation lock 0"); until(lambda: state()["cols"] == one["cols"], 20); time.sleep(1); b = shot(); two = state()
     check("turning changes the shape and nothing else", int(t["cols"]) > int(one["cols"]) and two["cols"] == one["cols"] and two["life"] == one["life"] and differ(a, b) < 0.02, (t, two, differ(a, b)))
     tall = "com.android.internal.display.cutout.emulation.tall"
     if tall in sh("cmd overlay list"):
@@ -209,10 +215,14 @@ def tests():
     r = fetch(at + "/slow", 25); check("it gives up after 15 seconds", r and r[0] == 0, r)
     r = fetch("file:///etc/hosts"); check("only web addresses", r and r[0] == 0, r)
 
-    code = "A" * 43; link = f"heme://10.0.2.2:{hub.port}/#{code}"; a = shot()
+    met = hub.met; code = invitation(bytes(range(32))); link = f"heme://10.0.2.2:{hub.port}/#{code}"; a = shot()
     sh(f"am start -W -a android.intent.action.VIEW -d {q(link)}"); time.sleep(1); shot("phone-invitation")
     check("an invitation asks first", tap_text("not now")); time.sleep(1); b = shot(); check("and no means no", differ(a, b) < 0.02, differ(a, b))
-    sh(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {q('Come in: http://10.0.2.2:%d/#%s :)' % (hub.port, code))} -n {MAIN}"); check("shared text can hold one too", tap_text("join")); time.sleep(0.5); check("and the kernel is told", differ(b, shot()) > 0.0005 and state()["running"] == "true")
+    sh(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {q('Come in: http://10.0.2.2:%d/#%s :)' % (hub.port, code))} -n {MAIN}"); check("shared text can hold one too", tap_text("join")); time.sleep(0.5)
+    check("and the kernel dials that hub and greets the room", until(lambda: hub.met > met and hub.frames, 15) and hub.frames[0][:5] == b"HEME1" and len(hub.frames[0]) == 37, hub.frames[:1])
+    n = hub.met; key("KEYCODE_HOME"); f = hub.frames; until(lambda: f and f[-1] is None, 8); start(); check("after hiding, it links again", until(lambda: hub.met > n and hub.frames, 15))
+    n = hub.met; run("crash"); check("after a crash too", until(lambda: hub.met > n and hub.frames, 15) and state()["running"] == "true")
+    n = hub.met; sh(f"am force-stop {APP}"); start(); check("and after the app was stopped", until(lambda: hub.met > n and hub.frames, 15))
     r = sh("cmd package query-activities -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d http://example.com/"); check("ordinary links are left alone", APP not in r, r)
 
     had = re.search(r"([\w.]+)", sh("cmd role get-role-holders android.app.role.HOME"))
@@ -228,7 +238,7 @@ def tests():
     if keyboard(): key("KEYCODE_BACK")
     run("help"); time.sleep(0.6)
     if keyboard(): key("KEYCODE_BACK"); time.sleep(1.5)
-    a = shot("watch-text"); b = shot(); sh("input rotaryencoder scroll --axis SCROLL,1"); time.sleep(0.6); c = shot("watch-scrolled"); check("the crown scrolls", APP in focus() and differ(a, b, 0.25) < 0.001 < differ(b, c, 0.25), (differ(a, b, 0.25), differ(b, c, 0.25), focus()))
+    until(lambda: differ(shot(), shot(), 0.25) < 0.001); a = shot("watch-text"); b = shot(); sh("input rotaryencoder scroll --axis SCROLL,1"); time.sleep(0.6); c = shot("watch-scrolled"); check("the crown scrolls", APP in focus() and differ(a, b, 0.25) < 0.001 < differ(b, c, 0.25), (differ(a, b, 0.25), differ(b, c, 0.25), focus()))
     sh(f"am force-stop {APP}"); size(720, 1280, 320); start(); time.sleep(1.5); s = state(); check(f"an old phone: {s['cols']}x{s['rows']}", 30 <= int(s["cols"]) <= 60, s); shot("old-phone")
     sh(f"am force-stop {APP}"); size(1920, 1080, 320); key("KEYCODE_HOME"); check("a television lists it", APP in sh("cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER")); start(); time.sleep(1.5); s = state(); a = shot("tv")
     key("KEYCODE_MENU"); time.sleep(0.5); b = shot("tv-menu"); key("KEYCODE_DPAD_DOWN"); time.sleep(0.5); c = shot(); key("KEYCODE_DPAD_CENTER"); time.sleep(0.7); d = shot("tv-opened"); check(f"a television with a remote: {s['cols']}x{s['rows']}", min(differ(a, b), differ(b, c), differ(c, d)) > 0.0005, (differ(a, b), differ(b, c), differ(c, d)))

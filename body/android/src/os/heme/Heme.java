@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 /** The only screen: an app like any other, and a home screen for whoever wants that. */
 public final class Heme extends Activity implements Core.Host {
     /** An invitation inside whatever text another app shares. The part after # is the secret. */
-    private static final Pattern INVITATION = Pattern.compile("(?i)\\b(?:heme|https?)://([a-z0-9.:\\[\\]-]{1,255})/?#[!-~]{16,512}");
+    private static final Pattern INVITATION = Pattern.compile("(?i)\\b(?:heme|https?)://([a-z0-9._:\\[\\]-]{1,255})/?#[!-~]{16,512}");
     private Core core;
     private Screen screen;
     private AlertDialog asking;
@@ -52,7 +52,8 @@ public final class Heme extends Activity implements Core.Host {
     }
 
     @Override protected void onStart() { super.onStart(); core.host = this; core.show(); }
-    @Override protected void onStop() { super.onStop(); core.hide(); }
+    // A home screen that finishes is started anew, and the new one may be here before the old one stops.
+    @Override protected void onStop() { super.onStop(); if (core.host == this) core.hide(); }
     @Override protected void onDestroy() { if (asking != null) asking.dismiss(); if (core.host == this) core.host = null; super.onDestroy(); }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); handle(i); }
     @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) fullScreen(); }

@@ -76,7 +76,7 @@ final class Core implements Runnable {
     private boolean told;
     private int life; // which kernel this is, so an answer for the one before a restart is dropped
     private Link link;
-    private String dialed = "";
+    private String dialed = "", hub = "";
 
     private Core(Context app) {
         this.app = app;
@@ -110,14 +110,24 @@ final class Core implements Runnable {
         if (s != null) post(() -> redraw = true);
     }
 
-    void show() { post(() -> { shown = true; redraw = true; watchNetwork(true); if (stopped) { stopped = false; running = false; } }); }
+    void show() {
+        post(() -> {
+            shown = true; redraw = true;
+            watchNetwork(true);
+            if (stopped) { stopped = false; running = false; }
+            // The kernel says once where to dial, so after a pause the hub is still known here.
+            if (running && !hub.isEmpty()) dial(hub);
+            hub = "";
+        });
+    }
 
     /** Hidden: keep what there is, leave the circle for now, and sleep until something comes. */
     void hide() {
         post(() -> {
-            if (running) step();
+            if (running && !stopped) step();
             shown = false;
             flush();
+            if (!dialed.isEmpty()) hub = dialed;
             hangUp();
             watchNetwork(false);
         });
@@ -161,7 +171,7 @@ final class Core implements Runnable {
         }
         if (was == 2 && !crashed) ledger.renameTo(new File(ledger.getPath() + ".damaged"));
         life++;
-        running = true; redraw = true; next = 0; dialed = "";
+        running = true; redraw = true; next = 0; dialed = ""; hub = "";
     }
 
     /** Hands something to the kernel. After a trap a new kernel carries on from the ledger. */
@@ -309,7 +319,7 @@ final class Core implements Runnable {
             running = false; // the self-test used the kernel's memory
         });
     }
-    void describe() { post(() -> Log.i(TAG, "HEME state cols=" + cols + " rows=" + rows + " scale=" + scale + " left=" + left + " top=" + top + " restarts=" + restarts + " running=" + running + " round=" + round + " zone=" + zone + " life=" + life + " linked=" + (link != null && link.up))); }
+    void describe() { post(() -> Log.i(TAG, "HEME state cols=" + cols + " rows=" + rows + " scale=" + scale + " left=" + left + " top=" + top + " restarts=" + restarts + " running=" + (running && shown && !stopped) + " round=" + round + " zone=" + zone + " life=" + life + " linked=" + (link != null && link.up))); }
     void fetch(String url) { web.ask("1\n" + url, -1); }
     /** Dials a server that isn't a circle, says hello and sends back whatever comes. */
     void echo(String at) {
