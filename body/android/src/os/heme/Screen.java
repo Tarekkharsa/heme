@@ -37,7 +37,7 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
 
     private final Core core;
     private final InputMethodManager typing;
-    private int cols, rows, scale = 1, left, top;
+    private int cols, rows, cell = 10, left, top; // a cell is `cell` pixels wide and twice as high
     private int inL, inT, inR, inB, keyboard; // what the edges and the soft keyboard cover
     private int cellX, cellY;
     private boolean pressed, moved, talking;
@@ -120,14 +120,14 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         UiModeManager mode = (UiModeManager) getContext().getSystemService(Context.UI_MODE_SERVICE);
         // A television is seen from across the room: about 27 lines, whatever its density says.
         if (mode != null && mode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) want = Math.max(want, h / 540f);
-        int s = Math.max(1, Math.round(want));
-        while (s > 1 && (wide / (10 * s) < 18 || (h - t - b) / (20 * s) < 8)) s--;
-        int below = keyboard > 0 && (h - t - Math.max(keyboard, b)) / (20 * s) >= 6 ? Math.max(keyboard, b) : b;
+        int s = want >= 1.25f && want < 1.75f ? 15 : Math.max(1, Math.round(want)) * 10;
+        while (s > 10 && (wide / s < 18 || (h - t - b) / (2 * s) < 8)) s -= s > 20 ? 10 : 5;
+        int below = keyboard > 0 && (h - t - Math.max(keyboard, b)) / (2 * s) >= 6 ? Math.max(keyboard, b) : b;
         int high = h - t - below;
-        int nc = Math.max(8, Math.min(400, wide / (10 * s))), nr = Math.max(4, Math.min(150, high / (20 * s)));
-        cols = nc; rows = nr; scale = s;
-        left = Math.max(0, l + (wide - nc * 10 * s) / 2); top = Math.max(0, t + (high - nr * 20 * s) / 2);
-        core.shape(cols, rows, scale, left, top, w * h, round);
+        int nc = Math.max(8, Math.min(400, wide / s)), nr = Math.max(4, Math.min(150, high / (2 * s)));
+        cols = nc; rows = nr; cell = s;
+        left = Math.max(0, l + (wide - nc * s) / 2); top = Math.max(0, t + (high - nr * 2 * s) / 2);
+        core.shape(cols, rows, cell, left, top, w * h, round);
     }
 
     // Fingers.
@@ -139,7 +139,7 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) finger = e.getPointerId(0);
         int at = e.findPointerIndex(finger);
         if (at < 0) return true;
-        int x = (int) Math.floor((e.getX(at) - left) / (10f * scale)), y = (int) Math.floor((e.getY(at) - top) / (20f * scale));
+        int x = (int) Math.floor((e.getX(at) - left) / (float) cell), y = (int) Math.floor((e.getY(at) - top) / (2f * cell));
         x = Math.max(0, Math.min(cols - 1, x)); y = Math.max(0, Math.min(rows - 1, y));
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -276,7 +276,7 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         if (accent != 0) { int both = KeyCharacterMap.getDeadChar(accent, c); if (both != 0) c = both; accent = 0; }
         if ((mods & ALT) != 0) c = Character.toLowerCase(c);
         forget();
-        core.key(c, mods);
+        core.key(typed(c), mods);
         return true;
     }
     @Override public boolean onKeyUp(int code, KeyEvent e) {
@@ -298,11 +298,14 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         return true;
     }
 
+    /** The kernel takes 0x10000 to 0x100FF for keys. The few characters with those numbers get a bit
+     *  that says so, or a text somebody pastes could press the button that listens. */
+    private static int typed(int c) { return c >> 8 == 0x100 ? c | 0x200000 : c; }
     private void letters(String s) {
         for (int i = 0, c; i < s.length(); i += Character.charCount(c)) {
             c = s.codePointAt(i);
             if (c == '\n' || c == '\r') core.key(ENTER, 0);
-            else if (c >= 32 || c == TAB) core.key(c, 0);
+            else if (c >= 32 || c == TAB) core.key(typed(c), 0);
         }
     }
 

@@ -47,7 +47,7 @@ final class Core implements Runnable {
     private static native boolean call(int what, int a, int b, int c, byte[] data);
     private static native byte[] take(int what);
     private static native int tick(long now);
-    private static native int draw(Surface s, int left, int top, int scale, int most, boolean all);
+    private static native int draw(Surface s, int left, int top, int cell, int most, boolean all);
     private static native String why();
 
     /** What the Activity does for the kernel. Called on the main thread. */
@@ -86,7 +86,7 @@ final class Core implements Runnable {
     private Surface surface;
 
     // The rest belongs to the kernel's thread.
-    int cols, rows, scale, left, top, most;
+    int cols, rows, cell, left, top, most;
     boolean round, shown, running, stopped, redraw = true, busy;
     private long next, writeAt = FOREVER, wrote, skew;
     int zone, restarts;
@@ -138,10 +138,10 @@ final class Core implements Runnable {
     private void fresh() { if (shown && !stopped && SystemClock.elapsedRealtime() - ticked > 50) step(); }
 
     /** The size of everything, in pixels and cells. */
-    void shape(int cols, int rows, int scale, int left, int top, int most, boolean round) {
+    void shape(int cols, int rows, int cell, int left, int top, int most, boolean round) {
         post(() -> {
             boolean cells = cols != this.cols || rows != this.rows;
-            this.cols = cols; this.rows = rows; this.scale = scale; this.left = left; this.top = top; this.most = most; this.round = round;
+            this.cols = cols; this.rows = rows; this.cell = cell; this.left = left; this.top = top; this.most = most; this.round = round;
             redraw = true;
             if (running && cells) tell(RESIZE, cols, rows, 0, null);
         });
@@ -155,7 +155,6 @@ final class Core implements Runnable {
     void show() {
         post(() -> {
             shown = true; redraw = true;
-            if (running && powers != powersNow()) renew(); // a screen lock was set or removed
             watchNetwork(true);
             if (stopped) { stopped = false; running = false; }
             // The kernel says once where to dial, so after a pause the hub is still known here.
@@ -163,6 +162,9 @@ final class Core implements Runnable {
             hub = "";
         });
     }
+
+    /** In front again: a screen lock may have been set or removed meanwhile, and the kernel is told once what there is. */
+    void front() { post(() -> { if (running && !stopped && powers != powersNow()) renew(); }); }
 
     /** Hidden: keep what there is, leave the circle for now, and sleep until something comes. */
     void hide() {
@@ -272,7 +274,7 @@ final class Core implements Runnable {
         }
         if ((want & DREW) != 0 || redraw) synchronized (glass) {
             if (surface != null) {
-                int r = draw(surface, left, top, scale, most, redraw);
+                int r = draw(surface, left, top, cell, most, redraw);
                 if (r < 0) { revive(); return; }
                 redraw = r > 0;
             }
@@ -387,9 +389,12 @@ final class Core implements Runnable {
         catch (Exception e) { Log.w(TAG, "no microphone", e); asked = true; post(() -> deaf("The microphone can't be used. Does another app have it?")); }
     }
     /** What the person said to Android's question. If the kernel still listens, the microphone opens now. */
-    void microphone(boolean yes) { post(() -> { if (yes) asked = false; else deaf("Android doesn't let Heme use the microphone. Allow it in Settings, Apps, Heme, Permissions."); }); }
+    void microphone(boolean yes) { post(() -> { if (yes) asked = false; else deaf("Allow the microphone for Heme in Android's settings."); }); }
     private void deaf(String why) {
-        endTalk();
+        if (listening) endTalk();
+        // The kernel gave up while the person was still thinking about it, and its words are gone.
+        // Two short presses, between two ticks, are a listening that heard nothing: it says so again.
+        else for (int i = 0; i < 4 && running; i++) tell(KEY, i % 2 == 0 ? Screen.TALK : Screen.TALKED, 0, 0, null);
         if (running) tell(NOTE, 0, 0, 0, why.getBytes(StandardCharsets.US_ASCII));
     }
     /** Letting go ends the listening, except after a short press, which began to listen without a hand. That needs a second press. */
@@ -425,7 +430,9 @@ final class Core implements Runnable {
     }
     /** No sound in or out from here on. */
     private void quiet() { listen(false); if (mouth != null) { mouth.hush(); mouth = null; } playUntil = 0; }
-    /** Heme is no longer in front. It must not listen again by itself when it comes back. */
+    /** Something covers Heme, so it stops listening, and must not begin again by itself. If that is
+     *  the question about the microphone, the listening waits for the answer. */
+    void covered() { post(() -> { if (!asked) endTalk(); }); }
     void silence() { post(() -> { endTalk(); quiet(); }); }
 
     /** An answer for a kernel that is gone doesn't count. */

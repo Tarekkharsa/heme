@@ -64,7 +64,9 @@ public final class Heme extends Activity implements Core.Host {
         // The question about the lock covers Heme, but the circle must be there for the answer. Not for long, though.
         else screen.postDelayed(tooLate, 60_000);
     }
-    @Override protected void onPause() { super.onPause(); screen.letGo(); }
+    @Override protected void onResume() { super.onResume(); core.front(); }
+    // Android may take seconds to say that Heme stopped, and a microphone can't wait for that.
+    @Override protected void onPause() { super.onPause(); screen.letGo(); core.covered(); }
     @Override protected void onDestroy() {
         proved(false);
         screen.removeCallbacks(tooLate);

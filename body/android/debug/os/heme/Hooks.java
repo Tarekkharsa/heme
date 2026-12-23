@@ -52,7 +52,7 @@ final class Hooks {
         });
     }
     private static void describe(Core c) {
-        c.post(() -> Log.i(Core.TAG, "HEME state cols=" + c.cols + " rows=" + c.rows + " scale=" + c.scale + " left=" + c.left + " top=" + c.top + " restarts=" + c.restarts + " running=" + (c.running && c.shown && !c.stopped)
+        c.post(() -> Log.i(Core.TAG, "HEME state cols=" + c.cols + " rows=" + c.rows + " cell=" + c.cell + " left=" + c.left + " top=" + c.top + " restarts=" + c.restarts + " running=" + (c.running && c.shown && !c.stopped)
             + " round=" + c.round + " zone=" + c.zone + " life=" + c.life + " heard=" + c.heard + " played=" + c.played + " powers=" + c.powers + " linked=" + (c.link != null && c.link.up)));
     }
     /** Dials a server that isn't a circle, says hello and sends back whatever comes. */
