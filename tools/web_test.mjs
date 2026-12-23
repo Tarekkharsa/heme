@@ -2,7 +2,7 @@
 // kernel from a file. The other runs a fake kernel (fake_kernel.c) that writes down what the page
 // does, against a fake hub and a small web, so it doesn't depend on any screen.
 import { boot } from './probe.mjs'
-import { startHub, pattern, sum } from './fake_hub.mjs'
+import { startHub, pattern, sum, lacking } from './fake_hub.mjs'
 import { spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
@@ -20,7 +20,14 @@ const SCREEN = {
 const root = path.resolve(import.meta.dirname, '..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heme-web-'))
 fs.mkdirSync(`${root}/out/shots`, { recursive: true })
 // heme.test is this machine, but Chrome doesn't know: like a hub at home, it is plain http from a stranger.
-const chrome = spawn('google-chrome', ['--headless=new', '--no-first-run', '--remote-debugging-port=0', '--host-resolver-rules=MAP heme.test 127.0.0.1', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+const tone = (hz, rate, n, loud = 0.5) => Float32Array.from({ length: n }, (_, i) => loud * Math.sin(2 * Math.PI * hz * i / rate))
+{ // what the pretended microphone hears: 440 Hz, and a whistle that is too high for 16,000 a second
+  const n = 96000, wav = Buffer.alloc(44 + n * 2), low = tone(440, 48000, n), high = tone(11000, 48000, n, 0.3)
+  wav.write('RIFF'); wav.writeUInt32LE(36 + n * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(48000, 24); wav.writeUInt32LE(96000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(n * 2, 40)
+  for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round((low[i] + high[i]) * 32767), 44 + i * 2)
+  fs.writeFileSync(`${dir}/mic.wav`, wav)
+}
+const chrome = spawn('google-chrome', ['--headless=new', '--no-first-run', '--remote-debugging-port=0', '--host-resolver-rules=MAP heme.test 127.0.0.1', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/mic.wav`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
 const url = await new Promise(r => { let s = ''; chrome.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/\S+/); if (m) r(m[0]) }) })
 const ws = new WebSocket(url); await new Promise(r => ws.onopen = r)
 let id = 0; const waiting = new Map(), errors = []
@@ -91,7 +98,7 @@ async function served() {
   check('a page from a hub has no secure context, like at home', await p.js('isSecureContext') === false)
   await p.log('^join'); let out = await p.kept()
   check('the kernel gets its seed, zone, hub and invitation, in order', (out.match(/^(boot|seed|zone|hub|load|join)\b/gm) ?? []).join() === 'boot,seed,zone,hub,load,join', out)
-  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=2 /.test(out), out)
+  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=66 /.test(out), out)
   check('the invitation arrives whole', out.includes(`\njoin ${home}#secret-code\n`), out)
   const history = (await p.send('Page.getNavigationHistory')).result.entries.map(e => e.url)
   check('and leaves the address and the history', await p.js('location.href') === home && !history.some(u => u.includes('secret')), history)
@@ -159,20 +166,74 @@ async function served() {
   had = (await q.kept()).length; await touch('touchStart', 100, 500); for (let i = 1; i < 6; i++) await touch('touchMove', 100, 500 - i * 40); await touch('touchEnd'); await sleep(200)
   const drag = (await q.kept()).slice(had).match(/^pointer \d/gm)?.join('').replace(/pointer /g, ''); check('a finger drags, and the page stays put', /^01+2$/.test(drag) && await q.js('scrollY + document.documentElement.scrollTop') === 0, drag)
   await q.js(`[...document.querySelectorAll('#keys button')].at(-1).click()`); check('full screen works over plain http', await until(() => q.js('!!document.fullscreenElement')))
+  await q.order(''); await q.order('listen on'); check('over plain http the microphone is explained', (await q.log('^note .*tailscale serve')).length === 1, (await q.kept()).slice(-300)); await q.order('listen off')
+  await q.order('unlock'); check('and the lock proves nothing', (await q.log('^unlocked 0')).length === 1)
+  await q.order('job do'); check('a browser has no helpers', (await q.log('^job 1 0 .*no helper')).length === 1)
   check('over plain http nothing keeps the screen awake', await q.js(`'wakeLock' in navigator`) === false)
-  await hubless(home.replace('heme.test', 'localhost'))
+  await trusted(home.replace('heme.test', 'localhost'))
   hub.close(); other.close()
 }
 // The things that need a secure context: https, or this machine.
-async function hubless(local) {
-  const p = await openPage(await context(), local)
-  await p.send('Browser.grantPermissions', { permissions: ['wakeLockScreen'] })
+async function trusted(local) {
+  const ctx = await context(), p = await openPage(ctx)
+  await raw('Browser.grantPermissions', { permissions: ['wakeLockScreen', 'audioCapture'], browserContextId: ctx })
+  await p.send('WebAuthn.enable')
+  const { authenticatorId } = (await p.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })).result
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.streams = []; const get = navigator.mediaDevices?.getUserMedia; if (get) navigator.mediaDevices.getUserMedia = async function (o) { const s = await get.call(this, o); streams.push(s); return s }
+    window.starts = []; const start = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (at) { const d = this.buffer.getChannelData(0); starts.push([at, d.length, Math.round(d[1] * 32768), this.context.sampleRate]); start.call(this, at) }` })
+  await p.go(local)
   const m = (await p.send('Page.getAppManifest')).result, seen = m.data ? JSON.parse(m.data) : {}
   check('Chrome reads the manifest', !m.errors.length && seen.start_url === local && seen.icons[0].src.startsWith('data:image/png'), m.errors)
   const why = (await p.send('Page.getInstallabilityErrors')).result.installabilityErrors.map(e => e.errorId).filter(e => e !== 'in-incognito'); check('Chrome would install it', why.length === 0, why)
   check('the screen can be kept awake', await until(() => p.js(`awake !== null && typeof awake === 'object' && !awake.released`)), await p.js('String(awake)'))
+  await p.log('^load'); check('microphone, speaker and screen lock are powers', / powers=226 /.test(await p.kept()), (await p.kept()).slice(0, 200))
+
+  const f9 = (type, more) => p.send('Input.dispatchKeyEvent', { type, key: 'F9', code: 'F9', windowsVirtualKeyCode: 120, ...more })
+  const heard = async n => (await p.log('^heard size=(\\d+) most=(\\d+) rises=(\\d+) peak=(\\d+) jump=(\\d+)', n))[n - 1]?.slice(1).map(Number) ?? []
+  const closed = () => p.js(`streams.length > 0 && streams.every(s => s.getTracks().every(t => t.readyState === 'ended')) && !ear`)
+  check('the microphone is off until asked for', await p.js('streams.length') === 0)
+  await f9('rawKeyDown'); await f9('rawKeyDown', { autoRepeat: true }); await until(() => p.js('streams.length')); await sleep(1500); await f9('keyUp')
+  // Chrome's pretended microphone skips a few times a second by itself, so this is not exact; filter() is.
+  const [size, most, rises, peak] = await heard(1), hz = rises / (size / 32000)
+  check('a held F9 brings the tone at 16,000 a second', size > 25000 && most === 1280 && Math.abs(hz - 440) < 20 && peak > 15000 && peak < 17500 && !(await p.kept()).includes('BAD SOUND'), { size, most, hz, peak, kept: (await p.kept()).slice(-300) })
+  const talk = (await p.log('^key 65(577|609) 0$', 2)).map(m => m[1]).join(); check('F9 goes down once and up once', talk === '577,609', talk)
+  check('and the microphone is closed', await until(closed))
+  await f9('rawKeyDown'); await until(() => p.js('streams.length === 2')); await p.js(`dispatchEvent(new Event('blur'))`); check('leaving the window lets go', (await heard(2)).length === 5 && await until(closed)); await f9('keyUp')
+  await f9('rawKeyDown'); await f9('keyUp'); check('a short press leaves nothing open', (await heard(3)).length === 5 && await until(async () => await p.js('streams.length') === 3 && await closed()))
+  await p.view(390, 844, 3, true); await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 100, y: 300 }] }); await p.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+  const touch = (await p.log('^pointer (\\d)', 2)).map(m => m[1]).join(); check('a touch the system takes away is let go', touch === '0,2', touch); await p.view(1440, 900, 1, false)
+  await raw('Browser.setPermission', { permission: { name: 'microphone' }, setting: 'denied', browserContextId: ctx }); await p.order('listen on')
+  check('a refusal is explained', (await p.log('^note .*Allow it in the settings')).length === 1, (await p.kept()).slice(-300)); await p.order('listen off')
+
+  await p.order('play 10 4800'); await until(() => p.js('starts.length === 10')); let starts = await p.js('starts')
+  check('sound plays without gaps', starts.length === 10 && starts.every((s, i) => s[3] === 24000 && s[1] === 2400 && (!i || Math.abs(s[0] - starts[i - 1][0] - 0.1) < 1e-6)), starts)
+  check('and as it was given', starts[0]?.[2] === -7200, starts[0])
+  await until(() => p.js('sounds.size === 0')); await p.js('starts.length = 0'); await p.order('play 100 4800'); await sleep(600); await p.order('hush'); await sleep(200); starts = await p.js('starts')
+  check('and falls silent soon after the kernel does', starts.length >= 5 && starts.length <= 11 && await until(() => p.js('sounds.size === 0'), 500), starts.length)
+  await p.order('play 100 4800'); await until(() => p.js('sounds.size')); await p.order('trap'); check('a crash is silent at once', await until(() => p.js('sounds.size === 0'), 100))
+
+  await p.order('unlock'); check('the screen lock proves who it is', (await p.log('^unlocked 1')).length === 1, (await p.kept()).slice(-200))
+  await p.order('unlock'); check('and again, with the same key', (await p.log('^unlocked 1', 2)).length === 2 && (await p.send('WebAuthn.getCredentials', { authenticatorId })).result.credentials.length === 1)
+  await p.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false }); await p.order('unlock'); check('a stranger is refused', (await p.log('^unlocked 0')).length === 1, (await p.kept()).slice(-200))
+}
+// The filter in front of the microphone, without a browser.
+function filter() {
+  const source = fs.readFileSync(`${root}/body/web/index.html`, 'utf8').match(/const EAR = `([\s\S]*?)`;/)[1]
+  const run = (rate, x) => {
+    let Ear; const out = []
+    new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', source)(class { port = { postMessage: p => out.push(...p) } }, (_, c) => { Ear = c }, rate)
+    const ear = new Ear(); for (let i = 0; i + 128 <= x.length; i += 128) ear.process([[x.subarray(i, i + 128)]]); return out
+  }
+  const loud = x => Math.sqrt(x.slice(1000).reduce((a, v) => a + v * v, 0) / (x.length - 1000)) / (16384 / Math.SQRT2)
+  for (const rate of [16000, 44100, 48000, 96000]) {
+    const good = run(rate, tone(1000, rate, rate)), want = tone(1000, 16000, good.length), edge = loud(run(rate, tone(5000, rate, rate))), high = rate > 16000 ? loud(run(rate, tone(9500, rate, rate))) : 0
+    const off = Math.max(...good.slice(1000).map((v, i) => Math.abs(v / 32768 - want[i + 1000])))
+    check(`${rate} a second becomes 16000: speech stays, the rest goes`, Math.abs(good.length - 16000) < 700 && off < 0.002 && Math.abs(edge - 1) < 0.02 && high < 0.001, { n: good.length, off, edge, high })
+  }
 }
 
+filter()
 for (const [i, r] of (await Promise.allSettled([real(), served()])).entries()) if (r.status === 'rejected') check(['real', 'served'][i], false, r.reason.stack)
 check('no page errors', errors.length === 0, errors.join('\n'))
-ws.close(); chrome.kill(); await sleep(300); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); console.log('failed:', bad); process.exit(bad ? 1 : 0)
+ws.close(); chrome.kill(); await sleep(300); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (lacking.length) console.log('note: the policy in hub/conn.blood still lacks', lacking.join(' and ')); console.log('failed:', bad); process.exit(bad ? 1 : 0)

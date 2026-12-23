@@ -1,0 +1,212 @@
+/// The second reading of a source: every name is found and tied to its place, and what can be
+/// known to go wrong is said before the widget ever runs.
+namespace heme
+
+/// What a line can see besides the top level. `free` are values a plugin's caller brings.
+struct WScope { names: Vec<str>, typed: bool, free: Vec<str>, first: bool }
+
+fn w_scope(names: Vec<str>) -> WScope { WScope { names: names.clone(), typed: false, free: [], first: false } }
+
+fn w_def_at(all: Vec<WDef>, name: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i].name == name { return .Some(i) } }
+    .None
+}
+
+fn w_has_need(needs: Vec<Need>, power: str) -> bool {
+    for n in needs { if n.power == power { return true } }
+    false
+}
+
+/// Something with this name that is known here, for "did you mean".
+fn w_known(c: WCode, s: WScope) -> Vec<str> {
+    let all = s.names.clone()
+    for d in c.keeps { all.push(d.name.clone()) }
+    for d in c.lets { all.push(d.name.clone()) }
+    for d in c.gets { all.push(d.name.clone()) }
+    for f in s.free { all.push(f.clone()) }
+    all
+}
+
+fn w_bind(mut c: WCode, uses: Vec<str>, i: u64, s: WScope) fails { Mistake } {
+    let op = c.ex[i].op
+    let line = c.ex[i].line
+    let kids = c.ex[i].kids.clone()
+    let name = c.ex[i].s.clone()
+    if op == .Name {
+        let k = s.names.len()
+        while k > 0 {
+            k -= 1
+            if s.names[k] == name {
+                c.ex[i].op = .Local
+                c.ex[i].n = k.to_i64()
+                return
+            }
+        }
+        if s.free.contains(name) {
+            c.ex[i].op = .Arg
+            return
+        }
+        let late = "a keep starts from a plain value. Start with none or 0 and change it in an on or every block"
+        if w_def_at(c.keeps, name) is .Some(n) {
+            c.ex[i].op = .Keep
+            c.ex[i].n = n.to_i64()
+            return
+        }
+        let spot = w_def_at(c.lets, name)
+        let web = w_def_at(c.gets, name)
+        if spot is .Some(n) {
+            c.ex[i].op = .Let
+            c.ex[i].n = n.to_i64()
+        } else if web is .Some(n) {
+            c.ex[i].op = .Get
+            c.ex[i].n = n.to_i64()
+        } else if name == "typed" && s.typed { c.ex[i].op = .Typed }
+        else if name == "now" { c.ex[i].op = .Now }
+        else if name == "today" { c.ex[i].op = .Today }
+        else if name == "device" { c.ex[i].op = .Device }
+        else if name == "typed" { fail w_oops(line, "typed is only known in the on block of an input") }
+        else if uses.contains(name) { fail w_oops(line, "$name is a plugin; call one of its functions: $name.something(value)") }
+        else if w_nearest(name, w_known(c, s)) is .Some(near) { fail w_oops(line, "there is nothing called $name; did you mean $near?") }
+        else { fail w_oops(line, "there is nothing called $name. To remember it, put this at the top: keep $name = 0. Text goes in double quotes") }
+        if s.first { fail w_oops(line, late) }
+        return
+    }
+    if op == .Call {
+        for k in kids { w_bind(mut c, uses, k, s)? }
+        if w_def_at(c.gives, name) is .Some(n) {
+            if kids.len() != c.gives[n].args.len() { fail w_oops(line, "$name takes ${c.gives[n].args.len()} values, not ${kids.len()}") }
+            c.ex[i].op = .Give
+            c.ex[i].s = ""
+            c.ex[i].names = [name.clone()]
+            return
+        }
+        let .Some(f) = w_fn(name) else {
+            let all: Vec<str> = []
+            for w in W_FNS { all.push(w.clone()) }
+            fail w_oops(line, if w_nearest(name, all) is .Some(near) { "there is no function $name; did you mean $near?" } else { "there is no function $name. There are: ${std.text.join(all, " ").trim()}" })
+        }
+        if kids.len() < W_LEAST[f] || kids.len() > W_MOST[f] { fail w_oops(line, "${W_FNS[f]} is written ${W_USE[f]}") }
+        if s.first && (f == 21 || f == 22 || f == 23) { fail w_oops(line, "a keep starts from a plain value. Start with none or 0 and change it in an on or every block") }
+        if f == 23 && !w_has_need(c.needs, "read") { fail w_oops(line, "to read a file, say so at the top: needs read notes/") }
+        c.ex[i].n = f.to_i64()
+        return
+    }
+    if op == .Give {
+        for k in kids { w_bind(mut c, uses, k, s)? }
+        let call = c.ex[i].names[0].clone()
+        if name == c.name && c.plugin { c.ex[i].s = "" }
+        else if w_known(c, s).contains(name) { fail w_oops(line, "values have no functions of their own. Write $call($name) instead of $name.$call()") }
+        else if !uses.contains(name) { fail w_oops(line, "to use the plugin $name, add this line at the top: uses $name") }
+        if s.first { fail w_oops(line, "a keep starts from a plain value, not from a plugin") }
+        return
+    }
+    if op == .Each {
+        w_bind(mut c, uses, kids[1], s)?
+        let inner = WScope { names: s.names.clone(), typed: s.typed, free: s.free.clone(), first: s.first }
+        for n in c.ex[i].names { inner.names.push(n.clone()) }
+        w_bind(mut c, uses, kids[0], inner)?
+        if kids.len() > 2 { w_bind(mut c, uses, kids[2], inner)? }
+        return
+    }
+    for k in kids { w_bind(mut c, uses, k, s)? }
+}
+
+fn w_bind_block(mut c: WCode, uses: Vec<str>, ids: Vec<u64>, mut s: WScope) fails { Mistake } {
+    let top = s.names.len()
+    for id in ids {
+        let does = c.st[id].does
+        let line = c.st[id].line
+        let ex = c.st[id].ex.clone()
+        let kids = c.st[id].kids.clone()
+        for k in ex { w_bind(mut c, uses, k, s)? }
+        for k in c.st[id].args.clone() { w_bind(mut c, uses, k, s)? }
+        if does == .Let { s.names.push(c.st[id].names[0].clone()) }
+        if does == .For {
+            let had = s.names.len()
+            for n in c.st[id].names { s.names.push(n.clone()) }
+            w_bind_block(mut c, uses, kids, mut s)?
+            s.names.truncate(had)
+        }
+        if does == .If || does == .Row {
+            w_bind_block(mut c, uses, kids, mut s)?
+            let more = c.st[id].elifs.clone()
+            w_bind_block(mut c, uses, more, mut s)?
+            let other = c.st[id].other.clone()
+            w_bind_block(mut c, uses, other, mut s)?
+        }
+        if does == .Button || does == .Check || does == .Input {
+            let to = c.st[id].s.clone()
+            let have = c.st[id].args.len()
+            let .Some(e) = w_def_at(c.events, to) else {
+                fail w_oops(line, if w_def_at(c.gets, to) is .Some(_) { "there is no on $to. Add one: on $to and below it fetch $to, then keep the names apart" } else { "there is no on $to. Add the lines: on $to, and below it what happens, set in by two spaces" })
+            }
+            if c.events[e].args.len() != have { fail w_oops(line, "on $to takes ${c.events[e].args.len()} values, but here it gets $have") }
+        }
+        if does == .Fetch {
+            let to = c.st[id].s.clone()
+            let .Some(n) = w_def_at(c.gets, to) else { fail w_oops(line, "there is no get $to to fetch") }
+            c.st[id].n = n
+        }
+        if does == .Write && !w_has_need(c.needs, "write") { fail w_oops(line, "to write a file, say so at the top: needs write notes/") }
+        if does == .Ask && !w_has_need(c.needs, "agent") { fail w_oops(line, "to hand words to the agent, say so at the top: needs agent") }
+        if does == .Put || does == .Add || does == .Drop {
+            let at = if does == .Put { ex[0] } else { ex[1] }
+            while c.ex[at].kids.len() > 0 { at = c.ex[at].kids[0] }
+            let name = c.ex[at].s.clone()
+            if c.ex[at].op == .Local { fail w_oops(line, "$name is a copy that only lives here. Change the keep itself, like: set todos[i].done = true") }
+            if c.ex[at].op == .Let { fail w_oops(line, "$name is a let, worked out each time. To change it, make it a keep") }
+            if c.ex[at].op != .Keep { fail w_oops(line, "$name cannot be changed. Only a keep can: put keep NAME = value at the top") }
+        }
+    }
+    s.names.truncate(top)
+}
+
+/// The written start of an address must name a host the widget says it needs.
+fn w_check_get(c: WCode, d: WDef) fails { Mistake } {
+    let first = if c.ex[d.ex].op == .Join { c.ex[d.ex].kids[0] } else { d.ex }
+    let start = if c.ex[first].op == .Text { c.ex[first].s.clone() } else { "" }
+    if !start.starts_with("https://") && !start.starts_with("http://") { fail w_oops(d.line, "an address starts with https://") }
+    let from: u64 = if start.starts_with("https://") { 8 } else { 7 }
+    let end = from
+    while end < start.len() && start.byte(end) != '/' && start.byte(end) != '?' { end += 1 }
+    if end == start.len() && c.ex[d.ex].op == .Join {
+        if !w_has_need(c.needs, "net") { fail w_oops(d.line, "to ask the web, name the host at the top: needs net api.example.com") }
+        return
+    }
+    let host = start[0..end]
+    if w_url_host(host) is .None { fail w_oops(d.line, "${start[from..end]} is not a host an address can have") }
+    for n in c.needs { if n.power == "net" && w_covers(n.target, host) { return } }
+    fail w_oops(d.line, "this address needs a right. Add this line at the top: needs net ${start[from..end]}")
+}
+
+fn w_check(mut c: WCode, w: Widget) fails { Mistake } {
+    let none = w_scope([])
+    for i in 0..c.keeps.len() {
+        let s = w_scope([])
+        s.first = true
+        w_bind(mut c, w.uses, c.keeps[i].ex, s)?
+    }
+    for i in 0..c.lets.len() { w_bind(mut c, w.uses, c.lets[i].ex, none)? }
+    let brought: Vec<str> = []
+    for d in c.gives { for a in d.args { brought.push(a.clone()) } }
+    for d in c.commands { for a in d.args { brought.push(a.clone()) } }
+    for i in 0..c.gets.len() {
+        let s = w_scope([])
+        s.free = brought.clone()
+        w_bind(mut c, w.uses, c.gets[i].ex, s)?
+        w_check_get(c, c.gets[i])?
+    }
+    for i in 0..c.gives.len() { w_bind(mut c, w.uses, c.gives[i].ex, w_scope(c.gives[i].args))? }
+    for i in 0..c.commands.len() { w_bind(mut c, w.uses, c.commands[i].ex, w_scope(c.commands[i].args))? }
+    for i in 0..c.events.len() {
+        let s = w_scope(c.events[i].args)
+        s.typed = true
+        w_bind_block(mut c, w.uses, c.events[i].kids.clone(), mut s)?
+    }
+    for i in 0..c.timers.len() {
+        let s = w_scope([])
+        w_bind_block(mut c, w.uses, c.timers[i].kids.clone(), mut s)?
+    }
+    let s = w_scope([])
+    w_bind_block(mut c, w.uses, c.show.clone(), mut s)?
+}

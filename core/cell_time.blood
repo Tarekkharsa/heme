@@ -1,0 +1,138 @@
+/// Dates and chance for widgets. The clock comes in as a number, so the same moment gives the
+/// same words on every machine.
+namespace heme
+
+@derive(Copy, Eq)
+pub struct WDate { year: i64, month: i64, day: i64, weekday: i64, hour: i64, minute: i64, second: i64 }
+
+/// Whole seconds since 1970, never past the year 9999.
+pub fn w_seconds(utc: u64) -> i64 { std.num.min(utc / 1000, 253_402_300_799).to_i64() }
+
+/// The date `minutes` east of UTC. Weekday 0 is Sunday.
+pub fn w_date(secs: i64, minutes: i64) -> WDate {
+    let t = secs + std.num.clamp(minutes, -5_400_000, 5_400_000) * 60
+    let days = t / 86400
+    let rest = t % 86400
+    if rest < 0 {
+        rest += 86400
+        days -= 1
+    }
+    // Counted from 1 March of year 0, so that leap days come last.
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    WDate {
+        year: yoe + era * 400 + (if month <= 2 { 1 } else { 0 })
+        month, day: doy - (153 * mp + 2) / 5 + 1
+        weekday: ((days + 4) % 7 + 7) % 7
+        hour: rest / 3600, minute: rest / 60 % 60, second: rest % 60
+    }
+}
+
+const W_MONTHS: str = "January February March April May June July August September October November December"
+const W_DAYS: str = "Sunday Monday Tuesday Wednesday Thursday Friday Saturday"
+
+fn w_nth(words: str, n: i64) -> str {
+    let all = words.split(" ")
+    let i = n.to_u64()
+    if i < all.len() { all[i].clone() } else { "" }
+}
+
+fn w_two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+const W_MARKS: [str; 20] = ["YYYY", "MMMM", "DDDD", "MMM", "DDD", "yyyy", "H12", "h12", "HH", "MM", "SS", "AM", "MO", "DD", "hh", "mm", "ss", "dd", "D", "PM"]
+
+/// The marks a word such as `HHMM` is made of, or nothing when it is an ordinary word.
+fn w_marks(word: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < word.len() {
+        let hit = ""
+        for m in W_MARKS {
+            if hit == "" && word.len() - at >= m.len() && word[at..at + m.len()] == m { hit = m.clone() }
+        }
+        if hit == "" { return [] }
+        at += hit.len()
+        out.push(move hit)
+    }
+    out
+}
+
+fn w_wordish(c: u32) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 128 }
+
+/// `YYYY-MM-DD` is what people write, though MM is minutes: next to a year or a day it is the month.
+fn w_month_near(prev: str, next: str) -> bool {
+    prev == "YYYY" || prev == "yyyy" || (next == "DD" || next == "dd" || next == "D" || next == "YYYY" || next == "yyyy") && prev != "HH" && prev != "hh" && prev != "H12"
+}
+
+fn w_word_done(word: str, mut parts: Vec<str>, mut marks: Vec<bool>) {
+    let found = w_marks(word)
+    if found.len() == 0 && word.len() > 0 {
+        parts.push(word.clone())
+        marks.push(false)
+    }
+    for m in found {
+        parts.push(m.clone())
+        marks.push(true)
+    }
+}
+
+pub fn w_clock(format: str, d: WDate) -> str {
+    // Words and the characters between them, in turn.
+    let parts: Vec<str> = []
+    let marks: Vec<bool> = []
+    let word = ""
+    for c in format.chars() {
+        if w_wordish(c) {
+            word.push_scalar(c)
+            continue
+        }
+        w_word_done(word, mut parts, mut marks)
+        word = ""
+        parts.push(char_text(c))
+        marks.push(false)
+    }
+    w_word_done(word, mut parts, mut marks)
+    let out = ""
+    let prev = ""
+    for i in 0..parts.len() {
+        if !marks[i] {
+            out.push(parts[i])
+            continue
+        }
+        let next = ""
+        for k in i + 1..parts.len() { if marks[k] && next == "" { next = parts[k].clone() } }
+        let half = d.hour % 12
+        if half == 0 { half = 12 }
+        let m = parts[i].clone()
+        out.push(match m {
+            "YYYY" | "yyyy" => "${d.year}"
+            "MMMM" => w_nth(W_MONTHS, d.month - 1)
+            "MMM" => w_nth(W_MONTHS, d.month - 1)[0..3].clone()
+            "MO" => w_two(d.month)
+            "DDDD" => w_nth(W_DAYS, d.weekday)
+            "DDD" => w_nth(W_DAYS, d.weekday)[0..3].clone()
+            "DD" | "dd" => w_two(d.day)
+            "D" => "${d.day}"
+            "HH" | "hh" => w_two(d.hour)
+            "H12" | "h12" => "$half"
+            "MM" | "mm" => if w_month_near(prev, next) { w_two(d.month) } else { w_two(d.minute) }
+            "SS" | "ss" => w_two(d.second)
+            _ => if d.hour < 12 { "AM" } else { "PM" }
+        })
+        prev = move m
+    }
+    out
+}
+
+/// One well mixed number for each seed and count.
+pub fn w_mix(seed: u64, n: u64) -> u64 {
+    let z = seed.wrapping_add(n.wrapping_add(1).wrapping_mul(0x9E3779B97F4A7C15))
+    z = (z ^ z >> 30).wrapping_mul(0xBF58476D1CE4E5B9)
+    z = (z ^ z >> 27).wrapping_mul(0x94D049BB133111EB)
+    z ^ z >> 31
+}

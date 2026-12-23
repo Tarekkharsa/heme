@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Boots the Linux images in QEMU and uses them as a person would.
+linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, arm64 or pi
+arm64 and pi start themselves again in the build container, which has QEMU for ARM; the others use KVM.
+Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
+Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
+is not checked, since that changes; the pictures land in OUTDIR to be looked at."""
+import base64, hashlib, json, os, re, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, zlib
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
+KEYS = {" ": "spc", "\n": "ret", ".": "dot", "/": "slash", "-": "minus", ",": "comma"}
+
+class Hub:
+    """A small hub with raw framing: it reads the hello, keeps every frame and sends each later one back."""
+    def __init__(s):
+        s.frames = []; s.hello = b""; s.sock = socket.create_server(("127.0.0.1", 0)); s.port = s.sock.getsockname()[1]
+        threading.Thread(target=s.serve, daemon=True).start()
+    def serve(s):
+        while True:
+            c, _ = s.sock.accept(); threading.Thread(target=s.talk, args=(c,), daemon=True).start()
+    def talk(s, c):
+        f = c.makefile("rb"); s.hello = f.read(6)
+        while len(head := f.read(4)) == 4:
+            body = f.read(struct.unpack("<I", head)[0]); s.frames.append(body)
+            if len(s.frames) > 1: c.sendall(struct.pack("<I", len(body) + 5) + b"echo " + body)
+
+def picture(path):
+    """Width, height and rows of RGB from a PNG as QEMU writes it."""
+    raw = open(path, "rb").read(); at, data = 8, b""
+    while at < len(raw):
+        n, kind = struct.unpack(">I4s", raw[at:at + 8]); body = raw[at + 8:at + 8 + n]; at += n + 12
+        if kind == b"IHDR": w, h, depth, color = struct.unpack(">IIBB", body[:10])
+        elif kind == b"IDAT": data += body
+    assert depth == 8 and color in (2, 6); b = 3 if color == 2 else 4
+    data = zlib.decompress(data); rows, last = [], bytearray(w * b)
+    for y in range(h):
+        kind = data[y * (w * b + 1)]; row = bytearray(data[y * (w * b + 1) + 1:(y + 1) * (w * b + 1)])
+        if kind == 1:
+            for i in range(b, len(row)): row[i] = (row[i] + row[i - b]) & 255
+        elif kind == 2:
+            for i in range(len(row)): row[i] = (row[i] + last[i]) & 255
+        elif kind == 3:
+            for i in range(len(row)): row[i] = (row[i] + ((row[i - b] if i >= b else 0) + last[i]) // 2) & 255
+        elif kind == 4:
+            for i in range(len(row)):
+                l, u, c = row[i - b] if i >= b else 0, last[i], last[i - b] if i >= b else 0; p = l + u - c
+                pa, pb, pc = abs(p - l), abs(p - u), abs(p - c)
+                row[i] = (row[i] + (l if pa <= pb and pa <= pc else u if pb <= pc else c)) & 255
+        rows.append(row); last = row
+    return w, h, b, rows
+def without_node(path, name):
+    """Blanks a node of a device tree. On a Pi the first serial port belongs to Bluetooth until then."""
+    d = bytearray(open(path, "rb").read()); at = d.index(b"\0\0\0\1" + name + b"\0", struct.unpack(">I", d[8:12])[0]); deep, end = 0, at
+    while True:
+        token = struct.unpack(">I", d[end:end + 4])[0]; end += 4
+        if token == 1: deep += 1; end = d.index(b"\0", end) + 4 & ~3
+        elif token == 2: deep -= 1
+        elif token == 3: end += 8 + struct.unpack(">I", d[end:end + 4])[0] + 3 & ~3
+        if deep == 0: break
+    d[at:end] = b"\0\0\0\4" * ((end - at) // 4); open(path, "wb").write(d)
+def colors(p, y0=0.0, y1=1.0):
+    w, h, b, rows = p; return len({bytes(r[x * b:x * b + 3]) for r in rows[int(h * y0):int(h * y1)] for x in range(0, w)})
+def changed(p, q, y0=0.0, y1=1.0):
+    """How much of a band of the picture is different."""
+    w, h, b, rows = p
+    if (w, h) != q[:2]: return 1.0
+    a, z = int(h * y0), int(h * y1); n = sum(1 for y in range(a, z, 2) for x in range(0, w, 2) if rows[y][x * b:x * b + 3] != q[3][y][x * b:x * b + 3])
+    return n / max(1, len(range(a, z, 2)) * len(range(0, w, 2)))
+
+class Machine:
+    def __init__(s, name, out, extra="", size=(1280, 800), touch=True, disk=None):
+        s.name, s.out, s.size, s.slow = name, out, size, name in ("arm64", "pi"); s.tmp = tempfile.mkdtemp(prefix="vm-", dir=out); s.seen = 0; s.p = None; s.reason = "?"
+        s.arm = s.slow; image = disk or os.path.join(ROOT, "out", "heme-linux-arm64.img" if s.arm else "heme-linux-pc.img")
+        s.disk = f"{s.tmp}/disk.img"; subprocess.run(["cp", "--sparse=always", image, s.disk], check=True)
+        if name == "pi": os.truncate(s.disk, 256 << 20)  # an SD card's size is a power of two here
+        s.log = f"{out}/{name}.log"; open(s.log, "w").close(); s.touch = touch; s.extra = extra
+        if extra and name != "pi": s.options(extra)
+    def fat(s, *args): return subprocess.run([args[0], "-i", s.disk + "@@1M", *args[1:]], check=True, capture_output=True).stdout
+    def options(s, extra):
+        conf = s.fat("mtype", "::/limine.conf").decode(); conf = re.sub(r"(cmdline: .*)", lambda m: f"{m[1]} {extra}", conf)
+        open(f"{s.tmp}/limine.conf", "w").write(conf); s.fat("mcopy", "-o", f"{s.tmp}/limine.conf", "::/limine.conf")
+    def setting(s, name, text): open(f"{s.tmp}/setting", "w").write(text); s.fat("mcopy", "-o", f"{s.tmp}/setting", f"::/heme/{name}")
+    def start(s):
+        w, h = s.size; q = os.path.relpath(f"{s.tmp}/qmp"); begun = os.path.exists(f"{s.tmp}/vars")
+        net = ["-netdev", "user,id=n", "-device", "virtio-net-pci,netdev=n,romfile="]
+        def flash(code, vars_):
+            if not begun: shutil.copy(vars_, f"{s.tmp}/vars")
+            return ["-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={s.tmp}/vars"]
+        block = ["-drive", f"if=none,id=d,format=raw,file={s.disk}", "-device", "virtio-blk-pci,drive=d"]
+        if s.name == "pi":
+            boot = f"{s.tmp}/pi"; os.makedirs(boot, exist_ok=True); s.fat("mcopy", "-n", "-o", "::/pi/vmlinuz", "::/pi/initramfs", "::/pi/bcm2710-rpi-3-b.dtb", boot)
+            without_node(f"{boot}/bcm2710-rpi-3-b.dtb", b"bluetooth")
+            cmd = ["qemu-system-aarch64", "-M", "raspi3b", "-kernel", f"{boot}/vmlinuz", "-initrd", f"{boot}/initramfs", "-dtb", f"{boot}/bcm2710-rpi-3-b.dtb",
+                   "-append", f"console=tty1 loglevel=3 vt.global_cursor_default=0 {s.extra}", "-drive", f"if=sd,format=raw,file={s.disk}", "-device", "usb-kbd", "-device", "usb-tablet"]
+            net = ["-netdev", "user,id=n", "-device", "usb-net,netdev=n"]
+        elif s.arm:
+            cmd = ["qemu-system-aarch64", "-M", "virt", "-cpu", "cortex-a72", "-smp", "4", "-accel", "tcg,thread=multi", "-m", "1024", "-device", f"virtio-gpu-pci,id=gpu,xres={w},yres={h}", "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci"]
+            cmd += flash("/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd", "/usr/share/AAVMF/AAVMF_VARS.fd") + block
+        else:
+            cmd = ["qemu-system-x86_64", "-M", "q35", "-enable-kvm", "-cpu", "host", "-smp", "2", "-m", "512"]
+            cmd += ["-device", f"virtio-vga,id=gpu,edid=off,xres={w},yres={h}"] if s.name in ("phone", "turned") else ["-vga", "std"]
+            cmd += ["-device", "qemu-xhci", "-device", "usb-tablet"] if s.name not in ("phone", "turned") else []
+            if s.name == "guest": cmd += ["-kernel", f"{ROOT}/out/linux/pc-image/fat/heme/vmlinuz", "-initrd", f"{ROOT}/out/linux/guest.zst", "-append", "console=tty0 console=ttyS0 quiet"]
+            elif s.name != "bios": cmd += flash("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd")
+            cmd += block
+        if s.touch: cmd += ["-device", "virtio-multitouch-pci,id=touch"]
+        s.begun = time.time()
+        s.p = subprocess.Popen(cmd + net + ["-display", "none", "-serial", f"file:{s.log}", "-qmp", f"unix:{q},server,wait=off", "-no-reboot"], stderr=open(f"{s.out}/{s.name}.err", "w"))
+        for _ in range(200):
+            try: c = socket.socket(socket.AF_UNIX); c.connect(q); break
+            except OSError: time.sleep(0.05)
+        s.f = c.makefile("rw"); s.f.readline(); s.ask("qmp_capabilities"); s.seen = 0
+    def ask(s, what, **a):
+        s.f.write(json.dumps({"execute": what, "arguments": a}) + "\n"); s.f.flush()
+        while True:
+            r = json.loads(s.f.readline())
+            if r.get("event") == "SHUTDOWN": s.reason = r["data"].get("reason", "?")
+            if "return" in r or "error" in r: return r
+    def text(s): return open(s.log, errors="replace").read()
+    def wait(s, what, limit=60):
+        """Waits for a line that the body writes to the serial port, after the last one waited for."""
+        end = time.time() + limit * (4 if s.slow else 1)
+        while time.time() < end:
+            m = re.compile(what).search(s.text(), s.seen)
+            if m: s.seen = m.end(); return m
+            if s.p.poll() is not None: break
+            time.sleep(0.05)
+        return re.compile(what).search(s.text(), s.seen)
+    def press(s, *keys):
+        s.ask("send-key", keys=[{"type": "qcode", "data": k} for k in keys], **{"hold-time": 30 if s.slow else 12}); time.sleep(0.12 if s.slow else 0.035)
+    def type(s, line):
+        for c in line: s.press(KEYS.get(c, c))
+    def at(s, x, y): return [{"type": "abs", "data": {"axis": a, "value": int(v * 32767)}} for a, v in (("x", x), ("y", y))]
+    def click(s, x, y):
+        s.ask("input-send-event", events=s.at(x, y)); time.sleep(0.1)
+        for down in (True, False): s.ask("input-send-event", events=[{"type": "btn", "data": {"button": "left", "down": down}}]); time.sleep(0.1)
+    def finger(s, kind, x=0, y=0):
+        """One finger on the virtio touchscreen, whose driver speaks protocol B."""
+        def one(t, axis=None, v=0): return {"type": "mtt", "data": {"type": t, "slot": 0, "tracking-id": 0 if t != "end" else -1, "axis": axis or "x", "value": int(v * 32767)}}
+        e = [one("end")] if kind == "up" else [one("begin" if kind == "down" else "update"), one("data", "x", x), one("data", "y", y)]
+        r = s.ask("input-send-event", events=e); assert "return" in r, r
+    def tap(s, x, y): s.finger("down", x, y); time.sleep(0.1 if not s.slow else 0.3); s.finger("up"); time.sleep(0.15 if not s.slow else 0.6)
+    def shot(s, name):
+        path = f"{s.out}/{s.name}-{name}.png"; s.ask("screendump", filename=os.path.abspath(path), format="png"); return picture(path)
+    def settle(s, name, tries=20):
+        """The picture once it has stopped changing."""
+        old = s.shot(name)
+        for _ in range(tries):
+            time.sleep(0.4 if not s.slow else 1.5); new = s.shot(name)
+            if changed(old, new) < 0.002: return new
+            old = new
+        return old
+    def ended(s, limit=30):
+        """Why the machine went off: "guest-shutdown" when it switched itself off."""
+        try: s.p.wait(limit * (4 if s.slow else 1))
+        except subprocess.TimeoutExpired: return "still on"
+        for line in s.f:
+            r = json.loads(line)
+            if r.get("event") == "SHUTDOWN": s.reason = r["data"].get("reason", "?")
+        return s.reason
+    def files(s, name="ledger"):
+        """A file from the data partition, and whether the file system was left clean."""
+        table = open(s.disk, "rb").read(512)[446:510]; first, count = struct.unpack("<II", table[24:32]); part = f"{s.tmp}/part"
+        with open(s.disk, "rb") as d, open(part, "wb") as o: d.seek(first * 512); o.write(d.read(count * 512))
+        clean = subprocess.run(["e2fsck", "-f", "-n", part], capture_output=True).returncode == 0
+        return subprocess.run(["debugfs", "-R", f"cat /{name}", part], capture_output=True).stdout, clean
+    def stop(s):
+        if s.p and s.p.poll() is None: s.p.kill(); s.p.wait()
+        shutil.rmtree(s.tmp, ignore_errors=True)
+
+bad = 0
+def check(what, ok, more=""):
+    global bad; print(("ok   " if ok else "FAIL ") + what + (f": {more}" if more else ""), flush=True); bad += not ok
+    return ok
+
+def tls_server(folder):
+    """A web server whose certificate nobody vouches for: it has to be refused."""
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=10.0.2.2", "-days", "2", "-keyout", f"{folder}/key", "-out", f"{folder}/cert"], check=True, capture_output=True)
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(f"{folder}/cert", f"{folder}/key"); s = socket.create_server(("127.0.0.1", 0))
+    def serve():
+        while True:
+            a, _ = s.accept()
+            try: c.wrap_socket(a, server_side=True).close()
+            except (OSError, ssl.SSLError): pass
+    threading.Thread(target=serve, daemon=True).start(); return s.getsockname()[1]
+
+def whole(name, out):
+    """Everything on one machine, across two starts."""
+    hub, folder = Hub(), tempfile.mkdtemp(prefix="heme-", dir=out); web = tls_server(folder)
+    pi = name == "pi"; serial = "console=ttyAMA1,115200" if pi else "console=ttyAMA0" if name == "arm64" else "console=ttyS0"
+    m = Machine(name, out, f"{serial} heme.probe=link:10.0.2.2:{hub.port},https://example.com/,https://10.0.2.2:{web}/", touch=not pi)
+    try:
+        m.start()
+        up = m.wait(r"picture up: (\S+) cells, scale (\d+), (\d+) ms", 60)
+        if not check("starts to a picture", up, up and f"{up[1]} cells, {up[3]} ms after Linux started, {time.time() - m.begun:.1f} s after power on"): print(m.text()[-3000:]); return
+        first = m.settle("1-start"); check("the picture is not empty", colors(first) > 8, f"{colors(first)} colours")
+        for _ in range(60 if m.slow else 20):
+            if len(re.findall(r"probe link frame", m.text())) >= 2 and len(re.findall(r"probe web", m.text())) >= 2: break
+            time.sleep(1)
+        t = m.text()
+        check("the link sends and gets frames", hub.hello == b"HEME1\n" and [len(f) for f in hub.frames[:3]] == [37, 9, 9] and "echo probe two" in t, f"{len(hub.frames)} at the hub")
+        web_ = dict(re.findall(r"probe web (\d): (status \d+[^\r\n]*)", t))
+        check("https to example.com works", web_.get("0", "").startswith("status 200"), web_.get("0"))
+        check("https with a certificate nobody vouches for is refused", "status 0" in web_.get("1", ""), web_.get("1"))
+        time.sleep(1 if not m.slow else 4); first = m.settle("1-start")
+
+        m.press("ret"); m.type("write notes/keep.txt remember me\n"); typed = m.settle("2-typed"); check("typing works", changed(first, typed) > 0.003, f"{changed(first, typed):.1%} of the picture changed")
+        m.press("f2"); a = m.settle("3-launcher"); m.click(0.02, 0.5); b = m.settle("4-clicked"); check("a click from an absolute pointer arrives", changed(a, b) > 0.003, f"{changed(a, b):.1%}")
+        if m.touch:
+            m.press("f2"); a = m.settle("3-launcher"); m.tap(0.02, 0.5); b = m.settle("5-tapped"); check("a finger on the touchscreen arrives", changed(a, b) > 0.003, f"{changed(a, b):.1%}")
+            m.tap(0.5, 0.99); c = m.settle("6-board"); check("tapping the bottom opens the keyboard", changed(b, c, 0.75, 1) > 0.3, f"{changed(b, c, 0.75, 1):.1%} of the lower quarter")
+            top, row = 0.7, 0.05  # six rows of two cells at 1280x800
+            w = [("h", 0.55, 2), ("e", 0.25, 1), ("l", 0.85, 2), ("p", 0.95, 1), ("enter", 0.9, 4)]
+            for _, x, y in w: m.tap(x, top + row * (y + 0.5))
+            d = m.settle("7-board-typed"); check("its keys type", changed(c, d, 0, top) > 0.003, f"{changed(c, d, 0, top):.1%} above it")
+            m.tap(0.9, top + row * 5.5); e = m.settle("8-board-closed"); check("a key closes it", changed(d, e, 0.75, 1) > 0.3)
+        m.press("ret"); m.type("crash\n"); check("a crashed kernel starts again from the ledger", m.wait("kernel trapped", 15)); time.sleep(1); check("and draws", colors(m.settle("9-after-crash")) > 8)
+        m.press("alt", "sysrq", "i"); check("killing every process but init brings Heme back", m.wait("ended with signal 9, starting it again", 15) and m.wait("picture up", 40)); check("and draws", colors(m.settle("10-after-kill")) > 8)
+        time.sleep(1.5); m.press("ret"); m.type("off\n"); why = m.ended()
+        check("off switches the machine off", why == "guest-shutdown" and "HEME off" in m.text() and "still in use" not in m.text(), why)
+        ledger, clean = m.files(); check("the file system was left clean", clean); check("what was typed is on the disk", b"remember me" in ledger, f"{len(ledger)} bytes")
+        shutil.copy(m.log, m.log.replace(".log", "-first.log"))
+
+        m.start(); r = m.wait(r"ledger (\w+), (\d+) bytes", 60); check("the files are there after a restart", r and r[1] == "restored" and int(r[2]) >= len(ledger), r and r[0])
+        m.wait("picture up", 60); time.sleep(2 if not m.slow else 8); m.press("ret"); m.type("cat notes/keep.txt\n"); m.settle("11-restarted")
+        if not pi:
+            m.ask("system_powerdown"); why = m.ended(); check("the power button saves and switches off", why == "guest-shutdown" and "power button" in m.text() and "everything is kept" in m.text(), why)
+            check("the file system was left clean again", m.files()[1])
+    finally: m.stop(); shutil.rmtree(folder)
+
+def invitation(port):
+    """An invitation as docs/CIRCLE.md describes it."""
+    secret = os.urandom(32); code = base64.b32encode(secret + hashlib.sha256(b"heme invitation " + secret).digest()[:3]).decode()
+    return f"http://10.0.2.2:{port}/#" + code.translate(str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", "0123456789ABCDEFGHJKMNPQRSTVWXYZ"))
+
+def simple(name, out):
+    hub = Hub()
+    m = Machine(name, out, "console=ttyS0", touch=False)
+    conf = m.fat("mtype", "::/limine.conf").decode().replace("default_entry: 1", "default_entry: 2"); open(f"{m.tmp}/limine.conf", "w").write(conf); m.fat("mcopy", "-o", f"{m.tmp}/limine.conf", "::/limine.conf")
+    with open(m.disk, "r+b") as d: d.seek(446 + 24); d.seek(struct.unpack("<I", d.read(4))[0] * 512 + 1144); d.write(b"OTHER".ljust(16, b"\0"))
+    m.setting("circle", invitation(hub.port) + "\n")
+    try:
+        m.start(); check("simple graphics start to a picture without a data partition", m.wait("picture up", 60)); check("the picture is not empty", colors(m.settle("1-nothing-kept")) > 8); check("without a graphics driver", "card1" not in m.text())
+        end = time.time() + 20
+        while time.time() < end and len(hub.frames) < 2: time.sleep(0.5)
+        check("the kernel's own circle reaches the hub", hub.hello == b"HEME1\n" and len(hub.frames) > 1 and len(hub.frames[0]) == 37 and hub.frames[0][:5] == b"HEME1", [len(f) for f in hub.frames[:4]])
+        for _ in range(5): m.press("alt", "sysrq", "i"); m.wait("ended with signal 9", 10); time.sleep(1)
+        check("after stopping five times it says so in words", m.wait("HEME says: \\s*Heme stopped", 10)); time.sleep(1); check("and they can be read", colors(m.shot("2-message")) > 1)
+        check("and half a minute later it is back", m.wait("picture up", 45)); m.settle("3-back")
+        m.press("ctrl", "alt", "delete"); check("while Heme runs, Ctrl Alt Del does nothing", m.ended(4) == "still on")
+    finally: m.stop()
+
+def phone(name, out):
+    """A narrow screen with nothing but a finger; `turned` has a panel that was built in sideways."""
+    m = Machine(name, out, "console=ttyS0" + (" video=Virtual-1:panel_orientation=right_side_up" if name == "turned" else ""), size=(1080, 2160) if name == "phone" else (2160, 1080))
+    m.setting("layout", "de\r\n"); m.setting("zone", "+4\n"); turned = name == "turned"
+    # Where a point as the person sees it lies on the panel.
+    def at(x, y): return (1 - y, x) if turned else (x, y)
+    try:
+        m.start(); up = m.wait(r"picture up: (\d+)x(\d+) cells, scale (\d+)", 60); check("starts to a tall picture with letters for a finger", up and int(up[1]) * 10 * int(up[3]) <= 1080 < int(up[2]) * 20 * int(up[3]) and int(up[3]) == 3, up and up[0]); check("the panel was turned" if turned else "nothing was turned", f"turn {270 if turned else 0}" in m.text())
+        time.sleep(3); a = m.settle("1-start"); m.tap(*at(0.5, 0.5)); b = m.settle("2-tapped"); check("a finger arrives", changed(a, b) > 0.003, f"{changed(a, b):.1%}")
+        m.tap(*at(0.5, 0.05)); m.tap(*at(0.5, 0.995)); c = m.settle("3-board"); check("tapping the bottom opens the keyboard", changed(b, c) > 0.05, f"{changed(b, c):.1%}")
+        m.tap(*at(0.25, 0.7 + 0.05 * 1.5)); d = m.settle("4-typed"); check("its keys type", 0.0001 < changed(c, d) < 0.5, f"{changed(c, d):.2%}")
+    finally: m.stop()
+
+def guest(name, out):
+    m = Machine(name, out)
+    try:
+        m.start(); end = time.time() + 60; p = None
+        while time.time() < end and (p is None or p[0] < 1000 or colors(p) < 20): time.sleep(1); p = m.shot("1-start")
+        time.sleep(3); a = m.settle("1-start"); check("the service shows Heme on a console of its own", colors(a) > 20, f"{colors(a)} colours")
+        m.press("ret"); m.type("write notes/keep.txt remember me\n"); b = m.settle("2-typed"); check("typing works", changed(a, b) > 0.003, f"{changed(a, b):.1%}")
+        m.press("alt", "f2"); time.sleep(1); check("the consoles leave its keys alone", colors(m.settle("3-alt-f2")) > 8)
+        m.press("esc"); m.press("ret"); m.type("off\n"); why = m.ended(60); check("off switches the machine off through its own service", why == "guest-shutdown", why)
+    finally: m.stop()
+
+if __name__ == "__main__":
+    name, out = sys.argv[1], os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, "out", "linux-shots"))
+    os.makedirs(out, exist_ok=True)
+    if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
+        sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest}.get(name, whole)(name, out)
+    print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

@@ -1,0 +1,484 @@
+/// Letters as outlines. A font file holds the outlines of many characters, fitted to a cell of
+/// 10 by 20; from them any size is drawn when it is first needed. The core's own file covers the
+/// alphabets, and packs from the ledger add larger scripts. A pack is text from outside: every
+/// length in it is checked, and it can never change how a character of the core looks.
+/// docs/WRITING.md describes the format and the numbers a cell can hold.
+namespace heme
+
+/// The most packs at once, and the largest one as text.
+pub const MAX_PACKS: u64 = 8
+pub const MAX_PACK_TEXT: u64 = 1024 * 1024 + 1024
+
+/// Where the parts of a font file begin.
+@derive(Copy)
+struct FontMap { n: u64, counts: u64, order: u64, codes: u64, index: u64, data: u64 }
+
+pub struct FontPack { name: str, raw: Vec<u8>, map: FontMap }
+
+/// The packs in use, and pictures already drawn.
+pub struct Fonts {
+    packs: Vec<FontPack>
+    /// A small hash table from a cell's `ch` to its picture in `inks`, one byte for each pixel.
+    keys: Vec<u32>, at: Vec<u64>, inks: Vec<u8>, w: u64, n: u64
+}
+
+const INK_SLOTS: u64 = 2048
+const INK_NONE: u32 = 0xFFFFFFFF
+/// Pictures are thrown away and begun again when they fill this much.
+const INK_ROOM: u64 = 1536 * 1024
+
+pub fn Fonts.new() -> Fonts { Fonts { packs: [], keys: [], at: [], inks: [], w: 0, n: 0 } }
+
+fn font_u16(b: [u8], i: u64) -> u64 { b[i].to_u64() | b[i + 1].to_u64() << 8 }
+fn font_u24(b: [u8], i: u64) -> u64 { font_u16(b, i) | b[i + 2].to_u64() << 16 }
+
+@overflow(wrap)
+fn font_sum(b: [u8]) -> u32 {
+    let h: u32 = 2166136261
+    for x in b { h = (h ^ x.to_u32()) * 16777619 }
+    h
+}
+
+/// Finds the parts of a font file. Nothing in it is used before this has said yes.
+fn font_map(b: [u8]) -> Option<FontMap> {
+    if b.len() < 9 || b[0] != 'H' || b[1] != 'F' || b[2] != '1' || b[3] != '\n' { return .None }
+    let at = 9 + b[8].to_u64()
+    if b.len() < at + 19 { return .None }
+    let n = font_u16(b, at)
+    let codes = b[at + 2].to_u64()
+    let m = FontMap { n, counts: at + 3, order: at + 19, codes, index: at + 19 + codes, data: at + 19 + codes + n * 6 }
+    if n == 0 || m.data > b.len() { return .None }
+    .Some(m)
+}
+
+/// Adds a font pack: base64 text, as kept in `fonts/NAME.pack`. Answers what is wrong with it, or
+/// nothing. A pack with a name that is there already takes its place.
+pub fn Fonts.add(mut f: Fonts, text: str) -> str {
+    if text.len() > MAX_PACK_TEXT { return "the font pack is larger than 1 MB" }
+    let .Some(raw) = decode64(text) else { return "the font pack is not base64 text" }
+    let .Some(m) = font_map(raw) else { return "this is not a font pack" }
+    let sum = font_u16(raw, 4) | font_u16(raw, 6) << 16
+    if font_sum(raw.view_of()[8..]) != sum.to_u32() { return "the font pack is damaged" }
+    let last: u64 = 0
+    for i in 0..m.n {
+        let c = font_u24(raw, m.index + i * 6)
+        if c <= last || m.data + font_u24(raw, m.index + i * 6 + 3) > raw.len() { return "the font pack is damaged" }
+        last = c
+    }
+    let name = std.text.from_utf8_lossy(raw.view_of()[9..9 + raw[8].to_u64()])
+    f.packs.retain { p => p.name != name }
+    if f.packs.len() >= MAX_PACKS { return "there are $MAX_PACKS font packs already" }
+    f.packs.push(FontPack { name: move name, raw: move raw, map: m })
+    f.forget()
+    ""
+}
+
+/// Throws the packs away, for reading them again after files changed.
+pub fn Fonts.clear(mut f: Fonts) {
+    f.packs.clear()
+    f.forget()
+}
+
+fn Fonts.forget(mut f: Fonts) {
+    f.keys.clear()
+    f.at.clear()
+    f.inks.clear()
+    f.n = 0
+}
+
+fn font_find(b: [u8], m: FontMap, c: u32) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = m.n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let v = font_u24(b, m.index + mid * 6)
+        if v == c.to_u64() { return .Some(mid) }
+        if v < c.to_u64() { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+/// Whether there is an outline for `c`, so that nothing is promised that can't be shown.
+pub fn Fonts.has(f: Fonts, c: u32) -> bool {
+    if font_map(FONT_LINES) is .Some(m) { if font_find(FONT_LINES, m, c) is .Some(_) { return true } }
+    for p in f.packs { if font_find(p.raw, p.map, c) is .Some(_) { return true } }
+    false
+}
+
+// --- outlines
+
+/// Closed curves in sixteenths of a pixel of a 10 by 20 cell, y down. A point that isn't `on` pulls
+/// the line towards it; between two of those lies one that is on. `ends` says where each curve stops.
+struct Outline { x: Vec<i32>, y: Vec<i32>, on: Vec<bool>, ends: Vec<u64> }
+
+const MAX_POINTS: u64 = 4096
+
+fn Outline.new() -> Outline { Outline { x: [], y: [], on: [], ends: [] } }
+
+/// Left, right, top and bottom of the points from `from_` on.
+fn Outline.box(o: Outline, from_: u64) -> (i32, i32, i32, i32) {
+    if from_ >= o.x.len() { return (0, 0, 0, 0) }
+    let a = o.x[from_]
+    let b = a
+    let c = o.y[from_]
+    let d = c
+    for i in from_..o.x.len() {
+        if o.x[i] < a { a = o.x[i] }
+        if o.x[i] > b { b = o.x[i] }
+        if o.y[i] < c { c = o.y[i] }
+        if o.y[i] > d { d = o.y[i] }
+    }
+    (a, b, c, d)
+}
+
+fn Outline.move_by(mut o: Outline, from_: u64, dx: i32, dy: i32) {
+    for i in from_..o.x.len() {
+        o.x[i] += dx
+        o.y[i] += dy
+    }
+}
+
+/// Bits from the most significant on. Past the end there are only zeros.
+struct FontBits { at: u64 }
+
+fn FontBits.take(mut s: FontBits, b: [u8], n: u64) -> u32 {
+    let v: u32 = 0
+    for _ in 0..n {
+        let i = s.at >> 3
+        let bit = if i < b.len() { b[i].to_u32() >> (7 - (s.at & 7)).to_u32() & 1 } else { 0 }
+        v = v << 1 | bit
+        s.at += 1
+    }
+    v
+}
+
+fn FontBits.signed(mut s: FontBits, b: [u8], n: u64) -> i32 { s.take(b, n).to_i32() - (1i32 << (n - 1).to_i32()) }
+
+/// How far to the next point: a sign and the digits after the leading one.
+fn FontBits.far(mut s: FontBits, b: [u8], size: u64) -> i32 {
+    if size == 0 { return 0 }
+    let minus = s.take(b, 1) == 1
+    let v = (s.take(b, size - 1) | 1u32 << (size - 1).to_u32()).to_i32()
+    if minus { 0 - v } else { v }
+}
+
+/// Adds glyph `g` to `o`. `deep` is false for the parts a letter is made of: parts have no parts.
+fn font_glyph(b: [u8], m: FontMap, g: u64, dx: i32, dy: i32, deep: bool, mut o: Outline) {
+    if g >= m.n { return }
+    let s = FontBits { at: (m.data + font_u24(b, m.index + g * 6 + 3)) * 8 }
+    let parts = s.take(b, 2)
+    let curves = s.take(b, 8)
+    for _ in 0..parts {
+        let part = s.take(b, 14).to_u64()
+        let x = s.signed(b, 11)
+        let y = s.signed(b, 11)
+        if deep { font_glyph(b, m, part, dx + x, dy + y, false, mut o) }
+    }
+    for _ in 0..curves {
+        let n = s.take(b, 9).to_u64()
+        if n == 0 || s.at >> 3 >= b.len() || o.x.len() + n > MAX_POINTS { return }
+        let x = s.signed(b, 11) + dx
+        let y = s.signed(b, 11) + dy
+        o.x.push(x)
+        o.y.push(y)
+        o.on.push(true)
+        for _ in 1..n {
+            let k = font_code(b, m, mut s)
+            x += s.far(b, k % 121 / 11)
+            y += s.far(b, k % 11)
+            o.x.push(x)
+            o.y.push(y)
+            o.on.push(k >= 121)
+        }
+        o.ends.push(o.x.len())
+    }
+}
+
+/// One Huffman code: shorter codes come first, and those of one length count up.
+fn font_code(b: [u8], m: FontMap, mut s: FontBits) -> u64 {
+    let code: u64 = 0
+    let first: u64 = 0
+    let before: u64 = 0
+    for k in 0..16 {
+        code = code << 1 | s.take(b, 1).to_u64()
+        let n = b[m.counts + k].to_u64()
+        if code >= first && code - first < n && before + code - first < m.codes { return b[m.order + before + code - first].to_u64() % 242 }
+        before += n
+        first = first + n << 1
+    }
+    0
+}
+
+/// Spaces, of whatever width a book would give them.
+fn is_blank(c: u32) -> bool { c == 32 || c == 0xA0 || c == 0x1680 || c >= 0x2000 && c <= 0x200A || c == 0x202F || c == 0x205F || c == 0x3000 }
+
+/// Adds the outline of `c`. False when no font has it.
+fn Fonts.outline(f: Fonts, c: u32, mut o: Outline) -> bool {
+    if is_blank(c) { return true }
+    if font_map(FONT_LINES) is .Some(m) {
+        if font_find(FONT_LINES, m, c) is .Some(g) {
+            font_glyph(FONT_LINES, m, g, 0, 0, true, mut o)
+            return true
+        }
+    }
+    for p in f.packs {
+        if font_find(p.raw, p.map, c) is .Some(g) {
+            font_glyph(p.raw, p.map, g, 0, 0, true, mut o)
+            return true
+        }
+    }
+    // Wide forms of ASCII are the same letters in the middle of two cells, and a flag is its two letters.
+    if c >= 0xFF01 && c <= 0xFF5E {
+        let from_ = o.x.len()
+        let there = f.outline(c - 0xFEE0, mut o)
+        o.move_by(from_, 80, 0)
+        return there
+    }
+    if c >= 0x1F1E6 && c <= 0x1F1FF { return f.outline(c - 0x1F1E6 + 65, mut o) }
+    false
+}
+
+/// Puts a mark on the letter that is in `o` already: centred, and clear of the letter where there is room.
+fn Fonts.mark(f: Fonts, c: u32, mut o: Outline) {
+    let (a, b, top, foot) = o.box(0)
+    let from_ = o.x.len()
+    if !f.outline(c, mut o) || o.x.len() == from_ { return }
+    let (_, _, t, d) = o.box(from_)
+    // Marks are drawn for a letter whose middle is at 77.
+    let dx = if from_ == 0 { 0 } else { (a + b) / 2 - 77 }
+    let dy: i32 = 0
+    if from_ > 0 {
+        if d < 160 && d + 12 > top { dy = top - 12 - d }
+        if t > 224 && t < foot + 12 { dy = foot + 12 - t }
+    }
+    if t + dy < 0 {
+        // No room above: a tall letter gives way, down to three quarters of its height.
+        let tall = 240 - top
+        let want = tall + t + dy
+        let to = if want * 4 < tall * 3 { tall * 3 / 4 } else { want }
+        if from_ > 0 && tall > 0 { for i in 0..from_ { if o.y[i] < 240 { o.y[i] = 240 - (240 - o.y[i]) * to / tall } } }
+        dy = 0 - t
+    }
+    if d + dy > 320 { dy = 320 - d }
+    o.move_by(from_, dx, dy)
+}
+
+// --- from outlines to pixels
+
+/// How much of each pixel lies inside, from 0 to 15. Every edge adds the area to its right, so one
+/// walk along each row turns the edges into a filled shape. All whole numbers, in 256ths of a pixel:
+/// the same picture everywhere.
+struct InkField { sums: Vec<i64>, w: i64, h: i64 }
+
+fn InkField.edge(mut k: InkField, ax: i64, ay: i64, bx: i64, by: i64) {
+    if ay == by { return }
+    let down = ay < by
+    let x0 = if down { ax } else { bx }
+    let y0 = if down { ay } else { by }
+    let x1 = if down { bx } else { ax }
+    let y1 = if down { by } else { ay }
+    if y1 <= 0 || y0 >= k.h * 256 { return }
+    let y = if y0 > 0 { y0 } else { 0 }
+    let end = if y1 < k.h * 256 { y1 } else { k.h * 256 }
+    while y < end {
+        let row = y >> 8
+        let next = if (row + 1) * 256 < end { (row + 1) * 256 } else { end }
+        let xa = x0 + (x1 - x0) * (y - y0) / (y1 - y0)
+        let xb = x0 + (x1 - x0) * (next - y0) / (y1 - y0)
+        k.span(row, if xa < xb { xa } else { xb }, if xa < xb { xb } else { xa }, if down { next - y } else { y - next })
+        y = next
+    }
+}
+
+/// A piece of an edge inside one row, `d` high, from `xa` to `xb`.
+fn InkField.span(mut k: InkField, row: i64, xa: i64, xb: i64, d: i64) {
+    let at = row * (k.w + 2)
+    let first = if xa > 0 { xa >> 8 } else { 0 }
+    if first >= k.w { return }
+    let done: i64 = 0
+    let col = first
+    loop {
+        let right = (col + 1) * 256
+        let e = if xb < right { xb } else { right }
+        // The share of `d` that lies left of `e`, counted from the start so that nothing is lost.
+        let sofar = if xb <= right || xb == xa { d } else if e <= xa { 0 } else { d * (e - xa) / (xb - xa) }
+        let part = sofar - done
+        done = sofar
+        let l = less_i(if xa > col * 256 { xa } else { col * 256 }, col * 256)
+        let r = less_i(e, col * 256)
+        k.sums[(at + col).to_u64()] += part * (512 - l - r)
+        k.sums[(at + col + 1).to_u64()] += part * (l + r)
+        if xb <= right { return }
+        col += 1
+        if col >= k.w { return }
+    }
+}
+
+fn less_i(a: i64, b: i64) -> i64 { if a > b { a - b } else { 0 } }
+
+fn InkField.curve(mut k: InkField, ax: i64, ay: i64, cx: i64, cy: i64, bx: i64, by: i64) {
+    // The further the curve bends, the more straight pieces it takes.
+    let bend = (ax - 2 * cx + bx).abs() + (ay - 2 * cy + by).abs()
+    let n: i64 = 1
+    while n < 16 && bend > n * n * 96 { n += 1 }
+    let x = ax
+    let y = ay
+    for t in 1..n + 1 {
+        let u = n - t
+        let nx = (u * u * ax + 2 * u * t * cx + t * t * bx) / (n * n)
+        let ny = (u * u * ay + 2 * u * t * cy + t * t * by) / (n * n)
+        k.edge(x, y, nx, ny)
+        x = nx
+        y = ny
+    }
+}
+
+/// Fills `out` (`w` by `h`) with the outline. A cell is `cell` pixels wide; `thin` presses a wide
+/// character into one cell.
+fn Outline.fill(o: Outline, cell: u64, w: u64, h: u64, thin: bool, mut out: [u8]) {
+    let k = InkField { sums: Vec.filled((w + 2) * h, 0i64), w: w.to_i64(), h: h.to_i64() }
+    let unit = 16 * cell.to_i64()
+    let start: u64 = 0
+    for end in o.ends {
+        let n = end - start
+        if n > 1 {
+            // Points in 256ths of a pixel. The shift keeps the division on whole tens for points left of the cell.
+            let px: Vec<i64> = Vec.with_capacity(n)
+            let py: Vec<i64> = Vec.with_capacity(n)
+            for i in start..end {
+                let x = o.x[i].to_i64()
+                px.push(((if thin { x / 2 } else { x }) + 81920) * unit / 10 - 8192 * unit)
+                py.push((o.y[i].to_i64() + 81920) * unit / 10 - 8192 * unit)
+            }
+            let x = px[0]
+            let y = py[0]
+            let i: u64 = 1
+            while i <= n {
+                let j = i % n
+                if o.on[start + j] {
+                    k.edge(x, y, px[j], py[j])
+                    x = px[j]
+                    y = py[j]
+                    i += 1
+                    continue
+                }
+                let q = (i + 1) % n
+                let whole = o.on[start + q]
+                let bx = if whole { px[q] } else { (px[j] + px[q]) / 2 }
+                let by = if whole { py[q] } else { (py[j] + py[q]) / 2 }
+                k.curve(x, y, px[j], py[j], bx, by)
+                x = bx
+                y = by
+                i += if whole { 2 } else { 1 }
+            }
+        }
+        start = end
+    }
+    for row in 0..h {
+        let sum: i64 = 0
+        for col in 0..w {
+            sum += k.sums[row * (w + 2) + col]
+            let a = (sum.abs() * 15 + 65536) / 131072
+            out[row * w + col] = if a > 15 { 15 } else { a.to_u8() }
+        }
+    }
+}
+
+// --- signs drawn by rule
+
+/// Digits for the box that stands for an unknown character, three bits a row.
+const TINY: [u16; 16] = [0x7B6F, 0x2C97, 0x73E7, 0x72CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292, 0x7BEF, 0x7BCF, 0x2BED, 0x6BAE, 0x3923, 0x6B6E, 0x79A7, 0x79A4]
+
+/// A box with the character's code in it: what can't be shown is at least named.
+fn code_box(c: u32, w: u64, h: u64, cell: u64, mut out: [u8]) {
+    let s = if cell >= 10 { cell / 10 } else { 1 }
+    let digits: u64 = if c > 0xFFFF { 6 } else { 4 }
+    let across: u64 = if w > cell { digits / 2 } else { 2 }
+    let down = digits / across
+    let x0 = less(w, across * 4 * s - s) / 2
+    let y0 = less(h, down * 7 * s - 2 * s) / 2
+    for y in 0..h {
+        for x in 0..w {
+            let rim = (x < s || x + s >= w || y < s || y + s >= h) && (y >= s && y + s < h || x >= s && x + s < w)
+            let a: u8 = if rim { 6 } else { 0 }
+            if x >= x0 && y >= y0 {
+                let col = (x - x0) / s
+                let row = (y - y0) / s
+                let i = row / 7 * across + col / 4
+                if col / 4 < across && row / 7 < down && col % 4 < 3 && row % 7 < 5 {
+                    let v = (c >> (4 * (digits - 1 - i)).to_u32() & 15).to_u64()
+                    if TINY[v].to_u32() >> (14 - (row % 7 * 3 + col % 4)).to_u32() & 1 == 1 { a = 15 }
+                }
+            }
+            out[y * w + x] = a
+        }
+    }
+}
+
+// --- the pictures in use
+
+@overflow(wrap)
+fn ink_slot(c: u32) -> u64 { ((c * 2654435761) >> 21u32).to_u64() }
+
+/// Where in `inks` the picture of a cell begins; it is `w` by `2w` pixels. Draws it when it is new.
+fn Fonts.ink(mut f: Fonts, ch: u32, w: u64) -> u64 {
+    let room = INK_ROOM / (2 * w * w)
+    if f.w != w || f.keys.len() == 0 || f.n + 2 > room || f.n + 2 > INK_SLOTS / 2 {
+        f.w = w
+        f.n = 0
+        f.inks.clear()
+        f.keys = Vec.filled(INK_SLOTS, INK_NONE)
+        f.at = Vec.filled(INK_SLOTS, 0u64)
+    }
+    let i = ink_slot(ch)
+    while f.keys[i] != INK_NONE {
+        if f.keys[i] == ch { return f.at[i] }
+        i = (i + 1) % INK_SLOTS
+    }
+    let half = ch >> 21
+    if half != CELL_LEFT && half != CELL_RIGHT {
+        let pic: Vec<u8> = Vec.zeroed_u8(2 * w * w)
+        f.picture(ch, w, w, mut pic)
+        return f.keep(ch, pic, w, 0)
+    }
+    // Both halves of a wide character are drawn at once, since they are seen together.
+    let c = cell_char(ch)
+    let pic: Vec<u8> = Vec.zeroed_u8(4 * w * w)
+    f.picture(c, w, 2 * w, mut pic)
+    let left = f.keep(CELL_LEFT << 21 | c, pic, 2 * w, 0)
+    let right = f.keep(CELL_RIGHT << 21 | c, pic, 2 * w, w)
+    if half == CELL_LEFT { left } else { right }
+}
+
+/// Keeps one cell of a picture that is `wide` pixels across.
+fn Fonts.keep(mut f: Fonts, ch: u32, pic: Vec<u8>, wide: u64, from_: u64) -> u64 {
+    let at = f.inks.len()
+    for y in 0..2 * f.w { for x in 0..f.w { f.inks.push(pic[y * wide + from_ + x]) } }
+    let i = ink_slot(ch)
+    while f.keys[i] != INK_NONE && f.keys[i] != ch { i = (i + 1) % INK_SLOTS }
+    if f.keys[i] == INK_NONE { f.n += 1 }
+    f.keys[i] = ch
+    f.at[i] = at
+    at
+}
+
+fn Fonts.picture(f: Fonts, ch: u32, cell: u64, w: u64, mut out: [u8]) {
+    let h = 2 * cell
+    let c = cell_char(ch)
+    if ch == c && by_rule(c) {
+        for y in 0..h { for x in 0..w { out[y * w + x] = drawn(c, x, y, w, h).to_u8() } }
+        return
+    }
+    let o = Outline.new()
+    if !f.outline(c, mut o) {
+        code_box(c, w, h, cell, mut out)
+        return
+    }
+    let (a, b) = cell_marks(ch)
+    // Unicode sorts shadda and hamza after the vowel signs, but they sit closer to the letter.
+    let closer = b == 0x651 || b == 0x654 || b == 0x655
+    if closer { f.mark(b, mut o) }
+    if a != 0 { f.mark(a, mut o) }
+    if b != 0 && !closer { f.mark(b, mut o) }
+    o.fill(cell, w, h, w == cell && char_kind(c) == CH_WIDE, mut out)
+}

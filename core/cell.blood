@@ -28,46 +28,127 @@ pub struct Widget {
     /// The last error while running, with its line, or "".
     fault: str
     source: str
+    priv code: WCode = WCode.new()
+    priv run: WRun = WRun.new()
+    /// When each timer runs next.
+    priv due: Vec<u64> = []
+    /// What kind of fault: 1 while drawing, 2 in an event. 0 is none. The first heals by itself
+    /// when the picture works again, the second stays until it is seen.
+    priv hurt: u64 = 0
+    priv view: WView = WView.new()
+    /// A mark for the first value of each keep, to see later whether the source gave it a new one.
+    priv firsts: Vec<str> = []
 }
 
 pub fn parse_widget(src: str) -> Widget fails { Mistake } {
-    let head = src.lines()
-    if head.len() == 0 || !head[0].starts_with("widget ") && !head[0].starts_with("plugin ") { fail Mistake { line: 1, why: "the first line must be: widget NAME" } }
-    Widget {
-        name: head[0][7..head[0].len()].trim(), about: "", plugin: head[0].starts_with("plugin "), w: 24, h: 6
+    if src.len() > 16384 { fail Mistake { line: 1, why: "the source is over 16 KB; make it shorter" } }
+    let w = Widget {
+        name: "", about: "", plugin: false, w: 24, h: 6
         needs: [], uses: [], gives: [], commands: [], runs: "", fault: "", source: src.clone()
     }
+    let code = w_parse(src, mut w)?
+    w.run.vars = w_first_values(code)?
+    for v in w.run.vars { w.firsts.push(w_mark_of(v)) }
+    if w_state_text(code, w.run.vars, w.firsts).len() > W_STATE { fail Mistake { line: 1, why: "the keeps start with more than 64 KB" } }
+    if !w.plugin { for i in 0..code.gets.len() { w.run.srcs.push(w_source("", i, code.gets[i])) } }
+    w.code = move code
+    w
 }
 
 /// The `keep` values as text, the same text for the same values.
-pub fn Widget.state(w: Widget) -> str { "" }
+pub fn Widget.state(w: Widget) -> str { w_state_text(w.code, w.run.vars, w.firsts) }
 
-/// Damaged state is ignored and the widget starts from its first values.
-pub fn Widget.set_state(mut w: Widget, text: str) {}
+/// Damaged state is ignored and the widget starts from its first values. When the source gives a
+/// keep another first value than the one the state was saved with, the new one wins.
+pub fn Widget.set_state(mut w: Widget, text: str) {
+    let vars = w_first_values(w.code) ?? []
+    if text.len() <= W_STATE * 2 {
+        let got = try w_json(text, 60000)
+        if got is .Ok(v) {
+            for i in 0..w.code.keeps.len() {
+                if i >= vars.len() { break }
+                let name = w.code.keeps[i].name.clone()
+                let mark = w_walk(v, [.Key("#"), .Key(name.clone())], 0)
+                if mark is .Text(m) { if i < w.firsts.len() && m != w.firsts[i] { continue } }
+                if w_field(v, name) is .Some(k) { if v is .Rec(ps) { vars[i] = ps[k].value.clone() } }
+            }
+        }
+    }
+    w.run.vars = move vars
+    if w.hurt == 2 {
+        w.hurt = 0
+        w.fault = ""
+    }
+}
 
 /// Timers and web sources. True when the picture may have changed.
-pub fn Widget.tick(mut w: Widget, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool { false }
+pub fn Widget.tick(mut w: Widget, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool {
+    let ran = w_timers(mut w, env, files, plugins, mut out)
+    let moved = w_refresh(mut w, env, files, plugins, mut out)
+    ran || moved || w_aged(w, env, files)
+}
 
 /// The answer to a `Want.Get`.
-pub fn Widget.got(mut w: Widget, key: str, status: u32, body: str, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) {}
+pub fn Widget.got(mut w: Widget, key: str, status: u32, body: str, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) {
+    // One reply may be what another address was waiting for.
+    if w_answer(mut w, key, status, body, env) { let _ = w_refresh(mut w, env, files, plugins, mut out) }
+}
 
 /// Draws inside `r`, which has no frame, and remembers where the buttons are.
 pub fn Widget.draw(mut w: Widget, mut g: Grid, r: Rect, t: Theme, on: bool, env: Env, files: Vec<File>, plugins: Vec<Widget>) {
-    let _ = g.text(r.x, r.y, w.name, t.fg, t.panel, r.w)
+    w_draw(mut w, mut g, r, t, on, env, files, plugins)
 }
 
 /// A tap at a grid cell. True when something was there.
-pub fn Widget.tap(mut w: Widget, x: u64, y: u64, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool { false }
+pub fn Widget.tap(mut w: Widget, x: u64, y: u64, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool {
+    w_tap(mut w, x, y, env, files, plugins, mut out)
+}
 
 /// A key while the widget has the focus: Tab and arrows move between controls, Enter and space press,
 /// letters go to a text field. False when the widget has no use for it.
-pub fn Widget.key(mut w: Widget, code: u32, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool { false }
+pub fn Widget.key(mut w: Widget, code: u32, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool {
+    w_key_in(mut w, code, env, files, plugins, mut out)
+}
 
 /// Whether this widget, with the plugins it uses, may fetch `url`.
-pub fn may_get(w: Widget, plugins: Vec<Widget>, url: str) -> bool { false }
+pub fn may_get(w: Widget, plugins: Vec<Widget>, url: str) -> bool {
+    if w_net(w.needs, url) { return true }
+    let names = w.uses.clone()
+    let i: u64 = 0
+    // A plugin may use another; each name is looked at once.
+    while i < names.len() && i < 64 {
+        if w_plugin(plugins, names[i]) is .Some(p) {
+            if w_net(plugins[p].needs, url) { return true }
+            for u in plugins[p].uses { if !names.contains(u) { names.push(u.clone()) } }
+        }
+        i += 1
+    }
+    false
+}
 
 /// What a plugin's command answers to the line `words`, if its first word is one of its commands.
-pub fn Widget.command(mut w: Widget, words: str, env: Env, files: Vec<File>, plugins: Vec<Widget>) -> Option<str> { .None }
+pub fn Widget.command(mut w: Widget, words: str, env: Env, files: Vec<File>, plugins: Vec<Widget>) -> Option<str> {
+    let line = words.trim()
+    let end = line.find(" ") ?? line.len()
+    let .Some(n) = w_def_at(w.code.commands, std.text.ascii_lower_str(line[0..end].clone())) else { return .None }
+    w.run.fresh(w.code)
+    w.run.drawing = false
+    if w.code.commands[n].args.len() > 0 {
+        w.run.args = w.code.commands[n].args.clone()
+        w.run.locals = [.Text(line[end..line.len()].trim().clone())]
+    }
+    let got = try w_ev(mut w.run, w.code, w.code.commands[n].ex, env, files, plugins, 0)
+    match got {
+        .Ok(v) => {
+            w.fault = ""
+            .Some(w_show(v))
+        }
+        .Err(x) => {
+            w.fault = "line ${x.line}: ${x.why}"
+            .Some("${w.name}, ${w.fault}")
+        }
+    }
+}
 
 /// The language on one page, for a model that has never seen it.
-pub fn cell_guide() -> str { "" }
+pub fn cell_guide() -> str { W_GUIDE.clone() }

@@ -1,0 +1,350 @@
+/* Heme itself: the loop that carries keys and touches in and the picture out. It is a process of
+   its own, so that whatever happens here, the one that started it can start it again. */
+#include "init.h"
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/random.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+
+shared_t* shared;
+static kernel_t K;
+static uint32_t* picture; static int cell_w, cell_h, paint_scale, times, off_x, off_y, use_h;
+static bool awake; /* the kernel has started */
+static bool board, board_dirty, leaving, all_dirty; static uint64_t used_at, touched_at;
+static double mouse_x, mouse_y; static bool mouse_on, mouse_down, finger_on_board, finger_in, open_board; static int at_x = -1, at_y = -1;
+static volatile sig_atomic_t told_to_go;
+static char damaged[700], half[700];
+
+static uint64_t wall(void) { return unix_ms() + zone_minutes() * 60000; }
+static void on_term(int s) { (void)s; told_to_go = 1; }
+
+/* The picture */
+
+static void lay_out(void) {
+  char t[16]; int W = (int)screen.w, H = (int)screen.h, scale = 0;
+  if (setting("scale", t, sizeof t) || boot_option("heme.scale", t, sizeof t)) scale = atoi(t);
+  if (scale < 1) {
+    double inch = screen.mm_w > 40 && screen.mm_h > 40 ? screen.mm_w / 25.4 : 0, dense = inch ? W / inch : 0;
+    scale = dense > 60 && dense < 900 ? (int)(dense / 110 + 0.5) : H > W ? W / 360 : 1;
+    if (scale < (W + 1919) / 1920) scale = (W + 1919) / 1920; /* a television is far away, whatever its size */
+    while (scale > 1 && W / (10 * scale) < 34) scale--;
+  }
+  while (scale > 1 && (W / (10 * scale) < 20 || H / (20 * scale) < 10)) scale--;
+  if (scale < 1) scale = 1;
+  /* The kernel draws letters at one or two times their size; larger ones are those, repeated. */
+  paint_scale = scale % 2 ? 1 : 2; times = scale / paint_scale; cell_w = 10 * scale; cell_h = 20 * scale;
+  free(picture); picture = calloc((size_t)W * H, 4);
+  if (!picture) { say("HEME program: not enough memory for the picture"); _exit(LEAVE_BROKEN); }
+  board_layout(W, H, cell_h);
+  if (mouse_x >= W || mouse_y >= H) { mouse_x = W / 2; mouse_y = H / 2; }
+}
+static void count_cells(void) {
+  use_h = (int)screen.h - (board ? board_height() : 0);
+  K.cols = screen.w / cell_w; K.rows = use_h / cell_h;
+  if (K.cols > 400) K.cols = 400;
+  if (K.rows > 200) K.rows = 200;
+  off_x = ((int)screen.w - (int)K.cols * cell_w) / 2; off_y = board ? 0 : (use_h - (int)K.rows * cell_h) / 2;
+}
+
+static char probe_hub[300];
+/* An invitation in the settings counts only while the kernel knows no circle, so one joined later
+   stays. Asked at every start of the kernel, since it may come back without the circle it had. */
+static void enter_circle(void) {
+  static char to[400]; uint32_t len = 0;
+  if (probe_hub[0]) return;
+  link_to(""); /* a new kernel starts with a new connection */
+  if (!kernel_dial(&K, &len)) return;
+  if (len && len < sizeof to) { memcpy(to, kernel_at(&K, K.buf), len); to[len] = 0; link_to(to); return; }
+  if (setting("circle", to, sizeof to) && !kernel_join(&K, to)) say("HEME kernel: the invitation in the settings stopped it");
+  explicit_bzero(to, sizeof to);
+}
+
+static void revive(void) {
+  say("HEME kernel trapped: %s; starting it again from the ledger", K.trap ? K.trap : "?");
+  if (kernel_hopeless(&K, now_ms())) { say("HEME kernel keeps failing; the ledger is untouched"); _exit(LEAVE_BROKEN); }
+  if (!kernel_start(&K, wall(), true, 0)) { say("HEME kernel did not start again: %s", K.trap ? K.trap : "?"); _exit(LEAVE_BROKEN); }
+  enter_circle(); all_dirty = true;
+}
+#define TRY(call) do { if (!(call)) revive(); } while (0)
+
+static void clear_picture(void) {
+  uint32_t ground = K.px && K.px_len ? *(uint32_t*)kernel_at(&K, K.px) : 0;
+  for (size_t i = 0; i < (size_t)screen.w * screen.h; i++) picture[i] = ground;
+}
+static void paint(void) {
+  uint32_t rows = 0, stride = K.cols * 10 * paint_scale, count = stride * K.rows * 20 * paint_scale;
+  if (!K.px || K.px_len < count) { TRY(kernel_pixels(&K, count)); if (!K.px) return; }
+  TRY(kernel_paint(&K, stride, paint_scale, 0, &rows));
+  if (!K.px) return;
+  if (all_dirty) { clear_picture(); rows = K.rows; }
+  uint32_t first = rows >> 16, end = rows & 0xffff; if (end > K.rows) end = K.rows;
+  const uint32_t* px = (const uint32_t*)kernel_at(&K, K.px);
+  int y0 = (int)first * cell_h, y1 = (int)end * cell_h;
+  for (int y = y0; y < y1; y++) {
+    uint32_t* to = picture + (size_t)(y + off_y) * screen.w + off_x;
+    if (times > 1 && y % times) { memcpy(to, to - screen.w, stride * times * 4); continue; }
+    const uint32_t* from = px + (size_t)(y / times) * stride;
+    if (times == 1) memcpy(to, from, stride * 4);
+    else for (uint32_t x = 0; x < stride; x++) for (int k = 0; k < times; k++) *to++ = from[x];
+  }
+  if (board && (all_dirty || board_dirty)) { board_draw(picture, px[0]); if (!all_dirty) screen_show(picture, 0, use_h, screen.w, screen.h); }
+  if (all_dirty) screen_show(picture, 0, 0, screen.w, screen.h); else if (y1 > y0) screen_show(picture, off_x, y0 + off_y, off_x + K.cols * cell_w, y1 + off_y);
+  all_dirty = board_dirty = false;
+}
+static void show_board(bool on) {
+  if (board == on) return;
+  board = on; count_cells(); TRY(kernel_resize(&K, K.cols, K.rows)); all_dirty = true;
+}
+
+/* A few lines of the body's own, for when the kernel can't say it. */
+static void plain_words(const char* text) {
+  int scale = cell_h / 20, y = (int)screen.h / 3, x = cell_w * 2;
+  for (size_t i = 0; i < (size_t)screen.w * screen.h; i++) picture[i] = 0x101014;
+  while (*text) {
+    char line[200]; size_t n = strcspn(text, "\n"), room = screen.w / cell_w - 4; if (n > room) { n = room; while (n > 1 && text[n] != ' ') n--; }
+    snprintf(line, sizeof line, "%.*s", (int)n, text); text += n; if (*text) text++;
+    if (y + cell_h <= (int)screen.h) draw_text(picture, screen.w, x, y, line, 0xD8D8E0, 0x101014, scale);
+    y += cell_h * 3 / 2;
+  }
+  screen_show(picture, 0, 0, screen.w, screen.h);
+}
+
+/* What the devices say */
+
+void on_key(uint32_t code, uint32_t mods) {
+  used_at = now_ms();
+  if (!awake) return;
+  if (board) show_board(false); /* there is a real one after all */
+  TRY(kernel_key(&K, code, mods));
+}
+void on_power(void) { say("HEME power button"); leaving = true; }
+static bool to_cell(int x, int y, int* cx, int* cy) {
+  *cx = (x - off_x) / cell_w; *cy = (y - off_y) / cell_h;
+  bool in = x >= off_x && y >= off_y && *cx < (int)K.cols && *cy < (int)K.rows;
+  *cx = *cx < 0 ? 0 : *cx >= (int)K.cols ? (int)K.cols - 1 : *cx; *cy = *cy < 0 ? 0 : *cy >= (int)K.rows ? (int)K.rows - 1 : *cy;
+  return in;
+}
+static void point(int kind, int x, int y) {
+  int cx, cy; to_cell(x, y, &cx, &cy);
+  if (kind == 1 && cx == at_x && cy == at_y) return;
+  at_x = cx; at_y = cy;
+  TRY(kernel_pointer(&K, kind, cx, cy));
+}
+void on_finger(int kind, int x, int y) {
+  static int last_x, last_y;
+  used_at = touched_at = now_ms(); if (!awake) return;
+  if (x < 0) { x = last_x; y = last_y; } /* the touchscreen went away */
+  last_x = x; last_y = y; mouse_on = false;
+  if (kind == 0) { finger_on_board = board && y >= use_h; finger_in = !finger_on_board; }
+  if (finger_on_board) { board_dirty = board_finger(kind, x, y, used_at) || board_dirty; return; }
+  if (!finger_in) return;
+  point(kind, x, y);
+  if (kind == 0) open_board = !board && y >= off_y + ((int)K.rows - 2) * cell_h;
+  if (kind == 2) { finger_in = false; if (open_board && y >= off_y + ((int)K.rows - 3) * cell_h) show_board(true); open_board = false; }
+}
+void on_board_key(uint32_t code, uint32_t mods) { used_at = now_ms(); TRY(kernel_key(&K, code, mods)); }
+void on_board_hide(void) { show_board(false); }
+void on_mouse_at(int x, int y) { mouse_x = x; mouse_y = y; mouse_on = true; if (mouse_down && awake) point(1, x, y); }
+void on_mouse_move(double dx, double dy) {
+  double fast = dx * dx + dy * dy > 200 ? 1.8 : 1.2, x = mouse_x + dx * fast, y = mouse_y + dy * fast;
+  mouse_x = x < 0 ? 0 : x > screen.w - 1 ? screen.w - 1 : x; mouse_y = y < 0 ? 0 : y > screen.h - 1 ? screen.h - 1 : y;
+  on_mouse_at((int)mouse_x, (int)mouse_y);
+}
+void on_mouse_button(bool down) {
+  used_at = now_ms(); if (!awake || down == mouse_down) return;
+  if (board && down && mouse_y >= use_h) { board_finger(0, (int)mouse_x, (int)mouse_y, used_at); board_finger(2, 0, 0, used_at); board_dirty = true; return; }
+  mouse_down = down; mouse_on = true; point(down ? 0 : 2, (int)mouse_x, (int)mouse_y);
+}
+
+/* The ledger: written beside the old one and then put in its place, so there is always a whole one. */
+
+static bool load(const char* path) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC); K.saved_len = 0;
+  if (fd < 0) return false;
+  for (;;) { ssize_t r = read(fd, K.saved + K.saved_len, K.saved_cap - K.saved_len); if (r <= 0) break; K.saved_len += r; }
+  close(fd);
+  return K.saved_len > 0;
+}
+static bool store(void) {
+  char dir[600]; int fd = open(half, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600); size_t at = 0;
+  if (fd < 0) return false;
+  while (at < K.saved_len) { ssize_t r = write(fd, K.saved + at, K.saved_len - at); if (r < 0 && errno == EINTR) continue; if (r <= 0) { close(fd); return false; } at += r; }
+  bool ok = fsync(fd) == 0; ok = close(fd) == 0 && ok;
+  if (!ok || rename(half, opt.ledger) < 0) return false;
+  snprintf(dir, sizeof dir, "%s", opt.ledger); char* end = strrchr(dir, '/'); if (end) end[end == dir] = 0; else strcpy(dir, ".");
+  if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(fd); close(fd); }
+  return true;
+}
+/* A slow card can take seconds to write, so while running a copy of this process does it: it has
+   the ledger as it was at that moment. */
+static pid_t writer;
+static bool store_beside(void) {
+  if ((writer = fork()) == 0) _exit(store() ? 0 : errno ? errno : EIO);
+  if (writer < 0) { writer = 0; return store(); }
+  return true;
+}
+static void wake_kernel(void) {
+  uint32_t result = 0;
+  const char* files[] = {opt.ledger, half, opt.ledger};
+  for (int i = 0; i < 3; i++) { /* a damaged one is set aside, never written over */
+    bool some = load(files[i]);
+    if (!some && i < 2) continue;
+    if (some && i == 2) { snprintf(damaged, sizeof damaged, "%s.damaged-%llu", opt.ledger, (unsigned long long)(unix_ms() / 1000)); (void)!link(opt.ledger, damaged); if (access(damaged, F_OK) < 0) rename(opt.ledger, damaged); }
+    TRY(kernel_start(&K, wall(), false, &result));
+    if (result == 1) { if (i == 1) say("HEME ledger: the main copy was no good, the half-written one was"); break; }
+  }
+  say("HEME ledger %s, %zu bytes", result == 1 ? "restored" : result ? "damaged" : "new", K.saved_len);
+}
+
+/* The hub and the web */
+
+/* A certificate can't be checked with a wrong clock, so without one the web has to wait for it. If
+   nobody tells the time, half a minute later plain requests at least may try. */
+static bool online(void) {
+  static uint64_t since;
+  if (opt.no_net || !has_address()) { since = 0; return false; }
+  if (!since) since = now_ms();
+  return clock_right() || now_ms() - since > 30000;
+}
+
+static uint32_t probe_frames; enum { PROBE_ID = 0xFFFFFFF0u };
+void on_link(bool up) {
+  if (probe_hub[0]) {
+    say("HEME probe link %s", up ? "up" : "down");
+    if (up) { uint8_t hello[37] = "HEME1"; memset(hello + 5, 'p', 32); link_send(hello, 37); link_send("probe one", 9); link_send("probe two", 9); }
+  } else TRY(kernel_linked(&K, up));
+}
+void on_frame(const uint8_t* frame, uint32_t len) {
+  if (probe_hub[0]) say("HEME probe link frame %u of %u bytes: %.*s", ++probe_frames, len, len < 40 ? (int)len : 40, frame); else TRY(kernel_link_in(&K, frame, len));
+}
+void on_answer(uint32_t id, uint32_t status, const char* body, uint32_t len) {
+  if (id >= PROBE_ID) say("HEME probe web %u: status %u, %u bytes%s%.*s", id - PROBE_ID, status, len, status ? "" : ": ", status ? 0 : (int)len, body); else TRY(kernel_net_in(&K, id, status, body, len));
+}
+/* `heme.probe=link:HOST:PORT,https://...` tries both out without the kernel and says how it went. */
+static void probe(uint64_t now) {
+  static bool done; char list[1024], *at; uint32_t id = PROBE_ID;
+  if (done || !opt.probe || !online()) return;
+  done = true; snprintf(list, sizeof list, "%s", opt.probe);
+  for (char* w = strtok_r(list, ",", &at); w; w = strtok_r(0, ",", &at))
+    if (!strncmp(w, "link:", 5)) { snprintf(probe_hub, sizeof probe_hub, "%s", w + 5); link_to(probe_hub); } else web_ask(id++, w, (uint32_t)strlen(w), now);
+}
+static void web_take(uint64_t now) {
+  while (web_ready()) {
+    uint32_t len = 0, at = 0, id = 0; TRY(kernel_net_out(&K, &len)); if (!len) return;
+    const char* s = (const char*)kernel_at(&K, K.buf);
+    while (at < len && s[at] >= '0' && s[at] <= '9') id = id * 10 + s[at++] - '0';
+    if (at < len && s[at] == '\n') at++;
+    web_ask(id, s + at, len - at, now);
+  }
+}
+
+
+static void new_screen(void) {
+  if (!screen.open) return;
+  lay_out(); count_cells(); all_dirty = true;
+  if (awake) TRY(kernel_resize(&K, K.cols, K.rows));
+}
+
+/* Waits for a screen, and as PID 1 for the disk with the person's files. */
+static bool wait_ready(int heard, char* state, size_t size) {
+  uint64_t began = now_ms(); bool told = false;
+  for (;;) {
+    bool ready = !opt.system || read_text(RUN "/ready", state, size); uint64_t now = now_ms();
+    shared->beat = now;
+    if (screen_find()) { new_screen(); told = false; }
+    if (told_to_go) return false;
+    if (ready && screen.open) return true;
+    if (!screen.open && now - began > (opt.system ? 20000 : 1500)) { if (!opt.system) fprintf(stderr, "heme-init: %s\n", screen_why); say("HEME program: %s", screen_why); _exit(LEAVE_NO_SCREEN); }
+    if (screen.open && !told && now - began > 1500) { told = true; plain_words("Heme is starting.\n\nLooking for your files."); }
+    char skip[8192]; while (heard >= 0 && recv(heard, skip, sizeof skip, 0) > 0);
+    usleep(30000);
+  }
+}
+
+int ui_main(void) {
+  static char body_name[41], hub[300], state[32]; bool dirty = false, picture_seen = false; uint64_t saved_at = 0;
+  struct sigaction act = {.sa_handler = on_term}; sigaction(SIGTERM, &act, 0); sigaction(SIGINT, &act, 0); sigaction(SIGHUP, &act, 0); signal(SIGPIPE, SIG_IGN);
+  if (!opt.system) prctl(PR_SET_PDEATHSIG, SIGTERM);
+  int heard = uevents();
+  snprintf(half, sizeof half, "%s.new", opt.ledger);
+  if (!wait_ready(heard, state, sizeof state)) return LEAVE_OFF;
+  bool keeping = !opt.system || !strncmp(state, "data", 4);
+  K.name = setting("name", body_name, sizeof body_name) ? body_name : "Linux " ARCH;
+  K.hub = setting("hub", hub, sizeof hub) ? hub : 0;
+  K.zone = (int32_t)zone_minutes(); K.saved_cap = LEDGER_MAX;
+  K.seeded = getrandom(K.seed, 32, 0) == 32; /* waits until the kernel has gathered enough */
+  /* Room for the largest screens. Memory that is never touched costs nothing. */
+  K.arena_size = 192u << 20;
+  void* arena = mmap(0, K.arena_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  K.saved = malloc(K.saved_cap);
+  if (arena == MAP_FAILED || !K.saved) { say("HEME program: not enough memory"); return LEAVE_BROKEN; }
+  K.arena = arena;
+  input_open(); lay_out(); count_cells(); all_dirty = true;
+  mouse_x = screen.w / 2; mouse_y = screen.h / 2;
+  uint64_t t0 = now_ms(), net_at = 0; K.powers = (online() ? 2u : 0u);
+  int64_t clock_gap = (int64_t)unix_ms() - (int64_t)t0;
+  wake_kernel(); enter_circle(); awake = true; used_at = 0;
+  if (!keeping) TRY(kernel_note(&K, "No disk for your files was found, so nothing is kept after switching off."));
+  if (shared->failures) TRY(kernel_note(&K, "Heme stopped unexpectedly and was started again."));
+  for (;;) {
+    struct pollfd p[72]; int n = 0, inputs, web; uint64_t now = now_ms();
+    shared->beat = now;
+    p[n++] = (struct pollfd){heard, POLLIN, 0};
+    inputs = input_poll(p + n, 50); n += inputs;
+    web = web_poll(p + n, 10); n += web;
+    n += link_poll(p + n);
+    poll(p, n, now - used_at < 2000 ? 16 : 33);
+    input_read(p + 1, inputs);
+    now = now_ms();
+    if (p[0].revents || !screen.open) {
+      static char m[8192]; ssize_t r; bool look = !screen.open;
+      while ((r = recv(heard, m, sizeof m - 1, 0)) > 0) { m[r] = 0; for (char* w = m; w < m + r; w += strlen(w) + 1) if (!strcmp(w, "SUBSYSTEM=drm") || !strcmp(w, "SUBSYSTEM=graphics")) look = true; }
+      if (r < 0 && errno == ENOBUFS) look = true;
+      if (look && screen_find()) new_screen();
+    }
+    if (board_tick(now)) board_dirty = true;
+    if (now - net_at > 1000) {
+      net_at = now; probe(now);
+      /* The kernel hears of the network, and of the right time, only when it starts. Everything it
+         has is in the ledger, so it is started again when nobody is in the middle of something. */
+      uint32_t have = (online() ? 2u : 0u); int64_t gap = (int64_t)unix_ms() - (int64_t)now; bool jumped = llabs(gap - clock_gap) > 5000;
+      if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
+        K.powers = have; clock_gap = gap;
+        TRY(kernel_save(&K)); TRY(kernel_start(&K, wall(), false, 0)); all_dirty = true;
+        enter_circle();
+        say("HEME kernel: started again with%s the network", have ? "" : "out");
+      }
+    }
+    if (!opt.no_net) { link_run(now); web_run(now); }
+    uint32_t want = 0, len = 0;
+    TRY(kernel_tick(&K, now - t0 + 1, &want));
+    if (want & WANT_DIAL && !probe_hub[0]) {
+      char to[300] = ""; TRY(kernel_dial(&K, &len)); if (len < sizeof to) { memcpy(to, kernel_at(&K, K.buf), len); to[len] = 0; }
+      link_to(to);
+    }
+    if (want & WANT_LINK) while (link_room()) { len = 0; TRY(kernel_link_out(&K, &len)); if (!len) break; link_send(kernel_at(&K, K.buf), len); }
+    if (want & WANT_NET) web_take(now);
+    if (want & WANT_MODEL) { len = 0; TRY(kernel_outbox(&K, &len)); if (len) TRY(kernel_reply(&K, "SAY This device has no model.\nDONE", 34)); }
+    paint();
+    screen_cursor(picture, (int)mouse_x, (int)mouse_y, (cell_h + 10) / 20, mouse_on);
+    if (!picture_seen) {
+      struct timespec b; clock_gettime(CLOCK_BOOTTIME, &b); /* counts from the moment Linux started */
+      say("HEME picture up: %ux%u cells, scale %d, %lld ms after Linux started", K.cols, K.rows, cell_h / 20, (long long)b.tv_sec * 1000 + b.tv_nsec / 1000000);
+      picture_seen = true;
+    }
+    leaving = leaving || want & WANT_OFF || told_to_go;
+    if (want & WANT_SAVE || leaving) { TRY(kernel_save(&K)); dirty = true; }
+    int how; bool failed = false;
+    if (writer && waitpid(writer, &how, leaving ? 0 : WNOHANG) == writer) { writer = 0; failed = !WIFEXITED(how) || WEXITSTATUS(how); errno = WIFEXITED(how) ? WEXITSTATUS(how) : EINTR; }
+    if (dirty && !writer && !failed && (now - saved_at > 1000 || leaving)) { saved_at = now; dirty = false; failed = leaving ? !store() : !store_beside(); }
+    if (failed) {
+      static bool told; dirty = true; saved_at = now + 4000;
+      if (!told && keeping) { told = true; say("HEME ledger: can't be written: %s", strerror(errno)); TRY(kernel_note(&K, "Your files can't be written to the disk. Changes will be lost.")); }
+      if (leaving && store()) dirty = false; /* one more try */
+    }
+    if (leaving) { link_to(""); screen_close(); say("HEME program: leaving, %s", dirty ? "with changes that could not be kept" : "everything is kept"); return LEAVE_OFF; }
+  }
+}

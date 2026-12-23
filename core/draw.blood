@@ -49,17 +49,29 @@ pub fn Desk.draw(mut d: Desk) {
     let w = d.grid.w
     let h = d.grid.h
     d.grid.fill(Rect { x: 0, y: 0, w, h }, 32, t.fg, t.bg)
-    let places = d.places()
-    if places.len() == 0 { d.draw_empty(t) }
-    for p in places { d.draw_win(p.0, p.1, t) }
+    if d.space == 0 && d.tiny() { d.draw_tiny(t) }
+    else if d.space == 0 { d.draw_glass(t) }
+    else {
+        let places = d.places()
+        for p in places { d.draw_win(p.0, p.1, t) }
+        if places.len() == 0 {
+            let _ = d.grid.text(less(w, 36) / 2, h / 2, "Nothing here. Type to go to the glass.", t.dim, t.bg, w)
+        }
+    }
     d.draw_bar(t)
     match d.over {
         .None => {}
         .Help => draw_help(mut d.grid, t)
         .Launcher => d.draw_launcher(t)
         .Rewind => d.draw_rewind(t)
+        .Circle => d.draw_circle(t)
+        .Menu => d.draw_menu(t)
+        .Card => d.draw_card(t)
     }
-    if d.toast != "" {
+    if d.over == .None { d.draw_voice(t) }
+    d.draw_panel(t)
+    // On the glass a notice is a quiet line above the prompt.
+    if d.toast != "" && d.space != 0 {
         let n = columns(d.toast)
         let room = if n + 4 < w { n + 4 } else { w }
         let r = Rect { x: w - room, y: 1, w: room, h: 3 }
@@ -68,85 +80,472 @@ pub fn Desk.draw(mut d: Desk) {
     }
 }
 
-fn Desk.draw_empty(mut d: Desk, t: Theme) {
-    let art = ["    ▄▄████▄▄    ", "  ▄██████████▄  ", " ████▀▀  ▀▀████ ", " ███        ███ ", " ████▄▄  ▄▄████ ", "  ▀██████████▀  ", "    ▀▀████▀▀    "]
+/// Copies `from_` to column `x`, starting `skip` rows down in it, into the rows of `clip`.
+fn paste(mut g: Grid, from_: Grid, x: u64, y: u64, skip: u64, clip: Rect) {
+    for k in skip..from_.h {
+        let row = y + k - skip
+        if row >= clip.y + clip.h { return }
+        for i in 0..from_.w { if x + i < clip.x + clip.w { g.cells[row * g.w + x + i] = from_.cells[k * from_.w + i] } }
+    }
+}
+
+fn Desk.draw_glass(mut d: Desk, t: Theme) {
+    let a = d.glass_area()
+    d.clamp_scroll()
+    let places = d.glass_places()
+    let held = ""
+    let ghost: Option<Rect> = .None
+    if d.glass.press is .Some(p) {
+        if p.moved && p.grab is .Move | .Size {
+            held = p.name.clone()
+            ghost = .Some(p.now(a.w, a.h))
+        }
+    }
+    let focus = d.glass.focus.clone()
+    // The one in focus is drawn last, so it is on top where two overlap.
+    for pass in 0u64..2 {
+        for s in places { if (s.name == focus) == (pass == 1) && !(s.name == held && !d.narrow()) { d.draw_widget(s.name, s.r, s.name == focus && d.over == .None, t) } }
+    }
+    if ghost is .Some(r) { if d.on_glass(held) && !d.narrow() {
+        let land = settle(d.others_of(held), r, a.w, a.h)
+        d.grid.frame(Rect { y: land.y + a.y, ..land }, "", t.line, t.line, t.bg)
+        d.draw_widget(held, r, true, t)
+    } }
+    let heading = true
+    for (text, r) in d.ideas() {
+        if r.y >= 3 + a.y && heading {
+            heading = false
+            let _ = d.grid.text(less(a.w, 18) / 2, r.y - 3, "Nothing here yet.", t.fg, t.bg, a.w)
+            let _ = d.grid.text(less(a.w, 34) / 2, r.y - 2, "Say what you want. For example:", t.dim, t.bg, a.w)
+        }
+        let _ = d.grid.text(r.x, r.y, text, t.cool, t.bg, r.w)
+    }
+    if places.len() == 0 && heading && d.glass.draft is .None && d.glass.making is .None {
+        let _ = d.grid.text(less(a.w, 17) / 2, a.y + a.h / 2, "Nothing here yet.", t.dim, t.bg, a.w)
+    }
+    if d.glass.draft is .Some(m) { d.draw_draft(if ghost is .Some(r) { if held == m.live.name { r } else { d.draft_shape().r } } else { d.draft_shape().r }, t) }
+    d.draw_prompt(t)
+}
+
+/// One widget in its frame. `r` is in glass cells, so it may be partly scrolled away.
+fn Desk.draw_widget(mut d: Desk, name: str, r: Rect, on: bool, t: Theme) {
+    let a = d.glass_area()
+    let top = r.y
+    if top + r.h <= d.glass.scroll || top >= d.glass.scroll + a.h { return }
+    let g = framed(name, r.w, r.h, on, t)
+    let whole = Rect { x: 0, y: 0, w: r.w, h: r.h }
+    let q = inner(whole)
+    let fault = ""
+    if d.broken_at("widgets/$name") is .Some(k) {
+        let b = Line { text: if d.glass.broken[k].line > 0 { "line ${d.glass.broken[k].line}: ${d.glass.broken[k].why}" } else { d.glass.broken[k].why.clone() }, tone: 0 }
+        let y = q.y
+        for p in wrap(b.text, q.w) {
+            if y < q.y + q.h { let _ = g.text(q.x, y, p, t.bad, t.panel, q.w) }
+            y += 1
+        }
+    }
+    else if d.live_at(name) is .Some(i) {
+        if d.glass.live[i].w.runs != "" { draw_engine(mut g, d.glass.live[i].engine, Rect { x: 1, y: 1, w: less(r.w, 2), h: less(r.h, 2) }, t) }
+        else if q.w > 0 && q.h > 0 {
+            d.picture_of(i, q.w, q.h, on, t)
+            paste(mut g, d.glass.live[i].pic, q.x, q.y, 0, whole)
+        }
+        fault = d.glass.live[i].w.fault.clone()
+    }
+    // On the frame, so that a widget can't draw over the fact that it failed.
+    if fault != "" && r.w > 8 { let _ = g.text(2, r.h - 1, " $fault ", t.bad, t.panel, r.w - 4) }
+    d.lay_frame(g, r)
+}
+
+/// An empty frame of the glass with its title and closing mark, for whoever fills it.
+fn framed(name: str, w: u64, h: u64, on: bool, t: Theme) -> Grid {
+    let g = Grid.new(w, h)
+    g.frame(Rect { x: 0, y: 0, w, h }, name, if on { t.hot } else { t.line }, if on { t.fg } else { t.dim }, t.panel)
+    if w > 8 { let _ = g.text(w - 4, 0, " × ", if on { t.hot } else { t.dim }, t.panel, 3) }
+    g
+}
+
+/// Puts a frame on the glass at `r`, in glass cells, without what is scrolled away.
+fn Desk.lay_frame(mut d: Desk, g: Grid, r: Rect) {
+    let a = d.glass_area()
+    paste(mut d.grid, g, r.x, a.y + less(r.y, d.glass.scroll), less(d.glass.scroll, r.y), a)
+}
+
+/// `r` is the room inside the frame.
+fn draw_engine(mut g: Grid, e: Option<EngineRun>, r: Rect, t: Theme) {
+    let .Some(v) = e else { return }
+    if v.why != "" {
+        let y = r.y
+        for p in wrap("It was stopped: ${v.why}.", r.w) {
+            if y < r.y + r.h { let _ = g.text(r.x, y, p, t.bad, t.panel, r.w) }
+            y += 1
+        }
+        return
+    }
+    for y in 0..smaller(v.ch, r.h) {
+        for x in 0..smaller(v.cw, r.w) {
+            let c = v.cells[y * v.cw + x]
+            g.put(r.x + x, r.y + y, c.ch, c.fg, c.bg)
+        }
+    }
+    if v.stuck > 45 && r.w > 8 { let _ = g.text(r.x + 1, r.y + r.h, " not responding, contained ", t.warn, t.panel, r.w - 2) }
+}
+
+fn draw_plugin(mut g: Grid, w: Widget, r: Rect, t: Theme) {
+    let says: Vec<Line> = [Line { text: if w.about != "" { w.about.clone() } else { "a plugin" }, tone: 0 }]
+    if w.commands.len() > 0 { says.push(Line { text: "type: ${std.text.join(w.commands, ", ")}", tone: 5 }) }
+    for v in w.gives { says.push(Line { text: "gives ${v.name}(${std.text.join(v.args, ", ")})  ${v.about}", tone: 1 }) }
+    let y = r.y
+    for l in says { for p in wrap(l.text, r.w) {
+        if y < r.y + r.h { let _ = g.text(r.x, y, p, tone(t, l.tone), t.panel, r.w) }
+        y += 1
+    } }
+}
+
+/// A draft's picture, rights and words, at (x, y) of `g`.
+fn Desk.draft_inside(mut d: Desk, mut g: Grid, shape: DraftShape, x: u64, y: u64, t: Theme) {
+    let on = d.over == .None && d.is_draft(d.glass.focus)
+    let page: u64 = 0
+    let plain = false
+    if d.glass.draft is .Some(m) {
+        page = m.page
+        let all = Rect { x, y, w: shape.w, h: shape.pic }
+        if m.live.w.plugin { draw_plugin(mut g, m.live.w, all, t) }
+        else if m.live.w.runs != "" { draw_engine(mut g, m.live.engine, if d.tiny() { all } else { Rect { x: x - 1, w: shape.w + 2, ..all } }, t) }
+        else { plain = shape.pic > 0 && shape.w > 0 }
+    }
+    if plain {
+        d.draft_picture(shape.w, shape.pic, on, t)
+        if d.glass.draft is .Some(n) { paste(mut g, n.live.pic, x, y, 0, Rect { x, y, w: shape.w, h: shape.pic }) }
+    }
+    let first = y + less(shape.r.h, if d.tiny() { 1 } else { 3 }) - shape.room
+    for k in 0..shape.room {
+        let i = page * shape.room + k
+        if i < shape.rows.len() { let _ = g.text(x, first + k, shape.rows[i].text, tone(t, shape.rows[i].tone), t.panel, shape.w) }
+    }
+    let words = draft_words(shape.w)
+    let last = first + shape.room
+    let _ = g.text(x, last, words, t.fg, t.panel, shape.w)
+    let was: u32 = 0
+    for k in 0..smaller(shape.w, columns(words)) {
+        let key = draft_word(shape.w, k)
+        // The first letter of each word has its colour, since that is also its key.
+        if key != was && key != 0 { g.put(x + k, last, g.cells[last * g.w + x + k].ch, if key == 'y' { t.good } else if key == 'e' { t.cool } else { t.bad }, t.panel) }
+        was = key
+    }
+}
+
+fn Desk.draw_draft(mut d: Desk, r: Rect, t: Theme) {
+    let shape = d.draft_shape()
+    if shape.w == 0 || shape.r.h < 5 { return }
+    let .Some(m) = d.glass.draft else { return }
+    let title = if m.base != "" { "${m.live.name} · changed, not kept yet" } else { "${m.live.name} · not kept yet" }
+    let page = m.page
+    let g = Grid.new(shape.r.w, shape.r.h)
+    g.frame(Rect { x: 0, y: 0, w: g.w, h: g.h }, title, t.warn, t.warn, t.panel)
+    for x in 1..g.w - 1 { g.put(x, 1 + shape.pic, 0x2500, t.line, t.panel) }
+    let pages = (shape.rows.len() + shape.room - 1) / larger(shape.room, 1)
+    if shape.rows.len() > shape.room { let _ = g.text(less(g.w, 22), 1 + shape.pic, " page ${page + 1} of $pages, PgDn ", t.warn, t.panel, 20) }
+    d.draft_inside(mut g, shape, 2, 1, t)
+    let a = d.glass_area()
+    paste(mut d.grid, g, r.x, a.y + r.y, 0, a)
+}
+
+/// A screen that shows one thing: a widget, the draft or the prompt. The top row is only a dot
+/// for each page.
+fn Desk.draw_tiny(mut d: Desk, t: Theme) {
     let w = d.grid.w
-    let y = less(d.grid.h / 2, 7)
-    for i in 0..art.len() { let _ = d.grid.text(less(w, 16) / 2, y + i, art[i], t.hot, t.bg, w) }
-    let words = [("heme", t.fg), ("Space  open the launcher", t.dim), ("Enter  open a terminal", t.dim), ("F1     every key", t.dim)]
-    let row = y + 9
-    for (s, c) in words {
-        let _ = d.grid.text(less(w, if s == "heme" { 4 } else { 24 }) / 2, row, s, c, t.bg, w)
-        row += if s == "heme" { 2 } else { 1 }
+    let h = d.grid.h
+    if h < 3 { return }
+    let a = d.glass_area()
+    let name = d.glass.focus.clone()
+    if name != "" { d.grid.fill(a, 32, t.fg, t.panel) }
+    if name == "" { d.tiny_prompt(t) }
+    else if d.is_draft(name) {
+        let g = Grid.new(a.w, a.h)
+        g.fill(Rect { x: 0, y: 0, w: a.w, h: a.h }, 32, t.fg, t.panel)
+        d.draft_inside(mut g, d.draft_shape(), 0, 0, t)
+        paste(mut d.grid, g, 0, a.y, 0, a)
+    }
+    else if d.broken_at("widgets/$name") is .Some(k) {
+        let y = a.y
+        for p in wrap("$name, line ${d.glass.broken[k].line}: ${d.glass.broken[k].why}", w) {
+            let _ = d.grid.text(0, y, p, t.bad, t.panel, w)
+            y += 1
+        }
+    }
+    else if d.live_at(name) is .Some(i) {
+        if d.glass.live[i].w.runs != "" { draw_engine(mut d.grid, d.glass.live[i].engine, a, t) }
+        else {
+            d.picture_of(i, a.w, a.h, d.over == .None, t)
+            paste(mut d.grid, d.glass.live[i].pic, 0, a.y, 0, a)
+        }
+        if d.glass.live[i].w.fault != "" { let _ = d.grid.text(0, h - 1, d.glass.live[i].w.fault, t.bad, t.panel, w) }
+    }
+    if d.toast != "" {
+        let rows = wrap(d.toast, w)
+        let n = smaller(rows.len(), less(h, 2))
+        d.grid.fill(Rect { x: 0, y: h - n, w, h: n }, 32, t.hot, t.bg)
+        for k in 0..n { let _ = d.grid.text(0, h - n + k, rows[k], t.hot, t.bg, w) }
+    }
+}
+
+fn Desk.tiny_prompt(mut d: Desk, t: Theme) {
+    let w = d.grid.w
+    let h = d.grid.h
+    let rows: Vec<Line> = []
+    for l in d.glass.answer { for p in wrap(l.text, w) { rows.push(Line { text: p.clone(), tone: l.tone }) } }
+    if d.glass.making is .Some(k) { rows = [Line { text: if k.round > 1 { "try ${k.round} of $ROUNDS" } else { "making it" }, tone: 5 }] }
+    for k in 0..rows.len() { if k + 2 < h { let _ = d.grid.text(0, 1 + k, rows[k].text, tone(t, rows[k].tone), t.bg, w) } }
+    for (text, r) in d.ideas() { let _ = d.grid.text(r.x, r.y, text, t.cool, t.bg, r.w) }
+    prompt(mut d.grid, 0, h - 1, w, "› ", d.glass.line, t, d.glass.line != "")
+    if d.glass.line == "" {
+        let _ = d.grid.text(2, h - 1, if w < 18 { "Say it" } else { "What do you want?" }, t.dim, t.panel, less(w, 2))
+    }
+}
+
+fn Desk.draw_menu(mut d: Desk, t: Theme) {
+    let (r, each) = d.menu_shape()
+    let words = d.menu_words()
+    d.grid.frame(r, if r.w > 12 { d.glass.menu.clone() } else { "" }, t.hot, t.hot, t.panel)
+    for k in 0..words.len() {
+        let y = r.y + 1 + k * each
+        if y + 1 >= r.y + r.h { return }
+        let _ = d.grid.text(r.x + 2, y, words[k], if words[k] == "take off" { t.bad } else { t.fg }, t.panel, less(r.w, 4))
+    }
+}
+
+/// The last three rows of the glass: what was said last, the line to type on, and a hint.
+fn Desk.draw_prompt(mut d: Desk, t: Theme) {
+    let w = d.grid.w
+    let h = d.grid.h
+    if h < 4 { return }
+    let on = d.over == .None && (d.glass.focus == "" || d.glass.line != "")
+    let rows: Vec<Line> = []
+    let room = less(w, 6)
+    for l in d.glass.answer { for p in wrap(l.text, room) { rows.push(Line { text: p.clone(), tone: l.tone }) } }
+    if d.glass.making is .Some(k) {
+        rows.clear()
+        let dots = std.text.repeat(".", d.now / 400 % 4)
+        rows.push(Line { text: if k.fault == "" { "asking the model$dots" } else { "try ${k.round} of $ROUNDS$dots  ${k.fault}" }, tone: 5 })
+    }
+    if d.toast != "" { for p in wrap(d.toast, room) { rows.push(Line { text: p.clone(), tone: 2 }) } }
+    let most = larger(less(h, 4) / 2, 1)
+    let n = smaller(rows.len(), most)
+    let y = h - 2 - n
+    if n > 1 { d.grid.fill(Rect { x: 0, y: less(y, 1), w, h: n + 1 }, 32, t.fg, t.bg) }
+    for k in 0..n { let _ = d.grid.text(4, y + k, if k + 1 == n && rows.len() > n { "…" } else { rows[k].text.clone() }, tone(t, rows[k].tone), t.bg, room) }
+    let m = d.grid.text(2, h - 2, "› ", if on { t.hot } else { t.dim }, t.bg, w)
+    if d.glass.line == "" {
+        let about = d.about()
+        let hint = if about == "" { "What do you want?" } else { "What do you want? Or: change $about" }
+        let _ = d.grid.text(2 + m, h - 2, hint, t.dim, t.bg, less(w, 6))
+        if on { d.grid.put(2 + m, h - 2, 'W', t.bg, t.hot) }
+    } else {
+        let s = d.glass.line.clone()
+        let from_: u64 = 0
+        while columns(s[from_..s.len()]) > less(w, 7) {
+            from_ += 1
+            while !s.is_char_boundary(from_) { from_ += 1 }
+        }
+        let e = d.grid.text(2 + m, h - 2, s[from_..s.len()], t.fg, t.bg, less(w, 6))
+        d.grid.put(2 + m + e, h - 2, 0x2588, t.hot, t.bg)
+    }
+}
+
+/// What the keys do right now.
+fn Desk.key_hint(d: Desk) -> str {
+    if d.space != 0 { return if d.grid.w > 100 { "Esc glass   F2 launch   F3 terminal   F4 agent   F6 next   F7 space   F8 rewind   F9 close" } else { "Esc glass  F2 launch  F6 next  F9 close" } }
+    if d.glass.line != "" { return "Enter send   Tab complete   Esc clear" }
+    if d.glass.making is .Some(_) { return "Esc stop" }
+    if d.glass.focus == "" { return if d.glass_places().len() > 0 { "F1 keys   F2 launch   Tab widgets" } else { "F1 keys   F2 launch" } }
+    if d.is_draft(d.glass.focus) { return "Esc to the prompt" }
+    if d.grid.w < WIDE { "e change  F9 take off  Esc prompt" } else { "e change   Alt ←↑↓→ move   Alt Shift ←↑↓→ size   F9 take off   Tab next   Esc prompt" }
+}
+
+/// The top row of a very small screen: a dot for each page, or who is typing.
+fn Desk.draw_dots(mut d: Desk, t: Theme) {
+    let w = d.grid.w
+    if d.glass.steered != "" {
+        let _ = d.grid.text(less(w, columns(d.glass.steered) + 2) / 2, 0, "› ${d.glass.steered}", t.warn, t.bg, w)
+        return
+    }
+    let names: Vec<str> = []
+    if d.space == 0 {
+        for s in d.glass_places() { names.push(s.name.clone()) }
+        if d.glass.draft is .Some(m) { names.push(m.live.name.clone()) }
+        names.push("")
+    }
+    let n = smaller(names.len(), w)
+    for k in 0..n {
+        let on = names[k] == d.glass.focus
+        d.grid.put((w - n) / 2 + k, 0, if on { 0x25CF } else { 0xB7 }, if on { t.hot } else { t.dim }, t.bg)
     }
 }
 
 fn Desk.draw_bar(mut d: Desk, t: Theme) {
     let w = d.grid.w
     d.grid.fill(Rect { x: 0, y: 0, w, h: 1 }, 32, t.fg, t.bg)
-    let _ = d.grid.text(1, 0, "● heme", t.hot, t.bg, w)
-    for s in 0..SPACES {
-        let used = false
-        for v in d.wins { if v.space == s { used = true } }
-        let on = s == d.space
-        let _ = d.grid.text(8 + s * 3, 0, " ${s + 1} ", if on { t.bg } else if used { t.fg } else { t.dim }, if on { t.hot } else { t.bg }, 3)
+    let y = less(d.grid.h, 1)
+    if d.tiny() && d.glass.steer == "" {
+        d.draw_dots(t)
+        return
     }
-    let right = "#${d.store.log.len()}  ${clock(d.time())} "
-    let state = ""
-    let c = t.dim
-    if d.dream is .Some(m) {
-        if m.phase == .Thinking {
-            state = "agent working"
-            c = t.cool
+    if y > 0 && !d.tiny() {
+        d.grid.fill(Rect { x: 0, y, w, h: 1 }, 32, t.dim, t.bg)
+        let _ = d.grid.text(4, y, d.key_hint(), t.dim, t.bg, less(w, 5))
+    }
+    if d.glass.steer != "" {
+        // Loud, because every key goes somewhere else.
+        d.grid.fill(Rect { x: 0, y: 0, w, h: 1 }, 32, t.bg, t.hot)
+        let _ = d.grid.text(1, 0, "Your keys go to ${d.peer_name(d.glass.steer)}. Esc twice ends it.", t.bg, t.hot, less(w, 2))
+        return
+    }
+    let _ = d.grid.text(1, 0, "● heme", t.hot, t.bg, w)
+    if d.shows_spaces() {
+        for s in 0..SPACES {
+            let used = s == 0
+            for v in d.wins { if v.space == s { used = true } }
+            let on = s == d.space
+            let _ = d.grid.text(8 + s * d.space_wide(), 0, " ${s + 1} ", if on { t.bg } else if used { t.fg } else { t.dim }, if on { t.hot } else { t.bg }, 3)
         }
+    }
+    let _ = d.grid.text(less(w, 6), 0, clock(d.time()), t.dim, t.bg, 5)
+    let chips = d.chips()
+    let left = less(w, 7)
+    let drag: Option<(u64, u64)> = .None
+    if d.glass.press is .Some(p) { if p.moved && p.grab == .Move { drag = .Some((p.nx, p.ny)) } }
+    for c in chips {
+        left = c.x
+        let hit = false
+        if drag is .Some(at) { hit = at.1 == 0 && at.0 >= c.x && at.0 < c.x + c.w }
+        let bg = if hit { t.hot } else if drag is .Some(_) { t.line } else { t.bg }
+        d.grid.fill(Rect { x: c.x, y: 0, w: less(c.w, 1), h: 1 }, 32, t.fg, bg)
+        let _ = d.grid.text(c.x, 0, if c.here { "●" } else { "○" }, if hit { t.bg } else if c.here { t.good } else { t.dim }, bg, 1)
+        let _ = d.grid.text(c.x + 2, 0, c.name, if hit { t.bg } else if c.here { t.fg } else { t.dim }, bg, c.w)
+    }
+    let state = ""
+    let c = t.cool
+    if d.dream is .Some(m) {
+        if m.phase == .Thinking { state = "agent working" }
         if m.phase == .Ready {
             state = "agent waits for you"
             c = t.warn
         }
     }
-    let _ = d.grid.text(less(w, right.len()), 0, right, t.dim, t.bg, right.len())
-    if w > 70 {
-        let _ = d.grid.text(less(w, right.len() + columns(state) + 2), 0, state, c, t.bg, 30)
-        if d.at(d.focus) is .Some(i) {
-            let title = d.wins[i].title.clone()
-            let _ = d.grid.text(less(w, columns(title)) / 2, 0, title, t.fg, t.bg, 30)
-        }
+    if d.glass.steered != "" {
+        state = "${d.glass.steered} is typing here"
+        c = t.warn
     }
-    let y = less(d.grid.h, 1)
-    d.grid.fill(Rect { x: 0, y, w, h: 1 }, 32, t.dim, t.bg)
-    let keys = if w > 100 { "F1 keys  F2 launch  F3 terminal  F4 agent  F5 theme  F6 next  F7 space  F8 rewind  F9 close" } else { "F1 keys F2 launch F3 term F4 agent F8 rewind" }
-    let _ = d.grid.text(1, y, keys, t.dim, t.bg, less(w, 1))
+    let n = columns(state)
+    if state != "" && left > n + 26 { let _ = d.grid.text(left - n - 2, 0, state, c, t.bg, n) }
 }
+
+fn wrapped(rows: Vec<Line>, w: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    for l in rows { for p in wrap(l.text, w) { out.push(Line { text: p.clone(), tone: l.tone }) } }
+    out
+}
+
+/// A panel of the system: it floats above everything, in the middle, with room for `tall` rows.
+/// Answers its frame and the first row below `lines`.
+fn draw_panel(mut g: Grid, title: str, lines: Vec<Line>, across: u64, tall: u64, wide: u64, t: Theme) -> (Rect, u64) {
+    let r = middle(g, across, tall + 4)
+    g.frame(r, title, t.hot, t.hot, t.panel)
+    let y = r.y + 2
+    for l in lines {
+        if y < r.y + less(r.h, 2) { let _ = g.text(r.x + 3, y, l.text, tone(t, l.tone), t.panel, wide) }
+        y += 1
+    }
+    (r, y)
+}
+
+/// The frame of the open card and the row of its two answers.
+pub fn Desk.card_shape(d: Desk) -> (Rect, u64) {
+    let .Some(c) = d.card else { return (Rect { x: 0, y: 0, w: 0, h: 0 }, 0) }
+    let across = smaller(60, d.grid.w)
+    let r = middle(d.grid, across, wrapped(c.rows, less(across, 6)).len() + 6)
+    (r, r.y + less(r.h, 2))
+}
+
+fn Desk.draw_card(mut d: Desk, t: Theme) {
+    let (r, row) = d.card_shape()
+    let .Some(c) = d.card else { return }
+    let lines = wrapped(c.rows, less(r.w, 6))
+    let (_, end) = draw_panel(mut d.grid, c.title, lines, r.w, lines.len() + 2, less(r.w, 6), t)
+    let (yes, no) = c.words()
+    if end > row { let _ = d.grid.text(r.x + 3, less(row, 1), "Make the window bigger to read all of this.", t.warn, t.panel, less(r.w, 6)) }
+    let n = d.grid.text(r.x + 3, row, yes, t.good, t.panel, less(r.w, 6))
+    let _ = d.grid.text(r.x + 6 + n, row, no, t.bad, t.panel, less(r.w, 9 + n))
+}
+
+/// The devices of the circle, and the way in for another one.
+fn Desk.draw_circle(mut d: Desk, t: Theme) {
+    let code = d.link.invitation()
+    let pic = if code == "" { Option<Qr>.None } else { qr(code) }
+    let side: u64 = if pic is .Some(q) { q.n + 8 } else { 0 }
+    let tall = (side + 1) / 2
+    let peers = d.link.peers()
+    let beside = d.grid.w >= side + 48
+    let across = smaller(if beside { side + 48 } else { larger(side + 6, 56) }, d.grid.w)
+    let wide = less(across, if beside && side > 0 { side + 8 } else { 6 })
+    let rows: Vec<Line> = [Line { text: "● ${d.link.name}, this device", tone: 0 }]
+    for p in peers { rows.push(Line { text: "${if p.here { "●" } else { "○" }} ${p.name}, ${peer_words(p)}", tone: if p.here { 0 } else { 1 } }) }
+    rows.push(Line { text: "", tone: 0 })
+    if code != "" {
+        rows.push(Line { text: "To add a device, open this on it or scan the picture. Whoever has it gets all your files.", tone: 1 })
+        rows.push(Line { text: code.clone(), tone: 5 })
+    }
+    else if d.link.in_circle() { rows.push(Line { text: "The invitation will be here when the hub answers.", tone: 1 }) }
+    else {
+        rows.push(Line { text: "Your devices form a circle and share what you make. There is no account and nothing to install.", tone: 1 })
+        rows.push(Line { text: if d.hub != "" { "n starts one here" } else { "circle new HOST:PORT starts one through a hub" }, tone: 5 })
+        rows.push(Line { text: "To join one, paste its invitation at the prompt.", tone: 5 })
+    }
+    let lines = wrapped(rows, wide)
+    let (r, y) = draw_panel(mut d.grid, "circle", lines, across, if beside { larger(tall, lines.len()) } else if side > 0 { tall + lines.len() + 1 } else { lines.len() }, wide, t)
+    let x = r.x + 3
+    let end = r.y + less(r.h, 2)
+    let .Some(q) = pic else { return }
+    let qx = if beside { r.x + less(r.w, side + 3) } else { r.x + less(r.w, side) / 2 }
+    let qy = if beside { r.y + 2 } else { y + 1 }
+    if qx + side > d.grid.w || qy + tall > r.y + r.h || side + 2 > r.w {
+        if y < end { let _ = d.grid.text(x, y, "The window is too small for the picture.", t.warn, t.panel, wide) }
+        return
+    }
+    draw_qr(mut d.grid, q, qx, qy)
+}
+
+/// Two modules to a cell. Black on white in every theme, as cameras expect, with the quiet border.
+pub fn draw_qr(mut g: Grid, q: Qr, x: u64, y: u64) {
+    let side = q.n + 8
+    let row: u64 = 0
+    while row < side {
+        for k in 0..side {
+            let up = qr_dark(q, k, row)
+            let down = qr_dark(q, k, row + 1)
+            g.put(x + k, y + row / 2, 0x2580, if up { 0 } else { 0xFFFFFF }, if down { 0 } else { 0xFFFFFF })
+        }
+        row += 2
+    }
+}
+
+fn qr_dark(q: Qr, x: u64, y: u64) -> bool { x >= 4 && y >= 4 && x < q.n + 4 && y < q.n + 4 && q.dark[(y - 4) * q.n + x - 4] }
 
 fn Desk.draw_win(mut d: Desk, i: u64, r: Rect, t: Theme) {
     let on = d.wins[i].id == d.focus && d.over == .None
     let title = d.wins[i].title.clone()
     if d.wins[i].dirty { title.push(" •") }
-    if d.wins[i].stuck > 45 { title.push(" · not responding, contained") }
-    if d.wins[i].why != "" { title.push(" · stopped") }
     d.grid.frame(r, title, if on { t.hot } else { t.line }, if on { t.hot } else { t.dim }, t.panel)
     let a = inner(r)
     if a.w < 4 || a.h < 2 { return }
     match d.wins[i].kind {
         .Term => d.wins[i].scroll = draw_term(mut d.grid, d.wins[i], a, t, on)
-        .Agent => d.wins[i].scroll = draw_agent(mut d.grid, d.wins[i], d.dream, d.leashes[0], d.model, a, t, on)
+        .Agent => d.wins[i].scroll = draw_agent(mut d.grid, d.wins[i], d.dream, d.leashes[0], d.brain() is .Some(_), a, t, on)
         .Files => draw_files(mut d.grid, d.wins[i], d.store, a, t, on)
         .Ledger => draw_ledger(mut d.grid, d.wins[i], d.store, a, t)
         .Monitor => d.draw_monitor(a, t)
         .Edit => draw_edit(mut d.grid, d.wins[i], a, t, on)
-        .App => {
-            let cw = d.wins[i].cw
-            if d.wins[i].why != "" {
-                let _ = d.grid.text(a.x, a.y, "${d.wins[i].title} was stopped: ${d.wins[i].why}.", t.bad, t.panel, a.w)
-                return
-            }
-            for y in 0..d.wins[i].ch {
-                for x in 0..cw {
-                    let c = d.wins[i].cells[y * cw + x]
-                    if r.x + 1 + x < r.x + r.w - 1 && r.y + 1 + y < r.y + r.h - 1 { d.grid.put(r.x + 1 + x, r.y + 1 + y, c.ch, c.fg, c.bg) }
-                }
-            }
-        }
     }
 }
 
@@ -278,8 +677,8 @@ fn draw_ledger(mut g: Grid, w: Win, s: Store, a: Rect, t: Theme) {
     while k > 0 && y < a.h {
         k -= 1
         let e = s.log[k].clone()
-        let c = match e.verb { .Blocked => t.bad, .Merge => t.cool, .Rewind => t.warn, .Grant => t.good, .Boot => t.dim, _ => t.fg }
-        let m = g.text(a.x, a.y + y, entry_line(e, k), c, t.panel, less(a.w, 10))
+        let c = match e.verb { .Blocked => t.bad, .Merge => t.cool, .Rewind => t.warn, .Grant => t.good, .Boot | .Fold => t.dim, .Forget => t.warn, _ => t.fg }
+        let m = g.text(a.x, a.y + y, entry_line(e, s.first() + k), c, t.panel, less(a.w, 10))
         if a.w > 60 && m + 10 < a.w { let _ = g.text(a.x + a.w - 8, a.y + y, hex(e.mark, 4), t.dim, t.panel, 8) }
         y += 1
     }
@@ -292,7 +691,7 @@ fn Desk.draw_monitor(mut d: Desk, a: Rect, t: Theme) {
     let bytes: u64 = 0
     for f in d.store.files { bytes += f.text.len() }
     let facts = [
-        ("body", d.body.clone()), ("up", "${up}s, ${d.frames} frames"), ("files", "${d.store.files.len()} ($bytes bytes)"), ("ledger", "${d.store.log.len()} entries"),
+        ("body", d.body.clone()), ("up", "${up}s, ${d.frames} frames"), ("files", "${d.store.files.len()} ($bytes bytes)"), ("ledger", "${d.store.count()} entries${if d.store.first() > 0 { ", ${d.store.first()} folded" } else { "" }}"),
     ]
     let y = a.y
     for (k, v) in facts {
@@ -301,7 +700,7 @@ fn Desk.draw_monitor(mut d: Desk, a: Rect, t: Theme) {
         y += 1
     }
     y += 1
-    let _ = d.grid.text(a.x, y, "app instructions per frame", t.dim, t.panel, a.w)
+    let _ = d.grid.text(a.x, y, "engine instructions per frame", t.dim, t.panel, a.w)
     y += 1
     let tall: u64 = if a.h > 16 { 5 } else { 2 }
     let max: u64 = 1
@@ -318,11 +717,12 @@ fn Desk.draw_monitor(mut d: Desk, a: Rect, t: Theme) {
     y += tall
     let _ = d.grid.text(a.x, y, "peak $max of $FUEL allowed", t.dim, t.panel, a.w)
     y += 2
-    for i in 0..d.wins.len() {
-        if d.wins[i].app is .Some(v) {
+    for i in 0..d.glass.live.len() {
+        if d.glass.live[i].engine is .Some(e) {
             if y >= a.y + a.h { return }
-            let stop = if d.wins[i].why != "" { "stopped" } else if d.wins[i].stuck > 45 { "contained" } else { "running" }
-            let _ = d.grid.text(a.x, y, "${pad(d.wins[i].title, 8)} ${pad(stop, 10)} ${v.pages() * 64} KB, ${d.wins[i].refused.len()} refused", if stop == "running" { t.good } else { t.warn }, t.panel, a.w)
+            let stop = if e.why != "" { "stopped" } else if e.stuck > 45 { "contained" } else { "ready" }
+            let pages = if e.vm is .Some(v) { v.pages() } else { 0 }
+            let _ = d.grid.text(a.x, y, "${pad(d.glass.live[i].name, 12)} ${pad(stop, 10)} ${pages * 64} KB, ${e.refused.len()} refused", if stop == "ready" { t.good } else { t.warn }, t.panel, a.w)
             y += 1
         }
     }
@@ -333,7 +733,7 @@ fn draw_edit(mut g: Grid, w: Win, a: Rect, t: Theme, on: bool) {
     let top = if w.row >= rows { w.row + 1 - rows } else { 0 }
     for k in top..w.lines.len() {
         if k - top >= rows { break }
-        let _ = g.text(a.x, a.y + k - top, pad("${k + 1}", 4), if k == w.row { t.hot } else { t.dim }, t.panel, 4)
+        let _ = g.text(a.x, a.y + k - top, pad("${k + 1}", 4), if k + 1 == w.wrong { t.bad } else if k == w.row { t.hot } else { t.dim }, t.panel, 4)
         let l = w.lines[k].text.clone()
         let _ = g.text(a.x + 4, a.y + k - top, l, t.fg, t.panel, less(a.w, 4))
         if k == w.row && on {
@@ -347,7 +747,8 @@ fn draw_edit(mut g: Grid, w: Win, a: Rect, t: Theme, on: bool) {
             if c + 4 < a.w { g.put(a.x + 4 + c, a.y + k - top, under_, t.panel, t.hot) }
         }
     }
-    let _ = g.text(a.x, a.y + a.h - 1, "Ctrl S save   F9 close", t.dim, t.panel, a.w)
+    if w.why != "" { let _ = g.text(a.x, a.y + a.h - 1, if w.wrong > 0 { "line ${w.wrong}: ${w.why}" } else { w.why.clone() }, t.bad, t.panel, a.w) }
+    else { let _ = g.text(a.x, a.y + a.h - 1, "Ctrl S save   F9 close", t.dim, t.panel, a.w) }
 }
 
 fn middle(g: Grid, w: u64, h: u64) -> Rect {
@@ -358,9 +759,10 @@ fn middle(g: Grid, w: u64, h: u64) -> Rect {
 
 fn draw_help(mut g: Grid, t: Theme) {
     let keys = [
-        ("Alt Space", "F2", "launcher: apps, files, or just ask"), ("Alt Enter", "F3", "terminal"), ("Alt A", "F4", "agent"), ("Alt F", "F10", "files"),
-        ("Alt L", "F11", "ledger: everything that ever happened"), ("Alt M", "F12", "monitor"), ("Alt T", "F5", "next theme"), ("Alt Z", "F8", "rewind to any moment"),
-        ("Alt N  Alt P", "F6", "next, previous window"), ("Alt 1 to 5", "F7", "go to a space"), ("Alt Shift 1-5", "", "send a window there"), ("Alt W", "F9", "close the window"),
+        ("type", "", "say what you want, Enter sends it"), ("Tab", "F6", "next widget or window"), ("Alt arrows", "", "move the widget, with Shift size it"), ("e", "", "change the widget in focus"), ("hold", "", "a long press opens a widget's menu"),
+        ("Alt W", "F9", "take it off, or close. With a microphone F9 talks"), ("Alt Space", "F2", "launcher: widgets, ideas, tools, looks"), ("Alt C", "", "circle: your devices"), ("Alt Z", "F8", "rewind to any moment"),
+        ("Alt 1 to 5", "F7", "1 is the glass, the others hold tools"), ("Alt Enter", "F3", "terminal"), ("Alt A", "F4", "agent, for your files"), ("Alt F", "F10", "files"),
+        ("Alt L", "F11", "ledger: everything that ever happened"), ("Alt M", "F12", "monitor"), ("Alt T", "F5", "next look"), ("Alt Shift 2-5", "", "send a window there"),
     ]
     let r = middle(g, 66, keys.len() + 4)
     g.frame(r, "keys", t.hot, t.hot, t.panel)
@@ -376,40 +778,50 @@ pub fn launcher_rect(g: Grid) -> Rect { middle(g, 60, 19) }
 fn Desk.draw_launcher(mut d: Desk, t: Theme) {
     let c = d.choices()
     let r = launcher_rect(d.grid)
-    d.grid.frame(r, "", t.hot, t.hot, t.panel)
-    prompt(mut d.grid, r.x + 3, r.y + 1, less(r.w, 6), "› ", d.query, t, true)
-    for x in r.x + 1..r.x + less(r.w, 1) { d.grid.put(x, r.y + 2, 0x2500, t.line, t.panel) }
-    let rows = less(r.h, 5)
+    let (skip, rows) = d.launcher_rows()
+    let edge: u64 = if d.tiny() { 0 } else { 3 }
+    if d.tiny() {
+        d.grid.fill(r, 32, t.fg, t.panel)
+        prompt(mut d.grid, r.x, r.y, r.w, "› ", d.query, t, true)
+    } else {
+        d.grid.frame(r, "", t.hot, t.hot, t.panel)
+        prompt(mut d.grid, r.x + 3, r.y + 1, less(r.w, 6), "› ", d.query, t, true)
+        for x in r.x + 1..r.x + less(r.w, 1) { d.grid.put(x, r.y + 2, 0x2500, t.line, t.panel) }
+    }
     let top = if d.pick >= rows { d.pick + 1 - rows } else { 0 }
     for k in top..c.len() {
         if k - top >= rows { break }
         let hit = k == d.pick
         let bg = if hit { t.hot } else { t.panel }
-        let y = r.y + 3 + k - top
-        d.grid.fill(Rect { x: r.x + 1, y, w: less(r.w, 2), h: 1 }, 32, t.fg, bg)
-        let _ = d.grid.text(r.x + 3, y, c[k].name, if hit { t.panel } else { t.fg }, bg, less(r.w, 18))
+        let y = r.y + skip + k - top
+        let pad_x = smaller(edge, 1)
+        d.grid.fill(Rect { x: r.x + pad_x, y, w: less(r.w, 2 * pad_x), h: 1 }, 32, t.fg, bg)
+        let _ = d.grid.text(r.x + edge, y, c[k].name, if hit { t.panel } else { t.fg }, bg, less(r.w, if edge == 0 { 0 } else { 18 }))
+        if edge == 0 { continue }
         let _ = d.grid.text(r.x + less(r.w, c[k].hint.len() + 3), y, c[k].hint, if hit { t.panel } else { t.dim }, bg, 12)
     }
 }
 
 fn Desk.draw_rewind(mut d: Desk, t: Theme) {
-    let n = d.store.log.len()
+    let n = d.store.count()
+    let first = d.store.first()
     let r = middle(d.grid, 96, 24)
     d.grid.frame(r, "rewind", t.warn, t.warn, t.panel)
     if n == 0 { return }
-    let to = n - d.pick
-    // The timeline.
+    let to = n - smaller(d.pick, n)
+    // The timeline runs from the oldest moment that is still kept.
+    let from_ = if first == 0 { 1 } else { first }
     let bar = less(r.w, 6)
     for x in 0..bar { d.grid.put(r.x + 3 + x, r.y + 2, 0x2500, t.line, t.panel) }
-    for k in 1..n + 1 {
-        let x = if n == 1 { 0 } else { (k - 1) * (bar - 1) / (n - 1) }
-        let v = d.store.log[k - 1].verb
-        d.grid.put(r.x + 3 + x, r.y + 2, 0xB7, if v == .Blocked { t.bad } else if v == .Merge { t.cool } else { t.fg }, t.panel)
+    let gaps = larger(n - from_, 1)
+    for k in first + 1..=n {
+        if d.store.entry(k) is .Some(e) {
+            d.grid.put(r.x + 3 + (k - from_) * less(bar, 1) / gaps, r.y + 2, 0xB7, if e.verb == .Blocked { t.bad } else if e.verb == .Merge { t.cool } else { t.fg }, t.panel)
+        }
     }
-    let x = if n == 1 { 0 } else { (to - 1) * (bar - 1) / (n - 1) }
-    d.grid.put(r.x + 3 + x, r.y + 2, 0x25CF, t.hot, t.panel)
-    let e = d.store.log[to - 1].clone()
-    let _ = d.grid.text(r.x + 3, r.y + 4, "just after  ${entry_line(e, to - 1)}", t.fg, t.panel, bar)
+    d.grid.put(r.x + 3 + less(to, from_) * less(bar, 1) / gaps, r.y + 2, 0x25CF, t.hot, t.panel)
+    let moment = if d.store.entry(to) is .Some(e) { entry_line(e, to - 1) } else { "#$to snapshot, the oldest moment that is kept" }
+    let _ = d.grid.text(r.x + 3, r.y + 4, "just after  $moment", t.fg, t.panel, bar)
     let old = d.store.tree_at(to)
     let changes = diff_trees(d.store.files, old)
     let rows: Vec<Row> = []
