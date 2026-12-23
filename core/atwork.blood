@@ -1,0 +1,316 @@
+/// An AI at work is seen: what it was asked, where it runs, what it does now, and what it has touched. There is
+/// one form for all of it, a few calm rows above the prompt. It says things as one would to a child or a
+/// grandparent; paths, faults and other details wait behind one press. It can be stopped at any time, and what
+/// came of it goes back with one press.
+namespace heme
+
+@derive(Copy, Eq)
+pub enum ErrandKind { Make, Agent }
+
+@derive(Copy, Eq)
+pub enum ErrandMark { Now, Done, Failed, Waits }
+
+/// One thing it did, or does. `more` is for who wants to know exactly.
+pub struct ErrandStep { text: str, mark: ErrandMark, more: Vec<str> }
+
+pub struct Errand {
+    kind: ErrandKind, goal: str, who: str, steps: Vec<ErrandStep>
+    began: u64, ended: u64
+    /// Whether its details are open.
+    open: bool
+    /// The widget it made, or "".
+    made: str
+}
+
+/// What the last kept thing or applied work wrote: entries `from_ + 1` to `to` of the ledger.
+@derive(Copy, Eq)
+pub struct Undoing { from_: u64, to: u64 }
+
+const ERRAND_STAY: u64 = 60_000
+const ERRAND_STEPS: u64 = 24
+
+/// Begins to show a piece of work. What was shown before goes.
+fn Desk.errand_begins(mut d: Desk, kind: ErrandKind, goal: str) {
+    let who = d.model_name()
+    d.toast = ""
+    d.glass.errand = .Some(Errand { kind, goal: guest_words(goal, 200), who: move who, steps: [], began: d.now, ended: 0, open: false, made: "" })
+    d.stale = true
+}
+
+/// It goes on to the next thing. What it did until now is done, or failed when `went` is false.
+fn Desk.errand_step(mut d: Desk, text: str, mark: ErrandMark, went: bool, more: str) {
+    let taken = std.mem.replace(mut d.glass.errand, .None)
+    let .Some(e) = move taken else { return }
+    for s in mut e.steps { if s.mark == .Now { s.mark = if went { .Done } else { .Failed } } }
+    if e.steps.len() >= ERRAND_STEPS { let _ = e.steps.remove(1) catch { std.NotFound { .. } => ErrandStep { text: "", mark: .Done, more: [] } } }
+    let details: Vec<str> = []
+    if more != "" { details.push(guest_words(more, 300)) }
+    // The same thing again is one step with more details.
+    let last = less(e.steps.len(), 1)
+    if e.steps.len() > 0 && e.steps[last].text == text && e.steps[last].mark == mark { for m in details { if e.steps[last].more.len() < 20 { e.steps[last].more.push(m.clone()) } } }
+    else { e.steps.push(ErrandStep { text: text.clone(), mark, more: move details }) }
+    d.glass.errand = .Some(move e)
+    d.stale = true
+}
+
+/// It is over, one way or the other.
+fn Desk.errand_ends(mut d: Desk, text: str, good: bool, more: str) {
+    d.errand_step(text, if good { .Done } else { .Failed }, good, more)
+    if d.glass.errand is .Some(e) { if e.ended == 0 {
+        let n = e.clone()
+        n.ended = d.now
+        // That it waited is over, and was nothing it did.
+        n.steps.retain { s => s.mark != .Waits }
+        d.glass.errand = .Some(move n)
+    } }
+}
+
+fn Desk.errand_is(d: Desk, kind: ErrandKind) -> bool { if d.glass.errand is .Some(e) { e.kind == kind && e.ended == 0 } else { false } }
+
+/// Whether it works at this moment, and doesn't wait for the person.
+fn Desk.errand_works(d: Desk) -> bool {
+    if d.glass.errand is .Some(e) { for s in e.steps { if s.mark == .Now { return true } } }
+    false
+}
+
+fn Desk.errand_tick(mut d: Desk) {
+    let .Some(e) = d.glass.errand else { return }
+    if e.ended == 0 || e.open || d.now < e.ended + ERRAND_STAY { return }
+    d.glass.errand = .None
+    d.stale = true
+}
+
+/// What the agent did, in plain words, and the exact words of it.
+fn errand_plain(a: Act) -> (str, str) {
+    match a {
+        .Read(path) => ("Read ${errand_thing(path)}", "read $path")
+        .Write { path, .. } => ("Wrote ${errand_thing(path)}, on a copy", "write $path")
+        .Append { path, .. } => ("Added a line to ${errand_thing(path)}, on a copy", "add to $path")
+        .Remove(path) => ("Took away ${errand_thing(path)}, on a copy", "remove $path")
+        .Send { to, .. } => ("Prepared a message to $to", "send to $to")
+        .Look(name) => ("Chose other colours", "theme $name")
+        .Say(text) => (guest_words(text, 200), "")
+        .Done => ("", "")
+    }
+}
+
+/// A file as a person calls it: "notes/shopping.txt" is your note "shopping".
+fn errand_thing(path: str) -> str {
+    let slash = path.find("/") ?? path.len()
+    let place = path[0..slash].clone()
+    let name = if slash < path.len() { path[slash + 1..path.len()].clone() } else { path.clone() }
+    let dot = name.find(".") ?? name.len()
+    let bare = guest_words(name[0..dot].clone().replace("-", " "), 40)
+    let kind = match place { "notes" => "your note", "widgets" => "the widget", "state" => "what is in", "inbox" => "the message", "scratch" => "the scrap", "system" => "the setting", "private" => "your private file", _ => "the file" }
+    "$kind “$bare”"
+}
+
+/// The same for what it may not do without a yes.
+fn errand_held(a: Act) -> str {
+    match a {
+        .Read(path) => "read ${errand_thing(path)}", .Write { path, .. } => "write ${errand_thing(path)}", .Append { path, .. } => "write ${errand_thing(path)}"
+        .Remove(path) => "take away ${errand_thing(path)}", .Send { to, .. } => "send a message to $to", .Look(_) => "choose other colours", _ => "go on"
+    }
+}
+
+/// The answers to what an agent would change. They are pressed as well.
+const AGENT_YES: str = "y yes, do it"
+const AGENT_NO: str = "n no, throw it away"
+
+/// What the agent did, from its own short notes.
+fn agent_said(note: str) -> str {
+    for (head, words) in [("read ", "Read "), ("write ", "Wrote on a copy: "), ("add to ", "Added a line on a copy: "), ("remove ", "Took away on a copy: ")] {
+        if note.starts_with(head) && clean_path(note[head.len()..note.len()]) { return "✓ $words${errand_thing(note[head.len()..note.len()])}" }
+    }
+    if note.ends_with(" does not exist") && clean_path(note[0..note.len() - 15]) { return "There is no ${errand_thing(note[0..note.len() - 15]).replace("your ", "")}" }
+    note.clone()
+}
+
+/// What would change, in a sentence. The exact name and every line follow it.
+fn agent_would(c: Change) -> str {
+    let thing = errand_thing(c.path)
+    if c.was is .None { "It would write $thing. It is new:" } else if c.now is .None { "It would take away $thing:" } else { "It would change $thing:" }
+}
+
+/// After the agent's acts: what it did, what it was held back from, and whether it waits now.
+fn Desk.errand_acts(mut d: Desk, acts: Vec<Act>, held: u64) {
+    if !d.errand_is(.Agent) { return }
+    let .Some(m) = d.dream else { return }
+    let stopped: Vec<Act> = []
+    for k in held..m.held.len() { stopped.push(m.held[k].act.clone()) }
+    let whys: Vec<str> = []
+    for k in held..m.held.len() { whys.push(m.held[k].why.clone()) }
+    let phase = m.phase
+    let made = m.changes().len() + m.sends.len()
+    let wait = m.held.len()
+    for a in acts {
+        let (text, more) = errand_plain(a)
+        let no = false
+        for s in stopped { if act_word(s) == act_word(a) && act_target(s) == act_target(a) { no = true } }
+        if text != "" && !no { d.errand_step(text, .Done, true, more) }
+    }
+    for k in 0..stopped.len() { d.errand_step("May not ${errand_held(stopped[k])} without your yes", .Failed, true, "${act_word(stopped[k])} ${act_target(stopped[k])}: ${whys[k]}") }
+    if phase == .Ready { d.errand_ready(made, wait) }
+}
+
+fn Desk.errand_ready(mut d: Desk, made: u64, wait: u64) {
+    if made == 0 && wait == 0 { d.errand_ends("Done. Nothing of yours had to change.", true, "") }
+    else if wait > 0 { d.errand_step("Asks you about ${if wait == 1 { "one thing" } else { "$wait things" }}. Nothing is changed yet.", .Waits, true, "") }
+    else { d.errand_step("Ready: ${if made == 1 { "one thing" } else { "$made things" }} would change. Look, and say yes or no.", .Waits, true, "") }
+}
+
+/// The work as it stands above the prompt. What an AI made speaks for itself, so then it steps aside.
+fn Desk.errand_shown(d: Desk) -> Option<Errand> {
+    let .Some(e) = d.glass.errand else { return .None }
+    if e.kind == .Make && !e.open && e.steps.len() > 0 && !d.errand_works() && e.steps[e.steps.len() - 1].mark != .Failed { return .None }
+    .Some(e.clone())
+}
+
+/// Rows of the screen that it takes.
+fn Desk.errand_tall(d: Desk) -> u64 {
+    let .Some(e) = d.errand_shown() else { return 0 }
+    let w = less(d.grid.w, 6)
+    let n: u64 = 0
+    for l in d.errand_rows(e, w) { n += wrap(l.text, w).len() }
+    smaller(n, larger(less(d.grid.h, 4) / 2, 1)) + 1
+}
+
+/// What can be pressed for it.
+fn Desk.errand_presses(d: Desk) -> Vec<NextUp> {
+    let out: Vec<NextUp> = []
+    let .Some(e) = d.glass.errand else { return out }
+    let details = false
+    for s in e.steps { if s.more.len() > 0 { details = true } }
+    if d.errand_works() { out.push(NextUp { say: "stop", line: "", does: .Stop }) }
+    else if e.ended == 0 && e.kind == .Agent { out.push(NextUp { say: "look at it", line: "", does: .Look }) }
+    // A draft has its own keys, and what fits it is offered instead.
+    if e.ended == 0 && e.kind == .Make && !d.errand_works() && !e.open { return [] }
+    if e.ended != 0 && d.undoing_holds() { out.push(NextUp { say: "undo", line: "", does: .Undo }) }
+    if details || e.steps.len() > 3 { out.push(NextUp { say: if e.open { "less" } else { "details" }, line: "", does: .Details }) }
+    if e.ended != 0 && e.kind == .Make && !d.undoing_holds() && e.made == "" { out.push(NextUp { say: "try again", line: e.goal.clone(), does: .Again }) }
+    if e.ended != 0 { for s in d.glass.next_up.all { if s.does == .Line && out.len() < 4 { out.push(s.clone()) } } }
+    out
+}
+
+fn Desk.errand_opens(mut d: Desk) {
+    if d.glass.errand is .Some(e) {
+        let n = e.clone()
+        n.open = !n.open
+        if !n.open && n.ended != 0 { n.ended = d.now }
+        d.glass.errand = .Some(move n)
+    }
+}
+
+fn Desk.errand_look(mut d: Desk) { let _ = d.show(.Agent, "agent") }
+
+/// Stops what an AI does. An answer that comes later reaches nobody. True when there was something to stop.
+fn Desk.errand_stop(mut d: Desk) -> bool {
+    let any = false
+    if d.glass.making is .Some(_) {
+        d.glass.making = .None
+        any = true
+    }
+    let taken = std.mem.replace(mut d.dream, .None)
+    if move taken is .Some(m) {
+        if m.phase == .Thinking {
+            m.phase = .Rejected
+            m.said.push("stopped by you")
+            // Its next answer would carry this number.
+            d.dream_id += 1
+            any = true
+        }
+        d.dream = .Some(move m)
+    }
+    if any { d.errand_ends("Stopped. Nothing was changed.", false, "") }
+    any
+}
+
+// Taking it back
+
+/// Remembers what was just written, from entry `from_` on.
+fn Desk.undoing_from(mut d: Desk, from_: u64) { d.glass.undoing = Undoing { from_, to: d.store.count() } }
+
+/// Whether there is something to take back, and it can still be read.
+fn Desk.undoing_holds(d: Desk) -> bool {
+    let u = d.glass.undoing
+    if u.to <= u.from_ || u.from_ < d.store.first() { return false }
+    // Not when it was taken back in another way since.
+    for n in u.from_ + 1..u.to + 1 { if d.store.entry(n) is .Some(e) {
+        if e.verb is .Write | .Remove | .Merge && !e.path.starts_with("glass/") && !e.path.starts_with("state/") && file_at(d.store.files, e.path) == e.now { return true }
+    } }
+    // Something the person changed since is named when it is pressed.
+    d.glass.errand is .Some(_)
+}
+
+/// Takes back exactly what that one thing wrote, even when other things happened since. What somebody
+/// changed by hand after it stays, and is named.
+fn Desk.errand_undo(mut d: Desk) {
+    if !d.undoing_holds() { return }
+    let u = d.glass.undoing
+    d.glass.undoing = Undoing { from_: 0, to: 0 }
+    let t = d.time()
+    let stays: Vec<str> = []
+    let n = u.to
+    while n > u.from_ {
+        let got: Option<Entry> = if d.store.entry(n) is .Some(e) { .Some(e.to_owned()) } else { .None }
+        n -= 1
+        let .Some(e) = got else { continue }
+        if !(e.verb is .Write | .Remove | .Merge) { continue }
+        if e.path.starts_with("glass/") {
+            // Only the place that was added goes. The others may have moved since.
+            let old = if e.was is .Some(f) { read_spots(f.text) } else { [] }
+            let new = if e.now is .Some(f) { read_spots(f.text) } else { [] }
+            if e.path == d.glass_file() { for s in new {
+                let had = false
+                for o in old { if o.name == s.name { had = true } }
+                if !had { d.glass.spots.retain { x => x.name != s.name } }
+            } }
+            d.put_layout("you", "undo #${n + 1}")
+            continue
+        }
+        let now = file_at(d.store.files, e.path)
+        if now != e.now && !e.path.starts_with("state/") {
+            stays.push(errand_thing(e.path))
+            continue
+        }
+        if now == e.was { continue }
+        d.store.record(t, "you", .Rewind, e.path, e.was.clone(), "undo #${n + 1}")
+    }
+    d.sync()
+    d.toast = ""
+    d.glass.focus = ""
+    d.glass.errand = .None
+    d.glass.next_up = NextSteps.new()
+    d.glass.answer = [Line { text: if stays.len() == 0 { "Taken back. It is as it was before." } else { "Taken back, but you changed ${std.text.join(stays, " and ")} since, so that stays." }, tone: 3 }]
+    d.stale = true
+}
+
+// How it looks
+
+fn errand_time(ms: u64) -> str {
+    let s = ms / 1000
+    if s < 60 { "$s s" } else { "${s / 60} min ${s % 60} s" }
+}
+
+/// The rows of it, `w` columns wide: who does what, then the last steps, or all of them with their details.
+fn Desk.errand_rows(d: Desk, e: Errand, w: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    // Once nobody works on it, it no longer says so.
+    let what = if !d.errand_works() { "You asked:" } else if e.kind == .Make { "Making" } else { "Working on" }
+    let spent = errand_time(less(if e.ended != 0 { e.ended } else { d.now }, e.began))
+    let who = if e.who == "" { "this device alone" } else { e.who.clone() }
+    let tail = "$who, $spent"
+    let head = "$what “${clipped(e.goal, 60)}”"
+    if columns(head) + columns(tail) + 3 <= w { out.push(Line { text: "$head   $tail", tone: 0 }) }
+    else { out.push(Line { text: head, tone: 0 }); out.push(Line { text: tail, tone: 1 }) }
+    let first = if e.open || e.steps.len() <= 3 { 0 } else { e.steps.len() - 3 }
+    for k in first..e.steps.len() {
+        let s = e.steps[k]
+        let mark = match s.mark { .Now => "▸", .Done => "✓", .Failed => "✗", .Waits => "●" }
+        let c: u32 = match s.mark { .Now => 5, .Done => 1, .Failed => 6, .Waits => 0 }
+        if s.mark == .Done && k + 1 == e.steps.len() && e.ended != 0 { c = 3 }
+        out.push(Line { text: "$mark ${s.text}", tone: c })
+        if e.open { for m in s.more { out.push(Line { text: "    $m", tone: 1 }) } }
+    }
+    out
+}

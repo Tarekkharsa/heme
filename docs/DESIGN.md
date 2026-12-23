@@ -336,6 +336,8 @@ be able to record and play at the same time.
 - **Files:** `core/call_ear.blood` finds sentences, `core/call.blood` is the conversation, `core/call_draw.blood` its picture.
 
 Between devices all of this travels as `Link.ask` with kinds `hear` (`ID SEQ LAST\n` + base64), `say`, `hands`, `needs`.
+The answer to a piece of `hear` that isn't the last holds the words so far, or nothing (`core/hearing.blood`). They are only shown:
+an order comes from the last answer alone. A computer whose ears are slow or busy leaves them out.
 `shelf` and `web` are sealed as well, each with a key of its own from hands: `docs/HANDS.md`.
 
 ## Hands

@@ -659,7 +659,7 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
     if q != "" {
         for f in d.store.files { if fuzzy(q, f.path) { out.push(Choice { name: f.path.clone(), hint: "file", run: "edit ${f.path}" }) } }
         out.push(Choice { name: if easy { "make ${d.query}" } else { "make: ${d.query}" }, hint: if easy { "new" } else { "widget" }, run: "make ${d.query}" })
-        out.push(Choice { name: if easy { "let the helper do it" } else { "ask: ${d.query}" }, hint: if easy { "helper" } else { "agent" }, run: "ask ${d.query}" })
+        out.push(Choice { name: if easy { "let the AI do it" } else { "ask: ${d.query}" }, hint: if easy { "AI" } else { "agent" }, run: "ask ${d.query}" })
     }
     out
 }
@@ -887,7 +887,9 @@ pub fn Desk.ask_as(mut d: Desk, goal: str, foreign: str, look: bool) {
     let dream = Dream.new(goal, files_for(d.store.files, peer ?? ""))
     dream.foreign = foreign.clone()
     d.dream_id += 1
+    d.errand_begins(.Agent, goal)
     if peer is .Some(_) {
+        d.errand_step("Asks ${d.model_name()} what to do", .Now, true, "")
         let text = dream.prompt()
         d.dream = .Some(move dream)
         let _ = d.think(Asker { kind: .Agent, id: d.dream_id, peer: "" }, text)
@@ -903,11 +905,13 @@ fn Desk.carry(mut d: Desk, move acts: Vec<Act>) {
     let taken = std.mem.replace(mut d.dream, .None)
     let .Some(dream) = move taken else { return }
     let before = dream.held.len()
+    let told = acts.clone()
     for a in move acts { if dream.phase == .Thinking { dream.act(mut d.leashes[0].leash, move a, d.now) } }
     for k in before..dream.held.len() {
         d.store.record(d.time(), "agent", .Blocked, act_target(dream.held[k].act), .None, "${act_word(dream.held[k].act)}: ${dream.held[k].why}")
     }
     d.dream = .Some(move dream)
+    d.errand_acts(told, before)
     d.stale = true
 }
 
@@ -930,12 +934,15 @@ fn Desk.dream_reply(mut d: Desk, text: str) {
             // Not `d.think` before the dream is back in its place: the answer looks for it there.
             let more = dream.prompt()
             d.dream = .Some(move dream)
+            d.errand_step("Thinks about what it read", .Now, true, "")
             let _ = d.think(Asker { kind: .Agent, id: d.dream_id, peer: "" }, more)
             return
         }
         else {
-            if empty { dream.said.push("The model didn't answer with anything usable.") }
+            if empty { dream.said.push("The AI didn't answer with anything usable.") }
             dream.phase = .Ready
+            if empty { d.errand_ends("The AI gave no answer that I can use. Nothing changed.", false, text) }
+            else { d.errand_ready(dream.changes().len() + dream.sends.len(), dream.held.len()) }
         }
     }
     d.dream = .Some(move dream)
@@ -969,15 +976,26 @@ fn Desk.agent_key(mut d: Desk, i: u64, code: u32) {
                 return
             }
             if code == 'y' {
+                let first = d.store.count()
                 let clash = accept(mut dream, mut d.store, d.time())
-                if clash is .Some(p) { d.say("$p changed while the agent worked. Nothing was applied.") }
-                else { d.say("applied. undo takes it back.") }
+                if clash is .Some(p) {
+                    d.say("${errand_thing(p)} changed meanwhile, so nothing was applied.")
+                    d.errand_ends("You changed ${errand_thing(p)} meanwhile, so nothing was done.", false, p)
+                }
+                else {
+                    d.say("Done. One press takes it back.")
+                    d.undoing_from(first)
+                    d.errand_ends("Done, as you said yes.", true, "")
+                    // There it stands, with the press that takes it back.
+                    d.go(0)
+                }
                 d.dream = .Some(move dream)
                 return
             }
             if code == 'n' {
                 dream.phase = .Rejected
-                d.say("thrown away. Nothing changed.")
+                d.say("Thrown away. Nothing changed.")
+                d.errand_ends("Thrown away. Nothing changed.", true, "")
                 d.dream = .Some(move dream)
                 return
             }
@@ -1042,6 +1060,8 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.web_tick()
     let out: u32 = 0
     let second = d.shows_seconds() && time / 1000 != turned / 1000
+    d.next_tick()
+    d.errand_tick()
     d.form()
     if d.turns() && now / TURN_EVERY != d.drawn_at / TURN_EVERY { d.stale = true }
     if d.stale || second || time / 60_000 != turned / 60_000 || now >= d.drawn_at + d.frame_gap() {
@@ -1267,8 +1287,9 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
             }
             if d.wins[p.0].kind == .Agent && a.h > 2 && y == a.y + a.h - 2 {
                 // The words on the review line are buttons.
-                if x >= a.x && x < a.x + 9 { d.agent_key(p.0, 'y') }
-                else if x >= a.x + 9 && x < a.x + 23 { d.agent_key(p.0, 'n') }
+                let no = a.x + columns(AGENT_YES) + 2
+                if x >= a.x && x < no { d.agent_key(p.0, 'y') }
+                else if x >= no && x < no + columns(AGENT_NO) + 2 { d.agent_key(p.0, 'n') }
             }
             if d.wins[p.0].kind == .Edit && y >= a.y && y < a.y + less(a.h, 1) {
                 let k = smaller(d.wins[p.0].top(less(a.h, 1)) + y - a.y, less(d.wins[p.0].lines.len(), 1))

@@ -47,7 +47,8 @@ def wav(pcm): return b"RIFF" + (36 + len(pcm)).to_bytes(4, "little") + b"WAVEfmt
 put("answer.wav", wav(voice(1, 900, 24000, 190, 9000)))
 helper = put("helper", f"""#!/bin/sh
 case $1 in
-  ears) cat > {d}/sound.wav; wc -c < {d}/sound.wav >> {d}/ears; cat {d}/words;;
+  # While somebody still speaks, whole seconds come to be written down early. Those are not sentences.
+  ears) cat > {d}/sound.wav; n=$(wc -c < {d}/sound.wav); [ $(((n - 44) % 32000)) = 0 ] || echo $n >> {d}/ears; cat {d}/words;;
   voice) cat >> {d}/spoken; echo >> {d}/spoken; cat {d}/answer.wav;;
   offers) cat {d}/offers;;
   do) cat >> {d}/done; echo >> {d}/done; echo "It is open.";;

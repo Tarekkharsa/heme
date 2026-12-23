@@ -1,0 +1,609 @@
+/// A wish takes shape while it is typed or said. What it would make is worked out here, by this device alone
+/// and from the words alone: the same words always give the same thing, so nothing flickers, and half a word
+/// or half a sentence shows what it is on the way to. What is guessed is written out in grey, and Enter makes
+/// exactly what is shown. Nothing that forms has rights, is in the ledger, or can be pressed.
+namespace heme
+
+/// What words would make: the thing, the words as they were read, which are often a little more than was typed,
+/// and which of them mean nothing here. `open` says that the last of those isn't finished.
+pub struct Sketch { made: Made, words: str, left: Vec<str>, open: bool, asks: str }
+
+/// A picture of a wish that isn't finished.
+pub struct Forming {
+    live: LiveWidget
+    /// The kept widget it would change, or "", and what would be different.
+    base: str, rows: Vec<Line>
+    /// The line that makes it, which is what Enter takes.
+    whole: str, left: Vec<str>, open: bool
+    /// What it does, in a sentence, and what has to be said before it can be made.
+    say: str, asks: str
+    /// It came from a voice and not from the line.
+    heard: bool
+    /// A model works on the wish. What was understood here stays in sight until it answers.
+    held: bool
+}
+
+// Reading half a sentence
+
+const FORM_KINDS: str = "clock|timer|stopwatch|countdown|calendar|calculator|weather|forecast|counter|currency|converter|reminder|notes|pomodoro|habit tracker|mood log|goal|shopping list|to-do list|world clock|headlines|snake|game of life|breathing exercise|random picker|tip calculator|dice"
+/// What follows a number. Two letters are enough for a time, which is what most numbers are.
+const FORM_TIMES: str = "minutes|seconds|hours"
+const FORM_UNITS: str = "minutes|seconds|hours|dollars|euros|pounds|dirhams|miles|kilometers|celsius|fahrenheit|inches|glasses|pages|steps|people|percent|days|january|february|march|april|june|july|august|september|october|november|december"
+const FORM_FEASTS: str = "christmas|christmas eve|halloween|new year|new year's eve|valentine's day|january|february|march|april|june|july|august|september|october|november|december"
+const FORM_MEASURES: str = "miles|kilometers|pounds|kilograms|fahrenheit|celsius|inches|centimeters|meters|feet|litres|gallons|ounces|grams"
+const FORM_MONEY: str = "dollars|euros|pounds|dirhams|riyals|yen|yuan|rupees|francs|shekels|zloty|ringgit"
+/// Words that lead to something and mean nothing by themselves. Half of one isn't worth a word.
+const FORM_LINKS: str = "with without called named titled for and in at to from the that which showing using until than into on of an a as so then also but plus please not no or my me"
+
+/// Where the last `n` words of `s` begin, or its length when it has fewer.
+fn form_tail(s: str, n: u64) -> u64 {
+    let i = s.len()
+    let left = n
+    while i > 0 {
+        i -= 1
+        if s.byte(i) == ' ' {
+            left -= 1
+            if left == 0 { return i + 1 }
+        }
+    }
+    if left == 1 { 0 } else { s.len() }
+}
+
+fn form_last(s: str) -> str { lower(s[form_tail(s, 1)..s.len()]) }
+
+/// Whether nothing was asked for yet: only words such as "I want a big red".
+fn form_only_begun(before: str) -> bool {
+    let .Some(r) = ask_read(before) else { return true }
+    let _ = ask_wishes(mut r)
+    for c in ASK_PAINT.split(" ") { let _ = r.take(c) }
+    r.empty()
+}
+
+/// Which words could come after `before`. An entry with several ways to say it is written with "/".
+fn form_vocabulary(before: str, now: str, files: Vec<File>) -> Vec<str> {
+    let out: Vec<str> = []
+    let prev = form_last(before)
+    // What comes after these is a name, and a name is the person's own.
+    if ask_listed("called named titled", prev) { return out }
+    if ask_number_word(prev) != "" { return FORM_UNITS.split("|") }
+    let src = now.clone()
+    if now == "" && before != "" {
+        let left: Vec<str> = []
+        if make_partly(before, "", files, mut left) is .Some(m) { src = m.source.clone() }
+    }
+    if src == "" {
+        let .Some(r) = ask_read(before) else { return FORM_KINDS.split("|") }
+        if r.has("what|what's|whats") { return ["time", "weather", "temperature"] }
+        if form_only_begun(before) { return FORM_KINDS.split("|") }
+        if ask_currencies(mut r).len() == 1 { return FORM_MONEY.split("|") }
+        if ask_units_in(mut r).len() == 1 { return FORM_MEASURES.split("|") }
+        return out
+    }
+    // On a list anything may stand, so nothing is known better than the person knows it.
+    if ask_value_of(src, "items") != "" || ask_value_of(src, "habits") != "" { return out }
+    out = ["called", "bigger", "smaller", "wider", "taller"]
+    for c in "red green yellow orange".split(" ") { out.push(c.clone()) }
+    if ask_value_of(src, "seconds") != "" { out.push("seconds"); out.push("without") }
+    if ask_value_of(src, "hours24") != "" { out.push("hours") }
+    if ask_value_of(src, "unit") == "\"celsius\"" || ask_value_of(src, "unit") == "\"fahrenheit\"" { out.push("fahrenheit"); out.push("celsius") }
+    if ask_value_of(src, "monday") != "" { out.push("sunday"); out.push("monday") }
+    if ask_value_of(src, "have") != "" { for m in FORM_MONEY.split("|") { out.push(m.clone()) } }
+    if ask_numeric(src, "length") { out.push("timer") }
+    if ask_numeric(src, "day") && ask_numeric(src, "month") { for f in FORM_FEASTS.split("|") { out.push(f.clone()) } }
+    if ask_value_of(src, "hours24") != "" || ask_value_of(src, "homelat") != "" {
+        for row in ASK_CITIES.split("\n") {
+            let f = row.split("|")
+            if f.len() > 1 { out.push(f[1].clone()) }
+        }
+    }
+    out
+}
+
+/// The rest of the word being typed, when only one word can be meant. Three letters are the least, since two
+/// begin too many words.
+fn form_word(words: str, now: str, files: Vec<File>) -> str {
+    if words.ends_with(" ") || !is_plain(words) { return "" }
+    let from = form_tail(words, 1)
+    let last = form_last(words)
+    let before = words[0..from].trim()
+    // "not" may become "note milk", and "cle" the command clear: those are told apart when they are finished.
+    if before == "" && now == "" { for c in "$COMMANDS note remember tidy delete change read send forward follow".split(" ") { if c.starts_with(last) { return "" } } }
+    if ask_number_word(form_last(before)) != "" && last.len() == 2 {
+        for u in FORM_TIMES.split("|") { if u.starts_with(last) { return u[2..u.len()].clone() } }
+        return ""
+    }
+    let all = form_vocabulary(before, now, files)
+    for back in [3u64, 2, 1] {
+        let at = form_tail(words, back)
+        if at >= words.len() { continue }
+        let tail = lower(words[at..words.len()])
+        if tail.len() < 3 { continue }
+        let found = ""
+        let several = false
+        for entry in all {
+            let best = ""
+            for way in entry.split("/") {
+                if way == tail { return "" }
+                if way.starts_with(tail) && (best == "" || way.len() < best.len()) { best = way.clone() }
+            }
+            if best == "" || best == found { continue }
+            // "christmas" goes before "christmas eve", which is still to come.
+            if found == "" || found.starts_with(best) { found = move best } else if !best.starts_with(found) { several = true }
+        }
+        if several { return "" }
+        if found != "" { return found[tail.len()..found.len()].clone() }
+    }
+    ""
+}
+
+fn form_number_last(words: str) -> bool {
+    let last = form_last(words.trim_end())
+    ask_number_word(last) != "" || last.contains(":") && last.len() < 6 && ask_all_digits(last.replace(":", ""))
+}
+
+/// How a sentence that makes nothing yet could go on, the likeliest first.
+fn form_next(words: str, now: str, files: Vec<File>) -> Vec<str> {
+    let out: Vec<str> = []
+    let sp = if words.ends_with(" ") { "" } else { " " }
+    let line = words.trim_end()
+    let last = form_last(line)
+    let prev = form_last(line[0..form_tail(line, 1)].trim_end())
+    if last.contains(":") && form_number_last(line) && sp != "" {
+        // Half a time of day.
+        let minutes = last.len() - 1 - (last.find(":") ?? 0)
+        if minutes == 0 { out.push("00") } else if minutes == 1 { out.push("0") }
+    } else if form_number_last(line) {
+        if ask_numeric(now, "length") || ask_numeric(now, "work") { out.push("${sp}minutes") }
+        else if ask_listed("to until till on", prev) { out.push("${sp}december") }
+        else if prev == "at" || ask_listed("goal target", prev) || prev == "of" && lower(line).contains("goal") {}
+        else if prev == "roll" || prev == "throw" { out.push("${sp}dice") }
+        // A number alone can become anything.
+        else if prev == "" && now == "" {}
+        else if last == "12" || last == "24" { out.push("${sp}hours"); out.push("${sp}minutes") }
+        else { out.push("${sp}minutes") }
+    }
+    let .Some(r) = ask_read(words) else { return out }
+    let timed = r.clone()
+    if now == "" && r.has("remind|reminder|alarm|wake") && timed.duration() is .None && timed.time_of_day() is .None {
+        if last == "in" { out.push("${sp}10 minutes") } else if last == "at" { out.push("${sp}9:00") } else { out.push("${sp}in 10 minutes") }
+    }
+    if now == "" && !form_number_last(line) {
+        let money = r.clone()
+        let codes = ask_currencies(mut money)
+        let into = if last == "in" || last == "to" || last == "into" { sp.clone() } else { "${sp}in " }
+        if codes.len() == 1 { out.push("$into${if codes[0] == "USD" { "euros" } else { "dollars" }}") }
+        let units = r.clone()
+        let one = ask_units_in(mut units)
+        // "a c" isn't about celsius yet, "20 c" is.
+        let clear = units.number() != ""
+        for w in units.words { if w.used && w.low.len() > 1 { clear = true } }
+        if one.len() == 1 && clear {
+            let pairs = ["miles|km", "pounds|kg", "fahrenheit|celsius", "inches|cm", "feet|meters", "gallons|litres", "ounces|grams", "mph|km/h"]
+            let i = ask_small_number(one[0][0..1])
+            if i < pairs.len() { out.push("$into${if one[0].ends_with("a") { pairs[i].split("|")[0].clone() } else { pairs[i].split("|")[1].clone() }}") }
+        }
+        if last == "roll" { out.push("${sp}dice") }
+        if words.len() >= 3 { for s in starters() { if s.len() > words.len() && lower(s).starts_with(lower(words)) { out.push(s[words.len()..s.len()].clone()); break } } }
+    }
+    out
+}
+
+/// Half a word that is on its way to one that is known isn't something nobody understands.
+fn form_harmless(word: str) -> bool {
+    if word.len() < 3 { return true }
+    for w in FORM_LINKS.split(" ") { if w.starts_with(word) { return true } }
+    for l in ASK_KINDS.split("\n") { for f in l.split(";") { for p in f.split("|") { for w in p.split(" ") { if w.len() > word.len() && w.starts_with(word) { return true } } } } }
+    for w in ASK_FILLER.split(" ") { if w.starts_with(word) { return true } }
+    false
+}
+
+/// What `words` would make so far, or change in `now`. The best reading comes first: the words themselves, with
+/// the last one finished; the words without half a word; the words with what they still need; and at last what
+/// is understood of them.
+pub fn sketch(words: str, now: str, files: Vec<File>) -> Option<Sketch> {
+    if words.trim() == "" || words.len() > 400 { return .None }
+    // Days to count are likelier to come than things to count.
+    if now == "" && words.trim().len() > 3 && "how many days".starts_with(lower(words.trim())) && !lower(words).contains("days") { return .None }
+    let rest = form_word(words, now, files)
+    let all = "$words$rest"
+    let last = form_last(words)
+    let cut = form_tail(words, 1)
+    let half = rest == "" && last != "" && cut > 0
+    // "for 10" is on its way to "for 10 minutes", even where "10" alone could be a name.
+    let number = rest == "" && form_number_last(words)
+    // "days until" would be the new year, but says that a day is coming.
+    if now == "" && ask_listed("until till", form_last(words.trim_end())) { for x in form_next(words, now, files) { if make_offline("$words$x", now, files) is .Some(m) { return .Some(Sketch { made: m, words: "$words$x", left: [], open: false, asks: "" }) } } }
+    let day = if now == "" { day_wanted(words) } else { "" }
+    if !number && day != "it" {
+        if make_offline(all, now, files) is .Some(m) {
+            // The first letters of a name aren't a name yet.
+            if half && (last.len() < 3 || ask_value_of(m.source, "goal") != "" && form_harmless(last)) {
+                let named = form_count(m.source, last)
+                if make_offline(words[0..cut], now, files) is .Some(b) { if form_count(b.source, last) < named { return .Some(Sketch { made: b, words: all, left: [], open: false, asks: "" }) } }
+                else if now != "" && named > form_count(now, last) { return .None }
+            }
+            return .Some(Sketch { made: m, words: all, left: [], open: false, asks: "" })
+        }
+        if half && form_harmless(last) { if sketch(words[0..cut].clone(), now, files) is .Some(b) { if b.left.len() == 0 { return .Some(b.clone()) } } }
+    }
+    for x in form_next(all, now, files) { if make_offline("$all$x", now, files) is .Some(m) { return .Some(Sketch { made: m, words: "$all$x", left: [], open: false, asks: "" }) } }
+    if day != "" {
+        // Any day will do for the picture, which stays without one until it is said.
+        let on = if ask_listed("on until till", form_last(words.trim_end())) || day == "it" { "${words.trim_end()} " } else { "${words.trim_end()} on " }
+        if make_offline("${on}1 january", now, files) is .Some(m) { return .Some(Sketch { made: m, words: on, left: [], open: false, asks: if day == "it" { "Until which day? Such as Christmas or 1 May" } else { "Which day? Such as 1 September" } }) }
+    }
+    if number { if make_offline(words, now, files) is .Some(m) { return .Some(Sketch { made: m, words: words.clone(), left: [], open: false, asks: "" }) } }
+    let left: Vec<str> = []
+    let .Some(m) = make_partly(all, now, files, mut left) else { return .None }
+    let open = half && left.len() > 0
+    if open {
+        open = lower(left[left.len() - 1]) == last
+        if open && form_harmless(last) {
+            let _ = left.remove(left.len() - 1) ?? ""
+            open = false
+        }
+    }
+    while left.len() > 0 && ask_listed(FORM_LINKS, lower(left[left.len() - 1])) { let _ = left.remove(left.len() - 1) ?? "" }
+    .Some(Sketch { made: m, words: all, left, open, asks: "" })
+}
+
+/// How many texts of a source end with `word`.
+fn form_count(src: str, word: str) -> u64 { lower(src).split("$word\"").len() }
+
+/// Words in quotes, one after the other.
+fn quoted_words(xs: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for x in xs { out.push(clipped(x, 20)) }
+    "“${std.text.join(out, " ")}”"
+}
+
+// On the glass
+
+/// What a line is about when it makes or changes something: the words, and the widget it changes or "".
+fn Desk.wish_in(d: Desk, line: str) -> Option<(str, str)> {
+    if line.trim() == "" || line.contains("/#") { return .None }
+    match d.meaning(line) {
+        .Make => if intent(line, d.computers(), d.far_id(), []) is .Deed { .. } { .None } else { .Some((line.clone(), "")) }
+        .Change => {
+            let (name, what) = d.change_of(line)
+            if what.trim() == "" || name == "" { .None } else { .Some((what, name)) }
+        }
+        _ => .None
+    }
+}
+
+/// Ways to speak of the thing that is there: "make it bigger".
+const FORM_IT: str = "please make it|can you make it|could you make it|make it|make this|make that|i want it|i want it to be|it should be|can it be|could it be|show it|give it"
+
+/// A change that isn't said with the word "change": "make it bigger", "make the timer 10 minutes", or only
+/// "bigger" right after something was made. The widget, and what to change, which is the end of the line.
+fn Desk.changes(d: Desk, line: str) -> Option<(str, str)> {
+    let low = lower(line)
+    if low.starts_with("make the ") {
+        let after = line[9..line.len()].clone()
+        let end = after.find(" ") ?? after.len()
+        let name = lower(after[0..end])
+        if end + 1 >= after.len() || !(d.has_widget(name) || d.is_draft(name)) { return .None }
+        return .Some((name, after[end + 1..after.len()].clone()))
+    }
+    let about = d.about()
+    if about == "" { return .None }
+    let cut: u64 = 0
+    for way in FORM_IT.split("|") { if low.len() > way.len() + 1 && low.starts_with("$way ") { cut = larger(cut, way.len() + 1) } }
+    if cut > 0 { return .Some((about, line[cut..line.len()].clone())) }
+    // Without any such word only what is short, makes nothing new, and is understood whole.
+    if low.len() < 3 || shell_words(low).len() > 5 { return .None }
+    let src = d.source_of(about)
+    // Half a word stands for the whole one: "bigg".
+    let all = "$line${form_word(line, src, d.store.files)}"
+    if src == "" || make_offline(all, src, d.store.files) is .None { return .None }
+    let new = make_offline(line, "", d.store.files)
+    let same = d.glass.focus == about && ask_numeric(src, "length")
+    let bare = if ask_read(line) is .Some(r) { !r.has("timer|alarm|countdown") && r.duration() is .Some(_) } else { false }
+    if new is .None || same && bare { .Some((about, line.clone())) } else { .None }
+}
+
+/// What a change changes. Where it is written anew, a sentence tells more than the lines of its source.
+fn form_rows(now: str, m: Made) -> Vec<Line> {
+    let rows = differences_in(now, m.source, 5)
+    let vague = false
+    for l in rows { if l.tone == 1 { vague = true } }
+    if !vague { return rows }
+    let out: Vec<Line> = [Line { text: clipped(m.say, 60), tone: 0 }]
+    for l in rows { if l.tone != 1 && l.text.contains("→") == false { out.push(l.clone()) } }
+    out
+}
+
+/// The picture of a sketch, when it runs.
+fn Desk.formed_of(d: Desk, s: Sketch, target: str, now: str) -> Option<Forming> {
+    let name = if target != "" { target.clone() } else if s.made.path.starts_with("widgets/") { s.made.path[8..s.made.path.len()].clone() } else { return .None }
+    let (w, _, _) = read_widget(name, s.made.source, false)
+    let .Some(good) = move w else { return .None }
+    if good.runs != "" || good.plugin { return .None }
+    let state = if d.live_at(target) is .Some(i) { d.glass.live[i].w.state() } else { "" }
+    if trial(good.clone(), d.env(), d.glass.plugins, state) != "" { return .None }
+    .Some(Forming {
+        live: revive(name, s.made.source, move good, state, d.now), base: target.clone(), rows: if target == "" { [] } else { form_rows(now, s.made) }
+        whole: s.words.clone(), left: s.left.clone(), open: s.open, say: s.made.say.clone(), asks: s.asks.clone(), heard: false, held: false
+    })
+}
+
+/// The source that a change begins with: what the draft of that name has, or the kept widget, or "".
+fn Desk.source_of(d: Desk, name: str) -> str {
+    if name == "" { return "" }
+    if d.glass.draft is .Some(m) { if m.live.name == name { return m.live.source.clone() } }
+    if file_at(d.store.files, "widgets/$name") is .Some(f) { f.text.clone() } else { "" }
+}
+
+/// Works out again what the line would make, or what somebody is saying.
+fn Desk.form(mut d: Desk) {
+    if d.glass.making is .Some(_) {
+        if d.glass.forming is .Some(f) { if !f.held { d.glass.forming = .None } }
+        return
+    }
+    let heard = d.glass.line == ""
+    let line = if heard { d.hearing_wish() } else { d.glass.line.clone() }
+    // The name of an offer stands for what it does.
+    let named = d.next_line(line)
+    if named != "" { line = move named }
+    // With the cursor inside the line its last word is finished.
+    if !heard && d.glass.back != 0 { line.push(" ") }
+    let key = if heard && line != "" { "said $line" } else { line.clone() }
+    let held = if d.glass.forming is .Some(f) { f.held } else { false }
+    if d.glass.formed == key && !held { return }
+    d.glass.formed = move key
+    let had = std.mem.replace(mut d.glass.forming, .None)
+    if d.space != 0 || d.over != .None || d.tiny() || d.glass.draft is .Some(_) { return }
+    // A sentence that asks Heme for something, such as "help", makes nothing.
+    if d.plain(line) != .None || d.easy_wish(line) != "" { return }
+    let .Some((words, target)) = d.wish_in(line) else { return }
+    let now = d.source_of(target)
+    if target != "" && now == "" { return }
+    if target != "" && !d.is_draft(target) && change_late(words, now, d.store.files) { return }
+    let .Some(s) = sketch(words, now, d.store.files) else { return }
+    let whole = "${line[0..line.len() - words.len()]}${s.words}"
+    // The same thing keeps its picture, so that a letter more or less doesn't blink.
+    if move had is .Some(f) {
+        if f.live.source == s.made.source && f.base == target {
+            f.whole = move whole
+            f.left = s.left.clone()
+            f.open = s.open
+            f.asks = s.asks.clone()
+            f.heard = heard
+            f.held = false
+            d.glass.forming = .Some(move f)
+            return
+        }
+    }
+    if d.formed_of(s, target, now) is .Some(f) { d.glass.forming = .Some(Forming { heard, whole, ..f }) }
+}
+
+/// Keeps what is understood of a wish in sight while a model works on it.
+fn Desk.hold_sketch(mut d: Desk, words: str, target: str, now: str) {
+    d.glass.forming = .None
+    if d.space != 0 || d.over != .None || d.tiny() || d.is_draft(target) { return }
+    let .Some(s) = sketch("$words ", now, d.store.files) else { return }
+    if d.formed_of(s, target, now) is .Some(f) { d.glass.forming = .Some(Forming { held: true, ..f }) }
+}
+
+/// The line as Enter takes it: the one that makes what is on the screen.
+pub fn Desk.whole_line(mut d: Desk) -> str {
+    d.form()
+    let next = d.next_rest()
+    if next != "" { return "${d.glass.line}$next" }
+    if d.glass.forming is .Some(f) { if !f.heard && !f.held { return if f.asks != "" { f.whole.clone() } else { f.whole.trim_end() } } }
+    d.glass.line.clone()
+}
+
+/// Whether the wish lacks something that only the person knows.
+fn Desk.asks_first(d: Desk) -> bool { if d.glass.forming is .Some(f) { !f.heard && !f.held && f.asks != "" } else { false } }
+
+/// What is written behind the line in another colour, and whether Enter takes it too. The rest of a wish that
+/// needs it is made with it; what only could follow is there for Tab.
+pub fn Desk.goes_on(d: Desk) -> (str, bool) {
+    if d.glass.back != 0 || d.glass.line.len() < 3 || !is_plain(d.glass.line) { return ("", false) }
+    let n = d.glass.line.len()
+    if d.next_rest() != "" { return (d.next_rest(), true) }
+    if d.glass.forming is .Some(f) { if !f.heard && !f.held && f.whole.len() > n && f.whole.starts_with(d.glass.line) { return (f.whole[n..f.whole.len()].clone(), true) } }
+    if d.glass.line.starts_with("change ") { return ("", false) }
+    let all = d.guess()
+    // A file or a command has no place in a wish.
+    if d.glass.forming is .Some(_) && !starters().contains(all) { return ("", false) }
+    if all.len() <= d.glass.line.len() + 1 || !is_plain(all) || !lower(all).starts_with(lower(d.glass.line)) { ("", false) } else { (all[d.glass.line.len()..all.len()].clone(), false) }
+}
+
+/// The model that a question goes to, by the device it runs on, or "" when there is none.
+pub fn Desk.model_name(d: Desk) -> str {
+    match d.brain() {
+        .Some(p) => if p == "" { "the AI here" } else { "the AI on ${clipped(d.peer_name(p), 24)}" }
+        .None => ""
+    }
+}
+
+/// What Enter does with a wish, and who does it.
+fn Desk.wish_does(d: Desk, words: str, target: str) -> str {
+    let model = d.model_name()
+    let ask = "Enter asks $model"
+    if d.glass.forming is .Some(f) {
+        if f.asks != "" { return "" }
+        let target = f.base.clone()
+        if target != "" && f.rows.len() == 0 { return "It is like that already" }
+        if f.left.len() == 0 { return if target != "" { "Enter changes $target here, at once" } else { "Enter makes it here, at once" } }
+        if model != "" { return ask }
+        return if f.left.len() == 1 { "Enter does it without ${quoted_words(f.left)}" } else { "Enter does the rest here" }
+    }
+    if model != "" { return ask }
+    if target == "" && engine_made(words, d.store.files) is .Some(_) { return "Enter makes it here, at once" }
+    // The first words of anything mean nothing yet.
+    if shell_words(words).len() < 3 { "" } else { "I can't make this by myself yet" }
+}
+
+/// What Enter does with the line as it is now.
+pub fn Desk.enter_does(d: Desk) -> str {
+    let line = d.glass.line.clone()
+    match d.plain(line) {
+        .None => {}
+        .Show { .. } | .Past | .Devices => return "Enter shows it"
+        .Away { .. } => return "Enter puts it away"
+        .Delete { .. } => return "Enter deletes it, and undo brings it back"
+        .Undo => return "Enter undoes the last thing"
+        .Help => return "Enter shows what you can do"
+    }
+    match d.meaning(line) {
+        .Nothing => ""
+        .Plugin => "Enter asks your plugin"
+        .Quiet | .Shell => "Enter runs this command"
+        .Agent => if d.model_name() == "" { "Enter gives this to the agent here" } else { "Enter gives this to the agent and ${d.model_name()}" }
+        .Change => {
+            let (name, what) = d.change_of(line)
+            if what == "" { "Enter chooses it" } else { d.wish_does(what, name) }
+        }
+        .Make => if intent(line, d.computers(), d.far_id(), []) is .Deed { .. } { "Enter does it" } else { d.wish_does(line, "") }
+    }
+}
+
+/// How something that forms is laid out. `r` is in screen cells, the others count from its corner. Something
+/// that changes shows the kept one beside it, where both have room.
+struct FormShape { r: Rect, old: Rect, new: Rect, rows: u64, says: u64 }
+
+fn Desk.form_shape(d: Desk) -> Option<FormShape> {
+    let .Some(f) = d.glass.forming else { return .None }
+    let a = d.glass_area()
+    if f.heard { if d.voice_place() is .Some(v) {
+        // It forms above the voice, where the words are.
+        let (w, h) = wanted(f.live.w)
+        let wide = smaller(larger(w, 34), a.w)
+        let foot = if f.rows.len() == 0 { 0u64 } else { f.rows.len() + 1 }
+        // And above the prompt, while that stands in the middle of an empty screen.
+        let floor_ = if d.front() is .Some(y) { smaller(v.y, less(y, 1)) } else { v.y }
+        let tall = smaller(h + foot, less(floor_, a.y))
+        if tall < 4 { return .None }
+        let rows = if foot > 0 && tall > foot + 4 { f.rows.len() } else { 0 }
+        let r = Rect { x: (a.w - wide) / 2, y: floor_ - tall, w: wide, h: tall }
+        return .Some(FormShape { r, old: Rect { x: 0, y: 0, w: 0, h: 0 }, new: Rect { x: 2, y: 1, w: less(wide, 4), h: less(tall, 2 + (if rows == 0 { 0 } else { rows + 1 })) }, rows, says: 0 })
+    } }
+    let (w, h) = wanted(f.live.w)
+    let none = Rect { x: 0, y: 0, w: 0, h: 0 }
+    // What it says at its foot needs some room as well.
+    let wide = larger(w, 34)
+    if f.base == "" {
+        // What it will do, in a sentence, where there is room for it.
+        let room = if d.front() is .Some(y) { less(a.y + a.h, y + 2) } else { a.h }
+        let says = smaller(wrap(f.say, less(smaller(wide, a.w), 5)).len(), 2)
+        if h + says > room { says = 0 }
+        h += says
+        let r = if d.front() is .Some(y) { Rect { x: (a.w - smaller(wide, a.w)) / 2, y: y + 2, w: smaller(wide, a.w), h: smaller(h, less(a.y + a.h, y + 2)) } }
+            // While a model works its steps stand above the prompt, so this goes up, where the draft will be.
+            else if d.narrow() && f.held { Rect { x: 0, y: a.y, w: a.w, h: smaller(h, a.h) } }
+            else if d.narrow() { Rect { x: 0, y: less(a.y + a.h, h), w: a.w, h: smaller(h, a.h) } }
+            else {
+                let at = d.new_spot("", wide, h, gets_better(f.live.w))
+                Rect { y: at.y + a.y, ..at }
+            }
+        return .Some(FormShape { r, old: none, new: Rect { x: 2, y: 1, w: less(r.w, 4), h: less(r.h, 2 + says) }, rows: 0, says })
+    }
+    let (ow, oh) = if d.live_at(f.base) is .Some(i) { if d.on_glass(f.base) { (d.glass.live[i].pic.w, d.glass.live[i].pic.h) } else { (0u64, 0u64) } } else { (0u64, 0u64) }
+    let n = f.rows.len()
+    let nw = less(w, 4)
+    let nh = less(h, 2)
+    let foot = if n == 0 { 0u64 } else { n + 1 }
+    let pics = larger(oh, nh)
+    let both = ow > 0 && ow + nw + 7 <= a.w && pics + foot + 3 <= a.h
+    let rw = smaller(if both { ow + nw + 7 } else if d.narrow() { a.w } else { larger(wide, 40) }, a.w)
+    let rh = smaller(if both { pics + foot + 3 } else { nh + foot + 2 }, a.h)
+    let at = if d.narrow() { Rect { x: 0, y: if f.held { 0 } else { less(a.h, rh) }, w: rw, h: rh } }
+        else if d.place_of(f.base) is .Some(p) { clamp_in(Rect { x: p.x, y: p.y, w: rw, h: rh }, a.w, a.h) }
+        else { free_spot(d.others_of(""), rw, rh, a.w, a.h) }
+    let r = Rect { y: at.y + a.y, ..at }
+    let rows = smaller(n, less(r.h, 6))
+    if both { return .Some(FormShape { r, old: Rect { x: 2, y: 2, w: ow, h: oh }, new: Rect { x: ow + 5, y: 2, w: nw, h: nh }, rows, says: 0 }) }
+    .Some(FormShape { r, old: none, new: Rect { x: 2, y: 1, w: less(rw, 4), h: less(r.h, 2 + (if rows == 0 { 0 } else { rows + 1 })) }, rows, says: 0 })
+}
+
+/// Where it forms: under the prompt in the middle, above the prompt at the foot, or in place of what it changes.
+pub fn Desk.forming_at(d: Desk) -> Option<Rect> { if d.form_shape() is .Some(s) { .Some(s.r) } else { .None } }
+
+/// The words on the lower edge: what isn't known here, and who would make it. The longest that fits.
+fn Desk.form_foot(d: Desk, w: u64) -> (str, u32) {
+    let .Some(f) = d.glass.forming else { return ("", 1) }
+    if f.held { return ("${d.model_name()} works on it", 5) }
+    if f.asks != "" { return ("", 6) }
+    let known: Vec<str> = f.left.clone()
+    if f.open { let _ = known.remove(less(known.len(), 1)) ?? "" }
+    let model = d.model_name()
+    let does = if f.heard { if f.left.len() == 0 { "made here, at once" } else if model != "" { "$model makes it" } else { "made without ${quoted_words(f.left)}" } } else { d.enter_does() }
+    // On a narrow screen the row under the prompt, right below, says the same.
+    if known.len() == 0 { return (if d.narrow() && !f.heard && !d.by_finger() { "" } else { does }, 1) }
+    let unknown = "I don't know ${quoted_words(known)}"
+    let all = "$unknown   $does"
+    if columns(all) <= w && model != "" { return (all, 6) }
+    if model == "" || columns(does) > w { (unknown, 6) } else { (does, 6) }
+}
+
+/// The wish while it is typed. It is drawn without rights, like a draft.
+fn Desk.draw_forming(mut d: Desk, t: Theme) {
+    let .Some(s) = d.form_shape() else { return }
+    if s.r.w < 6 || s.r.h < 3 { return }
+    let env = d.env()
+    let (foot, tone_) = d.form_foot(less(s.r.w, 6))
+    let taken = std.mem.replace(mut d.glass.forming, .None)
+    let .Some(f) = move taken else { return }
+    picture(mut f.live, s.new.w, s.new.h, false, t, env, [], d.glass.plugins)
+    let g = Grid.new(s.r.w, s.r.h)
+    let whole = Rect { x: 0, y: 0, w: s.r.w, h: s.r.h }
+    let edge = mix(t.hot, t.bg, 8)
+    g.frame(whole, if f.base != "" { "${f.live.name} would change" } else { f.live.name.clone() }, edge, t.fg, t.panel)
+    if s.old.w > 0 {
+        if d.live_at(f.base) is .Some(i) {
+            let n = g.art.len()
+            paste(mut g, d.glass.live[i].pic, s.old.x, s.old.y, 0, Rect { x: s.old.x, y: s.old.y, w: s.old.w, h: s.old.h })
+            // The one that is there now steps back.
+            for y in s.old.y..smaller(s.old.y + s.old.h, g.h) { for x in s.old.x..smaller(s.old.x + s.old.w, g.w) {
+                let c = g.cells[y * g.w + x]
+                g.cells[y * g.w + x] = Cell { ch: c.ch, fg: mix(c.fg, t.panel, 6), bg: mix(c.bg, t.panel, 6) }
+            } }
+            for k in n..g.art.len() {
+                g.art[k].fg = mix(g.art[k].fg, t.panel, 6)
+                g.art[k].bg = mix(g.art[k].bg, t.panel, 6)
+            }
+        }
+        let _ = g.text(s.old.x, 1, "now", t.dim, t.panel, s.old.w)
+        let _ = g.text(s.new.x, 1, "then", t.good, t.panel, s.new.w)
+        for y in 1..less(g.h, s.rows + 2) { g.put(s.new.x - 2, y, 0x2502, t.line, t.panel) }
+    }
+    if f.asks == "" { paste(mut g, f.live.pic, s.new.x, s.new.y, 0, Rect { x: s.new.x, y: s.new.y, w: s.new.w, h: s.new.h }) }
+    else {
+        // Without the day there is nothing true to show.
+        let cut = (f.asks.find("?") ?? 0) + 1
+        let mid = less(g.h, 2) / 2
+        g.text_aligned(2, mid, g.w - 4, f.asks[0..cut].clone(), .Auto, t.warn, t.panel)
+        g.text_aligned(2, mid + 1, g.w - 4, f.asks[cut..f.asks.len()].trim(), .Auto, t.dim, t.panel)
+    }
+    if s.says > 0 && f.asks == "" {
+        let lines = wrap(f.say, less(s.new.w, 1))
+        for k in 0..s.says { if k < lines.len() { let _ = g.text(3, g.h - 1 - s.says + k, lines[k], t.fg, t.panel, s.new.w) } }
+    }
+    if s.rows > 0 {
+        let top = g.h - 2 - s.rows
+        for x in 1..g.w - 1 { g.put(x, top, 0x2500, t.line, t.panel) }
+        for k in 0..s.rows { form_row(mut g, 2, top + 1 + k, g.w - 4, f.rows[k], t) }
+    }
+    if foot != "" && g.w > 12 { let _ = g.text(2, g.h - 1, " ${clipped(foot, less(g.w, 6))} ", tone(t, tone_), t.panel, g.w - 4) }
+    let a = d.glass_area()
+    paste(mut d.grid, g, s.r.x, s.r.y, 0, a)
+    d.glass.forming = .Some(move f)
+}
+
+/// One difference: what it was in grey, what it becomes in the colour of something new.
+fn form_row(mut g: Grid, x: u64, y: u64, w: u64, l: Line, t: Theme) {
+    let gap = l.text.find("  ") ?? 0
+    let to = l.text.find(" → ") ?? 0
+    if gap == 0 || to < gap || !is_plain(l.text) {
+        let _ = g.text(x, y, l.text, tone(t, l.tone), t.panel, w)
+        return
+    }
+    let n = g.text(x, y, l.text[0..gap], t.fg, t.panel, w)
+    n += g.text(x + n, y, l.text[gap..to], t.dim, t.panel, less(w, n))
+    n += g.text(x + n, y, " → ", t.dim, t.panel, less(w, n))
+    let _ = g.text(x + n, y, l.text[to + 5..l.text.len()], t.good, t.panel, less(w, n))
+}

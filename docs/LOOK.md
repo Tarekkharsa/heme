@@ -107,7 +107,15 @@ What nobody uses just now stands open on the ground, without a box. An edge show
 
 A wish **forms while it is typed** (`Desk.form`): what this device can make by itself is shown at once, before Enter. It has no
 rights, is not in the ledger, and can't be pressed. The dim rest of the line is what Tab would add, and the last row says what
-Enter would do.
+Enter would do, and who does it: this device, or the AI on which device. A wish that changes something shows what is different
+before Enter (`core/differs.blood`). When a wish lacks something, such as the day, Heme asks for it. When it can't be done, Heme
+says so in plain words and offers the nearest thing.
+
+**Next steps** (`core/nextsteps.blood`) stand as two or three buttons above the prompt after something was made. The kernel works
+them out without a model. They can be pressed, typed or said, and go away by themselves.
+
+**The AI at work** (`core/atwork.blood`) looks the same wherever it works: one strip with what it does now in everyday words, "stop",
+and "undo" when it is done. What it ran and touched, word for word, is behind "details".
 
 ### With a finger only
 

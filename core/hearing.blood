@@ -1,0 +1,142 @@
+/// Words while they are still being spoken. The device with ears writes down what it has so far, about once a
+/// second when it has nothing else to do, and answers a piece of sound with those words. They are only shown,
+/// and something forms from them. Nothing is done before the whole sentence is known, which is heard anew.
+namespace heme
+
+/// The words so far of recording `take`.
+pub struct Heard { take: u64, text: str }
+
+/// Longer than this for a few words helps nobody, and the ears are needed for the whole sentence.
+const HEAR_SOON_MS: u64 = 4000
+/// After it took longer than this, the ears are left alone for a while.
+const HEAR_SLOW_MS: u64 = 1500
+const HEAR_REST_MS: u64 = 60_000
+/// The beginning of a long speech isn't written down again and again.
+const HEAR_SOON_BYTES: u64 = 15 * VOICE_SECOND
+
+/// What came in of a recording that goes on, as a WAV file, when no piece is missing in between.
+fn Voice.so_far(v: Voice, from_: str, id: u64) -> Option<Vec<u8>> {
+    for t in v.takes {
+        if t.id != id || t.from_ != from_ { continue }
+        if t.last is .Some(_) || t.size == 0 || t.size > HEAR_SOON_BYTES { return .None }
+        let out = voice_wav_head(t.size, 16_000)
+        for seq in 0..t.parts.len() {
+            let there = false
+            for p in t.parts { if p.seq == seq { out.push_bytes(p.pcm); there = true } }
+            if !there { return .None }
+        }
+        return .Some(move out)
+    }
+    .None
+}
+
+/// Has the words so far written down for whoever talks. `ask` is what to answer, 0 for this device itself.
+/// False when now is no time for it.
+fn Desk.hear_soon(mut d: Desk, from_: str, take: u64, ask: u64) -> bool {
+    if d.puts_off() || d.now < d.far.soon_rests { return false }
+    for j in d.far.jobs { if j.work is .Ears | .CallEars | .EarsSoon { return false } }
+    let .Some(wav) = d.far.voice.so_far(from_, take) else { return false }
+    d.far_job(.EarsSoon, "ears", move wav, from_, ask, take, "")
+    let n = d.far.jobs.len()
+    d.far.jobs[n - 1].until = d.now + HEAR_SOON_MS
+    true
+}
+
+/// The rest came, or it took too long: the ears are free again. Whoever asked gets an answer without words.
+fn Desk.hear_soon_over(mut d: Desk, from_: str, take: u64) {
+    let over: Vec<FarJob> = []
+    for j in d.far.jobs { if j.work == .EarsSoon && (d.now >= j.until || j.peer == from_ && j.deed == take) { over.push(j.clone()) } }
+    for j in over {
+        if d.now >= j.until { d.far.soon_rests = d.now + HEAR_REST_MS }
+        if j.ask != 0 { d.link.answer(j.peer, j.ask, 200, "") }
+        d.far_end_job(j.id)
+    }
+}
+
+/// The ears are done with a beginning.
+fn Desk.heard_soon(mut d: Desk, j: FarJob, ok: bool, text: str) {
+    let took = less(d.now + HEAR_SOON_MS, j.until)
+    if !ok || took > HEAR_SLOW_MS { d.far.soon_rests = d.now + HEAR_REST_MS }
+    if j.ask != 0 { d.link.answer(j.peer, j.ask, 200, if ok { clipped(text, 1000) } else { "" }) }
+    else if ok { d.heard_so_far(j.deed, text) }
+}
+
+/// Whether recording `take` still waits for its words.
+fn Desk.hears_take(d: Desk, take: u64) -> bool {
+    if d.far.call.on {
+        let n = d.far.call.takes.len()
+        return n > 0 && d.far.call.takes[n - 1].id == take && d.far.call.takes[n - 1].words is .None
+    }
+    take == d.far.voice.take && d.far.voice.phase is .Listening | .Hearing
+}
+
+/// Words so far, from this device or another one. They are shown and never obeyed.
+fn Desk.heard_so_far(mut d: Desk, take: u64, text: str) {
+    if !d.hears_take(take) { return }
+    let words = voice_plain(text, 400)
+    if words == "" || voice_noise(words) { return }
+    d.far.heard = Heard { take, text: move words }
+    d.stale = true
+}
+
+/// What somebody says at this moment, or "".
+fn Desk.hearing(d: Desk) -> str { if d.far.heard.text != "" && d.hears_take(d.far.heard.take) { d.far.heard.text.clone() } else { "" } }
+
+fn Desk.hear_tick(mut d: Desk) {
+    d.hear_soon_over("", 0)
+    // Words don't stay longer than they are of use.
+    if d.far.heard.text != "" && d.hearing() == "" {
+        d.far.heard = Heard { take: 0, text: "" }
+        d.stale = true
+    }
+}
+
+/// What the words so far would make, as a line, or "". What would do something forms nothing.
+fn Desk.hearing_wish(d: Desk) -> str {
+    let said = d.hearing()
+    if said == "" { return "" }
+    match intent(said, d.computers(), d.far_id(), []) {
+        .Make { words } => words.clone()
+        .Unsure { .. } => if d.is_wish(said) { said } else { "" }
+        _ => ""
+    }
+}
+
+/// Whether this device understands the whole of a sentence as something to make or to change.
+fn Desk.is_wish(d: Desk, said: str) -> bool {
+    if d.changes(said) is .Some(_) { return true }
+    make_offline(said, "", d.store.files) is .Some(_) || day_wanted(said) != ""
+}
+
+/// What came of a spoken wish, in words that are true: made here, asked of a model, or not possible.
+fn Desk.wish_told(d: Desk) -> str {
+    if d.glass.making is .Some(_) { return "I asked ${d.model_name()} to make it. That takes a moment." }
+    let out: Vec<str> = []
+    for l in d.glass.answer { out.push(l.text.clone()) }
+    let said = std.text.join(out, " ")
+    if d.glass.draft is .Some(_) { return if said == "" { "Here it is. Press keep if you want it." } else { "$said Press keep if you want it." } }
+    if said != "" { return said }
+    if d.toast != "" { d.toast.clone() } else { "Done." }
+}
+
+/// A spoken line that is one of the offers. The voice gives no rights, so nothing is kept by it.
+fn Desk.far_next(mut d: Desk, said: str) -> bool {
+    // "Which day is that?" was asked, and this is the day.
+    let half = d.glass.line.clone()
+    if half.ends_with(" ") && day_wanted(half) != "" && make_offline("$half$said", "", d.store.files) is .Some(_) {
+        d.remote = true
+        d.submit("$half$said")
+        d.remote = false
+        d.far_answer(d.wish_told())
+        return true
+    }
+    let low = lower(said.trim()).replace(".", "").replace("!", "")
+    let hit: Option<NextUp> = .None
+    for s in d.next_now() { if hit is .None && lower(s.say) == low { hit = .Some(s.clone()) } }
+    let .Some(s) = hit else { return false }
+    d.remote = true
+    d.next_do(s)
+    d.remote = false
+    d.far_answer(d.wish_told())
+    true
+}

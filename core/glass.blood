@@ -289,9 +289,6 @@ pub struct Draft {
     trying: bool
 }
 
-/// A picture of a wish that isn't finished. It has no rights, isn't in the ledger, and nothing can press it.
-pub struct Forming { live: LiveWidget, base: str }
-
 pub struct Making { id: u64, words: str, now: str, target: str, tried: str, fault: str, round: u64 }
 
 pub const ROUNDS: u64 = 4
@@ -340,6 +337,8 @@ pub struct Glass {
     draft: Option<Draft>, making: Option<Making>
     /// What Enter would make of the line, shown while it is typed, and the line this was worked out for.
     forming: Option<Forming>, formed: str
+    /// What fits next, what an AI does just now, and what the last kept thing wrote.
+    next_up: NextSteps, errand: Option<Errand>, undoing: Undoing
     press: Option<Press>
     /// What a finger moved aside on a phone, to see what can be done with it.
     aside: Aside
@@ -355,7 +354,7 @@ pub struct Glass {
 pub fn Glass.new() -> Glass {
     Glass {
         live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, last: "", saying: .None
-        back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, forming: .None, formed: "", press: .None, aside: Aside { name: "", by: 0 }, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
+        back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, forming: .None, formed: "", next_up: NextSteps.new(), errand: .None, undoing: Undoing { from_: 0, to: 0 }, press: .None, aside: Aside { name: "", by: 0 }, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         moving: .None, steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
     }
@@ -852,6 +851,7 @@ fn trial(move w: Widget, env: Env, plugins: Vec<Widget>, state: str) -> str {
 /// `target` is the widget being changed, or "".
 pub fn Desk.propose(mut d: Desk, m: Made, target: str, words: str) -> str {
     d.sync()
+    let now_source = d.source_of(target)
     let line: u64 = 0
     let bad = ""
     let first: Option<Widget> = try { .Some(parse_widget(m.source)?) } catch { Mistake { line: l, why } => {
@@ -918,6 +918,10 @@ pub fn Desk.propose(mut d: Desk, m: Made, target: str, words: str) -> str {
     d.toast = ""
     d.glass.focus = name.clone()
     d.glass.answer = [Line { text: if m.say != "" { m.say.clone() } else { "Here is $name. Try it." }, tone: 0 }]
+    // What a model changed is told, not only shown.
+    let ours = !d.errand_is(.Make)
+    if !ours && now_source != "" { for l in differences_in(now_source, src, 4) { d.glass.answer.push(l.clone()) } }
+    d.offer(d.next_for(name, src, words, false, ours && target == ""), name)
     d.stale = true
     ""
 }
@@ -990,6 +994,7 @@ pub fn Desk.keep_draft(mut d: Desk) {
         return
     }
     let t = d.time()
+    let began = d.store.count()
     let name = m.live.name.clone()
     let dir = if m.live.w.plugin { "plugins" } else { "widgets" }
     let path = "$dir/$name"
@@ -1013,6 +1018,11 @@ pub fn Desk.keep_draft(mut d: Desk) {
     d.sync()
     d.settle_did(if m.live.w.plugin { "plugin" } else { "keep" })
     d.glass.answer = []
+    d.undoing_from(began)
+    if d.errand_is(.Make) { d.glass.errand = .None }
+    let next: Vec<NextUp> = [NextUp { say: "undo", line: "", does: .Undo }]
+    if !m.live.w.plugin { next = d.next_for(name, m.live.source, m.words, true, false) }
+    d.offer(move next, if m.live.w.plugin { "" } else { name })
     if m.live.w.plugin {
         d.glass.focus = ""
         d.say(if m.live.w.commands.len() > 0 { "kept. Type ${m.live.w.commands[0]} to use it." } else { "kept $name" })
@@ -1025,7 +1035,7 @@ pub fn Desk.keep_draft(mut d: Desk) {
         d.glass.focus = ""
         d.reveal(name)
     }
-    d.say("kept $name. Say undo to take it back.")
+    d.say("Kept. It is yours now.")
 }
 
 pub fn Desk.drop_draft(mut d: Desk) {
@@ -1033,7 +1043,9 @@ pub fn Desk.drop_draft(mut d: Desk) {
     d.glass.draft = .None
     d.glass.focus = ""
     d.glass.answer = []
-    d.say("dropped. Nothing was kept.")
+    if d.errand_is(.Make) { d.glass.errand = .None }
+    d.glass.next_up = NextSteps.new()
+    d.say("Dropped. Nothing was kept.")
 }
 
 /// The widget that "change" is about when it isn't named, or "".
@@ -1045,6 +1057,7 @@ pub fn Desk.about(d: Desk) -> str {
 /// What a line that starts with "change" is about, and what to change.
 fn Desk.change_of(d: Desk, line: str) -> (str, str) {
     let w = shell_words(line)
+    if w.len() > 0 && lower(w[0]) != "change" { if d.changes(line) is .Some(c) { return c } }
     if w.len() < 2 { return (d.about(), "") }
     let name = lower(w[1])
     if d.has_widget(name) || d.is_draft(name) { return (name, rest(line, 2)) }
@@ -1077,93 +1090,6 @@ pub fn Desk.prompt_at(d: Desk) -> Rect {
     }
     if d.paged() { return d.thumb_line() }
     Rect { x: 2, y: less(d.grid.h, 2), w: less(d.grid.w, 4), h: 1 }
-}
-
-/// Works out again what the line would make. Only what this device can make by itself, at once and always the
-/// same; a model may still make something better of it.
-fn Desk.form(mut d: Desk) {
-    if d.glass.formed == d.glass.line { return }
-    let line = d.glass.line.clone()
-    let was = std.mem.replace(mut d.glass.formed, line.clone())
-    // Between two words that make sense it stays what it was.
-    let on = was != "" && line.starts_with(was)
-    if !on { d.glass.forming = .None }
-    if line.trim() == "" || d.space != 0 || d.over != .None || d.tiny() || d.glass.draft is .Some(_) || d.glass.making is .Some(_) || line.len() > 400 || line.contains("/#") || d.plain(line) != .None {
-        d.glass.forming = .None
-        return
-    }
-    if d.easy_wish(line) != "" {
-        d.glass.forming = .None
-        return
-    }
-    let target = ""
-    let words = line.clone()
-    match d.meaning(line) {
-        .Make => { if intent(line, d.computers(), d.far_id(), []) is .Deed { .. } { d.glass.forming = .None; return } }
-        .Change => {
-            let (name, what) = d.change_of(line)
-            target = name.clone()
-            words = what.clone()
-        }
-        _ => {
-            d.glass.forming = .None
-            return
-        }
-    }
-    let now = if file_at(d.store.files, "widgets/$target") is .Some(f) { f.text.clone() } else { "" }
-    if target != "" && now == "" || words.trim() == "" { return }
-    // Half a wish shows what it would be when it goes on as expected.
-    let made = make_offline(words, now, d.store.files)
-    if made is .None && target == "" { let more = d.goes_on(); if more != "" { made = make_offline("$line$more", now, d.store.files) } }
-    let .Some(m) = move made else { return }
-    let name = if target != "" { target.clone() } else if m.path.starts_with("widgets/") { m.path[8..m.path.len()].clone() } else { return }
-    let (w, _, _) = read_widget(name, m.source, false)
-    let .Some(good) = move w else { return }
-    if good.runs != "" || good.plugin { return }
-    let state = if d.live_at(target) is .Some(i) { d.glass.live[i].w.state() } else { "" }
-    if trial(good.clone(), d.env(), d.glass.plugins, state) != "" { return }
-    d.glass.forming = .Some(Forming { live: revive(name, m.source, move good, state, d.now), base: target })
-}
-
-/// The rest of the line when it begins like something that is known, or "". It begins with the letter under the caret.
-pub fn Desk.goes_on(d: Desk) -> str {
-    if d.glass.back != 0 || d.glass.line.len() < 3 || !is_plain(d.glass.line) || d.glass.line.starts_with("change ") { return "" }
-    let all = d.guess()
-    if all.len() <= d.glass.line.len() + 1 || !is_plain(all) || !lower(all).starts_with(lower(d.glass.line)) { "" } else { all[d.glass.line.len()..all.len()].clone() }
-}
-
-/// Where it forms: under the prompt in the middle, above the prompt at the foot, or in place of what it changes.
-pub fn Desk.forming_at(d: Desk) -> Option<Rect> {
-    let .Some(f) = d.glass.forming else { return .None }
-    let a = d.glass_area()
-    let (w, h) = wanted(f.live.w)
-    let p = d.prompt_at()
-    if d.front() is .Some(y) { return .Some(Rect { x: (a.w - smaller(w, a.w)) / 2, y: y + 2, w: smaller(w, a.w), h: smaller(h, less(a.y + a.h, y + 2)) }) }
-    if d.narrow() { return .Some(Rect { x: 0, y: less(a.y + a.h, h), w: a.w, h: smaller(h, a.h) }) }
-    if d.place_of(f.base) is .Some(r) { return .Some(clamp_in(Rect { x: r.x, y: r.y + a.y, w, h }, a.w, a.y + a.h)) }
-    let r = d.new_spot("", w, h, gets_better(f.live.w))
-    .Some(Rect { y: r.y + a.y, ..r })
-}
-
-/// What Enter does with the line as it is now.
-pub fn Desk.enter_does(d: Desk) -> str {
-    let line = d.glass.line.clone()
-    match d.plain(line) {
-        .None => {}
-        .Show { .. } | .Past | .Devices => return "Enter shows it"
-        .Away { .. } => return "Enter puts it away"
-        .Delete { .. } => return "Enter deletes it, and undo brings it back"
-        .Undo => return "Enter undoes the last thing"
-        .Help => return "Enter shows what you can do"
-    }
-    match d.meaning(line) {
-        .Nothing => ""
-        .Plugin => "Enter asks your plugin"
-        .Quiet | .Shell => "Enter runs this command"
-        .Agent => "Enter gives this to the agent"
-        .Change => if d.change_of(line).1 == "" { "Enter chooses it" } else { "Enter changes ${d.change_of(line).0}" }
-        .Make => if intent(line, d.computers(), d.far_id(), []) is .Deed { .. } { "Enter does it" } else if d.brain() is .Some(_) { "Enter asks the model" } else { "Enter makes it" }
-    }
 }
 
 /// The words on the last row of a draft, and shorter ones for a very small screen.
@@ -1281,7 +1207,7 @@ fn Desk.answered(mut d: Desk, by: Asker, text: str) {
     d.stale = true
     // A body, here or on the device that lent its model, says so when the model's program failed.
     if text.starts_with("FAIL ") && by.kind != .Peer {
-        let why = "The model failed: ${guest_words(text[5..text.len()], 200)}"
+        let why = "The AI failed: ${guest_words(text[5..text.len()], 200)}"
         let maker = by.kind == .Maker
         d.answered(by, "")
         if maker { d.glass.answer = [Line { text: move why, tone: 4 }] } else { d.say(why) }
@@ -1305,39 +1231,59 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
     d.sync()
     d.go(0)
     d.glass.making = .None
+    if d.errand_is(.Make) { d.glass.errand = .None }
     d.glass.answer = []
-    let now = if file_at(d.store.files, "widgets/$target") is .Some(f) { f.text.clone() } else { "" }
-    if d.glass.draft is .Some(m) { if m.live.name == target { now = m.live.source.clone() } }
-    let easy = target == "" && starters().contains(words)
-    if !easy {
-        if d.brain() is .Some(peer) {
-            let text = maker_prompt(words, now, files_for(d.store.files, peer), d.glass.plugins, "", "")
-            let id = d.next_id_of()
-            if d.think(Asker { kind: .Maker, id, peer: "" }, text) {
-                d.glass.making = .Some(Making { id, words: words.clone(), now: move now, target: target.clone(), tried: "", fault: "", round: 1 })
-                return
-            }
-        }
+    let now = d.source_of(target)
+    // What this device understands whole it makes itself, at once: it is what the person saw forming.
+    let left: Vec<str> = []
+    if target != "" && !d.is_draft(target) && change_late(words, now, d.store.files) {
+        d.glass.answer = [Line { text: "This reminder is set already. Press × beside it, and say the new one: remind me to…", tone: 6 }]
+        return
     }
-    let made = make_offline(words, now, d.store.files)
+    let made = make_partly(words, now, d.store.files, mut left)
     if made is .None && target == "" { made = engine_made(words, d.store.files) }
+    // Only the person knows the day.
+    if (made is .None || left.len() > 0) && target == "" && day_wanted(words) != "" {
+        d.glass.answer = [Line { text: "Which day is that? Add it, such as 1 September.", tone: 6 }]
+        d.glass.line = if day_wanted(words) == "it" { "${words.trim_end()} " } else { "${words.trim_end()} on " }
+        return
+    }
+    if (made is .None || left.len() > 0) && d.make_asking(words, target) { return }
     let .Some(m) = move made else {
-        d.cannot(target)
+        d.cannot(words, target)
         return
     }
     let fault = d.propose(m, target, words)
     if fault != "" { d.glass.answer = [Line { text: "That didn't work. $fault", tone: 4 }] }
+    else if left.len() > 0 { d.glass.answer.push(Line { text: "I don't know ${quoted_words(left)}, so I left that out.", tone: 6 }) }
 }
 
-fn Desk.cannot(mut d: Desk, target: str) {
-    let out: Vec<Line> = [Line { text: "I can't make that without a model.", tone: 6 }]
-    if target != "" { out.push(Line { text: "You can change it by hand: edit widgets/$target", tone: 1 }) }
-    else {
-        let some = starters()
-        if some.len() > 0 { out.push(Line { text: "These work: ${std.text.join(some, ", ")}", tone: 1 }) }
-        out.push(Line { text: "Or join a device that has a model: circle", tone: 1 })
+/// Asks a model for a widget. False when there is none.
+pub fn Desk.make_asking(mut d: Desk, words: str, target: str) -> bool {
+    let .Some(peer) = d.brain() else { return false }
+    let now = d.source_of(target)
+    let text = maker_prompt(words, now, files_for(d.store.files, peer), d.glass.plugins, "", "")
+    let id = d.next_id_of()
+    if !d.think(Asker { kind: .Maker, id, peer: "" }, text) { return false }
+    d.hold_sketch(words, target, now)
+    d.glass.next_up = NextSteps.new()
+    d.errand_begins(.Make, words)
+    d.errand_step("Asks ${d.model_name()} for it", .Now, true, "")
+    d.glass.answer = []
+    d.glass.making = .Some(Making { id, words: words.clone(), now: move now, target: target.clone(), tried: "", fault: "", round: 1 })
+    true
+}
+
+/// Says plainly that it can't be done, and offers the nearest things that can.
+fn Desk.cannot(mut d: Desk, words: str, target: str) {
+    if target != "" {
+        d.glass.answer = [Line { text: "I can't change that by myself yet. These changes work:", tone: 6 }]
+        d.offer(d.next_for(target, d.source_of(target), words, false, false), target)
+        return
     }
-    d.glass.answer = move out
+    let (why, lines) = nearest(words)
+    d.glass.answer = [Line { text: why, tone: 6 }]
+    d.offer_lines(lines)
 }
 
 /// A widget around an engine, for "life" or "play snake".
@@ -1359,28 +1305,35 @@ fn Desk.made(mut d: Desk, reply: str) {
     let taken = std.mem.replace(mut d.glass.making, .None)
     let .Some(k) = move taken else { return }
     if reply.trim() == "" {
-        d.glass.answer = [Line { text: "The model didn't answer. Try again in a moment.", tone: 4 }]
+        d.glass.forming = .None
+        d.errand_ends("It didn't answer. Try again in a moment.", false, "")
         return
     }
     let fault = "there was no widget in the reply"
     if read_made(reply) is .Some(m) {
         fault = d.propose(m, k.target, k.words)
         d.log_note(if fault == "" { .Info } else { .Warn }, "maker", if fault == "" { "made it" } else { "made a mistake" }, [("round", log_num(k.round))])
-        if fault == "" { return }
+        if fault == "" {
+            d.errand_step("It sent something that works. It is yours when you keep it.", .Waits, true, "")
+            return
+        }
         k.tried = m.source.clone()
     }
     k.fault = move fault
+    d.errand_step("What it sent doesn't work yet", .Failed, true, k.fault)
     if k.round < ROUNDS {
         if d.brain() is .Some(peer) {
             let text = maker_prompt(k.words, k.now, files_for(d.store.files, peer), d.glass.plugins, k.tried, k.fault)
             if d.think(Asker { kind: .Maker, id: k.id, peer: "" }, text) {
                 k.round += 1
+                d.errand_step("Asks it to mend that, try ${k.round} of $ROUNDS", .Now, true, "")
                 d.glass.making = .Some(move k)
                 return
             }
         }
     }
-    d.glass.answer = [Line { text: "It still doesn't run after ${k.round} tries: ${k.fault}", tone: 4 }, Line { text: "Try saying it another way.", tone: 1 }]
+    d.glass.forming = .None
+    d.errand_ends("It still doesn't work after ${k.round} tries. Say it another way?", false, k.fault)
 }
 
 // What widgets want
@@ -2170,7 +2123,7 @@ pub fn Desk.meaning(d: Desk, line: str) -> Meaning {
     let path = path_in(d.store.files, line) is .Some(_)
     if in_list("read send forward summarize summarise handle follow remove write", c) && (path || low.contains(" saying ")) { return .Agent }
     if (c == "send" || c == "forward") && low.contains(" to ") { return .Agent }
-    .Make
+    if d.changes(line) is .Some(_) { .Change } else { .Make }
 }
 
 /// The invitation to a circle in a line, or "".
@@ -2212,7 +2165,13 @@ pub fn Desk.submit(mut d: Desk, text: str) {
             d.drop_draft()
             return
         }
+    } else if in_list("keep drop yes no", lower(line)) {
+        d.glass.answer = [Line { text: "Nothing waits for a yes or a no now.", tone: 1 }]
+        return
     }
+    if line != "undo" && d.next_hears(line) { return }
+    d.glass.next_up = NextSteps.new()
+    if d.glass.errand is .Some(e) { if e.ended != 0 { d.glass.errand = .None } }
     if d.call_hears(line) || d.web_hears(line) || d.settle.typing == "" && d.plain_hears(line) || d.settle_hears(line) { return }
     let easy = d.easy_wish(line)
     if easy != "" {
@@ -2330,18 +2289,22 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
     if code is ESC | TAB | UP | DOWN { d.glass.back = 0 }
     if code == ESC {
         if d.glass.line != "" { d.glass.line = "" }
-        else if d.glass.making is .Some(_) {
-            d.glass.making = .None
-            d.say("stopped")
-        }
+        else if d.errand_stop() {}
         else if d.glass.answer.len() > 0 && d.glass.draft is .None {
             d.stop_saying()
             d.glass.answer = []
         }
         else { d.glass.focus = "" }
     }
-    else if code == ENTER { d.submit(d.glass.line.clone()) }
-    else if code == TAB { d.glass.line = d.guess() }
+    else if code == ENTER {
+        let whole = d.whole_line()
+        // Something is still missing that only the person knows.
+        if d.asks_first() { d.glass.line = move whole } else { d.submit(whole) }
+    }
+    else if code == TAB {
+        let whole = d.whole_line()
+        d.glass.line = if whole != d.glass.line { whole } else { d.guess() }
+    }
     else if code == UP || code == DOWN {
         let n = d.glass.past.len()
         let at = d.glass.past_at
@@ -2456,7 +2419,7 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
         d.tiny_tap(x, y)
         return
     }
-    if d.thumb_tap(x, y) || d.slide_tap(x, y) || d.settle_tap(x, y) { return }
+    if d.next_tap(x, y) || d.thumb_tap(x, y) || d.slide_tap(x, y) || d.settle_tap(x, y) { return }
     if y >= a.y + a.h {
         // The prompt gets the keyboard back, with the cursor where it was touched.
         d.glass.focus = ""

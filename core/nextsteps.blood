@@ -1,0 +1,242 @@
+/// What fits next, as two or three short things to press or say: after something was made ("bigger", "10
+/// minutes"), when a wish can't be done (the nearest that can), and while an AI is at work ("stop"). They are
+/// worked out here from what the thing is, without a model, and each one was tried before it is offered. To
+/// press one is the same as to type it: it gives no rights, and what it makes is a draft like any other.
+namespace heme
+
+@derive(Copy, Eq)
+pub enum NextDoes {
+    /// Submits its line.
+    Line
+    /// Gives the wish to a model, for what this device made by itself.
+    Better
+    Stop, Undo, Look, Details, Again
+}
+
+pub struct NextUp { say: str, line: str, does: NextDoes }
+
+/// `about` is the widget they are for, or "". They go when their time is over or the next wish comes.
+pub struct NextSteps { all: Vec<NextUp>, about: str, until: u64 }
+
+pub fn NextSteps.new() -> NextSteps { NextSteps { all: [], about: "", until: 0 } }
+
+const NEXT_STAY: u64 = 180_000
+
+fn next_add(mut out: Vec<NextUp>, say: str, line: str) { out.push(NextUp { say: say.clone(), line: line.clone(), does: .Line }) }
+
+/// The first of `list` that `have` doesn't name.
+fn next_other(list: str, have: str) -> str {
+    for x in list.split("|") { if !have.contains(x) { return x.clone() } }
+    ""
+}
+
+/// Changes that a widget with this source can take, the most fitting first, as (what to say, the change).
+fn next_changes(src: str, zone: i64) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let put: str = ""
+    if ask_numeric(src, "length") && ask_value_of(src, "extra") != "" {
+        let now = ask_small_number(ask_value_of(src, "length"))
+        let less_: u64 = 0
+        let more: u64 = 0
+        for s in [60u64, 180, 300, 600, 900, 1200, 1500, 1800, 2700, 3600, 5400, 7200] {
+            if s < now { less_ = s }
+            if s > now && more == 0 { more = s }
+        }
+        if more > 0 { out.push((ask_spoken(more), "to ${ask_spoken(more)}")) }
+        if less_ > 0 { out.push((ask_spoken(less_), "to ${ask_spoken(less_)}")) }
+    }
+    // "At 8" was taken for the morning, and may have been meant for the evening.
+    let by = ask_small_number(reminder_time(src, "by"))
+    if by > 0 && by < 720 { out.push(("at ${by / 60 + 12}:${two(by % 60)}", "at ${by / 60 + 12}:${two(by % 60)}")) }
+    let after = ask_small_number(reminder_time(src, "after"))
+    if after > 0 { for (say, s) in [("in 30 minutes", 1800u64), ("in 1 hour", 3600), ("in 2 hours", 7200)] { if s > after && out.len() < 2 { out.push((say.clone(), say.clone())) } } }
+    if ask_numeric(src, "work") && ask_numeric(src, "rest") {
+        let n = if ask_value_of(src, "work") == "50" { 25u64 } else { 50u64 }
+        out.push(("$n minutes of work", "work $n minutes"))
+        out.push(("rest 10 minutes", "rest 10 minutes"))
+    }
+    if ask_value_of(src, "cities") != "" && ask_value_of(src, "hours24") != "" {
+        // The time at home is on every screen already.
+        let here = if zone == 540 { "Tokyo" } else if zone == 240 { "Dubai" } else if zone == 0 { "London" } else if zone == -300 || zone == -240 { "New York" } else { "" }
+        let city = next_other("London|New York|Tokyo|Dubai|Paris|Sydney", "${ask_value_of(src, "cities")} $here")
+        if city != "" { out.push(("add $city", "add $city")) }
+    }
+    if ask_value_of(src, "cities") == "" && src.contains("big clock(") {
+        let city = if zone == 540 { "London" } else { "Tokyo" }
+        out.push(("in $city time", "in $city"))
+    }
+    if ask_value_of(src, "seconds") == "true" { out.push(("without seconds", "without seconds")) }
+    if ask_value_of(src, "seconds") == "false" { out.push(("with seconds", "with seconds")) }
+    if ask_value_of(src, "hours24") == "true" { out.push(("12 hours", "12 hours")) }
+    if ask_value_of(src, "hours24") == "false" { out.push(("24 hours", "24 hours")) }
+    if ask_value_of(src, "homelat") != "" { out.push((if ask_value_of(src, "unit") == "\"celsius\"" { "in fahrenheit" } else { "in celsius" }, if ask_value_of(src, "unit") == "\"celsius\"" { "fahrenheit" } else { "celsius" })) }
+    if ask_value_of(src, "monday") != "" { out.push((if ask_value_of(src, "monday") == "true" { "start on Sunday" } else { "start on Monday" }, "start on sunday")) }
+    if ask_numeric(src, "goal") && ask_value_of(src, "unit") != "" {
+        let n = ask_small_number(ask_value_of(src, "goal"))
+        let more = if n < 20 { n + 2 } else if n < 100 { n + 10 } else { n + n / 4 }
+        out.push(("$more ${ask_value_of(src, "unit").replace("\"", "")}", "goal $more"))
+    }
+    if ask_numeric(src, "sides") && ask_numeric(src, "dice") {
+        let n = ask_small_number(ask_value_of(src, "dice"))
+        if n < 4 { out.push(("${n + 1} dice", "${n + 1} dice")) }
+    }
+    if ask_value_of(src, "have") != "" && ask_value_of(src, "want") != "" {
+        let have = "${ask_value_of(src, "have")} ${ask_value_of(src, "want")}"
+        for p in ["GBP pounds", "EUR euros", "USD dollars"] { if out.len() == 0 && !have.contains(p[0..3]) { let name = p[4..p.len()].clone(); out.push(("into $name", "into $name")) } }
+    }
+    for l in src.split("\n") { if l.starts_with("size ") { put = l.clone() } }
+    let small = put.split(" ")
+    if small.len() == 3 && ask_small_number(small[1]) < 50 { out.push(("bigger", "bigger")) } else { out.push(("smaller", "smaller")) }
+    if !src.contains("\n  good ") { out.push(("in green", "green")) }
+    out
+}
+
+/// Whether a change comes too late for a kept widget: what it holds already began, such as a reminder that waits.
+fn change_late(words: str, src: str, files: Vec<File>) -> bool {
+    let left: Vec<str> = []
+    if make_partly(words, src, files, mut left) is .Some(m) { reminder_time(src, "by") != "" && ask_value_of(m.source, "items") != ask_value_of(src, "items") } else { false }
+}
+
+/// What fits after `name` was made or kept. `words` is the wish it came from.
+fn Desk.next_for(d: Desk, name: str, src: str, words: str, kept: bool, here: bool) -> Vec<NextUp> {
+    let out: Vec<NextUp> = []
+    if kept { out.push(NextUp { say: "undo", line: "", does: .Undo }) }
+    let n: u64 = 0
+    for (say, change) in next_changes(src, d.zone) {
+        if n == 2 { break }
+        if kept && change_late(change, src, d.store.files) { continue }
+        // Each was tried: what is offered works.
+        let .Some(m) = make_offline(change, src, d.store.files) else { continue }
+        let (w, _, _) = read_widget(name, m.source, false)
+        let .Some(good) = move w else { continue }
+        if trial(move good, d.env(), d.glass.plugins, "") != "" { continue }
+        next_add(mut out, say, "change $name $change")
+        n += 1
+    }
+    if kept { for p in d.link.peers() { if p.here && d.on_glass(name) && widget_name(lower(p.name)) {
+        next_add(mut out, "put it on ${clipped(p.name, 16)}", "move $name ${p.name}")
+        break
+    } } }
+    if here && !kept && d.brain() is .Some(_) { out.push(NextUp { say: "ask the AI instead", line: words.clone(), does: .Better }) }
+    out
+}
+
+pub fn Desk.offer(mut d: Desk, move all: Vec<NextUp>, about: str) {
+    d.glass.next_up = NextSteps { all: move all, about: about.clone(), until: d.now + NEXT_STAY }
+    d.stale = true
+}
+
+/// Offers lines to press, such as the nearest things to a wish that can't be done.
+fn Desk.offer_lines(mut d: Desk, lines: Vec<str>) {
+    let out: Vec<NextUp> = []
+    // The words that were just typed needn't be read again on the button.
+    for l in lines { next_add(mut out, if l.starts_with("remind me to ") { "remind me in 10 minutes" } else if l.starts_with("a to-do list with ") { "put it on a list" } else { l.clone() }, l) }
+    d.offer(move out, "")
+}
+
+fn Desk.next_tick(mut d: Desk) {
+    if d.glass.next_up.all.len() == 0 { return }
+    let about = d.glass.next_up.about.clone()
+    if d.now < d.glass.next_up.until && (about == "" || d.has_widget(about) || d.is_draft(about)) { return }
+    d.glass.next_up = NextSteps.new()
+    d.stale = true
+}
+
+/// What can be pressed now: what belongs to the work of an AI, and otherwise what fits next.
+fn Desk.next_now(d: Desk) -> Vec<NextUp> {
+    let work = d.errand_presses()
+    if work.len() > 0 { return work }
+    d.glass.next_up.all.map({ s => s.clone() })
+}
+
+/// The presses in the row above the prompt, with their place on the screen. None while a line is typed.
+pub fn Desk.next_places(d: Desk) -> Vec<(NextUp, Rect)> {
+    let out: Vec<(NextUp, Rect)> = []
+    if d.tiny() || d.space != 0 || d.over != .None || d.glass.line != "" || d.grid.h < 12 { return out }
+    let voice = d.voice_busy()
+    if d.far.call.on || voice && d.far.voice.phase is .Listening | .Hearing | .Thinking | .Doing { return out }
+    // While the voice shows something, its small button isn't there.
+    let above = if voice { 0 } else { d.talk_above() }
+    let x = 3 + (if above == 0 { 0 } else { d.talk_left() })
+    let end = less(d.grid.w, 1 + (if above == 0 { 0 } else { less(above, d.talk_left()) }))
+    for s in d.next_now() {
+        let w = columns(s.say) + 2
+        // Whole or not at all: half a word can't be pressed with trust.
+        if x + w > end { continue }
+        out.push((s.clone(), Rect { x, y: d.grid.h - 2 - d.next_room(), w, h: 1 }))
+        x += w + 2
+    }
+    out
+}
+
+/// With an empty row to the prompt, a finger doesn't meet both.
+fn Desk.next_room(d: Desk) -> u64 { if d.grid.h < 28 { 1 } else { 2 } }
+
+/// Rows above the prompt that the presses take.
+fn Desk.next_rows(d: Desk) -> u64 { if d.next_places().len() > 0 { d.next_room() } else { 0 } }
+
+fn Desk.draw_next(mut d: Desk, t: Theme) {
+    let all = d.next_places()
+    if all.len() == 0 { return }
+    d.grid.fill(Rect { x: 0, y: d.grid.h - 2 - d.next_room(), w: less(d.grid.w, d.talk_above()), h: d.next_room() }, 32, t.fg, t.bg)
+    for (s, r) in all {
+        let c = match s.does { .Stop => t.bad, .Undo => t.warn, .Line | .Better | .Again => t.cool, _ => t.fg }
+        d.grid.fill(r, 32, c, t.line)
+        let _ = d.grid.text(r.x + 1, r.y, s.say, c, t.line, r.w)
+        d.grid.add_art(art(.Key, r, t.line, t.line))
+    }
+}
+
+/// A tap in the row of presses, or just above it: a finger isn't that exact.
+fn Desk.next_tap(mut d: Desk, x: u64, y: u64) -> bool {
+    for (s, r) in d.next_places() {
+        let near = y == r.y || (d.by_finger() || d.narrow()) && (y + 1 == r.y || y == r.y + 1 && d.next_room() > 1)
+        if near && x + 1 >= r.x && x < r.x + r.w + 1 {
+            d.next_do(s)
+            return true
+        }
+    }
+    false
+}
+
+/// Whether the line is one of the offers, said or typed as it is written.
+fn Desk.next_hears(mut d: Desk, line: str) -> bool {
+    let low = lower(line.trim()).replace(".", "").replace("!", "")
+    for s in d.next_now() { if lower(s.say) == low {
+        d.next_do(s)
+        return true
+    } }
+    false
+}
+
+/// The rest of an offer that begins like the line.
+fn Desk.next_rest(d: Desk) -> str {
+    let n = d.glass.line.len()
+    if n < 3 { return "" }
+    for s in d.next_now() { if s.say.len() > n && lower(s.say).starts_with(lower(d.glass.line)) { return s.say[n..s.say.len()].clone() } }
+    ""
+}
+
+/// The line that an offer stands for, so that it forms while its name is typed.
+fn Desk.next_line(d: Desk, line: str) -> str {
+    for s in d.next_now() { if s.does == .Line && line.len() > 2 && lower(s.say).starts_with(lower(line)) { return s.line.clone() } }
+    ""
+}
+
+fn Desk.next_do(mut d: Desk, s: NextUp) {
+    match s.does {
+        .Line => d.submit(s.line)
+        .Better => {
+            let was = d.glass.next_up.clone()
+            d.glass.draft = .None
+            d.glass.focus = ""
+            if !d.make_asking(s.line, "") { d.glass.next_up = move was }
+        }
+        .Stop => d.errand_stop()
+        .Undo => d.errand_undo()
+        .Look => d.errand_look()
+        .Details => d.errand_opens()
+        .Again => d.submit(s.line)
+    }
+    d.stale = true
+}
