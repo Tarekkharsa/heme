@@ -418,7 +418,8 @@ static const char help[] =
   "  --net COMMAND    the program that fetches web pages, called like curl (curl, if it is found)\n"
   "  --no-net         no web requests by Heme itself\n"
   "  --companion PATH, --ears, --voice, --hands, --mic, --speaker COMMAND\n"
-  "                   helper programs, as in the terminal version\n\n"
+  "                   helper programs, as in the terminal version. With a companion the microphone\n"
+  "                   and the speaker are arecord and aplay, unless you name others\n\n"
   "  --scale NUMBER   1, 1.5, 2: the size of everything (from the screen's own size)\n"
   "  --mod alt        Alt works as the Super key, for trying it inside a desktop that keeps Super\n"
   "  --no-x11         no old X11 programs\n"
@@ -429,7 +430,7 @@ static const char help[] =
   "The same options can stand in ~/.config/heme/session, one on a line, without the dashes.\n"
   "HEME_JOIN=LINK joins the circle of an invitation. XKB_DEFAULT_LAYOUT=de and its sisters choose the keyboard.\n\n"
   "Leave with Ctrl+Alt+Backspace, whatever happens.\n";
-static char *path_option, *net_option, *invitation; static bool no_net, no_x11, alt_mod, selftest, list; static const char* list_id; static double blank_minutes = -1;
+static char *path_option, *net_option, *invitation; static bool no_net, no_x11, companion, alt_mod, selftest, list; static const char* list_id; static double blank_minutes = -1;
 static void usage(const char* wrong) { if (wrong) fprintf(stderr, "heme-session: %s\n", wrong); fputs(help, wrong ? stderr : stdout); exit(wrong ? 2 : 0); }
 static bool host_port(const char* s) { const char* c = strchr(s, ':'); return c && c[1] && c[1 + strspn(c + 1, "0123456789")] == 0; }
 /* Answers how many words it used, 0 when it doesn't know the option. */
@@ -448,7 +449,7 @@ static int option(const char* name, char* value) {
   else if (same(name, "scale")) { wanted_scale = atof(value); if (!(wanted_scale >= 0.5 && wanted_scale <= 8)) usage("--scale needs a number from 0.5 to 8"); }
   else if (same(name, "blank")) blank_minutes = atof(value);
   else if (same(name, "mod")) { if (!same(value, "alt") && !same(value, "super")) usage("--mod needs alt or super"); alt_mod = same(value, "alt"); }
-  else if (same(name, "companion")) { if (!helper_set(H_EARS, value, "ears") || !helper_set(H_VOICE, value, "voice") || !helper_set(H_HANDS, value, "")) event("there is no companion", value); }
+  else if (same(name, "companion")) { if (!helper_set(H_EARS, value, "ears") || !helper_set(H_VOICE, value, "voice") || !helper_set(H_HANDS, value, "")) event("there is no companion", value); else companion = true; }
   else {
     for (int i = 0; i < HELPERS; i++) if (same(name, commands[i])) { if (!helper_set(i, value, 0)) event("there is no such helper program:", value); return 2; }
     return 0;
@@ -502,6 +503,9 @@ int main(int argc, char** argv) {
 #else
   K.name = "Linux x86-64";
 #endif
+  /* With a companion there is somebody to understand and to speak, so the usual sound programs do. */
+  if (companion && !helper_known(H_MIC) && !helper_set(H_MIC, "arecord -q -t raw -f S16_LE -r 16000 -c 1", 0)) helper_set(H_MIC, "pw-record --raw --format s16 --rate 16000 --channels 1 -", 0);
+  if (companion && !helper_known(H_SPEAKER) && !helper_set(H_SPEAKER, "aplay -q -t raw -f S16_LE -r 24000 -c 1", 0)) helper_set(H_SPEAKER, "pw-play --raw --format s16 --rate 24000 --channels 1 -", 0);
   K.powers = (model_command != 0) | (web ? 2 : 0) | 16 | 256; /* hands: this body has its own */
   for (int i = 0; i < HELPERS; i++) if (helper_known(i)) K.powers |= 4u << i;
   if (path_option) snprintf(ledger, sizeof ledger, "%s", path_option);

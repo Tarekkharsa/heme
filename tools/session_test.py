@@ -13,7 +13,7 @@ def check(name, passed, seen=""):
     return passed
 
 KEYS = {c: 2 + i for i, c in enumerate("1234567890-=")} | {c: 16 + i for i, c in enumerate("qwertyuiop[]")} | {c: 30 + i for i, c in enumerate("asdfghjkl;'`")} | {c: 44 + i for i, c in enumerate("zxcvbnm,./")} | \
-    {" ": 57, "\n": 28, "\t": 15, "tab": 15, "\\": 43, "ctrl": 29, "shift": 42, "alt": 56, "super": 125, "esc": 1, "back": 14, "left": 105, "right": 106, "up": 103, "down": 108, "insert": 110}
+    {" ": 57, "\n": 28, "\t": 15, "tab": 15, "\\": 43, "ctrl": 29, "shift": 42, "alt": 56, "super": 125, "esc": 1, "back": 14, "left": 105, "right": 106, "up": 103, "down": 108, "insert": 110, "f9": 67}
 UPPER = dict(zip('!@#$%^&*()_+{}:"~|<>?', "1234567890-=[];'`\\,./"))
 LEFT, RIGHT, MIDDLE = 272, 273, 274
 
@@ -111,6 +111,7 @@ def go(app):
             d = Gtk.Window(transient_for=w, modal=True, title="Sure?", default_width=300, default_height=120, resizable=False)
             ok = Gtk.Button(label="Yes"); ok.connect("clicked", lambda *a: d.destroy()); d.set_child(ok); d.present()
         GLib.timeout_add(600, ask)
+    if how == "full": GLib.timeout_add(700, lambda: w.fullscreen() and False)
     if how == "title":
         n = [0]
         def next(): n[0] += 1; w.set_title("t%d" % n[0]); return True
@@ -170,6 +171,17 @@ def keys():
         s.cmd("touch 0 5 100 10"); s.cmd("touch 1 5 210 30"); s.cmd("touch 2 5 0 0"); check("a finger is a pointer", s.saw(r"^pointer 0 10 0") and s.saw(r"^pointer 1 21 1") and s.saw(r"^pointer 2 21 1"), s.log)
         s.cmd("touch 0 6 900 300"); s.cmd("touch 2 6 0 0"); check("and gives a guest the focus", s.until(lambda: s.list()[2][3]), s.list)
 
+def talking():
+    heard = "/tmp/heme-heard"; script("/tmp/heme-mic", f"echo on >> {heard}; exec cat /dev/zero")
+    with Session("--mic", "/tmp/heme-mic", programs={"t": "Exec=foot"}) as s:
+        check("a microphone is told", s.saw(r"^boot \d+ \d+ 30[4-7]"), s.log)
+        s.cmd("key 67 1"); time.sleep(0.8); down = len(re.findall(r"^key 65577 0", s.log(), re.M)); early = "key 65609" in s.log(); s.cmd("key 67 0")
+        check("F9 goes down once however long it is held, and up", down == 1 and not early and s.saw(r"^key 65609 0"), s.log)
+        s.order("start t"); s.guests(1); s.until(lambda: s.list()[1][3]); had = s.log().count("\nkey "); s.key("f9"); time.sleep(0.2); check("a window in focus gets a plain F9", s.log().count("\nkey ") == had, s.log)
+        s.key("super", "f9"); check("Super with F9 talks also then", s.saw(r"^key 65577 8") and s.saw(r"^key 65609 0", 2), s.log)
+    script("/tmp/heme-any", "exit 0"); os.makedirs("/tmp/heme-bin", exist_ok=True); script("/tmp/heme-bin/arecord", "exit 0"); script("/tmp/heme-bin/aplay", "exit 0")
+    with Session("--companion", "/tmp/heme-any", env={"PATH": "/tmp/heme-bin:/usr/bin:/bin"}) as s: check("with a companion the usual sound programs are used", s.saw(r"^boot \d+ \d+ 3(8[0-3])"), s.log)
+
 def windows():
     with Session(programs={"g": f"Exec=python3 {GTK} popup /tmp/heme-entry"}) as s:
         s.order("start g"); s.guests(1, 20); time.sleep(1); check("a title is one clean line", s.saw(r"^guest 1  1 \d+ \d+ g\|Budget ä \[31m$"), s.log)
@@ -184,6 +196,9 @@ def windows():
         check("and the kernel has one guest", len(set(re.findall(r"^guest (\d+)", s.log(), re.M))) == 1, s.log)
         s.key("\n"); time.sleep(0.6); im = s.shot("dialog-gone"); check("its keys go to the dialog, and back when it ends", "keys 1" in s.cmd("list"), s.list)
         s.type("Hi"); check("the window has them again", s.until(lambda: read(f"{tempfile.gettempdir()}/heme-entry") == "Hi"), "")
+
+    with Session(programs={"g": f"Exec=python3 {GTK} full {tempfile.gettempdir()}/heme-entry"}) as s:
+        s.order("start g"); s.guests(1, 20); check("a window that wants the whole glass says so, and the kernel decides", s.saw(r"^guest 1  17 "), s.log)
 
 def clipboard():
     entry = "/tmp/heme-clip"; read(entry) and os.unlink(entry)
@@ -210,7 +225,7 @@ def bad_guests():
     with Session(programs={"t": "Exec=foot", "many": f"Exec=python3 {GTK} many", "title": f"Exec=python3 {GTK} title /tmp/x", "false": "Exec=sh -c \"exit 3\""}) as s:
         s.order("start t"); s.guests(1); pid = running("foot")[0]; os.kill(pid, signal.SIGSTOP)
         for i in range(400): s.cmd(f"move {300 + i % 50} 300")
-        check("a guest that hangs is marked", s.saw(r"^guest 1  \d \d+ \d+ t\|.*not answering", t=15), s.log)
+        check("a guest that hangs is marked", s.saw(r"^guest 1  3 \d+ \d+ t\|foot$", t=15), s.log)
         s.key("super", "k"); check("while Heme goes on", s.saw(r"^key 107 8"), s.log)
         s.order("close 1"); check("and closing it ends it", s.guests(0, 12) == {} and not running("foot"), s.list)
         s.order("start title"); s.guests(1, 20); time.sleep(3); n = len(re.findall(r"^guest 2  1", s.log(), re.M)); check("a title that never rests is told calmly", 3 < n < 40, n); s.order("close 2"); s.guests(0)
@@ -294,10 +309,10 @@ def cages():
 
 def hands():
     helper = "/tmp/heme-helper"
-    with open(helper, "w") as f: f.write('#!/bin/sh\ncase $1 in offers) echo \'{"name":"type_text","risk":"ask","about":"theirs","args":[]}\'; echo \'{"name":"volume","risk":"safe","about":"x","args":[]}\';; do) echo "companion got $(cat)";; needs) echo \'{"id":"1"}\';; esac\n')
+    with open(helper, "w") as f: f.write('#!/bin/sh\ncase $1 in offers) echo \'{"name":"type_text","risk":"ask","about":"theirs","args":[]}\'; echo \'{"name":"volume","risk":"safe","about":"x","args":[]}\';; do) echo "companion got $(cat)";; needs) echo \'{"id":"1"}\';; voice) trap "echo ended > /tmp/heme-ended; exit" TERM; echo $$ > /tmp/heme-slow; sleep 60 & wait;; ears) trap "" TERM; echo $$ > /tmp/heme-deaf; while :; do sleep 1; done;; esac\n')
     os.chmod(helper, 0o755)
-    with Session("--companion", helper, programs={"t": "Exec=foot", "u": "Name=U\nExec=foot -T Budget"}) as s:
-        ok, text = s.job("offers"); names = re.findall(r'"name":"(\w+)","risk"', text); check("offers: ours and the companion's, each once", ok == 200 and names == ["list_windows", "focus_window", "type_text", "press_keys", "close_window", "picture_of_window", "volume"], text)
+    with Session("--companion", helper, programs={"t": "Exec=foot", "u": "Name=U\nExec=foot -T Budget", "u2": "Name=U\nExec=false"}) as s:
+        ok, text = s.job("offers"); names = re.findall(r'"name":"(\w+)","risk"', text); check("offers: ours and the companion's, each once", ok == 200 and names == ["list_windows", "open_app", "focus_window", "type_text", "press_keys", "close_window", "picture_of_window", "volume"], text)
         [json.loads(l) for l in text.rstrip("|").split("|")]
         check("nothing is typed when no window is in front", s.do("type_text", text="hello")[0] == 0 and "key 104" not in s.log(), s.log)
         s.order("start t"); s.guests(1); s.order("start u"); s.guests(2); time.sleep(0.6)
@@ -312,6 +327,14 @@ def hands():
         for what in ('{"name":"type_text"', '{"name":"type_text","args":{"text":"a","more":"b"}}', '{"name":"type_text","args":{"text":["a"]}}', '{"name":"type_text","args":{"text":"\\ud800"}}', '{"name":"type_text","args":{}}'): check(f"refused: {what}", s.job("do", what)[0] == 0)
         check("the rest goes to the companion", s.do("volume", change="up")[1].startswith("companion got"), s.do("volume")); check("needs", s.job("needs") == (200, '{"id":"1"}|'))
         r = s.do("close_window", title="Budget"); check("close_window", r[0] == 200 and s.guests(1), r)
+        r = s.job("do", {"name": "open_app", "args": {"name": "U"}}); g = s.guests(2); check("open_app starts a program, the first of two with one name", r == (200, "Opening U.") and g and "Budget" in str(g), (r, g))
+        r = s.job("do", {"name": "open_app", "args": {"name": "T"}}); check("one that is open comes to the front", r == (200, "In front: t - foot") and len(s.list()) == 2 and s.list()[1][3], (r, s.list()))
+        r = s.job("do", {"name": "open_app", "args": {"name": "Foot"}}); check("but no terminal, which could run anything", r[0] == 0 and "terminal" in r[1], r); check("nor something unknown", s.job("do", {"name": "open_app", "args": {"name": "rm -rf /"}})[0] == 0)
+        ids = []
+        for kind, file in (("voice", "/tmp/heme-slow"), ("ears", "/tmp/heme-deaf")):
+            read(file) and os.unlink(file); s.order(f"job {kind} x"); s.until(lambda: read(file).strip()); ids.append(int(read(file)))
+        n = int(re.findall(r"^job (\d+)", s.log(), re.M)[-1]); s.order(f"stop {n + 1}"); check("a stop ends a helper, which may tidy up first", s.until(lambda: read("/tmp/heme-ended") == "ended\n") and s.until(lambda: not os.path.exists(f"/proc/{ids[0]}")), s.said)
+        s.order(f"stop {n + 2}"); time.sleep(0.5); check("one that doesn't listen", os.path.exists(f"/proc/{ids[1]}")); check("is made to", s.until(lambda: not os.path.exists(f"/proc/{ids[1]}"), 5), s.said); check("and neither answers", not re.search(rf"^job ({n + 1}|{n + 2}) ", s.log(), re.M), s.log)
     with Session("--all-keys", programs={"t": "Exec=foot"}) as s:
         s.order("start t"); s.guests(1); time.sleep(0.5); s.type(f"echo e > {s.d}/e"); r = s.do("press_other_keys", keys="Enter"); check("press_other_keys, when turned on", r[0] == 200 and s.until(lambda: read(f"{s.d}/e") == "e\n"), r); check("never Super", s.do("press_other_keys", keys="super+a")[0] == 0)
         check("without a companion it says so", s.do("volume", change="up")[0] == 0 and s.job("needs") == (200, ""), "")
@@ -348,10 +371,38 @@ def real():
     with Session(kernel="real") as s:
         time.sleep(1); a = s.shot("real"); check("the real kernel draws", differ(a, Image.new("RGB", a.size))); s.key("super"); b = s.shot("real-super", 0.8); check("Super opens its launcher", differ(a, b)); s.key("esc"); s.type("weather in Dubai"); s.shot("real-typed", 0.6)
         s.cmd("screen 1920 1080 2"); s.shot("real-2x", 0.8); check("and follows the screen", s.alive()); r = subprocess.run([f"{ROOT}/out/heme-session", "--selftest"], env=s.env, capture_output=True, text=True); check("selftest", r.returncode == 0 and "HEME selftest" in r.stdout, r); print("     " + r.stdout.strip())
-        s.client("foot"); time.sleep(1.5); check("a guest the kernel has no place for waits", s.alive() and [g[0] for g in s.list().values()] == [False], s.list)
+
+def invitation():
+    """A valid one, to a circle nobody has."""
+    import hashlib
+    secret = bytes(range(32)); n = int.from_bytes(secret + hashlib.sha256(b"heme invitation " + secret).digest()[:3], "big")
+    return "10.9.9.9:7000/#" + "".join("0123456789ABCDEFGHJKMNPQRSTVWXYZ"[n >> 5 * (55 - i) & 31] for i in range(56))
+
+def glass():
+    """Guests on the glass of the real kernel."""
+    entry = "/tmp/heme-letter"; read(entry) and os.unlink(entry)
+    with Session(kernel="real", w=1600, h=900, programs={"notes": "Name=Notes\nExec=foot", "org.heme.Letter": f"Name=Letter Writer\nExec=python3 {GTK} plain {entry}", "film": f"Name=Film\nExec=python3 {GTK} full /tmp/x"}) as s:
+        def shown(n): g = s.list().get(n); return g and g[0]
+        def front(n): g = s.list().get(n); return g and g[3] and "keys 1" in s.cmd("list")
+        def keys_home(): return "keys 0" in s.cmd("list")
+        time.sleep(1); s.type("a clock\n"); time.sleep(0.6); s.type("y"); time.sleep(0.6); empty = s.shot("glass-widget")
+        s.type("open letter writer\n"); g = s.guests(1, 20); check("a program asked for at the prompt starts, and its window has the keys", g and s.until(lambda: front(1)), (g, s.said()))
+        time.sleep(1); s.type("Dear Ada"); check("typing reaches it", s.until(lambda: read(entry) == "Dear Ada"), lambda: read(entry))
+        both = s.shot("glass-side-by-side"); _, x, y, _, _ = s.list()[1]
+        check("it lies beside the widget, not on it", near(both.getpixel((x * 10, y * 20)), (246, 245, 244), 12) and not differ(empty, both, (20, 120, 400, 200)), (x, y))
+        s.key("super", "esc"); check("Super with Esc gives the keys to the prompt", s.until(keys_home), s.list); s.click(x * 10, y * 20); check("a tap on the window takes them back", s.until(lambda: front(1)), s.list)
+        s.key("super", "esc"); s.until(keys_home); s.type(invitation() + "\n"); check("while Heme asks for a yes no window is seen and none has the keys", s.until(lambda: not shown(1)) and keys_home(), s.list); card = s.shot("glass-card")
+        s.client("foot"); s.guests(2); time.sleep(0.6); after = s.shot("glass-card-2"); check("a new window can't get above the question", not differ(card, after, (505, 345, 1095, 555)) and not any(g[0] for g in s.list().values()) and keys_home(), (differ(card, after), s.list()))
+        s.click(x * 10, y * 20); s.key("super", "tab"); s.key("super"); time.sleep(0.4); check("nor by a tap or a key", not any(g[0] for g in s.list().values()) and keys_home(), s.list)
+        s.type("n"); check("after the answer they are back", s.until(lambda: shown(1)), s.list)
+        s.key("super"); check("the launcher hides them too", s.until(lambda: not shown(1)) and keys_home(), s.list); s.type("notes"); s.shot("glass-launcher"); s.type("\n"); g = s.guests(3); check("and starts a program", g and "started: notes" in s.said(), s.said); check("which comes to the front", s.until(lambda: front(3)), s.list)
+        was = s.list()[3]; s.key("super", "left"); check("Super with an arrow moves it", s.until(lambda: s.list()[3][1:3] != was[1:3]) or s.key("super", "down") or s.until(lambda: s.list()[3][1:3] != was[1:3]), s.list)
+        s.key("super", "w"); check("Super with W closes it", s.guests(2) and 3 not in s.list(), s.list)
+        s.key("super", "esc"); s.type("open film\n"); s.guests(3, 20); check("a film gets the whole glass", s.until(lambda: s.list().get(4, (0, 0))[1] == 80, 5), s.list); s.shot("glass-full"); s.key("super", "esc"); check("and leaves it with the focus", s.until(lambda: s.list()[4][1] != 80), s.list); s.shot("glass-many")
+        ledger = open(s.ledger, "rb").read(); check("nothing about windows is in the ledger", b"guest:" not in ledger and b"Dear Ada" not in ledger)
 
 if __name__ == "__main__":
-    tests = [places, keys, windows, clipboard, x11, bad_guests, crash, leaving, protocols, execs, environment, cages, hands, screens, rest, real]
+    tests = [places, keys, talking, windows, clipboard, x11, bad_guests, crash, leaving, protocols, execs, environment, cages, hands, screens, rest, real, glass]
     for t in tests:
         if sys.argv[1:] and t.__name__ not in sys.argv[1:]: continue
         print(f"-- {t.__name__}", flush=True)

@@ -483,7 +483,7 @@ pub fn Desk.has_widget(d: Desk, name: str) -> bool { !is_copy(name) && find_file
 
 pub fn Desk.on_glass(d: Desk, name: str) -> bool {
     for s in d.glass.spots { if s.name == name { return true } }
-    false
+    if d.guest_at(name) is .Some(i) { d.guests.all[i].on } else { false }
 }
 
 /// What widgets are told about the world. The clock of the desk is local time.
@@ -587,7 +587,7 @@ pub fn Desk.sync(mut d: Desk) {
         d.glass.spots = if file_at(d.store.files, d.glass_file()) is .Some(f) { read_spots(f.text) } else { [] }
     }
     let focus = d.glass.focus.clone()
-    if focus != "" && !d.is_draft(focus) && !(d.on_glass(focus) && d.has_widget(focus)) { d.glass.focus = "" }
+    if focus != "" && !d.is_draft(focus) && !(d.on_glass(focus) && d.has_widget(focus)) && d.guest_at(focus) is .None { d.glass.focus = "" }
 }
 
 fn from_outside(path: str) -> Broken { Broken { path: path.clone(), line: 0, why: "it came from outside. Read it, then: trust $path" } }
@@ -621,6 +621,7 @@ pub fn Desk.glass_places(d: Desk) -> Vec<Spot> {
     let base = if d.glass.draft is .Some(m) { m.base.clone() } else { "" }
     let here: Vec<Spot> = []
     for s in d.glass.spots { if s.name != base && d.has_widget(s.name) { here.push(s.clone()) } }
+    for s in d.guest_spots() { here.push(s.clone()) }
     if d.tiny() {
         // One at a time, each as large as the screen.
         for s in mut here { s.r = Rect { x: 0, y: 0, w: a.w, h: a.h } }
@@ -635,6 +636,7 @@ pub fn Desk.others_of(d: Desk, name: str) -> Vec<Rect> {
     let out: Vec<Rect> = []
     if d.narrow() {
         for s in d.glass.spots { if s.name != name && d.has_widget(s.name) { out.push(s.r) } }
+        for s in d.guest_spots() { if s.name != name { out.push(s.r) } }
         return out
     }
     for s in d.glass_places() { if s.name != name { out.push(s.r) } }
@@ -657,6 +659,10 @@ fn Desk.put_layout(mut d: Desk, who: str, note: str) {
 
 fn Desk.set_spot(mut d: Desk, name: str, r: Rect) {
     d.stale = true
+    if d.guest_at(name) is .Some(i) {
+        d.guests.all[i].r = r
+        return
+    }
     for i in 0..d.glass.spots.len() {
         if d.glass.spots[i].name == name {
             d.glass.spots[i].r = r
@@ -688,6 +694,10 @@ pub fn Desk.put_on(mut d: Desk, name: str) {
 pub fn Desk.take_off(mut d: Desk, name: str) {
     if d.is_draft(name) {
         d.drop_draft()
+        return
+    }
+    if d.guest_at(name) is .Some(i) {
+        d.guest_shut(i)
         return
     }
     if !d.on_glass(name) { return }
@@ -759,6 +769,7 @@ fn Desk.move_focused(mut d: Desk, code: u32, resize: bool) {
 pub fn Desk.focus_on(mut d: Desk, name: str) {
     d.stale = true
     d.glass.focus = name.clone()
+    if d.guest_at(name) is .Some(_) { d.guest_front() }
     if name != "" && !d.is_draft(name) { d.reveal(name) }
 }
 
@@ -993,7 +1004,7 @@ pub fn Desk.drop_draft(mut d: Desk) {
 
 /// The widget that "change" is about when it isn't named, or "".
 pub fn Desk.about(d: Desk) -> str {
-    if d.glass.focus != "" { return d.glass.focus.clone() }
+    if d.glass.focus != "" && d.guest_at(d.glass.focus) is .None { return d.glass.focus.clone() }
     if d.on_glass(d.glass.last) && d.has_widget(d.glass.last) { d.glass.last.clone() } else { "" }
 }
 
@@ -1008,7 +1019,7 @@ fn Desk.change_of(d: Desk, line: str) -> (str, str) {
 
 /// Puts "change " in the prompt, about the widget in focus.
 pub fn Desk.begin_change(mut d: Desk) {
-    if d.glass.focus == "" { return }
+    if d.glass.focus == "" || d.guest_at(d.glass.focus) is .Some(_) { return }
     d.go(0)
     d.glass.line = "change "
     d.stale = true
@@ -2052,6 +2063,8 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
         if code == 'u' { d.glass.line = "" }
         return
     }
+    // Keys for a guest never come here. This one was meant for Heme, or another device sent it.
+    if d.guest_at(d.glass.focus) is .Some(_) { d.glass.focus = "" }
     if d.glass.line == "" {
         let focus = d.glass.focus.clone()
         let trying = false
@@ -2183,6 +2196,7 @@ fn Desk.glass_drop(mut d: Desk, p: Press) {
         for c in d.chips() {
             if p.nx < c.x || p.nx >= c.x + c.w { continue }
             if d.is_draft(p.name) { d.say("Keep it first, then it can move.") }
+            else if d.guest_at(p.name) is .Some(_) { d.say("A program stays on the computer it runs on.") }
             else {
                 let why = d.move_to(p.name, c.id)
                 if why != "" { d.say(why) }
@@ -2200,7 +2214,7 @@ fn Desk.glass_drop(mut d: Desk, p: Press) {
     let others = d.others_of(p.name)
     let r = if p.grab == .Move { settle(others, to, a.w, a.h) } else { stretch(others, p.r, to.w, to.h, a.w, a.h) }
     d.set_spot(p.name, r)
-    d.put_layout("you", if p.grab == .Move { "moved ${p.name}" } else { "resized ${p.name}" })
+    if d.guest_at(p.name) is .None { d.put_layout("you", if p.grab == .Move { "moved ${p.name}" } else { "resized ${p.name}" }) }
     d.focus_on(p.name)
 }
 
@@ -2315,6 +2329,7 @@ fn Desk.tiny_scroll(mut d: Desk, code: u32) {
 
 /// The words of the open menu.
 pub fn Desk.menu_words(d: Desk) -> Vec<str> {
+    if d.guest_at(d.glass.menu) is .Some(_) { return guest_menu() }
     if !d.glass.menu_moves { return ["take off", "edit", "change", "move"] }
     let out: Vec<str> = []
     if d.narrow() {
@@ -2355,6 +2370,10 @@ pub fn Desk.menu_do(mut d: Desk, k: u64) {
     let name = d.glass.menu.clone()
     d.over = .None
     d.stale = true
+    if d.guest_at(name) is .Some(i) {
+        d.guest_menu_do(i, k)
+        return
+    }
     if !d.glass.menu_moves {
         match k {
             0 => d.take_off(name)

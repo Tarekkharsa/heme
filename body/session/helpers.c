@@ -86,6 +86,15 @@ static const char* reason(task_t* t) {
   return t->why;
 }
 
+/* Asked to end, and made to two seconds later: a helper may have programs of its own to end first. */
+static struct { pid_t pid; uint64_t at; } fading[8];
+static void retire(pid_t pid, uint64_t now) {
+  kill(-pid, SIGTERM);
+  for (int i = 0; i < 8; i++) if (!fading[i].pid) { fading[i].pid = pid; fading[i].at = now + 2000; return; }
+  kill(-pid, SIGKILL); waitpid(pid, 0, 0);
+}
+static void fade(uint64_t now) { for (int i = 0; i < 8; i++) if (fading[i].pid && now > fading[i].at) { kill(-fading[i].pid, SIGKILL); waitpid(fading[i].pid, 0, 0); fading[i].pid = 0; } }
+
 /* The model */
 const char* model_command; static task_t model;
 void model_start(uint32_t len) {
@@ -164,9 +173,9 @@ bool helper_set(int which, const char* command, const char* kind) {
 }
 static char** helper_words(int which, const char* kind) { static char* a[36]; int n = programs[which].count; memcpy(a, programs[which].argv, (size_t)n * sizeof *a); if (kind) a[n++] = (char*)kind; a[n] = 0; return a; }
 
-enum { JOBS = 4, JOB_MOST = 20 << 20 };
+enum { JOBS = 4, JOB_MOST = 20 << 20 }; /* the kernel has three at work, so there is always a place to read a stop from */
 static task_t jobs[JOBS];
-static const struct { const char* kind; int program; uint32_t seconds; } kinds[] = {{"ears", H_EARS, 60}, {"voice", H_VOICE, 60}, {"offers", H_HANDS, 30}, {"do", H_HANDS, 30}, {"needs", H_HANDS, 30}};
+static const struct { const char* kind; int program; uint32_t seconds; } kinds[] = {{"ears", H_EARS, 120}, {"voice", H_VOICE, 120}, {"offers", H_HANDS, 30}, {"do", H_HANDS, 330}, {"needs", H_HANDS, 120}};
 void job_answer(uint32_t id, bool good, const char* text) { if (!good) event("helper failed:", text); hurry = true; ok(kernel_job_in(&K, id, good ? 200 : 0, text, (uint32_t)strlen(text))); }
 void jobs_take(uint64_t now) {
   for (int i = 0; i < JOBS; i++) {
@@ -177,6 +186,11 @@ void jobs_take(uint64_t now) {
     if (at < len && s[at] == ' ') at++;
     while (at < len && s[at] != '\n') { if (n < sizeof kind - 1) kind[n++] = s[at]; at++; }
     kind[n] = 0; if (at < len) at++;
+    if (same(kind, "stop")) {
+      hands_stop(id);
+      for (int j = 0; j < JOBS; j++) if (jobs[j].pid && jobs[j].id == id) { event("helper stopped:", jobs[j].kind); if (!jobs[j].ended) retire(jobs[j].pid, now); jobs[j].pid = 0; task_end(&jobs[j], 0); }
+      i--; continue;
+    }
     size_t k = 0; while (k < 5 && !same(kinds[k].kind, kind)) k++;
     bool offers = same(kind, "offers"), known = k < 5 && helper_known(kinds[k].program);
     if (same(kind, "do")) { char* record = strndup(s + at, len - at); bool ours = hands_do(id, record, len - at); free(record); if (K.restarts != crashes) return; if (ours) { i--; continue; } s = (const char*)kernel_at(&K, K.buf); }
@@ -264,7 +278,7 @@ void helpers_pump(uint64_t now) {
   model_pump(now);
   for (int i = 0; i < NETS; i++) if (nets[i].pid) net_pump(&nets[i], now);
   for (int i = 0; i < JOBS; i++) if (jobs[i].pid) job_pump(&jobs[i], now);
-  mic_pump(now); speaker_pump(now);
+  mic_pump(now); speaker_pump(now); fade(now);
 }
 void helpers_drop(void) {
   if (model.pid) task_end(&model, SIGKILL);
@@ -272,5 +286,6 @@ void helpers_drop(void) {
   for (int i = 0; i < JOBS; i++) if (jobs[i].pid) task_end(&jobs[i], SIGKILL);
   if (mic.pid) task_end(&mic, SIGKILL);
   if (speaker.pid) task_end(&speaker, SIGKILL);
+  fade(~0ull);
   listening = playing = speaker_broken = false; piece_len = piece_at = heard_len = 0;
 }

@@ -8,9 +8,10 @@
 #include <time.h>
 
 bool hands_all_keys;
-enum { A_LIST, A_FOCUS, A_TYPE, A_KEYS, A_ALL_KEYS, A_CLOSE, A_PICTURE, ACTIONS };
+enum { A_LIST, A_OPEN, A_FOCUS, A_TYPE, A_KEYS, A_ALL_KEYS, A_CLOSE, A_PICTURE, ACTIONS };
 static const struct { const char *name, *risk, *about, *arg, *arg_about; int max; } actions[ACTIONS] = {
   [A_LIST] = {"list_windows", "look", "The windows that are open here", 0, 0, 0},
+  [A_OPEN] = {"open_app", "safe", "Open a program, or bring it to the front", "name", "The program's name", 100},
   [A_FOCUS] = {"focus_window", "safe", "Bring a window to the front", "title", "Words from the window's title, as in list_windows", 200},
   [A_TYPE] = {"type_text", "ask", "Type text into the window in front on this computer", "text", "The exact text, one line", 1000},
   [A_KEYS] = {"press_keys", "safe", "Press a key that only moves around", "keys", "One of: up, down, left, right, pageup, pagedown, home, end, ctrl+pageup, ctrl+pagedown, ctrl+tab, ctrl+shift+tab, alt+tab", 40},
@@ -92,6 +93,12 @@ static guest_t* window(const char* words, char* why, size_t cap) {
 }
 static struct { uint32_t job, id; uint64_t until; } waiting; /* a focus the kernel has still to give */
 
+static void to_front(uint32_t job, guest_t* g, uint32_t x, uint32_t y) {
+  if (waiting.job) { job_answer(job, false, "Another window is coming to the front."); return; }
+  waiting.job = job; waiting.id = guest_id(g); waiting.until = clock_ms(CLOCK_MONOTONIC) + 1000; hurry = true;
+  /* The same as a tap on it: the kernel decides. */
+  if (ok(kernel_pointer(&K, 0, x, y))) ok(kernel_pointer(&K, 2, x, y));
+}
 static void perform(uint32_t job, int what, const char* value) {
   char why[200] = "", line[600]; guest_t* g = 0; const char* wrong; char* out = 0; size_t n = 0;
   if (what == A_FOCUS || what == A_CLOSE || what == A_PICTURE) { g = window(value, why, sizeof why); if (!g) { job_answer(job, false, why); return; } guest_line(g, line, sizeof line); }
@@ -102,15 +109,17 @@ static void perform(uint32_t job, int what, const char* value) {
       if (!ftell(f)) fputs("No window is open.\n", f);
       fclose(f); break;
     }
+    case A_OPEN: {
+      const char* id = programs_named(value, why, sizeof why); uint32_t x, y; if (!id) { job_answer(job, false, why); return; }
+      while ((g = guest_next(g))) if (same(guest_program(g), id) && g != guest_focused() && guest_center(g, &x, &y)) { to_front(job, g, x, y); return; }
+      if ((out = programs_start(id))) { job_answer(job, false, out); free(out); return; }
+      out = text_of("Opening %s.", value); break;
+    }
     case A_FOCUS: {
       uint32_t x, y;
       if (g != guest_focused()) {
         if (!guest_center(g, &x, &y)) { guest_attention(g); job_answer(job, false, "That window is not on the glass now. Heme was told that it is wanted."); return; }
-        if (waiting.job) { job_answer(job, false, "Another window is coming to the front."); return; }
-        waiting.job = job; waiting.id = guest_id(g); waiting.until = clock_ms(CLOCK_MONOTONIC) + 1000; hurry = true;
-        /* The same as a tap on it: the kernel decides. */
-        if (ok(kernel_pointer(&K, 0, x, y))) ok(kernel_pointer(&K, 2, x, y));
-        return;
+        to_front(job, g, x, y); return;
       }
       out = text_of("In front: %s", line); break;
     }
@@ -142,6 +151,7 @@ void hands_pump(uint64_t now) {
   char* said = there ? text_of("In front: %s", line) : strdup("Heme did not bring it to the front."); job_answer(job, there, said); free(said);
 }
 void hands_drop(void) { waiting.job = 0; }
+void hands_stop(uint32_t job) { if (waiting.job == job) waiting.job = 0; seat_type_stop(job); }
 
 bool hands_do(uint32_t job, const char* record, size_t len) {
   json_t j = {record, record + len, false}; char *name = 0, *id = 0, *value = 0, *arg = 0; int args = 0, what;

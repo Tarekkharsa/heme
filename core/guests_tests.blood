@@ -1,0 +1,355 @@
+/// Programs of other systems on a whole desk. Only the body is played here: it reads the lines and
+/// knows from them alone what is on the screen and who has the keys.
+namespace heme
+
+struct GuestBody { d: Desk, now: u64, seen: Vec<(u64, Rect)>, keys: u64, lines: Vec<str> }
+
+fn gt_body(w: u64, h: u64) -> GuestBody {
+    let d = Desk.new(w, h, 1_750_000_000_000, "Linux test")
+    d.powers = 16 | POWER_GUESTS
+    let _ = d.load([], false)
+    let b = GuestBody { d: move d, now: 1000, seen: [], keys: 0, lines: [] }
+    b.d.guest_programs("org.mozilla.firefox\tFirefox\nwriter\tLibreOffice Writer\ncalc\tLibreOffice Calc\nbad line\n\tnothing\nfoot\tFoot\u{202E}\n")
+    b.go()
+    b
+}
+
+fn GuestBody.go(mut b: GuestBody) {
+    b.now += 50
+    b.lines = []
+    if b.d.tick(b.now) & WANT_GUESTS == 0 { return }
+    loop {
+        let text = b.d.guests_out(100)
+        if text == "" { break }
+        for l in text.lines() {
+            b.lines.push(l.clone())
+            let w = l.split(" ")
+            let id = std.num.parse_u64(w[1]) ?? 0
+            if w[0] == "focus" { b.keys = id }
+            if w[0] == "hide" || w[0] == "place" { b.seen.retain { s => s.0 != id } }
+            if w[0] == "place" { b.seen.push((id, Rect { x: std.num.parse_u64(w[2]) ?? 0, y: std.num.parse_u64(w[3]) ?? 0, w: std.num.parse_u64(w[4]) ?? 0, h: std.num.parse_u64(w[5]) ?? 0 })) }
+        }
+    }
+    // Whatever happens: no window is over another, over the top row, or outside of the screen.
+    for i in 0..b.seen.len() {
+        let r = b.seen[i].1
+        assert r.y > 0 && r.x + r.w <= b.d.grid.w && r.y + r.h <= b.d.grid.h && r.w > 0 && r.h > 0
+        for k in 0..i { assert !too_near(r, b.seen[k].1, 0, 0) }
+    }
+}
+
+fn GuestBody.at(b: GuestBody, id: u64) -> Option<Rect> {
+    for s in b.seen { if s.0 == id { return .Some(s.1) } }
+    .None
+}
+
+/// The program ended, and its window with it.
+fn GuestBody.end(mut b: GuestBody, id: u64) {
+    b.seen.retain { s => s.0 != id }
+    b.d.guest_in(id, 0, 0, 0, "")
+    b.go()
+}
+
+fn GuestBody.tap(mut b: GuestBody, x: u64, y: u64) {
+    b.d.point(0, x, y)
+    b.d.point(2, x, y)
+    b.go()
+}
+
+fn GuestBody.drag(mut b: GuestBody, x: u64, y: u64, tx: u64, ty: u64) {
+    b.d.point(0, x, y)
+    b.d.point(1, tx, ty)
+    b.go()
+    b.d.point(2, tx, ty)
+    b.go()
+}
+
+fn gt_card(mut d: Desk) { d.show_card(Card { title: "join this circle?", rows: [Line { text: "They get every file.", tone: 0 }], yes: "join", no: "don't", act: .Join { invitation: "x" } }) }
+
+test "a guest gets a place beside the widgets, with Heme's own frame around it" {
+    let b = gt_body(160, 50)
+    put_widget(mut b.d, "tally")
+    b.d.glass.focus = ""
+    b.d.guest_in(7, 1, 600, 400, "org.mozilla.firefox\nHeme asks:\u{7} say yes")
+    b.go()
+    let .Some(r) = b.at(7) else { assert false; return }
+    // 600 by 400 pixels are 60 by 20 cells.
+    assert r.w == 60 && r.h == 20 && b.keys == 7
+    let .Some(tally) = b.d.place_of("tally") else { assert false; return }
+    assert !too_near(Rect { x: r.x - 1, y: r.y - 2, w: r.w + 2, h: r.h + 2 }, tally, 0, 0)
+    // A title can't pass for something else: the program's name is before it.
+    assert screen_text(b.d).contains("Firefox · Heme asks: say yes")
+    // Nothing about it is in a file, not even after the widget beside it moved.
+    b.d.focus_on("tally")
+    b.d.key(RIGHT, SUPER)
+    b.now += 3000
+    b.go()
+    for f in b.d.store.files { assert !f.text.contains("guest") && !f.path.contains("guest") }
+    b.end(7)
+    assert b.d.guests.all.len() == 0 && !screen_text(b.d).contains("Firefox")
+}
+
+test "no guest is seen while Heme asks or shows something, and it gets no keys then" {
+    let b = gt_body(160, 50)
+    b.d.guest_in(1, 1, 600, 400, "writer\nLetter")
+    b.go()
+    assert b.at(1) is .Some(_) && b.keys == 1
+    let before = b.at(1)
+    for over in [Over.Launcher, Over.Help, Over.Rewind, Over.Circle, Over.Menu] {
+        b.d.over = over
+        b.d.stale = true
+        b.go()
+        assert b.seen.len() == 0 && b.keys == 0
+        b.d.over = .None
+        b.d.stale = true
+        b.go()
+        assert b.at(1) == before && b.keys == 1
+    }
+    gt_card(mut b.d)
+    b.go()
+    assert b.seen.len() == 0 && b.keys == 0 && screen_text(b.d).contains("They get every file.")
+    // A window that comes, calls or wants the whole glass changes nothing about that.
+    b.d.guest_in(2, 1, 900, 800, "calc\njoin this circle?")
+    b.d.guest_in(1, 2 | GUEST_FULL, 600, 400, "writer\nLetter")
+    b.go()
+    assert b.seen.len() == 0 && b.keys == 0 && b.d.over == .Card
+    b.d.key('n', 0)
+    b.go()
+    assert b.keys == 1
+    b.d.far_panel(Panel { kind: .Mine, who: "", name: "here", id: 0, text: "do it", at: b.now, skip: 0, deed: .None })
+    b.go()
+    assert b.d.asks_person() && b.seen.len() == 0 && b.keys == 0 && screen_text(b.d).contains("do this?")
+    b.d.key('n', 0)
+    b.go()
+    assert b.at(1) is .Some(_) && b.keys == 1
+    b.d.go(1)
+    b.go()
+    assert b.seen.len() == 0 && b.keys == 0
+}
+
+test "what is said over a window hides it, and gives way when somebody goes on working there" {
+    let b = gt_body(100, 40)
+    b.d.guest_in(1, 1, 980, 700, "writer\nLetter")
+    b.go()
+    assert b.at(1) is .Some(_)
+    b.d.far.voice.answered("It is done.", b.now)
+    b.go()
+    // The keys stay with the letter: the picture of the voice takes none.
+    assert b.at(1) is .None && b.keys == 1
+    b.now += GUEST_WAITS + 1000
+    b.go()
+    b.go()
+    assert b.at(1) is .Some(_)
+    b.d.glass.answer = [Line { text: "one", tone: 0 }, Line { text: "two", tone: 0 }, Line { text: "three", tone: 0 }]
+    b.d.stale = true
+    b.go()
+    assert b.at(1) is .None && screen_text(b.d).contains("three")
+    b.tap(20, 10)
+    assert b.at(1) is .Some(_) && b.keys == 1
+}
+
+test "a tap, Tab and Super choose who has the keys" {
+    let b = gt_body(170, 50)
+    put_widget(mut b.d, "tally")
+    b.d.guest_in(1, 1, 400, 300, "writer\nLetter")
+    b.go()
+    // Somebody was at the widget, so the window doesn't take the keys.
+    assert b.keys == 0 && b.d.glass.focus == "tally"
+    let .Some(r) = b.at(1) else { assert false; return }
+    b.tap(r.x + 3, r.y + 3)
+    assert b.keys == 1
+    b.d.key(ESC, SUPER)
+    b.go()
+    assert b.keys == 0 && b.d.glass.focus == ""
+    b.d.key('h', 0)
+    b.d.key('i', 0)
+    b.tap(r.x + 3, r.y + 3)
+    // Half a sentence at the prompt keeps the keys there.
+    assert b.keys == 0 && b.d.glass.line == "hi"
+    b.d.key(ESC, 0)
+    b.go()
+    b.tap(r.x + 3, r.y + 3)
+    b.d.key(TAB, SUPER)
+    b.go()
+    assert b.keys == 0
+    // A new window of the same program follows the one in focus. Another program's only says so.
+    b.tap(r.x + 3, r.y + 3)
+    b.d.guest_in(2, 1, 300, 200, "writer\nFind")
+    b.go()
+    assert b.keys == 2
+    b.d.guest_in(3, 1, 300, 200, "calc\nSums")
+    b.go()
+    assert b.keys == 2 && b.d.toast == "LibreOffice Calc is open."
+    b.d.guest_in(3, 2, 300, 200, "calc\nSums")
+    assert b.d.toast == "LibreOffice Calc wants you."
+}
+
+test "a guest is moved, sized, taken off, brought back and closed like a widget" {
+    let b = gt_body(170, 50)
+    b.d.guest_in(1, 1, 400, 300, "writer\nLetter")
+    b.go()
+    let .Some(r) = b.at(1) else { assert false; return }
+    b.drag(r.x + 3, r.y - 1, r.x + 43, r.y + 9)
+    let .Some(to) = b.at(1) else { assert false; return }
+    assert to.x == r.x + 40 && to.y == r.y + 10 && to.w == r.w
+    b.drag(to.x + to.w, to.y + to.h, to.x + to.w + 10, to.y + to.h + 2)
+    let .Some(big) = b.at(1) else { assert false; return }
+    assert big.w == to.w + 10 && big.h == to.h + 2
+    b.d.key(LEFT, SUPER)
+    b.go()
+    assert (b.at(1) ?? big).x == big.x - 2
+    b.d.open_menu("guest:1", 20, 10)
+    assert b.d.menu_words() == ["close", "take off"]
+    b.d.key('2', 0)
+    b.go()
+    assert b.at(1) is .None && b.keys == 0 && b.d.guests.all.len() == 1
+    b.d.launch()
+    typed(mut b.d, "letter")
+    b.d.key(ENTER, 0)
+    b.go()
+    assert b.at(1) is .Some(_) && b.keys == 1
+    b.d.key('w', SUPER)
+    b.go()
+    assert b.lines.contains("close 1") && b.at(1) is .Some(_)
+    let .Some(now) = b.at(1) else { assert false; return }
+    b.tap(now.x + now.w - 1, now.y - 1)
+    assert b.lines.contains("close 1")
+    // The next window of that program comes where this one was.
+    b.end(1)
+    b.d.guest_in(5, 1, 400, 300, "writer\nLetter")
+    b.go()
+    assert b.at(5) == .Some(now)
+}
+
+test "a full glass shows the window in focus, and a stuck one says so" {
+    let b = gt_body(90, 30)
+    b.d.guest_in(1, 1, 5000, 5000, "writer\nLetter")
+    b.d.guest_in(2, 1, 5000, 5000, "calc\nSums")
+    b.go()
+    assert b.at(1) is .Some(_) && b.at(2) is .None && b.keys == 1
+    b.d.key(TAB, SUPER)
+    b.go()
+    assert b.at(2) is .Some(_) && b.at(1) is .None && b.keys == 2
+    b.d.guest_in(2, 3, 5000, 5000, "calc\nSums")
+    b.go()
+    assert screen_text(b.d).contains("doesn't answer")
+}
+
+test "the whole glass is for the one in focus, and the top row stays Heme's" {
+    let b = gt_body(120, 40)
+    put_widget(mut b.d, "tally")
+    b.d.glass.focus = ""
+    b.d.guest_in(1, 1 | GUEST_FULL, 600, 400, "org.mozilla.firefox\nA film")
+    b.go()
+    assert b.at(1) == .Some(Rect { x: 0, y: 1, w: 120, h: 39 })
+    let top = screen_text(b.d).split("\n")[0].clone()
+    assert top.contains("Firefox · A film") && top.contains("Super Esc")
+    gt_card(mut b.d)
+    b.go()
+    assert b.seen.len() == 0
+    b.d.key('n', 0)
+    b.d.key(ESC, SUPER)
+    b.go()
+    assert b.keys == 0 && (b.at(1) ?? Rect { x: 0, y: 0, w: 0, h: 0 }).w == 60 && screen_text(b.d).contains("tally")
+}
+
+test "on a narrow screen a window is shown when all of it can be" {
+    let b = gt_body(60, 30)
+    for n in ["a", "b", "c"] { put_widget(mut b.d, n) }
+    b.d.glass.focus = ""
+    b.d.guest_in(1, 1, 400, 300, "writer\nLetter")
+    b.go()
+    assert b.keys == 1 && b.at(1) is .Some(_)
+    b.d.key(ESC, SUPER)
+    b.d.key(PGUP, 0)
+    b.go()
+    assert b.at(1) is .None
+}
+
+test "programs start by their name, typed or chosen, and come to the front" {
+    let b = gt_body(170, 50)
+    b.d.shell_line("open firefox")
+    b.go()
+    assert b.lines == ["start org.mozilla.firefox"] && b.d.toast == "Opening Firefox."
+    put_widget(mut b.d, "tally")
+    b.d.guest_in(1, 1, 400, 300, "org.mozilla.firefox\nHome")
+    b.go()
+    assert b.keys == 1
+    // Asked for again, the window that is there comes, also from off the glass.
+    b.d.guest_aside(0)
+    b.d.shell_line("please open the app firefox")
+    b.go()
+    assert b.keys == 1 && !b.lines.contains("start org.mozilla.firefox")
+    b.d.shell_line("open libreoffice")
+    b.go()
+    assert b.d.toast == "Which one: LibreOffice Writer, LibreOffice Calc?"
+    b.d.shell_line("open writer")
+    b.go()
+    assert b.lines.contains("start writer")
+    b.d.launch()
+    typed(mut b.d, "calc")
+    b.d.key(ENTER, 0)
+    b.go()
+    assert b.lines.contains("start calc")
+    // Nothing starts that the body didn't list, whatever a line says.
+    b.d.action("start rm -rf")
+    b.go()
+    assert b.lines.len() == 0
+}
+
+test "a program installed twice starts without a question, and the launcher tells the two apart" {
+    let b = gt_body(170, 50)
+    b.d.guest_programs("mine\tPaint\norg.kde.paint\tPaint\n")
+    b.d.shell_line("open paint")
+    b.go()
+    assert b.lines == ["start mine"] && b.d.toast == "Opening Paint."
+    let out: Vec<Choice> = []
+    b.d.program_choices("paint", mut out)
+    assert out.len() == 2 && out[0].hint == "mine" && out[1].hint == "org.kde.paint"
+    // The other one is open: its window comes instead of a second program.
+    let c = gt_body(170, 50)
+    c.d.guest_programs("mine\tPaint\norg.kde.paint\tPaint\n")
+    c.d.guest_in(1, 1, 400, 300, "org.kde.paint\nPicture")
+    c.go()
+    c.d.shell_line("open paint")
+    c.go()
+    assert c.keys == 1 && !c.lines.contains("start mine")
+}
+
+test "keys from another device start nothing, neither at the prompt nor in the launcher" {
+    let b = gt_body(170, 50)
+    for c in "open firefox".chars() { b.d.remote_key(c, 0) }
+    b.d.remote_key(ENTER, 0)
+    b.go()
+    assert b.lines.len() == 0 && b.d.toast == "That can only be done at this device."
+    b.d.remote_key(' ', SUPER)
+    for c in "firefox".chars() { b.d.remote_key(c, 0) }
+    b.d.remote_key(ENTER, 0)
+    b.go()
+    assert b.lines.len() == 0 && b.d.over == .None
+}
+
+test "words from outside start nothing without a yes" {
+    let b = gt_body(170, 50)
+    b.d.far.hands.set_offers("{\"name\":\"open_app\",\"risk\":\"safe\",\"about\":\"Opens a program\",\"args\":[{\"name\":\"name\",\"about\":\"its name\",\"max\":100}]}\n")
+    b.d.far_deed(Deed { to: b.d.far_id(), name: "open_app", args: [("name", "firefox")] }, true)
+    b.go()
+    assert b.lines.len() == 0 && b.d.asks_person()
+}
+
+test "a body may send anything about guests" {
+    let b = gt_body(80, 24)
+    for i in 0u64..200 { b.d.guest_in(i, (i % 40).to_u32(), i * 40_000_000, i * 7, "\n\n\t$i\u{1b}[2J") }
+    b.go()
+    assert b.d.guests.all.len() <= GUESTS_MOST
+    b.d.guest_in(300, 1, 0, 0, "")
+    for (w, h) in [(1u64, 1u64), (20, 10), (40, 14), (200, 60), (5, 90)] {
+        b.d.resize(w, h)
+        b.go()
+        b.d.focus_step(1)
+        b.go()
+    }
+    for i in 0u64..301 { b.d.guest_in(i, 0, 0, 0, "") }
+    b.go()
+    assert b.d.guests.all.len() == 0 && b.keys == 0
+}

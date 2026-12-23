@@ -216,7 +216,7 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 | `heme_job_in(h, id, status, bytes)` | its answer; status 0 is failure and then the bytes say why |
 | `heme_unlocked(h, ok)` | the person proved to the device that it is them (fingerprint or screen lock); asked for by tick bit UNLOCK (1024) |
 
-Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock.
+Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock, 256 guests.
 
 Helper programs (the terminal body starts them, each without a shell):
 
@@ -252,17 +252,38 @@ secret is not enough to use a computer.
 ## Guests
 
 A guest is a window of a program made for another system, on a body that is a desktop itself. The kernel gives it a place
-on the glass like a widget; the body draws it there. The kernel never sees its pixels.
+on the glass beside the widgets and draws its frame; the body puts the window inside. The kernel never sees its pixels.
 
 | Export | Meaning |
 | --- | --- |
-| `heme_guest(h, id, state, w, h, text)` | a guest window: state 0 gone, 1 here, 2 wants attention; wanted size in pixels; `text` is `PROGRAM\nTITLE` |
+| `heme_guest(h, id, state, w, h, text)` | a guest window came, changed or went. `state` is 0 gone, 1 here, 2 wants attention, 3 doesn't answer, plus 16 while it wants the whole glass; `w` and `h` are the size it would like; `text` is `PROGRAM\nTITLE` |
 | `heme_guest_programs(h, text)` | what could be started: lines `ID\tNAME` |
-| `heme_guest_out(h, out)` | lines for the body, 0 when none: `place ID X Y W H` (cells, inside the frame), `hide ID`, `focus ID` (0 for none), `close ID`, `start PROGRAM`. Ask when tick says GUESTS (2048), until 0 |
+| `heme_guest_out(h, out)` | whole lines for the body, 0 when none: `place ID X Y W H` (cells, inside the frame), `hide ID`, `focus ID` (0 for none), `close ID`, `start PROGRAM`. Ask when tick says GUESTS (2048), until 0 |
 
-Power bit 256: this body can show guests. While a guest has the focus the body sends it all keys except those with Super,
-which stay the system's. Guests have no rights in Heme: no files, no circle, no hands. The clipboard passes between guests, and to
-Heme only when the person pastes.
+Power bit 256: this body can show guests.
+
+- **Units.** Sizes in `heme_guest` count 10 by 20 to a cell, whatever the screen's scale is. Places are in cells.
+- **PROGRAM** is the ID from `heme_guest_programs`, the one that `start` was given. A program the body can't match says its own name there. Of several programs with the same name the first in the list is the one a name means.
+- **Order.** The lines belong to the picture of the same tick. The body carries them out before it shows that picture, and before it takes jobs.
+- **Above and below.** The body draws every window above the kernel's picture. So the kernel hides all of them while a card, a panel,
+  the launcher or any other list is open, and each one that would touch the talk picture, a draft, words above the prompt or whatever lies
+  on top of it. A question of Heme's is therefore never covered. A real one never has a window beside it, and a frame always starts with
+  the program's name, whatever the title says. Menus and dialogs of a guest are hidden with it.
+- **Keys.** While a guest has the focus the body sends it all keys except those with Super, which stay the system's. Super alone, pressed
+  shortly, is Super with Space: the launcher. Super with Esc goes to the prompt, Super with F9 talks. The focus is 0 whenever Heme asks or
+  lists something, or a line at the prompt has begun. A guest that only the talk picture or words hide keeps the keys.
+- **Pointer.** Presses on a window go to it. When it isn't in focus the body first sends the kernel a tap on that cell, and the kernel answers with `focus`.
+- **Coming to the front.** A new window takes the keys only when a person asked for that program in the last 30 seconds, or when neither
+  a line at the prompt nor anything but the same program has them. Otherwise it is only announced.
+- **The whole glass.** A guest that wants it (16) gets everything below the top row while it has the focus, and its frame again when it hasn't.
+  The top row stays Heme's and names the program.
+- **Closing.** `close` asks the program, which may ask about unsaved work. The body ends one that doesn't answer. "Take off" only hides it.
+- **Starting.** "open NAME" typed or said here, or a line of the launcher, sends `start`, or brings the window that is there to the front.
+  Only listed programs start. Words that came from outside need a yes first,
+  and keys that arrive by steering start nothing: from another device it is the action `open_app` in Hands.
+- **Layout** is kept in memory only: a program isn't on the circle's other devices, so its place is in no file.
+
+Guests have no rights in Heme: no files, no circle, no hands. The clipboard passes between guests, and to Heme only when the person pastes.
 
 ## Moving in
 
