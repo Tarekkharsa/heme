@@ -368,11 +368,11 @@ def rest():
     web.shutdown()
     with Session(programs={"heme": f"Exec={OUT}/heme-session-real --ledger /tmp/heme-inner --mod alt", "t": "Exec=foot"}, env={"WLR_X11_OUTPUTS": "1"}) as s: # inside itself: Wayland in Wayland
         env = {"WLR_BACKENDS": "wayland", "XDG_RUNTIME_DIR": s.run_dir, "HEME_PROBE": f"{s.d}/inner"}; p = s.client(f"{OUT}/heme-session-real", "--ledger", f"{s.d}/inner-ledger", "--mod", "alt", env=env)
-        g = s.guests(1, 15); check("it runs as a window in another Wayland desktop", g and p.poll() is None, s.said); time.sleep(1); s.order("manual"); s.order("place 1 4 3 110 30"); time.sleep(0.8); s.key("alt"); im = s.shot("nested", 0.8); inside = (60, 70, 1120, 640); check("and draws its launcher at the size of its place", len(im.crop(inside).getcolors(1 << 20)) > 20 and near(im.getpixel((60, 640)), (18, 10, 13), 3) and near(im.getpixel((1120, 640)), (18, 10, 13), 3), im.crop(inside).getcolors(1 << 20)[:5])
+        g = s.guests(1, 15); check("it runs as a window in another Wayland desktop", g and p.poll() is None, s.said); time.sleep(1); s.order("manual"); s.order("place 1 4 3 110 30"); time.sleep(0.8); s.key("alt"); im = s.shot("nested", 0.8); inside = (60, 70, 1120, 640); check("and draws its launcher at the size of its place", len(im.crop(inside).getcolors(1 << 20)) > 20 and near(im.getpixel((60, 640)), (10, 10, 10), 3) and near(im.getpixel((1120, 640)), (10, 10, 10), 3), im.crop(inside).getcolors(1 << 20)[:5])
         s.order("close 1"); s.until(lambda: p.poll() is not None); check("closing the window ends it", p.poll() == 0, p.poll())
     with Session(programs={"clock": "Exec=xclock"}) as s:
         s.order("start clock"); s.guests(1, 15); d = re.findall(r"DISPLAY=(:\d+)", read(f"/proc/{running('xclock')[0]}/environ").replace("\0", "\n"))[-1]
-        p = s.client(f"{OUT}/heme-session-real", "--ledger", f"{s.d}/inner-ledger", env={"WLR_BACKENDS": "x11", "DISPLAY": d, "HEME_PROBE": f"{s.d}/inner"}); check("and in an X11 one", s.guests(2, 15) and p.poll() is None, s.said); im = s.shot("nested-x11", 1.5); check("which draws there", near(im.getpixel((1200, 600)), (18, 10, 13), 3) and near(im.getpixel((660, 600)), (18, 10, 13), 3), [im.getpixel(p) for p in ((1200, 600), (660, 600))])
+        p = s.client(f"{OUT}/heme-session-real", "--ledger", f"{s.d}/inner-ledger", env={"WLR_BACKENDS": "x11", "DISPLAY": d, "HEME_PROBE": f"{s.d}/inner"}); check("and in an X11 one", s.guests(2, 15) and p.poll() is None, s.said); im = s.shot("nested-x11", 1.5); check("which draws there", near(im.getpixel((1200, 600)), (10, 10, 10), 3) and near(im.getpixel((660, 600)), (10, 10, 10), 3), [im.getpixel(p) for p in ((1200, 600), (660, 600))])
 
 def real():
     with Session(kernel="real") as s:
