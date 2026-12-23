@@ -373,7 +373,8 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 
 | Export | Meaning |
 | --- | --- |
-| `heme_text(h, out)` | the whole screen as text, a line for each row. A body gives it to the screen reader of its system |
+| `heme_text(h, out)` | the whole screen as text, a line for each row, for the tests |
+| `heme_parts(h, out)` | what is on the screen, thing by thing, for the screen reader of the body's system: [below](#for-people-who-dont-see-it) |
 | `heme_hear(h, pcm)` | a piece of sound: 16-bit little-endian mono at 16,000 a second, at most 8,192 bytes |
 | `heme_play_out(h, out)` | the next piece of sound to play, same format at 24,000 a second. Ask when tick says PLAY (256), until 0 |
 | `heme_job_out(h, out)` | the next job for a helper program as `ID KIND\n` + bytes. Ask when tick says JOB (512), until 0 |
@@ -424,6 +425,25 @@ Between devices all of this travels as `Link.ask` with kinds `hear` (`ID SEQ LAS
 The answer to a piece of `hear` that isn't the last holds the words so far, or nothing (`core/hearing.blood`). They are only shown:
 an order comes from the last answer alone. A computer whose ears are slow or busy leaves them out.
 `shelf` and `web` are sealed as well, each with a key of its own from hands: `docs/HANDS.md`.
+
+## For people who don't see it
+
+A picture of cells says nothing to somebody who doesn't see it, and a wall of text is hardly better. So while the kernel draws, it marks
+each thing it draws, and `heme_parts` lists them in the order in which one reads:
+
+    said<TAB>WORDS                what was said last: an answer, a question, a card, a reminder. Any number of these
+    focus<TAB>WORDS               where the keys go now
+    KIND<TAB>X Y W H<TAB>WORDS    one thing and its place in cells
+
+KIND is `text`, `button`, `off` and `on` (a box to tick), `field` (press it, then write), `picture` or `head`. Lines, frames and signs that only
+look nice aren't in it, a chart is told in numbers, and Arabic comes in the order it is spoken.
+
+A body gives each thing to its system as an element of its own. Pressing one is a pointer down and up at `X + W/2, Y + H/2`, the same as a
+finger, so nothing works for the eye only. A body reads out the `said` lines that weren't there before, where a changed number doesn't
+make a line new, and reads `focus` only to somebody who uses the keys. It asks for the list only while a reader is on.
+
+Where the system has no reader, on a terminal, in the Linux session and on Heme's own images, Heme reads by itself after "read the screen to me",
+as long as the device has a voice. "What is on the screen?" reads all of it, and any key stops the voice.
 
 ## Hands
 

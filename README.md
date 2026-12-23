@@ -19,6 +19,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 
 - **For everybody.** Everything works by touch, mouse, keys and voice, in words a child or a grandparent knows. "Where is my shopping list?",
   "undo that" and "help" do what they say. On a watch, a phone and a wall the same things are laid out for that screen.
+- **Also for people who don't see it.** The screen reader of a phone, a computer or a browser finds every button by its name and can press it. Where there
+  is none, say "read the screen to me" and Heme reads by itself.
 - **You see it before it happens.** A wish takes shape while you type or say it. Nothing is done before you finish, and what is done can be undone.
 - **No apps.** There are *widgets*, small programs in Heme's own language that you ask for in words, and *plugins*, which teach
   the system new words and data. A widget says what it may touch, and you see that before you keep it.

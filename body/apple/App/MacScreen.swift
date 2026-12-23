@@ -23,7 +23,7 @@ final class ScreenView: NSView, NSTextInputClient {
         canvas.minificationFilter = .trilinear
         layer?.addSublayer(canvas)
         setAccessibilityElement(true)
-        setAccessibilityRole(.staticText)
+        setAccessibilityRole(Front.asText ? .staticText : .group)
         setAccessibilityLabel("Heme")
         setAccessibilityIdentifier("screen")
         let n = NotificationCenter.default
@@ -31,10 +31,44 @@ final class ScreenView: NSView, NSTextInputClient {
         n.addObserver(self, selector: #selector(occluded), name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         host?.picture = { [weak self] in self?.show($0, $1) }
         host?.letters = { [weak self] in self?.letters = $0; self?.needsLayout = true }
-        host?.spoken = { [weak self] in self?.setAccessibilityValue($0) }
+        host?.spoken = { [weak self] in if Front.asText { self?.setAccessibilityValue($0) } }
+        host?.parts = { [weak self] in self?.tell($0) }
         host?.speak(Front.speaking)
     }
     required init?(coder: NSCoder) { nil }
+
+    // For VoiceOver: each thing on the screen is an element, and pressing it is a click in its middle.
+
+    private var parts = Parts(), things: [String: Thing] = [:]
+    final class Thing: NSAccessibilityElement {
+        var press: (() -> Void)?
+        override func accessibilityPerformPress() -> Bool { guard let press else { return false }; press(); return true }
+    }
+    private func tell(_ now: Parts) {
+        let fresh = now.fresh(since: parts, keys: true), first = parts.all.isEmpty
+        parts = now
+        if Front.asText { return }
+        var kept: [String: Thing] = [:]
+        let list = now.all.map { p -> Thing in
+            // The same thing stays the same element, or VoiceOver would lose its place.
+            let t = things[p.id] ?? Thing()
+            kept[p.id] = t
+            t.setAccessibilityParent(self)
+            t.setAccessibilityLabel(p.text)
+            t.setAccessibilityRole(p.what == "on" || p.what == "off" ? .checkBox : p.what == "button" ? .button : p.what == "field" ? .textField : p.what == "picture" ? .image : .staticText)
+            t.setAccessibilityValue(p.what == "on" ? 1 : p.what == "off" ? 0 : p.pressed ? nil : p.text)
+            // Its own space begins at the lower left, also in a view that is counted from the top.
+            let c = shape.cell, y = canvas.frame.minY + Double(p.y) * c * 2, tall = Double(p.h) * c * 2
+            t.setAccessibilityFrameInParentSpace(NSRect(x: canvas.frame.minX + Double(p.x) * c, y: bounds.height - y - tall, width: Double(p.w) * c, height: tall))
+            let at = p.middle
+            t.press = !p.pressed ? nil : { [weak self] in self?.host?.pointer(0, at.0, at.1); self?.host?.pointer(2, at.0, at.1) }
+            return t
+        }
+        things = kept
+        setAccessibilityChildren(list)
+        NSAccessibility.post(element: self, notification: .layoutChanged)
+        if let fresh, !first, let window { NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [.announcement: fresh, .priority: NSAccessibilityPriorityLevel.high.rawValue]) }
+    }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }

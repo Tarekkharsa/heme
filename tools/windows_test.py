@@ -433,6 +433,31 @@ def sound():
     else: check("without a voice it says so", s == 0 and "no helper program" in t, (s, t))
     check("leaves cleanly", h.end() == 0)
 
+def reader():
+    """What a screen reader sees: the things in the window, and what is read out."""
+    ole, acc, aut = C.WinDLL("ole32"), C.WinDLL("oleacc"), C.WinDLL("oleaut32"); ole.CoInitializeEx(None, 2); sig(aut.SysFreeString, None, P)
+    class Var(C.Structure): _fields_ = [("vt", C.c_ushort), ("pad", C.c_ushort * 3), ("n", C.c_longlong), ("more", C.c_longlong)]
+    iid = (C.c_ubyte * 16)(*bytes.fromhex("e036 8761 3d3c cf11 810c 00aa 0038 9b71".replace(" ", "")))
+    sig(acc.AccessibleObjectFromWindow, C.c_long, P, W.DWORD, P, P)
+    h = Heme(); o = P(); r = acc.AccessibleObjectFromWindow(h.w, 0xFFFFFFFC, iid, C.byref(o))
+    if not check("a screen reader gets an object", r == 0 and o.value, hex(r & 0xFFFFFFFF)): return h.end()
+    def call(i, *args): return C.WINFUNCTYPE(C.c_long, P, *(t for t, _ in args))(C.cast(C.cast(o, C.POINTER(P))[0], C.POINTER(P))[i])(o, *(v for _, v in args))
+    me = lambda i: (Var, Var(3, n=i)); out = lambda v: (P, C.addressof(v))
+    def words(i, slot=10): s = P(); call(slot, me(i), out(s)); t = C.wstring_at(s.value) if s.value else ""; aut.SysFreeString(s); return t
+    def value(i, slot): v = Var(); call(slot, me(i), out(v)); return v.n & 0xFFFFFFFF
+    def count(): n = C.c_long(); call(8, out(n)); return n.value
+    def place(i): x = [C.c_long() for _ in range(4)]; call(22, *(out(v) for v in x), me(i)); return tuple(v.value for v in x)
+    until(lambda: count() > 1); all = [(words(i), value(i, 13)) for i in range(1, count())]
+    check("each thing has its words and what it is", all == [("the box", 41), ("press me", 43), ("done already", 44), ("still to do", 44), ("write here", 42)], all)
+    check("ticked or not", [value(i, 14) & 16 for i in (3, 4)] == [16, 0]); check("only what can be pressed says so", [words(i, 20) for i in (1, 2, 3, 5)] == ["", "Press", "Press", "Write here"], [words(i, 20) for i in (1, 2, 3, 5)])
+    x, y, w, t = place(2); v = Var(); call(24, (C.c_long, x + w // 2), (C.c_long, y + t // 2), out(v)); check("a thing is found where it lies", w > 0 and v.n & 0xFFFFFFFF == 2, (x, y, w, t, v.n))
+    call(25, me(2)); check("pressing it is a click in its middle", h.log(r"^pointer 0 7 4") and h.log(r"^pointer 2 7 4"), h.seen); check("words can't be pressed", call(25, me(1)) != 0)
+    got = []; PROC = C.WINFUNCTYPE(None, P, W.DWORD, P, C.c_long, C.c_long, W.DWORD, W.DWORD); hear = PROC(lambda _, e, w, what, i, *__: got.append(i) if w == h.w else None)
+    hook = sig(u.SetWinEventHook, P, W.DWORD, W.DWORD, P, PROC, W.DWORD, W.DWORD, W.DWORD)(2, 2, None, hear, h.pid, 0, 0); m = W.MSG()
+    h.order("say the tea is ready"); until(lambda: (u.PeekMessageW(C.byref(m), None, 0, 0, 1), got)[1]); sig(u.UnhookWinEvent, W.BOOL, P)(hook)
+    check("what is new is read out", got and "the tea is ready" in words(got[-1]) and value(got[-1], 13) == 8, (got, got and words(got[-1])))
+    C.WINFUNCTYPE(C.c_ulong, P)(C.cast(C.cast(o, C.POINTER(P))[0], C.POINTER(P))[2])(o); check("leaves cleanly", h.end() == 0)
+
 # A new test machine may still be asking about privacy, over the whole screen and before there is a desktop.
 for _ in range(12):
     if title(u.GetForegroundWindow()) != "Microsoft account": break
@@ -445,7 +470,7 @@ for _ in range(0 if WINE else 30):
     calm += 1; time.sleep(1)
     if calm > 5: break
 print("in front:", title(u.GetForegroundWindow()), "| tray:", windows(name="Shell_TrayWnd")); picture(None, "before")
-for f in (real, start, keys, link, sealed, net, jobs, hands, tray, links, sound):
+for f in (real, start, keys, reader, link, sealed, net, jobs, hands, tray, links, sound):
     if only and f.__name__ not in only: continue
     print(f"--- {f.__name__}", flush=True)
     try: f()

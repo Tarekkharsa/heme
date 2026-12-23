@@ -196,7 +196,7 @@ void beat(void) {
   ticked = now - t0 > ticked ? now - t0 : ticked + 1; /* two rounds may share a millisecond */
   if (!ok(kernel_tick(&K, ticked, &want))) { beating = false; due = true; return; }
   uint32_t mine = age;
-  if (want & DREW) { drew_at = now; window_paint(); }
+  if (want & DREW) { drew_at = now; window_paint(); reader_drew(); }
 #define STILL (mine == age)
   if (STILL && want & WANT_SAVE) { static bool told; if (ok(kernel_save(&K)) && !store() && !told) { told = true; ok(kernel_note(&K, "The ledger file can't be written. Changes will be lost.")); } }
   if (STILL && want & WANT_MODEL) { if (ok(kernel_outbox(&K, &len)) && len && model_command) model_start(len); }
@@ -209,6 +209,7 @@ void beat(void) {
   if (STILL && want & WANT_OPEN && ok(kernel_open(&K, &len)) && len && !hands_off && IsWindowVisible(window)) hands_open((const char*)kernel_at(&K, K.buf), len);
   if (STILL && want & WANT_OFF) { save_now(); quit(0); }
   if (STILL && !quiet) window_letters();
+  if (STILL) reader_tick(now);
   if (STILL) ok(kernel_rest(&K, &rest));
   beating = false;
 }

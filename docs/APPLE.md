@@ -65,6 +65,8 @@ object to an app that makes programs from words (rule 2.5.2), although Heme only
 - **Reminders** (written without a Mac, and not tried yet): the coming ones, up to 32 within 14 days, are given to the system as local notifications, so they call also when Heme is
   closed. "Done" and "in 10 minutes" are on them and need an unlocked device. The system plays its sound once, not for a minute. While Heme is in front it rings by itself.
   The system asks for permission when the first reminder is kept, and Heme says why.
+- **VoiceOver** (written without a Mac, and not listened to yet) finds each thing on the screen as a button, a box to tick, a heading or words, and a double tap presses it.
+  What is new is read out. A swipe up or down with three fingers turns the page.
 - **In a call** Heme listens and speaks at the same time. On iPhone, iPad and watch the system takes Heme's own voice out of what the
   microphone hears; on a Mac only the kernel does that. An iPhone and a Mac don't fall asleep by themselves meanwhile. A *muted* call has no open
   microphone, so an iPhone stops the app a few seconds after you leave it, and the kernel ends the call.

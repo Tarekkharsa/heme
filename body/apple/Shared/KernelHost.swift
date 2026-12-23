@@ -45,6 +45,8 @@ final class KernelHost: NSObject {
     var picture: ((CGImage, Glass) -> Void)?
     /// The screen as text, for people who hear it. Only made while `speaking`.
     var spoken: ((String) -> Void)?
+    /// The same as a list of things, each with its place. Also only made while `speaking`.
+    var parts: ((Parts) -> Void)?
     var off: (() -> Void)?
     var stopped: ((String) -> Void)?
     /// Whether there is a call, or something said or heard: the device should not fall asleep then.
@@ -76,7 +78,7 @@ final class KernelHost: NSObject {
     private let memory = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: .global(qos: .utility))
     private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "heme", category: "kernel")
     private var link: HubLink?, dialed = "", dialDue = true, up = false
-    private var speaking = false, unsaid = false, saidAt = 0.0, lastSaid = ""
+    private var speaking = false, unsaid = false, saidAt = 0.0, lastSaid = "", lastList = ""
     private var restarts = 0, looks = 0
 
     init(_ setup: Setup) {
@@ -232,7 +234,7 @@ final class KernelHost: NSObject {
             host.stir()
         }
     }
-    func speak(_ on: Bool) { post { $0.speaking = on; $0.unsaid = on; $0.saidAt = 0; $0.stir() } }
+    func speak(_ on: Bool) { post { $0.speaking = on; $0.lastList = ""; $0.unsaid = on; $0.saidAt = 0; $0.stir() } }
     /// The network changed.
     func moved() { post { $0.link?.hurry() } }
 
@@ -401,6 +403,9 @@ final class KernelHost: NSObject {
             let s = read()
             guard running else { return }
             if s != lastSaid { lastSaid = s; DispatchQueue.main.async { [self] in spoken?(s) } }
+            guard let l = take({ kernel_parts(k, $0) }), running else { return }
+            let list = String(decoding: l, as: UTF8.self)
+            if list != lastList { lastList = list; let p = Parts(list); DispatchQueue.main.async { [self] in parts?(p) } }
         }
         guard let now = tick() else { return }
         let want = now | owed

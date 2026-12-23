@@ -1,0 +1,360 @@
+/// The screen for somebody who doesn't look at it: what is there, one thing after the other, with its words,
+/// its place and what it is. Each body gives these to the screen reader of its system, see docs/DESIGN.md.
+/// They are read off the picture itself, so nothing is on the screen that isn't in the list.
+namespace heme
+
+/// What a part is.
+const PART_TEXT: u64 = 0
+const PART_BUTTON: u64 = 1
+const PART_OFF: u64 = 2
+const PART_ON: u64 = 3
+const PART_FIELD: u64 = 4
+const PART_PICTURE: u64 = 5
+const PART_HEAD: u64 = 6
+
+fn part_word(what: u64) -> str {
+    match what { 1 => "button", 2 => "off", 3 => "on", 4 => "field", 5 => "picture", 6 => "head", _ => "text" }
+}
+
+/// Things to read at most. A page has some dozens.
+const PARTS_MOST: u64 = 400
+
+struct Part { what: u64, r: Rect, text: str, inbox: u64, at: u64, fg: u32 }
+
+/// Says what stands at `r`: nothing is drawn. Empty words are read from the cells. `on` is for the one that keys go to.
+pub fn Grid.mark(mut g: Grid, r: Rect, what: u64, words: str, on: bool) {
+    let a = art(.Part, r, 0, 0)
+    a.text = words.clone()
+    a.a = what.to_i64()
+    a.b = if on { 1 } else { 0 }
+    g.add_art(move a)
+}
+
+/// What a numbered piece of art is for a reader, or 9 when it is nothing.
+fn Art.part(a: Art) -> u64 {
+    match a.kind {
+        .Part => a.a.to_u64()
+        .Key | .Stamp => PART_BUTTON
+        .Field => PART_FIELD
+        .Head => PART_HEAD
+        .Big | .Dial => PART_TEXT
+        .Bar | .Face | .Curve => PART_PICTURE
+        _ => 9
+    }
+}
+
+/// The words of a picture that has none in its cells.
+fn Art.says(a: Art) -> str {
+    match a.kind {
+        .Part | .Stamp | .Big => a.text.clone()
+        .Dial => { let p = "${part_hundred(a.a)} percent"; if a.text == "" { p } else { "${a.text}, $p" } }
+        .Bar => "${part_hundred(a.a)} percent"
+        .Face => "A clock."
+        .Curve => {
+            if a.nums.len() == 0 { return "" }
+            let lo = a.nums[0]
+            let hi = a.nums[0]
+            for n in a.nums {
+                lo = std.num.min(lo, n)
+                hi = std.num.max(hi, n)
+            }
+            "A line from ${part_number(a.nums[0])} to ${part_number(a.nums[a.nums.len() - 1])}, lowest ${part_number(lo)}, highest ${part_number(hi)}."
+        }
+        _ => ""
+    }
+}
+
+fn part_hundred(p: i64) -> i64 { std.num.clamp(p, 0, W_ONE) * 100 / W_ONE }
+fn part_number(n: i64) -> str { w_num_text(n, if n % W_ONE == 0 { 0 } else { 1 }) }
+
+fn part_silent(c: u32) -> bool { c <= 32 || c >= 0x2500 && c <= 0x25FF || c >= 0x2800 && c <= 0x28FF || c >= 0x2190 && c <= 0x21FF || c == 0x203A || c == 0x2039 || c == 0xB7 || c == 0xD7 }
+
+fn part_right(c: u32) -> bool { c >= 0x590 && c <= 0x8FF || c >= 0xFB1D && c <= 0xFDFF || c >= 0xFE70 && c <= 0xFEFC }
+
+/// An Arabic letter as it is typed, from the form it has in a word. Lam with alef is two.
+fn part_letter(c: u32) -> (u32, u32) {
+    if c < 0xFB50 || c > 0xFEFC || c > 0xFDFF && c < 0xFE70 { return (c, 0) }
+    for b in [0x622u32, 0x623, 0x625, 0x627] {
+        let two = lam_alef(b)
+        if c == two || c == two + 1 { return (0x644, b) }
+    }
+    for i in 0..UNI_ARABIC.len() / 6 { for k in 2u64..6 { if UNI_ARABIC[i * 6 + k].to_u32() == c { return (UNI_ARABIC[i * 6].to_u32(), 0) } } }
+    (c, 0)
+}
+
+/// Cells hold a line in the order it is seen. A voice needs the order it is spoken.
+fn part_spoken(seen: Vec<u32>) -> Vec<u32> {
+    let right: u64 = 0
+    let left: u64 = 0
+    for c in seen { if part_right(c) { right += 1 } else if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= 0xC0 && c < 0x590 { left += 1 } }
+    if right == 0 { return seen.clone() }
+    let out: Vec<u32> = []
+    let whole = right >= left
+    let i: u64 = 0
+    while i < seen.len() {
+        // Letters of one direction, and what stands between them.
+        let k = if whole { seen.len() - 1 - i } else { i }
+        let turn = if whole { !part_right(seen[k]) && seen[k] > 64 || seen[k] >= '0' && seen[k] <= '9' } else { part_right(seen[k]) }
+        if !turn {
+            out.push(seen[k])
+            i += 1
+            continue
+        }
+        let n: u64 = 1
+        let last: u64 = 1
+        while i + n < seen.len() {
+            let c = seen[if whole { k - n } else { k + n }]
+            if if whole { part_right(c) } else { !part_right(c) && (c > 64 || c >= '0' && c <= '9') } { break }
+            n += 1
+            if c > 64 || c >= '0' && c <= '9' { last = n }
+        }
+        for j in 0..last { out.push(seen[if whole { k - (last - 1 - j) } else { k + (last - 1 - j) }]) }
+        i += last
+    }
+    let typed: Vec<u32> = []
+    for c in out {
+        let (a, b) = part_letter(c)
+        typed.push(a)
+        if b != 0 { typed.push(b) }
+    }
+    typed
+}
+
+/// The words in one row of cells, without lines and dots of light.
+fn Grid.words_in(g: Grid, x0: u64, x1: u64, y: u64) -> str {
+    let seen: Vec<u32> = []
+    let gap = false
+    for x in x0..smaller(x1, g.w) {
+        let ch = g.cells[y * g.w + x].ch
+        if ch >> 21 == CELL_RIGHT { continue }
+        let c = cell_char(ch)
+        if part_silent(c) {
+            gap = true
+            continue
+        }
+        if gap && seen.len() > 0 { seen.push(32) }
+        gap = false
+        seen.push(c)
+    }
+    let out = ""
+    for c in part_spoken(seen) { out.push(char_text(c)) }
+    out
+}
+
+/// Everything that can be read on a picture, in the order it is read: from the top, and one box after the other.
+fn parts_of(g: Grid) -> Vec<Part> {
+    let size = g.w * g.h
+    if size == 0 { return [] }
+    // Which box each cell is in, and which piece of art speaks for it.
+    let inbox: Vec<u64> = Vec.filled(size, 0u64)
+    let owner: Vec<u64> = Vec.filled(size, 0u64)
+    for k in 0..g.art.len() {
+        let a = g.art[k]
+        let s = a.seen(g.w, g.h)
+        if s.w == 0 || s.h == 0 { continue }
+        let what = a.part()
+        if what == 9 && !(a.kind is .Card | .Cover) { continue }
+        for y in s.y..s.y + s.h { for x in s.x..s.x + s.w {
+            let i = y * g.w + x
+            if a.kind == .Card {
+                inbox[i] = k + 1
+                owner[i] = 0
+            }
+            else if a.kind == .Cover {
+                owner[i] = 0
+                // What covers more than a part of a box stands on its own.
+                if inbox[i] > 0 {
+                    let c = g.art[inbox[i] - 1].seen(g.w, g.h)
+                    if s.x < c.x || s.y < c.y || s.x + s.w > c.x + c.w || s.y + s.h > c.y + c.h { inbox[i] = 0 }
+                }
+            }
+            // Large words on a button belong to the button.
+            else if owner[i] > 0 && what != PART_BUTTON && a.kind != .Part && g.art[owner[i] - 1].part() is 1 | 2 | 3 | 4 {}
+            else { owner[i] = k + 1 }
+        } }
+    }
+    let out: Vec<Part> = []
+    // The box of each piece that is still seen.
+    let boxes: Vec<Rect> = Vec.filled(g.art.len(), Rect { x: g.w, y: g.h, w: 0, h: 0 })
+    for y in 0..g.h { for x in 0..g.w {
+        let k = owner[y * g.w + x]
+        if k == 0 { continue }
+        let b = boxes[k - 1]
+        boxes[k - 1] = Rect { x: smaller(b.x, x), y: smaller(b.y, y), w: larger(b.w, x + 1), h: larger(b.h, y + 1) }
+    } }
+    for k in 0..boxes.len() {
+        let b = boxes[k]
+        if b.w == 0 { continue }
+        let a = g.art[k]
+        let r = Rect { x: b.x, y: b.y, w: b.w - b.x, h: b.h - b.y }
+        let text = a.says()
+        if text == "" {
+            for y in r.y..r.y + r.h {
+                let s = g.words_in(r.x, r.x + r.w, y)
+                if s != "" { text = if text == "" { s } else { "$text $s" } }
+            }
+        }
+        if text == "" && a.part() != PART_FIELD { continue }
+        out.push(Part { what: a.part(), r, text, inbox: inbox[r.y * g.w + r.x], at: r.y * g.w + r.x, fg: 0 })
+    }
+    // Everything else is text: a piece ends where a box or a button begins, and at a wide gap.
+    for y in 0..g.h {
+        let x: u64 = 0
+        while x < g.w {
+            let i = y * g.w + x
+            if owner[i] != 0 || part_silent(cell_char(g.cells[i].ch)) {
+                x += 1
+                continue
+            }
+            let to = x
+            let gap: u64 = 0
+            let k = x
+            while k < g.w {
+                let j = y * g.w + k
+                if owner[j] != 0 || inbox[j] != inbox[i] { break }
+                if part_silent(cell_char(g.cells[j].ch)) { gap += 1 } else { gap = 0; to = k + 1 }
+                if gap > 2 { break }
+                k += 1
+            }
+            let text = g.words_in(x, to, y)
+            let r = Rect { x, y, w: to - x, h: 1 }
+            if text != "" && !part_goes_on(mut out, r, text, inbox[i], g.cells[i].fg, g.w) { out.push(Part { what: PART_TEXT, r, text, inbox: inbox[i], at: i, fg: g.cells[i].fg }) }
+            x = to
+        }
+    }
+    // A box stands where it begins, and what is in it follows.
+    let places: Vec<u64> = []
+    for p in out {
+        let at = p.at
+        if p.inbox > 0 {
+            let c = g.art[p.inbox - 1].seen(g.w, g.h)
+            at = c.y * g.w + c.x
+        }
+        places.push(at)
+    }
+    let order: Vec<u64> = []
+    for k in 0..out.len() { order.push(((places[k] * 2 + (if out[k].inbox > 0 { 1 } else { 0 })) * size + out[k].at) * 4096 + smaller(k, 4095)) }
+    order.sort()
+    let sorted: Vec<Part> = []
+    for o in order { if sorted.len() < PARTS_MOST { sorted.push(out[o % 4096].clone()) } }
+    sorted
+}
+
+/// Whether a row is the next line of a sentence. It is then read as one.
+fn part_goes_on(mut out: Vec<Part>, r: Rect, text: str, inbox: u64, fg: u32, w: u64) -> bool {
+    for i in 0..smaller(out.len(), 12) {
+        let k = out.len() - 1 - i
+        if out[k].what != PART_TEXT || out[k].inbox != inbox || out[k].r.x != r.x || out[k].fg != fg || out[k].r.y + out[k].r.h != r.y { continue }
+        // A short row before it was a line of its own.
+        if out[k].r.w < 18 || out[k].r.w * 3 < r.w * 2 { return false }
+        let c = text.byte(0)
+        if c >= 'A' && c <= 'Z' && !(out[k].text.ends_with(",")) || c == '-' { return false }
+        out[k].text = "${out[k].text} $text"
+        out[k].r = Rect { w: larger(out[k].r.w, r.w), h: out[k].r.h + 1, ..out[k].r }
+        return true
+    }
+    false
+}
+
+/// What is new for somebody who listens: the answer, a question, a draft. A body says a line that wasn't there before.
+fn Desk.said_now(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    if d.ring_up() {
+        let p = d.ring_plan()
+        out.push("${d.settle_word("ring.title")}: ${std.text.join(p.words, " ")}. ${p.when}. ${d.settle_word("ring.done")}, ${d.settle_word("ring.later")}?")
+    }
+    if d.over == .Card {
+        if d.card is .Some(c) {
+            let all = [l.text.clone() for l in d.card_part().0]
+            let (yes, no) = c.words()
+            out.push("${c.title}. ${std.text.join(all, " ")} $yes, $no?")
+        }
+    }
+    if d.toast != "" { out.push(d.toast.clone()) }
+    let answer = std.text.join([l.text.clone() for l in d.glass.answer], " ")
+    if answer != "" { out.push(answer.clone()) }
+    if d.far.voice.answer != "" && d.far.voice.answer != answer { out.push(d.far.voice.answer.clone()) }
+    if d.errand_shown() is .Some(e) { for k in 0..e.steps.len() { if k + 1 == e.steps.len() { out.push(e.steps[k].text.clone()) } } }
+    if d.glass.making is .Some(_) { out.push("Making it.") }
+    if d.glass.draft is .Some(m) {
+        let rights = std.text.join([l.text.clone() for l in d.draft_rows(200)], " ")
+        out.push("${m.live.name} is ready. $rights Keep it, change it or drop it?")
+    }
+    let next = [n.say.clone() for n in d.glass.next_up.all]
+    if next.len() > 0 && answer != "" { out.push("You can press: ${std.text.join(next, ", ")}.") }
+    out
+}
+
+/// Where the keys go, in words, or "" when that is only the line at the bottom.
+fn Desk.focus_now(d: Desk, g: Grid) -> str {
+    let out = ""
+    for a in g.art {
+        if a.kind != .Part || a.b != 1 { continue }
+        let s = a.seen(g.w, g.h)
+        if s.w == 0 || s.h == 0 { continue }
+        let text = a.text.clone()
+        if text == "" { for y in s.y..s.y + s.h { text.push(g.words_in(s.x, s.x + s.w, y)) } }
+        let what = a.a.to_u64()
+        if what == PART_HEAD { out = move text }
+        else {
+            let more = match what { 1 => ", button", 2 => ", not done", 3 => ", done", 4 => ", write here", _ => "" }
+            out = if out == "" { "$text$more" } else { "$out: $text$more" }
+        }
+    }
+    // Nothing else has them, so they write at the bottom.
+    if out == "" && d.space == 0 && d.over == .None && d.glass.line == "" { "Say what you want, write here" } else { out }
+}
+
+// Heme's own voice, for a system without a screen reader
+
+/// What was said already, and where the focus was.
+pub struct Aloud { was: Vec<str>, focus: str }
+
+fn Desk.reads(d: Desk) -> bool { d.settle.comfort.voice == 2 && d.powers & FAR_SPEAKER != 0 && !d.far.call.on && d.far_lender(FAR_VOICE) is .Some(_) }
+
+/// After a picture: says what is new on it, when the person wants to be read to.
+fn Desk.read_aloud(mut d: Desk) {
+    if !d.reads() {
+        d.heard = Aloud { was: [], focus: "" }
+        return
+    }
+    let now = d.said_now()
+    let focus = d.focus_now(if d.round { d.face } else { d.grid })
+    let new: Vec<str> = []
+    for s in now { if !d.heard.was.any({ x => x == s }) { new.push(s.clone()) } }
+    if focus != d.heard.focus && focus != "" { new.push(focus.clone()) }
+    d.heard = Aloud { was: move now, focus: move focus }
+    if new.len() > 0 { d.far_speaks(aloud(std.text.join(new, " "))) }
+}
+
+const READ_ALL: str = "what is on the screen|what's on the screen|whats on the screen|what is on my screen|read everything|read the whole screen|read the page|was steht auf dem bildschirm|lies alles vor|qu'est-ce qu'il y a sur l'ecran|lis tout|que hay en la pantalla|lee todo|ماذا على الشاشة|اقرأ الشاشة"
+
+/// "What's on the screen?" is answered aloud, from the top to the bottom.
+fn Desk.reads_hears(mut d: Desk, line: str) -> bool {
+    if !in_list_of(READ_ALL, answer_said(line)) { return false }
+    if d.powers & FAR_SPEAKER == 0 || d.far_lender(FAR_VOICE) is .None {
+        d.glass.answer = [Line { text: "This device has no voice of its own yet. The screen reader of its system can read everything here.", tone: 0 }]
+        return true
+    }
+    let out = ""
+    for p in parts_of(if d.round { d.face } else { d.grid }) {
+        if out.len() > 1500 { break }
+        let more = match p.what { 1 => ", button", 2 => ", not done", 3 => ", done", 4 => ", write here", _ => "" }
+        if p.r.y > 0 { out.push("${part_line(p.text)}$more. ") }
+    }
+    d.far_speaks(out)
+    true
+}
+
+fn part_line(s: str) -> str { s.replace("\t", " ").replace("\n", " ").trim().clone() }
+
+/// The whole list as text: lines `said TAB words`, one `focus TAB words`, and then a line for each part:
+/// what it is, its place in cells as X Y W H, and its words, with tabs between the three.
+pub fn Desk.parts_text(d: Desk) -> str {
+    let g = if d.round { d.face.clone() } else { d.grid.clone() }
+    let out = ""
+    for s in d.said_now() { let l = part_line(s); if l != "" { out.push("said\t$l\n") } }
+    out.push("focus\t${part_line(d.focus_now(g))}\n")
+    for p in parts_of(g) { out.push("${part_word(p.what)}\t${p.r.x} ${p.r.y} ${p.r.w} ${p.r.h}\t${part_line(p.text)}\n") }
+    out
+}

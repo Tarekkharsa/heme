@@ -1,0 +1,124 @@
+namespace heme
+
+priv fn pa_desk(w: u64, h: u64) -> Desk {
+    let d = Desk.new(w, h, 1_750_000_000_000, "phone")
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d
+}
+priv fn pa_do(mut d: Desk, line: str) {
+    d.glass.line = ""
+    d.submit(line)
+    let _ = d.tick(d.now + 200)
+}
+priv fn pa_keep(mut d: Desk, line: str) {
+    pa_do(mut d, line)
+    d.key('y', 0)
+    let _ = d.tick(d.now + 1200)
+}
+/// The list without places.
+priv fn pa_list(d: Desk) -> str {
+    let out = ""
+    for l in d.parts_text().split("\n") {
+        let f = l.split("\t")
+        if f.len() == 3 { out.push("${f[0]} ${f[2]}\n") }
+    }
+    out
+}
+/// Where a part with these words is, in its middle.
+priv fn pa_spot(d: Desk, what: str) -> (u64, u64) {
+    for p in parts_of(d.grid) { if "${part_word(p.what)} ${p.text}" == what { return (p.r.x + p.r.w / 2, p.r.y + p.r.h / 2) } }
+    (999, 999)
+}
+
+test "parts: everything on an empty phone, in order, and each button does what it says" {
+    let d = pa_desk(45, 40)
+    assert pa_list(d).contains("text Nothing here yet.\ntext Say what you want, or try:\nbutton a clock\nbutton the weather in Dubai\n")
+    assert pa_list(d).ends_with("button more things\nfield What do you want?\n")
+    let (x, y) = pa_spot(d, "button a timer for 10 minutes")
+    d.point(0, x, y)
+    d.point(2, x, y)
+    let _ = d.tick(d.now + 200)
+    assert d.parts_text().contains("said\ttimer is ready.") && pa_list(d).contains("head timer") && pa_list(d).contains("button keep")
+    let (x, y) = pa_spot(d, "button keep")
+    d.point(0, x, y)
+    d.point(2, x, y)
+    let _ = d.tick(d.now + 1200)
+    assert pa_list(d).contains("head timer\ntext 10:00, 100 percent\nbutton start\nbutton +1 min\nbutton reset\n")
+}
+
+test "parts: a list says what is done, a field what is in it, and the focus is told" {
+    for (w, h) in [(110u64, 34u64), (45, 40)] {
+        let d = pa_desk(w, h)
+        pa_keep(mut d, "shopping list with milk and eggs")
+        assert pa_list(d).contains("off Milk\noff Eggs\n") && pa_list(d).contains("field Milk, eggs, bread\n") && !pa_list(d).contains("button Milk")
+        let (x, y) = pa_spot(d, "off Milk")
+        d.point(0, x, y)
+        d.point(2, x, y)
+        let _ = d.tick(d.now + 1200)
+        assert pa_list(d).contains("off Eggs\non Milk\n")
+        pa_keep(mut d, "a timer for 10 minutes")
+        d.launch()
+        d.stale = true
+        let _ = d.tick(d.now + 100)
+        assert pa_list(d).contains("button shopping\n") && pa_list(d).contains("field ")
+    }
+    let d = pa_desk(110, 34)
+    assert d.parts_text().contains("focus\tSay what you want, write here\n")
+    pa_keep(mut d, "a timer for 10 minutes")
+    d.settle.ask = .None
+    d.focus_on("timer")
+    d.stale = true
+    let _ = d.tick(d.now + 100)
+    assert d.parts_text().contains("focus\ttimer: start, button\n")
+}
+
+test "parts: a watch, a question and a chart are read too" {
+    let d = pa_desk(20, 10)
+    assert pa_list(d).starts_with("button a clock\nbutton the weather in Dubai\n") && pa_list(d).ends_with("field What do you want?\n")
+    let g = Grid.new(30, 8)
+    let a = art(.Curve, Rect { x: 1, y: 1, w: 20, h: 3 }, 1, 2)
+    a.nums = [2 * W_ONE, 9 * W_ONE, 5 * W_ONE]
+    g.add_art(move a)
+    g.mark(Rect { x: 1, y: 5, w: 20, h: 2 }, PART_PICTURE, "Mon 3, Tue 5", false)
+    let p = parts_of(g)
+    assert p.len() == 2 && p[0].text == "A line from 2 to 5, lowest 2, highest 9." && p[1].text == "Mon 3, Tue 5"
+    assert parts_of(Grid.new(0, 0)).len() == 0
+}
+
+test "parts: every script is read in the order it is spoken" {
+    for s in ["ما اللغة المفضلة؟", "Hello world", "قائمة 12 تفاح", "שלום לכולם", "买 牛奶", "الأسئلة لا تتغير", "Größe über alles"] {
+        let g = Grid.new(40, 2)
+        g.text_aligned(1, 0, 36, s, .Auto, 1, 2)
+        let p = parts_of(g)
+        assert p.len() == 1 && p[0].text == s
+    }
+}
+
+test "parts: what covers a widget hides it from the list as well" {
+    let d = pa_desk(45, 40)
+    pa_keep(mut d, "a timer for 10 minutes")
+    d.launch()
+    d.stale = true
+    let _ = d.tick(d.now + 100)
+    assert !pa_list(d).contains("button +1 min") && !pa_list(d).contains("10:00")
+}
+
+test "parts: reading aloud says each new thing once, and the whole screen when asked" {
+    let d = pa_desk(110, 34)
+    d.powers = FAR_VOICE | FAR_SPEAKER
+    pa_do(mut d, "what is on the screen")
+    assert d.far.say_text.contains("a clock, button. ") && d.glass.answer.len() == 0
+    pa_do(mut d, "read the screen to me")
+    let _ = d.tick(d.now + 100)
+    assert d.settle.comfort.voice == 2 && d.reads()
+    pa_do(mut d, "shopping list with milk and eggs")
+    assert d.far.say_text.contains("shopping is ready.") && d.far.say_text.contains("Keep it, change it or drop it?")
+    d.far.say_text = "-"
+    let _ = d.tick(d.now + 70_000)
+    assert d.far.say_text == "-"
+    let mute = pa_desk(110, 34)
+    pa_do(mut mute, "what is on the screen")
+    assert mute.far.say_text == "" && mute.glass.answer[0].text.contains("no voice of its own")
+}

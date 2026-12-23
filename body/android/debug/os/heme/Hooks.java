@@ -27,6 +27,7 @@ final class Hooks {
         if (i.hasExtra("round")) { screen.asRound = i.getBooleanExtra("round", false); screen.measureCells(); }
         if (i.hasExtra("log")) core.logs = i.getBooleanExtra("log", false);
         if (sound != null) core.post(() -> core.microphone = c -> new Tape(c, new File(screen.getContext().getFilesDir(), sound)));
+        if (i.hasExtra("press")) press(screen, i.getStringExtra("press"));
         if (i.hasExtra("words")) watch(core, new File(screen.getContext().getFilesDir(), "screen.txt"));
     }
 
@@ -79,6 +80,18 @@ final class Hooks {
                 case 'e': k.performEditorAction(EditorInfo.IME_ACTION_GO); break;
             }
         }
+    }
+    /** As TalkBack does it: finds a thing by its words, goes to it and activates it. */
+    private static void press(Screen s, String words) {
+        android.view.accessibility.AccessibilityNodeProvider p = s.getAccessibilityNodeProvider();
+        for (int id = 1; id < 3000; id++) {
+            android.view.accessibility.AccessibilityNodeInfo n = p.createAccessibilityNodeInfo(id);
+            if (n == null || !words.contentEquals(n.getText()) || !n.isClickable()) continue;
+            boolean went = p.performAction(id, android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null), did = p.performAction(id, android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, null);
+            Log.i(Core.TAG, "HEME pressed " + n.getClassName() + " " + went + " " + did);
+            return;
+        }
+        Log.i(Core.TAG, "HEME pressed nothing");
     }
     private static boolean watching;
     /** Keeps the screen as text in a file. Asking through an intent instead would take a held finger away. */

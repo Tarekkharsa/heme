@@ -258,6 +258,8 @@ def leaves():
     """Calls, messages, pages, maps and the camera, in the apps that are there already."""
     words = lambda: " ".join(adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False).split())
     sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); adb("install", "-g", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
+    sh("uiautomator dump /sdcard/w.xml", check=False); tree = sh("cat /sdcard/w.xml", check=False); check("a screen reader finds the ideas as buttons", re.search(r'text="a timer for 10 minutes"[^>]*class="android.widget.Button"', tree), tree[-1500:])
+    m = logged(r"HEME pressed (.*)", lambda: start("--es press " + q("a timer for 10 minutes"))); check("and can go to one and press it", m and m.group(1) == "android.widget.Button true true" and until(lambda: "not kept yet" in words()), (m and m.group(1), words())); sh("uiautomator dump /sdcard/w.xml", check=False); logged(r"HEME pressed", lambda: start("--es press drop")); check("and drop it again", until(lambda: "not kept yet" not in words()), words()); time.sleep(1)
     powers = int(state()["powers"]); print("     telephone", bool(powers & 16384), "browser", bool(powers & 8192), "camera", bool(powers & 32768))
     def goes(line, name, bit, held=None):
         if not powers & bit: return
@@ -430,7 +432,7 @@ esac
         check("a cancelled question is a no", APP in focus() and "example.org" not in read("done"), focus()); shot("circle-lock-no"); check("and the phone doesn't wait for more", spot("y do it") or "example.org" not in words(), words())
         check("a third card", card("example.net"), words()); tap("y do it"); check("Android asks again", waits(lambda: APP not in focus()), focus()); time.sleep(1.5); text("1234"); key("KEYCODE_ENTER"); check("the right PIN is a yes", waits(lambda: "example.net" in read("done"), 12), global_state()); check("and it stayed in the circle", state()["linked"] == "true")
 
-        key("KEYCODE_ESCAPE"); time.sleep(1); sh("uiautomator dump /sdcard/ui.xml", check=False); m = re.search(r'content-desc="([^"]*What do you want[^"]*)"', sh("cat /sdcard/ui.xml", check=False)); check("a screen reader finds the words, without the lines", m and not re.search("[\u2500-\u25ff]", m.group(1)), m or sh("cat /sdcard/ui.xml", check=False)[:1500])
+        key("KEYCODE_ESCAPE"); time.sleep(1); sh("uiautomator dump /sdcard/ui.xml", check=False); m = re.search(r'text="([^"]*What do you want[^"]*)"[^>]*class="android.widget.\w+"', sh("cat /sdcard/ui.xml", check=False)); check("a screen reader finds the words, without the lines", m and not re.search("[\u2500-\u25ff]", m.group(1)), m or sh("cat /sdcard/ui.xml", check=False)[:1500])
 
         # The class that really records. The emulator has no sound at all, so what it hears is silence.
         sh(f"am force-stop {APP}"); start(); time.sleep(3); n = int(state()["heard"]); at = [int(v) for v in at] if at else None; at = (int(s["left"]) + (int(s["cols"]) - 8) * int(s["cell"]), int(s["top"]) + (int(s["rows"]) * 2 - 3) * int(s["cell"]))

@@ -83,8 +83,13 @@ Web requests carry no cookies, no names and no Windows passwords, and follow no 
 - **Bringing things in.** This program doesn't answer yet when Heme asks what is on this computer to bring along.
 - **A hub with a certificate on another port than 443** works when given with `--hub https://HOST:PORT`, not from an invitation, which carries only host and port.
 - **Text being composed** with an input method appears near the bottom of the window, not at the cursor.
-- **Screen readers** can't read the window: it is one picture.
 - **The touch keyboard** doesn't come up by itself. Open it from the taskbar.
+
+## Screen readers
+
+Narrator, NVDA and JAWS find each thing in the window by itself: buttons, boxes to tick, words and where to write. Pressing one is a click in its middle, and what is new is
+read out. It goes through `IAccessible`, the older of Windows' two ways, which all of them know. That way has no headings, so a widget's name comes as words. The tests ask the window as a reader does;
+nobody has listened to it with a real one yet.
 
 ## Building and testing
 

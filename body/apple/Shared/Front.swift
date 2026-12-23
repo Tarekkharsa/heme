@@ -125,9 +125,11 @@ final class Front: ObservableObject {
         host?.type(Words.spoken(words))
         host?.key(Key.enter)
     }
+    /// The tests read the whole screen as one text.
+    static let asText = UserDefaults.standard.bool(forKey: "HemeText")
     /// Whether somebody listens to the screen instead of looking at it.
     static var speaking: Bool {
-        if UserDefaults.standard.bool(forKey: "HemeText") { return true }
+        if asText { return true }
         #if os(iOS)
         return UIAccessibility.isVoiceOverRunning
         #elseif os(macOS)

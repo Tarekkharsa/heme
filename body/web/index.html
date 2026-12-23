@@ -30,11 +30,14 @@
   @media (pointer: coarse) and (min-width: 300px) { #screen:focus-within + #keys { display: flex } }
   #keys:empty { padding: 0 }
   body:not(.tool) #keys .key { display: none }
-#words { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: pre-wrap; }
+  /* The same things as in the picture, at the same places, for who hears them. A hand goes through to the picture. */
+  #words, #words > * { position: absolute; margin: 0; padding: 0; border: 0; overflow: hidden; opacity: 0; pointer-events: none }
+  #words { inset: 0; opacity: 1 }
+  #say { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%) }
 </style>
 </head>
 <body>
-<div id="screen"><canvas id="c" aria-hidden="true"></canvas><pre id="words" aria-label="Heme's screen"></pre><textarea id="type" aria-label="Type to Heme" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<div id="screen"><canvas id="c" aria-hidden="true"></canvas><div id="words" role="region" aria-label="Heme's screen"></div><div id="say" role="status" aria-live="polite"></div><textarea id="type" aria-label="Type to Heme" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
 <div id="notice" role="alert" hidden><span id="why"></span><button id="here" type="button">Use it here</button></div></div>
 <div id="keys" role="toolbar" aria-label="Keys"></div>
 <script>
@@ -440,9 +443,9 @@ function step(now) {
     const r = e.heme_paint(h, px, pxn / 4, canvas.width, cell, 1);
     if (r) {
       const y0 = (r >>> 16) * 2 * cell, n = (r & 0xffff) * 2 * cell - y0;
-      if (!telling) telling = setTimeout(tell, 1000);
       ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer, px + y0 * canvas.width * 4, n * canvas.width * 4), canvas.width, n), 0, y0);
     }
+    if (want & 8 && !telling) telling = setTimeout(tell, byKeys ? 250 : 1000); /* something else is on the screen */
     if (want & SAVE) { save(); if (!running) return; }
     if (want & MODEL) { const n = e.heme_outbox(h, buf, CAP); if (n && window.heme.model) think(said(n)); }
     if (want & DIAL || dialDue) { dialDue = false; dial(said(e.heme_dial(h, buf, CAP))); }
@@ -474,15 +477,48 @@ function rouse() {
   asked = document.hidden ? setTimeout(() => frame(performance.now())) : requestAnimationFrame(frame);
 }
 document.addEventListener('visibilitychange', () => { asked = 0; rouse(); });
+/* What a screen reader finds: real buttons, boxes to tick and headings, one for each thing the kernel lists. */
+const TAGS = { head: 'h2', button: 'button', on: 'button', off: 'button', field: 'button' };
+let telling = 0, byKeys = false, heard = [], focused = null, things = [];
+function tell() {
+  telling = 0; if (document.hidden || !running || !e.heme_parts) return;
+  let list = ''; guard(() => { list = said(e.heme_parts(h, buf, CAP)); }, true);
+  const now = [], parts = []; let focus = '';
+  for (const l of list.split('\n')) { const f = l.split('\t'); if (f[0] === 'said') now.push(f[1]); else if (f[0] === 'focus') focus = f[1]; else if (f.length === 3) parts.push({ what: f[0], at: f[1].split(' ').map(Number), text: f[2] }); }
+  const same = s => s.replace(/\d+/g, '0'), had = new Set(heard.map(same)), fresh = now.filter(s => !had.has(same(s)));
+  heard = now;
+  /* Where the keys go matters to who uses them. */
+  if (focused !== null && byKeys && focus && focus !== focused) fresh.push(focus);
+  focused = focus;
+  if (fresh.length) $('say').textContent = fresh.join(' ');
+  const w = canvas.clientWidth / cols, tall = canvas.clientHeight / rows, old = things; things = [];
+  /* A thing that is still there stays the same element, or the reader would lose its place. */
+  for (const p of parts) {
+    const tag = TAGS[p.what] ?? 'p', key = tag + same(p.text), i = old.findIndex(o => o.key === key), t = i >= 0 ? old.splice(i, 1)[0] : { key, el: document.createElement(tag) }, el = t.el;
+    if (el.textContent !== p.text) el.textContent = p.text;
+    if (tag === 'button') { el.type = 'button'; el.tabIndex = -1; if (p.what === 'on' || p.what === 'off') { el.setAttribute('role', 'checkbox'); el.setAttribute('aria-checked', p.what === 'on'); } else if (p.what === 'field') el.setAttribute('aria-label', 'Write here: ' + p.text); }
+    const [x, y, c, r] = p.at, place = `left:${x * w}px;top:${y * tall}px;width:${c * w}px;height:${r * tall}px`;
+    if (t.place !== place) { t.place = place; el.style.cssText = place; }
+    t.p = p; things.push(t);
+  }
+  for (const o of old) o.el.remove();
+  things.forEach((t, i) => { const there = $('words').children[i]; if (there !== t.el) $('words').insertBefore(t.el, there ?? null); });
+}
+$('words').addEventListener('click', ev => {
+  const p = things.find(t => t.el === ev.target)?.p; if (!p || !running) return;
+  const [x, y, c, r] = p.at, at = [x + (c >> 1), y + (r >> 1)];
+  guard(() => { for (const kind of [0, 2]) e.heme_pointer(h, kind, ...at); });
+  if (p.what === 'field') typing.focus({ preventScroll: true });
+  soon();
+});
 /* Set heme.model to an async function from prompt to reply, then reload the kernel with heme.reboot(). */
 /* The screen as words: for people who hear it instead, and for tests. */
 const words = () => { let s = ''; if (running && e.heme_text) guard(() => { s = said(e.heme_text(h, buf, CAP)); }, true); return s; };
-let telling = 0;
-const tell = () => { telling = 0; if (document.hidden) return; const s = words().replace(/[\u2500-\u25ff\u2800-\u28ff]+/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim(); if ($('words').textContent !== s) $('words').textContent = s; };
 window.heme = { model: null, restarts: 0, leave: at => { location.href = at; }, key, text: words, log: on => { logged = !!on; soon(); }, reboot: () => { if (running) guard(() => born(false)); }, selftest: () => { const x = new WebAssembly.Instance(mod, {}).exports; x.__wasm_call_ctors?.(); return BigInt.asUintN(64, x.heme_selftest()).toString(16); } };
 
+addEventListener('pointerdown', () => { byKeys = false; });
 addEventListener('keydown', ev => {
-  unlockSound();
+  byKeys = true; unlockSound();
   if (!running || ev.isComposing || ev.metaKey || ev.keyCode === 229) return;
   const mods = (ev.shiftKey ? 1 : 0) | (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 4 : 0);
   let code = KEYS[ev.key];

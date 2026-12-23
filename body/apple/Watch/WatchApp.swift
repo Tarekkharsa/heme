@@ -20,9 +20,15 @@ final class Picture: ObservableObject {
     @Published var image: CGImage?
     @Published var shape = Glass()
     @Published var spoken = ""
+    @Published var parts = Parts()
     init() {
         Front.shared.host?.picture = { [weak self] in self?.image = $0; self?.shape = $1; Battery.glance() }
         Front.shared.host?.spoken = { [weak self] in self?.spoken = $0 }
+        Front.shared.host?.parts = { [weak self] now in
+            guard let self else { return }
+            if let fresh = now.fresh(since: self.parts), !self.parts.all.isEmpty { AccessibilityNotification.Announcement(fresh).post() }
+            self.parts = now
+        }
     }
 }
 
@@ -65,12 +71,36 @@ struct WatchScreen: View {
             page = to
         }
         .onChange(of: hears, initial: true) { _, on in Front.shared.host?.speak(on || Front.speaking) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Heme")
-        .accessibilityValue(picture.spoken)
-        .accessibilityIdentifier("screen")
+        .modifier(Told(picture: picture, press: press))
         // Only where the system's own way to ask for text is missing.
         .sheet(isPresented: $typing) { TextField("What do you want?", text: $typed).onSubmit { typing = false; Front.shared.say(typed); typed = "" } }
+    }
+
+    /// What VoiceOver pressed, in cells.
+    private func press(_ p: Part) {
+        if p.what == "field" { return ask() }
+        let at = p.middle
+        Front.shared.host?.pointer(0, at.0, at.1); Front.shared.host?.pointer(2, at.0, at.1)
+    }
+    /// For VoiceOver each thing on the screen is a thing of its own. The tests read one text.
+    private struct Told: ViewModifier {
+        @ObservedObject var picture: Picture
+        let press: (Part) -> Void
+        func body(content: Content) -> some View {
+            if Front.asText {
+                content.accessibilityElement(children: .ignore).accessibilityLabel("Heme").accessibilityValue(picture.spoken).accessibilityIdentifier("screen")
+            } else {
+                content.accessibilityElement(children: .ignore).accessibilityLabel("Heme").accessibilityChildren {
+                    VStack {
+                        ForEach(picture.parts.all) { p in
+                            if p.pressed { Button(p.text) { press(p) }.accessibilityValue(p.what == "on" ? "done" : p.what == "off" ? "not done" : "") }
+                            else if p.what == "head" { Text(p.text).accessibilityAddTraits(.isHeader) }
+                            else { Text(p.text) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Where the picture goes. The system keeps the clock and the round corners free, and is more

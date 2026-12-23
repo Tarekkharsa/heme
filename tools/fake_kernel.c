@@ -6,6 +6,7 @@
      listen on|off    play COUNT SIZE   hush   job KIND TEXT   bigjob KIND SIZE   unlock
      rings TEXT       what rings, with ^ for a tab and | for a line end   ringing on|off
      open ADDRESS     for an app of the system
+     say TEXT         new words for who listens
 
    A frame `run LINE` from the hub does the same, for a body without a keyboard. F9 held is `listen`. */
 typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
@@ -35,6 +36,7 @@ static u32 heard, most, rises, peak, jump; static int before, below;
 static u32 play_count, play_size, play_at;
 static char rings[4096]; static u32 rings_len; static int rings_new, ringing;
 static char address[4096]; static u32 address_len;
+static char told[400]; static u32 told_len;
 static char jobs[24][420]; static u32 job_id[24], job_len[24], job_big[24], job_count, last_job;
 
 static void ch(u8 c) { if (len < CAP) log[len++] = c; }
@@ -82,6 +84,7 @@ static void run(void) {
   else if (starts("ringing on", &at)) ringing = 1;
   else if (starts("ringing off", &at)) ringing = 0;
   else if (starts("open ", &at)) address_len = give((u8*)address, sizeof address, line + at, line_len - at);
+  else if (starts("say ", &at)) { told_len = give((u8*)told, sizeof told, line + at, line_len - at); drew = 1; }
   else if (starts("trap", &at)) __builtin_trap();
   else if (starts("letters ", &at)) letters = number(&at);
   else if (starts("off", &at)) off = 1;
@@ -166,6 +169,13 @@ u32 EXPORT(heme_job_out)(u64 h, u8* to, u32 cap) {
 void EXPORT(heme_job_in)(u64 h, u32 id, u32 status, const u8* s, u32 n) { str("job "); num(id); ch(' '); num(status); field("size", n); field("sum", sum(s, n)); text(s, n); end(); }
 void EXPORT(heme_unlocked)(u64 h, u32 ok) { str("unlocked "); num(ok); end(); unlocking = 0; }
 u32 EXPORT(heme_rings)(u64 h, u8* to, u32 cap) { rings_new = 0; return give(to, cap, rings, rings_len); }
+/* The same few things always, and what was told last. */
+u32 EXPORT(heme_parts)(u64 h, u8* to, u32 cap) {
+  static const char rest[] = "focus\tthe box: press me, button\nhead\t2 1 10 1\tthe box\nbutton\t2 3 10 2\tpress me\non\t2 6 10 1\tdone already\noff\t2 7 10 1\tstill to do\nfield\t2 9 12 1\twrite here\n";
+  u32 n = 0; if (cap < 5000) return 0;
+  if (told_len) { n += give(to, cap, "said\t", 5); n += give(to + n, cap - n, told, told_len); to[n++] = '\n'; }
+  return n + give(to + n, cap - n, rest, sizeof rest - 1);
+}
 u32 EXPORT(heme_open)(u64 h, u8* to, u32 cap) { u32 n = address_len; address_len = 0; return give(to, cap, address, n); }
 void EXPORT(heme_rang)(u64 h, const u8* s, u32 n) { str("rang"); text(s, n); end(); }
 void EXPORT(heme_guest)(u64 h, u32 id, u32 state, u32 w, u32 hh, const u8* s, u32 n) { str("guest "); num(id); ch(' '); num(state); text(s, n); end(); }

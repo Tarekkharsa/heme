@@ -87,6 +87,7 @@ bool kernel_guest_programs(kernel_t*, const char* text);
 bool kernel_guest_out(kernel_t*, uint32_t* len);
 /* What rings: see Rings in docs/DESIGN.md. */
 bool kernel_rings(kernel_t*, uint32_t* len);      /* text at kernel_at(k, k->buf) */
+bool kernel_parts(kernel_t*, uint32_t* len);      /* what is on the screen, for a screen reader: docs/DESIGN.md */
 bool kernel_open(kernel_t*, uint32_t* len);       /* the same, after WANT_OPEN */
 bool kernel_rang(kernel_t*, const char* text);    /* "done KEY AT", "later KEY AT", "rang KEY AT", "why" or "no" */
 uint8_t* kernel_at(kernel_t*, uint32_t p);

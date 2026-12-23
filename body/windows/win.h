@@ -58,7 +58,15 @@ void window_letters(void);           /* after a tick: other letters when the per
 void window_paint(void);             /* the kernel's changed rows onto the screen */
 void window_reset(void);             /* a new kernel: no button is down, no pixels are its */
 void window_listening(bool on);
+RECT window_cells(int x, int y, int w, int h); /* where cells lie on the screen */
+void window_press(uint32_t x, uint32_t y);     /* a click on a cell, for the screen reader */
 enum { WM_ASK = WM_APP + 1, WM_TRAY, WM_BALLOON };
+
+/* reader.c */
+LRESULT reader_object(WPARAM w);     /* what a screen reader gets when it asks the window */
+void reader_input(bool by_keys);     /* only who uses keys is told where they are */
+void reader_drew(void);
+void reader_tick(uint64_t now);
 
 /* tray.c */
 void tray_add(void);

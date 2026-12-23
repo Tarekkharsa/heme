@@ -41,17 +41,58 @@ final class ScreenView: UIView {
         let read = UIAccessibilityElement(accessibilityContainer: self)
         read.accessibilityLabel = "Heme"
         read.accessibilityIdentifier = "screen"
-        read.accessibilityTraits = [.staticText, .updatesFrequently, .allowsDirectInteraction]
+        read.accessibilityTraits = [.staticText, .updatesFrequently]
         spoken = read
-        accessibilityElements = [read, bar]
+        accessibilityElements = Front.asText ? [read, bar] : [bar]
         for n in [Size.changed, UIAccessibility.voiceOverStatusDidChangeNotification] { NotificationCenter.default.addObserver(self, selector: #selector(settings), name: n, object: nil) }
         host?.picture = { [weak self] in self?.show($0, $1) }
         host?.letters = { [weak self] in self?.letters = $0; self?.setNeedsLayout() }
         host?.spoken = { [weak self] in self?.spoken?.accessibilityValue = $0 }
+        host?.parts = { [weak self] in self?.tell($0) }
         settings()
     }
     required init?(coder: NSCoder) { nil }
     private var spoken: UIAccessibilityElement?
+
+    // For VoiceOver: each thing on the screen is an element, and pressing it is a tap in its middle.
+
+    private var parts = Parts(), things: [String: Thing] = [:]
+    final class Thing: UIAccessibilityElement {
+        var press: (() -> Void)?, turn: ((Bool) -> Void)?
+        override func accessibilityActivate() -> Bool { guard let press else { return false }; press(); return true }
+        override func accessibilityScroll(_ d: UIAccessibilityScrollDirection) -> Bool {
+            guard d == .up || d == .down else { return false }
+            turn?(d == .up); return true
+        }
+    }
+    private func tell(_ now: Parts) {
+        let fresh = now.fresh(since: parts), changed = now.all.map(\.id) != parts.all.map(\.id), first = parts.all.isEmpty
+        parts = now
+        var kept: [String: Thing] = [:]
+        let list = now.all.map { p -> Thing in
+            // The same thing stays the same element, or VoiceOver would lose its place.
+            let t = things[p.id] ?? Thing(accessibilityContainer: self)
+            kept[p.id] = t
+            t.accessibilityLabel = p.text
+            t.accessibilityFrameInContainerSpace = CGRect(x: canvas.frame.minX + Double(p.x) * shape.cell, y: canvas.frame.minY + Double(p.y) * shape.cell * 2, width: Double(p.w) * shape.cell, height: Double(p.h) * shape.cell * 2)
+            t.accessibilityTraits = p.what == "head" ? .header : p.what == "text" ? .staticText : p.what == "picture" ? .image : .button
+            t.accessibilityValue = p.what == "on" ? "done" : p.what == "off" ? "not done" : nil
+            t.accessibilityHint = p.what == "field" ? "Write here" : nil
+            let at = p.middle, field = p.what == "field"
+            t.press = !p.pressed ? nil : { [weak self] in
+                guard let self else { return }
+                self.field.forget()
+                self.host?.pointer(0, at.0, at.1); self.host?.pointer(2, at.0, at.1)
+                if field { _ = self.field.becomeFirstResponder() }
+            }
+            t.turn = { [weak self] in self?.host?.key($0 ? Key.pageDown : Key.pageUp) }
+            return t
+        }
+        things = kept
+        accessibilityElements = (Front.asText ? [spoken as Any] : []) + list + [bar]
+        if changed { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
+        if let fresh, !first { UIAccessibility.post(notification: .announcement, argument: fresh) }
+    }
 
     @objc private func settings() { host?.speak(Front.speaking); setNeedsLayout() }
 

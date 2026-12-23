@@ -206,7 +206,7 @@ async function served() {
   await q.order('unlock'); check('and the lock proves nothing', (await q.log('^unlocked 0')).length === 1)
   await q.order('job do'); check('a browser has no helpers', (await q.log('^job 1 0 .*no helper')).length === 1)
   check('over plain http nothing keeps the screen awake', await q.js(`'wakeLock' in navigator`) === false)
-  await Promise.all([trusted(home.replace('heme.test', 'localhost')), calls(home.replace('heme.test', 'localhost')), leaves(home)])
+  await Promise.all([trusted(home.replace('heme.test', 'localhost')), calls(home.replace('heme.test', 'localhost')), leaves(home), told(home)])
   hub.close(); other.close()
 }
 // The things that need a secure context: https, or this machine.
@@ -283,6 +283,19 @@ async function leaves(home) {
   await sleep(5500); await p.send('Runtime.evaluate', { expression: `(() => { const s = 'open https://late.example/'; for (const c of s) heme.key(c.charCodeAt(0)); heme.key(13) })()` })
   check('what was only spoken waits for a press', (await p.log('^note Press once more')).length === 1 && (await p.js('left.length')) === 3, await p.js('left'))
   await p.tap(200, 200); check('and then opens', (await left(4))[3]?.startsWith('https://late.example/'), await p.js('left'))
+}
+// What a screen reader gets: elements it can go to and press, and words that are read out.
+async function told(home) {
+  const all = p => p.js(`[...document.querySelectorAll('#words > *')].map(x => [x.localName, x.getAttribute('role') ?? '', x.getAttribute('aria-checked') ?? '', x.textContent].join()).join('|')`)
+  const p = await openPage(await context(), home); await p.log('^load')
+  check('each thing has its words and what it is', await until(async () => await all(p) === 'h2,,,the box|button,,,press me|button,checkbox,true,done already|button,checkbox,false,still to do|button,,,write here'), await all(p))
+  await p.js(`document.querySelectorAll('#words button')[0].click()`); check('pressing it is a click in its middle', (await p.log('^pointer [02] 7 4', 2)).length === 2, await p.kept())
+  await p.order('say the tea is ready'); check('what is new is read out', await until(async () => (await p.js(`document.getElementById('say').textContent`)).includes('the tea is ready')), await p.js(`document.getElementById('say').textContent`))
+  const q = await openPage(await context(), `file://${root}/out/heme.html`), idea = `[...document.querySelectorAll('#words button')].find(x => x.textContent === 'a timer for 10 minutes')`
+  check('the ideas of an empty screen are buttons', await until(() => q.js(`!!${idea}`)), await all(q))
+  await q.js(`window.aloud = []; new MutationObserver(() => aloud.push(document.getElementById('say').textContent)).observe(document.getElementById('say'), { childList: true }); ${idea}.click()`)
+  check('and making one is told', await until(() => q.js(`aloud.join().includes('timer is ready')`)), [await q.js('aloud'), await all(q)])
+  check('with its name as a heading', await until(async () => /h2,,,[^|]*timer/.test(await all(q))), await all(q))
 }
 // The filter in front of the microphone, without a browser.
 function filter() {

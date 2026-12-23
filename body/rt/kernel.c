@@ -273,6 +273,7 @@ bool kernel_guest_programs(kernel_t* k, const char* s) {
   return true;
 }
 bool kernel_rings(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_rings(&inst, k->h, k->buf, k->buf_cap); return true; }
+bool kernel_parts(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_parts(&inst, k->h, k->buf, k->buf_cap); return true; }
 bool kernel_open(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_open(&inst, k->h, k->buf, k->buf_cap); return true; }
 bool kernel_rang(kernel_t* k, const char* s) {
   GUARD(k);

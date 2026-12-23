@@ -80,7 +80,7 @@ void window_full(void) {
 
 /* Keys. Named keys and shortcuts are taken from the key itself; everything that makes text comes
    as characters, so that layouts, dead keys and input methods do their work. */
-static void key(uint32_t code, uint32_t mods) { ok(kernel_key(&K, code, mods)); soon(); }
+static void key(uint32_t code, uint32_t mods) { reader_input(true); ok(kernel_key(&K, code, mods)); soon(); }
 static bool pressed(int vk) { return GetKeyState(vk) < 0; }
 static bool eaten; /* the key that is down was used, so the character Windows makes of it is not */
 
@@ -152,10 +152,19 @@ static void point(uint32_t kind, int x, int y) {
   else if (!down) return;
   else if (kind == 1 && held_x == (uint32_t)x && held_y == (uint32_t)y) return;
   if (kind == 2) down = false;
-  held_x = (uint32_t)x; held_y = (uint32_t)y;
+  held_x = (uint32_t)x; held_y = (uint32_t)y; reader_input(false);
   ok(kernel_pointer(&K, kind, held_x, held_y)); soon();
 }
 static void let_go(void) { if (down) { down = false; ok(kernel_pointer(&K, 2, held_x, held_y)); soon(); } }
+RECT window_cells(int x, int y, int w, int h) {
+  int s = (int)cell; POINT p = {left + x * s, top + y * 2 * s}; ClientToScreen(window, &p);
+  return (RECT){p.x, p.y, p.x + w * s, p.y + h * 2 * s};
+}
+void window_press(uint32_t x, uint32_t y) {
+  let_go();
+  if (x >= K.cols || y >= K.rows || !ok(kernel_pointer(&K, 0, x, y))) return;
+  ok(kernel_pointer(&K, 2, x, y)); soon();
+}
 static bool touch(UINT m, WPARAM w, LPARAM l) {
   POINTER_INPUT_TYPE type = 0; UINT32 id = GET_POINTERID_WPARAM(w);
   if (!GetPointerType(id, &type) || (type != PT_TOUCH && type != PT_PEN)) return false; /* a mouse comes as a mouse */
@@ -171,6 +180,7 @@ static LRESULT CALLBACK handle(HWND w, UINT m, WPARAM a, LPARAM l) {
   if (!K.h && m != WM_CREATE) return DefWindowProcW(w, m, a, l);
   switch (m) {
     case WM_CREATE: taskbar = RegisterWindowMessageW(L"TaskbarCreated"); return 0;
+    case WM_GETOBJECT: if ((LONG)l == OBJID_CLIENT) return reader_object(a); break;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT p; HDC d = BeginPaint(w, &p); draw(d); EndPaint(w, &p); return 0; }
     case WM_SIZE: if (a != SIZE_MINIMIZED) window_size(); return 0;

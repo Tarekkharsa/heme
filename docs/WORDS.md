@@ -54,7 +54,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 
 | Words | State | Where, or what is missing |
 | --- | --- | --- |
-| Accessibility, screen reader | half | in a page the whole screen is text; not in the windows of Windows and Linux |
+| Accessibility, screen reader | half | each thing has its words and can be pressed: TalkBack, VoiceOver, browsers, Windows. Elsewhere Heme reads the screen itself. No blind person has tried it yet |
 | Contrast, dark mode, reduced motion | has | [say it](MOVING.md) |
 | Dynamic type (the system's letter size) | missing | |
 | Touch target, responsive design | has | |

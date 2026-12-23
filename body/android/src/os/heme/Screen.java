@@ -24,8 +24,6 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
-import java.util.HashSet;
-import java.util.Set;
 
 /** Where the kernel is seen, and where fingers, keys and the soft keyboard come in. */
 @SuppressLint("ViewConstructor")
@@ -195,32 +193,27 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
 
     private final AccessibilityManager reader;
     private final AccessibilityManager.AccessibilityStateChangeListener reads = this::read;
-    private Set<String> known = new HashSet<>();
-    private void read(boolean on) { core.read(on ? 1000 : 0); }
+    private final Reader parts = new Reader(this);
+    private void read(boolean on) { core.read(on ? 700 : 0); }
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         if (reader != null) { reader.addAccessibilityStateChangeListener(reads); read(reader.isEnabled()); }
     }
     @Override protected void onDetachedFromWindow() { super.onDetachedFromWindow(); if (reader != null) reader.removeAccessibilityStateChangeListener(reads); }
 
-    /** The whole screen can be read by touching it. Only lines that are new are said by themselves,
-     *  and a line in which just a number moved, such as a clock, is not new. */
-    @SuppressWarnings("deprecation")
-    void words(String all) {
-        StringBuilder text = new StringBuilder(), fresh = new StringBuilder();
-        Set<String> now = new HashSet<>();
-        for (String row : all.split("\n")) {
-            String line = row.replaceAll("[\u2500-\u25ff\u00b7]+", " ").replaceAll("\\s+", " ").trim();
-            if (line.isEmpty()) continue;
-            text.append(line).append('\n');
-            String same = line.replaceAll("[0-9]+", "0");
-            now.add(same);
-            if (!known.contains(same)) fresh.append(line).append('\n');
-        }
-        setContentDescription(text);
-        if (!known.isEmpty() && fresh.length() > 0) announceForAccessibility(fresh);
-        known = now;
+    boolean heardNow() { return reader != null && reader.isEnabled(); }
+    void words(String all) { parts.take(all, left, top, cell); }
+    @Override public android.view.accessibility.AccessibilityNodeProvider getAccessibilityNodeProvider() { return parts; }
+    @Override public boolean dispatchHoverEvent(MotionEvent e) {
+        return reader != null && reader.isEnabled() && reader.isTouchExplorationEnabled() && parts.hover(e) || super.dispatchHoverEvent(e);
     }
+    /** What the reader pressed for somebody, in cells. */
+    void press(int x, int y, boolean text) {
+        forget();
+        core.point(0, x, y, false); core.point(2, x, y, true);
+        if (text) keyboard(true);
+    }
+    void page(boolean on) { core.key(on ? PGDN : PGUP, 0); }
 
     // Keys.
 

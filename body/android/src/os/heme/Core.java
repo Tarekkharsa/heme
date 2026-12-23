@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicReference;
 final class Core implements Runnable {
     static final String TAG = "Heme";
     static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15;
-    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9, OPEN = 10;
+    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9, OPEN = 10, PARTS = 11;
     private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192, WANT_OPEN = 16384;
     private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768; // powers
     static final int TEST = -1; // the kernel a test speaks for
@@ -82,7 +82,7 @@ final class Core implements Runnable {
         void calling(boolean on);
         /** The person wants larger or smaller letters, see `size`. */
         void letters();
-        /** The screen as text, for a screen reader. */
+        /** What is on the screen, for a screen reader. */
         void words(String all);
     }
     /** Something that records until it is closed, and gives what it hears to `heard`. */
@@ -396,7 +396,8 @@ final class Core implements Runnable {
         if (readEvery > 0 && wordsAt == FOREVER && (want & DREW) != 0) wordsAt = now + readEvery;
         if (now >= wordsAt) {
             wordsAt = FOREVER;
-            String s = words();
+            byte[] b = running ? take(PARTS) : null;
+            String s = b == null ? "" : text(b);
             if (!s.equals(said)) { said = s; main.post(() -> { if (host != null) host.words(s); }); }
         }
         int asks = letters();
@@ -519,7 +520,7 @@ final class Core implements Runnable {
 
     // The screen as text.
 
-    /** Gives the screen as text to the Activity from now on, at most once in so many ms; 0 is never. */
+    /** Gives what is on the screen to the Activity from now on, at most once in so many ms; 0 is never. */
     void read(int every) { post(() -> { readEvery = every; said = ""; wordsAt = every > 0 ? 0 : FOREVER; }); }
     String words() { byte[] b = running ? take(TEXT) : null; return b == null ? "" : text(b); }
 

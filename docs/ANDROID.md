@@ -70,7 +70,8 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
   an app that isn't in sight only silence from the microphone, so it hears you again when you come back.
 - **Screen lock.** When the device has a PIN, pattern or password, a yes to something risky also asks for that (or your finger or face), in Android's own window.
   Cancelling is a no: nothing is done, and the card stays until you answer it. Without a lock, a touch on yes is enough.
-- **Screen readers.** With TalkBack on, the whole screen can be read, and new lines are said once a second at most. Lines where only a number moved are not.
+- **Screen readers.** With TalkBack on, each thing on the screen is a button, a box to tick, a heading or words of its own, and pressing one is a tap in its middle. What is new is said once a
+  second at most. Where only a number moved, nothing is said.
 - The ledger is `files/ledger` in the app's private folder. It holds the secret of your circle, so it is kept out of Android's backups and transfers to a new phone.
 - A damaged ledger is kept beside the new one as `ledger.damaged`.
 - While hidden, Heme leaves the hub and does nothing at all. It catches up when it is seen again. In sight, it sleeps as long as the kernel says nothing will happen.
