@@ -131,6 +131,14 @@ def real_strain():
     t = Term("--ledger", f"{d}/seven", "--model", m); t.shell().send(SCREEN["agent"] + "anything\r")
     check("without memory a helper goes first, not Heme", t.until(lambda: os.path.exists(out) and open(out).read().strip() == "500", 8) and open(f"/proc/{t.p.pid}/oom_score_adj").read().strip() != "500"); t.end()
 
+def real_reminder():
+    """A reminder a minute away: the card, the sound of a device with a speaker, and an answer by keys."""
+    s = script("bell", f"exec cat > {d}/rung"); t = Term("--ledger", f"{d}/eight", "--no-net", "--speaker", s); t.ready().send("remind me to water the plants in 1 minute\r")
+    check("a reminder is repeated back", t.shows("Reminds you in 1 minute", "Water the plants"), t.text); t.send("y"); t.pump(3); quiet = not os.path.exists(f"{d}/rung")
+    check("it rings when it is due", t.shows("done", "in 10 minutes", t=75), t.text); t.pump(1.5); n = os.path.getsize(f"{d}/rung") if os.path.exists(f"{d}/rung") else 0
+    check("aloud, and not before", quiet and n > 20000 and any(open(f"{d}/rung", "rb").read()), (quiet, n))
+    t.send("\t"); t.send("\r"); check("a press on done ends it", t.until(lambda: "in 10 minutes" not in t.text(), 5), t.text); t.end()
+
 # --- the body alone ---
 def start():
     t = Fake("--hub", "192.0.2.7:4000", env={"HEME_UTC_OFFSET": "-12600", "HEME_JOIN": "http://h:1/#fromenv"})
@@ -331,6 +339,11 @@ def speaker():
     t = Fake("--no-net", "--speaker", script("nospeaker", "echo 'no card' >&2; exit 1")); t.order("play 200 4800"); check("a broken speaker says why", t.log(r"^note .*speaker program stopped: no card"), t.seen()); t.pump(0.3); t.order("job x"); check("and the kernel isn't kept waiting", t.log(r"^job 1 0") and len(t.log("^note")) == 1, t.seen()); t.end()
     t = Fake("--no-net"); t.order("unlock"); check("a terminal proves nothing", t.log(r"^unlocked 0$"), t.seen()); t.end()
 
+def bell():
+    t = Fake("--no-net"); n = t.raw.count(b"\a"); t.order("ringing on"); t.pump(4.5); many = t.raw.count(b"\a") - n; t.order("ringing off"); t.pump(0.5); n = t.raw.count(b"\a"); t.pump(2.5)
+    check("without a speaker the terminal's own bell rings, until it is answered", 2 <= many <= 3 and t.raw.count(b"\a") == n, many); t.end()
+    t = Fake("--no-net", "--speaker", script("still", "exec cat > /dev/null")); t.order("ringing on"); t.pump(1); check("with one it doesn't", b"\a" not in t.raw); t.end()
+
 def quiet():
     hub = Hub(); led = f"{d}/quiet"; open(led, "w").write(f"cmd dial {hub.at}\n"); s = script("lend", "echo lent")
     run = lambda *a, exe=FAKE: subprocess.Popen([exe, "--quiet", "--no-net", "--ledger", led, *a], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -352,7 +365,7 @@ def quiet():
 def guarded(f):
     try: f()
     except Exception: check(f.__name__, False, traceback.format_exc())
-threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_model, real_broken_model, real_log, real_strain, start, keys, ends, link, names, net, net_stub, net_slow, model, helpers, helper_words, old_system, helper_hangs, microphone, speaker, quiet)]
+threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_model, real_broken_model, real_log, real_strain, real_reminder, start, keys, ends, link, names, net, net_stub, net_slow, model, helpers, helper_words, old_system, helper_hangs, microphone, speaker, bell, quiet)]
 for t in threads: t.start()
 for t in threads: t.join()
 shutil.rmtree(d, ignore_errors=True); print("failed:", bad); sys.exit(bad > 0)

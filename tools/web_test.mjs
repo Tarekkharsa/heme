@@ -93,6 +93,19 @@ async function real() {
   check('no sideways scroll on a phone', await p.js('document.documentElement.scrollWidth <= innerWidth'))
 }
 
+// A reminder with the real kernel. The page's clock is moved, as after a sleep of the computer.
+async function reminder() {
+  const p = await openPage(await context())
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.later = 0; const now = Date.now; Date.now = () => now() + later; window.sounds2 = 0; const start = AudioBufferSourceNode.prototype.start; AudioBufferSourceNode.prototype.start = function (at) { if (this.buffer.getChannelData(0).some(v => v)) sounds2++; start.call(this, at) }` })
+  await p.go(`file://${root}/out/heme.html`)
+  const shows = s => until(async () => ((await p.js('heme.text()')) ?? '').includes(s))
+  await p.type('remind me to water the plants in 1 minute\n'); check('a reminder is repeated back', await shows('Reminds you in 1 minute'), await p.js('heme.text()'))
+  await p.type('y'); await sleep(400); check('and says that a closed page is silent', await p.js('sounds2') === 0 && !(await p.js('heme.text()')).includes('in 10 minutes'), await p.js('heme.text()'))
+  await p.js('later = 65000'); check('it rings when it is due, also after a sleep', await shows('in 10 minutes') && await shows('Water the plants'), await p.js('heme.text()'))
+  check('aloud, and in the name of the tab', await until(() => p.js('sounds2')) > 0 && await p.js('document.title') === '● Water the plants', await p.js('document.title')); await p.shot('rings')
+  await sleep(1000); await p.js(`heme.key(9)`); await p.js(`heme.key(13)`); check('done ends it', await until(async () => await p.js('document.title') === 'Heme' && !(await p.js('heme.text()')).includes('in 10 minutes')), await p.js('heme.text()'))
+}
+
 async function served() {
   const events = [], hub = await startHub({ pages: { '/': `${root}/out/fake/heme.html` }, say: e => events.push(e) })
   const other = await startHub({ say: e => events.push(e) }) // another origin
@@ -188,7 +201,7 @@ async function served() {
   await q.order('unlock'); check('and the lock proves nothing', (await q.log('^unlocked 0')).length === 1)
   await q.order('job do'); check('a browser has no helpers', (await q.log('^job 1 0 .*no helper')).length === 1)
   check('over plain http nothing keeps the screen awake', await q.js(`'wakeLock' in navigator`) === false)
-  await trusted(home.replace('heme.test', 'localhost'))
+  await Promise.all([trusted(home.replace('heme.test', 'localhost')), calls(home.replace('heme.test', 'localhost'))])
   hub.close(); other.close()
 }
 // The things that need a secure context: https, or this machine.
@@ -235,6 +248,23 @@ async function trusted(local) {
   await p.order('unlock'); check('and again, with the same key', (await p.log('^unlocked 1', 2)).length === 2 && (await p.send('WebAuthn.getCredentials', { authenticatorId })).result.credentials.length === 1)
   await p.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false }); await p.order('unlock'); check('a stranger is refused', (await p.log('^unlocked 0')).length === 1, (await p.kept()).slice(-200))
 }
+// What rings, for somebody who looks at another page. The notices are pretended.
+async function calls(home) {
+  const ctx = await context(), p = await openPage(ctx)
+  const list = (...l) => p.order('rings words^Reminder^done^in 10 minutes^why^no|' + l.join('|'))
+  await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.notices = []; window.answer = 'denied'; window.asks = 0
+    window.Notification = class { static permission = 'default'; static async requestPermission() { asks++; return Notification.permission = answer } constructor(title, o) { this.title = title; this.body = o.body; this.open = true; notices.push(this) } close() { this.open = false } }` })
+  await p.go(home); await p.log('^load')
+  const at = Date.now() + 3000, notices = () => p.js('notices.map(n => [n.title, n.body, n.open].join())')
+  check('nobody is asked before there is a reminder', await p.js('asks') === 0)
+  await list(`7^${at}^0^Take pills`); check('then why, the question, and what a no means', (await p.log('^rang (why|no)$', 2)).map(m => m[1]).join() === 'why,no', (await p.kept()).slice(-300))
+  await list(`7^${at}^0^Take pills`, `8^${at + 9e6}^0^Call`); await sleep(200); check('it asks once', await p.js('asks') === 1)
+  await p.js(`Notification.permission = 'granted'`); await p.order('ringing on'); await sleep(200); check('a page in sight needs no notice', (await notices()).length === 0 && await p.js('document.title') === '● Take pills', await p.js('document.title'))
+  await p.order('ringing off'); await sleep(200); check('and gets its name back', await p.js('document.title') === 'Heme')
+  const q = await openPage(ctx); await until(() => p.js('document.hidden')); await p.order('ringing on')
+  check('one in the background gives a notice, once', await until(async () => (await notices()).length) && (await sleep(1500), (await notices()).join('|')) === 'Reminder,Take pills,true', await notices())
+  await p.order('ringing off'); await list(`8^${at + 9e6}^0^Call`); check('which goes away when it was answered', await until(async () => (await notices()).join('|') === 'Reminder,Take pills,false', 3000), await notices())
+}
 // The filter in front of the microphone, without a browser.
 function filter() {
   const source = fs.readFileSync(`${root}/body/web/index.html`, 'utf8').match(/const EAR = `([\s\S]*?)`;/)[1]
@@ -252,6 +282,6 @@ function filter() {
 }
 
 filter()
-for (const [i, r] of (await Promise.allSettled([real(), served()])).entries()) if (r.status === 'rejected') check(['real', 'served'][i], false, r.reason.stack)
+for (const [i, r] of (await Promise.allSettled([real(), reminder(), served()])).entries()) if (r.status === 'rejected') check(['real', 'reminder', 'served'][i], false, r.reason.stack)
 check('no page errors', errors.length === 0, errors.join('\n'))
 ws.close(); chrome.kill(); await sleep(300); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (lacking.length) console.log('note: the policy in hub/conn.blood still lacks', lacking.join(' and ')); console.log('failed:', bad); process.exit(bad ? 1 : 0)

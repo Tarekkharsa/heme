@@ -64,6 +64,8 @@ addEventListener('fetch', ev => {
   if (ev.request.mode === 'navigate' && url.pathname === '/') ev.respondWith(open(ev, url));
   else if (EXTRA.includes(url.pathname)) ev.respondWith(shell(url.pathname));
 });
+/* A press on the notice of a reminder brings the page to the front, where its buttons are. */
+addEventListener('notificationclick', ev => { ev.notification.close(); ev.waitUntil(clients.matchAll({ type: 'window' }).then(all => all[0]?.focus())); });
 /* The loader's questions. */
 addEventListener('message', ev => {
   const { does, page } = ev.data ?? {}, port = ev.ports[0], jobs = { check, recall, take: () => take(page), keep: () => keep(page), copy: async () => ({ body: await kept() }) };

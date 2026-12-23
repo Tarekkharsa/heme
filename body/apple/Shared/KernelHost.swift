@@ -39,7 +39,7 @@ final class KernelHost: NSObject {
             #endif
         }()
     }
-    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128
+    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128, CLOSED: UInt32 = 2048
 
     // Told on the main thread.
     var picture: ((CGImage, Glass) -> Void)?
@@ -49,6 +49,9 @@ final class KernelHost: NSObject {
     var stopped: ((String) -> Void)?
     /// Whether there is a call, or something said or heard: the device should not fall asleep then.
     var talks: ((Bool) -> Void)?
+
+    /// The coming moments that ring, whenever they change.
+    var rings: ((String) -> Void)?
 
     private let thread = KernelThread()
     private let setup: Setup
@@ -159,6 +162,18 @@ final class KernelHost: NSObject {
         }
     }
     func say(_ text: String) { post { $0.note(text); $0.stir() } }
+
+    /// What was pressed on a notification, "done KEY AT" or "later KEY AT", also when nobody sees Heme.
+    func rang(_ line: String, then done: @escaping () -> Void = {}) {
+        post { host in
+            if host.glass.cols == 0 { host.glass = Glass(width: 400, height: 800, density: 1, want: 10) } // the screen says the real one
+            if !host.running { host.begin(false) }
+            if host.running { host.ok(line.withCString { kernel_rang(host.k, $0) }) }
+            host.step()
+            host.nap()
+            done()
+        }
+    }
 
     /// The size of everything. The first one starts the kernel.
     func resize(_ g: Glass) {
@@ -418,6 +433,10 @@ final class KernelHost: NSObject {
         }
         if has(WANT_JOB) { while running, let j = take({ kernel_job_out(k, $0) }), !j.isEmpty { work(j) } }
         if running && has(WANT_UNLOCK) { unlock() }
+        if running && has(WANT_RINGS), let list = take({ kernel_rings(k, $0) }) {
+            let s = String(decoding: list, as: UTF8.self)
+            DispatchQueue.main.async { [self] in rings?(s) }
+        }
         if setup.log {
             while running, let d = take({ kernel_log_out(k, $0) }), !d.isEmpty {
                 for line in String(decoding: d, as: UTF8.self).split(separator: "\n") { log.notice("\(String(line), privacy: .public)") }

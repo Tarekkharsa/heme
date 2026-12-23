@@ -9,8 +9,8 @@
 bool kernel_shape(kernel_t*, uint32_t round);
 bool kernel_text(kernel_t*, uint32_t* len);
 
-enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED, NOW, BATTERY, STRAIN };  /* Core.java has the same lists */
-enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT, LOG };
+enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED, NOW, BATTERY, STRAIN, RANG };  /* Core.java has the same lists */
+enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT, LOG, RINGS };
 enum { ROOM = 1 << 18, WIDEST = 8192 };
 
 static kernel_t K;
@@ -84,6 +84,7 @@ FN(jboolean, call)(JNIEnv* e, jclass c, jint what, jint x, jint y, jint z, jbyte
     case UNLOCKED: return kernel_unlocked(&K, (uint32_t)x);
     case NOW: return kernel_now(&K, (uint64_t)(uint32_t)y << 32 | (uint32_t)x);
     case BATTERY: return kernel_battery(&K, (uint32_t)x, (uint32_t)y);
+    case RANG: return kernel_rang(&K, (char*)data);
     case STRAIN: return kernel_strain(&K, (uint32_t)x, (uint32_t)y, (uint32_t)z);
   }
   return true;
@@ -102,6 +103,7 @@ FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
     case PLAY: ok = kernel_play_out(&K, &n); break;
     case JOB_OUT: ok = kernel_job_out(&K, &n); break;
     case LOG: ok = kernel_log_out(&K, &n); break;
+    case RINGS: ok = kernel_rings(&K, &n); break;
     case TEXT:
 #ifdef HEME_HAS_TEXT
       ok = kernel_text(&K, &n);

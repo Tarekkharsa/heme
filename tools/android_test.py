@@ -13,7 +13,7 @@ from term import Term
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Android/Sdk")
 ap = argparse.ArgumentParser(); ap.add_argument("--keep", action="store_true", help="leave the emulator running"); ap.add_argument("--serial", help="use this running emulator, started by --keep"); ap.add_argument("--shots", default=f"{ROOT}/out/android/shots")
-ap.add_argument("--part", choices=("alone", "circle", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
+ap.add_argument("--part", choices=("alone", "rings", "circle", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
 opt = ap.parse_args()
 APP, MAIN = "os.heme", "os.heme/.Heme"
 os.makedirs(opt.shots, exist_ok=True)
@@ -252,6 +252,55 @@ def alone():
 
     adb("uninstall", APP)
 
+def rings():
+    """Reminders. The clock is set forward instead of waiting; the emulator has no sound, so what Android was asked for is read."""
+    words = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
+    shows = lambda rx, t=8: until(lambda: re.search(rx, words()), t)
+    clock = lambda: int(sh("date +%s"))
+    def ahead(s): sh(f"su 0 date @{clock() + s} > /dev/null")
+    def note():
+        """What Android shows of Heme's notifications, one text for each."""
+        out = sh("dumpsys notification --noredact"); out = out.split("Notification List:")[1].split("\n  mArchive")[0] if "Notification List:" in out else ""
+        return [r for r in re.split(r"(?=NotificationRecord\()", out) if f"pkg={APP} " in r]
+    alarm = lambda: [int(v) // 1000 for v in re.findall(r"tag=\*walarm\*:os\.heme\.RING\n(?:.*\n){1,4}?.*?triggerTime=(\d+)", sh("dumpsys alarm"))]
+    set_ = lambda: "os.heme.RING" in sh("dumpsys alarm").split("Past-due")[0]
+    def remind(what):
+        text(f"remind me to {what}"); key("KEYCODE_ENTER"); time.sleep(0.8); seen = words(); text("y"); time.sleep(0.8); return seen
+    def fresh():
+        sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); adb("install", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
+    asleep = lambda: "mWakefulness=Awake" not in sh("dumpsys power")
+    def close():
+        """Closed as Android closes it: out of sight, and then its process is ended."""
+        key("KEYCODE_HOME"); time.sleep(2); sh(f"am kill {APP}"); return until(lambda: not pid(), 6)
+    def wake(): sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); time.sleep(1)
+    sh("wm size reset; wm density reset"); wake()
+
+    fresh(); check("nobody is asked about notifications at the start", APP in focus() and "ermission" not in focus(), focus())
+    seen = remind("water the plants in 2 minutes"); check("a reminder is repeated back, and rings when closed", "Reminds you in 2 minutes" in seen and "while Heme is open" not in seen, seen)
+    check("the first one says why", shows("also rings when Heme is closed", 4), words()); check("and then Android asks", until(lambda: "ermission" in focus(), 8), focus()); shot("rings-asks")
+    check("a no is explained", tap_text("don.t allow") and shows("Without notifications"), words()); shot("rings-refused")
+    seen = remind("feed the cat in 3 minutes"); check("from then on it says so", "while Heme is open" in seen, seen); time.sleep(4); check("and doesn't ask again", APP in focus() and "ermission" not in focus(), focus())
+
+    fresh(); remind("water the plants in 2 minutes"); until(lambda: "ermission" in focus(), 8); check("a yes", tap_text("allow")); time.sleep(1); check("Android has the alarm", set_())
+    ahead(116); check("in sight Heme rings itself", shows("Now, ", 12) and shows("in 10 minutes"), words()); time.sleep(1.2); shot("rings-open"); check("and Android doesn't", not note(), note())
+    check("aloud", int(state()["played"]) > 20000, state()); key("KEYCODE_TAB"); time.sleep(0.4); key("KEYCODE_ENTER"); check("done ends it", until(lambda: "in 10 minutes" not in words()), words())
+
+    remind("take the pills in 2 minutes"); check("it closes", close(), pid()); check("the alarm stays", set_()); key("KEYCODE_SLEEP"); time.sleep(1.5); check("the screen is off", asleep())
+    ahead(116); check("closed, with the screen off, it rings", until(lambda: any("take the pills" in n.lower() for n in note()), 15), note()); n = "".join(note())
+    check("with the sound of alarms, over and over, for somebody at home to hear", "INSISTENT" in n and "USAGE_ALARM" in n, n[:3000]); check("it lights the screen and shows its card", until(lambda: not asleep() and "os.heme/.Card" in focus(), 8), focus()); time.sleep(1.5); shot("rings-card")
+    was = clock(); check("in 10 minutes, on the card", tap_text("in 10 minutes") and until(lambda: not note() and "Card" not in focus(), 8), (note(), focus())); time.sleep(8); wake(); key("KEYCODE_HOME"); close()
+    ahead(590 - (clock() - was)); check("it comes again ten minutes later", until(note, 25), (clock() - was, note())); time.sleep(1); shot("rings-again")
+    sh("cmd statusbar expand-notifications"); time.sleep(1.5); shot("rings-shade"); check("done, on the notification", tap_text("done") and until(lambda: not note(), 8), note()); sh("cmd statusbar collapse"); time.sleep(8)
+    start("--ez words true"); time.sleep(2.5); check("and Heme knows", "in 10 minutes" not in words() and not re.search("pills.*now", words(), re.I), words())
+
+    remind("call the doctor in 2 minutes"); close(); ahead(116); until(note, 15); ahead(70); check("after a minute it is silent and still there", until(lambda: note() and "INSISTENT" not in "".join(note()), 20), "".join(note())[:1500])
+    start("--ez words true"); check("opened later, it is shown as missed", shows("You missed this", 8), words()); shot("rings-missed"); check("and not twice", not note(), note()); time.sleep(1.2); key("KEYCODE_TAB"); time.sleep(0.4); key("KEYCODE_ENTER"); time.sleep(1)
+
+    remind("lock the door in 4 minutes"); close(); at = clock(); adb("reboot"); time.sleep(8)
+    adb("wait-for-device", timeout=180); until(lambda: sh("getprop sys.boot_completed", check=False).strip() == "1", 180); check("after a restart of the phone Android has it again, unopened", until(set_, 60)); sh("settings put global auto_time 0")
+    wake(); left = at + 238 - clock(); ahead(left) if left > 0 else None; check("and it rings", until(lambda: any("lock the door" in n.lower() for n in note()), 30), (left, note())); shot("rings-restarted")
+    sh(f"su 0 date @{int(time.time())} > /dev/null"); adb("uninstall", APP)
+
 def circle():
     """A computer in a terminal, the hub and this phone. Only the helper with ears and hands is played."""
     read = lambda n: open(f"{work}/{n}").read() if os.path.exists(f"{work}/{n}") else ""
@@ -382,7 +431,7 @@ try:
     if not serial: begin()
     for s in ("secure immersive_mode_confirmations confirmed", "system accelerometer_rotation 0", "system user_rotation 0", "global auto_time 0", "global auto_time_zone 0", "secure show_ime_with_hard_keyboard 1"): sh("settings put " + s)
     if opt.join: member(opt.join)
-    for part in () if opt.join else (alone, circle, plain):
+    for part in () if opt.join else (alone, rings, circle, plain):
         if opt.part in (None, part.__name__): part()
     print("failed:", bad)
 finally:

@@ -40,10 +40,10 @@ import java.util.concurrent.atomic.AtomicReference;
 /** The kernel and its thread. There is one for the whole process, so a new Activity finds everything as it was. */
 final class Core implements Runnable {
     static final String TAG = "Heme";
-    static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14;
-    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8;
-    private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024;
-    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128; // powers
+    static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15;
+    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9;
+    private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192;
+    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, CLOSED = 2048; // powers
     static final int TEST = -1; // the kernel a test speaks for
     private static final long FOREVER = Long.MAX_VALUE;
 
@@ -67,6 +67,8 @@ final class Core implements Runnable {
         void askMicrophone();
         /** Asks for the device's own lock and answers with `unlocked`. */
         void unlock(int life);
+        /** Asks the person for notifications and answers with `mayRing`. */
+        void askNotifications();
         /** The prompt was tapped. */
         void type();
         /** A call began or ended. Meanwhile the screen stays on, since turning it off hangs up. */
@@ -99,6 +101,12 @@ final class Core implements Runnable {
     // The rest belongs to the kernel's thread.
     int cols, rows, cell, left, top, most;
     boolean round, shown, running, stopped, redraw = true;
+    /** Somebody can see and hear the kernel, so nothing else has to ring. */
+    static volatile boolean inSight;
+    private long visit; // until when a kernel that nobody sees runs, or 0
+    private final java.util.ArrayList<Runnable> visitors = new java.util.ArrayList<>();
+    private boolean ringing, asking;
+    private long shookAt;
     private long next, writeAt = FOREVER, wrote, skew;
     int zone, restarts;
     private final AtomicReference<byte[]> unsaved = new AtomicReference<>();
@@ -168,7 +176,8 @@ final class Core implements Runnable {
 
     void show() {
         post(() -> {
-            shown = true; redraw = true; hideAt = 0;
+            shown = true; inSight = true; redraw = true; hideAt = 0;
+            Rings.seen(app);
             calling = false; callLook = 0; // a new Activity isn't told yet
             watchNetwork(true); watchDevice(true);
             if (stopped) { stopped = false; running = false; }
@@ -187,13 +196,58 @@ final class Core implements Runnable {
     private void sleep() {
         hideAt = 0;
         if (shown && running && !stopped) { tell(KEY, Screen.HANG_UP, 0, 0, null); step(); }
-        shown = false;
+        shown = false; inSight = false;
         quiet();
         flush();
         if (!dialed.isEmpty()) hub = dialed;
         hangUp();
+        // It was ringing when the person left: from here on Android does it.
+        if (ringing) { ringing = false; Rings.call(app, System.currentTimeMillis() - 60_000); }
         watchNetwork(false); watchDevice(false);
     }
+    /**
+     * Runs the kernel for a moment without a screen: it hears what was pressed on a notification, says what
+     * rings next, and with a circle the other devices hear of it, so they stop ringing too.
+     */
+    void visit(Runnable done) {
+        post(() -> {
+            visitors.add(done);
+            if (shown) { tellRings(); leave(); return; }
+            if (cols == 0) { cols = 40; rows = 40; cell = 20; } // the first Activity says the real size
+            if (stopped) { stopped = false; running = false; }
+            visit = SystemClock.elapsedRealtime() + 500;
+            if (!running) begin(false); else tellRings();
+            if (!running) { leave(); return; }
+            if (!hub.isEmpty()) dial(hub);
+            hub = "";
+            next = 0;
+        });
+    }
+    private void leave() {
+        visit = 0;
+        if (!shown) { if (!dialed.isEmpty()) hub = dialed; hangUp(); }
+        thanks();
+    }
+    private void thanks() {
+        flush();
+        // Only when the ledger is on the disk: after this Android may end the process.
+        for (Runnable r : visitors) disk.execute(r);
+        visitors.clear();
+    }
+    private void tellRings() { for (String s : Rings.said(app)) if (running) tell(RANG, 0, 0, 0, s.getBytes(StandardCharsets.UTF_8)); }
+    /** The person answered Android's question about notifications. */
+    void mayRing(boolean answered) {
+        post(() -> {
+            asking = false;
+            if (!answered) return; // the question was taken away, so it comes again with the next reminder
+            Rings.asked(app);
+            if (!running || stopped) return;
+            if (powers != powersNow()) renew();
+            if (running && (powers & CLOSED) == 0) tell(RANG, 0, 0, 0, "no".getBytes(StandardCharsets.US_ASCII));
+        });
+    }
+    private boolean awake() { return (shown || visit != 0) && cols > 0 && !stopped; }
+
     /** The kernel shows a call in its first row, whatever else is there: "● 0:12" or "○ 0:12 muted".
      *  THE PLACE TO CHANGE when it says so itself. */
     private boolean inCall() { return running && !stopped && (typing(0, 0) & 2) != 0; }
@@ -206,16 +260,15 @@ final class Core implements Runnable {
         if (!boot(read(), name.getBytes(StandardCharsets.US_ASCII))) throw new OutOfMemoryError("no room for the kernel");
         for (;;) {
             try {
-                boolean awake = shown && cols > 0 && !stopped;
-                long wait = Math.min(awake ? next : FOREVER, writeAt);
+                long wait = Math.min(awake() ? next : FOREVER, writeAt);
                 if (wait != FOREVER) wait -= SystemClock.elapsedRealtime();
                 Runnable r = wait == FOREVER ? inbox.take() : wait > 0 ? inbox.poll(wait, TimeUnit.MILLISECONDS) : inbox.poll();
                 // The kernel measures presses and limits by the time, and its last tick may be long ago.
-                if (r != null && shown && running && !stopped) { long now = SystemClock.elapsedRealtime(); tell(NOW, (int) now, (int) (now >> 32), 0, null); }
+                if (r != null && awake() && running) { long now = SystemClock.elapsedRealtime(); tell(NOW, (int) now, (int) (now >> 32), 0, null); }
                 for (; r != null; r = inbox.poll()) r.run();
             } catch (InterruptedException e) { continue; }
             if (SystemClock.elapsedRealtime() >= writeAt) flush();
-            if (!shown || cols == 0 || stopped) continue;
+            if (!awake()) { if (visit != 0) leave(); continue; }
             if (!running) begin(false);
             if (running) step();
         }
@@ -241,6 +294,7 @@ final class Core implements Runnable {
         if (was == 2 && !crashed) ledger.renameTo(new File(ledger.getPath() + ".damaged"));
         life++;
         running = true; redraw = true; next = 0; dialed = ""; hub = ""; endAt = 0; listening = false; strainAt = batteryAt = 0;
+        tellRings();
     }
 
     /** Hands something to the kernel. After a trap a new kernel carries on from the ledger. */
@@ -288,6 +342,19 @@ final class Core implements Runnable {
             for (int i = 0; i < b.length && b[i] >= '0' && b[i] <= '9'; i++) id = id * 10 + b[i] - '0';
             tell(JOB_IN, id, 0, 0, "Android has no helper programs.".getBytes(StandardCharsets.US_ASCII));
         }
+        if ((want & WANT_RINGS) != 0) {
+            byte[] b = take(RINGS); if (b == null) { revive(); return; }
+            if (Rings.heard(app, text(b)) && shown && host != null && !asking) {
+                // First why, so that Android's question isn't a surprise.
+                asking = true;
+                tell(RANG, 0, 0, 0, "why".getBytes(StandardCharsets.US_ASCII));
+                main.postDelayed(() -> { if (host != null) host.askNotifications(); else mayRing(false); }, 2500);
+            }
+        }
+        ringing = (want & RINGING) != 0;
+        if (ringing && shown && now - shookAt >= 2500) { shookAt = now; shake(); }
+        // Nobody sees this one, and Android already rings for it.
+        if (visit != 0 && !shown) want &= ~(WANT_PLAY | WANT_LISTEN | WANT_UNLOCK);
         listening = (want & WANT_LISTEN) != 0;
         listen(listening, (want & WANT_PLAY) != 0);
         if (!play((want & WANT_PLAY) != 0, now)) { revive(); return; }
@@ -317,6 +384,11 @@ final class Core implements Runnable {
             String s = words();
             if (!s.equals(said)) { said = s; main.post(() -> { if (host != null) host.words(s); }); }
         }
+        if (visit != 0 && now >= visit) {
+            if (shown || !Card.isUp()) { leave(); return; }
+            // The card over the lock screen keeps the app alive, so it can go away when another device answers.
+            thanks(); visit = now + 1000;
+        }
         // Until then nothing happens by itself, so the device sleeps.
         int rest = rest();
         if (rest < 0) { revive(); return; }
@@ -324,6 +396,15 @@ final class Core implements Runnable {
         next = Math.min(next, wordsAt);
         if (endAt != 0) next = Math.min(next, endAt);
         if (hideAt != 0) next = Math.min(next, hideAt);
+        if (visit != 0) next = Math.min(next, visit);
+    }
+    @SuppressWarnings("deprecation")
+    private void shake() {
+        android.os.Vibrator v = (android.os.Vibrator) app.getSystemService(Context.VIBRATOR_SERVICE);
+        if (v == null || !v.hasVibrator()) return;
+        long[] how = {0, 400, 200, 400};
+        android.media.AudioAttributes alarm = new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build();
+        if (Build.VERSION.SDK_INT >= 26) v.vibrate(android.os.VibrationEffect.createWaveform(how, -1), alarm); else v.vibrate(how, -1, alarm);
     }
 
     private static String text(byte[] b) { return new String(b, StandardCharsets.UTF_8); }
@@ -431,7 +512,8 @@ final class Core implements Runnable {
         KeyguardManager lock = (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
         return NET | (has.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) ? MICROPHONE : 0)
             | (has.hasSystemFeature(PackageManager.FEATURE_AUDIO_OUTPUT) ? SPEAKER : 0)
-            | (lock != null && (Build.VERSION.SDK_INT >= 23 ? lock.isDeviceSecure() : lock.isKeyguardSecure()) ? LOCK : 0);
+            | (lock != null && (Build.VERSION.SDK_INT >= 23 ? lock.isDeviceSecure() : lock.isKeyguardSecure()) ? LOCK : 0)
+            | (Rings.closed(app) ? CLOSED : 0);
     }
 
     /** The microphone is open exactly while the kernel listens, so Android's own mark for it tells the truth. */
@@ -487,7 +569,8 @@ final class Core implements Runnable {
             byte[] b = take(PLAY);
             if (b == null) return false;
             if (b.length == 0) break;
-            if (mouth == null) mouth = new Mouth(app);
+            if (mouth != null && mouth.bell != ringing) { mouth.end(); mouth = null; }
+            if (mouth == null) mouth = new Mouth(app, ringing);
             mouth.say(b);
             played += b.length;
             playUntil = Math.max(playUntil, now + 40) + b.length / 48;
@@ -509,7 +592,10 @@ final class Core implements Runnable {
         if (at.equals(dialed)) return;
         hangUp();
         dialed = at;
-        if (!at.isEmpty() && shown) link = new Link(this, at);
+        if (at.isEmpty() || !shown && visit == 0) return;
+        link = new Link(this, at);
+        // The circle needs a little longer than the kernel alone, and Android gives ten seconds at most.
+        if (visit != 0) visit = Math.max(visit, SystemClock.elapsedRealtime() + 6000);
     }
     void hangUp() {
         Link l = link;

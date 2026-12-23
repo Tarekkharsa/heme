@@ -19,7 +19,7 @@ final class Front: ObservableObject {
     private let paths = NWPathMonitor()
 
     private init() {
-        var device = "Mac", most = 0, powers = KernelHost.NET | KernelHost.VOICE | KernelHost.SPEAKER
+        var device = "Mac", most = 0, powers = KernelHost.NET | KernelHost.VOICE | KernelHost.SPEAKER | KernelHost.CLOSED
         #if os(iOS)
         device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         let s = UIScreen.main.nativeBounds
@@ -49,6 +49,7 @@ final class Front: ObservableObject {
             #endif
             let h = KernelHost(setup)
             host = h
+            Rings.shared.follow(h)
             h.stopped = { [weak self] why in self?.stopped = why }
             h.talks = { [weak self] on in self?.stayAwake(on) }
             Battery.follow { h.battery($0) }

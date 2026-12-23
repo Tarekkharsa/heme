@@ -440,6 +440,7 @@ static void round_once(void) {
   if (want & WANT_NET) net_take(now);
   if (want & WANT_JOB) jobs_take(now);
   sound(want & WANT_LISTEN, want & WANT_PLAY, now);
+  if (want & RINGING) last_input = now; /* a dark screen would hide the card */
   if (want & WANT_UNLOCK) ok(kernel_unlocked(&K, 0)); /* nothing here can prove who sits in front of it yet */
   if (want & WANT_OFF) stop("switched off");
   ok(kernel_rest(&K, &rest));
@@ -544,7 +545,8 @@ int main(int argc, char** argv) {
 #endif
   /* With a companion there is somebody to understand and to speak, so the usual sound programs do. */
   if (companion && !helper_known(H_MIC) && !helper_set(H_MIC, "arecord -q -t raw -f S16_LE -r 16000 -c 1", 0)) helper_set(H_MIC, "pw-record --raw --format s16 --rate 16000 --channels 1 -", 0);
-  if (companion && !helper_known(H_SPEAKER) && !helper_set(H_SPEAKER, "aplay -q -t raw -f S16_LE -r 24000 -c 1", 0)) helper_set(H_SPEAKER, "pw-play --raw --format s16 --rate 24000 --channels 1 -", 0);
+  /* The speaker also without one, or a reminder would come in silence. */
+  if (!helper_known(H_SPEAKER) && !helper_set(H_SPEAKER, "aplay -q -t raw -f S16_LE -r 24000 -c 1", 0)) helper_set(H_SPEAKER, "pw-play --raw --format s16 --rate 24000 --channels 1 -", 0);
   K.powers = (model_command != 0) | (web ? 2 : 0) | 16 | 256; /* hands: this body has its own */
   for (int i = 0; i < HELPERS; i++) if (helper_known(i)) K.powers |= i == H_BRING ? 512u : 4u << i;
   if (path_option) snprintf(ledger, sizeof ledger, "%s", path_option);

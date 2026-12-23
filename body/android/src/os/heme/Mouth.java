@@ -9,7 +9,7 @@ import android.util.Log;
 import java.util.Arrays;
 import java.util.concurrent.LinkedBlockingQueue;
 
-/** The speaker, for one answer: 16-bit mono at 24,000 a second. Music gets quieter meanwhile. */
+/** The speaker, for one answer or one reminder: 16-bit mono at 24,000 a second. Music gets quieter meanwhile. */
 final class Mouth extends Thread {
     private static final int RATE = 24_000;
     private static final byte[] END = new byte[0];
@@ -20,8 +20,12 @@ final class Mouth extends Thread {
     private volatile boolean quiet;
     private AudioTrack out;
 
-    Mouth(Context c) {
+    /** A bell uses the volume of alarms: a phone with its music turned off still has to ring. */
+    final boolean bell;
+
+    Mouth(Context c, boolean bell) {
         super("mouth");
+        this.bell = bell;
         sound = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
         start();
     }
@@ -41,11 +45,11 @@ final class Mouth extends Thread {
         AudioTrack t = null;
         try {
             int least = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            t = new AudioTrack(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+            t = new AudioTrack(new AudioAttributes.Builder().setUsage(bell ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_MEDIA).setContentType(bell ? AudioAttributes.CONTENT_TYPE_SONIFICATION : AudioAttributes.CONTENT_TYPE_SPEECH).build(),
                 new AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build(),
                 Math.max(least, RATE / 5), AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
             synchronized (this) { out = t; }
-            sound.requestAudioFocus(others, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+            sound.requestAudioFocus(others, bell ? AudioManager.STREAM_ALARM : AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
             t.play();
             int frames = 0;
             for (byte[] b; !quiet && (b = next.take()) != END; Arrays.fill(b, (byte) 0)) {
