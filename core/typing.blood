@@ -1,0 +1,128 @@
+/// Typing: which codes are characters, a line that is typed with its cursor in it, and words from
+/// elsewhere that a person is asked to say yes to.
+namespace heme
+
+/// Says that a code is a character, whatever its number is. The numbers 0x10000 to 0x100FF belong to
+/// the keys (see keys.blood), so a body sends the few characters that are there with this bit.
+pub const CHARACTER: u32 = 0x200000
+
+/// The character that was typed, or 0 for a key and for what nobody can type.
+pub fn typed_char(code: u32) -> u32 {
+    if code & CHARACTER == 0 && code >> 8 == 0x100 { return 0 }
+    let c = if code & CHARACTER == 0 { code } else { code ^ CHARACTER }
+    if c < 32 || c >= 127 && c < 160 || c >= 0xD800 && c < 0xE000 || c & 0xFFFE == 0xFFFE || c > 0x10FFFF { 0 } else { c }
+}
+
+/// Where the cursor is in `s`, when `back` bytes come after it. Counted from the end, so that a line
+/// that is replaced has its cursor at the end by itself.
+pub fn cursor_at(s: str, back: u64) -> u64 { s.floor_char_boundary(less(s.len(), back)) }
+
+/// A key for a line with a cursor in it. Left and Right go where they point, so in a line that begins
+/// at the right Left goes on. Answers whether the key means something in a line.
+pub fn line_key(mut s: str, mut back: u64, code: u32, most: u64) -> bool {
+    let c = typed_char(code)
+    if c != 0 && s.len() >= most { return true }
+    let at = cursor_at(s, back)
+    back = s.len() - at
+    if c != 0 {
+        // The usual case. Pasting a long text goes through here letter by letter.
+        if back == 0 { s.push(char_text(c)) } else { s = "${s[0..at]}${char_text(c)}${s[at..s.len()]}" }
+        return true
+    }
+    let to = at
+    if code == BACK { s = "${drop_last(s[0..at])}${s[at..s.len()]}" }
+    else if code == DELETE {
+        s = "${s[0..at]}${s[next_stop(s, at)..s.len()]}"
+        back = s.len() - at
+    }
+    else if code == HOME { back = s.len() }
+    else if code == END { back = 0 }
+    else if code == LEFT || code == RIGHT {
+        to = if goes_on(s, code) { next_stop(s, at) } else { prev_stop(s, at) }
+        back = s.len() - to
+    }
+    else { return false }
+    true
+}
+
+/// Whether Left or Right goes towards the end of `s`.
+fn goes_on(s: str, code: u32) -> bool { (code == RIGHT) != (base_direction(s) == .Rtl) }
+
+/// As much of a line as a field of `w` columns shows, with the cursor in sight.
+pub struct SeenLine { l: Written, from_: u64, at: u64, w: u64 }
+
+/// `at` is the byte the cursor is on.
+pub fn seen_line(s: str, at: u64, w: u64) -> SeenLine {
+    // The letter under the cursor is seen too. After the last one the cursor needs a cell of its own.
+    let from_ = if at < s.len() { fit_tail(s[0..next_stop(s, at)], w) } else { fit_tail(s, less(w, 1)) }
+    SeenLine { l: line_within(s[from_..s.len()], base_direction(s), w), from_, at: less(at, from_), w }
+}
+
+/// The byte a tap at `col` of the field means.
+pub fn SeenLine.tap(l: SeenLine, col: u64) -> u64 { l.from_ + l.l.tap(col, l.w) }
+
+/// Paints the line at (x, y), and its cursor when `on`.
+pub fn Grid.typed(mut g: Grid, x: u64, y: u64, l: SeenLine, fg: u32, hot: u32, bg: u32, on: bool) {
+    g.line(x, y, l.w, l.l, fg, bg)
+    if !on || l.w == 0 { return }
+    let col = l.l.caret(l.at, l.w)
+    if col >= l.w { return }
+    if l.at >= l.l.end { g.put(x + col, y, 0x2588, hot, bg) } else { g.cursor_on(x + col, y, hot, bg) }
+}
+
+/// Turns the letter at (x, y) into a block cursor with that letter in it.
+pub fn Grid.cursor_on(mut g: Grid, x: u64, y: u64, hot: u32, bg: u32) {
+    if x >= g.w || y >= g.h { return }
+    let ch = g.cells[y * g.w + x].ch
+    g.put(x, y, ch, bg, hot)
+    if ch >> 21 == CELL_LEFT { g.put(x + 1, y, CELL_RIGHT << 21 | cell_char(ch), bg, hot) }
+}
+
+/// Where the typed line stands beside `lead` in `w` columns from `x`: its column and its width. A lone
+/// "› " moves to the right side of a line that begins there.
+pub fn typed_room(x: u64, w: u64, lead: str, s: str) -> (u64, u64) {
+    let n = columns(lead)
+    if lead == "› " && base_direction(s) == .Rtl { (x, less(w, n)) } else { (x + n, less(w, n)) }
+}
+
+/// A lead and the line that is typed after it, in `w` columns from `x`.
+pub fn Grid.prompt(mut g: Grid, x: u64, y: u64, w: u64, lead: str, s: str, back: u64, fg: u32, hot: u32, bg: u32, on: bool) {
+    let (at, room) = typed_room(x, w, lead, s)
+    if at == x && lead != "" && w > 2 { let _ = g.text(x + w - 2, y, " ‹", hot, bg, 2) } else { let _ = g.text(x, y, lead, hot, bg, w) }
+    g.typed(at, y, seen_line(s, cursor_at(s, back), room), fg, hot, bg, on)
+}
+
+/// The `back` of a tap at column `col` on such a line.
+pub fn prompt_tap(x: u64, w: u64, lead: str, s: str, back: u64, col: u64) -> u64 {
+    let (at, room) = typed_room(x, w, lead, s)
+    s.len() - seen_line(s, cursor_at(s, back), room).tap(less(col, at))
+}
+
+// --- words from elsewhere
+
+/// Something from elsewhere on a line of its own, as `plain_line` shows it.
+pub fn own_line(s: str) -> str {
+    for c in s.chars() { if c < 32 || c > 126 { return "  $PIN${plain_line(s)}" } }
+    "  $s"
+}
+
+/// Heme's own words, then something from elsewhere, for a place where a person says yes to it. Unless
+/// that is written in ordinary letters it gets lines of its own, so that it can't reach the words before.
+pub fn apart(own: str, foreign: str) -> Vec<str> {
+    let easy = true
+    for c in foreign.chars() { if c < 32 || c > 126 { easy = false } }
+    if easy { return ["$own$foreign"] }
+    let out = [own.trim_end().clone()]
+    for l in foreign.split("\n") { out.push(own_line(l)) }
+    out
+}
+
+/// Where `s` first has a word that isn't in ordinary letters, or its end.
+fn first_foreign(s: str) -> u64 {
+    let word: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) == ' ' { word = i + 1 }
+        if s.byte(i) > 126 { return word }
+    }
+    s.len()
+}

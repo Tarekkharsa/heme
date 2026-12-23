@@ -173,10 +173,46 @@ fn w_scale(it: WItem, w: u64, mode: u64) -> u64 {
     if mode == 0 && n * 2 <= w { 2 } else { 1 }
 }
 
+fn w_str(chars: Vec<u32>, from: u64, to: u64) -> str {
+    let s = ""
+    for i in from..to { s.push_scalar(chars[i]) }
+    s
+}
+
+/// How many characters the first `at` bytes of `s` are.
+fn w_count(s: str, at: u64) -> u64 {
+    let n: u64 = 0
+    for _ in s[0..at].chars() { n += 1 }
+    n
+}
+
+/// Whether each character takes one cell and is read from the left, as in most text.
+fn w_plain(chars: Vec<u32>) -> bool { !chars.any({ c => c >= 0x300 }) }
+
+/// How many cells the characters `from..to` take.
+fn w_cells(chars: Vec<u32>, from: u64, to: u64) -> u64 { if w_plain(chars) { to - from } else { columns(w_str(chars, from, to)) } }
+
+/// The cells of each character, where they aren't all one: a mark takes none, since its letter has them.
+fn w_sizes(chars: Vec<u32>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if w_plain(chars) { return out }
+    let s = w_str(chars, 0, chars.len())
+    let at: u64 = 0
+    while at < s.len() {
+        let p = next_piece(s, at)
+        for k in 0..p.chars { out.push(if k == 0 { p.cols } else { 0 }) }
+        at = p.to
+    }
+    out
+}
+
 /// Where each line of a wrapped text starts and ends.
 fn w_wrap(chars: Vec<u32>, w: u64) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
     if w == 0 { return out }
+    let sizes = w_sizes(chars)
+    // The cells since `from`.
+    let n: u64 = 0
     let from: u64 = 0
     let i: u64 = 0
     // The last place a line may break: after a space.
@@ -187,9 +223,11 @@ fn w_wrap(chars: Vec<u32>, w: u64) -> Vec<(u64, u64)> {
             from = i + 1
             gap = from
             i += 1
+            n = 0
             continue
         }
-        if i - from >= w {
+        let own = if i < sizes.len() { sizes[i] } else { 1 }
+        if i > from && own > 0 && n + own > w {
             if chars[i] == 32 {
                 out.push((from, i))
                 from = i + 1
@@ -202,9 +240,12 @@ fn w_wrap(chars: Vec<u32>, w: u64) -> Vec<(u64, u64)> {
             }
             gap = from
             if from > i { i = from }
+            n = 0
+            for k in from..i { n += if k < sizes.len() { sizes[k] } else { 1 } }
             continue
         }
         if chars[i] == 32 { gap = i + 1 }
+        n += own
         i += 1
     }
     if from < chars.len() || out.len() == 0 { out.push((from, chars.len())) }
@@ -265,11 +306,11 @@ fn w_wish(it: WItem, mode: u64) -> (u64, bool) {
                 if n > 0 { return (n, false) }
             }
             let most: u64 = 0
-            for l in w_wrap(it.chars, 4000) { most = std.num.max(most, l.1 - l.0) }
+            for l in w_wrap(it.chars, 4000) { most = std.num.max(most, w_cells(it.chars, l.0, l.1)) }
             (std.num.max(most, 1), false)
         }
-        .Button => (it.chars.len() + 4, false)
-        .Check => (it.chars.len() + 2, false)
+        .Button => (w_cells(it.chars, 0, it.chars.len()) + 4, false)
+        .Check => (w_cells(it.chars, 0, it.chars.len()) + 2, false)
         .Dots => {
             let most: u64 = 1
             for l in it.dots { most = std.num.max(most, l.len()) }
@@ -411,8 +452,16 @@ fn w_role(role: str, t: Theme) -> u32 {
     match role { "title" => t.cool, "dim" => t.dim, "hot" | "big" => t.hot, "good" => t.good, "warn" => t.warn, "bad" => t.bad, _ => t.fg }
 }
 
-/// One line of characters, cut with an ellipsis when it is too long.
-fn w_line(mut g: Grid, x: u64, y: u64, chars: Vec<u32>, from: u64, to: u64, w: u64, more: bool, fg: u32, bg: u32) {
+/// One line of characters, cut with an ellipsis when it is too long. `side` is where the whole text
+/// begins: at the right edge for Arabic. `Auto` keeps it at the left, for a label beside something.
+fn w_line(mut g: Grid, x: u64, y: u64, chars: Vec<u32>, from: u64, to: u64, w: u64, more: bool, side: Side, fg: u32, bg: u32) {
+    if side == .Rtl || !w_plain(chars) {
+        let s = w_str(chars, from, to)
+        if more || columns(s) > w { s = "${s[0..fit_head(s, less(w, 1))]}…" }
+        let l = line_within(s, side, w)
+        g.line(x, y, if side == .Rtl { w } else { l.spots.len() }, l, fg, bg)
+        return
+    }
     let n = to - from
     for i in 0..std.num.min(n, w) {
         let cut = i + 1 == w && (n > w || more)
@@ -519,7 +568,7 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
     let live = false
     if it.does == .Button || it.does == .Check || it.does == .Input {
         live = v.on && v.controls.len() == v.focus
-        let wide = if it.does == .Button { std.num.min(it.chars.len() + 4, w) } else { w }
+        let wide = if it.does == .Button { std.num.min(w_cells(it.chars, 0, it.chars.len()) + 4, w) } else { w }
         v.controls.push(WControl { does: it.does, x, y, w: wide, event: it.event.clone(), args: it.args.clone(), name: it.name.clone() })
     }
     match it.does {
@@ -532,9 +581,10 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                 }
             }
             let lines = w_wrap(it.chars, w)
+            let side = w_begins(it.chars)
             for i in 0..std.num.min(lines.len(), h) {
                 let more = i + 1 == h && lines.len() > h
-                w_line(mut g, x, y + i, it.chars, lines[i].0, lines[i].1, w, more, w_role(it.role, t), t.panel)
+                w_line(mut g, x, y + i, it.chars, lines[i].0, lines[i].1, w, more, side, w_role(it.role, t), t.panel)
             }
         }
         .Line => { for i in 0..w { g.put(x + i, y, 0x2500, t.line, t.panel) } }
@@ -565,20 +615,20 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             let n = it.chars.len()
             if w < 5 {
                 for i in 0..w { g.put(x + i, y, 32, fg, bg) }
-                w_line(mut g, x, y, it.chars, 0, n, w, false, fg, bg)
+                w_line(mut g, x, y, it.chars, 0, n, w, false, .Auto, fg, bg)
                 return
             }
-            let wide = std.num.min(n + 4, w)
+            let wide = std.num.min(w_cells(it.chars, 0, n) + 4, w)
             for i in 0..wide { g.put(x + i, y, 32, fg, bg) }
             g.put(x, y, 0x2590, bg, t.panel)
             g.put(x + wide - 1, y, 0x258C, bg, t.panel)
-            w_line(mut g, x + 2, y, it.chars, 0, n, wide - 4, false, fg, bg)
+            w_line(mut g, x + 2, y, it.chars, 0, n, wide - 4, false, .Auto, fg, bg)
         }
         .Check => {
             let bg = if live { t.line } else { t.panel }
             for i in 0..w { g.put(x + i, y, 32, t.fg, bg) }
             g.put(x, y, if it.on { 0x2713 } else { 0x25CB }, if it.on { t.good } else { t.cool }, bg)
-            if w > 2 { w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), w - 2, false, if it.on { t.dim } else { t.fg }, bg) }
+            if w > 2 { w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), w - 2, false, .Auto, if it.on { t.dim } else { t.fg }, bg) }
         }
         .Input => {
             let bg = mix(t.line, t.panel, 8)
@@ -587,16 +637,14 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             if w < 4 { return }
             let room = w - 3
             let f = v.field(it.name)
-            let chars = v.fields[f].chars.clone()
-            let caret = v.fields[f].caret
-            if chars.len() == 0 { w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), room, false, t.dim, bg) }
-            // Long text slides so that the caret stays in sight.
-            let from = less(caret + 1, room)
-            for i in from..std.num.min(chars.len(), from + room) { g.put(x + 2 + i - from, y, chars[i], t.fg, bg) }
-            if live {
-                let under: u32 = if caret < chars.len() { chars[caret] } else if chars.len() == 0 && it.chars.len() > 0 { it.chars[0] } else { 32 }
-                g.put(x + 2 + caret - from, y, under, t.panel, t.hot)
+            if v.fields[f].chars.len() > 0 {
+                // Long text slides so that the caret stays in sight.
+                g.typed(x + 2, y, v.fields[f].seen(room), t.fg, t.hot, bg, live)
+                return
             }
+            let side = w_begins(it.chars)
+            w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), room, false, side, t.dim, bg)
+            if live { g.cursor_on(if side == .Rtl { x + 1 + room } else { x + 2 }, y, t.hot, t.panel) }
         }
         .Row => {
             let ws = w_share(it.kids, it.cols, w, mode)
@@ -616,6 +664,19 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
         }
         _ => {}
     }
+}
+
+/// Which side a text begins at. Without letters it is the left.
+fn w_begins(chars: Vec<u32>) -> Side { if !w_plain(chars) && base_direction(w_str(chars, 0, chars.len())) == .Rtl { .Rtl } else { .Ltr } }
+
+/// What `room` cells show of the text, with its caret.
+fn WField.seen(f: WField, room: u64) -> SeenLine { seen_line(w_str(f.chars, 0, f.chars.len()), w_str(f.chars, 0, std.num.min(f.caret, f.chars.len())).len(), room) }
+
+/// The place after or before the letter at the caret, with all its marks.
+fn WField.stop(f: WField, on: bool) -> u64 {
+    let s = w_str(f.chars, 0, f.chars.len())
+    let at = w_str(f.chars, 0, std.num.min(f.caret, f.chars.len())).len()
+    w_count(s, if on { next_stop(s, at) } else { prev_stop(s, at) })
 }
 
 fn WView.field(mut v: WView, name: str) -> u64 {
@@ -781,9 +842,9 @@ fn w_tap(mut w: Widget, x: u64, y: u64, e: Env, files: Vec<File>, plugins: Vec<W
         w.view.snap = true
         if input {
             let f = w.view.field(name)
-            let left = w.view.controls[i].x + 2
-            let had = w.view.fields[f].chars.len()
-            w.view.fields[f].caret = if had + 3 < w.view.controls[i].w { std.num.min(less(cx, left), had) } else { had }
+            let seen = w.view.fields[f].seen(less(w.view.controls[i].w, 3))
+            let chars = w.view.fields[f].chars.clone()
+            w.view.fields[f].caret = w_count(w_str(chars, 0, chars.len()), seen.tap(less(cx, w.view.controls[i].x + 2)))
         } else { w_press(mut w, i, "", e, files, plugins, mut out) }
         return true
     }
@@ -804,7 +865,8 @@ fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Wid
     let n = w.view.controls.len()
     if n == 0 { return w.view.scrolled(code) }
     let i = std.num.min(w.view.focus, n - 1)
-    let letter = code >= 32 && code < 0x10000 && w_clean(code)
+    let typed_ = typed_char(code)
+    let letter = typed_ != 0 && w_clean(typed_)
     if letter && w.view.controls[i].does != .Input && code != ' ' {
         // Letters look for a text field by themselves.
         let k: u64 = 0
@@ -821,7 +883,7 @@ fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Wid
         let len = w.view.fields[f].chars.len()
         if letter {
             if len < 500 {
-                let _ = try w.view.fields[f].chars.insert(caret, code)
+                let _ = try w.view.fields[f].chars.insert(caret, typed_)
                 w.view.fields[f].caret = caret + 1
             }
             return true
@@ -834,11 +896,17 @@ fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Wid
             return true
         }
         if code == DELETE && caret < len {
-            let _ = w.view.fields[f].chars.try_remove(caret)
+            for _ in caret..w.view.fields[f].stop(true) { let _ = w.view.fields[f].chars.try_remove(caret) }
             return true
         }
-        if code == LEFT && caret > 0 || code == RIGHT && caret < len || code == HOME && len > 0 || code == END && len > 0 {
-            w.view.fields[f].caret = if code == LEFT { caret - 1 } else if code == RIGHT { caret + 1 } else if code == HOME { 0 } else { len }
+        // In a line from the right, Left goes on.
+        let on = (code == RIGHT) != (w_begins(w.view.fields[f].chars) == .Rtl)
+        if (code == LEFT || code == RIGHT) && (on && caret < len || !on && caret > 0) {
+            w.view.fields[f].caret = w.view.fields[f].stop(on)
+            return true
+        }
+        if (code == HOME || code == END) && len > 0 {
+            w.view.fields[f].caret = if code == HOME { 0 } else { len }
             return true
         }
         if code == ESC && len > 0 {

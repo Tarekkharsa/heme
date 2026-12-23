@@ -23,16 +23,18 @@ accent, and one outline serves **every size**. The kernel fills it with whole nu
 | 15 | 15x30: the size in between, for eyes that need it |
 | 10 to 64 | any width, twice as high (25 is 25x50) |
 
-A body gets the cell width from `scale < 10 ? 10 * scale : scale`, and needs that wherever it says `10 * scale` today.
+`heme_paint` takes the same numbers. The web page asks for 10, for 15 where the screen has 1.25 to 2 pixels to a point, and for 20 from 2 up. The other bodies
+paint in steps of 10x20. A body gets the cell width from `scale < 10 ? 10 * scale : scale`.
 
-A drawn letter is kept in `Fonts`, at most 1.5 MB, and then begun again. `paint` uses a `Fonts` that lives for one frame;
-`paint_with` takes one that stays, and only that one knows the packs. In a browser on a PC a full repaint of 128x40 cells takes 1 ms at
+A drawn letter is kept in `Fonts`, at most 1.5 MB, and then begun again. The desk keeps one (`Desk.fonts`) for `paint_with`, and only that one
+knows the packs; `paint` uses a `Fonts` that lives for one frame. In a browser on a PC a full repaint of 128x40 cells takes 1 ms at
 10x20 and 3 ms at 20x40, in any script.
 
 ## Font packs
 
 `fonts/NAME.pack` is base64 text, at most 1 MB. `python3 tools/genfont.py pack japanese fonts/japanese.pack` makes one, and
-`genfont.py list` shows all. `Fonts.add(text)` answers what is wrong with it, or `""`.
+`genfont.py list` shows all. The desk looks for packs in the store's own `fonts/` folder and adds them when they change (`Desk.sync_fonts`).
+`Fonts.add(text)` answers what is wrong with one, or `""`.
 
 A pack may come from anybody, so:
 
@@ -84,11 +86,33 @@ always; writing over half of a wide character leaves a space for the other half.
 invisible marks of its own. A mixed line then reads strictly from the left, which is wrong for a card worded in Arabic or Hebrew: there, give the card's
 own words to `Grid.text_aligned`, and only the foreign part (a path, a command), on a line of its own, to `plain_line`.
 
+## Typing
+
+`core/typing.blood` is what every input uses: the prompt, the launcher, the agent, widget inputs and the editor.
+
+| For | Use |
+| --- | --- |
+| a character a body sent | `typed_char(code)`; from U+10000 up it carries bit `0x200000`, see `heme_key` in [DESIGN.md](DESIGN.md) |
+| the cursor | `back`, the bytes **after** it: 0 is the end, and stays the end when text is added |
+| a key in a line | `line_key(mut s, mut back, code, most)`: letters, Backspace, Delete, Left, Right, Home, End |
+| the line with its lead and cursor | `Grid.prompt(…)`, and `prompt_tap(…)` for a tap in it |
+| a part of a longer line | `seen_line(s, at, w)`: what fits around the cursor |
+
+Left and Right move the way the line runs: in a line that begins at the right, Left goes on in the text. In a word of the other direction the
+cursor moves against the key, as in most editors.
+
+Text that an input method hasn't finished stays with the body. The web page shows it in a strip above the prompt and sends it once, when it is finished.
+
+## Words a person says yes to
+
+`apart(own, foreign)` gives Heme's own words and then what came from outside. Anything but plain ASCII stands on a line of its own, through
+`own_line`, which is `plain_line` pinned to run from the left. Nothing is cut: long lines fold, and a card that doesn't fit is read on with `y` before `y` means yes.
+
 ## Terminals
 
 Most terminals neither order nor join, so `ansi` sends cells as they are seen: from left to right, Arabic in presentation forms.
 The few that do both would turn it around again. Before the first such letter `CSI 8 l` tells them not to, which
-VTE (GNOME) and mintty follow; Konsole has a setting for it, and the rest ignore it. A body that leaves should say `CSI 8 h`. After any sign whose width terminals disagree about, the
+VTE (GNOME) and mintty follow; Konsole has a setting for it, and the rest ignore it. The terminal body says `CSI 8 h` when it leaves. After any sign whose width terminals disagree about, the
 cursor is placed anew, so one wrong guess can't push the rest of the line. Control characters never reach the terminal, whoever put them in a cell.
 
 ## The tables and fonts

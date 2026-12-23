@@ -9,6 +9,10 @@
 enum { WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64,
   WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, WANT_GUESTS = 2048 };
 enum { K_UP = 0x10001, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DELETE, K_F0 = 0x10020, K_TALKED = 0x10049 }; /* F9 is held to talk, and K_TALKED says it was let go */
+/* A code from 0x10000 to 0x100FF is a key. The few characters with those numbers are sent with a bit
+   that says so, or pasted text could press keys. */
+enum { K_CHARACTER = 0x200000 };
+static inline uint32_t typed(uint32_t c) { return c >> 8 == 0x100 ? c | K_CHARACTER : c; }
 enum { M_SHIFT = 1, M_CTRL = 2, M_ALT = 4, M_SUPER = 8 };
 
 typedef struct {

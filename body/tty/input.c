@@ -17,6 +17,7 @@ static size_t decode(const uint8_t* b, size_t n, uint32_t* c) {
     *c = *c << 6 | (b[i] & 63);
   }
   if (b[0] >= 0x80 && b[0] < 0xC0) *c = 0xFFFD;
+  *c = typed(*c);
   return more + 1;
 }
 
