@@ -12,6 +12,8 @@ pub struct Win {
     id: u64, kind: Kind, space: u64, title: str
     lines: Vec<Line>, input: str, back: u64, past: Vec<str>, past_at: u64
     scroll: u64, pick: u64
+    /// What the agent shows for a yes, and the first of its rows from which on all were on screen.
+    read_of: (u64, u64, u64), read_from: u64, page: u64
     path: str, row: u64, col: u64, dirty: bool
     /// What is wrong with the widget in the editor, and on which line. 0 is none.
     why: str, wrong: u64
@@ -252,7 +254,7 @@ pub fn Desk.open(mut d: Desk, kind: Kind, title: str) -> u64 {
     let id = d.next_id
     d.next_id += 1
     d.wins.push(Win {
-        id, kind, space: d.space, title: title.clone(), lines: [], input: "", back: 0, past: [], past_at: 0, scroll: 0, pick: 0
+        id, kind, space: d.space, title: title.clone(), lines: [], input: "", back: 0, past: [], past_at: 0, scroll: 0, pick: 0, read_of: (0, 0, 0), read_from: 0, page: 10
         path: "", row: 0, col: 0, dirty: false, why: "", wrong: 0
     })
     d.focus = id
@@ -418,11 +420,13 @@ pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
     if d.at(d.focus) is .Some(i) {
         if d.wins[i].kind is .Term | .Agent {
             // Drawing keeps this within what there is to show.
-            if code == PGUP { d.wins[i].scroll += 10
+            if code == PGUP { d.wins[i].scroll += d.wins[i].page
                 return }
-            if code == PGDN { d.wins[i].scroll = less(d.wins[i].scroll, 10)
+            if code == PGDN { d.wins[i].scroll = less(d.wins[i].scroll, d.wins[i].page)
                 return }
-            d.wins[i].scroll = 0
+            // An answer that came too early keeps the place in what is being read.
+            let answer = d.wins[i].kind == .Agent && d.wins[i].input == "" && (code == 'y' || code >= '1' && code <= '9')
+            if !answer { d.wins[i].scroll = 0 }
         }
         match d.wins[i].kind {
             .Term => d.term_key(i, code, mods)
@@ -895,6 +899,11 @@ fn Desk.agent_key(mut d: Desk, i: u64, code: u32) {
                 d.dream = .Some(move dream)
                 return
             }
+            if (code == 'y' || code >= '1' && code <= '9') && d.wins[i].read_from > 0 {
+                d.say("There is more above. Read it first, with PgUp or a tap on the top row.")
+                d.dream = .Some(move dream)
+                return
+            }
             if code == 'y' {
                 let clash = accept(mut dream, mut d.store, d.time())
                 if clash is .Some(p) { d.say("$p changed while the agent worked. Nothing was applied.") }
@@ -1079,7 +1088,7 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
             let a = inner(r)
             // Tapping the top row of a long review goes up, and its bottom row comes back down.
             if d.wins[p.0].kind is .Term | .Agent {
-                if y == a.y { d.wins[p.0].scroll += 10 }
+                if y == a.y { d.wins[p.0].scroll += d.wins[p.0].page }
                 if y == a.y + less(a.h, 1) { d.wins[p.0].scroll = 0 }
             }
             if d.wins[p.0].kind == .Agent && a.h > 2 && y == a.y + a.h - 2 {
