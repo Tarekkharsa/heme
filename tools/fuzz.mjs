@@ -1,12 +1,13 @@
 // Fuzzing through the whole border: keys, pointers, sizes, time, ledgers, the circle, the web, the model, helpers,
 // guests, rings, sound and pictures, with sensible and hostile input. After every step: no trap, memory that doesn't
 // grow without end, a list of things that is well formed, paint inside its buffer, a rest that is never 0. Every
-// ledger must load again to the same files. What fails is written to out/fuzz/ as a recording, then shrunk.
+// ledger must load again to the same files. What fails is written to out/fuzz/ as a recording, and a trap is shrunk.
 //
-//   node tools/fuzz.mjs                  the short run: fixed seeds, about a minute (tools/fuzz_test.sh, CI)
-//   node tools/fuzz.mjs --minutes 30     a long run by hand, new seeds until the time is up
-//   node tools/fuzz.mjs --seed 17        one seed, to look at again
+//   node tools/fuzz_test.mjs             the short run: fixed seeds, about a minute, also on GitHub
+//   node tools/fuzz.mjs --minutes 30     a long run by hand, new seeds until the time is up (--steps 1500 for longer runs)
+//   node tools/fuzz.mjs --seed 17        one seed, to look at again; --stats says what the runs reached
 import fs from 'fs'
+import crypto from 'crypto'
 import { Kernel, Trap, toFile, play, shrink, asText, sha } from './replay.mjs'
 import { Peer, code, seal } from './circle_peer.mjs'
 
@@ -14,7 +15,7 @@ const root = new URL('..', import.meta.url).pathname
 const outDir = `${root}out/fuzz`
 
 /// Numbers from a seed, the same on every machine.
-function rng(seed) {
+export function rng(seed) {
   let a = seed >>> 0 ^ 0x9E3779B9, b = 0x243F6A88, c = 0xB7E15162, d = seed * 7 + 1 >>> 0
   const next = () => { const t = b << 9; let r = a * 5; r = (r << 7 | r >>> 25) * 9; c ^= a; d ^= b; b ^= c; a ^= d; c ^= t; d = d << 11 | d >>> 21; return r >>> 0 }
   const R = n => n <= 0 ? 0 : n <= 2 ** 32 ? Math.floor(next() / 2 ** 32 * n) : Math.floor((next() * 2 ** 21 + (next() >>> 11)) / 2 ** 53 * n)
@@ -173,7 +174,45 @@ export function treeOf(bytes) {
     return [...files.keys()].sort().map(k => `${k}${files.get(k).foreign ? ' (outside)' : ''}\n${files.get(k).text}`).join('\n\0')
   } catch { return null }
 }
+// The engines Heme carries, as WebAssembly, to be changed and given back as plugins/NAME.engine.
+const ENGINES = [...fs.readFileSync(`${root}core/apps.blood`, 'utf8').matchAll(/b"((?:\\x[0-9a-f]{2})+)"/g)].map(m => Buffer.from(m[1].replace(/\\x/g, ''), 'hex'))
+const sha256 = b => crypto.createHash('sha256').update(b).digest()
+/// A ledger that is whole and true, with files a member of the circle could have sent: any source, layout, state, engine.
+export function crafted(R) {
+  const name = R.pick(['dev', 'phone', 'desk', 'x'.repeat(24)]), files = new Map(), entries = [], names = []
+  const text = s => { const b = Buffer.from(String(s)); const n = Buffer.alloc(4); n.writeUInt32LE(b.length); return Buffer.concat([n, b]) }
+  const file = f => f ? Buffer.concat([Buffer.from([f.foreign ? 2 : 1]), text(f.path), text(f.text)]) : Buffer.from([0])
+  const put = (path, body, foreign = R.chance(0.2)) => { if (path) entries.push({ path, now: { path, text: body, foreign } }) }
+  for (let n = 1 + R(8); n--;) {
+    const src = source(R), w = (src.match(/^widget ([a-z0-9-]+)/) ?? [])[1] ?? 'w' + R(9)
+    put(`widgets/${w}`, src)
+    if (R.chance(0.6)) put(`state/${w}`, R.chance(0.7) ? `{${[...src.matchAll(/^keep (\w+)/gm)].map(m => `${JSON.stringify(m[1])}:${json(R)}`).join(',')}}` : json(R))
+    names.push(w)
+  }
+  const sane = () => `${R(100)} ${R(40)} ${10 + R(40)} ${4 + R(15)}`, wild = () => `${R(300) - 20} ${R(2 ** 32)} ${R.pick([0, 1, 1000, 2 ** 40])} ${R(100) - 50}`
+  if (R.chance(0.9)) put(`glass/${name}`, [...(R.chance(0.3) ? [`page ${R(500)} ${R(300)}`] : []), ...names.map(w => `${R.chance(0.95) ? w : 'nothing'} ${R.chance(0.8) ? sane() : wild()}`)].join('\n'))
+  if (R.chance(0.5)) {
+    const e = 'e' + R(9), raw = Buffer.from(R.pick(ENGINES))
+    for (let k = R(6); k--;) raw[R(raw.length)] = R(256)
+    put(`plugins/${e}.engine`, (R.chance(0.2) ? raw.subarray(0, R(raw.length)) : raw).toString('base64')); put(`widgets/${e}`, `widget ${e}\nabout An engine\nsize ${R(80)} ${R(40)}\nruns ${e}\n`)
+    put(`glass/${name}`, `${e} 0 1 40 14`)
+  }
+  for (let n = R(4); n--;) put(R.pick(['system/theme', 'system/moving', 'notes/numbers.txt', 'fonts/x.pack', `state/rung.${name}`, 'private/habits', 'private/moving', 'notes/a.txt', 'calendar/x.ics', 'plugins/p']), R.chance(0.5) ? sentence(R) : json(R))
+  let prev = Buffer.alloc(32), at = BigInt(1_750_000_000_000 + R(1e9))
+  const body = []
+  for (const e of entries) {
+    const head = Buffer.alloc(9); head.writeBigUInt64LE(at++); head[8] = 0
+    const b = Buffer.concat([head, text('you'), text(e.path), text(''), file(files.get(e.path)), file(e.now)])
+    prev = sha256(Buffer.concat([prev, b])); body.push(b, prev); files.set(e.path, e.now)
+  }
+  const top = Buffer.alloc(52); top.writeUInt32LE(0x32454d48, 0); top.writeUInt32LE(entries.length, 4)
+  const ledger = Buffer.concat([top, ...body])
+  const part = b => { const n = Buffer.alloc(4); n.writeUInt32LE(b.length); return Buffer.concat([n, sha256(b), b]) }
+  const magic = Buffer.alloc(4); magic.writeUInt32LE(KEPT)
+  return Buffer.concat([magic, part(ledger), part(Buffer.alloc(0)), part(Buffer.from(name)), part(Buffer.alloc(0))])
+}
 function ledger(R) {
+  if (R.chance(0.3)) return crafted(R)
   if (R.chance(0.15)) return R.chance(0.5) ? new Uint8Array(0) : R.bytes(R(200))
   const b = Buffer.from(R.pick(ledgers))
   return R.weighted([
@@ -198,7 +237,9 @@ const saw = what => { seen[what] = (seen[what] ?? 0) + 1 }
 export function run(seed, { steps = 400, record = true } = {}) {
   const R = rng(seed)
   ledgers = madeLedgers().slice()
-  const [cols0, rows0] = R.chance(0.1) ? [R(600), R(300)] : R.pick(SIZES)
+  // A quarter of the runs stay on tiny screens, where every place is near zero.
+  const tiny = R.chance(0.25), size = () => tiny ? [1 + R(12), 1 + R(8)] : R.chance(0.1) ? [R(600), R(300)] : R.pick(SIZES)
+  const [cols0, rows0] = size()
   let cols = cols0, rows = rows0, round = false
   const powers = R.chance(0.2) ? R(2 ** 16) : POWERS.filter(() => R.chance(0.4)).reduce((a, b) => a | b, 0) | 1 | 2
   const body = R.weighted([[6, () => R.pick(['node', 'browser', 'phone', 'pc', 'watch', 'tv', 'tablet'])], [1, () => '=' + sentence(R)], [1, () => R.bytes(R(100))], [1, () => 'x'.repeat(R(300))]])()
@@ -244,8 +285,9 @@ export function run(seed, { steps = 400, record = true } = {}) {
   const reload = why => {
     const bytes = k.save(), mine = treeOf(bytes)
     if (mine === null) throw new Check(`${why}: the save can't be read`)
-    const k2 = new Kernel({ record: false }).boot(cols0, rows0, wall, powers, body); boot(k2)
-    const was = k2.call('heme_load', bytes, 0).r
+    const k2 = new Kernel({ record })
+    let was
+    try { k2.boot(cols0, rows0, wall, powers, body); boot(k2); was = k2.call('heme_load', bytes, 0).r } catch (err) { if (err instanceof Trap) err.kernel = k2; throw err }
     saw('a save loaded again')
     if (was !== 1) throw new Check(`${why}: the save didn't load (${was})`)
     if (treeOf(k2.save()) !== mine) throw new Check(`${why}: the save loaded to other files`)
@@ -310,7 +352,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
     [20, () => { for (let n = 1 + R(20); n--;) tick() }],
     [3, () => tick(R.weighted([[3, () => R(5000)], [2, () => 60000 + R(3600000)], [1, () => 86400000 * (1 + R(30))], [1, () => -R(5000)], [1, () => 0], [1, () => 365 * 86400000]])())],
     [2, () => { now += R(100000); k.call('heme_now', R.chance(0.9) ? now : R(2 ** 52)); tick() }],
-    [3, () => { [cols, rows] = R.chance(0.7) ? pick(SIZES) : [R(500), R(200)]; k.call('heme_resize', cols, rows); tick() }],
+    [3, () => { [cols, rows] = size(); k.call('heme_resize', cols, rows); tick() }],
     [1, () => { round = !round; k.call('heme_shape', round ? 1 : R(3)); tick() }],
     [2, () => k.call('heme_zone', R.chance(0.8) ? R(2881) : R(2 ** 32))],
     [2, () => { k.call('heme_strain', R(130), R(130), R(130)); k.call('heme_battery', R(130), R(4)); tick() }],
@@ -350,6 +392,13 @@ export function run(seed, { steps = 400, record = true } = {}) {
     [2, () => { if (!state.secret) joinCircle(); else if (R.chance(0.2)) k.call('heme_join', mutate(R, `http://x:1/#${code(Buffer.from(R.bytes(32)))}`, 0.5)); tick() }],
     [3, () => { if (state.dial || R.chance(0.1)) { const up = R.chance(0.85) ? 1 : 0; k.call('heme_linked', up); state.linked = !!up && !!state.dial } tick() }],
     [10, () => { pump(); member(); pump(); tick() }], [3, () => { strangerFrame(); tick() }],
+    // A member who floods: many long questions in pieces, each new. What waits must stay bounded.
+    [1, () => {
+      const p = state.peer, them = p && [...p.heard.values()].filter(h => h.dev !== p.dev)
+      if (!state.linked || !them?.length) return
+      for (let n = 0; n < 300; n++) k.call('heme_link_in', p.seal(p.said({ them: pick(them), id: BigInt(1 + n * 2), kind: pick(['model', 'net', 'hands']), k: 0, total: 5, data: Buffer.alloc(48000, 97) })))
+      tick()
+    }],
   ]
 
   let step = 0
@@ -363,6 +412,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
     for (; step < steps; step++) {
       R.weighted(actions)()
       if (k.memory() > LIMIT) throw new Check(`memory grew to ${k.memory() >> 20} MB`)
+      if (k.slowest.ms > 10_000) throw new Check(`${k.slowest.name} took ${(k.slowest.ms / 1000).toFixed(0)} s`)
     }
     reload('at the end')
     // Nobody does anything for an hour, and a body sleeps as long as it is told: memory stays, and rest is not 1 forever.
@@ -374,11 +424,11 @@ export function run(seed, { steps = 400, record = true } = {}) {
     }
     if (k.memory() - start > 32 << 20) throw new Check(`idle for an hour, memory grew from ${start >> 20} to ${k.memory() >> 20} MB`)
   } catch (err) {
-    if (err instanceof Trap) return fail('trap', err.message, { step, b: state.b?.dead ? state.b : null })
+    // The recording is of the kernel that trapped: this one, the other of the circle, or the one that loaded a save.
+    if (err instanceof Trap) { const by = err.kernel ?? (err === state.b?.dead ? state.b : k); return fail('trap', (by === k ? '' : 'another kernel: ') + err.message, { step, k: by }) }
     if (err instanceof Check) return fail('check', err.message, { step })
     throw err
   }
-  if (state.b?.dead) return fail('trap', 'the other kernel: ' + state.b.dead.message, { step, k: state.b })
   return null
 }
 class Check extends Error {}
@@ -395,7 +445,7 @@ function report(f) {
   fs.writeFileSync(`${name}.jsonl`, toFile(f.k.calls))
   console.log(`FAIL seed ${f.seed} step ${f.step}: ${f.kind}: ${f.why}\n     recorded in ${name}.jsonl`)
   if (f.kind !== 'trap' || process.argv.includes('--no-shrink')) return
-  const why = f.why.replace(/^the other kernel: /, '')
+  const why = f.why.replace(/^another kernel: /, '')
   const same = c => play(c, { strict: false }).trap?.why === why
   if (!same(f.k.calls)) { console.log('     it does not crash again when played: look for a difference between runs'); return }
   const small = shrink(f.k.calls, same, { budget: 120_000 })

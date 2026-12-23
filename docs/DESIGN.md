@@ -385,7 +385,7 @@ UTF-8, else base64, and of a buffer for answers only its size is written.
   rings, sound, sentences in five languages and widget sources changed from the catalogue's. After every step: no trap, memory
   under a limit, paint inside its buffer, `heme_parts` well formed and inside the grid, and `heme_rest` between 1 and a minute.
   Every save must load again to the same files, and an hour without input must neither grow memory nor keep the body awake.
-  What fails is written to `out/fuzz/` and shrunk. `tools/fuzz_test.mjs` runs fixed seeds for a minute, also on GitHub;
+  What fails is written to `out/fuzz/` as a recording, and a trap is shrunk. `tools/fuzz_test.mjs` runs fixed seeds for a minute, also on GitHub;
   `node tools/fuzz.mjs --minutes 30` runs new seeds by hand. Each trap it found is a test in `core/fuzz_tests.blood`.
 
 ## The hub

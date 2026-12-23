@@ -100,6 +100,7 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
 
     tools/build-all.sh
     (cd core && ../in.sh blood test)
+    node tools/fuzz_test.mjs
     python3 tools/tty_test.py
     node tools/web_test.mjs
     node tools/hub_test.mjs
@@ -110,6 +111,9 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     python3 tools/lent_circle_test.py
     node tools/world_test.mjs
     python3 tools/together_test.py
+
+`node tools/fuzz.mjs --minutes 30` fuzzes the kernel for longer, and `node tools/replay.mjs FILE` plays a recording again:
+[Record and replay](docs/DESIGN.md#record-and-replay).
 
 The last one puts eleven devices of every kind this computer can hold into one circle. It also needs `tools/build-session.sh test`,
 `tools/build-windows.sh`, `tools/build-linux.sh` and `tools/build-android.sh`, the Android SDK, and the test images of `tools/windows_test.sh` and `tools/session_test.sh`.

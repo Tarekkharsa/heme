@@ -41,7 +41,7 @@ export class Kernel {
   constructor({ module = kernelModule(), record = true } = {}) {
     this.e = new WebAssembly.Instance(module, {}).exports; this.e.__wasm_call_ctors?.()
     this.record = record; this.calls = []; this.h = null; this.dead = null
-    this.outs = new Map(); this.pic = null; this.lastPaint = null
+    this.outs = new Map(); this.pic = null; this.lastPaint = null; this.slowest = { ms: 0, name: '' }
   }
   get mem() { return new Uint8Array(this.e.memory.buffer) }
   alloc(n) { return this.e.blood_alloc(Math.max(16, n), 16) >>> 0 }
@@ -95,7 +95,9 @@ export class Kernel {
     const entry = { c: name, a: rec }
     if (this.record) this.calls.push(entry)
     let r
+    const t0 = performance.now()
     try { r = this.guard(() => this.e[name](...raw)) } finally { if (!this.dead) for (const [p, n] of free) this.e.blood_free(p, Math.max(16, n)) }
+    if (performance.now() - t0 > this.slowest.ms) this.slowest = { ms: performance.now() - t0, name }
     if (typeof r === 'bigint') r = Number(r)
     if (r !== undefined) entry.r = r >>> 0
     let written = null
