@@ -3,6 +3,18 @@
 Heme starts with nothing on it. You say what you want, an agent writes it, you see it running
 before you keep it. Your devices form a circle, and what you made is on all of them.
 
+## Who it is for
+
+Everybody: a child, a grandparent, somebody who can't see the screen, and a developer. On every device they have.
+
+- Everything can be done by touch, with a mouse, with keys alone, and by typing or saying what you want. Keys are a faster
+  way for those who like them, and never the only way.
+- Nobody has to learn a command. "Where is my shopping list", "put the clock away", "undo that" and "help" work as
+  they are (`core/plain.blood`). An answer never names a command to learn when a sentence would do.
+- Words on the screen are words people use. *Ledger*, *kernel* and *glass* are for this folder, not for the screen.
+- Nothing is lost by trying: what you make is shown before you keep it, and undo brings back what you delete.
+- The terminal, the files and the monitor are one wish away. They are not what a new person sees first.
+
 ## Apps, widgets or plugins?
 
 | | App | Widget | Plugin |
@@ -28,7 +40,9 @@ themselves so agents can use them; a broken plugin is left out and never stops t
 What we do differently: Roam's docs say it has no sandbox yet and a server that owns the data. Here a
 widget or plugin has only the rights written at its top, and there is no server that can read anything.
 
-From [Omarchy](https://omarchy.org): keyboard first, a launcher as the front door, themes for everything. How it looks is in `docs/LOOK.md`.
+From [Omarchy](https://omarchy.org): how fast a computer feels when every step has a key, and that a system may have taste.
+What we do differently: it is one opinion for people who like keys, on computers. Heme is for everybody, and each kind of
+device has its own form (`docs/LOOK.md`).
 
 From Apple's Continuity: it should just work when devices are near. What we drop: one brand, one account,
 and a separate feature for each trick.

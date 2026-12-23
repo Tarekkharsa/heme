@@ -14,7 +14,7 @@ SCREEN = {
     "start": "Nothing here yet",              # on the first screen
     "shell": "\r",                             # what opens a shell on it
     "leave": ["\x1b\r", "off\r"],              # switches it off from anywhere
-    "crashed": "crashed and restarted",
+    "crashed": "Heme started again",
     "verified": "entries match",
     "damaged": "damaged",
     "agent": "ask ",                           # typed in the shell

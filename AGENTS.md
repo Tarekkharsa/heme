@@ -7,4 +7,5 @@
 - The kernel has no imports, no floats and no clock of its own. The same events must give the same picture on every machine.
 - Text from the web, a peer or a widget is never trusted: check sizes, never index past the end. A trap restarts the whole kernel.
 - `a - b` traps below zero; use `less(a, b)`.
+- Heme is for everybody, not for developers: everything works by touch, mouse, keys and voice, and the screen uses words a child or a grandparent knows. No answer teaches a command when a sentence would do.
 - Comments say why, in plain words. No banners.

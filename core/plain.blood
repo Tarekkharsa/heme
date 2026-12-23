@@ -1,0 +1,121 @@
+/// Everyday sentences about what is already there: "where is my shopping list", "put the clock away",
+/// "undo that", "help". Nobody has to know a key or a command to find a thing again, and nobody gets
+/// a second list because they asked for the first one.
+namespace heme
+
+@derive(Eq)
+pub enum Plain { None, Show { name: str }, Away { name: str }, Delete { name: str }, Undo, Help, Past, Devices }
+
+const PLAIN_SHOW: str = "where is|where's|wheres|where are|where did i put|where did my|show|show me|bring back|bring|get back|get|find|find me|open|go to|take me to|put back|i lost|i can't find|i cannot find|i can't see|i want to see|let me see|what happened to|أين|اين|أرني|ارني|افتح"
+const PLAIN_AWAY: str = "put away|hide|close|take away|clear away|put|take|أخف|اخف|أغلق|اغلق"
+const PLAIN_DELETE: str = "delete|remove|throw away|throw out|get rid of|erase|i don't need|i do not need|i don't want|احذف"
+const PLAIN_UNDO: str = "undo that|undo this|undo it|undo the last thing|take that back|take it back|put it back|bring it back|get it back|that was a mistake|that was wrong|i made a mistake|i didn't mean that|i did not mean that|i didn't want that|oops|تراجع"
+const PLAIN_HELP: str = "help|help me|i need help|what can you do|what can i do|what can i do here|what can i say|what can i ask|what can i type|how does this work|how does it work|how do i use this|how do i use it|how do i start|i am lost|i'm lost|i'm stuck|i am stuck|i don't know what to do|what is this|what do i do|what do i do now|what now|مساعدة|ساعدني|ماذا تستطيع أن تفعل|كيف يعمل هذا"
+const PLAIN_PAST: str = "what happened|what happened today|what happened yesterday|what did i do|what did i do today|what did i do yesterday|what have i done|what changed|what has changed|go back in time|show me what happened|show me yesterday|ماذا حدث"
+const PLAIN_DEVICES: str = "my devices|show my devices|show me my devices|where are my devices|add a device|add another device|add my phone|add my watch|add my computer|add my tablet|connect a device|connect another device|connect my phone|connect my watch|connect my computer|connect my tablet|أجهزتي"
+
+/// What a line asks about things that exist, or `.None`: then it is a wish like any other.
+pub fn Desk.plain(d: Desk, line: str) -> Plain {
+    if line.len() > 120 { return .None }
+    let said = comfort_said(line.replace("’", "'"))
+    if said == "" { return .None }
+    if comfort_is(said, PLAIN_HELP) { return .Help }
+    if comfort_is(said, PLAIN_UNDO) { return .Undo }
+    if comfort_is(said, PLAIN_PAST) { return .Past }
+    if comfort_is(said, PLAIN_DEVICES) { return .Devices }
+    // Deleting comes first: "i don't want" also starts like nothing else, but "take" is short.
+    let what = plain_after(said, PLAIN_DELETE)
+    if what != "" { let name = d.plain_thing(plain_before(what, "any more|anymore|away")); if name != "" { return .Delete { name } } }
+    what = plain_after(said, PLAIN_AWAY)
+    if what != "" {
+        // "put the clock away" needs its end, or "put the clock on my phone" would hide it.
+        let bare = !(said.starts_with("put ") && !said.starts_with("put away ") || said.starts_with("take ") && !said.starts_with("take away "))
+        let short = plain_before(what, "away|off|off the screen|from the screen")
+        if bare || short.len() < what.len() { let name = d.plain_thing(short); if name != "" { return .Away { name } } }
+    }
+    what = plain_after(said, PLAIN_SHOW)
+    if what == "" && (said.starts_with("my ") || said.starts_with("the ")) { what = said.clone() }
+    if what != "" { let name = d.plain_thing(plain_before(what, "back|again|go|gone|now")); if name != "" { return .Show { name } } }
+    .None
+}
+
+/// What follows the longest of the beginnings in `list`, or "".
+fn plain_after(said: str, list: str) -> str {
+    let best: u64 = 0
+    for p in list.split("|") { if p.len() > best && said.starts_with("$p ") { best = p.len() } }
+    if best == 0 { "" } else { said[best + 1..said.len()].clone() }
+}
+
+/// Without the longest of the ends in `list`, if it has one.
+fn plain_before(what: str, list: str) -> str {
+    let best: u64 = 0
+    for p in list.split("|") { if p.len() > best && what.ends_with(" $p") { best = p.len() } }
+    if best == 0 { what.clone() } else { what[..what.len() - best - 1].clone() }
+}
+
+/// The name of the thing these words mean, or "". It has to be there already, on the screen or put away.
+fn Desk.plain_thing(d: Desk, words: str) -> str {
+    let w = words.split(" ")
+    // Somebody who says "a clock" wants one made.
+    if w.len() == 0 || w.len() > 8 || in_list("a an another new some more", w[0]) { return "" }
+    if (words == "this" || words == "it" || words == "that") && d.glass.focus != "" && !d.is_draft(d.glass.focus) && d.has_widget(d.glass.focus) { return d.glass.focus.clone() }
+    let full = plain_key(words, false)
+    let short = plain_key(words, true)
+    let near = ""
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || is_copy(f.path) { continue }
+        let name = f.path[8..f.path.len()].clone()
+        if plain_key(name, false) == full { return name }
+        // The one on the screen is meant before one that is put away.
+        if short != "" && plain_key(name, true) == short && (near == "" || d.on_glass(name) && !d.on_glass(near)) { near = name.clone() }
+    }
+    near
+}
+
+/// A name or the words for it in one form: "my to-do list" and `todo-2` are the same with `short`.
+fn plain_key(words: str, short: bool) -> str {
+    let out = ""
+    for w in lower(words).replace("-", " ").split(" ") {
+        if w == "" || in_list("the my our this that your", w) { continue }
+        if short && (in_list("list widget app page thing panel program", w) || w.byte(0) >= '0' && w.byte(0) <= '9') { continue }
+        out.push(w)
+    }
+    out
+}
+
+/// Does it. False when the line is something else.
+fn Desk.plain_hears(mut d: Desk, line: str) -> bool {
+    match d.plain(line) {
+        .None => return false
+        .Show { name } => {
+            d.over = .None
+            if !d.on_glass(name) { d.put_on(name) }
+            d.go(0)
+            d.focus_on(name)
+            d.say(d.plain_word("plain.here", name))
+        }
+        .Away { name } => { d.take_off(name) }
+        .Delete { name } => { if d.remove_widget(name) { d.say(d.plain_word("plain.deleted", name)) } }
+        .Undo => {
+            let out: Vec<Line> = []
+            d.shell("undo", mut out)
+            d.sync()
+            d.say(d.settle_word(if out.len() > 0 && out[0].tone == 3 { "plain.undone" } else { "plain.nothing" }))
+        }
+        .Help => {
+            if d.tiny() { d.say(d.settle_word("plain.help.tiny")) }
+            else {
+                let out: Vec<Line> = []
+                for k in ["plain.help.1", "plain.help.2", "plain.help.3", "plain.help.4", "plain.help.5"] { out.push(Line { text: d.settle_word(k), tone: if k == "plain.help.1" { 0 } else { 1 } }) }
+                d.glass.answer = move out
+            }
+        }
+        .Past => d.open_rewind()
+        .Devices => { d.over = .Circle }
+    }
+    d.settle.focus = false
+    d.stale = true
+    true
+}
+
+fn Desk.plain_word(d: Desk, key: str, name: str) -> str { d.settle_word(key).replace("{name}", name.replace("-", " ")) }
