@@ -72,6 +72,7 @@ guest_t* guest_of_node(struct wlr_scene_node* node);
 guest_t* guest_focused(void);
 struct wlr_surface* guest_keys(void); /* the surface that gets the keys, or none */
 uint32_t guest_id(guest_t* g);
+const char* guest_program(guest_t* g); /* its ID, when it is known */
 void guest_line(guest_t* g, char* to, size_t cap); /* PROGRAM - TITLE */
 guest_t* guest_next(guest_t* after);  /* those the kernel knows; none starts */
 bool guest_center(guest_t* g, uint32_t* x, uint32_t* y); /* a cell in it; false while it is hidden */
@@ -88,13 +89,16 @@ void seat_look(uint32_t time); /* what is under the pointer may have changed */
 void seat_reset(void);
 void seat_pump(uint64_t now);
 bool seat_type(const char* text, uint32_t job);          /* answers the job when done */
+void seat_type_stop(uint32_t job);
 const char* seat_chord(const char* keys, bool any);      /* 0 when pressed, else why not */
 extern uint64_t last_input;
 
 /* programs.c */
 void programs_setup(void);
 void programs_tell(uint64_t now, bool again);
-void programs_start(const char* id);
+char* programs_start(const char* id); /* 0, or why it did not start, to be freed */
+/* The ID of the one program these words name, or 0 and why not. Terminals are never found: they run anything. */
+const char* programs_named(const char* words, char* why, size_t cap);
 void programs_watch(uint64_t now);
 void programs_end(int sig);
 void programs_shown(pid_t pid);
@@ -126,6 +130,7 @@ bool hands_do(uint32_t job, const char* record, size_t len);
 extern bool hands_all_keys;
 void hands_pump(uint64_t now);
 void hands_drop(void);
+void hands_stop(uint32_t job); /* nobody waits for it any more */
 
 /* link.c, from the terminal body */
 void link_dial(uint64_t now);

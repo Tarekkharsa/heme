@@ -63,6 +63,8 @@ pub struct Desk {
     far: Far
     /// Letters that were drawn, and the font packs in fonts/ as they were taken in.
     fonts: Fonts, packs: Vec<File>
+    /// Windows of programs made for other systems.
+    guests: Guests
 }
 
 pub struct NetAsk { id: u32, url: str }
@@ -80,7 +82,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: []
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], guests: Guests.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -490,6 +492,7 @@ fn Desk.command(mut d: Desk, code: u32, mods: u32) {
         'w' | 'q' => d.close_focused()
         'e' => d.begin_change()
         'c' => { d.over = .Circle }
+        ESC => d.focus_on("")
         RIGHT | DOWN | 'n' | TAB => d.next(1)
         LEFT | UP | 'p' => d.next(0)
         _ => {}
@@ -587,6 +590,7 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
         let name = f.path[8..f.path.len()].clone()
         if fuzzy(q, name) { out.push(Choice { name: name.clone(), hint: if d.on_glass(name) { "widget" } else { "bring back" }, run: "put $name" }) }
     }
+    d.guest_choices(q, mut out)
     for s in starters() { if fuzzy(q, lower(s)) { out.push(Choice { name: s.clone(), hint: "make", run: "say $s" }) } }
     let fixed: Vec<(str, str, str)> = [
         ("terminal", "Alt Enter", "term"), ("agent", "Alt A", "agent"), ("files", "Alt F", "files"), ("ledger", "Alt L", "ledger"),
@@ -598,6 +602,7 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
         if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: if d.theme().id == i { "now" } else { "look" }, run: n.clone() }) }
     }
     for (n, h, r) in [("close this", "Alt W", "close"), ("power off", "", "off")] { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    if q == "" { d.program_choices(q, mut out) }
     if q != "" {
         for f in d.store.files { if fuzzy(q, f.path) { out.push(Choice { name: f.path.clone(), hint: "file", run: "edit ${f.path}" }) } }
         out.push(Choice { name: "make: ${d.query}", hint: "widget", run: "make ${d.query}" })
@@ -642,6 +647,8 @@ pub fn Desk.action(mut d: Desk, run: str) {
     else if run == "close" { d.close_focused() }
     else if run == "circle" { d.over = .Circle }
     else if run == "off" { d.turn_off() }
+    else if run.starts_with("start ") { d.start_program(rest(run, 1)) }
+    else if run.starts_with("guest ") { d.guest_show("guest:${rest(run, 1)}") }
     else if run.starts_with("put ") { d.put_on(rest(run, 1)) }
     else if run.starts_with("say ") { d.submit(rest(run, 1)) }
     else if run.starts_with("make ") { d.make(rest(run, 1), "") }
@@ -990,7 +997,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     if d.link.dial() != d.dialed { out = out | WANT_DIAL }
     if d.link.has_out() { out = out | WANT_LINK }
     if d.net_out.len() > 0 { out = out | WANT_NET }
-    out | d.far_wants()
+    out | d.far_wants() | d.guests_wants()
 }
 
 /// 0 down, 1 move while down, 2 up. What was pressed happens when it is let go.

@@ -1,0 +1,423 @@
+/// Windows of programs made for other systems, on the glass beside the widgets. The body draws them
+/// above Heme's picture, so this file decides when they may be seen: never while Heme asks or shows
+/// something of its own on top. It draws their frames and gives them the keyboard. The contract is in
+/// docs/DESIGN.md, Guests.
+namespace heme
+
+pub struct Guest {
+    id: u64, state: u32, full: bool
+    program: str, title: str
+    /// Its place in glass cells, frame included, and whether it is on the glass at all.
+    r: Rect, on: bool
+    /// The last line about its place that the body got.
+    told: str
+}
+
+/// Something that can be started. `id` is the body's word for it.
+pub struct Program { id: str, name: str }
+
+pub struct Guests {
+    all: Vec<Guest>, programs: Vec<Program>, out: Vec<str>
+    /// The guest that has the keyboard as far as the body knows. 0 is none.
+    focus: u64
+    /// The program a person asked for last, whose window may come to the front.
+    asked: str, asked_until: u64
+    /// Where windows of a program were. Only in memory: a program is not on the circle's other devices.
+    places: Vec<Spot>
+    /// The first row of the screen that the words above the prompt cover.
+    words_at: u64
+}
+
+const GUESTS_MOST: u64 = 64
+const PROGRAMS_MOST: u64 = 4000
+const POWER_GUESTS: u32 = 256
+const GUEST_GONE: u32 = 0
+const GUEST_CALLS: u32 = 2
+const GUEST_STUCK: u32 = 3
+/// Added to the state of a guest that wants the whole glass.
+const GUEST_FULL: u32 = 16
+/// How long a spoken answer may lie over the window somebody works in.
+const GUEST_WAITS: u64 = 6000
+
+pub fn Guests.new() -> Guests {
+    Guests { all: [], programs: [], out: [], focus: 0, asked: "", asked_until: 0, places: [], words_at: std.u64.MAX }
+}
+
+/// Text from a program, on one line and with nothing that can't be seen.
+fn guest_words(s: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        let hidden = c == ' ' || hands_hidden(c)
+        if hidden && (out == "" || out.ends_with(" ")) { continue }
+        if n >= most { break }
+        out.push(if hidden { " " } else { char_text(c) })
+        n += 1
+    }
+    out.trim()
+}
+
+/// Names for comparing: small letters, and only spaces between words.
+fn program_words(s: str) -> str {
+    let out = ""
+    for c in lower(s).chars() {
+        if c == ' ' || c == '-' || c == '_' || c == '.' { if out != "" && !out.ends_with(" ") { out.push(" ") } } else { out.push(char_text(c)) }
+    }
+    out.trim()
+}
+
+/// The last part of an ID such as org.mozilla.firefox.
+fn program_tail(id: str) -> str {
+    let at = id.rfind(".") ?? id.len()
+    if at + 1 < id.len() { id[at + 1..].clone() } else { id.clone() }
+}
+
+// What the body says
+
+/// The name of a guest as a place on the glass. No widget can have it, and no layout file takes it.
+fn guest_name(id: u64) -> str { "guest:$id" }
+
+pub fn Desk.guest_at(d: Desk, name: str) -> Option<u64> {
+    if !name.starts_with("guest:") { return .None }
+    for i in 0..d.guests.all.len() { if guest_name(d.guests.all[i].id) == name { return .Some(i) } }
+    .None
+}
+
+fn Desk.program_name(d: Desk, id: str) -> str {
+    for p in d.guests.programs { if p.id == id { return p.name.clone() } }
+    let name = guest_words(program_tail(id), 40)
+    if name == "" { "a program" } else { name }
+}
+
+/// The program always comes first, so a title can't say that it is something else.
+fn Desk.guest_label(d: Desk, i: u64) -> str {
+    let name = d.program_name(d.guests.all[i].program)
+    if d.guests.all[i].title == "" { name } else { "$name · ${d.guests.all[i].title}" }
+}
+
+pub fn Desk.guest_programs(mut d: Desk, text: str) {
+    d.guests.programs = []
+    d.stale = true
+    for l in text.lines() {
+        let tab = l.find("\t") ?? l.len()
+        if tab == 0 || tab > 200 || tab == l.len() || d.guests.programs.len() >= PROGRAMS_MOST { continue }
+        let name = guest_words(l[tab..], 60)
+        if name != "" { d.guests.programs.push(Program { id: l[0..tab].clone(), name }) }
+    }
+}
+
+/// A window came, changed or went. `w` and `h` are what it would like, 10 by 20 to a cell.
+pub fn Desk.guest_in(mut d: Desk, id: u64, state: u32, w: u64, h: u64, text: str) {
+    if id == 0 { return }
+    d.stale = true
+    let name = guest_name(id)
+    let kind = state & (GUEST_FULL - 1)
+    if kind == GUEST_GONE {
+        d.guest_gone(name)
+        return
+    }
+    let nl = text.find("\n") ?? text.len()
+    let program = clipped(text[0..nl].clone(), 200)
+    let title = guest_words(text[nl..], 120)
+    if d.guest_at(name) is .None {
+        if d.guests.all.len() >= GUESTS_MOST { return }
+        let r = d.guest_room(program, w, h)
+        d.guests.all.push(Guest { id, state: 1, full: false, program: program.clone(), title: "", r, on: true, told: "hide $id" })
+        d.guest_came(name, program)
+    }
+    let .Some(i) = d.guest_at(name) else { return }
+    let calls = kind == GUEST_CALLS && d.guests.all[i].state != GUEST_CALLS
+    d.guests.all[i].state = kind
+    d.guests.all[i].full = state & GUEST_FULL != 0
+    d.guests.all[i].program = move program
+    d.guests.all[i].title = move title
+    if calls && d.glass.focus != name { d.say("${d.program_name(d.guests.all[i].program)} wants you.") }
+}
+
+fn Desk.guest_gone(mut d: Desk, name: str) {
+    let .Some(i) = d.guest_at(name) else { return }
+    let program = d.guests.all[i].program.clone()
+    d.guests.places.retain { s => s.name != program }
+    if d.guests.places.len() >= 32 { d.guests.places.drop_front(1) }
+    d.guests.places.push(Spot { name: move program, r: d.guests.all[i].r })
+    d.guests.all.retain { g => guest_name(g.id) != name }
+    if d.glass.focus == name { d.glass.focus = "" }
+    if d.over == .Menu && d.glass.menu == name { d.over = .None }
+    let held = if d.glass.press is .Some(p) { p.name == name } else { false }
+    if held { d.glass.press = .None }
+}
+
+/// A new window comes to the front when somebody asked for it, or when nothing else has the
+/// keyboard. It never takes the keys away from somebody who is typing.
+fn Desk.guest_came(mut d: Desk, name: str, program: str) {
+    let mine = program == d.guests.asked && d.now < d.guests.asked_until
+    let near = if d.guest_at(d.glass.focus) is .Some(i) { d.guests.all[i].program == program } else { d.glass.focus == "" }
+    let free = d.space == 0 && d.over == .None && !d.asks_person() && d.glass.line == "" && d.glass.steer == "" && d.glass.draft is .None
+    if mine { d.guests.asked = "" }
+    if free && (mine || near) { d.focus_on(name) } else { d.say("${d.program_name(program)} is open.") }
+}
+
+/// A place for a new window: where that program was, or free, or smaller, or on top of others.
+fn Desk.guest_room(d: Desk, program: str, w: u64, h: u64) -> Rect {
+    let a = d.glass_area()
+    let aw = if d.narrow() { larger(a.w, WIDE) } else { a.w }
+    let ah = if d.narrow() { larger(a.h, 20) } else { a.h }
+    let others = d.others_of("")
+    for s in d.guests.places {
+        if s.name != program { continue }
+        let r = clamp_in(s.r, aw, ah)
+        if clear_of(r, others, 0, 0) { return r }
+    }
+    let cw = smaller(larger(if w == 0 { 82 } else { (w + 9) / 10 + 2 }, LEAST_W), aw)
+    let ch = smaller(larger(if h == 0 { 26 } else { (h + 19) / 20 + 2 }, LEAST_H), ah)
+    let best = free_spot(others, cw, ch, aw, ah)
+    if clear_of(best, others, 0, 0) { return best }
+    for k in [3u64, 2u64] {
+        let r = free_spot(others, larger(cw * k / 4, smaller(cw, 40)), larger(ch * k / 4, smaller(ch, 12)), aw, ah)
+        if clear_of(r, others, 0, 0) { return r }
+    }
+    best
+}
+
+// What the glass asks
+
+/// The guests on the glass as places like those of widgets.
+pub fn Desk.guest_spots(d: Desk) -> Vec<Spot> { [Spot { name: guest_name(g.id), r: g.r } for g in d.guests.all if g.on] }
+
+/// Asks a program to close its window. It may ask about unsaved work first; one that doesn't
+/// answer is ended by the body.
+fn Desk.guest_shut(mut d: Desk, i: u64) {
+    d.stale = true
+    d.guests.out.push("close ${d.guests.all[i].id}")
+}
+
+/// Takes a window off the glass while its program goes on.
+fn Desk.guest_aside(mut d: Desk, i: u64) {
+    d.guests.all[i].on = false
+    d.glass.focus = ""
+    d.say("${d.program_name(d.guests.all[i].program)} is off the glass and still runs. The launcher finds it again.")
+}
+
+/// Brings a window to the front, also one that was off the glass.
+fn Desk.guest_show(mut d: Desk, name: str) {
+    let .Some(i) = d.guest_at(name) else { return }
+    d.guests.all[i].on = true
+    d.go(0)
+    d.focus_on(name)
+}
+
+/// The window in focus must be seen, so what was said before gives way.
+fn Desk.guest_front(mut d: Desk) {
+    d.glass.answer = []
+    d.voice_away()
+}
+
+/// The guest that has the whole glass now: it wants to, and it is in focus. The top row stays
+/// Heme's and says whose picture this is.
+pub fn Desk.guest_full(d: Desk) -> Option<u64> {
+    if d.space != 0 || d.over != .None || d.asks_person() || d.glass.line != "" || d.glass.draft is .Some(_) || d.tiny() { return .None }
+    let i = d.guest_at(d.glass.focus)?
+    if d.guests.all[i].full && d.guests.all[i].on { .Some(i) } else { .None }
+}
+
+fn Desk.draw_guest(mut d: Desk, i: u64, r: Rect, on: bool, t: Theme) {
+    let label = d.guest_label(i)
+    let g = framed(label, r.w, r.h, on, t)
+    let q = inner(Rect { x: 0, y: 0, w: r.w, h: r.h })
+    // Seen only while the window itself isn't there.
+    if q.h > 0 { let _ = g.text(q.x + less(q.w, columns(label)) / 2, q.y + q.h / 2, label, t.dim, t.panel, q.w) }
+    let state = d.guests.all[i].state
+    let says = if state == GUEST_STUCK { " doesn't answer, × ends it " } else if state == GUEST_CALLS { " wants you " } else { "" }
+    if says != "" && r.w > 8 { let _ = g.text(2, r.h - 1, says, t.warn, t.panel, r.w - 4) }
+    d.lay_frame(g, r)
+}
+
+/// The words of a guest's menu, for `menu_words` and `guest_menu_do`.
+fn guest_menu() -> Vec<str> { ["close", "take off"] }
+
+fn Desk.guest_menu_do(mut d: Desk, i: u64, k: u64) { if k == 0 { d.guest_shut(i) } else if k == 1 { d.guest_aside(i) } }
+
+// What the body is told
+
+/// Which guests may be seen now and where, in cells of the screen and inside their frames.
+fn Desk.guests_seen(d: Desk) -> Vec<(u64, Rect)> {
+    let out: Vec<(u64, Rect)> = []
+    if d.guests.all.len() == 0 || d.space != 0 || d.over != .None || d.asks_person() { return out }
+    let a = d.glass_area()
+    let focus = d.glass.focus.clone()
+    // What Heme draws above the glass, and what lies on top there. A window is above all of it, so
+    // one that would touch any is left out as a whole.
+    let above: Vec<Rect> = []
+    if d.voice_place() is .Some(v) { above.push(v) }
+    if d.tiny() || d.guest_full() is .Some(_) {
+        let r = if d.tiny() { a } else { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, 1) } }
+        if d.guest_at(focus) is .Some(i) { if clear_of(r, above, 0, 0) { out.push((i, r)) } }
+        return out
+    }
+    if d.guests.words_at < d.grid.h { above.push(Rect { x: 0, y: d.guests.words_at, w: d.grid.w, h: d.grid.h - d.guests.words_at }) }
+    let held = ""
+    if d.glass.press is .Some(p) { if p.moved && p.grab is .Move | .Size && !d.narrow() {
+        held = p.name.clone()
+        let r = p.now(a.w, a.h)
+        let at = Rect { y: r.y + a.y, ..r }
+        if d.guest_at(held) is .Some(i) { if p.grab == .Move && clear_of(at, above, 0, 0) { out.push((i, inside_frame(at))) } }
+        above.push(at)
+    } }
+    if d.glass.draft is .Some(m) { if m.live.name != held {
+        let r = d.draft_shape().r
+        above.push(Rect { y: r.y + a.y, ..r })
+    } }
+    // From the top down: the one in focus first, then the last drawn.
+    let places = d.glass_places()
+    for pass in 0u64..2 {
+        for k in 0..places.len() {
+            let s = places[places.len() - 1 - k].clone()
+            if (s.name == focus) != (pass == 0) || s.name == held { continue }
+            let from_ = d.glass.scroll
+            if s.r.y + s.r.h <= from_ || s.r.y >= from_ + a.h { continue }
+            let whole = s.r.y >= from_ && s.r.y + s.r.h <= from_ + a.h
+            let at = Rect { y: a.y + less(s.r.y, from_), ..s.r }
+            if whole && clear_of(at, above, 0, 0) { if d.guest_at(s.name) is .Some(i) { out.push((i, inside_frame(at))) } }
+            above.push(at)
+        }
+    }
+    out
+}
+
+fn inside_frame(r: Rect) -> Rect { Rect { x: r.x + 1, y: r.y + 1, w: less(r.w, 2), h: less(r.h, 2) } }
+
+/// The guest that gets the keys, or 0. Heme keeps them while it shows or asks anything they could
+/// be meant for, and while somebody types at the prompt.
+fn Desk.guest_keys(d: Desk) -> u64 {
+    if d.space != 0 || d.over != .None || d.asks_person() || d.glass.steer != "" || d.glass.line != "" { return 0 }
+    if d.guest_at(d.glass.focus) is .Some(i) { if d.guests.all[i].on { return d.guests.all[i].id } }
+    0
+}
+
+/// Tells the body what changed since it was told last. Runs after the picture is drawn, so that
+/// both belong together. Added to the answer of the desk's tick.
+pub fn Desk.guests_wants(mut d: Desk) -> u32 {
+    let keys = d.guest_keys()
+    if keys != 0 && d.far.voice.phase == .Idle && less(d.now, d.far.voice.since) > GUEST_WAITS && d.voice_place() is .Some(_) { d.voice_away() }
+    let seen = d.guests_seen()
+    let at = if d.round { round_box(d.face.w, d.face.h) } else { Rect { x: 0, y: 0, w: 0, h: 0 } }
+    let places: Vec<str> = []
+    for i in 0..d.guests.all.len() {
+        let id = d.guests.all[i].id
+        let line = "hide $id"
+        for (k, r) in seen { if k == i && r.w > 0 && r.h > 0 { line = "place $id ${r.x + at.x} ${r.y + at.y} ${r.w} ${r.h}" } }
+        if d.guests.all[i].told == line { continue }
+        // What goes away does so before anything takes its place.
+        if line.starts_with("hide") { d.guests.out.push(line.clone()) } else { places.push(line.clone()) }
+        d.guests.all[i].told = move line
+    }
+    for p in places { d.guests.out.push(p.clone()) }
+    if keys != d.guests.focus {
+        d.guests.focus = keys
+        d.guests.out.push("focus $keys")
+    }
+    if d.guests.out.len() > 0 { WANT_GUESTS } else { 0 }
+}
+
+/// The next lines for the body, whole ones and at most `room` bytes.
+pub fn Desk.guests_out(mut d: Desk, room: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for l in d.guests.out {
+        if out.len() + l.len() + 1 > room { break }
+        out.push("$l\n")
+        n += 1
+    }
+    d.guests.out.drop_front(n)
+    out
+}
+
+// Starting
+
+/// Keys from another device can't start anything: that needs the rights of Hands.
+pub fn Desk.start_program(mut d: Desk, id: str) {
+    if d.only_here() { return }
+    let known = false
+    for p in d.guests.programs { if p.id == id { known = true } }
+    if !known { return }
+    if d.over == .None { d.go(0) }
+    d.guests.asked = id.clone()
+    d.guests.asked_until = d.now + 30_000
+    d.guests.out.push("start $id")
+    d.say("Opening ${d.program_name(id)}.")
+}
+
+/// The programs that `want` may mean: those called exactly that, else those with the words in
+/// their name. Of several with the same name the first listed counts: nobody can answer
+/// "Which one: Firefox, Firefox?".
+fn Desk.programs_for(d: Desk, want: str) -> Vec<u64> {
+    let w = program_words(want)
+    let out: Vec<u64> = []
+    if w == "" { return out }
+    for pass in 0u64..3 {
+        for i in 0..d.guests.programs.len() {
+            let p = d.guests.programs[i].clone()
+            let name = program_words(p.name)
+            let hit = match pass {
+                0 => name == w || lower(p.id) == lower(want.trim()) || name.replace(" ", "") == w.replace(" ", "")
+                1 => program_words(program_tail(p.id)) == w
+                _ => " $name ".contains(" $w ")
+            }
+            if hit {
+                let same = false
+                for o in out { if program_words(d.guests.programs[o].name) == name { same = true } }
+                if !same { out.push(i) }
+            }
+        }
+        if out.len() > 0 { return out }
+    }
+    out
+}
+
+/// What this computer can do for its own person: what its helpers offer, and opening programs.
+pub fn Desk.offers_here(d: Desk) -> Vec<Offer> {
+    let out: Vec<Offer> = if d.powers & FAR_HANDS != 0 { d.far.hands.offers.clone() } else { [] }
+    if d.powers & POWER_GUESTS != 0 && d.guests.programs.len() > 0 && hands_find_offer(out, "open_app") is .None {
+        out.push(Offer { name: "open_app", risk: .Safe, about: "Opens a program", args: [OfferArg { name: "name", about: "The program's name", max: 100 }] })
+    }
+    out
+}
+
+/// "Open firefox", asked by the person here: its window comes to the front, or it starts. Answers
+/// whether that was for a program this body can show.
+pub fn Desk.guest_deed(mut d: Desk, deed: Deed) -> bool {
+    if deed.name != "open_app" || deed.args.len() != 1 { return false }
+    let fits = d.programs_for(deed.args[0].1)
+    if fits.len() == 0 { return false }
+    if fits.len() > 1 {
+        let names: Vec<str> = []
+        for i in fits { if names.len() < 4 { names.push(d.guests.programs[i].name.clone()) } }
+        d.far_result(false, "Which one: ${std.text.join(names, ", ")}?")
+        return true
+    }
+    let p = d.guests.programs[fits[0]].clone()
+    let there = ""
+    for g in d.guests.all { if g.program == p.id || d.program_name(g.program) == p.name { there = guest_name(g.id) } }
+    d.far_result(true, if there == "" { "Opening ${p.name}." } else { "Here is ${p.name}." })
+    if there == "" { d.start_program(p.id) } else { d.guest_show(there) }
+    true
+}
+
+/// Windows that are open, for the launcher, and programs with the typed words in their name.
+pub fn Desk.guest_choices(d: Desk, q: str, mut out: Vec<Choice>) {
+    for i in 0..d.guests.all.len() {
+        let label = d.guest_label(i)
+        if fuzzy(q, lower(label)) { out.push(Choice { name: clipped(label, 40), hint: if d.guests.all[i].on { "window" } else { "bring back" }, run: "guest ${d.guests.all[i].id}" }) }
+    }
+    if q != "" { d.program_choices(q, mut out) }
+}
+
+pub fn Desk.program_choices(d: Desk, q: str, mut out: Vec<Choice>) {
+    for p in d.guests.programs {
+        if !lower(p.name).contains(q) { continue }
+        // The same program may be installed twice; its ID tells which is which.
+        let alike: u64 = 0
+        for o in d.guests.programs { if o.name == p.name { alike += 1 } }
+        out.push(Choice { name: p.name.clone(), hint: if alike > 1 { clipped(p.id, 30) } else { "program" }, run: "start ${p.id}" })
+    }
+}

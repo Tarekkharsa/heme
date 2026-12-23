@@ -56,10 +56,13 @@ The keyboard comes from the usual variables: `XKB_DEFAULT_LAYOUT=de`, `XKB_DEFAU
 
 ## Keys and ways out
 
-- A short tap on Super opens the prompt. Super with another key always goes to Heme, never to a guest.
+- A short tap on Super opens the launcher: widgets, open windows and programs. "open firefox" at the prompt works too.
+- Super with another key always goes to Heme, never to a guest: Tab for the next window, arrows to move, with Shift
+  to size, W to close, Esc to the prompt. Escaping a film on the whole glass is Super with Esc too.
+- F9 held down talks to Heme when there is a microphone; in a window it is Super with F9.
 - Everything else goes to the window in front, or to Heme when none has the focus.
 - Ctrl+Alt+Backspace ends the session, whatever the kernel or a guest does. Ctrl+Alt+F1…F12 goes to a console.
-- A guest that stops answering says so in its title. Closing it then ends its process.
+- A guest that stops answering says so on its frame. Closing it then ends its process.
 - When the kernel crashes, or is stuck for about seven seconds, it starts again from its ledger; guests don't notice. When it keeps
   crashing, the session ends (exit code 3) and the login screen comes back. The ledger is left as it was.
 - When the session program itself crashes, its guests are told to end and the login screen comes back.
@@ -104,9 +107,14 @@ in the background, or to list other windows. This holds for Wayland programs, ca
 ## Hands
 
 The body answers the `offers` and `do` jobs of the kernel itself for `list_windows`,
-`focus_window`, `type_text`, `press_keys`, `close_window` and `picture_of_window`, plus
+`open_app` (never a terminal, since one can run anything), `focus_window`, `type_text`, `press_keys`, `close_window` and `picture_of_window`, plus
 `press_other_keys` with `--all-keys`. Anything else goes to the companion program. There is no
 socket or bus for it: only the kernel can ask, after its own rules about asking the person.
+
+`--companion PATH` also gives ears and a voice. The microphone and the speaker are then `arecord` and
+`aplay` (package `alsa-utils`), else `pw-record` and `pw-play`, unless `--mic` and `--speaker` name others.
+The microphone program runs only while you hold the talk button. A `stop` of the kernel ends a helper
+with SIGTERM, and two seconds later for good.
 
 ## What it can't do yet
 
