@@ -168,6 +168,8 @@ async function served() {
   await mouse('mousePressed', 4, 6); await mouse('mouseMoved', 5, 6); await mouse('mouseMoved', 5, 6); await mouse('mouseMoved', 9, 8); await mouse('mouseReleased', 9, 8, { buttons: 0 }); await mouse('mouseMoved', 20, 20, { buttons: 0 })
   const moves = async n => (await p.log('^pointer .*$', n)).map(m => m[0]).join()
   check('a drag is down, moves, up', await moves(4) === 'pointer 0 4 6,pointer 1 5 6,pointer 1 9 8,pointer 2 9 8', await moves(4))
+  await mouse('mousePressed', 3, 2, { button: 'right', buttons: 2 }); await mouse('mouseReleased', 3, 2, { button: 'right', buttons: 0 })
+  check('the right button asks for the menu', (await moves(5)).endsWith(',pointer 4 3 2'), await moves(5))
   await p.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at(5, 5), deltaX: 0, deltaY: -120 }); await p.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at(5, 5), deltaX: 0, deltaY: 120 }); await p.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at(5, 5), deltaX: 0, deltaY: 100 })
   const wheel = (await p.log('^key 6554[34] 0$', 3)).map(m => m[0].slice(4, 9)).join(); check('the wheel turns pages', wheel === '65543,65544,65544', wheel)
   let had = (await p.kept()).length

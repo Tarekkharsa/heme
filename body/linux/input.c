@@ -15,6 +15,7 @@ typedef struct {
   int x, y; bool down, was_down, moved, lost;
   int last_x, last_y, from_x, from_y; uint64_t since; bool seen; /* touchpad */
   double dx, dy; int wheel; int button;                          /* -1 none, else its new state */
+  bool menu;                                                    /* the right button went down */
 } device_t;
 static device_t dev[DEVICES];
 static int watch = -1;
@@ -166,9 +167,10 @@ static void frame(device_t* d) {
     }
   }
   if (d->button >= 0) on_mouse_button(d->button);
+  if (d->menu) on_mouse_menu();
   for (; d->wheel > 0; d->wheel--) on_key(K_PGUP, 0);
   for (; d->wheel < 0; d->wheel++) on_key(K_PGDN, 0);
-  d->was_down = d->down; d->moved = false; d->dx = d->dy = 0; d->button = -1;
+  d->was_down = d->down; d->moved = false; d->dx = d->dy = 0; d->button = -1; d->menu = false;
 }
 static void event(device_t* d, const struct input_event* e) {
   if (d->lost) { /* some events were dropped: let go of everything and go on from the next whole one */
@@ -182,6 +184,7 @@ static void event(device_t* d, const struct input_event* e) {
   }
   if (e->type == EV_KEY) {
     if (e->code == BTN_LEFT) { if (e->value < 2) d->button = e->value; }
+    else if (e->code == BTN_RIGHT) { if (e->value == 1) d->menu = true; }
     else if (e->code == BTN_TOUCH) { if (!d->multi) d->down = e->value; }
     else if (e->code < BTN_MISC || e->code >= KEY_OK) key(d, e->code, e->value);
     return;

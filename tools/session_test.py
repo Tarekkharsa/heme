@@ -166,6 +166,7 @@ def keys():
         n = len(re.findall(r"^key 32 8", s.log(), re.M)); s.cmd("key 125 1"); time.sleep(0.6); s.cmd("key 125 0"); s.cmd("key 125 1"); s.cmd("button 272 1"); s.cmd("button 272 0"); s.cmd("key 125 0"); time.sleep(0.2)
         check("a long one or one with a click does not", len(re.findall(r"^key 32 8", s.log(), re.M)) == n, s.log)
         s.click(640, 10); check("a click on the glass goes to the kernel", s.saw(r"^pointer 0 64 0") and s.saw(r"^pointer 2 64 0") and s.until(lambda: "keys 0" in s.cmd("list")), s.log)
+        s.click(640, 10, 273); check("the right button asks for the menu", s.saw(r"^pointer 4 64 0"), s.log)
         s.cmd("move 300 5"); s.cmd("button 272 1"); s.cmd("move 420 5"); s.cmd("move 5000 5000"); s.cmd("button 272 0"); check("a drag stays with the kernel, and inside the glass", s.saw(r"^pointer 1 42 0") and s.saw(r"^pointer 2 127 35"), s.log)
         s.cmd("move 640 10"); s.cmd("wheel 1"); s.cmd("wheel -1"); check("the wheel turns pages", s.saw(r"^key 65544 0") and s.saw(r"^key 65543 0"), s.log)
         s.cmd("touch 0 5 100 10"); s.cmd("touch 1 5 210 30"); s.cmd("touch 2 5 0 0"); check("a finger is a pointer", s.saw(r"^pointer 0 10 0") and s.saw(r"^pointer 1 21 1") and s.saw(r"^pointer 2 21 1"), s.log)

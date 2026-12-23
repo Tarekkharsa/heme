@@ -116,7 +116,13 @@ final class ScreenView: NSView, NSTextInputClient {
         guard glass.cols > 0 else { return (0, 0) }
         return (min(max(Int((p.x - canvas.frame.minX) / glass.cell), 0), glass.cols - 1), min(max(Int(p.y / (glass.cell * 2)), 0), glass.rows - 1))
     }
-    override func mouseDown(with e: NSEvent) { let c = at(e); held = c; window?.makeFirstResponder(self); host?.pointer(0, c.0, c.1) }
+    /// The other button, or Control and a click: the menu that a long press brings.
+    override func rightMouseDown(with e: NSEvent) { let c = at(e); held = nil; window?.makeFirstResponder(self); host?.pointer(4, c.0, c.1) }
+    override func mouseDown(with e: NSEvent) {
+        if e.modifierFlags.contains(.control) { return rightMouseDown(with: e) }
+        let c = at(e)
+        held = c; window?.makeFirstResponder(self); host?.pointer(0, c.0, c.1)
+    }
     override func mouseDragged(with e: NSEvent) {
         let c = at(e)
         guard let h = held, h != c else { return }

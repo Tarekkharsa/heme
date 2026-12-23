@@ -177,6 +177,10 @@ void on_mouse_button(bool down) {
   if (board && down && mouse_y >= use_h) { board_finger(0, (int)mouse_x, (int)mouse_y, used_at); board_finger(2, 0, 0, used_at); board_dirty = true; return; }
   mouse_down = down; mouse_on = true; point(down ? 0 : 2, (int)mouse_x, (int)mouse_y);
 }
+void on_mouse_menu(void) {
+  used_at = now_ms(); if (!awake || (board && mouse_y >= use_h)) return;
+  mouse_down = false; mouse_on = true; point(4, (int)mouse_x, (int)mouse_y);
+}
 
 /* The ledger: written beside the old one and then put in its place, so there is always a whole one.
    On a Linux of its own it is sealed with a key in a file beside it (body/rt/keep.h). As the whole

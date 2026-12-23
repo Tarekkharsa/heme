@@ -149,6 +149,7 @@ static void point(uint32_t kind, int x, int y) {
   int s = (int)cell; x = (x - left) / s; y = (y - top) / (2 * s);
   if (x < 0) x = 0; if (y < 0) y = 0; if (x >= (int)K.cols) x = (int)K.cols - 1; if (y >= (int)K.rows) y = (int)K.rows - 1;
   if (kind == 0) down = true;
+  else if (kind == 4) down = false; /* the right button: the menu */
   else if (!down) return;
   else if (kind == 1 && held_x == (uint32_t)x && held_y == (uint32_t)y) return;
   if (kind == 2) down = false;
@@ -205,6 +206,7 @@ static LRESULT CALLBACK handle(HWND w, UINT m, WPARAM a, LPARAM l) {
       eaten = false; break;
     }
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: if (finger) return 0; SetCapture(w); point(0, GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0;
+    case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: if (!finger) point(4, GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0;
     case WM_MOUSEMOVE: if (down && !finger) point(1, GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0;
     case WM_LBUTTONUP: if (!finger) { point(2, GET_X_LPARAM(l), GET_Y_LPARAM(l)); ReleaseCapture(); } return 0;
     case WM_CAPTURECHANGED: case WM_CANCELMODE: if (!finger) let_go(); break;

@@ -73,6 +73,7 @@ void on_finger(int kind, int x, int y);          /* touchscreen: 0 down, 1 move,
 void on_mouse_move(double dx, double dy);        /* in pixels */
 void on_mouse_at(int x, int y);
 void on_mouse_button(bool down);
+void on_mouse_menu(void); /* the right button */
 
 /* board.c: the keyboard on the screen */
 void board_layout(int w, int h, int cell);       /* the picture's size and the height of a cell */

@@ -22,7 +22,7 @@ static GUID g_rel = {0x31878c87, 0x0b75, 0x11d5, {0x9a, 0x4f, 0x00, 0x90, 0x27, 
 static GUID g_usb = {0x2b2f68d6, 0x0cd2, 0x44cf, {0x8e, 0x8b, 0xbb, 0xa2, 0x0b, 0x1b, 0x5b, 0x75}};
 
 enum { DEVICES = 12, REPORTS = 64 };
-typedef struct { H h; enum { NONE, ABSOLUTE, RELATIVE, MOUSE, TABLET } kind; ABSSTATE last; bool down, seen; volatile bool lost; uint8_t end; } DEVICE;
+typedef struct { H h; enum { NONE, ABSOLUTE, RELATIVE, MOUSE, TABLET } kind; ABSSTATE last; bool down, other, seen; volatile bool lost; uint8_t end; } DEVICE;
 static DEVICE dev[DEVICES];
 
 /* USB reports come in between two pictures. They are kept in order, so a quick click is not lost. */
@@ -102,6 +102,8 @@ static void put(DEVICE* d, int64_t x, int64_t y, bool pressed) {
   if (down && other) tell(1);
   if (any != down) { down = any; tell(any ? 0 : 2); }
 }
+/* The right button asks for the menu, once for each press. */
+static void menu(DEVICE* d, bool pressed) { if (pressed && !d->other) tell(4); d->other = pressed; }
 static void push(DEVICE* d, int64_t dx, int64_t dy, bool pressed) { put(d, px + dx * scale, py + dy * scale, pressed); }
 
 void pointer_poll(uint32_t size) {
@@ -114,6 +116,7 @@ void pointer_poll(uint32_t size) {
     __atomic_store_n(&ring_out, ring_out + 1, __ATOMIC_RELEASE);
     if (r.d->kind == MOUSE) push(r.d, (int8_t)r.b[1], (int8_t)r.b[2], r.b[0] & 1);
     if (r.d->kind == TABLET) put(r.d, (int64_t)(r.b[1] | r.b[2] << 8) * wide / 32768, (int64_t)(r.b[3] | r.b[4] << 8) * high / 32768, r.b[0] & 1);
+    if (r.d->kind == MOUSE || r.d->kind == TABLET) menu(r.d, r.b[0] & 2);
   }
   for (int i = 0; i < DEVICES; i++) {
     DEVICE* d = &dev[i]; void* p;
@@ -136,6 +139,7 @@ void pointer_poll(uint32_t size) {
       if (v.x < m->x0) v.x = m->x0;
       if (v.y < m->y0) v.y = m->y0;
       put(d, (int64_t)((v.x - m->x0) * wide / (m->x1 - m->x0)), (int64_t)((v.y - m->y0) * high / (m->y1 - m->y0)), v.buttons & 1);
+      menu(d, v.buttons & 2);
     } else if (d->kind == RELATIVE) {
       REL* r = p; RELSTATE v;
       if (EFI_ERR(r->state(r, &v))) continue;
@@ -145,6 +149,7 @@ void pointer_poll(uint32_t size) {
       int64_t dx = rest_x / rx, dy = rest_y / ry;
       rest_x -= dx * rx; rest_y -= dy * ry;
       if (v.x || v.y || v.left != d->down) push(d, dx, dy, v.left);
+      menu(d, v.right);
     }
   }
 }

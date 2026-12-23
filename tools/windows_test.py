@@ -283,6 +283,7 @@ def keys():
     if scale == 1:
         for m, p in [(0x201, (4, 6)), (0x200, (4, 6)), (0x200, (5, 6)), (0x200, (7, 8)), (0x202, (7, 8)), (0x200, (9, 9))]: u.PostMessageW(w, m, 1 if m != 0x202 else 0, at(*p))
         got = after(r"^pointer 2 "); check("a drag is down, moves, up", got == ["pointer 0 4 6", "pointer 1 5 6", "pointer 1 7 8", "pointer 2 7 8"], got)
+        u.PostMessageW(w, 0x204, 2, at(3, 2)); got = after(r"^pointer 4 "); check("the right button asks for the menu", got == ["pointer 4 3 2"], got)
         for v in (120, -60, -60): u.PostMessageW(w, 0x20A, (v & 0xFFFF) << 16, 0)
         got = after(r"^key 65544 "); check("the wheel turns pages", got == ["key 65543 0", "key 65544 0"], got)
         if not WINE: touch(w, at, after)

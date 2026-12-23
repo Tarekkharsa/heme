@@ -199,7 +199,7 @@ def keys():
         for part in data if isinstance(data, list) else [data]: t.send(part, gap or 0.005)
         t.until(lambda: re.search(last, t.lines()[had:], re.M)); out = t.lines()[had:]; had = len(t.lines()); return re.findall(r"^(?:key|pointer) .*$", out, re.M)
     got = after("\x1b[<0;5;7M\x1b[<32;6;7M\x1b[<32;8;9M\x1b[<0;8;9m", r"^pointer 2"); check("a drag is down, moves, up", got == ["pointer 0 4 6", "pointer 1 5 6", "pointer 1 7 8", "pointer 2 7 8"], got)
-    got = after("\x1b[<64;5;7M\x1b[<65;5;7M\x1b[<2;5;7M\x1b[<2;5;7mz", r"^key 122"); check("the wheel turns pages, other buttons do nothing", got == ["key 65543 0", "key 65544 0", "key 122 0"], got)
+    got = after("\x1b[<64;5;7M\x1b[<65;5;7M\x1b[<2;5;7M\x1b[<2;5;7mz", r"^key 122"); check("the wheel turns pages, the right button asks for the menu", got == ["key 65543 0", "key 65544 0", "pointer 4 4 6", "key 122 0"], got)
     got = after(["\x1b[<0;12", ";3", "M", "\x1b", "[<0;12;3m"], r"^pointer 2"); check("a sequence may come in pieces", got == ["pointer 0 11 2", "pointer 2 11 2"], got)
     got = after("\x1b[200~a\x1b[31mb\r\nc\td\x03é\n\x1b[201~q", r"^key 113"); want = [f"key {ord(c)} 0" for c in "a[31mb\rc  déq"]
     check("pasted text is only text", got == want, got)

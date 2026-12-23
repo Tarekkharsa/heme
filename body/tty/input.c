@@ -42,7 +42,8 @@ static size_t paste(const uint8_t* b, size_t n, bool force) {
 static void mouse(uint32_t b, uint32_t x, uint32_t y, bool press) {
   if (!x || !y) return;
   if (b & 64) { if (press && (b & 3) < 2) key(b & 1 ? K_PGDN : K_PGUP, 0); return; }
-  if (b & 3) return; /* only the left button */
+  if ((b & 35) == 2 && press) { down = false; ok(kernel_pointer(&K, 4, x - 1, y - 1)); return; } /* the right button: the menu */
+  if (b & 3) return;
   if (!press) { if (down) { down = false; ok(kernel_pointer(&K, 2, x - 1, y - 1)); } }
   else if (b & 32) { if (down) ok(kernel_pointer(&K, 1, x - 1, y - 1)); }
   else { down = true; ok(kernel_pointer(&K, 0, x - 1, y - 1)); }

@@ -240,6 +240,7 @@ static void on_button(struct wl_listener* l, void* data) {
     if (wlr_seat_pointer_has_grab(seat)) { wlr_seat_pointer_notify_clear_focus(seat); wlr_seat_pointer_notify_button(seat, e->time_msec, e->button, e->state); } /* closes an open menu */
     uint32_t x, y; if (buttons || !glass_cell(cursor->x, cursor->y, &x, &y)) return;
     if (e->button == BTN_MIDDLE && !guest_keys()) paste(true);
+    if (e->button == BTN_RIGHT) { pressing = false; hurry = true; ok(kernel_pointer(&K, 4, x, y)); return; } /* the menu */
     if (e->button != BTN_LEFT) return;
     pressing = true; press_x = x; press_y = y; hurry = true; ok(kernel_pointer(&K, 0, x, y));
     return;
