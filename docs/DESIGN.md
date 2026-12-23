@@ -243,6 +243,8 @@ secret is not enough to use a computer.
 - **A request** is signed over: both devices' ids, a number the computer just gave, the action, its arguments. Each number works once, for 60 seconds.
 - **A card.** For `ask` the computer answers with the exact action and arguments as it understood them. The phone shows that text. The yes is a second
   signature over the hash of that text, with its own number, and is sent only after a touch or key on the card and, where the phone has one, its screen lock.
+- **Only the person here.** Keys that arrive by steering, words, widgets and agents can never allow a device, touch a card's yes, turn hands on
+  or keep a draft that asks for rights. Only this device's own keys, mouse and screen can.
 - **Stop.** Any device may send stop; it needs no right. At the computer one key drops everything and turns hands off.
 - **Record.** Both sides write every request, refusal and result in the ledger, without the spoken words.
 - **Foreign text.** When the agent that plans has read text from outside, every action it plans is treated as `ask`.
