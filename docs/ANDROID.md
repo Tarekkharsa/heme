@@ -73,6 +73,10 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
 - **Screen readers.** With TalkBack on, each thing on the screen is a button, a box to tick, a heading or words of its own, and pressing one is a tap in its middle. What is new is said once a
   second at most. Where only a number moved, nothing is said.
 - The ledger is `files/ledger` in the app's private folder. It holds the secret of your circle, so it is kept out of Android's backups and transfers to a new phone.
+- On Android 6 and later the ledger is sealed with a key in the Android Keystore, which never leaves it. A copy of the file, or a phone
+  opened up, gives nothing. An older ledger is sealed at the next save. On Android 5 it stays as before.
+- If that key is lost (the system was reset without removing Heme, for example), Heme says so and writes nothing over the file. "Start over
+  here" keeps it beside as `ledger.locked-…` and begins anew; join your circle from another device to get everything back.
 - A damaged ledger is kept beside the new one as `ledger.damaged`.
 - While hidden, Heme leaves the hub and does nothing at all. It catches up when it is seen again. In sight, it sleeps as long as the kernel says nothing will happen.
 

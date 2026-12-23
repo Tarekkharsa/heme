@@ -15,6 +15,8 @@ final class Front: ObservableObject {
     /// Words from Siri, a shortcut or the Action button.
     @Published var words: String?
     @Published var stopped: String?
+    /// Why the ledger stays shut, while the person hasn't chosen to start over.
+    @Published var shut: String?
     @Published var scanning = false
 
     /// Missing in the unit tests, which make their own.
@@ -65,6 +67,7 @@ final class Front: ObservableObject {
             host = h
             Rings.shared.follow(h)
             h.stopped = { [weak self] why in self?.stopped = why }
+            h.shut = { [weak self] why in self?.shut = why }
             h.opens = { [weak h] at in Front.leave(to: at) { h?.say("No app on this device opens that.") } }
             h.talks = { [weak self] on in self?.stayAwake(on) }
             Battery.follow { h.battery($0) }
@@ -165,6 +168,10 @@ struct Questions: ViewModifier {
             } message: { Text($0) }
             .alert("Heme stopped", isPresented: open(\.stopped), presenting: front.stopped) { _ in
                 Button("Start again") { front.host?.show() }
+            } message: { Text($0) }
+            .alert("Your things here are locked", isPresented: open(\.shut), presenting: front.shut) { _ in
+                Button("Start over here") { front.host?.startOver() }
+                Button("Not now", role: .cancel) {}
             } message: { Text($0) }
     }
 }

@@ -77,6 +77,12 @@ object to an app that makes programs from words (rule 2.5.2), although Heme only
   (0, 40, 75, 95), and its warnings about memory (75, 95). Apple's systems don't tell apps how much others wait for the processor, so that stays 0.
 - **The ledger** is one file that can only be read while the device is unlocked. It is left out of backups, because it holds the
   secret of your circle. So deleting the app deletes what no other device of your circle has.
+- **Sealed at rest.** On an iPhone, iPad or watch the system does it: the file has complete Data Protection, so it is sealed with the
+  device's code and hardware and nobody can read it while the device is locked, not even Heme. Heme adds nothing there. A Mac has no
+  such protection for an app's files, so Heme seals the ledger itself with AES-GCM and a key in the Mac's Keychain that never leaves
+  it. That stops a copied file, a Time Machine disk and other users, not a program running as you. A copy of the app built without
+  a team may not use the Keychain; then the ledger stays as before. If the key is gone, Heme says so, writes nothing, and offers
+  "Start over here", which keeps the locked file beside as `ledger.locked-…`. Join your circle from another device to get everything back.
 - **Web requests** go to https addresses only, apart from devices at home. Apple's systems insist on that.
 - **Hubs** at home are reached over the raw framing (`docs/DESIGN.md`, "The hub"), and one invited to with `https://` over a WebSocket with TLS.
 

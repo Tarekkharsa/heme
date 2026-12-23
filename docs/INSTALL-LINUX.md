@@ -70,6 +70,13 @@ Plain text files with no ending, in the folder `heme` on `HEME-BOOT`, or on `HEM
 | `turn` | 0, 90, 180 or 270, when the picture is not the right way up |
 | `hub` | `HOST:PORT` of your own hub |
 | `circle` | an invitation, to join your other devices. Read only while this machine is in no circle. Remove the file afterwards |
+| `lock` | `password`: the ledger is sealed with a password, asked at every start. It needs a keyboard |
+
+Without `lock` the ledger on the stick can be read by whoever has it. With it, Heme asks for a new password twice at the next
+start and seals the ledger with it (Argon2id and ChaCha20-Poly1305); Esc there leaves it unsealed. A forgotten password can't
+be got around: Esc at the question sets the locked ledger aside on the stick and starts anew, and your circle gives everything
+back. A TPM isn't used yet. Run as a program on a Linux you already have, Heme keeps a key file beside the ledger instead,
+see [sealed at rest](DESIGN.md#sealed-at-rest).
 
 The Wi-Fi password and the invitation are readable by anyone who has the stick, and whoever has the invitation is in your circle for good. A cable needs no settings: the address comes by DHCP.
 Heme contacts nobody by itself, with one exception: a machine whose clock is plainly wrong, such as a Pi, asks

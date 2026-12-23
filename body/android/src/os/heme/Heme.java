@@ -186,6 +186,11 @@ public final class Heme extends Activity implements Core.Host {
     @Override public void calling(boolean on) { screen.setKeepScreenOn(on); }
     @Override public void words(String all) { screen.words(all); }
     @Override public void off() { finish(); }
+    @Override public void locked() {
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this).setTitle(R.string.locked_title).setMessage(R.string.locked_text)
+            .setPositiveButton(R.string.locked_over, (d, w) -> core.startOver()).setNegativeButton(R.string.locked_not_now, null).show();
+    }
     @Override public void hopeless() {
         if (isFinishing()) return;
         new AlertDialog.Builder(this).setTitle(R.string.stopped_title).setMessage(R.string.stopped_text).setCancelable(false)

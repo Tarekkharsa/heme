@@ -24,7 +24,10 @@ Inside the desktop you have, it is a window and nothing else changes:
     dbus-run-session out/heme-session --ledger /tmp/try.ledger --mod alt
 
 - `--ledger /tmp/try.ledger` leaves your real one alone. Without it, it uses `~/.heme/ledger`, and
-  ends with exit code 4 when the terminal version is already running with it.
+  ends with exit code 4 when the terminal version is already running with it. The ledger is sealed with a key file beside it
+  (`ledger.key`), which stops a copy of the ledger alone, not your account ([sealed at rest](DESIGN.md#sealed-at-rest)). If the
+  key is lost the session still starts, keeps nothing and says so; a line `start-over` in `~/.config/heme/session` sets the
+  locked one aside.
 - `--mod alt` makes Alt work as Super, because the desktop around it keeps Super for itself.
 - `dbus-run-session` matters: many programs that are already open outside would otherwise open
   their new window out there.

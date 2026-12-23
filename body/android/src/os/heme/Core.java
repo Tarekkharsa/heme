@@ -68,6 +68,8 @@ final class Core implements Runnable {
     interface Host {
         void off();
         void hopeless();
+        /** The ledger is sealed and its key is gone. Offers to start over. */
+        void locked();
         /** Asks the person for the microphone and answers with `microphone`. */
         void askMicrophone();
         /** Asks for the device's own lock and answers with `unlocked`. */
@@ -97,6 +99,7 @@ final class Core implements Runnable {
 
     private final Context app;
     private final File ledger;
+    private volatile boolean locked; // the ledger is sealed and can't be opened, so nothing is written
     private final LinkedBlockingQueue<Runnable> inbox = new LinkedBlockingQueue<>();
     private final ExecutorService disk = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -186,6 +189,7 @@ final class Core implements Runnable {
 
     void show() {
         post(() -> {
+            if (locked) main.post(() -> { if (host != null) host.locked(); }); // each time it comes to the front, until answered
             shown = true; inSight = true; redraw = true; hideAt = 0;
             Rings.seen(app);
             calling = false; callLook = 0; // a new Activity isn't told yet
@@ -267,7 +271,10 @@ final class Core implements Runnable {
     @Override public void run() {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
         String name = "Android " + (Build.MODEL == null ? "" : Build.MODEL.replaceAll("[^ -~]", ""));
-        if (!boot(read(), name.getBytes(StandardCharsets.US_ASCII))) throw new OutOfMemoryError("no room for the kernel");
+        byte[] kept = Seal.open(read());
+        // What can't be opened is never written over: Heme starts empty, keeps nothing and says why.
+        if (kept == null) { locked = true; kept = new byte[0]; Log.e(TAG, "the ledger is sealed and can't be opened"); }
+        if (!boot(kept, name.getBytes(StandardCharsets.US_ASCII))) throw new OutOfMemoryError("no room for the kernel");
         for (;;) {
             try {
                 long wait = Math.min(awake() ? next : FOREVER, writeAt);
@@ -455,10 +462,21 @@ final class Core implements Runnable {
             post(() -> { if (!told && running) { told = true; tell(NOTE, 0, 0, 0, "The ledger can't be written. Changes will be lost.".getBytes(StandardCharsets.US_ASCII)); } });
         });
     }
+    /** A sealed ledger whose key is gone: it is kept aside, never deleted, and a new one begins. */
+    void startOver() {
+        post(() -> {
+            if (!locked) return;
+            if (!ledger.renameTo(new File(ledger.getPath() + ".locked-" + System.currentTimeMillis()))) { Log.e(TAG, "the locked ledger can't be put aside"); return; }
+            locked = false;
+            if (running) tell(NOTE, 0, 0, 0, "A new start. Join your circle from another of your devices to get your things back.".getBytes(StandardCharsets.US_ASCII));
+        });
+    }
     /** The old ledger stays whole until the new one is on the disk. */
     private boolean write(byte[] b) {
+        if (locked) return true;
         File part = new File(ledger.getPath() + ".new");
         try {
+            b = Seal.close(b);
             try (FileOutputStream out = new FileOutputStream(part)) { out.write(b); out.getFD().sync(); }
             Os.rename(part.getPath(), ledger.getPath());
             FileDescriptor dir = Os.open(ledger.getParent(), OsConstants.O_RDONLY, 0);

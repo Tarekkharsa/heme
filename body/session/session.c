@@ -3,6 +3,7 @@
 #include "session.h"
 #include "battery.h"
 #include "strain.h"
+#include "keep_posix.h"
 #include <poll.h>
 #include <sys/epoll.h>
 #include <drm_fourcc.h>
@@ -49,7 +50,8 @@ struct wlr_backend* backend; struct wlr_compositor* compositor;
 static struct wlr_session* session;
 glass_t glass;
 static bool running = true, dial_due; static int code;
-static char ledger[600], partial[610];
+static char ledger[600];
+static keep_t sealed; static const char* shut; /* why the ledger stays shut, and then nothing is written */
 
 /* Small things */
 
@@ -116,18 +118,7 @@ static void leave_screen(void) {
 /* The kernel */
 
 static int zone(void) { time_t t = time(0); struct tm at; localtime_r(&t, &at); return (int)at.tm_gmtoff; }
-static bool store(void) {
-  int fd = open(partial, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-  if (fd < 0) return false;
-  for (size_t at = 0; at < K.saved_len;) {
-    ssize_t r = write(fd, K.saved + at, K.saved_len - at);
-    if (r < 0 && errno == EINTR) continue;
-    if (r <= 0) { close(fd); return false; }
-    at += (size_t)r;
-  }
-  bool good = !fsync(fd); close(fd);
-  return good && !rename(partial, ledger);
-}
+static bool store(void) { return shut || keep_store(&sealed, &K); }
 static void keep(void) {
   static bool told;
   if (ok(kernel_save(&K)) && !store() && !told) { told = true; tell("The ledger file can't be written. Changes will be lost."); }
@@ -139,10 +130,10 @@ static bool alone(void) {
   return fd < 0 || !flock(fd, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK;
 }
 /* Fresh randomness for every start: a restarted kernel must not repeat what it used before. */
-static bool born(bool crashed) {
+static bool born(bool crashed, uint32_t* result) {
   int off = zone();
   K.zone = off / 60; K.seeded = getrandom(K.seed, 32, 0) == 32;
-  in_kernel = 1; bool good = kernel_start(&K, clock_ms(CLOCK_REALTIME) + (uint64_t)((int64_t)off * 1000), crashed, 0); in_kernel = 0;
+  in_kernel = 1; bool good = kernel_start(&K, clock_ms(CLOCK_REALTIME) + (uint64_t)((int64_t)off * 1000), crashed, result); in_kernel = 0;
   return good;
 }
 bool kernel_done(bool worked) {
@@ -151,7 +142,7 @@ bool kernel_done(bool worked) {
   event("the kernel crashed and starts again:", K.trap);
   link_drop(); helpers_drop(); hands_drop(); seat_reset(); guests_forget(); dial_due = hurry = true;
   /* A desktop that can't be steered is worse than none: back to the login screen. */
-  do if (kernel_hopeless(&K, clock_ms(CLOCK_MONOTONIC))) { event("the kernel keeps crashing. The ledger is untouched.", 0); programs_end(SIGTERM); running = false; leave_screen(); _exit(3); } while (!born(true));
+  do if (kernel_hopeless(&K, clock_ms(CLOCK_MONOTONIC))) { event("the kernel keeps crashing. The ledger is untouched.", 0); programs_end(SIGTERM); running = false; leave_screen(); _exit(3); } while (!born(true, 0));
   return false;
 }
 
@@ -454,7 +445,8 @@ static const char help[] =
   "heme-session [OPTIONS]\n\n"
   "Heme as the desktop. From a login screen or a console it takes the whole screen. Started inside\n"
   "another desktop it is a window there, which is the safe way to try it.\n\n"
-  "  --ledger FILE    where everything is kept (~/.heme/ledger)\n"
+  "  --ledger FILE    where everything is kept (~/.heme/ledger), sealed with the key in FILE.key\n"
+  "  --start-over     when the ledger can't be opened: set it aside and begin a new one\n"
   "  --model COMMAND  answers the agent: reads a prompt, writes a reply\n"
   "  --hub HOST:PORT  the hub for a circle started here\n"
   "  --net COMMAND    the program that fetches web pages, called like curl (curl, if it is found)\n"
@@ -473,7 +465,7 @@ static const char help[] =
   "The same options can stand in ~/.config/heme/session, one on a line, without the dashes.\n"
   "HEME_JOIN=LINK joins the circle of an invitation. XKB_DEFAULT_LAYOUT=de and its sisters choose the keyboard.\n\n"
   "Leave with Ctrl+Alt+Backspace, whatever happens.\n";
-static char *companion_path, *path_option, *net_option, *invitation; static bool no_net, no_x11, companion, alt_mod, selftest, list; static const char* list_id; static double blank_minutes = -1;
+static char *companion_path, *path_option, *net_option, *invitation; static bool no_net, no_x11, companion, alt_mod, selftest, list, over; static const char* list_id; static double blank_minutes = -1;
 static void usage(const char* wrong) { if (wrong) fprintf(stderr, "heme-session: %s\n", wrong); fputs(help, wrong ? stderr : stdout); exit(wrong ? 2 : 0); }
 static bool host_port(const char* s) { const char* c = strchr(s, ':'); return c && c[1] && c[1 + strspn(c + 1, "0123456789")] == 0; }
 /* Answers how many words it used, 0 when it doesn't know the option. */
@@ -483,6 +475,7 @@ static int option(const char* name, char* value) {
   if (same(name, "no-x11")) return no_x11 = true, 1;
   if (same(name, "all-keys")) return hands_all_keys = true, 1;
   if (same(name, "selftest")) return selftest = true, 1;
+  if (same(name, "start-over")) return over = true, 1;
   if (same(name, "programs")) { list = true; list_id = value; return value ? 2 : 1; }
   if (!value) return 0;
   if (same(name, "ledger")) path_option = value;
@@ -564,8 +557,13 @@ int main(int argc, char** argv) {
     const char* home = getenv("HOME"); snprintf(ledger, sizeof ledger, "%s/.heme", home ? home : ".");
     mkdir(ledger, 0700); strncat(ledger, "/ledger", sizeof ledger - strlen(ledger) - 1);
   }
-  snprintf(partial, sizeof partial, "%s.new", ledger);
   if (!alone()) { event("Heme is already running with this ledger:", ledger); return 4; }
+  keep_posix(&sealed, ledger);
+  if (!sealed.room) { event("not enough memory", 0); return 1; }
+  int was = keep_open(&sealed, &K); char aside[700];
+  if (was >= KEEP_NO_KEY && was != KEEP_UNREADABLE && over && keep_set_aside(&sealed, ".locked-", true, aside, sizeof aside)) { event("the ledger that can't be opened was set aside as", aside); was = keep_open(&sealed, &K); }
+  /* From a login screen nobody would read why it ended, so it starts and says so, and keeps nothing. */
+  if (was >= KEEP_NO_KEY) { shut = keep_why(was); K.saved_len = 0; event(shut, ledger); }
   if (!getenv("XDG_RUNTIME_DIR")) { event("XDG_RUNTIME_DIR is not set, so programs could not find this desktop", 0); return 1; }
 
   signal(SIGPIPE, SIG_IGN); /* a child or a hub that hung up is an ordinary error */
@@ -608,11 +606,12 @@ int main(int argc, char** argv) {
   setenv("WAYLAND_DISPLAY", socket, 1); setenv("XDG_CURRENT_DESKTOP", "Heme", 1); setenv("XDG_SESSION_TYPE", "wayland", 1);
   if (x11_display()) setenv("DISPLAY", x11_display(), 1); else unsetenv("DISPLAY");
 
-  int fd = open(ledger, O_RDONLY | O_CLOEXEC);
-  if (fd >= 0) { for (ssize_t r; K.saved_len < K.saved_cap && (r = read(fd, K.saved + K.saved_len, K.saved_cap - K.saved_len)) > 0;) K.saved_len += (size_t)r; close(fd); }
   K.cols = 100; K.rows = 30; t0 = clock_ms(CLOCK_MONOTONIC); dial_due = true;
   watchdog();
-  if (!born(false)) kernel_done(false);
+  uint32_t result = 0;
+  if (!born(false, &result)) kernel_done(false);
+  else if (result == 2 && keep_set_aside(&sealed, ".damaged-", false, aside, sizeof aside)) event("the ledger was damaged and is kept as", aside);
+  if (shut) { char* s = text_of("%s Start over with a line start-over in ~/.config/heme/session. Until then nothing is kept.", shut); tell(s); free(s); }
   if (!wlr_backend_start(backend)) { event("the screen could not be started", 0); leave_screen(); return 1; }
   if (invitation) { ok(kernel_join(&K, invitation)); memset(invitation, 0, strlen(invitation)); }
 #ifdef HEME_TEST

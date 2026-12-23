@@ -71,7 +71,8 @@ running and refuses everything until you allow it again.
 
 Everything is in `%LOCALAPPDATA%\Heme\ledger`. The file is sealed with your Windows account (DPAPI), because it holds your
 circle's secret. Another user or a stolen disk can't read it, but a program running as you can. It
-can't be copied to another computer; join the circle there instead. If it can't be opened, Heme leaves it alone and says so.
+can't be copied to another computer; join the circle there instead. If it can't be opened, Heme leaves it alone and says so:
+start with another file (`--ledger FILE`) and join your circle from another device, and everything comes back.
 Only one Heme runs with one ledger: a second start shows the first.
 
 Web requests carry no cookies, no names and no Windows passwords, and follow no redirects. They use the proxy that is set in Windows.

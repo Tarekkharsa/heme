@@ -8,10 +8,11 @@
 #include <sys/wait.h>
 
 static const char help[] =
-  "heme-init [--ledger FILE] [--config DIR] [--no-net] [--selftest]\n\n"
+  "heme-init [--ledger FILE] [--start-over] [--config DIR] [--no-net] [--selftest]\n\n"
   "Heme on this machine's own screen. Start it from a text console (Ctrl+Alt+F3), as root or as\n"
   "a member of the groups video and input.\n\n"
-  "  --ledger FILE  where everything is kept (~/.heme/ledger)\n"
+  "  --ledger FILE  where everything is kept (~/.heme/ledger), sealed with the key in FILE.key\n"
+  "  --start-over   when the ledger can't be opened: set it aside and begin a new one\n"
   "  --config DIR   where the settings files are: layout, zone, name, scale, turn, hub (~/.heme)\n"
   "  --no-net       no web and no circle\n"
   "  --machine      Heme is all this machine does: switching off in Heme switches it off (root)\n"
@@ -70,6 +71,7 @@ int main(int argc, char** argv) {
     if (!strcmp(argv[i], "--ledger") && i + 1 < argc && strlen(argv[i + 1]) < 560) { snprintf(opt.ledger, sizeof opt.ledger, "%s", argv[++i]); own = true; }
     else if (!strcmp(argv[i], "--config") && i + 1 < argc) snprintf(opt.conf[0], sizeof opt.conf[0], "%s", argv[++i]);
     else if (!strcmp(argv[i], "--no-net")) opt.no_net = true;
+    else if (!strcmp(argv[i], "--start-over")) opt.start_over = true;
     else if (!strcmp(argv[i], "--machine")) machine = true;
     else if (!strcmp(argv[i], "--probe") && i + 1 < argc) opt.probe = argv[++i];
     else if (!strcmp(argv[i], "--selftest")) return selftest();

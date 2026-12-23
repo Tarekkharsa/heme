@@ -1,0 +1,77 @@
+namespace heme
+
+priv fn st_bytes(n: u8, len: u64) -> Vec<u8> {
+    let s: Vec<u8> = []
+    for i in 0u64..len { s.push(n ^ (i * 13).to_u8()) }
+    s
+}
+
+test "sealed at rest: a ledger comes back whole with its key, and with no other" {
+    let key = st_bytes(1, 32)
+    let plain = std.bytes.of_str("HEME ledger with a secret").view_of().to_vec()
+    let .Some(file) = seal_ledger(key, 1, st_bytes(0, 16), st_bytes(2, 16), plain) else { assert false; return }
+    assert is_sealed_ledger(file) && file.len() == SEAL_HEAD + plain.len() + 16
+    assert !std.text.from_utf8_lossy(file).contains("secret")
+    let .Some(back) = unseal_ledger(key, file) else { assert false; return }
+    assert back == plain
+    assert unseal_ledger(st_bytes(9, 32), file) is .None
+    // One changed bit anywhere, the head included, and it can't be opened.
+    for at in [0u64, 9, 20, 30, 50, file.len() - 1] {
+        let bent = file.clone()
+        bent[at] = bent[at] ^ 1
+        assert unseal_ledger(key, bent) is .None
+    }
+    assert unseal_ledger(key, file[..file.len() - 1]) is .None
+    assert !is_sealed_ledger(plain)
+}
+
+test "sealed at rest: two saves of the same ledger look nothing alike" {
+    let key = st_bytes(1, 32)
+    let plain = st_bytes(5, 200)
+    let .Some(a) = seal_ledger(key, 1, st_bytes(0, 16), st_bytes(2, 16), plain) else { assert false; return }
+    let .Some(b) = seal_ledger(key, 1, st_bytes(0, 16), st_bytes(3, 16), plain) else { assert false; return }
+    let same = 0u64
+    for i in SEAL_HEAD..a.len() { if a[i] == b[i] { same += 1 } }
+    assert same < 20
+}
+
+test "sealed at rest: the border refuses what doesn't fit" {
+    let out: Vec<u8> = []
+    for i in 0u64..400 { out.push(0) }
+    assert heme_seal(st_bytes(1, 31), 1, st_bytes(0, 16), st_bytes(2, 16), st_bytes(5, 10), mut out) == 0
+    assert heme_seal(st_bytes(1, 32), 0, st_bytes(0, 16), st_bytes(2, 16), st_bytes(5, 10), mut out) == 0
+    let n = heme_seal(st_bytes(1, 32), 2, st_bytes(7, 16), st_bytes(2, 16), st_bytes(5, 10), mut out)
+    assert n == 68 && out[9] == 2 && out[10] == st_bytes(7, 16)[0]
+    let file = out[..n.to_u64()].to_vec()
+    let small: Vec<u8> = [0, 0, 0]
+    assert heme_unseal(st_bytes(1, 32), file, mut small) == 0
+    assert heme_unseal(st_bytes(1, 32), file, mut out) == 11 && out[..10].to_vec() == st_bytes(5, 10)
+    assert heme_unseal(st_bytes(1, 32), b"HEMESEA", mut out) == 0
+}
+
+test "sealed at rest: a password gives the same key each time, another one a different key" {
+    let a: Vec<u8> = []
+    let b: Vec<u8> = []
+    let c: Vec<u8> = []
+    for i in 0u64..32 { a.push(0); b.push(0); c.push(0) }
+    assert heme_password_key(b"apple tree", st_bytes(4, 16), mut a) == 1
+    assert heme_password_key(b"apple tree", st_bytes(4, 16), mut b) == 1
+    assert heme_password_key(b"apple tre", st_bytes(4, 16), mut c) == 1
+    assert a == b && a != c
+    assert heme_password_key(b"", st_bytes(4, 16), mut c) == 0
+    assert heme_password_key(b"x", st_bytes(4, 15), mut c) == 0
+}
+
+test "updates: only the maker's signature over exactly these words counts" {
+    let secret = st_bytes(8, 32)
+    let key = std.crypto.ed25519_public(seal_key32(secret))
+    let text = b"heme update 1\nversion 2.0\n"
+    let sig = std.crypto.ed25519_sign_bytes(seal_key32(secret), text)
+    assert heme_signed(key, text, sig) == 1
+    assert heme_signed(key, b"heme update 1\nversion 2.1\n", sig) == 0
+    assert heme_signed(std.crypto.ed25519_public(seal_key32(st_bytes(9, 32))), text, sig) == 0
+    assert heme_signed(key, text, sig[..63]) == 0
+    let out: Vec<u8> = []
+    for i in 0u64..32 { out.push(0) }
+    assert heme_sha256(b"abc", mut out) == 32 && out[0] == 0xba && out[31] == 0xad
+}

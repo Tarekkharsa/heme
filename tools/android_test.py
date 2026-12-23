@@ -77,7 +77,11 @@ def logged(rx, ask, t=20):
     m = until(lambda: re.search(rx, adb("logcat", "-d", "-v", "raw", "-s", "Heme")), t)
     return m
 def state(): return dict(re.findall(r"(\w+)=(\S+)", logged(r"HEME state (.*)", lambda: start("--ez state true")).group(1)))
-def ledger(): return adb("exec-out", f"run-as {APP} cat files/ledger", check=False, raw=True)
+def sealed_ledger(): return adb("exec-out", f"run-as {APP} cat files/ledger", check=False, raw=True)
+def ledger():
+    """What the ledger holds. It is sealed with a key in the Keystore, so the app opens it for the test."""
+    if not logged(r"HEME opened (-?\d+)", lambda: start("--ez opened true"), 5): return b""
+    return adb("exec-out", f"run-as {APP} cat files/ledger.opened", check=False, raw=True)
 def holds(s, t=6): return bool(until(lambda: s.encode() in ledger(), t))
 def key(*k): sh("input keyevent " + " ".join(k))
 def text(s): sh("input text " + q(s.replace(" ", "%s")))
@@ -240,6 +244,21 @@ def alone():
     if had: sh(f"cmd role add-role-holder android.app.role.HOME {had.group(1)}")
 
     sh(f"am force-stop {APP}"); sh(f"run-as {APP} sh -c 'echo rubbish > files/ledger'"); start(); time.sleep(2); check("a damaged ledger is kept beside the new one", "ledger.damaged" in sh(f"run-as {APP} ls files") and state()["running"] == "true"); 
+
+    # Sealed at rest, with a key in the Keystore: docs/ANDROID.md.
+    run("write notes/seal.txt a green pear"); check("what is typed is kept", holds("a green pear"))
+    raw = sealed_ledger(); check("the ledger on the disk is sealed with a key from the Keystore", raw[:8] == b"HEMEAKS1" and b"green pear" not in raw, raw[:16])
+    sh(f"am force-stop {APP}"); sh(f"run-as {APP} sh -c 'cp files/ledger.opened files/ledger'"); check("(an unsealed ledger, as before)", not sealed_ledger().startswith(b"HEMEAKS1"))
+    start(); time.sleep(1.5); check("an older, unsealed ledger opens", holds("a green pear")); run("write notes/more.txt and a plum")
+    check("and is sealed at the next save", until(lambda: sealed_ledger()[:8] == b"HEMEAKS1" and b"and a plum" in ledger(), 10))
+    logged(r"HEME forgot the key", lambda: start("--ez forget true")); sh(f"am force-stop {APP}"); before = sealed_ledger(); start(); time.sleep(2); shot("sealed-no-key")
+    sh("uiautomator dump /sdcard/w.xml", check=False); tree = sh("cat /sdcard/w.xml", check=False)
+    check("without its key: a clear sentence", "Your things here are locked" in tree and "another of your devices" in tree, tree[-800:])
+    run("write notes/new.txt nothing"); time.sleep(2); check("and nothing is written over it", sealed_ledger() == before)
+    check("starting over", tap_text("start over here")); time.sleep(2)
+    files = sh(f"run-as {APP} ls files"); aside = re.search(r"ledger\.locked-\d+", files)
+    check("keeps it aside, whole", aside and adb("exec-out", f"run-as {APP} cat files/{aside.group(0)}", raw=True) == before, files)
+    run("write notes/again.txt a new start"); check("and the new one is sealed with a new key", until(lambda: sealed_ledger()[:8] == b"HEMEAKS1" and b"a new start" in ledger(), 10))
 
     sh(f"am force-stop {APP}"); size(450, 450, 320); start("--ez round true"); time.sleep(1.5); s = state(); check(f"a round watch: {s['cols']}x{s['rows']}", s["round"] == "true" and int(s["cols"]) >= 18, s); shot("watch")
     if keyboard(): key("KEYCODE_BACK")

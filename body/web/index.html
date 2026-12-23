@@ -38,7 +38,7 @@
 </head>
 <body>
 <div id="screen"><canvas id="c" aria-hidden="true"></canvas><div id="words" role="region" aria-label="Heme's screen"></div><div id="say" role="status" aria-live="polite"></div><textarea id="type" aria-label="Type to Heme" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
-<div id="notice" role="alert" hidden><span id="why"></span><button id="here" type="button">Use it here</button></div></div>
+<div id="notice" role="alert" hidden><span id="why"></span><button id="here" type="button">Use it here</button><button id="over" type="button" hidden>Start over here</button></div></div>
 <div id="keys" role="toolbar" aria-label="Keys"></div>
 <script>
 /* The browser body: keys, time and messages go in, pixels and requests come out. The kernel can't
@@ -75,12 +75,51 @@ const me = [...crypto.getRandomValues(new Uint8Array(8))].map(v => v.toString(16
 const shelf = (() => { try { localStorage.getItem('heme'); return localStorage; } catch { return null; } })();
 const put = (k, v) => { try { shelf.setItem(k, v); return true; } catch { return false; } };
 const mine = () => { if (!shelf) return true; const o = shelf.getItem('heme-owner'); return o === me || o === null && (put('heme-owner', me), true); };
-const load = () => { if (kept) return kept; try { return unb64(shelf.getItem('heme') || ''); } catch { return new Uint8Array(0); } };
+const load = () => kept || new Uint8Array(0);
+/* Sealed at rest. Where the browser has its cryptography (https, or this machine) the ledger is sealed with
+   an AES-GCM key that this page made and can never take out again: the browser keeps it in IndexedDB, for
+   this site's pages alone. Over plain http there is none, and the ledger is kept as it is. */
+const SEALED = 'HEMESEAL1:', canSeal = !!(window.crypto?.subtle && window.indexedDB);
+let seal = null, sealing = null, waiting = null;
+const keys = () => new Promise((ok, no) => { const r = indexedDB.open('heme', 1); r.onupgradeneeded = () => r.result.createObjectStore('keys'); r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => no(r.error); });
+const keyDo = (db, mode, f) => new Promise((ok, no) => { const t = db.transaction('keys', mode), r = f(t.objectStore('keys')); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); });
+async function sealKey(make) {
+  const db = await keys();
+  try {
+    const k = await keyDo(db, 'readonly', s => s.get('ledger'));
+    if (k || !make) return k || null;
+    const fresh = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    try { await keyDo(db, 'readwrite', s => s.add(fresh, 'ledger')); return fresh; } /* add, never put: another tab's key stays */
+    catch { return await keyDo(db, 'readonly', s => s.get('ledger')); }
+  } finally { db.close(); }
+}
+/* What is kept, opened; null when it is sealed and can't be opened. Then nothing may be written over it. */
+async function opened(raw) {
+  if (!raw.startsWith(SEALED)) { try { return unb64(raw); } catch { return new Uint8Array(0); } }
+  try {
+    const k = canSeal && await sealKey(false), b = unb64(raw.slice(SEALED.length));
+    if (!k) return null;
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12), additionalData: bytes(SEALED) }, k, b.subarray(12)));
+  } catch { return null; }
+}
+async function sealed(b) {
+  try { seal ??= await sealKey(true); } catch { seal = null; }
+  /* Without IndexedDB there is no key: then as before, but never over a sealed one. */
+  if (!seal) return !(shelf.getItem('heme') || '').startsWith(SEALED) && put('heme', b64(b));
+  const iv = crypto.getRandomValues(new Uint8Array(12)), out = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(SEALED) }, seal, b));
+  const all = new Uint8Array(12 + out.length); all.set(iv); all.set(out, 12);
+  const o = shelf.getItem('heme-owner'); /* null as the page closes, and that last one counts */
+  return (o === me || o === null) && put('heme', SEALED + b64(all));
+}
+const stored = ok => { if (ok) told = false; else if (!told) { told = true; note("This browser can't keep the ledger. Changes will be lost."); } };
+/* Sealing takes a moment, so saves wait in line and only the newest is written. One made as the page
+   closes may not finish: then the one before it stays. */
 function store(b) {
   if (!mine()) return leave('Heme moved to another tab.');
   kept = b;
-  if (shelf && put('heme', b64(b))) told = false;
-  else if (!told) { told = true; note("This browser can't keep the ledger. Changes will be lost."); }
+  if (!shelf || !canSeal) return stored(shelf && put('heme', b64(b)));
+  waiting = b;
+  sealing ??= (async () => { while (waiting) { const x = waiting; waiting = null; stored(await sealed(x).catch(() => false)); } sealing = null; })();
 }
 const save = () => { const n = e.heme_save(h, buf, CAP); if (n <= CAP) store(wrote(n).slice()); };
 function stop() { running = false; ring(false); wakeAt(0); takeBack(); hang(); target = ''; dropNet(); listen(false); hush(); if (awake?.release) awake.release(); }
@@ -90,7 +129,7 @@ const ask = (what, wait) => new Promise(done => { const t = setTimeout(() => { a
 addEventListener('storage', ev => {
   if (ev.key === 'heme-ask' && running && ev.newValue) {
     if (ev.newValue.startsWith('here ')) put('heme-here', String(Math.random()));
-    else { guard(save); leave('Heme moved to another tab.'); if (shelf.getItem('heme-owner') === me) shelf.removeItem('heme-owner'); }
+    else { guard(save); const done = () => { leave('Heme moved to another tab.'); if (shelf.getItem('heme-owner') === me) shelf.removeItem('heme-owner'); }; if (sealing) sealing.then(done); else done(); } /* the other tab waits for the last save */
   }
   else if (ev.key === 'heme-here') answered?.('here');
   else if (ev.key === 'heme-owner') { if (ev.newValue === null) answered?.('free'); else if (running && ev.newValue !== me) leave('Heme moved to another tab.'); }
@@ -104,7 +143,19 @@ async function begin(take) {
   await lockKnown;
   if (running) return;
   if (shelf) put('heme-owner', me);
-  kept = null; $('notice').hidden = true; measure(); born(false); running = true; rouse(); join(); stayAwake();
+  const was = shelf?.getItem('heme') || '', b = await opened(was);
+  if (running) return;
+  if (!b) return shut(was);
+  kept = b; $('notice').hidden = true; $('over').hidden = true; measure(); born(false); running = true; rouse(); join(); stayAwake();
+}
+/* A sealed ledger whose key is gone: the browser cleared part of what this site kept. */
+function shut(was) {
+  leave('Your things in this browser are locked, and the key that opens them is gone: the browser may have cleared what it kept for this page. They are left as they are. To get them back, start over here and join your circle from another of your devices: everything comes back from there.');
+  $('here').hidden = true; $('over').hidden = false;
+  $('over').onclick = () => {
+    if (!put('heme-locked-' + Date.now(), was)) return leave("There is no room to keep the locked things aside, so nothing was changed. Clear some of this site's storage, or use another browser.");
+    shelf.removeItem('heme'); $('here').hidden = false; begin(true);
+  };
 }
 addEventListener('pagehide', () => { if (!running) return; guard(save); stop(); if (shelf?.getItem('heme-owner') === me) shelf.removeItem('heme-owner'); });
 addEventListener('pageshow', ev => { if (ev.persisted) location.reload(); });
@@ -539,7 +590,7 @@ $('words').addEventListener('click', ev => {
 /* Set heme.model to an async function from prompt to reply, then reload the kernel with heme.reboot(). */
 /* The screen as words: for people who hear it instead, and for tests. */
 const words = () => { let s = ''; if (running && e.heme_text) guard(() => { s = said(e.heme_text(h, buf, CAP)); }, true); return s; };
-window.heme = { model: null, restarts: 0, leave: at => { location.href = at; }, key, text: words, log: on => { logged = !!on; soon(); }, record, reboot: () => { if (running) guard(() => born(false)); }, selftest: () => { const x = new WebAssembly.Instance(mod, {}).exports; x.__wasm_call_ctors?.(); return BigInt.asUintN(64, x.heme_selftest()).toString(16); } };
+window.heme = { model: null, restarts: 0, kept: async () => { const b = await opened(shelf?.getItem('heme') || ''); let t = ''; for (let i = 0; b && i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return b ? t : null; }, leave: at => { location.href = at; }, key, text: words, log: on => { logged = !!on; soon(); }, record, reboot: () => { if (running) guard(() => born(false)); }, selftest: () => { const x = new WebAssembly.Instance(mod, {}).exports; x.__wasm_call_ctors?.(); return BigInt.asUintN(64, x.heme_selftest()).toString(16); } };
 
 addEventListener('pointerdown', () => { byKeys = false; });
 addEventListener('keydown', ev => {

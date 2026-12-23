@@ -3,6 +3,7 @@
 #include "init.h"
 #include "battery.h"
 #include "strain.h"
+#include "keep_posix.h"
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -24,6 +25,8 @@ static bool board, board_dirty, leaving, all_dirty; static uint64_t used_at, tou
 static double mouse_x, mouse_y; static bool mouse_on, mouse_down, finger_on_board, finger_in, open_board; static int at_x = -1, at_y = -1;
 static volatile sig_atomic_t told_to_go;
 static char damaged[700], half[700];
+static char secret[256]; static size_t secret_len; static bool asking, entered, gave_up; /* a password being typed */
+static void ask_key(uint32_t code);
 
 static uint64_t wall(void) { return unix_ms() + zone_minutes() * 60000; }
 static void on_term(int s) { (void)s; told_to_go = 1; }
@@ -131,6 +134,7 @@ static void plain_words(const char* text) {
 
 void on_key(uint32_t code, uint32_t mods) {
   used_at = now_ms();
+  if (asking) { ask_key(code); return; }
   if (!awake) return;
   if (board) show_board(false); /* there is a real one after all */
   TRY(kernel_key(&K, code, mods));
@@ -174,25 +178,12 @@ void on_mouse_button(bool down) {
   mouse_down = down; mouse_on = true; point(down ? 0 : 2, (int)mouse_x, (int)mouse_y);
 }
 
-/* The ledger: written beside the old one and then put in its place, so there is always a whole one. */
-
-static bool load(const char* path) {
-  int fd = open(path, O_RDONLY | O_CLOEXEC); K.saved_len = 0;
-  if (fd < 0) return false;
-  for (;;) { ssize_t r = read(fd, K.saved + K.saved_len, K.saved_cap - K.saved_len); if (r <= 0) break; K.saved_len += r; }
-  close(fd);
-  return K.saved_len > 0;
-}
-static bool store(void) {
-  char dir[600]; int fd = open(half, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600); size_t at = 0;
-  if (fd < 0) return false;
-  while (at < K.saved_len) { ssize_t r = write(fd, K.saved + at, K.saved_len - at); if (r < 0 && errno == EINTR) continue; if (r <= 0) { close(fd); return false; } at += r; }
-  bool ok = fsync(fd) == 0; ok = close(fd) == 0 && ok;
-  if (!ok || rename(half, opt.ledger) < 0) return false;
-  snprintf(dir, sizeof dir, "%s", opt.ledger); char* end = strrchr(dir, '/'); if (end) end[end == dir] = 0; else strcpy(dir, ".");
-  if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(fd); close(fd); }
-  return true;
-}
+/* The ledger: written beside the old one and then put in its place, so there is always a whole one.
+   On a Linux of its own it is sealed with a key in a file beside it (body/rt/keep.h). As the whole
+   system that would be on the same disk and stop nothing, so there it is sealed only when the
+   person asked for a password: the settings file `lock`. */
+static keep_t sealed; static const char* shut;
+static bool store(void) { return shut || keep_store(&sealed, &K); }
 /* A slow card can take seconds to write, so while running a copy of this process does it: it has
    the ledger as it was at that moment. */
 static pid_t writer;
@@ -201,17 +192,94 @@ static bool store_beside(void) {
   if (writer < 0) { writer = 0; return store(); }
   return true;
 }
-static void wake_kernel(void) {
-  uint32_t result = 0;
-  const char* files[] = {opt.ledger, half, opt.ledger};
-  for (int i = 0; i < 3; i++) { /* a damaged one is set aside, never written over */
-    bool some = load(files[i]);
-    if (!some && i < 2) continue;
-    if (some && i == 2) { snprintf(damaged, sizeof damaged, "%s.damaged-%llu", opt.ledger, (unsigned long long)(unix_ms() / 1000)); (void)!link(opt.ledger, damaged); if (access(damaged, F_OK) < 0) rename(opt.ledger, damaged); }
-    TRY(kernel_start(&K, wall(), false, &result));
-    if (result == 1) { if (i == 1) say("HEME ledger: the main copy was no good, the half-written one was"); break; }
+
+/* A password typed before Heme starts, with a real keyboard. Esc gives up. */
+static void ask_key(uint32_t code) {
+  if (code == 13) entered = true;
+  else if (code == 27) gave_up = entered = true;
+  else if (code == 8) { while (secret_len && (secret[secret_len - 1] & 0xC0) == 0x80) secret_len--; if (secret_len) secret_len--; }
+  else if (code >= 32 && code < 0x10000 && secret_len + 4 < sizeof secret) {
+    if (code < 0x80) secret[secret_len++] = (char)code;
+    else if (code < 0x800) { secret[secret_len++] = (char)(0xC0 | code >> 6); secret[secret_len++] = (char)(0x80 | (code & 63)); }
+    else { secret[secret_len++] = (char)(0xE0 | code >> 12); secret[secret_len++] = (char)(0x80 | (code >> 6 & 63)); secret[secret_len++] = (char)(0x80 | (code & 63)); }
   }
-  say("HEME ledger %s, %zu bytes", result == 1 ? "restored" : result ? "damaged" : "new", K.saved_len);
+}
+static bool ask(const char* words) {
+  asking = true; entered = gave_up = false; memset(secret, 0, sizeof secret); secret_len = 0;
+  size_t shown = (size_t)-1; say("HEME asks: %.*s", (int)strcspn(words, "\n"), words);
+  while (!entered && !told_to_go) {
+    if (shown != secret_len) {
+      char page[1200], dots[64] = ""; size_t n = 0; shown = secret_len;
+      for (size_t i = 0; i < secret_len && n < 40; i++) if ((secret[i] & 0xC0) != 0x80) dots[n++] = '*';
+      dots[n] = 0; snprintf(page, sizeof page, "%s\n\n> %s_", words, dots); plain_words(page);
+    }
+    struct pollfd p[60]; int n = input_poll(p, 60); shared->beat = now_ms();
+    if (poll(p, n, 1000) > 0) input_read(p, n);
+    if (screen_find()) { lay_out(); shown = (size_t)-1; }
+  }
+  asking = false;
+  return entered && !gave_up;
+}
+static bool key_of(const uint8_t salt[16]) {
+  bool done = false; plain_words("Opening ...");
+  TRY(kernel_password_key(&K, secret, secret_len, salt, sealed.key, &done));
+  memset(secret, 0, sizeof secret); secret_len = 0;
+  if (!done) return false;
+  memcpy(sealed.salt, salt, 16); sealed.key_how = SEAL_PASSWORD;
+  shared->key_how = SEAL_PASSWORD; memcpy((void*)shared->salt, salt, 16); memcpy((void*)shared->key, sealed.key, 32);
+  return true;
+}
+/* A new password, twice, for `lock` set to password on a ledger that has none yet. */
+static void choose_password(void) {
+  for (const char* why = "Choose a password for this Heme. It will be asked each time it starts. Type it, then Enter.";;) {
+    if (!ask(why)) { why = "A password is needed, since the file lock asks for one. Type it, then Enter. (To have none, remove that file.)"; continue; }
+    if (secret_len < 4) { why = "That is too short: at least 4 letters, please. Type it again, then Enter."; continue; }
+    char first[sizeof secret]; size_t first_len = secret_len; memcpy(first, secret, sizeof first);
+    bool same = ask("Type the same password once more, then Enter.") && secret_len == first_len && !memcmp(first, secret, first_len);
+    memset(first, 0, sizeof first);
+    if (!same) { why = "The two were not the same. Choose a password, type it, then Enter."; continue; }
+    uint8_t salt[16]; if (!keep_random(salt, 16) || !key_of(salt)) { why = "That didn't work. Try once more."; continue; }
+    return;
+  }
+}
+static int open_with_password(void) {
+  for (const char* why = "This Heme is locked. Type its password, then Enter.\n\nForgotten it? Press Esc: what is locked stays on the disk, and Heme starts empty, ready to join your other devices again.";;) {
+    if (!ask(why)) return gave_up ? KEEP_LOCKED : KEEP_ASK;
+    uint8_t salt[16]; memcpy(salt, sealed.salt, 16);
+    if (!key_of(salt)) continue;
+    int was = keep_open(&sealed, &K);
+    if (was != KEEP_LOCKED) return was;
+    why = "That is not the password. Type it again, then Enter.\n\nForgotten it? Press Esc: what is locked stays on the disk, and Heme starts empty, ready to join your other devices again.";
+  }
+}
+
+static void wake_kernel(void) {
+  char lock[32] = "", aside[700]; uint32_t result = 0; int was = KEEP_NEW;
+  bool password = opt.system && setting("lock", lock, sizeof lock) && !strcmp(lock, "password");
+  keep_posix(&sealed, opt.ledger);
+  if (!sealed.room) { say("HEME program: not enough memory"); _exit(LEAVE_BROKEN); }
+  sealed.how = !opt.system ? SEAL_FILE : password ? SEAL_PASSWORD : 0;
+  if (shared->key_how == SEAL_PASSWORD) { sealed.key_how = SEAL_PASSWORD; memcpy(sealed.salt, (void*)shared->salt, 16); memcpy(sealed.key, (void*)shared->key, 32); }
+  for (int i = 0; i < 2 && result != 1; i++) { /* the half-written one, when the main copy is no good */
+    sealed.ledger = i ? half : opt.ledger;
+    int w = keep_open(&sealed, &K);
+    if (w == KEEP_ASK && screen.open) w = open_with_password();
+    if (i == 0) was = w;
+    if (w == KEEP_NEW || w >= KEEP_ASK) continue;
+    TRY(kernel_start(&K, wall(), false, &result));
+    if (result == 1 && i == 1) say("HEME ledger: the main copy was no good, the half-written one was");
+  }
+  sealed.ledger = opt.ledger;
+  if (result != 1) {
+    /* What can't be opened is never written over. Esc at the password puts it aside; otherwise nothing is kept. */
+    bool over = (was == KEEP_LOCKED && gave_up) || (!opt.system && opt.start_over && was >= KEEP_NO_KEY && was != KEEP_UNREADABLE);
+    if (over && keep_set_aside(&sealed, ".locked-", !gave_up, aside, sizeof aside)) { say("HEME ledger: set aside as %s", aside); was = KEEP_NEW; }
+    if (was >= KEEP_ASK) shut = keep_why(was == KEEP_ASK ? KEEP_LOCKED : was);
+    else if (was != KEEP_NEW && keep_set_aside(&sealed, ".damaged-", false, damaged, sizeof damaged)) say("HEME ledger: damaged, kept as %s", damaged);
+    K.saved_len = 0; TRY(kernel_start(&K, wall(), false, &result));
+  }
+  if (password && sealed.key_how != SEAL_PASSWORD && !shut) choose_password();
+  say("HEME ledger %s, %zu bytes%s", result == 1 ? "restored" : was == KEEP_NEW ? "new" : "damaged", K.saved_len, shut ? ", and it can't be opened, so nothing is kept" : sealed.how ? ", sealed" : "");
 }
 
 /* The hub and the web */
@@ -303,6 +371,7 @@ int ui_main(void) {
   int64_t clock_gap = (int64_t)unix_ms() - (int64_t)t0;
   wake_kernel(); enter_circle(); awake = true; used_at = 0;
   if (!keeping) TRY(kernel_note(&K, "No disk for your files was found, so nothing is kept after switching off."));
+  if (shut) { char why[600]; snprintf(why, sizeof why, "%s%s", shut, opt.system ? " Until then nothing is kept." : " Start over with heme-init --start-over. Until then nothing is kept."); TRY(kernel_note(&K, why)); }
   if (shared->failures) TRY(kernel_note(&K, "Heme stopped unexpectedly and was started again."));
   uint32_t rest = 0; uint64_t charged = 0;
   for (;;) {

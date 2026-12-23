@@ -25,6 +25,7 @@
 typedef struct {
   bool system;              /* PID 1: this is the whole machine */
   bool no_net;
+  bool start_over;          /* a ledger that can't be opened is set aside, on an existing Linux */
   char ledger[600];
   char conf[3][600];        /* folders that may hold the settings files, best first */
   const char* probe;        /* a check of the link and the web, for tests and for finding faults */
@@ -109,7 +110,8 @@ void boot_main(void) __attribute__((noreturn));
 int dhcp_main(const char* event);
 
 /* ui.c */
-typedef struct { volatile uint64_t beat; volatile uint32_t failures; } shared_t;
+/* The key of a password-sealed ledger stays here, so that a restarted program doesn't ask again. */
+typedef struct { volatile uint64_t beat; volatile uint32_t failures; volatile uint8_t key_how, salt[16], key[32]; } shared_t;
 extern shared_t* shared;
 enum { LEAVE_OFF = 0, LEAVE_BROKEN = 20, LEAVE_NO_SCREEN = 21 };
 int ui_main(void);

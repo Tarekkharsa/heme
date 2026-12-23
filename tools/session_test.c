@@ -18,6 +18,7 @@ u32 EXPORT(blood_alloc)(u32 n, u32 align) {
 }
 void EXPORT(blood_free)(u32 p, u32 n) { if (p + n == top) top = p; }
 
+#include "fake_seal.h"
 enum { CAP = 1 << 20, MOST = 64 };
 static u8 log[CAP]; static u32 len, cols, rows, powers, letters; static int dirty, drew, off, manual, ringing;
 static struct { u32 id, x, y, w, h; int placed; } guests[MOST]; static u32 count, focus;

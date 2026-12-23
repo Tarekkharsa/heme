@@ -218,6 +218,11 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_rang(h, line)` | `done KEY AT`, `later KEY AT`, `rang KEY AT`, `why` or `no`, see "Rings" |
 | `heme_open(h, out)` | an address for another app, see "The apps that are there already". Ask when tick says OPEN (16384) |
 | `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
+| `heme_seal(key, how, salt, fresh, plain, out)` | a sealed ledger, see "Sealed at rest". These five need no kernel started |
+| `heme_unseal(key, file, out)` | the ledger inside, as length + 1; 0 when the key doesn't fit or the file was changed |
+| `heme_password_key(password, salt, out)` | the 32-byte key of a password |
+| `heme_signed(key, text, signature)` | 1 when the Ed25519 signature of `text` is by `key` |
+| `heme_sha256(data, out)` | a hash, for files too large to read twice |
 
 `heme_key(h, code, mods)`: a character is sent as its Unicode number, and a key without one as a number from 0x10000 to 0x100FF
 (`core/keys.blood`). 256 characters of an old script, Linear B, have those numbers too, so a body sends them with the bit 0x200000 set. **Text
@@ -246,6 +251,37 @@ which asks for a widget's source. A small model fails that with words that hold 
 The question holds what is on the glass, marked as data; widgets that hold text from outside are left out.
 
 A web request is a GET. The body never follows a redirect, keeps at most 256 KB, and gives up after 15 s.
+
+## Sealed at rest
+
+The ledger holds the secret of the circle, so on the disk it is sealed wherever the system allows it. What each
+one stops is said plainly: a seal whose key lies beside it under the same account stops a copied file, not a
+person who has the account.
+
+| Device | How | Stops | Doesn't stop |
+| --- | --- | --- | --- |
+| Windows | DPAPI with the Windows account | another user, a stolen disk | a program running as you |
+| Android 6 and later | AES-GCM, a key in the Android Keystore that can't leave it | a copied file, a backup, a phone opened up without its lock | an app running as Heme on an unlocked phone. Android 5 stays as before |
+| iPhone, iPad, Watch | Data Protection, complete: the system seals the file with the device's code and hardware | anyone while the device is locked | — |
+| Mac | AES-GCM, a key in the Keychain of this Mac (`HEMEMAC1`) | a copied file, a Time Machine disk, another user | a program running as you |
+| A browser | AES-GCM, a key of WebCrypto that can't be exported, in IndexedDB (`HEMESEAL1:`) | a copied `localStorage` | the browser's profile copied whole; anything running in the page |
+| Linux terminal and desktop | `heme_seal` with a key file `LEDGER.key` (0600) beside the ledger | the ledger copied alone: a backup, a sync folder, a file sent by mistake | the same user, root, the whole disk. Use the disk encryption of your system for those |
+| The Linux image | `heme_seal` with a password, when the setting `lock` says `password` | a lost stick | someone who watches the password typed |
+| Bare metal (UEFI) | not sealed yet | — | — |
+
+On Linux a key in the kernel's keyring was weighed and not taken: it goes away with a restart or a logout, and with it
+everything. A TPM was not taken for the desktop either: whoever can use it as you can open the ledger anyway, and a
+new board loses it. On the image the key file would lie on the same stick, which stops nothing, so it asks for a
+password instead. A TPM there is still to do.
+
+`heme_seal` writes `HEMESEAL`, the format (1), how (1 a key file, 2 a password, 3 a system key), 16 bytes of salt
+for a password, 16 fresh random bytes, then ChaCha20-Poly1305 of the ledger. The key for it is HKDF-SHA256 extract
+of the key and these first 42 bytes, so every save has a key of its own and the nonce can be 0; the 42 bytes are the
+associated data. A password becomes a key with Argon2id (19 MiB, 2 passes). `body/rt/keep.h` does it for C bodies.
+
+A ledger from before is read as it is and sealed at the next save. A ledger that can't be opened is never written
+over: Heme says, in one sentence, that its key is gone and that starting over here and joining the circle from
+another device brings everything back. Starting over keeps the locked file beside the new one (`ledger.locked-…`).
 
 ## Rest
 

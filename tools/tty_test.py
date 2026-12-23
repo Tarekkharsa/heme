@@ -99,8 +99,49 @@ def real_ledger():
     t.send("verify\r"); check("the ledger still verifies", t.shows(SCREEN["verified"]), t.text)
     check("leaves cleanly", t.end() == 0 and t.restored(), t.text)
     t = Term("--ledger", led); t.shell().send("cat notes/keep.txt\r"); check("remembers after a restart", t.shows("remember me"), t.text); t.end()
-    raw = bytearray(open(led, "rb").read()); raw[len(raw) // 2] ^= 1; open(led, "wb").write(raw)
+    plain = unseal(led); raw = bytearray(plain); raw[len(raw) // 2] ^= 1; open(led, "wb").write(raw)
     t = Term("--ledger", led); check("notices an altered ledger", t.shows(SCREEN["damaged"]), t.text); t.end()
+    check("and keeps it beside the new one", any(f.startswith("ledger.damaged-") and open(f"{d}/{f}", "rb").read() == raw for f in os.listdir(d)), os.listdir(d))
+# --- sealed at rest: docs/DESIGN.md ---
+def unseal(path, key=None):
+    """What a sealed ledger holds, opened the way core/border_seal.blood does it."""
+    import hmac, hashlib
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    raw = open(path, "rb").read(); key = key or open(path + ".key", "rb").read()
+    assert raw[:8] == b"HEMESEAL" and raw[8] == 1, raw[:10]
+    lock = hmac.new(b"heme ledger 1", key + raw[:42], hashlib.sha256).digest()
+    return ChaCha20Poly1305(lock).decrypt(bytes(12), raw[42:], raw[:42])
+def real_sealed():
+    led = f"{d}/sealed"; t = Term("--ledger", led); t.shell().send("write notes/keep.txt a green pear\r").send("cat notes/keep.txt\r"); t.shows("a green pear", times=2); t.end()
+    raw = open(led, "rb").read(); key = os.stat(led + ".key")
+    check("the ledger on the disk is sealed", raw[:8] == b"HEMESEAL" and b"green pear" not in raw and b"HEME" not in raw[42:], raw[:60])
+    check("its key is beside it, for this user alone", key.st_size == 32 and key.st_mode & 0o777 == 0o600, oct(key.st_mode))
+    check("and it holds what was typed", b"a green pear" in unseal(led))
+    # A ledger from before sealing opens, and is sealed when it is next written.
+    old = f"{d}/old"; open(old, "wb").write(unseal(led))
+    t = Term("--ledger", old); t.shell().send("cat notes/keep.txt\r"); check("an older, unsealed ledger still opens", t.shows("a green pear"), t.text)
+    t.send("write notes/more.txt and a plum\r").send("cat notes/more.txt\r"); t.shows("and a plum", times=2); t.end()
+    check("and is sealed at the next save", open(old, "rb").read()[:8] == b"HEMESEAL" and b"and a plum" in unseal(old))
+    # Without its key, or with another one, nothing is written over it.
+    before = open(led, "rb").read(); kept = open(led + ".key", "rb").read()
+    open(led + ".key", "wb").write(os.urandom(32)); os.chmod(led + ".key", 0o600)
+    t = Term("--ledger", led); code = t.wait(); said = t.raw.decode("utf-8", "replace")
+    check("another key: a clear sentence, and it stops", code == 5 and "can't be opened" in said and "join your circle" in said and "--start-over" in said, said)
+    check("and the ledger is untouched", open(led, "rb").read() == before)
+    os.remove(led + ".key"); t = Term("--ledger", led); code = t.wait(); said = t.raw.decode("utf-8", "replace")
+    check("a lost key: a clear sentence, and it stops", code == 5 and "key that opens them is gone" in said and "another of your devices" in said, said)
+    check("and the ledger is untouched, and no new key is made", open(led, "rb").read() == before and not os.path.exists(led + ".key"))
+    bent = bytearray(before); bent[len(bent) // 2] ^= 1; open(led, "wb").write(bent); open(led + ".key", "wb").write(kept)
+    t = Term("--ledger", led); code = t.wait(); check("one changed bit: the same, and untouched", code == 5 and open(led, "rb").read() == bent, t.raw)
+    open(led, "wb").write(before)
+    t = Term("--ledger", led); t.shell().send("cat notes/keep.txt\r"); check("with its own key back it opens again", t.shows("a green pear"), t.text); t.end()
+    # The way back: set aside, never deleted, and a new ledger with a new key.
+    os.remove(led + ".key"); before = open(led, "rb").read()
+    t = Term("--ledger", led, "--start-over"); check("starting over begins anew", t.shows(SCREEN["start"]), t.text); t.end()
+    aside = [f for f in os.listdir(d) if f.startswith("sealed.locked-") and not f.endswith(".key")]
+    check("and keeps the locked one beside it", len(aside) == 1 and open(f"{d}/{aside[0]}", "rb").read() == before, os.listdir(d))
+    check("the new one is sealed with a new key", open(led, "rb").read()[:8] == b"HEMESEAL" and open(led + ".key", "rb").read() != kept and unseal(led))
+    t = Term("--ledger", f"{d}/fine", "--start-over"); t.ready(); check("when it opens, nothing is set aside", "nothing was set aside" in t.raw.decode("utf-8", "replace")); t.end()
 def real_model():
     m = script("model.sh", """p=$(cat)
 case "$p" in *"Contents you asked for"*) echo 'WRITE notes/short.txt | three ideas'; echo 'REMOVE notes/ideas.txt'; echo DONE;; *) echo 'Sure, let me look.'; echo 'READ notes/ideas.txt';; esac
@@ -375,7 +416,7 @@ def quiet():
 def guarded(f):
     try: f()
     except Exception: check(f.__name__, False, traceback.format_exc())
-threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_model, real_broken_model, real_log, real_strain, real_reminder, start, keys, ends, link, names, net, net_stub, net_slow, model, helpers, helper_words, old_system, helper_hangs, microphone, speaker, bell, quiet)]
+threads = [threading.Thread(target=guarded, args=(f,)) for f in (real_ledger, real_sealed, real_model, real_broken_model, real_log, real_strain, real_reminder, start, keys, ends, link, names, net, net_stub, net_slow, model, helpers, helper_words, old_system, helper_hangs, microphone, speaker, bell, quiet)]
 for t in threads: t.start()
 for t in threads: t.join()
 shutil.rmtree(d, ignore_errors=True); print("failed:", bad); sys.exit(bad > 0)

@@ -91,6 +91,15 @@ bool kernel_parts(kernel_t*, uint32_t* len);      /* what is on the screen, for 
 bool kernel_open(kernel_t*, uint32_t* len);       /* the same, after WANT_OPEN */
 bool kernel_rang(kernel_t*, const char* text);    /* "done KEY AT", "later KEY AT", "rang KEY AT", "why" or "no" */
 uint8_t* kernel_at(kernel_t*, uint32_t p);
+/* Sealed at rest, and updates: docs/DESIGN.md. These work before kernel_start too. `how`: 1 the key
+   is in a file beside the ledger, 2 it comes from a password. *n is 0 when sealing failed. */
+enum { SEAL_HEAD = 42, SEAL_MORE = 128, SEAL_FILE = 1, SEAL_PASSWORD = 2 }; /* MORE: room beyond the ledger for what sealing adds */
+bool kernel_seal(kernel_t*, const uint8_t key[32], uint32_t how, const uint8_t salt[16], const uint8_t fresh[16], const void* plain, size_t len, uint8_t* out, size_t cap, size_t* n);
+bool kernel_unseal(kernel_t*, const uint8_t key[32], const void* file, size_t len, uint8_t* out, size_t cap, bool* opened, size_t* n);
+bool kernel_password_key(kernel_t*, const void* password, size_t len, const uint8_t salt[16], uint8_t key[32], bool* done);
+bool kernel_signed(kernel_t*, const uint8_t key[32], const void* text, size_t len, const uint8_t signature[64], bool* good);
+bool kernel_sha256(kernel_t*, const void* data, size_t len, uint8_t out[32]);
+static inline bool sealed_ledger(const uint8_t* b, size_t n) { return n >= 8 && !memcmp(b, "HEMESEAL", 8); }
 
 /* Text helpers. */
 size_t str_len(const char*);

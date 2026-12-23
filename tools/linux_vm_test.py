@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boots the Linux images in QEMU and uses them as a person would.
-linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, arm64 or pi
+linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, arm64 or pi
 arm64 and pi start themselves again in the build container, which has QEMU for ARM; the others use KVM.
 Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
 Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
@@ -264,6 +264,25 @@ def phone(name, out):
         m.tap(*at(0.25, 0.7 + 0.05 * 1.5)); d = m.settle("4-typed"); check("its keys type", 0.0001 < changed(c, d) < 0.5, f"{changed(c, d):.2%}")
     finally: m.stop()
 
+def locked(name, out):
+    """Sealed at rest on a machine that is only Heme: the file lock asks for a password."""
+    m = Machine("bios", out, "console=ttyS0", touch=False); m.setting("lock", "password\n")
+    try:
+        m.start(); check("it asks for a new password", m.wait("HEME asks: Choose a password", 60)); m.settle("1-choose")
+        m.type("pear tree\n"); check("and for the same once more", m.wait("HEME asks: Type the same password", 10)); m.type("pear tree\n")
+        r = m.wait(r"ledger (\w+), (\d+) bytes, sealed", 60); check("then Heme starts", r and m.wait("picture up", 60), r and r[0])
+        time.sleep(2); m.press("ret"); m.type("write notes/keep.txt remember me\n"); m.settle("2-typed"); m.press("ret"); m.type("off\n"); m.ended()
+        ledger, clean = m.files(); check("the ledger on the disk is sealed with the password", ledger[:8] == b"HEMESEAL" and ledger[9] == 2 and b"remember me" not in ledger, ledger[:12])
+        check("and no key lies beside it", m.files("ledger.key")[0] == b"")
+        m.start(); check("the next start asks for it", m.wait("HEME asks: This Heme is locked", 60)); m.type("apple tree\n")
+        check("a wrong one is refused", m.wait("HEME asks: That is not the password", 30)); m.settle("3-wrong"); m.type("pear tree\n")
+        r = m.wait(r"ledger (\w+), (\d+) bytes", 60); check("the right one opens it", r and r[1] == "restored", r and r[0])
+        m.wait("picture up", 60); time.sleep(2); m.ask("system_powerdown"); m.ended(); check("and it is written sealed again", m.files()[0][:8] == b"HEMESEAL")
+        m.start(); m.wait("HEME asks: This Heme is locked", 60); m.press("esc")
+        r = m.wait(r"set aside as (\S+)", 30); check("Esc sets it aside, kept whole", r and m.files(os.path.basename(r[1]))[0][:8] == b"HEMESEAL", r and r[0])
+        check("and asks for a new password for a new start", m.wait("HEME asks: Choose a password", 30))
+    finally: m.stop()
+
 def guest(name, out):
     m = Machine(name, out)
     try:
@@ -280,5 +299,5 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
         sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
-    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest}.get(name, whole)(name, out)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked}.get(name, whole)(name, out)
     print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

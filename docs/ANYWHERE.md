@@ -96,6 +96,13 @@ first burst of 600 frames and 8 MB. Who passes one is disconnected and may come 
 Sizes and times say something: a key press and a large file look different. The room name lets someone into the room to listen to sealed frames or to
 disturb. It doesn't open them. Our Worker stores nothing and logs nothing. What Cloudflare notes about its own network is up to Cloudflare.
 
+## What the page keeps on the device
+
+The page keeps its ledger in the browser, sealed with a WebCrypto key that can't be exported and lives in IndexedDB. A copy of
+`localStorage` alone gives nothing; a copy of the whole browser profile does. If the key is gone (site data partly cleared), the page
+says so, writes nothing, and offers "Start over here", which keeps the locked copy under another name. Over plain `http` from
+another address browsers give no WebCrypto, and the ledger stays as before.
+
 ## The page is the weak spot
 
 The hub can't read your circle. The **page** can, because it is Heme itself. If the server that gives you the page turns bad, or somebody breaks into it, it can hand you a

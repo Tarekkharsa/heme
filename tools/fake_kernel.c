@@ -24,6 +24,7 @@ u32 EXPORT(blood_alloc)(u32 n, u32 align) {
 }
 void EXPORT(blood_free)(u32 p, u32 n) { if (p + n == top) top = p; }
 
+#include "fake_seal.h"
 enum { CAP = 1 << 20 };
 static u8 log[CAP]; static u32 len; static int dirty, drew;
 static char line[4096]; static u32 line_len;

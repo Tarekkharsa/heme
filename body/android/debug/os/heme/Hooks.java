@@ -29,6 +29,24 @@ final class Hooks {
         if (sound != null) core.post(() -> core.microphone = c -> new Tape(c, new File(screen.getContext().getFilesDir(), sound)));
         if (i.hasExtra("press")) press(screen, i.getStringExtra("press"));
         if (i.hasExtra("words")) watch(core, new File(screen.getContext().getFilesDir(), "screen.txt"));
+        if (i.getBooleanExtra("opened", false)) opened(screen.getContext().getFilesDir());
+        if (i.getBooleanExtra("forget", false)) forget();
+    }
+
+    /** What the sealed ledger holds, beside it as ledger.opened, or "locked" when it can't be opened. */
+    private static void opened(File dir) {
+        try (FileInputStream in = new FileInputStream(new File(dir, "ledger")); FileOutputStream out = new FileOutputStream(new File(dir, "ledger.opened"))) {
+            byte[] b = new byte[in.available() + 1 << 16]; int n = 0;
+            for (int r; (r = in.read(b, n, b.length - n)) > 0; ) { n += r; if (n == b.length) b = java.util.Arrays.copyOf(b, b.length * 2); }
+            byte[] plain = Seal.open(java.util.Arrays.copyOf(b, n));
+            out.write(plain == null ? "locked".getBytes(StandardCharsets.US_ASCII) : plain);
+            Log.i(Core.TAG, "HEME opened " + (plain == null ? -1 : plain.length));
+        } catch (IOException e) { Log.i(Core.TAG, "HEME opened: " + e); }
+    }
+    /** The key goes, as when a phone's Keystore was reset. */
+    private static void forget() {
+        try { java.security.KeyStore k = java.security.KeyStore.getInstance("AndroidKeyStore"); k.load(null); k.deleteEntry("heme-ledger"); Log.i(Core.TAG, "HEME forgot the key"); }
+        catch (Exception e) { Log.i(Core.TAG, "HEME forget: " + e); }
     }
 
     /** A file in place of the microphone, as fast as a voice. The real one stays closed. */

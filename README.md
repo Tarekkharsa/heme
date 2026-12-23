@@ -128,7 +128,7 @@ The last one puts eleven devices of every kind this computer can hold into one c
 - **Not tried yet:** any real phone, watch, graphics card, Wi-Fi or microphone; a PC of a person; Firefox and Safari; an installation on a real disk.
 - **Not reviewed:** the protocols and Blood's cryptography. A hub can't read your circle, but it can hold messages back.
 - **Not finished:** letters of Devanagari aren't joined.
-- The ledger isn't encrypted on the disk. The images aren't signed for Secure Boot. Blood itself is an early pre-release.
+- The ledger is sealed on the disk except on bare metal; on a Linux desktop its key lies beside it ([sealed at rest](docs/DESIGN.md#sealed-at-rest)). The images aren't signed for Secure Boot. Blood itself is an early pre-release.
 
 ## Thanks
 

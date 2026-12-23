@@ -89,6 +89,7 @@ __attribute__((no_builtin)) int memcmp(const void* x, const void* y, size_t n) {
 #endif
 
 static w2c_heme inst;
+static bool made;
 static kernel_t* cur;
 static jump_t back;
 static wasm_rt_funcref_t table[64];
@@ -139,7 +140,7 @@ static void fresh(kernel_t* k) {
   memset(&inst, 0, sizeof inst);
   wasm2c_heme_instantiate(&inst);
   w2c_heme_0x5F_wasm_call_ctors(&inst);
-  k->px = 0; k->px_len = 0;
+  k->px = 0; k->px_len = 0; made = true;
 }
 
 bool kernel_selftest(kernel_t* k, uint64_t* out) {
@@ -296,6 +297,60 @@ bool kernel_save(kernel_t* k) {
   if (n > k->buf_cap || n > k->saved_cap) return true; /* too big to keep: the last good one stays */
   memcpy(k->saved, inst.w2c_memory.data + k->buf, n);
   k->saved_len = n;
+  return true;
+}
+
+/* Sealing and checking need no running Heme, so before the first start a kernel is made for them. */
+static void ready(kernel_t* k) { if (!made) fresh(k); }
+static void take(uint32_t p, uint32_t n) { w2c_heme_blood_free(&inst, p, n < 16 ? 16 : n); }
+bool kernel_seal(kernel_t* k, const uint8_t key[32], uint32_t how, const uint8_t salt[16], const uint8_t fresh_[16], const void* plain, size_t len, uint8_t* out, size_t cap, size_t* n) {
+  GUARD(k); ready(k); *n = 0;
+  if (len > LEDGER_MAX || cap < len + SEAL_MORE) return true;
+  uint32_t a = give(key, 32), b = give(salt, 16), c = give(fresh_, 16), d = give(plain, (uint32_t)len), room = (uint32_t)len + SEAL_MORE;
+  uint32_t o = w2c_heme_blood_alloc(&inst, room, 16); if (!o) wasm_rt_trap(WASM_RT_TRAP_OOB);
+  uint32_t got = w2c_heme_heme_seal(&inst, a, 32, how, b, 16, c, 16, d, (uint32_t)len, o, room);
+  memset(inst.w2c_memory.data + a, 0, 32);
+  if (got && got <= cap) { memcpy(out, inst.w2c_memory.data + o, got); *n = got; }
+  take(o, room); take(d, (uint32_t)len); take(c, 16); take(b, 16); take(a, 32);
+  return true;
+}
+bool kernel_unseal(kernel_t* k, const uint8_t key[32], const void* file, size_t len, uint8_t* out, size_t cap, bool* opened, size_t* n) {
+  GUARD(k); ready(k); *opened = false; *n = 0;
+  if (len > LEDGER_MAX + SEAL_MORE || cap > LEDGER_MAX) return true;
+  uint32_t a = give(key, 32), b = give(file, (uint32_t)len), room = (uint32_t)cap;
+  uint32_t o = w2c_heme_blood_alloc(&inst, room < 16 ? 16 : room, 16); if (!o) wasm_rt_trap(WASM_RT_TRAP_OOB);
+  uint32_t got = w2c_heme_heme_unseal(&inst, a, 32, b, (uint32_t)len, o, room);
+  memset(inst.w2c_memory.data + a, 0, 32);
+  if (got) { memcpy(out, inst.w2c_memory.data + o, got - 1); *n = got - 1; *opened = true; }
+  memset(inst.w2c_memory.data + o, 0, room); /* the next kernel must not find it lying about */
+  take(o, room); take(b, (uint32_t)len); take(a, 32);
+  return true;
+}
+bool kernel_password_key(kernel_t* k, const void* password, size_t len, const uint8_t salt[16], uint8_t key[32], bool* done) {
+  GUARD(k); ready(k); *done = false;
+  if (!len || len > 1024) return true;
+  uint32_t a = give(password, (uint32_t)len), b = give(salt, 16), o = give(key, 32);
+  *done = w2c_heme_heme_password_key(&inst, a, (uint32_t)len, b, 16, o, 32) == 1;
+  if (*done) memcpy(key, inst.w2c_memory.data + o, 32);
+  memset(inst.w2c_memory.data + a, 0, len); memset(inst.w2c_memory.data + o, 0, 32);
+  take(o, 32); take(b, 16); take(a, (uint32_t)len);
+  return true;
+}
+bool kernel_signed(kernel_t* k, const uint8_t key[32], const void* text, size_t len, const uint8_t signature[64], bool* good) {
+  GUARD(k); ready(k); *good = false;
+  if (len > LEDGER_MAX) return true;
+  uint32_t a = give(key, 32), b = give(text, (uint32_t)len), c = give(signature, 64);
+  *good = w2c_heme_heme_signed(&inst, a, 32, b, (uint32_t)len, c, 64) == 1;
+  take(c, 64); take(b, (uint32_t)len); take(a, 32);
+  return true;
+}
+bool kernel_sha256(kernel_t* k, const void* data, size_t len, uint8_t out[32]) {
+  GUARD(k); ready(k);
+  if (len > 0xF0000000u) wasm_rt_trap(WASM_RT_TRAP_OOB);
+  uint32_t a = give(data, (uint32_t)len), o = give(out, 32);
+  w2c_heme_heme_sha256(&inst, a, (uint32_t)len, o, 32);
+  memcpy(out, inst.w2c_memory.data + o, 32);
+  take(o, 32); take(a, (uint32_t)len);
   return true;
 }
 

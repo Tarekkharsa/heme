@@ -35,7 +35,11 @@ class HostCase: XCTestCase {
         h.settle()
         return h
     }
-    func ledger() throws -> Data { try Data(contentsOf: folder.appendingPathComponent("ledger")) }
+    /// What the ledger holds, opened where a Mac has sealed it.
+    func ledger() throws -> Data {
+        let raw = try Data(contentsOf: folder.appendingPathComponent("ledger"))
+        return Seal.sealed(raw) ? try XCTUnwrap(Seal.open(raw)) : raw
+    }
     func until(_ what: String, within seconds: Double = 10, _ yes: () throws -> Bool) rethrows {
         let end = Date() + seconds
         while Date() < end { if try yes() { return }; RunLoop.current.run(until: Date() + 0.05) }
@@ -178,6 +182,68 @@ final class DeskTests: HostCase {
 }
 
 /// The link and web requests against tools/fake_hub.mjs.
+#if os(macOS)
+/// Sealed at rest on a Mac, with a Keychain item of its own: never the key of the Heme in use.
+final class SealTests: HostCase {
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        Seal.service = "Heme ledger test"
+        Seal.forget()
+        guard Seal.canKeep else { throw XCTSkip("this build may not use the Keychain, so the ledger stays as before") }
+    }
+    override func tearDown() { super.tearDown(); Seal.forget(); Seal.service = "Heme ledger" }
+    private func raw() throws -> Data { try Data(contentsOf: folder.appendingPathComponent("ledger")) }
+
+    func testSealedOnTheDisk() throws {
+        let l = try Ledger(folder: folder)
+        l.keep(Data("a green pear".utf8)); l.flush()
+        XCTAssertTrue(try raw().starts(with: Seal.magic))
+        XCTAssertNil(try raw().range(of: Data("green pear".utf8)))
+        XCTAssertEqual(try Ledger(folder: folder).read(), Data("a green pear".utf8))
+    }
+
+    func testOlderLedgerOpensAndIsSealedAtTheNextSave() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("plain from before".utf8).write(to: folder.appendingPathComponent("ledger"))
+        let l = try Ledger(folder: folder)
+        XCTAssertEqual(try l.read(), Data("plain from before".utf8))
+        l.keep(Data("plain from before".utf8)); l.flush()
+        XCTAssertTrue(try raw().starts(with: Seal.magic))
+        XCTAssertEqual(try ledger(), Data("plain from before".utf8))
+    }
+
+    /// The key is gone: the ledger is left whole, the person is told why and how to get back, and
+    /// starting over keeps the locked one beside.
+    func testKeyGone() throws {
+        let l = try Ledger(folder: folder)
+        l.keep(Data("a green pear".utf8)); l.flush()
+        let before = try raw()
+        Seal.forget()
+        XCTAssertThrowsError(try l.read()) { XCTAssertEqual($0 as? Ledger.Trouble, .shut) }
+        l.keep(Data("something new".utf8)); l.flush()
+        XCTAssertEqual(try raw(), before, "written over")
+
+        var why = ""
+        let h = KernelHost(.init(ledger: try Ledger(folder: folder), name: "test", powers: 0))
+        host = h
+        h.shut = { why = $0 }
+        h.resize(Glass(width: 500, height: 600, density: 2, want: 10))
+        h.show()
+        until("the reason") { !why.isEmpty }
+        XCTAssertTrue(why.contains("join your circle from another of your devices"), why)
+        XCTAssertFalse(h.state.running)
+        XCTAssertEqual(try raw(), before)
+
+        h.startOver()
+        let names = { (try? FileManager.default.contentsOfDirectory(atPath: self.folder.path)) ?? [] }
+        until("the locked one set aside") { names().contains { $0.hasPrefix("ledger.locked-") } }
+        let aside = try XCTUnwrap(names().first { $0.hasPrefix("ledger.locked-") })
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(aside)), before)
+        if (try? given("HEME_SELFTEST")) != nil { until("a new start") { h.state.running } }
+    }
+}
+#endif
+
 final class NetTests: HostCase {
     private var links: [HubLink] = []
     override func tearDown() { links.forEach { $0.close() }; links = []; super.tearDown() }

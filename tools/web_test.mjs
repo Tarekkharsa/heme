@@ -49,7 +49,7 @@ async function openPage(browserContextId, address) {
     shot: async n => fs.writeFileSync(`${root}/out/shots/web-${n}.png`, Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')),
     type: async s => { for (const c of s) { const [key, code] = c === '\n' ? ['Enter', 'Enter'] : [c, '']; await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, text: c === '\n' ? '\r' : c }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code }) } await sleep(100) },
     view: (width, height, deviceScaleFactor, mobile) => Promise.all([send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile }), send('Emulation.setTouchEmulationEnabled', { enabled: mobile })]),
-    kept: async () => await p.js(`atob(localStorage.heme || '')`) ?? '',
+    kept: async () => await p.js(`window.heme?.kept ? heme.kept() : atob(localStorage.heme || '')`) ?? '', // opened, if sealed
     tap: async (x, y) => { await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) },
     go: async to => { await send('Page.navigate', { url: to }); await p.ready() },
     reload: async () => { await p.js('window.old = true'); await send('Page.reload'); await p.ready() },
@@ -220,8 +220,28 @@ async function served() {
   await q.order('unlock'); check('and the lock proves nothing', (await q.log('^unlocked 0')).length === 1)
   await q.order('job do'); check('a browser has no helpers', (await q.log('^job 1 0 .*no helper')).length === 1)
   check('over plain http nothing keeps the screen awake', await q.js(`'wakeLock' in navigator`) === false)
-  await Promise.all([trusted(home.replace('heme.test', 'localhost')), calls(home.replace('heme.test', 'localhost')), leaves(home), told(home)])
+  await Promise.all([trusted(home.replace('heme.test', 'localhost')), sealedPage(home.replace('heme.test', '127.0.0.1')), calls(home.replace('heme.test', 'localhost')), leaves(home), told(home)])
   hub.close(); other.close()
+}
+// Sealed at rest (docs/DESIGN.md), which needs a secure context too. /closed is a page of the same site without Heme.
+async function sealedPage(local) {
+  const p = await openPage(await context(), local); await p.log('^load')
+  await until(async () => (await p.js('localStorage.heme') ?? '').startsWith('HEMESEAL1:'))
+  const stored = await p.js('localStorage.heme') ?? ''
+  check('on a secure page the ledger is sealed', stored.startsWith('HEMESEAL1:') && !atob(stored.slice(10)).includes('load '), stored.slice(0, 40))
+  const key = `(async () => { const db = await new Promise(r => { const q = indexedDB.open('heme'); q.onsuccess = () => r(q.result) }); const k = await new Promise(r => { const q = db.transaction('keys').objectStore('keys').get('ledger'); q.onsuccess = () => r(q.result) }); db.close(); try { await crypto.subtle.exportKey('raw', k); return 'it came out' } catch { return k.extractable === false && k.algorithm.name === 'AES-GCM' && k.algorithm.length === 256 } })()`
+  check('with a key the page can use but never take out', await p.js(key) === true, await p.js(key))
+  const away = async f => { await p.go(local + 'closed'); await p.js(f); await p.send('Page.navigate', { url: local }); await p.ready() }
+  await away(`localStorage.heme = btoa('note an old ledger\\n'); localStorage.removeItem('heme-owner')`)
+  check('an older, unsealed ledger opens', (await p.log('^note an old ledger')).length === 1, await p.kept())
+  check('and is sealed at the next save', await until(async () => (await p.js('localStorage.heme') ?? '').startsWith('HEMESEAL1:') && (await p.kept()).includes('note an old ledger')))
+  await away(`new Promise(r => { const q = indexedDB.deleteDatabase('heme'); q.onsuccess = q.onerror = r })`)
+  const locked = await p.js('localStorage.heme')
+  check('without its key: a clear sentence', await until(async () => /key that opens them is gone/.test(await p.notice()) && /another of your devices/.test(await p.notice())), await p.notice()); await p.shot('sealed-no-key')
+  await sleep(1500); check('and nothing is written over it', await p.js('localStorage.heme') === locked && await p.js('running') === false)
+  await p.js(`document.getElementById('over').click()`)
+  check('starting over keeps it aside', await until(async () => !(await p.notice()) && await p.js(`Object.keys(localStorage).some(k => k.startsWith('heme-locked-') && localStorage[k] === ${JSON.stringify(locked)})`)))
+  check('and begins a new one, sealed with a new key', await until(async () => (await p.js('localStorage.heme') ?? '') !== locked && (await p.js('localStorage.heme') ?? '').startsWith('HEMESEAL1:') && (await p.kept()).startsWith('boot')), await p.kept())
 }
 // The things that need a secure context: https, or this machine.
 async function trusted(local) {

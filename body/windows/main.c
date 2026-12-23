@@ -384,7 +384,7 @@ __attribute__((used)) void start(void) {
   command_option(L"--hands", hands_command); command_option(L"--needs", needs_command);
   places(path);
   if (!alone(link, by_browser)) ExitProcess(0);
-  if (!restore()) { explain(L"The ledger can't be opened. It may belong to another Windows user or another computer. It is left as it is; use --ledger FILE to start with another one."); ExitProcess(4); }
+  if (!restore()) { explain(L"The ledger can't be opened. It may belong to another Windows user or another computer. It is left as it is. To get your things back, start with another file (--ledger FILE) and join your circle from another of your devices: everything comes back from there."); ExitProcess(4); }
   CoInitializeEx(0, COINIT_APARTMENTTHREADED);
   net_start();
   HANDLE token; DWORD raised = 0, level = 0, n = 0; /* an administrator's hands would be too strong for a phone */

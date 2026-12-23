@@ -49,6 +49,8 @@ final class KernelHost: NSObject {
     var parts: ((Parts) -> Void)?
     var off: (() -> Void)?
     var stopped: ((String) -> Void)?
+    /// The ledger is sealed and can't be opened. `startOver` is the way on.
+    var shut: ((String) -> Void)?
     /// Whether there is a call, or something said or heard: the device should not fall asleep then.
     var talks: ((Bool) -> Void)?
     /// How large the person wants the letters, 0 to 2: the glass is then measured again.
@@ -192,6 +194,14 @@ final class KernelHost: NSObject {
             host.stir()
         }
     }
+    /// Puts the locked ledger aside and begins anew.
+    func startOver() {
+        post { host in
+            do { try host.setup.ledger.startOver() } catch { return host.surrender("The locked ledger can't be put aside: \(error.localizedDescription)") }
+            host.life = 0; host.gone = false; host.running = false; host.begin(false)
+        }
+    }
+
     func show() {
         post { host in
             host.shown = true; host.redraw = true
@@ -280,6 +290,9 @@ final class KernelHost: NSObject {
                 guard saved.count <= LEDGER_MAX else { return surrender("The ledger is larger than Heme can read.") }
                 saved.withUnsafeBytes { if let from = $0.baseAddress { k.pointee.saved.update(from: from.assumingMemoryBound(to: UInt8.self), count: saved.count) } }
                 k.pointee.saved_len = saved.count
+            } catch Ledger.Trouble.shut {
+                quiet(); running = false; gone = true; pace(nil)
+                return DispatchQueue.main.async { [self] in shut?("Your things here are locked, and the key that opens them is gone. They are left as they are. To get them back, start over here and join your circle from another of your devices: everything comes back from there.") }
             } catch { return surrender("The ledger can't be read while the device is locked. Open Heme again.") }
         }
         k.pointee.seeded = withUnsafeMutableBytes(of: &k.pointee.seed) { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) == errSecSuccess }

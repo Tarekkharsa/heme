@@ -3,6 +3,7 @@
 #include "sys.h"
 #include "battery.h"
 #include "strain.h"
+#include "keep.h"
 
 #if defined(__x86_64__)
 __asm__(".globl _start\n_start:\nmov %rsp,%rdi\nand $-16,%rsp\ncall start_c\n");
@@ -14,7 +15,7 @@ __asm__(".globl _start\n_start:\nmv a0,sp\nandi sp,sp,-16\ncall start_c\n");
 
 kernel_t K;
 char** env;
-static char ledger[600], partial[610];
+static char ledger[600];
 static uint32_t old_tio[16];
 static bool raw, quiet;
 static int log_to = -1;
@@ -96,13 +97,37 @@ static int64_t offset(void) {
 }
 static uint64_t local_ms(void) { return clock_ms(0) + offset() * 1000; }
 
-static bool store(void) {
-  long fd = SYS(openat, CWD, partial, O_WR | O_CREAT_ | O_TRUNC_ | O_CLOEXEC_, 0600);
+/* The ledger is sealed on the disk, with its key in a file beside it: body/rt/keep.h. */
+static keep_t keep;
+static size_t disk_read(const char* path, void* to, size_t cap) {
+  long fd = SYS(openat, CWD, path, O_CLOEXEC_, 0); size_t n = 0;
+  if (fd < 0) return fd == -2 ? 0 : KEEP_CANT; /* only "there is none" is no ledger */
+  while (n < cap) { long r = SYS(read, fd, (char*)to + n, cap - n, 0); if (r == INTR) continue; if (r < 0) { n = KEEP_CANT; break; } if (!r) break; n += r; }
+  SYS(close, fd, 0, 0, 0);
+  return n;
+}
+static bool disk_put(const char* path, const void* b, size_t len) {
+  char part[640], dir[640]; put_str(put_str(part, path), ".new");
+  long fd = SYS(openat, CWD, part, O_WR | O_CREAT_ | O_TRUNC_ | O_CLOEXEC_, 0600);
   if (fd < 0) return false;
   size_t at = 0;
-  while (at < K.saved_len) { long r = SYS(write, fd, K.saved + at, K.saved_len - at, 0); if (r <= 0) { SYS(close, fd, 0, 0, 0); return false; } at += r; }
-  SYS(fsync, fd, 0, 0, 0); SYS(close, fd, 0, 0, 0);
-  return sys6(S_renameat, CWD, (long)partial, CWD, (long)ledger, 0, 0) >= 0;
+  while (at < len) { long r = SYS(write, fd, (const char*)b + at, len - at, 0); if (r == INTR) continue; if (r <= 0) { SYS(close, fd, 0, 0, 0); return false; } at += r; }
+  bool good = SYS(fsync, fd, 0, 0, 0) == 0; good = SYS(close, fd, 0, 0, 0) == 0 && good;
+  if (!good || sys6(S_renameat, CWD, (long)part, CWD, (long)path, 0, 0) < 0) return false;
+  size_t n = str_len(path); while (n && path[n - 1] != '/') n--; /* the folder, so that the new name is kept too */
+  if (!n) put_str(dir, "."); else { n = n > 1 ? n - 1 : 1; memcpy(dir, path, n); dir[n] = 0; }
+  if ((fd = SYS(openat, CWD, dir, O_CLOEXEC_, 0)) >= 0) { SYS(fsync, fd, 0, 0, 0); SYS(close, fd, 0, 0, 0); }
+  return true;
+}
+static bool store(void) { return keep_store(&keep, &K); }
+/* Never deleted: with the key that fits, or the old one back, it opens again. */
+static bool set_aside(const char* why) {
+  char to[700], key_to[720]; int64_t t[2]; SYS(clock, 0, t, 0, 0);
+  put_num(put_str(put_str(to, ledger), why), (uint64_t)t[0]); put_str(put_str(key_to, to), ".key");
+  if (sys6(S_renameat, CWD, (long)ledger, CWD, (long)to, 0, 0) < 0) return false;
+  if (why[1] == 'l') { sys6(S_renameat, CWD, (long)keep.key_path, CWD, (long)key_to, 0, 0); say("Set aside as "); say(to); say("\n"); }
+  event("the ledger was set aside as", to);
+  return true;
 }
 
 /* Fresh randomness for every start: a restarted kernel must not repeat what it used before. */
@@ -130,7 +155,8 @@ static void take_secret(char* s) { size_t n = str_len(s); if (n < sizeof invitat
 
 static const char help[] =
   "heme [OPTIONS]\n\n"
-  "  --ledger FILE    where everything is kept (~/.heme/ledger)\n"
+  "  --ledger FILE    where everything is kept (~/.heme/ledger), sealed with the key in FILE.key\n"
+  "  --start-over     when the ledger can't be opened: set it aside and begin a new one\n"
   "  --model COMMAND  answers the agent: reads a prompt, writes a reply\n"
   "  --hub HOST:PORT  the hub for a circle started here\n"
   "  --net COMMAND    the program that fetches web pages, called like curl (curl, if it is found)\n"
@@ -184,7 +210,7 @@ static bool helper(const char* option, const char* command) {
 
 __attribute__((used)) void start_c(long* sp) {
   long argc = sp[0]; char** argv = (char**)(sp + 1); env = argv + argc + 1;
-  const char *path = 0, *net = 0, *log = 0, *companion = 0; bool test = false, no_net = false;
+  const char *path = 0, *net = 0, *log = 0, *companion = 0; bool test = false, no_net = false, over = false;
   char** secret = find("HEME_JOIN");
   if (secret) { take_secret(*secret + 10); do secret[0] = secret[1]; while (*secret++); }
   for (long i = 1; i < argc; i++) {
@@ -197,6 +223,7 @@ __attribute__((used)) void start_c(long* sp) {
     else if (same(argv[i], "--no-net")) no_net = true;
     else if (same(argv[i], "--hub") && more) { K.hub = argv[++i]; if (!host_port(K.hub)) { say("--hub needs HOST:PORT\n"); quit(2); } }
     else if (same(argv[i], "--quiet")) quiet = true;
+    else if (same(argv[i], "--start-over")) over = true;
     else if (same(argv[i], "--companion") && more) {
       char* p = argv[++i];
       if (!program_set(EARS, p, "ears") || !program_set(VOICE, p, "voice") || !program_set(HANDS, p, "")) { say("--companion: there is no program "); say(p); say("\n"); quit(2); }
@@ -224,7 +251,6 @@ __attribute__((used)) void start_c(long* sp) {
     const char* home = getvar("HOME"); if (!home || str_len(home) > 500) home = ".";
     char* o = put_str(put_str(ledger, home), "/.heme"); SYS(mkdirat, CWD, ledger, 0700, 0); put_str(o, "/ledger");
   }
-  put_str(put_str(partial, ledger), ".new");
   if (!quiet && SYS(ioctl, 0, 0x5401, old_tio, 0) < 0) { say("heme needs a terminal, or --quiet\n"); quit(1); }
   if (!alone()) { static const char no[] = "Heme is already running with this ledger: "; if (quiet) event(no, ledger); else { say(no); say(ledger); say("\n"); } quit(4); }
   if (log) {
@@ -233,12 +259,23 @@ __attribute__((used)) void start_c(long* sp) {
   }
   on_signal(SIGPIPE_, (void (*)(int))1); /* a child or a hub that hung up is an ordinary error */
   uint64_t stops = 1 << (1 - 1) | 1 << (2 - 1) | 1 << (15 - 1);
+  keep_init(&keep, ledger); keep.read = disk_read; keep.put = disk_put; keep.random = randomness;
+  keep.room_cap = LEDGER_MAX + SEAL_MORE; keep.room = map(keep.room_cap);
+  if (!keep.room) { say("not enough memory\n"); quit(1); }
+  int was = keep_open(&keep, &K);
+  if (was >= KEEP_NO_KEY && over && was != KEEP_UNREADABLE && set_aside(".locked-")) { event("the ledger that can't be opened was set aside, starting a new one", ""); was = keep_open(&keep, &K); }
+  else if (over && was < KEEP_NO_KEY) { say("Your things here open as they are, so nothing was set aside.\n"); }
+  if (was >= KEEP_NO_KEY) {
+    if (quiet) event(keep_why(was), ledger); else { say(keep_why(was)); say("\n  "); say(ledger); say("\n"); }
+    if (was != KEEP_STRANGE && was != KEEP_UNREADABLE) say("To start over: heme --start-over\n");
+    quit(5);
+  }
   if (quiet) SYS(sigprocmask, 0, &stops, 0, 8); /* asked for in the loop, so the ledger is written first */
   else terminal();
   size(&K.cols, &K.rows);
-  K.saved_len = slurp(ledger, K.saved, K.saved_cap);
   uint32_t result = 0; dial_due = true;
   ok(born(false, &result));
+  if (result == 2) set_aside(".damaged-"); /* the kernel begins anew, and the old one is kept */
   if (invitation[0]) { ok(kernel_join(&K, invitation)); memset(invitation, 0, sizeof invitation); }
   event("started with ledger", ledger);
   uint64_t t0 = clock_ms(1), ticked = 0, battery_at = 0, strain_at = 0; uint32_t rest = 0;

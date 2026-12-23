@@ -257,6 +257,24 @@ def leaving():
     with Session() as s:
         r = subprocess.run([f"{OUT}/heme-session-fake", "--ledger", s.ledger], env=s.env, capture_output=True, text=True); check("two at once can't share a ledger", r.returncode == 4, r)
 
+def sealed():
+    """Sealed at rest (docs/DESIGN.md). The fake kernel seals in plain view, so its lines can still be read."""
+    d = tempfile.mkdtemp(prefix="heme-sealed-", dir="/tmp"); led = f"{d}/ledger"
+    open(led, "w").write("zone 1500\nnote an old ledger\n")
+    with Session("--ledger", led) as s:
+        s.ledger = led; check("an older, unsealed ledger opens", s.saw(r"^note an old ledger")); check("and leaves well", s.end() == 0, s.said)
+    raw = open(led, "rb").read(); key = os.stat(led + ".key")
+    check("and is sealed at the next save, with a key for this user alone", raw[:8] == b"HEMESEAL" and b"an old ledger" in raw and key.st_size == 32 and key.st_mode & 0o777 == 0o600, (raw[:12], oct(key.st_mode)))
+    open(led + ".key", "wb").write(os.urandom(32))
+    with Session("--ledger", led) as s:
+        check("with another key it still starts, and says why nothing is kept", s.until(lambda: "can't be opened" in s.said()), s.said); time.sleep(1.5); s.end()
+    check("and the ledger is untouched", open(led, "rb").read() == raw)
+    with Session("--ledger", led, "--start-over") as s:
+        check("starting over sets it aside", s.until(lambda: "set aside as" in s.said()), s.said); s.end()
+    aside = [f for f in os.listdir(d) if f.startswith("ledger.locked-") and not f.endswith(".key")]
+    check("and keeps it whole", len(aside) == 1 and open(f"{d}/{aside[0]}", "rb").read() == raw, os.listdir(d))
+    check("the new one is sealed with a new key", open(led, "rb").read()[:8] == b"HEMESEAL" and open(led + ".key", "rb").read() != open(f"{d}/{aside[0]}.key", "rb").read())
+
 def protocols():
     with Session(programs={"t": "Exec=foot"}) as s:
         info = s.client("wayland-info", stdout=subprocess.PIPE, stderr=subprocess.STDOUT); offered = sorted(set(re.findall(r"interface: '(\w+)'", info.communicate(timeout=10)[0].decode())))
@@ -410,10 +428,10 @@ def glass():
         was = s.list()[3]; s.key("super", "left"); check("Super with an arrow moves it", s.until(lambda: s.list()[3][1:3] != was[1:3]) or s.key("super", "down") or s.until(lambda: s.list()[3][1:3] != was[1:3]), s.list)
         s.key("super", "w"); check("Super with W closes it", s.guests(2) and 3 not in s.list(), s.list)
         s.key("super", "esc"); s.type("open film\n"); s.guests(3, 20); check("a film gets the whole glass", s.until(lambda: s.list().get(4, (0, 0))[1] == 80, 5), s.list); s.shot("glass-full"); s.key("super", "esc"); check("and leaves it with the focus", s.until(lambda: s.list()[4][1] != 80), s.list); s.shot("glass-many")
-        ledger = open(s.ledger, "rb").read(); check("nothing about windows is in the ledger", b"guest:" not in ledger and b"Dear Ada" not in ledger)
+        ledger = open(s.ledger, "rb").read(); check("nothing about windows is in the ledger, which is sealed", b"guest:" not in ledger and b"Dear Ada" not in ledger and ledger[:8] == b"HEMESEAL")
 
 if __name__ == "__main__":
-    tests = [places, keys, talking, windows, clipboard, x11, bad_guests, crash, leaving, protocols, execs, environment, cages, hands, screens, rest, real, glass]
+    tests = [places, keys, talking, windows, clipboard, x11, bad_guests, crash, leaving, sealed, protocols, execs, environment, cages, hands, screens, rest, real, glass]
     for t in tests:
         if sys.argv[1:] and t.__name__ not in sys.argv[1:]: continue
         print(f"-- {t.__name__}", flush=True)

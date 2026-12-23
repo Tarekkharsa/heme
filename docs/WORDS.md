@@ -14,7 +14,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Revocation, key rotation | has | `circle without PHONE` goes on with new keys ([the circle](CIRCLE.md)) |
 | Forward secrecy | missing | who gets the secret can read what was recorded before |
 | Post-quantum | half | a circle's messages use only a shared secret. Putting a device out and the signatures of hands use curves that a quantum computer would break |
-| Encryption at rest | missing | the ledger is readable on the disk |
+| Encryption at rest | has | sealed with the system's own keys on every device but bare metal ([sealed at rest](DESIGN.md#sealed-at-rest)). On a Linux desktop the key lies beside it, which stops a copy, not your account |
 | Prompt injection | has | outside text is marked, and an agent that read some can't act on it alone |
 | Human in the loop, step-up authentication | has | a card for risky deeds, only a touch says yes, with the screen lock if asked |
 | Artifact signing, secure boot | missing | images are not signed |
@@ -87,6 +87,6 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 
 ## What this says to do next
 
-1. Encrypt the ledger on the disk.
+1. Seal the ledger on bare metal too.
 2. Signed images, and an update that can go back.
 3. Answers that start before they are finished.

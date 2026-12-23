@@ -1,0 +1,94 @@
+/// What a body needs to keep the ledger sealed on its disk, and to check an update before it puts
+/// it in place. None of these needs a running Heme: a body calls them before `heme_boot` too.
+/// docs/DESIGN.md, "Sealed at rest" and "Updates", says what each body does with them.
+namespace heme
+
+/// A sealed ledger: `HEMESEAL`, the format, how its key is kept, the salt of a password (zeros
+/// without one), 16 fresh bytes, then the ledger sealed with the head as associated data.
+const SEAL_MAGIC: [u8; 8] = b"HEMESEAL"
+const SEAL_FORMAT: u8 = 1
+const SEAL_HEAD: u64 = 42
+const SEAL_NO_NONCE: [u8; 12] = b"\0\0\0\0\0\0\0\0\0\0\0\0"
+/// A password is stretched with Argon2id: 19 MiB and two passes, enough to make guessing slow and
+/// small enough for the 48 MB a computer without a system gives the kernel.
+const SEAL_ARGON_KIB: u32 = 19456
+const SEAL_ARGON_PASSES: u32 = 2
+
+fn seal_key32(b: [u8]) -> [u8; 32] {
+    let k = NO_KEY
+    for i in 0u64..32 { k[i] = b[i] }
+    k
+}
+
+/// Every save has fresh bytes, so no key ever seals two ledgers and the nonce can stay zero.
+fn seal_lock(key: [u8], head: [u8]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(key)
+    b.push_bytes(head)
+    std.crypto.hkdf_sha256_extract(b"heme ledger 1", b.view_of())
+}
+
+pub fn seal_ledger(key: [u8], how: u8, salt: [u8], fresh: [u8], plain: [u8]) -> Option<Vec<u8>> {
+    if key.len() != 32 || salt.len() != 16 || fresh.len() != 16 || how == 0 { return .None }
+    let out = std.bytes.Bytes.with_capacity(SEAL_HEAD + plain.len() + 16)
+    out.push_bytes(SEAL_MAGIC)
+    out.push_byte(SEAL_FORMAT)
+    out.push_byte(how)
+    out.push_bytes(salt)
+    out.push_bytes(fresh)
+    let head = out.view_of().to_vec()
+    let sealed = (try std.crypto.chacha20_poly1305_seal(seal_lock(key, head), SEAL_NO_NONCE, head, plain, mut out)).is_ok()
+    if sealed { .Some(out.into_vec()) } else { .None }
+}
+
+/// Nothing when the key is wrong or a single bit changed: the two can't be told apart.
+pub fn unseal_ledger(key: [u8], file: [u8]) -> Option<Vec<u8>> {
+    if key.len() != 32 || !is_sealed_ledger(file) || file.len() < SEAL_HEAD + 16 || file[8] != SEAL_FORMAT { return .None }
+    let out = std.bytes.Bytes.new()
+    let good = (try std.crypto.chacha20_poly1305_open(seal_lock(key, file[..SEAL_HEAD]), SEAL_NO_NONCE, file[..SEAL_HEAD], file[SEAL_HEAD..], mut out)).is_ok()
+    if good { .Some(out.into_vec()) } else { .None }
+}
+
+pub fn is_sealed_ledger(file: [u8]) -> bool {
+    if file.len() < 8 { return false }
+    for i in 0u64..8 { if file[i] != SEAL_MAGIC[i] { return false } }
+    true
+}
+
+/// `key` 32 bytes, `how` what the body says about where the key is (1 a file beside it, 2 a
+/// password, 3 the system's own store), `salt` 16 bytes, `fresh` 16 random ones. Answers the length
+/// written into `out`, or 0.
+@export("heme_seal")
+pub fn heme_seal(key: [u8], how: u32, salt: [u8], fresh: [u8], plain: [u8], mut out: [u8]) -> u32 {
+    if how == 0 || how > 255 { return 0 }
+    let .Some(b) = seal_ledger(key, how.to_u8(), salt, fresh, plain) else { return 0 }
+    fill(mut out, b)
+}
+
+/// The ledger inside, its length plus one; 0 when it can't be opened with this key.
+@export("heme_unseal")
+pub fn heme_unseal(key: [u8], file: [u8], mut out: [u8]) -> u32 {
+    let .Some(b) = unseal_ledger(key, file) else { return 0 }
+    if b.len() > out.len() { return 0 }
+    fill(mut out, b) + 1
+}
+
+/// The key for a password and its salt, into 32 bytes of `out`. 1 when done.
+@export("heme_password_key")
+pub fn heme_password_key(password: [u8], salt: [u8], mut out: [u8]) -> u32 {
+    if out.len() < 32 || salt.len() != 16 || password.len() == 0 || password.len() > 1024 { return 0 }
+    let k = std.crypto.argon2id(password, salt, SEAL_ARGON_KIB, SEAL_ARGON_PASSES, 1, 32) catch { _ => return 0 }
+    fill(mut out, k) / 32
+}
+
+/// 1 when `signature` is the maker's for `text`, by the public key built into the body.
+@export("heme_signed")
+pub fn heme_signed(key: [u8], text: [u8], signature: [u8]) -> u32 {
+    if key.len() != 32 || signature.len() != 64 { return 0 }
+    if std.crypto.ed25519_verify_bytes(seal_key32(key), text, signature) == .Valid { 1 } else { 0 }
+}
+
+@export("heme_sha256")
+pub fn heme_sha256(data: [u8], mut out: [u8]) -> u32 {
+    fill(mut out, std.crypto.sha256(data))
+}
