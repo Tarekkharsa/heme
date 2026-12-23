@@ -1,5 +1,7 @@
 /// Talking to Heme: from a held button to words, from words to deeds, and the answer aloud.
 /// Sound is only passed along here; a helper on one of the person's own devices understands it.
+/// `voice_sound.blood` has the WAV files, `voice_draw.blood` the picture, `voice_intent.blood`
+/// the rules for sentences.
 namespace heme
 
 @derive(Copy, Eq)
@@ -21,42 +23,540 @@ pub enum Intent {
     Unsure { why: str }
 }
 
+/// One second of sound: 16,000 samples of two bytes.
+const VOICE_SECOND: u64 = 32_000
+/// The longest recording, also the most that `collect` joins.
+const VOICE_LONGEST: u64 = 60 * VOICE_SECOND
+/// Hands-free listening ends here at the latest.
+const VOICE_FREE_LONGEST: u64 = 30 * VOICE_SECOND
+/// Before any speech is found only this much is kept, so a wait isn't sent to anybody.
+const VOICE_LEAD: u64 = VOICE_SECOND
+/// A press shorter than this starts hands-free listening.
+const VOICE_TAP_MS: u64 = 250
+/// Loudness is measured over 20 ms.
+const VOICE_WINDOW: u64 = 320
+const VOICE_LEVELS: u64 = 96
+/// Bytes of one millisecond at 24,000 samples a second.
+const VOICE_PLAY_MS: u64 = 48
+const VOICE_PLAY_PIECE: u64 = 8192
+/// How far ahead of the ear sound is given to the body. Little, so that hush is quick.
+const VOICE_AHEAD_MS: u64 = 700
+
 pub struct Voice {
     phase: VoicePhase, words: str, answer: str, why: str
     /// Loudness of the last moments, 0-255, newest last, for the picture.
     level: Vec<u8>
+    /// Which recording this is. It goes with every piece as the id for `collect`. Words that come
+    /// back for another recording must not reach `understood`.
+    take: u64
+    /// Hands-free: it listens without a finger on the button.
+    free: bool
+    now: u64, since: u64, was: VoicePhase
+    down: bool, down_at: u64, spent: bool
+    // The recording that isn't handed on yet.
+    sound: Vec<u8>, half: Option<u8>, seq: u64, heard: u64, ended: bool, sound_at: u64
+    // The measuring of loudness.
+    sum: i64, squares: u64, count: u64, floor: u64, loud: u64, spoke: bool, quiet: u64, peak: u64, peaks: u64
+    // At the device with ears.
+    takes: Vec<VoiceTake>, done: Vec<VoiceDone>
+    // What is being said aloud.
+    play: Vec<u8>, played: u64, play_from: u64, shown: u64
+    frame: u64, fresh: bool
 }
 
-pub fn Voice.new() -> Voice { Voice { phase: .Idle, words: "", answer: "", why: "", level: [] } }
+pub fn Voice.new() -> Voice {
+    Voice {
+        phase: .Idle, words: "", answer: "", why: "", level: [], take: 0, free: false
+        now: 0, since: 0, was: .Idle, down: false, down_at: 0, spent: false
+        sound: [], half: .None, seq: 0, heard: 0, ended: false, sound_at: 0
+        sum: 0, squares: 0, count: 0, floor: 70, loud: 0, spoke: false, quiet: 0, peak: 0, peaks: 0
+        takes: [], done: [], play: [], played: 0, play_from: 0, shown: 0, frame: 0, fresh: false
+    }
+}
+
+priv fn voice_enter(mut v: Voice, phase: VoicePhase, now: u64) {
+    v.phase = phase
+    v.was = phase
+    v.since = now
+    v.now = now
+    v.fresh = true
+}
+
+priv fn voice_forget_sound(mut v: Voice) {
+    v.sound.zeroize()
+    v.sound = []
+    v.half = .None
+    v.ended = false
+    v.sum = 0
+    v.squares = 0
+    v.count = 0
+}
+
+priv fn voice_listen(mut v: Voice, now: u64) {
+    voice_forget_sound(mut v)
+    v.hush()
+    // Taken from the clock, so that a device that restarted doesn't use an old number again.
+    v.take = if now > v.take { now } else { v.take + 1 }
+    v.seq = 0
+    v.heard = 0
+    v.sound_at = now
+    v.floor = 70
+    v.loud = 0
+    v.spoke = false
+    v.quiet = 0
+    v.peak = 0
+    v.peaks = 0
+    v.free = false
+    v.level = []
+    v.words = ""
+    v.answer = ""
+    v.why = ""
+    voice_enter(mut v, .Listening, now)
+}
+
+priv fn voice_finish(mut v: Voice, now: u64) {
+    v.free = false
+    if v.spoke {
+        v.ended = true
+        voice_enter(mut v, .Hearing, now)
+        return
+    }
+    let any = v.heard > 0
+    voice_forget_sound(mut v)
+    voice_enter(mut v, .Idle, now)
+    v.why = if any { "I heard nothing." } else { "I heard nothing. Is the microphone allowed?" }
+}
 
 /// The button went down or up. `now` in ms.
-pub fn Voice.hold(mut v: Voice, down: bool, now: u64) {}
-pub fn Voice.wants_mic(v: Voice) -> bool { false }
+pub fn Voice.hold(mut v: Voice, down: bool, now: u64) {
+    if down == v.down { return }
+    v.down = down
+    if down {
+        v.down_at = now
+        // The second tap ends what the first one started.
+        v.spent = v.phase == .Listening
+        if v.spent { voice_finish(mut v, now) } else { voice_listen(mut v, now) }
+        return
+    }
+    if v.spent || v.phase != .Listening { return }
+    if less(now, v.down_at) < VOICE_TAP_MS {
+        v.free = true
+        v.fresh = true
+        return
+    }
+    voice_finish(mut v, now)
+}
+
+pub fn Voice.wants_mic(v: Voice) -> bool { v.phase == .Listening }
+
 /// Sound from the microphone. Sound outside a hold is dropped.
-pub fn Voice.hear(mut v: Voice, pcm: [u8], now: u64) {}
-/// The next piece for the ears: (sequence number, last, sound).
-pub fn Voice.next_sound(mut v: Voice) -> Option<(u64, bool, Vec<u8>)> { .None }
-/// At the device with ears: collects pieces and gives a whole WAV file at the last one.
-pub fn Voice.collect(mut v: Voice, from_: str, id: u64, seq: u64, last: bool, pcm: [u8], now: u64) -> Option<Vec<u8>> { .None }
+pub fn Voice.hear(mut v: Voice, pcm: [u8], now: u64) {
+    if v.phase != .Listening { return }
+    if pcm.len() > 0 { v.sound_at = now }
+    let most = if v.free { VOICE_FREE_LONGEST } else { VOICE_LONGEST }
+    for b in pcm {
+        // A piece may end in the middle of a sample.
+        let .Some(first) = v.half else {
+            v.half = .Some(b)
+            continue
+        }
+        v.half = .None
+        v.sound.push(first)
+        v.sound.push(b)
+        v.heard += 2
+        voice_measure(mut v, (first.to_u32() | b.to_u32() << 8u32).to_u16().to_i16().to_i64())
+        if v.heard >= most || v.free && v.spoke && v.quiet >= 60 {
+            voice_finish(mut v, now)
+            return
+        }
+    }
+    if !v.spoke && v.sound.len() > VOICE_LEAD {
+        let extra = v.sound.len() - VOICE_LEAD
+        let kept: Vec<u8> = Vec.with_capacity(VOICE_LEAD)
+        kept.push_bytes(v.sound.view_range(extra, v.sound.len()))
+        v.sound.zeroize()
+        v.sound = move kept
+    }
+}
+
+/// How far samples swing around their middle, so that a microphone with an offset isn't "loud".
+priv fn voice_swing(sum: i64, squares: u64, count: u64) -> u64 {
+    if count == 0 { return 0 }
+    let s = (if sum < 0 { 0 - sum } else { sum }).to_u64()
+    isqrt(less(squares * count, s * s)) / count
+}
+
+priv fn voice_measure(mut v: Voice, x: i64) {
+    v.sum += x
+    v.squares += (x * x).to_u64()
+    v.count += 1
+    if v.count < VOICE_WINDOW { return }
+    let e = voice_swing(v.sum, v.squares, v.count)
+    v.sum = 0
+    v.squares = 0
+    v.count = 0
+    // The room's own noise: found quickly in a pause, forgotten slowly while somebody speaks.
+    v.floor = if e < v.floor { (v.floor * 3 + e) / 4 } else { v.floor + (e - v.floor) / 256 }
+    let least = if v.floor * 3 < 210 { 210 } else if v.floor * 3 > 2500 { 2500 } else { v.floor * 3 }
+    if e >= least {
+        v.loud += 1
+        v.quiet = 0
+        // A tenth of a second of it. A click on the button is shorter.
+        if v.loud >= 6 { v.spoke = true }
+    } else {
+        v.loud = less(v.loud, 1)
+        v.quiet += 1
+    }
+    if e > v.peak { v.peak = e }
+    v.peaks += 1
+    if v.peaks == 3 { voice_note(mut v) }
+}
+
+/// Adds the loudest of the last moments to the picture.
+priv fn voice_note(mut v: Voice) {
+    let up = isqrt(v.peak) * 3
+    v.level.push((if up > 255 { 255 } else { up }).to_u8())
+    if v.level.len() > VOICE_LEVELS { v.level.drop_front(v.level.len() - VOICE_LEVELS) }
+    v.peak = 0
+    v.peaks = 0
+    v.fresh = true
+}
+
+/// The next piece for the ears: (sequence number, last, sound). Pieces come while the person still
+/// talks, but none before there was speech.
+pub fn Voice.next_sound(mut v: Voice) -> Option<(u64, bool, Vec<u8>)> {
+    if !v.spoke || v.phase != .Listening && !v.ended { return .None }
+    let have = v.sound.len()
+    // One sample always stays behind while listening, so the last piece is never empty.
+    let last = v.ended && have <= VOICE_SECOND
+    if !last && have <= VOICE_SECOND { return .None }
+    let n = if last { have } else { VOICE_SECOND }
+    let out: Vec<u8> = Vec.with_capacity(n)
+    out.push_bytes(v.sound.view_range(0, n))
+    let kept: Vec<u8> = []
+    kept.push_bytes(v.sound.view_range(n, have))
+    v.sound.zeroize()
+    v.sound = move kept
+    let seq = v.seq
+    v.seq += 1
+    if last {
+        voice_forget_sound(mut v)
+        v.spoke = false
+    }
+    .Some((seq, last, move out))
+}
+
 /// The words came back.
-pub fn Voice.understood(mut v: Voice, words: str, now: u64) {}
-/// Sound of the answer (a WAV file) to play; pieces come out of `next_play`.
-pub fn Voice.speak(mut v: Voice, wav: [u8], now: u64) -> bool { false }
-pub fn Voice.next_play(mut v: Voice) -> Option<Vec<u8>> { .None }
-pub fn Voice.hush(mut v: Voice) {}
-pub fn Voice.tick(mut v: Voice, now: u64) -> bool { false }
-/// The pill: a face, the wave while listening or speaking, the button. Fits 24x3 and grows.
-pub fn Voice.draw(v: Voice, mut g: Grid, r: Rect, t: Theme, now: u64) {}
+pub fn Voice.understood(mut v: Voice, words: str, now: u64) {
+    if v.phase != .Hearing { return }
+    let said = voice_plain(words, 1000)
+    voice_forget_sound(mut v)
+    v.spoke = false
+    if said == "" || voice_noise(said) {
+        voice_enter(mut v, .Idle, now)
+        v.why = "I heard nothing."
+        return
+    }
+    v.words = move said
+    voice_enter(mut v, .Thinking, now)
+}
 
-/// Rules for common sentences, so that much works without a model. `computers` are peers that
-/// offer hands, as (id, name, offers); `here` is this device's own id.
-pub fn intent(words: str, computers: Vec<(str, str, Vec<Offer>)>, here: str, cards: Vec<NeedCard>) -> Intent { .Unsure { why: "" } }
+/// Models that write down sound put noises in brackets: "[BLANK_AUDIO]", "(wind)".
+priv fn voice_noise(s: str) -> bool {
+    s.starts_with("[") && s.ends_with("]") || s.starts_with("(") && s.ends_with(")") || s.starts_with("*") && s.ends_with("*")
+}
 
-/// The question for a model when the rules are unsure, and its answer read back.
-pub fn intent_prompt(words: str, computers: Vec<(str, str, Vec<Offer>)>, cards: Vec<NeedCard>) -> str { "" }
-pub fn read_intent(reply: str, computers: Vec<(str, str, Vec<Offer>)>) -> Intent { .Unsure { why: "" } }
+/// The words became a deed that a computer now carries out.
+pub fn Voice.doing(mut v: Voice, now: u64) { voice_enter(mut v, .Doing, now) }
 
-pub fn read_needs(json_lines: str, from_: str) -> Vec<NeedCard> { [] }
+/// The answer, for the screen. Give its sound to `speak` afterwards when there is a voice.
+pub fn Voice.answered(mut v: Voice, text: str, now: u64) {
+    if v.phase == .Listening { return }
+    v.answer = voice_lines(text, 4000)
+    v.why = ""
+    voice_enter(mut v, .Idle, now)
+}
+
+pub fn Voice.fail(mut v: Voice, why: str, now: u64) {
+    voice_forget_sound(mut v)
+    v.hush()
+    v.free = false
+    v.why = voice_plain(why, 300)
+    voice_enter(mut v, .Failed, now)
+}
+
+/// Sound of the answer (a WAV file) to play; pieces come out of `next_play`. False when it isn't a
+/// sound file Heme plays, or while the person is speaking.
+pub fn Voice.speak(mut v: Voice, wav: [u8], now: u64) -> bool {
+    if v.phase == .Listening { return false }
+    let .Some(pcm) = voice_read_wav(wav) else { return false }
+    v.hush()
+    v.play = move pcm
+    v.play_from = now
+    v.level = []
+    v.why = ""
+    voice_enter(mut v, .Speaking, now)
+    true
+}
+
+/// `.None` also means "not yet": sound goes out only a little ahead of the ear. Ask again while the
+/// phase is Speaking.
+pub fn Voice.next_play(mut v: Voice) -> Option<Vec<u8>> {
+    if v.phase != .Speaking || v.played >= v.play.len() { return .None }
+    if v.played / VOICE_PLAY_MS > less(v.now, v.play_from) + VOICE_AHEAD_MS { return .None }
+    let left = v.play.len() - v.played
+    let n = if left < VOICE_PLAY_PIECE { left } else { VOICE_PLAY_PIECE }
+    let out: Vec<u8> = Vec.with_capacity(n)
+    out.push_bytes(v.play.view_range(v.played, v.played + n))
+    v.played += n
+    .Some(move out)
+}
+
+pub fn Voice.hush(mut v: Voice) {
+    v.play.zeroize()
+    v.play = []
+    v.played = 0
+    v.shown = 0
+    if v.phase == .Speaking { voice_enter(mut v, .Idle, v.now) }
+}
+
+/// Follows the clock. True when the picture may have changed.
+pub fn Voice.tick(mut v: Voice, now: u64) -> bool {
+    v.now = now
+    // Whoever holds the state may set the phase directly; its time counts from here.
+    let phase = v.phase
+    if phase != v.was { voice_enter(mut v, phase, now) }
+    voice_drop_old(mut v, now)
+    let spent = less(now, v.since)
+    match v.phase {
+        .Idle => {
+            if v.why != "" && spent > 6000 {
+                v.why = ""
+                v.fresh = true
+            }
+            // What was said doesn't stay on a screen that others may see.
+            if (v.words != "" || v.answer != "") && spent > 120_000 {
+                v.words = ""
+                v.answer = ""
+                v.fresh = true
+            }
+        }
+        .Listening => {
+            let silent = less(now, v.sound_at)
+            // The first sound may wait for a person who is being asked about the microphone.
+            if silent > (if v.heard == 0 { 15_000 } else { 5000 }) { v.fail("No sound comes from the microphone. Is it allowed?", now) }
+            else if spent >= (if v.free { 30_000 } else { 60_000 }) { voice_finish(mut v, now) }
+        }
+        .Hearing => if spent > 30_000 { v.fail("No words came back. Is the computer with ears awake?", now) }
+        .Thinking => if spent > 60_000 { v.fail("That took too long. Please say it again.", now) }
+        .Doing => if spent > 120_000 { v.fail("The computer doesn't answer. It may still be working on it.", now) }
+        .Speaking => voice_follow(mut v, now)
+        .Failed => if spent > 8000 {
+            v.why = ""
+            voice_enter(mut v, .Idle, now)
+        }
+    }
+    let frame = voice_frame(v, now)
+    let changed = v.fresh || frame != v.frame
+    v.fresh = false
+    v.frame = frame
+    changed
+}
+
+/// While speaking, the wave shows what is heard now, not what was handed out.
+priv fn voice_follow(mut v: Voice, now: u64) {
+    let at = less(now, v.play_from)
+    let whole = v.play.len() / VOICE_PLAY_MS
+    if at > whole + 200 && v.played >= v.play.len() || at > whole + 10_000 {
+        v.hush()
+        return
+    }
+    if at > v.shown + 6000 { v.shown = at - 6000 }
+    while v.shown + 60 <= at {
+        let from_ = v.shown * VOICE_PLAY_MS
+        v.shown += 60
+        let sum: i64 = 0
+        let squares: u64 = 0
+        let count: u64 = 0
+        while count < 60 * VOICE_PLAY_MS / 2 && from_ + count * 2 + 1 < v.play.len() {
+            let x = std.bytes.load_u16_le(v.play, from_ + count * 2).to_i16().to_i64()
+            sum += x
+            squares += (x * x).to_u64()
+            count += 1
+        }
+        v.peak = voice_swing(sum, squares, count)
+        voice_note(mut v)
+    }
+}
+
+/// One line of plain text, at most `most` bytes: control characters and runs of space become one space.
+priv fn voice_plain(s: str, most: u64) -> str {
+    let out = ""
+    let gap = false
+    for c in s.chars() {
+        if c <= 32 || c >= 127 && c <= 160 || c == 0x2028 || c == 0x2029 {
+            gap = true
+            continue
+        }
+        if out.len() + 5 > most { return out }
+        if gap && out != "" { out.push(" ") }
+        gap = false
+        out.push_scalar(c)
+    }
+    out
+}
+
+/// The same, with its lines kept.
+priv fn voice_lines(s: str, most: u64) -> str {
+    let out = ""
+    for line in s[0..s.floor_char_boundary(if s.len() < most { s.len() } else { most })].lines() {
+        if out != "" { out.push("\n") }
+        out.push(voice_plain(line, most))
+    }
+    out.trim()
+}
+
+const VOICE_MOST_NEEDS: u64 = 32
+
+/// Cards from the lines a helper wrote. A line that isn't exactly a card is left out, never repaired.
+pub fn read_needs(json_lines: str, from_: str) -> Vec<NeedCard> {
+    let out: Vec<NeedCard> = []
+    let at: u64 = 0
+    while at < json_lines.len() && at < 262_144 && out.len() < VOICE_MOST_NEEDS {
+        let end = json_lines.find_from("\n", at) ?? json_lines.len()
+        if end - at <= 4096 {
+            let line = json_lines[at..end].trim()
+            let card: Option<NeedCard> = if line.starts_with("{") { try { .Some(voice_need(line, from_)?) } catch { std.json.Bad { .. } => .None } } else { .None }
+            if card is .Some(c) {
+                let known = false
+                for o in out { if o.id == c.id { known = true } }
+                if !known && c.id != "" && c.title != "" && voice_kind(c.kind) { out.push(c.clone()) }
+            }
+        }
+        at = end + 1
+    }
+    out
+}
+
+priv fn voice_kind(k: str) -> bool { k == "question" || k == "approval" || k == "failed" || k == "done" }
+
+priv fn voice_need(line: str, from_: str) -> NeedCard fails { std.json.Bad } {
+    let raw = std.bytes.of_str(line)
+    let c = std.json.Cursor.new(raw)
+    let n = NeedCard { id: "", from_: from_.clone(), kind: "", title: "", text: "", options: [], link: "" }
+    let id = c.field("id")?.as_str()?
+    // An id goes back as it came, so a long or strange one can't be cut to fit.
+    if id.len() <= 160 && voice_plain(id, 200) == id { n.id = move id }
+    n.kind = c.field("kind")?.as_str()?
+    n.title = voice_plain(c.field("title")?.as_str()?, 160)
+    n.text = voice_plain(c.str_or("text", "")?, 800)
+    let link = c.str_or("link", "")?
+    if link.len() <= 500 && voice_plain(link, 600) == link && (link.starts_with("https://") || link.starts_with("http://") || link.starts_with("t3code://")) && !link.contains(" ") { n.link = move link }
+    if c.get_field("options")? is .Some(list) {
+        let all = list
+        while all.next_elem()? is .Some(o) {
+            // An option that was cut would be another answer, so then the card has none to choose.
+            let text = o.as_str()?
+            if n.options.len() >= 12 || text.len() > 160 || voice_plain(text, 200) != text || text == "" {
+                n.options = []
+                break
+            }
+            n.options.push(move text)
+        }
+    }
+    let rest = c
+    rest.skip_value()?
+    if !rest.at_end() { n.id = "" }
+    n
+}
 
 /// Text made fit for a voice: no code, links or markdown, cut at a sentence.
-pub fn aloud(text: str) -> str { text.clone() }
+pub fn aloud(text: str) -> str {
+    let said = ""
+    let code = false
+    for raw in text[0..text.floor_char_boundary(if text.len() < 16_384 { text.len() } else { 16_384 })].lines() {
+        let line = raw.trim()
+        if line.starts_with("```") || line.starts_with("~~~") {
+            code = !code
+            continue
+        }
+        if code || line.starts_with("|") { continue }
+        let part = voice_unmark(line)
+        // Only the first paragraph is spoken. The rest is there to read.
+        if line == "" && said != "" { break }
+        if part == "" { continue }
+        if said != "" { said.push(" ") }
+        said.push(part)
+    }
+    voice_cut(said, 420)
+}
+
+/// One line without its markdown: links keep their words, addresses and marks go.
+priv fn voice_unmark(line: str) -> str {
+    let s = line.clone()
+    if s.starts_with("- ") || s.starts_with("* ") || s.starts_with("+ ") || s.starts_with("> ") { s = s[2..s.len()].clone() }
+    else if s.starts_with("• ") { s = s[4..s.len()].clone() }
+    let out = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == '[' {
+            if voice_link(s, at) is .Some((words, next)) {
+                // The mark in front of a picture.
+                if out.ends_with("!") { out = out[0..out.len() - 1].clone() }
+                out.push(voice_unmark(words))
+                at = next
+                continue
+            }
+        }
+        if voice_address(s, at) {
+            while at < s.len() && s.byte(at) != ' ' && s.byte(at) != ')' && s.byte(at) != '>' { at += 1 }
+            // The full stop after an address ends the sentence, not the address.
+            if at > 0 && (s.byte(at - 1) == '.' || s.byte(at - 1) == ',' || s.byte(at - 1) == '?') { at -= 1 }
+            // "(address)" leaves nothing to say.
+            if out.ends_with("(") && at < s.len() && s.byte(at) == ')' {
+                out = out[0..out.len() - 1].clone()
+                at += 1
+            }
+            if out.ends_with(" ") && at < s.len() && s.byte(at) != ' ' { out = out.trim_end() }
+            continue
+        }
+        let c = std.text.decode_char(s, at)
+        if b != '*' && b != '_' && b != '`' && b != '#' && b != '<' && b != '>' { out.push_scalar(c.c) }
+        else if b == '_' { out.push(" ") }
+        at += c.len
+    }
+    let tidy = voice_plain(out, 16_384)
+    for mark in [" .", " ,", " ?"] { tidy = tidy.replace(mark, mark[1..mark.len()]) }
+    tidy.replace(" ()", "").trim()
+}
+
+priv fn voice_address(s: str, at: u64) -> bool {
+    let b = s.byte(at)
+    if b != 'h' && b != 't' && b != 'w' { return false }
+    let rest: view str = s[at..]
+    rest.starts_with("http://") || rest.starts_with("https://") || rest.starts_with("t3code://") || rest.starts_with("www.")
+}
+
+/// `[words](address)` at `at`: the words, and where it ends.
+priv fn voice_link(s: str, at: u64) -> Option<(str, u64)> {
+    let close = s.find_from("](", at) ?? s.len()
+    if close >= s.len() { return .None }
+    let end = s.find_from(")", close) ?? s.len()
+    if end >= s.len() || s[at + 1..close].contains("[") { return .None }
+    .Some((s[at + 1..close].clone(), end + 1))
+}
+
+priv fn voice_cut(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let part = s[0..s.floor_char_boundary(most)].clone()
+    let stop: u64 = 0
+    for i in 0..part.len() {
+        let b = part.byte(i)
+        if (b == '.' || b == '!' || b == '?') && s.byte(i + 1) == ' ' { stop = i + 1 }
+    }
+    // A first sentence that says nearly nothing isn't worth stopping at.
+    if stop >= most / 4 { return part[0..stop].clone() }
+    let space = part.rfind(" ") ?? part.len()
+    "${part[0..space]}…"
+}

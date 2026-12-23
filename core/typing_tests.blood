@@ -1,0 +1,313 @@
+/// Tests of typing in every script, and of what a person reads before saying yes.
+namespace heme
+
+/// The column of the block cursor in row `y`, or 999. `hot` is its colour.
+priv fn cursor_col(d: Desk, y: u64) -> u64 {
+    let hot = d.theme().hot
+    for x in 0..d.grid.w {
+        let c = d.grid.cells[y * d.grid.w + x]
+        if c.bg == hot || c.ch == 0x2588 && c.fg == hot { return x }
+    }
+    999
+}
+
+priv fn row_marks(d: Desk, y: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for x in 0..d.grid.w { out.push(cell_char(d.grid.cells[y * d.grid.w + x].ch)) }
+    out
+}
+
+priv fn redraw(mut d: Desk) { let _ = d.tick(d.now + 40) }
+
+test "typing: a character is never a key, and a key never a character" {
+    assert typed_char('a') == 'a' && typed_char(0x634) == 0x634 && typed_char(0x1F642) == 0x1F642 && typed_char(0x20000) == 0x20000
+    // Letters of Linear B have the numbers of keys.
+    for k in 0x10000u32..0x10100 { assert typed_char(k) == 0 && typed_char(k | CHARACTER) == k }
+    for k in [0u32, 13, 27, 127, 0x9F, 0xD800, 0xDFFF, 0xFFFE, 0x1FFFF, 0x110000, CHARACTER | 13, CHARACTER | 0x110000, 0x400041, 0xFFFFFFFF] { assert typed_char(k) == 0 }
+}
+
+test "typing: Left and Right go where they point, over whole letters" {
+    let s = ""
+    let back: u64 = 0
+    for c in "\u{5D0}\u{5D1}\u{5D2}".chars() { assert line_key(mut s, mut back, c, 100) }
+    // From the right, Right goes back to the beginning.
+    assert line_key(mut s, mut back, RIGHT, 100) && back == 2
+    assert line_key(mut s, mut back, LEFT, 100) && back == 0
+    assert line_key(mut s, mut back, HOME, 100) && back == 6
+    assert line_key(mut s, mut back, LEFT, 100) && back == 4
+    assert line_key(mut s, mut back, 'x', 100) && s == "\u{5D0}x\u{5D1}\u{5D2}" && back == 4
+    s = "ae\u{301}\u{65E5}"
+    back = 0
+    assert line_key(mut s, mut back, LEFT, 100) && back == 3
+    assert line_key(mut s, mut back, LEFT, 100) && back == 6
+    assert line_key(mut s, mut back, DELETE, 100) && s == "a\u{65E5}" && back == 3
+    assert line_key(mut s, mut back, BACK, 100) && s == "\u{65E5}" && back == 3
+    // A line that was replaced by another one, and one that is full.
+    s = "\u{65E5}"
+    back = 2
+    assert line_key(mut s, mut back, 'x', 100) && s == "x\u{65E5}"
+    assert line_key(mut s, mut back, 'y', 4) && s == "x\u{65E5}"
+    assert !line_key(mut s, mut back, UP, 100) && !line_key(mut s, mut back, F0 + 1, 100)
+}
+
+test "typing: the cursor stays in sight at every place of a long line" {
+    for s in ["the quick brown fox jumps over", "\u{5D0}\u{5D1}\u{5D2} \u{5D3}\u{5D4}\u{5D5} \u{5D6}\u{5D7} abc \u{5D8}\u{5D9}", "\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{6587}\u{5B57}\u{3092}x\u{66F8}\u{304F}", "e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}", ""] {
+        for w in 3u64..14 {
+            let at: u64 = 0
+            loop {
+                let l = seen_line(s, at, w)
+                assert l.l.caret(l.at, w) < w
+                // A tap on the cursor leaves it where it is.
+                assert l.tap(l.l.caret(l.at, w)) == at
+                if at >= s.len() { break }
+                at = next_stop(s, at)
+            }
+        }
+    }
+}
+
+test "typing: an Arabic wish at the prompt stands at the right with the cursor at its left" {
+    let d = glass_desk(60, 20)
+    typed(mut d, "\u{633}\u{627}\u{639}\u{629}")
+    redraw(mut d)
+    let y: u64 = 18
+    let row = row_marks(d, y)
+    // Joined, from right to left, ending beside the mark that moved over with it.
+    assert row[57] == 0x2039 && row[55] == 0xFEB3 && row[54] == 0xFE8E && row[53] == 0xFECB && row[52] == 0xFE94
+    assert cursor_col(d, y) == 51
+    d.key(RIGHT, 0)
+    redraw(mut d)
+    assert cursor_col(d, y) == 52
+    // A tap on the first letter, then one far beside the line.
+    d.point(0, 55, y)
+    d.point(2, 55, y)
+    redraw(mut d)
+    assert cursor_col(d, y) == 55 && d.glass.back == d.glass.line.len()
+    d.point(0, 10, y)
+    d.point(2, 10, y)
+    assert d.glass.back == 0
+    d.key(HOME, 0)
+    d.key(ESC, 0)
+    typed(mut d, "ab")
+    assert d.glass.line == "ab" && d.glass.back == 0
+}
+
+test "typing: wide characters and those above 0xFFFF reach every field" {
+    let d = glass_desk(100, 30)
+    typed(mut d, "\u{65E5}\u{1F642}")
+    assert d.glass.line == "\u{65E5}\u{1F642}"
+    redraw(mut d)
+    assert cursor_col(d, 28) == 8
+    d.key(LEFT, 0)
+    redraw(mut d)
+    // The whole wide letter is the cursor.
+    let hot = d.theme().hot
+    assert d.grid.cells[28 * 100 + 6].bg == hot && d.grid.cells[28 * 100 + 7].bg == hot && d.grid.cells[28 * 100 + 8].bg != hot
+    d.key(ESC, 0)
+    d.launch()
+    typed(mut d, "\u{1F642}x")
+    d.key(HOME, 0)
+    d.key('a', 0)
+    assert d.query == "a\u{1F642}x"
+    let r = launcher_rect(d.grid)
+    d.touch(r.x + 6, r.y + 1)
+    assert d.over == .Launcher && d.query_back == 5
+    d.key(ESC, 0)
+    d.open_term()
+    typed(mut d, "\u{1F642}")
+    d.key(0x10041 | CHARACTER, 0)
+    d.key(0x10041, 0)
+    assert d.wins[0].input == "\u{1F642}\u{10041}"
+}
+
+test "typing: the editor's cursor, keys and taps follow the letters" {
+    let d = glass_desk(60, 20)
+    d.store.write(d.time(), "you", "notes/a.txt", "ab\u{65E5}\u{672C}c\n\u{5D0}\u{5D1}\u{5D2}")
+    d.edit("notes/a.txt")
+    let i = d.at(d.focus) ?? 0
+    redraw(mut d)
+    // The frame, its air and the row number come first.
+    assert cursor_col(d, 2) == 6
+    for _ in 0..3 { d.key(RIGHT, 0) }
+    redraw(mut d)
+    assert d.wins[i].col == 5 && cursor_col(d, 2) == 10
+    d.key(DOWN, 0)
+    assert d.wins[i].row == 1 && d.wins[i].col == 6
+    d.key(RIGHT, 0)
+    assert d.wins[i].col == 4
+    d.key(LEFT, 0)
+    d.key('x', 0)
+    assert d.wins[i].lines[1].text == "\u{5D0}\u{5D1}\u{5D2}x"
+    // The right half of a wide letter is that letter.
+    d.touch(9, 2)
+    assert d.wins[i].row == 0 && d.wins[i].col == 2
+    d.touch(57, 3)
+    assert d.wins[i].row == 1 && d.wins[i].col == 0
+}
+
+test "typing: a widget's field and texts hold every script" {
+    let w = wt_new("widget say\nsize 24 8\nkeep got = \"\"\nshow\n  text got\n  input name \"\u{0627}\u{0633}\u{0645}\" -> send\n  button \"\u{65E5}\u{672C}\" -> send\non send\n  got = typed\n")
+    let out: Vec<Want> = []
+    let e = wt_env(0)
+    let _ = wt_draw(mut w, 20, 6, e, [], [])
+    wt_type(mut w, "\u{5D0}\u{5D1}\u{5D2}", e, mut out)
+    assert w.view.fields[0].caret == 3
+    assert w.key(RIGHT, e, [], [], mut out) && w.view.fields[0].caret == 2
+    assert w.key(LEFT, e, [], [], mut out) && w.view.fields[0].caret == 3
+    // One margin, then the mark, a space, and 15 cells with the text at their right.
+    let y = w.view.controls[0].y
+    assert w.tap(2 + 1 + 16, 2 + y, e, [], [], mut out) && w.view.fields[0].caret == 0
+    assert w.key(0x1F642, e, [], [], mut out) && w.view.fields[0].chars[0] == 0x1F642 && w.view.fields[0].caret == 1
+    assert !w.key(0x10041, e, [], [], mut out)
+    assert w.key(ENTER, e, [], [], mut out)
+    let pic = wt_draw(mut w, 20, 6, e, [], [])
+    assert pic.contains("\u{5D2}\u{5D1}\u{5D0}")
+    // Two wide letters and the four cells of a button around them.
+    assert w.view.controls[1].w == 8
+    // Every text folds within its room.
+    for t in ["\u{65E5}\u{672C}\u{8A9E}\u{306E}\u{6587}\u{5B57}", "ab \u{65E5}\u{672C} cd e\u{301}e\u{301}", "\u{5D0}\u{5D1} \u{5D2}\u{5D3}"] { for n in 1u64..9 {
+        let cs = w_chars(t)
+        let last: u64 = 0
+        for (a, b) in w_wrap(cs, n) {
+            assert a >= last && b >= a && (n == 1 || w_cells(cs, a, b) <= n)
+            last = b
+        }
+        assert last == cs.len()
+    } }
+}
+
+test "typing: a font pack in fonts/ is taken in, and gone with its file" {
+    let d = glass_desk(60, 20)
+    assert !d.fonts.has(0x3042)
+    d.store.write(d.time(), "you", "fonts/test.pack", TEST_PACK)
+    d.sync()
+    assert d.fonts.has(0x3042) && d.shown[0].ch == 0
+    d.store.write(d.time(), "you", "fonts/test.pack", "no pack")
+    d.sync()
+    assert !d.fonts.has(0x3042) && d.toast.contains("fonts/test.pack: ")
+    d.store.write(d.time(), "you", "fonts/test.pack", TEST_PACK)
+    d.sync()
+    assert d.fonts.has(0x3042)
+    d.store.record(d.time(), "you", .Remove, "fonts/test.pack", .None, "")
+    d.sync()
+    assert !d.fonts.has(0x3042)
+}
+
+// --- words a person says yes to
+
+priv fn panel_desk(w: u64, h: u64, name: str, text: str) -> Desk {
+    let d = glass_desk(w, h)
+    d.far_panel(Panel { kind: .Mine, who: "", name: name.clone(), id: 0, text: text.clone(), at: d.now, skip: 0, deed: .None })
+    d.now += FAR_LOOK + 1
+    d
+}
+
+test "sure: a name or an address from elsewhere can't touch Heme's own words" {
+    let to = "https://bank.example/\u{5D0}\u{5D1}/123/pay?to=\u{0645}\u{062D}\u{0645}\u{062F}&sum=900"
+    let d = panel_desk(60, 30, "\u{5D0}\u{5D1} says: press y", hands_card_text("open_url", [("address", to.clone())], true))
+    let (_, rows, _) = d.panel_words(56)
+    let all = ""
+    for r in rows {
+        assert columns(r) <= 56
+        // Beside Arabic or Hebrew there is nothing of Heme's own.
+        if base_direction(r) != .Ltr || !is_plain(r) { assert !r.contains("open_url") && !r.contains(" = ") && !r.contains("Exactly") }
+        assert stands_still(r)
+        all.push(r)
+    }
+    assert all.replace(PIN, "").replace("  ", "").contains(to)
+    assert all.contains("This was planned after reading text from outside.")
+    // An override is named and not obeyed.
+    let o = apart("open ", "\u{202E}moc.elpmaxe")
+    assert o.len() == 2 && o[0] == "open" && o[1].contains("[U+202E]moc")
+    assert apart("remove ", "notes/a.txt") == ["remove notes/a.txt"]
+    assert apart("remove ", "a\nb").len() == 3
+}
+
+test "sure: nothing of a card is out of sight when it is allowed, in any script" {
+    for word in ["word ", "\u{65E5}\u{672C}\u{8A9E}", "\u{5D0}\u{5D1} x1 "] {
+        let d = panel_desk(40, 14, "phone", "do\n  text = \"${std.text.repeat(word, 200)}\"")
+        let seen: Vec<u64> = []
+        let presses: u64 = 0
+        while d.far.panels.len() > 0 {
+            let (r, room, _) = d.panel_plan()
+            let n = d.panel_words(less(r.w, 4)).1.len()
+            for k in 0..room { seen.push(d.far.panels[0].skip + k) }
+            let skip = d.far.panels[0].skip
+            d.key('y', 0)
+            assert (d.far.panels.len() == 0) == (skip + room >= n)
+            if d.far.panels.len() > 0 { d.key(PGDN, 0) }
+            else { for k in 0..n { assert seen.contains(k) } }
+            presses += 1
+            assert presses < 200
+        }
+        assert presses > 3
+    }
+    // Digits that don't fit are not agreed to either.
+    let s = glass_desk(20, 8)
+    s.far_panel(Panel { kind: .Mine, who: "", name: std.text.repeat("x", 32), id: 0, text: std.text.repeat("a ", 100), at: 0, skip: 0, deed: .None })
+    s.now += FAR_LOOK + 1
+    s.key('y', 0)
+    assert s.far.panels.len() == 1
+}
+
+test "sure: a card without room for all of it is read before its yes counts" {
+    let d = glass_desk(40, 10)
+    let rows: Vec<Line> = []
+    for k in 0u64..20 { rows.push(Line { text: "row $k", tone: 0 }) }
+    d.show_card(Card { title: "sure?", rows: move rows, yes: "do", no: "don't", act: .Join { invitation: "nothing" } })
+    let n: u64 = 0
+    let seen = ""
+    while d.over == .Card {
+        redraw(mut d)
+        seen.push(screen_text(d))
+        d.key('y', 0)
+        n += 1
+        assert n < 30
+    }
+    assert n > 2
+    for k in 0u64..20 { assert seen.contains("row $k ") }
+}
+
+test "sure: what the agent wants to do is shown whole" {
+    let old = File { path: "notes/\u{5D0} 1.txt", text: "", foreign: false }
+    let long = ""
+    for k in 0u64..30 { long.push("line $k\n") }
+    let c = Change { path: old.path.clone(), was: .None, now: .Some(File { path: old.path.clone(), text: move long, foreign: false }) }
+    let rows: Vec<Row> = []
+    change_rows(c, 2000, mut rows)
+    assert rows[0].text == "new" && rows[1].text.contains("notes/") && rows.len() == 32
+    rows.clear()
+    change_rows(c, 8, mut rows)
+    assert rows[rows.len() - 1].text == "  + and 22 more lines"
+}
+
+test "sure: a right with a name in other letters stands alone" {
+    let l = "may write files in notes/\u{5D0}/"
+    assert l[0..first_foreign(l)] == "may write files in " && first_foreign("may reach a.example") == 19
+}
+
+test "sure: the agent's changes are applied only after all of them were on screen" {
+    for h in [16u64, 24, 60] {
+        let d = Desk.new(70, h, 1_750_000_000_000, "pc")
+        d.set_seed(seed_of(9))
+        let _ = d.load([], false)
+        let _ = d.open(.Agent, "agent")
+        let text = ""
+        for k in 0u64..60 { text.push("row $k of it. ") }
+        d.ask("write notes/long saying $text")
+        d.stale = true
+        let _ = d.tick(100)
+        let n = d.store.count()
+        d.key('y', 0)
+        if h < 60 { assert d.store.count() == n }
+        let turns = 0u64
+        while d.store.count() == n && turns < 40 {
+            d.key(PGUP, 0)
+            let _ = d.tick(200 + turns * 100)
+            d.key('y', 0)
+            turns += 1
+        }
+        assert d.store.count() > n
+        assert h == 60 || turns > 0
+    }
+}

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 F="-O2 -std=gnu11 -ffreestanding -nostdlibinc -fno-stack-protector -fno-math-errno -fno-pic -Ibody/rt/inc -Ibody/rt -Wno-everything"
 one() { # name, folder of the translated kernel, output, flags
   mkdir -p out/t/$1
-  for s in $2/*.c body/rt/kernel.c body/tty/*.c; do (clang $4 $F -I$2 -c $s -o out/t/$1/$(basename $s .c).o || touch out/t/failed) & done; wait
+  for s in $2/*.c body/rt/kernel.c body/tty/*.c; do (tools/cc $4 $F -I$2 -c $s -o out/t/$1/$(basename $s .c).o || touch out/t/failed) & done; wait
   [ ! -e out/t/failed ] && ld.lld -static -z separate-code -s -o $3 out/t/$1/*.o || touch out/t/failed
 }
 fake() {

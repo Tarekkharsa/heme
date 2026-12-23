@@ -17,6 +17,7 @@ static size_t decode(const uint8_t* b, size_t n, uint32_t* c) {
     *c = *c << 6 | (b[i] & 63);
   }
   if (b[0] >= 0x80 && b[0] < 0xC0) *c = 0xFFFD;
+  *c = typed(*c);
   return more + 1;
 }
 
@@ -45,6 +46,18 @@ static void mouse(uint32_t b, uint32_t x, uint32_t y, bool press) {
   if (!press) { if (down) { down = false; ok(kernel_pointer(&K, 2, x - 1, y - 1)); } }
   else if (b & 32) { if (down) ok(kernel_pointer(&K, 1, x - 1, y - 1)); }
   else { down = true; ok(kernel_pointer(&K, 0, x - 1, y - 1)); }
+}
+
+/* A terminal doesn't say when a key is let go. So F9 is down and up at once, which listens until the
+   person is silent. Only a key that repeats is one that is held, and it's up once it stops. */
+static uint64_t talked; static bool talking;
+void talk_pump(uint64_t now) { if (talking && now > talked + 200) { talking = false; key(K_TALKED, 0); } }
+static void talk(void) {
+  uint64_t now = clock_ms(1); bool repeats = now < talked + 120;
+  talked = now;
+  if (talking) return;
+  key(K_F0 + 9, 0);
+  if (repeats) talking = true; else key(K_TALKED, 0);
 }
 
 /* One key, or one sequence. */
@@ -82,7 +95,7 @@ static size_t one(const uint8_t* b, size_t n, bool force) {
           k = v == 1 || v == 7 ? K_HOME : v == 4 || v == 8 ? K_END : v == 3 ? K_DELETE : v == 5 ? K_PGUP : v == 6 ? K_PGDN : v >= 11 && v <= 24 && fn[v - 11] ? K_F0 + fn[v - 11] : 0;
         }
       }
-      if (k) key(k, mods);
+      if (k == K_F0 + 9) talk(); else if (k) key(k, mods);
       return i;
     }
     c = b[1]; mods = M_ALT; b++; n--;
@@ -110,5 +123,7 @@ void input_feed(const uint8_t* b, size_t n, uint64_t now) {
   memcpy(held + have, b, n); have += n; since = now;
   run(false);
 }
-void input_idle(uint64_t now) { if (have && now - since > 40) run(true); }
+/* A lone Esc is soon the Esc key. The rest of anything longer may be slow on its way. */
+void input_idle(uint64_t now) { if (have && now - since > (have == 1 && held[0] == 27 ? 40 : 500)) run(true); }
+bool input_waits(void) { return have > 0; }
 void input_reset(void) { down = false; }

@@ -37,6 +37,23 @@ __asm__(".text\n.globl heme_setjmp\nheme_setjmp:\n"
   ".globl heme_longjmp\nheme_longjmp:\n"
   "ldp x19,x20,[x0]\nldp x21,x22,[x0,#16]\nldp x23,x24,[x0,#32]\nldp x25,x26,[x0,#48]\nldp x27,x28,[x0,#64]\nldp x29,x30,[x0,#80]\n"
   "ldr x9,[x0,#96]\nmov sp,x9\nldp d8,d9,[x0,#112]\nldp d10,d11,[x0,#128]\nldp d12,d13,[x0,#144]\nldp d14,d15,[x0,#160]\nmov w0,#1\nret\n");
+#elif defined(__arm__)
+/* These hold for ARM and for Thumb callers: the linker switches between them. */
+__asm__(".text\n.syntax unified\n.fpu vfpv3-d16\n.arm\n.balign 4\n.globl heme_setjmp\n.type heme_setjmp,%function\nheme_setjmp:\n"
+  "mov r12,sp\nstmia r0!,{r4-r12,lr}\nvstmia r0,{d8-d15}\nmov r0,#0\nbx lr\n"
+  ".globl heme_longjmp\n.type heme_longjmp,%function\nheme_longjmp:\n"
+  "ldmia r0!,{r4-r12,lr}\nvldmia r0,{d8-d15}\nmov sp,r12\nmov r0,#1\nbx lr\n"
+#ifdef __thumb__
+  ".thumb\n"
+#endif
+  );
+#elif defined(__i386__)
+__asm__(".text\n.globl heme_setjmp\n.type heme_setjmp,@function\nheme_setjmp:\n"
+  "mov 4(%esp),%ecx\nmov %ebx,(%ecx)\nmov %esi,4(%ecx)\nmov %edi,8(%ecx)\nmov %ebp,12(%ecx)\n"
+  "lea 4(%esp),%eax\nmov %eax,16(%ecx)\nmov (%esp),%eax\nmov %eax,20(%ecx)\nxor %eax,%eax\nret\n"
+  ".globl heme_longjmp\n.type heme_longjmp,@function\nheme_longjmp:\n"
+  "mov 4(%esp),%ecx\nmov (%ecx),%ebx\nmov 4(%ecx),%esi\nmov 8(%ecx),%edi\nmov 12(%ecx),%ebp\n"
+  "mov 16(%ecx),%esp\nmov $1,%eax\njmp *20(%ecx)\n");
 #elif defined(__riscv)
 __asm__(".text\n.globl heme_setjmp\nheme_setjmp:\n"
   "sd ra,0(a0)\nsd sp,8(a0)\nsd s0,16(a0)\nsd s1,24(a0)\nsd s2,32(a0)\nsd s3,40(a0)\nsd s4,48(a0)\nsd s5,56(a0)\nsd s6,64(a0)\nsd s7,72(a0)\nsd s8,80(a0)\nsd s9,88(a0)\nsd s10,96(a0)\nsd s11,104(a0)\nli a0,0\nret\n"
@@ -158,6 +175,10 @@ bool kernel_key(kernel_t* k, uint32_t code, uint32_t mods) { GUARD(k); w2c_heme_
 bool kernel_touch(kernel_t* k, uint32_t x, uint32_t y) { GUARD(k); w2c_heme_heme_touch(&inst, k->h, x, y); return true; }
 bool kernel_resize(kernel_t* k, uint32_t c, uint32_t r) { GUARD(k); k->cols = c; k->rows = r; w2c_heme_heme_resize(&inst, k->h, c, r); return true; }
 bool kernel_tick(kernel_t* k, uint64_t now, uint32_t* want) { GUARD(k); *want = w2c_heme_heme_tick(&inst, k->h, now); return true; }
+bool kernel_rest(kernel_t* k, uint32_t* ms) { GUARD(k); *ms = w2c_heme_heme_rest(&inst, k->h); return true; }
+bool kernel_now(kernel_t* k, uint64_t now) { GUARD(k); w2c_heme_heme_now(&inst, k->h, now); return true; }
+bool kernel_battery(kernel_t* k, uint32_t percent, uint32_t state) { GUARD(k); w2c_heme_heme_battery(&inst, k->h, percent, state); return true; }
+bool kernel_strain(kernel_t* k, uint32_t cpu, uint32_t memory, uint32_t heat) { GUARD(k); w2c_heme_heme_strain(&inst, k->h, cpu, memory, heat); return true; }
 bool kernel_pixels(kernel_t* k, uint32_t count) {
   GUARD(k);
   if (count <= k->px_len) return true;
@@ -173,6 +194,7 @@ bool kernel_paint(kernel_t* k, uint32_t stride, uint32_t scale, uint32_t mode, u
 }
 bool kernel_ansi(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_ansi(&inst, k->h, k->buf, k->buf_cap); return true; }
 bool kernel_outbox(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_outbox(&inst, k->h, k->buf, k->buf_cap); return true; }
+bool kernel_log_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_log_out(&inst, k->h, k->buf, k->buf_cap); return true; }
 bool kernel_reply(kernel_t* k, const void* text, uint32_t len) {
   GUARD(k);
   uint32_t p = give(text, len);
@@ -213,6 +235,9 @@ bool kernel_net_in(kernel_t* k, uint32_t id, uint32_t status, const void* body, 
   w2c_heme_blood_free(&inst, p, len < 16 ? 16 : len);
   return true;
 }
+#ifdef HEME_HAS_SHAPE /* set by a build that found heme_shape in the kernel */
+bool kernel_shape(kernel_t* k, uint32_t round) { GUARD(k); w2c_heme_heme_shape(&inst, k->h, round); return true; }
+#endif
 bool kernel_play_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_play_out(&inst, k->h, k->buf, k->buf_cap); return true; }
 bool kernel_job_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_job_out(&inst, k->h, k->buf, k->buf_cap); return true; }
 bool kernel_unlocked(kernel_t* k, uint32_t ok) { GUARD(k); w2c_heme_heme_unlocked(&inst, k->h, ok); return true; }

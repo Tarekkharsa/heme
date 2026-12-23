@@ -1,0 +1,331 @@
+/// A phone and a computer as two whole systems in one circle. Only the programs outside are played
+/// here: the microphone, the helper with ears, a voice and hands, and the lock of the phone.
+namespace heme
+
+const FT_OFFERS: str = "{\"name\":\"list_windows\",\"risk\":\"look\",\"about\":\"Lists the open windows\",\"args\":[]}
+{\"name\":\"open_app\",\"risk\":\"safe\",\"about\":\"Opens a program\",\"args\":[{\"name\":\"name\",\"about\":\"its name\",\"max\":100}]}
+{\"name\":\"open_url\",\"risk\":\"ask\",\"about\":\"Opens a page\",\"args\":[{\"name\":\"url\",\"about\":\"its address\",\"max\":500}]}"
+
+struct Two {
+    phone: Desk, pc: Desk, now: u64, rooms: bool
+    /// What the ears will hear next, what was done, and what waits.
+    heard: str, done: Vec<str>, needs: str, hold: bool, stopped: u64, said: Vec<str>
+    played: u64, unlock: u64, answer: str
+    /// What went to the phone's speaker, what a voice makes of any words, and what the phone wants.
+    speaker: Vec<u8>, voice: Vec<u8>, wants: u32
+}
+
+fn ft_desk(name: str, w: u64, h: u64, powers: u32, seed: u64) -> Desk {
+    let d = Desk.new(w, h, 1_750_000_000_000, name)
+    d.powers = powers
+    d.set_seed(seed_of(seed))
+    let _ = d.load([], false)
+    d
+}
+
+fn ft_two(phone_powers: u32) -> Two {
+    let t = Two { phone: ft_desk("Android test", 44, 40, phone_powers, 1), pc: ft_desk("Linux test", 110, 34, 4 | 8 | 16, 2), now: 90_000_000, rooms: false, heard: "", done: [], needs: "", hold: false, stopped: 0, said: [], played: 0, unlock: 0, answer: "Opened it.", speaker: [], voice: voice_test_wav(24_000, 200_000), wants: 0 }
+    t.run(500)
+    t.pc.shell_line("circle new 10.0.0.1:7000")
+    t.phone.join(t.pc.link.invitation())
+    t.run(4000)
+    t
+}
+
+/// A line typed at the prompt of a device.
+fn Desk.shell_line(mut d: Desk, s: str) {
+    d.key(ESC, 0)
+    for c in s.chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+}
+
+fn ft_text(b: Vec<u8>) -> str { std.text.from_utf8_lossy(b.view_of()) }
+
+/// What the bodies do: save, carry frames, start helpers.
+fn Two.run(mut t: Two, ms: u64) {
+    let end = t.now + ms
+    while t.now < end {
+        t.now += 50
+        let a = t.phone.tick(t.now)
+        let b = t.pc.tick(t.now)
+        if a & WANT_SAVE != 0 { t.phone.ft_save() }
+        if b & WANT_SAVE != 0 { t.pc.ft_save() }
+        if a & WANT_DIAL != 0 { t.phone.dialed = t.phone.link.dial(); t.phone.link.set_up(t.phone.dialed != "", t.now) }
+        if b & WANT_DIAL != 0 { t.pc.dialed = t.pc.link.dial(); t.pc.link.set_up(t.pc.dialed != "", t.now) }
+        if a & WANT_UNLOCK != 0 { t.unlock += 1 }
+        t.wants = a
+        if a & WANT_PLAY != 0 { while t.phone.sound_out() is .Some(p) { t.played += p.len(); t.speaker.push_bytes(p.view_of()) } } else { t.speaker = [] }
+        while t.phone.link.next_out() is .Some(f) { let w = t.pc.time(); t.pc.link.receive(f, mut t.pc.store, t.now, w) }
+        while t.pc.link.next_out() is .Some(f) { let w = t.phone.time(); t.phone.link.receive(f, mut t.phone.store, t.now, w) }
+        while t.pc.next_job() is .Some(j) { t.help(ft_text(j)) }
+    }
+}
+
+fn Desk.ft_save(mut d: Desk) {
+    d.saved = d.store.count()
+    d.link_saved = d.link.version()
+    d.far_saved()
+}
+
+/// The helper program of the computer.
+fn Two.help(mut t: Two, job: str) {
+    let nl = job.find("\n") ?? job.len()
+    let head = job[0..nl].clone()
+    let w = head.split(" ")
+    let id = std.num.parse_u64(w[0]) ?? 0
+    let body = job[nl..].trim()
+    if w[1] == "offers" { t.pc.job_done(id, 200, std.bytes.of_str(FT_OFFERS).view_of()) }
+    else if w[1] == "ears" { t.pc.job_done(id, 200, std.bytes.of_str(t.heard).view_of()) }
+    else if w[1] == "voice" {
+        t.said.push(body)
+        t.pc.job_done(id, 200, t.voice)
+    }
+    else if w[1] == "needs" { t.pc.job_done(id, 200, std.bytes.of_str(t.needs).view_of()) }
+    else if w[1] == "stop" { t.stopped += 1 }
+    else if w[1] == "do" {
+        t.done.push(body)
+        if !t.hold { t.pc.job_done(id, 200, std.bytes.of_str(t.answer).view_of()) }
+    }    else { t.pc.st_help(id, w[1], body) }
+}
+
+/// Holds the button on the phone, speaks, and lets go.
+fn Two.say(mut t: Two, words: str) {
+    t.heard = words.clone()
+    t.phone.key(TALK, 0)
+    for k in 0u64..30 {
+        let b = std.bytes.Bytes.new()
+        for i in 0u64..800 { b.push_u16_le(if (i / 20 + k) % 2 == 0 { 4000 } else { 61536 }) }
+        t.phone.far.voice.hear(b.view_of(), t.now)
+        t.run(50)
+    }
+    t.phone.key(TALKED, 0)
+    t.run(3000)
+}
+
+/// Connects the two the way two people would, and allows this level.
+fn Two.pair(mut t: Two, level: u32) {
+    t.pc.shell_line("hands on")
+    t.run(1000)
+    t.phone.shell_line("use ${t.pc.link.name}")
+    t.run(2000)
+    assert t.pc.far.panels.len() == 1 && t.phone.far.panels.len() == 1
+    assert t.pc.far.panels[0].text == t.phone.far.panels[0].text && t.pc.far.panels[0].text.len() >= 6
+    t.pc.key(level, 0)
+    t.phone.key('y', 0)
+    t.run(3000)
+    assert t.pc.far.panels.len() == 0 && t.phone.far.panels.len() == 0
+}
+
+test "far: words said to a phone open a program on the computer, and the answer is heard on the phone" {
+    let t = ft_two(FAR_MIC | FAR_SPEAKER)
+    t.pair('2')
+    assert t.phone.computers().len() == 1
+    t.say("Open Firefox on my computer.")
+    assert t.done.len() == 1 && t.done[0].contains("\"name\":\"open_app\"") && t.done[0].contains("irefox")
+    assert t.phone.far.voice.answer == "Opened it." && t.said.len() == 1 && t.said[0].ends_with("Opened it.")
+    assert t.played > 0
+    t.run(12_000)
+    assert t.played == 400_000
+    // Both sides wrote it down.
+    let seen: u64 = 0
+    for e in t.pc.store.log { if e.who == "hands" && e.note.contains("open_app") { seen += 1 } }
+    for e in t.phone.store.log { if e.who == "hands" && e.note.contains("open_app") { seen += 1 } }
+    assert seen >= 2
+}
+
+test "far: a device of the circle can do nothing before a person allowed it" {
+    let t = ft_two(FAR_MIC)
+    t.say("Open Firefox on my computer.")
+    assert t.done.len() == 0
+    // Not even when it talks the protocol itself.
+    let to = t.pc.link.id()
+    t.phone.far.hands.want(Deed { to: move to, name: "open_app", args: [("name", "Firefox")] }, false, t.now)
+    t.run(12_000)
+    assert t.done.len() == 0
+}
+
+test "far: a risky deed waits for a touch on the phone, and no voice or steered key gives it" {
+    let t = ft_two(FAR_MIC | FAR_LOCK)
+    t.pair('3')
+    t.say("Open example.com on my computer.")
+    assert t.done.len() == 0 && t.phone.far.panels.len() == 1
+    let p = t.phone.far.panels[0].clone()
+    assert p.kind == .Card && p.text.contains("open_url") && p.text.contains("example.com")
+    t.say("Yes, do it.")
+    assert t.done.len() == 0 && t.phone.far.panels.len() == 1
+    let phone = t.phone.link.id()
+    t.pc.link.steer(phone, 'y', 0)
+    t.run(2000)
+    assert t.done.len() == 0 && t.phone.far.panels.len() == 1
+    // The person's own key still needs the phone's lock.
+    t.phone.key('y', 0)
+    t.run(500)
+    assert t.unlock == 1 && t.done.len() == 0
+    t.phone.unlocked(false)
+    t.run(1000)
+    assert t.done.len() == 0 && t.phone.far.panels.len() == 1
+    t.phone.key('y', 0)
+    t.run(200)
+    t.phone.unlocked(true)
+    t.run(3000)
+    assert t.done.len() == 1 && t.done[0].contains("example.com") && t.phone.far.panels.len() == 0
+}
+
+test "far: nobody steering a computer can turn hands on, allow a device or start its microphone" {
+    let t = ft_two(FAR_MIC)
+    t.pc.powers = t.pc.powers | FAR_MIC
+    let pc = t.pc.link.id()
+    t.phone.link.steer(pc, ESC, 0)
+    for c in "hands on".chars() { t.phone.link.steer(pc, c, 0) }
+    t.phone.link.steer(pc, ENTER, 0)
+    t.phone.link.steer(pc, TALK, 0)
+    t.run(2000)
+    assert !t.pc.far.hands.on && t.pc.far.voice.phase == .Idle
+    t.pc.shell_line("hands on")
+    t.run(1000)
+    t.phone.shell_line("use ${t.pc.link.name}")
+    t.run(2000)
+    assert t.pc.far.panels.len() == 1
+    t.phone.link.steer(pc, '3', 0)
+    t.run(2000)
+    assert t.pc.far.panels.len() == 1 && t.pc.far.hands.trusted.len() == 0
+}
+
+test "far: stop ends what runs on the computer" {
+    let t = ft_two(FAR_MIC)
+    t.pair('2')
+    t.hold = true
+    t.say("Open Firefox on my computer.")
+    assert t.done.len() == 1 && t.phone.far.voice.phase == .Doing
+    t.say("Stop!")
+    assert t.stopped == 1 && t.phone.far.voice.phase == .Idle
+    for j in t.pc.far.jobs { assert j.work != .Do }
+}
+
+test "far: what waits for the person is told to an allowed phone only" {
+    let t = ft_two(FAR_MIC)
+    t.needs = "{\"id\":\"a1\",\"kind\":\"question\",\"title\":\"Which colour?\",\"text\":\"For the button\",\"options\":[\"red\",\"blue\"],\"link\":\"\"}"
+    t.say("What needs me?")
+    assert !t.phone.far.voice.answer.contains("colour")
+    t.pair('1')
+    t.say("What needs me?")
+    assert t.phone.far.voice.answer.contains("Which colour")
+}
+
+test "far: keys and rights outlive a restart, and a new widget comes from a voice too" {
+    let t = ft_two(FAR_MIC)
+    t.pair('2')
+    let raw = pack_kept(t.phone.store, t.phone.link.save(), t.phone.link.name, t.phone.far.hands.save()).into_vec()
+    let again = Desk.new(44, 40, 1_750_000_000_000, "Android test")
+    again.powers = FAR_MIC
+    again.set_seed(seed_of(77))
+    assert again.load(raw, false) == 1
+    t.phone = move again
+    t.run(20_000)
+    t.say("Open Firefox on my computer.")
+    assert t.done.len() == 1
+    t.say("Make a clock.")
+    assert t.phone.glass.draft is .Some(_)
+}
+
+fn Desk.ft_screen(mut d: Desk) -> str {
+    d.draw()
+    let out: Vec<str> = []
+    for c in d.grid.cells { out.push(char_text(c.ch)) }
+    std.text.join(out, "")
+}
+
+test "far: a result with a code to scan is shown as a picture, and its password is neither said nor kept" {
+    let t = ft_two(FAR_MIC | FAR_SPEAKER)
+    t.pair('2')
+    let code = "WIFI:T:WPA;S:Heme-ab2c;P:abcd-efgh-2345-6789;;"
+    t.answer = "heme-code: $code\nIt is shared until 14:30.\n\nName: Heme-ab2c\nPassword: abcd-efgh-2345-6789"
+    t.say("Open Firefox on my computer.")
+    assert t.done.len() == 1 && t.phone.far.panels.len() == 1
+    let p = t.phone.far.panels[0].clone()
+    assert p.kind == .Code && p.name == code && !p.text.contains("heme-code")
+    let seen = t.phone.ft_screen()
+    assert seen.contains("scan this") && seen.contains("Password: abcd-efgh-2345-6789")
+    // The picture is there: the first dark corner stands inside the white border.
+    let .Some(q) = t.phone.panel_code() else { assert false; return }
+    let (r, _, _) = t.phone.panel_plan()
+    let x = r.x + less(r.w, q.n + 8) / 2
+    let corner = t.phone.grid.cells[(r.y + 3) * t.phone.grid.w + x + 4]
+    let border = t.phone.grid.cells[(r.y + 3) * t.phone.grid.w + x + 3]
+    assert corner.fg == 0 && corner.bg == 0 && border.fg == 0xFFFFFF && border.bg == 0xFFFFFF
+    for s in t.said { assert !s.contains("abcd-efgh") }
+    assert t.said.len() == 1 && !t.phone.far.voice.answer.contains("abcd-efgh")
+    for e in t.phone.store.log { assert !e.note.contains("abcd-efgh") }
+    for e in t.pc.store.log { assert !e.note.contains("abcd-efgh") }
+    // What asks for a yes comes in front of it, and the code is there again after that.
+    t.phone.far_panel(Panel { kind: .Mine, who: "", name: "here", id: 0, text: "x", at: t.now, skip: 0, deed: .None })
+    assert t.phone.far.panels.len() == 2 && t.phone.far.panels[0].kind == .Mine && t.phone.far.panels[1].kind == .Code
+    t.phone.key('n', 0)
+    assert t.phone.far.panels.len() == 1 && t.phone.far.panels[0].kind == .Code
+    t.phone.key('n', 0)
+    assert t.phone.far.panels.len() == 0
+}
+
+test "far: a code goes away by itself, and a small or strange one is words" {
+    let d = ft_desk("small", 30, 14, FAR_MIC, 7)
+    d.now = 1000
+    d.far_result(true, "heme-code: WIFI:T:WPA;S:Heme-ab2c;P:abcd-efgh-2345-6789;;\nPassword: abcd-efgh-2345-6789")
+    assert d.panel_code() is .None && d.ft_screen().contains("too small")
+    d.now += 700_000
+    d.far_tick()
+    assert d.far.panels.len() == 0
+    let big = ft_desk("big", 110, 40, FAR_MIC, 8)
+    for text in ["heme-code: ", "heme-code: ${"x".repeat(9000)}", "heme-code: a\n${"word ".repeat(2000)}"] {
+        big.far_result(true, text)
+        assert big.far.panels.len() == 1 && big.ft_screen().contains("scan this")
+        big.key(PGDN, 0)
+        big.far.panels = []
+    }
+    // A refusal is words, whatever it starts with.
+    big.far_result(false, "heme-code: a")
+    assert big.far.panels.len() == 0
+}
+
+/// A finger on a panel's button, the way a body reports it.
+fn Two.touch_phone(mut t: Two, key: u32) {
+    let spot: Option<(u64, u64)> = .None
+    for (r, k, _) in t.phone.panel_plan().2 { if k == key { spot = .Some((r.x + r.w / 2, r.y + r.h / 2)) } }
+    let .Some((x, y)) = spot else { assert false; return }
+    t.phone.point(0, x, y)
+    t.run(100)
+    t.phone.point(2, x, y)
+    t.run(100)
+}
+
+test "far: a finger answers panels, and presses the talk button" {
+    let t = ft_two(FAR_MIC)
+    t.pc.shell_line("hands on")
+    t.run(1000)
+    t.phone.shell_line("use ${t.pc.link.name}")
+    t.run(2000)
+    t.pc.key('3', 0)
+    t.touch_phone('y')
+    t.run(3000)
+    assert t.phone.far.panels.len() == 0 && t.phone.computers().len() == 1
+    let .Some(c) = t.phone.talk_chip() else { assert false; return }
+    t.phone.point(0, c.x + 3, c.y)
+    assert t.phone.far.voice.phase == .Listening
+    t.phone.point(2, c.x + 3, c.y)
+    assert t.phone.far.voice.phase == .Listening && t.phone.far.voice.free
+}
+
+test "far: the hints fit the hands and the microphone" {
+    let d = ft_desk("pc", 110, 34, FAR_MIC, 5)
+    d.point(0, 1, 1)
+    d.point(2, 1, 1)
+    assert !d.key_hint().contains("F2")
+    d.key(TAB, 0)
+    assert d.key_hint().contains("F2") && !d.key_hint().contains("F9")
+    // A phone's own keyboard has no such keys.
+    let p = ft_desk("phone", 44, 40, FAR_MIC, 6)
+    p.key('a', 0)
+    p.key(ESC, 0)
+    p.point(0, 1, 1)
+    p.point(2, 1, 1)
+    assert !p.key_hint().contains("F")
+}

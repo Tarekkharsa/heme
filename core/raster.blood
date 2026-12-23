@@ -21,26 +21,46 @@ fn encode(c: u32, mode: u32) -> u32 {
     if mode == 0 { c } else { 0xFF000000 | (c & 255) << 16 | c & 0xFF00 | c >> 16 }
 }
 
-/// Coverage of pixel (x, y) of a drawn glyph, 0 to 15. `s` is the scale; a cell is 10s by 20s.
-fn drawn(ch: u32, x: u64, y: u64, s: u64) -> u32 {
-    let w = 10 * s
-    let h = 20 * s
+/// A cell's width in pixels; it is twice as high. A scale below 10 counts steps of 10 by 20, and
+/// from 10 on it is the width itself: 1 is 10x20, 2 is 20x40, 3 is 30x60, 15 is 15x30, 25 is 25x50.
+pub fn cell_width(scale: u64) -> u64 { if scale >= 64 { 64 } else if scale >= 10 { scale } else if scale > 6 { 60 } else if scale > 0 { scale * 10 } else { 10 } }
+
+/// The arms of a line sign: 1 up, 2 down, 4 left, 8 right.
+fn arms(ch: u32) -> u32 {
+    match ch {
+        0x2500 => 12, 0x2502 => 3, 0x250C => 10, 0x2510 => 6, 0x2514 => 9, 0x2518 => 5
+        0x251C => 11, 0x2524 => 7, 0x252C => 14, 0x2534 => 13, 0x253C => 15, _ => 0
+    }
+}
+
+/// Signs that must meet their neighbours exactly are drawn by rule and not from a font.
+fn by_rule(ch: u32) -> bool {
+    ch >= 0x2500 && ch <= 0x2570 && (arms(ch) != 0 || ch >= 0x256D) || ch >= 0x2580 && ch <= 0x2588 || ch == 0x258C || ch >= 0x2590 && ch <= 0x2593 || ch >= 0x2800 && ch <= 0x28FF
+}
+
+/// Coverage of pixel (x, y) of a sign drawn by rule in a cell of `w` by `h`, 0 to 15.
+fn drawn(ch: u32, x: u64, y: u64, w: u64, h: u64) -> u32 {
+    // How thick a line is.
+    let s = if w > 10 { (w + 5) / 10 } else { 1 }
     if ch >= 0x2500 && ch <= 0x2570 {
-        let v0 = 5 * s - s / 2
-        let h0 = 10 * s - s / 2
+        let v0 = w / 2 - s / 2
+        let h0 = h / 2 - s / 2
         let on_v = x >= v0 && x < v0 + s
         let on_h = y >= h0 && y < h0 + s
-        if ch == 0x2500 { return if on_h { 15 } else { 0 } }
-        if ch == 0x2502 { return if on_v { 15 } else { 0 } }
-        if ch == 0x253C { return if on_h || on_v { 15 } else { 0 } }
-        if ch == 0x251C { return if on_v || on_h && x >= v0 { 15 } else { 0 } }
-        if ch == 0x2524 { return if on_v || on_h && x <= v0 { 15 } else { 0 } }
+        let a = arms(ch)
+        if a != 0 {
+            let up = a & 1 != 0 && y < h0 + s
+            let down = a & 2 != 0 && y >= h0
+            let left = a & 4 != 0 && x < v0 + s
+            let right = a & 8 != 0 && x >= v0
+            return if on_v && (up || down) || on_h && (left || right) { 15 } else { 0 }
+        }
         if ch >= 0x256D {
             // A quarter circle joining the two straight parts.
             let right = ch == 0x256D || ch == 0x2570
             let below = ch == 0x256D || ch == 0x256E
             // Positions are doubled so that a two pixel line still has a middle.
-            let r = 5 * s
+            let r = w / 2
             let reach2 = (2 * r).to_i64()
             let cx = (2 * v0 + s - 1).to_i64() + (if right { reach2 } else { 0 - reach2 })
             let cy = (2 * h0 + s - 1).to_i64() + (if below { reach2 } else { 0 - reach2 })
@@ -70,15 +90,17 @@ fn drawn(ch: u32, x: u64, y: u64, s: u64) -> u32 {
     if ch >= 0x2591 && ch <= 0x2593 { return (ch - 0x2590) * 4 }
     if ch >= 0x2800 && ch <= 0x28FF {
         let bits = ch - 0x2800
-        let col = x / (5 * s)
-        let row = y / (5 * s)
-        let px = x % (5 * s)
-        let py = y % (5 * s)
-        if px < s || px >= 4 * s || py < s || py >= 4 * s { return 0 }
+        let cw = w / 2
+        let rh = h / 4
+        let col = if x >= cw { 1u64 } else { 0 }
+        let row = if y / rh > 3 { 3 } else { y / rh }
+        let px = x - col * cw
+        let py = y - row * rh
+        if px < s || px + s >= cw || py < s || py + s >= rh { return 0 }
         let n: u32 = if row == 3 { if col == 0 { 6 } else { 7 } } else { row.to_u32() + (if col == 0 { 0 } else { 3 }) }
         return if bits >> n & 1 == 1 { 15 } else { 0 }
     }
-    if x == 0 || y == 0 || x == w - 1 || y == h - 1 { 6 } else { 0 }
+    0
 }
 
 fn isqrt(n: u64) -> u64 {
@@ -92,9 +114,8 @@ fn isqrt(n: u64) -> u64 {
     x
 }
 
-fn draw_cell(mut px: [u32], at: u64, stride: u64, c: Cell, s: u64, mode: u32) {
-    let w = 10 * s
-    let h = 20 * s
+fn draw_cell(mut px: [u32], at: u64, stride: u64, c: Cell, w: u64, mode: u32, mut fonts: Fonts) {
+    let h = 2 * w
     if c.ch == 32 {
         let bg = encode(c.bg, mode)
         for y in 0..h { for x in 0..w { px[at + y * stride + x] = bg } }
@@ -102,32 +123,44 @@ fn draw_cell(mut px: [u32], at: u64, stride: u64, c: Cell, s: u64, mode: u32) {
     }
     let ramp: [u32; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for a in 0u32..16 { ramp[a.to_u64()] = encode(mix(c.fg, c.bg, a), mode) }
-    if glyph(c.ch) is .Some(g) {
-        let bytes = w * h / 2
-        for y in 0..h {
-            for x in 0..w / 2 {
-                let i = g * bytes + y * (w / 2) + x
-                let two = if s == 1 { FONT1[i] } else { FONT2[i] }
-                px[at + y * stride + x * 2] = ramp[(two >> 4u8).to_u64()]
-                px[at + y * stride + x * 2 + 1] = ramp[(two & 15).to_u64()]
+    if w == 10 || w == 20 {
+        if glyph(c.ch) is .Some(g) {
+            let bytes = w * h / 2
+            for y in 0..h {
+                for x in 0..w / 2 {
+                    let i = g * bytes + y * (w / 2) + x
+                    let two = if w == 10 { FONT1[i] } else { FONT2[i] }
+                    px[at + y * stride + x * 2] = ramp[(two >> 4u8).to_u64()]
+                    px[at + y * stride + x * 2 + 1] = ramp[(two & 15).to_u64()]
+                }
             }
+            return
         }
-        return
     }
-    for y in 0..h { for x in 0..w { px[at + y * stride + x] = ramp[drawn(c.ch, x, y, s).to_u64()] } }
+    let ink = fonts.ink(c.ch, w)
+    for y in 0..h { for x in 0..w { px[at + y * stride + x] = ramp[(fonts.inks[ink + y * w + x] & 15).to_u64()] } }
 }
 
 /// Draws the changed cells. Returns first and last changed row as `first << 16 | last + 1`,
 /// or 0 when nothing changed.
 pub fn paint(g: Grid, mut shown: Vec<Cell>, mut px: [u32], stride: u64, scale: u64, mode: u32) -> u32 {
+    let fonts = Fonts.new()
+    paint_with(g, mut shown, mut px, stride, scale, mode, mut fonts)
+}
+
+/// The same with fonts that are kept: letters drawn once stay drawn, and the packs in it are used.
+/// `scale` is what `cell_width` takes. Cells that would fall outside `px` are left out.
+pub fn paint_with(g: Grid, mut shown: Vec<Cell>, mut px: [u32], stride: u64, scale: u64, mode: u32, mut fonts: Fonts) -> u32 {
+    let w = cell_width(scale)
     let first = g.h
     let last: u64 = 0
+    if g.w * w > stride || g.h * 2 * w * stride > px.len() + stride - g.w * w || shown.len() < g.cells.len() { return 0 }
     for y in 0..g.h {
         for x in 0..g.w {
             let i = y * g.w + x
             if g.cells[i] == shown[i] { continue }
             shown[i] = g.cells[i]
-            draw_cell(mut px, y * 20 * scale * stride + x * 10 * scale, stride, g.cells[i], scale, mode)
+            draw_cell(mut px, y * 2 * w * stride + x * w, stride, g.cells[i], w, mode, mut fonts)
             if y < first { first = y }
             last = y + 1
         }
@@ -145,17 +178,41 @@ fn rgb(mut out: std.bytes.Bytes, lead: str, c: u32) {
     out.push_str("m")
 }
 
-/// The changed cells as terminal escape codes.
+/// What a terminal is sent for one cell. Control characters would be orders to it, so it gets a sign
+/// instead; a wide character without room for both halves can't be sent at all.
+fn cell_text(ch: u32) -> str {
+    let c = cell_char(ch)
+    if c < 32 { return char_text(0x2400 + c) }
+    if c == 127 { return "\u{2421}" }
+    if c < 127 && ch == c { return char_text(c) }
+    let kind = char_kind(c)
+    if kind == CH_CONTROL || kind == CH_HIDDEN || kind == CH_MARK && ch == c { return "\u{FFFD}" }
+    if kind == CH_WIDE && ch == c { return "\u{25AF}" }
+    let (a, b) = cell_marks(ch)
+    let s = char_text(c)
+    if a != 0 { s.push(char_text(a)) }
+    if b != 0 { s.push(char_text(b)) }
+    s
+}
+
+/// The changed cells as terminal escape codes. Cells are already in the order they are seen, with
+/// Arabic letters in their joined forms, because most terminals do neither. The few that would turn
+/// the text around once more are told not to.
 pub fn ansi(g: Grid, mut shown: Vec<Cell>, mut out: std.bytes.Bytes) {
     let fg: u32 = 0xFFFFFFFF
     let bg: u32 = 0xFFFFFFFF
+    let told = false
     for y in 0..g.h {
         let there = false
-        for x in 0..g.w {
+        let x: u64 = 0
+        while x < g.w {
             let i = y * g.w + x
             let c = g.cells[i]
-            if c == shown[i] {
+            let half = c.ch >> 21
+            let whole = half == CELL_LEFT && x + 1 < g.w && g.cells[i + 1].ch == CELL_RIGHT << 21 | cell_char(c.ch)
+            if c == shown[i] && (!whole || g.cells[i + 1] == shown[i + 1]) {
                 there = false
+                x += if whole { 2 } else { 1 }
                 continue
             }
             shown[i] = c
@@ -171,7 +228,44 @@ pub fn ansi(g: Grid, mut shown: Vec<Cell>, mut out: std.bytes.Bytes) {
             if c.bg != bg { rgb(mut out, "\x1b[48;2;", c.bg) }
             fg = c.fg
             bg = c.bg
-            out.push_str(char_text(c.ch))
+            if whole {
+                shown[i + 1] = g.cells[i + 1]
+                out.push_str(char_text(cell_char(c.ch)))
+                x += 2
+                there = false
+                continue
+            }
+            x += 1
+            if half == CELL_LEFT || half == CELL_RIGHT {
+                out.push_str(" ")
+                continue
+            }
+            if !told && c.ch > 0x58F {
+                let t = bidi_class(cell_char(c.ch))
+                if t == BI_R || t == BI_AL || t == BI_AN {
+                    out.push_str("\x1b[8l")
+                    told = true
+                }
+            }
+            out.push_str(cell_text(c.ch))
+            // Terminals don't agree on the width of every sign, so after an unusual one the place is said again.
+            if c.ch >= 0x300 && !is_plain_cell(c.ch) { there = false }
         }
     }
+}
+
+fn is_plain_cell(ch: u32) -> bool { ch < 0x590 || ch >= 0x2010 && ch < 0x2300 || ch >= 0x2500 && ch < 0x2600 || ch >= 0x2800 && ch < 0x2900 }
+
+/// The screen as plain text, a line for each row. A wide letter stands once.
+pub fn screen_words(g: Grid) -> str {
+    let out = ""
+    for y in 0..g.h {
+        for x in 0..g.w {
+            let ch = g.cells[y * g.w + x].ch
+            if ch >> 21 == CELL_RIGHT { continue }
+            out.push(char_text(cell_char(ch)))
+        }
+        out.push("\n")
+    }
+    out
 }

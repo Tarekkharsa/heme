@@ -1,0 +1,2538 @@
+/// The glass is space 1: nothing but widgets and a line to ask for more. This file decides where
+/// widgets sit, keeps them alive, tries new ones as drafts, and carries out what they want after
+/// checking their rights a second time.
+namespace heme
+
+// Where widgets sit. Places are counted in cells from the glass's own corner.
+
+pub struct Spot { name: str, r: Rect }
+
+pub const WIDE: u64 = 76
+const LEAST_W: u64 = 12
+const LEAST_H: u64 = 3
+
+fn smaller(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+fn larger(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+
+/// Names are also file names and are shown in the ledger, so they stay simple.
+pub fn widget_name(s: str) -> bool {
+    if s.len() == 0 || s.len() > 32 { return false }
+    for c in s.chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false } }
+    // These sign ledger entries, and a widget must not pass for them.
+    !(s == "you" || s == "agent" || s == "heme" || s == "mail")
+}
+
+/// Turns what a person types into something `widget_name` accepts, or "".
+pub fn plain_name(s: str) -> str {
+    let out = ""
+    for c in lower(s.trim()).chars() {
+        if out.len() >= 24 { break }
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' { out.push(char_text(c)) }
+        else if out != "" && !out.ends_with("-") { out.push("-") }
+    }
+    while out.ends_with("-") { out = drop_last(out) }
+    out
+}
+
+pub fn read_spots(text: str) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for l in text.lines() {
+        let w = shell_words(l)
+        if w.len() != 5 || !widget_name(w[0]) || out.len() >= 64 { continue }
+        let n: Vec<u64> = []
+        for k in 1u64..5 {
+            let v = std.num.parse_u64(w[k]) ?? 9999
+            if v < 1000 { n.push(v) }
+        }
+        let twice = false
+        for s in out { if s.name == w[0] { twice = true } }
+        if n.len() != 4 || twice { continue }
+        out.push(Spot { name: w[0].clone(), r: Rect { x: n[0], y: n[1], w: larger(n[2], LEAST_W), h: larger(n[3], LEAST_H) } })
+    }
+    out
+}
+
+pub fn write_spots(spots: Vec<Spot>) -> str {
+    let out = ""
+    for s in spots { out.push("${s.name} ${s.r.x} ${s.r.y} ${s.r.w} ${s.r.h}\n") }
+    out
+}
+
+/// Whether two places touch, with `gx` columns and `gy` rows kept free between them.
+pub fn too_near(a: Rect, b: Rect, gx: u64, gy: u64) -> bool {
+    a.x < b.x + b.w + gx && b.x < a.x + a.w + gx && a.y < b.y + b.h + gy && b.y < a.y + a.h + gy
+}
+
+fn clear_of(r: Rect, others: Vec<Rect>, gx: u64, gy: u64) -> bool {
+    for o in others { if too_near(r, o, gx, gy) { return false } }
+    true
+}
+
+/// Inside a glass of `aw` by `ah`, on even columns so that things line up.
+pub fn clamp_in(r: Rect, aw: u64, ah: u64) -> Rect {
+    let w = smaller(r.w, aw)
+    let h = smaller(r.h, ah)
+    let x = smaller(r.x, aw - w)
+    Rect { x: if x == aw - w { x } else { x / 2 * 2 }, y: smaller(r.y, ah - h), w, h }
+}
+
+fn covered(a: Rect, others: Vec<Rect>) -> u64 {
+    let sum: u64 = 0
+    for b in others {
+        let w = less(smaller(a.x + a.w, b.x + b.w), larger(a.x, b.x))
+        let h = less(smaller(a.y + a.h, b.y + b.h), larger(a.y, b.y))
+        sum += w * h
+    }
+    sum
+}
+
+/// The first free place from the top left, with space around it if there is any.
+pub fn free_spot(others: Vec<Rect>, w: u64, h: u64, aw: u64, ah: u64) -> Rect {
+    let r = clamp_in(Rect { x: 0, y: 0, w, h }, aw, ah)
+    for gap in [1u64, 0u64] {
+        let y = gap
+        while y + r.h + gap <= ah {
+            let x = gap * 2
+            while x + r.w + gap * 2 <= aw {
+                let at = Rect { x, y, ..r }
+                if clear_of(at, others, gap * 2, gap) { return at }
+                x += 2
+            }
+            y += 1
+        }
+    }
+    // The glass is full: cover as little as possible.
+    let best = r
+    let cost = covered(r, others)
+    let y: u64 = 0
+    while y + r.h <= ah {
+        let x: u64 = 0
+        while x + r.w <= aw {
+            let c = covered(Rect { x, y, ..r }, others)
+            if c < cost {
+                cost = c
+                best = Rect { x, y, ..r }
+            }
+            x += 4
+        }
+        y += 2
+    }
+    best
+}
+
+/// Where a dropped widget lands: where it was let go, or the nearest place that is free.
+pub fn settle(others: Vec<Rect>, want: Rect, aw: u64, ah: u64) -> Rect {
+    let r = clamp_in(want, aw, ah)
+    if clear_of(r, others, 0, 0) { return r }
+    let best = r
+    let cost: u64 = 1_000_000
+    let y: u64 = 0
+    while y + r.h <= ah {
+        let x: u64 = 0
+        while x + r.w <= aw {
+            // A row is as tall as two columns are wide.
+            let c = less(x, r.x) + less(r.x, x) + 2 * (less(y, r.y) + less(r.y, y))
+            if c < cost {
+                if clear_of(Rect { x, y, ..r }, others, 0, 0) {
+                    cost = c
+                    best = Rect { x, y, ..r }
+                }
+            }
+            x += 2
+        }
+        y += 1
+    }
+    best
+}
+
+/// The largest size up to the wanted one that covers no neighbour. The corner stays put.
+pub fn stretch(others: Vec<Rect>, old: Rect, want_w: u64, want_h: u64, aw: u64, ah: u64) -> Rect {
+    let w = larger(smaller(want_w, less(aw, old.x)), LEAST_W)
+    let h = larger(smaller(want_h, less(ah, old.y)), LEAST_H)
+    let full = Rect { w, h, ..old }
+    if clear_of(full, others, 0, 0) { return full }
+    let best = Rect { w: smaller(w, old.w), h: smaller(h, old.h), ..old }
+    for hh in best.h..h + 1 {
+        for ww in best.w..w + 1 {
+            let r = Rect { w: ww, h: hh, ..old }
+            if ww * hh > best.w * best.h && clear_of(r, others, 0, 0) { best = r }
+        }
+    }
+    best
+}
+
+/// The same layout on this screen. Only what doesn't fit is moved, and the file keeps the original.
+pub fn fit(spots: Vec<Spot>, aw: u64, ah: u64) -> Vec<Spot> {
+    let taken: Vec<Rect> = []
+    for s in spots { if s.r.x + s.r.w <= aw && s.r.y + s.r.h <= ah { taken.push(s.r) } }
+    let out: Vec<Spot> = []
+    for s in spots {
+        let r = s.r
+        if r.x + r.w > aw || r.y + r.h > ah {
+            r = settle(taken, r, aw, ah)
+            taken.push(r)
+        }
+        out.push(Spot { name: s.name.clone(), r })
+    }
+    out
+}
+
+/// One column for a narrow screen.
+pub fn stack(spots: Vec<Spot>, aw: u64, ah: u64) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let y: u64 = 0
+    for s in spots {
+        let h = smaller(s.r.h, ah)
+        out.push(Spot { name: s.name.clone(), r: Rect { x: 0, y, w: aw, h } })
+        y += h
+    }
+    out
+}
+
+pub fn inside(r: Rect, x: u64, y: u64) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+// Small, round and touched screens
+
+/// A watch, or anything as small: one widget fills it, without a frame.
+pub fn is_tiny(w: u64, h: u64) -> bool { w < 30 || h < 14 }
+
+/// The largest box inside a round screen, so that nothing is ever in a corner that isn't there.
+pub fn round_box(w: u64, h: u64) -> Rect {
+    let best = Rect { x: w / 4, y: h / 4, w: larger(w - w / 4 * 2, 1), h: larger(h - h / 4 * 2, 1) }
+    let area = best.w * best.h
+    for y in 0..h / 2 {
+        let x: u64 = 0
+        while x < w / 2 && !in_circle_of(x, y, w, h) { x += 1 }
+        let r = Rect { x, y, w: w - 2 * x, h: h - 2 * y }
+        if x < w / 2 && r.w * r.h > area {
+            area = r.w * r.h
+            best = r
+        }
+    }
+    best
+}
+
+/// Whether the outer corner of cell (x, y), in the top left quarter, is on the round glass.
+fn in_circle_of(x: u64, y: u64, w: u64, h: u64) -> bool {
+    let a = w - 2 * x
+    let b = h - 2 * y
+    a * a * h * h + b * b * w * w <= w * w * h * h
+}
+
+@derive(Copy, Eq)
+pub enum Swipe { Tap, Left, Right, Up, Down }
+
+/// What a finger did between down and up. A row is as tall as two columns are wide, and a finger
+/// that hardly moved has tapped.
+pub fn swipe_of(x0: u64, y0: u64, x1: u64, y1: u64) -> Swipe {
+    let dx = less(x0, x1) + less(x1, x0)
+    let dy = 2 * (less(y0, y1) + less(y1, y0))
+    if dx < 4 && dy < 4 { return .Tap }
+    if dx >= dy { return if x1 < x0 { .Left } else { .Right } }
+    if y1 < y0 { .Up } else { .Down }
+}
+
+const LONG_PRESS: u64 = 500
+
+/// Whether (x, y) is on the corner that sizes a widget. A finger gets a larger one.
+pub fn on_corner(r: Rect, x: u64, y: u64, finger: bool) -> bool {
+    let w: u64 = if finger { 4 } else { 2 }
+    let h: u64 = if finger { 2 } else { 1 }
+    x < r.x + r.w && y < r.y + r.h && x + w >= r.x + r.w && y + h >= r.y + r.h
+}
+
+/// The mark that takes a widget off the glass, four columns wide.
+pub fn on_close(r: Rect, x: u64, y: u64) -> bool { y == r.y && x < r.x + r.w && x + 4 >= r.x + r.w }
+
+/// A list of `n` words near where the finger is, two rows for each when there is room and need.
+/// Answers its frame and the rows for each word.
+pub fn menu_box(n: u64, widest: u64, px: u64, py: u64, gw: u64, gh: u64, finger: bool) -> (Rect, u64) {
+    let each: u64 = if finger && n * 2 + 2 <= gh { 2 } else { 1 }
+    let w = smaller(larger(widest + 6, 12), gw)
+    let h = smaller(n * each + 2, gh)
+    (Rect { x: smaller(less(px, w / 2), gw - w), y: smaller(py + 1, gh - h), w, h }, each)
+}
+
+// Live widgets
+
+/// An engine at work inside a widget.
+pub struct EngineRun {
+    vm: Option<Vm>, handle: u64, stage: u64, key: u32, stuck: u64, why: str, refused: Vec<str>
+    cells: Vec<Cell>, back: Vec<Cell>, cw: u64, ch: u64
+}
+
+pub struct LiveWidget {
+    name: str, source: str, w: Widget
+    /// The text of its state file, as last read or written.
+    kept: str, dirty: bool, kept_at: u64
+    /// Files a timer wants to write, waiting so that the ledger doesn't fill.
+    later: Vec<File>
+    engine: Option<EngineRun>
+    /// Its picture without the frame. Drawn again only when something changed.
+    pic: Grid, fresh: bool, theme: u64, on: bool
+}
+
+/// A widget or plugin file that can't be used, and why.
+pub struct Broken { path: str, line: u64, why: str }
+
+/// A widget being tried. It has no rights until it is kept.
+pub struct Draft {
+    live: LiveWidget
+    /// The kept widget it would replace, or "", and what that one may do.
+    base: str, before: Vec<Need>
+    words: str, x: u64, y: u64
+    /// Rights that didn't fit are on further pages, and it can't be kept until all were shown.
+    page: u64, seen: bool
+    /// Tapped, so that it gets keys before keep, change and drop do.
+    trying: bool
+}
+
+pub struct Making { id: u64, words: str, now: str, target: str, tried: str, fault: str, round: u64 }
+
+pub const ROUNDS: u64 = 4
+const STATE_EVERY: u64 = 60_000
+const NET_WAIT: u64 = 20_000
+const MODEL_WAIT: u64 = 180_000
+const WAITS: str = "waits for you to keep it"
+
+@derive(Copy, Eq)
+pub enum Grab { Nothing, Move, Size, Scroll }
+
+pub struct Press { x: u64, y: u64, nx: u64, ny: u64, moved: bool, grab: Grab, name: str, r: Rect, scroll: u64, at: u64, long: bool }
+
+@derive(Copy, Eq)
+pub enum AskerKind { Nobody, Agent, Maker, Peer, Voice, Web }
+
+/// Who gets a model's answer. Without it a late answer could reach the wrong one.
+pub struct Asker { kind: AskerKind, id: u64, peer: str }
+
+pub struct ModelAsk { by: Asker, text: str, step: str, at: u64 }
+
+@derive(Copy, Eq)
+pub enum JobKind { Get, Lend, Think, Say }
+
+/// Something asked of the body or of a peer (`far`) that hasn't been answered.
+pub struct Job { id: u64, far: bool, kind: JobKind, widget: str, key: str, by: Asker, until: u64 }
+
+/// A plugin's command that waits for the net: a copy of the plugin, and the line it answers.
+pub struct Saying { w: Widget, line: str }
+
+/// An answer for a widget that needs no asking, such as a refusal.
+pub struct Ready { widget: str, key: str, why: str, draft: bool }
+
+pub struct Glass {
+    live: Vec<LiveWidget>, plugins: Vec<Widget>, broken: Vec<Broken>
+    spots: Vec<Spot>, synced: u64
+    /// When a layout changed by keys should be written. 0 when it is.
+    layout_at: u64
+    focus: str, scroll: u64
+    /// The widget that was kept last, which "change" means while the prompt has the keyboard.
+    last: str, saying: Option<Saying>
+    /// How many bytes of the line come after the cursor.
+    back: u64
+    line: str, past: Vec<str>, past_at: u64, answer: Vec<Line>
+    draft: Option<Draft>, making: Option<Making>
+    press: Option<Press>
+    /// The widget whose menu is open, where, and whether it lists places to move to.
+    menu: str, menu_x: u64, menu_y: u64, menu_moves: bool
+    jobs: Vec<Job>, ready: Vec<Ready>, next: u64
+    questions: Vec<ModelAsk>, asked: Option<ModelAsk>
+    steer: str, esc: bool, steered: str, steered_until: u64
+    rand: u64, ticked: u64
+}
+
+pub fn Glass.new() -> Glass {
+    Glass {
+        live: [], plugins: [], broken: [], spots: [], synced: 0, layout_at: 0, focus: "", scroll: 0, last: "", saying: .None
+        back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, press: .None, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
+        jobs: [], ready: [], next: 1, questions: [], asked: .None
+        steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
+    }
+}
+
+/// Parses `src` as the file called `name`. The text is what is wrong, with its line.
+pub fn read_widget(name: str, src: str, plugin: bool) -> (Option<Widget>, u64, str) {
+    let line: u64 = 0
+    let why = ""
+    let w: Option<Widget> = try { .Some(parse_widget(src)?) } catch { Mistake { line: l, why: y } => {
+        line = l
+        why = y.clone()
+        .None
+    } }
+    if w is .Some(g) {
+        if g.name != name || !widget_name(name) { return (.None, 1, "the name must be the same as its file, in small letters") }
+        if g.plugin != plugin { return (.None, 1, if plugin { "a file in plugins/ starts with: plugin NAME" } else { "a file in widgets/ starts with: widget NAME" }) }
+    }
+    (move w, line, move why)
+}
+
+fn revive(name: str, src: str, move w: Widget, state: str, now: u64) -> LiveWidget {
+    if state != "" { w.set_state(state) }
+    LiveWidget {
+        name: name.clone(), source: src.clone(), w: move w, kept: "", dirty: false, kept_at: now, later: []
+        engine: .None, pic: Grid.new(0, 0), fresh: false, theme: 0, on: false
+    }
+}
+
+/// Its wanted size, within reason.
+pub fn wanted(w: Widget) -> (u64, u64) { (smaller(larger(w.w, LEAST_W), 200), smaller(larger(w.h, LEAST_H), 80)) }
+
+/// Everything a widget may do, with what it may do through the plugins it uses.
+pub fn reach_of(w: Widget, plugins: Vec<Widget>) -> Vec<Need> {
+    let out: Vec<Need> = []
+    for n in w.needs { if !out.contains(n) { out.push(n.clone()) } }
+    let names: Vec<str> = w.uses.clone()
+    let at: u64 = 0
+    while at < names.len() && at < 64 {
+        for p in plugins {
+            if p.name != names[at] { continue }
+            for n in p.needs { if !out.contains(n) { out.push(n.clone()) } }
+            for u in p.uses { if !names.contains(u) { names.push(u.clone()) } }
+        }
+        at += 1
+    }
+    out
+}
+
+fn has_need(ns: Vec<Need>, power: str) -> bool {
+    for n in ns { if n.power == power { return true } }
+    false
+}
+
+/// Whether what the widget holds may have come from outside.
+pub fn tainted(w: Widget, plugins: Vec<Widget>, files: Vec<File>) -> bool {
+    let ns = reach_of(w, plugins)
+    if has_need(ns, "net") { return true }
+    for n in ns {
+        if n.power != "read" { continue }
+        for f in files { if f.foreign && f.path.starts_with(n.target) { return true } }
+    }
+    false
+}
+
+/// Places that hold programs and their state. No widget may write there, whatever its lines say.
+pub fn guarded(path: str) -> bool {
+    for p in ["widgets", "plugins", "glass", "system", "state"] { if path == p || path.starts_with("$p/") { return true } }
+    false
+}
+
+pub fn may_write(w: Widget, path: str) -> bool {
+    if !clean_path(path) || guarded(path) { return false }
+    for n in w.needs { if n.power == "write" && under(path, n.target) { return true } }
+    false
+}
+
+/// A right in plain words.
+pub fn right_words(n: Need) -> str {
+    let what = if n.target == "" { "any file" } else if n.target.ends_with("/") { "files in ${n.target}" } else { "the file ${n.target}" }
+    if n.power == "net" { return "may reach ${n.target}" }
+    if n.power == "read" { return "may read $what" }
+    if n.power == "write" { return "may write $what" }
+    if n.power == "agent" { return "may ask the agent for things. You still decide." }
+    "asks for ${n.power} ${n.target}, which means nothing here"
+}
+
+/// What the person has to know before keeping a widget. `before` is what the old version could do.
+pub fn rights_rows(w: Widget, plugins: Vec<Widget>, changing: bool, before: Vec<Need>) -> Vec<Line> {
+    let ns = reach_of(w, plugins)
+    let out: Vec<Line> = []
+    if has_need(ns, "read") && has_need(ns, "net") {
+        out.push(Line { text: "Careful: it can read files and reach the net, so it could send them away.", tone: 4 })
+    }
+    for n in ns {
+        let new = changing && !before.contains(n)
+        out.push(Line { text: "${if new { "new: " } else { "" }}${right_words(n)}", tone: if new || !changing { 6 } else { 1 } })
+    }
+    if changing { for n in before { if !ns.contains(n) { out.push(Line { text: "no longer ${right_words(n)}", tone: 3 }) } } }
+    for u in w.uses {
+        let there = false
+        for p in plugins { if p.name == u { there = true } }
+        if !there { out.push(Line { text: "uses the plugin $u, which isn't here", tone: 4 }) }
+    }
+    if ns.len() == 0 { out.push(Line { text: "may touch nothing outside itself", tone: 1 }) }
+    out
+}
+
+/// Gives a source another name, in its first line.
+pub fn renamed(src: str, plugin: bool, name: str) -> str {
+    let cut = src.find("\n") ?? src.len()
+    "${if plugin { "plugin" } else { "widget" }} $name${src[cut..src.len()]}"
+}
+
+pub fn Desk.live_at(d: Desk, name: str) -> Option<u64> {
+    for i in 0..d.glass.live.len() { if d.glass.live[i].name == name { return .Some(i) } }
+    .None
+}
+
+pub fn Desk.broken_at(d: Desk, path: str) -> Option<u64> {
+    for i in 0..d.glass.broken.len() { if d.glass.broken[i].path == path { return .Some(i) } }
+    .None
+}
+
+/// The other version of a file that two devices changed. It is kept to be read, not to run.
+pub fn is_copy(path: str) -> bool { path.contains(".from-") }
+
+/// Whether writing this file gives a program rights. Plugins always count, since they work inside
+/// widgets that have some.
+pub fn gives_rights(path: str, text: str) -> bool {
+    if path.starts_with("plugins/") { return true }
+    if !path.starts_with("widgets/") { return false }
+    for l in text.lines() { for w in ["needs", "uses"] { if l.trim() == w || l.trim().starts_with("$w ") { return true } } }
+    false
+}
+
+pub fn Desk.has_widget(d: Desk, name: str) -> bool { !is_copy(name) && find_file(d.store.files, "widgets/$name") is .Some(_) }
+
+pub fn Desk.on_glass(d: Desk, name: str) -> bool {
+    for s in d.glass.spots { if s.name == name { return true } }
+    if d.guest_at(name) is .Some(i) { d.guests.all[i].on } else { false }
+}
+
+/// What widgets are told about the world. The clock of the desk is local time.
+pub fn Desk.env(d: Desk) -> Env {
+    let utc = d.time().to_i64() - d.zone * 60000
+    Env { utc: if utc > 0 { utc.to_u64() } else { 0 }, zone: d.zone, device: d.link.name.clone(), seed: d.glass.rand }
+}
+
+@overflow(wrap)
+fn Desk.stir(mut d: Desk) {
+    let x = d.glass.rand ^ d.now * 0x2545F4914F6CDD1D
+    if x == 0 { x = 88172645463325252 }
+    x = x ^ x << 13u8
+    x = x ^ x >> 7u8
+    d.glass.rand = x ^ x << 17u8
+}
+
+/// Brings the live widgets in line with the files, whoever changed those: the person, a rewind,
+/// the editor or another device.
+pub fn Desk.sync(mut d: Desk) {
+    let n = d.store.count()
+    if d.glass.synced == n { return }
+    d.glass.synced = n
+    d.stale = true
+    d.sync_fonts()
+    let broken: Vec<Broken> = []
+    let plugins: Vec<Widget> = []
+    let old_plugins = std.mem.replace(mut d.glass.plugins, [])
+    for f in d.store.files {
+        if !f.path.starts_with("plugins/") || f.path.ends_with(".engine") || is_copy(f.path) { continue }
+        if f.foreign {
+            broken.push(from_outside(f.path))
+            continue
+        }
+        let name = f.path[8..f.path.len()].clone()
+        let same = false
+        for p in old_plugins {
+            if !same && p.name == name && p.source == f.text {
+                plugins.push(p.clone())
+                same = true
+            }
+        }
+        if same { continue }
+        let (w, line, why) = read_widget(name, f.text, true)
+        if move w is .Some(p) { plugins.push(move p) } else { broken.push(Broken { path: f.path.clone(), line, why: move why }) }
+    }
+    d.glass.plugins = move plugins
+
+    let live: Vec<LiveWidget> = []
+    let old = std.mem.replace(mut d.glass.live, [])
+    let gone: Vec<str> = []
+    for l in move old {
+        if file_at(d.store.files, "widgets/${l.name}") is .Some(f) {
+            if f.foreign { gone.push(l.name.clone()) }
+            else if f.text == l.source { live.push(move l) }
+            else {
+                // A new version starts from the values the old one had.
+                gone.push(l.name.clone())
+                let (w, _, _) = read_widget(l.name, f.text, false)
+                if move w is .Some(g) {
+                    let again = revive(l.name, f.text, move g, l.w.state(), d.now)
+                    again.kept = l.kept.clone()
+                    live.push(move again)
+                }
+            }
+        } else { gone.push(l.name.clone()) }
+    }
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || is_copy(f.path) { continue }
+        let name = f.path[8..f.path.len()].clone()
+        let there = false
+        for l in live { if l.name == name { there = true } }
+        if there { continue }
+        if f.foreign {
+            broken.push(from_outside(f.path))
+            continue
+        }
+        let (w, line, why) = read_widget(name, f.text, false)
+        if move w is .Some(g) { live.push(revive(name, f.text, move g, "", d.now)) }
+        else { broken.push(Broken { path: f.path.clone(), line, why: move why }) }
+    }
+    for i in 0..live.len() {
+        live[i].fresh = false
+        if file_at(d.store.files, "state/${live[i].name}") is .Some(f) {
+            if f.text != live[i].kept {
+                live[i].w.set_state(f.text)
+                live[i].kept = f.text.clone()
+                live[i].dirty = false
+            }
+        } else if live[i].kept != "" {
+            // The state was taken away, so it starts again from its first values.
+            let (w, _, _) = read_widget(live[i].name, live[i].source, false)
+            if move w is .Some(g) { live[i].w = move g }
+            live[i].kept = ""
+            live[i].dirty = false
+        }
+    }
+    d.glass.live = move live
+    d.glass.broken = move broken
+    for g in gone { d.forget_run(g) }
+    if d.glass.layout_at == 0 {
+        d.glass.spots = if file_at(d.store.files, d.glass_file()) is .Some(f) { read_spots(f.text) } else { [] }
+    }
+    let focus = d.glass.focus.clone()
+    if focus != "" && !d.is_draft(focus) && !(d.on_glass(focus) && d.has_widget(focus)) && d.guest_at(focus) is .None { d.glass.focus = "" }
+}
+
+fn from_outside(path: str) -> Broken { Broken { path: path.clone(), line: 0, why: "it came from outside. Read it, then: trust $path" } }
+
+/// Drops the requests and the engine rights of a widget that stopped or changed.
+fn Desk.forget_run(mut d: Desk, name: str) {
+    d.glass.jobs.retain { j => !(j.kind == .Get && j.widget == name) }
+    let kept: Vec<Named> = []
+    for i in 0..d.leashes.len() { if i == 0 || d.leashes[i].name != name { kept.push(d.leashes[i].clone()) } }
+    d.leashes = move kept
+}
+
+fn Desk.is_draft(d: Desk, name: str) -> bool { if d.glass.draft is .Some(m) { m.live.name == name } else { false } }
+
+// The layout file
+
+pub fn Desk.glass_file(d: Desk) -> str { "glass/${d.link.shown()}" }
+
+pub fn Desk.tiny(d: Desk) -> bool { is_tiny(d.grid.w, d.grid.h) }
+
+/// Used by fingers only, as far as anyone can tell.
+pub fn Desk.by_finger(d: Desk) -> bool { d.touched && !d.keyed }
+
+pub fn Desk.glass_area(d: Desk) -> Rect { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, if d.tiny() { 1 } else { 4 }) } }
+
+pub fn Desk.narrow(d: Desk) -> bool { d.grid.w < WIDE || d.tiny() }
+
+/// What is on the glass and where, in glass cells and before scrolling.
+pub fn Desk.glass_places(d: Desk) -> Vec<Spot> {
+    let a = d.glass_area()
+    let base = if d.glass.draft is .Some(m) { m.base.clone() } else { "" }
+    let here: Vec<Spot> = []
+    for s in d.glass.spots { if s.name != base && d.has_widget(s.name) { here.push(s.clone()) } }
+    for s in d.guest_spots() { here.push(s.clone()) }
+    if d.tiny() {
+        // One at a time, each as large as the screen.
+        for s in mut here { s.r = Rect { x: 0, y: 0, w: a.w, h: a.h } }
+        return here
+    }
+    if d.narrow() { stack(here, a.w, a.h) } else { fit(here, a.w, a.h) }
+}
+
+/// The places a widget must keep clear of. On a narrow screen that is the wide layout, which is
+/// what the file holds.
+pub fn Desk.others_of(d: Desk, name: str) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    if d.narrow() {
+        for s in d.glass.spots { if s.name != name && d.has_widget(s.name) { out.push(s.r) } }
+        for s in d.guest_spots() { if s.name != name { out.push(s.r) } }
+        return out
+    }
+    for s in d.glass_places() { if s.name != name { out.push(s.r) } }
+    out
+}
+
+fn Desk.place_of(d: Desk, name: str) -> Option<Rect> {
+    for s in d.glass_places() { if s.name == name { return .Some(s.r) } }
+    .None
+}
+
+/// Writes the layout with `who` and `note`, if it differs from the file.
+fn Desk.put_layout(mut d: Desk, who: str, note: str) {
+    d.glass.layout_at = 0
+    let path = d.glass_file()
+    let text = write_spots(d.glass.spots)
+    let was = if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" }
+    if was != text { d.store.record(d.time(), who, .Write, path, .Some(File { path: path.clone(), text: move text, foreign: false }), note) }
+}
+
+fn Desk.set_spot(mut d: Desk, name: str, r: Rect) {
+    d.stale = true
+    if d.guest_at(name) is .Some(i) {
+        d.guests.all[i].r = r
+        return
+    }
+    for i in 0..d.glass.spots.len() {
+        if d.glass.spots[i].name == name {
+            d.glass.spots[i].r = r
+            return
+        }
+    }
+    d.glass.spots.push(Spot { name: name.clone(), r })
+}
+
+/// Puts a widget that exists on this device's glass.
+pub fn Desk.put_on(mut d: Desk, name: str) {
+    d.sync()
+    d.go(0)
+    if !d.has_widget(name) {
+        d.say("There is no widget called $name.")
+        return
+    }
+    if !d.on_glass(name) {
+        let a = d.glass_area()
+        let (w, h) = if d.live_at(name) is .Some(i) { wanted(d.glass.live[i].w) } else { (40u64, 6u64) }
+        let r = free_spot(d.others_of(name), w, h, larger(a.w, WIDE), larger(a.h, 20))
+        d.set_spot(name, r)
+        d.put_layout("you", "put $name on the glass")
+    }
+    d.focus_on(name)
+}
+
+/// Takes a widget off this glass. Its file stays.
+pub fn Desk.take_off(mut d: Desk, name: str) {
+    if d.is_draft(name) {
+        d.drop_draft()
+        return
+    }
+    if d.guest_at(name) is .Some(i) {
+        d.guest_shut(i)
+        return
+    }
+    if !d.on_glass(name) { return }
+    d.flush_widget(name)
+    d.glass.spots.retain { s => s.name != name }
+    d.put_layout("you", "take $name off the glass")
+    d.forget_run(name)
+    if d.live_at(name) is .Some(i) { d.glass.live[i].engine = .None }
+    d.glass.focus = ""
+    d.say("$name is off the glass. The launcher finds it again.")
+}
+
+/// Deletes a widget, its state and its place on every device.
+pub fn Desk.remove_widget(mut d: Desk, name: str) -> bool {
+    if !d.has_widget(name) { return false }
+    let t = d.time()
+    let note = "remove $name"
+    d.glass.spots.retain { s => s.name != name }
+    d.put_layout("you", note)
+    let glasses: Vec<File> = []
+    for f in d.store.files { if f.path.starts_with("glass/") { glasses.push(f.clone()) } }
+    for f in glasses {
+        let spots = read_spots(f.text)
+        let n = spots.len()
+        spots.retain { s => s.name != name }
+        if spots.len() != n { d.store.record(t, "you", .Write, f.path, .Some(File { text: write_spots(spots), ..f.clone() }), note) }
+    }
+    if find_file(d.store.files, "state/$name") is .Some(_) { d.store.record(t, "you", .Remove, "state/$name", .None, note) }
+    d.store.record(t, "you", .Remove, "widgets/$name", .None, note)
+    d.sync()
+    true
+}
+
+fn Desk.move_focused(mut d: Desk, code: u32, resize: bool) {
+    let name = d.glass.focus.clone()
+    let .Some(r) = d.place_of(name) else { return }
+    if d.narrow() { return }
+    let a = d.glass_area()
+    let others = d.others_of(name)
+    let to = r
+    if resize {
+        let w = if code == LEFT { less(r.w, 2) } else if code == RIGHT { r.w + 2 } else { r.w }
+        let h = if code == UP { less(r.h, 1) } else if code == DOWN { r.h + 1 } else { r.h }
+        to = stretch(others, r, w, h, a.w, a.h)
+    } else {
+        // Past a neighbour it jumps to the next free place that way.
+        let k: u64 = 1
+        while k < 200 {
+            let x = if code == LEFT { less(r.x, k * 2) } else if code == RIGHT { r.x + k * 2 } else { r.x }
+            let y = if code == UP { less(r.y, k) } else if code == DOWN { r.y + k } else { r.y }
+            if x + r.w > a.w { x = less(a.w, r.w) }
+            if y + r.h > a.h { y = less(a.h, r.h) }
+            let at = Rect { x, y, ..r }
+            if clear_of(at, others, 0, 0) {
+                to = at
+                break
+            }
+            k += 1
+        }
+    }
+    if to == r { return }
+    d.set_spot(name, to)
+    // Written once the keys rest, so that a walk across the glass is one entry.
+    d.glass.layout_at = d.now + 1500
+}
+
+// Focus
+
+pub fn Desk.focus_on(mut d: Desk, name: str) {
+    d.stale = true
+    d.glass.focus = name.clone()
+    if d.guest_at(name) is .Some(_) { d.guest_front() }
+    if name != "" && !d.is_draft(name) { d.reveal(name) }
+}
+
+/// Scrolls a column to a widget.
+fn Desk.reveal(mut d: Desk, name: str) {
+    if !d.narrow() || d.tiny() { return }
+    if d.place_of(name) is .Some(r) {
+        let h = d.glass_area().h
+        if r.y < d.glass.scroll { d.glass.scroll = r.y }
+        if r.y + r.h > d.glass.scroll + h { d.glass.scroll = r.y + r.h - h }
+    }
+}
+
+/// The prompt, then each widget, then the draft, and round again.
+pub fn Desk.focus_step(mut d: Desk, step: u64) {
+    let names: Vec<str> = [""]
+    for s in d.glass_places() { names.push(s.name.clone()) }
+    if d.glass.draft is .Some(m) { names.push(m.live.name.clone()) }
+    let at: u64 = 0
+    for i in 0..names.len() { if names[i] == d.glass.focus { at = i } }
+    let to = if step == 0 { (at + names.len() - 1) % names.len() } else { (at + step) % names.len() }
+    d.focus_on(names[to])
+}
+
+pub fn Desk.clamp_scroll(mut d: Desk) {
+    let tall: u64 = 0
+    if d.narrow() && !d.tiny() { for s in d.glass_places() { tall = larger(tall, s.r.y + s.r.h) } }
+    d.glass.scroll = smaller(d.glass.scroll, less(tall, d.glass_area().h))
+}
+
+// Drafts
+
+fn Desk.free_name(d: Desk, want: str, plugin: bool) -> str {
+    let dir = if plugin { "plugins" } else { "widgets" }
+    let base = if widget_name(want) { want.clone() } else { "thing" }
+    let name = base.clone()
+    let n: u64 = 2
+    while find_file(d.store.files, "$dir/$name") is .Some(_) {
+        name = "${base[0..smaller(base.len(), 28)]}-$n"
+        n += 1
+    }
+    name
+}
+
+/// Runs a widget once with no rights at all, off the screen. Answers its fault, or "".
+fn trial(move w: Widget, env: Env, plugins: Vec<Widget>, state: str) -> str {
+    if state != "" { w.set_state(state) }
+    let none: Vec<File> = []
+    let out: Vec<Want> = []
+    let _ = w.tick(env, none, plugins, mut out)
+    if w.fault != "" { return w.fault.clone() }
+    let more: Vec<Want> = []
+    for x in out { if x is .Get { key, .. } { w.got(key, 0, WAITS, env, none, plugins, mut more) } }
+    let (ww, hh) = wanted(w)
+    let g = Grid.new(ww, hh)
+    if w.runs == "" && !w.plugin { w.draw(mut g, Rect { x: 0, y: 0, w: less(ww, 4), h: less(hh, 2) }, look(0), false, env, none, plugins) }
+    w.fault.clone()
+}
+
+/// Tries something that was made and shows it as a draft. Answers what is wrong with it, or "".
+/// `target` is the widget being changed, or "".
+pub fn Desk.propose(mut d: Desk, m: Made, target: str, words: str) -> str {
+    d.sync()
+    let line: u64 = 0
+    let bad = ""
+    let first: Option<Widget> = try { .Some(parse_widget(m.source)?) } catch { Mistake { line: l, why } => {
+        line = l
+        bad = why.clone()
+        .None
+    } }
+    let .Some(raw) = first else { return "line $line: $bad" }
+    if target != "" && raw.plugin { return "line 1: it must stay a widget" }
+    let name = if target != "" { target.clone() } else { d.free_name(raw.name, raw.plugin) }
+    let src = renamed(m.source, raw.plugin, name)
+    let (w, at, why) = read_widget(name, src, raw.plugin)
+    let .Some(good) = move w else { return "line $at: $why" }
+
+    let base = if d.has_widget(target) { target.clone() } else { "" }
+    let state = ""
+    let before: Vec<Need> = []
+    if d.live_at(base) is .Some(i) {
+        state = d.glass.live[i].w.state()
+        before = reach_of(d.glass.live[i].w, d.glass.plugins)
+    }
+    let at_x: Option<(u64, u64)> = .None
+    if d.glass.draft is .Some(old) { if old.live.name == target {
+        state = old.live.w.state()
+        at_x = .Some((old.x, old.y))
+    } }
+    if good.runs != "" {
+        let no = try {
+            let _ = load_engine(d.store.files, good.runs)?
+            ""
+        } catch { BadApp { why: y } => y.clone() }
+        if no != "" { return no }
+    }
+    let env = d.env()
+    let fault = trial(good.clone(), env, d.glass.plugins, state)
+    if fault != "" { return fault }
+
+    d.go(0)
+    let (ww, hh) = wanted(good)
+    let live = revive(name, src, move good, state, d.now)
+    d.glass.draft = .None
+    if at_x is .None { if base != "" { if d.place_of(base) is .Some(r) { at_x = .Some((r.x, r.y)) } } }
+    d.glass.draft = .Some(Draft {
+        live: move live, base: move base, before: move before, words: words.clone(), x: 0, y: 0, page: 0, seen: false, trying: false
+    })
+    let a = d.glass_area()
+    let size = d.draft_shape().r
+    let (x, y) = if at_x is .Some(p) { p } else {
+        let r = free_spot(d.others_of(""), larger(size.w, ww), larger(size.h, hh), a.w, a.h)
+        (r.x, r.y)
+    }
+    d.move_draft(x, y)
+    d.toast = ""
+    d.glass.focus = name.clone()
+    d.glass.answer = [Line { text: if m.say != "" { m.say.clone() } else { "Here is $name. Try it." }, tone: 0 }]
+    d.stale = true
+    ""
+}
+
+fn Desk.move_draft(mut d: Desk, x: u64, y: u64) {
+    let taken = std.mem.replace(mut d.glass.draft, .None)
+    let .Some(m) = move taken else { return }
+    m.x = x
+    m.y = y
+    d.glass.draft = .Some(move m)
+}
+
+/// The rights of the draft as rows of at most `w` columns.
+pub fn Desk.draft_rows(d: Desk, w: u64) -> Vec<Line> {
+    let out: Vec<Line> = []
+    if d.glass.draft is .Some(m) {
+        for l in rights_rows(m.live.w, d.glass.plugins, m.base != "", m.before) {
+            // What it asks for comes from whoever wrote it. A name in other letters stands alone.
+            let at = first_foreign(l.text)
+            for q in apart(l.text[0..at], l.text[at..l.text.len()]) { for p in wrap(q, w) { out.push(Line { text: p.clone(), tone: l.tone }) } }
+        }
+    }
+    out
+}
+
+/// How a draft is laid out, in glass cells: its picture, then its rights, then what can be done
+/// with it. `x` and `y` are where the inside begins and `w` is how wide it is.
+pub struct DraftShape { r: Rect, x: u64, y: u64, w: u64, pic: u64, room: u64, rows: Vec<Line> }
+
+pub fn Desk.draft_shape(d: Desk) -> DraftShape {
+    let a = d.glass_area()
+    let none = Rect { x: 0, y: 0, w: 0, h: 0 }
+    let .Some(m) = d.glass.draft else { return DraftShape { r: none, x: 0, y: 0, w: 0, pic: 0, room: 0, rows: [] } }
+    if d.tiny() {
+        let rows = d.draft_rows(a.w)
+        let room = rights_room(rows.len(), less(a.h, 1))
+        return DraftShape { r: Rect { x: 0, y: 0, w: a.w, h: a.h }, x: 0, y: 0, w: a.w, pic: less(a.h, room + 1), room, rows: move rows }
+    }
+    let (ww, hh) = wanted(m.live.w)
+    let w = if d.narrow() { a.w } else { smaller(larger(ww, 40), a.w) }
+    let rows = d.draft_rows(less(w, 4))
+    let h = smaller(hh + rows.len() + 2, a.h)
+    let r = if d.narrow() { Rect { x: 0, y: 0, w, h } } else { clamp_in(Rect { x: m.x, y: m.y, w, h }, a.w, a.h) }
+    let room = rights_room(rows.len(), less(h, 4))
+    DraftShape { r, x: r.x + 2, y: r.y + 1, w: less(w, 4), pic: less(h, room + 4), room, rows: move rows }
+}
+
+/// How many of `room` rows go to a draft's rights. The picture gives way first.
+pub fn rights_room(rows: u64, room: u64) -> u64 { smaller(rows, less(room, smaller(room / 2, 3))) }
+
+/// Whether keeping the draft would allow anything.
+fn Desk.draft_asks(d: Desk) -> bool {
+    let .Some(m) = d.glass.draft else { return false }
+    m.live.w.plugin || m.live.w.uses.len() > 0 || reach_of(m.live.w, d.glass.plugins).len() > 0
+}
+
+/// Keeps the draft. This is the only place where a made widget gets its rights.
+pub fn Desk.keep_draft(mut d: Desk) {
+    if d.draft_asks() && d.only_here() { return }
+    let shape = d.draft_shape()
+    let r = shape.r
+    let rows = shape.rows.len()
+    let room = shape.room
+    let taken = std.mem.replace(mut d.glass.draft, .None)
+    let .Some(m) = move taken else { return }
+    if room == 0 || (m.page + 1) * room < rows {
+        if room > 0 { m.page += 1 }
+        d.glass.draft = .Some(move m)
+        d.say(if room == 0 { "Make the window bigger to see what it may do." } else { "There is more it may do. Read on, then keep it." })
+        return
+    }
+    let t = d.time()
+    let name = m.live.name.clone()
+    let dir = if m.live.w.plugin { "plugins" } else { "widgets" }
+    let path = "$dir/$name"
+    d.store.record(t, "agent", .Merge, path, .Some(File { path: path.clone(), text: m.live.source.clone(), foreign: false }), m.words)
+    if !m.live.w.plugin {
+        let state = m.live.w.state()
+        let was = if file_at(d.store.files, "state/$name") is .Some(f) { f.text.clone() } else { "" }
+        if state != was {
+            let foreign = tainted(m.live.w, d.glass.plugins, d.store.files)
+            d.store.record(t, "agent", .Merge, "state/$name", .Some(File { path: "state/$name", text: move state, foreign }), m.words)
+        }
+        if !d.on_glass(name) {
+            let a = d.glass_area()
+            let (w, h) = wanted(m.live.w)
+            let at = if d.narrow() { free_spot(d.others_of(name), w, h, WIDE, larger(a.h, 20)) } else { settle(d.others_of(name), Rect { x: r.x, y: r.y, w, h }, a.w, a.h) }
+            d.set_spot(name, at)
+            d.put_layout("agent", m.words)
+        }
+    }
+    d.sync()
+    d.settle_did(if m.live.w.plugin { "plugin" } else { "keep" })
+    d.glass.answer = []
+    if m.live.w.plugin {
+        d.glass.focus = ""
+        d.say(if m.live.w.commands.len() > 0 { "kept. Type ${m.live.w.commands[0]} to use it." } else { "kept $name" })
+        return
+    }
+    d.glass.last = name.clone()
+    // The next thing a person types is most often the next wish, so the prompt gets the keyboard.
+    // A watch shows only what is in focus.
+    if d.tiny() { d.focus_on(name) } else {
+        d.glass.focus = ""
+        d.reveal(name)
+    }
+    d.say("kept $name. Say undo to take it back.")
+}
+
+pub fn Desk.drop_draft(mut d: Desk) {
+    if d.glass.draft is .None { return }
+    d.glass.draft = .None
+    d.glass.focus = ""
+    d.glass.answer = []
+    d.say("dropped. Nothing was kept.")
+}
+
+/// The widget that "change" is about when it isn't named, or "".
+pub fn Desk.about(d: Desk) -> str {
+    if d.glass.focus != "" && d.guest_at(d.glass.focus) is .None { return d.glass.focus.clone() }
+    if d.on_glass(d.glass.last) && d.has_widget(d.glass.last) { d.glass.last.clone() } else { "" }
+}
+
+/// What a line that starts with "change" is about, and what to change.
+fn Desk.change_of(d: Desk, line: str) -> (str, str) {
+    let w = shell_words(line)
+    if w.len() < 2 { return (d.about(), "") }
+    let name = lower(w[1])
+    if d.has_widget(name) || d.is_draft(name) { return (name, rest(line, 2)) }
+    (d.about(), rest(line, 1))
+}
+
+/// Puts "change " in the prompt, about the widget in focus.
+pub fn Desk.begin_change(mut d: Desk) {
+    if d.glass.focus == "" || d.guest_at(d.glass.focus) is .Some(_) { return }
+    d.go(0)
+    d.glass.line = "change "
+    d.glass.back = 0
+    d.stale = true
+}
+
+/// The words on the last row of a draft, and shorter ones for a very small screen.
+pub fn draft_words(w: u64) -> str { if w < 28 { "keep edit drop" } else { "y keep   e change…   n drop" } }
+
+/// The key that the word at column `x` stands for, or 0.
+pub fn draft_word(w: u64, x: u64) -> u32 {
+    if w < 28 { return if x < 5 { 'y' } else if x < 10 { 'e' } else if x < 15 { 'n' } else { 0 } }
+    if x < 8 { 'y' } else if x < 19 { 'e' } else if x < 28 { 'n' } else { 0 }
+}
+
+fn Desk.draft_key(mut d: Desk, code: u32) -> bool {
+    if d.glass.draft is .None { return false }
+    match code {
+        'y' => d.keep_draft()
+        'n' => d.drop_draft()
+        'e' => {
+            if d.glass.draft is .Some(m) { d.glass.focus = m.live.name.clone() }
+            d.begin_change()
+        }
+        PGDN | PGUP => {
+            let shape = d.draft_shape()
+            let rows = shape.rows.len()
+            let room = larger(shape.room, 1)
+            let taken = std.mem.replace(mut d.glass.draft, .None)
+            if move taken is .Some(m) {
+                if code == PGUP { m.page = less(m.page, 1) } else if (m.page + 1) * room < rows { m.page += 1 }
+                d.glass.draft = .Some(move m)
+            }
+        }
+        _ => return false
+    }
+    true
+}
+
+// Making
+
+/// Where questions for a model go: "" is this device's own model, else a peer's id.
+pub fn Desk.brain(d: Desk) -> Option<str> {
+    d.place(1)
+}
+
+/// The files a model may be told about. `private/` never leaves the device.
+pub fn files_for(files: Vec<File>, peer: str) -> Vec<File> {
+    let out: Vec<File> = []
+    for f in files { if peer == "" || !f.path.starts_with("private/") { out.push(f.clone()) } }
+    out
+}
+
+fn Desk.next_id_of(mut d: Desk) -> u64 {
+    d.glass.next += 1
+    d.glass.next
+}
+
+/// Hands a question to a model. False when there is none to ask.
+pub fn Desk.think(mut d: Desk, move by: Asker, text: str) -> bool {
+    if text == "" { return false }
+    let .Some(peer) = d.brain() else { return false }
+    if peer == "" {
+        let step = d.model_step(by.kind, text)
+        d.glass.questions.push(ModelAsk { by: move by, text: text.clone(), step: move step, at: d.now })
+        d.pump()
+        return true
+    }
+    let id = d.ask_peer(peer, "model", text)
+    d.glass.jobs.push(Job { id, far: true, kind: .Think, widget: "", key: "", by: move by, until: d.now + MODEL_WAIT })
+    true
+}
+
+/// A model takes one question at a time.
+fn Desk.pump(mut d: Desk) {
+    if d.glass.asked is .Some(_) || d.glass.questions.len() == 0 { return }
+    let q = d.glass.questions[0].clone()
+    let kept: Vec<ModelAsk> = []
+    for i in 1..d.glass.questions.len() { kept.push(d.glass.questions[i].clone()) }
+    d.glass.questions = move kept
+    d.outbox = q.text.clone()
+    d.glass.asked = .Some(move q)
+}
+
+/// This device's own model answered.
+pub fn Desk.reply(mut d: Desk, text: str) {
+    let taken = std.mem.replace(mut d.glass.asked, .None)
+    d.pump()
+    if move taken is .Some(q) {
+        let good = text != "" && !text.starts_with("FAIL ")
+        d.work_went("", 1, good, less(d.now, q.at))
+        d.step_ends(q.step, good, [("bytes", log_num(text.len()))])
+        d.answered(q.by, text)
+    }
+}
+
+/// Begins the log's step for a question to this device's own model, and answers its key.
+fn Desk.model_step(mut d: Desk, by: AskerKind, text: str) -> str {
+    let key = "model ${d.next_id_of()}"
+    let who = match by { .Agent => "agent", .Maker => "maker", .Voice => "voice", .Peer => "circle", .Web => "web", .Nobody => "nobody" }
+    d.step_begins(key, "model", "asked", [("for", log_word(who)), ("bytes", log_num(text.len()))])
+    key
+}
+
+/// Asks another device. The step in the log ends with the answer.
+fn Desk.ask_peer(mut d: Desk, peer: str, kind: str, text: str) -> u64 {
+    let was = d.log.story
+    let key = "ask new"
+    d.step_begins(key, "circle", "asks", [("for", log_word(kind)), ("bytes", log_num(text.len()))])
+    d.step_on(key)
+    let id = d.link.ask(peer, kind, text)
+    d.step_named(key, "ask $id")
+    d.work_asked(id, peer, if kind == "model" { 1 } else { 2 })
+    d.story_is(was)
+    id
+}
+
+fn Desk.answered(mut d: Desk, by: Asker, text: str) {
+    d.stale = true
+    // A body, here or on the device that lent its model, says so when the model's program failed.
+    if text.starts_with("FAIL ") && by.kind != .Peer {
+        let why = "The model failed: ${guest_words(text[5..text.len()], 200)}"
+        let maker = by.kind == .Maker
+        d.answered(by, "")
+        if maker { d.glass.answer = [Line { text: move why, tone: 4 }] } else { d.say(why) }
+        return
+    }
+    match by.kind {
+        .Nobody => {}
+        .Agent => { if by.id == d.dream_id { d.dream_reply(text) } }
+        .Maker => {
+            let id = if d.glass.making is .Some(k) { k.id } else { 0 }
+            if by.id == id { d.made(text) }
+        }
+        .Peer => d.link.answer(by.peer, by.id, if text == "" { 0 } else { 200 }, text)
+        .Voice => d.far_meant(by.id, text)
+        .Web => d.web_meant(by.id, text)
+    }
+}
+
+/// Makes a widget from words, or changes `target`.
+pub fn Desk.make(mut d: Desk, words: str, target: str) {
+    d.sync()
+    d.go(0)
+    d.glass.making = .None
+    d.glass.answer = []
+    let now = if file_at(d.store.files, "widgets/$target") is .Some(f) { f.text.clone() } else { "" }
+    if d.glass.draft is .Some(m) { if m.live.name == target { now = m.live.source.clone() } }
+    let easy = target == "" && starters().contains(words)
+    if !easy {
+        if d.brain() is .Some(peer) {
+            let text = maker_prompt(words, now, files_for(d.store.files, peer), d.glass.plugins, "", "")
+            let id = d.next_id_of()
+            if d.think(Asker { kind: .Maker, id, peer: "" }, text) {
+                d.glass.making = .Some(Making { id, words: words.clone(), now: move now, target: target.clone(), tried: "", fault: "", round: 1 })
+                return
+            }
+        }
+    }
+    let made = make_offline(words, now, d.store.files)
+    if made is .None && target == "" { made = engine_made(words, d.store.files) }
+    let .Some(m) = move made else {
+        d.cannot(target)
+        return
+    }
+    let fault = d.propose(m, target, words)
+    if fault != "" { d.glass.answer = [Line { text: "That didn't work. $fault", tone: 4 }] }
+}
+
+fn Desk.cannot(mut d: Desk, target: str) {
+    let out: Vec<Line> = [Line { text: "I can't make that without a model.", tone: 6 }]
+    if target != "" { out.push(Line { text: "You can change it by hand: edit widgets/$target", tone: 1 }) }
+    else {
+        let some = starters()
+        if some.len() > 0 { out.push(Line { text: "These work: ${std.text.join(some, ", ")}", tone: 1 }) }
+        out.push(Line { text: "Or join a device that has a model: circle", tone: 1 })
+    }
+    d.glass.answer = move out
+}
+
+/// A widget around an engine, for "life" or "play snake".
+pub fn engine_made(words: str, files: Vec<File>) -> Option<Made> {
+    let w = shell_words(lower(words))
+    if w.len() == 0 || w.len() > 3 { return .None }
+    let name = w[w.len() - 1].clone()
+    if w.len() > 1 && !in_list("run play a the", w[0]) || !widget_name(name) { return .None }
+    let there = try {
+        let _ = load_engine(files, name)?
+        true
+    } catch { BadApp { .. } => false }
+    if !there { return .None }
+    .Some(Made { path: "widgets/$name", source: "widget $name\nabout The engine $name\nsize 48 18\nruns $name\n", say: "Here is $name. An engine has no rights, only a share of the processor." })
+}
+
+/// The model's reply to the maker: a widget to try, or a reason to ask again.
+fn Desk.made(mut d: Desk, reply: str) {
+    let taken = std.mem.replace(mut d.glass.making, .None)
+    let .Some(k) = move taken else { return }
+    if reply.trim() == "" {
+        d.glass.answer = [Line { text: "The model didn't answer. Try again in a moment.", tone: 4 }]
+        return
+    }
+    let fault = "there was no widget in the reply"
+    if read_made(reply) is .Some(m) {
+        fault = d.propose(m, k.target, k.words)
+        d.log_note(if fault == "" { .Info } else { .Warn }, "maker", if fault == "" { "made it" } else { "made a mistake" }, [("round", log_num(k.round))])
+        if fault == "" { return }
+        k.tried = m.source.clone()
+    }
+    k.fault = move fault
+    if k.round < ROUNDS {
+        if d.brain() is .Some(peer) {
+            let text = maker_prompt(k.words, k.now, files_for(d.store.files, peer), d.glass.plugins, k.tried, k.fault)
+            if d.think(Asker { kind: .Maker, id: k.id, peer: "" }, text) {
+                k.round += 1
+                d.glass.making = .Some(move k)
+                return
+            }
+        }
+    }
+    d.glass.answer = [Line { text: "It still doesn't run after ${k.round} tries: ${k.fault}", tone: 4 }, Line { text: "Try saying it another way.", tone: 1 }]
+}
+
+// What widgets want
+
+/// Why a widget is asking: a key or a tap just now, a timer or an answer, or it is still a draft.
+@derive(Copy, Eq)
+pub enum Cause { Person, Timer, Draft }
+
+/// Carries out what a widget asked for.
+fn Desk.wants(mut d: Desk, name: str, move out: Vec<Want>, cause: Cause) {
+    let person = cause == .Person
+    let draft = cause == .Draft
+    let n: u64 = 0
+    for w in move out {
+        n += 1
+        if n > 32 { return }
+        match move w {
+            .Get { key, url } => d.want_get(name, key, url, draft)
+            .Tell(text) => d.say("$name: ${clipped(text, 200)}")
+            .Write { path, text } => {
+                if draft { d.say("$name can't write before you keep it.") } else { d.want_write(name, path, text, person) }
+            }
+            .Ask(text) => {
+                if draft { d.say("$name can't ask the agent before you keep it.") } else { d.want_ask(name, text, person) }
+            }
+        }
+    }
+}
+
+fn clipped(s: str, n: u64) -> str { if s.len() <= n { s.clone() } else { "${s[0..s.floor_char_boundary(n)]}…" } }
+
+fn Desk.want_write(mut d: Desk, name: str, path: str, text: str, person: bool) {
+    let .Some(i) = d.live_at(name) else { return }
+    if !may_write(d.glass.live[i].w, path) || text.len() > 65536 {
+        d.say("$name may not write there. Nothing was changed.")
+        return
+    }
+    let f = File { path: path.clone(), text: text.clone(), foreign: tainted(d.glass.live[i].w, d.glass.plugins, d.store.files) }
+    if person {
+        let waiting = std.mem.replace(mut d.glass.live[i].later, [])
+        for w in move waiting { if w.path != path { d.glass.live[i].later.push(move w) } }
+        d.write_for(name, f)
+        return
+    }
+    for k in 0..d.glass.live[i].later.len() {
+        if d.glass.live[i].later[k].path == path {
+            d.glass.live[i].later[k] = move f
+            return
+        }
+    }
+    if d.glass.live[i].later.len() < 16 { d.glass.live[i].later.push(move f) }
+}
+
+fn Desk.write_for(mut d: Desk, name: str, f: File) {
+    if file_at(d.store.files, f.path) is .Some(old) { if old == f { return } }
+    d.store.record(d.time(), name, .Write, f.path, .Some(f.clone()), "written by a widget")
+}
+
+/// Words from a widget go to the agent like any request, so the person still sees the difference
+/// first. What a widget with the net says counts as text from outside.
+fn Desk.want_ask(mut d: Desk, name: str, text: str, person: bool) {
+    let .Some(i) = d.live_at(name) else { return }
+    if !has_need(d.glass.live[i].w.needs, "agent") {
+        d.say("$name may not ask the agent.")
+        return
+    }
+    if d.dream is .Some(m) { if m.phase is .Thinking | .Ready {
+        d.say("$name has something for the agent, but the agent is busy.")
+        return
+    } }
+    let from_ = if tainted(d.glass.live[i].w, d.glass.plugins, d.store.files) { "the widget $name" } else { "" }
+    d.ask_as(clipped(text, 4000), from_, person)
+    if !person { d.say("$name asked the agent for something. F4 shows it.") }
+}
+
+// The net
+
+/// An address that can be one line of the border.
+pub fn clean_url(u: str) -> bool {
+    if u.len() > 2048 || !(u.starts_with("https://") || u.starts_with("http://")) { return false }
+    for c in u.chars() { if c <= 32 || c == 127 { return false } }
+    true
+}
+
+fn Desk.want_get(mut d: Desk, name: str, key: str, url: str, draft: bool) {
+    let why = ""
+    if draft { why = WAITS }
+    else if d.live_at(name) is .Some(i) {
+        let busy: u64 = 0
+        for j in d.glass.jobs { if j.kind == .Get && j.widget == name { busy += 1 } }
+        if !clean_url(url) || !may_get(d.glass.live[i].w, d.glass.plugins, url) { why = "it may not reach that address" }
+        else if busy >= 8 { why = "too many requests at once" }
+        else { why = d.send_get(.Get, name, key, url) }
+    }
+    else { return }
+    if why != "" { d.glass.ready.push(Ready { widget: name.clone(), key: key.clone(), why: move why, draft }) }
+}
+
+/// Sends a request that was already checked. Answers why it can't, or "".
+fn Desk.send_get(mut d: Desk, kind: JobKind, name: str, key: str, url: str) -> str {
+    let nobody = Asker { kind: .Nobody, id: 0, peer: "" }
+    if d.powers & 2 != 0 {
+        let id = d.next_id_of()
+        d.net_out.push(NetAsk { id: id.to_u32(), url: url.clone() })
+        d.step_begins("net $id", "net", "asked", [("for", log_word(name)), ("host", log_host(url))])
+        d.glass.jobs.push(Job { id, far: false, kind, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
+        return ""
+    }
+    let .Some(peer) = d.lender(2) else { return "no network here" }
+    let id = d.ask_peer(peer, "net", "$name\n$url")
+    d.glass.jobs.push(Job { id, far: true, kind, widget: name.clone(), key: key.clone(), by: move nobody, until: d.now + NET_WAIT })
+    ""
+}
+
+/// An answer came for one of our requests. Answers nobody waits for are ignored.
+fn Desk.finish(mut d: Desk, far: bool, id: u64, status: u32, body: str) {
+    if !far { d.step_ends("net $id", status >= 200 && status < 400, [("status", log_num(status.to_u64())), ("bytes", log_num(body.len()))]) }
+    let hit: Option<Job> = .None
+    for j in d.glass.jobs { if j.far == far && j.id == id { hit = .Some(j.clone()) } }
+    let .Some(j) = move hit else { return }
+    d.glass.jobs.retain { x => !(x.far == far && x.id == id) }
+    match j.kind {
+        .Get => d.deliver(j.widget, j.key, status, body, false)
+        .Say => {
+            let taken = std.mem.replace(mut d.glass.saying, .None)
+            let .Some(s) = move taken else { return }
+            let more: Vec<Want> = []
+            s.w.got(j.key, status, body, d.env(), d.store.files, d.glass.plugins, mut more)
+            d.run_command(s.w.clone(), s.line)
+        }
+        .Lend => d.link.answer(j.by.peer, j.by.id, status, body)
+        .Think => d.answered(j.by, if status == 0 { "" } else { body })
+    }
+}
+
+fn Desk.deliver(mut d: Desk, name: str, key: str, status: u32, body: str, draft: bool) {
+    let env = d.env()
+    let out: Vec<Want> = []
+    if draft {
+        let taken = std.mem.replace(mut d.glass.draft, .None)
+        let .Some(m) = move taken else { return }
+        let none: Vec<File> = []
+        if m.live.name == name { m.live.w.got(key, status, body, env, none, d.glass.plugins, mut out) }
+        m.live.fresh = false
+        d.glass.draft = .Some(move m)
+    } else {
+        let .Some(i) = d.live_at(name) else { return }
+        d.glass.live[i].w.got(key, status, body, env, d.store.files, d.glass.plugins, mut out)
+        d.glass.live[i].fresh = false
+        d.glass.live[i].dirty = true
+    }
+    d.stale = true
+    d.wants(name, move out, if draft { .Draft } else { .Timer })
+}
+
+/// Shows what a plugin's command says. When it needs the net, it says so again with each answer.
+fn Desk.run_command(mut d: Desk, move p: Widget, line: str) {
+    let env = d.env()
+    let said = p.command(line, env, d.store.files, d.glass.plugins)
+    let out: Vec<Want> = []
+    let _ = p.tick(env, d.store.files, d.glass.plugins, mut out)
+    let refused = false
+    for x in out { if x is .Get { key, url } {
+        let why = if clean_url(url) && may_get(p, d.glass.plugins, url) { d.send_get(.Say, p.name, key, url) } else { "it may not reach that address" }
+        if why == "" { continue }
+        refused = true
+        let more: Vec<Want> = []
+        p.got(key, 0, why, env, d.store.files, d.glass.plugins, mut more)
+    } }
+    if refused { said = p.command(line, env, d.store.files, d.glass.plugins) }
+    let text = said ?? "It had no answer to that."
+    d.glass.answer = []
+    for l in clipped(text, 4000).lines() { d.glass.answer.push(Line { text: l.clone(), tone: 0 }) }
+    let waits = false
+    for j in d.glass.jobs { if j.kind == .Say { waits = true } }
+    d.glass.saying = if waits { .Some(Saying { w: move p, line: line.clone() }) } else { .None }
+    d.stale = true
+}
+
+fn Desk.stop_saying(mut d: Desk) {
+    d.glass.saying = .None
+    d.glass.jobs.retain { j => j.kind != .Say }
+}
+
+// The circle
+
+pub fn Desk.peer_named(d: Desk, name: str) -> Option<Peer> {
+    for p in d.link.peers() { if lower(p.name) == lower(name) || p.id == name { return .Some(p.clone()) } }
+    .None
+}
+
+fn Desk.peer_name(d: Desk, id: str) -> str {
+    for p in d.link.peers() { if p.id == id { return p.name.clone() } }
+    "a device"
+}
+
+/// A peer asks for something. This is the one place that knows the kinds of questions.
+fn Desk.asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) {
+    let why = if kind == "net" { d.lend_net(from_, id, text) }
+        else if kind == "model" { d.lend_model(from_, id, text) }
+        else { "refused" }
+    if why != "" { d.link.answer(from_, id, 0, why) }
+}
+
+/// Lends our network. The rights are checked here, on our own copy of the widget: a peer's word
+/// that it may is worth nothing. Answers why not, or "".
+fn Desk.lend_net(mut d: Desk, from_: str, id: u64, text: str) -> str {
+    let lent: u64 = 0
+    for j in d.glass.jobs { if j.kind == .Lend { lent += 1 } }
+    let cut = text.find("\n") ?? text.len()
+    let name = text[0..cut].clone()
+    let url = if cut < text.len() { text[cut + 1..text.len()].clone() } else { "" }
+    let may = false
+    if d.live_at(name) is .Some(i) { may = clean_url(url) && may_get(d.glass.live[i].w, d.glass.plugins, url) }
+    for p in d.glass.plugins { if p.name == name && clean_url(url) && may_get(p, d.glass.plugins, url) { may = true } }
+    if d.powers & 2 == 0 { return "no network here either" }
+    if !may { return "refused: that widget may not reach that address" }
+    if lent >= 16 { return "busy" }
+    let n = d.next_id_of()
+    d.step_begins("net $n", "net", "asked", [("for", log_word(name)), ("host", log_host(url))])
+    d.net_out.push(NetAsk { id: n.to_u32(), url: move url })
+    d.glass.jobs.push(Job { id: n, far: false, kind: .Lend, widget: "", key: "", by: Asker { kind: .Peer, id, peer: from_.clone() }, until: d.now + NET_WAIT })
+    ""
+}
+
+fn Desk.lend_model(mut d: Desk, from_: str, id: u64, text: str) -> str {
+    if d.powers & 1 == 0 { return "no model here" }
+    if d.glass.questions.len() >= 8 || text.len() > 262144 { return "busy" }
+    let step = d.model_step(.Peer, text)
+    d.glass.questions.push(ModelAsk { by: Asker { kind: .Peer, id, peer: from_.clone() }, text: text.clone(), step: move step, at: d.now })
+    d.pump()
+    ""
+}
+
+/// Another device has this one's name too. One of the two takes a name of its own for good, so
+/// that both keep their glass and everybody means the same device by it.
+pub fn Desk.keep_name(mut d: Desk) {
+    let name = d.link.name.clone()
+    if d.link.shown() == name { return }
+    let id = d.link.id()
+    if id.len() < 4 { return }
+    let own = plain_name("${name[0..name.floor_char_boundary(smaller(name.len(), 19))]}-${id[0..4]}")
+    d.link.rename(own)
+    // The old file is the other device's. What is on this glass was read before that came.
+    d.put_layout("you", "$name is another device")
+    d.tell_circle()
+    d.say("Another device is called $name, so this one is $own now. To change it: name NEWNAME")
+}
+
+pub fn Desk.link_event(mut d: Desk, move e: LinkEvent) {
+    d.stale = true
+    d.story_over()
+    match move e {
+        .Ask { from_, id, kind, text, story } => {
+            d.story_came(from_, story)
+            // A deed takes several messages, and a sound comes in many pieces. What comes of them is written down.
+            if !(kind is "hands" | "hear" | "say" | "web") {
+                d.log_note(.Info, "circle", "is asked", [("by", log_word(from_)), ("for", log_word(kind))])
+            }
+            if !d.far_asked(from_, id, kind, text) { d.asked(from_, id, kind, text) }
+        }
+        .Answer { id, status, text } => {
+            d.work_answered(id, status != 0)
+            d.step_ends("ask $id", status != 0, [("status", log_num(status.to_u64())), ("bytes", log_num(text.len()))])
+            if !d.far_answered(id, status, text) { d.finish(true, id, status, text) }
+        }
+        .Key { from_, code, mods } => {
+            d.glass.steered = d.peer_name(from_)
+            d.glass.steered_until = d.now + 5000
+            // Never passed on, or two devices steering each other would never stop.
+            // While this device asks its person something, nobody else types here.
+            if !d.asks_person() && code != TALK && code != TALKED { d.remote_key(code, mods) }
+        }
+        .Joined(name) => {
+            d.log_note(.Info, "circle", "joined", [("name", log_word(name))])
+            d.say("$name joined")
+        }
+        .Left(name) => {
+            d.log_note(.Info, "circle", "left", [("name", log_word(name))])
+            d.say("$name left")
+            if d.glass.steer != "" { if d.peer_named(d.glass.steer) is .Some(p) { if !p.here { d.glass.steer = "" } } else { d.glass.steer = "" } }
+        }
+        .Clash { path, kept } => {
+            d.log_note(.Warn, "circle", "clash", [])
+            d.say(if kept == "" { "Two devices changed $path. The other version is only in the ledger." } else { "Two devices changed $path. The other version is $kept" })
+        }
+    }
+}
+
+/// Moves a widget with its state to another device's glass. Answers what went wrong, or "".
+pub fn Desk.move_to(mut d: Desk, name: str, device: str) -> str {
+    if !d.has_widget(name) { return "there is no widget called $name" }
+    let .Some(p) = d.peer_named(device) else { return "there is no device called $device in the circle" }
+    d.flush_widget(name)
+    let t = d.time()
+    let note = "$name to ${p.name}"
+    let path = "glass/${p.name}"
+    if !clean_path(path) { return "${p.name} has a name that can't be used" }
+    let theirs = if file_at(d.store.files, path) is .Some(f) { read_spots(f.text) } else { [] }
+    let there = false
+    let rs: Vec<Rect> = []
+    for s in theirs {
+        if s.name == name { there = true }
+        rs.push(s.r)
+    }
+    if !there {
+        let (w, h) = if d.live_at(name) is .Some(i) { wanted(d.glass.live[i].w) } else { (40u64, 6u64) }
+        theirs.push(Spot { name: name.clone(), r: free_spot(rs, w, h, larger(p.cols, WIDE), larger(less(p.rows, 4), 20)) })
+        d.store.record(t, "you", .Write, path, .Some(File { path: path.clone(), text: write_spots(theirs), foreign: false }), note)
+    }
+    d.glass.spots.retain { s => s.name != name }
+    d.put_layout("you", note)
+    d.forget_run(name)
+    if d.live_at(name) is .Some(i) { d.glass.live[i].engine = .None }
+    d.glass.focus = ""
+    d.sync()
+    d.say(if p.here { "$name is on ${p.name} now" } else { "$name goes to ${p.name} when it is back" })
+    ""
+}
+
+/// Renames this device, and its glass with it.
+pub fn Desk.rename(mut d: Desk, want: str) -> str {
+    let name = plain_name(want)
+    if name == "" { return "a name needs letters or digits" }
+    if name == d.link.name { return "" }
+    if d.peer_named(name) is .Some(_) { return "another device is called $name" }
+    d.sync()
+    let old = d.glass_file()
+    let t = d.time()
+    let had = find_file(d.store.files, old) is .Some(_)
+    d.link.rename(name)
+    let path = d.glass_file()
+    if had {
+        d.store.record(t, "you", .Remove, old, .None, "renamed to $name")
+        d.store.record(t, "you", .Write, path, .Some(File { path: path.clone(), text: write_spots(d.glass.spots), foreign: false }), "renamed to $name")
+    }
+    d.glass.layout_at = 0
+    d.tell_circle()
+    ""
+}
+
+pub fn Desk.tell_circle(mut d: Desk) { d.link.describe(d.grid.w, d.grid.h, d.powers) }
+
+fn Desk.steer_key(mut d: Desk, code: u32, mods: u32) {
+    if code == ESC && d.glass.esc {
+        d.glass.steer = ""
+        d.glass.esc = false
+        d.say("This keyboard is back here.")
+        return
+    }
+    d.glass.esc = code == ESC
+    d.link.steer(d.glass.steer, code, mods)
+}
+
+// State
+
+/// Saves a widget's values if they changed.
+fn Desk.save_state(mut d: Desk, i: u64) {
+    d.glass.live[i].dirty = false
+    d.glass.live[i].kept_at = d.now
+    let text = d.glass.live[i].w.state()
+    if text == d.glass.live[i].kept || text.len() > 65536 { return }
+    let name = d.glass.live[i].name.clone()
+    let foreign = tainted(d.glass.live[i].w, d.glass.plugins, d.store.files)
+    d.glass.live[i].kept = text.clone()
+    d.store.record(d.time(), name, .Write, "state/$name", .Some(File { path: "state/$name", text: move text, foreign }), "")
+}
+
+fn Desk.flush_live(mut d: Desk, i: u64) {
+    let later = std.mem.replace(mut d.glass.live[i].later, [])
+    let name = d.glass.live[i].name.clone()
+    for f in later { d.write_for(name, f) }
+    if d.glass.live[i].dirty { d.save_state(i) }
+    d.glass.live[i].kept_at = d.now
+}
+
+fn Desk.flush_widget(mut d: Desk, name: str) { if d.live_at(name) is .Some(i) { d.flush_live(i) } }
+
+/// Writes everything that was waiting. For power off.
+pub fn Desk.flush(mut d: Desk) {
+    for i in 0..d.glass.live.len() { d.flush_live(i) }
+    if d.glass.layout_at != 0 { d.put_layout("you", "") }
+    d.settle_flush()
+}
+
+// Time
+
+/// Everything on the glass that happens by itself.
+fn Desk.glass_tick(mut d: Desk) {
+    d.keep_name()
+    d.sync()
+    let events = d.link.take_events()
+    for e in move events { d.link_event(move e) }
+    let came = std.mem.replace(mut d.net_in, [])
+    for a in came { d.finish(false, a.id.to_u64(), a.status, a.body) }
+    d.story_over()
+    let ready = std.mem.replace(mut d.glass.ready, [])
+    for r in ready { d.deliver(r.widget, r.key, 0, r.why, r.draft) }
+    let late: Vec<Job> = []
+    for j in d.glass.jobs { if d.now >= j.until { late.push(j.clone()) } }
+    for j in late { d.finish(j.far, j.id, 0, "no answer") }
+    d.story_over()
+    if d.glass.steered != "" && d.now >= d.glass.steered_until {
+        d.glass.steered = ""
+        d.stale = true
+    }
+    if d.glass.layout_at != 0 && d.now >= d.glass.layout_at && d.glass.press is .None { d.put_layout("you", "") }
+    d.long_press()
+    if d.now < d.glass.ticked + 100 { return }
+    d.glass.ticked = d.now
+    d.stir()
+    let env = d.env()
+    for k in 0..d.glass.spots.len() {
+        if k >= d.glass.spots.len() { break }
+        let name = d.glass.spots[k].name.clone()
+        let .Some(i) = d.live_at(name) else { continue }
+        let out: Vec<Want> = []
+        if d.glass.live[i].w.runs == "" {
+            d.glass.live[i].w.thrift = d.thrift()
+            if d.glass.live[i].w.tick(env, d.store.files, d.glass.plugins, mut out) {
+                // One that is not in sight stays old, and that is no reason to draw the rest again.
+                d.stale = d.stale || d.space == 0 && d.glass.live[i].fresh
+                d.glass.live[i].fresh = false
+                d.glass.live[i].dirty = true
+            }
+        }
+        d.wants(name, move out, .Timer)
+        if d.live_at(name) is .Some(j) { d.log_health(name, d.glass.live[j].w.fault) }
+        if d.live_at(name) is .Some(j) {
+            if (d.glass.live[j].dirty || d.glass.live[j].later.len() > 0) && d.now >= d.glass.live[j].kept_at + STATE_EVERY { d.flush_live(j) }
+        }
+    }
+    let taken = std.mem.replace(mut d.glass.draft, .None)
+    if move taken is .Some(m) {
+        let out: Vec<Want> = []
+        let none: Vec<File> = []
+        if m.live.w.runs == "" && m.live.w.tick(env, none, d.glass.plugins, mut out) {
+            m.live.fresh = false
+            d.stale = true
+        }
+        let name = m.live.name.clone()
+        d.glass.draft = .Some(move m)
+        d.wants(name, move out, .Draft)
+    }
+    d.sync()
+}
+
+// Pictures
+
+/// Draws a widget's picture at this size, unless the one it has is still right.
+fn picture(mut l: LiveWidget, w: u64, h: u64, on: bool, t: Theme, env: Env, files: Vec<File>, plugins: Vec<Widget>) {
+    if l.fresh && l.pic.w == w && l.pic.h == h && l.on == on && l.theme == t.id { return }
+    // It draws on a grid of its own, so it can't reach outside its frame.
+    let g = Grid.new(w, h)
+    let r = Rect { x: 0, y: 0, w, h }
+    g.fill(r, 32, t.fg, t.panel)
+    l.w.draw(mut g, r, t, on, env, files, plugins)
+    l.pic = move g
+    l.on = on
+    l.theme = t.id
+    l.fresh = true
+}
+
+pub fn Desk.picture_of(mut d: Desk, i: u64, w: u64, h: u64, on: bool, t: Theme) {
+    let env = d.env()
+    picture(mut d.glass.live[i], w, h, on, t, env, d.store.files, d.glass.plugins)
+}
+
+pub fn Desk.draft_picture(mut d: Desk, w: u64, h: u64, on: bool, t: Theme) {
+    let env = d.env()
+    let taken = std.mem.replace(mut d.glass.draft, .None)
+    let .Some(m) = move taken else { return }
+    let none: Vec<File> = []
+    picture(mut m.live, w, h, on, t, env, none, d.glass.plugins)
+    d.glass.draft = .Some(move m)
+}
+
+// Keys and taps on widgets
+
+/// Gives a key to the widget in focus. False when it has no use for it.
+fn Desk.widget_key(mut d: Desk, code: u32) -> bool {
+    let name = d.glass.focus.clone()
+    d.stir()
+    let env = d.env()
+    let out: Vec<Want> = []
+    let used = false
+    if d.is_draft(name) {
+        let taken = std.mem.replace(mut d.glass.draft, .None)
+        let .Some(m) = move taken else { return false }
+        if m.live.w.runs != "" { used = engine_key(mut m.live, code) }
+        else if !m.live.w.plugin {
+            let none: Vec<File> = []
+            used = m.live.w.key(code, env, none, d.glass.plugins, mut out)
+        }
+        m.live.fresh = false
+        d.glass.draft = .Some(move m)
+        d.wants(name, move out, .Draft)
+        return used
+    }
+    let .Some(i) = d.live_at(name) else { return false }
+    if d.glass.live[i].w.runs != "" { return engine_key(mut d.glass.live[i], code) }
+    used = d.glass.live[i].w.key(code, env, d.store.files, d.glass.plugins, mut out)
+    if used || out.len() > 0 { d.after_event(name, i, move out) }
+    used
+}
+
+/// After a key or a tap: values are saved at once, then its wishes are looked at.
+fn Desk.after_event(mut d: Desk, name: str, i: u64, move out: Vec<Want>) {
+    d.glass.live[i].fresh = false
+    d.save_state(i)
+    d.wants(name, move out, .Person)
+    d.sync()
+}
+
+/// Tab and Esc stay with the desktop, so that a game can always be left.
+fn engine_key(mut l: LiveWidget, code: u32) -> bool {
+    if code == TAB || code == ESC { return false }
+    let taken = std.mem.replace(mut l.engine, .None)
+    if move taken is .Some(e) {
+        e.key = code
+        l.engine = .Some(move e)
+    }
+    true
+}
+
+/// A tap inside a widget's picture, in its own cells.
+fn Desk.widget_tap(mut d: Desk, name: str, x: u64, y: u64) {
+    d.stir()
+    let env = d.env()
+    let out: Vec<Want> = []
+    if d.is_draft(name) {
+        let taken = std.mem.replace(mut d.glass.draft, .None)
+        let .Some(m) = move taken else { return }
+        m.trying = true
+        let none: Vec<File> = []
+        if m.live.w.runs != "" { let _ = engine_key(mut m.live, ' ') }
+        else if !m.live.w.plugin { let _ = m.live.w.tap(x, y, env, none, d.glass.plugins, mut out) }
+        m.live.fresh = false
+        d.glass.draft = .Some(move m)
+        d.wants(name, move out, .Draft)
+        return
+    }
+    let .Some(i) = d.live_at(name) else { return }
+    if d.glass.live[i].w.runs != "" {
+        let _ = engine_key(mut d.glass.live[i], ' ')
+        return
+    }
+    let _ = d.glass.live[i].w.tap(x, y, env, d.store.files, d.glass.plugins, mut out)
+    d.after_event(name, i, move out)
+}
+
+// Engines
+
+pub fn Desk.leash_of(d: Desk, name: str) -> Option<u64> {
+    for i in 0..d.leashes.len() { if d.leashes[i].name == name { return .Some(i) } }
+    .None
+}
+
+const NO: u64 = 0xFFFF_FFFF
+
+/// Answers one host call. This is the whole surface an engine can reach.
+fn Desk.host(mut d: Desk, name: str, mut e: EngineRun, mut vm: Vm, index: u64) {
+    let call = vm.imports[index].name.clone()
+    let argc = vm.imports[index].sig.params
+    if call == "heme_cell" && argc == 5 {
+        let x = vm.arg(index, 0)
+        let y = vm.arg(index, 1)
+        if x < e.cw && y < e.ch {
+            e.back[y * e.cw + x] = Cell { ch: vm.arg(index, 2).to_u32() & 0x1FFFFF, fg: vm.arg(index, 3).to_u32() & 0xFFFFFF, bg: vm.arg(index, 4).to_u32() & 0xFFFFFF }
+        }
+        vm.reply(index, 0)
+        return
+    }
+    if call == "heme_size" && argc == 0 {
+        vm.reply(index, e.cw << 16 | e.ch)
+        return
+    }
+    if (call == "heme_read" || call == "heme_write") && argc == 4 {
+        let path = vm.text(vm.arg(index, 0), vm.arg(index, 1)) ?? ""
+        let power: Power = if call == "heme_read" { .Read } else { .Write }
+        if !d.allowed(name, mut e, power, path) {
+            vm.reply(index, NO)
+            return
+        }
+        if power == .Read {
+            let text = if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" }
+            let n = vm.poke(vm.arg(index, 2), vm.arg(index, 3), text) ?? NO
+            vm.reply(index, n)
+            return
+        }
+        if vm.text(vm.arg(index, 2), vm.arg(index, 3)) is .Some(t) {
+            d.store.record(d.time(), name, .Write, path, .Some(File { path: path.clone(), text: t.clone(), foreign: true }), "written by an engine")
+            vm.reply(index, 0)
+            return
+        }
+    }
+    vm.reply(index, NO)
+}
+
+fn Desk.allowed(mut d: Desk, name: str, mut e: EngineRun, power: Power, path: str) -> bool {
+    if clean_path(path) && !(power == .Write && guarded(path)) {
+        if d.leash_of(name) is .Some(l) { if d.leashes[l].leash.spend(power, path, d.now) { return true } }
+    }
+    // Say it once per file, or an engine could fill the ledger by asking.
+    let what = "${power.word()} $path"
+    if e.refused.len() < 8 && !e.refused.contains(what) {
+        e.refused.push(what.clone())
+        let shown = if clean_path(path) { path.clone() } else { "(bad path)" }
+        d.store.record(d.time(), name, .Blocked, shown, .None, "${power.word()} refused")
+        d.say("$name tried to ${power.word()} $shown. Refused.")
+    }
+    false
+}
+
+fn Desk.new_engine(mut d: Desk, name: str, engine: str) -> EngineRun {
+    let why = ""
+    let vm: Option<Vm> = try { .Some(load_engine(d.store.files, engine)?) } catch { BadApp { why: y } => {
+        why = y.clone()
+        .None
+    } }
+    if d.leash_of(name) is .None { d.leashes.push(Named { name: name.clone(), leash: Leash { grants: [] } }) }
+    EngineRun { vm: move vm, handle: 0, stage: 0, key: 0, stuck: 0, why: move why, refused: [], cells: [], back: [], cw: 0, ch: 0 }
+}
+
+/// Gives an engine its share of this frame, in a picture of `w` by `h` cells.
+fn Desk.run_engine(mut d: Desk, name: str, mut e: EngineRun, w: u64, h: u64, fuel: u64) {
+    let taken = std.mem.replace(mut e.vm, .None)
+    let .Some(vm) = move taken else { return }
+    let blank = Cell { ch: 32, fg: 0, bg: d.theme().panel }
+    if !vm.busy() && e.why == "" {
+        if e.cw != w || e.ch != h {
+            e.cw = w
+            e.ch = h
+            e.cells = Vec.filled(w * h, blank)
+            e.back = Vec.filled(w * h, blank)
+        }
+        let ok = match e.stage {
+            0 => vm.call("__wasm_call_ctors", [])
+            1 => vm.call("app_new", [d.time() & 0xFFFFFF])
+            _ => vm.call("app_frame", [e.handle, e.key.to_u64()])
+        }
+        e.key = 0
+        if !ok { e.why = "it has no way to start" }
+    }
+    let stop = vm.used + fuel
+    while vm.busy() && vm.used < stop {
+        match vm.run(stop - vm.used) {
+            .Host { index } => d.host(name, mut e, mut vm, index)
+            .Fault { why } => {
+                e.why = why.word()
+                d.say("$name crashed: ${why.word()}. Nothing else noticed.")
+            }
+            .Finished => {
+                if e.stage == 1 { e.handle = vm.answer() }
+                if e.stage < 2 { e.stage += 1 } else { e.cells = e.back.clone() }
+                e.stuck = 0
+            }
+            .Fuel => {}
+        }
+    }
+    if vm.busy() {
+        e.stuck += 1
+        // A frame that never ends still shows what it drew.
+        if e.stuck == 30 { e.cells = e.back.clone() }
+    }
+    e.vm = .Some(move vm)
+}
+
+/// Runs the engines that can be seen, which share one frame's fuel. Answers what they used.
+fn Desk.run_engines(mut d: Desk) -> u64 {
+    if d.space != 0 { return 0 }
+    let names: Vec<(str, u64, u64)> = []
+    let tiny = d.tiny()
+    for s in d.glass_places() {
+        if tiny && s.name != d.glass.focus { continue }
+        let edge: u64 = if tiny { 0 } else { 2 }
+        if d.live_at(s.name) is .Some(i) { if d.glass.live[i].w.runs != "" { names.push((s.name.clone(), less(s.r.w, edge), less(s.r.h, edge))) } }
+    }
+    let drafted = false
+    if d.glass.draft is .Some(m) { drafted = m.live.w.runs != "" }
+    let share = d.engine_fuel() / larger(names.len() + (if drafted { 1 } else { 0 }), 1)
+    let spent: u64 = 0
+    for (name, w, h) in names {
+        let .Some(i) = d.live_at(name) else { continue }
+        let taken = std.mem.replace(mut d.glass.live[i].engine, .None)
+        if taken is .None { taken = .Some(d.new_engine(name, d.glass.live[i].w.runs)) }
+        if move taken is .Some(e) {
+            let before = e.used()
+            d.run_engine(name, mut e, w, h, share)
+            spent += e.used() - before
+            d.glass.live[i].engine = .Some(move e)
+        }
+    }
+    if drafted {
+        let shape = d.draft_shape()
+        let taken = std.mem.replace(mut d.glass.draft, .None)
+        if move taken is .Some(m) {
+            let run = std.mem.replace(mut m.live.engine, .None)
+            if run is .None { run = .Some(d.new_engine(m.live.name, m.live.w.runs)) }
+            if move run is .Some(e) {
+                let before = e.used()
+                d.run_engine(m.live.name, mut e, if tiny { shape.w } else { shape.w + 2 }, shape.pic, share)
+                spent += e.used() - before
+                m.live.engine = .Some(move e)
+            }
+            d.glass.draft = .Some(move m)
+        }
+    }
+    spent
+}
+
+pub fn EngineRun.used(e: EngineRun) -> u64 { if e.vm is .Some(v) { v.used } else { 0 } }
+
+// The prompt
+
+@derive(Copy, Eq)
+pub enum Meaning { Nothing, Plugin, Quiet, Shell, Agent, Change, Make }
+
+/// Shell commands whose answer is a line or a picture, so they need no terminal.
+const QUIET: str = "undo theme off circle name steer move remove put widgets trust crash hands use stop"
+
+fn in_list(list: str, w: str) -> bool {
+    for x in list.split(" ") { if x == w { return true } }
+    false
+}
+
+/// Whether a line is really a shell command, and not a wish that starts with the same word.
+fn Desk.is_shell(d: Desk, w: Vec<str>) -> bool {
+    let c = w[0].clone()
+    let n = w.len()
+    if !in_list(COMMANDS, c) { return false }
+    if in_list("help ls caps log trace why work undo verify theme about crash off clear circle widgets steer hands stop", c) && n == 1 { return true }
+    if n < 2 { return false }
+    let a = w[1].clone()
+    if c == "trace" { return n == 2 && a.len() < 4 && ask_all_digits(a) }
+    let file = find_file(d.store.files, a) is .Some(_)
+    let pathy = a.contains("/") && clean_path(a)
+    match n {
+        2 => {
+            if c == "ls" { return true }
+            if c == "cat" || c == "rm" || c == "trust" { return file || pathy }
+            if c == "edit" { return file || pathy || d.has_widget(a) }
+            if c == "theme" { return theme_named(a) is .Some(_) }
+            if c == "rewind" { return (std.num.parse_u64(a) ?? 0) > 0 }
+            if c == "revoke" { return d.leash_of(a) is .Some(_) }
+            if c == "remove" || c == "put" { return d.has_widget(a) }
+            if c == "name" { return true }
+            if c == "use" { return true }
+            if c == "steer" { return d.peer_named(a) is .Some(_) }
+        }
+        _ => {}
+    }
+    if c == "hands" { return a == "on" || a == "off" || a == "forget" }
+    if c == "circle" { return a == "new" || a == "join" || a == "leave" }
+    if c == "move" { return n == 3 && d.has_widget(a) }
+    if c == "forget" { return n == 3 && a == w[2] }
+    if c == "grant" { return n == 4 && power_named(w[2]) is .Some(_) }
+    if c == "write" { return pathy && n > 2 && w[2] != "saying" }
+    c == "ask"
+}
+
+/// What a line at the prompt means. Anything that isn't known makes a widget.
+pub fn Desk.meaning(d: Desk, line: str) -> Meaning {
+    let low = lower(line.trim())
+    let w = shell_words(low)
+    if w.len() == 0 { return .Nothing }
+    if low.starts_with("/") { return if low == "/" { .Nothing } else { .Shell } }
+    let c = w[0].clone()
+    // A plugin can't take the name of a command people rely on, such as undo.
+    if !in_list(COMMANDS, c) { for p in d.glass.plugins { if p.commands.contains(c) { return .Plugin } } }
+    if c == "change" && w.len() > 1 && d.change_of(line.trim()).0 != "" { return .Change }
+    if d.is_shell(shell_words(line)) { return if in_list(QUIET, c) { .Quiet } else { .Shell } }
+    if low.contains("widget") || low.contains("plugin") { return .Make }
+    if in_list("note remember tidy delete", c) || low.starts_with("clean up") { return .Agent }
+    if c == "theme" || low.contains("theme to ") { return .Agent }
+    let path = path_in(d.store.files, line) is .Some(_)
+    if in_list("read send forward summarize summarise handle follow remove write", c) && (path || low.contains(" saying ")) { return .Agent }
+    if (c == "send" || c == "forward") && low.contains(" to ") { return .Agent }
+    .Make
+}
+
+/// The invitation to a circle in a line, or "".
+pub fn invitation_in(line: str) -> str {
+    for w in shell_words(line) { if link_read_invite(w) is .Some(_) { return w.clone() } }
+    if link_read_invite(line) is .Some(_) { line.clone() } else { "" }
+}
+
+/// Does what a line at the prompt asks.
+pub fn Desk.submit(mut d: Desk, text: str) {
+    let line = text.trim()
+    d.sync()
+    d.stop_saying()
+    d.glass.line = ""
+    d.glass.back = 0
+    d.glass.answer = []
+    d.stale = true
+    if line == "" { return }
+    // Before anything remembers the line or shows it to a model: it holds the circle's secret.
+    let invitation = invitation_in(line)
+    if invitation != "" {
+        d.ask_join(invitation)
+        return
+    }
+    // One with a slip in it still holds most of the secret.
+    if line.contains("/#") || lower(line).contains("heme://") {
+        d.glass.answer = [Line { text: "That looks like an invitation to a circle, but part of it is missing or wrong. Copy it again.", tone: 4 }]
+        return
+    }
+    d.glass.past.push(line.clone())
+    if d.glass.past.len() > 100 { let _ = d.glass.past.remove(0) ?? "" }
+    d.glass.past_at = d.glass.past.len()
+    if d.glass.draft is .Some(_) {
+        if line == "keep" || line == "yes" {
+            d.keep_draft()
+            return
+        }
+        if line == "drop" || line == "no" {
+            d.drop_draft()
+            return
+        }
+    }
+    if d.call_hears(line) || d.web_hears(line) || d.settle_hears(line) { return }
+    let means = d.meaning(line)
+    // A voice already began a story, and looking at the log is none.
+    let word = match means { .Plugin => "plugin", .Quiet | .Shell => "command", .Agent => "agent", .Make => "make", .Change => "change", .Nothing => "nothing" }
+    if !d.log.story.is_valid() && !in_list("trace why /trace /why", lower(shell_words(line)[0])) { d.story_begins("you", "asked", [("for", log_word(word))]) }
+    match means {
+        .Nothing => {}
+        .Plugin => {
+            let word = lower(shell_words(line)[0])
+            for p in d.glass.plugins.clone() {
+                if p.commands.contains(word) {
+                    d.run_command(p.clone(), line)
+                    return
+                }
+            }
+        }
+        .Quiet => {
+            if line == "circle" {
+                d.over = .Circle
+                return
+            }
+            let out: Vec<Line> = []
+            d.shell(line, mut out)
+            d.glass.answer = move out
+        }
+        .Shell => {
+            let cmd = if line.starts_with("/") { line[1..line.len()].trim() } else { line.clone() }
+            let id = d.show(.Term, "terminal")
+            d.term_run(id, cmd)
+        }
+        .Agent => d.ask(line)
+        .Make => {
+            // "open the budget on my computer" is a deed, typed or said.
+            let means = intent(line, d.computers(), d.far_id(), [])
+            if means is .Deed { deed } { d.far_deed(deed, false) } else { d.make(line, "") }
+        }
+        .Change => {
+            let (name, words) = d.change_of(line)
+            if words != "" { d.make(words, name) }
+            else {
+                d.focus_on(name)
+                d.begin_change()
+            }
+        }
+    }
+}
+
+fn Desk.more_rights(d: Desk, code: u32) -> bool {
+    let shape = d.draft_shape()
+    let page = if d.glass.draft is .Some(m) { m.page } else { 0 }
+    if code == PGUP { page > 0 } else { (page + 1) * shape.room < shape.rows.len() }
+}
+
+/// The first thing that starts like the line, for Tab.
+fn Desk.guess(d: Desk) -> str {
+    let have = lower(d.glass.line)
+    for s in starters() { if lower(s).starts_with(have) { return s.clone() } }
+    d.complete(d.glass.line)
+}
+
+/// A key on the glass. The widget in focus gets it first while the prompt is empty; whatever
+/// nobody wants is typed into the prompt.
+fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
+    if d.settle_key(code, mods) { return }
+    if mods & CTRL != 0 {
+        if code == 'u' { d.glass.line = "" }
+        d.glass.back = 0
+        return
+    }
+    // Keys for a guest never come here. This one was meant for Heme, or another device sent it.
+    if d.guest_at(d.glass.focus) is .Some(_) { d.glass.focus = "" }
+    if d.glass.line == "" {
+        let focus = d.glass.focus.clone()
+        let trying = false
+        let on_draft = focus != "" && d.is_draft(focus)
+        if d.glass.draft is .Some(m) { trying = m.trying }
+        // On a watch the wheel turns the pages, first those of a draft's rights. Games don't get it.
+        if d.tiny() && (code == PGDN || code == PGUP) {
+            if on_draft && d.more_rights(code) { let _ = d.draft_key(code) } else { d.focus_step(if code == PGDN { 1 } else { 0 }) }
+            return
+        }
+        if on_draft && !trying && d.draft_key(code) { return }
+        if focus != "" && code != ESC && d.widget_key(code) { return }
+        if on_draft && d.draft_key(code) { return }
+        if focus != "" && code == 'e' {
+            d.begin_change()
+            return
+        }
+        // A widget says no to Up and Down when there is nothing further that way in it.
+        if code == TAB || code == RIGHT || code == DOWN && focus != "" {
+            d.focus_step(1)
+            return
+        }
+        if code == LEFT || code == UP && focus != "" {
+            d.focus_step(0)
+            return
+        }
+        // For a remote control, which has arrows and one button.
+        if code == DOWN && focus == "" && d.glass.past_at >= d.glass.past.len() {
+            d.launch()
+            return
+        }
+        if d.narrow() && code is UP | DOWN | PGUP | PGDN {
+            let by: u64 = if code == UP || code == DOWN { 2 } else { less(d.glass_area().h, 2) }
+            d.glass.scroll = if code == UP || code == PGUP { less(d.glass.scroll, by) } else { d.glass.scroll + by }
+            d.clamp_scroll()
+            return
+        }
+    }
+    if code is ESC | TAB | UP | DOWN { d.glass.back = 0 }
+    if code == ESC {
+        if d.glass.line != "" { d.glass.line = "" }
+        else if d.glass.making is .Some(_) {
+            d.glass.making = .None
+            d.say("stopped")
+        }
+        else if d.glass.answer.len() > 0 && d.glass.draft is .None {
+            d.stop_saying()
+            d.glass.answer = []
+        }
+        else { d.glass.focus = "" }
+    }
+    else if code == ENTER { d.submit(d.glass.line.clone()) }
+    else if code == TAB { d.glass.line = d.guess() }
+    else if code == UP || code == DOWN {
+        let n = d.glass.past.len()
+        let at = d.glass.past_at
+        at = if code == UP { less(at, 1) } else if at < n { at + 1 } else { n }
+        d.glass.past_at = at
+        d.glass.line = if at < n { d.glass.past[at].clone() } else { "" }
+    }
+    else if code != ' ' || d.glass.line != "" { let _ = line_key(mut d.glass.line, mut d.glass.back, code, 4000) }
+}
+
+// The pointer
+
+fn Desk.glass_down(mut d: Desk, x: u64, y: u64) -> Press {
+    let press = Press { x, y, nx: x, ny: y, moved: false, grab: .Nothing, name: "", r: Rect { x: 0, y: 0, w: 0, h: 0 }, scroll: d.glass.scroll, at: d.now, long: false }
+    let a = d.glass_area()
+    if d.tiny() {
+        press.name = d.glass.focus.clone()
+        return press
+    }
+    if !inside(a, x, y) || d.settle_covers(x, y) { return press }
+    let gx = x - a.x
+    if d.glass.draft is .Some(m) {
+        let r = d.draft_shape().r
+        if inside(r, gx, y - a.y) {
+            if y - a.y == r.y && !d.narrow() {
+                press.grab = .Move
+                press.r = r
+            }
+            press.name = m.live.name.clone()
+            return press
+        }
+    }
+    let gy = y - a.y + d.glass.scroll
+    if d.narrow() { press.grab = .Scroll }
+    if d.widget_under(gx, gy) is .Some(s) {
+        press.name = s.name.clone()
+        press.r = s.r
+        // In a column a finger that lands on a title wants to scroll. A long press picks it up.
+        if d.narrow() { return press }
+        if gy == s.r.y { press.grab = .Move }
+        else if on_corner(s.r, gx, gy, d.by_finger()) { press.grab = .Size }
+    }
+    press
+}
+
+/// The widget at a glass cell. The one in focus is on top.
+fn Desk.widget_under(d: Desk, gx: u64, gy: u64) -> Option<Spot> {
+    let hit: Option<Spot> = .None
+    for s in d.glass_places() {
+        if !inside(s.r, gx, gy) { continue }
+        hit = .Some(s.clone())
+        if s.name == d.glass.focus { return hit }
+    }
+    hit
+}
+
+/// Where the thing being dragged is now, before it is dropped.
+pub fn Press.now(p: Press, aw: u64, ah: u64) -> Rect {
+    let r = p.r
+    if p.grab == .Size {
+        return Rect { w: larger(less(r.w + p.nx, p.x), LEAST_W), h: larger(less(r.h + p.ny, p.y), LEAST_H), ..r }
+    }
+    clamp_in(Rect { x: less(r.x + p.nx, p.x), y: less(r.y + p.ny, p.y), ..r }, aw, ah)
+}
+
+fn Desk.glass_drag(mut d: Desk, p: Press) {
+    if p.grab == .Scroll {
+        d.glass.scroll = less(p.scroll + p.y, p.ny)
+        d.clamp_scroll()
+    }
+}
+
+fn Desk.glass_drop(mut d: Desk, p: Press) {
+    let a = d.glass_area()
+    if p.grab == .Move && p.ny == 0 {
+        for c in d.chips() {
+            if p.nx < c.x || p.nx >= c.x + c.w { continue }
+            if d.is_draft(p.name) { d.say("Keep it first, then it can move.") }
+            else if d.guest_at(p.name) is .Some(_) { d.say("A program stays on the computer it runs on.") }
+            else {
+                let why = d.move_to(p.name, c.id)
+                if why != "" { d.say(why) }
+            }
+            return
+        }
+    }
+    if d.tiny() { return }
+    let to = p.now(a.w, a.h)
+    if d.is_draft(p.name) {
+        if p.grab == .Move { d.move_draft(to.x, to.y) }
+        return
+    }
+    if d.narrow() || !(p.grab is .Move | .Size) || !d.on_glass(p.name) { return }
+    let others = d.others_of(p.name)
+    let r = if p.grab == .Move { settle(others, to, a.w, a.h) } else { stretch(others, p.r, to.w, to.h, a.w, a.h) }
+    d.set_spot(p.name, r)
+    if d.guest_at(p.name) is .None { d.put_layout("you", if p.grab == .Move { "moved ${p.name}" } else { "resized ${p.name}" }) }
+    d.focus_on(p.name)
+}
+
+/// A tap or click on the glass, below the top bar.
+fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
+    let a = d.glass_area()
+    if d.tiny() {
+        d.tiny_tap(x, y)
+        return
+    }
+    if d.settle_tap(x, y) { return }
+    if y >= a.y + a.h {
+        // The prompt gets the keyboard back, with the cursor where it was touched.
+        d.glass.focus = ""
+        if y + 2 == d.grid.h { d.glass.back = prompt_tap(2, less(d.grid.w, 4), "› ", d.glass.line, d.glass.back, x) }
+        return
+    }
+    let gx = x
+    if d.glass.draft is .Some(m) {
+        let shape = d.draft_shape()
+        if inside(shape.r, gx, y - a.y) {
+            d.glass.focus = m.live.name.clone()
+            d.draft_tap(shape, gx, y - a.y)
+            return
+        }
+    }
+    let gy = y - a.y + d.glass.scroll
+    if d.widget_under(gx, gy) is .Some(s) {
+        if on_close(s.r, gx, gy) {
+            d.take_off(s.name)
+            return
+        }
+        let had = d.glass.focus == s.name
+        d.focus_on(s.name)
+        if d.broken_at("widgets/${s.name}") is .Some(_) {
+            if had { d.edit("widgets/${s.name}") }
+            return
+        }
+        let q = inner(s.r)
+        if inside(q, gx, gy) {
+            let engine = if d.live_at(s.name) is .Some(i) { d.glass.live[i].w.runs != "" } else { false }
+            // The first tap on a game only chooses it.
+            if had || !engine { d.widget_tap(s.name, gx - q.x, gy - q.y) }
+        }
+        return
+    }
+    d.glass.focus = ""
+    for (text, r) in d.ideas() {
+        if inside(Rect { x: less(r.x, 2), w: r.w + 4, ..r }, x, y) {
+            d.submit(text)
+            return
+        }
+    }
+}
+
+/// A tap inside the draft, in glass cells: on its picture, or on what to do with it.
+fn Desk.draft_tap(mut d: Desk, shape: DraftShape, gx: u64, gy: u64) {
+    if gx < shape.x || gx >= shape.x + shape.w || gy < shape.y { return }
+    let row = gy - shape.y
+    if row < shape.pic { d.widget_tap(d.glass.focus.clone(), gx - shape.x, row) }
+    // A finger may also hit the row below the words.
+    else if row + 1 >= shape.r.h - (if d.tiny() { 0 } else { 2 }) { let _ = d.draft_key(draft_word(shape.w, gx - shape.x)) }
+    else if shape.rows.len() > shape.room { let _ = d.draft_key(PGDN) }
+}
+
+/// A tap on a screen that shows one thing at a time.
+fn Desk.tiny_tap(mut d: Desk, x: u64, y: u64) {
+    if y == 0 { return }
+    let name = d.glass.focus.clone()
+    if name == "" {
+        for (text, r) in d.ideas() { if y == r.y {
+            d.submit(text)
+            return
+        } }
+        if y + 1 == d.grid.h { d.glass.back = prompt_tap(0, d.grid.w, "› ", d.glass.line, d.glass.back, x) }
+        return
+    }
+    if d.is_draft(name) { d.draft_tap(d.draft_shape(), x, y - 1) }
+    else if d.broken_at("widgets/$name") is .Some(_) { d.edit("widgets/$name") }
+    else { d.widget_tap(name, x, y - 1) }
+}
+
+/// A finger went across the screen. On a watch that turns the page; the prompt is the page after
+/// the last widget, and always one swipe up from the bottom edge away.
+pub fn Desk.swiped(mut d: Desk, s: Swipe, p: Press) {
+    if d.over == .Launcher {
+        let n = d.launcher_rows().1
+        for _ in 0..n { if s == .Up { d.launcher_key(DOWN) } else if s == .Down { d.launcher_key(UP) } }
+        return
+    }
+    if d.over != .None { return }
+    if d.space != 0 {
+        if s == .Right { d.go(0) }
+        else if s == .Down { d.local_key(PGUP, 0) }
+        else if s == .Up { d.local_key(PGDN, 0) }
+        return
+    }
+    if !d.tiny() { return }
+    match s {
+        .Left => d.focus_step(1)
+        .Right => d.focus_step(0)
+        .Up if p.y + 2 >= d.grid.h => d.focus_on("")
+        .Up => d.tiny_scroll(DOWN)
+        .Down => d.tiny_scroll(UP)
+        .Tap => {}
+    }
+}
+
+fn Desk.tiny_scroll(mut d: Desk, code: u32) {
+    if d.is_draft(d.glass.focus) { let _ = d.draft_key(if code == DOWN { PGDN } else { PGUP }) }
+    else if d.glass.focus != "" { let _ = d.widget_key(code) }
+}
+
+// The menu of a long press
+
+/// The words of the open menu.
+pub fn Desk.menu_words(d: Desk) -> Vec<str> {
+    if d.guest_at(d.glass.menu) is .Some(_) { return guest_menu() }
+    if !d.glass.menu_moves { return ["take off", "edit", "change", "move"] }
+    let out: Vec<str> = []
+    if d.narrow() {
+        out.push("earlier")
+        out.push("later")
+    }
+    for p in d.link.peers() { if out.len() < 9 { out.push("to ${p.name}") } }
+    out
+}
+
+pub fn Desk.menu_shape(d: Desk) -> (Rect, u64) {
+    let widest: u64 = 0
+    let words = d.menu_words()
+    for w in words { widest = larger(widest, columns(w)) }
+    menu_box(words.len(), widest, d.glass.menu_x, d.glass.menu_y, d.grid.w, d.grid.h, d.by_finger())
+}
+
+fn Desk.open_menu(mut d: Desk, name: str, x: u64, y: u64) {
+    d.glass.menu = name.clone()
+    d.glass.menu_x = x
+    d.glass.menu_y = y
+    d.glass.menu_moves = false
+    d.over = .Menu
+    d.stale = true
+}
+
+/// A tap while the menu is open. Beside it, it closes.
+pub fn Desk.menu_tap(mut d: Desk, x: u64, y: u64) {
+    let (r, each) = d.menu_shape()
+    d.over = .None
+    if !inside(r, x, y) || y == r.y { return }
+    let words = d.menu_words()
+    let k = (y - r.y - 1) / each
+    if k < words.len() { d.menu_do(k) }
+}
+
+pub fn Desk.menu_do(mut d: Desk, k: u64) {
+    let name = d.glass.menu.clone()
+    d.over = .None
+    d.stale = true
+    if d.guest_at(name) is .Some(i) {
+        d.guest_menu_do(i, k)
+        return
+    }
+    if !d.glass.menu_moves {
+        match k {
+            0 => d.take_off(name)
+            1 => d.edit("widgets/$name")
+            2 => {
+                d.focus_on(name)
+                d.begin_change()
+            }
+            _ => {
+                d.glass.menu_moves = true
+                if d.menu_words().len() > 0 { d.over = .Menu } else { d.say("Hold it and drag it where you want it.") }
+            }
+        }
+        return
+    }
+    let words = d.menu_words()
+    if k >= words.len() { return }
+    if d.narrow() && k < 2 {
+        d.shift_spot(name, k == 1)
+        return
+    }
+    let first: u64 = if d.narrow() { 2 } else { 0 }
+    let peers = d.link.peers()
+    if k - first < peers.len() {
+        let why = d.move_to(name, peers[k - first].id)
+        if why != "" { d.say(why) }
+    }
+}
+
+/// Swaps a widget with its neighbour in the column, which follows the order of the file.
+fn Desk.shift_spot(mut d: Desk, name: str, later: bool) {
+    let n = d.glass.spots.len()
+    let at = n
+    for i in 0..n { if d.glass.spots[i].name == name { at = i } }
+    let to = if later { at + 1 } else { less(at, 1) }
+    if at >= n || to >= n || to == at { return }
+    let a = d.glass.spots[at].clone()
+    d.glass.spots[at] = d.glass.spots[to].clone()
+    d.glass.spots[to] = move a
+    d.put_layout("you", "moved $name")
+    d.focus_on(name)
+}
+
+/// A finger that stays where it is for half a second picks the widget up: let go and its menu is
+/// there, move on and it comes along.
+fn Desk.long_press(mut d: Desk) {
+    if d.space != 0 || d.over != .None { return }
+    let taken = std.mem.replace(mut d.glass.press, .None)
+    let .Some(p) = move taken else { return }
+    if !p.moved && !p.long && p.name != "" && d.now >= p.at + LONG_PRESS && !d.is_draft(p.name) && d.on_glass(p.name) {
+        p.long = true
+        if !d.tiny() { p.grab = .Move }
+        d.focus_on(p.name)
+    }
+    d.glass.press = .Some(move p)
+}
+
+/// The starters that can be read whole in `w` columns.
+fn short_starters(w: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in starters() { if columns(s) <= w { out.push(s.clone()) } }
+    out
+}
+
+/// The starters shown on an empty glass, in screen cells.
+pub fn Desk.ideas(d: Desk) -> Vec<(str, Rect)> {
+    let out: Vec<(str, Rect)> = []
+    if d.tiny() {
+        // Typing on a watch is hard, so they are always on its prompt page.
+        if d.glass.focus != "" || d.glass.line != "" || d.glass.answer.len() > 0 || d.glass.making is .Some(_) { return out }
+        let some = short_starters(d.grid.w)
+        for i in 0..some.len() { if i + 3 < d.grid.h { out.push((some[i].clone(), Rect { x: 0, y: 1 + i, w: d.grid.w, h: 1 })) } }
+        return out
+    }
+    if d.glass.draft is .Some(_) || d.glass.making is .Some(_) || d.glass_places().len() > 0 { return out }
+    let a = d.glass_area()
+    let some = short_starters(less(a.w, 4))
+    let n = smaller(smaller(some.len(), 6), less(a.h, 6))
+    let wide: u64 = 0
+    for i in 0..n { wide = larger(wide, columns(some[i])) }
+    let x = less(a.w, wide) / 2
+    let y = a.y + less(a.h, n + 3) / 2 + 3
+    for i in 0..n { out.push((some[i].clone(), Rect { x, y: y + i, w: wide, h: 1 })) }
+    out
+}

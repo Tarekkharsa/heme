@@ -1,0 +1,443 @@
+/// The picture of talking: Relay's pill on a grid of characters. A face, the wave, one button, and
+/// below them the words and the answer when there is room. Only glyphs that every body has.
+namespace heme
+
+@derive(Copy, Eq)
+enum VoiceShape { Line, Watch, Narrow, Wide, Panel }
+
+/// Where the parts are. `sheet` is the room for words, `h` 0 when there is none.
+struct VoicePlan { shape: VoiceShape, face: Rect, middle: Rect, button: Rect, sheet: Rect }
+
+const VOICE_NOWHERE: Rect = Rect { x: 0, y: 0, w: 0, h: 0 }
+
+priv fn voice_plan(r: Rect) -> VoicePlan {
+    let p = VoicePlan { shape: .Line, face: VOICE_NOWHERE, middle: VOICE_NOWHERE, button: r, sheet: VOICE_NOWHERE }
+    if r.w < 12 || r.h < 3 {
+        p.button.h = if r.h < 1 { 0 } else { 1 }
+        return p
+    }
+    if r.w < 24 {
+        // The whole face is the button, with a line or two for words when that leaves it big enough.
+        let words: u64 = if r.h >= 8 { 2 } else if r.h >= 6 { 1 } else { 0 }
+        p.shape = .Watch
+        p.button.h = r.h - words
+        p.sheet = Rect { x: r.x, y: r.y + r.h - words, w: r.w, h: words }
+        return p
+    }
+    if r.h < 5 || r.w < 28 {
+        p.shape = .Narrow
+        p.face = Rect { x: r.x, y: r.y, w: 6, h: 3 }
+        p.button = Rect { x: r.x + 7, y: r.y, w: r.w - 7, h: 3 }
+        p.sheet = Rect { x: r.x, y: r.y + 3, w: r.w, h: r.h - 3 }
+    } else {
+        let tall: u64 = if r.w >= 56 && r.h >= 15 { 6 } else { 3 }
+        p.shape = .Panel
+        p.face = Rect { x: r.x + 2, y: r.y + 1, w: tall * 2, h: tall }
+        p.button = Rect { x: p.face.x + p.face.w + 1, y: r.y + 1, w: r.w - 5 - p.face.w, h: tall }
+        p.sheet = Rect { x: r.x + 2, y: r.y + 1 + tall, w: r.w - 4, h: r.h - 2 - tall }
+    }
+    if p.button.w >= 36 {
+        let b: u64 = 18
+        if p.shape == .Narrow { p.shape = .Wide }
+        p.middle = Rect { x: p.button.x + 1, y: p.button.y, w: p.button.w - b - 3, h: p.button.h }
+        p.button = Rect { x: p.button.x + p.button.w - b, y: p.button.y + (p.button.h - 3) / 2, w: b, h: 3 }
+    }
+    p
+}
+
+/// Where a finger or a click means the button.
+pub fn voice_button(r: Rect) -> Rect { voice_plan(r).button }
+
+priv fn voice_colour(p: VoicePhase, t: Theme) -> u32 {
+    match p {
+        .Idle | .Listening => t.hot
+        .Hearing | .Thinking => t.cool
+        .Doing => t.warn
+        .Speaking => t.good
+        .Failed => t.dim
+    }
+}
+
+priv fn voice_phase_word(p: VoicePhase) -> str {
+    match p {
+        .Idle => "Talk to Heme"
+        .Listening => "listening"
+        .Hearing => "got it"
+        .Thinking => "thinking"
+        .Doing => "on it"
+        .Speaking => "speaking"
+        .Failed => "that didn't work"
+    }
+}
+
+@derive(Copy, Eq)
+enum VoiceEyes { Open, Right, Left, Shut, Wide, Crossed }
+
+priv fn voice_eyes(p: VoicePhase, now: u64) -> VoiceEyes {
+    if p == .Failed { return .Crossed }
+    if now % 4300 < 140 { return .Shut }
+    let turn = now % 9000
+    match p {
+        .Listening => .Wide
+        .Hearing | .Thinking | .Doing => if now % 2400 < 1200 { .Right } else { .Left }
+        .Idle => if turn >= 3000 && turn < 4400 { .Right } else if turn >= 5600 && turn < 6600 { .Left } else { .Open }
+        _ => .Open
+    }
+}
+
+/// A number that changes when the moving parts of the picture do.
+priv fn voice_frame(v: Voice, now: u64) -> u64 {
+    let eyes: u64 = match voice_eyes(v.phase, now) { .Open => 0, .Right => 1, .Left => 2, .Shut => 3, .Wide => 4, .Crossed => 5 }
+    match v.phase {
+        .Hearing | .Thinking | .Doing => eyes + 8 * (now / 300 % 4)
+        .Listening => eyes + 8 * (now / 500 % 2)
+        _ => eyes
+    }
+}
+
+/// Two square pixels in one cell.
+priv fn voice_pixels(mut g: Grid, x: u64, y: u64, top: u32, low: u32) {
+    if top == low { g.put(x, y, 32, top, top) } else { g.put(x, y, 0x2580, top, low) }
+}
+
+/// How much a round corner takes off a row that is `d` pixels from the edge.
+priv fn voice_corner(d: u64, r: u64) -> u64 {
+    if d >= r { return 0 }
+    let k = 2 * (r - d) - 1
+    (2 * r - isqrt(4 * r * r - k * k)) / 2
+}
+
+/// A filled shape with round corners, in square pixels.
+priv fn voice_blob(mut g: Grid, r: Rect, top: u64, low: u64, colour: u32, back: u32) {
+    let h = r.h * 2
+    for y in 0..r.h {
+        for x in 0..r.w {
+            let pair: [u32; 2] = [back, back]
+            for k in 0..2u64 {
+                let d = y * 2 + k
+                let up = voice_corner(d, top)
+                let down = voice_corner(h - 1 - d, low)
+                let cut = if up > down { up } else { down }
+                if x >= cut && x + cut < r.w { pair[k] = colour }
+            }
+            voice_pixels(mut g, r.x + x, r.y + y, pair[0], pair[1])
+        }
+    }
+}
+
+priv fn voice_face(mut g: Grid, r: Rect, eyes: VoiceEyes, open: bool, body: u32, back: u32, ink: u32) {
+    if r.h >= 6 {
+        voice_blob(mut g, r, 5, 3, body, back)
+        let shift: u64 = match eyes { .Right => 5, .Left => 3, _ => 4 }
+        for left in [shift, shift + 3] {
+            let x = r.x + left
+            match eyes {
+                .Shut => g.put(x, r.y + 3, 0x2500, ink, body)
+                .Crossed => g.put(x, r.y + 3, 0xD7, ink, body)
+                _ => {
+                    g.put(x, r.y + 2, if eyes == .Wide { 0x2588 } else { 0x2584 }, ink, body)
+                    g.put(x, r.y + 3, 0x2588, ink, body)
+                }
+            }
+        }
+        if open { for x in 5..7u64 { g.put(r.x + x, r.y + 4, 0x2584, ink, body) } }
+        return
+    }
+    for x in 0..6u64 {
+        let edge = x == 0 || x == 5
+        voice_pixels(mut g, r.x + x, r.y, if edge { back } else { body }, body)
+        g.put(r.x + x, r.y + 1, 32, ink, body)
+        voice_pixels(mut g, r.x + x, r.y + 2, if open && (x == 2 || x == 3) { ink } else { body }, if edge { back } else { body })
+    }
+    // Round eyes above an open mouth: tall ones would touch it.
+    let (a, b, one, two): (u64, u64, u32, u32) = match if open { VoiceEyes.Wide } else { eyes } {
+        .Open => (2, 3, 0x258C, 0x2590)
+        .Right => (2, 4, 0x2590, 0x258C)
+        .Left => (1, 3, 0x2590, 0x258C)
+        .Shut => (2, 3, 0xB7, 0xB7)
+        .Wide => (2, 3, 0x25CF, 0x25CF)
+        .Crossed => (2, 3, 0xD7, 0xD7)
+    }
+    g.put(r.x + a, r.y + 1, one, ink, body)
+    g.put(r.x + b, r.y + 1, two, ink, body)
+}
+
+/// The last moments of sound, the newest on the right and the brightest. Bars grow from the middle
+/// both ways in eighths of a cell.
+priv fn voice_wave(mut g: Grid, r: Rect, level: Vec<u8>, colour: u32, back: u32) {
+    if r.w == 0 || r.h == 0 { return }
+    if r.w < 12 {
+        voice_dots(mut g, r, level, colour, back)
+        return
+    }
+    let bars = (r.w + 1) / 2
+    let half = r.h * 4
+    for b in 0..bars {
+        let loud: u64 = if level.len() + b >= bars { level[level.len() + b - bars].to_u64() } else { 0 }
+        let e = (loud * half + 128) / 255
+        // Between a dot and a full cell there is nothing that stands in the middle.
+        if r.h % 2 == 1 && e >= 2 && e < 4 { e = 4 }
+        let tone = mix(colour, back, (6 + 9 * (b + 1) / bars).to_u32())
+        let x = r.x + b * 2
+        for y in 0..r.h {
+            let top = y * 8
+            let from_ = half - e
+            let to = half + e
+            if r.h % 2 == 1 && y == r.h / 2 && e < 4 { g.put(x, r.y + y, if e < 1 { 0xB7 } else { 0x2022 }, tone, back) }
+            else if from_ <= top && to >= top + 8 { g.put(x, r.y + y, 32, tone, tone) }
+            else if from_ > top && from_ < top + 8 { g.put(x, r.y + y, 0x2580 + (top + 8 - from_).to_u32(), tone, back) }
+            // There is no block that hangs from the top, so the empty part is drawn instead.
+            else if to > top && to < top + 8 { g.put(x, r.y + y, 0x2580 + (top + 8 - to).to_u32(), back, tone) }
+        }
+    }
+}
+
+/// The same in little room: braille dots, two columns to a cell.
+priv fn voice_dots(mut g: Grid, r: Rect, level: Vec<u8>, colour: u32, back: u32) {
+    let bars = r.w * 2
+    let half = r.h * 2
+    for x in 0..r.w {
+        for y in 0..r.h {
+            let bits: u32 = 0
+            for col in 0..2u64 {
+                let b = x * 2 + col
+                let loud: u64 = if level.len() + b >= bars { level[level.len() + b - bars].to_u64() } else { 0 }
+                let e = 1 + loud * (half - 1) / 255
+                for row in 0..4u64 {
+                    let d = y * 4 + row
+                    if d + e < half || d >= half + e { continue }
+                    let n = if row == 3 { 6 + col } else { row + col * 3 }
+                    let one: u32 = 1
+                    bits = bits | one << n.to_u32()
+                }
+            }
+            g.put(r.x + x, r.y + y, if bits == 0 { 32 } else { 0x2800 + bits }, mix(colour, back, (7 + 8 * (x + 1) / r.w).to_u32()), back)
+        }
+    }
+}
+
+/// Text in the middle of a row.
+priv fn voice_middle(mut g: Grid, x: u64, y: u64, w: u64, s: str, fg: u32, bg: u32) {
+    let n = columns(s)
+    let _ = g.text(x + less(w, n) / 2, y, s, fg, bg, w)
+}
+
+/// A button with round ends, three rows high.
+priv fn voice_capsule(mut g: Grid, r: Rect, label: str, ink: u32, colour: u32, back: u32) {
+    for x in 0..r.w {
+        let edge = x == 0 || x + 1 == r.w
+        voice_pixels(mut g, r.x + x, r.y, back, if edge { back } else { colour })
+        // Half a cell sticks out in the middle, which reads as round.
+        if edge { g.put(r.x + x, r.y + 1, if x == 0 { 0x2590 } else { 0x258C }, colour, back) } else { g.put(r.x + x, r.y + 1, 32, ink, colour) }
+        voice_pixels(mut g, r.x + x, r.y + 2, if edge { back } else { colour }, back)
+    }
+    voice_middle(mut g, r.x + 1, r.y + 1, less(r.w, 2), label, ink, colour)
+}
+
+/// Lines of at most `w` columns, broken at spaces. The last of `most` lines ends in "…" when more follows.
+priv fn voice_wrap(s: str, w: u64, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if w < 2 || most == 0 { return out }
+    for line in s.lines() {
+        let row = ""
+        let n: u64 = 0
+        for word in line.split(" ") {
+            let left = word.clone()
+            let size = columns(left)
+            if n > 0 && n + 1 + size > w {
+                out.push(move row)
+                row = ""
+                n = 0
+            }
+            if n > 0 {
+                row.push(" ")
+                n += 1
+            }
+            let at: u64 = 0
+            while at < left.len() {
+                // Quotes and dashes that not every body has a picture of.
+                let raw: u32 = std.text.decode_char(left, at).c
+                let c: u32 = if raw == 0x201C || raw == 0x201D { '"' } else if raw == 0x2018 || raw == 0x2019 { '\'' } else if raw == 0x2013 || raw == 0x2014 { '-' } else { raw }
+                let p = next_piece(left, at)
+                if n > 0 && n + p.cols > w {
+                    out.push(move row)
+                    row = ""
+                    n = 0
+                }
+                if c == raw { row.push(left[at..p.to]) } else { row.push_scalar(c) }
+                n += p.cols
+                at = p.to
+            }
+            if out.len() > most { break }
+        }
+        out.push(move row)
+        if out.len() > most { break }
+    }
+    if out.len() > most {
+        out.truncate(most)
+        let end = out[most - 1].clone()
+        out[most - 1] = "${end[0..fit_head(end, w - 1)].trim_end()}…"
+    }
+    out
+}
+
+priv fn voice_text(mut g: Grid, r: Rect, s: str, fg: u32, bg: u32) -> u64 {
+    let rows = voice_wrap(s, r.w, r.h)
+    let side = base_direction(s)
+    for i in 0..rows.len() { g.text_aligned(r.x, r.y + i, r.w, rows[i], side, fg, bg) }
+    rows.len()
+}
+
+/// "thinking" and the dots that show it still is.
+priv fn voice_status(v: Voice, now: u64) -> str {
+    let s = voice_phase_word(v.phase)
+    if v.phase is .Hearing | .Thinking | .Doing { for _ in 0..now / 300 % 4 { s.push("·") } }
+    s
+}
+
+priv fn voice_label(v: Voice, short: bool) -> str {
+    if v.phase != .Listening { return if short { "talk" } else { "● hold to talk" } }
+    if v.free { return if short { "done" } else { "tap when done" } }
+    if short { "let go" } else { "let go to send" }
+}
+
+/// What there is to say besides the wave: the problem, else the answer, else the words.
+priv fn voice_news(v: Voice) -> str {
+    if v.why != "" { v.why.clone() } else if v.answer != "" { v.answer.clone() } else if v.words != "" { "“${v.words}”" } else { "" }
+}
+
+/// The pill: a face, the wave while listening or speaking, the button. Fits 24x3 and grows.
+pub fn Voice.draw(v: Voice, mut g: Grid, r: Rect, t: Theme, now: u64) {
+    if r.w == 0 || r.h == 0 { return }
+    let p = voice_plan(r)
+    let colour = voice_colour(v.phase, t)
+    let waves = v.phase is .Listening | .Speaking
+    let mouth = v.phase == .Speaking && v.level.len() > 0 && v.level[v.level.len() - 1] > 40
+    let eyes = voice_eyes(v.phase, now)
+    // The button keeps its colour while a press starts something new, and is quiet while Heme is busy.
+    let main = v.phase is .Idle | .Listening | .Failed
+    let ink = if main { t.bg } else { t.fg }
+    let key = if main { t.hot } else { t.line }
+    if p.shape == .Line {
+        g.fill(r, 32, t.fg, t.bg)
+        let label = if main { voice_label(v, r.w < 14) } else { voice_status(v, now) }
+        g.fill(p.button, 32, ink, if main { t.hot } else { colour })
+        voice_middle(mut g, r.x, r.y, r.w, label, t.bg, if main { t.hot } else { colour })
+        if r.h > 1 { let _ = voice_text(mut g, Rect { y: r.y + 1, h: r.h - 1, ..r }, voice_news(v), t.fg, t.bg) }
+        return
+    }
+    if p.shape == .Watch {
+        g.fill(r, 32, t.fg, t.bg)
+        voice_watch(v, mut g, p, colour, eyes, mouth, t, now)
+        return
+    }
+    let back = if p.shape == .Panel { t.panel } else { t.bg }
+    if p.shape == .Panel { g.frame(r, "", if v.phase == .Listening { t.hot } else { t.line }, t.dim, back) } else { g.fill(r, 32, t.fg, back) }
+    voice_face(mut g, p.face, eyes, mouth, colour, back, if v.phase == .Failed { back } else { t.bg })
+    if p.middle.w > 0 {
+        voice_capsule(mut g, p.button, voice_label(v, false), ink, key, back)
+        if waves { voice_wave(mut g, p.middle, v.level, colour, back) }
+        else {
+            let m = Rect { y: p.middle.y + (p.middle.h - 3) / 2, h: 3, ..p.middle }
+            // Two lines sit in the middle of three better one half lower, so a lone title moves down.
+            let below = if p.sheet.h >= 3 && v.why == "" { if v.phase == .Idle { "or tap and speak" } else { "" } } else { voice_news(v) }
+            if below == "" && v.phase == .Idle { below = "or tap and speak" }
+            let title = Rect { y: if below == "" { m.y + 1 } else { m.y }, h: 1, ..m }
+            let _ = voice_text(mut g, title, voice_status(v, now), t.fg, back)
+            let _ = voice_text(mut g, Rect { y: m.y + 1, h: 2, ..m }, below, t.dim, back)
+        }
+    }
+    else { voice_small(v, mut g, p, ink, key, colour, back, t, now) }
+    voice_sheet(v, mut g, p, r, back, t)
+}
+
+/// Right of the face when there is no room for three parts.
+priv fn voice_small(v: Voice, mut g: Grid, p: VoicePlan, ink: u32, key: u32, colour: u32, back: u32, t: Theme, now: u64) {
+    let b = p.button
+    if v.phase is .Listening | .Speaking {
+        voice_wave(mut g, Rect { w: b.w - 9, ..b }, v.level, colour, back)
+        voice_capsule(mut g, Rect { x: b.x + b.w - 8, w: 8, ..b }, voice_label(v, true), ink, key, back)
+        return
+    }
+    let news = if p.sheet.h > 0 && v.why == "" { "" } else { voice_news(v) }
+    if v.phase == .Idle && news == "" {
+        voice_capsule(mut g, b, voice_label(v, false), ink, key, back)
+        return
+    }
+    let rows: u64 = 2
+    if v.phase is .Hearing | .Thinking | .Doing {
+        let _ = g.text(b.x, b.y, voice_status(v, now), colour, back, b.w)
+        rows = 1
+    }
+    let _ = voice_text(mut g, Rect { y: b.y + 2 - rows, h: rows, ..b }, news, t.fg, back)
+    g.fill(Rect { y: b.y + 2, h: 1, ..b }, 32, ink, key)
+    voice_middle(mut g, b.x, b.y + 2, b.w, voice_label(v, false), ink, key)
+}
+
+/// What was heard, and the answer, below the pill.
+priv fn voice_sheet(v: Voice, mut g: Grid, p: VoicePlan, r: Rect, back: u32, t: Theme) {
+    let s = p.sheet
+    if s.h == 0 { return }
+    if s.h >= 3 && p.shape == .Panel {
+        for x in r.x + 1..r.x + r.w - 1 { g.put(x, s.y, 0x2500, t.line, back) }
+        g.put(r.x, s.y, 0x251C, t.line, back)
+        g.put(r.x + r.w - 1, s.y, 0x2524, t.line, back)
+        s = Rect { y: s.y + 1, h: s.h - 1, ..s }
+    }
+    if v.words == "" && v.answer == "" {
+        if v.phase is .Idle | .Listening && s.h >= 3 {
+            let hints = ["open Firefox on my computer", "what needs me?", "put a clock on my phone", "turn it down a bit", "open a thread that fixes the login bug in shop"]
+            let _ = g.text(s.x, s.y, "You can say", t.dim, back, s.w)
+            for i in 0..hints.len() {
+                if i + 1 >= s.h || columns(hints[i]) + 2 > s.w { continue }
+                let _ = g.text(s.x, s.y + 1 + i, "›", t.hot, back, 1)
+                let _ = g.text(s.x + 2, s.y + 1 + i, hints[i], t.fg, back, s.w - 2)
+            }
+        }
+        return
+    }
+    let used: u64 = 0
+    // With little room the answer matters more than the question.
+    if v.words != "" && (v.answer == "" || s.h >= 3) {
+        let _ = g.text(s.x, s.y, "›", t.hot, back, 1)
+        used = voice_text(mut g, Rect { x: s.x + 2, w: s.w - 2, h: if v.answer == "" { s.h } else if s.h >= 6 { 2 } else { 1 }, ..s }, v.words, t.dim, back)
+        if s.h >= 6 { used += 1 }
+    }
+    if v.answer != "" && used < s.h { let _ = voice_text(mut g, Rect { y: s.y + used, h: s.h - used, ..s }, v.answer, t.fg, back) }
+}
+
+/// A screen the size of a finger: the face is the button.
+priv fn voice_watch(v: Voice, mut g: Grid, p: VoicePlan, colour: u32, eyes: VoiceEyes, mouth: bool, t: Theme, now: u64) {
+    let b = p.button
+    let body = if v.phase == .Failed { t.hot } else { colour }
+    let round: u64 = if b.h >= 6 { 5 } else if b.h >= 4 { 3 } else { 1 }
+    voice_blob(mut g, b, round, round, body, t.bg)
+    let label = if v.phase is .Idle | .Listening | .Failed { voice_label(v, b.w < 18) } else { voice_status(v, now) }
+    let low = if b.h >= 5 { b.h - 2 } else { b.h / 2 }
+    voice_middle(mut g, b.x + 1, b.y + low, b.w - 2, label, t.bg, body)
+    if b.h >= 5 {
+        let mid = b.x + b.w / 2
+        let shift: u64 = match eyes { .Right => 2, .Left => 0, _ => 1 }
+        // Two cells wide and two rows high when the button is big.
+        for x in [mid + shift - 5, mid + shift + 2] {
+            for k in 0..2u64 {
+                match eyes {
+                    .Shut => g.put(x + k, b.y + 2, 0x2500, t.bg, body)
+                    .Crossed => if k == 0 { g.put(x, b.y + 2, 0xD7, t.bg, body) }
+                    _ => {
+                        g.put(x + k, b.y + 2, 32, t.bg, t.bg)
+                        if b.h >= 7 { g.put(x + k, b.y + 1, 32, t.bg, t.bg) }
+                    }
+                }
+            }
+        }
+        if v.phase is .Listening | .Speaking && b.h >= 7 { voice_wave(mut g, Rect { x: b.x + 2, y: b.y + 3, w: b.w - 4, h: b.h - 5 }, v.level, t.bg, body) }
+        else if mouth { for x in mid - 1..mid + 1 { g.put(x, b.y + 2, 0x2584, t.bg, body) } }
+    }
+    if p.sheet.h > 0 {
+        let news = voice_news(v)
+        if news == "" && v.phase == .Idle { news = "or tap and speak" }
+        let rows = voice_wrap(news, p.sheet.w, p.sheet.h)
+        for i in 0..rows.len() { voice_middle(mut g, p.sheet.x, p.sheet.y + i, p.sheet.w, rows[i], if v.why != "" { t.fg } else { t.dim }, t.bg) }
+    }
+}

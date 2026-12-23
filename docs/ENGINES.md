@@ -54,7 +54,8 @@ With the half block `▀` (`0x2580`) a cell holds two dots, `fg` above and `bg` 
 
 ## The budget
 
-All engines on the screen share 1,500,000 instructions per picture. One that needs more isn't stopped: it goes on
+All engines on the screen share 1,500,000 instructions per picture. A device that finishes them in time gives up to four times as many,
+and one that is late or strained down to a quarter. One that needs more isn't stopped: it goes on
 where it was in the next picture, and so is slower. After 30 pictures without an end, what it has drawn so far is shown.
 Plasma takes about 160 instructions a cell, 300,000 for 80 by 24.
 

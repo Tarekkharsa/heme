@@ -1,0 +1,549 @@
+/// A far device in the test: it has files, and loses, shuffles or changes things when told to.
+namespace heme
+
+struct NookFar { files: Vec<(str, Vec<u8>)>, edition: u64, dice: Dice, drop: u64, asked: u64, box: Vec<(u64, u32, str)> }
+
+fn nook_far(seed: u64) -> NookFar {
+    let big: Vec<u8> = []
+    for i in 0u64..20_000 { big.append_copy(std.bytes.of_str("line $i of a long text\n")) }
+    let raw: Vec<u8> = []
+    for i in 0u64..200_000 { raw.push((i * 7 % 256).to_u8()) }
+    NookFar { files: [("a.txt", std.bytes.of_str("hello\tthere\nfjörd\n")), ("big.txt", move big), ("raw.bin", move raw), ("pic.png", [1, 2, 3]), ("trips/oslo.md", std.bytes.of_str("snow"))], edition: 1, dice: dice(seed), drop: 0, asked: 0, box: [] }
+}
+
+fn nook_test_piece(path: str, all: Vec<u8>, at: u64, n: u64, stamp: str) -> str {
+    let end = if at + n < all.len() { at + n } else { all.len() }
+    let last = end == all.len()
+    let data = std.enc.base64_str(all.view_of()[at..end], .Standard)
+    "{\"path\":\"$path\",\"at\":$at,\"size\":${all.len()},\"last\":$last,\"stamp\":\"$stamp\",\"sum\":\"${if last { hex(std.crypto.sha256(all), 32) } else { "" }}\",\"data\":\"$data\"}"
+}
+
+fn NookFar.reply(mut f: NookFar, text: str) -> (u32, str) {
+    f.asked += 1
+    try {
+        let c = std.json.Cursor.new(text)
+        let one = c.field("do")?.as_str()?
+        if one == "shelves" { return (1, "{\"shelves\":[{\"name\":\"Photos\",\"here\":true},{\"name\":\"Old disk\",\"here\":false}]}") }
+        if one == "find" { return (1, "{\"words\":\"oslo\",\"items\":[{\"path\":\"trips/oslo.md\",\"dir\":false,\"size\":4,\"at\":0}],\"more\":false}") }
+        let path = c.field("path")?.as_str()?
+        if one == "list" {
+            if path == "trips" { return (1, "{\"path\":\"trips\",\"from\":0,\"next\":0,\"total\":1,\"items\":[{\"name\":\"oslo.md\",\"dir\":false,\"size\":4,\"at\":1741478400}]}") }
+            let rows = "{\"name\":\"trips\",\"dir\":true,\"size\":0,\"at\":1741478400}"
+            for e in f.files { if !e.0.contains("/") { rows.push(",{\"name\":\"${e.0}\",\"dir\":false,\"size\":${e.1.len()},\"at\":1741478400}") } }
+            return (1, "{\"path\":\"\",\"from\":0,\"next\":0,\"total\":5,\"hidden\":2,\"stamp\":\"s\",\"items\":[$rows]}")
+        }
+        if one == "picture" { return (1, "{\"path\":\"$path\",\"w\":4,\"h\":3,\"rows\":[\"ff0000ff000000ff0000ff00\",\"ff0000ff000000ff0000ff00\",\"0000ff0000ffffffffffffff\"]}") }
+        for e in f.files { if e.0 == path { return (1, nook_test_piece(path, e.1, c.field("at")?.as_u64()?, c.field("n")?.as_u64()?, "v${f.edition}")) } }
+        (2, "{\"why\":\"it isn't there\"}")
+    } catch { std.json.Bad { .. } => (2, "{\"why\":\"nonsense\"}") }
+}
+
+/// Carries questions and answers until nothing moves for a while.
+fn NookFar.carry(mut f: NookFar, mut x: Nook, mut now: u64, rounds: u64) {
+    for _ in 0..rounds {
+        now += 100
+        while x.next_ask() is .Some(a) {
+            assert a.to == "far"
+            let id = f.asked + 1000
+            x.asked(a.tag, id, now)
+            let (status, text) = f.reply(a.text)
+            if f.dice.roll(100) >= f.drop { f.box.push((id, status, text)) }
+        }
+        while f.box.len() > 0 {
+            let i = f.dice.roll(f.box.len())
+            if (try f.box.remove(i)).ok() is .Some(b) { let _ = x.answered(b.0, b.1, b.2, now) }
+        }
+        let _ = x.tick(now)
+    }
+}
+
+fn nook_peers(here: bool) -> Vec<NookPeer> { [NookPeer { id: "far", name: "Laptop", here }, NookPeer { id: "tab", name: "Tablet", here: false }] }
+
+fn nook_screen(mut x: Nook, w: u64, h: u64) -> str {
+    let g = Grid.new(w + 4, h + 2)
+    x.draw(mut g, Rect { x: 2, y: 1, w, h }, look(0), true)
+    let out = ""
+    for y in 0..g.h {
+        for c in 0..g.w {
+            let cell = g.cells[y * g.w + c]
+            // Nothing may land outside its own area.
+            if y == 0 || y > h || c < 2 || c >= w + 2 { assert cell.ch == 32 && cell.bg == 0 }
+            else { out.push(std.text.from_scalar(cell.ch)) }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// At the shelf "Photos" of the far device.
+fn nook_there(mut f: NookFar, mut now: u64) -> Nook {
+    let x = Nook.new()
+    x.set_peers(nook_peers(true), now)
+    let _ = nook_screen(mut x, 60, 20)
+    x.go_to("far", now)
+    f.carry(mut x, mut now, 3)
+    x.enter()
+    f.carry(mut x, mut now, 3)
+    x
+}
+fn nook_open(mut x: Nook, name: str) {
+    for i in 0..x.list.items.len() { if x.list.items[i].name == name { x.list.pick = i } }
+    x.enter()
+}
+
+test "shelf: from the devices to a file and back, with keys" {
+    let f = nook_far(1)
+    let now: u64 = 1000
+    let x = Nook.new()
+    x.set_peers(nook_peers(true), now)
+    let s = nook_screen(mut x, 60, 20)
+    assert s.contains("▸ Laptop") && s.contains("awake") && s.contains("asleep") && s.contains("2 devices")
+    assert x.key(ENTER, 0, now) && x.place() == .Shelves
+    assert nook_screen(mut x, 60, 20).contains("Looking…")
+    f.carry(mut x, mut now, 3)
+    s = nook_screen(mut x, 60, 20)
+    assert s.contains("▸ Photos") && s.contains("not there now")
+    assert x.key(ENTER, 0, now)
+    f.carry(mut x, mut now, 3)
+    s = nook_screen(mut x, 60, 20)
+    assert x.place() == .Folder && s.contains("Shelves › Laptop › Photos") && s.contains("5 things, 2 not shown") && s.contains("2025-03-09") && s.contains("≡ a.txt")
+    assert x.key(ENTER, 0, now)
+    f.carry(mut x, mut now, 3)
+    assert x.path == "trips" && x.list.items.len() == 1
+    assert x.key(LEFT, 0, now) && x.path == "" && x.list.pick == 0
+    assert x.key(DOWN, 0, now) && x.key(ENTER, 0, now) && x.place() == .Page
+    f.carry(mut x, mut now, 3)
+    s = nook_screen(mut x, 60, 20)
+    assert s.contains("hello    there") && s.contains("fjörd") && s.contains("k keep")
+    assert x.key(ESC, 0, now) && x.place() == .Folder && x.list.pick == 1
+    assert x.key(ESC, 0, now) && x.place() == .Shelves && x.key(ESC, 0, now) && x.place() == .Peers && !x.key(ESC, 0, now)
+}
+
+test "shelf: finding by name" {
+    let f = nook_far(2)
+    let now: u64 = 1000
+    let x = nook_there(mut f, mut now)
+    assert x.key('/', 0, now) && x.typing
+    for c in ["o", "s", "l", "x"] { assert x.key(c.byte(0).to_u32(), 0, now) }
+    assert x.key(BACK, 0, now) && x.key('o', 0, now) && nook_screen(mut x, 40, 12).contains("find › oslo")
+    assert x.key(ENTER, 0, now) && x.place() == .Found
+    f.carry(mut x, mut now, 3)
+    assert nook_screen(mut x, 60, 12).contains("1 found")
+    x.enter()
+    f.carry(mut x, mut now, 3)
+    assert x.page.path == "trips/oslo.md" && nook_screen(mut x, 60, 12).contains("snow")
+    assert x.back() && x.place() == .Found && x.back() && x.place() == .Folder
+}
+
+test "shelf: pieces arrive in any order, get lost, and still add up" {
+    for seed in 0u64..12 {
+        let f = nook_far(seed)
+        let now: u64 = 1000
+        let x = nook_there(mut f, mut now)
+        f.drop = 25
+        nook_open(mut x, "big.txt")
+        x.keep()
+        let s = Store.new()
+        for _ in 0u64..40 {
+            f.carry(mut x, mut now, 260)
+            // Someone patient presses "again" when it gave up.
+            if x.page.halt { let _ = x.key('r', 0, now) }
+            if x.settle(mut s, 5) > 0 { break }
+        }
+        assert s.files.len() == 1 && s.files[0].path == "kept/big.txt" && s.files[0].foreign
+        assert s.files[0].text.len() == f.files[1].1.len() && s.files[0].text.ends_with("line 19999 of a long text\n")
+        assert s.log[0].note == "kept from Photos on Laptop"
+    }
+}
+
+test "shelf: a sleeping device is said so, and what was begun goes on" {
+    let f = nook_far(3)
+    let now: u64 = 1000
+    let x = nook_there(mut f, mut now)
+    nook_open(mut x, "big.txt")
+    x.keep()
+    // Two rounds bring some pieces, not all.
+    f.carry(mut x, mut now, 2)
+    let have = x.page.bytes.len()
+    assert have > 0 && have < f.files[1].1.len()
+    x.set_peers(nook_peers(false), now)
+    assert nook_screen(mut x, 80, 12).contains("Laptop is asleep or out of reach. It goes on by itself when it wakes.")
+    let asked = f.asked
+    f.carry(mut x, mut now, 900)
+    assert f.asked == asked && x.page.bytes.len() == have
+    x.set_peers(nook_peers(true), now)
+    f.carry(mut x, mut now, 20)
+    let s = Store.new()
+    assert x.settle(mut s, 1) == 1 && s.files[0].text.len() == f.files[1].1.len()
+    // Only what was missing was asked for.
+    assert f.asked - asked <= (f.files[1].1.len() - have) / 49_152 + 2
+    let _ = x.back()
+    x.set_peers(nook_peers(false), now)
+    assert nook_screen(mut x, 80, 12).contains("Kept at kept/big.txt.")
+    let _ = x.tick(now + 6000)
+    assert nook_screen(mut x, 80, 12).contains("This is how it was.") && nook_screen(mut x, 80, 12).contains("big.txt")
+}
+
+test "shelf: a device that never answers ends in clear words" {
+    let f = nook_far(4)
+    let now: u64 = 1000
+    f.drop = 100
+    let x = Nook.new()
+    x.set_peers(nook_peers(true), now)
+    x.go_to("far", now)
+    f.carry(mut x, mut now, 1500)
+    assert f.asked == 4 && nook_screen(mut x, 60, 12).contains("Laptop doesn't answer. Press r to try again.")
+    f.drop = 0
+    assert x.key('r', 0, now)
+    f.carry(mut x, mut now, 3)
+    assert x.list.items.len() == 2
+}
+
+test "shelf: a file that changes starts over, but not forever" {
+    let f = nook_far(5)
+    let now: u64 = 1000
+    let x = nook_there(mut f, mut now)
+    nook_open(mut x, "big.txt")
+    x.keep()
+    f.carry(mut x, mut now, 2)
+    f.edition = 2
+    f.files[1].1.append_copy(std.bytes.of_str("more"))
+    f.carry(mut x, mut now, 20)
+    let s = Store.new()
+    assert x.settle(mut s, 1) == 1 && s.files[0].text.ends_with("text\nmore")
+    let _ = x.back()
+    nook_open(mut x, "big.txt")
+    x.keep()
+    for _ in 0u64..12 {
+        f.edition += 1
+        f.carry(mut x, mut now, 1)
+    }
+    assert x.page.halt && x.page.why == "The file keeps changing. Try again later." && x.settle(mut s, 1) == 0
+}
+
+test "shelf: damaged files are never kept" {
+    let x = nook_there(mut nook_far(6), mut 1000)
+    let now: u64 = 5000
+    let sevens: Vec<u8> = Vec.filled(100_000, 7)
+    let sum = hex(std.crypto.sha256(sevens), 32)
+    nook_open(mut x, "raw.bin")
+    x.keep()
+    for _ in 0u64..60 {
+        now += 100
+        while x.next_ask() is .Some(a) {
+            x.asked(a.tag, a.tag, now)
+            let good = nook_test_piece("raw.bin", sevens, a.from_, 49_152, "v")
+            let bad = good.replace(sum, std.text.repeat("0", 64))
+            let _ = x.answered(a.tag, 1, bad, now)
+        }
+        let _ = x.tick(now)
+    }
+    assert x.kept.len() == 0 && x.page.why == "The file arrives damaged each time."
+}
+
+test "shelf: keeping things that aren't text, twice, and with bad names" {
+    let f = nook_far(7)
+    let now: u64 = 1000
+    let x = nook_there(mut f, mut now)
+    let s = Store.new()
+    nook_open(mut x, "raw.bin")
+    f.carry(mut x, mut now, 3)
+    assert x.page.kind == .Other && x.page.bytes.len() == 49_152 && nook_screen(mut x, 60, 20).contains("k keeps a copy")
+    x.keep()
+    f.carry(mut x, mut now, 5)
+    assert x.settle(mut s, 1) == 1 && s.files[0].path == "kept/raw.bin.base64"
+    assert (decode64(s.files[0].text) ?? []) == f.files[2].1
+    x.keep()
+    assert x.settle(mut s, 1) == 0 && x.said == "You have it already, at kept/raw.bin.base64."
+    x.kept.push(NookKept { name: "raw.bin.base64", text: "other", note: "" })
+    assert x.settle(mut s, 1) == 1 && s.files[0].path == "kept/raw.bin-2.base64"
+    for name in ["../../etc/passwd", "a b\u{202e}c.txt", "", "...", std.text.repeat("ä", 300), "${std.text.repeat("x", 300)}.txt"] {
+        let p = nook_path(name)
+        assert clean_path(p) && p.starts_with("kept/") && !p.contains("..")
+    }
+    assert nook_path("My photo.jpg") == "kept/My-photo.jpg" && nook_path("${std.text.repeat("x", 300)}.txt").ends_with("x.txt")
+}
+
+test "shelf: too large to keep, but the start can be read" {
+    let f = nook_far(8)
+    let now: u64 = 1000
+    f.files[1].1 = Vec.filled(1_300_000, 'x')
+    let x = nook_there(mut f, mut now)
+    nook_open(mut x, "big.txt")
+    f.carry(mut x, mut now, 3)
+    x.keep()
+    assert !x.page.keep && x.said.starts_with("Too large to keep: 1.2 MB")
+    let _ = nook_screen(mut x, 60, 20)
+    for _ in 0u64..40 {
+        assert x.key(END, 0, now)
+        f.carry(mut x, mut now, 3)
+        let _ = nook_screen(mut x, 60, 20)
+    }
+    assert x.page.bytes.len() >= 1_048_576 && x.page.bytes.len() < 1_048_576 + 49_152 && x.page.early.len() == 0
+    assert nook_screen(mut x, 60, 20).contains("The rest of this large file stays where it is.")
+}
+
+test "shelf: only as much of a long text is asked for as is looked at" {
+    let f = nook_far(9)
+    let now: u64 = 1000
+    let x = nook_there(mut f, mut now)
+    nook_open(mut x, "big.txt")
+    for _ in 0u64..10 {
+        let _ = nook_screen(mut x, 60, 20)
+        f.carry(mut x, mut now, 3)
+    }
+    assert x.page.bytes.len() < 160_000 && nook_screen(mut x, 60, 20).contains("line 0 of a long text")
+}
+
+test "shelf: pictures become half blocks" {
+    let f = nook_far(10)
+    let now: u64 = 1000
+    let x = nook_there(mut f, mut now)
+    nook_open(mut x, "pic.png")
+    let _ = nook_screen(mut x, 40, 12)
+    f.carry(mut x, mut now, 3)
+    let g = Grid.new(40, 12)
+    x.draw(mut g, Rect { x: 0, y: 0, w: 40, h: 12 }, look(0), true)
+    let red: u64 = 0
+    let blue: u64 = 0
+    for c in g.cells {
+        if c.ch == 0x2580 && c.fg == 0xff0000 && c.bg == 0xff0000 { red += 1 }
+        if c.ch == 0x2580 && c.fg == 0x0000ff && c.bg == look(0).panel { blue += 1 }
+    }
+    assert red == 2 && blue == 2 && x.page.pw == 4
+    // Seen lately, so it is there at once.
+    let asked = f.asked
+    let _ = x.back()
+    nook_open(mut x, "pic.png")
+    assert x.page.dots.len() == 12 && f.asked == asked
+}
+
+/// Hands one answer to a panel that asked for a folder, or for a file.
+fn nook_fed(file: bool, status: u32, text: str) -> Nook {
+    let f = nook_far(11)
+    let now: u64 = 1000
+    let x = nook_there(mut f, mut now)
+    if file { nook_open(mut x, "a.txt") } else { x.enter() }
+    if x.next_ask() is .Some(a) {
+        x.asked(a.tag, 77, now)
+        assert x.answered(77, status, text, now)
+    }
+    let _ = nook_screen(mut x, 100, 14)
+    let _ = nook_screen(mut x, 40, 14)
+    x
+}
+
+test "shelf: hostile answers are refused or cleaned" {
+    let deep = "${std.text.repeat("[", 5000)}"
+    for text in ["", "{", "null", "[]", "{}", deep, "{\"path\":\"trips\"}", "{\"path\":\"else\",\"from\":0,\"items\":[]}", "{\"path\":\"trips\",\"from\":5,\"items\":[]}", "{\"path\":\"trips\",\"from\":0,\"next\":-1,\"items\":[]}", "{\"path\":\"trips\",\"from\":0,\"items\":[1]}", "{\"path\":\"trips\",\"from\":0,\"items\":{}}", "{\"path\":\"trips\",\"from\":0,\"total\":99999999999999999999999,\"items\":[]}"] {
+        let x = nook_fed(false, 1, text)
+        assert x.list.why == "The answer makes no sense." && x.list.items.len() == 0
+        assert nook_fed(true, 1, text).page.why == "The answer makes no sense."
+    }
+    // Names that lead elsewhere are left out, and the rest is shown without its tricks.
+    let x = nook_fed(false, 1, "{\"path\":\"trips\",\"from\":0,\"total\":18446744073709551615,\"items\":[{\"name\":\"..\"},{\"name\":\"a/b\"},{\"name\":\"\"},{\"name\":\"/etc\"},{\"name\":\".x\"},{\"name\":\"e\\u001b[2J\"},{\"name\":\"exe\\u202Egnp.txt\",\"size\":18446744073709551615,\"at\":18446744073709551615}]}")
+    assert x.list.items.len() == 1
+    let s = nook_screen(mut x, 100, 14)
+    assert s.contains("exe·gnp.txt") && s.contains("16777215 TB")
+    // A file that lies about its place or its size.
+    let good = nook_test_piece("a.txt", [104, 105], 0, 100, "v")
+    for bad in [good.replace("\"at\":0", "\"at\":1"), good.replace("a.txt", "b.txt"), good.replace("\"size\":2", "\"size\":3"), good.replace("\"size\":2", "\"size\":1"), good.replace("aGk=", "aG*="), good.replace("\"stamp\":\"v\"", "\"stamp\":\"\""), good.replace("\"size\":2", "\"size\":18446744073709551615")] {
+        assert nook_fed(true, 1, bad).page.why == "The answer makes no sense."
+    }
+    assert nook_fed(true, 1, good).page.why == ""
+    // Reasons are foreign words too.
+    assert nook_fed(true, 2, "{\"why\":\"it is \\u001b[31m\\u202Egone\"}").page.why == "It is  [31m·gone."
+    assert nook_fed(false, 2, "nonsense").list.why == "Laptop said no."
+    for pic in ["{\"path\":\"p\",\"w\":4,\"h\":1,\"rows\":[\"ff\"]}", "{\"path\":\"p\",\"w\":1,\"h\":1,\"rows\":[\"gg0000\"]}", "{\"path\":\"p\",\"w\":0,\"h\":0,\"rows\":[]}", "{\"path\":\"p\",\"w\":999,\"h\":1,\"rows\":[]}", "{\"path\":\"p\",\"w\":1,\"h\":2,\"rows\":[\"000000\"]}", "{\"path\":\"p\",\"w\":1,\"h\":1,\"rows\":[\"000000\",\"000000\"]}"] { assert nook_read_picture(pic, "p", 100, 100) is .None }
+}
+
+test "shelf: endless listings and unknown answers change nothing" {
+    let x = nook_there(mut nook_far(12), mut 1000)
+    let now: u64 = 9000
+    assert !x.answered(0, 1, "x", now) && !x.answered(4242, 1, "x", now)
+    x.reload("")
+    x.list = nook_list()
+    x.memos = []
+    let pages: u64 = 0
+    for _ in 0u64..60 {
+        now += 100
+        x.move_by(true, 1_000_000)
+        while x.next_ask() is .Some(a) {
+            x.asked(a.tag, a.tag, now)
+            pages += 1
+            let rows = "{\"name\":\"0\"}"
+            for k in 1u64..400 { rows.push(",{\"name\":\"${a.from_ + k}\"}") }
+            let _ = x.answered(a.tag, 1, "{\"path\":\"\",\"from\":${a.from_},\"next\":${a.from_ + 400},\"total\":1000000,\"stamp\":\"${now % 3}\",\"items\":[$rows]}", now)
+        }
+        let _ = x.tick(now)
+    }
+    assert x.list.items.len() == 4000 && pages < 30
+    assert nook_screen(mut x, 100, 20).contains("search for the others")
+    // What is remembered stays small.
+    for k in 0u64..200 { x.remember("k$k", std.text.repeat("x", 100_000)) }
+    assert x.memos.len() <= 10
+}
+
+test "shelf: it draws at every size, before, during and after" {
+    let f = nook_far(13)
+    let now: u64 = 1000
+    let x = nook_there(mut f, mut now)
+    for file in ["", "a.txt", "big.txt", "raw.bin", "pic.png"] {
+        if file != "" { nook_open(mut x, file) }
+        for round in 0u64..2 {
+            for w in [0u64, 1, 2, 5, 12, 16, 27, 28, 40, 60, 80, 95, 96, 120, 160] {
+                for h in [0u64, 1, 2, 3, 7, 8, 12, 30, 50] {
+                    x.touch = (w + h) % 2 == 1
+                    let _ = nook_screen(mut x, w, h)
+                }
+            }
+            if round == 0 { f.carry(mut x, mut now, 4) }
+        }
+        if x.open { let _ = x.back() }
+    }
+    // The list stays beside the file where there is room.
+    x.touch = false
+    nook_open(mut x, "a.txt")
+    f.carry(mut x, mut now, 3)
+    let s = nook_screen(mut x, 120, 20)
+    assert s.contains("▸ trips") && s.contains("fjörd") && !nook_screen(mut x, 60, 20).contains("trips")
+    // A long way in still shows where it ends.
+    let _ = x.back()
+    x.path = "one/two/three/four/five/six/seven/eight"
+    s = nook_screen(mut x, 40, 12)
+    assert s.contains("‹ … › ") && s.contains("seven › eight")
+}
+
+test "shelf: fingers tap, drag and go back" {
+    let f = nook_far(14)
+    let now: u64 = 1000
+    let x = nook_there(mut f, mut now)
+    x.touch = true
+    let _ = nook_screen(mut x, 40, 14)
+    // Two rows to an entry: the third entry is at rows 4 and 5 of the body, which starts at 3.
+    assert x.point(0, 10, 9, now) && x.point(2, 10, 9, now)
+    assert x.open && x.page.name == "big.txt"
+    f.carry(mut x, mut now, 3)
+    let _ = nook_screen(mut x, 40, 14)
+    let top = x.page.top
+    let _ = x.point(0, 10, 10, now)
+    assert x.point(1, 10, 5, now) && x.page.top == top + 5
+    assert x.point(2, 10, 5, now) && x.open
+    x.wheel(true, now)
+    assert x.page.top == top + 8
+    // The arrow at the top left.
+    let _ = nook_screen(mut x, 40, 14)
+    assert x.point(0, 2, 1, now) && x.point(2, 2, 1, now) && !x.open
+    // Letting go elsewhere is no tap, and neither is a place where nothing is.
+    let _ = nook_screen(mut x, 40, 14)
+    let _ = x.point(0, 10, 9, now)
+    let _ = x.point(2, 2, 1, now)
+    assert !x.open && x.place() == .Folder && !x.point(0, 500, 500, now) && !x.point(2, 500, 500, now)
+    // A crumb leads all the way.
+    let _ = nook_screen(mut x, 60, 14)
+    assert x.point(0, 5, 1, now) && x.point(2, 5, 1, now) && x.place() == .Peers
+}
+
+test "shelf: names and numbers for people" {
+    assert nook_short("a very long holiday picture name.jpg", 20) == "a very long h…me.jpg" && nook_short("short", 20) == "short" && nook_short("abc", 0) == ""
+    assert nook_size(0) == "0 B" && nook_size(1023) == "1023 B" && nook_size(1536) == "1.5 KB" && nook_size(20_000_000) == "19 MB"
+    assert nook_day(1) == "1970-01-01" && nook_day(1_709_164_800) == "2024-02-29" && nook_day(1_735_689_599) == "2024-12-31" && nook_day(1_772_323_200) == "2026-03-01" && nook_day(std.u64.MAX) == ""
+    assert nook_text([0xC3], false) == .Some("") && nook_text([0x61, 0xE9, 0x62, 0x63, 0x64], true) == .Some("aébcd") && nook_text([0x61, 0], true) is .None
+}
+
+fn nook_drain(mut d: NookDoor) -> Vec<NookReply> {
+    let out: Vec<NookReply> = []
+    while d.next_reply() is .Some(r) { out.push(r.clone()) }
+    out
+}
+
+test "shelf: the door passes on only what an allowed device may ask" {
+    let d = NookDoor.new()
+    d.receive("p", "Phone\u{1b}", 1, "{\"do\":\"shelves\"}", false, 1000)
+    assert d.next_job() is .None
+    let r = nook_drain(mut d)
+    assert r.len() == 1 && r[0].status == 2 && r[0].id == 1 && r[0].to == "p" && r[0].text.contains("not been allowed")
+    assert d.take_notes() == ["Phone  wanted to look at shelves and is not allowed"]
+    d.receive("p", "Phone", 2, "{\"do\":\"read\",\"shelf\":\"Photos\",\"path\":\"a \\\"b\\\".txt\",\"at\":5,\"n\":9,\"extra\":{\"x\":1}}", true, 1000)
+    let j = d.next_job()
+    assert j is .Some(_)
+    if j is .Some(v) {
+        assert v.1 == "{\"do\":\"read\",\"shelf\":\"Photos\",\"path\":\"a \\\"b\\\".txt\",\"at\":5,\"n\":9}"
+        d.finished(v.0, true, "{\"data\":\"\"}\n", 1100)
+        d.finished(v.0, true, "{\"data\":\"again\"}\n", 1100)
+    }
+    r = nook_drain(mut d)
+    assert r.len() == 1 && r[0].status == 1 && r[0].text == "{\"data\":\"\"}"
+    assert d.take_notes() == ["Phone opened Photos/a \"b\".txt"]
+    for bad in ["", "x", "[]", "{}", "{\"do\":\"write\",\"shelf\":\"a\",\"path\":\"b\"}", "{\"do\":\"list\"}", "{\"do\":\"list\",\"shelf\":\"a\",\"path\":\"../b\"}", "{\"do\":\"list\",\"shelf\":\"a\",\"path\":\"/b\"}", "{\"do\":\"list\",\"shelf\":\"a\",\"path\":\"b/.ssh\"}", "{\"do\":\"read\",\"shelf\":\"a\",\"path\":\"b\",\"n\":999999}", "{\"do\":\"read\",\"shelf\":\"a\",\"path\":\"\",\"n\":9}", "{\"do\":\"picture\",\"shelf\":\"a\",\"path\":\"b\",\"w\":9999,\"h\":1}", std.text.repeat("x", 20_000)] {
+        d.receive("p", "Phone", 3, bad, true, 2000)
+        assert d.next_job() is .None
+        r = nook_drain(mut d)
+        assert r.len() == 1 && r[0].status == 2 && r[0].text == "{\"why\":\"the question makes no sense\"}"
+    }
+}
+
+test "shelf: the door stays calm under many questions, and forgets who was shut out" {
+    let d = NookDoor.new()
+    let ask = "{\"do\":\"list\",\"shelf\":\"Photos\",\"path\":\"\"}"
+    for i in 1u64..11 { d.receive("p", "Phone", i, ask, true, 1000) }
+    d.receive("p", "Phone", 1, ask, true, 1000)
+    assert nook_drain(mut d).len() == 6 && d.jobs.len() == 4 && d.take_notes().len() == 1
+    let a = d.next_job()
+    let b = d.next_job()
+    assert a is .Some(_) && b is .Some(_) && d.next_job() is .None
+    if a is .Some(v) { d.finished(v.0, false, "{\"why\":\"it is hidden\"}", 1100) }
+    if b is .Some(v) { d.finished(v.0, true, std.text.repeat("x", 300_000), 1100) }
+    let r = nook_drain(mut d)
+    assert r[0].text == "{\"why\":\"it is hidden\"}" && r[1].status == 2
+    // One helper hangs and the other question waits behind it.
+    assert d.next_job() is .Some(_)
+    d.tick(40_000)
+    r = nook_drain(mut d)
+    assert r.len() == 2 && r[0].text.contains("too long") && d.jobs.len() == 0
+    d.receive("p", "Phone", 20, ask, true, 41_000)
+    d.receive("q", "Tablet", 21, ask, true, 41_000)
+    let c = d.next_job()
+    d.shut("p")
+    if c is .Some(v) { d.finished(v.0, true, "{}", 41_000) }
+    assert nook_drain(mut d).len() == 0 && d.jobs.len() == 1
+    d.shut("")
+    assert d.jobs.len() == 0
+}
+
+test "shelf: panel and door understand each other through the circle" {
+    let n = net(77)
+    let desk = n.add("desk")
+    let phone = n.add("phone")
+    n.run(2000)
+    let d = NookDoor.new()
+    let f = nook_far(15)
+    let x = Nook.new()
+    let desk_id = n.nodes[desk].link.id()
+    x.set_peers([NookPeer { id: desk_id.clone(), name: "desk", here: true }], n.now)
+    x.go_to(desk_id, n.now)
+    for round in 0u64..60 {
+        while x.next_ask() is .Some(a) {
+            let id = n.nodes[phone].link.ask(a.to, "shelf", a.text)
+            x.asked(a.tag, id, n.now)
+        }
+        n.run(250)
+        for e in std.mem.replace(mut n.nodes[desk].events, []) { if e is .Ask { from_, id, kind, text, .. } { if kind == "shelf" { d.receive(from_, "phone", id, text, true, n.now) } } }
+        while d.next_job() is .Some(j) {
+            let (status, text) = f.reply(j.1)
+            d.finished(j.0, status == 1, text, n.now)
+        }
+        while d.next_reply() is .Some(r) { n.nodes[desk].link.answer(r.to, r.id, r.status, r.text) }
+        n.run(250)
+        for e in std.mem.replace(mut n.nodes[phone].events, []) { if e is .Answer { id, status, text } { let _ = x.answered(id, status, text, n.now) } }
+        let _ = x.tick(n.now)
+        let _ = nook_screen(mut x, 60, 20)
+        if round == 3 { x.enter() }
+        if round == 8 {
+            nook_open(mut x, "big.txt")
+            x.keep()
+        }
+    }
+    let s = Store.new()
+    assert x.settle(mut s, 1) == 1 && s.files[0].text.len() == f.files[1].1.len()
+}

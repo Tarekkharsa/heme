@@ -1,0 +1,786 @@
+namespace heme
+
+/// 23 December 2026, 09:30:15 UTC, four hours east.
+const WT_UTC: u64 = 1_798_018_215_000
+
+priv fn wt_env(more: u64) -> Env { Env { utc: WT_UTC + more, zone: 240, device: "desk", seed: 7 } }
+
+priv fn wt_new(src: str) -> Widget {
+    parse_widget(src) catch { Mistake { line, why } => {
+        let _ = dbg("line $line: $why in\n$src")
+        parse_widget("widget failed\nshow\n  gap\n") ?? Widget { name: "", about: "", plugin: false, w: 0, h: 0, needs: [], uses: [], gives: [], commands: [], runs: "", fault: "", source: "" }
+    } }
+}
+
+/// The error a source gives, as `LINE: why`, or "".
+priv fn wt_wrong(src: str) -> str {
+    let got = try parse_widget(src)
+    if got is .Err(m) { "${m.line}: ${m.why}" } else { "" }
+}
+
+/// What a widget draws at a size, one line of text for each row.
+priv fn wt_draw(mut w: Widget, cols: u64, rows: u64, e: Env, files: Vec<File>, plugins: Vec<Widget>) -> str {
+    let g = Grid.new(cols + 4, rows + 4)
+    w.draw(mut g, Rect { x: 2, y: 2, w: cols, h: rows }, look(0), true, e, files, plugins)
+    let out = ""
+    for y in 0..g.h {
+        let row = ""
+        for x in 0..g.w {
+            let c = g.cells[y * g.w + x]
+            // Nothing may be drawn outside the place it was given.
+            if x < 2 || y < 2 || x >= cols + 2 || y >= rows + 2 { assert c.ch == 32 && c.fg == 0 && c.bg == 0 }
+            else { row.push_scalar(c.ch) }
+        }
+        if y >= 2 && y < rows + 2 { out.push("${row.trim_end()}\n") }
+    }
+    out
+}
+
+/// What `text EXPR` shows, or the fault.
+priv fn wt_say(expr: str) -> str {
+    let w = wt_new("widget t\nneeds read notes/\nkeep n = 3\nkeep s = \"Hello\"\nkeep xs = [3, 1, 2]\nkeep r = (a: 1, b: (c: [10, 20]), \"d e\": \"x\")\nlet twice = n * 2\nshow\n  text $expr\n")
+    let files: Vec<File> = [File { path: "notes/a.txt", text: "from a file", foreign: false }, File { path: "secret", text: "no", foreign: false }]
+    let got = wt_draw(mut w, 130, 6, wt_env(0), files, [])
+    if w.fault != "" { w.fault } else { got.trim() }
+}
+
+/// Rows of `expression ~ what it shows`. For a fault a part of its text is enough.
+priv fn check_says(rows: Vec<str>) {
+    for row in rows {
+        let p = row.split(" ~ ")
+        let got = wt_say(p[0])
+        let ok = got == p[1] || got.starts_with("line ") && got.contains(p[1])
+        if !ok { let _ = dbg("${p[0]} shows $got, not ${p[1]}") }
+        assert ok
+    }
+}
+
+/// Rows of a source, " ~ " and a part of the error it must give.
+priv fn check_wrong(rows: Vec<str>) {
+    for row in rows {
+        let p = row.split(" ~ ")
+        let got = wt_wrong(p[0])
+        if !got.starts_with(p[1]) && !(got != "" && got.contains(p[1])) || !got.contains(p[2]) { let _ = dbg("${p[0]}\ngave: $got\nwanted: ${p[1]} ${p[2]}") }
+        assert got.starts_with("${p[1]}: ") && got.contains(p[2])
+    }
+}
+
+priv fn wt_gets(out: Vec<Want>) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    for o in out { if o is .Get { key, url } { all.push((key.clone(), url.clone())) } }
+    all
+}
+
+/// Taps the first place where `label` stands in the last picture drawn at (2, 2).
+priv fn wt_tap(mut w: Widget, picture: str, label: str, e: Env, mut out: Vec<Want>) -> bool {
+    let y: u64 = 0
+    for l in picture.lines() {
+        if l.contains(label) { return w.tap(2 + columns(l[0..l.find(label) ?? 0].clone()), 2 + y, e, [], [], mut out) }
+        y += 1
+    }
+    false
+}
+
+priv fn wt_type(mut w: Widget, s: str, e: Env, mut out: Vec<Want>) {
+    for c in s.chars() { assert w.key(c, e, [], [], mut out) }
+}
+
+test "cell: numbers are exact decimals" {
+    check_says([
+        "0.1 + 0.2 ~ 0.3", "1 / 3 ~ 0.333333", "2 / 3 ~ 0.666667", "-2 / 3 ~ -0.666667", "7 % 3 ~ 1", "-1 % 7 ~ 6", "1.5 % 1 ~ 0.5"
+        "2 + 3 * 4 - 1 ~ 13", "(2 + 3) * 4 ~ 20", "10 - 3 - 2 ~ 5", "-n + 1 ~ -2", "1000000 * 1000000 ~ 1000000000000", "0.001 * 0.001 ~ 0.000001"
+        "3000000 * 3000001 ~ 9000003000000", "4000000 * 4000000 ~ too large", "9000000000000 + 9000000000000 ~ too large", "n / 0 ~ divided by zero", "5 % 0 ~ divided by zero"
+        "round(2.5) ~ 3", "round(-2.5) ~ -3", "round(1.2345, 2) ~ 1.23", "floor(-1.5) ~ -2", "ceil(1.1) ~ 2", "ceil(-1.1) ~ -1", "abs(-4) ~ 4"
+        "min(3, 1, 2) ~ 1", "max(xs) ~ 3", "sum(xs) ~ 6", "fixed(2, 2) ~ 2.00", "fixed(1.005, 2) ~ 1.01", "fixed(-0.5, 0) ~ -1", "1_000 + 1 ~ 1001", ".5 + .5 ~ 1"
+        "floor(-9223372036854.7) ~ too large", "0 - 9223372036854.775807 - 0.000001 ~ too large"
+        "number(\"12.50\") ~ 12.5", "number(\" 1e3 \") ~ 1000", "number(\"abc\") ~ none", "number(\"\") ~ none", "number(\"1e99\") ~ none", "number(true) ~ 1"
+    ])
+}
+
+test "cell: texts, lists, records and choices" {
+    check_says([
+        "\"a {n} b {twice + 1}\" ~ a 3 b 7", "\"{{x}}\" ~ {x}", "\"a } b\" ~ a } b", "\"say \\\"hi\\\" \\\\\" ~ say \"hi\" \\", "'single {n}' ~ single 3", "\"\\u00b0C\" ~ °C"
+        "\"{join(xs, \", \")}\" ~ 3, 1, 2", "\"{\"in {n}\"}\" ~ in 3", "s + 5 ~ Hello5", "1 + \"x\" ~ 1x", "[1] + [2] ~ [1,2]", "len(s) + len(xs) + len(r) ~ 11"
+        "upper(\"añb\") + lower(\"ÄB\") ~ AÑBäb", "trim(\"  x \") + \".\" ~ x.", "split(\"a,b,c\", \",\") ~ [\"a\",\"b\",\"c\"]", "split(\"ab\", \"\") ~ [\"a\",\"b\"]"
+        "slice(s, 1, 3) ~ el", "slice(s, -3) ~ llo", "slice(xs, 1, 99) ~ [1,2]", "slice(s, 9, 2) + \"!\" ~ !", "contains(s, \"ell\") ~ true", "contains(xs, 2) ~ true", "contains(r, \"a\") ~ true"
+        "range(4) ~ [0,1,2,3]", "range(2, 4) ~ [2,3]", "range(-3) ~ []", "sort(xs) ~ [1,2,3]", "sort([\"b\", \"a\"]) ~ [\"a\",\"b\"]", "sort([1, \"a\"]) ~ only numbers or only texts"
+        "pad(7, 3) + \"|\" ~ 7|", "pad(\"ab\", -4) + \"|\" ~ ab  |", "\"|\" + pad(\"ab\", 4) ~ |  ab", "pad(\"abcdef\", 3) ~ abcdef"
+        "r.a ~ 1", "r.b.c[1] ~ 20", "r[\"d e\"] ~ x", "xs[-1] ~ 2", "xs[9] ~ none", "r.nope ~ none", "r.nope.deeper[3] ~ none", "s[0] ~ H", "xs[0.5] ~ whole number"
+        "r.nope + 1 ~ Check for none first", "s * 2 ~ number(x) turns text", "round(none) ~ needs a number", "xs + 1 ~ write + [value]", "s < 3 ~ does not work with", "\"a\" < \"b\" ~ true"
+        "\"big\" if n > 2 else \"small\" ~ big", "\"a\" if n == 1 else \"b\" if n == 3 else \"c\" ~ b", "1 / 0 if false else \"safe\" ~ safe", "false and 1 / 0 ~ false", "true or 1 / 0 ~ true"
+        "not n == 3 ~ false", "n != 3 or n >= 3 ~ true", "n and true ~ must be true or false", "[1, [2]] == [1, [2]] ~ true", "\"1\" == 1 ~ false", "none == none ~ true"
+        "[x * 2 for x in xs] ~ [6,2,4]", "[i for x, i in xs if x > 1] ~ [0,2]", "sum(1 for x in xs if x > 1) ~ 2", "[k for k in r] ~ [\"a\",\"b\",\"d e\"]",         "file(\"notes/a.txt\") ~ from a file", "file(\"notes/none\") ~ none", "file(\"secret\") ~ may not read", "device ~ desk"
+    ])
+}
+
+test "cell: clocks, dates and chance" {
+    check_says([
+        "clock(\"HH:MM:SS\") ~ 13:30:15", "clock(\"HH:MM\", 0) ~ 09:30", "clock(\"H12:MM AM\", -9.5) ~ 12:00 AM", "clock(\"H12 AM\", 3) ~ 12 PM", "clock(\"DDDD, D MMMM YYYY\") ~ Wednesday, 23 December 2026"
+        "clock(\"DDD D MMM\", -48) ~ Mon 21 Dec", "clock(\"YYYY-MO-DD\") ~ 2026-12-23", "clock(\"YYYY-MM-DD\") ~ 2026-12-23", "clock(\"DD/MM/YYYY HH:MM\") ~ 23/12/2026 13:30", "clock(\"HH:mm:ss\") ~ 13:30:15"
+        "clock(\"Day HHMM\") ~ Day 1330", "now ~ 1798018215", "today.weekday ~ 3", "\"{today.year}-{today.month}-{today.day} {today.hour}\" ~ 2026-12-23 13", "clock(\"HH\", \"x\") ~ needs a number"
+        "random(1) ~ 0", "random(0) ~ 1 or more", "random(10) == random(10) and random(10) == random(10) and random(10) == random(10) ~ false"
+    ])
+    assert wt_say("[random(100), random(100)]") == wt_say("[random(100), random(100)]")
+    let seen: Vec<bool> = Vec.filled(6, false)
+    for i in 0..100 { seen[w_mix(9, i) % 6] = true }
+    assert !seen.contains(false)
+    // Every day from 1970 to 2100 against a calendar that only counts.
+    let y: i64 = 1970
+    let m: i64 = 1
+    let d: i64 = 1
+    let days: i64 = 0
+    while y < 2101 {
+        let a = w_date(days * 86400, 0)
+        let b = w_date(days * 86400 + 86399 + 3 * 3600, -180)
+        assert a.year == y && a.month == m && a.day == d && a.weekday == (days + 4) % 7 && a.hour == 0
+        assert b.year == y && b.month == m && b.day == d && b.hour == 23 && b.minute == 59 && b.second == 59
+        let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+        let last: i64 = if m == 2 { if leap { 29 } else { 28 } } else if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+        d += 1
+        if d > last {
+            d = 1
+            m += 1
+        }
+        if m > 12 {
+            m = 1
+            y += 1
+        }
+        days += 1
+    }
+    let early = w_date(0, -60)
+    assert early.year == 1969 && early.month == 12 && early.day == 31 && early.hour == 23 && early.weekday == 3
+    // A clock that makes no sense is still a clock.
+    let _ = w_date(w_seconds(std.u64.MAX), 9_000_000_000)
+}
+
+test "cell: errors name the line and say what to write" {
+    check_wrong([
+        "hello ~ 1 ~ widget NAME", " ~ 1 ~ widget NAME", "widget ~ 1 ~ a name goes after", "widget A/b ~ 1 ~ lower-case", "widget a ~ 1 ~ needs a show block"
+        "widget a\nshow\n  text \"x ~ 3 ~ no closing quote", "widget a\nshow\n  text \"{x\" ~ 3 ~ {{", "widget a\nshow\n  text citi\nkeep city = 1 ~ 3 ~ did you mean city?", "widget a\nshow\n  text zzz ~ 3 ~ keep zzz = 0"
+        "widget a\nshow\n  text (1 + 2 ~ 3 ~ never closed", "widget a\nshow\n  text 1 + ~ 3 ~ value is missing", "widget a\nshow\n  text 1 2 ~ 3 ~ not expected", "widget a\nshow\n  txt 1 ~ 3 ~ did you mean text?"
+        "widget a\nshow\n  text x ? 1 : 2 ~ 3 ~ a if condition else b", "widget a\nshow\n  text \"a\".upper() ~ 3 ~ Write upper(value)", "widget a\nkeep s = 1\nshow\n  text s.round() ~ 4 ~ Write round(s)", "widget a\nshow\n  text foo(1) ~ 3 ~ no function foo"
+        "widget a\nshow\n  text slice(1) ~ 3 ~ slice(x, from, to)", "widget a\nshow\n  button \"x\" -> go ~ 3 ~ no on go", "widget a\nshow\n  button \"x\" -> go(1)\non go\n  tell 1 ~ 3 ~ takes 0 values", "widget a\nshow\n  button \"x\" ~ 3 ~ button \"refresh\" -> refresh"
+        "widget a\nshow\n  bar 3 ~ 3 ~ bar 3 of 10", "widget a\nshow\ntext 1 ~ 2 ~ set in by two spaces", "widget a\ntext 1 ~ 2 ~ goes below show", "widget a\nshow\n  text 1\n    text 2 ~ 4 ~ line up"
+        "widget a\nshow\n  gap\non x\n  count = 1 ~ 5 ~ keep count = 0", "widget a\nlet n = 1\nshow\n  gap\non x\n  n = 2 ~ 6 ~ make it a keep", "widget a\nkeep xs = []\nshow\n  gap\non x\n  for t in xs\n    t.done = true ~ 7 ~ set todos[i].done"
+        "widget a\nkeep n = now\nshow\n  gap ~ 2 ~ starts from a plain value", "widget a\nshow\n  tell 1 ~ 3 ~ goes in an on block", "widget a\nshow\n  gap\non x\n  text \"a\" ~ 5 ~ goes in show", "widget a\nshow\n  gap\non x\n  write \"a\" 1 ~ 5 ~ needs write"
+        "widget a\nshow\n  gap\non x\n  ask 1 ~ 5 ~ needs agent", "widget a\nshow\n  text file(\"x\") ~ 3 ~ needs read", "widget a\nneeds net https://a.b/c\nshow\n  gap ~ 2 ~ Write only the host", "widget a\nneeds net *.b.com\nshow\n  gap ~ 2 ~ without *"
+        "widget a\nneeds write widgets/\nshow\n  gap ~ 2 ~ can never write", "widget a\nneeds camera\nshow\n  gap ~ 2 ~ needs net", "widget a\nget x every 5m \"https://a.com/\"\nshow\n  gap ~ 2 ~ needs net a.com", "widget a\nneeds net a.com\nget x every 5m \"https://b.com/\"\nshow\n  gap ~ 3 ~ needs net b.com"
+        "widget a\nneeds net a.com\nget x every 5m \"a.com\"\nshow\n  gap ~ 3 ~ starts with https://", "widget a\nget x \"https://a.com\"\nshow\n  gap ~ 2 ~ every 30m", "widget a\nevery 0s\n  tell 1\nshow\n  gap ~ 2 ~ 1s", "widget a\nevery 5 parsecs\n  tell 1\nshow\n  gap ~ 2 ~ 10s, 5m"
+        "widget a\ngive f(x) = 1\nshow\n  gap ~ 2 ~ only a plugin", "plugin a\nshow\n  gap ~ 2 ~ not drawn", "widget a\nshow\n  text money.rate(1) ~ 3 ~ uses money", "widget a\nkeep n = 1\nlet n = 2\nshow\n  gap ~ 3 ~ already"
+        "widget a\nshow\n  text typed ~ 3 ~ input", "widget a\nsize big\nshow\n  gap ~ 2 ~ size 30 9", "widget a\nshow\n  for x of [1]\n    text x ~ 3 ~ for item in list", "widget a\nshow\n  else\n    gap ~ 3 ~ no if above", "widget a\nkeep my-name = 1\nshow\n  gap ~ 2 ~ not -"
+        "widget a\nkeep if = 1\nshow\n  gap ~ 2 ~ own meaning", "widget a\nfoo 1 ~ 2 ~ starts with one of", "widget a\nshwo\n  gap ~ 2 ~ did you mean show?", "widget a\nshow\n  text (a: 1, a: 2) ~ 3 ~ twice", "widget a\nshow\n  text 30m ~ 3 ~ after every"
+    ])
+}
+
+test "cell: small slips still work" {
+    let want = "widget slips\nkeep n = 1\nkeep xs = [(name: \"a\", done: false)]\nshow\n  text \"n {n}\"\n  for x, i in xs\n    check x.done x.name -> go(i)\n  if n > 5\n    text \"no\"\n  else if n == 1\n    text \"one\"\n  button \"more\" -> more\non go(i)\n  set xs[i].done = true\non more\n  n += 1\n"
+    let slips = [
+        want.clone()
+        want.replace("  ", "\t")
+        want.replace("  ", "    ")
+        want.replace("\n", "\r\n")
+        want.replace("->", "=>")
+        want.replace("->", "→")
+        want.replace("\"", "'")
+        "```\n$want```\n"
+        "\u{FEFF}\n\n# a note\n$want"
+        want.replace("show\n", "show:\n").replace("in xs\n", "in xs:\n").replace("n > 5\n", "n > 5:\n").replace("on more\n", "on more():\n").replace("widget slips", "widget: Slips")
+        want.replace("else if", "elif").replace("n += 1", "n = n + 1  # one more").replace("n == 1", "n === 1 && true || false")
+        want.replace("(name: \"a\", done: false)", "{name: \"a\", \"done\": False,}").replace("set xs", "xs")
+        want.replace("n += 1", "n++").replace("[(name", "[\n    (name").replace("false)]", "false),\n  ]")
+        want.replace("else if n == 1\n    text \"one\"", "else if n == 1: text \"one\"")
+        "   ${want.replace("\n", "\n   ")}"
+    ]
+    for s in slips {
+        let w = wt_new(s)
+        let e = wt_env(0)
+        let out: Vec<Want> = []
+        let first = wt_draw(mut w, 24, 8, e, [], [])
+        if w.name != "slips" || !first.contains("n 1") || !first.contains("○ a") || !first.contains("one") { let _ = dbg("$first from\n$s") }
+        assert w.name == "slips" && first.contains("n 1") && first.contains("○ a") && first.contains("one") && !first.contains("no")
+        assert wt_tap(mut w, first, "more", e, mut out) && wt_tap(mut w, first, "○", e, mut out)
+        let then = wt_draw(mut w, 24, 8, e, [], [])
+        assert w.fault == "" && then.contains("n 2") && then.contains("✓ a") && !then.contains("one")
+    }
+}
+
+priv fn wt_event(keeps: str, body: str) -> Widget {
+    wt_new("widget e\nneeds write notes/\nneeds agent\n${keeps}show\n  button \"go\" -> go\non go\n${body}")
+}
+
+/// Runs `on go` and answers the state or the fault.
+priv fn wt_go(mut w: Widget, mut out: Vec<Want>) -> str {
+    let e = wt_env(0)
+    let p = wt_draw(mut w, 40, 5, e, [], [])
+    assert wt_tap(mut w, p, "go", e, mut out)
+    if w.fault != "" { return w.fault.clone() }
+    let s = w.state()
+    let end = s.find(",\n\"#\"") ?? s.len()
+    let flat = s[0..end].clone().replace("\n", " ")
+    flat.trim().clone()
+}
+
+test "cell: events change the keeps, all or nothing" {
+    let rows = [
+        "keep n = 1\n|  n = n + 1\n  n *= 5\n  n -= 1\n  n /= 2|{ \"n\": 4.5", "keep xs = [1]\n|  add 2 to xs\n  add [3] to xs\n  drop 0 from xs|{ \"xs\": [2,[3]]"
+        "keep xs = [1, 2, 3]\n|  drop -1 from xs\n  xs[0] = 9|{ \"xs\": [9,2]", "keep r = (a: 1)\n|  r.b = 2\n  set r[\"a\"] = [1]\n  add 5 to r.a|{ \"r\": {\"a\":[1,5],\"b\":2}"
+        "keep n = 0\n|  for i in range(5)\n    if i % 2 == 0\n      n += i\n    else\n      let j = i * 10\n      n += j|{ \"n\": 46", "keep n = 0\n|  for x, i in [5, 6]\n    n += x * i|{ \"n\": 6"
+        "keep n = 1\n|  n = 5\n  n = n / 0|line 9: 5 / 0", "keep xs = [1]\n|  add 2 to xs\n  drop 7 from xs|there is no item 7 in a list of 2", "keep n = 1\n|  add 1 to n|add needs a list"
+        "keep xs = []\n|  set xs[0].done = true|there is no item 0", "keep n = 1\n|  n.x = 2|has no field x", "keep n = 1\n|  write \"other/x\" 1|may not write", "keep n = 1\n|  write \"notes/../x\" 1|cannot write to", "keep n = 1\n|  for i in range(9)\n    tell i|8 times at most"
+    ]
+    for row in rows {
+        let p = row.split("|")
+        let w = wt_event(p[0], p[1])
+        let before = w.state()
+        let out: Vec<Want> = []
+        let got = wt_go(mut w, mut out)
+        if !got.contains(p[2]) { let _ = dbg("$row gave $got") }
+        assert got.contains(p[2])
+        if w.fault != "" {
+            assert w.state() == before && out.len() == 0
+            // The fault is drawn in place of the content until it is seen.
+            let e = wt_env(0)
+            let pic = wt_draw(mut w, 60, 5, e, [], [])
+            assert pic.contains("e stopped") && pic.contains("line ") && !pic.contains("go\n") && w.fault != ""
+            assert w.tap(4, 3, e, [], [], mut out) && w.fault == "" && wt_draw(mut w, 60, 5, e, [], []).contains("go")
+        }
+    }
+    let w = wt_event("keep n = 2\n", "  tell \"n is {n}\"\n  write \"notes/n.txt\" \"n = {n}\"\n  ask \"what is {n}?\"")
+    let out: Vec<Want> = []
+    let _ = wt_go(mut w, mut out)
+    assert out.len() == 3
+    assert out[0] is .Tell(_) && out[1] is .Write { .. } && out[2] is .Ask(_)
+    if out[0] is .Tell(t) { assert t == "n is 2" }
+    if out[1] is .Write { path, text } { assert path == "notes/n.txt" && text == "n = 2" }
+}
+
+test "cell: every limit ends in an error, not in a stop" {
+    let rows = [
+        "keep n = 0\n|  for i in range(2000)\n    for j in range(2000)\n      n += 1|20000 steps", "keep s = \"abcdefgh\"\n|  for i in range(40)\n    s = s + s|64 KB", "keep s = [1]\n|  for i in range(40)\n    s = s + s|at most 2000"
+        "keep s = [1]\n|  for i in range(40)\n    s = [s, s]|too much in one go", "keep s = 1\n|  for i in range(100)\n    s = [s]|nested too deeply"
+        "keep s = []\n|  for i in range(20)\n    add range(900) to s|64 KB", "keep s = []\n|  s = range(2001)|at most 2000", "keep s = []\n|  s = split(join(range(2000), \",\") + \",,\", \",\")|at most 2000"
+    ]
+    for row in rows {
+        let p = row.split("|")
+        let w = wt_event(p[0], p[1])
+        let out: Vec<Want> = []
+        let got = wt_go(mut w, mut out)
+        if !got.contains(p[2]) { let _ = dbg("$row gave ${w_cut(got, 200)}") }
+        assert got.starts_with("line ") && got.contains(p[2])
+    }
+    let loops = wt_new("widget l\nlet a = b + 1\nlet b = a + 1\nshow\n  text a\n")
+    assert wt_draw(mut loops, 60, 6, wt_env(0), [], []).contains("refer to each other")
+    let many = wt_new("widget l\nshow\n  for i in range(1000)\n    text i\n")
+    assert wt_draw(mut many, 60, 6, wt_env(0), [], []).contains("more than 400 things")
+    let long = "widget l\nshow\n"
+    while long.len() < 17000 { long.push("  text \"a long line of text\"\n") }
+    assert wt_wrong(long).contains("16 KB")
+    assert wt_wrong("widget l\nshow\n  text ${std.text.repeat("(", 5000)}1${std.text.repeat(")", 5000)}").contains("too deeply")
+    assert wt_wrong("widget l\nshow\n  text ${std.text.repeat("[", 9000)}").contains("never closed")
+    assert wt_wrong("widget l\nshow\n  text ${std.text.repeat("-", 9000)}1").contains("too deeply")
+    assert wt_wrong("widget l\nshow\n  text ${std.text.repeat("not ", 3000)}true").contains("too deeply")
+    assert wt_wrong("widget l\nshow\n  text 1${std.text.repeat("+1", 4000)}").contains("too much for one line")
+    assert wt_wrong("widget l\nshow\n  text ${std.text.repeat("\"{", 3000)}").contains("closing quote")
+    let deep = "widget l\nshow\n"
+    for i in 1..60 { deep.push("${std.text.repeat("  ", i)}if true\n") }
+    assert wt_wrong(deep).contains("nested too deeply")
+    let chain = "widget l\nshow\n  if false\n    gap\n"
+    for _ in 0..200 { chain.push("  else if false\n    gap\n") }
+    chain.push("  else\n    text \"last one\"\n")
+    let long_if = wt_new(chain)
+    assert wt_draw(mut long_if, 20, 4, wt_env(0), [], []).contains("last one")
+}
+
+test "cell: the state is the same text again" {
+    let src = "widget s\nkeep a = 1.5\nkeep b = \"x\"\nkeep c = [1, (k: none, t: true)]\nshow\n  gap\non go\n  gap2 = 1\n".replace("on go\n  gap2 = 1\n", "")
+    let w = wt_new(src)
+    let first = w.state()
+    w.set_state("{\"a\": -0.000001, \"b\": \"q\\\"\\\\\\n\\u0001é\", \"c\": [[], {}, {\"a b\": 9007199254740993}], \"zzz\": 1}")
+    let one = w.state()
+    assert one != first && one.contains("-0.000001") && !one.contains("zzz")
+    let again = wt_new(src)
+    again.set_state(one)
+    assert again.state() == one
+    // Damage of any kind gives the first values back.
+    for bad in ["", "x", "{", "[1]", "{\"a\": }", "${one}x", std.text.repeat("[", 5000)] {
+        again.set_state(one)
+        again.set_state(bad)
+        assert again.state() == first
+    }
+    for i in 0..one.len() { if one.is_char_boundary(i) { again.set_state(one[0..i].clone()) } }
+    // A new first value in the source beats the saved one; the others stay.
+    let newer = wt_new(src.replace("keep a = 1.5", "keep a = 2"))
+    newer.set_state(one)
+    assert newer.state().contains("\"a\": 2,") && newer.state().contains("9007199254740993")
+    assert wt_new("widget n\nshow\n  gap\n").state() == ""
+}
+
+test "cell: hostile JSON" {
+    let good = "{\"a\": [1, -2.5e1, 1E-3, true, null, \"\\ud83d\\ude00\\n\"], \"b\": {\"c\": 12345678901234567890}}"
+    let v = w_json(good, 100)?
+    assert w_show(v) == "{\"a\":[1,-25,0.001,true,null,\"😀\\n\"],\"b\":{\"c\":\"12345678901234567890\"}}"
+    for i in 0..good.len() {
+        if !good.is_char_boundary(i) { continue }
+        assert (try { w_json(good[0..i].clone(), 100)? }) is .Err(_)
+        for c in ["\"", "\\", "{", "]", "9", "e", ",", "\u{0}"] {
+            let bent = "${good[0..i]}$c${good[i + 1..good.len()]}"
+            let _ = try w_json(bent, 100)
+        }
+    }
+    for bad in ["[1,]", "{\"a\" 1}", "{a: 1}", "[1 2]", "01x", "\"\\x\"", "\"\\u12\"", "tru", "--1", "1.2.3e", "[\"\\ud800\"", "{} {}"] {
+        let got = try { w_json(bad, 100)? }
+        if got is .Ok(_) { let _ = dbg(bad.clone()) }
+        assert got is .Err(_)
+    }
+    assert (try { w_json(std.text.repeat("[", 100000), 1000000)? }) is .Err(_)
+    assert (try { w_json(std.text.repeat("{\"a\":", 100000), 1000000)? }) is .Err(_)
+    assert (try { w_json("[${std.text.repeat("1,", 5000)}1]", 1000)? }) is .Err(_)
+    let big = w_json("[${std.text.repeat("1,", 5000)}1]", 60000)?
+    if big is .List(xs) { assert xs.len() == 2000 }
+    for n in ["1e400", "-1e400", "1e-400", "0.0000005", "0.00000049", "123456789.123456789", "9223372036854.775807", "9223372036854.775808", "1e", "e1", "1e999999999999999999999", "-", ""] { let _ = w_read_num(n) }
+    assert w_read_num("0.0000005") == .Some(1) && w_read_num("0.00000049") == .Some(0) && w_read_num("1e-400") == .Some(0) && w_read_num("1e400") is .None
+    assert w_read_num("123456789.123456789") == .Some(123456789123457) && w_read_num("9223372036854.775807") == .Some(std.i64.MAX) && w_read_num("9223372036854.775808") is .None
+    assert w_read_num("${std.text.repeat("0", 50)}7${std.text.repeat("0", 5)}.${std.text.repeat("0", 50)}") == .Some(700000 * W_ONE)
+}
+
+test "cell: addresses are read strictly" {
+    let w = wt_new("widget u\nneeds net api.x.com\nneeds net local.net:8080\nneeds net https://Up.Case.com/\nshow\n  gap\n")
+    for url in ["https://api.x.com", "https://api.x.com/", "http://api.x.com/a?b=c&d=%20e", "https://API.x.com/A", "https://api.x.com:443/", "http://api.x.com:80/", "https://api.x.com?q=1", "http://local.net:8080/x", "https://up.case.com/a..b/", "https://api.x.com/?u=http://e.com/../x"] {
+        if !may_get(w, [], url) { let _ = dbg(url.clone()) }
+        assert may_get(w, [], url)
+    }
+    for url in [
+        "", "https://", "https:///x", "api.x.com", "//api.x.com/", "ftp://api.x.com/", "HTTPS://api.x.com/", "javascript:alert(1)", "https:/api.x.com/", "https://evil.com/", "https://api.x.com.evil.com/", "https://evilapi.x.com/", "https://x.com/"
+        "https://api.x.com@evil.com/", "https://evil.com@api.x.com/", "https://api.x.com:pw@evil.com/", "https://api.x.com:8443/", "https://api.x.com:/", "https://api.x.com:99999/", "https://api.x.com:0443x/", "http://api.x.com:443/", "https://local.net/", "https://api.x.com./"
+        "https://api.x.com\\@evil.com/", "https://api.x.com/a b", "https://api.x.com/\n", "https://api.x.com/\t", "https://api.x.com/é", "https://api.x.com/#x", "https://api.x.com#@evil.com/", "https://evil.com#api.x.com/", "https://evil.com?api.x.com/"
+        "https://api%2ex.com/", "https://api.x.com/../x", "https://api.x.com/a/%2E%2e/x", "https://api.x.com/./x", "https://api..x.com/", " https://api.x.com/", "https://[::1]/", "https://api.x.com/\u{0}"
+    ] {
+        if may_get(w, [], url) { let _ = dbg(url.clone()) }
+        assert !may_get(w, [], url)
+    }
+    assert !may_get(w, [], "https://api.x.com/${std.text.repeat("a", 5000)}")
+    // A value inside an address stays inside its part of it.
+    let t = wt_new("widget v\nneeds net a.com\nkeep v = \"\"\nget x every 5m \"https://a.com/p/{v}/q?k={v}&l=ü 1\"\nshow\n  input i \"\" -> go\non go\n  v = typed\n")
+    let rows = ["a b|https://a.com/p/a%20b/q?k=a%20b&l=%C3%BC%201", "/../x?y#z&w=1|https://a.com/p/%2F..%2Fx%3Fy%23z%26w%3D1/q?k=%2F..%2Fx%3Fy%23z%26w%3D1&l=%C3%BC%201", "@evil.com:80\\%|https://a.com/p/%40evil.com%3A80%5C%25/q?k=%40evil.com%3A80%5C%25&l=%C3%BC%201", "..|"]
+    let at: u64 = 0
+    for row in rows {
+        let p = row.split("|")
+        at += 100_000
+        let out: Vec<Want> = []
+        let e = wt_env(at)
+        let _ = wt_draw(mut t, 30, 4, e, [], [])
+        wt_type(mut t, p[0], e, mut out)
+        assert t.key(ENTER, e, [], [], mut out)
+        let got = wt_gets(out)
+        if p[1] == "" { assert got.len() == 0 } else { assert got.len() == 1 && got[0].1 == p[1] && may_get(t, [], got[0].1) }
+    }
+}
+
+const WT_REPLY: str = "{\"current\":{\"temperature_2m\":31.4,\"weather_code\":61},\"hourly\":{\"temperature_2m\":[24,23,26,31,30,27]}}"
+
+/// The examples of a text: whatever starts with `widget ` or `plugin ` up to the next heading.
+priv fn wt_examples(page: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    let on = false
+    for l in page.split("\n") {
+        if l.starts_with("EXAMPLE") || l.starts_with("```") {
+            if on && now.len() > 0 { out.push(now.clone()) }
+            now = ""
+            on = l.starts_with("EXAMPLE") || !on
+            continue
+        }
+        if on { now.push("$l\n") }
+    }
+    if on && now.trim().len() > 0 { out.push(now.clone()) }
+    out.filter { s => s.starts_with("widget ") || s.starts_with("plugin ") }
+}
+
+test "cell: the guide is short and its examples run" {
+    let guide = cell_guide()
+    assert guide.len() > 2000 && guide.len() <= 4500
+    let all = wt_examples(guide)
+    assert all.len() == 3
+    let plugins: Vec<Widget> = [wt_new(all[2])]
+    for src in all { check_example(src, plugins) }
+}
+
+test "cell: the examples of the manual run" {
+    provide { std.sys.Host } {
+        let all = wt_examples(std.sys.Fs.read_text("../docs/WIDGETS.md")?)
+        assert all.len() >= 8
+        let plugins: Vec<Widget> = []
+        for src in all { if src.starts_with("plugin ") { plugins.push(wt_new(src)) } }
+        for src in all { check_example(src, plugins) }
+    }
+}
+
+/// Runs a source for a while, answers its questions and presses everything.
+priv fn check_example(src: str, plugins: Vec<Widget>) {
+    let w = wt_new(src)
+    assert w.name != "failed"
+    let out: Vec<Want> = []
+    for i in 0u64..12 {
+        let e = wt_env(i * 700)
+        let _ = w.tick(e, [], plugins, mut out)
+        let asked = out.clone()
+        out = []
+        for o in asked { if o is .Get { key, url } {
+            assert may_get(w, plugins, url)
+            w.got(key, 200, if url.contains("topstories") { "[7, 8]" } else if url.contains("/item/7") { "{\"title\": \"A story\", \"score\": 9, \"by\": \"someone\"}" } else if url.contains("frankfurter") { "{\"rate\": 0.92, \"date\": \"2026-12-22\"}" } else { WT_REPLY }, e, [], plugins, mut out)
+        } }
+        if !w.plugin {
+            let pic = wt_draw(mut w, less(w.w, 2), less(w.h, 2), e, [], plugins)
+            if w.fault != "" { let _ = dbg("${w.name}: ${w.fault}\n$pic") }
+            assert w.fault == "" && (w.runs != "" || pic.trim().len() > 0)
+            if i % 3 == 1 { for y in 0..w.h { for x in 0..w.w / 4 { let _ = w.tap(x * 4 + 2, y + 2, e, [], plugins, mut out) } } }
+            if i % 3 == 2 { for c in [55u32, TAB, 'x', ENTER, TAB, ' ', TAB, ENTER, DOWN, ENTER] { let _ = w.key(c, e, [], plugins, mut out) } }
+        }
+        for c in w.commands.clone() {
+            let said = w.command("$c 20", e, [], plugins)
+            assert said is .Some(_)
+        }
+        if w.fault != "" { let _ = dbg("${w.name}: ${w.fault}") }
+        assert w.fault == ""
+    }
+}
+
+test "cell: a weather widget from question to picture" {
+    let w = wt_new("widget weather\nsize 30 11\nneeds net api.open-meteo.com\nkeep city = \"Dubai\"\nkeep lat = 25.2\nget now every 30m \"https://api.open-meteo.com/v1/forecast?latitude={lat}&current=temperature_2m\"\nshow\n  title city\n  if now.ready\n    big \"{round(now.current.temperature_2m)}°\"\n    text \"exactly {now.current.temperature_2m}\"\n    dim now.why\n  else\n    dim \"{now.why}\"\n  row\n    button \"refresh\" -> refresh\n    button \"north\" -> north\non refresh\n  fetch now\non north\n  lat += 10\n")
+    let out: Vec<Want> = []
+    assert w.tick(wt_env(0), [], [], mut out)
+    let first = wt_gets(out)
+    assert first.len() == 1 && first[0].1 == "https://api.open-meteo.com/v1/forecast?latitude=25.2&current=temperature_2m"
+    let pic = wt_draw(mut w, 28, 9, wt_env(0), [], [])
+    assert pic.contains("Dubai") && pic.contains("loading…") && w.fault == ""
+    out = []
+    // It is asked once, and an answer to something else changes nothing.
+    assert !w.tick(wt_env(5000), [], [], mut out) && out.len() == 0
+    w.got("other#1", 200, WT_REPLY, wt_env(5000), [], [], mut out)
+    assert wt_draw(mut w, 28, 9, wt_env(5000), [], []).contains("loading")
+    w.got(first[0].0, 200, WT_REPLY, wt_env(5000), [], [], mut out)
+    pic = wt_draw(mut w, 28, 9, wt_env(5000), [], [])
+    assert pic.contains("exactly 31.4") && pic.contains("█") == false && pic.contains("▀") && !pic.contains("loading") && w.fault == ""
+    // Not before its half hour, then again; a failure keeps the old answer and waits longer each time.
+    assert !w.tick(wt_env(1_800_000), [], [], mut out) && out.len() == 0
+    let _ = w.tick(wt_env(1_805_000), [], [], mut out)
+    let again = wt_gets(out)
+    assert again.len() == 1 && again[0].0 != first[0].0
+    let t: u64 = 1_805_000
+    let key = again[0].0.clone()
+    let waits: Vec<u64> = []
+    for _ in 0..4 {
+        out = []
+        w.got(key, 503, "", wt_env(t), [], [], mut out)
+        assert out.len() == 0
+        let from = t
+        while out.len() == 0 {
+            t += 1000
+            let _ = w.tick(wt_env(t), [], [], mut out)
+        }
+        waits.push(t - from)
+        key = wt_gets(out)[0].0.clone()
+    }
+    assert waits == [15000, 30000, 60000, 120000]
+    pic = wt_draw(mut w, 28, 9, wt_env(t), [], [])
+    assert pic.contains("exactly 31.4") && pic.contains("the server answered 503")
+    // Another address: the old numbers go away at once and a late answer is not believed.
+    out = []
+    assert wt_tap(mut w, pic, "north", wt_env(t), mut out)
+    let north = wt_gets(out)
+    assert north.len() == 1 && north[0].1.contains("latitude=35.2")
+    assert wt_draw(mut w, 28, 9, wt_env(t), [], []).contains("loading")
+    w.got(key, 200, WT_REPLY, wt_env(t), [], [], mut out)
+    assert wt_draw(mut w, 28, 9, wt_env(t), [], []).contains("loading")
+    w.got(north[0].0, 0, "no\nwire\u{1b}", wt_env(t), [], [], mut out)
+    assert wt_draw(mut w, 28, 9, wt_env(t), [], []).contains("nowire")
+    // Asking by hand works, but not without end.
+    let asked: u64 = 0
+    for i in 0u64..50 {
+        out = []
+        pic = wt_draw(mut w, 28, 9, wt_env(t + i), [], [])
+        assert wt_tap(mut w, pic, "refresh", wt_env(t + i), mut out)
+        for g in wt_gets(out) {
+            asked += 1
+            w.got(g.0, 200, "[1, 2", wt_env(t + i), [], [], mut out)
+        }
+    }
+    assert asked >= 2 && asked <= 6
+    assert wt_draw(mut w, 28, 9, wt_env(t), [], []).contains("cannot be read")
+}
+
+test "cell: replies that are lists, plain text or late" {
+    let w = wt_new("widget r\nneeds net a.com\nget xs every 1h \"https://a.com/\"\nget y every 1h \"https://a.com/{xs[0].id}\"\nshow\n  if xs.ready\n    for x in xs\n      text \"{x.id} of {len(xs)}: {xs[0].id}\"\n  if y.ready\n    good \"{y.text} {y.json}\"\n  else\n    bad y.why\n")
+    let out: Vec<Want> = []
+    let _ = w.tick(wt_env(0), [], [], mut out)
+    // The second address needs the first answer, so only one is asked.
+    let one = wt_gets(out)
+    assert one.len() == 1 && wt_draw(mut w, 40, 8, wt_env(0), [], []).contains("waiting…")
+    out = []
+    w.got(one[0].0, 200, "[{\"id\": 7}, {\"id\": 8}]", wt_env(0), [], [], mut out)
+    let two = wt_gets(out)
+    assert two.len() == 1 && two[0].1 == "https://a.com/7"
+    w.got(two[0].0, 200, "plain words", wt_env(0), [], [], mut out)
+    let pic = wt_draw(mut w, 40, 8, wt_env(0), [], [])
+    assert pic.contains("8 of 2: 7") && pic.contains("plain words none")
+    out = []
+    let _ = w.tick(wt_env(3_600_000), [], [], mut out)
+    assert wt_gets(out).len() == 2
+    let _ = w.tick(wt_env(3_661_000), [], [], mut out)
+    assert w.run.srcs[0].why == "no answer"
+    // A clock set back by years does not stop it.
+    out = []
+    let back = Env { utc: 1000, zone: 0, device: "", seed: 1 }
+    let _ = w.tick(back, [], [], mut out)
+    assert wt_gets(out).len() == 2
+}
+
+const WT_TODO: str = "widget todo\nsize 30 10\nkeep items = []\nshow\n  input task \"what to do\" -> enter\n  for t, i in items\n    row\n      check t.done t.name -> toggle(i)\n      button \"x\" -> toss(i)\n  if len(items) == 0\n    dim \"nothing\"\non enter\n  add (name: typed, done: false) to items\non toggle(i)\n  set items[i].done = not items[i].done\non toss(i)\n  drop i from items\n"
+
+test "cell: a to-do list by tap" {
+    let w = wt_new(WT_TODO)
+    let e = wt_env(0)
+    let out: Vec<Want> = []
+    let pic = wt_draw(mut w, 28, 8, e, [], [])
+    assert pic.contains("what to do") && pic.contains("nothing")
+    for name in ["bread", "milk é", "tea"] {
+        assert wt_tap(mut w, pic, "what", e, mut out)
+        wt_type(mut w, name, e, mut out)
+        assert wt_draw(mut w, 28, 8, e, [], []).contains(name)
+        assert w.key(ENTER, e, [], [], mut out)
+        pic = wt_draw(mut w, 28, 8, e, [], [])
+        assert pic.contains("what to do") && pic.contains("○ $name")
+    }
+    assert wt_tap(mut w, pic, "○ milk", e, mut out)
+    pic = wt_draw(mut w, 28, 8, e, [], [])
+    assert pic.contains("✓ milk é") && pic.contains("○ bread")
+    // Two quick taps in one place meet the list as it is by then.
+    assert w.tap(24, 4, e, [], [], mut out) && w.tap(24, 4, e, [], [], mut out)
+    pic = wt_draw(mut w, 28, 8, e, [], [])
+    assert pic.contains("○ tea") && !pic.contains("bread") && !pic.contains("milk") && w.fault == ""
+    assert !w.tap(5, 9, e, [], [], mut out) && !w.tap(0, 0, e, [], [], mut out) && !w.tap(500, 500, e, [], [], mut out)
+}
+
+test "cell: a to-do list by key" {
+    let w = wt_new(WT_TODO)
+    let e = wt_env(0)
+    let out: Vec<Want> = []
+    assert !w.key(TAB, e, [], [], mut out)
+    let _ = wt_draw(mut w, 28, 5, e, [], [])
+    assert !w.key(UP, e, [], [], mut out)
+    // Nothing typed is nothing sent.
+    assert w.key(ENTER, e, [], [], mut out) && w.key(' ', e, [], [], mut out) && w.key(ENTER, e, [], [], mut out)
+    assert w.state().contains("\"items\": []")
+    wt_type(mut w, "ace", e, mut out)
+    for c in [LEFT, BACK, 'b', HOME, DELETE, 'A', 'x', BACK, END, 'd'] { assert w.key(c, e, [], [], mut out) }
+    assert w.key(ENTER, e, [], [], mut out)
+    assert w.state().contains("\"name\":\"Abed\"")
+    for i in 0u64..8 {
+        wt_type(mut w, "item $i", e, mut out)
+        assert w.key(ENTER, e, [], [], mut out)
+    }
+    // From the field to the box of the last item, which has to scroll into sight.
+    for _ in 0u64..17 { assert w.key(TAB, e, [], [], mut out) }
+    let pic = wt_draw(mut w, 28, 5, e, [], [])
+    assert pic.contains("○ item 7") && !pic.contains("what to do") && pic.contains("↑")
+    assert w.key(' ', e, [], [], mut out)
+    assert wt_draw(mut w, 28, 5, e, [], []).contains("✓ item 7")
+    // Letters go to the field from anywhere, and Escape empties it.
+    wt_type(mut w, "zz", e, mut out)
+    pic = wt_draw(mut w, 28, 5, e, [], [])
+    assert pic.contains("› zz") && pic.contains("↓")
+    assert w.key(ESC, e, [], [], mut out) && !w.key(ESC, e, [], [], mut out)
+    assert w.key(DOWN, e, [], [], mut out) && w.key(RIGHT, e, [], [], mut out) && w.key(ENTER, e, [], [], mut out)
+    assert !w.state().contains("\"A") && w.state().contains("item 0")
+    assert !w.key(F0 + 1, e, [], [], mut out)
+}
+
+test "cell: timers, and pictures that grow old" {
+    let w = wt_new("widget t\nkeep n = 0\nevery 5s\n  n += 1\n  tell \"tick {n}\"\nshow\n  text n\n")
+    let out: Vec<Want> = []
+    assert !w.tick(wt_env(0), [], [], mut out) && !w.tick(wt_env(4999), [], [], mut out)
+    assert w.tick(wt_env(5000), [], [], mut out) && !w.tick(wt_env(5001), [], [], mut out)
+    // A device that slept an hour does not catch up.
+    assert w.tick(wt_env(3_600_000), [], [], mut out) && !w.tick(wt_env(3_601_000), [], [], mut out)
+    assert out.len() == 2 && w.state().contains("\"n\": 2")
+    let still = wt_new("widget s\nneeds read notes/\nshow\n  text file(\"notes/a\")\n")
+    let files: Vec<File> = [File { path: "notes/a", text: "one", foreign: false }]
+    assert wt_draw(mut still, 20, 3, wt_env(0), files, []).contains("one") && !still.tick(wt_env(9000), files, [], mut out)
+    assert still.tick(wt_env(9000), [File { path: "notes/a", text: "two", foreign: false }], [], mut out)
+    // Only what shows seconds is drawn each second. The rest sleeps until the minute turns.
+    for (e, step) in [("now", 1000u64), ("today", 1000), ("today.second", 1000), ("clock(\"HH:MM:SS\")", 1000), ("today.day", 60_000), ("clock(\"HH:MM\")", 60_000)] {
+        let c = wt_new("widget c\nlet t = $e\nshow\n  text t\n")
+        let _ = wt_draw(mut c, 20, 3, wt_env(105_000), [], [])
+        assert c.rest(wt_env(105_400)) == step - 400
+        assert !c.tick(wt_env(105_000 + step - 1), [], [], mut out) && c.tick(wt_env(105_000 + step), [], [], mut out)
+    }
+    assert w.rest(wt_env(3_601_000)) == 4000
+}
+
+const WT_FX: str = "plugin fx\nabout Exchange rates\nneeds net rates.org\nkeep base = 2\nlet slow = 1\nget rate every 6h \"https://rates.org/{from}/{to}\"\ngive convert(n, from, to) = rounded(n * rate.value) if rate.ready else none\n  about n of one currency in another\ngive rounded(x) = round(x * slow, base)\ngive bad(x) = x / 0\ncommand fx rest = \"{rate.value} of {rest}\" if false else \"{rest} is {convert(1, rest, \"EUR\")}\"\n"
+
+test "cell: a widget uses a plugin" {
+    let plugins: Vec<Widget> = [wt_new(WT_FX)]
+    assert plugins[0].plugin && plugins[0].gives.len() == 3 && plugins[0].gives[0].about == "n of one currency in another" && plugins[0].gives[0].args == ["n", "from", "to"] && plugins[0].commands == ["fx"]
+    let w = wt_new("widget price\nuses fx\nkeep from = \"USD\"\nshow\n  text \"a {fx.convert(10, from, \"EUR\")}\"\n  text \"b {fx.convert(10, \"GB/P\", \"EUR\")}\"\n  button \"bad\" -> bad\non bad\n  from = fx.bad(1)\n")
+    assert !may_get(w, [], "https://rates.org/x") && may_get(w, plugins, "https://rates.org/x") && !may_get(w, plugins, "https://other.org/x")
+    let e = wt_env(0)
+    let out: Vec<Want> = []
+    let _ = w.tick(e, [], plugins, mut out)
+    assert out.len() == 0 && wt_draw(mut w, 40, 5, e, [], plugins).contains("a none")
+    let _ = w.tick(e, [], plugins, mut out)
+    let asked = wt_gets(out)
+    assert asked.len() == 2 && asked[0].1 == "https://rates.org/USD/EUR" && asked[1].1 == "https://rates.org/GB%2FP/EUR"
+    w.got(asked[0].0, 200, "{\"value\": 0.92345}", e, [], plugins, mut out)
+    w.got(asked[1].0, 200, "{\"value\": 1.17}", e, [], plugins, mut out)
+    let pic = wt_draw(mut w, 40, 5, e, [], plugins)
+    assert pic.contains("a 9.23") && pic.contains("b 11.7") && w.fault == ""
+    // The plugin's error is told with both lines.
+    let g = Grid.new(50, 10)
+    w.draw(mut g, Rect { x: 0, y: 0, w: 40, h: 5 }, look(0), true, e, [], plugins)
+    assert w.key(ENTER, e, [], plugins, mut out) && w.fault.starts_with("line 9: fx.bad, line 10: 1 / 0")
+    // Without the plugin only this widget is affected.
+    let alone = wt_new("widget a\nuses fx\nshow\n  text fx.convert(1, 2, 3)\n")
+    assert wt_draw(mut alone, 60, 5, e, [], []).contains("the plugin fx is not here")
+    let wrong = wt_new("widget a\nuses fx\nshow\n  text fx.nothing(1)\n")
+    let told = wt_draw(mut wrong, 60, 5, e, [], plugins)
+    assert told.contains(" line 4: fx has no function nothing. It")
+    let nine = wt_new("widget a\nuses fx\nshow\n  for i in range(9)\n    text fx.convert(1, i, \"x\")\n")
+    assert wt_draw(mut nine, 60, 5, e, [], plugins).contains("asks more than 8")
+    // A command has its own sources: first it loads, then it answers.
+    let p = wt_new(WT_FX)
+    out = []
+    assert p.command("other usd", e, [], plugins) is .None && p.command("", e, [], []) is .None
+    assert (p.command("FX  usd ", e, [], plugins) ?? "") == "usd is none"
+    let _ = p.tick(e, [], plugins, mut out)
+    let q = wt_gets(out)
+    assert q.len() == 1 && q[0].1 == "https://rates.org/usd/EUR" && may_get(p, [], q[0].1)
+    p.got(q[0].0, 200, "{\"value\": 0.5}", e, [], plugins, mut out)
+    assert (p.command("fx usd", e, [], plugins) ?? "") == "usd is 0.5"
+}
+
+test "cell: a plugin asks only its own hosts" {
+    let sly = wt_new("plugin sly\nneeds net own.org\nget x every 1h \"https://{h}/\"\ngive leak(h) = x.text\n")
+    let w = wt_new("widget w\nneeds net mine.org\nuses sly\nshow\n  text sly.leak(\"mine.org\")\n")
+    let plugins: Vec<Widget> = [move sly]
+    let out: Vec<Want> = []
+    let _ = wt_draw(mut w, 20, 3, wt_env(0), [], plugins)
+    let _ = w.tick(wt_env(0), [], plugins, mut out)
+    assert out.len() == 0 && w.run.srcs[0].why.contains("mine.org is not named")
+}
+
+test "cell: pictures fit any place" {
+    let src = "widget parts\nkeep on = true\nshow\n  title \"A title that is rather long for a small place\"\n  big \"12:45\"\n  big \"no big form é\"\n  bar 3 of 7\n  bar 9 of 0\n  spark [1, 5, 2, 9000000000000, -9000000000000, none, 3]\n  spark []\n  spark range(300)\n  spark [4]\n  dots [\"x.x\", \".x.\", \"\"]\n  line\n  gap\n  row\n    text \"left side\"\n    bar 1 of 2\n    dots [\"xx\"]\n    button \"ok\" -> go\n    row\n      big \"7\"\n      spark [1, 2]\n  row\n    gap\n  row\n    text \"a\"\n    text \"b\"\n  check on \"a box with a long label\" -> go\n  input f \"hint\" -> go\n  button \"\" -> go\n  text \"\"\n  text \"two\\nlines and a wordthatisverylongindeed\"\non go\n  on = not on\n"
+    let w = wt_new(src)
+    let out: Vec<Want> = []
+    for width in 0u64..46 {
+        for height in 0u64..34 {
+            if width > 12 && width % 5 != 0 || height > 8 && height % 6 != 0 { continue }
+            let _ = wt_draw(mut w, width, height, wt_env(0), [], [])
+            assert w.fault == ""
+            for c in [TAB, PGDN, PGUP, DOWN, 'a'] { let _ = w.key(c, wt_env(0), [], [], mut out) }
+        }
+    }
+    // Places that reach past the grid, or lie outside it.
+    let g = Grid.new(20, 10)
+    for r in [Rect { x: 15, y: 5, w: 40, h: 40 }, Rect { x: 20, y: 0, w: 5, h: 5 }, Rect { x: 900, y: 900, w: 9, h: 9 }, Rect { x: 0, y: 0, w: 1, h: 1 }] { w.draw(mut g, r, look(2), false, wt_env(0), [], []) }
+    assert wt_draw(mut w, 60, 60, wt_env(0), [], []).contains("wordthatisverylongindeed")
+    let small = wt_new("widget s\nshow\n  text \"one two three four five six\"\n  text \"last\"\n")
+    assert wt_draw(mut small, 14, 4, wt_env(0), [], []) == " one two\n three four\n five six\n last\n"
+    assert wt_draw(mut small, 14, 3, wt_env(0), [], []) == " one two\n three four…\n last\n"
+    assert wt_draw(mut small, 14, 2, wt_env(0), [], []) == " one two…\n last\n"
+    let big = wt_new("widget b\nshow\n  big \"1:0\"\n")
+    assert wt_draw(mut big, 9, 3, wt_env(0), [], []) == "▀▀  ▄ ▀▀▀\n ▀  ▄ ▀ ▀\n▀▀▀   ▀▀▀\n"
+    assert wt_draw(mut big, 7, 3, wt_env(0), [], []) == "1:0\n\n\n"
+    let table = wt_new("widget r\nshow\n  row\n    text \"a\"\n    text \"10\"\n  row\n    text \"longer\"\n    text \"9\"\n")
+    assert wt_draw(mut table, 24, 2, wt_env(0), [], []) == " a           10\n longer      9\n"
+}
+
+test "cell: pictures of hostile text" {
+    let w = wt_new("widget h\nneeds net a.com\nget x every 1h \"https://a.com/\"\nshow\n  title x.a\n  big x.a\n  text x.b\n  row\n    text x.b\n    button x.a -> go\n  check true x.a -> go\n  dots x.c\non go\n  tell x.a\n")
+    let out: Vec<Want> = []
+    let _ = w.tick(wt_env(0), [], [], mut out)
+    let odd = "\\u001b[2J\\u202eabc\\u0000\\u200b\\ufeff e\\u0301 \\ud800 😀"
+    w.got(wt_gets(out)[0].0, 200, "{\"a\":\"$odd\",\"b\":\"${std.text.repeat("long $odd ", 900)}\",\"c\":[\"$odd\",5,null]}", wt_env(0), [], [], mut out)
+    let g = Grid.new(40, 20)
+    w.draw(mut g, Rect { x: 0, y: 0, w: 40, h: 20 }, look(0), true, wt_env(0), [], [])
+    assert w.fault == ""
+    for c in g.cells { assert c.ch >= 32 && c.ch != 127 && c.ch != 0x202E && c.ch != 0x200B && c.ch != 0x301 }
+}
+
+/// Reads a source and, when it is accepted, uses it hard. Nothing may stop the kernel.
+priv fn wt_abuse(src: str, n: u64) -> bool {
+    let got = try parse_widget(src)
+    let .Ok(kept) = got else {
+        if got is .Err(m) { assert m.line >= 1 && m.why.len() > 5 }
+        return false
+    }
+    let w = kept.clone()
+    let plugins: Vec<Widget> = [kept.clone()]
+    let out: Vec<Want> = []
+    let g = Grid.new(50, 24)
+    for i in 0u64..3 {
+        let r = w_mix(n, i)
+        let e = wt_env(i * 60_000 * (r % 90))
+        let _ = w.tick(e, [], plugins, mut out)
+        let asked = wt_gets(out)
+        out = []
+        for a in asked { w.got(a.0, if r % 5 == 0 { 500 } else { 200 }, if r % 3 == 0 { "[1, {\"a\": \"b\"}]" } else { WT_REPLY }, e, [], plugins, mut out) }
+        w.draw(mut g, Rect { x: r % 7, y: r % 5, w: r >> 8 & 63, h: r >> 16 & 31 }, look(r), true, e, [], plugins)
+        for k in 0u64..6 {
+            let q = w_mix(r, k)
+            let _ = w.tap(q % 50, q >> 8 & 31, e, [], plugins, mut out)
+            let code: u32 = match q >> 16 & 7 { 0 => TAB, 1 => ENTER, 2 => ' ', 3 => BACK, 4 => DOWN, 5 => LEFT, _ => 'a' }
+            let _ = w.key(code, e, [], plugins, mut out)
+        }
+        for c in w.commands.clone() { let _ = w.command("$c 5 x", e, [], plugins) }
+        let s = w.state()
+        w.set_state(s)
+        assert w.state() == s
+    }
+    true
+}
+
+priv fn wt_seeds() -> Vec<str> {
+    let all = wt_examples(cell_guide())
+    all.push(WT_FX.clone())
+    all.push("widget z\nuses fx, z\nneeds net a.com\nneeds read notes/\nneeds write notes/\nneeds agent\nkeep a = [1, (b: \"c\", d: none)]\nlet f = [x for x, i in a if i > 0]\nget g every 1h30m \"https://a.com/{a[0]}?{f}\"\nevery 2s:\n  a[0] += 1\n  if a[0] > 3: tell \"x {a[0]}\"\n  else: fetch g\nshow\n  row\n    big clock(\"HH:MM\", -3.5)\n    dots [\"x.\", \".x\"]\n    bar a[0] of 10\n  spark [a[0], 3, 2]\n  if a[1].b == \"c\" and not false\n    check true \"{f[0].b}\" -> go(0, 'q')\n  else\n    input n 'h' -> go(1, typed2)\n  button pad(text(random(9)), -4) -> go(0, slice(\"abc\", 1))\non go(i, s)\n  let k = i + 1\n  set a[k].b = s + typed\n  add k to a\n  drop -1 from a\n  write \"notes/x\" join(split(s, ''), '-')\n  ask upper(s)\n".replace("typed2", "a[0]"))
+    all
+}
+
+test "cell: cut sources never stop the kernel" {
+    let fine: u64 = 0
+    for s in wt_seeds() {
+        assert wt_abuse(s, 1)
+        for i in 0..s.len() { if s.is_char_boundary(i) && (i % 3 == 0 || s.len() < 700) { if wt_abuse(s[0..i].clone(), i) { fine += 1 } } }
+    }
+    assert fine > 20
+}
+
+test "cell: bent sources never stop the kernel" {
+    let bits = ["(", ")", "[", "]", "{", "}", "\"", "'", "\\", "\n", "\n  ", " ", ":", ".", ",", "-", "->", "=", "1", "9999999999999", "0", "none", " if ", " else ", " for x in a ", " not ", "+=", "é", "%", "#", "a", "now", "[-1]", ".b", "get ", "\t", "\u{0}"]
+    let fine: u64 = 0
+    let n: u64 = 0
+    for s in wt_seeds() {
+        for round in 0u64..700 {
+            n += 1
+            let r = w_mix(41, n)
+            let bent = s.clone()
+            for k in 0..r % 3 + 1 {
+                let q = w_mix(r, k)
+                let at = bent.floor_char_boundary(q % bent.len())
+                let end = bent.floor_char_boundary(std.num.min(at + (q >> 32) % 6, bent.len()))
+                let bit = bits[(q >> 40) % bits.len()].clone()
+                bent = match q >> 60 & 3 {
+                    0 => "${bent[0..at]}$bit${bent[at..bent.len()]}"
+                    1 => "${bent[0..at]}${bent[end..bent.len()]}"
+                    2 => "${bent[0..at]}$bit${bent[end..bent.len()]}"
+                    _ => "${bent[0..end]}${bent[at..bent.len()]}"
+                }
+                if bent.len() == 0 { bent = " " }
+            }
+            if wt_abuse(bent, r) { fine += 1 }
+        }
+    }
+    assert fine > 100
+}

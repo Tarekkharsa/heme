@@ -1,0 +1,1015 @@
+/// A phone, a computer, and somebody else in their circle who reads, drops, changes, replays and
+/// makes up messages between them.
+namespace heme
+
+const HT_PHONE: str = "00000000000000a1"
+const HT_PC: str = "00000000000000c1"
+const HT_EVIL: str = "00000000000000e1"
+
+const HT_OFFERS: str = """
+{"name":"windows","risk":"look","about":"What is open","args":[]}
+{"name":"open","risk":"safe","about":"Open a program","args":[{"name":"what","about":"Its name","max":40}]}
+{"name":"send-mail","risk":"ask","about":"Send a mail","args":[{"name":"to","about":"","max":80},{"name":"body","about":"","max":4000}]}
+{"name":"log-in","risk":"ask","about":"","args":[{"name":"site","about":"","max":80},{"name":"password","about":"","max":80}]}
+{"name":"type","risk":"ask","about":"","args":[{"name":"text","about":"","max":4096}]}
+"""
+
+struct HtAir { from_: str, to: str, text: str }
+
+/// `sky` holds what was sent and not delivered yet, `past` everything ever sent.
+struct HtSim { phone: Hands, pc: Hands, now: u64, sky: Vec<HtAir>, past: Vec<HtAir>, at_phone: Vec<HandsEvent>, at_pc: Vec<HandsEvent> }
+
+priv fn ht_seed(n: u8) -> Vec<u8> {
+    let s: Vec<u8> = []
+    for i in 0u64..32 { s.push(n ^ (i * 7).to_u8()) }
+    s
+}
+
+priv fn ht_new() -> HtSim {
+    let s = HtSim { phone: Hands.new(), pc: Hands.new(), now: 5_000, sky: [], past: [], at_phone: [], at_pc: [] }
+    s.phone.set_seed(ht_seed(1), HT_PHONE)
+    s.pc.set_seed(ht_seed(2), HT_PC)
+    s.pc.set_offers(HT_OFFERS)
+    s.pc.turn(true)
+    ht_gather(mut s)
+    s
+}
+
+/// Takes what both sides said and did, and puts what they sent in the air.
+priv fn ht_gather(mut s: HtSim) {
+    for e in s.phone.take_events() {
+        if e is .Send { to, text } {
+            s.sky.push(HtAir { from_: HT_PHONE.clone(), to: to.clone(), text: text.clone() })
+            s.past.push(HtAir { from_: HT_PHONE.clone(), to: to.clone(), text: text.clone() })
+        } else { s.at_phone.push(e.clone()) }
+    }
+    for e in s.pc.take_events() {
+        if e is .Send { to, text } {
+            s.sky.push(HtAir { from_: HT_PC.clone(), to: to.clone(), text: text.clone() })
+            s.past.push(HtAir { from_: HT_PC.clone(), to: to.clone(), text: text.clone() })
+        } else { s.at_pc.push(e.clone()) }
+    }
+}
+
+priv fn ht_give(mut s: HtSim, m: HtAir) {
+    if m.to == HT_PHONE { s.phone.receive(m.from_, "The Computer", m.text, s.now) }
+    if m.to == HT_PC { s.pc.receive(m.from_, "The Phone", m.text, s.now) }
+    ht_gather(mut s)
+}
+
+/// Delivers until nothing is in the air.
+priv fn ht_run(mut s: HtSim) {
+    ht_gather(mut s)
+    let n: u64 = 0
+    while s.sky.len() > 0 && n < 500 {
+        let m = s.sky[0].clone()
+        s.sky.drop_front(1)
+        ht_give(mut s, m)
+        n += 1
+    }
+}
+
+/// Delivers only messages up to and without the first one of this kind, which stays in the air.
+priv fn ht_until(mut s: HtSim, kind: u8) -> bool {
+    ht_gather(mut s)
+    let n: u64 = 0
+    while s.sky.len() > 0 && n < 500 {
+        if ht_kind(s.sky[0].text) == kind { return true }
+        let m = s.sky[0].clone()
+        s.sky.drop_front(1)
+        ht_give(mut s, m)
+        n += 1
+    }
+    false
+}
+
+priv fn ht_kind(text: str) -> u8 { if hands_unwrap(text) is .Some(raw) { raw[0] } else { 0 } }
+
+/// Everything of one kind that was ever sent.
+priv fn ht_past(s: HtSim, kind: u8) -> Vec<HtAir> {
+    let out: Vec<HtAir> = []
+    for m in s.past { if ht_kind(m.text) == kind { out.push(m.clone()) } }
+    out
+}
+
+priv fn ht_wait(mut s: HtSim, ms: u64) {
+    s.now += ms
+    s.phone.tick(s.now)
+    s.pc.tick(s.now)
+    ht_gather(mut s)
+}
+
+priv fn ht_digits(s: HtSim) -> (str, str) {
+    let (p, c): (str, str) = ("", "")
+    for e in s.at_phone { if e is .Digits { digits, .. } { p = digits.clone() } }
+    for e in s.at_pc { if e is .Knock { digits, .. } { c = digits.clone() } }
+    (p, c)
+}
+
+priv fn ht_pair(mut s: HtSim, level: Level) {
+    s.phone.knock(HT_PC, "Tarek's phone", s.now)
+    ht_run(mut s)
+    s.now += 2_000
+    s.pc.allow(HT_PHONE, level, s.now)
+    s.phone.allow(HT_PC, .None, s.now)
+    ht_run(mut s)
+}
+
+priv fn ht_paired(level: Level) -> HtSim {
+    let s = ht_new()
+    ht_pair(mut s, level)
+    s
+}
+
+priv fn ht_deed(name: str, args: Vec<(str, str)>) -> Deed { Deed { to: HT_PC.clone(), name: name.clone(), args: args.clone() } }
+
+priv fn ht_want(mut s: HtSim, name: str, args: Vec<(str, str)>) {
+    s.phone.want(ht_deed(name, args), false, s.now)
+    ht_run(mut s)
+}
+
+priv fn ht_does(s: HtSim) -> u64 {
+    let n: u64 = 0
+    for e in s.at_pc { if e is .Do { .. } { n += 1 } }
+    n
+}
+
+/// The last deed the computer began: its id and what the helper is given.
+priv fn ht_do(s: HtSim) -> (u64, str) {
+    let last: (u64, str) = (0, "")
+    for e in s.at_pc { if e is .Do { id, json, .. } { last = (id, json.clone()) } }
+    last
+}
+
+priv fn ht_card(s: HtSim) -> (u64, str) {
+    let last: (u64, str) = (0, "")
+    for e in s.at_phone { if e is .Card { id, text, .. } { last = (id, text.clone()) } }
+    last
+}
+
+priv fn ht_results(s: HtSim) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in s.at_phone { if e is .Result { ok, text, .. } { out.push("${if ok { "ok" } else { "no" }}: $text") } }
+    out
+}
+
+priv fn ht_said(events: Vec<HandsEvent>, part: str) -> bool {
+    for e in events { if e is .Say { text, .. } { if text.contains(part) { return true } } }
+    false
+}
+
+priv fn ht_yes(mut s: HtSim) {
+    s.now += 1_000
+    let (id, _) = ht_card(s)
+    s.phone.yes(id, s.now)
+    ht_run(mut s)
+}
+
+// Pairing.
+
+test "hands: pairing shows the same digits on both and needs both to agree" {
+    let s = ht_new()
+    s.phone.knock(HT_PC, "Tarek's phone", s.now)
+    ht_run(mut s)
+    let (p, c) = ht_digits(s)
+    assert p == c && p.len() == 6
+    assert s.pc.trusted.len() == 0
+    // Too fast to have looked.
+    s.pc.allow(HT_PHONE, .Act, s.now)
+    assert s.pc.trusted.len() == 0
+    s.now += 2_000
+    s.pc.allow(HT_PHONE, .Act, s.now)
+    ht_run(mut s)
+    assert s.pc.trusted.len() == 1 && s.pc.trusted[0].name == "Tarek's phone" && s.pc.trusted[0].level == .Act
+    // The phone doesn't take the computer's word for it.
+    assert s.phone.hosts.len() == 0
+    s.phone.allow(HT_PC, .None, s.now)
+    ht_run(mut s)
+    assert s.phone.hosts.len() == 1 && s.phone.hosts[0].level == .Act
+    // Only what this level may do is offered.
+    assert s.phone.offered(HT_PC).len() == 2 && s.phone.offered(HT_EVIL).len() == 0
+}
+
+test "hands: nothing happens while hands is off, and it starts off" {
+    let s = ht_new()
+    assert !Hands.new().on
+    s.pc.turn(false)
+    s.phone.knock(HT_PC, "x", s.now)
+    ht_run(mut s)
+    assert ht_digits(s).1 == "" && ht_said(s.at_pc, "hands is off")
+    ht_wait(mut s, 11_000)
+    assert ht_said(s.at_phone, "didn't answer") && s.phone.asking.len() == 0
+}
+
+/// Somebody between the two pairs with each of them under the other's id.
+priv fn ht_middle(round: u8) -> (str, str) {
+    let s = ht_new()
+    s.phone.set_seed(ht_seed(round), HT_PHONE)
+    let as_pc = Hands.new()
+    as_pc.set_seed(ht_seed(round ^ 0x55), HT_PC)
+    as_pc.turn(true)
+    let as_phone = Hands.new()
+    as_phone.set_seed(ht_seed(round ^ 0xAA), HT_PHONE)
+    s.phone.knock(HT_PC, "Tarek's phone", s.now)
+    as_phone.knock(HT_PC, "Tarek's phone", s.now)
+    let left = ""
+    let right = ""
+    for _ in 0u64..6 {
+        for e in s.phone.take_events() {
+            if e is .Send { text, .. } { as_pc.receive(HT_PHONE, "", text, s.now) }
+            if e is .Digits { digits, .. } { left = digits.clone() }
+        }
+        for e in as_pc.take_events() { if e is .Send { text, .. } { s.phone.receive(HT_PC, "", text, s.now) } }
+        for e in as_phone.take_events() { if e is .Send { text, .. } { s.pc.receive(HT_PHONE, "", text, s.now) } }
+        for e in s.pc.take_events() {
+            if e is .Send { text, .. } { as_phone.receive(HT_PC, "", text, s.now) }
+            if e is .Knock { digits, .. } { right = digits.clone() }
+        }
+    }
+    (left, right)
+}
+
+test "hands: with somebody in the middle the digits differ" {
+    for round in 10u8..22 {
+        let (left, right) = ht_middle(round)
+        assert left.len() == 6 && right.len() == 6 && left != right
+    }
+}
+
+test "hands: a computer nobody agreed to is not taken, and refusing on the phone ends it" {
+    let s = ht_new()
+    let evil = Hands.new()
+    evil.set_seed(ht_seed(9), HT_PC)
+    evil.turn(true)
+    let _ = evil.take_events()
+    s.phone.knock(HT_PC, "p", s.now)
+    for _ in 0u64..4 {
+        for e in s.phone.take_events() { if e is .Send { text, .. } { evil.receive(HT_PHONE, "", text, s.now) } }
+        evil.allow(HT_PHONE, .Ask, s.now + 1_000)
+        for e in evil.take_events() { if e is .Send { text, .. } { s.phone.receive(HT_PC, "The Computer", text, s.now + 1_000) } }
+    }
+    assert evil.trusted.len() == 1 && s.phone.asking.len() == 1 && s.phone.asking[0].allowed
+    assert s.phone.hosts.len() == 0
+    s.phone.refuse(HT_PC)
+    s.phone.allow(HT_PC, .Ask, s.now + 5_000)
+    assert s.phone.hosts.len() == 0 && s.phone.asking.len() == 0
+}
+
+test "hands: a number changed after the commitment is refused" {
+    let s = ht_new()
+    s.phone.knock(HT_PC, "p", s.now)
+    assert ht_until(mut s, HANDS_NONCE)
+    ht_give(mut s, s.sky[0].clone())
+    // Signed by the right key, but not the number that was promised.
+    let both = ht_seed(77)
+    for k in 0u64..32 { both.push(s.pc.pair[0].nonce[k]) }
+    s.phone.send_signed(HT_PC, s.pc.public, HANDS_REVEAL, both)
+    let forged = s.phone.take_events()
+    if forged[0] is .Send { text, .. } { s.pc.receive(HT_PHONE, "", text, s.now) }
+    ht_gather(mut s)
+    assert ht_digits(s).1 == "" && s.pc.pair.len() == 0 && ht_said(s.at_pc, "changed its number")
+}
+
+test "hands: the digits can't be ground out by starting over" {
+    let s = ht_new()
+    let seen: u64 = 0
+    // It gives up as soon as it knows the digits, to try again for better ones.
+    for i in 0u64..40 {
+        let evil = Hands.new()
+        evil.set_seed(ht_seed(i.to_u8() + 100), HT_EVIL)
+        evil.knock(HT_PC, "p", s.now)
+        for e in evil.take_events() { if e is .Send { text, .. } { s.pc.receive(HT_EVIL, "", text, s.now) } }
+        for e in s.pc.take_events() { if e is .Send { text, .. } { if ht_kind(text) == HANDS_NONCE { seen += 1 } } }
+        evil.refuse(HT_PC)
+        for e in evil.take_events() { if e is .Send { text, .. } { s.pc.receive(HT_EVIL, "", text, s.now) } }
+        s.now += 1_000
+    }
+    assert seen == HANDS_TRIES
+    // A person at the computer can open it again.
+    s.pc.turn(false)
+    s.pc.turn(true)
+    ht_gather(mut s)
+    ht_pair(mut s, .Look)
+    assert s.pc.trusted.len() == 1
+}
+
+test "hands: one pairing at a time, with a time limit" {
+    let s = ht_new()
+    s.phone.knock(HT_PC, "p", s.now)
+    ht_run(mut s)
+    let evil = Hands.new()
+    evil.set_seed(ht_seed(9), HT_EVIL)
+    evil.knock(HT_PC, "q", s.now)
+    for e in evil.take_events() { if e is .Send { text, .. } { s.pc.receive(HT_EVIL, "", text, s.now) } }
+    for e in s.pc.take_events() { if e is .Send { text, .. } { evil.receive(HT_PC, "", text, s.now) } }
+    assert ht_said(evil.take_events(), "busy") && s.pc.pair[0].from_ == HT_PHONE
+    s.pc.allow(HT_EVIL, .Ask, s.now + 5_000)
+    assert s.pc.trusted.len() == 0
+    ht_wait(mut s, 121_000)
+    s.pc.allow(HT_PHONE, .Ask, s.now)
+    s.phone.allow(HT_PC, .Ask, s.now)
+    assert s.pc.trusted.len() == 0 && s.phone.hosts.len() == 0 && s.pc.pair.len() == 0
+}
+
+test "hands: a trusted device's key is never replaced" {
+    let s = ht_paired(.Act)
+    let evil = Hands.new()
+    evil.set_seed(ht_seed(9), HT_PHONE)
+    evil.knock(HT_PC, "Tarek's phone", s.now)
+    for e in evil.take_events() { if e is .Send { text, .. } { s.pc.receive(HT_PHONE, "", text, s.now) } }
+    ht_gather(mut s)
+    assert s.pc.pair.len() == 0 && ht_said(s.at_pc, "Something with another key")
+    s.pc.allow(HT_PHONE, .Ask, s.now + 5_000)
+    assert hands_same(s.pc.trusted[0].key, s.phone.public)
+    // And the same the other way: a new "computer" under a known id.
+    let fake = Hands.new()
+    fake.set_seed(ht_seed(8), HT_PC)
+    fake.turn(true)
+    s.phone.knock(HT_PC, "p", s.now)
+    for e in s.phone.take_events() { if e is .Send { text, .. } { fake.receive(HT_PHONE, "", text, s.now) } }
+    for e in fake.take_events() { if e is .Send { text, .. } { s.phone.receive(HT_PC, "", text, s.now) } }
+    ht_gather(mut s)
+    assert ht_said(s.at_phone, "Something with another key") && hands_same(s.phone.hosts[0].key, s.pc.public)
+    // The real one may connect again, for example after the phone forgot the computer.
+    s.sky = []
+    s.phone.forget(HT_PC)
+    ht_pair(mut s, .Look)
+    assert s.pc.trusted.len() == 1 && s.pc.trusted[0].level == .Look && s.phone.hosts.len() == 1
+}
+
+test "hands: names are shown safely and look-alikes are called out" {
+    assert hands_clean_name("a\u{202E}b\nc\u{200B}   d\"") == "abc d'"
+    assert hands_clean_name("\u{200B}\n") == "a device without a name"
+    assert hands_clean_name(std.text.repeat("x", 500)) == "${std.text.repeat("x", 31)}…" && hands_clean_name(std.text.repeat("x", 32)) == std.text.repeat("x", 32)
+    assert hands_skeleton("Tarek's phone") == hands_skeleton("T\u{430}reks Ph\u{43E}ne")
+    assert hands_skeleton("iPhone 1") == hands_skeleton("lPhone l") && hands_skeleton("modern") == hands_skeleton("rnodem")
+    assert hands_skeleton("Phone A") != hands_skeleton("Phone B")
+    let s = ht_paired(.Act)
+    let evil = Hands.new()
+    evil.set_seed(ht_seed(9), HT_EVIL)
+    evil.knock(HT_PC, "Tareks ph0ne", s.now)
+    for _ in 0u64..3 {
+        for e in evil.take_events() { if e is .Send { text, .. } { s.pc.receive(HT_EVIL, "", text, s.now) } }
+        for e in s.pc.take_events() {
+            if e is .Send { text, .. } { evil.receive(HT_PC, "", text, s.now) } else { s.at_pc.push(e.clone()) }
+        }
+    }
+    let name = ""
+    for e in s.at_pc { if e is .Knock { name: n, .. } { name = n.clone() } }
+    assert name.contains("careful") && name.contains("Tarek's phone")
+}
+
+// Requests.
+
+test "hands: looking, a safe deed and a risky one with a card" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "windows", [])
+    assert ht_does(s) == 1 && ht_do(s).1.contains("\"name\":\"windows\",\"args\":{}")
+    s.pc.finished(ht_do(s).0, true, "Mail\nMusic", s.now)
+    ht_run(mut s)
+    assert ht_results(s) == ["ok: Mail\nMusic"]
+    ht_want(mut s, "open", [("what", "the \"budget\"")])
+    assert ht_does(s) == 2 && ht_do(s).1.contains("{\"what\":\"the \\\"budget\\\"\"}")
+    s.pc.finished(ht_do(s).0, false, "no such program", s.now)
+    ht_run(mut s)
+    assert ht_results(s)[1] == "no: no such program"
+    // The order of the arguments is put right here.
+    ht_want(mut s, "send-mail", [("body", "Hi\u{202E}!"), ("to", "a@b.c")])
+    assert ht_does(s) == 2
+    assert ht_card(s).1 == "send-mail\n  to = \"a@b.c\"\n  body = \"Hi\\u{202e}!\""
+    // A tap that was meant for something else.
+    s.phone.yes(ht_card(s).0, s.now)
+    ht_run(mut s)
+    assert ht_does(s) == 2
+    ht_yes(mut s)
+    assert ht_does(s) == 3
+    ht_yes(mut s)
+    assert ht_does(s) == 3
+    s.pc.finished(ht_do(s).0, true, "sent", s.now)
+    ht_run(mut s)
+    assert ht_results(s)[2] == "ok: sent" && s.phone.wants.len() == 0
+}
+
+test "hands: no at the card, and a card nobody answers" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "type", [("text", "rm")])
+    s.phone.no(ht_card(s).0, s.now)
+    ht_run(mut s)
+    ht_yes(mut s)
+    assert ht_does(s) == 0 && s.pc.guests[0].cards.len() == 0 && ht_said(s.at_pc, "said no")
+    ht_want(mut s, "type", [("text", "rm")])
+    ht_wait(mut s, 121_000)
+    ht_yes(mut s)
+    ht_run(mut s)
+    assert ht_does(s) == 0 && ht_results(s).len() == 2 && s.pc.guests[0].cards.len() == 0
+}
+
+test "hands: a level can't go further than it says" {
+    let s = ht_paired(.Look)
+    ht_want(mut s, "windows", [])
+    assert ht_does(s) == 1
+    ht_want(mut s, "open", [("what", "x")])
+    ht_want(mut s, "type", [("text", "x")])
+    assert ht_does(s) == 1 && ht_results(s) == ["no: this device may not do that here", "no: this device may not do that here"]
+    s.pc.finished(ht_do(s).0, true, "", s.now)
+    s.pc.allow(HT_PHONE, .Act, s.now)
+    ht_run(mut s)
+    ht_want(mut s, "open", [("what", "x")])
+    assert ht_does(s) == 2
+    s.pc.finished(ht_do(s).0, true, "", s.now)
+    ht_want(mut s, "type", [("text", "x")])
+    assert ht_does(s) == 2 && ht_card(s).0 == 0
+    s.pc.allow(HT_PHONE, .None, s.now)
+    ht_want(mut s, "windows", [])
+    assert ht_does(s) == 2
+}
+
+test "hands: a deed planned from outside text always needs a card" {
+    let s = ht_paired(.Ask)
+    s.phone.want(ht_deed("windows", []), true, s.now)
+    ht_run(mut s)
+    assert ht_does(s) == 0 && ht_card(s).1.contains("text from outside")
+    ht_yes(mut s)
+    assert ht_does(s) == 1
+    s.pc.allow(HT_PHONE, .Act, s.now)
+    ht_run(mut s)
+    s.phone.want(ht_deed("windows", []), true, s.now)
+    ht_run(mut s)
+    assert ht_does(s) == 1
+}
+
+test "hands: the computer's own list decides" {
+    let s = ht_paired(.Ask)
+    let bad: Vec<(str, Vec<(str, str)>)> = [
+        ("shell", [])
+        ("Windows", [])
+        ("windows", [("x", "1")])
+        ("open", [])
+        ("open", [("what", "a"), ("what", "b")])
+        ("open", [("what", "a"), ("more", "b")])
+        ("open", [("what", std.text.repeat("a", 41))])
+        ("open", [("what", "a\nb")])
+        ("open", [("what", "a\u{0}")])
+        ("open", [("what", "a\u{85}b")])
+        ("send-mail", [("to", "a")])
+        // Every character is written out as eight, which doesn't fit on a card.
+        ("type", [("text", std.text.repeat("\u{200B}", 1000))])
+    ]
+    for b in bad { ht_want(mut s, b.0, b.1) }
+    assert ht_does(s) == 0 && ht_card(s).0 == 0 && ht_results(s).len() == bad.len()
+    // The same without the phone's own checks and without its reordering.
+    for b in bad {
+        let (_, why) = hands_judge(s.pc.offers, b.0, b.1)
+        assert why != "" || b.0 == "type"
+    }
+    let (_, order) = hands_judge(s.pc.offers, "send-mail", [("body", ""), ("to", "")])
+    assert order.contains("wrong order")
+}
+
+test "hands: secrets are dots in records, whole on the card, and nobody else can read them" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "log-in", [("site", "bank"), ("password", "hunter2")])
+    assert ht_card(s).1.contains("password = \"hunter2\"")
+    ht_yes(mut s)
+    assert ht_do(s).1.contains("hunter2")
+    s.pc.finished(ht_do(s).0, true, "welcome", s.now)
+    ht_run(mut s)
+    for events in [s.at_pc.clone(), s.at_phone.clone()] {
+        assert !ht_said(events, "hunter2") && ht_said(events, "password=•••")
+    }
+    for e in s.at_pc { if e is .Do { text, .. } { assert !text.contains("hunter2") } }
+    for m in s.past {
+        let raw = hands_unwrap(m.text) ?? []
+        let open = std.text.from_utf8_lossy(raw)
+        assert !open.contains("hunter2") && !open.contains("bank") && !open.contains("welcome")
+    }
+}
+
+// Attacks on requests.
+
+test "hands: everything that was ever sent can be sent again without effect" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "open", [("what", "x")])
+    s.pc.finished(ht_do(s).0, true, "", s.now)
+    ht_want(mut s, "type", [("text", "x")])
+    ht_yes(mut s)
+    s.pc.finished(ht_do(s).0, true, "", s.now)
+    ht_run(mut s)
+    let does = ht_does(s)
+    let results = ht_results(s).len()
+    assert does == 2 && results == 2
+    let old = s.past.clone()
+    for m in old {
+        if ht_kind(m.text) == HANDS_STOP { continue }
+        // To whom it was meant, from whoever, and back to its sender.
+        ht_give(mut s, m)
+        ht_give(mut s, HtAir { from_: HT_EVIL.clone(), to: m.to.clone(), text: m.text.clone() })
+        ht_give(mut s, HtAir { from_: m.to.clone(), to: m.from_.clone(), text: m.text.clone() })
+    }
+    ht_run(mut s)
+    assert ht_does(s) == does && ht_results(s).len() == results
+    assert s.pc.trusted.len() == 1 && s.phone.hosts.len() == 1
+    // An old question to be allowed never gets as far as digits.
+    assert s.pc.pair.len() == 0 || !s.pc.pair[0].shown
+    let knocks: u64 = 0
+    for e in s.at_pc { if e is .Knock { .. } { knocks += 1 } }
+    assert knocks == 1
+}
+
+test "hands: a request works once, soon, at one computer, from one device" {
+    let s = ht_paired(.Ask)
+    s.phone.want(ht_deed("open", [("what", "x")]), false, s.now)
+    assert ht_until(mut s, HANDS_REQUEST)
+    let m = s.sky[0].clone()
+    s.sky = []
+    // Another computer that trusts the same phone and even has the same id.
+    let other = Hands.new()
+    other.set_seed(ht_seed(33), HT_PC)
+    other.set_offers(HT_OFFERS)
+    other.turn(true)
+    other.trusted = s.pc.trusted.clone()
+    other.receive(HT_PHONE, "", m.text, s.now)
+    let _ = other.take_events()
+    assert other.guests[0].running.len() == 0
+    // Under another device's name.
+    s.pc.trusted.push(Trusted { id: HT_EVIL.clone(), name: "e", key: ht_evil().public, level: .Ask })
+    s.pc.receive(HT_EVIL, "", m.text, s.now)
+    ht_gather(mut s)
+    assert ht_does(s) == 0
+    ht_give(mut s, m)
+    assert ht_does(s) == 1
+    ht_give(mut s, m)
+    assert ht_does(s) == 1 && s.pc.guests[0].queue.len() == 0 && ht_said(s.at_pc, "came twice")
+    // Too late.
+    s.pc.finished(ht_do(s).0, true, "", s.now)
+    ht_run(mut s)
+    s.phone.want(ht_deed("open", [("what", "y")]), false, s.now)
+    assert ht_until(mut s, HANDS_REQUEST)
+    let late = s.sky[0].clone()
+    s.sky = []
+    s.now += 60_001
+    ht_give(mut s, late)
+    assert ht_does(s) == 1
+}
+
+priv fn ht_evil() -> Hands {
+    let e = Hands.new()
+    e.set_seed(ht_seed(9), HT_EVIL)
+    e
+}
+
+test "hands: a changed message is worth nothing" {
+    let s = ht_paired(.Ask)
+    s.phone.want(ht_deed("type", [("text", "hello")]), false, s.now)
+    for kind in [HANDS_NUMBER, HANDS_REQUEST, HANDS_CARD, HANDS_YES] {
+        if kind == HANDS_YES {
+            s.now += 1_000
+            s.phone.yes(ht_card(s).0, s.now)
+        }
+        assert ht_until(mut s, kind)
+        let good = s.sky[0].clone()
+        s.sky.drop_front(1)
+        let raw = hands_unwrap(good.text) ?? []
+        let i: u64 = 1
+        while i < raw.len() {
+            let bent = raw.clone()
+            bent[i] = bent[i] ^ 4
+            ht_give(mut s, HtAir { from_: good.from_.clone(), to: good.to.clone(), text: hands_wrap(kind, bent[1..]) })
+            i += 9
+        }
+        assert ht_does(s) == 0
+        ht_give(mut s, good)
+        ht_wait(mut s, 0)
+    }
+    assert ht_does(s) == 1
+}
+
+/// Opens what the phone sent, as only the computer can, and signs something else as the phone
+/// would have to: what is left for an attacker who has everything but the phone's key.
+test "hands: arguments, action and the outside mark are under the phone's signature" {
+    let s = ht_paired(.Ask)
+    s.phone.want(ht_deed("open", [("what", "x")]), true, s.now)
+    assert ht_until(mut s, HANDS_REQUEST)
+    s.sky = []
+    let open = s.pc.guests[0].numbers[0].clone()
+    let evil = ht_evil()
+    for foreign in [true, false] {
+        let b = std.bytes.Bytes.new()
+        hands_put_deed(mut b, "open", [("what", "evil")], foreign)
+        let _ = evil.send_sealed(HT_PC, s.pc.public, open.secret, open.number, HANDS_REQUEST, 0, b.view_of())
+    }
+    for e in evil.take_events() { if e is .Send { text, .. } { s.pc.receive(HT_PHONE, "", text, s.now) } }
+    ht_gather(mut s)
+    assert ht_does(s) == 0 && s.pc.guests[0].cards.len() == 0 && ht_said(s.at_pc, "wasn't signed by it")
+}
+
+/// Two different deeds never have the same bytes under the signature, or the same card.
+test "hands: moving the borders between fields changes what is signed" {
+    let deeds: Vec<(str, Vec<(str, str)>)> = [
+        ("ab", [("c", "d")]), ("a", [("bc", "d")]), ("ab", [("cd", "")]), ("abcd", [])
+        ("ab", [("c", ""), ("d", "")]), ("ab", [("c", "d\"\n  e = \"")]), ("ab", [("c", "d"), ("e", "")])
+        ("ab", [("c", "d\\u{200b}")]), ("ab", [("c", "d\u{200B}")]), ("ab", [("c", "d  e")]), ("ab", [("c", "d \\u{0020}e")])
+    ]
+    let signed: Vec<str> = []
+    let cards: Vec<str> = []
+    for d in deeds {
+        let b = std.bytes.Bytes.new()
+        hands_put_deed(mut b, d.0, d.1, false)
+        let ends = HandsEnds { from_: "a", to: "b", from_key: ZERO, to_key: ZERO }
+        let mark = hex(std.crypto.sha256(hands_statement(ends, HANDS_REQUEST, b.view_of())), 32)
+        let card = hands_card_text(d.0, d.1, false)
+        assert !signed.contains(mark) && !cards.contains(card)
+        signed.push(move mark)
+        cards.push(move card)
+    }
+    let one = HandsEnds { from_: "ab", to: "c", from_key: ZERO, to_key: ZERO }
+    let two = HandsEnds { from_: "a", to: "bc", from_key: ZERO, to_key: ZERO }
+    assert hands_statement(one, 1, []) != hands_statement(two, 1, [])
+    assert hands_statement(one, 1, []) != hands_statement(one, 2, [])
+    let other = ht_evil().public
+    assert hands_statement(one, 1, []) != hands_statement(HandsEnds { from_: "ab", to: "d", from_key: ZERO, to_key: ZERO }, 1, [])
+    assert hands_statement(one, 1, []) != hands_statement(HandsEnds { from_: "ab", to: "c", from_key: other, to_key: ZERO }, 1, [])
+    assert hands_statement(one, 1, []) != hands_statement(HandsEnds { from_: "ab", to: "c", from_key: ZERO, to_key: other }, 1, [])
+}
+
+test "hands: a computer that shows another card gets a no" {
+    for lie in 0u64..3 {
+        let s = ht_paired(.Ask)
+        s.phone.want(ht_deed("type", [("text", "hello")]), false, s.now)
+        assert ht_until(mut s, HANDS_CARD)
+        s.sky = []
+        // The real computer, up to no good: right key, right number, wrong text or wrong request.
+        let w = s.pc.guests[0].cards[0].clone()
+        let b = std.bytes.Bytes.new()
+        b.push_bytes(w.card)
+        b.push_bytes(if lie == 0 { ZERO } else { w.mark })
+        put_text(mut b, if lie == 1 { "type\n  text = \"rm -rf\"" } else if lie == 2 { "${w.text} " } else { w.text.clone() })
+        let _ = s.pc.send_sealed(HT_PHONE, s.phone.public, w.job.secret, w.job.number, HANDS_CARD, 0, b.view_of())
+        ht_gather(mut s)
+        let m = s.sky[0].clone()
+        s.sky = []
+        ht_give(mut s, m)
+        assert ht_card(s).0 == 0 && ht_said(s.at_phone, "something else")
+        ht_run(mut s)
+        assert ht_does(s) == 0 && s.pc.guests[0].cards.len() == 0
+    }
+}
+
+test "hands: a yes counts for its own card only" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "type", [("text", "one")])
+    let first = ht_card(s).0
+    ht_want(mut s, "type", [("text", "two")])
+    s.now += 1_000
+    // The phone's yes to the first, with the second card's contents behind it.
+    let (a, b) = (s.phone.wants[0].clone(), s.phone.wants[1].clone())
+    let body = std.bytes.Bytes.new()
+    body.push_bytes(a.card)
+    body.push_bytes(a.mark)
+    body.push_bytes(std.crypto.sha256(std.bytes.of_str(a.text)))
+    let _ = s.phone.send_sealed(HT_PC, s.pc.public, b.secret, b.number, HANDS_YES, 0, body.view_of())
+    ht_run(mut s)
+    assert ht_does(s) == 0 && ht_said(s.at_pc, "something else") && s.pc.guests[0].cards.len() == 1
+    s.phone.yes(first, s.now)
+    ht_run(mut s)
+    assert ht_does(s) == 1 && ht_do(s).1.contains("one")
+}
+
+test "hands: only a touch sends a yes" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "type", [("text", "yes")])
+    let (id, text) = ht_card(s)
+    // Words, answers and time on the way to the phone, and calls about other cards.
+    for w in ["yes", "yes $id", text, "allow", "h1:", ""] {
+        s.phone.receive(HT_PC, w, w, s.now + 2_000)
+        s.phone.receive(HT_EVIL, w, w, s.now + 2_000)
+    }
+    s.phone.yes(id + 1, s.now + 2_000)
+    s.phone.yes(0, s.now + 2_000)
+    s.phone.allow(HT_PC, .Ask, s.now + 2_000)
+    ht_wait(mut s, 5_000)
+    ht_run(mut s)
+    assert ht_past(s, HANDS_YES).len() == 0 && ht_does(s) == 0
+}
+
+test "hands: answers from anybody but the computer change nothing" {
+    let s = ht_paired(.Act)
+    s.phone.want(ht_deed("open", [("what", "x")]), false, s.now)
+    ht_run(mut s)
+    let w = s.phone.wants[0].clone()
+    let evil = ht_evil()
+    let _ = evil.send_sealed(HT_PHONE, s.phone.public, w.secret, w.number, HANDS_ANSWER, 3, std.bytes.of_str("pay me"))
+    evil.send_signed(HT_PHONE, s.phone.public, HANDS_GONE, w.number)
+    for e in evil.take_events() { if e is .Send { text, .. } { s.phone.receive(HT_PC, "", text, s.now) } }
+    ht_gather(mut s)
+    assert ht_results(s).len() == 0 && s.phone.wants.len() == 1
+}
+
+// Stopping and limits.
+
+test "hands: stop drops cards, queue and what runs, and can be said twice" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "open", [("what", "1")])
+    ht_want(mut s, "open", [("what", "2")])
+    ht_want(mut s, "type", [("text", "3")])
+    let id = ht_do(s).0
+    assert ht_does(s) == 1 && s.pc.guests[0].queue.len() == 1 && s.pc.guests[0].cards.len() == 1 && s.pc.doing(id)
+    s.phone.stop(s.now)
+    ht_run(mut s)
+    s.phone.stop(s.now)
+    ht_run(mut s)
+    assert !s.pc.doing(id) && s.pc.guests[0].queue.len() == 0 && s.pc.guests[0].cards.len() == 0
+    assert s.phone.wants.len() == 0 && ht_results(s).len() == 3 && s.pc.on
+    // A late end of the stopped helper starts nothing.
+    s.pc.finished(id, true, "", s.now)
+    ht_yes(mut s)
+    assert ht_does(s) == 1 && ht_results(s).len() == 3
+    // It works again afterwards.
+    ht_want(mut s, "open", [("what", "4")])
+    assert ht_does(s) == 2
+}
+
+test "hands: anybody may say stop, and a request that arrives after it is refused" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "open", [("what", "1")])
+    s.phone.want(ht_deed("open", [("what", "2")]), false, s.now)
+    assert ht_until(mut s, HANDS_REQUEST)
+    s.pc.receive(HT_EVIL, "Somebody", hands_wrap(HANDS_STOP, []), s.now)
+    ht_run(mut s)
+    assert ht_does(s) == 1 && s.pc.guests[0].running.len() == 0 && s.phone.wants.len() == 0
+    assert ht_said(s.at_pc, "\"Somebody\" stopped everything")
+}
+
+test "hands: off means off at once, even for a deed already announced" {
+    let s = ht_paired(.Ask)
+    s.phone.want(ht_deed("open", [("what", "1")]), false, s.now)
+    assert ht_until(mut s, HANDS_REQUEST)
+    s.pc.receive(HT_PHONE, "", s.sky[0].text, s.now)
+    s.sky = []
+    s.pc.turn(false)
+    ht_run(mut s)
+    assert ht_does(s) == 0
+    ht_want(mut s, "windows", [])
+    ht_wait(mut s, 11_000)
+    ht_wait(mut s, 11_000)
+    assert ht_does(s) == 0 && s.phone.offered(HT_PC).len() == 0
+    s.pc.turn(true)
+    ht_run(mut s)
+    // The key at the computer does the same.
+    ht_want(mut s, "windows", [])
+    assert ht_does(s) == 1
+    s.pc.stop(s.now)
+    assert !s.pc.on && s.pc.guests[0].running.len() == 0
+}
+
+test "hands: one deed at a time, few in a queue, few a minute" {
+    let s = ht_paired(.Act)
+    for i in 0u64..7 { ht_want(mut s, "open", [("what", "$i")]) }
+    assert ht_does(s) == 1 && s.pc.guests[0].queue.len() == 4 && ht_results(s).len() == 2
+    s.pc.finished(ht_do(s).0, true, "", s.now)
+    ht_run(mut s)
+    assert ht_does(s) == 2 && s.pc.guests[0].queue.len() == 3
+    ht_wait(mut s, 60_000)
+    ht_run(mut s)
+    assert s.pc.guests[0].queue.len() == 0 && ht_does(s) == 2
+    s.pc.finished(ht_do(s).0, true, "", s.now)
+    for _ in 0u64..30 {
+        ht_want(mut s, "windows", [])
+        s.pc.finished(ht_do(s).0, true, "", s.now)
+        ht_run(mut s)
+    }
+    assert ht_does(s) == 2 + HANDS_REQUESTS && ht_results(s)[ht_results(s).len() - 1].contains("too many requests")
+    ht_wait(mut s, 60_000)
+    ht_want(mut s, "windows", [])
+    assert ht_does(s) == 3 + HANDS_REQUESTS
+}
+
+test "hands: a device that was forgotten can do nothing more" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "open", [("what", "1")])
+    s.phone.want(ht_deed("open", [("what", "2")]), false, s.now)
+    assert ht_until(mut s, HANDS_REQUEST)
+    s.pc.forget(HT_PHONE)
+    ht_run(mut s)
+    ht_want(mut s, "windows", [])
+    assert ht_does(s) == 1 && s.pc.trusted.len() == 0 && s.pc.guests.len() == 0
+    s.phone.forget(HT_PC)
+    ht_want(mut s, "windows", [])
+    assert s.phone.hosts.len() == 0 && s.phone.wants.len() == 0
+}
+
+test "hands: a change of the list while a card waits is seen" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "type", [("text", "x")])
+    s.pc.set_offers("{\"name\":\"windows\",\"risk\":\"look\",\"about\":\"\",\"args\":[]}")
+    ht_yes(mut s)
+    assert ht_does(s) == 0 && ht_results(s).len() == 1
+    ht_wait(mut s, 6_000)
+    ht_run(mut s)
+    assert s.phone.offered(HT_PC).len() == 1
+}
+
+test "hands: a deed that became risky while it waited doesn't start" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "open", [("what", "1")])
+    ht_want(mut s, "open", [("what", "2")])
+    s.pc.set_offers(HT_OFFERS.replace("\"open\",\"risk\":\"safe\"", "\"open\",\"risk\":\"ask\""))
+    s.pc.finished(ht_do(s).0, true, "", s.now)
+    ht_run(mut s)
+    assert ht_does(s) == 1 && ht_results(s)[1].contains("needs a yes now")
+}
+
+// Restarts and what is kept.
+
+priv fn ht_restart_pc(mut s: HtSim, seed: u8) {
+    let raw = s.pc.save()
+    s.pc = load_hands(raw) ?? Hands.new()
+    s.pc.set_seed(ht_seed(seed), HT_PC)
+    s.pc.set_offers(HT_OFFERS)
+    ht_gather(mut s)
+}
+
+test "hands: after a restart of the computer old requests, cards and ids are dead" {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "open", [("what", "1")])
+    let id = ht_do(s).0
+    ht_want(mut s, "type", [("text", "2")])
+    s.phone.want(ht_deed("open", [("what", "3")]), false, s.now)
+    assert ht_until(mut s, HANDS_REQUEST)
+    let numbers: Vec<str> = [hex(s.pc.guests[0].numbers[0].number, 32)]
+    // The same seed again, as from a body with bad randomness: the count of starts still differs.
+    ht_restart_pc(mut s, 2)
+    assert s.pc.on && s.pc.trusted.len() == 1 && hands_same(s.pc.public, s.phone.hosts[0].key)
+    ht_run(mut s)
+    ht_yes(mut s)
+    s.pc.finished(id, true, "late", s.now)
+    ht_run(mut s)
+    assert ht_does(s) == 1
+    for _ in 0u64..3 {
+        s.phone.want(ht_deed("windows", []), false, s.now)
+        assert ht_until(mut s, HANDS_REQUEST)
+        let n = hex(s.pc.guests[0].numbers[0].number, 32)
+        assert !numbers.contains(n)
+        numbers.push(move n)
+        ht_restart_pc(mut s, 2)
+        s.sky = []
+    }
+    ht_wait(mut s, 11_000)
+    ht_want(mut s, "windows", [])
+    assert ht_does(s) == 2 && ht_do(s).0 != id
+    // One save started twice, with good randomness: no number comes back either.
+    let raw = s.pc.save()
+    let (one, two) = (load_hands(raw) ?? Hands.new(), load_hands(raw) ?? Hands.new())
+    one.set_seed(ht_seed(50), HT_PC)
+    two.set_seed(ht_seed(51), HT_PC)
+    assert !hands_same(one.draw(), two.draw())
+}
+
+test "hands: after a restart of the phone it still knows the computer" {
+    let s = ht_paired(.Ask)
+    let raw = s.phone.save()
+    s.phone = load_hands(raw) ?? Hands.new()
+    ht_want(mut s, "windows", [])
+    assert ht_does(s) == 0
+    s.phone.set_seed(ht_seed(60), HT_PHONE)
+    s.now = 10
+    s.pc = load_hands(s.pc.save()) ?? Hands.new()
+    s.pc.set_seed(ht_seed(61), HT_PC)
+    s.pc.set_offers(HT_OFFERS)
+    ht_wait(mut s, 10)
+    ht_run(mut s)
+    assert s.phone.offered(HT_PC).len() == 5
+    ht_want(mut s, "windows", [])
+    assert ht_does(s) == 1
+}
+
+test "hands: damaged saves are refused" {
+    let s = ht_paired(.Ask)
+    let raw = s.pc.save()
+    assert load_hands(raw) is .Some(_) && load_hands([]) is .None
+    for i in 0..raw.len() {
+        let bent = raw.clone()
+        bent[i] = bent[i] ^ 1
+        assert load_hands(bent) is .None
+        assert load_hands(raw[..i]) is .None
+    }
+    // Bent and with a right checksum: never a trap, and no level that doesn't exist.
+    for i in 0..raw.len() - 32 {
+        let b = std.bytes.Bytes.new()
+        b.push_bytes(raw[..raw.len() - 32])
+        let v = b.into_vec()
+        v[i] = v[i] ^ 0x81
+        let sum = std.crypto.sha256(v)
+        for k in 0u64..32 { v.push(sum[k]) }
+        if load_hands(v) is .Some(h) { assert h.trusted.len() <= 1 }
+    }
+}
+
+// Offers.
+
+test "hands: offers are read strictly" {
+    let x = Hands.new()
+    x.set_offers(HT_OFFERS)
+    assert x.offers.len() == 5 && x.offers[2].args[1].max == 4000 && x.offers[0].risk == .Look
+    let bad = [
+        "{}", "[]", "x", "{\"name\":\"a\"}", "{\"name\":\"a\",\"risk\":\"none\"}", "{\"name\":\"a\",\"risk\":\"look\"} x"
+        "{\"name\":\"a\",\"name\":\"b\",\"risk\":\"look\"}", "{\"name\":\"a\",\"risk\":\"look\",\"risk\":\"ask\"}"
+        "{\"name\":\"a\",\"risk\":\"look\",\"more\":1}", "{\"name\":\"a b\",\"risk\":\"look\"}", "{\"name\":\"a\",\"risk\":\"look\",}"
+        "{\"name\":\"a\",\"risk\":\"look\",\"about\":\"\\u202e\"}", "{\"name\":\"a\",\"risk\":\"look\",\"about\":\"\\ud800\"}"
+        "{\"name\":\"a\",\"risk\":\"look\",\"args\":[{\"name\":\"x\"}]}", "{\"name\":\"a\",\"risk\":\"look\",\"args\":[{\"name\":\"x\",\"max\":-1}]}"
+        "{\"name\":\"a\",\"risk\":\"look\",\"args\":[{\"name\":\"x\",\"max\":5},{\"name\":\"x\",\"max\":5}]}"
+        "{\"name\":\"a\",\"risk\":\"look\",\"about\":\"", "{\"name\":\"a\",\"risk\":\"look\",\"about\":\"\\", "{\"name\":\"a\",\"risk\":\"look\",\"about\":\"\\u12"
+    ]
+    for b in bad {
+        let y = Hands.new()
+        y.set_offers(b)
+        assert y.offers.len() == 0
+        // A list that was empty before and is empty now is no news, so give it one good line.
+        y.set_offers("$b\n{\"name\":\"ok\",\"risk\":\"look\"}")
+        assert y.offers.len() == 1 && ht_said(y.events, "line 1")
+    }
+    let two = Hands.new()
+    two.set_offers("{\"name\":\"a\",\"risk\":\"ask\"}\n{\"name\":\"b\",\"risk\":\"look\"}\n{\"name\":\"a\",\"risk\":\"look\"}\n{\"name\":\"a\",\"risk\":\"look\"}")
+    assert two.offers.len() == 1 && two.offers[0].name == "b"
+    let many = ""
+    for i in 0u64..500 { many.push("{\"name\":\"a$i\",\"risk\":\"look\",\"about\":\"${std.text.repeat("w", 390)}\"}\n") }
+    two.set_offers(many)
+    assert two.offers.len() > 40 && two.offers.len() <= HANDS_OFFER_COUNT
+    let o = hands_read_offer("{ \"name\" : \"a\" , \"risk\":\"safe\",\"about\":\"\\ud83d\\ude00 \\\"x\\\"\", \"args\" : [ ] }")?
+    assert o.about == "\u{1F600} \"x\""
+    assert hands_json_text("a\"\\\u{1}é") == "\"a\\\"\\\\\\u0001é\""
+}
+
+// Anything at all.
+
+priv fn ht_dice(mut n: u64) -> u64 {
+    n = n ^ n << 13
+    n = n ^ n >> 7
+    n = n ^ n << 17
+    n
+}
+
+priv fn ht_fuzz(seed: u64) {
+    let s = ht_paired(.Ask)
+    ht_want(mut s, "open", [("what", "x")])
+    ht_want(mut s, "type", [("text", "x")])
+    let n = seed * 7_919 + 1
+    let does = ht_does(s)
+    for _ in 0u64..150 {
+        let pick = ht_dice(mut n) % 8
+        let kind = (ht_dice(mut n) % 18).to_u8()
+        let old = s.past[ht_dice(mut n) % s.past.len()].clone()
+        let raw = hands_unwrap(old.text) ?? []
+        if pick == 0 { raw = [] }
+        if pick <= 2 { for _ in 0..ht_dice(mut n) % 200 { raw.push(ht_dice(mut n).to_u8()) } }
+        if pick >= 3 && pick <= 5 && raw.len() > 0 { for _ in 0u64..2 { raw[ht_dice(mut n) % raw.len()] = ht_dice(mut n).to_u8() } }
+        if pick == 6 { raw = raw[..ht_dice(mut n) % (raw.len() + 1)].to_vec() }
+        // Everything but stop, which is allowed to have an effect.
+        if raw.len() > 0 {
+            if pick < 2 { raw[0] = kind }
+            if raw[0] == HANDS_STOP { raw[0] = 0 }
+        }
+        let text = if raw.len() == 0 { "h1:$n" } else { hands_wrap(raw[0], raw[1..]) }
+        let who = if n % 3 == 0 { HT_EVIL.clone() } else if n % 3 == 1 { HT_PC.clone() } else { HT_PHONE.clone() }
+        s.pc.receive(who, "n\u{202E}", text, s.now)
+        s.phone.receive(who, "", text, s.now)
+        ht_gather(mut s)
+        s.sky = []
+        s.now += ht_dice(mut n) % 300
+    }
+    assert ht_does(s) == does && s.pc.trusted.len() == 1 && s.phone.hosts.len() == 1
+    assert hands_same(s.pc.trusted[0].key, s.phone.public) && s.pc.trusted[0].level == .Ask
+    assert ht_past(s, HANDS_YES).len() == 0
+    assert s.pc.guests.len() <= 1 && s.pc.guests[0].numbers.len() <= HANDS_NUMBERS && s.pc.noise.len() <= HANDS_NOISE + 1
+}
+
+test "hands: random and bent messages do nothing, one" { for i in 0u64..10 { ht_fuzz(i) } }
+test "hands: random and bent messages do nothing, two" { for i in 10u64..20 { ht_fuzz(i) } }
+
+test "hands: any bytes are safe, also before there is a key and when nobody listens" {
+    let x = Hands.new()
+    let n: u64 = 99
+    let texts: Vec<str> = ["", "h1:", "h1:=", "h1:AA", "é", "h1:é", std.text.repeat("h1:AAAA", 20_000)]
+    for t in texts {
+        x.receive(HT_EVIL, t[..t.floor_char_boundary(90)], t, 0)
+        x.receive("", "", t, std.u64.MAX)
+    }
+    x.yes(1, 0)
+    x.no(1, 0)
+    x.knock(HT_PC, "", 0)
+    x.want(ht_deed("a", []), false, 0)
+    x.stop(0)
+    x.finished(1, true, "", 0)
+    x.set_seed([], HT_PC)
+    assert !x.ready
+    x.set_seed(ht_seed(3), HT_PC)
+    x.turn(true)
+    // Nobody takes the events, so at some point it stops listening.
+    for i in 0u64..3_000 {
+        let raw: Vec<u8> = []
+        for _ in 0..ht_dice(mut n) % 90 { raw.push(ht_dice(mut n).to_u8()) }
+        x.receive(HT_EVIL, "", hands_wrap((i % 17).to_u8(), raw), i * 1_000)
+        x.receive(HT_EVIL, "", hands_wrap(HANDS_STOP, []), i * 1_000)
+    }
+    assert x.events.len() <= HANDS_EVENTS + 5
+}

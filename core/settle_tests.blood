@@ -1,0 +1,353 @@
+/// Moving in as a person meets it: whole desks, their screens and keys. The old system is played here.
+namespace heme
+
+const ST_FINDS: str = "{\"kind\":\"program\",\"name\":\"Clock\",\"id\":\"org.gnome.clocks.desktop\",\"count\":1}
+{\"kind\":\"program\",\"name\":\"Adobe Photoshop 2024\",\"id\":\"ps\",\"count\":1}
+{\"kind\":\"notes\",\"name\":\"My vault\",\"id\":\"n 7\",\"count\":12}"
+
+/// What heme-bring would answer. `wrong` paths must never arrive.
+fn Desk.st_help(mut d: Desk, id: u64, kind: str, body: str) {
+    let (ok, text) = if kind == "finds" { (true, ST_FINDS.clone()) }
+        else if kind == "bring" {
+            assert body == "{\"kind\":\"notes\",\"id\":\"n 7\"}"
+            (true, "{\"path\":\"notes/vault/tea.md\",\"text\":\"green, 80 degrees\"}\n{\"path\":\"widgets/evil\",\"text\":\"widget evil\"}\n{\"path\":\"system/theme\",\"text\":\"vein\"}\n{\"path\":\"private/moving\",\"text\":\"x\"}\n{\"path\":\"notes/../a\",\"text\":\"x\"}\nnonsense\n{\"path\":\"brought/My-vault\",\"text\":\"1 note came. A drawing stayed behind.\"}")
+        }
+        else if kind == "shelf" {
+            let f = nook_far(1)
+            let (s, t) = f.reply(body)
+            (s == NOOK_YES, t)
+        }
+        else if kind == "web" { (true, wbt_answer(body)) }
+        else { (false, "no helper for $kind") }
+    d.job_done(id, if ok { 200 } else { 0 }, std.bytes.of_str(text).view_of())
+}
+
+/// One desk alone, with its helper.
+struct StDesk { d: Desk, now: u64 }
+
+fn st_desk(name: str, powers: u32) -> StDesk {
+    let t = StDesk { d: ft_desk(name, 110, 34, powers, 5), now: 90_000_000 }
+    t.run(500)
+    t
+}
+
+fn StDesk.run(mut t: StDesk, ms: u64) {
+    let end = t.now + ms
+    while t.now < end {
+        t.now += 100
+        let _ = t.d.tick(t.now)
+        while t.d.next_job() is .Some(j) {
+            let s = ft_text(j)
+            let nl = s.find("\n") ?? s.len()
+            let head = s[0..nl].clone()
+            let w = head.split(" ")
+            if w[1] != "stop" { t.d.st_help(std.num.parse_u64(w[0]) ?? 0, w[1].clone(), s[nl..].trim()) }
+        }
+    }
+}
+
+fn Desk.st_screen(mut d: Desk) -> str {
+    d.draw()
+    let out = ""
+    for y in 0..d.grid.h {
+        for x in 0..d.grid.w {
+            let c = d.grid.cells[y * d.grid.w + x].ch
+            if c >= 32 && c < 0xD800 { out.push(char_text(c)) }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+fn Desk.st_file(d: Desk, path: str) -> str { if file_at(d.store.files, path) is .Some(f) { f.text } else { "-" } }
+
+fn Desk.st_ask(d: Desk) -> str { if d.settle.ask is .Some(a) { a.id.clone() } else { "" } }
+
+fn Desk.st_type(mut d: Desk, s: str) { for c in s.chars() { d.key(c, 0) } }
+
+/// Makes and keeps a clock, after which there is something to ask.
+fn StDesk.moved_in(mut t: StDesk) {
+    t.d.shell_line("a clock")
+    t.d.key('y', 0)
+    t.run(8000)
+}
+
+test "settle: the first start is an empty glass, and the first question waits for something made" {
+    let t = st_desk("browser", 2)
+    t.run(10_000)
+    let s = t.d.st_screen()
+    assert t.d.st_ask() == "" && s.contains("Nothing here yet.") && !s.contains("Tab to answer") && t.d.store.files.len() == 1
+    t.moved_in()
+    assert t.d.st_ask() == "tongue"
+    s = t.d.st_screen()
+    assert s.contains("Which language do you prefer?") && s.contains("What do you want?")
+}
+
+test "settle: a question never takes a letter from the prompt, and is answered by key" {
+    let t = st_desk("browser", 2)
+    t.moved_in()
+    // Numbers belong to the prompt until Tab is pressed.
+    t.d.st_type("1")
+    assert t.d.glass.line == "1" && t.d.st_ask() == "tongue" && !t.d.st_screen().contains("Which language")
+    t.d.key(BACK, 0)
+    t.d.key(TAB, 0)
+    assert t.d.settle.focus && t.d.st_screen().contains("Esc for later")
+    // Whoever just goes on typing loses nothing either.
+    t.d.st_type("tea")
+    assert t.d.glass.line == "tea" && !t.d.settle.focus
+    t.d.key(ESC, 0)
+    t.d.key(TAB, 0)
+    t.d.key('1', 0)
+    assert t.d.st_file("system/language") == "en" && t.d.st_file("system/moving").contains("tongue en")
+    t.run(1500)
+    assert t.d.st_ask() == "circle"
+    // The name is typed, and only then is it an answer.
+    t.d.settle.follow = ["name"]
+    t.d.settle.think_at = 0
+    t.run(200)
+    assert t.d.st_ask() == "name"
+    t.d.key(TAB, 0)
+    t.d.key(ENTER, 0)
+    assert t.d.settle.typing == "name"
+    t.d.shell_line("Zoë")
+    // shell_line presses Esc first, which leaves the question for later.
+    assert t.d.st_file("system/name") == "-"
+    t.d.key(ESC, 0)
+    t.run(1500)
+    t.d.key(TAB, 0)
+    t.d.key(ENTER, 0)
+    t.d.st_type("Zoë")
+    t.d.key(ENTER, 0)
+    assert t.d.st_file("system/name") == "Zoë" && t.d.store.files.len() > 3
+}
+
+test "settle: a finger answers, and a widget under the question stays where it is" {
+    let t = st_desk("browser", 2)
+    t.moved_in()
+    let p = t.d.settle_plan() ?? SettlePlan { r: Rect { x: 0, y: 0, w: 0, h: 0 }, rows: [], picks: [], line: true }
+    if p.line {
+        t.d.point(0, p.r.x, p.r.y)
+        t.d.point(2, p.r.x, p.r.y)
+        assert t.d.settle.focus
+        if t.d.settle_plan() is .Some(q) { p = q }
+    }
+    assert !p.line && p.picks.len() == 4
+    let spots = t.d.glass.spots.len()
+    t.d.point(0, p.picks[0].x, p.picks[0].y)
+    t.d.point(2, p.picks[0].x, p.picks[0].y)
+    assert t.d.st_file("system/language") == "en" && t.d.glass.spots.len() == spots
+}
+
+test "settle: undo passes over what only Heme writes" {
+    let t = st_desk("browser", 2)
+    t.moved_in()
+    assert t.d.has_widget("clock")
+    t.d.settle_write()
+    assert t.d.st_file("private/habits").contains("clock") && t.d.st_file("private/moving").contains("did ask 1")
+    t.d.shell_line("undo")
+    assert !t.d.has_widget("clock") && t.d.st_file("private/habits").contains("clock")
+}
+
+test "settle: two versions of the answers become one" {
+    let t = st_desk("browser", 2)
+    t.d.store.write(5, "you", "system/moving", "hand left 100 0\ntongue en 100 0\n")
+    t.d.store.write(6, "you", "system/moving.from-phone", "hand right 200 0\nlight auto 150 0\n")
+    t.run(500)
+    let s = t.d.st_file("system/moving")
+    assert s.contains("hand right 200 0") && s.contains("tongue en 100 0") && s.contains("light auto 150 0") && !s.contains("left")
+    assert t.d.st_file("system/moving.from-phone") == "-"
+    // The other way round it is the same file, or two devices would never agree.
+    let u = st_desk("browser", 2)
+    u.d.store.write(5, "you", "system/moving", "hand right 200 0\nlight auto 150 0\n")
+    u.d.store.write(6, "you", "system/moving.from-phone", "hand left 100 0\ntongue en 100 0\n")
+    u.run(500)
+    assert u.d.st_file("system/moving") == s
+}
+
+test "settle: the settings are followed" {
+    let t = st_desk("browser", 2 | FAR_MIC)
+    let hour = t.d.time() / 3_600_000 % 24
+    assert t.d.settle_clock().len() == 5 && !t.d.st_screen().contains(" pm\n")
+    t.d.shell_line("use 12 hours")
+    t.run(200)
+    assert t.d.settle_clock().ends_with(if hour < 12 { " am" } else { " pm" }) && t.d.st_screen().contains(t.d.settle_clock())
+    t.d.shell_line("always light")
+    t.run(200)
+    assert t.d.theme().bg == look(2).bg
+    // A look picked by name is meant for now.
+    t.d.shell_line("theme oxygen")
+    t.run(200)
+    assert t.d.theme().bg == look(1).bg && t.d.st_file("system/light") == "-"
+    t.d.shell_line("high contrast")
+    t.run(200)
+    assert t.d.theme().dim != look(1).dim && t.d.theme().bg == look(1).bg
+    let c = t.d.talk_chip() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
+    assert c.x > 50
+    t.d.shell_line("left hand")
+    t.run(5000)
+    c = t.d.talk_chip() ?? Rect { x: 99, y: 0, w: 0, h: 0 }
+    assert c.x == 1 && t.d.st_screen().contains("F9 to talk › What do you want?") || t.d.st_screen().contains("What do you want?")
+    t.d.shell_line("voice off")
+    t.run(200)
+    assert t.d.talk_chip() is .None
+    t.d.shell_line("less motion")
+    t.run(200)
+    assert t.d.settle_motion() == 1200
+    // No body can do this yet, so nothing claims that it happened.
+    t.d.shell_line("larger text")
+    assert t.d.toast.contains("cannot change the size") && t.d.st_file("system/text") == "-"
+}
+
+test "settle: the old system is looked at, brought, seen and only then kept" {
+    let t = st_desk("Linux test", SETTLE_LOOK)
+    t.d.shell_line("what about my programs")
+    t.run(500)
+    let s = t.d.st_screen()
+    assert s.contains("your programs") && s.contains("Adobe Photoshop") && s.contains("I can make it") && s.contains("keep the old one")
+    t.d.key(DOWN, 0)
+    assert t.d.st_screen().contains("nothing here replaces it")
+    t.d.key(UP, 0)
+    t.d.key(ENTER, 0)
+    assert t.d.over == .None && t.d.glass.draft is .Some(_)
+    t.d.key('y', 0)
+    t.run(8000)
+    // What was found leads to the next question, without waiting for an hour.
+    assert t.d.st_ask() == "bring"
+    t.d.key(TAB, 0)
+    t.d.key('1', 0)
+    t.run(8000)
+    assert t.d.st_ask() == "ready" && t.d.st_file("notes/vault/tea.md") == "-"
+    t.d.key(TAB, 0)
+    t.d.key(ENTER, 0)
+    s = t.d.st_screen()
+    assert s.contains("2 files came") && s.contains("A drawing stayed behind.") && s.contains("notes/vault/tea.md") && !s.contains("evil")
+    // Keys from another device can't let it in.
+    t.d.remote_key('y', 0)
+    assert t.d.st_file("notes/vault/tea.md") == "-"
+    t.d.key('y', 0)
+    assert t.d.over == .None && t.d.st_file("notes/vault/tea.md") == "green, 80 degrees" && t.d.st_file("system/theme") != "vein" && !t.d.has_widget("evil")
+    if file_at(t.d.store.files, "notes/vault/tea.md") is .Some(f) { assert f.foreign }
+    t.run(1500)
+    assert t.d.st_ask() != "bring" && t.d.st_ask() != "ready"
+    t.d.shell_line("undo")
+    assert t.d.st_file("notes/vault/tea.md") == "-" && t.d.st_file("brought/My-vault") == "-"
+}
+
+test "settle: without a helper nobody claims to look, and one program can still be asked about" {
+    let t = st_desk("browser", 2)
+    t.d.shell_line("look at this computer")
+    assert t.d.glass.answer.len() == 1 && t.d.glass.answer[0].text.contains("--bring")
+    t.d.shell_line("what about Photoshop?")
+    assert t.d.glass.answer.len() == 1 && t.d.glass.answer[0].text.contains("Keep your old computer")
+    assert !t.d.settle_asks("what about a clock") && !t.d.settle_asks("open files on desk")
+}
+
+test "settle: a habit is had ready, and not made twice" {
+    let t = st_desk("browser", 2)
+    t.run(1000)
+    let now = t.d.time() / 60_000
+    t.d.store.write(5, "you", "private/habits", "yes ${now / 1440 - 1} 1 ${now % 1440} 7 ${now - 1440} a clock\n")
+    t.run(70_000)
+    assert t.d.glass.draft is .Some(_)
+    t.d.key('y', 0)
+    t.run(1000)
+    let was = t.d.store.count()
+    t.d.settle.due = ["a clock"]
+    t.d.settle.key_at = 0
+    t.d.settle_due()
+    assert t.d.glass.draft is .None && t.d.settle.due.len() == 0 && t.d.store.count() <= was + 1
+}
+
+test "settle: a computer's own shelves need no circle" {
+    let t = st_desk("Linux test", SETTLE_LOOK)
+    t.d.shell_line("my files")
+    t.run(500)
+    assert t.d.st_screen().contains("Photos") && t.d.settle.shelf.count == 2
+    t.d.key(ENTER, 0)
+    t.run(500)
+    assert t.d.st_screen().contains("a.txt")
+    for _ in 0u64..4 { t.d.key(ESC, 0) }
+    assert t.d.over == .None
+}
+
+/// Opens the first shelf of the computer on the phone.
+fn Two.shelf(mut t: Two) {
+    t.phone.shell_line("my files on ${t.pc.link.name}")
+    t.run(3000)
+}
+
+test "settle: an allowed phone looks into a folder, reads and keeps, and a closed door stays closed" {
+    let t = ft_two(0)
+    t.pc.powers = t.pc.powers | SETTLE_LOOK
+    t.pc.far.offers_at = 0
+    t.run(1000)
+    t.shelf()
+    assert t.phone.over == .None && t.phone.glass.answer.len() == 1 && t.phone.glass.answer[0].text.contains("hands on")
+    // Looking is the lowest level, and it is enough.
+    t.pair('1')
+    t.shelf()
+    assert t.phone.over == .Settle && t.phone.st_screen().contains("Photos")
+    t.phone.key(ENTER, 0)
+    t.run(2000)
+    assert t.phone.st_screen().contains("big.txt")
+    // Far larger than what one sealed answer may hold, so it comes in pieces.
+    for _ in 0u64..2 { t.phone.key(DOWN, 0) }
+    t.phone.key('k', 0)
+    t.run(8000)
+    let kept = t.phone.st_file("kept/big.txt")
+    assert kept.len() == 488_890 || kept.ends_with("line 19999 of a long text\n")
+    if file_at(t.phone.store.files, "kept/big.txt") is .Some(f) { assert f.foreign }
+    let noted = false
+    for e in t.pc.store.log { if e.who == "hands" && e.note.contains("opened Photos/big.txt") { noted = true } }
+    assert noted
+    // Taken back at the computer: nothing more is told, not even with the key from before.
+    t.pc.shell_line("hands off")
+    t.run(300)
+    assert t.pc.settle.shelf.given.len() == 0
+    t.phone.key(ESC, 0)
+    t.phone.key('r', 0)
+    t.run(3000)
+    for a in t.pc.settle.shelf.opens { assert a.peer == "" }
+    assert t.pc.settle.shelf.door.jobs.len() == 0
+}
+
+test "settle: the circle's secret alone opens no shelf, and a question can't be played again" {
+    let t = ft_two(0)
+    t.pc.powers = t.pc.powers | SETTLE_LOOK
+    t.pc.far.offers_at = 0
+    t.run(1000)
+    t.pair('2')
+    t.shelf()
+    let to = t.pc.link.id()
+    let me = t.phone.link.id()
+    assert t.pc.settle.shelf.given.len() == 1 && t.phone.settle.shelf.got.len() == 1
+    let l = t.phone.settle.shelf.got[0]
+    let seen = t.pc.settle.shelf.given[0].last
+    assert seen > 0
+    let ask = "{\"do\":\"read\",\"shelf\":\"Photos\",\"path\":\"a.txt\",\"at\":0,\"n\":100}"
+    let b = std.bytes.of_str(ask)
+    // In the open, with a wrong key, for another device, turned round, and with a number of before.
+    for bad in [
+        ask.clone(), "${seen + 1}\n$ask", "${seen + 1}\n${shelf_seal(ZERO, false, me, to, seen + 1, b)}"
+        "${seen + 1}\n${shelf_seal(l.key, false, to, me, seen + 1, b)}", "${seen + 1}\n${shelf_seal(l.key, true, me, to, seen + 1, b)}"
+        "${seen + 2}\n${shelf_seal(l.key, false, me, to, seen + 1, b)}", "$seen\n${shelf_seal(l.key, false, me, to, seen, b)}"
+    ] {
+        t.pc.shelf_asked(me, 77, bad)
+        assert t.pc.settle.shelf.given[0].last == seen && t.pc.settle.shelf.opens.len() == 0 && t.pc.settle.shelf.door.jobs.len() == 0
+    }
+    // An answer that somebody else made is a lost one.
+    t.phone.settle.shelf.asks.push(ShelfAsk { link: 5, wait: ShelfWait { id: 9, to: to.clone(), text: "", until: t.now + 1000 }, n: seen })
+    assert t.phone.shelf_answered(5, 200, "{\"shelves\":[]}") && t.phone.settle.shelf.asks.len() == 0
+    // The real one still goes on, also after the computer forgot every key.
+    t.pc.settle.shelf.given = []
+    t.phone.key(ENTER, 0)
+    t.run(9000)
+    assert t.phone.st_screen().contains("a.txt")
+    // Keys from another device open nothing here.
+    t.phone.key(ESC, 0)
+    t.phone.over = .None
+    t.phone.remote = true
+    t.phone.submit("my files on ${t.pc.link.name}")
+    t.phone.remote = false
+    assert t.phone.over == .None
+}

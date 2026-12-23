@@ -69,12 +69,12 @@ Until a session is proven all it gets is a hello, at most five a second.
 
 | Kind | To | Holds |
 | --- | --- | --- |
-| 1 hello | all | clock, name, screen, powers, 16 file marks, then salt + clock of each session heard |
+| 1 hello | all | clock, name, screen, powers, battery and strain, 16 file marks, then salt + clock of each session heard |
 | 2 tell | one | a mask: list your versions in these sixteenths |
 | 3 listing | all | paths with versions |
 | 4 fetch | one | path, version, piece number, repeated |
 | 5 piece | all | path, version, piece number, up to 48,000 bytes |
-| 6 said | one | question or answer, id, status, kind, part `k` of `n`, text |
+| 6 said | one | question (with the id of the wish it is for, see the log) or answer, id, status, kind, part `k` of `n`, text |
 | 7 steer | one | key code, modifiers |
 | 8 bye | all | nothing |
 

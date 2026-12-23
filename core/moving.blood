@@ -1,5 +1,8 @@
 /// Moving in: one useful question at a time, and an honest answer to "what about the programs I
 /// use now?". docs/WHY.md has the staircase, docs/DESIGN.md the files and jobs.
+///
+/// Every question is chosen from facts (`Sight`) and from what was answered before (`Moving`), so
+/// there is no step counter that could disagree with the truth. What is said is in moving_words.blood.
 namespace heme
 
 /// What this device is and what is true of it now.
@@ -10,12 +13,29 @@ pub struct Sight {
     widgets: Vec<str>, language: str, hour: u64
     /// Days since this device was first used.
     days: u64
+    /// What `Desk.time` says, in milliseconds. At 0 the hour and the days have to do.
+    wall: u64 = 0
+    /// This device came into its circle by an invitation, instead of starting it.
+    joined: bool = false
+    /// How many folders this computer offers to the circle.
+    shelves: u64 = 0
+    /// Something was brought from an old system and kept.
+    brought: bool = false
+    /// Heme is what this device starts with: its home screen, its desktop, or on its disk.
+    home: bool = false
+    /// Another system is on this machine's disk as well.
+    old_system: bool = false
+    /// The body can make its text larger. Without that nobody is asked whether they want it.
+    scales: bool = true
+    /// There is a helper here that can look at the old system and share folders (power 512).
+    looks: bool = true
 }
 
-pub struct QuestionPick { key: str, label: str }
+pub struct SetupPick { key: str, label: str }
 
 /// One question. `why` says in one line what it is good for and how to take it back.
-pub struct Question { id: str, title: str, text: str, picks: Vec<QuestionPick>, why: str }
+/// The pick "type" asks for a line of text and is answered with the key "type TEXT".
+pub struct SetupAsk { id: str, title: str, text: str, picks: Vec<SetupPick>, why: str }
 
 /// What an answer leads to. The desk carries it out by its usual ways and rights.
 pub enum Stride {
@@ -23,7 +43,7 @@ pub enum Stride {
     Set { path: str, text: str }
     /// "finds", "bring KIND ID", "shelves"
     Job { what: str }
-    /// "circle", "invite", "hands", "guests", "install", "home"
+    /// "circle", "invite", "hands", "guests", "install", "home", "programs"
     Open { panel: str }
     Say { text: str }
 }
@@ -36,27 +56,460 @@ pub enum Way { Widget, Guest, Page, Keep, Skip }
 /// What to do about one program of the old system. `words` makes the widget when `way` is Widget.
 pub struct Advice { program: str, way: Way, words: str, why: str }
 
-pub struct Moving { done: Vec<(str, str)>, asked: Vec<str> }
+/// One answer: which question, what was picked, the minute, and how often it was put off.
+pub struct MovingMark { id: str, key: str, at: u64, times: u64 }
 
-pub fn Moving.new() -> Moving { Moving { done: [], asked: [] } }
-/// From the two files; damaged lines are left out.
-pub fn read_moving(person: str, device: str) -> Moving { Moving.new() }
-pub fn Moving.person_text(m: Moving) -> str { "" }
-pub fn Moving.device_text(m: Moving) -> str { "" }
+pub struct MovingCount { what: str, n: u64 }
+
+pub struct Moving {
+    /// Answers about the person, shared by the circle, and answers about this device.
+    person: Vec<MovingMark>, device: Vec<MovingMark>
+    /// Minutes of the first and the last answer here, and how many "not now" came in a row.
+    begun: u64, last: u64, refusals: u64
+    joined: bool, since_joined: u64
+    counts: Vec<MovingCount>
+    /// The person said "setup": questions follow each other, each once.
+    eager: bool, round: Vec<str>
+    finds: Vec<Find>
+}
+
+/// In the order they are worth asking. The first is about making something, never about the person.
+const MOVING_ORDER: str = "first tongue size circle name hours light hand page reach look bring programs voice hands home beside whole"
+/// Answers that are true of the person on every device.
+const MOVING_PERSONAL: str = "first tongue size name hours light hand voice explain keys contrast motion"
+
+const MOVING_FEW: u64 = 5
+const MOVING_HOUR: u64 = 60
+const MOVING_DAY: u64 = 1440
+const MOVING_WEEK: u64 = 10_080
+const MOVING_MARKS: u64 = 40
+const MOVING_FINDS: u64 = 600
+
+pub fn Moving.new() -> Moving {
+    Moving { person: [], device: [], begun: 0, last: 0, refusals: 0, joined: false, since_joined: 0, counts: [], eager: false, round: [], finds: [] }
+}
+
+fn moving_word(s: str) -> bool {
+    if s.len() == 0 || s.len() > 16 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-') { return false }
+    }
+    true
+}
+
+/// A number of a file, or `.None`. Twelve digits hold every minute anyone will see.
+fn moving_number(s: str) -> Option<u64> {
+    if s.len() > 12 || !ask_all_digits(s) { return .None }
+    .Some(std.num.parse_u64(s) ?? 0)
+}
+
+fn moving_put(mut marks: Vec<MovingMark>, move new: MovingMark) {
+    for i in 0..marks.len() {
+        if marks[i].id != new.id { continue }
+        // Two devices may both have answered. The later answer is what the person wants now. Within
+        // the same minute the word decides, so that every device comes to the same file.
+        if marks[i].at < new.at || marks[i].at == new.at && marks[i].key <= new.key { marks[i] = move new }
+        return
+    }
+    if marks.len() < MOVING_MARKS { marks.push(move new) }
+}
+
+/// From the two files; damaged lines are left out. Two versions of the first file, put one after
+/// the other, are read as one: the later answer to each question counts.
+pub fn read_moving(person: str, device: str) -> Moving {
+    let m = Moving.new()
+    m.read_marks(person, true)
+    m.read_marks(device, false)
+    if device.len() > 16_384 { return m }
+    for l in device.split("\n") {
+        let p = l.trim().split(" ")
+        if p.len() == 2 && moving_number(p[1]) is .Some(v) {
+            if p[0] == "begun" { m.begun = v }
+            if p[0] == "last" { m.last = v }
+            if p[0] == "refusals" { m.refusals = std.num.min(v, 99) }
+            if p[0] == "joined" {
+                m.joined = true
+                m.since_joined = std.num.min(v, 99)
+            }
+        }
+        if p.len() == 3 && p[0] == "did" && moving_word(p[1]) && m.counts.len() < 16 && moving_number(p[2]) is .Some(v) {
+            m.counts.push(MovingCount { what: p[1].clone(), n: std.num.min(v, 9999) })
+        }
+    }
+    m
+}
+
+/// Each file holds its own kind of answer, so a peer cannot answer for this device.
+fn Moving.read_marks(mut m: Moving, text: str, personal: bool) {
+    if text.len() > 16_384 { return }
+    for l in text.split("\n") {
+        let p = l.trim().split(" ")
+        if p.len() != 4 || !moving_word(p[0]) || !moving_word(p[1]) || ask_listed(MOVING_PERSONAL, p[0]) != personal { continue }
+        let .Some(at) = moving_number(p[2]) else { continue }
+        let .Some(times) = moving_number(p[3]) else { continue }
+        let mark = MovingMark { id: p[0].clone(), key: p[1].clone(), at, times: std.num.min(times, 9) }
+        if personal { moving_put(mut m.person, move mark) } else { moving_put(mut m.device, move mark) }
+    }
+}
+
+fn moving_marks_text(marks: Vec<MovingMark>) -> str {
+    let out = ""
+    for x in marks { out.push("${x.id} ${x.key} ${x.at} ${x.times}\n") }
+    out
+}
+
+/// Always in the same order, so that devices that know the same write the same file.
+pub fn Moving.person_text(m: Moving) -> str {
+    let out: Vec<MovingMark> = []
+    for id in MOVING_PERSONAL.split(" ") { for x in m.person { if x.id == id { out.push(x.clone()) } } }
+    moving_marks_text(out)
+}
+
+pub fn Moving.device_text(m: Moving) -> str {
+    let out = moving_marks_text(m.device)
+    if m.begun > 0 { out.push("begun ${m.begun}\nlast ${m.last}\n") }
+    if m.refusals > 0 { out.push("refusals ${m.refusals}\n") }
+    if m.joined { out.push("joined ${m.since_joined}\n") }
+    for c in m.counts { out.push("did ${c.what} ${c.n}\n") }
+    out
+}
+
+fn Moving.mark(m: Moving, id: str) -> Option<MovingMark> {
+    for x in m.person { if x.id == id { return .Some(x.clone()) } }
+    for x in m.device { if x.id == id { return .Some(x.clone()) } }
+    .None
+}
+
+/// What was picked for a question, or "" when it was never answered.
+fn Moving.picked(m: Moving, id: str) -> str { if m.mark(id) is .Some(x) { x.key } else { "" } }
+
+fn Moving.keep(mut m: Moving, id: str, key: str, at: u64, times: u64) {
+    let mark = MovingMark { id: id.clone(), key: key.clone(), at, times }
+    if ask_listed(MOVING_PERSONAL, id) {
+        m.person.retain { x => x.id != id }
+        moving_put(mut m.person, move mark)
+    } else {
+        m.device.retain { x => x.id != id }
+        moving_put(mut m.device, move mark)
+    }
+}
+
+/// Minutes on a clock that only has to be right to the hour.
+fn moving_now(s: Sight) -> u64 {
+    if s.wall > 0 { return std.num.min(s.wall / 60_000, 999_999_999_999) }
+    std.num.min(s.days, 100_000_000) * MOVING_DAY + std.num.min(s.hour, 23) * MOVING_HOUR
+}
+
+fn moving_is_computer(s: Sight) -> bool { ask_listed("windows mac session terminal", s.body) }
+
+/// The device took over the person's answers from a circle, so nothing about them is asked again.
+fn Moving.is_guest_of_circle(m: Moving, s: Sight) -> bool {
+    s.in_circle && (s.joined || m.joined || m.picked("circle") == "join" || m.begun == 0 && m.person.len() > 0)
+}
+
+fn moving_kinds_found(finds: Vec<Find>, kind: str) -> u64 {
+    let n: u64 = 0
+    for f in finds { if f.kind == kind { n += std.num.max(std.num.min(f.count, 1_000_000), 1) } }
+    n
+}
+
+const MOVING_BRINGS: str = "notes calendar contacts bookmarks"
+
+fn Moving.can_bring(m: Moving) -> bool {
+    for f in m.finds { if ask_listed(MOVING_BRINGS, f.kind) { return true } }
+    false
+}
+
+/// Whether a question makes any sense on this device as things are.
+fn Moving.fits(m: Moving, id: str, s: Sight) -> bool {
+    // A watch is worn, not set up.
+    if s.body == "watch" { return id == "circle" && !s.in_circle }
+    if s.body == "tv" && !ask_listed("first tongue size circle", id) { return false }
+    // Asked again for a person who wants to be asked, but not in a circle that has the answers.
+    let started = s.widgets.len() > 0 || m.picked("first") != "" || s.in_circle
+    let computer = moving_is_computer(s)
+    let alone = !s.in_circle || s.peers == 0
+    // Only somebody who looked at their programs here uses this terminal as a computer, not a server.
+    let lived_in = s.body != "terminal" || m.picked("look") == "yes"
+    if id == "first" { return s.widgets.len() == 0 }
+    if !started { return false }
+    if id == "tongue" { return !moving_language_known(s.language) }
+    if id == "size" { return s.scales && s.body != "terminal" }
+    if id == "circle" { return !s.in_circle && (s.body != "bare" || s.powers & 2 != 0) }
+    if id == "name" { return s.touch || s.keys }
+    if id == "hours" { return moving_hours(s.language) == 0 }
+    if id == "light" { return true }
+    if id == "hand" { return s.touch && (s.body == "phone" || s.body == "browser" && s.cols <= 60) }
+    if id == "page" { return s.body == "browser" && !s.home && s.widgets.len() > 0 }
+    if id == "reach" { return computer && s.looks && !alone && s.shelves == 0 }
+    if id == "look" { return computer && s.looks && !s.brought && m.finds.len() == 0 }
+    if id == "bring" { return !s.brought && m.can_bring() }
+    if id == "programs" { return moving_kinds_found(m.finds, "program") > 0 }
+    if id == "voice" { return s.powers & 32 != 0 && (s.powers | s.peer_powers) & 4 != 0 }
+    if id == "hands" { return computer && !alone && s.powers & 16 != 0 }
+    if id == "home" { return !s.home && (s.body == "phone" || s.body == "terminal") && lived_in }
+    if id == "beside" { return ask_listed("windows session terminal", s.body) && lived_in || s.body == "bare" && !s.home }
+    if id == "whole" { return s.body == "bare" && s.home && s.old_system }
+    false
+}
+
+/// Whether it is worth asking by itself now, and not only when somebody wants to be asked.
+fn moving_ripe(id: str, s: Sight) -> bool {
+    if id == "light" { return s.days >= 1 && (s.hour >= 18 || s.hour < 6) }
+    if ask_listed("hand page look", id) { return s.days >= 1 }
+    if id == "voice" { return s.days >= 2 }
+    if id == "hands" { return s.days >= 3 }
+    if id == "home" { return s.days >= 4 && s.widgets.len() >= 3 }
+    if id == "beside" { return s.days >= 7 && s.widgets.len() >= 3 }
+    if id == "whole" { return s.days >= 30 }
+    true
+}
+
+/// Put off once it waits a week, twice a month. A third time says enough.
+fn moving_closed(x: MovingMark, now: u64) -> bool {
+    if x.key != "later" || x.times >= 3 { return true }
+    let wait = if x.times >= 2 { MOVING_WEEK * 4 } else { MOVING_WEEK }
+    now < x.at || now - x.at < wait
+}
+
+/// One question an hour, except in the first few minutes, when the person is here for it.
+fn Moving.may_ask(m: Moving, s: Sight) -> bool {
+    if m.begun == 0 { return true }
+    let now = moving_now(s)
+    if m.refusals < 3 && now >= m.begun && now - m.begun < MOVING_FEW { return true }
+    let last = m.last
+    // An answer given on another device a moment ago counts too: it is the same person.
+    for x in m.person { if ask_listed(MOVING_ORDER, x.id) && x.at <= now && x.at > last { last = x.at } }
+    let wait = if m.refusals >= 3 { MOVING_DAY } else { MOVING_HOUR }
+    // A clock that went back says nothing about how long it has been.
+    now < last || now - last >= wait
+}
+
+fn Moving.wants(m: Moving, id: str, s: Sight, now: u64) -> bool {
+    if !m.fits(id, s) { return false }
+    if m.eager { return !m.round.contains(id) }
+    if m.is_guest_of_circle(s) && ask_listed(MOVING_PERSONAL, id) || !moving_ripe(id, s) { return false }
+    if m.mark(id) is .Some(x) { !moving_closed(x, now) } else { true }
+}
 
 /// The one question worth asking now, or none.
-pub fn Moving.next(m: Moving, s: Sight) -> Option<Question> { .None }
-pub fn Moving.choose(mut m: Moving, id: str, key: str, s: Sight, mut out: Vec<Stride>) {}
+pub fn Moving.next(m: Moving, s: Sight) -> Option<SetupAsk> {
+    if !m.eager {
+        if m.is_guest_of_circle(s) && m.since_joined > 0 || !m.may_ask(s) { return .None }
+    }
+    let now = moving_now(s)
+    for id in MOVING_ORDER.split(" ") { if m.wants(id, s, now) { return .Some(m.ask(id, s)) } }
+    .None
+}
+
+/// The language to speak: the machine's, else the picked one, else both until somebody has said.
+pub fn Moving.language(m: Moving, s: Sight) -> str {
+    if moving_language_known(s.language) { return s.language.clone() }
+    let key = m.picked("tongue")
+    if key == "" && s.body != "watch" { "?" } else if key == "ar" { "ar" } else { "en" }
+}
+
+fn Moving.ask(m: Moving, id: str, s: Sight) -> SetupAsk {
+    let say = m.language(s)
+    let picks: Vec<SetupPick> = []
+    let keys = ""
+    if id == "first" {
+        keys = if s.powers & 2 != 0 { "clock weather " } else { "clock " }
+        keys.push(if s.touch { "shopping calendar" } else { "todo calendar" })
+        if s.powers & 2 == 0 { keys.push(" timer") }
+    }
+    if id == "tongue" { keys = "en ar" }
+    if id == "size" { keys = "normal large largest" }
+    if id == "circle" { keys = "join invite first" }
+    if id == "name" { keys = "type" }
+    if id == "hours" { keys = "12 24" }
+    if id == "light" { keys = "auto dark light" }
+    if id == "hand" { keys = "right left" }
+    if ask_listed("reach look programs hands", id) { keys = "yes" }
+    if id == "voice" { keys = "on first" }
+    if keys != "" { for k in keys.split(" ") { picks.push(SetupPick { key: k.clone(), label: moving_say(say, "$id.$k") }) } }
+    if ask_listed("page home beside whole", id) { picks.push(SetupPick { key: "yes", label: moving_say(say, "pick.show") }) }
+    if id == "bring" {
+        for k in MOVING_BRINGS.split(" ") {
+            let n = moving_kinds_found(m.finds, k)
+            if n > 0 { picks.push(SetupPick { key: k.clone(), label: moving_say(say, "bring.$k").replace("{n}", "$n") }) }
+        }
+        if picks.len() > 1 { picks.push(SetupPick { key: "all", label: moving_say(say, "bring.all") }) }
+    }
+    for k in ["later", "never"] { picks.push(SetupPick { key: k.clone(), label: moving_say(say, "pick.$k") }) }
+    let words = if id == "home" && s.body == "terminal" { "desktop" } else { id.clone() }
+    let text = moving_say(say, "$words.text")
+    if id == "programs" { text = text.replace("{n}", "${moving_programs_found(m.finds)}") }
+    SetupAsk { id: id.clone(), title: moving_say(say, "$words.title"), text: move text, picks: move picks, why: moving_say(say, "$words.why") }
+}
+
+fn moving_programs_found(finds: Vec<Find>) -> u64 {
+    let n: u64 = 0
+    for f in finds { if f.kind == "program" { n += 1 } }
+    n
+}
+
+/// Takes an answer. A question that was not asked, or a pick it does not have, changes nothing.
+pub fn Moving.choose(mut m: Moving, id: str, key: str, s: Sight, mut out: Vec<Stride>) {
+    if !ask_listed(MOVING_ORDER, id) || id == "" { return }
+    let typed = ""
+    let pick = key.clone()
+    if id == "name" && key.starts_with("type ") {
+        typed = ask_plain(key[5..key.len()])
+        pick = "type"
+    }
+    let known = false
+    for p in m.ask(id, s).picks { if p.key == pick { known = true } }
+    if !known || pick == "type" && typed == "" { return }
+    let now = std.num.max(moving_now(s), 1)
+    if m.is_guest_of_circle(s) {
+        m.joined = true
+        m.since_joined = std.num.min(m.since_joined + 1, 99)
+    }
+    if m.begun == 0 { m.begun = now }
+    m.last = now
+    if m.eager { m.round.push(id.clone()) }
+    let before = m.mark(id)
+    if pick == "later" || pick == "never" {
+        m.refusals = std.num.min(m.refusals + 1, 99)
+        let times: u64 = 1
+        let answered = false
+        if before is .Some(x) {
+            if x.key == "later" { times = std.num.min(x.times + 1, 9) }
+            answered = x.key != "later" && x.key != "never"
+        }
+        // Passing over a question in "setup" keeps the answer it already has.
+        if !answered { m.keep(id, pick, now, times) }
+    } else {
+        m.refusals = 0
+        m.keep(id, if pick == "type" { "given" } else { pick.clone() }, now, 0)
+        m.carry_out(id, pick, typed, if before is .Some(x) { x.key } else { "" }, s, mut out)
+    }
+    if m.eager && m.next(s) is .None { m.enough() }
+}
+
+fn moving_set(mut out: Vec<Stride>, name: str, text: str) { out.push(.Set { path: "system/$name", text: text.clone() }) }
+
+fn Moving.carry_out(m: Moving, id: str, key: str, typed: str, before: str, s: Sight, mut out: Vec<Stride>) {
+    if id == "first" {
+        let words = moving_after(";clock a clock;weather the weather;shopping a shopping list;calendar a calendar;todo a to-do list;timer a timer", key)
+        out.push(.Make(words))
+    }
+    if id == "tongue" { moving_set(mut out, "language", key) }
+    if id == "size" {
+        moving_set(mut out, "text", key)
+        if key == "largest" { moving_set(mut out, "contrast", "high") }
+        else if before == "largest" { moving_set(mut out, "contrast", "normal") }
+    }
+    if id == "circle" {
+        if key == "first" { out.push(.Say(moving_say(m.language(s), "circle.said"))) }
+        else { out.push(.Open(if key == "join" { "circle" } else { "invite" })) }
+    }
+    if id == "name" {
+        moving_set(mut out, "name", typed)
+        out.push(.Say(moving_say(m.language(s), "name.said").replace("{name}", typed)))
+    }
+    if id == "hours" { moving_set(mut out, "clock", key) }
+    if id == "light" || id == "hand" || id == "voice" { moving_set(mut out, id, key) }
+    if id == "reach" { out.push(.Job("shelves")) }
+    if id == "look" { out.push(.Job("finds")) }
+    if id == "bring" {
+        for f in m.finds {
+            if out.len() < 64 && (f.kind == key || key == "all" && ask_listed(MOVING_BRINGS, f.kind)) { out.push(.Job("bring ${f.kind} ${f.id}")) }
+        }
+    }
+    if id == "page" || id == "home" { out.push(.Open("home")) }
+    if id == "programs" || id == "hands" { out.push(.Open(id.clone())) }
+    if id == "beside" || id == "whole" { out.push(.Open("install")) }
+}
+
+/// The text after `;KEY ` in a list like ";clock a clock;timer a timer".
+fn moving_after(list: str, key: str) -> str {
+    let head = ";$key "
+    let at = list.find(head) ?? list.len()
+    if at >= list.len() { return "" }
+    let from = at + head.len()
+    list[from..(list.find_from(";", from) ?? list.len())].clone()
+}
+
+/// The person wants to be asked: every question that fits here follows, one at a time and each once.
+pub fn Moving.setup(mut m: Moving) {
+    m.eager = true
+    m.round = []
+}
+
+/// The person has had enough questions for now.
+pub fn Moving.enough(mut m: Moving) {
+    m.eager = false
+    m.round = []
+}
+
+/// What the helper found on the old system. Kept only until the device restarts.
+pub fn Moving.found(mut m: Moving, finds: Vec<Find>) {
+    m.finds = []
+    for f in finds { if m.finds.len() < MOVING_FINDS { m.finds.push(f.clone()) } }
+}
+
 /// How far up the staircase this person is, 1 to 6, and what the next step gives.
-pub fn Moving.stair(m: Moving, s: Sight) -> (u64, str) { (1, "") }
+pub fn Moving.stair(m: Moving, s: Sight) -> (u64, str) {
+    let say = m.language(s)
+    let computer = moving_is_computer(s)
+    let step: u64 = 1
+    if s.in_circle { step = 2 }
+    if s.shelves > 0 { step = 3 }
+    if s.brought { step = 4 }
+    if s.home || s.body == "session" || s.body == "bare" { step = 5 }
+    if s.home && s.body == "bare" { step = 6 }
+    let next = "stair.end"
+    if step == 1 { next = if s.body == "watch" { "stair.1.watch" } else { "stair.1.any" } }
+    if step == 6 { next = "stair.6.any" }
+    if s.body == "watch" || s.body == "tv" { return (step, moving_say(say, next)) }
+    if step == 2 { next = if computer { "stair.2.computer" } else { "stair.2.other" } }
+    if step == 3 { next = if computer { "stair.3.computer" } else { "stair.3.other" } }
+    if step == 4 {
+        if s.body == "phone" { next = "stair.4.phone" }
+        if s.body == "terminal" { next = "stair.4.linux" }
+        if s.body == "browser" { next = "stair.4.page" }
+        if s.body == "windows" { next = "stair.4.computer" }
+    }
+    if step == 5 {
+        if s.body == "phone" { next = "stair.5.phone" }
+        if ask_listed("session bare terminal windows", s.body) { next = "stair.5.computer" }
+    }
+    (step, moving_say(say, next))
+}
 
-pub fn read_finds(json_lines: str) -> Vec<Find> { [] }
-pub fn advise(finds: Vec<Find>, guests: bool) -> Vec<Advice> { [] }
+/// One line of the helper, or `.None` when it is not a record we know.
+fn read_find(line: str) -> Option<Find> {
+    if line.len() > 4096 { return .None }
+    try {
+        let c = std.json.Cursor.new(std.bytes.of_str(line))
+        let kind = c.str_or("kind", "")?
+        if !ask_listed("program folder notes calendar contacts bookmarks theme locale", kind) || kind == "" { return .None }
+        .Some(Find {
+            kind: move kind
+            name: moving_one_line(c.str_or("name", "")?, 120), id: moving_one_line(c.str_or("id", "")?, 240)
+            count: c.u64_or("count", 0)?, bytes: c.u64_or("bytes", 0)?, detail: moving_one_line(c.str_or("detail", "")?, 240)
+        })
+    } catch { std.json.Bad { .. } => .None }
+}
 
-/// Notices requests that come back. `private/habits` holds it and never leaves the device.
-pub struct Habits { lines: Vec<str> }
-pub fn read_habits(text: str) -> Habits { Habits { lines: [] } }
-pub fn Habits.text(h: Habits) -> str { "" }
-pub fn Habits.saw(mut h: Habits, words: str, wall: u64) {}
-/// Something to offer at this hour, said once and not again for a while when refused.
-pub fn Habits.offer(mut h: Habits, wall: u64) -> Option<Question> { .None }
+/// Text from the old system: no control characters, so it cannot add a line to a job, and not too long.
+fn moving_one_line(s: str, most: u64) -> str {
+    let out = ""
+    for c in s.chars() {
+        if out.len() + 4 > most { break }
+        out.push(if c >= 32 && c != 127 { char_text(c) } else { " " })
+    }
+    out.trim()
+}
+
+pub fn read_finds(json_lines: str) -> Vec<Find> {
+    let out: Vec<Find> = []
+    for l in json_lines.split("\n") {
+        if out.len() >= MOVING_FINDS { break }
+        if read_find(l) is .Some(f) { out.push(f.clone()) }
+    }
+    out
+}

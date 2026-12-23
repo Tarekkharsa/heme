@@ -1,0 +1,908 @@
+/// The web in a pane: a page that a computer with a browser lends, which a person and an agent use
+/// together. web.blood reads and draws the page; this has the keys, the circle and the agent.
+///
+/// The person comes first. Whatever they do in the pane takes control back at once. An agent takes one
+/// step at a time, says which, and what can't be taken back waits for a yes that only this device's own
+/// keys or screen can give.
+///
+/// Nothing here runs by the clock while nothing happens. After each answer one question stays open, which
+/// the browser answers when the page looks different.
+namespace heme
+
+const WEB_DEED: str = "open-web"
+/// A key nobody used for this long is worth nothing.
+const WEB_AGE: u64 = 1_800_000
+/// How long the answer to a step may take, and a step may wait for a key.
+const WEB_STEP: u64 = 45_000
+const WEB_KEY: u64 = 20_000
+const WEB_AGENT: u64 = 24
+/// Questions of other devices that this one works on.
+const WEB_LENT: u64 = 6
+
+@derive(Copy, Eq)
+enum WebLine { Page, Address, Wish }
+
+@derive(Copy, Eq)
+enum WebDrive { Person, Thinking, Acting, Asking }
+
+/// A step on its way. `job` is the helper's here, or `link` the circle's question and `n` its number.
+struct WebOut { id: u64, link: u64, n: u64, step: WebStep, until: u64 }
+/// A question of another device that has no answer yet.
+struct WebOpen { peer: str, id: u64, n: u64, watch: bool, job: u64 }
+
+pub struct Web {
+    /// Who lends the browser: a device, or this one.
+    to: str, view: WebView, page: bool, at: str
+    line: str, back: u64, typing: WebLine
+    queue: Vec<WebStep>, out: Vec<WebOut>, ids: u64
+    why: str, answer: str
+    /// No open question before this, after one that failed.
+    later: u64, fails: u64
+    key: Option<ShelfLock>, key_at: u64, since: u64
+    /// Where a finger went down, and the last row it was on.
+    press: Option<(u64, u64, u64)>, dragged: bool
+    drive: WebDrive, goal: str, trail: Vec<str>, left: u64, think: u64, held: Option<WebStep>, needs: str
+    given: Vec<ShelfLock>, opens: Vec<WebOpen>, noted: str
+}
+
+pub fn Web.new() -> Web {
+    Web {
+        to: "", view: web_none(), page: false, at: "", line: "", back: 0, typing: .Page, queue: [], out: [], ids: 0, why: "", answer: "", later: 0, fails: 0
+        key: .None, key_at: 0, since: 0, press: .None, dragged: false
+        drive: .Person, goal: "", trail: [], left: 0, think: 0, held: .None, needs: "", given: [], opens: [], noted: ""
+    }
+}
+
+// Who lends
+
+/// The device whose browser is used: this one if it has one, else one that a person allowed.
+fn Desk.web_lender(d: Desk) -> Option<str> {
+    if d.powers & WEB_LEND != 0 { return .Some(d.far_id()) }
+    let any = ""
+    for h in d.far.hands.hosts {
+        if hands_find_offer(h.offers, WEB_DEED) is .None { continue }
+        for p in d.link.peers() { if p.id == h.id && p.here {
+            // The one that has the page already goes on.
+            if h.id == d.web.to { return .Some(h.id.clone()) }
+            if any == "" { any = h.id.clone() }
+        } }
+    }
+    if any == "" { .None } else { .Some(any) }
+}
+
+fn Desk.web_none_here(d: Desk) -> str {
+    for p in d.link.peers() { if p.here && p.powers & WEB_LEND != 0 { return "${p.name} has a browser to lend. There say: hands on. Then here: use ${p.name}" } }
+    "None of your devices here lends a browser. On a computer with Chrome, start Heme with --web."
+}
+
+/// Opens the pane, and an address in it when there is one.
+pub fn Desk.web_open(mut d: Desk, address: str) {
+    // What is typed here from another device would act on pages where this person may be signed in.
+    if d.only_here() { return }
+    let .Some(to) = d.web_lender() else {
+        d.glass.answer = [Line { text: d.web_none_here(), tone: 6 }]
+        return
+    }
+    d.web_use(to)
+    d.over = .Web
+    d.stale = true
+    d.web.press = .None
+    if address != "" { d.web_go(address) } else if !d.web.page { d.web_edit(.Address) }
+}
+
+fn Desk.web_use(mut d: Desk, to: str) {
+    if d.web.to == to { return }
+    let given = std.mem.replace(mut d.web.given, [])
+    let opens = std.mem.replace(mut d.web.opens, [])
+    let ids = d.web.ids
+    d.web = Web.new()
+    d.web.to = to.clone()
+    d.web.ids = ids
+    d.web.given = move given
+    d.web.opens = move opens
+}
+
+/// A line at the prompt, before it is taken for a wish: "web WORDS" and "open example.com here".
+pub fn Desk.web_hears(mut d: Desk, line: str) -> bool {
+    let .Some(to) = web_wish(line) else { return false }
+    d.web_open(to)
+    true
+}
+
+pub fn Desk.web_choices(d: Desk, q: str, mut out: Vec<Choice>) {
+    if fuzzy(q, "web page") { out.push(Choice { name: "web page", hint: "browser", run: "web" }) }
+    if web_address(d.query) != "" { out.push(Choice { name: "open ${d.query.trim()} here", hint: "browser", run: "web ${d.query.trim()}" }) }
+}
+
+pub fn Desk.web_action(mut d: Desk, run: str) -> bool {
+    if run != "web" && !run.starts_with("web ") { return false }
+    d.web_open(web_wish(run) ?? "")
+    true
+}
+
+// Steps
+
+fn Desk.web_go(mut d: Desk, address: str) {
+    d.web.at = address.clone()
+    d.web.typing = .Page
+    d.web.line = ""
+    d.web_step(web_step("open", address))
+}
+
+/// A step of the person. What an agent wanted is forgotten.
+fn Desk.web_step(mut d: Desk, move s: WebStep) {
+    d.web_take()
+    d.web.why = ""
+    d.web.answer = ""
+    if !d.web.page && s.does != "open" && s.does != "stop" { return }
+    let n = d.web.queue.len()
+    if n > 0 {
+        // Typing and scrolling are faster than any page. What waits goes as one.
+        let same = d.web.queue[n - 1].does == s.does
+        if same && s.does == "type" && d.web.queue[n - 1].text.len() < 1000 {
+            d.web.queue[n - 1].text.push(s.text)
+            return
+        }
+        if same && s.does == "scroll" {
+            d.web.queue[n - 1].by += s.by
+            return
+        }
+        if n >= 64 { return }
+    }
+    d.web.queue.push(move s)
+}
+
+fn Desk.web_working(d: Desk) -> bool {
+    for o in d.web.out { if o.step.wait == 0 { return true } }
+    false
+}
+
+/// Sends a step to whoever has the browser. False while that needs a key that isn't there yet.
+fn Desk.web_send(mut d: Desk, step: WebStep) -> bool {
+    let r = d.web_page()
+    let id = d.web.ids + 1
+    let until = d.now + if step.wait != 0 { step.wait * 1000 + 20_000 } else { WEB_STEP }
+    if d.web.to == d.far_id() {
+        d.web.ids = id
+        d.web.out.push(WebOut { id, link: 0, n: 0, step: step.clone(), until })
+        d.far_job(if step.wait != 0 { .WebWatch } else { .Web }, "web", far_bytes(step.json("here", r.w, r.h)), "", 0, id, "")
+        return true
+    }
+    let n: u64 = 0
+    let key = ZERO
+    if d.web.key is .Some(l) {
+        n = l.last + 1
+        key = l.key
+    }
+    if n == 0 { return false }
+    d.web.ids = id
+    d.web.key = .Some(ShelfLock { peer: d.web.to.clone(), key, who: ZERO, last: n, until: 0 })
+    let sealed = shelf_seal(key, false, d.link.id(), d.web.to, n, std.bytes.of_str(step.json("", r.w, r.h)))
+    let link = d.link.ask(d.web.to, "web", "$n\n$sealed")
+    d.web.out.push(WebOut { id, link, n, step: step.clone(), until })
+    true
+}
+
+/// An answer: to a step, or to the question that waits for a change.
+fn Desk.web_in(mut d: Desk, id: u64, ok: bool, text: str) {
+    let at = d.web.out.len()
+    for i in 0..d.web.out.len() { if d.web.out[i].id == id { at = i } }
+    if at == d.web.out.len() { return }
+    let .Some(o) = (try d.web.out.remove(at)).ok() else { return }
+    let watch = o.step.wait != 0
+    let read = web_read(text)
+    let v = web_none()
+    if move read is .Some(r) { v = move r } else { v.why = if text == "" || ok { "The browser gave no answer that makes sense." } else { nook_short(text, 200) } }
+    if ok && v.same {
+        // One that says so at once, though it was told to wait, isn't asked again at once.
+        if watch && d.now + WEB_WATCH * 1000 + 15_000 < o.until { d.web.later = d.now + 5000 }
+        return
+    }
+    if !ok || v.w == 0 {
+        d.stale = true
+        if v.gone {
+            d.web.page = false
+            d.web.view = web_none()
+            d.web.queue = []
+            d.web.why = "The page was put away. Enter opens it again."
+            d.web_quit()
+            return
+        }
+        if watch {
+            // The next one waits longer each time, so that something broken isn't asked again and again.
+            d.web.fails += 1
+            d.web.later = d.now + (5000u64 << smaller(d.web.fails, 6))
+            return
+        }
+        if o.step.does == "stop" { return }
+        d.web.why = v.why.clone()
+        if o.step.careful && d.web.drive == .Acting { d.web_next(o.step, v.why) }
+        return
+    }
+    // What an agent was shown stays as it is until its next step, and so do the numbers in it.
+    if watch && (v.stamp <= d.web.view.stamp || d.web_driven()) { return }
+    d.stale = true
+    d.web.fails = 0
+    d.web.later = 0
+    d.web.page = true
+    if v.url != "" { d.web.at = v.url.clone() }
+    let stopped = v.stopped.clone()
+    let why = v.why.clone()
+    d.web.view = move v
+    if watch { return }
+    d.web.why = why.clone()
+    if !o.step.careful || d.web.drive != .Acting { return }
+    if stopped != "" { d.web_ask(o.step, stopped) } else { d.web_next(o.step, why) }
+}
+
+pub fn Desk.web_done(mut d: Desk, j: FarJob, ok: bool, text: str) {
+    if j.peer == "" { d.web_in(j.deed, ok, text) } else { d.web_reply(j.id, ok, text) }
+}
+
+// The agent
+
+/// Whether an agent uses the page now.
+fn Desk.web_driven(d: Desk) -> bool { d.web.drive != .Person }
+
+/// Ends what the agent does, without a word.
+fn Desk.web_quit(mut d: Desk) {
+    d.web.drive = .Person
+    d.web.think = 0
+    d.web.held = .None
+    d.web.queue.retain { s => !s.careful }
+    d.far.panels.retain { p => p.kind != .Web }
+}
+
+/// The person has control again.
+pub fn Desk.web_take(mut d: Desk) {
+    if !d.web_driven() { return }
+    d.web_quit()
+    d.web.answer = ""
+    d.stale = true
+}
+
+/// Asks the agent for something on this page.
+fn Desk.web_ask_agent(mut d: Desk, goal: str) {
+    d.web_take()
+    d.web.why = ""
+    d.web.answer = ""
+    if d.brain() is .None {
+        d.web.why = "No device of yours here has a model that could do that."
+        return
+    }
+    d.web.goal = clipped(goal, 1000)
+    d.web.trail = []
+    d.web.left = WEB_AGENT
+    d.far_note("an agent uses the page on ${web_site(d.web.view.url)}", false)
+    d.web_think()
+}
+
+fn Desk.web_think(mut d: Desk) {
+    d.stale = true
+    d.web.held = .None
+    if d.web.left == 0 {
+        d.web_says_last("I took many steps and am not done. Ask me to go on, or do the rest yourself.")
+        return
+    }
+    d.web.left -= 1
+    d.web.drive = .Thinking
+    let id = d.next_id_of()
+    d.web.think = id
+    if !d.think(Asker { kind: .Web, id, peer: "" }, web_prompt(d.web.goal, d.web.view, d.web.trail)) { d.web_says_last("The model is gone.") }
+}
+
+fn Desk.web_says_last(mut d: Desk, text: str) {
+    d.web_quit()
+    d.web.answer = clipped(text, 1500)
+    d.stale = true
+}
+
+/// A model said what to do next. "" when it failed.
+pub fn Desk.web_meant(mut d: Desk, id: u64, reply: str) {
+    if d.web.drive != .Thinking || id != d.web.think { return }
+    if reply == "" {
+        d.web_says_last("The model didn't answer.")
+        return
+    }
+    let (says, s) = web_says(reply, d.web.view.stamp)
+    match says {
+        .Done | .Ask => d.web_says_last(s.text)
+        .Unclear => {
+            d.web.trail.push("your last line was none of the forms above")
+            d.web_think()
+        }
+        .Step => {
+            if s.does == "scroll" {
+                let r = d.web_page()
+                s.x = r.w / 2
+                s.y = r.h / 2
+                s.by = less(r.h, 2).to_i64()
+                if reply.trim().starts_with("UP") || reply.trim().starts_with("up") { s.by = 0 - s.by }
+            }
+            if s.id != 0 && d.web.view.thing(s.id) is .None {
+                d.web.trail.push("there is nothing with number ${s.id}")
+                d.web_think()
+                return
+            }
+            // A site the person named is one they want to go to.
+            if s.does == "open" && web_named(d.web.goal, web_site(s.text)) { s.may.push("leave ${web_site(s.text)}") }
+            if d.web.view.thing(s.id) is .Some(t) { if t.to != "" && web_named(d.web.goal, t.to) { s.may.push("leave ${t.to}") } }
+            d.web_act(s)
+        }
+    }
+}
+
+/// Takes a step of the agent, or asks the person first.
+fn Desk.web_act(mut d: Desk, s: WebStep) {
+    let needs = web_needs(d.web.view, s, d.web.goal)
+    if needs != "" {
+        d.web_ask(s, needs)
+        return
+    }
+    d.web.drive = .Acting
+    d.web.held = .Some(s.clone())
+    d.web.queue.push(s.clone())
+    d.stale = true
+}
+
+/// The card that only a person at this device can answer.
+fn Desk.web_ask(mut d: Desk, s: WebStep, needs: str) {
+    // A yes to exactly this was given, and it was held back all the same: once is enough.
+    if s.may.contains(needs) || s.may.len() >= 6 {
+        d.web_next(s, "the browser didn't let that through")
+        return
+    }
+    d.web.drive = .Asking
+    d.web.held = .Some(s.clone())
+    d.web.needs = needs.clone()
+    d.far_panel(Panel { kind: .Web, who: "", name: "", id: d.web.think, text: "", at: d.now, skip: 0, deed: .None })
+}
+
+/// The words of that card. What the page wrote stands on lines of its own.
+pub fn Desk.web_panel(d: Desk, w: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    let .Some(s) = d.web.held else { return rows }
+    let (does, label) = web_tells(d.web.view, s)
+    far_add(mut rows, w, "The agent wants to")
+    for q in apart(does, label) { far_add(mut rows, w, q) }
+    rows.push("")
+    let (why, site) = web_reason(d.web.needs)
+    if site == "" { far_add(mut rows, w, why) } else { for q in apart(why, site) { far_add(mut rows, w, q) } }
+    far_add(mut rows, w, "The page is on")
+    far_add(mut rows, w, own_line(web_site(d.web.view.url)))
+    rows
+}
+
+pub fn Desk.web_asking(d: Desk, id: u64) -> bool { d.web.drive == .Asking && d.web.think == id }
+
+pub fn Desk.web_yes(mut d: Desk) {
+    let held = std.mem.replace(mut d.web.held, .None)
+    if d.web.drive != .Asking { return }
+    let .Some(s) = held else { return }
+    // Never the words that go in: they may be a secret.
+    d.far_note("allowed the agent on ${web_site(d.web.view.url)}: ${s.does}, ${d.web.needs}", false)
+    s.may.push(d.web.needs.clone())
+    d.web_act(s)
+}
+
+pub fn Desk.web_no(mut d: Desk) {
+    if d.web.drive == .Asking { d.web_says_last("All right, I leave it.") }
+}
+
+/// A step was taken. The next question tells the model how it went.
+fn Desk.web_next(mut d: Desk, s: WebStep, why: str) {
+    let (does, label) = web_tells(d.web.view, s)
+    d.web.trail.push(if why != "" { "$does$label: that didn't work, $why" } else { "$does$label: done" })
+    d.web_think()
+}
+
+// The pane
+
+/// Rows of the bars above and below the page: a thumb needs more than a mouse.
+fn Desk.web_bar(d: Desk) -> u64 { if d.narrow() && d.grid.h >= 24 { 3 } else { 1 } }
+
+/// The pane has the screen to itself, apart from the top row, because a page needs every column.
+fn Desk.web_frame(d: Desk) -> Rect { if d.tiny() { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } } else { Rect { x: 0, y: 1, w: d.grid.w, h: d.grid.h - 1 } } }
+
+/// Where the page is.
+fn Desk.web_page(d: Desk) -> Rect {
+    let r = d.web_frame()
+    let bar = d.web_bar()
+    Rect { x: r.x, y: r.y + bar, w: larger(smaller(r.w, WEB_MOST_W), 16), h: larger(smaller(less(r.h, 2 * bar), WEB_MOST_H), 4) }
+}
+
+/// The buttons of the bars, as (place, what it does, label, whether it does anything now).
+fn Desk.web_buttons(d: Desk) -> Vec<(Rect, str, str, bool)> {
+    let out: Vec<(Rect, str, str, bool)> = []
+    let r = d.web_frame()
+    let bar = d.web_bar()
+    let v = d.web.view.clone()
+    let each: u64 = if bar > 1 { 5 } else { 3 }
+    let x = r.x
+    if r.w >= 30 {
+        for (run, label, on) in [("back", "‹", v.back), ("forward", "›", v.forward), ("reload", "↻", d.web.page)] {
+            out.push((Rect { x, y: r.y, w: each, h: bar }, run.clone(), label.clone(), on))
+            x += each
+        }
+    }
+    out.push((Rect { x: r.x + r.w - each, y: r.y, w: each, h: bar }, "close", "×", true))
+    out.push((Rect { x, y: r.y, w: less(r.w, x - r.x + each), h: bar }, "address", "", true))
+    let low = r.y + less(r.h, bar)
+    let end = r.x + r.w
+    let last: Vec<(str, str)> = if d.web_driven() { [("take", "Esc take control")] } else if d.web.typing == .Wish { [("cancel", "Esc cancel")] } else { [("stop", if r.w >= 60 { "^Q stop" } else { "stop" }), ("agent", if r.w >= 60 { "^G ask the agent" } else { "ask agent" })] }
+    for (run, label) in last {
+        if run == "agent" && (d.brain() is .None || !d.web.page) || run == "stop" && !d.web.page { continue }
+        let w = columns(label) + 2
+        if end < r.x + w + 8 { break }
+        end -= w
+        out.push((Rect { x: end, y: low, w, h: bar }, run.clone(), label.clone(), true))
+        end = less(end, 1)
+    }
+    out
+}
+
+/// Who has control, and what happens. The colour says it too.
+fn Desk.web_state(d: Desk) -> (str, u32) {
+    match d.web.drive {
+        .Thinking => return ("The agent has control: it reads", 2)
+        .Acting => {
+            if d.web.held is .Some(s) {
+                let (does, label) = web_tells(d.web.view, s)
+                return ("The agent has control: $does${plain_line(label)}", 2)
+            }
+        }
+        .Asking => return ("The agent waits for you", 6)
+        .Person => {}
+    }
+    if d.web.why != "" { return (d.web.why.clone(), 6) }
+    if d.web.view.note != "" { return ("The page asked: ${plain_line(d.web.view.note)}", 6) }
+    if d.web_working() || d.web.queue.len() > 0 || d.web.view.busy { return ("Loading …", 1) }
+    ("You have control${if d.web.to == d.far_id() || d.web.to == "" { "" } else { ", on ${plain_line(d.peer_name(d.web.to))}" }}", 3)
+}
+
+pub fn Desk.draw_web(mut d: Desk, t: Theme) {
+    let r = d.web_frame()
+    let a = d.web_page()
+    let bar = d.web_bar()
+    let v = d.web.view.clone()
+    d.grid.fill(r, 32, t.fg, t.panel)
+    if v.rows.len() > 0 { v.draw(mut d.grid, a, t) }
+    else {
+        let words = if d.web.why != "" { d.web.why } else if d.web_working() || d.web.queue.len() > 0 { "Loading …" } else { "Type an address, or words to look for." }
+        let y = a.y + a.h / 3
+        for l in wrap(words, less(a.w, 6)) {
+            if y < a.y + a.h { let _ = d.grid.text(a.x + less(a.w, columns(l)) / 2, y, l, t.dim, t.panel, a.w) }
+            y += 1
+        }
+    }
+    let mid = bar / 2
+    let low = r.y + less(r.h, bar)
+    d.grid.fill(Rect { x: r.x, y: r.y, w: r.w, h: bar }, 32, t.fg, t.bg)
+    d.grid.fill(Rect { x: r.x, y: low, w: r.w, h: bar }, 32, t.fg, t.bg)
+    let end = r.x + r.w
+    for (b, run, label, on) in d.web_buttons() {
+        if run == "address" {
+            let w = less(b.w, 2)
+            if d.web.typing == .Address { d.grid.prompt(b.x + 1, b.y + mid, w, "", d.web.line, d.web.back, t.fg, t.hot, t.bg, true) }
+            else {
+                let _ = d.grid.text(b.x + 1, b.y + mid, nook_short(plain_line(d.web.at), w), t.fg, t.bg, w)
+                let name = plain_line(v.title)
+                let used = columns(d.web.at) + 3
+                if name != "" && used + 8 < w { let _ = d.grid.text(b.x + 1 + used, b.y + mid, nook_short(name, w - used), t.dim, t.bg, w - used) }
+            }
+            continue
+        }
+        let own = b.y == low
+        if own { end = smaller(end, b.x) }
+        let bg = if run == "take" { t.hot } else if own { t.line } else { t.bg }
+        let fg = if run == "take" { t.panel } else if on { t.fg } else { t.line }
+        d.grid.fill(b, 32, fg, bg)
+        let _ = d.grid.text(b.x + less(b.w, columns(label)) / 2, b.y + mid, label, fg, bg, b.w)
+    }
+    let room = less(end, r.x + 2)
+    if d.web.typing == .Wish { d.grid.prompt(r.x + 1, low + mid, room, "agent › ", d.web.line, d.web.back, t.fg, t.hot, t.bg, true) }
+    else {
+        let (words, kind) = d.web_state()
+        // Who has control stands first, so on a small screen the end goes.
+        let seen = nook_safe(words)
+        if columns(seen) > room { seen = "${seen[0..fit_head(seen, less(room, 1))]}…" }
+        let _ = d.grid.text(r.x + 1, low + mid, seen, tone(t, kind), t.bg, room)
+    }
+    if d.web.answer == "" { return }
+    // What the agent says was made from a stranger's page, so it is marked and stands apart.
+    let rows: Vec<str> = []
+    for l in d.web.answer.lines() { far_add(mut rows, less(a.w, 4), plain_line(l)) }
+    let h = smaller(rows.len() + 2, a.h)
+    let box = Rect { x: a.x, y: a.y + a.h - h, w: a.w, h }
+    d.grid.frame(box, "the agent, after reading this page", t.warn, t.warn, t.panel)
+    for k in 0..less(h, 2) { let _ = d.grid.text(box.x + 2, box.y + 1 + k, rows[k], t.fg, t.panel, less(box.w, 4)) }
+}
+
+fn Desk.web_edit(mut d: Desk, what: WebLine) {
+    d.web_take()
+    d.web.typing = what
+    d.web.line = ""
+    d.web.back = 0
+    d.web.answer = ""
+    d.stale = true
+}
+
+/// What a button does.
+fn Desk.web_run(mut d: Desk, run: str) {
+    if run == "close" {
+        d.web_take()
+        d.over = .None
+    }
+    else if run == "take" { d.web_take() }
+    else if run == "cancel" { d.web.typing = .Page }
+    else if d.only_here() {}
+    else if run == "address" { d.web_edit(.Address) }
+    else if run == "agent" { if d.web.page { d.web_edit(.Wish) } }
+    else if run == "stop" { d.web_stop() }
+    else if d.web.page { d.web_step(web_step(run, "")) }
+}
+
+/// Closes the page and forgets it, here and at the browser.
+fn Desk.web_stop(mut d: Desk) {
+    d.web_take()
+    if d.web.page { let _ = d.web_send(web_step("stop", "")) }
+    d.web.page = false
+    d.web.view = web_none()
+    d.web.queue = []
+    d.web.at = ""
+    d.web.typing = .Page
+    d.over = .None
+    d.stale = true
+}
+
+fn Desk.web_scroll(mut d: Desk, by: i64) {
+    let r = d.web_page()
+    let s = web_step("scroll", "")
+    s.by = by
+    s.x = r.w / 2
+    s.y = r.h / 2
+    d.web_step(s)
+}
+
+/// A key while the pane is open. What isn't for the pane goes to the page.
+pub fn Desk.web_key(mut d: Desk, code: u32, mods: u32) {
+    d.stale = true
+    if code == ESC {
+        if d.web_driven() { d.web_take() }
+        else if d.web.answer != "" { d.web.answer = "" }
+        else if d.web.typing != .Page && d.web.page { d.web.typing = .Page }
+        else { d.over = .None }
+        return
+    }
+    let r = d.web_page()
+    let page = less(r.h, 2).to_i64()
+    let types = d.web.typing == .Page && d.web.view.types()
+    let move_: i64 = if d.web.typing != .Page { 0 } else if code == PGUP { 0 - page } else if code == PGDN { page } else if types { 0 } else if code == UP { -2 } else if code == DOWN { 2 } else if code == HOME { -2000 } else if code == END { 2000 } else { 0 }
+    if move_ != 0 {
+        d.web_scroll(move_)
+        return
+    }
+    if d.only_here() { return }
+    if mods & (CTRL | ALT) != 0 {
+        let c = typed_char(code)
+        if c == 'l' { d.web_edit(.Address) }
+        else if c == 'g' { d.web_run("agent") }
+        else if c == 'q' { d.web_run("stop") }
+        else if c == 'r' { d.web_run("reload") }
+        else if code == LEFT { d.web_run("back") }
+        else if code == RIGHT { d.web_run("forward") }
+        return
+    }
+    if d.web.typing != .Page {
+        if code != ENTER {
+            let _ = line_key(mut d.web.line, mut d.web.back, code, 2000)
+            return
+        }
+        let said = d.web.line.trim()
+        if said == "" { return }
+        if d.web.typing == .Wish {
+            d.web.typing = .Page
+            d.web.line = ""
+            d.web_ask_agent(said)
+            return
+        }
+        let to = web_address(said)
+        d.web_go(if to != "" { to } else { web_search(said) })
+        return
+    }
+    if !d.web.page {
+        // Nothing is there that keys could go to.
+        if code == ENTER && d.web.at != "" { d.web_go(d.web.at.clone()) }
+        else if typed_char(code) != 0 {
+            d.web_edit(.Address)
+            let _ = line_key(mut d.web.line, mut d.web.back, code, 2000)
+        }
+        return
+    }
+    let name = if code == ENTER { "enter" } else if code == TAB { "tab" } else if code == BACK { "back" } else if code == DELETE { "delete" } else if code == LEFT { "left" } else if code == RIGHT { "right" } else if code == UP { "up" } else if code == DOWN { "down" } else if code == HOME { "home" } else if code == END { "end" } else { "" }
+    if name != "" {
+        let s = web_step("key", name)
+        s.shift = mods & SHIFT != 0
+        d.web_step(s)
+        return
+    }
+    let c = typed_char(code)
+    if c != 0 { d.web_step(web_step("type", char_text(c))) }
+}
+
+/// A finger or the mouse while the pane is open: a tap presses, a drag moves the page.
+pub fn Desk.web_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    let a = d.web_page()
+    if kind == 0 {
+        d.web.press = .Some((x, y, y))
+        d.web.dragged = false
+        // The touch itself is what takes control back.
+        if d.web_driven() { d.web_take() }
+        return
+    }
+    let .Some(p) = d.web.press else { return }
+    if inside(a, p.0, p.1) && y != p.2 && (d.web.dragged || y + 1 < p.1 || y > p.1 + 1) {
+        let by = p.2.to_i64() - y.to_i64()
+        d.web.dragged = true
+        d.web.press = .Some((p.0, p.1, y))
+        d.web_scroll(by)
+    }
+    if kind != 2 { return }
+    d.web.press = .None
+    if d.web.dragged || less(x, p.0) + less(p.0, x) > 3 { return }
+    for (b, run, _, on) in d.web_buttons() { if inside(b, p.0, p.1) {
+        if run == "address" && d.web.typing == .Address { d.web.back = prompt_tap(b.x + 1, less(b.w, 2), "", d.web.line, d.web.back, p.0) } else if on { d.web_run(run) }
+        return
+    } }
+    if d.web.answer != "" {
+        d.web.answer = ""
+        return
+    }
+    if !inside(a, p.0, p.1) || !d.web.page || d.only_here() { return }
+    d.web.typing = .Page
+    let s = web_step("click", "")
+    s.x = p.0 - a.x
+    s.y = p.1 - a.y
+    s.stamp = d.web.view.stamp
+    d.web_step(s)
+}
+
+// The key between the two devices
+
+/// Asks for a key by the way deeds go, once in a while and not twice at the same time.
+fn Desk.web_want(mut d: Desk) {
+    if d.now < d.web.key_at { return }
+    d.web.key_at = d.now + 6000
+    d.far.hands.want(Deed { to: d.web.to.clone(), name: WEB_DEED.clone(), args: [] }, false, d.now)
+}
+
+/// The deed's result: the key, or why there is none.
+pub fn Desk.web_got(mut d: Desk, from_: str, ok: bool, text: str) {
+    if from_ != d.web.to { return }
+    d.web.key_at = 0
+    d.web.key = .None
+    if ok && text.len() == 64 {
+        let key = ZERO
+        let raw = std.bytes.of_str(text)
+        for i in 0u64..32 {
+            let v: u32 = 0
+            for c in raw[i * 2..i * 2 + 2] { v = v * 16 + if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { return } }
+            key[i] = v.to_u8()
+        }
+        d.web.key = .Some(ShelfLock { peer: from_.clone(), key, who: ZERO, last: 0, until: 0 })
+        return
+    }
+    d.web_lost(nook_short(text, 160))
+}
+
+/// Nothing that waits will get through.
+fn Desk.web_lost(mut d: Desk, why: str) {
+    d.web.queue = []
+    d.web.since = 0
+    if d.web_driven() { d.web_quit() }
+    d.web.why = why.clone()
+    d.stale = true
+}
+
+/// An answer of the circle. True when it was for the pane. Only what opens with the key is believed.
+pub fn Desk.web_answered(mut d: Desk, link: u64, status: u32, text: str) -> bool {
+    let at = d.web.out.len()
+    for i in 0..d.web.out.len() { if d.web.out[i].link == link && link != 0 { at = i } }
+    if at == d.web.out.len() { return false }
+    let id = d.web.out[at].id
+    let n = d.web.out[at].n
+    if status == 0 && text == "key" {
+        // The computer started anew, or the key grew old: another one, and the step again.
+        let .Some(o) = (try d.web.out.remove(at)).ok() else { return true }
+        if d.web.key is .Some(l) { if l.last <= n + 8 { d.web.key = .None } }
+        if o.step.wait == 0 && o.step.does != "stop" {
+            let all: Vec<WebStep> = [o.step.clone()]
+            for s in d.web.queue { all.push(s.clone()) }
+            d.web.queue = move all
+        }
+        return true
+    }
+    if status != 0 { if d.web.key is .Some(l) { if shelf_unseal(l.key, true, d.web.to, d.link.id(), n, text) is .Some(raw) {
+        if raw.len() > 0 {
+            d.web_in(id, raw[0] == 1, std.text.from_utf8_lossy(raw.view_range(1, raw.len())))
+            return true
+        }
+    } } }
+    d.web_in(id, false, "${d.peer_name(d.web.to)} didn't answer.")
+    true
+}
+
+// At the computer that lends
+
+fn Desk.web_allows(d: Desk, peer: str) -> Option<[u8; 32]> {
+    if !d.far.hands.on || d.powers & WEB_LEND == 0 { return .None }
+    let i = d.far.hands.trusted_at(peer)?
+    if d.far.hands.trusted[i].level == .None { .None } else { .Some(d.far.hands.trusted[i].key) }
+}
+
+/// Hands says that this is really that device and that a person allowed it. The key travels as the
+/// deed's result, which only that device can open.
+pub fn Desk.web_give(mut d: Desk, peer: str, deed: u64) {
+    let .Some(who) = d.web_allows(peer) else {
+        d.far.hands.finished(deed, false, "no browser is lent here", d.now)
+        return
+    }
+    let key = d.far.hands.draw()
+    d.web.given.retain { l => l.peer != peer }
+    d.web.opens.retain { o => o.peer != peer }
+    d.web.given.push(ShelfLock { peer: peer.clone(), key, who, last: 0, until: d.now + WEB_AGE })
+    d.far.hands.finished(deed, true, hex(key, 32), d.now)
+}
+
+/// A question of kind "web".
+pub fn Desk.web_asked(mut d: Desk, from_: str, id: u64, text: str) {
+    let nl = text.find("\n") ?? 0
+    let n = std.num.parse_u64(text[0..nl]) ?? 0
+    let who = d.web_allows(from_)
+    for i in 0..d.web.given.len() {
+        let l = d.web.given[i]
+        if l.peer != from_ || d.now >= l.until { continue }
+        let .Some(key) = who else { break }
+        if !hands_same(key, l.who) { break }
+        // An old number is a question that somebody plays again.
+        if n <= l.last || n > 0xFFFF_FFFF { return }
+        let .Some(raw) = shelf_unseal(l.key, false, from_, d.link.id(), n, text[nl..].trim()) else { break }
+        d.web.given[i].last = n
+        d.web.given[i].until = d.now + WEB_AGE
+        d.web_lend(from_, id, n, std.text.from_utf8_lossy(raw.view_of()))
+        return
+    }
+    // Says nothing about who is allowed. A device that is gets a new key and asks again.
+    d.link.answer(from_, id, 0, "key")
+}
+
+fn Desk.web_lend(mut d: Desk, from_: str, id: u64, n: u64, text: str) {
+    let job = d.far.next
+    d.web.opens.push(WebOpen { peer: from_.clone(), id, n, watch: false, job })
+    let .Some((s, w, h)) = web_read_step(text) else {
+        d.web_reply(job, false, shelf_why("the question makes no sense"))
+        return
+    }
+    let watch = s.wait != 0
+    let old: Vec<u64> = []
+    let busy: u64 = 0
+    for o in d.web.opens {
+        if o.job == job { continue }
+        // Only the newest question of a device waits for a change.
+        if watch && o.watch && o.peer == from_ { old.push(o.job) } else { busy += 1 }
+    }
+    for j in old {
+        d.web_reply(j, true, "{\"same\":true}")
+        d.far_end_job(j)
+    }
+    if busy >= WEB_LENT {
+        d.web_reply(job, false, shelf_why("The browser is busy with your other devices."))
+        return
+    }
+    for o in mut d.web.opens { if o.job == job { o.watch = watch } }
+    if s.does == "open" {
+        let note = "${d.peer_name(from_)} opened ${web_site(s.text)} in the browser here"
+        if note != d.web.noted { d.far_note(note, false) }
+        d.web.noted = move note
+    }
+    // The page belongs to the device that asked, whatever it says about itself.
+    d.far_job(if watch { .WebWatch } else { .Web }, "web", far_bytes(s.json(from_, w, h)), from_, 0, id, "")
+}
+
+fn Desk.web_reply(mut d: Desk, job: u64, ok: bool, text: str) {
+    let at = d.web.opens.len()
+    for i in 0..d.web.opens.len() { if d.web.opens[i].job == job { at = i } }
+    if at == d.web.opens.len() { return }
+    let .Some(o) = (try d.web.opens.remove(at)).ok() else { return }
+    for l in d.web.given {
+        if l.peer != o.peer { continue }
+        let big = text.len() > WEB_MOST
+        let b = std.bytes.Bytes.new()
+        b.push_byte(if ok && !big { 1 } else { 0 })
+        b.push_str(if big { shelf_why("That page is too much for one answer.") } else if !ok && !text.starts_with("{") { shelf_why(nook_short(text, 160)) } else { text })
+        d.link.answer(o.peer, o.id, 200, shelf_seal(l.key, true, d.link.id(), o.peer, o.n, b.view_of()))
+        return
+    }
+}
+
+/// Closes the page of whoever may not use the browser any more, at once.
+fn Desk.web_guard(mut d: Desk) {
+    let gone: Vec<str> = []
+    for l in d.web.given {
+        let good = false
+        if d.web_allows(l.peer) is .Some(key) { good = hands_same(key, l.who) && d.now < l.until }
+        if !good { gone.push(l.peer.clone()) }
+    }
+    for g in gone { d.web_shut(g) }
+}
+
+fn Desk.web_shut(mut d: Desk, peer: str) {
+    let jobs: Vec<u64> = []
+    for o in d.web.opens { if o.peer == peer { jobs.push(o.job) } }
+    for j in jobs { d.far_end_job(j) }
+    d.web.given.retain { l => l.peer != peer }
+    d.web.opens.retain { o => o.peer != peer }
+    d.far_job(.Web, "web", far_bytes(web_step("stop", "").json(peer, 16, 4)), "", 0, 0, "")
+}
+
+/// "stop" ends this too: what an agent does here, and what other devices do with the browser here.
+pub fn Desk.web_halt(mut d: Desk) {
+    d.web_take()
+    d.web.queue = []
+    let peers: Vec<str> = []
+    for l in d.web.given { peers.push(l.peer.clone()) }
+    for p in peers { d.web_shut(p) }
+}
+
+/// Everything here that happens by itself.
+pub fn Desk.web_tick(mut d: Desk) {
+    if d.web.given.len() > 0 { d.web_guard() }
+    // Without a companion nothing else says what this computer offers.
+    if d.powers & WEB_LEND != 0 && d.powers & (FAR_HANDS | SETTLE_LOOK) == 0 && d.far.hands.offers.len() == 0 { d.far_offers("") }
+    if d.web.to == "" { return }
+    let seen = d.over == .Web
+    // Control is always in sight: an agent doesn't go on behind other things.
+    if !seen { d.web_take() }
+    let late: Vec<u64> = []
+    for o in d.web.out { if d.now >= o.until { late.push(o.id) } }
+    for id in late { d.web_in(id, false, "The browser didn't answer.") }
+    if d.web_working() { return }
+    if d.web.queue.len() == 0 {
+        if !seen || !d.web.page { return }
+        let r = d.web_page()
+        if d.web.view.w != r.w || d.web.view.h != r.h {
+            // The screen has another size now. A view of an agent's page stays one.
+            let s = web_step("view", "")
+            s.careful = d.web_driven()
+            if d.web.drive == .Thinking { return }
+            d.web.queue.push(move s)
+        }
+        else {
+            if d.web.out.len() > 0 || d.now < d.web.later || d.web_driven() { return }
+            if d.web.key is .None && d.web.to != d.far_id() { return }
+            let s = web_step("view", "")
+            s.wait = WEB_WATCH
+            s.stamp = d.web.view.stamp
+            let _ = d.web_send(s)
+            return
+        }
+    }
+    let next = d.web.queue[0].clone()
+    if d.web_send(next) {
+        d.web.queue.drop_front(1)
+        d.web.since = 0
+        d.stale = true
+        return
+    }
+    if d.web.since == 0 { d.web.since = d.now }
+    if d.now >= d.web.since + WEB_KEY { d.web_lost("${d.peer_name(d.web.to)} doesn't lend its browser to this device now. There say: hands on") } else { d.web_want() }
+}
+
+/// Shortens `least` to when something here runs out. Answers come as events of their own.
+pub fn Desk.web_rest(d: Desk, mut least: u64) {
+    for l in d.web.given { until(mut least, l.until, d.now) }
+    for o in d.web.out { until(mut least, o.until, d.now) }
+    if d.web.later != 0 && d.over == .Web { until(mut least, d.web.later, d.now) }
+    // A step waits for the key.
+    if d.web.queue.len() > 0 && !d.web_working() { until(mut least, d.now + 500, d.now) }
+}

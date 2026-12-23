@@ -1,0 +1,1531 @@
+/// Reaching files where they lie. A `Nook` is the panel that looks at another device's shelves; a
+/// `NookDoor` stands at the device that has them. Both are pure: they say what to ask or to do,
+/// and take what came back. docs/DESIGN.md has the questions, docs/BRING.md the answers.
+///
+/// The looking end, for the desk:
+///   let x = Nook.new()
+///   x.set_peers(peers, now)       at every change of the circle: who offers shelves, who is awake
+///   x.go_to(peer_id, now)         opens at one device; without it the panel lists them
+///   x.key / x.point / x.wheel     what the person does. False: the panel has no use for it
+///   x.tick(now)                   true when the picture changed
+///   while x.next_ask() is .Some(a) { x.asked(a.tag, link.ask(a.to, "shelf", a.text), now) }
+///   x.answered(id, status, text, now)     for every LinkEvent.Answer; false when it wasn't ours
+///   x.settle(mut store, wall)     after a tick: writes what the person kept, marked as from outside
+///   x.draw(mut grid, area, theme, focused)   inside a frame. Small areas get the form for a watch
+///
+/// The door, at the device with the files:
+///   d.receive(from, name, id, text, allowed, now)   for every LinkEvent.Ask of kind "shelf".
+///                                 `allowed` is what hands says of that device, asked every time
+///   while d.next_job() is .Some(j) { start the helper "shelf" with j.1 and remember j.0 }
+///   d.finished(job, ok, output, now)
+///   while d.next_reply() is .Some(r) { link.answer(r.to, r.id, r.status, r.text) }
+///   d.take_notes()                lines for the ledger: who looked at what
+///   d.shut(from) or d.shut("")    when a device, or every device, loses its permission
+///   d.tick(now)
+///
+/// A device can look at its own shelves: hand asks to its own id straight to its door.
+namespace heme
+
+/// Text that can be kept, and how much of a file is ever held.
+const NOOK_KEEP: u64 = 1_048_576
+/// The most of anything else, so that it still fits as base64.
+const NOOK_KEEP_RAW: u64 = 786_432
+/// 48 KB are 64 KB as base64, far below what one answer may carry, so a lost one costs little.
+const NOOK_PIECE: u64 = 49_152
+const NOOK_WINDOW: u64 = 3
+const NOOK_ROWS: u64 = 4000
+const NOOK_PATIENCE: u64 = 20_000
+const NOOK_FRESH: u64 = 15_000
+const NOOK_MEMOS: u64 = 32
+const NOOK_MEMO_BYTES: u64 = 1_048_576
+/// What an answer's status means. 0 is the circle's own word for a question that got lost.
+const NOOK_YES: u32 = 1
+const NOOK_NO: u32 = 2
+
+pub struct NookPeer { id: str, name: str, here: bool }
+
+@derive(Copy, Eq)
+pub enum NookPlace { Peers, Shelves, Folder, Found, Page }
+
+@derive(Copy, Eq)
+enum NookWhat { Shelves, List, Find, Read, Picture }
+
+/// `name` is a path for things that were found. `size` and `at` (seconds since 1970) are only what
+/// the other device said.
+pub struct NookItem { name: str, dir: bool, size: u64, at: u64 }
+
+/// A question on its way. `id` is the circle's number for it, once it has been sent.
+pub struct NookAsk { tag: u64, to: str, text: str, what: NookWhat, shelf: str, path: str, from_: u64, id: u64, out: bool, until: u64 }
+
+struct NookList {
+    items: Vec<NookItem>, next: u64 = 0, total: u64 = 0, hidden: u64 = 0, more: bool = false, stamp: str = "", loaded: bool = false
+    /// When it was answered, and whether that was lately enough.
+    at: u64 = 0, fresh: bool = false
+    pick: u64 = 0, top: u64 = 0
+    /// Words instead of a list, and whether to stop asking until the person wants to.
+    why: str = "", halt: bool = false, tries: u64 = 0, again: u64 = 0, turns: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum NookKind { Unknown, Text, Picture, Other }
+
+/// The open file. `bytes` is everything from its start without a gap; pieces that came early wait.
+struct NookPage {
+    name: str = "", path: str = "", size: u64 = 0, at: u64 = 0, kind: NookKind = .Unknown
+    stamp: str = "", sum: str = "", bytes: Vec<u8>, early: Vec<(u64, Vec<u8>)>
+    /// Wrapped for `wrapped` columns, from the first `read` bytes.
+    rows: Vec<str>, wrapped: u64 = 0, read: u64 = 0, top: u64 = 0
+    pw: u64 = 0, ph: u64 = 0, dots: Vec<u32>, asked_w: u64 = 0, asked_h: u64 = 0
+    keep: bool = false, why: str = "", halt: bool = false, tries: u64 = 0, again: u64 = 0, turns: u64 = 0
+}
+
+/// An answer worth remembering. The oldest go first.
+struct NookMemo { to: str, key: str, text: str, at: u64 }
+
+pub struct NookKept { name: str, text: str, note: str }
+
+@derive(Copy, Eq)
+enum NookTap { Row(u64), Crumb(u64), Back, Open, Find, Keep, Again }
+
+@derive(Copy)
+struct NookHit { r: Rect, tap: NookTap }
+
+pub struct Nook {
+    peers: Vec<NookPeer>, peer: str, shelf: str, path: str
+    /// What is being searched for, or "" in a folder. `typed` while it is written.
+    words: str, typing: bool, typed: str, typed_back: u64
+    list: NookList, open: bool, page: NookPage
+    /// The entry to stand on when the list arrives.
+    came: str
+    asks: Vec<NookAsk>, tag: u64, memos: Vec<NookMemo>, kept: Vec<NookKept>
+    said: str, said_until: u64, now: u64, dirty: bool
+    /// Rows are twice as high, for fingers. Set by whoever knows the body.
+    touch: bool
+    hits: Vec<NookHit>, view_w: u64, view_h: u64, list_h: u64
+    held: Option<(u64, u64, u64)>, dragged: bool
+}
+
+fn nook_list() -> NookList { NookList { items: [] } }
+fn nook_page() -> NookPage { NookPage { bytes: [], early: [], rows: [], dots: [] } }
+
+pub fn Nook.new() -> Nook {
+    Nook {
+        peers: [], peer: "", shelf: "", path: "", words: "", typing: false, typed: "", typed_back: 0, list: nook_list(), open: false, page: nook_page(), came: ""
+        asks: [], tag: 0, memos: [], kept: [], said: "", said_until: 0, now: 0, dirty: true, touch: false
+        hits: [], view_w: 0, view_h: 0, list_h: 10, held: .None, dragged: false
+    }
+}
+
+pub fn Nook.place(x: Nook) -> NookPlace {
+    if x.peer == "" { .Peers } else if x.open { .Page } else if x.shelf == "" { .Shelves } else if x.words != "" { .Found } else { .Folder }
+}
+
+// ---- Safe words
+
+fn nook_unseen(c: u32) -> bool {
+    c >= 0x200B && c <= 0x200F || c >= 0x2028 && c <= 0x202E || c >= 0x2060 && c <= 0x206F || c == 0xFEFF || c == 0xAD || c == 0x61C || c == 0x115F || c == 0x1160 || c == 0x3164 || c >= 0xFFF9 && c <= 0xFFFB || c >= 0xE0000
+}
+
+/// Foreign text for the screen: what moves the cursor becomes a space, and what is invisible or
+/// turns the direction of writing becomes a dot, so that a name can't pretend to be another.
+pub fn nook_safe(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c < 32 || c >= 127 && c < 160 { out.push(" ") }
+        else if nook_unseen(c) { out.push("·") }
+        else { out.push(std.text.from_scalar(c)) }
+    }
+    out
+}
+
+/// The same in at most `max` columns. The middle goes, because the end says what kind it is.
+pub fn nook_short(s: str, max: u64) -> str {
+    let clean = nook_safe(s)
+    if max == 0 { return "" }
+    if columns(clean) <= max { return clean }
+    let tail = if max > 12 { max / 3 } else { 0 }
+    "${clean[0..fit_head(clean, max - tail - 1)]}…${clean[fit_tail(clean, tail)..clean.len()]}"
+}
+
+pub fn nook_size(n: u64) -> str {
+    if n < 1024 { return "$n B" }
+    let unit: u64 = 1024
+    for name in ["KB", "MB", "GB", "TB"] {
+        if n / unit < 1024 || name == "TB" {
+            let whole = n / unit
+            return if whole < 10 { "$whole.${n % unit * 10 / unit} $name" } else { "$whole $name" }
+        }
+        unit *= 1024
+    }
+    ""
+}
+
+/// 2026-03-09 from seconds since 1970, or "" when no calendar would have it.
+pub fn nook_day(at: u64) -> str {
+    if at == 0 || at > 253_402_300_799 { return "" }
+    // Days from a year that starts in March, so that the odd day is the last one.
+    let z = at / 86400 + 719_468
+    let era = z / 146_097
+    let doe = z % 146_097
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400 + (if m < 3 { 1 } else { 0 })
+    "$y-${two(m)}-${two(d)}"
+}
+
+fn nook_ends(name: str, ends: Vec<str>) -> bool {
+    let low = std.text.ascii_lower_str(name)
+    for e in ends { if low.ends_with(e) { return true } }
+    false
+}
+fn nook_is_picture(name: str) -> bool { nook_ends(name, [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]) }
+
+/// The last part of a path.
+fn nook_leaf(path: str) -> str {
+    let p = path.split("/")
+    p[p.len() - 1].clone()
+}
+fn nook_join(a: str, b: str) -> str { if a == "" { b.clone() } else { "$a/$b" } }
+
+/// Whether a name from a peer is one part of a path, so that it can only lead further in.
+fn nook_is_name(s: str) -> bool {
+    if s == "" || s.len() > 1024 || s.starts_with(".") { return false }
+    for c in s.chars() { if c < 32 || c == '/' || c >= 127 && c < 160 { return false } }
+    true
+}
+fn nook_is_path(s: str) -> bool {
+    if s.len() > 4096 { return false }
+    for p in s.split("/") { if !nook_is_name(p) { return false } }
+    true
+}
+
+/// Text from the start of a file, or nothing when it isn't text. A letter that is cut at the end
+/// is left out unless this is the whole file.
+fn nook_text(raw: [u8], whole: bool) -> Option<str> {
+    let high: u64 = 0
+    for c in raw {
+        if c < 32 && c != '\n' && c != '\r' && c != '\t' && c != 12 || c == 127 { return .None }
+        if c >= 128 { high += 1 }
+    }
+    if high == 0 { return (try std.text.from_utf8_slice(raw)).ok() }
+    for cut in 0u64..4 {
+        if cut > 0 && whole || cut > raw.len() { break }
+        if (try std.text.from_utf8_slice(raw[..raw.len() - cut])).ok() is .Some(t) { return .Some(t) }
+    }
+    // An old text in one of the Western alphabets has few high letters. Anything else is no text.
+    if high * 4 < raw.len() { .Some(std.text.from_windows_1252(raw)) } else { .None }
+}
+
+// ---- Questions and answers as JSON
+
+fn nook_question(what: NookWhat, shelf: str, path: str, from_: u64, w: u64, h: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    let one = match what { .Shelves => "shelves", .List => "list", .Find => "find", .Read => "read", .Picture => "picture" }
+    b.push_str("{\"do\":\"$one\"")
+    if what != .Shelves {
+        b.push_str(",\"shelf\":")
+        std.json.push_str(mut b, shelf)
+        b.push_str(if what == .Find { ",\"words\":" } else { ",\"path\":" })
+        std.json.push_str(mut b, path)
+    }
+    match what {
+        .List => b.push_str(",\"from\":$from_")
+        .Read => b.push_str(",\"at\":$from_,\"n\":$w")
+        .Picture => b.push_str(",\"w\":$w,\"h\":$h")
+        _ => {}
+    }
+    b.push_str("}")
+    b.to_str() ?? ""
+}
+
+fn nook_why(text: str) -> str {
+    let why = try { std.json.Cursor.new(text).str_or("why", "")? } catch { std.json.Bad { .. } => "" }
+    nook_short(why.trim(), 160)
+}
+
+struct NookListed { items: Vec<NookItem>, next: u64, total: u64, hidden: u64, more: bool, stamp: str }
+
+/// Reads what `list` and `find` answer. Entries that make no sense are left out; an answer to
+/// another question is no answer.
+fn nook_read_list(text: str, what: NookWhat, path: str, from_: u64) -> Option<NookListed> {
+    try {
+        let c = std.json.Cursor.new(text)
+        if c.str_or(if what == .Find { "words" } else { "path" }, "?")? != path { return .None }
+        if what == .List && c.u64_or("from", 1)? != from_ { return .None }
+        let out = NookListed { items: [], next: 0, total: 0, hidden: 0, more: false, stamp: "" }
+        out.next = c.u64_or("next", 0)?
+        out.total = c.u64_or("total", 0)?
+        out.hidden = c.u64_or("hidden", 0)?
+        out.more = c.bool_or("more", false)? || c.bool_or("cut", false)?
+        out.stamp = c.str_or("stamp", "")?
+        // Going on must lead forward, or it would never end.
+        if out.next > 0 && out.next <= from_ || out.stamp.len() > 200 { return .None }
+        let list = c.field("items")?
+        while list.next_elem()? is .Some(e) {
+            if out.items.len() >= 1000 { break }
+            let name = e.str_or(if what == .Find { "path" } else { "name" }, "")?
+            if what == .Find && !nook_is_path(name) || what == .List && !nook_is_name(name) { continue }
+            out.items.push(NookItem { name: move name, dir: e.bool_or("dir", false)?, size: e.u64_or("size", 0)?, at: e.u64_or("at", 0)? })
+        }
+        .Some(out)
+    } catch { std.json.Bad { .. } => .None }
+}
+
+fn nook_read_shelves(text: str) -> Option<NookListed> {
+    try {
+        let out = NookListed { items: [], next: 0, total: 0, hidden: 0, more: false, stamp: "" }
+        let list = std.json.Cursor.new(text).field("shelves")?
+        while list.next_elem()? is .Some(e) {
+            let name = e.str_or("name", "")?
+            if out.items.len() >= 100 || name.trim() == "" || name.len() > 400 { continue }
+            // `size` says whether the folder is there now.
+            out.items.push(NookItem { name: move name, dir: true, size: if e.bool_or("here", true)? { 1 } else { 0 }, at: 0 })
+        }
+        out.total = out.items.len()
+        .Some(out)
+    } catch { std.json.Bad { .. } => .None }
+}
+
+struct NookPiece { size: u64, stamp: str, sum: str, data: Vec<u8> }
+
+/// Reads a piece and checks that it is exactly the one asked for.
+fn nook_read_piece(text: str, path: str, at: u64, n: u64) -> Option<NookPiece> {
+    try {
+        let c = std.json.Cursor.new(text)
+        if c.str_or("path", "?")? != path || c.u64_or("at", at + 1)? != at { return .None }
+        let size = c.field("size")?.as_u64()?
+        let stamp = c.field("stamp")?.as_str()?
+        let sum = c.str_or("sum", "")?
+        let data = decode64(c.field("data")?.as_str()?)?
+        if at > size || stamp == "" || stamp.len() > 200 || sum.len() > 64 { return .None }
+        let want = if size - at < n { size - at } else { n }
+        if data.len() != want { return .None }
+        .Some(NookPiece { size, stamp, sum, data: move data })
+    } catch { std.json.Bad { .. } => .None }
+}
+
+fn nook_hex(raw: [u8], at: u64) -> Option<u32> {
+    let v: u32 = 0
+    for c in raw[at..at + 6] {
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }
+        v = v << 4 | d.to_u32()
+    }
+    .Some(v)
+}
+
+struct NookDots { w: u64, h: u64, dots: Vec<u32> }
+
+fn nook_read_picture(text: str, path: str, most_w: u64, most_h: u64) -> Option<NookDots> {
+    try {
+        let c = std.json.Cursor.new(text)
+        if c.str_or("path", "?")? != path { return .None }
+        let w = c.field("w")?.as_u64()?
+        let h = c.field("h")?.as_u64()?
+        if w == 0 || h == 0 || w > most_w || h > most_h { return .None }
+        let out = NookDots { w, h, dots: [] }
+        let rows = c.field("rows")?
+        while rows.next_elem()? is .Some(e) {
+            let row = e.as_str()?
+            if row.len() != w * 6 || out.dots.len() >= w * h { return .None }
+            for x in 0..w { out.dots.push(nook_hex(row, x * 6)?) }
+        }
+        if out.dots.len() != w * h { return .None }
+        .Some(out)
+    } catch { std.json.Bad { .. } => .None }
+}
+
+// ---- Asking
+
+fn Nook.peer_at(x: Nook, id: str) -> Option<u64> {
+    for i in 0..x.peers.len() { if x.peers[i].id == id { return .Some(i) } }
+    .None
+}
+fn Nook.awake(x: Nook) -> bool { if x.peer_at(x.peer) is .Some(i) { x.peers[i].here } else { false } }
+fn Nook.peer_name(x: Nook) -> str { if x.peer_at(x.peer) is .Some(i) { nook_short(x.peers[i].name, 24) } else { "that device" } }
+
+/// Who offers shelves, and who is awake. What was under way at one that fell asleep goes on from
+/// there when it is back.
+pub fn Nook.set_peers(mut x: Nook, peers: Vec<NookPeer>, now: u64) {
+    if now > x.now { x.now = now }
+    let was = x.awake()
+    x.peers = peers.clone()
+    x.dirty = true
+    for i in 0..x.memos.len() {
+        let k = x.memos.len() - 1 - i
+        if x.peer_at(x.memos[k].to) is .None { let _ = try x.memos.remove(k) }
+    }
+    if x.peer == "" {
+        x.clamp()
+        return
+    }
+    let is = x.awake()
+    if was && !is { x.asks = [] }
+    if is && !was { x.retry() }
+    x.think()
+}
+
+/// Forgets what went wrong and asks again.
+fn Nook.retry(mut x: Nook) {
+    x.list.halt = false
+    x.list.tries = 0
+    x.list.again = 0
+    x.list.why = ""
+    x.list.fresh = false
+    x.page.halt = false
+    x.page.tries = 0
+    x.page.again = 0
+    x.page.turns = 0
+    x.page.why = ""
+    if x.page.dots.len() == 0 { x.page.asked_w = 0 }
+    x.asks = []
+    x.dirty = true
+}
+
+pub fn Nook.next_ask(mut x: Nook) -> Option<NookAsk> {
+    for a in mut x.asks {
+        if a.out { continue }
+        a.out = true
+        return .Some(a.clone())
+    }
+    .None
+}
+
+/// The circle's number for the question `tag`, which its answer will carry.
+pub fn Nook.asked(mut x: Nook, tag: u64, id: u64, now: u64) {
+    if now > x.now { x.now = now }
+    for a in mut x.asks {
+        if a.tag == tag {
+            a.id = id
+            a.until = x.now + NOOK_PATIENCE
+        }
+    }
+}
+
+fn Nook.put_ask(mut x: Nook, what: NookWhat, path: str, from_: u64, w: u64, h: u64) {
+    x.tag += 1
+    x.asks.push(NookAsk {
+        tag: x.tag, to: x.peer.clone(), text: nook_question(what, x.shelf, path, from_, w, h), what, shelf: x.shelf.clone(), path: path.clone(), from_, id: 0, out: false
+        until: x.now + NOOK_PATIENCE
+    })
+}
+
+fn Nook.asking(x: Nook, what: NookWhat, from_: u64) -> bool {
+    for a in x.asks { if a.what == what && a.from_ == from_ { return true } }
+    false
+}
+
+/// What the list in front of the person comes from.
+fn Nook.source(x: Nook) -> NookWhat { if x.shelf == "" { .Shelves } else if x.words != "" { .Find } else { .List } }
+fn Nook.subject(x: Nook) -> str { if x.words != "" { x.words.clone() } else { x.path.clone() } }
+
+/// Asks for whatever is missing from what the person looks at. Everything that changes ends here,
+/// so a question that gets lost is simply still missing.
+fn Nook.think(mut x: Nook) {
+    if x.peer == "" || !x.awake() { return }
+    if x.open {
+        x.think_page()
+        return
+    }
+    if x.list.halt || x.list.again > x.now || x.asks.len() > 0 { return }
+    let what = x.source()
+    let about = x.subject()
+    if !x.list.loaded || !x.list.fresh { x.put_ask(what, about, 0, 0, 0) }
+    else if x.list.next > 0 && x.list.items.len() < NOOK_ROWS && x.list.top + 3 * x.list_h > x.list.items.len() { x.put_ask(.List, about, x.list.next, 0, 0) }
+}
+
+/// How much of the file is wanted now.
+fn Nook.goal(x: Nook) -> u64 {
+    if x.page.stamp == "" { return 1 }
+    if x.page.keep { return x.page.size }
+    if x.page.kind != .Text { return 0 }
+    let have = x.page.bytes.len()
+    // What has come has to be laid out before anyone knows whether it is enough.
+    if x.page.read != have || x.page.rows.len() > x.page.top + 4 * x.view_h { return have }
+    let most = if x.page.size < NOOK_KEEP { x.page.size } else { NOOK_KEEP }
+    if have + 2 * NOOK_PIECE < most { have + 2 * NOOK_PIECE } else { most }
+}
+
+fn Nook.think_page(mut x: Nook) {
+    if x.page.halt || x.page.again > x.now { return }
+    let path = x.page.path.clone()
+    if x.page.kind == .Picture && x.view_w > 0 && x.view_h > 0 {
+        let w = if x.view_w > 160 { 160 } else { x.view_w }
+        let h = if x.view_h > 80 { 160 } else { x.view_h * 2 }
+        if (x.page.asked_w != w || x.page.asked_h != h) && !x.asking(.Picture, 0) {
+            x.page.asked_w = w
+            x.page.asked_h = h
+            if x.recall(nook_key(.Picture, x.shelf, path, w * 1000 + h)) is .Some(m) {
+                if nook_read_picture(m.text, path, w, h) is .Some(d) {
+                    x.page.show(d)
+                    x.dirty = true
+                }
+            }
+            else { x.put_ask(.Picture, path, 0, w, h) }
+        }
+    }
+    if x.page.kind == .Picture && !x.page.keep { return }
+    let goal = x.goal()
+    let at = x.page.bytes.len()
+    let out: u64 = 0
+    for a in x.asks { if a.what == .Read { out += 1 } }
+    while at < goal && out < NOOK_WINDOW {
+        let here = x.asking(.Read, at)
+        for e in x.page.early { if e.0 == at { here = true } }
+        if !here {
+            x.put_ask(.Read, path, at, NOOK_PIECE, 0)
+            out += 1
+        }
+        // The first piece says how large the file is.
+        if x.page.stamp == "" { return }
+        at += NOOK_PIECE
+    }
+}
+
+fn NookPage.show(mut p: NookPage, d: NookDots) {
+    p.pw = d.w
+    p.ph = d.h
+    p.dots = d.dots.clone()
+}
+
+fn nook_key(what: NookWhat, shelf: str, path: str, from_: u64) -> str {
+    let k: u64 = match what { .Shelves => 0, .List => 1, .Find => 2, .Read => 3, .Picture => 4 }
+    "$k $from_ ${shelf.len()} $shelf$path"
+}
+
+fn Nook.recall(x: Nook, key: str) -> Option<NookMemo> {
+    for m in x.memos { if m.to == x.peer && m.key == key { return .Some(m.clone()) } }
+    .None
+}
+fn Nook.remember(mut x: Nook, key: str, text: str) {
+    let to = x.peer.clone()
+    x.memos.retain { m => m.to != to || m.key != key }
+    if text.len() > NOOK_MEMO_BYTES / 4 { return }
+    x.memos.push(NookMemo { to, key: key.clone(), text: text.clone(), at: x.now })
+    let sum: u64 = 0
+    for m in x.memos { sum += m.text.len() + m.key.len() }
+    while x.memos.len() > NOOK_MEMOS || sum > NOOK_MEMO_BYTES {
+        sum = less(sum, x.memos[0].text.len() + x.memos[0].key.len())
+        x.memos.drop_front(1)
+    }
+}
+
+/// An answer from the circle. False when the question wasn't ours, or is no longer of interest.
+pub fn Nook.answered(mut x: Nook, id: u64, status: u32, text: str, now: u64) -> bool {
+    if now > x.now { x.now = now }
+    let at = x.asks.len()
+    for i in 0..x.asks.len() { if x.asks[i].out && x.asks[i].id == id && id != 0 { at = i } }
+    if at == x.asks.len() { return false }
+    let .Some(a) = (try x.asks.remove(at)).ok() else { return false }
+    x.dirty = true
+    if status == 0 { x.lost(a) }
+    else if status != NOOK_YES {
+        let why = nook_why(text)
+        x.refused(a, if why == "" { "${x.peer_name()} said no." } else { nook_sentence(why) })
+    }
+    else if a.what == .Read { x.take_piece(a, text) }
+    else if a.what == .Picture {
+        let w = x.page.asked_w
+        let h = x.page.asked_h
+        if nook_read_picture(text, a.path, w, h) is .Some(d) {
+            x.page.show(d)
+            x.remember(nook_key(.Picture, a.shelf, a.path, w * 1000 + h), text)
+        }
+        else { x.refused(a, "The picture makes no sense.") }
+    }
+    else { x.take_list(a, text) }
+    x.think()
+    true
+}
+
+fn nook_sentence(s: str) -> str {
+    let out = s.clone()
+    if s.byte(0) >= 'a' && s.byte(0) <= 'z' { out = "${std.text.ascii_upper_str(s[0..1].clone())}${s[1..].clone()}" }
+    if !out.ends_with(".") { out.push(".") }
+    out
+}
+
+/// Nothing came back. Tries again a few times, each time after a longer while.
+fn Nook.lost(mut x: Nook, a: NookAsk) {
+    if a.what == .Picture {
+        x.page.asked_w = 0
+        x.page.asked_h = 0
+    }
+    let tries = if x.open { x.page.tries } else { x.list.tries } + 1
+    let halt = tries > 3
+    let again = x.now + (1000 << (if tries > 4 { 4 } else { tries }))
+    let why = if halt { "${x.peer_name()} doesn't answer. Press r to try again." } else { "" }
+    if x.open {
+        x.page.tries = tries
+        x.page.halt = halt
+        x.page.again = again
+        x.page.why = why
+    } else {
+        x.list.tries = tries
+        x.list.halt = halt
+        x.list.again = again
+        x.list.why = why
+    }
+}
+
+/// The other device answered, with a reason instead.
+fn Nook.refused(mut x: Nook, a: NookAsk, why: str) {
+    if a.what == .Picture {
+        // It can still be kept.
+        x.page.kind = .Other
+        x.page.why = why.clone()
+        return
+    }
+    if x.open {
+        x.page.keep = false
+        x.page.halt = true
+        x.page.why = why.clone()
+    } else {
+        x.list = NookList { items: [], loaded: true, halt: true, why: why.clone() }
+        let to = x.peer.clone()
+        let key = nook_key(a.what, a.shelf, a.path, 0)
+        x.memos.retain { m => m.to != to || m.key != key }
+    }
+}
+
+fn Nook.take_list(mut x: Nook, a: NookAsk, text: str) {
+    let read = if a.what == .Shelves { nook_read_shelves(text) } else { nook_read_list(text, a.what, a.path, a.from_) }
+    let .Some(l) = read else {
+        x.refused(a, "The answer makes no sense.")
+        return
+    }
+    if a.from_ == 0 { x.remember(nook_key(a.what, a.shelf, a.path, 0), text) }
+    x.fill(l, a.from_, x.now)
+}
+
+fn Nook.fill(mut x: Nook, l: NookListed, from_: u64, at: u64) {
+    x.list.tries = 0
+    x.list.why = ""
+    if from_ > 0 {
+        // The folder changed between two pages, so places in it have shifted.
+        if l.stamp != x.list.stamp && x.list.turns < 3 {
+            x.list.turns += 1
+            x.list.fresh = false
+            return
+        }
+        for i in l.items { if x.list.items.len() < NOOK_ROWS { x.list.items.push(i.clone()) } }
+    } else {
+        let on = if x.came != "" { x.came.clone() } else if x.list.pick < x.list.items.len() { x.list.items[x.list.pick].name.clone() } else { "" }
+        x.list.items = l.items.clone()
+        for i in 0..l.items.len() { if l.items[i].name == on { x.list.pick = i } }
+        x.came = ""
+        x.list.loaded = true
+        x.list.at = at
+        x.list.fresh = x.now - at < NOOK_FRESH
+        x.list.stamp = l.stamp.clone()
+        x.list.total = l.total
+        x.list.hidden = l.hidden
+    }
+    x.list.next = l.next
+    x.list.more = l.more
+    x.clamp()
+}
+
+/// Starts the open file over, because what is here belongs to an older version of it.
+fn NookPage.restart(mut p: NookPage) {
+    p.bytes = []
+    p.early = []
+    p.stamp = ""
+    p.sum = ""
+    p.read = 0
+    p.wrapped = 0
+    p.turns += 1
+}
+
+fn Nook.take_piece(mut x: Nook, a: NookAsk, text: str) {
+    if !x.open || a.path != x.page.path { return }
+    let .Some(p) = nook_read_piece(text, a.path, a.from_, NOOK_PIECE) else {
+        x.refused(a, "The answer makes no sense.")
+        return
+    }
+    x.page.tries = 0
+    if x.page.stamp != "" && (p.stamp != x.page.stamp || p.size != x.page.size) {
+        if x.page.turns >= 3 {
+            x.refused(a, "The file keeps changing. Try again later.")
+            return
+        }
+        x.page.restart()
+        x.asks.retain { q => q.what != .Read }
+        // The start of the new version is as good as any.
+        if a.from_ != 0 { return }
+    }
+    if x.page.stamp == "" {
+        if a.from_ != 0 { return }
+        x.page.stamp = p.stamp.clone()
+        x.page.size = p.size
+        if x.page.kind == .Unknown { x.page.kind = if nook_text(p.data, p.data.len() == p.size) is .Some(_) { .Text } else { .Other } }
+        x.remember(nook_key(.Read, a.shelf, a.path, 0), text)
+        if x.page.keep && !x.may_keep() { return }
+    }
+    if a.from_ + p.data.len() == p.size { x.page.sum = p.sum.clone() }
+    if a.from_ < x.page.bytes.len() || a.from_ > NOOK_KEEP { return }
+    for e in x.page.early { if e.0 == a.from_ { return } }
+    x.page.early.push((a.from_, p.data.clone()))
+    let more = true
+    while more {
+        more = false
+        for i in 0..x.page.early.len() {
+            if x.page.early[i].0 != x.page.bytes.len() || x.page.early[i].1.len() == 0 { continue }
+            if (try x.page.early.remove(i)).ok() is .Some(e) { x.page.bytes.append_copy(e.1) }
+            more = true
+            break
+        }
+    }
+    if x.page.bytes.len() < x.page.size { return }
+    x.page.early = []
+    // The whole file is here. What it adds up to was worked out where it lies.
+    if hex(std.crypto.sha256(x.page.bytes), 32) != x.page.sum {
+        if x.page.turns < 3 { x.page.restart() }
+        else { x.refused(a, "The file arrives damaged each time.") }
+        return
+    }
+    if x.page.keep { x.finish_keep() }
+}
+
+// ---- Keeping
+
+fn Nook.tell(mut x: Nook, s: str) {
+    x.said = s.clone()
+    x.said_until = x.now + 5000
+    x.dirty = true
+}
+
+/// Whether the open file isn't too large to keep. Says so when it is.
+fn Nook.may_keep(mut x: Nook) -> bool {
+    let most = if x.page.kind == .Text { NOOK_KEEP } else { NOOK_KEEP_RAW }
+    if x.page.size <= most { return true }
+    x.page.keep = false
+    x.tell("Too large to keep: ${nook_size(x.page.size)}, and ${nook_size(most)} is the most. It stays on ${x.peer_name()}.")
+    false
+}
+
+/// Copies the open file, or the chosen one, into this device's own files.
+pub fn Nook.keep(mut x: Nook) {
+    if !x.open { x.enter() }
+    if !x.open || x.page.keep { return }
+    if x.page.stamp != "" && !x.may_keep() { return }
+    x.page.keep = true
+    x.page.halt = false
+    x.dirty = true
+    if x.page.stamp != "" && x.page.bytes.len() == x.page.size { x.finish_keep() }
+    else {
+        if !x.awake() { x.tell("${x.peer_name()} is asleep. It will be kept when it is back.") }
+        x.think()
+    }
+}
+
+fn Nook.finish_keep(mut x: Nook) {
+    x.page.keep = false
+    let note = "kept from ${nook_short(x.shelf, 40)} on ${x.peer_name()}"
+    let raw: [u8] = x.page.bytes
+    // Files here are text. Anything else is kept as base64, like engines are.
+    let text: Option<str> = if x.page.kind == .Picture { .None } else { nook_text(raw, true) }
+    if text is .Some(t) { x.kept.push(NookKept { name: x.page.name.clone(), text: t, note }) }
+    else if raw.len() <= NOOK_KEEP_RAW { x.kept.push(NookKept { name: "${x.page.name}.base64", text: std.enc.base64_str(raw, .Standard), note }) }
+}
+
+/// A path for a foreign name: no spaces, nothing hidden or invisible, and short.
+pub fn nook_path(name: str) -> str {
+    let out = ""
+    for c in name.chars() {
+        let one = if c <= 32 || c == '/' || c == '\\' || c >= 127 && c < 160 || nook_unseen(c) { "-" } else { std.text.from_scalar(c) }
+        if out == "" && (one == "." || one == "-") || one == "-" && out.ends_with("-") { continue }
+        out.push(one)
+    }
+    if out == "" { out = "file" }
+    if out.len() > 80 {
+        let dot = std.text.rfind(out, ".") ?? out.len()
+        let tail = if out.len() - dot <= 16 { out[dot..].clone() } else { "" }
+        out = "${out[..out.floor_char_boundary(80 - tail.len())]}$tail"
+    }
+    "kept/$out"
+}
+
+/// Writes what was kept, and answers how many files that made. They count as text from outside.
+pub fn Nook.settle(mut x: Nook, mut s: Store, wall: u64) -> u64 {
+    let n: u64 = 0
+    for k in std.mem.replace(mut x.kept, []) {
+        let base = nook_path(k.name)
+        let path = base.clone()
+        let there = false
+        for i in 2u64..1000 {
+            let .Some(f) = file_at(s.files, path) else { break }
+            there = f.text == k.text
+            if there { break }
+            // Before the ending, so that it still says what kind of file it is.
+            let dot = std.text.rfind(base, ".") ?? base.len()
+            path = "${base[..dot]}-$i${base[dot..]}"
+        }
+        if there {
+            x.tell("You have it already, at $path.")
+            continue
+        }
+        s.record(wall, "you", .Write, path, .Some(File { path: path.clone(), text: k.text.clone(), foreign: true }), k.note)
+        x.tell("Kept at $path.")
+        n += 1
+    }
+    n
+}
+
+// ---- Moving about
+
+fn Nook.count(x: Nook) -> u64 { if x.peer == "" { x.peers.len() } else { x.list.items.len() } }
+
+fn Nook.clamp(mut x: Nook) {
+    let n = x.count()
+    if x.list.pick >= n { x.list.pick = less(n, 1) }
+    if x.list.pick < x.list.top { x.list.top = x.list.pick }
+    if x.list.pick >= x.list.top + x.list_h { x.list.top = x.list.pick + 1 - x.list_h }
+}
+
+pub fn Nook.go_to(mut x: Nook, peer: str, now: u64) {
+    if now > x.now { x.now = now }
+    x.peer = peer.clone()
+    x.shelf = ""
+    x.path = ""
+    x.arrive("")
+}
+
+/// Shows the list of a new place: at once when it was seen lately, and then as it is now.
+fn Nook.arrive(mut x: Nook, came: str) {
+    x.open = false
+    x.words = ""
+    x.typing = false
+    x.reload(came)
+}
+fn Nook.reload(mut x: Nook, came: str) {
+    x.dirty = true
+    x.asks = []
+    x.page = nook_page()
+    x.list = nook_list()
+    x.came = came.clone()
+    if x.peer == "" {
+        for i in 0..x.peers.len() { if x.peers[i].id == came { x.list.pick = i } }
+        x.came = ""
+        x.clamp()
+        return
+    }
+    let what = x.source()
+    let about = x.subject()
+    if x.recall(nook_key(what, x.shelf, about, 0)) is .Some(m) {
+        let l = if what == .Shelves { nook_read_shelves(m.text) } else { nook_read_list(m.text, what, about, 0) }
+        if l is .Some(v) { x.fill(v, 0, m.at) }
+    }
+    x.think()
+}
+
+/// Opens what is chosen.
+pub fn Nook.enter(mut x: Nook) {
+    if x.open || x.list.pick >= x.count() { return }
+    if x.peer == "" {
+        let id = x.peers[x.list.pick].id.clone()
+        x.go_to(id, x.now)
+        return
+    }
+    let i = x.list.items[x.list.pick].clone()
+    if x.shelf == "" {
+        x.shelf = i.name.clone()
+        x.path = ""
+        x.arrive("")
+    }
+    else if i.dir {
+        x.path = if x.words != "" { i.name.clone() } else { nook_join(x.path, i.name) }
+        x.arrive("")
+    }
+    else {
+        let path = if x.words != "" { i.name.clone() } else { nook_join(x.path, i.name) }
+        x.asks = []
+        x.open = true
+        x.dirty = true
+        let name = nook_leaf(i.name)
+        x.page = NookPage { kind: if nook_is_picture(name) { .Picture } else { .Unknown }, name, path, size: i.size, at: i.at, ..nook_page() }
+        if x.page.kind == .Unknown {
+            if x.recall(nook_key(.Read, x.shelf, x.page.path, 0)) is .Some(m) {
+                let a = NookAsk { tag: 0, to: "", text: "", what: .Read, shelf: x.shelf.clone(), path: x.page.path.clone(), from_: 0, id: 0, out: true, until: 0 }
+                x.take_piece(a, m.text)
+            }
+        }
+        x.think()
+    }
+}
+
+/// One step back. False when there is nowhere to go.
+pub fn Nook.back(mut x: Nook) -> bool {
+    x.dirty = true
+    if x.typing {
+        x.typing = false
+        return true
+    }
+    match x.place() {
+        .Peers => { return false }
+        .Page => {
+            x.open = false
+            x.asks = []
+            x.page = nook_page()
+            x.think()
+        }
+        .Found => x.arrive("")
+        .Shelves => {
+            let id = x.peer.clone()
+            x.peer = ""
+            x.arrive(id)
+        }
+        .Folder => {
+            if x.path == "" {
+                let was = x.shelf.clone()
+                x.shelf = ""
+                x.arrive(was)
+            } else {
+                let leaf = nook_leaf(x.path)
+                x.path = x.path[..less(x.path.len(), leaf.len() + 1)].clone()
+                x.arrive(leaf)
+            }
+        }
+    }
+    true
+}
+
+/// Searches the shelf for names that hold all the words.
+pub fn Nook.find(mut x: Nook, words: str) {
+    if x.peer == "" || x.shelf == "" { return }
+    x.typing = false
+    x.open = false
+    let w = words.trim()
+    // The helper gives the words back in one line, so they are asked that way.
+    x.words = w[..w.floor_char_boundary(if w.len() < 160 { w.len() } else { 160 })].clone()
+    x.reload("")
+}
+
+fn Nook.start_find(mut x: Nook) {
+    if x.shelf == "" { return }
+    x.typing = true
+    x.typed = ""
+    x.typed_back = 0
+    x.dirty = true
+}
+
+/// Moves the text by rows, or the choice by entries.
+fn Nook.move_by(mut x: Nook, down: bool, n: u64) {
+    x.dirty = true
+    if x.open {
+        x.page.top = if down { x.page.top + n } else { less(x.page.top, n) }
+        x.hold_page()
+        x.think()
+        return
+    }
+    x.list.pick = if down { x.list.pick + n } else { less(x.list.pick, n) }
+    x.clamp()
+    x.think()
+}
+/// Moves what is seen and leaves the choice where it is, unless that would go out of sight.
+fn Nook.roll(mut x: Nook, down: bool, n: u64) {
+    if x.open {
+        x.move_by(down, n)
+        return
+    }
+    x.dirty = true
+    let most = less(x.count(), x.list_h)
+    let top = if down { x.list.top + n } else { less(x.list.top, n) }
+    x.list.top = if top < most { top } else { most }
+    if x.list.pick < x.list.top { x.list.pick = x.list.top }
+    if x.list.pick >= x.list.top + x.list_h { x.list.pick = x.list.top + x.list_h - 1 }
+    x.clamp()
+    x.think()
+}
+fn Nook.hold_page(mut x: Nook) {
+    let most = less(x.page.rows.len(), x.view_h)
+    if x.page.top > most { x.page.top = most }
+}
+
+pub fn Nook.key(mut x: Nook, code: u32, mods: u32, now: u64) -> bool {
+    if now > x.now { x.now = now }
+    if x.typing {
+        x.dirty = true
+        if code == ESC { x.typing = false }
+        else if code == ENTER {
+            let w = x.typed.clone()
+            if w.trim() == "" { x.typing = false } else { x.find(w) }
+        }
+        else { return mods & (CTRL | ALT | SUPER) == 0 && line_key(mut x.typed, mut x.typed_back, code, 160) }
+        return true
+    }
+    if mods & (CTRL | ALT | SUPER) != 0 { return false }
+    let page = less(if x.open { x.view_h } else { x.list_h }, 1)
+    if code == UP { x.move_by(false, 1) }
+    else if code == DOWN { x.move_by(true, 1) }
+    else if code == PGUP { x.move_by(false, page) }
+    else if code == PGDN || code == ' ' { x.move_by(true, page) }
+    else if code == HOME { x.move_by(false, 1_000_000) }
+    else if code == END { x.move_by(true, 1_000_000) }
+    else if code == ENTER || code == RIGHT { x.enter() }
+    else if code == LEFT || code == BACK || code == ESC { return x.back() }
+    else if code == '/' || code == 'f' { x.start_find() }
+    else if code == 'k' { x.keep() }
+    else if code == 'r' {
+        x.retry()
+        x.think()
+    }
+    else { return false }
+    true
+}
+
+pub fn Nook.wheel(mut x: Nook, down: bool, now: u64) {
+    if now > x.now { x.now = now }
+    x.roll(down, 3)
+}
+
+/// A finger or the mouse: 0 down, 1 moved while down, 2 up. Moving scrolls; letting go where it
+/// went down is a tap.
+pub fn Nook.point(mut x: Nook, kind: u32, px: u64, py: u64, now: u64) -> bool {
+    if now > x.now { x.now = now }
+    if kind == 0 {
+        x.held = .Some((px, py, py))
+        x.dragged = false
+        for h in x.hits { if nook_in(h.r, px, py) { return true } }
+        return false
+    }
+    let .Some(from_) = x.held else { return false }
+    if kind == 1 {
+        let high = if x.touch && !x.open { 2 } else { 1 }
+        let gone = if py > from_.2 { py - from_.2 } else { from_.2 - py }
+        if gone < high { return x.dragged }
+        x.dragged = true
+        x.roll(py < from_.2, gone / high)
+        x.held = .Some((from_.0, from_.1, py))
+        return true
+    }
+    x.held = .None
+    if x.dragged { return true }
+    // The later things are drawn on top.
+    for i in 0..x.hits.len() {
+        let h = x.hits[x.hits.len() - 1 - i]
+        if nook_in(h.r, px, py) && nook_in(h.r, from_.0, from_.1) {
+            x.tap(h.tap)
+            return true
+        }
+    }
+    false
+}
+
+fn nook_in(r: Rect, x: u64, y: u64) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
+
+fn Nook.tap(mut x: Nook, tap: NookTap) {
+    x.dirty = true
+    match tap {
+        .Row(i) => {
+            if x.open {
+                // On a wide screen the list stays beside the file.
+                x.open = false
+                x.asks = []
+            }
+            if i < x.count() {
+                x.list.pick = i
+                x.enter()
+            }
+        }
+        .Crumb(i) => {
+            x.typing = false
+            let crumbs = x.crumbs()
+            // Never more steps than there are places above.
+            for _ in 0..crumbs.len() { if x.crumbs().len() > i + 1 { let _ = x.back() } }
+        }
+        .Back => { let _ = x.back() }
+        .Open => x.enter()
+        .Find => x.start_find()
+        .Keep => x.keep()
+        .Again => {
+            x.retry()
+            x.think()
+        }
+    }
+}
+
+/// Time passes: what never came back is asked again, and old news is refreshed. True when there is
+/// something new to draw.
+pub fn Nook.tick(mut x: Nook, now: u64) -> bool {
+    if now > x.now { x.now = now }
+    let i: u64 = 0
+    while i < x.asks.len() {
+        if x.asks[i].until > x.now {
+            i += 1
+            continue
+        }
+        if (try x.asks.remove(i)).ok() is .Some(a) { x.lost(a) }
+        x.dirty = true
+    }
+    if x.said != "" && x.now >= x.said_until {
+        x.said = ""
+        x.dirty = true
+    }
+    x.think()
+    let was = x.dirty
+    x.dirty = false
+    was
+}
+
+// ---- Drawing
+
+/// The way here, from the outside in.
+fn Nook.crumbs(x: Nook) -> Vec<str> {
+    let out: Vec<str> = ["Shelves"]
+    if x.peer == "" { return out }
+    out.push(if x.peer_at(x.peer) is .Some(i) { x.peers[i].name.clone() } else { "gone" })
+    if x.shelf != "" { out.push(x.shelf.clone()) }
+    if x.path != "" { for p in x.path.split("/") { out.push(p.clone()) } }
+    if x.words != "" { out.push("\"${x.words}\"") }
+    if x.open { out.push(x.page.name.clone()) }
+    out
+}
+
+/// One line on how things stand, and its colour.
+fn Nook.standing(x: Nook, t: Theme) -> (str, u32) {
+    if x.said != "" { return (x.said.clone(), t.good) }
+    if x.peer == "" {
+        let n = x.peers.len()
+        return (if n == 0 { "No other device offers folders yet." } else if n == 1 { "1 device" } else { "$n devices" }, t.dim)
+    }
+    if !x.awake() {
+        let kept = if !x.open && x.list.loaded && x.list.items.len() > 0 { " This is how it was." } else { " It goes on by itself when it wakes." }
+        return ("${x.peer_name()} is asleep or out of reach.$kept", t.warn)
+    }
+    if x.open {
+        if x.page.why != "" { return (x.page.why.clone(), t.warn) }
+        if x.page.keep { return ("Keeping… ${nook_size(x.page.bytes.len())} of ${nook_size(x.page.size)}", t.cool) }
+        if x.asks.len() > 0 && x.page.rows.len() == 0 && x.page.dots.len() == 0 { return ("Opening…", t.cool) }
+        let day = nook_day(x.page.at)
+        return ("${nook_size(x.page.size)}${if day == "" { "" } else { "  $day" }}", t.dim)
+    }
+    if x.list.why != "" { return (x.list.why.clone(), t.warn) }
+    if !x.list.loaded { return (if x.words != "" { "Searching…" } else { "Looking…" }, t.cool) }
+    let n = x.list.items.len()
+    if x.shelf == "" { return (if n == 0 { "It offers no folders. Add one there: heme-bring shelves add FOLDER" } else { "Only what was put on a shelf there can be seen." }, t.dim) }
+    if x.words != "" { return (if n == 0 { "Nothing has that name." } else { "$n found${if x.list.more { ", and there may be more" } else { "" }}" }, t.dim) }
+    let all = if x.list.total > n { x.list.total } else { n }
+    let rest = if x.list.hidden > 0 { ", ${x.list.hidden} not shown" } else { "" }
+    let far = if n >= NOOK_ROWS && x.list.next > 0 { ". The first $n are here; search for the others" } else { "" }
+    (if all == 0 { "Nothing here$rest." } else { "$all ${if all == 1 { "thing" } else { "things" }}$rest$far" }, t.dim)
+}
+
+fn Nook.hit(mut x: Nook, r: Rect, tap: NookTap) { x.hits.push(NookHit { r, tap }) }
+
+/// Draws inside `r`, which has no frame, and remembers where things are for `point`.
+pub fn Nook.draw(mut x: Nook, mut g: Grid, r: Rect, t: Theme, on: bool) {
+    x.hits = []
+    if r.w == 0 || r.h == 0 { return }
+    g.fill(r, 32, t.fg, t.panel)
+    if r.w < 28 || r.h < 8 {
+        x.draw_tiny(mut g, r, t, on)
+        return
+    }
+    x.draw_crumbs(mut g, r, t)
+    let y = r.y + 1
+    if x.typing {
+        g.prompt(r.x, y, r.w, "find › ", x.typed, x.typed_back, t.fg, t.hot, t.panel, on)
+        if x.typed == "" { let _ = g.text(r.x + 9, y, "part of a name", t.dim, t.panel, less(r.w, 11)) }
+    } else {
+        let (s, c) = x.standing(t)
+        let lines = wrap(s, r.w)
+        let _ = g.text(r.x, y, lines[0], c, t.panel, r.w)
+        if lines.len() > 1 { let _ = g.text(r.x, y + 1, nook_short(lines[1].trim(), r.w), c, t.panel, r.w) }
+    }
+    let body = Rect { x: r.x, y: r.y + 3, w: r.w, h: r.h - 5 }
+    // Wide enough for the list and the file side by side.
+    if r.w >= 96 && x.peer != "" && x.shelf != "" {
+        let left = if r.w * 2 / 5 < 60 { r.w * 2 / 5 } else { 60 }
+        x.draw_list(mut g, Rect { w: left, ..body }, t, on && !x.open)
+        for k in 0..body.h { g.put(r.x + left + 1, body.y + k, 0x2502, t.line, t.panel) }
+        let side = Rect { x: r.x + left + 3, w: r.w - left - 3, ..body }
+        if x.open { x.draw_page(mut g, side, t) } else { x.draw_about(mut g, side, t) }
+    }
+    else if x.open { x.draw_page(mut g, body, t) }
+    else { x.draw_list(mut g, body, t, on) }
+    x.draw_keys(mut g, Rect { x: r.x, y: r.y + r.h - 1, w: r.w, h: 1 }, t)
+}
+
+fn Nook.draw_crumbs(mut x: Nook, mut g: Grid, r: Rect, t: Theme) {
+    let c = x.crumbs()
+    let n = c.len()
+    let at = r.x
+    let room = r.w
+    if n > 1 {
+        let _ = g.text(at, r.y, "‹ ", t.hot, t.panel, room)
+        x.hit(Rect { x: at, y: r.y, w: 2, h: 1 }, .Back)
+        at += 2
+        room -= 2
+    }
+    // The last ones matter most; the first ones go when there is no room.
+    let from_ = n - 1
+    let used = if columns(c[from_]) < room { columns(c[from_]) } else { room }
+    while from_ > 0 && used + 3 + (if columns(c[from_ - 1]) < 24 { columns(c[from_ - 1]) } else { 24 }) + (if from_ > 1 { 4 } else { 0 }) <= room {
+        from_ -= 1
+        used += 3 + (if columns(c[from_]) < 24 { columns(c[from_]) } else { 24 })
+    }
+    if from_ > 0 && room > used + 4 {
+        let m = g.text(at, r.y, "… › ", t.dim, t.panel, room)
+        x.hit(Rect { x: at, y: r.y, w: m, h: 1 }, .Crumb(from_ - 1))
+        at += m
+        room -= m
+    }
+    for i in from_..n {
+        let last = i == n - 1
+        let m = g.text(at, r.y, nook_short(c[i], if last { room } else { 24 }), if last { t.fg } else { t.dim }, t.panel, room)
+        if !last { x.hit(Rect { x: at, y: r.y, w: m, h: 1 }, .Crumb(i)) }
+        at += m
+        room = less(room, m)
+        if !last {
+            let k = g.text(at, r.y, " › ", t.line, t.panel, room)
+            at += k
+            room = less(room, k)
+        }
+    }
+}
+
+/// The sign before a name, and its colour.
+fn nook_sign(i: NookItem, t: Theme) -> (u32, u32) {
+    if i.dir { (0x25B8, t.hot) } else if nook_is_picture(i.name) { (0x25C6, t.cool) } else if nook_ends(i.name, [".txt", ".md", ".org", ".csv", ".json", ".html", ".log", ".ini", ".yml", ".yaml", ".blood"]) { (0x2261, t.good) } else { (0xB7, t.dim) }
+}
+
+fn Nook.draw_list(mut x: Nook, mut g: Grid, r: Rect, t: Theme, on: bool) {
+    let high: u64 = if x.touch { 2 } else { 1 }
+    x.list_h = if r.h < high { 1 } else { r.h / high }
+    if x.peer != "" && !x.open || x.peer == "" { x.clamp() }
+    let n = x.count()
+    for k in 0..x.list_h {
+        let i = x.list.top + k
+        if i >= n { break }
+        let row = Rect { x: r.x, y: r.y + k * high, w: r.w, h: if high <= r.h { high } else { r.h } }
+        let hit = i == x.list.pick
+        let bg = if hit && on { t.hot } else if hit { t.line } else { t.panel }
+        g.fill(row, 32, t.fg, bg)
+        let item = if x.peer == "" { NookItem { name: x.peers[i].name.clone(), dir: true, size: 0, at: 0 } } else { x.list.items[i].clone() }
+        let (sign, tint) = nook_sign(item, t)
+        let fg = if hit && on { t.panel } else { t.fg }
+        let dim = if hit && on { t.panel } else { t.dim }
+        g.put(row.x + 1, row.y, sign, if hit && on { t.panel } else { tint }, bg)
+        let right = if x.peer == "" { if x.peers[i].here { "awake" } else { "asleep" } }
+            else if x.shelf == "" { if item.size == 0 { "not there now" } else { "" } }
+            else if item.dir { "" }
+            else { nook_size(item.size) }
+        // The day only where there is room for it.
+        if r.w >= 56 && x.shelf != "" && !x.touch {
+            let day = nook_day(item.at)
+            if day != "" { right = "${pad(right, 9)}$day" }
+        }
+        if high == 2 && r.h >= 2 {
+            let _ = g.text(row.x + 3, row.y, nook_short(item.name, less(r.w, 4)), fg, bg, less(r.w, 4))
+            let day = if x.shelf == "" { "" } else { nook_day(item.at) }
+            let _ = g.text(row.x + 3, row.y + 1, "$right${if right != "" && day != "" { "  " } else { "" }}$day", dim, bg, less(r.w, 4))
+        } else {
+            let wide = columns(right)
+            let room = less(r.w, if wide == 0 { 4 } else { wide + 6 })
+            let _ = g.text(row.x + 3, row.y, nook_short(item.name, room), fg, bg, room)
+            let _ = g.text(row.x + less(r.w, wide + 1), row.y, right, dim, bg, wide)
+        }
+        x.hit(row, .Row(i))
+    }
+    // Where in a long list this is.
+    if n > x.list_h && r.w > 10 {
+        let bar = r.h * x.list_h / n
+        if bar == 0 { bar = 1 }
+        let at = x.list.top * less(r.h, bar) / less(n, x.list_h)
+        for k in 0..bar { if at + k < r.h { g.put(r.x, r.y + at + k, 0x2502, t.hot, t.panel) } }
+    }
+}
+
+/// Beside the list: what is chosen.
+fn Nook.draw_about(mut x: Nook, mut g: Grid, r: Rect, t: Theme) {
+    if x.list.pick >= x.list.items.len() { return }
+    let i = x.list.items[x.list.pick].clone()
+    let y = r.y
+    for l in wrap(nook_safe(nook_leaf(i.name)), r.w) {
+        if y >= r.y + 4 || y >= r.y + r.h { break }
+        let _ = g.text(r.x, y, l, t.fg, t.panel, r.w)
+        y += 1
+    }
+    let day = nook_day(i.at)
+    let facts = [if i.dir { "a folder" } else { nook_size(i.size) }, if day == "" { "" } else { "changed $day" }, if i.dir { "" } else { "Enter opens it. k keeps a copy here." }]
+    for f in facts {
+        if f == "" || y >= r.y + r.h { continue }
+        let _ = g.text(r.x, y, f, t.dim, t.panel, r.w)
+        y += 1
+    }
+}
+
+/// The text of the open file, cut into rows of `w` columns. Done again only when more has arrived.
+fn Nook.lay_out(mut x: Nook, w: u64) {
+    if x.page.kind != .Text || x.page.wrapped == w && x.page.read == x.page.bytes.len() { return }
+    let rows: Vec<str> = []
+    let text = nook_text(x.page.bytes, x.page.bytes.len() == x.page.size) ?? ""
+    for l in text.replace("\r\n", "\n").replace("\t", "    ").split("\n") {
+        for p in wrap(nook_safe(l), w) { if rows.len() < 200_000 { rows.push(p.clone()) } }
+    }
+    x.page.rows = move rows
+    x.page.wrapped = w
+    x.page.read = x.page.bytes.len()
+}
+
+fn Nook.draw_page(mut x: Nook, mut g: Grid, r: Rect, t: Theme) {
+    x.view_w = r.w
+    x.view_h = r.h
+    if r.w == 0 || r.h == 0 { return }
+    if x.page.kind == .Picture && x.page.dots.len() > 0 {
+        let w = x.page.pw
+        let left = r.x + less(r.w, w) / 2
+        let top = r.y + less(r.h, (x.page.ph + 1) / 2) / 2
+        // A cell is twice as high as it is wide, so its two halves are square.
+        for y in 0..(x.page.ph + 1) / 2 {
+            for c in 0..w {
+                if y >= r.h || c >= r.w { continue }
+                let low = (2 * y + 1) * w + c
+                g.put(left + c, top + y, 0x2580, x.page.dots[2 * y * w + c], if low < x.page.dots.len() { x.page.dots[low] } else { t.panel })
+            }
+        }
+        return
+    }
+    if x.page.kind == .Text {
+        x.lay_out(r.w)
+        x.hold_page()
+        let n = x.page.rows.len()
+        for k in 0..r.h {
+            if x.page.top + k >= n { break }
+            g.text_aligned(r.x, r.y + k, r.w, x.page.rows[x.page.top + k], .Auto, t.fg, t.panel)
+        }
+        if x.page.top + r.h >= n && x.page.size > NOOK_KEEP && x.page.bytes.len() >= NOOK_KEEP {
+            g.fill(Rect { x: r.x, y: r.y + r.h - 1, w: r.w, h: 1 }, 32, t.dim, t.panel)
+            let _ = g.text(r.x, r.y + r.h - 1, "The rest of this large file stays where it is.", t.dim, t.panel, r.w)
+        }
+        return
+    }
+    let y = r.y + r.h / 3
+    let lines: Vec<str> = if x.page.kind == .Other { [nook_short(x.page.name, r.w), nook_size(x.page.size), if x.page.size <= NOOK_KEEP_RAW { "It can't be shown here, but k keeps a copy." } else { "It can't be shown here, and is too large to keep." }] } else { [nook_short(x.page.name, r.w)] }
+    for l in lines {
+        if y >= r.y + r.h { return }
+        let _ = g.text(r.x + less(r.w, columns(l)) / 2, y, l, if y == r.y + r.h / 3 { t.fg } else { t.dim }, t.panel, r.w)
+        y += 1
+    }
+}
+
+/// The last row: what can be done, for eyes and fingers alike.
+fn Nook.draw_keys(mut x: Nook, mut g: Grid, r: Rect, t: Theme) {
+    let keys: Vec<(str, NookTap)> = []
+    if !x.open && x.count() > 0 { keys.push(("⏎ open", .Open)) }
+    if x.peer != "" { keys.push(("← back", .Back)) }
+    if x.shelf != "" {
+        if !x.open { keys.push(("/ find", .Find)) }
+        if x.open || x.list.pick < x.list.items.len() && !x.list.items[x.list.pick].dir { keys.push(("k keep", .Keep)) }
+    }
+    if x.list.halt || x.page.halt { keys.push(("r again", .Again)) }
+    let at = r.x
+    for (word, tap) in keys {
+        let n = columns(word)
+        if at + n > r.x + r.w { return }
+        let _ = g.text(at, r.y, word, t.dim, t.panel, n)
+        g.put(at, r.y, std.text.decode_char(word, 0).c, t.hot, t.panel)
+        // A little wider than the word, since fingers are.
+        x.hit(Rect { x: at, y: r.y, w: n + 1, h: 1 }, tap)
+        at += n + 3
+    }
+}
+
+/// For a watch, or a very small widget: where you are, and as much of it as fits.
+fn Nook.draw_tiny(mut x: Nook, mut g: Grid, r: Rect, t: Theme, on: bool) {
+    let c = x.crumbs()
+    let deep = c.len() > 1
+    let n = if deep { g.text(r.x, r.y, "‹", t.hot, t.panel, r.w) } else { 0 }
+    let _ = g.text(r.x + n, r.y, nook_short(c[c.len() - 1], less(r.w, n)), t.fg, t.panel, less(r.w, n))
+    if deep { x.hit(Rect { h: 1, ..r }, .Back) }
+    if r.h < 2 { return }
+    let body = Rect { x: r.x, y: r.y + 1, w: r.w, h: r.h - 1 }
+    if x.open && (x.page.rows.len() > 0 || x.page.bytes.len() > 0 || x.page.dots.len() > 0) && x.page.kind != .Other {
+        x.draw_page(mut g, body, t)
+        return
+    }
+    if x.open {
+        // Asking for a picture needs to know how much room there is.
+        x.view_w = body.w
+        x.view_h = body.h
+    }
+    else if x.count() > 0 && x.said == "" && (x.peer == "" || x.awake()) {
+        let high: u64 = 1
+        x.list_h = body.h / high
+        x.clamp()
+        for k in 0..x.list_h {
+            let i = x.list.top + k
+            if i >= x.count() { return }
+            let hit = i == x.list.pick && on
+            let item = if x.peer == "" { NookItem { name: x.peers[i].name.clone(), dir: true, size: 0, at: 0 } } else { x.list.items[i].clone() }
+            let row = Rect { y: body.y + k, h: 1, ..body }
+            g.fill(row, 32, t.fg, if hit { t.hot } else { t.panel })
+            let (sign, tint) = nook_sign(item, t)
+            g.put(row.x, row.y, sign, if hit { t.panel } else { tint }, if hit { t.hot } else { t.panel })
+            let _ = g.text(row.x + 2, row.y, nook_short(item.name, less(r.w, 2)), if hit { t.panel } else { t.fg }, if hit { t.hot } else { t.panel }, less(r.w, 2))
+            x.hit(row, .Row(i))
+        }
+        return
+    }
+    let (s, tone) = x.standing(t)
+    let y = body.y
+    for l in wrap(s, r.w) {
+        if y >= body.y + body.h { return }
+        let _ = g.text(r.x, y, l.trim(), tone, t.panel, r.w)
+        y += 1
+    }
+}
+
+// ---- The door
+
+struct NookJob { job: u64, from_: str, id: u64, text: str, out: bool, until: u64 }
+pub struct NookReply { to: str, id: u64, status: u32, text: str }
+struct NookSeen { key: str, until: u64 }
+
+pub struct NookDoor { jobs: Vec<NookJob>, last: u64, replies: Vec<NookReply>, notes: Vec<str>, seen: Vec<NookSeen>, now: u64 }
+
+const NOOK_JOBS: u64 = 16
+const NOOK_JOBS_EACH: u64 = 4
+/// Helpers that run at the same time.
+const NOOK_RUNNING: u64 = 2
+const NOOK_REPLY: u64 = 262_144
+
+pub fn NookDoor.new() -> NookDoor { NookDoor { jobs: [], last: 0, replies: [], notes: [], seen: [], now: 0 } }
+
+fn NookDoor.no(mut d: NookDoor, to: str, id: u64, why: str) {
+    if d.replies.len() >= 64 { return }
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"why\":")
+    std.json.push_str(mut b, why)
+    b.push_str("}")
+    d.replies.push(NookReply { to: to.clone(), id, status: NOOK_NO, text: b.to_str() ?? "" })
+}
+
+/// A line for the ledger, but the same one only every ten minutes.
+fn NookDoor.note(mut d: NookDoor, s: str) {
+    let now = d.now
+    d.seen.retain { k => k.until > now }
+    for k in d.seen { if k.key == s { return } }
+    if d.seen.len() >= 200 || d.notes.len() >= 200 { return }
+    d.seen.push(NookSeen { key: s.clone(), until: now + 600_000 })
+    d.notes.push(s.clone())
+}
+pub fn NookDoor.take_notes(mut d: NookDoor) -> Vec<str> { std.mem.replace(mut d.notes, []) }
+
+/// Reads a question and writes it again, so that the helper gets only what the contract has.
+/// Answers also what to tell the person about it.
+fn nook_reread(text: str) -> Option<(str, str)> {
+    if text.len() > 12_000 { return .None }
+    try {
+        let c = std.json.Cursor.new(text)
+        let one = c.field("do")?.as_str()?
+        let shelf = c.str_or("shelf", "")?
+        let path = c.str_or("path", "")?
+        if one == "shelves" { return .Some((nook_question(.Shelves, "", "", 0, 0, 0), "")) }
+        if shelf == "" || shelf.len() > 400 || path != "" && !nook_is_path(path) { return .None }
+        let place = nook_short(shelf, 40)
+        let file = "opened ${nook_short(nook_join(shelf, path), 100)}"
+        if one == "list" { return .Some((nook_question(.List, shelf, path, c.u64_or("from", 0)?, 0, 0), "looked at $place")) }
+        if one == "find" {
+            let words = c.str_or("words", "")?
+            if words.len() > 200 { return .None }
+            return .Some((nook_question(.Find, shelf, words, 0, 0, 0), "looked at $place"))
+        }
+        if one == "read" {
+            let n = c.u64_or("n", 0)?
+            if n == 0 || n > 131_072 || path == "" { return .None }
+            return .Some((nook_question(.Read, shelf, path, c.u64_or("at", 0)?, n, 0), file))
+        }
+        if one == "picture" {
+            let w = c.u64_or("w", 0)?
+            let h = c.u64_or("h", 0)?
+            if w == 0 || h == 0 || w > 200 || h > 200 || path == "" { return .None }
+            return .Some((nook_question(.Picture, shelf, path, 0, w, h), file))
+        }
+        .None
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// A question from a peer. Without a permission it goes no further than here.
+pub fn NookDoor.receive(mut d: NookDoor, from_: str, name: str, id: u64, text: str, allowed: bool, now: u64) {
+    if now > d.now { d.now = now }
+    let who = nook_short(name, 24)
+    if !allowed {
+        d.no(from_, id, "this device has not been allowed to look at shelves there")
+        d.note("$who wanted to look at shelves and is not allowed")
+        return
+    }
+    let mine: u64 = 0
+    for j in d.jobs {
+        if j.from_ != from_ { continue }
+        // The same question twice is one question.
+        if j.id == id { return }
+        mine += 1
+    }
+    if mine >= NOOK_JOBS_EACH || d.jobs.len() >= NOOK_JOBS {
+        d.no(from_, id, "too many questions at once")
+        return
+    }
+    let .Some(q) = nook_reread(text) else {
+        d.no(from_, id, "the question makes no sense")
+        return
+    }
+    if q.1 != "" { d.note("$who ${q.1}") }
+    d.last += 1
+    d.jobs.push(NookJob { job: d.last, from_: from_.clone(), id, text: q.0.clone(), out: false, until: d.now + 25_000 })
+}
+
+/// The next thing for the helper: a number to give back, and what goes to its stdin.
+pub fn NookDoor.next_job(mut d: NookDoor) -> Option<(u64, str)> {
+    let running: u64 = 0
+    for j in d.jobs { if j.out { running += 1 } }
+    if running >= NOOK_RUNNING { return .None }
+    for j in mut d.jobs {
+        if j.out { continue }
+        j.out = true
+        return .Some((j.job, j.text.clone()))
+    }
+    .None
+}
+
+/// What the helper answered. `ok` is false when it failed or never started; then `text` may say why.
+pub fn NookDoor.finished(mut d: NookDoor, job: u64, ok: bool, text: str, now: u64) {
+    if now > d.now { d.now = now }
+    let at = d.jobs.len()
+    for i in 0..d.jobs.len() { if d.jobs[i].job == job { at = i } }
+    if at == d.jobs.len() { return }
+    let .Some(j) = (try d.jobs.remove(at)).ok() else { return }
+    let t = text.trim()
+    if ok && t.len() <= NOOK_REPLY && t.starts_with("{") && t.ends_with("}") {
+        d.replies.push(NookReply { to: j.from_.clone(), id: j.id, status: NOOK_YES, text: t })
+        return
+    }
+    let why = nook_why(t)
+    d.no(j.from_, j.id, if ok { "the answer was too large" } else if why == "" { "the helper there doesn't work" } else { why })
+}
+
+pub fn NookDoor.next_reply(mut d: NookDoor) -> Option<NookReply> {
+    if d.replies.len() == 0 { return .None }
+    (try d.replies.remove(0)).ok()
+}
+
+/// Drops everything of one device, or of all with "". What a helper still answers goes nowhere.
+pub fn NookDoor.shut(mut d: NookDoor, from_: str) {
+    d.jobs.retain { j => from_ != "" && j.from_ != from_ }
+    d.replies.retain { r => from_ != "" && r.to != from_ }
+}
+
+pub fn NookDoor.tick(mut d: NookDoor, now: u64) {
+    if now > d.now { d.now = now }
+    let i: u64 = 0
+    while i < d.jobs.len() {
+        if d.jobs[i].until > d.now {
+            i += 1
+            continue
+        }
+        if (try d.jobs.remove(i)).ok() is .Some(j) { d.no(j.from_, j.id, "it took too long") }
+    }
+}
