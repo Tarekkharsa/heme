@@ -4,7 +4,7 @@
 The first half runs the real kernel. The second runs a fake one (fake_kernel.c) that writes down
 what the body does, against a fake hub and a small web, so it doesn't depend on any screen."""
 import fcntl, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, threading, time, traceback, unicodedata
-from term import Term as Screen
+from term import Term as Screen, unseal
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 HEME = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else f"{ROOT}/out/heme-linux-x64")
 FAKE = f"{ROOT}/out/fake/heme-linux-x64"
@@ -103,14 +103,6 @@ def real_ledger():
     t = Term("--ledger", led); check("notices an altered ledger", t.shows(SCREEN["damaged"]), t.text); t.end()
     check("and keeps it beside the new one", any(f.startswith("ledger.damaged-") and open(f"{d}/{f}", "rb").read() == raw for f in os.listdir(d)), os.listdir(d))
 # --- sealed at rest: docs/DESIGN.md ---
-def unseal(path, key=None):
-    """What a sealed ledger holds, opened the way core/border_seal.blood does it."""
-    import hmac, hashlib
-    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
-    raw = open(path, "rb").read(); key = key or open(path + ".key", "rb").read()
-    assert raw[:8] == b"HEMESEAL" and raw[8] == 1, raw[:10]
-    lock = hmac.new(b"heme ledger 1", key + raw[:42], hashlib.sha256).digest()
-    return ChaCha20Poly1305(lock).decrypt(bytes(12), raw[42:], raw[:42])
 def real_sealed():
     led = f"{d}/sealed"; t = Term("--ledger", led); t.shell().send("write notes/keep.txt a green pear\r").send("cat notes/keep.txt\r"); t.shows("a green pear", times=2); t.end()
     raw = open(led, "rb").read(); key = os.stat(led + ".key")

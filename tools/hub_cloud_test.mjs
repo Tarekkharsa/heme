@@ -336,8 +336,9 @@ async function circle(chrome, home) {
     const link = invitation(home), [a, b] = await Promise.all([0, 1].map(async () => chrome.page(await chrome.context(), link)))
     for (const p of [a, b]) await p.shows('typeof heme.key === "function"')
     const type = s => a.js(`for (const c of ${JSON.stringify(s)}) heme.key(c.codePointAt(0))`)
+    const kept = `heme.kept().then(t => (t ?? '').includes('from far away'))` // it is sealed in the browser
     await type('\r'); await type('write notes/far.txt from far away\r')
-    await a.shows(`atob(localStorage.heme ?? '').includes('from far away')`); await b.shows(`atob(localStorage.heme ?? '').includes('from far away')`, 'the file on the other device')
+    await a.shows(kept); await b.shows(kept, 'the file on the other device')
   })
 }
 

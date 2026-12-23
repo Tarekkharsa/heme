@@ -3,7 +3,7 @@
 with an empty profile of its own. The pages are served here, and only they are allowed by name. The model
 is a stand-in that says the lines it was given."""
 import http.server, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
-from term import Term
+from term import Term, unseal
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 HEME, WEB = f"{ROOT}/out/heme-linux-x64", f"{ROOT}/browse/heme-web"
 d = tempfile.mkdtemp(prefix="heme-lent-"); bad = 0; asked = []
@@ -95,7 +95,7 @@ try:
     tap(phone, "Which tea"); rest(2); phone.send("mint"); check("typing goes through", both(lambda: "mint" in phone.text(), 15), phone); shot(phone, "web-phone-typed")
     put("plan", "CLICK 1\nDONE Nine to five.\n"); phone.send("\x07", 0.2); phone.send("when is it open?\r"); check("the phone's agent uses it with the computer's model", both(lambda: "Nine to five." in phone.text(), 30), phone); shot(phone, "web-phone-agent")
     phone.send("\x1b", 0.3); line(phone, "web 192.168.1.1"); check("the way into the home stays closed for it too", both(lambda: "inside the home" in re.sub(r"\s+", " ", phone.text()), 15), phone)
-    check("the computer wrote down what was opened", b"in the browser here" in open(f"{d}/pc", "rb").read())
+    check("the computer wrote down what was opened", b"in the browser here" in unseal(f"{d}/pc"))
     line(phone, f"open 127.0.0.1:{site.server_port} here"); both(lambda: "Opening hours" in phone.text(), 15)
     pc.send("\x1b", 0.2); line(pc, "hands off"); rest(2); n = len(asked); tap(phone, "Opening hours"); rest(3)
     check("hands off closes it at once", len(asked) == n and "Open from nine" not in phone.text(), pc, phone)

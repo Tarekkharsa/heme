@@ -42,3 +42,11 @@ class Term:
         off = s.raw[s.raw.rfind(b"\x1b[?1049h"):]
         return termios.tcgetattr(s.tty) == s.before and all(m in off for m in (b"\x1b[?1049l", b"\x1b[?25h", b"\x1b[?1002l", b"\x1b[?1006l", b"\x1b[?2004l", b"\x1b[8h"))
 
+def unseal(path, key=None):
+    """What a sealed ledger holds, opened the way core/border_seal.blood does it."""
+    import hmac, hashlib
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    raw = open(path, "rb").read(); key = key or open(path + ".key", "rb").read()
+    assert raw[:8] == b"HEMESEAL" and raw[8] == 1, raw[:10]
+    lock = hmac.new(b"heme ledger 1", key + raw[:42], hashlib.sha256).digest()
+    return ChaCha20Poly1305(lock).decrypt(bytes(12), raw[42:], raw[:42])
