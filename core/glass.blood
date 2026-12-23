@@ -1040,7 +1040,7 @@ pub fn Desk.keep_draft(mut d: Desk) {
         let state = m.live.w.state()
         let was = if file_at(d.store.files, "state/$name") is .Some(f) { f.text.clone() } else { "" }
         if state != was {
-            let foreign = tainted(m.live.w, d.glass.plugins, d.store.files)
+            let foreign = tainted(m.live.w, d.glass.plugins, d.store.files) || d.shared(name)
             d.store.record(t, "agent", .Merge, "state/$name", .Some(File { path: "state/$name", text: move state, foreign }), m.words)
         }
         if !d.on_glass(name) {
@@ -1625,9 +1625,10 @@ fn Desk.asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) {
     let why = if kind == "net" { d.lend_net(from_, id, text) }
         else if kind == "model" { d.lend_model(from_, id, text) }
         else if kind == "move" { d.asked_to_move(from_, text) }
+        else if kind == "share" { d.share_told(text) }
         else { "refused" }
     if why != "" { d.link.answer(from_, id, 0, why) }
-    else if kind == "move" { d.link.answer(from_, id, 200, "") }
+    else if kind == "move" || kind == "share" { d.link.answer(from_, id, 200, "") }
 }
 
 /// Lends our network. The rights are checked here, on our own copy of the widget: a peer's word
@@ -1690,7 +1691,7 @@ pub fn Desk.link_event(mut d: Desk, move e: LinkEvent) {
         .Answer { id, status, text } => {
             d.work_answered(id, status != 0)
             d.step_ends("ask $id", status != 0, [("status", log_num(status.to_u64())), ("bytes", log_num(text.len()))])
-            if d.move_answered(id, status) { return }
+            if d.move_answered(id, status) || d.share_answered(id) { return }
             if !d.far_answered(id, status, text) { d.finish(true, id, status, text) }
         }
         .Key { from_, code, mods } => {
@@ -1795,7 +1796,7 @@ fn Desk.save_state(mut d: Desk, i: u64) {
     let text = d.glass.live[i].w.state()
     if text == d.glass.live[i].kept || text.len() > 65536 { return }
     let name = d.glass.live[i].name.clone()
-    let foreign = tainted(d.glass.live[i].w, d.glass.plugins, d.store.files)
+    let foreign = tainted(d.glass.live[i].w, d.glass.plugins, d.store.files) || d.shared(name)
     d.glass.live[i].kept = text.clone()
     d.store.record(d.time(), name, .Write, "state/$name", .Some(File { path: "state/$name", text: move text, foreign }), "")
 }
@@ -2248,7 +2249,12 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     d.glass.answer = []
     d.stale = true
     if line == "" { return }
-    // Before anything remembers the line or shows it to a model: it holds the circle's secret.
+    // Before anything remembers the line or shows it to a model: it holds a secret.
+    let shared = share_in(line)
+    if shared != "" {
+        d.share_open(shared)
+        return
+    }
     let invitation = invitation_in(line)
     if invitation != "" {
         d.ask_join(invitation)
@@ -2278,7 +2284,7 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     if line != "undo" && d.next_hears(line) { return }
     d.glass.next_up = NextSteps.new()
     if d.glass.errand is .Some(e) { if e.ended != 0 { d.glass.errand = .None } }
-    if d.reads_hears(line) || d.answers(line) || d.call_hears(line) || d.outside_hears(line) || d.web_hears(line) || d.settle.typing == "" && d.plain_hears(line) || d.settle_hears(line) { return }
+    if d.settle.typing == "" && d.share_hears(line) || d.reads_hears(line) || d.answers(line) || d.call_hears(line) || d.outside_hears(line) || d.web_hears(line) || d.settle.typing == "" && d.plain_hears(line) || d.settle_hears(line) { return }
     let easy = d.easy_wish(line)
     if easy != "" {
         d.easy_do(easy)
@@ -2588,6 +2594,10 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
             d.take_off(s.name)
             return
         }
+        if d.on_shared(s.name, s.r, gx, gy) {
+            d.share_who(s.name)
+            return
+        }
         let had = d.glass.focus == s.name
         d.focus_on(s.name)
         if d.broken_at("widgets/${s.name}") is .Some(_) {
@@ -2701,7 +2711,10 @@ fn Desk.tiny_scroll(mut d: Desk, code: u32) {
 /// The words of the open menu.
 pub fn Desk.menu_words(d: Desk) -> Vec<str> {
     if d.guest_at(d.glass.menu) is .Some(_) { return guest_menu() }
-    if !d.glass.menu_moves { return if d.narrow() { ["take off", "see how it is made", "change", "move"] } else { ["take off", "edit", "change", "move"] } }
+    if !d.glass.menu_moves {
+        let last = if d.shared(d.glass.menu) { "who sees it" } else { "share" }
+        return if d.narrow() { ["take off", "see how it is made", "change", "move", last] } else { ["take off", "edit", "change", "move", last] }
+    }
     let out: Vec<str> = []
     if d.narrow() {
         out.push("earlier")
@@ -2753,6 +2766,7 @@ pub fn Desk.menu_do(mut d: Desk, k: u64) {
                 d.focus_on(name)
                 d.begin_change()
             }
+            4 => d.share_menu(name)
             _ => {
                 d.glass.menu_moves = true
                 if d.menu_words().len() > 0 { d.over = .Menu } else { d.say("Hold it and drag it where you want it.") }

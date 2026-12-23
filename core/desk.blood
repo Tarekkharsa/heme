@@ -25,11 +25,16 @@ pub struct Named { name: str, leash: Leash }
 pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web }
 
 /// What a yes on a card does.
-pub enum CardYes { Join { invitation: str }, Without { out: str }, Follow { secret: [u8; 32], out: str } }
+pub enum CardYes {
+    Join { invitation: str }, Without { out: str }, Follow { secret: [u8; 32], out: str }
+    /// Sharing one thing with another person, share_desk.blood.
+    ShareMake { name: str, who: str }, ShareTake { id: str }, ShareChange { id: str, mark: [u8; 32] }, ShareShow { id: str }, ShareStop { id: str }, ShareDone
+}
 
 /// A question only the person at this device can answer: with its own keys, mouse or screen,
 /// never by keys from another device. Everything that decides about safety asks this way.
-pub struct Card { title: str, rows: Vec<Line>, yes: str, no: str, act: CardYes }
+/// `pic` is text to show as a picture a camera reads, where there is room for one.
+pub struct Card { title: str, rows: Vec<Line>, yes: str, no: str, act: CardYes, pic: str = "" }
 
 pub struct Desk {
     grid: Grid, shown: Vec<Cell>
@@ -41,7 +46,7 @@ pub struct Desk {
     toast: str, toast_until: u64
     fuel: Vec<u64>, power: u32, body: str
     /// 1 a model answers, 2 the net answers.
-    powers: u32, zone: i64, hub: str, link: Link, dialed: str
+    powers: u32, zone: i64, hub: str, link: Link, dialed: str, shares: Shares
     net_out: Vec<NetAsk>, net_in: Vec<NetAnswer>
     glass: Glass
     /// The body's random bytes, kept because loading a saved circle replaces the link.
@@ -98,7 +103,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         leashes: [], dream: .None, dream_id: 0, outbox: ""
         wins: [], next_id: 1, space: 0, focus: 0, over: .None, query: "", query_back: 0, pick: 0
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
-        powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
+        powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
         touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), outward: "", heard: Aloud { was: [], focus: "" }, guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new()
     }
@@ -175,6 +180,7 @@ pub fn device_name(body: str, seed: [u8]) -> str {
 pub fn Desk.set_seed(mut d: Desk, seed: [u8]) {
     d.seed = std.slice.to_vec(seed)
     d.link.set_seed(seed)
+    d.shares.seed(mut d.link)
     d.log.set_seed(seed)
     // Widgets get numbers from a hash, since the seed itself also makes the circle's keys.
     let b = std.bytes.Bytes.new()
@@ -190,6 +196,11 @@ pub fn Desk.set_seed(mut d: Desk, seed: [u8]) {
 pub fn Desk.join(mut d: Desk, invitation: str) {
     if !d.loaded {
         d.invited = invitation.clone()
+        return
+    }
+    // A link to one shared thing comes the same way, and is not a way into a circle.
+    if share_read(invitation) is .Some(_) {
+        d.share_open(invitation)
         return
     }
     if d.link.join(invitation) {
@@ -241,11 +252,20 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
     d.over = .None
     d.stale = true
     let .Some(c) = move taken else { return }
-    if !yes { return }
+    if !yes {
+        d.share_no(c.act)
+        return
+    }
     match c.act {
         .Join { invitation } => d.join(invitation)
         .Without { out } => d.go_without(out)
         .Follow { secret, out } => d.follow_move(secret, out)
+        .ShareMake { name, who } => d.share_make(name, who)
+        .ShareTake { id } => d.share_take(id)
+        .ShareChange { id, mark } => d.share_change(id, mark)
+        .ShareShow { id } => d.share_show(id)
+        .ShareStop { id } => d.share_stop(id)
+        .ShareDone => {}
     }
 }
 
@@ -1064,6 +1084,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     }
     let time = d.time()
     d.link.tick(mut d.store, now, time)
+    d.share_tick()
     d.move_tick()
     d.glass_tick()
     d.far_seed()
@@ -1097,11 +1118,11 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     }
     // Something new is still coming up.
     if d.look.fading() { out = out | DREW }
-    if d.store.count() != d.saved || d.link.version() != d.link_saved { out = out | WANT_SAVE }
+    if d.store.count() != d.saved || d.link.version() + d.shares.version() != d.link_saved { out = out | WANT_SAVE }
     if d.outbox != "" { out = out | WANT_MODEL }
     if d.power == 1 { out = out | WANT_OFF }
     if d.link.dial() != d.dialed { out = out | WANT_DIAL }
-    if d.link.has_out() { out = out | WANT_LINK }
+    if d.link.has_out() || d.shares.has_out() { out = out | WANT_LINK }
     if d.net_out.len() > 0 { out = out | WANT_NET }
     out | d.far_wants() | d.guests_wants() | d.ring_wants() | (if d.outward != "" { WANT_OPEN } else { 0 })
 }

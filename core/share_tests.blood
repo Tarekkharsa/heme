@@ -1,0 +1,209 @@
+/// Two people, each with a circle of their own devices, and one thing shared between them. The hub
+/// here does what the real ones do: a connection is in the room of its first frame, and in more
+/// rooms when it asks with `HEME2`. `old` makes it a hub from before, which knows one room only.
+namespace heme
+
+const FM_HUB: str = "10.0.0.1:7000"
+
+/// Somebody who is no device of either person and holds the link: a whole link, not a narrow one.
+struct FmSpy { link: Link, store: Store, room: Vec<u8>, events: Vec<LinkEvent> }
+
+struct Fam {
+    all: Vec<Desk>, first: Vec<Vec<u8>>, more: Vec<Vec<Vec<u8>>>, off: Vec<bool>
+    now: u64, old: bool
+    /// Every frame that went through a room that is not a circle's.
+    tape: Vec<Vec<u8>>
+    spies: Vec<FmSpy>
+}
+
+fn fm_room(f: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in 6u64..38 { out.push(f[k]) }
+    out
+}
+
+fn fm_frame(op: u8, room: Vec<u8>, rest: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("HEME2")
+    b.push_byte(op)
+    b.push_bytes(room)
+    b.push_bytes(rest)
+    b.into_vec()
+}
+
+/// Tom has a computer and a phone, Anna a tablet and a phone. Nobody shares anything yet.
+fn fam() -> Fam { fam_sized(110, 34) }
+
+fn fam_sized(w: u64, h: u64) -> Fam {
+    let t = Fam { all: [], first: [], more: [], off: [], now: 90_000_000, old: false, tape: [], spies: [] }
+    for (name, cols, rows) in [("=tom-desk", w, h), ("=tom-phone", 45u64, 40u64), ("=anna-tablet", w, h), ("=anna-phone", 45, 40)] {
+        t.all.push(ft_desk(name, cols, rows, 0, 60 + t.all.len()))
+        t.first.push([])
+        t.more.push([])
+        t.off.push(false)
+    }
+    t.run(300)
+    t.all[0].shell_line("circle new $FM_HUB")
+    t.all[1].join(t.all[0].link.invitation())
+    t.all[2].shell_line("circle new $FM_HUB")
+    t.all[3].join(t.all[2].link.invitation())
+    t.run(6000)
+    t
+}
+
+fn Fam.in_room(t: Fam, j: u64, room: Vec<u8>) -> bool {
+    for r in t.more[j] { if std.bytes.eq(r, room) { return true } }
+    false
+}
+
+/// What the hub does with one frame of connection `i`.
+fn Fam.pass(mut t: Fam, i: u64, f: Vec<u8>) {
+    if t.first[i].len() == 0 {
+        t.first[i] = std.slice.to_vec(f[5..])
+        return
+    }
+    let also = !t.old && f.len() >= 38 && std.bytes.eq(f[..5], b"HEME2")
+    if also && f[5] == '+' && f.len() == 38 {
+        let room = fm_room(f)
+        let ok = t.more[i].len() < 32 && !std.bytes.eq(room, t.first[i])
+        if ok && !t.in_room(i, room) { t.more[i].push(room.clone()) }
+        t.all[i].frame_in(fm_frame(if ok { '=' } else { '!' }, room, []))
+        return
+    }
+    if also && f[5] == '-' && f.len() == 38 {
+        let room = fm_room(f)
+        let rest: Vec<Vec<u8>> = []
+        for r in t.more[i] { if !std.bytes.eq(r, room) { rest.push(r.clone()) } }
+        t.more[i] = move rest
+        return
+    }
+    let room = t.first[i].clone()
+    let body = f.clone()
+    if also && f[5] == '>' {
+        room = fm_room(f)
+        if !t.in_room(i, room) { return }
+        body = std.slice.to_vec(f[38..])
+        t.tape.push(body.clone())
+        for k in 0..t.spies.len() { if std.bytes.eq(t.spies[k].room, room) { t.spies[k].link.receive(body, mut t.spies[k].store, t.now, 1_750_000_000_000 + t.now) } }
+    }
+    else if also { return }
+    for j in 0..t.all.len() {
+        if j == i || t.off[j] || t.all[j].dialed != t.all[i].dialed { continue }
+        if std.bytes.eq(t.first[j], room) { t.all[j].frame_in(body) }
+        else if t.in_room(j, room) { t.all[j].frame_in(fm_frame('<', room, body)) }
+    }
+}
+
+fn Fam.run(mut t: Fam, ms: u64) {
+    let end = t.now + ms
+    while t.now < end {
+        t.now += 50
+        for i in 0..t.all.len() {
+            let w = t.all[i].tick(t.now)
+            if w & WANT_SAVE != 0 { t.all[i].ft_save() }
+            if w & WANT_DIAL != 0 {
+                t.all[i].dialed = t.all[i].link.dial()
+                t.first[i] = []
+                t.more[i] = []
+                t.all[i].linked(t.all[i].dialed != "" && !t.off[i])
+            }
+        }
+        for i in 0..t.all.len() {
+            if t.off[i] {
+                while t.all[i].frame_out() is .Some(_) {}
+                continue
+            }
+            while t.all[i].frame_out() is .Some(f) { t.pass(i, f.clone()) }
+        }
+        for k in 0..t.spies.len() {
+            t.spies[k].link.tick(mut t.spies[k].store, t.now, 1_750_000_000_000 + t.now)
+            for e in t.spies[k].link.take_events() { t.spies[k].events.push(e.clone()) }
+            while t.spies[k].link.next_out() is .Some(f) {
+                if f.len() == 37 && f[0] == 'H' { continue }
+                let room = t.spies[k].room.clone()
+                for j in 0..t.all.len() { if !t.off[j] && t.in_room(j, room) { t.all[j].frame_in(fm_frame('<', room, f)) } }
+            }
+        }
+    }
+}
+
+/// The connection of a device is cut, or comes back.
+fn Fam.cut(mut t: Fam, i: u64, off: bool) {
+    t.off[i] = off
+    t.first[i] = []
+    t.more[i] = []
+    t.all[i].linked(!off)
+}
+
+fn Fam.say(mut t: Fam, i: u64, line: str) {
+    t.all[i].glass.line = ""
+    t.all[i].submit(line)
+    t.run(300)
+}
+
+fn Fam.yes(mut t: Fam, i: u64) {
+    t.all[i].key('y', 0)
+    t.run(1500)
+}
+
+/// Tom makes a shopping list and shares it, and Anna takes it on her tablet.
+fn fam_shared() -> Fam {
+    let t = fam()
+    t.say(0, "shopping list with milk and eggs")
+    t.yes(0)
+    t.say(0, "share my shopping list with Anna")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.say(2, "look $link")
+    t.run(3000)
+    t.yes(2)
+    t.run(3000)
+    t
+}
+
+/// The link on a device's open card.
+fn fm_link(d: Desk) -> str { if d.card is .Some(c) { c.pic.clone() } else { "" } }
+
+fn fm_state(d: Desk, name: str) -> str { if file_at(d.store.files, "state/$name") is .Some(f) { f.text.clone() } else { "" } }
+
+/// Writes into the field of the widget in focus and sends it.
+fn Fam.add(mut t: Fam, i: u64, item: str) {
+    let (x, y) = pa_spot(t.all[i], "field Milk, eggs, bread")
+    assert x != 999
+    t.all[i].point(0, x, y)
+    t.all[i].point(2, x, y)
+    for c in item.chars() { t.all[i].key(c, 0) }
+    t.all[i].key(ENTER, 0)
+    t.run(200)
+}
+
+test "share: Anna takes Tom's shopping list, and each sees what the other changes" {
+    let t = fam()
+    t.say(0, "shopping list with milk and eggs")
+    t.yes(0)
+    assert t.all[0].has_widget("shopping")
+    t.say(0, "share my shopping list with Anna")
+    assert screen_text(t.all[0]).contains("share shopping with Anna?") && !t.all[0].shared("shopping")
+    t.yes(0)
+    assert t.all[0].shared("shopping")
+    let link = fm_link(t.all[0])
+    assert link.starts_with("http://$FM_HUB/#share-") && screen_text(t.all[0]).contains("the link for Anna")
+    t.all[0].key('y', 0)
+    t.run(200)
+    assert t.all[0].card is .None
+    // Anna pastes it. Nothing is hers before she has read what it is and said yes.
+    t.say(2, link)
+    assert !t.all[2].has_widget("shopping")
+    t.run(3000)
+    assert screen_text(t.all[2]).contains("take shopping?") && !t.all[2].has_widget("shopping")
+    t.yes(2)
+    assert t.all[2].has_widget("shopping") && t.all[2].shared("shopping") && t.all[2].on_glass("shopping")
+    assert fm_state(t.all[2], "shopping") == fm_state(t.all[0], "shopping") && fm_state(t.all[0], "shopping").contains("Milk")
+    t.add(2, "bread")
+    t.run(1500)
+    assert fm_state(t.all[0], "shopping").contains("bread") && fm_state(t.all[0], "shopping") == fm_state(t.all[2], "shopping")
+    t.add(0, "tea")
+    t.run(1500)
+    assert fm_state(t.all[2], "shopping").contains("tea") && fm_state(t.all[2], "shopping").contains("bread")
+}
