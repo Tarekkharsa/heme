@@ -37,7 +37,7 @@ final class KernelHost: NSObject {
     private var glass = Glass()
     private var shown = false, running = false, ended = false, gone = false
     private var life = 0 // which kernel this is, so an answer for the one before a restart is dropped
-    private var zone = 0, skew: Int64 = 0, ticked: UInt64 = 0
+    private var zone = 0, skew: Int64 = 0, born: UInt64 = 0, ticked: UInt64 = 0
     private var redraw = true, fetching = 0, listening = false, asked = false, told = false
     private var link: HubLink?, dialed = "", dialDue = true, up = false
     private var speaking = false, saidAt = 0.0
@@ -200,7 +200,7 @@ final class KernelHost: NSObject {
         var again = crashed, was: UInt32 = 0
         while true {
             let now = KernelHost.now, wall = KernelHost.wall
-            skew = wall - Int64(now)
+            skew = wall - Int64(now); born = now
             if kernel_start(k, UInt64(wall + Int64(zone) * 60_000), again, &was) { break }
             if kernel_hopeless(k, now) { return surrender("Heme keeps crashing, so it stopped. The ledger is untouched.") }
             again = true
@@ -265,7 +265,9 @@ final class KernelHost: NSObject {
 
     private func tick() -> UInt32? {
         var want: UInt32 = 0
-        ticked = max(KernelHost.now, ticked + 1) // two looks may share a millisecond
+        // Counted from this kernel's start, or what it says at first is over at once. Two looks may
+        // share a millisecond.
+        ticked = max(KernelHost.now - born, ticked + 1)
         return ok(kernel_tick(k, ticked, &want)) ? want : nil
     }
 

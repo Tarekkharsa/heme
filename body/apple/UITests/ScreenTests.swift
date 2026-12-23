@@ -37,8 +37,8 @@ final class ScreenTests: XCTestCase {
         app.buttons["keyboard"].tap()
         until("the keyboard") { app.keyboards.firstMatch.exists }
         app.buttons["esc"].tap()
-        app.typeText("\n")
-        app.typeText("pearl")
+        app.keyboards.buttons["Return"].tap()
+        for letter in ["p", "e", "a", "r", "l"] { app.keyboards.keys[letter].tap() }
         #elseif os(macOS)
         app.typeKey(.escape, modifierFlags: [])
         app.typeKey(.F3, modifierFlags: [])

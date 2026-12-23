@@ -38,20 +38,22 @@ struct WatchScreen: View {
 
     var body: some View {
         GeometryReader { g in
-            let glass = WatchScreen.glass(g.size)
-            ZStack(alignment: .top) {
+            let room = Room(g), glass = room.glass
+            ZStack(alignment: .topLeading) {
                 Color.black
                 if let i = picture.image {
                     Image(decorative: i, scale: 1).resizable().interpolation(.high)
                         .frame(width: picture.shape.width, height: picture.shape.height)
+                        .offset(x: room.left, y: room.top)
                 }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { drag(at($0.location, glass, g.size), glass) }
+                .onChanged { drag(room.cell($0.location), glass) }
                 .onEnded { _ in up(glass) })
+            .ignoresSafeArea()
             .onAppear { Front.shared.host?.resize(glass); Front.shared.host?.show(); turning = true }
-            .onChange(of: g.size) { _, now in Front.shared.host?.resize(WatchScreen.glass(now)) }
+            .onChange(of: glass) { _, now in Front.shared.host?.resize(now) }
         }
         .focusable()
         .focused($turning)
@@ -70,12 +72,21 @@ struct WatchScreen: View {
         .sheet(isPresented: $typing) { TextField("What do you want?", text: $typed).onSubmit { typing = false; Front.shared.say(typed); typed = "" } }
     }
 
-    /// Eighteen letters across or more, which the kernel needs, and as large as that allows.
-    static func glass(_ size: CGSize) -> Glass { Glass(width: size.width, height: size.height, density: WKInterfaceDevice.current().screenScale, want: 10, least: 18) }
-
-    private func at(_ p: CGPoint, _ g: Glass, _ size: CGSize) -> (x: Int, y: Int) {
-        guard g.cols > 0 else { return (0, 0) }
-        return (min(max(Int((p.x - (size.width - g.width) / 2) / g.cell), 0), g.cols - 1), min(max(Int(p.y / (g.cell * 2)), 0), g.rows - 1))
+    /// Where the picture goes. The system keeps the clock and the round corners free, and is more
+    /// careful than letters need: this goes a little closer to both.
+    private struct Room {
+        let glass: Glass, left: Double, top: Double
+        init(_ g: GeometryProxy) {
+            let i = g.safeAreaInsets, width = g.size.width + i.leading + i.trailing, height = g.size.height + i.top + i.bottom
+            // Eighteen letters across or more, which the kernel needs, and as large as that allows.
+            glass = Glass(width: width - 4, height: height - i.top * 0.7 - i.bottom * 0.4, density: WKInterfaceDevice.current().screenScale, want: 10, least: 18)
+            left = ((width - glass.width) / 2).rounded()
+            top = (i.top * 0.7).rounded()
+        }
+        func cell(_ p: CGPoint) -> (x: Int, y: Int) {
+            guard glass.cols > 0 else { return (0, 0) }
+            return (min(max(Int((p.x - left) / glass.cell), 0), glass.cols - 1), min(max(Int((p.y - top) / (glass.cell * 2)), 0), glass.rows - 1))
+        }
     }
     private func drag(_ now: (x: Int, y: Int), _ g: Glass) {
         if let was = cell {

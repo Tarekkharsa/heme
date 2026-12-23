@@ -40,6 +40,7 @@ build() {
     *) echo "build what? iphone, watch or mac" >&2; exit 2 ;;
   esac
   run "build-$1" xcodebuild build -project $project -scheme "$2" -destination "$3" -configuration Release -derivedDataPath $at/release CODE_SIGNING_ALLOWED=NO
+  find $at/release/Build/Products -type f \( -name Heme -o -name HemeWatch \) -path '*.app/*' | while read -r f; do echo "$f: $(lipo -archs "$f"), $(($(wc -c < "$f") / 1024)) KB"; done
 }
 
 # The id of a simulator, on the newest system there is. A machine that just started needs a while to

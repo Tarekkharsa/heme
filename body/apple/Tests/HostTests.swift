@@ -28,7 +28,7 @@ class HostCase: XCTestCase {
         let h = KernelHost(.init(ledger: try Ledger(folder: folder), name: "test", powers: KernelHost.NET))
         host = h
         h.picture = { [weak self] i, _ in self?.picture = i }
-        h.resize(Glass(width: Double(cols) * 10, height: Double(rows) * 20, density: 2, want: 10))
+        h.resize(Glass(width: Double(cols) * 10, height: Double(rows) * 20, density: 2, want: 10, least: 16))
         h.show()
         h.settle()
         return h
@@ -92,7 +92,7 @@ final class DeskTests: HostCase {
         let h = try start()
         let before = h.screen()
         h.pointer(0, 2, 0); h.pointer(2, 2, 0)
-        until("a different screen") { h.screen() != before }
+        until("a different screen") { h.screen() != before && picture != nil }
         keep("after a tap")
     }
 
