@@ -12,7 +12,7 @@ pub enum PanelKind { Knock, Digits, Card, Mine, Code }
 pub struct Panel { kind: PanelKind, who: str, name: str, id: u64, text: str, at: u64, skip: u64, deed: Option<Deed> }
 
 @derive(Copy, Eq)
-enum FarWork { Ears, Voice, Offers, Do, Mine, Needs, GuestNeeds, Finds, Bring, Shelf, Shelves }
+enum FarWork { Ears, Voice, CallEars, CallVoice, Offers, Do, Mine, Needs, GuestNeeds, Finds, Bring, Shelf, Shelves }
 
 /// A helper program at work. `peer` and `ask` say whom to answer; without a peer it is for here.
 /// `begun` once the body has it.
@@ -20,7 +20,7 @@ struct FarJob { id: u64, work: FarWork, peer: str, ask: u64, deed: u64, text: st
 struct FarOut { id: u64, kind: str, body: Vec<u8> }
 
 @derive(Copy, Eq)
-enum FarAskKind { Hands, Sound, Words, Say }
+enum FarAskKind { Hands, Sound, Words, Say, CallSound, CallWords, CallSay }
 /// A question to another device that hasn't been answered.
 struct FarAsk { id: u64, kind: FarAskKind, take: u64 }
 /// Sound made for another device, kept while it fetches it in pieces.
@@ -39,6 +39,7 @@ pub struct Far {
     say_to: str, say_text: str, wav: Vec<u8>, saids: Vec<FarSaid>
     cards: Vec<NeedCard>, needs_left: u64, needs_until: u64
     offers_at: u64, hands_at: u64
+    call: Call
 }
 
 const FAR_EARS: u32 = 4
@@ -60,6 +61,7 @@ const FAR_LOOK: u64 = 700
 /// A deed's result that starts with this is a code to scan. What follows on its line goes into the
 /// picture, the other lines stand below it.
 const CODE_MARK: str = "heme-code: "
+const CODE_SAID: str = "It's on the screen, ready to scan."
 /// It can hold a password, so it doesn't stay on the screen for whoever comes by.
 const CODE_AGE: u64 = 600_000
 pub const TALK: u32 = 0x10029
@@ -71,7 +73,7 @@ pub fn Far.new() -> Far {
         out: [], jobs: [], asks: [], next: 1, panels: [], pressed: false, holding: false
         unlocking: false, unlock_due: false, ear: "", aloud: false
         say_to: "", say_text: "", wav: [], saids: [], cards: [], needs_left: 0, needs_until: 0
-        offers_at: 0, hands_at: 0
+        offers_at: 0, hands_at: 0, call: Call.new()
     }
 }
 
@@ -134,7 +136,7 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
     d.stale = true
     let ok = status != 0
     d.step_ends("job $id", ok, [("bytes", log_num(body.len()))])
-    let text = if j.work == .Voice && ok { "" } else { std.text.from_utf8_lossy(body) }
+    let text = if j.work is .Voice | .CallVoice && ok { "" } else { std.text.from_utf8_lossy(body) }
     match j.work {
         .Ears => {
             if j.ask != 0 { d.link.answer(j.peer, j.ask, status, clipped(text, 4000)) }
@@ -154,6 +156,8 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
             // Without its sound the answer still stands on the screen.
             else if ok && j.text == d.far.say_text { let _ = d.far.voice.speak(body, d.now) }
         }
+        .CallEars => d.call_words(j.deed, ok, text)
+        .CallVoice => { if ok { d.call_sound(j.deed, body) } else { d.call_sound(j.deed, []) } }
         .Offers => if ok { d.far_offers(text) }
         .Do => { d.far.hands.finished(j.deed, ok, text, d.now) }
         .GuestNeeds => { d.far.hands.finished(j.deed, ok, text, d.now) }
@@ -183,16 +187,13 @@ fn Desk.far_lender(d: Desk, power: u32) -> Option<str> {
     d.lender(power)
 }
 
-/// The talk button went down or up.
+/// The talk button went down or up. Twice in a row starts a call.
 pub fn Desk.talk(mut d: Desk, down: bool) {
     d.stale = true
-    if !down {
-        d.far.voice.hold(false, d.now)
-        return
-    }
+    if d.call_press(down) { return }
     if d.far.voice.phase == .Speaking { d.far.voice.hush() }
     let .Some(ear) = d.far_lender(FAR_EARS) else {
-        d.far.voice.fail(if d.link.in_circle() { "None of your devices here can write down speech. On your computer, start Heme with --companion." } else { "Join your computer's circle first. It writes down what you say." }, d.now)
+        d.far_no_ears()
         return
     }
     d.far.ear = ear.clone()
@@ -201,6 +202,8 @@ pub fn Desk.talk(mut d: Desk, down: bool) {
     d.story_begins("you", "spoke", [])
     d.log.voice = d.log.story
 }
+
+fn Desk.far_no_ears(mut d: Desk) { d.far.voice.fail(if d.link.in_circle() { "None of your devices here can write down speech. On your computer, start Heme with --companion." } else { "Join your computer's circle first. It writes down what you say." }, d.now) }
 
 /// Passes recorded sound on to whoever has ears.
 fn Desk.far_sound(mut d: Desk) {
@@ -245,6 +248,10 @@ fn Desk.far_words(mut d: Desk, words: str) {
     d.log_note(.Info, "voice", "understood", [("bytes", log_num(words.len()))])
     d.far.voice.understood(words, d.now)
     if d.far.voice.phase != .Thinking { return }
+    if !d.far.call.on && call_begins(d.far.voice.words) {
+        d.call_start()
+        return
+    }
     d.far.aloud = true
     if asks_needs(d.far.voice.words) {
         d.far_ask_needs()
@@ -255,7 +262,8 @@ fn Desk.far_words(mut d: Desk, words: str) {
     if means is .Unsure { why } {
         // The rules are sure of what they know. For the rest a model may look, if there is one.
         let id = d.far.voice.take
-        if d.think(Asker { kind: .Voice, id, peer: "" }, intent_prompt(said, d.computers(), d.far.cards)) { return }
+        let ask = if d.far.call.on { d.call_prompt() } else { intent_prompt(said, d.computers(), d.far.cards) }
+        if d.think(Asker { kind: .Voice, id, peer: "" }, ask) { return }
         d.far_answer(why)
         return
     }
@@ -267,6 +275,10 @@ pub fn Desk.far_meant(mut d: Desk, take: u64, reply: str) {
     if take != d.far.voice.take || d.far.voice.phase != .Thinking { return }
     if reply == "" {
         d.far_answer("The model didn't answer.")
+        return
+    }
+    if d.far.call.on {
+        d.call_meant(reply)
         return
     }
     let means = read_intent(reply, d.computers())
@@ -304,6 +316,10 @@ fn Desk.far_act(mut d: Desk, means: Intent, foreign: bool) {
 fn Desk.far_answer(mut d: Desk, text: str) {
     d.stale = true
     d.far.voice.answered(text, d.now)
+    if d.far.call.on {
+        d.call_answer(text)
+        return
+    }
     if !d.far.aloud { return }
     d.far.aloud = false
     let said = aloud(text)
@@ -385,6 +401,7 @@ pub fn Desk.computers(d: Desk) -> Vec<(str, str, Vec<Offer>)> {
 
 /// Does something at a computer. At another one its own rules decide. Here a risky deed asks first.
 pub fn Desk.far_deed(mut d: Desk, deed: Deed, foreign: bool) {
+    d.call_does(deed)
     // A device that only shares the circle may type here, but using this computer goes through Hands.
     if deed.to == d.far_id() && d.only_here() { return }
     // Words from outside start nothing without a yes, so those go on to the panel below.
@@ -419,6 +436,8 @@ fn Desk.far_do(mut d: Desk, deed: Deed) {
     d.log_note(.Info, "hands", "does", [("what", log_word(deed.name))])
     let id = d.far.next
     d.far_job(.Mine, "do", far_bytes(hands_json_deed(id, deed.name, deed.args)), "", 0, 0, "")
+    // Who locks a device leaves it.
+    if deed.name == "lock_screen" { d.call_end("This device is locked.") }
 }
 
 fn Desk.far_result(mut d: Desk, ok: bool, text: str) {
@@ -426,11 +445,11 @@ fn Desk.far_result(mut d: Desk, ok: bool, text: str) {
         let nl = text.find("\n") ?? text.len()
         // Only the panel gets it. A voice would say the password aloud, and an answer stays in view.
         d.far_panel(Panel { kind: .Code, who: "", name: text[CODE_MARK.len()..nl].trim(), id: 0, text: text[nl..].trim(), at: d.now, skip: 0, deed: .None })
-        if d.far.voice.phase is .Doing | .Thinking { d.far_answer("It's on the screen, ready to scan.") }
+        if d.far.voice.phase is .Doing | .Thinking { if d.far.call.on { d.call_result(true, CODE_SAID) } else { d.far_answer(CODE_SAID) } }
         return
     }
     let said = if text.trim() != "" { text.clone() } else if ok { "Done." } else { "That didn't work." }
-    if d.far.voice.phase is .Doing | .Thinking { d.far_answer(said) } else { d.say(clipped(said, 300)) }
+    if d.far.voice.phase is .Doing | .Thinking { if d.far.call.on { d.call_result(ok, said) } else { d.far_answer(said) } } else { d.say(clipped(said, 300)) }
 }
 
 /// Every request, refusal and result is written down on both sides, never the secret parts.
@@ -443,6 +462,7 @@ pub fn Desk.stop_all(mut d: Desk) {
     d.far.hands.stop(d.now)
     d.far.voice.hush()
     d.far.aloud = false
+    d.call_quiet()
     let mine: Vec<u64> = []
     for j in d.far.jobs { if j.work is .Mine | .Finds | .Bring | .Shelf { mine.push(j.id) } }
     for id in mine { d.far_end_job(id) }
@@ -502,13 +522,25 @@ pub fn Desk.far_answered(mut d: Desk, id: u64, status: u32, text: str) -> bool {
     for i in 0..d.far.asks.len() { if d.far.asks[i].id == id { at = .Some(i) } }
     let .Some(i) = at else { return false }
     let a = d.far.asks.remove(i) catch { std.NotFound { .. } => return true }
+    if a.kind == .CallSound {
+        if status == 0 { d.call_words(a.take, false, text) }
+        return true
+    }
+    if a.kind == .CallWords {
+        d.call_words(a.take, status != 0, text)
+        return true
+    }
+    if a.kind == .CallSay {
+        if status != 0 { d.call_sound_in(a.take, text) } else { d.call_sound(a.take, []) }
+        return true
+    }
     if a.kind == .Hands || a.take != d.far.voice.take { return true }
     let hearing = d.far.voice.phase is .Listening | .Hearing
     match a.kind {
         .Sound => if status == 0 && hearing { d.far.voice.fail(text, d.now) }
         .Words => if hearing { if status == 0 { d.far.voice.fail(text, d.now) } else { d.far_words(text) } }
         .Say => if status != 0 { d.far_sound_in(text) }
-        .Hands => {}
+        _ => {}
     }
     true
 }
@@ -561,6 +593,7 @@ fn Desk.far_events(mut d: Desk) {
 pub fn Desk.far_tick(mut d: Desk) {
     if d.far.voice.tick(d.now) { d.stale = true }
     d.far_sound()
+    d.call_tick()
     if d.now >= d.far.hands_at + 1000 {
         d.far.hands_at = d.now
         d.far.hands.tick(d.now)
@@ -593,8 +626,9 @@ pub fn Desk.far_tick(mut d: Desk) {
 /// What the body has to do for this. Added to the answer of the desk's tick.
 pub fn Desk.far_wants(mut d: Desk) -> u32 {
     let out: u32 = 0
-    if d.far.voice.wants_mic() { out = out | WANT_LISTEN }
-    if d.far.voice.phase == .Speaking { out = out | WANT_PLAY }
+    let sound = d.sound_needs()
+    if sound.mic { out = out | WANT_LISTEN }
+    if sound.play { out = out | WANT_PLAY }
     if d.far_due() is .Some(_) { out = out | WANT_JOB }
     if d.far.hands_new { out = out | WANT_SAVE }
     if d.far.unlock_due {
@@ -826,6 +860,7 @@ pub fn Desk.unlocked(mut d: Desk, ok: bool) {
 
 /// Where the voice is drawn: nothing while it rests on a device without a microphone.
 fn Desk.voice_place(d: Desk) -> Option<Rect> {
+    if d.far.call.on { return d.call_room() }
     let v = d.far.voice.phase
     let busy = v != .Idle || d.far.voice.why != "" || d.far.voice.answer != "" || d.far.voice.words != ""
     let w = d.grid.w
@@ -849,13 +884,17 @@ fn Desk.talk_chip(d: Desk) -> Option<Rect> {
 }
 
 /// Columns of the prompt's rows that belong to the button.
-pub fn Desk.talk_room(d: Desk) -> u64 { if d.talk_chip() is .Some(c) { c.w + 1 } else { 0 } }
+pub fn Desk.talk_room(d: Desk) -> u64 { if d.talk_chip() is .Some(c) { c.w + 8 } else { 0 } }
 
 /// How far the prompt moves to the right, when the button is under a left thumb.
 pub fn Desk.talk_left(d: Desk) -> u64 { if d.settle.comfort.left { d.talk_room() } else { 0 } }
 
 pub fn Desk.draw_voice(mut d: Desk, t: Theme) {
     if d.voice_place() is .Some(r) {
+        if d.far.call.on {
+            d.draw_call(r, t)
+            return
+        }
         d.far.voice.draw(mut d.grid, r, t, d.settle_motion())
         return
     }
@@ -863,6 +902,7 @@ pub fn Desk.draw_voice(mut d: Desk, t: Theme) {
         d.grid.fill(c, 32, t.panel, t.hot)
         let label = if c.h > 1 { "hold to talk" } else { "F9 to talk" }
         let _ = d.grid.text(c.x + less(c.w, columns(label)) / 2, c.y + c.h / 2, label, t.panel, t.hot, c.w)
+        d.draw_call_chip(t)
     }
 }
 
@@ -875,6 +915,7 @@ pub fn Desk.far_point(mut d: Desk, kind: u32, x: u64, y: u64) -> bool {
         }
         return true
     }
+    if d.call_point(kind, x, y) { return true }
     if d.asks_person() {
         if kind == 0 { d.far.pressed = true }
         else if kind == 2 {
@@ -886,7 +927,7 @@ pub fn Desk.far_point(mut d: Desk, kind: u32, x: u64, y: u64) -> bool {
         return true
     }
     d.far.pressed = false
-    if kind != 0 { return false }
+    if kind != 0 || d.far.call.on { return false }
     if d.voice_place() is .Some(r) {
         if d.powers & FAR_MIC != 0 && inside(voice_button(r), x, y) {
             d.far.holding = true
@@ -899,6 +940,7 @@ pub fn Desk.far_point(mut d: Desk, kind: u32, x: u64, y: u64) -> bool {
         }
     }
     if d.talk_chip() is .Some(c) { if inside(c, x, y) {
+        d.far.call.box = c
         d.far.holding = true
         d.talk(true)
         return true
@@ -908,6 +950,10 @@ pub fn Desk.far_point(mut d: Desk, kind: u32, x: u64, y: u64) -> bool {
 
 /// Puts an answer away that was read.
 pub fn Desk.voice_away(mut d: Desk) {
+    if d.far.call.on {
+        d.far.call.small = true
+        return
+    }
     if !(d.far.voice.phase is .Idle | .Speaking | .Failed) { return }
     d.far.voice.hush()
     d.far.voice.words = ""
@@ -924,6 +970,10 @@ pub fn Desk.hands_shell(mut d: Desk, c: str, a: str, b: str, mut out: Vec<Line>)
     if c == "stop" {
         d.stop_all()
         put(mut out, 3, "stopped")
+        return
+    }
+    if c == "call" {
+        d.call_start()
         return
     }
     if (c == "use" || a != "") && d.only_here() { return }

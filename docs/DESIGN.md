@@ -78,6 +78,8 @@ turns the sound into words, works out what you want and does it. The rules come 
   allows each device by name, after both screens show the same six digits.
 - **Named actions, not a shell.** The computer offers a list of actions. Nothing outside it exists. Running any command
   is one more action that is off by default and always asks.
+- **A call is a button that nobody has to hold.** The microphone stays open, the kernel finds the sentences, and each goes the way
+  of a held button, with the same rights. It is always seen, in red, and one tap ends it.
 - **Your sound stays in the circle.** It goes sealed to your own computer and nowhere else, unless you connect a voice service yourself.
 - **It shows, and it stops.** The computer says who is using it and doing what. One key takes all hands away at once.
 - **"Needs you".** Work that waits for an answer appears as a card on whichever device you are holding.
@@ -265,6 +267,22 @@ Helper programs (the terminal body starts them, each without a shell):
 
 `finds`, `bring` and `shelf` are one program of its own (`--bring PATH` in the terminal body, power bit 512), so a computer can lend
 its folders without lending its hands.
+
+### Calls
+
+A call needs nothing new of a body: LISTEN stays set, `heme_hear` gets all of the sound, and PLAY comes and goes meanwhile. So a body has to
+be able to record and play at the same time.
+
+- **Two presses of the talk key** within 450 ms start a call; the kernel counts them. In a terminal a third press within 150 ms means a key that is held.
+- **`HANG_UP` (key 0x1004A)** ends a call, and does nothing without one. A body sends it when its page or app stays hidden (the page: after 30
+  seconds) or when its device is locked. A body that just stops ticking for 10 seconds ends the call too, at its next tick.
+- **Muted** means LISTEN is off: the microphone is closed, not ignored.
+- **`Desk.sound_needs()`** is the one place that says what sound needs: the microphone, the speaker, and within how many ms the next tick should
+  come (0: none). LISTEN and PLAY come from it, and whoever saves power may use the time. Sound that comes in between two ticks isn't lost.
+- **Echo.** The kernel remembers how loud each 20 ms was that it gave to the speaker, and learns how loud that comes back. Only what is twice as
+  loud as this and doesn't rise and fall like it is a person. For this the time of the ticks has to be the time of the sound: a body gives
+  sound of the last moments, and plays within about 200 ms.
+- **Files:** `core/call_ear.blood` finds sentences, `core/call.blood` is the conversation, `core/call_draw.blood` its picture.
 
 Between devices all of this travels as `Link.ask` with kinds `hear` (`ID SEQ LAST\n` + base64), `say`, `hands`, `needs`.
 `shelf` is sealed as well, with a key from hands: `docs/HANDS.md`.

@@ -1,0 +1,221 @@
+/// A call on the screen. The red row is drawn last and over everything, so that an open microphone
+/// can't be overlooked, and it always has the way out. The panel below shows the talk itself.
+namespace heme
+
+struct CallPlan { r: Rect, face: Rect, middle: Rect, sheet: Rect, mute: Rect, end: Rect }
+
+/// The same red in every theme, or in some it would only be another colour.
+const CALL_RED: u32 = 0xD92B3A
+const CALL_INK: u32 = 0xFFFFFF
+const CALL_NOWHERE: Rect = Rect { x: 0, y: 0, w: 0, h: 0 }
+
+/// The buttons in the red row: mute, and hang up. On a very narrow screen the whole row hangs up.
+fn Desk.call_bar(d: Desk) -> (Rect, Rect) {
+    let w = d.grid.w
+    if w >= 40 { return (Rect { x: w - 20, y: 0, w: 8, h: 1 }, Rect { x: w - 11, y: 0, w: 11, h: 1 }) }
+    if w >= 22 { return (Rect { x: w - 13, y: 0, w: 7, h: 1 }, Rect { x: w - 6, y: 0, w: 6, h: 1 }) }
+    (CALL_NOWHERE, Rect { x: 0, y: 0, w, h: 1 })
+}
+
+/// The room for the panel, if there is any and the person didn't put it away.
+fn Desk.call_room(d: Desk) -> Option<Rect> {
+    let w = d.grid.w
+    let h = d.grid.h
+    if d.far.call.small || d.tiny() && h < 4 || d.space != 0 && d.tiny() { return .None }
+    if d.tiny() { return .Some(Rect { x: 0, y: 1, w, h: h - 1 }) }
+    let wide = smaller(w - 2, 64)
+    let words: u64 = if d.far.voice.answer.len() > 60 { 8 } else { 5 }
+    let tall = smaller(words + (if h >= 20 { 8 } else { 6 }), h - 5)
+    .Some(Rect { x: (w - wide) / 2, y: h - 3 - tall, w: wide, h: tall })
+}
+
+fn call_plan(r: Rect) -> CallPlan {
+    let tall: u64 = if r.h >= 12 { 3 } else { 1 }
+    if r.w < 28 || r.h < 8 {
+        // A watch: the state, the words, and two buttons for a thumb.
+        let b: u64 = if r.h >= 9 { 3 } else { 1 }
+        let half = r.w / 2
+        let y = r.y + r.h - b
+        return CallPlan {
+            r, face: CALL_NOWHERE, middle: Rect { h: 1, ..r }, sheet: Rect { y: r.y + 1, h: less(r.h, b + 1), ..r }
+            mute: Rect { x: r.x, y, w: less(half, 1), h: b }, end: Rect { x: r.x + half, y, w: r.w - half, h: b }
+        }
+    }
+    let y = r.y + r.h - 1 - tall
+    let each = (r.w - 5) / 2
+    CallPlan {
+        r, face: Rect { x: r.x + 2, y: r.y + 1, w: 6, h: 3 }, middle: Rect { x: r.x + 9, y: r.y + 1, w: r.w - 11, h: 3 }
+        sheet: Rect { x: r.x + 2, y: r.y + 4, w: r.w - 4, h: less(y, r.y + 4) }
+        mute: Rect { x: r.x + 2, y, w: each, h: tall }, end: Rect { x: r.x + 3 + each, y, w: r.w - 5 - each, h: tall }
+    }
+}
+
+/// What the call does now, for the face and the wave.
+fn Desk.call_phase(d: Desk) -> VoicePhase {
+    let v = d.far.voice.phase
+    if d.far.call.hear.on { return .Listening }
+    if d.far.call.saying { return .Speaking }
+    if v == .Doing { return .Doing }
+    // From the moment the sentence ended, not from when somebody thinks about it.
+    if v is .Hearing | .Thinking || d.far.call.takes.len() > 0 { return .Thinking }
+    if v == .Failed { .Failed } else if d.far.call.muted { .Idle } else { .Listening }
+}
+
+fn Desk.call_word(d: Desk) -> str {
+    if d.far.call.hear.on { return "I hear you" }
+    match d.call_phase() {
+        .Speaking => "speaking"
+        .Doing => if d.asks_person() { "waits for your touch" } else { "on it" }
+        .Thinking | .Hearing => "thinking"
+        .Failed => "that didn't work"
+        .Idle => "muted"
+        .Listening => "listening"
+    }
+}
+
+fn call_two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+fn call_clock(ms: u64) -> str {
+    let s = ms / 1000
+    if s >= 3600 { "${s / 3600}:${call_two(s / 60 % 60)}:${call_two(s % 60)}" } else { "${s / 60}:${call_two(s % 60)}" }
+}
+
+/// Who gets the sound and the words, by the names the person gave them.
+fn Desk.call_who(d: Desk) -> str {
+    let ear = d.call_place_name(d.far.call.ear)
+    let .Some(b) = d.brain() else { return "$ear hears" }
+    let brain = d.call_place_name(b)
+    if brain == ear { "$ear hears and thinks" } else { "$ear hears, $brain thinks" }
+}
+
+pub fn Desk.draw_call_bar(mut d: Desk, t: Theme) {
+    if !d.far.call.on { return }
+    let w = d.grid.w
+    let muted = d.far.call.muted
+    // Muted is not red: the colour says that somebody listens.
+    let back = if muted { t.line } else { CALL_RED }
+    let ink = if muted { t.fg } else { CALL_INK }
+    d.grid.fill(Rect { x: 0, y: 0, w, h: 1 }, 32, ink, back)
+    let (mute, end) = d.call_bar()
+    let room = less(if mute.w > 0 { mute.x } else { w }, 2)
+    let text = "${if muted { "○" } else { "●" }} ${call_clock(less(d.now, d.far.call.began))}"
+    if muted && w >= 40 { text.push(" muted") }
+    let more = if d.glass.steer != "" { "keys go to ${d.peer_name(d.glass.steer)}, Esc twice ends it" } else { d.call_who() }
+    if room > columns(text) + 8 { text.push("  $more") }
+    if columns(text) > room { text = "${text[0..fit_head(text, less(room, 1))]}…" }
+    let _ = d.grid.text(1, 0, text, ink, back, room)
+    if mute.w == 0 { return }
+    for (b, label, short) in [(mute, if muted { "unmute" } else { "mute" }, if muted { "open" } else { "mute" }), (end, "hang up", "end")] {
+        d.grid.fill(Rect { w: b.w - 1, ..b }, 32, t.fg, t.panel)
+        voice_middle(mut d.grid, b.x, 0, b.w - 1, if b.w >= 8 { label } else { short }, t.fg, t.panel)
+    }
+}
+
+fn call_button(mut g: Grid, r: Rect, label: str, ink: u32, colour: u32, back: u32) {
+    if r.h >= 3 && r.w >= 8 {
+        voice_capsule(mut g, r, label, ink, colour, back)
+        return
+    }
+    g.fill(r, 32, ink, colour)
+    voice_middle(mut g, r.x, r.y + r.h / 2, r.w, label, ink, colour)
+}
+
+pub fn Desk.draw_call(mut d: Desk, r: Rect, t: Theme) {
+    let p = call_plan(r)
+    let phase = d.call_phase()
+    let v = Voice.new()
+    v.phase = phase
+    v.words = d.far.voice.words.clone()
+    v.answer = d.far.voice.answer.clone()
+    v.why = d.far.voice.why.clone()
+    v.level = if phase == .Speaking { d.far.call.mouth.level.clone() } else { d.far.call.hear.level.clone() }
+    let muted = d.far.call.muted
+    let now = d.settle_motion()
+    let colour = if phase == .Idle { t.dim } else if phase == .Listening && !d.far.call.hear.on { t.good } else { voice_colour(phase, t) }
+    let mute = if p.mute.w < 12 { if muted { "open" } else { "mute" } } else if muted { "unmute" } else { "mute" }
+    let end = if p.end.w < 12 { "end" } else { "hang up" }
+    let word = d.call_word()
+    if phase is .Thinking | .Doing && !d.asks_person() { for _ in 0..now / 300 % 4 { word.push("·") } }
+    if p.face.w == 0 {
+        d.grid.fill(r, 32, t.fg, t.bg)
+        voice_middle(mut d.grid, r.x, r.y, r.w, word, colour, t.bg)
+        let rows = voice_wrap(voice_news(v), p.sheet.w, p.sheet.h)
+        for i in 0..rows.len() { voice_middle(mut d.grid, r.x, p.sheet.y + i, r.w, rows[i], t.fg, t.bg) }
+        call_button(mut d.grid, p.mute, mute, t.fg, t.line, t.bg)
+        call_button(mut d.grid, p.end, end, CALL_INK, CALL_RED, t.bg)
+        return
+    }
+    d.grid.frame(r, word, if muted { t.line } else { CALL_RED }, colour, t.panel)
+    let mouth = phase == .Speaking && v.level.len() > 0 && v.level[v.level.len() - 1] > 40
+    voice_face(mut d.grid, p.face, voice_eyes(phase, now), mouth, colour, t.panel, t.bg)
+    if phase is .Speaking | .Listening { voice_wave(mut d.grid, p.middle, v.level, colour, t.panel) }
+    else { let _ = voice_text(mut d.grid, Rect { y: p.middle.y + 1, h: 2, ..p.middle }, if phase == .Idle { "The microphone is closed." } else { word }, t.fg, t.panel) }
+    if v.why != "" { let _ = voice_text(mut d.grid, Rect { y: p.sheet.y + 1, h: less(p.sheet.h, 1), ..p.sheet }, v.why, t.fg, t.panel) }
+    else { voice_sheet(v, mut d.grid, VoicePlan { shape: .Panel, face: p.face, middle: p.middle, button: p.end, sheet: p.sheet }, r, t.panel, t) }
+    call_button(mut d.grid, p.mute, mute, t.fg, t.line, t.panel)
+    call_button(mut d.grid, p.end, end, CALL_INK, CALL_RED, t.panel)
+}
+
+/// The way into a call, beside the talk button.
+fn Desk.call_chip(d: Desk) -> Option<Rect> {
+    if d.far.call.on { return .None }
+    let .Some(c) = d.talk_chip() else { return .None }
+    let left = c.x < d.grid.w / 2
+    .Some(Rect { x: if left { c.x + c.w + 1 } else { less(c.x, 7) }, w: 6, ..c })
+}
+
+fn Desk.draw_call_chip(mut d: Desk, t: Theme) {
+    let .Some(c) = d.call_chip() else { return }
+    d.grid.fill(c, 32, t.fg, t.line)
+    voice_middle(mut d.grid, c.x, c.y + c.h / 2, c.w, "call", t.fg, t.line)
+}
+
+/// A press during a call, or on what starts one. Answers whether it was for the call.
+fn Desk.call_point(mut d: Desk, kind: u32, x: u64, y: u64) -> bool {
+    if d.far.call.pressed {
+        if kind == 2 { d.far.call.pressed = false }
+        return true
+    }
+    if kind != 0 { return false }
+    if !d.far.call.on {
+        // The first tap put the panel where the button was. The second is meant for the button.
+        let twice = d.far.call.tap_at != 0 && d.now <= d.far.call.tap_at + CALL_TWICE_MS && inside(d.far.call.box, x, y)
+        if twice && !d.asks_person() {
+            d.far.holding = true
+            d.talk(true)
+            return true
+        }
+        if d.asks_person() || d.over != .None { return false }
+        let .Some(c) = d.call_chip() else { return false }
+        if !inside(c, x, y) { return false }
+        d.call_start()
+        d.far.call.pressed = true
+        return true
+    }
+    let (mute, end) = d.call_bar()
+    if inside(end, x, y) {
+        // Hanging up makes a new state, and the finger is still down.
+        d.call_end("")
+        d.far.call.pressed = true
+        return true
+    }
+    if inside(mute, x, y) {
+        d.call_mute()
+        d.far.call.pressed = true
+        return true
+    }
+    if d.asks_person() || d.over != .None { return false }
+    if y == 0 && d.far.call.small {
+        d.far.call.small = false
+        d.far.call.pressed = true
+        return true
+    }
+    let .Some(r) = d.call_room() else { return false }
+    if !inside(r, x, y) { return false }
+    let p = call_plan(r)
+    if inside(p.end, x, y) { d.call_end("") }
+    else if inside(p.mute, x, y) { d.call_mute() }
+    else { d.far.call.small = true }
+    d.far.call.pressed = true
+    true
+}

@@ -85,6 +85,8 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     node tools/web_test.mjs
     node tools/hub_test.mjs
     python3 tools/circle_test.py
+    python3 tools/call_test.py
+    node tools/call_web_test.mjs
     node tools/world_test.mjs
 
 ## What is tested, and what isn't
