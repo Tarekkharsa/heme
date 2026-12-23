@@ -115,13 +115,14 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
             l = r = (w - Math.min(w, h)) / 2 + m; t = b = (h - Math.min(w, h)) / 2 + m;
         }
         int wide = w - l - r;
-        // Eight dp for a letter, which is 10 pixels wide at scale 1: about 50 on a phone.
+        // Eight dp for a letter, about 45 on a phone: the buttons under the thumb are then 48 dp high.
+        // The kernel draws its letters from outlines, so any width is sharp.
         float want = getResources().getDisplayMetrics().density * c.fontScale * 0.8f;
         UiModeManager mode = (UiModeManager) getContext().getSystemService(Context.UI_MODE_SERVICE);
         // A television is seen from across the room: about 27 lines, whatever its density says.
         if (mode != null && mode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) want = Math.max(want, h / 540f);
-        int s = want >= 1.25f && want < 1.75f ? 15 : Math.max(1, Math.round(want)) * 10;
-        while (s > 10 && (wide / s < 18 || (h - t - b) / (2 * s) < 8)) s -= s > 20 ? 10 : 5;
+        int s = Math.min(64, Math.max(10, Math.round(want * 10)));
+        while (s > 10 && (wide / s < 18 || (h - t - b) / (2 * s) < 8)) s--;
         int below = keyboard > 0 && (h - t - Math.max(keyboard, b)) / (2 * s) >= 6 ? Math.max(keyboard, b) : b;
         int high = h - t - below;
         int nc = Math.max(8, Math.min(400, wide / s)), nr = Math.max(4, Math.min(150, high / (2 * s)));

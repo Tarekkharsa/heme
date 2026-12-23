@@ -243,7 +243,7 @@ def alone():
     run("/help"); time.sleep(0.6)
     if keyboard(): key("KEYCODE_BACK"); time.sleep(1.5)
     until(lambda: differ(shot(), shot(), 0.25) < 0.001); a = shot("watch-text"); b = shot(); sh("input rotaryencoder scroll --axis SCROLL,1"); time.sleep(0.6); c = shot("watch-scrolled"); check("the crown scrolls", APP in focus() and differ(a, b, 0.25) < 0.001 < differ(b, c, 0.25), (differ(a, b, 0.25), differ(b, c, 0.25), focus()))
-    sh(f"am force-stop {APP}"); size(720, 1280, 320); start(); time.sleep(1.5); s = state(); check(f"an old phone, with the size between: {s['cols']}x{s['rows']}", s["cell"] == "15" and 30 <= int(s["cols"]) <= 60, s); shot("old-phone")
+    sh(f"am force-stop {APP}"); size(720, 1280, 320); start(); time.sleep(1.5); s = state(); check(f"an old phone, with the size between: {s['cols']}x{s['rows']}", s["cell"] == "16" and 30 <= int(s["cols"]) <= 60, s); shot("old-phone")
     sh(f"am force-stop {APP}"); size(1920, 1080, 320); key("KEYCODE_HOME"); check("a television lists it", APP in sh("cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER")); start(); time.sleep(1.5); s = state(); a = shot("tv")
     key("KEYCODE_MENU"); time.sleep(0.5); b = shot("tv-menu"); key("KEYCODE_DPAD_DOWN"); time.sleep(0.5); c = shot(); key("KEYCODE_DPAD_CENTER"); time.sleep(0.7); d = shot("tv-opened"); check(f"a television with a remote: {s['cols']}x{s['rows']}", min(differ(a, b), differ(b, c), differ(c, d)) > 0.0005, (differ(a, b), differ(b, c), differ(c, d)))
     sh("input keyevent --longpress KEYCODE_DPAD_CENTER"); time.sleep(2); check("holding the middle button brings a keyboard", keyboard()); key("KEYCODE_BACK")
