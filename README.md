@@ -24,12 +24,24 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 
 ## Run it
 
-First build it (below), then:
+On Linux, with Docker, Python 3 and Node 24:
+
+    tools/build-all.sh      # once
+    ./heme
+
+That starts a hub for your other devices, Heme in the terminal, and the helpers for a voice, hands and your old files. Say what you want,
+keep it, and Heme asks the rest one small question at a time. It records, acts and looks at your files only when you say so. Devices on
+your network can reach the hub, but not your circle. `./heme --alone` starts without it.
+To bring in a phone, answer "add one now" and scan the code.
+
+Every other way:
 
 | Where | How |
 | --- | --- |
 | Browser, phone | open `out/heme.html`, or start `out/heme-hub --lan --page out/heme.html` and open the address it shows |
-| Linux terminal | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static) |
+| Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static) |
+| Windows 10 and 11 | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
+| Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
 | with a model | add `--model 'COMMAND'`: it gets the prompt on stdin and answers on stdout |
 | with ears, a voice and hands | add `--companion companion/heme-companion` ([setup](docs/COMPANION.md)) |
 | A PC without any other system | write `out/heme.img` to a USB stick and start from it, or [install it](docs/INSTALL-PC.md) |
@@ -39,12 +51,11 @@ First build it (below), then:
 
 Writing an image erases the whole stick.
 
-### Your first circle
+### Use the computer from the phone
 
-1. On the computer: `out/heme-hub --lan --page out/heme.html`
-2. In another terminal: `out/heme-linux-x64 --ledger my.ledger --hub HOST:7777 --companion companion/heme-companion`, then type `circle new`
-3. On the phone, open the link it shows, or scan the code (Alt C).
-4. To use the computer from the phone, type `hands on` at the computer, `use NAME` on the phone, and compare the digits.
+1. Start `./heme` on the computer, add the phone, and type `hands on` at the computer.
+2. On the phone, type `use NAME`. Both show six digits. If they are the same, say so on both.
+3. Hold the button on the phone and talk.
 
 A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.md) says how to get that.
 
@@ -66,13 +77,15 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     node tools/web_test.mjs
     node tools/hub_test.mjs
     python3 tools/circle_test.py
+    node tools/world_test.mjs
 
 ## What is tested, and what isn't
 
 - **Tested by programs:** the kernel; the Linux terminal; Chrome without a window; bare metal in QEMU on x86-64, ARM64 and RISC-V; the Linux image
-  in QEMU; the desktop session without a screen; a phone and a computer as two processes in one circle, from a spoken sentence to
+  in QEMU; the desktop session without a screen; Windows on x64 and ARM64
+  machines of GitHub; Android in an emulator; a phone and a computer as two processes in one circle, from a spoken sentence to
   the deed and back.
-- **Not tried yet:** any real phone, watch, PC, graphics card, Wi-Fi or microphone; Firefox and Safari; an installation on a real disk.
+- **Not tried yet:** any real phone, watch, graphics card, Wi-Fi or microphone; a PC of a person; Firefox and Safari; an installation on a real disk.
 - **Not reviewed:** the protocols and Blood's cryptography. A hub can't read your circle, but it can hold messages back.
-- **Not finished:** the guided move and the file shelves are built but not on the screen yet. Letters of Devanagari aren't joined.
+- **Not finished:** letters of Devanagari aren't joined.
 - The ledger isn't encrypted on the disk. The images aren't signed for Secure Boot. Blood itself is an early pre-release.

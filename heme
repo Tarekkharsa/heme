@@ -1,0 +1,44 @@
+#!/bin/sh
+# Starts Heme on this computer with everything it finds here: a hub for your other devices, ears, a voice
+# and hands, and a look at your old files. Heme asks before it uses any of them.
+#   ./heme [--alone] [OPTIONS OF THE TERMINAL VERSION]       ./heme --help lists them
+set -e
+home=$(dirname "$(readlink -f "$0")")
+case $(uname -s)-$(uname -m) in
+  Linux-x86_64) cpu=x64;; Linux-aarch64) cpu=arm64;; Linux-riscv64) cpu=riscv64;;
+  *) echo "This starts Heme on Linux. README.md says how on other systems." >&2; exit 1;;
+esac
+body=$home/out/heme-linux-$cpu hub=$home/out/heme-hub port=${HEME_PORT:-7777} alone= hub_pid= body_pid= given=" $* "
+[ -x "$body" ] || { echo "Build it first: $home/tools/build-all.sh (needs Docker, Python 3 and Node)" >&2; exit 1; }
+[ "$1" != --alone ] || { alone=1; shift; }
+case $given in *" --help "* | *" --selftest "*) exec "$body" "$@";; esac
+has() { case $given in *" $1 "*) return 0;; esac; return 1; }
+
+# The helpers need Node 24. Without it Heme still runs, and lends less.
+if command -v node >/dev/null && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 24 ]; then
+  has --bring || set -- --bring "$home/bring/heme-bring" "$@"
+  if ! has --companion; then
+    set -- --companion "$home/companion/heme-companion" "$@"
+    if ! has --mic && command -v arecord >/dev/null; then set -- --mic 'arecord -q -t raw -f S16_LE -r 16000 -c 1' "$@"; fi
+    if ! has --speaker && command -v aplay >/dev/null; then set -- --speaker 'aplay -q -t raw -f S16_LE -r 24000 -c 1' "$@"; fi
+  fi
+fi
+
+if [ -z "$alone" ] && ! has --hub; then
+  mkdir -p "$HOME/.heme"; log=$HOME/.heme/hub.log
+  "$hub" --lan --port "$port" --page "$home/out/heme.html" >"$log.new" 2>&1 & hub_pid=$!
+  trap 'kill $hub_pid $body_pid 2>/dev/null' EXIT
+  trap 'exit 130' INT TERM HUP
+  n=0; until grep -q 'this machine' "$log.new" || ! kill -0 $hub_pid 2>/dev/null || [ $n = 30 ]; do n=$((n + 1)); sleep 0.1; done
+  if kill -0 $hub_pid 2>/dev/null; then mv "$log.new" "$log"
+  # One that runs already, from another window, is as good.
+  elif grep -q 'already in use' "$log.new" && grep -q ":$port/" "$log" 2>/dev/null; then hub_pid=
+  else echo "The hub did not start: $(tail -n 1 "$log.new")
+Take another port with HEME_PORT=7778, name a hub that runs with --hub HOST:PORT, or start without: --alone" >&2; exit 1; fi
+  at=$(sed -n 's,.*other devices  *http://\([^/]*\)/.*,\1,p' "$log" | head -n 1)
+  set -- --hub "${at:-127.0.0.1:$port}" "$@"
+fi
+[ -n "$hub_pid" ] || { trap - EXIT INT TERM HUP; exec "$body" "$@"; }
+# Beside this script and not in front of it, so that whatever ends the script ends the hub and Heme too.
+exec 3<&0; "$body" "$@" <&3 & body_pid=$!
+wait $body_pid
