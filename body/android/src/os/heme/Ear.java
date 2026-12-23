@@ -19,7 +19,8 @@ final class Ear extends Thread implements Core.Mic {
         super("ear");
         this.core = core;
         int least = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        in = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(least, PIECE * 8));
+        // This source takes out what the speaker of the device says itself, which a call needs.
+        in = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(least, PIECE * 8));
         if (in.getState() != AudioRecord.STATE_INITIALIZED) { in.release(); throw new IOException("the microphone doesn't start"); }
         try { in.startRecording(); } catch (IllegalStateException e) { in.release(); throw e; }
         if (in.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) { in.release(); throw new IOException("the microphone doesn't record"); }

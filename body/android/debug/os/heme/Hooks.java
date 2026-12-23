@@ -25,6 +25,7 @@ final class Hooks {
         if (url != null) core.web.ask("1\n" + url, Core.TEST);
         if (steps != null) edit(screen, steps);
         if (i.hasExtra("round")) { screen.asRound = i.getBooleanExtra("round", false); screen.measureCells(); }
+        if (i.hasExtra("log")) core.logs = i.getBooleanExtra("log", false);
         if (sound != null) core.post(() -> core.microphone = c -> new Tape(c, new File(screen.getContext().getFilesDir(), sound)));
         if (i.hasExtra("words")) watch(core, new File(screen.getContext().getFilesDir(), "screen.txt"));
     }
@@ -53,7 +54,7 @@ final class Hooks {
     }
     private static void describe(Core c) {
         c.post(() -> Log.i(Core.TAG, "HEME state cols=" + c.cols + " rows=" + c.rows + " cell=" + c.cell + " left=" + c.left + " top=" + c.top + " restarts=" + c.restarts + " running=" + (c.running && c.shown && !c.stopped)
-            + " round=" + c.round + " zone=" + c.zone + " life=" + c.life + " heard=" + c.heard + " played=" + c.played + " powers=" + c.powers + " linked=" + (c.link != null && c.link.up)));
+            + " round=" + c.round + " zone=" + c.zone + " life=" + c.life + " heard=" + c.heard + " played=" + c.played + " powers=" + c.powers + " battery=" + c.percent + "/" + c.charge + " strain=" + c.memory + "/" + c.heat + " linked=" + (c.link != null && c.link.up)));
     }
     /** Dials a server that isn't a circle, says hello and sends back whatever comes. */
     private static void echo(Core core, String at) {

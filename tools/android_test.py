@@ -187,12 +187,14 @@ def alone():
     check("the ledger outlives a force-stop", holds("still-here") and holds("remember-me") and len(ledger()) >= size0)
 
     time.sleep(3); a = switches(); time.sleep(10); calm = (switches() - a) / 10
-    check(f"a still picture wakes it a few times a second: {calm}", calm <= 6)
+    check(f"a still picture hardly wakes it: {calm} times a second", calm <= 2)
     key("KEYCODE_HOME"); time.sleep(2); a = switches(); time.sleep(8); b = switches(); check("hidden, it never wakes", b == a, b - a)
     key("KEYCODE_BACK"); start(); time.sleep(1); check("and it comes back", APP in focus())
 
     life = int(state()["life"]); sh("cmd alarm set-timezone Asia/Tokyo"); time.sleep(2); a = state(); check("a new time zone arrives", a["zone"] == "540" and int(a["life"]) > life, a); sh("cmd alarm set-timezone UTC"); time.sleep(1)
     life = int(state()["life"]); sh("su 0 date @$(($(date +%s) + 7200))"); time.sleep(2); a = state(); check("a new time arrives", int(a["life"]) > life and a["running"] == "true", a); sh("su 0 date @$(($(date +%s) - 7200))"); time.sleep(1)
+
+    sh("dumpsys battery unplug; dumpsys battery set level 42; cmd thermalservice override-status 3"); sh(f"am force-stop {APP}"); start(); time.sleep(1.5); a = state(); check("the kernel hears of the battery and the heat", a["battery"] == "42/1" and a["strain"].endswith("/90"), a); sh("dumpsys battery reset; cmd thermalservice reset")
 
     # The circle's pipe. The kernel's own frames are its business; here a test sends back what comes.
     hub = Raw(); start(f"--es echo 10.0.2.2:{hub.port}")
@@ -323,7 +325,15 @@ esac
         ready()
 
         adb("logcat", "-c"); start("--es edit " + q("t\U00010029")); pc.pump(1.5); check("a pasted character with the number of F9 is only a letter", "mic open" not in log() and re.search("\U00010029|10029", words()), log() + words()); start("--es edit d1"); ready()
-        key("KEYCODE_F9"); check("the key F9 listens", waits(lambda: "mic open" in log()), log()); time.sleep(0.5); key("KEYCODE_F9"); check("and F9 again ends it", waits(lambda: "mic closed" in log(), 3), log()); ready()
+        key("KEYCODE_F9"); check("the key F9 listens", waits(lambda: "mic open" in log()), log()); time.sleep(1); key("KEYCODE_F9"); check("and F9 again ends it", waits(lambda: "mic closed" in log(), 3), log()); ready()
+
+        # A call: it records and speaks at the same time. One sentence, then a quiet room.
+        voice = lambda i: int(9000 * ((0.6 if i * 380 // 16000 % 2 else -0.6) + (0.4 if i * 1900 // 16000 % 2 else -0.4)) * min(1, (i % 3200) / 400, max(0, 2600 - i % 3200) / 400)) if 24000 <= i < 56000 else i * 7919 % 41 - 20
+        open(f"{work}/call.pcm", "wb").write(b"".join(struct.pack("<h", voice(i)) for i in range(16000 * 60))); adb("push", f"{work}/call.pcm", "/data/local/tmp/call.pcm"); sh(f"run-as {APP} cp /data/local/tmp/call.pcm files/call.pcm")
+        put("words", "Open Firefox on my computer."); put("done", ""); start("--es mic call.pcm --ez log true"); n = int(state()["played"]); ready(); adb("logcat", "-c"); tap(r"\bcall\b"); check("a tap starts a call", waits(lambda: "mic open" in log()) and shows("hang up"), log() + words()); check("what is said in it is done", waits(lambda: "open_app" in read("done"), 20), words() + pc.text()); pc.pump(1); shot("circle-call"); at = spot("Open Firefox"); sh(f"input tap {at[0]} {at[1]}") if at else None; pc.pump(1); check("a tap on what was said opens no keyboard", at and not keyboard(), words())
+        pc.pump(3); a = log(); now = int(state()["played"]); check("and answered aloud, with the microphone open", now > n + 40000 and "mic closed" not in a, (n, now, a)); check("the log says what happened, and never the words", '"' in a and "Firefox" not in a, a)
+        adb("logcat", "-c"); key("KEYCODE_HOME"); pc.pump(15); a = log(); check("a call outlives a look at another app", "mic closed" not in a and "link" not in a, a); check("but not 30 seconds", waits(lambda: "mic closed" in log() and "link: " in log() and "ended" in log(), 30), log()); adb("logcat", "-c"); start(); pc.pump(2); check("and coming back doesn't open the microphone", "mic open" not in log() and "hang up" not in words(), log() + words())
+        waits(lambda: state()["linked"] == "true"); ready(); adb("logcat", "-c"); tap(r"\bcall\b"); waits(lambda: "mic open" in log()); time.sleep(1); sh("input keyevent KEYCODE_SLEEP"); check("turning the screen off hangs up", waits(lambda: "mic closed" in log(), 4), log()); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1.5); start("--ez log false --es mic talk.pcm"); waits(lambda: state()["linked"] == "true"); ready()
 
         def card(site):
             ready(); typed(f"open {site} on desk"); ok = shows("y do it") and site in words(); time.sleep(1)

@@ -9,8 +9,8 @@
 bool kernel_shape(kernel_t*, uint32_t round);
 bool kernel_text(kernel_t*, uint32_t* len);
 
-enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED };  /* Core.java has the same lists */
-enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT };
+enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED, NOW, BATTERY, STRAIN };  /* Core.java has the same lists */
+enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT, LOG };
 enum { ROOM = 1 << 18, WIDEST = 8192 };
 
 static kernel_t K;
@@ -82,6 +82,9 @@ FN(jboolean, call)(JNIEnv* e, jclass c, jint what, jint x, jint y, jint z, jbyte
     case HEAR: { bool ok = kernel_hear(&K, data, n); memset(data, 0, n); return ok; }
     case JOB_IN: return kernel_job_in(&K, (uint32_t)x, (uint32_t)y, data, n);
     case UNLOCKED: return kernel_unlocked(&K, (uint32_t)x);
+    case NOW: return kernel_now(&K, (uint64_t)(uint32_t)y << 32 | (uint32_t)x);
+    case BATTERY: return kernel_battery(&K, (uint32_t)x, (uint32_t)y);
+    case STRAIN: return kernel_strain(&K, (uint32_t)x, (uint32_t)y, (uint32_t)z);
   }
   return true;
 }
@@ -96,6 +99,7 @@ FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
     case OUTBOX: ok = kernel_outbox(&K, &n); break;
     case PLAY: ok = kernel_play_out(&K, &n); break;
     case JOB_OUT: ok = kernel_job_out(&K, &n); break;
+    case LOG: ok = kernel_log_out(&K, &n); break;
     case TEXT:
 #ifdef HEME_HAS_TEXT
       ok = kernel_text(&K, &n);
@@ -107,6 +111,8 @@ FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
   return ok ? copy_out(e, kernel_at(&K, K.buf), n) : 0;
 }
 FN(jint, tick)(JNIEnv* e, jclass c, jlong now) { uint32_t want; return kernel_tick(&K, (uint64_t)now, &want) ? (jint)want : -1; }
+/* How many ms nothing will happen by itself, or -1 after a trap. */
+FN(jint, rest)(JNIEnv* e, jclass c) { uint32_t rest; return kernel_rest(&K, &rest) ? (jint)(rest < 60000 ? rest : 60000) : -1; }
 FN(jstring, why)(JNIEnv* e, jclass c) { return (*e)->NewStringUTF(e, K.trap ? K.trap : ""); }
 #ifdef HOOKS /* only in heme-debug.apk, for body/android/debug */
 JNIEXPORT jlong JNICALL Java_os_heme_Hooks_selftest(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }
