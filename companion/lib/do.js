@@ -1,7 +1,9 @@
 // Does one action. It trusts nothing it is given: not the name, not the arguments, not that anybody checked them before.
 import { clean, Fail, isObject, oneLine, readInput } from "./common.js"
 import { look } from "./desktop.js"
-import { hands, missing, readArgs } from "./hands.js"
+import { hands, missing, readArgs, today } from "./hands.js"
+import { codeMark } from "./hardware.js"
+import { recover } from "./keep.js"
 
 export const main = async () => {
   let asked
@@ -15,8 +17,12 @@ export const main = async () => {
   const action = hands((text) => console.error(text)).find((one) => one.name === asked.name)
   if (action === undefined) throw new Fail(`This computer has no action called "${oneLine(asked.name, 40)}".`)
   if (!action.on) throw new Fail(`${action.name} is turned off on this computer.`)
-  const values = readArgs(action, asked.args), desk = look()
-  const lack = await missing(action, desk)
+  readArgs({ ...action, args: action.args.map((one) => ({ ...one, only: undefined })) }, asked.args)
+  await recover().catch((error) => console.error(error.message))
+  const desk = look(), lack = await missing(action, desk)
   if (lack !== undefined) throw new Fail(`${action.name} does not work here: ${lack.why}.${lack.fix ? ` To fix it: ${lack.fix}` : ""}`)
-  return clean(await action.run(values, { desk, settings: action.settings })).trimEnd() + "\n"
+  const values = readArgs(await today(action, desk), asked.args)
+  const text = clean(await action.run(values, { desk, settings: action.settings })).trimEnd()
+  // A device shows a result with this mark as a code to scan. A window's title or a program must not get one onto a screen.
+  return (text.startsWith(codeMark) && !action.code ? `"${text}` : text) + "\n"
 }

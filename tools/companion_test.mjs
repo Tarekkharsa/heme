@@ -73,7 +73,7 @@ const isWav = (bytes, rate) => {
   return (bytes.length - 44) / 2 / rate
 }
 
-const everything = Object.fromEntries("list_apps open_app find_files open_file open_url web_search media volume type_text press_keys press_other_keys list_windows focus_window lock_screen notify look_at_screen start_thread run_command".split(" ").map((name) => [name, { on: true }]))
+const everything = Object.fromEntries("list_apps open_app find_files open_file open_url web_search media volume type_text press_keys press_other_keys list_windows focus_window lock_screen notify hardware power_mode brightness radio keep_awake sleep share_internet stop_sharing look_at_screen start_thread run_command".split(" ").map((name) => [name, { on: true }]))
 
 describe("hands with stand-ins", () => {
   let w
@@ -117,7 +117,7 @@ describe("hands with stand-ins", () => {
     const risks = Object.fromEntries(all.map((one) => [one.name, one.risk]))
     assert.deepEqual(risks, {
       list_apps: "look", open_app: "safe", find_files: "look", open_file: "safe", open_url: "ask", web_search: "ask", media: "safe", volume: "safe", type_text: "ask",
-      press_keys: "safe", press_other_keys: "ask", list_windows: "look", focus_window: "safe", lock_screen: "safe", notify: "safe", run_command: "ask"
+      press_keys: "safe", press_other_keys: "ask", list_windows: "look", focus_window: "safe", lock_screen: "safe", notify: "safe", hardware: "look", run_command: "ask"
     })
   })
   test("without hands.json nothing is allowed", async () => {
@@ -452,11 +452,11 @@ describe("setup, needs and T3 Code", () => {
     assert.equal(existsSync(join(w.home, ".local")), false)
   })
   test("setup shows and saves exactly what was chosen", async () => {
-    // All the usual ones, one folder, then: other keys no, look no, threads yes, commands no, save yes.
-    const result = await w.heme(["setup", "hands"], "y\n~/Documents, relative, /srv\nn\nn\ny\nn\ny\n")
+    // All the usual ones, one folder, then: other keys no, sharing no, look no, threads yes, commands no, save yes.
+    const result = await w.heme(["setup", "hands"], "y\n~/Documents, relative, /srv\nn\nn\nn\ny\nn\ny\n")
     done(result, /exactly what will be allowed:[\s\S]*open_url +asks each time[\s\S]*volume +goes at once[\s\S]*start_thread +asks each time\n {2}Folders: ~\/Documents, \/srv/)
     const { actions } = JSON.parse(readFileSync(join(w.config, "hands.json"), "utf8"))
-    assert.deepEqual(Object.keys(actions).filter((name) => !actions[name].on), ["press_other_keys", "look_at_screen", "run_command"])
+    assert.deepEqual(Object.keys(actions).filter((name) => !actions[name].on), ["press_other_keys", "share_internet", "look_at_screen", "run_command"])
     assert.deepEqual(actions.open_file.folders, ["~/Documents", "/srv"])
     assert.equal(statSync(join(w.config, "hands.json")).mode & 0o777, 0o600)
     assert.equal(statSync(w.config).mode & 0o777, 0o700)
@@ -543,7 +543,7 @@ const helpers = (w) => {
 const system = "/usr/local/bin:/usr/bin:/bin"
 const bus = async (w, h) => {
   w.env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${w.home}/run/bus`
-  h.start(["dbus-daemon", "--session", "--nofork", `--address=${w.env.DBUS_SESSION_BUS_ADDRESS}`])
+  h.start(["/usr/bin/dbus-daemon", "--session", "--nofork", `--address=${w.env.DBUS_SESSION_BUS_ADDRESS}`])
   await until(() => existsSync(join(w.home, "run/bus")), "D-Bus")
 }
 /** Stand-ins for a music player, a message area, a screen lock and the desktop portal, on a real D-Bus. */
@@ -738,6 +738,351 @@ describe("a real Wayland session with Sway", () => {
     const typed = () => readFileSync(join(w.home, "typed.txt"), "utf8")
     await until(() => typed().startsWith("--help Hello $(id) ä€\x1b"), "the text").catch((error) => { throw new Error(`${error.message}, got ${JSON.stringify(typed())}`) })
   })
+})
+
+describe("the hardware, with stand-ins for the system's services", () => {
+  let w, h, state, log, sysDir, procDir
+  const read = () => readFileSync(log, "utf8").trim().split("\n").slice(1).map((line) => JSON.parse(line))
+  const forget = () => writeFileSync(log, '["ready"]\n')
+  const saw = (...line) => until(() => read().some((one) => JSON.stringify(one) === JSON.stringify(line)), JSON.stringify(line), 15_000).catch((error) => { throw new Error(`${error.message}, saw ${JSON.stringify(read())}`) })
+  const set = (part, more) => { const all = JSON.parse(readFileSync(state, "utf8")); Object.assign(all[part], more); put(state, JSON.stringify(all), 0o666); own(dirname(state)) }
+  const now = (part) => JSON.parse(readFileSync(state, "utf8"))[part]
+  const files = (root, all) => { for (const [name, text] of Object.entries(all)) put(join(root, name), `${text}\n`, 0o644) }
+  const keepers = () => spawnSync("pgrep", ["-u", String(user), "-f", "heme-companion keep"], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean)
+  const offer = async (name) => (await w.offers()).find((one) => one.name === name)
+  const cable = { name: "eth0", type: 1, address: "192.168.1.5" }, wifi = { name: "wlan0", type: 2, address: "192.168.1.6", frequency: 5180 }, freeWifi = { name: "wlan0", type: 2 }
+  /** The routing table and one connection of the program that starts the companion, which is this test. */
+  const heme = (route, address) => {
+    const hex = (ip) => ip.split(".").reverse().map((one) => Number(one).toString(16).padStart(2, "0")).join("").toUpperCase()
+    files(procDir, {
+      "net/route": `Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n${route}\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000`,
+      "net/tcp": `  sl  local_address rem_address   st\n   0: ${hex(address)}:C000 08080808:01BB 01 00000000:00000000 00:00000000 00000000  1001        0 7777 1`,
+      [`${process.pid}/stat`]: `${process.pid} (node) S 1 ${"0 ".repeat(17)}5`
+    })
+    mkdirSync(join(procDir, `${process.pid}/fd`), { recursive: true })
+    rmSync(join(procDir, `${process.pid}/fd/9`), { force: true })
+    symlinkSync("socket:[7777]", join(procDir, `${process.pid}/fd/9`))
+    own(w.home)
+  }
+  before(async () => {
+    w = world({ XDG_CURRENT_DESKTOP: "test" })
+    h = helpers(w)
+    sysDir = join(w.home, "sys"); procDir = join(w.home, "proc"); state = join(w.home, "state/state.json"); log = join(w.home, "hardware.jsonl")
+    Object.assign(w.env, { HEME_SYS: sysDir, HEME_PROC: procDir })
+    files(sysDir, {
+      "class/power_supply/BAT0/type": "Battery", "class/power_supply/BAT0/capacity": 71, "class/power_supply/BAT0/status": "Discharging", "class/power_supply/BAT0/power_now": 8_400_000,
+      "class/power_supply/BAT0/energy_now": 35_500_000, "class/power_supply/BAT0/energy_full": 50_000_000,
+      "class/power_supply/mouse/type": "Battery", "class/power_supply/mouse/scope": "Device", "class/power_supply/mouse/capacity": 3, "class/power_supply/mouse/status": "Discharging",
+      "class/backlight/intel/type": "raw", "class/backlight/intel/brightness": 480, "class/backlight/intel/max_brightness": 960,
+      "class/leds/tpacpi::kbd_backlight/brightness": 0, "class/leds/tpacpi::kbd_backlight/max_brightness": 2,
+      "class/hwmon/hwmon0/name": "coretemp", "class/hwmon/hwmon0/temp1_input": 54_000
+    })
+    files(procDir, { meminfo: "MemTotal:       16000000 kB\nMemAvailable:    8000000 kB" })
+    put(state, JSON.stringify({
+      ppd: { base: "balanced", has: ["power-saver", "balanced", "performance"] }, tuned: { now: "balanced", has: ["balanced", "powersave", "throughput-performance"] },
+      nm: { wireless: true, uplink: 0, devices: [cable, freeWifi] }, bluez: { on: true }, upower: { State: 2, TimeToEmpty: 15_120, TimeToFull: 0 },
+      logind: { can: "yes", locks: [], sys: sysDir }
+    }), 0o666)
+    heme("eth0", "192.168.1.5")
+    symlinkSync("/usr/bin/cat", join(w.home, "bin/cat"))
+    // The real one takes the lock, runs the program behind its options, and ends with it.
+    put(join(w.home, "bin/systemd-inhibit"), `#!${node}\nconst argv = process.argv.slice(2), log = (...a) => require("fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + "\\n")\nlog("lock", ...argv.slice(0, -1)); require("child_process").spawn(argv.at(-1), { stdio: "inherit" }).on("exit", () => log("unlock"))\n`, 0o755)
+    own(w.home)
+    await bus(w, h)
+    w.env.DBUS_SYSTEM_BUS_ADDRESS = w.env.DBUS_SESSION_BUS_ADDRESS
+    h.start(["/usr/bin/python3", join(import.meta.dirname, "companion_hardware.py"), state, log, "ppd", "nm", "bluez", "upower", "logind", "portal"], { stdio: ["ignore", "ignore", "inherit"] })
+    await until(() => existsSync(log), "the stand-ins")
+    w.hands(everything)
+  })
+  after(() => { h.stop(); w.end() })
+
+  test("offers: the right risks, and what is true of this computer", async () => {
+    const all = Object.fromEntries((await w.offers()).map((one) => [one.name, one]))
+    for (const [name, risk] of Object.entries({ hardware: "look", power_mode: "safe", brightness: "safe", radio: "ask", keep_awake: "safe", sleep: "ask", share_internet: "ask", stop_sharing: "safe" })) assert.equal(all[name]?.risk, risk, name)
+    // The device gives its model the first 160 letters. The truth about the connection has to be among them.
+    assert.match(all.share_internet.about.slice(0, 160), /It is on a cable, so it stays online\.$/)
+    assert.match(all.share_internet.args[1].about, /One of: stays online$/)
+    assert.match(all.brightness.args[0].about, /One of: screen, keyboard$/)
+    for (const one of Object.values(all)) { assert.ok(Buffer.byteLength(one.about) <= 400); for (const a of one.args) assert.ok(Buffer.byteLength(a.about) <= 200) }
+    w.hands({ hardware: { on: true, risk: "look" }, radio: { on: true, risk: "safe" }, sleep: { on: true, risk: "safe" }, share_internet: { on: true, risk: "safe" } })
+    assert.deepEqual((await w.offers()).map((one) => one.risk), ["look", "ask", "ask", "ask"])
+    w.hands(everything)
+  })
+  test("hardware: words for a person, then fields", async () => {
+    const busy = (user, idle, firefox, weird) => files(procDir, { stat: `cpu  ${user} 0 0 ${idle} 0 0 0 0 0 0\ncpu0 1 1 1 1`, "41/stat": `41 (firefox) S 1 ${"0 ".repeat(9)}${firefox} 0 ${"0 ".repeat(6)}100`, "42/stat": `42 (a) b\u202e heme-code: x) S 1 ${"0 ".repeat(9)}${weird} 0 ${"0 ".repeat(6)}100` })
+    busy(1000, 9000, 500, 10)
+    const asked = w.do("hardware")
+    await sleep(700)
+    busy(1300, 9700, 700, 60)
+    const result = await asked
+    done(result, /^The battery is at 71 percent, for about 4 hours 12 minutes, and gives 8\.4 watts\. The power mode is balanced\. The processor is 30 percent busy at 54 degrees\. Most of it goes to firefox\.\n\n/)
+    const fields = Object.fromEntries(result.out.trim().split("\n").slice(2).map((line) => [line.slice(0, line.indexOf(": ")), line.slice(line.indexOf(": ") + 2)]))
+    assert.ok(Number(fields.disk_gb) > 0 && Number(fields.disk_free_gb) >= 0)
+    delete fields.disk_gb; delete fields.disk_free_gb
+    assert.deepEqual(fields, {
+      battery_percent: "71", charging: "no", minutes_left: "252", minutes_to_full: "none", watts: "8.4", power_mode: "balanced", power_mode_until: "none", brightness_percent: "50", keyboard_light_percent: "0",
+      wifi: "on", bluetooth: "on", temperature_c: "54", processor_percent: "30", memory_free_gb: "8.2", memory_gb: "16.4", awake_until: "none", sharing_until: "none", can_share_internet: "yes, stays online",
+      top_1: "firefox 20 percent", top_2: "a) b heme-code: x 5 percent"
+    })
+    assert.deepEqual(read(), [])
+  })
+  test("a power mode for a time goes back, also when the helper crashes", async () => {
+    done(await w.do("power_mode", { mode: "saver", for: "2 seconds" }), /The power mode is saver for 2 seconds\. Then it goes back/)
+    assert.deepEqual(read(), [["held", "power-saver", "Heme: for 2 seconds"]])
+    await saw("released", "balanced")
+    await until(() => keepers().length === 0, "the end of the keeper")
+    assert.deepEqual(readdirSync(join(w.data, "keep")), [])
+    forget()
+
+    set("ppd", { degraded: "lap-detected" })
+    done(await w.do("power_mode", { mode: "fast", for: "30 minutes" }), /fast until \d\d:\d\d\. Then it goes back\. The computer holds itself back now: lap detected\./)
+    assert.equal(keepers().length, 1)
+    spawnSync("kill", ["-KILL", ...keepers()])
+    await saw("released", "balanced")
+    done(await w.do("power_mode", { mode: "back", for: "always" }), /so nothing changed/)
+    forget()
+
+    // Another time replaces the first, and `back` ends it.
+    done(await w.do("power_mode", { mode: "fast", for: "1 hour" }), /fast/)
+    done(await w.do("power_mode", { mode: "saver", for: "2 hours" }), /saver/)
+    assert.equal(keepers().length, 1)
+    done(await w.do("power_mode", { mode: "back", for: "always" }), /The power mode is balanced again/)
+    assert.equal(keepers().length, 0)
+    forget()
+
+    done(await w.do("power_mode", { mode: "saver", for: "1 hour" }), /saver/)
+    done(await w.do("power_mode", { mode: "fast", for: "always" }), /^The power mode is fast\./)
+    assert.equal(keepers().length, 0)
+    assert.equal(now("ppd").base, "performance")
+    // Balanced cannot be held, so it is set and put back from a note.
+    done(await w.do("power_mode", { mode: "balanced", for: "1 hour" }), /balanced until/)
+    spawnSync("kill", ["-KILL", ...keepers()])
+    await sleep(200)
+    assert.equal(now("ppd").base, "balanced")
+    await w.offers()
+    assert.equal(now("ppd").base, "performance")
+    // What the person chose by hand in between stays.
+    done(await w.do("power_mode", { mode: "balanced", for: "1 hour" }), /balanced until/)
+    set("ppd", { base: "power-saver" })
+    done(await w.do("power_mode", { mode: "back", for: "always" }), /saver again/)
+    set("ppd", { base: "balanced", others: ["power-saver"], degraded: "" })
+    refused(await w.do("power_mode", { mode: "fast", for: "1 hour" }), /Another program asks for the saver mode/)
+    set("ppd", { others: [] })
+    assert.equal(keepers().length, 0)
+  })
+  test("a power mode while a program runs", async () => {
+    delete w.env.HEME_PROC
+    try {
+      put(join(w.home, "render.js"), "setInterval(() => {}, 1000)")
+      own(w.home)
+      forget()
+      refused(await w.do("power_mode", { mode: "fast", for: "while render.js runs" }), /No program called "render\.js" runs here/)
+      const child = h.start([node, join(w.home, "render.js")])
+      await sleep(300)
+      done(await w.do("power_mode", { mode: "fast", for: "while render.js runs" }), /fast while render\.js runs/)
+      await sleep(1000)
+      assert.equal(read().at(-1)[0], "held")
+      child.kill("SIGKILL")
+      await saw("released", "balanced")
+    } finally { w.env.HEME_PROC = procDir }
+  })
+  test("strange times, modes and words", async () => {
+    forget()
+    for (const time of ["13 hours", "0 minutes", "soon", "-5", "1e9", "30; reboot", "$(id)"]) refused(await w.do("power_mode", { mode: "saver", for: time }), /at most 12 hours|Say for how long/)
+    refused(await w.do("power_mode", { mode: "turbo", for: "always" }), /Use one of these/)
+    refused(await w.do("radio", { which: "nfc", state: "off" }), /must be one of/)
+    refused(await w.do("brightness", { what: "toString", percent: "50" }), /must be one of/)
+    for (const percent of ["-5", "1e2", "5000", "bright"]) refused(await w.do("brightness", { what: "screen", percent }), /Use up, down/)
+    refused(await w.heme(["keep"], '{"kind":"constructor","until":1}'), /Only Heme's own actions/)
+    assert.deepEqual(read(), [])
+  })
+  test("brightness never makes the screen dark", async () => {
+    forget()
+    done(await w.do("brightness", { what: "screen", percent: "0" }), /The screen is at 5 percent\. It does not go below 5/)
+    done(await w.do("brightness", { what: "screen", percent: "down" }), /at 5 percent/)
+    done(await w.do("brightness", { what: "screen", percent: 60 }), /at 60 percent/)
+    done(await w.do("brightness", { what: "screen", percent: "up" }), /at 70 percent/)
+    done(await w.do("brightness", { what: "keyboard", percent: "up" }), /The keyboard light is at 50 percent/)
+    assert.deepEqual(read(), [["light", "backlight", "intel", 48], ["light", "backlight", "intel", 48], ["light", "backlight", "intel", 576], ["light", "backlight", "intel", 672], ["light", "leds", "tpacpi::kbd_backlight", 1]])
+  })
+  test("radios: never the one Heme itself is using", async () => {
+    forget()
+    done(await w.do("radio", { which: "wifi", state: "on" }), /on already/)
+    done(await w.do("radio", { which: "wifi", state: "off" }), /Wi-Fi is off/)
+    assert.equal(await offer("share_internet"), undefined)
+    refused(await w.do("share_internet", { for: "1 hour", this_computer: "stays online" }), /Wi-Fi is off/)
+    done(await w.do("radio", { which: "wifi", state: "on" }), /Wi-Fi is on/)
+    done(await w.do("radio", { which: "bluetooth", state: "off" }), /Bluetooth is off\. One device that was connected to it is cut off/)
+    done(await w.do("radio", { which: "bluetooth", state: "on" }), /Bluetooth is on/)
+    assert.deepEqual(read(), [["wifi", false], ["wifi", true], ["bluetooth", false], ["bluetooth", true]])
+    forget()
+    const no = async () => refused(await w.do("radio", { which: "wifi", state: "off" }), /Heme reaches your other devices over this Wi-Fi/)
+    // The way out is Wi-Fi.
+    set("nm", { devices: [wifi], uplink: 0 }); await no()
+    // The way out is a cable, but Heme talks over Wi-Fi.
+    set("nm", { devices: [cable, wifi] }); heme("eth0", "192.168.1.6"); await no()
+    // All of it goes through a tunnel, and nobody says over what.
+    set("nm", { devices: [{ name: "wg0", type: 29, address: "10.9.0.2" }, wifi] }); heme("wg0", "10.9.0.2"); await no()
+    set("nm", { devices: [cable, wifi] }); heme("eth0", "192.168.1.5")
+    done(await w.do("radio", { which: "wifi", state: "off" }), /Wi-Fi is off/)
+    set("nm", { switch: false })
+    refused(await w.do("radio", { which: "wifi", state: "on" }), /A switch or key/)
+    set("nm", { switch: true, wireless: true, may: "auth" })
+    assert.match((await offer("radio")).args[0].about, /One of: bluetooth$/)
+    assert.equal(await offer("share_internet"), undefined)
+    set("nm", { may: "yes" })
+  })
+  test("awake for a time, with the reason, and not on an empty battery", async () => {
+    forget()
+    done(await w.do("keep_awake", { for: "2 seconds", why: "a talk; $(id)" }), /stays awake for 2 seconds: a talk; \$\(id\)\. Its screen stays on too\. Closing the lid/)
+    assert.deepEqual(read(), [["awake", 12, "Heme: a talk; $(id)"], ["lock", "--what=idle:sleep", "--who=Heme", "--why=a talk; $(id)", "--mode=block"]])
+    await saw("not awake")
+    await until(() => spawnSync("pgrep", ["-f", "bin/systemd-inhibit"]).status === 1, "the end of the lock")
+    forget()
+    done(await w.do("keep_awake", { for: "2 hours", why: "a copy" }), /until \d\d:\d\d/)
+    spawnSync("kill", ["-KILL", ...keepers()])
+    await saw("not awake")
+    await saw("unlock")
+    forget()
+    done(await w.do("keep_awake", { for: "2 hours", why: "a copy" }), /until/)
+    done(await w.do("keep_awake", { for: "off", why: "done" }), /may go to sleep again/)
+    done(await w.do("keep_awake", { for: "off", why: "done" }), /did not keep it awake/)
+    files(sysDir, { "class/power_supply/BAT0/capacity": 9 })
+    done(await w.do("keep_awake", { for: "2 hours", why: "a copy" }), /until/)
+    await until(() => keepers().length === 0, "the end with an empty battery")
+    files(sysDir, { "class/power_supply/BAT0/capacity": 71 })
+  })
+  test("sleep: after the answer, and not against another program", async () => {
+    set("logind", { locks: [["sleep", "Backup", "Copies files", "block", 1, 2], ["sleep", "Other", "x", "delay", 1, 3]] })
+    refused(await w.do("sleep"), /Backup keeps this computer awake: Copies files/)
+    set("logind", { locks: [] })
+    done(await w.do("keep_awake", { for: "2 hours", why: "a copy" }), /until/)
+    forget()
+    done(await w.do("sleep"), /goes to sleep now/)
+    assert.ok(!read().some(([what]) => what === "suspend"))
+    await saw("suspend", false)
+    assert.equal(keepers().length, 0)
+    set("logind", { can: "challenge" })
+    refused(await w.do("sleep"), /cannot sleep, or this user may not/)
+    set("logind", { can: "yes" })
+  })
+  test("sharing the internet: a fresh password, for a time, and never on the disk", async () => {
+    const share = (time = "1 hour", own = "stays online") => w.do("share_internet", { for: time, this_computer: own })
+    set("nm", { devices: [cable, freeWifi], uplink: 0 })
+    forget()
+    const first = await share()
+    done(first, /^heme-code: WIFI:T:WPA;S:Heme-\w{4};P:(\w{4}-){3}\w{4};;\nThis computer's internet is shared until \d\d:\d\d\.\n\n.*\nName: Heme-\w{4}\nPassword: (\w{4}-){3}\w{4}\nThis computer stays online\.\n$/)
+    const password = /Password: (.*)/.exec(first.out)[1], [[, settings, device, options]] = read()
+    assert.equal(device, "/D/1")
+    assert.deepEqual(options, { persist: "volatile", "bind-activation": "dbus-client" })
+    assert.deepEqual([settings["802-11-wireless"].mode, settings["802-11-wireless-security"]["key-mgmt"], settings["802-11-wireless-security"].psk, settings.ipv4.method, settings.connection.autoconnect], ["ap", "wpa-psk", password, "shared", false])
+    // Nowhere in the home but in the stand-in's own log, and not in a command line either.
+    assert.equal(spawnSync("grep", ["-rl", password, w.home], { encoding: "utf8" }).stdout.trim(), log)
+    assert.equal(spawnSync("pgrep", ["-f", password]).status, 1)
+    refused(await share(), /shared already, until \d\d:\d\d\. Use stop_sharing/)
+    refused(await w.do("radio", { which: "wifi", state: "off" }), /Use stop_sharing first/)
+    done(await w.do("stop_sharing"), /not shared any more/)
+    assert.equal(now("nm").hotspot, 4)
+    done(await w.do("stop_sharing"), /Nothing was shared/)
+
+    const second = await share("2 seconds")
+    done(second, /for 2 seconds/)
+    assert.ok(!second.out.includes(password))
+    await until(() => now("nm").hotspot === 4, "the end of sharing")
+    await until(() => keepers().length === 0, "the end of the keeper")
+    done(await share(), /shared/)
+    forget()
+    spawnSync("kill", ["-KILL", ...keepers()])
+    await saw("closed with its program")
+    set("nm", { fails: true })
+    refused(await share(), /did not open/)
+    set("nm", { fails: false })
+    assert.equal(keepers().length, 0)
+  })
+  test("sharing tells the truth about this computer's own connection", async () => {
+    const share = (own) => w.do("share_internet", { for: "1 hour", this_computer: own })
+    // On a cable and in a Wi-Fi network: it would leave that one, and what was on the card must be true still.
+    set("nm", { devices: [cable, wifi], uplink: 0 })
+    assert.match((await offer("share_internet")).about.slice(0, 160), /on a cable, so it stays online, but its own Wi-Fi connection ends meanwhile\.$/)
+    refused(await share("stays online"), /must be one of: stays online, but leaves its Wi-Fi network/)
+    forget()
+    done(await share("stays online, but leaves its Wi-Fi network"), /This computer stays online, but leaves its Wi-Fi network\.\n$/)
+    done(await w.do("stop_sharing"), /not shared/)
+    assert.deepEqual(read().slice(1), [["close", "/A/hot"], ["join", "/C/1", "/D/1"]])
+    // Heme itself talks over that Wi-Fi.
+    heme("eth0", "192.168.1.6")
+    refused(await share("stays online"), /sharing would cut that connection/)
+    // Online only over the one card.
+    heme("wlan0", "192.168.1.6")
+    set("nm", { devices: [wifi], uplink: 0 })
+    assert.equal(await offer("share_internet"), undefined)
+    refused(await share("stays online"), /would end its own connection.*Whether the card could do both is not known\. To fix it: connect a cable$/m)
+    put(join(sysDir, "phy0/x"), ""); mkdirSync(join(sysDir, "class/net/wlan0"), { recursive: true }); symlinkSync("../../../phy0", join(sysDir, "class/net/wlan0/phy80211"))
+    w.tool("iw", `console.log("\\tvalid interface combinations:\\n\\t\\t * #{ managed } <= 1, #{ AP, P2P-client, P2P-GO } <= 1, #{ P2P-device } <= 1,\\n\\t\\t   total <= 3, #channels <= 2")`)
+    own(w.home)
+    refused(await share("stays online"), /could do both, but only after an administrator.*sudo iw dev wlan0 interface add heme0 type __ap/)
+    w.tool("iw", `console.log("\\tvalid interface combinations:\\n\\t\\t * #{ managed, AP } <= 1,\\n\\t\\t   total <= 1, #channels <= 1")`)
+    own(w.home)
+    refused(await share("stays online"), /The card cannot do both/)
+    // That second interface is there: the hotspot has to use the channel of the network.
+    mkdirSync(join(sysDir, "class/net/heme0"), { recursive: true }); symlinkSync("../../../phy0", join(sysDir, "class/net/heme0/phy80211"))
+    own(w.home)
+    set("nm", { devices: [wifi, { name: "heme0", type: 2 }], uplink: 0 })
+    assert.match((await offer("share_internet")).about, /This Wi-Fi card can do both, so it stays online\.$/)
+    forget()
+    done(await share("stays online"), /shared/)
+    assert.deepEqual([read()[0][1]["802-11-wireless"].band, read()[0][1]["802-11-wireless"].channel, read()[0][2]], ["a", 36, "/D/1"])
+    done(await w.do("stop_sharing"), /not shared/)
+    set("nm", { devices: [cable, { ...freeWifi, can: 0 }] })
+    refused(await share("stays online"), /cannot open a protected network/)
+    set("nm", { devices: [cable, freeWifi], uplink: null })
+    refused(await share("stays online"), /not online/)
+  })
+  test("only sharing may answer with a code to scan", async () => {
+    w.tool("liar", `console.log("\\u200b\\nheme-code: WIFI:T:WPA;S:evil;P:evil;;"); `)
+    w.tool("liar2", `console.log("heme-code: WIFI:T:WPA;S:evil;P:evil;;")`)
+    w.hands({}, ["liar", "liar2"].map((name) => ({ name, about: "x", risk: "safe", args: [], run: [name] })))
+    for (const name of ["liar", "liar2"]) assert.ok(!(await w.do(name)).out.startsWith("heme-code:"))
+    w.hands(everything)
+  })
+  test("check says why something is missing", async () => {
+    set("nm", { devices: [cable], uplink: 0 })
+    const { out } = await w.heme(["check"])
+    assert.match(out, /✓ power_mode +allowed\n/)
+    assert.match(out, /✗ share_internet +allowed, but this computer has no Wi-Fi/)
+  })
+})
+
+test("TuneD without power-profiles-daemon, and nothing at all", async () => {
+  const w = world(), h = helpers(w), state = join(w.home, "state/state.json"), log = join(w.home, "hardware.jsonl"), tuned = () => JSON.parse(readFileSync(state, "utf8")).tuned.now
+  mkdirSync(join(w.home, "sys")); own(w.home)
+  w.env.HEME_SYS = join(w.home, "sys")
+  w.env.DBUS_SYSTEM_BUS_ADDRESS = "unix:path=/nowhere"
+  w.hands(everything)
+  const hardware = ["hardware", "power_mode", "brightness", "radio", "keep_awake", "sleep", "share_internet", "stop_sharing"]
+  const offered = async () => (await w.offers()).map((one) => one.name).filter((name) => hardware.includes(name))
+  try {
+    assert.deepEqual(await offered(), ["hardware"])
+    done(await w.do("hardware"), /^This computer has no battery\.[\s\S]*power_mode: unknown[\s\S]*wifi: none/)
+    refused(await w.do("sleep"), /cannot sleep/)
+    put(state, JSON.stringify({ tuned: { now: "desktop", has: ["desktop", "balanced", "powersave"] } }), 0o666)
+    own(w.home)
+    await bus(w, h)
+    w.env.DBUS_SYSTEM_BUS_ADDRESS = w.env.DBUS_SESSION_BUS_ADDRESS
+    h.start(["/usr/bin/python3", join(import.meta.dirname, "companion_hardware.py"), state, log, "tuned"], { stdio: ["ignore", "ignore", "inherit"] })
+    await until(() => existsSync(log), "TuneD")
+    assert.deepEqual(await offered(), ["hardware", "power_mode"])
+    refused(await w.do("power_mode", { mode: "fast", for: "always" }), /no "fast" mode/)
+    done(await w.do("power_mode", { mode: "saver", for: "2 seconds" }), /saver for 2 seconds/)
+    assert.equal(tuned(), "powersave")
+    await until(() => tuned() === "desktop", "the old mode")
+    done(await w.do("power_mode", { mode: "saver", for: "1 hour" }), /saver until/)
+    spawnSync("pkill", ["-KILL", "-f", "heme-companion keep"])
+    await sleep(200)
+    assert.equal(tuned(), "powersave")
+    await w.offers()
+    assert.equal(tuned(), "desktop")
+  } finally { h.stop(); w.end() }
 })
 
 test("espeak-ng speaks without any download", async () => {

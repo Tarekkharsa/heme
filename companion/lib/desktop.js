@@ -2,7 +2,9 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { mac, me, which } from "./common.js"
+import * as network from "./network.js"
 import * as portal from "./portal.js"
+import { look as lookAtPower } from "./power.js"
 
 const env = process.env
 const once = (work) => { let value; return () => value ??= work() }
@@ -21,7 +23,10 @@ export const look = () => {
     portalShoots: once(portal.canShoot),
     /** How keys get pressed here: { way } when it works, or { why, fix }. */
     typing: once(() => typing(desk)),
-    shooting: once(() => shooting(desk))
+    shooting: once(() => shooting(desk)),
+    power: once(lookAtPower),
+    network: once(network.look),
+    sharing: once(async () => network.sharing(await desk.network()))
   }
   return desk
 }

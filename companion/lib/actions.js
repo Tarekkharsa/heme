@@ -13,6 +13,7 @@ import { apps, findApp } from "./apps.js"
 import { clean, dropTemp, Fail, fill, home, isWords, launch, must, oneLine, run, sleep, tempDir, which } from "./common.js"
 import { v, withBus } from "./dbus.js"
 import { install } from "./desktop.js"
+import { actions as hardware } from "./hardware.js"
 import { harmless, readKeys } from "./keys.js"
 import * as portal from "./portal.js"
 import * as t3 from "./t3.js"
@@ -379,6 +380,7 @@ export const builtIn = [
     missing: noDesktop,
     run: async ({ text }, { desk }) => { await notify(desk, text); return "The message is on the screen." }
   },
+  ...hardware,
   {
     name: "look_at_screen", risk: "ask", on: false, args: [arg("question", "What to find out", 500)], about: "Take a picture of the screen and answer a question about it",
     why: "The picture can show passwords and private messages, and it goes to the program you chose.",
