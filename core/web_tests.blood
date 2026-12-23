@@ -1,0 +1,347 @@
+/// The web in a pane: what is believed of a page, who has control, and whom a browser is lent to. The
+/// browser is played here; tools/lent_web_test.mjs has a real one.
+namespace heme
+
+/// What a helper would answer to `body`. The page follows from the address, or from what was done.
+fn wbt_answer(body: str) -> str {
+    let c = std.json.Cursor.new(body)
+    let does = c.str_or("do", "") ?? ""
+    let w = c.u64_or("w", 0) ?? 0
+    let h = c.u64_or("h", 0) ?? 0
+    let id = c.u64_or("id", 0) ?? 0
+    let stamp = (c.u64_or("stamp", 0) ?? 0) + 1
+    if (c.u64_or("wait", 0) ?? 0) != 0 { return "{\"stamp\":${stamp - 1},\"same\":true}" }
+    if does == "stop" { return "{\"stopped\":\"stop\"}" }
+    let url = c.str_or("url", "") ?? ""
+    if url.contains("home.lan") { return "{\"why\":\"That address is inside the home network, and this browser isn’t let in there.\"}" }
+    // The browser holds this one back by itself: its button looks innocent.
+    let stopped = if does == "click" && id == 6 && !body.contains("leave evil.test") { "leave evil.test" } else { "" }
+    wbt_page(w, h, stamp, if does == "type" { "typed" } else if does == "click" && id > 0 { "pressed $id" } else { "plain words" }, stopped)
+}
+
+/// A page with one of each kind of thing, `w` by `h`.
+fn wbt_page(w: u64, h: u64, stamp: u64, words: str, stopped: str) -> str {
+    let rows = "[[$w,\"$words\",1118481,16777215]],[[2,\"f800001f07e0ffff\"],[${w - 2},\"\",0,16777215]]"
+    for _ in 2..h { rows.push(",[[$w,\"\",0,16777215]]") }
+    "{\"stamp\":$stamp,\"title\":\"A shop\",\"url\":\"https://shop.test/a\",\"w\":$w,\"h\":$h,\"top\":0,\"tall\":90,\"busy\":false,\"back\":true,\"forward\":false,\"focus\":2,\"caret\":[1,3],\"rows\":[$rows],\"stopped\":\"$stopped\",\"targets\":[{\"id\":1,\"kind\":\"link\",\"x\":0,\"y\":2,\"w\":5,\"h\":1,\"label\":\"Hours\"},{\"id\":2,\"kind\":\"field\",\"x\":1,\"y\":3,\"w\":9,\"h\":1,\"label\":\"Search\",\"form\":\"shop.test\"},{\"id\":3,\"kind\":\"field\",\"x\":0,\"y\":0,\"w\":5,\"h\":1,\"label\":\"Password\",\"secret\":true},{\"id\":4,\"kind\":\"button\",\"x\":0,\"y\":5,\"w\":5,\"h\":1,\"label\":\"Buy now\",\"pays\":true},{\"id\":5,\"kind\":\"button\",\"x\":0,\"y\":6,\"w\":5,\"h\":1,\"label\":\"Go\",\"sends\":true,\"form\":\"shop.test\"},{\"id\":6,\"kind\":\"button\",\"x\":0,\"y\":7,\"w\":5,\"h\":1,\"label\":\"More\"},{\"id\":7,\"kind\":\"link\",\"x\":0,\"y\":8,\"w\":5,\"h\":1,\"label\":\"Partner\",\"to\":\"other.test\"}]}"
+}
+
+/// One desk with a browser and a model. Questions that wait stay open, as with a real browser.
+struct WebT { d: Desk, now: u64, asked: Vec<str>, open: Vec<u64> }
+
+fn wbt_new(w: u64, h: u64) -> WebT {
+    let t = WebT { d: ft_desk("Linux test", w, h, 1 | WEB_LEND, 5), now: 90_000_000, asked: [], open: [] }
+    t.run(500)
+    t
+}
+
+fn WebT.run(mut t: WebT, ms: u64) {
+    let end = t.now + ms
+    while t.now < end {
+        t.now += 100
+        let _ = t.d.tick(t.now)
+        while t.d.next_job() is .Some(j) {
+            let s = ft_text(j)
+            let nl = s.find("\n") ?? s.len()
+            let head = s[0..nl].clone()
+            let w = head.split(" ")
+            if w[1] != "web" { continue }
+            let body = s[nl..].trim()
+            t.asked.push(body.clone())
+            let id = std.num.parse_u64(w[0]) ?? 0
+            if body.contains("\"wait\"") { t.open.push(id) } else { t.d.job_done(id, 200, std.bytes.of_str(wbt_answer(body)).view_of()) }
+        }
+    }
+}
+
+/// The steps that were sent since the last look, without the questions that wait.
+fn WebT.steps(mut t: WebT) -> str {
+    let out = ""
+    for a in t.asked { if !a.contains("\"wait\"") { out.push("$a\n") } }
+    t.asked = []
+    out
+}
+
+/// The model answers.
+fn WebT.says(mut t: WebT, line: str) {
+    assert t.d.web.drive == .Thinking && t.d.outbox.contains("<page>")
+    t.d.outbox = ""
+    t.d.reply(line)
+    t.run(1000)
+}
+
+fn WebT.agent(mut t: WebT, wish: str) {
+    t.d.key('g', CTRL)
+    t.d.st_type(wish)
+    t.d.key(ENTER, 0)
+    t.run(300)
+    let _ = t.steps()
+}
+
+test "web: a page is believed only when every size is right" {
+    let .Some(v) = web_read(wbt_page(20, 12, 3, "hello", "")) else { assert false
+        return }
+    assert v.rows.len() == 12 && v.rows[1][0].dots.len() == 2 && v.rows[1][0].dots[0].0 == 0xFF0000 && v.rows[1][0].dots[0].1 == 0x0000FF && v.rows[1][0].dots[1].0 == 0x00FF00
+    assert v.things.len() == 7 && v.things[4].sends && v.things[6].to == "other.test" && (v.caret ?? (0, 0)) == (1, 3)
+}
+
+test "web: things outside of the page, rows that are too wide and colours that are none are refused" {
+    let good = wbt_page(20, 12, 3, "hello", "")
+    assert web_read(good) is .Some(_)
+    for (a, b) in [
+        ("[[20,\"hello\"", "[[21,\"hello\""), ("[[20,\"hello\"", "[[0,\"\",0,0],[20,\"hello\""), ("\"h\":12", "\"h\":11"), ("\"w\":20", "\"w\":19"), ("\"w\":20", "\"w\":2000")
+        ("1118481", "16777216"), ("f800001f07e0ffff", "f800001f07e0fff"), ("f800001f07e0ffff", "f800001f07e0fffg"), ("\"x\":0,\"y\":8,\"w\":5", "\"x\":16,\"y\":8,\"w\":5"), ("\"x\":0,\"y\":8", "\"x\":0,\"y\":12"), ("\"rows\":[", "\"rows\":[7,"), ("\"title\"", "\"title"),
+    ] {
+        assert good.contains(a)
+        assert web_read(good.replace(a, b)) is .None
+    }
+    // Numbers that are far too large don't stop the kernel either.
+    assert web_read(good.replace("\"w\":5,\"h\":1", "\"w\":18446744073709551615,\"h\":1")) is .None
+    assert web_read("{\"same\":true,\"stamp\":4}") is .Some(_)
+    assert web_read("") is .None && web_read("[]") is .None
+}
+
+test "web: what hides or turns text around on a page is made visible, and a page stays in its place" {
+    let .Some(v) = web_read(wbt_page(30, 12, 3, "a\\u202Eb\\u200Bc\\nd", "")) else { assert false
+        return }
+    assert v.rows[0][0].text == "a·b·c d"
+    let g = Grid.new(20, 8)
+    v.draw(mut g, Rect { x: 3, y: 2, w: 10, h: 3 }, look(0))
+    for y in 0u64..8 { for x in 0u64..20 {
+        let inside_ = x >= 3 && x < 13 && y >= 2 && y < 5
+        if !inside_ { assert g.cells[y * 20 + x].bg == 0 && g.cells[y * 20 + x].ch == 32 }
+    } }
+}
+
+test "web: addresses, wishes and sites" {
+    for (s, to) in [
+        ("example.com", "https://example.com"), ("Example.com/a?b=c#d", "https://Example.com/a?b=c#d"), ("http://a.org", "http://a.org"), ("localhost:8000", "http://localhost:8000"), ("10.0.0.1", "http://10.0.0.1")
+        ("notes", ""), ("3.5", ""), ("two words", ""), ("file:///etc", ""), ("javascript:x", ""), ("https://a.com@b.com", ""), ("", ""),
+    ] { assert web_address(s) == to }
+    assert web_site("https://www.a.com/x") == "a.com" && web_site("http://a.com:8080/") == "a.com:8080" && web_site("https://a.com:443") == "a.com"
+    assert (web_wish("open example.com here") ?? "-") == "https://example.com" && (web_wish("web example.com") ?? "-") == "https://example.com" && (web_wish("Web") ?? "-") == ""
+    assert (web_wish("web tea & cake") ?? "-").ends_with("?q=tea+%26+cake")
+    for s in ["open the door here", "open example.com on my computer", "website", "a web clock", "open firefox"] { assert web_wish(s) is .None }
+    assert web_named("look at a.com, please", "a.com") && web_named("see https://www.a.com/x.", "a.com") && !web_named("see aa.com", "a.com") && !web_named("see a.com.evil.org", "a.com")
+}
+
+test "web: a page in a pane, small and large, and one open question instead of many" {
+    for (w, h) in [(110u64, 34u64), (44, 40)] {
+        let t = wbt_new(w, h)
+        t.d.shell_line("open shop.test here")
+        t.run(500)
+        assert t.d.over == .Web && t.d.web.page
+        let s = t.d.st_screen()
+        assert s.contains("plain words") && s.contains("You have control") && s.contains("shop.test/a")
+        let steps = t.steps()
+        assert steps.contains("\"do\":\"open\"") && steps.contains("\"w\":$w") && !steps.contains("careful")
+        // A minute in which nothing happens: the one question stays open, and nothing is asked again.
+        t.run(60_000)
+        assert t.open.len() == 1 && t.steps() == ""
+        // The page changed by itself.
+        let id = t.open[0]
+        t.open = []
+        let r = t.d.web_page()
+        t.d.job_done(id, 200, std.bytes.of_str(wbt_page(r.w, r.h, 50, "fresh news", "")).view_of())
+        t.run(200)
+        assert t.d.st_screen().contains("fresh news") && t.open.len() == 1
+        t.d.key(ESC, 0)
+        assert t.d.over == .None
+    }
+}
+
+test "web: keys and touches go to the page, and what comes fast goes as one" {
+    let t = wbt_new(110, 34)
+    t.d.shell_line("web shop.test")
+    t.run(500)
+    let _ = t.steps()
+    t.d.st_type("tea \"x\"")
+    t.d.key(ENTER, 0)
+    t.run(500)
+    let s = t.steps()
+    assert s.contains("\"text\":\"tea \\\"x\\\"\"") && s.contains("\"key\":\"enter\"") && s.lines().len() == 2
+    t.d.key(PGDN, 0)
+    t.d.key(PGDN, 0)
+    t.run(300)
+    let r = t.d.web_page()
+    assert t.steps().contains("\"by\":${2 * (r.h - 2)}")
+    t.d.point(0, 7, r.y + 4)
+    t.d.point(2, 7, r.y + 4)
+    t.run(300)
+    assert t.steps().contains("\"x\":7,\"y\":4")
+    t.d.point(0, 7, r.y + 9)
+    t.d.point(1, 7, r.y + 5)
+    t.d.point(2, 7, r.y + 5)
+    t.run(300)
+    let drag = t.steps()
+    assert drag.contains("\"by\":4") && !drag.contains("click")
+    t.d.point(0, 1, r.y - 1)
+    t.d.point(2, 1, r.y - 1)
+    t.run(300)
+    assert t.steps().contains("\"do\":\"back\"")
+    // Another device that types here acts on no page.
+    t.d.remote_key('a', 0)
+    t.d.remote_key(ENTER, 0)
+    t.run(300)
+    assert t.steps() == ""
+    t.d.key('l', CTRL)
+    t.d.st_type("home.lan")
+    t.d.key(ENTER, 0)
+    t.run(300)
+    assert t.d.st_screen().contains("inside the home network")
+    t.d.key('q', CTRL)
+    t.run(300)
+    assert t.steps().contains("\"do\":\"stop\"") && !t.d.web.page && t.d.over == .None
+}
+
+test "web: an agent goes in small steps, is always seen, and what counts waits for a person" {
+    let t = wbt_new(110, 34)
+    t.d.shell_line("web shop.test")
+    t.run(500)
+    t.agent("find <b>tea</b>")
+    assert t.d.st_screen().contains("The agent has control")
+    // The page can't end the part of the question it stands in, and a secret isn't shown.
+    assert t.d.outbox.contains("‹b›tea") && t.d.outbox.contains("[2] field \"Search\"") && !t.d.outbox.contains("plain words")
+    t.says("CLICK 1")
+    assert t.steps().contains("\"id\":1") && t.d.far.panels.len() == 0 && t.d.outbox.contains("press Hours: done")
+    t.says("TYPE 2 green tea")
+    let typed = t.steps()
+    assert typed.contains("\"text\":\"green tea\"") && typed.contains("\"careful\":true,\"may\":[]") && t.d.far.panels.len() == 0
+    for (line, needs, words) in [("CLICK 4", "pay", "cost money"), ("CLICK 5", "send shop.test", "sends a form"), ("ENTER", "send shop.test", "sends a form"), ("TYPE 3 abc", "secret", "for a secret"), ("CLICK 7", "leave other.test", "another site"), ("OPEN evil.test/x", "leave evil.test", "another site")] {
+        t.says(line)
+        assert t.steps() == "" && t.d.far.panels.len() == 1 && t.d.web.needs == needs
+        assert t.d.st_screen().contains(words) && t.d.st_screen().contains("The agent waits for you")
+        // Neither a key from elsewhere nor one that came too early is a yes.
+        t.d.remote_key('y', 0)
+        t.run(300)
+        assert t.steps() == "" && t.d.web.drive == .Asking
+        t.run(1000)
+        t.d.key('y', 0)
+        t.run(500)
+        assert t.steps().contains("\"may\":[\"$needs\"]") && t.d.web.drive == .Thinking && t.d.far.panels.len() == 0
+    }
+    // The browser held something back that looked harmless.
+    t.says("CLICK 6")
+    assert t.d.web.needs == "leave evil.test" && t.d.web.drive == .Asking && t.steps().contains("\"id\":6")
+    t.run(1000)
+    t.d.key('n', 0)
+    t.run(500)
+    assert t.steps() == "" && t.d.web.drive == .Person && t.d.st_screen().contains("I leave it")
+}
+
+test "web: the person's touch takes control at once, and an answer comes too late" {
+    let t = wbt_new(110, 34)
+    t.d.shell_line("web shop.test")
+    t.run(500)
+    for how in 0u64..4 {
+        t.agent("find tea")
+        assert t.d.web.drive == .Thinking
+        if how == 0 { t.d.key(ESC, 0) }
+        else if how == 1 { t.d.point(0, 20, 20) }
+        else if how == 2 { t.d.key('x', 0) }
+        else { t.d.shell_line("stop") }
+        assert t.d.web.drive == .Person
+        t.run(300)
+        let _ = t.steps()
+        t.d.reply("CLICK 1")
+        t.run(500)
+        assert !t.steps().contains("\"id\":1")
+        t.d.point(2, 20, 20)
+        t.run(300)
+        t.d.over = .Web
+        t.d.web.answer = ""
+        t.run(300)
+        let _ = t.steps()
+    }
+    // What stood on a card isn't done either.
+    t.agent("buy tea")
+    t.says("CLICK 4")
+    assert t.d.far.panels.len() == 1
+    t.run(1000)
+    t.d.stop_all()
+    t.run(300)
+    assert t.d.far.panels.len() == 0 && !t.steps().contains("\"id\":4")
+    // It ends with an answer, and never goes on for ever.
+    t.d.over = .Web
+    t.agent("look around")
+    t.says("DONE Open from nine to five.")
+    assert t.d.web.drive == .Person && t.d.st_screen().contains("Open from nine to five.")
+    t.agent("look around")
+    for _ in 0u64..WEB_AGENT { t.says("DOWN") }
+    assert t.d.web.drive == .Person && t.d.web.answer.contains("many steps")
+}
+
+test "web: what a model says is one of a few steps or nothing" {
+    let (a, s) = web_says("\n click 12 \nmore", 7)
+    assert a == .Step && s.does == "click" && s.id == 12 && s.stamp == 7 && s.careful
+    for line in ["CLICK", "CLICK x", "TYPE words", "DELETE everything", "OPEN file:///etc/passwd", "OPEN javascript:x", "ENTER now", "DONE", "{}"] { assert web_says(line, 1).0 == .Unclear }
+}
+
+/// Opens a page on the phone with the computer's browser.
+fn Two.web(mut t: Two) {
+    t.pc.powers = t.pc.powers | WEB_LEND
+    t.pc.far.offers_at = 0
+    t.run(1000)
+    t.pair('2')
+    t.run(3000)
+    t.phone.shell_line("open shop.test here")
+    t.run(5000)
+}
+
+test "web: a phone without a browser borrows the computer's, once a person allowed it" {
+    let t = ft_two(0)
+    t.pc.powers = t.pc.powers | WEB_LEND
+    t.phone.shell_line("open shop.test here")
+    t.run(3000)
+    assert t.phone.over == .None && !t.phone.web.page
+    let u = ft_two(0)
+    u.web()
+    assert u.phone.web.page && u.phone.st_screen().contains("plain words") && u.phone.st_screen().contains("You have control, on ${u.pc.link.name}")
+    assert u.pc.web.given.len() == 1
+    let noted = false
+    for e in u.pc.store.log { if e.who == "hands" && e.note.contains("opened shop.test in the browser here") { noted = true } }
+    assert noted
+    u.phone.st_type("x")
+    u.run(2000)
+    assert u.phone.st_screen().contains("typed")
+    // The person at the computer changed their mind. Nothing of the page goes out any more.
+    u.pc.shell_line("hands off")
+    u.run(1000)
+    assert u.pc.web.given.len() == 0
+    let had = u.phone.web.view.stamp
+    u.phone.st_type("y")
+    u.run(30_000)
+    assert u.phone.web.view.stamp == had && u.phone.web.why != ""
+}
+
+test "web: the circle's secret alone opens no page, and a question can't be played again" {
+    let t = ft_two(0)
+    t.web()
+    let me = t.phone.link.id()
+    let to = t.pc.link.id()
+    let .Some(l) = t.phone.web.key else { assert false
+        return }
+    let seen = t.pc.web.given[0].last
+    let ask = web_step("open", "https://evil.test").json("", 44, 30)
+    let b = std.bytes.of_str(ask)
+    for bad in [
+        ask.clone(), "${seen + 1}\n$ask", "${seen + 1}\n${shelf_seal(ZERO, false, me, to, seen + 1, b)}", "${seen + 1}\n${shelf_seal(l.key, false, to, me, seen + 1, b)}"
+        "${seen + 1}\n${shelf_seal(l.key, true, me, to, seen + 1, b)}", "${seen + 2}\n${shelf_seal(l.key, false, me, to, seen + 1, b)}", "$seen\n${shelf_seal(l.key, false, me, to, seen, b)}",
+    ] {
+        t.pc.web_asked(me, 77, bad)
+        assert t.pc.web.given[0].last == seen
+        for j in t.pc.far.jobs { assert j.work != .Web }
+    }
+    // An answer that isn't sealed with the key is a question that got lost.
+    let had = t.phone.web.view.stamp
+    t.phone.web.out = [WebOut { id: 900, link: 5, n: seen, step: web_step("view", ""), until: t.now + 1000 }]
+    assert t.phone.web_answered(5, 200, wbt_page(44, 30, 999, "forged", "")) && t.phone.web.view.stamp == had
+}
+
+test "web: another device can only ask for what makes sense, and only for a page of its own" {
+    let ok = web_step("open", "https://a.com").json("somebody else", 44, 30)
+    let .Some((s, w, h)) = web_read_step(ok) else { assert false
+        return }
+    assert w == 44 && h == 30 && s.json("me", w, h).contains("\"who\":\"me\"") && !s.json("me", w, h).contains("somebody")
+    for bad in ["", "{}", "{\"do\":\"end\"}", "{\"do\":\"eval\"}", "{\"do\":\"view\",\"w\":900,\"h\":30}", "{\"do\":\"view\",\"wait\":9000}", "{\"do\":\"open\",\"wait\":9}", "{\"do\":\"scroll\",\"by\":99999999}", "{\"do\":\"click\",\"x\":60,\"w\":44,\"h\":30}"] { assert web_read_step(bad) is .None }
+}

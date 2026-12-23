@@ -40,10 +40,10 @@ static void retire(long pid, uint64_t now) {
 typedef struct {
   long pid; int to, from, err; uint32_t id, seconds; const char* what;
   char *give, *text; uint32_t give_len, give_at, len, cap; size_t area;
-  char why[256]; uint32_t why_len; bool ended, drained, says; /* its answer, not its complaint, says why it refused */ int status; uint64_t until;
+  char why[256]; uint32_t why_len; bool ended, drained, says /* its answer, not its complaint, says why it refused */, web; int status; uint64_t until;
 } task_t;
 enum { BUSY, DONE, FLOOD, LATE };
-enum { TASKS = 4, HELPERS = 4 }; /* the kernel has three at work, so there is always a place to read a stop from */
+enum { TASKS = 4, HELPERS = 12 }; /* four at work, and the rest for web pages: one waits for each device that looks at one. The kernel has fewer, so there is always a place to read a stop from */
 static task_t nets[TASKS], helpers[HELPERS], mic, speaker;
 
 static void task_end(task_t* t, int sig) {
@@ -253,14 +253,17 @@ enum { HELP_MAX = 20 << 20 };
 static const struct { const char *kind, *what; int program; uint32_t seconds; } kinds[] = {
   {"ears", "ears helper", EARS, 120}, {"voice", "voice helper", VOICE, 120},
   {"offers", "hands helper", HANDS, 30}, {"do", "hands helper", HANDS, 330}, {"needs", "hands helper", HANDS, 120},
-  {"finds", "bring helper", BRING, 25}, {"bring", "bring helper", BRING, 40}, {"shelf", "bring helper", BRING, 20}};
+  {"finds", "bring helper", BRING, 25}, {"bring", "bring helper", BRING, 40}, {"shelf", "bring helper", BRING, 20},
+  {"web", "web helper", WEB, 130}}; /* it waits up to 100 seconds for a page to change */
 enum { KINDS = sizeof kinds / sizeof *kinds };
 
 static bool job_fail(uint32_t id, const char* what, const char* why) { event(what, why); return ok(kernel_job_in(&K, id, 0, why, (uint32_t)str_len(why))); }
 void jobs_take(uint64_t now) {
   for (int i = 0; i < HELPERS; i++) {
-    task_t* t = &helpers[i];
+    task_t* t = &helpers[i]; int work = 0;
     if (t->pid) continue;
+    for (int j = 0; j < HELPERS; j++) work += helpers[j].pid && !helpers[j].web;
+    if (work >= TASKS) return;
     uint32_t len = 0, at = 0, id = 0, n = 0; char kind[16];
     if (!ok(kernel_job_out(&K, &len)) || !len) return;
     const char* s = (const char*)kernel_at(&K, K.buf);
@@ -278,12 +281,12 @@ void jobs_take(uint64_t now) {
     if (k == KINDS || !program_known(kinds[k].program)) why = "This device has no helper program for that.";
     else if (len - at > HELP_MAX) why = "That is more than 20 MB.";
     if (!why) {
-      t->id = id; t->what = kinds[k].what; t->says = same(kind, "shelf"); t->seconds = kinds[k].seconds; t->give_len = len - at; t->cap = HELP_MAX + 1; t->area = t->give_len + t->cap;
+      t->id = id; t->what = kinds[k].what; t->web = same(kind, "web"); t->says = t->web || same(kind, "shelf"); t->seconds = kinds[k].seconds; t->give_len = len - at; t->cap = HELP_MAX + 1; t->area = t->give_len + t->cap;
       t->give = map(t->area);
       if (!t->give) { t->area = 0; why = "There is not enough memory for the helper program."; }
       else {
         t->text = t->give + t->give_len; memcpy(t->give, s + at, t->give_len);
-        if (!program_start(kinds[k].program, t, kinds[k].program == HANDS || kinds[k].program == BRING ? kinds[k].kind : 0, true, true, now + kinds[k].seconds * 1000)) { task_free(t); why = "The helper program did not start."; }
+        if (!program_start(kinds[k].program, t, kinds[k].program == HANDS || kinds[k].program == BRING || kinds[k].program == WEB ? kinds[k].kind : 0, true, true, now + kinds[k].seconds * 1000)) { task_free(t); why = "The helper program did not start."; }
         else event("helper started:", kinds[k].kind);
       }
     }
