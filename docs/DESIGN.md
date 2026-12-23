@@ -145,6 +145,7 @@ Top level:
 | `get NAME every DUR TEXT` | a web source. `NAME.ready` (true/false), `NAME.why` (text), else fields of the JSON reply; `NAME.text` is the raw reply. Asked again after DUR, and at once when its address changes |
 | `every DUR` + block | runs the block on a timer (at least `1s`) |
 | `on EVENT` or `on EVENT(a, b)` + block | runs when a button, check or input names it |
+| `rings LIST` or `rings LIST -> EVENT` | what calls the person, and when, see "Rings" |
 | `show` + block | what is drawn |
 | `runs ENGINE` | shows an engine instead of `show` |
 | `give NAME(a, b) = EXPR` | plugins only: a function others may call; `about` text may follow on the next line, indented: `about TEXT` |
@@ -185,6 +186,7 @@ needs `net` (or uses a plugin that does).
 | `widgets/NAME`, `plugins/NAME` | source |
 | `plugins/NAME.engine` | an engine, base64 WebAssembly |
 | `state/NAME` | the widget's `keep` values |
+| `state/rung.DEVICE` | what was answered on that device to things that rang |
 | `glass/DEVICE` | lines `NAME X Y W H`, in the order made. A first line `page W H` says for which size; without it the places count as they are |
 | `system/theme` | the look |
 | `fonts/NAME.pack` | letters the kernel doesn't have, see `docs/WRITING.md` |
@@ -212,6 +214,8 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_now(h, now_ms)` | the time by the clock of `heme_tick`, told on waking and before what happened is handed over |
 | `heme_battery(h, percent, state)` | 0 there is none, 1 it is being used, 2 it is being charged or full. Again when it changes |
 | `heme_strain(h, cpu, memory, heat)` | 0 to 100 each: how much this device suffers. About every 10 seconds while it is awake anyway, see "Who does what" |
+| `heme_rings(h, out)` | what rings and what will, see "Rings". Ask when tick says RINGS (8192) |
+| `heme_rang(h, line)` | `done KEY AT`, `later KEY AT`, `rang KEY AT`, `why` or `no`, see "Rings" |
 | `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
 
 `heme_key(h, code, mods)`: a character is sent as its Unicode number, and a key without one as a number from 0x10000 to 0x100FF
@@ -221,7 +225,7 @@ start the microphone. The kernel takes the bit with any character, and every oth
 
 `heme_paint(h, px, stride, scale, mode)`: `scale` 1 to 6 are cells of 10x20 pixels times that; from 10 to 64 it is the width of a cell, which is twice as high.
 
-Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64.
+Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 4096, RINGS 8192. The others are with what they belong to.
 
 A body whose model failed replies `FAIL ` and one line that says why, best the model program's own. The person sees it, also on a
 device that only borrowed the model.
@@ -242,6 +246,42 @@ sleeps beside one that never does, with the same keys, and their screens must be
   of thirty, sources of widgets are asked a quarter as often, and pictures that only decorate stand still. "full power" ends it, and "normal
   power" leaves it to the battery.
 - **Lending**: the model, the net, ears and voice come from whichever device serves it best, see below.
+
+## Rings
+
+A reminder that nobody hears is none. So a widget says what rings and when as *data*, and the kernel knows every coming moment without
+letting time run, also for a widget that isn't on the screen (`core/ring_cell.blood`, `core/ring.blood`).
+
+`rings LIST -> EVENT` stands at the top level. Each record of the list has `what`, the words, and one of these:
+
+| Fields | Rings |
+| --- | --- |
+| `at` | once, at that second since 1970 |
+| `time`, `day` | once, at that minute of the day by the clock on the wall, on that day since 1970 |
+| `time`, `days` | again and again, on those weekdays (Sunday 0). `days` may be left out for every day |
+
+`from` is optional: nothing before that second counts. Times by the wall are kept as such, and not as seconds, so nine in the morning stays nine
+through summer time and a journey. EVENT is optional and gets the record when the person says "done", with `due`, the moment it was for.
+The list is worked out from the kept values alone: no `now`, `today`, get, plugin, `random` or `file`. At most 64 records, and 160 letters each, cleaned of
+what could hide or turn text. It needs no right, since it can only call the person who kept it, but the draft says "It can ring" with the times. A draft never rings.
+
+- **The card** stands over everything except a question about safety. "done" and "in 10 minutes" work by touch, mouse, keys and voice. "in 10 minutes"
+  has the focus, and neither letters nor an Enter in the first 0.9 seconds answer it, so somebody who is typing loses nothing.
+- **Sound** is a small bell every 2.5 seconds for a minute, through `heme_play_out`. It is silent while somebody talks with Heme. After that minute
+  the card says that it was missed, and stays. Of a repeating one only the last missed time is shown.
+- **In a circle** each device rings by itself, as the widget is on all of them. What was answered is in `state/rung.DEVICE`, one file for
+  each device, so two never write the same one; the newest answer counts, and the card goes away everywhere.
+- **For the body.** RINGING says that something calls at this moment: show it, shake, ring a bell. RINGS says that `heme_rings` has changed.
+  Its first line is `words`, then the texts a body needs in the person's language: title, done, later, why, no. Then a line for each:
+  `KEY`, `AT` (milliseconds since 1970), `WALL` (the same moment by the clock on the wall as if that were UTC, or 0), and the words. All with tabs between them.
+  First what is due, then up to 32 that come within 14 days. When `WALL` isn't 0 a body works the moment out from it with its own time zone.
+- **Back to the kernel.** `done` and `later` for a press outside of Heme, `rang` when the system called already, so that the kernel shows the card without a sound.
+  `why` before the system asks whether Heme may send notifications (the kernel shows one sentence), `no` when that was refused.
+- **Wishes** (`core/ring_words.blood`). The maker has no clock, so it writes `when: "next 540"`; that becomes a moment when the draft is made. An hour without am or pm is
+  the likelier one, and the other one stands beside the draft. What can't be noticed ("when I leave work") is said, and nothing is made.
+
+What each body does: Android `docs/ANDROID.md`, Apple `docs/APPLE.md`. A page adds a notification, if allowed, and the name of its tab; while it is closed nothing
+rings. A terminal without a speaker rings its bell. Windows adds a note at the tray. The session wakes a dark screen. A computer that starts straight into Heme shows the card, and has no sound.
 
 ## Who does what
 
@@ -299,7 +339,7 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 | `heme_unlocked(h, ok)` | the person proved to the device that it is them (fingerprint or screen lock); asked for by tick bit UNLOCK (1024) |
 
 Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock,
-256 guests, 512 can look at an old system, 1024 lends a web browser.
+256 guests, 512 can look at an old system, 1024 lends a web browser, 2048 the system under it also rings what the kernel lists when Heme is closed.
 
 Helper programs (the terminal body starts them, each without a shell):
 

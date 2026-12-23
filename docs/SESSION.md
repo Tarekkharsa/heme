@@ -114,6 +114,7 @@ socket or bus for it: only the kernel can ask, after its own rules about asking 
 
 `--companion PATH` also gives ears and a voice. The microphone and the speaker are then `arecord` and
 `aplay` (package `alsa-utils`), else `pw-record` and `pw-play`, unless `--mic` and `--speaker` name others.
+The speaker is used without a companion too, for reminders. One that rings also wakes a dark screen.
 The microphone program runs only while you hold the talk button. A `stop` of the kernel ends a helper
 with SIGTERM, and two seconds later for good.
 

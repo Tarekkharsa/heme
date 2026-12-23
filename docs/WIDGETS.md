@@ -169,16 +169,38 @@ on start
 on stop
   ends = 0
 
-every 1s
-  if ends > 0 and now >= ends
-    ends = 0
-    tell "the tea is ready"
+rings [(what: "The tea is ready", at: ends)] if ends > 0 else [] -> over
+
+on over(ring)
+  ends = 0
 ```
 
 - `now` counts seconds since 1970. `today` has `.year .month .day .weekday .hour .minute .second`; Sunday is 0.
 - `clock("DDDD D MMMM")` writes the time. `HH H12 MM SS AM` are the time, `DDDD DDD D MMMM MMM MO YYYY` the date.
   `MM` is minutes and `MO` is the number of the month. `clock("HH:MM", 9)` is the time nine hours east of UTC.
+- `rings LIST` calls the person aloud, with a card over everything, on all their devices. See below.
 - `every 10s` runs its block on a timer. Lengths are `10s 5m 2h 1d`, or `1h30m`.
+
+## Ring
+
+```
+widget walk
+about Rings for a walk
+size 30 8
+keep walks = [(what: "Walk the dog", time: 1080, days: [1, 2, 3, 4, 5]), (what: "Long walk", time: 600, days: [0, 6])]
+
+show
+  for w in walks
+    pair w.what, "{floor(w.time / 60)}:{pad(w.time % 60, 2) if w.time % 60 > 9 else "0{w.time % 60}"}"
+
+rings walks
+```
+
+- Each record has the words, `what`, and says when: `at`, a second since 1970, for once; or `time`, a minute of the day, with `days`
+  (0 is Sunday) for again and again, or with `day`, a day counted from 1970.
+- `rings LIST -> EVENT` runs `on EVENT(ring)` when the person says "done". `ring` is the record.
+- The list can't use `now`, `today` or a `get`: Heme has to know ahead when to ring. Keep the moment instead, as the tea does.
+- At most 64 things ring for one widget. No right is needed, and you see the times before you keep the widget.
 
 ## Pictures
 

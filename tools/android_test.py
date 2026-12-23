@@ -255,7 +255,8 @@ def alone():
 def rings():
     """Reminders. The clock is set forward instead of waiting; the emulator has no sound, so what Android was asked for is read."""
     words = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
-    shows = lambda rx, t=8: until(lambda: re.search(rx, words()), t)
+    flat = lambda: " ".join(words().split()) # a sentence goes on in the next row
+    shows = lambda rx, t=8: until(lambda: re.search(rx, flat()), t)
     clock = lambda: int(sh("date +%s"))
     def ahead(s): sh(f"su 0 date @{clock() + s} > /dev/null")
     def note():
@@ -265,7 +266,7 @@ def rings():
     alarm = lambda: [int(v) // 1000 for v in re.findall(r"tag=\*walarm\*:os\.heme\.RING\n(?:.*\n){1,4}?.*?triggerTime=(\d+)", sh("dumpsys alarm"))]
     set_ = lambda: "os.heme.RING" in sh("dumpsys alarm").split("Past-due")[0]
     def remind(what):
-        text(f"remind me to {what}"); key("KEYCODE_ENTER"); time.sleep(0.8); seen = words(); text("y"); time.sleep(0.8); return seen
+        text(f"remind me to {what}"); key("KEYCODE_ENTER"); time.sleep(0.8); seen = flat(); text("y"); time.sleep(0.8); return seen
     def fresh():
         sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); adb("install", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
     asleep = lambda: "mWakefulness=Awake" not in sh("dumpsys power")
@@ -287,7 +288,7 @@ def rings():
 
     remind("take the pills in 2 minutes"); check("it closes", close(), pid()); check("the alarm stays", set_()); key("KEYCODE_SLEEP"); time.sleep(1.5); check("the screen is off", asleep())
     ahead(116); check("closed, with the screen off, it rings", until(lambda: any("take the pills" in n.lower() for n in note()), 15), note()); n = "".join(note())
-    check("with the sound of alarms, over and over, for somebody at home to hear", "INSISTENT" in n and "USAGE_ALARM" in n, n[:3000]); check("it lights the screen and shows its card", until(lambda: not asleep() and "os.heme/.Card" in focus(), 8), focus()); time.sleep(1.5); shot("rings-card")
+    check("with the sound of alarms, over and over, for somebody at home to hear", "INSISTENT" in n and "USAGE_ALARM" in n, n[:3000]); check("it lights the screen and shows its card", until(lambda: not asleep() and "os.heme.Card" in focus(), 8), focus()); time.sleep(1.5); shot("rings-card")
     was = clock(); check("in 10 minutes, on the card", tap_text("in 10 minutes") and until(lambda: not note() and "Card" not in focus(), 8), (note(), focus())); time.sleep(8); wake(); key("KEYCODE_HOME"); close()
     ahead(590 - (clock() - was)); check("it comes again ten minutes later", until(note, 25), (clock() - was, note())); time.sleep(1); shot("rings-again")
     sh("cmd statusbar expand-notifications"); time.sleep(1.5); shot("rings-shade"); check("done, on the notification", tap_text("done") and until(lambda: not note(), 8), note()); sh("cmd statusbar collapse"); time.sleep(8)
@@ -394,6 +395,16 @@ esac
         check("a risky wish is a card", card("example.com"), words()); shot("circle-card"); check("and nothing happened yet", "example.com" not in read("done"))
         at = spot("y do it"); finger("DOWN", at); finger("CANCEL", at); pc.pump(2); check("a cancelled touch on yes says nothing", "example.com" not in read("done") and spot("y do it"), global_state())
         tap("y do it"); check("a touch on yes does it", waits(lambda: "example.com" in read("done")), global_state()); check("and opens no keyboard", not keyboard())
+
+        # A reminder rings on both, and an answer on one is enough. In real time, since the computer's clock stays as it is.
+        def rung(what):
+            pc_line(f"remind me to {what} in 1 minute"); pc_shows("Reminds you in 1 minute"); pc.send("y"); ok = waits(lambda: what in " ".join(words().split()).lower(), 15)
+            if waits(lambda: "ermission" in focus(), 5): tap_text("allow")
+            key("KEYCODE_HOME"); time.sleep(1); key("KEYCODE_SLEEP"); return ok and waits(lambda: "os.heme.Card" in focus(), 80) and pc_shows("in 10 minutes", 10)
+        check("a reminder rings on the computer and on the sleeping phone", rung("feed the cat"), (focus(), pc.text())); pc.pump(2); pc.send("\t"); pc.send("\r"); check("done on the computer ends it on the phone", waits(lambda: "Card" not in focus(), 10), focus())
+        sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); start(); waits(lambda: state()["linked"] == "true")
+        check("and once more", rung("walk the dog"), (focus(), pc.text())); pc.pump(2); check("done on the closed phone ends it on the computer", tap_text("done") and pc.until(lambda: "in 10 minutes" not in pc.text(), 12), pc.text())
+        sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); start(); time.sleep(1)
 
         # With a screen lock.
         sh("locksettings set-pin 1234"); key("KEYCODE_HOME"); time.sleep(1); start(); hook(); check("a new screen lock is noticed", int(s["powers"]) & 128, s); waits(lambda: state()["linked"] == "true"); pc.pump(32) # a kernel that starts asks what the computer can do before it is linked, and again after 30 seconds
