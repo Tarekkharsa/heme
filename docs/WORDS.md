@@ -1,0 +1,92 @@
+# The words, checked
+
+A list of 3,019 words that people use when they build software, held against Heme. Words that can't apply here (cloud products, React, SQL,
+scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works with a gap, which is named. **Missing**: not there.
+
+## Safe
+
+| Words | State | Where, or what is missing |
+| --- | --- | --- |
+| Memory safety, undefined behavior, checked arithmetic | has | the kernel is Blood. The bodies are small C programs around it, and those are not memory safe |
+| Least privilege, deny by default, allowlist | has | a widget names what it touches; helpers and actions are lists ([hands](HANDS.md)) |
+| Sandbox | has | the kernel and engines are WebAssembly without imports; guests on Linux can run in a cage |
+| End-to-end encryption, replay attack | half | [the circle](CIRCLE.md); nobody has audited it |
+| Forward secrecy, key rotation, revocation | missing | who has the secret is in the circle for good; the way out is a new circle |
+| Post-quantum | half | a circle uses only a shared secret, no public keys. The signatures of hands are Ed25519, which a quantum computer would break |
+| Encryption at rest | missing | the ledger is readable on the disk |
+| Prompt injection | has | outside text is marked, and an agent that read some can't act on it alone |
+| Human in the loop, step-up authentication | has | a card for risky deeds, only a touch says yes, with the screen lock if asked |
+| Artifact signing, secure boot | missing | images are not signed |
+| SBOM, dependency scanning, secret scanning | missing | [THIRD-PARTY](../THIRD-PARTY.md) is written by hand |
+| Input validation | has | every frame, file and widget is checked in the kernel |
+| Threat model | has | written for the circle, hands, moving in and the lent browser |
+
+## Fast and light
+
+| Words | State | Where, or what is missing |
+| --- | --- | --- |
+| Tickless idle, battery | has | bodies sleep until the kernel has something to do ([Rest](DESIGN.md#rest)) |
+| Load balancing, model routing, circuit breaker | has | [who does what](DESIGN.md#who-does-what) |
+| Backpressure, load shedding, graceful degradation | has | a strained device puts off what nobody waits for and draws less |
+| OOM killer, nice | has | helpers and guests go before the desktop, on Linux |
+| Thermal throttling | half | Heme reads heat on Linux; no phone or Mac tells it yet |
+| cgroups, scheduler priority for the program in front | missing | |
+| Sleep, hibernate | half | sleep on request; no hibernate |
+| App size | half | the kernel is one file of about 4.5 MB; its letters could go into packs |
+| Streaming (first word early) | missing | an answer comes when it is whole |
+
+## Reliable
+
+| Words | State | Where, or what is missing |
+| --- | --- | --- |
+| Event sourcing, write-ahead log, point-in-time restore | has | the ledger; rewind to any moment |
+| Crash recovery, process death | has | a crash is a restart from the ledger |
+| Offline first, eventual consistency | has | each device has all of it; the circle evens it out |
+| Conflict resolution (CRDT) | half | the newest version of a file wins, two edits of one file aren't merged |
+| Timeout, retry with backoff, idempotent | has | the circle and helpers |
+| Structured logging, distributed trace | has | [the log](DESIGN.md#the-log) |
+| Metrics, SLO | missing | `work` shows usual answer times, nothing is kept |
+| Backup, restore test | half | another device of the circle is a copy. A lost secret can't be recovered |
+| Atomic update, A/B update, roll back | missing | a new version is a new image |
+
+## Nice
+
+| Words | State | Where, or what is missing |
+| --- | --- | --- |
+| Accessibility, screen reader | half | in a page the whole screen is text; not in the windows of Windows and Linux |
+| Contrast, dark mode, reduced motion | has | [say it](MOVING.md) |
+| Dynamic type (the system's letter size) | missing | |
+| Touch target, responsive design | has | |
+| Right-to-left, input method, i18n | half | [writing](WRITING.md); Devanagari isn't joined, and Heme itself speaks English |
+| Empty state, onboarding | has | empty on purpose, and one question at a time that can be skipped |
+| Push notification while it is closed | missing | |
+| Voice activity detection, echo cancellation, barge-in | half | [calls](DESIGN.md#calls); tested with recorded sound, never in a room |
+
+## Working with AI
+
+| Words | State | Where, or what is missing |
+| --- | --- | --- |
+| Agentic loop, tool use, permission mode | has | read, propose, a person applies |
+| Generative UI | has | widgets are made from words |
+| Bring your own model, local model | has | any program that reads a question and writes an answer |
+| Context engineering | half | only what a wish needs is sent; long talks aren't summed up |
+| Eval, golden dataset | missing | tests use pretended models; nothing measures how good real answers are |
+| MCP | missing | plugins are Heme's own |
+
+## How it is built
+
+| Words | State | Where, or what is missing |
+| --- | --- | --- |
+| Unit, integration and end-to-end tests | has | for each body, with pretended hubs, webs and models |
+| CI | half | GitHub tests Windows and Apple; Linux, the page and the kernel are tested by hand before a push |
+| Reproducible build | half | a container with fixed tools; nobody has compared two builds |
+| Deterministic simulation, fault injection | half | circles of several kernels run on one pretended clock; no random faults |
+| Fuzzing, shrinking | missing | |
+| Record and replay | missing | events in, frames out would make it easy: a bug would be a file |
+
+## What this says to do next
+
+1. Encrypt the ledger on the disk, and a way to put one device out of a circle.
+2. Record and replay, then fuzzing on top of it.
+3. Signed images, and an update that can go back.
+4. Answers that start before they are finished.

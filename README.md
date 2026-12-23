@@ -27,7 +27,7 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 
-[Why Heme exists](docs/WHY.md) has the longer story.
+[Why Heme exists](docs/WHY.md) has the longer story, and [the words, checked](docs/WORDS.md) says what is still missing.
 
 ## Run it
 
