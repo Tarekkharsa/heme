@@ -210,6 +210,7 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 
 | Export | Meaning |
 | --- | --- |
+| `heme_text(h, out)` | the whole screen as text, a line for each row. A body gives it to the screen reader of its system |
 | `heme_hear(h, pcm)` | a piece of sound: 16-bit little-endian mono at 16,000 a second, at most 8,192 bytes |
 | `heme_play_out(h, out)` | the next piece of sound to play, same format at 24,000 a second. Ask when tick says PLAY (256), until 0 |
 | `heme_job_out(h, out)` | the next job for a helper program as `ID KIND\n` + bytes. Ask when tick says JOB (512), until 0 |
