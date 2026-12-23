@@ -11,7 +11,8 @@ final class ScreenTests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-HemeFolder", "test-\(UUID().uuidString)", "-HemeText", "YES"]
     }
-    private func until(_ what: String, within seconds: Double = 20, _ yes: () -> Bool) {
+    /// A minute, as a rented Mac draws an iPad so slowly that twenty seconds weren't enough. It ends when it is done.
+    private func until(_ what: String, within seconds: Double = 60, _ yes: () -> Bool) {
         let end = Date() + seconds
         while Date() < end { if yes() { return }; RunLoop.current.run(until: Date() + 0.2) }
         shot("failed")
@@ -86,7 +87,7 @@ final class ScreenTests: XCTestCase {
         start()
         app.open(URL(string: "heme://192.168.1.5:7000/#ABCDEFGHJKMNPQRSTVWXYZ0123456789")!)
         let no = app.alerts.buttons["Cancel"]
-        XCTAssertTrue(no.waitForExistence(timeout: 20))
+        XCTAssertTrue(no.waitForExistence(timeout: 60))
         XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS '192.168.1.5:7000'")).firstMatch.exists)
         shot("5 invitation")
         no.tap()

@@ -91,6 +91,11 @@ async function real() {
   }
   await p.send('Input.insertText', { text: 'ls' }); await p.js(`heme.key(13)`); await sleep(200); await p.shot('phone')
   check('no sideways scroll on a phone', await p.js('document.documentElement.scrollWidth <= innerWidth'))
+  const wide = () => p.js(`heme.text().split('\\n').reduce((n, l) => Math.max(n, [...l].length), 0)`), line = l => p.js(`for (const c of ${JSON.stringify(l + '\r')}) heme.key(c.codePointAt(0))`)
+  await p.view(390, 844, 3, true); await p.reload(); await sleep(300); const usual = await wide()
+  await line('larger text'); const large = await until(async () => { const n = await wide(); return n < usual && n }); await p.shot('large')
+  check('letters get larger when somebody asks, and stay on a phone', large >= 30 && large < usual, [usual, large])
+  await line('normal text'); check('and as they were again', await until(async () => await wide() === usual), usual)
 }
 
 async function served() {
@@ -102,7 +107,7 @@ async function served() {
   check('a page from a hub has no secure context, like at home', await p.js('isSecureContext') === false)
   await p.log('^join'); let out = await p.kept()
   check('the kernel gets its seed, zone, hub and invitation, in order', (out.match(/^(boot|seed|zone|hub|load|join)\b/gm) ?? []).join() === 'boot,seed,zone,hub,load,join', out)
-  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=66 /.test(out), out)
+  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=2114 /.test(out), out)
   check('the invitation arrives whole', out.includes(`\njoin ${home}#secret-code\n`), out)
   const history = (await p.send('Page.getNavigationHistory')).result.entries.map(e => e.url)
   check('and leaves the address and the history', await p.js('location.href') === home && !history.some(u => u.includes('secret')), history)
@@ -205,7 +210,7 @@ async function trusted(local) {
   check('Chrome reads the manifest', !m.errors.length && seen.start_url === local && seen.icons[0].src.startsWith('data:image/png'), m.errors)
   const why = (await p.send('Page.getInstallabilityErrors')).result.installabilityErrors.map(e => e.errorId).filter(e => e !== 'in-incognito'); check('Chrome would install it', why.length === 0, why)
   check('the screen can be kept awake', await until(() => p.js(`awake !== null && typeof awake === 'object' && !awake.released`)), await p.js('String(awake)'))
-  await p.log('^load'); check('microphone, speaker and screen lock are powers', / powers=226 /.test(await p.kept()), (await p.kept()).slice(0, 200))
+  await p.log('^load'); check('microphone, speaker and screen lock are powers', / powers=2274 /.test(await p.kept()), (await p.kept()).slice(0, 200))
 
   const f9 = (type, more) => p.send('Input.dispatchKeyEvent', { type, key: 'F9', code: 'F9', windowsVirtualKeyCode: 120, ...more })
   const heard = async n => (await p.log('^heard size=(\\d+) most=(\\d+) rises=(\\d+) peak=(\\d+) jump=(\\d+)', n))[n - 1]?.slice(1).map(Number) ?? []
