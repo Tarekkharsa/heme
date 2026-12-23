@@ -357,7 +357,7 @@ def hands():
         else: typing(h, w, f)
         front(h.w); r = h.do("type_text", text="y"); check("never types into Heme", r[0] == 0 and "Heme itself" in r[1], r); r = h.do("press_keys", key="enter"); check("nor presses its keys", r[0] == 0 and "Heme itself" in r[1], r); u.PostMessageW(w, 0x10, 0, 0)
     if not WINE and sh.IsUserAnAdmin():
-        f2 = f"{d}\\high"; p = subprocess.Popen([sys.executable, ME, "--target", "High and mighty", f2]); w = until(lambda: u.FindWindowW(None, "High and mighty")); front(w); r = h.do("type_text", text="dir"); check("never types into an administrator's window", r[0] == 0 and "administrator" in r[1] and open(f2, "rb").read() == b"", r); r = h.do("focus_window", title="High and mighty"); check("nor brings it to the front", r[0] == 0, r); p.kill()
+        f2 = f"{d}\\high"; p = subprocess.Popen([sys.executable, ME, "--target", "High and mighty", f2]); w = until(lambda: u.FindWindowW(None, "High and mighty")); until(lambda: os.path.exists(f2)); front(w); r = h.do("type_text", text="dir"); check("never types into an administrator's window", r[0] == 0 and "administrator" in r[1] and open(f2, "rb").read() == b"", r); r = h.do("focus_window", title="High and mighty"); check("nor brings it to the front", r[0] == 0, r); p.kill()
         p = subprocess.Popen([sys.executable, ME, "--lower", "notepad.exe"], stdout=subprocess.PIPE); time.sleep(1); subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
     for v, why in [("file:///c:/windows/win.ini", "Only http"), ("javascript:alert(1)", "Only http"), ('http://127.0.0.1/" --gpu-launcher="calc', "letters in it"), ("http://good@evil/", "user name"), ("ms-settings:", "Only http"), ("http://127.0.0.1/&calc|", "letters in it")]: r = h.do("open_url", address=v); check(f"open_url refuses {v[:24]}", r[0] == 0 and why in r[1], r)
     docs = C.create_unicode_buffer(300); sh.SHGetFolderPathW(None, 5, None, 0, docs); docs = docs.value; os.makedirs(docs, exist_ok=True); inside, tool = f"{docs}\\heme test {os.getpid()}.txt", f"{docs}\\heme test {os.getpid()}.exe"; [open(x, "w").write("x") for x in (inside, tool)]
@@ -415,16 +415,18 @@ def sound():
     h = Heme(); powers = int(re.search(r"powers=(\d+)", h.lines())[1]); print("     microphone", bool(powers & 32), "speaker", bool(powers & 64), "voice", bool(powers & 8))
     if powers & 32: h.order("listen 1"); n = h.log(r"^hear size=(\d+)", 5); check("sound comes in pieces of a tenth of a second", len(n) >= 5 and set(n) == {"3200"}, h.seen); check("the title says so", "listening" in title(h.w)); h.order("listen 0"); time.sleep(0.5); n = len(h.log(r"^hear")); time.sleep(0.7); check("and stops", len(h.log(r"^hear")) == n and title(h.w) == "Heme")
     else: h.order("listen 1"); time.sleep(0.3); check("no microphone, no sound", not re.search(r"^hear", h.lines(), re.M))
-    a0 = time.time(); h.order("tone 1500"); time.sleep(0.5); h.text("z"); check("the screen goes on while sound plays", h.log(r"^key 122 "), h.seen)
+    a0 = time.time(); h.order("tone 1500"); time.sleep(0.5); h.order("z"); check("the screen goes on while sound plays", h.log(r"^key 122 "), h.seen)
     s, t = (0, "") if WINE else h.job("voice", "David 1.2^Hello & <b>welcome</b>.", 60)
     if WINE: print("     Wine's voice says nothing")
     elif powers & 8: size = re.search(r"^job \d+ 1 RIFF.*WAVEfmt", h.lines(), re.M); check("Windows' own voice makes a WAV file", s == 1 and size and len(t) > 15000, (s, t[-300:]))
     else: check("without a voice it says so", s == 0 and "no helper program" in t, (s, t))
     check("leaves cleanly", h.end() == 0)
 
-# A new test machine may still be asking about privacy, over the whole screen.
-for w in windows(visible=True):
-    if title(w) == "Microsoft account": q = W.DWORD(); u.GetWindowThreadProcessId(w, C.byref(q)); print("closing", title(w)); subprocess.run(["taskkill", "/f", "/t", "/pid", str(q.value)]); time.sleep(3)
+# A new test machine may still be asking about privacy, over the whole screen and before there is a desktop.
+for _ in range(12):
+    if title(u.GetForegroundWindow()) != "Microsoft account": break
+    print("answering the first questions of this Windows"); press(13); time.sleep(4)
+if not WINE: until(lambda: windows(name="Shell_TrayWnd"), 60)
 print("in front:", title(u.GetForegroundWindow()), "| tray:", windows(name="Shell_TrayWnd")); picture(None, "before")
 for f in (real, start, keys, link, sealed, net, jobs, hands, tray, links, sound):
     if only and f.__name__ not in only: continue

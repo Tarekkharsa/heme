@@ -36,6 +36,7 @@ static bool program(HANDLE p, wchar_t* name, size_t cap) {
 static const char* untouchable(HWND w, bool input) {
   static const wchar_t* const starters[] = {L"cmd", L"powershell", L"pwsh", L"powershell_ise", L"WindowsTerminal", L"OpenConsole", L"conhost", L"wsl", L"bash", L"mintty", L"putty", L"alacritty", L"wezterm-gui",
     L"explorer", L"SearchHost", L"SearchApp", L"StartMenuExperienceHost", L"ShellExperienceHost", L"TextInputHost", L"Taskmgr", L"regedit", L"mmc", L"PowerToys.PowerLauncher"};
+  static const wchar_t* const guards[] = {L"LockApp", L"LogonUI", L"consent", L"CredentialUIBroker", L"WWAHost", L"SecHealthUI", L"SecurityHealthHost"};
   DWORD pid = 0, n = 0, level = 0xffffffff; const char* why = 0; wchar_t name[80] = {0};
   if (!GetWindowThreadProcessId(w, &pid)) return "That window is gone.";
   if (pid == GetCurrentProcessId()) return input ? "The window in front is Heme itself. A device can't press its keys: it could allow itself more." : 0;
@@ -48,7 +49,7 @@ static const char* untouchable(HWND w, bool input) {
   if (level >= SECURITY_MANDATORY_HIGH_RID) why = "That window runs as administrator or belongs to Windows, and is left alone.";
   else if (input) {
     if (!program(p, name, 80)) why = "It is not clear what that window is, so it is left alone.";
-    if (wsame(name, L"LockApp") || wsame(name, L"LogonUI") || wsame(name, L"consent")) why = "The screen is locked.";
+    for (size_t i = 0; i < sizeof guards / sizeof *guards && !why; i++) if (wsame(name, guards[i])) why = "Windows itself is asking something there, or the screen is locked.";
     for (size_t i = 0; i < sizeof starters / sizeof *starters && !why; i++) if (wsame(name, starters[i])) why = "The window in front can start programs with what is typed, so nothing is typed there.";
   }
   if (p) CloseHandle(p);
