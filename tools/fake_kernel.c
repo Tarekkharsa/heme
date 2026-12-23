@@ -92,6 +92,9 @@ u32 EXPORT(heme_play_out)(u64 h, u8* to, u32 cap) { return 0; }
 u32 EXPORT(heme_job_out)(u64 h, u8* to, u32 cap) { return 0; }
 void EXPORT(heme_job_in)(u64 h, u32 id, u32 status, const u8* s, u32 n) { str("job "); num(id); ch(' '); num(status); text(s, n); end(); }
 void EXPORT(heme_unlocked)(u64 h, u32 ok) { str("unlocked "); num(ok); end(); }
+void EXPORT(heme_guest)(u64 h, u32 id, u32 state, u32 w, u32 hh, const u8* s, u32 n) { str("guest "); num(id); ch(' '); num(state); text(s, n); end(); }
+void EXPORT(heme_guest_programs)(u64 h, const u8* s, u32 n) { str("programs"); text(s, n); end(); }
+u32 EXPORT(heme_guest_out)(u64 h, u8* to, u32 cap) { return 0; }
 void EXPORT(heme_hub)(u64 h, const u8* s, u32 n) { str("hub"); text(s, n); end(); }
 void EXPORT(heme_join)(u64 h, const u8* s, u32 n) { str("join"); text(s, n); end(); }
 u32 EXPORT(heme_dial)(u64 h, u8* to, u32 cap) { dial_due = 0; return give(to, cap, dial, dial_len); }

@@ -59,10 +59,12 @@ One kernel, several ways in. The body is the only part that differs.
 | PC or Intel Mac with UEFI | the USB image, then "install" beside the old system or on the whole disk | the operating system |
 | Older PC without UEFI, Raspberry Pi, phones that can run a mainline Linux kernel | the Linux image: a Linux kernel for its drivers, with Heme as its only program | the operating system |
 | Linux terminal, or a server over SSH | the static program | nothing |
-| iPhone, iPad | the page, on the home screen | nothing: Apple allows no other system |
+| Linux with a screen | Heme as the desktop session; programs made for Linux run as guests | the desktop, not Linux |
+| Windows | the Windows body, a small program; or WSL, or the page | nothing |
+| Mac, iPhone, iPad, Apple Watch | the Apple body, built with Apple's tools. Without a paid account it must be installed again every 7 days | nothing |
+| iPhone, iPad without that | the page, on the home screen | nothing |
 
-Not possible today: Apple Watch (no browser, and its apps need Apple's tools and a paid account), and Apple Silicon
-Macs or locked Android phones as a full system.
+Not possible today: replacing the system itself on Apple's phones, watches and Apple Silicon Macs, or on locked Android phones.
 
 ## Voice and hands
 
@@ -241,6 +243,41 @@ secret is not enough to use a computer.
 - **A request** is signed over: both devices' ids, a number the computer just gave, the action, its arguments. Each number works once, for 60 seconds.
 - **A card.** For `ask` the computer answers with the exact action and arguments as it understood them. The phone shows that text. The yes is a second
   signature over the hash of that text, with its own number, and is sent only after a touch or key on the card and, where the phone has one, its screen lock.
+- **Only the person here.** Keys that arrive by steering, words, widgets and agents can never allow a device, touch a card's yes, turn hands on
+  or keep a draft that asks for rights. Only this device's own keys, mouse and screen can.
 - **Stop.** Any device may send stop; it needs no right. At the computer one key drops everything and turns hands off.
 - **Record.** Both sides write every request, refusal and result in the ledger, without the spoken words.
 - **Foreign text.** When the agent that plans has read text from outside, every action it plans is treated as `ask`.
+
+## Guests
+
+A guest is a window of a program made for another system, on a body that is a desktop itself. The kernel gives it a place
+on the glass like a widget; the body draws it there. The kernel never sees its pixels.
+
+| Export | Meaning |
+| --- | --- |
+| `heme_guest(h, id, state, w, h, text)` | a guest window: state 0 gone, 1 here, 2 wants attention; wanted size in pixels; `text` is `PROGRAM\nTITLE` |
+| `heme_guest_programs(h, text)` | what could be started: lines `ID\tNAME` |
+| `heme_guest_out(h, out)` | lines for the body, 0 when none: `place ID X Y W H` (cells, inside the frame), `hide ID`, `focus ID` (0 for none), `close ID`, `start PROGRAM`. Ask when tick says GUESTS (2048), until 0 |
+
+Power bit 256: this body can show guests. While a guest has the focus the body sends it all keys except those with Super,
+which stay the system's. Guests have no rights in Heme: no files, no circle, no hands. The clipboard passes between guests, and to
+Heme only when the person pastes.
+
+## Moving in
+
+**Steps.** `core/moving.blood` decides which one question is worth asking now, from what this device is and what has been
+answered. Answers are in `system/moving` (for the person) and `private/moving` (for this device). Every step can be skipped, asked for
+again (`setup`), and undone. The prompt works before, during and without any of it.
+
+**Finds.** A helper on the old system (`bring/`) says what is there; job kind `finds`, one JSON record per line:
+`{"kind","name","id","count","bytes","detail"}`. Kinds: `program`, `folder`, `notes`, `calendar`, `contacts`, `bookmarks`, `theme`, `locale`.
+It never looks for passwords, keys, cookies, messages or browsing history, and says so.
+
+**Bringing.** Job kind `bring` with `{"kind","id"}` answers records `{"path","text"}`, one per line. They are shown as one change to
+keep or drop, like an agent's, and they count as text from outside.
+
+**Reach.** Large or many files stay where they are. A device offers *shelves*: folders the person picked there. Job and ask kind `shelf`,
+one JSON record: `{"do":"shelves"}`, `{"do":"list","shelf","path","from"}`, `{"do":"find","shelf","words"}`,
+`{"do":"read","shelf","path","at","n"}` (n up to 128 KB, answered as base64), `{"do":"picture","shelf","path","w","h"}` (a small picture as rows of colours). Read-only.
+A device must be allowed (as in Hands) before it may look at a shelf. `keep` copies one file into the reader's own store.
