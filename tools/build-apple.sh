@@ -67,7 +67,7 @@ check() {
     *) echo "test what? mac, standin, iphone, ipad or watch" >&2; exit 2 ;;
   esac
   # A hub and a small web, for as long as the test takes.
-  sleep 3000 | HUB_TIMES=1 node tools/fake_hub.mjs > $at/hub.log & hub=$!
+  sleep 5400 | HUB_TIMES=1 node tools/fake_hub.mjs > $at/hub.log & hub=$!
   trap 'kill $hub 2>/dev/null || true' EXIT
   for _ in 1 2 3 4 5 6 7 8 9 10; do port=$(sed -n 's/^{"port":\([0-9]*\)}.*/\1/p' $at/hub.log); [ -n "$port" ] && break; sleep 1; done
   unset TEST_RUNNER_HEME_FAKE TEST_RUNNER_HEME_SELFTEST
@@ -76,10 +76,11 @@ check() {
   rm -rf $at/results/$1.xcresult $at/shots/$1 && mkdir -p $at/results $at/shots/$1
   worked=0
   # Signed for this Mac only ("-"), which needs no account.
-  try() { rm -rf $at/results/$what.xcresult; run "test-$what" xcodebuild test -project $project -scheme $scheme -destination "$to" -derivedDataPath $at/debug -resultBundlePath $at/results/$what.xcresult CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= $more; }
+  try() { rm -rf $at/results/$what.xcresult; run "test-$what" xcodebuild test -project $project -scheme $scheme -destination "$to" -derivedDataPath $at/debug -resultBundlePath $at/results/$what.xcresult CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= $more "$@"; }
   what=$1
-  # On a busy machine the simulator's own helper may not wake in time. That says nothing about Heme, so it gets a second try.
-  try || { grep -q "failed to initialize for UI testing" $at/logs/test-$what.log && try; } || worked=1
+  # On a busy machine the simulator's own helper may not wake in time. That says nothing about Heme, so what
+  # needs the helper gets a second try. The other tests have run by then.
+  try || { grep -q "failed to initialize for UI testing" $at/logs/test-$what.log && ! grep -qE "^Test Case .* failed" $at/logs/test-$what.log && try -only-testing:HemeUITests; } || worked=1
   xcrun xcresulttool export attachments --path $at/results/$1.xcresult --output-path $at/shots/$1 >/dev/null || true
   python3 - $at/shots/$1 <<'P'
 import json, os, sys
