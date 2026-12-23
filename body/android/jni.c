@@ -120,31 +120,16 @@ FN(jstring, why)(JNIEnv* e, jclass c) { return (*e)->NewStringUTF(e, K.trap ? K.
 JNIEXPORT jlong JNICALL Java_os_heme_Hooks_selftest(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }
 #endif
 
-/* One row of the kernel's pixels, stretched. Its commonest letters are pictures in two sizes, so larger cells are made
-   from those: 3 for each 2 with the middle one mixed, or whole pixels repeated. */
-static void stretch(uint32_t* to, const uint32_t* px, uint32_t w, uint32_t drawn, uint32_t scale) {
-  if (scale == 30) {
-    for (uint32_t x = 0; x + 1 < w; x += 2) {
-      uint32_t a = px[x], b = px[x + 1];
-      *to++ = a; *to++ = (a & b) + (((a ^ b) & 0xfefefefeu) >> 1); *to++ = b;
-    }
-    return;
-  }
-  uint32_t k = scale / drawn;
-  if (k == 1) { memcpy(to, px, w * 4); return; }
-  for (uint32_t x = 0; x < w; x++) for (uint32_t i = 0; i < k; i++) *to++ = px[x];
-}
-static void mix(uint32_t* a, const uint32_t* b, uint32_t n) { for (uint32_t i = 0; i < n; i++) a[i] = (a[i] & b[i]) + (((a[i] ^ b[i]) & 0xfefefefeu) >> 1); }
-
 /* Paints what changed and shows it. A cell is `cell` pixels wide and twice as high. Answers 0 when
    done, 1 when the Surface wasn't ready and everything must be drawn later, -1 after a trap. */
 FN(jint, draw)(JNIEnv* e, jclass c, jobject surface, jint left, jint top, jint cell, jint most, jboolean all) {
-  /* The kernel draws cells of `p`, and those are stretched. 15 it draws itself: nothing smaller looks like it. */
-  uint32_t s = (uint32_t)cell, p = s == 15 ? 15 : s == 10 || (s > 30 && s % 20) ? 10 : 20, rows, changed;
-  uint32_t w = K.cols * p, h = K.rows * 2 * p;
+  /* From 10 to 64 the kernel draws cells of exactly that many pixels. */
+  uint32_t s = (uint32_t)cell, rows, changed;
+  if (s < 10 || s > 64) return 1;
+  uint32_t w = K.cols * s, h = K.rows * 2 * s;
   /* `most` is the whole screen, so that turning it needs no second buffer. */
-  uint32_t room = (uint32_t)((uint64_t)(uint32_t)most * p * p / (s * s));
-  if (!kernel_pixels(&K, room > w * h ? room : w * h) || !kernel_paint(&K, w, p == 15 ? 15 : p / 10, 1, &rows)) return -1;
+  uint32_t room = (uint32_t)most;
+  if (!kernel_pixels(&K, room > w * h ? room : w * h) || !kernel_paint(&K, w, s, 1, &rows)) return -1;
   changed = rows;
   const uint32_t* px = (const uint32_t*)kernel_at(&K, K.px);
   if (px[0] != edge) { edge = px[0]; all = true; }
@@ -155,23 +140,17 @@ FN(jint, draw)(JNIEnv* e, jclass c, jobject surface, jint left, jint top, jint c
   ARect d = {0, all ? 0 : top + (int32_t)((changed >> 16) * 2 * s), ANativeWindow_getWidth(win), all ? ANativeWindow_getHeight(win) : top + (int32_t)((changed & 0xffff) * 2 * s)};
   if (ANativeWindow_lock(win, &b, &d) < 0) { ANativeWindow_release(win); return 1; }
   /* Android may ask for more rows than were offered, when this buffer is not the last one shown. */
-  int32_t wide = b.width < WIDEST ? b.width : WIDEST, x1 = left + (int32_t)(w * s / p);
+  int32_t wide = b.width < WIDEST ? b.width : WIDEST, x1 = left + (int32_t)w;
   int32_t y1 = d.bottom < b.height ? d.bottom : b.height, held = -1;
   if (x1 > wide || left < 0 || top < 0) { wide = 0; } /* a size that is already out of date: the next one follows */
   for (int32_t y = d.top < 0 ? 0 : d.top; y < y1 && wide; y++) {
-    int32_t in = y - top, from = in < 0 || in >= (int32_t)(h * s / p) ? -2 : s == 30 ? in : in / (int32_t)(s / p);
-    if (from != held) {
-      held = from;
-      for (int32_t x = 0; x < (from == -2 ? wide : left); x++) line[x] = edge;
-      if (from != -2) {
-        for (int32_t x = x1; x < wide; x++) line[x] = edge;
-        if (s == 30) {
-          uint32_t at = (uint32_t)from / 3 * 2 + (from % 3 == 2);
-          stretch(line + left, px + at * w, w, p, s);
-          if (from % 3 == 1) { static uint32_t below[WIDEST]; stretch(below, px + (at + 1) * w, w, p, s); mix(line + left, below, w * 3 / 2); }
-        } else stretch(line + left, px + (uint32_t)from * w, w, p, s);
-      }
+    int32_t in = y - top;
+    int32_t out = in < 0 || in >= (int32_t)h;
+    if (out != held) {
+      held = out;
+      for (int32_t x = 0; x < wide; x++) line[x] = edge;
     }
+    if (!out) memcpy(line + left, px + (size_t)in * w, (size_t)w * 4);
     memcpy((uint32_t*)b.bits + (size_t)y * (size_t)b.stride, line, (size_t)wide * 4);
   }
   ANativeWindow_unlockAndPost(win); ANativeWindow_release(win);

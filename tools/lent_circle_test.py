@@ -58,7 +58,7 @@ def shot(t, name):
 
 try:
     both(lambda: "Nothing here yet" in pc.text() and "Nothing here yet" in phone.text())
-    line(phone, f"open 127.0.0.1:{site.server_port} here"); check("a device alone has no browser, and says where one could be", both(lambda: "--web" in phone.text()), phone)
+    line(phone, f"open 127.0.0.1:{site.server_port} here"); check("a device alone has no browser, and says where one could be", both(lambda: "lends its browser yet" in " ".join(phone.text().split())), phone)
 
     # At the computer itself.
     line(pc, f"open 127.0.0.1:{site.server_port} here")

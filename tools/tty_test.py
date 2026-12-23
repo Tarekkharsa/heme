@@ -19,9 +19,9 @@ SCREEN = {
     "damaged": "damaged",
     "agent": "ask ",                           # typed in the shell
     "proposed": ["new notes/short.txt", "+ three ideas"],
-    "held": "held 1: remove notes/ideas.txt",
+    "held": "May it take away your note",
     "apply": "y",
-    "applied": "applied",
+    "applied": "as you said yes",
     "no model": "didn't answer",
 }
 

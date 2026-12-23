@@ -160,7 +160,8 @@ def alone():
     m = logged(r"HEME selftest (\w+) in (\d+) ms (\S+)", lambda: start("--ez selftest true"), 60)
     check(f"computes what the others do: {want}", m and m.group(1) == want, m and m.group(1))
     s = state(); check(f"40 to 60 columns on a phone: {s['cols']}x{s['rows']}", 40 <= int(s["cols"]) <= 60 and s["running"] == "true", s)
-    shot("phone")
+    a = shot("phone"); s = state(); end = int(s["top"]) + int(s["rows"]) * 2 * int(s["cell"]); foot = a.crop((0, end, a.width, a.height))
+    check("below the last row there is nothing", end >= a.height or len(foot.getcolors(1 << 20)) == 1, (end, a.height))
 
     run("write notes/keep.txt remember-me"); check("typed text reaches the kernel and the ledger", holds("remember-me")); shot("phone-typed")
     # A keyboard that changes its mind: write notes/i.txt cafe é

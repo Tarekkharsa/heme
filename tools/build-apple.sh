@@ -76,7 +76,10 @@ check() {
   rm -rf $at/results/$1.xcresult $at/shots/$1 && mkdir -p $at/results $at/shots/$1
   worked=0
   # Signed for this Mac only ("-"), which needs no account.
-  run "test-$1" xcodebuild test -project $project -scheme $scheme -destination "$to" -derivedDataPath $at/debug -resultBundlePath $at/results/$1.xcresult CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= $more || worked=1
+  try() { rm -rf $at/results/$what.xcresult; run "test-$what" xcodebuild test -project $project -scheme $scheme -destination "$to" -derivedDataPath $at/debug -resultBundlePath $at/results/$what.xcresult CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= $more; }
+  what=$1
+  # On a busy machine the simulator's own helper may not wake in time. That says nothing about Heme, so it gets a second try.
+  try || { grep -q "failed to initialize for UI testing" $at/logs/test-$what.log && try; } || worked=1
   xcrun xcresulttool export attachments --path $at/results/$1.xcresult --output-path $at/shots/$1 >/dev/null || true
   python3 - $at/shots/$1 <<'P'
 import json, os, sys

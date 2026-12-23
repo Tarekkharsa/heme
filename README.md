@@ -7,12 +7,19 @@ devices act as one.
 **This is an early version.** Nobody independent has checked how safe it is, and most of it has only run in virtual
 machines, emulators and headless browsers. Keep nothing important in it. [What is tested](#what-is-tested-and-what-isnt) says exactly what.
 
-![A phone: listening, the answer from the computer, and a card that asks before a risky action](docs/img/phone.png)
+![Four pictures of a phone: an empty start, a timer that forms while its wish is typed, the timer before it is kept, and a reminder at 8:00](docs/img/phone.png)
 
-*A phone in a circle with a computer. It hears a wish, the computer does it, and what could do harm waits for a touch.*
+*A phone. The timer forms while you type, you see what it may touch, and you keep it. Below stands what fits next.*
+
+![A computer with the weather, a timer, a clock and a shopping list](docs/img/computer.png)
+
+*A computer. Everything on it was asked for in a sentence.*
 
 ## Ideas
 
+- **For everybody.** Everything works by touch, mouse, keys and voice, in words a child or a grandparent knows. "Where is my shopping list?",
+  "undo that" and "help" do what they say. On a watch, a phone and a wall the same things are laid out for that screen.
+- **You see it before it happens.** A wish takes shape while you type or say it. Nothing is done before you finish, and what is done can be undone.
 - **No apps.** There are *widgets*, small programs in Heme's own language that you ask for in words, and *plugins*, which teach
   the system new words and data. A widget says what it may touch, and you see that before you keep it.
 - **Your devices are a circle.** One link or QR code joins a device. What you make is on all of them. Everything between them
@@ -49,6 +56,7 @@ Every other way:
 | Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static) |
 | Windows 10 and 11 | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
 | Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
+| iPhone, iPad, Apple Watch, Mac | needs a Mac with Xcode 26 and an Apple ID, a free one is enough ([how](docs/APPLE.md)) |
 | with a model | `./heme --model claude` if you have Claude Code, or `--model 'COMMAND'`: any program that reads the prompt on stdin and answers on stdout, such as `ollama run NAME` |
 | with ears, a voice and hands | add `--companion companion/heme-companion` ([setup](docs/COMPANION.md)) |
 | A PC without any other system | write `out/heme.img` to a USB stick and start from it, or [install it](docs/INSTALL-PC.md) |
@@ -102,7 +110,7 @@ The last one puts eleven devices of every kind this computer can hold into one c
 
 - **Tested by programs:** the kernel; the Linux terminal; Chrome without a window; bare metal in QEMU on x86-64, ARM64 and RISC-V; the Linux image
   in QEMU; the desktop session without a screen; Windows on x64 and ARM64
-  machines of GitHub; Android in an emulator; a phone and a computer as two processes in one circle, from a spoken sentence to
+  machines of GitHub; Android in an emulator; iPhone, iPad and Apple Watch in simulators and the Mac app on a Mac, all of GitHub; a phone and a computer as two processes in one circle, from a spoken sentence to
   the deed and back; and eleven devices at once (a terminal on three processors, a phone's page, the Android app, Windows, the Linux desktop, the Linux image and
   bare metal, both on two processors), where each gets the files of all others and asks the model of one.
 - **Not tried yet:** any real phone, watch, graphics card, Wi-Fi or microphone; a PC of a person; Firefox and Safari; an installation on a real disk.

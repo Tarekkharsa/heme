@@ -57,7 +57,12 @@ final class ScreenTests: XCTestCase {
         #if os(iOS)
         app.buttons["keyboard"].tap()
         #endif
-        screen.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 24, dy: 10)).tap()
+        let name = screen.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 24, dy: 10))
+        #if os(macOS)
+        name.click() // a tap is no click there, and nothing hears it
+        #else
+        name.tap()
+        #endif
         until("a different screen after a tap") { text != before }
         shot("3 tapped")
 
