@@ -147,6 +147,8 @@ def keys():
     got = after([b"\xe2", b"\x82\xac"], r"^key 8364"); check("a letter may come in pieces", got == ["key 8364 0"], got)
     got = after(["\x1b"], r"^key 27", 0.1); check("Esc alone", got == ["key 27 0"], got)
     got = after("\x1bOP\x1b[15~\x1b[1;5C\x1bx\x1bX\x01\x1b[Z\x7f", r"^key 8 "); check("function keys and modifiers", got == ["key 65569 0", "key 65573 0", "key 65540 2", "key 120 4", "key 120 5", "key 97 2", "key 9 1", "key 8 0"], got)
+    turns = lambda: int(re.search(r"\nvoluntary_ctxt_switches:\s+(\d+)", open(f"/proc/{t.p.pid}/status").read())[1])
+    t.pump(1); n = turns(); time.sleep(3); n = turns() - n; check("sleeps while nothing happens", n <= 2, n)
     fcntl.ioctl(t.tty, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 70, 0, 0)); check("follows the window's size", t.log(r"^resize cols=70 rows=20"), t.seen())
     check("time never goes back", "WENT BACK" not in t.lines()); t.end()
 

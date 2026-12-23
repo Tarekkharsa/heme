@@ -96,7 +96,7 @@ async function open(take) {
   await lockKnown;
   if (running) return;
   if (shelf) put('heme-owner', me);
-  kept = null; $('notice').hidden = true; measure(); born(false); running = true; join(); stayAwake();
+  kept = null; $('notice').hidden = true; measure(); born(false); running = true; rouse(); join(); stayAwake();
 }
 addEventListener('pagehide', () => { if (!running) return; guard(save); stop(); if (shelf?.getItem('heme-owner') === me) shelf.removeItem('heme-owner'); });
 addEventListener('pageshow', ev => { if (ev.persisted) location.reload(); });
@@ -122,20 +122,24 @@ function born(crashed) {
   if (served) pass(bytes(location.hostname + ':' + (location.port || (secure ? 443 : 80))), (p, n) => e.heme_hub(h, p, n));
   pass(load(), (p, n) => e.heme_load(h, p, n, crashed ? 1 : 0));
   buf = e.blood_alloc(CAP, 16) >>> 0;
+  if (battery) e.heme_battery?.(h, Math.round(battery.level * 100), battery.charging ? 2 : 1);
 }
 /* A trap ends that kernel, not the page: a new one carries on from the ledger. */
 const trapped = err => err instanceof WebAssembly.RuntimeError || err instanceof RangeError;
-const guard = f => {
+/* Whatever comes in goes through here: the kernel hears what time it is by now, and gets its turn soon. */
+let inside = false;
+const guard = (f, still) => {
   if (!e) return;
-  try { return f(); } catch (err) {
+  const first = !inside; inside = true;
+  try { if (first && !still && running) { last = Math.max(last, Math.floor(performance.now())); e.heme_now?.(h, BigInt(last)); rouse(); } return f(); } catch (err) {
     for (;;) {
       if (!trapped(err)) throw err;
       console.warn('kernel trapped, restarting', err.message); window.heme.restarts++;
       const t = performance.now(); crashes = crashes.filter(c => t - c < 10000).concat(t);
       if (crashes.length > 5) { leave('Heme keeps crashing, so it stopped. The ledger is untouched.'); $('here').hidden = true; e = null; return; }
-      try { born(true); return; } catch (again) { err = again; }
+      try { born(true); rouse(); return; } catch (again) { err = again; }
     }
-  }
+  } finally { if (first) inside = false; }
 };
 const key = (code, mods = 0) => { if (running) guard(() => e.heme_key(h, code, mods)); };
 
@@ -322,6 +326,13 @@ function play(want) {
 
 /* "It is really me": the device's own fingerprint, face or screen lock, through WebAuthn. Only its
    yes counts here; nothing is sent anywhere. Browsers want https and a name, not a bare number. */
+/* The battery, where a browser tells. One that is always full and always charging is what computers without any say too. */
+let battery = null;
+const charge = () => { if (battery) guard(() => e.heme_battery?.(h, Math.round(battery.level * 100), battery.charging ? 2 : 1)); };
+navigator.getBattery?.().then(b => {
+  const look = () => { if (battery || !b.charging || b.level < 1) { battery = b; charge(); } };
+  b.addEventListener('levelchange', look); b.addEventListener('chargingchange', look); look();
+}, () => {});
 let canLock = false, unlocking = false;
 const lockKnown = isSecureContext && window.PublicKeyCredential && location.hostname && !/^[\d.]+$|:/.test(location.hostname)
   ? Promise.race([PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(v => { canLock = v; }, () => {}), new Promise(r => setTimeout(r, 300))]) : null;
@@ -349,12 +360,14 @@ async function think(prompt) {
 function step(now) {
   if (!running) return;
   last = Math.max(last, Math.floor(now)) + 1;
+  clearTimeout(nap); nap = 0; let rest = 0;
   guard(() => {
     const want = e.heme_tick(h, BigInt(last));
     if (!px) { pxn = canvas.width * canvas.height * 4; px = e.blood_alloc(pxn, 16) >>> 0; }
     const r = e.heme_paint(h, px, pxn / 4, canvas.width, cell, 1);
     if (r) {
       const y0 = (r >>> 16) * 2 * cell, n = (r & 0xffff) * 2 * cell - y0;
+      if (!telling) telling = setTimeout(tell, 1000);
       ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer, px + y0 * canvas.width * 4, n * canvas.width * 4), canvas.width, n), 0, y0);
     }
     if (want & SAVE) { save(); if (!running) return; }
@@ -366,18 +379,27 @@ function step(now) {
     if (want & JOB) for (let n; (n = e.heme_job_out(h, buf, CAP));) { const id = parseInt(said(Math.min(n, 12))); pass(bytes('A browser has no helper programs.'), (p, n) => e.heme_job_in(h, id, 0, p, n)); }
     if (want & UNLOCK) unlock();
     if (want & OFF) { stop(); if (shelf?.getItem('heme-owner') === me) shelf.removeItem('heme-owner'); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
-  });
+    rest = e.heme_rest?.(h) ?? 16;
+  }, true);
+  if (rest > 20) nap = setTimeout(rouse, rest); else rouse();
 }
 /* A press is answered while it still counts as one: the browser asks about the microphone, sound or
    the screen lock only then. */
 const soon = () => step(performance.now());
-const frame = now => { requestAnimationFrame(frame); step(now); };
-/* A tab in the background gets no frames, but its circle still counts on it. */
-setInterval(() => { if (document.hidden) step(performance.now()); }, 1000);
+/* The kernel says after each step how long nothing will happen, and until then the page sleeps too.
+   A tab in the background gets no frames, but its circle still counts on it. */
+let nap = 0, asked = 0;
+const frame = now => { asked = 0; step(now); };
+function rouse() {
+  if (asked || !running) return;
+  asked = document.hidden ? setTimeout(() => frame(performance.now())) : requestAnimationFrame(frame);
+}
+document.addEventListener('visibilitychange', () => { asked = 0; rouse(); });
 /* Set heme.model to an async function from prompt to reply, then reload the kernel with heme.reboot(). */
 /* The screen as words: for people who hear it instead, and for tests. */
-const words = () => { let s = ''; if (running && e.heme_text) guard(() => { s = said(e.heme_text(h, buf, CAP)); }); return s; };
-setInterval(() => { if (document.hidden) return; const s = words().replace(/[\u2500-\u25ff]+/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim(); if ($('words').textContent !== s) $('words').textContent = s; }, 1000);
+const words = () => { let s = ''; if (running && e.heme_text) guard(() => { s = said(e.heme_text(h, buf, CAP)); }, true); return s; };
+let telling = 0;
+const tell = () => { telling = 0; if (document.hidden) return; const s = words().replace(/[\u2500-\u25ff]+/g, ' ').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim(); if ($('words').textContent !== s) $('words').textContent = s; };
 window.heme = { model: null, restarts: 0, key, text: words, reboot: () => { if (running) guard(() => born(false)); }, selftest: () => { const x = new WebAssembly.Instance(mod, {}).exports; x.__wasm_call_ctors?.(); return BigInt.asUintN(64, x.heme_selftest()).toString(16); } };
 
 addEventListener('keydown', ev => {
@@ -507,7 +529,7 @@ new ResizeObserver(() => {
   const c = cols, r = rows, s = cell; measure();
   if (running && (c !== cols || r !== rows || s !== cell)) guard(() => { if (px) e.blood_free(px, pxn); px = 0; e.heme_resize(h, cols, rows); });
 }).observe(box);
-invited(); open(false); requestAnimationFrame(frame);
+invited(); open(false);
 </script>
 </body>
 </html>

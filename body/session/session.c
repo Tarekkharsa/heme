@@ -1,6 +1,9 @@
 /* The desktop body: a Wayland compositor whose window manager is the kernel. This file has the
    start, the screens, the ledger and the round that keeps the kernel going. */
 #include "session.h"
+#include "battery.h"
+#include <poll.h>
+#include <sys/epoll.h>
 #include <drm_fourcc.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -381,14 +384,45 @@ bool picture_save(struct wlr_buffer* buffer, int w, int h, const char* path) {
 
 /* One round: whatever came in has been handed over, now the kernel's turn. */
 static uint64_t t0, ticked;
+static size_t slurp(const char* path, void* to, size_t cap) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC); if (fd < 0) return 0;
+  ssize_t n = read(fd, to, cap); close(fd); return n > 0 ? (size_t)n : 0;
+}
+static uint32_t rest;
+void woke(void) { uint64_t now = clock_ms(CLOCK_MONOTONIC) - t0; if (now > ticked) ok(kernel_now(&K, now)); }
+
+/* The hub's connection changes and isn't part of the event loop, so it waits in a set of its own,
+   which is. */
+static int others = -1;
+static int nothing(int fd, uint32_t mask, void* data) { (void)fd; (void)mask; (void)data; return 0; }
+void wait_for(int fd, unsigned events) {
+  if (others < 0 && ((others = epoll_create1(EPOLL_CLOEXEC)) < 0 || !wl_event_loop_add_fd(loop, others, WL_EVENT_READABLE, nothing, 0))) return;
+  struct epoll_event e = {.events = events, .data.fd = fd};
+  if (epoll_ctl(others, EPOLL_CTL_MOD, fd, &e) && errno == ENOENT) epoll_ctl(others, EPOLL_CTL_ADD, fd, &e);
+}
+/* How long the desktop may sleep. What Heme waits for by itself is looked at once a second, and
+   what other programs do ten times a second. */
+static int sleep_ms(void) {
+  uint64_t now = clock_ms(CLOCK_MONOTONIC); struct pollfd p[4]; int n = link_poll(p), soon = link_rest(now);
+  for (int i = 0; i < n; i++) wait_for(p[i].fd, (p[i].events & POLLIN ? EPOLLIN : 0) | (p[i].events & POLLOUT ? EPOLLOUT : 0));
+  if (hurry) return 0;
+  int ms = rest > 1000 ? 1000 : (int)rest;
+  if (soon >= 0 && soon < ms) ms = soon;
+  if (guests_count() && ms > 100) ms = 100;
+  if ((helpers_busy() || seat_busy() || others < 0) && ms > 16) ms = 16;
+  return session && !session->active && ms < 100 ? 100 : ms;
+}
+
 static void round_once(void) {
   uint64_t now = clock_ms(CLOCK_MONOTONIC); static uint64_t last;
   helpers_pump(now); link_pump(now); seat_pump(now); hands_pump(now); programs_watch(now); guests_watch(now); blank(now);
 #ifdef HEME_TEST
   probe_pump(now);
 #endif
-  if (!hurry && now - last < 8) return; /* a guest that draws all the time wakes this up all the time */
-  hurry = false; last = now;
+  if (!hurry && now - last < 8) { rest = 8; return; } /* a guest that draws all the time wakes this up all the time */
+  hurry = false; last = now; rest = 0; woke();
+  static uint64_t charged;
+  if (!charged || now - charged > 50000) { uint32_t percent, state = battery_look(getenv("HEME_POWER_SUPPLY"), slurp, &percent); charged = now; ok(kernel_battery(&K, percent, state)); }
   programs_tell(now, false); guests_tell(now);
   uint32_t want = 0;
   ticked = now - t0 > ticked ? now - t0 : ticked + 1; /* two rounds may share a millisecond */
@@ -405,6 +439,7 @@ static void round_once(void) {
   sound(want & WANT_LISTEN, want & WANT_PLAY, now);
   if (want & WANT_UNLOCK) ok(kernel_unlocked(&K, 0)); /* nothing here can prove who sits in front of it yet */
   if (want & WANT_OFF) stop("switched off");
+  ok(kernel_rest(&K, &rest));
 }
 
 /* Options, from the command line and before that from a file, since a login screen gives none. */
@@ -582,7 +617,7 @@ int main(int argc, char** argv) {
   while (running) {
     round_once();
     wl_display_flush_clients(display);
-    wl_event_loop_dispatch(loop, hurry ? 0 : session && !session->active ? 100 : 16);
+    wl_event_loop_dispatch(loop, sleep_ms());
   }
 
   /* The ledger first, then a moment for guests to end by themselves. */

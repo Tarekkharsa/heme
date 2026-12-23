@@ -367,7 +367,15 @@ void sound(bool listen, bool play, uint64_t now) {
     if (program_start(SPEAKER, &speaker, 0, true, false, 0)) event("speaker on", ""); else { speaker_broken = true; tell("The speaker program did not start."); }
   }
 }
-bool children_lively(void) { return mic.pid || speaker.pid; }
+int children_rest(uint64_t now) {
+  if (mic.pid || speaker.pid) return 16;
+  int busy = -1;
+  if (model > 0 || now < mic.until) busy = 100;
+  for (int i = 0; i < 8; i++) if (fading[i].pid) busy = 100;
+  for (int i = 0; i < TASKS; i++) if (nets[i].pid) busy = 100;
+  for (int i = 0; i < HELPERS; i++) if (helpers[i].pid) busy = 100;
+  return busy; /* their pipes wake us, and this is for their ends and their patience */
+}
 
 static int task_poll(task_t* t, poll_t* p) {
   int n = 0;

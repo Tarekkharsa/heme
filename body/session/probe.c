@@ -60,7 +60,9 @@ static void answer(char* c, char* out, size_t cap) {
 void probe_pump(uint64_t now) {
   char in[4096], out[8192]; (void)now;
   if (door < 0) return;
+  wait_for(door, 1);
   if (line < 0) line = accept4(door, 0, 0, SOCK_NONBLOCK | SOCK_CLOEXEC);
+  if (line >= 0) wait_for(line, 1);
   for (ssize_t n; line >= 0 && (n = recv(line, in, sizeof in - 1, 0)) >= 0;) {
     if (!n) { close(line); line = -1; break; }
     in[n] = 0; answer(in, out, sizeof out); if (send(line, out, strlen(out), MSG_NOSIGNAL) < 0) {}

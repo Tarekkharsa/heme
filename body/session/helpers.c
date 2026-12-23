@@ -283,6 +283,12 @@ void sound(bool listen, bool play, uint64_t now) {
   else if (!speaker.pid) { level = 0; level_at = quiet_since = now; if (!sound_start(&speaker, H_SPEAKER, "speaker program", true)) { speaker_broken = true; tell("The speaker program did not start."); } }
 }
 
+bool helpers_busy(void) {
+  if (model.pid || mic.pid || speaker.pid) return true;
+  for (int i = 0; i < NETS; i++) if (nets[i].pid) return true;
+  for (int i = 0; i < JOBS; i++) if (jobs[i].pid) return true;
+  return false;
+}
 void helpers_pump(uint64_t now) {
   model_pump(now);
   for (int i = 0; i < NETS; i++) if (nets[i].pid) net_pump(&nets[i], now);

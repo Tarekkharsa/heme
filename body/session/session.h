@@ -29,6 +29,8 @@ const char* getvar(const char* name);
 bool same(const char* a, const char* b);
 char* text_of(const char* format, ...) __attribute__((format(printf, 1, 2)));
 void stop(const char* why);
+void woke(void);              /* what happens next happens now, not when the desktop fell asleep */
+void wait_for(int fd, unsigned events); /* until it is closed; asked again each round */
 extern bool hurry;            /* the person did something: ask the kernel now */
 void session_console(unsigned number);          /* Ctrl+Alt+F1 and so on */
 
@@ -88,6 +90,7 @@ void seat_focus_keys(struct wlr_surface* to);
 void seat_look(uint32_t time); /* what is under the pointer may have changed */
 void seat_reset(void);
 void seat_pump(uint64_t now);
+bool seat_busy(void); /* it types or pastes */
 bool seat_type(const char* text, uint32_t job);          /* answers the job when done */
 void seat_type_stop(uint32_t job);
 const char* seat_chord(const char* keys, bool any);      /* 0 when pressed, else why not */
@@ -119,6 +122,7 @@ void jobs_take(uint64_t now);
 void job_answer(uint32_t id, bool good, const char* text);
 void sound(bool listen, bool play, uint64_t now);
 void helpers_pump(uint64_t now);
+bool helpers_busy(void);
 void helpers_drop(void);
 typedef struct { char** argv; char** env; const char* path; const char* dir; int *in, *out, *err; bool own_death; } start_t;
 pid_t start_program(const start_t* s); /* in a session of its own; 0 when it can't */
@@ -137,6 +141,8 @@ void link_dial(uint64_t now);
 void link_send(uint64_t now);
 void link_pump(uint64_t now);
 void link_drop(void);
+struct pollfd; int link_poll(struct pollfd* p); /* what it waits for */
+int link_rest(uint64_t now);        /* until the next try, or -1 */
 
 #ifdef HEME_TEST
 void probe_setup(void);

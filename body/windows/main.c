@@ -139,7 +139,7 @@ static void check_clock(uint64_t now) {
   store(); forget(); ok(born(false, 0));
 }
 
-static bool due = true, beating; static uint64_t drew_at, beat_at, ticked, t0;
+static bool due = true, beating; static uint64_t drew_at, beat_at, ticked, t0, charged; static uint32_t rest;
 void soon(void) { due = true; touched_at = GetTickCount64(); }
 static void arrived(uint64_t now) {
   for (item_t* i; (i = next_item());) {
@@ -159,7 +159,11 @@ void beat(void) {
   if (beating || !K.h || (!due && now == beat_at)) return;
   beating = true; due = false; beat_at = now;
   arrived(now); link_tick(now); check_clock(now); tray_tick(now);
-  uint32_t want = 0, len = 0;
+  if (!charged || now - charged > 50000) {
+    SYSTEM_POWER_STATUS s; bool has = GetSystemPowerStatus(&s) && s.BatteryFlag < 128 && s.BatteryLifePercent <= 100; /* 128 is no battery, 255 unknown */
+    charged = now; ok(kernel_battery(&K, has ? s.BatteryLifePercent : 0, !has ? 0 : s.ACLineStatus == 1 ? 2 : 1));
+  }
+  uint32_t want = 0, len = 0; rest = 0;
   ticked = now - t0 > ticked ? now - t0 : ticked + 1; /* two rounds may share a millisecond */
   if (!ok(kernel_tick(&K, ticked, &want))) { beating = false; due = true; return; }
   uint32_t mine = age;
@@ -173,6 +177,7 @@ void beat(void) {
   if (STILL && want & WANT_JOB) jobs_take();
   if (STILL) { sound_listen(want & WANT_LISTEN); sound_play(want & WANT_PLAY); }
   if (STILL && want & WANT_OFF) { save_now(); quit(0); }
+  if (STILL) ok(kernel_rest(&K, &rest));
   beating = false;
 }
 
@@ -377,10 +382,13 @@ __attribute__((used)) void start(void) {
       TranslateMessage(&m); DispatchMessageW(&m);
     }
     beat();
-    /* 16 ms while something moves; a still screen is looked at ten times a second, for clocks and
-       timers; one that nobody sees, twice. Keys, the hub and answers wake it at once. */
-    uint64_t now = GetTickCount64();
-    DWORD wait = due ? 0 : !window_visible() ? 500 : now - drew_at < 300 || now - touched_at < 300 ? 10 : 100;
+    /* As long as the kernel says, and a second at most, for the hub, the tray and the clock. Keys,
+       the hub's words and answers wake it at once. */
+    uint64_t now = GetTickCount64(), most = rest < 1000 ? rest : 1000;
+    DWORD wait = due || now - beat_at >= most ? 0 : (DWORD)(most - (now - beat_at));
+    if (!window_visible() && !due && wait < 500 && rest < 500) wait = 500; /* nobody sees what moves */
     if (MsgWaitForMultipleObjectsEx(1, &wake, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0) due = true;
+    now = GetTickCount64();
+    if (K.h && now - t0 > ticked) ok(kernel_now(&K, now - t0));
   }
 }

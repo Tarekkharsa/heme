@@ -121,7 +121,7 @@ static void paste(bool primary) {
 }
 
 static uint64_t super_at; static bool super_alone; static uint32_t talk_key; /* held down to talk, or 0 */
-static void touched(void) { last_input = clock_ms(CLOCK_MONOTONIC); }
+static void touched(void) { last_input = clock_ms(CLOCK_MONOTONIC); woke(); }
 static void on_key(struct wl_listener* l, void* data) {
   keyboard_t* kb = wl_container_of(l, kb, key); struct wlr_keyboard* k = kb->k; const struct wlr_keyboard_key_event* e = data;
   uint32_t mods = wlr_keyboard_get_modifiers(k), key = e->keycode + 8; bool down = e->state == WL_KEYBOARD_KEY_STATE_PRESSED;
@@ -429,6 +429,7 @@ const char* seat_chord(const char* keys, bool any) {
   return 0;
 }
 
+bool seat_busy(void) { return typing.text || paste_fd >= 0; }
 void seat_pump(uint64_t now) { typing_pump(now); if (paste_fd >= 0 && now > paste_until) paste_end(); }
 void seat_reset(void) { pressing = false; finger = -1; repeat_stop(); paste_end(); if (typing.text) { typing.job = 0; typing_end(false, ""); } }
 void seat_setup(bool alt_is_super) {

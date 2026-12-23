@@ -39,6 +39,11 @@ bool kernel_key(kernel_t*, uint32_t code, uint32_t mods);
 bool kernel_touch(kernel_t*, uint32_t x, uint32_t y);
 bool kernel_resize(kernel_t*, uint32_t cols, uint32_t rows);
 bool kernel_tick(kernel_t*, uint64_t now_ms, uint32_t* want);
+/* After a tick: how many milliseconds to sleep unless something happens. */
+bool kernel_rest(kernel_t*, uint32_t* ms);
+/* On waking, before what happened is handed over. The same clock as kernel_tick. */
+bool kernel_now(kernel_t*, uint64_t now_ms);
+bool kernel_battery(kernel_t*, uint32_t percent, uint32_t state); /* 0 none, 1 used, 2 charged or full */
 /* Pixels live at kernel_at(k, k->px). Answers changed rows as first << 16 | end. */
 bool kernel_pixels(kernel_t*, uint32_t count);
 bool kernel_paint(kernel_t*, uint32_t stride, uint32_t scale, uint32_t mode, uint32_t* rows);

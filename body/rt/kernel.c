@@ -168,6 +168,9 @@ bool kernel_key(kernel_t* k, uint32_t code, uint32_t mods) { GUARD(k); w2c_heme_
 bool kernel_touch(kernel_t* k, uint32_t x, uint32_t y) { GUARD(k); w2c_heme_heme_touch(&inst, k->h, x, y); return true; }
 bool kernel_resize(kernel_t* k, uint32_t c, uint32_t r) { GUARD(k); k->cols = c; k->rows = r; w2c_heme_heme_resize(&inst, k->h, c, r); return true; }
 bool kernel_tick(kernel_t* k, uint64_t now, uint32_t* want) { GUARD(k); *want = w2c_heme_heme_tick(&inst, k->h, now); return true; }
+bool kernel_rest(kernel_t* k, uint32_t* ms) { GUARD(k); *ms = w2c_heme_heme_rest(&inst, k->h); return true; }
+bool kernel_now(kernel_t* k, uint64_t now) { GUARD(k); w2c_heme_heme_now(&inst, k->h, now); return true; }
+bool kernel_battery(kernel_t* k, uint32_t percent, uint32_t state) { GUARD(k); w2c_heme_heme_battery(&inst, k->h, percent, state); return true; }
 bool kernel_pixels(kernel_t* k, uint32_t count) {
   GUARD(k);
   if (count <= k->px_len) return true;

@@ -1,6 +1,7 @@
 /* The terminal body: Heme inside any Linux terminal, SSH session or Termux. It talks to
    Linux directly, so one static file runs on every distribution. */
 #include "sys.h"
+#include "battery.h"
 
 #if defined(__x86_64__)
 __asm__(".globl _start\n_start:\nmov %rsp,%rdi\nand $-16,%rsp\ncall start_c\n");
@@ -221,17 +222,37 @@ __attribute__((used)) void start_c(long* sp) {
   ok(born(false, &result));
   if (invitation[0]) { ok(kernel_join(&K, invitation)); memset(invitation, 0, sizeof invitation); }
   event("started with ledger", ledger);
-  uint64_t t0 = clock_ms(1), ticked = 0;
+  uint64_t t0 = clock_ms(1), ticked = 0, battery_at = 0; uint32_t rest = 0;
+  /* A window of another size, the end of a child and a wish to stop come as something to read, so
+     that they end the sleep like everything else. */
+  uint64_t told = 1ull << (28 - 1) | 1 << (17 - 1) | (quiet ? stops : 0);
+  SYS(sigprocmask, 0, &told, 0, 8);
+  int bell = (int)SYS(signalfd, -1, &told, 8, O_CLOEXEC_ | O_NONBLOCK_);
+  /* Only the terminal a program belongs to tells it about its size. */
+  int group; bool ours = quiet || SYS(ioctl, 0, 0x540F, &group, 0) >= 0;
   for (;;) {
-    poll_t p[POLLS] = {{quiet ? -1 : 0, POLL_IN, 0}};
-    int n = 1; n += children_poll(p + n); n += link_poll(p + n);
-    /* Without a screen there are no frames: messages wake it at once, and the rest can wait. */
-    int64_t wait[2] = {0, quiet && !children_lively() ? 100000000 : 16000000};
-    long woke = sys6(S_ppoll, (long)p, n, (long)wait, 0, 8, 0);
+    poll_t p[POLLS] = {{quiet ? -1 : 0, POLL_IN, 0}, {bell < 0 ? -1 : bell, POLL_IN, 0}};
+    int n = 2; n += children_poll(p + n); n += link_poll(p + n);
     uint64_t now = clock_ms(1);
-    if (quiet) {
+    int64_t ms = rest;
+    int soon[3] = {children_rest(now), link_rest(now), input_waits() ? 16 : -1};
+    for (int i = 0; i < 3; i++) if (soon[i] >= 0 && soon[i] < ms) ms = soon[i];
+    if ((bell < 0 || !ours) && ms > 100) ms = 100;
+    int64_t wait[2] = {ms / 1000, ms % 1000 * 1000000};
+    long woke = sys6(S_ppoll, (long)p, n, (long)wait, 0, 8, 0);
+    now = clock_ms(1);
+    if (bell >= 0) {
+      uint32_t s[32]; /* one of these is 128 bytes long and begins with the signal's number */
+      while (SYS(read, bell, s, sizeof s, 0) == sizeof s) if (s[0] < 17) { if (kernel_save(&K)) store(); event("asked to stop, stopped", ""); quit(0); }
+    }
+    else if (quiet) {
       int64_t none[2] = {0, 0};
       if (SYS(sigtimedwait, &stops, 0, none, 8) > 0) { if (kernel_save(&K)) store(); event("asked to stop, stopped", ""); quit(0); }
+    }
+    ok(kernel_now(&K, now - t0));
+    if (!battery_at || now - battery_at > 50000) {
+      uint32_t percent, state = battery_look(getvar("HEME_POWER_SUPPLY"), slurp, &percent);
+      battery_at = now; ok(kernel_battery(&K, percent, state));
     }
     if (woke > 0 && p[0].got) {
       uint8_t b[4096]; long r = SYS(read, 0, b, sizeof b, 0);
@@ -242,7 +263,7 @@ __attribute__((used)) void start_c(long* sp) {
     uint32_t c, r; size(&c, &r);
     if (c != K.cols || r != K.rows) { say("\x1b[0m\x1b[2J"); ok(kernel_resize(&K, c, r)); }
     children_pump(now); link_pump(now); talk_pump(now);
-    uint32_t want = 0, len = 0;
+    uint32_t want = 0, len = 0; rest = 0;
     ticked = now - t0 > ticked ? now - t0 : ticked + 1; /* two rounds may share a millisecond */
     if (!ok(kernel_tick(&K, ticked, &want))) continue;
     if (want & DREW && !quiet && ok(kernel_ansi(&K, &len))) out((char*)kernel_at(&K, K.buf), len);
@@ -255,5 +276,6 @@ __attribute__((used)) void start_c(long* sp) {
     sound(want & WANT_LISTEN, want & WANT_PLAY, now);
     if (want & WANT_UNLOCK) ok(kernel_unlocked(&K, 0)); /* a terminal has no such proof */
     if (want & WANT_OFF) { event("switched off", ""); quit(0); }
+    ok(kernel_rest(&K, &rest));
   }
 }
