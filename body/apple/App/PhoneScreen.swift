@@ -80,7 +80,7 @@ final class ScreenView: UIView {
         shape = g
         canvas.contents = image
         // Smooth only where a pixel of the kernel is not one of the screen.
-        canvas.magnificationFilter = abs(g.cell * (window?.screen.nativeScale ?? 1) - Double(10 * g.scale)) < 0.01 ? .nearest : .linear
+        canvas.magnificationFilter = abs(g.cell * (window?.screen.nativeScale ?? 1) - Double(g.px)) < 0.01 ? .nearest : .linear
         place()
         if let (first, last) = image.corners { above.backgroundColor = first; layer.backgroundColor = last; bar.backgroundColor = UIColor(cgColor: last) }
     }

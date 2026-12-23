@@ -164,7 +164,7 @@ final class KernelHost: NSObject {
     func resize(_ g: Glass) {
         post { host in
             guard g.cols > 0, g != host.glass else { return }
-            let cells = g.cols != host.glass.cols || g.rows != host.glass.rows || g.scale != host.glass.scale
+            let cells = g.cols != host.glass.cols || g.rows != host.glass.rows || g.px != host.glass.px
             host.glass = g; host.redraw = true
             if host.running && cells { host.shape() }
             host.stir()
@@ -433,10 +433,10 @@ final class KernelHost: NSObject {
     private func draw() {
         let g = glass
         var rows: UInt32 = 0
-        guard ok(kernel_paint(k, UInt32(g.cols * 10 * g.scale), UInt32(g.scale), 0, &rows)) else { return }
+        guard ok(kernel_paint(k, UInt32(g.cols * g.px), UInt32(g.px), 0, &rows)) else { return }
         if rows == 0 && !redraw { return }
         redraw = false
-        let w = g.cols * 10 * g.scale, h = g.rows * 20 * g.scale
+        let w = g.cols * g.px, h = g.rows * 2 * g.px
         // A copy, since the kernel goes on drawing in its own.
         let pixels = Data(bytes: kernel_at(k, k.pointee.px), count: w * h * 4)
         guard let from = CGDataProvider(data: pixels as CFData), let space = CGColorSpace(name: CGColorSpace.sRGB),

@@ -86,24 +86,23 @@ struct Invitation: Equatable, Identifiable {
 struct Glass: Equatable {
     /// In cells.
     var cols = 0, rows = 0
-    /// The kernel draws a cell 10 by 20 pixels large at scale 1, and 20 by 40 at scale 2.
-    var scale = 2
-    /// A cell's width on the screen in points. Its height is twice that.
+    /// The width of a cell in pixels. The kernel draws letters from outlines, so any width from 10 to 64 is
+    /// sharp, and one pixel of its picture is one of the screen.
+    var px = 20
+    /// The same in points. Its height is twice that.
     var cell = 10.0
 
     var width: Double { Double(cols) * cell }
     var height: Double { Double(rows) * cell * 2 }
-    var pixels: Int { cols * rows * 200 * scale * scale }
+    var pixels: Int { cols * rows * 2 * px * px }
 
     /// `want` is the wanted width of a cell in points, `density` the pixels in one.
     init(width: Double, height: Double, density: Double, want: Double, least: Int = 20) {
         guard width > 40, height > 40 else { return }
-        scale = density >= 1.5 ? 2 : 1
-        let sharp = Double(10 * scale) / density
-        cell = want
-        // One pixel for each the kernel drew is sharpest, so a size near that becomes that.
-        if abs(cell / sharp - 1) < 0.15 { cell = sharp }
-        if width / cell < Double(least) { cell = width / Double(least) }
+        px = Int((want * density).rounded())
+        if width * density < Double(px * least) { px = Int(width * density) / least }
+        px = min(64, max(10, px))
+        cell = Double(px) / density
         cols = min(400, max(16, Int(width / cell + 0.001)))
         rows = min(150, max(6, Int(height / (cell * 2) + 0.001)))
     }

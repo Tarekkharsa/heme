@@ -111,7 +111,7 @@ final class DeskTests: HostCase {
         h.breakKernel()
         XCTAssertEqual(h.state.restarts, 1)
         XCTAssertTrue(h.state.running)
-        XCTAssertTrue(h.screen().contains("crashed and"), h.screen())
+        XCTAssertTrue(h.screen().contains("went wrong"), h.screen())
         h.key(Key.f(3))
         h.type("cat notes/apple.txt\n")
         until("the words from before") { h.screen().contains("a green pear") }
@@ -402,7 +402,7 @@ final class PartTests: XCTestCase {
     }
     func testGlass() {
         let phone = Glass(width: 402, height: 700, density: 3, want: 8)
-        XCTAssertEqual(phone.cols, 50); XCTAssertEqual(phone.scale, 2)
+        XCTAssertEqual(phone.cols, 50); XCTAssertEqual(phone.px, 24)
         let mac = Glass(width: 1000, height: 700, density: 2, want: 10)
         XCTAssertEqual(mac.cols, 100); XCTAssertEqual(mac.rows, 35)
         for w in [162.0, 176, 184, 187, 198, 205, 208, 211] {

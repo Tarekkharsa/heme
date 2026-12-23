@@ -68,7 +68,7 @@ final class ScreenView: NSView, NSTextInputClient {
     private func show(_ image: CGImage, _ g: Glass) {
         shape = g
         canvas.contents = image
-        canvas.magnificationFilter = abs(g.cell * (window?.backingScaleFactor ?? 1) - Double(10 * g.scale)) < 0.01 ? .nearest : .linear
+        canvas.magnificationFilter = abs(g.cell * (window?.backingScaleFactor ?? 1) - Double(g.px)) < 0.01 ? .nearest : .linear
         place()
         if let (_, last) = image.corners { layer?.backgroundColor = last }
     }
