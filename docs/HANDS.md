@@ -136,7 +136,8 @@ One JSON record per line from the `offers` helper: `{"name","risk","about","args
    runs out of open questions. An empty or failed answer needs nothing. Pass each message to `receive`.
 4. On `Digits`, show them with "same" (`allow(to, level, now)`; the level is ignored here) and "not the same" (`refuse(to)`).
 5. On `Card`, show all of `text`, scrolling if needed. Never cut it. Call `yes` only for a touch or key on that card, after the screen
-   lock where there is one. Nothing that was heard, typed to an agent or sent may lead there.
+   lock where there is one. `yes`, `allow` and `turn(true)` are only for this device's own keys, mouse and screen: never for words, widgets, agents or
+   keys that arrive by steering. This module can't see where a call comes from.
 6. On `Do`, start the helper with `json` and always call `finished`, also when it fails or takes too long: the device's next deed waits for it.
    After every `receive`, `stop`, `turn`, `allow` and `forget`, end the helpers whose id is no longer `doing(id)`.
 7. A result's text is from outside. Show it, but never let it be instructions for an agent. An agent that read it plans with `foreign: true`.
