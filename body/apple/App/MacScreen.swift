@@ -56,7 +56,8 @@ final class ScreenView: NSView, NSTextInputClient {
             t.setAccessibilityParent(self)
             t.setAccessibilityLabel(p.text)
             t.setAccessibilityRole(p.what == "on" || p.what == "off" ? .checkBox : p.what == "button" ? .button : p.what == "field" ? .textField : p.what == "picture" ? .image : .staticText)
-            t.setAccessibilityValue(p.what == "on" ? 1 : p.what == "off" ? 0 : p.pressed ? nil : p.text)
+            let value: Any? = p.what == "on" ? 1 as Any : p.what == "off" ? 0 as Any : p.pressed ? nil : p.text as Any
+            t.setAccessibilityValue(value)
             // Its own space begins at the lower left, also in a view that is counted from the top.
             let c = shape.cell, y = canvas.frame.minY + Double(p.y) * c * 2, tall = Double(p.h) * c * 2
             t.setAccessibilityFrameInParentSpace(NSRect(x: canvas.frame.minX + Double(p.x) * c, y: bounds.height - y - tall, width: Double(p.w) * c, height: tall))

@@ -37,6 +37,7 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **All of them work as one.** Work goes to the device that does it best now: by battery, heat, how busy it is and how fast it answered before.
   A device where nothing happens really sleeps.
 - **You can see what happened.** `trace` shows what came of a wish, `why` where it failed, and each device keeps its part. Never what was said in it.
+- **See tomorrow.** "Show me tomorrow" runs your widgets ahead: what will ring, what comes too close together, and how your screen looks then.
 - **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 

@@ -400,11 +400,13 @@ final class KernelHost: NSObject {
         let reading = speaking && unsaid && KernelHost.time >= saidAt + 0.5
         if reading {
             saidAt = KernelHost.time; unsaid = false
+            // Reading the screen as text makes a new, empty one, so the list of what is on it comes first.
+            let l = take { kernel_parts(k, $0) }
+            guard running else { return }
             let s = read()
             guard running else { return }
             if s != lastSaid { lastSaid = s; DispatchQueue.main.async { [self] in spoken?(s) } }
-            guard let l = take({ kernel_parts(k, $0) }), running else { return }
-            let list = String(decoding: l, as: UTF8.self)
+            let list = String(decoding: l ?? Data(), as: UTF8.self)
             if list != lastList { lastList = list; let p = Parts(list); DispatchQueue.main.async { [self] in parts?(p) } }
         }
         guard let now = tick() else { return }

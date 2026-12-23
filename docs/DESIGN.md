@@ -299,6 +299,17 @@ what could hide or turn text. It needs no right, since it can only call the pers
 What each body does: Android `docs/ANDROID.md`, Apple `docs/APPLE.md`. A page adds a notification, if allowed, and the name of its tab; while it is closed nothing
 rings. A terminal without a speaker rings its bell. Windows adds a note at the tray. The session wakes a dark screen. A computer that starts straight into Heme shows the card, and has no sound.
 
+## Looking ahead
+
+"Show me tomorrow", "what do I have on Friday" or "what's on today" show the screen as it will be (`core/ahead.blood`), up to 14 days ahead. The kernel
+has no clock of its own, so it can let time run in copies of the widgets: their timers run up to the chosen moment and they are drawn by the clock of then.
+Below stand the things that will ring that day, and which of them come within 15 minutes of each other. A new reminder that comes that close to another says so
+before it is kept.
+
+Only copies run. What they would ask of the web, write or tell is thrown away, and closing it leaves nothing behind. It is what happens if nobody does anything, with
+three limits: what comes from the web stands as it is now, a widget's timers run 300 times at most on the way, and engines aren't run ahead. The words on the
+screen say the first one when it matters.
+
 ## The apps that are there already
 
 A phone can call, write messages, take pictures and show maps better than Heme will soon. So on top of another

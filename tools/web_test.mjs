@@ -111,6 +111,15 @@ async function reminder() {
   await sleep(1000); await p.js(`heme.key(9)`); await p.js(`heme.key(13)`); check('done ends it', await until(async () => await p.js('document.title') === 'Heme' && !(await p.js('heme.text()')).includes('in 10 minutes')), await p.js('heme.text()'))
 }
 
+// Tomorrow, on a computer and on a phone.
+async function tomorrow() {
+  const p = await openPage(await context(), `file://${root}/out/heme.html`), shows = (...s) => until(async () => { const t = (await p.js('heme.text()')) ?? ''; return s.every(x => t.includes(x)) })
+  for (const l of ['remind me to take my pills every day at 9 am', 'remind me to call the dentist tomorrow at 9:10 am', 'remind me to feed the cat every day at 18:00', 'a clock']) { await p.type(l + '\n'); await shows('not kept yet'); await sleep(300); await p.type('y'); await until(async () => !(await p.js('heme.text()')).includes('not kept yet')); await p.js('heme.key(27)') }
+  await p.type('show me tomorrow\n'); check('tomorrow shows what rings, and what comes close together', await shows('Tomorrow', '9:10 Call the dentist', 'come close', 'later →'), await p.js('heme.text()')); await sleep(1200); await p.shot('tomorrow')
+  await p.js('heme.key(27)'); await p.view(390, 844, 3, true); await sleep(500)
+  await p.type('show me tomorrow\n'); check('also on a phone', await shows('Tomorrow', '9:10 Call the dentist', 'next day'), await p.js('heme.text()')); await sleep(1200); await p.shot('tomorrow-phone')
+  await p.view(200, 200, 2, true); await sleep(1500); await p.shot('tomorrow-watch')
+}
 async function served() {
   const events = [], hub = await startHub({ pages: { '/': `${root}/out/fake/heme.html` }, say: e => events.push(e) })
   const other = await startHub({ say: e => events.push(e) }) // another origin
@@ -314,6 +323,6 @@ function filter() {
 }
 
 filter()
-for (const [i, r] of (await Promise.allSettled([real(), reminder(), served()])).entries()) if (r.status === 'rejected') check(['real', 'reminder', 'served'][i], false, r.reason.stack)
+for (const [i, r] of (await Promise.allSettled([real(), reminder(), served(), tomorrow()])).entries()) if (r.status === 'rejected') check(['real', 'reminder', 'served', 'tomorrow'][i], false, r.reason.stack)
 check('no page errors', errors.length === 0, errors.join('\n'))
 ws.close(); chrome.kill(); await sleep(300); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (lacking.length) console.log('note: the policy in hub/conn.blood still lacks', lacking.join(' and ')); console.log('failed:', bad); process.exit(bad ? 1 : 0)

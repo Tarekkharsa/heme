@@ -1,0 +1,114 @@
+/// Looking ahead. The clock of these tests starts on Sunday, 15 June 2025, at 15:06:40.
+namespace heme
+
+const AH_DAY: str = "widget day
+about The day, and how often an hour went by
+size 30 8
+keep hours = 0
+
+every 1h
+  hours += 1
+
+show
+  text \"on {clock(\"DDDD\")} after {hours} h\"
+"
+
+fn ah_desk(w: u64, h: u64) -> Desk {
+    let d = glass_desk(w, h)
+    d.settle.moving.eager = false
+    d.store.write(d.time(), "you", "widgets/day", AH_DAY)
+    d.put_on("day")
+    let _ = d.tick(d.now + 200)
+    for line in ["remind me to take my pills every day at 9 am", "remind me to call the dentist tomorrow at 9:10 am", "remind me to feed the cat every day at 18:00"] {
+        d.submit(line)
+        let _ = d.tick(d.now + 200)
+        d.key('y', 0)
+        let _ = d.tick(d.now + 1200)
+    }
+    d
+}
+
+test "ahead: tomorrow shows what rings, what is close together, and the screen as it will be" {
+    let d = ah_desk(120, 44)
+    let files = d.store.count()
+    d.submit("show me tomorrow")
+    let _ = d.tick(d.now + 200)
+    let s = screen_text(d)
+    if !s.contains("on Monday after 17 h") || !s.contains("9:10 Call the dentist") { dbg(s.clone()) }
+    assert d.over == .Ahead && s.contains("Tomorrow") && s.contains("Monday 16 June") && s.contains("3 things call you.")
+    assert s.contains("9:00 Take my pills") && s.contains("9:10 Call the dentist") && s.contains("18:00 Feed the cat") && s.contains("come close")
+    // The screen above is the one of Monday at nine, 17 full hours from now.
+    assert s.contains("on Monday after 17 h")
+    d.key(DOWN, 0)
+    d.key(DOWN, 0)
+    let _ = d.tick(d.now + 200)
+    assert screen_text(d).contains("on Monday after 26 h")
+    d.key(PGDN, 0)
+    let _ = d.tick(d.now + 200)
+    s = screen_text(d)
+    if !s.contains("2 things") || !s.contains("on Tuesday after 41 h") || s.contains("9:10 Call the dentist") { dbg(s.clone()) }
+    assert s.contains("Tuesday") && s.contains("2 things call you.") && !s.contains("9:10 Call the dentist") && s.contains("on Tuesday after 41 h")
+    // Nothing of it happened.
+    d.key(ESC, 0)
+    let _ = d.tick(d.now + 200)
+    assert d.over == .None && screen_text(d).contains("on Sunday after 0 h") && d.store.count() == files && d.ahead.live.len() == 0
+}
+
+test "ahead: what rang or was put off, and hours that lead into the next day" {
+    let d = ah_desk(120, 44)
+    d.submit("what is on today")
+    let _ = d.tick(d.now + 200)
+    // Pills at nine are over for today.
+    assert d.ahead.items.len() == 1 && d.ahead.items[0].what == "Feed the cat"
+    for _ in 0u64..6 { d.key(RIGHT, 0) }
+    assert d.ahead.items.len() == 3 && d.ahead.minute == 0
+    d.key(LEFT, 0)
+    assert d.ahead.minute == 0
+    for _ in 0u64..20 { d.key(PGDN, 0) }
+    assert d.ahead.day == d.ahead_today() + 14
+    for _ in 0u64..20 { d.key(PGUP, 0) }
+    assert d.ahead.day == d.ahead_today() && d.ahead_utc() >= d.env().utc
+}
+
+test "ahead: a phone and a watch, by finger" {
+    let d = ah_desk(50, 40)
+    d.submit("show me tomorrow")
+    let _ = d.tick(d.now + 200)
+    let s = screen_text(d)
+    if !s.contains("next day") || !s.contains("18:00 Feed the cat") { dbg(s.clone()) }
+    assert s.contains("Tomorrow") && s.contains("9:10 Call the dentist") && s.contains("18:00 Feed the cat") && s.contains("next day")
+    let k = d.ahead_shape()
+    d.touch(k.list.x + 4, k.list.y + 4)
+    assert d.ahead.minute == 1080
+    for (code, _, r) in k.keys { if code == PGDN { d.touch(r.x + 1, r.y + 1) } }
+    assert d.ahead.day == d.ahead_today() + 2
+    for (code, _, r) in d.ahead_shape().keys { if code == ESC { d.touch(r.x + 1, r.y + 1) } }
+    assert d.over == .None
+    let e = ah_desk(22, 11)
+    e.submit("show me tomorrow")
+    let _ = e.tick(e.now + 200)
+    s = screen_text(e)
+    if !s.contains("9:00 Take my") { dbg(s.clone()) }
+    assert s.contains("Tomorrow") && s.contains("9:00 Take my")
+    e.touch(5, 5)
+    assert e.over == .None
+}
+
+test "ahead: a new reminder that comes close to another says so" {
+    let d = ah_desk(120, 44)
+    d.submit("remind me to go swimming tomorrow at 9:05 am")
+    let _ = d.tick(d.now + 200)
+    assert d.glass.answer.any({ l => l.text == "That is close to Take my pills, at 9:00." })
+    d.key('n', 0)
+    d.submit("remind me to go swimming tomorrow at 11 am")
+    let _ = d.tick(d.now + 200)
+    assert !d.glass.answer.any({ l => l.text.contains("close to") })
+}
+
+test "ahead: a screen reader hears the whole day" {
+    let d = ah_desk(120, 44)
+    d.submit("show me tomorrow")
+    let _ = d.tick(d.now + 200)
+    let s = d.parts_text()
+    assert s.contains("said\tTomorrow, Monday 16 June. 3 things call you.") && s.contains("9:00: Take my pills.") && s.contains("button\t") && s.contains("9:10 Call the dentist")
+}

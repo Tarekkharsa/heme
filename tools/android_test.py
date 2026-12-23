@@ -264,7 +264,10 @@ def leaves():
     def goes(line, name, bit, held=None):
         if not powers & bit: return
         text(line); key("KEYCODE_ENTER"); ok = until(lambda: "mCurrentFocus=Window" in focus() and APP not in focus(), 12); time.sleep(3); shot("leaves-" + name); check(f"{name}: another app is in front", ok, (focus(), words()))
-        if held: sh("uiautomator dump /sdcard/w.xml", check=False); seen = re.sub(r"[^\w ]", "", sh("cat /sdcard/w.xml", check=False)); check(f"{name}: filled in", held in seen, seen[-1500:])
+        if held:
+            # The other app is there before its fields are.
+            def seen(): sh("uiautomator dump /sdcard/w.xml", check=False); return re.sub(r"[^\w ]", "", sh("cat /sdcard/w.xml", check=False))
+            check(f"{name}: filled in", until(lambda: held in seen(), 15), seen()[-1500:])
         sh("input keyevent KEYCODE_HOME"); time.sleep(1); start("--ez words true"); time.sleep(1.5); check(f"{name}: Heme is as it was", APP in focus() and state()["running"] == "true", focus())
     text("Anna's number is 050 123 4567"); key("KEYCODE_ENTER"); check("a number is kept", until(lambda: "0501234567" in words(), 6), words())
     goes("call Anna", "call", 16384); goes("text Anna saying on my way", "message", 16384, "on my way")
