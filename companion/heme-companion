@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// The computer side of voice and hands. docs/COMPANION.md says how each command behaves.
+import { cleanup, Fail, oneLine } from "./lib/common.js"
+
+const commands = {
+  ears: () => import("./lib/ears.js"),
+  voice: () => import("./lib/voice.js"),
+  offers: () => import("./lib/offers.js"),
+  do: () => import("./lib/do.js"),
+  needs: () => import("./lib/needs.js"),
+  setup: () => import("./lib/setup.js"),
+  check: () => import("./lib/check.js"),
+  serve: () => import("./lib/serve.js")
+}
+const help = `heme-companion: lets a Heme device hear, speak and act on this computer.
+
+  setup [hands|ears|voice|typing|t3|login]   choose what is allowed, and download speech after a yes
+  check                                      what works on this desktop, what does not, and what fixes it
+  serve [--idle SECONDS]                     keep the speech models loaded
+
+Started by Heme, one process for each job:
+  ears     a WAV on stdin, the words on stdout
+  voice    "VOICE SPEED" and a line break, then the text on stdin; a WAV on stdout
+  offers   the actions that are allowed, one JSON record per line
+  do       one JSON record on stdin, text for the person on stdout
+  needs    what waits for you, one JSON record per line
+`
+
+process.umask(0o077)
+// The reader may go away first. That is not worth a stack trace.
+process.stdout.on("error", () => process.exit(1))
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => { cleanup(); process.exit(1) })
+
+const [name, ...args] = process.argv.slice(2)
+if (Number(process.versions.node.split(".")[0]) < 24) {
+  console.log("Heme's companion needs Node 24 or newer.")
+  process.exit(1)
+}
+if (name === undefined || name === "help" || name === "--help" || !Object.hasOwn(commands, name)) {
+  process.stdout.write(help)
+  process.exit(name === undefined || !["help", "--help"].includes(name) ? 2 : 0)
+}
+try {
+  const { main } = await commands[name]()
+  const out = await main(args)
+  cleanup()
+  const end = () => process.exit(0)
+  if (out === undefined || out.length === 0) end()
+  else process.stdout.write(out, end)
+} catch (error) {
+  cleanup()
+  // Heme shows what stands on stdout, so that is always one plain sentence. What a developer needs goes to stderr.
+  if (!(error instanceof Fail)) console.error(error)
+  else if (error.detail) console.error(oneLine(error.detail, 2000))
+  process.stdout.write((error instanceof Fail ? error.message : "Something went wrong in Heme's companion on this computer.") + "\n", () => process.exit(1))
+}

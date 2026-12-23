@@ -1,0 +1,281 @@
+// Asks in plain words, shows exactly what will be allowed, and changes nothing before a yes.
+import { createHash } from "node:crypto"
+import { once } from "node:events"
+import { chmodSync, cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { createInterface } from "node:readline"
+import { finished } from "node:stream/promises"
+import { builtIn } from "./actions.js"
+import { companionFile, configDir, configHome, dataDir, Fail, handsFile, hexFile, home, isObject, kokoroDir, mac, must, privateDir, program, readJson, root, run, sleep, which, writeJson } from "./common.js"
+import { look } from "./desktop.js"
+import { hexEngine } from "./ears.js"
+import { hands } from "./hands.js"
+import { alive, paths } from "./link.js"
+import * as portal from "./portal.js"
+import { settings, voices } from "./settings.js"
+import * as t3 from "./t3.js"
+
+const say = (text = "") => process.stdout.write(text + "\n")
+let lines
+const answer = async (question) => {
+  lines ??= createInterface({ input: process.stdin })[Symbol.asyncIterator]()
+  process.stdout.write(question)
+  const { done, value } = await lines.next()
+  if (!process.stdin.isTTY) say()
+  // The input is over, so nobody is there to say yes.
+  return done ? undefined : value.trim()
+}
+/** Only a clear yes counts. An empty answer takes `usual`; no answer at all is a no. */
+const yes = async (question, usual = false) => {
+  const text = await answer(`${question} ${usual ? "[Y/n]" : "[y/N]"} `)
+  return text === undefined ? false : text === "" ? usual : /^(y|yes)$/i.test(text)
+}
+const save = (part, value) => {
+  privateDir(configDir)
+  writeJson(companionFile, { ...readJson(companionFile), [part]: value })
+}
+const words = async (question) => {
+  const text = await answer(`${question}\n> `)
+  if (!text) return
+  try {
+    const list = JSON.parse(text)
+    if (Array.isArray(list) && list.length > 0 && list.every((one) => typeof one === "string")) return list
+  } catch {}
+  say("That is not a list like [\"program\", \"argument\"]. Nothing changed.")
+}
+
+// ------------------------------------------------------------------------------------- downloads
+/** Fetches a file and keeps it only when its SHA-256 is the known one. */
+export const download = async (url, file, sum) => {
+  const answer = await fetch(url).catch((error) => { throw new Fail("The download did not start. Check the internet, then try again.", error.message) })
+  if (!answer.ok) throw new Fail("The download did not start. Try again later.", `${url} ${answer.status}`)
+  const part = `${file}.part`, out = createWriteStream(part, { mode: 0o600 }), hash = createHash("sha256"), total = Number(answer.headers.get("content-length"))
+  let size = 0, shown = -1
+  try {
+    for await (const piece of answer.body) {
+      hash.update(piece)
+      size += piece.length
+      if (!out.write(piece)) await once(out, "drain")
+      const now = Math.floor(100 * size / total)
+      if (process.stdout.isTTY && now !== shown) process.stdout.write(`\r  ${shown = now}% `)
+    }
+    out.end()
+    await finished(out)
+    if (hash.digest("hex") !== sum) throw new Fail("The download is not the file it should be, so it was deleted.", url)
+    renameSync(part, file)
+  } finally {
+    if (process.stdout.isTTY) process.stdout.write("\r")
+    rmSync(part, { force: true })
+  }
+}
+
+// ------------------------------------------------------------------------------------------ hands
+const setupHands = async () => {
+  const old = readJson(handsFile), had = isObject(old?.actions) ? old.actions : {}, desk = look()
+  say("\nHands: what your other devices may do on this computer.")
+  say("This only makes the list. A device can use it after you allow that device by name, on this computer.")
+  say("Actions marked \"asks\" show a card with the exact words each time, and only a touch on the card allows them.\n")
+  const before = (action) => typeof had[action.name]?.on === "boolean" ? had[action.name].on : action.on
+  const usual = builtIn.filter((action) => action.on), extra = builtIn.filter((action) => !action.on)
+  for (const action of usual) say(`  ${action.name.padEnd(16)} ${action.risk === "ask" ? "asks  " : "      "} ${action.about}`)
+  const next = {}
+  const all = await yes("\nAllow all of these? With no, you choose one by one.", true)
+  for (const action of usual) next[action.name] = { ...had[action.name], on: all || await yes(`  ${action.name}: ${action.about}?`, before(action)) }
+  if (next.open_file.on || next.find_files.on) {
+    const known = Array.isArray(had.open_file?.folders) ? had.open_file.folders.join(", ") : "~/Documents"
+    const text = await answer(`\nFrom which folders may documents be found and opened? Separate them with commas, or type none. [${known}] `)
+    const folders = text === undefined || text === "none" ? [] : (text || known).split(",").map((one) => one.trim()).filter((one) => /^(\/|~\/|~$)/.test(one))
+    for (const name of ["open_file", "find_files"]) next[name].folders = folders
+  }
+  say("\nThese are off unless you want them. Read the reason first.")
+  for (const action of extra) {
+    say(`\n  ${action.name}: ${action.about}.\n  Why it is off: ${action.why}`)
+    next[action.name] = { ...had[action.name], on: await yes("  Allow it?", before(action)) }
+    if (action.name === "look_at_screen" && next.look_at_screen.on && !next.look_at_screen.run) {
+      const list = await words("  Which program looks at the picture? A list such as [\"my-viewer\", \"--ask\", \"{question}\", \"{image}\"]")
+      if (list) next.look_at_screen.run = list
+      else next.look_at_screen.on = false
+    }
+  }
+  say("\nThis is exactly what will be allowed:")
+  for (const action of builtIn.filter(({ name }) => next[name].on)) say(`  ${action.name.padEnd(17)} ${(next[action.name].risk ?? action.risk) === "ask" ? "asks each time" : "goes at once"}`)
+  if (next.open_file.on) say(`  Folders: ${next.open_file.folders?.join(", ") || "none"}`)
+  for (const own of Array.isArray(old?.own) ? old.own : []) say(`  ${own?.name} (your own)`)
+  if (!await yes("Save this?")) return say("Nothing changed.")
+  privateDir(configDir)
+  writeJson(handsFile, { actions: next, own: Array.isArray(old?.own) ? old.own : [] })
+  hands((text) => say(`  ! ${text}`))
+  say(`Saved in ${handsFile}. You can add your own actions there.`)
+  if (desk.session === "wayland" && (await desk.typing()).fix === "heme-companion setup typing" && (next.type_text.on || next.press_keys.on || next.press_other_keys.on)) await setupTyping()
+}
+const setupTyping = async () => {
+  const desk = look()
+  if (desk.mac) return say("On a Mac, allow the app that starts Heme under System Settings, Privacy & Security, Accessibility.")
+  if (desk.session !== "wayland" || !await desk.portalTypes()) return say("\nTyping: this desktop has no portal to ask. `heme-companion check` says what it uses instead.")
+  say("\nTyping: your desktop lets a program press keys only after you allow it on the desktop's own dialog.")
+  if (!await yes("Open that dialog now?")) return
+  say("Allow the keyboard there, and let it remember this.")
+  say(await portal.allowTyping() ? "Done. Your desktop remembers it." : "It works, but your desktop does not remember it, so typing stays off.")
+}
+
+// ------------------------------------------------------------------------------------------ ears
+const hexVersion = "3.9.1"
+const hexFiles = {
+  "linux-x64": ["linux-x64", "c954afdfa9cc596fe56c4b8cd4f7c48a72544ff62c453c1ab85669a2d8a5889e", 151],
+  "linux-arm64": ["linux-arm64", "9fafffd0b1da47dcc01deed822cfe00ee8a965f15560e1e282091ac8fbdb6ff1", 133],
+  "darwin-arm64": ["macos-arm64.zip", "5ff121c1438710d85830904ccf0c7100b607acbdca07272166e6235ff250e277", 49]
+}
+const setupEars = async () => {
+  say("\nEars: turning what you say into words, on this computer. Your sound goes nowhere else.")
+  say("  1  Hex, a free speech program. Downloads it and its English model")
+  say("  2  A program you have, such as whisper.cpp")
+  say("  3  Leave it as it is")
+  const choice = await answer("Which one? [3] ")
+  if (choice === "2") {
+    const list = await words("The program and its arguments, with {wav} where the sound file goes. It prints the words.\nSuch as [\"whisper-cli\", \"-m\", \"/path/to/model.bin\", \"-nt\", \"-np\", \"-f\", \"{wav}\"]")
+    if (list) { save("ears", { kind: "command", run: list }); say("Saved.") }
+    return
+  }
+  if (choice !== "1") return
+  const file = hexFiles[`${process.platform}-${process.arch}`]
+  if (file === undefined) return say("Hex does not run on this kind of computer. Use a program of your own instead.")
+  const [name, sum, size] = file, url = `https://github.com/anomalyco/hex/releases/download/v${hexVersion}/hex-${hexVersion}-${name}`
+  const mark = join(dataDir, "hex.version"), have = existsSync(hexFile) && existsSync(mark) && readFileSync(mark, "utf8") === hexVersion
+  const { ears } = settings()
+  privateDir(dataDir)
+  if (!have) {
+    if (!await yes(`Download Hex ${hexVersion} (${size} MB) from github.com/anomalyco/hex?`)) return say("Nothing changed.")
+    if (mac) {
+      const zip = join(dataDir, "hex.zip"), folder = join(dataDir, `hex-app-${hexVersion}`)
+      await download(url, zip, sum)
+      await must(["ditto", "-x", "-k", zip, folder], { seconds: 120 })
+      rmSync(zip)
+      const app = (await must(["find", folder, "-maxdepth", "2", "-name", "*.app"])).split("\n")[0]
+      const inner = (await must(["defaults", "read", join(app, "Contents/Info"), "CFBundleExecutable"])).trim()
+      rmSync(hexFile, { force: true })
+      await must(["ln", "-s", join(app, "Contents/MacOS", inner), hexFile])
+    } else {
+      await download(url, hexFile, sum)
+      chmodSync(hexFile, 0o700)
+    }
+    writeFileSync(mark, hexVersion)
+  }
+  const wanted = { ...ears, kind: "hex" }
+  if (!await yes(`Let Hex download and check its speech model "${wanted.model}" now, if it is not here yet? It is several hundred MB.`)) return say("Nothing changed.")
+  let shown = ""
+  const engine = await hexEngine({ ...wanted, app: false }, () => {}, (step) => {
+    const text = step.type === "downloading" && step.totalBytes ? `${Math.floor(100 * step.downloadedBytes / step.totalBytes)}% of ${Math.round(step.totalBytes / 1e6)} MB` : step.type
+    if (text !== shown && (process.stdout.isTTY || step.type !== "downloading")) process.stdout.write(process.stdout.isTTY ? `\r  ${text}      ` : `  ${text}\n`)
+    shown = text
+  })
+  engine.stop()
+  save("ears", { kind: "hex", model: wanted.model, language: wanted.language, app: wanted.app })
+  await restart()
+  say("\nEars are ready.")
+}
+
+// ----------------------------------------------------------------------------------------- voice
+const kokoroAt = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231"
+const kokoroFiles = {
+  "config.json": "df34b4f930b23447cd4dc410fabfb42eb3f24e803e6c3f97d618fb359380a36f",
+  "tokenizer_config.json": "be1cb066d6ef6b074b3f15e6a6dd21ac88ff3cdaedf325f0aaed686c70f75d20",
+  "tokenizer.json": "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34",
+  "onnx/model.onnx": "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb"
+}
+const setupVoice = async () => {
+  say("\nVoice: how this computer speaks.")
+  say("  1  Kokoro, a natural voice that runs here. Downloads its model (326 MB) and libraries (about 410 MB on disk)")
+  say(`  2  espeak-ng, a simple robot voice${which("espeak-ng") ? "" : " (not installed yet)"}`)
+  say("  3  A program you have")
+  say("  4  No voice")
+  say("  5  Leave it as it is")
+  const choice = await answer("Which one? [5] ")
+  if (choice === "2") save("voice", { kind: "espeak" })
+  else if (choice === "4") save("voice", { kind: "none" })
+  else if (choice === "3") {
+    const list = await words("The program and its arguments. The text comes on its stdin. It prints a WAV, or writes it where you put {wav}. {voice} and {speed} work too.")
+    if (!list) return
+    save("voice", { kind: "command", run: list })
+  } else if (choice === "1") {
+    say(Object.entries(voices).map(([id, label]) => `  ${id.padEnd(12)}${label}`).join("\n"))
+    const wanted = await answer("Which voice, when a device asks for none of these? [af_heart] ") || "af_heart"
+    if (!Object.hasOwn(voices, wanted)) return say("There is no such voice. Nothing changed.")
+    if (!existsSync(join(kokoroDir, "complete"))) {
+      if (!which("npm")) throw new Fail("Kokoro needs npm, which comes with Node.")
+      if (!await yes("Download Kokoro from huggingface.co and its libraries from npmjs.org?")) return say("Nothing changed.")
+      privateDir(dataDir)
+      mkdirSync(join(kokoroDir, "model/onnx"), { recursive: true })
+      for (const file of ["package.json", "package-lock.json"]) cpSync(join(root, "kokoro", file), join(kokoroDir, file))
+      say("Getting the libraries…")
+      // The lock file has a checksum for each one, and none of them gets to run a script of its own.
+      await must(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: kokoroDir, seconds: 900 }, "The voice's libraries could not be downloaded.")
+      say("Getting the model…")
+      for (const [file, sum] of Object.entries(kokoroFiles)) await download(`${kokoroAt}/${file}`, join(kokoroDir, "model", file), sum)
+      writeFileSync(join(kokoroDir, "complete"), "")
+    }
+    save("voice", { kind: "kokoro", voice: wanted })
+  } else return
+  await restart()
+  say("Saved.")
+}
+
+// --------------------------------------------------------------------------------------- the rest
+const setupT3 = async () => {
+  say("\nT3 Code: shows threads that wait for you on your other devices.")
+  if (t3.connected()) {
+    if (!await yes("It is connected. Disconnect it?")) return
+    await t3.disconnect()
+    save("needs", { ...readJson(companionFile)?.needs, t3: false })
+    return say("Disconnected.")
+  }
+  const work = hands().find((one) => one.name === "start_thread").on
+  if (!await yes(`Connect it? You approve this on T3 Code's own page. Heme gets a key that may read your threads${work ? " and start new ones, because you allowed start_thread" : ", and nothing else"}.`)) return
+  await t3.connect((url) => say(`Open this page and approve Heme there:\n\n  ${url}\n`), work)
+  save("needs", { ...readJson(companionFile)?.needs, t3: true })
+  say("Connected.")
+}
+/** A running helper has the old settings. The next job starts a new one. */
+const restart = async () => {
+  if (!mac && existsSync(join(configHome, "systemd/user", `${label}.service`))) return void await run(["systemctl", "--user", "restart", label])
+  if (!await alive()) return
+  try { process.kill(Number(readFileSync(paths().lock, "utf8")), "SIGTERM") } catch {}
+  for (let i = 0; i < 30 && await alive(); i++) await sleep(100)
+}
+const label = "heme-companion"
+const setupLogin = async () => {
+  const unit = mac ? join(home, "Library/LaunchAgents/heme.companion.plist") : join(configHome, "systemd/user", `${label}.service`), on = existsSync(unit)
+  say("\nAt login: keep the speech models loaded, so the first sentence is as fast as the others. It uses about 1.5 GB of memory.")
+  say("Without this they load at the first use and go away after half an hour.")
+  if (on) {
+    if (!await yes("It starts at login now. Stop that?")) return
+    await run(mac ? ["launchctl", "unload", unit] : ["systemctl", "--user", "disable", "--now", label])
+    rmSync(unit)
+    if (!mac) await run(["systemctl", "--user", "daemon-reload"])
+    return say("It does not start at login any more.")
+  }
+  if (!await yes("Start it at login?")) return
+  const node = process.execPath, file = realpathSync(program)
+  mkdirSync(join(unit, ".."), { recursive: true })
+  if (mac) {
+    const xml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    writeFileSync(unit, `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>Label</key><string>heme.companion</string>\n<key>ProgramArguments</key><array><string>${xml(node)}</string><string>${xml(file)}</string><string>serve</string></array>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n</dict></plist>\n`)
+    await must(["launchctl", "load", unit], {}, "macOS did not accept it.")
+  } else {
+    const quote = (text) => `"${text.replace(/[\\"]/g, "\\$&").replace(/%/g, "%%").replace(/\$/g, "$$$$")}"`
+    writeFileSync(unit, `[Unit]\nDescription=Heme's ears and voice\n\n[Service]\nExecStart=${quote(node)} ${quote(file)} serve\nRestart=on-failure\nRestartSec=10\nNoNewPrivileges=yes\n\n[Install]\nWantedBy=default.target\n`)
+    await must(["systemctl", "--user", "daemon-reload"], {}, "systemd did not accept it.")
+    await must(["systemctl", "--user", "enable", "--now", label], {}, "systemd did not accept it.")
+  }
+  say(`Done. The file is ${unit}`)
+}
+
+const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, typing: setupTyping, t3: setupT3, login: setupLogin }
+export const main = async (args) => {
+  if (args.length > 1 || (args.length === 1 && !Object.hasOwn(parts, args[0]))) throw new Fail(`Use: heme-companion setup [${Object.keys(parts).join("|")}]`)
+  if (args.length === 1) await parts[args[0]]()
+  else {
+    say("This sets up the computer side of Heme. Nothing changes and nothing is downloaded before you say yes.")
+    for (const name of ["hands", "ears", "voice", "t3", "login"]) await parts[name]()
+    say("\nWhat works now: heme-companion check")
+  }
+}
