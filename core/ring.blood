@@ -1,0 +1,533 @@
+/// What rings: the card over everything, its sound, and what the devices of a circle and the systems
+/// under them know about it. The widgets say when, see core/ring_cell.blood. Only the kernel decides
+/// what is due; a body with an alarm of its own is told the coming moments and says what was pressed.
+namespace heme
+
+/// The alarm rings now: show it, shake, or use whatever the device has.
+pub const WANT_RING: u32 = 4096
+/// `heme_rings` has something new.
+pub const WANT_RINGS: u32 = 8192
+/// Power bit: this body's system rings even when Heme is closed.
+pub const RING_CLOSED: u32 = 2048
+
+/// How long one calls before it is one that was missed.
+const RING_FOR: u64 = 60_000
+const RING_LATER: u64 = 600_000
+const RING_BELL_EVERY: u64 = 2500
+const RING_DAY: u64 = 86_400_000
+/// How far ahead a body is told, so that a phone that isn't opened for a while rings all the same.
+const RING_AHEAD: u64 = 14
+const RING_TOLD: u64 = 32
+/// Letters this close together are somebody still typing, not an answer.
+const RING_TYPING: u64 = 900
+const RING_FILE: str = "state/rung."
+
+/// What was answered to one that rang, on whichever device. Everything up to `upto` is done, and it
+/// rings once more at `later` unless that is 0. Milliseconds since 1970; the newest `stamp` counts.
+/// Each device writes only its own file, so two of them never change the same one.
+@derive(Copy, Eq)
+pub struct RingMark { key: u64, upto: u64, later: u64, stamp: u64, mine: bool }
+
+/// One on the card: due at `at`, calling since `since`.
+pub struct RingDue { key: u64, widget: str, what: str, at: u64, since: u64, loud: bool, val: WVal }
+
+/// One that is still to come. `local` is the same moment as the clock on the wall shows it, for those
+/// that follow that clock through a change to summer time, or 0.
+@derive(Eq)
+pub struct RingNext { key: u64, what: str, at: u64, local: u64 }
+
+pub struct Rings {
+    marks: Vec<RingMark>, due: Vec<RingDue>, coming: Vec<RingNext>
+    /// The ledger's count when the marks were read, and when to look again.
+    read: u64, look_at: u64, old: bool
+    news: bool
+    /// (key, moment) of those the system already called out.
+    silent: Vec<(u64, u64)>
+    mouth: Voice, bell_at: u64
+    /// When the first card came up, and when a letter was last typed over it.
+    up_at: u64, typed_at: u64
+    /// Which button Enter presses.
+    done: bool
+    pressed: bool
+}
+
+pub fn Rings.new() -> Rings {
+    Rings { marks: [], due: [], coming: [], read: std.u64.MAX, look_at: 0, old: true, news: false, silent: [], mouth: Voice.new(), bell_at: 0, up_at: 0, typed_at: 0, done: false, pressed: false }
+}
+
+// When
+
+/// The moment minute `time` of local day `day` is, or 0 before 1970.
+fn ring_moment(day: u64, time: u64, zone: i64) -> u64 {
+    let ms = (day * RING_DAY + time * 60_000).to_i64() - zone * 60_000
+    if ms > 0 { ms.to_u64() } else { 0 }
+}
+
+fn ring_local(utc: u64, zone: i64) -> u64 {
+    let ms = utc.to_i64() + zone * 60_000
+    if ms > 0 { ms.to_u64() } else { 0 }
+}
+
+/// Whether it rings on this day since 1970, which began with a Thursday.
+fn Ring.on_day(r: Ring, day: u64) -> bool { r.days >> ((day + 4) % 7).to_u8() & 1 == 1 }
+
+/// The moment of one that rings once.
+fn Ring.once(r: Ring, zone: i64) -> u64 { if r.day != 0 { ring_moment(r.day, r.time, zone) } else { r.at * 1000 } }
+
+/// The last moment up to `utc` at which it should have rung.
+fn Ring.last(r: Ring, utc: u64, zone: i64) -> Option<u64> {
+    if r.days == 0 {
+        let at = r.once(zone)
+        return if at <= utc && at >= r.from_ * 1000 { .Some(at) } else { .None }
+    }
+    let today = ring_local(utc, zone) / RING_DAY
+    for back in 0u64..8 {
+        if back > today { break }
+        let at = ring_moment(today - back, r.time, zone)
+        if at <= utc && r.on_day(today - back) { return if at >= r.from_ * 1000 && at > 0 { .Some(at) } else { .None } }
+    }
+    .None
+}
+
+/// Every moment after `utc`, as far as a body is told.
+fn Ring.next(r: Ring, utc: u64, zone: i64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if r.days == 0 {
+        if r.once(zone) > utc { out.push(r.once(zone)) }
+        return out
+    }
+    // One that starts later is looked for from there.
+    let start = larger(utc, less(r.from_ * 1000, 1))
+    let today = ring_local(start, zone) / RING_DAY
+    for ahead in 0..RING_AHEAD {
+        let at = ring_moment(today + ahead, r.time, zone)
+        if at > start && r.on_day(today + ahead) { out.push(at) }
+    }
+    out
+}
+
+// Marks
+
+fn ring_marks_in(text: str) -> Vec<RingMark> {
+    let out: Vec<RingMark> = []
+    for l in text.lines() {
+        let w = l.split(" ")
+        if w.len() != 4 || out.len() >= 512 { continue }
+        let n: Vec<u64> = []
+        for x in w { n.push(std.num.parse_u64(x) ?? 0) }
+        // One that is damaged counts for nothing.
+        if n[0] != 0 && n[3] != 0 { out.push(RingMark { stamp: n[0], upto: n[1], later: n[2], key: n[3], mine: false }) }
+    }
+    out
+}
+
+/// The newer of two marks counts, wherever it was made.
+fn Rings.learn(mut r: Rings, m: RingMark) {
+    for i in 0..r.marks.len() {
+        let had = r.marks[i]
+        if had.key != m.key { continue }
+        if m.stamp > had.stamp || m.stamp == had.stamp && m.upto > had.upto { r.marks[i] = m } else if m.mine && m.stamp == had.stamp { r.marks[i].mine = true }
+        return
+    }
+    r.marks.push(m)
+}
+
+fn Rings.mark_of(r: Rings, key: u64) -> RingMark {
+    for m in r.marks { if m.key == key { return m } }
+    RingMark { key, upto: 0, later: 0, stamp: 0, mine: true }
+}
+
+fn Desk.ring_file(d: Desk) -> str { "$RING_FILE${d.link.shown()}" }
+
+/// Takes in what every device answered. What is known already stays, so that going back in time
+/// doesn't ring everything of that day again.
+fn Desk.ring_read(mut d: Desk) {
+    let own = d.ring_file()
+    for f in d.store.files {
+        if !f.path.starts_with(RING_FILE) || f.text.len() > 65536 { continue }
+        for m in ring_marks_in(f.text) { d.ring.learn(RingMark { mine: f.path == own, ..m }) }
+    }
+}
+
+/// Writes this device's own marks, without those of things that are gone.
+fn Desk.ring_write(mut d: Desk) {
+    let now = d.env().utc
+    let known: Vec<u64> = []
+    for l in d.glass.live { for r in l.w.rings { known.push(r.key) } }
+    d.ring.marks.retain { m => known.contains(m.key) || less(now, m.stamp) < 2 * RING_DAY }
+    let text = ""
+    for m in d.ring.marks { if m.mine { text.push("${m.stamp} ${m.upto} ${m.later} ${m.key}\n") } }
+    let path = d.ring_file()
+    if d.settle_text(path) == text { return }
+    d.store.record(d.time(), "heme", .Write, path, .Some(File { path: path.clone(), text: move text, foreign: false }), "")
+    d.ring.read = d.store.count()
+}
+
+// Looking
+
+/// Follows the clock and what widgets and other devices changed.
+pub fn Desk.ring_tick(mut d: Desk) {
+    if !d.loaded { return }
+    let env = d.env()
+    if d.store.count() != d.ring.read {
+        d.ring_read()
+        d.ring.read = d.store.count()
+        d.ring.old = true
+    }
+    let begins: Vec<u64> = []
+    for i in 0..d.glass.live.len() {
+        let had: Vec<u64> = []
+        for r in d.glass.live[i].w.rings { had.push(r.key) }
+        let own = d.glass.live[i].w.rings_own
+        if !d.glass.live[i].w.look_rings(env) { continue }
+        d.ring.old = true
+        d.glass.live[i].fresh = false
+        d.glass.live[i].w.rings_own = false
+        // "Every day at 9" that the person set here at 10 begins tomorrow: nothing was missed today.
+        if own { for r in d.glass.live[i].w.rings { if r.days != 0 && !had.contains(r.key) && d.ring.mark_of(r.key).stamp == 0 { begins.push(r.key) } } }
+    }
+    for key in begins { d.ring.learn(RingMark { key, upto: env.utc, later: 0, stamp: env.utc, mine: true }) }
+    if begins.len() > 0 { d.ring_write() }
+    if d.ring.old || env.utc >= d.ring.look_at { d.ring_look(env) }
+    d.ring_sound(env)
+}
+
+/// What is due and what is still to come.
+fn Desk.ring_look(mut d: Desk, env: Env) {
+    d.ring.old = false
+    let utc = env.utc
+    let due: Vec<RingDue> = []
+    let coming: Vec<RingNext> = []
+    let look_at = std.u64.MAX
+    let seen: Vec<u64> = []
+    for l in d.glass.live {
+        for r in l.w.rings {
+            // Two that are alike ring once.
+            if seen.contains(r.key) { continue }
+            seen.push(r.key)
+            let m = d.ring.mark_of(r.key)
+            let since: u64 = 0
+            let at: u64 = 0
+            if r.last(utc, env.zone) is .Some(t) { if t > m.upto {
+                at = t
+                since = t
+            } }
+            if at == 0 && m.later != 0 {
+                if m.later <= utc {
+                    at = m.upto
+                    since = m.later
+                } else { coming.push(RingNext { key: r.key, what: r.what.clone(), at: m.later, local: 0 }) }
+            }
+            if at != 0 {
+                let loud = less(utc, since) < RING_FOR && !d.ring.silent.contains((r.key, since))
+                if loud { look_at = smaller(look_at, since + RING_FOR) }
+                due.push(RingDue { key: r.key, widget: l.name.clone(), what: r.what.clone(), at, since, loud, val: r.val.clone() })
+            }
+            for t in r.next(utc, env.zone) { coming.push(RingNext { key: r.key, what: r.what.clone(), at: t, local: if r.at != 0 { 0 } else { ring_local(t, env.zone) } }) }
+        }
+    }
+    // What calls now comes first, then what waits longest.
+    due.sort_by { a, b => if a.loud != b.loud { if a.loud { .Less } else { .Greater } } else { a.since.cmp(b.since) } }
+    coming.sort_by { a, b => a.at.cmp(b.at) }
+    coming.truncate(RING_TOLD)
+    if coming.len() > 0 { look_at = smaller(look_at, coming[0].at) }
+    d.ring.look_at = look_at
+    let was = d.ring_mark()
+    let same = d.ring.due.len() == due.len()
+    if same { for i in 0..due.len() { if d.ring.due[i].key != due[i].key || d.ring.due[i].at != due[i].at || d.ring.due[i].loud != due[i].loud { same = false } } }
+    d.ring.due = move due
+    if !same { d.stale = true }
+    if !same || d.ring.coming != coming { d.ring.news = true }
+    d.ring.coming = move coming
+    if d.ring_mark() != was {
+        // Another card is another question: a press meant for the one before doesn't answer it.
+        d.ring.up_at = d.now
+        d.ring.typed_at = 0
+        d.ring.done = false
+        d.ring.pressed = false
+        d.ring_hush()
+    }
+}
+
+/// Which card is up.
+fn Desk.ring_mark(d: Desk) -> (u64, u64) { if d.ring.due.len() > 0 { (d.ring.due[0].key, d.ring.due[0].since) } else { (0, 0) } }
+
+// Sound
+
+/// Two strokes on a small bell, 24000 samples a second. A stroke is a turning pair of numbers that
+/// gets shorter, so it needs neither a table nor fractions.
+fn ring_bell() -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let all: Vec<i64> = Vec.filled(26_400, 0)
+    // Where a stroke begins, how loud it is, and twice the cosine and once the sine of its step, in 1/65536.
+    for (from_, loud, turn, first) in [(0u64, 9000i64, 128_585i64, 12_714i64), (0, 3000, 121_096, 25_080), (7200, 9000, 126_520, 17_124), (7200, 3000, 113_178, 33_056)] {
+        let a: i64 = 0
+        let b: i64 = loud * first
+        for i in from_..all.len() {
+            all[i] += a / 65536 * smaller(all.len() - i, 2400).to_i64() / 2400
+            let next = turn * b / 65536 - a
+            a = b
+            b = next
+            // It fades, and at the end is gone.
+            if i % 32 == 0 {
+                a -= a / 220
+                b -= b / 220
+            }
+        }
+    }
+    for x in all { out.push_u16_le(std.num.clamp(x, -30000, 30000).to_i16().to_u16()) }
+    out.into_vec()
+}
+
+fn Desk.ring_hush(mut d: Desk) {
+    d.ring.mouth.hush()
+    d.ring.bell_at = d.now
+}
+
+/// Rings while the first card calls. Whoever speaks or is spoken to is not rung over.
+fn Desk.ring_sound(mut d: Desk, env: Env) {
+    let _ = d.ring.mouth.tick(d.now)
+    let c = d.far.call
+    let talks = if c.on { c.saying || c.hear.on } else { !(d.far.voice.phase is .Idle | .Failed) }
+    if d.ring.due.len() == 0 || !d.ring.due[0].loud || talks || env.utc >= d.ring.due[0].since + RING_FOR {
+        if d.ring.mouth.phase == .Speaking { d.ring_hush() }
+        return
+    }
+    if d.powers & FAR_SPEAKER == 0 || d.now < d.ring.bell_at { return }
+    d.ring.mouth.hush()
+    d.ring.mouth.play = ring_bell()
+    d.ring.mouth.play_from = d.now
+    voice_enter(mut d.ring.mouth, .Speaking, d.now)
+    d.ring.bell_at = d.now + RING_BELL_EVERY
+}
+
+/// Added to what a tick wants of the body.
+fn Desk.ring_wants(d: Desk) -> u32 { (if d.ring_calls() { WANT_RING } else { 0 }) | (if d.ring.news { WANT_RINGS } else { 0 }) }
+
+/// Whether something rings at this moment.
+fn Desk.ring_calls(d: Desk) -> bool { d.ring.due.len() > 0 && d.ring.due[0].loud }
+
+/// How long the next tick may wait for this.
+fn Desk.ring_rest(d: Desk, mut least: u64) {
+    let utc = d.env().utc
+    until(mut least, d.ring.look_at, utc)
+    if d.ring.old || d.store.count() != d.ring.read { least = std.num.min(least, 100) }
+    // A body without a speaker rings its bell on ticks.
+    if d.ring_calls() { least = std.num.min(least, if d.powers & FAR_SPEAKER != 0 { larger(less(d.ring.bell_at, d.now), 20) } else { 500 }) }
+}
+
+// Answering
+
+/// Done, or once more in ten minutes. The one place where it is decided.
+fn Desk.ring_answer(mut d: Desk, key: u64, at: u64, done: bool) {
+    let env = d.env()
+    let had = d.ring.mark_of(key)
+    let later = if done { 0 } else { env.utc + RING_LATER }
+    d.ring.learn(RingMark { key, upto: larger(had.upto, at), later, stamp: larger(env.utc, had.stamp + 1), mine: true })
+    d.ring_hush()
+    d.ring_write()
+    let what = ""
+    let widget = ""
+    let val: WVal = .None
+    for l in d.glass.live { for r in l.w.rings { if r.key == key && widget == "" {
+        what = r.what.clone()
+        widget = l.name.clone()
+        val = r.val.clone()
+    } } }
+    if done { if d.live_at(widget) is .Some(i) {
+        let out: Vec<Want> = []
+        d.stir()
+        d.glass.live[i].w.rang(val, at, env, d.store.files, d.glass.plugins, mut out)
+        d.after_event(widget, i, move out)
+    } }
+    d.ring.old = true
+    d.ring_look(d.env())
+    d.stale = true
+    let text = if done { d.settle_word("ring.said.done") } else { d.settle_word("ring.said.later").replace("{time}", d.ring_clock(later)) }
+    d.settle_tell(text.replace("{what}", what))
+}
+
+/// "done", "later" or "rang" from the body: a press on its notification, or that it called while Heme
+/// was closed. A line of `heme_rings` begins with the same number and moment.
+pub fn Desk.ring_told(mut d: Desk, line: str) {
+    if !d.loaded { return }
+    d.sync()
+    d.ring_tick()
+    let w = line.trim().split(" ")
+    // The person was asked whether Heme may call them, and what they said.
+    if w.len() == 1 && (w[0] == "why" || w[0] == "no") {
+        let how = if w[0] == "why" && d.powers & RING_CLOSED == 0 { ".open" } else { "" }
+        d.settle_tell(d.settle_word("ring.${w[0]}$how"))
+        d.toast_until = d.now + 12_000
+        return
+    }
+    if w.len() != 3 { return }
+    let key = std.num.parse_u64(w[1]) ?? 0
+    let at = std.num.parse_u64(w[2]) ?? 0
+    let known = false
+    for l in d.glass.live { for r in l.w.rings { if r.key == key { known = true } } }
+    let utc = d.env().utc
+    // A press can't be about something that is still far ahead.
+    if !known || at > utc + 60_000 { return }
+    // One that was put off rings at another moment than the one it is for.
+    let m = d.ring.mark_of(key)
+    let meant = if m.later != 0 && at >= m.later { m.upto } else { at }
+    if w[0] == "rang" {
+        d.ring.silent.push((key, at))
+        if d.ring.silent.len() > 32 { d.ring.silent.drop_front(1) }
+        d.ring.old = true
+    }
+    else if w[0] == "done" || w[0] == "later" {
+        // It was answered elsewhere already.
+        if meant < m.upto || meant == m.upto && (m.later == 0 || at < m.later) && m.stamp != 0 { return }
+        d.ring_answer(key, meant, w[0] == "done")
+    }
+}
+
+/// For the body: first the words it needs, then a line for each that is due or still to come:
+/// number, moment, the moment on the wall's clock or 0, and the words, with tabs between them.
+pub fn Desk.ring_list(mut d: Desk) -> str {
+    d.ring.news = false
+    let out = "words"
+    for k in ["title", "done", "later", "why", "no"] { out.push("\t${d.settle_word("ring.$k")}") }
+    out.push("\n")
+    for x in d.ring.due { out.push("${x.key}\t${x.since}\t0\t${x.what}\n") }
+    for x in d.ring.coming { out.push("${x.key}\t${x.at}\t${x.local}\t${x.what}\n") }
+    out
+}
+
+const RING_DONE: str = "done|i'm done|i am done|it's done|it is done|i did it|did it|did that|all done|finished|taken|i took it|i took them|i have taken it|i've taken it|okay done|ok done|yes done|تم|انتهيت|أخذته|أخذتها|فعلت"
+const RING_AGAIN: str = "later|in 10 minutes|in ten minutes|10 minutes|ten minutes|ten more minutes|10 more minutes|again later|remind me later|remind me again|remind me again later|remind me in 10 minutes|remind me in ten minutes|snooze|not now|لاحقا|لاحقاً|بعد 10 دقائق|بعد عشر دقائق|ليس الآن|ذكرني لاحقا"
+
+/// Words that were said while a card is up. True when they answered it.
+fn Desk.ring_hears(mut d: Desk, words: str) -> bool {
+    if !d.ring_up() { return false }
+    let said = std.text.join(spoken(words).low, " ")
+    let done = said_as(said, RING_DONE)
+    if !done && !said_as(said, RING_AGAIN) { return false }
+    let (key, at) = (d.ring.due[0].key, d.ring.due[0].at)
+    d.ring_answer(key, at, done)
+    true
+}
+
+// The card
+
+/// Whether the card is what stands in front. What decides about safety goes before it.
+pub fn Desk.ring_up(d: Desk) -> bool { d.ring.due.len() > 0 && !d.asks_person() && d.over != .Card }
+
+/// The time of day, as this person reads it.
+fn Desk.ring_clock(d: Desk, utc: u64) -> str {
+    let t = w_date(w_seconds(utc), d.zone)
+    let mm = "${if t.minute < 10 { "0" } else { "" }}${t.minute}"
+    if d.settle.comfort.clock != 12 { return "${t.hour}:$mm" }
+    "${if t.hour % 12 == 0 { 12 } else { t.hour % 12 }}:$mm ${if t.hour < 12 { "AM" } else { "PM" }}"
+}
+
+/// When it was due, seen from now.
+fn Desk.ring_when(d: Desk, at: u64) -> str {
+    let time = d.ring_clock(at)
+    let day = ring_local(at, d.zone) / RING_DAY
+    let today = ring_local(d.env().utc, d.zone) / RING_DAY
+    if day == today { return time }
+    if day + 1 == today { return "${d.settle_word("ring.yesterday")} $time" }
+    if day + 7 > today { return "${d.settle_word("ring.day.${(day + 4) % 7}")} $time" }
+    let t = w_date(w_seconds(at), d.zone)
+    if moving_is_arabic(d.settle_tongue()) { "${t.day}/${t.month} $time" } else { "${t.day} ${ask_month_name(t.month.to_u64())} $time" }
+}
+
+/// Where the card stands. `each` is how many rows a line of its words takes.
+struct RingPlan { r: Rect, when: str, words: Vec<str>, each: u64, top: u64, more: str, done: Rect, later: Rect }
+
+fn Desk.ring_plan(d: Desk) -> RingPlan {
+    let one = d.ring.due[0].clone()
+    let tiny = d.tiny()
+    let w = if tiny { d.grid.w } else { smaller(less(d.grid.w, 2), 64) }
+    let inside_w = less(w, if tiny { 2 } else { 6 })
+    let room = d.grid.h
+    let tall: u64 = if room >= 24 { 5 } else if room >= 12 { 3 } else { 1 }
+    let more = if d.ring.due.len() > 1 { d.settle_word("ring.more").replace("{n}", "${d.ring.due.len() - 1}") } else { "" }
+    // Large words when there is room for them.
+    let each: u64 = 2
+    let words = wrap(one.what, larger(inside_w / 2, 10))
+    let rest = tall + 5 + (if more != "" { 1 } else { 0 })
+    if tiny || words.len() > 4 || words.len() * 2 + rest > room {
+        each = 1
+        words = wrap(one.what, inside_w)
+    }
+    words.truncate(larger(less(room, rest), 1) / each)
+    let h = smaller(words.len() * each + rest + (if room >= 20 { 1 } else { 0 }), room)
+    if tiny { h = room }
+    let y = (room - h) / 2
+    // What is said and heard meanwhile stays in sight below it.
+    if d.voice_busy() { if d.voice_place() is .Some(v) { if !tiny && v.y >= h { y = smaller(y, v.y - h) } } }
+    let r = Rect { x: (d.grid.w - w) / 2, y, w, h }
+    let when = if one.loud { d.settle_word("ring.now") } else { d.settle_word("ring.missed") }
+    let side: u64 = if tiny { 0 } else { 2 }
+    let half = less(w, 2 * side + 1) / 2
+    let by = less(r.y + r.h, tall + (if tiny { 0 } else { 1 }))
+    let (key_done, key_later) = (Rect { x: r.x + side, y: by, w: half, h: tall }, Rect { x: r.x + side + half + 1, y: by, w: less(w, 2 * side + 1) - half, h: tall })
+    RingPlan { r, when: when.replace("{time}", d.ring_when(one.at)), words: move words, each, top: r.y + (if room >= 20 { 4 } else if tiny { 2 } else { 3 }), more, done: key_done, later: key_later }
+}
+
+fn Desk.draw_ring_card(mut d: Desk, t: Theme) {
+    if !d.ring_up() { return }
+    let p = d.ring_plan()
+    let loud = d.ring.due[0].loud
+    let edge = if loud { t.hot } else { t.warn }
+    let left = p.r.x + (if d.tiny() { 1 } else { 3 })
+    let w = less(p.r.w, if d.tiny() { 2 } else { 6 })
+    if d.tiny() { d.grid.fill(p.r, 32, t.fg, t.panel) } else { d.grid.frame(p.r, d.settle_word("ring.title"), edge, edge, t.panel) }
+    d.grid.text_aligned(left, p.top - 2, w, p.when, .Auto, if loud { t.hot } else { t.warn }, t.panel)
+    for k in 0..p.words.len() {
+        let y = p.top + k * p.each
+        if p.each == 2 { d.grid.headline(Rect { x: left, y, w, h: 2 }, p.words[k], BIG, if base_direction(p.words[k]) == .Rtl { 2 } else { 0 }, t.fg, t.panel) }
+        else { d.grid.text_aligned(left, y, w, p.words[k], .Auto, t.fg, t.panel) }
+    }
+    if p.more != "" { d.grid.text_aligned(left, less(p.done.y, 1), w, p.more, .Auto, t.dim, t.panel) }
+    for (r, label, on) in [(p.done, d.settle_word("ring.done"), d.ring.done), (p.later, d.settle_word("ring.later"), !d.ring.done)] {
+        // Without colours the marks around the words say which one Enter presses.
+        let words = if on { "› $label ‹" } else { label.clone() }
+        let ink = if on { t.panel } else { t.fg }
+        let bg = if on { t.hot } else { t.line }
+        d.grid.fill(r, 32, ink, bg)
+        let n = smaller(columns(words), r.w)
+        let _ = d.grid.text(r.x + (r.w - n) / 2, r.y + r.h / 2, words, ink, bg, n)
+    }
+}
+
+/// A key while the card is up. It takes them all: what is typed doesn't go on behind it.
+fn Desk.ring_key(mut d: Desk, code: u32) {
+    d.stale = true
+    let just = less(d.now, larger(d.ring.up_at, d.ring.typed_at)) < RING_TYPING
+    match code {
+        TAB | LEFT | RIGHT | UP | DOWN => { d.ring.done = !d.ring.done }
+        ENTER | ' ' | ESC => {
+            // Somebody was typing when it came up, and this belongs to that.
+            if just {
+                d.ring.typed_at = d.now
+                return
+            }
+            let (key, at) = (d.ring.due[0].key, d.ring.due[0].at)
+            d.ring_answer(key, at, d.ring.done && code != ESC)
+        }
+        _ => { d.ring.typed_at = d.now }
+    }
+}
+
+/// A finger or the mouse on the card. Answers whether it was for here.
+fn Desk.ring_point(mut d: Desk, kind: u32, x: u64, y: u64) -> bool {
+    let p = d.ring_plan()
+    if !d.ring.pressed && !inside(p.r, x, y) { return false }
+    if kind == 0 { d.ring.pressed = true }
+    else if kind == 2 {
+        // A press that began before the card came was meant for something else.
+        let began = d.ring.pressed
+        d.ring.pressed = false
+        if !began || less(d.now, d.ring.up_at) < FAR_LOOK { return true }
+        let done = inside(p.done, x, y)
+        if !done && !inside(p.later, x, y) { return true }
+        let (key, at) = (d.ring.due[0].key, d.ring.due[0].at)
+        d.ring_answer(key, at, done)
+    }
+    true
+}

@@ -1,0 +1,141 @@
+/// Reminders in the words of people, read on Sunday, 15 June 2025, at 15:06.
+namespace heme
+
+fn rw_env() -> Env { Env { utc: 1_750_000_000_000, zone: 0, device: "", seed: 0 } }
+
+/// What a wish is taken for: the time and the words, or "no: " and why it isn't.
+fn rw_said(words: str) -> str {
+    if ring_cannot(words).0 != "" { return "no: ${ring_cannot(words).0}" }
+    let .Some(m) = make_offline(words, "", []) else { return "nothing" }
+    if !m.source.starts_with("widget reminder") { return m.source[0..m.source.find("\n") ?? 0].clone() }
+    let (fixed, why) = ring_fix(m, rw_env(), false)
+    if why != "" { return "no: $why" }
+    let bad = rg_why(fixed.source)
+    if bad != "" { return bad }
+    if trial(parse_widget(fixed.source) ?? return "not read", rw_env(), [], "") != "" { return "doesn't run" }
+    fixed.say
+}
+
+test "ring words: what people say is set for the time they mean, and said back" {
+    let told = [
+        ("remind me to take my pills every morning at 9", "Reminds you every day at 9:00: Take my pills.")
+        ("remind me to walk the dog every weekday at 6:30", "Reminds you every weekday at 6:30: Walk the dog.")
+        ("every Monday and Thursday at 18:00 remind me to go to the gym", "Reminds you every Monday and Thursday at 18:00: Go to the gym.")
+        ("remind me to take out the bins on mondays, wednesdays and fridays at 7 in the evening", "Reminds you every Monday, Wednesday and Friday at 19:00: Take out the bins.")
+        ("remind me to call mom tomorrow at 7", "Reminds you tomorrow at 7:00: Call mom.")
+        ("remind me tomorrow at 7 to call mom", "Reminds you tomorrow at 7:00: Call mom.")
+        ("remind me to pay the rent on Monday at 10", "Reminds you tomorrow at 10:00: Pay the rent.")
+        ("remind me to pay the rent on Wednesday at 10", "Reminds you on Wednesday at 10:00: Pay the rent.")
+        ("remind me to pay the rent on sunday at 10", "Reminds you on Sunday 22 June at 10:00: Pay the rent.")
+        ("remind me to call the bank in 20 minutes", "Reminds you in 20 minutes, at 15:26: Call the bank.")
+        ("remind me to call the doctor at 5", "Reminds you today at 17:00: Call the doctor.")
+        ("wake me at 7", "Reminds you tomorrow at 7:00: Wake up.")
+        ("wake me up every weekday at 6:30", "Reminds you every weekday at 6:30: Wake up.")
+        ("remind me to take my pills at 8", "Reminds you today at 20:00: Take my pills.")
+        ("remind me to take my pills at 2", "Reminds you tomorrow at 2:00: Take my pills.")
+        ("remind me to take my pills at 8 in the morning", "Reminds you tomorrow at 8:00: Take my pills.")
+        ("remind me to take my pills in the evening at 8", "Reminds you today at 20:00: Take my pills.")
+        ("don't let me forget the pills at 8 am", "Reminds you tomorrow at 8:00: Remember the pills.")
+        ("remind me to take my pills every day at 8 and 20:00", "Reminds you every day at 8:00 and 20:00: Take my pills.")
+        ("remind me to take my pills every day at 8 and 20", "Reminds you every day at 8:00 and 20:00: Take my pills.")
+        ("remind me to call home tonight at 9", "Reminds you today at 21:00: Call home.")
+        ("remind me to feed the cat at noon", "Reminds you tomorrow at 12:00: Feed the cat.")
+        ("remind me to feed the cat today at 14:00", "no: That time is over for today. Say tomorrow, or another time.")
+        ("remind me to renew my passport on 1 september at 9", "Reminds you on Monday 1 September at 9:00: Renew my passport.")
+        ("remind me in 3 days to water the plants", "Reminds you on Wednesday at 15:06: Water the plants.")
+        ("remind me to water the plants in 2 weeks at 9", "Reminds you on Sunday 29 June at 9:00: Water the plants.")
+        ("remind me to bake the bread for 20 minutes at 17:30", "Reminds you today at 17:30: Bake the bread for 20 minutes.")
+        ("remind me to ask when the shop opens in 10 minutes", "Reminds you in 10 minutes, at 15:16: Ask when the shop opens.")
+        ("set an alarm for 6:30", "Reminds you tomorrow at 6:30: Alarm.")
+        ("remind me at half past seven to leave", "Reminds you today at 19:30: Leave.")
+        ("remind me in 20 minutes", "Reminds you in 20 minutes, at 15:26: Reminder.")
+        ("a reminder", "Write what to remember and choose in how many minutes.")
+    ]
+    let wrong = ""
+    for (words, want) in told { if rw_said(words) != want { wrong.push("\n$words\n    ${rw_said(words)}\n    $want") } }
+    assert wrong == ""
+}
+
+test "ring words: what can't be done is said plainly, and nothing is made with a wrong time" {
+    let wrong = ""
+    for (words, part) in [
+        ("remind me to call mom when I leave work", "I can't notice when that happens"), ("remind me to buy milk if I pass the shop", "I can't notice")
+        ("remind me to stretch every 2 hours", "days of the week"), ("remind me to pay the rent every month", "days of the week"), ("remind me to drink twice a day", "days of the week"), ("remind me every other day at 9 to train", "days of the week")
+        ("remind me to call mom", "When shall it ring?"), ("remind me to call mom tomorrow", "When shall it ring?"), ("remind me to train every morning", "When shall it ring?"), ("remind me to call mom next week", "Which day is that?")
+        ("remind me to call mom tomorrow on friday at 9", "When shall it ring?")
+    ] {
+        let said = rw_said(words)
+        if !said.contains(part) { wrong.push("\n$words\n    $said") }
+        for l in ring_cannot(words).1 { if !rw_said(l).starts_with("Reminds you") { wrong.push("\n$words\n    $l\n    ${rw_said(l)}") } }
+        if ring_cannot(words).1.len() == 0 { wrong.push("\n$words offers nothing") }
+    }
+    assert wrong == ""
+    // Other wishes are none of its business.
+    for words in ["a clock", "a timer for 10 minutes", "a birthday reminder", "when is christmas", ""] { assert ring_cannot(words).0 == "" }
+}
+
+test "ring words: the other hour is one press away, and a change keeps the words" {
+    let (m, _) = ring_fix(make_offline("remind me to call the doctor at 5", "", []) ?? return, rw_env(), false)
+    assert ring_changes(m.source) == ["at 5:00", "every day"]
+    for (change, want) in [("at 5:00", "tomorrow at 5:00"), ("every day", "every day at 17:00"), ("every weekday at 9", "every weekday at 9:00"), ("tomorrow", "tomorrow at 17:00"), ("in 1 hour", "in 1 hour, at 16:06"), ("in the morning", "tomorrow at 5:00")] {
+        let .Some(c) = make_offline(change, m.source, []) else { assert change == "was understood"; return }
+        let (f, why) = ring_fix(c, rw_env(), false)
+        assert why == "" && f.source.contains("\"Call the doctor\"") && rg_why(f.source) == ""
+        if f.say != "It now reminds you $want." { assert "$change: ${f.say}" == want }
+    }
+    let (e, _) = ring_fix(make_offline("remind me to train every Monday at 7", "", []) ?? return, rw_env(), true)
+    assert e.say == "Reminds you every Monday at 7:00 AM: Train." && ring_changes(e.source) == ["at 19:00"]
+}
+
+test "ring words: a spoken or typed reminder is kept, rings, and shows when" {
+    let d = fo_desk()
+    fo_type(mut d, "remind me to take my pills every morning at 9\r")
+    assert d.glass.answer[0].text == "Reminds you every day at 9:00: Take my pills." && d.glass.answer[1].text.contains("while Heme is open")
+    assert d.next_now().any({ s => s.say == "at 21:00" })
+    fo_type(mut d, "y")
+    let _ = d.tick(d.now + 300)
+    assert d.ring.coming.len() > 5 && d.ring.coming[0].what == "Take my pills" && d.ring.coming[0].local % RING_DAY == 9 * 3_600_000 && !d.ring_up()
+    let seen = d.ft_screen()
+    assert seen.contains("Take my pills") && seen.contains("every day")
+    // What can't be done makes nothing, and says what would.
+    let e = fo_desk()
+    fo_type(mut e, "remind me to call mom when I leave work\r")
+    assert e.glass.draft is .None && e.glass.answer[0].text.contains("can't notice") && e.glass.next_up.all.len() == 2
+}
+
+/// Every widget of the catalogue that rings, with the moments its own words give.
+test "ring words: the timers and the medicine ring" {
+    let d = rg_desk(0)
+    for (name, state) in [("timer", "{\"started\": ${rg_sec(0)}, \"used\": 280, \"running\": true}"), ("kids-timer", "{\"until\": ${rg_sec(21)}, \"whole\": 60, \"told\": false}"), ("medicine", "{\"items\": [{\"name\": \"Drops\", \"at\": 907, \"day\": 0, \"took\": \"\", \"free\": 0}]}")] {
+        d.store.write(d.time(), "you", "state/$name", state)
+        d.store.write(d.time(), "you", "widgets/$name", catalogue_source(name))
+    }
+    let _ = d.tick(1200)
+    // Yesterday's drops were missed, and that says nothing about today.
+    assert d.ring.due.len() == 1 && d.ring.due[0].what == "Time for Drops"
+    let _ = d.rg_until(3000)
+    d.key(TAB, 0)
+    d.key(ENTER, 0)
+    assert !d.ring_up() && d.st_file("state/medicine").contains("\"day\":0")
+    let _ = d.rg_until(22_000)
+    let names = d.ring.due.map({ x => x.what.clone() })
+    assert names.len() == 3 && names.contains("Timer: time is up") && names.contains("Time for Drops") && names.contains("Time is up. Well done!")
+    for k in 0u64..3 {
+        let _ = d.rg_until(24_000 + k * 2000)
+        d.key(TAB, 0)
+        d.key(ENTER, 0)
+    }
+    assert !d.ring_up()
+    assert d.st_file("state/timer").contains("\"running\": false") && d.st_file("state/kids-timer").contains("\"told\": true") && !d.st_file("state/medicine").contains("\"day\":0")
+}
+
+test "ring words: a state from before still opens" {
+    for (name, state) in [("reminder", "{\"items\": [{\"what\": \"Tea\", \"at\": ${rg_sec(500)}, \"after\": 600, \"by\": -1, \"rung\": false}, {\"what\": \"Old\", \"at\": 5, \"after\": 5, \"by\": -1, \"rung\": true}, {\"what\": \"New\", \"at\": 0, \"after\": -1, \"by\": 480, \"rung\": false}], \"delay\": 10}"), ("medicine", "{\"items\": [{\"name\": \"Drops\", \"at\": 1200, \"day\": 739782, \"took\": \"8:00\", \"rung\": 739782}], \"editing\": false}")] {
+        let w = parse_widget(catalogue_source(name)) ?? return
+        assert trial(move w, rw_env(), [], state) == ""
+        let v = parse_widget(catalogue_source(name)) ?? return
+        v.set_state(state)
+        let _ = v.look_rings(rw_env())
+        assert v.rings.len() == 1 && v.fault == ""
+    }
+}

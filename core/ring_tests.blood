@@ -1,0 +1,336 @@
+/// What rings, when, and who hears that it was answered. The clock of these tests starts on Sunday,
+/// 15 June 2025, at 15:06:40.
+namespace heme
+
+const RG_WALL: u64 = 1_750_000_000_000
+const RG_DAY: u64 = 86_400_000
+const RG_CELL: str = "widget calls
+about Calls
+size 30 8
+keep items = []
+keep done = 0
+
+show
+  text len(items)
+
+rings [(what: r.what, at: r.at, time: r.time, days: r.days, from: r.from, i: i) for r, i in items] -> over
+
+on over(ring)
+  done += 1
+  if ring.at != none
+    drop ring.i from items
+"
+
+fn rg_why(src: str) -> str {
+    try {
+        let _ = parse_widget(src)?
+        ""
+    } catch { Mistake { line, why } => "$line $why" }
+}
+
+/// Puts the widget on this device with these records, as another device or an earlier day left them.
+fn Desk.rg_set(mut d: Desk, items: str) {
+    d.store.write(d.time(), "you", "state/calls", "{\"items\": $items}")
+    d.store.write(d.time(), "you", "widgets/calls", RG_CELL)
+    let _ = d.tick(d.now + 200)
+}
+
+fn rg_desk(powers: u32) -> Desk {
+    let d = ft_desk("Linux test", 100, 30, powers, 3)
+    d.settle.moving.eager = false
+    let _ = d.tick(1000)
+    d
+}
+
+/// Goes to this many ms after the start, as a body does that looks 20 times a second.
+fn Desk.rg_until(mut d: Desk, after: u64) -> u32 {
+    let last: u32 = 0
+    while d.now < 1000 + after {
+        last = d.tick(smaller(d.now + 50, 1000 + after))
+        if last & WANT_PLAY != 0 { while d.sound_out() is .Some(_) {} }
+    }
+    last
+}
+
+fn rg_sec(after: u64) -> u64 { RG_WALL / 1000 + after }
+
+test "rings: the line is checked before it ever runs" {
+    let head = "widget a\nkeep until = 5\nlet soon = until + 1\nshow\n  text 1\n"
+    assert rg_why("${head}rings [(what: \"Tea\", at: soon)]") == ""
+    assert rg_why("${head}rings [(what: \"Tea\", at: soon)] -> over\non over(r)\n  until = 0") == ""
+    for bad in ["now", "today.hour", "random(4)", "clock(\"HH\")"] { assert rg_why("${head}rings [(what: \"Tea\", at: $bad)]").contains("rings is worked out from the keeps alone") }
+    assert rg_why("widget a\nlet later = now + 5\nlet x = later\nshow\n  text 1\nrings [(what: \"Tea\", at: x)]").contains("can't use now")
+    assert rg_why("${head}rings [] -> over").contains("there is no on over")
+    assert rg_why("${head}rings [] -> over\non over\n  until = 0").contains("takes one value")
+    assert rg_why("${head}rings []\nrings []").contains("already a rings")
+    assert rg_why("plugin a\nrings []").contains("a plugin is not drawn")
+}
+
+fn rg_rings(list: str) -> (str, str) {
+    let read: Option<Widget> = try { .Some(parse_widget("widget a\nkeep k = 1\nshow\n  text 1\nrings $list")?) } catch { Mistake { line: _, why: _ } => .None }
+    let .Some(w) = move read else { return ("", "not read") }
+    let _ = w.look_rings(Env { utc: RG_WALL, zone: 0, device: "", seed: 0 })
+    let out = ""
+    for r in w.rings { out.push("${r.what}|${r.at}|${r.time}|${r.days}|${r.from_};") }
+    (out, w.fault.clone())
+}
+
+test "rings: records are read carefully" {
+    assert rg_rings("[(what: \"Tea\", at: 70.5), (what: \"Pills\", time: 540, days: [1, 2], from: 9)]").0 == "Tea|70|0|0|0;Pills|0|540|6|9;"
+    // Without days it is every day, without a moment it isn't set, without words it has the name.
+    assert rg_rings("[(time: 0), (what: \"x\"), (what: \"y\", at: 0), (what: \"z\", time: 5, days: [])]").0 == "a|0|0|127|0;"
+    assert rg_rings("[(what: \"a\\n\\tb   \u{202E}c\u{200B}\", at: 5)]").0 == "a b c|5|0|0|0;"
+    assert rg_rings("[(what: \"${"long ".repeat(200)}\", at: 5)]").0.len() < 190
+    for (list, why) in [("5", "this is a number"), ("[5]", "one in the list is a number"), ("[(what: \"a\", at: \"soon\")]", "at must be a number"), ("[(time: 1440)]", "0 to 1439"), ("[(time: 5, days: [7])]", "0 for Sunday"), ("[(at: i) for i in range(70)]", "are the most")] {
+        let (all, fault) = rg_rings(list)
+        assert all == ""
+        if !fault.contains(why) { assert "$list: $fault" == why }
+    }
+}
+
+test "rings: weekdays, the zone and the first day are kept" {
+    let at = 1_750_000_000_000u64
+    let day = at / RG_DAY
+    // 9:00 on Monday and Thursday, two hours east.
+    let r = Ring { key: 1, what: "x", at: 0, time: 540, day: 0, days: 2 | 16, from_: 0, val: .None }
+    assert r.last(at, 120) == .Some((day - 3) * RG_DAY + 7 * 3_600_000)
+    let n = r.next(at, 120)
+    assert n.len() == 4 && n[0] == (day + 1) * RG_DAY + 7 * 3_600_000 && n[1] == (day + 4) * RG_DAY + 7 * 3_600_000
+    // West of there it is still the day before: 23:30 there is 4:30 here.
+    let w = Ring { key: 1, what: "x", at: 0, time: 1410, day: 0, days: 1, from_: 0, val: .None }
+    assert w.next(at, 0 - 300)[0] == (day + 1) * RG_DAY + 4 * 3_600_000 + 1_800_000
+    assert w.last((day + 1) * RG_DAY + 5 * 3_600_000, 0 - 300) == .Some((day + 1) * RG_DAY + 4 * 3_600_000 + 1_800_000)
+    // Nothing before it began, also when that is far ahead.
+    let late = Ring { key: 1, what: "x", at: 0, time: 540, day: 0, days: 127, from_: at / 1000 + 30 * 86400, val: .None }
+    assert late.last(at, 0) is .None && late.next(at, 0)[0] == (day + 31) * RG_DAY + 9 * 3_600_000
+    // Every moment that was ahead is behind once it came, on the very millisecond.
+    for t in r.next(at, 120) { assert r.last(t, 120) == .Some(t) && r.last(t - 1, 120) != .Some(t) && r.next(t - 1, 120)[0] == t }
+}
+
+test "rings: one that is due comes up over everything, sounds for a minute, and is then missed" {
+    let d = rg_desk(FAR_SPEAKER)
+    d.rg_set("[{\"what\": \"Call the doctor\", \"at\": ${rg_sec(10)}}]")
+    assert d.rg_until(9_900) & (WANT_RING | WANT_PLAY) == 0 && !d.ring_up()
+    assert d.rest() <= 100
+    d.over = .Launcher
+    let w = d.rg_until(10_050)
+    assert w & WANT_RING != 0 && w & WANT_PLAY != 0 && d.ring_up()
+    let seen = d.ft_screen()
+    for x in ["Call the doctor", "Now, 15:06", "done", "› in 10 minutes ‹"] { if !seen.contains(x) { assert seen == x } }
+    // It rings again and again, and stops after a minute.
+    let w2 = d.rg_until(40_100)
+    assert w2 & WANT_RING != 0
+    assert d.rg_until(70_100) & (WANT_RING | WANT_PLAY) == 0
+    assert d.ring_up() && d.ft_screen().contains("You missed this. It was for 15:06")
+    // It waits as long as it takes, and lets the device sleep meanwhile.
+    d.over = .None
+    let _ = d.rg_until(80_000)
+    assert d.ring_up() && d.rest() > 1000
+}
+
+test "rings: only a press that is meant for it answers it, and nothing destructive has the focus" {
+    let d = rg_desk(0)
+    d.rg_set("[{\"what\": \"Tea\", \"at\": ${rg_sec(10)}}, {\"what\": \"Cake\", \"at\": ${rg_sec(1000)}}]")
+    let _ = d.rg_until(9_950)
+    // A finger that is down already, and somebody who writes and presses Enter.
+    d.point(0, 50, 15)
+    let _ = d.rg_until(10_050)
+    assert d.ring_up()
+    let p = d.ring_plan()
+    d.point(2, p.done.x + 1, p.done.y)
+    d.key('a', 0)
+    d.key(ENTER, 0)
+    d.key(' ', 0)
+    assert d.ring_up() && d.glass.line == ""
+    let _ = d.rg_until(10_500)
+    d.point(0, p.done.x + 1, p.done.y)
+    d.point(2, p.done.x + 1, p.done.y)
+    assert d.ring_up()
+    let _ = d.rg_until(12_000)
+    // Enter puts it off, and what the widget keeps stays as it is.
+    d.key(ENTER, 0)
+    assert !d.ring_up() && d.toast.contains("rings again at 15:16") && d.ring.coming.len() == 2 && d.ring.coming[0].what == "Tea"
+    assert d.st_file("state/calls").contains("Tea")
+    // Ten minutes later it is there once more, and done is done.
+    let _ = d.rg_until(612_050)
+    assert d.ring_up() && d.ring_calls()
+    let _ = d.rg_until(614_000)
+    d.key(TAB, 0)
+    d.key(ENTER, 0)
+    assert !d.ring_up() && d.toast == "Done: Tea"
+    let _ = d.rg_until(615_000)
+    let state = d.st_file("state/calls")
+    assert !state.contains("Tea") && state.contains("Cake") && state.contains("\"done\": 1")
+    let _ = d.rg_until(700_000)
+    assert !d.ring_up()
+}
+
+test "rings: what repeats rings again the next day, and a missed one doesn't pile up" {
+    let d = rg_desk(0)
+    d.rg_set("[{\"what\": \"Pills\", \"time\": 907}]")
+    // Another device made it long ago, and nobody answered at 15:07 yesterday.
+    assert d.ring_up() && !d.ring_calls() && d.ft_screen().contains("It was for yesterday, 15:07")
+    let _ = d.rg_until(5_000)
+    d.key(TAB, 0)
+    d.key(ENTER, 0)
+    assert !d.ring_up()
+    // 15:07 is 20 seconds after the start.
+    let _ = d.rg_until(20_050)
+    assert d.ring_calls() && d.ring.due.len() == 1
+    let _ = d.rg_until(22_000)
+    d.key(TAB, 0)
+    d.key(ENTER, 0)
+    assert !d.ring_up() && d.ring.coming[0].at == RG_WALL + 20_000 + RG_DAY
+    // Three days later without a look in between there is one card, for today.
+    let _ = d.tick(1000 + 20_000 + 3 * RG_DAY + 30)
+    assert d.ring.due.len() == 1 && d.ring_calls() && d.ring.due[0].at == RG_WALL + 20_000 + 3 * RG_DAY
+}
+
+test "rings: what is set here for every day begins now, and a draft never rings" {
+    let d = rg_desk(0)
+    let src = "widget calls\nsize 30 8\nkeep items = [(what: \"Pills\", time: 540)]\nkeep more = false\nshow\n  button \"more\" -> more\nrings [(what: r.what, time: r.time) for r in items]\non more\n  add (what: \"Drops\", time: 600) to items\n"
+    assert d.propose(Made { path: "", source: src, say: "" }, "", "a test") == ""
+    let _ = d.tick(2000)
+    assert d.draft_rows(60).any({ r => r.text.contains("It can ring") })
+    assert !d.ring_up() && d.ring.coming.len() == 0
+    d.key('y', 0)
+    let _ = d.tick(2100)
+    // 9:00 of today is over, and nobody missed it.
+    assert !d.ring_up() && d.ring.coming.len() == RING_AHEAD - 1 && d.ring.news
+    d.focus_on("calls")
+    d.key(ENTER, 0)
+    let _ = d.tick(2300)
+    assert d.st_file("state/calls").contains("Drops") && !d.ring_up() && d.ring.coming[1].what == "Drops"
+    // Taken off the glass it still rings, deleted it doesn't.
+    d.glass.spots = []
+    let _ = d.tick(1000 + 19 * 3_600_000)
+    assert d.ring_up() && d.ring.due.len() == 2
+    d.store.record(d.time(), "you", .Remove, "widgets/calls", .None, "")
+    let _ = d.tick(1000 + 19 * 3_600_000 + 200)
+    assert !d.ring_up() && d.ring.coming.len() == 0
+}
+
+test "rings: a start shows what was missed, and going back in time doesn't ring it all again" {
+    let d = rg_desk(0)
+    d.rg_set("[{\"what\": \"Tea\", \"at\": ${rg_sec(10)}}, {\"what\": \"Cake\", \"at\": ${rg_sec(12)}}]")
+    let before = d.store.count()
+    let _ = d.rg_until(14_000)
+    d.key(TAB, 0)
+    d.key(ENTER, 0)
+    let _ = d.rg_until(15_000)
+    assert d.ring.due.len() == 1 && d.ring.due[0].what == "Cake"
+    // The next start of this device, a day later.
+    let kept = pack_kept(d.store, d.link.save(), d.link.name, [])
+    let e = Desk.new(100, 30, RG_WALL + RG_DAY, "Linux test")
+    let _ = e.load(kept.view_of(), false)
+    let _ = e.tick(1000)
+    let _ = e.tick(1200)
+    assert e.ring.due.len() == 1 && !e.ring_calls() && e.ft_screen().contains("yesterday, 15:06")
+    let _ = d.store.rewind(before, d.time(), "you")
+    let _ = d.rg_until(16_000)
+    assert d.st_file("state/calls").contains("Tea") && d.ring.due.len() == 1 && d.ring.due[0].what == "Cake"
+}
+
+test "rings: every awake device of a circle rings, and an answer on one is an answer on all" {
+    let t = ft_two(FAR_SPEAKER)
+    t.phone.rg_set("[{\"what\": \"Pills\", \"at\": ${t.phone.time() / 1000 + 5}}, {\"what\": \"Drops\", \"at\": ${t.phone.time() / 1000 + 5}}]")
+    t.run(7000)
+    assert t.phone.ring_calls() && t.pc.ring_calls() && t.phone.ring.due.len() == 2 && t.pc.ring.due.len() == 2 && t.played > 0
+    let first = t.pc.ring.due[0].what.clone()
+    t.pc.key(TAB, 0)
+    t.pc.key(ENTER, 0)
+    t.run(2000)
+    assert t.phone.ring.due.len() == 1 && t.phone.ring.due[0].what != first && t.pc.ring.due.len() == 1
+    // Later here is later there, and the other one may still say done.
+    t.phone.key(ENTER, 0)
+    t.run(1000)
+    assert !t.phone.ring_up() && !t.pc.ring_up() && t.pc.ring.coming.len() == 1
+    t.run(600_000)
+    assert t.phone.ring_calls() && t.pc.ring_calls()
+    t.phone.key(TAB, 0)
+    t.phone.key(ENTER, 0)
+    t.run(1000)
+    assert !t.phone.ring_up() && !t.pc.ring_up() && t.pc.ring.coming.len() == 0
+    // Two that answer never change the same file.
+    for f in t.pc.store.files { assert !f.path.contains(".from-") }
+}
+
+test "rings: a body is told the coming moments and says what was pressed" {
+    let d = rg_desk(RING_CLOSED)
+    // The desk's clock is local time.
+    d.zone = 120
+    d.wall += 7_200_000
+    d.rg_set("[{\"what\": \"Tea\", \"at\": ${rg_sec(10)}}, {\"what\": \"Pills\", \"time\": 540, \"days\": [1]}]")
+    let list = d.ring_list()
+    let rows = list.trim().split("\n")
+    assert rows.len() == 5 && rows[0].starts_with("words\tReminder\tdone\tin 10 minutes\t")
+    // The missed one of last Monday first, then what comes.
+    assert rows[1].ends_with("\t0\tPills") && rows[2].ends_with("\t${RG_WALL + 10_000}\t0\tTea") && rows[3].ends_with("\t${RG_WALL / RG_DAY * RG_DAY + RG_DAY + 9 * 3_600_000}\tPills")
+    assert !d.ring.news
+    let tea = rows[2].split("\t")[0].clone()
+    // Far too early, a stranger, or nonsense changes nothing.
+    for bad in ["done $tea ${RG_WALL + 400_000}", "done 5 ${RG_WALL + 10_000}", "done", "", "done x y", "dance $tea ${RG_WALL + 10_000}"] { d.ring_told(bad) }
+    assert d.ring.marks.len() == 0
+    // The system called, so the card comes up in silence.
+    let _ = d.rg_until(10_500)
+    d.ring_told("rang $tea ${RG_WALL + 10_000}")
+    let _ = d.rg_until(10_600)
+    assert d.ring.due.len() == 2 && !d.ring_calls() && d.ring.news
+    d.ring_told("later $tea ${RG_WALL + 10_000}")
+    assert d.ring.due.len() == 1 && d.ring.coming.any({ x => x.what == "Tea" && x.at > RG_WALL + 600_000 })
+    // Pressed twice, or on two notifications, it counts once.
+    d.ring_told("done $tea ${RG_WALL + 10_000}")
+    assert d.ring.coming.any({ x => x.what == "Tea" })
+    let again = d.ring.mark_of(std.num.parse_u64(tea) ?? 0).later
+    let _ = d.tick(1000 + again - RG_WALL + 100)
+    d.ring_told("done $tea $again")
+    assert !d.ring.due.any({ x => x.what == "Tea" }) && !d.ring.coming.any({ x => x.what == "Tea" }) && !d.st_file("state/calls").contains("Tea")
+    d.ring_told("no")
+    assert d.toast.contains("only while Heme is open")
+}
+
+test "rings: words answer the card, in both languages, and stop only makes it quiet" {
+    for (words, up) in [("done", false), ("I did it.", false), ("in 10 minutes", false), ("later", false), ("تم", false), ("what is the weather", true)] {
+        let d = rg_desk(0)
+        d.rg_set("[{\"what\": \"Tea\", \"at\": ${rg_sec(10)}}]")
+        let _ = d.rg_until(11_000)
+        if d.ring_hears(words) == up { assert "$words $up" == "" }
+        assert d.ring_up() == up
+    }
+    let d = rg_desk(FAR_SPEAKER)
+    d.rg_set("[{\"what\": \"اتصل بالطبيب\", \"at\": ${rg_sec(10)}}]")
+    d.store.write(d.time(), "you", "system/language", "ar")
+    let _ = d.rg_until(11_000)
+    assert d.ring_list().contains("\tتم\tبعد 10 دقائق") && d.ring_calls()
+    d.stop_all()
+    let _ = d.rg_until(11_200)
+    assert d.ring_up() && !d.ring_calls()
+}
+
+test "rings: the card fits every screen, and its buttons are where a finger finds them" {
+    for (w, h) in [(18u64, 9u64), (26, 12), (44, 40), (40, 14), (80, 24), (200, 60)] {
+        let d = ft_desk("Linux test", w, h, 0, 3)
+        d.settle.moving.eager = false
+        let _ = d.tick(1000)
+        d.rg_set("[{\"what\": \"Take the bread out of the oven before it is too dark, and then call the doctor about the results of last week\", \"at\": ${rg_sec(2)}}, {\"what\": \"Tea\", \"at\": ${rg_sec(2)}}]")
+        let _ = d.rg_until(4_000)
+        let p = d.ring_plan()
+        assert p.words.len() > 0 && p.top + p.words.len() * p.each <= p.done.y
+        for r in [p.r, p.done, p.later] { assert r.w > 0 && r.h > 0 && r.x + r.w <= w && r.y + r.h <= h }
+        assert p.done.x + p.done.w <= p.later.x && d.ft_screen().contains("done") && d.ft_screen().contains("and 1 more")
+        d.point(0, p.done.x + p.done.w - 1, p.done.y + p.done.h - 1)
+        d.point(2, p.done.x + p.done.w - 1, p.done.y + p.done.h - 1)
+        assert d.ring.due.len() == 1
+    }
+}
+
+test "rings: a Heme that sleeps rings as early as one that never does" {
+    let d = rg_desk(0)
+    d.rg_set("[{\"what\": \"Tea\", \"at\": ${rg_sec(95)}}]")
+    let ticks: u64 = 0
+    while !d.ring_up() {
+        let _ = d.tick(d.now + d.rest())
+        ticks += 1
+    }
+    assert d.time() == RG_WALL + 95_000 && ticks < 220
+}

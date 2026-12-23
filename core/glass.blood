@@ -459,6 +459,8 @@ pub fn rights_rows(w: Widget, plugins: Vec<Widget>, changing: bool, before: Vec<
         for p in plugins { if p.name == u { there = true } }
         if !there { out.push(Line { text: "uses the plugin $u, which isn't here", tone: 4 }) }
     }
+    // No right, but nobody should be surprised by it.
+    if w.can_ring() { out.push(Line { text: "It can ring: a large card and a sound when its time comes.", tone: 1 }) }
     if ns.len() == 0 { out.push(Line { text: "It can't see or change anything else.", tone: 1 }) }
     out
 }
@@ -838,6 +840,7 @@ fn trial(move w: Widget, env: Env, plugins: Vec<Widget>, state: str) -> str {
     let none: Vec<File> = []
     let out: Vec<Want> = []
     let _ = w.tick(env, none, plugins, mut out)
+    let _ = w.look_rings(env)
     if w.fault != "" { return w.fault.clone() }
     let more: Vec<Want> = []
     for x in out { if x is .Get { key, .. } { w.got(key, 0, WAITS, env, none, plugins, mut more) } }
@@ -849,8 +852,11 @@ fn trial(move w: Widget, env: Env, plugins: Vec<Widget>, state: str) -> str {
 
 /// Tries something that was made and shows it as a draft. Answers what is wrong with it, or "".
 /// `target` is the widget being changed, or "".
-pub fn Desk.propose(mut d: Desk, m: Made, target: str, words: str) -> str {
+pub fn Desk.propose(mut d: Desk, made: Made, target: str, words: str) -> str {
     d.sync()
+    // Whoever made it knew no clock.
+    let (m, wrong) = d.ring_fixed(made)
+    if wrong != "" { return wrong }
     let now_source = d.source_of(target)
     let line: u64 = 0
     let bad = ""
@@ -977,6 +983,8 @@ fn Desk.draft_asks(d: Desk) -> bool {
     m.live.w.plugin || m.live.w.uses.len() > 0 || reach_of(m.live.w, d.glass.plugins).len() > 0
 }
 
+fn Desk.draft_rings(d: Desk) -> bool { if d.glass.draft is .Some(m) { m.live.w.can_ring() } else { false } }
+
 /// Keeps the draft. This is the only place where a made widget gets its rights.
 pub fn Desk.keep_draft(mut d: Desk) {
     if d.draft_asks() && d.only_here() { return }
@@ -1016,6 +1024,8 @@ pub fn Desk.keep_draft(mut d: Desk) {
         }
     }
     d.sync()
+    // It is made here and now, so what it calls for every day begins now.
+    if d.live_at(name) is .Some(i) { d.glass.live[i].w.rings_own = true }
     d.settle_did(if m.live.w.plugin { "plugin" } else { "keep" })
     d.glass.answer = []
     d.undoing_from(began)
@@ -1240,6 +1250,11 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
         d.glass.answer = [Line { text: "This reminder is set already. Press × beside it, and say the new one: remind me to…", tone: 6 }]
         return
     }
+    // A reminder that would ring at the wrong time is worse than none, also when an AI makes it.
+    if target == "" && ring_cannot(words).0 != "" {
+        d.cannot(words, target)
+        return
+    }
     let made = make_partly(words, now, d.store.files, mut left)
     if made is .None && target == "" { made = engine_made(words, d.store.files) }
     // Only the person knows the day.
@@ -1255,7 +1270,8 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
     }
     let fault = d.propose(m, target, words)
     if fault != "" { d.glass.answer = [Line { text: "That didn't work. $fault", tone: 4 }] }
-    else if left.len() > 0 { d.glass.answer.push(Line { text: "I don't know ${quoted_words(left)}, so I left that out.", tone: 6 }) }
+    else if d.powers & RING_CLOSED == 0 && target == "" && d.draft_rings() { d.glass.answer.push(Line { text: d.settle_word("ring.open"), tone: 1 }) }
+    if fault == "" && left.len() > 0 { d.glass.answer.push(Line { text: "I don't know ${quoted_words(left)}, so I left that out.", tone: 6 }) }
 }
 
 /// Asks a model for a widget. False when there is none.
