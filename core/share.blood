@@ -71,6 +71,9 @@ pub fn share_in(line: str) -> str {
     ""
 }
 
+/// A state that this device and those in `with_` had at the same time, and the change that made it.
+struct ShareMet { dot: LinkDot, text: str, with_: Vec<u64> }
+
 /// One shared thing on this device.
 pub struct Share {
     id: str, secret: [u8; 32], hub: str
@@ -98,6 +101,9 @@ pub struct Share {
     past: Vec<[u8; 32]>
     /// Since when another device of this person holds something the room doesn't, or 0, and what that is.
     lag: u64, came: str
+    /// What was last the same as on each other device. Two people's changes grew from the newest of these that
+    /// both of them knew, and not from what one person's own devices agreed on while the other was away.
+    met: Vec<ShareMet>
 }
 
 fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]) -> Share {
@@ -108,7 +114,7 @@ fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]
     let room = link_key(l.root, "room", [])
     Share {
         id: share_id(secret), secret, hub: hub.clone(), name: "", with_: "", owner, phase: 0, born: 0, ended: 0, ended_by: ""
-        link: move l, store: Store.new(), room, door: 0, asked: 0, fresh: !owner, base: "", seen: "", mine: NO_KEY, refused: NO_KEY, news: false, past: [], lag: 0, came: ""
+        link: move l, store: Store.new(), room, door: 0, asked: 0, fresh: !owner, base: "", seen: "", mine: NO_KEY, refused: NO_KEY, news: false, past: [], lag: 0, came: "", met: []
     }
 }
 
@@ -153,6 +159,8 @@ fn Share.tidy(mut s: Share, wall: u64) {
 
 /// Whether another device that is here holds exactly what this one holds, and that is a whole shared thing.
 pub fn Share.agrees(s: Share) -> bool {
+    // What this device itself hasn't looked at yet isn't in its marks.
+    if s.link.files.seen != s.store.log.len() { return false }
     if !s.has("about") || s.link.files.wants.len() + s.link.files.flights.len() > 0 { return false }
     for m in s.link.mates {
         if !m.here || !m.on { continue }
@@ -163,11 +171,52 @@ pub fn Share.agrees(s: Share) -> bool {
     false
 }
 
-/// Texts of this device that lost to a change made apart, to be merged in.
-fn Share.lost(mut s: Share, path: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let all = std.mem.replace(mut s.link.files.aside, [])
-    for f in all { if f.path == path { out.push(f.text.clone()) } else { s.link.files.aside.push(f.clone()) } }
+/// Notes with whom this device agrees on the state now. True when that is new.
+fn Share.meet(mut s: Share) -> bool {
+    if s.link.files.seen != s.store.log.len() { return false }
+    let dot = LinkDot { dev: 0, count: 0 }
+    if s.link.files.index.get_view("state") is .Some(e) { dot = e.v.dot }
+    if dot.count == 0 { return false }
+    let part = link_part_of("state")
+    let with_: Vec<u64> = []
+    for m in s.link.mates { if m.here && m.on && m.marks[part] == s.link.files.marks[part] { with_.push(m.dev) } }
+    if with_.len() == 0 { return false }
+    for x in s.met {
+        if x.dot != dot { continue }
+        let all = true
+        for dev in with_ { if !x.with_.contains(dev) { all = false } }
+        if all { return false }
+    }
+    let next: Vec<ShareMet> = []
+    for x in s.met {
+        let left: Vec<u64> = []
+        for dev in x.with_ { if !with_.contains(dev) { left.push(dev) } }
+        if x.dot == dot { for dev in left { if with_.len() < 64 { with_.push(dev) } } }
+        else if left.len() > 0 { next.push(ShareMet { dot: x.dot, text: x.text.clone(), with_: move left }) }
+    }
+    if next.len() >= 8 { let _ = next.remove(0) ?? ShareMet { dot, text: "", with_: [] } }
+    next.push(ShareMet { dot, text: s.text("state"), with_: move with_ })
+    s.met = move next
+    true
+}
+
+/// States that lost to a change made apart, each merged into `now_`, which holds what won.
+fn Share.regain(mut s: Share, now_: str) -> str {
+    let out = now_.clone()
+    for x in std.mem.replace(mut s.link.files.aside, []) {
+        // Of two texts for how it works, the one that won is offered, and the other is still in its own widget.
+        if x.path != "state" { continue }
+        let from_: Option<str> = .None
+        let at: u64 = 0
+        for m in s.met {
+            if link_covers(x.mine, m.dot) && link_covers(x.theirs, m.dot) && m.dot.count >= at {
+                from_ = .Some(m.text.clone())
+                at = m.dot.count
+            }
+        }
+        // With nothing that both are known to have had, nothing counts as taken out.
+        out = if move from_ is .Some(base) { share_merge(base, x.text, out) } else { share_add("", x.text, out) }
+    }
     out
 }
 
@@ -359,6 +408,12 @@ pub fn Shares.seed(mut h: Shares, mut from_: Link) {
     for i in 0..h.all.len() { h.all[i].link.set_seed(from_.draw()) }
 }
 
+/// Before a save: a change that the small circles haven't noticed yet would be kept as an old one, and after
+/// a restart nobody would hear of it.
+pub fn Shares.notice(mut h: Shares, wall: u64) { for i in 0..h.all.len() { h.all[i].notice(wall) } }
+
+fn Share.notice(mut s: Share, wall: u64) { s.link.notice(s.store, wall) }
+
 /// What must survive a restart. It holds the keys of the shared things, so it is as secret as they are.
 pub fn Shares.save(h: Shares) -> Vec<u8> {
     let b = std.bytes.Bytes.new()
@@ -380,6 +435,14 @@ pub fn Shares.save(h: Shares) -> Vec<u8> {
         b.push_bytes(s.refused)
         b.push_byte(s.past.len().to_u8())
         for p in s.past { b.push_bytes(p) }
+        b.push_byte(s.met.len().to_u8())
+        for m in s.met {
+            b.push_u64_le(m.dot.dev)
+            b.push_u64_le(m.dot.count)
+            put_text(mut b, m.text)
+            b.push_byte(m.with_.len().to_u8())
+            for dev in m.with_ { b.push_u64_le(dev) }
+        }
         let link = s.link.save()
         b.push_u32_le(link.len().to_u32())
         b.push_bytes(link)
@@ -418,6 +481,14 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
         let refused = link_get_key(mut r)?
         let past: Vec<[u8; 32]> = []
         for _ in 0..r.u8()?.to_u64() { past.push(link_get_key(mut r)?) }
+        let met: Vec<ShareMet> = []
+        for _ in 0..r.u8()?.to_u64() {
+            let dot = LinkDot { dev: r.u64_le()?, count: r.u64_le()? }
+            let text = get_text(mut r)?
+            let with_: Vec<u64> = []
+            for _ in 0..r.u8()?.to_u64() { with_.push(r.u64_le()?) }
+            met.push(ShareMet { dot, text, with_: move with_ })
+        }
         let size = r.u32_le()?.to_u64()
         let link = load_link(r.take(size)?)?
         if !link.inside || phase > 2 { return .None }
@@ -435,7 +506,7 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
         let room = link_key(link.root, "room", [])
         h.all.push(Share {
             id: share_id(secret), secret, hub, name, with_, owner: flags & 1 != 0, phase, born, ended, ended_by
-            link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true, past, lag: 0, came: ""
+            link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true, past, lag: 0, came: "", met
         })
     }
     .Some(h)

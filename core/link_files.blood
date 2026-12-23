@@ -31,6 +31,9 @@ struct LinkFlight {
     bytes: Vec<u8>, got: Vec<bool>, left: u64, next: u64, asked: u64
 }
 
+/// A text that lost to a change made apart, with what either side knew when it was made.
+pub struct LinkLost { path: str, text: str, mine: Vec<LinkDot>, theirs: Vec<LinkDot> }
+
 pub struct LinkFiles {
     index: Map<str, LinkEntry>
     /// One number for each sixteenth of the files, equal on two devices that agree on it.
@@ -42,7 +45,7 @@ pub struct LinkFiles {
     wants: Map<str, LinkWant>, flights: Vec<LinkFlight>, moved_at: u64
     edition: u64
     /// For a narrow link: texts that lost to a change made apart, for whoever can merge them.
-    aside: Vec<File>
+    aside: Vec<LinkLost>
 }
 
 fn LinkFiles.new() -> LinkFiles {
@@ -197,11 +200,11 @@ fn Link.look_at(mut l: Link, s: Store, path: str, wall: u64) {
 
 /// Keeps the text of a version that lost. The copy has the loser's own version, so every
 /// device that does this makes the very same file, and one the person removed or changed
-/// stays removed or changed. Answers where, or "" when it couldn't be kept.
-fn Link.keep_loser(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, wall: u64) -> str {
+/// stays removed or changed. `won` is what the winner knew. Answers where, or "" when it couldn't be kept.
+fn Link.keep_loser(mut l: Link, mut s: Store, path: str, v: LinkVersion, won: Vec<LinkDot>, text: str, wall: u64) -> str {
     if l.narrow {
         // No file beside it: the few that a narrow link knows are all there may be.
-        if l.files.aside.len() < 8 { l.files.aside.push(File { path: path.clone(), text: text.clone(), foreign: v.foreign }) }
+        if l.files.aside.len() < 8 { l.files.aside.push(LinkLost { path: path.clone(), text: text.clone(), mine: v.known.clone(), theirs: won.clone() }) }
         return ""
     }
     let to = "$path.from-${v.by}"
@@ -226,7 +229,7 @@ fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, 
         let apart = !link_covers(v.known, m.dot) && !link_covers(m.known, v.dot)
         let differs = m.gone || v.gone || !std.bytes.eq(m.hash, v.hash)
         if !link_beats(v, m) {
-            if holding && !link_same(v, m) && apart && differs && !v.gone { let _ = l.keep_loser(mut s, path, v, text, wall) }
+            if holding && !link_same(v, m) && apart && differs && !v.gone { let _ = l.keep_loser(mut s, path, v, m.known, text, wall) }
             if holding || link_same(v, m) { l.learn(path, v.known) }
             return false
         }
@@ -234,7 +237,7 @@ fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, 
             if link_seek(s.files, path) is .Some(k) {
                 let old = s.files[k].text.clone()
                 if old != "" && old.len() == m.size {
-                    let kept = l.keep_loser(mut s, path, m, old, wall)
+                    let kept = l.keep_loser(mut s, path, m, v.known, old, wall)
                     l.tell(.Clash { path: path.clone(), kept })
                 }
             }

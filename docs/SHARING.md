@@ -176,7 +176,11 @@ was changed on it meanwhile, starting from what it held when it heard.
 
 ### Merging
 
-`share_merge` takes the state the devices last agreed on and the two that grew from it, value by value: what only one side changed is kept. A list that both
+A device remembers which state it last agreed on with each of the others. Two states made apart grew from the newest of these that both sides knew, and
+`share_merge` starts from that one. It must not be simply the last agreement: one person's two devices agree with each other while the other person is away,
+and what was added there would then look like something the other took out. When no such state is known, the merge only adds.
+
+`share_merge` takes that state and the two that grew from it, value by value: what only one side changed is kept. A list that both
 changed keeps what either added and loses what either took out; an entry that one side changed (a tick) counts as taken out and added. Of anything else that
 both changed, the one the room chose counts, which is the later clock. A value that one side doesn't have was not taken away, because the two may run
 different texts of the widget. A widget marks each value with a hash of its first value, and starts a value again when that differs: two who run different
