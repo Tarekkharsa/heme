@@ -28,6 +28,27 @@ of what you wanted, and any screen can show it.**
 7. **The old world is welcome, in a cage.** Programs made for other systems run as *guests*: they get a place on the
    glass and nothing else.
 
+## Moving in is a staircase, not a cliff
+
+Every new system asks for the same leap: back up, erase, install, and spend a weekend rebuilding your life. So people
+stay where they are. Heme is useful on every step, each step takes minutes, and each one has a way back down.
+
+| Step | What you do | What you have | Way back |
+| --- | --- | --- | --- |
+| 1. **Look** | Open a link | Heme in a tab, working | Close the tab |
+| 2. **Beside** | Join a second device | The same things on both | Leave the circle |
+| 3. **Reach** | Let Heme see folders on your old computer | Your files on every device, still lying where they always were | Switch it off. Nothing was moved |
+| 4. **Bring** | Pick what to bring: notes, calendar, contacts, bookmarks | It lives in Heme; the originals are untouched | Rewind |
+| 5. **Home** | Make Heme the first thing you see | Your programs run inside it as guests | One switch |
+| 6. **Only** | Install it on the machine | A whole computer that is yours | Beside the old system, which still starts |
+
+A second device skips all of it. It joins the circle, and everything is there.
+
+**It adapts to you, not you to it.** There is no setup wizard to get through before you may begin. One question at a time, when it
+matters, and any of them can wait. It looks at which programs you use and says honestly for each: *I can make this as a
+widget*, *this runs as a guest*, or *keep your old one for this*. When you ask for the same thing every morning, it offers to have it
+ready. What it notices about you stays on your device.
+
 ## Limits we refuse to accept, and the way around each
 
 | "You can't, because…" | Way around |
