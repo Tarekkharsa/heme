@@ -7,14 +7,14 @@
 #include <string.h>
 
 enum { WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64,
-  WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024 };
+  WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, WANT_GUESTS = 2048 };
 enum { K_UP = 0x10001, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DELETE, K_F0 = 0x10020 };
 enum { M_SHIFT = 1, M_CTRL = 2, M_ALT = 4, M_SUPER = 8 };
 
 typedef struct {
   /* Given by the body. */
   uint8_t* arena; size_t arena_size;   /* the kernel's whole world: its linear memory */
-  const char* name; uint32_t cols, rows; uint32_t powers; /* 1 a model answers, 2 the net answers, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock */
+  const char* name; uint32_t cols, rows; uint32_t powers; /* 1 a model answers, 2 the net answers, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock, 256 guests */
   uint8_t* saved; size_t saved_cap;    /* the newest ledger, so a crash can restart from it */
   uint8_t seed[32]; bool seeded;       /* true randomness; without it there is no circle */
   int32_t zone;                        /* minutes east of UTC */
@@ -58,6 +58,9 @@ bool kernel_play_out(kernel_t*, uint32_t* len);
 bool kernel_job_out(kernel_t*, uint32_t* len);
 bool kernel_job_in(kernel_t*, uint32_t id, uint32_t status, const void* body, uint32_t len);
 bool kernel_unlocked(kernel_t*, uint32_t ok);
+bool kernel_guest(kernel_t*, uint32_t id, uint32_t state, uint32_t w, uint32_t h, const char* text);
+bool kernel_guest_programs(kernel_t*, const char* text);
+bool kernel_guest_out(kernel_t*, uint32_t* len);
 uint8_t* kernel_at(kernel_t*, uint32_t p);
 
 /* Text helpers. */
