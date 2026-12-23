@@ -3,8 +3,13 @@
 
 /* setjmp and longjmp, enough to leave a trapped kernel. */
 typedef struct { uint64_t r[40]; } __attribute__((aligned(16))) jump_t;
-int heme_setjmp(jump_t*) __attribute__((returns_twice));
-void heme_longjmp(jump_t*) __attribute__((noreturn));
+#ifdef __APPLE__ /* C names get an underscore in front there; the assembly below has none. */
+#define NAMED(name) __asm__(name)
+#else
+#define NAMED(name)
+#endif
+int heme_setjmp(jump_t*) NAMED("heme_setjmp") __attribute__((returns_twice));
+void heme_longjmp(jump_t*) NAMED("heme_longjmp") __attribute__((noreturn));
 
 #if defined(__x86_64__) && defined(_WIN32) /* UEFI uses the Microsoft calling convention */
 __asm__(".text\n.globl heme_setjmp\nheme_setjmp:\n"
@@ -39,6 +44,7 @@ __asm__(".text\n.globl heme_setjmp\nheme_setjmp:\n"
   "ld ra,0(a0)\nld sp,8(a0)\nld s0,16(a0)\nld s1,24(a0)\nld s2,32(a0)\nld s3,40(a0)\nld s4,48(a0)\nld s5,56(a0)\nld s6,64(a0)\nld s7,72(a0)\nld s8,80(a0)\nld s9,88(a0)\nld s10,96(a0)\nld s11,104(a0)\nli a0,1\nret\n");
 #endif
 
+#ifndef __APPLE__ /* an app has them from the system */
 /* Clang turns loops into calls to these, so they must not be loops it can recognise. */
 __attribute__((no_builtin)) void* memcpy(void* d, const void* s, size_t n) {
   uint8_t* a = d; const uint8_t* b = s;
@@ -63,6 +69,7 @@ __attribute__((no_builtin)) int memcmp(const void* x, const void* y, size_t n) {
   for (; n; n--, a++, b++) if (*a != *b) return *a - *b;
   return 0;
 }
+#endif
 
 static w2c_heme inst;
 static kernel_t* cur;

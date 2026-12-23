@@ -1,0 +1,68 @@
+# Heme for iPhone, iPad, Apple Watch and Mac. Linux translates the kernel to C, and Macs build it,
+# without signing, and try it in simulators and on themselves.
+name: apple
+on:
+  workflow_dispatch:
+  push:
+    branches: [apple, main]
+    paths: [.github/workflows/apple.yml, tools/build-apple.sh, tools/build-core.sh, tools/fake_hub.mjs, tools/fake_kernel.c, tools/probe.mjs, Dockerfile, 'body/apple/**', 'body/rt/**', 'core/**']
+permissions:
+  contents: read
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/apple
+          key: kernel-c-${{ hashFiles('core/**', 'Dockerfile', 'in.sh', 'tools/build-apple.sh', 'tools/build-core.sh', 'tools/fake_kernel.c', 'tools/probe.mjs') }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        run: tools/build-apple.sh code
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: kernel-c, path: out/apple, retention-days: 7, if-no-files-found: error }
+  build:
+    needs: code
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: kernel-c, path: out/apple }
+      - run: xcodebuild -version && tools/build-apple.sh build iphone watch mac
+      - run: |
+          cd out/apple/release/Build/Products
+          for f in Release-iphoneos/Heme.app/Heme Release-iphoneos/Heme.app/Watch/HemeWatch.app/HemeWatch Release/Heme.app/Contents/MacOS/Heme; do ls -l $f; lipo -archs $f; done
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: build-logs, path: out/apple/logs, retention-days: 7 }
+  try:
+    needs: code
+    runs-on: macos-26
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [mac, standin, iphone, watch]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: kernel-c, path: out/apple }
+      - run: tools/build-apple.sh test ${{ matrix.on }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tried-${{ matrix.on }}
+          path: |
+            out/apple/logs
+            out/apple/shots
+            out/apple/hub.log
+          retention-days: 7
