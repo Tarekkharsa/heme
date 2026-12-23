@@ -28,7 +28,8 @@ static void refresh(void) { fill(); if (there) Shell_NotifyIconW(NIM_MODIFY, &ic
 /* Someone counts as using it for ten seconds after the last thing done. */
 void tray_tick(uint64_t now) {
   bool is = used_at && now - (uint64_t)used_at < 10000; static LONG64 shown;
-  if (is && !there) tray_add();
+  static uint64_t again; /* at the start of Windows the taskbar may not be there yet */
+  if ((is || quiet) && !there && now >= again) { again = now + 2000; tray_add(); }
   if (is == busy && shown == used_at) return;
   busy = is; shown = used_at; refresh();
 }

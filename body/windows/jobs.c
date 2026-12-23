@@ -166,7 +166,8 @@ static const char* say(job_t* j, void** wav, size_t* len) {
 static volatile LONG busy; static SRWLOCK one_deed = SRWLOCK_INIT;
 static DWORD WINAPI work(void* with) {
   job_t* j = with; const char* why = 0; char* text = 0; size_t len = 0; bool good = false;
-  CoInitializeEx(0, COINIT_APARTMENTTHREADED);
+  /* Opening things wants a thread of its own kind; a voice that speaks into a file waits for others. */
+  CoInitializeEx(0, same(j->kind, "voice") ? COINIT_MULTITHREADED : COINIT_APARTMENTTHREADED);
   const wchar_t* command = same(j->kind, "ears") ? ears_command : same(j->kind, "voice") ? voice_command : same(j->kind, "needs") ? needs_command : 0;
   if (same(j->kind, "offers")) { text = hands_offers(); len = str_len(text); good = true; }
   else if (same(j->kind, "do")) { AcquireSRWLockExclusive(&one_deed); text = hands_do(j->text, &good); ReleaseSRWLockExclusive(&one_deed); len = str_len(text); }

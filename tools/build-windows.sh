@@ -15,7 +15,7 @@ clang --target=wasm32-unknown-unknown -mno-simd128 -mno-bulk-memory -O1 -ffreest
 wasm2c $W/fake/heme.wasm -n heme --disable-simd -o $W/fake/c/heme.c
 python3 body/windows/icon.py $W/res
 cp body/windows/heme.rc body/windows/heme.manifest $W/res/
-F="-O2 -std=gnu11 -ffreestanding -nostdlibinc -fshort-wchar -fno-stack-protector -fasynchronous-unwind-tables -fno-math-errno -ffunction-sections -fdata-sections -Ibody/rt"
+F="-O2 -std=gnu11 -ffreestanding -nostdlibinc -fshort-wchar -fno-stack-protector -fasynchronous-unwind-tables -fno-math-errno -Ibody/rt"
 B="$F -fstack-protector-strong -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -isystem /usr/share/mingw-w64/include -Wall -Wextra -Werror -Wno-missing-field-initializers -Wno-misleading-indentation -Wno-cast-function-type"
 # The fake kernel asks for nothing but what fake_kernel.c knows; windows_test.c stands before it and adds the rest.
 T="-Dw2c_heme_heme_boot=test_boot -Dw2c_heme_heme_key=test_key -Dw2c_heme_heme_tick=test_tick -Dw2c_heme_heme_job_out=test_job_out -Dw2c_heme_heme_job_in=test_job_in -Dw2c_heme_heme_play_out=test_play_out"

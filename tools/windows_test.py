@@ -292,11 +292,11 @@ def dead(h, after):
     press(0xDD); press(0x45); press(0x51); got = after(r"^key 113 "); check("a dead key joins its letter", got == ["key 233 0", "key 113 0"], got)
     press(0xA5, 0x51); press(0x51); got = after(r"^key 113 "); check("AltGr makes a character", got == ["key 64 0", "key 113 0"], got); u.PostMessageW(h.w, 0x50, 0, sig(u.LoadKeyboardLayoutW, P, C.c_wchar_p, W.UINT)("00000409", 1) or 0)
 def touch(w, at, after):
-    class Info(C.Structure): _fields_ = [("type", W.DWORD), ("id", W.DWORD), ("frame", W.DWORD), ("flags", W.DWORD), ("device", P), ("window", P), ("where", W.POINT), ("rest", W.POINT * 3), ("time", W.DWORD), ("history", W.DWORD), ("data", C.c_int), ("keys", W.DWORD), ("count", C.c_ulonglong), ("button", C.c_int), ("tflags", W.DWORD), ("mask", W.DWORD), ("area", W.RECT), ("raw", W.RECT), ("orient", W.DWORD), ("pressure", W.DWORD)]
+    class Info(C.Structure): _fields_ = [("type", W.DWORD), ("id", W.DWORD), ("frame", W.DWORD), ("flags", W.DWORD), ("device", P), ("window", P), ("where", W.POINT), ("rest", W.POINT * 3), ("time", W.DWORD), ("history", W.DWORD), ("data", C.c_int), ("keys", W.DWORD), ("count", C.c_ulonglong), ("button", C.c_int), ("pad", C.c_int), ("tflags", W.DWORD), ("mask", W.DWORD), ("area", W.RECT), ("raw", W.RECT), ("orient", W.DWORD), ("pressure", W.DWORD)]
     if not u.InitializeTouchInjection(1, 3): print("     no touch here"); return
     if not front(w): print("     not in front: touch not tried"); return
     def finger(flags, x, y):
-        v = at(x, y); p = W.POINT(v & 0xFFFF, v >> 16); u.ClientToScreen(w, C.byref(p)); i = Info(type=2, id=0, flags=flags, where=p, mask=4, orient=90, pressure=32000); i.area = W.RECT(p.x - 2, p.y - 2, p.x + 2, p.y + 2); return u.InjectTouchInput(1, C.byref(i))
+        v = at(x, y); p = W.POINT(v & 0xFFFF, v >> 16); u.ClientToScreen(w, C.byref(p)); i = Info(type=2, id=0, flags=flags, where=p, mask=7, orient=90, pressure=32000); i.area = W.RECT(p.x - 2, p.y - 2, p.x + 2, p.y + 2); return u.InjectTouchInput(1, C.byref(i))
     good = [finger(0x10006, 3, 4), time.sleep(0.05), finger(0x20006, 6, 4), time.sleep(0.05), finger(0x40000, 6, 4)][::2]; got = after(r"^pointer 2 "); check("a finger", got == ["pointer 0 3 4", "pointer 1 6 4", "pointer 2 6 4"], (good, C.get_last_error(), got))
 
 def link():
@@ -339,14 +339,14 @@ def shortcut(path, exe, args):
 def typing(h, w, f):
     said = 'h\u00e9llo "w\u00f6rld" & %PATH% \U0001F600 \\"'; js = json.dumps({"id": 1, "name": "type_text", "args": {"text": said}}); r = h.job("do", js); check("type_text writes exactly that", r == (1, "Typed.") and until(lambda: open(f, "rb").read().decode() == said), lambda: (r, open(f, "rb").read())); picture(None, "hands-typed")
     r = [h.do("press_keys", key="ctrl+a"), h.do("press_keys", key="delete")]; check("press_keys", [x[0] for x in r] == [1, 1] and until(lambda: open(f, "rb").read() == b""), r)
-    for q in ("win+r", "alt+f4", "ctrl+alt+delete", "ctrl"): r = h.do("press_keys", key=q); check(f"{q} is not on the list", r[0] == 0 and "not on the list" in r[1], r)
+    for q in ("win+r", "alt+f4", "ctrl+alt+del", "ctrl"): r = h.do("press_keys", key=q); check(f"{q} is not on the list", r[0] == 0 and "not on the list" in r[1], r)
     r = h.do("type_text", text="a\nb"); check("no line ends", r[0] == 0 and "control characters" in r[1], r)
 def hands():
     h = Heme(); s, t = h.job("offers"); offers = [json.loads(x) for x in t.replace("}~", "}\n").splitlines()]; print("    ", ", ".join(o["name"] + " " + o["risk"] for o in offers)); risk = {o["name"]: o["risk"] for o in offers}
     check("offers its actions", s == 1 and len(offers) == 12 and all(set(o) == {"name", "risk", "about", "args"} for o in offers) and "run_command" not in risk, t); check("what can do harm asks", all(risk[n] == "ask" for n in ("open_url", "open_file", "type_text", "press_keys")), risk)
     f = f"{d}\\typed"; shown = f"Heme test target {os.getpid()}"; link = os.path.join(os.environ["APPDATA"], "Microsoft\\Windows\\Start Menu\\Programs", shown + ".lnk"); os.makedirs(os.path.dirname(link), exist_ok=True)
     try:
-        if check("a shortcut for the test", shortcut(link, sys.executable, f'"{ME}" --target "{shown}" "{f}"')): r = h.do("open_app", name=shown[:-1].upper()); check("open_app", r == (1, f"Opened {shown}."), r); check("the program is there", until(lambda: u.FindWindowW(None, shown), 10))
+        if check("a shortcut for the test", shortcut(link, sys.executable.replace("python.exe", "pythonw.exe"), f'"{ME}" --target "{shown}" "{f}"')): r = h.do("open_app", name=shown[:-1].upper()); check("open_app", r == (1, f"Opened {shown}."), r); check("the program is there", until(lambda: u.FindWindowW(None, shown), 10))
     finally:
         if os.path.exists(link): os.remove(link)
     w = u.FindWindowW(None, shown); r = h.do("open_app", name="no such program 7"); check("an unknown program", r[0] == 0 and "no program of that name" in r[1], r); r = h.do("open_app", name="..\\..\\evil.exe"); check("a path is not a program", r[0] == 0, r); r = h.do("list_windows"); check("list_windows", r[0] == 1 and shown in r[1], r)
@@ -379,7 +379,7 @@ def hands():
     if not WINE and sh.IsUserAnAdmin(): h = Heme(normal=False); r = h.do("lock_screen"); check("an administrator's Heme has no hands", r[0] == 0 and "administrator" in r[1] and not int(re.search(r"powers=(\d+)", h.lines())[1]) & 16, r); h.end()
 
 def tray():
-    h = Heme("--quiet"); time.sleep(0.5); check("--quiet shows no window", h.w and not u.IsWindowVisible(h.w) and not windows(h.pid, visible=True), [title(w) for w in windows(h.pid, visible=True)])
+    h = Heme("--quiet", normal=False); time.sleep(0.5); check("--quiet shows no window", h.w and not u.IsWindowVisible(h.w) and not windows(h.pid, visible=True), [title(w) for w in windows(h.pid, visible=True)])
     class Who(C.Structure): _fields_ = [("size", W.DWORD), ("w", P), ("id", W.UINT), ("guid", C.c_byte * 16)]
     q, r = Who(C.sizeof(Who), h.w, 1), W.RECT(); there = lambda: sh.Shell_NotifyIconGetRect(C.byref(q), C.byref(r)) == 0
     if not WINE: check("but an icon in the tray", until(there), (r.left, r.top))
@@ -416,12 +416,16 @@ def sound():
     if powers & 32: h.order("listen 1"); n = h.log(r"^hear size=(\d+)", 5); check("sound comes in pieces of a tenth of a second", len(n) >= 5 and set(n) == {"3200"}, h.seen); check("the title says so", "listening" in title(h.w)); h.order("listen 0"); time.sleep(0.5); n = len(h.log(r"^hear")); time.sleep(0.7); check("and stops", len(h.log(r"^hear")) == n and title(h.w) == "Heme")
     else: h.order("listen 1"); time.sleep(0.3); check("no microphone, no sound", not re.search(r"^hear", h.lines(), re.M))
     a0 = time.time(); h.order("tone 1500"); time.sleep(0.5); h.text("z"); check("the screen goes on while sound plays", h.log(r"^key 122 "), h.seen)
-    s, t = (0, "") if WINE else h.job("voice", "David 1.2^Hello & <b>welcome</b>.", 40)
+    s, t = (0, "") if WINE else h.job("voice", "David 1.2^Hello & <b>welcome</b>.", 60)
     if WINE: print("     Wine's voice says nothing")
-    elif powers & 8: size = re.search(r"^job \d+ 1 RIFF.*WAVEfmt", h.lines(), re.M); check("Windows' own voice makes a WAV file", s == 1 and size and len(t) > 15000, (s, t[:200]))
+    elif powers & 8: size = re.search(r"^job \d+ 1 RIFF.*WAVEfmt", h.lines(), re.M); check("Windows' own voice makes a WAV file", s == 1 and size and len(t) > 15000, (s, t[-300:]))
     else: check("without a voice it says so", s == 0 and "no helper program" in t, (s, t))
     check("leaves cleanly", h.end() == 0)
 
+# A new test machine may still be asking about privacy, over the whole screen.
+for w in windows(visible=True):
+    if title(w) == "Microsoft account": q = W.DWORD(); u.GetWindowThreadProcessId(w, C.byref(q)); print("closing", title(w)); subprocess.run(["taskkill", "/f", "/t", "/pid", str(q.value)]); time.sleep(3)
+print("in front:", title(u.GetForegroundWindow()), "| tray:", windows(name="Shell_TrayWnd")); picture(None, "before")
 for f in (real, start, keys, link, sealed, net, jobs, hands, tray, links, sound):
     if only and f.__name__ not in only: continue
     print(f"--- {f.__name__}", flush=True)
