@@ -1,0 +1,181 @@
+/// The rounder things of core/cell_shapes.blood as a screen with pixels shows them: a solid ring for a dial, a
+/// clock with a rim, columns of ink on a hatched ground, and the mark of something done.
+namespace heme
+
+/// The colours of something made of dots, from its dark side to where the lamp shines back.
+struct Shades { ground: u32, dark: u32, colour: u32, bright: u32 }
+fn shades_of(colour: u32, ground: u32) -> Shades { Shades { ground, dark: mix(colour, ground, 7), colour, bright: mix(0xffffff, colour, 12) } }
+
+/// The colour of dot (x, y) under a light from 1 to 15: three colours one after the other, each growing until all
+/// its dots are there.
+fn Shades.at(s: Shades, v: i64, x: i64, y: i64) -> u32 {
+    let d = dot_at(x, y)
+    if (v - 10) * 14 > d { s.bright } else if (v - 5) * 11 > d { s.colour } else if (v - 1) * 14 > d { s.dark } else { s.ground }
+}
+
+/// The light on a round rim at (x, y) from the middle, `far` away from it, where `mid` is the crest and `half` how
+/// far it reaches to both sides. All in the same measure; answers 1 to 15.
+fn rim_light(x: i64, y: i64, far: i64, mid: i64, half: i64) -> i64 {
+    let u = std.num.clamp((far - mid) * 1024 / std.num.max(half, 1), -1024, 1024)
+    let up = isqrt((1024 * 1024 - u * u).to_u64()).to_i64()
+    let l = (645 * up - u * (471 * x + 645 * y) / std.num.max(far, 1)) / 1024
+    let v = 3 + std.num.max(l, 0) * 8 / 1024
+    if l > 900 { v += (l - 900) / 25 }
+    std.num.clamp(v, 1, 15)
+}
+
+/// The square in the middle of `b`, how large a dot of it is and how many go across.
+fn dots_in(b: Box4) -> (Box4, i64, i64) {
+    let side = std.num.min(b.x1 - b.x0, b.y1 - b.y0)
+    let s = std.num.max((side + 30) / 88, 1)
+    let n = side / s
+    let x0 = (b.x0 + b.x1 - n * s) / 2
+    let y0 = (b.y0 + b.y1 - n * s) / 2
+    (Box4 { x0, y0, x1: x0 + n * s, y1: y0 + n * s }, s, n)
+}
+
+/// How much of a ring is full, as a solid ring that lies under the lamp. What is missing is only its trace.
+fn Look.dial(mut l: Look, clip: Box4, b: Box4, a: Art, t: Theme) {
+    let (at, s, n) = dots_in(b)
+    let q = box_both(clip, at)
+    if n < 8 || q.none() { return }
+    let end = turn_to(a.a)
+    let half = std.num.max(n / 8, 3)
+    let mid = n - half - 1
+    let gap: i64 = if s > 2 { 1 } else { 0 }
+    let full = shades_of(a.fg, a.bg)
+    let trace = mix(t.dim, a.bg, 6)
+    for y in q.y0..q.y1 {
+        if gap > 0 && (y - at.y0) % s == 0 { continue }
+        let dy = (y - at.y0) / s
+        for x in q.x0..q.x1 {
+            if gap > 0 && (x - at.x0) % s == 0 { continue }
+            let dx = (x - at.x0) / s
+            let px = 2 * dx + 1 - n
+            let py = 2 * dy + 1 - n
+            let far = isqrt((px * px + py * py).to_u64()).to_i64()
+            if far > n || far < mid - half { continue }
+            let j = (y * l.w.to_i64() + x).to_u64()
+            if in_arc(px, py, a.a, end) {
+                // The two ends of the ring are its darkest places, so that they can be told from each other.
+                let v = rim_light(px, py, far, mid, half)
+                l.want[j] = full.at(v, dx, dy)
+            } else if (far - mid).abs() <= half * 2 / 3 && (dx + dy) % 4 == 0 { l.want[j] = trace }
+        }
+    }
+    if a.text == "" { return }
+    // The words, as large as the room inside allows.
+    let words = w_chars(a.text)
+    let room = (mid - half) * s * 80 / 100
+    let size = room * 16
+    let wide = text_wide(BIG, words, size)
+    if !words.all({ c => letter(BIG, c) is .Some(_) }) || wide == 0 { return }
+    size = std.num.min(size * room * 256 / wide, room * 16 * 7 / 10)
+    wide = text_wide(BIG, words, size)
+    l.words(clip, BIG, words, size, (at.x0 + at.x1) * 128 - wide / 2, (at.y0 + at.y1) / 2 + size * 43 / 1600, t.fg)
+}
+
+/// A straight stroke from the middle of `at` outwards with soft edges. Lengths are in 16ths of a pixel.
+fn Look.stroke(mut l: Look, clip: Box4, at: Box4, to: (i64, i64), from_: i64, long: i64, half: i64, c: u32) {
+    let mx = (at.x0 + at.x1) * 8
+    let my = (at.y0 + at.y1) * 8
+    let ends = Box4 { x0: mx + to.0 * from_ / 1024, y0: my + to.1 * from_ / 1024, x1: mx + to.0 * long / 1024, y1: my + to.1 * long / 1024 }
+    let r = half + 24
+    let q = box_both(clip, Box4 { x0: (std.num.min(ends.x0, ends.x1) - r) / 16, y0: (std.num.min(ends.y0, ends.y1) - r) / 16, x1: (std.num.max(ends.x0, ends.x1) + r) / 16 + 1, y1: (std.num.max(ends.y0, ends.y1) + r) / 16 + 1 })
+    if q.none() { return }
+    for y in q.y0..q.y1 {
+        for x in q.x0..q.x1 {
+            let dx = x * 16 + 8 - mx
+            let dy = y * 16 + 8 - my
+            let along = (dx * to.0 + dy * to.1) / 1024
+            let off = (dx * to.1 - dy * to.0) / 1024
+            let past = if along < from_ { from_ - along } else if along > long { along - long } else { 0 }
+            let d = if past == 0 { off.abs() } else { isqrt((off * off + past * past).to_u64()).to_i64() }
+            let a = std.num.clamp(half - d + 8, 0, 16)
+            if a == 0 { continue }
+            let j = (y * l.w.to_i64() + x).to_u64()
+            l.want[j] = tint(l.want[j], c, (a * 16).to_u32())
+        }
+    }
+}
+
+/// A clock: a pale rim under the lamp, twelve marks, two hands and a loud one for the seconds.
+fn Look.face(mut l: Look, clip: Box4, b: Box4, a: Art, t: Theme) {
+    let (at, s, n) = dots_in(b)
+    let q = box_both(clip, at)
+    if n < 8 || q.none() { return }
+    let half = std.num.max(n / 18, 2)
+    let mid = n - half - 1
+    let gap: i64 = if s > 2 { 1 } else { 0 }
+    let rim = shades_of(mix(t.fg, t.dim, 9), a.bg)
+    let plate = mix(t.dim, a.bg, 4)
+    for y in q.y0..q.y1 {
+        if gap > 0 && (y - at.y0) % s == 0 { continue }
+        let dy = (y - at.y0) / s
+        for x in q.x0..q.x1 {
+            if gap > 0 && (x - at.x0) % s == 0 { continue }
+            let dx = (x - at.x0) / s
+            let px = 2 * dx + 1 - n
+            let py = 2 * dy + 1 - n
+            let far = isqrt((px * px + py * py).to_u64()).to_i64()
+            if far > n { continue }
+            let j = (y * l.w.to_i64() + x).to_u64()
+            if far >= mid - half { l.want[j] = rim.at(rim_light(px, py, far, mid, half), dx, dy) }
+            // The plate is a hollow: the lamp reaches its lower right.
+            else if (px + py) * 10 / n + 11 > dot_at(dx, dy) { l.want[j] = plate }
+        }
+    }
+    // In 16ths of a pixel from the middle.
+    let r = (mid - half) * s * 8
+    let thin = std.num.max(r / 34, 9)
+    for k in 0i64..12 {
+        let large = k % 3 == 0
+        if !large && r < 400 { continue }
+        l.stroke(q, at, turn_to(k * W_ONE / 12), if large { r * 78 / 100 } else { r * 86 / 100 }, r * 92 / 100, if large { thin * 3 / 2 } else { thin }, if large { t.fg } else { t.dim })
+    }
+    let hands = face_hands(a.nums)
+    l.stroke(q, at, turn_to(hands.0), 0, r * 52 / 100, thin * 5 / 2, t.fg)
+    l.stroke(q, at, turn_to(hands.1), 0, r * 80 / 100, thin * 8 / 5, t.fg)
+    if hands.2 >= 0 { l.stroke(q, at, turn_to(hands.2), 0 - r / 5, r * 86 / 100, std.num.max(thin * 3 / 4, 8), t.hot) }
+    l.stroke(q, at, (0, -1024), 0, 0, thin * 3, t.hot)
+}
+
+/// Columns side by side. Each stands on a hatched ground as high as the highest, the last one in the loud colour.
+fn Look.bars(mut l: Look, clip: Box4, b: Box4, a: Art, t: Theme) {
+    let cw = l.cell.to_i64()
+    let s = std.num.max(cw / 6, 1)
+    let y0 = b.y0 + cw / 5
+    let y1 = b.y1 - cw / 5
+    let track = mix(t.dim, a.bg, 4)
+    for i in 0..a.nums.len() {
+        let x0 = b.x0 + i.to_i64() * a.b * cw
+        let q = box_both(clip, Box4 { x0, y0, x1: x0 + a.a * cw, y1 })
+        if q.none() { continue }
+        let v = std.num.clamp(a.nums[i], 0, W_ONE)
+        let top = if v == 0 { y1 } else { std.num.min(y1 - (y1 - y0) * v / W_ONE, y1 - s * 2) }
+        let ink = if i + 1 == a.nums.len() { a.fg } else { mix(t.fg, t.dim, 9) }
+        let grit = mix(ink, a.bg, 10)
+        for y in q.y0..q.y1 {
+            for x in q.x0..q.x1 {
+                let j = (y * l.w.to_i64() + x).to_u64()
+                if y >= top { l.want[j] = if grain(x / s, y / (s * 5)) * 3 / 4 + grain(x / s, y / s) / 4 < 64 { grit } else { ink } }
+                else if (x / s + y / s) % 4 == 0 { l.want[j] = track }
+            }
+        }
+    }
+}
+
+/// The box before something to do, and the red mark in it when it is done.
+fn Look.tick(mut l: Look, clip: Box4, b: Box4, a: Art, t: Theme) {
+    let cw = l.cell.to_i64()
+    let side = cw * 6 / 5
+    let y0 = (b.y0 + b.y1 - side) / 2
+    let k = Box4 { x0: b.x0, y0, x1: b.x0 + side, y1: y0 + side }
+    l.round(clip, k, std.num.max(cw / 6, 1), a.bg, if a.a == 1 { t.line } else { a.fg }, std.num.max(cw / 10, 1))
+    if a.a != 1 { return }
+    // Two strokes that meet low in the box and leave it at the top right.
+    let foot = Box4 { x0: k.x0 + side * 2 / 5 - 1, y0: k.y0 + side * 4 / 5 - 1, x1: k.x0 + side * 2 / 5 + 1, y1: k.y0 + side * 4 / 5 + 1 }
+    let thick = std.num.max(cw * 16 / 10, 14)
+    l.stroke(clip, foot, (-724, -724), 0, side * 6, thick, t.hot)
+    l.stroke(clip, foot, (597, -832), 0, side * 15, thick, t.hot)
+}

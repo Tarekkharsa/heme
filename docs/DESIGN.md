@@ -138,9 +138,11 @@ Top level:
 
 Durations: `10s 5m 2h 1d`. Show elements, one per line: `text`, `big` (large digits and capitals), `title`, `dim`,
 `hot`, `good`, `warn`, `bad` (each + EXPR); `bar EXPR of EXPR`; `spark LIST`; `dots LIST` (texts; any character but space
-or `.` is a lit half-cell); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
+or `.` is a lit half-cell) or a picture by name, `dots NAME, EXPR of EXPR` for a smaller one; `stamp EXPR` (a red label);
+`pair EXPR, EXPR` (both ends of a line); `dial EXPR of EXPR, TEXT` (a ring with a short text inside); `face TIME` (a clock with hands);
+`month N, DATES`; `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
 `input NAME EXPR -> EVENT` (a text field; EXPR is its hint; in the event `typed` is what was entered and the field is cleared);
-`row` + block (children side by side); `if`/`else if`/`else`; `for X in LIST` or `for X, I in LIST` (I starts at 0).
+`row` + block (children side by side); `column` + block (below each other, inside a row); `if`/`else if`/`else`; `for X in LIST` or `for X, I in LIST` (I starts at 0).
 
 In events: `NAME = EXPR`, `NAME += EXPR`, `-=`, `add EXPR to NAME`, `drop INDEX from NAME`, `set NAME[INDEX].FIELD = EXPR`,
 `if`/`else`, `for`, `fetch NAME`, `tell EXPR` (a short notice), `write PATHEXPR EXPR` (needs write), `ask EXPR` (hands words to the agent; needs agent).

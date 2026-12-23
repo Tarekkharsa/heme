@@ -7,6 +7,7 @@ SIL Open Font License 1.1, whose text is in licenses/.
 Needs fontTools, numpy and, for --see, Pillow. The pictures are of solid things under one lamp, worked out here
 once, so that the kernel only has to put dots where the light falls. docs/LOOK.md describes the formats."""
 import argparse, math, struct, sys
+import genlook_things
 import numpy as np
 from fontTools.ttLib import TTFont
 from fontTools.pens.recordingPen import DecomposingRecordingPen
@@ -127,6 +128,7 @@ PICTURES = {"sun": lambda: [(sun(), 1)], "moon": lambda: [(moon(), 0)], "cloud":
     "partly": lambda: [(moved(sun_small(), 14, 12), 1), (grey(0.22, 0.95), 0)], "rain": lambda: [(grey(-0.22, 1.0, 1.0), 0), (wet(), 1)],
     "snow": lambda: [(grey(-0.22, 1.0), 0), (flakes(), 0)], "storm": lambda: [(grey(-0.22, 1.0, 0.8), 0), (bolt(), 1)],
     "drop": lambda: [(lit(drop(0, 0.12, 0.95), spec=1.0), 1)], "ball": lambda: [(lit(ball(0.82), spec=1.0), 1)]}
+PICTURES |= genlook_things.pictures(SIDE)
 def sun_small():
     s = sun(); out = np.zeros_like(s); n = int(SIDE * 0.72); k = (np.arange(n) / 0.72).astype(int).clip(0, SIDE - 1); o = (SIDE - n) // 2; out[o:o + n, o:o + n] = s[np.ix_(k, k)]; return out
 
