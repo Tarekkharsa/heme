@@ -5,31 +5,13 @@ fn tone(t: Theme, n: u32) -> u32 {
     match n { 0 => t.fg, 1 => t.dim, 2 => t.hot, 3 => t.good, 4 => t.bad, 5 => t.cool, _ => t.warn }
 }
 
-/// Splits a line into pieces of at most `w` columns, at spaces where it can.
+/// Splits a line into pieces of at most `w` columns, at spaces where it can. To be shown, not stored:
+/// a piece that begins with other letters than the line is marked, so that it is read from the same side.
 pub fn wrap(s: str, w: u64) -> Vec<str> {
-    let out: Vec<str> = []
-    if w == 0 { return out }
-    let from_: u64 = 0
-    let at: u64 = 0
-    let n: u64 = 0
-    let gap: u64 = 0
-    while at < s.len() {
-        let next = at + 1
-        while next < s.len() && !s.is_char_boundary(next) { next += 1 }
-        if n == w {
-            let cut = if gap > from_ { gap } else { at }
-            out.push(s[from_..cut].clone())
-            from_ = cut
-            at = cut
-            n = 0
-            gap = 0
-            continue
-        }
-        if s.byte(at) == ' ' { gap = next }
-        n += 1
-        at = next
-    }
-    out.push(s[from_..s.len()].clone())
+    let out = fold_line(s, w)
+    let side = base_direction(s)
+    if out.len() < 2 || side == .Auto || is_plain(s) { return out }
+    for p in mut out { if base_direction(p) != side { p = "${if side == .Rtl { "\u{200F}" } else { PIN }}$p" } }
     out
 }
 
@@ -296,9 +278,9 @@ fn Desk.tiny_prompt(mut d: Desk, t: Theme) {
     let rows: Vec<Line> = []
     for l in d.glass.answer { for p in wrap(l.text, w) { rows.push(Line { text: p.clone(), tone: l.tone }) } }
     if d.glass.making is .Some(k) { rows = [Line { text: if k.round > 1 { "try ${k.round} of $ROUNDS" } else { "making it" }, tone: 5 }] }
-    for k in 0..rows.len() { if k + 2 < h { let _ = d.grid.text(0, 1 + k, rows[k].text, tone(t, rows[k].tone), t.bg, w) } }
+    for k in 0..rows.len() { if k + 2 < h { d.grid.text_aligned(0, 1 + k, w, rows[k].text, .Auto, tone(t, rows[k].tone), t.bg) } }
     for (text, r) in d.ideas() { let _ = d.grid.text(r.x, r.y, text, t.cool, t.bg, r.w) }
-    prompt(mut d.grid, 0, h - 1, w, "› ", d.glass.line, t, d.glass.line != "")
+    d.grid.prompt(0, h - 1, w, "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.panel, d.glass.line != "")
     if d.glass.line == "" {
         let _ = d.grid.text(2, h - 1, if w < 18 { "Say it" } else { "What do you want?" }, t.dim, t.panel, less(w, 2))
     }
@@ -334,23 +316,14 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     let n = smaller(rows.len(), most)
     let y = h - 2 - n
     if n > 1 { d.grid.fill(Rect { x: 0, y: less(y, 1), w, h: n + 1 }, 32, t.fg, t.bg) }
-    for k in 0..n { let _ = d.grid.text(4, y + k, if k + 1 == n && rows.len() > n { "…" } else { rows[k].text.clone() }, tone(t, rows[k].tone), t.bg, room) }
-    let m = d.grid.text(2, h - 2, "› ", if on { t.hot } else { t.dim }, t.bg, w)
+    for k in 0..n { d.grid.text_aligned(4, y + k, room, if k + 1 == n && rows.len() > n { "…" } else { rows[k].text.clone() }, .Auto, tone(t, rows[k].tone), t.bg) }
     if d.glass.line == "" {
+        let m = d.grid.text(2, h - 2, "› ", if on { t.hot } else { t.dim }, t.bg, w)
         let about = d.about()
         let hint = if about == "" { "What do you want?" } else { "What do you want? Or: change $about" }
         let _ = d.grid.text(2 + m, h - 2, hint, t.dim, t.bg, room)
         if on { d.grid.put(2 + m, h - 2, 'W', t.bg, t.hot) }
-    } else {
-        let s = d.glass.line.clone()
-        let from_: u64 = 0
-        while columns(s[from_..s.len()]) > less(w, 7) {
-            from_ += 1
-            while !s.is_char_boundary(from_) { from_ += 1 }
-        }
-        let e = d.grid.text(2 + m, h - 2, s[from_..s.len()], t.fg, t.bg, less(w, 6))
-        d.grid.put(2 + m + e, h - 2, 0x2588, t.hot, t.bg)
-    }
+    } else { d.grid.prompt(2, h - 2, less(w, 4), "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.bg, true) }
 }
 
 /// What the keys do right now, or what a finger does.
@@ -474,13 +447,26 @@ pub fn Desk.card_shape(d: Desk) -> (Rect, u64) {
     (r, r.y + less(r.h, 2))
 }
 
+/// The rows of the open card that are seen now, and whether more follow.
+pub fn Desk.card_part(d: Desk) -> (Vec<Line>, bool) {
+    let .Some(c) = d.card else { return ([], false) }
+    let r = d.card_shape().0
+    let all = wrapped(c.rows, less(r.w, 6))
+    let room = less(r.h, 4)
+    let from_ = smaller(d.card_skip, less(all.len(), room))
+    let more = from_ + room < all.len()
+    let out: Vec<Line> = []
+    for k in from_..smaller(from_ + (if more { less(room, 1) } else { room }), all.len()) { out.push(all[k].clone()) }
+    if more { out.push(Line { text: "↓ more: y reads on", tone: 6 }) }
+    (move out, more)
+}
+
 fn Desk.draw_card(mut d: Desk, t: Theme) {
     let (r, row) = d.card_shape()
     let .Some(c) = d.card else { return }
-    let lines = wrapped(c.rows, less(r.w, 6))
-    let (_, end) = draw_panel(mut d.grid, c.title, lines, r.w, lines.len() + 2, less(r.w, 6), t)
+    let lines = d.card_part().0
+    let _ = draw_panel(mut d.grid, c.title, lines, r.w, less(r.h, 4), less(r.w, 6), t)
     let (yes, no) = c.words()
-    if end > row { let _ = d.grid.text(r.x + 3, less(row, 1), "Make the window bigger to read all of this.", t.warn, t.panel, less(r.w, 6)) }
     let n = d.grid.text(r.x + 3, row, yes, t.good, t.panel, less(r.w, 6))
     let _ = d.grid.text(r.x + 6 + n, row, no, t.bad, t.panel, less(r.w, 9 + n))
 }
@@ -555,16 +541,6 @@ fn Desk.draw_win(mut d: Desk, i: u64, r: Rect, t: Theme) {
     }
 }
 
-fn prompt(mut g: Grid, x: u64, y: u64, w: u64, lead: str, s: str, t: Theme, on: bool) {
-    let n = g.text(x, y, lead, t.hot, t.panel, w)
-    let room = less(w, n + 1)
-    let from_: u64 = 0
-    while columns(s[from_..s.len()]) > room { from_ += 1
-        while !s.is_char_boundary(from_) { from_ += 1 } }
-    let m = g.text(x + n, y, s[from_..s.len()], t.fg, t.panel, room)
-    if on { g.put(x + n + m, y, 0x2588, t.hot, t.panel) }
-}
-
 /// Draws a terminal and returns how far back it is scrolled.
 fn draw_term(mut g: Grid, w: Win, a: Rect, t: Theme, on: bool) -> u64 {
     let rows: Vec<Row> = []
@@ -574,7 +550,7 @@ fn draw_term(mut g: Grid, w: Win, a: Rect, t: Theme, on: bool) -> u64 {
     let most = less(rows.len(), used)
     let back = if w.scroll < most { w.scroll } else { most }
     tail(mut g, Rect { h: used, ..a }, rows, back, t)
-    prompt(mut g, a.x, a.y + used, a.w, "› ", w.input, t, on)
+    g.prompt(a.x, a.y + used, a.w, "› ", w.input, w.back, t.fg, t.hot, t.panel, on)
     back
 }
 
@@ -590,12 +566,14 @@ fn draw_agent(mut g: Grid, w: Win, dream: Option<Dream>, leash: Named, model: bo
         if m.phase == .Accepted { rows.push(Row { text: "✓ applied", tone: 3 }) }
         else if m.phase == .Rejected { rows.push(Row { text: "✗ thrown away", tone: 4 }) }
         else {
-            for c in m.changes() { change_rows(c, mut rows) }
-            for s in m.sends { if s is .Send { to, text } { rows.push(Row { text: "→ send ${text.len()} bytes to $to (kept in the ledger; there is no network yet)", tone: 6 })
-                for l in text.lines() { rows.push(Row { text: "    $l", tone: 0 }) } } }
+            for c in m.changes() { change_rows(c, 2000, mut rows) }
+            for s in m.sends { if s is .Send { to, text } {
+                for p in apart("→ send ${text.len()} bytes to ", to) { rows.push(Row { text: p.clone(), tone: 6 }) }
+                rows.push(Row { text: "  (kept in the ledger; there is no network yet)", tone: 1 })
+                for l in text.lines() { rows.push(Row { text: "  ${own_line(l)}", tone: 0 }) } } }
             for k in 0..m.held.len() {
-                rows.push(Row { text: "✗ held ${k + 1}: ${act_word(m.held[k].act)} ${act_target(m.held[k].act)}", tone: 4 })
-                if m.held[k].act is .Send { text, .. } { for l in text.lines() { rows.push(Row { text: "    $l", tone: 0 }) } }
+                for p in apart("✗ held ${k + 1}: ${act_word(m.held[k].act)} ", act_target(m.held[k].act)) { rows.push(Row { text: p.clone(), tone: 4 }) }
+                if m.held[k].act is .Send { text, .. } { for l in text.lines() { rows.push(Row { text: "  ${own_line(l)}", tone: 0 }) } }
                 rows.push(Row { text: "    ${m.held[k].why}. Press ${k + 1} to allow it.", tone: 1 })
             }
         }
@@ -624,23 +602,25 @@ fn draw_agent(mut g: Grid, w: Win, dream: Option<Dream>, leash: Named, model: bo
         let held = if dream is .Some(m) { m.held.len() } else { 0 }
         let _ = g.text(a.x, a.y + a.h - 2, if held > 0 { "y apply   n throw away   1-9 allow a held one" } else { "y apply   n throw away" }, t.warn, t.panel, a.w)
     }
-    prompt(mut g, a.x, a.y + a.h - 1, a.w, "ask › ", w.input, t, on)
+    g.prompt(a.x, a.y + a.h - 1, a.w, "ask › ", w.input, w.back, t.fg, t.hot, t.panel, on)
     back
 }
 
-/// A change as lines: what goes, what comes.
-pub fn change_rows(c: Change, mut rows: Vec<Row>) {
+/// A change as lines: what goes, what comes. At most `most` of each, and it says when there are more.
+pub fn change_rows(c: Change, most: u64, mut rows: Vec<Row>) {
     let old: Vec<str> = if c.was is .Some(f) { f.text.lines() } else { [] }
     let new: Vec<str> = if c.now is .Some(f) { f.text.lines() } else { [] }
     let head = if c.was is .None { "new" } else if c.now is .None { "remove" } else { "change" }
-    rows.push(Row { text: "$head ${c.path}", tone: 5 })
+    for p in apart("$head ", c.path) { rows.push(Row { text: p.clone(), tone: 5 }) }
     // Lines shared at the start and end are left out.
     let a: u64 = 0
     while a < old.len() && a < new.len() && old[a] == new[a] { a += 1 }
     let z: u64 = 0
     while z + a < old.len() && z + a < new.len() && old[old.len() - 1 - z] == new[new.len() - 1 - z] { z += 1 }
-    for i in a..old.len() - z { if i < a + 8 { rows.push(Row { text: "  - ${old[i]}", tone: 4 }) } }
-    for i in a..new.len() - z { if i < a + 8 { rows.push(Row { text: "  + ${new[i]}", tone: 3 }) } }
+    for i in a..old.len() - z { if i < a + most { rows.push(Row { text: "  - ${old[i]}", tone: 4 }) } }
+    if old.len() - z > a + most { rows.push(Row { text: "  - and ${old.len() - z - a - most} more lines", tone: 1 }) }
+    for i in a..new.len() - z { if i < a + most { rows.push(Row { text: "  + ${new[i]}", tone: 3 }) } }
+    if new.len() - z > a + most { rows.push(Row { text: "  + and ${new.len() - z - a - most} more lines", tone: 1 }) }
 }
 
 fn draw_files(mut g: Grid, w: Win, s: Store, a: Rect, t: Theme, on: bool) {
@@ -669,7 +649,7 @@ fn draw_files(mut g: Grid, w: Win, s: Store, a: Rect, t: Theme, on: bool) {
         for l in f.text.lines() {
             for p in wrap(l, room) {
                 if y >= a.y + rows { return }
-                let _ = g.text(x, y, p, t.fg, t.panel, room)
+                g.text_aligned(x, y, room, p, .Auto, t.fg, t.panel)
                 y += 1
             }
         }
@@ -734,24 +714,19 @@ fn Desk.draw_monitor(mut d: Desk, a: Rect, t: Theme) {
     }
 }
 
+/// Row `k` in the editor, `w` columns wide. Only the row with the cursor moves aside for it.
+fn Win.seen(x: Win, k: u64, w: u64) -> SeenLine { seen_line(x.lines[k].text, if k == x.row { x.col } else { 0 }, w) }
+
+/// The first row the editor shows when it has room for `rows`.
+fn Win.top(x: Win, rows: u64) -> u64 { less(x.row + 1, rows) }
+
 fn draw_edit(mut g: Grid, w: Win, a: Rect, t: Theme, on: bool) {
     let rows = less(a.h, 1)
-    let top = if w.row >= rows { w.row + 1 - rows } else { 0 }
+    let top = w.top(rows)
     for k in top..w.lines.len() {
         if k - top >= rows { break }
         let _ = g.text(a.x, a.y + k - top, pad("${k + 1}", 4), if k + 1 == w.wrong { t.bad } else if k == w.row { t.hot } else { t.dim }, t.panel, 4)
-        let l = w.lines[k].text.clone()
-        let _ = g.text(a.x + 4, a.y + k - top, l, t.fg, t.panel, less(a.w, 4))
-        if k == w.row && on {
-            let c = columns(l[0..w.col])
-            let under_: u32 = 32
-            for q in l[w.col..l.len()].chars() {
-                let v: u32 = q
-                under_ = v
-                break
-            }
-            if c + 4 < a.w { g.put(a.x + 4 + c, a.y + k - top, under_, t.panel, t.hot) }
-        }
+        g.typed(a.x + 4, a.y + k - top, w.seen(k, less(a.w, 4)), t.fg, t.hot, t.panel, k == w.row && on)
     }
     if w.why != "" { let _ = g.text(a.x, a.y + a.h - 1, if w.wrong > 0 { "line ${w.wrong}: ${w.why}" } else { w.why.clone() }, t.bad, t.panel, a.w) }
     else { let _ = g.text(a.x, a.y + a.h - 1, "Ctrl S save   Alt W close", t.dim, t.panel, a.w) }
@@ -788,10 +763,10 @@ fn Desk.draw_launcher(mut d: Desk, t: Theme) {
     let edge: u64 = if d.tiny() { 0 } else { 3 }
     if d.tiny() {
         d.grid.fill(r, 32, t.fg, t.panel)
-        prompt(mut d.grid, r.x, r.y, r.w, "› ", d.query, t, true)
+        d.grid.prompt(r.x, r.y, r.w, "› ", d.query, d.query_back, t.fg, t.hot, t.panel, true)
     } else {
         d.grid.frame(r, "", t.hot, t.hot, t.panel)
-        prompt(mut d.grid, r.x + 3, r.y + 1, less(r.w, 6), "› ", d.query, t, true)
+        d.grid.prompt(r.x + 3, r.y + 1, less(r.w, 6), "› ", d.query, d.query_back, t.fg, t.hot, t.panel, true)
         for x in r.x + 1..r.x + less(r.w, 1) { d.grid.put(x, r.y + 2, 0x2500, t.line, t.panel) }
     }
     let top = if d.pick >= rows { d.pick + 1 - rows } else { 0 }
@@ -833,7 +808,7 @@ fn Desk.draw_rewind(mut d: Desk, t: Theme) {
     let rows: Vec<Row> = []
     if changes.len() == 0 { rows.push(Row { text: "The files were the same as now.", tone: 1 }) }
     else { rows.push(Row { text: "Going back would:", tone: 1 }) }
-    for c in changes { change_rows(c, mut rows) }
+    for c in changes { change_rows(c, 8, mut rows) }
     let room = less(r.h, 9)
     for k in 0..rows.len() {
         if k >= room { break }

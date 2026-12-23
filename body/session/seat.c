@@ -93,8 +93,8 @@ static void paste_give(void) {
     if (more) { c &= 0x3Fu >> more; while (more-- && i < n && (s[i] & 0xC0) == 0x80) c = c << 6 | ((uint8_t)s[i++] & 63); }
     if (c == '\r') { if (i < n && s[i] == '\n') continue; c = '\n'; }
     if (c == '\t') c = ' ';
-    if (c == '\n') c = 13; else if (c < 32 || c == 127 || c >= 0x10000) continue;
-    if (!to_kernel(c, 0)) break;
+    if (c == '\n') c = 13; else if (c < 32 || c == 127) continue;
+    if (!to_kernel(typed(c), 0)) break;
   }
   free(s);
 }
@@ -161,7 +161,7 @@ static void on_key(struct wl_listener* l, void* data) {
     if (at == XKB_COMPOSE_COMPOSED) sym = xkb_compose_state_get_one_sym(compose);
     if (at == XKB_COMPOSE_COMPOSED || at == XKB_COMPOSE_CANCELLED) xkb_compose_state_reset(compose);
     if (at == XKB_COMPOSE_CANCELLED) return;
-    code = xkb_keysym_to_utf32(sym); if (code < 32 || code == 127) code = 0;
+    code = typed(xkb_keysym_to_utf32(sym)); if (code < 32 || code == 127) code = 0;
     m = 0;
   }
   if (!code) return;

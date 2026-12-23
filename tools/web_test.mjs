@@ -78,6 +78,8 @@ async function real() {
   await p.js(`heme.model = async p => p.includes('Contents you asked for') ? 'WRITE notes/x.txt | from a model\\nDONE' : 'READ notes/web.txt'; heme.reboot()`)
   await p.js(SCREEN.agent); await p.type(SCREEN.ask); await sleep(300); await p.type(SCREEN.apply)
   check('a model works in the browser', await keeps('from a model')); await p.shot('model')
+  await p.view(1000, 700, 1.5, false); await sleep(300); const half = await p.js(`(() => { const c = document.getElementById('c'); return [c.width % 15, c.height % 30, c.width > 1450, parseFloat(c.style.width) <= 1000].join() })()`)
+  check('a screen between the sizes gets letters between the sizes', half === '0,0,true,true', half); await p.shot('between')
   await p.view(390, 844, 3, true); await p.reload(); await sleep(300)
   for (const [x, y, name] of SCREEN.phone) {
     await p.tap(x, y); await sleep(200); if (name) await p.shot(name)
@@ -115,7 +117,18 @@ async function served() {
   let had = (await p.kept()).length
   await p.js(`(() => { const d = new DataTransfer(); d.setData('text/plain', 'a\\r\\nb\\tc\\u0003é\\n'); dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, cancelable: true })) })()`)
   await p.log('^key 233 '); const pasted = (await p.kept()).slice(had).match(/^key \d+/gm).map(k => k.slice(4)).join()
-  check('pasted text is only text', pasted === '97,13,98,32,32,99,233', pasted); await p.order('')
+  check('pasted text is only text', pasted === '97,13,98,32,32,99,233', pasted); await p.order(''); await p.log('^cmd b  c')
+
+  // Input methods: a text that changes until it is accepted. Only then the kernel gets it, once.
+  const typed = async f => { had = (await p.kept()).length; await f(); await p.js('heme.key(1)'); await p.log('^key 1 0'); await until(async () => /^key 1 0/m.test((await p.kept()).slice(had))); return (await p.kept()).slice(had).match(/^key \d+/gm).slice(0, -1).map(k => +k.slice(4)) }
+  const compose = text => p.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length }), accept = text => p.send('Input.insertText', { text })
+  const field = () => p.js(`getComputedStyle(document.getElementById('type')).opacity + document.getElementById('type').value`), points = s => [...s].map(c => c.codePointAt(0)).join()
+  let shown = '', got = await typed(async () => { for (const s of ['k', 'か', 'かn', 'かん', 'かんj', 'かんじ', '漢字']) await compose(s); shown = await field(); await accept('漢字') })
+  check('Japanese arrives once, when it is accepted', got.join() === points('漢字') && shown === '1漢字' && await field() === '0', { got, shown })
+  got = await typed(async () => { for (const s of ['ㅎ', '하', '한']) await compose(s); await accept('한'); for (const s of ['ㄱ', '그', '글']) await compose(s); await accept('글') }); check('Korean, one syllable after the other', got.join() === points('한글'), got)
+  got = await typed(async () => { await compose('ab'); await compose('') }); check('what is taken back was never typed', got.length === 0, got)
+  got = await typed(async () => { await compose('wor'); await p.js(`[...document.querySelectorAll('#keys button')].find(b => b.textContent === '⏎').click()`) }); check('a button finishes the word first', got.join() === points('wor') + ',13', got)
+  got = await typed(async () => { await accept('é🙂𐁁'); await p.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'x', text: 'x' }) }); check('other text comes as it is, and never as a key', got.join() === [0xE9, 0x1F642, 0x210041, 120].join(), got); await p.order('') // an empty line for what follows
 
   // The hub.
   await p.order(`dial heme.test:${hub.port}`)

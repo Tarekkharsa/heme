@@ -604,13 +604,16 @@ pub fn Desk.asks_person(d: Desk) -> bool { d.far.panels.len() > 0 }
 
 fn far_add(mut rows: Vec<str>, w: u64, s: str) { for r in wrap(s, w) { rows.push(r.clone()) } }
 
-/// The words of a panel, and its choices as (key, label).
+/// The words of a panel, and its choices as (key, label). Everything that comes from another device
+/// stands on lines of its own, whole and with nothing hidden in it.
 fn Desk.panel_words(d: Desk, w: u64) -> (str, Vec<str>, Vec<(u32, str)>) {
     let p = d.far.panels[0].clone()
     let rows: Vec<str> = []
     match p.kind {
         .Knock => {
-            far_add(mut rows, w, "“${p.name}” wants to use this computer. Does it show these digits?")
+            far_add(mut rows, w, "This device wants to use this computer:")
+            far_add(mut rows, w, own_line(p.name))
+            far_add(mut rows, w, "Does it show these digits?")
             rows.push("")
             rows.push("   ${p.text}")
             rows.push("")
@@ -618,7 +621,8 @@ fn Desk.panel_words(d: Desk, w: u64) -> (str, Vec<str>, Vec<(u32, str)>) {
             return ("a device asks", move rows, [('1', "1 look"), ('2', "2 act"), ('3', "3 ask first"), ('n', "n no")])
         }
         .Digits => {
-            far_add(mut rows, w, "Does ${p.name} show these digits?")
+            far_add(mut rows, w, "Does this device show these digits?")
+            far_add(mut rows, w, own_line(p.name))
             rows.push("")
             rows.push("   ${p.text}")
             rows.push("")
@@ -626,9 +630,14 @@ fn Desk.panel_words(d: Desk, w: u64) -> (str, Vec<str>, Vec<(u32, str)>) {
             return ("is it really yours", move rows, [('y', "y the same"), ('n', "n different")])
         }
         _ => {
-            far_add(mut rows, w, "On ${p.name}, exactly this:")
+            far_add(mut rows, w, "Exactly this, on")
+            far_add(mut rows, w, own_line(p.name))
             rows.push("")
-            for l in p.text.lines() { far_add(mut rows, w, l) }
+            for l in p.text.lines() {
+                // Who asks chose what stands after the first "=", so that can't touch the words before it.
+                let at = smaller((l.find(" = ") ?? l.len()) + 3, l.len())
+                for q in apart(l[0..at], l[at..l.len()]) { far_add(mut rows, w, q) }
+            }
             return ("do this?", move rows, [('y', if d.far.unlocking { "…" } else { "y do it" }), ('n', "n no")])
         }
     }
@@ -677,6 +686,11 @@ pub fn Desk.panel_key(mut d: Desk, code: u32) {
     let no = code == 'n' || code == 'N' || code == ESC
     if !no && less(d.now, p.at) < FAR_LOOK { return }
     let yes = code == 'y' || code == 'Y'
+    // On a small screen the end of it may be out of sight.
+    if (yes || p.kind == .Knock && code >= '1' && code <= '3') && p.skip < most {
+        d.say("There is more to read first.")
+        return
+    }
     match p.kind {
         .Knock => {
             if no { d.far.hands.refuse(p.who) }
@@ -687,10 +701,6 @@ pub fn Desk.panel_key(mut d: Desk, code: u32) {
         .Card | .Mine => {
             if no { d.panel_no() }
             else if !yes { return }
-            else if p.skip < most {
-                d.say("There is more to read first.")
-                return
-            }
             else if d.powers & FAR_LOCK != 0 {
                 if !d.far.unlocking { d.far.unlock_due = true }
                 d.far.unlocking = true

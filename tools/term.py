@@ -1,5 +1,5 @@
 """A terminal with Heme in it, for tests: what a program draws, as text."""
-import fcntl, os, pty, re, select, struct, subprocess, termios, time
+import fcntl, os, pty, re, select, struct, subprocess, termios, time, unicodedata
 
 class Term:
     def __init__(s, *args, exe, env={}, cols=120, rows=36, keep=()):
@@ -21,7 +21,11 @@ class Term:
         for k in re.findall(r"\x1b\[[?<0-9;]*[A-Za-z]|[^\x1b]", data.decode("utf-8", "replace")):
             if k[0] == "\x1b":
                 if k[-1] == "H" and ";" in k: s.y, s.x = (int(v) - 1 for v in k[2:-1].split(";"))
-            elif s.y < s.rows and s.x < s.cols: s.grid[s.y][s.x] = k; s.x += 1
+            elif s.y >= s.rows or s.x >= s.cols: pass
+            elif unicodedata.combining(k): s.grid[s.y][max(0, s.x - 1)] += k
+            else:
+                s.grid[s.y][s.x] = k; s.x += 1
+                if unicodedata.east_asian_width(k) in "WF" and s.x < s.cols: s.grid[s.y][s.x] = ""; s.x += 1
     def until(s, f, t=5):
         end = time.time() + t
         while not (r := f()) and time.time() < end and s.p.poll() is None: s.pump()
@@ -36,5 +40,5 @@ class Term:
     def close(s): os.close(s.fd); os.close(s.tty)
     def restored(s):
         off = s.raw[s.raw.rfind(b"\x1b[?1049h"):]
-        return termios.tcgetattr(s.tty) == s.before and all(m in off for m in (b"\x1b[?1049l", b"\x1b[?25h", b"\x1b[?1002l", b"\x1b[?1006l", b"\x1b[?2004l"))
+        return termios.tcgetattr(s.tty) == s.before and all(m in off for m in (b"\x1b[?1049l", b"\x1b[?25h", b"\x1b[?1002l", b"\x1b[?1006l", b"\x1b[?2004l", b"\x1b[8h"))
 
