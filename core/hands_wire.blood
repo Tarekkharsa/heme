@@ -1,0 +1,596 @@
+/// What "hands" messages look like, and the checks on every text in them. One spelling for each
+/// message, so what was signed and what was read can't differ. docs/HANDS.md has the protocol.
+namespace heme
+
+// Message kinds. "P" is the device that asks (a phone), "C" the computer it wants to use.
+const HANDS_KNOCK: u8 = 1
+const HANDS_NONCE: u8 = 2
+const HANDS_REVEAL: u8 = 3
+const HANDS_ALLOWED: u8 = 4
+const HANDS_NO_PAIR: u8 = 5
+const HANDS_CALL: u8 = 6
+const HANDS_NUMBER: u8 = 7
+const HANDS_OFFERS: u8 = 8
+const HANDS_REQUEST: u8 = 9
+const HANDS_CARD: u8 = 10
+const HANDS_YES: u8 = 11
+const HANDS_NO: u8 = 12
+const HANDS_ANSWER: u8 = 13
+const HANDS_GONE: u8 = 14
+const HANDS_STOP: u8 = 15
+const HANDS_NEWS: u8 = 16
+
+const HANDS_PREFIX: str = "h1:"
+const HANDS_FRAME: u64 = 64_000
+
+// Sizes, in bytes unless said otherwise.
+const HANDS_ID: u64 = 64
+const HANDS_NAME: u64 = 40
+const HANDS_ARGS: u64 = 8
+const HANDS_ARG: u64 = 4_096
+const HANDS_ARGS_ALL: u64 = 12_000
+const HANDS_CARD_TEXT: u64 = 6_000
+const HANDS_RESULT: u64 = 16_000
+const HANDS_LINE: u64 = 8_192
+const HANDS_OFFER_COUNT: u64 = 64
+const HANDS_OFFERS_ALL: u64 = 24_000
+
+/// Who a message goes between. All four are under every signature, so a message meant for one
+/// device is worth nothing at another.
+struct HandsEnds { from_: str, to: str, from_key: [u8; 32], to_key: [u8; 32] }
+
+/// The exact bytes a signature covers.
+fn hands_statement(ends: HandsEnds, kind: u8, said: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(b"heme hands 1\0")
+    b.push_byte(kind)
+    put_text(mut b, ends.from_)
+    put_text(mut b, ends.to)
+    b.push_bytes(ends.from_key)
+    b.push_bytes(ends.to_key)
+    b.push_u32_le(said.len().to_u32())
+    b.push_bytes(said)
+    b.into_vec()
+}
+
+fn hands_same(a: [u8], b: [u8]) -> bool { std.crypto.ct_eq(a, b) }
+
+fn hands_key_of(raw: [u8]) -> [u8; 32] {
+    let k = ZERO
+    if raw.len() == 32 { for i in 0u64..32 { k[i] = raw[i] } }
+    k
+}
+
+/// The commitment to a pairing number: made before the other side shows its own.
+fn hands_commit(phone: str, computer: str, name: str, key: [u8; 32], nonce: [u8; 32]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(b"heme hands 1 commit\0")
+    put_text(mut b, phone)
+    put_text(mut b, computer)
+    put_text(mut b, name)
+    b.push_bytes(key)
+    b.push_bytes(nonce)
+    std.crypto.sha256(b.view_of())
+}
+
+/// Everything both sides agreed on while pairing. The six digits are read from it.
+fn hands_transcript(phone: str, computer: str, name: str, phone_key: [u8; 32], computer_key: [u8; 32], phone_nonce: [u8; 32], computer_nonce: [u8; 32]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(b"heme hands 1 pair\0")
+    put_text(mut b, phone)
+    put_text(mut b, computer)
+    put_text(mut b, name)
+    b.push_bytes(phone_key)
+    b.push_bytes(computer_key)
+    b.push_bytes(phone_nonce)
+    b.push_bytes(computer_nonce)
+    std.crypto.sha256(b.view_of())
+}
+
+fn hands_digits(transcript: [u8; 32]) -> str {
+    let n: u64 = 0
+    for i in 0u64..8 { n = n << 8 | transcript[i].to_u64() }
+    std.text.show(1_000_000 + n % 1_000_000)[1..].clone()
+}
+
+/// The secret two devices share for one request. `call` and `number` are one-time X25519 keys.
+fn hands_secret(mine: [u8; 32], theirs: [u8; 32], call: [u8; 32], number: [u8; 32]) -> Option<[u8; 32]> {
+    let shared = std.crypto.x25519_shared(mine, theirs) catch { std.crypto.X25519Error.LowOrderPoint => return .None }
+    let salt = std.bytes.Bytes.new()
+    salt.push_bytes(call)
+    salt.push_bytes(number)
+    .Some(std.crypto.hkdf_sha256_extract(salt.view_of(), shared))
+}
+
+/// Each kind and code is sent at most once for a number, so no key meets two messages.
+fn hands_lock(secret: [u8; 32], kind: u8, code: u8) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(b"heme hands 1 seal\0")
+    b.push_byte(kind)
+    b.push_byte(code)
+    std.crypto.hmac_sha256(secret, b.view_of())
+}
+
+const HANDS_NO_NONCE: [u8; 12] = b"\0\0\0\0\0\0\0\0\0\0\0\0"
+
+/// `number`, `code`, then the sealed text.
+fn hands_seal(secret: [u8; 32], kind: u8, number: [u8; 32], code: u8, plain: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(number)
+    b.push_byte(code)
+    let head = b.view_of().to_vec()
+    std.crypto.chacha20_poly1305_seal(hands_lock(secret, kind, code), HANDS_NO_NONCE, head, plain, mut b) catch { std.crypto.AeadSealError.InputTooLong => return [] }
+    b.into_vec()
+}
+
+fn hands_open(secret: [u8; 32], kind: u8, body: [u8]) -> Option<Vec<u8>> {
+    if body.len() < 33 { return .None }
+    let out = std.bytes.Bytes.new()
+    std.crypto.chacha20_poly1305_open(hands_lock(secret, kind, body[32]), HANDS_NO_NONCE, body[..33], body[33..], mut out) catch { std.crypto.AeadOpenError.BadTag | std.crypto.AeadOpenError.InputTooLong => return .None }
+    .Some(out.into_vec())
+}
+
+fn hands_wrap(kind: u8, body: [u8]) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(kind)
+    b.push_bytes(body)
+    let out = HANDS_PREFIX.clone()
+    out.push(std.enc.base64_str(b.view_of(), .UrlNoPad))
+    out
+}
+
+fn hands_unwrap(text: str) -> Option<Vec<u8>> {
+    if text.len() > HANDS_FRAME || !text.starts_with(HANDS_PREFIX) { return .None }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(text)[3..], .UrlNoPad) catch { std.Malformed { .. } => return .None }
+    if raw.len() == 0 { return .None }
+    .Some(raw)
+}
+
+fn hands_risk_code(r: Risk) -> u8 { match r { .Look => 0, .Safe => 1, .Ask => 2 } }
+fn hands_risk_of(c: u8) -> Option<Risk> {
+    match c { 0 => .Some(.Look), 1 => .Some(.Safe), 2 => .Some(.Ask), _ => .None }
+}
+fn hands_level_code(l: Level) -> u8 { match l { .None => 0, .Look => 1, .Act => 2, .Ask => 3 } }
+fn hands_level_of(c: u8) -> Option<Level> {
+    match c { 0 => .Some(.None), 1 => .Some(.Look), 2 => .Some(.Act), 3 => .Some(.Ask), _ => .None }
+}
+
+/// Whether a device of this level may ask for something of this risk at all.
+fn hands_may(level: Level, risk: Risk) -> bool {
+    match level {
+        .None => false
+        .Look => risk == .Look
+        .Act => risk != .Ask
+        .Ask => true
+    }
+}
+
+/// The part of a request that names the deed. The number stands before it, outside the seal.
+fn hands_put_deed(mut b: std.bytes.Bytes, name: str, args: Vec<(str, str)>, foreign: bool) {
+    b.push_byte(if foreign { 1 } else { 0 })
+    put_text(mut b, name)
+    b.push_u32_le(args.len().to_u32())
+    for a in args {
+        put_text(mut b, a.0)
+        put_text(mut b, a.1)
+    }
+}
+
+struct HandsAsked { name: str, args: Vec<(str, str)>, foreign: bool }
+
+fn hands_get_deed(raw: [u8]) -> Option<HandsAsked> {
+    let r = std.bytes.Reader.new(raw)
+    let flag = r.u8()?
+    if flag > 1 { return .None }
+    let name = get_text(mut r)?
+    let n = r.u32_le()?
+    if n.to_u64() > HANDS_ARGS { return .None }
+    let args: Vec<(str, str)> = []
+    for _ in 0..n {
+        let k = get_text(mut r)?
+        let v = get_text(mut r)?
+        args.push((move k, move v))
+    }
+    if r.remaining() != 0 { return .None }
+    .Some(HandsAsked { name: move name, args: move args, foreign: flag == 1 })
+}
+
+fn hands_put_offer(mut b: std.bytes.Bytes, o: Offer) {
+    put_text(mut b, o.name)
+    b.push_byte(hands_risk_code(o.risk))
+    put_text(mut b, o.about)
+    b.push_byte(o.args.len().to_u8())
+    for a in o.args {
+        put_text(mut b, a.name)
+        put_text(mut b, a.about)
+        b.push_u32_le(a.max.to_u32())
+    }
+}
+
+/// Offers from a computer. They are shown to the person, so they pass the same checks as at home.
+fn hands_get_offers(mut r: std.bytes.Reader) -> Option<Vec<Offer>> {
+    let n = r.u32_le()?
+    if n.to_u64() > HANDS_OFFER_COUNT { return .None }
+    let out: Vec<Offer> = []
+    for _ in 0..n {
+        let o = Offer { name: get_text(mut r)?, risk: hands_risk_of(r.u8()?)?, about: get_text(mut r)?, args: [] }
+        for _ in 0..r.u8()? {
+            o.args.push(OfferArg { name: get_text(mut r)?, about: get_text(mut r)?, max: r.u32_le()?.to_u64() })
+        }
+        if hands_offer_fault(o) != "" || hands_find_offer(out, o.name) is .Some(_) { return .None }
+        out.push(move o)
+    }
+    .Some(out)
+}
+
+fn hands_find_offer(offers: Vec<Offer>, name: str) -> Option<u64> {
+    for i in 0..offers.len() { if offers[i].name == name { return .Some(i) } }
+    .None
+}
+
+// Texts.
+
+/// Names of actions and arguments: a small letter, then small letters, digits and `-_.`
+fn hands_word(s: str) -> bool {
+    if s.len() == 0 || s.len() > HANDS_NAME { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let letter = c >= 'a' && c <= 'z'
+        let other = c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.'
+        if !letter && (i == 0 || !other) { return false }
+    }
+    true
+}
+
+fn hands_id_ok(s: str) -> bool {
+    if s.len() == 0 || s.len() > HANDS_ID { return false }
+    for i in 0..s.len() { if s.byte(i) <= 32 || s.byte(i) > 126 { return false } }
+    true
+}
+
+fn hands_control(c: u32) -> bool { c < 32 || c >= 127 && c < 160 || c == 0x2028 || c == 0x2029 }
+
+/// Characters that can't be seen, or that change how the rest is read.
+fn hands_hidden(c: u32) -> bool {
+    hands_control(c) || c == 0xA0 || c == 0xAD || c == 0x34F || c == 0x61C || c == 0x115F || c == 0x1160
+        || c == 0x1680 || c == 0x17B4 || c == 0x17B5 || c >= 0x180B && c <= 0x180F
+        || c >= 0x2000 && c <= 0x200F || c >= 0x202A && c <= 0x202F || c >= 0x205F && c <= 0x206F
+        || c == 0x2800 || c == 0x3000 || c == 0x3164 || c >= 0xE000 && c <= 0xF8FF || c >= 0xFE00 && c <= 0xFE0F
+        || c == 0xFEFF || c == 0xFFA0 || c >= 0xFFF0 && c <= 0xFFFF || c >= 0x1D173 && c <= 0x1D17A || c >= 0xE0000
+}
+
+fn hands_has_control(s: str) -> bool {
+    for c in s.chars() { if hands_control(c) { return true } }
+    false
+}
+
+/// In quotes, with everything that can't be seen written out. Two different texts never look
+/// the same here, apart from letters that look alike.
+fn hands_quote(s: str) -> str {
+    let out = "\""
+    let space = false
+    for c in s.chars() {
+        if c == '"' || c == '\\' {
+            out.push("\\")
+            std.text.push_scalar(mut out, c)
+        } else if hands_hidden(c) || c == ' ' && space {
+            out.push("\\u{")
+            std.text.push_hex_u64(mut out, c.to_u64(), if c < 0x10000 { 4 } else { 6 })
+            out.push("}")
+        } else { std.text.push_scalar(mut out, c) }
+        space = c == ' '
+    }
+    out.push("\"")
+    out
+}
+
+/// What the person is shown before saying yes. Both devices work it out for themselves and it
+/// has to come out the same. Never cut: a deed whose card would be too long is refused.
+fn hands_card_text(name: str, args: Vec<(str, str)>, foreign: bool) -> str {
+    let out = name.clone()
+    for a in args { out.push("\n  ${a.0} = ${hands_quote(a.1)}") }
+    if foreign { out.push("\nThis was planned after reading text from outside.") }
+    out
+}
+
+fn hands_is_secret(name: str) -> bool { name == "secret" || name == "password" }
+
+/// The same for records and the computer's screen: secrets as dots, long texts cut.
+fn hands_record(name: str, args: Vec<(str, str)>) -> str {
+    let out = name.clone()
+    for a in args {
+        out.push(" ${a.0}=")
+        if hands_is_secret(a.0) { out.push("•••") }
+        else if a.1.len() > 120 { out.push("${hands_quote(a.1[..a.1.floor_char_boundary(120)])}…") }
+        else { out.push(hands_quote(a.1)) }
+    }
+    out
+}
+
+/// A device name fit to show: visible characters only, on one line, not too long.
+fn hands_clean_name(s: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    let space = true
+    for c in s.chars() {
+        if n >= 32 { break }
+        if hands_hidden(c) && c != 0xA0 { continue }
+        if c == ' ' || c == 0xA0 {
+            if space { continue }
+            space = true
+            out.push(" ")
+        } else {
+            space = false
+            std.text.push_scalar(mut out, if c == '"' { '\'' } else { c })
+        }
+        n += 1
+    }
+    let done = out.trim()
+    if done == "" { "a device without a name" } else { done }
+}
+
+/// Text for the person from a helper or another device: control and hidden characters go.
+fn hands_clean_text(s: str, most: u64) -> str {
+    let out = ""
+    for c in s.chars() {
+        if out.len() >= most {
+            out.push("…")
+            break
+        }
+        if c == '\n' || c == '\t' || !hands_hidden(c) { std.text.push_scalar(mut out, c) }
+    }
+    out
+}
+
+// Letters of other alphabets that look like a Latin one, as pairs.
+const HANDS_TWINS: [u32; 64] = [
+    0x430, 'a', 0x435, 'e', 0x43E, 'o', 0x440, 'p', 0x441, 'c', 0x443, 'y', 0x445, 'x', 0x456, 'l'
+    0x458, 'j', 0x455, 's', 0x43A, 'k', 0x43C, 'm', 0x442, 't', 0x432, 'b', 0x43D, 'h', 0x3B1, 'a'
+    0x3BF, 'o', 0x3BD, 'v', 0x3C1, 'p', 0x3B9, 'l', 0x3BA, 'k', 0x3C4, 't', 0x3C5, 'u', 0x3C7, 'x'
+    0x3B5, 'e', 0x3C9, 'w', 0x3B7, 'n', 0x131, 'l', 0x142, 'l', 0x4BB, 'h', 0x501, 'd', 0x261, 'g'
+]
+
+/// A name with everything taken away that the eye skips over, to find names that look alike.
+fn hands_skeleton(s: str) -> str {
+    let flat = ""
+    for given in s.chars() {
+        let c: u32 = given
+        if c >= 0xFF01 && c <= 0xFF5E { c -= 0xFEE0 }
+        if c >= 'A' && c <= 'Z' || c >= 0xC0 && c <= 0xDE || c >= 0x391 && c <= 0x3A9 || c >= 0x410 && c <= 0x42F { c += 32 }
+        else if c >= 0x400 && c <= 0x40F { c += 80 }
+        for i in 0u64..32 { if HANDS_TWINS[i * 2] == c { c = HANDS_TWINS[i * 2 + 1] } }
+        c = if c >= 0xE0 && c <= 0xE5 { 'a' } else if c == 0xE7 { 'c' } else if c >= 0xE8 && c <= 0xEB { 'e' }
+            else if c >= 0xEC && c <= 0xEF { 'l' } else if c == 0xF1 { 'n' } else if c >= 0xF2 && c <= 0xF8 && c != 0xF7 { 'o' }
+            else if c >= 0xF9 && c <= 0xFC { 'u' } else if c == 0xFD || c == 0xFF { 'y' }
+            else if c == '0' { 'o' } else if c == '1' || c == 'i' || c == '|' || c == '!' { 'l' }
+            else if c == '5' || c == '$' { 's' } else { c }
+        let shown = c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c >= 0xA1 && !hands_hidden(c)
+        if shown && !(c >= 0x300 && c <= 0x36F) && !(c >= 0x2010 && c <= 0x201F) { std.text.push_scalar(mut flat, c) }
+    }
+    flat.replace("rn", "m").replace("vv", "w")
+}
+
+/// Why this can't be sent or carried out whatever a computer offers, or "".
+fn hands_deed_fault(name: str, args: Vec<(str, str)>) -> str {
+    if !hands_word(name) { return "that isn't the name of an action" }
+    if args.len() > HANDS_ARGS { return "it has too many arguments" }
+    let all: u64 = 0
+    for i in 0..args.len() {
+        if !hands_word(args[i].0) { return "it has an argument with a bad name" }
+        for j in 0..i { if args[j].0 == args[i].0 { return "it has ${args[i].0} twice" } }
+        if hands_has_control(args[i].1) { return "${args[i].0} has control characters in it" }
+        if args[i].1.len() > HANDS_ARG { return "${args[i].0} is too long" }
+        all += args[i].1.len()
+    }
+    if all > HANDS_ARGS_ALL { "it is too long" } else { "" }
+}
+
+/// Holds a deed against the computer's own list: how risky it is, or why it can't be done.
+fn hands_judge(offers: Vec<Offer>, name: str, args: Vec<(str, str)>) -> (Risk, str) {
+    let fault = hands_deed_fault(name, args)
+    if fault != "" { return (.Ask, move fault) }
+    let .Some(i) = hands_find_offer(offers, name) else { return (.Ask, "this computer has no action called $name") }
+    for a in args {
+        let known = false
+        for w in offers[i].args { if w.name == a.0 { known = true } }
+        if !known { return (.Ask, "$name has no argument ${a.0}") }
+    }
+    if args.len() != offers[i].args.len() { return (.Ask, "an argument of $name is missing") }
+    for k in 0..args.len() {
+        if args[k].0 != offers[i].args[k].name { return (.Ask, "the arguments of $name are in the wrong order") }
+        if args[k].1.len() > offers[i].args[k].max { return (.Ask, "${args[k].0} is longer than $name allows") }
+    }
+    (offers[i].risk, "")
+}
+
+/// Puts arguments in the order the offer has them. Anything that doesn't fit stays as it is, for
+/// the computer to refuse.
+fn hands_in_order(o: Offer, args: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for w in o.args { for a in args { if a.0 == w.name { out.push((a.0.clone(), a.1.clone())) } } }
+    if out.len() == args.len() { out } else { args.clone() }
+}
+
+// JSON.
+
+fn hands_json_text(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == '"' || c == '\\' {
+            out.push("\\")
+            std.text.push_scalar(mut out, c)
+        } else if c < 32 {
+            out.push("\\u")
+            std.text.push_hex_u64(mut out, c.to_u64(), 4)
+        } else { std.text.push_scalar(mut out, c) }
+    }
+    out.push("\"")
+    out
+}
+
+/// What the `do` helper is given.
+fn hands_json_deed(id: u64, name: str, args: Vec<(str, str)>) -> str {
+    let out = "{\"id\":$id,\"name\":${hands_json_text(name)},\"args\":{"
+    for i in 0..args.len() {
+        if i > 0 { out.push(",") }
+        out.push("${hands_json_text(args[i].0)}:${hands_json_text(args[i].1)}")
+    }
+    out.push("}}")
+    out
+}
+
+struct HandsBad { why: str }
+
+/// A strict reader for one line of JSON: no comments, no unknown fields, nothing twice.
+struct HandsJson { raw: Vec<u8>, at: u64 }
+
+fn HandsJson.peek(j: HandsJson) -> u8 { if j.at < j.raw.len() { j.raw[j.at] } else { 0 } }
+
+fn HandsJson.eat(mut j: HandsJson, c: u8) -> bool {
+    while j.peek() == ' ' || j.peek() == '\t' || j.peek() == '\r' { j.at += 1 }
+    if j.at >= j.raw.len() || j.raw[j.at] != c { return false }
+    j.at += 1
+    true
+}
+
+fn HandsJson.must(mut j: HandsJson, c: u8) fails { HandsBad } {
+    if !j.eat(c) { fail HandsBad { why: "it isn't the JSON expected here" } }
+}
+
+fn HandsJson.quad(mut j: HandsJson) -> u32 fails { HandsBad } {
+    let n: u32 = 0
+    for _ in 0u64..4 {
+        let c = j.peek()
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+            else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { fail HandsBad { why: "a bad \\u in a text" } }
+        n = n * 16 + d.to_u32()
+        j.at += 1
+    }
+    n
+}
+
+fn HandsJson.text(mut j: HandsJson) -> str fails { HandsBad } {
+    j.must('"')?
+    let out = std.bytes.Bytes.new()
+    loop {
+        if j.at >= j.raw.len() { fail HandsBad { why: "a text doesn't end" } }
+        let c = j.raw[j.at]
+        j.at += 1
+        if c == '"' { break }
+        if c < 32 { fail HandsBad { why: "a control character in a text" } }
+        if c != '\\' {
+            out.push_byte(c)
+            continue
+        }
+        let e = j.peek()
+        j.at += 1
+        match e {
+            '"' => out.push_byte('"'), '\\' => out.push_byte('\\'), '/' => out.push_byte('/')
+            'b' => out.push_byte(8), 'f' => out.push_byte(12), 'n' => out.push_byte(10)
+            'r' => out.push_byte(13), 't' => out.push_byte(9)
+            'u' => {
+                let n = j.quad()?
+                if n >= 0xD800 && n < 0xDC00 && j.peek() == '\\' {
+                    j.at += 1
+                    if j.peek() != 'u' { fail HandsBad { why: "half a character in a text" } }
+                    j.at += 1
+                    let low = j.quad()?
+                    if low < 0xDC00 || low > 0xDFFF { fail HandsBad { why: "half a character in a text" } }
+                    n = 0x10000 + (n - 0xD800) * 1024 + (low - 0xDC00)
+                }
+                if n >= 0xD800 && n <= 0xDFFF { fail HandsBad { why: "half a character in a text" } }
+                let _ = out.push_scalar(n)
+            }
+            _ => fail HandsBad { why: "a bad escape in a text" }
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => fail HandsBad { why: "a text isn't UTF-8" } }
+}
+
+fn HandsJson.number(mut j: HandsJson) -> u64 fails { HandsBad } {
+    let _ = j.eat(' ')
+    let from_ = j.at
+    let n: u64 = 0
+    while j.peek() >= '0' && j.peek() <= '9' && j.at - from_ < 10 {
+        n = n * 10 + (j.peek() - '0').to_u64()
+        j.at += 1
+    }
+    if j.at == from_ || j.at - from_ == 10 || j.raw[from_] == '0' && j.at - from_ > 1 { fail HandsBad { why: "a bad number" } }
+    n
+}
+
+fn hands_read_arg(mut j: HandsJson) -> OfferArg fails { HandsBad } {
+    let a = OfferArg { name: "", about: "", max: 0 }
+    let seen: Vec<str> = []
+    j.must('{')?
+    loop {
+        let key = j.text()?
+        if seen.contains(key) { fail HandsBad { why: "an argument has $key twice" } }
+        j.must(':')?
+        if key == "name" { a.name = j.text()? }
+        else if key == "about" { a.about = j.text()? }
+        // A larger wish is no error: the limit here is simply lower.
+        else if key == "max" { a.max = std.num.min(j.number()?, HANDS_ARG) }
+        else { fail HandsBad { why: "an argument has a field that isn't known here" } }
+        seen.push(move key)
+        if !j.eat(',') { break }
+    }
+    j.must('}')?
+    a
+}
+
+fn hands_offer_fault(o: Offer) -> str {
+    if !hands_word(o.name) { return "a name must be small letters, digits and -_. and start with a letter" }
+    if o.about.len() > 400 || hands_clean_text(o.about, 400) != o.about || hands_has_control(o.about) { return "its about text is too long or has hidden characters" }
+    if o.args.len() > HANDS_ARGS { return "it has more than $HANDS_ARGS arguments" }
+    for i in 0..o.args.len() {
+        let a = o.args[i].clone()
+        if !hands_word(a.name) { return "an argument's name must be small letters, digits and -_. and start with a letter" }
+        if a.about.len() > 200 || hands_clean_text(a.about, 200) != a.about || hands_has_control(a.about) { return "the about text of ${a.name} is too long or has hidden characters" }
+        if a.max == 0 || a.max > HANDS_ARG { return "${a.name} needs a max of 1 to $HANDS_ARG" }
+        for j in 0..i { if o.args[j].name == a.name { return "it has two arguments called ${a.name}" } }
+    }
+    ""
+}
+
+/// One line from the `offers` helper.
+fn hands_read_offer(line: str) -> Offer fails { HandsBad } {
+    if line.len() > HANDS_LINE { fail HandsBad { why: "the line is too long" } }
+    let j = HandsJson { raw: std.bytes.of_str(line), at: 0 }
+    let o = Offer { name: "", risk: .Ask, about: "", args: [] }
+    let seen: Vec<str> = []
+    j.must('{')?
+    loop {
+        let key = j.text()?
+        if seen.contains(key) { fail HandsBad { why: "it has $key twice" } }
+        j.must(':')?
+        if key == "name" { o.name = j.text()? }
+        else if key == "about" { o.about = j.text()? }
+        else if key == "risk" {
+            let r = j.text()?
+            o.risk = if r == "look" { .Look } else if r == "safe" { .Safe } else if r == "ask" { .Ask }
+                else { fail HandsBad { why: "risk must be look, safe or ask" } }
+        }
+        else if key == "args" {
+            j.must('[')?
+            if !j.eat(']') {
+                loop {
+                    if o.args.len() >= HANDS_ARGS { fail HandsBad { why: "it has more than $HANDS_ARGS arguments" } }
+                    o.args.push(hands_read_arg(mut j)?)
+                    if !j.eat(',') { break }
+                }
+                j.must(']')?
+            }
+        }
+        else { fail HandsBad { why: "it has a field that isn't known here" } }
+        seen.push(move key)
+        if !j.eat(',') { break }
+    }
+    j.must('}')?
+    let _ = j.eat(' ')
+    if j.at != j.raw.len() { fail HandsBad { why: "there is something after the record" } }
+    if !seen.contains("risk") { fail HandsBad { why: "it doesn't say its risk" } }
+    let fault = hands_offer_fault(o)
+    if fault != "" { fail HandsBad { why: move fault } }
+    o
+}
