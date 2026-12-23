@@ -277,6 +277,8 @@ pub struct Broken { path: str, line: u64, why: str }
 
 /// A widget being tried. It has no rights until it is kept.
 pub struct Draft {
+    /// The size it gets on the glass.
+    size: (u64, u64)
     live: LiveWidget
     /// The kept widget it would replace, or "", and what that one may do.
     base: str, before: Vec<Need>
@@ -325,7 +327,8 @@ pub struct Ready { widget: str, key: str, why: str, draft: bool }
 
 pub struct Glass {
     live: Vec<LiveWidget>, plugins: Vec<Widget>, broken: Vec<Broken>
-    spots: Vec<Spot>, synced: u64
+    /// `page` is the size of the glass that these places were made for, or 0 when nobody knows.
+    spots: Vec<Spot>, page: (u64, u64), synced: u64
     /// When a layout changed by keys should be written. 0 when it is.
     layout_at: u64
     focus: str, scroll: u64
@@ -351,7 +354,7 @@ pub struct Glass {
 
 pub fn Glass.new() -> Glass {
     Glass {
-        live: [], plugins: [], broken: [], spots: [], synced: 0, layout_at: 0, focus: "", scroll: 0, last: "", saying: .None
+        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, last: "", saying: .None
         back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, forming: .None, formed: "", press: .None, aside: Aside { name: "", by: 0 }, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         moving: .None, steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
@@ -595,7 +598,9 @@ pub fn Desk.sync(mut d: Desk) {
     d.glass.broken = move broken
     for g in gone { d.forget_run(g) }
     if d.glass.layout_at == 0 {
-        d.glass.spots = if file_at(d.store.files, d.glass_file()) is .Some(f) { read_spots(f.text) } else { [] }
+        let text = if file_at(d.store.files, d.glass_file()) is .Some(f) { f.text.clone() } else { "" }
+        d.glass.spots = read_spots(text)
+        d.glass.page = read_page(text)
     }
     let focus = d.glass.focus.clone()
     if focus != "" && !d.is_draft(focus) && !(d.on_glass(focus) && d.has_widget(focus)) && d.guest_at(focus) is .None { d.glass.focus = "" }
@@ -631,7 +636,8 @@ pub fn Desk.glass_places(d: Desk) -> Vec<Spot> {
     let a = d.glass_area()
     let base = if d.glass.draft is .Some(m) { m.base.clone() } else { "" }
     let here: Vec<Spot> = []
-    for s in d.glass.spots { if s.name != base && d.has_widget(s.name) { here.push(s.clone()) } }
+    let sheet = if d.narrow() { d.glass.page } else { (a.w, a.h) }
+    for s in turn_page(d.glass.spots, d.glass.page, sheet.0, sheet.1) { if s.name != base && d.has_widget(s.name) { here.push(s.clone()) } }
     for s in d.guest_spots() { here.push(s.clone()) }
     if d.tiny() {
         // One at a time, each as large as the screen.
@@ -663,7 +669,7 @@ fn Desk.place_of(d: Desk, name: str) -> Option<Rect> {
 fn Desk.put_layout(mut d: Desk, who: str, note: str) {
     d.glass.layout_at = 0
     let path = d.glass_file()
-    let text = write_spots(d.glass.spots)
+    let text = write_page(d.glass.page, d.glass.spots)
     let was = if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" }
     if was != text { d.store.record(d.time(), who, .Write, path, .Some(File { path: path.clone(), text: move text, foreign: false }), note) }
 }
@@ -674,6 +680,7 @@ fn Desk.set_spot(mut d: Desk, name: str, r: Rect) {
         d.guests.all[i].r = r
         return
     }
+    d.take_page()
     for i in 0..d.glass.spots.len() {
         if d.glass.spots[i].name == name {
             d.glass.spots[i].r = r
@@ -693,9 +700,8 @@ pub fn Desk.put_on(mut d: Desk, name: str) {
     }
     if !d.on_glass(name) {
         let a = d.glass_area()
-        let (w, h) = if d.live_at(name) is .Some(i) { wanted(d.glass.live[i].w) } else { (40u64, 6u64) }
-        let r = free_spot(d.others_of(name), w, h, larger(a.w, WIDE), larger(a.h, 20))
-        d.set_spot(name, r)
+        let (w, h) = d.size_of(name)
+        d.set_spot(name, d.new_spot(name, w, h, d.grows(name)))
         d.to_front(name)
         d.put_layout("you", "put $name on the glass")
     }
@@ -735,7 +741,7 @@ pub fn Desk.remove_widget(mut d: Desk, name: str) -> bool {
         let spots = read_spots(f.text)
         let n = spots.len()
         spots.retain { s => s.name != name }
-        if spots.len() != n { d.store.record(t, "you", .Write, f.path, .Some(File { text: write_spots(spots), ..f.clone() }), note) }
+        if spots.len() != n { d.store.record(t, "you", .Write, f.path, .Some(File { text: write_page(read_page(f.text), spots), ..f.clone() }), note) }
     }
     if find_file(d.store.files, "state/$name") is .Some(_) { d.store.record(t, "you", .Remove, "state/$name", .None, note) }
     d.store.record(t, "you", .Remove, "widgets/$name", .None, note)
@@ -885,15 +891,26 @@ pub fn Desk.propose(mut d: Desk, m: Made, target: str, words: str) -> str {
 
     d.go(0)
     let (ww, hh) = wanted(good)
+    let spot = d.new_spot(name, ww, hh, base == "" && gets_better(good))
+    if !d.narrow() {
+        if base == "" && !good.plugin {
+            ww = spot.w
+            hh = spot.h
+        }
+        if d.place_of(base) is .Some(r) {
+            ww = larger(ww, r.w)
+            hh = larger(hh, r.h)
+        }
+    }
     let live = revive(name, src, move good, state, d.now)
     d.glass.draft = .None
     if at_x is .None { if base != "" { if d.place_of(base) is .Some(r) { at_x = .Some((r.x, r.y)) } } }
     d.glass.draft = .Some(Draft {
-        live: move live, base: move base, before: move before, words: words.clone(), x: 0, y: 0, page: 0, seen: false, trying: false
+        live: move live, base: move base, before: move before, words: words.clone(), size: (ww, hh), x: 0, y: 0, page: 0, seen: false, trying: false
     })
     let a = d.glass_area()
     let size = d.draft_shape().r
-    let (x, y) = if at_x is .Some(p) { p } else {
+    let (x, y) = if at_x is .Some(p) { p } else if !d.narrow() { (spot.x, spot.y) } else {
         let r = free_spot(d.others_of(""), larger(size.w, ww), larger(size.h, hh), a.w, a.h)
         (r.x, r.y)
     }
@@ -937,7 +954,7 @@ pub fn Desk.draft_shape(d: Desk) -> DraftShape {
     let .Some(m) = d.glass.draft else { return DraftShape { r: none, x: 0, y: 0, w: 0, pic: 0, full: 0, room: 0, rows: [] } }
     if d.tiny() { return d.watch_shape() }
     if d.paged() { return d.sheet_shape() }
-    let (ww, hh) = wanted(m.live.w)
+    let (ww, hh) = m.size
     let w = smaller(larger(ww, 40), a.w)
     let rows = d.draft_rows(less(w, 4))
     let h = smaller(hh + rows.len() + 2, a.h)
@@ -986,8 +1003,8 @@ pub fn Desk.keep_draft(mut d: Desk) {
         }
         if !d.on_glass(name) {
             let a = d.glass_area()
-            let (w, h) = wanted(m.live.w)
-            let at = if d.narrow() { free_spot(d.others_of(name), w, h, WIDE, larger(a.h, 20)) } else { settle(d.others_of(name), Rect { x: r.x, y: r.y, w, h }, a.w, a.h) }
+            let (w, h) = if d.narrow() { wanted(m.live.w) } else { m.size }
+            let at = if d.narrow() { d.new_spot(name, w, h, false) } else { settle(d.others_of(name), Rect { x: m.x, y: m.y, w, h }, a.w, a.h) }
             d.set_spot(name, at)
             d.to_front(name)
             d.put_layout("agent", m.words)
@@ -1075,6 +1092,10 @@ fn Desk.form(mut d: Desk) {
         d.glass.forming = .None
         return
     }
+    if d.easy_wish(line) != "" {
+        d.glass.forming = .None
+        return
+    }
     let target = ""
     let words = line.clone()
     match d.meaning(line) {
@@ -1120,7 +1141,7 @@ pub fn Desk.forming_at(d: Desk) -> Option<Rect> {
     if d.front() is .Some(y) { return .Some(Rect { x: (a.w - smaller(w, a.w)) / 2, y: y + 2, w: smaller(w, a.w), h: smaller(h, less(a.y + a.h, y + 2)) }) }
     if d.narrow() { return .Some(Rect { x: 0, y: less(a.y + a.h, h), w: a.w, h: smaller(h, a.h) }) }
     if d.place_of(f.base) is .Some(r) { return .Some(clamp_in(Rect { x: r.x, y: r.y + a.y, w, h }, a.w, a.y + a.h)) }
-    let r = free_spot(d.others_of(""), w, h, a.w, a.h)
+    let r = d.new_spot("", w, h, gets_better(f.live.w))
     .Some(Rect { y: r.y + a.y, ..r })
 }
 
@@ -1662,7 +1683,11 @@ pub fn Desk.move_to(mut d: Desk, name: str, device: str) -> str {
     let note = "$name to ${p.name}"
     let path = "glass/${p.name}"
     if !clean_path(path) { return "${p.name} has a name that can't be used" }
-    let theirs = if file_at(d.store.files, path) is .Some(f) { read_spots(f.text) } else { [] }
+    let text = if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" }
+    let theirs = read_spots(text)
+    // Its page has the size it was made for, or that of its screen when nothing is on it yet.
+    let page = read_page(text)
+    if page.0 == 0 { page = (larger(p.cols, WIDE), larger(less(p.rows, 4), 20)) }
     let there = false
     let rs: Vec<Rect> = []
     for s in theirs {
@@ -1671,8 +1696,8 @@ pub fn Desk.move_to(mut d: Desk, name: str, device: str) -> str {
     }
     if !there {
         let (w, h) = if d.live_at(name) is .Some(i) { wanted(d.glass.live[i].w) } else { (40u64, 6u64) }
-        theirs.push(Spot { name: name.clone(), r: free_spot(rs, w, h, larger(p.cols, WIDE), larger(less(p.rows, 4), 20)) })
-        d.store.record(t, "you", .Write, path, .Some(File { path: path.clone(), text: write_spots(theirs), foreign: false }), note)
+        theirs.push(Spot { name: name.clone(), r: page_spot(rs, w, h, d.grows(name) && p.cols >= WIDE, page.0, page.1) })
+        d.store.record(t, "you", .Write, path, .Some(File { path: path.clone(), text: write_page(if rs.len() == 0 { page } else { read_page(text) }, theirs), foreign: false }), note)
     }
     d.glass.spots.retain { s => s.name != name }
     d.put_layout("you", note)
@@ -1698,7 +1723,7 @@ pub fn Desk.rename(mut d: Desk, want: str) -> str {
     let path = d.glass_file()
     if had {
         d.store.record(t, "you", .Remove, old, .None, "renamed to $name")
-        d.store.record(t, "you", .Write, path, .Some(File { path: path.clone(), text: write_spots(d.glass.spots), foreign: false }), "renamed to $name")
+        d.store.record(t, "you", .Write, path, .Some(File { path: path.clone(), text: write_page(d.glass.page, d.glass.spots), foreign: false }), "renamed to $name")
     }
     d.glass.layout_at = 0
     d.tell_circle()
@@ -1830,6 +1855,7 @@ fn picture(mut l: LiveWidget, w: u64, h: u64, on: bool, t: Theme, env: Env, file
 
 pub fn Desk.picture_of(mut d: Desk, i: u64, w: u64, h: u64, on: bool, t: Theme) {
     let env = d.env()
+    d.glass.live[i].w.on_wide(!d.narrow())
     picture(mut d.glass.live[i], w, h, on, t, env, d.store.files, d.glass.plugins)
 }
 
@@ -1838,6 +1864,7 @@ pub fn Desk.draft_picture(mut d: Desk, w: u64, h: u64, on: bool, t: Theme) {
     let taken = std.mem.replace(mut d.glass.draft, .None)
     let .Some(m) = move taken else { return }
     let none: Vec<File> = []
+    m.live.w.on_wide(!d.narrow())
     picture(mut m.live, w, h, on, t, env, none, d.glass.plugins)
     d.glass.draft = .Some(move m)
 }
@@ -2084,7 +2111,7 @@ pub fn EngineRun.used(e: EngineRun) -> u64 { if e.vm is .Some(v) { v.used } else
 pub enum Meaning { Nothing, Plugin, Quiet, Shell, Agent, Change, Make }
 
 /// Shell commands whose answer is a line or a picture, so they need no terminal.
-const QUIET: str = "undo theme off circle name steer move remove put widgets trust crash hands use stop"
+const QUIET: str = "undo theme off circle name steer move remove put arrange widgets trust crash hands use stop"
 
 fn in_list(list: str, w: str) -> bool {
     for x in list.split(" ") { if x == w { return true } }
@@ -2096,7 +2123,7 @@ fn Desk.is_shell(d: Desk, w: Vec<str>) -> bool {
     let c = w[0].clone()
     let n = w.len()
     if !in_list(COMMANDS, c) { return false }
-    if in_list("help ls caps log trace why work undo verify theme about crash off clear circle widgets steer hands stop", c) && n == 1 { return true }
+    if in_list("help ls caps log trace why work undo verify theme about crash off clear circle arrange widgets steer hands stop", c) && n == 1 { return true }
     if n < 2 { return false }
     let a = w[1].clone()
     if c == "trace" { return n == 2 && a.len() < 4 && ask_all_digits(a) }
@@ -2187,6 +2214,11 @@ pub fn Desk.submit(mut d: Desk, text: str) {
         }
     }
     if d.call_hears(line) || d.web_hears(line) || d.settle.typing == "" && d.plain_hears(line) || d.settle_hears(line) { return }
+    let easy = d.easy_wish(line)
+    if easy != "" {
+        d.easy_do(easy)
+        return
+    }
     let means = d.meaning(line)
     // A voice already began a story, and looking at the log is none.
     let word = match means { .Plugin => "plugin", .Quiet | .Shell => "command", .Agent => "agent", .Make => "make", .Change => "change", .Nothing => "nothing" }
@@ -2351,6 +2383,8 @@ fn Desk.glass_down(mut d: Desk, x: u64, y: u64) -> Press {
         if d.narrow() { return press }
         if gy == s.r.y { press.grab = .Move }
         else if on_corner(s.r, gx, gy, d.by_finger()) { press.grab = .Size }
+        // A hand takes hold of a thing anywhere, not only at its name. A game keeps its own room.
+        else if d.live_at(s.name) is .Some(i) { if d.glass.live[i].w.runs == "" { press.grab = .Move } }
     }
     press
 }
@@ -2409,7 +2443,7 @@ fn Desk.glass_drop(mut d: Desk, p: Press) {
     }
     if !(p.grab is .Move | .Size) || !d.on_glass(p.name) { return }
     let others = d.others_of(p.name)
-    let r = if p.grab == .Move { settle(others, to, a.w, a.h) } else { stretch(others, p.r, to.w, to.h, a.w, a.h) }
+    let r = if p.grab == .Move { settle(others, line_up(to, others, a.w, a.h), a.w, a.h) } else { stretch(others, p.r, to.w, to.h, a.w, a.h) }
     d.set_spot(p.name, r)
     if d.guest_at(p.name) is .None { d.put_layout("you", if p.grab == .Move { "moved ${p.name}" } else { "resized ${p.name}" }) }
     d.focus_on(p.name)

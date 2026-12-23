@@ -37,12 +37,14 @@ pub struct WView {
     stage: Stage, slim: bool
     /// It begins with a name of its own.
     titled: bool
+    /// On a wide screen, see `on_wide`.
+    wide: bool
 }
 
 pub fn WView.new() -> WView {
     WView {
         at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0
-        scroll: 0, tall: 0, snap: true, bare: false, secs: 0, zone: 0, stage: PLAIN_STAGE, slim: false, titled: false
+        scroll: 0, tall: 0, snap: true, bare: false, secs: 0, zone: 0, stage: PLAIN_STAGE, slim: false, titled: false, wide: false
     }
 }
 
@@ -203,10 +205,14 @@ fn w_big_width(chars: Vec<u32>) -> u64 {
     less(n, 1)
 }
 
+/// Marks large words that may take three times the size: on a wide screen, when the rest still fits.
+const W_HUGE: i64 = 3
+
 /// Large letters at double size, at single size, or 0 for plain text.
 fn w_scale(it: WItem, w: u64, mode: u64) -> u64 {
     let n = w_big_width(it.chars)
     if n == 0 || mode >= 6 || n > w { return 0 }
+    if mode == 0 && it.part == W_HUGE && n * 3 <= w { return 3 }
     if mode == 0 && n * 2 <= w { 2 } else { 1 }
 }
 
@@ -304,7 +310,7 @@ fn w_tall(it: WItem, w: u64, mode: u64) -> u64 {
             if it.role == "stamp" { return 1 }
             if it.role == "big" {
                 let s = w_scale(it, w, mode)
-                if s > 0 { return if s == 2 { 5 } else { 3 } }
+                if s > 0 { return 5 * s / 2 + s % 2 }
                 if w_alone(it, w, mode) { return 3 }
             }
             if mode >= 5 { return 1 }
@@ -348,7 +354,7 @@ fn w_air(items: Vec<WItem>, i: u64, w: u64, mode: u64) -> u64 {
     if a.rows > 1 && (a.does == .Check || a.rows == 3 && b.rows < 2) || b.rows == 3 && b.does == .Input { return 0 }
     if a.does == .Gap || b.does == .Gap || a.does == .Line || b.does == .Line { return 0 }
     if (w_sized(a) || w_sized(b)) && mode > 0 { return 0 }
-    let art = a.does == .Dots || w_has_sized(a) || a.does == .Bars || a.does == .Month || b.does == .Dots || a.does == .Say && a.role == "big" && w_scale(a, w, mode) == 2
+    let art = a.does == .Dots || w_has_sized(a) || a.does == .Bars || a.does == .Month || b.does == .Dots || a.does == .Say && a.role == "big" && w_scale(a, w, mode) >= 2
     let keys = (w_keys(a) || a.rows > 0 && w_control(a)) && (w_keys(b) || b.rows > 0 && w_control(b)) || a.does == .Input && b.does != .Input && b.does != .Check
     if art || keys || w_control(a) != w_control(b) { 1 } else { 0 }
 }
@@ -686,8 +692,9 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             if it.role == "big" {
                 let s = w_scale(it, w, mode)
                 if s > 0 {
-                    w_paint_big(mut g, it.chars, if it.mid { x + less(w, w_big_width(it.chars) * s) / 2 } else { x }, y, s, t)
-                    let a = art(.Big, Rect { x, y, w, h: 5 * s / 2 + s % 2 }, t.fg, t.panel)
+                    let own = 5 * s / 2 + s % 2
+                    w_paint_big(mut g, it.chars, if it.mid { x + less(w, w_big_width(it.chars) * s) / 2 } else { x }, y + less(h, own) / 2, s, t)
+                    let a = art(.Big, Rect { x, y, w, h: std.num.max(h, own) }, t.fg, t.panel)
                     a.text = w_str(it.chars, 0, it.chars.len())
                     a.a = if it.mid { 1 } else { 0 }
                     g.add_art(move a)
@@ -886,12 +893,14 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     let last: u64 = if v.stage.thumb { 3 } else { 6 }
     let mode: u64 = 0
     let tall: u64 = 0
+    let huge = v.wide && w >= 52
+    if huge { for it in mut items { if it.role == "big" { it.part = W_HUGE } } }
     loop {
         // What is round takes the rows that are left over, and gives some away before others lose theirs.
         let rest: u64 = 0
         for i in 0..items.len() { rest += w_air(items, i, w, mode) + (if w_has_sized(items[i]) { 0 } else { w_tall(items[i], w, mode) }) }
         // On a phone the buttons below a picture have to stay in sight.
-        let n: u64 = if round == 0 { 1 } else if v.stage.thumb && !narrow { 9 } else { 11 }
+        let n: u64 = if round == 0 { 1 } else if v.stage.thumb && !narrow { 9 } else if v.wide && w >= 52 { 18 } else { 11 }
         let least: u64 = if round == 0 { 1 } else if mode < 3 { 4 } else { 3 }
         // On a watch a dial stays round, and what is below it scrolls.
         if narrow && round > 0 { if items[0].does == .Dial && h >= dial_least(items[0]) + 2 { least = std.num.max(least, dial_least(items[0])) } }
@@ -905,6 +914,11 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
             }
             if tall <= h || n <= least { break }
             n -= 1
+        }
+        if tall > h && huge {
+            huge = false
+            for it in mut items { if it.role == "big" { it.part = 0 } }
+            continue
         }
         // Large words stay large on a watch: rather the rest scrolls.
         if tall <= h || mode >= last || mode == 5 && narrow && round > 0 && large_words { break }
@@ -933,6 +947,17 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
         for i in 0..items.len() { tall += w_tall(items[i], w, mode) + w_air(items, i, w, mode) }
     }
     w_table(mut items)
+    // The first large words get the rows that are left, as many as their width can fill.
+    let extra: u64 = 0
+    let grand = items.len()
+    if huge && mode == 0 && tall < h { for i in 0..items.len() {
+        if grand < items.len() || items[i].role != "big" { continue }
+        let n = w_big_width(items[i].chars)
+        if n == 0 { continue }
+        grand = i
+        extra = std.num.min(h - tall, less(std.num.min(w * 4 / n, 14), w_tall(items[i], w, mode)))
+    } }
+    tall += extra
     let graphs: u64 = 0
     for it in items { if it.does == .Spark || it.does == .Bars { graphs += 1 } }
     let more: u64 = if graphs > 0 { std.num.min(less(h, tall) / graphs, 3) } else { 0 }
@@ -945,7 +970,7 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     for i in 0..items.len() {
         let it = items[i]
         y += w_air(items, i, w, mode)
-        let own = w_tall(it, w, mode) + (if it.does == .Spark || it.does == .Bars { more } else { 0 })
+        let own = w_tall(it, w, mode) + (if it.does == .Spark || it.does == .Bars { more } else if i == grand { extra } else { 0 })
         // A button that stands alone is as wide as its words.
         let wide = if it.does == .Button { std.num.min(w_wish(it, mode).0, w) } else { w }
         w_paint(mut g, mut v, it, if it.mid { (w - wide) / 2 } else { 0 }, y, wide, own, mode)

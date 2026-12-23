@@ -65,6 +65,8 @@ pub struct Desk {
     fonts: Fonts, packs: Vec<File>
     /// The picture for screens with pixels.
     look: Look
+    /// What the chosen line of the launcher would make, and from which words.
+    found: (str, Option<LiveWidget>)
     /// Windows of programs made for other systems.
     guests: Guests
     /// Moving in, habits, comfort and the file shelves.
@@ -94,7 +96,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -379,8 +381,14 @@ pub fn Desk.places(d: Desk) -> Vec<(u64, Rect)> {
         for i in here { if d.wins[i].id == d.focus { out.push((i, area)) } }
         return out
     }
-    let rs = tile(here.len(), area)
-    for i in 0..here.len() { out.push((here[i], rs[i])) }
+    if d.tiny() {
+        let rs = tile(here.len(), area)
+        for k in 0..here.len() { out.push((here[k], rs[k])) }
+        return out
+    }
+    let at: u64 = 0
+    for i in 0..here.len() { if d.wins[here[i]].id == d.focus { at = i } }
+    for (i, r) in sheets(here.len(), at, area) { out.push((here[i], r)) }
     out
 }
 
@@ -522,6 +530,7 @@ fn Desk.command(mut d: Desk, code: u32, mods: u32) {
         'l' => { let _ = d.show(.Ledger, "ledger") }
         'm' => { let _ = d.show(.Monitor, "monitor") }
         't' => d.next_theme()
+        'g' => d.arrange()
         'z' => d.open_rewind()
         'w' | 'q' => d.close_focused()
         'e' => d.begin_change()
@@ -559,6 +568,7 @@ pub fn Desk.launch(mut d: Desk) {
 fn Desk.open_rewind(mut d: Desk) {
     d.over = .Rewind
     d.pick = 0
+    d.query = ""
 }
 
 /// How far back the rewind can go. Folded entries can't be reached any more, but the snapshot
@@ -590,7 +600,8 @@ fn Desk.over_key(mut d: Desk, code: u32) {
         .Rewind => {
             let n = d.store.count()
             let back = d.oldest_pick()
-            if code == LEFT || code == UP { if d.pick < back { d.pick += 1 } }
+            if code == 'd' && !d.narrow() { d.query = if d.query == "" { "lines" } else { "" } }
+            else if code == LEFT || code == UP { if d.pick < back { d.pick += 1 } }
             else if code == RIGHT || code == DOWN { d.pick = less(d.pick, 1) }
             else if code == PGUP { d.pick = if d.pick + 10 < back { d.pick + 10 } else { back } }
             else if code == PGDN { d.pick = less(d.pick, 10) }
@@ -598,7 +609,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
                 let to = n - d.pick
                 let k = d.store.rewind(to, d.time(), "you")
                 d.over = .None
-                d.say(if k == 0 { "already there" } else { "back to #$to: $k files changed" })
+                d.say(if k == 0 { "already there" } else if d.narrow() { "back to #$to: $k files changed" } else { "You are back there. Undo brings the present again." })
             }
         }
         .None => {}
@@ -623,7 +634,7 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
         if !f.path.starts_with("widgets/") { continue }
         if is_copy(f.path) { continue }
         let name = f.path[8..f.path.len()].clone()
-        if fuzzy(q, name) { out.push(Choice { name: name.clone(), hint: if d.on_glass(name) { if d.narrow() { "on your page" } else { "widget" } } else { "bring back" }, run: "put $name" }) }
+        if fuzzy(q, name) { out.push(Choice { name: name.clone(), hint: if !d.on_glass(name) { "bring back" } else if d.narrow() { "on your page" } else { "here" }, run: "put $name" }) }
     }
     d.guest_choices(q, mut out)
     for s in starters() { if fuzzy(q, lower(s)) { out.push(Choice { name: s.clone(), hint: "make", run: "say $s" }) } }
@@ -631,21 +642,24 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
         ("terminal", "Alt Enter", "term"), ("agent", "Alt A", "agent"), ("files", "Alt F", "files"), ("ledger", "Alt L", "ledger"),
         ("monitor", "Alt M", "monitor"), ("circle of devices", "Alt C", "circle"), ("rewind time", "Alt Z", "rewind"), ("keys", "Alt K", "keys"),
     ]
-    if d.narrow() { fixed = page_tools() }
-    for (n, h, r) in fixed { if fuzzy(q, n) || d.narrow() && r.starts_with(q) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
-    for (n, h, r) in settle_choices() { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    // A wide screen has the words for everybody first, and what is for makers after them.
+    let easy = !d.narrow()
+    if easy { d.easy_choices(q, mut out) } else {
+        for (n, h, r) in page_tools() { if fuzzy(q, n) || r.starts_with(q) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+        for (n, h, r) in settle_choices() { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    }
     d.web_choices(q, mut out)
     for i in 0..THEMES {
         let n = "theme ${theme_name(i)}"
-        if d.narrow() { n = "colours: ${theme_name(i)}" }
-        if fuzzy(q, n) || fuzzy(q, "theme ${theme_name(i)}") { out.push(Choice { name: n.clone(), hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: "theme ${theme_name(i)}" }) }
+        if fuzzy(q, n) || easy_finds(q, theme_name(i), "look colours colors") { out.push(Choice { name: if easy { theme_name(i) } else { "colours: ${theme_name(i)}" }, hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
     }
-    for (n, h, r) in [("close this", if d.narrow() { "" } else { "Alt W" }, "close"), ("power off", "", "off")] { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    if easy { d.inside_choices(q, mut out) }
+    for (n, h, r) in [("close this", if easy { "Alt W" } else { "" }, "close"), (if easy { "turn it off" } else { "power off" }, "", "off")] { if fuzzy(q, n) || easy && r == "off" && fuzzy(q, "power off") { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     if q == "" { d.program_choices(q, mut out) }
     if q != "" {
         for f in d.store.files { if fuzzy(q, f.path) { out.push(Choice { name: f.path.clone(), hint: "file", run: "edit ${f.path}" }) } }
-        out.push(Choice { name: "make: ${d.query}", hint: "widget", run: "make ${d.query}" })
-        out.push(Choice { name: "ask: ${d.query}", hint: "agent", run: "ask ${d.query}" })
+        out.push(Choice { name: if easy { "make ${d.query}" } else { "make: ${d.query}" }, hint: if easy { "new" } else { "widget" }, run: "make ${d.query}" })
+        out.push(Choice { name: if easy { "let the helper do it" } else { "ask: ${d.query}" }, hint: if easy { "helper" } else { "agent" }, run: "ask ${d.query}" })
     }
     out
 }
@@ -682,6 +696,7 @@ pub fn Desk.action(mut d: Desk, run: str) {
     else if run == "monitor" { let _ = d.show(.Monitor, "monitor") }
     else if run == "rewind" { d.open_rewind() }
     else if run == "theme" { d.next_theme() }
+    else if run == "arrange" { d.arrange() }
     else if run == "keys" { d.over = .Help }
     else if run == "close" { d.close_focused() }
     else if run == "circle" { d.over = .Circle }
@@ -1094,8 +1109,8 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     let .Some(p) = move taken else { return }
     p.nx = x
     p.ny = y
-    // A title or a corner follows at once. Anywhere else a finger may tremble by a cell.
-    let held = p.grab is .Move | .Size
+    // A title or a corner follows at once. Anywhere else, also inside a widget, a finger may tremble by a cell.
+    let held = p.grab == .Size || p.grab == .Move && p.y == p.r.y + d.glass_area().y
     if (x != p.x || y != p.y) && (held && !p.long || swipe_of(p.x, p.y, x, y) != .Tap || less(y, p.y) + less(p.y, y) > 1) { p.moved = true }
     if p.moved && p.grab != .Nothing {
         d.page_grab(mut p)
@@ -1143,7 +1158,7 @@ pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
         if d.paged() { return y < 4 && x + 10 < d.grid.w }
         return inside(launcher_rect(d.grid), x, y)
     }
-    if d.over != .None { return false }
+    if d.over != .None || y + 1 == d.grid.h && !d.narrow() { return false }
     if d.space != 0 { return d.text_window_at(x, y) }
     // The buttons to talk and to call are beside the prompt.
     for r in [d.voice_place(), d.talk_chip(), d.call_chip()] { if r is .Some(b) { if inside(d.thumb_reach(b), x, y) { return false } } }
@@ -1161,6 +1176,7 @@ fn Desk.text_window_at(d: Desk, x: u64, y: u64) -> bool {
 /// A click or tap on a cell of the desktop.
 pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
     d.stale = true
+    if d.over_tap(x, y) { return }
     if d.over == .Launcher {
         let r = launcher_rect(d.grid)
         let (skip, rows) = d.launcher_rows()
@@ -1214,8 +1230,14 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
     }
     if y == 0 {
         if x < 8 || d.tiny() || d.paged() && d.chips().len() == 0 { d.launch() }
-        else if x < 8 + SPACES * d.space_wide() && d.shows_spaces() { d.go((x - 8) / d.space_wide()) }
+        else if x < 8 + SPACES * d.space_wide() && d.shows_spaces() && d.narrow() { d.go((x - 8) / d.space_wide()) }
         else {
+            if !d.narrow() { if d.bar_state_at() is .Some(r) { if inside(Rect { x: less(r.x, 1), w: r.w + 2, ..r }, x, y) {
+                let run = d.bar_state().2
+                if run != "" { d.hand(run) }
+                return
+            } } }
+            for r in d.rooms() { if x + 1 >= r.x && x <= r.x + r.w { d.go(r.space) } }
             for c in d.chips() { if x >= c.x && x < c.x + c.w { d.over = .Circle } }
             if d.chips_more() is .Some(c) { if x >= c.x && x < c.x + c.w { d.over = .Circle } }
         }
@@ -1237,7 +1259,7 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
         let r = p.1
         if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h {
             d.focus = d.wins[p.0].id
-            let a = inner(r)
+            let a = d.sheet_inside(r)
             // Tapping the top row of a long review goes up, and its bottom row comes back down.
             if d.wins[p.0].kind is .Term | .Agent {
                 if y == a.y { d.wins[p.0].scroll += d.wins[p.0].page }
@@ -1297,8 +1319,8 @@ pub fn chip_row(peers: Vec<Peer>, left: u64, right: u64) -> Vec<Chip> {
 pub fn Desk.chips(d: Desk) -> Vec<Chip> {
     if d.tiny() { return [] }
     let peers = d.link.peers()
-    let left = if d.shows_spaces() { 8 + SPACES * d.space_wide() } else { 8 }
-    let right = less(d.grid.w, columns(d.settle_clock()) + 2)
+    let left = d.bar_left()
+    let right = less(d.grid.w, columns(d.bar_time()) + 2)
     let all = chip_row(peers, left, right)
     // Whoever has no room is counted in front of the others.
     if all.len() < peers.len() { chip_row(peers, left + 5, right) } else { all }

@@ -6,7 +6,7 @@ namespace heme
 /// What a piece of art is. Card and Cover hide what was drawn before them. Field, Key and Strike lie under
 /// their cells, the others stand in their place.
 @derive(Copy, Eq)
-pub enum ArtKind { Card, Cover, Field, Key, Stamp, Head, Big, Bar, Curve, Lit, Logo, Dial, Face, Bars, Tick, Strike }
+pub enum ArtKind { Card, Cover, Field, Key, Stamp, Head, Big, Bar, Curve, Lit, Logo, Dial, Face, Bars, Tick, Strike, Title, Ring, Trace }
 
 /// Something drawn in pixels. Places are in cells and may lie outside the screen when a widget is
 /// scrolled; only what is inside `clip` is seen.
@@ -512,6 +512,8 @@ fn look_page(g: Grid, t: Theme, cw: i64) -> Page {
                         p.panel[i] = a.bg
                     }
                     .Field | .Key | .Strike => {}
+                    // Its dots of light stand for those in the cells.
+                    .Ring => { if g.cells[i].ch == 0xB7 { p.hide[i] = true } }
                     _ => { p.hide[i] = true }
                 }
             }
@@ -698,6 +700,25 @@ fn Look.paint_art(mut l: Look, clip: Box4, g: Grid, a: Art, t: Theme) {
                 }
             }
         }
+        .Title => {
+            // Capitals as high as the place, narrower ones when they are too long for it.
+            let s: Vec<u32> = []
+            for c in a.text.chars() { s.push(capital(c)) }
+            let face = if a.a == HEAD.to_i64() { HEAD } else { BIG }
+            let size = std.num.max((b.y1 - b.y0) * 16, 16)
+            // One row is as high as other words are.
+            if a.h == 1 { size = if face == HEAD { cw * 80 / 3 } else { cw * 28 } }
+            let room = (b.x1 - b.x0) * 256
+            let wide = text_wide(face, s, size)
+            if wide > room {
+                size = size * room / wide
+                wide = text_wide(face, s, size)
+            }
+            let x = b.x0 * 256 + (if a.b == 0 { 0 } else if a.b == 1 { (room - wide) / 2 } else { room - wide })
+            l.words(q, face, s, size, x, (b.y0 + b.y1) / 2 + size * (if face == HEAD { 36 } else { 43 }) / 1600, a.fg)
+        }
+        .Ring => l.ring(q, b, a.fg)
+        .Trace => l.trace(q, b, a, t)
         .Curve => l.curve(q, b, a, t)
         .Lit => {
             // It may stand smaller in its place.
@@ -711,6 +732,41 @@ fn Look.paint_art(mut l: Look, clip: Box4, g: Grid, a: Art, t: Theme) {
         .Tick => l.tick(q, b, a, t)
         .Strike => l.scratch(q, b.x0 - cw / 4, b.x1 + cw / 4, b.y0 + cw * 11 / 10, std.num.max(cw / 7, 1), a.fg)
     }
+}
+
+/// Dots of light around the edge of the largest ellipse in `b`.
+fn Look.ring(mut l: Look, clip: Box4, b: Box4, c: u32) {
+    let s = std.num.max(l.cell.to_i64() / 5, 1)
+    for k in 0u64..256 {
+        // Between two steps of the ring the line is straight.
+        let (x0, y0) = on_ring(k / 4)
+        let (x1, y1) = on_ring(k / 4 + 1)
+        let f = (k % 4).to_i64()
+        let x = (b.x0 + b.x1) / 2 + (x0 * (4 - f) + x1 * f) * (b.x1 - b.x0) / 2048
+        let y = (b.y0 + b.y1) / 2 + (y0 * (4 - f) + y1 * f) * (b.y1 - b.y0) / 2048
+        l.block(clip, Box4 { x0: x, y0: y, x1: x + s, y1: y + s }, c)
+    }
+}
+
+/// A line of moments: a stroke for each column that has one, as high as it weighs, and a drop that
+/// hangs over the chosen one.
+fn Look.trace(mut l: Look, clip: Box4, b: Box4, a: Art, t: Theme) {
+    let cw = l.cell.to_i64()
+    let thin = std.num.max(cw / 4, 1)
+    let foot = b.y1 - std.num.max(cw / 5, 1)
+    let tall = foot - b.y0
+    for i in 0..a.nums.len() {
+        let n = std.num.clamp(a.nums[i], 0, 71)
+        let x = b.x0 + i.to_i64() * cw + (cw - thin) / 2
+        let up = (n / 8) * tall / 9
+        if i.to_i64() == a.a {
+            l.block(clip, Box4 { x0: x, y0: b.y0 + cw, x1: x + thin, y1: b.y1 }, a.fg)
+            l.drop(clip, x + thin / 2, b.y0 + cw * 5 / 3, cw * 5 / 3, a.fg)
+        }
+        else if up > 0 { l.block(clip, Box4 { x0: x, y0: foot - up, x1: x + thin, y1: foot }, if i.to_i64() > a.a { t.line } else { tone(t, (n % 8).to_u32()) }) }
+    }
+    l.scratch(clip, b.x0, std.num.min(b.x0 + a.a * cw + cw / 2, b.x1), foot, std.num.max(cw / 6, 1), a.fg)
+    l.block(clip, Box4 { x0: b.x0 + a.a * cw + cw / 2, y0: foot, x1: b.x1, y1: foot + std.num.max(cw / 10, 1) }, t.line)
 }
 
 /// How far down the line is at `x`, in 16ths of a pixel. It leaves and reaches every point level.

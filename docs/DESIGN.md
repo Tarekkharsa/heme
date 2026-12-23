@@ -185,7 +185,7 @@ needs `net` (or uses a plugin that does).
 | `widgets/NAME`, `plugins/NAME` | source |
 | `plugins/NAME.engine` | an engine, base64 WebAssembly |
 | `state/NAME` | the widget's `keep` values |
-| `glass/DEVICE` | lines `NAME X Y W H`, in the order made |
+| `glass/DEVICE` | lines `NAME X Y W H`, in the order made. A first line `page W H` says for which size; without it the places count as they are |
 | `system/theme` | the look |
 | `fonts/NAME.pack` | letters the kernel doesn't have, see `docs/WRITING.md` |
 

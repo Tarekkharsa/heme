@@ -22,6 +22,9 @@ While something draws its cells, it may add **art**: what a screen with pixels s
 | `Tick` `Strike` | the box of something to tick, and the line through what is done | `○` or `✓` |
 | `Lit` | a solid thing under a lamp, made of dots | the same shape in small dots |
 | `Logo` | the drop and the name | `● heme` |
+| `Title` | words in one of the two display faces, as tall as their place | the words on one line |
+| `Ring` | a ring of small lights, for the devices around this one | nothing |
+| `Trace` | a line with a mark for each change, and a drop on the chosen one | the marks in eighths |
 
 **Nothing in the art may say what the cells don't.** Someone who listens to the screen has to get all of it. A press
 is always worked out from cells.
@@ -39,6 +42,26 @@ give the same picture as drawing everything, and `core/look_tests.blood` checks 
 The rough edges and the dust are worked out from where they are (`grain`), so they never flicker.
 
 The cell on an empty glass turns for 12 seconds after somebody was there. Then it stands still and costs nothing.
+
+## A wide screen
+
+From 76 columns on, a screen is a page (`core/canvas.blood`). One thing stands large in the middle, the rest in
+columns around it, and all of them begin on the same line. The columns come from the size of the page only, so a new
+thing takes a free place and nothing that is there ever moves. What a person puts somewhere stays there; what is let
+go within two cells of a line goes to that line. "tidy up" makes the page again, and undo takes it back.
+
+**Nobody has to know a key** (`core/easy.blood`):
+
+- The last row says in ordinary words what can be done now, and each word is a button. The key that does the same
+  stands beside it while there is room.
+- A thing is dragged by any part of it and sized at its corner. "bigger", "smaller" and "put it away" do it in one press.
+- The prompt understands the same: "make the clock bigger", "put it away", "go back in time", "help".
+- Words from inside the system (ledger, agent, glass) don't stand on these screens. The launcher lists what is for makers
+  last, under "inside", and finds it by its old names too.
+
+What comes up over the page (`core/overlays.blood`) is no box: the page makes room, one thing is written large, and
+the rest stands around it. Tools (`core/sheets.blood`) stand side by side while each has 70 columns; the top row
+names the others. Narrow and very small screens keep their own ways.
 
 ## Pictures by name
 
