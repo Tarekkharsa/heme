@@ -10,4 +10,5 @@ python3 tools/genapps.py core/check_app_tests.blood check=out/check.wasm
 node tools/want.mjs out/check.wasm > core/want_tests.blood
 $IN tools/build-core.sh
 $IN sh -c 'tools/build-uefi.sh && tools/build-tty.sh'
+$IN tools/build-hub.sh
 python3 tools/build-web.py

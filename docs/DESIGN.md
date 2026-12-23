@@ -48,6 +48,22 @@ theme are files, so they follow you without a feature each.
 
 `private/` never leaves a device.
 
+## Every device
+
+One kernel, several ways in. The body is the only part that differs.
+
+| Device | Way in | What it replaces |
+| --- | --- | --- |
+| Any phone, tablet or computer with a browser | open the page, or an invitation | nothing |
+| Android phone, tablet, TV, Wear OS watch | the Android body: an app that can be the home screen | the home screen, not Android itself |
+| PC or Intel Mac with UEFI | the USB image, then "install" beside the old system or on the whole disk | the operating system |
+| Older PC without UEFI, Raspberry Pi, phones that can run a mainline Linux kernel | the Linux image: a Linux kernel for its drivers, with Heme as its only program | the operating system |
+| Linux terminal, or a server over SSH | the static program | nothing |
+| iPhone, iPad | the page, on the home screen | nothing: Apple allows no other system |
+
+Not possible today: Apple Watch (no browser, and its apps need Apple's tools and a paid account), and Apple Silicon
+Macs or locked Android phones as a full system.
+
 ---
 
 # Contracts
