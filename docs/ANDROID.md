@@ -1,0 +1,85 @@
+# Heme on Android
+
+One small app for phones, tablets, televisions and Wear OS watches, from Android 5 (2014) on. It is an app like any
+other, and it can also be the home screen. Android itself stays: Heme replaces the home screen, not the system.
+
+## Build
+
+```
+tools/build-android.sh
+```
+
+Needs docker, a JDK (17 or later) and an Android SDK with build-tools, a platform and an NDK. It uses `aapt2`, `javac`,
+`d8`, `zipalign` and `apksigner` directly, and installs nothing. It makes:
+
+- `out/heme.apk`, for 64-bit and 32-bit ARM and x86 in one file
+- `out/heme-debug.apk`, the same with hooks for the tests. Don't keep real things in it: over USB, anyone can read its files.
+- `out/android-debug.keystore`, the signing key, made once. **Keep it.** Android only updates an app when the key is the
+  same; with another key Heme must be removed first, and its ledger goes with it.
+
+## Install
+
+- **Phone or tablet:** copy `heme.apk` to it and open it, or `adb install out/heme.apk`. Android asks once whether that source may install apps.
+- **Television:** turn on developer options and network debugging, then `adb connect ADDRESS` and `adb install out/heme.apk`. Heme appears in the row of apps.
+- **Wear OS watch:** turn on wireless debugging in the developer options, `adb pair ADDRESS:PORT`, `adb connect ADDRESS:PORT`, then `adb install out/heme.apk`. It needs no phone.
+
+## As the home screen
+
+- **Phone or tablet:** press Home after installing and choose Heme, or go to Settings, Apps, Default apps, Home app.
+- **Television or watch:** most have no such setting. `adb shell cmd package set-home-activity os.heme/.Heme` works on many, not all.
+
+**Going back:** swipe down from the top of the screen twice, open Settings with the gear, then Apps, Default apps, Home app, and
+choose the old one. Removing Heme also brings the old one back. With adb: `adb shell cmd package set-home-activity` and the old
+one's name, or `adb uninstall os.heme`. Removing Heme removes its ledger: join a circle first if you want to keep what is in it.
+
+Heme doesn't list Android's apps yet. As the home screen, reach them from the overview of recent apps, notifications or Settings.
+
+## Using it
+
+| You do | Heme gets |
+| --- | --- |
+| tap, drag | the same |
+| tap near the bottom | the keyboard opens |
+| Back | Esc. It never leaves Heme; Home does, unless Heme is the home screen |
+| crown, bezel or mouse wheel, channel up and down | PgUp and PgDn |
+| Menu on a remote | the launcher |
+| hold the middle button of a remote | the keyboard |
+| a keyboard over USB or Bluetooth | every key |
+
+**Joining a circle:** open a `heme://HOST:PORT/#CODE` link, or share the invitation from any app to Heme. It always asks first.
+Heme does not offer itself for `http://` links, because Android can't tell an invitation from any other page; share those instead.
+
+## What it may do, and what it keeps
+
+- Permissions: the internet, and knowing whether there is a network. Nothing else.
+- The ledger is `files/ledger` in the app's private folder. It holds the secret of your circle, so it is kept out of Android's backups and transfers to a new phone.
+- A damaged ledger is kept beside the new one as `ledger.damaged`.
+- While hidden, Heme leaves the hub and does nothing at all. It catches up when it is seen again. With a still picture it wakes about three times a second.
+
+## Inside
+
+`jni.c` is the native half: events in, bytes out, one function that draws. In Java, `Core` has the kernel's thread, the ledger and
+the clock; `Screen` has the picture and all input; `Link` is the connection to the hub; `Web` does the web requests; `Heme` is the Activity.
+
+- The kernel's font has two sizes. Larger cells are stretched from those.
+- The kernel is told the time only when it starts. When the clock or the time zone changes, it starts again from the ledger.
+- `wantsText` in `Screen.java` guesses when the keyboard is wanted. It is the one place to change when the kernel says so itself.
+- On a round screen the picture fills the circle when the kernel has `heme_shape`, and otherwise the largest square in it.
+- `targetSdk` is 36. From 37 on, Android asks the person before an app may reach the local network, where the hub is
+  (`ACCESS_LOCAL_NETWORK`). Going there means asking for that when the first circle is joined.
+
+## Tests
+
+```
+python3 tools/android_test.py
+```
+
+It makes an emulator of its own in a temporary folder in `out` and removes it at the end. Pictures go to `out/android/shots`.
+That emulator runs x86-64, and arm64 translated. The kernels for all four CPUs run without Android too:
+
+```
+./in.sh qemu-arm out/android/cpu_test-armeabi-v7a      # also: qemu-aarch64 ...-arm64-v8a, qemu-i386 ...-x86
+```
+
+The hash they print must be the one of `node tools/probe.mjs`. No test has run on a real device, on Android 5 to 15, or on
+real Wear OS or television software.
