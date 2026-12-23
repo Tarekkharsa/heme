@@ -4,6 +4,7 @@ import WatchKit
 @main
 struct WatchApp: App {
     @Environment(\.scenePhase) private var phase
+    init() { _ = Front.shared }
     var body: some Scene {
         WindowGroup { WatchScreen().modifier(Questions()) }
             .onChange(of: phase) { _, now in

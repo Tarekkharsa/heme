@@ -7,7 +7,8 @@
 #include <string.h>
 
 enum { WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64,
-  WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, WANT_GUESTS = 2048 };
+  WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, WANT_GUESTS = 2048,
+  RINGING = 4096, WANT_RINGS = 8192 }; /* something rings right now; what rings has changed */
 enum { K_UP = 0x10001, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DELETE, K_F0 = 0x10020, K_TALKED = 0x10049 }; /* F9 is held to talk, and K_TALKED says it was let go */
 /* A code from 0x10000 to 0x100FF is a key. The few characters with those numbers are sent with a bit
    that says so, or pasted text could press keys. */
@@ -18,7 +19,7 @@ enum { M_SHIFT = 1, M_CTRL = 2, M_ALT = 4, M_SUPER = 8 };
 typedef struct {
   /* Given by the body. */
   uint8_t* arena; size_t arena_size;   /* the kernel's whole world: its linear memory */
-  const char* name; uint32_t cols, rows; uint32_t powers; /* 1 a model answers, 2 the net answers, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock, 256 guests, 512 can look at an old system */
+  const char* name; uint32_t cols, rows; uint32_t powers; /* 1 a model answers, 2 the net answers, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock, 256 guests, 512 can look at an old system, 2048 what rings is given to the system, which calls also when Heme is closed */
   uint8_t* saved; size_t saved_cap;    /* the newest ledger, so a crash can restart from it */
   uint8_t seed[32]; bool seeded;       /* true randomness; without it there is no circle */
   int32_t zone;                        /* minutes east of UTC */
@@ -83,6 +84,9 @@ bool kernel_unlocked(kernel_t*, uint32_t ok);
 bool kernel_guest(kernel_t*, uint32_t id, uint32_t state, uint32_t w, uint32_t h, const char* text);
 bool kernel_guest_programs(kernel_t*, const char* text);
 bool kernel_guest_out(kernel_t*, uint32_t* len);
+/* What rings: see Rings in docs/DESIGN.md. */
+bool kernel_rings(kernel_t*, uint32_t* len);      /* text at kernel_at(k, k->buf) */
+bool kernel_rang(kernel_t*, const char* text);    /* "done KEY AT", "later KEY AT", "rang KEY AT", "why" or "no" */
 uint8_t* kernel_at(kernel_t*, uint32_t p);
 
 /* Text helpers. */

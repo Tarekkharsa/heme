@@ -154,6 +154,22 @@ static void arrived(uint64_t now) {
     drop(i);
   }
 }
+/* The kernel makes the sound and shows the card. Whoever works in another window also gets a note at the
+   tray, which opens Heme when it is pressed. */
+static void ring(bool now) {
+  static bool was; bool begins = now && !was; uint32_t n = 0; was = now;
+  if (!begins || GetForegroundWindow() == window || !ok(kernel_rings(&K, &n)) || !n) return;
+  /* "words TITLE ..." and then the first that is due: "KEY AT 0 TEXT", with tabs between them. */
+  const char *s = (const char*)kernel_at(&K, K.buf), *end = s + n, *title = 0, *text = 0; size_t title_len = 0, text_len = 0; int tabs = 0, line = 0;
+  for (const char* c = s; c < end && line < 2; c++) {
+    if (*c == '\n') { line++; tabs = 0; }
+    else if (*c == '\t') { tabs++; if (!line && tabs == 1) title = c + 1; if (line && tabs == 3) text = c + 1; }
+    else if (!line && tabs == 1) title_len++;
+    else if (line && tabs == 3) text_len++;
+  }
+  if (!title || !text) return;
+  wchar_t *a = wide(title, title_len), *b = wide(text, text_len); tray_balloon(a, b); drop(a); drop(b);
+}
 void beat(void) {
   uint64_t now = GetTickCount64();
   if (beating || !K.h || (!due && now == beat_at)) return;
@@ -189,6 +205,7 @@ void beat(void) {
   if (STILL && want & WANT_NET) net_take();
   if (STILL && want & WANT_JOB) jobs_take();
   if (STILL) { sound_listen(want & WANT_LISTEN); sound_play(want & WANT_PLAY); }
+  if (STILL) ring(want & RINGING);
   if (STILL && want & WANT_OFF) { save_now(); quit(0); }
   if (STILL && !quiet) window_letters();
   if (STILL) ok(kernel_rest(&K, &rest));

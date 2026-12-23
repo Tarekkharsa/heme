@@ -127,7 +127,7 @@ public final class Heme extends Activity implements Core.Host {
 
     // What the kernel asks for.
 
-    private static final int LOCK = 1, MICROPHONE = 2;
+    private static final int LOCK = 1, MICROPHONE = 2, RINGS = 3;
     private int proving; // the kernel that waits for the lock, or 0
     private final Runnable tooLate = () -> { finishActivity(LOCK); proved(false); core.hide(); };
 
@@ -135,7 +135,9 @@ public final class Heme extends Activity implements Core.Host {
         if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, MICROPHONE);
         else core.microphone(false);
     }
+    @Override public void askNotifications() { if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, RINGS); }
     @Override public void onRequestPermissionsResult(int what, String[] names, int[] answers) {
+        if (what == RINGS) core.mayRing(answers.length > 0);
         if (what == MICROPHONE) core.microphone(answers.length > 0 && answers[0] == PackageManager.PERMISSION_GRANTED);
     }
 

@@ -440,33 +440,19 @@ fn make_widget(move r: AskText, files: Vec<File>, mut left: Vec<str>) -> Option<
             if r.duration_at_first() is .Some(rest) { src = ask_with_value(src, "rest", "${std.num.max(rest / 60, 1)}") }
         } else { say = "25 minutes of work, 5 of rest, and a long rest after four rounds." }
     } else if kind == "reminder" {
-        let again = whole.has("every|each|daily")
-        if again { let _ = r.take("day|morning|evening|night|daily|each") }
-        let after = r.duration()
-        let by: Option<u64> = .None
-        if after is .None {
-            by = r.time_of_day()
-            if by is .Some(m) {
-                if r.take("in the evening|in the afternoon|at night|tonight|this evening|this afternoon") { if m < 720 { by = .Some(m + 720) } }
-                else { let _ = r.take("in the morning|this morning") }
-            }
-        }
-        let timed = after is .Some(_) || by is .Some(_)
-        if !timed { say = "Write what to remember and choose in how many minutes." }
-        if timed {
-            // The words of the reminder itself keep their small words: "call the bank".
-            let what = r.rest_of_text()
-            if (what == "" || what == "at" || what == "for") && whole.has("wake") { what = "Wake up" }
-            if what == "" { what = if title != "" { title.clone() } else { "Time is up" } }
+        // Its words mean more than the ones that name a kind: see core/ring_words.blood.
+        let .Some((wish, after)) = ring_wish(whole) else { return .None }
+        if wish.when.len() == 0 {
+            // Without a time it is an empty list to write on, and nothing else.
+            if wish.what != "" { return .None }
+            say = "Write what to remember and choose in how many minutes."
+        } else {
+            r = move after
+            if wish.what == "" { wish.what = if title != "" { title.clone() } else { "Reminder" } }
             title = ""
             named = ""
-            let a = if after is .Some(s) { "$s" } else { "-1" }
-            let b = if by is .Some(m) { "$m" } else { "-1" }
-            src = ask_with_value(src, "items", "[(what: ${ask_quoted(ask_capital(what))}, at: 0, after: $a, by: $b, rung: false)]")
-            say = "Reminds you: ${ask_plain(what)}."
-            if after is .Some(s) { say = "Reminds you in ${ask_spoken(s)}: ${ask_plain(what)}." }
-            if by is .Some(m) { say = "Reminds you at ${two(m / 60)}:${two(m % 60)}: ${ask_plain(what)}." }
-            if again { say = "$say Only once: I can't repeat it by myself yet." }
+            src = ask_with_value(src, "items", wish.items())
+            say = "Reminds you {when}: ${ask_plain(wish.what)}."
         }
     } else if kind == "weather" {
         if r.take("in fahrenheit|fahrenheit") { src = ask_with_value(src, "unit", "\"fahrenheit\"") }
@@ -630,7 +616,7 @@ fn make_widget(move r: AskText, files: Vec<File>, mut left: Vec<str>) -> Option<
             say = "Breathe in for 4, hold for 7, out for 8."
         } else { say = "Breathe in, hold, out, hold, four seconds each." }
     } else if kind == "medicine" {
-        say = "Tick each medicine when you have taken it. Heme tells you when it is time."
+        say = "It rings when it is time for each. Tick it when you have taken it."
     } else if kind == "birthdays" {
         say = "Write a name and a day, like Anna 14 March, and it counts the days."
     } else if kind == "chores" {
@@ -726,28 +712,6 @@ fn AskText.duration_at_first(mut r: AskText) -> Option<u64> {
 fn AskText.one_die(r: AskText) -> bool {
     for w in r.words { if w.low == "die" { return true } }
     false
-}
-
-/// What a reminder is about: every unused word after "to", "about" or "that", or the words that mean something.
-fn AskText.rest_of_text(mut r: AskText) -> str {
-    for w in r.words { if !w.used && ask_listed("tomorrow tonight monday tuesday wednesday thursday friday saturday sunday week month weekday weekdays january february march april may june july august september october november december", w.low) { return "" } }
-    let from = r.words.len()
-    for i in 0..r.words.len() { if from == r.words.len() && ask_listed("to about that", r.words[i].low) { from = i + 1 } }
-    let out = ""
-    for i in from..r.words.len() {
-        if r.words[i].used { continue }
-        if out != "" { out.push(" ") }
-        out.push(r.words[i].raw)
-    }
-    // A small word that stood before the time is left hanging: "call mom in" 20 minutes.
-    while true {
-        let cut = false
-        for t in [" in", " at", " and", " the", " this", " on", " by"] { if out.ends_with(t) { out = out[0..out.len() - t.len()].clone(); cut = true } }
-        if !cut { break }
-    }
-    if out == "" { return r.chunk(0, 6) }
-    for i in from..r.words.len() { r.words[i].used = true }
-    ask_plain(out)
 }
 
 /// Gives a widget that has no title a line that shows one.
@@ -877,18 +841,12 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
             let _ = r.take("only|instead|clock|clocks|time|times|cities|city|plus")
         }
     }
-    if reminder_time(src, "by") != "" {
-        let some = ask_value_of(src, "items")
-        let from_ = "after: ${reminder_time(src, "after")}, by: ${reminder_time(src, "by")}"
-        if r.duration() is .Some(s) {
-            src = ask_with_value(src, "items", some.replace(from_, "after: $s, by: -1"))
-            said.push("reminds you in ${ask_spoken(s)}")
-        } else if r.time_of_day() is .Some(m) {
-            if m < 720 && r.take("in the evening|in the afternoon|at night|tonight") { m += 720 }
-            src = ask_with_value(src, "items", some.replace(from_, "after: -1, by: $m"))
-            said.push("reminds you at ${two(m / 60)}:${two(m % 60)}")
+    if ring_field(src, "time") != "" || ring_field(src, "after") != "" {
+        let new = ring_change(src, mut r)
+        if new != "" {
+            src = move new
+            said.push("reminds you {when}")
         }
-        let _ = r.take("in the morning|remind|remind me|reminder")
     }
     if ask_numeric(src, "length") && ask_value_of(src, "extra") != "" {
         if r.duration() is .Some(s) { src = ask_with_value(src, "length", "$s"); said.push("runs for ${ask_spoken(s)}") }
@@ -963,16 +921,6 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
         if left.len() == 0 { return .None }
     }
     .Some(Made { path: move path, source: move src, say: "It now ${ask_in_words(said)}." })
-}
-
-/// The time of a reminder that was made with one, as it is written: "after" in seconds or "by" as a minute of
-/// the day. "" when the source has none, or more than one.
-fn reminder_time(src: str, which: str) -> str {
-    let f = ask_value_of(src, "items").split(", $which: ")
-    if f.len() != 2 { return "" }
-    let end = f[1].find(",") ?? 0
-    let n = f[1][0..end].clone()
-    if n == "-1" || ask_all_digits(n) { n } else { "" }
 }
 
 fn ask_clone_city(c: AskCity) -> AskCity { AskCity { name: c.name.clone(), lat: c.lat.clone(), lon: c.lon.clone(), hours: c.hours.clone(), rule: c.rule.clone() } }
@@ -1138,7 +1086,7 @@ pub fn read_made(reply: str) -> Option<Made> {
 /// Whether a line can belong to a source, for a reply that has no fences.
 fn ask_of_source(l: str) -> bool {
     if l == "" || l == "show" || l.starts_with("  ") || l.starts_with("#") { return true }
-    for w in ["about ", "size ", "needs ", "uses ", "keep ", "let ", "get ", "every ", "on ", "runs ", "give ", "command "] { if l.starts_with(w) { return true } }
+    for w in ["about ", "size ", "needs ", "uses ", "keep ", "let ", "get ", "rings ", "every ", "on ", "runs ", "give ", "command "] { if l.starts_with(w) { return true } }
     false
 }
 

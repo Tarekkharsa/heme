@@ -367,6 +367,7 @@ def rest():
     with Session("--blank", "0.03", programs={"g": f"Exec=python3 {GTK} awake /tmp/x"}) as s:
         s.order(f"net {at}/"); check("a web request", s.saw(r"^net 1 200 9 hello web"), s.log); s.order(f"net {at}/go"); check("is not sent on", s.saw(r"^net 1 0 .*sends readers on"), s.log); s.order(f"net {at}/big"); check("nor too large", s.saw(r"^net 1 0 .*larger than 256"), s.log); s.order("net file:///etc/passwd"); check("nor to a file", s.saw(r"^net 1 0 .*not a web address"), s.log)
         s.cmd("move 5 5"); check("the screen goes dark", s.until(lambda: "dark 1" in s.cmd("list"), 5), s.cmd("list")); s.cmd("move 9 9"); check("and wakes", s.until(lambda: "dark 0" in s.cmd("list"), 2), s.cmd("list"))
+        s.until(lambda: "dark 1" in s.cmd("list"), 5); s.order("ringing 1"); check("a reminder wakes it too", s.until(lambda: "dark 0" in s.cmd("list"), 3), s.cmd("list")); s.order("ringing 0")
         s.order("start g"); s.guests(1, 20); s.until(lambda: "inhibit 1" in s.cmd("list")); s.cmd("move 5 5"); time.sleep(3.5); check("but not while a guest shows a film", "inhibit 1 dark 0" in s.cmd("list"), s.cmd("list"))
     web.shutdown()
     with Session(programs={"heme": f"Exec={OUT}/heme-session-real --ledger /tmp/heme-inner --mod alt", "t": "Exec=foot"}, env={"WLR_X11_OUTPUTS": "1"}) as s: # inside itself: Wayland in Wayland

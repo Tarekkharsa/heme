@@ -79,6 +79,8 @@ pub struct Desk {
     steward: Steward
     /// A page of the web in a pane, and the browser this device lends.
     web: Web
+    /// What rings, and what was answered.
+    ring: Rings
 }
 
 pub struct NetAsk { id: u32, url: str }
@@ -96,7 +98,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -412,6 +414,10 @@ pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
         d.panel_key(code)
         return
     }
+    if d.ring_up() {
+        d.ring_key(code)
+        return
+    }
     if code == ESC && d.call_escape() { return }
     d.voice_away()
     if d.glass.steer != "" { d.steer_key(code, mods) } else { d.local_key(code, mods) }
@@ -420,7 +426,7 @@ pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
 /// A key from another device. Whatever it sets off runs with `remote` set.
 pub fn Desk.remote_key(mut d: Desk, code: u32, mods: u32) {
     d.remote = true
-    d.local_key(code, mods)
+    if d.ring_up() { d.ring_key(code) } else { d.local_key(code, mods) }
     d.remote = false
 }
 
@@ -1056,6 +1062,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.glass_tick()
     d.far_seed()
     d.far_tick()
+    d.ring_tick()
     d.settle_tick()
     d.web_tick()
     let out: u32 = 0
@@ -1089,7 +1096,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     if d.link.dial() != d.dialed { out = out | WANT_DIAL }
     if d.link.has_out() { out = out | WANT_LINK }
     if d.net_out.len() > 0 { out = out | WANT_NET }
-    out | d.far_wants() | d.guests_wants()
+    out | d.far_wants() | d.guests_wants() | d.ring_wants()
 }
 
 /// 0 down, 1 move while down, 2 up. What was pressed happens when it is let go.
@@ -1105,7 +1112,8 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
         d.let_go()
         return
     }
-    if d.far_point(kind, x, y) {
+    let rings = d.ring_up()
+    if rings && !d.far.holding && d.ring_point(kind, x, y) || d.far_point(kind, x, y) || rings {
         d.glass.press = .None
         return
     }
@@ -1157,6 +1165,7 @@ fn Desk.let_go(mut d: Desk) {
     d.far.pressed = false
     d.far.call.pressed = false
     d.settle.pressed = false
+    d.ring.pressed = false
     d.settle.shelf.nook.held = .None
     d.web.press = .None
     let taken = std.mem.replace(mut d.glass.press, .None)
@@ -1171,7 +1180,7 @@ pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
     let at = if d.round { d.face_box() } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
     let x = less(ax, at.x)
     let y = less(ay, at.y)
-    if d.asks_person() || y == 0 { return false }
+    if d.asks_person() || d.ring_up() || y == 0 { return false }
     if d.over == .Launcher {
         // Where it fills the screen, a finger on the list wants to open something.
         if d.tiny() { return y == launcher_rect(d.grid).y }

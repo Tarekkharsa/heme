@@ -7,6 +7,9 @@ struct HemeApp: App {
     @NSApplicationDelegateAdaptor private var life: Life
     #endif
 
+    /// At once, since a press on a notification may be what started Heme.
+    init() { _ = Front.shared }
+
     var body: some Scene {
         #if os(macOS)
         Window("Heme", id: "heme") {

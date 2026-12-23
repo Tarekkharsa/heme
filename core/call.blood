@@ -69,11 +69,11 @@ pub fn Desk.sound_needs(d: Desk) -> SoundNeeds {
     let busy = v is .Hearing | .Thinking | .Doing
     let c = d.far.call
     if c.on {
-        let play = c.mouth.phase == .Speaking
+        let play = c.mouth.phase == .Speaking || d.ring.mouth.phase == .Speaking
         let every: u64 = if play || c.hear.on { 50 } else if busy || c.takes.len() > 0 || c.says.len() > 0 { 150 } else if c.muted { 1000 } else { 250 }
         return SoundNeeds { mic: !c.muted, play, every }
     }
-    let play = v == .Speaking
+    let play = v == .Speaking || d.ring.mouth.phase == .Speaking
     let every: u64 = if c.twice_at != 0 || play || v == .Listening { 50 } else if busy { 150 } else if d.far.voice.why != "" || d.far.voice.words != "" || d.far.voice.answer != "" { 1000 } else { 0 }
     SoundNeeds { mic: d.far.voice.wants_mic(), play, every }
 }
@@ -104,11 +104,12 @@ pub fn Desk.sound_in(mut d: Desk, pcm: [u8]) {
 /// The next piece of sound for the speaker. What goes there is noted, to know it again when it comes
 /// back through the microphone.
 pub fn Desk.sound_out(mut d: Desk) -> Option<Vec<u8>> {
-    if !d.far.call.on { return d.far.voice.next_play() }
-    let from_ = d.far.call.mouth.played
-    let got = d.far.call.mouth.next_play()
+    let bell = d.ring.mouth.phase == .Speaking
+    if !d.far.call.on { return if bell { d.ring.mouth.next_play() } else { d.far.voice.next_play() } }
+    let from_ = if bell { d.ring.mouth.played } else { d.far.call.mouth.played }
+    let got = if bell { d.ring.mouth.next_play() } else { d.far.call.mouth.next_play() }
     let .Some(p) = move got else { return .None }
-    let start = d.far.call.mouth.play_from
+    let start = if bell { d.ring.mouth.play_from } else { d.far.call.mouth.play_from }
     let i: u64 = 0
     while i + 1 < p.len() {
         let at = (start + (from_ + i) / VOICE_PLAY_MS) / 20
@@ -427,6 +428,14 @@ fn Desk.call_words(mut d: Desk, id: u64, ok: bool, text: str) {
             d.call_end("")
             return
         }
+        // What rings is answered at once, and by its own words only.
+        if d.ring_hears(words) {
+            d.far.call.takes.drop_front(i + 1)
+            d.call_remember(.Person, words, false)
+            d.far.voice.take = id
+            d.call_speak(d.toast.clone())
+            return
+        }
         // Stop doesn't wait for its turn.
         if intent(words, [], "", []) is .Stop {
             d.far.call.takes.drop_front(i + 1)
@@ -710,6 +719,7 @@ fn Desk.call_talk(mut d: Desk) {
     // While somebody speaks, or it isn't known yet whether that was somebody, Heme waits.
     let waits = d.far.call.hear.on
     for t in d.far.call.takes { if t.words is .None { waits = true } }
+    if d.ring.mouth.phase == .Speaking { waits = true }
     if !waits && !d.far.call.saying && d.far.call.says.len() > 0 && d.far.call.says[0].made {
         let wav = std.mem.replace(mut d.far.call.says[0].wav, [])
         let good = d.far.call.mouth.speak(wav, d.now)

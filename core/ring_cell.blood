@@ -1,0 +1,135 @@
+/// The `rings` line of the widget language: what a widget calls the person for, and when. It is data
+/// that follows from the kept values alone, so the kernel knows every coming moment without letting
+/// time run, also for a widget that isn't on the screen.
+namespace heme
+
+/// One thing that rings: once at `at`, or at minute `time` by the clock on the wall, either on `day`,
+/// counted from 1970, or on each of `days`, a bit for each weekday with Sunday the lowest. Seconds since
+/// 1970. Nothing rings before `from_`.
+pub struct Ring { key: u64, what: str, at: u64, time: u64, day: u64, days: u32, from_: u64, val: WVal }
+
+const RINGS_MOST: u64 = 64
+/// Longer words don't fit on a card, nor into a notification.
+const RING_WORDS: u64 = 160
+const RING_HOW: str = "rings takes a list like [(what: \"Tea\", at: until)] or [(what: \"Pills\", time: 540, days: [1, 2])]"
+
+/// A list that asks for the clock would have to be worked out again every second, and nobody could know
+/// ahead what it says later.
+fn w_ring_plain(c: WCode, i: u64, mut seen: Vec<u64>) fails { Mistake } {
+    let op = c.ex[i].op
+    let line = c.ex[i].line
+    let word = match op { .Now => "now", .Today => "today", .Get => "a get", .Give => "a plugin", _ => "" }
+    if op == .Call && c.ex[i].n >= 21 && c.ex[i].n <= 23 { word = "${W_FNS[c.ex[i].n.to_u64()]}()" }
+    if word != "" { fail w_oops(line, "rings is worked out from the keeps alone, so it can't use $word. Keep the moment itself: on start, until = now + 60") }
+    if op == .Let {
+        let n = c.ex[i].n.to_u64()
+        if !seen.contains(n) {
+            seen.push(n)
+            w_ring_plain(c, c.lets[n].ex, mut seen)?
+        }
+    }
+    for k in c.ex[i].kids { w_ring_plain(c, k, mut seen)? }
+}
+
+fn w_check_rings(mut c: WCode, w: Widget) fails { Mistake } {
+    if c.rings.len() == 0 { return }
+    let d = c.rings[0].clone()
+    w_bind(mut c, w.uses, d.ex, w_scope([]))?
+    let seen: Vec<u64> = []
+    w_ring_plain(c, d.ex, mut seen)?
+    if d.name == "" { return }
+    let .Some(e) = w_def_at(c.events, d.name) else { fail w_oops(d.line, "there is no on ${d.name}. Add the line: on ${d.name}(ring), and below it what happens when the person is done") }
+    if c.events[e].args.len() != 1 { fail w_oops(d.line, "on ${d.name} takes one value, the record that rang: on ${d.name}(ring)") }
+}
+
+fn w_ring_field(v: WVal, name: str) -> WVal { w_walk(v, [.Key(name.clone())], 0) }
+
+/// A whole number that isn't below 0, or nothing where there is none.
+fn w_ring_number(v: WVal, name: str, line: u64) -> Option<u64> fails { Mistake } {
+    let x = w_ring_field(v, name)
+    if x is .None { return .None }
+    let .Num(n) = x else { fail w_fail(line, "$name must be a number, but it is ${w_kind(x)}. $RING_HOW") }
+    .Some(if n <= 0 { 0 } else { (n / W_ONE).to_u64() })
+}
+
+/// Words for one line, without anything that could hide or turn them.
+pub fn ring_clean(s: str) -> str {
+    let out = ""
+    for ch in s.chars() {
+        if out.len() >= RING_WORDS { return "${out.trim()}…" }
+        if ch <= 32 || !w_clean(ch) { if out != "" && !out.ends_with(" ") { out.push(" ") } } else { out.push(char_text(ch)) }
+    }
+    out.trim().clone()
+}
+
+fn w_rings(mut w: Widget, e: Env) -> Vec<Ring> fails { Mistake } {
+    let out: Vec<Ring> = []
+    if w.code.rings.len() == 0 { return out }
+    let line = w.code.rings[0].line
+    w.run.fresh(w.code)
+    w.run.drawing = false
+    let got = w_ev(mut w.run, w.code, w.code.rings[0].ex, e, [], [], 0)?
+    let .List(all) = got else { fail w_fail(line, "$RING_HOW, but this is ${w_kind(got)}") }
+    if all.len() > RINGS_MOST { fail w_fail(line, "$RINGS_MOST things that ring are the most") }
+    for v in all {
+        if !(v is .Rec(_)) { fail w_fail(line, "$RING_HOW, but one in the list is ${w_kind(v)}") }
+        let words = w_ring_field(v, "what")
+        let what = if words is .None { "" } else { ring_clean(w_show(words)) }
+        if what == "" { what = w.name.clone() }
+        let from_ = w_ring_number(v, "from", line)? ?? 0
+        let time = w_ring_number(v, "time", line)?
+        let .Some(minute) = time else {
+            // One without a moment isn't set.
+            let at = w_ring_number(v, "at", line)? ?? 0
+            if at == 0 || at > 253_402_300_799 { continue }
+            out.push(Ring { key: w_hash("${w.name}\n$what\n$at"), what: move what, at, time: 0, day: 0, days: 0, from_, val: v.clone() })
+            continue
+        }
+        if minute >= 1440 { fail w_fail(line, "time is a minute of the day, 0 to 1439, but here it is $minute") }
+        if w_ring_number(v, "day", line)? is .Some(day) {
+            if day == 0 || day > 3_000_000 { continue }
+            out.push(Ring { key: w_hash("${w.name}\n$what\n$day+$minute"), what: move what, at: 0, time: minute, day, days: 0, from_, val: v.clone() })
+            continue
+        }
+        let days: u32 = 0
+        let on = w_ring_field(v, "days")
+        if on is .None { days = 127 }
+        else {
+            for x in w_each(on, line)? {
+                let n = w_whole(x, line, "a day in days")?
+                if n < 0 || n > 6 { fail w_fail(line, "days holds weekdays, 0 for Sunday to 6 for Saturday, but here is $n") }
+                days = days | 1u32 << n.to_u8()
+            }
+        }
+        if days == 0 { continue }
+        out.push(Ring { key: w_hash("${w.name}\n$what\n$minute/$days"), what: move what, at: 0, time: minute, day: 0, days, from_, val: v.clone() })
+    }
+    out
+}
+
+/// Whether it can ring at all.
+pub fn Widget.can_ring(w: Widget) -> bool { w.code.rings.len() > 0 }
+
+/// Works out what rings if the state changed since the last time. Answers whether it was looked at.
+pub fn Widget.look_rings(mut w: Widget, e: Env) -> bool {
+    if !w.rings_old { return false }
+    w.rings_old = false
+    let got = try w_rings(mut w, e)
+    match got {
+        .Ok(all) => { w.rings = all.clone() }
+        .Err(x) => {
+            w.rings = []
+            w.fault = "line ${x.line}: ${x.why}"
+            w.hurt = 2
+        }
+    }
+    true
+}
+
+/// The person is done with one that rang. Its block gets the record, and in `due` the moment it was for.
+pub fn Widget.rang(mut w: Widget, val: WVal, due: u64, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) {
+    if w.code.rings.len() == 0 { return }
+    let fields: Vec<WPair> = if val is .Rec(ps) { ps.clone() } else { [] }
+    fields.push(WPair { name: "due", value: .Num((due / 1000).to_i64() * W_ONE) })
+    if w_def_at(w.code.events, w.code.rings[0].name) is .Some(n) { let _ = w_happen(mut w, w.code.events[n].kids.clone(), [.Rec(move fields)], "", env, files, plugins, mut out) }
+}

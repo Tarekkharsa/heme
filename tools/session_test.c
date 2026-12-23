@@ -3,7 +3,7 @@
    A note that starts with ! is an order:
 
      !place ID X Y W H   !hide ID   !focus ID   !close ID   !start PROGRAM   !lines TEXT|TEXT
-     !job KIND BYTES   !stop NUMBER   !net URL   !trap   !hang   !manual   !off */
+     !job KIND BYTES   !stop NUMBER   !net URL   !trap   !hang   !manual   !off   !ringing 1 or 0 */
 typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
 #define EXPORT(name) __attribute__((export_name(#name))) name
 
@@ -19,7 +19,7 @@ u32 EXPORT(blood_alloc)(u32 n, u32 align) {
 void EXPORT(blood_free)(u32 p, u32 n) { if (p + n == top) top = p; }
 
 enum { CAP = 1 << 20, MOST = 64 };
-static u8 log[CAP]; static u32 len, cols, rows, powers, letters; static int dirty, drew, off, manual;
+static u8 log[CAP]; static u32 len, cols, rows, powers, letters; static int dirty, drew, off, manual, ringing;
 static struct { u32 id, x, y, w, h; int placed; } guests[MOST]; static u32 count, focus;
 static char out[8192]; static u32 out_len; static char job[70000]; static u32 job_len, job_id, stop_id; static char url[600]; static u32 url_len;
 
@@ -55,6 +55,7 @@ static void order(const u8* s, u32 n) {
   else if (starts(s, n, "!hang")) for (volatile u32 i = 0;; i++) {}
   else if (starts(s, n, "!manual")) manual = 1;
   else if (starts(s, n, "!off")) off = 1;
+  else if ((k = starts(s, n, "!ringing "))) ringing = s[k] == '1';
   else if ((k = starts(s, n, "!place "))) { at = (u32)k; u32 id = number(s, n, &at); for (u32 i = 0; i < count; i++) if (guests[i].id == id) { guests[i].x = number(s, n, &at); guests[i].y = number(s, n, &at); guests[i].w = number(s, n, &at); guests[i].h = number(s, n, &at); place(i); } }
   else if ((k = starts(s, n, "!focus "))) { at = (u32)k; set_focus(number(s, n, &at)); }
   else { for (at = 1; at < n && out_len < sizeof out; at++) out[out_len++] = (char)s[at]; o("\n"); if ((k = starts(s, n, "!hide "))) { at = (u32)k; u32 id = number(s, n, &at); for (u32 i = 0; i < count; i++) if (guests[i].id == id) guests[i].placed = 0; } }
@@ -78,12 +79,12 @@ void EXPORT(heme_pointer)(u64 h, u32 kind, u32 x, u32 y) {
   if (id != focus) set_focus(id);
 }
 u32 EXPORT(heme_tick)(u64 h, u64 now) {
-  u32 r = (u32)dirty | (u32)off << 2 | (u32)drew << 3 | (u32)(url_len > 0) << 6 | (u32)(job_len > 0 || stop_id > 0) << 9 | (u32)(out_len > 0) << 11;
+  u32 r = (u32)dirty | (u32)off << 2 | (u32)drew << 3 | (u32)(url_len > 0) << 6 | (u32)(job_len > 0 || stop_id > 0) << 9 | (u32)(out_len > 0) << 11 | (u32)ringing << 12;
   drew = 0; return r;
 }
 /* Long sleeps, so that what should wake the desktop and doesn't is found out. */
 u32 EXPORT(heme_letters)(u64 h) { return letters; }
-u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off || url_len + job_len + stop_id + out_len ? 10 : 8000; }
+u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off || url_len + job_len + stop_id + out_len ? 10 : ringing ? 500 : 8000; }
 void EXPORT(heme_now)(u64 h, u64 now) {}
 void EXPORT(heme_strain)(u64 h, u32 cpu, u32 memory, u32 heat) {}
 u32 EXPORT(heme_log_out)(u64 h, u8* to, u32 cap) { return 0; }
@@ -125,6 +126,8 @@ void EXPORT(heme_guest_programs)(u64 h, const u8* s, u32 n) { nums("programs", n
 u32 EXPORT(heme_guest_out)(u64 h, u8* to, u32 cap) { u32 n = give(to, cap, out, out_len); out_len = 0; return n; }
 void EXPORT(heme_hub)(u64 h, const u8* s, u32 n) {}
 void EXPORT(heme_join)(u64 h, const u8* s, u32 n) { str("join"); text(s, n, 200); end(); }
+u32 EXPORT(heme_rings)(u64 h, u8* to, u32 cap) { return 0; }
+void EXPORT(heme_rang)(u64 h, const u8* s, u32 n) {}
 u32 EXPORT(heme_dial)(u64 h, u8* to, u32 cap) { return 0; }
 void EXPORT(heme_linked)(u64 h, u32 up) {}
 u32 EXPORT(heme_link_out)(u64 h, u8* to, u32 cap) { return 0; }

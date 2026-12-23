@@ -53,7 +53,16 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
 
 ## What it may do, and what it keeps
 
-- Permissions: the internet, knowing whether there is a network, and the microphone. Nothing else.
+- Permissions: the internet, knowing whether there is a network, the microphone, and for reminders: notifications, exact alarms, showing
+  a card over the lock screen, starting after a restart, and vibration. Nothing else.
+- **Reminders** ring when Heme is closed, when the screen is off, and after a restart of the phone, once it has been unlocked. Android's own alarm clock calls, with the
+  sound and the volume of alarms, for a minute or until somebody answers. "done" and "in 10 minutes" are on the notification. On a locked or
+  sleeping phone a card fills the screen with only the words, the time and the two buttons; if you hide notifications on the lock screen, the words are left out. While Heme is in sight it rings by itself.
+- Android asks whether Heme may send notifications when the first reminder is kept, not before, and Heme says why. After a no, reminders ring only while Heme is
+  open, and Heme says so. Allow them in Settings, Apps, Heme, Notifications.
+- **In a circle** a closed phone goes to the hub for a few seconds when it rings and after a press, so "done" on it stops the others. When another device was faster, the card
+  on a sleeping phone goes away at once, and a notification on one that is in use after a minute at most.
+- An app that was ended with "Force stop" can't ring until it is opened again. That is Android's rule. Some makers' own battery savers do the same.
 - **Microphone.** Android asks when you first want to talk, not before. It is open only while Heme shows that it listens, and it closes at once when you
   let go, leave Heme or a call takes it. Coming back never opens it again by itself. After two refusals Android stops asking: allow it in
   Settings, Apps, Heme, Permissions. Heme keeps no sound; it goes to the computer in your circle that writes it down.
@@ -67,6 +76,10 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
 - While hidden, Heme leaves the hub and does nothing at all. It catches up when it is seen again. In sight, it sleeps as long as the kernel says nothing will happen.
 
 ## Inside
+
+`Rings` keeps the kernel's list of what is to come and sets one alarm, for the next (`setAlarmClock`); `Alarm` hears that alarm, the buttons, a restart of the
+phone and a changed clock; `Card` is the screen over the lock screen. None of them needs a kernel to ring. After a ring or a press `Core.visit` runs the kernel for
+a moment without a screen, so that it knows and gives the next list. What was pressed waits in the app's preferences until a kernel has heard it.
 
 `jni.c` is the native half: events in, bytes out, one function that draws. In Java, `Core` has the kernel's thread, the ledger and
 the clock; `Ear` and `Mouth` are the microphone and the speaker; `Screen` has the picture and all input; `Link` is the connection to the hub; `Web` does the web requests; `Heme` is the Activity.
@@ -91,7 +104,7 @@ python3 tools/android_test.py
 ```
 
 It makes an emulator of its own in a temporary folder in `out` and removes it at the end. Pictures go to `out/android/shots`.
-It has three parts, and `--part` runs one: `alone`, `circle` (with a real hub and a computer in a terminal; needs `out/heme-hub`
+It has four parts, and `--part` runs one: `alone`, `rings` (sets the clock forward and restarts the phone), `circle` (with a real hub and a computer in a terminal; needs `out/heme-hub`
 and `out/heme-linux-x64`) and `plain`. The microphone is a file, and the emulator has no sound, so nobody has heard Heme on Android yet.
 That emulator runs x86-64, and arm64 translated. The kernels for all four CPUs run without Android too:
 

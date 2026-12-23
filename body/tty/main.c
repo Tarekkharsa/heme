@@ -298,6 +298,9 @@ __attribute__((used)) void start_c(long* sp) {
     if (want & WANT_JOB) jobs_take(now);
     sound(want & WANT_LISTEN, want & WANT_PLAY, now);
     if (want & WANT_UNLOCK) ok(kernel_unlocked(&K, 0)); /* a terminal has no such proof */
+    /* Without a speaker the terminal's own bell rings, which also marks the window it is in. */
+    static uint64_t rang_at;
+    if (want & RINGING && !quiet && !(K.powers & 64) && now - rang_at >= 2000) { rang_at = now; say("\a"); }
     log_take();
     if (want & WANT_OFF) { event("switched off", ""); quit(0); }
     ok(kernel_rest(&K, &rest));

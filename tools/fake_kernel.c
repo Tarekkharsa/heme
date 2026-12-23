@@ -4,6 +4,7 @@
 
      dial HOST:PORT   send TEXT   burst COUNT SIZE   get URL   ask TEXT   trap   off
      listen on|off    play COUNT SIZE   hush   job KIND TEXT   bigjob KIND SIZE   unlock
+     rings TEXT       what rings, with ^ for a tab and | for a line end   ringing on|off
 
    A frame `run LINE` from the hub does the same, for a body without a keyboard. F9 held is `listen`. */
 typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
@@ -31,6 +32,7 @@ static u8 out[8][4096]; static u32 out_len[8], out_count, burst, burst_size, bur
 static int off, listening, unlocking; static u32 letters;
 static u32 heard, most, rises, peak, jump; static int before, below;
 static u32 play_count, play_size, play_at;
+static char rings[4096]; static u32 rings_len; static int rings_new, ringing;
 static char jobs[24][420]; static u32 job_id[24], job_len[24], job_big[24], job_count, last_job;
 
 static void ch(u8 c) { if (len < CAP) log[len++] = c; }
@@ -74,6 +76,9 @@ static void run(void) {
   else if (starts("job ", &at)) add_job(at, 0);
   else if (starts("bigjob ", &at)) add_job(at, 1);
   else if (starts("unlock", &at)) unlocking = 1;
+  else if (starts("rings ", &at)) { rings_len = give((u8*)rings, sizeof rings, line + at, line_len - at); rings_new = 1; for (u32 i = 0; i < rings_len; i++) if (rings[i] == '^') rings[i] = '\t'; else if (rings[i] == '|') rings[i] = '\n'; }
+  else if (starts("ringing on", &at)) ringing = 1;
+  else if (starts("ringing off", &at)) ringing = 0;
   else if (starts("trap", &at)) __builtin_trap();
   else if (starts("letters ", &at)) letters = number(&at);
   else if (starts("off", &at)) off = 1;
@@ -109,13 +114,13 @@ u32 EXPORT(heme_tick)(u64 h, u64 now) {
   if (now <= last) { str("TIME WENT BACK"); end(); }
   last = now;
   u32 r = dirty | (question_len > 0) << 1 | off << 2 | drew << 3 | dial_due << 4 | (out_count + burst > 0) << 5 | (ask_count > 0) << 6
-    | listening << 7 | (play_count > 0) << 8 | (job_count > 0) << 9 | unlocking << 10;
+    | listening << 7 | (play_count > 0) << 8 | (job_count > 0) << 9 | unlocking << 10 | ringing << 12 | rings_new << 13;
   drew = 0;
   return r;
 }
 /* Long sleeps, so that a body which misses what should wake it is found out. */
 u32 EXPORT(heme_letters)(u64 h) { return letters; }
-u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off | dial_due | unlocking | listening || question_len || out_count + burst + ask_count + play_count + job_count ? 10 : 8000; }
+u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off | dial_due | unlocking | listening | rings_new || question_len || out_count + burst + ask_count + play_count + job_count ? 10 : ringing ? 500 : 8000; }
 void EXPORT(heme_now)(u64 h, u64 now) {}
 void EXPORT(heme_strain)(u64 h, u32 cpu, u32 memory, u32 heat) {}
 u32 EXPORT(heme_log_out)(u64 h, u8* to, u32 cap) { return 0; }
@@ -157,6 +162,8 @@ u32 EXPORT(heme_job_out)(u64 h, u8* to, u32 cap) {
 }
 void EXPORT(heme_job_in)(u64 h, u32 id, u32 status, const u8* s, u32 n) { str("job "); num(id); ch(' '); num(status); field("size", n); field("sum", sum(s, n)); text(s, n); end(); }
 void EXPORT(heme_unlocked)(u64 h, u32 ok) { str("unlocked "); num(ok); end(); unlocking = 0; }
+u32 EXPORT(heme_rings)(u64 h, u8* to, u32 cap) { rings_new = 0; return give(to, cap, rings, rings_len); }
+void EXPORT(heme_rang)(u64 h, const u8* s, u32 n) { str("rang"); text(s, n); end(); }
 void EXPORT(heme_guest)(u64 h, u32 id, u32 state, u32 w, u32 hh, const u8* s, u32 n) { str("guest "); num(id); ch(' '); num(state); text(s, n); end(); }
 void EXPORT(heme_guest_programs)(u64 h, const u8* s, u32 n) { str("programs"); text(s, n); end(); }
 u32 EXPORT(heme_guest_out)(u64 h, u8* to, u32 cap) { return 0; }

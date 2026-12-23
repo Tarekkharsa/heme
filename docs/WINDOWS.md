@@ -59,6 +59,8 @@ front runs as administrator, when it is Heme itself (a device could allow itself
 Start menu, the file manager or another program that starts things from what is typed. That last list can't be complete, which is why
 typing always asks. If you start Heme as administrator, its hands are off.
 
+A reminder rings while Heme runs, also as only a tray icon. When another window is in front, Windows shows a note at the tray, and a press on it opens Heme.
+
 The tray icon gets a green dot while a device is using this computer and says what it did. "Stop" in its menu ends what is
 running and refuses everything until you allow it again.
 

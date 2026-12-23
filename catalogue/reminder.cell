@@ -1,16 +1,22 @@
 widget reminder
-about Tells you something when its time comes
+about Rings when it is time for something, once or again and again
 size 40 15
 let title = "Reminder"
-# after: seconds from the moment you keep it. by: minute of the day. -1 means not used.
+# at: seconds since 1970. Or time: a minute of the day, on day (counted from 1970) or on days (0 is Sunday).
 keep items = []
 keep delay = 10
+let names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+let day = 367 * today.year - floor(7 * (today.year + floor((today.month + 9) / 12)) / 4) + floor(275 * today.month / 9) + today.day - 719574
 let minute = today.hour * 60 + today.minute
-# How many minutes each has to wait. One that was just made has no moment of its own yet.
-let waits = [max(0, ceil((r.at - now) / 60)) if r.at > 0 else (r.by - minute + 1440) % 1440 if r.by >= 0 else ceil(r.after / 60) for r in items]
-let coming = [waits[i] for i in range(len(items)) if not items[i].rung]
+# How many minutes each has to wait. 0 or less is now.
+let waits = [min([n * 1440 + r.time - minute for n in range(8) if contains(r.days, (today.weekday + n) % 7) and (n * 1440 + r.time > minute)]) if r.days != none else (r.day - day) * 1440 + r.time - minute if r.day != none else ceil((r.at - now) / 60) if r.at != none else 0 for r in items]
+let times = [(minute + max(w, 0)) % 1440 for w in waits]
+let clocks = ["{floor(t / 60)}:{"0" if t % 60 < 10 else ""}{t % 60}" for t in times]
+let ahead = [floor((minute + max(w, 0)) / 1440) for w in waits]
+let dates = ["" if a == 0 else "tomorrow" if a == 1 else names[(today.weekday + a) % 7] if a < 7 else "in {a} days" for a in ahead]
+let coming = [w for w in waits if w > 0]
 let wait = min(coming) if len(coming) > 0 else 0
-let due = (minute + wait) % 1440
+let next = [i for w, i in waits if w == wait]
 
 show
   title title
@@ -18,18 +24,21 @@ show
     dots "bell"
     column
       if len(coming) > 0
-        big "{floor(due / 60)}:{"0" if due % 60 < 10 else ""}{due % 60}" if wait > 99 else text(wait)
-        dim "is the next" if wait > 99 else "min to the next"
+        big text(wait) if wait <= 99 else clocks[next[0]]
+        dim "min to the next" if wait <= 99 else dates[next[0]] if dates[next[0]] != "" else "is the next"
       else
         text "Nothing to come"
   for r, i in items
     row
-      if r.rung
+      if waits[i] <= 0
         hot r.what
         hot "now"
       else
         text r.what
-        dim "{waits[i]} min" if waits[i] <= 99 else "{floor((minute + waits[i]) % 1440 / 60)}:{"0" if (minute + waits[i]) % 60 < 10 else ""}{(minute + waits[i]) % 60}"
+        if r.days != none
+          dim "every day {clocks[i]}" if len(r.days) == 7 else "{join([slice(names[d], 0, 3) for d in r.days], " ")} {clocks[i]}"
+        else
+          dim "{waits[i]} min" if waits[i] <= 99 else "{dates[i]} {clocks[i]}"
       button "×" -> toss(i)
   input what "What to remember" -> enter
   row
@@ -37,23 +46,18 @@ show
     button "-" -> change(-5)
     button "+" -> change(5)
 
+rings [(what: r.what, at: r.at, time: r.time, day: r.day, days: r.days, from: r.from, i: i) for r, i in items if not r.rung] -> over
+
+on over(ring)
+  if ring.days == none
+    drop ring.i from items
+
 on enter
   if trim(typed) != ""
-    add (what: trim(typed), at: now + delay * 60, after: -1, by: -1, rung: false) to items
+    add (what: trim(typed), at: now + delay * 60, after: delay * 60) to items
 
 on change(by)
   delay = max(5, delay + (by if delay + by < 60 else by * 6))
 
 on toss(i)
   drop i from items
-
-every 1s
-  for r, i in items
-    if r.at == 0
-      if r.by >= 0
-        set items[i].at = now - today.second + 60 * ((r.by - minute + 1440) % 1440)
-      else
-        set items[i].at = now + r.after
-    else if (r.at <= now) and not r.rung
-      set items[i].rung = true
-      tell r.what
