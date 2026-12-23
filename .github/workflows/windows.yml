@@ -1,0 +1,57 @@
+# Builds the Windows programs on Linux, then runs them on real Windows, on both kinds of processor.
+name: windows
+on:
+  push:
+    branches: [main, windows]
+    paths: ["core/**", "body/rt/**", "body/windows/**", "tools/build-core.sh", "tools/build-windows.sh", "tools/fake_kernel.c", "tools/windows_test.*", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: mkdir -p out && ./in.sh tools/build-core.sh && tools/build-windows.sh
+      - name: What node computes
+        run: node tools/probe.mjs | sed -n 's/^selftest \([0-9a-f]*\) .*/\1/p' | tee out/w/hash && test -s out/w/hash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heme-windows
+          path: |
+            out/heme-windows-*.exe
+            out/w/fake-windows-*.exe
+            out/w/hash
+          if-no-files-found: error
+          retention-days: 14
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, cpu: x64 }
+          - { os: windows-11-arm, cpu: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: heme-windows, path: out }
+      - name: A certificate only this machine trusts, for the hub over https
+        run: |
+          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout key.pem -out crt.pem -subj /CN=localhost -addext subjectAltName=DNS:localhost
+          cat key.pem crt.pem > both.pem
+          certutil -addstore Root crt.pem > /dev/null
+      - name: Test
+        run: HEME_TEST_CERT="$(cygpath -w "$PWD/both.pem")" python tools/windows_test.py out/heme-windows-${{ matrix.cpu }}.exe out/w/fake-windows-${{ matrix.cpu }}.exe "$(cat out/w/hash)" shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: "pictures-${{ matrix.cpu }}", path: shots, if-no-files-found: ignore, retention-days: 14 }
