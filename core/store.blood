@@ -1,0 +1,225 @@
+/// The ledger. Files are never edited in place: every change is an entry that remembers what
+/// was there before, chained to the previous entry by SHA-256. The file tree is the ledger's
+/// current answer, so any moment can be brought back and nothing is ever lost.
+namespace heme
+
+/// `foreign` marks text that came from outside the person's own hands. It follows the text.
+@derive(Eq)
+pub struct File { path: str, text: str, foreign: bool }
+
+@derive(Copy, Eq)
+pub enum Verb { Write, Remove, Merge, Rewind, Grant, Blocked, Boot, Send }
+
+pub fn Verb.word(v: Verb) -> str {
+    match v {
+        .Write => "write", .Remove => "remove", .Merge => "merge", .Rewind => "rewind"
+        .Grant => "grant", .Blocked => "blocked", .Boot => "boot", .Send => "send"
+    }
+}
+
+fn Verb.code(v: Verb) -> u8 {
+    match v { .Write => 0, .Remove => 1, .Merge => 2, .Rewind => 3, .Grant => 4, .Blocked => 5, .Boot => 6, .Send => 7 }
+}
+
+fn verb_of(c: u8) -> Verb {
+    match c { 0 => .Write, 1 => .Remove, 2 => .Merge, 3 => .Rewind, 4 => .Grant, 5 => .Blocked, 6 => .Boot, _ => .Send }
+}
+
+pub struct Entry {
+    at: u64, who: str, verb: Verb, path: str, note: str
+    was: Option<File>, now: Option<File>
+    mark: [u8; 32]
+}
+
+pub struct Store { files: Vec<File>, log: Vec<Entry> }
+
+pub fn Store.new() -> Store { Store { files: [], log: [] } }
+
+pub fn find_file(files: Vec<File>, path: str) -> Option<u64> {
+    for i in 0..files.len() { if files[i].path == path { return .Some(i) } }
+    .None
+}
+
+pub fn file_at(files: Vec<File>, path: str) -> Option<File> {
+    if find_file(files, path) is .Some(i) { return .Some(files[i].clone()) }
+    .None
+}
+
+/// Puts `now` at `path` (or removes it), keeping the tree sorted by path.
+pub fn set_file(mut files: Vec<File>, path: str, now: Option<File>) {
+    let kept: Vec<File> = []
+    let placed = false
+    for f in files {
+        if !placed && f.path >= path {
+            if now is .Some(n) { kept.push(n.clone()) }
+            placed = true
+        }
+        if f.path != path { kept.push(f.clone()) }
+    }
+    if !placed { if now is .Some(n) { kept.push(n.clone()) } }
+    files = move kept
+}
+
+fn put_text(mut b: std.bytes.Bytes, s: str) {
+    b.push_u32_le(s.len().to_u32())
+    b.push_str(s)
+}
+
+fn put_file(mut b: std.bytes.Bytes, f: Option<File>) {
+    match f {
+        .None => b.push_byte(0)
+        .Some(v) => {
+            b.push_byte(if v.foreign { 2 } else { 1 })
+            put_text(mut b, v.path)
+            put_text(mut b, v.text)
+        }
+    }
+}
+
+/// Everything in an entry except its mark, in the byte order the hash covers.
+fn put_body(mut b: std.bytes.Bytes, e: Entry) {
+    b.push_u64_le(e.at)
+    b.push_byte(e.verb.code())
+    put_text(mut b, e.who)
+    put_text(mut b, e.path)
+    put_text(mut b, e.note)
+    put_file(mut b, e.was)
+    put_file(mut b, e.now)
+}
+
+fn mark_for(prev: [u8], e: Entry) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(prev)
+    put_body(mut b, e)
+    std.crypto.sha256(b.view_of())
+}
+
+const ZERO: [u8; 32] = b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+
+/// The one way anything changes.
+pub fn Store.record(mut s: Store, at: u64, who: str, verb: Verb, path: str, move now: Option<File>, note: str) {
+    let was = file_at(s.files, path)
+    let e = Entry {
+        at, who: who.clone(), verb, path: path.clone(), note: note.clone()
+        was: move was, now: move now, mark: ZERO
+    }
+    let n = s.log.len()
+    e.mark = if n == 0 { mark_for(ZERO, e) } else { mark_for(s.log[n - 1].mark, e) }
+    if verb is .Write | .Remove | .Merge | .Rewind { set_file(mut s.files, path, e.now) }
+    s.log.push(move e)
+}
+
+pub fn Store.write(mut s: Store, at: u64, who: str, path: str, text: str) {
+    s.record(at, who, .Write, path, .Some(File { path: path.clone(), text: text.clone(), foreign: false }), "")
+}
+
+/// The file tree as it was just after entry `n - 1`.
+pub fn Store.tree_at(s: Store, n: u64) -> Vec<File> {
+    let files = s.files.clone()
+    let i = s.log.len()
+    while i > n {
+        i -= 1
+        if s.log[i].verb is .Write | .Remove | .Merge | .Rewind {
+            set_file(mut files, s.log[i].path, s.log[i].was)
+        }
+    }
+    files
+}
+
+pub struct Change { path: str, was: Option<File>, now: Option<File> }
+
+pub fn diff_trees(from_: Vec<File>, to: Vec<File>) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for f in from_ {
+        let now = file_at(to, f.path)
+        if now is .Some(n) { if n == f { continue } }
+        out.push(Change { path: f.path.clone(), was: .Some(f.clone()), now: move now })
+    }
+    for t in to {
+        if find_file(from_, t.path) is .None {
+            out.push(Change { path: t.path.clone(), was: .None, now: .Some(t.clone()) })
+        }
+    }
+    out
+}
+
+/// Brings back the tree of entry `n` by adding entries, so a rewind can itself be rewound.
+pub fn Store.rewind(mut s: Store, n: u64, at: u64, who: str) -> u64 {
+    let old = s.tree_at(n)
+    let changes = diff_trees(s.files, old)
+    for c in changes { s.record(at, who, .Rewind, c.path, c.now.clone(), "back to #$n") }
+    changes.len()
+}
+
+/// Recomputes the whole chain. `.Some(i)` names the first entry that doesn't match.
+pub fn Store.broken(s: Store) -> Option<u64> {
+    for i in 0..s.log.len() {
+        let want = if i == 0 { mark_for(ZERO, s.log[i]) } else { mark_for(s.log[i - 1].mark, s.log[i]) }
+        for k in 0u64..32 { if want[k] != s.log[i].mark[k] { return .Some(i) } }
+    }
+    .None
+}
+
+const HEX: [u8; 16] = b"0123456789abcdef"
+
+pub fn hex(b: [u8], n: u64) -> str {
+    let out = ""
+    for i in 0..n {
+        let hi = HEX[(b[i] >> 4u8).to_u64()]
+        let lo = HEX[(b[i] & 15).to_u64()]
+        out.push(std.text.from_utf8_lossy([hi, lo]))
+    }
+    out
+}
+
+const MAGIC: u32 = 0x31454d48
+
+pub fn Store.save(s: Store) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(MAGIC)
+    b.push_u32_le(s.log.len().to_u32())
+    for e in s.log {
+        put_body(mut b, e)
+        b.push_bytes(e.mark)
+    }
+    b
+}
+
+fn get_text(mut r: std.bytes.Reader) -> Option<str> {
+    let n = r.u32_le()?
+    let raw = r.take(n.to_u64())?
+    .Some(std.text.from_utf8_lossy(raw))
+}
+
+fn get_file(mut r: std.bytes.Reader) -> Option<Option<File>> {
+    let tag = r.u8()?
+    if tag == 0 { return .Some(.None) }
+    let path = get_text(mut r)?
+    let text = get_text(mut r)?
+    .Some(.Some(File { path: move path, text: move text, foreign: tag == 2 }))
+}
+
+/// Rebuilds a store from saved bytes. Damaged or altered bytes give `.None`.
+pub fn load_store(raw: [u8]) -> Option<Store> {
+    let r = std.bytes.Reader.new(raw)
+    if r.u32_le()? != MAGIC { return .None }
+    let n = r.u32_le()?
+    let s = Store.new()
+    for _ in 0..n {
+        let at = r.u64_le()?
+        let verb = verb_of(r.u8()?)
+        let who = get_text(mut r)?
+        let path = get_text(mut r)?
+        let note = get_text(mut r)?
+        let was = get_file(mut r)?
+        let now = get_file(mut r)?
+        let raw_mark = r.take(32)?
+        let mark = ZERO
+        for k in 0u64..32 { mark[k] = raw_mark[k] }
+        let e = Entry { at, who: move who, verb, path: move path, note: move note, was: move was, now: move now, mark }
+        if e.verb is .Write | .Remove | .Merge | .Rewind { set_file(mut s.files, e.path, e.now) }
+        s.log.push(move e)
+    }
+    if s.broken() is .Some(_) { return .None }
+    .Some(s)
+}

@@ -1,0 +1,177 @@
+/// Turns cells into pixels, or into ANSI text. Only cells that changed since the last frame
+/// are drawn, so an idle desktop costs nothing.
+namespace heme
+
+fn glyph(ch: u32) -> Option<u64> {
+    if ch >= 32 && ch < 127 { return .Some((ch - 32).to_u64()) }
+    for i in 0..EXTRA.len() { if EXTRA[i] == ch { return .Some(95 + i) } }
+    .None
+}
+
+fn mix(fg: u32, bg: u32, a: u32) -> u32 {
+    let b = 15 - a
+    let r = ((fg >> 16 & 255) * a + (bg >> 16 & 255) * b + 7) / 15
+    let g = ((fg >> 8 & 255) * a + (bg >> 8 & 255) * b + 7) / 15
+    let l = ((fg & 255) * a + (bg & 255) * b + 7) / 15
+    r << 16 | g << 8 | l
+}
+
+/// Mode 0 is 0x00RRGGBB, what firmware framebuffers take. Mode 1 is a browser canvas word.
+fn encode(c: u32, mode: u32) -> u32 {
+    if mode == 0 { c } else { 0xFF000000 | (c & 255) << 16 | c & 0xFF00 | c >> 16 }
+}
+
+/// Coverage of pixel (x, y) of a drawn glyph, 0 to 15. `s` is the scale; a cell is 10s by 20s.
+fn drawn(ch: u32, x: u64, y: u64, s: u64) -> u32 {
+    let w = 10 * s
+    let h = 20 * s
+    if ch >= 0x2500 && ch <= 0x2570 {
+        let v0 = 5 * s - s / 2
+        let h0 = 10 * s - s / 2
+        let on_v = x >= v0 && x < v0 + s
+        let on_h = y >= h0 && y < h0 + s
+        if ch == 0x2500 { return if on_h { 15 } else { 0 } }
+        if ch == 0x2502 { return if on_v { 15 } else { 0 } }
+        if ch == 0x253C { return if on_h || on_v { 15 } else { 0 } }
+        if ch == 0x251C { return if on_v || on_h && x >= v0 { 15 } else { 0 } }
+        if ch == 0x2524 { return if on_v || on_h && x <= v0 { 15 } else { 0 } }
+        if ch >= 0x256D {
+            // A quarter circle joining the two straight parts.
+            let right = ch == 0x256D || ch == 0x2570
+            let below = ch == 0x256D || ch == 0x256E
+            // Positions are doubled so that a two pixel line still has a middle.
+            let r = 5 * s
+            let reach2 = (2 * r).to_i64()
+            let cx = (2 * v0 + s - 1).to_i64() + (if right { reach2 } else { 0 - reach2 })
+            let cy = (2 * h0 + s - 1).to_i64() + (if below { reach2 } else { 0 - reach2 })
+            let dx = (2 * x).to_i64() - cx
+            let dy = (2 * y).to_i64() - cy
+            let in_x = if right { dx <= 0 } else { dx >= 0 }
+            let in_y = if below { dy <= 0 } else { dy >= 0 }
+            if in_x && in_y {
+                // Distance to the arc in sixteenths of a pixel, without floats.
+                let d = isqrt((dx * dx + dy * dy).to_u64() * 64)
+                let off = if d > r * 16 { d - r * 16 } else { r * 16 - d }
+                let reach = s * 8 + 8
+                return if off >= reach { 0 } else if reach - off >= 15 { 15 } else { (reach - off).to_u32() }
+            }
+            let past_y = if below { dy > 0 } else { dy < 0 }
+            let past_x = if right { dx > 0 } else { dx < 0 }
+            if on_v && past_y { return 15 }
+            if on_h && past_x { return 15 }
+            return 0
+        }
+        return 0
+    }
+    if ch == 0x2580 { return if y < h / 2 { 15 } else { 0 } }
+    if ch >= 0x2581 && ch <= 0x2588 { return if y >= h - h * (ch - 0x2580).to_u64() / 8 { 15 } else { 0 } }
+    if ch == 0x258C { return if x < w / 2 { 15 } else { 0 } }
+    if ch == 0x2590 { return if x >= w / 2 { 15 } else { 0 } }
+    if ch >= 0x2591 && ch <= 0x2593 { return (ch - 0x2590) * 4 }
+    if ch >= 0x2800 && ch <= 0x28FF {
+        let bits = ch - 0x2800
+        let col = x / (5 * s)
+        let row = y / (5 * s)
+        let px = x % (5 * s)
+        let py = y % (5 * s)
+        if px < s || px >= 4 * s || py < s || py >= 4 * s { return 0 }
+        let n: u32 = if row == 3 { if col == 0 { 6 } else { 7 } } else { row.to_u32() + (if col == 0 { 0 } else { 3 }) }
+        return if bits >> n & 1 == 1 { 15 } else { 0 }
+    }
+    if x == 0 || y == 0 || x == w - 1 || y == h - 1 { 6 } else { 0 }
+}
+
+fn isqrt(n: u64) -> u64 {
+    if n < 2 { return n }
+    let x = n
+    let y = (x + 1) / 2
+    while y < x {
+        x = y
+        y = (x + n / x) / 2
+    }
+    x
+}
+
+fn draw_cell(mut px: [u32], at: u64, stride: u64, c: Cell, s: u64, mode: u32) {
+    let w = 10 * s
+    let h = 20 * s
+    if c.ch == 32 {
+        let bg = encode(c.bg, mode)
+        for y in 0..h { for x in 0..w { px[at + y * stride + x] = bg } }
+        return
+    }
+    let ramp: [u32; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for a in 0u32..16 { ramp[a.to_u64()] = encode(mix(c.fg, c.bg, a), mode) }
+    if glyph(c.ch) is .Some(g) {
+        let bytes = w * h / 2
+        for y in 0..h {
+            for x in 0..w / 2 {
+                let i = g * bytes + y * (w / 2) + x
+                let two = if s == 1 { FONT1[i] } else { FONT2[i] }
+                px[at + y * stride + x * 2] = ramp[(two >> 4u8).to_u64()]
+                px[at + y * stride + x * 2 + 1] = ramp[(two & 15).to_u64()]
+            }
+        }
+        return
+    }
+    for y in 0..h { for x in 0..w { px[at + y * stride + x] = ramp[drawn(c.ch, x, y, s).to_u64()] } }
+}
+
+/// Draws the changed cells. Returns first and last changed row as `first << 16 | last + 1`,
+/// or 0 when nothing changed.
+pub fn paint(g: Grid, mut shown: Vec<Cell>, mut px: [u32], stride: u64, scale: u64, mode: u32) -> u32 {
+    let first = g.h
+    let last: u64 = 0
+    for y in 0..g.h {
+        for x in 0..g.w {
+            let i = y * g.w + x
+            if g.cells[i] == shown[i] { continue }
+            shown[i] = g.cells[i]
+            draw_cell(mut px, y * 20 * scale * stride + x * 10 * scale, stride, g.cells[i], scale, mode)
+            if y < first { first = y }
+            last = y + 1
+        }
+    }
+    if last == 0 { 0 } else { (first << 16 | last).to_u32() }
+}
+
+fn rgb(mut out: std.bytes.Bytes, lead: str, c: u32) {
+    out.push_str(lead)
+    out.push_u64((c >> 16 & 255).to_u64())
+    out.push_str(";")
+    out.push_u64((c >> 8 & 255).to_u64())
+    out.push_str(";")
+    out.push_u64((c & 255).to_u64())
+    out.push_str("m")
+}
+
+/// The changed cells as terminal escape codes.
+pub fn ansi(g: Grid, mut shown: Vec<Cell>, mut out: std.bytes.Bytes) {
+    let fg: u32 = 0xFFFFFFFF
+    let bg: u32 = 0xFFFFFFFF
+    for y in 0..g.h {
+        let there = false
+        for x in 0..g.w {
+            let i = y * g.w + x
+            let c = g.cells[i]
+            if c == shown[i] {
+                there = false
+                continue
+            }
+            shown[i] = c
+            if !there {
+                out.push_str("\x1b[")
+                out.push_u64(y + 1)
+                out.push_str(";")
+                out.push_u64(x + 1)
+                out.push_str("H")
+                there = true
+            }
+            if c.fg != fg { rgb(mut out, "\x1b[38;2;", c.fg) }
+            if c.bg != bg { rgb(mut out, "\x1b[48;2;", c.bg) }
+            fg = c.fg
+            bg = c.bg
+            out.push_str(char_text(c.ch))
+        }
+    }
+}

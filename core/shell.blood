@@ -1,0 +1,229 @@
+/// The terminal's commands. They do nothing the rest of the desktop can't, and they go
+/// through the same ledger.
+namespace heme
+
+fn Desk.term_key(mut d: Desk, i: u64, code: u32, mods: u32) {
+    if mods & CTRL != 0 {
+        if code == 'l' { d.wins[i].lines.clear() }
+        if code == 'u' { d.wins[i].input = "" }
+        return
+    }
+    if code == ENTER {
+        let cmd = d.wins[i].input.clone()
+        d.wins[i].input = ""
+        d.wins[i].scroll = 0
+        d.wins[i].lines.push(Line { text: "› $cmd", tone: 2 })
+        if cmd.trim() != "" { d.wins[i].past.push(cmd.clone()) }
+        d.wins[i].past_at = d.wins[i].past.len()
+        let id = d.wins[i].id
+        let out: Vec<Line> = []
+        d.shell(cmd.trim(), mut out)
+        // The command may have opened or closed windows.
+        if d.at(id) is .Some(j) {
+            for l in move out { d.wins[j].lines.push(move l) }
+            let n = d.wins[j].lines.len()
+            if n > 500 {
+                let kept: Vec<Line> = []
+                for k in n - 400..n { kept.push(d.wins[j].lines[k].clone()) }
+                d.wins[j].lines = move kept
+            }
+            if cmd.trim() == "clear" { d.wins[j].lines.clear() }
+        }
+    }
+    else if code == BACK { d.wins[i].input = drop_last(d.wins[i].input) }
+    else if code == UP || code == DOWN {
+        let n = d.wins[i].past.len()
+        let at = d.wins[i].past_at
+        at = if code == UP { less(at, 1) } else if at < n { at + 1 } else { n }
+        d.wins[i].past_at = at
+        d.wins[i].input = if at < n { d.wins[i].past[at].clone() } else { "" }
+    }
+    else if code == PGUP { d.wins[i].scroll += 5 }
+    else if code == PGDN { d.wins[i].scroll = less(d.wins[i].scroll, 5) }
+    else if code == TAB { d.wins[i].input = d.complete(d.wins[i].input) }
+    else if code >= 32 && code < 0x10000 { d.wins[i].input.push(char_text(code)) }
+}
+
+const COMMANDS: str = "help ls cat write rm edit ask run apps grant revoke caps trust log undo rewind verify theme about crash off clear"
+
+fn Desk.complete(d: Desk, s: str) -> str {
+    let words = s.split(" ")
+    let last = words[words.len() - 1].clone()
+    if last == "" { return s.clone() }
+    let head = s[0..s.len() - last.len()].clone()
+    if words.len() == 1 {
+        for c in COMMANDS.split(" ") { if c.starts_with(last) { return "$c " } }
+    }
+    for f in d.store.files { if f.path.starts_with(last) { return "$head${f.path}" } }
+    s.clone()
+}
+
+fn put(mut out: Vec<Line>, tone: u32, s: str) { out.push(Line { text: s.clone(), tone }) }
+
+/// What follows the first `n` words.
+fn rest(s: str, n: u64) -> str {
+    let at: u64 = 0
+    for _ in 0..n {
+        while at < s.len() && s.byte(at) != ' ' { at += 1 }
+        while at < s.len() && s.byte(at) == ' ' { at += 1 }
+    }
+    s[at..s.len()].clone()
+}
+
+pub fn Desk.shell(mut d: Desk, cmd: str, mut out: Vec<Line>) {
+    let w: Vec<str> = []
+    for x in cmd.split(" ") { if x != "" { w.push(x.clone()) } }
+    if w.len() == 0 { return }
+    let c = w[0].clone()
+    let a = if w.len() > 1 { w[1].clone() } else { "" }
+    let t = d.time()
+    if c == "help" {
+        for l in [
+            "ls  cat F  write F TEXT  edit F  rm F      files", "ask REQUEST                              give an agent a job, on a copy",
+            "run life | snake | rogue                 sandboxed apps", "caps  grant WHO POWER PATH  revoke WHO    who may do what",
+            "log  undo  rewind N  verify              the ledger", "trust F                                  a file from outside is fine",
+            "theme NAME  about  crash  off            the machine",
+        ] { put(mut out, 0, l) }
+        put(mut out, 1, "Alt K shows the keys.")
+    }
+    else if c == "ls" {
+        for f in d.store.files {
+            if a != "" && !f.path.starts_with(a) { continue }
+            put(mut out, if f.foreign { 6 } else { 0 }, "${pad(f.path, 26)} ${pad("${f.text.len()} B", 8)} ${if f.foreign { "from outside" } else { "" }}")
+        }
+    }
+    else if c == "cat" {
+        if file_at(d.store.files, a) is .Some(f) { for l in f.text.lines() { put(mut out, if f.foreign { 6 } else { 0 }, l) } }
+        else { put(mut out, 4, "no file $a") }
+    }
+    else if c == "write" {
+        if clean_path(a) {
+            let text = rest(cmd, 2)
+            d.store.write(t, "you", a, "$text\n")
+            put(mut out, 3, "wrote $a")
+        } else { put(mut out, 4, "usage: write FILE TEXT") }
+    }
+    else if c == "rm" {
+        if find_file(d.store.files, a) is .Some(_) {
+            d.store.record(t, "you", .Remove, a, .None, "")
+            put(mut out, 3, "removed $a (undo brings it back)")
+        } else { put(mut out, 4, "no file $a") }
+    }
+    else if c == "edit" { d.edit(a) }
+    else if c == "ask" { d.ask(rest(cmd, 1)) }
+    else if c == "run" { if !d.start_app(a) { put(mut out, 4, "no app $a. There are life, snake and rogue.") } }
+    else if c == "apps" { put(mut out, 0, "life  snake  rogue") }
+    else if c == "caps" {
+        for l in d.leashes {
+            put(mut out, 2, l.name)
+            if l.leash.grants.len() == 0 { put(mut out, 1, "  nothing") }
+            for g in l.leash.grants {
+                let where_ = if g.prefix == "" { "anything" } else { g.prefix.clone() }
+                let times = if g.uses == FOREVER { "" } else { ", ${g.uses} more times" }
+                put(mut out, 0, "  may ${g.power.word()} $where_$times")
+            }
+        }
+    }
+    else if c == "grant" {
+        if w.len() == 4 {
+            if power_named(w[2]) is .Some(p) {
+                if d.leash_of(a) is .Some(i) {
+                    d.leashes[i].leash.grants.push(Grant { power: p, prefix: w[3].clone(), uses: FOREVER, until: FOREVER })
+                    d.store.record(t, "you", .Grant, w[3], .None, "$a may ${p.word()}")
+                    put(mut out, 3, "$a may ${p.word()} ${w[3]} until the machine restarts")
+                    return
+                }
+            }
+        }
+        put(mut out, 4, "usage: grant agent|APP read|write|remove|send PATH")
+    }
+    else if c == "revoke" {
+        if d.leash_of(a) is .Some(i) {
+            d.leashes[i].leash.grants.clear()
+            d.store.record(t, "you", .Grant, a, .None, "all permissions taken back")
+            put(mut out, 3, "$a may do nothing now")
+        } else { put(mut out, 4, "nobody called $a") }
+    }
+    else if c == "trust" {
+        if file_at(d.store.files, a) is .Some(f) {
+            let g = File { foreign: false, ..f }
+            d.store.record(t, "you", .Write, a, .Some(move g), "trusted")
+            put(mut out, 3, "$a now counts as yours")
+        } else { put(mut out, 4, "no file $a") }
+    }
+    else if c == "log" {
+        let n = d.store.log.len()
+        for i in less(n, 12)..n {
+            let e = d.store.log[i].clone()
+            put(mut out, if e.verb == .Blocked { 4 } else { 0 }, entry_line(e, i))
+        }
+    }
+    else if c == "undo" {
+        // The last entry that changed a file.
+        let i = d.store.log.len()
+        while i > 0 {
+            i -= 1
+            if d.store.log[i].verb is .Write | .Remove | .Merge | .Rewind {
+                let path = d.store.log[i].path.clone()
+                let was = d.store.log[i].was.clone()
+                d.store.record(t, "you", .Rewind, path, move was, "undo #${i + 1}")
+                put(mut out, 3, "undid #${i + 1} ($path)")
+                return
+            }
+        }
+    }
+    else if c == "rewind" {
+        let n = std.num.parse_u64(a) ?? 0
+        if n > 0 && n <= d.store.log.len() {
+            let k = d.store.rewind(n, t, "you")
+            put(mut out, 3, "back to #$n: $k files changed")
+        } else { put(mut out, 4, "usage: rewind N, with N from the log") }
+    }
+    else if c == "verify" {
+        if d.store.broken() is .Some(i) { put(mut out, 4, "entry #${i + 1} does not match its hash") }
+        else {
+            let n = d.store.log.len()
+            put(mut out, 3, "all $n entries match. head ${if n > 0 { hex(d.store.log[n - 1].mark, 16) } else { "-" }}")
+        }
+    }
+    else if c == "theme" {
+        if theme_named(a) is .Some(_) { d.store.write(t, "you", THEME_FILE, a) }
+        else { put(mut out, 0, "hemoglobin  oxygen  marrow  plasma  vein") }
+    }
+    else if c == "about" {
+        put(mut out, 2, "  ▄██▄   heme 0.1")
+        put(mut out, 2, " ██  ██  one Blood kernel, no imports, every machine")
+        put(mut out, 2, "  ▀██▀   on ${d.body}")
+        put(mut out, 1, "         ${d.grid.w}x${d.grid.h} cells, up ${(d.now - d.born) / 1000}s, ${d.store.log.len()} ledger entries")
+    }
+    else if c == "crash" {
+        // On purpose: shows that the body can restart the kernel from the ledger.
+        let none: Vec<u64> = []
+        put(mut out, 0, "${none[t]}")
+    }
+    else if c == "off" { d.power = 1 }
+    else if c == "clear" {}
+    else { put(mut out, 4, "no command $c. Try help, or: ask $cmd") }
+}
+
+pub fn pad(s: str, n: u64) -> str {
+    let out = s.clone()
+    let have = columns(s)
+    while have < n {
+        out.push(" ")
+        have += 1
+    }
+    out
+}
+
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn clock(ms: u64) -> str {
+    let s = ms / 1000
+    "${two(s / 3600 % 24)}:${two(s / 60 % 60)}"
+}
+
+pub fn entry_line(e: Entry, i: u64) -> str {
+    let note = if e.note == "" { "" } else { "  ${e.note}" }
+    "${pad("#${i + 1}", 5)} ${clock(e.at)} ${pad(e.who, 6)} ${pad(e.verb.word(), 7)} ${e.path}$note"
+}

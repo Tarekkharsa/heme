@@ -1,0 +1,62 @@
+namespace heme
+
+fn finish(mut v: Vm) -> bool {
+    for _ in 0..4000 {
+        match v.run(5000) {
+            .Finished => return true
+            .Fuel => {}
+            _ => return false
+        }
+    }
+    false
+}
+
+test "the VM agrees with V8 on a mix of integer instructions, across fuel stops" {
+    for (seed, want) in [(1u64, WANT_1), (99u64, WANT_99)] {
+        let v = load_app(APP_CHECK)?
+        assert v.call("app_check", [seed])
+        assert finish(mut v)
+        assert v.answer() == want
+    }
+}
+
+test "damaged modules are refused or run safely, never crash the kernel" {
+    let raw: Vec<u8> = std.slice.to_vec(APP_CHECK)
+    let at: u64 = 8
+    let ran: u64 = 0
+    while at < raw.len() {
+        let old = raw[at]
+        raw[at] = old ^ 0x15
+        let v: Option<Vm> = try { .Some(load_app(raw)?) } catch { BadApp { .. } => .None }
+        if v is .Some(_) {
+            if move v is .Some(m) {
+                if m.call("app_check", [1]) { for _ in 0u64..4 { if m.run(20000) is .Finished | .Fault { .. } { break } } }
+                ran += 1
+            }
+        }
+        raw[at] = old
+        at += 13
+    }
+    assert ran > 0
+}
+
+test "a spinning app only ever gets its fuel" {
+    let v = load_app(APP_ROGUE)?
+    assert v.call("app_new", [1])
+    assert v.run(1_000_000) == .Finished
+    let h = v.answer()
+    assert v.call("app_frame", [h, 0])
+    let calls: u64 = 0
+    let spent: u64 = 0
+    while spent < 100 {
+        match v.run(10_000) {
+            .Host { index } => {
+                v.reply(index, 0xFFFF_FFFF)
+                calls += 1
+            }
+            .Fuel => { spent += 1 }
+            _ => { assert false }
+        }
+    }
+    assert calls > 2000 && v.busy()
+}

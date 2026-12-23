@@ -1,0 +1,795 @@
+/// Runs one app: a WebAssembly interpreter with a fuel meter. `run` stops when the fuel is
+/// gone and carries on from the same instruction next time, so no app can hold the machine.
+/// Host calls also stop `run`; the desktop decides on each one and answers with `reply`.
+///
+/// Modules are untrusted. `load` checks every index and stack height before anything runs, and
+/// refuses what it doesn't know (floats, SIMD, threads).
+namespace heme
+
+@derive(Copy)
+struct Ins { op: u32, a: u32, b: u64 }
+
+@derive(Copy)
+struct Sig { params: u64, results: u64 }
+
+@derive(Copy)
+struct Fn { start: u64, params: u64, locals: u64, results: u64, need: u64 }
+
+struct Import { name: str, sig: Sig }
+
+struct Export { name: str, index: u64 }
+
+@derive(Copy)
+struct Frame { pc: u64, fp: u64, results: u64 }
+
+@derive(Copy, Eq)
+pub enum Step { Finished, Fuel, Host { index: u64 }, Fault { why: Fault } }
+
+@derive(Copy, Eq)
+pub enum Fault { Unreachable, Memory, Divide, Stack, Table }
+
+pub fn Fault.word(f: Fault) -> str {
+    match f {
+        .Unreachable => "it stopped itself", .Memory => "touched memory it doesn't own", .Divide => "bad division"
+        .Stack => "ran out of stack", .Table => "bad indirect call"
+    }
+}
+
+pub struct Vm {
+    ins: Vec<Ins>, sigs: Vec<Sig>, fns: Vec<Fn>, fn_sig: Vec<u64>, pub imports: Vec<Import>, exports: Vec<Export>
+    globals: Vec<u64>, table: Vec<u64>, mem: Vec<u8>, max_pages: u64
+    stack: Vec<u64>, sp: u64, fp: u64, pc: u64, frames: Vec<Frame>, live: bool
+    pub used: u64
+}
+
+const PAGE: u64 = 65536
+const MAX_PAGES: u64 = 64
+const STACK: u64 = 16384
+const MAX_FRAMES: u64 = 512
+const NOFUNC: u64 = 0xFFFF_FFFF
+
+// Internal opcodes, past every one-byte wasm opcode.
+const GOTO: u32 = 256
+const GOTO_IF: u32 = 257
+const GOTO_UNLESS: u32 = 258
+const SWITCH: u32 = 259
+const COPY: u32 = 260
+const FILL: u32 = 261
+
+pub struct BadApp { why: str }
+
+struct Code { raw: [u8], at: u64 }
+
+struct In { at: u64, end: u64 }
+
+fn byte(raw: [u8], mut p: In) -> u64 fails { BadApp } {
+    if p.at >= p.end || p.at >= raw.len() { fail BadApp { why: "truncated" } }
+    p.at += 1
+    raw[p.at - 1].to_u64()
+}
+
+fn uleb(raw: [u8], mut p: In) -> u64 fails { BadApp } {
+    let v: u64 = 0
+    let sh: u64 = 0
+    loop {
+        let b = byte(raw, mut p)?
+        if sh >= 35 { fail BadApp { why: "long number" } }
+        v = v | (b & 127) << sh
+        sh += 7
+        if b < 128 { break }
+    }
+    v
+}
+
+@overflow(wrap)
+fn sleb(raw: [u8], mut p: In, bits: u64) -> u64 fails { BadApp } {
+    let v: u64 = 0
+    let sh: u64 = 0
+    loop {
+        let b = byte(raw, mut p)?
+        if sh >= 70 { fail BadApp { why: "long number" } }
+        if sh < 64 { v = v | (b & 127) << sh }
+        sh += 7
+        if b < 128 {
+            if b & 64 != 0 && sh < 64 { v = v | (0 - 1u64) << sh }
+            break
+        }
+    }
+    if bits == 32 { v & 0xFFFF_FFFF } else { v }
+}
+
+fn name(raw: [u8], mut p: In) -> str fails { BadApp } {
+    let n = uleb(raw, mut p)?
+    if n > 200 || p.at + n > p.end { fail BadApp { why: "bad name" } }
+    p.at += n
+    std.text.from_utf8_lossy(raw[p.at - n..p.at])
+}
+
+fn count(raw: [u8], mut p: In, max: u64) -> u64 fails { BadApp } {
+    let n = uleb(raw, mut p)?
+    if n > max { fail BadApp { why: "too many items" } }
+    n
+}
+
+/// A block being decoded: where its branches go and how deep the stack was.
+struct Block { is_loop: bool, is_if: bool, start: u64, height: u64, params: u64, results: u64, fixes: Vec<u64>, otherwise: u64 }
+
+const NOFIX: u64 = 0xFFFF_FFFF_FFFF
+
+fn types(raw: [u8], mut p: In) -> u64 fails { BadApp } {
+    let n = count(raw, mut p, 32)?
+    for _ in 0..n {
+        let t = byte(raw, mut p)?
+        if t != 0x7F && t != 0x7E { fail BadApp { why: "uses floats or references" } }
+    }
+    n
+}
+
+/// Values an instruction takes and leaves, for every plain one-byte opcode.
+fn shape(op: u64) -> Option<(u64, u64)> {
+    if op == 0x1A { return .Some((1, 0)) }
+    if op == 0x1B { return .Some((3, 1)) }
+    if op >= 0x28 && op <= 0x35 && op != 0x2A && op != 0x2B { return .Some((1, 1)) }
+    if op == 0x36 || op == 0x37 || op >= 0x3A && op <= 0x3E { return .Some((2, 0)) }
+    if op == 0x45 || op == 0x50 { return .Some((1, 1)) }
+    if op >= 0x46 && op <= 0x5A { return .Some((2, 1)) }
+    if op >= 0x67 && op <= 0x69 || op >= 0x79 && op <= 0x7B { return .Some((1, 1)) }
+    if op >= 0x6A && op <= 0x78 || op >= 0x7C && op <= 0x8A { return .Some((2, 1)) }
+    if op == 0xA7 || op == 0xAC || op == 0xAD || op >= 0xC0 && op <= 0xC4 { return .Some((1, 1)) }
+    .None
+}
+
+struct Body { height: u64, need: u64, floor: u64, locals: u64 }
+
+fn Body.take(mut b: Body, n: u64) fails { BadApp } {
+    if b.height < b.floor + n { fail BadApp { why: "stack underflow" } }
+    b.height -= n
+}
+
+fn Body.give(mut b: Body, n: u64) {
+    b.height += n
+    if b.height > b.need { b.need = b.height }
+}
+
+/// Emits a jump to block `depth`, dropping to that block's height but keeping its results.
+fn jump(mut v: Vm, mut blocks: Vec<Block>, op: u32, depth: u64, b: Body) fails { BadApp } {
+    if depth >= blocks.len() { fail BadApp { why: "bad branch" } }
+    let i = blocks.len() - 1 - depth
+    let keep = if blocks[i].is_loop { blocks[i].params } else { blocks[i].results }
+    if b.height < b.floor + keep { fail BadApp { why: "branch without its values" } }
+    let at = v.ins.len()
+    v.ins.push(Ins { op, a: blocks[i].start.to_u32(), b: keep << 32 | b.locals + blocks[i].height })
+    if !blocks[i].is_loop { blocks[i].fixes.push(at) }
+}
+
+fn decode(mut v: Vm, raw: [u8], mut p: In, f: u64) fails { BadApp } {
+    let sig = v.sigs[v.fn_sig[f]]
+    let locals = sig.params
+    let groups = count(raw, mut p, 1000)?
+    for _ in 0..groups {
+        let n = count(raw, mut p, 2000)?
+        let t = byte(raw, mut p)?
+        if t != 0x7F && t != 0x7E { fail BadApp { why: "uses floats" } }
+        locals += n
+    }
+    if locals > 2000 { fail BadApp { why: "too many locals" } }
+    let start = v.ins.len()
+    let b = Body { height: 0, need: 0, floor: 0, locals }
+    let blocks: Vec<Block> = [Block { is_loop: false, is_if: false, start: 0, height: 0, params: 0, results: sig.results, fixes: [], otherwise: NOFIX }]
+    // Code after an unconditional jump can't run, so it is read past and never emitted.
+    let dead: u64 = 0
+    while blocks.len() > 0 {
+        let op = byte(raw, mut p)?
+        if op == 0x02 || op == 0x03 || op == 0x04 {
+            let t = sleb(raw, mut p, 64)?
+            let sg = Sig { params: 0, results: 0 }
+            if t < 0x8000_0000 {
+                if t >= v.sigs.len() { fail BadApp { why: "bad type" } }
+                sg = v.sigs[t]
+            } else if t == 0xFFFF_FFFF_FFFF_FFFF || t == 0xFFFF_FFFF_FFFF_FFFE { sg.results = 1 }
+            else if t != 0xFFFF_FFFF_FFFF_FFC0 { fail BadApp { why: "uses floats" } }
+            if dead > 0 {
+                dead += 1
+                continue
+            }
+            let other = NOFIX
+            if op == 0x04 {
+                b.take(1)?
+                other = v.ins.len()
+                v.ins.push(Ins { op: GOTO_UNLESS, a: 0, b: 0 })
+            }
+            b.take(sg.params)?
+            let h = b.height
+            b.height += sg.params
+            if op == 0x04 { v.ins[other].b = sg.params << 32 | h }
+            b.floor = h
+            blocks.push(Block { is_loop: op == 0x03, is_if: op == 0x04, start: v.ins.len(), height: h, params: sg.params, results: sg.results, fixes: [], otherwise: other })
+            continue
+        }
+        if op == 0x05 || op == 0x0B {
+            if dead > 1 {
+                if op == 0x0B { dead -= 1 }
+                continue
+            }
+            let top = blocks.len() - 1
+            if dead == 0 && b.height != blocks[top].height + blocks[top].results { fail BadApp { why: "block leaves the wrong values" } }
+            if op == 0x05 {
+                if !blocks[top].is_if || blocks[top].otherwise == NOFIX { fail BadApp { why: "else without if" } }
+                if dead == 0 {
+                    blocks[top].fixes.push(v.ins.len())
+                    v.ins.push(Ins { op: GOTO, a: 0, b: blocks[top].results << 32 | locals + blocks[top].height })
+                }
+                v.ins[blocks[top].otherwise].a = v.ins.len().to_u32()
+                blocks[top].otherwise = NOFIX
+                dead = 0
+                b.height = blocks[top].height + blocks[top].params
+                continue
+            }
+            let done = blocks.pop() ?? (fail BadApp { why: "unbalanced" })
+            if done.is_if && done.otherwise != NOFIX {
+                if done.params != done.results { fail BadApp { why: "if without else" } }
+                v.ins[done.otherwise].a = v.ins.len().to_u32()
+            }
+            for x in done.fixes { v.ins[x].a = v.ins.len().to_u32() }
+            dead = 0
+            b.height = done.height
+            b.give(done.results)
+            b.floor = if blocks.len() > 0 { blocks[blocks.len() - 1].height } else { 0 }
+            continue
+        }
+        // Read the immediates whether or not the code is reachable.
+        let x: u64 = 0
+        let y: u64 = 0
+        let targets: Vec<u64> = []
+        if op == 0x0C || op == 0x0D || op == 0x10 || op >= 0x20 && op <= 0x24 { x = uleb(raw, mut p)? }
+        else if op == 0x0E {
+            let n = count(raw, mut p, 4096)?
+            for _ in 0..n + 1 { targets.push(uleb(raw, mut p)?) }
+        }
+        else if op == 0x11 {
+            x = uleb(raw, mut p)?
+            y = uleb(raw, mut p)?
+        }
+        else if op >= 0x28 && op <= 0x3E {
+            let _ = uleb(raw, mut p)?
+            x = uleb(raw, mut p)?
+        }
+        else if op == 0x3F || op == 0x40 { let _ = byte(raw, mut p)? }
+        else if op == 0x41 { x = sleb(raw, mut p, 32)? }
+        else if op == 0x42 { x = sleb(raw, mut p, 64)? }
+        else if op == 0xFC {
+            x = uleb(raw, mut p)?
+            if x != 10 && x != 11 { fail BadApp { why: "unknown instruction" } }
+            let _ = byte(raw, mut p)?
+            if x == 10 { let _ = byte(raw, mut p)? }
+        }
+        if dead > 0 { continue }
+        if op == 0x01 { continue }
+        if op == 0x00 {
+            v.ins.push(Ins { op: 0, a: 0, b: 0 })
+            dead = 1
+        }
+        else if op == 0x0C {
+            jump(mut v, mut blocks, GOTO, x, b)?
+            dead = 1
+        }
+        else if op == 0x0D {
+            b.take(1)?
+            jump(mut v, mut blocks, GOTO_IF, x, b)?
+        }
+        else if op == 0x0E {
+            b.take(1)?
+            v.ins.push(Ins { op: SWITCH, a: (targets.len() - 1).to_u32(), b: 0 })
+            for t in targets { jump(mut v, mut blocks, GOTO, t, b)? }
+            dead = 1
+        }
+        else if op == 0x0F {
+            jump(mut v, mut blocks, GOTO, blocks.len() - 1, b)?
+            dead = 1
+        }
+        else if op == 0x10 {
+            if x >= v.fn_sig.len() { fail BadApp { why: "bad call" } }
+            let s = v.sigs[v.fn_sig[x]]
+            b.take(s.params)?
+            v.ins.push(Ins { op: 0x10, a: x.to_u32(), b: 0 })
+            b.give(s.results)
+        }
+        else if op == 0x11 {
+            if x >= v.sigs.len() || y != 0 { fail BadApp { why: "bad indirect call" } }
+            b.take(1 + v.sigs[x].params)?
+            v.ins.push(Ins { op: 0x11, a: x.to_u32(), b: 0 })
+            b.give(v.sigs[x].results)
+        }
+        else if op >= 0x20 && op <= 0x22 {
+            if x >= locals { fail BadApp { why: "bad local" } }
+            if op != 0x20 { b.take(1)? }
+            v.ins.push(Ins { op: op.to_u32(), a: x.to_u32(), b: 0 })
+            if op != 0x21 { b.give(1) }
+        }
+        else if op == 0x23 || op == 0x24 {
+            if x >= v.globals.len() { fail BadApp { why: "bad global" } }
+            if op == 0x24 { b.take(1)? }
+            v.ins.push(Ins { op: op.to_u32(), a: x.to_u32(), b: 0 })
+            if op == 0x23 { b.give(1) }
+        }
+        else if op == 0x41 || op == 0x42 {
+            v.ins.push(Ins { op: 0x42, a: 0, b: x })
+            b.give(1)
+        }
+        else if op == 0x3F {
+            v.ins.push(Ins { op: 0x3F, a: 0, b: 0 })
+            b.give(1)
+        }
+        else if op == 0x40 {
+            b.take(1)?
+            v.ins.push(Ins { op: 0x40, a: 0, b: 0 })
+            b.give(1)
+        }
+        else if op == 0xFC {
+            b.take(3)?
+            v.ins.push(Ins { op: if x == 10 { COPY } else { FILL }, a: 0, b: 0 })
+        }
+        else if shape(op) is .Some(s) {
+            b.take(s.0)?
+            v.ins.push(Ins { op: op.to_u32(), a: 0, b: x })
+            b.give(s.1)
+        }
+        else { fail BadApp { why: "unknown instruction $op" } }
+    }
+    v.ins.push(Ins { op: 0x0F, a: 0, b: 0 })
+    if p.at != p.end { fail BadApp { why: "function runs past its end" } }
+    v.fns[f] = Fn { start, params: sig.params, locals, results: sig.results, need: b.need }
+}
+
+fn const_expr(v: Vm, raw: [u8], mut p: In) -> u64 fails { BadApp } {
+    let op = byte(raw, mut p)?
+    let x: u64 = 0
+    if op == 0x41 { x = sleb(raw, mut p, 32)? }
+    else if op == 0x42 { x = sleb(raw, mut p, 64)? }
+    else if op == 0x23 {
+        let g = uleb(raw, mut p)?
+        if g >= v.globals.len() { fail BadApp { why: "bad global" } }
+        x = v.globals[g]
+    }
+    else { fail BadApp { why: "bad constant" } }
+    if byte(raw, mut p)? != 0x0B { fail BadApp { why: "bad constant" } }
+    x
+}
+
+pub fn load_app(raw: [u8]) -> Vm fails { BadApp } {
+    if raw.len() < 8 || std.bytes.load_u32_le(raw, 0) != 0x6D73_6100 || std.bytes.load_u32_le(raw, 4) != 1 { fail BadApp { why: "not a wasm module" } }
+    let v = Vm {
+        ins: [], sigs: [], fns: [], fn_sig: [], imports: [], exports: [], globals: [], table: [], mem: [], max_pages: MAX_PAGES
+        stack: [], sp: 0, fp: 0, pc: 0, frames: [], live: false, used: 0
+    }
+    let p = In { at: 8, end: raw.len() }
+    let last: u64 = 0
+    let bodies: u64 = 0
+    while p.at < raw.len() {
+        p.end = raw.len()
+        let id = byte(raw, mut p)?
+        let size = uleb(raw, mut p)?
+        if p.at + size > raw.len() { fail BadApp { why: "truncated section" } }
+        let stop = p.at + size
+        p.end = stop
+        if id != 0 && id != 12 {
+            if id <= last { fail BadApp { why: "sections out of order" } }
+            last = id
+        }
+        if id == 1 {
+            for _ in 0..count(raw, mut p, 1000)? {
+                if byte(raw, mut p)? != 0x60 { fail BadApp { why: "bad type" } }
+                let params = types(raw, mut p)?
+                let results = types(raw, mut p)?
+                if results > 1 { fail BadApp { why: "returns several values" } }
+                v.sigs.push(Sig { params, results })
+            }
+        }
+        else if id == 2 {
+            for _ in 0..count(raw, mut p, 64)? {
+                let _ = name(raw, mut p)?
+                let n = name(raw, mut p)?
+                if byte(raw, mut p)? != 0 { fail BadApp { why: "imports more than functions" } }
+                let t = uleb(raw, mut p)?
+                if t >= v.sigs.len() { fail BadApp { why: "bad type" } }
+                v.imports.push(Import { name: move n, sig: v.sigs[t] })
+                v.fn_sig.push(t)
+                v.fns.push(Fn { start: 0, params: 0, locals: 0, results: 0, need: 0 })
+            }
+        }
+        else if id == 3 {
+            for _ in 0..count(raw, mut p, 5000)? {
+                let t = uleb(raw, mut p)?
+                if t >= v.sigs.len() { fail BadApp { why: "bad type" } }
+                v.fn_sig.push(t)
+                v.fns.push(Fn { start: 0, params: 0, locals: 0, results: 0, need: 0 })
+            }
+        }
+        else if id == 4 {
+            for _ in 0..count(raw, mut p, 1)? {
+                let _ = byte(raw, mut p)?
+                let lim = byte(raw, mut p)?
+                let n = count(raw, mut p, 4096)?
+                if lim == 1 { let _ = uleb(raw, mut p)? }
+                for _ in 0..n { v.table.push(NOFUNC) }
+            }
+        }
+        else if id == 5 {
+            for _ in 0..count(raw, mut p, 1)? {
+                let lim = byte(raw, mut p)?
+                let n = count(raw, mut p, MAX_PAGES)?
+                if lim == 1 {
+                    let m = uleb(raw, mut p)?
+                    if m < v.max_pages { v.max_pages = m }
+                }
+                else if lim != 0 { fail BadApp { why: "shared memory" } }
+                grow(mut v.mem, n)
+            }
+        }
+        else if id == 6 {
+            for _ in 0..count(raw, mut p, 1000)? {
+                let t = byte(raw, mut p)?
+                if t != 0x7F && t != 0x7E { fail BadApp { why: "uses floats" } }
+                let _ = byte(raw, mut p)?
+                let x = const_expr(v, raw, mut p)?
+                v.globals.push(x)
+            }
+        }
+        else if id == 7 {
+            for _ in 0..count(raw, mut p, 1000)? {
+                let n = name(raw, mut p)?
+                let kind = byte(raw, mut p)?
+                let index = uleb(raw, mut p)?
+                if kind == 0 {
+                    if index >= v.fn_sig.len() { fail BadApp { why: "bad export" } }
+                    v.exports.push(Export { name: move n, index })
+                }
+            }
+        }
+        else if id == 8 { fail BadApp { why: "has a start function" } }
+        else if id == 9 {
+            for _ in 0..count(raw, mut p, 1000)? {
+                if uleb(raw, mut p)? != 0 { fail BadApp { why: "bad table data" } }
+                let at = const_expr(v, raw, mut p)?
+                for i in 0..count(raw, mut p, 4096)? {
+                    let f = uleb(raw, mut p)?
+                    if at + i >= v.table.len() || f >= v.fn_sig.len() { fail BadApp { why: "bad table data" } }
+                    v.table[at + i] = f
+                }
+            }
+        }
+        else if id == 10 {
+            let n = count(raw, mut p, 5000)?
+            if n + v.imports.len() != v.fn_sig.len() { fail BadApp { why: "missing function bodies" } }
+            bodies = n
+            for i in 0..n {
+                let len = uleb(raw, mut p)?
+                if p.at + len > stop { fail BadApp { why: "truncated function" } }
+                p.end = p.at + len
+                decode(mut v, raw, mut p, v.imports.len() + i)?
+                p.end = stop
+            }
+        }
+        else if id == 11 {
+            for _ in 0..count(raw, mut p, 1000)? {
+                if uleb(raw, mut p)? != 0 { fail BadApp { why: "bad data" } }
+                let at = const_expr(v, raw, mut p)?
+                let n = uleb(raw, mut p)?
+                if p.at + n > stop || at + n > v.mem.len() { fail BadApp { why: "data outside memory" } }
+                for i in 0..n { v.mem[at + i] = raw[p.at + i] }
+                p.at += n
+            }
+        }
+        p.at = stop
+    }
+    if bodies + v.imports.len() != v.fns.len() { fail BadApp { why: "missing function bodies" } }
+    for _ in 0..STACK { v.stack.push(0) }
+    v
+}
+
+fn grow(mut mem: Vec<u8>, pages: u64) {
+    mem.resize_u8(mem.len() + pages * PAGE, 0)
+}
+
+/// Starts a call to an export. `run` then carries it out.
+pub fn Vm.call(mut v: Vm, name: str, args: [u64]) -> bool {
+    for e in 0..v.exports.len() {
+        if v.exports[e].name == name {
+            let f = v.exports[e].index
+            if f < v.imports.len() || v.fns[f].params != args.len() { return false }
+            v.sp = 0
+            v.fp = 0
+            v.frames.clear()
+            for i in 0..args.len() { v.stack[i] = args[i] }
+            v.sp = args.len()
+            v.live = v.enter(f, 0)
+            return v.live
+        }
+    }
+    false
+}
+
+fn Vm.enter(mut v: Vm, f: u64, back: u64) -> bool {
+    let d = v.fns[f]
+    let base = v.sp - d.params
+    if base + d.locals + d.need + 8 > STACK || v.frames.len() >= MAX_FRAMES { return false }
+    v.frames.push(Frame { pc: back, fp: v.fp, results: d.results })
+    for i in v.sp..base + d.locals { v.stack[i] = 0 }
+    v.fp = base
+    v.sp = base + d.locals
+    v.pc = d.start
+    true
+}
+
+/// True while a call is unfinished.
+pub fn Vm.busy(v: Vm) -> bool { v.live }
+
+/// The last call's answer.
+pub fn Vm.answer(v: Vm) -> u64 { if v.sp > 0 { v.stack[v.sp - 1] } else { 0 } }
+
+/// Argument `i` of the host call that stopped `run`.
+pub fn Vm.arg(v: Vm, index: u64, i: u64) -> u64 { v.stack[v.sp - v.imports[index].sig.params + i] }
+
+/// Answers the host call and lets the app go on.
+pub fn Vm.reply(mut v: Vm, index: u64, x: u64) {
+    let s = v.imports[index].sig
+    v.sp -= s.params
+    if s.results == 1 {
+        v.stack[v.sp] = x & 0xFFFF_FFFF
+        v.sp += 1
+    }
+}
+
+/// Text the app points at, or `.None` if it isn't all inside the app's memory.
+pub fn Vm.text(v: Vm, at: u64, n: u64) -> Option<str> {
+    if n > 4096 || at + n > v.mem.len() { return .None }
+    .Some(std.text.from_utf8_lossy(v.mem.view_of()[at..at + n]))
+}
+
+/// Copies up to `cap` bytes into the app. Returns how many, or `.None` when out of bounds.
+pub fn Vm.poke(mut v: Vm, at: u64, cap: u64, s: str) -> Option<u64> {
+    let n = if s.len() < cap { s.len() } else { cap }
+    if at + cap > v.mem.len() { return .None }
+    for i in 0..n { v.mem[at + i] = s.byte(i) }
+    .Some(n)
+}
+
+pub fn Vm.pages(v: Vm) -> u64 { v.mem.len() / PAGE }
+
+fn width(op: u32) -> u64 {
+    match op {
+        0x28 | 0x34 | 0x35 | 0x36 | 0x3E => 4
+        0x29 | 0x37 => 8
+        0x2E | 0x2F | 0x32 | 0x33 | 0x3B | 0x3D => 2
+        _ => 1
+    }
+}
+
+fn low(x: u64) -> u64 { x & 0xFFFF_FFFF }
+
+fn load(mem: [u8], op: u32, at: u64) -> u64 {
+    match op {
+        0x28 | 0x35 => std.bytes.load_u32_le(mem, at).to_u64()
+        0x29 => std.bytes.load_u64_le(mem, at)
+        0x2C => low(mem[at].to_i8().to_i64().to_u64())
+        0x2D | 0x31 => mem[at].to_u64()
+        0x2E => low(std.bytes.load_u16_le(mem, at).to_i16().to_i64().to_u64())
+        0x2F | 0x33 => std.bytes.load_u16_le(mem, at).to_u64()
+        0x30 => mem[at].to_i8().to_i64().to_u64()
+        0x32 => std.bytes.load_u16_le(mem, at).to_i16().to_i64().to_u64()
+        _ => std.bytes.load_u32_le(mem, at).to_i32().to_i64().to_u64()
+    }
+}
+
+/// The two-operand integer instructions. Division was checked by the caller.
+@overflow(wrap)
+fn calc(op: u32, a: u64, b: u64) -> u64 {
+    let x = a.to_u32()
+    let y = b.to_u32()
+    let s = x.to_i32()
+    let t = y.to_i32()
+    let p = a.to_i64()
+    let q = b.to_i64()
+    match op {
+        0x46 => bit(x == y), 0x47 => bit(x != y), 0x48 => bit(s < t), 0x49 => bit(x < y), 0x4A => bit(s > t), 0x4B => bit(x > y)
+        0x4C => bit(s <= t), 0x4D => bit(x <= y), 0x4E => bit(s >= t), 0x4F => bit(x >= y)
+        0x51 => bit(a == b), 0x52 => bit(a != b), 0x53 => bit(p < q), 0x54 => bit(a < b), 0x55 => bit(p > q), 0x56 => bit(a > b)
+        0x57 => bit(p <= q), 0x58 => bit(a <= b), 0x59 => bit(p >= q), 0x5A => bit(a >= b)
+        0x6A => (x + y).to_u64(), 0x6B => (x - y).to_u64(), 0x6C => (x * y).to_u64()
+        0x6D => (s / t).to_u32().to_u64(), 0x6E => (x / y).to_u64()
+        0x6F => if t == -1 { 0 } else { (s % t).to_u32().to_u64() }
+        0x70 => (x % y).to_u64()
+        0x71 => (x & y).to_u64(), 0x72 => (x | y).to_u64(), 0x73 => (x ^ y).to_u64()
+        0x74 => (x << (y & 31)).to_u64(), 0x75 => (s >> (t & 31)).to_u32().to_u64(), 0x76 => (x >> (y & 31)).to_u64()
+        0x77 => x.rotate_left(y & 31).to_u64(), 0x78 => x.rotate_right(y & 31).to_u64()
+        0x7C => a + b, 0x7D => a - b, 0x7E => a * b
+        0x7F => (p / q).to_u64(), 0x80 => a / b
+        0x81 => if q == -1 { 0 } else { (p % q).to_u64() }
+        0x82 => a % b
+        0x83 => a & b, 0x84 => a | b, 0x85 => a ^ b
+        0x86 => a << (b & 63), 0x87 => (p >> (q & 63)).to_u64(), 0x88 => a >> (b & 63)
+        0x89 => a.rotate_left(b & 63), _ => a.rotate_right(b & 63)
+    }
+}
+
+fn bit(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+fn one(op: u32, a: u64) -> u64 {
+    let x = a.to_u32()
+    match op {
+        0x45 => bit(x == 0), 0x50 => bit(a == 0)
+        0x67 => x.leading_zeros().to_u64(), 0x68 => x.trailing_zeros().to_u64(), 0x69 => x.popcount().to_u64()
+        0x79 => a.leading_zeros(), 0x7A => a.trailing_zeros(), 0x7B => a.popcount()
+        0xA7 | 0xAD => low(a)
+        0xAC => x.to_i32().to_i64().to_u64()
+        0xC0 => low(a.to_u8().to_i8().to_i64().to_u64())
+        0xC1 => low(a.to_u16().to_i16().to_i64().to_u64())
+        0xC2 => a.to_u8().to_i8().to_i64().to_u64()
+        0xC3 => a.to_u16().to_i16().to_i64().to_u64()
+        _ => x.to_i32().to_i64().to_u64()
+    }
+}
+
+fn bad_division(op: u32, a: u64, b: u64) -> bool {
+    match op {
+        0x6D => low(b) == 0 || low(a) == 0x8000_0000 && low(b) == 0xFFFF_FFFF
+        0x6E | 0x6F | 0x70 => low(b) == 0
+        0x7F => b == 0 || a == 0x8000_0000_0000_0000 && b == 0xFFFF_FFFF_FFFF_FFFF
+        0x80 | 0x81 | 0x82 => b == 0
+        _ => false
+    }
+}
+
+/// Runs until the call returns, `fuel` instructions have run, or the app needs the host.
+pub fn Vm.run(mut v: Vm, fuel: u64) -> Step {
+    if !v.live { return .Finished }
+    let n = fuel
+    let end: Step = loop {
+        if n == 0 { break .Fuel }
+        n -= 1
+        let i = v.ins[v.pc]
+        v.pc += 1
+        let sp = v.sp
+        match i.op {
+            0x20 => {
+                v.stack[sp] = v.stack[v.fp + i.a.to_u64()]
+                v.sp = sp + 1
+            }
+            0x21 => {
+                v.stack[v.fp + i.a.to_u64()] = v.stack[sp - 1]
+                v.sp = sp - 1
+            }
+            0x22 => { v.stack[v.fp + i.a.to_u64()] = v.stack[sp - 1] }
+            0x42 => {
+                v.stack[sp] = i.b
+                v.sp = sp + 1
+            }
+            GOTO => v.leap(i)
+            GOTO_IF => {
+                v.sp = sp - 1
+                if low(v.stack[sp - 1]) != 0 { v.leap(i) }
+            }
+            GOTO_UNLESS => {
+                v.sp = sp - 1
+                if low(v.stack[sp - 1]) == 0 { v.pc = i.a.to_u64() }
+            }
+            SWITCH => {
+                let want = low(v.stack[sp - 1])
+                v.sp = sp - 1
+                v.pc += if want < i.a.to_u64() { want } else { i.a.to_u64() }
+            }
+            0x0F => {
+                let .Some(f) = (try v.frames.pop()).ok() else { break .Fault { why: .Stack } }
+                if f.results == 1 { v.stack[v.fp] = v.stack[sp - 1] }
+                v.sp = v.fp + f.results
+                v.fp = f.fp
+                v.pc = f.pc
+                if v.frames.len() == 0 {
+                    v.live = false
+                    break .Finished
+                }
+            }
+            0x10 => {
+                let f = i.a.to_u64()
+                if f < v.imports.len() { break .Host { index: f } }
+                if !v.enter(f, v.pc) { break .Fault { why: .Stack } }
+            }
+            0x11 => {
+                let slot = low(v.stack[sp - 1])
+                v.sp = sp - 1
+                if slot >= v.table.len() { break .Fault { why: .Table } }
+                let f = v.table[slot]
+                if f == NOFUNC { break .Fault { why: .Table } }
+                let have = v.sigs[v.fn_sig[f]]
+                let want = v.sigs[i.a.to_u64()]
+                if have.params != want.params || have.results != want.results { break .Fault { why: .Table } }
+                if f < v.imports.len() { break .Host { index: f } }
+                if !v.enter(f, v.pc) { break .Fault { why: .Stack } }
+            }
+            0x1A => { v.sp = sp - 1 }
+            0x1B => {
+                if low(v.stack[sp - 1]) == 0 { v.stack[sp - 3] = v.stack[sp - 2] }
+                v.sp = sp - 2
+            }
+            0x23 => {
+                v.stack[sp] = v.globals[i.a.to_u64()]
+                v.sp = sp + 1
+            }
+            0x24 => {
+                v.globals[i.a.to_u64()] = v.stack[sp - 1]
+                v.sp = sp - 1
+            }
+            0x28 | 0x29 | 0x2C | 0x2D | 0x2E | 0x2F | 0x30 | 0x31 | 0x32 | 0x33 | 0x34 | 0x35 => {
+                let at = low(v.stack[sp - 1]) + i.b
+                if at + width(i.op) > v.mem.len() { break .Fault { why: .Memory } }
+                v.stack[sp - 1] = load(v.mem, i.op, at)
+            }
+            0x36 | 0x37 | 0x3A | 0x3B | 0x3C | 0x3D | 0x3E => {
+                let at = low(v.stack[sp - 2]) + i.b
+                let x = v.stack[sp - 1]
+                let w = width(i.op)
+                if at + w > v.mem.len() { break .Fault { why: .Memory } }
+                v.sp = sp - 2
+                if w == 4 { v.mem.put_u32_le(at, x.to_u32()) }
+                else if w == 8 { v.mem.put_u64_le(at, x) }
+                else if w == 2 { v.mem.put_u16_le(at, x.to_u16()) }
+                else { v.mem[at] = x.to_u8() }
+            }
+            0x3F => {
+                v.stack[sp] = v.pages()
+                v.sp = sp + 1
+            }
+            0x40 => {
+                let old = v.pages()
+                let more = low(v.stack[sp - 1])
+                if old + more > v.max_pages { v.stack[sp - 1] = 0xFFFF_FFFF }
+                else {
+                    grow(mut v.mem, more)
+                    v.stack[sp - 1] = old
+                }
+            }
+            COPY => {
+                let to = low(v.stack[sp - 3])
+                let src = low(v.stack[sp - 2])
+                let len = low(v.stack[sp - 1])
+                v.sp = sp - 3
+                if to + len > v.mem.len() || src + len > v.mem.len() { break .Fault { why: .Memory } }
+                n = less(n, len / 8)
+                if to <= src { for k in 0..len { v.mem[to + k] = v.mem[src + k] } }
+                else { for k in 0..len { v.mem[to + len - 1 - k] = v.mem[src + len - 1 - k] } }
+            }
+            FILL => {
+                let to = low(v.stack[sp - 3])
+                let x = v.stack[sp - 2].to_u8()
+                let len = low(v.stack[sp - 1])
+                v.sp = sp - 3
+                if to + len > v.mem.len() { break .Fault { why: .Memory } }
+                n = less(n, len / 8)
+                for k in 0..len { v.mem[to + k] = x }
+            }
+            0 => break .Fault { why: .Unreachable }
+            0x45 | 0x50 | 0x67 | 0x68 | 0x69 | 0x79 | 0x7A | 0x7B | 0xA7 | 0xAC | 0xAD | 0xC0 | 0xC1 | 0xC2 | 0xC3 | 0xC4 => {
+                v.stack[sp - 1] = one(i.op, v.stack[sp - 1])
+            }
+            _ => {
+                let a = v.stack[sp - 2]
+                let b = v.stack[sp - 1]
+                if bad_division(i.op, a, b) { break .Fault { why: .Divide } }
+                v.stack[sp - 2] = calc(i.op, a, b)
+                v.sp = sp - 1
+            }
+        }
+    }
+    v.used += fuel - n
+    if end is .Fault { .. } { v.live = false }
+    end
+}
+
+/// Drops to the target block's height, keeping the value it returns, and goes there.
+fn Vm.leap(mut v: Vm, i: Ins) {
+    let keep = i.b >> 32
+    let to = v.fp + low(i.b)
+    if keep == 1 { v.stack[to] = v.stack[v.sp - 1] }
+    v.sp = to + keep
+    v.pc = i.a.to_u64()
+}

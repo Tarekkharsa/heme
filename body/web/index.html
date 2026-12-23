@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#120a0d">
+<title>Heme</title>
+<style>
+  :root { color-scheme: dark }
+  html, body { margin: 0; height: 100%; background: #120a0d; overflow: hidden; overscroll-behavior: none }
+  body { display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box }
+  #screen { flex: 1; min-height: 0; position: relative; touch-action: manipulation }
+  canvas { position: absolute; left: 0; top: 0; display: block }
+  #type { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; resize: none }
+  #keys { display: none; gap: 6px; padding: 6px; overflow-x: auto; scrollbar-width: none }
+  #keys button { flex: 1 0 auto; min-width: 44px; height: 44px; padding: 0 10px; border: 1px solid #4a2a31; border-radius: 8px; background: #1b1014; color: #f2e4e1; font: 14px ui-monospace, monospace }
+  #keys button:active { background: #ff4d5e; color: #120a0d }
+  @media (pointer: coarse) { #keys { display: flex } }
+</style>
+</head>
+<body>
+<div id="screen"><canvas id="c"></canvas><textarea id="type" aria-label="Type to Heme" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea></div>
+<div id="keys" role="toolbar" aria-label="Keys"></div>
+<script>
+/* The browser body: keys and time go in, pixels come out. The kernel can't reach the page. */
+const WASM = "@WASM@";
+const KEYS = { ArrowUp: 0x10001, ArrowDown: 0x10002, ArrowLeft: 0x10003, ArrowRight: 0x10004, Home: 0x10005, End: 0x10006, PageUp: 0x10007, PageDown: 0x10008, Delete: 0x10009, Enter: 13, Escape: 27, Backspace: 8, Tab: 9 };
+for (let i = 1; i <= 12; i++) KEYS['F' + i] = 0x10020 + i;
+const SAVE = 1, MODEL = 2, OFF = 4;
+const $ = id => document.getElementById(id), canvas = $('c'), box = $('screen'), typing = $('type'), ctx = canvas.getContext('2d', { alpha: false });
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const b64 = b => { let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
+const mod = new WebAssembly.Module(unb64(WASM));
+let kept = null; /* the newest ledger, so a crash can restart from it even without storage */
+const load = () => { if (kept) return kept; try { return unb64(localStorage.getItem('heme') || ''); } catch { return new Uint8Array(0); } };
+const store = b => { kept = b; try { localStorage.setItem('heme', b64(b)); told = false; } catch { if (!told) { told = true; note("This browser can't keep the ledger. Changes will be lost."); } } };
+let told = false;
+const note = s => { const b = new TextEncoder().encode(s), p = give(b); e.heme_note(h, p, b.length); free(p, b); };
+let e, h, scale, cols, rows, px, buf, stopped = false;
+const CAP = 8 << 20, wall = () => BigInt(Date.now() - new Date().getTimezoneOffset() * 60000);
+const give = b => { const p = e.blood_alloc(Math.max(16, b.length), 16) >>> 0; new Uint8Array(e.memory.buffer).set(b, p); return p; };
+const free = (p, b) => e.blood_free(p, Math.max(16, b.length));
+
+function measure() {
+  const dpr = devicePixelRatio || 1;
+  scale = dpr >= 1.5 ? 2 : 1;
+  const w = Math.max(200, Math.floor(box.clientWidth * dpr)), ht = Math.max(160, Math.floor(box.clientHeight * dpr));
+  cols = Math.min(400, Math.floor(w / (10 * scale))); rows = Math.min(150, Math.floor(ht / (20 * scale)));
+  /* Setting a size clears the canvas, so only when it changes: then the kernel redraws too. */
+  if (canvas.width !== cols * 10 * scale || canvas.height !== rows * 20 * scale) { canvas.width = cols * 10 * scale; canvas.height = rows * 20 * scale; }
+  canvas.style.width = canvas.width / dpr + 'px'; canvas.style.height = canvas.height / dpr + 'px';
+}
+function start(crashed) {
+  e = new WebAssembly.Instance(mod, {}).exports; e.__wasm_call_ctors?.();
+  const name = new TextEncoder().encode('browser'), saved = load(), a = give(name), b = give(saved);
+  h = e.heme_boot(cols, rows, wall(), window.heme.model ? 1 : 0, a, name.length);
+  e.heme_load(h, b, saved.length, crashed ? 1 : 0);
+  free(a, name); free(b, saved);
+  buf = e.blood_alloc(CAP, 16) >>> 0; px = 0;
+}
+/* A trap ends that kernel, not the page: a new one carries on from the ledger. */
+const guard = f => { try { return f(); } catch (err) { if (!(err instanceof WebAssembly.RuntimeError)) throw err; console.warn('kernel trapped, restarting', err.message); window.heme.restarts++; const t = performance.now(); crashes = crashes.filter(c => t - c < 10000).concat(t); if (crashes.length > 5) { stopped = true; document.body.textContent = 'Heme keeps crashing, so it stopped. The ledger is untouched.'; return; } start(true); } };
+let crashes = [];
+const key = (code, mods = 0) => { guard(() => e.heme_key(h, code, mods)); };
+const wrote = n => new Uint8Array(e.memory.buffer, buf, n);
+
+async function ask(prompt) {
+  let reply;
+  try { reply = await window.heme.model(prompt); } catch (err) { reply = 'SAY The model failed: ' + String(err.message || err).replace(/\n/g, ' ') + '\nDONE'; }
+  const b = new TextEncoder().encode(reply);
+  guard(() => { const p = give(b); e.heme_reply(h, p, b.length); free(p, b); });
+}
+function frame(now) {
+  if (stopped) return;
+  requestAnimationFrame(frame);
+  guard(() => {
+    const want = e.heme_tick(h, BigInt(Math.floor(now) + 1));
+    if (!px) px = e.blood_alloc(canvas.width * canvas.height * 4, 16) >>> 0;
+    const r = e.heme_paint(h, px, canvas.width * canvas.height, canvas.width, scale, 1);
+    if (r) {
+      const y0 = (r >>> 16) * 20 * scale, n = (r & 0xffff) * 20 * scale - y0;
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer, px + y0 * canvas.width * 4, n * canvas.width * 4), canvas.width, n), 0, y0);
+    }
+    if (want & SAVE) { const n = e.heme_save(h, buf, CAP); if (n <= CAP) store(wrote(n).slice()); }
+    if (want & MODEL) { const n = e.heme_outbox(h, buf, CAP); if (n && window.heme.model) ask(new TextDecoder().decode(wrote(n))); }
+    if (want & OFF) { stopped = true; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+  });
+}
+/* Set heme.model to an async function from prompt to reply, then reload the kernel with heme.reboot(). */
+window.heme = { model: null, restarts: 0, key, reboot: () => start(false), selftest: () => { const x = new WebAssembly.Instance(mod, {}).exports; x.__wasm_call_ctors?.(); return BigInt.asUintN(64, x.heme_selftest()).toString(16); } };
+
+addEventListener('keydown', ev => {
+  if (ev.isComposing || ev.metaKey || ev.keyCode === 229) return;
+  const mods = (ev.shiftKey ? 1 : 0) | (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 4 : 0);
+  let code = KEYS[ev.key];
+  if (!code) {
+    /* With Alt held, some layouts type symbols; go by the key itself. */
+    if (ev.altKey && /^(Key|Digit)/.test(ev.code)) code = ev.code.slice(-1).toLowerCase().charCodeAt(0);
+    else if (ev.altKey && ev.code === 'Space') code = 32;
+    else if ([...ev.key].length === 1) code = ev.key.codePointAt(0);
+    else return;
+  }
+  if (ev.ctrlKey && 'crvtwn'.includes(ev.key)) return; /* the browser's own */
+  ev.preventDefault(); key(code, mods);
+});
+/* Phone keyboards send text, not keys. */
+typing.addEventListener('beforeinput', ev => {
+  if (ev.inputType === 'deleteContentBackward') key(8);
+  else if (ev.inputType === 'insertLineBreak') key(13);
+  else if (ev.data) for (const c of ev.data) key(c.codePointAt(0));
+  if (ev.cancelable) ev.preventDefault();
+});
+typing.addEventListener('input', () => { typing.value = ''; });
+canvas.addEventListener('pointerdown', ev => {
+  const r = canvas.getBoundingClientRect(), x = Math.floor((ev.clientX - r.left) / r.width * cols), y = Math.floor((ev.clientY - r.top) / r.height * rows);
+  guard(() => e.heme_touch(h, x, y));
+});
+canvas.addEventListener('click', () => { if (matchMedia('(pointer: coarse)').matches) typing.focus({ preventScroll: true }); });
+for (const [label, code] of [['open', KEYS.F2], ['term', KEYS.F3], ['agent', KEYS.F4], ['next', KEYS.F6], ['rewind', KEYS.F8], ['close', KEYS.F9], ['esc', 27], ['↑', KEYS.ArrowUp], ['↓', KEYS.ArrowDown], ['←', KEYS.ArrowLeft], ['→', KEYS.ArrowRight], ['⏎', 13], ['theme', KEYS.F5]]) {
+  const b = document.createElement('button'); b.textContent = label; b.type = 'button';
+  b.addEventListener('pointerdown', ev => { ev.preventDefault(); key(code); }); $('keys').append(b);
+}
+new ResizeObserver(() => { const c = cols, r = rows, s = scale; measure(); if (e && (c !== cols || r !== rows || s !== scale)) guard(() => { px = 0; e.heme_resize(h, cols, rows); }); }).observe(box);
+measure(); start(false); requestAnimationFrame(frame);
+</script>
+</body>
+</html>

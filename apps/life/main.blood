@@ -1,0 +1,72 @@
+/// Conway's life, half a cell per character row. Click or press a key to reseed.
+namespace life
+
+pub extern service Heme {
+    fn cell(x: u32, y: u32, ch: u32, fg: u32, bg: u32) -> () = "heme_cell";
+    fn size() -> u32 = "heme_size";
+}
+
+struct Game { w: u64, h: u64, on: Vec<u8>, seed: u32, tick: u32 }
+
+@overflow(wrap)
+fn next(mut s: u32) -> u32 {
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s = s ^ (s << 5)
+    s
+}
+
+fn shade(c: u8) -> u32 { if c == 0 { 0x1b1014 } else if c == 1 { 0xff4d5e } else { 0xffb199 } }
+
+fn Game.reset(mut g: Game, w: u64, h: u64) {
+    g.w = w
+    g.h = h
+    g.on.clear()
+    for _ in 0..w * h { g.on.push(if next(mut g.seed) % 4 == 0 { 1 } else { 0 }) }
+}
+
+fn Game.step(mut g: Game) {
+    let out: Vec<u8> = Vec.with_capacity(g.w * g.h)
+    for y in 0..g.h {
+        let up = (y + g.h - 1) % g.h * g.w
+        let mid = y * g.w
+        let down = (y + 1) % g.h * g.w
+        for x in 0..g.w {
+            let l = (x + g.w - 1) % g.w
+            let r = (x + 1) % g.w
+            let n: u32 = 0
+            for k in [up + l, up + x, up + r, mid + l, mid + r, down + l, down + x, down + r] { if g.on[k] != 0 { n += 1 } }
+            let was = g.on[mid + x] != 0
+            // 2 is newborn, drawn brighter.
+            out.push(if was && (n == 2 || n == 3) { 1 } else if !was && n == 3 { 2 } else { 0 })
+        }
+    }
+    g.on = move out
+}
+
+@export("app_new") pub fn app_new(seed: u32) -> u64 {
+    std.hot.box_new<Game>(Game { w: 0, h: 0, on: [], seed: seed | 1, tick: 0 })
+}
+
+@export("app_frame") pub fn app_frame(h: u64, key: u32) {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
+    defer { std.hot.box_put<Game>(h, move g) }
+    provide { Heme } {
+        let s = Heme.size()
+        let w = (s >> 16).to_u64()
+        let rows = (s & 0xFFFF).to_u64()
+        if w == 0 || rows == 0 { return }
+        if g.w != w || g.h != rows * 2 || key != 0 { g.reset(w, rows * 2) }
+        g.tick += 1
+        if g.tick % 3 == 0 { g.step() }
+        for y in 0..rows {
+            for x in 0..w {
+                let a = g.on[y * 2 * w + x]
+                let b = g.on[(y * 2 + 1) * w + x]
+                Heme.cell(x.to_u32(), y.to_u32(), 0x2580, shade(a), shade(b))
+            }
+        }
+    }
+}
+
+pub fn main() {}

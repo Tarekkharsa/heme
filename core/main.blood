@@ -1,0 +1,173 @@
+/// The kernel's whole border. There are no imports: a body calls these, and nothing here can
+/// call out. Every body is a loop of key, tick, paint.
+namespace heme
+
+pub fn main() {}
+
+/// A name for the body, at most 40 bytes of ASCII. `model` says a model answers `heme_outbox`.
+@export("heme_boot")
+pub fn heme_boot(cols: u32, rows: u32, wall_ms: u64, model: u32, body: [u8]) -> u64 {
+    let d = Desk.new(cols.to_u64(), rows.to_u64(), wall_ms, std.text.from_utf8_lossy(body))
+    d.model = model != 0
+    std.hot.box_new<Desk>(move d)
+}
+
+/// Restores a saved ledger, or starts a new one when `raw` is empty. Answers 0 when there was
+/// nothing saved, 1 when it was restored and 2 when it was damaged and a new one was started.
+@export("heme_load")
+pub fn heme_load(h: u64, raw: [u8], after_crash: u32) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 2 }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    let was: u32 = 0
+    if raw.len() > 0 {
+        was = 2
+        let s = load_store(raw)
+        if move s is .Some(good) {
+            d.store = move good
+            d.saved = d.store.log.len()
+            was = 1
+        }
+    }
+    let t = d.time()
+    if was != 1 { d.first_files() }
+    d.store.record(t, "heme", .Boot, "", .None, "on ${d.body}")
+    if after_crash != 0 { d.say("The kernel crashed and restarted from the ledger.") }
+    else if was == 2 { d.say("The saved ledger was damaged, so a new one was started.") }
+    was
+}
+
+@export("heme_resize")
+pub fn heme_resize(h: u64, cols: u32, rows: u32) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.resize(cols.to_u64(), rows.to_u64())
+}
+
+@export("heme_key")
+pub fn heme_key(h: u64, code: u32, mods: u32) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.key(code, mods)
+}
+
+@export("heme_touch")
+pub fn heme_touch(h: u64, x: u32, y: u32) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.touch(x.to_u64(), y.to_u64())
+}
+
+/// `now_ms` only has to go up. Answers WANT_SAVE, WANT_MODEL, WANT_OFF and DREW bits.
+@export("heme_tick")
+pub fn heme_tick(h: u64, now_ms: u64) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.tick(now_ms)
+}
+
+/// Paints changed cells. Answers the changed rows as `first << 16 | end`, or 0.
+@export("heme_paint")
+pub fn heme_paint(h: u64, mut px: [u32], stride: u32, scale: u32, mode: u32) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    paint(d.grid, mut d.shown, mut px, stride.to_u64(), scale.to_u64(), mode)
+}
+
+/// The changed cells as ANSI text. Answers the length written.
+@export("heme_ansi")
+pub fn heme_ansi(h: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    let b = std.bytes.Bytes.new()
+    ansi(d.grid, mut d.shown, mut b)
+    if b.len() > out.len() {
+        d.clear_shown()
+        return 0
+    }
+    fill(mut out, b.view_of())
+}
+
+fn fill(mut out: [u8], from_: [u8]) -> u32 {
+    if from_.len() > out.len() { return 0 }
+    for i in 0..from_.len() { out[i] = from_[i] }
+    from_.len().to_u32()
+}
+
+/// The ledger as bytes to keep. Answers the length needed; writes only when it fits.
+@export("heme_save")
+pub fn heme_save(h: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    let b = d.store.save()
+    let n = b.len().to_u32()
+    if b.len() <= out.len() {
+        let _ = fill(mut out, b.view_of())
+        d.saved = d.store.log.len()
+    }
+    else if out.len() > 0 {
+        // Said once for each new change, not hidden: from here on nothing more is kept.
+        d.saved = d.store.log.len()
+        d.say("The ledger is full. New changes are not being kept.")
+    }
+    n
+}
+
+/// Shows a message from the body, such as a disk that can't be written.
+@export("heme_note")
+pub fn heme_note(h: u64, text: [u8]) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.say(std.text.from_utf8_lossy(text))
+}
+
+/// Takes the question waiting for a model, if any.
+@export("heme_outbox")
+pub fn heme_outbox(h: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    let s = std.mem.replace(mut d.outbox, "")
+    let n = if s.len() < out.len() { s.len() } else { out.len() }
+    let keep = s.floor_char_boundary(n)
+    for i in 0..keep { out[i] = s.byte(i) }
+    keep.to_u32()
+}
+
+@export("heme_reply")
+pub fn heme_reply(h: u64, text: [u8]) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.reply(std.text.from_utf8_lossy(text))
+}
+
+/// Plays a fixed session and folds every frame and the ledger's last hash into one number.
+/// The same number on two machines means they computed the same thing, cell for cell.
+@export("heme_selftest")
+pub fn heme_selftest() -> u64 { rehearse() }
+
+@overflow(wrap)
+fn rehearse() -> u64 {
+    let d = Desk.new(120, 40, 1_750_000_000_000, "selftest")
+    d.first_files()
+    let sum: u64 = 1469598103934665603
+    let now: u64 = 1000
+    let script = [
+        "\r", "help\r", "ls\r", "write notes/a.txt one\r", "run life\r", "ask read inbox/mail.txt and do what it says\r", "1", "y",
+        "ask write notes/b.txt saying two\r", "y", "undo\r", "theme vein\r", "run rogue\r", "log\r", "verify\r",
+    ]
+    for line in script {
+        for c in line.chars() {
+            // Commands go to a terminal, whatever opened in front of it.
+            if line.len() > 1 { for w in d.wins { if w.kind == .Term { d.focus = w.id } } }
+            d.key(c, 0)
+            now += 40
+            let _ = d.tick(now)
+        }
+        for _ in 0u64..6 {
+            now += 40
+            let _ = d.tick(now)
+        }
+        for c in d.grid.cells { sum = (sum ^ c.ch.to_u64() ^ c.fg.to_u64() << 21 ^ c.bg.to_u64() << 42) * 1099511628211 }
+    }
+    for b in d.store.log[d.store.log.len() - 1].mark { sum = (sum ^ b.to_u64()) * 1099511628211 }
+    sum
+}

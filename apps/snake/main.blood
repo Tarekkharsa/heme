@@ -1,0 +1,96 @@
+/// Snake. Arrow keys steer; it restarts when you crash.
+namespace snake
+
+pub extern service Heme {
+    fn cell(x: u32, y: u32, ch: u32, fg: u32, bg: u32) -> () = "heme_cell";
+    fn size() -> u32 = "heme_size";
+}
+
+struct Game { w: u32, h: u32, xs: Vec<u32>, ys: Vec<u32>, dx: u32, dy: u32, fx: u32, fy: u32, seed: u32, tick: u32, best: u64 }
+
+@overflow(wrap)
+fn next(mut s: u32) -> u32 {
+    s = s ^ (s << 13)
+    s = s ^ (s >> 17)
+    s = s ^ (s << 5)
+    s
+}
+
+fn Game.start(mut g: Game, w: u32, h: u32) {
+    g.w = w
+    g.h = h
+    g.xs = [w / 2]
+    g.ys = [h / 2]
+    g.dx = 1
+    g.dy = 0
+    g.fx = next(mut g.seed) % w
+    g.fy = next(mut g.seed) % h
+}
+
+// Directions are stored as 1 (forward), 0, or size - 1 (back), so moves wrap without signs.
+fn Game.step(mut g: Game) {
+    let last = g.xs.len() - 1
+    let x = (g.xs[last] + g.dx) % g.w
+    let y = (g.ys[last] + g.dy) % g.h
+    for i in 0..g.xs.len() {
+        if g.xs[i] == x && g.ys[i] == y {
+            g.start(g.w, g.h)
+            return
+        }
+    }
+    g.xs.push(x)
+    g.ys.push(y)
+    if g.xs.len() > g.best { g.best = g.xs.len() }
+    if x == g.fx && y == g.fy {
+        g.fx = next(mut g.seed) % g.w
+        g.fy = next(mut g.seed) % g.h
+        return
+    }
+    let nx: Vec<u32> = []
+    let ny: Vec<u32> = []
+    for i in 1..g.xs.len() {
+        nx.push(g.xs[i])
+        ny.push(g.ys[i])
+    }
+    g.xs = move nx
+    g.ys = move ny
+}
+
+@export("app_new") pub fn app_new(seed: u32) -> u64 {
+    std.hot.box_new<Game>(Game { w: 0, h: 0, xs: [], ys: [], dx: 1, dy: 0, fx: 0, fy: 0, seed: seed | 1, tick: 0, best: 1 })
+}
+
+fn number(x: u32, y: u32, n: u64) needs { Heme } {
+    let s = "$n"
+    for i in 0..s.len() { Heme.cell(x + i.to_u32(), y, s.byte(i).to_u32(), 0xf5c065, 0x1b1014) }
+}
+
+@export("app_frame") pub fn app_frame(h: u64, key: u32) {
+    let .Some(g) = std.hot.try_box_take<Game>(h) else { return }
+    defer { std.hot.box_put<Game>(h, move g) }
+    provide { Heme } {
+        let s = Heme.size()
+        // Two columns make one square.
+        let w = (s >> 16) / 2
+        let rows = s & 0xFFFF
+        if w < 4 || rows < 4 { return }
+        if g.w != w || g.h != rows { g.start(w, rows) }
+        if key == 0x10001 && g.dy == 0 { g.dx = 0; g.dy = rows - 1 }
+        else if key == 0x10002 && g.dy == 0 { g.dx = 0; g.dy = 1 }
+        else if key == 0x10003 && g.dx == 0 { g.dx = w - 1; g.dy = 0 }
+        else if key == 0x10004 && g.dx == 0 { g.dx = 1; g.dy = 0 }
+        g.tick += 1
+        if g.tick % 3 == 0 { g.step() }
+        for y in 0..rows { for x in 0..w * 2 { Heme.cell(x, y, if x % 2 == 0 && y % 2 == 0 { 0xB7 } else { 32 }, 0x4a2a31, 0x1b1014) } }
+        for i in 0..g.xs.len() {
+            let c = if i + 1 == g.xs.len() { 0xffb199 } else { 0xff4d5e }
+            Heme.cell(g.xs[i] * 2, g.ys[i], 0x2588, c, 0x1b1014)
+            Heme.cell(g.xs[i] * 2 + 1, g.ys[i], 0x2588, c, 0x1b1014)
+        }
+        Heme.cell(g.fx * 2, g.fy, 0x25CF, 0x8fd694, 0x1b1014)
+        number(0, 0, g.xs.len())
+        number(5, 0, g.best)
+    }
+}
+
+pub fn main() {}
