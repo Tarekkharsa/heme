@@ -311,7 +311,10 @@ only with `--update`.
 
 **The Linux image on a PC** (`body/linux/update.c`): the setting `updates` allows it. HEME-BOOT has two places, `heme/` and
 `heme/b/`, and the one that runs is never written. A newer version is kept and asked about at the next start; on yes its files
-go into the other place, are checked, the ledger is copied, and Linux hands over to it directly (kexec) with `heme.trial`. Only
+go into the other place, are checked, the ledger is copied, and Linux hands over to it directly (kexec) with `heme.trial`. Alpine's
+kernel allows that only when it was started with `kexec_load_disabled=0`, so the boot menu says so, and Heme forbids it again until the
+next start as soon as no update waits. There is room for two versions and not for three: what an earlier update replaced is removed
+before the new files are fetched, so after a fetch that failed "Heme from before" starts nothing. Only
 when it has started well, as above, does it write `limine.conf` so that its place starts, with the other as "Heme from before"
 in the menu. If it doesn't within three minutes (not counting while it asks for a password), PID 1 restarts the machine; a
 panic does the same. The bootloader still starts the old place, which finds the copy of the ledger, puts it back and says so.

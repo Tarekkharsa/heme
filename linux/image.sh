@@ -59,7 +59,7 @@ cp /opt/WHENCE "$fat/licences/linux-firmware-WHENCE.txt"
 [ $1 = pc ] || cp /opt/aarch64/kernel/usr/share/licenses/raspberrypi-bootloader/COPYING "$fat/licences/raspberrypi-bootloader.txt"
 
 # On a PC room for a second copy of heme/, where an update goes while this one runs (body/linux/update.c).
-mb=$(( $(du -sm "$fat" | cut -f1) + 8 )); [ $1 = arm64 ] || mb=$(( mb + $(du -sm "$fat/heme" | cut -f1) + 8 )); [ $mb -ge 40 ] || mb=40
+mb=$(( $(du -sm "$fat" | cut -f1) + 8 )); [ $1 = arm64 ] || mb=$(( mb + $(du -sm "$fat/heme" | cut -f1) + 40 )); [ $mb -ge 40 ] || mb=40
 truncate -s ${mb}M "$work/fat.img"; mkfs.fat -F 32 -n HEME-BOOT "$work/fat.img" >/dev/null
 mcopy -s -Q -i "$work/fat.img" "$fat"/* ::/
 truncate -s 32M "$work/data.img"; mke2fs -q -t ext4 -L HEME-DATA -m 0 -d "$work/data" -E root_owner=0:0 "$work/data.img"

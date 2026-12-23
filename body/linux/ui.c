@@ -139,7 +139,7 @@ void on_key(uint32_t code, uint32_t mods) {
   if (board) show_board(false); /* there is a real one after all */
   TRY(kernel_key(&K, code, mods));
 }
-void on_power(void) { say("HEME power button"); leaving = true; }
+void on_power(void) { say("HEME power button"); leaving = true; if (asking) told_to_go = 1; }
 static bool to_cell(int x, int y, int* cx, int* cy) {
   *cx = (x - off_x) / cell_w; *cy = (y - off_y) / cell_h;
   bool in = x >= off_x && y >= off_y && *cx < (int)K.cols && *cy < (int)K.rows;
@@ -221,6 +221,7 @@ static bool ask(const char* words) {
   return entered && !gave_up;
 }
 bool ui_ask(const char* words) { bool yes = ask(words); memset(secret, 0, sizeof secret); secret_len = 0; return yes; }
+bool ui_leaving(void) { return told_to_go; }
 void ui_words(const char* text) { if (screen.open) plain_words(text); shared->beat = now_ms(); }
 static bool key_of(const uint8_t salt[16]) {
   bool done = false; plain_words("Opening ...");
@@ -234,7 +235,7 @@ static bool key_of(const uint8_t salt[16]) {
 /* A new password, twice, for `lock` set to password on a ledger that has none yet. */
 static void choose_password(void) {
   for (const char* why = "Choose a password for this Heme. It will be asked each time it starts. Type it, then Enter.";;) {
-    if (!ask(why)) { why = "A password is needed, since the file lock asks for one. Type it, then Enter. (To have none, remove that file.)"; continue; }
+    if (!ask(why)) { if (told_to_go) return; why = "A password is needed, since the file lock asks for one. Type it, then Enter. (To have none, remove that file.)"; continue; }
     if (secret_len < 4) { why = "That is too short: at least 4 letters, please. Type it again, then Enter."; continue; }
     char first[sizeof secret]; size_t first_len = secret_len; memcpy(first, secret, sizeof first);
     bool same = ask("Type the same password once more, then Enter.") && secret_len == first_len && !memcmp(first, secret, first_len);
@@ -280,6 +281,8 @@ static void wake_kernel(void) {
     else if (was != KEEP_NEW && keep_set_aside(&sealed, ".damaged-", false, damaged, sizeof damaged)) say("HEME ledger: damaged, kept as %s", damaged);
     K.saved_len = 0; TRY(kernel_start(&K, wall(), false, &result));
   }
+  /* Without the file lock it goes on unlocked, but not when only the partition with the settings didn't come. */
+  if (opt.system && sealed.key_how == SEAL_PASSWORD && access("/boot/heme", F_OK) < 0) sealed.how = SEAL_PASSWORD;
   if (password && sealed.key_how != SEAL_PASSWORD && !shut) choose_password();
   say("HEME ledger %s, %zu bytes%s", result == 1 ? "restored" : was == KEEP_NEW ? "new" : "damaged", K.saved_len, shut ? ", and it can't be opened, so nothing is kept" : sealed.how ? ", sealed" : "");
 }

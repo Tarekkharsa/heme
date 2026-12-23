@@ -135,9 +135,14 @@ static void take(char** argv, const char* ledger, const char* base, manifest_t* 
   if (!fits) { unlink_(neu); say("What came is not what was signed. Nothing was changed.\n"); return; }
   if (SYS(fchmodat, CWD, neu, 0755, 0) < 0) { unlink_(neu); return; }
   /* The ledger as it is now, so the old program finds what it knows if it has to come back. */
-  uint8_t* l = map(LEDGER_MAX + SEAL_MORE); size_t ln = l ? read_all(ledger, l, LEDGER_MAX + SEAL_MORE) : 0;
-  if (ln) { if (!write_all(before, l, ln, 0600)) { unlink_(neu); say("The ledger could not be copied. Nothing was changed.\n"); return; } was = before; }
-  if (l) SYS(munmap, l, LEDGER_MAX + SEAL_MORE, 0, 0);
+  size_t most = LEDGER_MAX + SEAL_MORE + 1, ln = 0; bool copied = SYS(faccessat, CWD, ledger, 0, 0) == -2; /* there is none */
+  if (!copied) { /* one that is there but can't be read must not look like none: a failed try would remove it */
+    uint8_t* l = map(most); ln = l ? read_all(ledger, l, most) : 0;
+    copied = ln && ln < most && write_all(before, l, ln, 0600);
+    if (l) SYS(munmap, l, most, 0, 0);
+    was = before;
+  }
+  if (!copied) { unlink_(neu); unlink_(before); say("The ledger could not be copied. Nothing was changed.\n"); return; }
   unlink_(keep);
   if (sys6(S_linkat, CWD, (long)exe, CWD, (long)keep, 0, 0) < 0 || !rename_(neu, exe)) {
     unlink_(neu); if (was) unlink_(was);

@@ -117,6 +117,7 @@ extern shared_t* shared;
 enum { LEAVE_OFF = 0, LEAVE_BROKEN = 20, LEAVE_NO_SCREEN = 21, LEAVE_NEW = 22 /* a new version is loaded: start it (kexec) */ };
 int ui_main(void);
 bool ui_ask(const char* words);  /* Enter is yes, Esc no */
+bool ui_leaving(void); /* switched off while it was asked: that was no answer */
 void ui_words(const char* text); /* a few lines on the screen, before the kernel runs */
 bool ui_online(void);
 

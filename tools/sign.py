@@ -8,7 +8,7 @@
   sign.py check MANIFEST --public HEX [FOLDER]   checks a manifest, and the files beside it
 
 A release: build, stamp every program and image with the same public key and the new version, sign a
-manifest for each kind (heme-linux-x64, heme-image-x64, …), and put the manifests and files at one
+manifest for each kind (heme-linux-x64, heme-image-pc, …), and put the manifests and files at one
 address. docs/DESIGN.md "Updates" says what a program does with them."""
 import hashlib, os, sys
 from cryptography.hazmat.primitives import serialization

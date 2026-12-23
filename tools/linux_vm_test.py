@@ -279,8 +279,9 @@ def locked(name, out):
         r = m.wait(r"ledger (\w+), (\d+) bytes", 60); check("the right one opens it", r and r[1] == "restored", r and r[0])
         m.wait("picture up", 60); time.sleep(2); m.ask("system_powerdown"); m.ended(); check("and it is written sealed again", m.files()[0][:8] == b"HEMESEAL")
         m.start(); m.wait("HEME asks: This Heme is locked", 60); m.press("esc")
-        r = m.wait(r"set aside as (\S+)", 30); check("Esc sets it aside, kept whole", r and m.files(os.path.basename(r[1]))[0][:8] == b"HEMESEAL", r and r[0])
-        check("and asks for a new password for a new start", m.wait("HEME asks: Choose a password", 30))
+        r = m.wait(r"set aside as (\S+)", 30); check("Esc sets it aside, and it asks for a new password for a new start", r and m.wait("HEME asks: Choose a password", 30), r and r[0])
+        m.ask("system_powerdown"); why = m.ended(20); check("switched off while it asks", why == "guest-shutdown", why) # and only then is the disk complete
+        check("what was set aside is whole", r and m.files(os.path.basename(r[1]))[0][:8] == b"HEMESEAL")
     finally: m.stop()
 
 def newc(data):
@@ -323,7 +324,9 @@ class Releases:
     def offer(s, version, fat, initramfs, key=None, spoil=False):
         """Puts a release on the server, and gives its manifest."""
         names = []
-        for name, data in (("vmlinuz", fat("mtype", "::/heme/vmlinuz")), ("initramfs", initramfs), ("extra-pc.sqfs", fat("mtype", "::/heme/extra-pc.sqfs"))):
+        # Read once, from the new image: a later try may have emptied that place.
+        s.rest = getattr(s, "rest", None) or [fat("mtype", f"::/heme/{f}") for f in ("vmlinuz", "extra-pc.sqfs")]
+        for name, data in (("vmlinuz", s.rest[0]), ("initramfs", initramfs), ("extra-pc.sqfs", s.rest[1])):
             open(f"{s.site}/{name}", "wb").write(data); names.append(f"{s.site}/{name}")
         text = s.sign.manifest(key or s.key, version, "heme-image-pc", names)
         if spoil: b = bytearray(open(names[1], "rb").read()); b[-1] ^= 1; open(names[1], "wb").write(b)

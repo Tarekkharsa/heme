@@ -27,10 +27,19 @@ final class Seal {
         return true;
     }
 
-    /** What the file holds; null when it is sealed and can't be opened: the key is gone or doesn't fit. */
+    /** What the file holds; null when it is sealed and can't be opened: the key is gone or doesn't fit.
+     *  Some phones' Keystore fails now and then, right after they start for example, so it is asked again
+     *  before anybody is told that their key is gone. */
     static byte[] open(byte[] file) {
         if (!sealed(file)) return file;
         if (!can() || file.length < MAGIC.length + 12 + 16) return null;
+        for (int i = 0; ; i++) {
+            byte[] plain = once(file);
+            if (plain != null || i == 3) return plain;
+            android.os.SystemClock.sleep(100 << i);
+        }
+    }
+    private static byte[] once(byte[] file) {
         try {
             SecretKey k = key(false);
             if (k == null) return null;

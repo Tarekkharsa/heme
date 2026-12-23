@@ -255,6 +255,7 @@ def alone():
     sh("uiautomator dump /sdcard/w.xml", check=False); tree = sh("cat /sdcard/w.xml", check=False)
     check("without its key: a clear sentence", "Your things here are locked" in tree and "another of your devices" in tree, tree[-800:])
     run("write notes/new.txt nothing"); time.sleep(2); check("and nothing is written over it", sealed_ledger() == before)
+    key("KEYCODE_HOME"); time.sleep(1); start(); time.sleep(2); shot("sealed-again") # that typing closed the question, and it comes again each time Heme does
     check("starting over", tap_text("start over here")); time.sleep(2)
     files = sh(f"run-as {APP} ls files"); aside = re.search(r"ledger\.locked-\d+", files)
     check("keeps it aside, whole", aside and adb("exec-out", f"run-as {APP} cat files/{aside.group(0)}", raw=True) == before, files)

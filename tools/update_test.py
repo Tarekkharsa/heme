@@ -131,6 +131,11 @@ check("a new one that ends at once: the old one comes back by itself", "Heme 0.4
 check("and this one goes on", started, out)
 check("with the ledger as it was before", "damaged" not in out and "can't be opened" not in out and not os.path.exists(f"{LED}.before-update") and not [f for f in os.listdir(d) if ".damaged-" in f], (out, os.listdir(d)))
 
+os.chmod(LED, 0)
+out, code, started = run("--update", answer="y", starts=False)
+check("a ledger that can't be copied: no update is tried, and the ledger stays", "could not be copied" in out and version() == "Heme 0.3" and os.path.exists(LED), out)
+os.chmod(LED, 0o600)
+
 stuck = f"{d}/stuck"; open(stuck, "w").write("#!/bin/sh\nexec sleep 60\n"); os.chmod(stuck, 0o755)
 offer("0.5", stuck)
 out, code, started = run("--update", answer="y", env={"HEME_TRIAL_SECONDS": "2"})

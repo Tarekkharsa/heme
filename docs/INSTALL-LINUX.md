@@ -74,7 +74,7 @@ Plain text files with no ending, in the folder `heme` on `HEME-BOOT`, or on `HEM
 | `updates` | an address where Heme may look for a new version, once a day. On a PC only, for now |
 
 Without `lock` the ledger on the stick can be read by whoever has it. With it, Heme asks for a new password twice at the next
-start and seals the ledger with it (Argon2id and ChaCha20-Poly1305); Esc there leaves it unsealed. A forgotten password can't
+start and seals the ledger with it (Argon2id and ChaCha20-Poly1305); Esc doesn't get around it: to have no password, remove the file `lock`. A forgotten password can't
 be got around: Esc at the question sets the locked ledger aside on the stick and starts anew, and your circle gives everything
 back. A TPM isn't used yet. Run as a program on a Linux you already have, Heme keeps a key file beside the ledger instead,
 see [sealed at rest](DESIGN.md#sealed-at-rest).

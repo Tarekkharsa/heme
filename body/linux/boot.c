@@ -79,10 +79,13 @@ static bool mount_extra(void) {
   return ok;
 }
 static void storage_main(void) {
-  bool data = false, boot = false; uint64_t began = now_ms(), boot_at = 0;
+  bool data = false, boot = false, ready = false; uint64_t began = now_ms(), boot_at = 0, data_at = 0;
   for (;;) {
-    if (!data && (data = mount_label("HEME-DATA", DATA, true))) write_text(RUN "/ready", "data");
-    if (!boot && (boot = mount_label("HEME-BOOT", BOOT, false))) { boot_at = now_ms(); if (mount_extra()) kill(loader, SIGUSR1); }
+    if (!data && (data = mount_label("HEME-DATA", DATA, true))) data_at = now_ms();
+    bool came = !boot && (boot = mount_label("HEME-BOOT", BOOT, false)); if (came) boot_at = now_ms();
+    /* Not before the settings are there too: they say whether the files are locked, for example. */
+    if (data_at && !ready && (boot || now_ms() - data_at > 2500)) { write_text(RUN "/ready", "data"); ready = true; }
+    if (came && mount_extra()) kill(loader, SIGUSR1);
     if (data && boot) break;
     uint64_t t = now_ms();
     if (!data && (t - began > 12000 || (boot && t - boot_at > 2500))) { write_text(RUN "/ready", "none"); data = true; }
