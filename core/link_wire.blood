@@ -1,0 +1,343 @@
+/// What the circle puts on the wire: keys, sealing, the invitation, and the byte form of a
+/// file's version. Everything read here may come from anyone, so every length is checked.
+namespace heme
+
+pub const LINK_FRAME: u64 = 65536
+const LINK_HEAD: u64 = 33
+const LINK_TAG: u64 = 16
+const LINK_FORMAT: u8 = 1
+/// The largest file that is shared, and how much of one fits in a frame.
+const LINK_TEXT: u64 = 1_048_576
+const LINK_PIECE: u64 = 48_000
+const LINK_KNOWN: u64 = 16
+/// Counts stay far below the top, so adding one can never overflow.
+const LINK_COUNT: u64 = 0x1000_0000_0000_0000
+const NO_KEY: [u8; 32] = b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+const NO_SALT: [u8; 16] = b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+
+/// One change: the `count`-th by the clock of device `dev`.
+@derive(Copy, Eq)
+pub struct LinkDot { dev: u64, count: u64 }
+
+/// What is known of one file. `known` holds the newest change of each device that this version
+/// was made knowing, which tells an update from two people-in-one changing it at the same time.
+pub struct LinkVersion {
+    dot: LinkDot, hash: [u8; 32], gone: bool, foreign: bool, size: u64
+    /// The name of the device that made it, for the copy kept if it loses.
+    by: str
+    known: Vec<LinkDot>
+}
+
+fn link_same(a: LinkVersion, b: LinkVersion) -> bool { a.dot == b.dot && a.gone == b.gone && std.bytes.eq(a.hash, b.hash) }
+
+fn link_less_bytes(a: [u8], b: [u8]) -> bool {
+    for i in 0..a.len() {
+        if i >= b.len() { return false }
+        if a[i] != b[i] { return a[i] < b[i] }
+    }
+    false
+}
+
+/// One order for all versions, the same on every device. The hash only matters when a device
+/// was copied or restored and one dot stands for two texts.
+fn link_beats(a: LinkVersion, b: LinkVersion) -> bool {
+    if a.dot.count != b.dot.count { return a.dot.count > b.dot.count }
+    if a.dot.dev != b.dot.dev { return a.dot.dev > b.dot.dev }
+    if a.gone != b.gone { return a.gone }
+    link_less_bytes(b.hash, a.hash)
+}
+
+fn link_covers(known: Vec<LinkDot>, d: LinkDot) -> bool {
+    for k in known { if k.dev == d.dev { return k.count >= d.count } }
+    false
+}
+
+/// Adds what `more` knows. When full the oldest change is forgotten, which can at worst keep a
+/// copy that was not needed.
+fn link_learn(mut known: Vec<LinkDot>, more: Vec<LinkDot>) {
+    for d in more {
+        let found = false
+        for i in 0..known.len() {
+            if known[i].dev == d.dev {
+                if d.count > known[i].count { known[i].count = d.count }
+                found = true
+            }
+        }
+        if found { continue }
+        if known.len() < LINK_KNOWN {
+            known.push(d)
+            continue
+        }
+        let low: u64 = 0
+        for i in 0..known.len() { if known[i].count < known[low].count { low = i } }
+        if known[low].count < d.count { known[low] = d }
+    }
+}
+
+fn link_hash(foreign: bool, text: str) -> [u8; 32] {
+    let h = std.crypto.Sha256.new()
+    h.update(if foreign { b"F" } else { b"O" })
+    h.update(text)
+    h.finish()
+}
+
+fn link_key(root: [u8; 32], label: str, more: [u8]) -> [u8; 32] {
+    let info = std.bytes.Bytes.new()
+    info.push_str("heme circle 1 ")
+    info.push_str(label)
+    info.push_bytes(more)
+    let raw = std.crypto.hkdf_sha256_expand(root, info, 32) ?? []
+    let out = NO_KEY
+    // An empty answer would trap here: better than ever sealing with a key of zeros.
+    for i in 0u64..32 { out[i] = raw[i] }
+    out
+}
+
+fn link_nonce(count: u64) -> [u8; 12] {
+    let out: [u8; 12] = b"\0\0\0\0\0\0\0\0\0\0\0\0"
+    for i in 0u64..8 { out[4 + i] = ((count >> (i * 8)) & 255).to_u8() }
+    out
+}
+
+fn link_send_key(root: [u8; 32], dev: u64, salt: [u8]) -> [u8; 32] {
+    let who = std.bytes.Bytes.new()
+    who.push_u64_le(dev)
+    who.push_bytes(salt)
+    link_key(root, "send", who)
+}
+
+/// Frame: format 1, device 8, salt 16, counter 8, then the sealed body. All of the head is
+/// authenticated.
+fn link_seal(key: [u8; 32], dev: u64, salt: [u8; 16], count: u64, body: [u8]) -> Option<Vec<u8>> {
+    let out = std.bytes.Bytes.with_capacity(LINK_HEAD + body.len() + LINK_TAG)
+    out.push_byte(LINK_FORMAT)
+    out.push_u64_le(dev)
+    out.push_bytes(salt)
+    out.push_u64_le(count)
+    let head = out.view_of().to_vec()
+    let sealed = (try std.crypto.chacha20_poly1305_seal(key, link_nonce(count), head, body, mut out)).is_ok()
+    if sealed { .Some(out.into_vec()) } else { .None }
+}
+
+fn link_open(key: [u8; 32], count: u64, frame: [u8]) -> Option<Vec<u8>> {
+    let out = std.bytes.Bytes.new()
+    let good = (try std.crypto.chacha20_poly1305_open(key, link_nonce(count), frame[..LINK_HEAD], frame[LINK_HEAD..], mut out)).is_ok()
+    if good { .Some(out.into_vec()) } else { .None }
+}
+
+const LINK_LETTERS: [u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+fn link_check(secret: [u8; 32]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme invitation ")
+    b.push_bytes(secret)
+    std.crypto.sha256(b)
+}
+
+/// The secret and three check bytes as 56 letters, in groups of eight.
+fn link_code(secret: [u8; 32]) -> str {
+    let all: Vec<u8> = []
+    all.push_bytes(secret)
+    let sum = link_check(secret)
+    for i in 0u64..3 { all.push(sum[i]) }
+    let out = ""
+    let bits: u64 = 0
+    let held: u64 = 0
+    let n: u64 = 0
+    for b in all {
+        held = (held << 8) | b.to_u64()
+        bits += 8
+        while bits >= 5 {
+            bits -= 5
+            if n > 0 && n % 8 == 0 { out.push("-") }
+            out.push(std.text.from_scalar(LINK_LETTERS[(held >> bits) & 31].to_u32()))
+            n += 1
+        }
+        held = held & 31
+    }
+    out
+}
+
+fn link_letter(c: u8) -> Option<u64> {
+    let up = std.text.ascii_upper(c)
+    if up == 'O' { return .Some(0) }
+    if up == 'I' || up == 'L' { return .Some(1) }
+    for i in 0u64..32 { if LINK_LETTERS[i] == up { return .Some(i) } }
+    .None
+}
+
+/// Reads a code as a person types it: any case, spaces and dashes anywhere, O for 0, I or L for 1.
+fn link_uncode(code: str) -> Option<[u8; 32]> {
+    if code.len() > 400 { return .None }
+    let all: Vec<u8> = []
+    let bits: u64 = 0
+    let held: u64 = 0
+    let n: u64 = 0
+    for i in 0..code.len() {
+        let c = code.byte(i)
+        if c <= 32 || c == '-' || c == '_' || c == '.' { continue }
+        let v = link_letter(c)?
+        held = ((held << 5) | v) & 0xFFFF
+        bits += 5
+        n += 1
+        if bits >= 8 {
+            bits -= 8
+            all.push(((held >> bits) & 255).to_u8())
+        }
+    }
+    if n != 56 || all.len() != 35 { return .None }
+    let secret = NO_KEY
+    for i in 0u64..32 { secret[i] = all[i] }
+    let sum = link_check(secret)
+    for i in 0u64..3 { if sum[i] != all[32 + i] { return .None } }
+    .Some(secret)
+}
+
+/// `HOST:PORT` when that is what `s` is, with the usual port filled in when a web address leaves it out.
+fn link_host(s: str, usual: str) -> Option<str> {
+    if s.len() == 0 || s.len() > 200 { return .None }
+    let last: Option<u64> = .None
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let fine = std.text.is_ascii_alnum(c) || c == '.' || c == '-' || c == '_' || c == ':' || c == '[' || c == ']'
+        if !fine { return .None }
+        if c == ':' { last = .Some(i) }
+        if c == ']' { last = .None }
+    }
+    if last is .Some(at) {
+        if at == 0 { return .None }
+        let port = std.num.parse_u64(s[at + 1..]) ?? 0
+        if port == 0 || port > 65535 { return .None }
+        return .Some(s.clone())
+    }
+    if usual == "" { return .None }
+    .Some("$s:$usual")
+}
+
+struct LinkPlace { hub: str, rest: str }
+
+/// Takes the host out of an address or an invitation. `rest` is what follows it.
+fn link_place(raw: str) -> Option<LinkPlace> {
+    if raw.len() > 1000 { return .None }
+    let trimmed = raw.trim()
+    let from_: u64 = 0
+    let usual = ""
+    let low = std.text.ascii_lower_str(trimmed)
+    for scheme in [("http://", "80"), ("https://", "443"), ("heme://", "")] {
+        if low.starts_with(scheme.0) {
+            from_ = scheme.0.len()
+            usual = scheme.1.clone()
+            break
+        }
+    }
+    let s: str = trimmed[from_..]
+    let end = s.len()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '/' || c == '#' || c == '?' || c <= 32 {
+            end = i
+            break
+        }
+    }
+    let host: str = s[..end].clone()
+    let hub = link_host(host, usual)?
+    .Some(LinkPlace { hub: hub.clone(), rest: s[end..].clone() })
+}
+
+struct LinkInvite { hub: str, secret: [u8; 32] }
+
+fn link_read_invite(raw: str) -> Option<LinkInvite> {
+    let p = link_place(raw)?
+    let from_: u64 = 0
+    if (try p.rest.find("#")).ok() is .Some(at) { from_ = at + 1 }
+    let secret = link_uncode(p.rest[from_..])?
+    .Some(LinkInvite { hub: p.hub.clone(), secret })
+}
+
+/// A device name that can stand in a path: no blanks or slashes, not too long, never empty.
+fn link_name(raw: str, most: u64) -> str {
+    let out = ""
+    let dots = true
+    for c in raw.chars() {
+        let one = if c <= 32 || c == 127 || c == '/' { "-" } else { std.text.from_scalar(c) }
+        if out.len() + one.len() > most { break }
+        if one != "." { dots = false }
+        out.push(one)
+    }
+    if dots { "device" } else { out }
+}
+
+fn link_put_short(mut b: std.bytes.Bytes, s: str) {
+    b.push_byte(s.len().to_u8())
+    b.push_str(s)
+}
+
+fn link_get_short(mut r: std.bytes.Reader) -> Option<str> {
+    let n = r.u8()?
+    let raw = r.take(n.to_u64())?
+    (try std.text.from_utf8_slice(raw)).ok()
+}
+
+fn link_get_salt(mut r: std.bytes.Reader) -> Option<[u8; 16]> {
+    let raw = r.take(16)?
+    let out = NO_SALT
+    for i in 0u64..16 { out[i] = raw[i] }
+    .Some(out)
+}
+
+fn link_get_key(mut r: std.bytes.Reader) -> Option<[u8; 32]> {
+    let raw = r.take(32)?
+    let out = NO_KEY
+    for i in 0u64..32 { out[i] = raw[i] }
+    .Some(out)
+}
+
+/// `private/` never leaves and is never taken in, and neither is a path nobody could have made here.
+fn link_shares(path: str) -> bool { path != "private" && !path.starts_with("private/") && clean_path(path) }
+
+fn link_put_version(mut b: std.bytes.Bytes, path: str, v: LinkVersion) {
+    link_put_short(mut b, path)
+    b.push_byte((if v.gone { 1u8 } else { 0u8 }) | (if v.foreign { 2u8 } else { 0u8 }))
+    b.push_u64_le(v.dot.dev)
+    b.push_u64_le(v.dot.count)
+    if !v.gone {
+        b.push_bytes(v.hash)
+        b.push_u32_le(v.size.to_u32())
+    }
+    link_put_short(mut b, v.by)
+    b.push_byte(v.known.len().to_u8())
+    for d in v.known {
+        b.push_u64_le(d.dev)
+        b.push_u64_le(d.count)
+    }
+}
+
+pub struct LinkListed { path: str, v: LinkVersion }
+
+fn link_get_dot(mut r: std.bytes.Reader) -> Option<LinkDot> {
+    let dev = r.u64_le()?
+    let count = r.u64_le()?
+    if dev == 0 || count == 0 || count >= LINK_COUNT { return .None }
+    .Some(LinkDot { dev, count })
+}
+
+/// `.None` ends a listing: nothing after a bad entry can be trusted to line up.
+fn link_get_version(mut r: std.bytes.Reader) -> Option<LinkListed> {
+    let path = link_get_short(mut r)?
+    let flags = r.u8()?
+    let dot = link_get_dot(mut r)?
+    let gone = flags & 1 != 0
+    let hash = NO_KEY
+    let size: u64 = 0
+    if !gone {
+        hash = link_get_key(mut r)?
+        size = r.u32_le()?.to_u64()
+    }
+    let by = link_get_short(mut r)?
+    let n = r.u8()?.to_u64()
+    if flags > 3 || size > LINK_TEXT || n > LINK_KNOWN || !link_shares(path) || by != link_name(by, 48) { return .None }
+    let known: Vec<LinkDot> = []
+    for _ in 0..n { known.push(link_get_dot(mut r)?) }
+    if !link_covers(known, dot) { return .None }
+    .Some(LinkListed { path, v: LinkVersion { dot, hash, gone, foreign: flags & 2 != 0 && !gone, size, by, known } })
+}
