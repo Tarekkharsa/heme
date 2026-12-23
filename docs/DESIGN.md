@@ -64,6 +64,22 @@ One kernel, several ways in. The body is the only part that differs.
 Not possible today: Apple Watch (no browser, and its apps need Apple's tools and a paid account), and Apple Silicon
 Macs or locked Android phones as a full system.
 
+## Voice and hands
+
+You hold a button on your phone and say "open the budget on my computer". The phone only records. Your computer
+turns the sound into words, works out what you want and does it. The rules come from
+[Relay](https://github.com/Tarekkharsa/relay-voice), the voice app this grew out of:
+
+- **A voice can be misheard, so a voice never approves anything.** A risky action shows a card with the exact words of
+  what will happen. Only a touch or a key on that card allows it.
+- **Off until you turn it on, at the computer.** Being in the circle gives a device no hands. A person at the computer
+  allows each device by name, after both screens show the same six digits.
+- **Named actions, not a shell.** The computer offers a list of actions. Nothing outside it exists. Running any command
+  is one more action that is off by default and always asks.
+- **Your sound stays in the circle.** It goes sealed to your own computer and nowhere else, unless you connect a voice service yourself.
+- **It shows, and it stops.** The computer says who is using it and doing what. One key takes all hands away at once.
+- **"Needs you".** Work that waits for an answer appears as a card on whichever device you are holding.
+
 ---
 
 # Contracts
@@ -185,3 +201,46 @@ A web request is a GET. The body never follows a redirect, keeps at most 256 KB,
 - Listens on 127.0.0.1 unless told `--lan`.
 
 An invitation is `http://HOST:PORT/#CODE`. The part after `#` never leaves the browser, so the hub never sees it.
+
+## Voice
+
+A body with a microphone records only while the kernel says so (tick bit LISTEN 128) and shows that it does.
+
+| Export | Meaning |
+| --- | --- |
+| `heme_hear(h, pcm)` | a piece of sound: 16-bit little-endian mono at 16,000 a second, at most 8,192 bytes |
+| `heme_play_out(h, out)` | the next piece of sound to play, same format at 24,000 a second. Ask when tick says PLAY (256), until 0 |
+| `heme_job_out(h, out)` | the next job for a helper program as `ID KIND\n` + bytes. Ask when tick says JOB (512), until 0 |
+| `heme_job_in(h, id, status, bytes)` | its answer; status 0 is failure and then the bytes say why |
+| `heme_unlocked(h, ok)` | the person proved to the device that it is them (fingerprint or screen lock); asked for by tick bit UNLOCK (1024) |
+
+Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock.
+
+Helper programs (the terminal body starts them, each without a shell):
+
+| Kind | Given on stdin | Answers on stdout |
+| --- | --- | --- |
+| `ears` | a WAV file, 16 kHz mono 16-bit | the words |
+| `voice` | `VOICE SPEED\n` + text | a WAV file, 24 kHz mono 16-bit |
+| `offers` | nothing | one JSON record per line: `{"name","risk","about","args":[{"name","about","max"}]}` |
+| `do` | one JSON record `{"id","name","args":{...}}` | text for the person; exit status 0 when done |
+| `needs` | nothing | one JSON record per line: `{"id","kind","title","text","options":[],"link"}` |
+
+Between devices all of this travels as `Link.ask` with kinds `hear` (`ID SEQ LAST\n` + base64), `say`, `hands`, `needs`.
+
+## Hands
+
+Every device has its own signing key (Ed25519), made from its seed, kept in its own save and never shared. The circle's
+secret is not enough to use a computer.
+
+- **Allowing.** The phone asks; the computer shows the name and six digits, the phone shows the same six. They come from both
+  public keys and two random numbers, committed to before they are shown, so nobody in between can choose them. A person
+  presses "allow" at the computer and picks a level. The computer remembers the public key.
+- **Levels.** `look` (read-only actions), `act` (also safe ones), `ask` (also risky ones, each with a card).
+- **Risk of an action.** `look`, `safe`, `ask`. The computer decides from its own list, never from what the phone says.
+- **A request** is signed over: both devices' ids, a number the computer just gave, the action, its arguments. Each number works once, for 60 seconds.
+- **A card.** For `ask` the computer answers with the exact action and arguments as it understood them. The phone shows that text. The yes is a second
+  signature over the hash of that text, with its own number, and is sent only after a touch or key on the card and, where the phone has one, its screen lock.
+- **Stop.** Any device may send stop; it needs no right. At the computer one key drops everything and turns hands off.
+- **Record.** Both sides write every request, refusal and result in the ledger, without the spoken words.
+- **Foreign text.** When the agent that plans has read text from outside, every action it plans is treated as `ask`.

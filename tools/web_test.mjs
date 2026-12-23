@@ -1,47 +1,178 @@
-// Drives out/heme.html in Chrome over the DevTools protocol, with no packages.
+// Drives the page in Chrome over the DevTools protocol, with no packages. One half runs the real
+// kernel from a file. The other runs a fake kernel (fake_kernel.c) that writes down what the page
+// does, against a fake hub and a small web, so it doesn't depend on any screen.
 import { boot } from './probe.mjs'
+import { startHub, pattern, sum } from './fake_hub.mjs'
 import { spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+
+// What the kernel shows and expects. Change this table when its screens change.
+const SCREEN = {
+  shell: '\n',                                              // what opens a shell on the first screen
+  anywhere: `heme.key(0x10023)`,                            // and from anywhere
+  agent: `heme.key(0x10024)`, ask: 'summarize\n', apply: 'y', // the agent, a question, and yes to its proposal
+  show: 'run life\n',                                       // something moving for the picture
+  phone: [[195, 300, 'phone-launcher'], [100, 313, null]],  // taps that lead to a shell on a phone
+}
+
 const root = path.resolve(import.meta.dirname, '..'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heme-web-'))
 fs.mkdirSync(`${root}/out/shots`, { recursive: true })
-const chrome = spawn('google-chrome', ['--headless=new', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+// heme.test is this machine, but Chrome doesn't know: like a hub at home, it is plain http from a stranger.
+const chrome = spawn('google-chrome', ['--headless=new', '--no-first-run', '--remote-debugging-port=0', '--host-resolver-rules=MAP heme.test 127.0.0.1', `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
 const url = await new Promise(r => { let s = ''; chrome.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/\S+/); if (m) r(m[0]) }) })
 const ws = new WebSocket(url); await new Promise(r => ws.onopen = r)
 let id = 0; const waiting = new Map(), errors = []
 ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id) { waiting.get(d.id)(d); waiting.delete(d.id) } else if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description) }
 const raw = (method, params = {}, sessionId) => new Promise(r => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params, sessionId })) })
 const sleep = t => new Promise(r => setTimeout(r, t))
-let bad = 0; const check = (n, ok, more = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n, more); if (!ok) bad++ }
-const { result: { targetId } } = await raw('Target.createTarget', { url: 'about:blank' })
-const { result: { sessionId } } = await raw('Target.attachToTarget', { targetId, flatten: true })
-const send = (m, p) => raw(m, p, sessionId)
-const js = async x => (await send('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true })).result.result.value
-const shot = async n => fs.writeFileSync(`${root}/out/shots/web-${n}.png`, Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64'))
-const special = { '\n': ['Enter', 'Enter', 13] }
-const type = async s => { for (const c of s) { const [key, code] = special[c] ?? [c, '']; await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, text: c === '\n' ? '\r' : c }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code }) } await sleep(150) }
-const view = (width, height, deviceScaleFactor, mobile) => Promise.all([send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile }), send('Emulation.setTouchEmulationEnabled', { enabled: mobile })])
-const kept = () => js(`atob(localStorage.heme || '')`)
-await send('Page.enable'); await send('Runtime.enable'); await view(1440, 900, 1, false)
-await send('Page.navigate', { url: `file://${root}/out/heme.html` }); await sleep(600)
-const want = BigInt.asUintN(64, (await boot(80, 24)).e.heme_selftest()).toString(16)
-check('same self-test hash', (await js('heme.selftest()')) === want, await js('heme.selftest()'))
-await type('\nwrite notes/web.txt kept in the browser\nrun life\n'); await sleep(900); await shot('desk')
-check('saves to the browser', (await kept()).includes('kept in the browser'))
-await js(`heme.key(0x10023)`); await type('crash\n'); await sleep(200)
-check('restarts a crashed kernel', (await js('heme.restarts')) === 1); await shot('crash')
-await send('Page.reload'); await sleep(600)
-check('remembers after a reload', (await kept()).includes('kept in the browser'))
-await js(`heme.model = async p => p.includes('Contents you asked for') ? 'WRITE notes/x.txt | from a model\\nDONE' : 'READ notes/web.txt'; heme.reboot()`)
-await js(`heme.key(0x10024)`); await type('summarize\n'); await sleep(300); await type('y'); await sleep(200)
-check('a model works in the browser', (await kept()).includes('from a model')); await shot('model')
-await view(390, 844, 3, true); await send('Page.reload'); await sleep(700)
-const tap = async (x, y) => { await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await sleep(200) }
-await tap(195, 300); await shot('phone-launcher')
-const lit = await js(`(() => { const c = document.getElementById('c'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let black = 0; for (let i = 0; i < d.length; i += 4) if (!d[i] && !d[i + 1] && !d[i + 2]) black++; return black })()`)
-check('no unpainted part of the screen', lit === 0, lit)
-await tap(100, 313) // the first row, terminal
-await send('Input.insertText', { text: 'ls' }); await js(`heme.key(13)`); await sleep(200); await shot('phone')
-check('no page errors', errors.length === 0, errors.join('\n')); check('no sideways scroll on a phone', await js('document.documentElement.scrollWidth <= innerWidth'))
+let bad = 0; const check = (n, ok, more = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n, ok ? '' : more); if (!ok) bad++ }
+const until = async (f, t = 5000) => { const end = Date.now() + t; for (;;) { const r = await f(); if (r || Date.now() > end) return r; await sleep(25) } }
+
+async function openPage(browserContextId, address) {
+  const { result: { targetId } } = await raw('Target.createTarget', { url: 'about:blank', browserContextId })
+  const { result: { sessionId } } = await raw('Target.attachToTarget', { targetId, flatten: true })
+  const send = (m, p) => raw(m, p, sessionId)
+  const p = {
+    send, targetId,
+    js: async x => (await send('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true, userGesture: true })).result?.result?.value,
+    shot: async n => fs.writeFileSync(`${root}/out/shots/web-${n}.png`, Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')),
+    type: async s => { for (const c of s) { const [key, code] = c === '\n' ? ['Enter', 'Enter'] : [c, '']; await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, text: c === '\n' ? '\r' : c }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code }) } await sleep(100) },
+    view: (width, height, deviceScaleFactor, mobile) => Promise.all([send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile }), send('Emulation.setTouchEmulationEnabled', { enabled: mobile })]),
+    kept: async () => await p.js(`atob(localStorage.heme || '')`) ?? '',
+    tap: async (x, y) => { await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) },
+    go: async to => { await send('Page.navigate', { url: to }); await p.ready() },
+    reload: async () => { await p.js('window.old = true'); await send('Page.reload'); await p.ready() },
+    ready: () => until(() => p.js('!window.old && !!window.heme')),
+    // The fake kernel's list: the matches of a pattern, once there are that many.
+    log: async (re, times = 1, t = 5000) => { let m; await until(async () => (m = [...(await p.kept()).matchAll(new RegExp(re, 'gm'))]).length >= times, t); return m },
+    order: line => p.js(`for (const c of ${JSON.stringify(line + '\r')}) heme.key(c.charCodeAt(0))`),
+    notice: () => p.js(`document.getElementById('notice').hidden ? '' : document.getElementById('notice').innerText`),
+  }
+  await send('Page.enable'); await send('Runtime.enable'); await p.view(1440, 900, 1, false)
+  if (address) await p.go(address)
+  return p
+}
+const context = async () => (await raw('Target.createBrowserContext')).result.browserContextId
+
+async function real() {
+  const p = await openPage(await context(), `file://${root}/out/heme.html`)
+  const want = BigInt.asUintN(64, (await boot(80, 24)).e.heme_selftest()).toString(16)
+  check('same self-test hash', (await p.js('heme.selftest()')) === want, await p.js('heme.selftest()'))
+  const keeps = s => until(async () => (await p.kept()).includes(s))
+  await p.type(SCREEN.shell + 'write notes/web.txt kept in the browser\n')
+  check('saves to the browser', await keeps('kept in the browser'))
+  await p.type(SCREEN.show); await sleep(500); await p.shot('desk')
+  await p.js(SCREEN.anywhere); await p.type('crash\n')
+  check('restarts a crashed kernel', await until(() => p.js('heme.restarts === 1'))); await p.shot('crash')
+  await p.reload()
+  check('remembers after a reload', await keeps('kept in the browser'))
+  await p.js(`heme.model = async p => p.includes('Contents you asked for') ? 'WRITE notes/x.txt | from a model\\nDONE' : 'READ notes/web.txt'; heme.reboot()`)
+  await p.js(SCREEN.agent); await p.type(SCREEN.ask); await sleep(300); await p.type(SCREEN.apply)
+  check('a model works in the browser', await keeps('from a model')); await p.shot('model')
+  await p.view(390, 844, 3, true); await p.reload(); await sleep(300)
+  for (const [x, y, name] of SCREEN.phone) {
+    await p.tap(x, y); await sleep(200); if (name) await p.shot(name)
+    if (!name) continue
+    const lit = await p.js(`(() => { const c = document.getElementById('c'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let black = 0; for (let i = 0; i < d.length; i += 4) if (!d[i] && !d[i + 1] && !d[i + 2]) black++; return black })()`)
+    check('no unpainted part of the screen', lit === 0, lit)
+  }
+  await p.send('Input.insertText', { text: 'ls' }); await p.js(`heme.key(13)`); await sleep(200); await p.shot('phone')
+  check('no sideways scroll on a phone', await p.js('document.documentElement.scrollWidth <= innerWidth'))
+}
+
+async function served() {
+  const events = [], hub = await startHub({ pages: { '/': `${root}/out/fake/heme.html` }, say: e => events.push(e) })
+  const other = await startHub({ say: e => events.push(e) }) // another origin
+  const home = `http://heme.test:${hub.port}/`, web = `http://heme.test:${other.port}`, ctx = await context()
+  const frames = f => events.filter(e => e.frame && f(e))
+  let p = await openPage(ctx, home + '#secret-code')
+  check('a page from a hub has no secure context, like at home', await p.js('isSecureContext') === false)
+  await p.log('^join'); let out = await p.kept()
+  check('the kernel gets its seed, zone, hub and invitation, in order', (out.match(/^(boot|seed|zone|hub|load|join)\b/gm) ?? []).join() === 'boot,seed,zone,hub,load,join', out)
+  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=2 /.test(out), out)
+  check('the invitation arrives whole', out.includes(`\njoin ${home}#secret-code\n`), out)
+  const history = (await p.send('Page.getNavigationHistory')).result.entries.map(e => e.url)
+  check('and leaves the address and the history', await p.js('location.href') === home && !history.some(u => u.includes('secret')), history)
+  await p.js(`location.hash = 'second'`); check('an invitation opened in the same tab counts too', (await p.log('^join .*#second')).length === 1 && await p.js('location.hash') === '')
+
+  // Pointer, wheel, paste.
+  const cell = await p.js(`(() => { const r = document.getElementById('c').getBoundingClientRect(); return [r.left, r.top] })()`), at = (x, y) => ({ x: cell[0] + x * 10 + 5, y: cell[1] + y * 20 + 10 })
+  const mouse = (type, x, y, more = {}) => p.send('Input.dispatchMouseEvent', { type, ...at(x, y), button: 'left', buttons: 1, clickCount: 1, ...more })
+  await mouse('mousePressed', 4, 6); await mouse('mouseMoved', 5, 6); await mouse('mouseMoved', 5, 6); await mouse('mouseMoved', 9, 8); await mouse('mouseReleased', 9, 8, { buttons: 0 }); await mouse('mouseMoved', 20, 20, { buttons: 0 })
+  const moves = async n => (await p.log('^pointer .*$', n)).map(m => m[0]).join()
+  check('a drag is down, moves, up', await moves(4) === 'pointer 0 4 6,pointer 1 5 6,pointer 1 9 8,pointer 2 9 8', await moves(4))
+  await p.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at(5, 5), deltaX: 0, deltaY: -120 }); await p.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at(5, 5), deltaX: 0, deltaY: 120 }); await p.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at(5, 5), deltaX: 0, deltaY: 100 })
+  const wheel = (await p.log('^key 6554[34] 0$', 3)).map(m => m[0].slice(4, 9)).join(); check('the wheel turns pages', wheel === '65543,65544,65544', wheel)
+  let had = (await p.kept()).length
+  await p.js(`(() => { const d = new DataTransfer(); d.setData('text/plain', 'a\\r\\nb\\tc\\u0003é\\n'); dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, cancelable: true })) })()`)
+  await p.log('^key 233 '); const pasted = (await p.kept()).slice(had).match(/^key \d+/gm).map(k => k.slice(4)).join()
+  check('pasted text is only text', pasted === '97,13,98,32,32,99,233', pasted); await p.order('')
+
+  // The hub.
+  await p.order(`dial heme.test:${hub.port}`)
+  check('dials the hub', (await p.log('^linked 1')).length === 1 && events.some(e => e.kind === 'ws'), events)
+  check("the first frame is the kernel's", await until(() => frames(e => e.text === 'HEME1' + 'r'.repeat(32)).length === 1))
+  await p.order('send hello hub'); check('frames go out', await until(() => frames(e => e.text === 'hello hub').length))
+  hub.send(pattern(65536)); check('the largest frame comes in whole', (await p.log('^in size=65536 sum=(\\d+)'))[0]?.[1] === String(sum(pattern(65536))))
+  await p.order('burst 60 65536'); await until(() => frames(e => e.size === 65536).length === 60)
+  const sums = frames(e => e.size === 65536).map(e => e.sum); check('4 MB go out whole and in order', sums.length === 60 && sums[59] === sum(pattern(65536, 59)), sums.length)
+  hub.cut(); const links = (await p.log('^linked ([01])', 3)).map(m => m[1]).join(); check('a cut is noticed and mended', links === '1,0,1', links)
+  await p.order('trap'); check('a restarted kernel is connected again', (await p.log('^load .*crashed=1\\n(?:.*\\n)*?linked 1')).length === 1 && await p.js('heme.restarts') === 1, await p.kept())
+  const seeds = (await p.log('^seed size=32 sum=(\\d+)', 2)).map(m => m[1]); check('and gets a new seed', seeds.length === 2 && seeds[0] !== seeds[1], seeds)
+  await p.order('dial '); let down = (await p.log('^linked 0', 2)).length; await sleep(700); check('an empty address hangs up and stays so', down === 2 && events.filter(e => e.open).length === events.filter(e => e.close).length, events.slice(-4))
+  hub.refuse(true); await p.order(`dial heme.test:${hub.port}`); await sleep(300); hub.refuse(false); check('keeps trying a hub that is not there yet', (await p.log('^linked 1', 4)).length === 4)
+  await p.order('dial nonsense/x'); check('says what is not an address', (await p.log('^note .*not HOST:PORT')).length === 1)
+
+  // The web. Numbers go on after the crash from 1.
+  const net = async (address, n) => { await p.order('get ' + address); return (await p.log(`^net ${n} (\\d+) size=(\\d+) (.*)`))[0]?.slice(1).join(' ') ?? 'nothing' }
+  let a = await net(`${web}/hello`, 1); check('reads a page', a === '200 18 {"hello": "world"}', a)
+  a = await net(`${web}/teapot`, 2); check('other answers keep their status', a === '418 15 short~and stout', a)
+  a = await net(`${web}/moved`, 3); check('a redirect is refused, in words', /^0 .*sends readers on/.test(a) && !events.some(e => e.http?.includes('after-redirect')), a)
+  a = await net(`${web}/closed`, 4); check('a page that refuses others is explained', /^0 .*did not let Heme read heme.test/.test(a), a)
+  a = await net(`${web}/big`, 5); check('a big answer is refused', /^0 .*larger than 256 KB/.test(a), a)
+  a = await net(`${web}/full`, 6); check('256 KB is allowed', a.startsWith('200 262144 x'), a)
+  a = await net('file:///etc/passwd', 7); check('only web addresses', /^0 .*not a web address/.test(a), a)
+  const sent = events.filter(e => e.http?.startsWith('/hello') || e.http === '/full').map(e => e.headers); check('no cookies, no referrer', sent.length === 2 && sent.every(h => !h.cookie && !h.referer), sent)
+  const slow = p.order(`get ${web}/slow`).then(async () => { const t = Date.now(); const m = await p.log('^net 8 0 .*within 15 seconds', 1, 20000); return m.length === 1 && Date.now() - t > 14000 })
+
+  // A second tab, in the meantime.
+  const q = await openPage(ctx, home); await until(q.notice)
+  check('a second tab says so and leaves the ledger alone', /already open in another tab/.test(await q.notice()) && !(await p.notice()) && (await p.kept()).match(/^load /gm).length === 2, await q.notice()); await q.shot('second-tab')
+  await sleep(1500); had = (await p.kept()).length; await p.order('while hidden'); check('the first tab goes on in the background', await p.js('document.hidden') && await until(async () => (await p.kept()).length > had, 3000))
+  check('gives up after 15 seconds', await slow)
+  await q.js(`document.getElementById('here').click()`)
+  check('the second can take over', await until(async () => /moved to another tab/.test(await p.notice()) && !(await q.notice()))); await q.log('^load ', 3); out = await q.kept()
+  check('and has all of it', out.match(/^load /gm).length === 3 && out.includes('cmd while hidden') && out.includes('cmd dial nonsense'), out.slice(-300))
+  had = out.length; await p.js(`heme.key(90)`); await q.order('mine'); await q.log('^cmd mine'); check('the first writes nothing more', !/^key 90 /m.test((await q.kept()).slice(had)))
+  await q.reload(); check('a reload starts at once', !(await q.notice()) && (await q.log('^load ', 4, 400)).length === 4)
+
+  // On a phone, and as an app.
+  await q.view(390, 844, 3, true); await q.reload(); await q.shot('phone-bar')
+  const keys = await q.js(`[...document.querySelectorAll('#keys button')].map(b => b.textContent).join()`); check('the key bar', keys.startsWith('open,keep,drop,next,rewind,esc,↑,↓,←,→,⏎') && keys.endsWith('full screen'), keys)
+  had = (await q.kept()).length; const spot = JSON.parse(await q.js(`(() => { const r = document.querySelectorAll('#keys button')[1].getBoundingClientRect(); return JSON.stringify([r.x + 9, r.y + 9]) })()`))
+  const touch = (type, x, y) => q.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+  await touch('touchStart', ...spot); for (let i = 1; i < 6; i++) await touch('touchMove', spot[0] - i * 12, spot[1]); await touch('touchEnd'); await sleep(200)
+  check('sliding the bar presses nothing', !/^key /m.test((await q.kept()).slice(had)))
+  await q.js(`document.getElementById('keys').scrollLeft = 0`); await sleep(100); await q.tap(...spot); check('a tap on it does', (await q.log('^key 121 0')).length >= 1)
+  had = (await q.kept()).length; await touch('touchStart', 100, 500); for (let i = 1; i < 6; i++) await touch('touchMove', 100, 500 - i * 40); await touch('touchEnd'); await sleep(200)
+  const drag = (await q.kept()).slice(had).match(/^pointer \d/gm)?.join('').replace(/pointer /g, ''); check('a finger drags, and the page stays put', /^01+2$/.test(drag) && await q.js('scrollY + document.documentElement.scrollTop') === 0, drag)
+  await q.js(`[...document.querySelectorAll('#keys button')].at(-1).click()`); check('full screen works over plain http', await until(() => q.js('!!document.fullscreenElement')))
+  check('over plain http nothing keeps the screen awake', await q.js(`'wakeLock' in navigator`) === false)
+  await hubless(home.replace('heme.test', 'localhost'))
+  hub.close(); other.close()
+}
+// The things that need a secure context: https, or this machine.
+async function hubless(local) {
+  const p = await openPage(await context(), local)
+  await p.send('Browser.grantPermissions', { permissions: ['wakeLockScreen'] })
+  const m = (await p.send('Page.getAppManifest')).result, seen = m.data ? JSON.parse(m.data) : {}
+  check('Chrome reads the manifest', !m.errors.length && seen.start_url === local && seen.icons[0].src.startsWith('data:image/png'), m.errors)
+  const why = (await p.send('Page.getInstallabilityErrors')).result.installabilityErrors.map(e => e.errorId).filter(e => e !== 'in-incognito'); check('Chrome would install it', why.length === 0, why)
+  check('the screen can be kept awake', await until(() => p.js(`awake !== null && typeof awake === 'object' && !awake.released`)), await p.js('String(awake)'))
+}
+
+for (const [i, r] of (await Promise.allSettled([real(), served()])).entries()) if (r.status === 'rejected') check(['real', 'served'][i], false, r.reason.stack)
+check('no page errors', errors.length === 0, errors.join('\n'))
 ws.close(); chrome.kill(); await sleep(300); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); console.log('failed:', bad); process.exit(bad ? 1 : 0)

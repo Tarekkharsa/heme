@@ -206,6 +206,23 @@ bool kernel_net_in(kernel_t* k, uint32_t id, uint32_t status, const void* body, 
   w2c_heme_blood_free(&inst, p, len < 16 ? 16 : len);
   return true;
 }
+bool kernel_play_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_play_out(&inst, k->h, k->buf, k->buf_cap); return true; }
+bool kernel_job_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_job_out(&inst, k->h, k->buf, k->buf_cap); return true; }
+bool kernel_unlocked(kernel_t* k, uint32_t ok) { GUARD(k); w2c_heme_heme_unlocked(&inst, k->h, ok); return true; }
+bool kernel_hear(kernel_t* k, const void* pcm, uint32_t len) {
+  GUARD(k);
+  uint32_t p = give(pcm, len);
+  w2c_heme_heme_hear(&inst, k->h, p, len);
+  w2c_heme_blood_free(&inst, p, len < 16 ? 16 : len);
+  return true;
+}
+bool kernel_job_in(kernel_t* k, uint32_t id, uint32_t status, const void* body, uint32_t len) {
+  GUARD(k);
+  uint32_t p = give(body, len);
+  w2c_heme_heme_job_in(&inst, k->h, id, status, p, len);
+  w2c_heme_blood_free(&inst, p, len < 16 ? 16 : len);
+  return true;
+}
 bool kernel_hopeless(kernel_t* k, uint64_t now) {
   if (now - k->restart_at > 10000) k->burst = 0;
   k->restart_at = now;
