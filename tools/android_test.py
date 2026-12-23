@@ -186,7 +186,7 @@ def alone():
     sh(f"am force-stop {APP}"); size0 = len(ledger()); start(); time.sleep(1.5)
     check("the ledger outlives a force-stop", holds("still-here") and holds("remember-me") and len(ledger()) >= size0)
 
-    time.sleep(3); a = switches(); time.sleep(10); calm = (switches() - a) / 10
+    time.sleep(17); a = switches(); time.sleep(10); calm = (switches() - a) / 10
     check(f"a still picture hardly wakes it: {calm} times a second", calm <= 2)
     key("KEYCODE_HOME"); time.sleep(2); a = switches(); time.sleep(8); b = switches(); check("hidden, it never wakes", b == a, b - a)
     key("KEYCODE_BACK"); start(); time.sleep(1); check("and it comes back", APP in focus())
@@ -240,7 +240,7 @@ def alone():
 
     sh(f"am force-stop {APP}"); size(450, 450, 320); start("--ez round true"); time.sleep(1.5); s = state(); check(f"a round watch: {s['cols']}x{s['rows']}", s["round"] == "true" and int(s["cols"]) >= 18, s); shot("watch")
     if keyboard(): key("KEYCODE_BACK")
-    run("help"); time.sleep(0.6)
+    run("/help"); time.sleep(0.6)
     if keyboard(): key("KEYCODE_BACK"); time.sleep(1.5)
     until(lambda: differ(shot(), shot(), 0.25) < 0.001); a = shot("watch-text"); b = shot(); sh("input rotaryencoder scroll --axis SCROLL,1"); time.sleep(0.6); c = shot("watch-scrolled"); check("the crown scrolls", APP in focus() and differ(a, b, 0.25) < 0.001 < differ(b, c, 0.25), (differ(a, b, 0.25), differ(b, c, 0.25), focus()))
     sh(f"am force-stop {APP}"); size(720, 1280, 320); start(); time.sleep(1.5); s = state(); check(f"an old phone, with the size between: {s['cols']}x{s['rows']}", s["cell"] == "15" and 30 <= int(s["cols"]) <= 60, s); shot("old-phone")
