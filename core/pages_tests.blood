@@ -1,0 +1,327 @@
+/// The page of a phone and the pages of a watch, as a finger meets them.
+namespace heme
+
+const PAGE_COUNT: str = "widget tally\nsize 20 8\nkeep n = 0\nshow\n  title \"Tally\"\n  big text(n)\n  row\n    button \"-\" -> less\n    button \"+\" -> more\non less\n  n = n - 1\non more\n  n = n + 1\n"
+const PAGE_LIST: str = "widget chores\nsize 20 8\nkeep said = \"\"\nshow\n  title \"Chores\"\n  input wish \"Something to do\" -> add\n  text said\non add(t)\n  said = t\n"
+
+fn page_desk(w: u64, h: u64) -> Desk {
+    let d = Desk.new(w, h, 1_790_000_000_000, "Android test")
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d.touched = true
+    d
+}
+
+fn page_put(mut d: Desk, name: str, src: str) {
+    d.store.write(d.time(), "you", "widgets/$name", src)
+    d.put_on(name)
+}
+
+fn page_named(name: str, src: str) -> str { renamed(src, false, name) }
+
+fn page_slide(mut d: Desk, x0: u64, y0: u64, x1: u64, y1: u64) {
+    d.point(0, x0, y0)
+    d.point(1, (x0 + x1) / 2, (y0 + y1) / 2)
+    d.point(1, x1, y1)
+    d.point(2, x1, y1)
+}
+
+fn page_tap(mut d: Desk, r: Rect) {
+    d.point(0, r.x + r.w / 2, r.y + r.h / 2)
+    d.point(2, r.x + r.w / 2, r.y + r.h / 2)
+}
+
+/// Where a word is on the screen, one cell large. The lowest one, since buttons are at the foot.
+fn page_word(d: Desk, word: str) -> Rect {
+    for up in 0..d.grid.h {
+        let y = d.grid.h - 1 - up
+        let line = ""
+        for x in 0..d.grid.w { line.push_scalar(d.grid.cells[y * d.grid.w + x].ch) }
+        if line.contains(word) {
+            let at = line.find(word) ?? 0
+            return Rect { x: columns(line[0..at]), y, w: 1, h: 1 }
+        }
+    }
+    Rect { x: 999, y: 999, w: 1, h: 1 }
+}
+
+test "the first thing has the whole width and two small ones share a row" {
+    let small = PageThing { name: "a", h: 8, slim: true }
+    let wide = PageThing { name: "b", h: 12, slim: false }
+    let s = flow([small.clone(), small.clone(), PageThing { h: 6, ..small.clone() }, wide.clone(), small.clone()], 41)
+    assert s.len() == 5 && s[0].r.w == 41 && s[1].r.w == 20 && s[2].r.x == 21 && s[1].r.y == s[2].r.y && s[1].r.h == s[2].r.h
+    // One that has nobody beside it is wide, and nothing covers anything.
+    assert s[3].r.w == 41 && s[4].r.w == 41
+    for i in 0..s.len() { for k in 0..i { assert !too_near(s[i].r, s[k].r, 0, 0) } }
+    assert flow([], 41).len() == 0 && flow([small.clone(), small.clone(), small.clone()], 33)[1].r.w == 33
+}
+
+test "what a finger carries lands between the others" {
+    let b = PageThing { name: "a", h: 10, slim: false }
+    let s = flow([b.clone(), b.clone()], 40)
+    assert landing(s, 40, 5, 0) == 0 && landing(s, 40, 5, 9) == 1 && landing(s, 40, 5, 99) == 2
+}
+
+test "a phone draws each thing as high as it is, and nothing over another" {
+    let d = page_desk(41, 43)
+    page_put(mut d, "one", page_named("one", PAGE_COUNT))
+    page_put(mut d, "two", page_named("two", PAGE_COUNT))
+    page_put(mut d, "chores", PAGE_LIST)
+    let _ = d.tick(1100)
+    let s = d.glass_places()
+    assert s.len() == 3 && s[0].name == "chores" && s[0].r.w == 41 && s[1].r.y == s[2].r.y && s[1].r.w == 20
+    for i in 0..s.len() { for k in 0..i { assert !too_near(s[i].r, s[k].r, 0, 0) } }
+    // The way to everything else is after the last of them.
+    let more = d.more_at() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
+    assert more.y > s[1].r.y + s[1].r.h - 1
+    page_tap(mut d, page_word(d, MORE))
+    assert d.over == .Launcher
+}
+
+test "the buttons of a widget on a phone are two rows high and hear a finger beside them" {
+    let d = page_desk(41, 43)
+    page_put(mut d, "tally", PAGE_COUNT)
+    let _ = d.tick(1100)
+    let at = page_word(d, "+")
+    for y in [at.y, at.y + 1, at.y + 2] { page_tap(mut d, Rect { y, ..at }) }
+    let _ = d.tick(1200)
+    let i = d.live_at("tally") ?? 99
+    assert d.glass.live[i].w.state().contains("3")
+}
+
+test "a finger moves a thing aside to change it or take it off" {
+    let d = page_desk(41, 43)
+    page_put(mut d, "tally", PAGE_COUNT)
+    let _ = d.tick(1100)
+    page_slide(mut d, 30, 4, 12, 4)
+    let _ = d.tick(1200)
+    let off = page_word(d, "take off")
+    assert off.x < 41 && page_word(d, "change").x < off.x
+    // The other way closes it again, and so does a tap beside it.
+    page_slide(mut d, 10, 4, 30, 4)
+    let _ = d.tick(1300)
+    assert page_word(d, "take off").x == 999 && d.on_glass("tally")
+    page_slide(mut d, 30, 4, 12, 4)
+    d.point(0, 2, 5)
+    d.point(2, 2, 5)
+    let _ = d.tick(1400)
+    assert page_word(d, "take off").x == 999 && d.on_glass("tally")
+    page_slide(mut d, 30, 4, 12, 4)
+    let _ = d.tick(1500)
+    assert d.takes_text(page_word(d, "change").x, page_word(d, "change").y) && !d.takes_text(off.x, off.y)
+    page_tap(mut d, off)
+    assert !d.on_glass("tally")
+}
+
+test "holding a thing carries it to another place on the page" {
+    let d = page_desk(41, 43)
+    for n in ["a", "b", "c"] { page_put(mut d, n, page_named(n, PAGE_LIST)) }
+    let _ = d.tick(1100)
+    assert d.glass.spots[0].name == "c"
+    d.point(0, 10, 3)
+    let _ = d.tick(1700)
+    d.point(1, 10, 16)
+    let _ = d.tick(1800)
+    // The others make room while it is still held.
+    assert d.glass_places()[0].name == "b"
+    d.point(2, 10, 16)
+    let _ = d.tick(1900)
+    assert d.glass.spots[0].name == "b" && d.glass.spots.len() == 3 && d.glass.press is .None
+}
+
+test "a scroll that wanders sideways stays a scroll" {
+    let d = page_desk(41, 30)
+    for n in ["a", "b", "c", "d"] { page_put(mut d, n, page_named(n, PAGE_LIST)) }
+    let _ = d.tick(1100)
+    d.point(0, 20, 20)
+    d.point(1, 20, 12)
+    d.point(1, 5, 12)
+    d.point(2, 5, 12)
+    assert d.glass.scroll > 0 && d.glass.aside.name == ""
+}
+
+test "the draft on a phone is answered with large buttons, for either hand" {
+    for left in [false, true] {
+        let d = page_desk(41, 43)
+        d.settle.comfort.left = left
+        assert d.propose(Made { path: "", source: PAGE_COUNT, say: "Counts. Press + each time, and it goes on for as long as you like to do it." }, "", "count") == ""
+        let _ = d.tick(1100)
+        let shape = d.draft_shape()
+        let all = d.draft_choices(shape)
+        assert all.len() == 3
+        for (_, word, r) in all { assert r.h == 3 && r.w >= 8 && r.x + r.w <= 41 && page_word(d, word).y == r.y + 1 + d.glass_area().y }
+        // What is said about it doesn't cover them.
+        assert shape.r.y + shape.r.h < d.glass_area().h
+        for (key, _, r) in all { if key == 'y' {
+            assert (r.x < 20) == left
+            page_tap(mut d, Rect { y: r.y + d.glass_area().y, ..r })
+        } }
+        assert d.on_glass("tally") && d.glass.draft is .None
+    }
+}
+
+test "rights are read to the end before a phone or a watch keeps anything" {
+    for (w, h) in [(41u64, 43u64), (20, 10), (16, 8)] {
+        let d = page_desk(w, h)
+        let src = "widget news\nneeds net example.com\nneeds net example.org\nneeds net example.net\nneeds read notes/\nshow\n  text \"news\"\n"
+        assert d.propose(Made { path: "", source: src, say: "" }, "", "news") == ""
+        let _ = d.tick(1100)
+        let shape = d.draft_shape()
+        assert shape.room > 0 && shape.rows.len() >= 4
+        let turns: u64 = 0
+        while d.is_draft("news") && turns < 40 {
+            let more = d.unread(d.draft_shape())
+            for (key, word, r) in d.draft_choices(d.draft_shape()) { if key == 'y' {
+                assert (word == "keep") == !more
+                page_tap(mut d, Rect { y: r.y + d.glass_area().y, ..r })
+                break
+            } }
+            assert more == d.is_draft("news")
+            turns += 1
+        }
+        assert d.has_widget("news")
+    }
+}
+
+test "typing on a phone turns talk into the button that sends" {
+    let d = page_desk(41, 43)
+    for c in "a clock".chars() { d.key(c, 0) }
+    let _ = d.tick(1100)
+    let at = page_word(d, "make")
+    assert at.x > 28 && at.y == 41 && !d.takes_text(at.x, at.y) && d.takes_text(4, 41)
+    let s = screen_text(d)
+    assert !s.contains("Enter") && !s.contains("Tab") && !s.contains("Esc")
+    page_tap(mut d, at)
+    assert d.glass.draft is .Some(_)
+}
+
+test "nothing on a phone or a watch names a key" {
+    for (w, h) in [(41u64, 43u64), (33, 32), (20, 10)] {
+        let d = page_desk(w, h)
+        page_put(mut d, "tally", PAGE_COUNT)
+        for typed_ in [false, true] {
+            if typed_ { for c in "a clock".chars() { d.key(c, 0) } }
+            let _ = d.tick(d.now + 100)
+            let s = screen_text(d)
+            for bad in ["F1", "F2", "Alt", "Esc", "Tab ", "Enter", "Ctrl"] { assert !s.contains(bad) }
+        }
+        d.glass.line = ""
+        d.launch()
+        let _ = d.tick(d.now + 100)
+        let s = screen_text(d)
+        for bad in ["Alt", "ledger", "agent", "terminal", "monitor"] { assert !s.contains(bad) }
+    }
+}
+
+test "everything opens and closes by finger" {
+    let d = page_desk(41, 43)
+    let _ = d.tick(1100)
+    page_tap(mut d, page_word(d, MORE))
+    let _ = d.tick(1200)
+    page_tap(mut d, page_word(d, "close"))
+    assert d.over == .None
+    // From the foot of the page up is the same list, and a tap on a line opens it.
+    page_slide(mut d, 10, 41, 10, 25)
+    assert d.over == .Launcher
+    let _ = d.tick(1300)
+    page_tap(mut d, page_word(d, "what happened"))
+    let _ = d.tick(1400)
+    assert d.space != 0
+    page_tap(mut d, page_word(d, "back"))
+    assert d.space == 0
+    d.action("rewind")
+    let _ = d.tick(1500)
+    let was = d.pick
+    page_tap(mut d, page_word(d, "older"))
+    assert d.over == .Rewind && d.pick >= was
+    page_tap(mut d, page_word(d, "stay"))
+    assert d.over == .None
+    // My devices, whose circle was once started with a key only.
+    d.hub = "10.0.0.1:7000"
+    d.set_seed(seed_of(3))
+    d.action("circle")
+    let _ = d.tick(1600)
+    page_tap(mut d, page_word(d, "start one here"))
+    assert d.link.in_circle() && d.over == .Circle
+}
+
+test "a line to type on opens the keyboard, and nothing else does" {
+    let d = page_desk(41, 43)
+    page_put(mut d, "chores", PAGE_LIST)
+    page_put(mut d, "tally", PAGE_COUNT)
+    let _ = d.tick(1100)
+    let line = page_word(d, "Something to do")
+    let plus = page_word(d, "+")
+    assert d.takes_text(line.x, line.y) && !d.takes_text(plus.x, plus.y) && !d.takes_text(5, 37)
+    let w = page_desk(20, 10)
+    page_put(mut w, "tally", PAGE_COUNT)
+    let _ = w.tick(1100)
+    // The buttons of a watch are at its foot, where the prompt of its last page is.
+    assert !w.takes_text(5, 9)
+    w.focus_on("")
+    assert w.takes_text(5, 9)
+}
+
+test "a watch has one thing in its middle, a short notice, and two halves to answer with" {
+    let d = page_desk(20, 10)
+    assert d.propose(Made { path: "", source: PAGE_COUNT, say: "" }, "", "count") == ""
+    let _ = d.tick(1100)
+    let all = d.draft_choices(d.draft_shape())
+    assert all.len() == 2 && all[0].2.w + all[1].2.w == 20 && all[0].2.h == 3
+    page_tap(mut d, Rect { y: all[1].2.y + 1, ..all[1].2 })
+    let _ = d.tick(1200)
+    assert d.has_widget("tally") && page_word(d, "kept tally").y == 0 && page_word(d, "undo").x == 999 && page_word(d, "Tally").y > 0
+    page_tap(mut d, page_word(d, "+"))
+    assert d.glass.live[0].w.state().contains("1")
+    let _ = d.tick(20_000)
+    assert page_word(d, "kept").x == 999
+}
+
+test "a short notice is one sentence in at most two rows" {
+    assert short_note("kept clock. Say undo to take it back.", 20) == ["kept clock"]
+    assert short_note("asking...", 20) == ["asking..."]
+    let long = short_note("a very long sentence that no watch could ever show in only two rows", 16)
+    assert long.len() == 2 && long[1].ends_with("…") && columns(long[1]) <= 16
+}
+
+test "the talk page of a watch turns like the others, and a finger that stays talks" {
+    let d = page_desk(20, 10)
+    d.powers = d.powers | FAR_MIC
+    page_put(mut d, "tally", PAGE_COUNT)
+    d.focus_on("")
+    let _ = d.tick(1100)
+    assert d.voice_rests() && page_word(d, MORE).y >= 8
+    page_slide(mut d, 4, 4, 16, 4)
+    assert d.glass.focus == "tally" && !d.far.holding
+    d.focus_on("")
+    let _ = d.tick(1200)
+    d.point(0, 10, 4)
+    let _ = d.tick(1400)
+    assert d.far.holding
+    d.point(2, 10, 4)
+    assert !d.far.holding
+}
+
+test "a round watch has a row more for its dots, inside the glass" {
+    for (w, h) in [(22u64, 11u64), (24, 12), (28, 14)] {
+        let r = round_place(w, h)
+        assert r.y + r.h <= h && r.x + r.w <= w && r.h >= round_box(w, h).h
+        // The dots are in the middle of the first row, where the circle is wide enough for eight of them.
+        assert in_circle_of(w / 2 - 4, r.y, w, h)
+    }
+}
+
+test "a page drawn piece by piece is the page drawn at once" {
+    for (w, h) in [(41u64, 43u64), (20, 10)] {
+        let d = page_desk(w, h)
+        page_put(mut d, "chores", PAGE_LIST)
+        page_put(mut d, "tally", PAGE_COUNT)
+        let _ = d.tick(1100)
+        page_slide(mut d, 15, h / 2, 6, h / 2)
+        let _ = d.tick(1200)
+        let one = d.grid.cells.clone()
+        d.stale = true
+        let _ = d.tick(1300)
+        assert one == d.grid.cells
+    }
+}

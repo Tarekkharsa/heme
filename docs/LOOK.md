@@ -73,8 +73,10 @@ manner follow it; the drawing is ours.
 
 One kernel, but not one layout made smaller:
 
-- **Watch:** one thing at a glance that fills the screen, or the cell and *hold to talk*.
-- **Phone:** one flowing page, with the prompt and the voice under the thumb.
+- **Watch:** one thing at a glance that fills the screen, or the cell and *hold to talk*. Large figures are centred, what is
+  pressed is two or three rows high, and a notice is one sentence where the dots are. A new thing is answered with two halves.
+- **Phone:** one flowing page (`core/pages.blood`), with the prompt and the voice under the thumb. What came last is on top and
+  largest. Two small things after it stand side by side. Each is as high as what it shows, whatever size its file asks for.
 - **Computer:** on an empty screen the prompt stands in the middle. Later it is a wide canvas, with the prompt at the foot.
 - **Terminal:** the same cells, with frames.
 
@@ -83,3 +85,19 @@ What nobody uses just now stands open on the ground, without a box. An edge show
 A wish **forms while it is typed** (`Desk.form`): what this device can make by itself is shown at once, before Enter. It has no
 rights, is not in the ledger, and can't be pressed. The dim rest of the line is what Tab would add, and the last row says what
 Enter would do.
+
+### With a finger only
+
+Whoever has a phone or a watch needs no key and no command, and is never shown the name of one:
+
+| Finger | Phone | Watch |
+| --- | --- | --- |
+| tap | presses; the row beside a button counts too | the same |
+| sideways | moves a thing aside: *change* and *take off* | the next page |
+| hold | picks a thing up to put it elsewhere, or opens its menu when it is let go | opens its menu; on the talk page it listens |
+| up from the foot | everything that can be opened, also under *more things* | the talk page, then *more things* |
+| *back*, *close* | at the foot of a tool, at the top of the list | sideways |
+
+The lists use the words of somebody who never used a computer (`page_tools`, `page_name`): *what happened here* and not
+ledger. A widget is told where it stands by `Stage`, and `stage_paint` draws what is different there. When a phone's text is
+set larger there are fewer columns: buttons go below each other and pairs become single things.

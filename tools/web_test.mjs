@@ -172,6 +172,9 @@ async function served() {
 
   // On a phone, and as an app.
   await q.view(390, 844, 3, true); await q.reload(); await q.shot('phone-bar')
+  // The keys are there only beside the phone's own keyboard, and only in a tool. The fake kernel has no tools.
+  const bar = () => q.js(`getComputedStyle(document.querySelector('#keys button')).display !== 'none' && document.getElementById('keys').offsetHeight > 0`); check('a phone at rest shows no keys', !await bar())
+  await q.js(`typing.focus(); document.body.classList.add('tool')`); check('in a tool they come with the keyboard', await bar())
   const keys = await q.js(`[...document.querySelectorAll('#keys button')].map(b => b.textContent).join()`); check('the key bar', keys.startsWith('open,keep,drop,next,rewind,esc,↑,↓,←,→,⏎') && keys.endsWith('full screen'), keys)
   had = (await q.kept()).length; const spot = JSON.parse(await q.js(`(() => { const r = document.querySelectorAll('#keys button')[1].getBoundingClientRect(); return JSON.stringify([r.x + 9, r.y + 9]) })()`))
   const touch = (type, x, y) => q.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })

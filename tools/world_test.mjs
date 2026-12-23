@@ -67,7 +67,7 @@ try {
   // Bare metal, started with the same invitation on its disk.
   const vm = spawn('python3', [`${root}/tools/vm.py`, '--patience=100', '--net', `--join=${link.replace('127.0.0.1', '10.0.2.2')}`, 'x64', shots, 'serial=HEME desktop up', 'wait=45', 'shot=world-metal', 'type=off\n', 'off'], { stdio: ['ignore', 'pipe', 'pipe'] })
   let metal = ''; vm.stdout.on('data', d => metal += d); vm.stderr.on('data', d => metal += d); const ended = new Promise(r => vm.on('exit', r))
-  await type('a shopping list with milk and eggs\n'); await phoneShows(/not kept yet/); await shot('phone-draft'); await tap(/y keep/)
+  await type('a shopping list with milk and eggs\n'); await phoneShows(/not kept yet/); await shot('phone-draft'); await tap(/\bkeep\b/)
   check('a widget made on the phone', await phoneShows(/kept|─ .* ×/), await phone())
   await pcLine('hands on'); await sleep(1500); await type('use desk\n')
   const a = (await phoneShows(/\b\d{3} ?\d{3}\b/))?.[0], b = (await pcShows(/\b\d{3} ?\d{3}\b/))?.[0]; check('the same six digits on both', a && a === b, `${a} ${b}\n${await phone()}`)

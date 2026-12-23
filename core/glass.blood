@@ -299,7 +299,7 @@ const MODEL_WAIT: u64 = 180_000
 const WAITS: str = "waits for you to keep it"
 
 @derive(Copy, Eq)
-pub enum Grab { Nothing, Move, Size, Scroll }
+pub enum Grab { Nothing, Move, Size, Scroll, Slide }
 
 pub struct Press { x: u64, y: u64, nx: u64, ny: u64, moved: bool, grab: Grab, name: str, r: Rect, scroll: u64, at: u64, long: bool }
 
@@ -338,6 +338,8 @@ pub struct Glass {
     /// What Enter would make of the line, shown while it is typed, and the line this was worked out for.
     forming: Option<Forming>, formed: str
     press: Option<Press>
+    /// What a finger moved aside on a phone, to see what can be done with it.
+    aside: Aside
     /// The widget whose menu is open, where, and whether it lists places to move to.
     menu: str, menu_x: u64, menu_y: u64, menu_moves: bool
     jobs: Vec<Job>, ready: Vec<Ready>, next: u64
@@ -350,7 +352,7 @@ pub struct Glass {
 pub fn Glass.new() -> Glass {
     Glass {
         live: [], plugins: [], broken: [], spots: [], synced: 0, layout_at: 0, focus: "", scroll: 0, last: "", saying: .None
-        back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, forming: .None, formed: "", press: .None, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
+        back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, forming: .None, formed: "", press: .None, aside: Aside { name: "", by: 0 }, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         moving: .None, steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
     }
@@ -620,7 +622,7 @@ pub fn Desk.tiny(d: Desk) -> bool { is_tiny(d.grid.w, d.grid.h) }
 /// Used by fingers only, as far as anyone can tell.
 pub fn Desk.by_finger(d: Desk) -> bool { d.touched && !d.keyed }
 
-pub fn Desk.glass_area(d: Desk) -> Rect { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, if d.tiny() { 1 } else { 4 }) } }
+pub fn Desk.glass_area(d: Desk) -> Rect { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, if d.tiny() { 1 } else if d.narrow() { 5 } else { 4 }) } }
 
 pub fn Desk.narrow(d: Desk) -> bool { d.grid.w < WIDE || d.tiny() }
 
@@ -636,7 +638,7 @@ pub fn Desk.glass_places(d: Desk) -> Vec<Spot> {
         for s in mut here { s.r = Rect { x: 0, y: 0, w: a.w, h: a.h } }
         return here
     }
-    if d.narrow() { stack(here, a.w, a.h) } else { fit(here, a.w, a.h) }
+    if d.narrow() { d.page_spots(here) } else { fit(here, a.w, a.h) }
 }
 
 /// The places a widget must keep clear of. On a narrow screen that is the wide layout, which is
@@ -694,6 +696,7 @@ pub fn Desk.put_on(mut d: Desk, name: str) {
         let (w, h) = if d.live_at(name) is .Some(i) { wanted(d.glass.live[i].w) } else { (40u64, 6u64) }
         let r = free_spot(d.others_of(name), w, h, larger(a.w, WIDE), larger(a.h, 20))
         d.set_spot(name, r)
+        d.to_front(name)
         d.put_layout("you", "put $name on the glass")
     }
     d.focus_on(name)
@@ -806,6 +809,7 @@ pub fn Desk.focus_step(mut d: Desk, step: u64) {
 pub fn Desk.clamp_scroll(mut d: Desk) {
     let tall: u64 = 0
     if d.narrow() && !d.tiny() { for s in d.glass_places() { tall = larger(tall, s.r.y + s.r.h) } }
+    if d.paged() && tall > 0 { tall += MORE_ROWS }
     d.glass.scroll = smaller(d.glass.scroll, less(tall, d.glass_area().h))
 }
 
@@ -923,25 +927,24 @@ pub fn Desk.draft_rows(d: Desk, w: u64) -> Vec<Line> {
 }
 
 /// How a draft is laid out, in glass cells: its picture, then its rights, then what can be done
-/// with it. `x` and `y` are where the inside begins and `w` is how wide it is.
-pub struct DraftShape { r: Rect, x: u64, y: u64, w: u64, pic: u64, room: u64, rows: Vec<Line> }
+/// with it. `x` and `y` are where the inside begins and `w` is how wide it is. The picture may be drawn higher than
+/// the `pic` rows that are seen of it.
+pub struct DraftShape { r: Rect, x: u64, y: u64, w: u64, pic: u64, full: u64, room: u64, rows: Vec<Line> }
 
 pub fn Desk.draft_shape(d: Desk) -> DraftShape {
     let a = d.glass_area()
     let none = Rect { x: 0, y: 0, w: 0, h: 0 }
-    let .Some(m) = d.glass.draft else { return DraftShape { r: none, x: 0, y: 0, w: 0, pic: 0, room: 0, rows: [] } }
-    if d.tiny() {
-        let rows = d.draft_rows(a.w)
-        let room = rights_room(rows.len(), less(a.h, 1))
-        return DraftShape { r: Rect { x: 0, y: 0, w: a.w, h: a.h }, x: 0, y: 0, w: a.w, pic: less(a.h, room + 1), room, rows: move rows }
-    }
+    let .Some(m) = d.glass.draft else { return DraftShape { r: none, x: 0, y: 0, w: 0, pic: 0, full: 0, room: 0, rows: [] } }
+    if d.tiny() { return d.watch_shape() }
+    if d.paged() { return d.sheet_shape() }
     let (ww, hh) = wanted(m.live.w)
-    let w = if d.narrow() { a.w } else { smaller(larger(ww, 40), a.w) }
+    let w = smaller(larger(ww, 40), a.w)
     let rows = d.draft_rows(less(w, 4))
     let h = smaller(hh + rows.len() + 2, a.h)
-    let r = if d.narrow() { Rect { x: 0, y: 0, w, h } } else { clamp_in(Rect { x: m.x, y: m.y, w, h }, a.w, a.h) }
+    let r = clamp_in(Rect { x: m.x, y: m.y, w, h }, a.w, a.h)
     let room = rights_room(rows.len(), less(h, 4))
-    DraftShape { r, x: r.x + 2, y: r.y + 1, w: less(w, 4), pic: less(h, room + 4), room, rows: move rows }
+    let pic = less(h, room + 4)
+    DraftShape { r, x: r.x + 2, y: r.y + 1, w: less(w, 4), pic, full: pic, room, rows: move rows }
 }
 
 /// How many of `room` rows go to a draft's rights. The picture gives way first.
@@ -962,7 +965,8 @@ pub fn Desk.keep_draft(mut d: Desk) {
     let room = shape.room
     let taken = std.mem.replace(mut d.glass.draft, .None)
     let .Some(m) = move taken else { return }
-    if room == 0 || (m.page + 1) * room < rows {
+    // A watch that has no rows says that it asks for nothing.
+    if rows > 0 && (room == 0 || (m.page + 1) * room < rows) {
         if room > 0 { m.page += 1 }
         d.glass.draft = .Some(move m)
         d.say(if room == 0 { "Make the window bigger to see what it may do." } else { "There is more it may do. Read on, then keep it." })
@@ -985,6 +989,7 @@ pub fn Desk.keep_draft(mut d: Desk) {
             let (w, h) = wanted(m.live.w)
             let at = if d.narrow() { free_spot(d.others_of(name), w, h, WIDE, larger(a.h, 20)) } else { settle(d.others_of(name), Rect { x: r.x, y: r.y, w, h }, a.w, a.h) }
             d.set_spot(name, at)
+            d.to_front(name)
             d.put_layout("agent", m.words)
         }
     }
@@ -1053,6 +1058,7 @@ pub fn Desk.prompt_at(d: Desk) -> Rect {
         let w = smaller(d.grid.w - 4, 72)
         return Rect { x: (d.grid.w - w) / 2, y, w, h: 1 }
     }
+    if d.paged() { return d.thumb_line() }
     Rect { x: 2, y: less(d.grid.h, 2), w: less(d.grid.w, 4), h: 1 }
 }
 
@@ -1768,6 +1774,7 @@ fn Desk.glass_tick(mut d: Desk) {
     d.long_press()
     if d.now < d.glass.ticked + 100 { return }
     d.glass.ticked = d.now
+    d.page_pull()
     d.stir()
     let env = d.env()
     for k in 0..d.glass.spots.len() {
@@ -2373,6 +2380,7 @@ fn Desk.glass_drag(mut d: Desk, p: Press) {
         d.glass.scroll = less(p.scroll + p.y, p.ny)
         d.clamp_scroll()
     }
+    if p.grab == .Slide { d.slide_drag(p) }
 }
 
 fn Desk.glass_drop(mut d: Desk, p: Press) {
@@ -2395,7 +2403,11 @@ fn Desk.glass_drop(mut d: Desk, p: Press) {
         if p.grab == .Move { d.move_draft(to.x, to.y) }
         return
     }
-    if d.narrow() || !(p.grab is .Move | .Size) || !d.on_glass(p.name) { return }
+    if d.narrow() {
+        d.page_drop(p)
+        return
+    }
+    if !(p.grab is .Move | .Size) || !d.on_glass(p.name) { return }
     let others = d.others_of(p.name)
     let r = if p.grab == .Move { settle(others, to, a.w, a.h) } else { stretch(others, p.r, to.w, to.h, a.w, a.h) }
     d.set_spot(p.name, r)
@@ -2410,12 +2422,12 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
         d.tiny_tap(x, y)
         return
     }
-    if d.settle_tap(x, y) { return }
+    if d.thumb_tap(x, y) || d.slide_tap(x, y) || d.settle_tap(x, y) { return }
     if y >= a.y + a.h {
         // The prompt gets the keyboard back, with the cursor where it was touched.
         d.glass.focus = ""
         let p = d.prompt_at()
-        if y == p.y { d.glass.back = prompt_tap(p.x, p.w, "› ", d.glass.line, d.glass.back, x) }
+        if y == p.y || d.paged() { d.glass.back = prompt_tap(p.x, p.w, "› ", d.glass.line, d.glass.back, x) }
         return
     }
     if d.front() is .Some(_) {
@@ -2437,7 +2449,7 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
     }
     let gy = y - a.y + d.glass.scroll
     if d.widget_under(gx, gy) is .Some(s) {
-        if on_close(s.r, gx, gy) {
+        if !d.narrow() && on_close(s.r, gx, gy) {
             d.take_off(s.name)
             return
         }
@@ -2448,6 +2460,8 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
             return
         }
         let q = inner(s.r)
+        // Under a finger the last row of a button reaches into the edge below it.
+        if d.paged() && gy == q.y + q.h { gy -= 1 }
         if inside(q, gx, gy) {
             let engine = if d.live_at(s.name) is .Some(i) { d.glass.live[i].w.runs != "" } else { false }
             // The first tap on a game only chooses it.
@@ -2456,9 +2470,13 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
         return
     }
     d.glass.focus = ""
+    if d.more_at() is .Some(r) { if inside(r, gx, gy) {
+        d.launch()
+        return
+    } }
     for (text, r) in d.ideas() {
         if inside(Rect { x: less(r.x, 2), w: r.w + 4, ..r }, x, y) {
-            d.submit(text)
+            if text == MORE { d.launch() } else { d.submit(text) }
             return
         }
     }
@@ -2466,11 +2484,15 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
 
 /// A tap inside the draft, in glass cells: on its picture, or on what to do with it.
 fn Desk.draft_tap(mut d: Desk, shape: DraftShape, gx: u64, gy: u64) {
+    if d.narrow() {
+        d.choice_tap(shape, gx, gy)
+        return
+    }
     if gx < shape.x || gx >= shape.x + shape.w || gy < shape.y { return }
     let row = gy - shape.y
     if row < shape.pic { d.widget_tap(d.glass.focus.clone(), gx - shape.x, row) }
     // A finger may also hit the row below the words.
-    else if row + 1 >= shape.r.h - (if d.tiny() { 0 } else { 2 }) { let _ = d.draft_key(draft_word(shape.w, gx - shape.x)) }
+    else if row + 1 >= shape.r.h - 2 { let _ = d.draft_key(draft_word(shape.w, gx - shape.x)) }
     else if shape.rows.len() > shape.room { let _ = d.draft_key(PGDN) }
 }
 
@@ -2479,16 +2501,25 @@ fn Desk.tiny_tap(mut d: Desk, x: u64, y: u64) {
     if y == 0 { return }
     let name = d.glass.focus.clone()
     if name == "" {
-        for (text, r) in d.ideas() { if y == r.y {
-            d.submit(text)
+        for (text, r) in d.ideas() { if inside(r, x, y) {
+            if text == MORE { d.launch() } else { d.submit(text) }
             return
         } }
+        if d.voice_rests() {
+            // A tap, and then the words.
+            d.talk(true)
+            d.talk(false)
+            return
+        }
         if y + 1 == d.grid.h { d.glass.back = prompt_tap(0, d.grid.w, "› ", d.glass.line, d.glass.back, x) }
         return
     }
     if d.is_draft(name) { d.draft_tap(d.draft_shape(), x, y - 1) }
     else if d.broken_at("widgets/$name") is .Some(_) { d.edit("widgets/$name") }
-    else { d.widget_tap(name, x, y - 1) }
+    else {
+        let off = if d.live_at(name) is .Some(i) { d.watch_off(i, d.glass_area().h) } else { 0 }
+        if y > off { d.widget_tap(name, x, y - 1 - off) }
+    }
 }
 
 /// A finger went across the screen. On a watch that turns the page; the prompt is the page after
@@ -2496,9 +2527,11 @@ fn Desk.tiny_tap(mut d: Desk, x: u64, y: u64) {
 pub fn Desk.swiped(mut d: Desk, s: Swipe, p: Press) {
     if d.over == .Launcher {
         let n = d.launcher_rows().1
+        if d.narrow() && s is .Left | .Right { d.over = .None }
         for _ in 0..n { if s == .Up { d.launcher_key(DOWN) } else if s == .Down { d.launcher_key(UP) } }
         return
     }
+    if d.over == .Rewind && s is .Left | .Right { d.over_key(if s == .Left { LEFT } else { RIGHT }) }
     if d.over != .None { return }
     if d.space != 0 {
         if s == .Right { d.go(0) }
@@ -2506,10 +2539,15 @@ pub fn Desk.swiped(mut d: Desk, s: Swipe, p: Press) {
         else if s == .Up { d.local_key(PGDN, 0) }
         return
     }
-    if !d.tiny() { return }
+    if !d.tiny() {
+        // From the foot of the page up: everything that can be opened.
+        if d.paged() && s == .Up && p.y + 4 >= d.grid.h { d.launch() }
+        return
+    }
     match s {
         .Left => d.focus_step(1)
         .Right => d.focus_step(0)
+        .Up if d.glass.focus == "" => d.launch()
         .Up if p.y + 2 >= d.grid.h => d.focus_on("")
         .Up => d.tiny_scroll(DOWN)
         .Down => d.tiny_scroll(UP)
@@ -2519,7 +2557,7 @@ pub fn Desk.swiped(mut d: Desk, s: Swipe, p: Press) {
 
 fn Desk.tiny_scroll(mut d: Desk, code: u32) {
     if d.is_draft(d.glass.focus) { let _ = d.draft_key(if code == DOWN { PGDN } else { PGUP }) }
-    else if d.glass.focus != "" { let _ = d.widget_key(code) }
+    else if d.glass.focus != "" { d.watch_scroll(d.glass.focus.clone(), code == DOWN) }
 }
 
 // The menu of a long press
@@ -2527,7 +2565,7 @@ fn Desk.tiny_scroll(mut d: Desk, code: u32) {
 /// The words of the open menu.
 pub fn Desk.menu_words(d: Desk) -> Vec<str> {
     if d.guest_at(d.glass.menu) is .Some(_) { return guest_menu() }
-    if !d.glass.menu_moves { return ["take off", "edit", "change", "move"] }
+    if !d.glass.menu_moves { return if d.narrow() { ["take off", "see how it is made", "change", "move"] } else { ["take off", "edit", "change", "move"] } }
     let out: Vec<str> = []
     if d.narrow() {
         out.push("earlier")
@@ -2541,7 +2579,7 @@ pub fn Desk.menu_shape(d: Desk) -> (Rect, u64) {
     let widest: u64 = 0
     let words = d.menu_words()
     for w in words { widest = larger(widest, columns(w)) }
-    menu_box(words.len(), widest, d.glass.menu_x, d.glass.menu_y, d.grid.w, d.grid.h, d.by_finger())
+    menu_box(words.len(), widest, d.glass.menu_x, d.glass.menu_y, d.grid.w, d.grid.h, d.by_finger() || d.narrow())
 }
 
 fn Desk.open_menu(mut d: Desk, name: str, x: u64, y: u64) {
@@ -2618,6 +2656,7 @@ fn Desk.shift_spot(mut d: Desk, name: str, later: bool) {
 /// there, move on and it comes along.
 fn Desk.long_press(mut d: Desk) {
     if d.space != 0 || d.over != .None { return }
+    if d.watch_talks() { return }
     let taken = std.mem.replace(mut d.glass.press, .None)
     let .Some(p) = move taken else { return }
     if !p.moved && !p.long && p.name != "" && d.now >= p.at + LONG_PRESS && !d.is_draft(p.name) && d.on_glass(p.name) {
@@ -2642,10 +2681,18 @@ pub fn Desk.ideas(d: Desk) -> Vec<(str, Rect)> {
         // Typing on a watch is hard, so they are always on its prompt page.
         if d.glass.focus != "" || d.glass.line != "" || d.glass.answer.len() > 0 || d.glass.making is .Some(_) { return out }
         let some = short_starters(d.grid.w)
-        for i in 0..some.len() { if i + 3 < d.grid.h { out.push((some[i].clone(), Rect { x: 0, y: 1 + i, w: d.grid.w, h: 1 })) } }
+        if d.voice_rests() { return if d.grid.h >= 8 { [(MORE.clone(), Rect { x: 2, y: d.grid.h - 2, w: less(d.grid.w, 4), h: 2 })] } else { out } }
+        // Two rows for each, for a finger, when three of them fit like that.
+        let each: u64 = if d.grid.h >= 9 { 2 } else { 1 }
+        // Last comes the way to everything else.
+        let n = smaller(some.len() + 1, less(d.grid.h, 3) / each)
+        some.truncate(less(n, 1))
+        if n > 0 { some.push(MORE.clone()) }
+        for i in 0..some.len() { if (i + 1) * each + 2 < d.grid.h { out.push((some[i].clone(), Rect { x: 0, y: 1 + i * each, w: d.grid.w, h: each })) } }
         return out
     }
     if d.glass.draft is .Some(_) || d.glass.making is .Some(_) || d.glass_places().len() > 0 || d.glass.forming is .Some(_) { return out }
+    if d.paged() { return d.page_ideas() }
     let a = d.glass_area()
     let some = short_starters(less(a.w, 4))
     let n = smaller(smaller(some.len(), 6), less(a.h, 6))
