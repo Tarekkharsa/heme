@@ -251,6 +251,11 @@ const HELP_KEYS: [(str, str, str); 16] = [
     ("Alt M", "F12", "how busy it is"), ("Alt 1 to 5", "F7", "home, then your tools"),
 ]
 const HELP_SAID: u64 = 4
+/// Sentences that work whatever is on the screen. They are shown in the person's language and sent as
+/// they stand here, which every language understands.
+const HELP_ALWAYS: u64 = 3
+
+fn Desk.help_always(d: Desk) -> Vec<str> { ["undo that", if d.powers & SETTLE_SCALES != 0 { "larger text" } else { "another look" }, "what happened today"] }
 
 /// The three parts: what to say, what to do with the mouse, and the keys. With the rows of each step apart.
 struct Help { head: Option<Rect>, say: Rect, point: Rect, keys: Rect, step: u64 }
@@ -261,21 +266,25 @@ fn help_parts(g: Grid) -> Help {
         let each = smaller((g.w - 8) / 3, 50)
         let x = (g.w - 3 * each) / 2 + 2
         let y = less(g.h, 36) / 3 + 2
-        return Help { head: .Some(Rect { x, y, w: each * 3 - 4, h: 5 }), say: Rect { x, y: y + 8, w: each - 4, h: 14 }, point: Rect { x: x + each, y: y + 8, w: each - 4, h: 18 }, keys: Rect { x: x + 2 * each, y: y + 8, w: each - 2, h: 18 }, step }
+        return Help { head: .Some(Rect { x, y, w: each * 3 - 4, h: 5 }), say: Rect { x, y: y + 8, w: each - 4, h: 18 }, point: Rect { x: x + each, y: y + 8, w: each - 4, h: 18 }, keys: Rect { x: x + 2 * each, y: y + 8, w: each - 2, h: 18 }, step }
     }
     let w = smaller(g.w - 4, 104)
     let x = (g.w - w) / 2
-    let y = less(g.h, 22) / 2 + 1
-    let left = less(w, 41)
-    let air: u64 = if g.h >= 26 { 1 } else { 0 }
-    Help { head: .None, say: Rect { x, y, w: left - 2, h: 6 }, point: Rect { x, y: y + 7 + air, w: left - 2, h: 8 }, keys: Rect { x: x + left, y, w: 41, h: 18 }, step: 1 }
+    let y = less(g.h, 21) / 2 + 1
+    let half = w / 2
+    // What one can say and press comes first. The keys are below, for those who like them.
+    Help { head: .None, say: Rect { x, y, w: half - 2, h: 8 }, point: Rect { x: x + half, y, w: half, h: 8 }, keys: Rect { x, y: y + 9 + (if g.h >= 24 { 1 } else { 0 }), w, h: 9 }, step: 1 }
 }
 
-/// Examples that can be pressed, and where they stand.
-fn help_says(g: Grid) -> Vec<(str, Rect)> {
-    let h = help_parts(g)
-    let out: Vec<(str, Rect)> = []
-    for s in short_starters(h.say.w) { if out.len() < HELP_SAID { out.push((s.clone(), Rect { x: h.say.x, y: h.say.y + h.step * (out.len() + 1), w: columns(s), h: 1 })) } }
+/// Sentences that can be pressed: what is shown, what it sends, and where it stands.
+fn Desk.help_says(d: Desk) -> Vec<(str, str, Rect)> {
+    let h = help_parts(d.grid)
+    let out: Vec<(str, str, Rect)> = []
+    for s in short_starters(d.said_ideas(), h.say.w) { if out.len() < HELP_SAID { out.push((s.clone(), s.clone(), Rect { x: h.say.x, y: h.say.y + h.step * (out.len() + 1), w: columns(s), h: 1 })) } }
+    for s in d.help_always() {
+        let shown = d.label(s)
+        out.push((shown.clone(), s.clone(), Rect { x: h.say.x, y: h.say.y + h.step * (out.len() + 1), w: columns(shown), h: 1 }))
+    }
     out
 }
 
@@ -283,28 +292,35 @@ fn Desk.draw_keys(mut d: Desk, t: Theme) {
     d.make_room(t)
     let h = help_parts(d.grid)
     let mic = d.powers & FAR_MIC != 0
-    if h.head is .Some(r) { d.grid.headline(r, "Just say what you want", BIG, 0, t.fg, t.bg) }
-    for (r, name) in [(h.say, "Say it"), (h.point, "Point at it"), (h.keys, "Or use keys")] { d.grid.headline(Rect { y: less(r.y, h.step - 1), w: smaller(r.w, 30), h: h.step, ..r }, name, HEAD, 0, t.hot, t.bg) }
-    for (s, r) in help_says(d.grid) { let _ = d.grid.text(r.x, r.y, s, t.cool, t.bg, r.w) }
-    let y = h.say.y + h.step * (HELP_SAID + 1)
-    let more = if mic { "Type it below, or hold F9 and speak. Then say what should be different." } else { "Type it below. Then say what should be different." }
+    if h.head is .Some(r) { d.grid.headline(r, d.label("Just say what you want"), BIG, 0, t.fg, t.bg) }
+    for (r, name) in [(h.say, "Say it"), (h.point, "Point at it"), (h.keys, "Or use keys")] { d.grid.headline(Rect { y: less(r.y, h.step - 1), w: smaller(r.w, 30), h: h.step, ..r }, d.label(name), HEAD, 0, t.hot, t.bg) }
+    for (s, _, r) in d.help_says() { let _ = d.grid.text(r.x, r.y, s, t.cool, t.bg, r.w) }
+    let y = h.say.y + h.step * (HELP_SAID + HELP_ALWAYS + 1)
+    let more = d.word(if mic { "help.type.speak" } else { "help.type" })
     if h.step > 1 { for l in wrap(more, h.say.w) {
         let _ = d.grid.text(h.say.x, y, l, t.dim, t.bg, h.say.w)
         y += 1
     } }
     for i in 0..HELP_POINT.len() {
         let y = h.point.y + h.step * (i + 1)
-        let _ = d.grid.keycap(h.point.x + 1, y, HELP_POINT[i].0, t, false)
-        let _ = d.grid.text(h.point.x + 14, y, HELP_POINT[i].1, t.dim, t.bg, less(h.point.w, 14))
+        // The names of things on the screen stay as they are written there.
+        let cap = if i == 3 || i == 5 { HELP_POINT[i].0.clone() } else { d.label(HELP_POINT[i].0) }
+        let to = d.grid.keycap(h.point.x + 1, y, cap, t, false)
+        let at = larger(h.point.x + 14, to + 2)
+        let _ = d.grid.text(at, y, d.label(HELP_POINT[i].1), t.dim, t.bg, less(h.point.x + h.point.w, at))
     }
+    // Under the rest the keys stand in two columns, beside it in one.
+    let per = if h.head is .Some(_) { HELP_KEYS.len() } else { (HELP_KEYS.len() + 1) / 2 }
+    let wide = if h.head is .Some(_) { h.keys.w } else { h.keys.w / 2 }
     for i in 0..HELP_KEYS.len() {
-        let y = h.keys.y + h.step + i
-        if y + 1 >= d.grid.h { break }
+        let x = h.keys.x + i / per * wide
+        let y = h.keys.y + h.step + i % per
+        if y + 1 >= d.grid.h { continue }
         let (key, f, says) = HELP_KEYS[i]
-        let _ = d.grid.text(h.keys.x, y, key, t.fg, t.bg, 14)
+        let _ = d.grid.text(x, y, key, t.fg, t.bg, 14)
         // With a microphone F9 is for talking.
-        if !(f == "F9" && mic) { let _ = d.grid.text(h.keys.x + 15, y, f, t.cool, t.bg, 3) }
-        let _ = d.grid.text(h.keys.x + 20, y, says, t.dim, t.bg, less(h.keys.w, 20))
+        if !(f == "F9" && mic) { let _ = d.grid.text(x + 15, y, f, t.cool, t.bg, 3) }
+        let _ = d.grid.text(x + 20, y, d.label(says), t.dim, t.bg, less(wide, 21))
     }
 }
 
@@ -681,7 +697,7 @@ pub fn Desk.over_tap(mut d: Desk, x: u64, y: u64) -> bool {
         d.circle_tap(x, y)
         return true
     }
-    if d.over == .Help { for (s, r) in help_says(d.grid) { if inside(Rect { x: less(r.x, 1), w: r.w + 2, ..r }, x, y) {
+    if d.over == .Help { for (_, s, r) in d.help_says() { if inside(Rect { x: less(r.x, 1), w: r.w + 2, ..r }, x, y) {
         d.over = .None
         d.go(0)
         d.submit(s)

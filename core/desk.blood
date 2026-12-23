@@ -665,10 +665,13 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
         if !f.path.starts_with("widgets/") { continue }
         if is_copy(f.path) { continue }
         let name = f.path[8..f.path.len()].clone()
-        if fuzzy(q, name) { out.push(Choice { name: name.clone(), hint: if !d.on_glass(name) { "bring back" } else if d.narrow() { "on your page" } else { "here" }, run: "put $name" }) }
+        // What a person reads on it, when that is more than its file's name in other letters.
+        let title = title_of(name, f.text, "", d.settle_tongue())
+        let shown = if lower(title) == name.replace("-", " ") { name.clone() } else { title }
+        if fuzzy(q, name) || fuzzy(q, lower(shown)) { out.push(Choice { name: shown, hint: if !d.on_glass(name) { "bring back" } else if d.narrow() { "on your page" } else { "here" }, run: "put $name" }) }
     }
     d.guest_choices(q, mut out)
-    for s in starters() { if fuzzy(q, lower(s)) { out.push(Choice { name: s.clone(), hint: "make", run: "say $s" }) } }
+    for s in d.said_ideas() { if fuzzy(q, lower(s)) { out.push(Choice { name: s.clone(), hint: "make", run: "say $s" }) } }
     let fixed: Vec<(str, str, str)> = [
         ("terminal", "Alt Enter", "term"), ("agent", "Alt A", "agent"), ("files", "Alt F", "files"), ("ledger", "Alt L", "ledger"),
         ("monitor", "Alt M", "monitor"), ("circle of devices", "Alt C", "circle"), ("rewind time", "Alt Z", "rewind"), ("keys", "Alt K", "keys"),
@@ -1127,7 +1130,19 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     out | d.far_wants() | d.guests_wants() | d.ring_wants() | (if d.outward != "" { WANT_OPEN } else { 0 })
 }
 
-/// 0 down, 1 move while down, 2 up. What was pressed happens when it is let go.
+/// The menu that a long press brings, at once, for the widget at this cell. A body says so when the other
+/// button of a mouse was pressed, two fingers tapped a pad, or the key for menus was.
+fn Desk.menu_wanted(mut d: Desk, x: u64, y: u64) {
+    d.let_go()
+    if d.space != 0 || d.over != .None || d.watch_talks() { return }
+    let p = d.glass_down(x, y)
+    if p.name == "" || d.is_draft(p.name) || !d.on_glass(p.name) { return }
+    d.focus_on(p.name)
+    d.open_menu(p.name, x, y)
+}
+
+/// 0 down, 1 move while down, 2 up, 3 taken away, 4 the menu is wanted here. What was pressed happens
+/// when it is let go.
 pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     d.stale = true
     d.touched = true
@@ -1136,6 +1151,10 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     let at = if d.round { d.face_box() } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
     let x = smaller(less(ax, at.x), less(at.w, 1))
     let y = smaller(less(ay, at.y), less(at.h, 1))
+    if kind == 4 {
+        d.menu_wanted(x, y)
+        return
+    }
     if kind >= 3 {
         d.let_go()
         return
@@ -1332,6 +1351,8 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
                 if x >= a.x && x < no { d.agent_key(p.0, 'y') }
                 else if x >= no && x < no + columns(AGENT_NO) + 2 { d.agent_key(p.0, 'n') }
             }
+            // And so is each "allow it", anywhere on its row.
+            if d.wins[p.0].kind == .Agent { if d.agent_asked(p.0, a, y) is .Some(k) { d.agent_key(p.0, '1' + k.to_u32()) } }
             if d.wins[p.0].kind == .Edit && y >= a.y && y < a.y + less(a.h, 1) {
                 let k = smaller(d.wins[p.0].top(less(a.h, 1)) + y - a.y, less(d.wins[p.0].lines.len(), 1))
                 let col = d.wins[p.0].seen(k, less(a.w, 4)).tap(less(x, a.x + 4))

@@ -1,0 +1,125 @@
+/// Heme's own words in five languages: nothing is missing in one of them, what the empty screen offers is
+/// understood in each, and what is made speaks the language too.
+namespace heme
+
+priv fn wt_desk(tongue: str) -> Desk {
+    let d = Desk.new(110, 36, 1_797_750_000_000, "pc")
+    d.powers = 2
+    d.set_seed(seed_of(4))
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d.settle.moving.eager = false
+    if tongue != "" {
+        d.submit("in ${tongue_name(tongue)}")
+        let _ = d.tick(d.now + 200)
+    }
+    d
+}
+
+priv fn wt_holes(s: str) -> str {
+    let out = ""
+    for hole in ["{name}", "{n}", "{m}", "{x}", "{why}", "{words}", "{what}", "{time}", "{a}", "{b}"] { if s.contains(hole) { out.push(hole) } }
+    out
+}
+
+test "words: every language has every line of the first day, with the same things put in" {
+    let missing = ""
+    for key in words_keys("\n$DAY_ENGLISH") {
+        let english = words_in("en", key)
+        assert english != ""
+        for t in ["ar", "de", "fr", "es"] {
+            let own = words_in(t, key)
+            if own == "" || wt_holes(own) != wt_holes(english) || own.contains("\"") { missing.push("$t $key; ") }
+        }
+    }
+    // What German, French and Spanish add from the questions of moving in exists in English and Arabic.
+    for table in [WORDS_GERMAN, WORDS_FRENCH, WORDS_SPANISH] {
+        for key in words_keys("\n$table") { if words_in("en", key) == "" || words_in("ar", key) == "" || wt_holes(moving_line(table, key)) != wt_holes(words_in("en", key)) { missing.push("en $key; ") } }
+    }
+    if missing != "" { let _ = dbg(missing.clone()) }
+    assert missing == ""
+    assert words_keys("\n$WORDS_GERMAN").len() == words_keys("\n$WORDS_FRENCH").len() && words_keys("\n$WORDS_FRENCH").len() == words_keys("\n$WORDS_SPANISH").len()
+    // English is what it always was, and a language nobody wrote is English.
+    assert moving_say("en", "draft.kept") == "Kept. It is yours now." && moving_say("it", "draft.kept") == "Kept. It is yours now." && moving_say("de_DE.UTF-8", "draft.keep") == "behalten"
+    assert draft_words(40) == "y keep   e change…   n drop" && draft_words(20) == "keep edit drop"
+}
+
+test "words: what the empty screen offers is understood in each language, without an AI" {
+    let wrong = ""
+    for t in WORDS_TONGUES.split(" ") {
+        let d = wt_desk(if t == "en" { "" } else { t })
+        if t != "en" { assert words_tongue(d.settle_tongue()) == t }
+        let english = ideas_in("en", "Lyon")
+        let own = ideas_in(t, "Lyon")
+        assert own.len() == english.len()
+        for i in 0..own.len() {
+            // The same thing is as long in every language. Its file may be named after what is counted.
+            let want = if make_offline(english[i], "", []) is .Some(m) { (m.path.clone(), m.source.split("\n").len()) } else { ("?", 0u64) }
+            let got = if make_offline(own[i], "", d.store.files) is .Some(m) { (m.path.clone(), m.source.split("\n").len()) } else { ("", 0u64) }
+            if got.1 != want.1 || got.0 != want.0 && !english[i].starts_with("count ") { wrong.push("$t “${own[i]}” makes “${got.0}”, not ${want.0}; ") }
+            // And what it makes can run.
+            if make_offline(own[i], "", d.store.files) is .Some(m) {
+                let (w, _, why) = read_widget(m.path[8..m.path.len()], m.source, false)
+                if !(w is .Some(_)) { wrong.push("$t “${own[i]}” does not read: $why; ") }
+            }
+        }
+    }
+    if wrong != "" { let _ = dbg(wrong.clone()) }
+    assert wrong == ""
+}
+
+test "words: a widget made in another language shows its words in that language" {
+    let d = wt_desk("de")
+    assert made_tongue(d.store.files) == "de"
+    let .Some(m) = make_offline("ein Timer für 10 Minuten", "", d.store.files) else { assert false
+        return }
+    assert m.source.contains("button \"Start\"") && m.source.contains("\"zurücksetzen\"") && !m.source.contains("\"reset\"") && m.say == "Sehen Sie es sich erst an. Es gehört Ihnen, wenn Sie es behalten."
+    // What names a picture or is compared stays, and so does what the person wrote.
+    assert source_in("de", "  dots \"hourglass\"\n  text \"start\" if mode == \"start\" else \"Milch\"\n  text \"{n} left\"") == "  dots \"hourglass\"\n  text \"Start\" if mode == \"start\" else \"Milch\"\n  text \"{n} left\""
+    assert source_in("en", "button \"start\"") == "button \"start\"" && source_in("de", "say \"a \\\"b\\\"\"") == "say \"a \\\"b\\\"\""
+    let .Some(s) = make_offline("eine Einkaufsliste mit Milch und Brot", "", d.store.files) else { assert false
+        return }
+    assert s.source.contains("\"Milch\"") && s.source.contains("\"Einkauf\"") && s.source.contains("\"noch zu kaufen\"")
+    // A change keeps working on what was translated.
+    assert make_offline("to 5 minutes", m.source, d.store.files) is .Some(_)
+    // An AI is told which language to write.
+    assert maker_prompt("etwas", "", d.store.files, [], "", "").contains("This person reads German") && !maker_prompt("x", "", [], [], "", "").contains("This person reads")
+}
+
+test "words: days, months and the screen follow the language, and Arabic letters choose Arabic" {
+    let day = w_date(1_797_750_000, 0)
+    assert w_clock("DDDD D MMMM", day) == "Sunday 20 December" && w_clock_in("DDD D MMM", day, "en") == "Sun 20 Dec"
+    assert w_clock_in("DDDD D MMMM", day, "de") == "Sonntag 20 Dezember" && w_clock_in("DDD D MMM", day, "fr") == "dim 20 déc" && w_clock_in("DDDD", day, "es") == "domingo"
+    assert w_clock_in("DDD D MMM", day, "ar") == "الأحد 20 ديسمبر"
+    // A short name is cut between letters, never inside one.
+    assert w_short("März", "de") == "Mär" && w_short("février", "fr") == "fév" && w_short("sábado", "es") == "sáb"
+    let d = wt_desk("de")
+    d.stale = true
+    let _ = d.tick(d.now + 100)
+    d.draw()
+    let rows: Vec<str> = []
+    for y in 0..d.grid.h { rows.push(d.grid.words_in(0, d.grid.w, y)) }
+    let all = std.text.join(rows, "\n")
+    assert all.contains("Was möchten Sie?") && all.contains("eine Uhr") && all.contains("Hilfe") && !all.contains("What do you want") && !all.contains("Nothing here yet")
+    // Every cell of the row under a draft belongs to one of its three answers, in every language.
+    for t in WORDS_TONGUES.split(" ") { for w in [20u64, 40, 60] {
+        let row = draft_words_in(t, w)
+        let last: u32 = 'y'
+        for x in 0..columns(row) {
+            let key = draft_word_in(t, w, x)
+            assert key == 'y' || key == 'e' || key == 'n'
+            assert !(last == 'e' && key == 'y') && !(last == 'n' && key != 'n')
+            last = key
+        }
+        assert draft_word_in(t, w, 0) == 'y' && last == 'n' && draft_word_in(t, w, columns(row) + 3) == 0
+    } }
+    // Nobody chose a language, and somebody writes Arabic: from then on the screen is Arabic.
+    let a = wt_desk("")
+    a.submit("ساعة")
+    let _ = a.tick(a.now + 200)
+    assert words_tongue(a.settle_tongue()) == "ar" && a.from_right() && a.glass.draft is .Some(_)
+    // Somebody who chose is not overruled by one word.
+    let e = wt_desk("en")
+    e.submit("ساعة")
+    assert words_tongue(e.settle_tongue()) == "en"
+}

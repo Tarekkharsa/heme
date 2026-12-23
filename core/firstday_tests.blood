@@ -1,0 +1,252 @@
+/// The first day of somebody who never used Heme and isn't a developer: no wrong answer, no dead end and no
+/// word from the engine room. One test for each thing that stood in their way.
+namespace heme
+
+priv fn fd_desk(w: u64, h: u64) -> Desk {
+    let d = Desk.new(w, h, 1_797_750_000_000, "pc")
+    d.powers = 2 | SETTLE_SCALES
+    d.set_seed(seed_of(4))
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d.settle.moving.eager = false
+    d
+}
+
+priv fn fd_say(mut d: Desk, line: str) -> str {
+    d.submit(line)
+    let _ = d.tick(d.now + 200)
+    let said = std.text.join([l.text.clone() for l in d.glass.answer], " ")
+    // A short answer may stand in the top row instead.
+    if said == "" { d.toast.clone() } else { said }
+}
+
+priv fn fd_file(d: Desk, path: str) -> str { if find_file(d.store.files, path) is .Some(i) { d.store.files[i].text.clone() } else { "" } }
+
+priv fn fd_screen(mut d: Desk) -> Vec<str> {
+    d.stale = true
+    let _ = d.tick(d.now + 100)
+    d.draw()
+    let out: Vec<str> = []
+    for y in 0..d.grid.h { out.push(d.grid.words_in(0, d.grid.w, y)) }
+    out
+}
+
+/// The row and the column where `words` begin on the screen.
+priv fn fd_find(d: Desk, words: str) -> Option<(u64, u64)> {
+    for y in 0..d.grid.h {
+        let row = d.grid.words_in(0, d.grid.w, y)
+        if !row.contains(words) { continue }
+        // The first column from which the row begins with them.
+        for x in 0..d.grid.w { if cell_char(d.grid.cells[y * d.grid.w + x].ch) != 32 && d.grid.words_in(x, d.grid.w, y).starts_with(words) { return .Some((x, y)) } }
+    }
+    .None
+}
+
+priv fn fd_tap(mut d: Desk, x: u64, y: u64) {
+    d.point(0, x, y)
+    d.point(2, x, y)
+    let _ = d.tick(d.now + 200)
+}
+
+test "first day: the weather asks where one lives, keeps the answer and never takes a guess for it" {
+    let d = fd_desk(110, 36)
+    // By its clock this device could be in Dubai. That is a guess, and no town is on the empty screen.
+    d.zone = 240
+    for s in d.said_ideas() { assert !s.contains("Dubai") }
+    for s in starters() { assert !s.contains("Dubai") }
+    assert fd_say(mut d, "what's the weather today").starts_with("Where do you live?")
+    assert d.glass.draft is .None && d.settle.typing == "place" && fd_file(d, "system/place") == ""
+    let guessed = false
+    for n in d.glass.next_up.all {
+        assert n.say.ends_with("?")
+        if n.say == "Dubai?" { guessed = true }
+    }
+    assert guessed
+    let said = fd_say(mut d, "Lyon")
+    assert fd_file(d, "system/place") == "Lyon" && said.contains("I will remember that you live in Lyon") && said.contains("forget where I live")
+    if d.glass.draft is .Some(m) { assert m.live.source.contains("Lyon") && !m.live.source.contains("Dubai") } else { assert false }
+    d.drop_draft()
+    // From now on it is used, and the idea names it.
+    assert d.said_ideas().contains("the weather in Lyon") && d.settle.typing == ""
+    let _ = fd_say(mut d, "do i need an umbrella")
+    if d.glass.draft is .Some(m) { assert m.live.source.contains("Lyon") } else { assert false }
+    d.drop_draft()
+    assert fd_say(mut d, "where do i live").contains("Lyon")
+    assert fd_say(mut d, "forget where I live") == "I forgot where you live." && fd_file(d, "system/place") == ""
+    assert fd_say(mut d, "the weather").starts_with("Where do you live?")
+    // Another wish is not a town, and what looks like an address or a file never is.
+    let _ = fd_say(mut d, "a timer for 10 minutes")
+    assert d.settle.typing == "" && fd_file(d, "system/place") == "" && d.glass.draft is .Some(_)
+    for bad in ["", "../etc", "a/b", "x=1&y=2", "https://example.com", "Lyon; rm"] { assert where_clean(bad) == "" }
+    assert where_clean("  new york  ") == "New York" && where_clean("القاهرة") == "Cairo"
+    // A widget made without a town says so and shows nobody's weather.
+    if make_offline("the weather", "", []) is .Some(m) { assert m.source.contains("let home = \"\"") && !m.source.contains("Dubai") } else { assert false }
+}
+
+test "first day: what an agent asks for has a button for a finger" {
+    let d = fd_desk(100, 30)
+    d.store.write(5, "you", "notes/a.txt", "x")
+    d.ask("write system/x saying hi")
+    if d.dream is .Some(m) { assert m.phase == .Ready && m.held.len() == 1 } else { assert false }
+    let rows = fd_screen(mut d)
+    for r in rows { assert !r.contains("Press 1") }
+    let .Some((x, y)) = fd_find(d, "1 allow it") else { assert false
+        return }
+    // A finger beside the words, on their row, is on the button too.
+    fd_tap(mut d, x + 14, y)
+    if d.dream is .Some(m) { assert m.held.len() == 0 } else { assert false }
+    // The key with its number still does the same.
+    let e = fd_desk(100, 30)
+    e.ask("write system/x saying hi")
+    e.key('1', 0)
+    if e.dream is .Some(m) { assert m.held.len() == 0 } else { assert false }
+    // A tap on any other row allows nothing.
+    let f = fd_desk(100, 30)
+    f.ask("write system/x saying hi")
+    let _ = fd_screen(mut f)
+    let .Some((_, fy)) = fd_find(f, "1 allow it") else { assert false
+        return }
+    fd_tap(mut f, x, fy - 1)
+    if f.dream is .Some(m) { assert m.held.len() == 1 } else { assert false }
+}
+
+test "first day: the answer about languages knows the five, and what an AI adds" {
+    let d = fd_desk(110, 36)
+    let plain = fd_say(mut d, "which languages do you speak")
+    assert plain.contains("English, German, French, Spanish or Arabic") && !plain.contains("so far") && !plain.contains("AI")
+    let chips = std.text.join([n.line.clone() for n in d.glass.next_up.all], "|")
+    assert chips.contains("in german") && chips.contains("in arabic")
+    d.powers = d.powers | 1
+    assert d.brain() is .Some(_)
+    let with = fd_say(mut d, "do you speak french")
+    assert with.contains("English, German, French, Spanish or Arabic") && with.contains("other languages") && with.contains("AI")
+    // Saying a language is no question: it changes the screen.
+    assert fd_say(mut d, "auf Deutsch").starts_with("Jetzt auf Deutsch.") && fd_file(d, "system/language") == "de"
+    assert fd_say(mut d, "english").starts_with("Now in English.") && fd_file(d, "system/language") == "en"
+}
+
+test "first day: a widget that only reaches the web says where what is typed goes" {
+    let (w, _, _) = read_widget("w", "widget w\nneeds net api.open-meteo.com\nsize 20 5\n\nshow\n  text \"x\"\n", false)
+    let .Some(web) = move w else { assert false
+        return }
+    let rows = rights_rows(web, [], false, [])
+    assert rows.len() == 2 && rows[0].text == "may reach api.open-meteo.com" && rows[1].text == "What it shows comes from there, and what you type into it goes there."
+    // One that reads files too has the stronger warning, and one that reaches nothing has neither.
+    let (w, _, _) = read_widget("w", "widget w\nneeds net api.open-meteo.com\nneeds read notes/\nsize 20 5\n\nshow\n  text \"x\"\n", false)
+    let .Some(both) = move w else { assert false
+        return }
+    let all = std.text.join([l.text.clone() for l in rights_rows(both, [], false, [])], "\n")
+    assert all.starts_with("Careful: it can read files and reach the net") && !all.contains("what you type into it")
+    let (w, _, _) = read_widget("w", "widget w\nsize 20 5\n\nshow\n  text \"x\"\n", false)
+    let .Some(none) = move w else { assert false
+        return }
+    assert rights_rows(none, [], false, []).len() == 1 && rights_rows(none, [], false, [])[0].text == "It can't see or change anything else."
+    // In each language it is one sentence of its own.
+    for t in ["ar", "de", "fr", "es"] { assert words_in(t, "right.web") != "" && words_in(t, "right.web") != words_in("en", "right.web") }
+}
+
+test "first day: help shows what to say and to point at before the keys" {
+    for (w, h) in [(100u64, 34u64), (80, 24), (150, 46)] {
+        let d = fd_desk(w, h)
+        d.key(F0 + 1, 0)
+        assert d.over == .Help
+        let _ = fd_screen(mut d)
+        let .Some(say) = fd_find(d, "Say it") else { assert false
+            return }
+        let .Some(point) = fd_find(d, "Point at it") else { assert false
+            return }
+        let .Some(keys) = fd_find(d, "Or use keys") else { assert false
+            return }
+        // The keys come after both: under them, or in the last column.
+        assert say.1 <= keys.1 && point.1 <= keys.1 && (keys.1 > say.1 || keys.0 > point.0)
+        if w < 140 { assert keys.1 > point.1 + 6 }
+        assert fd_find(d, "undo that") is .Some(_) && fd_find(d, "what happened today") is .Some(_) && fd_find(d, "Alt Space") is .Some(_)
+        // What can be said can be pressed.
+        let .Some((x, y)) = fd_find(d, "a clock") else { assert false
+            return }
+        fd_tap(mut d, x + 2, y)
+        assert d.over == .None && d.glass.draft is .Some(_)
+    }
+}
+
+test "first day: a said setting says what happened and how to go back" {
+    let d = fd_desk(110, 36)
+    for (line, file, back) in [
+        ("larger text", "text", "normal text"), ("dark", "light", "light"),
+        ("quiet", "voice", "voice on"), ("strong colours", "contrast", "normal colours"), ("left hand", "hand", "right hand"),
+        ("less motion", "motion", "normal motion"), ("use 12 hours", "clock", "use 24 hours"), ("explain less", "explain", "explain more"),
+    ] {
+        let before = fd_file(d, "system/$file")
+        let said = fd_say(mut d, line)
+        if !said.contains("Say: $back") { let _ = dbg("$line: $said") }
+        assert said.contains("Say: $back") && said != "Done." && fd_file(d, "system/$file") != before
+        // The way back is heard, and says its own way back.
+        let again = fd_say(mut d, back)
+        if !again.contains("Say: ") { let _ = dbg("$back: $again") }
+        assert again.contains("Say: ") && fd_file(d, "system/$file") != fd_file(d, "nothing")
+    }
+    // In another language the way back is in that language, and is heard there too.
+    assert fd_say(mut d, "auf Deutsch").contains("English")
+    assert fd_say(mut d, "dunkel").contains("hell") && fd_file(d, "system/light") == "dark"
+    assert fd_say(mut d, "hell").contains("dunkel") && fd_file(d, "system/light") == "light"
+    assert fd_say(mut d, "größere Schrift").contains("normale Schrift") && fd_say(mut d, "normale Schrift").contains("größere Schrift")
+}
+
+test "first day: a thing is called what a person sees, and its file keeps its name" {
+    let one = "widget reminder-2\nsize 30 8\nlet title = \"Reminder\"\nkeep items = [(what: \"Call the dentist\", at: 5)]\n\nshow\n  text \"x\"\n\nrings items -> over\n\non over(ring)\n  items = []\n"
+    assert title_kind("reminder-2") == "reminder" && title_kind("to-do") == "to-do" && title_kind("2") == "2" && title_kind("b-52s") == "b-52s"
+    assert title_of("reminder-2", one, "", "en") == "Call the dentist"
+    // What it remembers now counts, and several are a kind again.
+    assert title_of("reminder-2", one, "{\n\"items\": [{\"what\": \"Water the plants\", \"at\": 5}]\n}", "en") == "Water the plants"
+    assert title_of("reminder-2", one.replace("at: 5)]", "at: 5), (what: \"Pills\", at: 9)]"), "", "en") == "Reminder"
+    assert title_of("timer-3", "widget timer-3\nsize 9 9\n\nshow\n  text \"x\"\n", "", "en") == "Timer" && title_of("timer-3", "widget timer-3\n", "", "de") == "Timer"
+    assert title_of("world-clock-2", "widget world-clock-2\n", "", "es") == "Reloj mundial" && title_of("groceries", "widget groceries\n", "", "en") == "groceries"
+    let d = fd_desk(110, 36)
+    for line in ["remind me to water the plants tomorrow at 9 am", "remind me to call the dentist tomorrow at 10 am"] {
+        let _ = fd_say(mut d, line)
+        assert d.glass.draft is .Some(_)
+        d.keep_draft()
+        let _ = d.tick(d.now + 1200)
+    }
+    assert d.has_widget("reminder") && d.has_widget("reminder-2")
+    assert lower(d.shown_name("reminder-2")).contains("dentist") && lower(d.shown_name("reminder")).contains("plants")
+    let rows = lower(std.text.join(fd_screen(mut d), "\n"))
+    assert !rows.contains("reminder-2") && rows.contains("dentist") && rows.contains("plants")
+    // It is found and put away by the name it shows, and the answer uses that name too.
+    assert d.plain("where is my call the dentist") == Plain.Show { name: "reminder-2" }
+    let said = fd_say(mut d, "hide call the dentist")
+    assert !d.on_glass("reminder-2") && d.has_widget("reminder-2") && !lower(d.toast).contains("reminder 2") && lower(d.toast).contains("dentist")
+}
+
+test "first day: the other button of a mouse brings the menu a long press brings" {
+    let d = fd_desk(110, 36)
+    let _ = fd_say(mut d, "a clock")
+    let a = d.glass_area()
+    // What is not kept yet has no menu.
+    if d.place_of("clock") is .Some(r) { d.point(4, a.x + r.x + 3, a.y + r.y + 2) }
+    assert d.over == .None
+    d.keep_draft()
+    let _ = d.tick(d.now + 1200)
+    let .Some(r) = d.place_of("clock") else { assert false
+        return }
+    // On the empty ground nothing comes.
+    d.point(4, d.grid.w - 2, a.y + a.h - 1)
+    assert d.over == .None
+    d.point(4, a.x + r.x + 3, a.y + r.y + 2)
+    assert d.over == .Menu && d.glass.menu == "clock" && d.glass.press is .None
+    assert d.menu_words() == ["take off", "edit", "change", "move"]
+    // The same menu as after a long press, at the same place.
+    let e = fd_desk(110, 36)
+    let _ = fd_say(mut e, "a clock")
+    e.keep_draft()
+    let _ = e.tick(e.now + 1200)
+    e.point(0, a.x + r.x + 3, a.y + r.y + 2)
+    let _ = e.tick(e.now + 900)
+    e.point(2, a.x + r.x + 3, a.y + r.y + 2)
+    assert e.over == .Menu && e.glass.menu == "clock" && e.menu_shape().0 == d.menu_shape().0
+    // A press that was down when it came is over, and a kind nobody knows only lets go.
+    e.over = .None
+    e.point(0, a.x + r.x + 3, a.y + r.y + 2)
+    e.point(9, a.x + r.x + 3, a.y + r.y + 2)
+    assert e.glass.press is .None && e.over == .None
+}

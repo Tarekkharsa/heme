@@ -253,9 +253,9 @@ fn flow(bs: Vec<PageThing>, w: u64) -> Vec<Spot> {
 
 /// The name in the frame, unless the thing says itself what it is. When it is being changed the name is needed.
 fn Desk.page_title(d: Desk, name: str) -> str {
-    if !d.paged() || d.glass.line != "" { return name.clone() }
+    if !d.paged() || d.glass.line != "" { return d.shown_name(name) }
     if d.live_at(name) is .Some(i) { if d.glass.live[i].w.view.titled && d.glass.live[i].w.view.at.w > 0 { return "" } }
-    name.clone()
+    d.shown_name(name)
 }
 
 fn Desk.block_of(d: Desk, s: Spot, most: u64) -> PageThing {
@@ -552,21 +552,23 @@ fn Desk.unread(d: Desk, shape: DraftShape) -> bool {
 /// What can be done with the draft, in the cells of `shape`: the key, the word and its place. The largest
 /// is where the thumb is, and the one that throws away is the farthest.
 fn Desk.draft_choices(d: Desk, shape: DraftShape) -> Vec<(u32, str, Rect)> {
-    let keep = if d.unread(shape) { if shape.w < 20 { "more" } else { "read on" } } else { "keep" }
+    let keep = d.word(if d.unread(shape) { if shape.w < 20 { "draft.more" } else { "draft.readon" } } else { "draft.keep" })
+    let drop = d.word("draft.drop")
+    let change = d.word("draft.edit.thumb")
     if d.tiny() {
         let h = half_rows(shape.r.h)
         let half = shape.r.w / 2
         let y = less(shape.r.h, h)
         let left = Rect { x: 0, y, w: less(half, if h > 1 { 0 } else { 1 }), h }
         let right = Rect { x: half, y, w: shape.r.w - half, h }
-        return if d.settle.comfort.left { [('y', keep, left), ('n', "drop", right)] } else { [('n', "drop", left), ('y', keep, right)] }
+        return if d.settle.comfort.left { [('y', keep, left), ('n', drop, right)] } else { [('n', drop, left), ('y', keep, right)] }
     }
     let y = shape.r.y + less(shape.r.h, 4)
     let each = smaller(shape.w / 4, 12)
     let big = less(shape.w, 2 * each + 2)
     let x = shape.x
-    if d.settle.comfort.left { return [('y', keep, Rect { x, y, w: big, h: 3 }), ('e', "change", Rect { x: x + big + 1, y, w: each, h: 3 }), ('n', "drop", Rect { x: x + big + each + 2, y, w: each, h: 3 })] }
-    [('n', "drop", Rect { x, y, w: each, h: 3 }), ('e', "change", Rect { x: x + each + 1, y, w: each, h: 3 }), ('y', keep, Rect { x: x + 2 * each + 2, y, w: big, h: 3 })]
+    if d.settle.comfort.left { return [('y', keep, Rect { x, y, w: big, h: 3 }), ('e', change, Rect { x: x + big + 1, y, w: each, h: 3 }), ('n', drop, Rect { x: x + big + each + 2, y, w: each, h: 3 })] }
+    [('n', drop, Rect { x, y, w: each, h: 3 }), ('e', change, Rect { x: x + each + 1, y, w: each, h: 3 }), ('y', keep, Rect { x: x + 2 * each + 2, y, w: big, h: 3 })]
 }
 
 /// `g` shows the draft from the corner of `shape` on.
@@ -671,9 +673,10 @@ fn Desk.draw_thumb(mut d: Desk, t: Theme) {
     d.grid.add_art(art(.Key, f, if on && d.glass.line != "" { t.hot } else if on { mix(t.hot, t.line, 5) } else { t.line }, t.panel))
     if d.glass.line == "" {
         let m = d.grid.text(p.x, p.y, "› ", if on { t.hot } else { t.dim }, t.bg, p.w)
-        let _ = d.grid.text(p.x + m, p.y, if p.w >= 19 { "What do you want?" } else if p.w >= 18 { "What do you want" } else { "Say it" }, t.dim, t.bg, less(p.w, m))
+        let ask = d.prompt_words(less(p.w, m))
+        let _ = d.grid.text(p.x + m, p.y, ask, t.dim, t.bg, less(p.w, m))
         // A finger needs no caret to know where it will type.
-        if on && d.keyed && !d.touched { d.grid.put(p.x + m, p.y, if p.w >= 18 { 'W' } else { 'S' }, t.bg, t.hot) }
+        if on && d.keyed && !d.touched { for c in ask.chars() { d.grid.put(p.x + m, p.y, c, t.bg, t.hot); break } }
         d.grid.mark(f, PART_FIELD, "", false)
         return
     }
@@ -687,8 +690,8 @@ fn Desk.draw_thumb(mut d: Desk, t: Theme) {
 
 /// What a finger can do here. Keys are never named: whoever has some on such a screen can use them, and nobody needs them.
 fn Desk.page_hint(d: Desk) -> str {
-    if d.glass.line.trim() == "change" { return "Say what should be different." }
-    if d.glass.line != "" || d.glass.draft is .Some(_) || d.glass_places().len() == 0 { "" } else if d.glass.aside.name != "" { "" } else { "Hold to move, swipe for more" }
+    if d.glass.line.trim() == "change" { return d.word("page.hint.change") }
+    if d.glass.line != "" || d.glass.draft is .Some(_) || d.glass_places().len() == 0 { "" } else if d.glass.aside.name != "" { "" } else { d.word("page.hint.move") }
 }
 
 /// A tap on the thumb bar's own button.
@@ -700,7 +703,6 @@ fn Desk.thumb_tap(mut d: Desk, x: u64, y: u64) -> bool {
 }
 
 /// What leads to everything else, on every phone and watch.
-const MORE: str = "more things"
 const MORE_ROWS: u64 = 4
 
 fn cut_end(s: str, w: u64) -> str { if columns(s) <= w { s.clone() } else { "${s[0..fit_head(s, less(w, 1))]}…" } }
@@ -710,14 +712,14 @@ fn Desk.more_at(d: Desk) -> Option<Rect> {
     if !d.paged() { return .None }
     let foot: u64 = 0
     for s in d.glass_places() { foot = larger(foot, s.r.y + s.r.h) }
-    if foot == 0 { .None } else { .Some(Rect { x: 3, y: foot + 1, w: 14, h: 3 }) }
+    if foot == 0 { .None } else { .Some(Rect { x: 3, y: foot + 1, w: columns(d.more_word()) + 3, h: 3 }) }
 }
 
 fn Desk.draw_more(mut d: Desk, t: Theme) {
     let .Some(r) = d.more_at() else { return }
     let a = d.glass_area()
     if r.y + r.h > d.glass.scroll + a.h || r.y < d.glass.scroll || d.glass.draft is .Some(_) { return }
-    stamp_words(mut d.grid, Rect { y: r.y - d.glass.scroll + a.y, ..r }, MORE, t.fg, t.line)
+    stamp_words(mut d.grid, Rect { y: r.y - d.glass.scroll + a.y, ..r }, d.more_word(), t.fg, t.line)
 }
 
 /// Rows for each thing in the launcher.
@@ -770,9 +772,9 @@ fn Desk.watch_talks(mut d: Desk) -> bool {
 fn Desk.page_ideas(d: Desk) -> Vec<(str, Rect)> {
     let a = d.glass_area()
     if d.glass.draft is .Some(_) || d.glass.making is .Some(_) || d.glass.forming is .Some(_) || d.glass_places().len() > 0 { return [] }
-    let some = short_starters(less(a.w, 8))
+    let some = short_starters(d.said_ideas(), less(a.w, 8))
     some.truncate(6)
-    some.push(MORE.clone())
+    some.push(d.more_word())
     let most = smaller(less(a.h, 10) / 2, 5)
     let out: Vec<(str, Rect)> = []
     let x: u64 = 3
@@ -783,7 +785,7 @@ fn Desk.page_ideas(d: Desk) -> Vec<(str, Rect)> {
             x = 3
             row += 1
         }
-        if row >= most && s != MORE { continue }
+        if row >= most && s != d.more_word() { continue }
         out.push((s.clone(), Rect { x, y: row * 2, w: n + 2, h: 2 }))
         x += n + 3
     }
@@ -800,8 +802,8 @@ fn Desk.draw_ideas(mut d: Desk, t: Theme) {
     let empty = d.glass_places().len() == 0 && d.glass.forming is .None && d.glass.draft is .None && d.glass.making is .None
     if !empty || first < a.y + 4 { return }
     d.draw_cell_above(a, a.y + less(first - a.y, 4) / 2 + 5, t)
-    let _ = d.grid.text(3, first - 4, "Nothing here yet.", t.fg, t.bg, less(a.w, 4))
-    let _ = d.grid.text(3, first - 3, "Say what you want, or try:", t.dim, t.bg, less(a.w, 4))
+    let _ = d.grid.text(3, first - 4, d.word("empty.nothing"), t.fg, t.bg, less(a.w, 4))
+    let _ = d.grid.text(3, first - 3, d.word("empty.try"), t.dim, t.bg, less(a.w, 4))
     for (text, r) in all { stamp_words(mut d.grid, r, text, t.fg, t.line) }
 }
 

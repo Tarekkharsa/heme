@@ -1,0 +1,134 @@
+/// Where the person lives. Nothing guesses it, because the weather of a wrong town looks just like the right
+/// one. It is asked once, when something first needs it, kept in `system/place` for all of the person's
+/// devices, and used from then on. The time zone and a weather that is there only offer towns to press.
+namespace heme
+
+const WHERE_FILE: str = "system/place"
+/// Ways to say it at any time, in the letters `tongue_fold` leaves. What follows is the town.
+const WHERE_SAID: str = "i live in |i live near |my town is |my city is |my home is in |my home is |we live in |ich wohne in |ich lebe in |wir wohnen in |j'habite a |j'habite au |j'habite en |j'habite |je vis a |nous habitons a |vivo en |yo vivo en |vivimos en |اسكن في |اعيش في |انا اسكن في |انا اعيش في |نسكن في |انا من |مدينتي "
+/// What may stand before the town in an answer to the question.
+const WHERE_LEADS: str = "in |near |it is |it's |at |a |au |en |in der |im |في |ب"
+const WHERE_ASKED: str = "where do i live|where is my home|what is my town|which town do i live in|wo wohne ich|ou est-ce que j'habite|ou j'habite|donde vivo|اين اسكن|اين اعيش"
+const WHERE_FORGET: str = "forget where i live|forget my town|forget my city|forget my home|forget my place|vergiss wo ich wohne|vergiss meinen wohnort|oublie ou j'habite|oublie ma ville|olvida donde vivo|olvida mi ciudad|انس اين اسكن|انس مدينتي"
+
+/// A town as it may be kept and put into a web address: a short name without the signs that end one, or "".
+pub fn where_clean(said: str) -> str {
+    let name = moving_bare_word(ask_plain(moving_one_line(said, 80)))
+    // "Lyon, France": the town is enough to find it, and the land would not be understood.
+    let comma = name.find(",") ?? name.len()
+    if comma > 0 && comma < name.len() { name = name[0..comma].trim() }
+    for bad in ["#", "&", "%", "?", "/", "=", "<", ">", "|", ";", ":", "@"] { if name.contains(bad) { return "" } }
+    if name.len() < 2 || name.split(" ").len() > 4 || ask_is_digit(name.byte(0)) { return "" }
+    // A town of the lists has one way to be written, whatever language it was said in.
+    let (town, n, _) = tongue_find(TONGUE_TOWNS, tongue_words(name), 0)
+    if n > 0 && n == tongue_words(name).len() { return town }
+    let low = lower(name)
+    for row in ASK_CITIES.split("\n") {
+        let f = row.split("|")
+        if f.len() == 6 { for way in f[1].split("/") { if way == low { return f[0].clone() } } }
+    }
+    ask_capital(name)
+}
+
+/// The town the person said they live in, or "".
+pub fn Desk.lives_in(d: Desk) -> str {
+    let .Some(f) = file_at(d.store.files, WHERE_FILE) else { return "" }
+    if f.text.len() > 200 { return "" }
+    where_clean(f.text)
+}
+
+/// Towns to offer: one whose weather is here already, then those that have the time of this device's clock.
+/// They are guesses, so each is a question that somebody has to press.
+fn Desk.where_guesses(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    let had = d.home_town()
+    if had != "" { out.push(had) }
+    if d.zone == 0 { return out }
+    for row in ASK_CITIES.split("\n") {
+        let f = row.split("|")
+        if f.len() < 6 || out.len() >= 3 || out.contains(f[0]) { continue }
+        let hours = answer_number(f[4].replace("-", "")) ?? 0
+        if f[4].starts_with("-") { hours = 0 - hours }
+        // By the clock of this device. In summer some are an hour ahead of their number.
+        if hours == d.zone * W_ONE / 60 { out.push(f[0].clone()) }
+    }
+    out
+}
+
+/// Asks where the person lives. The next line that is typed, said or pressed is the answer.
+pub fn Desk.where_ask(mut d: Desk) {
+    d.go(0)
+    d.settle.typing = "place"
+    d.glass.line = ""
+    d.glass.back = 0
+    d.glass.answer = [Line { text: d.word("place.ask"), tone: 0 }, Line { text: d.word("place.why"), tone: 1 }]
+    let near: Vec<NextUp> = []
+    for town in d.where_guesses() { next_add(mut near, "$town?", town) }
+    d.offer(move near, "")
+}
+
+/// Keeps the town and says so, with the way to take it back. After an answer to the question the weather
+/// that was wanted is made as well.
+fn Desk.where_keep(mut d: Desk, town: str, asked: bool) {
+    d.settle.typing = ""
+    d.settle_put(WHERE_FILE, town)
+    let kept = Line { text: d.word_with("place.kept", "name", town), tone: 1 }
+    if asked {
+        d.make("the weather in $town", "")
+        d.glass.answer.push(move kept)
+    } else {
+        d.glass.answer = [move kept]
+        d.offer_lines(["the weather"])
+    }
+}
+
+/// The town in a sentence such as "I live in Lyon", or "".
+fn where_said(line: str) -> str {
+    let flat = moving_one_line(line, 200)
+    let low = tongue_fold(flat)
+    // Both have the letters of the line, but a folded one may be shorter: the town is cut from the end.
+    for head in WHERE_SAID.split("|") {
+        if head == "" || !low.starts_with(head) { continue }
+        let rest = low[head.len()..low.len()].clone()
+        let words = rest.split(" ").len()
+        let all = flat.split(" ")
+        if words == 0 || words > all.len() { return "" }
+        return where_clean(std.text.join(all.slice(all.len() - words, all.len()), " "))
+    }
+    ""
+}
+
+/// What a line says about where the person lives: the answer to the question, "I live in Lyon", "where do
+/// I live", "forget where I live". False when it is about something else.
+pub fn Desk.where_hears(mut d: Desk, line: str) -> bool {
+    let said = answer_said(line)
+    if in_list_of(WHERE_FORGET, said) {
+        d.settle.typing = ""
+        d.settle_put(WHERE_FILE, "")
+        d.glass.answer = [Line { text: d.word("place.forgot"), tone: 0 }]
+        return true
+    }
+    if in_list_of(WHERE_ASKED, said) {
+        let town = d.lives_in()
+        d.glass.answer = [Line { text: if town == "" { d.word("place.none") } else { d.word_with("place.is", "name", town) }, tone: 0 }]
+        return true
+    }
+    let town = where_said(line)
+    let asked = d.settle.typing == "place"
+    if town != "" {
+        d.where_keep(town, asked)
+        return true
+    }
+    if !asked { return false }
+    d.settle.typing = ""
+    // Somebody who goes on to something else is not answering: "a clock", "undo", "help", a sum.
+    if d.meaning(line) != .Make || d.answer_to(line) is .Some(_) || make_offline(line, "", d.store.files) is .Some(_) || tongue_english(line) != "" || d.easy_wish(line) != "" { return false }
+    let rest = line.trim()
+    for lead in WHERE_LEADS.split("|") {
+        if rest.len() > lead.len() && rest.is_char_boundary(lead.len()) && lower(rest[0..lead.len()]) == lead { rest = rest[lead.len()..rest.len()].clone() }
+    }
+    let name = where_clean(rest)
+    if name == "" { return false }
+    d.where_keep(name, true)
+    true
+}

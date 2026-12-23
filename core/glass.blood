@@ -441,35 +441,40 @@ pub fn may_write(w: Widget, path: str) -> bool {
 }
 
 /// A right in plain words.
-pub fn right_words(n: Need) -> str {
-    let what = if n.target == "" { "any file" } else if n.target.ends_with("/") { "files in ${n.target}" } else { "the file ${n.target}" }
-    if n.power == "net" { return "may reach ${n.target}" }
-    if n.power == "read" { return "may read $what" }
-    if n.power == "write" { return "may write $what" }
-    if n.power == "agent" { return "may ask the agent for things. You still decide." }
-    "asks for ${n.power} ${n.target}, which means nothing here"
+pub fn right_words(n: Need) -> str { right_words_in("en", n) }
+
+pub fn right_words_in(tongue: str, n: Need) -> str {
+    let what = if n.target == "" { moving_say(tongue, "right.any") } else { moving_say(tongue, if n.target.ends_with("/") { "right.dir" } else { "right.file" }).replace("{x}", n.target) }
+    if n.power == "net" { return moving_say(tongue, "right.net").replace("{x}", n.target) }
+    if n.power == "read" { return moving_say(tongue, "right.read").replace("{x}", what) }
+    if n.power == "write" { return moving_say(tongue, "right.write").replace("{x}", what) }
+    if n.power == "agent" { return moving_say(tongue, "right.agent") }
+    moving_say(tongue, "right.odd").replace("{x}", "${n.power} ${n.target}")
 }
 
 /// What the person has to know before keeping a widget. `before` is what the old version could do.
-pub fn rights_rows(w: Widget, plugins: Vec<Widget>, changing: bool, before: Vec<Need>) -> Vec<Line> {
+pub fn rights_rows(w: Widget, plugins: Vec<Widget>, changing: bool, before: Vec<Need>) -> Vec<Line> { rights_rows_in("en", w, plugins, changing, before) }
+
+pub fn rights_rows_in(tongue: str, w: Widget, plugins: Vec<Widget>, changing: bool, before: Vec<Need>) -> Vec<Line> {
     let ns = reach_of(w, plugins)
     let out: Vec<Line> = []
-    if has_need(ns, "read") && has_need(ns, "net") {
-        out.push(Line { text: "Careful: it can read files and reach the net, so it could send them away.", tone: 4 })
-    }
+    if has_need(ns, "read") && has_need(ns, "net") { out.push(Line { text: moving_say(tongue, "right.careful"), tone: 4 }) }
     for n in ns {
         let new = changing && !before.contains(n)
-        out.push(Line { text: "${if new { "new: " } else { "" }}${right_words(n)}", tone: if new || !changing { 6 } else { 1 } })
+        let words = right_words_in(tongue, n)
+        out.push(Line { text: if new { moving_say(tongue, "right.new").replace("{x}", words) } else { move words }, tone: if new || !changing { 6 } else { 1 } })
     }
-    if changing { for n in before { if !ns.contains(n) { out.push(Line { text: "no longer ${right_words(n)}", tone: 3 }) } } }
+    if changing { for n in before { if !ns.contains(n) { out.push(Line { text: moving_say(tongue, "right.gone").replace("{x}", right_words_in(tongue, n)), tone: 3 }) } } }
+    // It can't read a file, but it has what is written into it, and may send that where it may go.
+    if has_need(ns, "net") && !has_need(ns, "read") { out.push(Line { text: moving_say(tongue, "right.web"), tone: 1 }) }
     for u in w.uses {
         let there = false
         for p in plugins { if p.name == u { there = true } }
-        if !there { out.push(Line { text: "uses the plugin $u, which isn't here", tone: 4 }) }
+        if !there { out.push(Line { text: moving_say(tongue, "right.plugin").replace("{x}", u), tone: 4 }) }
     }
     // No right, but nobody should be surprised by it.
-    if w.can_ring() { out.push(Line { text: "It can ring: a large card and a sound when its time comes.", tone: 1 }) }
-    if ns.len() == 0 { out.push(Line { text: "It can't see or change anything else.", tone: 1 }) }
+    if w.can_ring() { out.push(Line { text: moving_say(tongue, "right.ring"), tone: 1 }) }
+    if ns.len() == 0 { out.push(Line { text: moving_say(tongue, "right.none"), tone: 1 }) }
     out
 }
 
@@ -511,7 +516,7 @@ pub fn Desk.on_glass(d: Desk, name: str) -> bool {
 /// What widgets are told about the world. The clock of the desk is local time.
 pub fn Desk.env(d: Desk) -> Env {
     let utc = d.time().to_i64() - d.zone * 60000
-    Env { utc: (if utc > 0 { utc.to_u64() } else { 0 }) + d.ahead.skew, zone: d.zone, device: d.link.name.clone(), seed: d.glass.rand }
+    Env { utc: (if utc > 0 { utc.to_u64() } else { 0 }) + d.ahead.skew, zone: d.zone, device: d.link.name.clone(), seed: d.glass.rand, tongue: words_tongue(d.settle_tongue()) }
 }
 
 @overflow(wrap)
@@ -969,7 +974,7 @@ fn Desk.move_draft(mut d: Desk, x: u64, y: u64) {
 pub fn Desk.draft_rows(d: Desk, w: u64) -> Vec<Line> {
     let out: Vec<Line> = []
     if d.glass.draft is .Some(m) {
-        for l in rights_rows(m.live.w, d.glass.plugins, m.base != "", m.before) {
+        for l in rights_rows_in(d.settle_tongue(), m.live.w, d.glass.plugins, m.base != "", m.before) {
             // What it asks for comes from whoever wrote it. A name in other letters stands alone.
             let at = first_foreign(l.text)
             for q in apart(l.text[0..at], l.text[at..l.text.len()]) { for p in wrap(q, w) { out.push(Line { text: p.clone(), tone: l.tone }) } }
@@ -1059,7 +1064,7 @@ pub fn Desk.keep_draft(mut d: Desk) {
     d.glass.answer = []
     d.undoing_from(began)
     if d.errand_is(.Make) { d.glass.errand = .None }
-    let next: Vec<NextUp> = [NextUp { say: "undo", line: "", does: .Undo }]
+    let next: Vec<NextUp> = [NextUp { say: d.label("undo"), line: "", does: .Undo }]
     if !m.live.w.plugin { next = d.next_for(name, m.live.source, m.words, true, false) }
     d.offer(move next, if m.live.w.plugin { "" } else { name })
     if m.live.w.plugin {
@@ -1074,7 +1079,7 @@ pub fn Desk.keep_draft(mut d: Desk) {
         d.glass.focus = ""
         d.reveal(name)
     }
-    d.say("Kept. It is yours now.")
+    d.say(d.word("draft.kept"))
 }
 
 pub fn Desk.drop_draft(mut d: Desk) {
@@ -1084,7 +1089,7 @@ pub fn Desk.drop_draft(mut d: Desk) {
     d.glass.answer = []
     if d.errand_is(.Make) { d.glass.errand = .None }
     d.glass.next_up = NextSteps.new()
-    d.say("Dropped. Nothing was kept.")
+    d.say(d.word("draft.dropped"))
 }
 
 /// The widget that "change" is about when it isn't named, or "".
@@ -1100,6 +1105,12 @@ fn Desk.change_of(d: Desk, line: str) -> (str, str) {
     if w.len() < 2 { return (d.about(), "") }
     let name = lower(w[1])
     if d.has_widget(name) || d.is_draft(name) { return (name, rest(line, 2)) }
+    // By the name it shows as well: "change Call the dentist to 6 pm".
+    let said = rest(line, 1)
+    for s in d.glass_places() {
+        let shown = d.shown_name(s.name)
+        if shown.len() > 0 && said.len() >= shown.len() && said.is_char_boundary(shown.len()) && lower(said[0..shown.len()]) == lower(shown) && (said.len() == shown.len() || said.byte(shown.len()) == ' ') { return (s.name.clone(), said[shown.len()..said.len()].trim()) }
+    }
     (d.about(), rest(line, 1))
 }
 
@@ -1132,12 +1143,37 @@ pub fn Desk.prompt_at(d: Desk) -> Rect {
 }
 
 /// The words on the last row of a draft, and shorter ones for a very small screen.
-pub fn draft_words(w: u64) -> str { if w < 28 { "keep edit drop" } else { "y keep   e change…   n drop" } }
+pub fn draft_words(w: u64) -> str { draft_words_in("en", w) }
+
+/// Its three parts in one language: keep, change, drop. With room each has the letter that is its key.
+fn draft_parts(tongue: str, w: u64) -> Vec<str> {
+    let keep = moving_say(tongue, "draft.keep")
+    let drop = moving_say(tongue, "draft.drop")
+    let short: Vec<str> = [keep.clone(), moving_say(tongue, "draft.edit"), drop.clone()]
+    let long: Vec<str> = ["y $keep", "e ${moving_say(tongue, "draft.change")}", "n $drop"]
+    if w >= 28 && columns(std.text.join(long, "   ")) <= w { long } else { short }
+}
+
+pub fn draft_words_in(tongue: str, w: u64) -> str {
+    let parts = draft_parts(tongue, w)
+    std.text.join(parts, if parts[0].starts_with("y ") { "   " } else { " " })
+}
 
 /// The key that the word at column `x` stands for, or 0.
-pub fn draft_word(w: u64, x: u64) -> u32 {
-    if w < 28 { return if x < 5 { 'y' } else if x < 10 { 'e' } else if x < 15 { 'n' } else { 0 } }
-    if x < 8 { 'y' } else if x < 19 { 'e' } else if x < 28 { 'n' } else { 0 }
+pub fn draft_word(w: u64, x: u64) -> u32 { draft_word_in("en", w, x) }
+
+/// A finger may land in the gap after a word: that still means the word before it.
+pub fn draft_word_in(tongue: str, w: u64, x: u64) -> u32 {
+    let parts = draft_parts(tongue, w)
+    let gap: u64 = if parts[0].starts_with("y ") { 3 } else { 1 }
+    let from: u64 = 0
+    let keys: Vec<u32> = ['y', 'e', 'n']
+    for k in 0..3u64 {
+        let to = from + columns(parts[k]) + (if k < 2 { gap } else { 1 })
+        if x < to { return keys[k] }
+        from = to
+    }
+    0
 }
 
 /// How long a letter that answers a draft waits for a second one. Slow fingers need a while.
@@ -1337,10 +1373,10 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
         return
     }
     let fault = d.propose(m, target, words)
-    if fault != "" { d.glass.answer = [Line { text: "That didn't work. $fault", tone: 4 }] }
-    else if meant != "" { d.glass.answer.push(Line { text: "I read that as “$meant”.", tone: 1 }) }
+    if fault != "" { d.glass.answer = [Line { text: d.word_with("made.failed", "why", fault), tone: 4 }] }
+    else if meant != "" { d.glass.answer.push(Line { text: d.word_with("made.read", "words", meant), tone: 1 }) }
     if fault == "" && d.powers & RING_CLOSED == 0 && target == "" && !d.thumb_draft() && d.draft_rings() { d.glass.answer.push(Line { text: d.settle_word("ring.open"), tone: 1 }) }
-    if fault == "" && left.len() > 0 { d.glass.answer.push(Line { text: "I don't know ${quoted_words(left)}, so I left that out.", tone: 6 }) }
+    if fault == "" && left.len() > 0 { d.glass.answer.push(Line { text: d.word_with("made.left", "words", quoted_words(left)), tone: 6 }) }
 }
 
 /// Asks a model for a widget. False when there is none.
@@ -1362,11 +1398,16 @@ pub fn Desk.make_asking(mut d: Desk, words: str, target: str) -> bool {
 /// Says plainly that it can't be done, and offers the nearest things that can.
 fn Desk.cannot(mut d: Desk, words: str, target: str) {
     if target != "" {
-        d.glass.answer = [Line { text: "I can't change that by myself yet. These changes work:", tone: 6 }]
+        d.glass.answer = [Line { text: d.word("cannot.change"), tone: 6 }]
         d.offer(d.next_for(target, d.source_of(target), words, false, false), target)
         return
     }
     let (why, lines) = nearest(words)
+    if why == CANNOT && words_tongue(d.settle_tongue()) != "en" {
+        // The same three, as this person would say them.
+        why = d.word("cannot.make")
+        lines = [d.word("idea.timer"), d.word("idea.shopping"), d.word("idea.weather")]
+    }
     d.glass.answer = [Line { text: why, tone: 6 }]
     d.offer_lines(lines)
 }
@@ -1510,7 +1551,7 @@ pub fn clean_url(u: str) -> bool {
 
 fn Desk.want_get(mut d: Desk, name: str, key: str, url: str, draft: bool) {
     let why = ""
-    if draft { why = WAITS }
+    if draft { why = d.word("draft.waits") }
     else if d.live_at(name) is .Some(i) {
         let busy: u64 = 0
         for j in d.glass.jobs { if j.kind == .Get && j.widget == name { busy += 1 } }
@@ -2278,13 +2319,14 @@ pub fn Desk.submit(mut d: Desk, text: str) {
             return
         }
     } else if in_list("keep drop yes no", lower(line)) {
-        d.glass.answer = [Line { text: "Nothing waits for a yes or a no now.", tone: 1 }]
+        d.glass.answer = [Line { text: d.word("said.nothing.waits"), tone: 1 }]
         return
     }
     if line != "undo" && d.next_hears(line) { return }
     d.glass.next_up = NextSteps.new()
     if d.glass.errand is .Some(e) { if e.ended != 0 { d.glass.errand = .None } }
-    if d.settle.typing == "" && d.share_hears(line) || d.reads_hears(line) || d.answers(line) || d.call_hears(line) || d.outside_hears(line) || d.web_hears(line) || d.settle.typing == "" && d.plain_hears(line) || d.settle_hears(line) { return }
+    d.tongue_follows(line)
+    if d.where_hears(line) || d.settle.typing == "" && d.share_hears(line) || d.reads_hears(line) || d.answers(line) || d.call_hears(line) || d.outside_hears(line) || d.web_hears(line) || d.settle.typing == "" && d.plain_hears(line) || d.settle_hears(line) { return }
     let easy = d.easy_wish(line)
     if easy != "" {
         d.easy_do(easy)
@@ -2345,7 +2387,7 @@ fn Desk.more_rights(d: Desk, code: u32) -> bool {
 /// The first thing that starts like the line, for Tab.
 fn Desk.guess(d: Desk) -> str {
     let have = lower(d.glass.line)
-    for s in starters() { if lower(s).starts_with(have) { return s.clone() } }
+    for s in d.said_ideas() { if lower(s).starts_with(have) { return s.clone() } }
     d.complete(d.glass.line)
 }
 
@@ -2621,7 +2663,7 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
     } }
     for (text, r) in d.ideas() {
         if inside(Rect { x: less(r.x, 2), w: r.w + 4, ..r }, x, y) {
-            if text == MORE { d.launch() } else { d.submit(text) }
+            if text == d.more_word() { d.launch() } else { d.submit(text) }
             return
         }
     }
@@ -2637,7 +2679,7 @@ fn Desk.draft_tap(mut d: Desk, shape: DraftShape, gx: u64, gy: u64) {
     let row = gy - shape.y
     if row < shape.pic { d.widget_tap(d.glass.focus.clone(), gx - shape.x, row) }
     // A finger may also hit the row below the words.
-    else if row + 1 >= shape.r.h - 2 { let _ = d.draft_key(draft_word(shape.w, gx - shape.x)) }
+    else if row + 1 >= shape.r.h - 2 { let _ = d.draft_key(draft_word_in(d.settle_tongue(), shape.w, gx - shape.x)) }
     else if shape.rows.len() > shape.room { let _ = d.draft_key(PGDN) }
 }
 
@@ -2647,7 +2689,7 @@ fn Desk.tiny_tap(mut d: Desk, x: u64, y: u64) {
     let name = d.glass.focus.clone()
     if name == "" {
         for (text, r) in d.ideas() { if inside(r, x, y) {
-            if text == MORE { d.launch() } else { d.submit(text) }
+            if text == d.more_word() { d.launch() } else { d.submit(text) }
             return
         } }
         if d.voice_rests() {
@@ -2710,6 +2752,13 @@ fn Desk.tiny_scroll(mut d: Desk, code: u32) {
 
 /// The words of the open menu.
 pub fn Desk.menu_words(d: Desk) -> Vec<str> {
+    let out = d.menu_said()
+    for w in mut out { w = d.label(w) }
+    out
+}
+
+/// The same in English, which is also what each one is looked up by.
+fn Desk.menu_said(d: Desk) -> Vec<str> {
     if d.guest_at(d.glass.menu) is .Some(_) { return guest_menu() }
     if !d.glass.menu_moves {
         let last = if d.shared(d.glass.menu) { "who sees it" } else { "share" }
@@ -2818,9 +2867,9 @@ fn Desk.long_press(mut d: Desk) {
 }
 
 /// The starters that can be read whole in `w` columns.
-fn short_starters(w: u64) -> Vec<str> {
+fn short_starters(all: Vec<str>, w: u64) -> Vec<str> {
     let out: Vec<str> = []
-    for s in starters() { if columns(s) <= w { out.push(s.clone()) } }
+    for s in all { if columns(s) <= w { out.push(s.clone()) } }
     out
 }
 
@@ -2830,21 +2879,21 @@ pub fn Desk.ideas(d: Desk) -> Vec<(str, Rect)> {
     if d.tiny() {
         // Typing on a watch is hard, so they are always on its prompt page.
         if d.glass.focus != "" || d.glass.line != "" || d.glass.answer.len() > 0 || d.glass.making is .Some(_) { return out }
-        let some = short_starters(d.grid.w)
-        if d.voice_rests() { return if d.grid.h >= 8 { [(MORE.clone(), Rect { x: 2, y: d.grid.h - 2, w: less(d.grid.w, 4), h: 2 })] } else { out } }
+        let some = short_starters(d.said_ideas(), d.grid.w)
+        if d.voice_rests() { return if d.grid.h >= 8 { [(d.more_word(), Rect { x: 2, y: d.grid.h - 2, w: less(d.grid.w, 4), h: 2 })] } else { out } }
         // Two rows for each, for a finger, when three of them fit like that.
         let each: u64 = if d.grid.h >= 9 { 2 } else { 1 }
         // Last comes the way to everything else.
         let n = smaller(some.len() + 1, less(d.grid.h, 3) / each)
         some.truncate(less(n, 1))
-        if n > 0 { some.push(MORE.clone()) }
+        if n > 0 { some.push(d.more_word()) }
         for i in 0..some.len() { if (i + 1) * each + 2 < d.grid.h { out.push((some[i].clone(), Rect { x: 0, y: 1 + i * each, w: d.grid.w, h: each })) } }
         return out
     }
     if d.glass.draft is .Some(_) || d.glass.making is .Some(_) || d.glass_places().len() > 0 || d.glass.forming is .Some(_) { return out }
     if d.paged() { return d.page_ideas() }
     let a = d.glass_area()
-    let some = short_starters(less(a.w, 4))
+    let some = short_starters(d.said_ideas(), less(a.w, 4))
     let n = smaller(smaller(some.len(), 6), less(a.h, 6))
     let wide: u64 = 0
     for i in 0..n { wide = larger(wide, columns(some[i])) }
