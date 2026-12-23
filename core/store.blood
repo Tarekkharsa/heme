@@ -1,6 +1,10 @@
 /// The ledger. Files are never edited in place: every change is an entry that remembers what
 /// was there before, chained to the previous entry by SHA-256. The file tree is the ledger's
-/// current answer, so any moment can be brought back and nothing is ever lost.
+/// current answer, so any moment can be brought back.
+///
+/// A body keeps a bounded number of bytes, so the oldest entries can be folded into a base: the
+/// tree as it was after them, how many they were and the chain hash they reached. Entry `#N` is
+/// the N-th ever recorded, folded or not, so numbers never shift.
 namespace heme
 
 /// `foreign` marks text that came from outside the person's own hands. It follows the text.
@@ -8,22 +12,29 @@ namespace heme
 pub struct File { path: str, text: str, foreign: bool }
 
 @derive(Copy, Eq)
-pub enum Verb { Write, Remove, Merge, Rewind, Grant, Blocked, Boot, Send }
+pub enum Verb { Write, Remove, Merge, Rewind, Grant, Blocked, Boot, Send, Fold, Forget }
 
 pub fn Verb.word(v: Verb) -> str {
     match v {
         .Write => "write", .Remove => "remove", .Merge => "merge", .Rewind => "rewind"
         .Grant => "grant", .Blocked => "blocked", .Boot => "boot", .Send => "send"
+        .Fold => "fold", .Forget => "forget"
     }
 }
 
 fn Verb.code(v: Verb) -> u8 {
-    match v { .Write => 0, .Remove => 1, .Merge => 2, .Rewind => 3, .Grant => 4, .Blocked => 5, .Boot => 6, .Send => 7 }
+    match v { .Write => 0, .Remove => 1, .Merge => 2, .Rewind => 3, .Grant => 4, .Blocked => 5, .Boot => 6, .Send => 7, .Fold => 8, .Forget => 9 }
 }
 
-fn verb_of(c: u8) -> Verb {
-    match c { 0 => .Write, 1 => .Remove, 2 => .Merge, 3 => .Rewind, 4 => .Grant, 5 => .Blocked, 6 => .Boot, _ => .Send }
+fn verb_of(c: u8) -> Option<Verb> {
+    match c {
+        0 => .Some(.Write), 1 => .Some(.Remove), 2 => .Some(.Merge), 3 => .Some(.Rewind), 4 => .Some(.Grant)
+        5 => .Some(.Blocked), 6 => .Some(.Boot), 7 => .Some(.Send), 8 => .Some(.Fold), 9 => .Some(.Forget), _ => .None
+    }
 }
+
+/// Whether an entry of this kind changes the file tree.
+fn Verb.moves(v: Verb) -> bool { v is .Write | .Remove | .Merge | .Rewind }
 
 pub struct Entry {
     at: u64, who: str, verb: Verb, path: str, note: str
@@ -31,9 +42,31 @@ pub struct Entry {
     mark: [u8; 32]
 }
 
-pub struct Store { files: Vec<File>, log: Vec<Entry> }
+/// What the folded entries left behind: how many they were, the hash they reached and the tree.
+pub struct Base { count: u64, mark: [u8; 32], files: Vec<File> }
 
-pub fn Store.new() -> Store { Store { files: [], log: [] } }
+/// `log` holds only the entries that aren't folded: `log[i]` is entry `#(first() + i + 1)`.
+pub struct Store { files: Vec<File>, log: Vec<Entry>, base: Base, size: u64 }
+
+pub fn Store.new() -> Store {
+    Store { files: [], log: [], base: Base { count: 0, mark: ZERO, files: [] }, size: LEDGER_HEAD }
+}
+
+/// How many entries were ever recorded, which is also the number of the newest one.
+pub fn Store.count(s: Store) -> u64 { s.base.count + s.log.len() }
+
+/// How many entries are folded. It is the oldest moment that can still be brought back, and the
+/// oldest entry that can still be read is one later.
+pub fn Store.first(s: Store) -> u64 { s.base.count }
+
+/// Entry `#n`, or `.None` when it is folded or was never recorded.
+pub fn Store.entry(s: Store, n: u64) -> Option<view Entry> {
+    if n <= s.base.count { return .None }
+    s.log.get_view(n - s.base.count - 1)
+}
+
+/// The exact length of `save()`, without building it.
+pub fn Store.save_size(s: Store) -> u64 { s.size }
 
 pub fn find_file(files: Vec<File>, path: str) -> Option<u64> {
     for i in 0..files.len() { if files[i].path == path { return .Some(i) } }
@@ -47,17 +80,13 @@ pub fn file_at(files: Vec<File>, path: str) -> Option<File> {
 
 /// Puts `now` at `path` (or removes it), keeping the tree sorted by path.
 pub fn set_file(mut files: Vec<File>, path: str, now: Option<File>) {
-    let kept: Vec<File> = []
-    let placed = false
-    for f in files {
-        if !placed && f.path >= path {
-            if now is .Some(n) { kept.push(n.clone()) }
-            placed = true
-        }
-        if f.path != path { kept.push(f.clone()) }
+    let at: u64 = 0
+    while at < files.len() && files[at].path < path { at += 1 }
+    let there = at < files.len() && files[at].path == path
+    if now is .Some(n) {
+        if there { files[at] = n.clone() } else { files.insert(at, n.clone()) ?? () }
     }
-    if !placed { if now is .Some(n) { kept.push(n.clone()) } }
-    files = move kept
+    else if there { files.retain { f => f.path != path } }
 }
 
 fn put_text(mut b: std.bytes.Bytes, s: str) {
@@ -68,12 +97,14 @@ fn put_text(mut b: std.bytes.Bytes, s: str) {
 fn put_file(mut b: std.bytes.Bytes, f: Option<File>) {
     match f {
         .None => b.push_byte(0)
-        .Some(v) => {
-            b.push_byte(if v.foreign { 2 } else { 1 })
-            put_text(mut b, v.path)
-            put_text(mut b, v.text)
-        }
+        .Some(v) => put_there(mut b, v)
     }
+}
+
+fn put_there(mut b: std.bytes.Bytes, f: File) {
+    b.push_byte(if f.foreign { 2 } else { 1 })
+    put_text(mut b, f.path)
+    put_text(mut b, f.text)
 }
 
 /// Everything in an entry except its mark, in the byte order the hash covers.
@@ -94,18 +125,29 @@ fn mark_for(prev: [u8], e: Entry) -> [u8; 32] {
     std.crypto.sha256(b.view_of())
 }
 
+// The saved length of each part. These follow `put_file`, `put_body` and `save`.
+const LEDGER_HEAD: u64 = 52
+
+fn saved_file_size(f: Option<File>) -> u64 { if f is .Some(v) { 9 + v.path.len() + v.text.len() } else { 1 } }
+
+fn saved_entry_size(e: Entry) -> u64 {
+    53 + e.who.len() + e.path.len() + e.note.len() + saved_file_size(e.was) + saved_file_size(e.now)
+}
+
 const ZERO: [u8; 32] = b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
 
 /// The one way anything changes.
 pub fn Store.record(mut s: Store, at: u64, who: str, verb: Verb, path: str, move now: Option<File>, note: str) {
     let was = file_at(s.files, path)
+    if now is .Some(f) { if f.path != path { now = .Some(File { path: path.clone(), text: f.text.clone(), foreign: f.foreign }) } }
     let e = Entry {
         at, who: who.clone(), verb, path: path.clone(), note: note.clone()
         was: move was, now: move now, mark: ZERO
     }
     let n = s.log.len()
-    e.mark = if n == 0 { mark_for(ZERO, e) } else { mark_for(s.log[n - 1].mark, e) }
-    if verb is .Write | .Remove | .Merge | .Rewind { set_file(mut s.files, path, e.now) }
+    e.mark = if n == 0 { mark_for(s.base.mark, e) } else { mark_for(s.log[n - 1].mark, e) }
+    if verb.moves() { set_file(mut s.files, path, e.now) }
+    s.size += saved_entry_size(e)
     s.log.push(move e)
 }
 
@@ -113,15 +155,13 @@ pub fn Store.write(mut s: Store, at: u64, who: str, path: str, text: str) {
     s.record(at, who, .Write, path, .Some(File { path: path.clone(), text: text.clone(), foreign: false }), "")
 }
 
-/// The file tree as it was just after entry `n - 1`.
+/// The file tree as it was just after entry `#n`. A folded moment gives the oldest tree kept.
 pub fn Store.tree_at(s: Store, n: u64) -> Vec<File> {
     let files = s.files.clone()
     let i = s.log.len()
-    while i > n {
+    while i > less(n, s.base.count) {
         i -= 1
-        if s.log[i].verb is .Write | .Remove | .Merge | .Rewind {
-            set_file(mut files, s.log[i].path, s.log[i].was)
-        }
+        if s.log[i].verb.moves() { set_file(mut files, s.log[i].path, s.log[i].was) }
     }
     files
 }
@@ -143,19 +183,127 @@ pub fn diff_trees(from_: Vec<File>, to: Vec<File>) -> Vec<Change> {
     out
 }
 
-/// Brings back the tree of entry `n` by adding entries, so a rewind can itself be rewound.
+/// Brings back the tree of entry `#n` by adding entries, so a rewind can itself be rewound.
+/// Does nothing for a moment that is folded away or hasn't happened: ask only for
+/// `first()..=count()`.
 pub fn Store.rewind(mut s: Store, n: u64, at: u64, who: str) -> u64 {
+    if n < s.first() || n > s.count() { return 0 }
     let old = s.tree_at(n)
     let changes = diff_trees(s.files, old)
     for c in changes { s.record(at, who, .Rewind, c.path, c.now.clone(), "back to #$n") }
     changes.len()
 }
 
-/// Recomputes the whole chain. `.Some(i)` names the first entry that doesn't match.
+/// Covers everything in the base, as it is saved. One file at a time, because a second copy of
+/// all of them could be more than a small machine has.
+fn Base.seal(b: Base) -> [u8; 32] {
+    let h = std.crypto.Sha256.new()
+    let part = std.bytes.Bytes.new()
+    put_base_head(mut part, b)
+    h.update(part.view_of())
+    for f in b.files {
+        part.clear()
+        put_there(mut part, f)
+        h.update(part.view_of())
+    }
+    h.finish()
+}
+
+fn put_base_head(mut b: std.bytes.Bytes, base: Base) {
+    b.push_u64_le(base.count)
+    b.push_bytes(base.mark)
+    b.push_u32_le(base.files.len().to_u32())
+}
+
+fn fold_note(count: u64, seal: [u8]) -> str { "up to #$count, snapshot ${hex(seal, 32)}" }
+
+/// The newest fold entry names the base's hash, so the chain covers the base: nobody can change
+/// one without the other, and the head hash still stands for everything.
+fn Store.base_holds(s: Store) -> bool {
+    if s.base.count == 0 { return s.base.files.len() == 0 && same_mark(s.base.mark, ZERO) }
+    let i = s.log.len()
+    while i > 0 {
+        i -= 1
+        if s.log[i].verb == .Fold { return s.log[i].note == fold_note(s.base.count, s.base.seal()) }
+    }
+    false
+}
+
+/// Folds the `k` oldest entries, leaving out everything about `without`.
+fn Store.fold(mut s: Store, k: u64, without: Option<str>) {
+    if k == 0 || k > s.log.len() { return }
+    let at = s.log[s.log.len() - 1].at
+    for i in 0..k { if s.log[i].verb.moves() { set_file(mut s.base.files, s.log[i].path, s.log[i].now) } }
+    if without is .Some(path) {
+        set_file(mut s.base.files, path, .None)
+        set_file(mut s.files, path, .None)
+    }
+    s.base.mark = s.log[k - 1].mark
+    s.base.count += k
+    s.log.drop_front(k)
+    s.size = LEDGER_HEAD
+    for f in s.base.files { s.size += 9 + f.path.len() + f.text.len() }
+    for e in s.log { s.size += saved_entry_size(e) }
+    s.record(at, "heme", .Fold, "", .None, fold_note(s.base.count, s.base.seal()))
+}
+
+/// Makes a ledger that saves to more than `room` bytes smaller by folding its oldest entries, and
+/// answers how many it folded. It goes on to three quarters of `room`, so that this doesn't happen
+/// again at every change. When the files themselves don't fit, everything is folded and the
+/// result is still too big: compare `save_size()` afterwards.
+pub fn Store.compact(mut s: Store, room: u64) -> u64 {
+    if s.size <= room { return 0 }
+    let goal = room - room / 4
+    // What it would come to with one more fold entry, never less than the truth.
+    let size = s.size + 59 + fold_note(std.u64.MAX, ZERO).len()
+    let fits: u64 = 0
+    let k: u64 = 0
+    while k < s.log.len() && size > goal {
+        let e = saved_entry_size(s.log[k])
+        if s.log[k].verb.moves() {
+            if s.log[k].now is .Some(_) { size += saved_file_size(s.log[k].now) }
+            if s.log[k].was is .Some(_) { size -= saved_file_size(s.log[k].was) }
+        }
+        size -= e
+        k += 1
+        if fits == 0 && size <= room { fits = k }
+    }
+    if size > goal {
+        if fits > 0 { k = fits }
+        // Folding a lone fold entry again would gain nothing, at every save.
+        else if size >= s.size { return 0 }
+    }
+    s.fold(k, .None)
+    k
+}
+
+fn file_is_at(f: Option<File>, path: str) -> bool { if f is .Some(v) { v.path == path } else { false } }
+
+/// Forgets `path` for good: the file if it is still there, and every version of it. That takes
+/// folding the whole history, so earlier moments can't be brought back either. Answers false,
+/// changing nothing, when no version of it is kept.
+pub fn Store.forget(mut s: Store, path: str) -> bool {
+    let kept = find_file(s.files, path) is .Some(_) || find_file(s.base.files, path) is .Some(_)
+    for e in s.log { if file_is_at(e.was, path) || file_is_at(e.now, path) { kept = true } }
+    if !kept || s.log.len() == 0 { return false }
+    let at = s.log[s.log.len() - 1].at
+    s.fold(s.log.len(), .Some(path.clone()))
+    s.record(at, "you", .Forget, path, .None, "no version of it is kept")
+    true
+}
+
+fn same_mark(a: [u8], b: [u8]) -> bool {
+    for k in 0u64..32 { if a[k] != b[k] { return false } }
+    true
+}
+
+/// Recomputes the whole chain. `.Some(i)` says that entry `#(i + 1)` is the first that doesn't
+/// match; when that one is folded, the snapshot is what doesn't.
 pub fn Store.broken(s: Store) -> Option<u64> {
+    if !s.base_holds() { return .Some(less(s.base.count, 1)) }
     for i in 0..s.log.len() {
-        let want = if i == 0 { mark_for(ZERO, s.log[i]) } else { mark_for(s.log[i - 1].mark, s.log[i]) }
-        for k in 0u64..32 { if want[k] != s.log[i].mark[k] { return .Some(i) } }
+        let want = if i == 0 { mark_for(s.base.mark, s.log[i]) } else { mark_for(s.log[i - 1].mark, s.log[i]) }
+        if !same_mark(want, s.log[i].mark) { return .Some(s.base.count + i) }
     }
     .None
 }
@@ -172,12 +320,16 @@ pub fn hex(b: [u8], n: u64) -> str {
     out
 }
 
-const MAGIC: u32 = 0x31454d48
+// "HME1" has no base. "HME2" has one between the count and the entries.
+const MAGIC_1: u32 = 0x31454d48
+const MAGIC_2: u32 = 0x32454d48
 
 pub fn Store.save(s: Store) -> std.bytes.Bytes {
-    let b = std.bytes.Bytes.new()
-    b.push_u32_le(MAGIC)
+    let b = std.bytes.Bytes.with_capacity(s.size)
+    b.push_u32_le(MAGIC_2)
     b.push_u32_le(s.log.len().to_u32())
+    put_base_head(mut b, s.base)
+    for f in s.base.files { put_there(mut b, f) }
     for e in s.log {
         put_body(mut b, e)
         b.push_bytes(e.mark)
@@ -185,41 +337,81 @@ pub fn Store.save(s: Store) -> std.bytes.Bytes {
     b
 }
 
+// Reading is strict: every value has one spelling, so no change can go unnoticed.
+
 fn get_text(mut r: std.bytes.Reader) -> Option<str> {
     let n = r.u32_le()?
     let raw = r.take(n.to_u64())?
-    .Some(std.text.from_utf8_lossy(raw))
+    let text: Option<str> = try { .Some(std.bytes.to_str(raw)?) } catch { std.Malformed { .. } => .None }
+    text
 }
 
 fn get_file(mut r: std.bytes.Reader) -> Option<Option<File>> {
     let tag = r.u8()?
     if tag == 0 { return .Some(.None) }
+    if tag > 2 { return .None }
     let path = get_text(mut r)?
     let text = get_text(mut r)?
     .Some(.Some(File { path: move path, text: move text, foreign: tag == 2 }))
 }
 
+fn get_mark(mut r: std.bytes.Reader) -> Option<[u8; 32]> {
+    let raw = r.take(32)?
+    let mark = ZERO
+    for k in 0u64..32 { mark[k] = raw[k] }
+    .Some(mark)
+}
+
+fn get_base(mut r: std.bytes.Reader) -> Option<Base> {
+    let base = Base { count: r.u64_le()?, mark: get_mark(mut r)?, files: [] }
+    // Room for the numbers to grow without ever overflowing.
+    if base.count > 0xFFFF_FFFF_FFFF { return .None }
+    for _ in 0..r.u32_le()? {
+        let .Some(f) = get_file(mut r)? else { return .None }
+        let n = base.files.len()
+        if n > 0 && base.files[n - 1].path >= f.path { return .None }
+        base.files.push(move f)
+    }
+    .Some(base)
+}
+
 /// Rebuilds a store from saved bytes. Damaged or altered bytes give `.None`.
 pub fn load_store(raw: [u8]) -> Option<Store> {
     let r = std.bytes.Reader.new(raw)
-    if r.u32_le()? != MAGIC { return .None }
+    let magic = r.u32_le()?
+    if magic != MAGIC_1 && magic != MAGIC_2 { return .None }
     let n = r.u32_le()?
     let s = Store.new()
+    if magic == MAGIC_2 {
+        s.base = get_base(mut r)?
+        s.files = s.base.files.clone()
+        for f in s.base.files { s.size += 9 + f.path.len() + f.text.len() }
+    }
+    let prev = s.base.mark
     for _ in 0..n {
+        let start = r.pos()
         let at = r.u64_le()?
-        let verb = verb_of(r.u8()?)
+        let verb = verb_of(r.u8()?)?
         let who = get_text(mut r)?
         let path = get_text(mut r)?
         let note = get_text(mut r)?
         let was = get_file(mut r)?
         let now = get_file(mut r)?
-        let raw_mark = r.take(32)?
-        let mark = ZERO
-        for k in 0u64..32 { mark[k] = raw_mark[k] }
+        let end = r.pos()
+        let mark = get_mark(mut r)?
+        let h = std.crypto.Sha256.new()
+        h.update(prev)
+        h.update(raw[start..end])
+        if !same_mark(h.finish(), mark) { return .None }
+        // Going back relies on `was`, so it has to be what really was there.
+        if was != file_at(s.files, path) { return .None }
+        if now is .Some(f) { if f.path != path { return .None } }
         let e = Entry { at, who: move who, verb, path: move path, note: move note, was: move was, now: move now, mark }
-        if e.verb is .Write | .Remove | .Merge | .Rewind { set_file(mut s.files, e.path, e.now) }
+        if verb.moves() { set_file(mut s.files, e.path, e.now) }
+        s.size += saved_entry_size(e)
         s.log.push(move e)
+        prev = mark
     }
-    if s.broken() is .Some(_) { return .None }
+    if r.remaining() != 0 || !s.base_holds() { return .None }
     .Some(s)
 }

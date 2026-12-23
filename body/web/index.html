@@ -5,13 +5,23 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#120a0d">
 <title>Heme</title>
+<!-- Added to a phone's home screen, it opens like an app: no address bar, its own icon. -->
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Heme">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" id="icon" type="image/png" href="data:image/png;base64,@ICON@">
 <style>
   :root { color-scheme: dark }
   html, body { margin: 0; height: 100%; background: #120a0d; overflow: hidden; overscroll-behavior: none }
   body { display: flex; flex-direction: column; height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box }
-  #screen { flex: 1; min-height: 0; position: relative; touch-action: manipulation }
+  #screen, #keys { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent }
+  #screen { flex: 1; min-height: 0; position: relative; touch-action: none }
   canvas { position: absolute; left: 0; top: 0; display: block }
-  #type { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; resize: none }
+  #notice { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; background: #120a0d; color: #f2e4e1; font: 16px/1.5 ui-monospace, monospace; text-align: center }
+  #notice[hidden] { display: none }
+  #notice button { height: 44px; padding: 0 16px; border: 1px solid #ff4d5e; border-radius: 8px; background: #1b1014; color: inherit; font: inherit }
+  #type { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; font-size: 16px; resize: none; -webkit-user-select: text; user-select: text }
   #keys { display: none; gap: 6px; padding: 6px; overflow-x: auto; scrollbar-width: none }
   #keys button { flex: 1 0 auto; min-width: 44px; height: 44px; padding: 0 10px; border: 1px solid #4a2a31; border-radius: 8px; background: #1b1014; color: #f2e4e1; font: 14px ui-monospace, monospace }
   #keys button:active { background: #ff4d5e; color: #120a0d }
@@ -19,27 +29,72 @@
 </style>
 </head>
 <body>
-<div id="screen"><canvas id="c"></canvas><textarea id="type" aria-label="Type to Heme" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea></div>
+<div id="screen"><canvas id="c"></canvas><textarea id="type" aria-label="Type to Heme" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<div id="notice" role="alert" hidden><span id="why"></span><button id="here" type="button">Use it here</button></div></div>
 <div id="keys" role="toolbar" aria-label="Keys"></div>
 <script>
-/* The browser body: keys and time go in, pixels come out. The kernel can't reach the page. */
+/* The browser body: keys, time and messages go in, pixels and requests come out. The kernel can't
+   reach the page. */
 const WASM = "@WASM@";
 const KEYS = { ArrowUp: 0x10001, ArrowDown: 0x10002, ArrowLeft: 0x10003, ArrowRight: 0x10004, Home: 0x10005, End: 0x10006, PageUp: 0x10007, PageDown: 0x10008, Delete: 0x10009, Enter: 13, Escape: 27, Backspace: 8, Tab: 9 };
 for (let i = 1; i <= 12; i++) KEYS['F' + i] = 0x10020 + i;
-const SAVE = 1, MODEL = 2, OFF = 4;
+const SAVE = 1, MODEL = 2, OFF = 4, DIAL = 16, LINK = 32, NET = 64;
+const CAP = 8 << 20, FRAME = 1 << 16, REPLY = 1 << 18;
 const $ = id => document.getElementById(id), canvas = $('c'), box = $('screen'), typing = $('type'), ctx = canvas.getContext('2d', { alpha: false });
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const b64 = b => { let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
+const bytes = s => new TextEncoder().encode(s), wall = () => BigInt(Date.now() - new Date().getTimezoneOffset() * 60000);
 const mod = new WebAssembly.Module(unb64(WASM));
-let kept = null; /* the newest ledger, so a crash can restart from it even without storage */
-const load = () => { if (kept) return kept; try { return unb64(localStorage.getItem('heme') || ''); } catch { return new Uint8Array(0); } };
-const store = b => { kept = b; try { localStorage.setItem('heme', b64(b)); told = false; } catch { if (!told) { told = true; note("This browser can't keep the ledger. Changes will be lost."); } } };
-let told = false;
-const note = s => { const b = new TextEncoder().encode(s), p = give(b); e.heme_note(h, p, b.length); free(p, b); };
-let e, h, scale, cols, rows, px, buf, stopped = false;
-const CAP = 8 << 20, wall = () => BigInt(Date.now() - new Date().getTimezoneOffset() * 60000);
+const served = /^https?:$/.test(location.protocol), secure = location.protocol === 'https:';
+let e, h, scale, cols, rows, px = 0, pxn = 0, buf, last = 0, running = false, crashes = [];
+
+/* The kernel's memory. */
 const give = b => { const p = e.blood_alloc(Math.max(16, b.length), 16) >>> 0; new Uint8Array(e.memory.buffer).set(b, p); return p; };
 const free = (p, b) => e.blood_free(p, Math.max(16, b.length));
+const pass = (b, f) => { const p = give(b); f(p, b.length); free(p, b); };
+const wrote = n => new Uint8Array(e.memory.buffer, buf, n), said = n => new TextDecoder().decode(wrote(n));
+const note = s => guard(() => pass(bytes(s), (p, n) => e.heme_note(h, p, n)));
+
+/* The ledger. Tabs of one origin share one, so only the tab that owns it may write. A second tab
+   asks whether anybody is there; the owner answers. Web Locks would do this too, but not on a
+   page served over plain http, which is how a hub at home serves it. */
+let kept = null, told = false; /* the newest ledger, so a crash can restart from it even without storage */
+const me = [...crypto.getRandomValues(new Uint8Array(8))].map(v => v.toString(16).padStart(2, '0')).join('');
+const shelf = (() => { try { localStorage.getItem('heme'); return localStorage; } catch { return null; } })();
+const put = (k, v) => { try { shelf.setItem(k, v); return true; } catch { return false; } };
+const mine = () => { if (!shelf) return true; const o = shelf.getItem('heme-owner'); return o === me || o === null && (put('heme-owner', me), true); };
+const load = () => { if (kept) return kept; try { return unb64(shelf.getItem('heme') || ''); } catch { return new Uint8Array(0); } };
+function store(b) {
+  if (!mine()) return leave('Heme moved to another tab.');
+  kept = b;
+  if (shelf && put('heme', b64(b))) told = false;
+  else if (!told) { told = true; note("This browser can't keep the ledger. Changes will be lost."); }
+}
+const save = () => { const n = e.heme_save(h, buf, CAP); if (n <= CAP) store(wrote(n).slice()); };
+function stop() { running = false; hang(); target = ''; dropNet(); if (awake?.release) awake.release(); }
+function leave(why) { stop(); $('why').textContent = why; $('here').hidden = false; $('notice').hidden = false; }
+let answered = null; /* set while this tab waits for an owner to speak */
+const ask = (what, wait) => new Promise(done => { const t = setTimeout(() => { answered = null; done(''); }, wait); answered = s => { clearTimeout(t); answered = null; done(s); }; put('heme-ask', `${what} ${me} ${Math.random()}`); });
+addEventListener('storage', ev => {
+  if (ev.key === 'heme-ask' && running && ev.newValue) {
+    if (ev.newValue.startsWith('here ')) put('heme-here', String(Math.random()));
+    else { guard(save); leave('Heme moved to another tab.'); if (shelf.getItem('heme-owner') === me) shelf.removeItem('heme-owner'); }
+  }
+  else if (ev.key === 'heme-here') answered?.('here');
+  else if (ev.key === 'heme-owner') { if (ev.newValue === null) answered?.('free'); else if (running && ev.newValue !== me) leave('Heme moved to another tab.'); }
+});
+async function open(take) {
+  if (shelf && shelf.getItem('heme-owner') !== null) {
+    const heard = await ask(take ? 'give' : 'here', take ? 1500 : 500);
+    if (heard === 'here' && !take) return leave("Heme is already open in another tab. Two at once would overwrite each other's work.");
+  }
+  if (running) return;
+  if (shelf) put('heme-owner', me);
+  kept = null; $('notice').hidden = true; measure(); born(false); running = true; join(); stayAwake();
+}
+addEventListener('pagehide', () => { if (!running) return; guard(save); running = false; hang(); if (shelf?.getItem('heme-owner') === me) shelf.removeItem('heme-owner'); });
+addEventListener('pageshow', ev => { if (ev.persisted) location.reload(); });
+$('here').addEventListener('click', () => open(true));
 
 function measure() {
   const dpr = devicePixelRatio || 1;
@@ -50,47 +105,139 @@ function measure() {
   if (canvas.width !== cols * 10 * scale || canvas.height !== rows * 20 * scale) { canvas.width = cols * 10 * scale; canvas.height = rows * 20 * scale; }
   canvas.style.width = canvas.width / dpr + 'px'; canvas.style.height = canvas.height / dpr + 'px';
 }
-function start(crashed) {
-  e = new WebAssembly.Instance(mod, {}).exports; e.__wasm_call_ctors?.();
-  const name = new TextEncoder().encode('browser'), saved = load(), a = give(name), b = give(saved);
-  h = e.heme_boot(cols, rows, wall(), window.heme.model ? 1 : 0, a, name.length);
-  e.heme_load(h, b, saved.length, crashed ? 1 : 0);
-  free(a, name); free(b, saved);
-  buf = e.blood_alloc(CAP, 16) >>> 0; px = 0;
+/* A new kernel. Connections and requests belonged to the one before, so they end here. The seed is
+   fresh every time: a restarted kernel must not repeat what it used before. */
+function born(crashed) {
+  hang(); target = ''; dialDue = true; dropNet(); held = null;
+  e = new WebAssembly.Instance(mod, {}).exports; e.__wasm_call_ctors?.(); px = 0;
+  pass(bytes('browser'), (p, n) => { h = e.heme_boot(cols, rows, wall(), (window.heme.model ? 1 : 0) | 2, p, n); });
+  pass(crypto.getRandomValues(new Uint8Array(32)), (p, n) => e.heme_seed(h, p, n));
+  e.heme_zone(h, 1440 - new Date().getTimezoneOffset());
+  if (served) pass(bytes(location.hostname + ':' + (location.port || (secure ? 443 : 80))), (p, n) => e.heme_hub(h, p, n));
+  pass(load(), (p, n) => e.heme_load(h, p, n, crashed ? 1 : 0));
+  buf = e.blood_alloc(CAP, 16) >>> 0;
 }
 /* A trap ends that kernel, not the page: a new one carries on from the ledger. */
-const guard = f => { try { return f(); } catch (err) { if (!(err instanceof WebAssembly.RuntimeError)) throw err; console.warn('kernel trapped, restarting', err.message); window.heme.restarts++; const t = performance.now(); crashes = crashes.filter(c => t - c < 10000).concat(t); if (crashes.length > 5) { stopped = true; document.body.textContent = 'Heme keeps crashing, so it stopped. The ledger is untouched.'; return; } start(true); } };
-let crashes = [];
-const key = (code, mods = 0) => { guard(() => e.heme_key(h, code, mods)); };
-const wrote = n => new Uint8Array(e.memory.buffer, buf, n);
+const trapped = err => err instanceof WebAssembly.RuntimeError || err instanceof RangeError;
+const guard = f => {
+  if (!e) return;
+  try { return f(); } catch (err) {
+    for (;;) {
+      if (!trapped(err)) throw err;
+      console.warn('kernel trapped, restarting', err.message); window.heme.restarts++;
+      const t = performance.now(); crashes = crashes.filter(c => t - c < 10000).concat(t);
+      if (crashes.length > 5) { leave('Heme keeps crashing, so it stopped. The ledger is untouched.'); $('here').hidden = true; e = null; return; }
+      try { born(true); return; } catch (again) { err = again; }
+    }
+  }
+};
+const key = (code, mods = 0) => { if (running) guard(() => e.heme_key(h, code, mods)); };
 
-async function ask(prompt) {
-  let reply;
-  try { reply = await window.heme.model(prompt); } catch (err) { reply = 'SAY The model failed: ' + String(err.message || err).replace(/\n/g, ' ') + '\nDONE'; }
-  const b = new TextEncoder().encode(reply);
-  guard(() => { const p = give(b); e.heme_reply(h, p, b.length); free(p, b); });
+/* The part of an invitation after # is a secret: it goes to the kernel, not into the history. */
+let invitation = '';
+function invited() {
+  if (location.hash.length < 2) return;
+  invitation = location.href;
+  try { history.replaceState(null, '', location.pathname + location.search); } catch { location.hash = ''; }
 }
-function frame(now) {
-  if (stopped) return;
-  requestAnimationFrame(frame);
+function join() { if (!running || !invitation) return; const b = bytes(invitation); invitation = ''; guard(() => pass(b, (p, n) => e.heme_join(h, p, n))); }
+addEventListener('hashchange', () => { invited(); join(); });
+
+/* The connection to the hub. One message is one frame. */
+let target = '', ws = null, up = false, upAt = 0, tries = 0, timer = 0, dialDue = false;
+function hang() {
+  clearTimeout(timer); timer = 0; up = false;
+  if (ws) { const w = ws; ws = null; w.onopen = w.onmessage = w.onclose = null; w.close(); }
+}
+function dial(to) {
+  if (to === target) return;
+  const was = up; hang(); target = to; tries = 0;
+  if (was) guard(() => e.heme_linked(h, 0));
+  if (target) connect();
+}
+function connect() {
+  clearTimeout(timer); timer = 0;
+  if (!/^([a-z0-9._-]+|\[[0-9a-f:.]+\]):\d{1,5}$/i.test(target)) return note(`Can't reach the hub ${target}: it is not HOST:PORT.`);
+  let w;
+  try { w = new WebSocket(`${secure ? 'wss' : 'ws'}://${target}/ws`); } catch { return note(`This browser refuses to connect to the hub ${target}.`); }
+  ws = w; w.binaryType = 'arraybuffer';
+  timer = setTimeout(() => w.close(), 10000);
+  w.onopen = () => { clearTimeout(timer); timer = 0; up = true; upAt = performance.now(); guard(() => e.heme_linked(h, 1)); };
+  w.onmessage = m => { if (m.data instanceof ArrayBuffer && m.data.byteLength <= FRAME) guard(() => pass(new Uint8Array(m.data), (p, n) => e.heme_link_in(h, p, n))); };
+  w.onclose = () => {
+    const was = up; hang();
+    if (was && performance.now() - upAt > 10000) tries = 0; /* a hub that hangs up at once must not be hammered */
+    /* Half a second, doubling up to half a minute, and spread so that devices don't come back all at once. */
+    timer = setTimeout(connect, Math.min(30000, 500 * 2 ** tries++) * (0.5 + Math.random() / 2));
+    if (was) guard(() => e.heme_linked(h, 0));
+  };
+}
+const again = () => { if (running && target && !ws) { tries = 0; connect(); } };
+addEventListener('online', again);
+
+/* Web requests: plain reading, without anything that says who is asking. */
+const nets = new Set();
+function dropNet() { for (const c of nets) c.abort(); nets.clear(); }
+async function fetchFor(id, url) {
+  const c = new AbortController(); nets.add(c);
+  let status = 0, body, late = false, started = false, host = url;
+  const t = setTimeout(() => { late = true; c.abort(); }, 15000);
+  try {
+    const u = new URL(url); host = u.host;
+    if (!/^https?:$/.test(u.protocol)) throw Error('That is not a web address.');
+    if (secure && u.protocol === 'http:' && !/^(localhost|127\..*|\[::1\])$/.test(u.hostname)) throw Error('This page came over https, so the browser reads only https addresses.');
+    const r = await fetch(u, { redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: c.signal });
+    started = true;
+    const parts = []; let size = 0;
+    for (const reader = r.body?.getReader(); reader;) {
+      const { done, value } = await reader.read(); if (done) break;
+      size += value.length; if (size > REPLY) throw Error('The answer is larger than 256 KB.');
+      parts.push(value);
+    }
+    body = new Uint8Array(size); let at = 0; for (const p of parts) { body.set(p, at); at += p.length; }
+    status = r.status;
+  } catch (err) {
+    body = bytes(late ? 'No answer within 15 seconds.' : !navigator.onLine ? 'This browser is offline.'
+      : !(err instanceof TypeError) ? err.message : started ? 'The answer broke off.' : host === url ? 'That is not a web address.'
+      /* The browser doesn't say which of these it was, so that pages can't find out. */
+      : `The browser did not let Heme read ${host}. Either it can't be reached, or it sends readers on to another address, or it does not allow other web pages to read it (CORS). A device with the terminal version can read it in the last case.`);
+  }
+  clearTimeout(t); c.abort();
+  if (nets.delete(c)) guard(() => pass(body, (p, n) => e.heme_net_in(h, id, status, p, n)));
+}
+
+async function think(prompt) {
+  const asker = e; let reply;
+  try { reply = await window.heme.model(prompt); } catch (err) { reply = 'SAY The model failed: ' + String(err.message || err).replace(/\n/g, ' ') + '\nDONE'; }
+  if (asker === e) guard(() => pass(bytes(reply), (p, n) => e.heme_reply(h, p, n)));
+}
+function step(now) {
+  if (!running) return;
+  last = Math.max(last, Math.floor(now)) + 1;
   guard(() => {
-    const want = e.heme_tick(h, BigInt(Math.floor(now) + 1));
-    if (!px) px = e.blood_alloc(canvas.width * canvas.height * 4, 16) >>> 0;
-    const r = e.heme_paint(h, px, canvas.width * canvas.height, canvas.width, scale, 1);
+    const want = e.heme_tick(h, BigInt(last));
+    if (!px) { pxn = canvas.width * canvas.height * 4; px = e.blood_alloc(pxn, 16) >>> 0; }
+    const r = e.heme_paint(h, px, pxn / 4, canvas.width, scale, 1);
     if (r) {
       const y0 = (r >>> 16) * 20 * scale, n = (r & 0xffff) * 20 * scale - y0;
       ctx.putImageData(new ImageData(new Uint8ClampedArray(e.memory.buffer, px + y0 * canvas.width * 4, n * canvas.width * 4), canvas.width, n), 0, y0);
     }
-    if (want & SAVE) { const n = e.heme_save(h, buf, CAP); if (n <= CAP) store(wrote(n).slice()); }
-    if (want & MODEL) { const n = e.heme_outbox(h, buf, CAP); if (n && window.heme.model) ask(new TextDecoder().decode(wrote(n))); }
-    if (want & OFF) { stopped = true; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+    if (want & SAVE) { save(); if (!running) return; }
+    if (want & MODEL) { const n = e.heme_outbox(h, buf, CAP); if (n && window.heme.model) think(said(n)); }
+    if (want & DIAL || dialDue) { dialDue = false; dial(said(e.heme_dial(h, buf, CAP))); }
+    if (want & LINK) for (let n; up && ws.readyState === 1 && ws.bufferedAmount < 1 << 20 && (n = e.heme_link_out(h, buf, CAP));) ws.send(wrote(n));
+    if (want & NET) for (let n; nets.size < 4 && (n = e.heme_net_out(h, buf, CAP));) { const s = said(n), i = s.indexOf('\n'); fetchFor(Number(s.slice(0, i)), s.slice(i + 1)); }
+    if (want & OFF) { stop(); if (shelf?.getItem('heme-owner') === me) shelf.removeItem('heme-owner'); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height); }
   });
 }
+const frame = now => { requestAnimationFrame(frame); step(now); };
+/* A tab in the background gets no frames, but its circle still counts on it. */
+setInterval(() => { if (document.hidden) step(performance.now()); }, 1000);
 /* Set heme.model to an async function from prompt to reply, then reload the kernel with heme.reboot(). */
-window.heme = { model: null, restarts: 0, key, reboot: () => start(false), selftest: () => { const x = new WebAssembly.Instance(mod, {}).exports; x.__wasm_call_ctors?.(); return BigInt.asUintN(64, x.heme_selftest()).toString(16); } };
+window.heme = { model: null, restarts: 0, key, reboot: () => { if (running) guard(() => born(false)); }, selftest: () => { const x = new WebAssembly.Instance(mod, {}).exports; x.__wasm_call_ctors?.(); return BigInt.asUintN(64, x.heme_selftest()).toString(16); } };
 
 addEventListener('keydown', ev => {
-  if (ev.isComposing || ev.metaKey || ev.keyCode === 229) return;
+  if (!running || ev.isComposing || ev.metaKey || ev.keyCode === 229) return;
   const mods = (ev.shiftKey ? 1 : 0) | (ev.ctrlKey ? 2 : 0) | (ev.altKey ? 4 : 0);
   let code = KEYS[ev.key];
   if (!code) {
@@ -100,28 +247,89 @@ addEventListener('keydown', ev => {
     else if ([...ev.key].length === 1) code = ev.key.codePointAt(0);
     else return;
   }
-  if (ev.ctrlKey && 'crvtwn'.includes(ev.key)) return; /* the browser's own */
+  if (ev.ctrlKey && 'crvtwn'.includes(ev.key) || ev.key === 'F11') return; /* the browser's own: F11 is full screen */
   ev.preventDefault(); key(code, mods);
+});
+/* Pasted text is only ever text: no control characters, a Tab must not move the focus, and a last
+   line end would press Enter. */
+addEventListener('paste', ev => {
+  ev.preventDefault();
+  const s = (ev.clipboardData?.getData('text/plain') || '').replace(/\r\n?/g, '\n').replace(/\n$/, '').replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '');
+  for (const c of s.slice(0, FRAME)) key(c === '\n' ? 13 : c.codePointAt(0));
+  if (s.length > FRAME) note('Only the first 64 KB were pasted.');
 });
 /* Phone keyboards send text, not keys. */
 typing.addEventListener('beforeinput', ev => {
   if (ev.inputType === 'deleteContentBackward') key(8);
   else if (ev.inputType === 'insertLineBreak') key(13);
-  else if (ev.data) for (const c of ev.data) key(c.codePointAt(0));
+  else if (ev.data) for (const c of ev.data) key(c === '\n' ? 13 : c.codePointAt(0));
   if (ev.cancelable) ev.preventDefault();
 });
 typing.addEventListener('input', () => { typing.value = ''; });
-canvas.addEventListener('pointerdown', ev => {
-  const r = canvas.getBoundingClientRect(), x = Math.floor((ev.clientX - r.left) / r.width * cols), y = Math.floor((ev.clientY - r.top) / r.height * rows);
-  guard(() => e.heme_touch(h, x, y));
-});
+
+/* One finger or the left button: down, moves from cell to cell, up. */
+let held = null;
+const point = (kind, ev) => {
+  const r = canvas.getBoundingClientRect(), cell = (v, size, n) => Math.min(n - 1, Math.max(0, Math.floor(v / size * n)));
+  const x = cell(ev.clientX - r.left, r.width, cols), y = cell(ev.clientY - r.top, r.height, rows);
+  if (kind === 1 && held.x === x && held.y === y) return;
+  held = kind === 2 ? null : { id: ev.pointerId, x, y };
+  if (running) guard(() => e.heme_pointer(h, kind, x, y));
+};
+canvas.addEventListener('pointerdown', ev => { if (held || !ev.isPrimary || ev.button) return; try { canvas.setPointerCapture(ev.pointerId); } catch {} point(0, ev); });
+canvas.addEventListener('pointermove', ev => { if (held?.id === ev.pointerId) point(1, ev); });
+for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(end, ev => { if (held?.id === ev.pointerId) point(2, ev); });
 canvas.addEventListener('click', () => { if (matchMedia('(pointer: coarse)').matches) typing.focus({ preventScroll: true }); });
-for (const [label, code] of [['open', KEYS.F2], ['term', KEYS.F3], ['agent', KEYS.F4], ['next', KEYS.F6], ['rewind', KEYS.F8], ['close', KEYS.F9], ['esc', 27], ['↑', KEYS.ArrowUp], ['↓', KEYS.ArrowDown], ['←', KEYS.ArrowLeft], ['→', KEYS.ArrowRight], ['⏎', 13], ['theme', KEYS.F5]]) {
-  const b = document.createElement('button'); b.textContent = label; b.type = 'button';
-  b.addEventListener('pointerdown', ev => { ev.preventDefault(); key(code); }); $('keys').append(b);
+/* A mouse wheel turns a page per notch; a trackpad's many small steps add up to the same. */
+let turned = 0;
+box.addEventListener('wheel', ev => {
+  if (ev.ctrlKey) return; /* zoom */
+  ev.preventDefault();
+  turned += ev.deltaY * [1, 34, 400][ev.deltaMode];
+  for (; Math.abs(turned) >= 100; turned -= Math.sign(turned) * 100) key(turned < 0 ? KEYS.PageUp : KEYS.PageDown);
+}, { passive: false });
+/* On click, not on touch: sliding this bar must not press "keep". */
+for (const [label, code] of [['open', KEYS.F2], ['keep', 121], ['drop', 110], ['next', KEYS.F6], ['rewind', KEYS.F8], ['esc', 27], ['↑', KEYS.ArrowUp], ['↓', KEYS.ArrowDown], ['←', KEYS.ArrowLeft], ['→', KEYS.ArrowRight], ['⏎', 13]]) {
+  const b = document.createElement('button'); b.textContent = label; b.type = 'button'; b.tabIndex = -1;
+  b.addEventListener('pointerdown', ev => ev.preventDefault()); /* the phone's keyboard stays open */
+  b.addEventListener('click', () => key(code)); $('keys').append(b);
 }
-new ResizeObserver(() => { const c = cols, r = rows, s = scale; measure(); if (e && (c !== cols || r !== rows || s !== scale)) guard(() => { px = 0; e.heme_resize(h, cols, rows); }); }).observe(box);
-measure(); start(false); requestAnimationFrame(frame);
+/* Like an installed app. What a browser allows here depends on the address: the fullscreen button
+   and a home screen icon also work over plain http, an installed Chrome app and keeping the screen
+   awake only over https (or from this machine). */
+{
+  const icon = $('icon').href, touch = document.createElement('link'), here = location.origin + location.pathname;
+  touch.rel = 'apple-touch-icon'; touch.href = icon; document.head.append(touch);
+  if (served) {
+    const m = document.createElement('link'); m.rel = 'manifest';
+    m.href = 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify({
+      name: 'Heme', short_name: 'Heme', id: here, start_url: here, scope: here, display: 'standalone', background_color: '#120a0d', theme_color: '#120a0d',
+      icons: ['any', 'maskable'].map(purpose => ({ src: icon, sizes: '512x512', type: 'image/png', purpose })) }));
+    document.head.append(m);
+  }
+  if (document.fullscreenEnabled && !matchMedia('(display-mode: standalone)').matches) {
+    const b = document.createElement('button'); b.textContent = 'full screen'; b.type = 'button'; b.tabIndex = -1;
+    b.addEventListener('pointerdown', ev => ev.preventDefault());
+    b.addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}));
+    $('keys').append(b);
+  }
+}
+let awake = null;
+async function stayAwake() {
+  if (!navigator.wakeLock || awake || !running || document.hidden) return;
+  awake = 'asking';
+  try { awake = await navigator.wakeLock.request('screen'); awake.addEventListener('release', () => { awake = null; }); if (!running) awake.release(); } catch { awake = null; } /* a low battery, or not allowed */
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { again(); stayAwake(); } });
+/* An iPhone's keyboard covers the page instead of making it smaller, and the prompt with it. */
+visualViewport?.addEventListener('resize', () => {
+  const v = visualViewport; document.body.style.height = v.scale === 1 && innerHeight - v.height > 80 ? v.height + 'px' : ''; scrollTo(0, 0);
+});
+new ResizeObserver(() => {
+  const c = cols, r = rows, s = scale; measure();
+  if (running && (c !== cols || r !== rows || s !== scale)) guard(() => { if (px) e.blood_free(px, pxn); px = 0; e.heme_resize(h, cols, rows); });
+}).observe(box);
+invited(); open(false); requestAnimationFrame(frame);
 </script>
 </body>
 </html>

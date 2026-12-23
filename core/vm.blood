@@ -39,6 +39,8 @@ pub struct Vm {
     ins: Vec<Ins>, sigs: Vec<Sig>, fns: Vec<Fn>, fn_sig: Vec<u64>, pub imports: Vec<Import>, exports: Vec<Export>
     globals: Vec<u64>, table: Vec<u64>, mem: Vec<u8>, max_pages: u64
     stack: Vec<u64>, sp: u64, fp: u64, pc: u64, frames: Vec<Frame>, live: bool
+    /// The host call waiting for `reply`, or NOFUNC.
+    asked: u64
     pub used: u64
 }
 
@@ -47,6 +49,7 @@ const MAX_PAGES: u64 = 64
 const STACK: u64 = 16384
 const MAX_FRAMES: u64 = 512
 const NOFUNC: u64 = 0xFFFF_FFFF
+const MAX_BLOCKS: u64 = 2000
 
 // Internal opcodes, past every one-byte wasm opcode.
 const GOTO: u32 = 256
@@ -192,6 +195,7 @@ fn decode(mut v: Vm, raw: [u8], mut p: In, f: u64) fails { BadApp } {
                 dead += 1
                 continue
             }
+            if blocks.len() >= MAX_BLOCKS { fail BadApp { why: "nested too deep" } }
             let other = NOFIX
             if op == 0x04 {
                 b.take(1)?
@@ -263,8 +267,9 @@ fn decode(mut v: Vm, raw: [u8], mut p: In, f: u64) fails { BadApp } {
             let _ = byte(raw, mut p)?
             if x == 10 { let _ = byte(raw, mut p)? }
         }
-        if dead > 0 { continue }
-        if op == 0x01 { continue }
+        // Its operands would be read as instructions, even in code that can't run.
+        else if op > 0x01 && op != 0x0F && shape(op) is .None { fail BadApp { why: "unknown instruction $op" } }
+        if dead > 0 || op == 0x01 { continue }
         if op == 0x00 {
             v.ins.push(Ins { op: 0, a: 0, b: 0 })
             dead = 1
@@ -360,7 +365,7 @@ pub fn load_app(raw: [u8]) -> Vm fails { BadApp } {
     if raw.len() < 8 || std.bytes.load_u32_le(raw, 0) != 0x6D73_6100 || std.bytes.load_u32_le(raw, 4) != 1 { fail BadApp { why: "not a wasm module" } }
     let v = Vm {
         ins: [], sigs: [], fns: [], fn_sig: [], imports: [], exports: [], globals: [], table: [], mem: [], max_pages: MAX_PAGES
-        stack: [], sp: 0, fp: 0, pc: 0, frames: [], live: false, used: 0
+        stack: [], sp: 0, fp: 0, pc: 0, frames: [], live: false, asked: NOFUNC, used: 0
     }
     let p = In { at: 8, end: raw.len() }
     let last: u64 = 0
@@ -372,6 +377,7 @@ pub fn load_app(raw: [u8]) -> Vm fails { BadApp } {
         if p.at + size > raw.len() { fail BadApp { why: "truncated section" } }
         let stop = p.at + size
         p.end = stop
+        if id > 12 { fail BadApp { why: "unknown section" } }
         if id != 0 && id != 12 {
             if id <= last { fail BadApp { why: "sections out of order" } }
             last = id
@@ -407,8 +413,9 @@ pub fn load_app(raw: [u8]) -> Vm fails { BadApp } {
         }
         else if id == 4 {
             for _ in 0..count(raw, mut p, 1)? {
-                let _ = byte(raw, mut p)?
+                if byte(raw, mut p)? != 0x70 { fail BadApp { why: "a table of something other than functions" } }
                 let lim = byte(raw, mut p)?
+                if lim > 1 { fail BadApp { why: "bad table" } }
                 let n = count(raw, mut p, 4096)?
                 if lim == 1 { let _ = uleb(raw, mut p)? }
                 for _ in 0..n { v.table.push(NOFUNC) }
@@ -450,7 +457,7 @@ pub fn load_app(raw: [u8]) -> Vm fails { BadApp } {
         else if id == 9 {
             for _ in 0..count(raw, mut p, 1000)? {
                 if uleb(raw, mut p)? != 0 { fail BadApp { why: "bad table data" } }
-                let at = const_expr(v, raw, mut p)?
+                let at = low(const_expr(v, raw, mut p)?)
                 for i in 0..count(raw, mut p, 4096)? {
                     let f = uleb(raw, mut p)?
                     if at + i >= v.table.len() || f >= v.fn_sig.len() { fail BadApp { why: "bad table data" } }
@@ -473,13 +480,14 @@ pub fn load_app(raw: [u8]) -> Vm fails { BadApp } {
         else if id == 11 {
             for _ in 0..count(raw, mut p, 1000)? {
                 if uleb(raw, mut p)? != 0 { fail BadApp { why: "bad data" } }
-                let at = const_expr(v, raw, mut p)?
+                let at = low(const_expr(v, raw, mut p)?)
                 let n = uleb(raw, mut p)?
                 if p.at + n > stop || at + n > v.mem.len() { fail BadApp { why: "data outside memory" } }
                 for i in 0..n { v.mem[at + i] = raw[p.at + i] }
                 p.at += n
             }
         }
+        if id != 0 && id != 12 && p.at != stop { fail BadApp { why: "a section with more than it says" } }
         p.at = stop
     }
     if bodies + v.imports.len() != v.fns.len() { fail BadApp { why: "missing function bodies" } }
@@ -491,6 +499,12 @@ fn grow(mut mem: Vec<u8>, pages: u64) {
     mem.resize_u8(mem.len() + pages * PAGE, 0)
 }
 
+/// Whether it exports a function `name` that takes `args` values.
+pub fn Vm.takes(v: Vm, name: str, args: u64) -> bool {
+    for e in v.exports { if e.name == name { return e.index >= v.imports.len() && v.fns[e.index].params == args } }
+    false
+}
+
 /// Starts a call to an export. `run` then carries it out.
 pub fn Vm.call(mut v: Vm, name: str, args: [u64]) -> bool {
     for e in 0..v.exports.len() {
@@ -499,6 +513,7 @@ pub fn Vm.call(mut v: Vm, name: str, args: [u64]) -> bool {
             if f < v.imports.len() || v.fns[f].params != args.len() { return false }
             v.sp = 0
             v.fp = 0
+            v.asked = NOFUNC
             v.frames.clear()
             for i in 0..args.len() { v.stack[i] = args[i] }
             v.sp = args.len()
@@ -527,29 +542,38 @@ pub fn Vm.busy(v: Vm) -> bool { v.live }
 /// The last call's answer.
 pub fn Vm.answer(v: Vm) -> u64 { if v.sp > 0 { v.stack[v.sp - 1] } else { 0 } }
 
-/// Argument `i` of the host call that stopped `run`.
-pub fn Vm.arg(v: Vm, index: u64, i: u64) -> u64 { v.stack[v.sp - v.imports[index].sig.params + i] }
+/// Argument `i` of the host call that stopped `run`, as 32 bits: an app may declare a call with
+/// 64-bit numbers, and the desktop does sums with what it gets.
+pub fn Vm.arg(v: Vm, index: u64, i: u64) -> u64 {
+    if v.asked != index || i >= v.imports[index].sig.params { return 0 }
+    low(v.stack[v.sp - v.imports[index].sig.params + i])
+}
 
-/// Answers the host call and lets the app go on.
+/// Answers the host call and lets the app go on. An answer nobody waits for does nothing.
 pub fn Vm.reply(mut v: Vm, index: u64, x: u64) {
+    if v.asked != index { return }
+    v.asked = NOFUNC
     let s = v.imports[index].sig
     v.sp -= s.params
     if s.results == 1 {
-        v.stack[v.sp] = x & 0xFFFF_FFFF
+        v.stack[v.sp] = low(x)
         v.sp += 1
     }
 }
 
+/// Whether `n` bytes from `at` are all the app's. No sum here can overflow.
+fn Vm.owns(v: Vm, at: u64, n: u64) -> bool { at <= v.mem.len() && n <= v.mem.len() - at }
+
 /// Text the app points at, or `.None` if it isn't all inside the app's memory.
 pub fn Vm.text(v: Vm, at: u64, n: u64) -> Option<str> {
-    if n > 4096 || at + n > v.mem.len() { return .None }
+    if n > 4096 || !v.owns(at, n) { return .None }
     .Some(std.text.from_utf8_lossy(v.mem.view_of()[at..at + n]))
 }
 
 /// Copies up to `cap` bytes into the app. Returns how many, or `.None` when out of bounds.
 pub fn Vm.poke(mut v: Vm, at: u64, cap: u64, s: str) -> Option<u64> {
+    if !v.owns(at, cap) { return .None }
     let n = if s.len() < cap { s.len() } else { cap }
-    if at + cap > v.mem.len() { return .None }
     for i in 0..n { v.mem[at + i] = s.byte(i) }
     .Some(n)
 }
@@ -643,6 +667,11 @@ fn bad_division(op: u32, a: u64, b: u64) -> bool {
 /// Runs until the call returns, `fuel` instructions have run, or the app needs the host.
 pub fn Vm.run(mut v: Vm, fuel: u64) -> Step {
     if !v.live { return .Finished }
+    if v.asked != NOFUNC {
+        // Still waiting. It costs fuel, so a loop around `run` ends all the same.
+        v.used += fuel
+        return .Host { index: v.asked }
+    }
     let n = fuel
     let end: Step = loop {
         if n == 0 { break .Fuel }
@@ -691,8 +720,12 @@ pub fn Vm.run(mut v: Vm, fuel: u64) -> Step {
             }
             0x10 => {
                 let f = i.a.to_u64()
-                if f < v.imports.len() { break .Host { index: f } }
+                if f < v.imports.len() {
+                    v.asked = f
+                    break .Host { index: f }
+                }
                 if !v.enter(f, v.pc) { break .Fault { why: .Stack } }
+                n = less(n, v.fns[f].locals / 16)
             }
             0x11 => {
                 let slot = low(v.stack[sp - 1])
@@ -703,8 +736,12 @@ pub fn Vm.run(mut v: Vm, fuel: u64) -> Step {
                 let have = v.sigs[v.fn_sig[f]]
                 let want = v.sigs[i.a.to_u64()]
                 if have.params != want.params || have.results != want.results { break .Fault { why: .Table } }
-                if f < v.imports.len() { break .Host { index: f } }
+                if f < v.imports.len() {
+                    v.asked = f
+                    break .Host { index: f }
+                }
                 if !v.enter(f, v.pc) { break .Fault { why: .Stack } }
+                n = less(n, v.fns[f].locals / 16)
             }
             0x1A => { v.sp = sp - 1 }
             0x1B => {
@@ -785,11 +822,12 @@ pub fn Vm.run(mut v: Vm, fuel: u64) -> Step {
     end
 }
 
-/// Drops to the target block's height, keeping the value it returns, and goes there.
+/// Drops to the target block's height, keeping the values it takes along, and goes there.
 fn Vm.leap(mut v: Vm, i: Ins) {
     let keep = i.b >> 32
     let to = v.fp + low(i.b)
-    if keep == 1 { v.stack[to] = v.stack[v.sp - 1] }
+    // Upwards, as `to` is never above where the values are.
+    for k in 0..keep { v.stack[to + k] = v.stack[v.sp - keep + k] }
     v.sp = to + keep
     v.pc = i.a.to_u64()
 }

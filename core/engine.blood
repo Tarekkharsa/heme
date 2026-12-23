@@ -1,12 +1,35 @@
 /// Engines: WebAssembly modules that draw inside a widget, with a budget and no rights.
+/// docs/ENGINES.md says how to write one.
 namespace heme
 
-pub fn decode64(text: str) -> Option<Vec<u8>> { .None }
+/// The largest engine, as WebAssembly. A bigger one would crowd everything else out of the ledger.
+pub const MAX_ENGINE: u64 = 256 * 1024
+/// The same as text, with room for line breaks.
+const MAX_ENGINE_TEXT: u64 = MAX_ENGINE / 3 * 4 + 16 * 1024
+
+/// Base64 with its padding. Spaces and line breaks may be anywhere; anything else is refused.
+pub fn decode64(text: str) -> Option<Vec<u8>> {
+    let tight: Vec<u8> = Vec.with_capacity(text.len())
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c != ' ' && c != '\n' && c != '\r' && c != '\t' { tight.push(c) }
+    }
+    let out: Option<Vec<u8>> = try { .Some(std.enc.base64_decode_vec_with(tight, .Standard, .Strict)?) } catch { std.Malformed { .. } => .None }
+    out
+}
 
 /// A built-in engine, or `plugins/NAME.engine` from the files.
 pub fn load_engine(files: Vec<File>, name: str) -> Vm fails { BadApp } {
     if name == "life" { return load_app(APP_LIFE)? }
     if name == "snake" { return load_app(APP_SNAKE)? }
     if name == "rogue" { return load_app(APP_ROGUE)? }
-    fail BadApp { why: "no engine called $name" }
+    let path = "plugins/$name.engine"
+    let .Some(at) = find_file(files, path) else { fail BadApp { why: "no engine called $name" } }
+    if files[at].text.len() > MAX_ENGINE_TEXT { fail BadApp { why: "$path is larger than ${MAX_ENGINE / 1024} KB" } }
+    let .Some(raw) = decode64(files[at].text) else { fail BadApp { why: "$path is not base64 text" } }
+    if raw.len() > MAX_ENGINE { fail BadApp { why: "$path is larger than ${MAX_ENGINE / 1024} KB" } }
+    let v = load_app(raw)?
+    if !v.takes("app_new", 1) { fail BadApp { why: "$path has no app_new(seed)" } }
+    if !v.takes("app_frame", 2) { fail BadApp { why: "$path has no app_frame(state, key)" } }
+    v
 }
