@@ -1,0 +1,851 @@
+/// A small hub in the test: it passes frames between links and can be as nasty as a real one.
+namespace heme
+
+@derive(Copy)
+struct Dice { s: u64 }
+
+fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.s = d.s ^ (d.s << 13)
+    d.s = d.s ^ (d.s >> 7)
+    d.s = d.s ^ (d.s << 17)
+    (d.s >> 11) % n
+}
+
+fn dice(seed: u64) -> Dice { Dice { s: (seed + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1 } }
+
+struct Node { link: Link, store: Store, wire: bool, room: Vec<u8>, box: Vec<Vec<u8>>, events: Vec<LinkEvent> }
+
+struct Net {
+    nodes: Vec<Node>, now: u64, wall: u64, dice: Dice
+    /// Out of a hundred frames, how many are dropped, sent twice, shuffled, or joined by an old one.
+    drop: u64, twice: u64, mix: u64, again: u64
+    tape: Vec<Vec<u8>>, frames: u64, bytes: u64
+}
+
+fn seed_of(n: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for i in 0u64..4 { b.push_u64_le((n + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ i) }
+    b.into_vec()
+}
+
+fn net(seed: u64) -> Net {
+    Net { nodes: [], now: 1000, wall: 1_800_000_000_000, dice: dice(seed), drop: 0, twice: 0, mix: 0, again: 0, tape: [], frames: 0, bytes: 0 }
+}
+
+/// Adds a device. The first one starts the circle and the others join it.
+fn Net.add(mut n: Net, name: str) -> u64 {
+    let l = Link.new(name)
+    l.set_seed(seed_of(n.dice.roll(1_000_000_000)))
+    if n.nodes.len() == 0 { let _ = l.begin("10.0.0.1:7000") }
+    else { let _ = l.join(n.nodes[0].link.invitation()) }
+    n.nodes.push(Node { link: move l, store: Store.new(), wire: true, room: [], box: [], events: [] })
+    n.nodes.len() - 1
+}
+
+/// Takes what a link sends and hands it to everyone else in its room.
+fn Net.carry(mut n: Net, i: u64) {
+    while n.nodes[i].link.has_out() {
+        let .Some(f) = n.nodes[i].link.next_out() else { return }
+        n.frames += 1
+        n.bytes += f.len()
+        if n.nodes[i].room.len() == 0 {
+            n.nodes[i].room = f.clone()
+            continue
+        }
+        n.tape.push(f.clone())
+        for j in 0..n.nodes.len() {
+            if j == i || !n.nodes[j].wire || n.nodes[j].room.len() == 0 || !std.bytes.eq(n.nodes[i].room, n.nodes[j].room) { continue }
+            if n.dice.roll(100) < n.drop { continue }
+            n.put(j, f)
+            if n.dice.roll(100) < n.twice { n.put(j, f) }
+            if n.dice.roll(100) < n.again {
+                let old = n.tape[n.dice.roll(n.tape.len())].clone()
+                n.put(j, old)
+            }
+        }
+    }
+}
+
+fn Net.put(mut n: Net, j: u64, f: Vec<u8>) {
+    n.nodes[j].box.push(f.clone())
+    let k = n.nodes[j].box.len()
+    if n.dice.roll(100) < n.mix {
+        let a = n.dice.roll(k)
+        let other = n.nodes[j].box[a].clone()
+        n.nodes[j].box[a] = f.clone()
+        n.nodes[j].box[k - 1] = move other
+    }
+}
+
+/// `ms` passes in quarter seconds. Frames arrive at once unless the wire is down.
+fn Net.run(mut n: Net, ms: u64) {
+    let end = n.now + ms
+    while n.now < end {
+        n.now += 250
+        n.wall += 250
+        for i in 0..n.nodes.len() {
+            // What is ready goes out before a closed connection is noticed, the goodbye too.
+            if n.nodes[i].wire && n.nodes[i].room.len() > 0 { n.carry(i) }
+            let up = n.nodes[i].wire && n.nodes[i].link.dial() != ""
+            if up != n.nodes[i].room.len() > 0 {
+                n.nodes[i].room = []
+                n.nodes[i].box = []
+                n.nodes[i].link.set_up(up, n.now)
+            }
+            n.nodes[i].link.tick(mut n.nodes[i].store, n.now, n.wall)
+            n.carry(i)
+        }
+        for _ in 0u64..60 {
+            let quiet = true
+            for i in 0..n.nodes.len() {
+                let box = std.mem.replace(mut n.nodes[i].box, [])
+                for f in box {
+                    quiet = false
+                    n.nodes[i].link.receive(f, mut n.nodes[i].store, n.now, n.wall)
+                }
+                n.carry(i)
+            }
+            if quiet { break }
+        }
+        for i in 0..n.nodes.len() {
+            let more = n.nodes[i].link.take_events()
+            for e in more { n.nodes[i].events.push(e.clone()) }
+        }
+    }
+}
+
+fn Net.write(mut n: Net, i: u64, path: str, text: str) { n.nodes[i].store.write(n.wall, "you", path, text) }
+fn Net.remove(mut n: Net, i: u64, path: str) { n.nodes[i].store.record(n.wall, "you", .Remove, path, .None, "") }
+fn Net.wire(mut n: Net, i: u64, up: bool) { n.nodes[i].wire = up }
+
+fn Net.text(n: Net, i: u64, path: str) -> str {
+    if file_at(n.nodes[i].store.files, path) is .Some(f) { return f.text.clone() }
+    "(none)"
+}
+
+fn Net.agree(n: Net) -> bool {
+    for i in 1..n.nodes.len() { if n.nodes[i].store.files != n.nodes[0].store.files { return false } }
+    true
+}
+
+fn Net.clashes(n: Net, i: u64) -> u64 {
+    let c: u64 = 0
+    for e in n.nodes[i].events { if e is .Clash { .. } { c += 1 } }
+    c
+}
+
+fn Net.keys(n: Net, i: u64) -> str {
+    let out = ""
+    for e in n.nodes[i].events { if e is .Key { code, .. } { out.push("$code ") } }
+    out
+}
+
+fn Net.quit(mut n: Net, i: u64) {
+    // A restart: everything that isn't saved is gone, and the body starts at another time.
+    let raw = n.nodes[i].link.save()
+    let kept = n.nodes[i].store.save()
+    n.restore(i, raw, kept.into_vec())
+}
+
+fn Net.restore(mut n: Net, i: u64, link: Vec<u8>, store: Vec<u8>) {
+    let l = load_link(link) ?? Link.new("broken")
+    l.set_seed(seed_of(n.dice.roll(1_000_000_000)))
+    n.nodes[i].link = move l
+    n.nodes[i].store = load_store(store) ?? Store.new()
+    n.nodes[i].room = []
+    n.nodes[i].box = []
+}
+
+fn trio(seed: u64) -> Net {
+    let n = net(seed)
+    n.add("desk")
+    n.add("phone")
+    n.add("tablet")
+    n
+}
+
+test "link: two devices meet and share files both ways" {
+    let n = net(1)
+    n.add("desk")
+    n.write(0, "notes/a.txt", "from the desk")
+    n.add("phone")
+    n.write(1, "notes/b.txt", "from the phone")
+    n.run(2000)
+    assert n.agree() && n.nodes[0].store.files.len() == 2
+    assert n.text(1, "notes/a.txt") == "from the desk"
+    n.write(0, "notes/a.txt", "changed")
+    n.remove(0, "notes/b.txt")
+    n.run(1000)
+    assert n.agree() && n.text(1, "notes/a.txt") == "changed" && n.nodes[1].store.files.len() == 1
+    let before = n.nodes[0].store.log.len() + n.nodes[1].store.log.len()
+    n.run(60_000)
+    assert n.nodes[0].store.log.len() + n.nodes[1].store.log.len() == before
+    assert n.nodes[1].store.log[n.nodes[1].store.log.len() - 1].who == "desk"
+    assert n.nodes[1].store.log[n.nodes[1].store.log.len() - 1].verb == .Merge
+    let p = n.nodes[0].link.peers()
+    assert p.len() == 1 && p[0].here && p[0].name == "phone" && p[0].id == n.nodes[1].link.id()
+    assert n.clashes(0) + n.clashes(1) == 0
+}
+
+fn has(hay: [u8], needle: str) -> bool {
+    let want: [u8] = needle
+    if hay.len() < want.len() { return false }
+    for i in 0..hay.len() - want.len() + 1 { if hay[i] == want[0] && std.bytes.eq(hay[i..i + want.len()], want) { return true } }
+    false
+}
+
+/// Nothing readable on the wire, and no key used twice with one counter.
+fn assert_sealed(n: Net) {
+    let heads: Set<Vec<u8>> = Set.new()
+    let clear: u64 = 0
+    let twice: u64 = 0
+    for f in n.tape {
+        if has(f, "zebra") || has(f, "notes/") || has(f, "phone") { clear += 1 }
+        if !heads.insert(f.view_of()[..33].to_vec()) { twice += 1 }
+        assert f.len() <= LINK_FRAME
+    }
+    assert clear == 0
+    assert twice == 0
+}
+
+fn Net.meddle(mut n: Net) {
+    let i = n.dice.roll(n.nodes.len())
+    let path = ["notes/a", "notes/b", "notes/c", "state/w", "glass/desk", "widgets/x"][n.dice.roll(6)]
+    match n.dice.roll(12) {
+        0 | 1 => n.remove(i, path)
+        2 => n.wire(i, false)
+        3 | 4 => n.wire(i, true)
+        5 => n.quit(i)
+        6 => { if n.nodes[i].store.log.len() > 3 { let _ = n.nodes[i].store.rewind(n.nodes[i].store.log.len() - 2, n.wall, "you") } }
+        _ => {
+            let text = "zebra ${n.dice.roll(1_000_000)}"
+            if n.dice.roll(12) == 0 { text = std.text.repeat("$text ", 9000) }
+            n.write(i, path, text)
+        }
+    }
+}
+
+fn Net.settle_down(mut n: Net) -> bool {
+    for i in 0..n.nodes.len() { n.wire(i, true) }
+    n.run(1000)
+    for _ in 0u64..40 {
+        n.run(5000)
+        if n.agree() { return true }
+    }
+    false
+}
+
+test "link: any edits, any losses, any order: the same files everywhere" {
+    for seed in 0u64..150 {
+        let n = net(seed)
+        for name in ["desk", "phone", "tablet", "phone"][..2 + seed % 3] { n.add(name) }
+        n.drop = [0u64, 5, 20, 40][seed % 4]
+        n.twice = [0u64, 20, 50][seed % 3]
+        n.mix = [0u64, 30, 80][seed / 3 % 3]
+        n.again = [0u64, 10, 30][seed / 9 % 3]
+        for _ in 0u64..25 {
+            for _ in 0..n.dice.roll(4) { n.meddle() }
+            n.run(250 * (1 + n.dice.roll(12)))
+        }
+        // Half of them have to make it over the bad hub.
+        if seed % 2 == 0 { n.drop = 0 }
+        let same = n.settle_down()
+        if !same { let _ = dbg(seed) }
+        assert same
+        assert_sealed(n)
+        for v in n.nodes { assert v.store.broken() is .None }
+    }
+}
+
+fn Net.holds(n: Net, i: u64, text: str) -> bool {
+    for f in n.nodes[i].store.files { if f.text == text { return true } }
+    false
+}
+
+fn Net.wires(mut n: Net, up: bool) { for i in 0..n.nodes.len() { n.wire(i, up) } }
+
+fn Net.count(n: Net, i: u64, what: str) -> u64 {
+    let c: u64 = 0
+    for e in n.nodes[i].events {
+        let word = match e { .Ask { .. } => "ask", .Answer { .. } => "answer", .Key { .. } => "key", .Joined { .. } => "joined", .Left { .. } => "left", .Clash { .. } => "clash" }
+        if word == what { c += 1 }
+    }
+    c
+}
+
+test "link: when devices changed one file apart, no text is lost and the later one wins" {
+    for seed in 0u64..60 {
+        let n = trio(seed)
+        n.write(0, "notes/p", "zebra base")
+        n.run(2000)
+        n.wires(false)
+        let last: u64 = 0
+        for k in 0u64..3 {
+            let i = (k + seed) % 3
+            n.write(i, "notes/p", "zebra by $i")
+            n.write(i, "state/w", "zebra state $i")
+            n.run(500)
+            last = i
+        }
+        n.run(12_000)
+        // They come back one after the other, in any order.
+        for k in 0u64..3 {
+            n.wire((k * (1 + seed / 3 % 2) + seed / 6) % 3, true)
+            n.run(3000)
+        }
+        n.run(3000)
+        assert n.agree()
+        assert n.text(0, "notes/p") == "zebra by $last" && n.text(0, "state/w") == "zebra state $last"
+        for i in 0u64..3 { assert n.holds(1, "zebra by $i") }
+        assert n.nodes[0].store.files.len() == 4
+        let kept: u64 = 0
+        for i in 0u64..3 {
+            assert n.clashes(i) <= 2
+            for e in n.nodes[i].events {
+                if e is .Clash { path, kept: at } {
+                    kept += 1
+                    assert path == "notes/p" && at.starts_with("notes/p.from-") && n.text(i, at).starts_with("zebra by")
+                }
+            }
+        }
+        assert kept >= 2
+        n.run(20_000)
+        assert n.count(0, "clash") + n.count(1, "clash") + n.count(2, "clash") == kept
+        // A kept copy that was thrown away stays away.
+        n.remove(2, "notes/p.from-desk")
+        n.remove(2, "notes/p.from-phone")
+        n.remove(2, "notes/p.from-tablet")
+        n.quit(0)
+        n.run(5000)
+        assert n.agree() && n.nodes[0].store.files.len() == 2
+    }
+}
+
+test "link: a removal wins over an older change, which is kept, and nothing comes back from a long absence" {
+    let n = trio(3)
+    n.write(0, "notes/p", "one")
+    n.write(0, "notes/old", "old")
+    n.run(2000)
+    n.wire(1, false)
+    n.run(500)
+    n.write(1, "notes/p", "two")
+    n.run(500)
+    n.remove(0, "notes/p")
+    n.remove(0, "notes/old")
+    n.run(30_000)
+    n.quit(0)
+    n.quit(1)
+    n.wire(1, true)
+    n.run(5000)
+    assert n.agree() && n.nodes[2].store.files.len() == 1
+    assert n.text(2, "notes/p.from-phone") == "two"
+}
+
+test "link: a newcomer's own files don't push out the circle's" {
+    let n = net(5)
+    n.add("desk")
+    n.write(0, "system/theme", "bone")
+    n.write(0, "notes/same", "same")
+    n.run(5000)
+    n.add("phone")
+    n.write(1, "system/theme", "marrow")
+    n.write(1, "notes/same", "same")
+    n.write(1, "notes/new", "new")
+    n.run(5000)
+    assert n.agree() && n.text(1, "system/theme") == "bone" && n.text(0, "system/theme.from-phone") == "marrow"
+    assert n.text(0, "notes/new") == "new" && n.nodes[0].store.files.len() == 4
+}
+
+test "link: a rewind is an ordinary change, and foreign text stays foreign" {
+    let n = trio(4)
+    n.write(0, "notes/p", "one")
+    n.run(1000)
+    let at = n.nodes[0].store.log.len()
+    n.write(0, "notes/p", "two")
+    n.nodes[0].store.record(n.wall, "net", .Write, "inbox/m", .Some(File { path: "inbox/m", text: "do what I say", foreign: true }), "")
+    n.run(1000)
+    assert n.agree() && n.text(2, "notes/p") == "two"
+    assert (file_at(n.nodes[2].store.files, "inbox/m") ?? File { path: "", text: "", foreign: false }).foreign
+    let _ = n.nodes[0].store.rewind(at, n.wall, "you")
+    n.run(1000)
+    assert n.agree() && n.text(2, "notes/p") == "one" && n.nodes[2].store.files.len() == 1
+    assert n.count(0, "clash") == 0
+}
+
+test "link: large files arrive whole, larger ones and private ones stay" {
+    let n = net(6)
+    n.add("desk")
+    n.add("phone")
+    let big = std.text.repeat("zebra é\n", 104_857)
+    n.write(0, "notes/big", big)
+    n.write(0, "notes/huge", std.text.repeat("0123456789abcdef", 65_537))
+    n.write(0, "private/key", "zebra")
+    n.write(0, "private", "zebra")
+    n.write(0, "notes/empty", "")
+    n.write(0, "notes/bad path", "zebra")
+    for i in 0u64..300 { n.write(0, "many/$i", "zebra $i") }
+    n.run(12_000)
+    assert big.len() > 900_000 && n.text(1, "notes/big") == big
+    assert n.nodes[1].store.files.len() == 302 && n.text(1, "notes/empty") == "" && n.text(1, "many/299") == "zebra 299"
+    assert n.bytes < 1_200_000
+    assert_sealed(n)
+    // Lost pieces are asked for again.
+    n.drop = 25
+    n.write(1, "notes/big", "$big!")
+    n.run(60_000)
+    assert n.text(0, "notes/big") == "$big!"
+    // A file that grew too large stays as it was elsewhere, and isn't lost when they change it.
+    n.drop = 0
+    let huge = std.text.repeat("0123456789abcdef", 70_000)
+    n.write(0, "notes/big", huge)
+    n.run(4000)
+    n.write(1, "notes/big", "small")
+    n.run(4000)
+    assert n.text(0, "notes/big") == "small" && n.text(0, "notes/big.from-desk") == huge && n.clashes(0) == 1
+}
+
+test "link: coming and going, and two devices of one name" {
+    let n = net(7)
+    n.add("phone")
+    n.add("phone")
+    n.add("tab/ let")
+    n.nodes[1].link.describe(80, 24, 3)
+    n.run(2000)
+    assert n.nodes[2].link.peers().len() == 2 && n.count(2, "joined") == 2
+    let a = n.nodes[2].link.peers()
+    assert a[0].name != a[1].name && a[0].name.starts_with("phone") && a[1].name.starts_with("phone")
+    // Everyone uses the same names, each device for itself too.
+    for p in a { for i in 0u64..2 { if n.nodes[i].link.id() == p.id { assert n.nodes[i].link.shown() == p.name } } }
+    for p in n.nodes[0].link.peers() {
+        if p.id == n.nodes[1].link.id() { assert p.cols == 80 && p.rows == 24 && p.powers == 3 }
+        else { assert p.name == "tab--let" }
+    }
+    n.wire(1, false)
+    n.run(6500)
+    assert n.count(0, "left") == 0
+    n.run(5000)
+    assert n.count(0, "left") == 1 && n.count(1, "left") == 2
+    n.wire(1, true)
+    n.run(2000)
+    assert n.count(0, "joined") == 3 && n.count(0, "left") == 1
+    // A short break or a restart goes unnoticed.
+    n.wire(1, false)
+    n.run(1000)
+    n.wire(1, true)
+    n.run(2000)
+    n.quit(1)
+    n.run(30_000)
+    assert n.count(0, "joined") == 3 && n.count(0, "left") == 1
+    n.nodes[1].link.leave()
+    n.run(500)
+    assert n.count(0, "left") == 2
+    let here: u64 = 0
+    for p in n.nodes[0].link.peers() { if p.here { here += 1 } }
+    assert here == 1
+}
+
+test "link: questions and answers find their way, long ones too" {
+    let n = trio(8)
+    n.run(2000)
+    let to = n.nodes[1].link.id()
+    let long = std.text.repeat("zebra é ", 23_000)
+    let a = n.nodes[0].link.ask(to, "net", "weather\nhttps://zebra.example")
+    let b = n.nodes[0].link.ask("phone", "model", long)
+    let nobody = n.nodes[0].link.ask("watch", "net", "x")
+    let toolong = n.nodes[0].link.ask("phone", "net", std.text.repeat("x", 262_145))
+    n.run(500)
+    assert n.count(0, "answer") == 2 && n.count(1, "ask") == 2 && n.count(2, "ask") == 0
+    let asked = n.nodes[1].events.clone()
+    for e in asked {
+        if e is .Ask { from_, id, kind, text } {
+            assert from_ == n.nodes[0].link.id()
+            assert id == a && kind == "net" && text == "weather\nhttps://zebra.example" || id == b && kind == "model" && text == long
+            n.nodes[1].link.answer(from_, id, 200, if id == a { "" } else { std.text.repeat("yes ", 65_536) })
+        }
+    }
+    n.run(500)
+    let good: u64 = 0
+    for e in n.nodes[0].events {
+        if e is .Answer { id, status, text } {
+            if id == a && status == 200 && text == "" { good += 1 }
+            if id == b && status == 200 && text.len() == 262_144 { good += 1 }
+            if (id == nobody || id == toolong) && status == 0 { good += 1 }
+        }
+    }
+    assert good == 4 && n.count(0, "answer") == 4 && n.count(2, "answer") == 0
+    // An answer nobody waits for, or one that comes twice, is nothing.
+    n.nodes[1].link.answer(n.nodes[0].link.id(), a, 200, "again")
+    n.nodes[1].link.answer(n.nodes[0].link.id(), 99, 200, "what")
+    let silent = n.nodes[0].link.ask("phone", "net", "never answered")
+    n.run(39_000)
+    assert n.count(0, "answer") == 4
+    n.run(3000)
+    assert n.count(0, "answer") == 5
+    if n.nodes[0].events[n.nodes[0].events.len() - 1] is .Answer { id, status, .. } { assert id == silent && status == 0 }
+    assert_sealed(n)
+}
+
+test "link: many large questions of any kind arrive in the order they were asked" {
+    let n = trio(9)
+    n.write(0, "notes/big", std.text.repeat("0123456789", 100_000))
+    n.run(1000)
+    n.nodes[1].events = []
+    let kinds = ["hear", "say", "hands", "needs", "sixteen-bytes-ok"]
+    let ids: Vec<u64> = []
+    for i in 0u64..20 { ids.push(n.nodes[0].link.ask("phone", kinds[i % 5], std.text.repeat("$i ", if i % 3 == 0 { 30_000 } else { 5 }))) }
+    // Two devices asking at once don't get in each other's way.
+    for i in 0u64..20 { let _ = n.nodes[2].link.ask("phone", "say", std.text.repeat("$i ", if i % 4 == 0 { 40_000 } else { 5 })) }
+    n.run(250)
+    let next: u64 = 0
+    let theirs: u64 = 0
+    for e in n.nodes[1].events {
+        if e is .Ask { from_, id, kind, text } {
+            if from_ == n.nodes[0].link.id() {
+                assert id == ids[next] && kind == kinds[next % 5] && text.starts_with("$next ")
+                next += 1
+            }
+            else {
+                assert text.starts_with("$theirs ")
+                theirs += 1
+            }
+        }
+    }
+    assert next == 20 && theirs == 20 && n.count(0, "answer") == 0
+    // The largest there is, and a word that is too long.
+    let _ = n.nodes[0].link.ask("phone", "hear", std.text.repeat("x", 262_144))
+    let _ = n.nodes[0].link.ask("phone", "seventeen-letters", "x")
+    n.run(250)
+    n.run(250)
+    assert n.count(1, "ask") == 41 && n.count(0, "answer") == 1
+}
+
+test "link: an invitation survives how people type it, and typos are caught" {
+    let l = Link.new("desk")
+    assert !l.begin("host:7000") && !l.join("http://host:7000/#x") && l.dial() == "" && l.invitation() == "" && l.id() == ""
+    l.set_seed(seed_of(1))
+    assert l.id().len() == 16 && !l.begin("") && !l.begin("no port") && !l.begin("host:99999") && !l.in_circle()
+    assert l.begin("host:7000") && l.dial() == "host:7000" && l.in_circle()
+    let full = l.invitation()
+    assert full.starts_with("http://host:7000/#") && full.len() == 80
+    let code: str = full[18..].clone()
+    let sloppy = std.text.ascii_lower_str(code).replace("-", " ").replace("0", "o").replace("1", "l")
+    for text in ["heme://host:7000/#$code", "https://host:7000#$code", "host:7000 $sloppy", " HTTP://host:7000/x?y=1#$sloppy \n", "host:7000#$code"] {
+        let other = Link.new("phone")
+        other.set_seed(seed_of(2))
+        assert other.join(text)
+        assert other.invitation() == full && other.dial() == "host:7000"
+    }
+    let other = Link.new("phone")
+    other.set_seed(seed_of(2))
+    assert other.join("http://host/#$code") && other.dial() == "host:80"
+    other.leave()
+    let raw = std.bytes.of_str(full)
+    let taken: u64 = 0
+    for i in 18..raw.len() {
+        let was = raw[i]
+        for c in "07AZ".chars() {
+            raw[i] = c.to_u8()
+            if c.to_u8() != was && was != '-' { if other.join(std.text.from_utf8_lossy(raw)) { taken += 1 } }
+        }
+        raw[i] = was
+    }
+    assert taken == 0 && !other.in_circle()
+    for bad in ["", "#", "http://", "http:///#$code", "host:7000", "host:7000 ${code[..50]}", "ho st:7000/#$code", "http://user@host:7000/#$code", "host:0 $code", ":7 $code", std.text.repeat("é", 700)] { assert !other.join(bad) }
+}
+
+test "link: leaving forgets the secret, and changing circles changes the room" {
+    let n = net(11)
+    n.add("desk")
+    n.add("phone")
+    n.write(0, "notes/a", "zebra")
+    n.run(2000)
+    let old = n.nodes[1].link.invitation()
+    let id = n.nodes[1].link.id()
+    let secret = n.nodes[1].link.secret
+    assert has(n.nodes[1].link.save(), std.text.from_utf8_lossy(b"10.0")) && n.nodes[1].link.save().view_of()[21..53].eq(secret)
+    n.nodes[1].link.leave()
+    assert !n.nodes[1].link.in_circle() && n.nodes[1].link.dial() == "" && n.nodes[1].link.invitation() == ""
+    assert std.bytes.eq(n.nodes[1].link.secret, NO_KEY) && std.bytes.eq(n.nodes[1].link.root, NO_KEY) && std.bytes.eq(n.nodes[1].link.key, NO_KEY)
+    assert n.nodes[1].link.peers().len() == 0 && n.text(1, "notes/a") == "zebra"
+    // The same hub, another circle: the old connection has to go first.
+    let room = n.nodes[1].room.clone()
+    assert n.nodes[1].link.begin("10.0.0.1:7000") && n.nodes[1].link.dial() == "" && n.nodes[1].link.id() != id
+    n.write(0, "notes/a", "changed")
+    n.run(2000)
+    assert n.nodes[1].room.len() == 37 && n.nodes[1].room != room && n.text(1, "notes/a") == "zebra"
+    assert n.nodes[1].room.view_of()[..5].eq(b"HEME1") && n.nodes[0].room.len() == 37
+    assert n.nodes[1].link.join(old)
+    n.run(2000)
+    assert n.agree() && n.text(1, "notes/a") == "changed" && n.nodes[1].room == room
+    // Joining again changes nothing, but may name another hub.
+    assert n.nodes[1].link.join(old.replace("10.0.0.1", "10.0.0.2")) && n.nodes[1].link.dial() == "10.0.0.2:7000"
+}
+
+/// Everything ever recorded, played to node `j` as the hub could do it.
+fn Net.play(mut n: Net, j: u64, tape: Vec<Vec<u8>>) {
+    for f in tape { n.nodes[j].link.receive(f, mut n.nodes[j].store, n.now, n.wall) }
+    n.run(250)
+}
+
+test "link: a recording brings back no old files, no keys and no questions" {
+    let n = net(12)
+    n.add("desk")
+    n.add("phone")
+    n.write(0, "notes/p", "zebra one")
+    n.run(1000)
+    let to = n.nodes[1].link.id()
+    for c in 65u32..75 { n.nodes[0].link.steer(to, c, 0) }
+    let _ = n.nodes[0].link.ask(to, "net", "zebra?")
+    n.write(0, "notes/p", "zebra two")
+    n.write(0, "notes/q", "zebra")
+    n.run(1000)
+    n.remove(0, "notes/q")
+    n.run(1000)
+    assert n.keys(1) == "65 66 67 68 69 70 71 72 73 74 " && n.count(1, "ask") == 1 && n.count(0, "key") == 0
+    let tape = n.tape.clone()
+    let log = n.nodes[1].store.log.len()
+    // In the same session, then in a new one, then after a restart with the state of before.
+    n.play(1, tape)
+    n.wire(1, false)
+    n.run(500)
+    n.wire(1, true)
+    n.run(250)
+    n.play(1, tape)
+    n.quit(1)
+    n.wire(0, false)
+    n.run(500)
+    n.play(1, tape)
+    n.play(0, tape)
+    assert n.nodes[1].store.log.len() == log && n.text(1, "notes/p") == "zebra two" && n.text(1, "notes/q") == "(none)"
+    assert n.count(1, "key") == 10 && n.count(1, "ask") == 1 && n.count(1, "joined") == 1 && n.count(0, "key") == 0
+    // With nobody else alive a recording doesn't even look like someone.
+    assert n.nodes[1].link.peers().len() == 0
+    n.wire(0, true)
+    n.run(2000)
+    n.tape = n.tape.slice(tape.len(), n.tape.len())
+    n.play(1, tape)
+    n.nodes[0].link.steer(to, 90, 0)
+    n.run(250)
+    assert n.count(1, "key") == 11 && n.agree()
+    // Flooded with old hellos it sends no more than a few of its own.
+    let before = n.frames
+    for _ in 0u64..20 { n.play(1, tape) }
+    assert n.frames - before < 60
+}
+
+test "link: a held back key press is not pressed later, and shuffled ones don't run backwards" {
+    let n = net(13)
+    n.add("desk")
+    n.add("phone")
+    n.run(1000)
+    let to = n.nodes[1].link.id()
+    let held: Vec<Vec<u8>> = []
+    for c in 65u32..68 {
+        n.nodes[0].link.steer(to, c, 0)
+        if n.nodes[0].link.next_out() is .Some(f) { held.push(f.clone()) }
+    }
+    n.nodes[1].link.receive(held[1], mut n.nodes[1].store, n.now, n.wall)
+    n.nodes[1].link.receive(held[0], mut n.nodes[1].store, n.now, n.wall)
+    n.run(12_000)
+    n.nodes[1].link.receive(held[2], mut n.nodes[1].store, n.now, n.wall)
+    n.run(250)
+    assert n.keys(1) == "66 "
+}
+
+test "link: a frame with one bit changed is nothing" {
+    let n = net(14)
+    n.add("desk")
+    n.add("phone")
+    n.run(1000)
+    let to = n.nodes[1].link.id()
+    n.nodes[0].link.steer(to, 65, 0)
+    let _ = n.nodes[0].link.ask(to, "net", "zebra?")
+    n.write(0, "notes/p", "zebra")
+    n.nodes[0].link.tick(mut n.nodes[0].store, n.now, n.wall)
+    let good: Vec<Vec<u8>> = []
+    while n.nodes[0].link.next_out() is .Some(f) { good.push(f.clone()) }
+    assert good.len() == 3
+    let log = n.nodes[1].store.log.len()
+    for f in good {
+        for i in 0..f.len() {
+            let bad = f.clone()
+            bad[i] = bad[i] ^ (1u8 << (i % 8).to_u8())
+            n.nodes[1].link.receive(bad, mut n.nodes[1].store, n.now, n.wall)
+            n.nodes[1].link.receive(f.view_of()[..i], mut n.nodes[1].store, n.now, n.wall)
+        }
+    }
+    assert n.nodes[1].link.events.len() == 0 && n.nodes[1].store.log.len() == log && n.nodes[1].link.files.wants.len() == 0
+    for f in good { n.nodes[1].link.receive(f, mut n.nodes[1].store, n.now, n.wall) }
+    assert n.nodes[1].link.events.len() == 2 && n.nodes[1].link.files.flights.len() == 1
+}
+
+test "link: noise from the hub, and nonsense from inside the circle, do no harm" {
+    let n = trio(15)
+    n.write(0, "notes/p", "zebra")
+    n.run(1000)
+    let log = n.nodes[1].store.log.len()
+    let d = dice(77)
+    let to = n.nodes[1].link.salt
+    for k in 0u64..3000 {
+        let f: Vec<u8> = []
+        let size = if k % 100 == 0 { 70_000 } else { d.roll(300) }
+        for _ in 0..size { f.push(d.roll(256).to_u8()) }
+        if size > 40 && k % 2 == 0 {
+            // A right-looking head of a session that is known.
+            f[0] = 1
+            for i in 1u64..33 { f[i] = n.tape[n.tape.len() - 1][i] }
+        }
+        n.nodes[1].link.receive(f, mut n.nodes[1].store, n.now, n.wall)
+        // The same device with the secret, gone mad: well sealed messages with anything in them.
+        let b = std.bytes.Bytes.new()
+        let kind = d.roll(10).to_u8()
+        b.push_byte(kind)
+        if kind != 3 && kind != 5 && d.roll(8) != 0 {
+            b.push_bytes(to)
+            b.push_u64_le(if d.roll(4) == 0 { d.roll(4_000_000_000) } else { n.nodes[1].link.now })
+        }
+        if kind == 3 || kind == 5 || kind == 4 {
+            for _ in 0..1 + d.roll(3) {
+                let path = ["notes/p", "../x", "private/x", "ok/$k", "a//b", "/etc", ""][d.roll(7)]
+                b.push_byte((path.len() + if d.roll(9) == 0 { 1 } else { 0 }).to_u8())
+                b.push_str(path)
+                if kind == 3 { b.push_byte(d.roll(5).to_u8()) }
+                b.push_u64_le(d.roll(3))
+                b.push_u64_le(if d.roll(5) == 0 { 0xFFFF_FFFF_FFFF_FFFF } else { d.roll(100) })
+                if kind == 3 && d.roll(2) == 0 {
+                    for _ in 0u64..32 { b.push_byte(d.roll(256).to_u8()) }
+                    b.push_u32_le(if d.roll(2) == 0 { 4_000_000_000 } else { d.roll(100).to_u32() })
+                    b.push_byte(1)
+                    b.push_str("x")
+                    b.push_byte(d.roll(2).to_u8())
+                }
+            }
+        }
+        for _ in 0..d.roll(60) { b.push_byte(if d.roll(3) == 0 { d.roll(256).to_u8() } else { d.roll(4).to_u8() }) }
+        let _ = n.nodes[0].link.queue(b.into_vec(), true)
+        if k % 50 == 0 { n.run(250) }
+    }
+    n.run(1000)
+    for f in n.nodes[1].store.files { assert clean_path(f.path) && !f.path.starts_with("private") }
+    assert n.nodes[1].store.log.len() < log + 60 && n.nodes[1].store.broken() is .None
+    assert n.text(1, "notes/p") == "zebra"
+    assert n.nodes[1].link.parts.len() <= 16 && n.nodes[1].link.sessions.len() < 100
+    n.write(1, "notes/after", "fine")
+    n.run(5000)
+    assert n.text(0, "notes/after") == "fine" && n.text(2, "notes/after") == "fine"
+}
+
+test "link: a device put back to an earlier day catches up and loses nothing new" {
+    let n = trio(16)
+    n.write(0, "notes/p", "one")
+    n.write(0, "notes/gone", "x")
+    n.run(1000)
+    let link = n.nodes[0].link.save()
+    let store = n.nodes[0].store.save().into_vec()
+    n.write(0, "notes/p", "two")
+    n.remove(0, "notes/gone")
+    n.run(1000)
+    n.wires(false)
+    n.run(500)
+    n.restore(0, link, store)
+    n.run(500)
+    n.write(0, "notes/q", "after")
+    n.wires(true)
+    n.run(3000)
+    assert n.agree() && n.text(0, "notes/p") == "two" && n.text(0, "notes/gone") == "(none)" && n.text(1, "notes/q") == "after"
+    // The files are lost but not the circle: they come back, nothing is taken for removed.
+    n.write(1, "notes/r", "more")
+    n.run(1000)
+    let count = n.nodes[1].store.files.len()
+    let late = n.nodes[0].link.save()
+    n.restore(0, late, Store.new().save().into_vec())
+    n.run(3000)
+    assert n.agree() && n.nodes[0].store.files.len() == count && count == 3
+    // An old ledger under a newer link: its old texts lose, and are kept.
+    n.restore(0, n.nodes[0].link.save(), store)
+    n.run(3000)
+    assert n.agree() && n.text(0, "notes/p") == "two" && n.holds(1, "one")
+    // The same, but the old ledger went on by itself and is the longer one now.
+    n.restore(0, n.nodes[0].link.save(), store)
+    while n.nodes[0].store.log.len() < 40 { n.write(0, "private/x", "zebra") }
+    n.run(3000)
+    n.remove(0, "private/x")
+    assert n.agree() && n.text(0, "notes/p") == "two" && n.text(0, "notes/r") == "more"
+    assert_sealed(n)
+}
+
+test "link: two copies of one saved device become two devices" {
+    let n = net(17)
+    n.add("desk")
+    n.write(0, "notes/p", "zebra")
+    n.run(1000)
+    n.add("copy")
+    n.restore(1, n.nodes[0].link.save(), n.nodes[0].store.save().into_vec())
+    n.run(3000)
+    assert n.nodes[0].link.id() != n.nodes[1].link.id() && n.count(0, "joined") == 1
+    n.write(0, "notes/p", "by one")
+    n.write(1, "notes/q", "by the other")
+    n.run(2000)
+    assert n.agree() && n.nodes[0].store.files.len() == 2
+    assert_sealed(n)
+}
+
+test "link: saved bytes come back the same, and damaged ones are refused" {
+    let n = trio(18)
+    n.write(0, "notes/p", "zebra")
+    n.run(1000)
+    n.remove(0, "notes/p")
+    n.write(0, "notes/q", "zebra")
+    n.run(1000)
+    let raw = n.nodes[0].link.save()
+    let back = load_link(raw)
+    assert back is .Some(_)
+    if back is .Some(b) {
+        assert b.dial() == "" && b.in_circle() && b.id() == n.nodes[0].link.id() && b.name == "desk"
+        assert b.invitation() == n.nodes[0].link.invitation() && b.boots == n.nodes[0].link.boots + 1
+        assert b.files.marks == n.nodes[0].link.files.marks && b.files.index.len() == 2
+    }
+    let taken: u64 = 0
+    for i in 0..raw.len() {
+        raw[i] = raw[i] ^ 4
+        if load_link(raw) is .Some(_) { taken += 1 }
+        if load_link(raw.view_of()[..i]) is .Some(_) { taken += 1 }
+        raw[i] = raw[i] ^ 4
+    }
+    assert taken == 0
+    // The salts differ even where the randomness repeats, since the boots are counted.
+    let salts: Set<Vec<u8>> = Set.new()
+    let l = load_link(raw) ?? Link.new("")
+    for _ in 0u64..20 {
+        l.set_seed(seed_of(5))
+        l.set_up(true, 0)
+        l.set_up(false, 0)
+        l.set_up(true, 0)
+        let _ = salts.insert(l.salt[..].to_vec())
+        l = load_link(l.save()) ?? Link.new("")
+    }
+    assert salts.len() == 20
+}
+
+test "link: what waits to be sent stays small when nobody takes it" {
+    let l = Link.new("desk")
+    let s = Store.new()
+    let n = net(19)
+    n.add("desk")
+    n.add("phone")
+    n.run(1000)
+    std.mem.swap(mut l, mut n.nodes[0].link)
+    std.mem.swap(mut s, mut n.nodes[0].store)
+    let now = n.now
+    for k in 0u64..9000 {
+        now += 1
+        l.steer("phone", 1, 0)
+        if k % 100 == 0 { let _ = l.ask("phone", "say", std.text.repeat("x", 200_000)) }
+        s.write(now, "you", "notes/${k % 1000}", "zebra $k")
+        l.tick(mut s, now, now)
+    }
+    assert l.waiting <= 2_000_000 && l.quick.len() + l.talk.len() + l.bulk.len() <= 4000 && l.waits.len() <= 64 && l.events.len() <= 1000
+    let sum: u64 = 0
+    while l.next_out() is .Some(f) { sum += f.len() }
+    assert sum < 2_300_000 && l.waiting == 0 && !l.has_out()
+}
