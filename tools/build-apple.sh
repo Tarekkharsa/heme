@@ -67,6 +67,7 @@ check() {
     *) echo "test what? mac, standin, iphone, ipad or watch" >&2; exit 2 ;;
   esac
   # A hub and a small web, for as long as the test takes.
+  : > $at/hub.log # there before the first look at it, however slow the machine is
   sleep 5400 | HUB_TIMES=1 node tools/fake_hub.mjs > $at/hub.log & hub=$!
   trap 'kill $hub 2>/dev/null || true' EXIT
   for _ in 1 2 3 4 5 6 7 8 9 10; do port=$(sed -n 's/^{"port":\([0-9]*\)}.*/\1/p' $at/hub.log); [ -n "$port" ] && break; sleep 1; done
