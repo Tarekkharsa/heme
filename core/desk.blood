@@ -115,7 +115,7 @@ fn Desk.clear_shown(mut d: Desk) {
 
 pub fn Desk.resize(mut d: Desk, w: u64, h: u64) {
     if d.round {
-        let r = round_box(w, h)
+        let r = round_place(w, h)
         d.face = Grid.new(w, h)
         d.grid = Grid.new(r.w, r.h)
     }
@@ -137,7 +137,7 @@ pub fn Desk.shape(mut d: Desk, round: bool) {
 /// Puts the desktop in the middle of a round screen.
 fn Desk.fill_face(mut d: Desk) {
     let bg = d.theme().bg
-    let r = round_box(d.face.w, d.face.h)
+    let r = d.face_box()
     d.face.fill(Rect { x: 0, y: 0, w: d.face.w, h: d.face.h }, 32, bg, bg)
     for y in 0..d.grid.h { for x in 0..d.grid.w {
         let c = d.grid.cells[y * d.grid.w + x]
@@ -368,7 +368,7 @@ pub fn tile(n: u64, area: Rect) -> Vec<Rect> {
     out
 }
 
-fn Desk.area(d: Desk) -> Rect { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, if d.tiny() { 1 } else { 2 }) } }
+fn Desk.area(d: Desk) -> Rect { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, if d.tiny() { 1 } else if d.paged() { 4 } else { 2 }) } }
 
 /// Which windows are visible and where.
 pub fn Desk.places(d: Desk) -> Vec<(u64, Rect)> {
@@ -623,7 +623,7 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
         if !f.path.starts_with("widgets/") { continue }
         if is_copy(f.path) { continue }
         let name = f.path[8..f.path.len()].clone()
-        if fuzzy(q, name) { out.push(Choice { name: name.clone(), hint: if d.on_glass(name) { "widget" } else { "bring back" }, run: "put $name" }) }
+        if fuzzy(q, name) { out.push(Choice { name: name.clone(), hint: if d.on_glass(name) { if d.narrow() { "on your page" } else { "widget" } } else { "bring back" }, run: "put $name" }) }
     }
     d.guest_choices(q, mut out)
     for s in starters() { if fuzzy(q, lower(s)) { out.push(Choice { name: s.clone(), hint: "make", run: "say $s" }) } }
@@ -631,14 +631,16 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
         ("terminal", "Alt Enter", "term"), ("agent", "Alt A", "agent"), ("files", "Alt F", "files"), ("ledger", "Alt L", "ledger"),
         ("monitor", "Alt M", "monitor"), ("circle of devices", "Alt C", "circle"), ("rewind time", "Alt Z", "rewind"), ("keys", "Alt K", "keys"),
     ]
-    for (n, h, r) in fixed { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    if d.narrow() { fixed = page_tools() }
+    for (n, h, r) in fixed { if fuzzy(q, n) || d.narrow() && r.starts_with(q) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     for (n, h, r) in settle_choices() { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     d.web_choices(q, mut out)
     for i in 0..THEMES {
         let n = "theme ${theme_name(i)}"
-        if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
+        if d.narrow() { n = "colours: ${theme_name(i)}" }
+        if fuzzy(q, n) || fuzzy(q, "theme ${theme_name(i)}") { out.push(Choice { name: n.clone(), hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: "theme ${theme_name(i)}" }) }
     }
-    for (n, h, r) in [("close this", "Alt W", "close"), ("power off", "", "off")] { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    for (n, h, r) in [("close this", if d.narrow() { "" } else { "Alt W" }, "close"), ("power off", "", "off")] { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     if q == "" { d.program_choices(q, mut out) }
     if q != "" {
         for f in d.store.files { if fuzzy(q, f.path) { out.push(Choice { name: f.path.clone(), hint: "file", run: "edit ${f.path}" }) } }
@@ -1061,7 +1063,7 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     d.touched = true
     d.used_at = d.now
     d.story_over()
-    let at = if d.round { round_box(d.face.w, d.face.h) } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
+    let at = if d.round { d.face_box() } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
     let x = smaller(less(ax, at.x), less(at.w, 1))
     let y = smaller(less(ay, at.y), less(at.h, 1))
     if kind >= 3 {
@@ -1095,12 +1097,16 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     // A title or a corner follows at once. Anywhere else a finger may tremble by a cell.
     let held = p.grab is .Move | .Size
     if (x != p.x || y != p.y) && (held && !p.long || swipe_of(p.x, p.y, x, y) != .Tap || less(y, p.y) + less(p.y, y) > 1) { p.moved = true }
-    if p.moved && p.grab != .Nothing { d.glass_drag(p) }
+    if p.moved && p.grab != .Nothing {
+        d.page_grab(mut p)
+        d.glass_drag(p)
+    }
     if kind == 1 {
         d.glass.press = .Some(move p)
         return
     }
     if p.moved && p.grab is .Move | .Size { d.glass_drop(p) }
+    else if p.moved && p.grab == .Slide { d.slide_done(p) }
     else if p.moved && p.grab == .Nothing { d.swiped(swipe_of(p.x, p.y, x, y), p) }
     else if p.long { d.open_menu(p.name, p.x, p.y) }
     else if !p.moved { d.touch(p.x, p.y) }
@@ -1119,22 +1125,31 @@ fn Desk.let_go(mut d: Desk) {
     d.settle.shelf.nook.held = .None
     d.web.press = .None
     let taken = std.mem.replace(mut d.glass.press, .None)
-    if move taken is .Some(p) { if p.moved && p.grab is .Move | .Size { d.glass_drop(p) } }
+    if move taken is .Some(p) {
+        if p.moved && p.grab is .Move | .Size { d.glass_drop(p) }
+        if p.grab == .Slide { d.glass.aside = Aside { name: "", by: 0 } }
+    }
 }
 
 /// Whether a tap here is on something that text goes into, so that a phone opens its keyboard.
 pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
-    let at = if d.round { round_box(d.face.w, d.face.h) } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
+    let at = if d.round { d.face_box() } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
     let x = less(ax, at.x)
     let y = less(ay, at.y)
     if d.asks_person() || y == 0 { return false }
-    if d.over == .Launcher { return inside(launcher_rect(d.grid), x, y) }
+    if d.over == .Launcher {
+        // Where it fills the screen, a finger on the list wants to open something.
+        if d.tiny() { return y == launcher_rect(d.grid).y }
+        if d.paged() { return y < 4 && x + 10 < d.grid.w }
+        return inside(launcher_rect(d.grid), x, y)
+    }
     if d.over != .None { return false }
     if d.space != 0 { return d.text_window_at(x, y) }
     // The buttons to talk and to call are beside the prompt.
-    for r in [d.voice_place(), d.talk_chip(), d.call_chip()] { if r is .Some(b) { if inside(b, x, y) { return false } } }
+    for r in [d.voice_place(), d.talk_chip(), d.call_chip()] { if r is .Some(b) { if inside(d.thumb_reach(b), x, y) { return false } } }
     // The prompt is at the end of the glass, with its help under it, and a finger covers more than one row.
     if d.front() is .Some(p) { if y + 1 >= p && y <= p + 1 { return true } }
+    if d.narrow() { return d.guest_full() is .None && d.page_takes(x, y) }
     y + 4 >= d.grid.h && d.guest_full() is .None
 }
 
@@ -1150,10 +1165,15 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
         let r = launcher_rect(d.grid)
         let (skip, rows) = d.launcher_rows()
         let top = if d.pick >= rows { d.pick + 1 - rows } else { 0 }
-        let k = less(top + y, r.y + skip)
+        let each = d.list_each()
+        let k = top + less(y, r.y + skip) / each
+        if d.paged() && y < r.y + skip && x + 9 >= r.x + r.w {
+            d.over = .None
+            return
+        }
         if inside(r, x, y) {
             if y + (if d.tiny() { 1 } else { 2 }) == r.y + skip { d.query_back = prompt_tap(if d.tiny() { r.x } else { r.x + 3 }, less(r.w, if d.tiny() { 0 } else { 6 }), "› ", d.query, d.query_back, x) }
-            if y >= r.y + skip && y < r.y + skip + rows && k < d.choices().len() {
+            if y >= r.y + skip && y < r.y + skip + rows * each && k < d.choices().len() {
                 d.pick = k
                 d.launcher_key(ENTER)
             }
@@ -1178,12 +1198,22 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
         else { d.over = .None }
         return
     }
+    if d.over == .Circle { for (word, r) in d.circle_keys() { if inside(r, x, y) && word != "close" {
+        d.over_key('n')
+        // The panel says the same. Why it couldn't start is only said there.
+        if d.link.in_circle() { d.glass.answer = [] }
+        return
+    } } }
+    if d.over == .Rewind { for (key, _, r) in d.rewind_keys() { if inside(r, x, y) {
+        d.over_key(key)
+        return
+    } } }
     if d.over != .None {
         d.over = .None
         return
     }
     if y == 0 {
-        if x < 8 { d.launch() }
+        if x < 8 || d.tiny() || d.paged() && d.chips().len() == 0 { d.launch() }
         else if x < 8 + SPACES * d.space_wide() && d.shows_spaces() { d.go((x - 8) / d.space_wide()) }
         else {
             for c in d.chips() { if x >= c.x && x < c.x + c.w { d.over = .Circle } }
@@ -1193,6 +1223,10 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
     }
     if d.space == 0 {
         d.glass_tap(x, y)
+        return
+    }
+    if d.paged() && y + 3 >= d.grid.h {
+        d.go(0)
         return
     }
     if d.here().len() == 0 {
@@ -1233,13 +1267,14 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
 }
 
 /// The numbers of the spaces are only shown when there is something on more than one.
-pub fn Desk.shows_spaces(d: Desk) -> bool { d.space != 0 || d.wins.len() > 0 }
+/// On a phone a tool has a button that leads back instead.
+pub fn Desk.shows_spaces(d: Desk) -> bool { !d.narrow() && (d.space != 0 || d.wins.len() > 0) }
 
 /// The columns each number takes in the top bar.
 pub fn Desk.space_wide(d: Desk) -> u64 { if d.by_finger() { 4 } else { 3 } }
 
 /// The first row of the launcher's list in its box, and how many rows it has.
-pub fn Desk.launcher_rows(d: Desk) -> (u64, u64) { if d.tiny() { (1, less(d.grid.h, 1)) } else { (3, less(launcher_rect(d.grid).h, 5)) } }
+pub fn Desk.launcher_rows(d: Desk) -> (u64, u64) { if d.tiny() { (1, less(d.grid.h, 1) / d.list_each()) } else if d.paged() { (4, less(launcher_rect(d.grid).h, 5) / 2) } else { (3, less(launcher_rect(d.grid).h, 5)) } }
 
 /// A device of the circle in the top bar.
 pub struct Chip { id: str, name: str, here: bool, x: u64, w: u64 }
