@@ -78,7 +78,7 @@ const shot = async n => fs.writeFileSync(`${root}/out/shots/web-${n}.png`, Buffe
 const view = (width, height, deviceScaleFactor, mobile) => Promise.all([send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile }), send('Emulation.setTouchEmulationEnabled', { enabled: mobile })])
 const text = () => js('heme.text()'), has = (s, t) => until(async () => (await text())?.includes(s), t)
 /* Where a word stands on the screen, to touch it. The last of it, because the prompt is at the bottom. */
-const spot = async (word, where = 'last') => js(`(() => { const rows = heme.text().split('\\n'), r = document.getElementById('c').getBoundingClientRect(); const hits = rows.map((l, y) => [l.indexOf(${JSON.stringify(word)}), y]).filter(h => h[0] >= 0); const [x, y] = ${where === 'last' ? 'hits.at(-1)' : 'hits[0]'} ?? [-1, 0]; return x < 0 ? null : [r.left + (x + ${word.length / 2}) * r.width / cols, r.top + (y + .5) * r.height / rows.length] })()`)
+const spot = async (word, where = 'last') => js(`(() => { const rows = heme.text().replace(/\\n$/, '').split('\\n'), r = document.getElementById('c').getBoundingClientRect(); const hits = rows.map((l, y) => [l.indexOf(${JSON.stringify(word)}), y]).filter(h => h[0] >= 0); const [x, y] = ${where === 'last' ? 'hits.at(-1)' : 'hits[0]'} ?? [-1, 0]; return x < 0 ? null : [r.left + (x + ${word.length / 2}) * r.width / cols, r.top + (y + .5) * r.height / rows.length] })()`)
 const tap = async at => { await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at[0], y: at[1] }] }); await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
 const open = () => js(`streams.filter(s => s.getTracks().some(t => t.readyState === 'live')).length`)
 
@@ -92,13 +92,13 @@ try {
   pc.line('circle new'); const link = await until(() => pc.text().match(/https?:\/\/[^\s]*#[\w-]+/)?.[0])
   await send('Page.navigate', { url: `http://localhost:${port}/#${link.split('#')[1]}` }); await until(() => js('!!window.heme && !!heme.text()'))
   check('a phone joins the circle', await has('● linux-', 8000), await text()); await sleep(1500)
-  check('a phone has the big button and a small one beside it', await has('hold to talk') && /call/.test(await text()), await text()); await shot('call-before')
+  check('a phone has the big button and a small one beside it', await has(' talk ') && /call/.test(await text()), await text()); await shot('call-before')
 
   const typed = () => js('document.activeElement === typing')
   await js('typing.blur()'); await tap([195, 300]); await sleep(300); check('a tap beside any text leaves the keyboard closed', !(await typed()))
   await tap(await spot('What do you')); check('a tap on the prompt opens it', await until(typed), await text()); await js('typing.blur()'); await sleep(300)
 
-  const button = await spot('hold to talk'); await tap(button); await sleep(120); await tap(button)
+  const button = await spot(' talk '); await tap(button); await sleep(120); await tap(button)
   check('two taps on the talk button start a call', await has('hang up'), await text())
   check('the microphone is open, with the browser taking out the echo', await until(async () => await open() === 1) && (await js('wants[0]')).includes('"echoCancellation":true'), await js('wants'))
   check('a sentence is found in the open microphone', await until(() => ears.length === 1, 16000), await text())

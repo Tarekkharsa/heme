@@ -279,16 +279,17 @@ esac
         """The middle of the first match, in pixels."""
         for y, line in enumerate(words().split("\n")):
             if m := re.search(rx, line): return int(s["left"]) + (m.start() + m.end()) * int(s["cell"]) // 2, int(s["top"]) + (y * 2 + 1) * int(s["cell"])
+    TALK = r"\btalk\b\W*$"  # the button is at the right edge, whatever comes before the word
     def finger(what, at): sh(f"input motionevent {what} {at[0]} {at[1]}")
     def tap(rx):
         at = waits(lambda: spot(rx)); sh(f"input tap {at[0]} {at[1]}") if at else None; return at
     def say(sentence, ms=2500):
-        put("words", sentence); at = spot("hold to talk")
+        put("words", sentence); at = spot(TALK)
         if at: sh(f"input swipe {at[0]} {at[1]} {at[0]} {at[1]} {ms}")
         return at
     def ready(t=40):
         """Puts an answer away and waits for the button in the corner."""
-        key("KEYCODE_ESCAPE"); time.sleep(0.8); return waits(lambda: spot("hold to talk"), t)
+        key("KEYCODE_ESCAPE"); time.sleep(0.8); return waits(lambda: spot(TALK), t)
     def typed(line): text(line); key("KEYCODE_ENTER")
     def hook():
         """The real microphone is never opened after this, and the screen is there as text."""
@@ -301,12 +302,12 @@ esac
         adb("install", f"{ROOT}/out/heme-debug.apk"); adb("push", f"{work}/talk.pcm", "/data/local/tmp/talk.pcm"); start(); time.sleep(2)
         sh(f"run-as {APP} cp /data/local/tmp/talk.pcm files/talk.pcm"); hook(); adb("reverse", f"tcp:{port}", f"tcp:{port}")
         check("the microphone isn't asked for at the start", APP in focus() and not granted(), focus()); check("it says it has a microphone and a speaker, and no lock", int(s["powers"]) & 224 == 96, s)
-        tap("hold to talk"); check("talking without a circle says what is missing", shows("circle first"), words()); check("and opens no keyboard", not keyboard()); key("KEYCODE_ESCAPE")
+        tap(TALK); check("talking without a circle says what is missing", shows("circle first"), words()); check("and opens no keyboard", not keyboard()); key("KEYCODE_ESCAPE")
 
         pc.shows("Nothing here yet"); pc_line("name desk"); pc_line("circle new"); m = pc_shows(r"http://127\.0\.0\.1:\d+/#[\w-]+"); check("the computer starts a circle", m, pc.text())
         sh(f"am start -W -a android.intent.action.VIEW -d {q(m.group().replace('http', 'heme', 1))}"); tap_text("join"); check("the phone joins from the invitation", pc_shows("joined|● "), pc.text())
         pc_line("hands on"); time.sleep(1.5); typed("use desk"); a, b = shows(r"\b\d{3} ?\d{3}\b"), pc_shows(r"\b\d{3} ?\d{3}\b"); check("the same six digits on both", a and b and a.group() == b.group(), words() + pc.text()); shot("circle-digits")
-        time.sleep(1); tap("y the same  "); pc.send("3"); check("both say yes, and the phone can talk", waits(lambda: "y the same" not in words() and spot("hold to talk")), words())
+        time.sleep(1); tap("y the same  "); pc.send("3"); check("both say yes, and the phone can talk", waits(lambda: "y the same" not in words() and spot(TALK)), words())
         if keyboard(): key("KEYCODE_BACK"); time.sleep(1)
         s = state(); time.sleep(0.6)
 
@@ -314,12 +315,12 @@ esac
         ready(); say("[BLANK_AUDIO]"); check("a yes the next time", tap_text("while using the app") and waits(granted)); check("and it listens at once", waits(lambda: "mic open" in log()), log()); time.sleep(1); tap("tap when done"); check("until a tap says it is done", waits(lambda: "mic closed" in log(), 2), log()); check("noise is not a wish", shows("heard nothing"), words())
         ready(); adb("logcat", "-c")
 
-        at = spot("hold to talk"); put("words", "Open Firefox on my computer."); finger("DOWN", at); check("a held finger opens the microphone", waits(lambda: "mic open" in log()), log()); pc.pump(2); shot("circle-listening")
+        at = spot(TALK); put("words", "Open Firefox on my computer."); finger("DOWN", at); check("a held finger opens the microphone", waits(lambda: "mic open" in log()), log()); pc.pump(2); shot("circle-listening")
         check("and it stays open", "mic closed" not in log()); finger("UP", at); check("letting go closes it", waits(lambda: "mic closed" in log(), 2), log()); check("no keyboard for that", not keyboard())
         check("a sentence said to the phone opens a program on the computer", waits(lambda: '"open_app"' in read("done"), 15), words() + pc.text()); check("the computer got the sound", os.path.exists(f"{work}/sound.wav") and os.path.getsize(f"{work}/sound.wav") > 30000)
         check("the answer is on the phone", shows("It is open"), words()); shot("circle-answer"); check("and is spoken", waits(lambda: int(state()["played"]) >= 90000, 6), state())
 
-        time.sleep(2.5); ready(); adb("logcat", "-c"); tap("hold to talk"); check("a tap listens without a finger", waits(lambda: "mic open" in log())); key("KEYCODE_HOME")
+        time.sleep(2.5); ready(); adb("logcat", "-c"); tap(TALK); check("a tap listens without a finger", waits(lambda: "mic open" in log())); key("KEYCODE_HOME")
         check("leaving Heme closes the microphone", waits(lambda: "mic closed" in log(), 3), log()); adb("logcat", "-c"); start(); time.sleep(2); check("and coming back doesn't open it", "mic open" not in log(), log())
         at = ready(); adb("logcat", "-c"); finger("DOWN", at); waits(lambda: "mic open" in log()); time.sleep(0.5); finger("CANCEL", at); check("a cancelled touch lets go", waits(lambda: "mic closed" in log(), 2), log())
         ready()
@@ -350,7 +351,7 @@ esac
         check("a cancelled question is a no", APP in focus() and "example.org" not in read("done"), focus()); shot("circle-lock-no"); check("and the phone doesn't wait for more", spot("y do it") or "example.org" not in words(), words())
         check("a third card", card("example.net"), words()); tap("y do it"); check("Android asks again", waits(lambda: APP not in focus()), focus()); time.sleep(1.5); text("1234"); key("KEYCODE_ENTER"); check("the right PIN is a yes", waits(lambda: "example.net" in read("done"), 12), global_state()); check("and it stayed in the circle", state()["linked"] == "true")
 
-        key("KEYCODE_ESCAPE"); time.sleep(1); sh("uiautomator dump /sdcard/ui.xml", check=False); m = re.search(r'content-desc="([^"]*to talk[^"]*)"', sh("cat /sdcard/ui.xml", check=False)); check("a screen reader finds the words, without the lines", m and not re.search("[\u2500-\u25ff]", m.group(1)), m or sh("cat /sdcard/ui.xml", check=False)[:1500])
+        key("KEYCODE_ESCAPE"); time.sleep(1); sh("uiautomator dump /sdcard/ui.xml", check=False); m = re.search(r'content-desc="([^"]*What do you want[^"]*)"', sh("cat /sdcard/ui.xml", check=False)); check("a screen reader finds the words, without the lines", m and not re.search("[\u2500-\u25ff]", m.group(1)), m or sh("cat /sdcard/ui.xml", check=False)[:1500])
 
         # The class that really records. The emulator has no sound at all, so what it hears is silence.
         sh(f"am force-stop {APP}"); start(); time.sleep(3); n = int(state()["heard"]); at = [int(v) for v in at] if at else None; at = (int(s["left"]) + (int(s["cols"]) - 8) * int(s["cell"]), int(s["top"]) + (int(s["rows"]) * 2 - 3) * int(s["cell"]))

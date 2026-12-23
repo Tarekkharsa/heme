@@ -55,7 +55,7 @@ const where = async re => { const lines = (await phone()).trimEnd().split('\n'),
 const touch = (type, p) => send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p[0], y: p[1] }] : [] })
 const tap = async re => { const p = await where(re); if (!p) return false; await touch('touchStart', p); await sleep(60); await touch('touchEnd'); await sleep(150); return true }
 const type = async s => { for (const c of s) await js(`heme.key(${c === '\n' ? 13 : c.codePointAt(0)})`) }
-const say = async words => { put('words', words); const p = await where(/hold to talk|to talk/); if (!p) return false; await touch('touchStart', p); await sleep(1800); await shot('listening'); await touch('touchEnd'); return true }
+const say = async words => { put('words', words); const p = await where(/\btalk\b\W*$/); if (!p) return false; await touch('touchStart', p); await sleep(1800); await shot('listening'); await touch('touchEnd'); return true }
 
 try {
   await pc({ wait: ['Nothing here yet'] }); await pcLine('name desk'); await pcLine('circle new')
@@ -72,7 +72,7 @@ try {
   await pcLine('hands on'); await sleep(1500); await type('use desk\n')
   const a = (await phoneShows(/\b\d{3} ?\d{3}\b/))?.[0], b = (await pcShows(/\b\d{3} ?\d{3}\b/))?.[0]; check('the same six digits on both', a && a === b, `${a} ${b}\n${await phone()}`)
   await shot('phone-digits'); await sleep(900); await tap(/y the same   /); await pc({ send: ['3'] }); await sleep(3500)
-  check('the phone has a talk button', await phoneShows(/to talk/), await phone()); await shot('phone-ready')
+  check('the phone has a talk button', await phoneShows(/\btalk\b\W*$/m), await phone()); await shot('phone-ready')
   await say('Open Firefox on my computer.')
   check('a sentence held into the phone opens a program on the computer', await until(() => read('done').includes('"open_app"'), 15000), await phone())
   check('the answer is on the phone', await phoneShows(/It is open/), await phone()); await shot('phone-answer')
