@@ -5,9 +5,10 @@
 namespace heme
 
 @derive(Copy, Eq)
-pub enum PanelKind { Knock, Digits, Card, Mine }
+pub enum PanelKind { Knock, Digits, Card, Mine, Code }
 
 /// A question only the person at this device can answer. Nothing else on the screen works meanwhile.
+/// Code asks nothing: it shows what a camera reads, which `name` holds, and `text` in words.
 pub struct Panel { kind: PanelKind, who: str, name: str, id: u64, text: str, at: u64, skip: u64, deed: Option<Deed> }
 
 @derive(Copy, Eq)
@@ -56,6 +57,11 @@ const FAR_PIECE: u64 = 180_000
 const FAR_WAV: u64 = 3_000_000
 /// A press before this was meant for what was there before.
 const FAR_LOOK: u64 = 700
+/// A deed's result that starts with this is a code to scan. What follows on its line goes into the
+/// picture, the other lines stand below it.
+const CODE_MARK: str = "heme-code: "
+/// It can hold a password, so it doesn't stay on the screen for whoever comes by.
+const CODE_AGE: u64 = 600_000
 pub const TALK: u32 = 0x10029
 pub const TALKED: u32 = 0x10049
 
@@ -404,6 +410,13 @@ fn Desk.far_do(mut d: Desk, deed: Deed) {
 }
 
 fn Desk.far_result(mut d: Desk, ok: bool, text: str) {
+    if ok && text.starts_with(CODE_MARK) {
+        let nl = text.find("\n") ?? text.len()
+        // Only the panel gets it. A voice would say the password aloud, and an answer stays in view.
+        d.far_panel(Panel { kind: .Code, who: "", name: text[CODE_MARK.len()..nl].trim(), id: 0, text: text[nl..].trim(), at: d.now, skip: 0, deed: .None })
+        if d.far.voice.phase is .Doing | .Thinking { d.far_answer("It's on the screen, ready to scan.") }
+        return
+    }
     let said = if text.trim() != "" { text.clone() } else if ok { "Done." } else { "That didn't work." }
     if d.far.voice.phase is .Doing | .Thinking { d.far_answer(said) } else { d.say(clipped(said, 300)) }
 }
@@ -607,7 +620,12 @@ pub fn Desk.far_saved(mut d: Desk) {
 
 fn Desk.far_panel(mut d: Desk, move p: Panel) {
     d.far.panels.retain { x => !(x.kind == p.kind && x.who == p.who && x.id == p.id) }
+    // What waits for a yes runs out, a code only stands there. So it lets the others go first.
+    let late: Vec<Panel> = []
+    if p.kind != .Code { for x in d.far.panels { if x.kind == .Code { late.push(x.clone()) } } }
+    if late.len() > 0 { d.far.panels.retain { x => x.kind != .Code } }
     d.far.panels.push(move p)
+    for x in late { d.far.panels.push(x.clone()) }
     d.stale = true
 }
 
@@ -618,6 +636,7 @@ fn Desk.far_open(d: Desk, p: Panel) -> bool {
         .Digits => { for x in d.far.hands.asking { if x.to == p.who && x.shown && !x.same { return true } } }
         .Card => { for x in d.far.hands.wants { if x.id == p.id && x.stage == .Card { return true } } }
         .Mine => return less(d.now, p.at) < 120_000
+        .Code => return less(d.now, p.at) < CODE_AGE
     }
     false
 }
@@ -651,6 +670,11 @@ fn Desk.panel_words(d: Desk, w: u64) -> (str, Vec<str>, Vec<(u32, str)>) {
             far_add(mut rows, w, "Say the same thing on both devices.")
             return ("is it really yours", move rows, [('y', "y the same"), ('n', "n different")])
         }
+        .Code => {
+            if d.panel_code() is .None { far_add(mut rows, w, "The window is too small for the picture.") }
+            for l in p.text.lines() { far_add(mut rows, w, own_line(l)) }
+            return ("scan this", move rows, [('n', "n close")])
+        }
         _ => {
             far_add(mut rows, w, "Exactly this, on")
             far_add(mut rows, w, own_line(p.name))
@@ -665,17 +689,29 @@ fn Desk.panel_words(d: Desk, w: u64) -> (str, Vec<str>, Vec<(u32, str)>) {
     }
 }
 
+/// The picture of a code, when it fits with a few rows of words below it. Those can scroll.
+fn Desk.panel_code(d: Desk) -> Option<Qr> {
+    if d.far.panels[0].kind != .Code { return .None }
+    let .Some(q) = qr(d.far.panels[0].name) else { return .None }
+    if q.n + 10 > smaller(d.grid.w, 60) || code_rows(q) + 10 > d.grid.h { return .None }
+    .Some(move q)
+}
+
+/// Two modules to a row, with the white border.
+fn code_rows(q: Qr) -> u64 { (q.n + 9) / 2 }
+
 /// The panel's place, how many rows of words fit, and where its buttons are.
 fn Desk.panel_plan(d: Desk) -> (Rect, u64, Vec<(Rect, u32, str)>) {
     let w = smaller(d.grid.w, 60)
     let (_, rows, keys) = d.panel_words(less(w, 4))
     let tall: u64 = if d.grid.h >= 14 { 3 } else { 1 }
-    let h = smaller(rows.len() + tall + 3, d.grid.h)
+    let above = if d.panel_code() is .Some(q) { code_rows(q) } else { 0 }
+    let h = smaller(above + rows.len() + tall + 3, d.grid.h)
     let r = Rect { x: (d.grid.w - w) / 2, y: (d.grid.h - h) / 2, w, h }
     let out: Vec<(Rect, u32, str)> = []
     let each = less(w, 3) / keys.len()
     for i in 0..keys.len() { out.push((Rect { x: r.x + 2 + i * each, y: less(r.y + h, tall + 1), w: less(each, 1), h: tall }, keys[i].0, keys[i].1.clone())) }
-    (r, less(h, tall + 3), move out)
+    (r, less(h, above + tall + 3), move out)
 }
 
 pub fn Desk.draw_panel(mut d: Desk, t: Theme) {
@@ -684,8 +720,13 @@ pub fn Desk.draw_panel(mut d: Desk, t: Theme) {
     let (title, rows, _) = d.panel_words(less(r.w, 4))
     let skip = smaller(d.far.panels[0].skip, less(rows.len(), room))
     d.grid.frame(r, title, t.warn, t.warn, t.panel)
-    for k in 0..smaller(room, rows.len() - skip) { let _ = d.grid.text(r.x + 2, r.y + 1 + k, rows[skip + k], t.fg, t.panel, less(r.w, 4)) }
-    if skip + room < rows.len() { let _ = d.grid.text(r.x + 2, r.y + 1 + room, "↓ more: read all of it first", t.warn, t.panel, less(r.w, 4)) }
+    let top = r.y + 1
+    if d.panel_code() is .Some(q) {
+        draw_qr(mut d.grid, q, r.x + less(r.w, q.n + 8) / 2, top)
+        top += code_rows(q)
+    }
+    for k in 0..smaller(room, rows.len() - skip) { let _ = d.grid.text(r.x + 2, top + k, rows[skip + k], t.fg, t.panel, less(r.w, 4)) }
+    if skip + room < rows.len() { let _ = d.grid.text(r.x + 2, top + room, "↓ more: read all of it first", t.warn, t.panel, less(r.w, 4)) }
     for (b, key, label) in keys {
         let no = key == 'n'
         let bg = if no { t.line } else { t.hot }
@@ -730,6 +771,7 @@ pub fn Desk.panel_key(mut d: Desk, code: u32) {
             }
             else { d.panel_yes() }
         }
+        .Code => { if !no && !yes && code != ENTER { return } }
     }
     d.panel_close()
 }

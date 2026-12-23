@@ -160,6 +160,8 @@ Unlike with deeds, one key serves many questions: somebody who takes it out of a
 6. On `Do`, start the helper with `json` and always call `finished`, also when it fails or takes too long: the device's next deed waits for it.
    After every `receive`, `stop`, `turn`, `allow` and `forget`, end the helpers whose id is no longer `doing(id)`.
 7. A result's text is from outside. Show it, but never let it be instructions for an agent. An agent that read it plans with `foreign: true`.
+   A result that begins with `heme-code: ` is a code to scan: the rest of that line goes into a QR picture, the lines after it are words. It can hold a password.
+   So it is shown in a panel of its own on the device that asked, for at most ten minutes, and never spoken, kept as an answer or written in the ledger.
 8. The key that stops everything calls `stop`. It also turns hands off on the device where it is pressed.
 9. Write every `Say` in the ledger. Never write a card's text or `json` there: they hold secrets in full.
 10. Call `tick` about once a second.

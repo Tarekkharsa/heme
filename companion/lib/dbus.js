@@ -91,11 +91,13 @@ class Parser {
   }
 }
 
-const place = () => {
-  for (const one of (process.env.DBUS_SESSION_BUS_ADDRESS ?? "").split(";")) {
+/** Where a bus listens. The system's own bus has the services that belong to nobody's desktop: power, network, radios. */
+const place = (system) => {
+  for (const one of (process.env[system ? "DBUS_SYSTEM_BUS_ADDRESS" : "DBUS_SESSION_BUS_ADDRESS"] ?? "").split(";")) {
     const found = /^unix:(?:.*,)?(path|abstract)=([^,]+)/.exec(one)
     if (found) return (found[1] === "abstract" ? "\0" : "") + decodeURIComponent(found[2])
   }
+  if (system) return "/run/dbus/system_bus_socket"
   if (process.env.XDG_RUNTIME_DIR) return `${process.env.XDG_RUNTIME_DIR}/bus`
 }
 const names = { 1: "path", 2: "interface", 3: "member", 4: "error", 5: "answers", 6: "to", 7: "from", 8: "types" }
@@ -105,22 +107,23 @@ export class Bus {
   #waiting = new Map()
   #hearing = new Set()
 
-  static async open() {
-    const at = place()
-    if (at === undefined) throw new Fail("There is no desktop session here.")
+  static async open(system = false) {
+    const at = place(system), none = system ? "This computer's system services do not answer." : "There is no desktop session here."
+    if (at === undefined) throw new Fail(none)
     return within((async () => {
       const socket = connect(at)
-      await new Promise((resolve, reject) => socket.once("connect", resolve).once("error", (error) => reject(new Fail("There is no desktop session here.", error.message))))
+      await new Promise((resolve, reject) => socket.once("connect", resolve).once("error", (error) => reject(new Fail(none, error.message))))
       const bus = new Bus()
+      bus.system = system
       bus.socket = socket
       const reader = new Reader(socket)
       socket.write(`\0AUTH EXTERNAL ${Buffer.from(String(me)).toString("hex")}\r\n`)
-      if (!(await reader.line()).startsWith("OK")) throw new Fail("The desktop session refused the connection.")
+      if (!(await reader.line()).startsWith("OK")) throw new Fail(none, "the bus refused the connection")
       socket.write("BEGIN\r\n")
       bus.#listen(reader)
       ;[bus.name] = await bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello")
       return bus
-    })(), 5, "The desktop session did not answer.")
+    })(), 5, none)
   }
   async #listen(reader) {
     try {
@@ -140,11 +143,11 @@ export class Bus {
         if (waiting === undefined || (start[1] !== 2 && start[1] !== 3)) continue
         this.#waiting.delete(head.answers)
         if (start[1] === 2) waiting.resolve(values)
-        else waiting.reject(Object.assign(new Fail("The desktop refused that.", `${head.error}: ${values[0]}`), { dbus: head.error }))
+        else waiting.reject(Object.assign(new Fail(this.system ? "This computer refused that." : "The desktop refused that.", `${head.error}: ${values[0]}`), { dbus: head.error }))
       }
     } catch (error) {
       this.socket.destroy()
-      for (const { reject } of this.#waiting.values()) reject(new Fail("The desktop session closed the connection.", error.message))
+      for (const { reject } of this.#waiting.values()) reject(new Fail(this.system ? "This computer's system services closed the connection." : "The desktop session closed the connection.", error.message))
       this.#waiting.clear()
     }
   }
@@ -154,17 +157,29 @@ export class Bus {
     split(types).forEach((type, i) => body.put(type, values[i]))
     const fields = [[1, v("o", path)], [2, v("s", face)], [3, v("s", member)], [6, v("s", to)]]
     if (types !== "") fields.push([8, v("g", types)])
-    head.bytes.push(108, 1, 0, 1)
+    // Looking must not start a system service that is not running, and without another flag no password is ever asked for.
+    head.bytes.push(108, 1, this.system ? 2 : 0, 1)
     head.put("u", body.bytes.length)
     head.put("u", serial)
     head.put("a(yv)", fields)
     head.pad(8)
     const answer = new Promise((resolve, reject) => this.#waiting.set(serial, { resolve, reject }))
     this.socket.write(Buffer.from([...head.bytes, ...body.bytes]))
-    return within(answer, seconds, "The desktop did not answer.")
+    return within(answer, seconds, this.system ? "This computer did not answer." : "The desktop did not answer.")
   }
   get(to, path, face, name) {
     return this.call(to, path, "org.freedesktop.DBus.Properties", "Get", "ss", [face, name], 5).then(([value]) => value)
+  }
+  /** Every property of one interface. */
+  all(to, path, face) {
+    return this.call(to, path, "org.freedesktop.DBus.Properties", "GetAll", "s", [face], 5).then(([values]) => values)
+  }
+  set(to, path, face, name, value) {
+    return this.call(to, path, "org.freedesktop.DBus.Properties", "Set", "ssv", [face, name, value])
+  }
+  /** Does this service run now? */
+  async runs(name) {
+    return (await this.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", [name], 5))[0]
   }
   /** Calls `hear(head, values)` for each signal that fits the rule. */
   async listen(rule, hear) {
@@ -176,7 +191,8 @@ export class Bus {
 }
 
 /** Opens the session bus for one piece of work. */
-export const withBus = async (work) => {
-  const bus = await Bus.open()
+export const withBus = async (work, system = false) => {
+  const bus = await Bus.open(system)
   try { return await work(bus) } finally { bus.close() }
 }
+export const withSystem = (work) => withBus(work, true)

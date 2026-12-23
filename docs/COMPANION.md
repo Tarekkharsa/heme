@@ -25,7 +25,7 @@ Write the input to its stdin, close stdin, read stdout to the end, then read the
 - **Exit status 0 is done.** Anything else is failure, and then stdout holds the reason in words a person can read. stderr is for developers.
 - **Pass the environment on.** The desktop is found through `HOME`, `PATH`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `DISPLAY`,
   `WAYLAND_DISPLAY`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_TYPE` and `SWAYSOCK`. A body started over SSH has none of these, and then little is offered.
-- **To stop a job, send SIGTERM.** It takes everything it started with it. After SIGKILL it cannot.
+- **To stop a job, send SIGTERM.** It takes everything it started with it. After SIGKILL it cannot. What was asked for a time, such as a power mode, goes on: see below.
 - The limits are long because models may have to load. Normal jobs end by themselves much earlier, with their own limits.
 - `offers` lists only what is allowed and also works on this desktop. Ask again after `setup`.
 - To warm up, start `heme-companion serve --idle 1800` when hands are turned on. It is not needed: the first `ears` or `voice` starts it.
@@ -42,6 +42,7 @@ characters that would make the card show something else than what happens.
 | `~/.config/heme/hands.json` | what is allowed |
 | `~/.config/heme/companion.json` | which ears and voice, and where to look for what waits |
 | `~/.local/share/heme-companion/` | Hex, Kokoro, the key for T3 Code, the desktop's token for typing |
+| `~/.local/share/heme-companion/keep/` | what ends by itself: which process, until when, and what to put back. Never a password |
 | `$XDG_RUNTIME_DIR/heme-companion/` | the socket, and sound on its way through a program |
 
 A settings file that somebody else owns or may write to is refused. Without `hands.json` nothing is allowed.
@@ -100,6 +101,14 @@ The question behind each risk was: what is the worst a misheard sentence, or a m
 | `focus_window(title)` | safe | on | Does nothing when more than one window fits. |
 | `lock_screen` | safe | on | Loses nothing. |
 | `notify(text)` | safe | on | Words under the name Heme; tags and links in them do not work. |
+| `hardware` | look | on | Only reads. The names of the five busiest programs are in it. |
+| `power_mode(mode, for)` | safe | on | At worst the computer is slower or its fan louder. |
+| `brightness(what, percent)` | safe | on | The screen never goes below 5 percent, so it can always be read. |
+| `radio(which, state)` | ask | on | It can cut off a keyboard, headphones or a download. |
+| `keep_awake(for, why)` | safe | on | Costs some battery and ends by itself. |
+| `sleep` | ask | on | Work and downloads pause, and nobody can wake it from another device. |
+| `share_internet(for, this_computer)` | ask | off | Whoever has the password is on your internet, and can reach your home network through this computer. |
+| `stop_sharing` | safe | on | Only ends what `share_internet` began. |
 | `look_at_screen(question)` | ask | off | The picture can show passwords. It goes only to the program you set as `"run"` with `{image}` and `{question}`, and is deleted after. |
 | `start_thread(project, task)` | ask | off | An agent works on your code and costs money. It starts in T3 Code's "approval required" mode unless `"mode"` says otherwise. |
 | `run_command(command)` | ask, always | off | Can do anything you can. One program with quotes, no shell: `;`, `|`, `$( )` and the like are refused. |
@@ -107,6 +116,47 @@ The question behind each risk was: what is the worst a misheard sentence, or a m
 `risk` in `hands.json` can always raise a risk. It lowers only the two that say so.
 
 What windows, files and programs answer is foreign text. The device should treat it that way: "when the agent has read text from outside, every action is `ask`".
+
+## The hardware
+
+Linux only so far, and always without root: through the system's own services, which let the person who sits at the computer do these things.
+Each action is offered only when its service runs and this computer has the part.
+
+| Action | Through | Good to know |
+| --- | --- | --- |
+| `hardware` | `/sys`, `/proc`, UPower, and the services below | First words for a person, then an empty line, then lines of `name: value`. The names stay the same; a value can be `unknown` or `none`. Watts are what the battery gives, so a computer on a cable says `unknown`. The kernel does not say how much energy each program uses, so `top_1` to `top_5` go by processor time. |
+| `power_mode` | power-profiles-daemon, or TuneD | `saver`, `balanced` or `fast`; `for` is `always`, a time, or `while PROGRAM runs`. `back` ends one early. |
+| `brightness` | logind | `screen` or `keyboard`, 5 to 100, `up` or `down`. Screens on a cable (DDC) are not in it. |
+| `radio` | NetworkManager, BlueZ | It refuses to switch off what Heme itself uses. |
+| `keep_awake` | logind and the desktop portal | The desktop can show the reason. It ends when the battery is down to 10 percent. Closing the lid still sends a laptop to sleep. |
+| `sleep` | logind | The answer goes out first, three seconds before. When another program keeps the computer awake, it says which one and does nothing. |
+| `share_internet` | NetworkManager | See below. |
+
+A time is `90 seconds`, `30 minutes` or `2 hours`, and at most 12 hours.
+
+**What ends by itself.** `do` starts a small process, `heme-companion keep`, that ends the thing in time (about 50 MB of memory meanwhile). Wherever the system offers it,
+the thing hangs on that process: the power daemon's hold, the lock against sleep and the hotspot are gone the moment it is, also after a crash.
+TuneD, and the `balanced` mode, have nothing like that. For those a note on the disk says what to put back, and the next `offers`, `do` or `check` does it, which is at most ten
+minutes later while Heme runs. A mode that somebody chose by hand in between stays. The key that stops everything does not end these; ask for `back`, `off` or `stop_sharing`.
+
+**The connection Heme uses** is found in three ways: the way out to the internet, NetworkManager's main connection, and the address of the connections that the program that started the
+companion has open. When a tunnel hides which one it is, all that are up count.
+
+**Sharing the internet.** One Wi-Fi interface is either in a network or a hotspot, never both. So before it asks, it finds out which of these is true, and says so in its offer and on the card:
+
+| This computer is online | Its Wi-Fi card | What happens |
+| --- | --- | --- |
+| over a cable or mobile data | in no network | It shares and stays online. |
+| over a cable or mobile data | in a network | It shares and stays online; its own Wi-Fi connection ends meanwhile and comes back after. |
+| over Wi-Fi | the same card, with a second interface | It shares and stays online, on the same channel. |
+| over Wi-Fi | the same card, one interface | **Not offered**: its own connection would end, and there would be nothing to share. `check` says whether the card could do both. A second interface needs an administrator once. |
+
+- The argument `this_computer` has to repeat what is true, so it stands on the card. If the network changed since, the deed is refused.
+- Every time it makes a new name and a new password (79 bits). The password goes from process to process over a pipe, and NetworkManager keeps it in memory only.
+- It uses WPA2, and NetworkManager offers WPA3 beside it where the card can.
+- The result begins with `heme-code: ` and the text that phone cameras know, `WIFI:T:WPA;S:NAME;P:PASSWORD;;`. `docs/HANDS.md` says what a device does with that. No other action can answer with such a line.
+- A phone cannot scan its own screen, so name and password stand below the picture.
+- A firewall of your own, or Docker's, can keep the guests from the internet although the network opens.
 
 ## What works where
 
@@ -124,6 +174,7 @@ X11 and Sway were tested for real. The GNOME and KDE columns say what those desk
 - **GNOME and KDE on Wayland** tell other programs nothing about windows, by design, and nothing fixes that. `open_app` brings most open apps to the front.
 - **Typing there** goes through `org.freedesktop.portal.RemoteDesktop`. `setup typing` opens the desktop's own dialog; the token it gives is used once and replaced each time.
   You can take it back in the desktop's settings. `ydotool` is used only when it is already installed and running and there is no portal.
+- **The hardware actions** need the services named above, which GNOME, KDE and most distributions bring. They do not depend on the desktop, except that `brightness` works only for the session on the screen.
 - **macOS** uses `open`, `osascript` (values are arguments, never part of the script), `pmset` and `screencapture`. **Nobody has tested it on a Mac.** Lock may only
   turn the screen off. Typing and windows need Accessibility permission for the app that runs Heme.
 
@@ -156,6 +207,7 @@ Answers and approvals are given in T3 Code.
 ## Tests
 
 `tools/companion_test.sh` runs everything in a container without a network: stand-ins for each program, a real X11 session, a real Sway session, a stand-in for the portal
-on a real D-Bus, a silent PulseAudio, and a second user who tries the socket. `tools/companion_test.sh --speech` downloads the real models through `setup`, speaks three sentences and listens to them.
+on a real D-Bus, a silent PulseAudio, and a second user who tries the socket. The hardware has stand-ins too (`tools/companion_hardware.py`): a private D-Bus with the power daemon, TuneD, NetworkManager, BlueZ, UPower,
+logind and the portal, and a made-up `/sys` and `/proc`. So no test changes the computer it runs on. `tools/companion_test.sh --speech` downloads the real models through `setup`, speaks three sentences and listens to them.
 
-Not tested: a real GNOME or KDE session (the portal was a stand-in), the real T3 Code, `ydotool`, `wpctl` beyond a stand-in, and anything on a Mac.
+Not tested: the hardware actions with the real services and real radios, a real GNOME or KDE session (the portal was a stand-in), the real T3 Code, `ydotool`, `wpctl` beyond a stand-in, and anything on a Mac.

@@ -35,6 +35,9 @@ export const hands = (tell = () => {}) => {
 /** Why this action cannot work on this desktop, or nothing when it can. */
 export const missing = async (action, desk) => action.missing?.(desk, action.settings)
 
+/** The action with what is true of this computer now: which values count, and what will happen. */
+export const today = async (action, desk) => ({ ...action, ...await action.now?.(desk) })
+
 /** Invisible characters: what the card shows would not be what happens. */
 const hidden = /[\p{Cc}\p{Zl}\p{Zp}\p{Co}\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/u
 /** Checks the arguments of a request all over again. The device that asks may be wrong about anything. */

@@ -69,7 +69,7 @@ A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.
 
 ## Read more
 
-[Widgets](docs/WIDGETS.md) · [Circle](docs/CIRCLE.md) · [Voice](docs/VOICE.md) · [Hands](docs/HANDS.md) · [Moving in](docs/MOVING.md) ·
+[Widgets](docs/WIDGETS.md) · [Circle](docs/CIRCLE.md) · [Voice](docs/VOICE.md) · [Hands](docs/HANDS.md) · [Sharing](docs/SHARING.md) · [Moving in](docs/MOVING.md) ·
 [Bringing your files](docs/BRING.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
 
 `core/` is the kernel, `body/` the part for each machine, `hub/` and `hub-cloud/` pass messages, `companion/` and `bring/` help on a
