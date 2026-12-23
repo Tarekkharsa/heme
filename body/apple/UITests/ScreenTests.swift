@@ -42,9 +42,11 @@ final class ScreenTests: XCTestCase {
         app.keyboards.buttons["Return"].tap()
         for letter in ["p", "e", "a", "r", "l"] { app.keyboards.keys[letter].tap() }
         #elseif os(macOS)
-        app.typeKey(.escape, modifierFlags: [])
-        app.typeKey(.F3, modifierFlags: [])
-        app.typeText("pearl")
+        // To the screen and not to the app: for that all of the app is looked up, its menus too, and
+        // the Apple menu then waits for the system's icons. On one of GitHub's Macs those never came.
+        screen.typeKey(.escape, modifierFlags: [])
+        screen.typeKey(.F3, modifierFlags: [])
+        screen.typeText("pearl")
         #endif
         #if !os(watchOS)
         until("what was typed") { text.contains("pearl") }

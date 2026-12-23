@@ -88,6 +88,8 @@ for t in json.load(open(f"{d}/manifest.json")) if os.path.exists(f"{d}/manifest.
         if a["exportedFileName"].endswith(".png"): os.replace(f"{d}/{a['exportedFileName']}", f"{d}/{test} {name.removesuffix('.png')}.png")
 P
   kill $hub 2>/dev/null || true
+  # What crashed meanwhile, of ours or of the system, says why a test waited in vain.
+  [ $worked = 0 ] || { mkdir -p $at/logs/crashes; cp ~/Library/Logs/DiagnosticReports/*.ips $at/logs/crashes/ 2>/dev/null || true; }
   return $worked
 }
 
