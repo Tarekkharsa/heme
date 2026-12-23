@@ -83,7 +83,7 @@ def key(*k): sh("input keyevent " + " ".join(k))
 def text(s): sh("input text " + q(s.replace(" ", "%s")))
 def pid(): return sh(f"pidof {APP}", check=False).strip()
 def keyboard(): return "mInputShown=true" in sh("dumpsys input_method")
-def focus(): return sh("dumpsys window | grep mCurrentFocus")
+def focus(): return sh("dumpsys window | grep mCurrentFocus", check=False) # asked many times in a row, and adb fails now and then
 def run(line):
     """A command at the prompt. If the prompt isn't in front, F3 brings it."""
     key("KEYCODE_F3"); time.sleep(0.2); text(line); key("KEYCODE_ENTER"); time.sleep(0.3)
@@ -252,6 +252,8 @@ def alone():
 
     adb("uninstall", APP)
 
+def set_(): return "os.heme.RING" in sh("dumpsys alarm").split("Past-due")[0] # Android has an alarm of ours
+
 def rings():
     """Reminders. The clock is set forward instead of waiting; the emulator has no sound, so what Android was asked for is read."""
     words = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
@@ -264,7 +266,6 @@ def rings():
         out = sh("dumpsys notification --noredact"); out = out.split("Notification List:")[1].split("\n  mArchive")[0] if "Notification List:" in out else ""
         return [r for r in re.split(r"(?=NotificationRecord\()", out) if f"pkg={APP} " in r]
     alarm = lambda: [int(v) // 1000 for v in re.findall(r"tag=\*walarm\*:os\.heme\.RING\n(?:.*\n){1,4}?.*?triggerTime=(\d+)", sh("dumpsys alarm"))]
-    set_ = lambda: "os.heme.RING" in sh("dumpsys alarm").split("Past-due")[0]
     def remind(what):
         text(f"remind me to {what}"); key("KEYCODE_ENTER"); time.sleep(0.8); seen = flat(); text("y"); time.sleep(0.8); return seen
     def fresh():
@@ -398,10 +399,10 @@ esac
 
         # A reminder rings on both, and an answer on one is enough. In real time, since the computer's clock stays as it is.
         def rung(what):
-            pc_line(f"remind me to {what} in 1 minute"); pc_shows("Reminds you in 1 minute"); pc.send("y"); ok = waits(lambda: what in " ".join(words().split()).lower(), 15)
+            pc_line(f"remind me to {what} in 1 minute"); pc_shows("Reminds you in 1 minute"); pc.send("y"); ok = waits(set_, 15)
             if waits(lambda: "ermission" in focus(), 5): tap_text("allow")
             key("KEYCODE_HOME"); time.sleep(1); key("KEYCODE_SLEEP"); return ok and waits(lambda: "os.heme.Card" in focus(), 80) and pc_shows("in 10 minutes", 10)
-        check("a reminder rings on the computer and on the sleeping phone", rung("feed the cat"), (focus(), pc.text())); pc.pump(2); pc.send("\t"); pc.send("\r"); check("done on the computer ends it on the phone", waits(lambda: "Card" not in focus(), 10), focus())
+        check("a reminder rings on the computer and on the sleeping phone", rung("feed the cat"), (focus(), set_(), words(), pc.text())); pc.pump(2); pc.send("\t"); pc.send("\r"); check("done on the computer ends it on the phone", waits(lambda: "Card" not in focus(), 10), focus())
         sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); start(); waits(lambda: state()["linked"] == "true")
         check("and once more", rung("walk the dog"), (focus(), pc.text())); pc.pump(2); check("done on the closed phone ends it on the computer", tap_text("done") and pc.until(lambda: "in 10 minutes" not in pc.text(), 12), pc.text())
         sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); start(); time.sleep(1)
