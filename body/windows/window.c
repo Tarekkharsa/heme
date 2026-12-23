@@ -7,7 +7,7 @@
 
 HWND window;
 static HDC canvas; static HBITMAP picture; static uint32_t* bits;
-static uint32_t scale = 1, wide_px, high_px; /* of the picture */
+static uint32_t cell = 10, letters, wide_px, high_px; /* of the picture */
 static int left, top, client_w, client_h;    /* where the picture lies in the window */
 
 static UINT dpi(void) { UINT d = window ? GetDpiForWindow(window) : 96; return d ? d : 96; }
@@ -22,30 +22,31 @@ static bool pixels(void) {
 void window_size(void) {
   RECT r; GetClientRect(window, &r);
   if (r.right < 1 || r.bottom < 1 || IsIconic(window)) return;
-  uint32_t s = scale_for(dpi()), c = (uint32_t)r.right / (10 * s), h = (uint32_t)r.bottom / (20 * s);
+  uint32_t s = kernel_cell(10 * scale_for(dpi()), letters, (uint32_t)r.right), c = (uint32_t)r.right / s, h = (uint32_t)r.bottom / (2 * s);
   if (c > 400) c = 400; if (h > 150) h = 150; if (c < 20) c = 20; if (h < 8) h = 8;
   client_w = r.right; client_h = r.bottom;
-  uint32_t w = c * 10 * s, t = h * 20 * s;
+  uint32_t w = c * s, t = h * 2 * s;
   left = client_w > (int)w ? (client_w - (int)w) / 2 : 0; top = client_h > (int)t ? (client_h - (int)t) / 2 : 0;
   InvalidateRect(window, 0, FALSE);
-  if (picture && w == wide_px && t == high_px && s == scale) return;
+  if (picture && w == wide_px && t == high_px && s == cell) return;
   BITMAPINFO b = {{sizeof b.bmiHeader, (LONG)w, -(LONG)t, 1, 32, BI_RGB, 0, 0, 0, 0, 0}, {{0, 0, 0, 0}}};
   HBITMAP fresh = CreateDIBSection(canvas, &b, DIB_RGB_COLORS, (void**)&bits, 0, 0);
   if (!fresh) return;
   SelectObject(canvas, fresh); if (picture) DeleteObject(picture);
-  picture = fresh; wide_px = w; high_px = t; scale = s;
+  picture = fresh; wide_px = w; high_px = t; cell = s;
   if (!K.h) { K.cols = c; K.rows = h; return; }
   if (ok(kernel_resize(&K, c, h))) pixels();
   soon();
 }
+void window_letters(void) { uint32_t size = letters; if (ok(kernel_letters(&K, &size)) && size != letters) { letters = size; window_size(); } }
 
 static bool down; static uint32_t held_x, held_y; static UINT32 finger;
 void window_reset(void) { down = false; finger = 0; if (picture && K.h) pixels(); }
 
 void window_paint(void) {
   uint32_t rows = 0;
-  if (!picture || !window_visible() || !K.px || !ok(kernel_paint(&K, wide_px, scale, 0, &rows)) || !rows) return;
-  uint32_t y = (rows >> 16) * 20 * scale, end = (rows & 0xffff) * 20 * scale;
+  if (!picture || !window_visible() || !K.px || !ok(kernel_paint(&K, wide_px, cell, 0, &rows)) || !rows) return;
+  uint32_t y = (rows >> 16) * 2 * cell, end = (rows & 0xffff) * 2 * cell;
   if (end > high_px) end = high_px;
   if (y >= end) return;
   GdiFlush(); memcpy(bits + (size_t)y * wide_px, (uint32_t*)kernel_at(&K, K.px) + (size_t)y * wide_px, (size_t)(end - y) * wide_px * 4);
@@ -145,7 +146,7 @@ static void character(uint32_t c) {
 
 /* One finger or the left button: down, moves from cell to cell, up. */
 static void point(uint32_t kind, int x, int y) {
-  int s = (int)scale; x = (x - left) / (10 * s); y = (y - top) / (20 * s);
+  int s = (int)cell; x = (x - left) / s; y = (y - top) / (2 * s);
   if (x < 0) x = 0; if (y < 0) y = 0; if (x >= (int)K.cols) x = (int)K.cols - 1; if (y >= (int)K.rows) y = (int)K.rows - 1;
   if (kind == 0) down = true;
   else if (!down) return;
@@ -175,7 +176,7 @@ static LRESULT CALLBACK handle(HWND w, UINT m, WPARAM a, LPARAM l) {
     case WM_SIZE: if (a != SIZE_MINIMIZED) window_size(); return 0;
     case WM_SHOWWINDOW: if (a) soon(); break;
     case WM_GETMINMAXINFO: {
-      RECT r = {0, 0, 20 * 10 * (LONG)scale, 8 * 20 * (LONG)scale};
+      RECT r = {0, 0, 20 * (LONG)cell, 16 * (LONG)cell};
       AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi());
       ((MINMAXINFO*)l)->ptMinTrackSize = (POINT){r.right - r.left, r.bottom - r.top}; return 0;
     }
@@ -190,7 +191,7 @@ static LRESULT CALLBACK handle(HWND w, UINT m, WPARAM a, LPARAM l) {
     case WM_DEADCHAR: case WM_SYSDEADCHAR: return 0;
     case WM_IME_STARTCOMPOSITION: { /* what is being composed appears in the lower part, where the prompt usually is */
       HIMC c = ImmGetContext(w);
-      if (c) { COMPOSITIONFORM f = {CFS_POINT, {left + 20 * (int)scale, top + (int)high_px - 60 * (int)scale}, {0, 0, 0, 0}}; ImmSetCompositionWindow(c, &f); ImmReleaseContext(w, c); }
+      if (c) { COMPOSITIONFORM f = {CFS_POINT, {left + 2 * (int)cell, top + (int)high_px - 6 * (int)cell}, {0, 0, 0, 0}}; ImmSetCompositionWindow(c, &f); ImmReleaseContext(w, c); }
       eaten = false; break;
     }
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: if (finger) return 0; SetCapture(w); point(0, GET_X_LPARAM(l), GET_Y_LPARAM(l)); return 0;

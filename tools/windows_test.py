@@ -286,7 +286,9 @@ def keys():
         for v in (120, -60, -60): u.PostMessageW(w, 0x20A, (v & 0xFFFF) << 16, 0)
         got = after(r"^key 65544 "); check("the wheel turns pages", got == ["key 65543 0", "key 65544 0"], got)
         if not WINE: touch(w, at, after)
-    n = len(h.log(r"^resize ")); u.SetWindowPos(w, None, 0, 0, 700, 500, 6); got = until(lambda: re.findall(r"^resize cols=(\d+) rows=(\d+)", h.lines(), re.M)[n:]); u.GetClientRect(w, C.byref(r)); check("follows the window's size", got and tuple(map(int, got[-1])) == (r.right // (10 * scale), r.bottom // (20 * scale)), (got, r.right, r.bottom)); check("leaves cleanly", h.end() == 0)
+    n = len(h.log(r"^resize ")); u.SetWindowPos(w, None, 0, 0, 700, 500, 6); got = until(lambda: re.findall(r"^resize cols=(\d+) rows=(\d+)", h.lines(), re.M)[n:]); u.GetClientRect(w, C.byref(r)); check("follows the window's size", got and tuple(map(int, got[-1])) == (r.right // (10 * scale), r.bottom // (20 * scale)), (got, r.right, r.bottom))
+    h.key(13); n = len(h.log(r"^resize ")); h.order("letters 2"); got = until(lambda: re.findall(r"^resize cols=(\d+) rows=(\d+)", h.lines(), re.M)[n:]); s = 15 * scale; check("larger letters when asked", got and tuple(map(int, got[-1])) == (r.right // s, r.bottom // (2 * s)), (got, r.right, r.bottom))
+    check("leaves cleanly", h.end() == 0)
 def dead(h, after):
     """A German layout, where ´ waits for the next letter."""
     l = sig(u.LoadKeyboardLayoutW, P, C.c_wchar_p, W.UINT)("00000407", 1); u.PostMessageW(h.w, 0x50, 0, l or 0); time.sleep(0.5); active = sig(u.GetKeyboardLayout, P, W.DWORD)(u.GetWindowThreadProcessId(h.w, None))

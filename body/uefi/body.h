@@ -100,10 +100,10 @@ void link_forget(void);        /* the kernel restarted: hang up, and wait to be 
 void link_stop(void);          /* before power off */
 
 /* pointer.c */
-void pointer_poll(uint32_t scale);
+void pointer_poll(uint32_t cell);
 bool pointer_moved(void);
 /* Puts the picture on the screen with the pointer in it. px stays without one. */
-void pointer_blt(GOP*, uint32_t* px, uint32_t stride, uint32_t scale, uint32_t y0, uint32_t y1);
+void pointer_blt(GOP*, uint32_t* px, uint32_t stride, uint32_t cell, uint32_t y0, uint32_t y1);
 
 /* install.c: the setup screen. Comes back when the person wants Heme to start. */
 void install(void);

@@ -29,7 +29,7 @@ static DEVICE dev[DEVICES];
 typedef struct { DEVICE* d; uint8_t b[6]; } REPORT;
 static REPORT ring[REPORTS]; static volatile uint32_t ring_in, ring_out;
 
-static uint32_t wide, high, scale;   /* the pixels the arrow may be on */
+static uint32_t wide, high, cell = 10, scale = 1; /* the pixels the arrow may be on */
 static int64_t px, py, rest_x, rest_y;
 static bool shown, moved, down;
 static uint32_t cell_x, cell_y;
@@ -93,7 +93,7 @@ static void tell(uint32_t kind) { TRY(kernel_pointer(&K, kind, cell_x, cell_y));
 static void put(DEVICE* d, int64_t x, int64_t y, bool pressed) {
   x = x < 0 ? 0 : x >= wide ? wide - 1 : x; y = y < 0 ? 0 : y >= high ? high - 1 : y;
   if (x != px || y != py || !shown) { px = x; py = y; shown = moved = true; }
-  uint32_t cx = (uint32_t)x / (10 * scale), cy = (uint32_t)y / (20 * scale);
+  uint32_t cx = (uint32_t)x / cell, cy = (uint32_t)y / (2 * cell);
   bool other = cx != cell_x || cy != cell_y;
   cell_x = cx; cell_y = cy;
   d->down = pressed;
@@ -104,9 +104,9 @@ static void put(DEVICE* d, int64_t x, int64_t y, bool pressed) {
 }
 static void push(DEVICE* d, int64_t dx, int64_t dy, bool pressed) { put(d, px + dx * scale, py + dy * scale, pressed); }
 
-void pointer_poll(uint32_t s) {
+void pointer_poll(uint32_t size) {
   static uint64_t look_at;
-  scale = s; wide = K.cols * 10 * s; high = K.rows * 20 * s;
+  cell = size; scale = size < 20 ? 1 : 2; wide = K.cols * size; high = K.rows * 2 * size;
   if (!shown && !px) { px = wide / 2; py = high / 2; }
   if (ms() >= look_at) { look(); look_at = ms() + 2000; }
   while (ring_out != ring_in) {
@@ -164,14 +164,15 @@ static void rows(GOP* gop, uint32_t* p, uint32_t stride, int64_t x, int64_t y) {
   gop->blt(gop, p, 2, (UN)x, (UN)y, (UN)x, (UN)y, (UN)w, (UN)h, stride * 4);
 }
 
-void pointer_blt(GOP* gop, uint32_t* p, uint32_t stride, uint32_t s, uint32_t y0, uint32_t y1) {
+void pointer_blt(GOP* gop, uint32_t* p, uint32_t stride, uint32_t size, uint32_t y0, uint32_t y1) {
+  uint32_t s = scale;
   static uint32_t under[ARROW_W * 2 * ARROW_H * 2];
   uint32_t n = 0;
   /* The arrow goes into the picture just for the copy, so it is never seen half drawn. */
   #define EACH(DO) for (uint32_t j = 0; j < ARROW_H * s; j++) for (uint32_t i = 0; i < ARROW_W * s; i++) \
     if (py + j < high && px + i < wide) { uint32_t* at = &p[(py + j) * stride + px + i]; DO; }
   if (shown) EACH(char c = arrow[j / s][i / s]; under[n++] = *at; if (c == 'X') *at = 0x101010; if (c == 'o') *at = 0xffffff)
-  if (y1 > y0) gop->blt(gop, p, 2, 0, y0, 0, y0, K.cols * 10 * s, y1 - y0, stride * 4);
+  if (y1 > y0) gop->blt(gop, p, 2, 0, y0, 0, y0, K.cols * size, y1 - y0, stride * 4);
   if (moved) {
     if (was_shown) rows(gop, p, stride, was_x, was_y);
     rows(gop, p, stride, px, py);

@@ -115,6 +115,9 @@ FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
 FN(jint, tick)(JNIEnv* e, jclass c, jlong now) { uint32_t want; return kernel_tick(&K, (uint64_t)now, &want) ? (jint)want : -1; }
 /* How many ms nothing will happen by itself, or -1 after a trap. */
 FN(jint, rest)(JNIEnv* e, jclass c) { uint32_t rest; return kernel_rest(&K, &rest) ? (jint)(rest < 60000 ? rest : 60000) : -1; }
+/* How large the person wants the letters, 0 to 2, or -1 after a trap. */
+FN(jint, letters)(JNIEnv* e, jclass c) { uint32_t size; return kernel_letters(&K, &size) ? (jint)size : -1; }
+FN(jint, wide)(JNIEnv* e, jclass c, jint cell, jint size, jint wide) { return (jint)kernel_cell((uint32_t)cell, (uint32_t)size, (uint32_t)wide); }
 FN(jstring, why)(JNIEnv* e, jclass c) { return (*e)->NewStringUTF(e, K.trap ? K.trap : ""); }
 #ifdef HOOKS /* only in heme-debug.apk, for body/android/debug */
 JNIEXPORT jlong JNICALL Java_os_heme_Hooks_selftest(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }

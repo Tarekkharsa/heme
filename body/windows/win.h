@@ -54,6 +54,7 @@ void window_show(void);
 void window_full(void);              /* the whole screen, or back */
 bool window_visible(void);
 void window_size(void);              /* works out cells and pixels again */
+void window_letters(void);           /* after a tick: other letters when the person asked for them */
 void window_paint(void);             /* the kernel's changed rows onto the screen */
 void window_reset(void);             /* a new kernel: no button is down, no pixels are its */
 void window_listening(bool on);

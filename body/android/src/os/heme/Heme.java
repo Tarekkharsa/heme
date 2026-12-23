@@ -153,6 +153,7 @@ public final class Heme extends Activity implements Core.Host {
     private void proved(boolean yes) { if (proving != 0) { core.unlocked(proving, yes); proving = 0; } }
 
     @Override public void type() { screen.keyboard(true); }
+    @Override public void letters() { screen.measureCells(); }
     @Override public void calling(boolean on) { screen.setKeepScreenOn(on); }
     @Override public void words(String all) { screen.words(all); }
     @Override public void off() { finish(); }

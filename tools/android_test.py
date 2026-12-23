@@ -174,6 +174,8 @@ def alone():
     key("KEYCODE_BACK"); time.sleep(1.5); a = state(); check("Back closes the keyboard first", a["rows"] == s["rows"], a)
     key("KEYCODE_ESCAPE"); a = shot(); sh(f"input tap {30 + int(s['left'])} {int(s['top']) + 20}"); time.sleep(0.6); b = shot(); check("a tap reaches the kernel", differ(a, b, 0) > 0.001, differ(a, b, 0)); key("KEYCODE_ESCAPE")
 
+    run("larger text"); until(lambda: int(state()["cell"]) > int(s["cell"]), 10); a = state(); shot("phone-larger"); check(f"letters get larger when somebody asks: {a['cols']}x{a['rows']}", 30 <= int(a["cols"]) < int(s["cols"]), a)
+    run("normal text"); check("and as they were", until(lambda: state()["cell"] == s["cell"], 10), state)
     n = int(state()["restarts"]); old = pid(); run("crash"); time.sleep(0.5); a = state()
     check("a trap restarts the kernel, not the app", int(a["restarts"]) == n + 1 and pid() == old and a["running"] == "true", a); check("and loses nothing", holds("remember-me"))
     run("write notes/after.txt still-here"); check("and it goes on", holds("still-here")); 

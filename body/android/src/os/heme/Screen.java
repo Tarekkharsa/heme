@@ -123,6 +123,7 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         if (mode != null && mode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) want = Math.max(want, h / 540f);
         int s = Math.min(64, Math.max(10, Math.round(want * 10)));
         while (s > 10 && (wide / s < 18 || (h - t - b) / (2 * s) < 8)) s--;
+        s = Core.wide(s, core.size, wide);
         int below = keyboard > 0 && (h - t - Math.max(keyboard, b)) / (2 * s) >= 6 ? Math.max(keyboard, b) : b;
         int high = h - t - below;
         int nc = Math.max(8, Math.min(400, wide / s)), nr = Math.max(4, Math.min(150, high / (2 * s)));

@@ -18,7 +18,7 @@ static size_t slurp(const char* path, void* to, size_t cap) {
 
 shared_t* shared;
 static kernel_t K;
-static uint32_t* picture; static int cell_w, cell_h, paint_scale, times, off_x, off_y, use_h;
+static uint32_t* picture; static uint32_t letters; static int cell_w, cell_h, paint_w, times, off_x, off_y, use_h;
 static bool awake; /* the kernel has started */
 static bool board, board_dirty, leaving, all_dirty; static uint64_t used_at, touched_at;
 static double mouse_x, mouse_y; static bool mouse_on, mouse_down, finger_on_board, finger_in, open_board; static int at_x = -1, at_y = -1;
@@ -41,8 +41,8 @@ static void lay_out(void) {
   }
   while (scale > 1 && (W / (10 * scale) < 20 || H / (20 * scale) < 10)) scale--;
   if (scale < 1) scale = 1;
-  /* The kernel draws letters at one or two times their size; larger ones are those, repeated. */
-  paint_scale = scale % 2 ? 1 : 2; times = scale / paint_scale; cell_w = 10 * scale; cell_h = 20 * scale;
+  /* The kernel draws cells of 10 to 64 pixels; larger ones are those, repeated. */
+  cell_w = (int)kernel_cell(10 * scale, letters, W); times = (cell_w + 63) / 64; paint_w = cell_w / times; cell_w = paint_w * times; cell_h = 2 * cell_w;
   free(picture); picture = calloc((size_t)W * H, 4);
   if (!picture) { say("HEME program: not enough memory for the picture"); _exit(LEAVE_BROKEN); }
   board_layout(W, H, cell_h);
@@ -82,9 +82,9 @@ static void clear_picture(void) {
   for (size_t i = 0; i < (size_t)screen.w * screen.h; i++) picture[i] = ground;
 }
 static void paint(void) {
-  uint32_t rows = 0, stride = K.cols * 10 * paint_scale, count = stride * K.rows * 20 * paint_scale;
+  uint32_t rows = 0, stride = K.cols * paint_w, count = stride * K.rows * 2 * paint_w;
   if (!K.px || K.px_len < count) { TRY(kernel_pixels(&K, count)); if (!K.px) return; }
-  TRY(kernel_paint(&K, stride, paint_scale, 0, &rows));
+  TRY(kernel_paint(&K, stride, paint_w, 0, &rows));
   if (!K.px) return;
   if (all_dirty) { clear_picture(); rows = K.rows; }
   uint32_t first = rows >> 16, end = rows & 0xffff; if (end > K.rows) end = K.rows;
@@ -100,6 +100,14 @@ static void paint(void) {
   if (board && (all_dirty || board_dirty)) { board_draw(picture, px[0]); if (!all_dirty) screen_show(picture, 0, use_h, screen.w, screen.h); }
   if (all_dirty) screen_show(picture, 0, 0, screen.w, screen.h); else if (y1 > y0) screen_show(picture, off_x, y0 + off_y, off_x + K.cols * cell_w, y1 + off_y);
   all_dirty = board_dirty = false;
+}
+static bool resize_letters(void) {
+  uint32_t size = letters;
+  TRY(kernel_letters(&K, &size));
+  if (size == letters) return false;
+  letters = size; lay_out(); count_cells(); TRY(kernel_resize(&K, K.cols, K.rows));
+  say("HEME letters: size %u, %ux%u cells", letters, K.cols, K.rows);
+  return all_dirty = true;
 }
 static void show_board(bool on) {
   if (board == on) return;
@@ -291,7 +299,7 @@ int ui_main(void) {
   K.arena = arena;
   input_open(); lay_out(); count_cells(); all_dirty = true;
   mouse_x = screen.w / 2; mouse_y = screen.h / 2;
-  uint64_t t0 = now_ms(), net_at = 0; K.powers = (online() ? 2u : 0u);
+  uint64_t t0 = now_ms(), net_at = 0; K.powers = (online() ? 2u : 0u) | POWER_LETTERS;
   int64_t clock_gap = (int64_t)unix_ms() - (int64_t)t0;
   wake_kernel(); enter_circle(); awake = true; used_at = 0;
   if (!keeping) TRY(kernel_note(&K, "No disk for your files was found, so nothing is kept after switching off."));
@@ -325,12 +333,12 @@ int ui_main(void) {
       net_at = now; probe(now);
       /* The kernel hears of the network, and of the right time, only when it starts. Everything it
          has is in the ledger, so it is started again when nobody is in the middle of something. */
-      uint32_t have = (online() ? 2u : 0u); int64_t gap = (int64_t)unix_ms() - (int64_t)now; bool jumped = llabs(gap - clock_gap) > 5000;
+      uint32_t have = (online() ? 2u : 0u) | POWER_LETTERS; int64_t gap = (int64_t)unix_ms() - (int64_t)now; bool jumped = llabs(gap - clock_gap) > 5000;
       if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
         K.powers = have; clock_gap = gap;
         TRY(kernel_save(&K)); TRY(kernel_start(&K, wall(), false, 0)); all_dirty = true;
         enter_circle();
-        say("HEME kernel: started again with%s the network", have ? "" : "out");
+        say("HEME kernel: started again with%s the network", have & 2 ? "" : "out");
       }
     }
     if (!opt.no_net) { link_run(now); web_run(now); }
@@ -345,6 +353,7 @@ int ui_main(void) {
     if (want & WANT_MODEL) { len = 0; TRY(kernel_outbox(&K, &len)); if (len) TRY(kernel_reply(&K, "SAY This device has no model.\nDONE", 34)); }
     TRY(kernel_rest(&K, &rest));
     paint();
+    if (resize_letters()) rest = 0;
     screen_cursor(picture, (int)mouse_x, (int)mouse_y, (cell_h + 10) / 20, mouse_on);
     if (!picture_seen) {
       struct timespec b; clock_gettime(CLOCK_BOOTTIME, &b); /* counts from the moment Linux started */

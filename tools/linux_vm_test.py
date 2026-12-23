@@ -204,6 +204,8 @@ def whole(name, out):
         time.sleep(1 if not m.slow else 4); first = m.settle("1-start")
 
         m.press("ret"); m.type("write notes/keep.txt remember me\n"); typed = m.settle("2-typed"); check("typing works", changed(first, typed) > 0.003, f"{changed(first, typed):.1%} of the picture changed")
+        m.press("ret"); m.type("larger text\n"); large = m.wait(r"HEME letters: size [12], (\d+)x(\d+) cells", 20); check("letters get larger when somebody asks", large and int(large[1]) < int(up[1].split("x")[0]), large and large[0]); m.settle("2-larger")
+        m.press("ret"); m.type("normal text\n"); check("and as they were", m.wait(r"HEME letters: size 0, " + up[1], 20)); m.settle("2-usual")
         m.press("f2"); a = m.settle("3-launcher"); m.click(0.02, 0.5); b = m.settle("4-clicked"); check("a click from an absolute pointer arrives", changed(a, b) > 0.003, f"{changed(a, b):.1%}")
         if m.touch:
             m.press("f2"); a = m.settle("3-launcher"); m.tap(0.02, 0.5); b = m.settle("5-tapped"); check("a finger on the touchscreen arrives", changed(a, b) > 0.003, f"{changed(a, b):.1%}")

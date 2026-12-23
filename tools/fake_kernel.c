@@ -28,7 +28,7 @@ static char dial[300]; static u32 dial_len; static int dial_due;
 static char asks[40][400]; static u32 ask_id[40], ask_len[40], ask_count, last_id;
 static char question[400]; static u32 question_len;
 static u8 out[8][4096]; static u32 out_len[8], out_count, burst, burst_size, burst_at;
-static int off, listening, unlocking;
+static int off, listening, unlocking; static u32 letters;
 static u32 heard, most, rises, peak, jump; static int before, below;
 static u32 play_count, play_size, play_at;
 static char jobs[24][420]; static u32 job_id[24], job_len[24], job_big[24], job_count, last_job;
@@ -75,6 +75,7 @@ static void run(void) {
   else if (starts("bigjob ", &at)) add_job(at, 1);
   else if (starts("unlock", &at)) unlocking = 1;
   else if (starts("trap", &at)) __builtin_trap();
+  else if (starts("letters ", &at)) letters = number(&at);
   else if (starts("off", &at)) off = 1;
 }
 
@@ -113,6 +114,7 @@ u32 EXPORT(heme_tick)(u64 h, u64 now) {
   return r;
 }
 /* Long sleeps, so that a body which misses what should wake it is found out. */
+u32 EXPORT(heme_letters)(u64 h) { return letters; }
 u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off | dial_due | unlocking | listening || question_len || out_count + burst + ask_count + play_count + job_count ? 10 : 8000; }
 void EXPORT(heme_now)(u64 h, u64 now) {}
 void EXPORT(heme_strain)(u64 h, u32 cpu, u32 memory, u32 heat) {}

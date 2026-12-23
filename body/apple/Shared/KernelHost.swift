@@ -39,7 +39,7 @@ final class KernelHost: NSObject {
             #endif
         }()
     }
-    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128
+    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128, LETTERS: UInt32 = 2048
 
     // Told on the main thread.
     var picture: ((CGImage, Glass) -> Void)?
@@ -49,6 +49,9 @@ final class KernelHost: NSObject {
     var stopped: ((String) -> Void)?
     /// Whether there is a call, or something said or heard: the device should not fall asleep then.
     var talks: ((Bool) -> Void)?
+    /// How large the person wants the letters, 0 to 2: the glass is then measured again.
+    var letters: ((UInt32) -> Void)?
+    private var size: UInt32 = 0
 
     private let thread = KernelThread()
     private let setup: Setup
@@ -482,6 +485,9 @@ final class KernelHost: NSObject {
         if !goesOn && !gone && !ended { return leave() } // the call it went on for is over
         var ms: UInt32 = 0
         guard running, ok(kernel_rest(k, &ms)) else { return pace(running ? 1 : nil) }
+        var asked = size
+        guard ok(kernel_letters(k, &asked)) else { return pace(1) }
+        if asked != size { size = asked; DispatchQueue.main.async { [weak self] in self?.letters?(asked) } }
         if speaking && unsaid { ms = min(ms, UInt32(max(0, saidAt + 0.5 - KernelHost.time) * 1000) + 1) }
         // What moves where nobody looks needn't be smooth.
         pace(shown || talking ? ms : max(ms, 250))

@@ -50,7 +50,7 @@ void listen_one(struct wl_signal* signal, struct wl_listener* with, wl_notify_fu
 void unlisten(struct wl_listener* with);
 
 /* The glass: where cells are on the screen, in the units windows use. */
-typedef struct { int width, height; double scale; int cell_scale, left, top; struct wlr_output* output; } glass_t;
+typedef struct { int width, height; double scale; int cell, left, top; struct wlr_output* output; } glass_t;
 extern glass_t glass;
 struct wlr_box glass_box(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 bool glass_cell(double lx, double ly, uint32_t* x, uint32_t* y); /* false outside; then the nearest one */

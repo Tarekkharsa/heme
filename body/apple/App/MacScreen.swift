@@ -11,7 +11,7 @@ struct Screen: NSViewRepresentable {
 final class ScreenView: NSView, NSTextInputClient {
     private let host: KernelHost?
     private let canvas = CALayer()
-    private var glass = Glass(), shape = Glass()
+    private var glass = Glass(), shape = Glass(), letters: UInt32 = 0
     private var held: (Int, Int)?, wheel = 0.0, marked = ""
 
     init(_ host: KernelHost?) {
@@ -30,6 +30,7 @@ final class ScreenView: NSView, NSTextInputClient {
         n.addObserver(self, selector: #selector(resized), name: Size.changed, object: nil)
         n.addObserver(self, selector: #selector(occluded), name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         host?.picture = { [weak self] in self?.show($0, $1) }
+        host?.letters = { [weak self] in self?.letters = $0; self?.needsLayout = true }
         host?.spoken = { [weak self] in self?.setAccessibilityValue($0) }
         host?.speak(Front.speaking)
     }
@@ -57,7 +58,7 @@ final class ScreenView: NSView, NSTextInputClient {
     override func layout() {
         super.layout()
         guard let window else { return }
-        glass = Glass(width: bounds.width, height: bounds.height, density: window.backingScaleFactor, want: 10 * Size.factor)
+        glass = Glass(width: bounds.width, height: bounds.height, density: window.backingScaleFactor, want: 10 * Size.factor, letters: letters)
         host?.resize(glass)
         place()
     }

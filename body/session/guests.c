@@ -245,7 +245,7 @@ void guests_tell(uint64_t now) {
     uint32_t state = (g->hung ? 3 : g->attention ? 2 : 1) + (g->fullscreen ? 16 : 0);
     g->dirty = false; g->told_at = now;
     /* In the kernel's pixels, where a cell is always 10 by 20. */
-    double k = glass.scale > 0 ? glass.scale / glass.cell_scale : 1;
+    double k = glass.scale > 0 ? glass.scale * 10 / glass.cell : 1;
     if (w < 0) w = 0; if (h < 0) h = 0;
     bool first = !g->told; g->told = true;
     if (!ok(kernel_guest(&K, g->id, state, (uint32_t)(w * k + 0.999), (uint32_t)(h * k + 0.999), text))) return;

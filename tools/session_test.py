@@ -350,6 +350,9 @@ def screens():
     with Session(programs={"g": f"Exec=python3 {GTK} popup /tmp/x", "t": "Exec=foot"}, env={"WLR_HEADLESS_OUTPUTS": "2"}) as s:
         check("a second screen stays black", "black, because" in s.said(), s.said); s.order("start t"); s.guests(1); first = s.cmd("list").split()[1]; s.cmd("unplug"); check("and takes over when the first goes", s.until(lambda: (now := s.cmd("list").split()[1]) not in ("-", first)) and s.alive(), s.said); im = s.shot("second"); check("with the guests", near(im.getpixel((300, 300)), (36, 36, 36), 12), im.getpixel((300, 300)))
         s.cmd("unplug"); time.sleep(0.3); check("no screen at all is survived", s.alive() and s.cmd("list"))
+    with Session(programs={"t": "Exec=foot"}) as s:
+        s.order("start t"); s.guests(1); s.order("letters 2"); check("larger letters when asked", s.until(lambda: "cells 85 24" in s.cmd("list")), s.cmd("list")); s.shot("letters", 1)
+        s.order("letters 0"); check("and as they were", s.until(lambda: "cells 128 36" in s.cmd("list")) and s.alive(), s.cmd("list"))
     with Session(programs={"g": f"Exec=python3 {GTK} popup /tmp/x", "t": "Exec=foot", "x": "Exec=xterm"}, w=1920, h=1200, scale=1.5) as s:
         check("a scale between 1 and 2", "scale 1.50 cells 96 30" in s.cmd("list"), s.cmd("list")); s.order("start g"); s.order("start t"); s.order("start x"); s.guests(3, 20); time.sleep(1.5); im = s.shot("scale-1.5"); check("draws at full size", im.size == (1920, 1200))
         s.cmd("screen 2560 1440 2"); check("and at 2", s.until(lambda: "cells 128 36" in s.cmd("list")), s.cmd("list")); s.shot("scale-2", 1.5); s.cmd("screen 300 200 1"); time.sleep(0.5); s.cmd("screen 5000 3000 1"); check("very small and very large", s.until(lambda: "cells 250 75" in s.cmd("list")) and s.alive(), s.cmd("list")); s.shot("large", 1)

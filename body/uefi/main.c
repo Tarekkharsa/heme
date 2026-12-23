@@ -207,7 +207,7 @@ ST API efi_main(H self, SYS* st) {
 
   GOP* gop;
   if (EFI_ERR(bs->handle(st->out_h, &g_gop, (void**)&gop)) && EFI_ERR(bs->locate(&g_gop, 0, (void**)&gop))) { say("HEME: this machine has no screen\r\n"); return 1; }
-  uint32_t w = gop->st->info->w, h = gop->st->info->h, scale = w >= 2400 ? 2 : 1;
+  uint32_t w = gop->st->info->w, h = gop->st->info->h, plain = w >= 2400 ? 20 : 10, cell = plain, letters = 0;
   TEXTINX* inx = 0;
   bs->handle(st->in_h, &g_inx, (void**)&inx);
   FS* fs; FILE_* mark;
@@ -223,7 +223,7 @@ ST API efi_main(H self, SYS* st) {
   K.arena_size = (48u << 20) + (size_t)w * h * 4;
   K.arena = pages(K.arena_size); K.saved_cap = LEDGER_MAX; K.saved = pages(K.saved_cap); disk = pages(disk_cap);
   if (!K.arena || !K.saved || !disk) { say("HEME: not enough memory\r\n"); return 1; }
-  K.name = "UEFI " ARCH; K.cols = w / (10 * scale); K.rows = h / (20 * scale);
+  K.name = "UEFI " ARCH; K.powers = POWER_LETTERS; K.cols = w / cell; K.rows = h / (2 * cell);
 
   K.zone = zone();
   char line[200]; char* o;
@@ -289,22 +289,30 @@ ST API efi_main(H self, SYS* st) {
       setup = false;
       install();
       gop->blt(gop, &black, 0, 0, 0, 0, 0, w, h, 0);
-      if (!first) pointer_blt(gop, (uint32_t*)kernel_at(&K, K.px), stride, scale, 0, K.rows * 20 * scale);
+      if (!first) pointer_blt(gop, (uint32_t*)kernel_at(&K, K.px), stride, cell, 0, K.rows * 2 * cell);
     }
-    if (!first) pointer_poll(scale);
+    if (!first) pointer_poll(cell);
     uint32_t want = 0, rows = 0;
     TRY(kernel_tick(&K, ms() + 1, &want));
     if (!K.px) TRY(kernel_pixels(&K, stride * h)); /* a restart starts with fresh memory */
-    TRY(kernel_paint(&K, stride, scale, 0, &rows));
+    TRY(kernel_paint(&K, stride, cell, 0, &rows));
     if ((rows || pointer_moved()) && K.px) {
-      uint32_t y0 = (rows >> 16) * 20 * scale, y1 = (rows & 0xffff) * 20 * scale;
-      pointer_blt(gop, (uint32_t*)kernel_at(&K, K.px), stride, scale, y0, y1);
+      uint32_t y0 = (rows >> 16) * 2 * cell, y1 = (rows & 0xffff) * 2 * cell;
+      pointer_blt(gop, (uint32_t*)kernel_at(&K, K.px), stride, cell, y0, y1);
       if (first) {
         first = false;
         o = put_str(line, "HEME desktop up "); o = put_num(o, w); *o++ = 'x'; o = put_num(o, h); o = put_str(o, ", ledger ");
         o = put_str(o, result == 1 ? "restored" : result ? "damaged" : "new"); o = put_str(o, ", "); o = put_num(o, (ticks() - a) * 1000000 / hz); put_str(o, " us from load to picture\r\n");
         say(line);
       }
+    }
+    uint32_t size = letters;
+    TRY(kernel_letters(&K, &size));
+    if (size != letters) {
+      letters = size; cell = kernel_cell(plain, size, w);
+      TRY(kernel_resize(&K, w / cell, h / (2 * cell)));
+      gop->blt(gop, &black, 0, 0, 0, 0, 0, w, h, 0);
+      o = put_str(line, "HEME letters: size "); o = put_num(o, size); o = put_str(o, ", "); o = put_num(o, K.cols); *o++ = 'x'; o = put_num(o, K.rows); put_str(o, " cells\r\n"); say(line);
     }
     if (want & WANT_SAVE) {
       /* Memory now, disk at most once a second. */

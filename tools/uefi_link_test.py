@@ -87,8 +87,9 @@ class Machine:
 UP = "serial=HEME desktop up"
 if arch == "rv64":
     # This firmware has no TCP, so what is left to test is that it says so, and the pointer.
-    m = Machine("none", "--net", "--pointer", "--join=10.0.2.2:9", UP, "serial=HEME link: no TCP", "click=30,10", "wait=1", "shot=pointer", "key=alt-ret", "wait=1", "type=off\\n", "off")
-    check("no TCP in the firmware: says so, desktop and power off work", m.end())
+    m = Machine("none", "--net", "--pointer", "--join=10.0.2.2:9", UP, "serial=HEME link: no TCP", "click=30,10", "wait=1", "shot=pointer", "key=alt-ret", "wait=1",
+            "type=larger text\\n", "serial=HEME letters: size 1", "wait=1", "shot=larger", "type=normal text\\n", "serial=HEME letters: size 0", "type=off\\n", "off")
+    check("no TCP in the firmware: says so; desktop, larger letters and power off work", m.end())
     sys.exit(failed)
 
 # No server yet: 10.0.2.77 answers nothing at all, the second address refuses.

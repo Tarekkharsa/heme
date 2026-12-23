@@ -95,6 +95,17 @@ final class DeskTests: HostCase {
         until("the words from before") { h.screen().contains("a green pear") }
     }
 
+    func testLargerLetters() throws {
+        let h = try start { $0.powers |= KernelHost.LETTERS }
+        var size: UInt32 = 0
+        h.letters = { size = $0 }
+        h.key(Key.f(3))
+        h.type("larger text\n")
+        until("larger letters") { size > 0 }
+        h.type("normal text\n")
+        until("and the usual ones") { size == 0 }
+    }
+
     func testTap() throws {
         let h = try start()
         let before = h.screen()
@@ -405,6 +416,11 @@ final class PartTests: XCTestCase {
         XCTAssertEqual(phone.cols, 50); XCTAssertEqual(phone.px, 24)
         let mac = Glass(width: 1000, height: 700, density: 2, want: 10)
         XCTAssertEqual(mac.cols, 100); XCTAssertEqual(mac.rows, 35)
+        // Larger letters when somebody asks, but a phone keeps 30 in a line, and a watch what it has.
+        XCTAssertEqual((0...2).map { Glass(width: 1000, height: 700, density: 2, want: 10, letters: $0).px }, [20, 25, 30])
+        XCTAssertEqual((0...2).map { Glass(width: 402, height: 700, density: 3, want: 8, letters: $0).cols }, [50, 40, 33])
+        XCTAssertEqual(Glass(width: 320, height: 480, density: 2, want: 8, letters: 2).cols, 30)
+        XCTAssertEqual(Glass(width: 198, height: 200, density: 2, want: 10, least: 18, letters: 2), Glass(width: 198, height: 200, density: 2, want: 10, least: 18))
         for w in [162.0, 176, 184, 187, 198, 205, 208, 211] {
             let g = Glass(width: w, height: 200, density: 2, want: 10, least: 18)
             XCTAssertTrue((18...24).contains(g.cols), "\(w): \(g.cols)")

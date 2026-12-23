@@ -204,31 +204,33 @@ static double wanted_scale; static uint32_t painted;
 struct wlr_box glass_box(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
   if (x > K.cols) x = K.cols; if (y > K.rows) y = K.rows;
   if (w > K.cols - x) w = K.cols - x; if (h > K.rows - y) h = K.rows - y;
-  double cw = 10 * glass.cell_scale / glass.scale, ch = 2 * cw, l = glass.left / glass.scale, t = glass.top / glass.scale;
+  double cw = glass.cell / glass.scale, ch = 2 * cw, l = glass.left / glass.scale, t = glass.top / glass.scale;
   int x0 = (int)round(l + x * cw), y0 = (int)round(t + y * ch), x1 = (int)round(l + (x + w) * cw), y1 = (int)round(t + (y + h) * ch);
   return (struct wlr_box){x0, y0, x1 - x0, y1 - y0};
 }
 bool glass_cell(double lx, double ly, uint32_t* x, uint32_t* y) {
-  double cx = (lx * glass.scale - glass.left) / (10 * glass.cell_scale), cy = (ly * glass.scale - glass.top) / (20 * glass.cell_scale);
+  double cx = (lx * glass.scale - glass.left) / glass.cell, cy = (ly * glass.scale - glass.top) / (2 * glass.cell);
   bool in = cx >= 0 && cy >= 0 && cx < K.cols && cy < K.rows;
   *x = cx < 0 ? 0 : cx >= K.cols ? K.cols - 1 : (uint32_t)cx; *y = cy < 0 ? 0 : cy >= K.rows ? K.rows - 1 : (uint32_t)cy;
   return in;
 }
 void glass_frame(void) { if (glass.output) wlr_output_schedule_frame(glass.output); }
 
-/* Fits the kernel's cells to the screen. The scale of the letters is a whole number, so that they
-   stay sharp; what is left over is a thin edge. */
+/* Fits the kernel's cells to the screen, a whole number of pixels each, so that the letters stay
+   sharp; what is left over is a thin edge. */
+static uint32_t letters, letters_were;
 static void glass_fit(void) {
   struct wlr_output* o = glass.output; int w, h;
   if (!o) return;
   wlr_output_transformed_resolution(o, &w, &h);
-  if (w < 1 || h < 1 || (w == glass.width && h == glass.height && glass.scale == o->scale)) return;
+  if (w < 1 || h < 1 || (w == glass.width && h == glass.height && glass.scale == o->scale && letters == letters_were)) return;
   int s = (int)(o->scale + 0.5f); if (s < 1) s = 1;
   while (w / (10 * s) > 400 || h / (20 * s) > 150) s++;
-  uint32_t cols = (uint32_t)(w / (10 * s)), rows = (uint32_t)(h / (20 * s));
+  s = (int)kernel_cell(10 * (uint32_t)s, letters, (uint32_t)w); letters_were = letters;
+  uint32_t cols = (uint32_t)(w / s), rows = (uint32_t)(h / (2 * s));
   if (cols < 20) cols = 20; if (rows < 8) rows = 8;
-  glass.width = w; glass.height = h; glass.scale = o->scale; glass.cell_scale = s;
-  glass.left = (w - (int)cols * 10 * s) / 2; glass.top = (h - (int)rows * 20 * s) / 2;
+  glass.width = w; glass.height = h; glass.scale = o->scale; glass.cell = s;
+  glass.left = (w - (int)cols * s) / 2; glass.top = (h - (int)rows * 2 * s) / 2;
   if (glass.left < 0) glass.left = 0; if (glass.top < 0) glass.top = 0;
   picture_t* p = calloc(1, sizeof *p); if (!p) abort();
   p->data = calloc((size_t)w * (size_t)h, 4); if (!p->data) abort();
@@ -243,13 +245,13 @@ static void glass_fit(void) {
 }
 static void glass_paint(void) {
   if (!picture) return;
-  uint32_t s = (uint32_t)glass.cell_scale, stride = K.cols * 10 * s, rows = 0, need = stride * K.rows * 20 * s, room = 1 << 20;
+  uint32_t s = (uint32_t)glass.cell, stride = K.cols * s, rows = 0, need = stride * K.rows * 2 * s, room = 1 << 20;
   while (room < need) room *= 2; /* the kernel can't give pixels back, so it is asked seldom */
   if (room > need && room > (128u << 20) / 4) room = need;
   if (K.px_len < need && !ok(kernel_pixels(&K, room))) return;
   if (!ok(kernel_paint(&K, stride, s, 0, &rows)) || !rows) return;
-  int y0 = (int)((rows >> 16) * 20 * s), y1 = (int)((rows & 0xffff) * 20 * s), w = (int)stride;
-  if (y1 > (int)K.rows * 20 * (int)s) y1 = (int)K.rows * 20 * (int)s;
+  int y0 = (int)((rows >> 16) * 2 * s), y1 = (int)((rows & 0xffff) * 2 * s), w = (int)stride;
+  if (y1 > (int)(K.rows * 2 * s)) y1 = (int)(K.rows * 2 * s);
   const uint32_t* px = (const uint32_t*)kernel_at(&K, K.px); struct wlr_buffer* b = &picture->base;
   if (repaint) for (size_t i = 0, n = (size_t)b->width * (size_t)b->height; i < n; i++) picture->data[i] = px[0];
   if (w > b->width - glass.left) w = b->width - glass.left;
@@ -443,6 +445,7 @@ static void round_once(void) {
   if (want & WANT_UNLOCK) ok(kernel_unlocked(&K, 0)); /* nothing here can prove who sits in front of it yet */
   if (want & WANT_OFF) stop("switched off");
   ok(kernel_rest(&K, &rest));
+  if (ok(kernel_letters(&K, &letters)) && letters != letters_were) glass_fit();
 }
 
 /* Options, from the command line and before that from a file, since a login screen gives none. */
@@ -545,7 +548,7 @@ int main(int argc, char** argv) {
   /* With a companion there is somebody to understand and to speak, so the usual sound programs do. */
   if (companion && !helper_known(H_MIC) && !helper_set(H_MIC, "arecord -q -t raw -f S16_LE -r 16000 -c 1", 0)) helper_set(H_MIC, "pw-record --raw --format s16 --rate 16000 --channels 1 -", 0);
   if (companion && !helper_known(H_SPEAKER) && !helper_set(H_SPEAKER, "aplay -q -t raw -f S16_LE -r 24000 -c 1", 0)) helper_set(H_SPEAKER, "pw-play --raw --format s16 --rate 24000 --channels 1 -", 0);
-  K.powers = (model_command != 0) | (web ? 2 : 0) | 16 | 256; /* hands: this body has its own */
+  K.powers = (model_command != 0) | (web ? 2 : 0) | 16 | 256 | POWER_LETTERS; /* hands: this body has its own */
   for (int i = 0; i < HELPERS; i++) if (helper_known(i)) K.powers |= i == H_BRING ? 512u : 4u << i;
   if (path_option) snprintf(ledger, sizeof ledger, "%s", path_option);
   else {

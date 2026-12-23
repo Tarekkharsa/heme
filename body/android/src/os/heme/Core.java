@@ -43,7 +43,7 @@ final class Core implements Runnable {
     static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14;
     private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8;
     private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024;
-    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128; // powers
+    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048; // powers
     static final int TEST = -1; // the kernel a test speaks for
     private static final long FOREVER = Long.MAX_VALUE;
 
@@ -55,6 +55,9 @@ final class Core implements Runnable {
     private static native byte[] take(int what);
     private static native int tick(long now);
     private static native int rest();
+    private static native int letters();
+    /** A cell's width on a glass `wide` pixels across, when the person wants letters of this size, 0 to 2. */
+    static native int wide(int cell, int size, int wide);
     private static native int draw(Surface s, int left, int top, int cell, int most, boolean all);
     private static native int typing(int x, int y);
     private static native String why();
@@ -71,6 +74,8 @@ final class Core implements Runnable {
         void type();
         /** A call began or ended. Meanwhile the screen stays on, since turning it off hangs up. */
         void calling(boolean on);
+        /** The person wants larger or smaller letters, see `size`. */
+        void letters();
         /** The screen as text, for a screen reader. */
         void words(String all);
     }
@@ -115,6 +120,7 @@ final class Core implements Runnable {
     private long hideAt; // when a call that nobody looks at ends, or 0
     private boolean calling; // as of the last look, once a second
     private long callLook, strainAt, batteryAt;
+    volatile int size; // of the letters, 0 to 2
     volatile boolean logs; // only a test turns this on
     long heard, played; // bytes
     int powers;
@@ -317,6 +323,9 @@ final class Core implements Runnable {
             String s = words();
             if (!s.equals(said)) { said = s; main.post(() -> { if (host != null) host.words(s); }); }
         }
+        int asks = letters();
+        if (asks < 0) { revive(); return; }
+        if (asks != size) { size = asks; main.post(() -> { if (host != null) host.letters(); }); }
         // Until then nothing happens by itself, so the device sleeps.
         int rest = rest();
         if (rest < 0) { revive(); return; }
@@ -429,7 +438,9 @@ final class Core implements Runnable {
     private int powersNow() {
         PackageManager has = app.getPackageManager();
         KeyguardManager lock = (KeyguardManager) app.getSystemService(Context.KEYGUARD_SERVICE);
-        return NET | (has.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) ? MICROPHONE : 0)
+        // On a watch every letter more counts, so there they stay as they are.
+        return NET | (round || has.hasSystemFeature(PackageManager.FEATURE_WATCH) ? 0 : LETTERS)
+            | (has.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) ? MICROPHONE : 0)
             | (has.hasSystemFeature(PackageManager.FEATURE_AUDIO_OUTPUT) ? SPEAKER : 0)
             | (lock != null && (Build.VERSION.SDK_INT >= 23 ? lock.isDeviceSecure() : lock.isKeyguardSecure()) ? LOCK : 0);
     }

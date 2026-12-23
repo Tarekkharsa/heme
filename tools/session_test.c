@@ -19,7 +19,7 @@ u32 EXPORT(blood_alloc)(u32 n, u32 align) {
 void EXPORT(blood_free)(u32 p, u32 n) { if (p + n == top) top = p; }
 
 enum { CAP = 1 << 20, MOST = 64 };
-static u8 log[CAP]; static u32 len, cols, rows, powers; static int dirty, drew, off, manual;
+static u8 log[CAP]; static u32 len, cols, rows, powers, letters; static int dirty, drew, off, manual;
 static struct { u32 id, x, y, w, h; int placed; } guests[MOST]; static u32 count, focus;
 static char out[8192]; static u32 out_len; static char job[70000]; static u32 job_len, job_id, stop_id; static char url[600]; static u32 url_len;
 
@@ -50,6 +50,7 @@ static void order(const u8* s, u32 n) {
   else if ((k = starts(s, n, "!job "))) { job_len = 0; for (at = (u32)k; at < n; at++) job[job_len++] = (char)s[at]; for (u32 i = 0; i < job_len; i++) if (job[i] == ' ') { job[i] = '\n'; break; } job_id++; }
   else if ((k = starts(s, n, "!stop "))) { at = (u32)k; stop_id = number(s, n, &at); }
   else if ((k = starts(s, n, "!net "))) url_len = give((u8*)url, sizeof url, s + k, n - (u32)k);
+  else if ((k = starts(s, n, "!letters "))) { at = (u32)k; letters = number(s, n, &at); }
   else if (starts(s, n, "!trap")) __builtin_trap();
   else if (starts(s, n, "!hang")) for (volatile u32 i = 0;; i++) {}
   else if (starts(s, n, "!manual")) manual = 1;
@@ -81,17 +82,18 @@ u32 EXPORT(heme_tick)(u64 h, u64 now) {
   drew = 0; return r;
 }
 /* Long sleeps, so that what should wake the desktop and doesn't is found out. */
+u32 EXPORT(heme_letters)(u64 h) { return letters; }
 u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off || url_len + job_len + stop_id + out_len ? 10 : 8000; }
 void EXPORT(heme_now)(u64 h, u64 now) {}
 void EXPORT(heme_strain)(u64 h, u32 cpu, u32 memory, u32 heat) {}
 u32 EXPORT(heme_log_out)(u64 h, u8* to, u32 cap) { return 0; }
 void EXPORT(heme_battery)(u64 h, u32 percent, u32 state) {}
 u32 EXPORT(heme_paint)(u64 h, u32* px, u32 n, u32 stride, u32 scale, u32 mode) {
-  u32 w = cols * 10 * scale, hh = rows * 20 * scale;
+  u32 s = scale < 10 ? scale * 10 : scale, w = cols * s, hh = rows * 2 * s; scale = s / 10;
   if (n < stride * hh) { str("PIXELS TOO FEW"); end(); return 0; }
-  for (u32 y = 0; y < hh; y++) for (u32 x = 0; x < w; x++) px[y * stride + x] = (x / scale % 10 == 0 && y / scale % 20 == 0) ? 0x2c3440 : 0x12161c;
+  for (u32 y = 0; y < hh; y++) for (u32 x = 0; x < w; x++) px[y * stride + x] = (x % s < scale && y % (2 * s) < scale) ? 0x2c3440 : 0x12161c;
   for (u32 i = 0; i < count; i++) if (guests[i].placed) {
-    u32 s = 10 * scale, x0 = guests[i].x * s - s / 2, x1 = (guests[i].x + guests[i].w) * s + s / 2, y0 = guests[i].y * 2 * s - s / 2, y1 = (guests[i].y + guests[i].h) * 2 * s + s / 2, c = guests[i].id == focus ? 0xffb454 : 0x4a5568;
+    u32 x0 = guests[i].x * s - s / 2, x1 = (guests[i].x + guests[i].w) * s + s / 2, y0 = guests[i].y * 2 * s - s / 2, y1 = (guests[i].y + guests[i].h) * 2 * s + s / 2, c = guests[i].id == focus ? 0xffb454 : 0x4a5568;
     for (u32 y = y0; y < y1 && y < hh; y++) for (u32 x = x0; x < x1 && x < w; x++) if (y < y0 + 2 * scale || y >= y1 - 2 * scale || x < x0 + 2 * scale || x >= x1 - 2 * scale) px[y * stride + x] = c;
   }
   return rows;

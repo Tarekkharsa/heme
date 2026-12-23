@@ -12,7 +12,7 @@ final class ScreenView: UIView {
     private let host: KernelHost?
     private let canvas = CALayer(), above = CALayer()
     private let field: TypingField, bar: KeyBar
-    private var glass = Glass(), shape = Glass()
+    private var glass = Glass(), shape = Glass(), letters: UInt32 = 0
     private var finger: UITouch?, cell = (0, 0), moved = false
 
     init(_ host: KernelHost?) {
@@ -46,6 +46,7 @@ final class ScreenView: UIView {
         accessibilityElements = [read, bar]
         for n in [Size.changed, UIAccessibility.voiceOverStatusDidChangeNotification] { NotificationCenter.default.addObserver(self, selector: #selector(settings), name: n, object: nil) }
         host?.picture = { [weak self] in self?.show($0, $1) }
+        host?.letters = { [weak self] in self?.letters = $0; self?.setNeedsLayout() }
         host?.spoken = { [weak self] in self?.spoken?.accessibilityValue = $0 }
         settings()
     }
@@ -64,7 +65,7 @@ final class ScreenView: UIView {
         field.frame = CGRect(x: 0, y: bar.frame.minY, width: 1, height: 1)
         // Eight points for a letter is about 50 on a phone; a tablet is held further away.
         let want = (traitCollection.userInterfaceIdiom == .pad ? 10 : 8) * Size.factor
-        glass = Glass(width: area.width, height: area.height, density: window.screen.nativeScale, want: want)
+        glass = Glass(width: area.width, height: area.height, density: window.screen.nativeScale, want: want, letters: letters)
         host?.resize(glass)
         place()
     }

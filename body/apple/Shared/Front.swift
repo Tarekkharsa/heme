@@ -31,6 +31,9 @@ final class Front: ObservableObject {
         #endif
         // A window can be a little larger than its screen, and a cell drawn smaller than it was made.
         most += most / 2
+        #if !os(watchOS)
+        powers |= KernelHost.LETTERS
+        #endif
         if Helpers.ears { powers |= KernelHost.EARS }
         if Sound.mayListen { powers |= KernelHost.MIC }
         if KernelHost.hasLock { powers |= KernelHost.LOCK }

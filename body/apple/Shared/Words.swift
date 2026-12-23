@@ -96,12 +96,14 @@ struct Glass: Equatable {
     var height: Double { Double(rows) * cell * 2 }
     var pixels: Int { cols * rows * 2 * px * px }
 
-    /// `want` is the wanted width of a cell in points, `density` the pixels in one.
-    init(width: Double, height: Double, density: Double, want: Double, least: Int = 20) {
+    /// `want` is the wanted width of a cell in points, `density` the pixels in one. `letters` is how large
+    /// the person asked for them, 0 to 2.
+    init(width: Double, height: Double, density: Double, want: Double, least: Int = 20, letters: UInt32 = 0) {
         guard width > 40, height > 40 else { return }
         px = Int((want * density).rounded())
         if width * density < Double(px * least) { px = Int(width * density) / least }
         px = min(64, max(10, px))
+        px = Int(kernel_cell(UInt32(px), letters, UInt32(width * density)))
         cell = Double(px) / density
         cols = min(400, max(16, Int(width / cell + 0.001)))
         rows = min(150, max(6, Int(height / (cell * 2) + 0.001)))

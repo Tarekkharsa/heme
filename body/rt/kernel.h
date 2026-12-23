@@ -29,7 +29,7 @@ typedef struct {
   const char* trap; uint32_t restarts; uint64_t restart_at; uint32_t burst;
 } kernel_t;
 
-enum { LEDGER_MAX = 8 << 20 };
+enum { LEDGER_MAX = 8 << 20, POWER_LETTERS = 2048 };
 /* True when the kernel keeps crashing right after it restarts, so restarting again is no use. */
 bool kernel_hopeless(kernel_t*, uint64_t now_ms);
 /* Every call answers false when the kernel trapped; call kernel_start again to restart it. */
@@ -41,6 +41,16 @@ bool kernel_resize(kernel_t*, uint32_t cols, uint32_t rows);
 bool kernel_tick(kernel_t*, uint64_t now_ms, uint32_t* want);
 /* After a tick: how many milliseconds to sleep unless something happens. */
 bool kernel_rest(kernel_t*, uint32_t* ms);
+/* After a tick: how large the person wants the letters, 0 to 2, for a body with POWER_LETTERS. */
+bool kernel_letters(kernel_t*, uint32_t* size);
+/* A cell's width for that size on a glass so many pixels wide: a quarter or half more, but 30 letters
+   stay in a line, since a phone must not turn into a watch. The kernel draws up to 64. */
+static inline uint32_t kernel_cell(uint32_t cell, uint32_t size, uint32_t wide) {
+  uint32_t c = size > 1 ? cell * 3 / 2 : size ? cell * 5 / 4 : cell;
+  if (c > wide / 30) c = wide / 30;
+  if (c > 64) c = 64;
+  return c > cell ? c : cell;
+}
 /* On waking, before what happened is handed over. The same clock as kernel_tick. */
 bool kernel_now(kernel_t*, uint64_t now_ms);
 bool kernel_strain(kernel_t*, uint32_t cpu, uint32_t memory, uint32_t heat); /* 0 to 100 each, now and then */
