@@ -18,7 +18,7 @@ struct WItem {
     rows: u64
 }
 
-struct WControl { does: WDo, x: u64, y: u64, w: u64, h: u64, event: str, args: Vec<WVal>, name: str }
+struct WControl { does: WDo, x: u64, y: u64, w: u64, h: u64, event: str, args: Vec<WVal>, name: str, away: bool }
 
 /// What has been typed into an input and not sent yet. `caret` counts characters.
 struct WField { name: str, chars: Vec<u32>, caret: u64 }
@@ -26,6 +26,8 @@ struct WField { name: str, chars: Vec<u32>, caret: u64 }
 pub struct WView {
     at: Rect, theme: Theme, on: bool
     controls: Vec<WControl>, fields: Vec<WField>, focus: u64
+    /// The person went to the control in focus. Until then it is one that takes nothing away.
+    chosen: bool
     scroll: u64, tall: u64
     /// Set when the focus moved: the next picture scrolls to it.
     snap: bool
@@ -43,7 +45,7 @@ pub struct WView {
 
 pub fn WView.new() -> WView {
     WView {
-        at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0
+        at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0, chosen: false
         scroll: 0, tall: 0, snap: true, bare: false, secs: 0, zone: 0, stage: PLAIN_STAGE, slim: false, titled: false, wide: false
     }
 }
@@ -674,7 +676,7 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
     let live = false
     if it.does == .Button || it.does == .Check || it.does == .Input {
         live = v.on && v.controls.len() == v.focus
-        v.controls.push(WControl { does: it.does, x, y, w, h: if v.stage.thumb { h } else { 1 }, event: it.event.clone(), args: it.args.clone(), name: it.name.clone() })
+        v.controls.push(WControl { does: it.does, x, y, w, h: if v.stage.thumb { h } else { 1 }, event: it.event.clone(), args: it.args.clone(), name: it.name.clone(), away: w_takes_away(it) })
     }
     if w_sized(it) {
         if it.does == .Dial && !dial_round(it, w) { w_paint_flat_dial(mut g, it, x, y, w, h, t) } else { w_paint_sized(mut g, it, x, y, w, h, t) }
@@ -1031,6 +1033,11 @@ fn w_arrange(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>) -> G
     let h = w.view.at.h
     // Without keys the picture begins at its top, whatever is in focus.
     let led = !w.view.stage.thumb || w.view.stage.keys
+    // The picture shows what is in focus, so it is drawn again when that is another than thought.
+    if !w.view.chosen && n > 0 && w.view.first_control() != w.view.focus {
+        w.view.focus = w.view.first_control()
+        return w_arrange(mut w, e, files, plugins)
+    }
     if led && w.view.on && w.view.snap && n > 0 && w.hurt == 0 {
         w.view.snap = false
         let y = w.view.controls[w.view.focus].y
@@ -1094,6 +1101,8 @@ fn w_tap(mut w: Widget, x: u64, y: u64, e: Env, files: Vec<File>, plugins: Vec<W
         let c = w.view.controls[i]
         let input = c.does == .Input
         let name = c.name.clone()
+        // After "×" the next line stands in its place, and Enter must not take that away too.
+        w.view.chosen = !w.view.takes_away(i)
         w.view.focus = i
         w.view.snap = true
         if input {
@@ -1129,6 +1138,7 @@ fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Wid
         while k < n && w.view.controls[k].does != .Input { k += 1 }
         if k == n { return false }
         w.view.focus = k
+        w.view.chosen = true
         w.view.snap = true
         i = k
     }
@@ -1197,8 +1207,25 @@ fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Wid
     }
     if to == i { return w.view.scrolled(code) }
     w.view.focus = to
+    w.view.chosen = true
     w.view.snap = true
     true
+}
+
+/// True for the "×" of a line.
+fn WView.takes_away(v: WView, i: u64) -> bool { v.controls[i].away }
+
+/// "×" with the number of a line. The one of a calculator says what to do and is no such button.
+fn w_takes_away(it: WItem) -> bool {
+    if it.does != .Button || it.chars.len() != 1 || it.chars[0] != 0xD7 || it.args.len() == 0 { return false }
+    match it.args[0] { .Num(_) => true, _ => false }
+}
+
+/// Where the keys begin: a place to write in, else the first button that takes nothing away.
+fn WView.first_control(v: WView) -> u64 {
+    for i in 0..v.controls.len() { if v.controls[i].does == .Input { return i } }
+    for i in 0..v.controls.len() { if !v.takes_away(i) { return i } }
+    0
 }
 
 /// Moves over a picture that is taller than its place.

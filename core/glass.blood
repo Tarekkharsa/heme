@@ -329,6 +329,12 @@ pub struct Glass {
     /// When a layout changed by keys should be written. 0 when it is.
     layout_at: u64
     focus: str, scroll: u64
+    /// Heme put the widget in focus there to be looked at. What is typed is still for the prompt, until
+    /// the person goes into the widget.
+    shown: bool
+    /// Letters come from fingers, one after the other: one that answers a draft waits until `held` to see
+    /// whether it begins a sentence.
+    patient: bool, held: u64
     /// The widget that was kept last, which "change" means while the prompt has the keyboard.
     last: str, saying: Option<Saying>
     /// How many bytes of the line come after the cursor.
@@ -353,7 +359,7 @@ pub struct Glass {
 
 pub fn Glass.new() -> Glass {
     Glass {
-        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, last: "", saying: .None
+        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, shown: false, patient: false, held: 0, last: "", saying: .None
         back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, forming: .None, formed: "", next_up: NextSteps.new(), errand: .None, undoing: Undoing { from_: 0, to: 0 }, press: .None, aside: Aside { name: "", by: 0 }, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         moving: .None, steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
@@ -786,8 +792,23 @@ fn Desk.move_focused(mut d: Desk, code: u32, resize: bool) {
 pub fn Desk.focus_on(mut d: Desk, name: str) {
     d.stale = true
     d.glass.focus = name.clone()
+    d.glass.shown = false
     if d.guest_at(name) is .Some(_) { d.guest_front() }
     if name != "" && !d.is_draft(name) { d.reveal(name) }
+}
+
+/// Puts a widget in sight for somebody who asked for it, and leaves the keyboard with the prompt.
+pub fn Desk.show_on(mut d: Desk, name: str) {
+    d.focus_on(name)
+    d.glass.shown = name != ""
+}
+
+/// Whether what is typed now is for the prompt although a widget or a draft is in focus: nobody went
+/// into it yet.
+pub fn Desk.only_shown(d: Desk) -> bool {
+    if d.glass.focus == "" { return false }
+    if d.is_draft(d.glass.focus) { return if d.glass.draft is .Some(m) { !m.trying } else { false } }
+    d.glass.shown
 }
 
 /// Scrolls a column to a widget.
@@ -1099,6 +1120,19 @@ pub fn draft_words(w: u64) -> str { if w < 28 { "keep edit drop" } else { "y kee
 pub fn draft_word(w: u64, x: u64) -> u32 {
     if w < 28 { return if x < 5 { 'y' } else if x < 10 { 'e' } else if x < 15 { 'n' } else { 0 } }
     if x < 8 { 'y' } else if x < 19 { 'e' } else if x < 28 { 'n' } else { 0 }
+}
+
+/// How long a letter that answers a draft waits for a second one. Slow fingers need a while.
+const HOLD: u64 = 700
+
+/// The letter that waited is all that was typed, so it is the answer.
+fn Desk.held_acts(mut d: Desk) {
+    let line = d.glass.line.clone()
+    d.glass.held = 0
+    if line.len() != 1 { return }
+    d.glass.line = ""
+    d.glass.back = 0
+    let _ = d.draft_key(line.byte(0).to_u32())
 }
 
 fn Desk.draft_key(mut d: Desk, code: u32) -> bool {
@@ -1731,6 +1765,10 @@ pub fn Desk.flush(mut d: Desk) {
 
 /// Everything on the glass that happens by itself.
 fn Desk.glass_tick(mut d: Desk) {
+    if d.glass.held != 0 && d.now >= d.glass.held {
+        d.held_acts()
+        d.stale = true
+    }
     d.keep_name()
     d.sync()
     let events = d.link.take_events()
@@ -1823,6 +1861,17 @@ pub fn Desk.draft_picture(mut d: Desk, w: u64, h: u64, on: bool, t: Theme) {
 }
 
 // Keys and taps on widgets
+
+/// The person went into the widget or the draft in focus: from now on it gets what is typed.
+fn Desk.gone_into(mut d: Desk) {
+    d.glass.shown = false
+    if !d.is_draft(d.glass.focus) { return }
+    let taken = std.mem.replace(mut d.glass.draft, .None)
+    if move taken is .Some(m) {
+        m.trying = true
+        d.glass.draft = .Some(move m)
+    }
+}
 
 /// Gives a key to the widget in focus. False when it has no use for it.
 fn Desk.widget_key(mut d: Desk, code: u32) -> bool {
@@ -2246,6 +2295,13 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
         d.glass.back = 0
         return
     }
+    if d.glass.held != 0 {
+        if code == ENTER {
+            d.held_acts()
+            return
+        }
+        d.glass.held = 0
+    }
     // Keys for a guest never come here. This one was meant for Heme, or another device sent it.
     if d.guest_at(d.glass.focus) is .Some(_) { d.glass.focus = "" }
     if d.glass.line == "" {
@@ -2258,8 +2314,33 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
             if on_draft && d.more_rights(code) { let _ = d.draft_key(code) } else { d.focus_step(if code == PGDN { 1 } else { 0 }) }
             return
         }
-        if on_draft && !trying && d.draft_key(code) { return }
-        if focus != "" && code != ESC && d.widget_key(code) { return }
+        let only = d.only_shown()
+        if on_draft && !trying {
+            if d.glass.patient && code is 'y' | 'n' | 'e' {
+                d.glass.line = char_text(code)
+                d.glass.back = 0
+                d.glass.held = d.now + HOLD
+                return
+            }
+            if d.draft_key(code) { return }
+            if code == ENTER {
+                // Never a button of the draft: nobody chose one.
+                if d.draft_free() { d.keep_draft() } else { d.say(d.settle_word("draft.asks")) }
+                return
+            }
+        }
+        let game = if d.live_at(focus) is .Some(i) { d.glass.live[i].w.runs != "" } else { on_draft && (if d.glass.draft is .Some(m) { m.live.w.runs != "" } else { false }) }
+        if only && !game && (code == ENTER || typed_char(code) != 0) {
+            // The first letter of a sentence, or Enter from habit.
+            if code != ENTER && code != ' ' {
+                let _ = line_key(mut d.glass.line, mut d.glass.back, code, 4000)
+            }
+            return
+        }
+        if focus != "" && code != ESC && d.widget_key(code) {
+            if only && !game { d.gone_into() }
+            return
+        }
         if on_draft && d.draft_key(code) { return }
         if focus != "" && code == 'e' {
             d.begin_change()

@@ -314,3 +314,103 @@ test "sure: the agent's changes are applied only after all of them were on scree
         assert h == 60 || turns > 0
     }
 }
+
+/// A desk whose letters come from fingers, with this widget on it.
+priv fn finger_desk(w: u64, h: u64) -> Desk {
+    let d = Desk.new(w, h, 1_750_000_000_000, "pc")
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    d.glass.patient = true
+    d.powers = 2
+    let _ = d.tick(100)
+    d
+}
+
+/// Types it, and lets the screen be drawn after it.
+priv fn finger_line(mut d: Desk, s: str) {
+    for c in s.chars() { d.key(c, 0) }
+    d.stale = true
+    let _ = d.tick(d.now + 1)
+}
+
+test "typing: a widget that was only shown takes nothing that is typed" {
+    for w in [60u64, 140] {
+        let d = finger_desk(w, 40)
+        finger_line(mut d, "a shopping list with milk\r")
+        d.key(ENTER, 0)
+        assert d.on_glass("shopping") && d.glass.draft is .None
+        finger_line(mut d, "where is my shopping list\r")
+        assert d.glass.focus == "shopping"
+        let had = d.store.count()
+        d.key(ENTER, 0)
+        d.key(' ', 0)
+        assert d.store.count() == had
+        finger_line(mut d, "delete the shopping list")
+        assert d.glass.line == "delete the shopping list"
+        d.key(ENTER, 0)
+        assert !d.has_widget("shopping")
+    }
+}
+
+test "typing: who goes into a widget writes in it" {
+    let d = finger_desk(140, 40)
+    finger_line(mut d, "a shopping list with milk\r\r")
+    finger_line(mut d, "where is my shopping list\r")
+    d.key(TAB, 0)
+    d.focus_on("shopping")
+    finger_line(mut d, "eggs\r")
+    assert d.glass.line == ""
+    let .Some(i) = d.live_at("shopping") else { assert false; return }
+    assert d.glass.live[i].w.state().contains("eggs")
+}
+
+test "typing: a sentence while a draft waits is a sentence" {
+    for s in ["yellow please", "no not that one", "every day at six", "make it blue", "a clock"] {
+        let d = finger_desk(140, 40)
+        finger_line(mut d, "a shopping list with milk\r")
+        assert d.glass.draft is .Some(_)
+        for c in s.chars() {
+            d.key(c, 0)
+            let _ = d.tick(d.now + 400)
+        }
+        assert d.glass.line == s && d.glass.draft is .Some(_)
+    }
+}
+
+test "typing: one letter answers a draft, after a moment or with Enter" {
+    for enter in [false, true] { for kept in [true, false] {
+        let c: u32 = if kept { 'y' } else { 'n' }
+        let d = finger_desk(140, 40)
+        finger_line(mut d, "a shopping list with milk\r")
+        d.key(c, 0)
+        assert d.glass.draft is .Some(_) && d.rest() <= HOLD
+        if enter { d.key(ENTER, 0) } else { let _ = d.tick(d.now + HOLD) }
+        assert d.glass.draft is .None && d.glass.line == "" && d.on_glass("shopping") == kept
+    } }
+    // Taken back in time.
+    let d = finger_desk(140, 40)
+    finger_line(mut d, "a shopping list with milk\r")
+    d.key('n', 0)
+    d.key(BACK, 0)
+    let _ = d.tick(d.now + 2000)
+    assert d.glass.draft is .Some(_) && d.glass.line == ""
+}
+
+test "typing: Enter keeps a draft that asks for nothing, and never takes a line out of it" {
+    for w in [44u64, 140] {
+        let d = finger_desk(w, 40)
+        finger_line(mut d, "a shopping list with milk and bread\r\r")
+        let .Some(i) = d.live_at("shopping") else { assert false; return }
+        assert d.glass.live[i].source.contains("Milk") && d.glass.draft is .None
+        finger_line(mut d, "the weather in Dubai\r\r")
+        assert d.glass.draft is .Some(_)
+    }
+}
+
+test "typing: the keys never begin on a button that takes a line away" {
+    let d = finger_desk(140, 40)
+    finger_line(mut d, "notes saying hello\r\r")
+    d.key(TAB, 0)
+    let _ = d.tick(d.now + 1000)
+    for l in d.glass.live { if l.w.view.controls.len() > 0 { assert !l.w.view.takes_away(l.w.view.focus) || l.w.view.chosen } }
+}
