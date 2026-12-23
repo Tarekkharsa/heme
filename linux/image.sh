@@ -14,6 +14,7 @@ system() { # KIND CPU RELEASE_ENDING: makes $work/initramfs-KIND and $work/fat/h
   u=/opt/$cpu/user
   cp $u/bin/busybox "$b/bin/"; cp $u/usr/bin/curl "$b/usr/bin/"; cp $u/sbin/wpa_supplicant $u/usr/sbin/wpa_supplicant "$b/usr/sbin/" 2>/dev/null || [ -e "$b/usr/sbin/wpa_supplicant" ]
   cp $u/sbin/e2fsck "$b/sbin/"; cp -P $u/lib/*.so* "$b/lib/"; cp -P $u/usr/lib/*.so* "$b/usr/lib/"
+  [ $kind != pc ] || cp $u/usr/sbin/kexec "$b/usr/sbin/" 2>/dev/null || cp $u/sbin/kexec "$b/sbin/" # for updates (body/linux/update.c)
   cp $u/etc/ssl/certs/ca-certificates.crt "$b/etc/ssl/certs/"; ln -s certs/ca-certificates.crt "$b/etc/ssl/cert.pem"
   case $cpu in x86_64) cp out/heme-init-x64 "$b/init" ;; *) cp out/heme-init-arm64 "$b/init" ;; esac
   ln -s /init "$b/sbin/modprobe"; ln -s /init "$b/sbin/heme-dhcp"
@@ -57,7 +58,8 @@ for l in GPL-2.0-only LGPL-2.0-or-later LGPL-2.1-or-later MIT ISC BSD-2-Clause B
 cp /opt/WHENCE "$fat/licences/linux-firmware-WHENCE.txt"
 [ $1 = pc ] || cp /opt/aarch64/kernel/usr/share/licenses/raspberrypi-bootloader/COPYING "$fat/licences/raspberrypi-bootloader.txt"
 
-mb=$(( $(du -sm "$fat" | cut -f1) + 8 )); [ $mb -ge 40 ] || mb=40
+# On a PC room for a second copy of heme/, where an update goes while this one runs (body/linux/update.c).
+mb=$(( $(du -sm "$fat" | cut -f1) + 8 )); [ $1 = arm64 ] || mb=$(( mb + $(du -sm "$fat/heme" | cut -f1) + 8 )); [ $mb -ge 40 ] || mb=40
 truncate -s ${mb}M "$work/fat.img"; mkfs.fat -F 32 -n HEME-BOOT "$work/fat.img" >/dev/null
 mcopy -s -Q -i "$work/fat.img" "$fat"/* ::/
 truncate -s 32M "$work/data.img"; mke2fs -q -t ext4 -L HEME-DATA -m 0 -d "$work/data" -E root_owner=0:0 "$work/data.img"

@@ -111,8 +111,19 @@ int dhcp_main(const char* event);
 
 /* ui.c */
 /* The key of a password-sealed ledger stays here, so that a restarted program doesn't ask again. */
-typedef struct { volatile uint64_t beat; volatile uint32_t failures; volatile uint8_t key_how, salt[16], key[32]; } shared_t;
+/* `asking`: a person is being asked something, which may take long; PID 1 waits for a new version meanwhile. */
+typedef struct { volatile uint64_t beat; volatile uint32_t failures; volatile uint8_t key_how, salt[16], key[32], asking; } shared_t;
 extern shared_t* shared;
-enum { LEAVE_OFF = 0, LEAVE_BROKEN = 20, LEAVE_NO_SCREEN = 21 };
+enum { LEAVE_OFF = 0, LEAVE_BROKEN = 20, LEAVE_NO_SCREEN = 21, LEAVE_NEW = 22 /* a new version is loaded: start it (kexec) */ };
 int ui_main(void);
+bool ui_ask(const char* words);  /* Enter is yes, Esc no */
+void ui_words(const char* text); /* a few lines on the screen, before the kernel runs */
+bool ui_online(void);
+
+/* update.c: signed updates of the installed image, see docs/DESIGN.md "Updates" */
+extern const char* update_note;  /* to tell the person once the kernel runs */
+void update_before(kernel_t* k); /* may not return: the new version starts */
+void update_started(void);       /* the first good save of a new version on trial */
+bool update_on_trial(void);
+const char* update_look(kernel_t* k, bool online);
 #endif

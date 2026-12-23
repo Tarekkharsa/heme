@@ -160,7 +160,7 @@ static void model_pump(uint64_t now) {
   ok(kernel_reply(&K, reply_text, (uint32_t)reply_len));
 }
 
-static bool find_program(const char* name, char* path, size_t cap) {
+bool find_program(const char* name, char* path, size_t cap) {
   size_t n = str_len(name); const char* dirs = getvar("PATH");
   path[0] = 0;
   for (const char* c = name; *c; c++) if (*c == '/') { /* a path, not a name */

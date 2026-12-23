@@ -163,7 +163,11 @@ static const char help[] =
   "  --no-net         no web requests\n"
   "  --log FILE       writes down what came of each wish, as lines of JSON without any contents; - is stderr\n"
   "  --quiet          no screen and no keys: only lend this computer's powers to the circle\n"
-  "  --selftest       check that this machine computes what the others do\n\n"
+  "  --selftest       check that this machine computes what the others do\n"
+  "  --updates URL    allow updates from URL: once a day Heme looks, and asks before it takes one (off: no more)\n"
+  "  --update         look for an update now\n"
+  "  --go-back        put back the Heme from before the last update\n"
+  "  --version        which Heme this is\n\n"
   "Helper programs. They are started directly, not by a shell; quotes keep words together.\n\n"
   "  --companion PATH   does all of these: PATH ears|voice|offers|do|needs, and PATH think once it has an AI\n"
   "  --ears COMMAND     a WAV file in, the words out\n"
@@ -210,9 +214,11 @@ static bool helper(const char* option, const char* command) {
 
 __attribute__((used)) void start_c(long* sp) {
   long argc = sp[0]; char** argv = (char**)(sp + 1); env = argv + argc + 1;
-  const char *path = 0, *net = 0, *log = 0, *companion = 0; bool test = false, no_net = false, over = false;
+  const char *path = 0, *net = 0, *log = 0, *companion = 0, *updates = 0; bool test = false, no_net = false, over = false; int update = UPDATE_USUAL;
   char** secret = find("HEME_JOIN");
   if (secret) { take_secret(*secret + 10); do secret[0] = secret[1]; while (*secret++); }
+  char** trial = find("HEME_TRIAL"); /* the old program waits to hear that this new one started well */
+  if (trial) { int fd = 0; for (const char* c = *trial + 11; *c >= '0' && *c <= '9' && fd < 4096; c++) fd = fd * 10 + *c - '0'; update_trial = fd; SYS(fcntl, fd, 2, 1, 0); do trial[0] = trial[1]; while (*trial++); }
   for (long i = 1; i < argc; i++) {
     bool more = i + 1 < argc;
     if (same(argv[i], "--model") && more) model_command = argv[++i];
@@ -224,6 +230,10 @@ __attribute__((used)) void start_c(long* sp) {
     else if (same(argv[i], "--hub") && more) { K.hub = argv[++i]; if (!host_port(K.hub)) { say("--hub needs HOST:PORT\n"); quit(2); } }
     else if (same(argv[i], "--quiet")) quiet = true;
     else if (same(argv[i], "--start-over")) over = true;
+    else if (same(argv[i], "--updates") && more) updates = argv[++i];
+    else if (same(argv[i], "--update")) update = UPDATE_NOW;
+    else if (same(argv[i], "--go-back")) update = UPDATE_BACK;
+    else if (same(argv[i], "--version")) { say("Heme "); say(update_version()); say("\n"); quit(0); }
     else if (same(argv[i], "--companion") && more) {
       char* p = argv[++i];
       if (!program_set(EARS, p, "ears") || !program_set(VOICE, p, "voice") || !program_set(HANDS, p, "")) { say("--companion: there is no program "); say(p); say("\n"); quit(2); }
@@ -251,7 +261,9 @@ __attribute__((used)) void start_c(long* sp) {
     const char* home = getvar("HOME"); if (!home || str_len(home) > 500) home = ".";
     char* o = put_str(put_str(ledger, home), "/.heme"); SYS(mkdirat, CWD, ledger, 0700, 0); put_str(o, "/ledger");
   }
+  if (update == UPDATE_BACK) update_first(argv, ledger, 0, UPDATE_BACK, 0); /* needs no terminal, and ends here */
   if (!quiet && SYS(ioctl, 0, 0x5401, old_tio, 0) < 0) { say("heme needs a terminal, or --quiet\n"); quit(1); }
+  if (!quiet && update_trial < 0) update_first(argv, ledger, updates, update, old_tio); /* nobody would be there to say yes with --quiet */
   if (!alone()) { static const char no[] = "Heme is already running with this ledger: "; if (quiet) event(no, ledger); else { say(no); say(ledger); say("\n"); } quit(4); }
   if (log) {
     log_to = same(log, "-") ? 2 : (int)SYS(openat, CWD, log, O_WR | O_CREAT_ | O_APPEND_ | O_CLOEXEC_, 0600);
@@ -326,7 +338,10 @@ __attribute__((used)) void start_c(long* sp) {
     uint32_t want = 0, len = 0; rest = 0;
     ticked = now - t0 > ticked ? now - t0 : ticked + 1; /* two rounds may share a millisecond */
     if (!ok(kernel_tick(&K, ticked, &want))) continue;
-    if (want & DREW && !quiet && ok(kernel_ansi(&K, &len))) out((char*)kernel_at(&K, K.buf), len);
+    if (want & DREW && !quiet && ok(kernel_ansi(&K, &len))) {
+      out((char*)kernel_at(&K, K.buf), len);
+      if (update_trial >= 0 && ok(kernel_save(&K)) && store()) update_started(); /* a new version that got this far works */
+    }
     if (want & WANT_SAVE) { static bool told; ok(kernel_save(&K)); if (!store() && !told) { told = true; tell("The ledger file can't be written. Changes will be lost."); } }
     if (want & WANT_MODEL) { len = 0; if (ok(kernel_outbox(&K, &len)) && len && model_command) model_start(len); }
     if (want & WANT_DIAL || dial_due) { dial_due = false; link_dial(now); }

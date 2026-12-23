@@ -17,7 +17,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Encryption at rest | has | sealed with the system's own keys on every device but bare metal ([sealed at rest](DESIGN.md#sealed-at-rest)). On a Linux desktop the key lies beside it, which stops a copy, not your account |
 | Prompt injection | has | outside text is marked, and an agent that read some can't act on it alone |
 | Human in the loop, step-up authentication | has | a card for risky deeds, only a touch says yes, with the screen lock if asked |
-| Artifact signing, secure boot | missing | images are not signed |
+| Artifact signing, secure boot | half | updates are signed with Ed25519 and checked against a key in the program ([updates](DESIGN.md#updates)); the images are not signed for Secure Boot |
 | SBOM, dependency scanning, secret scanning | missing | [THIRD-PARTY](../THIRD-PARTY.md) is written by hand |
 | Input validation | has | every frame, file and widget is checked in the kernel |
 | Threat model | has | written for the circle, hands, moving in and the lent browser |
@@ -48,7 +48,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Structured logging, distributed trace | has | [the log](DESIGN.md#the-log) |
 | Metrics, SLO | missing | `work` shows usual answer times, nothing is kept |
 | Backup, restore test | half | another device of the circle is a copy. A lost secret can't be recovered |
-| Atomic update, A/B update, roll back | missing | a new version is a new image |
+| Atomic update, A/B update, roll back | half | the Linux terminal and the Linux image on a PC swap whole and go back by themselves ([updates](DESIGN.md#updates)); ARM, the Pi and bare metal not yet |
 
 ## Nice
 
@@ -88,5 +88,5 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 ## What this says to do next
 
 1. Seal the ledger on bare metal too.
-2. Signed images, and an update that can go back.
+2. Updates that go back on ARM, the Pi and bare metal too, and images signed for Secure Boot.
 3. Answers that start before they are finished.

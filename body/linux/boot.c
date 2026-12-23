@@ -63,7 +63,8 @@ static bool mount_label(const char* label, const char* at, bool write) {
 static bool mount_extra(void) {
   struct loop_config c = {.info = {.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR}}; char path[32], file[300], kind[32];
   read_text("/etc/heme-kind", kind, sizeof kind); kind[strcspn(kind, "\n")] = 0; /* one card can hold more than one kernel */
-  snprintf(file, sizeof file, "%s/heme/extra-%s.sqfs", BOOT, kind);
+  char place[8]; bool b = boot_option("heme.slot", place, sizeof place) && place[0] == 'b'; /* the second place, after an update */
+  snprintf(file, sizeof file, "%s/heme%s/extra-%s.sqfs", BOOT, b ? "/b" : "", kind);
   int f = open(file, O_RDONLY | O_CLOEXEC); if (f < 0) return false;
   int control = -1;
   for (int i = 0; i < 40 && (control = open("/dev/loop-control", O_RDWR | O_CLOEXEC)) < 0; i++) usleep(50000);
@@ -223,7 +224,9 @@ static void message(const char* text) {
   if (fd >= 0) { (void)!write(fd, text, strlen(text)); close(fd); }
   say("HEME says: %.300s", text);
 }
-static void switch_off(bool again) {
+enum { OFF, AGAIN, NEW }; /* NEW: the version that update.c loaded, started directly */
+static void switch_off(int how) {
+  bool again = how != OFF;
   if (face > 0) { kill(face, SIGTERM); for (int i = 0; i < 100 && waitpid(face, 0, WNOHANG) == 0; i++) usleep(50000); }
   kill(-1, SIGTERM); usleep(100000); kill(-1, SIGKILL);
   while (waitpid(-1, 0, WNOHANG) > 0);
@@ -234,6 +237,7 @@ static void switch_off(bool again) {
   sync();
   say("HEME off%s", clean ? "" : ", but the files were still in use");
   usleep(50000);
+  if (how == NEW) reboot(LINUX_REBOOT_CMD_KEXEC); /* returns only when it failed: then an ordinary restart */
   reboot(again ? RB_AUTOBOOT : RB_POWER_OFF);
   reboot(RB_HALT_SYSTEM);
   for (;;) pause();
@@ -256,8 +260,9 @@ static void prepare(void) {
 }
 
 void boot_main(void) {
-  sigset_t all; uint64_t burst_at = 0, face_at = 0, held_until = 0, looked = 0; int burst = 0; bool stuck = false;
+  sigset_t all; uint64_t burst_at = 0, face_at = 0, held_until = 0, looked = 0, tried = 0, last = 0; int burst = 0; bool stuck = false;
   prepare();
+  char word[8]; bool trial = boot_option("heme.trial", word, sizeof word);
   say("HEME body: Linux " ARCH);
   reboot(RB_DISABLE_CAD); /* Ctrl Alt Del then asks for a clean restart */
   sigfillset(&all); sigdelset(&all, SIGSEGV); sigdelset(&all, SIGBUS); sigprocmask(SIG_BLOCK, &all, 0);
@@ -272,6 +277,13 @@ void boot_main(void) {
       if (stuck) { stuck = false; burst = 0; }
       console_mode(true); shared->beat = now; face_at = now;
       if ((face = branch()) == 0) _exit(ui_main());
+    }
+    /* A new version on trial has three minutes to start well, not counting while it asks the person.
+       Otherwise a restart: the bootloader still starts the version from before, which puts the ledger back. */
+    if (trial && access(RUN "/started-well", F_OK) < 0) {
+      if (!shared->asking && last) tried += now - last;
+      last = now;
+      if (tried > 180000) { say("HEME update: the new version didn't start well in time, starting the one from before"); switch_off(AGAIN); }
     }
     if (face > 0 && now > shared->beat + 60000) { say("HEME program: no sign of life for a minute"); shared->beat = now; kill(face, SIGKILL); }
     if (now - looked >= 1000 || !looked) {
@@ -290,8 +302,8 @@ void boot_main(void) {
     }
     struct signalfd_siginfo i; int status; pid_t gone;
     while (read(signals, &i, sizeof i) == sizeof i) {
-      if (i.ssi_signo == SIGINT) switch_off(true);
-      if (i.ssi_signo == SIGTERM || i.ssi_signo == SIGPWR || i.ssi_signo == SIGUSR2) switch_off(false);
+      if (i.ssi_signo == SIGINT) switch_off(AGAIN);
+      if (i.ssi_signo == SIGTERM || i.ssi_signo == SIGPWR || i.ssi_signo == SIGUSR2) switch_off(OFF);
     }
     while ((gone = waitpid(-1, &status, WNOHANG)) > 0) {
       now = now_ms();
@@ -304,7 +316,8 @@ void boot_main(void) {
       if (gone == loader) { int again = uevents(); if ((loader = branch()) == 0) modules_main(again); close(again); }
       if (gone != face) continue;
       face = 0;
-      if (WIFEXITED(status) && WEXITSTATUS(status) == LEAVE_OFF) switch_off(false);
+      if (WIFEXITED(status) && WEXITSTATUS(status) == LEAVE_OFF) switch_off(OFF);
+      if (WIFEXITED(status) && WEXITSTATUS(status) == LEAVE_NEW) switch_off(NEW);
       say("HEME program: ended with %s %d, starting it again", WIFSIGNALED(status) ? "signal" : "code", WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
       shared->failures++;
       if (now - burst_at > 30000) { burst = 0; burst_at = now; }

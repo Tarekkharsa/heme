@@ -14,6 +14,9 @@ ending such as .txt. They are read when the machine starts.
   scale    how large the letters are: 1, 2, 3 and so on
   turn     0, 90, 180 or 270, when the picture is not the right way up
   hub      HOST:PORT of your own hub
+  lock     password: the ledger is sealed with a password, asked at every start
+  updates  an address where Heme may look for a signed new version, once a day
+           (it always asks first)
 
 Black screen? Press a key right after switching on and choose "simple graphics".
 

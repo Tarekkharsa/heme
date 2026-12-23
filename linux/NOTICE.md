@@ -45,6 +45,7 @@ only as far as a driver in it names their files.
 | dbus-libs | 1.16.6-r0 | AFL-2.1 OR GPL-2.0-or-later | https://www.freedesktop.org/Software/dbus | dbus at `66869b7995da` |
 | e2fsprogs | 1.47.4-r0 | GPL-2.0-or-later AND LGPL-2.0-or-later AND BSD-3-Clause AND MIT | https://e2fsprogs.sourceforge.net/ | e2fsprogs at `8683a6972cb2` |
 | e2fsprogs-libs | 1.47.4-r0 | GPL-2.0-or-later AND LGPL-2.0-or-later AND BSD-3-Clause AND MIT | https://e2fsprogs.sourceforge.net/ | e2fsprogs at `8683a6972cb2` |
+| kexec-tools | 2.0.32-r2 | GPL-2.0-only | https://git.kernel.org/pub/scm/utils/kernel/kexec/kexec-tools.git/ | kexec-tools at `151ef8efcb01` |
 | libblkid | 2.42.3-r1 | LGPL-2.1-or-later | https://git.kernel.org/cgit/utils/util-linux/util-linux.git | util-linux at `d98c55af5905` |
 | libcom_err | 1.47.4-r0 | GPL-2.0-or-later AND LGPL-2.0-or-later AND BSD-3-Clause AND MIT | https://e2fsprogs.sourceforge.net/ | e2fsprogs at `8683a6972cb2` |
 | libcrypto3 | 3.5.10-r0 | Apache-2.0 | https://www.openssl.org/ | openssl at `cfb6d6707229` |

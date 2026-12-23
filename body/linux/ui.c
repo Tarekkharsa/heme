@@ -205,7 +205,7 @@ static void ask_key(uint32_t code) {
   }
 }
 static bool ask(const char* words) {
-  asking = true; entered = gave_up = false; memset(secret, 0, sizeof secret); secret_len = 0;
+  asking = true; shared->asking = 1; entered = gave_up = false; memset(secret, 0, sizeof secret); secret_len = 0;
   size_t shown = (size_t)-1; say("HEME asks: %.*s", (int)strcspn(words, "\n"), words);
   while (!entered && !told_to_go) {
     if (shown != secret_len) {
@@ -217,9 +217,11 @@ static bool ask(const char* words) {
     if (poll(p, n, 1000) > 0) input_read(p, n);
     if (screen_find()) { lay_out(); shown = (size_t)-1; }
   }
-  asking = false;
+  asking = false; shared->asking = 0;
   return entered && !gave_up;
 }
+bool ui_ask(const char* words) { bool yes = ask(words); memset(secret, 0, sizeof secret); secret_len = 0; return yes; }
+void ui_words(const char* text) { if (screen.open) plain_words(text); shared->beat = now_ms(); }
 static bool key_of(const uint8_t salt[16]) {
   bool done = false; plain_words("Opening ...");
   TRY(kernel_password_key(&K, secret, secret_len, salt, sealed.key, &done));
@@ -286,6 +288,8 @@ static void wake_kernel(void) {
 
 /* A certificate can't be checked with a wrong clock, so without one the web has to wait for it. If
    nobody tells the time, half a minute later plain requests at least may try. */
+static bool online(void);
+bool ui_online(void) { return online(); }
 static bool online(void) {
   static uint64_t since;
   if (opt.no_net || !has_address()) { since = 0; return false; }
@@ -369,7 +373,9 @@ int ui_main(void) {
   mouse_x = screen.w / 2; mouse_y = screen.h / 2;
   uint64_t t0 = now_ms(), net_at = 0; K.powers = (online() ? 2u : 0u) | POWER_LETTERS;
   int64_t clock_gap = (int64_t)unix_ms() - (int64_t)t0;
+  update_before(&K); /* when a new version is taken, it starts instead, before anything is opened */
   wake_kernel(); enter_circle(); awake = true; used_at = 0;
+  if (update_note) TRY(kernel_note(&K, update_note));
   if (!keeping) TRY(kernel_note(&K, "No disk for your files was found, so nothing is kept after switching off."));
   if (shut) { char why[600]; snprintf(why, sizeof why, "%s%s", shut, opt.system ? " Until then nothing is kept." : " Start over with heme-init --start-over. Until then nothing is kept."); TRY(kernel_note(&K, why)); }
   if (shared->failures) TRY(kernel_note(&K, "Heme stopped unexpectedly and was started again."));
@@ -400,6 +406,7 @@ int ui_main(void) {
     if (board_tick(now)) board_dirty = true;
     if (now - net_at > 1000) {
       net_at = now; probe(now);
+      const char* news = update_look(&K, online()); if (news) TRY(kernel_note(&K, news));
       /* The kernel hears of the network, and of the right time, only when it starts. Everything it
          has is in the ledger, so it is started again when nobody is in the middle of something. */
       uint32_t have = (online() ? 2u : 0u) | POWER_LETTERS; int64_t gap = (int64_t)unix_ms() - (int64_t)now; bool jumped = llabs(gap - clock_gap) > 5000;
@@ -428,11 +435,15 @@ int ui_main(void) {
       struct timespec b; clock_gettime(CLOCK_BOOTTIME, &b); /* counts from the moment Linux started */
       say("HEME picture up: %ux%u cells, scale %d, %lld ms after Linux started", K.cols, K.rows, cell_h / 20, (long long)b.tv_sec * 1000 + b.tv_nsec / 1000000);
       picture_seen = true;
+      if (update_on_trial()) { TRY(kernel_save(&K)); dirty = true; } /* a new version proves itself with a save */
     }
     leaving = leaving || want & WANT_OFF || told_to_go;
     if (want & WANT_SAVE || leaving) { TRY(kernel_save(&K)); dirty = true; }
     int how; bool failed = false;
-    if (writer && waitpid(writer, &how, leaving ? 0 : WNOHANG) == writer) { writer = 0; failed = !WIFEXITED(how) || WEXITSTATUS(how); errno = WIFEXITED(how) ? WEXITSTATUS(how) : EINTR; }
+    if (writer && waitpid(writer, &how, leaving ? 0 : WNOHANG) == writer) {
+      writer = 0; failed = !WIFEXITED(how) || WEXITSTATUS(how); errno = WIFEXITED(how) ? WEXITSTATUS(how) : EINTR;
+      if (!failed && picture_seen && !shut) update_started();
+    }
     if (dirty && !writer && !failed && (now - saved_at > 1000 || leaving)) { saved_at = now; dirty = false; failed = leaving ? !store() : !store_beside(); }
     if (failed) {
       static bool told; dirty = true; saved_at = now + 4000;

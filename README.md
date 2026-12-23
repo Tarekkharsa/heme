@@ -60,7 +60,7 @@ Every other way:
 | Where | How |
 | --- | --- |
 | Browser, phone | open `out/heme.html`, or start `out/heme-hub --lan --page out/heme.html` and open the address it shows |
-| Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static) |
+| Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static). `--updates URL` allows signed updates, which go back by themselves ([updates](docs/DESIGN.md#updates)) |
 | Windows 10 and 11 | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
 | Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
 | iPhone, iPad, Apple Watch, Mac | needs a Mac with Xcode 26 and an Apple ID, a free one is enough ([how](docs/APPLE.md)) |
@@ -128,7 +128,7 @@ The last one puts eleven devices of every kind this computer can hold into one c
 - **Not tried yet:** any real phone, watch, graphics card, Wi-Fi or microphone; a PC of a person; Firefox and Safari; an installation on a real disk.
 - **Not reviewed:** the protocols and Blood's cryptography. A hub can't read your circle, but it can hold messages back.
 - **Not finished:** letters of Devanagari aren't joined.
-- The ledger is sealed on the disk except on bare metal; on a Linux desktop its key lies beside it ([sealed at rest](docs/DESIGN.md#sealed-at-rest)). The images aren't signed for Secure Boot. Blood itself is an early pre-release.
+- The ledger is sealed on the disk except on bare metal; on a Linux desktop its key lies beside it ([sealed at rest](docs/DESIGN.md#sealed-at-rest)). The images aren't signed for Secure Boot. Updates are signed, but there is no release with a key yet. Blood itself is an early pre-release.
 
 ## Thanks
 

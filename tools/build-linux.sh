@@ -13,4 +13,6 @@ mkdir -p out/linux/c
 run() { docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD:$PWD" -w "$PWD" "$image" "$@"; }
 run linux/compile.sh x64
 run linux/compile.sh arm64
+# A release: the maintainer's public key and the version go into the programs before they go into the images.
+if [ -n "${HEME_UPDATE_KEY:-}" ]; then python3 tools/sign.py stamp out/heme-init-x64 out/heme-init-arm64 --public "$HEME_UPDATE_KEY" --version "${HEME_VERSION:?HEME_VERSION is needed with HEME_UPDATE_KEY}"; fi
 for what in ${1:-pc arm64}; do case $what in init) ;; *) run linux/image.sh $what ;; esac; done

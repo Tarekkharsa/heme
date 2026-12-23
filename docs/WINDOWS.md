@@ -77,6 +77,9 @@ Only one Heme runs with one ledger: a second start shows the first.
 
 Web requests carry no cookies, no names and no Windows passwords, and follow no redirects. They use the proxy that is set in Windows.
 
+A new version is a new `.exe`: close Heme, keep the old file beside it under another name, and put the new one in its place.
+If the new one doesn't start well, put the old one back. Heme doesn't look for updates by itself on Windows.
+
 ## What it can't do yet
 
 - **Windows Hello.** Confirming with a fingerprint or face is not used, so other devices see this one as having no screen lock.

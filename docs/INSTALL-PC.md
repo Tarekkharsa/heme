@@ -47,6 +47,9 @@ Stay here for as long as you like. If the screen, the keyboard or the mouse don'
 What you make is not sealed on the stick or the disk yet: whoever has them can read it, the secret of your circle too. The
 Linux-based version can seal it with a password ([INSTALL-LINUX](INSTALL-LINUX.md#settings)).
 
+This version doesn't update itself yet. A new one is a new stick, or the new files copied over `\EFI\heme` by hand; keep
+the old ones beside them to go back.
+
 ## 4. Put it on the computer
 
 Start from the stick again and press **F12** or **Insert** within two seconds after Heme appears. On a Mac, hold Fn as well.

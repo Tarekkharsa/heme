@@ -78,6 +78,8 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
 - If that key is lost (the system was reset without removing Heme, for example), Heme says so and writes nothing over the file. "Start over
   here" keeps it beside as `ledger.locked-…` and begins anew; join your circle from another device to get everything back.
 - A damaged ledger is kept beside the new one as `ledger.damaged`.
+- A new version is a new APK signed with the same key: Android replaces the app whole and keeps its files, and refuses an APK
+  signed with another key. Heme doesn't look for updates by itself here, and nothing goes back by itself.
 - While hidden, Heme leaves the hub and does nothing at all. It catches up when it is seen again. In sight, it sleeps as long as the kernel says nothing will happen.
 
 ## Inside

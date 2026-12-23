@@ -83,6 +83,8 @@ object to an app that makes programs from words (rule 2.5.2), although Heme only
   it. That stops a copied file, a Time Machine disk and other users, not a program running as you. A copy of the app built without
   a team may not use the Keychain; then the ledger stays as before. If the key is gone, Heme says so, writes nothing, and offers
   "Start over here", which keeps the locked file beside as `ledger.locked-…`. Join your circle from another device to get everything back.
+- **Updates** come the way Apple allows: the App Store, TestFlight, or building again with Xcode. Apple checks the signature,
+  and nothing goes back by itself. Heme doesn't look for updates by itself here.
 - **Web requests** go to https addresses only, apart from devices at home. Apple's systems insist on that.
 - **Hubs** at home are reached over the raw framing (`docs/DESIGN.md`, "The hub"), and one invited to with `https://` over a WebSocket with TLS.
 

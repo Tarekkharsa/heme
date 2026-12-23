@@ -24,6 +24,9 @@ RUN set -e; \
     done; \
   done; \
   chmod -R a+rX /opt
+# An update starts the new version directly, and Alpine's kernel has only the older kexec, which needs this program.
+# A layer of its own, so that the one above, with its pinned kernel, stays as it was built.
+RUN for arch in x86_64 aarch64; do apk add --root /opt/$arch/user --arch $arch --no-scripts --no-cache kexec-tools; done; chmod -R a+rX /opt
 # Who made each firmware file and what its licence is.
 ADD --checksum=sha256:93a059ebbd333245a587778663c17d3df09421da30ae6b3e2d18ac2741f506c0 --chmod=644 \
   https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20260519/WHENCE /opt/WHENCE

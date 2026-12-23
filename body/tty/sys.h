@@ -10,9 +10,12 @@ static inline long sys6(long n, long a, long b, long c, long d, long e, long f) 
   __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
   return r;
 }
+enum { S_unlinkat = 263, S_linkat = 265, S_readlinkat = 267, S_fchmodat = 268, S_renameat2 = 316 }; /* for updates */
 #define ARCH "x86-64"
+#define FILE_ARCH "x64"
 #else
 enum { S_fcntl = 25, S_dup3 = 24, S_ioctl = 29, S_flock = 32, S_mkdirat = 34, S_faccessat = 48, S_openat = 56, S_close = 57, S_pipe2 = 59, S_read = 63, S_write = 64, S_ppoll = 73, S_signalfd = 74, S_fsync = 82, S_exit = 93, S_clock = 113, S_kill = 129, S_sigaction = 134, S_sigprocmask = 135, S_sigtimedwait = 137, S_setpriority = 140, S_setsid = 157, S_prctl = 167, S_socket = 198, S_connect = 203, S_setsockopt = 208, S_getsockopt = 209, S_munmap = 215, S_clone = 220, S_execve = 221, S_mmap = 222, S_wait4 = 260, S_renameat = 276, S_getrandom = 278 };
+enum { S_unlinkat = 35, S_linkat = 37, S_fchmodat = 53, S_readlinkat = 78, S_renameat2 = 276 }; /* for updates */
 #if defined(__aarch64__)
 static inline long sys6(long n, long a, long b, long c, long d, long e, long f) {
   register long x8 __asm__("x8") = n, x0 __asm__("x0") = a, x1 __asm__("x1") = b, x2 __asm__("x2") = c, x3 __asm__("x3") = d, x4 __asm__("x4") = e, x5 __asm__("x5") = f;
@@ -20,6 +23,7 @@ static inline long sys6(long n, long a, long b, long c, long d, long e, long f) 
   return x0;
 }
 #define ARCH "arm64"
+#define FILE_ARCH "arm64"
 #else
 static inline long sys6(long n, long a, long b, long c, long d, long e, long f) {
   register long a7 __asm__("a7") = n, a0 __asm__("a0") = a, a1 __asm__("a1") = b, a2 __asm__("a2") = c, a3 __asm__("a3") = d, a4 __asm__("a4") = e, a5 __asm__("a5") = f;
@@ -27,6 +31,7 @@ static inline long sys6(long n, long a, long b, long c, long d, long e, long f) 
   return a0;
 }
 #define ARCH "riscv64"
+#define FILE_ARCH "riscv64"
 #endif
 #endif
 #define SYS(n, a, b, c, d) sys6(S_##n, (long)(a), (long)(b), (long)(c), (long)(d), 0, 0)
@@ -66,6 +71,7 @@ extern const char* model_command;
 const char* companion_thinks(const char* program);
 enum { EARS, VOICE, HANDS, MIC, SPEAKER, BRING, WEB, PROGRAMS };
 bool net_find(const char* command); /* false when there is no such program */
+bool find_program(const char* name, char* path, size_t cap);
 /* Splits a command into words, or with `kind` takes all of it as a path and adds that word. */
 bool program_set(int which, const char* command, const char* kind);
 bool program_known(int which);
@@ -86,4 +92,12 @@ void link_send(uint64_t now);
 int link_poll(poll_t* p);
 void link_pump(uint64_t now);
 void link_drop(void);
+
+/* update.c: signed updates that go back by themselves, see docs/DESIGN.md "Updates". */
+enum { UPDATE_USUAL, UPDATE_NOW, UPDATE_BACK };
+/* Before the ledger is opened. Returns when this program is to go on; quits when the new one ran. */
+void update_first(char** argv, const char* ledger, const char* allow, int mode, const uint32_t* tio);
+extern int update_trial; /* the new program's line to the old one, until it has started well */
+void update_started(void);
+const char* update_version(void);
 #endif

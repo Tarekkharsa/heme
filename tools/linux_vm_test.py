@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boots the Linux images in QEMU and uses them as a person would.
-linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, arm64 or pi
+linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, arm64 or pi
 arm64 and pi start themselves again in the build container, which has QEMU for ARM; the others use KVM.
 Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
 Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
@@ -283,6 +283,119 @@ def locked(name, out):
         check("and asks for a new password for a new start", m.wait("HEME asks: Choose a password", 30))
     finally: m.stop()
 
+def newc(data):
+    """The entries of a cpio archive as the initramfs has them: (name, header, body)."""
+    at, out = 0, []
+    while at < len(data):
+        h = data[at:at + 110]; f = [int(h[6 + 8 * i:14 + 8 * i], 16) for i in range(13)]
+        name = data[at + 110:at + 110 + f[11] - 1].decode(); at = at + 110 + f[11] + 3 & ~3
+        body = data[at:at + f[6]]; at = at + f[6] + 3 & ~3
+        out.append((name, f, body))
+        if name == "TRAILER!!!": break
+    return out
+def with_init(packed, init):
+    """The same first image with another heme-init in it."""
+    data = subprocess.run(["zstd", "-d", "-c"], input=packed, capture_output=True, check=True).stdout; out = b""
+    for name, f, body in newc(data):
+        if name in ("init", "./init"): body = init; f[6] = len(body)
+        n = name.encode() + b"\0"; f[11] = len(n)
+        out += (b"070701" + b"".join(b"%08X" % v for v in f) + n).ljust(110 + len(n) + 3 & ~3, b"\0") + body.ljust(len(body) + 3 & ~3, b"\0")
+    return subprocess.run(["zstd", "-q", "-19", "-T0", "-c"], input=out, capture_output=True, check=True).stdout
+
+class Releases:
+    """Where updates come from, on this computer: keys made here, files signed here, every request kept."""
+    def __init__(s, base_initramfs):
+        sys.path.insert(0, HERE); import sign; s.sign = sign
+        s.keys = tempfile.mkdtemp(prefix="heme-keys-"); s.site = tempfile.mkdtemp(prefix="heme-site-"); s.base = base_initramfs; s.asked = []
+        s.key, s.other = f"{s.keys}/key", f"{s.keys}/other"
+        s.public = subprocess.run([sys.executable, f"{HERE}/sign.py", "keygen", s.key], capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run([sys.executable, f"{HERE}/sign.py", "keygen", s.other], capture_output=True, check=True)
+        import http.server; site, asked = s.site, s.asked
+        class Site(http.server.SimpleHTTPRequestHandler):
+            def __init__(h, *a, **k): super().__init__(*a, directory=site, **k)
+            def do_GET(h): asked.append((h.path, dict(h.headers))); super().do_GET()
+            def log_message(h, *a): pass
+        s.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site); s.port = s.server.server_port
+        threading.Thread(target=s.server.serve_forever, daemon=True).start()
+    def init(s, version):
+        path = f"{s.keys}/init-{version}"; shutil.copy(f"{ROOT}/out/heme-init-x64", path); s.sign.stamp(path, s.public, version); return open(path, "rb").read()
+    def initramfs(s, version, init=None): return with_init(s.base, init or s.init(version))
+    def offer(s, version, fat, initramfs, key=None, spoil=False):
+        """Puts a release on the server, and gives its manifest."""
+        names = []
+        for name, data in (("vmlinuz", fat("mtype", "::/heme/vmlinuz")), ("initramfs", initramfs), ("extra-pc.sqfs", fat("mtype", "::/heme/extra-pc.sqfs"))):
+            open(f"{s.site}/{name}", "wb").write(data); names.append(f"{s.site}/{name}")
+        text = s.sign.manifest(key or s.key, version, "heme-image-pc", names)
+        if spoil: b = bytearray(open(names[1], "rb").read()); b[-1] ^= 1; open(names[1], "wb").write(b)
+        open(f"{s.site}/heme-image-pc.manifest", "w").write(text); return text.encode()
+    def stop(s): s.server.shutdown(); shutil.rmtree(s.keys, ignore_errors=True); shutil.rmtree(s.site, ignore_errors=True)
+
+def update(name, out):
+    """Signed updates of an installed PC: asked, fetched into the second place, tried, kept or undone by themselves."""
+    m = Machine("bios", out, "console=ttyS0", touch=False)
+    def put(name, data):
+        """A file on the data partition, as an earlier start would have left it."""
+        table = open(m.disk, "rb").read(512)[446:510]; first, count = struct.unpack("<II", table[24:32]); part = f"{m.tmp}/part"
+        with open(m.disk, "rb") as d, open(part, "wb") as o: d.seek(first * 512); o.write(d.read(count * 512))
+        open(f"{m.tmp}/put", "wb").write(data); open(f"{m.tmp}/cmds", "w").write(f"rm /{name}\nwrite {m.tmp}/put /{name}\n")
+        subprocess.run(["debugfs", "-w", "-f", f"{m.tmp}/cmds", part], capture_output=True, check=True)
+        with open(m.disk, "r+b") as d: d.seek(first * 512); d.write(open(part, "rb").read())
+    def put_fat(path, data): open(f"{m.tmp}/f", "wb").write(data); m.fat("mcopy", "-o", f"{m.tmp}/f", path)
+    r = Releases(m.fat("mtype", "::/heme/initramfs"))
+    try:
+        put_fat("::/heme/initramfs", r.initramfs("0.2"))
+        m.start(); check("a stamped image says its version and place", m.wait(r"HEME version 0\.2, place a", 90))
+        m.wait("picture up", 60); time.sleep(5); m.ask("system_powerdown"); m.ended()
+        check("without the setting updates, no request at all", not r.asked, r.asked)
+
+        r.offer("0.3", m.fat, r.initramfs("0.3")); m.setting("updates", f"http://10.0.2.2:{r.port}\n")
+        m.start(); check("allowed: it looks once, and finds 0.3", m.wait(r"HEME update: looked, found version 0\.3", 120))
+        path, headers = r.asked[0] if r.asked else ("", {})
+        check("the request tells nothing of who asks", path == "/heme-image-pc.manifest" and "User-Agent" not in headers, (path, headers))
+        time.sleep(1); m.press("ret"); m.type("write notes/keep.txt remember me\n"); m.settle("update-1-typed"); m.ask("system_powerdown"); m.ended()
+        n = len(r.asked)
+
+        m.start(); check("the next start asks, before Heme starts", m.wait(r"HEME asks: Heme 0\.3 is here; you have 0\.2", 90)); m.settle("update-2-asked")
+        m.press("ret")
+        check("yes: fetched into the second place and started directly", m.wait(r"HEME update: starting version 0\.3 from place b", 180))
+        check("the new one runs on trial", m.wait(r"HEME version 0\.3, place b, on trial", 120))
+        check("it started well, and starts from now on", m.wait(r"HEME update: version 0\.3 started well, and starts from now on", 120))
+        conf = m.fat("mtype", "::/limine.conf").decode()
+        check("the bootloader starts the second place, with the first in the menu", "path: boot():/heme/b/vmlinuz" in conf.split("/Heme from before")[0] and "heme.slot=a" in conf and "console=ttyS0" in conf, conf)
+        time.sleep(2); m.ask("system_powerdown"); m.ended()
+        check("the copy of the ledger is gone", m.files("ledger.before-update")[0] == b"" and m.files("update.trial")[0] == b"")
+        check("only the files were fetched", [p for p, _ in r.asked[n:]] == ["/vmlinuz", "/initramfs", "/extra-pc.sqfs"], r.asked[n:])
+        m.start(); r1 = m.wait(r"HEME version (\S+), place (\w)", 90); r2 = m.wait(r"ledger (\w+), (\d+) bytes", 60)
+        check("it starts again as 0.3 from place b, ledger and all", r1 and r1[1] == "0.3" and r1[2] == "b" and r2 and r2[1] == "restored", (r1 and r1[0], r2 and r2[0]))
+        m.wait("picture up", 60); time.sleep(2); m.ask("system_powerdown"); m.ended()
+
+        # A version whose first image has no program that starts: Linux gives up, and the machine starts again.
+        broken = r.offer("0.4", m.fat, r.initramfs("0.4", init=b"#!/bin/sh\nexit 1\n")); put("update.offer", broken)
+        m.start(); m.wait(r"HEME asks: Heme 0\.4 is here", 90); m.press("ret")
+        check("a broken one is tried", m.wait(r"HEME update: starting version 0\.4 from place a", 180))
+        why = m.ended(120); check("and the machine starts again by itself", why in ("guest-reset", "host-qmp-system-reset", "guest-panic") or why != "still on", why)
+        m.start(); check("the version from before is back by itself", m.wait(r"HEME update: version 0\.4 didn't start well, the one from before is back", 90))
+        check("it still starts from place b", m.wait(r"HEME version 0\.3, place b", 5) or "place b" in m.text())
+        m.wait("picture up", 60); time.sleep(2); m.press("ret"); m.type("cat notes/keep.txt\n"); m.settle("update-3-back"); m.ask("system_powerdown"); m.ended()
+        ledger, clean = m.files(); check("with the ledger as it was", b"remember me" in ledger and clean)
+        check("the bootloader was never told about the broken one", "path: boot():/heme/b/vmlinuz" in m.fat("mtype", "::/limine.conf").decode().split("/Heme from before")[0])
+
+        put("update.offer", r.offer("0.5", m.fat, r.initramfs("0.5"), spoil=True))
+        m.start(); m.wait(r"HEME asks: Heme 0\.5 is here", 90); m.press("ret")
+        check("a file that isn't what was signed: nothing changes", m.wait(r"HEME update: The new Heme could not be fetched whole, or wasn't what was signed", 180))
+        m.wait("picture up", 60); time.sleep(2); m.ask("system_powerdown"); m.ended()
+
+        put("update.offer", r.offer("0.6", m.fat, r.initramfs("0.6"), key=r.other))
+        m.start(); m.wait(r"HEME version", 90); m.wait("picture up", 60)
+        check("signed by another key: not even asked", "Heme 0.6 is here" not in m.text())
+        time.sleep(2); m.ask("system_powerdown"); m.ended()
+
+        put("update.offer", r.offer("0.1", m.fat, r.initramfs("0.1")))
+        m.start(); m.wait("picture up", 90)
+        check("an older one: not asked", "Heme 0.1 is here" not in m.text())
+        time.sleep(2); m.ask("system_powerdown"); m.ended()
+    finally: m.stop(); r.stop()
+
 def guest(name, out):
     m = Machine(name, out)
     try:
@@ -299,5 +412,5 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
         sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
-    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked}.get(name, whole)(name, out)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update}.get(name, whole)(name, out)
     print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

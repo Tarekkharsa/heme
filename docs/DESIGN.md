@@ -283,6 +283,51 @@ A ledger from before is read as it is and sealed at the next save. A ledger that
 over: Heme says, in one sentence, that its key is gone and that starting over here and joining the circle from
 another device brings everything back. Starting over keeps the locked file beside the new one (`ledger.locked-…`).
 
+## Updates
+
+A new version replaces the old one whole, and is believed only when it is signed. Heme looks for one only where the person
+allowed it, at most once a day, never asks "who" in its request (no version, no name, no user agent: every device asks the
+same), never takes one without a yes, and never goes to an older version unless asked.
+
+**The manifest** says the version, the kind of program and each file's size and SHA-256, signed with Ed25519
+(`body/rt/update.h`). The public key is in the program, in a stamp that the build leaves empty: a program without a key
+takes no updates. `tools/sign.py` makes the maintainer's key (never inside the repository), stamps it with the version into
+the built programs (`HEME_UPDATE_KEY` and `HEME_VERSION` for `tools/build-linux.sh`), and signs the manifests. There is no
+update server: a release is a folder of files that any web server can give.
+
+    heme update 1
+    version 0.3
+    kind heme-linux-x64          (heme-linux-arm64, heme-linux-riscv64, heme-image-pc)
+    file heme-linux-x64 14418504 9f86…
+    signature 3a1f…              (of every byte before this line)
+
+**The Linux terminal program** (`body/tty/update.c`): `--updates URL` allows it. Before the ledger is opened, the manifest
+`URL/heme-linux-ARCH.manifest` is read and checked, the person is asked, the file is fetched and checked, and put in place of
+the program in one rename. The old program then starts the new one and waits for a word from it: it comes once the ledger was
+opened, the kernel started, the screen drawn and a save done. Then the old one is kept as `PROGRAM.old` (`--go-back` swaps the
+two). Without that word in 90 seconds, or when the new one ends first, the old program and the ledger as it was are put back,
+the person is told, and the old one goes on. A version that went back, or that the person said no to, is asked about again
+only with `--update`.
+
+**The Linux image on a PC** (`body/linux/update.c`): the setting `updates` allows it. HEME-BOOT has two places, `heme/` and
+`heme/b/`, and the one that runs is never written. A newer version is kept and asked about at the next start; on yes its files
+go into the other place, are checked, the ledger is copied, and Linux hands over to it directly (kexec) with `heme.trial`. Only
+when it has started well, as above, does it write `limine.conf` so that its place starts, with the other as "Heme from before"
+in the menu. If it doesn't within three minutes (not counting while it asks for a password), PID 1 restarts the machine; a
+panic does the same. The bootloader still starts the old place, which finds the copy of the ledger, puts it back and says so.
+
+| Device | Updates |
+| --- | --- |
+| Linux terminal | signed, swapped whole, back by itself, as above |
+| Linux image, PC | signed, two places, tried with kexec, back by itself |
+| Linux image, ARM and Raspberry Pi | not yet. ARM would need kexec with its EFI kernel, a Pi the firmware's `tryboot` |
+| Bare metal (UEFI) | not yet. It would need two files in `\EFI\heme` and a boot entry that counts its tries |
+| Android | the system's own: a new APK with the same signing key replaces the app whole, and Android refuses one with another key. It can't go back by itself |
+| iPhone, iPad, Watch, Mac | the App Store or TestFlight, or Xcode again. Apple signs, and nothing goes back by itself |
+| Windows | a new `.exe` in place of the old one, by hand. Windows has no way to swap a running program; the old file can be kept beside it |
+| A browser | the page is kept, and a new one is a question with both hashes ([the page is the weak spot](ANYWHERE.md#the-page-is-the-weak-spot)) |
+| The desktop session | built from source; the packages of its Linux update the rest |
+
 ## Rest
 
 A computer that is woken sixty times a second never sleeps deeply, and that empties its battery while nobody does anything. So after each
