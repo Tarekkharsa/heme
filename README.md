@@ -70,9 +70,9 @@ A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.
 ## Read more
 
 [Widgets](docs/WIDGETS.md) · [Circle](docs/CIRCLE.md) · [Voice](docs/VOICE.md) · [Hands](docs/HANDS.md) · [Sharing](docs/SHARING.md) · [Moving in](docs/MOVING.md) ·
-[Bringing your files](docs/BRING.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
+[Bringing your files](docs/BRING.md) · [A lent browser](docs/WEB.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
 
-`core/` is the kernel, `body/` the part for each machine, `hub/` and `hub-cloud/` pass messages, `companion/` and `bring/` help on a
+`core/` is the kernel, `body/` the part for each machine, `hub/` and `hub-cloud/` pass messages, `companion/`, `bring/` and `browse/` help on a
 computer with another system, `linux/` makes a full system on Linux's drivers, `tools/` builds and tests.
 
 ## Build and test
@@ -87,6 +87,8 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     python3 tools/circle_test.py
     python3 tools/call_test.py
     node tools/call_web_test.mjs
+    node tools/lent_web_test.mjs
+    python3 tools/lent_circle_test.py
     node tools/world_test.mjs
 
 ## What is tested, and what isn't

@@ -136,6 +136,9 @@ A hostile member of the circle can hold these messages back, or send `key` to ma
 looks, when, and how much. It can't look itself, read a name or a file, change an answer, or play an old question again.
 Unlike with deeds, one key serves many questions: somebody who takes it out of a running device can read what was sent with it.
 
+The browser of a computer (`docs/WEB.md`) is lent the same way: the deed is `open-web`, the kind `web`, and its key is its own. It isn't only
+reading, but it reaches the internet and nothing at home, so any level is enough there too.
+
 ## Limits
 
 | | |

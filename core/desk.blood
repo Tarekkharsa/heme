@@ -22,7 +22,7 @@ pub struct Win {
 pub struct Named { name: str, leash: Leash }
 
 @derive(Copy, Eq)
-pub enum Over { None, Launcher, Help, Rewind, Circle, Menu, Card, Settle }
+pub enum Over { None, Launcher, Help, Rewind, Circle, Menu, Card, Settle, Web }
 
 /// What a yes on a card does.
 pub enum CardYes { Join { invitation: str } }
@@ -72,6 +72,8 @@ pub struct Desk {
     /// This device's battery as in `Peer`.
     battery: u32
     log: Log
+    /// A page of the web in a pane, and the browser this device lends.
+    web: Web
 }
 
 pub struct NetAsk { id: u32, url: str }
@@ -89,7 +91,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], guests: Guests.new(), settle: Settle.new(), awake: 0, used_at: 0, battery: 0, log: Log.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -415,7 +417,7 @@ pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
         return
     }
     if d.over != .None {
-        if d.over == .Settle { d.settle_over(code, mods) } else { d.over_key(code) }
+        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else { d.over_key(code) }
         return
     }
     if cmd {
@@ -570,7 +572,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
             }
         }
         .Launcher => d.launcher_key(code)
-        .Card | .Settle => {}
+        .Card | .Settle | .Web => {}
         .Rewind => {
             let n = d.store.count()
             let back = d.oldest_pick()
@@ -617,6 +619,7 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
     ]
     for (n, h, r) in fixed { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     for (n, h, r) in settle_choices() { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    d.web_choices(q, mut out)
     for i in 0..THEMES {
         let n = "theme ${theme_name(i)}"
         if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
@@ -670,6 +673,7 @@ pub fn Desk.action(mut d: Desk, run: str) {
     else if run.starts_with("start ") { d.start_program(rest(run, 1)) }
     else if run.starts_with("guest ") { d.guest_show("guest:${rest(run, 1)}") }
     else if d.settle_action(run) {}
+    else if d.web_action(run) {}
     else if run.starts_with("put ") { d.put_on(rest(run, 1)) }
     else if run.starts_with("say ") { d.submit(rest(run, 1)) }
     else if run.starts_with("make ") { d.make(rest(run, 1), "") }
@@ -1003,6 +1007,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.far_seed()
     d.far_tick()
     d.settle_tick()
+    d.web_tick()
     let out: u32 = 0
     let second = d.shows_seconds() && time / 1000 != turned / 1000
     if d.stale || second || time / 60_000 != turned / 60_000 || now >= d.drawn_at + d.frame_gap() {
@@ -1046,6 +1051,11 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     if d.over == .Settle {
         d.glass.press = .None
         d.settle_point(kind, x, y)
+        return
+    }
+    if d.over == .Web {
+        d.glass.press = .None
+        d.web_point(kind, x, y)
         return
     }
     if kind == 0 {

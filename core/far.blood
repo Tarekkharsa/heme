@@ -5,14 +5,14 @@
 namespace heme
 
 @derive(Copy, Eq)
-pub enum PanelKind { Knock, Digits, Card, Mine, Code }
+pub enum PanelKind { Knock, Digits, Card, Mine, Code, Web }
 
 /// A question only the person at this device can answer. Nothing else on the screen works meanwhile.
 /// Code asks nothing: it shows what a camera reads, which `name` holds, and `text` in words.
 pub struct Panel { kind: PanelKind, who: str, name: str, id: u64, text: str, at: u64, skip: u64, deed: Option<Deed> }
 
 @derive(Copy, Eq)
-enum FarWork { Ears, Voice, CallEars, CallVoice, Offers, Do, Mine, Needs, GuestNeeds, Finds, Bring, Shelf, Shelves }
+enum FarWork { Ears, Voice, CallEars, CallVoice, Offers, Do, Mine, Needs, GuestNeeds, Finds, Bring, Shelf, Shelves, Web, WebWatch }
 
 /// A helper program at work. `peer` and `ask` say whom to answer; without a peer it is for here.
 /// `begun` once the body has it.
@@ -83,7 +83,8 @@ fn Desk.far_job(mut d: Desk, work: FarWork, kind: str, move body: Vec<u8>, peer:
     let id = d.far.next
     d.far.next += 1
     d.far.jobs.push(FarJob { id, work, peer: peer.clone(), ask, deed, text: text.clone(), until: d.now + FAR_JOB_AGE, begun: false })
-    d.step_begins("job $id", "helper", "does", [("what", log_word(kind)), ("bytes", log_num(body.len()))])
+    // Waiting for a page to change isn't worth a line.
+    if work != .WebWatch { d.step_begins("job $id", "helper", "does", [("what", log_word(kind)), ("bytes", log_num(body.len()))]) }
     d.far.out.push(FarOut { id, kind: kind.clone(), body: move body })
 }
 
@@ -96,7 +97,7 @@ fn far_bytes(s: str) -> Vec<u8> {
 /// Work done for other devices that hasn't ended.
 fn Desk.far_lent(d: Desk) -> u64 {
     let n: u64 = 0
-    for j in d.far.jobs { if j.ask != 0 { n += 1 } }
+    for j in d.far.jobs { if j.ask != 0 && !(j.work is .Web | .WebWatch) { n += 1 } }
     n
 }
 
@@ -109,11 +110,12 @@ fn Desk.far_end_job(mut d: Desk, id: u64) {
     if d.far.out.len() == had { d.far.out.push(FarOut { id, kind: "stop", body: [] }) }
 }
 
-/// Which job may go to the body now: a stop at once, anything else while fewer than three run.
+/// Which job may go to the body now: a stop at once, anything else while fewer than three run. One that
+/// only waits for a page to change isn't work.
 fn Desk.far_due(d: Desk) -> Option<u64> {
     for i in 0..d.far.out.len() { if d.far.out[i].kind == "stop" { return .Some(i) } }
     let n: u64 = 0
-    for j in d.far.jobs { if j.begun { n += 1 } }
+    for j in d.far.jobs { if j.begun && j.work != .WebWatch { n += 1 } }
     if d.far.out.len() > 0 && n < FAR_AT_WORK { .Some(0) } else { .None }
 }
 
@@ -133,6 +135,12 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
     for i in 0..d.far.jobs.len() { if d.far.jobs[i].id == id { at = .Some(i) } }
     let .Some(i) = at else { return }
     let j = d.far.jobs.remove(i) catch { std.NotFound { .. } => return }
+    // Most of these say that nothing changed, and then nothing is drawn.
+    if j.work is .Web | .WebWatch {
+        d.step_ends("job $id", status != 0, [("bytes", log_num(body.len()))])
+        d.web_done(j, status != 0, std.text.from_utf8_lossy(body))
+        return
+    }
     d.stale = true
     let ok = status != 0
     d.step_ends("job $id", ok, [("bytes", log_num(body.len()))])
@@ -167,6 +175,7 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
         .Bring => d.settle_carried(ok, text)
         .Shelf => d.shelf_done(j.deed, ok, text)
         .Shelves => d.shelf_counted(ok, text)
+        .Web | .WebWatch => {}
     }
 }
 
@@ -176,6 +185,7 @@ fn Desk.far_offers(mut d: Desk, lines: str) {
     let all = lines.clone()
     if d.powers & FAR_HANDS != 0 { all.push("\n{\"name\":\"needs\",\"risk\":\"look\",\"about\":\"Says what is waiting for the person\",\"args\":[]}") }
     if d.powers & SETTLE_LOOK != 0 { all.push("\n{\"name\":\"$SHELF_DEED\",\"risk\":\"look\",\"about\":\"Lets a device look into the folders shared here\",\"args\":[]}") }
+    if d.powers & WEB_LEND != 0 { all.push("\n{\"name\":\"$WEB_DEED\",\"risk\":\"look\",\"about\":\"Lets a device open web pages with the browser here\",\"args\":[]}") }
     d.far.hands.set_offers(all)
 }
 
@@ -467,6 +477,7 @@ pub fn Desk.stop_all(mut d: Desk) {
     for j in d.far.jobs { if j.work is .Mine | .Finds | .Bring | .Shelf { mine.push(j.id) } }
     for id in mine { d.far_end_job(id) }
     d.settle_stop()
+    d.web_halt()
     d.far.panels = []
     d.far.unlocking = false
     d.far.voice.answered("Stopped.", d.now)
@@ -510,6 +521,10 @@ pub fn Desk.far_asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) ->
         d.shelf_asked(from_, id, text)
         return true
     }
+    if kind == "web" {
+        d.web_asked(from_, id, text)
+        return true
+    }
     let why = if kind == "hear" { d.far_hear(from_, id, text) } else if kind == "say" { d.far_say(from_, id, text) } else { return false }
     if why != "" { d.link.answer(from_, id, 0, why) }
     true
@@ -517,7 +532,7 @@ pub fn Desk.far_asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) ->
 
 /// An answer to one of our questions. Answers whether it was ours.
 pub fn Desk.far_answered(mut d: Desk, id: u64, status: u32, text: str) -> bool {
-    if d.shelf_answered(id, status, text) { return true }
+    if d.shelf_answered(id, status, text) || d.web_answered(id, status, text) { return true }
     let at: Option<u64> = .None
     for i in 0..d.far.asks.len() { if d.far.asks[i].id == id { at = .Some(i) } }
     let .Some(i) = at else { return false }
@@ -569,6 +584,7 @@ fn Desk.far_events(mut d: Desk) {
                 // A quote inside an argument is always escaped, so only the name itself can match.
                 if json.contains("\"name\":\"needs\"") { d.far_job(.GuestNeeds, "needs", [], "", 0, id, "") }
                 else if json.contains("\"name\":\"$SHELF_DEED\"") { d.shelf_give(from_, id) }
+                else if json.contains("\"name\":\"$WEB_DEED\"") { d.web_give(from_, id) }
                 else { d.far_job(.Do, "do", far_bytes(json), "", 0, id, "") }
             }
             .Say { text, bad } => {
@@ -580,6 +596,7 @@ fn Desk.far_events(mut d: Desk) {
                 d.step_ends("deed $to $name", ok, [])
                 if name == "needs" { d.far_needs_in(to, if ok { text.clone() } else { "" }) }
                 else if name == SHELF_DEED { d.shelf_got(to, ok, text) }
+                else if name == WEB_DEED { d.web_got(to, ok, text) }
                 else { d.far_result(ok, text) }
             }
         }
@@ -690,6 +707,7 @@ fn Desk.far_open(d: Desk, p: Panel) -> bool {
         .Card => { for x in d.far.hands.wants { if x.id == p.id && x.stage == .Card { return true } } }
         .Mine => return less(d.now, p.at) < 120_000
         .Code => return less(d.now, p.at) < CODE_AGE
+        .Web => return d.web_asking(p.id)
     }
     false
 }
@@ -728,6 +746,7 @@ fn Desk.panel_words(d: Desk, w: u64) -> (str, Vec<str>, Vec<(u32, str)>) {
             for l in p.text.lines() { far_add(mut rows, w, own_line(l)) }
             return ("scan this", move rows, [('n', "n close")])
         }
+        .Web => return ("may it?", d.web_panel(w), [('y', if d.far.unlocking { "…" } else { "y yes, once" }), ('n', "n no")])
         _ => {
             far_add(mut rows, w, "Exactly this, on")
             far_add(mut rows, w, own_line(p.name))
@@ -814,7 +833,7 @@ pub fn Desk.panel_key(mut d: Desk, code: u32) {
             else { return }
         }
         .Digits => { if no { d.far.hands.refuse(p.who) } else if yes { d.far.hands.allow(p.who, .None, d.now) } else { return } }
-        .Card | .Mine => {
+        .Card | .Mine | .Web => {
             if no { d.panel_no() }
             else if !yes { return }
             else if d.powers & FAR_LOCK != 0 {
@@ -837,12 +856,13 @@ fn Desk.panel_close(mut d: Desk) {
 
 fn Desk.panel_no(mut d: Desk) {
     let p = d.far.panels[0].clone()
-    if p.kind == .Card { d.far.hands.no(p.id, d.now) } else { d.far_result(false, "All right, I leave it.") }
+    if p.kind == .Card { d.far.hands.no(p.id, d.now) } else if p.kind == .Web { d.web_no() } else { d.far_result(false, "All right, I leave it.") }
 }
 
 fn Desk.panel_yes(mut d: Desk) {
     let p = d.far.panels[0].clone()
     if p.kind == .Card { d.far.hands.yes(p.id, d.now) }
+    else if p.kind == .Web { d.web_yes() }
     else if p.deed is .Some(deed) { d.far_do(deed) }
 }
 
@@ -851,7 +871,7 @@ pub fn Desk.unlocked(mut d: Desk, ok: bool) {
     if !d.far.unlocking || d.far.panels.len() == 0 { return }
     d.far.unlocking = false
     d.stale = true
-    if !ok || !(d.far.panels[0].kind is .Card | .Mine) { return }
+    if !ok || !(d.far.panels[0].kind is .Card | .Mine | .Web) { return }
     d.panel_yes()
     d.panel_close()
 }
@@ -987,7 +1007,7 @@ pub fn Desk.hands_shell(mut d: Desk, c: str, a: str, b: str, mut out: Vec<Line>)
         return
     }
     if a == "on" {
-        if d.powers & (FAR_HANDS | SETTLE_LOOK) == 0 { put(mut out, 4, "this device has no helper that could do anything. Start Heme with --companion PATH") }
+        if d.powers & (FAR_HANDS | SETTLE_LOOK | WEB_LEND) == 0 { put(mut out, 4, "this device has no helper that could do anything. Start Heme with --companion PATH") }
         else {
             d.far.hands.turn(true)
             put(mut out, 3, "your devices may ask to use this computer. On the phone type: use ${d.link.name}")

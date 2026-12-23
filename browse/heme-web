@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+// Lends this computer's Chrome to Heme: a browser of its own without a window, never the person's.
+// docs/WEB.md says what it answers.
+import { No, allow, allowed } from './own.mjs';
+
+const [what, ...rest] = process.argv.slice(2);
+const HELP = `heme-web lends a web browser to your Heme devices. It is an empty one of its own: it knows none of
+your sites, keeps nothing, and can't reach the devices in your home.
+
+  heme-web check              which browser it uses
+  heme-web allow HOST[:PORT]  let it open one host in your home, or on this computer
+  heme-web forbid HOST[:PORT] stop that
+  heme-web allowed            what you let it open
+  heme-web stop               close all pages and end it
+
+Heme itself starts: web.
+`;
+const say = (s, to = process.stdout) => new Promise(r => to.write(s, r));
+process.stdout.on('error', () => process.exit(1));
+process.umask(0o077);
+
+async function main() {
+  if (Number(process.versions.node.split('.')[0]) < 24) throw new No('The lent browser needs Node 24 or newer.');
+  if (what === 'web') {
+    const { hand } = await import('./keeper.mjs'), parts = [];
+    let n = 0;
+    for await (const d of process.stdin) { parts.push(d); if ((n += d.length) > 16384) throw new No('That question is too long.'); }
+    await say(await hand(Buffer.concat(parts).toString()) + '\n');
+    return 0;
+  }
+  if (what === 'serve') { const { keep } = await import('./keeper.mjs'); await keep(); return 0; }
+  if (what === 'stop') { const { hand } = await import('./keeper.mjs'); await hand('{"do":"end"}', false); await say('The lent browser is closed.\n'); return 0; }
+  if (what === 'check') { const { findChrome } = await import('./chrome.mjs'), at = findChrome(); if (!at) throw new No('There is no Chrome, Chromium or Edge on this computer.'); await say(`It uses ${at}, with an empty profile of its own.\n`); return 0; }
+  if (what === 'allow' && rest[0]) { await say(`Your devices can now open ${allow(rest[0], true)} through this computer.\n`); return 0; }
+  if (what === 'forbid' && rest[0]) { await say(`${allow(rest[0], false)} is closed again.\n`); return 0; }
+  if (what === 'allowed') { await say(allowed().map(x => x + '\n').join('') || 'Nothing in your home. Only the open internet.\n'); return 0; }
+  await say(HELP, what === undefined || what === '--help' ? process.stdout : process.stderr);
+  return what === undefined || what === '--help' ? 0 : 2;
+}
+try { process.exitCode = await main(); } catch (e) {
+  if (!(e instanceof No)) console.error(e);
+  const why = e instanceof No ? e.message : 'The lent browser had a problem on this computer.';
+  await say(what === 'web' ? JSON.stringify({ why, gone: e.gone }) + '\n' : why + '\n');
+  process.exitCode = 1;
+}
+process.exit();

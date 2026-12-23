@@ -250,7 +250,7 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 | `heme_unlocked(h, ok)` | the person proved to the device that it is them (fingerprint or screen lock); asked for by tick bit UNLOCK (1024) |
 
 Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock,
-256 guests, 512 can look at an old system.
+256 guests, 512 can look at an old system, 1024 lends a web browser.
 
 Helper programs (the terminal body starts them, each without a shell):
 
@@ -264,9 +264,11 @@ Helper programs (the terminal body starts them, each without a shell):
 | `finds` | nothing | one JSON record per line, see "Moving in". 25 s |
 | `bring` | one JSON record `{"kind","id"}` | one JSON record per line: `{"path","text"}`. 40 s |
 | `shelf` | one JSON record, the question | one JSON record. 20 s. When it refuses, its stdout `{"why"}` is the reason, not its stderr |
+| `web` | one JSON record, a step | one JSON record, the page as cells. 130 s, because a step may wait for a change. Refusals as with `shelf`. `docs/WEB.md` |
 
 `finds`, `bring` and `shelf` are one program of its own (`--bring PATH` in the terminal body, power bit 512), so a computer can lend
 its folders without lending its hands.
+`web` is another (`--web PATH`, power bit 1024). Its waiting questions aren't counted among the jobs that may run at the same time.
 
 ### Calls
 
@@ -285,7 +287,7 @@ be able to record and play at the same time.
 - **Files:** `core/call_ear.blood` finds sentences, `core/call.blood` is the conversation, `core/call_draw.blood` its picture.
 
 Between devices all of this travels as `Link.ask` with kinds `hear` (`ID SEQ LAST\n` + base64), `say`, `hands`, `needs`.
-`shelf` is sealed as well, with a key from hands: `docs/HANDS.md`.
+`shelf` and `web` are sealed as well, each with a key of its own from hands: `docs/HANDS.md`.
 
 ## Hands
 
