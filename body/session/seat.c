@@ -120,8 +120,8 @@ static void paste(bool primary) {
   paste_event = wl_event_loop_add_fd(loop, paste_fd, WL_EVENT_READABLE, paste_more, 0);
 }
 
-static uint64_t super_at; static bool super_alone;
-static void touched(void) { last_input = clock_ms(CLOCK_MONOTONIC); }
+static uint64_t super_at; static bool super_alone; static uint32_t talk_key; /* held down to talk, or 0 */
+static void touched(void) { last_input = clock_ms(CLOCK_MONOTONIC); woke(); }
 static void on_key(struct wl_listener* l, void* data) {
   keyboard_t* kb = wl_container_of(l, kb, key); struct wlr_keyboard* k = kb->k; const struct wlr_keyboard_key_event* e = data;
   uint32_t mods = wlr_keyboard_get_modifiers(k), key = e->keycode + 8; bool down = e->state == WL_KEYBOARD_KEY_STATE_PRESSED;
@@ -141,6 +141,7 @@ static void on_key(struct wl_listener* l, void* data) {
     if (down) session_console(sym - XKB_KEY_XF86Switch_VT_1 + 1); return;
   }
   if (!down) {
+    if (talk_key && e->keycode == talk_key) { talk_key = 0; to_kernel(K_TALKED, 0); return; }
     for (uint32_t i = 0; i < given_count; i++) if (given[i] == e->keycode) { given[i] = given[--given_count]; wlr_seat_set_keyboard(seat, k); wlr_seat_keyboard_notify_key(seat, e->time_msec, e->keycode, e->state); return; }
     if (e->keycode == repeat_key) repeat_stop();
     return;
@@ -165,6 +166,7 @@ static void on_key(struct wl_listener* l, void* data) {
     m = 0;
   }
   if (!code) return;
+  if (code == K_F0 + 9 && helper_known(H_MIC)) { talk_key = e->keycode; repeat_stop(); to_kernel(code, m); return; } /* the talk button: down and up, and never again by itself */
   if ((m == M_CTRL && code == 'v') || (m == M_SHIFT && sym == XKB_KEY_Insert)) { paste(false); return; }
   repeat_code = code; repeat_mods = m; repeat_key = e->keycode; wl_event_source_timer_update(repeater, 400);
   to_kernel(code, m);
@@ -359,6 +361,7 @@ static bool typing_map(void) {
 }
 static void hands_off(void) { if (real_keyboard) { struct wlr_keyboard_modifiers m = for_guests(real_keyboard); wlr_seat_set_keyboard(seat, real_keyboard); wlr_seat_keyboard_notify_modifiers(seat, &m); } }
 static void typing_end(bool good, const char* say) { uint32_t job = typing.job; free(typing.text); memset(&typing, 0, sizeof typing); hands_off(); if (job) job_answer(job, good, say); }
+void seat_type_stop(uint32_t job) { if (typing.text && typing.job == job) { typing.job = 0; typing_end(false, ""); } }
 bool seat_type(const char* text, uint32_t job) {
   size_t n = strlen(text); struct wlr_surface* to = guest_keys();
   if (typing.text || !to || !(typing.text = calloc(n + 1, 4))) return false;
@@ -426,6 +429,7 @@ const char* seat_chord(const char* keys, bool any) {
   return 0;
 }
 
+bool seat_busy(void) { return typing.text || paste_fd >= 0; }
 void seat_pump(uint64_t now) { typing_pump(now); if (paste_fd >= 0 && now > paste_until) paste_end(); }
 void seat_reset(void) { pressing = false; finger = -1; repeat_stop(); paste_end(); if (typing.text) { typing.job = 0; typing_end(false, ""); } }
 void seat_setup(bool alt_is_super) {

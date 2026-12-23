@@ -1,6 +1,10 @@
 /* The desktop body: a Wayland compositor whose window manager is the kernel. This file has the
    start, the screens, the ledger and the round that keeps the kernel going. */
 #include "session.h"
+#include "battery.h"
+#include "strain.h"
+#include <poll.h>
+#include <sys/epoll.h>
 #include <drm_fourcc.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -381,14 +385,47 @@ bool picture_save(struct wlr_buffer* buffer, int w, int h, const char* path) {
 
 /* One round: whatever came in has been handed over, now the kernel's turn. */
 static uint64_t t0, ticked;
+static size_t slurp(const char* path, void* to, size_t cap) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC); if (fd < 0) return 0;
+  ssize_t n = read(fd, to, cap); close(fd); return n > 0 ? (size_t)n : 0;
+}
+static uint32_t rest;
+void woke(void) { uint64_t now = clock_ms(CLOCK_MONOTONIC) - t0; if (now > ticked) ok(kernel_now(&K, now)); }
+
+/* The hub's connection changes and isn't part of the event loop, so it waits in a set of its own,
+   which is. */
+static int others = -1;
+static int nothing(int fd, uint32_t mask, void* data) { (void)fd; (void)mask; (void)data; return 0; }
+void wait_for(int fd, unsigned events) {
+  if (others < 0 && ((others = epoll_create1(EPOLL_CLOEXEC)) < 0 || !wl_event_loop_add_fd(loop, others, WL_EVENT_READABLE, nothing, 0))) return;
+  struct epoll_event e = {.events = events, .data.fd = fd};
+  if (epoll_ctl(others, EPOLL_CTL_MOD, fd, &e) && errno == ENOENT) epoll_ctl(others, EPOLL_CTL_ADD, fd, &e);
+}
+/* How long the desktop may sleep. What Heme waits for by itself is looked at once a second, and
+   what other programs do ten times a second. */
+static int sleep_ms(void) {
+  uint64_t now = clock_ms(CLOCK_MONOTONIC); struct pollfd p[4]; int n = link_poll(p), soon = link_rest(now);
+  for (int i = 0; i < n; i++) wait_for(p[i].fd, (p[i].events & POLLIN ? EPOLLIN : 0) | (p[i].events & POLLOUT ? EPOLLOUT : 0));
+  if (hurry) return 0;
+  int ms = rest > 1000 ? 1000 : (int)rest;
+  if (soon >= 0 && soon < ms) ms = soon;
+  if (guests_count() && ms > 100) ms = 100;
+  if ((helpers_busy() || seat_busy() || others < 0) && ms > 16) ms = 16;
+  return session && !session->active && ms < 100 ? 100 : ms;
+}
+
 static void round_once(void) {
   uint64_t now = clock_ms(CLOCK_MONOTONIC); static uint64_t last;
   helpers_pump(now); link_pump(now); seat_pump(now); hands_pump(now); programs_watch(now); guests_watch(now); blank(now);
 #ifdef HEME_TEST
   probe_pump(now);
 #endif
-  if (!hurry && now - last < 8) return; /* a guest that draws all the time wakes this up all the time */
-  hurry = false; last = now;
+  if (!hurry && now - last < 8) { rest = 8; return; } /* a guest that draws all the time wakes this up all the time */
+  hurry = false; last = now; rest = 0; woke();
+  static uint64_t charged;
+  if (!charged || now - charged > 50000) { uint32_t percent, state = battery_look(getenv("HEME_POWER_SUPPLY"), slurp, &percent); charged = now; ok(kernel_battery(&K, percent, state)); }
+  static uint64_t strained;
+  if (!strained || now - strained > 10000) { uint32_t cpu, memory, heat; strain_look(getenv("HEME_STRAIN"), slurp, &cpu, &memory, &heat); strained = now; ok(kernel_strain(&K, cpu, memory, heat)); }
   programs_tell(now, false); guests_tell(now);
   uint32_t want = 0;
   ticked = now - t0 > ticked ? now - t0 : ticked + 1; /* two rounds may share a millisecond */
@@ -405,6 +442,7 @@ static void round_once(void) {
   sound(want & WANT_LISTEN, want & WANT_PLAY, now);
   if (want & WANT_UNLOCK) ok(kernel_unlocked(&K, 0)); /* nothing here can prove who sits in front of it yet */
   if (want & WANT_OFF) stop("switched off");
+  ok(kernel_rest(&K, &rest));
 }
 
 /* Options, from the command line and before that from a file, since a login screen gives none. */
@@ -417,8 +455,10 @@ static const char help[] =
   "  --hub HOST:PORT  the hub for a circle started here\n"
   "  --net COMMAND    the program that fetches web pages, called like curl (curl, if it is found)\n"
   "  --no-net         no web requests by Heme itself\n"
+  "  --bring PATH     looks at the old system for Heme (bring/heme-bring)\n"
   "  --companion PATH, --ears, --voice, --hands, --mic, --speaker COMMAND\n"
-  "                   helper programs, as in the terminal version\n\n"
+  "                   helper programs, as in the terminal version. With a companion the microphone\n"
+  "                   and the speaker are arecord and aplay, unless you name others\n\n"
   "  --scale NUMBER   1, 1.5, 2: the size of everything (from the screen's own size)\n"
   "  --mod alt        Alt works as the Super key, for trying it inside a desktop that keeps Super\n"
   "  --no-x11         no old X11 programs\n"
@@ -429,12 +469,12 @@ static const char help[] =
   "The same options can stand in ~/.config/heme/session, one on a line, without the dashes.\n"
   "HEME_JOIN=LINK joins the circle of an invitation. XKB_DEFAULT_LAYOUT=de and its sisters choose the keyboard.\n\n"
   "Leave with Ctrl+Alt+Backspace, whatever happens.\n";
-static char *path_option, *net_option, *invitation; static bool no_net, no_x11, alt_mod, selftest, list; static const char* list_id; static double blank_minutes = -1;
+static char *path_option, *net_option, *invitation; static bool no_net, no_x11, companion, alt_mod, selftest, list; static const char* list_id; static double blank_minutes = -1;
 static void usage(const char* wrong) { if (wrong) fprintf(stderr, "heme-session: %s\n", wrong); fputs(help, wrong ? stderr : stdout); exit(wrong ? 2 : 0); }
 static bool host_port(const char* s) { const char* c = strchr(s, ':'); return c && c[1] && c[1 + strspn(c + 1, "0123456789")] == 0; }
 /* Answers how many words it used, 0 when it doesn't know the option. */
 static int option(const char* name, char* value) {
-  static const char* const commands[HELPERS] = {"ears", "voice", "hands", "mic", "speaker"};
+  static const char* const commands[HELPERS] = {"ears", "voice", "hands", "mic", "speaker", "bring"};
   if (same(name, "no-net")) return no_net = true, 1;
   if (same(name, "no-x11")) return no_x11 = true, 1;
   if (same(name, "all-keys")) return hands_all_keys = true, 1;
@@ -448,9 +488,9 @@ static int option(const char* name, char* value) {
   else if (same(name, "scale")) { wanted_scale = atof(value); if (!(wanted_scale >= 0.5 && wanted_scale <= 8)) usage("--scale needs a number from 0.5 to 8"); }
   else if (same(name, "blank")) blank_minutes = atof(value);
   else if (same(name, "mod")) { if (!same(value, "alt") && !same(value, "super")) usage("--mod needs alt or super"); alt_mod = same(value, "alt"); }
-  else if (same(name, "companion")) { if (!helper_set(H_EARS, value, "ears") || !helper_set(H_VOICE, value, "voice") || !helper_set(H_HANDS, value, "")) event("there is no companion", value); }
+  else if (same(name, "companion")) { if (!helper_set(H_EARS, value, "ears") || !helper_set(H_VOICE, value, "voice") || !helper_set(H_HANDS, value, "")) event("there is no companion", value); else companion = true; }
   else {
-    for (int i = 0; i < HELPERS; i++) if (same(name, commands[i])) { if (!helper_set(i, value, 0)) event("there is no such helper program:", value); return 2; }
+    for (int i = 0; i < HELPERS; i++) if (same(name, commands[i])) { if (!helper_set(i, value, i == H_BRING ? "" : 0)) event("there is no such helper program:", value); return 2; }
     return 0;
   }
   return 2;
@@ -502,8 +542,11 @@ int main(int argc, char** argv) {
 #else
   K.name = "Linux x86-64";
 #endif
+  /* With a companion there is somebody to understand and to speak, so the usual sound programs do. */
+  if (companion && !helper_known(H_MIC) && !helper_set(H_MIC, "arecord -q -t raw -f S16_LE -r 16000 -c 1", 0)) helper_set(H_MIC, "pw-record --raw --format s16 --rate 16000 --channels 1 -", 0);
+  if (companion && !helper_known(H_SPEAKER) && !helper_set(H_SPEAKER, "aplay -q -t raw -f S16_LE -r 24000 -c 1", 0)) helper_set(H_SPEAKER, "pw-play --raw --format s16 --rate 24000 --channels 1 -", 0);
   K.powers = (model_command != 0) | (web ? 2 : 0) | 16 | 256; /* hands: this body has its own */
-  for (int i = 0; i < HELPERS; i++) if (helper_known(i)) K.powers |= 4u << i;
+  for (int i = 0; i < HELPERS; i++) if (helper_known(i)) K.powers |= i == H_BRING ? 512u : 4u << i;
   if (path_option) snprintf(ledger, sizeof ledger, "%s", path_option);
   else {
     const char* home = getenv("HOME"); snprintf(ledger, sizeof ledger, "%s/.heme", home ? home : ".");
@@ -577,7 +620,7 @@ int main(int argc, char** argv) {
   while (running) {
     round_once();
     wl_display_flush_clients(display);
-    wl_event_loop_dispatch(loop, hurry ? 0 : session && !session->active ? 100 : 16);
+    wl_event_loop_dispatch(loop, sleep_ms());
   }
 
   /* The ledger first, then a moment for guests to end by themselves. */

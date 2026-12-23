@@ -27,7 +27,8 @@ const tone = (hz, rate, n, loud = 0.5) => Float32Array.from({ length: n }, (_, i
   for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round((low[i] + high[i]) * 32767), 44 + i * 2)
   fs.writeFileSync(`${dir}/mic.wav`, wav)
 }
-const chrome = spawn('google-chrome', ['--headless=new', '--no-first-run', '--remote-debugging-port=0', '--host-resolver-rules=MAP heme.test 127.0.0.1', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/mic.wav`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+const chrome = spawn('google-chrome', ['--headless=new', '--password-store=basic', '--no-first-run', '--remote-debugging-port=0', '--host-resolver-rules=MAP heme.test 127.0.0.1', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${dir}/mic.wav`, `--user-data-dir=${dir}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+process.on('exit', () => chrome.kill()) // also when a test throws
 const url = await new Promise(r => { let s = ''; chrome.stderr.on('data', d => { s += d; const m = s.match(/ws:\/\/\S+/); if (m) r(m[0]) }) })
 const ws = new WebSocket(url); await new Promise(r => ws.onopen = r)
 let id = 0; const waiting = new Map(), errors = []
@@ -75,9 +76,10 @@ async function real() {
   check('restarts a crashed kernel', await until(() => p.js('heme.restarts === 1'))); await p.shot('crash')
   await p.reload()
   check('remembers after a reload', await keeps('kept in the browser'))
-  await p.js(`heme.model = async p => p.includes('Contents you asked for') ? 'WRITE notes/x.txt | from a model\\nDONE' : 'READ notes/web.txt'; heme.reboot()`)
+  await p.js(`heme.model = async p => p.includes('Contents you asked for') ? 'WRITE notes/x.txt | from a model\\nDONE' : 'READ notes/web.txt'; heme.reboot(); window.toldLog = []; console.debug = l => toldLog.push(l); heme.log(true)`)
   await p.js(SCREEN.agent); await p.type(SCREEN.ask); await sleep(300); await p.type(SCREEN.apply)
   check('a model works in the browser', await keeps('from a model')); await p.shot('model')
+  const log = JSON.parse(await p.js('JSON.stringify(toldLog)')); check('the page tells its log when asked, without the words', log.length > 1 && log.every(l => JSON.parse(l).msg) && !log.join().includes('from a model'), log)
   await p.view(1000, 700, 1.5, false); await sleep(300); const half = await p.js(`(() => { const c = document.getElementById('c'); return [c.width % 15, c.height % 30, c.width > 1450, parseFloat(c.style.width) <= 1000].join() })()`)
   check('a screen between the sizes gets letters between the sizes', half === '0,0,true,true', half); await p.shot('between')
   await p.view(390, 844, 3, true); await p.reload(); await sleep(300)

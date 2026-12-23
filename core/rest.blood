@@ -1,0 +1,109 @@
+/// How little Heme has to do. A body sleeps for as long as `Desk.rest` says, and nothing on the
+/// screen is ever later for it. A computer that is woken sixty times a second never sleeps deeply,
+/// and that is what empties a battery while nobody does anything.
+namespace heme
+
+/// What the battery has to say, as in `Peer`: 0 for none.
+const BATTERY: u32 = 128
+const CHARGING: u32 = 256
+/// Below this many percent Heme saves by itself.
+const POWER_LOW: u32 = 20
+
+/// `state`: 0 there is none, 1 it is being used, 2 it is being charged or full.
+pub fn Desk.set_battery(mut d: Desk, percent: u32, state: u32) {
+    let had = d.saves()
+    let was = d.battery
+    let full = if percent > 100 { 100u32 } else { percent }
+    d.battery = if state == 0 || state > 2 { 0 } else { full + BATTERY + (if state == 2 { CHARGING } else { 0 }) }
+    if d.battery == was { return }
+    d.stale = true
+    if d.saves() && !had && d.settle.comfort.power == 0 { d.say("$full% of the battery is left. Saving power now. Say \"full power\" to stop that.") }
+}
+
+/// Whether to do less for longer: because the person said so, or because the battery is nearly empty.
+pub fn Desk.saves(d: Desk) -> bool {
+    if d.settle.comfort.power != 0 { return d.settle.comfort.power == 1 }
+    d.battery != 0 && d.battery & CHARGING == 0 && d.battery & 127 <= POWER_LOW
+}
+
+/// How many times longer than asked the widgets' sources wait.
+pub fn Desk.thrift(d: Desk) -> u64 { if d.saves() { 4 } else if d.steward.strained { 2 } else { 1 } }
+
+/// Milliseconds between two moments of an engine.
+pub fn Desk.frame_gap(d: Desk) -> u64 { if d.saves() { 100 } else if d.steward.strained { 50 } else { 33 } }
+
+/// The battery for the top bar, or "".
+pub fn Desk.battery_text(d: Desk) -> str {
+    if d.battery == 0 { return "" }
+    "${d.battery & 127}%${if d.battery & CHARGING != 0 { "+" } else if d.saves() { " saving" } else { "" }}  "
+}
+
+/// The body woke up and is about to hand over what happened. Without this it would count as having
+/// happened when the body fell asleep.
+pub fn Desk.woke(mut d: Desk, now: u64) {
+    if d.born == 0 || now <= d.now { return }
+    d.now = now
+    if now > d.link.now { d.link.now = now }
+}
+
+/// Something in sight counts seconds or shows that it is at work.
+fn Desk.shows_seconds(d: Desk) -> bool { d.space != 0 || !(d.over is .None | .Web) || d.glass.making is .Some(_) || d.glass.jobs.len() > 0 || d.dream is .Some(_) }
+
+/// Something runs out or goes on by itself, and a second more or less doesn't matter.
+fn Desk.counts(d: Desk) -> bool {
+    let v = d.far.voice
+    let s = d.settle
+    v.words != "" || v.answer != "" || v.why != "" || d.far.panels.len() > 0 || d.far.hands.waits()
+        || s.due.len() + s.follow.len() + s.haul.len() + s.shelf.waits.len() + s.shelf.asks.len() + s.shelf.nook.asks.len() + s.shelf.door.jobs.len() > 0 || s.bringing
+}
+
+/// Whether anything may move at any moment.
+fn Desk.moves(d: Desk) -> bool {
+    if d.glass.press is .Some(_) || d.far.holding || d.far.voice.phase != .Idle || d.glass.ready.len() > 0 { return true }
+    if d.space != 0 { return false }
+    if d.glass.draft is .Some(m) { if m.live.w.runs != "" { return true } }
+    for s in d.glass.spots { if d.live_at(s.name) is .Some(i) { if d.glass.live[i].w.runs != "" && (!d.tiny() || s.name == d.glass.focus) { return true } } }
+    false
+}
+
+fn until(mut least: u64, at: u64, now: u64) { least = std.num.min(least, less(at, now)) }
+
+/// For how many milliseconds after the last tick the next one would do nothing, when nothing happens
+/// before. At least 1, and never past the next minute.
+pub fn Desk.rest(d: Desk) -> u64 {
+    let now = d.now
+    if d.born == 0 || !d.loaded || d.stale { return 1 }
+    let time = d.time()
+    let least = 60_000 - time % 60_000
+    if d.moves() { until(mut least, d.drawn_at + d.frame_gap(), now) }
+    // What just happened may have more to come, which is looked at ten times a second.
+    if now < d.awake { least = std.num.min(least, 100) }
+    if d.shows_seconds() || d.counts() { least = std.num.min(least, 1000 - time % 1000) }
+    d.web_rest(mut least)
+    let sound = d.sound_needs()
+    if sound.every != 0 { least = std.num.min(least, sound.every) }
+    if d.link.has_out() { least = std.num.min(least, 50) }
+    least = std.num.min(least, d.link.rest())
+    if d.toast != "" { until(mut least, d.toast_until + 1, now) }
+    for j in d.glass.jobs { until(mut least, j.until, now) }
+    for j in d.far.jobs { until(mut least, j.until, now) }
+    if d.far.needs_left > 0 { until(mut least, d.far.needs_until, now) }
+    if d.powers & FAR_HANDS != 0 { until(mut least, d.far.offers_at, now) }
+    if d.powers & SETTLE_LOOK != 0 { until(mut least, d.settle.shelf.count_at, now) }
+    if d.glass.steered != "" { until(mut least, d.glass.steered_until, now) }
+    if d.glass.layout_at != 0 { until(mut least, d.glass.layout_at, now) }
+    if d.settle.write_at != 0 { until(mut least, d.settle.write_at, now) }
+    if d.used_at + 20_000 > now { until(mut least, d.used_at + 20_000, now) }
+    until(mut least, larger(d.far.hands.due(), d.far.hands_at + 1000), now)
+    // Widgets are looked at ten times a second and no more.
+    let env = d.env()
+    let cells: u64 = 60_000
+    for s in d.glass.spots {
+        let .Some(i) = d.live_at(s.name) else { continue }
+        if d.glass.live[i].w.runs == "" { cells = std.num.min(cells, d.glass.live[i].w.rest(env)) }
+        if d.glass.live[i].dirty || d.glass.live[i].later.len() > 0 { until(mut cells, d.glass.live[i].kept_at + STATE_EVERY, now) }
+    }
+    if d.glass.draft is .Some(m) { if m.live.w.runs == "" { cells = std.num.min(cells, m.live.w.rest(env)) } }
+    least = std.num.min(least, larger(cells, less(d.glass.ticked + 100, now)))
+    larger(least, 1)
+}

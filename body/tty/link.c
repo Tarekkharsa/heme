@@ -199,6 +199,11 @@ static void receive(uint64_t now) {
   }
 }
 
+int link_rest(uint64_t now) {
+  if (state == ASKING || state == OPENING) return 100;
+  if (state == IDLE && next_try) return next_try > now ? (int)(next_try - now) : 1;
+  return -1;
+}
 int link_poll(poll_t* p) {
   if (fd < 0) return 0;
   *p = (poll_t){fd, state == OPENING ? POLL_OUT : out_at < out_len ? POLL_IN | POLL_OUT : POLL_IN, 0};

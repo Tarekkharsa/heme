@@ -29,6 +29,8 @@ const char* getvar(const char* name);
 bool same(const char* a, const char* b);
 char* text_of(const char* format, ...) __attribute__((format(printf, 1, 2)));
 void stop(const char* why);
+void woke(void);              /* what happens next happens now, not when the desktop fell asleep */
+void wait_for(int fd, unsigned events); /* until it is closed; asked again each round */
 extern bool hurry;            /* the person did something: ask the kernel now */
 void session_console(unsigned number);          /* Ctrl+Alt+F1 and so on */
 
@@ -72,6 +74,7 @@ guest_t* guest_of_node(struct wlr_scene_node* node);
 guest_t* guest_focused(void);
 struct wlr_surface* guest_keys(void); /* the surface that gets the keys, or none */
 uint32_t guest_id(guest_t* g);
+const char* guest_program(guest_t* g); /* its ID, when it is known */
 void guest_line(guest_t* g, char* to, size_t cap); /* PROGRAM - TITLE */
 guest_t* guest_next(guest_t* after);  /* those the kernel knows; none starts */
 bool guest_center(guest_t* g, uint32_t* x, uint32_t* y); /* a cell in it; false while it is hidden */
@@ -87,14 +90,18 @@ void seat_focus_keys(struct wlr_surface* to);
 void seat_look(uint32_t time); /* what is under the pointer may have changed */
 void seat_reset(void);
 void seat_pump(uint64_t now);
+bool seat_busy(void); /* it types or pastes */
 bool seat_type(const char* text, uint32_t job);          /* answers the job when done */
+void seat_type_stop(uint32_t job);
 const char* seat_chord(const char* keys, bool any);      /* 0 when pressed, else why not */
 extern uint64_t last_input;
 
 /* programs.c */
 void programs_setup(void);
 void programs_tell(uint64_t now, bool again);
-void programs_start(const char* id);
+char* programs_start(const char* id); /* 0, or why it did not start, to be freed */
+/* The ID of the one program these words name, or 0 and why not. Terminals are never found: they run anything. */
+const char* programs_named(const char* words, char* why, size_t cap);
 void programs_watch(uint64_t now);
 void programs_end(int sig);
 void programs_shown(pid_t pid);
@@ -103,7 +110,7 @@ void programs_name(pid_t pid, const char* says, char* to, size_t cap);
 int programs_print(const char* id);
 
 /* helpers.c: the model, the web, voice, hands and sound, each a child process. */
-enum { H_EARS, H_VOICE, H_HANDS, H_MIC, H_SPEAKER, HELPERS };
+enum { H_EARS, H_VOICE, H_HANDS, H_MIC, H_SPEAKER, H_BRING, HELPERS };
 extern const char* model_command;
 bool find_program(const char* name, char* to, size_t cap);
 bool helper_set(int which, const char* command, const char* kind);
@@ -115,8 +122,13 @@ void jobs_take(uint64_t now);
 void job_answer(uint32_t id, bool good, const char* text);
 void sound(bool listen, bool play, uint64_t now);
 void helpers_pump(uint64_t now);
+bool helpers_busy(void);
 void helpers_drop(void);
-typedef struct { char** argv; char** env; const char* path; const char* dir; int *in, *out, *err; bool own_death; } start_t;
+/* How a child gives way. SPARE: when memory runs out the system ends it and not the desktop. LATE_ON: it
+   also takes the processor only when nobody else wants it. What starts programs for the person is
+   neither, because those inherit it. */
+enum { EQUAL, SPARE, LATE_ON };
+typedef struct { char** argv; char** env; const char* path; const char* dir; int *in, *out, *err; bool own_death; int way; } start_t;
 pid_t start_program(const start_t* s); /* in a session of its own; 0 when it can't */
 
 /* hands.c: what another device may ask of this desktop. */
@@ -126,12 +138,15 @@ bool hands_do(uint32_t job, const char* record, size_t len);
 extern bool hands_all_keys;
 void hands_pump(uint64_t now);
 void hands_drop(void);
+void hands_stop(uint32_t job); /* nobody waits for it any more */
 
 /* link.c, from the terminal body */
 void link_dial(uint64_t now);
 void link_send(uint64_t now);
 void link_pump(uint64_t now);
 void link_drop(void);
+struct pollfd; int link_poll(struct pollfd* p); /* what it waits for */
+int link_rest(uint64_t now);        /* until the next try, or -1 */
 
 #ifdef HEME_TEST
 void probe_setup(void);

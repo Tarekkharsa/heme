@@ -10,7 +10,9 @@ struct Two {
     phone: Desk, pc: Desk, now: u64, rooms: bool
     /// What the ears will hear next, what was done, and what waits.
     heard: str, done: Vec<str>, needs: str, hold: bool, stopped: u64, said: Vec<str>
-    played: u64, unlock: u64
+    played: u64, unlock: u64, answer: str
+    /// What went to the phone's speaker, what a voice makes of any words, and what the phone wants.
+    speaker: Vec<u8>, voice: Vec<u8>, wants: u32
 }
 
 fn ft_desk(name: str, w: u64, h: u64, powers: u32, seed: u64) -> Desk {
@@ -22,7 +24,7 @@ fn ft_desk(name: str, w: u64, h: u64, powers: u32, seed: u64) -> Desk {
 }
 
 fn ft_two(phone_powers: u32) -> Two {
-    let t = Two { phone: ft_desk("Android test", 44, 40, phone_powers, 1), pc: ft_desk("Linux test", 110, 34, 4 | 8 | 16, 2), now: 90_000_000, rooms: false, heard: "", done: [], needs: "", hold: false, stopped: 0, said: [], played: 0, unlock: 0 }
+    let t = Two { phone: ft_desk("Android test", 44, 40, phone_powers, 1), pc: ft_desk("Linux test", 110, 34, 4 | 8 | 16, 2), now: 90_000_000, rooms: false, heard: "", done: [], needs: "", hold: false, stopped: 0, said: [], played: 0, unlock: 0, answer: "Opened it.", speaker: [], voice: voice_test_wav(24_000, 200_000), wants: 0 }
     t.run(500)
     t.pc.shell_line("circle new 10.0.0.1:7000")
     t.phone.join(t.pc.link.invitation())
@@ -51,7 +53,8 @@ fn Two.run(mut t: Two, ms: u64) {
         if a & WANT_DIAL != 0 { t.phone.dialed = t.phone.link.dial(); t.phone.link.set_up(t.phone.dialed != "", t.now) }
         if b & WANT_DIAL != 0 { t.pc.dialed = t.pc.link.dial(); t.pc.link.set_up(t.pc.dialed != "", t.now) }
         if a & WANT_UNLOCK != 0 { t.unlock += 1 }
-        if a & WANT_PLAY != 0 { while t.phone.far.voice.next_play() is .Some(p) { t.played += p.len() } }
+        t.wants = a
+        if a & WANT_PLAY != 0 { while t.phone.sound_out() is .Some(p) { t.played += p.len(); t.speaker.push_bytes(p.view_of()) } } else { t.speaker = [] }
         while t.phone.link.next_out() is .Some(f) { let w = t.pc.time(); t.pc.link.receive(f, mut t.pc.store, t.now, w) }
         while t.pc.link.next_out() is .Some(f) { let w = t.phone.time(); t.phone.link.receive(f, mut t.phone.store, t.now, w) }
         while t.pc.next_job() is .Some(j) { t.help(ft_text(j)) }
@@ -75,14 +78,14 @@ fn Two.help(mut t: Two, job: str) {
     else if w[1] == "ears" { t.pc.job_done(id, 200, std.bytes.of_str(t.heard).view_of()) }
     else if w[1] == "voice" {
         t.said.push(body)
-        t.pc.job_done(id, 200, voice_test_wav(24_000, 200_000))
+        t.pc.job_done(id, 200, t.voice)
     }
     else if w[1] == "needs" { t.pc.job_done(id, 200, std.bytes.of_str(t.needs).view_of()) }
     else if w[1] == "stop" { t.stopped += 1 }
     else if w[1] == "do" {
         t.done.push(body)
-        if !t.hold { t.pc.job_done(id, 200, std.bytes.of_str("Opened it.").view_of()) }
-    }
+        if !t.hold { t.pc.job_done(id, 200, std.bytes.of_str(t.answer).view_of()) }
+    }    else { t.pc.st_help(id, w[1], body) }
 }
 
 /// Holds the button on the phone, speaks, and lets go.
@@ -223,6 +226,64 @@ test "far: keys and rights outlive a restart, and a new widget comes from a voic
     assert t.done.len() == 1
     t.say("Make a clock.")
     assert t.phone.glass.draft is .Some(_)
+}
+
+fn Desk.ft_screen(mut d: Desk) -> str {
+    d.draw()
+    let out: Vec<str> = []
+    for c in d.grid.cells { out.push(char_text(c.ch)) }
+    std.text.join(out, "")
+}
+
+test "far: a result with a code to scan is shown as a picture, and its password is neither said nor kept" {
+    let t = ft_two(FAR_MIC | FAR_SPEAKER)
+    t.pair('2')
+    let code = "WIFI:T:WPA;S:Heme-ab2c;P:abcd-efgh-2345-6789;;"
+    t.answer = "heme-code: $code\nIt is shared until 14:30.\n\nName: Heme-ab2c\nPassword: abcd-efgh-2345-6789"
+    t.say("Open Firefox on my computer.")
+    assert t.done.len() == 1 && t.phone.far.panels.len() == 1
+    let p = t.phone.far.panels[0].clone()
+    assert p.kind == .Code && p.name == code && !p.text.contains("heme-code")
+    let seen = t.phone.ft_screen()
+    assert seen.contains("scan this") && seen.contains("Password: abcd-efgh-2345-6789")
+    // The picture is there: the first dark corner stands inside the white border.
+    let .Some(q) = t.phone.panel_code() else { assert false; return }
+    let (r, _, _) = t.phone.panel_plan()
+    let x = r.x + less(r.w, q.n + 8) / 2
+    let corner = t.phone.grid.cells[(r.y + 3) * t.phone.grid.w + x + 4]
+    let border = t.phone.grid.cells[(r.y + 3) * t.phone.grid.w + x + 3]
+    assert corner.fg == 0 && corner.bg == 0 && border.fg == 0xFFFFFF && border.bg == 0xFFFFFF
+    for s in t.said { assert !s.contains("abcd-efgh") }
+    assert t.said.len() == 1 && !t.phone.far.voice.answer.contains("abcd-efgh")
+    for e in t.phone.store.log { assert !e.note.contains("abcd-efgh") }
+    for e in t.pc.store.log { assert !e.note.contains("abcd-efgh") }
+    // What asks for a yes comes in front of it, and the code is there again after that.
+    t.phone.far_panel(Panel { kind: .Mine, who: "", name: "here", id: 0, text: "x", at: t.now, skip: 0, deed: .None })
+    assert t.phone.far.panels.len() == 2 && t.phone.far.panels[0].kind == .Mine && t.phone.far.panels[1].kind == .Code
+    t.phone.key('n', 0)
+    assert t.phone.far.panels.len() == 1 && t.phone.far.panels[0].kind == .Code
+    t.phone.key('n', 0)
+    assert t.phone.far.panels.len() == 0
+}
+
+test "far: a code goes away by itself, and a small or strange one is words" {
+    let d = ft_desk("small", 30, 14, FAR_MIC, 7)
+    d.now = 1000
+    d.far_result(true, "heme-code: WIFI:T:WPA;S:Heme-ab2c;P:abcd-efgh-2345-6789;;\nPassword: abcd-efgh-2345-6789")
+    assert d.panel_code() is .None && d.ft_screen().contains("too small")
+    d.now += 700_000
+    d.far_tick()
+    assert d.far.panels.len() == 0
+    let big = ft_desk("big", 110, 40, FAR_MIC, 8)
+    for text in ["heme-code: ", "heme-code: ${"x".repeat(9000)}", "heme-code: a\n${"word ".repeat(2000)}"] {
+        big.far_result(true, text)
+        assert big.far.panels.len() == 1 && big.ft_screen().contains("scan this")
+        big.key(PGDN, 0)
+        big.far.panels = []
+    }
+    // A refusal is words, whatever it starts with.
+    big.far_result(false, "heme-code: a")
+    assert big.far.panels.len() == 0
 }
 
 /// A finger on a panel's button, the way a body reports it.

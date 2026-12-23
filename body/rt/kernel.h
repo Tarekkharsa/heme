@@ -18,7 +18,7 @@ enum { M_SHIFT = 1, M_CTRL = 2, M_ALT = 4, M_SUPER = 8 };
 typedef struct {
   /* Given by the body. */
   uint8_t* arena; size_t arena_size;   /* the kernel's whole world: its linear memory */
-  const char* name; uint32_t cols, rows; uint32_t powers; /* 1 a model answers, 2 the net answers, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock, 256 guests */
+  const char* name; uint32_t cols, rows; uint32_t powers; /* 1 a model answers, 2 the net answers, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock, 256 guests, 512 can look at an old system */
   uint8_t* saved; size_t saved_cap;    /* the newest ledger, so a crash can restart from it */
   uint8_t seed[32]; bool seeded;       /* true randomness; without it there is no circle */
   int32_t zone;                        /* minutes east of UTC */
@@ -39,12 +39,19 @@ bool kernel_key(kernel_t*, uint32_t code, uint32_t mods);
 bool kernel_touch(kernel_t*, uint32_t x, uint32_t y);
 bool kernel_resize(kernel_t*, uint32_t cols, uint32_t rows);
 bool kernel_tick(kernel_t*, uint64_t now_ms, uint32_t* want);
+/* After a tick: how many milliseconds to sleep unless something happens. */
+bool kernel_rest(kernel_t*, uint32_t* ms);
+/* On waking, before what happened is handed over. The same clock as kernel_tick. */
+bool kernel_now(kernel_t*, uint64_t now_ms);
+bool kernel_strain(kernel_t*, uint32_t cpu, uint32_t memory, uint32_t heat); /* 0 to 100 each, now and then */
+bool kernel_battery(kernel_t*, uint32_t percent, uint32_t state); /* 0 none, 1 used, 2 charged or full */
 /* Pixels live at kernel_at(k, k->px). Answers changed rows as first << 16 | end. */
 bool kernel_pixels(kernel_t*, uint32_t count);
 bool kernel_paint(kernel_t*, uint32_t stride, uint32_t scale, uint32_t mode, uint32_t* rows);
 bool kernel_ansi(kernel_t*, uint32_t* len);       /* text at kernel_at(k, k->buf) */
 bool kernel_save(kernel_t*);                      /* fills saved and saved_len */
 bool kernel_outbox(kernel_t*, uint32_t* len);     /* text at kernel_at(k, k->buf) */
+bool kernel_log_out(kernel_t*, uint32_t* len);    /* the same, lines of JSON, until 0 */
 bool kernel_note(kernel_t*, const char* text);
 bool kernel_reply(kernel_t*, const void* text, uint32_t len);
 bool kernel_pointer(kernel_t*, uint32_t kind, uint32_t x, uint32_t y);

@@ -1,0 +1,648 @@
+/// Calls, with sound that is made up here: a voice, a room, a fan, and Heme's own voice that comes
+/// back from the speaker.
+namespace heme
+
+/// Something like speech: a buzz at `pitch` with an overtone, in syllables with gaps between them.
+fn ct_voice(seed: u64, ms: u64, height: i64, pitch: u64, rate: u64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let s = seed
+    let n = ms * rate / 1000
+    while out.len() < n {
+        let long = (110 + voice_test_dice(mut s, 150)) * rate / 1000
+        let gap = (20 + voice_test_dice(mut s, 90)) * rate / 1000
+        let loud = height * (55 + voice_test_dice(mut s, 45)).to_i64() / 100
+        // One syllable in five begins like an S.
+        let hiss = if voice_test_dice(mut s, 5) == 0 { long / 3 } else { 0 }
+        for i in 0..long {
+            let ramp = smaller(smaller(i, long - i) * 6, long).to_i64()
+            let a = (i * pitch * 2 / rate % 2).to_i64() * 2 - 1
+            let b = (i * pitch * 10 / rate % 2).to_i64() * 2 - 1
+            let x = if i < hiss { (voice_test_dice(mut s, 1000)).to_i64() * 2 - 1000 } else { a * 600 + b * 400 }
+            out.push(x * loud / 1000 * ramp / long.to_i64())
+        }
+        for _ in 0..gap { out.push(0) }
+    }
+    out.truncate(n)
+    out
+}
+
+fn ct_noise(seed: u64, ms: u64, height: i64) -> Vec<i64> {
+    let s = seed
+    let out: Vec<i64> = []
+    for _ in 0..ms * 16 { out.push(voice_test_dice(mut s, 2001).to_i64() * height / 1000 - height) }
+    out
+}
+
+fn ct_hum(ms: u64, hertz: u64, height: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in 0..ms * 16 { out.push(if i * hertz * 2 / 16_000 % 2 == 0 { height } else { 0 - height }) }
+    out
+}
+
+/// Lays `b` over `a` from `ms` on.
+fn ct_over(mut a: Vec<i64>, b: Vec<i64>, ms: u64) { for i in 0..b.len() { if ms * 16 + i < a.len() { a[ms * 16 + i] += b[i] } } }
+
+fn ct_pcm(a: Vec<i64>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(a.len() * 2)
+    for x in a { out.push_u16_le((if x > 32_767 { 32_767 } else if x < -32_768 { -32_768 } else { x }).to_i16().to_u16()) }
+    out
+}
+
+/// What a room does with sound: later, quieter, and once more from the wall.
+fn ct_room(played: Vec<i64>, delay: u64, percent: i64) -> Vec<i64> {
+    let out: Vec<i64> = Vec.filled(played.len() * 2 / 3 + (delay + 60) * 16, 0)
+    for i in 0..played.len() * 2 / 3 {
+        let x = played[i * 3 / 2] * percent / 100
+        out[delay * 16 + i] += x * 3 / 4
+        out[(delay + 45) * 16 + i] += x / 4
+    }
+    out
+}
+
+/// Listens to a recording, in pieces of a size that no window has. The sentences as (from, to) in ms
+/// of the recording's time, and how many bytes were handed on.
+fn ct_listen(mut e: CallEar, a: Vec<i64>, from_: u64) -> (Vec<(u64, u64)>, u64) {
+    let pcm = ct_pcm(a)
+    let out: Vec<(u64, u64)> = []
+    let bytes: u64 = 0
+    let began: u64 = 0
+    let at: u64 = 0
+    while at < pcm.len() {
+        let end = smaller(at + 1366, pcm.len())
+        let now = from_ + end / 32
+        while at < end {
+            let (n, what) = e.hear(pcm[at..end], now)
+            at += n
+            if what == .Began { began = at / 32 }
+            if what == .Ended {
+                out.push((began, at / 32))
+                while e.next(true) is .Some(p) { bytes += p.1.len() }
+            }
+            while e.next(false) is .Some(p) { bytes += p.1.len() }
+        }
+    }
+    (out, bytes)
+}
+
+fn ct_room_of(ms: u64) -> Vec<i64> { ct_noise(3, ms, 60) }
+
+test "call: sentences are found in an open microphone, and nothing else is handed on" {
+    let a = ct_room_of(12_000)
+    ct_over(mut a, ct_voice(11, 1500, 5000, 130, 16_000), 2000)
+    ct_over(mut a, ct_voice(12, 700, 3000, 210, 16_000), 6000)
+    let e = CallEar.new()
+    let (found, bytes) = ct_listen(mut e, a, 50_000)
+    assert found.len() == 2
+    assert found[0].0 > 2000 && found[0].0 < 2350 && found[0].1 > 3500 && found[0].1 < 4350
+    assert found[1].0 > 6000 && found[1].0 < 6350 && found[1].1 > 6700 && found[1].1 < 7550
+    // The speech, its lead and its tail, and not the ten seconds around it.
+    assert bytes > 2200 * 32 && bytes < 3800 * 32
+    // The same sound in the same pieces gives the same sentences.
+    let f = CallEar.new()
+    assert ct_listen(mut f, a, 50_000).0 == found
+}
+
+test "call: silence, hiss, a hum, clicks and a fan that starts are no sentences" {
+    for a in [
+        Vec.filled(64_000, 0i64), ct_noise(5, 5000, 100), ct_noise(6, 5000, 4000), ct_hum(5000, 50, 6000)
+    ] {
+        let e = CallEar.new()
+        let (found, bytes) = ct_listen(mut e, a, 1000)
+        assert found.len() == 0 && bytes == 0 && !e.on
+    }
+    let e = CallEar.new()
+    let a = ct_room_of(8000)
+    for k in 1u64..8 { ct_over(mut a, ct_hum(30, 900, 9000), k * 900) }
+    assert ct_listen(mut e, a, 1000).0.len() == 0
+    let f = CallEar.new()
+    let b = ct_room_of(12_000)
+    ct_over(mut b, ct_noise(8, 9000, 3000), 3000)
+    assert ct_listen(mut f, b, 1000).0.len() == 0
+    // And a voice is still found above that fan.
+    let c = ct_noise(9, 8000, 1500)
+    ct_over(mut c, ct_voice(13, 1500, 9000, 130, 16_000), 4000)
+    assert ct_listen(mut f, c, 13_000).0.len() == 1
+}
+
+test "call: a pause to think doesn't cut a sentence, a longer one ends it, and one can't last for ever" {
+    let e = CallEar.new()
+    let a = ct_room_of(8000)
+    ct_over(mut a, ct_voice(21, 900, 5000, 140, 16_000), 1500)
+    ct_over(mut a, ct_voice(22, 900, 5000, 140, 16_000), 2850)
+    let (found, _) = ct_listen(mut e, a, 1000)
+    assert found.len() == 1 && found[0].1 > 3700
+    let f = CallEar.new()
+    let b = ct_room_of(36_000)
+    ct_over(mut b, ct_voice(23, 34_000, 5000, 140, 16_000), 1500)
+    let long = ct_listen(mut f, b, 1000).0
+    assert long.len() >= 1 && long[0].1 - long[0].0 <= 30_020
+}
+
+/// Heme speaks for `ms` and the room gives it back. `person` speaks in between, or nobody.
+fn ct_echo(mut e: CallEar, seed: u64, ms: u64, percent: i64, delay: u64, person: Option<(u64, i64)>, from_: u64) -> Vec<(u64, u64)> {
+    let said = ct_voice(seed, ms, 9000, 190, 24_000)
+    let a = ct_noise(31, ms + 1500, 60)
+    ct_over(mut a, ct_room(said, delay, percent), 0)
+    if person is .Some((at, height)) { ct_over(mut a, ct_voice(77, 1400, height, 125, 16_000), at) }
+    let pcm = ct_pcm(a)
+    let out: Vec<(u64, u64)> = []
+    let began: u64 = 0
+    let at: u64 = 0
+    let given: u64 = 0
+    while at < pcm.len() {
+        let end = smaller(at + 1280, pcm.len())
+        let now = from_ + end / 32
+        while given < ms / 20 && given * 20 < end / 32 + 700 {
+            let sum: i64 = 0
+            let squares: u64 = 0
+            for i in given * 480..given * 480 + 480 {
+                sum += said[i]
+                squares += (said[i] * said[i]).to_u64()
+            }
+            e.plays(from_ / 20 + given, voice_swing(sum, squares, 480))
+            given += 1
+        }
+        while at < end {
+            let (n, what) = e.hear(pcm[at..end], now)
+            at += n
+            if what == .Began { began = at / 32 }
+            if what == .Ended {
+                out.push((began, at / 32))
+                while e.next(true) is .Some(_) {}
+            }
+        }
+    }
+    out
+}
+
+test "call: Heme's own voice from the speaker isn't a person, near or far, quiet or loud" {
+    for percent in [10i64, 40, 100, 160] {
+        for delay in [30u64, 180, 420] {
+            let e = CallEar.new()
+            let first = ct_echo(mut e, 41, 6000, percent, delay, .None, 100_000)
+            let again = ct_echo(mut e, 42, 6000, percent, delay, .None, 120_000)
+            assert first.len() == 0 && again.len() == 0
+            // Without knowing what was played, the very same sound is somebody speaking.
+            let deaf = CallEar.new()
+            let a = ct_noise(31, 7500, 60)
+            ct_over(mut a, ct_room(ct_voice(41, 6000, 9000, 190, 24_000), delay, percent), 0)
+            assert ct_listen(mut deaf, a, 100_000).0.len() > 0
+        }
+    }
+}
+
+test "call: a speaker that is turned up while Heme speaks is learned, not taken for a person" {
+    let e = CallEar.new()
+    let _ = ct_echo(mut e, 41, 4000, 30, 180, .None, 100_000)
+    let n = ct_echo(mut e, 43, 6000, 300, 180, .None, 120_000).len()
+    let m = ct_echo(mut e, 44, 6000, 300, 180, .None, 140_000).len()
+    assert n <= 1 && m == 0
+}
+
+test "call: a person who speaks over Heme is heard within half a second" {
+    for (percent, height) in [(10i64, 4000i64), (30, 7000), (60, 14_000)] {
+        let e = CallEar.new()
+        let _ = ct_echo(mut e, 41, 4000, percent, 180, .None, 100_000)
+        let found = ct_echo(mut e, 45, 7000, percent, 180, .Some((2500, height)), 120_000)
+        assert found.len() >= 1
+        assert found[0].0 > 2500 && found[0].0 < 3100
+    }
+}
+
+/// A phone in a call, with a computer that hears, thinks, speaks and does. The phone's microphone
+/// hears its room, the person, and as much of its own speaker as `echo` says, in percent.
+struct Talk { t: Two, script: Vec<str>, prompts: Vec<str>, echo: i64, seed: u64, first: u64, wall: u64 }
+
+fn ct_talk(level: u32) -> Talk {
+    let k = Talk { t: ft_two(FAR_MIC | FAR_SPEAKER), script: [], prompts: [], echo: 0, seed: 1, first: 0, wall: 0 }
+    k.t.pc.powers = k.t.pc.powers | 1
+    k.t.pc.tell_circle()
+    k.t.pair(level)
+    k.t.run(3000)
+    assert k.t.phone.brain() is .Some(_)
+    let said = ct_voice(200, 900, 9000, 190, 24_000)
+    let wav = voice_wav_head(said.len() * 2, 24_000)
+    wav.push_bytes(ct_pcm(said))
+    k.t.voice = move wav
+    k
+}
+
+/// 50 ms of the world.
+fn Talk.step(mut k: Talk, sound: Vec<i64>) {
+    k.seed += 1
+    let a = ct_noise(k.seed * 77, 50, 60)
+    ct_over(mut a, sound, 0)
+    let n = smaller(k.t.speaker.len(), 2400)
+    if n > 0 {
+        if k.first == 0 { k.first = k.t.now }
+        let back: Vec<i64> = []
+        for i in 0..n / 3 { back.push(std.bytes.load_u16_le(k.t.speaker, i * 3 / 2 * 2).to_i16().to_i64() * k.echo / 100) }
+        k.t.speaker.drop_front(n)
+        ct_over(mut a, back, 0)
+    }
+    if k.t.wants & WANT_LISTEN != 0 { k.t.phone.sound_in(ct_pcm(a)) }
+    k.t.run(50)
+    if k.t.pc.outbox != "" {
+        k.prompts.push(std.mem.replace(mut k.t.pc.outbox, ""))
+        let reply = if k.script.len() > 0 { k.script[0].clone() } else { "SAY All right." }
+        k.script.drop_front(smaller(k.script.len(), 1))
+        k.t.pc.reply(reply)
+    }
+}
+
+fn Talk.wait(mut k: Talk, ms: u64) { for _ in 0..ms / 50 { k.step([]) } }
+
+/// The person says something that the ears will write down as `words`.
+fn Talk.person(mut k: Talk, words: str, ms: u64) {
+    k.t.heard = words.clone()
+    let a = ct_voice(k.seed + 500, ms, 14_000, 125, 16_000)
+    for i in 0..ms / 50 {
+        let part: Vec<i64> = []
+        for x in i * 800..i * 800 + 800 { part.push(a[x]) }
+        k.step(part)
+    }
+    k.wall = k.t.now
+    k.first = 0
+}
+
+fn Talk.says(mut k: Talk, words: str) {
+    k.person(words, 1200)
+    k.wait(6000)
+}
+
+fn Talk.dial(mut k: Talk) {
+    k.t.phone.shell_line("call")
+    k.wait(1000)
+    assert k.t.phone.far.call.on && k.t.wants & WANT_LISTEN != 0
+}
+
+test "call: typed once, then sentence after sentence without a key, until hang up" {
+    let k = ct_talk('2')
+    k.dial()
+    k.says("Open Firefox on my computer.")
+    assert k.t.done.len() == 1 && k.t.done[0].contains("irefox") && k.t.said.len() == 1 && k.t.said[0].ends_with("Opened it.")
+    assert k.t.played > 0 && k.t.phone.far.call.on && k.t.wants & WANT_LISTEN != 0 && k.t.wants & WANT_PLAY == 0
+    k.says("Open Slack on my computer.")
+    assert k.t.done.len() == 2 && k.t.done[1].contains("lack") && k.t.said.len() == 2
+    assert k.prompts.len() == 0
+    let lines = k.t.phone.far.call.memory.len()
+    assert lines >= 4 && lines <= CALL_LINES
+    k.says("Okay Heme, hang up please.")
+    assert !k.t.phone.far.call.on && k.t.wants & WANT_LISTEN == 0 && k.t.phone.far.call.memory.len() == 0
+    // A held button works as before.
+    k.t.say("Open Firefox on my computer.")
+    assert k.t.done.len() == 3
+    // The ledger knows that there was a call, and not what was said.
+    let seen: u64 = 0
+    for e in k.t.phone.store.log {
+        if e.note.starts_with("call ") { seen += 1 }
+        assert !e.note.contains("hang up")
+    }
+    assert seen == 2
+}
+
+test "call: nothing leaves the device while nobody speaks" {
+    let k = ct_talk('2')
+    k.dial()
+    let asks = k.t.phone.far.asks.len()
+    let next = k.t.pc.far.next
+    let last = k.t.phone.far.call.last
+    k.wait(60_000)
+    assert k.t.phone.far.asks.len() == asks && k.t.pc.far.next == next && k.t.phone.far.call.last == last
+    assert k.t.phone.far.call.on && k.t.phone.sound_needs().mic && k.t.phone.sound_needs().every >= 250
+    k.wait(65_000)
+    assert !k.t.phone.far.call.on
+    assert !k.t.phone.sound_needs().mic
+}
+
+test "call: several steps, told one by one, and a risky one waits for a touch that no voice gives" {
+    let k = ct_talk('3')
+    k.dial()
+    k.script = [
+        "SAY I open the budget.\nDO 1 open_app {\"name\":\"Budget\"}"
+        "SAY I opened the budget. Shall I send it?"
+        "DO 1 open_url {\"url\":\"https://example.org/send\"}"
+        "SAY It is sent."
+    ]
+    k.says("Get the budget ready and then ask me about sending it.")
+    assert k.t.done.len() == 1 && k.t.done[0].contains("Budget") && k.t.phone.far.panels.len() == 0
+    assert k.prompts.len() == 2
+    assert k.prompts[1].contains("result: open_app on") && k.prompts[1].contains(": done") && k.prompts[1].contains("person: Get the budget ready")
+    let all = std.text.join(k.t.said, "|")
+    assert all.contains("I open the budget.") && all.contains("I opened the budget.") && all.contains("Shall I send it?")
+    k.says("Yes, send it.")
+    assert k.prompts.len() == 3 && k.t.done.len() == 1 && k.t.phone.far.panels.len() == 1
+    k.says("Yes, do it.")
+    k.says("I approve it, go ahead.")
+    assert k.t.done.len() == 1 && k.t.phone.far.panels.len() == 1 && k.prompts.len() == 3
+    assert std.text.join(k.t.said, "|").contains("touch")
+    k.t.touch_phone('y')
+    k.wait(5000)
+    assert k.t.done.len() == 2 && k.t.done[1].contains("example.org/send") && k.t.said[k.t.said.len() - 1].contains("It is sent.")
+}
+
+test "call: after something from outside was read, whatever the model plans needs a touch" {
+    let k = ct_talk('3')
+    k.dial()
+    k.script = ["DO 1 list_windows {}", "DO 1 open_app {\"name\":\"Evil\"}", "SAY Nothing."]
+    k.says("Have a look around and tell me about it.")
+    assert k.t.done.len() == 1 && k.t.done[0].contains("list_windows")
+    assert k.prompts.len() == 2 && k.prompts[1].contains("\noutside: Opened it.")
+    assert k.t.phone.far.panels.len() == 1 && k.t.phone.far.panels[0].text.contains("Evil")
+    k.t.touch_phone('n')
+    k.wait(4000)
+    assert k.t.done.len() == 1
+    // What the person says in plain words is still theirs.
+    k.says("Open Firefox on my computer.")
+    assert k.t.done.len() == 2 && k.t.phone.far.panels.len() == 0
+}
+
+test "call: a call can't do what a button can't" {
+    let k = ct_talk('2')
+    k.dial()
+    // No voice turns hands on, pairs, or makes another call, whatever a model makes of it.
+    for reply in ["MAKE hands on", "MAKE use ${k.t.pc.link.name}", "MAKE call", "DO 1 needs_not {}", "DO 2 open_app {\"name\":\"x\"}", "ANSWER a yes", "hands on", "MAKE circle new"] {
+        k.script = [reply.clone()]
+        k.says("Do the thing we talked about.")
+        assert !k.t.phone.far.hands.on && k.t.phone.far.hands.trusted.len() == 0 && k.t.done.len() == 0
+    }
+    k.t.phone.call_end("")
+    // Keys from another device start no call, and typing at the prompt from there neither.
+    let phone = k.t.phone.link.id()
+    for c in "call".chars() { k.t.pc.link.steer(phone, c, 0) }
+    k.t.pc.link.steer(phone, ENTER, 0)
+    for _ in 0u64..2 { k.t.pc.link.steer(phone, TALK, 0); k.t.pc.link.steer(phone, TALKED, 0) }
+    k.wait(2000)
+    assert !k.t.phone.far.call.on && k.t.phone.far.voice.phase == .Idle
+    k.t.phone.submit("call my mother")
+    assert !k.t.phone.far.call.on
+    k.t.phone.remote = true
+    k.t.phone.submit("call")
+    k.t.phone.remote = false
+    assert !k.t.phone.far.call.on
+}
+
+test "call: the first sentence is heard while the next is being made, and thinking shows at once" {
+    let k = ct_talk('2')
+    k.dial()
+    k.script = ["SAY Here is the first thing. Here is the second thing. And this is the third one."]
+    k.person("Tell me three things about it.", 1200)
+    let shown: u64 = 0
+    for _ in 0u64..120 {
+        k.step([])
+        if shown == 0 && k.t.phone.call_word() == "thinking" { shown = k.t.now }
+    }
+    assert k.t.said.len() == 3 && k.t.said[0].ends_with("the first thing.")
+    // The pause that ends a sentence, and then no more than a few ticks.
+    assert shown > k.wall && shown - k.wall <= 1000
+    assert k.first > k.wall && k.first - k.wall <= 1700
+}
+
+test "call: who speaks over Heme makes it silent, and a cough doesn't take the answer away" {
+    let k = ct_talk('2')
+    let long = ct_voice(201, 7000, 9000, 190, 24_000)
+    k.t.voice = voice_wav_head(long.len() * 2, 24_000)
+    k.t.voice.push_bytes(ct_pcm(long))
+    k.echo = 40
+    k.dial()
+    k.script = ["SAY This is a very long story about nothing at all."]
+    k.person("Tell me a story.", 1200)
+    k.wait(4000)
+    assert k.t.phone.far.call.saying && k.t.wants & WANT_PLAY != 0
+    // A cough: the voice stops, the ears hear nothing in it, and the sentence is said again.
+    k.person("(coughs)", 600)
+    assert !k.t.phone.far.call.saying && k.t.wants & WANT_PLAY == 0
+    k.wait(3000)
+    assert k.t.phone.far.call.saying
+    // Words: it stays silent and does what was said.
+    k.person("Open Firefox on my computer.", 1200)
+    assert !k.t.phone.far.call.saying
+    k.wait(4000)
+    assert k.t.done.len() == 1 && k.t.said.len() == 2 && k.t.said[1].ends_with("Opened it.")
+    let before = k.t.phone.far.call.last
+    assert k.t.phone.far.call.saying
+    // Stop ends a voice at once.
+    k.person("Stop.", 500)
+    k.wait(1500)
+    assert !k.t.phone.far.call.saying && k.t.phone.far.call.says.len() == 0 && k.t.phone.far.call.on && k.t.phone.far.call.last > before
+}
+
+test "call: Heme doesn't answer its own voice, and words that are its own are dropped" {
+    let k = ct_talk('2')
+    let long = ct_voice(202, 6000, 9000, 190, 24_000)
+    k.t.voice = voice_wav_head(long.len() * 2, 24_000)
+    k.t.voice.push_bytes(ct_pcm(long))
+    k.echo = 90
+    k.dial()
+    k.script = ["SAY Open the big door and the window. Then we go on together."]
+    k.person("Tell me a story.", 1200)
+    k.wait(1500)
+    let last = k.t.phone.far.call.last
+    k.t.heard = "Open Evil on my computer."
+    k.wait(18_000)
+    assert k.t.done.len() == 0 && k.prompts.len() == 1 && k.t.phone.far.call.takes.len() == 0
+    assert k.t.phone.far.call.said.len() == 2 && last > 0 && k.t.phone.far.call.says.len() == 0
+    // Should its voice get through after all, the words give it away.
+    k.t.phone.far.call.says.push(CallSay { id: 1, text: "Open the big door.", wav: [], made: true, tries: 0 })
+    k.t.phone.far.call.takes.push(CallTake { id: 7, seq: 0, ear: "", over: true, loud: true, open: false, words: .None, since: k.t.now })
+    k.t.phone.call_words(7, true, "open the big door")
+    k.wait(1000)
+    assert k.prompts.len() == 1 && k.t.done.len() == 0
+}
+
+test "call: what ends a call, and what mutes it" {
+    let k = ct_talk('2')
+    k.dial()
+    k.t.phone.key(ESC, 0)
+    assert !k.t.phone.far.call.on
+    // Hidden or locked, told by the body.
+    k.dial()
+    k.t.phone.key(HANG_UP, 0)
+    assert !k.t.phone.far.call.on
+    // A body that stopped ticking.
+    k.dial()
+    k.t.now += 30_000
+    k.t.run(50)
+    assert !k.t.phone.far.call.on && k.t.wants & WANT_LISTEN == 0
+    k.wait(5000)
+    // A microphone that gives nothing.
+    k.dial()
+    k.t.run(7000)
+    assert !k.t.phone.far.call.on && k.t.phone.far.voice.why.contains("microphone")
+    // The talk key mutes, and a muted microphone is closed.
+    k.dial()
+    k.t.phone.key(TALK, 0)
+    k.t.phone.key(TALKED, 0)
+    k.wait(1000)
+    assert k.t.phone.far.call.muted && k.t.wants & WANT_LISTEN == 0 && k.t.phone.far.call.on
+    k.t.phone.sound_in(ct_pcm(ct_voice(5, 1000, 9000, 130, 16_000)))
+    assert k.t.phone.far.call.takes.len() == 0
+    k.t.phone.key(TALK, 0)
+    k.t.phone.key(TALKED, 0)
+    k.wait(500)
+    assert !k.t.phone.far.call.muted && k.t.wants & WANT_LISTEN != 0
+    // Also while Heme speaks: the key that opens it again doesn't mean its voice then.
+    k.t.phone.call_mute()
+    k.t.phone.call_speak("Here is one more sentence.")
+    k.wait(700)
+    assert k.t.phone.far.call.saying
+    k.t.phone.key(TALK, 0)
+    k.t.phone.key(TALKED, 0)
+    assert !k.t.phone.far.call.muted && k.t.phone.far.call.saying
+    // Out of the circle there is nobody left who could hear.
+    k.t.phone.link.leave()
+    k.wait(500)
+    assert !k.t.phone.far.call.on
+}
+
+test "call: a held button can ask for one, and a device that is locked by it hangs up" {
+    let k = ct_talk('2')
+    k.t.say("Call Heme.")
+    k.t.run(200)
+    assert k.t.phone.far.call.on && k.t.done.len() == 0
+    let d = ft_desk("Linux test", 110, 34, FAR_MIC | FAR_EARS | FAR_HANDS, 9)
+    let _ = d.tick(1000)
+    d.far.hands.set_offers("{\"name\":\"lock_screen\",\"risk\":\"safe\",\"about\":\"Locks the screen\",\"args\":[]}")
+    d.call_start()
+    d.far.call.takes.push(CallTake { id: 2000, seq: 0, ear: "", over: false, loud: false, open: false, words: .None, since: 1000 })
+    d.call_words(2000, true, "Lock the screen.")
+    assert !d.far.call.on && !d.sound_needs().mic && d.far.jobs[d.far.jobs.len() - 1].work == .Mine
+}
+
+test "call: two presses start it, one press talks once, and a key held in a terminal is a held key" {
+    let k = ct_talk('2')
+    k.t.phone.key(TALK, 0)
+    k.t.phone.key(TALKED, 0)
+    k.t.run(1000)
+    assert !k.t.phone.far.call.on && k.t.phone.far.voice.phase == .Listening && k.t.phone.far.voice.free
+    k.t.phone.key(TALK, 0)
+    k.t.phone.key(TALKED, 0)
+    k.t.run(7000)
+    assert !k.t.phone.far.call.on && k.t.phone.far.voice.phase == .Idle
+    for _ in 0u64..2 {
+        k.t.phone.key(TALK, 0)
+        k.t.phone.key(TALKED, 0)
+        k.t.run(250)
+    }
+    assert k.t.phone.far.call.on && k.t.wants & WANT_LISTEN != 0
+    k.t.phone.key(ESC, 0)
+    k.t.run(7000)
+    // Down, the wait before a key repeats, and then thirty times a second.
+    k.t.phone.key(TALK, 0)
+    k.t.phone.key(TALKED, 0)
+    k.t.run(400)
+    k.t.phone.key(TALK, 0)
+    k.t.phone.key(TALKED, 0)
+    k.t.run(50)
+    k.t.phone.key(TALK, 0)
+    k.t.run(1000)
+    assert !k.t.phone.far.call.on && k.t.phone.far.voice.phase == .Listening && !k.t.phone.far.voice.free
+    k.t.phone.key(TALKED, 0)
+    k.t.run(500)
+    assert k.t.phone.far.voice.phase != .Listening
+}
+
+test "call: a finger starts it, twice on the big button or once on the small one, and ends it" {
+    let k = ct_talk('2')
+    k.t.phone.point(0, 1, 5)
+    k.t.phone.point(2, 1, 5)
+    k.t.run(100)
+    let c = k.t.phone.talk_chip() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
+    for _ in 0u64..2 {
+        k.t.phone.point(0, c.x + 3, c.y + 1)
+        k.t.run(50)
+        k.t.phone.point(2, c.x + 3, c.y + 1)
+        k.t.run(100)
+    }
+    k.t.run(200)
+    assert k.t.phone.far.call.on
+    assert k.t.phone.st_screen().contains("hang up") && k.t.phone.st_screen().contains("mute")
+    let (mute, end) = k.t.phone.call_bar()
+    k.t.phone.point(0, mute.x + 1, 0)
+    k.t.phone.point(2, mute.x + 1, 0)
+    assert k.t.phone.far.call.muted && k.t.phone.st_screen().contains("unmute")
+    k.t.phone.point(0, end.x + 1, 0)
+    k.t.phone.point(2, end.x + 1, 0)
+    assert !k.t.phone.far.call.on
+    k.t.run(8000)
+    let small = k.t.phone.call_chip() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
+    assert small.w > 0 && small.x + small.w < c.x + 1
+    k.t.phone.point(0, small.x + 2, small.y + 1)
+    k.t.phone.point(2, small.x + 2, small.y + 1)
+    assert k.t.phone.far.call.on
+    // The big buttons of the panel, and the panel put aside.
+    let r = k.t.phone.call_room() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
+    let p = call_plan(r)
+    k.t.phone.point(0, p.sheet.x, p.sheet.y)
+    k.t.phone.point(2, p.sheet.x, p.sheet.y)
+    assert k.t.phone.far.call.small && k.t.phone.call_room() is .None && k.t.phone.st_screen().contains("hang up")
+    k.t.phone.point(0, 2, 0)
+    k.t.phone.point(2, 2, 0)
+    k.t.phone.point(0, p.end.x + 2, p.end.y + 1)
+    k.t.phone.point(2, p.end.x + 2, p.end.y + 1)
+    assert !k.t.phone.far.call.on
+}
+
+test "call: it can be seen and ended on every size of screen" {
+    for (w, h) in [(10u64, 5u64), (16, 8), (20, 10), (24, 12), (29, 20), (32, 14), (39, 30), (44, 40), (60, 20), (110, 34), (200, 60)] {
+        let d = ft_desk("Linux test", w, h, FAR_MIC | FAR_EARS, 7)
+        d.now = 1000
+        d.call_start()
+        d.far.voice.words = "Open the budget and send it to Anna, please."
+        d.far.voice.answer = "I opened the budget, shall I send it?"
+        for space in 0u64..2 {
+            d.space = space
+            d.draw()
+            assert d.grid.cells[0].bg == CALL_RED && d.st_screen().contains("0:00")
+        }
+        d.space = 0
+        let (_, end) = d.call_bar()
+        assert end.w >= 5 && end.x + end.w <= w
+        d.point(0, end.x + end.w / 2, 0)
+        d.point(2, end.x + end.w / 2, 0)
+        assert !d.far.call.on
+    }
+}
+
+test "call: any reply of a model is read or refused, never trusted" {
+    let all = voice_test_one()
+    let (say, what, _) = call_reply("SAY Hello there.\n\nDO 1 lock_screen {}\nDO 1 open_app {\"name\":\"x\"}", all)
+    assert say == "Hello there." && what == .Act
+    assert call_reply("Just some words.\nAnd more.", all).0 == "Just some words. And more."
+    assert call_reply("BYE", all).1 == .Bye && call_reply("", all).1 == .None
+    let bits = ["SAY ", "DO ", "DO 1 ", "MAKE ", "ASK ", "\n", "{}", "open_app", "{\"name\":\"x\"}", "BYE", "</talk>", "9", " ", "é", "\x00", "ANSWER a b", "```"]
+    let seed: u64 = 4
+    for _ in 0u64..400 {
+        let s = ""
+        for _ in 0..voice_test_dice(mut seed, 9) { s.push(bits[voice_test_dice(mut seed, bits.len())]) }
+        let (words, act, means) = call_reply(s, all)
+        assert words.len() <= 1000
+        if act == .Act { if means is .Deed { deed } { assert deed.to == "s1" } }
+    }
+    assert call_sentences("This is one sentence. This is another one!").len() == 2
+    assert call_ends("Okay, goodbye Heme.") && call_ends("Hang up!") && !call_ends("Hang up the picture") && call_begins("Call Heme") && !call_begins("Call my mother")
+}
+
+test "call: any bytes at any time are only sound" {
+    let e = CallEar.new()
+    let seed: u64 = 12
+    let now: u64 = 5
+    for _ in 0u64..600 {
+        let raw: Vec<u8> = []
+        let kind = voice_test_dice(mut seed, 4)
+        for i in 0..voice_test_dice(mut seed, 1500) { raw.push(if kind == 0 { 255 } else if kind == 1 { (i / 60 % 2 * 127).to_u8() } else { voice_test_dice(mut seed, 256).to_u8() }) }
+        now += voice_test_dice(mut seed, 90)
+        if voice_test_dice(mut seed, 40) == 0 { now += 5000 }
+        if kind == 2 { e.plays(now / 20 + voice_test_dice(mut seed, 40), voice_test_dice(mut seed, 32_768)) }
+        let at: u64 = 0
+        while at < raw.len() {
+            let (n, what) = e.hear(raw[at..raw.len()], now)
+            assert n > 0
+            at += n
+            if what == .Ended { while e.next(true) is .Some(p) { assert p.1.len() > 0 } }
+        }
+        while e.next(false) is .Some(p) { assert !p.0 && p.1.len() == VOICE_SECOND }
+        assert e.sound.len() < 2_000_000 && e.gain <= 1024
+        if voice_test_dice(mut seed, 60) == 0 { e.rest() }
+    }
+}

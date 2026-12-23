@@ -7,6 +7,10 @@ devices act as one.
 **This is an early version.** Nobody independent has checked how safe it is, and most of it has only run in virtual
 machines, emulators and headless browsers. Keep nothing important in it. [What is tested](#what-is-tested-and-what-isnt) says exactly what.
 
+![A phone: listening, the answer from the computer, and a card that asks before a risky action](docs/img/phone.png)
+
+*A phone in a circle with a computer. It hears a wish, the computer does it, and what could do harm waits for a touch.*
+
 ## Ideas
 
 - **No apps.** There are *widgets*, small programs in Heme's own language that you ask for in words, and *plugins*, which teach
@@ -17,6 +21,9 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **Your voice, their hands.** Hold a button on the phone and say "open Firefox on my computer". You allow each device once, at the
   computer, by comparing six digits. A risky action shows a card with exactly what will be done, and only a touch says yes. A voice never does.
 - **Agents propose, people decide.** Text from outside is marked, and an agent that read some can't act on it alone.
+- **All of them work as one.** Work goes to the device that does it best now: by battery, heat, how busy it is and how fast it answered before.
+  A device where nothing happens really sleeps.
+- **You can see what happened.** `trace` shows what came of a wish, `why` where it failed, and each device keeps its part. Never what was said in it.
 - **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 
@@ -24,13 +31,25 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 
 ## Run it
 
-First build it (below), then:
+On Linux, with Docker, Python 3 and Node 24:
+
+    tools/build-all.sh      # once
+    ./heme
+
+That starts a hub for your other devices, Heme in the terminal, and the helpers for a voice, hands and your old files. Say what you want,
+keep it, and Heme asks the rest one small question at a time. It records, acts and looks at your files only when you say so. Devices on
+your network can reach the hub, but not your circle. `./heme --alone` starts without it.
+To bring in a phone, answer "add one now" and scan the code.
+
+Every other way:
 
 | Where | How |
 | --- | --- |
 | Browser, phone | open `out/heme.html`, or start `out/heme-hub --lan --page out/heme.html` and open the address it shows |
-| Linux terminal | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static) |
-| with a model | add `--model 'COMMAND'`: it gets the prompt on stdin and answers on stdout |
+| Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static) |
+| Windows 10 and 11 | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
+| Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
+| with a model | `./heme --model claude` if you have Claude Code, or `--model 'COMMAND'`: any program that reads the prompt on stdin and answers on stdout, such as `ollama run NAME` |
 | with ears, a voice and hands | add `--companion companion/heme-companion` ([setup](docs/COMPANION.md)) |
 | A PC without any other system | write `out/heme.img` to a USB stick and start from it, or [install it](docs/INSTALL-PC.md) |
 | A PC with Linux's drivers underneath | `tools/build-linux.sh`, then write `out/heme-linux-pc.img` ([more](docs/INSTALL-LINUX.md)) |
@@ -39,21 +58,24 @@ First build it (below), then:
 
 Writing an image erases the whole stick.
 
-### Your first circle
+### Use the computer from the phone
 
-1. On the computer: `out/heme-hub --lan --page out/heme.html`
-2. In another terminal: `out/heme-linux-x64 --ledger my.ledger --hub HOST:7777 --companion companion/heme-companion`, then type `circle new`
-3. On the phone, open the link it shows, or scan the code (Alt C).
-4. To use the computer from the phone, type `hands on` at the computer, `use NAME` on the phone, and compare the digits.
+1. Start `./heme` on the computer, add the phone, and type `hands on` at the computer.
+2. On the phone, type `use NAME`. Both show six digits. If they are the same, say so on both.
+3. Hold the button on the phone and talk.
 
 A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.md) says how to get that.
 
+![Widgets beside a program made for Linux](docs/img/desktop.png)
+
+*The desktop of a Linux computer: widgets, and beside them a program made for Linux, in a window that Heme places.*
+
 ## Read more
 
-[Widgets](docs/WIDGETS.md) · [Circle](docs/CIRCLE.md) · [Voice](docs/VOICE.md) · [Hands](docs/HANDS.md) · [Moving in](docs/MOVING.md) ·
-[Bringing your files](docs/BRING.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
+[Widgets](docs/WIDGETS.md) · [Circle](docs/CIRCLE.md) · [Voice](docs/VOICE.md) · [Hands](docs/HANDS.md) · [Sharing](docs/SHARING.md) · [Moving in](docs/MOVING.md) ·
+[Bringing your files](docs/BRING.md) · [A lent browser](docs/WEB.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
 
-`core/` is the kernel, `body/` the part for each machine, `hub/` and `hub-cloud/` pass messages, `companion/` and `bring/` help on a
+`core/` is the kernel, `body/` the part for each machine, `hub/` and `hub-cloud/` pass messages, `companion/`, `bring/` and `browse/` help on a
 computer with another system, `linux/` makes a full system on Linux's drivers, `tools/` builds and tests.
 
 ## Build and test
@@ -66,13 +88,19 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     node tools/web_test.mjs
     node tools/hub_test.mjs
     python3 tools/circle_test.py
+    python3 tools/call_test.py
+    node tools/call_web_test.mjs
+    node tools/lent_web_test.mjs
+    python3 tools/lent_circle_test.py
+    node tools/world_test.mjs
 
 ## What is tested, and what isn't
 
 - **Tested by programs:** the kernel; the Linux terminal; Chrome without a window; bare metal in QEMU on x86-64, ARM64 and RISC-V; the Linux image
-  in QEMU; the desktop session without a screen; a phone and a computer as two processes in one circle, from a spoken sentence to
+  in QEMU; the desktop session without a screen; Windows on x64 and ARM64
+  machines of GitHub; Android in an emulator; a phone and a computer as two processes in one circle, from a spoken sentence to
   the deed and back.
-- **Not tried yet:** any real phone, watch, PC, graphics card, Wi-Fi or microphone; Firefox and Safari; an installation on a real disk.
+- **Not tried yet:** any real phone, watch, graphics card, Wi-Fi or microphone; a PC of a person; Firefox and Safari; an installation on a real disk.
 - **Not reviewed:** the protocols and Blood's cryptography. A hub can't read your circle, but it can hold messages back.
-- **Not finished:** the guided move and the file shelves are built but not on the screen yet. Letters of Devanagari aren't joined.
+- **Not finished:** letters of Devanagari aren't joined.
 - The ledger isn't encrypted on the disk. The images aren't signed for Secure Boot. Blood itself is an early pre-release.

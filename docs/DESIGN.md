@@ -78,6 +78,8 @@ turns the sound into words, works out what you want and does it. The rules come 
   allows each device by name, after both screens show the same six digits.
 - **Named actions, not a shell.** The computer offers a list of actions. Nothing outside it exists. Running any command
   is one more action that is off by default and always asks.
+- **A call is a button that nobody has to hold.** The microphone stays open, the kernel finds the sentences, and each goes the way
+  of a held button, with the same rights. It is always seen, in red, and one tap ends it.
 - **Your sound stays in the circle.** It goes sealed to your own computer and nowhere else, unless you connect a voice service yourself.
 - **It shows, and it stops.** The computer says who is using it and doing what. One key takes all hands away at once.
 - **"Needs you".** Work that waits for an answer appears as a card on whichever device you are holding.
@@ -189,6 +191,11 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_link_in(h, frame)` | a frame from the hub |
 | `heme_net_out(h, out)` | next web request as `ID\nURL`, 0 when none. Ask when tick says NET, until 0 |
 | `heme_net_in(h, id, status, body)` | its answer; status 0 when it failed, and then body says why |
+| `heme_rest(h)` | how many milliseconds the body may sleep after a tick when nothing happens, at least 1 and at most a minute |
+| `heme_now(h, now_ms)` | the time by the clock of `heme_tick`, told on waking and before what happened is handed over |
+| `heme_battery(h, percent, state)` | 0 there is none, 1 it is being used, 2 it is being charged or full. Again when it changes |
+| `heme_strain(h, cpu, memory, heat)` | 0 to 100 each: how much this device suffers. About every 10 seconds while it is awake anyway, see "Who does what" |
+| `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
 
 `heme_key(h, code, mods)`: a character is sent as its Unicode number, and a key without one as a number from 0x10000 to 0x100FF
 (`core/keys.blood`). 256 characters of an old script, Linear B, have those numbers too, so a body sends them with the bit 0x200000 set. **Text
@@ -198,7 +205,56 @@ start the microphone. The kernel takes the bit with any character, and every oth
 `heme_paint(h, px, stride, scale, mode)`: `scale` 1 to 6 are cells of 10x20 pixels times that; from 10 to 64 it is the width of a cell, which is twice as high.
 
 Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64.
+
+A body whose model failed replies `FAIL ` and one line that says why, best the model program's own. The person sees it, also on a
+device that only borrowed the model.
 A web request is a GET. The body never follows a redirect, keeps at most 256 KB, and gives up after 15 s.
+
+## Rest
+
+A computer that is woken sixty times a second never sleeps deeply, and that empties its battery while nobody does anything. So after each
+tick a body asks `heme_rest` and sleeps that long, or until a key, a finger, a frame of the hub or a helper wakes it. The kernel knows every
+clock it has: a widget that shows seconds, a source that is due, a notice that ends, the next hello. `core/rest_tests.blood` runs a Heme that
+sleeps beside one that never does, with the same keys, and their screens must be the same. A body that ignores all this still works.
+
+- **Widgets**: only what shows seconds is drawn each second. `clock("HH:MM")` and `today.day` wait for the minute.
+- **The circle**: a device says hello every 3 seconds while anybody uses any of them, and every 12 seconds while nobody does. The last word of
+  a hello says whether its device is used, and its battery. When one starts being used the others answer at once, so that keys and questions
+  carry a young clock: the limits against delayed ones are as strict as before.
+- **Saving power** starts by itself at 20% without a charger, or when somebody says "save power". Then engines move ten times a second instead
+  of thirty, sources of widgets are asked a quarter as often, and pictures that only decorate stand still. "full power" ends it, and "normal
+  power" leaves it to the battery.
+- **Lending**: the model, the net, ears and voice come from whichever device serves it best, see below.
+
+## Who does what
+
+One steward for all devices of a person (`core/steward.blood`), so that each gives its best and none is worn out. `work` in a shell shows it.
+
+- **A body says how strained its device is** (`heme_strain`). On Linux this is how long something had to *wait* for the processor or for memory
+  (`/proc/pressure`), the memory that is left, and the heat between 60 degrees and the point where the computer switches itself off
+  (`body/rt/strain.h`). A processor that works while nobody waits still has room. Windows tells only how busy it is and how much memory is used.
+  A page asks Chrome (`PressureObserver`); other browsers don't tell.
+- **Where.** Questions to a model, hearing, speaking and the web go to the device that serves them best now: its strain, its battery, how long
+  its answers usually take, and whether it failed in the last minute. A device does what it can itself, unless another one is clearly better off.
+- **How much.** An engine gets as much work a frame as its device really finishes in time, from a quarter of the usual up to four times as much.
+  Nothing guesses the kind of device: a fast one shows it by being fast.
+- **When.** What nobody waits for (the offers of other programs, counts of shelves) is put off while a device is strained or saves power.
+- **Strained** begins at 70 and ends below 50, so that it doesn't flicker. The circle hears it with the usual hello; no radio wakes up for it.
+- **When memory runs out** Linux ends a helper or a guest first, never the desktop with everybody's windows (`oom_score_adj`). Helpers that work
+  ahead also take the processor only when nobody else wants it. A program that a person starts gets neither, so it runs as everywhere.
+
+## The log
+
+`trace` lists the last wishes, `trace N` shows all that came of one, and `why` goes to where the last failed one broke. A wish
+spoken to the phone and the deed at the computer are one story: its id travels with each question of the circle, and each device keeps its own
+part under that id.
+
+- **Records are values**, with the levels, the trace ids and the JSON lines of Blood's own `std.log` and `pkg/log`. Its `Log` capability wasn't used: it
+  would stand in the signature of everything down to each test, and here the kernel has no output of its own, only answers for its body.
+- **Never the words.** A record holds names, counts, times and results. `log_word` lets only a short plain name through and counts anything else;
+  an address is cut to its host. `core/log_tests.blood` looks for what was typed, a key and an invitation.
+- **It stays small**: the last 512 in memory. A body may take them out: `--log FILE` in a terminal (`-` is stderr), `heme.log(true)` in the
+  console of a page. Nothing is sent anywhere.
 
 ## The hub
 
@@ -225,7 +281,8 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 | `heme_job_in(h, id, status, bytes)` | its answer; status 0 is failure and then the bytes say why |
 | `heme_unlocked(h, ok)` | the person proved to the device that it is them (fingerprint or screen lock); asked for by tick bit UNLOCK (1024) |
 
-Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock.
+Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock,
+256 guests, 512 can look at an old system, 1024 lends a web browser.
 
 Helper programs (the terminal body starts them, each without a shell):
 
@@ -236,8 +293,33 @@ Helper programs (the terminal body starts them, each without a shell):
 | `offers` | nothing | one JSON record per line: `{"name","risk","about","args":[{"name","about","max"}]}` |
 | `do` | one JSON record `{"id","name","args":{...}}` | text for the person; exit status 0 when done |
 | `needs` | nothing | one JSON record per line: `{"id","kind","title","text","options":[],"link"}` |
+| `finds` | nothing | one JSON record per line, see "Moving in". 25 s |
+| `bring` | one JSON record `{"kind","id"}` | one JSON record per line: `{"path","text"}`. 40 s |
+| `shelf` | one JSON record, the question | one JSON record. 20 s. When it refuses, its stdout `{"why"}` is the reason, not its stderr |
+| `web` | one JSON record, a step | one JSON record, the page as cells. 130 s, because a step may wait for a change. Refusals as with `shelf`. `docs/WEB.md` |
+
+`finds`, `bring` and `shelf` are one program of its own (`--bring PATH` in the terminal body, power bit 512), so a computer can lend
+its folders without lending its hands.
+`web` is another (`--web PATH`, power bit 1024). Its waiting questions aren't counted among the jobs that may run at the same time.
+
+### Calls
+
+A call needs nothing new of a body: LISTEN stays set, `heme_hear` gets all of the sound, and PLAY comes and goes meanwhile. So a body has to
+be able to record and play at the same time.
+
+- **Two presses of the talk key** within 450 ms start a call; the kernel counts them. In a terminal a third press within 150 ms means a key that is held.
+- **`HANG_UP` (key 0x1004A)** ends a call, and does nothing without one. A body sends it when its page or app stays hidden (the page: after 30
+  seconds) or when its device is locked. A body that just stops ticking for 10 seconds ends the call too, at its next tick.
+- **Muted** means LISTEN is off: the microphone is closed, not ignored.
+- **`Desk.sound_needs()`** is the one place that says what sound needs: the microphone, the speaker, and within how many ms the next tick should
+  come (0: none). LISTEN and PLAY come from it, and whoever saves power may use the time. Sound that comes in between two ticks isn't lost.
+- **Echo.** The kernel remembers how loud each 20 ms was that it gave to the speaker, and learns how loud that comes back. Only what is twice as
+  loud as this and doesn't rise and fall like it is a person. For this the time of the ticks has to be the time of the sound: a body gives
+  sound of the last moments, and plays within about 200 ms.
+- **Files:** `core/call_ear.blood` finds sentences, `core/call.blood` is the conversation, `core/call_draw.blood` its picture.
 
 Between devices all of this travels as `Link.ask` with kinds `hear` (`ID SEQ LAST\n` + base64), `say`, `hands`, `needs`.
+`shelf` and `web` are sealed as well, each with a key of its own from hands: `docs/HANDS.md`.
 
 ## Hands
 
@@ -261,32 +343,57 @@ secret is not enough to use a computer.
 ## Guests
 
 A guest is a window of a program made for another system, on a body that is a desktop itself. The kernel gives it a place
-on the glass like a widget; the body draws it there. The kernel never sees its pixels.
+on the glass beside the widgets and draws its frame; the body puts the window inside. The kernel never sees its pixels.
 
 | Export | Meaning |
 | --- | --- |
-| `heme_guest(h, id, state, w, h, text)` | a guest window: state 0 gone, 1 here, 2 wants attention; wanted size in pixels; `text` is `PROGRAM\nTITLE` |
+| `heme_guest(h, id, state, w, h, text)` | a guest window came, changed or went. `state` is 0 gone, 1 here, 2 wants attention, 3 doesn't answer, plus 16 while it wants the whole glass; `w` and `h` are the size it would like; `text` is `PROGRAM\nTITLE` |
 | `heme_guest_programs(h, text)` | what could be started: lines `ID\tNAME` |
-| `heme_guest_out(h, out)` | lines for the body, 0 when none: `place ID X Y W H` (cells, inside the frame), `hide ID`, `focus ID` (0 for none), `close ID`, `start PROGRAM`. Ask when tick says GUESTS (2048), until 0 |
+| `heme_guest_out(h, out)` | whole lines for the body, 0 when none: `place ID X Y W H` (cells, inside the frame), `hide ID`, `focus ID` (0 for none), `close ID`, `start PROGRAM`. Ask when tick says GUESTS (2048), until 0 |
 
-Power bit 256: this body can show guests. While a guest has the focus the body sends it all keys except those with Super,
-which stay the system's. Guests have no rights in Heme: no files, no circle, no hands. The clipboard passes between guests, and to
-Heme only when the person pastes.
+Power bit 256: this body can show guests.
+
+- **Units.** Sizes in `heme_guest` count 10 by 20 to a cell, whatever the screen's scale is. Places are in cells.
+- **PROGRAM** is the ID from `heme_guest_programs`, the one that `start` was given. A program the body can't match says its own name there. Of several programs with the same name the first in the list is the one a name means.
+- **Order.** The lines belong to the picture of the same tick. The body carries them out before it shows that picture, and before it takes jobs.
+- **Above and below.** The body draws every window above the kernel's picture. So the kernel hides all of them while a card, a panel,
+  the launcher or any other list is open, and each one that would touch the talk picture, a draft, words above the prompt or whatever lies
+  on top of it. A question of Heme's is therefore never covered. A real one never has a window beside it, and a frame always starts with
+  the program's name, whatever the title says. Menus and dialogs of a guest are hidden with it.
+- **Keys.** While a guest has the focus the body sends it all keys except those with Super, which stay the system's. Super alone, pressed
+  shortly, is Super with Space: the launcher. Super with Esc goes to the prompt, Super with F9 talks. The focus is 0 whenever Heme asks or
+  lists something, or a line at the prompt has begun. A guest that only the talk picture or words hide keeps the keys.
+- **Pointer.** Presses on a window go to it. When it isn't in focus the body first sends the kernel a tap on that cell, and the kernel answers with `focus`.
+- **Coming to the front.** A new window takes the keys only when a person asked for that program in the last 30 seconds, or when neither
+  a line at the prompt nor anything but the same program has them. Otherwise it is only announced.
+- **The whole glass.** A guest that wants it (16) gets everything below the top row while it has the focus, and its frame again when it hasn't.
+  The top row stays Heme's and names the program.
+- **Closing.** `close` asks the program, which may ask about unsaved work. The body ends one that doesn't answer. "Take off" only hides it.
+- **Starting.** "open NAME" typed or said here, or a line of the launcher, sends `start`, or brings the window that is there to the front.
+  Only listed programs start. Words that came from outside need a yes first,
+  and keys that arrive by steering start nothing: from another device it is the action `open_app` in Hands.
+- **Layout** is kept in memory only: a program isn't on the circle's other devices, so its place is in no file.
+
+Guests have no rights in Heme: no files, no circle, no hands. The clipboard passes between guests, and to Heme only when the person pastes.
 
 ## Moving in
 
 **Steps.** `core/moving.blood` decides which one question is worth asking now, from what this device is and what has been
 answered. Answers are in `system/moving` (for the person) and `private/moving` (for this device). Every step can be skipped, asked for
-again (`setup`), and undone. The prompt works before, during and without any of it.
+again (`setup`), and undone. The prompt works before, during and without any of it. `core/settle.blood` puts it on the desk: one small card
+where the glass is free, or one line above the prompt, gone while someone types. Tab at the empty prompt or a touch goes to it; no other key does.
+What this device noticed about habits is in `private/habits`, and never leaves it.
 
 **Finds.** A helper on the old system (`bring/`) says what is there; job kind `finds`, one JSON record per line:
 `{"kind","name","id","count","bytes","detail"}`. Kinds: `program`, `folder`, `notes`, `calendar`, `contacts`, `bookmarks`, `theme`, `locale`.
 It never looks for passwords, keys, cookies, messages or browsing history, and says so.
 
 **Bringing.** Job kind `bring` with `{"kind","id"}` answers records `{"path","text"}`, one per line. They are shown as one change to
-keep or drop, like an agent's, and they count as text from outside.
+keep or drop, like an agent's, and they count as text from outside. Only `notes/ calendar/ people/ links/ brought/` can be written, and
+nothing that is there is replaced: a file whose name is taken gets a number.
 
 **Reach.** Large or many files stay where they are. A device offers *shelves*: folders the person picked there. Job and ask kind `shelf`,
 one JSON record: `{"do":"shelves"}`, `{"do":"list","shelf","path","from"}`, `{"do":"find","shelf","words"}`,
 `{"do":"read","shelf","path","at","n"}` (n up to 128 KB, answered as base64), `{"do":"picture","shelf","path","w","h"}` (a small picture as rows of colours). Read-only.
-A device must be allowed (as in Hands) before it may look at a shelf. `keep` copies one file into the reader's own store.
+A device must be allowed (as in Hands, level `look` or more, hands turned on) before it may look at a shelf, and proves with a signed
+deed which device it is. A computer looks at its own shelves without any of that. `keep` copies one file into the reader's own store.

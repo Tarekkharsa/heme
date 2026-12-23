@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { handsFile, hexFile, kokoroDir, which } from "./common.js"
 import { install, look } from "./desktop.js"
 import { hands, missing } from "./hands.js"
+import { recover } from "./keep.js"
 import { alive } from "./link.js"
 import { settings } from "./settings.js"
 import { connected } from "./t3.js"
@@ -11,6 +12,7 @@ import { connected } from "./t3.js"
 const line = (mark, name, text) => `  ${mark} ${name.padEnd(17)} ${text}\n`
 
 export const main = async () => {
+  await recover().catch((error) => console.error(error.message))
   const desk = look(), now = settings()
   let out = `This is ${desk.name}${desk.session === "wayland" ? " on Wayland" : desk.session === "x11" ? " on X11" : desk.session === "none" ? ", without a desktop session here" : ""}.\n`
   if (desk.mac) out += "Nobody has tested Heme's companion on a Mac yet. What follows is what should work.\n"

@@ -101,6 +101,7 @@ bool board_finger(int kind, int x, int y, uint64_t now) {
   if (k[i].code == ACT(PAGE) || k[i].code == ACT(HIDE)) held_row = -1;
   return true;
 }
+bool board_held(void) { return held() != 0; }
 bool board_tick(uint64_t now) {
   const board_key_t* k = held();
   if (!k || now < again || k->code >= ACT(0) || k->code == 13) return false;

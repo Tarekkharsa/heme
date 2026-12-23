@@ -125,4 +125,5 @@ void input_feed(const uint8_t* b, size_t n, uint64_t now) {
 }
 /* A lone Esc is soon the Esc key. The rest of anything longer may be slow on its way. */
 void input_idle(uint64_t now) { if (have && now - since > (have == 1 && held[0] == 27 ? 40 : 500)) run(true); }
+bool input_waits(void) { return have > 0; }
 void input_reset(void) { down = false; }

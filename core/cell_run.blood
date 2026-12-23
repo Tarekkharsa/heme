@@ -35,6 +35,10 @@ pub struct WRun {
     typed: str, out: Vec<Want>
     /// The last picture read the time, so the next second needs a new one.
     clocked: bool
+    /// And whether it could show the second, not only the minute.
+    secs: bool
+    /// How often an address may change by itself: 0 never, 1 each minute, 2 each second.
+    asks: u64
     seen: Vec<WSeen>
     drawing: bool
     /// The plugin whose code is running, or none for the widget's own.
@@ -44,7 +48,7 @@ pub struct WRun {
 pub fn WRun.new() -> WRun {
     WRun {
         vars: [], lets: [], srcs: [], locals: [], base: 0, args: [], args_at: 0, steps: 0, work: 0, rolls: 0, serial: 0
-        typed: "", out: [], clocked: false, seen: [], drawing: false, unit: .None
+        typed: "", out: [], clocked: false, secs: false, asks: 0, seen: [], drawing: false, unit: .None
     }
 }
 
@@ -146,6 +150,7 @@ fn w_ev(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<Wi
         .Device => .Text(e.device.clone())
         .Now => {
             m.clocked = true
+            m.secs = true
             .Num(w_seconds(e.utc) * W_ONE)
         }
         .Name => fail w_fail(line, "there is nothing called ${c.ex[i].s}")
@@ -308,6 +313,9 @@ fn w_look(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<
         .Today => {
             let d = w_date(w_seconds(e.utc), e.zone)
             m.clocked = true
+            let whole = path.len() == 0
+            if !whole { if path[0] is .Key(k) { whole = k == "second" } else { whole = true } }
+            m.secs = m.secs || whole
             let ps: Vec<WPair> = []
             for p in [("year", d.year), ("month", d.month), ("day", d.day), ("weekday", d.weekday), ("hour", d.hour), ("minute", d.minute), ("second", d.second)] {
                 ps.push(WPair { name: p.0.clone(), value: .Num(p.1 * W_ONE) })
@@ -676,6 +684,7 @@ fn w_call(mut m: WRun, c: WCode, f: u64, args: Vec<WVal>, line: u64, e: Env, fil
             let format = w_words_of(args[0], f, line)?
             if format.len() > 200 { fail w_fail(line, "the format of clock is too long") }
             m.clocked = true
+            m.secs = m.secs || lower(format).contains("ss")
             let zone = e.zone
             if args.len() > 1 {
                 let h = w_num(args[1], f, line)?
@@ -965,6 +974,9 @@ fn w_refresh(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>, mut 
         w.run.fresh(w.code)
         w.run.drawing = false
         let rolls = w.run.rolls
+        let was = (w.run.clocked, w.run.secs)
+        w.run.clocked = false
+        w.run.secs = false
         for i in 0..w.code.gets.len() {
             w.run.rolls = 0
             w.run.steps = 0
@@ -995,6 +1007,9 @@ fn w_refresh(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>, mut 
             }
         }
         w.run.rolls = rolls
+        w.run.asks = if w.run.secs { 2 } else if w.run.clocked { 1 } else { 0 }
+        w.run.clocked = was.0
+        w.run.secs = was.1
     }
     for i in 0..w.run.srcs.len() {
         let s = w.run.srcs[i].clone()
@@ -1007,7 +1022,7 @@ fn w_refresh(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>, mut 
         }
         let fresh = s.asked != s.url
         // A clock that was set back must not stop a source for years.
-        let stuck = s.next > e.utc.saturating_add(std.num.max(s.every, 300_000))
+        let stuck = s.next > e.utc.saturating_add(std.num.max(s.every * w.thrift, 300_000))
         if !fresh && !s.force && e.utc < s.next && !stuck { continue }
         if fresh || s.force {
             let rush = less(s.rush, less(e.utc, s.rush_at) / 10_000)
@@ -1074,7 +1089,7 @@ fn w_answer(mut w: Widget, key: str, status: u32, body: str, e: Env) -> bool {
         w.run.srcs[i].why = ""
         w.run.srcs[i].fails = 0
         w.run.srcs[i].waiting = false
-        w.run.srcs[i].next = e.utc.saturating_add(w.run.srcs[i].every)
+        w.run.srcs[i].next = e.utc.saturating_add(w.run.srcs[i].every * w.thrift)
         return true
     }
     false

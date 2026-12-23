@@ -79,6 +79,7 @@ int board_height(void);
 void board_draw(uint32_t* picture, uint32_t ground);
 bool board_finger(int kind, int x, int y, uint64_t now); /* true when it has to be drawn again */
 bool board_tick(uint64_t now);
+bool board_held(void);
 void on_board_key(uint32_t code, uint32_t mods);
 void on_board_hide(void);
 void draw_text(uint32_t* picture, int stride, int x, int y, const char* text, uint32_t color, uint32_t ground, int scale);

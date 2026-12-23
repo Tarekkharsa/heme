@@ -1,6 +1,8 @@
 /* Heme itself: the loop that carries keys and touches in and the picture out. It is a process of
    its own, so that whatever happens here, the one that started it can start it again. */
 #include "init.h"
+#include "battery.h"
+#include "strain.h"
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -8,6 +10,11 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+
+static size_t slurp(const char* path, void* to, size_t cap) {
+  int fd = open(path, O_RDONLY | O_CLOEXEC); if (fd < 0) return 0;
+  ssize_t n = read(fd, to, cap); close(fd); return n > 0 ? (size_t)n : 0;
+}
 
 shared_t* shared;
 static kernel_t K;
@@ -289,6 +296,7 @@ int ui_main(void) {
   wake_kernel(); enter_circle(); awake = true; used_at = 0;
   if (!keeping) TRY(kernel_note(&K, "No disk for your files was found, so nothing is kept after switching off."));
   if (shared->failures) TRY(kernel_note(&K, "Heme stopped unexpectedly and was started again."));
+  uint32_t rest = 0; uint64_t charged = 0;
   for (;;) {
     struct pollfd p[72]; int n = 0, inputs, web; uint64_t now = now_ms();
     shared->beat = now;
@@ -296,9 +304,16 @@ int ui_main(void) {
     inputs = input_poll(p + n, 50); n += inputs;
     web = web_poll(p + n, 10); n += web;
     n += link_poll(p + n);
-    poll(p, n, now - used_at < 2000 ? 16 : 33);
+    /* The network, the disk and what one key repeats are looked at too, so it sleeps a second at most. */
+    int ms = board_held() ? 16 : rest > 1000 ? 1000 : (int)rest;
+    poll(p, n, ms);
+    now = now_ms();
+    if (now - t0 > 0) TRY(kernel_now(&K, now - t0));
     input_read(p + 1, inputs);
     now = now_ms();
+    if (!charged || now - charged > 50000) { uint32_t percent, state = battery_look(0, slurp, &percent); charged = now; TRY(kernel_battery(&K, percent, state)); }
+    static uint64_t strained;
+    if (!strained || now - strained > 10000) { uint32_t cpu, memory, heat; strain_look(0, slurp, &cpu, &memory, &heat); strained = now; TRY(kernel_strain(&K, cpu, memory, heat)); }
     if (p[0].revents || !screen.open) {
       static char m[8192]; ssize_t r; bool look = !screen.open;
       while ((r = recv(heard, m, sizeof m - 1, 0)) > 0) { m[r] = 0; for (char* w = m; w < m + r; w += strlen(w) + 1) if (!strcmp(w, "SUBSYSTEM=drm") || !strcmp(w, "SUBSYSTEM=graphics")) look = true; }
@@ -319,7 +334,7 @@ int ui_main(void) {
       }
     }
     if (!opt.no_net) { link_run(now); web_run(now); }
-    uint32_t want = 0, len = 0;
+    uint32_t want = 0, len = 0; rest = 0;
     TRY(kernel_tick(&K, now - t0 + 1, &want));
     if (want & WANT_DIAL && !probe_hub[0]) {
       char to[300] = ""; TRY(kernel_dial(&K, &len)); if (len < sizeof to) { memcpy(to, kernel_at(&K, K.buf), len); to[len] = 0; }
@@ -328,6 +343,7 @@ int ui_main(void) {
     if (want & WANT_LINK) while (link_room()) { len = 0; TRY(kernel_link_out(&K, &len)); if (!len) break; link_send(kernel_at(&K, K.buf), len); }
     if (want & WANT_NET) web_take(now);
     if (want & WANT_MODEL) { len = 0; TRY(kernel_outbox(&K, &len)); if (len) TRY(kernel_reply(&K, "SAY This device has no model.\nDONE", 34)); }
+    TRY(kernel_rest(&K, &rest));
     paint();
     screen_cursor(picture, (int)mouse_x, (int)mouse_y, (cell_h + 10) / 20, mouse_on);
     if (!picture_seen) {

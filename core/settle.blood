@@ -1,0 +1,924 @@
+/// Moving in, on the desk: the one question worth asking, what a person says about Heme itself, habits,
+/// the settings everything follows, the old computer's programs and what is brought from it.
+/// `moving*.blood` decides, this shows it and carries it out. settle_shelf.blood has the file shelves.
+///
+/// Nothing here comes between a person and the prompt: a question is one line or a small card beside
+/// the rest, gone while somebody types, and only gets keys after Tab.
+namespace heme
+
+@derive(Copy, Eq)
+pub enum SettleView { Shelves, Programs, Bring }
+
+pub struct Settle {
+    moving: Moving, habits: Habits, comfort: Comfort
+    /// The ledger as last read, and the three files as last read or written.
+    seen: u64, person: str, device: str, noticed: str
+    /// When counts and habits should be written. 0 when they are.
+    write_at: u64
+    ask: Option<SetupAsk>, think_at: u64, minute: u64
+    /// Questions that follow from what was just done, whatever hour it is.
+    follow: Vec<str>, habit: Option<SetupAsk>
+    /// The question whose answer is typed at the prompt.
+    typing: str, focus: bool, pick: u64
+    /// Requests to have ready, waiting for a moment when nobody is busy.
+    due: Vec<str>, key_at: u64
+    view: SettleView, at: u64, pressed: bool, advice: Vec<Advice>
+    looking: bool, bring: Vec<str>, bringing: bool, haul: Vec<File>, spilt: u64
+    shelf: ShelfDesk
+}
+
+/// The old system, seen through a helper: finds, bring and shelf.
+pub const SETTLE_LOOK: u32 = 512
+const SETTLE_WRITE: u64 = 120_000
+const SETTLE_HAUL: u64 = 1000
+const SETTLE_HAUL_BYTES: u64 = 3_000_000
+
+pub fn Settle.new() -> Settle {
+    Settle {
+        moving: Moving.new(), habits: read_habits(""), comfort: read_comfort([]), seen: std.u64.MAX, person: "", device: "", noticed: "", write_at: 0
+        ask: .None, think_at: 0, minute: 0, follow: [], habit: .None, typing: "", focus: false, pick: 0, due: [], key_at: 0
+        view: .Shelves, at: 0, pressed: false, advice: [], looking: false, bring: [], bringing: false, haul: [], spilt: 0, shelf: ShelfDesk.new()
+    }
+}
+
+// What is true of this device
+
+fn Desk.settle_body(d: Desk) -> str {
+    let b = lower(d.body)
+    if d.tiny() || b.starts_with("wear") { return "watch" }
+    if b.starts_with("browser") { return "browser" }
+    if b.starts_with("android") { return "phone" }
+    if b.starts_with("uefi") { return "bare" }
+    if b.starts_with("windows") { return "windows" }
+    if b.starts_with("mac") { return "mac" }
+    // Only a desktop of its own can show guests.
+    if d.powers & 256 != 0 { "session" } else { "terminal" }
+}
+
+fn Desk.sight(d: Desk) -> Sight {
+    let body = d.settle_body()
+    let widgets: Vec<str> = []
+    let brought = false
+    for f in d.store.files {
+        if f.path.starts_with("widgets/") && !is_copy(f.path) { widgets.push(f.path[8..f.path.len()].clone()) }
+        if f.path.starts_with("brought/") { brought = true }
+    }
+    let peers: u64 = 0
+    let powers: u32 = 0
+    for p in d.link.peers() {
+        peers += 1
+        if p.here { powers = powers | p.powers }
+    }
+    let wall = d.time()
+    // The first entry is the first start, until it is folded. By then the first answer says it.
+    let first = if d.store.log.len() > 0 { d.store.log[0].at } else { wall }
+    if d.settle.moving.begun > 0 { first = smaller(first, d.settle.moving.begun * 60_000) }
+    Sight {
+        body: body.clone(), cols: d.grid.w, rows: d.grid.h, touch: d.touched && (body == "browser" || body == "phone"), keys: d.keyed
+        powers: d.powers, in_circle: d.link.in_circle(), peers, peer_powers: powers, widgets: move widgets, language: d.settle.comfort.language.clone()
+        hour: wall / 3_600_000 % 24, days: less(wall, first) / 86_400_000, wall, joined: d.settle.moving.joined, shelves: d.settle.shelf.count, brought, home: body == "session"
+        // No body can make its letters larger when the kernel asks.
+        scales: false, looks: d.powers & SETTLE_LOOK != 0
+    }
+}
+
+/// The language for panels and short answers, which have no room for two.
+fn Desk.settle_tongue(d: Desk) -> str {
+    if moving_language_known(d.settle.comfort.language) { d.settle.comfort.language.clone() }
+    else if d.settle.moving.picked("tongue") == "ar" { "ar" } else { "en" }
+}
+fn Desk.settle_word(d: Desk, key: str) -> str { moving_say(d.settle_tongue(), key) }
+
+/// A notice that stays long enough to be read.
+fn Desk.settle_tell(mut d: Desk, text: str) {
+    d.say(text)
+    d.toast_until = d.now + 3000 + text.len() * 50
+}
+
+/// Words that a person acts on while they stand there, so they stay until the next request.
+fn Desk.settle_show(mut d: Desk, text: str, tone: u32) {
+    d.go(0)
+    d.over = .None
+    d.glass.answer = [Line { text: text.clone(), tone }]
+}
+
+// The files
+
+/// Files that only this keeps. "undo" passes over them: nobody means them.
+pub fn settle_own(path: str) -> bool { path == "private/moving" || path == "private/habits" || path == "system/moving" || path.starts_with("system/moving.from-") }
+
+fn Desk.settle_text(d: Desk, path: str) -> str { if file_at(d.store.files, path) is .Some(f) { f.text } else { "" } }
+
+fn Desk.settle_put(mut d: Desk, path: str, text: str) {
+    if d.settle_text(path) == text { return }
+    if text == "" { d.store.record(d.time(), "you", .Remove, path, .None, "") } else { d.store.write(d.time(), "you", path, text) }
+}
+
+/// Reads what changed, whoever changed it: a person, another device or a rewind.
+fn Desk.settle_read(mut d: Desk) {
+    if d.settle.seen == d.store.count() { return }
+    d.settle.comfort = read_comfort(d.store.files)
+    // Two devices answered at the same time. Both versions are read as one, so no answer is lost.
+    let copies: Vec<str> = []
+    let person = d.settle_text("system/moving")
+    for f in d.store.files {
+        if !f.path.starts_with("system/moving.from-") { continue }
+        copies.push(f.path.clone())
+        person.push("\n")
+        person.push(f.text)
+    }
+    let device = d.settle_text("private/moving")
+    if person != d.settle.person || device != d.settle.device {
+        let m = read_moving(person, device)
+        // What is not in the files stays as it is.
+        m.finds = d.settle.moving.finds.clone()
+        m.eager = d.settle.moving.eager
+        m.round = d.settle.moving.round.clone()
+        d.settle.moving = move m
+        d.settle.person = move person
+        d.settle.device = move device
+        d.settle.think_at = 0
+    }
+    let noticed = d.settle_text("private/habits")
+    if noticed != d.settle.noticed {
+        d.settle.habits = read_habits(noticed)
+        d.settle.noticed = move noticed
+    }
+    if copies.len() > 0 {
+        d.settle_write()
+        for c in copies { d.store.record(d.time(), "heme", .Remove, c, .None, "both versions are one now") }
+    }
+    d.settle.seen = d.store.count()
+}
+
+fn Desk.settle_write(mut d: Desk) {
+    d.settle.write_at = 0
+    d.settle.person = d.settle.moving.person_text()
+    d.settle.device = d.settle.moving.device_text()
+    d.settle.noticed = d.settle.habits.text()
+    for (path, text) in [("system/moving", d.settle.person.clone()), ("private/moving", d.settle.device.clone()), ("private/habits", d.settle.noticed.clone())] {
+        if d.settle_text(path) != text { d.store.write(d.time(), "heme", path, text) }
+    }
+}
+
+/// Counts change with everything a person does, and the ledger keeps every version of a file.
+fn Desk.settle_later(mut d: Desk) { if d.settle.write_at == 0 { d.settle.write_at = d.now + SETTLE_WRITE } }
+
+/// For power off.
+pub fn Desk.settle_flush(mut d: Desk) { if d.settle.write_at != 0 { d.settle_write() } }
+
+/// This device came into a circle by an invitation, or started one of its own.
+pub fn Desk.settle_circle(mut d: Desk, joined: bool) {
+    if joined == d.settle.moving.joined { return }
+    d.settle.moving.joined = joined
+    d.settle.moving.since_joined = 0
+    d.settle_later()
+}
+
+// Time
+
+pub fn Desk.settle_tick(mut d: Desk) {
+    if !d.loaded { return }
+    d.settle_read()
+    d.shelf_tick()
+    if d.settle.write_at != 0 && d.now >= d.settle.write_at { d.settle_write() }
+    if d.now < d.settle.think_at { return }
+    d.settle.think_at = d.now + 1000
+    d.settle_think()
+}
+
+fn Desk.settle_think(mut d: Desk) {
+    let s = d.sight()
+    let wall = d.time()
+    d.settle.habits.language = d.settle_tongue()
+    d.settle.habits.clock = if d.settle.comfort.clock == 12 { 12 } else { 24 }
+    if wall / 60_000 != d.settle.minute {
+        d.settle.minute = wall / 60_000
+        for w in d.settle.habits.due(wall) {
+            d.settle.due.push(w.clone())
+            d.settle_later()
+        }
+        if d.settle.habit is .None {
+            d.settle.habit = d.settle.habits.offer(wall)
+            if d.settle.habit is .Some(_) { d.settle_later() }
+        }
+    }
+    d.settle_due()
+    // The first thing a person makes answers the first question. The empty glass with its ideas asked it.
+    if s.widgets.len() > 0 && d.settle.moving.picked("first") == "" {
+        d.settle.moving.keep("first", "made", larger(moving_now(s), 1), 0)
+        d.settle_later()
+    }
+    let next: Option<SetupAsk> = .None
+    if d.settle.haul.len() > 0 && !d.settle.bringing { next = .Some(d.settle_ready()) }
+    else if d.settle.habit is .Some(a) { next = .Some(a.clone()) }
+    else {
+        while next is .None && d.settle.follow.len() > 0 {
+            let id = d.settle.follow[0].clone()
+            // Asked for by looking, so it doesn't matter whether anything else was done here yet.
+            let some = if id == "bring" { !s.brought && d.settle.moving.can_bring() } else { d.settle.moving.fits(id, s) }
+            if some { next = .Some(d.settle.moving.ask(id, s)) } else { d.settle.follow.drop_front(1) }
+        }
+        if next is .None { next = d.settle.moving.next(s) }
+        if next is .Some(a) { if a.id == "first" && !d.settle.moving.eager { next = .None } }
+    }
+    let was = if d.settle.ask is .Some(a) { a.id.clone() } else { "" }
+    let now = if next is .Some(a) { a.id.clone() } else { "" }
+    if was != now {
+        d.settle.focus = false
+        d.settle.pick = 0
+        d.stale = true
+        d.awake = larger(d.awake, d.now + 2500)
+    }
+    d.settle.ask = move next
+}
+
+/// Has the requests of the hour ready, but never in front of somebody who is busy. They run like keys
+/// from another device: they can't give rights or decide anything.
+fn Desk.settle_due(mut d: Desk) {
+    if d.settle.due.len() == 0 || d.now < d.settle.key_at + 20_000 || !d.settle_calm() || d.settle.focus { return }
+    let words = d.settle.due[0].clone()
+    d.settle.due.drop_front(1)
+    // What is here already isn't made twice. Without the files the maker gives the plain name.
+    if make_offline(words, "", []) is .Some(m) {
+        if m.path.starts_with("widgets/") && d.has_widget(m.path[8..m.path.len()]) {
+            d.put_on(m.path[8..m.path.len()].clone())
+            return
+        }
+    }
+    d.remote = true
+    d.submit(words)
+    d.remote = false
+}
+
+/// Nobody types, chooses or reads anything on the glass.
+fn Desk.settle_calm(d: Desk) -> bool {
+    // A program's window lies above everything Heme draws, so a question waits until it is gone.
+    for g in d.guests.all { if g.on { return false } }
+    d.space == 0 && d.over == .None && !d.asks_person() && d.glass.steer == "" && d.glass.line == "" && d.glass.answer.len() == 0
+        && d.glass.draft is .None && d.glass.making is .None && d.voice_place() is .None
+}
+
+// The card
+
+struct SettlePlan { r: Rect, rows: Vec<Line>, picks: Vec<Rect>, line: bool }
+
+fn settle_meet(a: Rect, b: Rect) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+/// Until somebody has said which language they read, everything is there in both, each on its own line.
+fn Desk.settle_lines(d: Desk, s: str) -> Vec<str> {
+    if moving_language_known(d.settle.comfort.language) || d.settle.moving.picked("tongue") != "" { [s.clone()] } else { s.split(" / ") }
+}
+
+/// Where the question is: a small card where the glass is free, else one line above the prompt.
+fn Desk.settle_plan(d: Desk) -> Option<SettlePlan> {
+    let .Some(a) = d.settle.ask else { return .None }
+    if d.tiny() || d.grid.w < 30 || d.grid.h < 14 || !d.settle_calm() { return .None }
+    let w = smaller(d.grid.w - 2, 58)
+    let room = w - 4
+    let rows: Vec<Line> = []
+    for l in d.settle_lines(a.title) { rows.push(Line { text: l.clone(), tone: 0 }) }
+    for l in d.settle_lines(a.text) { rows.push(Line { text: l.clone(), tone: 1 }) }
+    rows = wrapped(rows, room)
+    let top = rows.len() + 1
+    let finger = d.by_finger()
+    let picks: Vec<Rect> = []
+    let x: u64 = 0
+    let y = top
+    for i in 0..a.picks.len() {
+        let n = smaller(columns(a.picks[i].label) + 2, room)
+        if finger {
+            picks.push(Rect { x: 2, y: top + i * 2, w: room, h: 2 })
+            y = top + i * 2 + 1
+            continue
+        }
+        if x > 0 && x + n > room {
+            x = 0
+            y += 1
+        }
+        picks.push(Rect { x: 2 + x, y, w: n, h: 1 })
+        x += n + 3
+    }
+    let why: Vec<Line> = []
+    for l in d.settle_lines(a.why) { why.push(Line { text: l.clone(), tone: 1 }) }
+    if d.settle.focus && !finger { why.push(Line { text: d.settle_word("settle.keys"), tone: 5 }) }
+    let below = wrapped(why, room)
+    while rows.len() < y { rows.push(Line { text: "", tone: 0 }) }
+    for l in below { rows.push(l.clone()) }
+    let h = rows.len() + 2
+    let area = d.glass_area()
+    let r = Rect { x: if d.settle.comfort.left { 1 } else { d.grid.w - w - 1 }, y: less(area.y + area.h, h), w, h }
+    for p in mut picks {
+        p.x += r.x
+        p.y += r.y
+    }
+    let free = h <= area.h
+    if !d.settle.focus {
+        for s in d.glass_places() { if settle_meet(Rect { y: area.y + less(s.r.y, d.glass.scroll), ..s.r }, r) { free = false } }
+        for (_, i) in d.ideas() { if settle_meet(Rect { y: less(i.y, 3), h: i.h + 3, ..i }, r) { free = false } }
+        if d.narrow() { free = false }
+    }
+    if h > area.h && d.settle.focus { return .None }
+    if free { return .Some(SettlePlan { r, rows: move rows, picks: move picks, line: false }) }
+    // The notice of the moment is in the same row, and goes by itself.
+    if d.toast != "" { return .None }
+    .Some(SettlePlan { r: Rect { x: 4, y: d.grid.h - 3, w: d.grid.w - 6, h: 1 }, rows: [], picks: [], line: true })
+}
+
+pub fn Desk.draw_settle_card(mut d: Desk, t: Theme) {
+    let .Some(p) = d.settle_plan() else { return }
+    let .Some(a) = d.settle.ask else { return }
+    if p.line {
+        let hint = d.settle_word(if d.by_finger() { "settle.touch" } else { "settle.tab" })
+        let room = less(p.r.w, columns(hint) + 3)
+        let n = d.grid.text(p.r.x, p.r.y, nook_short(d.settle_lines(a.title)[0], room), t.cool, t.bg, room)
+        let _ = d.grid.text(p.r.x + n + 3, p.r.y, hint, t.dim, t.bg, less(p.r.w, n + 3))
+        return
+    }
+    let edge = if d.settle.focus { t.hot } else { t.line }
+    d.grid.frame(p.r, "", edge, edge, t.panel)
+    for i in 0..p.rows.len() { let _ = d.grid.text(p.r.x + 2, p.r.y + 1 + i, p.rows[i].text, tone(t, p.rows[i].tone), t.panel, p.r.w - 4) }
+    for i in 0..p.picks.len() {
+        let on = d.settle.focus && d.settle.pick == i
+        let b = p.picks[i]
+        let m = d.grid.text(b.x, b.y, "${i + 1} ", if on { t.panel } else { t.dim }, if on { t.hot } else { t.panel }, b.w)
+        let _ = d.grid.text(b.x + m, b.y, a.picks[i].label, if on { t.panel } else { t.cool }, if on { t.hot } else { t.panel }, less(b.w, m))
+    }
+}
+
+/// A key on the glass, before anything else there. True when the question took it. It takes Tab at an
+/// empty prompt and, after that, numbers, arrows and Enter. Any other key goes on to the prompt.
+pub fn Desk.settle_key(mut d: Desk, code: u32, mods: u32) -> bool {
+    d.settle.key_at = d.now
+    if code == ESC && d.settle.typing != "" {
+        d.settle.typing = ""
+        if d.glass.line == "" {
+            d.glass.answer = []
+            return true
+        }
+    }
+    if mods & (CTRL | ALT | SUPER) != 0 || d.glass.line != "" { return false }
+    let .Some(a) = d.settle.ask else { return false }
+    let n = a.picks.len()
+    if !d.settle.focus {
+        if code != TAB || d.glass.focus != "" || n == 0 || d.settle_plan() is .None { return false }
+        d.settle.focus = true
+        d.settle.pick = 0
+        // With no room for the whole question it stays the line it was.
+        if d.settle_plan() is .None { d.settle.focus = false }
+        return d.settle.focus
+    }
+    if code == LEFT || code == UP { d.settle.pick = (d.settle.pick + n - 1) % n }
+    else if code == RIGHT || code == DOWN { d.settle.pick = (d.settle.pick + 1) % n }
+    else if code == ENTER { d.settle_pick(d.settle.pick) }
+    else if code >= '1' && code <= '9' && (code - '1').to_u64() < n { d.settle_pick((code - '1').to_u64()) }
+    else {
+        d.settle.focus = false
+        return code == ESC
+    }
+    true
+}
+
+/// A tap on the glass. True when it was on the question.
+pub fn Desk.settle_tap(mut d: Desk, x: u64, y: u64) -> bool {
+    let .Some(p) = d.settle_plan() else { return false }
+    if !inside(p.r, x, y) {
+        d.settle.focus = false
+        return false
+    }
+    if p.line {
+        d.settle.focus = true
+        if d.settle_plan() is .None { d.settle.focus = false }
+        return true
+    }
+    for i in 0..p.picks.len() { if inside(p.picks[i], x, y) {
+        d.settle_pick(i)
+        break
+    } }
+    true
+}
+
+pub fn Desk.settle_covers(d: Desk, x: u64, y: u64) -> bool { if d.settle_plan() is .Some(p) { inside(p.r, x, y) } else { false } }
+
+fn Desk.settle_pick(mut d: Desk, k: u64) {
+    // Some picks look at this computer or let others in, so all of them need the person here.
+    if d.only_here() { return }
+    let .Some(a) = d.settle.ask else { return }
+    if k >= a.picks.len() { return }
+    d.settle.focus = false
+    d.stale = true
+    if a.picks[k].key == "type" {
+        d.settle.typing = a.id.clone()
+        d.settle_show(d.settle_word("settle.type"), 5)
+        return
+    }
+    d.settle_choose(a.id.clone(), a.picks[k].key.clone())
+}
+
+fn Desk.settle_choose(mut d: Desk, id: str, key: str) {
+    let s = d.sight()
+    let out: Vec<Stride> = []
+    d.settle.ask = .None
+    // A second press meant for this question must not answer the next one.
+    d.settle.think_at = d.now + 700
+    if id == "ready" {
+        if key == "look" { d.settle_open(.Bring) } else { d.settle_drop() }
+        return
+    }
+    if id.starts_with("habit ") {
+        d.settle.habit = .None
+        d.settle.habits.choose(id, key, d.time(), mut out)
+        d.settle_write()
+        for x in out { if x is .Make { words } { d.submit(words) } }
+        return
+    }
+    d.settle.follow.retain { x => x != id }
+    d.settle.moving.choose(id, key, s, mut out)
+    d.settle_write()
+    d.settle_strides(out)
+}
+
+/// Carries out what an answer leads to, by the ways everything else goes.
+fn Desk.settle_strides(mut d: Desk, out: Vec<Stride>) {
+    let bring = d.settle.bring.len()
+    for x in out {
+        match x {
+            .Make { words } => d.make(words, "")
+            .Set { path, text } => { if path.starts_with("system/") { d.settle_put(path, text) } }
+            .Say { text } => d.settle_tell(text)
+            .Open { panel } => d.settle_panel(panel)
+            .Job { what } => {
+                if what == "finds" { d.settle_find() }
+                else if what == "shelves" { d.settle_show(d.settle_word("settle.guide.shelves"), 0) }
+                else if what.starts_with("bring ") && d.settle.bring.len() < 64 { d.settle.bring.push(what[6..what.len()].clone()) }
+            }
+        }
+    }
+    if d.settle.bring.len() > bring {
+        d.settle_tell(d.settle_word("settle.bringing"))
+        d.settle_fetch()
+    }
+    d.settle_read()
+}
+
+fn Desk.settle_panel(mut d: Desk, panel: str) {
+    if panel == "circle" { d.over = .Circle }
+    else if panel == "invite" {
+        // Without a known hub the panel says how to name one.
+        if !d.link.in_circle() && d.hub != "" {
+            let out: Vec<Line> = []
+            d.shell("circle new", mut out)
+            d.glass.answer = move out
+        }
+        d.over = .Circle
+    }
+    else if panel == "hands" {
+        let out: Vec<Line> = []
+        d.shell("hands on", mut out)
+        d.glass.answer = move out
+    }
+    else if panel == "programs" { d.settle_open(.Programs) }
+    else if panel == "install" { d.settle_show(d.settle_word("settle.guide.install"), 0) }
+    else if panel == "home" {
+        let body = d.settle_body()
+        d.settle_show(d.settle_word(if body == "browser" { "settle.guide.home.page" } else if body == "phone" { "settle.guide.home.phone" } else { "settle.guide.home.desktop" }), 0)
+    }
+}
+
+// What is said
+
+/// A line at the prompt, before it is taken for a wish. True when it was about Heme itself.
+pub fn Desk.settle_hears(mut d: Desk, line: str) -> bool {
+    d.settle.focus = false
+    if d.settle.typing != "" {
+        let id = d.settle.typing.clone()
+        d.settle.typing = ""
+        d.settle_choose(id, "type $line")
+        return true
+    }
+    if d.settle_asks(line) { return true }
+    let s = d.sight()
+    let out: Vec<Stride> = []
+    if moving_hears(line, s, mut d.settle.moving, mut d.settle.habits, mut out) {
+        d.settle.think_at = 0
+        d.settle_write()
+        d.settle_strides(out)
+        return true
+    }
+    // Only what a person asks for here, never commands: those hold names and texts.
+    if !d.remote && d.meaning(line) is .Make | .Agent | .Plugin {
+        d.settle.habits.saw(line, d.time())
+        d.settle_did("ask")
+    }
+    false
+}
+
+/// Requests for the panels: programs, files on other devices, a look at the old system.
+fn Desk.settle_asks(mut d: Desk, line: str) -> bool {
+    let said = comfort_said(line)
+    if comfort_is(said, "what about my programs|what about my apps|my programs|my apps|ماذا عن برامجي|برامجي") {
+        d.settle_open(.Programs)
+        return true
+    }
+    if comfort_is(said, "look at this computer|look at my computer|look around|انظر في هذا الكمبيوتر") {
+        d.settle_find()
+        return true
+    }
+    if said.starts_with("what about ") {
+        let name = moving_one_line(line, 200)
+        let at = lower(name).find("what about ") ?? name.len()
+        if at < name.len() {
+            name = moving_bare_word(name[at + 11..name.len()].clone())
+            // Only for programs we know. Anything else is a wish like any other.
+            if advice_table().row(name) is .Some(_) {
+                if advise_about(name, d.powers & 256 != 0, d.settle_tongue()) is .Some(a) {
+                    d.settle_show(a.why, 0)
+                    return true
+                }
+            }
+        }
+    }
+    let to: Option<str> = .None
+    if comfort_is(said, "my files|my shelves|shelves|files on my devices|files on other devices|ملفاتي") { to = .Some("") }
+    for head in ["my files on ", "files on ", "shelves on ", "the files on ", "show my files on ", "show files on ", "ملفاتي على ", "الملفات على "] {
+        if to is .None && said.starts_with(head) { to = .Some(said[head.len()..said.len()].clone()) }
+    }
+    if to is .Some(name) {
+        d.shelf_open(name)
+        return true
+    }
+    false
+}
+
+/// Counts what a person does, which decides how much is explained. See `Moving.did`.
+pub fn Desk.settle_did(mut d: Desk, what: str) {
+    if d.remote || !d.loaded { return }
+    let s = d.sight()
+    let out: Vec<Stride> = []
+    d.settle.moving.did(what, s, mut out)
+    d.settle_later()
+    for x in out { if x is .Set { path, text } { d.store.write(d.time(), "heme", path, text) } }
+}
+
+// What everything follows
+
+/// The look for this hour. The person's own theme, unless they asked for light or dark and it is neither.
+pub fn Desk.settle_look(d: Desk, picked: u64) -> Theme {
+    let c = d.settle.comfort
+    let i = picked
+    if c.dark(d.time() / 3_600_000 % 24) is .Some(dark) {
+        // Marrow is the one light look.
+        if dark && picked == 2 { i = 0 }
+        if !dark { i = 2 }
+    }
+    let t = look(i)
+    if !c.strong { return t }
+    // Another id, because pictures of widgets are kept for each look.
+    Theme { id: t.id + THEMES, dim: settle_mix(t.dim, t.fg), line: settle_mix(t.line, t.fg), ..t }
+}
+
+fn settle_mix(a: u32, b: u32) -> u32 {
+    let out: u32 = 0
+    for k in [16u32, 8, 0] { out = out | ((a >> k & 255) + (b >> k & 255)) / 2 << k }
+    out
+}
+
+/// A theme picked by name is meant for now, so light or dark by the hour ends when it is in the way.
+pub fn Desk.settle_theme(mut d: Desk, i: u64) {
+    d.settle.comfort = read_comfort(d.store.files)
+    if d.settle_look(i).id % THEMES == i % THEMES { return }
+    d.settle_put("system/light", "")
+    d.settle.comfort = read_comfort(d.store.files)
+}
+
+/// The time for the top bar.
+pub fn Desk.settle_clock(d: Desk) -> str {
+    let ms = d.time()
+    if d.settle.comfort.clock != 12 { return clock(ms) }
+    let m = ms / 60_000 % 1440
+    let h = m / 60 % 12
+    "${if h == 0 { 12u64 } else { h }}:${two(m % 60)} ${if m < 720 { "am" } else { "pm" }}"
+}
+
+/// The time that pictures move by. For somebody who wants less motion it stands still.
+pub fn Desk.settle_motion(d: Desk) -> u64 { if d.settle.comfort.calm || d.saves() { 1200 } else { d.now } }
+
+/// Whether the person said that they don't want a voice.
+pub fn Desk.settle_silent(d: Desk) -> bool { d.settle_text("system/voice").trim() == "off" }
+
+// The old system
+
+fn Desk.settle_find(mut d: Desk) {
+    if d.only_here() { return }
+    if d.powers & SETTLE_LOOK == 0 {
+        d.settle_show(d.settle_word("settle.look.nohelper"), 6)
+        return
+    }
+    if !d.settle.looking { d.far_job(.Finds, "finds", [], "", 0, 0, "") }
+    d.settle.looking = true
+    d.settle_tell(d.settle_word("settle.looking"))
+}
+
+pub fn Desk.settle_found(mut d: Desk, ok: bool, text: str) {
+    d.settle.looking = false
+    if !ok {
+        d.settle_tell(d.settle_word("settle.look.failed").replace("{why}", moving_one_line(text, 200)))
+        return
+    }
+    let finds = read_finds(text)
+    let n = moving_programs_found(finds)
+    d.settle_tell(d.settle_word("settle.looked").replace("{n}", "$n").replace("{m}", "${finds.len() - n}"))
+    d.settle.moving.found(finds)
+    d.settle_advise()
+    // Whoever has the list of programs open needn't be asked about it.
+    d.settle.follow = if d.over == .Settle && d.settle.view == .Programs { ["bring"] } else { ["bring", "programs"] }
+    d.settle.think_at = 0
+}
+
+fn Desk.settle_advise(mut d: Desk) {
+    d.settle.advice = advise_in(d.settle.moving.finds, d.powers & 256 != 0, d.settle_tongue())
+    d.settle.at = 0
+}
+
+/// Brings one thing after the other, so that they are looked at together.
+fn Desk.settle_fetch(mut d: Desk) {
+    if d.settle.bringing || d.settle.bring.len() == 0 { return }
+    let one = d.settle.bring[0].clone()
+    d.settle.bring.drop_front(1)
+    let at = one.find(" ") ?? one.len()
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\"kind\":")
+    std.json.push_str(mut b, one[0..at])
+    b.push_str(",\"id\":")
+    std.json.push_str(mut b, one[at..one.len()].trim())
+    b.push_str("}")
+    d.settle.bringing = true
+    d.far_job(.Bring, "bring", b.view_of().to_vec(), "", 0, 0, "")
+}
+
+/// The path and text of one brought record, when it may be here at all. It came from outside, so it
+/// can't be a widget, a setting or anything private.
+fn settle_brought(line: str) -> Option<File> {
+    let path = ""
+    let text = ""
+    try {
+        let c = std.json.Cursor.new(std.bytes.of_str(line))
+        path = c.str_or("path", "")?
+        text = c.str_or("text", "")?
+    } catch { std.json.Bad { .. } => return .None }
+    if !clean_path(path) || is_copy(path) || text.len() > 262_144 { return .None }
+    for p in ["notes/", "calendar/", "people/", "links/", "brought/"] {
+        if path.starts_with(p) { return .Some(File { path: move path, text: move text, foreign: true }) }
+    }
+    .None
+}
+
+pub fn Desk.settle_carried(mut d: Desk, ok: bool, text: str) {
+    d.settle.bringing = false
+    if !ok { d.settle_tell(d.settle_word("settle.bring.failed").replace("{why}", moving_one_line(text, 200))) }
+    else {
+        let size: u64 = 0
+        for f in d.settle.haul { size += f.text.len() }
+        for l in text.split("\n") {
+            if l.trim() == "" { continue }
+            let .Some(f) = settle_brought(l) else { continue }
+            size += f.text.len()
+            if d.settle.haul.len() >= SETTLE_HAUL || size > SETTLE_HAUL_BYTES { d.settle.spilt += 1 } else { d.settle.haul.push(move f) }
+        }
+    }
+    d.settle.think_at = 0
+    d.settle_fetch()
+}
+
+fn Desk.settle_ready(d: Desk) -> SetupAsk {
+    let say = d.settle_tongue()
+    let picks: Vec<SetupPick> = []
+    for k in ["look", "drop"] { picks.push(SetupPick { key: k.clone(), label: moving_say(say, "settle.ready.$k") }) }
+    SetupAsk { id: "ready", title: moving_say(say, "settle.ready.title"), text: moving_say(say, "settle.ready.text").replace("{n}", "${d.settle.haul.len()}"), picks: move picks, why: moving_say(say, "settle.ready.why") }
+}
+
+fn Desk.settle_drop(mut d: Desk) {
+    d.settle.haul = []
+    d.settle.spilt = 0
+    d.over = .None
+    d.settle.think_at = 0
+    d.settle_tell(d.settle_word("settle.bring.dropped"))
+}
+
+/// Keeps all of it as one change, marked as text from outside. Nothing that is here is written over.
+fn Desk.settle_keep(mut d: Desk) {
+    if d.only_here() { return }
+    let t = d.time()
+    let haul = std.mem.replace(mut d.settle.haul, [])
+    let n: u64 = 0
+    for f in move haul {
+        let path = f.path.clone()
+        let there = false
+        for i in 2u64..100 {
+            let .Some(old) = file_at(d.store.files, path) else { break }
+            there = old.text == f.text
+            if there { break }
+            path = "${f.path[0..f.path.floor_char_boundary(smaller(f.path.len(), 116))]}-$i"
+        }
+        n += 1
+        if there || find_file(d.store.files, path) is .Some(_) { continue }
+        d.store.record(t, "you", .Write, path, .Some(File { path: path.clone(), text: f.text.clone(), foreign: true }), "brought from the old system")
+    }
+    d.settle.spilt = 0
+    d.over = .None
+    d.settle.think_at = 0
+    d.settle_tell(d.settle_word("settle.bring.kept").replace("{n}", "$n"))
+}
+
+/// "stop" ends these too.
+pub fn Desk.settle_stop(mut d: Desk) {
+    d.settle.looking = false
+    d.settle.bringing = false
+    d.settle.bring = []
+    d.settle.shelf.door.shut("")
+    d.settle.shelf.given = []
+    d.settle.shelf.opens = []
+}
+
+// The panels
+
+pub fn Desk.settle_open(mut d: Desk, view: SettleView) {
+    d.settle.view = view
+    d.settle.at = 0
+    d.settle.pressed = false
+    d.over = .Settle
+    d.stale = true
+    if view == .Programs {
+        d.settle_advise()
+        if d.settle.moving.finds.len() == 0 && d.powers & SETTLE_LOOK != 0 && !d.remote { d.settle_find() }
+    }
+}
+
+/// The frame. It leaves the top bar alone, and on a small screen it is all there is.
+fn Desk.settle_frame(d: Desk) -> Rect {
+    if d.tiny() { return Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
+    let side: u64 = if d.grid.w > 90 { 4 } else { 0 }
+    Rect { x: side, y: 1, w: d.grid.w - 2 * side, h: d.grid.h - 2 }
+}
+fn Desk.settle_inside(d: Desk) -> Rect {
+    let r = d.settle_frame()
+    if d.tiny() { r } else { inner(r) }
+}
+
+/// A row of the two lists: how many fit, and which is the first.
+fn Desk.settle_rows(d: Desk) -> (u64, u64) {
+    let a = d.settle_inside()
+    if d.settle.view == .Programs {
+        let n = larger(less(a.h, 6), 1)
+        return (n, less(d.settle.at + 1, n))
+    }
+    (less(a.h, 3), d.settle.at)
+}
+
+/// What came: how much, what was left behind and why, then every file.
+fn Desk.settle_haul_rows(d: Desk, w: u64) -> Vec<Line> {
+    let rows: Vec<Line> = [Line { text: d.settle_word(if d.link.in_circle() { "settle.bring.circle" } else { "settle.bring.text" }).replace("{n}", "${d.settle.haul.len()}"), tone: 0 }]
+    if d.settle.spilt > 0 { rows.push(Line { text: d.settle_word("settle.bring.more").replace("{n}", "${d.settle.spilt}"), tone: 6 }) }
+    rows.push(Line { text: "", tone: 0 })
+    for f in d.settle.haul {
+        if !f.path.starts_with("brought/") { continue }
+        for l in f.text.lines() { if rows.len() < 400 { rows.push(Line { text: nook_safe(l), tone: 0 }) } }
+        rows.push(Line { text: "", tone: 0 })
+    }
+    for f in d.settle.haul { rows.push(Line { text: "${nook_safe(f.path)}  ${nook_size(f.text.len())}", tone: 1 }) }
+    wrapped(rows, w)
+}
+
+pub fn Desk.draw_settle(mut d: Desk, t: Theme) {
+    let r = d.settle_frame()
+    let title = d.settle_word(match d.settle.view { .Shelves => "settle.shelf.title", .Programs => "settle.programs.title", .Bring => "settle.bring.title" })
+    if d.tiny() { d.grid.fill(r, 32, t.fg, t.panel) }
+    else {
+        d.grid.frame(r, title, t.hot, t.hot, t.panel)
+        let _ = d.grid.text(r.x + r.w - 4, r.y, " × ", t.hot, t.panel, 3)
+    }
+    let a = d.settle_inside()
+    if a.w < 8 || a.h < 4 { return }
+    match d.settle.view {
+        .Shelves => d.shelf_draw(a, t)
+        .Programs => d.draw_programs(a, t)
+        .Bring => {
+            let rows = d.settle_haul_rows(a.w)
+            let (n, _) = d.settle_rows()
+            d.settle.at = smaller(d.settle.at, less(rows.len(), n))
+            for k in 0..smaller(n, rows.len() - d.settle.at) { let _ = d.grid.text(a.x, a.y + k, rows[d.settle.at + k].text, tone(t, rows[d.settle.at + k].tone), t.panel, a.w) }
+            let y = a.y + a.h - 1
+            if d.settle.at + n < rows.len() { let _ = d.grid.text(a.x, y - 1, "↓ ${rows.len() - n - d.settle.at}", t.warn, t.panel, a.w) }
+            let m = d.grid.text(a.x, y, d.settle_word("settle.bring.yes"), t.good, t.panel, a.w / 2)
+            let _ = d.grid.text(a.x + m + 4, y, d.settle_word("settle.bring.no"), t.bad, t.panel, less(a.w, m + 4))
+        }
+    }
+}
+
+fn Desk.draw_programs(mut d: Desk, a: Rect, t: Theme) {
+    let list = d.settle.advice.clone()
+    if list.len() == 0 {
+        let y = a.y
+        for l in wrap(d.settle_word(if d.settle.looking { "settle.looking" } else { "settle.programs.empty" }), a.w) {
+            if y < a.y + a.h { let _ = d.grid.text(a.x, y, l, t.fg, t.panel, a.w) }
+            y += 1
+        }
+        return
+    }
+    let (n, top) = d.settle_rows()
+    for k in 0..n {
+        let i = top + k
+        if i >= list.len() { break }
+        let on = i == d.settle.at
+        let bg = if on { t.hot } else { t.panel }
+        let way = d.settle_word(match list[i].way { .Widget => "settle.way.widget", .Guest => "settle.way.guest", .Page => "settle.way.page", .Keep => "settle.way.keep", .Skip => "settle.way.skip" })
+        let c = match list[i].way { .Widget => t.good, .Guest | .Page => t.cool, .Keep => t.fg, .Skip => t.dim }
+        d.grid.fill(Rect { x: a.x, y: a.y + k, w: a.w, h: 1 }, 32, t.fg, bg)
+        let _ = d.grid.text(a.x + 1, a.y + k, nook_safe(list[i].program), if on { t.panel } else { t.fg }, bg, less(a.w, columns(way) + 4))
+        let _ = d.grid.text(a.x + less(a.w, columns(way) + 1), a.y + k, way, if on { t.panel } else { c }, bg, columns(way))
+    }
+    let y = a.y + n + 1
+    for l in wrap(nook_safe(list[smaller(d.settle.at, list.len() - 1)].why), a.w) {
+        if y + 1 < a.y + a.h { let _ = d.grid.text(a.x, y, l, t.fg, t.panel, a.w) }
+        y += 1
+    }
+    let _ = d.grid.text(a.x, a.y + a.h - 1, d.settle_word("settle.programs.keys"), t.dim, t.panel, a.w)
+}
+
+/// A key while a panel is open.
+pub fn Desk.settle_over(mut d: Desk, code: u32, mods: u32) {
+    if d.settle.view == .Shelves {
+        d.shelf_key(code, mods)
+        return
+    }
+    if code == ESC {
+        d.over = .None
+        return
+    }
+    let (n, _) = d.settle_rows()
+    let last = if d.settle.view == .Programs { less(d.settle.advice.len(), 1) } else { std.u64.MAX }
+    let to = d.settle.at
+    if code == UP { to = less(to, 1) }
+    if code == DOWN { to += 1 }
+    if code == PGUP { to = less(to, n) }
+    if code == PGDN || code == ' ' { to += n }
+    if code == HOME { to = 0 }
+    // Drawing keeps the list of what came within what there is to show.
+    d.settle.at = smaller(to, smaller(last, 1_000_000))
+    if d.settle.view == .Programs {
+        if code == ENTER && d.settle.at < d.settle.advice.len() {
+            let a = d.settle.advice[d.settle.at].clone()
+            if a.way == .Widget && a.words != "" {
+                d.over = .None
+                d.make(a.words, "")
+            }
+        }
+        return
+    }
+    if code == 'y' { d.settle_keep() }
+    else if code == 'n' && !d.only_here() { d.settle_drop() }
+}
+
+/// A finger or the mouse while a panel is open.
+pub fn Desk.settle_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    let r = d.settle_frame()
+    let a = d.settle_inside()
+    if kind == 0 { d.settle.pressed = true }
+    // The touch that opened the panel ends here too, and means nothing.
+    if !d.settle.pressed { return }
+    if kind == 2 { d.settle.pressed = false }
+    if !d.tiny() && kind == 2 && (!inside(r, x, y) || y == r.y && x + 5 >= r.x + r.w) {
+        d.over = .None
+        return
+    }
+    if d.settle.view == .Shelves {
+        let _ = d.settle.shelf.nook.point(kind, x, y, d.now)
+        return
+    }
+    if kind != 2 || !inside(a, x, y) { return }
+    let (n, top) = d.settle_rows()
+    if d.settle.view == .Programs {
+        let k = top + y - a.y
+        if y - a.y >= n || k >= d.settle.advice.len() { return }
+        // The first tap says more about it.
+        if d.settle.at == k { d.settle_over(ENTER, 0) } else { d.settle.at = k }
+        return
+    }
+    if y + 2 >= a.y + a.h {
+        let yes = columns(d.settle_word("settle.bring.yes")) + 2
+        if x < a.x + yes { d.settle_keep() } else if x < a.x + yes + 2 + columns(d.settle_word("settle.bring.no")) + 2 { d.settle_drop() }
+    }
+    // The upper half goes back, the lower one on.
+    else if y < a.y + a.h / 2 { d.settle.at = less(d.settle.at, larger(n, 2) / 2) } else { d.settle.at += larger(n, 2) / 2 }
+}
+
+/// What the launcher has of this, as (name, hint, run).
+pub fn settle_choices() -> Vec<(str, str, str)> { [("files on my devices", "", "settle files"), ("my old programs", "", "settle programs"), ("setup", "questions", "settle setup")] }
+
+pub fn Desk.settle_action(mut d: Desk, run: str) -> bool {
+    if run == "settle files" { d.shelf_open("") }
+    else if run == "settle programs" { d.settle_open(.Programs) }
+    else if run == "settle setup" { d.submit("setup") }
+    else { return false }
+    true
+}

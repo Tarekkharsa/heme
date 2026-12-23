@@ -54,6 +54,7 @@ static guest_t* front_of(guest_t* g) {
   return g;
 }
 uint32_t guest_id(guest_t* g) { return root_of(g)->id; }
+const char* guest_program(guest_t* g) { return root_of(g)->program; }
 guest_t* guest_focused(void) { return by_id(focus_id); }
 struct wlr_surface* guest_keys(void) { guest_t* g = by_id(focus_id); return g && mapped(g) ? surface_of(front_of(g)) : 0; }
 guest_t* guest_next(guest_t* after) {
@@ -240,13 +241,14 @@ void guests_tell(uint64_t now) {
     if (!g->id || !g->dirty || !mapped(g)) continue;
     if (g->told && now - g->told_at < 200) continue; /* a title may change a thousand times a second */
     char title[TITLE], text[TITLE + 200]; int w, h; natural(g, &w, &h); plain(title_of(g), title, sizeof title);
-    snprintf(text, sizeof text, "%s\n%s%s", g->program, title, g->hung ? " (not answering)" : "");
+    snprintf(text, sizeof text, "%s\n%s", g->program, title);
+    uint32_t state = (g->hung ? 3 : g->attention ? 2 : 1) + (g->fullscreen ? 16 : 0);
     g->dirty = false; g->told_at = now;
     /* In the kernel's pixels, where a cell is always 10 by 20. */
     double k = glass.scale > 0 ? glass.scale / glass.cell_scale : 1;
     if (w < 0) w = 0; if (h < 0) h = 0;
     bool first = !g->told; g->told = true;
-    if (!ok(kernel_guest(&K, g->id, g->attention ? 2 : 1, (uint32_t)(w * k + 0.999), (uint32_t)(h * k + 0.999), text))) return;
+    if (!ok(kernel_guest(&K, g->id, state, (uint32_t)(w * k + 0.999), (uint32_t)(h * k + 0.999), text))) return;
     if (first) event("a guest came:", g->program);
   }
 }
@@ -279,7 +281,7 @@ void guests_order(void) {
       else if (sscanf(l, "hide %u", &id) == 1) { if ((g = by_id(id))) { g->placed = false; drop_popups(g); show(g, false); glass_frame(); seat_look(0); } }
       else if (sscanf(l, "focus %u", &id) == 1) focus(id);
       else if (sscanf(l, "close %u", &id) == 1) { if ((g = by_id(id))) guest_close(g); }
-      else if (!strncmp(l, "start ", 6)) programs_start(l + 6);
+      else if (!strncmp(l, "start ", 6)) { char* why = programs_start(l + 6); if (why) tell(why); free(why); }
       else if (*l) event("the kernel wants something unknown:", l);
       if (K.restarts != crashes) return;
     }
@@ -415,11 +417,13 @@ static void on_parent(struct wl_listener* l, void* data) {
   guest_t* g = wl_container_of(l, g, parent); (void)data; if (!mapped(g)) return;
   guest_t* owner = owner_of(g); adopt(g, owner && mapped(owner) ? owner : 0);
 }
-/* Full screen means the whole of its place: a film loses its buttons, and the glass stays. */
+/* The program gets its wish at once: a film loses its buttons. Whether it also gets the whole glass,
+   the kernel decides, by the place it gives. */
 static void on_full(struct wl_listener* l, void* data) {
   guest_t* g = wl_container_of(l, g, full); (void)data;
   if (g->top) { g->fullscreen = g->top->requested.fullscreen; if (g->top->base->initialized) wlr_xdg_toplevel_set_fullscreen(g->top, g->fullscreen); }
   else { g->fullscreen = g->x11->fullscreen; wlr_xwayland_surface_set_fullscreen(g->x11, g->fullscreen); if (g->placed) { struct wlr_box b = g->at; g->asked.width = 0; size_to(g, b); } }
+  if (mapped(g)) say(g);
 }
 static void on_maximize(struct wl_listener* l, void* data) { guest_t* g = wl_container_of(l, g, maximize); (void)data; if (g->top && g->top->base->initialized) wlr_xdg_surface_schedule_configure(g->top->base); }
 static void forget(guest_t* g) {

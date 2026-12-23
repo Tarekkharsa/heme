@@ -98,7 +98,7 @@ static void paste(void) {
       if (c == '\r') { if (i + 1 < n && s[i + 1] == '\n') continue; c = '\n'; }
       if (c == '\n') key(13, 0);
       else if (c == '\t') { key(' ', 0); key(' ', 0); }
-      else if (c >= 0xD800 && c < 0xDC00) { if (i + 1 < n && s[i + 1] >= 0xDC00 && s[i + 1] < 0xE000) { key(0x10000 + ((c - 0xD800) << 10) + (s[i + 1] - 0xDC00u), 0); i++; } }
+      else if (c >= 0xD800 && c < 0xDC00) { if (i + 1 < n && s[i + 1] >= 0xDC00 && s[i + 1] < 0xE000) { key(typed(0x10000 + ((c - 0xD800) << 10) + (s[i + 1] - 0xDC00u)), 0); i++; } }
       else if (c >= 32 && c != 127 && !(c >= 0x80 && c < 0xA0) && !(c >= 0xDC00 && c < 0xE000)) key(c, 0);
     }
     if (cut) ok(kernel_note(&K, "Only the first 64 KB were pasted."));
@@ -140,7 +140,7 @@ static void character(uint32_t c) {
   if (c >= 0xD800 && c < 0xDC00) { high = c; return; }
   if (c >= 0xDC00 && c < 0xE000) { if (!high) return; c = 0x10000 + ((high - 0xD800) << 10) + (c - 0xDC00); }
   high = 0;
-  if (c >= 32 && c != 127 && !(c >= 0x80 && c < 0xA0)) key(c, 0);
+  if (c >= 32 && c != 127 && !(c >= 0x80 && c < 0xA0)) key(typed(c), 0);
 }
 
 /* One finger or the left button: down, moves from cell to cell, up. */

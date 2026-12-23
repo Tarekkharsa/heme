@@ -6,7 +6,7 @@ class Term:
         s.cols, s.rows = cols, rows; s.grid = [[" "] * cols for _ in range(rows)]; s.x = s.y = 0; s.raw = b""; s.rest = b""
         s.fd, tty = pty.openpty(); fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         s.before = termios.tcgetattr(tty); s.tty = tty; s.args = args
-        s.p = subprocess.Popen([exe, *args], stdin=tty, stdout=tty, stderr=tty, start_new_session=True, env={**{k: v for k, v in os.environ.items() if k not in keep}, **env})
+        s.p = subprocess.Popen([exe, *args], stdin=tty, stdout=tty, stderr=tty, start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0), env={**{k: v for k, v in os.environ.items() if k not in keep}, **env})
     def pump(s, t=0.05):
         end = time.time() + t
         while (left := end - time.time()) > 0:

@@ -1,0 +1,226 @@
+/// A Heme that sleeps must look like one that never does.
+namespace heme
+
+const RT_CELLS: [str; 4] = [
+    "widget clocky\nabout Seconds\nsize 24 5\n\nshow\n  text clock(\"HH:MM:SS\")\n"
+    "widget minute\nabout Minutes\nsize 24 5\n\nshow\n  text \"{clock(\"HH:MM\")} {today.day}\"\n"
+    "widget beat\nabout A timer that keeps\nsize 24 5\nkeep n = 0\n\nevery 7s\n  n += 1\n\nshow\n  text \"{n} beats\"\n  button \"more\" -> more\n\non more\n  n += 100\n"
+    "widget rate\nabout From the net\nsize 24 5\nneeds net example.org\nget page every 1m \"https://example.org/{today.minute}\"\n\nshow\n  text page.text if page.ready else page.why\n"
+]
+
+/// One device as a body carries it: `naps` sleeps for as long as it may, and the other looks every 16 ms.
+struct Sleeper { d: Desk, naps: bool, next: u64, ticks: u64, net: Vec<(u64, u32, str)> }
+
+fn sleeper(naps: bool) -> Sleeper {
+    let d = Desk.new(100, 34, 1_750_000_003_210, "Linux test")
+    d.powers = 2
+    let _ = d.load([], false)
+    d.settle.moving.eager = false
+    let _ = d.tick(4000)
+    for c in RT_CELLS {
+        let why = d.propose(Made { path: "", source: c.clone(), say: "" }, "", "a test")
+        assert why == ""
+        let _ = d.tick(4100)
+        d.key('y', 0)
+        let _ = d.tick(4200)
+    }
+    Sleeper { d: move d, naps, next: 0, ticks: 0, net: [] }
+}
+
+fn Sleeper.step(mut s: Sleeper, now: u64) {
+    let come: Vec<(u64, u32, str)> = []
+    for (at, id, text) in s.net { if at <= now { come.push((at, id, text.clone())) } }
+    if s.naps && now < s.next && come.len() == 0 { return }
+    s.net.retain { x => x.0 > now }
+    s.d.woke(now)
+    for (_, id, text) in come {
+        s.d.net_in.push(NetAnswer { id, status: 200, body: text.clone() })
+        s.d.stale = true
+    }
+    let want = s.d.tick(now)
+    s.ticks += 1
+    if want & WANT_SAVE != 0 { s.d.ft_save() }
+    for a in std.mem.replace(mut s.d.net_out, []) { s.net.push((now + 320, a.id, "said ${a.url}")) }
+    s.next = now + s.d.rest()
+}
+
+fn Sleeper.happen(mut s: Sleeper, now: u64, what: u64, x: u64, y: u64) {
+    s.d.woke(now)
+    match what {
+        0 | 1 => {
+            s.d.point(0, x, y)
+            s.d.point(2, x, y)
+        }
+        2 => s.d.key('a' + x.to_u32() % 26, 0)
+        3 => s.d.key(ESC, 0)
+        4 => s.d.say("Something was said at $x")
+        _ => s.d.key(TAB, 0)
+    }
+    s.next = now
+}
+
+/// Every cell with its colours.
+fn Desk.rt_face(d: Desk) -> str {
+    let out = ""
+    let sum: u64 = 7
+    for y in 0..d.grid.h {
+        for x in 0..d.grid.w {
+            let c = d.grid.cells[y * d.grid.w + x]
+            sum = link_mix(sum, c.fg.to_u64() << 32u8 | c.bg.to_u64())
+            out.push(char_text(if c.ch < 32 { 32u32 } else { c.ch }))
+        }
+        out.push("\n")
+    }
+    "$out$sum"
+}
+
+test "rest: a Heme that sleeps shows what one that never sleeps shows" {
+    let all = sleeper(false)
+    let nap = sleeper(true)
+    assert all.d.glass.spots.len() == 4 && all.d.rt_face() == nap.d.rt_face()
+    let now: u64 = 5000
+    let off: u64 = 0
+    let odd = dice(11)
+    let press: u64 = 0
+    let end: u64 = 5000 + 400_000
+    while now < end {
+        now += 16
+        // Keys and taps come at any moment, in bursts with long pauses between them.
+        if now % 60_000 < 6000 && odd.roll(20) == 0 {
+            let what = odd.roll(6)
+            let x = odd.roll(100)
+            let y = odd.roll(34)
+            all.happen(now, what, x, y)
+            nap.happen(now, what, x, y)
+            press += 1
+        }
+        all.step(now)
+        nap.step(now)
+        if now % 160 < 16 {
+            off = if all.d.rt_face() == nap.d.rt_face() { 0 } else { off + 1 }
+            if off > 2 { assert "${now}\n${all.d.rt_face()}" == nap.d.rt_face() }
+        }
+    }
+    assert press > 20
+    for name in ["state/beat", "system/layout"] { assert all.d.st_file(name) == nap.d.st_file(name) }
+    assert all.ticks == 25_000 && nap.ticks < 2500
+}
+
+/// Two devices of a circle that both sleep, and how often each had to wake up.
+struct Naps { d: [Desk; 2], next: [u64; 2], ticks: [u64; 2], now: u64, wire: bool }
+
+fn Naps.run(mut n: Naps, ms: u64) {
+    let end = n.now + ms
+    n.ticks = [0, 0]
+    while n.now < end {
+        n.now += 10
+        for i in 0u64..2 {
+            if n.now < n.next[i] { continue }
+            n.d[i].woke(n.now)
+            let want = n.d[i].tick(n.now)
+            n.ticks[i] += 1
+            if want & WANT_SAVE != 0 { n.d[i].ft_save() }
+            if want & WANT_DIAL != 0 { n.d[i].dialed = n.d[i].link.dial(); n.d[i].link.set_up(n.d[i].dialed != "", n.now) }
+            while n.d[i].link.next_out() is .Some(f) {
+                if !n.wire { continue }
+                n.d[1 - i].woke(n.now)
+                n.d[1 - i].frame_in(f)
+                n.next[1 - i] = n.now
+            }
+            n.next[i] = std.num.max(n.now + n.d[i].rest(), n.next[i])
+            if n.d[i].link.has_out() { n.next[i] = n.now }
+        }
+    }
+}
+
+fn naps() -> Naps {
+    let n = Naps { d: [ft_desk("Android test", 44, 40, 32, 1), ft_desk("Linux test", 110, 34, 3, 2)], next: [0, 0], ticks: [0, 0], now: 90_000_000, wire: true }
+    n.run(500)
+    n.d[1].shell_line("circle new 10.0.0.1:7000")
+    n.next = [0, 0]
+    n.run(300)
+    n.d[0].join(n.d[1].link.invitation())
+    n.next = [0, 0]
+    n.run(5000)
+    n
+}
+
+test "rest: a circle at rest stays together with few words, and wakes at once" {
+    let n = naps()
+    assert n.d[0].link.peers()[0].here && n.d[1].link.peers()[0].here
+    // Ten minutes in two pockets.
+    n.run(60_000)
+    n.run(600_000)
+    assert n.d[0].link.peers()[0].here && n.d[1].link.peers()[0].here
+    // A hello of its own and one of the other every 12 seconds, and the minutes.
+    assert n.ticks[0] < 240 && n.ticks[1] < 240
+    // What is written on one arrives at the other as fast as ever.
+    n.d[0].woke(n.now)
+    n.d[0].shell_line("write notes/a.txt from my pocket")
+    n.next[0] = n.now
+    n.run(1200)
+    assert n.d[1].st_file("notes/a.txt").contains("from my pocket")
+    // Keys sent after the first touch are young enough to count.
+    n.run(300_000)
+    n.d[0].woke(n.now)
+    n.d[0].point(0, 1, 5)
+    n.d[0].point(2, 1, 5)
+    n.next[0] = n.now
+    n.run(200)
+    let pc = n.d[1].link.id()
+    n.d[0].link.steer(pc, 'q', 0)
+    n.next[0] = n.now
+    n.run(200)
+    assert n.d[1].glass.line == "q" || n.d[1].glass.steered != ""
+    // One that is gone is missed.
+    n.run(60_000)
+    n.wire = false
+    n.run(40_000)
+    assert !n.d[0].link.peers()[0].here && !n.d[1].link.peers()[0].here
+}
+
+test "rest: an almost empty battery saves by itself, and words decide" {
+    let d = ft_desk("Linux test", 100, 30, 0, 3)
+    let _ = d.tick(1000)
+    assert !d.saves() && d.battery_text() == ""
+    d.set_battery(80, 1)
+    assert !d.saves() && d.battery_text() == "80%  "
+    d.set_battery(19, 1)
+    assert d.saves() && d.toast.contains("Saving power") && d.thrift() == 4 && d.frame_gap() == 100
+    d.set_battery(19, 2)
+    assert !d.saves() && d.battery_text() == "19%+  "
+    let now: u64 = 1000
+    for (words, saves) in [("save power", true), ("full power", false), ("low power mode please", true), ("normal power", false)] {
+        d.shell_line(words)
+        now += 3000
+        let _ = d.tick(now)
+        assert "$words ${d.saves()}" == "$words $saves"
+    }
+}
+
+fn rt_lender(all: Vec<(u64, u32, u32)>) -> str {
+    let d = ft_desk("Linux test", 100, 30, 0, 3)
+    for (dev, powers, battery) in all {
+        d.link.mates.push(LinkMate { dev, name: "m$dev", cols: 1, rows: 1, powers, state: battery, here: true, on: true, salt: NO_SALT, heard: 0, marks: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], told: false, ask_at: 0, tries: 0, listed_at: 0, listed: false })
+    }
+    d.lender(1) ?? ""
+}
+
+test "rest: who lends is who can afford it" {
+    assert rt_lender([(1, 1, 128 + 40), (2, 1, 128 + 90), (3, 0, 0)]) == link_id(2)
+    assert rt_lender([(1, 1, 128 + 99), (2, 1, 256 + 128 + 5)]) == link_id(2)
+    assert rt_lender([(1, 1, 128 + 99), (2, 1, 0), (4, 1, 0)]) == link_id(2)
+    assert rt_lender([(1, 2, 0)]) == ""
+}
+
+test "rest: a call never sleeps so long that it ends itself, and an open microphone costs few looks" {
+    let t = ft_two(FAR_MIC | FAR_SPEAKER)
+    t.phone.shell_line("call")
+    t.run(3000)
+    assert t.phone.far.call.on
+    let rest = t.phone.rest()
+    if rest > 250 || rest < 100 { assert "$rest" == "" }
+    t.phone.call_mute()
+    t.run(3000)
+    assert t.phone.far.call.on && t.phone.rest() <= 1000
+}

@@ -10,8 +10,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-typedef struct { char *id, *name, *exec, *icon, *file, *dir, *class; bool terminal, hidden; } entry_t;
+typedef struct { char *id, *name, *exec, *icon, *file, *dir, *class; bool terminal, hidden, shell; int folder; } entry_t;
 static entry_t* entries; static size_t entry_count;
+static int folder; /* which of the folders is being read, the person's own is 0 */
 typedef struct { pid_t pid; char* id; uint64_t at; bool shown; } running_t;
 enum { RUNNING = 128, LIST = 128 << 10 };
 static running_t started[RUNNING];
@@ -42,20 +43,28 @@ static bool clean_name(const char* s, size_t most) {
   for (const uint8_t* c = (const uint8_t*)s; *c; c++) if (*c < 32 || *c == 127) return false;
   return true;
 }
+/* Programs that give whoever types there a shell, also when their file doesn't say so. The same names
+   as in companion/lib/apps.js. */
+static bool is_shell(const char* id) {
+  static const char* const names[] = {"konsole", "yakuake", "xterm", "uxterm", "kitty", "alacritty", "foot", "footclient", "ghostty", "wezterm", "wezterm-gui", "ptyxis", "tilix", "terminator", "guake", "warp", "console", "gnome-terminal", "gnome-terminal-server", "terminal"};
+  const char* tail = strrchr(id, '.'); tail = tail ? tail + 1 : id;
+  for (size_t i = 0; i < sizeof names / sizeof *names; i++) if (!strcasecmp(tail, names[i])) return true;
+  return false;
+}
 static void entry_free(entry_t* e) { free(e->id); free(e->name); free(e->exec); free(e->icon); free(e->file); free(e->dir); free(e->class); }
 static void read_entry(const char* path, const char* id) {
   for (size_t i = 0; i < entry_count; i++) if (same(entries[i].id, id)) return; /* the person's own folder comes first and wins */
   struct stat at; FILE* f = fopen(path, "re");
   if (!f) return;
   if (fstat(fileno(f), &at) || !S_ISREG(at.st_mode) || at.st_size > 1 << 20) { fclose(f); return; }
-  entry_t e = {.id = strdup(id), .file = strdup(path)}; char *line = 0, *try = 0, *type = 0; size_t cap = 0; bool in = false, not_here = false; int best = -1;
+  entry_t e = {.id = strdup(id), .file = strdup(path)}; char *line = 0, *try = 0, *type = 0, *kinds = 0; size_t cap = 0; bool in = false, not_here = false; int best = -1;
   while (getline(&line, &cap, f) > 0) {
     line[strcspn(line, "\r\n")] = 0;
     if (*line == '[') { if (in) break; in = same(line, "[Desktop Entry]"); continue; }
     char* eq = strchr(line, '='); if (!in || !eq || *line == '#') continue;
     char *value = eq + 1, *end = eq; while (end > line && isblank((uint8_t)end[-1])) end--;
     *end = 0; value += strspn(value, " \t");
-    char** to = same(line, "Exec") ? &e.exec : same(line, "Icon") ? &e.icon : same(line, "Path") ? &e.dir : same(line, "TryExec") ? &try : same(line, "Type") ? &type : same(line, "StartupWMClass") ? &e.class : 0;
+    char** to = same(line, "Exec") ? &e.exec : same(line, "Icon") ? &e.icon : same(line, "Path") ? &e.dir : same(line, "TryExec") ? &try : same(line, "Type") ? &type : same(line, "StartupWMClass") ? &e.class : same(line, "Categories") ? &kinds : 0;
     if (to && !*to) *to = unescape(value);
     else if (same(line, "Terminal")) e.terminal = same(value, "true");
     else if (same(line, "NoDisplay") || same(line, "Hidden")) e.hidden |= same(value, "true");
@@ -69,10 +78,11 @@ static void read_entry(const char* path, const char* id) {
   free(line); fclose(f);
   char at_path[600];
   if (!type || !same(type, "Application") || !e.exec || !e.name || !clean_name(e.name, 200) || not_here || (try && !find_program(try, at_path, sizeof at_path))) e.hidden = true;
-  free(try); free(type);
+  e.shell = e.terminal || (kinds && in_list(kinds, "TerminalEmulator")) || is_shell(id);
+  free(try); free(type); free(kinds);
   /* Also a hidden one is remembered, since it hides the same ID in the folders after it. */
   entry_t* more = realloc(entries, (entry_count + 1) * sizeof e); if (!more) { entry_free(&e); return; }
-  entries = more; entries[entry_count++] = e;
+  e.folder = folder; entries = more; entries[entry_count++] = e;
 }
 static uint64_t folders_seen; /* a sum over the folders, to notice a change cheaply */
 static void walk(const char* root, const char* under, int depth, bool read) {
@@ -94,13 +104,17 @@ static void walk(const char* root, const char* under, int depth, bool read) {
 static void scan(bool read) {
   const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME"), *dirs = getenv("XDG_DATA_DIRS"); folders_seen = 7;
   char* own = data && *data == '/' ? text_of("%s/applications", data) : text_of("%s/.local/share/applications", home ? home : "");
-  walk(own, "", 0, read); free(own);
+  folder = 0; walk(own, "", 0, read); free(own);
   for (const char* c = dirs && *dirs ? dirs : "/usr/local/share:/usr/share"; *c;) {
-    size_t n = strcspn(c, ":"); if (*c == '/') { char* one = text_of("%.*s/applications", (int)n, c); walk(one, "", 0, read); free(one); }
+    size_t n = strcspn(c, ":"); folder++; if (*c == '/') { char* one = text_of("%.*s/applications", (int)n, c); walk(one, "", 0, read); free(one); }
     c += n + (c[n] == ':');
   }
 }
-static int by_name(const void* a, const void* b) { return strcasecmp(((const entry_t*)a)->name ? ((const entry_t*)a)->name : "", ((const entry_t*)b)->name ? ((const entry_t*)b)->name : ""); }
+/* Of two with the same name, the one from the person's own folder stays first. */
+static int by_name(const void* a, const void* b) {
+  const entry_t *x = a, *y = b; int c = strcasecmp(x->name ? x->name : "", y->name ? y->name : "");
+  return c ? c : x->folder != y->folder ? x->folder - y->folder : strcmp(x->id, y->id);
+}
 void programs_setup(void) {
   for (size_t i = 0; i < entry_count; i++) entry_free(&entries[i]);
   free(entries); entries = 0; entry_count = 0;
@@ -261,22 +275,21 @@ static char** command(const entry_t* e, char* path, size_t cap, bool* in_cage, c
   return argv;
 }
 static entry_t* find(const char* id) { for (size_t i = 0; i < entry_count; i++) if (same(entries[i].id, id)) return entries[i].hidden ? 0 : &entries[i]; return 0; }
-void programs_start(const char* id) {
-  entry_t* e = find(id); char path[600]; const char* why = 0; char* note; bool in_cage = false; size_t slot = 0;
-  if (!e) { note = text_of("There is no program %.120s.", id); tell(note); free(note); return; }
-  char* name = strdup(e->name); /* telling the kernel may lead back here */
+char* programs_start(const char* id) {
+  entry_t* e = find(id); char path[600]; const char* why = 0; char* note = 0; bool in_cage = false; size_t slot = 0;
+  if (!e) return text_of("There is no program %.120s.", id);
   while (slot < RUNNING && started[slot].pid) slot++;
   char** argv = slot < RUNNING ? command(e, path, sizeof path, &in_cage, &why) : 0;
   if (!argv && !why) why = "Too many programs are running.";
   if (argv) {
     char** env = guest_env(in_cage); const char* dir = e->dir && *e->dir == '/' && !in_cage ? e->dir : getenv("HOME");
-    pid_t pid = start_program(&(start_t){.argv = argv, .env = env, .path = path, .dir = dir});
+    pid_t pid = start_program(&(start_t){.argv = argv, .env = env, .path = path, .dir = dir, .way = SPARE});
     if (pid) { started[slot] = (running_t){pid, strdup(id), clock_ms(CLOCK_MONOTONIC), false}; event(in_cage ? "started in a cage:" : "started:", id); }
     else why = "This computer has no room for another program.";
     words_free(env); words_free(argv);
   }
-  if (why) { note = text_of("%s did not start. %s", name, why); tell(note); free(note); }
-  free(name);
+  if (why) note = text_of("%s did not start. %s", e->name, why);
+  return note;
 }
 void programs_watch(uint64_t now) {
   static uint64_t last; int status;
@@ -292,6 +305,29 @@ void programs_watch(uint64_t now) {
   }
 }
 void programs_end(int sig) { for (size_t i = 0; i < RUNNING; i++) if (started[i].pid > 1) kill(-started[i].pid, sig); }
+
+/* Whole words of a name, in any case. */
+static bool has_words(const char* name, const char* words) {
+  size_t n = strlen(words);
+  for (const char* c = name; n && (c = strcasestr(c, words)); c++) if ((c == name || !isalnum((uint8_t)c[-1])) && !isalnum((uint8_t)c[n])) return true;
+  return false;
+}
+const char* programs_named(const char* words, char* why, size_t cap) {
+  for (int way = 0; way < 2; way++) {
+    entry_t* fit = 0; char some[160] = ""; int fits = 0;
+    for (size_t i = 0; i < entry_count; i++) {
+      entry_t* e = &entries[i]; const char* tail = strrchr(e->id, '.'); if (e->hidden) continue;
+      if (way ? !has_words(e->name, words) : strcasecmp(e->name, words) && strcasecmp(e->id, words) && (!tail || strcasecmp(tail + 1, words))) continue;
+      if (fit && !strcasecmp(fit->name, e->name)) continue; /* installed twice: the first counts */
+      if (fits++ < 3) { size_t n = strlen(some); snprintf(some + n, sizeof some - n, "%s%s", n ? ", " : "", way ? e->name : e->id); }
+      fit = e;
+    }
+    if (fits > 1) { snprintf(why, cap, "More than one program fits: %s.", some); return 0; }
+    if (fit && fit->shell) { snprintf(why, cap, "%.80s is a terminal, and a terminal can run anything. Open it at the computer.", fit->name); return 0; }
+    if (fit) return fit->id;
+  }
+  snprintf(why, cap, "There is no program called %.100s here.", words); return 0;
+}
 
 static pid_t parent_of(pid_t pid) {
   char path[64], text[512]; snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);

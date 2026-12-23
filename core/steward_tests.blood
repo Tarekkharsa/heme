@@ -1,0 +1,114 @@
+namespace heme
+
+fn sw_mate(mut d: Desk, dev: u64, powers: u32, battery: u32, strain: u32) {
+    d.link.mates.push(LinkMate { dev, name: "m$dev", cols: 1, rows: 1, powers, state: battery | strain << 9u32, here: true, on: true, salt: NO_SALT, heard: 0, marks: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], told: false, ask_at: 0, tries: 0, listed_at: 0, listed: false })
+}
+
+fn sw_desk(powers: u32) -> Desk {
+    let d = ft_desk("Linux test", 100, 30, powers, 3)
+    let _ = d.tick(1000)
+    d
+}
+
+fn sw_place(d: Desk, power: u32) -> str { d.place(power) ?? "?" }
+
+/// One frame that took so long, and what its engine used.
+fn sw_frame(mut d: Desk, took: u64, spent: u64) {
+    d.fuel.push(spent)
+    d.drawn_at = d.now
+    d.now += took
+    d.set_pace()
+}
+
+test "steward: a device does what it can itself, and hands it on only when another is clearly better off" {
+    let d = sw_desk(1 | FAR_EARS)
+    sw_mate(mut d, 1, 1 | FAR_EARS, 0, 10)
+    assert sw_place(d, 1) == "" && sw_place(d, FAR_EARS) == "" && sw_place(d, FAR_VOICE) == "?"
+    // On its battery it still asks its own model, but speech goes to the one at the mains.
+    d.set_battery(60, 1)
+    assert sw_place(d, 1) == "" && sw_place(d, FAR_EARS) == ""
+    d.set_battery(15, 1)
+    assert d.saves() && sw_place(d, 1) == "" && sw_place(d, FAR_EARS) == link_id(1)
+    d.set_battery(100, 2)
+    d.set_strain(90, 10, 10)
+    assert sw_place(d, 1) == link_id(1)
+    // Both are busy: then it stays.
+    d.link.mates[0].state = 80u32 << 9u32
+    assert sw_place(d, 1) == ""
+    d.set_strain(5, 95, 0)
+    assert d.strain() == 95 && d.steward.strained
+}
+
+test "steward: whoever didn't answer or is slow is asked last" {
+    let d = sw_desk(0)
+    sw_mate(mut d, 1, 1, 0, 0)
+    sw_mate(mut d, 2, 1, 0, 0)
+    assert d.lender(1) == .Some(link_id(1))
+    d.work_asked(7, link_id(1), 1)
+    d.now += 9000
+    d.work_answered(7, false)
+    assert d.lender(1) == .Some(link_id(2))
+    d.now += PLACE_FAILED
+    assert d.lender(1) == .Some(link_id(1))
+    // Six seconds against one.
+    for i in 0u64..8 {
+        d.work_asked(i, link_id(1), 1)
+        d.work_asked(100 + i, link_id(2), 1)
+        d.now += 1000
+        d.work_answered(100 + i, true)
+        d.now += 5000
+        d.work_answered(i, true)
+    }
+    assert d.lender(1) == .Some(link_id(2))
+    // Nobody waits for an answer twice, and a stranger's number changes nothing.
+    d.work_answered(3, false)
+    d.work_answered(4711, false)
+    assert d.lender(1) == .Some(link_id(2)) && d.steward.asked.len() == 0
+}
+
+test "steward: strain has to go well down before a device counts as free again" {
+    let d = sw_desk(0)
+    for (strain, strained) in [(69u32, false), (70u32, true), (55u32, true), (49u32, false), (60u32, false), (250u32, true)] {
+        d.set_strain(strain, 0, 0)
+        assert "$strain ${d.steward.strained}" == "$strain $strained"
+    }
+    assert d.strain() == 100 && d.thrift() == 2 && d.frame_gap() == 50 && d.puts_off()
+}
+
+test "steward: engines get as much work as the device finishes in time" {
+    let d = sw_desk(0)
+    // A fast one, and an engine that wants more.
+    for _ in 0u64..100 { let all = d.engine_fuel(); sw_frame(mut d, 33, all) }
+    assert d.engine_fuel() == FUEL * 4
+    // One that needs no more gets no more, and nothing is taken away.
+    d.steward.pace = PACE_USUAL
+    for _ in 0u64..20 { sw_frame(mut d, 33, 1000) }
+    assert d.engine_fuel() == FUEL
+    // A slow one.
+    for _ in 0u64..20 { let all = d.engine_fuel(); sw_frame(mut d, 90, all) }
+    assert d.engine_fuel() == FUEL / 4
+    // A device that slept wasn't slow.
+    d.steward.pace = PACE_USUAL
+    sw_frame(mut d, 5000, FUEL)
+    assert d.engine_fuel() == FUEL
+}
+
+test "steward: the circle hears of strain without waking up for it, and work says who does what" {
+    let t = ft_two(FAR_MIC)
+    t.pc.powers = 1 | FAR_EARS | FAR_VOICE
+    t.pc.tell_circle()
+    t.pc.set_strain(42, 7, 3)
+    t.run(8000)
+    let peers = t.phone.link.peers()
+    assert peers.len() == 1 && peers[0].strain == 42 && peers[0].battery == 0
+    let _ = t.phone.tick(t.now + 1)
+    let looks = t.phone.link.looks()
+    t.pc.set_strain(77, 7, 3)
+    t.run(8000)
+    assert t.phone.link.peers()[0].strain == 77 && t.phone.link.looks() == looks
+    let out: Vec<Line> = []
+    t.phone.work_show(mut out)
+    let all = ""
+    for l in out { all.push("${l.text}\n") }
+    if !all.contains("77% busy") || !all.contains("the model          ${t.pc.link.name}") || !all.contains("the web            nobody here") { assert all == "" }
+}

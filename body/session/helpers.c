@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -22,6 +23,8 @@ pid_t start_program(const start_t* s) {
     for (int i = 1; i < 32; i++) signal(i, SIG_DFL);
     close_range(3, ~0u, 0);
     if (s->dir && chdir(s->dir)) {}
+    if (s->way) { int f = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC); if (f >= 0 && write(f, "500", 3) < 0) {} if (f >= 0) close(f); }
+    if (s->way == LATE_ON) setpriority(PRIO_PROCESS, 0, 10);
     execve(s->path, s->argv, s->env); _exit(127);
   }
   for (int i = 0; i < 3; i++) if (want[i]) {
@@ -45,6 +48,7 @@ bool find_program(const char* name, char* to, size_t cap) {
   return false;
 }
 
+static int gives_way = SPARE;
 typedef struct { pid_t pid; int in, out, err, status; bool ended; uint32_t id; const char* what; uint8_t *give, *got; size_t give_len, give_at, len, room, most; char why[400]; size_t why_len; uint64_t until; uint32_t seconds; char kind[16]; } task_t;
 static bool isdigit_c(char c) { return c >= '0' && c <= '9'; }
 enum { BUSY, DONE, FLOOD, LATE };
@@ -53,7 +57,7 @@ static bool task_start(task_t* t, const char* path, char** argv, const void* giv
   uint32_t id = t->id; const char* what = t->what; memset(t, 0, sizeof *t); t->id = id; t->what = what; t->in = t->out = t->err = -1;
   if (give && n) { if (!(t->give = malloc(n))) return false; memcpy(t->give, give, n); t->give_len = n; }
   t->most = most; t->seconds = seconds; t->until = now + seconds * 1000;
-  t->pid = start_program(&(start_t){.argv = argv, .env = environ, .path = path, .in = give ? &t->in : 0, .out = &t->out, .err = &t->err, .own_death = true});
+  t->pid = start_program(&(start_t){.argv = argv, .env = environ, .path = path, .in = give ? &t->in : 0, .out = &t->out, .err = &t->err, .own_death = true, .way = gives_way});
   if (!t->pid) { free(t->give); t->give = 0; }
   return t->pid != 0;
 }
@@ -86,19 +90,34 @@ static const char* reason(task_t* t) {
   return t->why;
 }
 
+/* Asked to end, and made to two seconds later: a helper may have programs of its own to end first. */
+static struct { pid_t pid; uint64_t at; } fading[8];
+static void retire(pid_t pid, uint64_t now) {
+  kill(-pid, SIGTERM);
+  for (int i = 0; i < 8; i++) if (!fading[i].pid) { fading[i].pid = pid; fading[i].at = now + 2000; return; }
+  kill(-pid, SIGKILL); waitpid(pid, 0, 0);
+}
+static void fade(uint64_t now) { for (int i = 0; i < 8; i++) if (fading[i].pid && now > fading[i].at) { kill(-fading[i].pid, SIGKILL); waitpid(fading[i].pid, 0, 0); fading[i].pid = 0; } }
+
 /* The model */
 const char* model_command; static task_t model;
 void model_start(uint32_t len) {
   if (model.pid) return;
   char* argv[] = {"sh", "-c", (char*)model_command, 0}; model.what = "model";
-  static const char sorry[] = "SAY The model command didn't start.\nDONE";
+  static const char sorry[] = "FAIL Its program didn't start.";
   if (!task_start(&model, "/bin/sh", argv, kernel_at(&K, K.buf), len, 1 << 18, 0, 0)) ok(kernel_reply(&K, sorry, sizeof sorry - 1));
   model.until = 0;
 }
 static void model_pump(uint64_t now) {
   if (!model.pid) return;
-  int r = task_pump(&model, now); if (r == BUSY && model.out >= 0) return;
+  int r = task_pump(&model, now); if (r == BUSY && model.out < 0 && !model.until) model.until = now + 1000; /* it said all, so its end comes soon */
+  if (r == BUSY) return;
   size_t n = model.len < 1 << 18 ? model.len : 1 << 18; uint8_t* text = model.got; model.got = 0;
+  if (r == DONE && model.status) { /* its last words, or how it ended */
+    char* said = strndup(text ? (char*)text : "", n); char* line = said + strspn(said, " \r\n\t"); line[strcspn(line, "\r\n")] = 0;
+    char* sorry = text_of("FAIL %.400s", *line ? line : reason(&model)); free(said); free(text);
+    task_end(&model, SIGKILL); event("model failed", ""); ok(kernel_reply(&K, sorry, (uint32_t)strlen(sorry))); free(sorry); return;
+  }
   task_end(&model, SIGKILL); ok(kernel_reply(&K, text ? text : (uint8_t*)"", (uint32_t)n)); free(text);
 }
 
@@ -164,9 +183,11 @@ bool helper_set(int which, const char* command, const char* kind) {
 }
 static char** helper_words(int which, const char* kind) { static char* a[36]; int n = programs[which].count; memcpy(a, programs[which].argv, (size_t)n * sizeof *a); if (kind) a[n++] = (char*)kind; a[n] = 0; return a; }
 
-enum { JOBS = 4, JOB_MOST = 20 << 20 };
+enum { JOBS = 4, JOB_MOST = 20 << 20 }; /* the kernel has three at work, so there is always a place to read a stop from */
 static task_t jobs[JOBS];
-static const struct { const char* kind; int program; uint32_t seconds; } kinds[] = {{"ears", H_EARS, 60}, {"voice", H_VOICE, 60}, {"offers", H_HANDS, 30}, {"do", H_HANDS, 30}, {"needs", H_HANDS, 30}};
+static const struct { const char* kind; int program; uint32_t seconds; int way; } kinds[] = {{"ears", H_EARS, 120, SPARE}, {"voice", H_VOICE, 120, SPARE}, {"offers", H_HANDS, 30, LATE_ON}, {"do", H_HANDS, 330, EQUAL}, {"needs", H_HANDS, 120, EQUAL},
+  {"finds", H_BRING, 25, LATE_ON}, {"bring", H_BRING, 40, LATE_ON}, {"shelf", H_BRING, 20, LATE_ON}};
+enum { KINDS = sizeof kinds / sizeof *kinds };
 void job_answer(uint32_t id, bool good, const char* text) { if (!good) event("helper failed:", text); hurry = true; ok(kernel_job_in(&K, id, good ? 200 : 0, text, (uint32_t)strlen(text))); }
 void jobs_take(uint64_t now) {
   for (int i = 0; i < JOBS; i++) {
@@ -177,14 +198,21 @@ void jobs_take(uint64_t now) {
     if (at < len && s[at] == ' ') at++;
     while (at < len && s[at] != '\n') { if (n < sizeof kind - 1) kind[n++] = s[at]; at++; }
     kind[n] = 0; if (at < len) at++;
-    size_t k = 0; while (k < 5 && !same(kinds[k].kind, kind)) k++;
-    bool offers = same(kind, "offers"), known = k < 5 && helper_known(kinds[k].program);
+    if (same(kind, "stop")) {
+      hands_stop(id);
+      for (int j = 0; j < JOBS; j++) if (jobs[j].pid && jobs[j].id == id) { event("helper stopped:", jobs[j].kind); if (!jobs[j].ended) retire(jobs[j].pid, now); jobs[j].pid = 0; task_end(&jobs[j], 0); }
+      i--; continue;
+    }
+    size_t k = 0; while (k < KINDS && !same(kinds[k].kind, kind)) k++;
+    bool offers = same(kind, "offers"), known = k < KINDS && helper_known(kinds[k].program);
     if (same(kind, "do")) { char* record = strndup(s + at, len - at); bool ours = hands_do(id, record, len - at); free(record); if (K.restarts != crashes) return; if (ours) { i--; continue; } s = (const char*)kernel_at(&K, K.buf); }
     if (offers && !known) { char* mine = hands_offers(""); job_answer(id, true, mine); free(mine); if (K.restarts != crashes) return; i--; continue; }
     if (same(kind, "needs") && !known) { job_answer(id, true, ""); if (K.restarts != crashes) return; i--; continue; }
     const char* why = known ? len - at > JOB_MOST ? "That is more than 20 MB." : 0 : "This device has no helper program for that.";
     t->id = id; t->what = "helper program";
-    if (!why && !task_start(t, programs[kinds[k].program].path, helper_words(kinds[k].program, kinds[k].program == H_HANDS ? kinds[k].kind : 0), s + at, len - at, JOB_MOST, kinds[k].seconds, now)) why = "The helper program did not start.";
+    if (!why) gives_way = kinds[k].way;
+    if (!why && !task_start(t, programs[kinds[k].program].path, helper_words(kinds[k].program, kinds[k].program == H_HANDS || kinds[k].program == H_BRING ? kinds[k].kind : 0), s + at, len - at, JOB_MOST, kinds[k].seconds, now)) why = "The helper program did not start.";
+    gives_way = SPARE;
     if (!why) snprintf(t->kind, sizeof t->kind, "%s", kind);
     if (why) { job_answer(id, false, why); if (K.restarts != crashes) return; i--; }
   }
@@ -197,7 +225,8 @@ static void job_pump(task_t* t, uint64_t now) {
   if (offers) { /* ours work also when the companion doesn't */
     char *theirs = good ? strndup((char*)text, n) : strdup(""), *all = hands_offers(theirs); if (!good) event("the companion offers nothing:", why);
     job_answer(id, true, all); free(theirs); free(all);
-  } else if (good) { hurry = true; ok(kernel_job_in(&K, id, 200, text ? text : (uint8_t*)"", (uint32_t)n)); }
+  } else if (r == DONE && !good && n && same(t->kind, "shelf")) { event("helper refused:", t->kind); hurry = true; ok(kernel_job_in(&K, id, 0, text, (uint32_t)n)); }
+  else if (good) { hurry = true; ok(kernel_job_in(&K, id, 200, text ? text : (uint8_t*)"", (uint32_t)n)); }
   else job_answer(id, false, why);
   free(text);
 }
@@ -208,7 +237,7 @@ static task_t mic, speaker; static bool listening, playing, speaker_broken; stat
 static uint8_t heard[PIECE], *piece; static size_t heard_len, piece_len, piece_at;
 static bool sound_start(task_t* t, int which, const char* what, bool in) {
   memset(t, 0, sizeof *t); t->what = what; t->in = t->out = t->err = -1;
-  t->pid = start_program(&(start_t){.argv = helper_words(which, 0), .env = environ, .path = programs[which].path, .in = in ? &t->in : 0, .out = in ? 0 : &t->out, .err = &t->err, .own_death = true});
+  t->pid = start_program(&(start_t){.argv = helper_words(which, 0), .env = environ, .path = programs[which].path, .in = in ? &t->in : 0, .out = in ? 0 : &t->out, .err = &t->err, .own_death = true, .way = SPARE});
   return t->pid != 0;
 }
 static void hear_error(task_t* t) {
@@ -260,11 +289,17 @@ void sound(bool listen, bool play, uint64_t now) {
   else if (!speaker.pid) { level = 0; level_at = quiet_since = now; if (!sound_start(&speaker, H_SPEAKER, "speaker program", true)) { speaker_broken = true; tell("The speaker program did not start."); } }
 }
 
+bool helpers_busy(void) {
+  if (model.pid || mic.pid || speaker.pid) return true;
+  for (int i = 0; i < NETS; i++) if (nets[i].pid) return true;
+  for (int i = 0; i < JOBS; i++) if (jobs[i].pid) return true;
+  return false;
+}
 void helpers_pump(uint64_t now) {
   model_pump(now);
   for (int i = 0; i < NETS; i++) if (nets[i].pid) net_pump(&nets[i], now);
   for (int i = 0; i < JOBS; i++) if (jobs[i].pid) job_pump(&jobs[i], now);
-  mic_pump(now); speaker_pump(now);
+  mic_pump(now); speaker_pump(now); fade(now);
 }
 void helpers_drop(void) {
   if (model.pid) task_end(&model, SIGKILL);
@@ -272,5 +307,6 @@ void helpers_drop(void) {
   for (int i = 0; i < JOBS; i++) if (jobs[i].pid) task_end(&jobs[i], SIGKILL);
   if (mic.pid) task_end(&mic, SIGKILL);
   if (speaker.pid) task_end(&speaker, SIGKILL);
+  fade(~0ull);
   listening = playing = speaker_broken = false; piece_len = piece_at = heard_len = 0;
 }

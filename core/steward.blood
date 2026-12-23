@@ -1,0 +1,184 @@
+/// Who does what, how much of it and when, so that every device of a person gives its best and none
+/// is worn out. A body says how strained its device is. The devices of a circle tell each other. From
+/// that, the battery and how it went the last times follows
+///
+///   where   a question to a model, speech and the web go to whoever serves them best now
+///   how much   engines get as much work a frame as this device really finishes in time
+///   when   what nobody waits for is put off until the device has room
+///
+/// Nothing here is a guess about the kind of device: a fast one shows it by being fast.
+namespace heme
+
+/// From here on a device counts as strained, and below the second one as free again.
+const STRAIN_HIGH: u32 = 70
+const STRAIN_LOW: u32 = 50
+/// Another device has to be better by this much, since the way there takes time and its radio power.
+const PLACE_AWAY: u64 = 25
+/// Whoever didn't answer is asked last for so long.
+const PLACE_FAILED: u64 = 60_000
+const PACE_USUAL: u64 = 16
+const PACE_LEAST: u64 = 4
+const PACE_MOST: u64 = 64
+/// How long work that nobody waits for is put off at a time.
+const LATER_MS: u64 = 60_000
+
+/// How a device did with one kind of work: the usual time for an answer, and when it last failed.
+pub struct Track { peer: str, power: u32, ms: u64, failed: u64 }
+struct Asked { id: u64, peer: str, power: u32, at: u64 }
+
+pub struct Steward {
+    /// 0 to 100 each, as the body says.
+    cpu: u32, memory: u32, heat: u32, strained: bool
+    tracks: Vec<Track>, asked: Vec<Asked>
+    /// Sixteenths of the usual work an engine gets in a frame.
+    pace: u64
+}
+
+pub fn Steward.new() -> Steward { Steward { cpu: 0, memory: 0, heat: 0, strained: false, tracks: [], asked: [], pace: PACE_USUAL } }
+
+/// How much this device suffers now: 0 not at all, 100 it can't do more.
+pub fn Desk.set_strain(mut d: Desk, cpu: u32, memory: u32, heat: u32) {
+    d.steward.cpu = std.num.min(cpu, 100)
+    d.steward.memory = std.num.min(memory, 100)
+    d.steward.heat = std.num.min(heat, 100)
+    let most = d.strain()
+    let was = d.steward.strained
+    d.steward.strained = most >= STRAIN_HIGH || was && most >= STRAIN_LOW
+    if d.steward.strained != was {
+        d.log_note(.Info, "steward", if was { "has room again" } else { "is strained" }, [("cpu", log_num(d.steward.cpu.to_u64())), ("memory", log_num(d.steward.memory.to_u64())), ("heat", log_num(d.steward.heat.to_u64()))])
+    }
+}
+
+/// The worst of the three: a device with a free processor and no memory left has no room either.
+pub fn Desk.strain(d: Desk) -> u32 { std.num.max(d.steward.cpu, std.num.max(d.steward.memory, d.steward.heat)) }
+
+/// What the circle hears of it. Questions that wait for the model here count too.
+pub fn Desk.strain_told(d: Desk) -> u32 {
+    let waits = std.num.min(d.glass.questions.len(), 6).to_u32() * 15
+    std.num.min(d.strain() + waits, 100)
+}
+
+// Where
+
+fn Desk.track_at(d: Desk, peer: str, power: u32) -> Option<u64> {
+    for i in 0..d.steward.tracks.len() { if d.steward.tracks[i].peer == peer && d.steward.tracks[i].power == power { return .Some(i) } }
+    .None
+}
+
+/// What it costs to let a device do this. `battery` as in `Peer`.
+fn Desk.place_cost(d: Desk, peer: str, power: u32, battery: u32, strain: u32) -> u64 {
+    let cost = strain.to_u64()
+    if battery != 0 && battery & CHARGING == 0 { cost += 20 + (100 - std.num.min(battery & 127, 100)).to_u64() / 2 }
+    if d.track_at(peer, power) is .Some(i) {
+        let t = d.steward.tracks[i].clone()
+        if t.failed != 0 && d.now < t.failed + PLACE_FAILED { cost += 200 }
+        // A second more or less in an answer is worth as much as ten percent of strain.
+        cost += smaller(t.ms / 100, 60)
+    }
+    cost
+}
+
+/// The best of the other devices here for `power`, and what it costs.
+fn Desk.place_away(d: Desk, power: u32) -> Option<(str, u64)> {
+    let best: Option<(str, u64)> = .None
+    let least: u64 = 0xffff_ffff
+    for p in d.link.peers() {
+        if !p.here || p.powers & power == 0 { continue }
+        let cost = d.place_cost(p.id, power, p.battery, p.strain)
+        if cost < least {
+            least = cost
+            best = .Some((p.id.clone(), cost))
+        }
+    }
+    best
+}
+
+/// The device of the circle that does what `power` says for this one.
+pub fn Desk.lender(d: Desk, power: u32) -> Option<str> { if d.place_away(power) is .Some(b) { .Some(b.0) } else { .None } }
+
+/// Who does this kind of work now: "" is this device. It does what it can itself, unless it is worn
+/// and another one is clearly better off.
+pub fn Desk.place(d: Desk, power: u32) -> Option<str> {
+    let away = d.place_away(power)
+    if d.powers & power == 0 { return if away is .Some(b) { .Some(b.0) } else { .None } }
+    let mine = d.strain().to_u64()
+    // Speech is hard work for a small battery. A question to a model or the web is a few bytes.
+    if power & (FAR_EARS | FAR_VOICE) != 0 && d.battery != 0 && d.battery & CHARGING == 0 { mine += if d.saves() { 60 } else { 30 } }
+    if d.track_at("", power) is .Some(i) { if d.steward.tracks[i].failed != 0 && d.now < d.steward.tracks[i].failed + PLACE_FAILED { mine += 200 } }
+    if away is .Some(b) { if b.1 + PLACE_AWAY < mine { return .Some(b.0) } }
+    .Some("")
+}
+
+/// A question went out to somebody.
+pub fn Desk.work_asked(mut d: Desk, id: u64, peer: str, power: u32) {
+    if d.steward.asked.len() >= 32 { d.steward.asked.drop_front(1) }
+    d.steward.asked.push(Asked { id, peer: peer.clone(), power, at: d.now })
+}
+
+/// Its answer came, or none did.
+pub fn Desk.work_answered(mut d: Desk, id: u64, ok: bool) {
+    let at: Option<u64> = .None
+    for i in 0..d.steward.asked.len() { if d.steward.asked[i].id == id { at = .Some(i) } }
+    let .Some(i) = at else { return }
+    let a = d.steward.asked.remove(i) catch { std.NotFound { .. } => return }
+    d.work_went(a.peer, a.power, ok, less(d.now, a.at))
+}
+
+pub fn Desk.work_went(mut d: Desk, peer: str, power: u32, ok: bool, ms: u64) {
+    let i = d.track_at(peer, power) ?? d.steward.tracks.len()
+    if i == d.steward.tracks.len() {
+        if i >= 32 {
+            d.steward.tracks.drop_front(1)
+            i -= 1
+        }
+        d.steward.tracks.push(Track { peer: peer.clone(), power, ms: if ok { ms } else { 0 }, failed: 0 })
+    }
+    d.steward.tracks[i].failed = if ok { 0 } else { larger(d.now, 1) }
+    // The newest answer counts a quarter, so one slow one changes little.
+    if ok { d.steward.tracks[i].ms = (d.steward.tracks[i].ms * 3 + ms) / 4 }
+}
+
+// How much
+
+/// What the engines in sight may do in one frame.
+pub fn Desk.engine_fuel(d: Desk) -> u64 { FUEL * (if d.saves() || d.steward.strained { smaller(d.steward.pace, PACE_USUAL) } else { d.steward.pace }) / PACE_USUAL }
+
+/// Called when a frame begins. The one before was late: less work a frame. It was in time, and an
+/// engine used all it got: a little more, until this device can't keep up.
+fn Desk.set_pace(mut d: Desk) {
+    let n = d.fuel.len()
+    if n == 0 || d.fuel[n - 1] == 0 { return }
+    let gap = d.frame_gap()
+    let late = less(d.now, d.drawn_at + gap)
+    let p = d.steward.pace
+    if late > gap / 2 && late < 1000 { d.steward.pace = larger(p * 3 / 4, PACE_LEAST) }
+    else if late <= 3 && d.fuel[n - 1] >= d.engine_fuel() * 9 / 10 { d.steward.pace = smaller(p + 1, PACE_MOST) }
+}
+
+// When
+
+/// Whether something that nobody waits for should wait for a better moment.
+pub fn Desk.puts_off(d: Desk) -> bool { d.steward.strained || d.saves() }
+
+// For the person
+
+fn steward_work(power: u32) -> str { if power == 1 { "the model" } else if power == 2 { "the web" } else if power == FAR_EARS { "hearing" } else { "speaking" } }
+
+fn steward_line(name: str, battery: u32, strain: u32) -> str { "${pad(name, 18)} ${pad("$strain% busy", 11)} ${if battery == 0 { "mains" } else { "battery ${battery & 127}%${if battery & CHARGING != 0 { ", charging" } else { "" }}" }}" }
+
+/// `work`: how the devices are, and who does what.
+pub fn Desk.work_show(d: Desk, mut out: Vec<Line>) {
+    put(mut out, if d.steward.strained { 6 } else { 0 }, "${steward_line(d.link.name, d.battery, d.strain())}  this device")
+    for p in d.link.peers() { if p.here { put(mut out, 0, steward_line(p.name, p.battery, p.strain)) } }
+    for power in [1u32, FAR_EARS, FAR_VOICE, 2] {
+        let who = if power == 2 && d.powers & 2 != 0 { Option.Some("") } else { d.place(power) }
+        let .Some(id) = who else {
+            put(mut out, 1, "${pad(steward_work(power), 18)} nobody here")
+            continue
+        }
+        let line = "${pad(steward_work(power), 18)} ${if id == "" { "this device" } else { d.peer_name(id) }}"
+        if d.track_at(id, power) is .Some(i) { if d.steward.tracks[i].ms > 0 { line.push(", usually ${log_took(d.steward.tracks[i].ms)}") } }
+        put(mut out, 0, line)
+    }
+    put(mut out, 1, "Engines get ${d.engine_fuel() * 100 / FUEL}% of the usual work a frame${if d.puts_off() { ". What nobody waits for is put off" } else { "" }}.")
+}

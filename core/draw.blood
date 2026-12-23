@@ -49,8 +49,13 @@ pub fn Desk.draw(mut d: Desk) {
         .Circle => d.draw_circle(t)
         .Menu => d.draw_menu(t)
         .Card => d.draw_card(t)
+        .Settle => d.draw_settle(t)
+        .Web => d.draw_web(t)
     }
-    if d.over == .None { d.draw_voice(t) }
+    if d.over == .None {
+        d.draw_settle_card(t)
+        d.draw_voice(t)
+    }
     d.draw_panel(t)
     // On the glass a notice is a quiet line above the prompt.
     if d.toast != "" && d.space != 0 {
@@ -60,6 +65,7 @@ pub fn Desk.draw(mut d: Desk) {
         d.grid.frame(r, "", t.hot, t.hot, t.panel)
         let _ = d.grid.text(r.x + 2, r.y + 1, d.toast, t.fg, t.panel, less(room, 4))
     }
+    d.draw_call_bar(t)
 }
 
 /// Copies `from_` to column `x`, starting `skip` rows down in it, into the rows of `clip`.
@@ -73,6 +79,10 @@ fn paste(mut g: Grid, from_: Grid, x: u64, y: u64, skip: u64, clip: Rect) {
 
 fn Desk.draw_glass(mut d: Desk, t: Theme) {
     let a = d.glass_area()
+    if d.guest_full() is .Some(_) {
+        d.grid.fill(Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, 1) }, 32, t.fg, t.panel)
+        return
+    }
     d.clamp_scroll()
     let places = d.glass_places()
     let held = ""
@@ -114,6 +124,10 @@ fn Desk.draw_widget(mut d: Desk, name: str, r: Rect, on: bool, t: Theme) {
     let a = d.glass_area()
     let top = r.y
     if top + r.h <= d.glass.scroll || top >= d.glass.scroll + a.h { return }
+    if d.guest_at(name) is .Some(i) {
+        d.draw_guest(i, r, on, t)
+        return
+    }
     let g = framed(name, r.w, r.h, on, t)
     let whole = Rect { x: 0, y: 0, w: r.w, h: r.h }
     let q = inner(whole)
@@ -289,7 +303,7 @@ fn Desk.tiny_prompt(mut d: Desk, t: Theme) {
 fn Desk.draw_menu(mut d: Desk, t: Theme) {
     let (r, each) = d.menu_shape()
     let words = d.menu_words()
-    d.grid.frame(r, if r.w > 12 { d.glass.menu.clone() } else { "" }, t.hot, t.hot, t.panel)
+    d.grid.frame(r, if d.guest_at(d.glass.menu) is .Some(i) { d.guest_label(i) } else if r.w > 12 { d.glass.menu.clone() } else { "" }, t.hot, t.hot, t.panel)
     for k in 0..words.len() {
         let y = r.y + 1 + k * each
         if y + 1 >= r.y + r.h { return }
@@ -305,24 +319,26 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     let on = d.over == .None && (d.glass.focus == "" || d.glass.line != "")
     let rows: Vec<Line> = []
     let room = less(w, 6 + d.talk_room())
+    let x = 2 + d.talk_left()
     for l in d.glass.answer { for p in wrap(l.text, room) { rows.push(Line { text: p.clone(), tone: l.tone }) } }
     if d.glass.making is .Some(k) {
         rows.clear()
-        let dots = std.text.repeat(".", d.now / 400 % 4)
+        let dots = std.text.repeat(".", d.settle_motion() / 400 % 4)
         rows.push(Line { text: if k.fault == "" { "asking the model$dots" } else { "try ${k.round} of $ROUNDS$dots  ${k.fault}" }, tone: 5 })
     }
     if d.toast != "" { for p in wrap(d.toast, room) { rows.push(Line { text: p.clone(), tone: 2 }) } }
     let most = larger(less(h, 4) / 2, 1)
     let n = smaller(rows.len(), most)
     let y = h - 2 - n
+    d.guests.words_at = if n > 1 { less(y, 1) } else { h }
     if n > 1 { d.grid.fill(Rect { x: 0, y: less(y, 1), w, h: n + 1 }, 32, t.fg, t.bg) }
-    for k in 0..n { d.grid.text_aligned(4, y + k, room, if k + 1 == n && rows.len() > n { "…" } else { rows[k].text.clone() }, .Auto, tone(t, rows[k].tone), t.bg) }
+    for k in 0..n { d.grid.text_aligned(x + 2, y + k, room, if k + 1 == n && rows.len() > n { "…" } else { rows[k].text.clone() }, .Auto, tone(t, rows[k].tone), t.bg) }
     if d.glass.line == "" {
-        let m = d.grid.text(2, h - 2, "› ", if on { t.hot } else { t.dim }, t.bg, w)
+        let m = d.grid.text(x, h - 2, "› ", if on { t.hot } else { t.dim }, t.bg, w)
         let about = d.about()
         let hint = if about == "" { "What do you want?" } else { "What do you want? Or: change $about" }
-        let _ = d.grid.text(2 + m, h - 2, hint, t.dim, t.bg, room)
-        if on { d.grid.put(2 + m, h - 2, 'W', t.bg, t.hot) }
+        let _ = d.grid.text(x + m, h - 2, hint, t.dim, t.bg, room)
+        if on { d.grid.put(x + m, h - 2, 'W', t.bg, t.hot) }
     } else { d.grid.prompt(2, h - 2, less(w, 4), "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.bg, true) }
 }
 
@@ -339,6 +355,7 @@ fn Desk.key_hint(d: Desk) -> str {
     if d.glass.making is .Some(_) { return "Esc stop" }
     if d.glass.focus == "" { return if d.glass_places().len() > 0 { "F1 keys   F2 launch   Tab widgets" } else { "F1 keys   F2 launch" } }
     if d.is_draft(d.glass.focus) { return "Esc to the prompt" }
+    if d.guest_at(d.glass.focus) is .Some(_) { return if d.grid.w < WIDE { "Super Tab next   Super Esc prompt" } else { "Super ←↑↓→ move   Super Shift ←↑↓→ size   Super W close   Super Tab next   Super Esc prompt" } }
     if d.grid.w < WIDE { "e change  $off take off  Esc prompt" } else { "e change   Alt ←↑↓→ move   Alt Shift ←↑↓→ size   $off take off   Tab next   Esc prompt" }
 }
 
@@ -372,7 +389,8 @@ fn Desk.draw_bar(mut d: Desk, t: Theme) {
     }
     if y > 0 && !d.tiny() {
         d.grid.fill(Rect { x: 0, y, w, h: 1 }, 32, t.dim, t.bg)
-        let _ = d.grid.text(4, y, d.key_hint(), t.dim, t.bg, less(w, 5 + d.talk_room()))
+        // Somebody who needs no explaining gets a quiet row.
+        if d.settle.comfort.explain > 0 || d.over != .None { let _ = d.grid.text(4 + d.talk_left(), y, d.key_hint(), t.dim, t.bg, less(w, 5 + d.talk_room())) }
     }
     if d.glass.steer != "" {
         // Loud, because every key goes somewhere else.
@@ -389,9 +407,10 @@ fn Desk.draw_bar(mut d: Desk, t: Theme) {
             let _ = d.grid.text(8 + s * d.space_wide(), 0, " ${s + 1} ", if on { t.bg } else if used { t.fg } else { t.dim }, if on { t.hot } else { t.bg }, 3)
         }
     }
-    let _ = d.grid.text(less(w, 6), 0, clock(d.time()), t.dim, t.bg, 5)
+    let time = "${d.battery_text()}${d.settle_clock()}"
+    let _ = d.grid.text(less(w, columns(time) + 1), 0, time, t.dim, t.bg, columns(time))
     let chips = d.chips()
-    let left = less(w, 7)
+    let left = less(w, columns(time) + 2)
     let drag: Option<(u64, u64)> = .None
     if d.glass.press is .Some(p) { if p.moved && p.grab == .Move { drag = .Some((p.nx, p.ny)) } }
     for c in chips {
@@ -414,6 +433,10 @@ fn Desk.draw_bar(mut d: Desk, t: Theme) {
     }
     if d.glass.steered != "" {
         state = "${d.glass.steered} is typing here"
+        c = t.warn
+    }
+    if d.guest_full() is .Some(i) && d.glass.steered == "" {
+        state = "${clipped(d.guest_label(i), 60)}   Super Esc makes it small"
         c = t.warn
     }
     let n = columns(state)

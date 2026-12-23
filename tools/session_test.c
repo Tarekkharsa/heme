@@ -3,7 +3,7 @@
    A note that starts with ! is an order:
 
      !place ID X Y W H   !hide ID   !focus ID   !close ID   !start PROGRAM   !lines TEXT|TEXT
-     !job KIND BYTES   !net URL   !trap   !hang   !manual   !off */
+     !job KIND BYTES   !stop NUMBER   !net URL   !trap   !hang   !manual   !off */
 typedef unsigned char u8; typedef unsigned int u32; typedef unsigned long long u64;
 #define EXPORT(name) __attribute__((export_name(#name))) name
 
@@ -21,7 +21,7 @@ void EXPORT(blood_free)(u32 p, u32 n) { if (p + n == top) top = p; }
 enum { CAP = 1 << 20, MOST = 64 };
 static u8 log[CAP]; static u32 len, cols, rows, powers; static int dirty, drew, off, manual;
 static struct { u32 id, x, y, w, h; int placed; } guests[MOST]; static u32 count, focus;
-static char out[8192]; static u32 out_len; static char job[70000]; static u32 job_len, job_id; static char url[600]; static u32 url_len;
+static char out[8192]; static u32 out_len; static char job[70000]; static u32 job_len, job_id, stop_id; static char url[600]; static u32 url_len;
 
 static void ch(u8 c) { if (len < CAP) log[len++] = c; }
 static void str(const char* s) { while (*s) ch((u8)*s++); }
@@ -48,6 +48,7 @@ static void order(const u8* s, u32 n) {
   u32 at; int k;
   if ((k = starts(s, n, "!lines "))) { for (at = (u32)k; at < n && out_len < sizeof out; at++) out[out_len++] = s[at] == '|' ? '\n' : (char)s[at]; o("\n"); }
   else if ((k = starts(s, n, "!job "))) { job_len = 0; for (at = (u32)k; at < n; at++) job[job_len++] = (char)s[at]; for (u32 i = 0; i < job_len; i++) if (job[i] == ' ') { job[i] = '\n'; break; } job_id++; }
+  else if ((k = starts(s, n, "!stop "))) { at = (u32)k; stop_id = number(s, n, &at); }
   else if ((k = starts(s, n, "!net "))) url_len = give((u8*)url, sizeof url, s + k, n - (u32)k);
   else if (starts(s, n, "!trap")) __builtin_trap();
   else if (starts(s, n, "!hang")) for (volatile u32 i = 0;; i++) {}
@@ -75,9 +76,15 @@ void EXPORT(heme_pointer)(u64 h, u32 kind, u32 x, u32 y) {
   if (id != focus) set_focus(id);
 }
 u32 EXPORT(heme_tick)(u64 h, u64 now) {
-  u32 r = (u32)dirty | (u32)off << 2 | (u32)drew << 3 | (u32)(url_len > 0) << 6 | (u32)(job_len > 0) << 9 | (u32)(out_len > 0) << 11;
+  u32 r = (u32)dirty | (u32)off << 2 | (u32)drew << 3 | (u32)(url_len > 0) << 6 | (u32)(job_len > 0 || stop_id > 0) << 9 | (u32)(out_len > 0) << 11;
   drew = 0; return r;
 }
+/* Long sleeps, so that what should wake the desktop and doesn't is found out. */
+u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off || url_len + job_len + stop_id + out_len ? 10 : 8000; }
+void EXPORT(heme_now)(u64 h, u64 now) {}
+void EXPORT(heme_strain)(u64 h, u32 cpu, u32 memory, u32 heat) {}
+u32 EXPORT(heme_log_out)(u64 h, u8* to, u32 cap) { return 0; }
+void EXPORT(heme_battery)(u64 h, u32 percent, u32 state) {}
 u32 EXPORT(heme_paint)(u64 h, u32* px, u32 n, u32 stride, u32 scale, u32 mode) {
   u32 w = cols * 10 * scale, hh = rows * 20 * scale;
   if (n < stride * hh) { str("PIXELS TOO FEW"); end(); return 0; }
@@ -98,8 +105,9 @@ void EXPORT(heme_zone)(u64 h, u32 m) {}
 void EXPORT(heme_hear)(u64 h, const u8* s, u32 n) {}
 u32 EXPORT(heme_play_out)(u64 h, u8* to, u32 cap) { return 0; }
 u32 EXPORT(heme_job_out)(u64 h, u8* to, u32 cap) {
-  if (!job_len) return 0;
-  u32 n = 0, v = job_id; char t[12]; int i = 0; do t[i++] = (char)('0' + v % 10); while (v /= 10); while (i) to[n++] = (u8)t[--i];
+  int stop = stop_id > 0; if (!stop && !job_len) return 0;
+  u32 n = 0, v = stop ? stop_id : job_id; char t[12]; int i = 0; do t[i++] = (char)('0' + v % 10); while (v /= 10); while (i) to[n++] = (u8)t[--i];
+  if (stop) { stop_id = 0; return n + give(to + n, cap - n, " stop\n", 6); }
   to[n++] = ' '; n += give(to + n, cap - n, job, job_len); job_len = 0; return n;
 }
 void EXPORT(heme_job_in)(u64 h, u32 id, u32 status, const u8* s, u32 n) { nums("job", id, status, n); text(s, n, 6000); end(); }

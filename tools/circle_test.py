@@ -3,7 +3,7 @@
 Only the programs outside are stand-ins: a microphone that plays a tone, and a helper that says
 what it "heard" and writes down what it was told to do. No sound, screen or program of this
 computer is touched."""
-import os, re, socket, subprocess, sys, tempfile, time
+import base64, hashlib, os, re, socket, subprocess, sys, tempfile, time
 from term import Term
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 HEME = f"{ROOT}/out/heme-linux-x64"
@@ -53,9 +53,22 @@ open(f"{d}/answer.wav", "wb").write(wav(400000) + b"\1\0" * 200000)
 mic = put("mic", f"#!/bin/sh\nwhile :; do dd if={d}/tone bs=1280 2>/dev/null; sleep 0.05; done\n", 0o755)
 speaker = put("speaker", f"#!/bin/sh\ncat >> {d}/heard\n", 0o755)
 
+old = put("old", f"""#!/bin/sh
+case $1 in
+  finds) ;;
+  shelf) q=$(cat); echo "$q" >> {d}/asked
+    case $q in
+      *shelves*) echo '{{"shelves":[{{"name":"Papers","here":true}}]}}';;
+      *'"list"'*) echo '{{"path":"","from":0,"next":0,"total":1,"hidden":0,"cut":false,"stamp":"s1","items":[{{"name":"plan.txt","dir":false,"size":18,"at":1700000000}}]}}';;
+      *'"read"'*) echo '{{"path":"plan.txt","at":0,"n":18,"size":18,"last":true,"stamp":"s1","sum":"{hashlib.sha256(b"paint the red shed").hexdigest()}","data":"{base64.b64encode(b"paint the red shed").decode()}"}}';;
+      *) echo '{{"why":"That is not a question."}}'; exit 1;;
+    esac;;
+esac
+""", 0o755)
+
 with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
 hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-pc = Term("--ledger", f"{d}/pc", "--companion", helper, "--hub", f"127.0.0.1:{port}", "--no-net", exe=HEME, cols=110, rows=34)
+pc = Term("--ledger", f"{d}/pc", "--companion", helper, "--bring", old, "--hub", f"127.0.0.1:{port}", "--no-net", exe=HEME, cols=110, rows=34)
 phone = Term("--ledger", f"{d}/phone", "--mic", mic, "--speaker", speaker, "--no-net", exe=HEME, cols=60, rows=40)
 def say(words):
     put("words", words); phone.send("\x1b[20~", 1.2); phone.send("\x1b[20~", 0.1)
@@ -79,6 +92,11 @@ try:
     rest(1); pc.send("3"); phone.send("y"); rest(4)
     check("the phone may use the computer", "the same" not in phone.text() and "ask first" not in pc.text(), pc, phone)
 
+    line(phone, "my files on desk"); check("the phone sees the computer's shelves", both(lambda: "Papers" in phone.text(), 15), pc, phone)
+    phone.send("\r"); check("and what is on one", both(lambda: "plan.txt" in phone.text(), 15), phone)
+    phone.send("\r"); check("and reads a file where it lies", both(lambda: "paint the red shed" in phone.text(), 15), phone)
+    for _ in range(4): phone.send("\x1b", 0.2)
+
     say("Open Firefox on my computer."); check("a sentence said to the phone is done at the computer", both(lambda: '"name":"open_app"' in read("done"), 15), pc, phone)
     check("with the sound the phone heard", len(raw("sound.wav")) > 30000 and read("done").count("\n") == 1)
     check("the answer is on the phone", both(lambda: "It is open." in phone.text()), phone)
@@ -92,9 +110,19 @@ try:
     check("stop on the phone ends the program on the computer", pid and gone, pc, phone)
     os.remove(f"{d}/slow")
     line(pc, "stop"); rest(1); line(pc, "hands"); check("stop at the computer turns its hands off", both(lambda: "hands are off" in pc.text()), pc)
+    n = read("asked").count("\n"); line(phone, "my files on desk"); rest(5); check("and nothing looks into its folders any more", read("asked").count("\n") == n, phone)
 finally:
     for t in (pc, phone):
         try: t.send("\x1b\r", 0.1); t.send("/off\r", 0.3); t.p.kill()
         except OSError: pass
     hub.terminate()
+# The one command that starts it all, in a home of its own. The real node, because a version manager would fetch one there.
+with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+node = os.path.dirname(subprocess.run(["node", "-p", "process.execPath"], capture_output=True, text=True).stdout.strip())
+one = Term(exe=f"{ROOT}/heme", env={"HOME": f"{d}/home", "HEME_PORT": str(port), "PATH": f"{node}:{os.environ['PATH']}"}, cols=100, rows=30, keep=("DISPLAY", "WAYLAND_DISPLAY"))
+check("./heme starts", one.shows("What do you want", t=10), one)
+line(one, "clock"); one.shows("y keep"); one.send("y"); check("after the first thing kept it asks its first question", one.shows("Which language", t=8), one)
+one.send("\t"); one.send("1"); one.shows("another device"); one.send("\t"); one.send("2"); check("and one answer later there is a circle to scan", one.shows("▀" * 30, t=8) and "circle" in one.text(), one)
+one.p.terminate(); one.wait(5); time.sleep(0.3)
+with socket.socket() as s: check("its hub ends with it, and the terminal is as before", s.connect_ex(("127.0.0.1", port)) != 0 and one.restored(), one)
 print("failed:", bad); sys.exit(bad > 0)

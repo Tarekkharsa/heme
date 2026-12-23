@@ -111,6 +111,12 @@ u32 EXPORT(heme_tick)(u64 h, u64 now) {
   drew = 0;
   return r;
 }
+/* Long sleeps, so that a body which misses what should wake it is found out. */
+u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off | dial_due | unlocking | listening || question_len || out_count + burst + ask_count + play_count + job_count ? 10 : 8000; }
+void EXPORT(heme_now)(u64 h, u64 now) {}
+void EXPORT(heme_strain)(u64 h, u32 cpu, u32 memory, u32 heat) {}
+u32 EXPORT(heme_log_out)(u64 h, u8* to, u32 cap) { return 0; }
+void EXPORT(heme_battery)(u64 h, u32 percent, u32 state) { if (state) { str("battery"); field("percent", percent); field("state", state); end(); } }
 u32 EXPORT(heme_paint)(u64 h, u32* px, u32 n, u32 stride, u32 scale, u32 mode) { return 0; }
 u32 EXPORT(heme_ansi)(u64 h, u8* to, u32 cap) { static const char s[] = "\x1b[1;1Hfake kernel"; return give(to, cap, s, sizeof s - 1); }
 u32 EXPORT(heme_save)(u64 h, u8* to, u32 cap) { dirty = 0; return give(to, cap, log, len); }
