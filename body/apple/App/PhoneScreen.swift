@@ -198,7 +198,7 @@ final class TypingField: UITextView, UITextViewDelegate {
         guard mods & (Key.ctrl | Key.alt) != 0, let c = k.charactersIgnoringModifiers.lowercased().unicodeScalars.first else { return nil }
         // Alt also types the symbols of many layouts, so only letters, digits and space are shortcuts with it.
         if mods & Key.ctrl == 0 && !(c.isASCII && (c.properties.isAlphabetic || c.properties.numericType != nil || c == " ")) { return nil }
-        return (c.value, mods)
+        return (typed(c.value), mods)
     }
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var rest = presses

@@ -24,8 +24,10 @@ class HostCase: XCTestCase {
     }
     override func tearDown() { host?.end(); host = nil; try? FileManager.default.removeItem(at: folder) }
 
-    func start(_ cols: Int = 50, _ rows: Int = 30) throws -> KernelHost {
-        let h = KernelHost(.init(ledger: try Ledger(folder: folder), name: "test", powers: KernelHost.NET))
+    func start(_ cols: Int = 50, _ rows: Int = 30, _ change: (inout KernelHost.Setup) -> Void = { _ in }) throws -> KernelHost {
+        var setup = KernelHost.Setup(ledger: try Ledger(folder: folder), name: "test", powers: KernelHost.NET)
+        change(&setup)
+        let h = KernelHost(setup)
         host = h
         h.picture = { [weak self] i, _ in self?.picture = i }
         h.resize(Glass(width: Double(cols) * 10, height: Double(rows) * 20, density: 2, want: 10, least: 16))
@@ -39,6 +41,7 @@ class HostCase: XCTestCase {
         while Date() < end { if try yes() { return }; RunLoop.current.run(until: Date() + 0.05) }
         XCTFail("waited \(seconds) s for: \(what)")
     }
+    func wait(_ seconds: Double) { RunLoop.current.run(until: Date() + seconds) }
     func keep(_ name: String) {
         guard let i = picture else { return XCTFail("no picture") }
         let d = NSMutableData()
@@ -133,6 +136,16 @@ final class DeskTests: HostCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("ledger/inside").path))
     }
 
+    func testNameAndRest() throws {
+        let h = try start { $0.name = "=study" }
+        h.key(Key.f(3))
+        h.type("write notes/apple.txt a green pear\n")
+        until("the words on the screen") { h.screen().contains("wrote notes/apple.txt") }
+        XCTAssertTrue(h.screen().contains("study"), h.screen())
+        // Not on every frame any more.
+        until("it rests", within: 40) { let a = h.state.looks; wait(2); return h.state.looks - a < 30 }
+    }
+
     func testSmallScreen() throws {
         let h = try start(18, 10)
         until("a picture") { picture != nil }
@@ -207,6 +220,13 @@ final class NetTests: HostCase {
 /// The whole host against the stand-in kernel, which writes down everything it is told and does
 /// what a typed line says: tools/fake_kernel.c.
 final class StandInTests: HostCase {
+    /// Neither a microphone nor a speaker.
+    private final class Quiet: Sound {
+        var on = false, over = false, played = 0
+        override func listen(_ on: Bool, over: Bool = false) { self.on = on; self.over = over }
+        override func play(_ pcm: Data) { played += pcm.count }
+        override func stop() { on = false }
+    }
     private var hub = ""
     override func setUpWithError() throws { try super.setUpWithError(); _ = try given("HEME_FAKE"); hub = try given("HEME_HUB") }
     private func said() -> String { String(decoding: (try? ledger()) ?? Data(), as: UTF8.self) }
@@ -256,6 +276,90 @@ final class StandInTests: HostCase {
     }
 }
 
+/// Sleeping, and calls.
+extension StandInTests {
+    /// The stand-in lets a body sleep for 8 seconds, so whatever is written sooner woke it.
+    func testRest() throws {
+        let h = try start()
+        until("the start") { said().contains("load size=0") }
+        until("it sleeps", within: 20) { let a = h.state.looks; wait(1); return h.state.looks - a <= 1 }
+        let before = h.state.looks
+        wait(4)
+        print("HEME looks in 4 s: \(h.state.looks - before)")
+        XCTAssertLessThanOrEqual(h.state.looks - before, 1)
+        h.key(97)
+        until("a key", within: 4) { said().contains("key 97 0") }
+        wait(1.5)
+        h.battery((57, 1))
+        until("the battery", within: 4) { said().contains("battery percent=57 state=1") }
+        wait(1.5)
+        let looks = h.state.looks
+        h.battery((57, 1))
+        XCTAssertEqual(h.state.looks, looks, "nothing changed")
+        h.pointer(0, 1, 1); h.pointer(2, 1, 1)
+        until("a finger", within: 4) { said().contains("pointer 2 1 1") }
+        h.breakKernel(); h.settle()
+        until("the new kernel hears of the battery", within: 4) { said().components(separatedBy: "battery percent=57 state=1").count == 3 }
+        XCTAssertFalse(said().contains("TIME WENT BACK"))
+    }
+
+    /// As on a phone, whatever this runs on.
+    func testHangingUp() throws {
+        let ears = Quiet()
+        let ended = { self.said().components(separatedBy: "key \(Key.hangUp) 0").count - 1 }
+        var h = try start { $0.stays = false; $0.patience = 2; $0.sound = { ears } }
+        h.hide()
+        h.settle()
+        XCTAssertEqual(ended(), 0, "there was no call")
+        h.show()
+        h.type("listen on\n")
+        until("the microphone") { ears.on }
+        h.hide(); wait(0.5); h.show(); wait(2.5)
+        XCTAssertEqual(ended(), 0, "it was away only shortly")
+        XCTAssertTrue(ears.on)
+        h.hide(); wait(1)
+        XCTAssertTrue(ears.on)
+        until("the end of the call", within: 6) { ended() == 1 && !ears.on }
+        h.show()
+        until("the microphone again") { ears.on }
+        h.hide()
+        h.hangUp() // the lock
+        until("the end at once", within: 1) { ended() == 2 && !ears.on }
+        h.end()
+
+        // As on a watch.
+        h = try start { $0.stays = false; $0.patience = 0; $0.sound = { ears } }
+        h.type("listen on\n")
+        until("the microphone of a watch") { ears.on }
+        h.hide()
+        until("the end at once", within: 1) { ended() == 3 && !ears.on }
+    }
+
+    /// Sound is taken little by little, and the microphone stays open meanwhile.
+    func testTalkingBothWays() throws {
+        let ears = Quiet()
+        var talks: [Bool] = []
+        let h = try start { $0.sound = { ears } }
+        h.talks = { talks.append($0) }
+        h.type("listen on\n")
+        until("the microphone") { ears.on }
+        let t = Date()
+        h.type("play 20 4800\n") // two seconds
+        until("the first sound") { ears.played > 0 }
+        XCTAssertLessThan(ears.played, 48_000)
+        until("all of it") { ears.played == 20 * 4800 }
+        XCTAssertGreaterThan(Date().timeIntervalSince(t), 1.4)
+        XCTAssertTrue(ears.on)
+        h.type("listen off\n")
+        until("silence") { !ears.on && talks == [true, false] }
+        h.type("play 40 4800\n")
+        until("more sound") { talks.count == 3 }
+        h.type("listen on\n")
+        until("the microphone opens while it speaks") { ears.on }
+        XCTAssertTrue(ears.over)
+    }
+}
+
 /// The parts that need no kernel.
 final class PartTests: XCTestCase {
     func testFraming() throws {
@@ -283,9 +387,18 @@ final class PartTests: XCTestCase {
     func testWords() {
         XCTAssertEqual(Words.keys("a\r\nb\t\u{1b}é\n"), [97, 13, 98, 9, 233, 13])
         XCTAssertEqual(Words.keys("a\tb\n", pasted: true), [97, 32, 32, 98])
+        XCTAssertEqual(Words.keys("\u{10029}\u{1F600}", pasted: true), [0x210029, 0x1F600], "a character is not a key")
         XCTAssertEqual(Words.spoken("yes\nplease "), "Yes please")
         XCTAssertEqual(Words.spoken("weather"), "weather")
         XCTAssertEqual(Words.screen("\u{1b}[1;2H\u{1b}[38;2;1;2;3mab\u{1b}[2;1Hc", cols: 4, rows: 2), " ab\nc")
+    }
+    func testStrainAndBattery() {
+        let states: [ProcessInfo.ThermalState] = [.nominal, .fair, .serious, .critical]
+        XCTAssertEqual(states.map(Strain.heat), [0, 40, 75, 95])
+        XCTAssertEqual([.normal, .warning, .critical, [.warning, .critical], []].map(Strain.memory), [0, 75, 95, 95, 0])
+        XCTAssertTrue(Battery.charge(0.574, used: true) == (57, 1))
+        XCTAssertTrue(Battery.charge(1, used: false) == (100, 2))
+        XCTAssertTrue(Battery.charge(-1, used: true) == (0, 0)); XCTAssertTrue(Battery.charge(0.5, used: nil) == (0, 0))
     }
     func testGlass() {
         let phone = Glass(width: 402, height: 700, density: 3, want: 8)

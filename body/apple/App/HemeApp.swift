@@ -28,7 +28,7 @@ struct HemeApp: App {
             guard let host = Front.shared.host else { return }
             if now == .active { host.show() }
             if now == .background {
-                // Long enough to write the ledger.
+                // Long enough to write the ledger. In a call the sound keeps the app running for longer.
                 let task = UIApplication.shared.beginBackgroundTask()
                 host.hide { DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) } }
             }

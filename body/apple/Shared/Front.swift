@@ -39,7 +39,10 @@ final class Front: ObservableObject {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             // The tests that press real buttons start with their own empty folder: -HemeFolder NAME.
             let folder = UserDefaults.standard.string(forKey: "HemeFolder") ?? "Heme"
-            var setup = KernelHost.Setup(ledger: try Ledger(folder: base.appendingPathComponent(folder, isDirectory: true)), name: device, powers: powers, most: most)
+            // -HemeName NAME counts when Heme starts for the first time. Later it is renamed from inside.
+            let chosen = Words.clean(UserDefaults.standard.string(forKey: "HemeName") ?? "")
+            var setup = KernelHost.Setup(ledger: try Ledger(folder: base.appendingPathComponent(folder, isDirectory: true)), name: chosen.isEmpty ? device : "=" + chosen, powers: powers, most: most)
+            setup.log = UserDefaults.standard.bool(forKey: "HemeLog") // -HemeLog YES
             #if os(iOS) || os(watchOS)
             setup.pipes = Relay.pipe
             Relay.shared.start()
@@ -47,6 +50,9 @@ final class Front: ObservableObject {
             let h = KernelHost(setup)
             host = h
             h.stopped = { [weak self] why in self?.stopped = why }
+            h.talks = { [weak self] on in self?.stayAwake(on) }
+            Battery.follow { h.battery($0) }
+            Front.locked { h.hangUp() }
             paths.pathUpdateHandler = { path in if path.status == .satisfied { h.moved() } }
             paths.start(queue: .global(qos: .utility))
         } catch {
@@ -54,6 +60,32 @@ final class Front: ObservableObject {
             stopped = "Heme has no place to keep anything: \(error.localizedDescription)"
         }
     }
+
+    /// Calls `told` when the device is locked: it must not go on listening then.
+    private static func locked(_ told: @escaping () -> Void) {
+        #if os(iOS)
+        // Some seconds after the lock. Heme still runs then only if it is in a call.
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { _ in told() }
+        #elseif os(macOS)
+        for n in [NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.willSleepNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { _ in told() }
+        }
+        // Apple doesn't document this one. Without it the screen going dark ends the call a little later.
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in told() }
+        #endif
+    }
+    /// Who talks doesn't touch the device, and one that falls asleep would end the call.
+    private func stayAwake(_ on: Bool) {
+        #if os(iOS)
+        UIApplication.shared.isIdleTimerDisabled = on
+        #elseif os(macOS)
+        if let a = awake { ProcessInfo.processInfo.endActivity(a); awake = nil }
+        if on { awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Somebody talks with Heme") }
+        #endif
+    }
+    #if os(macOS)
+    private var awake: NSObjectProtocol?
+    #endif
 
     /// Any app and any web page can send a link, so a person decides.
     func open(_ url: URL) { offer(url.absoluteString) }

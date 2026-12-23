@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import LocalAuthentication
+import os
 import Security
 #if !os(watchOS)
 import QuartzCore
@@ -12,11 +13,31 @@ import QuartzCore
 final class KernelHost: NSObject {
     struct Setup {
         var ledger: Ledger
+        /// The kind of device, or `=NAME` when the person has named it.
         var name: String
         var powers: UInt32
         /// Pixels of the largest picture there can be, so that growing never asks for more memory.
         var most = 0
         var pipes: (String, DispatchQueue) -> HubPipe? = HubPipe.direct
+        var sound: () -> Sound = { Sound() }
+        /// Writes the kernel's log to the system's. It holds names, counts and times, never what was said.
+        var log = false
+        /// Whether it goes on when nobody sees it. A phone or a watch would be stopped anyway.
+        var stays: Bool = {
+            #if os(macOS)
+            return true
+            #else
+            return false
+            #endif
+        }()
+        /// How long a call may go on when nobody sees it. A watch app isn't left running for that.
+        var patience: Double = {
+            #if os(watchOS)
+            return 0
+            #else
+            return 30
+            #endif
+        }()
     }
     static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128
 
@@ -26,25 +47,32 @@ final class KernelHost: NSObject {
     var spoken: ((String) -> Void)?
     var off: (() -> Void)?
     var stopped: ((String) -> Void)?
+    /// Whether there is a call, or something said or heard: the device should not fall asleep then.
+    var talks: ((Bool) -> Void)?
 
     private let thread = KernelThread()
     private let setup: Setup
     private let k: UnsafeMutablePointer<kernel_t>
     private let arena: UnsafeMutableRawPointer, arenaSize: Int
     private let name: UnsafeMutablePointer<CChar>
-    private let web = Web(), helpers = Helpers(), sound = Sound()
+    private let web = Web(), helpers = Helpers(), sound: Sound
 
     private var glass = Glass()
     private var shown = false, running = false, ended = false, gone = false
     private var life = 0 // which kernel this is, so an answer for the one before a restart is dropped
     private var zone = 0, skew: Int64 = 0, born: UInt64 = 0, ticked: UInt64 = 0
     private var redraw = true, fetching = 0, listening = false, asked = false, told = false
+    private var talking = false, soundUntil = 0.0, full = false, owed: UInt32 = 0
+    private var charge: Battery.Charge = (0, 0), pressure: UInt32 = 0, strainAt = 0.0
+    private let memory = DispatchSource.makeMemoryPressureSource(eventMask: .all, queue: .global(qos: .utility))
+    private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "heme", category: "kernel")
     private var link: HubLink?, dialed = "", dialDue = true, up = false
-    private var speaking = false, saidAt = 0.0
-    private(set) var restarts = 0
+    private var speaking = false, unsaid = false, saidAt = 0.0, lastSaid = ""
+    private var restarts = 0, looks = 0
 
     init(_ setup: Setup) {
         self.setup = setup
+        sound = setup.sound()
         // The kernel's memory. The system only gives real pages for what is touched.
         arenaSize = (64 << 20) + setup.most * 4
         arena = mmap(nil, arenaSize, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0)
@@ -61,8 +89,15 @@ final class KernelHost: NSObject {
         setup.ledger.failed = { [weak self] in self?.post { host in
             if !host.told { host.told = true; host.note("The ledger can't be written right now. Changes may be lost.") }
         } }
-        sound.heard = { [weak self] pcm in self?.post { host in if host.listening { host.give(pcm) { kernel_hear(host.k, $0, $1) } } } }
-        sound.trouble = { [weak self] why in self?.post { $0.note(why) } }
+        sound.heard = { [weak self] pcm in self?.post { host in if host.listening { host.give(pcm) { kernel_hear(host.k, $0, $1) }; host.stir() } } }
+        sound.trouble = { [weak self] why in self?.post { $0.note(why); $0.stir() } }
+        // Only kept for the next time the kernel is awake anyway.
+        memory.setEventHandler { [weak self] in
+            guard let self else { return }
+            let now = Strain.memory(memory.data)
+            thread.post { [weak self] in self?.pressure = now }
+        }
+        memory.activate()
     }
 
     /// Saves, hangs up and lets go of the C side, so that another host can be made. Waits for it.
@@ -70,8 +105,12 @@ final class KernelHost: NSObject {
         thread.wait { [self] in
             if running { save() }
             quiet(); running = false; ended = true
-            pace(.none)
+            pace(nil); leaving?.invalidate()
+            #if !os(watchOS)
+            frames?.invalidate(); frames = nil
+            #endif
         }
+        memory.cancel()
         setup.ledger.flush()
         web.end()
         thread.end()
@@ -80,7 +119,8 @@ final class KernelHost: NSObject {
         k.deallocate(); free(name)
     }
 
-    private func post(_ work: @escaping (KernelHost) -> Void) { thread.post { [weak self] in if let self, !ended { work(self) } } }
+    /// The kernel may have slept, so it hears what time it is before it hears what happened.
+    private func post(_ work: @escaping (KernelHost) -> Void) { thread.post { [weak self] in if let self, !ended { woke(); work(self) } } }
 
     // What the person and the system do. From any thread.
 
@@ -126,27 +166,46 @@ final class KernelHost: NSObject {
     func show() {
         post { host in
             host.shown = true; host.redraw = true
+            host.leaving?.invalidate(); host.leaving = nil
             if host.gone { host.gone = false; host.running = false } // it was turned off, and is opened again
             host.link?.hurry()
             host.stir()
         }
     }
-    /// Out of sight. On a phone or watch everything stops and the circle is left for now; a Mac
-    /// goes on slowly, since its circle still counts on it.
+    /// Out of sight. On a phone or watch everything stops and the circle is left for now, but a call
+    /// goes on for a while, since the person may only look something up. A Mac always goes on: its
+    /// circle still counts on it.
     func hide(_ done: @escaping () -> Void = {}) {
         thread.post { [self] in
-            if running && !ended { step(); save() }
-            shown = false
-            #if os(macOS)
-            pace(.slow)
-            #else
-            quiet(); pace(.none)
-            #endif
+            if !ended {
+                woke()
+                if running { step(); save() }
+                let was = shown
+                shown = false
+                if !goesOn {
+                    if talking { hangUpNow() } else { leave() }
+                } else if was {
+                    let t = Timer(timeInterval: setup.patience, repeats: false) { [weak self] _ in self?.woke(); self?.hangUpNow() }
+                    RunLoop.current.add(t, forMode: .default)
+                    leaving = t
+                    nap()
+                }
+            }
             setup.ledger.flush()
             done()
         }
     }
-    func speak(_ on: Bool) { post { $0.speaking = on; $0.saidAt = 0; $0.stir() } }
+    /// The device was locked: nobody may be listened to any more.
+    func hangUp() { post { $0.hangUpNow() } }
+    func battery(_ now: Battery.Charge) {
+        post { host in
+            if now == host.charge { return }
+            host.charge = now
+            if host.running { host.ok(kernel_battery(host.k, now.percent, now.state)) }
+            host.stir()
+        }
+    }
+    func speak(_ on: Bool) { post { $0.speaking = on; $0.unsaid = on; $0.saidAt = 0; $0.stir() } }
     /// The network changed.
     func moved() { post { $0.link?.hurry() } }
 
@@ -167,10 +226,11 @@ final class KernelHost: NSObject {
     }
     func screen() -> String { var s = ""; thread.wait { [self] in if running { s = read() } }; return s }
     /// Waits until everything posted so far has happened, and one more look at the kernel.
-    func settle() { thread.wait { [self] in stir() } }
-    var state: (running: Bool, linked: Bool, restarts: Int, life: Int) {
+    func settle() { thread.wait { [self] in woke(); stir() } }
+    /// `looks` counts how often the kernel was woken.
+    var state: (running: Bool, linked: Bool, restarts: Int, looks: Int) {
         var s = (false, false, 0, 0)
-        thread.wait { [self] in s = (running, up, restarts, life) }
+        thread.wait { [self] in s = (running, up, restarts, looks) }
         return s
     }
 
@@ -207,11 +267,13 @@ final class KernelHost: NSObject {
         }
         if was == 2 { setup.ledger.putAside() }
         life += 1; ticked = 0; running = true; dialed = ""; dialDue = true; redraw = true; fetching = 0; asked = false
+        owed = 0; strainAt = 0; unsaid = true
+        if charge.state > 0 { ok(kernel_battery(k, charge.percent, charge.state)) }
         shape()
     }
     /// Stops until the person opens Heme again.
     private func surrender(_ why: String) {
-        quiet(); running = false; gone = true; pace(.none)
+        quiet(); running = false; gone = true; pace(nil)
         DispatchQueue.main.async { [self] in stopped?(why) }
     }
 
@@ -230,8 +292,9 @@ final class KernelHost: NSObject {
         link?.close(); link = nil; dialed = ""; dialDue = true
         if up { up = false; if running && k.pointee.trap == nil { _ = kernel_linked(k, 0) } }
         web.drop(); fetching = 0
-        if listening { listening = false }
+        listening = false; soundUntil = 0
         sound.stop()
+        talk(false)
     }
     private func shape() {
         guard ok(kernel_resize(k, UInt32(glass.cols), UInt32(glass.rows))) else { return }
@@ -255,12 +318,30 @@ final class KernelHost: NSObject {
         setup.ledger.keep(Data(bytes: k.pointee.saved, count: k.pointee.saved_len))
     }
 
-    /// Something happened: look at once, and quickly for a while.
-    private func stir() {
-        busyUntil = KernelHost.time + 0.4
-        guard shown else { return }
-        step()
-        if running && shown { pace(.fast) }
+    /// Whether the kernel runs, seen or not.
+    private var goesOn: Bool { shown || setup.stays || talking && setup.patience > 0 }
+
+    /// Something happened: look at once.
+    private func stir() { if goesOn { step(); nap() } }
+
+    private func woke() { if running { ok(kernel_now(k, max(KernelHost.now - born, ticked))) } }
+
+    private func hangUpNow() {
+        leaving?.invalidate(); leaving = nil
+        if running { ok(kernel_key(k, Key.hangUp, 0)) }
+        if shown || setup.stays { stir() } else { leave() }
+    }
+    /// The app is about to be stopped by the system.
+    private func leave() {
+        leaving?.invalidate(); leaving = nil
+        if running { save() }
+        setup.ledger.flush()
+        quiet(); pace(nil)
+    }
+    private func talk(_ on: Bool) {
+        if on == talking { return }
+        talking = on
+        DispatchQueue.main.async { [self] in talks?(on) }
     }
 
     private func tick() -> UInt32? {
@@ -273,6 +354,7 @@ final class KernelHost: NSObject {
 
     private func step() {
         if gone || ended { return }
+        looks += 1
         if !running { begin(false) }
         guard running else { return }
         // The kernel is told the time once and counts from there. When the clock was set, or the
@@ -281,31 +363,62 @@ final class KernelHost: NSObject {
             save(); quiet(); begin(false)
             guard running else { return }
         }
-        if speaking && KernelHost.time > saidAt + 0.5 {
-            saidAt = KernelHost.time
+        // Told while it is awake anyway, and never a reason to wake it.
+        if KernelHost.time >= strainAt {
+            strainAt = KernelHost.time + 10
+            guard ok(kernel_strain(k, 0, pressure, Strain.heat(ProcessInfo.processInfo.thermalState))) else { return }
+        }
+        let reading = speaking && unsaid && KernelHost.time >= saidAt + 0.5
+        if reading {
+            saidAt = KernelHost.time; unsaid = false
             let s = read()
             guard running else { return }
             if s != lastSaid { lastSaid = s; DispatchQueue.main.async { [self] in spoken?(s) } }
         }
-        guard let want = tick() else { return }
+        guard let now = tick() else { return }
+        let want = now | owed
+        owed = 0
         let has = { (bit: Int) in want & UInt32(bit) != 0 }
-        if has(DREW) || redraw { draw() }
+        if has(DREW) && !reading { unsaid = true } // reading makes the kernel draw everything again
+        if shown && (has(DREW) || redraw) { draw() }
         guard running else { return }
         if has(WANT_SAVE) { save() }
         guard running else { return }
         // No model runs here, so a question that still comes out has no answer.
         if has(WANT_MODEL), take({ kernel_outbox(k, $0) }) != nil { give(Data("SAY There is no model on this device.\nDONE".utf8)) { kernel_reply(k, $0, $1) } }
         if running && (has(WANT_DIAL) || dialDue) { dialDue = false; if let to = take({ kernel_dial(k, $0) }) { dial(String(decoding: to, as: UTF8.self)) } }
-        if has(WANT_LINK) { while running, up, let l = link, l.room, let f = take({ kernel_link_out(k, $0) }), !f.isEmpty { l.send(f) } }
+        full = false
+        if has(WANT_LINK) {
+            while running, up, let l = link {
+                if !l.room { full = true; break }
+                guard let f = take({ kernel_link_out(k, $0) }), !f.isEmpty else { break }
+                l.send(f)
+            }
+        }
         if has(WANT_NET) { while running, fetching < 4, let q = take({ kernel_net_out(k, $0) }), !q.isEmpty { fetch(q) } }
         let ear = has(WANT_LISTEN)
-        if ear != listening { listening = ear; sound.listen(ear) }
-        if has(WANT_PLAY) { while running, let s = take({ kernel_play_out(k, $0) }), !s.isEmpty { sound.play(s) } }
+        guard running else { return }
+        talk(ear || has(WANT_PLAY))
+        // In a call Heme speaks and listens at once; otherwise it is silent when the person begins.
+        if ear != listening { listening = ear; sound.listen(ear, over: has(WANT_PLAY)) }
+        if has(WANT_PLAY) {
+            // Only a fifth of a second is taken before its time, so that it is quiet soon after the
+            // kernel stops, and the kernel knows what its microphone hears of it.
+            while running, soundUntil < KernelHost.time + 0.2, let s = take({ kernel_play_out(k, $0) }), !s.isEmpty {
+                sound.play(s)
+                soundUntil = max(soundUntil, KernelHost.time) + Double(s.count) / 48_000
+            }
+        }
         if has(WANT_JOB) { while running, let j = take({ kernel_job_out(k, $0) }), !j.isEmpty { work(j) } }
         if running && has(WANT_UNLOCK) { unlock() }
+        if setup.log {
+            while running, let d = take({ kernel_log_out(k, $0) }), !d.isEmpty {
+                for line in String(decoding: d, as: UTF8.self).split(separator: "\n") { log.notice("\(String(line), privacy: .public)") }
+            }
+        }
         if running && has(WANT_OFF) {
             save(); setup.ledger.flush()
-            quiet(); running = false; gone = true; pace(.none)
+            quiet(); running = false; gone = true; pace(nil)
             DispatchQueue.main.async { [self] in off?() }
         }
     }
@@ -316,7 +429,6 @@ final class KernelHost: NSObject {
         guard ok(kernel_paint(k, UInt32(g.cols * 10 * g.scale), UInt32(g.scale), 0, &rows)) else { return }
         if rows == 0 && !redraw { return }
         redraw = false
-        busyUntil = max(busyUntil, KernelHost.time + 0.4)
         let w = g.cols * 10 * g.scale, h = g.rows * 20 * g.scale
         // A copy, since the kernel goes on drawing in its own.
         let pixels = Data(bytes: kernel_at(k, k.pointee.px), count: w * h * 4)
@@ -327,60 +439,68 @@ final class KernelHost: NSObject {
         DispatchQueue.main.async { [self] in picture?(image, g) }
     }
 
-    private var lastSaid = ""
     /// The screen as text. The kernel only tells what changed, in one form or the other, so it is
     /// made to say everything, and to draw everything again afterwards.
     private func read() -> String {
-        guard ok(kernel_resize(k, UInt32(glass.cols), UInt32(glass.rows))), tick() != nil, let ansi = take({ kernel_ansi(k, $0) }) else { return "" }
+        guard ok(kernel_resize(k, UInt32(glass.cols), UInt32(glass.rows))), let want = tick() else { return "" }
+        // Some wishes are told only once. Those for sound are told every time.
+        owed |= want & ~UInt32(WANT_LISTEN | WANT_PLAY)
+        guard let ansi = take({ kernel_ansi(k, $0) }) else { return "" }
         ok(kernel_resize(k, UInt32(glass.cols), UInt32(glass.rows)))
         redraw = true
         return Words.screen(String(decoding: ansi, as: UTF8.self), cols: glass.cols, rows: glass.rows)
     }
 
-    // How often to look. Apple's display link while something moves, five times a second when the
-    // picture is still, once a second on a Mac when nobody sees it, and otherwise never.
+    // When to look next. The kernel knows when something will move by itself; until then only what
+    // happens wakes it. While something moves, Apple's display link sets the pace.
 
-    private enum Pace { case none, slow, still, fast }
-    private var pacing = Pace.none, clock: Timer?, busyUntil = 0.0
+    private var clock: Timer?, leaving: Timer?
+    #if !os(watchOS)
+    private var frames: CADisplayLink? // a watch has none
+    #endif
     #if os(macOS)
     /// Made by the window, so that it follows the screen the window is on.
-    func follow(_ l: CADisplayLink?) { post { $0.pace(.none); $0.display = l; l?.add(to: .current, forMode: .default); l?.isPaused = true; $0.stir() } }
-    private var display: CADisplayLink?
-    #elseif os(iOS)
-    private var frames: CADisplayLink?
+    func follow(_ l: CADisplayLink?) {
+        post { host in
+            host.pace(nil)
+            host.frames?.invalidate(); host.frames = l
+            l?.isPaused = true
+            l?.add(to: .current, forMode: .default)
+            host.stir()
+        }
+    }
     #endif
 
-    private func pace(_ p: Pace) {
-        if p == pacing { return }
-        pacing = p
+    private func nap() {
+        if !goesOn && !gone && !ended { return leave() } // the call it went on for is over
+        var ms: UInt32 = 0
+        guard running, ok(kernel_rest(k, &ms)) else { return pace(running ? 1 : nil) }
+        if speaking && unsaid { ms = min(ms, UInt32(max(0, saidAt + 0.5 - KernelHost.time) * 1000) + 1) }
+        // What moves where nobody looks needn't be smooth.
+        pace(shown || talking ? ms : max(ms, 250))
+    }
+    /// The next look, in so many milliseconds, or none.
+    private func pace(_ ms: UInt32?) {
         clock?.invalidate(); clock = nil
-        #if os(macOS)
-        display?.isPaused = p != .fast
-        let linked = display != nil
-        #elseif os(iOS)
-        if p == .fast && frames == nil {
+        #if !os(watchOS)
+        let smooth = shown && (ms ?? 1000) <= 40
+        #if os(iOS)
+        if smooth && frames == nil {
             frames = CADisplayLink(target: self, selector: #selector(frame))
             frames?.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 30) // as often as the kernel draws
             frames?.add(to: .current, forMode: .default)
         }
-        else if p != .fast { frames?.invalidate(); frames = nil }
-        let linked = true
-        #else
-        let linked = false // a watch has no display link
         #endif
-        if p == .none || p == .fast && linked { return }
-        let t = Timer(timeInterval: p == .fast ? 1 / 30 : p == .still ? 0.2 : 1, target: self, selector: #selector(frame), userInfo: nil, repeats: true)
-        t.tolerance = p == .fast ? 0 : 0.05
+        if let frames, frames.isPaused == smooth { frames.isPaused = !smooth }
+        if smooth && frames != nil { return }
+        #endif
+        guard let ms else { return }
+        let t = Timer(timeInterval: Double(max(ms, 16)) / 1000, target: self, selector: #selector(frame), userInfo: nil, repeats: false)
+        t.tolerance = min(t.timeInterval / 20, 0.05)
         RunLoop.current.add(t, forMode: .default)
         clock = t
     }
-    @objc func frame() {
-        if ended { return }
-        step()
-        if !running && gone { return }
-        if !shown { return pace(.slow) }
-        pace(listening || KernelHost.time < busyUntil ? .fast : .still)
-    }
+    @objc func frame() { if !ended { stir() } }
 
     // The circle.
 
@@ -394,17 +514,17 @@ final class KernelHost: NSObject {
         var explained = false
         var l: HubLink?
         l = HubLink(to, make: setup.pipes) { [weak self] news in
-            self?.thread.post { [weak self] in
-                guard let self, !ended, running, mine == life, l === link else { return }
+            self?.post { host in
+                guard host.running, mine == host.life, l === host.link else { return }
                 switch news {
-                case .up: up = true; explained = false; ok(kernel_linked(k, 1))
+                case .up: host.up = true; explained = false; host.ok(kernel_linked(host.k, 1))
                 case .down(let why):
-                    if up { up = false; ok(kernel_linked(k, 0)) }
-                    else if !explained { explained = true; note("Can't reach the hub \(to): \(why)") } // once, since trying goes on
-                case .frame(let f): if up { give(f) { kernel_link_in(self.k, $0, $1) } }
-                case .sent: break
+                    if host.up { host.up = false; host.ok(kernel_linked(host.k, 0)) }
+                    else if !explained { explained = true; host.note("Can't reach the hub \(to): \(why)") } // once, since trying goes on
+                case .frame(let f): if host.up { host.give(f) { kernel_link_in(host.k, $0, $1) } }
+                case .sent: if !host.full { return } // there is room again for what the kernel still has
                 }
-                stir()
+                host.stir()
             }
         }
         link = l

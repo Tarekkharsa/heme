@@ -7,7 +7,7 @@ struct WatchApp: App {
     var body: some Scene {
         WindowGroup { WatchScreen().modifier(Questions()) }
             .onChange(of: phase) { _, now in
-                if now == .active { Front.shared.host?.show() }
+                if now == .active { Front.shared.host?.show(); Battery.glance() }
                 if now == .background { Front.shared.host?.hide() }
             }
     }
@@ -20,7 +20,7 @@ final class Picture: ObservableObject {
     @Published var shape = Glass()
     @Published var spoken = ""
     init() {
-        Front.shared.host?.picture = { [weak self] in self?.image = $0; self?.shape = $1 }
+        Front.shared.host?.picture = { [weak self] in self?.image = $0; self?.shape = $1; Battery.glance() }
         Front.shared.host?.spoken = { [weak self] in self?.spoken = $0 }
     }
 }

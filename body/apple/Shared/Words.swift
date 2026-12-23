@@ -6,13 +6,16 @@ enum Key {
     static let home: UInt32 = 0x10005, end: UInt32 = 0x10006, pageUp: UInt32 = 0x10007, pageDown: UInt32 = 0x10008, delete: UInt32 = 0x10009
     static let enter: UInt32 = 13, esc: UInt32 = 27, back: UInt32 = 8, tab: UInt32 = 9
     static func f(_ n: UInt32) -> UInt32 { 0x10020 + n }
+    /// Ends a call, and does nothing without one.
+    static let hangUp: UInt32 = 0x1004A
     static let shift: UInt32 = 1, ctrl: UInt32 = 2, alt: UInt32 = 4, command: UInt32 = 8
 }
 
 enum Words {
     static let most = 1 << 16
 
-    /// Text as key presses. Pasted text is only ever text: no control characters, a Tab must not
+    /// Text as key presses. `typed` (body/rt/kernel.h) keeps a few characters from being taken for
+    /// keys with the same number. Pasted text is only ever text: no control characters, a Tab must not
     /// move the focus, and a last line end would press Enter.
     static func keys(_ text: String, pasted: Bool = false) -> [UInt32] {
         var out: [UInt32] = [], cr = false
@@ -22,7 +25,7 @@ enum Words {
             case "\n" where cr: break
             case "\r", "\n": out.append(Key.enter)
             case "\t": if pasted { out += [32, 32] } else { out.append(Key.tab) }
-            default: if c.value >= 32 && !(127..<160).contains(c.value) { out.append(c.value) }
+            default: if c.value >= 32 && !(127..<160).contains(c.value) { out.append(typed(c.value)) }
             }
         }
         if pasted && out.last == Key.enter { out.removeLast() }

@@ -1,8 +1,8 @@
 import AVFoundation
 
-/// The microphone and the speaker. The kernel hears 16-bit mono at 16,000 a second and speaks the
-/// same at 24,000.
-final class Sound {
+/// The microphone and the speaker, which a call uses at the same time. The kernel hears 16-bit mono
+/// at 16,000 a second and speaks the same at 24,000.
+class Sound {
     private let queue = DispatchQueue(label: "sound", qos: .userInteractive)
     /// Called on the sound's queue with at most 8,192 bytes.
     var heard: ((Data) -> Void)?
@@ -14,16 +14,45 @@ final class Sound {
 
     static var mayListen: Bool { AVAudioApplication.shared.recordPermission != .denied }
 
-    // Each has its own engine: one that only plays must not touch the microphone.
-    private var ears: AVAudioEngine?, wanted = false
-    private var voice: AVAudioEngine?, player: AVAudioPlayerNode?, playing = 0, turn = 0
+    /// Whether the microphone's engine also speaks. Only so can a phone take its own voice out of what
+    /// it hears. On a Mac both are often different devices, and an engine each is simpler.
+    private static let together: Bool = {
+        #if os(macOS)
+        return false
+        #else
+        return true
+        #endif
+    }()
+    /// `voice` is an engine that only speaks, since that must not touch the microphone.
+    private var ears: AVAudioEngine?, voice: AVAudioEngine?, player: AVAudioPlayerNode?
+    private var wanted = false, turn = 0
+    /// What the player was given and nobody has heard to its end.
+    private var waiting: [Data] = []
+    private var news: [NSObjectProtocol] = []
 
-    func listen(_ on: Bool) {
+    init() {
+        // An engine stops when a headset comes or goes. It must not be let go of in the notice itself.
+        news.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil) { [weak self] n in
+            let e = n.object as? AVAudioEngine
+            self?.queue.async { [weak self] in self?.again(e) }
+        })
+        #if !os(macOS)
+        // After a phone call or an alarm.
+        news.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] n in
+            guard n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.ended.rawValue else { return }
+            self?.queue.async { [weak self] in self?.again(self?.ears) }
+        })
+        #endif
+    }
+    deinit { for n in news { NotificationCenter.default.removeObserver(n) } }
+
+    /// `over`: what is being said goes on meanwhile, as in a call. Otherwise it stops at once.
+    func listen(_ on: Bool, over: Bool = false) {
         queue.async { [self] in
             guard on != wanted else { return }
             wanted = on
             if !on { return deaf() }
-            hush()
+            if !over { hush() }
             // Asked on the first press, when it is plain what it is for.
             AVAudioApplication.requestRecordPermission { [self] allowed in
                 queue.async { [self] in
@@ -32,15 +61,32 @@ final class Sound {
             }
         }
     }
+    /// Adds a piece to what is being said. Pieces follow each other without a gap.
+    func play(_ pcm: Data) { queue.async { [self] in say(pcm) } }
+    /// Silence, at once.
+    func stop() { queue.async { [self] in wanted = false; hush(); deaf() } }
+
+    // On the queue.
 
     private func open() {
         guard ears == nil else { return }
+        let still = Sound.together ? waiting : []
+        if Sound.together { silence() }
         session(true, listening: true)
-        let engine = AVAudioEngine(), input = engine.inputNode, from = input.outputFormat(forBus: 0)
-        guard from.sampleRate > 0, from.channelCount > 0, let change = Change(from, Sound.ear) else {
-            trouble?("There is no microphone here.")
-            return
+        if !start(clear: true) && !start(clear: false) {
+            trouble?("The microphone didn't start.")
+            if voice == nil && still.isEmpty { session(false) }
         }
+        still.forEach(say)
+    }
+    /// `clear`: the system takes the echo and the noise out. Not every device can.
+    private func start(clear: Bool) -> Bool {
+        if clear && !Sound.together { return false }
+        let engine = AVAudioEngine(), input = engine.inputNode
+        if clear { do { try input.setVoiceProcessingEnabled(true) } catch { return false } }
+        let from = input.outputFormat(forBus: 0)
+        guard from.sampleRate > 0, from.channelCount > 0, let change = Change(from, Sound.ear) else { return false }
+        let mouth = Sound.together ? Sound.player(in: engine) : nil
         input.installTap(onBus: 0, bufferSize: 1024, format: from) { [weak self] sound, _ in
             guard let pcm = change.run(sound), !pcm.isEmpty else { return }
             self?.queue.async {
@@ -49,53 +95,74 @@ final class Sound {
             }
         }
         engine.prepare()
-        do { try engine.start(); ears = engine }
-        catch { input.removeTap(onBus: 0); trouble?("The microphone didn't start: \(error.localizedDescription)") }
+        do { try engine.start() } catch { input.removeTap(onBus: 0); return false }
+        ears = engine
+        if let mouth { mouth.play(); player = mouth }
+        return true
     }
+    private static func player(in engine: AVAudioEngine) -> AVAudioPlayerNode {
+        let p = AVAudioPlayerNode()
+        engine.attach(p)
+        engine.connect(p, to: engine.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!)
+        return p
+    }
+    /// The microphone is closed. What is being said goes on without it.
     private func deaf() {
         guard let e = ears else { return }
+        let still = voice == nil ? waiting : []
+        if voice == nil { silence() }
         ears = nil
         e.inputNode.removeTap(onBus: 0)
         e.stop()
-        session(false)
+        if voice == nil && still.isEmpty { session(false) }
+        still.forEach(say)
     }
 
-    /// Adds a piece to what is being said. Pieces follow each other without a gap.
-    func play(_ pcm: Data) {
-        queue.async { [self] in
-            guard !wanted, let sound = Sound.buffer(pcm, Sound.mouth) else { return }
-            if player == nil {
-                let e = AVAudioEngine(), p = AVAudioPlayerNode()
-                let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
-                e.attach(p)
-                e.connect(p, to: e.mainMixerNode, format: format)
-                session(true)
-                do { try e.start() } catch { trouble?("The speaker didn't start: \(error.localizedDescription)"); return }
-                p.play()
-                voice = e; player = p
-            }
-            // A player node takes no 16-bit sound.
-            guard let p = player, let e = voice, e.isRunning, let change = Change(Sound.mouth, p.outputFormat(forBus: 0)), let ready = change.buffer(sound) else { return hush() }
-            playing += 1
-            let mine = turn
-            p.scheduleBuffer(ready, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                self?.queue.async { [weak self] in
-                    guard let self, mine == turn else { return }
-                    playing -= 1
-                    // The next piece may only be late. The speaker is given back when none comes.
-                    queue.asyncAfter(deadline: .now() + 1) { [weak self] in if let self, mine == turn, playing == 0 { hush() } }
-                }
+    private func say(_ pcm: Data) {
+        guard let sound = Sound.buffer(pcm, Sound.mouth) else { return }
+        if player == nil {
+            let e = AVAudioEngine(), p = Sound.player(in: e)
+            if ears == nil { session(true) }
+            do { try e.start() } catch { trouble?("The speaker didn't start: \(error.localizedDescription)"); return }
+            p.play()
+            voice = e; player = p
+        }
+        // A player node takes no 16-bit sound.
+        guard let p = player, let e = voice ?? ears, e.isRunning, let change = Change(Sound.mouth, p.outputFormat(forBus: 0)), let ready = change.buffer(sound) else { return }
+        waiting.append(pcm)
+        let mine = turn
+        p.scheduleBuffer(ready, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            self?.queue.async { [weak self] in
+                guard let self, mine == turn else { return }
+                waiting.removeFirst()
+                // The next piece may only be late. The speaker is given back when none comes.
+                queue.asyncAfter(deadline: .now() + 1) { [weak self] in if let self, mine == turn, waiting.isEmpty, voice != nil { hush() } }
             }
         }
     }
-    /// Silence, at once.
-    func stop() { queue.async { [self] in wanted = false; deaf(); hush() } }
     private func hush() {
-        turn += 1; playing = 0
-        guard let p = player else { return }
-        player = nil
-        p.stop(); voice?.stop(); voice = nil
+        if player == nil { return }
+        silence()
         if ears == nil { session(false) }
+    }
+    /// The player forgets what it was given.
+    private func silence() {
+        turn += 1; waiting = []
+        player?.stop(); player = nil
+        voice?.stop(); voice = nil
+    }
+    /// Opens an engine anew that the system has stopped.
+    private func again(_ e: AVAudioEngine?) {
+        guard let e, !e.isRunning else { return }
+        if e === ears {
+            e.inputNode.removeTap(onBus: 0)
+            ears = nil
+            if wanted { open() }
+        } else if e === voice {
+            let still = waiting
+            silence()
+            still.forEach(say)
+        }
     }
 
     private func session(_ on: Bool, listening: Bool = false) {
@@ -107,7 +174,7 @@ final class Sound {
             #else
             let louder: AVAudioSession.CategoryOptions = [.duckOthers]
             #endif
-            if listening { try? s.setCategory(.playAndRecord, mode: .default, options: louder) }
+            if listening { try? s.setCategory(.playAndRecord, mode: .voiceChat, options: louder) }
             else { try? s.setCategory(.playback, mode: .spokenAudio, options: .duckOthers) }
         }
         try? s.setActive(on, options: on ? [] : .notifyOthersOnDeactivation)
@@ -127,6 +194,7 @@ final class Sound {
         private let converter: AVAudioConverter, to: AVAudioFormat, ratio: Double
         init?(_ from: AVAudioFormat, _ to: AVAudioFormat) {
             guard from.sampleRate > 0, let c = AVAudioConverter(from: from, to: to) else { return nil }
+            if from.channelCount > to.channelCount { c.channelMap = [0] } // the others are often raw or empty
             converter = c; self.to = to; ratio = to.sampleRate / from.sampleRate
         }
         /// `last` also gives out what the converter still held back.

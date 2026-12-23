@@ -110,7 +110,7 @@ final class ScreenView: NSView, NSTextInputClient {
         let left = f.contains(.option) && f.rawValue & 0x20 != 0
         if left { mods |= Key.alt }
         if let c = ScreenView.special[e.keyCode] { host?.key(c, mods); return }
-        if mods & (Key.ctrl | Key.command | Key.alt) != 0, let c = e.charactersIgnoringModifiers?.lowercased().unicodeScalars.first { host?.key(c.value, mods); return }
+        if mods & (Key.ctrl | Key.command | Key.alt) != 0, let c = e.charactersIgnoringModifiers?.lowercased().unicodeScalars.first { host?.key(typed(c.value), mods); return }
         interpretKeyEvents([e])
     }
     @objc func paste(_ sender: Any?) { if let s = NSPasteboard.general.string(forType: .string) { host?.type(s, pasted: true) } }
