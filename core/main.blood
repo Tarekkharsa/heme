@@ -4,11 +4,12 @@ namespace heme
 
 pub fn main() {}
 
-/// A name for the body, at most 40 bytes of ASCII. `model` says a model answers `heme_outbox`.
+/// A name for the body, at most 40 bytes of ASCII. `powers`: 1 a model answers, 2 the net answers.
 @export("heme_boot")
-pub fn heme_boot(cols: u32, rows: u32, wall_ms: u64, model: u32, body: [u8]) -> u64 {
+pub fn heme_boot(cols: u32, rows: u32, wall_ms: u64, powers: u32, body: [u8]) -> u64 {
     let d = Desk.new(cols.to_u64(), rows.to_u64(), wall_ms, std.text.from_utf8_lossy(body))
-    d.model = model != 0
+    d.model = powers & 1 != 0
+    d.powers = powers
     std.hot.box_new<Desk>(move d)
 }
 
@@ -137,6 +138,99 @@ pub fn heme_reply(h: u64, text: [u8]) {
     let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
     defer { std.hot.box_put<Desk>(h, move d) }
     d.reply(std.text.from_utf8_lossy(text))
+}
+
+/// Thirty-two random bytes from the body. Without them there is no circle.
+@export("heme_seed")
+pub fn heme_seed(h: u64, seed: [u8]) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    if seed.len() == 32 { d.link.set_seed(seed) }
+}
+
+/// Minutes east of UTC, plus 1440 so that it is never negative.
+@export("heme_zone")
+pub fn heme_zone(h: u64, minutes: u32) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    if minutes <= 2880 { d.zone = minutes.to_i64() - 1440 }
+}
+
+/// A hub this body can reach, for a circle started here.
+@export("heme_hub")
+pub fn heme_hub(h: u64, at: [u8]) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.hub = std.text.from_utf8_lossy(at)
+}
+
+@export("heme_join")
+pub fn heme_join(h: u64, invitation: [u8]) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    if !d.link.join(std.text.from_utf8_lossy(invitation)) { d.say("That is not an invitation to a circle.") }
+}
+
+/// 0 down, 1 move while down, 2 up.
+@export("heme_pointer")
+pub fn heme_pointer(h: u64, kind: u32, x: u32, y: u32) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.point(kind, x.to_u64(), y.to_u64())
+}
+
+/// The hub to be connected to. Nothing means none.
+@export("heme_dial")
+pub fn heme_dial(h: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.dialed = d.link.dial()
+    fill(mut out, std.bytes.of_str(d.dialed).view_of())
+}
+
+@export("heme_linked")
+pub fn heme_linked(h: u64, up: u32) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.link.set_up(up != 0, d.now)
+}
+
+@export("heme_link_out")
+pub fn heme_link_out(h: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    if d.link.next_out() is .Some(f) { return fill(mut out, f.view_of()) }
+    0
+}
+
+@export("heme_link_in")
+pub fn heme_link_in(h: u64, frame: [u8]) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    let time = d.time()
+    d.link.receive(frame, mut d.store, d.now, time)
+    d.stale = true
+}
+
+/// The next web request as `ID`, a new line and the address.
+@export("heme_net_out")
+pub fn heme_net_out(h: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return 0 }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    if d.net_out.len() == 0 { return 0 }
+    let a = "${d.net_out[0].id}\n${d.net_out[0].url}"
+    let kept: Vec<NetAsk> = []
+    for i in 1..d.net_out.len() { kept.push(NetAsk { id: d.net_out[i].id, url: d.net_out[i].url.clone() }) }
+    d.net_out = move kept
+    fill(mut out, std.bytes.of_str(a).view_of())
+}
+
+@export("heme_net_in")
+pub fn heme_net_in(h: u64, id: u32, status: u32, body: [u8]) {
+    let .Some(d) = std.hot.try_box_take<Desk>(h) else { return }
+    defer { std.hot.box_put<Desk>(h, move d) }
+    d.net_in.push(NetAnswer { id, status, body: std.text.from_utf8_lossy(body) })
+    d.stale = true
 }
 
 /// Plays a fixed session and folds every frame and the ledger's last hash into one number.

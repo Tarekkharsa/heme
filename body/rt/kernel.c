@@ -129,9 +129,13 @@ bool kernel_start(kernel_t* k, uint64_t wall_ms, bool crashed, uint32_t* result)
   GUARD(k);
   fresh(k);
   uint32_t n = (uint32_t)str_len(k->name), p = give(k->name, n);
-  k->h = w2c_heme_heme_boot(&inst, k->cols, k->rows, wall_ms, k->model, p, n);
+  k->h = w2c_heme_heme_boot(&inst, k->cols, k->rows, wall_ms, k->powers, p, n);
   w2c_heme_blood_free(&inst, p, n < 16 ? 16 : n);
-  uint32_t len = (uint32_t)k->saved_len;
+  uint32_t len;
+  if (k->seeded) { p = give(k->seed, 32); w2c_heme_heme_seed(&inst, k->h, p, 32); w2c_heme_blood_free(&inst, p, 32); }
+  w2c_heme_heme_zone(&inst, k->h, (uint32_t)(k->zone + 1440));
+  if (k->hub) { n = (uint32_t)str_len(k->hub); p = give(k->hub, n); w2c_heme_heme_hub(&inst, k->h, p, n); w2c_heme_blood_free(&inst, p, n < 16 ? 16 : n); }
+  len = (uint32_t)k->saved_len;
   p = give(k->saved, len);
   uint32_t r = w2c_heme_heme_load(&inst, k->h, p, len, crashed);
   w2c_heme_blood_free(&inst, p, len < 16 ? 16 : len);
@@ -174,6 +178,32 @@ bool kernel_note(kernel_t* k, const char* s) {
   uint32_t n = (uint32_t)str_len(s), p = give(s, n);
   w2c_heme_heme_note(&inst, k->h, p, n);
   w2c_heme_blood_free(&inst, p, n < 16 ? 16 : n);
+  return true;
+}
+bool kernel_pointer(kernel_t* k, uint32_t kind, uint32_t x, uint32_t y) { GUARD(k); w2c_heme_heme_pointer(&inst, k->h, kind, x, y); return true; }
+bool kernel_dial(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_dial(&inst, k->h, k->buf, k->buf_cap); return true; }
+bool kernel_link_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_link_out(&inst, k->h, k->buf, k->buf_cap); return true; }
+bool kernel_net_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_net_out(&inst, k->h, k->buf, k->buf_cap); return true; }
+bool kernel_linked(kernel_t* k, uint32_t up) { GUARD(k); w2c_heme_heme_linked(&inst, k->h, up); return true; }
+bool kernel_join(kernel_t* k, const char* s) {
+  GUARD(k);
+  uint32_t n = (uint32_t)str_len(s), p = give(s, n);
+  w2c_heme_heme_join(&inst, k->h, p, n);
+  w2c_heme_blood_free(&inst, p, n < 16 ? 16 : n);
+  return true;
+}
+bool kernel_link_in(kernel_t* k, const void* frame, uint32_t len) {
+  GUARD(k);
+  uint32_t p = give(frame, len);
+  w2c_heme_heme_link_in(&inst, k->h, p, len);
+  w2c_heme_blood_free(&inst, p, len < 16 ? 16 : len);
+  return true;
+}
+bool kernel_net_in(kernel_t* k, uint32_t id, uint32_t status, const void* body, uint32_t len) {
+  GUARD(k);
+  uint32_t p = give(body, len);
+  w2c_heme_heme_net_in(&inst, k->h, id, status, p, len);
+  w2c_heme_blood_free(&inst, p, len < 16 ? 16 : len);
   return true;
 }
 bool kernel_hopeless(kernel_t* k, uint64_t now) {

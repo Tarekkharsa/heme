@@ -180,7 +180,7 @@ __attribute__((used)) void start_c(long* sp) {
   K.arena_size = 64u << 20; K.arena = map(K.arena_size); K.saved_cap = LEDGER_MAX; K.saved = map(K.saved_cap);
   ask_text = map(TEXT); reply_text = map(TEXT);
   if (!K.arena || !K.saved || !ask_text || !reply_text) { say("not enough memory\n"); quit(1); }
-  K.name = "Linux " ARCH; K.model = model != 0;
+  K.name = "Linux " ARCH; K.powers = model != 0;
   if (test) {
     uint64_t h, a = clock_ms(1); char line[120];
     if (!kernel_selftest(&K, &h)) { say("HEME selftest trapped: "); say(K.trap); say("\n"); quit(1); }

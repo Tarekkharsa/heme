@@ -6,15 +6,18 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8 };
+enum { WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64 };
 enum { K_UP = 0x10001, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN, K_DELETE, K_F0 = 0x10020 };
 enum { M_SHIFT = 1, M_CTRL = 2, M_ALT = 4, M_SUPER = 8 };
 
 typedef struct {
   /* Given by the body. */
   uint8_t* arena; size_t arena_size;   /* the kernel's whole world: its linear memory */
-  const char* name; uint32_t cols, rows; uint32_t model;
+  const char* name; uint32_t cols, rows; uint32_t powers; /* 1 a model answers, 2 the net answers */
   uint8_t* saved; size_t saved_cap;    /* the newest ledger, so a crash can restart from it */
+  uint8_t seed[32]; bool seeded;       /* true randomness; without it there is no circle */
+  int32_t zone;                        /* minutes east of UTC */
+  const char* hub;                     /* "host:port" this body can reach, or 0 */
   /* Kept here. */
   size_t saved_len; uint64_t h; uint32_t buf; uint32_t buf_cap;
   uint32_t px; uint32_t px_len;
@@ -39,6 +42,15 @@ bool kernel_save(kernel_t*);                      /* fills saved and saved_len *
 bool kernel_outbox(kernel_t*, uint32_t* len);     /* text at kernel_at(k, k->buf) */
 bool kernel_note(kernel_t*, const char* text);
 bool kernel_reply(kernel_t*, const void* text, uint32_t len);
+bool kernel_pointer(kernel_t*, uint32_t kind, uint32_t x, uint32_t y);
+bool kernel_join(kernel_t*, const char* invitation);
+/* The next three leave text or bytes at kernel_at(k, k->buf). */
+bool kernel_dial(kernel_t*, uint32_t* len);
+bool kernel_link_out(kernel_t*, uint32_t* len);
+bool kernel_net_out(kernel_t*, uint32_t* len);
+bool kernel_linked(kernel_t*, uint32_t up);
+bool kernel_link_in(kernel_t*, const void* frame, uint32_t len);
+bool kernel_net_in(kernel_t*, uint32_t id, uint32_t status, const void* body, uint32_t len);
 uint8_t* kernel_at(kernel_t*, uint32_t p);
 
 /* Text helpers. */
