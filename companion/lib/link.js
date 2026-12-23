@@ -77,7 +77,7 @@ export const ask = async (kind, fields, body, seconds) => {
       const answer = await reader.bytes(size)
       if (!ok) throw new Fail(answer.toString())
       return answer
-    })(), seconds, "Speech took too long on this computer.")
+    })(), seconds, kind === "think" ? "The AI took too long on this computer." : "Speech took too long on this computer.")
   } finally {
     line.destroy()
   }

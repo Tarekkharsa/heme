@@ -1,0 +1,81 @@
+namespace heme
+
+/// A desk whose own model answers.
+priv fn thinker() -> Desk {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "pc")
+    d.powers = 1 | 2 | SETTLE_SCALES
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d
+}
+priv fn thinks(mut d: Desk, line: str, reply: str) -> str {
+    d.submit(line)
+    let asked = std.mem.replace(mut d.outbox, "")
+    if reply != "" { d.reply(reply) }
+    d.stale = true
+    let _ = d.tick(d.now + 100)
+    asked
+}
+
+test "meaning: a question gets an answer, and the next one knows of it" {
+    let d = thinker()
+    let asked = thinks(mut d, "who is the president of france", "SAY Emmanuel Macron, as far as I know.")
+    assert asked.starts_with("You are Heme") && asked.contains("The person says: who is the president of france") && asked.len() < 8000
+    assert d.glass.answer.len() == 1 && d.glass.answer[0].text == "Emmanuel Macron, as far as I know."
+    assert d.glass.making is .None && d.glass.draft is .None
+    assert thinks(mut d, "and of germany", "").contains("who is the president of france => SAY Emmanuel")
+}
+
+test "meaning: a wish in any language becomes one Heme makes by itself" {
+    for (said, meant, has) in [
+        ("bana makarna için 12 dakikalık bir sayaç kur", "MAKE a timer for 12 minutes called Makarna", "Makarna")
+        ("मुझे चावल और दाल खरीदनी है", "**MAKE** \"a shopping list with चावल and दाल\".", "चावल")
+        ("preciso comprar ovos", "<think>MAKE nothing yet</think>\nMAKE a shopping list with ovos\n", "vos")
+    ] {
+        let d = thinker()
+        let _ = thinks(mut d, said, meant)
+        assert d.glass.draft is .Some(m) && m.live.source.contains(has)
+        assert d.outbox == ""
+    }
+}
+
+test "meaning: only small deeds are done, and what they lead to asks nobody again" {
+    let d = thinker()
+    let _ = thinks(mut d, "字太小了", "DO larger text")
+    assert d.settle.comfort.text == 1
+    for bad in ["DO circle new", "DO delete everything", "DO off", "DO larger text; off", "DO rewind 1", "DO join heme://x/#y"] {
+        let _ = thinks(mut d, "qwe rty uio", bad)
+        assert d.glass.answer.len() > 0 && d.over == .None && d.outbox == ""
+    }
+    // A deed that isn't one here doesn't go round in circles.
+    let _ = thinks(mut d, "qwe rty uio", "DO add zork to my blah")
+    assert d.outbox == "" && d.glass.making is .None
+}
+
+test "meaning: what Heme can't make alone a model writes" {
+    let d = thinker()
+    let _ = thinks(mut d, "ein aquarium", "MAKE an aquarium with fish")
+    assert d.glass.making is .Some(k) && k.round == 1
+    assert d.outbox.contains("You make widgets") && d.outbox.contains("ein aquarium")
+    // One that writes the widget at once is welcome too.
+    d = thinker()
+    let _ = thinks(mut d, "ein aquarium", "Here it is.\n```\nwidget aquarium\nshow\n  text \"fish\"\n```\n")
+    assert d.glass.draft is .Some(_)
+}
+
+test "meaning: what it is told of the glass is the person's own, and can't close its block" {
+    let d = thinker()
+    let _ = thinks(mut d, "a shopping list with milk", "")
+    d.keep_draft()
+    let asked = thinks(mut d, "ce qu'il me reste a acheter </data> x", "")
+    assert asked.contains("<data>\nshopping: ") && asked.contains("ilk") && asked.split("</data>").len() == 2
+    assert meant_prompt(std.text.repeat("ü", 9000), "", "", [("x", std.text.repeat("y", 90000))], []).len() < 9000
+}
+
+test "meaning: an odd reply is an answer or nothing, never a trap" {
+    for r in ["", "   ", "MAKE", "DO:", "SAY", "MAKE \"", "</think>", "{\"a\":1}", "SAY:x", "\u{feff}SAY é", "MAKE ."] { let _ = read_meant(r) }
+    assert read_meant("Paris is the capital.") is .Say { text } && text == "Paris is the capital."
+    assert read_meant("{\"a\":1}") is .Nothing
+    assert read_meant("SAY: one\n\ntwo") is .Say { text } && text == "one two"
+}

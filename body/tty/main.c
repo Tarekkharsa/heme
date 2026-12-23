@@ -139,7 +139,7 @@ static const char help[] =
   "  --quiet          no screen and no keys: only lend this computer's powers to the circle\n"
   "  --selftest       check that this machine computes what the others do\n\n"
   "Helper programs. They are started directly, not by a shell; quotes keep words together.\n\n"
-  "  --companion PATH   does all three: PATH ears, PATH voice, PATH offers|do|needs\n"
+  "  --companion PATH   does all of these: PATH ears|voice|offers|do|needs, and PATH think once it has an AI\n"
   "  --ears COMMAND     a WAV file in, the words out\n"
   "  --voice COMMAND    `VOICE SPEED`, a line end and text in, a WAV file out\n"
   "  --hands COMMAND    called with offers, do or needs as its last word\n"
@@ -184,7 +184,7 @@ static bool helper(const char* option, const char* command) {
 
 __attribute__((used)) void start_c(long* sp) {
   long argc = sp[0]; char** argv = (char**)(sp + 1); env = argv + argc + 1;
-  const char *path = 0, *net = 0, *log = 0; bool test = false, no_net = false;
+  const char *path = 0, *net = 0, *log = 0, *companion = 0; bool test = false, no_net = false;
   char** secret = find("HEME_JOIN");
   if (secret) { take_secret(*secret + 10); do secret[0] = secret[1]; while (*secret++); }
   for (long i = 1; i < argc; i++) {
@@ -200,6 +200,7 @@ __attribute__((used)) void start_c(long* sp) {
     else if (same(argv[i], "--companion") && more) {
       char* p = argv[++i];
       if (!program_set(EARS, p, "ears") || !program_set(VOICE, p, "voice") || !program_set(HANDS, p, "")) { say("--companion: there is no program "); say(p); say("\n"); quit(2); }
+      companion = p;
     }
     else if (more && helper(argv[i], argv[i + 1])) i++;
     else if (same(argv[i], "--selftest")) test = true;
@@ -209,6 +210,7 @@ __attribute__((used)) void start_c(long* sp) {
   if (!K.arena || !K.saved) { say("not enough memory\n"); quit(1); }
   bool web = !no_net && net_find(net ? net : "curl");
   if (net && !no_net && !web) { say("--net: there is no program "); say(net); say("\n"); quit(2); }
+  if (companion && !model_command) model_command = companion_thinks(companion);
   K.name = "Linux " ARCH; K.powers = (model_command != 0) | (web ? 2 : 0);
   for (int i = 0; i < PROGRAMS; i++) if (program_known(i)) K.powers |= i >= BRING ? 512u << (i - BRING) : 4u << i; /* 512 and 1024: the bits between belong to other bodies */
   K.zone = (int32_t)(offset() / 60);

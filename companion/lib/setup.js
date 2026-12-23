@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto"
 import { once } from "node:events"
 import { chmodSync, cpSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { totalmem } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { finished } from "node:stream/promises"
@@ -13,6 +14,7 @@ import { hands } from "./hands.js"
 import { alive, paths } from "./link.js"
 import * as portal from "./portal.js"
 import { settings, voices } from "./settings.js"
+import { aiDir, engineFile, engineVersion, thinks } from "./think.js"
 import * as t3 from "./t3.js"
 
 const say = (text = "") => process.stdout.write(text + "\n")
@@ -219,6 +221,63 @@ const setupVoice = async () => {
   say("Saved.")
 }
 
+// -------------------------------------------------------------------------------------------- ai
+const engines = {
+  "linux-x64": ["ubuntu-x64", "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83", 25],
+  "linux-arm64": ["ubuntu-arm64", "d8d87879ea308f4f3e6bfcd2ed2b913e39da20d1da890958607be6aa51494580", 20],
+  "darwin-arm64": ["macos-arm64", "615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c", 18]
+}
+/** name, where, SHA-256, gigabytes to download, gigabytes of memory the computer should have. Smallest first. */
+const brains = [
+@@BRAINS@@
+]
+const setupAi = async () => {
+  const memory = totalmem() / 2 ** 30, fits = brains.filter((one) => one.memory <= memory), best = fits.at(-1), claude = which("claude")
+  say("\nAI: what answers questions, and understands wishes in any language. Your other devices use it too, through your own circle.")
+  say(best ? `  1  A small one that runs on this computer. What you say stays with you. Downloads ${best.size} GB, once` : "  1  (This computer has too little memory for one of its own.)")
+  say(`  2  Claude, from Anthropic. It knows and can do much more. What you ask goes to Anthropic, under your own account${claude ? "" : " (its program, Claude Code, is not installed here)"}`)
+  say("  3  A program you have, such as ollama")
+  say("  4  No AI")
+  say("  5  Leave it as it is")
+  const choice = await answer("Which one? [5] ")
+  if (choice === "2") {
+    if (!claude) return say("Install Claude Code and sign in there first. Then come back. Nothing changed.")
+    // No tools, no files of a project, and nothing kept: it only answers.
+    save("think", { kind: "command", run: ["claude", "-p", "--tools", "", "--strict-mcp-config", "--no-session-persistence"] })
+  } else if (choice === "3") {
+    const list = await words("The program and its arguments. The question comes on its stdin, and it prints the answer.\nSuch as [\"ollama\", \"run\", \"NAME\"]")
+    if (!list) return
+    save("think", { kind: "command", run: list })
+  } else if (choice === "4") {
+    save("think", { kind: "none" })
+    thinks(false)
+    await restart()
+    return say("Saved. Heme uses its own simple rules.")
+  } else if (choice === "1") {
+    const engine = engines[`${process.platform}-${process.arch}`]
+    if (engine === undefined || best === undefined) return say("That does not run on this kind of computer. Nothing changed.")
+    const [name, sum, size] = engine, file = join(aiDir, best.file)
+    if (!existsSync(engineFile) || !existsSync(file)) {
+      if (!await yes(`Download the engine llama.cpp (${size} MB) from github.com and the model ${best.name} (${best.size} GB) from huggingface.co? Both are free and open.`)) return say("Nothing changed.")
+      privateDir(dataDir)
+      privateDir(aiDir)
+      if (!existsSync(engineFile)) {
+        const packed = join(aiDir, "engine.tar.gz")
+        await download(`https://github.com/ggml-org/llama.cpp/releases/download/${engineVersion}/llama-${engineVersion}-bin-${name}.tar.gz`, packed, sum)
+        await must(["tar", "-xzf", packed, "-C", aiDir, "--no-same-owner"], { seconds: 120 }, "The engine could not be unpacked.")
+        rmSync(packed)
+        if (!existsSync(engineFile)) throw new Fail("The engine is not where it should be.")
+      }
+      if (!existsSync(file)) await download(best.url, file, best.sum)
+    }
+    save("think", { kind: "own", model: best.file })
+  } else return
+  privateDir(dataDir)
+  thinks(true)
+  await restart()
+  say("Saved. Start Heme again on this computer, and it has an AI.")
+}
+
 // --------------------------------------------------------------------------------------- the rest
 const setupT3 = async () => {
   say("\nT3 Code: shows threads that wait for you on your other devices.")
@@ -262,20 +321,20 @@ const setupLogin = async () => {
     await must(["launchctl", "load", unit], {}, "macOS did not accept it.")
   } else {
     const quote = (text) => `"${text.replace(/[\\"]/g, "\\$&").replace(/%/g, "%%").replace(/\$/g, "$$$$")}"`
-    writeFileSync(unit, `[Unit]\nDescription=Heme's ears and voice\n\n[Service]\nExecStart=${quote(node)} ${quote(file)} serve\nRestart=on-failure\nRestartSec=10\nNoNewPrivileges=yes\n\n[Install]\nWantedBy=default.target\n`)
+    writeFileSync(unit, `[Unit]\nDescription=Heme's ears, voice and AI\n\n[Service]\nExecStart=${quote(node)} ${quote(file)} serve\nRestart=on-failure\nRestartSec=10\nNoNewPrivileges=yes\n\n[Install]\nWantedBy=default.target\n`)
     await must(["systemctl", "--user", "daemon-reload"], {}, "systemd did not accept it.")
     await must(["systemctl", "--user", "enable", "--now", label], {}, "systemd did not accept it.")
   }
   say(`Done. The file is ${unit}`)
 }
 
-const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, typing: setupTyping, t3: setupT3, login: setupLogin }
+const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, ai: setupAi, typing: setupTyping, t3: setupT3, login: setupLogin }
 export const main = async (args) => {
   if (args.length > 1 || (args.length === 1 && !Object.hasOwn(parts, args[0]))) throw new Fail(`Use: heme-companion setup [${Object.keys(parts).join("|")}]`)
   if (args.length === 1) await parts[args[0]]()
   else {
     say("This sets up the computer side of Heme. Nothing changes and nothing is downloaded before you say yes.")
-    for (const name of ["hands", "ears", "voice", "t3", "login"]) await parts[name]()
+    for (const name of ["hands", "ears", "voice", "ai", "t3", "login"]) await parts[name]()
     say("\nWhat works now: heme-companion check")
   }
 }

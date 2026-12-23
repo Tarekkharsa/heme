@@ -19,8 +19,8 @@ const loopback = (value) => {
 export const settings = () => {
   const all = readJson(companionFile) ?? {}
   const part = (name) => isObject(all[name]) ? all[name] : {}
-  const ears = part("ears"), voice = part("voice"), needs = part("needs"), t3 = part("t3")
-  for (const [name, one] of [["ears", ears], ["voice", voice]]) {
+  const ears = part("ears"), voice = part("voice"), needs = part("needs"), t3 = part("t3"), think = part("think")
+  for (const [name, one] of [["ears", ears], ["voice", voice], ["think", think]]) {
     if (one.kind === "command" && !isWords(one.run)) throw new Fail(`In companion.json, "${name}" needs "run": a list with the program and its arguments.`)
   }
   return {
@@ -32,6 +32,10 @@ export const settings = () => {
     voice: {
       kind: ["kokoro", "command", "espeak", "none"].includes(voice.kind) ? voice.kind : "espeak",
       run: voice.run, seconds: seconds(voice.seconds), voice: word(voice.voice, "af_heart")
+    },
+    think: {
+      kind: ["own", "command"].includes(think.kind) ? think.kind : "none",
+      run: think.run, seconds: think.seconds === undefined ? 270 : seconds(think.seconds), model: word(think.model, "none")
     },
     needs: { t3: needs.t3 === true, run: Array.isArray(needs.run) ? needs.run.filter(isWords) : [] },
     t3: { url: loopback(t3.url ?? "http://127.0.0.1:3773") }

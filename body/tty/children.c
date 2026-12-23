@@ -106,6 +106,20 @@ static int task_pump(task_t* t, uint64_t now) {
 
 /* The model: any command that reads a prompt and writes a reply. */
 const char* model_command;
+/* The companion answers too once an AI was chosen for it, which `setup ai` marks with a file. Its path
+   goes to the shell between quotes. Answers 0 when it can't think. */
+const char* companion_thinks(const char* program) {
+  static char line[1200]; const char *data = getvar("XDG_DATA_HOME"), *home = getvar("HOME");
+  if (!data || *data != '/') data = 0;
+  if ((!data && !home) || str_len(data ? data : home) > 600 || str_len(program) > 1000) return 0;
+  put_str(put_str(line, data ? data : home), data ? "/heme-companion/thinks" : "/.local/share/heme-companion/thinks");
+  long fd = SYS(openat, CWD, line, O_CLOEXEC_, 0);
+  if (fd < 0) return 0;
+  SYS(close, fd);
+  for (const char* c = program; *c; c++) if (*c == '\'') return 0;
+  *put_str(put_str(put_str(line, "exec '"), program), "' think") = 0;
+  return line;
+}
 enum { TEXT = 1 << 18 };
 static int to = -1, from = -1; static long model; static bool model_gone; static int model_status; static uint64_t model_until; /* its end is waited for that long, to know how it went */
 static char ask_text[TEXT], reply_text[TEXT]; static size_t ask_len, ask_at, reply_len;

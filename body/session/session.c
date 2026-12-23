@@ -472,7 +472,7 @@ static const char help[] =
   "The same options can stand in ~/.config/heme/session, one on a line, without the dashes.\n"
   "HEME_JOIN=LINK joins the circle of an invitation. XKB_DEFAULT_LAYOUT=de and its sisters choose the keyboard.\n\n"
   "Leave with Ctrl+Alt+Backspace, whatever happens.\n";
-static char *path_option, *net_option, *invitation; static bool no_net, no_x11, companion, alt_mod, selftest, list; static const char* list_id; static double blank_minutes = -1;
+static char *companion_path, *path_option, *net_option, *invitation; static bool no_net, no_x11, companion, alt_mod, selftest, list; static const char* list_id; static double blank_minutes = -1;
 static void usage(const char* wrong) { if (wrong) fprintf(stderr, "heme-session: %s\n", wrong); fputs(help, wrong ? stderr : stdout); exit(wrong ? 2 : 0); }
 static bool host_port(const char* s) { const char* c = strchr(s, ':'); return c && c[1] && c[1 + strspn(c + 1, "0123456789")] == 0; }
 /* Answers how many words it used, 0 when it doesn't know the option. */
@@ -491,7 +491,7 @@ static int option(const char* name, char* value) {
   else if (same(name, "scale")) { wanted_scale = atof(value); if (!(wanted_scale >= 0.5 && wanted_scale <= 8)) usage("--scale needs a number from 0.5 to 8"); }
   else if (same(name, "blank")) blank_minutes = atof(value);
   else if (same(name, "mod")) { if (!same(value, "alt") && !same(value, "super")) usage("--mod needs alt or super"); alt_mod = same(value, "alt"); }
-  else if (same(name, "companion")) { if (!helper_set(H_EARS, value, "ears") || !helper_set(H_VOICE, value, "voice") || !helper_set(H_HANDS, value, "")) event("there is no companion", value); else companion = true; }
+  else if (same(name, "companion")) { if (!helper_set(H_EARS, value, "ears") || !helper_set(H_VOICE, value, "voice") || !helper_set(H_HANDS, value, "")) event("there is no companion", value); else { companion = true; companion_path = value; } }
   else {
     for (int i = 0; i < HELPERS; i++) if (same(name, commands[i])) { if (!helper_set(i, value, i == H_BRING ? "" : 0)) event("there is no such helper program:", value); return 2; }
     return 0;
@@ -548,6 +548,13 @@ int main(int argc, char** argv) {
   /* With a companion there is somebody to understand and to speak, so the usual sound programs do. */
   if (companion && !helper_known(H_MIC) && !helper_set(H_MIC, "arecord -q -t raw -f S16_LE -r 16000 -c 1", 0)) helper_set(H_MIC, "pw-record --raw --format s16 --rate 16000 --channels 1 -", 0);
   if (companion && !helper_known(H_SPEAKER) && !helper_set(H_SPEAKER, "aplay -q -t raw -f S16_LE -r 24000 -c 1", 0)) helper_set(H_SPEAKER, "pw-play --raw --format s16 --rate 24000 --channels 1 -", 0);
+  /* It answers too once an AI was chosen for it, which `setup ai` marks with a file. */
+  if (companion && !model_command && !strchr(companion_path, '\'')) {
+    const char *data = getenv("XDG_DATA_HOME"), *home = getenv("HOME"); bool own = data && *data == '/';
+    char* mark = text_of("%s%s/heme-companion/thinks", own ? data : home ? home : "", own ? "" : "/.local/share");
+    if (!access(mark, R_OK)) model_command = text_of("exec '%s' think", companion_path);
+    free(mark);
+  }
   K.powers = (model_command != 0) | (web ? 2 : 0) | 16 | 256 | POWER_LETTERS; /* hands: this body has its own */
   for (int i = 0; i < HELPERS; i++) if (helper_known(i)) K.powers |= i == H_BRING ? 512u : 4u << i;
   if (path_option) snprintf(ledger, sizeof ledger, "%s", path_option);
