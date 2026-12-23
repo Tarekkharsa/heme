@@ -1,0 +1,166 @@
+/// Sound files, and pieces of sound that come from other devices. Nothing here trusts a length
+/// that is written in the data.
+namespace heme
+
+struct VoicePart { seq: u64, pcm: Vec<u8> }
+
+/// One recording that is still coming in.
+struct VoiceTake { from_: str, id: u64, at: u64, size: u64, last: Option<u64>, parts: Vec<VoicePart> }
+
+/// A finished one, so that a piece sent twice isn't heard, and done, twice.
+struct VoiceDone { from_: str, id: u64, at: u64 }
+
+const VOICE_SENDERS: u64 = 4
+const VOICE_PARTS: u64 = 512
+
+priv fn voice_wipe_take(mut t: VoiceTake) { for p in mut t.parts { p.pcm.zeroize() } }
+
+priv fn voice_drop_take(mut v: Voice, i: u64) {
+    voice_wipe_take(mut v.takes[i])
+    let _ = try v.takes.remove(i)
+}
+
+/// Forgets recordings whose rest never came.
+priv fn voice_drop_old(mut v: Voice, now: u64) {
+    let i: u64 = 0
+    while i < v.takes.len() {
+        if less(now, v.takes[i].at) > 20_000 { voice_drop_take(mut v, i) } else { i += 1 }
+    }
+    v.done.retain { d => less(now, d.at) <= 60_000 }
+}
+
+/// The place for a recording, made when there is room: four senders with two recordings each.
+priv fn voice_take_at(mut v: Voice, from_: str, id: u64, now: u64) -> Option<u64> {
+    let mine: u64 = 0
+    let oldest: u64 = 0
+    let senders: Vec<str> = []
+    for i in 0..v.takes.len() {
+        if v.takes[i].from_ == from_ {
+            if v.takes[i].id == id { return .Some(i) }
+            if mine == 0 || v.takes[i].at < v.takes[oldest].at { oldest = i }
+            mine += 1
+        }
+        if !senders.contains(v.takes[i].from_) { senders.push(v.takes[i].from_.clone()) }
+    }
+    if mine == 0 && senders.len() >= VOICE_SENDERS { return .None }
+    if mine >= 2 { voice_drop_take(mut v, oldest) }
+    v.takes.push(VoiceTake { from_: from_.clone(), id, at: now, size: 0, last: .None, parts: [] })
+    .Some(v.takes.len() - 1)
+}
+
+/// At the device with ears: collects pieces and gives a whole WAV file at the last one.
+pub fn Voice.collect(mut v: Voice, from_: str, id: u64, seq: u64, last: bool, pcm: [u8], now: u64) -> Option<Vec<u8>> {
+    voice_drop_old(mut v, now)
+    if from_.len() > 200 || seq >= VOICE_PARTS || pcm.len() % 2 != 0 || pcm.len() > VOICE_LONGEST { return .None }
+    for d in v.done { if d.id == id && d.from_ == from_ { return .None } }
+    let .Some(i) = voice_take_at(mut v, from_, id, now) else { return .None }
+    v.takes[i].at = now
+    for p in v.takes[i].parts { if p.seq == seq { return .None } }
+    if v.takes[i].last is .Some(end) { if last || seq > end { return .None } }
+    if v.takes[i].size + pcm.len() > VOICE_LONGEST {
+        voice_drop_take(mut v, i)
+        return .None
+    }
+    let piece: Vec<u8> = Vec.with_capacity(pcm.len())
+    piece.push_bytes(pcm)
+    v.takes[i].size += pcm.len()
+    v.takes[i].parts.push(VoicePart { seq, pcm: move piece })
+    if last { v.takes[i].last = .Some(seq) }
+    let .Some(end) = v.takes[i].last else { return .None }
+    if v.takes[i].parts.len() <= end { return .None }
+    v.takes[i].parts.sort_by { a, b => a.seq.cmp(b.seq) }
+    // As many pieces as numbers up to the last, none twice: anything else is a broken sender.
+    let whole = v.takes[i].parts.len() == end + 1 && v.takes[i].parts[end].seq == end && v.takes[i].size > 0
+    let out: Vec<u8> = []
+    if whole {
+        out = voice_wav_head(v.takes[i].size, 16_000)
+        for p in v.takes[i].parts { out.push_bytes(p.pcm) }
+    }
+    voice_drop_take(mut v, i)
+    if !whole { return .None }
+    v.done.push(VoiceDone { from_: from_.clone(), id, at: now })
+    if v.done.len() > 32 { v.done.drop_front(1) }
+    .Some(move out)
+}
+
+priv fn voice_wav_head(size: u64, rate: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(size + 44)
+    out.push_str("RIFF")
+    out.push_u32_le((size + 36).to_u32())
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(1)
+    out.push_u32_le(rate)
+    out.push_u32_le(rate * 2)
+    out.push_u16_le(2)
+    out.push_u16_le(16)
+    out.push_str("data")
+    out.push_u32_le(size.to_u32())
+    out
+}
+
+priv fn voice_tag(raw: [u8], at: u64, tag: str) -> bool {
+    for i in 0..4u64 { if raw[at + i] != tag.byte(i) { return false } }
+    true
+}
+
+/// The sound of a WAV file at 24,000 samples a second, or nothing when it is anything but one
+/// channel of 16 bits at 8 to 48 kHz, at most two minutes, with every length right.
+priv fn voice_read_wav(raw: [u8]) -> Option<Vec<u8>> {
+    if raw.len() < 44 || raw.len() > 12_000_000 || !voice_tag(raw, 0, "RIFF") || !voice_tag(raw, 8, "WAVE") { return .None }
+    let end = std.bytes.load_u32_le(raw, 4).to_u64() + 8
+    if end > raw.len() || end < 44 { return .None }
+    let rate: u64 = 0
+    let at: u64 = 12
+    while at + 8 <= end {
+        let size = std.bytes.load_u32_le(raw, at + 4).to_u64()
+        let body = at + 8
+        if size > end - body { return .None }
+        if voice_tag(raw, at, "fmt ") {
+            if rate != 0 || size < 16 { return .None }
+            rate = std.bytes.load_u32_le(raw, body + 4).to_u64()
+            if rate < 8000 || rate > 48_000 { return .None }
+            if std.bytes.load_u16_le(raw, body) != 1 || std.bytes.load_u16_le(raw, body + 2) != 1 { return .None }
+            if std.bytes.load_u32_le(raw, body + 8).to_u64() != rate * 2 { return .None }
+            if std.bytes.load_u16_le(raw, body + 12) != 2 || std.bytes.load_u16_le(raw, body + 14) != 16 { return .None }
+        }
+        if voice_tag(raw, at, "data") {
+            if rate == 0 || size < 2 || size % 2 != 0 || size > rate * 2 * 120 { return .None }
+            let out = voice_resample(raw[body..body + size], rate)
+            return if out.len() == 0 { .None } else { .Some(move out) }
+        }
+        at = body + size + size % 2
+    }
+    .None
+}
+
+priv fn voice_sample(raw: [u8], i: u64) -> i64 { std.bytes.load_u16_le(raw, i * 2).to_i16().to_i64() }
+
+/// To 24,000 samples a second. Between two samples when there are too few, the middle of several
+/// when there are too many, which also keeps the high tones from folding back.
+priv fn voice_resample(raw: [u8], rate: u64) -> Vec<u8> {
+    let n = raw.len() / 2
+    let m = n * 24_000 / rate
+    let out: Vec<u8> = Vec.with_capacity(m * 2)
+    if rate == 24_000 {
+        out.push_bytes(raw)
+        return out
+    }
+    for i in 0..m {
+        let at = i * rate / 24_000
+        let x: i64 = 0
+        if rate < 24_000 {
+            let part = (i * rate % 24_000).to_i64()
+            let a = voice_sample(raw, at)
+            let b = if at + 1 < n { voice_sample(raw, at + 1) } else { a }
+            x = (a * (24_000 - part) + b * part) / 24_000
+        } else {
+            let to = (i + 1) * rate / 24_000
+            for k in at..to { x += voice_sample(raw, k) }
+            x = x / (to - at).to_i64()
+        }
+        out.push_u16_le(x.to_i16().to_u16())
+    }
+    out
+}
