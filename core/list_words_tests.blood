@@ -1,0 +1,339 @@
+/// Lists changed by words in five languages: ticked, taken off, emptied, found and added to, and the sentences
+/// that mean something else.
+namespace heme
+
+/// A phone in language `n` of the five with a shopping list of milk, pasta and bread, and a to-do list.
+priv fn lw_desk(n: u64, todo: bool) -> Desk {
+    let d = Desk.new(53, 52, 1_750_000_000_000, "browser")
+    d.powers = 2 | OUT_WEB | OUT_PHONE
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    let set = FIVE_SET.split("|")[n].clone()
+    if set != "" { d.submit(set) }
+    let at: u64 = 200
+    let made: Vec<str> = ["a shopping list with milk, pasta, bread"]
+    if todo { made.push("a to-do list") }
+    for m in made {
+        d.submit(m)
+        let _ = d.tick(at)
+        d.submit("keep")
+        let _ = d.tick(at + 100)
+        at += 200
+    }
+    d.toast = ""
+    d.glass.answer = []
+    d
+}
+
+priv fn lw_said(d: Desk) -> str { if d.glass.answer.len() > 0 { d.glass.answer[0].text.clone() } else { d.toast.clone() } }
+
+/// The list as it is kept: each thing, with a tick before it when it is done.
+priv fn Desk.lw_list(mut d: Desk, name: str) -> str {
+    let out: Vec<str> = []
+    for t in d.list_things(name) { out.push("${if t.done { "✓" } else { "" }}${t.name}") }
+    std.text.join(out, ", ")
+}
+
+priv fn Desk.lw_say(mut d: Desk, line: str) {
+    d.toast = ""
+    d.glass.answer = []
+    d.submit(line)
+    let _ = d.tick(d.now + 300)
+}
+
+priv fn lw_buttons(d: Desk) -> str {
+    let out: Vec<str> = []
+    for n in d.glass.next_up.all { out.push(n.say.clone()) }
+    std.text.join(out, " | ")
+}
+
+/// Says a line and holds what came of it against what was wanted: words the answer has, and the list after it.
+priv fn Desk.lw_is(mut d: Desk, line: str, has: str, list: str) -> bool {
+    d.lw_say(line)
+    let said = lw_said(d)
+    let now = d.lw_list("shopping")
+    let good = said.contains(has) && (list == "*" || now == list)
+    if !good { dbg("$line => $said [${lw_buttons(d)}] :: $now, wanted “$has” :: $list") }
+    good
+}
+
+test "lists: things are added, ticked, taken off and emptied by words, and each is undone" {
+    let d = lw_desk(0, true)
+    // Commas and "and" part things, a pair that is one dish stays one, and the answer names them.
+    assert d.lw_is("add milk, nappies and pasta", "“nappies” is on Shopping now. Already on Shopping: milk and pasta.", "Milk, Pasta, Bread, nappies")
+    assert d.lw_is("I bought the milk", "Milk: ticked on Shopping.", "✓Milk, Pasta, Bread, nappies")
+    assert lw_buttons(d) == "undo that"
+    assert d.lw_is("tick off pasta", "Pasta: ticked on Shopping.", "✓Milk, ✓Pasta, Bread, nappies")
+    assert d.lw_is("remove bread", "Bread is off Shopping now.", "✓Milk, ✓Pasta, nappies")
+    assert d.lw_is("undo", "Undone", "✓Milk, ✓Pasta, Bread, nappies")
+    assert d.lw_is("remove milk", "Milk is off Shopping now.", "✓Pasta, Bread, nappies")
+    // Food goes on the shopping list though there are two.
+    assert d.lw_is("add eggs", "“eggs” is on Shopping now.", "✓Pasta, Bread, nappies, eggs")
+    assert d.lw_is("add fish and chips", "“fish and chips” is on Shopping now.", "✓Pasta, Bread, nappies, eggs, fish and chips")
+    assert d.lw_is("we are out of toothpaste", "“toothpaste” is on Shopping now.", "✓Pasta, Bread, nappies, eggs, fish and chips, toothpaste")
+    assert d.lw_is("where is my list", "Shopping", "*")
+    assert d.lw_is("empty the shopping list", "Shopping is empty now: 6 things are off it. To bring them back, say: undo that.", "")
+    assert d.lw_is("undo", "Undone", "✓Pasta, Bread, nappies, eggs, fish and chips, toothpaste")
+    // On two lists, it is asked which, with a button for each.
+    d.lw_say("add bread to the to-do list")
+    assert d.lw_list("to-do") == "bread"
+    assert d.lw_is("I bought the bread", "", "✓Pasta, Bread, nappies, eggs, fish and chips, toothpaste")
+    assert lw_buttons(d).split(" | ").len() == 2
+    // A list is made when there is none.
+    let e = lw_desk(0, false)
+    e.lw_say("we need a shopping list for the family")
+    assert e.glass.draft is .Some(_) || e.list_names().len() == 2
+}
+
+test "lists: in Arabic, German, French and Spanish" {
+    for (set, make, lines) in [
+        ("بالعربية", "قائمة تسوق فيها حليب وخبز", "اشتريت الحليب => تم التأشير عليه => ✓حليب, خبز / احذف الخبز من القائمة => حُذف خبز => ✓حليب / خلص الشاي => شاي => ✓حليب, شاي"),
+        ("auf Deutsch", "Einkaufsliste mit Milch, Brot", "ich habe die Milch gekauft => abgehakt => ✓Milch, Brot / lösche Brot von der Einkaufsliste => nicht mehr => ✓Milch / wir haben keine Butter mehr => Butter => ✓Milch, Butter / leere die Einkaufsliste => leer => "),
+        ("en français", "liste de courses avec lait, pain", "j'ai acheté le pain => coché => Lait, ✓Pain / il n'y a plus de beurre => beurre => Lait, ✓Pain, beurre / enlève le lait de la liste => plus sur => ✓Pain, beurre / vide la liste de courses => annule ça => "),
+        ("en español", "lista de la compra con leche, pan", "compré la leche => marcado => ✓Leche, Pan / quita el pan de la lista => ya no está => ✓Leche / no queda café => café => ✓Leche, café / vacía la lista de la compra => vacía => ")
+    ] {
+        let d = cal_desk(100, 40)
+        d.submit(set)
+        let _ = d.tick(d.now + 200)
+        d.cal_say(make)
+        for l in lines.split(" / ") {
+            let f = l.split(" => ")
+            d.lw_say(f[0])
+            let said = lw_said(d)
+            let now = d.lw_list("shopping")
+            if !said.contains(f[1]) || now != f[2] { dbg("$set ${f[0]} => $said :: $now") }
+            assert said.contains(f[1]) && now == f[2]
+        }
+    }
+}
+
+test "lists: what means something else is left to it" {
+    let d = lw_desk(0, true)
+    let before = d.lw_list("shopping")
+    for line in ["I bought a new phone", "remove the timer", "there's no sound", "we need help", "tick tock", "a timer for 10 minutes", "delete the to-do list", "what is on my shopping list"] {
+        d.lw_say(line)
+        if d.glass.draft is .Some(_) { d.drop_draft() }
+        let said = lw_said(d)
+        if d.lw_list("shopping") != before || said.contains("ticked on") || said.contains("is off") || said.contains("is on Shopping") { dbg("$line => $said :: ${d.lw_list("shopping")}") }
+        assert d.lw_list("shopping") == before && !said.contains("ticked on") && !said.contains("is off") && !said.contains("is on Shopping")
+    }
+}
+
+/// The calendar as each entry is kept, one to a line.
+priv fn Desk.cc_is(mut d: Desk, line: str, has: str) -> bool {
+    d.cal_say(line)
+    let said = cal_answer(d)
+    if !said.contains(has) { dbg("$line => $said [${lw_buttons(d)}] wanted “$has”\n${d.cal_entries()}") }
+    said.contains(has)
+}
+
+test "calendar change: every week, until, the next week, questions and cancelling" {
+    let d = cal_desk(100, 40)
+    assert d.cc_is("plumber comes on tuesday at 10", "")
+    assert d.shown_name(d.calendar_name()) == "Calendar"
+    assert d.cc_is("football practice for Tom every tuesday at 5pm", "Football practice for Tom, every Tuesday, 17:00")
+    assert d.cal_entries().contains("(what: \"Football practice for Tom\", day: 20256, time: 1020, every: \"week\")")
+    // Typed and sent with Enter, as on a keyboard: no countdown waiting for a day forms under it.
+    d.glass.line = "when is football practice"
+    d.key(ENTER, 0)
+    let _ = d.tick(d.now + 200)
+    assert cal_answer(d).contains("Football practice for Tom: every Tuesday, 17:00.") && d.glass.line == ""
+    // Until March: the last Wednesday of February is the last time.
+    assert d.cc_is("Lina has swimming every wednesday at 4 until march", "every Wednesday, 16:00 until Wednesday 25 February")
+    assert d.cal_entries().contains("(what: \"Lina has swimming\", day: 20257, time: 960, every: \"week\", until: 20509)")
+    // Two days and no "every": it is asked.
+    assert d.cc_is("Sara works tuesday and thursday 7 to 3", "Every week, or only this once?")
+    assert lw_buttons(d) == "every week | only this time"
+    assert d.cc_is("Sara works tuesday and thursday 7 to 3 every week", "Sara works, every Tuesday and Thursday, 7:00–15:00")
+    assert d.cal_entries().contains("day: 20256, time: 420, end: 900, every: \"week\")") && d.cal_entries().contains("day: 20258, time: 420, end: 900, every: \"week\")")
+    assert d.cc_is("my exam is on 14 january", "Exam, Wednesday 14 January")
+    assert d.cal_entries().contains("(what: \"Exam\", day: 20467)")
+    assert d.cc_is("what do I have next week", "Next week in your calendar: Sara works: Tuesday 17 June, 7:00 Plumber comes: Tuesday 17 June, 10:00 Football practice for Tom: Tuesday 17 June, 17:00 Lina has swimming: Wednesday 18 June, 16:00 Sara works: Thursday 19 June, 7:00")
+    assert d.cc_is("show me the calendar for january", "January 2026")
+    assert d.calendar_name() == "calendar" && d.list_names().len() == 0
+    assert d.cc_is("when does the plumber come", "Plumber comes: Tuesday 17 June, 10:00.")
+    assert d.cc_is("what time is parents evening", "There is no parents evening in your calendar.")
+    assert d.cc_is("parents evening is on thursday at 6", "Parents evening, Thursday 19 June, 18:00")
+    assert d.cc_is("what time is parents evening", "Parents evening: Thursday 19 June, 18:00.")
+    // Cancelled: the answer names what is gone, and undo brings it back.
+    assert d.cc_is("dentist on friday at 3", "Dentist, Friday 20 June, 15:00")
+    assert d.cc_is("change the dentist to saturday", "Saturday 21 June")
+    assert d.cc_is("delete the dentist", "Dentist, Saturday 21 June, 15:00, is out of the calendar.")
+    assert lw_buttons(d) == "undo that" && !d.cal_entries().contains("Dentist")
+    d.cal_say("undo")
+    assert d.cal_entries().contains("Dentist")
+    assert d.cc_is("the dentist is cancelled", "is out of the calendar")
+    assert d.cc_is("the plumber is cancelled", "Plumber comes, Tuesday 17 June, 10:00, is out of the calendar.")
+    assert d.cc_is("annule le football", "Football practice for Tom, every Tuesday, 17:00, is out of the calendar.")
+    // Two of the same name: which one is asked, a button for each.
+    d.cal_say("haircut on friday at 10")
+    d.cal_say("haircut on 1 july at 9")
+    assert d.cc_is("cancel the haircut", "")
+    let b = d.glass.next_up.all.clone()
+    assert b.len() == 2
+    d.cal_say(b[0].line)
+    assert d.cal_entries().split("Haircut").len() == 2
+    // Questions near these that are others'.
+    assert d.cc_is("what time is it", "15:06")
+    assert d.cc_is("when is easter", "Easter Sunday")
+}
+
+test "calendar change: Arabic, French, German and Spanish" {
+    for (set, lines) in [
+        ("بالعربية", "عندي موعد عند الطبيب يوم الخميس الساعة ٣ => تم الحفظ / غيّر موعد الطبيب إلى يوم السبت => الطبيب الآن في السبت 21 يونيو، 15:00 / متى موعد الطبيب => الطبيب: السبت 21 يونيو، 15:00 / ألغِ موعد الطبيب => حُذف من التقويم / كم الساعة الآن => 15:06"),
+        ("en français", "coiffeur vendredi à 10h => Gardé / annule le coiffeur => Coiffeur, vendredi 20 juin, 10:00, n’est plus dans le calendrier / le dentiste lundi à 9h => Dentiste, lundi 16 juin, 9:00 / le dentiste est annulé => n’est plus dans le calendrier"),
+        ("auf Deutsch", "Zahnarzt am Freitag um 10 => Behalten / der Zahnarzt fällt aus => Zahnarzt, Freitag, 20. Juni, 10:00, ist aus dem Kalender / Fußball jeden Dienstag um 17 Uhr => jeden Dienstag, 17:00 / was habe ich nächste Woche => Fußball"),
+        ("en español", "dentista el viernes a las 10 => Guardado / cancela el dentista => ya no está en el calendario / natación todos los miércoles a las 4 => cada miércoles, 16:00 / qué tengo la semana que viene => Natación")
+    ] {
+        let d = cal_desk(100, 40)
+        d.submit(set)
+        let _ = d.tick(d.now + 200)
+        for l in lines.split(" / ") {
+            let f = l.split(" => ")
+            d.toast = ""
+            d.cal_say(f[0])
+            let said = "${cal_answer(d)} ${d.toast}"
+            if !said.contains(f[1]) { dbg("$set ${f[0]} => $said\n${d.cal_entries()}") }
+            assert said.contains(f[1])
+        }
+    }
+    // The hour in Arabic digits stays out of the name, and the reminder reads as said.
+    let d = cal_desk(100, 40)
+    d.submit("بالعربية")
+    let _ = d.tick(d.now + 200)
+    d.cal_say("عندي موعد عند الطبيب يوم الخميس الساعة ٣")
+    assert d.cal_entries().contains("(what: \"الطبيب\", day: 20258, time: 900)")
+    d.cal_say("ذكرني بأخذ الدواء الساعة ٨")
+    assert d.shown_name("reminder") == "أخذ الدواء"
+    // "Remind me" in French is a reminder, not an appointment.
+    let f = cal_desk(100, 40)
+    f.submit("en français")
+    let _ = f.tick(f.now + 200)
+    f.cal_say("rappelle-moi d'appeler le médecin demain à 9h")
+    assert f.calendar_name() == "" && f.has_widget("reminder")
+}
+
+test "calendar change: what means something else is no entry" {
+    for line in ["sign for the door: closed on 25 december", "remind me every tuesday at 5 to call mum", "countdown to 14 january", "cancel the timer", "delete the shopping list", "what time is it in Tokyo", "every day at 7 walk the dog", "Schild für die Tür: am 25. Dezember geschlossen"] {
+        if cal_wish(cal_english(line)) is .Some(w) { dbg("$line: ${w.what}") }
+        assert cal_wish(cal_english(line)) is .None
+    }
+    // With a calendar there, a cancel of what isn't in it says so, and changes nothing.
+    let d = cal_desk(100, 40)
+    d.cal_say("dentist on friday at 10")
+    let before = d.cal_entries()
+    for line in ["cancel the plumber", "my train is cancelled"] {
+        d.cal_say(line)
+        if d.cal_entries() != before { dbg("$line => ${cal_answer(d)}") }
+        assert d.cal_entries() == before
+    }
+}
+
+test "calendar change: cancelled in a shared calendar is gone for both" {
+    let t = fam()
+    t.say(0, "dentist on friday at 10")
+    t.yes(0)
+    t.say(0, "swimming on saturday at 9")
+    t.yes(0)
+    t.say(0, "share my calendar with Anna")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    assert link != ""
+    t.all[0].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(4000)
+    assert fm_state(t.all[2], "calendar").contains("Dentist")
+    t.say(2, "cancel the dentist")
+    t.run(8000)
+    for i in [0u64, 2] {
+        let s = fm_state(t.all[i], "calendar")
+        if s.contains("Dentist") || !s.contains("Swimming") { dbg(s.clone()) }
+        assert !s.contains("Dentist") && s.contains("Swimming")
+    }
+}
+
+test "words near: counted, set back, asked about, and what can't be done said so" {
+    let d = lw_desk(0, false)
+    d.store.write(d.time(), "you", "notes/essay.txt", "My essay about the quarrel\nIt was a long day and nobody said a word to anybody.")
+    assert d.lw_is("how many words is my essay", "My essay about the quarrel has 12 words.", "*")
+    assert d.list_names().len() == 1 && !d.has_widget("counter")
+    d.lw_say("a counter for coffees")
+    d.lw_say("keep")
+    let name = d.plain_thing("coffees")
+    let .Some(i) = d.live_at(name) else { assert false; return }
+    let out: Vec<Want> = []
+    let _ = d.glass.live[i].w.happen("change", [cal_num(3)], d.env(), d.store.files, d.glass.plugins, mut out)
+    d.after_event(name, i, move out)
+    let _ = d.tick(d.now + 300)
+    assert d.lw_is("reset the counter", "Coffees is back at 0.", "*")
+    assert w_show(d.glass.live[d.live_at(name) ?? 0].w.kept("count")) == "0"
+    d.lw_say("undo")
+    assert w_show(d.glass.live[d.live_at(name) ?? 0].w.kept("count")) == "3"
+    assert d.lw_is("what's on television tonight", "I can't see what is on television.", "*")
+    assert d.lw_is("open my email", "Heme has no email of its own.", "*")
+    assert d.lw_is("how do I keep my things safe if my phone breaks", "A copy needs a place where devices meet", "*")
+    // A sign for the door is a note with its words.
+    d.lw_say("sign for the door: closed on 25 december")
+    let .Some(dr) = d.glass.draft else { assert false; return }
+    assert w_show(dr.live.w.kept("notes")).contains("losed on 25 december")
+    d.drop_draft()
+    // The tablets: not known without the medicine times, and then as they are ticked.
+    assert d.lw_is("did I take my tablets today", "I don't know.", "*")
+    d.lw_say("medicine times")
+    d.lw_say("keep")
+    assert d.lw_is("did I take my tablets today", "Morning pills: not ticked today. Evening pills: not ticked today.", "*")
+    let .Some(m) = d.live_at("medicine") else { assert false; return }
+    let more: Vec<Want> = []
+    let _ = d.glass.live[m].w.happen("tick", [cal_num(0)], d.env(), d.store.files, d.glass.plugins, mut more)
+    d.after_event("medicine", m, move more)
+    let _ = d.tick(d.now + 300)
+    assert d.lw_is("did I take my tablets today", "Morning pills: taken today at", "*")
+}
+
+test "words near: a number given after the line was begun, and a message that waits for it" {
+    let d = lw_desk(0, false)
+    d.lw_say("call my daughter")
+    assert d.glass.line == "Daughter's number is "
+    assert d.lw_is("Daughter's number is her number is 06 12 34 56 78", "Daughter, 0612345678", "*")
+    d.lw_say("text Omar saying can you pick up Lina")
+    assert d.glass.line == "Omar's number is "
+    d.outward = ""
+    assert d.lw_is("Omar's number is 06 11 22 33 44", "Omar, 0611223344", "*")
+    if !d.outward.starts_with("sms:0611223344?body=can") { dbg(d.outward.clone()) }
+    assert d.outward.starts_with("sms:0611223344?body=can") && d.outward.contains("Lina")
+    // A number with no message waiting is only kept.
+    d.outward = ""
+    d.lw_say("Sami's number is 06 99 88 77 66")
+    assert d.outward == ""
+}
+
+test "words near: a whole sentence after a half one given back is its own" {
+    let d = lw_desk(0, false)
+    d.lw_say("how long until my exam")
+    assert d.glass.line == "how long until my exam on "
+    assert d.lw_is("how long until my exam on what is the weather in Paris", "The weather in Paris", "*")
+    if d.glass.draft is .Some(_) { d.drop_draft() }
+    d.lw_say("how long until my exam")
+    d.lw_say("how long until my exam on 14 january")
+    assert !lw_said(d).contains("weather") && d.glass.draft is .Some(_)
+}
+
+test "calendar change: what comes every week stops after its last day, and the month shows each time" {
+    let at = 1_750_000_000_000u64
+    let day = at / RG_DAY
+    // 9:00 on Mondays and Thursdays, until the end of the day after tomorrow: only one more time.
+    let r = Ring { key: 1, what: "x", at: 0, time: 540, day: 0, days: 2 | 16, from_: 0, until: (day + 3) * 86400, val: .None }
+    let n = r.next(at, 0)
+    if n.len() != 1 { dbg("$n $day") }
+    assert n.len() == 1 && n[0] == (day + 1) * RG_DAY + 9 * 3_600_000
+    assert r.last((day + 20) * RG_DAY, 0) is .None
+    // In the calendar every Wednesday of June from the first is marked, and none after the last.
+    let d = cal_desk(100, 40)
+    d.cal_say("Lina has swimming every wednesday at 4 until 2 july")
+    let src = d.source_of(d.calendar_name())
+    if !src.contains("until: 20271") { dbg("${cal_answer(d)} ${d.cal_entries()}") }
+    assert src.contains("every: \"week\"") && src.contains("until: 20271")
+}

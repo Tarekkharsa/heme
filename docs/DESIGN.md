@@ -165,7 +165,7 @@ Durations: `10s 5m 2h 1d`. Show elements, one per line: `text`, `big` (large dig
 or `.` is a lit half-cell) or a picture by name, `dots NAME, EXPR of EXPR` for a smaller one; `stamp EXPR` (a red label);
 `pair EXPR, EXPR` (both ends of a line); `dial EXPR of EXPR, TEXT` (a ring with a short text inside); `face TIME` (a clock with hands);
 `month N, DATES` or `month N, DATES -> EVENT` (DATES are texts like `"2027-01-31"`, days since 1970, or a calendar's records with `day`, `last` and
-`every: "year"`; each day is then a button that gives EVENT the day since 1970); `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
+`every: "year"`, or `every: "week"` and `until`, which mark that weekday from the first day to the last; each day is then a button that gives EVENT the day since 1970); `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
 `input NAME EXPR -> EVENT` (a text field; EXPR is its hint; in the event `typed` is what was entered and the field is cleared);
 `row` + block (children side by side); `column` + block (below each other, inside a row); `if`/`else if`/`else`; `for X in LIST` or `for X, I in LIST` (I starts at 0).
 
@@ -424,7 +424,8 @@ letting time run, also for a widget that isn't on the screen (`core/ring_cell.bl
 | `time`, `days` | again and again, on those weekdays (Sunday 0). `days` may be left out for every day |
 | `time`, `day`, `every: "year"` | every year on the date of that day, a birthday. One of 29 February comes on the 28th in other years |
 
-`from` is optional: nothing before that second counts. Times by the wall are kept as such, and not as seconds, so nine in the morning stays nine
+`from` is optional: nothing before that second counts. `until` is optional too: nothing after that second rings, so one of every
+week can end. Times by the wall are kept as such, and not as seconds, so nine in the morning stays nine
 through summer time and a journey. EVENT is optional and gets the record when the person says "done", with `due`, the moment it was for.
 The list is worked out from the kept values alone: no `now`, `today`, get, plugin, `random` or `file`. At most 64 records, and 160 letters each, cleaned of
 what could hide or turn text. It needs no right, since it can only call the person who kept it, but the draft says "It can ring" with the times. A draft never rings.
@@ -458,6 +459,19 @@ Only copies run. What they would ask of the web, write or tell is thrown away, a
 three limits: what comes from the web stands as it is now, a widget's timers run 300 times at most on the way, and engines aren't run ahead. The words on the
 screen say the first one when it matters.
 
+## Lists in words
+
+What is on a list is changed by sentences in the five languages, without a model (`core/list_words.blood`, the ways of saying it in
+`tools/said.py`). "Add milk, nappies and pasta" is three things: commas and "and" part them, but "fish and chips" and the other pairs of
+`list.together` stay one. "I bought the milk", "tick off pasta", "j'ai acheté le pain" tick it; "remove milk", "احذف الحليب من القائمة" take it
+off; "empty the shopping list" takes all and says how to bring it back. "We are out of toothpaste" puts it on the shopping list, and so does
+"add eggs" when there are several lists, since eggs are bought; otherwise the list used in the last minutes, or a question with a button
+for each. "Where is my list" shows it. Each is one step that "undo that" takes back, and a shared list changes for both.
+
+Sentences near these are answered for what they are (`core/near_words.blood`): "how many words is my essay" counts the words of the text,
+"reset the counter" presses its reset, "did I take my tablets today" reads the medicine times or says that nothing here knows. "What's on
+television" and "open my email" are said to be impossible here, and how instead.
+
 ## The calendar
 
 "Dentist on Friday at 10", "add Anna's birthday on 14 March to the calendar", "holiday from 3 to 10 August" and "move the dentist to
@@ -466,14 +480,24 @@ into English one by one, and what is left of the sentence is what the appointmen
 shown before it is kept; the next go straight into it, and "undo" takes one back. A sentence without a time needs the word calendar, appointment
 or a span of days, since "lunch with Sara tomorrow" may be meant for a list.
 
-- **Plain entries.** The calendar widget (`catalogue/calendar.cell`) keeps `items`, each `(what, day, time, last, every)`: the day since 1970,
-  the minute of the day or none for the whole day, the last day of several, and `every: "year"`. Heme hands it what was said through
+- **Plain entries.** The calendar widget (`catalogue/calendar.cell`) keeps `items`, each `(what, day, time, end, last, every, until)`: the day
+  since 1970, the minute of the day or none for the whole day, the minute it ends, the last day of several, and `every: "year"` or
+  `every: "week"` with the last day it comes. A calendar kept before `every: "week"` keeps its own source, and shows such an entry once. Heme hands it what was said through
   `on appointment(a)` and `on moved(i, a)`. So [sharing](SHARING.md) merges a calendar entry by entry like any list.
 - **Rings.** Its `rings` line calls 30 minutes before something starts, and at 8:00 on a day that has no time. Only the 64 soonest are told,
   from the day something was last put in.
 - **By touch.** A day of the month is pressed; the day is shown in words with what is on it, a field asks what, and large buttons give the
   hour, the quarter and "all day".
 - **Looking ahead** shows what rings, and in a sentence what lasts the whole day. "Was habe ich am Freitag" and the like open it in all five languages.
+- **Every week.** "Football practice for Tom every Tuesday at 5pm", "Lina has swimming every Wednesday at 4 until March" (the last
+  Wednesday of February is the last time), "Fußball jeden Dienstag", "natación todos los miércoles a las 4". Two days without
+  "every", as in "Sara works Tuesday and Thursday 7 to 3", are asked about: "every week" or "only this time", each a button.
+- **Changed and asked about in words** (`core/calendar_change.blood`). "Cancel the dentist", "the dentist is cancelled", "annule le coiffeur",
+  "der Zahnarzt fällt aus", "ألغِ موعد الطبيب" take it out and say what went: "Dentist, Thursday 15:00, is out of the calendar", with "undo
+  that" beside it. When two fit, a button for each says its day. One of every week goes as a whole. A shared calendar loses it for both, as
+  a list loses a thing. "When does the plumber come", "what time is parents evening", "what do I have next week", "show me the calendar for
+  January" answer from the entries; a name that isn't there is said so. What is about something else, such as a sign for the door with a
+  date on it, a reminder or a countdown, is no entry.
 - **A file from another calendar program.** "Put family.ics into my calendar" reads an iCalendar file that is here: its events, days and
   times, those in UTC put on this zone's clock, and yearly ones. It is text from outside: at most 200 events of 120 letters each, cleaned like
   the words of a ring.

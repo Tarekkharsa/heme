@@ -86,7 +86,8 @@ pub fn Desk.answer_to(d: Desk, line: str) -> Option<Answer> {
         return .Some(Answer { what: "loud", say: d.word("answer.loud"), next: [] })
     }
     if in_list_of("lock the screen|lock my screen|lock it", said) && d.can_do("lock_screen") { return .None }
-    if in_list_of(ANSWER_TIME, said) { return .Some(Answer { what: "time", say: d.time_said(), next: ["a clock"] }) }
+    // The time asked in any of the five languages (`time.now` of tools/said.py), as well.
+    if in_list_of(ANSWER_TIME, said) || said_is(said_heard(line), "time.now") { return .Some(Answer { what: "time", say: d.time_said(), next: ["a clock"] }) }
     let site = answer_site(line)
     if site != "" && !(intent(line, d.computers(), d.far_id(), []) is .Deed { .. }) { return .Some(Answer { what: "site", say: site, next: [] }) }
     if (d.powers & FAR_SPEAKER == 0 || d.far_lender(FAR_VOICE) is .None) && in_list_of("read to me|read the screen to me|read this to me|read it to me|read answers to me|voice first", said) {
@@ -375,7 +376,7 @@ fn answer_parts(s: str) -> Vec<str> {
 
 /// Gives the answer. False when the line is something else.
 fn Desk.answers(mut d: Desk, line: str) -> bool {
-    let .Some(a) = d.answer_to(line) else { return d.adds(line) || d.misses(line) }
+    let .Some(a) = d.answer_to(line) else { return d.near_hears(line) || d.list_hears(line) || d.adds(line) || d.misses(line) }
     if a.what == "emergency" && d.powers & OUT_PHONE != 0 {
         d.out_help()
         return true
@@ -417,10 +418,13 @@ fn Desk.adds(mut d: Desk, line: str) -> bool {
     if line.len() > 300 || d.settle.typing != "" { return false }
     let w = said_heard(line)
     let lists = d.lists_here()
-    for got in said_fits(w, "add") {
+    // Every list, also one that is put away: "add eggs" goes to the shopping list wherever it is (list_words.blood).
+    let all = d.list_names()
+    for got in said_fits_short(w, "add") {
         let name = d.plain_thing(got[1])
-        // "the list" is the one that is there.
-        if name == "" && lists.len() == 1 && thing_key(said_words(got[1]), said_row("small"), said_row("list")).len() == 0 { name = lists[0].clone() }
+        // "the list" is the one that is there, or the one used last.
+        if name == "" && thing_key(said_words(got[1]), said_row("small"), said_row("list")).len() == 0 && thing_key(said_words(got[1]), said_row("small"), "").len() > 0 { name = if lists.len() == 1 { lists[0].clone() } else { d.list_recent(all) } }
+        if name != "" && all.contains(name) { return d.list_add(name, d.adds_things(line, got[0])) }
         if name != "" && d.adds_on(name, d.added_what(line, got[0])) { return true }
     }
     for got in said_fits(w, "add") {
@@ -428,22 +432,31 @@ fn Desk.adds(mut d: Desk, line: str) -> bool {
         let english = tongue_english(got[1])
         let called = if english != "" { english } else { got[1].clone() }
         if !called.contains("list") { continue }
-        d.make("$called with ${d.added_what(line, got[0])}", "")
+        d.make("$called with ${std.text.join(d.adds_things(line, got[0]), ", ")}", "")
         return true
     }
     // With nothing named it is a wish, unless it means nothing else: "add a timer" makes one.
-    if lists.len() == 0 || d.plain(line) != .None || make_offline(line, "", []) is .Some(_) { return false }
+    if all.len() == 0 || d.plain(line) != .None || make_offline(line, "", []) is .Some(_) { return false }
     for got in said_fits(w, "put") {
-        let what = d.added_what(line, got[0])
-        if lists.len() == 1 { if d.adds_on(lists[0], what) { return true } else { continue } }
-        // Several lists: which one is asked, and each can be pressed.
-        d.glass.answer = [Line { text: d.word_with("said.which", "what", clipped(what, 40)), tone: 0 }]
-        let out: Vec<NextUp> = []
-        for l in lists { if out.len() < 4 { out.push(NextUp { say: clipped(d.shown_name(l), 20), line: "add $what to $l", does: .Line }) } }
-        d.offer(move out, "")
+        let things = d.adds_things(line, got[0])
+        if things.len() == 0 { continue }
+        let to = d.list_for(things, all)
+        if to != "" { return d.list_add(to, things) }
+        // Several lists and nothing says which: it is asked, and each can be pressed.
+        let what = std.text.join(things, ", ")
+        let usable: Vec<str> = []
+        for l in all { if !(title_kind(l) is "medicine" | "calendar") { usable.push(l.clone()) } }
+        d.list_ask(d.word_with("said.which", "what", clipped(what, 40)), usable, "add $what to {list}")
         return true
     }
     false
+}
+
+/// The things of "add milk, nappies and pasta", each without the small word before it.
+fn Desk.adds_things(d: Desk, line: str, what: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in list_split(line, what) { let x = d.added_what(line, t); if x != "" { out.push(x) } }
+    out
 }
 
 /// Writes it and says so. False when the thing has nowhere to write.

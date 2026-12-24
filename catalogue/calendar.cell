@@ -7,7 +7,8 @@ let monday = true
 let early = 30
 let morning = 480
 keep shift = 0
-# Each one: what, day (counted from 1970), time (a minute of the day, none for the whole day), last (its last day, for several) and every ("year").
+# Each one: what, day (counted from 1970), time (a minute of the day, none for the whole day), end (the minute it ends), last (its last day, for several),
+# every ("year", or "week" from its day on) and until (the last day of one that comes every week).
 keep items = []
 # The day that was pressed, and what is being put on it.
 keep picked = 0
@@ -18,14 +19,14 @@ keep since = 0
 let names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 let now_day = days(today.year, today.month, today.day)
-# The day each one comes next: a birthday this year or the next.
-let next = [days(today.year + (1 if date(e.day).month * 100 + date(e.day).day < today.month * 100 + today.day else 0), date(e.day).month, date(e.day).day) if e.every == "year" else e.day for e in items]
-let ends = [next[i] + (e.last - e.day if e.last != none else 0) for e, i in items]
+# The day each one comes next: a birthday this year or the next, the next one of every week.
+let next = [days(today.year + (1 if date(e.day).month * 100 + date(e.day).day < today.month * 100 + today.day else 0), date(e.day).month, date(e.day).day) if e.every == "year" else ((e.day + 7 * ceil((now_day - e.day) / 7)) if (e.every == "week") and (now_day > e.day) else e.day) for e in items]
+let ends = [((next[i] if (e.until == none) or (next[i] <= e.until) else 0) if e.every == "week" else next[i] + (e.last - e.day if e.last != none else 0)) for e, i in items]
 let order = sort([next[i] * 1440000 + (e.time if e.time != none else 0) * 1000 + i for e, i in items])
 let coming = [k % 1000 for k in order if ends[k % 1000] >= now_day]
 # What is on the day that was pressed.
-let there = [k % 1000 for k in order if (next[k % 1000] <= picked) and (ends[k % 1000] >= picked) or (items[k % 1000].every == "year") and (date(items[k % 1000].day).month == date(picked).month) and (date(items[k % 1000].day).day == date(picked).day)]
-let soon = slice(sort([(0 if e.every == "year" else e.day) * 10000 + i for e, i in items if (e.every == "year") or (e.day >= since)]), 0, 64)
+let there = [k % 1000 for k in order if (next[k % 1000] <= picked) and (ends[k % 1000] >= picked) or (items[k % 1000].every == "year") and (date(items[k % 1000].day).month == date(picked).month) and (date(items[k % 1000].day).day == date(picked).day) or (items[k % 1000].every == "week") and (picked >= items[k % 1000].day) and ((picked - items[k % 1000].day) % 7 == 0) and ((items[k % 1000].until == none) or (picked <= items[k % 1000].until))]
+let soon = slice(sort([(0 if (e.every == "year") or (e.every == "week") else e.day) * 10000 + i for e, i in items if (e.every == "year") or (e.every == "week") and ((e.until == none) or (e.until >= since)) or (e.day >= since)]), 0, 64)
 
 show
   if picked == 0
@@ -38,15 +39,17 @@ show
     if len(coming) == 0
       dim "Press a day to put something on it"
     for i in slice(coming, 0, 4)
-      pair items[i].what, ("today" if next[i] == now_day else "tomorrow" if next[i] == now_day + 1 else names[date(next[i]).weekday] if next[i] < now_day + 7 else "{date(next[i]).day} {months[date(next[i]).month - 1]}") + ("" if items[i].time == none else " {floor(items[i].time / 60)}:{"0" if items[i].time % 60 < 10 else ""}{items[i].time % 60}")
+      pair items[i].what, ("today" if next[i] == now_day else "tomorrow" if next[i] == now_day + 1 else names[date(next[i]).weekday] if next[i] < now_day + 7 else "{date(next[i]).day} {months[date(next[i]).month - 1]}") + ("" if items[i].time == none else " {floor(items[i].time / 60)}:{"0" if items[i].time % 60 < 10 else ""}{items[i].time % 60}") + ("" if items[i].end == none else "–{floor(items[i].end / 60)}:{"0" if items[i].end % 60 < 10 else ""}{items[i].end % 60}")
   else
     title "{names[date(picked).weekday]} {date(picked).day} {months[date(picked).month - 1]}"
     if len(there) == 0
       dim "Nothing on this day"
     for i in there
       row
-        text "all day" if items[i].time == none else "{floor(items[i].time / 60)}:{"0" if items[i].time % 60 < 10 else ""}{items[i].time % 60}"
+        text "all day" if items[i].time == none else "{floor(items[i].time / 60)}:{"0" if items[i].time % 60 < 10 else ""}{items[i].time % 60}" + ("" if items[i].end == none else "–{floor(items[i].end / 60)}:{"0" if items[i].end % 60 < 10 else ""}{items[i].end % 60}")
         text items[i].what
+        if items[i].every == "week"
+          dim "every week"
         button "×" -> toss(i)
     if adding == ""
       input what "What is on this day?" -> enter
@@ -69,7 +72,8 @@ show
         button "all day" -> at(-1)
     button "back" -> back
 
-rings [(what: items[k % 10000].what if items[k % 10000].time == none else "{items[k % 10000].what}, {floor(items[k % 10000].time / 60)}:{"0" if items[k % 10000].time % 60 < 10 else ""}{items[k % 10000].time % 60}", day: items[k % 10000].day - (1 if (items[k % 10000].time != none) and (items[k % 10000].time < early) else 0), time: morning if items[k % 10000].time == none else (items[k % 10000].time + 1440 - early) % 1440, every: items[k % 10000].every) for k in soon]
+# One of every week rings on its weekday from its first day until its last.
+rings [(what: items[k % 10000].what if items[k % 10000].time == none else "{items[k % 10000].what}, {floor(items[k % 10000].time / 60)}:{"0" if items[k % 10000].time % 60 < 10 else ""}{items[k % 10000].time % 60}", day: none if items[k % 10000].every == "week" else items[k % 10000].day - (1 if (items[k % 10000].time != none) and (items[k % 10000].time < early) else 0), days: [(date(items[k % 10000].day).weekday + (6 if (items[k % 10000].time != none) and (items[k % 10000].time < early) else 0)) % 7], from: (items[k % 10000].day - 1) * 86400 if items[k % 10000].every == "week" else 0, until: (items[k % 10000].until + 1) * 86400 if (items[k % 10000].every == "week") and (items[k % 10000].until != none) else 0, time: morning if items[k % 10000].time == none else (items[k % 10000].time + 1440 - early) % 1440, every: items[k % 10000].every) for k in soon]
 
 on turn(by)
   shift += by

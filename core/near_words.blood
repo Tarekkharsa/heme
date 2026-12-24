@@ -1,0 +1,121 @@
+/// Sentences that sound like a wish to make something, and are a question about what is here or a press on
+/// it: "how many words is my essay", "reset the counter", "did I take my tablets today". Asked before the
+/// lists and before making, which would make a counter called "Words" or "Reset" of them.
+namespace heme
+
+pub fn Desk.near_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 300 || d.settle.typing != "" { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    d.near_count(line, w) || d.near_reset(w) || d.near_med(w)
+}
+
+/// The words of a text counted as the writing page counts them: without its first line, the title.
+fn Desk.near_count(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    for got in said_fits(w, "words.count") {
+        let tw = tongue_words(said_written(line, got[0], false))
+        let kind = ""
+        for k in 0..tw.len() { if paper_kind(tw, k).0 != "" { kind = paper_kind(tw, k).0 } }
+        let path = d.paper_find(tw, kind)
+        // "my essay" with one text here, which is called something else: that one is meant.
+        if path == "" && kind != "" && d.paper_texts().len() == 1 { path = d.paper_texts()[0].0.clone() }
+        if path == "" { continue }
+        let .Some(f) = file_at(d.store.files, path) else { continue }
+        let n = paper_count(f.text[f.text.find("\n") ?? f.text.len()..f.text.len()])
+        d.glass.answer = [Line { text: d.word_with("words.count", "name", d.paper_title(path)).replace("{n}", "$n"), tone: 0 }]
+        return true
+    }
+    false
+}
+
+/// A counter set back to 0 by its own button, so that undo brings the count back.
+fn Desk.near_reset(mut d: Desk, w: Vec<str>) -> bool {
+    for got in said_fits(w, "reset") {
+        let name = d.plain_thing(got[0])
+        if name == "" { continue }
+        d.sync()
+        if !d.on_glass(name) { d.put_on(name) }
+        d.sync()
+        let .Some(i) = d.live_at(name) else { continue }
+        if d.glass.live[i].w.code.events.len() == 0 || w_def_at(d.glass.live[i].w.code.events, "reset") is .None { continue }
+        let out: Vec<Want> = []
+        let _ = d.glass.live[i].w.happen("reset", [], d.env(), d.store.files, d.glass.plugins, mut out)
+        d.glass.live[i].fresh = false
+        d.after_event(name, i, move out)
+        d.show_on(name)
+        d.list_told(d.word_with("reset.done", "name", d.shown_name(name)))
+        return true
+    }
+    false
+}
+
+/// "Did I take my tablets today": what the medicine list ticked today, and that nothing knows it when there is none.
+fn Desk.near_med(mut d: Desk, w: Vec<str>) -> bool {
+    let fits = said_fits(w, "med.taken")
+    if fits.len() == 0 { return false }
+    let what = said_words(fits[0][0])
+    let med = ""
+    for f in d.store.files {
+        if med != "" || !f.path.starts_with("widgets/") || is_copy(f.path) { continue }
+        let name = f.path[8..f.path.len()].clone()
+        // The medicine times keep when each was taken; a list that is only called so doesn't.
+        if title_kind(name) == "medicine" && f.text.contains("took: ") { med = name }
+    }
+    if med == "" {
+        d.glass.answer = [Line { text: d.word("med.unknown"), tone: 0 }]
+        return true
+    }
+    if d.live_at(med) is .None { d.put_on(med); d.sync() }
+    let .Some(i) = d.live_at(med) else { return false }
+    let .List(xs) = d.glass.live[i].w.kept("items") else { return false }
+    // The day as the medicine list counts it, in this place.
+    let t = w_date((d.ahead_today() * 86400).to_i64(), 0)
+    let leap = 7 * (t.year + (t.month + 9) / 12)
+    let months = 275 * t.month
+    let today = 367 * t.year - leap / 4 + months / 9 + t.day
+    let named: Vec<WVal> = []
+    for x in xs {
+        let hit = false
+        for k in what { if k.len() > 3 && lower(w_show(w_ring_field(x, "name"))).contains(k) { hit = true } }
+        if hit { named.push(x.clone()) }
+    }
+    let out: Vec<str> = []
+    for x in if named.len() > 0 { named } else { xs } {
+        let name = w_show(w_ring_field(x, "name"))
+        let day = if w_ring_field(x, "day") is .Num(n) { n / W_ONE } else { 0 }
+        out.push(if day == today { d.word_with("med.taken", "what", name).replace("{time}", w_show(w_ring_field(x, "took"))) } else { d.word_with("med.not.taken", "what", name) })
+    }
+    if out.len() == 0 { out.push(d.word("med.unknown")) }
+    d.glass.answer = [Line { text: std.text.join(out, " "), tone: 0 }]
+    d.show_on(med)
+    true
+}
+
+/// "how long until my exam on " was given back to be finished with a day, and a whole new sentence was
+/// written after it instead: that sentence alone is meant. A day, even a strange one, stays with the wish.
+fn Desk.half_dropped(d: Desk, line: str) -> str {
+    let n = d.glass.past.len()
+    if n == 0 { return line.clone() }
+    let before = d.glass.past[n - 1].trim_end()
+    if day_wanted(before) == "" { return line.clone() }
+    let rest = ""
+    for p in ["$before on ", "$before "] { if rest == "" && line.starts_with(p) { rest = line[p.len()..line.len()].trim() } }
+    if rest == "" || said_words(rest).len() < 3 || make_offline(line, "", d.store.files) is .Some(_) { return line.clone() }
+    for i in 0..rest.len() { if ask_is_digit(rest.byte(i)) { return line.clone() } }
+    if ask_read(everyday(rest)) is .Some(r) { if r.date() is .Some(_) { return line.clone() } }
+    rest
+}
+
+/// Whether a line being typed is answered by this file or by the calendar's questions, so that no picture of
+/// something to make forms under it: "when is football practice" would be a countdown waiting for a day.
+/// Only looks; changes nothing.
+fn Desk.heard_here(d: Desk, line: str) -> bool {
+    if line.len() > 300 { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    for key in ["words.count", "reset", "med.taken"] { if said_fits(w, key).len() > 0 { return true } }
+    let name = d.calendar_name()
+    if name == "" { return false }
+    for key in ["cal.when", "cal.cancel"] { for got in said_fits(w, key) { if d.cal_find(name, got[0]).len() > 0 { return true } } }
+    false
+}

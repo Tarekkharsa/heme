@@ -239,6 +239,31 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
   q.key(27); q.wait(300); q.say("what couldn't you do"); q.wait(400)
   check(who, 'and it no longer waits', q.shows(/Nothing is waiting/), q); plain(who, q)
 }
+{ // A parent who keeps the family's lists and calendar in words only: ticked, taken off, cancelled, every week.
+  for (const [dev, o] of [['phone', phone], ['computer', { cols: 120, rows: 40, body: 'pc', powers: 2 | 32 | 8192 }]]) {
+    const who = `parent on a ${dev}`, p = await person(o)
+    p.say('we need a shopping list for the family'); p.wait(600); p.press(/keep/, 0, 0, true); p.wait(1200)
+    p.say('add milk, nappies and pasta'); p.wait(400)
+    check(who, 'three things go on the list', p.shows(/milk, nappies and pasta are on Family now/i), p)
+    p.say('I bought the milk'); p.wait(400)
+    check(who, 'the milk is ticked, and it says how to undo', p.shows(/Milk: ticked on Family/) && p.shows(/undo that/), p)
+    if (dev === 'phone') { p.wait(1500); p.shot(`${shots}/people-parent-list.png`, 16) }
+    p.say('football practice for Tom every tuesday at 5pm'); p.wait(500); p.press(/keep/, 0, 0, true); p.wait(1200)
+    p.say('dentist on thursday at 3'); p.wait(500)
+    p.say('delete the dentist'); p.wait(400)
+    check(who, 'the answer names what is out of the calendar', p.shows(/Dentist, Thursday 24 December, 15:00, is out/), p)
+    p.say('when is football practice'); p.wait(400)
+    check(who, 'a weekly entry is said as every week', p.shows(/every Tuesday/), p); plain(who, p)
+    p.wait(1500); p.shot(`${shots}/people-parent-calendar-${dev}.png`, dev === 'computer' ? 10 : 16)
+  }
+  const who = 'parent in Arabic', p = await person(phone)
+  p.say('بالعربية'); p.wait(500)
+  p.say('عندي موعد عند الطبيب يوم الخميس الساعة ٣'); p.wait(500); p.key('y'.codePointAt(0)); p.wait(1200)
+  p.say('غيّر موعد الطبيب إلى يوم السبت'); p.wait(400)
+  check(who, 'the doctor moves to Saturday, with no digit in the name', p.text().normalize('NFKC').includes('15:00') && !/الطبيب ?٣/.test(p.text()), p)
+  p.say('كم الساعة الآن'); p.wait(400); plain(who, p)
+  p.wait(1500); p.shot(`${shots}/people-parent-arabic.png`, 16)
+}
 { // Paper: somebody prints a list, an essay, a list in Arabic and a month. Each sheet is laid out on A4 and Letter
   // by headless Chrome, and its pages are kept as pictures to look at: out/shots/paper-*.png.
   const printer = 8388608, sheets = []

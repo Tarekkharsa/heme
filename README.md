@@ -47,6 +47,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **Wishes that wait.** What Heme can't do yet stays on your device, as you said it, and is offered once when it can: "You asked: “make me a timetable”. Now I can."
 - **A calendar that holds appointments.** "Dentist on Friday at 10" or "Urlaub vom 3. bis 10. August" lands on its day and rings before it.
   A day can be pressed and a time chosen with large buttons, and the calendar is shared like a list.
+- **Changed in words.** "I bought the milk", "remove pasta", "football practice every Tuesday at 5", "cancel the dentist" or "annule le
+  coiffeur" change lists and the calendar without an AI, and the answer says what changed, with "undo that" beside it.
 - **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 

@@ -523,6 +523,36 @@ EVERYDAY = [
     ("kind.snake", "Snake", "لعبة الثعبان", "Snake", "Snake", "Snake"),
     ("kind.headlines", "Headlines", "عناوين", "Schlagzeilen", "Gros titres", "Titulares"),
     ("kind.news", "News", "الأخبار", "Nachrichten", "Actualités", "Noticias"),
+    # lists and the calendar changed by words (core/list_words.blood, core/calendar_change.blood) and the words near them
+    ("list.and", "and", "و", "und", "et", "y"),
+    ("list.ticked", "{what}: ticked on {name}.", "{what}: تم التأشير عليه في {name}.", "{what}: auf {name} abgehakt.", "{what} : coché sur {name}.", "{what}: marcado en {name}."),
+    ("list.ticked.already", "{what} is ticked already.", "{what} مؤشَّر عليه من قبل.", "{what} ist schon abgehakt.", "{what} est déjà coché.", "{what} ya está marcado."),
+    ("list.removed", "{what} is off {name} now.", "حُذف {what} من {name}.", "{what} steht nicht mehr auf {name}.", "{what} n’est plus sur {name}.", "{what} ya no está en {name}."),
+    ("list.not.on", "“{what}” isn't on {name}.", "«{what}» ليس في {name}.", "„{what}“ steht nicht auf {name}.", "« {what} » n’est pas sur {name}.", "«{what}» no está en {name}."),
+    ("list.emptied", "{name} is empty now: {n} things are off it. To bring them back, say: undo that.", "{name} فارغة الآن: حُذف منها {n} أشياء. لإعادتها قل: تراجع.", "{name} ist jetzt leer: {n} Dinge sind weg. Um sie zurückzuholen, sagen Sie: rückgängig.", "{name} est vide maintenant : {n} choses en sont parties. Pour les ramener, dites : annule ça.", "{name} está vacía ahora: se quitaron {n} cosas. Para recuperarlas, diga: deshaz eso."),
+    ("list.empty.none", "{name} is empty already.", "{name} فارغة أصلاً.", "{name} ist schon leer.", "{name} est déjà vide.", "{name} ya está vacía."),
+    ("list.which.thing", "“{what}” is on more than one list. Which one?", "«{what}» موجود في أكثر من قائمة. أيها؟", "„{what}“ steht auf mehreren Listen. Auf welcher?", "« {what} » est sur plusieurs listes. Laquelle ?", "«{what}» está en más de una lista. ¿Cuál?"),
+    ("list.which.list", "Which list do you mean?", "أي قائمة تقصد؟", "Welche Liste meinen Sie?", "Quelle liste voulez-vous dire ?", "¿Qué lista quiere decir?"),
+    ("list.there", "Already on {name}: {what}.", "موجود في {name} من قبل: {what}.", "Schon auf {name}: {what}.", "Déjà sur {name} : {what}.", "Ya en {name}: {what}."),
+    ("list.added.many", "{what} are on {name} now.", "{what} صارت في {name} الآن.", "{what} stehen jetzt auf {name}.", "{what} sont maintenant sur {name}.", "{what} ya están en {name}."),
+    ("cal.cancelled", "{what}, {when}, is out of the calendar.", "{what}، {when}، حُذف من التقويم.", "{what}, {when}, ist aus dem Kalender.", "{what}, {when}, n’est plus dans le calendrier.", "{what}, {when}, ya no está en el calendario."),
+    ("cal.cancel.which", "There is more than one {what}. Which one?", "يوجد أكثر من {what}. أيها؟", "Es gibt mehr als einen Eintrag {what}. Welchen?", "Il y a plusieurs {what}. Lequel ?", "Hay más de un {what}. ¿Cuál?"),
+    ("cal.is", "{what}: {when}.", "{what}: {when}.", "{what}: {when}.", "{what} : {when}.", "{what}: {when}."),
+    ("cal.span", "{span} in your calendar:", "{span} في تقويمك:", "{span} in Ihrem Kalender:", "{span} dans votre calendrier :", "{span} en su calendario:"),
+    ("cal.span.none", "{span} there is nothing in your calendar.", "{span} لا شيء في تقويمك.", "{span} steht nichts in Ihrem Kalender.", "{span}, il n’y a rien dans votre calendrier.", "{span} no hay nada en su calendario."),
+    ("cal.next.week", "Next week", "الأسبوع القادم", "Nächste Woche", "La semaine prochaine", "La semana que viene"),
+    ("cal.this.week", "This week", "هذا الأسبوع", "Diese Woche", "Cette semaine", "Esta semana"),
+    ("cal.every", "every {day}", "كل {day}", "jeden {day}", "chaque {day}", "cada {day}"),
+    ("cal.until", "until {date}", "حتى {date}", "bis {date}", "jusqu’au {date}", "hasta el {date}"),
+    ("cal.weekly.ask", "Every week, or only this once?", "كل أسبوع، أم هذه المرة فقط؟", "Jede Woche oder nur dieses Mal?", "Chaque semaine, ou seulement cette fois ?", "¿Cada semana, o solo esta vez?"),
+    ("cal.month.shown", "Your calendar shows {month}.", "تقويمك يعرض {month}.", "Ihr Kalender zeigt {month}.", "Votre calendrier montre {month}.", "Su calendario muestra {month}."),
+    ("words.count", "{name} has {n} words.", "في {name} {n} كلمة.", "{name} hat {n} Wörter.", "{name} compte {n} mots.", "{name} tiene {n} palabras."),
+    ("reset.done", "{name} is back at 0.", "{name} عاد إلى 0.", "{name} steht wieder auf 0.", "{name} est revenu à 0.", "{name} vuelve a estar a 0."),
+    ("cannot.tv", "I can't see what is on television. The channel's page or a TV guide says it.", "لا أستطيع أن أرى ما يُعرض على التلفزيون. صفحة القناة أو دليل البرامج يقول ذلك.", "Ich kann nicht sehen, was im Fernsehen läuft. Die Seite des Senders oder eine Programmzeitschrift sagt es.", "Je ne peux pas voir ce qui passe à la télévision. La page de la chaîne ou un programme télé le dit.", "No puedo ver qué hay en la televisión. La página del canal o una guía de programación lo dice."),
+    ("cannot.mail", "Heme has no email of its own. If you read your email on a web page, say open and its address, such as open gmail.com.", "ليس لـ Heme بريد خاص به. إن كنت تقرأ بريدك في صفحة ويب فقل افتح وعنوانها، مثل افتح gmail.com.", "Heme hat keine eigene E-Mail. Wenn Sie Ihre E-Mails auf einer Webseite lesen, sagen Sie öffne und ihre Adresse, etwa öffne gmail.com.", "Heme n’a pas de messagerie à lui. Si vous lisez vos e-mails sur une page web, dites ouvre et son adresse, comme ouvre gmail.com.", "Heme no tiene correo propio. Si lee su correo en una página web, diga abre y su dirección, como abre gmail.com."),
+    ("med.taken", "{what}: taken today at {time}.", "{what}: أُخذ اليوم الساعة {time}.", "{what}: heute um {time} genommen.", "{what} : pris aujourd’hui à {time}.", "{what}: tomado hoy a las {time}."),
+    ("med.not.taken", "{what}: not ticked today.", "{what}: لم يُؤشَّر عليه اليوم.", "{what}: heute nicht abgehakt.", "{what} : pas coché aujourd’hui.", "{what}: no marcado hoy."),
+    ("med.unknown", "I don't know. Nothing here keeps what you take; a medicine list would.", "لا أعرف. لا شيء هنا يحفظ ما تأخذه؛ قائمة الأدوية تفعل ذلك.", "Das weiß ich nicht. Nichts hier merkt sich, was Sie nehmen; eine Medikamentenliste würde es.", "Je ne sais pas. Rien ici ne garde ce que vous prenez ; une liste de médicaments le ferait.", "No lo sé. Nada aquí guarda lo que toma; una lista de medicinas lo haría."),
 ]
 
 # The short words that go with them, by their English.
@@ -604,6 +634,9 @@ EVERYDAY_LABELS = [
     ("Nothing written yet", "لم يُكتب شيء بعد", "Noch nichts geschrieben", "Rien d’écrit pour l’instant", "Nada escrito todavía"),
     ("copy", "نسخ", "kopieren", "copier", "copiar"),
     ("paste", "لصق", "einfügen", "coller", "pegar"),
+    # buttons of the calendar changed by words
+    ("every week", "كل أسبوع", "jede Woche", "chaque semaine", "cada semana"),
+    ("only this time", "هذه المرة فقط", "nur dieses Mal", "seulement cette fois", "solo esta vez"),
 ]
 
 # Lines of core/moving_words.blood that a person meets on the first day: German, French, Spanish.
