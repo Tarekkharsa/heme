@@ -381,6 +381,9 @@ before the new files are fetched, so after a fetch that failed "Heme from before
 when it has started well, as above, does it write `limine.conf` so that its place starts, with the other as "Heme from before"
 in the menu. If it doesn't within three minutes (not counting while it asks for a password), PID 1 restarts the machine; a
 panic does the same. The bootloader still starts the old place, which finds the copy of the ledger, puts it back and says so.
+Each place's first image holds the SHA-256 of the `extra-pc.sqfs` built with it, and each start's line keeps the
+disk's `heme.disk=` mark and `module.sig_enforce=1`, so an update changes neither which disk is used nor which drivers
+count (see [docs/INSTALL-LINUX.md](INSTALL-LINUX.md), "Which disk is yours").
 
 | Device | Updates |
 | --- | --- |

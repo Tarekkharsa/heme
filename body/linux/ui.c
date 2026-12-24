@@ -380,15 +380,18 @@ static void new_screen(void) {
 
 /* Waits for a screen, and as PID 1 for the disk with the person's files. */
 static bool wait_ready(int heard, char* state, size_t size) {
-  uint64_t began = now_ms(); bool told = false;
+  uint64_t began = now_ms(); int told = 0;
   for (;;) {
     bool ready = !opt.system || read_text(RUN "/ready", state, size); uint64_t now = now_ms();
     shared->beat = now;
-    if (screen_find()) { new_screen(); told = false; }
+    if (screen_find()) { new_screen(); told = 0; }
     if (told_to_go) return false;
     if (ready && screen.open) return true;
     if (!screen.open && now - began > (opt.system ? 20000 : 1500)) { if (!opt.system) fprintf(stderr, "heme-init: %s\n", screen_why); say("HEME program: %s", screen_why); _exit(LEAVE_NO_SCREEN); }
-    if (screen.open && !told && now - began > 1500) { told = true; plain_words("Heme is starting.\n\nLooking for your files."); }
+    /* Two disks with Heme on them: PID 1 takes neither and says why (body/linux/boot.c). */
+    static char clash[1024]; bool asked = opt.system && read_text(RUN "/clash", clash, sizeof clash);
+    if (screen.open && asked && told != 2) { told = 2; plain_words(clash); }
+    if (screen.open && !asked && told != 1 && now - began > 1500) { told = 1; plain_words("Heme is starting.\n\nLooking for your files."); }
     char skip[8192]; while (heard >= 0 && recv(heard, skip, sizeof skip, 0) > 0);
     usleep(30000);
   }

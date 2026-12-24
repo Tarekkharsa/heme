@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boots the Linux images in QEMU and uses them as a person would.
-linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, power, stick, install, arm64 or pi
+linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, power, stick, install, strange, arm64 or pi
 arm64 and pi start themselves again in the build container, which has QEMU for ARM; the others use KVM.
 Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
 Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
@@ -76,7 +76,7 @@ def own(path):
 class Machine:
     def __init__(s, name, out, extra="", size=(1280, 800), touch=True, disk=None, usb=True):
         s.usb = usb; s.name, s.out, s.size, s.slow = name, out, size, name in ("arm64", "pi"); s.tmp = tempfile.mkdtemp(prefix="vm-", dir=out); s.seen = 0; s.p = None; s.reason = "?"
-        s.drives = None  # [(file, how)] in place of the one disk: how is "virtio", "usb" (a stick) or "sata MODEL"
+        s.drives = None  # [(file, how)] in place of the one disk: how is "virtio", "usb" (a stick) or "sata MODEL", with " late" when not started from
         s.arm = s.slow; image = disk or os.path.join(ROOT, "out", "heme-linux-arm64.img" if s.arm else "heme-linux-pc.img")
         s.disk = f"{s.tmp}/disk.img"; subprocess.run(["cp", "--sparse=always", image, s.disk], check=True)
         if name == "pi": os.truncate(s.disk, 256 << 20)  # an SD card's size is a power of two here
@@ -98,10 +98,12 @@ class Machine:
             block = []
             for i, (f, how, *more) in enumerate(s.drives):
                 block += ["-drive", f"if=none,id=d{i},format=raw,file={own(f)}" + "".join("," + x for x in more)]
-                if how == "usb": block += ["-device", f"usb-storage,drive=d{i},removable=on,bootindex={i + 1}"]
-                elif how.startswith("sata"): block += ["-device", f"ide-hd,drive=d{i},bus=ide.{i},bootindex={i + 1},model={how[5:] or 'QEMU HARDDISK'},serial=T{i}"]
-                else: block += ["-device", f"virtio-blk-pci,drive=d{i},bootindex={i + 1}"]
-            if any(d[1] == "usb" for d in s.drives) and not s.usb: block = ["-device", "qemu-xhci"] + block
+                late = how.endswith(" late"); order = "" if late else f",bootindex={i + 1}"  # " late": the firmware doesn't start from it
+                if how.startswith("usb"): block += ["-device", f"usb-storage,drive=d{i},id=dev{i},removable=on{order}"]
+                elif how.startswith("sata"): block += ["-device", f"ide-hd,drive=d{i},id=dev{i},bus=ide.{i}{order},model={how[5:] or 'QEMU HARDDISK'},serial=T{i}"]
+                elif late: block += ["-device", f"pcie-root-port,id=port{i},chassis={i + 1}", "-device", f"virtio-blk-pci,drive=d{i},id=dev{i},bus=port{i}"]  # one that can be pulled out
+                else: block += ["-device", f"virtio-blk-pci,drive=d{i},id=dev{i}{order}"]
+            if any(d[1].startswith("usb") for d in s.drives) and not s.usb: block = ["-device", "qemu-xhci"] + block
         if s.name == "pi":
             boot = f"{s.tmp}/pi"; os.makedirs(boot, exist_ok=True); s.fat("mcopy", "-n", "-o", "::/pi/vmlinuz", "::/pi/initramfs", "::/pi/bcm2710-rpi-3-b.dtb", boot)
             without_node(f"{boot}/bcm2710-rpi-3-b.dtb", b"bluetooth")
@@ -576,6 +578,46 @@ def install(name, out):
         check("and it starts by itself", boot([(win, "sata TOSHIBA MQ01ABD050", "throttling.bps-write=8000000")]) and re.search(r"ledger restored", m.text())); m.settle("install-f-started"); m.ask("system_powerdown"); m.ended()
     finally: m.stop(); r.stop()
 
+def strange(name, out):
+    """A stranger's disk with Heme's names on it, in the computer when it starts and found by Linux before Heme's own
+    stick (a virtual disk comes up before a USB one):
+    neither its drivers nor its files are taken. Copies of the stick image share their mark, so then Heme takes neither
+    disk and asks for one to be taken out; an installed disk has a mark of its own, and the stranger is passed over.
+    Drivers that are not the ones this Heme was built with are refused, and the signed ones still load."""
+    m = Machine("uefi", out, "console=ttyS0", touch=False); mine = m.disk; stranger = f"{m.tmp}/stranger.img"
+    subprocess.run(["cp", "--sparse=always", mine, stranger], check=True)
+    def get_fat(img, path): return subprocess.run(["mtype", "-i", f"{img}@@1M", path], check=True, capture_output=True).stdout
+    def put_fat(img, path, data): open(f"{m.tmp}/f", "wb").write(data); subprocess.run(["mcopy", "-i", f"{img}@@1M", "-o", f"{m.tmp}/f", path], check=True, capture_output=True)
+    def spoil(img):  # one byte of its own in the drivers: a file system that still mounts, with other contents
+        extra = bytearray(get_fat(img, "::/heme/extra-pc.sqfs")); extra[len(extra) // 2] ^= 0x55; put_fat(img, "::/heme/extra-pc.sqfs", bytes(extra))
+    spoil(stranger)
+    took = lambda: re.findall(r"HEME storage HEME-(?:BOOT|DATA): \w+ on (/dev/\w+)", m.text())
+    refused = lambda: re.findall(r"HEME driver \S+: (?:Key was rejected|Required key not available|Operation not permitted|Bad message).*", m.text())
+    try:
+        m.drives = [(mine, "usb"), (stranger, "virtio late")]; m.start()
+        seen = m.wait(r"HEME storage: (two disks have Heme on them|using the disk|.*HEME-BOOT: vfat on)", 60); time.sleep(3); m.settle("strange-1-two")
+        check("with two copies of one stick in, neither is taken", seen and "two disks" in seen[0] and not took(), took() or (seen and seen[0]))
+        m.ask("device_del", id="dev1"); check("the stranger taken out, its own disk is used", m.wait(r"HEME storage: only one disk has Heme now", 30) and m.wait(r"picture up", 60))
+        time.sleep(4); m.settle("strange-2-own")
+        check("both its parts, and nothing from the stranger", sorted(set(took())) == ["/dev/sda1", "/dev/sda2"], took())
+        check("its own drivers are taken, and Linux loads them signed", "not the one this Heme was built with" not in m.text() and not refused(), refused())
+        m.ask("system_powerdown"); m.ended()
+
+        # As an installed disk is: a mark of its own on the table and on every start.
+        shutil.copy(m.log, f"{out}/strange-1.log"); t = bytearray(open(mine, "rb").read(512)); t[440:444] = bytes.fromhex("5eed1e55")
+        with open(mine, "r+b") as d: d.write(t)
+        put_fat(mine, "::/limine.conf", get_fat(mine, "::/limine.conf").replace(b"heme.disk=48454d45", b"heme.disk=5eed1e55"))
+        m.drives = [(mine, "usb"), (stranger, "virtio late")]; m.start()
+        check("with a mark of its own it starts beside the stranger without asking", m.wait(r"picture up", 60) and "two disks" not in m.text())
+        check("and takes nothing of the stranger's", sorted(set(took())) == ["/dev/sda1", "/dev/sda2"], took()); time.sleep(3); m.settle("strange-3-marked")
+        m.ask("system_powerdown"); m.ended()
+
+        shutil.copy(m.log, f"{out}/strange-2.log"); spoil(mine); m.drives = [(mine, "usb")]; m.start()
+        check("its own drivers changed on the disk are refused", m.wait(r"is not the one this Heme was built with", 60))
+        check("and it still starts, without them", m.wait(r"picture up", 60)); time.sleep(3); m.settle("strange-4-spoiled")
+        m.ask("system_powerdown"); m.ended(); shutil.copy(m.log, f"{out}/strange-3.log")
+    finally: m.stop()
+
 class Releases:
     """Where updates come from, on this computer: keys made here, files signed here, every request kept."""
     def __init__(s, base_initramfs):
@@ -694,5 +736,5 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
         sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
-    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power, "stick": stick, "install": install}.get(name, whole)(name, out)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power, "stick": stick, "install": install, "strange": strange}.get(name, whole)(name, out)
     print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

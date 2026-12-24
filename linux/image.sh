@@ -25,8 +25,10 @@ system() { # KIND CPU RELEASE_ENDING: makes $work/initramfs-KIND and $work/fat/h
   printf 'root:x:0:\nnobody:x:65534:\n' > "$b/etc/group"
   python3 linux/pick.py /opt/$cpu/kernel "$release" linux/modules.txt "$b" "$x"
   chmod -R u+rwX,go+rX "$b" "$x"
-  (cd "$b" && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) | zstd -q -T0 -19 -o "$work/initramfs-$kind"
   mksquashfs "$x" "$work/fat/heme/extra-$kind.sqfs" -all-root -comp zstd -Xcompression-level 19 -no-xattrs -quiet -no-progress
+  # The extra drivers count only when they are these very ones (mount_extra in body/linux/boot.c).
+  sha256sum "$work/fat/heme/extra-$kind.sqfs" | cut -c1-64 > "$b/etc/heme-extra-$kind"
+  (cd "$b" && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) | zstd -q -T0 -19 -o "$work/initramfs-$kind"
   echo "$kind: $(du -sm "$b" | cut -f1) MB of files in a first image of $(du -m "$work/initramfs-$kind" | cut -f1) MB, extra $(du -m "$work/fat/heme/extra-$kind.sqfs" | cut -f1) MB"
 }
 

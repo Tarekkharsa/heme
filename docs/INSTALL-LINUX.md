@@ -66,8 +66,21 @@ middle leaves a disk with no table at all, which can be installed again, and the
 that is already there, and Heme never shrinks or moves a partition. Only PCs have the installer; on a Pi, the card is
 the disk.
 
-The installed disk starts with its own mark (`heme.disk=` in `limine.conf`), so with the stick still in, each uses
-its own files.
+**Which disk is yours.** Heme takes HEME-BOOT and HEME-DATA from one disk only: the one whose mark (the 4 bytes at 440
+in its table) `heme.disk=` in `limine.conf` names. HEME-DATA comes only from the disk of HEME-BOOT. An installed disk
+has a random mark of its own, so with the stick, or a stranger's stick, still in, it uses its own files and nothing of
+theirs. Every copy of the stick image has the same mark, `48454d45`: with two such sticks in at the start, Heme takes
+neither and asks, in plain words, for the one that isn't yours to be taken out, and waits. It waits 3 seconds for a
+second stick to come up; one that comes up later is not seen. A Pi card has no mark and is found by its names, with
+the same question when two cards or sticks have them. A tool that rewrites the mark of an installed disk makes Heme
+find no files there; they are still on the disk, and putting the mark back in `limine.conf` finds them again.
+
+**Drivers.** Linux loads the drivers in `extra-pc.sqfs` as part of itself, so they count only when they are the very
+file this image was built with: its SHA-256 is inside the first image. The file is copied into memory and checked
+there, so a disk can't hand over something else the second time it is read; that costs about 50 MB of memory.
+Alpine's kernels sign their modules but load unsigned ones too unless told not to (`CONFIG_MODULE_SIG_FORCE` is not
+set), so the PC and ARM images start with `module.sig_enforce=1`, and updates keep it. The Pi's kernel has no module
+signing, so on a Pi only the file's hash protects the drivers.
 
 ## Settings
 
