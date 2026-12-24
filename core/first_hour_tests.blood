@@ -1,0 +1,81 @@
+/// A newcomer's first hour: what stood in the way of somebody who had never heard of Heme, one test each.
+namespace heme
+
+priv fn fh_desk(body: str) -> Desk {
+    let d = Desk.new(100, 34, 1_797_750_000_000, body)
+    d.powers = 2 | SETTLE_SCALES
+    d.set_seed(seed_of(5))
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d
+}
+priv fn fh_file(d: Desk, path: str) -> str { if find_file(d.store.files, path) is .Some(i) { d.store.files[i].text.clone() } else { "" } }
+priv fn fh_say(mut d: Desk, line: str) -> str {
+    for c in line.chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+    let _ = d.tick(d.now + 200)
+    std.text.join([l.text.clone() for l in d.glass.answer], " ")
+}
+priv fn fh_screen(mut d: Desk) -> str {
+    d.stale = true
+    let _ = d.tick(d.now + 100)
+    d.draw()
+    let out = ""
+    for y in 0..d.grid.h { out.push("${d.grid.words_in(0, d.grid.w, y)}\n") }
+    out
+}
+priv fn fh_arabic(s: str) -> bool {
+    for c in s.chars() { if c >= 0x600 && c < 0x700 || c >= 0xFE70 && c <= 0xFEFF { return true } }
+    false
+}
+
+test "first hour: a browser in Arabic speaks Arabic from the first screen, and asks nothing about it" {
+    let d = fh_desk("browser")
+    assert fh_screen(mut d).contains("Nothing here yet")
+    assert d.body_note("@language ar-EG") == ""
+    let first = fh_screen(mut d)
+    assert d.settle_tongue() == "ar" && d.from_right() && !first.contains("Nothing here yet") && fh_arabic(first)
+    // The device's, not the person's: it isn't sent to the circle.
+    assert fh_file(d, "private/language") == "ar" && fh_file(d, "system/language") == ""
+    // A wish in English words, as a grandchild wrote it on the paper beside the phone, makes an Arabic list.
+    let said = fh_say(mut d, "a shopping list")
+    if d.glass.draft is .Some(_) { d.keep_draft() }
+    let made = false
+    for f in d.store.files { if f.path.starts_with("widgets/") && fh_arabic(f.text) { made = true } }
+    assert made && fh_arabic(said) && fh_file(d, "system/language") == ""
+    // The same note at the next start changes nothing.
+    let n = d.store.count()
+    assert d.body_note("@language ar") == "" && d.store.count() == n
+}
+
+test "first hour: what the person says wins over what the device says" {
+    let d = fh_desk("browser")
+    let _ = d.body_note("@language de-DE")
+    assert d.settle_tongue() == "de"
+    let _ = fh_say(mut d, "in English")
+    assert d.settle_tongue() == "en"
+    let _ = d.body_note("@language fr-FR")
+    assert d.settle_tongue() == "en" && fh_file(d, "private/language") == "fr"
+}
+
+test "first hour: a language Heme doesn't speak, or nonsense, changes nothing" {
+    let d = fh_desk("browser")
+    for said in ["ja-JP", "", "C", "../../system/language", "ar\nde", "arabic and more words than fit"] {
+        assert d.body_note("@language $said") == ""
+        assert fh_file(d, "private/language") == "" && d.settle_tongue() == "en"
+    }
+}
+
+test "first hour: a number typed at the prompt answers the question that shows its numbers" {
+    let d = fh_desk("terminal")
+    let _ = fh_say(mut d, "a shopping list with milk")
+    if d.glass.draft is .Some(_) { d.keep_draft() }
+    for _ in 0..12 { let _ = d.tick(d.now + 5000) }
+    assert d.settle.ask is .Some(_)
+    let s = fh_screen(mut d)
+    assert s.contains("1 Yes, join it") && s.contains("3 Just this one")
+    let said = fh_say(mut d, "3")
+    assert d.settle.moving.picked("circle") == "first" && !said.contains("Did you mean")
+    // A number with nothing to answer is a wish like any other.
+    assert d.settle.ask is .None && !d.settle_number("2")
+}

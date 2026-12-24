@@ -250,15 +250,21 @@ export const brains = [
   { name: "Gemma 4 E2B", file: "gemma-4-e2b-q4_0.gguf", url: "https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf/resolve/675cff42a74c774d6cb76f76d8eacb49b48c9b93/gemma-4-E2B_q4_0-it.gguf", sum: "fa401b55b07ee70a54c6dae3903c783a6e65064312529ea57175cb5f8dec6634", size: 3.4, memory: 7, note: " This computer has room for the smallest one: it understands simple sentences, and is wrong more often." },
   { name: "Gemma 4 E4B", file: "gemma-4-e4b-q4_0.gguf", url: "https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf", sum: "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee", size: 5.2, memory: 15 }
 ]
-const setupAi = async () => {
+/** `first`: asked by ./heme before Heme starts for the first time, where "leave it as it is" means nothing and Enter is no AI. */
+const setupAi = async (first = false) => {
   const memory = totalmem() / 2 ** 30, fits = brains.filter((one) => one.memory <= memory), best = fits.at(-1), claude = which("claude")
-  say("\nAI: what answers questions, and understands wishes in any language. Your other devices use it too, through your own circle.")
-  say(best ? `  1  A small one that runs on this computer. What you say stays with you. Downloads ${best.size} GB, once.${best.note ?? ""}` : "  1  (This computer has too little memory for one of its own.)")
+  if (first) say("\nHeme starts in a moment. One question first, and Enter skips it.\n\nShould Heme have an AI? It understands the sentences that Heme's own rules don't, in any language, and answers\nquestions. Heme works without one. Your other devices use it too, through your own circle.")
+  else say("\nAI: what answers questions, and understands wishes in any language. Your other devices use it too, through your own circle.")
+  say(best ? `  1  A small one that runs on this computer. What you say stays with you. Downloads ${best.size} GB, once${first ? ", and Heme starts when that is done" : ""}.${best.note ?? ""}` : "  1  (This computer has too little memory for one of its own.)")
   say(`  2  Claude, from Anthropic. It knows and can do much more. What you ask goes to Anthropic, under your own account${claude ? "" : " (its program, Claude Code, is not installed here)"}`)
   say("  3  A program you have, such as ollama")
-  say("  4  No AI")
-  say("  5  Leave it as it is")
-  const choice = await answer("Which one? [5] ")
+  say(first ? "  4  No AI for now. To choose later: companion/heme-companion setup ai" : "  4  No AI")
+  if (!first) say("  5  Leave it as it is")
+  let choice = await answer(first ? "Which one? [4] " : "Which one? [5] ")
+  if (first && choice !== undefined && !["1", "2", "3", "4"].includes(choice)) {
+    if (choice !== "") say("That is not one of the four, so Heme starts without an AI.")
+    choice = "4"
+  }
   if (choice === "2") {
     if (!claude) return say("Install Claude Code and sign in there first. Then come back. Nothing changed.")
     // No tools, no files of a project, and nothing kept: it only answers.
@@ -271,7 +277,7 @@ const setupAi = async () => {
     save("think", { kind: "none" })
     thinks(false)
     await restart()
-    return say("Saved. Heme uses its own simple rules.")
+    return say(first ? "Heme uses its own simple rules." : "Saved. Heme uses its own simple rules.")
   } else if (choice === "1") {
     const engine = engines[`${process.platform}-${process.arch}`]
     if (engine === undefined || best === undefined) return say("That does not run on this kind of computer. Nothing changed.")
@@ -294,7 +300,7 @@ const setupAi = async () => {
   privateDir(dataDir)
   thinks(true)
   await restart()
-  say("Saved. Start Heme again on this computer, and it has an AI.")
+  say(first ? "Saved. Heme starts with it now." : "Saved. Start Heme again on this computer, and it has an AI.")
 }
 
 // --------------------------------------------------------------------------------------- the rest
@@ -416,6 +422,7 @@ const setupHome = async () => {
 
 const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, ai: setupAi, typing: setupTyping, t3: setupT3, home: setupHome, login: setupLogin }
 export const main = async (args) => {
+  if (args.length === 2 && args[0] === "ai" && args[1] === "first") return void await setupAi(true)
   if (args.length > 1 || (args.length === 1 && !Object.hasOwn(parts, args[0]))) throw new Fail(`Use: heme-companion setup [${Object.keys(parts).join("|")}]`)
   if (args.length === 1) await parts[args[0]]()
   else {

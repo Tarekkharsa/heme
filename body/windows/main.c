@@ -112,10 +112,15 @@ static uint64_t utc_ms(void) {
   return v > 11644473600000ull ? v - 11644473600000ull : 0;
 }
 static uint64_t born_utc, born_at;
+/* Windows' own language, so that Heme speaks it from the first screen; what the person says wins. Any other is left to them. */
+static const char* language(void) {
+  switch (GetUserDefaultUILanguage() & 0x3ff) { case 0x09: return "@language en"; case 0x01: return "@language ar"; case 0x07: return "@language de"; case 0x0c: return "@language fr"; case 0x0a: return "@language es"; }
+  return "@language ";
+}
 /* Fresh randomness for every start: a restarted kernel must not repeat what it used before. */
 static bool born(bool crashed, uint32_t* result) {
   K.seeded = random_bytes(K.seed, 32); K.zone = zone_now(); born_utc = utc_ms(); born_at = GetTickCount64();
-  return kernel_start(&K, born_utc + (int64_t)K.zone * 60000, crashed, result);
+  return kernel_start(&K, born_utc + (int64_t)K.zone * 60000, crashed, result) && kernel_note(&K, language());
 }
 static bool dial_due = true;
 static void forget(void) { age++; link_drop(); jobs_stop(); sound_drop(); window_reset(); dial_due = true; }

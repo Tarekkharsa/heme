@@ -32,6 +32,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -362,6 +363,8 @@ final class Core implements Runnable {
         life++;
         running = true; redraw = true; next = 0; dialed = ""; hub = ""; endAt = 0; listening = false; strainAt = batteryAt = 0;
         tellRings();
+        // The phone's language, so that Heme speaks it from the first screen; what the person says wins.
+        tell(NOTE, 0, 0, 0, ("@language " + Locale.getDefault().getLanguage()).getBytes(StandardCharsets.US_ASCII));
         if (media != null) media.born();
         join();
     }

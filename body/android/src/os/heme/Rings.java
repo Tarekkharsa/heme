@@ -91,7 +91,7 @@ final class Rings {
 
     // What the kernel said.
 
-    /** The words the kernel chose for this person's language: title, done, later, why, no. */
+    /** The words the kernel chose for this person's language: title, done, later, why, no, and on (core/ring.blood, ring_list). */
     static String word(Context c, int which, String otherwise) {
         String[] w = kept(c).getString("list", "").split("\n", 2)[0].split("\t");
         return w.length > which ? w[which] : otherwise;

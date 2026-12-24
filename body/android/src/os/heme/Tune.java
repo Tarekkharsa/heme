@@ -216,9 +216,9 @@ final class Tune {
         return b.setSmallIcon(R.drawable.drop).setColor(0xFFE8324C).setContentTitle(t[1]).setContentText(t[2]).setShowWhen(false).setOnlyAlertOnce(true).setOngoing(on)
             .setCategory(Notification.CATEGORY_TRANSPORT).setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(PendingIntent.getActivity(app, 0, new Intent(app, Heme.class), PendingIntent.FLAG_IMMUTABLE))
-            .addAction(button(android.R.drawable.ic_media_previous, R.string.tune_back, "back", 1))
-            .addAction(button(on ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, on ? R.string.tune_pause : R.string.tune_play, "toggle", 2))
-            .addAction(button(android.R.drawable.ic_media_next, R.string.tune_next, "next", 3))
+            .addAction(button(android.R.drawable.ic_media_previous, Rings.word(app, 13, app.getString(R.string.tune_back)), "back", 1))
+            .addAction(button(on ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play, on ? Rings.word(app, 15, app.getString(R.string.tune_pause)) : Rings.word(app, 14, app.getString(R.string.tune_play)), "toggle", 2))
+            .addAction(button(android.R.drawable.ic_media_next, Rings.word(app, 16, app.getString(R.string.tune_next)), "next", 3))
             .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0, 1, 2))
             .build();
     }
@@ -226,15 +226,15 @@ final class Tune {
     @SuppressWarnings("deprecation")
     static Notification.Builder quietly(Context c) {
         if (Build.VERSION.SDK_INT < 26) return new Notification.Builder(c).setPriority(Notification.PRIORITY_LOW);
-        NotificationChannel n = new NotificationChannel(CHANNEL, c.getString(R.string.music), NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel n = new NotificationChannel(CHANNEL, Rings.word(c, 12, c.getString(R.string.music)), NotificationManager.IMPORTANCE_LOW);
         n.setShowBadge(false);
         ((NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE)).createNotificationChannel(n);
         return new Notification.Builder(c, CHANNEL);
     }
     @SuppressWarnings("deprecation")
-    private Notification.Action button(int icon, int words, String key, int n) {
+    private Notification.Action button(int icon, String words, String key, int n) {
         PendingIntent press = PendingIntent.getService(app, n, new Intent(app, Player.class).putExtra("key", key), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Action.Builder(icon, app.getString(words), press).build();
+        return new Notification.Action.Builder(icon, words, press).build();
     }
 
     /** For a test: what plays, in a line. */

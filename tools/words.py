@@ -2656,16 +2656,23 @@ FAMILY_LABELS = [
     ("ask something else", "اسأل شيئاً آخر", "etwas anderes fragen", "demander autre chose", "preguntar otra cosa"),
 ]
 
+# A newcomer's first hour: the keys under a page on a phone, and the buttons of music on Android's lock screen.
+FIRST_HOUR_LABELS = [
+    ("drop", "تجاهل", "verwerfen", "jeter", "descartar"),
+    ("previous", "السابق", "vorheriges", "précédent", "anterior"),
+    ("music", "الموسيقى", "Musik", "musique", "música"),
+]
+
 
 def files():
     day = {k: [] for k, _ in LANGS}
     for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FIRST_HOUR_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FIRST_HOUR_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

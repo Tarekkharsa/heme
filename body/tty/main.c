@@ -4,6 +4,7 @@
 #include "battery.h"
 #include "strain.h"
 #include "keep.h"
+#include "zone.h"
 
 #if defined(__x86_64__)
 __asm__(".globl _start\n_start:\nmov %rsp,%rdi\nand $-16,%rsp\ncall start_c\n");
@@ -87,13 +88,16 @@ size_t slurp(const char* path, void* to, size_t cap) {
 static bool randomness(void* to, size_t n) { return SYS(getrandom, to, n, 0, 0) == (long)n || slurp("/dev/urandom", to, n) == n; }
 void fill_random(void* to, size_t n) { if (!randomness(to, n)) memset(to, 0, n); }
 
-/* Seconds east of UTC may be given; there is no time zone database here. */
+/* Seconds east of UTC: given, or the computer's own time zone at the start (zone.h). A reminder at 8 rings at 8 on this clock. */
+static int64_t zone_at_start = 1 << 30;
 static int64_t offset(void) {
-  const char* z = getvar("HEME_UTC_OFFSET"); if (!z) return 0;
+  if (zone_at_start != 1 << 30) return zone_at_start;
+  const char* z = getvar("HEME_UTC_OFFSET");
+  if (!z) return zone_at_start = zone_here((int64_t)(clock_ms(0) / 1000), getvar("TZ"), slurp);
   bool neg = *z == '-'; if (neg || *z == '+') z++;
   int64_t n = 0; while (*z >= '0' && *z <= '9' && n < 86400) n = n * 10 + *z++ - '0';
   if (n > 86400) n = 86400;
-  return neg ? -n : n;
+  return zone_at_start = neg ? -n : n;
 }
 static uint64_t local_ms(void) { return clock_ms(0) + offset() * 1000; }
 
@@ -131,7 +135,18 @@ static bool set_aside(const char* why) {
 }
 
 /* Fresh randomness for every start: a restarted kernel must not repeat what it used before. */
-static bool born(bool crashed, uint32_t* result) { K.seeded = randomness(K.seed, 32); return kernel_start(&K, local_ms(), crashed, result); }
+/* The language this terminal's settings name, as glibc picks it for messages: "@language de_DE.UTF-8". The kernel keeps
+   only the languages it speaks, and what the person says wins. */
+static const char* language(void) {
+  static char note[64];
+  const char* names[] = {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"}, *v = "";
+  for (int i = 0; i < 4 && !*v; i++) { const char* x = getvar(names[i]); if (x) v = x; }
+  char* o = put_str(note, "@language ");
+  for (int i = 0; v[i] && v[i] != ':' && i < 40; i++) *o++ = v[i];
+  *o = 0;
+  return note;
+}
+static bool born(bool crashed, uint32_t* result) { K.seeded = randomness(K.seed, 32); return kernel_start(&K, local_ms(), crashed, result) && kernel_note(&K, language()); }
 static bool dial_due;
 bool ok(bool worked) {
   if (worked) return true;
@@ -181,7 +196,7 @@ static const char help[] =
   "                     'aplay -q -t raw -f S16_LE -r 24000 -c 1'\n\n"
   "  HEME_JOIN=LINK heme    join the circle of an invitation. There is also --join LINK, but other\n"
   "                         users of this machine may see it, and your shell remembers it\n"
-  "  HEME_UTC_OFFSET=3600   seconds east of UTC\n";
+  "  HEME_UTC_OFFSET=3600   seconds east of UTC, in place of this computer's time zone\n";
 
 /* Two at once would overwrite each other's ledger. The lock is a file of its own, because the
    ledger is replaced by a new one whenever it is written. */

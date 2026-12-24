@@ -4,6 +4,13 @@ One file, no installer. It needs Windows 10 or later: `heme-windows-x64.exe` for
 `heme-windows-arm64.exe` for ones with an ARM processor. Put it where you like and start it. To remove it,
 delete it and the folder `%LOCALAPPDATA%\Heme`.
 
+**Getting it.** There is no release yet. The program is built on Linux (`tools/build-windows.sh`, [below](#building-and-testing)),
+or, with a GitHub account, downloaded from the newest green run of this repository's **windows** workflow: the
+`heme-windows` file there holds both programs and is kept for 14 days. Or somebody who built it hands it to you.
+
+Heme starts in Windows' language, when that is English, Arabic, German, French or Spanish. "In English" or "بالعربية"
+changes it.
+
 **Windows will warn you.** The program is not signed, since a certificate for that costs money every year. SmartScreen
 says "Windows protected your PC"; "More info" and then "Run anyway" starts it. Do that only with a file you built
 yourself or got from a place you trust. `heme-windows-x64.exe --selftest` shows that it computes what

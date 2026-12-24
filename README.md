@@ -28,7 +28,7 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **You see it before it happens.** A wish takes shape while you type or say it. Nothing is done before you finish, and what is done can be undone.
 - **No apps.** There are *widgets*, small programs in Heme's own language that you ask for in words, and *plugins*, which teach
   the system new words and data. A widget says what it may touch, and you see that before you keep it.
-- **Your devices are a circle.** One link or QR code joins a device. What you make is on all of them. Everything between them
+- **Your devices are a circle.** One link or QR code, and a yes at a device you have, joins another. What you make is on all of them. Everything between them
   is sealed, so the hub that passes it on can't read it; it sees only when and how much. No account. Nobody independent has checked this yet.
 - **One thing for somebody else.** "Share my shopping list with Anna" gives a link to that list and nothing else. Anna keeps her own
   circle, both change the list, and either can stop.
@@ -79,32 +79,52 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 
 ## Run it
 
-On Linux, with Docker, Python 3 and Node 24:
+**There is no release yet.** Nothing is signed or offered for download, so every way in starts with somebody building
+Heme from this repository on Linux. Whoever did can hand on the rest: the address of their hub opens Heme in any browser,
+and the Android app, the Windows program and the USB stick image are files like any other. Take them only from somebody
+you trust.
 
-    tools/build-all.sh      # once
+### On Linux, in a terminal
+
+You need Docker that runs without `sudo`, Python 3, Node 24 or later, and about 5 GB of disk.
+
+    tools/build-all.sh
     ./heme
 
-That starts a hub for your other devices, Heme in the terminal, and the helpers for a voice, hands and your old files. Say what you want,
-keep it, and Heme asks the rest one small question at a time. It records, acts and looks at your files only when you say so. Devices on
-your network can reach the hub, but not your circle. `./heme --alone` starts without it.
-To bring in a phone, answer "add one now" and scan the code.
+The first build makes its tool image: it downloads the compilers and QEMU, about a gigabyte, and takes 10 to 30
+minutes. Later builds take 5 to 10. Everything lands in `out/`.
 
-Every other way:
+`./heme` asks one question before Heme starts: whether it should have an AI. Enter skips it, and Heme works without one.
+Then the terminal shows "What do you want?" with a few examples. Type `a shopping list with milk` and press Enter, and
+the list is there and kept. `help` or F1 shows what else there is, and `off` ends it. Half a minute later Heme asks
+whether you have another device: answer 2, "add one now", scan the code with the phone, and say yes at the computer
+when both show the same six digits.
 
-| Where | How |
-| --- | --- |
-| Browser, phone | open `out/heme.html`, or start `out/heme-hub --lan --page out/heme.html` and open the address it shows. Chrome, Firefox and Safari ([what each can do](docs/BROWSERS.md)) |
-| Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static). `--updates URL` allows signed updates, which go back by themselves ([updates](docs/DESIGN.md#updates)) |
-| Windows 10 and 11 (tried on 11 and Server 2025) | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
-| Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
-| iPhone, iPad, Apple Watch, Mac | needs a Mac with Xcode 26 and an Apple ID, a free one is enough ([how](docs/APPLE.md)) |
-| with a model | `./heme --model claude` if you have Claude Code, or `--model 'COMMAND'`: any program that reads the prompt on stdin and answers on stdout, such as `ollama run NAME` |
-| with an AI of its own | `./heme` asks at its first start; later, `companion/heme-companion setup ai` ([more](docs/COMPANION.md#the-ai)) |
-| with ears, a voice and hands | add `--companion companion/heme-companion` ([setup](docs/COMPANION.md)) |
-| A PC without any other system | write `out/heme.img` to a USB stick and start from it, or [install it](docs/INSTALL-PC.md) |
-| A PC with Linux's drivers underneath | `tools/build-linux.sh`, then write `out/heme-linux-pc.img` to a stick; from there it installs itself on the PC's disk ([more](docs/INSTALL-LINUX.md)) |
-| As the desktop of a Linux computer, with your old programs in it | `tools/build-session.sh` ([more](docs/SESSION.md)) |
-| Virtual machine | `python3 tools/vm.py x64 out/shots "serial=HEME desktop up" shot=desk` |
+Beside Heme it starts a hub, so that your other devices find each other; devices on your network can reach it, but not
+your circle. `./heme --alone` starts without it. It also starts the helpers for a voice, for hands on this computer and
+for your old files, which do nothing until you allow them. Heme keeps your things in `~/.heme`, the helpers' settings in
+`~/.config/heme` and `~/.local/share/heme-companion`, and the hub's in `~/.local/state/heme-hub`. To remove
+Heme, delete those and this folder.
+
+### Every other way
+
+| Where | How to get it today | Then |
+| --- | --- | --- |
+| A browser on a phone or a computer | from a computer where `./heme` runs: `~/.heme/hub.log` names its address for other devices, such as `http://192.168.1.20:7777/`. Or the file `out/heme.html` (15 MB) | open the address, or the file from the disk. Chrome, Firefox and Safari ([what each can do](docs/BROWSERS.md)); a file doesn't open on an iPhone |
+| Linux terminal alone | `out/heme-linux-x64` from the build above (also `arm64`, `riscv64`; one static file each) | `out/heme-linux-x64 --ledger my.ledger`. `--updates URL` allows signed updates, which go back by themselves ([updates](docs/DESIGN.md#updates)) |
+| Windows 10 and 11 (tried on 11 and Server 2025) | `tools/build-windows.sh` after the build above, or, with a GitHub account, from the newest green run of the **windows** workflow (`heme-windows`, kept 14 days) | start `heme-windows-x64.exe` or `-arm64.exe`: one file, no installer. Windows warns about it ([more](docs/WINDOWS.md)) |
+| Android 5 and later, watches and televisions too | `tools/build-android.sh`, which needs an Android SDK and a JDK | copy `out/heme.apk` to the phone and open it ([more](docs/ANDROID.md)) |
+| iPhone, iPad, Apple Watch, Mac | a Mac with Xcode 26 and an Apple ID, a free one is enough | press Run in Xcode ([how](docs/APPLE.md)) |
+| A PC without any other system | `out/heme.img` from the build above | write it to a USB stick and start from it, or [install it](docs/INSTALL-PC.md) |
+| A PC with Linux's drivers underneath, a Raspberry Pi | `tools/build-linux.sh`, which needs about 3 GB more | write `out/heme-linux-pc.img` or `-arm64.img` to a stick; from there it installs itself on a PC's disk ([more](docs/INSTALL-LINUX.md)) |
+| As the desktop of a Linux computer, with your old programs in it | `tools/build-session.sh` | ([more](docs/SESSION.md)) |
+| Virtual machine | the build above | `python3 tools/vm.py x64 out/shots "serial=HEME desktop up" shot=desk` |
+| with a model | | `./heme --model claude` if you have Claude Code, or `--model 'COMMAND'`: any program that reads the prompt on stdin and answers on stdout, such as `ollama run NAME` |
+| with an AI of its own | | `./heme` asks at its first start; later, `companion/heme-companion setup ai` ([more](docs/COMPANION.md#the-ai)) |
+| with ears, a voice and hands | | `./heme` adds them; with another start, add `--companion companion/heme-companion` ([setup](docs/COMPANION.md)) |
+
+Heme speaks the language of the browser, the phone or the computer from its first screen, when that is English, Arabic,
+German, French or Spanish, and "in English" or "بالعربية" changes it. On Linux the clock is the computer's own time zone.
 
 Writing an image erases the whole stick.
 
