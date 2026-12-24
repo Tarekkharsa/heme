@@ -1,0 +1,642 @@
+/// The past, in words. The ledger remembers every change with who made it, when and on which device, so "undo"
+/// can say what it took back, "what changed today" and "who changed this" are answered from it, a thing that was
+/// deleted comes back by its name, and one change of a list can be taken back while the later ones stay.
+/// Nothing here shows a number of the ledger, a path or a verb: those are for the tools.
+namespace heme
+
+/// One change as a person would tell it. `kind`: 0 nothing to tell, 1 a thing was made, 2 a thing was deleted,
+/// 3 something was put on a list, 4 something was taken off, 5 one line was changed, 6 the thing changed otherwise,
+/// 7 a setting. `slot` is the list it happened in, `old` and `new` are the line before and after.
+struct PastFact { kind: u64, thing: str, name: str, what: str, day: u64, slot: str, old: WVal, new: WVal }
+
+fn past_nothing() -> PastFact { PastFact { kind: 0, thing: "", name: "", what: "", day: 0, slot: "", old: .None, new: .None } }
+
+/// What a line of a list says: its `what`, `name`, `text` or `title`, else its first words.
+fn past_item_words(v: WVal) -> str {
+    match v {
+        .Text(s) => return ask_plain(s)
+        .Rec(ps) => {
+            for key in ["what", "name", "text", "title", "word", "label"] { for p in ps { if p.name == key { if p.value is .Text(s) { if s != "" { return ask_plain(s) } } } } }
+            for p in ps { if p.value is .Text(s) { if s != "" { return ask_plain(s) } } }
+        }
+        .Num(_) => return ask_plain(w_show(v))
+        _ => {}
+    }
+    ""
+}
+
+/// The day of a line that has one, in days since 1970, or 0.
+fn past_item_day(v: WVal) -> u64 {
+    if v is .Rec(ps) { for p in ps { if p.name == "day" { if p.value is .Num(n) { if n > 0 && n / W_ONE < 100_000 { return (n / W_ONE).to_u64() } } } } }
+    0
+}
+
+/// What two versions of a thing's kept values differ in, told by the lists in them.
+fn past_state_fact(was: str, now: str) -> PastFact {
+    let out = past_nothing()
+    let .Some(a) = share_rec(was) else { return PastFact { kind: 6, ..out } }
+    let .Some(b) = share_rec(now) else { return PastFact { kind: 6, ..out } }
+    let added: Vec<WVal> = []
+    let gone: Vec<WVal> = []
+    let slot = ""
+    let other = false
+    for p in b {
+        if p.name == "#" { continue }
+        let old: WVal = if share_slot(a, p.name) is .Some(k) { a[k].value.clone() } else { .None }
+        if w_same(old, p.value) { continue }
+        if p.value is .List(ys) {
+            let xs: Vec<WVal> = if old is .List(o) { o.clone() } else { [] }
+            for y in ys { if !share_listed(xs, y) { added.push(y.clone()) } }
+            for x in xs { if !share_listed(ys, x) { gone.push(x.clone()) } }
+            if slot == "" { slot = p.name.clone() }
+        } else { other = true }
+    }
+    if added.len() == 1 && gone.len() == 0 { return PastFact { kind: 3, what: past_item_words(added[0]), day: past_item_day(added[0]), slot, new: added[0].clone(), ..out } }
+    if added.len() == 0 && gone.len() == 1 { return PastFact { kind: 4, what: past_item_words(gone[0]), day: past_item_day(gone[0]), slot, old: gone[0].clone(), ..out } }
+    if added.len() == 1 && gone.len() == 1 { return PastFact { kind: 5, what: past_item_words(added[0]), day: past_item_day(added[0]), slot, old: gone[0].clone(), new: added[0].clone(), ..out } }
+    if added.len() + gone.len() > 0 || other { PastFact { kind: 6, ..out } } else { out }
+}
+
+/// The first line of a text, which is its title.
+fn past_title(text: str) -> str {
+    let first = text[0..text.find("\n") ?? text.len()].trim()
+    ask_plain(first[0..first.floor_char_boundary(smaller(first.len(), 60))])
+}
+
+/// What one entry of the ledger did, as a person would tell it.
+fn Desk.past_fact(d: Desk, e: Entry) -> PastFact {
+    let out = past_nothing()
+    if !e.verb.moves() || is_copy(e.path) { return out }
+    let tongue = d.settle_tongue()
+    if e.path.starts_with("widgets/") {
+        let thing = e.path[8..e.path.len()].clone()
+        let src = if e.now is .Some(f) { f.text.clone() } else if e.was is .Some(f) { f.text.clone() } else { "" }
+        let kept = if file_at(d.store.files, "state/$thing") is .Some(f) { f.text.clone() } else { "" }
+        let name = title_of(thing, src, kept, tongue)
+        let kind: u64 = if e.was is .None { 1 } else if e.now is .None { 2 } else { 6 }
+        return PastFact { kind, thing, name, ..out }
+    }
+    if e.path.starts_with("state/") && !e.path.starts_with(RING_FILE) {
+        let thing = e.path[6..e.path.len()].clone()
+        let fact = past_state_fact(if e.was is .Some(f) { f.text.clone() } else { "" }, if e.now is .Some(f) { f.text.clone() } else { "" })
+        if fact.kind == 0 { return out }
+        return PastFact { thing: thing.clone(), name: d.past_name(thing), ..fact }
+    }
+    if paper_is_text(e.path) {
+        let text = if e.now is .Some(f) { f.text.clone() } else if e.was is .Some(f) { f.text.clone() } else { "" }
+        let kind: u64 = if e.was is .None { 1 } else if e.now is .None { 2 } else { 6 }
+        return PastFact { kind, thing: e.path.clone(), name: past_title(text), ..out }
+    }
+    if e.path.starts_with("glass/") || e.path.starts_with("private/") || settle_own(e.path) { return out }
+    PastFact { kind: 7, thing: e.path.clone(), ..out }
+}
+
+/// What a thing is called, also one that is gone: then the ledger still knows its last source.
+fn Desk.past_name(d: Desk, thing: str) -> str {
+    if d.has_widget(thing) { return d.shown_name(thing) }
+    let i = d.store.log.len()
+    while i > 0 {
+        i -= 1
+        if d.store.log[i].path == "widgets/$thing" { if d.store.log[i].was is .Some(f) { return title_of(thing, f.text, "", d.settle_tongue()) } }
+    }
+    title_kind(thing).replace("-", " ")
+}
+
+/// Whether an entry is one that a person could mean by "the last thing": it changed a file of theirs. What Heme
+/// keeps for itself, and what answering a reminder wrote, is passed over.
+fn past_meant(e: Entry) -> bool {
+    e.verb.moves() && !settle_own(e.path) && e.who != "heme" && e.note != PAST_RANG
+}
+
+/// The note of what a widget kept because its reminder was answered. "undo" must not bring the card back.
+const PAST_RANG: str = "rang"
+
+/// The newest action a person could mean, as the places of its first and last entry in the log. One action can
+/// be several entries, such as a widget, what it holds and its place.
+fn Desk.past_last(d: Desk) -> Option<(u64, u64)> {
+    let i = d.store.log.len()
+    while i > 0 {
+        i -= 1
+        if !past_meant(d.store.log[i]) { continue }
+        let first = i
+        while first > 0 && same_action(d.store.log[first - 1], d.store.log[i]) { first -= 1 }
+        return .Some((first, i))
+    }
+    .None
+}
+
+/// The entry of an action that tells most: a thing made or deleted before a line of a list, before anything else.
+fn Desk.past_telling(d: Desk, first: u64, last: u64) -> PastFact {
+    let best = past_nothing()
+    let rank: u64 = 0
+    for k in first..last + 1 {
+        if k >= d.store.log.len() { break }
+        let f = d.past_fact(d.store.log[k])
+        let r: u64 = match f.kind { 1 | 2 => if f.thing.starts_with("notes/") { 6 } else { 7 }, 3 | 4 | 5 => 5, 6 => if f.thing.starts_with("notes/") { 4 } else { 3 }, 7 => 1, _ => 0 }
+        if r > rank {
+            rank = r
+            best = f
+        }
+    }
+    best
+}
+
+/// Who made a change, in words: the person here, the person on another of their devices, or somebody they share with.
+fn Desk.past_who(d: Desk, who: str) -> str {
+    if who == "you" || who == "agent" || d.has_widget(who) || who == d.link.shown() || who == d.link.name { return d.word("past.you") }
+    if who == "heme" || who == "card" { return "Heme" }
+    if who == "share" { return d.word("past.other") }
+    if d.peer_named(who) is .Some(_) || d.link.in_circle() && who.contains("-") { return d.word_with("past.you.on", "name", ask_plain(who)) }
+    // A widget that is gone wrote under its own name: that was the person too.
+    for e in d.store.log { if e.path == "widgets/$who" { return d.word("past.you") } }
+    ask_plain(who)
+}
+
+fn past_fill(line: str, who: str, f: PastFact) -> str { line.replace("{who}", who).replace("{what}", clipped(f.what, 60)).replace("{name}", f.name) }
+
+/// "You put “bread” on Shopping": one action in a sentence, or "" when there is nothing to tell.
+fn Desk.past_line(d: Desk, first: u64, last: u64) -> str {
+    if last >= d.store.log.len() { return "" }
+    let e = d.store.log[last]
+    let who = d.past_who(e.who)
+    if e.verb == .Rewind && (e.note.starts_with("undo #") || e.note.starts_with("back to #") || e.note.starts_with("take back")) { return d.word("past.undid").replace("{who}", who) }
+    let f = d.past_telling(first, last)
+    let key = match f.kind { 1 => "past.made", 2 => "past.removed", 3 => "past.added", 4 => "past.took", 5 => "past.changed", 6 => "past.touched", 7 => "past.setting", _ => "" }
+    if key == "" || f.kind != 7 && f.name == "" { return "" }
+    past_fill(d.word(key), who, f)
+}
+
+/// What taking an action back did, said from the other side: "“Dentist” is back: Thursday, 24 December."
+fn Desk.past_undone(d: Desk, first: u64, last: u64) -> str {
+    let f = d.past_telling(first, last)
+    let key = match f.kind {
+        1 => "undo.made", 2 => "undo.removed", 3 => "undo.added"
+        4 => if f.day > 0 { "undo.took.day" } else { "undo.took" }
+        5 => "undo.changed", 6 => "undo.touched", _ => "plain.undone"
+    }
+    if f.kind is 1 | 2 | 3 | 4 | 5 | 6 && f.name == "" { return d.word("plain.undone") }
+    past_fill(d.word(key), "", f).replace("{day}", if f.day > 0 { d.date_words(f.day, true) } else { "" })
+}
+
+/// The number that an entry of the log has in the ledger.
+fn Desk.past_number(d: Desk, at: u64) -> u64 { d.store.first() + at + 1 }
+
+/// Every sentence is told here before it is answered, so that "undo" knows whether the last one changed anything.
+fn Desk.past_said(mut d: Desk, line: str) {
+    if d.plain(line) == .Undo || line == "undo" { return }
+    d.glass.said_from = d.store.count()
+    d.glass.said_last = clipped(ask_plain(line), 50)
+    d.glass.undo_at = 0
+}
+
+/// Takes the last thing back and says what that was. When the last sentence changed nothing, the change before it
+/// is older than what the person has in mind: Heme says which one it is and takes it back at a second "undo" or
+/// one press, never silently.
+pub fn Desk.past_undo(mut d: Desk) {
+    let .Some((first, last)) = d.past_last() else {
+        d.say(d.settle_word("plain.nothing"))
+        return
+    }
+    let count = d.store.count()
+    if d.past_number(last) <= d.glass.said_from && d.glass.undo_at != count && d.glass.said_last != "" {
+        d.glass.undo_at = count
+        let change = d.past_line(first, last)
+        if change != "" {
+            d.glass.answer = [Line { text: d.word("undo.ask").replace("{said}", d.glass.said_last).replace("{change}", change).replace("{when}", d.past_when(d.store.log[last].at)), tone: 0 }]
+            d.offer([NextUp { say: d.label("take that back"), line: "undo", does: .Line }], "")
+            return
+        }
+    }
+    d.glass.undo_at = 0
+    let words = d.past_undone(first, last)
+    d.past_revert(first, last, "undo #${d.past_number(last)}")
+    d.say(words)
+    d.toast_until = d.now + 3000 + words.len() * 50
+}
+
+/// Puts back what stood before the entries `first..=last`, newest first, as one action that can be undone itself.
+fn Desk.past_revert(mut d: Desk, first: u64, last: u64, note: str) {
+    let t = d.time()
+    let k = last + 1
+    while k > first {
+        k -= 1
+        let was = d.store.log[k].was.clone()
+        let path = d.store.log[k].path.clone()
+        d.store.record(t, "you", .Rewind, path, move was, note)
+    }
+    d.sync()
+}
+
+// When
+
+/// A moment as it is told: "07:03" today, "yesterday 18:02", "Monday 18:02", "3 March 18:02". `at` is by the
+/// clock on the wall, as the ledger keeps it.
+fn Desk.past_when(d: Desk, at: u64) -> str {
+    let t = w_date(w_seconds(at), 0)
+    let mm = "${if t.minute < 10 { "0" } else { "" }}${t.minute}"
+    let time = if d.settle.comfort.clock != 12 { "${t.hour}:$mm" } else { "${if t.hour % 12 == 0 { 12 } else { t.hour % 12 }}:$mm ${if t.hour < 12 { "AM" } else { "PM" }}" }
+    let day = at / RING_DAY
+    let today = d.time() / RING_DAY
+    if day >= today { return time }
+    if day + 1 == today { return "${d.settle_word("ring.yesterday")} $time" }
+    if day + 7 > today { return "${d.settle_word("ring.day.${(day + 4) % 7}")} $time" }
+    "${d.date_words(day, false)} $time"
+}
+
+/// A moment that was asked for, as it is told: the end of a day is that day, "yesterday" or "Monday".
+fn Desk.past_asked(d: Desk, moment: u64) -> str {
+    if moment % RING_DAY != RING_DAY - 1 { return d.past_when(moment) }
+    let day = moment / RING_DAY
+    let today = d.time() / RING_DAY
+    // That word is kept with the comma that stands before a time.
+    if day + 1 == today { d.settle_word("ring.yesterday").replace(",", "").replace("،", "") } else if day + 7 > today { d.settle_word("ring.day.${(day + 4) % 7}") } else { d.date_words(day, false) }
+}
+
+/// Ways to name a moment before now, folded, in the five languages. `#` is a number.
+const PAST_WHENS: str = "yesterday;yesterday|gestern|hier|ayer|امس|البارحه
+morning;this morning|heute morgen|heute fruh|ce matin|esta manana|هذا الصباح|الصباح
+week;last week|a week ago|letzte woche|vor einer woche|la semaine derniere|il y a une semaine|la semana pasada|hace una semana|الاسبوع الماضي|قبل اسبوع
+hour;an hour ago|one hour ago|vor einer stunde|il y a une heure|hace una hora|قبل ساعه
+hours;# hours ago|vor # stunden|il y a # heures|hace # horas|قبل # ساعات
+minutes;# minutes ago|vor # minuten|il y a # minutes|hace # minutos|قبل # دقائق|قبل # دقيقه
+days;# days ago|vor # tagen|il y a # jours|hace # dias|قبل # ايام
+before;the day before yesterday|vorgestern|avant-hier|anteayer|اول امس"
+
+/// The moment that words name, by the clock on the wall, or 0: "yesterday" is how things stood when that day
+/// ended, "this morning" how they stood when this one began.
+fn Desk.past_moment(d: Desk, words: str) -> u64 {
+    let said = std.text.join(said_words(words), " ")
+    let now = d.time()
+    let midnight = now / RING_DAY * RING_DAY
+    for row in PAST_WHENS.split("\n") {
+        let f = row.split(";")
+        if f.len() != 2 { continue }
+        for way in f[1].split("|") {
+            let n: u64 = 0
+            let fits = false
+            if way.contains("#") {
+                let a = way.split(" ")
+                let b = said.split(" ")
+                if a.len() == b.len() {
+                    fits = true
+                    for k in 0..a.len() { if a[k] == "#" { n = std.num.parse_u64(b[k]) ?? 0 } else if a[k] != b[k] { fits = false } }
+                    if n == 0 || n > 10_000 { fits = false }
+                }
+            } else { fits = std.text.join(said_words(way), " ") == said }
+            if !fits { continue }
+            return match f[0] {
+                "yesterday" => less(midnight, 1), "morning" => midnight, "week" => less(now, 7 * RING_DAY), "hour" => less(now, 3_600_000)
+                "hours" => less(now, n * 3_600_000), "minutes" => less(now, n * 60_000), "days" => less(now, n * RING_DAY), _ => less(midnight, RING_DAY + 1)
+            }
+        }
+    }
+    0
+}
+
+/// How many entries the ledger had at a moment: the number of the last one made by then.
+fn Desk.past_count_at(d: Desk, moment: u64) -> u64 {
+    let i = d.store.log.len()
+    while i > 0 && d.store.log[i - 1].at > moment { i -= 1 }
+    d.store.first() + i
+}
+
+// Asking
+
+/// A sentence about the past, or one of the buttons under such an answer. True when it was one.
+pub fn Desk.past_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 160 { return false }
+    // The buttons under an answer. They hold a number of the ledger, which nobody has to see.
+    for (head, what) in [("take back change ", 1u64), ("go back to moment ", 2), ("bring back the version ", 3)] {
+        if !line.starts_with(head) { continue }
+        let n = std.num.parse_u64(line[head.len()..line.len()].trim().split(" ")[0]) ?? 0
+        if n == 0 { return false }
+        if what == 1 { d.past_take_back(n) } else if what == 2 { d.past_rewind(n) } else { d.past_version(n, line[head.len()..line.len()].trim()) }
+        return true
+    }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    if said_is(w, "past.today") {
+        d.past_changes(0)
+        return true
+    }
+    if said_is(w, "past.yesterday") {
+        d.past_changes(1)
+        return true
+    }
+    for got in said_fits(w, "past.asit") {
+        if got.len() != 2 { continue }
+        let moment = d.past_moment(got[1])
+        if moment == 0 { continue }
+        if d.past_as_it_was(got[0], moment) { return true }
+    }
+    for got in said_fits(w, "past.rewind") {
+        let moment = d.past_moment(got[0])
+        if moment == 0 { continue }
+        d.past_rewind_ask(moment)
+        return true
+    }
+    for got in said_fits(w, "past.who") {
+        let thing = d.past_thing(got[0])
+        if thing == "" { continue }
+        d.past_story(thing)
+        return true
+    }
+    if said_is(w, "past.who.this") {
+        let thing = if d.glass.focus != "" && d.has_widget(d.glass.focus) { d.glass.focus.clone() } else if d.over == .Paper { d.paper.path.clone() } else { d.about() }
+        if thing == "" {
+            d.glass.answer = [Line { text: d.word("past.which"), tone: 0 }]
+            return true
+        }
+        d.past_story(thing)
+        return true
+    }
+    // A thing that is there is shown by the usual words. Only what is gone is brought back from the past.
+    for got in said_fits(w, "past.back") { if d.plain_thing(got[0]) == "" && d.past_bring_back(got[0]) { return true } }
+    false
+}
+
+/// The widget or the text that words name: one that is there.
+fn Desk.past_thing(d: Desk, words: str) -> str {
+    let name = d.plain_thing(words)
+    if name != "" { return name }
+    let w = tongue_words(words)
+    let kind = ""
+    for k in 0..w.len() { if paper_kind(w, k).0 != "" { kind = paper_kind(w, k).0 } }
+    d.paper_find(w, kind)
+}
+
+/// The name a person sees for a widget or a text.
+fn Desk.past_shown(d: Desk, thing: str) -> str { if paper_is_text(thing) { d.paper_title(thing) } else { d.past_name(thing) } }
+
+/// The files that are a thing: a text is one, a widget is its source and what it holds.
+fn past_paths(thing: str) -> Vec<str> { if paper_is_text(thing) { [thing.clone()] } else { ["widgets/$thing", "state/$thing"] } }
+
+/// The actions of the ledger as places in the log, newest first: those of one thing, or all with "".
+fn Desk.past_actions(d: Desk, thing: str, most: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let paths = if thing == "" { [] } else { past_paths(thing) }
+    let i = d.store.log.len()
+    while i > 0 && out.len() < most {
+        i -= 1
+        if !past_meant(d.store.log[i]) { continue }
+        let first = i
+        while first > 0 && same_action(d.store.log[first - 1], d.store.log[i]) { first -= 1 }
+        let about = thing == ""
+        for k in first..i + 1 { if paths.contains(d.store.log[k].path) { about = true } }
+        if about && d.past_line(first, i) != "" { out.push((first, i)) }
+        i = first
+    }
+    out
+}
+
+/// "What changed today": each change in a sentence with its time, the newest first.
+fn Desk.past_changes(mut d: Desk, days_ago: u64) {
+    let midnight = d.time() / RING_DAY * RING_DAY
+    let from_ = less(midnight, days_ago * RING_DAY)
+    let to = if days_ago == 0 { std.u64.MAX } else { from_ + RING_DAY }
+    let rows: Vec<Line> = []
+    let more: u64 = 0
+    for (first, last) in d.past_actions("", 400) {
+        let at = d.store.log[last].at
+        if at < from_ { break }
+        if at >= to { continue }
+        if rows.len() >= 8 {
+            more += 1
+            continue
+        }
+        rows.push(Line { text: "${d.past_when(at).replace("${d.settle_word("ring.yesterday")} ", "")}  ${d.past_line(first, last)}", tone: 0 })
+    }
+    let day = if days_ago == 0 { "today" } else { "yesterday" }
+    if rows.len() == 0 {
+        d.glass.answer = [Line { text: d.word("past.none.$day"), tone: 0 }]
+        return
+    }
+    let out: Vec<Line> = [Line { text: d.word("past.head.$day"), tone: 1 }]
+    for r in rows { out.push(r.clone()) }
+    if more > 0 { out.push(Line { text: d.word("past.more").replace("{n}", "$more"), tone: 1 }) }
+    d.glass.answer = move out
+    d.offer([NextUp { say: d.label("undo"), line: "undo", does: .Line }, NextUp { say: d.label("go back in time"), line: "go back in time", does: .Line }], "")
+}
+
+/// The story of one thing: its last changes with who made them and when, and a button for each to take it back.
+fn Desk.past_story(mut d: Desk, thing: str) {
+    let name = d.past_shown(thing)
+    let acts = d.past_actions(thing, 4)
+    if acts.len() == 0 {
+        d.glass.answer = [Line { text: d.word_with("past.story.none", "name", name), tone: 0 }]
+        return
+    }
+    let out: Vec<Line> = [Line { text: d.word_with("past.story", "name", name), tone: 1 }]
+    let next: Vec<NextUp> = []
+    for k in 0..acts.len() {
+        let (first, last) = acts[k]
+        out.push(Line { text: "${k + 1}. ${d.past_when(d.store.log[last].at)}  ${d.past_line(first, last)}", tone: 0 })
+        next.push(NextUp { say: d.word("past.take").replace("{n}", "${k + 1}"), line: "take back change ${d.past_number(last)}", does: .Line })
+    }
+    d.glass.answer = move out
+    d.offer(move next, "")
+}
+
+/// Writes what a thing holds, as the person's own change.
+fn Desk.past_keep(mut d: Desk, thing: str, ps: Vec<WPair>, note: str) {
+    let foreign = if file_at(d.store.files, "state/$thing") is .Some(f) { f.foreign } else { false }
+    d.store.record(d.time(), "you", .Write, "state/$thing", .Some(File { path: "state/$thing", text: share_state_text(ps), foreign }), note)
+    d.sync()
+}
+
+/// Takes one change back and leaves what came after it: a line that was put on a list goes, one that was taken off
+/// comes back, one that was changed is as before. Anybody's change, since the list is the person's own copy.
+fn Desk.past_take_back(mut d: Desk, n: u64) {
+    if n <= d.store.first() || n > d.store.count() { return }
+    let last = n - d.store.first() - 1
+    if !past_meant(d.store.log[last]) { return }
+    let first = last
+    while first > 0 && same_action(d.store.log[first - 1], d.store.log[last]) { first -= 1 }
+    let f = d.past_telling(first, last)
+    let note = "take back #$n"
+    let done = d.past_undone(first, last)
+    if f.kind is 3 | 4 | 5 && d.has_widget(f.thing) {
+        let text = if file_at(d.store.files, "state/${f.thing}") is .Some(x) { x.text.clone() } else { "" }
+        let .Some(ps) = share_rec(text) else { return }
+        let .Some(k) = share_slot(ps, f.slot) else { return }
+        let items: Vec<WVal> = if ps[k].value is .List(xs) { xs.clone() } else { [] }
+        let kept: Vec<WVal> = []
+        // What was put on goes, and what was changed is the old line again where the new one stands.
+        for x in items {
+            if f.kind is 3 | 5 && w_same(x, f.new) {
+                if f.kind == 5 { kept.push(f.old.clone()) }
+                continue
+            }
+            kept.push(x.clone())
+        }
+        if f.kind == 4 && !share_listed(items, f.old) && kept.len() < W_LIST { kept.push(f.old.clone()) }
+        if kept.len() == items.len() && f.kind != 5 || f.kind == 5 && !share_listed(items, f.new) {
+            d.glass.answer = [Line { text: d.word_with("past.later", "name", f.name), tone: 0 }]
+            return
+        }
+        ps[k] = WPair { name: f.slot.clone(), value: .List(move kept) }
+        d.past_keep(f.thing, ps, note)
+        d.glass.answer = [Line { text: done, tone: 0 }]
+        d.offer([NextUp { say: d.label("undo"), line: "undo", does: .Line }], "")
+        return
+    }
+    // Anything else goes back whole, and only while nothing came after it.
+    for k in first..last + 1 {
+        let e = d.store.log[k]
+        if file_at(d.store.files, e.path) != e.now {
+            d.glass.answer = [Line { text: d.word_with("past.later", "name", if f.name != "" { f.name.clone() } else { d.word("past.it") }), tone: 0 }]
+            return
+        }
+    }
+    d.past_revert(first, last, note)
+    d.glass.answer = [Line { text: done, tone: 0 }]
+    d.offer([NextUp { say: d.label("undo"), line: "undo", does: .Line }], "")
+}
+
+/// The ways words can name a thing, as the things that are there are found by (`thing_called`): all the words, the
+/// words without "list" and its kin, and what another language's words are in English.
+fn past_keys(words: str) -> Vec<Vec<str>> {
+    let small = said_row("small")
+    let lists = said_row("list")
+    let w = said_words(words)
+    let out: Vec<Vec<str>> = [thing_key(w, small, ""), thing_key(w, small, lists)]
+    let english = tongue_english(words)
+    if english != "" { out.push(thing_key(said_words(english), small, lists)) }
+    out
+}
+
+/// Whether one of those ways names it: each word is one of the name's, or begins like one.
+fn past_names(name: str, keys: Vec<Vec<str>>) -> bool {
+    let have = said_words(name)
+    for key in keys {
+        if key.len() == 0 || key.len() > 6 { continue }
+        if key.all({ k => have.any({ h => h == k || h.len() > 3 && k.len() > 3 && (h.starts_with(k) || k.starts_with(h)) }) }) { return true }
+    }
+    false
+}
+
+/// "Bring back the dentist": the newest thing or line by that name that is gone comes back. True when one was found.
+fn Desk.past_bring_back(mut d: Desk, words: str) -> bool {
+    if words.len() > 80 { return false }
+    let key = past_keys(words)
+    let i = d.store.log.len()
+    while i > 0 {
+        i -= 1
+        if !past_meant(d.store.log[i]) { continue }
+        let first = i
+        while first > 0 && same_action(d.store.log[first - 1], d.store.log[i]) { first -= 1 }
+        let f = d.past_telling(first, i)
+        // A thing that was deleted and isn't there again.
+        if f.kind == 2 && (past_names(f.name, key) || past_names(title_kind(f.thing).replace("-", " "), key)) && file_at(d.store.files, if paper_is_text(f.thing) { f.thing.clone() } else { "widgets/${f.thing}" }) is .None {
+            let done = d.past_undone(first, i)
+            d.past_revert(first, i, "take back #${d.past_number(i)}")
+            if !paper_is_text(f.thing) { d.show_on(f.thing) }
+            d.glass.answer = [Line { text: done, tone: 0 }]
+            d.offer([NextUp { say: d.label("undo"), line: "undo", does: .Line }], "")
+            return true
+        }
+        // A line that was taken off a list that is still there.
+        if f.kind == 4 && past_names(f.what, key) && d.has_widget(f.thing) {
+            d.past_take_back(d.past_number(i))
+            return true
+        }
+        i = first
+    }
+    false
+}
+
+/// "Show me my essay as it was yesterday": the thing as the ledger had it then, in words, with one press to
+/// have it like that again. False when the words name nothing that is there.
+fn Desk.past_as_it_was(mut d: Desk, words: str, moment: u64) -> bool {
+    let thing = d.past_thing(words)
+    if thing == "" { return false }
+    let name = d.past_shown(thing)
+    let n = d.past_count_at(moment)
+    let then = d.store.tree_at(n)
+    let path = if paper_is_text(thing) { thing.clone() } else { "state/$thing" }
+    let now = if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" }
+    let when = d.past_asked(moment)
+    let there = file_at(then, if paper_is_text(thing) { thing.clone() } else { "widgets/$thing" }) is .Some(_)
+    if !there {
+        d.glass.answer = [Line { text: d.word("past.was.not").replace("{name}", name).replace("{when}", d.past_asked(moment)), tone: 0 }]
+        return true
+    }
+    let was = if file_at(then, path) is .Some(f) { f.text.clone() } else { "" }
+    if was == now {
+        d.glass.answer = [Line { text: d.word("past.was.same").replace("{name}", name).replace("{when}", when), tone: 0 }]
+        return true
+    }
+    let out: Vec<Line> = [Line { text: d.word("past.was").replace("{name}", name).replace("{when}", when), tone: 1 }]
+    if paper_is_text(thing) {
+        for l in was.split("\n") {
+            if out.len() > 10 { break }
+            // Its first line is its name, which was just said.
+            if l.trim() != "" && ask_plain(l.trim()) != name { out.push(Line { text: clipped(ask_plain(l), 200), tone: 0 }) }
+        }
+    } else if share_rec(was) is .Some(ps) {
+        for p in ps { if p.name != "#" { if p.value is .List(xs) { for x in xs {
+            let s = past_item_words(x)
+            let day = past_item_day(x)
+            if s != "" && out.len() <= 10 { out.push(Line { text: if day > 0 { "$s · ${d.date_words(day, true)}" } else { s }, tone: 0 }) }
+        } } } }
+    }
+    d.glass.answer = move out
+    d.offer([NextUp { say: d.label("have it like this again"), line: "bring back the version $n $thing", does: .Line }], "")
+    true
+}
+
+/// One thing as it was after entry `n`, again. The rest stays as it is.
+fn Desk.past_version(mut d: Desk, n: u64, rest: str) {
+    let parts = rest.split(" ")
+    if parts.len() != 2 || n < d.store.first() || n > d.store.count() { return }
+    let thing = parts[1].clone()
+    if !(paper_is_text(thing) && clean_path(thing) || d.has_widget(thing)) { return }
+    let then = d.store.tree_at(n)
+    let t = d.time()
+    for path in past_paths(thing) {
+        let was = file_at(then, path)
+        if was != file_at(d.store.files, path) { d.store.record(t, "you", .Rewind, path, move was, "take back to #$n") }
+    }
+    d.sync()
+    d.glass.answer = [Line { text: d.word_with("undo.touched", "name", d.past_shown(thing)), tone: 0 }]
+    d.offer([NextUp { say: d.label("undo"), line: "undo", does: .Line }], "")
+}
+
+/// "Rewind to yesterday" asks first: it says how much that takes back, and one press does it.
+fn Desk.past_rewind_ask(mut d: Desk, moment: u64) {
+    let n = d.past_count_at(moment)
+    let acts: u64 = 0
+    let newest = ""
+    for (first, last) in d.past_actions("", 400) {
+        if d.past_number(last) <= n { break }
+        acts += 1
+        if newest == "" { newest = d.past_line(first, last) }
+    }
+    if acts == 0 {
+        d.glass.answer = [Line { text: d.word_with("past.rewind.none", "when", d.past_asked(moment)), tone: 0 }]
+        return
+    }
+    let far = n <= d.store.first() && d.store.first() > 0
+    let text = d.word("past.rewind.ask").replace("{when}", d.past_asked(moment)).replace("{n}", "$acts").replace("{change}", newest)
+    d.glass.answer = [Line { text: if far { "${d.word("past.far")} $text" } else { text }, tone: 0 }]
+    d.offer([NextUp { say: d.label("yes, go back"), line: "go back to moment ${larger(n, d.store.first())}", does: .Line }], "")
+}
+
+/// Everything as it was after entry `n`. It adds entries, so "undo" brings today back.
+fn Desk.past_rewind(mut d: Desk, n: u64) {
+    if n < d.store.first() || n > d.store.count() || d.only_here() { return }
+    let then = d.store.tree_at(n)
+    let t = d.time()
+    // The moment is told by the last change that stays.
+    let at: u64 = if n > d.store.first() && n - d.store.first() <= d.store.log.len() { d.store.log[n - d.store.first() - 1].at } else { 0 }
+    let changed: u64 = 0
+    for c in diff_trees(d.store.files, then) {
+        // What Heme keeps for itself and what only this device knows stays as it is.
+        if settle_own(c.path) || c.path.starts_with("private/") || c.path.starts_with("system/") { continue }
+        d.store.record(t, "you", .Rewind, c.path, c.now.clone(), "back to #$n")
+        changed += 1
+    }
+    d.sync()
+    d.glass.answer = [Line { text: if changed == 0 { d.word_with("past.rewind.none", "when", d.past_when(at)) } else { d.word_with("past.rewind.done", "when", d.past_when(at)) }, tone: 0 }]
+    if changed > 0 { d.offer([NextUp { say: d.label("undo"), line: "undo", does: .Line }], "") }
+}

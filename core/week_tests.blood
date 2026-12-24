@@ -215,3 +215,176 @@ test "week: a language that the person chose stays, and another one is offered o
     assert wk_press(mut p, "Français")
     assert p.settle_tongue() == "fr"
 }
+
+/// What the calendar holds, written as a press on it would.
+priv fn wk_cal(mut d: Desk, items: str, who: str) {
+    let was = wk_file(d, "state/calendar")
+    let head = was[0..was.find("\"items\"") ?? 0]
+    let tail = was[was.find("\"picked\"") ?? was.len()..was.len()]
+    d.store.record(d.time(), who, .Write, "state/calendar", .Some(File { path: "state/calendar", text: "$head\"items\": [$items],\n$tail", foreign: false }), "")
+    d.sync()
+    let _ = d.tick(d.now + 200)
+}
+
+test "week: undo says what it took back, leaves an answered reminder alone and asks before it takes an older change" {
+    let d = wk_desk(100, 32, "Linux test")
+    wk_list(mut d)
+    // What was kept at once says so, and there was never a draft to forget.
+    assert d.glass.draft is .None && wk_file(d, "widgets/shopping") != ""
+    let said = wk_say(mut d, "undo")
+    assert said.contains("honey") && said.contains("Shopping") && !said.contains("as it was before")
+    assert !wk_file(d, "state/shopping").contains("honey") && wk_file(d, "state/shopping").contains("milk")
+    // An appointment that was deleted comes back with its day.
+    let _ = wk_say(mut d, "the dentist on thursday at 10")
+    let _ = wk_say(mut d, "lunch with mona on friday at 13")
+    wk_cal(mut d, "{\"what\":\"Lunch with mona\",\"day\":20812,\"time\":780}", "calendar")
+    assert !wk_file(d, "state/calendar").contains("Dentist")
+    said = wk_say(mut d, "undo")
+    assert said.contains("Dentist") && said.contains("Thursday") && wk_file(d, "state/calendar").contains("Dentist")
+    // A sentence that did nothing is not what "undo" is about, and the change before it is older than the person has
+    // in mind: Heme names it and asks.
+    let _ = wk_say(mut d, "remind me to take my tablets in 5 minutes")
+    assert wk_file(d, "state/reminder").contains("tablets")
+    let _ = wk_say(mut d, "what is the capital of flibber")
+    said = wk_say(mut d, "undo")
+    assert said.contains("what is the capital of flibber") && said.contains("Take my tablets") && said.contains("?")
+    assert wk_file(d, "state/reminder").contains("tablets")
+    assert d.glass.next_up.all.any({ n => n.line == "undo" })
+    // Anything else said lets go of the question, and the reminder stays.
+    let _ = wk_say(mut d, "what time is it")
+    assert wk_file(d, "state/reminder").contains("tablets")
+    said = wk_say(mut d, "undo")
+    assert said.contains("?") && wk_file(d, "state/reminder").contains("tablets")
+    // The second "undo" is the answer.
+    said = wk_say(mut d, "undo")
+    assert said.contains("Take my tablets") && wk_file(d, "widgets/reminder") == ""
+    // In Arabic the same, in Arabic.
+    let _ = wk_say(mut d, "عربي")
+    let _ = wk_say(mut d, "add bread to my shopping list")
+    said = wk_say(mut d, "تراجع")
+    assert said.contains("bread") && said.contains("أُزيل") && !wk_file(d, "state/shopping").contains("bread")
+}
+
+test "week: undo after a reminder was answered does not bring its card back" {
+    let d = wk_rings("Linux test", 100, 30)
+    let _ = wk_say(mut d, "add milk to my shopping list")
+    d.rg_set("[{\"what\": \"Tablets\", \"at\": ${rg_sec(60)}}]")
+    let _ = d.rg_until(61_000)
+    assert d.ring_up()
+    let _ = wk_say(mut d, "done")
+    assert !d.ring_up()
+    let said = wk_say(mut d, "undo")
+    let _ = d.tick(d.now + 2000)
+    assert !d.ring_up()
+    assert !said.contains("as it was before")
+}
+
+priv fn wk_button(mut d: Desk, say: str) -> bool {
+    let hit = ""
+    for n in d.glass.next_up.all { if n.say == say { hit = n.line.clone() } }
+    if hit == "" { return false }
+    let _ = wk_say(mut d, hit)
+    true
+}
+
+test "week: what changed and who changed it are told from the ledger, and one change is taken back, also another person's" {
+    let d = wk_desk(100, 32, "Linux test")
+    wk_list(mut d)
+    // Somebody the list is shared with put bread on it.
+    let was = wk_file(d, "state/shopping")
+    let honey = "{\"name\":\"honey\",\"done\":false}"
+    d.store.record(d.time(), "share", .Write, "state/shopping", .Some(File { path: "state/shopping", text: was.replace(honey, "$honey,{\"name\":\"bread\",\"done\":false}"), foreign: true }), "")
+    d.sync()
+    let _ = wk_say(mut d, "add eggs")
+    let said = wk_say(mut d, "what changed today")
+    for want in ["You put “eggs” on Shopping", "Somebody you share with put “bread” on Shopping", "You put “milk” on Shopping", "You made Shopping", "7:00"] { assert said.contains(want) }
+    // Nothing of the engine room is in it.
+    for no in ["state/", "widgets/", "#", "Write", "Merge", "agent"] { assert !said.contains(no) }
+    said = wk_say(mut d, "who changed the shopping list")
+    assert said.contains("1. 7:00  You put “eggs” on Shopping") && said.contains("2. 7:00  Somebody you share with put “bread” on Shopping")
+    // The other person's change goes, and what came after it stays.
+    assert wk_button(mut d, "take back 2")
+    assert wk_said(d).contains("bread") && wk_said(d).contains("Shopping")
+    let now = wk_file(d, "state/shopping")
+    assert !now.contains("bread") && now.contains("eggs") && now.contains("honey") && now.contains("milk")
+    // "Undo" takes that back in turn.
+    let _ = wk_say(mut d, "undo")
+    assert wk_file(d, "state/shopping").contains("bread")
+    // "This" is what was pressed last.
+    assert wk_press(mut d, "milk")
+    said = wk_say(mut d, "who changed this")
+    assert said.contains("Shopping") && said.contains("bread")
+    // Spoken, it is answered in the same words.
+    d.remote = true
+    d.submit("what changed today")
+    d.remote = false
+    assert d.wish_told().contains("You put “eggs” on Shopping")
+    // In the other languages too.
+    for (tongue, asks, want) in [("deutsch", "was hat sich heute geändert", "„eggs“ kam auf"), ("français", "qu'est-ce qui a changé aujourd'hui ?", "« eggs » ajouté à"), ("español", "¿qué cambió hoy?", "«eggs» se añadió a"), ("عربي", "ماذا تغيّر اليوم؟", "أُضيف «eggs»")] {
+        let _ = wk_say(mut d, tongue)
+        assert wk_say(mut d, asks).contains(want)
+    }
+}
+
+test "week: what is gone comes back by its name" {
+    let d = wk_desk(100, 32, "Linux test")
+    let _ = wk_say(mut d, "the dentist on thursday at 10")
+    let _ = wk_say(mut d, "lunch with mona on friday at 13")
+    wk_cal(mut d, "{\"what\":\"Lunch with mona\",\"day\":20812,\"time\":780}", "calendar")
+    let _ = wk_say(mut d, "a timer for 5 minutes")
+    let said = wk_say(mut d, "bring back the dentist")
+    assert said.contains("Dentist") && said.contains("Thursday")
+    let now = wk_file(d, "state/calendar")
+    assert now.contains("Dentist") && now.contains("Lunch with mona")
+    // A whole thing that was deleted too.
+    wk_list(mut d)
+    let _ = wk_say(mut d, "delete my shopping list")
+    assert wk_file(d, "widgets/shopping") == ""
+    let _ = wk_say(mut d, "what time is it")
+    said = wk_say(mut d, "bring back my shopping list")
+    assert said.contains("Shopping") && wk_file(d, "widgets/shopping") != "" && wk_file(d, "state/shopping").contains("honey")
+    // What was never there is not made up.
+    assert !wk_say(mut d, "bring back the plumber").contains("is back")
+}
+
+test "week: a text and a list are shown as they were yesterday, and going back a day asks first" {
+    let d = wk_desk(100, 32, "Linux test")
+    wk_list(mut d)
+    let _ = wk_say(mut d, "write an essay about bees")
+    for c in "Bees make honey.".chars() { d.key(c, 0) }
+    let _ = d.tick(d.now + 5000)
+    d.key(ESC, 0)
+    let _ = d.tick(d.now + 90_000_000)
+    let _ = wk_say(mut d, "open my essay")
+    for c in " They also sting.".chars() { d.key(c, 0) }
+    let _ = d.tick(d.now + 5000)
+    d.key(ESC, 0)
+    let _ = wk_say(mut d, "add eggs to my shopping list")
+    let said = wk_say(mut d, "show me my essay as it was yesterday")
+    assert said.contains("yesterday") && said.contains("Bees make honey.") && !said.contains("sting")
+    said = wk_say(mut d, "show me my shopping list as it was yesterday")
+    assert said.contains("milk") && said.contains("honey") && !said.contains("eggs")
+    // One press has the list like that again, and nothing else.
+    assert wk_button(mut d, "have it like this again")
+    assert !wk_file(d, "state/shopping").contains("eggs")
+    let _ = wk_say(mut d, "undo")
+    assert wk_file(d, "state/shopping").contains("eggs")
+    said = wk_say(mut d, "what changed yesterday")
+    assert said.contains("You put “milk” on Shopping") && !said.contains("eggs")
+    // Everything at once is asked first, with how much that is.
+    said = wk_say(mut d, "rewind to yesterday")
+    assert said.contains("yesterday") && said.contains("changes") && said.contains("?") == false
+    assert wk_file(d, "state/shopping").contains("eggs")
+    assert wk_button(mut d, "yes, go back")
+    assert !wk_file(d, "state/shopping").contains("eggs")
+    let essay = ""
+    for f in d.store.files { if f.path.starts_with("notes/") { essay = f.text.clone() } }
+    assert essay.contains("Bees make honey.") && !essay.contains("sting")
+    // And today comes back.
+    let _ = wk_say(mut d, "undo")
+    assert wk_file(d, "state/shopping").contains("eggs")
+    for (tongue, asks, want) in [("deutsch", "zeig mir meine einkaufsliste wie sie gestern war", "gestern"), ("français", "reviens à hier", "hier"), ("español", "vuelve a ayer", "ayer"), ("عربي", "ارجع إلى أمس", "أمس")] {
+        let _ = wk_say(mut d, tongue)
+        assert wk_say(mut d, asks).contains(want)
+    }
+}
