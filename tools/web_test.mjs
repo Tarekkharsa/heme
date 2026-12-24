@@ -131,7 +131,7 @@ async function shared() {
   const text = async p => (await p.js('heme.text()')) ?? '', shows = (p, ...s) => until(async () => { const t = await text(p); return s.every(x => t.includes(x)) }, 10000)
   const tom = await openPage(await context(), home), anna = await openPage(await context(), home)
   await tom.type('a shopping list with milk and eggs\n'); await shows(tom, 'not kept yet'); await sleep(300); await tom.type('y'); await until(async () => !(await text(tom)).includes('not kept yet'))
-  await tom.type('share my shopping list with Anna\n'); check('sharing one thing asks first', await shows(tom, 'share shopping with Anna?', 'Nothing else of yours'), await text(tom)); await sleep(600); await tom.shot('share-ask')
+  await tom.type('share my shopping list with Anna\n'); check('it asks what the person is called', await shows(tom, 'What is your name?', 'Anna sees it'), await text(tom)); await tom.type('Tom\n'); check('sharing one thing asks first', await shows(tom, 'share shopping with Anna?', 'Nothing else of yours'), await text(tom)); await sleep(600); await tom.shot('share-ask')
   await tom.type('y'); check('and gives a link with its picture', await shows(tom, 'the link for Anna', '#share-', '▀'.repeat(20)), await text(tom)); await sleep(800); await tom.shot('share-link')
   // The link is broken over rows, with the picture beside it.
   const rows = (await text(tom)).split('\n'), at = rows.findIndex(r => r.includes('#share-')), from = rows[at]?.indexOf('http') ?? 0

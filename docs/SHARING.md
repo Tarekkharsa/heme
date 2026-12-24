@@ -90,7 +90,7 @@ the circle's own code (`core/link*.blood`) does the sealing and the merging, and
 ## What the two people see
 
 - **"Share my shopping list with Anna"** shows a link and its picture to scan, like an invitation. It is the key to that one thing: whoever opens it can take part.
-  Give it to Anna herself.
+  Give it to Anna and nobody else. The first time, Heme asks what the person is called, since Anna reads that name; without one she reads the name of the device.
 - **Anna opens it** on any of her devices, in her own circle or in none (it then starts one, of this one device). A card says who shares what and what the
   thing may do there. One touch puts it on her page. Until that touch nothing is written, run or shown. A device in no circle has
   to call the place of the link to see what it is; after a no it stops calling and forgets the place.

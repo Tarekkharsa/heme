@@ -69,7 +69,7 @@ try:
     line(tom, "a shopping list with milk"); all_(lambda: "not kept yet" in tom.text()); tom.send("y"); rest(2)
     check("Tom has a shopping list", "○ Milk" in tom.text(), tom)
 
-    line(tom, "share my shopping list with Anna")
+    line(tom, "share my shopping list with Anna"); all_(lambda: "What is your name?" in tom.text()); tom.send("Tom\r")
     check("sharing asks first, in plain words", all_(lambda: "share shopping with Anna?" in tom.text() and "Nothing else of yours" in tom.text()), tom)
     tom.send("y"); link = all_(lambda: link_on(tom, "share-"))
     check("and gives a link with its picture", link and "the link for Anna" in tom.text() and "▀" * 20 in tom.text(), tom)
