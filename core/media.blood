@@ -293,11 +293,11 @@ pub fn media_songs_value(files: Vec<File>, told: str) -> WVal {
 /// `player`: what `Desk.media_env` wrote, as a record. `can` and `camera` say what this device is able to.
 pub fn media_player_value(told: str) -> WVal {
     let f = told.split("\t")
-    let text = [if i < f.len() { f[i].clone() } else { "" } for i in 0u64..13]
-    let num = [WVal.Num((std.num.parse_u64(text[i]) ?? 0).to_i64() * W_ONE) for i in 0u64..13]
+    let text = [if i < f.len() { f[i].clone() } else { "" } for i in 0u64..14]
+    let num = [WVal.Num((std.num.parse_u64(text[i]) ?? 0).to_i64() * W_ONE) for i in 0u64..14]
     .Rec([media_pair("state", .Text(text[1].clone())), media_pair("title", .Text(text[2].clone())), media_pair("artist", .Text(text[3].clone())), media_pair("at", num[4]), media_pair("long", num[5])
         media_pair("loud", num[6]), media_pair("n", num[7]), media_pair("of", num[8]), media_pair("where", .Text(text[9].clone())), media_pair("left", num[10])
-        media_pair("can", .Bool(text[11] == "1")), media_pair("camera", .Bool(text[12] == "1"))])
+        media_pair("can", .Bool(text[11] == "1")), media_pair("camera", .Bool(text[12] == "1")), media_pair("small", .Bool(text[13] == "1"))])
 }
 
 /// A photo as numbers for its art: its id, its true size, and the dots of its preview.
@@ -327,12 +327,13 @@ fn media_fit(w: i64, h: i64, wide: i64, high: i64) -> (i64, i64, i64, i64) {
 
 /// Draws a photo into `r`: half cells of colour for a terminal, and art that says the same in dots. Without
 /// its line there is only its place.
-pub fn media_draw(mut g: Grid, r: Rect, nums: Vec<i64>, name: str, press: bool, live: bool, t: Theme) {
-    if r.w == 0 || r.h == 0 { return }
+pub fn media_draw(mut g: Grid, whole: Rect, nums: Vec<i64>, name: str, press: bool, live: bool, t: Theme) {
+    if whole.w == 0 || whole.h == 0 { return }
     if nums.len() < 5 {
-        g.fill(r, 0x2591, t.line, t.panel)
+        g.fill(whole, 0x2591, if live { t.hot } else { t.line }, t.panel)
         return
     }
+    let r = whole
     let pw = nums[3]
     let ph = nums[4]
     if pw <= 0 || ph <= 0 || nums.len().to_i64() != 5 + pw * ph { return }
@@ -349,10 +350,13 @@ pub fn media_draw(mut g: Grid, r: Rect, nums: Vec<i64>, name: str, press: bool, 
             g.put(r.x + cx, r.y + cy, 0x2580, both[0], both[1])
         }
     }
-    let a = art(.Photo, r, if live { t.hot } else { t.panel }, t.panel)
+    // The one the keys stand on has its corners marked in cells, and a thin rim where there are dots.
+    let rim = press && live && r.w > 2 && r.h > 1
+    if rim { for (x, y) in [(r.x, r.y), (r.x + r.w - 1, r.y), (r.x, r.y + r.h - 1), (r.x + r.w - 1, r.y + r.h - 1)] { g.put(x, y, 0x2588, t.hot, t.hot) } }
+    let a = art(.Photo, r, t.hot, t.panel)
     a.text = name.clone()
     a.nums = nums.clone()
-    a.b = if live { 1 } else { 0 }
+    a.b = if rim { 1 } else { 0 }
     g.add_art(move a)
     // Who can't see it hears its name, and that it can be pressed where it can.
     g.mark(r, if press { PART_BUTTON } else { PART_PICTURE }, name, live)
@@ -382,21 +386,26 @@ pub fn Look.photo(mut l: Look, clip: Box4, b: Box4, a: Art) {
             let fx = (u % 256).to_u32()
             let top = tint(a.nums[(5 + y0 * pw + x0).to_u64()].to_u32(), a.nums[(5 + y0 * pw + x1).to_u64()].to_u32(), fx)
             let low = tint(a.nums[(5 + y1 * pw + x0).to_u64()].to_u32(), a.nums[(5 + y1 * pw + x1).to_u64()].to_u32(), fx)
-            l.want[(y * l.w.to_i64() + x).to_u64()] = tint(top, low, fy)
+            let rim = a.b == 1 && (x < b.x0 + ox + MEDIA_RIM || x >= b.x0 + ox + fw - MEDIA_RIM || y < b.y0 + oy + MEDIA_RIM || y >= b.y0 + oy + fh - MEDIA_RIM)
+            l.want[(y * l.w.to_i64() + x).to_u64()] = if rim { a.fg } else { tint(top, low, fy) }
         }
     }
 }
 
-/// The photos on a screen that nothing covers, a line each: `ID X Y W H TW TH`, in cells and in the dots of
-/// the real picture. A body that holds the bytes lays the picture into that place, whole and in the middle.
+/// How many dots wide the rim of the photo is that the keys stand on. A body lays the real picture inside it.
+pub const MEDIA_RIM: i64 = 2
+
+/// The photos on a screen that nothing covers, a line each: `ID X Y W H TW TH CX CY CW CH RIM`: its place in
+/// cells, the dots of the real picture, the part of the place that is to be seen, and 1 when it has a rim.
+/// A body that holds the bytes lays the picture into that place, whole and in the middle, and cuts it there.
 pub fn media_pictures(g: Grid) -> str {
     let out = ""
     for i in 0..g.art.len() {
         let a = g.art[i]
-        if a.kind != .Photo || a.nums.len() < 5 || a.x < 0 || a.y < 0 { continue }
+        if a.kind != .Photo || a.nums.len() < 5 { continue }
         let seen = a.seen(g.w, g.h)
-        // One that is cut by the edge of its widget or lies under something stays the preview.
-        if seen.w.to_i64() != a.w || seen.h.to_i64() != a.h { continue }
+        if seen.w == 0 || seen.h == 0 { continue }
+        // One that lies under something stays the preview.
         let under = false
         for k in i + 1..g.art.len() {
             if !(g.art[k].kind is .Card | .Cover) { continue }
@@ -404,7 +413,7 @@ pub fn media_pictures(g: Grid) -> str {
             if s.w > 0 && s.h > 0 { under = true }
         }
         if under { continue }
-        out.push("${media_id_text(a.nums[0])} ${a.x} ${a.y} ${a.w} ${a.h} ${a.nums[1]} ${a.nums[2]}\n")
+        out.push("${media_id_text(a.nums[0])} ${a.x} ${a.y} ${a.w} ${a.h} ${a.nums[1]} ${a.nums[2]} ${seen.x} ${seen.y} ${seen.w} ${seen.h} ${a.b}\n")
     }
     out
 }
@@ -659,7 +668,7 @@ pub fn Desk.media_pos(d: Desk) -> u64 {
 /// how loud, which of how many, on which other device, the minutes until it stops by itself, and whether this
 /// device can keep photos and sound and take a photo. Tabs between them.
 pub fn Desk.media_env(d: Desk) -> str {
-    let can = "${if d.media_can() { "1" } else { "0" }}\t${if d.powers & MEDIA_CAMERA != 0 { "1" } else { "0" }}"
+    let can = "${if d.media_can() { "1" } else { "0" }}\t${if d.powers & MEDIA_CAMERA != 0 { "1" } else { "0" }}\t${if d.tiny() { "1" } else { "0" }}"
     if d.media.state == 0 || d.media.at >= d.media.list.len() {
         // What another device of the circle said it plays.
         if d.media.there_says != "" { return "${d.media.there_says}\t$can" }
@@ -819,4 +828,82 @@ pub fn Desk.media_tick(mut d: Desk) {
 /// How loud it was set here before.
 pub fn Desk.media_load(mut d: Desk) {
     for l in d.media_notes() { if l.starts_with("loud ") { d.media.loud = std.num.clamp(std.num.parse_u64(l[5..l.len()]) ?? 70, 10, 100) } }
+}
+
+// On a page and on paper
+
+/// The id in a line of a page that is a photo: `[photo 0123456789ab]` and nothing else. "" for any other line.
+pub fn paper_photo(line: str) -> str {
+    let l = line.trim()
+    if l.len() == 20 && l.starts_with("[photo ") && l.ends_with("]") && media_hex(l[7..19], 12) { l[7..19].clone() } else { "" }
+}
+
+/// The rows a photo takes under its line, on a page `w` columns wide. 0 for a line that is none.
+pub fn paper_photo_rows(line: str, w: u64) -> u64 {
+    if line.len() < 20 || paper_photo(line) == "" { return 0 }
+    std.num.clamp(w / 4, 4, 14)
+}
+
+/// The line above a photo on a page: its name, or that it is a photo, or that it isn't here any more.
+pub fn Desk.media_caption(mut d: Desk, id: str, x: u64, y: u64, w: u64, t: Theme) {
+    let says = if media_photo_at(d.store.files, id) is .Some(p) { if p.name == "" { d.label("A photo") } else { p.name.clone() } } else { d.word("media.photo.gone") }
+    d.grid.text_aligned(x, y, w, clip_words(says, w), if d.from_right() { .Rtl } else { .Ltr }, t.dim, t.panel)
+}
+
+/// A photo on a page, `tall` rows of it from row `cut` on, as far as `room` reaches.
+pub fn Desk.media_on_page(mut d: Desk, id: str, room: Rect, tall: u64, cut: u64, t: Theme) {
+    let .Some(p) = media_photo_at(d.store.files, id) else { return }
+    let whole = Grid.new(room.w, tall)
+    whole.fill(Rect { x: 0, y: 0, w: room.w, h: tall }, 32, t.fg, t.panel)
+    media_draw(mut whole, Rect { x: 0, y: 0, w: room.w, h: tall }, media_nums(p), if p.name == "" { d.label("A photo") } else { p.name.clone() }, false, false, t)
+    paste(mut d.grid, whole, room.x, room.y, cut, room)
+}
+
+/// The small picture as a file a sheet can hold: a BMP, the plainest there is.
+fn media_bmp(p: Photo) -> Vec<u8> {
+    let dots = media_dots(p)
+    if dots.len() == 0 { return [] }
+    let row = (p.pw * 3 + 3) / 4 * 4
+    let size = 54 + row * p.ph
+    let out: Vec<u8> = Vec.filled(size, 0)
+    out[0] = 'B'
+    out[1] = 'M'
+    out[26] = 1
+    out[28] = 24
+    // Numbers of four bytes, the small end first: the size, where the dots begin, the head, wide, high, and dots to a metre.
+    for (at, v) in [(2u64, size), (10, 54), (14, 40), (18, p.pw), (22, p.ph), (34, row * p.ph), (38, 2835), (42, 2835)] {
+        let n = v
+        for k in 0u64..4 {
+            out[at + k] = (n % 256).to_u8()
+            n = n / 256
+        }
+    }
+    // Its rows stand from the last to the first, each dot as blue, green, red.
+    for y in 0..p.ph {
+        for x in 0..p.pw {
+            let c = dots[(p.ph - 1 - y) * p.pw + x]
+            let at = 54 + y * row + x * 3
+            out[at] = (c & 255).to_u8()
+            out[at + 1] = (c >> 8u8 & 255).to_u8()
+            out[at + 2] = (c >> 16u8 & 255).to_u8()
+        }
+    }
+    out
+}
+
+/// Fills in the photos of a sheet: the name and the small picture of each that is still here.
+pub fn media_sheet(mut s: Sheet, files: Vec<File>) {
+    for part in mut s.parts {
+        if part.kind != SHEET_PHOTO { continue }
+        let .Some(p) = media_photo_at(files, part.text) else { continue }
+        part.more = sheet_clean(p.name)
+        part.cells = [std.enc.base64_str(media_bmp(p).view_of(), .Standard)]
+    }
+}
+
+/// A photo on the sheet. It names the photo, so that a body that holds its bytes prints the real one in its place.
+pub fn media_figure(p: SheetPart) -> str {
+    if p.cells.len() != 1 || !media_hex(p.text, 12) { return "" }
+    let name = sheet_escape(p.more)
+    "<figure><img data-photo=\"${p.text}\" src=\"data:image/bmp;base64,${p.cells[0]}\" alt=\"$name\">${if name == "" { "" } else { "<figcaption dir=\"auto\">$name</figcaption>" }}</figure>"
 }

@@ -24,6 +24,12 @@ pub fn Desk.media_choose(mut d: Desk, what: str) {
 
 /// A thing from the catalogue, shown before it is kept like anything made.
 fn Desk.media_make(mut d: Desk, kind: str, line: str) {
+    // One that stands on the glass already is led to, not made a second time.
+    if d.has_widget(kind) && d.on_glass(kind) {
+        d.focus_on(kind)
+        d.media_tell(d.word(if kind == "player" { "media.player.here" } else { "media.frame.here" }))
+        return
+    }
     let said = d.word(if kind == "player" { "media.player.made" } else { "media.frame.made" })
     let fault = d.propose(Made { path: "widgets/$kind", source: made_in_source(d, catalogue_source(kind)), say: move said }, "", line)
     if fault != "" { d.glass.answer = [Line { text: d.word_with("made.failed", "why", fault), tone: 4 }] }
@@ -542,8 +548,11 @@ pub fn Desk.draw_media(mut d: Desk, t: Theme) {
     if p.field.w > 0 {
         let on = d.media.pick == 0
         d.grid.fill(p.field, 32, t.fg, t.bg)
-        if d.media.name == "" && !(on && keys) { let _ = d.grid.text_aligned(p.field.x + 1, p.field.y, less(p.field.w, 2), d.word("media.name.here"), if d.from_right() { .Rtl } else { .Ltr }, t.dim, t.bg) }
-        else { d.grid.prompt(p.field.x + 1, p.field.y, less(p.field.w, 2), "", d.media.name, 0, t.fg, t.hot, t.bg, on && keys) }
+        // Before a name is written the field says what goes there, with the caret on its first letter.
+        if d.media.name == "" {
+            d.grid.text_aligned(p.field.x + 1, p.field.y, less(p.field.w, 2), clip_words(d.word("media.name.here"), less(p.field.w, 2)), if d.from_right() { .Rtl } else { .Ltr }, t.dim, t.bg)
+            if on && keys { d.grid.cursor_on(if d.from_right() { p.field.x + less(p.field.w, 2) } else { p.field.x + 1 }, p.field.y, t.hot, t.bg) }
+        } else { d.grid.prompt(p.field.x + 1, p.field.y, less(p.field.w, 2), "", d.media.name, 0, t.fg, t.hot, t.bg, on && keys) }
         d.grid.mark(p.field, PART_FIELD, if d.media.name == "" { d.word("media.name.here") } else { d.media.name.clone() }, on)
     }
     for k in 0..p.keys.len() {
@@ -574,6 +583,16 @@ fn Desk.media_run(mut d: Desk, run: str) {
 /// Keeps the name that was typed under the photo.
 fn Desk.media_name_typed(mut d: Desk) {
     let name = d.media.name.clone()
+    // "delete this photo", written under the photo, is no name for it: it is what the person wants done.
+    // The name it has stands in the field already, so the sentence may have been written behind it.
+    let id = d.media.view.clone()
+    let old = if media_photo_at(d.store.files, id) is .Some(p) { p.name.clone() } else { "" }
+    let w = said_heard(if old != "" && name.starts_with(old) { name[old.len()..name.len()].clone() } else { name.clone() })
+    if w.len() > 0 && w.len() <= 24 && (said_is(w, "media.delete") || said_is(w, "media.page")) {
+        d.media.name = old
+        if said_is(w, "media.page") { d.media_to_page(id) } else { d.media_delete_said(id) }
+        return
+    }
     if media_photo_at(d.store.files, d.media.view) is .Some(p) { if media_clean(name, MEDIA_NAME) != p.name { d.media_name(d.media.view, name) } }
 }
 
@@ -870,8 +889,9 @@ pub fn Desk.media_small_draw(mut d: Desk, t: Theme) {
     let .Some(r) = d.media_small() else { return }
     let (title, playing) = d.media_small_says()
     d.grid.fill(r, 32, t.fg, t.bg)
-    let _ = d.grid.text(r.x, 0, if playing { "⏸" } else { "▶" }, t.hot, t.bg, 2)
-    let _ = d.grid.text(r.x + 3, 0, "⏭", t.hot, t.bg, 2)
+    // Signs every body's letters have.
+    let _ = d.grid.text(r.x, 0, if playing { "‖" } else { "▶" }, t.hot, t.bg, 2)
+    let _ = d.grid.text(r.x + 3, 0, "»", t.hot, t.bg, 2)
     d.grid.mark(Rect { x: r.x, y: 0, w: 2, h: 1 }, PART_BUTTON, d.label(if playing { "pause" } else { "play" }), false)
     d.grid.mark(Rect { x: r.x + 3, y: 0, w: 2, h: 1 }, PART_BUTTON, d.label("next"), false)
     if r.w > 10 { let _ = d.grid.text(r.x + 6, 0, clip_words("♪ $title", r.w - 6), t.dim, t.bg, r.w - 6) }

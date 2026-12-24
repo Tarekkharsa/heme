@@ -1421,6 +1421,7 @@ MEDIA = [
     ("media.photo.which", "Which photo? Open it first, with: show my photos.", "أي صورة؟ افتحها أولاً بقول: أرني صوري.", "Welches Foto? Öffnen Sie es zuerst mit: Zeig meine Fotos.", "Quelle photo ? Ouvrez-la d’abord avec : montre mes photos.", "¿Qué foto? Ábrala primero con: muestra mis fotos."),
     ("media.photo.several", "{n} photos have that name. Delete the one you mean.", "{n} صور بهذا الاسم. احذف التي تقصدها.", "{n} Fotos heißen so. Löschen Sie das, das Sie meinen.", "{n} photos portent ce nom. Supprimez celle que vous voulez dire.", "{n} fotos se llaman así. Borre la que quiere decir."),
     ("media.photo.deleted", "Deleted. For 7 days “undo” brings it back, then it is gone from this device.", "حُذفت. لمدة 7 أيام يعيدها «تراجع»، ثم تزول من هذا الجهاز.", "Gelöscht. 7 Tage lang holt „rückgängig“ es zurück, dann ist es von diesem Gerät verschwunden.", "Supprimée. Pendant 7 jours, « annuler » la ramène, puis elle disparaît de cet appareil.", "Borrada. Durante 7 días «deshacer» la devuelve, después desaparece de este dispositivo."),
+    ("media.photo.gone", "This photo was deleted.", "حُذفت هذه الصورة.", "Dieses Foto wurde gelöscht.", "Cette photo a été supprimée.", "Esta foto se borró."),
     ("media.photos.none", "There are no photos in Heme yet.", "لا توجد صور في Heme بعد.", "In Heme sind noch keine Fotos.", "Il n’y a pas encore de photos dans Heme.", "Todavía no hay fotos en Heme."),
     ("media.add.picture", "add a picture", "أضف صورة", "Bild hinzufügen", "ajouter une photo", "añadir una foto"),
     ("media.take.photo", "take a photo", "التقط صورة", "Foto machen", "prendre une photo", "hacer una foto"),
@@ -1428,6 +1429,8 @@ MEDIA = [
     ("media.play.it", "play my music", "شغّل موسيقاي", "meine Musik spielen", "jouer ma musique", "poner mi música"),
     ("media.frame.made", "A frame for your photos. They change by themselves.", "إطار لصورك. تتبدل وحدها.", "Ein Rahmen für Ihre Fotos. Sie wechseln von selbst.", "Un cadre pour vos photos. Elles changent toutes seules.", "Un marco para sus fotos. Cambian solas."),
     ("media.player.made", "A player for your own music.", "مشغّل لموسيقاك.", "Ein Player für Ihre eigene Musik.", "Un lecteur pour votre propre musique.", "Un reproductor para su propia música."),
+    ("media.frame.here", "Here is your picture frame.", "هذا إطار صورك.", "Hier ist Ihr Bilderrahmen.", "Voici votre cadre photo.", "Aquí está su marco de fotos."),
+    ("media.player.here", "Here is your player.", "هذا مشغّلك.", "Hier ist Ihr Player.", "Voici votre lecteur.", "Aquí está su reproductor."),
     ("media.song.added", "“{name}” is in Heme now.", "«{name}» الآن في Heme.", "„{name}“ ist jetzt in Heme.", "« {name} » est maintenant dans Heme.", "«{name}» ya está en Heme."),
     ("media.song.deleted", "“{name}” is deleted. For 7 days “undo” brings it back.", "حُذفت «{name}». لمدة 7 أيام يعيدها «تراجع».", "„{name}“ ist gelöscht. 7 Tage lang holt „rückgängig“ es zurück.", "« {name} » est supprimée. Pendant 7 jours, « annuler » la ramène.", "«{name}» está borrada. Durante 7 días «deshacer» la devuelve."),
     ("media.songs.none", "There is no music in Heme yet. Add files of your own from this device.", "لا توجد موسيقى في Heme بعد. أضف ملفاتك من هذا الجهاز.", "In Heme ist noch keine Musik. Fügen Sie eigene Dateien von diesem Gerät hinzu.", "Il n’y a pas encore de musique dans Heme. Ajoutez vos propres fichiers depuis cet appareil.", "Todavía no hay música en Heme. Añada archivos suyos desde este dispositivo."),
@@ -1476,6 +1479,8 @@ MEDIA_LABELS = [
     ("No music yet", "لا موسيقى بعد", "Noch keine Musik", "Pas encore de musique", "Todavía no hay música"),
     ("Add music", "أضف موسيقى", "Musik hinzufügen", "Ajouter de la musique", "Añadir música"),
     ("on {player.where}", "على {player.where}", "auf {player.where}", "sur {player.where}", "en {player.where}"),
+    ("Press once more to choose.", "اضغط مرة أخرى للاختيار.", "Drücken Sie noch einmal, um auszuwählen.", "Appuyez encore une fois pour choisir.", "Pulse otra vez para elegir."),
+    ("Press once to let it play.", "اضغط مرة واحدة ليبدأ التشغيل.", "Drücken Sie einmal, damit es spielt.", "Appuyez une fois pour lancer la lecture.", "Pulse una vez para que suene."),
     ("stops in {player.left} min", "يتوقف بعد {player.left} د", "stoppt in {player.left} Min.", "s’arrête dans {player.left} min", "se para en {player.left} min"),
 ]
 

@@ -137,7 +137,7 @@ test "media: a photo is named in words, found by its name, and a screen reader h
     let _ = media_say(mut d, "keep")
     d.draw()
     assert d.grid.art.any({ a => a.kind == .Photo && a.nums.len() == 9 })
-    assert media_pictures(d.grid).contains(" 640 480\n")
+    assert media_pictures(d.grid).contains(" 640 480 ")
     assert d.parts_text().contains("Lina at the lake") || d.parts_text().contains("A photo")
 }
 
@@ -152,8 +152,18 @@ test "media: delete can be undone, and after seven days the bytes go" {
     assert media_photos(d.store.files).len() == 1
     let _ = d.tick(d.now + 3_700_000)
     assert !d.media_orders().any({ o => o.starts_with("drop") })
+    // Written under the photo with the keys, the same sentence is no name for it.
     let _ = media_say(mut d, "show my photos")
-    let _ = media_say(mut d, "delete this photo")
+    typed(mut d, "delete this photo")
+    d.key(ENTER, 0)
+    assert media_photos(d.store.files).len() == 0 && d.over == .None
+    // And so it is after the name that stands there already.
+    let _ = media_say(mut d, "undo")
+    let _ = media_say(mut d, "show my photos")
+    let _ = media_say(mut d, "this is Lina")
+    typed(mut d, "delete this photo")
+    d.key(ENTER, 0)
+    assert media_photos(d.store.files).len() == 0 && d.over == .None
     let _ = d.tick(d.now + 6 * 86_400_000)
     assert !d.media_orders().any({ o => o.starts_with("drop") }) && d.media_here(id)
     let _ = d.tick(d.now + 86_400_000 + 3_700_000)
@@ -323,4 +333,22 @@ test "media: how much room, and what the card's copy holds, is said" {
     let said = media_say(mut d, "how much room do my photos take")
     assert said.contains("1 ") && said.contains("4 MB")
     assert d.glass.answer.len() == 2 && d.glass.answer[1].text == d.word("media.room.card")
+}
+
+test "media: a photo stands on a page and is printed with it, and its name stays words" {
+    let d = media_desk(2 | MEDIA_POWER | PRINT_POWER)
+    let id = d.media_photo_in(1)
+    let _ = media_say(mut d, "this is <b>Lina</b> at the lake")
+    d.media_run("page")
+    assert d.over == .Paper && d.paper.lines.any({ l => l == "[photo $id]" })
+    d.draw()
+    assert d.grid.art.any({ a => a.kind == .Photo && a.h > 3 }) && d.parts_text().contains("Lina")
+    let html = d.print_sheet(.Text { path: d.paper.path.clone() }).html()
+    assert html.contains("<figure><img data-photo=\"$id\" src=\"data:image/bmp;base64,Qk") && html.contains("&lt;b&gt;Lina&lt;/b&gt; at the lake") && !html.contains("<b>")
+    // Only a whole line that names a photo is one, and one that was deleted leaves no hole in the sheet.
+    assert paper_photo("[photo $id]") == id && paper_photo("see [photo $id]") == "" && paper_photo("[photo zzzzzzzzzzzz]") == "" && paper_photo_rows("[photo $id]", 40) == 10
+    let _ = d.media_delete_photo(id)
+    assert !d.print_sheet(.Text { path: d.paper.path.clone() }).html().contains("<figure")
+    d.draw()
+    assert d.parts_text().contains(d.word("media.photo.gone"))
 }
