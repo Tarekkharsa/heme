@@ -1,0 +1,79 @@
+/// Tables of amounts held to what people say: one sentence makes one, words change it, a sum is in whole cents.
+namespace heme
+
+priv fn ty_is(ok: bool, what: str) {
+    if !ok { let _ = dbg(what.clone()) }
+    assert ok
+}
+
+/// The rows of the table on a desk, as "Name=cents" with spaces between.
+priv fn ty_rows(d: Desk) -> str {
+    let out: Vec<str> = []
+    for r in d.tally_rows_of(d.tally_name()) { out.push("${r.0}=${r.1}") }
+    std.text.join(out, " ")
+}
+
+test "tally: amounts as each language writes them" {
+    for (word, cents) in [("2", 200i64), ("1.50", 150), ("1,50", 150), ("€2.5", 250), ("2,50€", 250), ("١٫٥٠", 150), ("٢", 200), ("0.99", 99), ("1.500", 150000), ("12", 1200)] {
+        ty_is(tally_cents(word) == .Some(cents), word)
+    }
+    for word in ["bread", "1.2.3", "", "1,5,0", "-2", "12345678901"] { ty_is(tally_cents(word) is .None, word) }
+    assert tally_money(150, "en") == "1.50" && tally_money(150, "de") == "1,50" && tally_money(5, "fr") == "0,05" && tally_money(160000, "es") == "1600,00"
+}
+
+test "tally: a sentence makes a table in five languages" {
+    for (line, rows) in [
+        ("a price list: bread 2, croissant 1.50, coffee 2.50", "Bread=200 Croissant=150 Coffee=250")
+        ("price list: bread 2, croissant 1.50 and coffee 2.50", "Bread=200 Croissant=150 Coffee=250")
+        ("قائمة أسعار: خبز ٢، كرواسون ١٫٥٠، قهوة 2.50", "خبز=200 كرواسون=150 قهوة=250")
+        ("eine Preisliste: Brot 2,50, Brezel 0,80, Kaffee 2,80", "Brot=250 Brezel=80 Kaffee=280")
+        ("une liste de prix : pain 1,20, croissant 1,10 et café 2", "Pain=120 Croissant=110 Café=200")
+        ("una lista de precios: pan 1,20, café 1,50", "Pan=120 Café=150")
+        ("my budget: rent 800, food 300, phone 20", "Rent=80000 Food=30000 Phone=2000")
+        ("a menu: falafel 4, shawarma 6.50", "Falafel=400 Shawarma=650")
+    ] {
+        let d = cal_desk(100, 40)
+        d.cal_say(line)
+        ty_is(ty_rows(d) == rows, "$line: ${ty_rows(d)} ${cal_answer(d)}")
+    }
+    let d = cal_desk(100, 40)
+    d.cal_say("my budget: rent 800, food 300")
+    assert d.thing_kept(d.tally_name(), "total") is .Bool(true)
+}
+
+test "tally: words change it, and a sum comes from it" {
+    let d = cal_desk(100, 40)
+    d.cal_say("a price list: bread 2, croissant 1.50, coffee 2.50")
+    for (line, rows, said) in [
+        ("croissants are 1.60 now", "Bread=200 Croissant=160 Coffee=250", "1.60")
+        ("Croissant 1,70", "Bread=200 Croissant=170 Coffee=250", "1.70")
+        ("take the coffee out", "Bread=200 Croissant=170", "Coffee")
+        ("tea 1.20", "Bread=200 Croissant=170 Tea=120", "Tea")
+        ("add up 2 breads and 3 croissants", "Bread=200 Croissant=170 Tea=120", "9.10")
+        ("how much are 2 teas and a bread", "Bread=200 Croissant=170 Tea=120", "4.40")
+        ("bread ٣", "Bread=300 Croissant=170 Tea=120", "3.00")
+        ("Bread kostet jetzt 2,50", "Bread=250 Croissant=170 Tea=120", "Bread")
+        ("enlève le croissant", "Bread=250 Tea=120", "Croissant")
+        ("cuánto cuestan 2 teas", "Bread=250 Tea=120", "2 × Tea")
+    ] {
+        d.cal_say(line)
+        ty_is(ty_rows(d) == rows && cal_answer(d).contains(said), "$line: ${ty_rows(d)} | ${cal_answer(d)}")
+    }
+    d.cal_say("a till")
+    let a = cal_desk(100, 40)
+    a.cal_say("قائمة أسعار: خبز ٢، قهوة 2.50")
+    a.cal_say("القهوة ب ٣")
+    a.cal_say("احسب ٢ خبز و قهوة")
+    ty_is(ty_rows(a) == "خبز=200 قهوة=300" && cal_answer(a).contains("7.00"), "${ty_rows(a)} ${cal_answer(a)}")
+    assert d.thing_kept(d.tally_name(), "till") is .Bool(true)
+}
+
+test "tally: sentences that stay somebody else's" {
+    let d = cal_desk(100, 40)
+    d.cal_say("a price list: bread 2, coffee 2.50")
+    for line in ["remind me in 5 minutes", "5 miles in km", "a timer for 10 minutes", "add milk to the shopping list", "remove milk", "how much is a flight to Paris", "dentist on friday at 10", "what is 2 + 2", "the menu", "12:30", "call mum"] {
+        ty_is(!d.tally_hears(line), line)
+    }
+    let e = cal_desk(100, 40)
+    for line in ["croissants are 1.60 now", "take the coffee out", "add up 2 breads and 3 coffees", "a table", "the menu", "budget"] { ty_is(!e.tally_hears(line), line) }
+}

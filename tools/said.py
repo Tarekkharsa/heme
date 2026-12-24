@@ -193,9 +193,15 @@ THINGS = [
      "emploi du temps|un emploi du temps|mon emploi du temps|l'emploi du temps|fais un emploi du temps|fais-moi un emploi du temps|emploi du temps scolaire|planning de la semaine|un planning hebdomadaire", "horario|un horario|mi horario|el horario|horario de clases|mi horario de clases|horario escolar|haz un horario|hazme un horario|horario semanal|horario de trabajo"),
     ("timetable.word", "timetable|schedule|timetables", "جدول|الجدول|جدولي|للجدول|بالجدول", "stundenplan|wochenplan|stundenplans", "emploi|planning", "horario"),
     # Tables with named rows and amounts: a price list has no total, the others do.
-    ("table.prices", "price list|a price list|the price list|my price list|prices|the prices|list of prices|a list of prices|price table|a price table|menu|a menu|the menu|price sheet",
-     "قائمة أسعار|قائمة الأسعار|لائحة أسعار|لائحة الأسعار|الأسعار|أسعار|المنيو|منيو|قائمة الطعام", "preisliste|eine preisliste|die preisliste|meine preisliste|preise|die preise|speisekarte|eine speisekarte|preistabelle",
-     "liste de prix|une liste de prix|la liste de prix|ma liste de prix|liste des prix|tarifs|les tarifs|grille de prix|une grille de prix|carte|la carte|menu|un menu", "lista de precios|una lista de precios|la lista de precios|mi lista de precios|precios|los precios|tarifas|carta|la carta|menú|un menú"),
+    ("table.prices", "price list|a price list|the price list|my price list|prices|the prices|list of prices|a list of prices|price table|a price table|price sheet",
+     "قائمة أسعار|قائمة الأسعار|لائحة أسعار|لائحة الأسعار|الأسعار|أسعار", "preisliste|eine preisliste|die preisliste|meine preisliste|preise|die preise|preistabelle",
+     "liste de prix|une liste de prix|la liste de prix|ma liste de prix|liste des prix|tarifs|les tarifs|grille de prix|une grille de prix", "lista de precios|una lista de precios|la lista de precios|mi lista de precios|precios|los precios|tarifas"),
+    # Only with rows after it: "the menu" alone is somebody else's.
+    ("table.menu", "menu|a menu|the menu|our menu|my menu", "المنيو|منيو|قائمة الطعام|قائمة طعام", "speisekarte|eine speisekarte|die speisekarte|karte|menü", "carte|la carte|une carte|menu|un menu|le menu", "carta|la carta|una carta|menú|un menú|el menú"),
+    # Words around a name and its amount that say neither: "croissants are 1.60 now".
+    ("table.filler", "is|are|now|costs|cost|at|for|goes|go|up|down|becomes|became|price|of|the|a|an|euro|euros|eur|dollar|dollars|usd|pound|pounds|gbp|cents|each|it's|its|is now",
+     "الآن|صار|صارت|أصبح|أصبحت|ب|سعر|ثمن|يورو|دولار|درهم|دراهم|ريال|جنيه|الواحد|بـ", "ist|sind|jetzt|kostet|kosten|nun|für|zu|der|die|das|euro|eur|dollar|pfund|cent|je|stück|preis",
+     "est|sont|maintenant|coute|coutent|a|à|le|la|les|l|euro|euros|eur|dollar|dollars|livre|livres|centimes|piece|pièce|prix|de", "es|son|ahora|cuesta|cuestan|a|el|la|los|las|euro|euros|eur|dolar|dolares|libra|libras|centimos|cada|uno|una|precio|de"),
     ("table.sums", "table|a table|budget|a budget|my budget|expenses|my expenses|costs|my costs|monthly costs|bills|my bills|amounts|a table of amounts",
      "جدول|جدول مبالغ|ميزانية|ميزانيتي|مصاريف|مصاريفي|تكاليف|فواتير|فواتيري", "tabelle|eine tabelle|budget|mein budget|ausgaben|meine ausgaben|kosten|monatliche kosten|rechnungen",
      "tableau|un tableau|budget|mon budget|dépenses|mes dépenses|frais|factures|mes factures", "tabla|una tabla|presupuesto|mi presupuesto|gastos|mis gastos|costes|costos|facturas"),

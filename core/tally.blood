@@ -1,0 +1,217 @@
+/// Tables of things and amounts: a price list, a budget, a till that adds up a sale (catalogue/price-list.cell). One
+/// sentence makes one, "a price list: bread 2, croissant 1.50, coffee 2.50", and words change it: "croissants are 1.60
+/// now", "take the coffee out", "add up 2 breads and 3 coffees". Money is whole cents here and in the cell, because the
+/// kernel has no fractions to lose a cent in; "1,50", "1.50", "€1.50" and "١٫٥٠" are all a euro fifty.
+namespace heme
+
+/// The `on` block only these tables have.
+const TALLY_MARK: str = "\non tilling"
+
+/// An amount of money in one word, in cents: "2", "1.50", "1,50", "€2", "2.50€", "١٫٥٠". None when it is no amount.
+fn tally_cents(word: str) -> Option<i64> {
+    let s = tongue_digits(word).replace("٫", ".").replace("€", "").replace("$", "").replace("£", "")
+    if s.ends_with(".") || s.ends_with(",") { s = s[0..s.len() - 1].clone() }
+    if s == "" || s.len() > 12 { return .None }
+    let cut = s.len()
+    for c in [".", ","] { let at = s.find(c) ?? s.len(); if at < cut { cut = at } }
+    let whole = s[0..cut].clone()
+    let part = if cut < s.len() { s[cut + 1..s.len()].clone() } else { "" }
+    if whole == "" { whole = "0" }
+    if !ask_all_digits(whole) || part != "" && !ask_all_digits(part) || part.len() > 3 || whole.len() > 7 { return .None }
+    // "1.500" and "1,500" are a thousand and a half where people write cents with two figures.
+    if part.len() == 3 { return .Some(((std.num.parse_u64("$whole$part") ?? 0) * 100).to_i64()) }
+    let cents = if part.len() == 1 { "${part}0" } else if part == "" { "00" } else { part }
+    .Some((std.num.parse_u64(whole) ?? 0).to_i64() * 100 + (std.num.parse_u64(cents) ?? 0).to_i64())
+}
+
+/// Cents as the person's language writes money: "1.50", "1,50".
+fn tally_money(cents: i64, tongue: str) -> str {
+    let c = if cents < 0 { 0 - cents } else { cents }
+    "${if cents < 0 { "-" } else { "" }}${c / 100}${tally_point(tongue)}${if c % 100 < 10 { "0" } else { "" }}${c % 100}"
+}
+
+fn tally_point(tongue: str) -> str { if in_list("de fr es", tongue) { "," } else { "." } }
+
+/// The words of a line as they were written, without the signs that end a sentence: an amount keeps its comma.
+fn tally_words(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in line.replace("،", ",").replace("؟", " ").replace("\n", " ").split(" ") {
+        let w = raw.trim()
+        while w.ends_with(",") || w.ends_with("!") || w.ends_with("?") || w.ends_with(":") || w.ends_with(";") || w.ends_with(".") && !(tally_cents(w) is .Some(_)) { w = w[0..w.len() - 1].clone() }
+        if w != "" { out.push(w) }
+    }
+    out
+}
+
+/// A name with its amount, from words such as "croissant 1.50", "2 € coffee", "le café à 2,50": (name as written, cents).
+/// The name is "" when there is none, the cents -1 when there is no amount or more than one.
+fn tally_row(words: Vec<str>) -> (str, i64) {
+    let cents: i64 = -1
+    let name: Vec<str> = []
+    let filler = said_row("table.filler")
+    for w in words {
+        if tally_cents(w) is .Some(c) {
+            if cents >= 0 { return ("", -1) }
+            cents = c
+            continue
+        }
+        let f = tongue_fold(w)
+        if said_listed(filler, f) || f == "-" || f == "=" { continue }
+        name.push(w.clone())
+    }
+    (std.text.join(name, " "), cents)
+}
+
+/// The rows of a sentence after its head: pieces between commas that stand before a space, or "and".
+fn tally_rows(text: str) -> Vec<(str, i64)> {
+    let out: Vec<(str, i64)> = []
+    for piece in text.replace("،", ", ").replace(";", ", ").split(", ") {
+        let words: Vec<str> = []
+        let and = said_row("table.and")
+        for w in tally_words(piece) {
+            if said_listed(and, tongue_fold(w)) && words.len() > 0 {
+                out.push(tally_row(words))
+                words = []
+                continue
+            }
+            if !said_listed(and, tongue_fold(w)) { words.push(w.clone()) }
+        }
+        if words.len() > 0 { out.push(tally_row(words)) }
+    }
+    out
+}
+
+/// A name as a row of a table has it: the first letter big, "bread" is "Bread".
+fn tally_name(s: str) -> str { ask_capital(s.trim()) }
+
+/// Whether two names are one thing: "croissants" and "Croissant", "القهوة" and "قهوة", "the coffee" and "coffee".
+fn tally_same(a: str, b: str) -> bool {
+    let x = std.text.join(thing_key(said_words(a), said_row("small"), ""), " ")
+    let y = std.text.join(thing_key(said_words(b), said_row("small"), ""), " ")
+    x != "" && y != "" && thing_near(x, y)
+}
+
+/// The table words are about: the one in front, else the only one.
+fn Desk.tally_name(d: Desk) -> str { d.thing_of(TALLY_MARK, "price-list") }
+
+/// The rows of a table: (name, cents).
+fn Desk.tally_rows_of(d: Desk, name: str) -> Vec<(str, i64)> {
+    let out: Vec<(str, i64)> = []
+    if d.thing_kept(name, "rows") is .List(xs) { for x in xs { out.push((w_show(w_ring_field(x, "name")), thing_whole(w_ring_field(x, "cents"), 0))) } }
+    out
+}
+
+/// The row a name means, or -1.
+fn tally_find(rows: Vec<(str, i64)>, name: str) -> i64 {
+    for k in 0..rows.len() { if tally_same(rows[k].0, name) { return k.to_i64() } }
+    -1
+}
+
+/// Makes a table from one sentence: "a price list: bread 2, croissant 1.50", "my budget: rent 800, food 300". The
+/// head says which: prices have no total, a budget has one.
+fn Desk.tally_make(mut d: Desk, line: str, till: bool) -> bool {
+    let colon = line.find(":") ?? line.len()
+    let head = line[0..colon].clone()
+    let rest = if colon < line.len() { line[colon + 1..line.len()].clone() } else { "" }
+    if rest == "" {
+        for sep in [" with ", " mit ", " avec ", " con ", " فيها ", " بها "] {
+            let at = line.find(sep) ?? line.len()
+            if at < line.len() {
+                head = line[0..at].clone()
+                rest = line[at + sep.len()..line.len()].clone()
+                break
+            }
+        }
+    }
+    let hw = said_heard(head)
+    let prices = said_is(hw, "table.prices") || said_is(hw, "table.menu")
+    let sums = said_is(hw, "table.sums")
+    if !prices && !sums && !till { return false }
+    let rows = tally_rows(rest)
+    for r in rows { if r.0 == "" || r.1 < 0 { return false } }
+    if rows.len() == 0 && (rest.trim() != "" || sums || said_is(hw, "table.menu")) { return false }
+    let tongue = d.settle_tongue()
+    let src = catalogue_source("price-list")
+    if sums {
+        // Its title is what the person called it: "Budget", "Ausgaben".
+        let called = std.text.join(thing_key(said_words(head), said_row("small"), ""), " ")
+        src = ask_with_value(src.replace("widget price-list", "widget table"), "title", ask_quoted(tally_name(said_written(head, called, false))))
+        src = ask_with_value(src, "total", "true")
+    }
+    let items: Vec<str> = []
+    for r in rows { items.push("(name: ${ask_quoted(tally_name(r.0))}, cents: ${r.1})") }
+    src = ask_with_value(src, "rows", "[${std.text.join(items, ", ")}]")
+    src = ask_with_value(src, "point", "\"${tally_point(tongue)}\"")
+    if till { src = ask_with_value(src, "till", "true") }
+    let say = if till && rows.len() == 0 { d.word("table.till.first") } else if rows.len() == 0 { d.word("table.empty") } else { d.word_with(if sums { "table.made.sums" } else { "table.made" }, "n", "${rows.len()}") }
+    d.thing_make(src, say, line)
+}
+
+/// "add up 2 breads and 3 coffees": what they come to by the price list.
+fn Desk.tally_sum(mut d: Desk, name: str, what: str) -> bool {
+    let rows = d.tally_rows_of(name)
+    let tongue = d.settle_tongue()
+    let parts: Vec<str> = []
+    let total: i64 = 0
+    let unknown = ""
+    for piece in tally_rows(what) {
+        // In a sum the number stands for how many: "2 breads".
+        let n = if piece.1 >= 0 && piece.1 % 100 == 0 && piece.1 <= 99_900 { piece.1 / 100 } else if piece.1 < 0 { 1 } else { 0 }
+        if n == 0 || piece.0 == "" { return false }
+        let k = tally_find(rows, piece.0)
+        if k < 0 {
+            unknown = piece.0.clone()
+            continue
+        }
+        let r = rows[k.to_u64()].clone()
+        total += r.1 * n
+        parts.push("$n × ${r.0}")
+    }
+    if parts.len() == 0 { return false }
+    d.glass.answer = [Line { text: d.word("table.sum").replace("{items}", std.text.join(parts, ", ")).replace("{sum}", tally_money(total, tongue)), tone: 0 }]
+    if unknown != "" { d.glass.answer.push(Line { text: d.word_with("table.unknown", "name", unknown), tone: 4 }) }
+    true
+}
+
+/// Answers a sentence about a table of amounts. False when it is somebody else's.
+pub fn Desk.tally_hears(mut d: Desk, line: str) -> bool {
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 40 { return false }
+    let name = d.tally_name()
+    if said_is(w, "table.till") {
+        if name == "" { return d.tally_make(line, true) }
+        if !(d.thing_kept(name, "till") is .Bool(true)) { let _ = d.thing_do(name, "tilling", []) }
+        if d.draft_name() != name { d.show_on(name) }
+        d.glass.answer = [Line { text: d.word("table.till"), tone: 0 }]
+        return true
+    }
+    if said_is(w, "table.prices") && name != "" {
+        if d.draft_name() != name { d.show_on(name) }
+        d.glass.answer = [Line { text: d.word_with("table.made", "n", "${d.tally_rows_of(name).len()}"), tone: 0 }]
+        return true
+    }
+    if d.tally_make(line, false) { return true }
+    if name == "" { return false }
+    for f in said_fits(w, "table.sum") { if f.len() == 1 && d.tally_sum(name, said_written(line, f[0], false)) { return true } }
+    let rows = d.tally_rows_of(name)
+    let tongue = d.settle_tongue()
+    for f in said_fits(w, "table.out") {
+        if f.len() != 1 { continue }
+        let k = tally_find(rows, f[0])
+        if k < 0 { continue }
+        let gone = rows[k.to_u64()].0.clone()
+        let _ = d.thing_do(name, "out", [.Text(gone.clone())])
+        d.glass.answer = [Line { text: d.word_with("table.out", "name", gone), tone: 0 }]
+        return true
+    }
+    // "croissants are 1.60 now", "Kaffee kostet jetzt 2,80": a row of the table and one amount.
+    let (said, cents) = tally_row(tally_words(line))
+    if said == "" || cents < 0 { return false }
+    let k = tally_find(rows, said)
+    // A new row only for the table in front: elsewhere "bus 12" is somebody else's.
+    if k < 0 && (d.focus_name() != name || said.split(" ").len() > 2) { return false }
+    let called = if k >= 0 { rows[k.to_u64()].0.clone() } else { tally_name(said) }
+    let _ = d.thing_do(name, "put", [.Text(called.clone()), .Num(cents * W_ONE)])
+    d.glass.answer = [Line { text: d.word(if k >= 0 { "table.put" } else { "table.added" }).replace("{name}", called).replace("{amount}", tally_money(cents, tongue)), tone: 0 }]
+    true
+}
