@@ -76,9 +76,10 @@ try {
   const a = (await phoneShows(/\b\d{3} ?\d{3}\b/))?.[0], b = (await pcShows(/\b\d{3} ?\d{3}\b/))?.[0]; check('the same six digits on both', a && a === b, `${a} ${b}\n${await phone()}`)
   await shot('phone-digits'); await sleep(900); await tap(/y the same   /); await pc({ send: ['3'] }); await sleep(3500)
   // It asks at the door like any device, and a key at the computer says yes. Esc would be a no, so the question is looked for first.
-  // Its card lies over both screens until somebody answers, so that comes before anything else is tried.
+  // Its card lies on one screen, the phone's or the computer's, until somebody answers, so that comes before anything else is tried.
   check('the computer lets in and sees the PC that runs on bare metal', await until(async () => {
-    if (/let this device in\?/.test(await pc({}))) { await sleep(1000); await pc({ send: ['y'] }); await sleep(2000) } else await pcLine('circle')
+    if (/let this device in\?/.test(await pc({}))) { await sleep(1000); await pc({ send: ['y'] }); await sleep(2000) }
+    else if (/let this device in\?/.test(await phone())) { await sleep(1000); await type('y'); await sleep(2000) } else await pcLine('circle')
     const t = await pc({}); return !/let this device in\?/.test(t) && /machine-\w+/.exec(t) }, 180000), await pc({}) + metal)
   check('the question is gone from the phone too', await until(async () => !/let this device in\?/.test(await phone())), await phone())
   check('the phone has a talk button', await phoneShows(/\btalk\b\W*$/m), await phone()); await shot('phone-ready')

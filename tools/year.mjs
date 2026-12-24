@@ -397,6 +397,11 @@ function makeCard(w) {
   w.card = groups.join(' '); d.type('\x1b', false); w.step(1000, [d]); d.sleep(); w.note('a card was made')
 }
 
+/// The person says yes on whichever device asks whether to let the new one in.
+function letIn(devices) {
+  for (const d of devices) if (/let this device in\?|let it in\?/i.test(d.screen())) d.type('y', false)
+}
+
 /// The phone is lost; a new one brings everything back with the card, and the old one is put out of the circle.
 function lose(w) {
   if (!w.card) { w.note('no card, so the lost phone is not brought back'); return }
@@ -406,6 +411,7 @@ function lose(w) {
   p.start(); p.wake(); p.type('put my things here'); w.step(1500, [p])
   p.type(w.card); w.step(15_000, [p])
   for (let i = 0; i < 3 && /\by\b|yes|bring/i.test(p.screen()) && !/Milk/i.test(p.screen()); i++) { p.type('y', false); w.step(8000, [p]) }
+  w.pc.wake(); for (let i = 0; i < 20; i++) { w.step(1000, [p, w.pc]); letIn([w.pc]) }
   w.together([p, w.pc], 20_000)
   const f = p.files()
   if (!f?.has('widgets/shopping')) w.fail(`the card did not bring the list back: ${p.screen().replace(/\s+/g, ' ').slice(0, 300)}`)
@@ -471,7 +477,7 @@ export function join(w) {
   const want = pc.files(), t0 = w.t, c0 = performance.now(), b0 = w.hub.sent
   n.k.call('heme_join', link)
   let ok = false
-  for (let i = 0; i < 120 && !ok; i++) { w.step(1000, [pc, n]); const f = n.files(); ok = [...want.keys()].filter(p => !p.startsWith('glass/')).every(p => f?.has(p)) }
+  for (let i = 0; i < 120 && !ok; i++) { w.step(1000, [pc, n]); letIn([pc]); const f = n.files(); ok = [...want.keys()].filter(p => !p.startsWith('glass/')).every(p => f?.has(p)) }
   const r = { ok, seconds: (w.t - t0) / 1000, cpuMs: performance.now() - c0, MB: (w.hub.sent - b0) / 1048576 }
   n.drop(); pc.sleep()
   return r
