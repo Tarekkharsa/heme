@@ -77,6 +77,11 @@ async function real() {
   check('restarts a crashed kernel', await until(() => p.js('heme.restarts === 1'))); await p.shot('crash')
   await p.reload()
   check('remembers after a reload', await keeps('kept in the browser'))
+  // A browser whose storage is full: what was kept stays, and the person reads what to do.
+  await p.js(`window.realSet = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'heme') throw new DOMException('full', 'QuotaExceededError'); return realSet.call(this, k, v) }`)
+  await p.type('write notes/full.txt one more\n')
+  check('a full browser says so in plain words, and keeps what it had', await until(async () => (await p.js('heme.text()')).includes('no room left')) && (await p.kept()).includes('kept in the browser'), await p.js('heme.text()'))
+  await p.js('Storage.prototype.setItem = realSet')
   await p.js('heme.record(true)'); await p.type('write notes/rec.txt a recorded line\n'); await sleep(300)
   const tape = await p.js(`new Promise(r => { const o = URL.createObjectURL; URL.createObjectURL = b => { URL.createObjectURL = o; b.text().then(r); return o(b) }; heme.record(false) })`)
   const again = play(fromFile(tape).calls)

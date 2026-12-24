@@ -73,7 +73,8 @@ const note = s => guard(() => pass(bytes(s), (p, n) => e.heme_note(h, p, n)));
 let kept = null, told = false; /* the newest ledger, so a crash can restart from it even without storage */
 const me = [...crypto.getRandomValues(new Uint8Array(8))].map(v => v.toString(16).padStart(2, '0')).join('');
 const shelf = (() => { try { localStorage.getItem('heme'); return localStorage; } catch { return null; } })();
-const put = (k, v) => { try { shelf.setItem(k, v); return true; } catch { return false; } };
+let full = false; /* the browser said its storage is full, not that another tab owns the ledger */
+const put = (k, v) => { try { shelf.setItem(k, v); return true; } catch { full = true; return false; } };
 const mine = () => { if (!shelf) return true; const o = shelf.getItem('heme-owner'); return o === me || o === null && (put('heme-owner', me), true); };
 const load = () => kept || new Uint8Array(0);
 /* Sealed at rest. Where the browser has its cryptography (https, or this machine) the ledger is sealed with
@@ -113,10 +114,11 @@ async function sealed(b) {
 }
 /* A browser keeps a few megabytes for a page, and some keep less. When that is full the kernel is asked for a smaller save,
    which folds older history and never the files themselves; only when even that doesn't fit is the person told. */
-let room = CAP;
+let saveRoom = CAP;
 const stored = ok => {
+  const wasFull = full; full = false;
   if (ok) { told = false; return; }
-  if (shelf && kept && room > 1 << 18 && kept.length > 1 << 18) { room = Math.max(1 << 18, Math.floor(kept.length * 0.7)); guard(save); return; }
+  if (wasFull && kept && saveRoom > 1 << 18 && kept.length > 1 << 18) { saveRoom = Math.max(1 << 18, Math.floor(kept.length * 0.7)); guard(save); return; }
   if (!told) { told = true; note('@keep.full'); }
 };
 /* Sealing takes a moment, so saves wait in line and only the newest is written. One made as the page
@@ -128,7 +130,7 @@ function store(b) {
   waiting = b;
   sealing ??= (async () => { while (waiting) { const x = waiting; waiting = null; stored(await sealed(x).catch(() => false)); } sealing = null; })();
 }
-const save = () => { const n = e.heme_save(h, buf, room); if (n <= room) store(wrote(n).slice()); };
+const save = () => { const n = e.heme_save(h, buf, saveRoom); if (n <= saveRoom) store(wrote(n).slice()); };
 function stop() { running = false; ring(false); wakeAt(0); takeBack(); hang(); target = ''; dropNet(); listen(false); hush(); quiet(); if (awake?.release) awake.release(); }
 function leave(why) { stop(); $('why').textContent = why; $('here').hidden = false; $('notice').hidden = false; }
 let answered = null; /* set while this tab waits for an owner to speak */
