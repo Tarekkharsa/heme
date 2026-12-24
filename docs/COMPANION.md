@@ -217,6 +217,26 @@ Together the speech models take about 1.3 GB of memory. The small AI takes about
 
 The other devices of the circle borrow it, as they borrow any model. The contract for the question and the answer is in [DESIGN.md](DESIGN.md).
 
+### How clever the small one is
+
+`node tools/clever_test.mjs --engine FOLDER --gguf MODEL.gguf --threads 10` plays sixty wishes of a family with a model, a third of them
+in the four other languages and some by voice, and checks each on the ledger. Without a model a stand-in answers in seconds, as a test
+for everybody. Measured in December 2026 on ten processor cores without a graphics card, on a machine that was busy with other work,
+so the seconds are an upper bound:
+
+| Model | done right | done wrong | asked well | refused rightly | nothing came of it | seconds: median, longest |
+|---|---|---|---|---|---|---|
+| Gemma 4 E4B, one line at a time (before "Several things in one wish") | 4 | 14 | 0 | 9 | 33 | 2 / 19 |
+| Gemma 4 E4B (Apache 2.0, 5.2 GB) | 33 | 8 | 5 | 9 | 5 | 3.5 / 44 |
+| Qwen3.5-9B, Q4_K_M (Apache 2.0, 5.7 GB), tried as a larger one | 24 | 12 | 4 | 8 | 12 | 14 / 540 |
+
+A wish done wrong stood in the draft before the yes, and the test says yes without reading it. Run again, the same model gives one
+or two wishes more or less. The small one doesn't plan a week of dinners from a list, drops half of "this instead of that", and can't
+act on a letter in French. The larger one was no better with the words that were found for the small one, and four times slower, so
+Gemma 4 E4B stays. Claude was not measured: no account was used. It is told the same as the small one: the calendar, the lists, the
+beginning of the notes, the names of the people one can call (never their numbers) and what Heme was told to remember. With the small
+one none of that leaves the circle.
+
 ## T3 Code
 
 `setup t3` signs Heme in the way T3 Code offers to outside programs: you approve on its own page, and Heme gets its own key, which ends after some weeks and which
