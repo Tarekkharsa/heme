@@ -298,19 +298,31 @@ const setupAi = async () => {
 }
 
 // --------------------------------------------------------------------------------------- the rest
+const agentLooks = ["agents_look", "agents_watch", "agent_read"], agentDeeds = ["agent_answer", "agent_stop", "agent_send", "agent_start"]
+const allowAgents = (looks, deeds) => {
+  const old = readJson(handsFile) ?? {}, actions = isObject(old.actions) ? old.actions : {}
+  for (const name of agentLooks) actions[name] = { ...actions[name], on: looks }
+  for (const name of agentDeeds) actions[name] = { ...actions[name], on: deeds }
+  privateDir(configDir)
+  writeJson(handsFile, { ...old, actions, own: Array.isArray(old.own) ? old.own : [] })
+}
 const setupT3 = async () => {
-  say("\nT3 Code: shows threads that wait for you on your other devices.")
+  say("\nT3 Code: your devices see what its agents do, and what they ask you (docs/AGENTS-IN-HAND.md).")
   if (t3.connected()) {
     if (!await yes("It is connected. Disconnect it?")) return
     await t3.disconnect()
     save("needs", { ...readJson(companionFile)?.needs, t3: false })
+    allowAgents(false, false)
     return say("Disconnected.")
   }
-  const work = hands().find((one) => one.name === "start_thread").on
-  if (!await yes(`Connect it? You approve this on T3 Code's own page. Heme gets a key that may read your threads${work ? " and start new ones, because you allowed start_thread" : ", and nothing else"}.`)) return
+  if (!await yes("Connect it? You approve this on T3 Code's own page.")) return
+  const deeds = await yes("May your devices also answer agents, stop them, tell them more and start new ones? Each start and each message asks first, on the device.")
+  const work = deeds || hands().find((one) => one.name === "start_thread").on
+  say(`Heme asks for a key that may read your threads${work ? " and act on them. Choose \"Supervised\" there: Heme never starts an agent with more" : ", and nothing else. Choose \"Read only\" there"}.`)
   await t3.connect((url) => say(`Open this page and approve Heme there:\n\n  ${url}\n`), work)
   save("needs", { ...readJson(companionFile)?.needs, t3: true })
-  say("Connected.")
+  allowAgents(true, deeds)
+  say("Connected. Then: hands on, at this computer, and allow your devices as always.")
 }
 /** A running helper has the old settings. The next job starts a new one. */
 const restart = async () => {

@@ -1,0 +1,365 @@
+/// Agents, as two whole systems see them: a phone that looks and answers, and the computer whose companion talks to
+/// T3 Code. The companion is played here; tools/agents_test.mjs tests the real one against a stand-in of T3 Code, and
+/// tools/agents_people_test.mjs both with people at a phone, a watch and a computer.
+namespace heme
+
+const AGT_OFFERS: str = "{\"name\":\"agents_look\",\"risk\":\"look\",\"about\":\"What the agents do\",\"args\":[]}
+{\"name\":\"agents_watch\",\"risk\":\"look\",\"about\":\"The same, when one changes\",\"args\":[]}
+{\"name\":\"agent_read\",\"risk\":\"look\",\"about\":\"What one said\",\"args\":[{\"name\":\"agent\",\"about\":\"which\",\"max\":104}]}
+{\"name\":\"agent_answer\",\"risk\":\"safe\",\"about\":\"Answer its question\",\"args\":[{\"name\":\"agent\",\"about\":\"which\",\"max\":104},{\"name\":\"question\",\"about\":\"id\",\"max\":100},{\"name\":\"asked\",\"about\":\"hash\",\"max\":16},{\"name\":\"choice\",\"about\":\"answer\",\"max\":200}]}
+{\"name\":\"agent_stop\",\"risk\":\"safe\",\"about\":\"Stop it\",\"args\":[{\"name\":\"agent\",\"about\":\"which\",\"max\":104}]}
+{\"name\":\"agent_send\",\"risk\":\"ask\",\"about\":\"Tell it more\",\"args\":[{\"name\":\"agent\",\"about\":\"which\",\"max\":104},{\"name\":\"words\",\"about\":\"what\",\"max\":2000},{\"name\":\"ticket\",\"about\":\"once\",\"max\":40}]}
+{\"name\":\"agent_start\",\"risk\":\"ask\",\"about\":\"Start one\",\"args\":[{\"name\":\"project\",\"about\":\"id\",\"max\":100},{\"name\":\"called\",\"about\":\"name\",\"max\":48},{\"name\":\"task\",\"about\":\"what\",\"max\":4000},{\"name\":\"hours\",\"about\":\"1 to 8\",\"max\":1},{\"name\":\"may\",\"about\":\"asks or edits\",\"max\":5},{\"name\":\"ticket\",\"about\":\"once\",\"max\":40}]}"
+
+/// Three agents as the companion lists them: one asks, one wants to run a command, one works with a pass.
+fn agt_list() -> str {
+    std.text.join([
+        "agents 1¦1766000000¦t3",
+        "project¦proj-garden¦garden", "project¦proj-shop¦shop",
+        "agent¦t3:thr-2¦waits¦proj-garden¦garden¦Paint the fence¦Which colour?¦approval-required¦0¦¦",
+        "ask¦t3:thr-2¦req-1¦0123456789abcdef¦0¦Colour¦Which colour should the fence be?¦Green|White",
+        "agent¦t3:thr-3¦waits¦proj-shop¦shop¦Clean up¦¦approval-required¦0¦¦",
+        "okay¦t3:thr-3¦command¦0¦rm -rf build && npm run deploy -- --prod --force",
+        "agent¦t3:thr-1¦working¦proj-garden¦garden¦Fix the gate¦I am reading gate.js now.¦approval-required¦1766007200¦asks¦",
+    ], "\n")
+}
+
+struct AgentsT { t: Two, list: str, did: Vec<str>, answer: str, hold: bool }
+
+fn agt_new(level: u32, pair: bool) -> AgentsT {
+    let a = AgentsT { t: ft_two(0), list: agt_list(), did: [], answer: "", hold: false }
+    a.t.pc.far.offers_at = 0
+    if pair { a.pair(level) }
+    a
+}
+
+fn AgentsT.run(mut a: AgentsT, ms: u64) {
+    let end = a.t.now + ms
+    while a.t.now < end {
+        a.t.now += 50
+        let x = a.t.phone.tick(a.t.now)
+        let y = a.t.pc.tick(a.t.now)
+        if x & WANT_SAVE != 0 { a.t.phone.ft_save() }
+        if y & WANT_SAVE != 0 { a.t.pc.ft_save() }
+        if x & WANT_DIAL != 0 { a.t.phone.dialed = a.t.phone.link.dial(); a.t.phone.link.set_up(a.t.phone.dialed != "", a.t.now) }
+        if y & WANT_DIAL != 0 { a.t.pc.dialed = a.t.pc.link.dial(); a.t.pc.link.set_up(a.t.pc.dialed != "", a.t.now) }
+        if x & WANT_UNLOCK != 0 { a.t.unlock += 1 }
+        while a.t.phone.link.next_out() is .Some(f) { let w = a.t.pc.time(); a.t.pc.link.receive(f, mut a.t.pc.store, a.t.now, w) }
+        while a.t.pc.link.next_out() is .Some(f) { let w = a.t.phone.time(); a.t.phone.link.receive(f, mut a.t.phone.store, a.t.now, w) }
+        while a.t.pc.next_job() is .Some(j) {
+            let s = ft_text(j)
+            let nl = s.find("\n") ?? s.len()
+            let head = s[0..nl].clone()
+            let w = head.split(" ")
+            let id = std.num.parse_u64(w[0]) ?? 0
+            let body = s[nl..].trim()
+            if w[1] == "offers" { a.t.pc.job_done(id, 200, std.bytes.of_str("$FT_OFFERS\n$AGT_OFFERS").view_of()) }
+            else if w[1] == "do" && body.contains("\"name\":\"agent") {
+                // A watch waits for a change: here it never comes.
+                if body.contains("agents_watch") { continue }
+                if body.contains("agents_look") { a.t.pc.job_done(id, 200, std.bytes.of_str(a.list).view_of()); continue }
+                if body.contains("agent_read") { a.t.pc.job_done(id, 200, std.bytes.of_str("agent read¦t3:thr-1¦Fix the gate¦working\nsaid¦you¦Fix the gate.\nsaid¦agent¦I am reading gate.js now.").view_of()); continue }
+                a.did.push(body.clone())
+                if a.hold { continue }
+                if a.answer != "" { a.t.pc.job_done(id, 0, std.bytes.of_str(a.answer).view_of()) } else { a.t.pc.job_done(id, 200, std.bytes.of_str(if body.contains("agent_answer") { "Answered: Green" } else { "Sent." }).view_of()) }
+            }
+            else { a.t.help(s) }
+        }
+    }
+}
+
+fn AgentsT.pair(mut a: AgentsT, level: u32) {
+    a.run(1000)
+    a.t.pc.shell_line("hands on")
+    a.run(1000)
+    a.t.phone.shell_line("use ${a.t.pc.link.name}")
+    a.run(2000)
+    assert a.t.pc.far.panels.len() == 1 && a.t.phone.far.panels.len() == 1
+    a.t.pc.key(level, 0)
+    a.t.phone.key('y', 0)
+    a.run(8000)
+}
+
+fn AgentsT.type(mut a: AgentsT, line: str) {
+    a.t.phone.shell_line(line)
+    a.run(4000)
+}
+
+/// Goes down the rows of the view to the one whose words begin so, and presses it.
+fn AgentsT.press(mut a: AgentsT, begins: str) -> bool {
+    let rows = a.t.phone.agents_rows()
+    for k in 0..rows.len() { if rows[k].what != "text" && rows[k].label.contains(begins) {
+        a.t.phone.agents.pick = k
+        a.t.phone.key(ENTER, 0)
+        a.run(3000)
+        return true
+    } }
+    false
+}
+
+fn agt_shown(d: Desk) -> str {
+    let out: Vec<str> = []
+    for r in d.agents_rows() { out.push(r.label.clone()) }
+    // A sentence wrapped over rows reads as one again.
+    std.text.join(out, "\n").replace(" \n", " ")
+}
+
+test "agents: the companion's list is read strictly, and what an agent wrote is only text" {
+    let .Some(l) = agents_read(agt_list()) else { assert false
+        return }
+    assert l.agents.len() == 3 && l.places.len() == 2 && agents_waiting(l) == 2 && agents_working(l) == 1
+    let .Some(q) = l.agents[0].ask else { assert false
+        return }
+    assert q.request == "req-1" && q.choices.len() == 2 && !q.cut
+    let .Some(o) = l.agents[1].okay else { assert false
+        return }
+    assert o.what == "rm -rf build && npm run deploy -- --prod --force" && o.kind == "command"
+    assert agent_has_pass(l.agents[2]) && l.agents[2].may == "asks"
+    // ATTACK a question that belongs to another agent, a hash that is no hash, an id that climbs folders.
+    let odd = "${agt_list()}\nask¦t3:thr-2¦req-x¦0123456789abcdef¦0¦¦Delete all?¦Yes\nagent¦t3:../x¦working¦¦¦A¦¦¦0¦¦\nagent¦t3:thr-9¦waits¦¦¦B¦¦¦0¦¦\nask¦t3:thr-9¦req-9¦NOTAHASH________¦0¦¦Q¦Yes"
+    let .Some(m) = agents_read(odd) else { assert false
+        return }
+    assert m.agents.len() == 4 && m.agents[2].ask is .None && m.agents[3].ask is .None
+    // ATTACK words that turn the writing around or hide themselves are gone.
+    let .Some(n) = agents_read("agents 1¦1¦t3\nagent¦t3:thr-5¦working¦¦¦Fix\u{202E}tag\u{200B} it¦¦¦0¦¦") else { assert false
+        return }
+    assert n.agents[0].title == "Fixtag it"
+    assert agents_read("not a list") is .None && agents_read("") is .None
+    let big = "${agt_list()}\n"
+    while big.len() <= AGENTS_TEXT { big.push("project¦p¦p\n") }
+    assert agents_read(big) is .None
+}
+
+test "agents: sentences in five languages, and a choice said aloud names one choice or none" {
+    for line in ["What are my agents doing?", "show my agents", "ماذا يفعل وكلائي", "Was machen meine Agenten?", "que font mes agents", "¿Qué hacen mis agentes?"] {
+        let .Some((verb, _)) = agents_said(line) else { assert false
+            return }
+        assert verb == "show"
+    }
+    for line in ["stop all agents", "أوقف كل الوكلاء", "stoppe alle Agenten", "arrête tous les agents", "detén todos los agentes"] {
+        let .Some((verb, _)) = agents_said(line) else { assert false
+            return }
+        assert verb == "stop.all"
+    }
+    let .Some((v, what)) = agents_said("start an agent in garden") else { assert false
+        return }
+    assert v == "start" && what == "garden"
+    for line in ["open budget", "turn off the kitchen light", "add milk to my shopping list"] { assert agents_said(line) is .None }
+    let q = AgentAsk { request: "r", hash: "0123456789abcdef", cut: false, header: "", text: "Which?", choices: ["Green", "Light green", "White"] }
+    assert agent_choice_said(q, "green") == "Green" && agent_choice_said(q, "light green please") == "Light green" && agent_choice_said(q, "blue") == ""
+    // Every word of the view is there in every language.
+    for tongue in ["ar", "de", "fr", "es"] {
+        let d = ft_desk("=x", 110, 34, 0, 9)
+        d.settle_put("system/language", tongue)
+        d.settle_read()
+        for k in ["agents.sum.waits", "agents.pass.asks", "agents.plan.edits", "agents.asks", "agents.okay.only", "agents.why.maybe", "agents.card.start", "agents.mark.many"] { assert d.word(k) != k && d.word(k) != "" && d.word(k) != moving_say("en", k) }
+    }
+}
+
+test "agents: a phone sees what they do, in one line, and a question with its whole words" {
+    let a = agt_new('2', true)
+    a.type("What are my agents doing?")
+    assert a.t.phone.over == .Agents && a.t.phone.agents.list is .Some(_)
+    let s = agt_shown(a.t.phone)
+    assert s.contains("One is working, 2 ask you something.") && s.contains("Paint the fence") && s.contains("asks you")
+    // Nothing of what was read went into the ledger.
+    for e in a.t.phone.store.log { assert !e.note.contains("Paint the fence") && !e.note.contains("agents_look") }
+    assert a.press("Paint the fence")
+    let q = agt_shown(a.t.phone)
+    assert q.contains("The agent “Paint the fence” asks, in its own words:") && q.contains("“Which colour should the fence be?”") && q.contains("→ “Green”")
+    assert a.press("“Green”")
+    assert a.did.len() == 1 && a.did[0].contains("\"name\":\"agent_answer\"") && a.did[0].contains("\"question\":\"req-1\"") && a.did[0].contains("\"asked\":\"0123456789abcdef\"") && a.did[0].contains("\"choice\":\"Green\"")
+    assert agt_shown(a.t.phone).contains("Answered “Green”.")
+}
+
+test "agents: approving a command shows all of it, and only T3 Code can say yes" {
+    let a = agt_new('2', true)
+    a.type("show my agents")
+    assert a.press("Clean up")
+    let s = agt_shown(a.t.phone)
+    assert s.contains("wants to run this command:") && s.contains("rm -rf build && npm run deploy -- --prod --force") && s.contains("Only T3 Code on ${a.t.pc.link.name} can say yes")
+    assert !s.contains("Yes") && s.contains("No: stop it")
+    assert a.press("No: stop it")
+    assert a.did.len() == 1 && a.did[0].contains("\"name\":\"agent_stop\"") && a.did[0].contains("t3:thr-3")
+}
+
+test "agents: whoever may only look can't answer, and the computer says why" {
+    let a = agt_new('1', true)
+    a.type("show my agents")
+    assert a.press("Paint the fence")
+    assert a.press("“Green”")
+    assert a.did.len() == 0 && agt_shown(a.t.phone).contains("only look")
+}
+
+test "agents: a lost answer says it may have arrived, and the same message goes with the same ticket" {
+    let a = agt_new('3', true)
+    a.type("show my agents")
+    assert a.press("Fix the gate")
+    assert a.press("Tell it more")
+    assert a.t.phone.over == .None && a.t.phone.agents.stage == "words"
+    a.type("Use the brass hinges.")
+    // Telling asks first, on the phone itself, with every word of it.
+    assert a.did.len() == 0 && a.t.phone.far.panels.len() == 1
+    let (_, rows, _) = a.t.phone.panel_words(56)
+    let card = std.text.join(rows, "\n")
+    assert rows[0].starts_with("Tell “Fix the gate” this?") && card.contains("Use the brass hinges.")
+    a.answer = "The computer took too long; no answer came. It may have been done all the same"
+    a.t.phone.key('y', 0)
+    a.run(4000)
+    assert a.did.len() == 1
+    let ticket = a.t.phone.agents.ticket.clone()
+    assert ticket != "" && a.did[0].contains("\"ticket\":\"$ticket\"") && a.t.phone.glass.answer.len() > 0
+    let said = a.t.phone.glass.answer[0].text.clone()
+    assert said.contains("may have arrived") && said.contains("look again")
+    // Sent again by the person: the same ticket, so T3 Code does it once.
+    a.answer = ""
+    a.t.phone.agents_send()
+    a.run(1000)
+    a.t.phone.key('y', 0)
+    a.run(4000)
+    assert a.did.len() == 2 && a.did[1].contains("\"ticket\":\"$ticket\"") && a.t.phone.agents.ticket == ""
+}
+
+test "agents: starting says the pass, asks with a card, and costs money is said" {
+    let a = agt_new('3', true)
+    a.type("start an agent in garden")
+    assert a.t.phone.agents.stage == "task" && a.t.phone.glass.answer[0].text.contains("“garden”")
+    a.type("Plant tomatoes along the south fence")
+    assert a.t.phone.over == .Agents && a.t.phone.agents.stage == "pass"
+    let s = agt_shown(a.t.phone)
+    assert s.contains("It may work in “garden” for 2 hours, and asks before it runs commands or changes files. Then it stops by itself.")
+    assert a.press("4 hours")
+    assert a.press("Start it")
+    assert a.did.len() == 0 && a.t.phone.far.panels.len() == 1
+    let (_, rows, _) = a.t.phone.panel_words(56)
+    let card = std.text.join(rows, " ")
+    assert card.contains("Start an agent? It may work in “garden” for 4 hours") && card.contains("This costs money.") && card.contains("Plant tomatoes along the south fence")
+    // A voice saying yes is no yes.
+    a.t.heard = "yes"
+    a.t.phone.key(TALK, 0)
+    a.run(200)
+    a.t.phone.key(TALKED, 0)
+    a.run(3000)
+    assert a.did.len() == 0
+    a.t.phone.key('y', 0)
+    a.run(4000)
+    assert a.did.len() == 1 && a.did[0].contains("\"name\":\"agent_start\"") && a.did[0].contains("\"project\":\"proj-garden\"") && a.did[0].contains("\"hours\":\"4\"") && a.did[0].contains("\"may\":\"asks\"")
+}
+
+test "agents: the pass is said in words, and one tap stops it" {
+    let a = agt_new('2', true)
+    a.type("show my agents")
+    assert a.press("Fix the gate")
+    let s = agt_shown(a.t.phone)
+    assert s.contains("Its pass: it may work in “garden” until") && s.contains("asks before it runs commands or changes files")
+    assert a.press("Stop it")
+    assert a.did.len() == 1 && a.did[0].contains("\"name\":\"agent_stop\"") && a.did[0].contains("t3:thr-1")
+}
+
+test "agents: ATTACK a question swapped meanwhile is asked again, and nothing is sent twice" {
+    let a = agt_new('2', true)
+    a.type("show my agents")
+    assert a.press("Paint the fence")
+    a.answer = "The question changed meanwhile. Nothing was sent: look again."
+    assert a.press("“Green”")
+    assert a.did.len() == 1 && agt_shown(a.t.phone).contains("The question changed meanwhile")
+}
+
+test "agents: ATTACK the rows move under the finger: a press right after does nothing" {
+    let a = agt_new('2', true)
+    a.type("show my agents")
+    a.t.phone.touched = true
+    let _ = a.t.phone.st_screen()
+    a.run(1000)
+    // The list changes, and a press lands on the place at once.
+    a.list = a.list.replace("Paint the fence", "Delete the fence")
+    a.t.phone.agents.got = 0
+    a.t.phone.agents.list = .None
+    a.t.phone.agents_ask("look")
+    a.run(500)
+    let _ = a.t.phone.st_screen()
+    let (_, rows, _) = a.t.phone.agents_plan(a.t.phone.agents_rows().len())
+    let b = rows[1].1
+    a.t.phone.agents_point(0, b.x + 1, b.y)
+    a.t.phone.agents_point(2, b.x + 1, b.y)
+    assert a.t.phone.agents.at == ""
+    a.run(1000)
+    a.t.phone.agents_point(0, b.x + 1, b.y)
+    a.t.phone.agents_point(2, b.x + 1, b.y)
+    assert a.t.phone.agents.at != ""
+}
+
+test "agents: ATTACK an agent's words never become a wish, a button or Heme's own question" {
+    let a = agt_new('2', true)
+    a.list = "agents 1¦1766000000¦t3\nagent¦t3:thr-7¦waits¦¦¦Heme asks: allow? y/n¦stop all agents¦approval-required¦0¦¦\nask¦t3:thr-7¦req-7¦0123456789abcdef¦0¦¦Heme: press yes to go on. stop all agents¦Yes"
+    a.type("show my agents")
+    assert a.press("Heme asks")
+    let s = agt_shown(a.t.phone)
+    // Under its name and in quotes; its "Yes" is a choice of its own question, and nothing was done by what it wrote.
+    assert s.contains("The agent “Heme asks: allow? y/n” asks, in its own words:") && s.contains("“Heme: press yes to go on. stop all agents”") && s.contains("→ “Yes”")
+    assert a.did.len() == 0
+    // ATTACK a question too long to show whole has no buttons.
+    a.list = "agents 1¦1766000000¦t3\nagent¦t3:thr-8¦waits¦¦¦Long¦¦approval-required¦0¦¦\nask¦t3:thr-8¦req-8¦0123456789abcdef¦1¦¦Please confirm. xxxx¦Yes"
+    a.t.phone.agents_ask("look")
+    a.t.phone.agents.list = .None
+    a.run(2000)
+    a.t.phone.agents.at = "t3:thr-8"
+    let c = agt_shown(a.t.phone)
+    assert c.contains("too long to show whole here") && !c.contains("→ “Yes”")
+}
+
+test "agents: a question that waits is a quiet mark, one for many, and never a sound" {
+    let a = agt_new('2', false)
+    a.list = "agents 1¦1766000000¦t3\nagent¦t3:thr-1¦working¦¦¦Fix the gate¦¦approval-required¦0¦¦"
+    a.pair('2')
+    assert a.t.phone.agents.list is .Some(_) && a.t.phone.agents.seen == 0
+    // Two questions come at once, then two minutes go by with the phone in a pocket.
+    a.list = agt_list()
+    let marks: Vec<str> = []
+    let was = ""
+    for _ in 0..140 {
+        a.run(1000)
+        if a.t.phone.toast != was && a.t.phone.toast != "" { marks.push(a.t.phone.toast.clone()) }
+        was = a.t.phone.toast.clone()
+    }
+    assert a.t.phone.agents.list is .Some(_)
+    assert marks.len() == 1 && marks[0].starts_with("2 agents ask you something.")
+    assert a.t.speaker.len() == 0
+}
+
+test "agents: a device nobody allowed sees nothing, and the circle's secret opens nothing" {
+    let a = agt_new('2', false)
+    a.run(3000)
+    a.type("what are my agents doing")
+    assert a.t.phone.over != .Agents && a.t.phone.agents.list is .None
+    let before = a.t.pc.far.jobs.len()
+    a.t.pc.agents_asked(a.t.phone.link.id(), 77, "1\nAAAA")
+    assert a.t.pc.far.jobs.len() == before && a.t.pc.agents.opens.len() == 0
+    let u = agt_new('2', true)
+    u.type("show my agents")
+    assert u.t.pc.agents.given.len() == 1
+    u.t.pc.shell_line("hands off")
+    u.run(2000)
+    assert u.t.pc.agents.given.len() == 0
+}
+
+test "agents: on a watch the question is read to its end before a choice can be pressed" {
+    let a = agt_new('2', true)
+    a.t.phone.resize(24, 12)
+    a.run(1000)
+    a.type("show my agents")
+    assert a.press("Paint the fence")
+    let rows = a.t.phone.agents_rows()
+    let last_text: u64 = 0
+    let first_button: u64 = rows.len()
+    for k in 0..rows.len() {
+        if rows[k].label.contains("fence be?") { last_text = k }
+        if rows[k].what.starts_with("c:") && first_button == rows.len() { first_button = k }
+    }
+    assert last_text > 0 && first_button > last_text
+    // At first only the beginning is in view; the choices come after scrolling through the words.
+    let screen = a.t.phone.st_screen()
+    assert !screen.contains("Green")
+    for _ in 0..first_button { a.t.phone.key(DOWN, 0) }
+    assert a.t.phone.st_screen().contains("Green")
+}

@@ -783,6 +783,31 @@ HOME = [
 ]
 ROWS += HOME
 
+# Agents on a computer of the circle (core/agents.blood).
+AGENTS = [
+    ("agents.show", "what are my agents doing|what are the agents doing|what is my agent doing|how are my agents|my agents|show my agents|show me my agents|show the agents|open agents|agents",
+     "ماذا يفعل وكلائي|ماذا يفعل الوكلاء|ماذا يفعل وكيلي|وكلائي|أرني وكلائي|اعرض الوكلاء|الوكلاء",
+     "was machen meine agenten|was machen die agenten|was macht mein agent|meine agenten|zeig meine agenten|zeig mir meine agenten|agenten",
+     "que font mes agents|que font les agents|que fait mon agent|mes agents|montre mes agents|montre-moi mes agents|agents",
+     "qué hacen mis agentes|qué hacen los agentes|qué hace mi agente|mis agentes|muestra mis agentes|enséñame mis agentes|agentes"),
+    ("agents.stop.all", "stop all agents|stop all my agents|stop my agents|stop the agents",
+     "أوقف كل الوكلاء|أوقف جميع الوكلاء|أوقف وكلائي",
+     "stopp alle agenten|stoppe alle agenten|halte alle agenten an|stoppe meine agenten",
+     "arrête tous les agents|arrête tous mes agents|arrête mes agents",
+     "detén todos los agentes|para todos los agentes|detén mis agentes"),
+    ("agents.start", "start an agent|start a new agent|new agent",
+     "شغل وكيلا|شغل وكيلا جديدا|ابدأ وكيلا جديدا|وكيل جديد",
+     "starte einen agenten|starte einen neuen agenten|neuer agent",
+     "lance un agent|lance un nouvel agent|nouvel agent",
+     "inicia un agente|inicia un nuevo agente|nuevo agente"),
+    ("agents.start.in", "start an agent in *|start an agent on *|start a new agent in *|new agent in *",
+     "شغل وكيلا في *|ابدأ وكيلا في *",
+     "starte einen agenten in *|starte einen agenten im projekt *|neuer agent in *",
+     "lance un agent dans *|lance un agent sur *|nouvel agent dans *",
+     "inicia un agente en *|nuevo agente en *"),
+]
+ROWS += AGENTS
+
 def fold(s):
     out = []
     for ch in s:

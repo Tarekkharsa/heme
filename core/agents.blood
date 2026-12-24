@@ -1,0 +1,156 @@
+/// Agents that work on a computer of the circle, as its companion lists them (companion/lib/agents.js): who works, who
+/// waits and what it asks, and the pass each one that Heme started got. Everything an agent wrote is somebody else's
+/// text: it is cleaned and shown, quoted and under the agent's name, and never read as a wish or a button.
+/// docs/AGENTS-IN-HAND.md says why this is done this way.
+namespace heme
+
+/// A question an agent asks. `hash` binds an answer to exactly these words at the companion; `cut` is a question
+/// Heme can't show whole, which it then doesn't answer.
+pub struct AgentAsk { request: str, hash: str, cut: bool, header: str, text: str, choices: Vec<str> }
+/// Something it wants to do that only T3 Code's own screen can allow: a command, shown whole, or a change.
+pub struct AgentOkay { kind: str, cut: bool, what: str }
+/// One agent. `state` is working, waits, done, failed, stopped or idle. `until`, `may` and `ended` are its pass, when Heme
+/// started it: the second it ends, "asks" or "edits", and why it ended ("time", "mode", "place", "stopped" or "").
+pub struct Agent { id: str, state: str, project: str, place: str, title: str, last: str, mode: str, until: u64, may: str, ended: str, ask: Option<AgentAsk>, okay: Option<AgentOkay> }
+pub struct AgentPlace { id: str, name: str }
+pub struct AgentList { at: u64, agents: Vec<Agent>, places: Vec<AgentPlace>, more: u64 }
+/// What one agent said: "you" or "agent", and the words.
+pub struct AgentSaid { who: str, text: str }
+
+const AGENT_STATES: str = "working waits done failed stopped idle"
+const AGENTS_TEXT: u64 = 9_000
+const AGENTS_MOST: u64 = 16
+const AGENT_SEP: str = "¦"
+
+/// An id as the companion writes it: a kind, a colon and letters, digits and a few marks.
+fn agent_id_ok(s: str, kind: bool) -> bool {
+    if s == "" || s.len() > 104 { return false }
+    if kind && !s.starts_with("t3:") { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.' || c == ':') { return false }
+    }
+    true
+}
+
+fn agent_hex_ok(s: str) -> bool {
+    if s.len() != 16 { return false }
+    for i in 0..s.len() { let c = s.byte(i); if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false } }
+    true
+}
+
+/// The companion's list, read strictly. A line that doesn't fit is left out; a list that isn't one is nothing.
+pub fn agents_read(text: str) -> Option<AgentList> {
+    if text.len() > AGENTS_TEXT { return .None }
+    let rows = text.trim().split("\n")
+    if rows.len() == 0 { return .None }
+    let head = rows[0].split(AGENT_SEP)
+    if head.len() != 3 || head[0] != "agents 1" { return .None }
+    let out = AgentList { at: std.num.parse_u64(head[1]) ?? 0, agents: [], places: [], more: 0 }
+    for k in 1..rows.len() {
+        let p = rows[k].split(AGENT_SEP)
+        if p.len() == 11 && p[0] == "agent" {
+            if !agent_id_ok(p[1], true) || !in_list(AGENT_STATES, p[2]) || out.agents.len() >= AGENTS_MOST { continue }
+            let title = home_clean(p[5], 80)
+            out.agents.push(Agent {
+                id: p[1].clone(), state: p[2].clone(), project: if agent_id_ok(p[3], false) { p[3].clone() } else { "" }, place: home_clean(p[4], 48)
+                title: if title == "" { "…" } else { title }, last: home_clean(p[6], 160), mode: home_clean(p[7], 20)
+                until: std.num.parse_u64(p[8]) ?? 0, may: if p[9] == "asks" || p[9] == "edits" { p[9].clone() } else { "" }
+                ended: if in_list("time mode place stopped", p[10]) { p[10].clone() } else { "" }, ask: .None, okay: .None
+            })
+        } else if p.len() == 8 && p[0] == "ask" {
+            // A question belongs to the agent just before it, and only to that one.
+            if out.agents.len() == 0 || !agent_id_ok(p[2], false) || !agent_hex_ok(p[3]) { continue }
+            let at = out.agents.len() - 1
+            if out.agents[at].id != p[1] || out.agents[at].state != "waits" { continue }
+            let choices: Vec<str> = []
+            for c in p[7].split("|") { let x = home_clean(c, 60); if x != "" && choices.len() < 6 && !choices.contains(x) { choices.push(x) } }
+            let words = home_clean(p[6], 1200)
+            out.agents[at].ask = .Some(AgentAsk { request: p[2].clone(), hash: p[3].clone(), cut: p[4] != "0" || words == "", header: home_clean(p[5], 60), text: words, choices })
+        } else if p.len() == 5 && p[0] == "okay" {
+            if out.agents.len() == 0 { continue }
+            let at = out.agents.len() - 1
+            if out.agents[at].id != p[1] || out.agents[at].state != "waits" { continue }
+            out.agents[at].okay = .Some(AgentOkay { kind: if in_list("command file", p[2]) { p[2].clone() } else { "other" }, cut: p[3] != "0", what: home_clean(p[4], 2000) })
+        } else if p.len() == 3 && p[0] == "project" {
+            if !agent_id_ok(p[1], false) || out.places.len() >= 12 { continue }
+            let name = home_clean(p[2], 48)
+            if name != "" { out.places.push(AgentPlace { id: p[1].clone(), name }) }
+        } else if p.len() == 2 && p[0] == "more" { out.more = smaller(std.num.parse_u64(p[1]) ?? 0, 10_000) }
+    }
+    .Some(out)
+}
+
+/// One agent's last words, oldest first, after its title and state.
+pub fn agents_read_one(text: str) -> Option<(str, str, Vec<AgentSaid>)> {
+    if text.len() > AGENTS_TEXT { return .None }
+    let rows = text.trim().split("\n")
+    if rows.len() == 0 { return .None }
+    let head = rows[0].split(AGENT_SEP)
+    if head.len() != 4 || head[0] != "agent read" || !agent_id_ok(head[1], true) { return .None }
+    let out: Vec<AgentSaid> = []
+    for k in 1..smaller(rows.len(), 14) {
+        let p = rows[k].split(AGENT_SEP)
+        if p.len() == 3 && p[0] == "said" && (p[1] == "you" || p[1] == "agent") { out.push(AgentSaid { who: p[1].clone(), text: home_clean(p[2], 1500) }) }
+    }
+    .Some((head[1].clone(), home_clean(head[2], 80), move out))
+}
+
+/// How many wait for the person: a question or something to allow.
+pub fn agents_waiting(l: AgentList) -> u64 {
+    let n: u64 = 0
+    for a in l.agents { if a.state == "waits" { n += 1 } }
+    n
+}
+
+pub fn agents_working(l: AgentList) -> u64 {
+    let n: u64 = 0
+    for a in l.agents { if a.state == "working" { n += 1 } }
+    n
+}
+
+/// Whether a pass holds now: Heme started the agent, and its pass hasn't ended.
+pub fn agent_has_pass(a: Agent) -> bool { a.until > 0 && a.ended == "" }
+
+/// What a choice that was typed or said names: the one choice whose words are the same, or "".
+pub fn agent_choice_said(q: AgentAsk, line: str) -> str {
+    let said = std.text.join(said_heard(line), " ")
+    if said == "" { return "" }
+    let found = ""
+    for c in q.choices {
+        if std.text.join(said_words(c), " ") == said {
+            if found != "" { return "" }
+            found = c.clone()
+        }
+    }
+    found
+}
+
+// Sentences
+
+/// What a sentence about agents asks: "show", "stop.all", "start" with a project's words, or nothing.
+pub fn agents_said(line: str) -> Option<(str, str)> {
+    if line.len() > 200 { return .None }
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 14 { return .None }
+    if said_is(w, "agents.show") { return .Some(("show", "")) }
+    if said_is(w, "agents.stop.all") { return .Some(("stop.all", "")) }
+    if said_is(w, "agents.start") { return .Some(("start", "")) }
+    for f in said_fits(w, "agents.start.in") { if f.len() == 1 { return .Some(("start", f[0].clone())) } }
+    .None
+}
+
+/// The project that words name: by its whole name, or the one whose name holds them all. "" when none or two fit.
+pub fn agent_place_named(l: AgentList, words: str) -> str {
+    let said = std.text.join(said_words(words), " ")
+    if said == "" { return "" }
+    for p in l.places { if std.text.join(said_words(p.name), " ") == said { return p.id.clone() } }
+    let found = ""
+    for p in l.places {
+        if std.text.join(said_words(p.name), " ").contains(said) {
+            if found != "" { return "" }
+            found = p.id.clone()
+        }
+    }
+    found
+}

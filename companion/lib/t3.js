@@ -83,7 +83,7 @@ const rpc = async (method, params) => {
   const answer = await send(`${now.url}/mcp`, {
     method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: ++serial, method, params }),
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${now.token}`, ...(session ? { "mcp-session-id": session } : {}) }
-  }, 45)
+  }, Number(process.env.HEME_T3_SECONDS) || 45)
   if (answer.status === 401) throw new Fail("T3 Code does not know Heme any more. Run on the computer: heme-companion setup t3")
   return answer
 }
