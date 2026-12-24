@@ -322,7 +322,8 @@ const kept = (w, d, set, prefix, what) => { if (holds(d, prefix, what)) set.add(
 function act(w, d, R) {
   const item = R.pick(ITEMS), list = 'shopping list', L = w.expect.list, C = w.expect.calendar
   R.weighted([
-    [30, () => { w.sayOn(d, R.chance(0.5) ? `add ${item} to the ${list}` : `we are out of ${item}`); kept(w, d, L, 'state/shopping', item) }],
+    // Said while it is on this device's list already, it changes nothing: then another device's "bought" may take it off.
+    [30, () => { const had = holds(d, 'state/shopping', item); w.sayOn(d, R.chance(0.5) ? `add ${item} to the ${list}` : `we are out of ${item}`); if (!had) kept(w, d, L, 'state/shopping', item) }],
     [8, () => { if (L.has(item)) { w.sayOn(d, `I bought the ${item}`); kept(w, d, L, 'state/shopping', item) } }],
     [6, () => { if (L.has(item)) { w.sayOn(d, `remove ${item} from the ${list}`); kept(w, d, L, 'state/shopping', item) } }],
     [4, () => { if (L.has(item)) { w.sayOn(d, `remove ${item} from the ${list}`); w.sayOn(d, 'undo that'); kept(w, d, L, 'state/shopping', item) } }],
@@ -452,7 +453,7 @@ export function quiet(w, hours = 1) {
 
 /// A new device joins the circle as it is after the year: how long until it has every file, and how many bytes came.
 export function join(w) {
-  const pc = w.pc; pc.wake()
+  const pc = w.pc; pc.wake(); w.answerRings(pc); w.step(600, [pc]); pc.type('\x1b', false)
   pc.type('circle'); const link = linkOn(pc, ''); pc.type('\x1b', false)
   if (!link) { w.note('no invitation on the computer for a new device'); pc.sleep(); return null }
   const n = new Device(w, 'newcomer', 80, 30, 'tablet'); n.start(); n.wake()
