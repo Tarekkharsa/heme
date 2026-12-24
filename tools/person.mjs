@@ -4,7 +4,8 @@ import fs from 'fs'
 import zlib from 'zlib'
 import path from 'path'
 const root = path.resolve(import.meta.dirname, '..')
-const bytes = fs.readFileSync(`${root}/out/heme.wasm`)
+// HEME_WASM names another kernel, to compare two.
+const bytes = fs.readFileSync(process.env.HEME_WASM ?? `${root}/out/heme.wasm`)
 const utf8 = new TextEncoder(), plain = new TextDecoder()
 
 const crcs = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0 })
