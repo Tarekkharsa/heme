@@ -723,6 +723,9 @@ Words are about the thing in focus or, for six lines, the one just made or chang
     What a person leaves or measures is told to no model (`told_never`).
   - A habit can also hang on a prayer, sunrise or sunset, another routine or school, and rings at moments that move with the sun;
     "where was I" and the weekly look back belong with it ([DAY.md](DAY.md)).
+- **What anybody would say** (`core/aims.blood`): the last look before Heme says that it can't. "What should I do today" opens the day, "milk
+  bread and eggs" is a shopping list, "dentist at 10:30" asks today or tomorrow, "learn Spanish" and "call my grandma more often" are small
+  habits, "pack for Rome" is a list with what most trips need, "help me focus" is a timer for work and rest.
 - **Units** (`core/units.blood`): "5 miles in km", "a cup in ml", "180 °C in Fahrenheit" are answered on the device. Money is not a unit:
   without the net "20 euros in dollars" says that today's rate needs it.
 

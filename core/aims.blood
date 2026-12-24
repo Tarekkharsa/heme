@@ -1,0 +1,88 @@
+/// Sentences nobody else in Heme understood, but that anybody would say: "help me focus", "what should I do today",
+/// "milk bread and eggs", "dentist at 10:30", "learn Spanish", "call my grandma more often", "pack for Rome". Each
+/// leads to something Heme has. This is the last look before Heme says that it can't.
+namespace heme
+
+/// "Milk bread and eggs": food and nothing else. Two or more make a list; a single one goes on the list there is.
+fn Desk.aim_food(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    let and_ = said_row("time.and")
+    let small = said_row("small")
+    let some = said_row("new")
+    let things: Vec<str> = []
+    for x in w {
+        if said_listed(and_, x) || said_listed(small, x) || said_listed(some, x) { continue }
+        if !list_food(x) { return false }
+        things.push(ask_capital(habit_written(line, [x.clone()])))
+    }
+    if things.len() == 0 { return false }
+    let shop = d.list_shopping(d.list_names())
+    if shop != "" { return d.list_add(shop, things) }
+    if things.len() == 1 { return false }
+    d.thing_make(ask_with_value(catalogue_source("shopping"), "items", ask_records(things)), "", line)
+}
+
+/// "Dentist at 10:30": an appointment without its day. When the hour is over for today it is tomorrow, else Heme asks.
+fn Desk.aim_day(mut d: Desk, line: str) -> bool {
+    if cal_wish(cal_english(line)) is .Some(_) { return false }
+    let .Some(x) = cal_wish(cal_english("$line today")) else { return false }
+    if x.what == "" || x.what.split(" ").len() > 6 || x.minute == CAL_NO_TIME || x.moving || x.weekly || x.end != CAL_NO_TIME || x.again != "" { return false }
+    let minute = if x.sure { x.minute } else { ring_hour(x.minute, x.half, false, false, false, true).0 }
+    let now = ring_local(d.env().utc, d.zone) % RING_DAY / 60_000
+    if minute <= now { return d.calendar_hears("$line tomorrow") }
+    let what = if back_foreign(line) { words_back(line, x.what) } else { x.what.clone() }
+    d.glass.answer = [Line { text: d.word_with("aim.which.day", "what", ask_capital(what)), tone: 0 }]
+    d.offer([NextUp { say: d.word("aim.day.today"), line: "$line today", does: .Line }, NextUp { say: d.word("aim.day.tomorrow"), line: "$line tomorrow", does: .Line }], "")
+    true
+}
+
+/// Something to do for a few minutes each day, or once a week.
+fn Desk.aim_habit(mut d: Desk, what: str, times: u64, line: str) -> bool {
+    let days: Vec<u64> = if times == 1 { [(d.time() / RING_DAY + 4) % 7] } else { [x for x in 0u64..7] }
+    d.habit_make(HabitWish { what: what.clone(), days, times, part: "", minute: -1 }, line)
+}
+
+fn aim_one(w: Vec<str>, key: str) -> str {
+    for f in said_fits_short(w, key) { if f.len() == 1 && f[0].split(" ").len() <= 6 { return f[0].clone() } }
+    ""
+}
+
+/// False when it is none of these either.
+pub fn Desk.aim_last(mut d: Desk, line: str) -> bool {
+    if line.len() > 160 || d.dictating() { return false }
+    let raw = said_without(said_words(line), "please", false)
+    let w = said_without(raw, "habit.lead", true)
+    if w.len() == 0 || w.len() > 14 { return false }
+    if habit_is(w, raw, "aim.focus") {
+        d.make("a pomodoro timer", "")
+        return true
+    }
+    if habit_is(w, raw, "aim.today") {
+        d.open_ahead(0)
+        return true
+    }
+    if habit_is(w, raw, "aim.week") { return d.calendar_hears("what do I have this week") }
+    if habit_is(w, raw, "aim.tired") {
+        d.glass.answer = [Line { text: d.word("aim.tired"), tone: 0 }]
+        d.offer_lines([d.word("aim.sleep.line"), d.word("aim.track.line")])
+        return true
+    }
+    if d.aim_food(line, w) { return true }
+    let trip = aim_one(raw, "aim.pack")
+    if trip != "" {
+        let name = d.word_with("aim.pack.name", "what", habit_written(line, trip.split(" ")))
+        let src = ask_with_value(ask_with_value(catalogue_source("to-do"), "title", ask_quoted(name)), "items", ask_records(d.word("aim.pack.items").split(", ")))
+        return d.thing_make(src, d.word("aim.pack.made"), line)
+    }
+    let whom = aim_one(w, "aim.time")
+    if whom != "" { return d.aim_habit(d.word_with("aim.time", "what", habit_written(line, whom.split(" "))), 1, line) }
+    let often = aim_one(w, "aim.often")
+    if often != "" { return d.aim_habit(habit_written(line, often.split(" ")), 1, line) }
+    let aside = aim_one(w, "aim.save")
+    if aside != "" {
+        d.glass.answer = [Line { text: d.word_with("aim.save", "what", habit_written(line, aside.split(" "))), tone: 0 }]
+        return true
+    }
+    if d.aim_day(line) { return true }
+    if aim_one(w, "aim.learn") != "" && !said_listed(said_row("habit.not"), w[0]) { return d.aim_habit("${habit_written(line, w)} 10", 7, line) }
+    false
+}
