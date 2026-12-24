@@ -1,0 +1,383 @@
+/// "Where was I?" For anybody who was interrupted, forgot, or whose attention wanders: the answer comes from what this
+/// device knows already (the ledger and what runs now), newest and most likely first, at most three things, each with a
+/// button that goes on exactly there. A goal is found again most easily from a cue laid down just before it was left,
+/// so "I'm in the middle of the taxes" keeps one by hand, tied to the thing that was in front; it is given back when
+/// asked and ends when the person says it is done. Nothing here asks a model, nothing rings, and nothing of a
+/// conversation or of care is written anywhere: a conversation is named by who wrote, never by what. docs/DAY.md.
+namespace heme
+
+/// The threads kept by hand, for all of the person's devices. Never in what a model is told (`files_for`).
+pub const DAY_THREADS: str = "system/threads"
+/// What is kept of one thread, and how many: a short sentence, like a sticky note.
+const DAY_THREAD_WORDS: u64 = 120
+const DAY_THREADS_MOST: u64 = 12
+/// A thread that is done stays this long, so that the look back on the week can say it was finished.
+const DAY_DONE_KEEP: u64 = 8 * 86_400_000
+/// How far back the ledger is read for a page written on or a list changed.
+const DAY_BACK: u64 = 36 * 3_600_000
+/// A message unanswered for longer than this is no thread any more.
+const DAY_TALK_BACK: u64 = 3 * 86_400_000
+/// A thread kept by hand is more likely than what the ledger guesses: it counts as this much newer.
+const DAY_HAND_BONUS: u64 = 2 * 3_600_000
+/// How long the buttons of an answer mean what they said.
+const DAY_SHOWN: u64 = 180_000
+
+/// What this file remembers between two sentences: when the look back last offered something, and its line.
+pub struct Day { fit: str, fit_until: u64, week_until: u64, anchor_sig: str, anchor_at: u64, week_check: u64 }
+pub fn Day.new() -> Day { Day { fit: "", fit_until: 0, week_until: 0, anchor_sig: "", anchor_at: 0, week_check: 0 } }
+
+/// One kept by hand: when it was said, when it was done (0 while it isn't), what it is tied to, and the words.
+struct DayKept { at: u64, done: u64, link: str, what: str }
+
+/// One place the person may have been. `kind`: 0 kept by hand, 1 a routine at a step, 2 a page written on, 3 a thing
+/// changed, 4 a timer that runs, 5 a message not answered, 6 a message half written. `key` names it in a button's line.
+struct DayPlace { kind: u64, key: str, name: str, said: str, at: u64 }
+
+fn day_kept_read(text: str) -> Vec<DayKept> {
+    let out: Vec<DayKept> = []
+    for line in text.split("\n") {
+        let f = line.split("\t")
+        if f.len() != 4 { continue }
+        let what = ring_clean(f[3])
+        if what == "" { continue }
+        out.push(DayKept { at: std.num.parse_u64(f[0]) ?? 0, done: std.num.parse_u64(f[1]) ?? 0, link: clean_link(f[2]), what: clipped(what, DAY_THREAD_WORDS) })
+    }
+    out
+}
+
+/// A link is a widget's name or a text's path, nothing else.
+fn clean_link(s: str) -> str {
+    if s.len() > 120 || s.contains("..") { return "" }
+    for c in s.chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '/' || c == '.' || c == '_') { return "" } }
+    s.clone()
+}
+
+fn day_kept_text(all: Vec<DayKept>) -> str {
+    let rows = ["${k.at}\t${k.done}\t${k.link}\t${k.what.replace("\t", " ").replace("\n", " ")}" for k in all]
+    std.text.join(rows, "\n")
+}
+
+fn Desk.day_kept(d: Desk) -> Vec<DayKept> {
+    let .Some(f) = file_at(d.store.files, DAY_THREADS) else { return [] }
+    if f.text.len() < 20_000 { day_kept_read(f.text) } else { [] }
+}
+
+/// Writes the threads, without those done long ago.
+fn Desk.day_kept_save(mut d: Desk, all: Vec<DayKept>) {
+    let t = d.time()
+    let kept: Vec<DayKept> = []
+    for k in all { if k.done == 0 || k.done + DAY_DONE_KEEP > t { kept.push(k.clone()) } }
+    let text = day_kept_text(kept)
+    if file_at(d.store.files, DAY_THREADS) is .Some(f) { if f.text == text { return } }
+    if text == "" { d.store.record(t, "you", .Remove, DAY_THREADS, .None, "") } else { d.store.write(t, "you", DAY_THREADS, text) }
+    d.sync()
+}
+
+/// The words of a name that say which it is: without "the", "my" and the like.
+fn day_key(s: str) -> Vec<str> { said_without(said_words(s), "small", true).filter { x => !said_listed(said_row("small"), x) } }
+
+/// Words as written without the small ones they begin with: "la déclaration d'impôts" is "déclaration d'impôts".
+fn day_bare(s: str) -> str {
+    let ws = s.trim().split(" ")
+    let k: u64 = 0
+    while k + 1 < ws.len() && said_words(ws[k]).len() > 0 && said_without(said_words(ws[k]), "small", true).len() == said_words(ws[k]).len() && [x.clone() for x in said_words(ws[k]) if !said_listed(said_row("small"), x)].len() == 0 { k += 1 }
+    // The table reads "d'impôts" as two words: they are one again.
+    let out = ""
+    for i in k..ws.len() {
+        if out != "" && !out.ends_with("'") { out.push(" ") }
+        out.push(ws[i])
+        if i + 1 < ws.len() && in_list("d l j n s c m t qu D L J N S C M T Qu", ws[i]) { out.push("'") }
+    }
+    out
+}
+
+/// Whether words name a thing: each of them is in its name, or near a word of it.
+fn day_names(name: str, asked: Vec<str>) -> bool {
+    if asked.len() == 0 { return false }
+    let have = day_key(name)
+    for x in asked {
+        let found = false
+        for y in have { if x == y || thing_near(x, y) { found = true } }
+        if !found { return false }
+    }
+    true
+}
+
+/// Moments in seconds since 1970, UTC, as the ledger's clock on the wall has them.
+fn Desk.day_wall(d: Desk, utc_secs: u64) -> u64 { (utc_secs.to_i64() * 1000 + d.zone * 60_000).to_u64() }
+
+fn day_left(secs: i64) -> str {
+    let s = if secs < 0 { 0 } else { secs }
+    if s >= 3600 { return "${s / 3600}:${if s % 3600 / 60 < 10 { "0" } else { "" }}${s % 3600 / 60}:${if s % 60 < 10 { "0" } else { "" }}${s % 60}" }
+    "${s / 60}:${if s % 60 < 10 { "0" } else { "" }}${s % 60}"
+}
+
+/// What the person's own is: a conversation, care and what is never told are kept apart from guessing.
+fn day_private(src: str) -> bool { letters_is(src) || care_is(src) || told_never(src) }
+
+/// What was in front when a thread was kept: the page being written, the conversation open, the thing in focus, else
+/// what the person touched in the last ten minutes. "" when there is none.
+fn Desk.day_front(d: Desk) -> str {
+    if d.over == .Paper && d.paper.path != "" { return d.paper.path.clone() }
+    if d.over == .Letters && d.letters.open != "" { return d.letters.open.clone() }
+    // A timer only measures the time: the work is somewhere else.
+    let f = d.focus_name()
+    if f != "" && d.has_widget(f) && !(d.thing_kept(f, "running") is .Bool(_)) { return f }
+    let .Some((first, last)) = d.past_last() else { return "" }
+    if d.store.log[last].at + 600_000 < d.time() { return "" }
+    for k in first..last + 1 {
+        let p = d.store.log[k].path.clone()
+        if paper_is_text(p) && file_at(d.store.files, p) is .Some(_) { return p }
+        if p.starts_with("state/") && d.has_widget(p[6..p.len()]) && !p.starts_with(RING_FILE) && !(d.thing_kept(p[6..p.len()], "running") is .Bool(_)) { return p[6..p.len()].clone() }
+    }
+    ""
+}
+
+/// What a link is called for the person.
+fn Desk.day_link_name(d: Desk, link: str) -> str {
+    if paper_is_text(link) { return "“${d.paper_title(link)}”" }
+    if d.letters_of(link) { return d.letters_title(link) }
+    if d.has_widget(link) { return d.shown_name(link) }
+    ""
+}
+
+/// Every place the person may have been, newest and most likely first.
+fn Desk.day_places(d: Desk) -> Vec<DayPlace> {
+    let t = d.time()
+    let all: Vec<DayPlace> = []
+    let seen: Vec<str> = []
+    for k in d.day_kept() {
+        if k.done != 0 { continue }
+        let at = k.at
+        // A thread tied to a page counts from the last time that page changed.
+        let i = d.store.log.len()
+        while k.link != "" && i > 0 {
+            i -= 1
+            let p = d.store.log[i].path.clone()
+            if p == k.link || p == "state/${k.link}" { at = larger(at, d.store.log[i].at); break }
+            if d.store.log[i].at + DAY_BACK < t { break }
+        }
+        all.push(DayPlace { kind: 0, key: "t${k.at}", name: k.what.clone(), said: d.word("day.where.thread").replace("{what}", k.what).replace("{when}", d.past_when(k.at)), at: at + DAY_HAND_BONUS })
+        if k.link != "" { seen.push(k.link.clone()) }
+    }
+    for n in d.things_of(ROUTINE_MARK) {
+        if d.is_draft(n) || !(d.thing_let(n, "going") is .Bool(true)) { continue }
+        let what = w_show(w_ring_field(d.thing_let(n, "mine"), "what"))
+        let began = thing_whole(d.thing_kept(n, "began"), 0)
+        all.push(DayPlace { kind: 1, key: "w$n", name: d.routine_called(n), said: d.word("day.where.routine").replace("{name}", d.routine_called(n)).replace("{what}", what), at: d.day_wall(if began > 0 { began.to_u64() } else { 0 }) })
+        seen.push(n.clone())
+    }
+    for l in d.glass.live {
+        if seen.contains(l.name) || !(l.w.kept("running") is .Bool(true)) || !d.has_widget(l.name) { continue }
+        let left = l.w.worked("left", d.env(), d.store.files, d.glass.plugins)
+        if left is .Num(n) { if n <= 0 { continue } }
+        let name = d.shown_name(l.name)
+        let said = if left is .Num(n) { d.word("day.where.timer").replace("{name}", name).replace("{left}", day_left(n / W_ONE)) } else { name.clone() }
+        all.push(DayPlace { kind: 4, key: "w${l.name}", name, said, at: t })
+        seen.push(l.name.clone())
+    }
+    // A message somebody else wrote last, and one begun here and not sent. Who, never what.
+    if d.letters.open != "" && d.letters.line.trim() != "" && d.letters_of(d.letters.open) {
+        let who = d.letters_title(d.letters.open)
+        all.push(DayPlace { kind: 6, key: "c${d.letters.open}", name: who.clone(), said: d.word_with("day.where.draft", "name", who), at: t })
+        seen.push(d.letters.open.clone())
+    }
+    for name in d.letters_names() {
+        if seen.contains(name) { continue }
+        let me = d.letters_me(name)
+        if me == "" { continue }
+        let newest: Option<Letter> = .None
+        for m in d.letters_talk(name).said {
+            if newest is .Some(x) { if m.at < x.at { continue } }
+            newest = .Some(m.clone())
+        }
+        let .Some(m) = newest else { continue }
+        let at = d.day_wall(m.at)
+        if m.from == me || at + DAY_TALK_BACK < t || at > t + 600_000 { continue }
+        let who = d.letters_title(name)
+        all.push(DayPlace { kind: 5, key: "c$name", name: who.clone(), said: d.word("day.where.talk").replace("{name}", who).replace("{when}", d.past_when(at)), at })
+        seen.push(name.clone())
+    }
+    // What the ledger knows: a page written on, a list changed, by the person on any of their devices.
+    let found: u64 = 0
+    let i = d.store.log.len()
+    while i > 0 && found < 4 {
+        i -= 1
+        let e = d.store.log[i]
+        if e.at + DAY_BACK < t { break }
+        if !past_meant(e) || e.who == "share" || e.verb == .Rewind { continue }
+        if paper_is_text(e.path) {
+            if seen.contains(e.path) || file_at(d.store.files, e.path) is .None { continue }
+            seen.push(e.path.clone())
+            let title = d.paper_title(e.path)
+            all.push(DayPlace { kind: 2, key: "p${e.path}", name: title.clone(), said: d.word("day.where.text").replace("{name}", title).replace("{when}", d.past_when(e.at)), at: e.at })
+            found += 1
+            continue
+        }
+        if !e.path.starts_with("state/") || e.path.starts_with(RING_FILE) { continue }
+        let name = e.path[6..e.path.len()].clone()
+        if seen.contains(name) || !d.has_widget(name) { continue }
+        let .Some(src) = file_at(d.store.files, "widgets/$name") else { continue }
+        if day_private(src.text) || src.text.contains(ROUTINE_MARK) || src.text.contains(PRAYER_MARK) { continue }
+        seen.push(name.clone())
+        let f = d.past_fact(e)
+        if !(f.kind is 3 | 4 | 5) { continue }
+        let change = d.past_line(i, i)
+        if change == "" { continue }
+        all.push(DayPlace { kind: 3, key: "w$name", name: d.shown_name(name), said: d.word("day.where.list").replace("{change}", change).replace("{when}", d.past_when(e.at)), at: e.at })
+        found += 1
+    }
+    all.sort_by { a, b => if a.at > b.at { .Less } else if a.at < b.at { .Greater } else { .Equal } }
+    all
+}
+
+/// "Where was I": at most three, each with a button that goes on there.
+fn Desk.day_where(mut d: Desk) {
+    let all = d.day_places()
+    if all.len() == 0 {
+        d.glass.answer = [Line { text: d.word("day.where.none"), tone: 0 }]
+        return
+    }
+    let shown = all.slice(0, smaller(3, all.len()))
+    let out: Vec<Line> = [Line { text: d.word(if shown.len() == 1 { "day.where.one" } else { "day.where.head" }), tone: 1 }]
+    let buttons: Vec<NextUp> = []
+    for p in shown {
+        out.push(Line { text: if shown.len() == 1 { p.said.clone() } else { "• ${p.said}" }, tone: 0 })
+        buttons.push(NextUp { say: clipped(p.name, 18), line: "go on #${p.key}", does: .Line })
+    }
+    d.glass.answer = move out
+    d.offer(move buttons, "")
+    d.log_note(.Info, "day", "said where the person was", [("places", log_num(shown.len()))])
+}
+
+/// Goes on at one place.
+fn Desk.day_go(mut d: Desk, p: DayPlace) {
+    let key = p.key[1..p.key.len()].clone()
+    match p.key.byte(0) {
+        't' => {
+            let at = std.num.parse_u64(key) ?? 0
+            let link = ""
+            for k in d.day_kept() { if k.at == at { link = k.link.clone() } }
+            if link != "" { d.day_open(link) }
+            d.glass.answer = [Line { text: d.word_with("day.back", "what", p.name), tone: 0 }]
+        }
+        'p' => d.day_open(key)
+        'c' => d.letters_open(key)
+        _ => {
+            d.day_open(key)
+            if p.kind == 1 { d.glass.answer = [d.routine_now(key)] }
+            else if p.kind == 4 {
+                let left = d.thing_let(key, "left")
+                if left is .Num(n) { d.glass.answer = [Line { text: d.word("day.back.timer").replace("{name}", p.name).replace("{left}", day_left(n / W_ONE)), tone: 0 }] }
+            }
+        }
+    }
+    d.log_note(.Info, "day", "went on", [("kind", log_num(p.kind))])
+}
+
+/// Opens what a link names, where one goes on: a page at its end, a conversation, a thing in front.
+fn Desk.day_open(mut d: Desk, link: str) {
+    if paper_is_text(link) {
+        if file_at(d.store.files, link) is .Some(_) { d.paper_open(link) }
+        return
+    }
+    if d.letters_of(link) {
+        d.letters_open(link)
+        return
+    }
+    if !d.has_widget(link) { return }
+    if !d.on_glass(link) { d.put_on(link) }
+    d.show_on(link)
+}
+
+/// Asks which of two or three is meant, a button for each.
+fn Desk.day_which(mut d: Desk, places: Vec<DayPlace>, lead: str) {
+    d.glass.answer = [Line { text: d.word("day.which"), tone: 6 }]
+    let out: Vec<NextUp> = []
+    for p in places { if out.len() < 3 { out.push(NextUp { say: clipped(p.name, 18), line: "$lead${p.key}", does: .Line }) } }
+    d.offer(move out, "")
+}
+
+/// "I'm in the middle of the taxes": kept by hand, tied to what is in front.
+fn Desk.day_keep(mut d: Desk, said: str) -> bool {
+    let what = clipped(ring_clean(said.trim()), DAY_THREAD_WORDS)
+    while what.ends_with(".") || what.ends_with("!") { what = what[0..what.len() - 1].trim() }
+    if day_key(what).len() == 0 { return false }
+    let link = d.day_front()
+    let all = d.day_kept()
+    let kept: Vec<DayKept> = []
+    for k in all { if !(k.done == 0 && day_key(k.what) == day_key(what)) { kept.push(k.clone()) } }
+    kept.push(DayKept { at: d.time(), done: 0, link: link.clone(), what: what.clone() })
+    let open: u64 = 0
+    for k in kept { if k.done == 0 { open += 1 } }
+    // The oldest goes first, as on a full board of notes.
+    while open > DAY_THREADS_MOST {
+        for i in 0..kept.len() { if kept[i].done == 0 { let _ = kept.remove(i) ?? kept[i].clone(); break } }
+        open -= 1
+    }
+    d.day_kept_save(kept)
+    let out: Vec<Line> = [Line { text: d.word("day.kept").replace("{what}", what), tone: 0 }]
+    let name = d.day_link_name(link)
+    if name != "" { out.push(Line { text: d.word_with("day.kept.with", "thing", name), tone: 1 }) }
+    d.glass.answer = move out
+    d.log_note(.Info, "day", "kept a thread", [("tied", log_num(if link == "" { 0 } else { 1 }))])
+    true
+}
+
+/// "The taxes are done": the thread ends. False when no thread is named.
+fn Desk.day_end(mut d: Desk, asked: Vec<str>, at: u64) -> bool {
+    let all = d.day_kept()
+    let fit: Vec<u64> = []
+    for i in 0..all.len() { if all[i].done == 0 && (at > 0 && all[i].at == at || at == 0 && day_names(all[i].what, asked)) { fit.push(i) } }
+    if fit.len() == 0 { return false }
+    if fit.len() > 1 {
+        d.day_which([DayPlace { kind: 0, key: "${all[i].at}", name: all[i].what.clone(), said: "", at: all[i].at } for i in fit], "done with #")
+        return true
+    }
+    let what = all[fit[0]].what.clone()
+    all[fit[0]].done = d.time()
+    d.day_kept_save(all)
+    d.glass.answer = [Line { text: d.word_with("day.ended", "what", what), tone: 0 }]
+    d.log_note(.Info, "day", "a thread ended", [])
+    true
+}
+
+/// Answers "where was I", keeps and ends a thread, and goes on. False for any other sentence.
+pub fn Desk.day_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 200 || d.dictating() { return false }
+    let t = line.trim()
+    // The buttons' own lines.
+    if t.starts_with("go on #") && t.len() > 8 {
+        let key = t[7..t.len()].clone()
+        for p in d.day_places() { if p.key == key {
+            d.day_go(p)
+            return true
+        } }
+        d.glass.answer = [Line { text: d.word("day.where.none"), tone: 0 }]
+        return true
+    }
+    if t.starts_with("done with #") { return d.day_end([], std.num.parse_u64(t[11..t.len()]) ?? 0) || true }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    if said_is(w, "day.where") {
+        d.day_where()
+        return true
+    }
+    for f in said_fits(w, "day.done") { if f.len() == 1 && d.day_end(day_key(f[0]), 0) { return true } }
+    // "Der Steuererklärung" is a word of the sentence around it: the thread is called "Steuererklärung".
+    for f in said_fits(w, "day.keep") { if f.len() == 1 && d.day_keep(day_bare(said_written(line, f[0], true))) { return true } }
+    for f in said_fits(w, "day.go") {
+        if f.len() != 1 { continue }
+        let asked = day_key(f[0])
+        let fit = [p.clone() for p in d.day_places() if day_names(p.name, asked)]
+        if fit.len() == 1 {
+            d.day_go(fit[0])
+            return true
+        }
+        if fit.len() > 1 {
+            d.day_which(fit, "go on #")
+            return true
+        }
+    }
+    false
+}

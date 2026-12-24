@@ -1,0 +1,247 @@
+/// What a habit hangs on (catalogue/routine.cell, core/routine.blood). Breakfast and coffee have no clock, so a habit
+/// after them doesn't ring, as before. What moves by itself does: a prayer (20 minutes after its time, to have
+/// prayed), sunrise and sunset, worked out with the sums of the prayer times for the place; the end of school or work
+/// as the calendar or the timetable has it; and another routine, after which Heme offers this one. The moments are
+/// written into the routine as seconds since 1970, so they don't care about a change of the clock, and they are worked
+/// out again each day, when the place or the calendar changes, and when the zone changes. A day without a time (where
+/// the sun doesn't rise) rings nothing that day. docs/DAY.md.
+namespace heme
+
+/// The time a prayer takes: a habit after it rings this many minutes after it begins.
+const DAY_PRAYER_GAP: i64 = 20
+/// How many days ahead the moments go, so that a phone that doesn't open Heme for a while still rings.
+const DAY_AHEAD: u64 = 10
+/// Ways to say sunrise and sunset, folded, in the five languages.
+const DAY_SUNRISE: str = "sunrise|sun rise|the sunrise|dawn|it gets light|الشروق|شروق|شروق الشمس|sonnenaufgang|lever du soleil|le lever du soleil|amanecer|el amanecer|salida del sol|la salida del sol"
+const DAY_SUNSET: str = "sunset|sun set|the sunset|dusk|it gets dark|الغروب|غروب|غروب الشمس|sonnenuntergang|coucher du soleil|le coucher du soleil|atardecer|el atardecer|puesta del sol|la puesta del sol"
+/// Words of an anchor that a timetable is about.
+const DAY_SCHOOL: str = "school|class|lessons|schule|der schule|ecole|l'ecole|escuela|la escuela|colegio|el colegio|مدرسه|المدرسه"
+/// An anchor that doesn't tell when it ends: Heme takes it as an hour long.
+const DAY_HOUR: u64 = 60
+/// A lesson of a timetable has no end: Heme takes the last one as 45 minutes.
+const DAY_LESSON: u64 = 45
+
+/// What an anchor is. `kind`: 0 no clock, 1 a prayer (`which` 0, 2 to 5), 2 the sun (`which` 0 rises, 1 sets),
+/// 3 another routine (`which` is unused, `routine` its name), 4 an appointment of the calendar or the timetable.
+struct DayAnchor { kind: u64, which: u64, routine: str }
+
+fn day_folded(s: str) -> str { std.text.join(said_without(said_words(s), "small", true), " ") }
+
+fn day_in(list: str, s: str) -> bool {
+    let f = day_folded(s)
+    for x in list.split("|") { if f == x || std.text.join(said_words(x), " ") == f { return true } }
+    false
+}
+
+/// Whether words can be what a habit hangs on, besides those `routine.anchor` has: the sun, places, another routine.
+pub fn day_anchor_word(s: str) -> bool {
+    let w = said_words(s)
+    for x in w { if said_listed(said_row("routine.word"), x) { return true } }
+    said_listed(said_row("day.anchor"), day_folded(s)) || said_listed(said_row("day.anchor"), std.text.join(w, " ")) || day_in(DAY_SUNRISE, s) || day_in(DAY_SUNSET, s)
+}
+
+/// What an anchor of a routine is.
+fn Desk.day_anchor(d: Desk, after: str, self_: str) -> DayAnchor {
+    let none = DayAnchor { kind: 0, which: 0, routine: "" }
+    if after.trim() == "" { return none }
+    if day_in(DAY_SUNRISE, after) { return DayAnchor { kind: 2, which: 0, routine: "" } }
+    if day_in(DAY_SUNSET, after) { return DayAnchor { kind: 2, which: 1, routine: "" } }
+    let k = prayer_named(said_words(after))
+    if k == 1 { return DayAnchor { kind: 2, which: 0, routine: "" } }
+    if k < 6 { return DayAnchor { kind: 1, which: k, routine: "" } }
+    let asked = day_key(after)
+    let kind = routine_kind(said_words(after))
+    for n in d.things_of(ROUTINE_MARK) {
+        if n == self_ { continue }
+        let called = d.routine_called(n)
+        if day_names(called, [x.clone() for x in asked if !said_listed(said_row("routine.word"), x)]) || kind != "" && routine_kind(said_words(called)) == kind { return DayAnchor { kind: 3, which: 0, routine: n.clone() } }
+    }
+    if d.day_cal_ends(after, 0).len() > 0 || d.day_lesson_ends(after, 0).len() > 0 { return DayAnchor { kind: 4, which: 0, routine: "" } }
+    none
+}
+
+/// The moments, in seconds since 1970, at which an anchor of the prayer times comes in the next days, from `from` on,
+/// on the weekdays of `days` (a bit each, Sunday the lowest). `.None` when the place isn't known.
+fn Desk.day_sun_moments(d: Desk, a: DayAnchor, days: u32, from_: u64) -> Option<Vec<u64>> {
+    let .Some(w) = d.prayer_widget() else { return .None }
+    let env = d.env()
+    let out: Vec<u64> = []
+    for k in 0..DAY_AHEAD {
+        let e = Env { utc: env.utc + k * RING_DAY, ..env.clone() }
+        let day = thing_whole(w.worked("day", e, d.store.files, d.glass.plugins), -1)
+        let zone = thing_whole(w.worked("zone", e, d.store.files, d.glass.plugins), 0)
+        if day < 0 || days & 1u32 << ((day + 4) % 7).to_u8() == 0 { continue }
+        let m = if a.kind == 2 {
+            thing_whole(thing_at(thing_at(w.worked("sun", e, d.store.files, d.glass.plugins), 0), a.which), -100_000)
+        } else {
+            let t = thing_whole(thing_at(thing_at(w.worked("here", e, d.store.files, d.glass.plugins), 0), a.which), -100_000)
+            if t == -100_000 { t } else { t + DAY_PRAYER_GAP }
+        }
+        // Where the sun gives no such moment that day, nothing rings then.
+        if m <= -100_000 { continue }
+        let secs = (day * 1440 + m - zone) * 60
+        if secs > 0 && secs.to_u64() > from_ && out.len() < 20 { out.push(secs.to_u64()) }
+    }
+    .Some(out)
+}
+
+/// The weekdays of a routine as bits.
+fn Desk.day_weekdays(d: Desk, name: str) -> u32 {
+    let v = d.thing_kept(name, "weekdays")
+    let .List(xs) = v else { return 127 }
+    let out: u32 = 0
+    for x in xs { let n = thing_whole(x, -1); if n >= 0 && n < 7 { out = out | 1u32 << n.to_u8() } }
+    out
+}
+
+/// When entries of the calendar named like the anchor end, from `from` on, for two weeks: as seconds since 1970.
+fn Desk.day_cal_ends(d: Desk, after: str, from_: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let cal = d.calendar_name()
+    let asked = [x.clone() for x in day_key(after) if x.len() > 2]
+    if cal == "" || asked.len() == 0 { return out }
+    let today = d.time() / RING_DAY
+    for e in d.cal_items(cal) {
+        let what = w_show(w_ring_field(e, "what"))
+        let words = day_key(what)
+        let hit = false
+        for x in asked { for y in words { if x == y || thing_near(x, y) { hit = true } } }
+        if !hit { continue }
+        let .Num(t) = w_ring_field(e, "time") else { continue }
+        if t < 0 { continue }
+        let start = (t / W_ONE).to_u64()
+        let end = if w_ring_field(e, "end") is .Num(x) { if x > t { (x / W_ONE).to_u64() } else { start + DAY_HOUR } } else { start + DAY_HOUR }
+        let first = cal_field(e, "day")
+        let weekly = w_show(w_ring_field(e, "every")) == "week"
+        let until = cal_field(e, "until")
+        for k in 0u64..14 {
+            let day = today + k
+            let on = if weekly { day >= first && (day - first) % 7 == 0 && (until == 0 || day <= until) } else { day == first }
+            if !on { continue }
+            let local = (day * 1440 + end).to_i64() - d.zone
+            if local > 0 && local.to_u64() * 60 > from_ && out.len() < 20 { out.push(local.to_u64() * 60) }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// When school ends by the timetable: the last lesson of each day and its 45 minutes. Only for words about school.
+fn Desk.day_lesson_ends(d: Desk, after: str, from_: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if !day_in(DAY_SCHOOL, after) { return out }
+    let name = d.thing_of(TIMETABLE_MARK, "timetable")
+    if name == "" { return out }
+    let .List(ls) = d.thing_kept(name, "lessons") else { return out }
+    let today = d.time() / RING_DAY
+    for k in 0u64..14 {
+        let day = today + k
+        // The timetable counts Monday as 1 and Sunday as 7.
+        let wd = (day + 3) % 7 + 1
+        let last: i64 = -1
+        for l in ls { if thing_whole(w_ring_field(l, "day"), 0).to_u64() == wd { let f = thing_whole(w_ring_field(l, "from"), -1); if f > last { last = f } } }
+        if last < 0 { continue }
+        let local = (day * 1440).to_i64() + last + DAY_LESSON.to_i64() - d.zone
+        if local > 0 && local.to_u64() * 60 > from_ && out.len() < 20 { out.push(local.to_u64() * 60) }
+    }
+    out
+}
+
+/// The moments a routine rings at, from what it hangs on. `.None` when they can't be known (no place yet).
+fn Desk.day_moments(d: Desk, name: str) -> Option<Vec<u64>> {
+    let after = w_show(d.thing_kept(name, "after"))
+    let a = d.day_anchor(after, name)
+    let now = d.env().utc / 1000
+    let days = d.day_weekdays(name)
+    match a.kind {
+        1 | 2 => d.day_sun_moments(a, days, now)
+        4 => {
+            let all = d.day_cal_ends(after, now)
+            for x in d.day_lesson_ends(after, now) { if !all.contains(x) { all.push(x) } }
+            all.sort()
+            let on = [x for x in all if days & 1u32 << (((x.to_i64() + d.zone * 60) / 86400 + 4) % 7).to_u8() != 0]
+            .Some(on.slice(0, smaller(20, on.len())))
+        }
+        _ => .Some([])
+    }
+}
+
+/// Runs an event of a kept thing quietly: it isn't put in front, and "undo" and "what changed" pass it over.
+fn Desk.day_quiet_do(mut d: Desk, name: str, event: str, args: Vec<WVal>) -> bool {
+    let .Some(i) = d.live_at(name) else { return false }
+    let out: Vec<Want> = []
+    if !d.glass.live[i].w.happen(event, args, d.env(), d.store.files, d.glass.plugins, mut out) { return false }
+    d.glass.noting = PAST_RANG
+    d.after_event(name, i, move out)
+    d.glass.noting = ""
+    true
+}
+
+/// Puts the coming moments into each routine that hangs on something that moves. Cheap to ask: it works only when the
+/// day, the zone, a routine, the place, the prayer times or the calendar changed.
+pub fn Desk.day_anchor_tick(mut d: Desk) {
+    if d.now < d.day.anchor_at { return }
+    d.day.anchor_at = d.now + 30_000
+    let sig = "${d.time() / RING_DAY}|${d.zone}|${d.lives_in()}"
+    let names = [n.clone() for n in d.things_of(ROUTINE_MARK) if !d.is_draft(n) && d.thing_kept(n, "moments") is .List(_)]
+    if names.len() == 0 { return }
+    for n in names { sig.push("|$n=${w_show(d.thing_kept(n, "after"))}/${d.day_weekdays(n)}") }
+    for f in d.store.files { if f.path.starts_with("state/") && (f.text.contains("lessons") || f.text.contains("items") || f.text.contains("shifts")) { sig.push("|${w_hash(f.text)}") } }
+    let mark = "${w_hash(sig)}"
+    if mark == d.day.anchor_sig { return }
+    d.day.anchor_sig = mark
+    for n in names { d.day_anchor_put(n) }
+}
+
+/// Writes one routine's moments when they changed.
+fn Desk.day_anchor_put(mut d: Desk, name: str) {
+    let .Some(ms) = d.day_moments(name) else { return }
+    let now: Vec<WVal> = [.Num(m.to_i64() * W_ONE) for m in ms]
+    if w_same(.List(now.clone()), d.thing_kept(name, "moments")) { return }
+    if d.day_quiet_do(name, "anchored", [.List(move now)]) { d.log_note(.Info, "day", "moments of an anchor", [("count", log_num(ms.len()))]) }
+}
+
+/// What a new habit's answer says about its anchor: that it rings and when, that it moves with the sun, or what is missing.
+pub fn Desk.day_anchored(mut d: Desk, after: str) {
+    // A routine just made is kept a moment later: the next tick puts its moments in.
+    d.day.anchor_sig = ""
+    d.day.anchor_at = 0
+    let name = ""
+    for n in d.things_of(ROUTINE_MARK) { if tongue_fold(w_show(d.thing_kept(n, "after"))) == tongue_fold(after) { name = n.clone() } }
+    let a = d.day_anchor(after, name)
+    // A prayer is a name; sunset and school are said as the person said them.
+    let shown = if a.kind == 1 { ask_capital(after) } else { after.clone() }
+    let lines: Vec<Line> = []
+    match a.kind {
+        1 | 2 => {
+            match d.day_sun_moments(a, 127, d.env().utc / 1000) {
+                .None => {
+                    lines.push(Line { text: d.word_with("day.anchor.where", "anchor", shown), tone: 6 })
+                    d.offer_lines([d.word("prayer.button")])
+                }
+                .Some(ms) => {
+                    lines.push(Line { text: if a.kind == 1 { d.word("day.anchor.prayer").replace("{gap}", "$DAY_PRAYER_GAP").replace("{anchor}", shown) } else { d.word_with("day.anchor.sun", "anchor", shown) }, tone: 1 })
+                    if ms.len() > 0 { lines.push(Line { text: d.word_with("day.anchor.next", "time", d.past_when(d.day_wall(ms[0]))), tone: 1 }) }
+                }
+            }
+        }
+        3 => lines.push(Line { text: d.word_with("day.anchor.routine", "anchor", d.routine_called(a.routine)), tone: 1 })
+        4 => lines.push(Line { text: d.word_with("day.anchor.cal", "anchor", shown), tone: 1 })
+        _ => { if said_listed(said_row("day.anchor"), day_folded(after)) || in_list("school work", day_folded(after)) { lines.push(Line { text: d.word("day.anchor.quiet").replace("{anchor}", shown), tone: 1 }) } }
+    }
+    if name != "" && !d.is_draft(name) { d.day_anchor_put(name) }
+    for l in lines { d.glass.answer.push(l.clone()) }
+}
+
+/// When a routine is over: one that hangs on it is offered, with a button that begins it. Nothing when none does.
+pub fn Desk.day_after_routine(mut d: Desk, done: str) {
+    for n in d.things_of(ROUTINE_MARK) {
+        if n == done || d.routine_count(n) == 0 { continue }
+        let a = d.day_anchor(w_show(d.thing_kept(n, "after")), n)
+        if a.kind != 3 || a.routine != done { continue }
+        let called = d.routine_called(n)
+        d.glass.answer.push(Line { text: d.word("day.after.next").replace("{anchor}", d.routine_called(done)).replace("{name}", called), tone: 0 })
+        d.offer([NextUp { say: d.word_with("day.after.start", "name", clipped(called, 14)), line: "start my $called routine", does: .Line }], "")
+        return
+    }
+}
