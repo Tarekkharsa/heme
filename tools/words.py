@@ -2024,6 +2024,37 @@ LETTERS_LABELS = [
     ("the phone's messages", "رسائل الهاتف", "Nachrichten des Telefons", "messages du téléphone", "mensajes del teléfono"),
 ]
 
+# Several things in one wish, done by a model and shown as one draft (core/several.blood).
+SEVERAL = [
+    ("several.draft", "This would change. Nothing is done yet.", "هذا ما سيتغيّر. لم يُفعل شيء بعد.", "Das würde sich ändern. Noch ist nichts geschehen.", "Voici ce qui changerait. Rien n’est encore fait.", "Esto cambiaría. Todavía no se ha hecho nada."),
+    ("several.draft.outside", "This would change. Part of it comes from a text that others wrote, so read all of it. Nothing is done yet.", "هذا ما سيتغيّر. جزء منه من نص كتبه آخرون، فاقرأه كله. لم يُفعل شيء بعد.", "Das würde sich ändern. Ein Teil stammt aus einem Text, den andere geschrieben haben: Lesen Sie alles. Noch ist nichts geschehen.", "Voici ce qui changerait. Une partie vient d’un texte écrit par d’autres : lisez tout. Rien n’est encore fait.", "Esto cambiaría. Una parte viene de un texto que escribieron otros: léalo todo. Todavía no se ha hecho nada."),
+    ("several.yes", "yes, do it", "نعم، افعل", "ja, so machen", "oui, fais-le", "sí, hazlo"),
+    ("several.no", "no, leave it", "لا، اتركه", "nein, lassen", "non, laisse", "no, déjalo"),
+    ("several.done", "Done. “undo” takes all of it back.", "تم. «تراجع» يعيد كل شيء كما كان.", "Erledigt. „rückgängig“ nimmt alles zurück.", "C’est fait. « annuler » reprend tout.", "Hecho. «deshacer» lo devuelve todo."),
+    ("several.dropped", "Nothing was changed.", "لم يتغيّر شيء.", "Nichts wurde geändert.", "Rien n’a été changé.", "No se ha cambiado nada."),
+    ("several.touch", "This takes something away, or it comes from a text that others wrote. Say yes with a key or a finger on this device.", "هذا يزيل شيئاً أو يأتي من نص كتبه آخرون. قل نعم بمفتاح أو بإصبع على هذا الجهاز.", "Das nimmt etwas weg oder stammt aus einem Text, den andere geschrieben haben. Sagen Sie Ja mit einer Taste oder einem Finger an diesem Gerät.", "Cela enlève quelque chose ou vient d’un texte écrit par d’autres. Dites oui avec une touche ou un doigt sur cet appareil.", "Esto quita algo o viene de un texto que escribieron otros. Diga sí con una tecla o un dedo en este dispositivo."),
+    ("several.stale", "Something changed in the meantime. Say it again.", "تغيّر شيء في هذه الأثناء. قلها مرة أخرى.", "Inzwischen hat sich etwas geändert. Sagen Sie es noch einmal.", "Quelque chose a changé entre-temps. Redites-le.", "Algo ha cambiado mientras tanto. Dígalo otra vez."),
+    ("several.none", "Nothing of that could be done.", "لم يمكن فعل شيء من ذلك.", "Davon ließ sich nichts tun.", "Rien de cela n’a pu être fait.", "No se pudo hacer nada de eso."),
+    ("several.many", "That was too much at once. Ask for less in one go.", "هذا كثير دفعة واحدة. اطلب أقل في المرة.", "Das war zu viel auf einmal. Bitten Sie um weniger auf einmal.", "C’était trop à la fois. Demandez-en moins d’un coup.", "Era demasiado de una vez. Pida menos cada vez."),
+    ("several.clash", "At the same time: {what}", "في الوقت نفسه: {what}", "Zur gleichen Zeit: {what}", "En même temps : {what}", "A la misma hora: {what}"),
+    ("several.whole", "{name}, with all that is in it", "{name} بكل ما فيه", "{name}, mit allem darin", "{name}, avec tout ce qu’il contient", "{name}, con todo lo que contiene"),
+    ("several.remembers", "remembers: {what}", "يتذكر: {what}", "merkt sich: {what}", "retient : {what}", "recuerda: {what}"),
+    ("several.checks", "Holds it against what is there", "يقارنه بما هو موجود", "Gleicht es mit dem ab, was da ist", "Le compare à ce qui est là", "Lo compara con lo que hay"),
+    ("several.out", "ready for you to send after the yes: {what}", "جاهز لترسله أنت بعد نعم: {what}", "nach dem Ja bereit, von Ihnen gesendet zu werden: {what}", "prêt à être envoyé par vous après le oui : {what}", "listo para que lo envíe usted después del sí: {what}"),
+    ("kindly.sort", "sort it out", "رتّب ذلك", "das klären", "arrange ça", "arréglalo"),
+    ("kindly.never", "don't offer this again", "لا تعرض هذا مرة أخرى", "nicht mehr anbieten", "ne plus proposer", "no ofrecer más"),
+    ("kindly.off", "I won't point that out again. Say “offer clashes again” when you want it back.", "لن أنبّه إلى ذلك مرة أخرى. قل «اعرض هذا مرة أخرى» حين تريده.", "Darauf weise ich nicht mehr hin. Sagen Sie „biete das wieder an“, wenn Sie es wieder möchten.", "Je ne le signalerai plus. Dites « propose-le de nouveau » quand vous le voudrez.", "No volveré a avisarlo. Diga «ofrécelo otra vez» cuando lo quiera."),
+    ("kindly.on", "I will say again when two things are at the same time.", "سأنبّه من جديد حين يتزامن شيئان.", "Ich sage wieder Bescheid, wenn zwei Dinge gleichzeitig sind.", "Je dirai de nouveau quand deux choses tombent en même temps.", "Volveré a avisar cuando dos cosas coincidan."),
+    ("several.fault.twice", "{name} is there already. It is written onto that one.", "{name} موجود من قبل. يُكتب فيه.", "{name} gibt es schon. Es wird dort hineingeschrieben.", "{name} existe déjà. On écrit dans celui-là.", "{name} ya existe. Se escribe en ese."),
+    ("several.fault.nothing", "Nothing came of it.", "لم ينتج عنه شيء.", "Daraus wurde nichts.", "Cela n’a rien donné.", "No salió nada de eso."),
+    ("several.fault.thing", "There is nothing called {name} here.", "لا يوجد هنا شيء اسمه {name}.", "Hier gibt es nichts namens {name}.", "Il n’y a rien ici qui s’appelle {name}.", "Aquí no hay nada llamado {name}."),
+    ("several.fault.which", "It isn't clear which entry is meant.", "ليس واضحاً أي بند هو المقصود.", "Es ist nicht klar, welcher Eintrag gemeint ist.", "On ne sait pas de quelle entrée il s’agit.", "No está claro a qué entrada se refiere."),
+    ("several.fault.other", "It would have changed {name}, which was not asked for.", "كان سيغيّر {name}، وهذا لم يُطلب.", "Das hätte {name} geändert, und darum wurde nicht gebeten.", "Cela aurait changé {name}, ce qui n’était pas demandé.", "Habría cambiado {name}, y eso no se pidió."),
+    ("several.fault.alone", "Ask for that by itself.", "اطلب ذلك وحده.", "Bitten Sie darum einzeln.", "Demandez cela à part.", "Pídalo por separado."),
+    ("several.fault.outside", "A text that others wrote can only add. To take away, change or send something, say it in your own words.", "نص كتبه آخرون يضيف فقط. للإزالة أو التغيير أو الإرسال، قل ذلك بكلماتك.", "Ein Text, den andere geschrieben haben, kann nur hinzufügen. Zum Wegnehmen, Ändern oder Senden sagen Sie es mit eigenen Worten.", "Un texte écrit par d’autres ne peut qu’ajouter. Pour enlever, changer ou envoyer, dites-le avec vos propres mots.", "Un texto que escribieron otros solo puede añadir. Para quitar, cambiar o enviar algo, dígalo con sus propias palabras."),
+    ("several.fault.long", "That entry is too long to read at a glance.", "هذا البند أطول من أن يُقرأ بنظرة.", "Der Eintrag ist zu lang, um ihn auf einen Blick zu lesen.", "Cette entrée est trop longue pour être lue d’un coup d’œil.", "Esa entrada es demasiado larga para leerla de un vistazo."),
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -2132,13 +2163,13 @@ CARE_LABELS = [
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
     for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

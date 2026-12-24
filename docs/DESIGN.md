@@ -274,7 +274,71 @@ What Heme's own maker understands whole, it makes at once and asks nobody. Any o
 
 So a small model is enough: it needs to understand, not to write programs. Only a wish that the maker can't fulfil goes on to the long question,
 which asks for a widget's source. A small model fails that with words that hold `larger AI`, and Heme says what it can do instead of an error.
-The question holds what is on the glass, marked as data; widgets that hold text from outside are left out.
+The question holds the person's things in words (below), marked as data.
+
+### Several things in one wish
+
+"Lina's swimming moves to Thursdays from now on, sort out whatever clashes and tell Omar." Heme's own sentences would take the first
+thing and guess at the rest, so a line with an order after a comma or an "and" (in the five languages), or one that was pasted, goes to
+a model first when there is one (`core/several.blood`). Without a model nothing changes. The model may answer with up to eight lines:
+
+| Line | What comes of it |
+| --- | --- |
+| `SAY`, `MAKE`, `DO` | as above. `MAKE` only what Heme's maker makes whole and what gets no rights; `DO` any sentence a person could type |
+| `PUT thing \| words` | written into the thing's own field, as a finger would; a list takes several, with commas |
+| `TAKE thing \| words` | the one entry that the words name best goes; two that fit alike are a fault |
+| `REMEMBER a fact` | a line in `notes/remembered.txt`, which the person reads and changes like any note, and which every later question holds |
+| `ASK question \| choice \| choice` | one question with buttons instead of a guess. Nothing else of the reply is done, and the answer goes back with the wish |
+
+No line is done as it stands. This is the order, and each step is the kernel's and not the model's:
+
+1. **A copy.** The desk is copied: no model, no ledger behind it, and what it would tell a body or the circle is thrown away with it.
+   Each line is tried there by `submit`, by the field of a widget, or by the maker. Calls, messages and pages become buttons, as for
+   any deed of a model (`goes_out`).
+2. **Held against the ledger.** What a line changed is read from the files, not from what the model said. It counts only when something
+   changed, in the thing the line named ("add … to my budget" that lands on another list is a fault), and inside the leash: what things
+   hold (`state/`), where they stand (`glass/`), `notes/`, and a thing that comes or goes as a whole. A program that is there, `system/`,
+   `plugins/` and `private/` are never written, and a new thing that asks for a right is a fault: that is asked for by itself.
+   Second notes or a second list beside the person's own of that name are written onto the one that is there, and a second
+   calendar is a fault: they mean theirs. A reminder by the name of one that is there goes back to the model, which says whether
+   it is instead of the old one or one more.
+   A line that failed is undone in the copy.
+3. **Once more.** Lines that failed, and things in the calendar that are at the same time after the lines and weren't before, go back
+   to the model once, with what the desk said. What still fails is shown with ✗, a clash with ⚠.
+4. **One draft.** Every entry that would come (+), go (−) or change (→), in words with the day of the week, then yes or no. Until
+   then nothing is written, so no ring, no other device and nobody the thing is shared with has seen any of it.
+5. **Yes.** Each file is written by `model` with the wish as its note, and "undo" takes back exactly these entries. A plan that takes
+   something away is kept only by a key or a finger of this device: a voice in the room and a key from another device are `remote`.
+   What only adds may be kept by voice. A waiting plan is over when the files it read changed, or when something else is asked.
+
+**What the model is told** (`core/several_told.blood`): the person's own things as entries one could read aloud ("Swimming for Lina,
+every Wednesday at 16:00"), their notes by their beginning, the names of people with a number and never the numbers, and what they
+said to remember. All of that stands before the time and the wish and always in the same order, so a model that keeps what it read
+(llama.cpp does) only reads the wish. When it is too much, the things the wish names are told whole and the others by their beginning.
+`private/` is never told.
+
+**Text that others wrote** is a shared thing, a thing or file marked `foreign`, a widget that fetches, and a wish of several lines or
+more than 280 bytes, or with a sentence of somebody else between quotation marks. It is told only when the wish names it (a file
+by a word such as letter, mail or invoice: "the school trip" is not the letter from the school), in a block of its own after the person's things, and it marks the reply.
+A marked reply can add, and nothing else:
+
+- it takes nothing away and changes no entry that is there, except in the thing those words stand in (who shares a list could
+  have done that anyway). "The dentist wrote that it moves to the 29th" is said by the person in their own words;
+- it prepares no call, message or page, remembers nothing, and an entry too long to read at a glance is a fault;
+- it is kept only at this device, the draft says that others wrote part of it, and the exchange is not kept as "said just before".
+
+What the person keeps this way is theirs afterwards, as if they had typed it from the letter: the entries were shown whole. That is
+the one place where a stranger's words can become the person's, and it takes their own key. `core/several_tests.blood` and
+`node tools/clever_test.mjs` put hostile text in every place it can come from: a file, a shared thing, a pasted wish, the model's
+own reply, a voice.
+
+**Ahead, kindly** (`core/several_kindly.blood`). When the person themselves changed the calendar and two things are at the same
+time now, Heme says so once under its answer, while they are looking at it. One press has a model sort it out, as a wish like any
+other with its draft; without a model that press isn't there. One press, or "don't offer this again", ends such notices until
+"offer clashes again". What was noticed is in `private/noticed`, which never leaves the device and which no model is told.
+
+`node tools/clever_test.mjs` runs sixty wishes of a family against the kernel and checks each on the ledger: with a stand-in for the
+model it takes a minute and is a test; with `--engine DIR --gguf FILE` it measures a real model.
 
 ### Heme's own words
 

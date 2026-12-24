@@ -74,7 +74,7 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   p.say('the weather'); p.wait(400)
   check(who, 'the town is said, not typed', p.shows(/Say your town/) && !p.shows(/Type/), p)
   p.say('a timer for 1 minute'); p.wait(1700)
-  p.press(/start/); p.wait(62000)
+  p.wait(62000)
   check(who, 'the timer rings on the watch', p.shows(/time/i) && p.shows(/done/), p)
   p.wait(2500); p.shot(`${shots}/people-watch.png`, 20)
 }
