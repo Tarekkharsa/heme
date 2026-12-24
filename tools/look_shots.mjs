@@ -1,7 +1,8 @@
 // Pictures of the same scenes on every kind of device, at the cells and pixels that device really has:
 // `node tools/look_shots.mjs after` writes out/shots/look/after/DEVICE-SCENE.png, and where a picture of the
 // same name stands in out/shots/look/before/ it writes both side by side to out/shots/look/DEVICE-SCENE.png.
-// `--only phone,watch` and `--scene six` shoot less. Nothing here is a test: a person has to look.
+// `--only phone,watch` and `--scene six` shoot less. `node tools/look_shots.mjs readme` makes the three pictures of
+// the README in docs/img/ instead. Nothing here is a test: a person has to look.
 import fs from 'fs'
 import zlib from 'zlib'
 import path from 'path'
@@ -50,6 +51,7 @@ const SCENES = {
 }
 
 for (const [name, d] of Object.entries(DEVICES)) {
+  if (tag === 'readme') break
   if (only && !only.includes(name)) continue
   for (const [scene, play] of Object.entries(SCENES)) {
     if (scenes && !scenes.includes(scene)) continue
@@ -83,4 +85,32 @@ function pair(name) {
   for (let y = 0; y < a.h; y++) a.px.copy(px, y * w * 4, y * a.w * 4, (y + 1) * a.w * 4)
   for (let y = 0; y < b.h; y++) b.px.copy(px, (y * w + a.w + gap) * 4, y * b.w * 4, (y + 1) * b.w * 4)
   fs.writeFileSync(`${root}/out/shots/look/${name}.png`, png(new Uint8Array(px.buffer, px.byteOffset, px.length), w, h))
+}
+
+/// Pictures beside each other, with a gap in the colour of the ground.
+function beside(files, out, gap = 12) {
+  const all = files.map(read), w = all.reduce((n, a) => n + a.w + gap, -gap), h = Math.max(...all.map(a => a.h)), px = Buffer.alloc(w * h * 4, 0x0a)
+  let x = 0
+  for (const a of all) { for (let y = 0; y < a.h; y++) a.px.copy(px, (y * w + x) * 4, y * a.w * 4, (y + 1) * a.w * 4); x += a.w + gap }
+  fs.writeFileSync(out, png(new Uint8Array(px.buffer, px.byteOffset, px.length), w, h))
+}
+
+if (tag === 'readme') {
+  const shoot = async (name, o, play, cell) => { const p = await person({ ...o, web: weather }); if (o.touch && o.rows > 20) p.tap(o.cols - 1, 4); play(p); p.shot(`${dir}/${name}.png`, cell); return `${dir}/${name}.png` }
+  const phone = DEVICES.phone, watch = DEVICES.watch
+  beside([
+    await shoot('phone-1', phone, SCENES.empty, 10),
+    await shoot('phone-2', phone, SCENES.typing, 10),
+    await shoot('phone-3', phone, SCENES.card, 10),
+    await shoot('phone-4', phone, p => { for (const s of ['a timer for 10 minutes', 'shopping list with milk, bread and eggs', 'the weather in Lyon']) make(p, s); p.wait(3000) }, 10),
+  ], `${root}/docs/img/phone.png`)
+  // What a new device asks on its first day is answered with "not now" as often as it asks, so that the picture is of an ordinary day.
+  await shoot('computer', { ...DEVICES.laptop }, p => { for (const s of ['a clock', 'the weather in Lyon', 'a timer for 10 minutes', 'shopping list with milk, bread and eggs']) make(p, s); for (let k = 0; k < 6; k++) { p.wait(4000); if (!p.press(/Not now/, 0, 0, true)) break } p.wait(5000) }, 10)
+  fs.copyFileSync(`${dir}/computer.png`, `${root}/docs/img/computer.png`)
+  beside([
+    await shoot('watch-1', watch, SCENES.empty, 20),
+    await shoot('watch-2', watch, SCENES.card, 20),
+    await shoot('watch-3', watch, p => { p.say('a timer for 10 minutes'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(2500) }, 20),
+    await shoot('watch-4', watch, p => { p.say('call'); p.wait(2500) }, 20),
+  ], `${root}/docs/img/watch.png`, 24)
 }
