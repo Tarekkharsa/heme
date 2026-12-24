@@ -1,0 +1,342 @@
+/// Copies for cards. A device may leave one sealed copy of a person's things at a place, which is the hash of
+/// three public keys. Reading, writing and removing each need a signature by its own key over a number this
+/// hub made for that once. The hub opens nothing and knows no names: docs/CIRCLE.md, "The card".
+namespace hub
+
+pub const KEEP: [u8; 5] = b"HEME3"
+/// The largest copy, the pieces it travels in, and after how many days without a write it is removed.
+pub const KEEP_LARGEST: u64 = 8_388_608
+const KEEP_PIECE: u64 = 48_000
+pub const KEEP_DAYS: u64 = 400
+/// How many copies a hub keeps unless it is told otherwise.
+pub const KEEP_COPIES: u64 = 64
+/// Copies on their way in at once, each within two minutes, one for a connection.
+pub const KEEP_UPLOADS: u64 = 4
+const KEEP_UPLOAD_MS: u64 = 120_000
+/// The eighth wrong signature closes the connection.
+pub const KEEP_WRONG: u64 = 8
+/// Writes to one place: six at once, then one every ten minutes. New places, for the whole hub: eight at
+/// once, then one every eight minutes.
+const KEEP_BURST: u64 = 6
+const KEEP_EVERY: u64 = 600_000
+const KEEP_NEW_BURST: u64 = 8
+const KEEP_NEW_EVERY: u64 = 480_000
+
+const KEEP_FILE: [u8; 8] = b"HEMEKEEP"
+/// Before the copy in its file: the eight letters, 1, the day it was written and its hash.
+const KEEP_HEAD: u64 = 45
+
+pub const KEEP_LARGE: u8 = 1
+pub const KEEP_FULL: u8 = 2
+pub const KEEP_OFTEN: u8 = 3
+pub const KEEP_WRONG_KEYS: u8 = 4
+pub const KEEP_ABSENT: u8 = 5
+pub const KEEP_NOT_WHOLE: u8 = 6
+pub const KEEP_NOT_WRITTEN: u8 = 7
+pub const KEEP_BUSY: u8 = 8
+
+/// So many at once, and one more every so often.
+pub struct Allow { left: u64, at: u64 }
+
+pub fn Allow.take(mut a: Allow, burst: u64, every: u64, now: u64) -> bool {
+    let grown = (if now > a.at { now - a.at } else { 0 }) / every
+    if a.left + grown >= burst {
+        a.left = burst
+        a.at = now
+    } else {
+        a.left += grown
+        a.at += grown * every
+    }
+    if a.left == 0 { return false }
+    a.left -= 1
+    true
+}
+
+/// What the hub knows of a copy without opening its file.
+pub struct Kept { place: Vec<u8>, size: u64, hash: Vec<u8>, day: u64, allow: Allow }
+
+pub struct Upload { place: Vec<u8>, size: u64, hash: Vec<u8>, data: Vec<u8>, until: u64 }
+
+/// What is remembered of one connection: the number its next signature must hold, a copy on its way in,
+/// the place it has shown the reading key for, and how often it was wrong.
+pub struct Guest { fresh: Vec<u8> = [], upload: Option<Upload> = .None, reads: Vec<u8> = [], wrong: u64 = 0 }
+
+/// `dir` is "" for a hub that keeps no copies. The folder is looked at when the first device asks, and
+/// made when the first copy is kept.
+pub struct Keeper { dir: str, most: u64, all: Vec<Kept>, fresh_places: Allow, looked: bool, swept: u64 }
+
+pub fn Keeper.new(dir: str, most: u64) -> Keeper {
+    Keeper { dir: dir.clone(), most, all: [], fresh_places: Allow { left: KEEP_NEW_BURST, at: 0 }, looked: false, swept: 0 }
+}
+
+const KEEP_DIGITS: str = "0123456789abcdef"
+
+fn keep_hex(b: [u8]) -> str {
+    let out = ""
+    for x in b {
+        for n in [(x >> 4).to_u64(), (x & 15).to_u64()] { out.push(KEEP_DIGITS[n..n + 1]) }
+    }
+    out
+}
+
+fn keep_unhex(s: str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 { return .None }
+    let out: Vec<u8> = []
+    let high: u8 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let n: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }
+        if i % 2 == 0 { high = n } else { out.push(high * 16 + n) }
+    }
+    .Some(out)
+}
+
+fn Keeper.path(k: Keeper, place: [u8]) -> str { "${k.dir}/${keep_hex(place)}.copy" }
+
+pub fn Keeper.at(k: Keeper, place: [u8]) -> Option<u64> {
+    for i in 0..k.all.len() { if std.slice.eq(k.all[i].place.view_of(), place) { return .Some(i) } }
+    .None
+}
+
+fn keep_key(raw: [u8]) -> [u8; 32] {
+    let key: [u8; 32] = [0; 32]
+    for i in 0u64..32 { key[i] = raw[i] }
+    key
+}
+
+/// The place three public keys belong to.
+pub fn keep_place(opens: [u8]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme card place")
+    b.push_bytes(opens)
+    std.crypto.sha256(b.view_of())
+}
+
+/// What a device signs: what it asks, where, this hub's number for this once, and for a write the size and hash.
+pub fn keep_signed(word: str, place: [u8], fresh: [u8], more: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme card 1 ")
+    b.push_str(word)
+    b.push_bytes(place)
+    b.push_bytes(fresh)
+    b.push_bytes(more)
+    b.into_vec()
+}
+
+fn keep_u32(b: [u8], at: u64) -> u64 { b[at].to_u64() | b[at + 1].to_u64() << 8 | b[at + 2].to_u64() << 16 | b[at + 3].to_u64() << 24 }
+
+fn keep_reply(op: u8, place: [u8], status: u8, fresh: [u8], rest: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(55 + rest.len())
+    b.push_bytes(KEEP)
+    b.push_byte(op)
+    b.push_bytes(place)
+    b.push_byte(status)
+    b.push_bytes(fresh)
+    b.push_bytes(rest)
+    b.into_vec()
+}
+
+/// Reads the head of every copy in the folder: once, when the first device asks. A file that is no whole
+/// copy is left alone and not counted.
+fn Keeper.look(mut k: Keeper) needs { std.sys.Fs } {
+    if k.looked || k.dir == "" { return }
+    k.looked = true
+    let names: Vec<std.sys.DirEntry> = std.sys.Fs.list(k.dir) catch { std.sys.IoError { .. } => [] }
+    for e in names {
+        if e.name.len() != 69 || !e.name.ends_with(".copy") { continue }
+        let .Some(place) = keep_unhex(e.name[..64]) else { continue }
+        let path = "${k.dir}/${e.name}"
+        try {
+            let size = std.sys.Fs.stat(path)?.len
+            if size <= KEEP_HEAD || size > KEEP_HEAD + KEEP_LARGEST { continue }
+            let head = std.bytes.Bytes.new()
+            let fd = std.sys.Fs.open(path, .Read)?
+            let got = std.sys.Fs.read_at(fd, 0, KEEP_HEAD, mut head) catch { std.sys.IoError { .. } => 0 }
+            std.sys.Fs.close_quiet(move fd)
+            let h = head.view_of()
+            if got != KEEP_HEAD || !std.slice.eq(h[..8], KEEP_FILE) || h[8] != 1 { continue }
+            k.all.push(Kept { place: move place, size: size - KEEP_HEAD, hash: std.slice.to_vec(h[13..45]), day: keep_u32(h, 9), allow: Allow { left: KEEP_BURST, at: 0 } })
+        } catch { std.sys.IoError { .. } => {} }
+    }
+}
+
+/// Removes what nobody wrote for too long. `day` counts days since 1970.
+pub fn Keeper.sweep(mut k: Keeper, day: u64) needs { std.sys.Fs } {
+    if !k.looked { return }
+    let i: u64 = 0
+    while i < k.all.len() {
+        if k.all[i].day + KEEP_DAYS < day {
+            std.sys.Fs.remove(k.path(k.all[i].place)) catch { std.sys.IoError { .. } => {} }
+            let _ = k.all.try_remove(i)
+        } else { i += 1 }
+    }
+}
+
+/// The folder's own entry reaches the disk too, so that a copy that was removed stays removed.
+fn Keeper.settle(k: Keeper) needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(k.dir, .Read)?
+        std.sys.Fs.sync(fd, .Stable) catch { std.sys.IoError { .. } => {} }
+        std.sys.Fs.close_quiet(move fd)
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Keeps a copy: whole or not at all, and still there after the power went.
+fn Keeper.store(mut k: Keeper, place: [u8], data: [u8], day: u64, now: u64) -> u8 needs { std.sys.Fs } {
+    let known = k.at(place)
+    if known is .None && k.all.len() >= k.most { return KEEP_FULL }
+    let hash = std.crypto.sha256(data)
+    let b = std.bytes.Bytes.with_capacity(KEEP_HEAD + data.len())
+    b.push_bytes(KEEP_FILE)
+    b.push_byte(1)
+    b.push_u32_le(day.to_u32())
+    b.push_bytes(hash)
+    b.push_bytes(data)
+    try {
+        std.sys.Fs.make_dir_all(k.dir)?
+        std.sys.Fs.write_durable(k.path(place), b.view_of(), .Stable)?
+    } catch { std.sys.IoError { .. } => return KEEP_NOT_WRITTEN }
+    if known is .Some(i) {
+        k.all[i].size = data.len()
+        k.all[i].hash = std.slice.to_vec(hash)
+        k.all[i].day = day
+    } else {
+        // Its first write is one of the six.
+        k.all.push(Kept { place: std.slice.to_vec(place), size: data.len(), hash: std.slice.to_vec(hash), day, allow: Allow { left: KEEP_BURST - 1, at: now } })
+    }
+    0
+}
+
+fn Keeper.remove(mut k: Keeper, place: [u8]) -> u8 needs { std.sys.Fs } {
+    let .Some(i) = k.at(place) else { return KEEP_ABSENT }
+    std.sys.Fs.remove(k.path(place)) catch { std.sys.IoError { .. } => return KEEP_NOT_WRITTEN }
+    k.settle()
+    let _ = k.all.try_remove(i)
+    0
+}
+
+/// A piece of a copy, from `off` on.
+fn Keeper.piece(k: Keeper, place: [u8], off: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let i = k.at(place)?
+    if off >= k.all[i].size { return .None }
+    let want = std.num.min(KEEP_PIECE, k.all[i].size - off)
+    let into = std.bytes.Bytes.with_capacity(want)
+    try {
+        let fd = std.sys.Fs.open(k.path(place), .Read)?
+        let got = std.sys.Fs.read_at(fd, KEEP_HEAD + off, want, mut into) catch { std.sys.IoError { .. } => 0 }
+        std.sys.Fs.close_quiet(move fd)
+        if got != want { return .None }
+    } catch { std.sys.IoError { .. } => return .None }
+    .Some(into.into_vec())
+}
+
+/// Whether a write may begin, and begins it. `busy` is how many other connections have a copy on its way in.
+fn Keeper.begin(mut k: Keeper, mut g: Guest, place: [u8], size: u64, hash: [u8], busy: u64, now: u64) -> u8 {
+    g.upload = .None
+    if size > KEEP_LARGEST { return KEEP_LARGE }
+    if size == 0 { return KEEP_NOT_WHOLE }
+    if busy >= KEEP_UPLOADS { return KEEP_BUSY }
+    if k.at(place) is .Some(i) {
+        if !k.all[i].allow.take(KEEP_BURST, KEEP_EVERY, now) { return KEEP_OFTEN }
+    } else {
+        if k.all.len() >= k.most { return KEEP_FULL }
+        if !k.fresh_places.take(KEEP_NEW_BURST, KEEP_NEW_EVERY, now) { return KEEP_OFTEN }
+    }
+    g.upload = .Some(Upload { place: std.slice.to_vec(place), size, hash: std.slice.to_vec(hash), data: Vec.with_capacity(size), until: now + KEEP_UPLOAD_MS })
+    0
+}
+
+/// A copy on its way in that took too long is dropped.
+pub fn Guest.tidy(mut g: Guest, now: u64) {
+    if g.upload is .Some(u) { if now > u.until { g.upload = .None } }
+}
+
+/// What the hub answers to one frame about copies. `fresh` is sixteen new random bytes, or nothing when
+/// the machine has none to give, and then no copies are kept.
+pub fn Keeper.take(mut k: Keeper, mut g: Guest, frame: [u8], fresh: [u8], busy: u64, now: u64, day: u64) -> Vec<Vec<u8>> needs { std.sys.Fs } {
+    let out: Vec<Vec<u8>> = []
+    if frame.len() < 6 { return out }
+    let op = frame[5]
+    let keeps = k.dir != "" && fresh.len() == 16
+    if op == '?' {
+        if !keeps {
+            out.push(std.slice.to_vec(b"HEME3!"))
+            return out
+        }
+        k.look()
+        g.fresh = std.slice.to_vec(fresh)
+        let b = std.bytes.Bytes.new()
+        b.push_str("HEME3=")
+        b.push_bytes(fresh)
+        b.push_u32_le(KEEP_LARGEST.to_u32())
+        b.push_u32_le(KEEP_DAYS.to_u32())
+        out.push(b.into_vec())
+        return out
+    }
+    // Whoever never asked has no number to sign, and gets no answer.
+    if !keeps || !k.looked || frame.len() < 38 || g.fresh.len() != 16 { return out }
+    let place = frame[6..38]
+    g.tidy(now)
+    if op == 'W' || op == 'R' || op == 'D' {
+        if frame.len() != (if op == 'W' { 234 } else { 198 }) { return out }
+        let opens = frame[38..134]
+        let more: [u8] = if op == 'W' { frame[134..170] } else { frame[0..0] }
+        let key_at: u64 = if op == 'R' { 0 } else if op == 'W' { 32 } else { 64 }
+        let word = if op == 'R' { "read" } else if op == 'W' { "write" } else { "drop" }
+        let right = std.slice.eq(keep_place(opens), place) && std.crypto.ed25519_verify_bytes(keep_key(opens[key_at..key_at + 32]), keep_signed(word, place, g.fresh, more), frame[frame.len() - 64..]) == .Valid
+        // A number counts once, whatever came of it.
+        g.fresh = std.slice.to_vec(fresh)
+        let status: u8 = 0
+        let rest = std.bytes.Bytes.new()
+        if !right {
+            g.wrong += 1
+            status = KEEP_WRONG_KEYS
+        }
+        else if op == 'W' { status = k.begin(mut g, place, keep_u32(frame, 134), frame[138..170], busy, now) }
+        else if op == 'D' {
+            status = k.remove(place)
+            g.reads = []
+        }
+        else if k.at(place) is .Some(i) {
+            g.reads = std.slice.to_vec(place)
+            rest.push_u32_le(k.all[i].size.to_u32())
+            rest.push_bytes(k.all[i].hash)
+            rest.push_u32_le(k.all[i].day.to_u32())
+        }
+        else { status = KEEP_ABSENT }
+        out.push(keep_reply(op + 32, place, status, g.fresh, rest.view_of()))
+        return out
+    }
+    if op == '+' && frame.len() > 42 {
+        let .Some(u) = std.mem.replace(mut g.upload, .None) else { return out }
+        if !std.slice.eq(u.place.view_of(), place) {
+            g.upload = .Some(move u)
+            return out
+        }
+        let more = frame[42..]
+        let whole = keep_u32(frame, 38) == u.data.len() && u.data.len() + more.len() <= u.size
+        if whole {
+            u.data.push_bytes(more)
+            if u.data.len() < u.size {
+                g.upload = .Some(move u)
+                return out
+            }
+        }
+        let status: u8 = if !whole || !std.slice.eq(std.crypto.sha256(u.data), u.hash.view_of()) { KEEP_NOT_WHOLE } else { k.store(place, u.data, day, now) }
+        g.fresh = std.slice.to_vec(fresh)
+        out.push(keep_reply('k', place, status, g.fresh, []))
+        return out
+    }
+    // Pieces go only to a connection that has shown the reading key for this place.
+    if op == '-' && frame.len() == 42 && std.slice.eq(g.reads.view_of(), place) {
+        let off = keep_u32(frame, 38)
+        let .Some(piece) = k.piece(place, off) else { return out }
+        let b = std.bytes.Bytes.with_capacity(42 + piece.len())
+        b.push_str("HEME3<")
+        b.push_bytes(place)
+        b.push_u32_le(off.to_u32())
+        b.push_bytes(piece)
+        out.push(b.into_vec())
+    }
+    out
+}
