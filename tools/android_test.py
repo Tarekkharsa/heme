@@ -165,7 +165,6 @@ def want_hash():
 def alone():
     sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset"); key("KEYCODE_HOME")
     want = want_hash()
-    sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1) # another part may have left it locked
     adb("install", "-g", f"{ROOT}/out/heme-debug.apk"); start(); time.sleep(2)
     check("starts", APP in focus(), focus())
     m = logged(r"HEME selftest (\w+) in (\d+) ms (\S+)", lambda: start("--ez selftest true"), 60)
@@ -764,7 +763,9 @@ try:
     for s in ("secure immersive_mode_confirmations confirmed", "system accelerometer_rotation 0", "system user_rotation 0", "global auto_time 0", "global auto_time_zone 0", "secure show_ime_with_hard_keyboard 1"): sh("settings put " + s)
     if opt.join: member(opt.join)
     for part in () if opt.join else (alone, leaves, rings, circle, speech, media, meaning, plain, letters):
-        if opt.part in (None, part.__name__): part()
+        if opt.part in (None, part.__name__):
+            sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1) # the part before may have left it locked
+            part()
     print("failed:", bad)
 finally:
     if emulator and opt.keep: print(f"still running: --serial {serial}")
