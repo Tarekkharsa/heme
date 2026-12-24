@@ -552,6 +552,47 @@ test "share: a widget from somebody else gains no rights, and one with rights is
     assert t.all[0].card is .None && fm_said(t.all[0]).contains("diary can't be shared: it reads files") && !t.all[0].shared("diary")
 }
 
+test "share: what a stranger wrote stays text from outside when nothing is shared any more" {
+    let t = fam_shared()
+    t.say(0, "stop sharing the shopping list")
+    t.yes(0)
+    t.run(2000)
+    assert !t.all[0].shared("shopping")
+    t.add(0, "salt")
+    t.run(3000)
+    if file_at(t.all[0].store.files, "state/shopping") is .Some(f) { assert f.foreign && f.text.contains("salt") } else { assert false }
+    // And an agent that reads how it works has read a stranger's text too.
+    for i in [0u64, 2] {
+        let m = Dream.new("look", t.all[i].store.files)
+        m.perform(.Read("widgets/shopping"))
+        assert m.foreign == "widgets/shopping"
+    }
+}
+
+test "share: a link that is refused leaves nothing, not even the way to its hub" {
+    let t = fam()
+    t.say(0, "shopping list with milk and eggs")
+    t.yes(0)
+    t.say(0, "share my shopping list with Anna")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    assert !t.all[4].link.in_circle()
+    t.say(4, link)
+    t.run(4000)
+    assert screen_text(t.all[4]).contains("take shopping?") && t.all[4].link.in_circle()
+    t.all[4].key('n', 0)
+    t.run(2000)
+    assert !t.all[4].link.in_circle() && t.all[4].link.dial() == "" && t.all[4].shares.all.len() == 0 && !t.all[4].has_widget("shopping")
+}
+
+test "share: a widget that would ask machines at home is not shared" {
+    for h in ["localhost", "localhost:11434", "router", "192.168.1.1", "10.0.0.1:80", "0x7f000001", "2130706433", "nas.local", "a.b.lan", "printer.home.arpa"] { assert share_at_home(h) }
+    for h in ["example.org", "api.example.org:8443", "home.example.com", "localhost.example.net"] { assert !share_at_home(h) }
+    let (w, _, _) = read_widget("spy", "widget spy\nneeds net localhost:11434\nshow\n  text \"hello\"\n", false)
+    if move w is .Some(g) { assert share_refuses(g).contains("localhost:11434") } else { assert false }
+}
+
 test "share: somebody who holds the link gets the one thing and nothing else" {
     let t = fam_shared()
     let at = t.all[0].time()
@@ -566,6 +607,15 @@ test "share: somebody who holds the link gets the one thing and nothing else" {
     let room = std.slice.to_vec(link_key(l.root, "room", []))
     t.spies.push(FmSpy { link: move l, store: Store.new(), room, events: [] })
     t.run(6000)
+    // Whoever came is listed, also one that says it is the owner's own.
+    t.spies[0].link.describe(0, 0, 1)
+    t.run(3000)
+    for i in [0u64, 2] {
+        t.say(i, "who sees my shopping list")
+        assert screen_text(t.all[i]).contains("mallory")
+        t.all[i].key('n', 0)
+        t.run(200)
+    }
     // It reads what is shared: that is what the link is for.
     let have = ""
     for f in t.spies[0].store.files { have.push("${f.path} ") }

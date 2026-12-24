@@ -261,6 +261,7 @@ __attribute__((used)) void start_c(long* sp) {
     const char* home = getvar("HOME"); if (!home || str_len(home) > 500) home = ".";
     char* o = put_str(put_str(ledger, home), "/.heme"); SYS(mkdirat, CWD, ledger, 0700, 0); put_str(o, "/ledger");
   }
+  if (update_trial < 0) update_recover(argv, ledger); /* a try that nobody saw the end of */
   if (update == UPDATE_BACK) update_first(argv, ledger, 0, UPDATE_BACK, 0); /* needs no terminal, and ends here */
   if (!quiet && SYS(ioctl, 0, 0x5401, old_tio, 0) < 0) { say("heme needs a terminal, or --quiet\n"); quit(1); }
   if (!quiet && update_trial < 0) update_first(argv, ledger, updates, update, old_tio); /* nobody would be there to say yes with --quiet */
@@ -340,7 +341,7 @@ __attribute__((used)) void start_c(long* sp) {
     if (!ok(kernel_tick(&K, ticked, &want))) continue;
     if (want & DREW && !quiet && ok(kernel_ansi(&K, &len))) {
       out((char*)kernel_at(&K, K.buf), len);
-      if (update_trial >= 0 && ok(kernel_save(&K)) && store()) update_started(); /* a new version that got this far works */
+      if (update_trial >= 0 && ok(kernel_save(&K)) && store()) update_started(ledger); /* a new version that got this far works */
     }
     if (want & WANT_SAVE) { static bool told; ok(kernel_save(&K)); if (!store() && !told) { told = true; tell("The ledger file can't be written. Changes will be lost."); } }
     if (want & WANT_MODEL) { len = 0; if (ok(kernel_outbox(&K, &len)) && len && model_command) model_start(len); }

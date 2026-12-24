@@ -397,12 +397,13 @@ pub fn Desk.share_open(mut d: Desk, link: str) {
         return
     }
     // A device that is alone starts a circle of one, at the place where the thing is shared.
-    if !d.link.in_circle() {
+    let alone = !d.link.in_circle()
+    if alone {
         if !d.link.begin(inv.hub) { return }
         d.circle_changed()
     }
     let s = Share.new(inv.secret, inv.hub, false, d.share_label(), d.link.draw())
-    s.link.describe(0, 0, 0)
+    s.alone = alone
     d.shares.all.push(move s)
     d.shares.edition += 1
     d.say("Looking at what is shared. It shows here as soon as one of their devices is on.")
@@ -457,7 +458,6 @@ fn Desk.share_make(mut d: Desk, name: str, who: str) {
     let t = d.time()
     let secret = d.link.draw()
     let s = Share.new(secret, d.link.hub, true, d.share_label(), d.link.draw())
-    s.link.describe(0, 0, 1)
     let state = d.share_state(name)
     let src = share_source(f.text)
     s.name = name.clone()
@@ -658,7 +658,17 @@ fn Desk.share_over(mut d: Desk, i: u64, by: str, mine: bool) {
 pub fn Desk.share_no(mut d: Desk, act: CardYes) {
     match act {
         .ShareTake { id } => {
-            if d.shares.at(id) is .Some(i) { if d.shares.all[i].phase == 0 { d.shares.drop(i) } }
+            if d.shares.at(id) is .Some(i) {
+                if d.shares.all[i].phase == 0 {
+                    let alone = d.shares.all[i].alone
+                    d.shares.drop(i)
+                    // Then nothing of it stays, not even the way to the place where it is shared.
+                    if alone && d.shares.all.len() == 0 && d.link.in_circle() && d.link.mates.len() == 0 {
+                        d.link.leave()
+                        d.circle_changed()
+                    }
+                }
+            }
             d.say("It was not taken.")
         }
         .ShareChange { id, mark } => {
@@ -700,11 +710,14 @@ fn Desk.share_tell(mut d: Desk) {
     for p in d.link.peers() { if p.here { here += 1 } }
     let news = here > d.shares.heard
     d.shares.heard = here
-    for s in d.shares.all { if s.news && s.phase > 0 { news = true } }
+    for s in d.shares.all { if (s.news || s.told != s.link.dev) && s.phase > 0 { news = true } }
     if !news || here == 0 { return }
     let lines: Vec<str> = []
     for s in d.shares.all { if s.phase > 0 { lines.push(s.word()) } }
-    for i in 0..d.shares.all.len() { d.shares.all[i].news = false }
+    for i in 0..d.shares.all.len() {
+        d.shares.all[i].news = false
+        d.shares.all[i].told = d.shares.all[i].link.dev
+    }
     if lines.len() == 0 { return }
     let text = std.text.join(lines, "\n")
     for p in d.link.peers() { if p.here { d.shares.asked.push(d.link.ask(p.id, "share", text)) } }
@@ -724,6 +737,7 @@ pub fn Desk.share_told(mut d: Desk, text: str) -> str {
     if d.seed.len() == 0 { return "no random numbers here" }
     for w in share_words(text) {
         if d.shares.at(w.id) is .Some(i) {
+            if d.shares.all[i].vouch(w.dev) { d.shares.edition += 1 }
             if w.phase == 2 && d.shares.all[i].phase != 2 { d.share_over(i, w.ended_by, false) }
             else if w.phase == 1 && d.shares.all[i].phase == 0 {
                 // It was taken on another device while this one was still looking.
@@ -744,13 +758,13 @@ pub fn Desk.share_told(mut d: Desk, text: str) -> str {
         }
         if w.phase != 1 || !d.link.in_circle() || w.hub != d.link.hub || !d.shares.room_for() { continue }
         let s = Share.new(w.secret, w.hub, w.owner, d.share_label(), d.link.draw())
-        s.link.describe(0, 0, if w.owner { 1 } else { 0 })
         s.name = w.name.clone()
         s.with_ = w.with_.clone()
         s.phase = 1
         s.born = w.born
         s.fresh = true
         s.base = d.share_state(w.name)
+        let _ = s.vouch(w.dev)
         d.shares.all.push(move s)
         d.shares.edition += 1
     }

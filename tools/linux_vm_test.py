@@ -372,6 +372,12 @@ def update(name, out):
         check("it starts again as 0.3 from place b, ledger and all", r1 and r1[1] == "0.3" and r1[2] == "b" and r2 and r2[1] == "restored", (r1 and r1[0], r2 and r2[0]))
         m.wait("picture up", 60); time.sleep(2); m.ask("system_powerdown"); m.ended()
 
+        # The power went right after the bootloader was told, and before the copy of the ledger was cleared away.
+        put("update.trial", b"0.3 b\n"); put("ledger.before-update", b"old")
+        m.start(); check("a power cut after a good start undoes nothing", m.wait(r"HEME update: version 0\.3 had started well before the power went", 90))
+        r3 = m.wait(r"ledger (\w+), (\d+) bytes", 60); check("and the ledger is the one from now", r3 and r3[1] == "restored" and int(r3[2]) >= int(r2[2]), r3 and r3[0])
+        m.wait("picture up", 60); time.sleep(2); m.ask("system_powerdown"); m.ended()
+
         # A version whose first image has no program that starts: Linux gives up, and the machine starts again.
         broken = r.offer("0.4", m.fat, r.initramfs("0.4", init=b"#!/bin/sh\nexit 1\n")); put("update.offer", broken)
         m.start(); m.wait(r"HEME asks: Heme 0\.4 is here", 90); m.press("ret")

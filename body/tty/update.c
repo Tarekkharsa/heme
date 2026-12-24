@@ -3,9 +3,10 @@
    Only when the person allowed them (--updates URL), at most once a day, and never without their yes. The
    request is the same for everybody: no version, no name, no user agent. A new program is checked against
    the key in this one (body/rt/update.h) and put in place as a whole. Once it has started well, the old one
-   is kept beside it as PROGRAM.old, for --go-back. This program then starts the new one and waits: the new one says when it has started well
-   (ledger opened, kernel started, first screen drawn, a save done). If it doesn't, the old program is put
-   back, with the ledger as it was before, and this one goes on. */
+   is kept beside it as PROGRAM.old, for --go-back. This program then starts the new one and waits: the new one settles it when it has started
+   well (ledger opened, kernel started, first screen drawn, a save done). If it doesn't, the old program is put
+   back, with the ledger as it was before, and this one goes on. If this one is ended meanwhile, by a closed
+   window or a power cut, PROGRAM.before-update is still there, and the next start puts it back. */
 #include "sys.h"
 #include "update.h"
 
@@ -74,6 +75,18 @@ static void seen_write(const char* refused) {
   write_all(seen_path, line, (size_t)(o - line), 0600);
 }
 
+/* The ledger is held from the question until the new one takes it: another Heme started meanwhile would
+   otherwise write to it, and lose that when the try is undone. */
+static int held = -1;
+static bool hold(const char* ledger) {
+  char path[620]; join(path, ledger, ".lock");
+  long fd = SYS(openat, CWD, path, O_WR | O_CREAT_ | O_CLOEXEC_, 0600);
+  if (fd < 0) return true;
+  if (SYS(flock, fd, 2 | 4, 0, 0) == AGAIN) { SYS(close, fd, 0, 0, 0); return false; }
+  held = (int)fd; return true;
+}
+static void let_go(void) { if (held >= 0) SYS(close, held, 0, 0, 0); held = -1; }
+
 /* The new program's own run, watched. True when it started well, with its process in `started`. */
 static bool trial(char** argv, int seconds, long* started) {
   int p[2]; if (SYS(pipe2, p, 0, 0, 0) < 0) return false;
@@ -82,12 +95,14 @@ static bool trial(char** argv, int seconds, long* started) {
   static const char* next[512]; size_t n = 0;
   for (char** e = env; *e && n < 510; e++) next[n++] = *e;
   next[n++] = var; next[n] = 0;
+  let_go();
+  /* Keys go to the new one, and a closed window ends it: this one stays to undo the try. */
+  void (*ignore)(int) = (void (*)(int))1, (*usual)(int) = 0;
+  on_signal(1, ignore); on_signal(2, ignore); on_signal(3, ignore); on_signal(20, ignore);
   long pid = sys6(S_clone, 17, 0, 0, 0, 0, 0);
-  if (pid == 0) { SYS(execve, exe, argv, next, 0); SYS(exit, 127, 0, 0, 0); }
+  if (pid == 0) { on_signal(1, usual); on_signal(2, usual); on_signal(3, usual); on_signal(20, usual); SYS(execve, exe, argv, next, 0); SYS(exit, 127, 0, 0, 0); }
   SYS(close, p[1], 0, 0, 0);
   if (pid < 0) { SYS(close, p[0], 0, 0, 0); return false; }
-  /* Keys go to the new one; a Ctrl+C there must not end this one. */
-  on_signal(2, (void (*)(int))1); on_signal(3, (void (*)(int))1); on_signal(20, (void (*)(int))1);
   poll_t w = {p[0], POLL_IN, 0}; int64_t t[2] = {seconds, 0}; char b[4] = {0};
   long r = sys6(S_ppoll, (long)&w, 1, (long)t, 0, 8, 0);
   bool good = r > 0 && SYS(read, p[0], b, 2, 0) == 2 && b[0] == 'o' && b[1] == 'k';
@@ -103,25 +118,42 @@ static bool trial(char** argv, int seconds, long* started) {
   return true;
 }
 
-/* The new one says it started well. */
-void update_started(void) {
+/* The new one started well. It settles that itself, since the one that waits may be gone. */
+void update_started(const char* ledger) {
   if (update_trial < 0) return;
+  char keep[640], old[620], before[640];
+  long r = sys6(S_readlinkat, CWD, (long)"/proc/self/exe", (long)exe, sizeof exe - 8, 0, 0);
+  exe[r > 0 ? r : 0] = 0;
+  join(keep, exe, ".before-update"); join(old, exe, ".old"); join(before, ledger, ".before-update"); join(seen_path, ledger, ".updates-seen");
+  if (r > 0 && rename_(keep, old)) { unlink_(before); seen_write(""); }
   SYS(write, update_trial, "ok", 2, 0); SYS(close, update_trial, 0, 0, 0); update_trial = -1;
 }
 
-static bool busy(const char* ledger) {
-  char path[620]; join(path, ledger, ".lock");
-  long fd = SYS(openat, CWD, path, O_WR | O_CREAT_ | O_CLOEXEC_, 0600);
-  if (fd < 0) return false;
-  bool taken = SYS(flock, fd, 2 | 4, 0, 0) == AGAIN;
-  SYS(close, fd, 0, 0, 0); /* and with it the lock */
-  return taken;
+/* A try that nobody saw the end of: the program from before is put back, with the ledger as it was, and
+   starts instead of this one. Not while somebody still watches the try, or runs with this ledger. */
+void update_recover(char** argv, const char* ledger) {
+  char keep[640], before[640];
+  long r = sys6(S_readlinkat, CWD, (long)"/proc/self/exe", (long)exe, sizeof exe - 8, 0, 0);
+  if (r <= 0) return;
+  exe[r] = 0; join(keep, exe, ".before-update"); join(before, ledger, ".before-update"); join(seen_path, ledger, ".updates-seen");
+  long fd = SYS(openat, CWD, keep, O_CLOEXEC_, 0);
+  if (fd < 0) return;
+  if (SYS(flock, fd, 2 | 4, 0, 0) == AGAIN || !hold(ledger)) { SYS(close, fd, 0, 0, 0); return; }
+  if (rename_(keep, exe)) {
+    if (SYS(faccessat, CWD, before, 0, 0) == 0) rename_(before, ledger);
+    seen_write(update_version());
+    let_go();
+    say("Heme "); say(update_version()); say(" was being tried and didn't get to say that it started well, so the one from before is back, with your things as they were.\n");
+    SYS(execve, exe, argv, env, 0);
+    quit(1);
+  }
+  let_go(); SYS(close, fd, 0, 0, 0);
 }
 
 static void take(char** argv, const char* ledger, const char* base, manifest_t* m, const uint32_t* tio) {
   /* PROGRAM.old stays what it was until the new one has started well: a failed try changes nothing. */
-  char neu[620], old[620], keep[640], url[1100], before[640], *was = 0;
-  join(neu, exe, ".new"); join(old, exe, ".old"); join(keep, exe, ".before-update"); join(before, ledger, ".before-update");
+  char neu[620], keep[640], url[1100], before[640], *was = 0;
+  join(neu, exe, ".new"); join(keep, exe, ".before-update"); join(before, ledger, ".before-update");
   const char* mine = update_version();
   unlink_(neu);
   if (str_len(base) + str_len(m->file[0].name) + 2 > sizeof url) return;
@@ -148,24 +180,28 @@ static void take(char** argv, const char* ledger, const char* base, manifest_t* 
     unlink_(neu); if (was) unlink_(was);
     say("Heme can't replace itself at "); say(exe); say(". Nothing was changed.\n"); return;
   }
+  long watched = SYS(openat, CWD, keep, O_CLOEXEC_, 0);
+  if (watched >= 0) SYS(flock, watched, 2 | 4, 0, 0); /* says that somebody sees the end of this try */
   const char* s = getvar("HEME_TRIAL_SECONDS"); int seconds = 0;
   while (s && *s >= '0' && *s <= '9' && seconds < 10000) seconds = seconds * 10 + *s++ - '0';
   long pid = 0;
   if (trial(argv, seconds ? seconds : 90, &pid)) {
-    rename_(keep, old); if (was) unlink_(was); seen_write("");
     int status = 0; while (SYS(wait4, pid, &status, 0, 0) == INTR) {} /* this one only waits now, and ends as the new one does */
     quit((status & 0x7f) ? 128 + (status & 0x7f) : (status >> 8) & 255);
   }
   /* It didn't start well: everything as before. */
   SYS(ioctl, 0, 0x5402, tio, 0);
   say("\x1b[0m\x1b[8h\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?25h\x1b[?1049l");
-  rename_(keep, exe);
+  if (!rename_(keep, exe)) { say("Heme "); say(m->version); say(" started well at the last moment. Start Heme again to use it.\n"); quit(1); }
+  if (watched >= 0) SYS(close, watched, 0, 0, 0);
+  on_signal(1, 0);
+  if (!hold(ledger)) { say("Another Heme runs with your things now, so they were left alone. The one from before is back.\n"); quit(4); }
   if (was) rename_(was, ledger); else unlink_(ledger);
   seen_write(m->version);
   say("Heme "); say(m->version); say(" didn't start well, so Heme "); say(mine); say(" is back, with your things as they were before.\n");
 }
 
-void update_first(char** argv, const char* ledger, const char* allow, int mode, const uint32_t* tio) {
+static void look(char** argv, const char* ledger, const char* allow, int mode, const uint32_t* tio) {
   char allowed[620], base[1024];
   join(allowed, ledger, ".updates"); join(seen_path, ledger, ".updates-seen");
   long r = sys6(S_readlinkat, CWD, (long)"/proc/self/exe", (long)exe, sizeof exe - 8, 0, 0);
@@ -195,7 +231,7 @@ void update_first(char** argv, const char* ledger, const char* allow, int mode, 
   int64_t t[2]; SYS(clock, 0, t, 0, 0);
   if (mode != UPDATE_NOW && last && (uint64_t)t[0] - last < 86400 && (uint64_t)t[0] >= last) return;
   if (!r || !find_program("curl", curl, sizeof curl)) { if (mode == UPDATE_NOW) say("Updates need curl, which isn't here.\n"); return; }
-  if (busy(ledger)) { if (mode == UPDATE_NOW) say("Heme is running with this ledger, so it isn't updated now.\n"); return; }
+  if (!hold(ledger)) { if (mode == UPDATE_NOW) say("Heme is running with this ledger, so it isn't updated now.\n"); return; }
   static char text[MANIFEST_MAX + 1]; char url[1100]; size_t got = 0;
   put_str(join(url, base, "/"), "heme-linux-" FILE_ARCH ".manifest");
   seen_write(refused);
@@ -212,4 +248,9 @@ void update_first(char** argv, const char* ledger, const char* allow, int mode, 
     seen_write(m.version); say("Not now. Heme asks again when there is a newer one, or with --update.\n"); return;
   }
   take(argv, ledger, base, &m, tio);
+}
+
+void update_first(char** argv, const char* ledger, const char* allow, int mode, const uint32_t* tio) {
+  look(argv, ledger, allow, mode, tio);
+  let_go(); /* Heme takes it again itself */
 }

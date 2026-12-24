@@ -92,7 +92,8 @@ the circle's own code (`core/link*.blood`) does the sealing and the merging, and
 - **"Share my shopping list with Anna"** shows a link and its picture to scan, like an invitation. It is the key to that one thing: whoever opens it can take part.
   Give it to Anna herself.
 - **Anna opens it** on any of her devices, in her own circle or in none (it then starts one, of this one device). A card says who shares what and what the
-  thing may do there. One touch puts it on her page. Until that touch nothing is written, run or shown.
+  thing may do there. One touch puts it on her page. Until that touch nothing is written, run or shown. A device in no circle has
+  to call the place of the link to see what it is; after a no it stops calling and forgets the place.
 - **Both change the same list.** A change is on the other's screen within a second or two. Changes made apart are merged when the two meet again: a list keeps
   what both added and loses what either took out; of a single value that both changed, the later one counts.
 - **Each person's other devices have it too**, because the widget and what it holds are files of their circle. They tell each other what is shared, sealed like
@@ -191,9 +192,11 @@ texts that begin a value differently will each see their own beginning until one
 - **It runs only after a yes at the device**, by its own keys, mouse or screen: not by keys that arrive by steering, words, a voice or an agent.
 - **It may ask for less than a widget of your own.** A widget that reads or writes files, talks to an agent, uses a plugin or runs an engine can't be shared and can't
   be taken, and a change that adds one of those is refused. What it remembers goes to the other person, so reading a file would be sending it. The net is allowed,
-  named on the card, because it is the widget's own business and not a way into the circle.
+  named on the card, because it is the widget's own business and not a way into the circle. A host that means another machine in every home (`localhost`, a
+  bare name, an address in numbers, `.local`, `.lan`) is refused: such a widget could read the router there and hand it back. A public name that leads
+  to an address at home isn't noticed by the kernel, and the bodies don't check it.
 - **A changed source needs a new yes there.** Until then each side runs the text it agreed to, on the same state.
-- **What it holds is text from outside**, on both sides and always: it is left out of what a model is told, and an agent that has read it must ask for everything.
+- **What it holds is text from outside**, on both sides and always, also after sharing ended: it is left out of what a model is told, and an agent that has read it must ask for everything.
 - **Names are claims.** "Tarek" on the card is what the link's holder wrote. The link is the proof, so it matters who handed it over.
 
 ## Stopping
@@ -225,7 +228,8 @@ What stopping can't undo, and the screen says so:
 
 **Not covered:** a person who took the thing and is then put out of it keeps the key. Stopping ends it for everybody, and sharing again with the others makes a new link.
 Somebody who gets a device gets its shared things with it. A link is for two people in what the screen says ("with Anna"), but nothing counts who opened it:
-three who have it all take part, and "who sees this" lists every device that came.
+three who have it all take part, and "who sees this" lists every device that came. Which of them are the
+person's own is known from their own circle, not from what a device says of itself in the room.
 
 ## Tests
 

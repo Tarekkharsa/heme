@@ -333,7 +333,7 @@ update server: a release is a folder of files that any web server can give.
 the program in one rename. The old program then starts the new one and waits for a word from it: it comes once the ledger was
 opened, the kernel started, the screen drawn and a save done. Then the old one is kept as `PROGRAM.old` (`--go-back` swaps the
 two). Without that word in 90 seconds, or when the new one ends first, the old program and the ledger as it was are put back,
-the person is told, and the old one goes on. A version that went back, or that the person said no to, is asked about again
+the person is told, and the old one goes on. A try whose end nobody saw (a closed window, a power cut) is undone at the next start. A version that went back, or that the person said no to, is asked about again
 only with `--update`.
 
 **The Linux image on a PC** (`body/linux/update.c`): the setting `updates` allows it. HEME-BOOT has two places, `heme/` and

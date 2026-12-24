@@ -13,7 +13,7 @@ const SHARE_LINGER: u64 = 2_592_000_000
 const SHARE_STATE: u64 = 65536
 const SHARE_SOURCE: u64 = 16384
 const SHARE_HEAD: u64 = 38
-const SHARE_MAGIC: u32 = 0x31524853
+const SHARE_MAGIC: u32 = 0x32524853
 
 /// The files a shared thing's own circle knows. No other path gets in or out through it.
 pub fn share_holds(path: str) -> bool { path == "source" || path == "state" || path == "about" || path == "end" }
@@ -104,6 +104,11 @@ pub struct Share {
     /// What was last the same as on each other device. Two people's changes grew from the newest of these that
     /// both of them knew, and not from what one person's own devices agreed on while the other was away.
     met: Vec<ShareMet>
+    /// What this person's other devices are called in the room, as they said themselves in the person's own circle,
+    /// and what this one said last. In the room itself anybody could claim to be one of them.
+    own: Vec<str>, told: u64
+    /// This device began a circle of its own only to look at the thing.
+    alone: bool
 }
 
 fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]) -> Share {
@@ -114,7 +119,7 @@ fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]
     let room = link_key(l.root, "room", [])
     Share {
         id: share_id(secret), secret, hub: hub.clone(), name: "", with_: "", owner, phase: 0, born: 0, ended: 0, ended_by: ""
-        link: move l, store: Store.new(), room, door: 0, asked: 0, fresh: !owner, base: "", seen: "", mine: NO_KEY, refused: NO_KEY, news: false, past: [], lag: 0, came: "", met: []
+        link: move l, store: Store.new(), room, door: 0, asked: 0, fresh: !owner, base: "", seen: "", mine: NO_KEY, refused: NO_KEY, news: false, past: [], lag: 0, came: "", met: [], own: [], told: 0, alone: false
     }
 }
 
@@ -223,8 +228,16 @@ fn Share.regain(mut s: Share, now_: str) -> str {
 /// The devices that came for it, as the other side names them: (name, on this person's side, here now).
 pub fn Share.who(s: Share) -> Vec<(str, bool, bool)> {
     let out: Vec<(str, bool, bool)> = []
-    for p in s.link.peers() { out.push((p.name.clone(), (p.powers & 1 != 0) == s.owner, p.here)) }
+    for m in s.link.mates { out.push((s.link.shown_as(m.dev, m.name), m.sure && s.own.contains(link_id(m.dev)), m.here)) }
     out
+}
+
+/// Another device of this person said what it is called in the room.
+fn Share.vouch(mut s: Share, id: str) -> bool {
+    if id == "" || s.own.contains(id) { return false }
+    if s.own.len() >= 32 { let _ = s.own.remove(0) ?? "" }
+    s.own.push(id.clone())
+    true
 }
 
 /// One line of `about`: what follows `key`, cleaned, or "".
@@ -427,7 +440,7 @@ pub fn Shares.save(h: Shares) -> Vec<u8> {
         put_text(mut b, s.ended_by)
         put_text(mut b, s.base)
         put_text(mut b, s.seen)
-        b.push_byte((if s.owner { 1u8 } else { 0u8 }) | (if s.fresh { 2u8 } else { 0u8 }))
+        b.push_byte((if s.owner { 1u8 } else { 0u8 }) | (if s.fresh { 2u8 } else { 0u8 }) | (if s.alone { 4u8 } else { 0u8 }))
         b.push_byte(s.phase)
         b.push_u64_le(s.born)
         b.push_u64_le(s.ended)
@@ -435,6 +448,8 @@ pub fn Shares.save(h: Shares) -> Vec<u8> {
         b.push_bytes(s.refused)
         b.push_byte(s.past.len().to_u8())
         for p in s.past { b.push_bytes(p) }
+        b.push_byte(s.own.len().to_u8())
+        for x in s.own { put_text(mut b, x) }
         b.push_byte(s.met.len().to_u8())
         for m in s.met {
             b.push_u64_le(m.dot.dev)
@@ -481,6 +496,8 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
         let refused = link_get_key(mut r)?
         let past: Vec<[u8; 32]> = []
         for _ in 0..r.u8()?.to_u64() { past.push(link_get_key(mut r)?) }
+        let own: Vec<str> = []
+        for _ in 0..r.u8()?.to_u64() { own.push(get_text(mut r)?) }
         let met: Vec<ShareMet> = []
         for _ in 0..r.u8()?.to_u64() {
             let dot = LinkDot { dev: r.u64_le()?, count: r.u64_le()? }
@@ -493,7 +510,6 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
         let link = load_link(r.take(size)?)?
         if !link.inside || phase > 2 { return .None }
         link.narrow = true
-        link.describe(0, 0, (flags & 1).to_u32())
         let store = Store.new()
         for _ in 0..r.u8()?.to_u64() {
             let path = get_text(mut r)?
@@ -506,7 +522,7 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
         let room = link_key(link.root, "room", [])
         h.all.push(Share {
             id: share_id(secret), secret, hub, name, with_, owner: flags & 1 != 0, phase, born, ended, ended_by
-            link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true, past, lag: 0, came: "", met
+            link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true, past, lag: 0, came: "", met, own, told: 0, alone: flags & 4 != 0
         })
     }
     .Some(h)
@@ -515,24 +531,24 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
 /// What a person's own devices tell each other about a shared thing: all of it, the key too. They
 /// are one person, and what goes between them is sealed with their circle's key.
 pub fn Share.word(s: Share) -> str {
-    "${s.id}\t${share_link(s.hub, s.secret)}\t${s.name}\t${share_plain(s.with_, 40)}\t${if s.owner { "o" } else { "g" }}\t${s.phase}\t${s.born}\t${s.ended}\t${share_plain(s.ended_by, 40)}"
+    "${s.id}\t${share_link(s.hub, s.secret)}\t${s.name}\t${share_plain(s.with_, 40)}\t${if s.owner { "o" } else { "g" }}\t${s.phase}\t${s.born}\t${s.ended}\t${share_plain(s.ended_by, 40)}\t${link_id(s.link.dev)}"
 }
 
-pub struct ShareWord { id: str, hub: str, secret: [u8; 32], name: str, with_: str, owner: bool, phase: u8, born: u64, ended: u64, ended_by: str }
+pub struct ShareWord { id: str, hub: str, secret: [u8; 32], name: str, with_: str, owner: bool, phase: u8, born: u64, ended: u64, ended_by: str, dev: str }
 
 pub fn share_words(text: str) -> Vec<ShareWord> {
     let out: Vec<ShareWord> = []
     if text.len() > 16384 { return out }
     for l in text.split("\n") {
         let w = l.split("\t")
-        if w.len() != 9 || out.len() >= SHARES { continue }
+        if w.len() != 10 || w[9].len() > 20 || out.len() >= SHARES { continue }
         let .Some(i) = share_read(w[1]) else { continue }
         let phase = std.num.parse_u64(w[5]) ?? 9
         // A thing that is only looked at is no news: each device asks its own person.
         if share_id(i.secret) != w[0] || phase != 1 && phase != 2 || !share_named(w[2]) { continue }
         out.push(ShareWord {
             id: w[0].clone(), hub: i.hub.clone(), secret: i.secret, name: w[2].clone(), with_: share_plain(w[3], 40), owner: w[4] == "o"
-            phase: phase.to_u8(), born: std.num.parse_u64(w[6]) ?? 0, ended: std.num.parse_u64(w[7]) ?? 0, ended_by: share_plain(w[8], 40)
+            phase: phase.to_u8(), born: std.num.parse_u64(w[6]) ?? 0, ended: std.num.parse_u64(w[7]) ?? 0, ended_by: share_plain(w[8], 40), dev: w[9].clone()
         })
     }
     out
@@ -646,8 +662,23 @@ pub fn share_refuses(w: Widget) -> str {
         if n.power == "write" { return "it writes files" }
         if n.power == "agent" { return "it talks to an agent" }
         if n.power != "net" { return "it needs ${n.power}" }
+        if share_at_home(n.target) { return "it asks ${n.target}, which is a different machine in every home" }
     }
     if w.uses.len() > 0 { return "it uses the plugin ${w.uses[0]}" }
     if w.runs != "" { return "it runs an engine" }
     ""
+}
+
+/// Whether a host is this computer or something in the home around it: a stranger's widget would read the
+/// router there and hand the answer back. Public names can still lead home; that the body can't tell.
+fn share_at_home(host: str) -> bool {
+    let name = std.text.ascii_lower_str(host)
+    let port = name.find(":") ?? name.len()
+    name = name[..port].clone()
+    let last = ""
+    for p in name.split(".") { last = p.clone() }
+    if last == name || last == "" { return true }
+    // An address in numbers, in any of the ways of writing one.
+    if last.byte(0) >= '0' && last.byte(0) <= '9' { return true }
+    last is "local" | "localhost" | "lan" | "home" | "internal" | "intranet" | "corp" | "private" | "arpa" | "onion"
 }

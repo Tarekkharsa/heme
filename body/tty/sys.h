@@ -98,6 +98,7 @@ enum { UPDATE_USUAL, UPDATE_NOW, UPDATE_BACK };
 /* Before the ledger is opened. Returns when this program is to go on; quits when the new one ran. */
 void update_first(char** argv, const char* ledger, const char* allow, int mode, const uint32_t* tio);
 extern int update_trial; /* the new program's line to the old one, until it has started well */
-void update_started(void);
+void update_started(const char* ledger);
+void update_recover(char** argv, const char* ledger);
 const char* update_version(void);
 #endif

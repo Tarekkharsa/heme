@@ -144,6 +144,27 @@ a_day_ago()
 out, code, started = run()
 check("a version that went back is not offered again by itself", "[y/N]" not in out and started, out)
 
+# The window is closed while a new one is being tried: whoever waits must still undo it.
+t = Term("--update", "--ledger", LED, "--no-net", exe=EXE, env={"HEME_TRIAL_SECONDS": "30"})
+t.until(lambda: b"[y/N]" in t.raw, 20)
+r = subprocess.run([EXE, "--quiet", "--ledger", LED, "--no-net"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20)
+check("while the question waits no other Heme can take the ledger", r.returncode == 4, (r.returncode, r.stdout))
+t.send("y\r"); t.until(lambda: digest(EXE) == digest(stuck), 20); time.sleep(0.5); tried = digest(EXE) == digest(stuck)
+os.kill(int(subprocess.run(["pgrep", "-P", str(t.p.pid)], capture_output=True, text=True).stdout), 1); t.p.send_signal(1) # what a terminal sends to all in it
+t.close(); end = time.time() + 15
+while time.time() < end and digest(EXE) == digest(stuck): time.sleep(0.2)
+time.sleep(0.5)
+check("a window closed during the try: the old one is put back all the same", tried and version() == "Heme 0.3" and not os.path.exists(f"{EXE}.before-update") and not os.path.exists(f"{LED}.before-update"), (tried, version(), os.listdir(bin_), os.listdir(d)))
+
+out, code, started = run()
+check("and the ledger opens", started and "can't be opened" not in out and "already running" not in out, out)
+
+# The power goes during the try: nobody is left who waits, and the next start finds what was put aside.
+shutil.copy(LED, f"{LED}.before-update"); shutil.copy(EXE, f"{EXE}.before-update"); os.unlink(EXE); program("0.6", EXE); open(LED, "w").write("spoiled")
+out, code, started = run()
+check("a power cut during the try: the next start puts the old one back, ledger and all", "Heme 0.6 was being tried" in out and version() == "Heme 0.3" and started and "can't be opened" not in out and sorted(os.listdir(bin_)) == ["heme", "heme.old"], (out, os.listdir(bin_)))
+check("and that version is not offered again by itself", open(f"{LED}.updates-seen").read().split()[1] == "0.6")
+
 r = subprocess.run([EXE, "--go-back", "--ledger", LED], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 check("--go-back puts the one from before back", version() == "Heme 0.2" and version(f"{EXE}.old") == "Heme 0.3", r.stdout)
 r = subprocess.run([EXE, "--go-back", "--ledger", LED], capture_output=True, text=True, stdin=subprocess.DEVNULL)

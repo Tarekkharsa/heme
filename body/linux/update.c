@@ -125,7 +125,7 @@ void update_started(void) {
 
 /* Fetches the files into the other place, checks them, and hands over. Returns only when that failed. */
 static void take(manifest_t* m, const char* base) {
-  char o = slot() == 'b' ? 'a' : 'b', url[1200], to[400], part[420], before[700], cmd[4096], extra[1024];
+  char o = slot() == 'b' ? 'a' : 'b', tries[40], url[1200], to[400], part[420], before[700], cmd[4096], extra[1024];
   for (int i = 0; i < 180 && !ui_online(); i++) { ui_words("Waiting for the network, to fetch the new Heme."); usleep(500000); }
   if (!ui_online()) { update_note = "The new Heme could not be fetched: there is no network. Heme asks again at the next start."; return; }
   if (!writable(true)) { update_note = "The new Heme can't be written to this disk. Nothing was changed."; return; }
@@ -140,8 +140,9 @@ static void take(manifest_t* m, const char* base) {
     ok = finish(fetch(url, part, m->file[i].size)) == 0 && sha_of(part, m->file[i].sha) && rename(part, to) == 0;
     if (!ok) unlink(part);
   }
+  snprintf(tries, sizeof tries, "%s %c\n", m->version, o);
   snprintf(before, sizeof before, "%s.before-update", opt.ledger);
-  ok = ok && copy(opt.ledger, before) && write_text(TRIAL, m->version);
+  ok = ok && copy(opt.ledger, before) && write_text(TRIAL, tries);
   writable(false);
   if (!ok) { unlink(TRIAL); unlink(before); update_note = "The new Heme could not be fetched whole, or wasn't what was signed. Nothing was changed."; return; }
   machine_options(extra, sizeof extra);
@@ -182,10 +183,15 @@ static void before_all(kernel_t* k) {
   if (!pc()) return;
   say("HEME version %s, place %c%s", update_version(), slot(), trial() ? ", on trial" : "");
   seen_read();
-  char tried[32], before[700];
+  char tried[40] = "", before[700];
   if (!trial() && read_text(TRIAL, tried, sizeof tried)) {
     tried[strcspn(tried, "\n")] = 0;
+    char* where = strchr(tried, ' '); if (where) *where++ = 0;
     snprintf(before, sizeof before, "%s.before-update", opt.ledger);
+    /* The bootloader starts its place, so it did start well: the power went before the rest was tidied. */
+    if (where && *where == slot() && !strcmp(tried, update_version())) { unlink(before); unlink(TRIAL); seen_write(""); say("HEME update: version %s had started well before the power went", tried); tried[0] = 0; }
+  }
+  if (!trial() && tried[0]) {
     bool back = access(before, F_OK) != 0 || rename(before, opt.ledger) == 0;
     unlink(TRIAL); seen_write(tried);
     say("HEME update: version %s didn't start well, the one from before is back%s", tried, back ? "" : ", but the ledger copy could not be put back");
