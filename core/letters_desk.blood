@@ -1,0 +1,727 @@
+/// What a person sees and does with conversations: the sentences, the first link, sending, what came, what each
+/// side knows of the other's messages, the person's own copy of older ones, and what rings while Heme is closed.
+/// letters.blood reads and writes the shared state; the panel with the bubbles is in letters_panel.blood.
+namespace heme
+
+/// Where a person's own copy of messages that left the shared state is kept: a file for each batch, written once.
+const LETTERS_FILES: str = "letters/"
+/// Who this person blocked: one line each, the id in a conversation and the name it gave.
+const LETTERS_BLOCKED: str = "letters/blocked"
+/// How often the conversations are looked at while nothing changes: what a body is told to ring may age.
+const LETTERS_LOOK: u64 = 5000
+
+/// One message that is new for this person: a notice once, and a line for the body to ring while Heme is closed.
+pub struct LetterNews { id: str, name: str, at: u64, words: str }
+
+/// A conversation's messages in the person's own files, read once for as long as no file comes or goes: they are
+/// written once each. `mine` counts this device's files, for the name of its next one.
+struct LetterFiled { name: str, files: u64, mine: u64, all: Vec<Letter>, ids: Vec<str>, paths: Vec<str>, missed: Vec<str> }
+
+pub struct Letters {
+    /// The conversation open in the panel, by its widget's name, and what is being written there.
+    open: str, line: str, back: u64
+    /// Rows scrolled back from the newest, and which button the keys are on (0: the field).
+    up: u64, pick: u64
+    news: Vec<LetterNews>, told: bool
+    /// The store's count and the time when conversations were last looked at.
+    mark: u64, looked: u64
+    /// A press on the speak button is held.
+    speaking: bool
+    /// A finger down in the panel: where, and the row it is at now. Whether it moved, and what was taken by a press.
+    press: Option<(u64, u64, u64)>, dragged: bool, taken: Vec<str>
+    /// The first words to somebody new, while the person is asked what they are called.
+    held: str
+    filed: Vec<LetterFiled>
+    /// How the body was last told to wait for messages while Heme is closed.
+    awake: str
+}
+
+pub fn Letters.new() -> Letters { Letters { open: "", line: "", back: 0, up: 0, pick: 0, news: [], told: false, mark: 0, looked: 0, speaking: false, press: .None, dragged: false, taken: [], held: "", filed: [], awake: "" } }
+
+// Which conversations there are, and who is in them
+
+/// The conversations kept here.
+pub fn Desk.letters_names(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in d.store.files { if f.path.starts_with("widgets/") && !is_copy(f.path) && letters_is(f.text) { out.push(f.path[8..f.path.len()].clone()) } }
+    out
+}
+
+pub fn Desk.letters_of(d: Desk, name: str) -> bool { if file_at(d.store.files, "widgets/$name") is .Some(f) { letters_is(f.text) } else { false } }
+
+pub fn Desk.letters_talk(d: Desk, name: str) -> LetterTalk { letters_read(d.share_state(name)) }
+
+/// What this person is called in a conversation: the same on all of their devices, and another in each conversation,
+/// so that two conversations can't be tied together by it. "" before the conversation is shared.
+pub fn Desk.letters_me(d: Desk, name: str) -> str {
+    let .Some(i) = d.shares.of(name) else { return "" }
+    if !d.link.in_circle() { return "" }
+    hex(link_key(d.link.root, "letters", std.bytes.of_str(d.shares.all[i].id).view_of()), 6)
+}
+
+/// The other people as this person calls them: the share's name for the other, else the names they gave.
+pub fn Desk.letters_title(d: Desk, name: str) -> str {
+    let t = d.letters_talk(name)
+    if t.title != "" { return t.title }
+    if d.shares.of(name) is .Some(i) { if d.shares.all[i].with_ != "" { return share_plain(d.shares.all[i].with_, 40) } }
+    let me = d.letters_me(name)
+    let names: Vec<str> = []
+    for m in t.said { if m.from != me && m.by != "" && !names.contains(m.by) && names.len() < 4 { names.push(m.by.clone()) } }
+    if names.len() > 0 { return std.text.join(names, ", ") }
+    d.word("letters.nobody")
+}
+
+/// A conversation by a person's name or its own: "Sara", "family". "" when none fits.
+pub fn Desk.letters_with(d: Desk, who: str) -> str {
+    let want = tongue_fold(who.trim())
+    if want == "" { return "" }
+    for name in d.letters_names() { if tongue_fold(d.letters_title(name)) == want { return name.clone() } }
+    for name in d.letters_names() {
+        if d.shares.of(name) is .Some(i) { if tongue_fold(d.shares.all[i].with_) == want { return name.clone() } }
+        let me = d.letters_me(name)
+        for m in d.letters_talk(name).said { if m.from != me && tongue_fold(m.by) == want { return name.clone() } }
+    }
+    ""
+}
+
+/// How many files of the person's own copy there are, and how many of them this device wrote.
+fn Desk.letters_counted(d: Desk, name: str) -> (u64, u64) {
+    let pre = "$LETTERS_FILES$name/"
+    let mine_pre = "$pre${link_id(d.link.dev)}-"
+    let files = 0u64
+    let mine = 0u64
+    for f in d.store.files { if f.path.starts_with(pre) {
+        files += 1
+        if f.path.starts_with(mine_pre) { mine += 1 }
+    } }
+    (files, mine)
+}
+
+/// Whether a sorted list of ids holds this one.
+fn letters_has(ids: Vec<str>, id: str) -> bool {
+    let lo = 0u64
+    let hi = ids.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ids[mid] == id { return true }
+        if ids[mid] < id { lo = mid + 1 } else { hi = mid }
+    }
+    false
+}
+
+/// The person's own copy, read from the files: once each, in order, with what never reached somebody marked.
+/// Only files that `had` doesn't know yet are read; `had` is none when one went away.
+fn letters_no_files() -> LetterFiled { LetterFiled { name: "", files: 0, mine: 0, all: [], ids: [], paths: [], missed: [] } }
+
+fn Desk.letters_read_files(d: Desk, name: str, move had: LetterFiled) -> LetterFiled {
+    let pre = "$LETTERS_FILES$name/"
+    let (files, mine) = d.letters_counted(name)
+    let out = move had
+    out.name = name.clone()
+    out.files = files
+    out.mine = mine
+    for f in d.store.files {
+        if !f.path.starts_with(pre) || out.paths.contains(f.path) { continue }
+        out.paths.push(f.path.clone())
+        for l in f.text.split("\n") { if l.starts_with("missed ") && letters_id_ok(l[7..l.len()]) { out.missed.push(l[7..l.len()].clone()) } }
+        for m in letters_from_lines(f.text) { if !letters_has(out.ids, m.id) {
+            let at = out.ids.len()
+            out.ids.push(m.id.clone())
+            // Kept in order, for the look-ups above.
+            while at > 0 && out.ids[at - 1] > out.ids[at] {
+                let x = out.ids[at - 1].clone()
+                out.ids[at - 1] = out.ids[at].clone()
+                out.ids[at] = x
+                at -= 1
+            }
+            out.all.push(m.clone())
+        } }
+    }
+    letters_sort(mut out.all)
+    if out.missed.len() > 0 { for k in 0..out.all.len() { if !out.all[k].missed && out.missed.contains(out.all[k].id) { out.all[k].missed = true } } }
+    out
+}
+
+/// Where the person's own copy of a conversation is kept read, when that is still what the files hold.
+fn Desk.letters_filed_at(d: Desk, name: str) -> Option<u64> {
+    let (files, _) = d.letters_counted(name)
+    for k in 0..d.letters.filed.len() { if d.letters.filed[k].name == name && d.letters.filed[k].files == files { return .Some(k) } }
+    .None
+}
+
+/// Reads the person's own copy again if a file came or went: only the new ones when nothing went.
+fn Desk.letters_file_look(mut d: Desk, name: str) -> u64 {
+    if d.letters_filed_at(name) is .Some(k) { return k }
+    let had = letters_no_files()
+    let (files, _) = d.letters_counted(name)
+    for k in 0..d.letters.filed.len() { if d.letters.filed[k].name == name && d.letters.filed[k].files < files {
+        let all_there = true
+        for p in d.letters.filed[k].paths { if file_at(d.store.files, p) is .None { all_there = false } }
+        if all_there { had = std.mem.replace(mut d.letters.filed[k], letters_no_files()) }
+    } }
+    let fresh = d.letters_read_files(name, move had)
+    let kept: Vec<LetterFiled> = []
+    for c in d.letters.filed { if c.name != name && d.letters_of(c.name) { kept.push(c.clone()) } }
+    kept.push(move fresh)
+    d.letters.filed = move kept
+    d.letters.filed.len() - 1
+}
+
+/// Everything there is of a conversation here: what the room holds and this person's own copy, once each, in order.
+/// With `most`, only the newest that many.
+pub fn Desk.letters_all(d: Desk, name: str) -> Vec<Letter> { d.letters_newest(name, 0) }
+
+pub fn Desk.letters_newest(d: Desk, name: str, most: u64) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    let said = d.letters_talk(name).said
+    let at = d.letters_filed_at(name)
+    let read = if at is .None { d.letters_read_files(name, letters_no_files()) } else { letters_no_files() }
+    let filed = if at is .Some(k) { d.letters.filed[k].all.len() } else { read.all.len() }
+    let from = if most == 0 { 0 } else { less(filed, most) }
+    for k in from..filed {
+        let m = if at is .Some(i) { d.letters.filed[i].all[k].clone() } else { read.all[k].clone() }
+        out.push(m)
+    }
+    for m in said {
+        let known = if at is .Some(i) { letters_has(d.letters.filed[i].ids, m.id) } else { letters_has(read.ids, m.id) }
+        if !known { out.push(m.clone()) }
+    }
+    letters_sort(mut out)
+    if most > 0 && out.len() > most { out.drop_front(out.len() - most) }
+    out
+}
+
+/// The ids this person blocked.
+pub fn Desk.letters_blocked(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(f) = file_at(d.store.files, LETTERS_BLOCKED) else { return out }
+    for l in f.text.split("\n") {
+        let id = l.split("\t")[0].clone()
+        if letters_id_ok(id) { out.push(id) }
+    }
+    out
+}
+
+fn Desk.letters_blocked_name(d: Desk, who: str) -> bool {
+    let .Some(f) = file_at(d.store.files, LETTERS_BLOCKED) else { return false }
+    for l in f.text.split("\n") {
+        let w = l.split("\t")
+        if w.len() > 1 && tongue_fold(w[1]) == tongue_fold(who) { return true }
+    }
+    false
+}
+
+// Writing
+
+/// Runs an `on` block of a conversation as a press would, without putting it on the glass.
+fn Desk.letters_give(mut d: Desk, name: str, event: str, args: Vec<WVal>) -> bool {
+    d.sync()
+    let .Some(i) = d.live_at(name) else { return false }
+    let out: Vec<Want> = []
+    if !d.glass.live[i].w.happen(event, args, d.env(), d.store.files, d.glass.plugins, mut out) { return false }
+    d.after_event(name, i, move out)
+    true
+}
+
+/// Sends a message in a conversation that is shared. False, with why said, when it can't go.
+pub fn Desk.letters_send(mut d: Desk, name: str, text: str, thing: LetterThing) -> bool {
+    let me = d.letters_me(name)
+    if me == "" || d.seed.len() == 0 { return false }
+    let words = letters_clean(text, LETTERS_LONG)
+    if words == "" && thing.kind == "" { return false }
+    let c = d.letters_file_look(name)
+    let n = larger(letters_next(d.letters.filed[c].all, me), letters_next(d.letters_talk(name).said, me))
+    let m = Letter { id: letters_new_id(d.link.draw()), n, from: me, by: d.share_me(), at: d.env().utc / 1000, text: words, thing: thing.clone() }
+    if !d.letters_give(name, "letter", [letters_record(m)]) { return false }
+    d.log_note(.Info, "letters", "sent", [])
+    d.letters.mark = 0
+    true
+}
+
+/// "Write to Sara: I'm late." Sent at once when typed here; spoken or from another device, it waits for a press,
+/// since a voice can be misheard and words go to another person.
+fn Desk.letters_to(mut d: Desk, name: str, text: str) {
+    let who = d.letters_title(name)
+    if d.remote || text == "" {
+        d.letters_open(name)
+        d.letters.line = letters_clean(text, LETTERS_LONG)
+        d.letters.back = 0
+        if text != "" { d.say(d.word_with("letters.press", "name", who)) }
+        return
+    }
+    if !d.letters_send(name, text, LetterThing.none()) {
+        d.letters_answer(d.word("letters.cannot"), 4)
+        return
+    }
+    d.letters_answer(d.word_with("letters.sent", "name", who).replace("{text}", clipped(text, 80)), 0)
+    let away = d.letters_away(name)
+    if away != "" { d.glass.answer.push(Line { text: away, tone: 1 }) }
+}
+
+/// Why a message waits, in a sentence, or "".
+pub fn Desk.letters_away(d: Desk, name: str) -> str {
+    let .Some(i) = d.shares.of(name) else { return "" }
+    let s = d.shares.all[i]
+    let who = d.letters_title(name)
+    // Nobody of the other side ever came: the link wasn't opened yet.
+    let theirs = false
+    for (_, mine, _) in s.who() { if !mine { theirs = true } }
+    if !theirs && s.owner { return d.word_with("letters.link.waits", "name", who) }
+    let away = d.share_away(i)
+    if away != "" { return away }
+    for (_, mine, here) in s.who() { if !mine && here { return "" } }
+    d.word_with("letters.wait", "name", who)
+}
+
+fn Desk.letters_answer(mut d: Desk, text: str, tone: u32) {
+    d.go(0)
+    if d.over != .Letters { d.over = .None }
+    d.glass.answer = [Line { text: text.clone(), tone }]
+}
+
+/// A conversation with somebody new: asked first, with what it means. The words wait in it until they open the link.
+fn Desk.letters_new(mut d: Desk, who: str, text: str) {
+    let them = share_plain(who, 40)
+    if them == "" { return }
+    if d.seed.len() == 0 || !d.link.in_circle() && d.hub == "" {
+        d.letters_answer(d.word("letters.place"), 1)
+        return
+    }
+    // The other person reads who writes, and a device's name tells them nothing. Asked once, as for sharing.
+    if share_plain(d.settle.comfort.name, 40) == "" && !d.shares.unnamed {
+        d.letters.held = letters_clean(text, LETTERS_LONG)
+        return d.share_name_ask("", them)
+    }
+    let rows: Vec<Line> = [Line { text: d.word_with("letters.new.how", "name", them), tone: 0 }]
+    if d.letters_blocked_name(them) { rows.push(Line { text: d.word_with("letters.blocked.before", "name", them), tone: 4 }) }
+    if text != "" { rows.push(Line { text: "“${clipped(text, 120)}”", tone: 1 }) }
+    if d.powers & OUT_PHONE != 0 { rows.push(Line { text: d.word_with("letters.new.phone", "name", them), tone: 1 }) }
+    if d.tiny() { rows = [Line { text: d.word_with("letters.new.tiny", "name", them), tone: 0 }] }
+    d.show_card(Card { title: d.word_with("letters.new.title", "name", them), rows: move rows, yes: d.label(if d.tiny() { "yes" } else { "make the link" }), no: d.label(if d.tiny() { "no" } else { "don't" }), act: .Letters { name: "", what: "new", arg: "$them\t${letters_clean(text, LETTERS_LONG)}" } })
+}
+
+/// The person said yes to a conversation with somebody new: the widget, its own room, the first words, and the link.
+fn Desk.letters_begin(mut d: Desk, who: str, text: str) {
+    let name = d.free_name("letters", false)
+    let t = d.time()
+    d.store.record(t, "you", .Write, "widgets/$name", .Some(File { path: "widgets/$name", text: renamed(letters_source(), false, name), foreign: false }), "a conversation with $who")
+    d.sync()
+    d.share_make(name, who)
+    let .Some(i) = d.shares.of(name) else {
+        let _ = d.remove_widget(name)
+        return
+    }
+    if text != "" { let _ = d.letters_send(name, text, LetterThing.none()) }
+    d.shares.all[i].news = true
+    d.log_note(.Info, "letters", "begun", [])
+}
+
+/// Somebody's link to a conversation was opened here: who wants to write, and what their words are.
+fn Desk.letters_arrived(mut d: Desk, i: u64, who: str) {
+    let rows: Vec<Line> = [Line { text: d.word_with("letters.take.how", "name", who), tone: 0 }, Line { text: d.word_with("letters.take.outside", "name", who), tone: 6 }]
+    if d.letters_blocked_name(who) { rows.push(Line { text: d.word_with("letters.blocked.before", "name", who), tone: 4 }) }
+    if d.tiny() { rows = [Line { text: d.word_with("letters.take.tiny", "name", who), tone: 0 }] }
+    d.show_card(Card { title: d.word_with("letters.take.title", "name", who), rows: move rows, yes: d.label(if d.tiny() { "yes" } else { "take it" }), no: d.label(if d.tiny() { "no" } else { "don't" }), act: .ShareTake { id: d.shares.all[i].id.clone() } })
+}
+
+/// A conversation of several people, named: its link may be given to each of them.
+fn Desk.letters_group(mut d: Desk, title: str) {
+    let shown = share_plain(title, 40)
+    let found = d.letters_with(shown)
+    if found != "" {
+        d.letters_open(found)
+        return
+    }
+    let rows: Vec<Line> = [Line { text: d.word_with("letters.group.how", "name", shown), tone: 0 }]
+    d.show_card(Card { title: d.word_with("letters.group.title", "name", shown), rows: move rows, yes: d.label("make the link"), no: d.label("don't"), act: .Letters { name: "", what: "group", arg: shown } })
+}
+
+fn Desk.letters_group_begin(mut d: Desk, title: str) {
+    let name = d.free_name("letters", false)
+    d.store.record(d.time(), "you", .Write, "widgets/$name", .Some(File { path: "widgets/$name", text: renamed(letters_source(), false, name), foreign: false }), "a conversation")
+    d.sync()
+    d.share_make(name, "")
+    let _ = d.letters_give(name, "named", [.Text(title.clone())])
+    if d.shares.of(name) is .Some(i) { d.shares.all[i].with_ = title.clone() }
+}
+
+/// A card's yes about conversations.
+pub fn Desk.letters_yes(mut d: Desk, name: str, what: str, arg: str) {
+    if what == "new" {
+        let tab = arg.find("\t") ?? arg.len()
+        let who = arg[0..tab].clone()
+        let text = if tab < arg.len() { arg[tab + 1..arg.len()].clone() } else { "" }
+        d.letters_begin(who, text)
+    }
+    else if what == "group" { d.letters_group_begin(arg) }
+    else if what == "phone" { let _ = d.out_person(name, arg, true) }
+    else if what == "delete" { d.letters_delete(name) }
+    else if what == "block" { d.letters_block(name, arg) }
+    else if what == "leave" { d.letters_leave(name) }
+    else if what == "thing" { d.letters_give_thing(name, arg) }
+}
+
+pub fn Desk.letters_no(mut d: Desk, act: CardYes) {
+    if act is .Letters { what, .. } { if what == "new" { d.say(d.word("letters.not")) } }
+}
+
+// What comes, what is known, and what goes to the person's own files
+
+/// Looks at every conversation when something changed: marks of what arrived and was read, the person's own copy of
+/// older messages, and what is new for this person.
+pub fn Desk.letters_tick(mut d: Desk) {
+    if !d.loaded { return }
+    let sum = d.store.count() + d.shares.version()
+    if sum == d.letters.mark && d.now < d.letters.looked + LETTERS_LOOK { return }
+    d.letters.mark = sum
+    d.letters.looked = d.now
+    let names = d.letters_names()
+    let awake = d.letters_awake()
+    if awake != d.letters.awake {
+        d.letters.awake = awake
+        d.ring.news = true
+    }
+    let blocked = d.letters_blocked()
+    let fresh: Vec<LetterNews> = []
+    for name in names {
+        let me = d.letters_me(name)
+        if me == "" { continue }
+        let .Some(si) = d.shares.of(name) else { continue }
+        // Only once this device agreed with the room: before, what it holds may be old.
+        if d.shares.all[si].fresh { continue }
+        let t = d.letters_talk(name)
+        let reads = d.over == .Letters && d.letters.open == name && d.now < d.used_at + 120_000
+        let marks = letters_marks_now(t, me, reads, blocked)
+        if marks.len() > 0 {
+            let _ = d.letters_give(name, "mark", [.List(letters_marks_with(t, marks))])
+            t = d.letters_talk(name)
+        }
+        d.letters_keep(name, t, me)
+        for m in t.said {
+            if m.from == me || blocked.contains(m.from) { continue }
+            let k = letters_mark_of(t.marks, me, m.from)
+            if letters_covered(m, k.read, k.rid) { continue }
+            let at: u64 = d.env().utc
+            for x in d.letters.news { if x.id == m.id { at = x.at } }
+            let who = if m.by == "" { d.letters_title(name) } else { m.by.clone() }
+            fresh.push(LetterNews { id: m.id.clone(), name: name.clone(), at, words: "$who: ${letters_short(m, 160)}" })
+        }
+    }
+    // A notice for what is new since the last look, unless it is open in front of the person.
+    let said: Vec<str> = []
+    for x in fresh {
+        let known = false
+        for y in d.letters.news { if y.id == x.id { known = true } }
+        if !known && !(d.over == .Letters && d.letters.open == x.name) { said.push(x.words.clone()) }
+    }
+    let same = fresh.len() == d.letters.news.len()
+    if same { for k in 0..fresh.len() { if fresh[k].id != d.letters.news[k].id { same = false } } }
+    if fresh.len() > 32 { fresh.drop_front(fresh.len() - 32) }
+    d.letters.news = move fresh
+    if !same {
+        d.letters.told = true
+        d.ring.news = true
+    }
+    if said.len() > 0 {
+        d.toast = if said.len() == 1 { said[0].clone() } else { d.word_with("letters.many", "n", "${said.len()}") }
+        d.toast_until = d.now + 6000
+        d.stale = true
+    }
+}
+
+/// Older messages that everybody has go to each person's own files, and leave the room.
+fn Desk.letters_keep(mut d: Desk, name: str, t: LetterTalk, me: str) {
+    let all = t.said.clone()
+    letters_sort(mut all)
+    let gone = letters_trim(t, me)
+    // What this device keeps itself: everything but the newest, once there is a batch of it, and what leaves now.
+    let pre = "$LETTERS_FILES$name/"
+    let dev = link_id(d.link.dev)
+    let c = d.letters_file_look(name)
+    let mine = d.letters.filed[c].mine
+    let batch: Vec<Letter> = []
+    let old = less(all.len(), LETTERS_KEEP)
+    for k in 0..all.len() {
+        let m = all[k]
+        if letters_has(d.letters.filed[c].ids, m.id) { continue }
+        if k < old || gone.contains(m.id) { batch.push(m.clone()) }
+    }
+    // What leaves before somebody got it never reaches them: kept as such, so that it is never said to have arrived.
+    let people = letters_people(t, me)
+    let missed = ""
+    for m in all { if gone.contains(m.id) && !letters_all_got(t, m, people) { missed.push("missed ${m.id}\n") } }
+    if batch.len() >= LETTERS_KEEP || gone.len() > 0 && (batch.len() > 0 || missed != "") {
+        let path = "$pre$dev-${mine + 1}"
+        d.store.record(d.time(), "heme", .Write, path, .Some(File { path: path.clone(), text: "${letters_lines(batch)}$missed", foreign: true }), "")
+    }
+    if gone.len() == 0 { return }
+    let left: Vec<WVal> = []
+    for m in all { if !gone.contains(m.id) { left.push(letters_record(m)) } }
+    let _ = d.letters_give(name, "keep", [.List(move left)])
+}
+
+/// For the body, after what rings: a line for each message that is new, so that the system can call while Heme is
+/// closed. The key begins with `letter-`, which a body shows as a message, once, and not as an alarm.
+pub fn Desk.letters_rings(mut d: Desk) -> str {
+    d.letters.told = false
+    let out = ""
+    for x in d.letters.news { out.push("letter-${x.id}\t${x.at}\t0\t${letters_clean(x.words, 200).replace("\n", " ").replace("\t", " ")}\n") }
+    out
+}
+
+/// A press outside of Heme on such a line: "done" is read, "later" leaves it.
+pub fn Desk.letters_rang(mut d: Desk, said: str, key: str) {
+    if said != "done" || !key.starts_with("letter-") { return }
+    let id = key[7..key.len()].clone()
+    for x in d.letters.news.clone() { if x.id == id { d.letters_read_all(x.name) } }
+}
+
+/// Marks everything of a conversation as read by this person.
+fn Desk.letters_read_all(mut d: Desk, name: str) {
+    let me = d.letters_me(name)
+    if me == "" { return }
+    let t = d.letters_talk(name)
+    let marks = letters_marks_now(t, me, true, d.letters_blocked())
+    if marks.len() > 0 { let _ = d.letters_give(name, "mark", [.List(letters_marks_with(t, marks))]) }
+    d.letters.mark = 0
+}
+
+// Reading aloud, answering, blocking, leaving, deleting
+
+/// "Read me my messages": what is new, the oldest first, then it counts as read.
+fn Desk.letters_read_out(mut d: Desk) {
+    d.letters.mark = 0
+    d.letters_tick()
+    let out: Vec<Line> = []
+    let names: Vec<str> = []
+    for x in d.letters.news {
+        if out.len() >= 6 { break }
+        out.push(Line { text: x.words.clone(), tone: 0 })
+        if !names.contains(x.name) { names.push(x.name.clone()) }
+    }
+    if out.len() == 0 {
+        d.letters_answer(d.word(if d.letters_names().len() == 0 { "letters.none" } else { "letters.nothing.new" }), 1)
+        return
+    }
+    if d.letters.news.len() > out.len() { out.push(Line { text: d.word_with("letters.more", "n", "${d.letters.news.len() - out.len()}"), tone: 1 }) }
+    for n in names { d.letters_read_all(n) }
+    d.go(0)
+    d.over = .None
+    d.glass.answer = move out
+    if names.len() == 1 { d.offer([NextUp { say: d.word_with("letters.answer.to", "name", clipped(d.letters_title(names[0]), 20)), line: "${d.word("letters.open.line")} ${d.letters_title(names[0])}", does: .Line }], "") }
+}
+
+/// The conversation an answer without a name is for: the one open, else the one with the newest message from somebody else.
+fn Desk.letters_last(d: Desk) -> str {
+    if d.over == .Letters && d.letters.open != "" { return d.letters.open.clone() }
+    let best = ""
+    let at: u64 = 0
+    for name in d.letters_names() {
+        let me = d.letters_me(name)
+        for m in d.letters_talk(name).said { if m.from != me && m.at >= at {
+            at = m.at
+            best = name.clone()
+        } }
+    }
+    best
+}
+
+/// "Block Sara": what she writes is hidden on all of this person's devices, and she isn't told that anything arrived.
+fn Desk.letters_block_ask(mut d: Desk, who: str) {
+    let name = d.letters_with(who)
+    if name == "" {
+        d.letters_answer(d.word_with("letters.unknown", "name", who), 1)
+        return
+    }
+    let rows: Vec<Line> = [Line { text: d.word_with("letters.block.how", "name", who), tone: 0 }, Line { text: d.word_with("letters.block.knows", "name", who), tone: 1 }]
+    d.show_card(Card { title: d.word_with("letters.block.title", "name", who), rows: move rows, yes: d.label("block"), no: d.label("don't"), act: .Letters { name: name.clone(), what: "block", arg: who.clone() } })
+}
+
+fn Desk.letters_block(mut d: Desk, name: str, who: str) {
+    let me = d.letters_me(name)
+    let ids: Vec<str> = []
+    for m in d.letters_talk(name).said { if m.from != me && (tongue_fold(m.by) == tongue_fold(who) || tongue_fold(d.letters_title(name)) == tongue_fold(who)) && !ids.contains(m.from) { ids.push(m.from.clone()) } }
+    let text = if file_at(d.store.files, LETTERS_BLOCKED) is .Some(f) { f.text.clone() } else { "" }
+    for id in ids { if !text.contains(id) { text.push("$id\t${share_plain(who, 40)}\n") } }
+    // Without anything written by them yet, the name is enough to warn about a new link from them.
+    if !text.contains("\t${share_plain(who, 40)}\n") { text.push("-\t${share_plain(who, 40)}\n") }
+    d.store.record(d.time(), "you", .Write, LETTERS_BLOCKED, .Some(File { path: LETTERS_BLOCKED, text: move text, foreign: false }), "blocked")
+    d.letters.mark = 0
+    d.letters_answer(d.word_with("letters.blocked", "name", who), 0)
+}
+
+fn Desk.letters_unblock(mut d: Desk, who: str) {
+    let .Some(f) = file_at(d.store.files, LETTERS_BLOCKED) else {
+        d.letters_answer(d.word_with("letters.not.blocked", "name", who), 1)
+        return
+    }
+    let kept = ""
+    let found = false
+    for l in f.text.split("\n") {
+        if l == "" { continue }
+        let w = l.split("\t")
+        if w.len() > 1 && tongue_fold(w[1]) == tongue_fold(who) { found = true } else { kept.push("$l\n") }
+    }
+    if !found {
+        d.letters_answer(d.word_with("letters.not.blocked", "name", who), 1)
+        return
+    }
+    d.store.record(d.time(), "you", .Write, LETTERS_BLOCKED, .Some(File { path: LETTERS_BLOCKED, text: move kept, foreign: false }), "unblocked")
+    d.letters.mark = 0
+    d.letters_answer(d.word_with("letters.unblocked", "name", who), 0)
+}
+
+/// "Leave the family conversation", "stop writing with Sara": it ends, as stopping a shared thing does, and says what stays.
+fn Desk.letters_leave_ask(mut d: Desk, name: str) {
+    let who = d.letters_title(name)
+    let rows: Vec<Line> = [Line { text: d.word_with("letters.leave.how", "name", who), tone: 0 }, Line { text: d.word_with("letters.keeps", "name", who), tone: 6 }]
+    d.show_card(Card { title: d.word_with("letters.leave.title", "name", who), rows: move rows, yes: d.label("leave"), no: d.label("don't"), act: .Letters { name: name.clone(), what: "leave", arg: "" } })
+}
+
+fn Desk.letters_leave(mut d: Desk, name: str) {
+    if d.shares.of(name) is .Some(_) {
+        // The others learn who left, in the conversation itself, before it ends.
+        let _ = d.letters_send(name, d.word("letters.left.note"), LetterThing.none())
+        d.share_look()
+        if d.shares.of(name) is .Some(i) { d.share_over(i, d.share_me(), true) }
+    }
+    if d.over == .Letters && d.letters.open == name { d.letters_close() }
+}
+
+/// "Delete the conversation with Sara": gone from all of this person's devices, with the truth about Sara's copy.
+fn Desk.letters_delete_ask(mut d: Desk, name: str) {
+    let who = d.letters_title(name)
+    let rows: Vec<Line> = [Line { text: d.word("letters.delete.how"), tone: 0 }, Line { text: d.word_with("letters.keeps", "name", who), tone: 6 }]
+    d.show_card(Card { title: d.word_with("letters.delete.title", "name", who), rows: move rows, yes: d.label("delete"), no: d.label("don't"), act: .Letters { name: name.clone(), what: "delete", arg: "" } })
+}
+
+fn Desk.letters_delete(mut d: Desk, name: str) {
+    let who = d.letters_title(name)
+    if d.over == .Letters && d.letters.open == name { d.letters_close() }
+    let pre = "$LETTERS_FILES$name/"
+    let t = d.time()
+    let paths: Vec<str> = []
+    for f in d.store.files { if f.path.starts_with(pre) { paths.push(f.path.clone()) } }
+    for p in paths { d.store.record(t, "you", .Remove, p, .None, "delete $name") }
+    // Taking the widget away is stopping too: share_sync sees it gone and ends it for everybody.
+    let _ = d.remove_widget(name)
+    d.letters.mark = 0
+    d.letters_answer(d.word_with("letters.deleted", "name", who), 0)
+}
+
+// A list, a reminder or an appointment in a message
+
+/// "Send Sara my shopping list": what a widget holds, as a thing in a message.
+fn Desk.letters_thing_of(d: Desk, widget: str) -> LetterThing {
+    let t = LetterThing.none()
+    let .Some(w) = d.thing_widget(widget) else { return t }
+    let title = clipped(share_thing(d.shown_name(widget)), 60)
+    if w.kept("items") is .List(xs) {
+        // A calendar: its next entry. A reminder: its next time. A list: what is still on it.
+        if d.calendar_name() == widget {
+            let today = d.time() / RING_DAY
+            for x in xs {
+                let day = letters_whole(x, "day", 0)
+                if day < today { continue }
+                if t.kind == "" || day < t.day {
+                    t = LetterThing { kind: "date", what: letters_text(x, "what", 160), items: [], day, time: if letters_whole(x, "time", 9999) < 1440 { letters_whole(x, "time", 0).to_i64() } else { -1 }, when: 0 }
+                }
+            }
+            return t
+        }
+        if d.source_of(widget).contains("\non over(ring)") {
+            for x in xs {
+                let at = letters_whole(x, "at", 0)
+                if at * 1000 > d.env().utc && (t.kind == "" || at < t.when) { t = LetterThing { kind: "reminder", what: letters_text(x, "what", 160), items: [], day: 0, time: -1, when: at } }
+            }
+            return t
+        }
+        t.kind = "list"
+        t.what = title
+        for x in xs {
+            if t.items.len() >= LETTERS_ITEMS { break }
+            let done = if w_field(x, "done") is .Some(k) { if x is .Rec(ps) { ps[k].value is .Bool(true) } else { false } } else { false }
+            let one = if x is .Text(s) { s.clone() } else { letters_text(x, "name", 120) }
+            if !done && one != "" { t.items.push(letters_clean(one, 120)) }
+        }
+    }
+    t
+}
+
+fn Desk.letters_send_thing(mut d: Desk, who: str, words: str) -> bool {
+    let name = d.letters_with(who)
+    if name == "" { return false }
+    let widget = d.plain_thing(words)
+    if widget == "" || d.letters_of(widget) { return false }
+    let thing = d.letters_thing_of(widget)
+    if thing.kind == "" {
+        d.letters_answer(d.word("letters.thing.cannot"), 1)
+        return true
+    }
+    // What a voice or another device asks to give away needs a yes here.
+    if d.remote {
+        d.show_card(Card { title: d.word_with("letters.give.title", "name", d.letters_title(name)).replace("{text}", clipped(share_thing(d.shown_name(widget)), 40)), rows: [Line { text: d.letters_thing_words(thing), tone: 0 }], yes: d.label("send"), no: d.label("don't"), act: .Letters { name: name.clone(), what: "thing", arg: widget.clone() } })
+        return true
+    }
+    d.letters_give_thing(name, widget)
+    true
+}
+
+fn Desk.letters_give_thing(mut d: Desk, name: str, widget: str) {
+    let thing = d.letters_thing_of(widget)
+    if thing.kind == "" { return }
+    if d.letters_send(name, "", thing) { d.letters_answer(d.word_with("letters.sent.thing", "name", d.letters_title(name)).replace("{text}", clipped(share_thing(d.shown_name(widget)), 40)), 0) }
+}
+
+/// One press on "take it": the thing becomes the person's own, as text from outside, and "undo that" takes it back.
+/// Only a touch or a key at this device takes it: never a voice, another device's keys or an agent.
+pub fn Desk.letters_take(mut d: Desk, name: str, id: str) {
+    if d.only_here() { return }
+    let found: Option<Letter> = .None
+    for m in d.letters_all(name) { if m.id == id { found = .Some(m.clone()) } }
+    let .Some(m) = move found else { return }
+    let x = m.thing
+    let t = d.time()
+    let who = if m.by == "" { d.letters_title(name) } else { m.by.clone() }
+    if x.kind == "list" {
+        let widget = d.free_name("shopping", false)
+        let items = ""
+        for k in 0..x.items.len() {
+            if k > 0 { items.push(", ") }
+            let one = ""
+            w_write(mut one, .Rec([WPair { name: "name", value: .Text(x.items[k].clone()) }, WPair { name: "done", value: .Bool(false) }]))
+            items.push(one)
+        }
+        let src = renamed(catalogue_source("shopping"), false, widget).replace("let title = \"Shopping\"", "let title = \"${x.what.replace("\"", "'").replace("{", "(").replace("}", ")")}\"")
+        d.store.record(t, who, .Merge, "widgets/$widget", .Some(File { path: "widgets/$widget", text: src, foreign: false }), "taken from a message of $who")
+        d.store.record(t, who, .Merge, "state/$widget", .Some(File { path: "state/$widget", text: "{\n\"items\": [$items]\n}\n", foreign: true }), "taken from a message of $who")
+        d.sync()
+        d.put_on(widget)
+        d.letters_close()
+    }
+    else if x.kind == "date" {
+        if d.calendar_name() == "" {
+            d.store.record(t, "you", .Write, "widgets/calendar", .Some(File { path: "widgets/calendar", text: catalogue_source("calendar"), foreign: false }), "a calendar")
+            d.sync()
+        }
+        let cal = d.calendar_name()
+        let rec: WVal = .Rec([
+            WPair { name: "what", value: .Text(x.what.clone()) }, WPair { name: "day", value: .Num(x.day.to_i64() * W_ONE) }
+            WPair { name: "time", value: if x.time < 0 { .None } else { .Num(x.time * W_ONE) } }, WPair { name: "end", value: .None }
+            WPair { name: "last", value: .None }, WPair { name: "every", value: .None }, WPair { name: "until", value: .None }
+        ])
+        let _ = d.letters_give(cal, "appointment", [rec])
+    }
+    else if x.kind == "care" || x.kind == "careask" { return d.care_from_letter(who, x) }
+    else if x.kind == "reminder" {
+        let widget = d.free_name("reminder", false)
+        let one = ""
+        w_write(mut one, .Rec([WPair { name: "what", value: .Text(x.what.clone()) }, WPair { name: "at", value: .Num(x.when.to_i64() * W_ONE) }, WPair { name: "after", value: .Num(0) }]))
+        d.store.record(t, who, .Merge, "widgets/$widget", .Some(File { path: "widgets/$widget", text: renamed(catalogue_source("reminder"), false, widget), foreign: false }), "taken from a message of $who")
+        d.store.record(t, who, .Merge, "state/$widget", .Some(File { path: "state/$widget", text: "{\n\"items\": [$one],\n\"delay\": 10\n}\n", foreign: true }), "taken from a message of $who")
+        d.sync()
+    }
+    else { return }
+    d.log_note(.Info, "letters", "taken", [])
+    d.say(d.word("letters.taken"))
+}

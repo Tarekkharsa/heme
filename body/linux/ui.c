@@ -78,7 +78,7 @@ static void revive(void) {
   say("HEME kernel trapped: %s; starting it again from the ledger", K.trap ? K.trap : "?");
   if (kernel_hopeless(&K, now_ms())) { say("HEME kernel keeps failing; the ledger is untouched"); _exit(LEAVE_BROKEN); }
   if (!born_again(true, 0)) { say("HEME kernel did not start again: %s", K.trap ? K.trap : "?"); _exit(LEAVE_BROKEN); }
-  enter_circle(); all_dirty = true; wifi_fresh(); power_fresh(); stick_fresh();
+  enter_circle(); all_dirty = true; wifi_fresh(); power_fresh(); stick_fresh(); install_fresh(); sound_fresh();
 }
 #define TRY(call) do { if (!(call)) revive(); } while (0)
 
@@ -340,7 +340,9 @@ static bool online(void) {
 }
 
 /* What this body can do. As the whole system there is nothing under Heme to send a person to. */
-static uint32_t powers_now(void) { return (online() ? 2u : 0u) | POWER_LETTERS | (opt.system ? POWER_MACHINE : 0u); }
+static uint32_t powers_now(void) { return (online() ? 2u : 0u) | POWER_LETTERS | (opt.system ? POWER_MACHINE | sound_powers() : 0u); }
+/* What the microphone heard, for the kernel. */
+static void heard_sound(const uint8_t* pcm, uint32_t len) { if (awake) TRY(kernel_hear(&K, pcm, len)); }
 
 static uint32_t probe_frames; enum { PROBE_ID = 0xFFFFFFF0u };
 void on_link(bool up) {
@@ -382,15 +384,18 @@ static void new_screen(void) {
 
 /* Waits for a screen, and as PID 1 for the disk with the person's files. */
 static bool wait_ready(int heard, char* state, size_t size) {
-  uint64_t began = now_ms(); bool told = false;
+  uint64_t began = now_ms(); int told = 0;
   for (;;) {
     bool ready = !opt.system || read_text(RUN "/ready", state, size); uint64_t now = now_ms();
     shared->beat = now;
-    if (screen_find()) { new_screen(); told = false; }
+    if (screen_find()) { new_screen(); told = 0; }
     if (told_to_go) return false;
     if (ready && screen.open) return true;
     if (!screen.open && now - began > (opt.system ? 20000 : 1500)) { if (!opt.system) fprintf(stderr, "heme-init: %s\n", screen_why); say("HEME program: %s", screen_why); _exit(LEAVE_NO_SCREEN); }
-    if (screen.open && !told && now - began > 1500) { told = true; plain_words("Heme is starting.\n\nLooking for your files."); }
+    /* Two disks with Heme on them: PID 1 takes neither and says why (body/linux/boot.c). */
+    static char clash[1024]; bool asked = opt.system && read_text(RUN "/clash", clash, sizeof clash);
+    if (screen.open && asked && told != 2) { told = 2; plain_words(clash); }
+    if (screen.open && !asked && told != 1 && now - began > 1500) { told = 1; plain_words("Heme is starting.\n\nLooking for your files."); }
     char skip[8192]; while (heard >= 0 && recv(heard, skip, sizeof skip, 0) > 0);
     usleep(30000);
   }
@@ -433,6 +438,7 @@ int ui_main(void) {
     web = web_poll(p + n, 10); n += web;
     n += link_poll(p + n);
     n += wifi_poll(p + n);
+    n += sound_poll(p + n);
     /* The network, the disk and what one key repeats are looked at too, so it sleeps a second at most. */
     int ms = board_held() ? 16 : rest > 1000 ? 1000 : (int)rest;
     poll(p, n, ms);
@@ -445,7 +451,7 @@ int ui_main(void) {
     if (!strained || now - strained > 10000) { uint32_t cpu, memory, heat; strain_look(0, slurp, &cpu, &memory, &heat); strained = now; TRY(kernel_strain(&K, cpu, memory, heat)); }
     if (p[0].revents || !screen.open) {
       static char m[8192]; ssize_t r; bool look = !screen.open;
-      while ((r = recv(heard, m, sizeof m - 1, 0)) > 0) { m[r] = 0; for (char* w = m; w < m + r; w += strlen(w) + 1) if (!strcmp(w, "SUBSYSTEM=drm") || !strcmp(w, "SUBSYSTEM=graphics")) look = true; }
+      while ((r = recv(heard, m, sizeof m - 1, 0)) > 0) { m[r] = 0; for (char* w = m; w < m + r; w += strlen(w) + 1) if (!strcmp(w, "SUBSYSTEM=drm") || !strcmp(w, "SUBSYSTEM=graphics")) look = true; else if (!strcmp(w, "SUBSYSTEM=sound")) sound_rescan(); }
       if (r < 0 && errno == ENOBUFS) look = true;
       if (look && screen_find()) new_screen();
     }
@@ -463,11 +469,11 @@ int ui_main(void) {
       if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
         K.powers = have; clock_gap = gap;
         TRY(kernel_save(&K)); TRY(born_again(false, 0)); all_dirty = true;
-        enter_circle(); wifi_fresh(); power_fresh(); stick_fresh();
+        enter_circle(); wifi_fresh(); power_fresh(); stick_fresh(); install_fresh(); sound_fresh();
         say("HEME kernel: started again with%s the network", have & 2 ? "" : "out");
       }
     }
-    wifi_run(now, net_now); power_run(now); stick_run(now);
+    wifi_run(now, net_now); power_run(now); stick_run(now); install_run();
     if (!opt.no_net) { link_run(now); web_run(now); }
     uint32_t want = 0, len = 0; rest = 0;
     TRY(kernel_tick(&K, now - t0 + 1, &want));
@@ -485,8 +491,19 @@ int ui_main(void) {
       /* The keyboard on the screen comes up for a finger; who uses a mouse has keys. */
       if (!strcmp(order, "board")) { if (touched_at && now - touched_at < 3000) show_board(true); }
       else if (!strcmp(order, "sleep")) sleep_now = true;
-      else if (!power_order(order) && !stick_order(order)) wifi_order(order, now);
+      else if (!strncmp(order, "install go ", 11)) {
+        /* What the person made goes onto the new disk as it is now. */
+        if (writer) { waitpid(writer, 0, 0); writer = 0; }
+        TRY(kernel_save(&K)); store();
+        install_order(order, used_at && now - used_at < 3000);
+      }
+      else if (!power_order(order) && !stick_order(order) && !install_order(order, false) && !sound_order(order)) wifi_order(order, now);
       explicit_bzero(order, sizeof order);
+    }
+    if (opt.system) {
+      /* Sound is asked for until there is none, as much as the card has room for. */
+      if (want & WANT_PLAY) for (int i = 0; i < 64 && sound_hungry(); i++) { len = 0; TRY(kernel_play_out(&K, &len)); if (!len) break; sound_feed(kernel_at(&K, K.buf), len); }
+      sound_run(now, want & WANT_PLAY, want & WANT_LISTEN, heard_sound);
     }
     if (want & WANT_MODEL) { len = 0; TRY(kernel_outbox(&K, &len)); if (len) TRY(kernel_reply(&K, "SAY This device has no model.\nDONE", 34)); }
     TRY(kernel_rest(&K, &rest));
@@ -524,7 +541,7 @@ int ui_main(void) {
         /* Its own clock stood still meanwhile. The kernel learns the time when it starts, so it starts again:
            what it had is in the ledger. */
         now = now_ms(); used_at = touched_at = now; clock_gap = (int64_t)unix_ms() - (int64_t)now;
-        K.zone = (int32_t)zone_minutes(); TRY(born_again(false, 0)); enter_circle(); wifi_fresh(); power_fresh(); stick_fresh();
+        K.zone = (int32_t)zone_minutes(); TRY(born_again(false, 0)); enter_circle(); wifi_fresh(); power_fresh(); stick_fresh(); install_fresh(); sound_fresh();
         /* A graphics card may come back with nothing set up: the picture is set up anew, which costs a flicker. */
         input_scan(); screen_close(); screen_find(); new_screen();
       }

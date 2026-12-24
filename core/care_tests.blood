@@ -1,0 +1,520 @@
+/// Letting somebody see what one ticks (care.blood, care_desk.blood): Anna (a tablet and a phone) lets Tom (a computer
+/// and a phone) see whether she ticked her tablets, over the hub of share_tests.blood, which can lose, repeat and hold
+/// back frames. And what can honestly be said when a tick is missing, a clock is wrong or a device is off for a week.
+namespace heme
+
+const CT_DAY: u64 = 86_400_000
+const CT_HOUR: u64 = 3_600_000
+
+/// A state of somebody `zone` minutes east who last wrote at `spoke` (ms), with one thing and its slots.
+fn ct_state(zone: i64, spoke: u64, slots: Vec<CareSlot>, nudge: bool) -> CareState {
+    let (day, _) = care_wall(spoke, zone)
+    CareState { things: [CareThing { name: "Tablets", kind: "medicine", slots: slots.clone(), nudge }], zone, day, spoke: spoke / 1000, fine: 0, saw: 0, heart: 0 }
+}
+
+fn ct_slot(due: i64, at: i64) -> CareSlot { CareSlot { due, label: "", at } }
+
+/// A moment on day 20000 at a minute of the UTC day.
+fn ct_at(day: u64, minute: u64) -> u64 { day * CT_DAY + minute * 60_000 }
+
+fn ct_seen(c: CareSeen) -> str {
+    match c {
+        .Ticked => "ticked"
+        .Done => "done"
+        .Later => "later"
+        .NotYet => "not yet"
+        .Unknown => "unknown"
+    }
+}
+
+/// The care widget on a device, the only one there.
+fn ct_name(d: Desk) -> str {
+    let all = d.care_names()
+    if all.len() > 0 { all[0].clone() } else { "" }
+}
+
+/// What a device shows of its care widget, as a screen reader reads it.
+fn Fam.care(mut t: Fam, i: u64) -> str {
+    let name = ct_name(t.all[i])
+    if name == "" { return "" }
+    t.all[i].card = .None
+    t.all[i].over = .None
+    t.all[i].care.mark = 0
+    t.all[i].put_on(name)
+    t.run(300)
+    pa_list(t.all[i])
+}
+
+/// The clocks of all devices move on together, as when a night passes: to `minute` by Anna's clock, of the next day when
+/// that minute has passed today.
+fn Fam.until(mut t: Fam, minute: i64) {
+    let (_, m) = care_wall(t.all[2].env().utc, t.all[2].zone)
+    let ahead = if minute > m { (minute - m).to_u64() * 60_000 } else { (1440 - m + minute).to_u64() * 60_000 }
+    t.jump(ahead)
+}
+
+/// Time passes for every device, as over a night: their clocks and their links' clocks alike.
+fn Fam.jump(mut t: Fam, ms: u64) {
+    t.now += ms
+    t.run(6000)
+}
+
+/// Anna ticks one of her medicine times on a device, as a press would.
+fn Fam.tick_med(mut t: Fam, i: u64, k: u64) {
+    t.all[i].ct_tick(k)
+    t.run(2500)
+}
+
+fn Desk.ct_tick(mut d: Desk, k: u64) {
+    let .Some(m) = d.live_at("medicine") else { assert false; return }
+    let more: Vec<Want> = []
+    let _ = d.glass.live[m].w.happen("tick", [cal_num(k)], d.env(), d.store.files, d.glass.plugins, mut more)
+    d.after_event("medicine", m, move more)
+}
+
+/// Presses a button of what a device shows.
+fn Fam.press(mut t: Fam, i: u64, what: str) {
+    let (x, y) = pa_spot(t.all[i], what)
+    assert x != 999
+    t.all[i].point(0, x, y)
+    t.all[i].point(2, x, y)
+    t.run(2500)
+}
+
+/// Anna has her medicine times and lets Tom see them, at 7:30 in the morning; he takes the link on his computer.
+fn ct_begun() -> Fam {
+    let t = fam()
+    lt_names(mut t)
+    t.until(450)
+    t.say(2, "medicine times")
+    t.yes(2)
+    t.say(2, "Tom may see that I took my tablets")
+    t.yes(2)
+    let link = fm_link(t.all[2])
+    t.all[2].key('y', 0)
+    t.say(0, link)
+    t.run(3000)
+    t.yes(0)
+    t.run(4000)
+    t
+}
+
+test "care: what can be said of a time is ticked, not ticked yet as of, or no news since, never more" {
+    let day: u64 = 20000
+    let nine40 = ct_at(day, 580)
+    // Ticked at 8:12 today.
+    let st = ct_state(0, ct_at(day, 495), [ct_slot(480, 492), ct_slot(1200, -1)], false)
+    assert ct_seen(care_seen(st, st.things[0].slots[0], nine40, care_news(st, 0, nine40))) == "ticked"
+    assert ct_seen(care_seen(st, st.things[0].slots[1], nine40, care_news(st, 0, nine40))) == "later"
+    // Not ticked, and her device spoke at 9:30: "not ticked yet, as of 9:30".
+    let open = ct_state(0, ct_at(day, 570), [ct_slot(480, -1)], false)
+    assert ct_seen(care_seen(open, open.things[0].slots[0], nine40, care_news(open, 0, nine40))) == "not yet"
+    // Heard in the room at 9:35 counts as news, written or not.
+    let quiet = ct_state(0, ct_at(day, 470), [ct_slot(480, -1)], false)
+    assert ct_seen(care_seen(quiet, quiet.things[0].slots[0], nine40, care_news(quiet, 0, nine40))) == "unknown"
+    assert ct_seen(care_seen(quiet, quiet.things[0].slots[0], nine40, care_news(quiet, ct_at(day, 575), nine40))) == "not yet"
+    // Last word yesterday at 20:15: nothing is known of today, ticks of yesterday included.
+    let old = ct_state(0, ct_at(day - 1, 1215), [ct_slot(480, 492)], false)
+    assert ct_seen(care_seen(old, old.things[0].slots[0], nine40, care_news(old, 0, nine40))) == "unknown"
+    // A device off for a week says nothing either, not even "not ticked".
+    let week = ct_state(0, ct_at(day - 7, 600), [ct_slot(480, -1)], false)
+    assert ct_seen(care_seen(week, week.things[0].slots[0], nine40, care_news(week, 0, nine40))) == "unknown"
+    // An undone tick is a state without it: not ticked yet again.
+    let undone = ct_state(0, ct_at(day, 575), [ct_slot(480, -1)], false)
+    assert ct_seen(care_seen(undone, undone.things[0].slots[0], nine40, care_news(undone, 0, nine40))) == "not yet"
+    // Done today at a time nobody knows (a routine).
+    let walk = ct_state(0, ct_at(day, 575), [ct_slot(-1, CARE_DONE)], false)
+    assert ct_seen(care_seen(walk, walk.things[0].slots[0], nine40, care_news(walk, 0, nine40))) == "done"
+    // Time zones: at 6:40 UTC it is 8:40 for somebody two hours east, and her 8:00 has passed; one hour west, it hasn't.
+    let east = ct_state(120, ct_at(day, 400), [ct_slot(480, -1)], false)
+    assert ct_seen(care_seen(east, east.things[0].slots[0], ct_at(day, 400), care_news(east, 0, ct_at(day, 400)))) == "not yet"
+    let west = ct_state(-60, ct_at(day, 400), [ct_slot(480, -1)], false)
+    assert ct_seen(care_seen(west, west.things[0].slots[0], ct_at(day, 400), care_news(west, 0, ct_at(day, 400)))) == "later"
+    // A clock 30 minutes ahead makes no news from the future, and shows.
+    let ahead = ct_state(0, ct_at(day, 610), [ct_slot(480, -1)], false)
+    assert care_news(ahead, 0, nine40) == nine40 && care_skew(ahead, nine40) == 30 && care_skew(open, nine40) == 0
+    assert care_clock(492, false) == "8:12" && care_clock(1215, true) == "8:15 PM" && care_clock(5, true) == "12:05 AM"
+}
+
+test "care: one quiet notice an hour after a time, only when agreed, and silence said as silence" {
+    let day: u64 = 20000
+    let on = ct_state(0, ct_at(day, 541), [ct_slot(480, -1)], true)
+    let t = on.things[0]
+    // Known: her device spoke after 9:00 and the 8:00 isn't ticked.
+    assert care_nudge(on, t, t.slots[0], ct_at(day, 545), care_news(on, 0, ct_at(day, 545))) == 1
+    // Not before the hour, and not hours later: a notice in the evening about the morning helps nobody.
+    assert care_nudge(on, t, t.slots[0], ct_at(day, 530), care_news(on, 0, ct_at(day, 530))) == 0
+    assert care_nudge(on, t, t.slots[0], ct_at(day, 780), care_news(on, 0, ct_at(day, 780))) == 0
+    // Silence: the last word was at 7:50, so nothing is known, and the notice says only that.
+    let still = ct_state(0, ct_at(day, 470), [ct_slot(480, -1)], true)
+    assert care_nudge(still, still.things[0], still.things[0].slots[0], ct_at(day, 545), care_news(still, 0, ct_at(day, 545))) == 2
+    // Ticked, or not agreed: none.
+    let done = ct_state(0, ct_at(day, 541), [ct_slot(480, 500)], true)
+    assert care_nudge(done, done.things[0], done.things[0].slots[0], ct_at(day, 545), care_news(done, 0, ct_at(day, 545))) == 0
+    let off = ct_state(0, ct_at(day, 541), [ct_slot(480, -1)], false)
+    assert care_nudge(off, off.things[0], off.things[0].slots[0], ct_at(day, 545), care_news(off, 0, ct_at(day, 545))) == 0
+}
+
+test "care: what comes from the other side is checked and limited, and medicine names stay at home" {
+    // Nonsense, a huge list, a name with lines and a tick out of range: kept small or dropped.
+    assert care_read("").things.len() == 0 && care_read("{\"things\": 5}").things.len() == 0
+    let long = ""
+    for _ in 0u64..90 { long.push("x") }
+    let many = "{\"things\": ["
+    for k in 0u64..20 {
+        if k > 0 { many.push(", ") }
+        many.push("{\"name\": \"$long\nrm\", \"kind\": \"medicine\", \"slots\": [{\"due\": 99999, \"label\": \"\", \"at\": -7}, {\"due\": 480, \"label\": \"\", \"at\": 492}], \"nudge\": true}")
+    }
+    many.push("], \"zone\": 9999, \"day\": 3, \"spoke\": -5}")
+    let st = care_read(many)
+    assert st.things.len() <= 8 && st.things[0].name.len() <= 40 && !st.things[0].name.contains("\n")
+    for t in st.things { for s in t.slots { assert s.due < 1440 && s.at < 1441 } }
+    // The medicine widget's own state: names go only when chosen, and only today's ticks.
+    let med = "{\"items\": [{\"name\": \"Ramipril 5mg\", \"at\": 480, \"day\": 739000, \"took\": \"8:12\", \"free\": 0}, {\"name\": \"Evening\", \"at\": 1200, \"day\": 738999, \"took\": \"20:01\", \"free\": 0}]}"
+    let plain = care_from_medicine(med, false, 739000)
+    assert plain.len() == 2 && plain[0].label == "" && plain[0].at == 492 && plain[1].at == -1
+    assert care_from_medicine(med, true, 739000)[0].label == "Ramipril 5mg"
+    let text = ""
+    w_write(mut text, care_things_value([CareThing { name: "Tablets", kind: "medicine", slots: plain, nudge: false }]))
+    assert !text.contains("Ramipril") && !text.contains("Evening")
+    // What was agreed reads back the same, and junk lines are skipped.
+    let a: Vec<CareAgreed> = []
+    a.push(CareAgreed { kind: "medicine", widget: "medicine", name: "Tablets", names: false, nudge: true, due: -1 })
+    let back = care_agreed_read("${care_agreed_text(a)}evil\tx\ty\nup\t-\tUp\t0\t0\t99999\n")
+    assert back.len() == 2 && back[0].nudge && !back[0].names && back[1].due == -1
+    // Words from the other side can't end a line of the view or be worked out in it.
+    assert care_quoted("a\"b{now}\nc") == "\"a'b(now) c\""
+}
+
+test "care: Anna lets Tom see her tablets with one sentence, and each side sees what it should" {
+    let t = fam()
+    lt_names(mut t)
+    t.until(450)
+    t.say(2, "medicine times")
+    t.yes(2)
+    assert t.all[2].has_widget("medicine")
+    t.say(2, "Tom may see that I took my tablets")
+    let card = screen_text(t.all[2])
+    assert card.contains("Let Tom see what you tick?") && card.contains("Tablets at 8:00, 20:00") && card.contains("not a medical device")
+    // Only a press at her device says yes: not a voice from afar, and nothing happens before it.
+    assert ct_name(t.all[2]) == ""
+    t.all[2].remote = true
+    t.all[2].key('y', 0)
+    t.all[2].remote = false
+    t.run(1000)
+    assert ct_name(t.all[2]) == ""
+    t.say(2, "Tom may see that I took my tablets")
+    t.yes(2)
+    let link = fm_link(t.all[2])
+    assert link.contains("#share-") && ct_name(t.all[2]) != ""
+    t.all[2].key('y', 0)
+    t.say(0, link)
+    t.run(3000)
+    let take = screen_text(t.all[0])
+    assert take.contains("Anna lets you see what is ticked") && take.contains("doesn't mean not taken")
+    t.yes(0)
+    t.run(4000)
+    let seen = t.care(0)
+    assert seen.contains("Tablets 8:00: due at 8:00") && seen.contains("Tablets 20:00: due at 20:00") && seen.contains("Last news from Anna's Heme: 7:3")
+    assert !seen.contains("Morning pills") && !seen.contains("Evening pills")
+    // His phone has it too, and the room holds no medicine names.
+    t.run(3000)
+    assert t.care(1).contains("Tablets 8:00: due at 8:00")
+    let room = fm_state(t.all[0], ct_name(t.all[0]))
+    assert room.contains("Tablets") && !room.contains("pills")
+    // No model is told what arrived, nor what she agreed to, not even one on the same device.
+    for f in files_for(t.all[0].store.files, "") { assert f.path != "state/${ct_name(t.all[0])}" }
+    for f in files_for(t.all[2].store.files, "") { assert !f.path.starts_with("care/") && f.path != "state/${ct_name(t.all[2])}" }
+    // Nor the sealed copy that a card opens: what she ticked isn't in his.
+    for f in t.all[0].spare_copy(1).files { assert f.path != "state/${ct_name(t.all[0])}" }
+    let mine = t.care(2)
+    assert mine.contains("Tom sees whether you ticked:") && mine.contains("text Tablets: 8:00, 20:00") && mine.contains("Not the names of your medicines") && mine.contains("button I'm fine") && mine.contains("button stop")
+    // 8:12: she ticks the morning ones on her tablet.
+    t.until(492)
+    t.tick_med(2, 0)
+    assert t.care(0).contains("Tablets 8:00: ticked at 8:12")
+    // He says he saw it, and sends a heart: she sees both, and nothing else of his.
+    t.press(0, "button I saw it")
+    t.run(3000)
+    assert t.care(2).contains("Tom saw it")
+    t.press(0, "button ♥")
+    t.run(3000)
+    assert t.care(2).contains("Tom sends you a heart ♥")
+    // "I'm fine", said once.
+    t.say(2, "I'm fine")
+    assert fm_said(t.all[2]).contains("Tom will see that you're fine")
+    t.run(3000)
+    assert t.care(0).contains("Anna: I'm fine (8:1")
+    // A tick undone shows as not ticked again, never as "not taken".
+    t.tick_med(2, 0)
+    let after = t.care(0)
+    assert after.contains("Tablets 8:00: not ticked yet, as of 8:1") && !after.contains("taken")
+    // Who sees what, asked in a sentence.
+    t.say(2, "who sees my tablets")
+    assert fm_said(t.all[2]).contains("Tom sees: Tablets at 8:00, 20:00")
+    t.say(0, "who sees what")
+    assert fm_said(t.all[0]).contains("You see what Anna ticks")
+    // Two minutes in which both are there, and nothing happens: nothing is written on either side.
+    t.run(5000)
+    let (a, b) = (t.all[0].store.count(), t.all[2].store.count())
+    t.run(120_000)
+    assert t.all[0].store.count() == a && t.all[2].store.count() == b
+}
+
+test "care: a hub that loses, repeats and holds back shows the last state, never an old one as new" {
+    let t = ct_begun()
+    t.lose = 3
+    t.twice = true
+    t.late = 0
+    t.until(492)
+    t.tick_med(2, 0)
+    // On her phone, a while after: two of her devices ticking within seconds is another matter (the list is one value).
+    t.tick_med(3, 1)
+    t.run(10_000)
+    t.tick_med(2, 0)
+    t.tick_med(2, 0)
+    t.care(1)
+    t.press(1, "button I saw it")
+    t.say(2, "I'm fine")
+    t.run(20_000)
+    // What waited for Tom's computer comes through in its order, and all four devices agree in the end.
+    t.late_end()
+    t.lose = 0
+    t.twice = false
+    t.run(20_000)
+    let room = fm_state(t.all[2], ct_name(t.all[2]))
+    for i in 0u64..4 { assert fm_state(t.all[i], ct_name(t.all[i])) == room }
+    let seen = t.care(0)
+    assert seen.contains("Tablets 8:00: ticked at 8:12") && seen.contains("Tablets 20:00: ticked at 8:1") && seen.contains("Anna: I'm fine")
+    assert t.care(2).contains("Tom saw it")
+}
+
+test "care: stopping works at once while away, and the other side is told nothing, only sees no news" {
+    let t = ct_begun()
+    let name = ct_name(t.all[0])
+    t.until(492)
+    t.tick_med(2, 0)
+    assert t.care(0).contains("ticked at 8:12")
+    let before = fm_state(t.all[0], name)
+    // Her tablet is cut off; she stops it there, by a sentence, and it is stopped on that device at once.
+    t.cut(2, true)
+    t.say(2, "stop Tom seeing my tablets")
+    assert fm_said(t.all[2]).contains("Tom no longer sees what you tick") && ct_name(t.all[2]) == "" && t.all[2].shares.of(name) is .None
+    t.run(2000)
+    // Back: her phone leaves the room the same quiet way, and writes no end.
+    t.cut(2, false)
+    t.run(8000)
+    assert ct_name(t.all[3]) == ""
+    t.tick_med(3, 1)
+    t.run(4000)
+    // Tom's side: the last state stays as it was, and no word says stopped, by whom, or that it was on purpose.
+    assert fm_state(t.all[0], name) == before
+    let seen = t.care(0)
+    assert !seen.contains("stopped") && !seen.contains("ended") && seen.contains("Tablets 8:00: ticked at 8:12")
+    // The next morning nothing is known, and it says so: no news since, not "not taken".
+    t.jump(CT_DAY)
+    let next = t.care(0)
+    assert next.contains("Tablets 8:00: no news since") && next.contains("It says nothing about Tablets") && !next.contains("not ticked")
+    // Two days later it says what silence can mean, the end included, and still not who.
+    t.jump(2 * CT_DAY)
+    assert t.care(0).contains("or the sharing may have ended")
+}
+
+test "care: the one who looks can stop looking, and the one looked at sees that" {
+    let t = ct_begun()
+    t.care(0)
+    t.press(0, "button stop")
+    assert screen_text(t.all[0]).contains("Stop looking at Anna's ticks?")
+    t.yes(0)
+    t.run(6000)
+    assert ct_name(t.all[0]) == ""
+    let ended = t.care(2)
+    assert ended.contains("Tom no longer looks.\ntext Nothing goes to Tom now.\nbutton remove")
+    // What is left can't be given to somebody else around what was agreed: only by saying it anew.
+    t.all[2].share_ask(ct_name(t.all[2]), "Eve")
+    assert ct_name(t.all[2]) != "" && t.all[2].card is .None
+}
+
+test "care: Tom asks in their conversation, and nothing happens until Anna says yes at her device" {
+    let t = lt_begun()
+    t.all[2].letters_close()
+    t.say(2, "medicine times")
+    t.yes(2)
+    // Without being asked, a sentence of Tom's can't start it.
+    t.say(0, "Anna may see that I took my tablets")
+    assert ct_name(t.all[0]) == "" && ct_name(t.all[2]) == ""
+    t.say(0, "ask Anna whether I may see her tablets")
+    assert fm_said(t.all[0]).contains("Asked Anna. Nothing happens unless Anna says yes")
+    t.run(4000)
+    let talk = lt_one(t.all[2])
+    let m = t.all[2].letters_all(talk)
+    assert m.len() >= 2 && m[m.len() - 1].thing.kind == "careask" && ct_name(t.all[2]) == ""
+    t.all[2].letters_open(talk)
+    t.run(300)
+    assert screen_text(t.all[2]).contains("Asks to see what you tick")
+    t.all[2].letters_run("take:${m[m.len() - 1].id}")
+    t.run(300)
+    assert screen_text(t.all[2]).contains("Let Tom see what you tick?") && ct_name(t.all[2]) == ""
+    t.yes(2)
+    assert fm_said(t.all[2]).contains("Sent to Tom in your conversation")
+    t.run(4000)
+    let theirs = lt_one(t.all[0])
+    let n = t.all[0].letters_all(theirs)
+    assert n[n.len() - 1].thing.kind == "care" && n[n.len() - 1].thing.items.contains("Tablets")
+    t.all[0].letters_open(theirs)
+    t.run(300)
+    t.all[0].letters_run("take:${n[n.len() - 1].id}")
+    t.run(3000)
+    assert screen_text(t.all[0]).contains("Anna lets you see what is ticked")
+    t.yes(0)
+    t.run(4000)
+    assert t.care(0).contains("Tablets 8:00")
+}
+
+/// Runs on for up to `minutes`, and gives what a new notice on device `i` said on the screen when it came, or "".
+fn Fam.notice(mut t: Fam, i: u64, minutes: u64) -> str {
+    let had = t.all[i].care.news.len()
+    for _ in 0u64..minutes * 6 {
+        t.run(10_000)
+        if t.all[i].care.news.len() != had { return t.all[i].toast.clone() }
+    }
+    ""
+}
+
+test "care: a quiet notice when agreed, known or silence, once, and nothing about health on a locked screen" {
+    let t = ct_begun()
+    // Not agreed: an hour after 8:00 nothing comes.
+    t.until(530)
+    assert t.notice(0, 15) == ""
+    // She agrees to it, in a sentence and with a press.
+    t.say(2, "tell Tom if I haven't ticked my tablets")
+    assert screen_text(t.all[2]).contains("A quiet notice for Tom?")
+    t.yes(2)
+    assert fm_said(t.all[2]).contains("Tom gets one quiet notice")
+    t.run(4000)
+    // Next morning, her tablet there and unticked: one notice at 9:00, worded so nobody panics. Tom's computer was
+    // awake for a while first: just woken, it would know nothing yet.
+    t.until(530)
+    let said = t.notice(0, 15)
+    assert said.contains("Anna hasn't ticked Tablets 8:00 (8:00) yet. Not ticked doesn't mean not taken")
+    let ring = t.all[0].ring_list()
+    assert ring.contains("letter-care") && ring.contains("Anna: one thing isn't ticked yet. Open Heme to see.") && !ring.contains("Tablets") && !ring.contains("8:00")
+    // Once: not again that morning.
+    assert t.notice(0, 5) == ""
+    // The next day her devices are off from the night before: the notice says that nothing is known, and why.
+    t.cut(2, true)
+    t.cut(3, true)
+    t.until(530)
+    let silent = t.notice(0, 15)
+    assert silent.contains("No news from Anna's Heme since yesterday") && silent.contains("so nothing is known about Tablets 8:00")
+    assert t.all[0].ring_list().contains("Anna: no news for a while. Open Heme to see.")
+    // Notices off: one sentence.
+    t.cut(2, false)
+    t.say(2, "no notices for Tom")
+    assert fm_said(t.all[2]).contains("Tom gets no more notices")
+}
+
+test "care: two devices of hers, a wrong clock and another time zone are said as they are" {
+    let t = ct_begun()
+    // Tom lives an hour west: his clock shows an hour less, and the moment is the same.
+    for i in [0u64, 1] {
+        t.all[i].zone = -60
+        t.all[i].wall -= CT_HOUR
+    }
+    t.run(1500)
+    let seen = t.care(0)
+    assert seen.contains("Times are Anna's: it is 7:")
+    // Her tablet is off; she ticks on her phone, and it shows; the tablet that is away is named.
+    t.cut(2, true)
+    t.until(500)
+    t.tick_med(3, 0)
+    t.run(30_000)
+    let two = t.care(0)
+    assert two.contains("Tablets 8:00: ticked at 8:20")
+    // Her phone's clock runs 40 minutes ahead: said, and the time of news never lies in the future.
+    t.all[3].wall += 40 * 60_000
+    t.tick_med(3, 1)
+    t.run(20_000)
+    let skew = t.care(0)
+    assert skew.contains("clock seems 39 minutes ahead") && skew.contains("Tablets 20:00: ticked at")
+}
+
+test "care: works in every language, on a watch and a round watch, and by screen reader" {
+    for (tongue, word) in [("ar", "يرى"), ("de", "sieht"), ("fr", "voit"), ("es", "ve")] {
+        let d = ft_desk("=x", 110, 34, 0, 9)
+        d.settle_put("system/language", tongue)
+        d.settle_read()
+        assert d.word("care.mine.sees").contains(word)
+        for k in ["care.ticked", "care.notyet", "care.unknown", "care.card.medical", "care.nudge.known", "care.nudge.closed", "care.stopped"] { assert d.word(k) != k && d.word(k) != "" }
+    }
+    // Tom's phone is a watch, and then a round one; Anna's tablet is a small screen.
+    let t = ct_begun()
+    t.all[1].resize(24, 12)
+    t.run(2000)
+    let small = t.care(1)
+    assert small.contains("Tablets 8:00: due at\ntext 8:00") && small.contains("button I saw it")
+    t.all[1].shape(true)
+    t.all[1].resize(30, 30)
+    t.run(2000)
+    assert t.care(1).contains("Tablets 8:00: due")
+    t.all[2].resize(30, 16)
+    t.run(2000)
+    assert t.care(2).contains("button stop")
+    // The watch says yes to what was given on a larger screen, with the same few words.
+    t.all[2].resize(24, 12)
+    t.say(2, "tell Tom if I haven't ticked my tablets")
+    assert pa_list(t.all[2]).contains("allow")
+}
+
+/// One device alone for a while, the others away: its clock moves on by `ms`, and its frames go to the hub.
+fn Fam.alone(mut t: Fam, i: u64, ms: u64) {
+    t.now += ms
+    let w = t.all[i].tick(t.now)
+    if w & WANT_DIAL != 0 {
+        t.all[i].dialed = t.all[i].link.dial()
+        t.first[i] = []
+        t.more[i] = []
+        t.all[i].linked(t.all[i].dialed != "")
+    }
+    while t.all[i].frame_out() is .Some(f) { t.pass(i, f.clone()) }
+}
+
+/// How many entries of the ledger wrote this file, and how many bytes they take.
+fn ct_written(d: Desk, path: str) -> (u64, u64) {
+    let n: u64 = 0
+    let bytes: u64 = 0
+    for e in d.store.log { if e.path == path {
+        n += 1
+        bytes += saved_entry_size(e)
+    } }
+    (n, bytes)
+}
+
+test "care: a year of signs of life keeps the ledger small" {
+    let t = ct_begun()
+    for j in [0u64, 1, 3, 4] { t.cut(j, true) }
+    let name = ct_name(t.all[2])
+    let (n0, b0) = ct_written(t.all[2], "state/$name")
+    // A year: her Heme is touched every ten minutes from 7 to 22, and she ticks both times on most days.
+    let (_, m) = care_wall(t.all[2].env().utc, t.all[2].zone)
+    t.alone(2, (1440 - m.to_u64()) * 60_000)
+    for day in 0u64..365 {
+        for step in 0u64..144 {
+            let minute = step * 10
+            if minute >= 420 && minute <= 1320 { t.all[2].used_at = t.all[2].now }
+            if day % 7 != 6 && (minute == 490 || minute == 1210) { t.all[2].ct_tick(if minute == 490 { 0 } else { 1 }) }
+            // The whole device every three hours; in between only what care does, so that a year fits in a test.
+            if step % 18 == 0 { t.alone(2, 600_000) } else {
+                t.now += 600_000
+                t.all[2].now = t.now
+                t.all[2].care_tick()
+            }
+        }
+    }
+    let (n, b) = ct_written(t.all[2], "state/$name")
+    // A new day, and a tick, or one word for each time passed unticked: three a day, whatever the signs of life
+    // (1096 entries and 0.9 MB in a year when this was written, before the ledger folds).
+    assert n - n0 <= 365 * 3 + 5
+    assert b - b0 < 365 * 3 * 1000
+}
+

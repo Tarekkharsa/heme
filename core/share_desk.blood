@@ -107,7 +107,7 @@ fn Desk.share_sync(mut d: Desk, i: u64) {
     if phase != 1 { return }
     if !d.has_widget(name) {
         // Taken away here: the other person keeps theirs, and nothing of it is emptied there.
-        if !d.shares.all[i].fresh && !d.is_draft(name) { d.share_over(i, d.share_me(), true) }
+        if !d.shares.all[i].fresh && !d.is_draft(name) && !d.care_gone(i) { d.share_over(i, d.share_me(), true) }
         return
     }
     // What it holds is two people's text now, also what was in it before.
@@ -282,7 +282,8 @@ fn Desk.share_offer(mut d: Desk, i: u64, offered: str) {
     let thing = d.share_shown(name)
     let mark = share_hash(offered)
     let (w, _, _) = read_widget(name, renamed(offered, false, name), false)
-    let why = if offered.len() > SHARE_SOURCE { "it is too long" } else if share_source(offered) != offered { "it doesn't work" } else if move w is .Some(g) { share_refuses(g) } else { "it doesn't work" }
+    // How a care thing shows is the kernel's: a change to it would be a way around what was agreed.
+    let why = if care_is(d.source_of(name)) { "it shows only what was agreed" } else if offered.len() > SHARE_SOURCE { "it is too long" } else if share_source(offered) != offered { "it doesn't work" } else if move w is .Some(g) { share_refuses(g) } else { "it doesn't work" }
     if why != "" {
         d.shares.all[i].refused = mark
         d.shares.edition += 1
@@ -342,6 +343,8 @@ fn Desk.share_arrived(mut d: Desk, i: u64) {
         d.say(d.share_word("share.take.cannot", who, thing).replace("{why}", d.label(why)))
         return
     }
+    if letters_is(src) { return d.letters_arrived(i, who) }
+    if care_is(src) { return d.care_arrived(i, who) }
     let rows: Vec<Line> = [Line { text: d.share_word("share.take.both", who, thing), tone: 0 }]
     let (again, _, _) = read_widget("shared", src, false)
     if move again is .Some(g) { for r in rights_rows_in(d.settle_tongue(), g, [], false, []) { rows.push(r.clone()) } }
@@ -382,6 +385,7 @@ fn Desk.share_take(mut d: Desk, id: str) {
     d.shares.edition += 1
     d.log_note(.Info, "share", "taken", [])
     d.sync()
+    if letters_is(offered) { return d.letters_open(name) }
     d.put_on(name)
     d.say(d.share_word("share.taken", d.share_whom(if who == "somebody" { "" } else { who }), d.share_shown(name)))
 }
@@ -424,6 +428,11 @@ pub fn Desk.share_open(mut d: Desk, link: str) {
 /// "Share my shopping list with Anna." Says why not, or asks.
 pub fn Desk.share_ask(mut d: Desk, name: str, who: str) {
     if d.only_here() { return }
+    // Medicine and routines are shared as ticks only, never as the whole list: care_desk.blood.
+    if d.care_kind_of(name) != "" || care_is(d.source_of(name)) {
+        if who == "" { d.care_answer(d.word("care.who.name"), 1) } else { d.care_offer(who, share_thing(name), false) }
+        return
+    }
     let thing = share_thing(name)
     let .Some(f) = file_at(d.store.files, "widgets/$name") else { return }
     let (w, _, _) = read_widget(name, f.text, false)
@@ -488,7 +497,8 @@ fn Desk.share_name_hears(mut d: Desk, line: str) -> bool {
         d.settle_put("system/name", said)
         d.settle_read()
     }
-    d.share_ask(name, who)
+    // A first message asked this too, before its link (letters_desk.blood).
+    if name == "" { d.letters_new(who, std.mem.replace(mut d.letters.held, "")) } else { d.share_ask(name, who) }
     true
 }
 

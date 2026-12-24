@@ -274,7 +274,9 @@ export const LINES = { timer: 'a timer', clock: 'a clock', world_clock: 'a world
   game: 'a game', larger: 'larger text', smaller: 'smaller text', dark: 'dark mode', light: 'light mode', help: 'help', time: 'what time is it', agenda: "what's on today",
   calendar: 'show my calendar', language: 'change the language', past: 'what happened', remind: 'a reminder', event: 'a calendar', undo: 'undo', print: 'print this' }
 /// Offered as a button, never done on a model's word: a detail would be guessed, or it takes something back.
-export const ONLY_OFFERED = new Set(['remind', 'event', 'undo', 'print', 'list_new', 'flashcards', 'counter', 'countdown', 'convert', 'world_clock', 'price_list', 'timetable', 'habit', 'note', 'split'])
+export const ONLY_OFFERED = new Set(['remind', 'event', 'undo', 'print', 'list_new', 'flashcards', 'counter', 'countdown', 'convert', 'world_clock', 'price_list', 'timetable', 'habit', 'note', 'split',
+  // A model mixes up opposites: "make the writing smaller" lies close to "larger". The person picks one of the two.
+  'larger', 'smaller', 'dark', 'light'])
 export const ALSO = { timer: ['remind'], remind: ['event', 'timer'], event: ['remind'], counter: ['habit'], habit: ['counter'], quiz: ['flashcards'], world_clock: ['clock'] }
 export const RISKY = new Set(['delete', 'share', 'call', 'undo', 'remind', 'list_tick'])
 

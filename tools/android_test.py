@@ -13,7 +13,7 @@ from term import Term
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Android/Sdk")
 ap = argparse.ArgumentParser(); ap.add_argument("--keep", action="store_true", help="leave the emulator running"); ap.add_argument("--serial", help="use this running emulator, started by --keep"); ap.add_argument("--shots", default=f"{ROOT}/out/android/shots")
-ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "speech", "media", "meaning", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
+ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "speech", "media", "meaning", "plain", "letters")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
 opt = ap.parse_args()
 APP, MAIN = "os.heme", "os.heme/.Heme"
 os.makedirs(opt.shots, exist_ok=True)
@@ -234,6 +234,9 @@ def alone():
     sh(f"am start -W -a android.intent.action.VIEW -d {q(link)}"); time.sleep(1); shot("phone-invitation")
     check("an invitation asks first", tap_text("not now")); time.sleep(1); b = shot(); check("and no means no", differ(a, b) < 0.02, differ(a, b))
     sh(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {q('Come in: http://10.0.2.2:%d/#%s :)' % (hub.port, code))} -n {MAIN}"); check("shared text can hold one too", tap_text("join")); time.sleep(0.5)
+    # This phone holds notes, so Heme asks once more before they are shared.
+    start("--ez words true"); screen = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
+    check("and Heme asks before the notes here are shared", until(lambda: "join this circle?" in screen(), 8), screen()[:600]); time.sleep(1); key("KEYCODE_Y")
     check("and the kernel dials that hub and greets the room", until(lambda: hub.met > met and hub.frames, 15) and hub.frames[0][:5] == b"HEME1" and len(hub.frames[0]) == 37, hub.frames[:1])
     n = hub.met; key("KEYCODE_HOME"); f = hub.frames; until(lambda: f and f[-1] is None, 8); start(); check("after hiding, it links again", until(lambda: hub.met > n and hub.frames, 15))
     n = hub.met; run("crash"); check("after a crash too", until(lambda: hub.met > n and hub.frames, 15) and state()["running"] == "true")
@@ -476,6 +479,59 @@ esac
         sh("locksettings clear --old 1234", check=False); hub.kill(); pc.p.kill()
         adb("uninstall", APP, check=False)
 
+def letters():
+    """Messages with somebody else, who has Heme on a computer: Tom in a terminal, at the same hub. While Heme is closed a
+    message comes as a quiet notification, through the one connection Keep holds on the charger or when asked; and after a
+    restart a reminder rings before the first unlock, without its words."""
+    words = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
+    flat = lambda: " ".join(words().split())
+    def note():
+        out = sh("dumpsys notification --noredact"); out = out.split("Notification List:")[1].split("\n  mArchive")[0] if "Notification List:" in out else ""
+        return [r for r in re.split(r"(?=NotificationRecord\()", out) if f"pkg={APP} " in r]
+    keeps = lambda: "isForeground=true" in sh(f"dumpsys activity services {APP}/.Keep", check=False)
+    port = free(18900); hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--page", f"{ROOT}/out/heme.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pc = Term("--ledger", f"{work}/tom", "--hub", f"127.0.0.1:{port}", "--no-net", exe=f"{ROOT}/out/heme-linux-x64", cols=110, rows=34)
+    pc_type = lambda s: [pc.send(k, 0.06) for k in (*s, "\r")]
+    pc_line = lambda s: [pc.send(k, 0.06) for k in ("\x1b", *s, "\r")]
+    pc_shows = lambda rx, t=8: pc.until(lambda: re.search(rx, " ".join(pc.text().split())), t)
+    shows = lambda rx, t=8: pc.until(lambda: re.search(rx, flat()), t)
+    typed = lambda line: (text(line), key("KEYCODE_ENTER"), time.sleep(0.5))
+    def home(): key("KEYCODE_HOME"); pc.pump(2)
+    try:
+        sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset")
+        adb("install", f"{ROOT}/out/heme-debug.apk"); adb("reverse", f"tcp:{port}", f"tcp:{port}"); sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS", check=False)
+        sh("dumpsys battery set ac 1"); start("--ez words true"); pc.pump(3)
+        pc.shows("Nothing here yet"); pc_line("circle new"); pc.pump(2); pc_line("write to Anna: are you there?")
+        if pc_shows("What", 4): pc_type("Tom")
+        pc_shows("Write to Anna with Heme"); pc.send("y"); m = pc_shows(r"http://127\.0\.0\.1:\d+/#share-[0-9A-Za-z-]+", 10); check("Tom gets a link to give to Anna", m, pc.text()); pc.send("y")
+        typed(m.group() if m else "no link"); check("the phone is asked, plainly, and says Heme does nothing a message says", shows("Tom wants to write with you", 15) and "never does" in flat(), words()); text("y")
+        check("the conversation opens with his words", shows("are you there", 15), words()); time.sleep(1); shot("letters-phone")
+        typed("yes, on my way"); pc_line("open the conversation with Anna"); check("Tom has her answer", pc_shows("yes, on my way", 15), pc.text()); check("and that it was read", pc_shows("read", 15), pc.text())
+
+        # On the charger: Heme closed, one quiet connection, and a message is a notification, once, and no alarm.
+        key("KEYCODE_ESCAPE"); home(); check("closed on the charger, it waits for messages", pc.until(keeps, 10), sh(f"dumpsys activity services {APP}", check=False)[:1500])
+        pc_line("write to Anna: dinner is at 8"); check("a message rings while Heme is closed", pc.until(lambda: any("dinner is at 8" in n for n in note()), 30), note())
+        n = "".join(r for r in note() if "dinner is at 8" in r); check("quietly, as a message: not insistent, no alarm sound", n and "INSISTENT" not in n and "USAGE_ALARM" not in n, n[:2000])
+        sh("cmd statusbar expand-notifications"); time.sleep(1.5); shot("letters-shade"); check("read, on the notification", tap_text("read") and pc.until(lambda: not any("dinner is at 8" in r for r in note()), 10), note()); sh("cmd statusbar collapse")
+        check("and Tom sees it was read", pc_shows(r"dinner is at 8.{0,80}read", 20), pc.text())
+        sh("dumpsys battery set ac 0; dumpsys battery unplug"); check("off the charger it stops waiting", pc.until(lambda: not keeps(), 10))
+
+        # When the person says so, always, with the cost said; and back.
+        start("--ez words true"); pc.pump(2); typed("always wait for messages"); check("always, with what it costs", shows("more battery", 8), words()); shot("letters-always")
+        home(); check("then it waits on battery too", pc.until(keeps, 10)); start("--ez words true"); pc.pump(2); check("not while Heme is in sight", pc.until(lambda: not keeps(), 6))
+        typed("stop waiting for messages"); check("and never, when said", shows("no longer waits", 8), words()); home(); pc.pump(3); check("then nothing waits", not keeps())
+
+        # A restart: before the first unlock a reminder rings with its title only, since the words are behind the lock.
+        start("--ez words true"); pc.pump(2); typed("remind me to lock the door in 4 minutes"); pc.pump(2); text("y"); pc.pump(2); sh("locksettings set-pin 1234"); home(); at = int(sh("date +%s"))
+        adb("reboot"); time.sleep(8); adb("wait-for-device", timeout=180); until(lambda: sh("getprop sys.boot_completed", check=False).strip() == "1", 180); sh("settings put global auto_time 0")
+        left = at + 240 - int(sh("date +%s")); sh(f"su 0 date @{int(sh('date +%s')) + max(left, 0)} > /dev/null") if left > 0 else None
+        check("locked after a restart, it rings", until(lambda: note(), 40), note()); n = "".join(note()); check("without its words", "lock the door" not in n, n[:2000]); shot("letters-locked")
+        sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); time.sleep(1); text("1234"); key("KEYCODE_ENTER"); time.sleep(3)
+        check("nothing crashed on the way", "FATAL EXCEPTION" not in adb("logcat", "-d", "-b", "crash"), adb("logcat", "-d", "-b", "crash")[-1500:])
+    finally:
+        sh("dumpsys battery reset", check=False); sh("locksettings clear --old 1234", check=False); sh(f"su 0 date @{int(time.time())} > /dev/null", check=False)
+        hub.kill(); pc.p.kill(); adb("uninstall", APP, check=False)
+
 def speech():
     """Android's own ears and voice, with no computer beside it: docs/VOICE.md, "On a device alone". The microphone
     is a file. Where this computer has espeak-ng, the file says real words, so Android's ears have something to
@@ -543,7 +599,8 @@ def speech():
             def again(): fetch(6); adb("logcat", "-b", "main", "-c"); hold(); return until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing)", log()), 20)
             check("and hears a little later", until(again, 150), log())
         if "failed" in log(): print("     it said:", " ".join(words().split())[-400:], "\n    ", " | ".join(re.findall(r"speech: .*", log())))
-        if real: check("what was said makes the list", shows("It is kept", 20) and shows("○ Milk"), words()); shot("speech-list")
+        # Where the same was typed before, for the voice to read, the answer to the spoken one is that it is there.
+        if real: check("what was said makes the list", shows(r"You have that[\s│]+already" if voice else r"It is[\s│]+kept", 20) and shows("○ Milk"), words()); shot("speech-list")
         else: check("a tone is no wish", shows("heard nothing", 20), words())
         check("no recording is kept", not re.search(r"\.(wav|pcm|3gp|amr)\b", sh(f"run-as {APP} ls -R files", check=False).replace("speech.pcm", "")), sh(f"run-as {APP} ls -R files", check=False))
     # Without Android's ears: no button, and the key says so.
@@ -688,7 +745,7 @@ try:
     if not serial: begin()
     for s in ("secure immersive_mode_confirmations confirmed", "system accelerometer_rotation 0", "system user_rotation 0", "global auto_time 0", "global auto_time_zone 0", "secure show_ime_with_hard_keyboard 1"): sh("settings put " + s)
     if opt.join: member(opt.join)
-    for part in () if opt.join else (alone, leaves, rings, circle, speech, media, meaning, plain):
+    for part in () if opt.join else (alone, leaves, rings, circle, speech, media, meaning, plain, letters):
         if opt.part in (None, part.__name__): part()
     print("failed:", bad)
 finally:

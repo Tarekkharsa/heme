@@ -30,6 +30,8 @@ ROWS = [
     ("tail", "any more|anymore|any longer|now|again|too|as well", "بعد الآن|الآن|أيضا", "nicht mehr|jetzt|wieder|auch", "plus|maintenant|aussi|encore", "más|ya|ahora|también|otra vez"),
     # With one of these first or last, somebody wants a new one made.
     ("new", "a|an|another|new|some|more", "جديد|جديدة|آخر|أخرى", "ein|eine|einen|einem|noch|neue|neuen|neues|neuer", "un|une|nouveau|nouvelle|autre", "un|una|otro|otra|nuevo|nueva"),
+    # And with one of these anywhere, a second one like the one that is there.
+    ("one.more", "another|second|extra|one more|two", "آخر|أخرى|ثاني|ثانية|إضافي|إضافية", "noch|weitere|weiteren|weiterer|weiteres|zweite|zweiten|zweiter|zweites|zwei", "autre|deuxième|second|seconde|deux", "otro|otra|segundo|segunda|dos"),
     # Things that are there already. A star is the thing.
     ("where", "where is *|where's *|where are *|where did i put *|where did * go|where is * now|i lost *|i can't find *|i cannot find *|i can't see *|what happened to *|* is gone",
      "أين *|وين *|فين *|أين ذهب *|أين ذهبت *|لا أجد *|أضعت *", "wo ist *|wo sind *|wo war *|wo finde ich *|ich finde * nicht|ich kann * nicht finden|ich sehe * nicht|wo habe ich * hingelegt|wo ist * hin",
@@ -479,6 +481,116 @@ THINGS = [
      "فاتني روتيني|فاتني يوم|فاتني أمس|نسيت روتيني|فشلت", "ich habe gestern ausgelassen|ich habe meine routine vergessen|ich habe einen tag verpasst|ich habe es nicht geschafft|ich habe versagt", "j'ai raté ma routine|j'ai manqué un jour|j'ai raté hier|j'ai oublié ma routine|j'ai échoué", "me salté mi rutina|me salté un día|olvidé mi rutina|ayer no lo hice|he fallado|fallé"),
 ]
 ROWS += THINGS
+
+
+# Messages between people who both have Heme (core/letters*.blood). Kept in one block, like the things above.
+LETTERS = [
+    # Who, then what to write. A way with one star names only who: the conversation opens, or is begun.
+    ("letter.to", "write to * saying *|write to * that *|write to * *|write to *|send a message to * saying *|send a message to * *|send a message to *|send * a message saying *|send * a message *|send * a message|message * saying *|message * *|message *|send * a text *|chat with *|my conversation with *|the conversation with *|open the conversation with *|open my conversation with *|my messages with *|messages from *|open my messages with *|open messages from *|write back to *",
+     "اكتب ل* *|اكتب إلى * *|اكتب ل*|اكتب إلى *|أرسل رسالة إلى * *|أرسل رسالة ل* *|أرسل رسالة إلى *|أرسل رسالة ل*|ارسل رسالة الى * *|ارسل رسالة الى *|أرسل ل* *|ارسل ل* *|ابعث ل* *|راسل *|محادثتي مع *|المحادثة مع *|رسائل من *|افتح المحادثة مع *",
+     "schreib * *|schreibe * *|schreib an * *|schreibe an * *|schreib *|schreibe *|schreib an *|schreibe an *|schick * eine nachricht *|schicke * eine nachricht *|schick * eine nachricht|schicke * eine nachricht|nachricht an * *|nachricht an *|schreib * eine nachricht *|meine nachrichten mit *|nachrichten von *|die unterhaltung mit *|öffne die unterhaltung mit *|chat mit *",
+     "écris à * que *|écris à * *|écris à *|écrire à * *|écrire à *|envoie un message à * *|envoie un message à *|envoie à * *|message à * *|message à *|mes messages avec *|les messages de *|la conversation avec *|ouvre la conversation avec *",
+     "escribe a * que *|escribe a * *|escribe a *|escríbele a * *|escríbele a *|envía un mensaje a * *|envía un mensaje a *|manda un mensaje a * *|manda un mensaje a *|envía a * *|manda a * *|mándale a * *|mensaje a * *|mensaje a *|mis mensajes con *|los mensajes de *|la conversación con *|abre la conversación con *"),
+    # Words only said to a person: with somebody unknown they begin a conversation.
+    ("letter.tell", "tell * that *|tell * *|let * know that *|let * know *|say to * that *|say to * *",
+     "قل ل* أن *|قل ل* *|قولي ل* *|بلغ * أن *|بلغ * *|خبر * أن *|أخبر * أن *|أخبر * *",
+     "sag * dass *|sage * dass *|sag * *|sage * *|sag * bescheid dass *|sage * bescheid dass *|richte * aus dass *|richte * aus *",
+     "dis à * que *|dis à * *|dites à * que *|dites à * *|préviens * que *|préviens * *",
+     "dile a * que *|dile a * *|di a * que *|di a * *|dígale a * que *|avisa a * que *|avisa a * *"),
+    # The answer to "with Heme or with the telephone's own messages".
+    ("letter.heme", "write to * with heme *|write to * with heme|message * with heme *|message * with heme",
+     "اكتب ل* عبر هيمي *|اكتب ل* عبر هيمي", "schreib * mit heme *|schreib * mit heme", "écris à * avec heme *|écris à * avec heme", "escribe a * con heme *|escribe a * con heme"),
+    # An answer, to whoever wrote last or to the conversation that is open.
+    ("letter.answer", "answer her *|answer him *|answer them *|reply to her *|reply to him *|reply to them *|tell her *|tell him *|tell them *|write back *|reply *|answer *",
+     "رد عليها *|رد عليه *|رد عليهم *|أجبها *|أجبه *|قل لها *|قل له *|رد *|أجب *",
+     "antworte ihr *|antworte ihm *|antworte ihnen *|sag ihr *|sag ihm *|sage ihr *|sage ihm *|schreib zurück *|antworte *",
+     "réponds-lui *|réponds lui *|réponds-leur *|dis-lui *|dis lui *|réponds *",
+     "contéstale *|respóndele *|contéstales *|dile *|contesta *|responde *"),
+    ("letter.read", "read me my messages|read my messages|read my new messages|read the messages|read me the messages|read them|my messages|messages|new messages|any messages|any new messages|do i have messages|do i have any messages|do i have new messages|do i have a message|did anyone write|did anybody write|did somebody write|has anyone written|has anybody written|what did they write|show my messages|show me my messages|who wrote",
+     "اقرأ رسائلي|اقرأ لي رسائلي|اقرأ الرسائل|رسائلي|الرسائل|رسائل جديدة|هل لدي رسائل|هل عندي رسائل|هل وصلتني رسائل|هل كتب أحد|من كتب",
+     "lies meine nachrichten|lies mir meine nachrichten vor|lies mir die nachrichten vor|lies die nachrichten|meine nachrichten|nachrichten|neue nachrichten|habe ich nachrichten|habe ich neue nachrichten|hab ich nachrichten|hat jemand geschrieben|wer hat geschrieben",
+     "lis mes messages|lis-moi mes messages|lis moi mes messages|lis les messages|mes messages|nouveaux messages|ai-je des messages|j'ai des messages|est-ce que j'ai des messages|quelqu'un a écrit|qui a écrit",
+     "lee mis mensajes|léeme mis mensajes|lee los mensajes|mis mensajes|mensajes nuevos|tengo mensajes|tengo mensajes nuevos|alguien escribió|alguien me escribió|quién escribió"),
+    ("letter.block", "block *|block * from writing to me|i don't want messages from *|stop messages from *", "احظر *|حظر *|لا أريد رسائل من *", "blockiere *|blockier *|sperre *|ich will keine nachrichten von *",
+     "bloque *|bloquer *|je ne veux plus de messages de *", "bloquea *|bloquear *|no quiero mensajes de *"),
+    ("letter.unblock", "unblock *|stop blocking *|let * write to me again", "ألغ حظر *|الغ حظر *|إلغاء حظر *", "entsperre *|blockierung von * aufheben|gib * wieder frei", "débloque *|débloquer *", "desbloquea *|desbloquear *"),
+    ("letter.leave", "leave the conversation with *|leave my conversation with *|leave the chat with *|leave the * conversation|leave the * chat|leave the * group|stop writing with *|end the conversation with *|leave *",
+     "غادر المحادثة مع *|اترك المحادثة مع *|غادر محادثة *|اترك محادثة *|أنه المحادثة مع *", "verlasse die unterhaltung mit *|verlass die unterhaltung mit *|verlasse den chat *|verlass den chat *|beende die unterhaltung mit *|verlasse *",
+     "quitte la conversation avec *|quitter la conversation avec *|quitte le groupe *|quitte la conversation *|quitte *", "sal de la conversación con *|deja la conversación con *|sal del grupo *|sal de la conversación *|sal de *"),
+    ("letter.delete", "delete the conversation with *|delete my conversation with *|delete the chat with *|delete my chat with *|delete my messages with *|delete the messages with *|delete the messages from *|delete all messages from *|delete the * conversation|delete the * chat",
+     "احذف المحادثة مع *|احذف محادثتي مع *|احذف رسائلي مع *|احذف الرسائل من *|احذف محادثة *", "lösche die unterhaltung mit *|lösch die unterhaltung mit *|lösche meine nachrichten mit *|lösche die nachrichten von *|lösche den chat mit *",
+     "supprime la conversation avec *|supprimer la conversation avec *|supprime mes messages avec *|supprime les messages de *", "borra la conversación con *|borrar la conversación con *|borra mis mensajes con *|borra los mensajes de *|elimina la conversación con *"),
+    # A thing, then who: "send my shopping list to Sara". And who, then a thing: "send Sara my shopping list".
+    ("letter.give", "send * to *|share * in the conversation with *", "أرسل * إلى *|أرسل * ل*|ارسل * الى *|ابعث * ل*", "schick * an *|schicke * an *|sende * an *", "envoie * à *|envoyer * à *", "envía * a *|manda * a *|mándale * a *"),
+    ("letter.give.to", "send * my *|send * the *|give * my *", "أرسل ل* *|ابعث ل* *", "schick * meine *|schicke * meine *|schick * meinen *|schick * mein *|schick * die *|schicke * die *|schick * den *|schicke * den *",
+     "envoie à * ma *|envoie à * mon *|envoie à * mes *|envoie à * la *|envoie à * le *", "envía a * mi *|envía a * mis *|manda a * mi *|manda a * mis *|envía a * la *|manda a * la *"),
+    # A conversation of several people.
+    ("letter.group", "start a family conversation|start a family chat|make a family conversation|make a family chat|a family conversation|a family chat|a family group|family chat|family conversation|a conversation for the family|a chat for the family|a group conversation called *|a group chat called *|a conversation called *|start a group called *|a group called *|a group conversation for *|a group chat for *",
+     "محادثة للعائلة|محادثة العائلة|ابدأ محادثة للعائلة|مجموعة العائلة|محادثة جماعية باسم *|مجموعة باسم *", "eine familienunterhaltung|ein familienchat|familienchat|familiengruppe|starte einen familienchat|eine gruppe namens *|ein gruppenchat namens *|eine unterhaltung namens *",
+     "une conversation de famille|un groupe famille|groupe famille|discussion de famille|crée une conversation de famille|un groupe appelé *|une conversation appelée *",
+     "una conversación familiar|un chat familiar|un grupo familiar|grupo familiar|chat familiar|crea un chat familiar|un grupo llamado *|una conversación llamada *"),
+    # Whether this phone waits for messages while Heme is closed (core/letters_awake.blood). Heard with "Heme" in it.
+    ("letter.awake.on", "always wait for messages|wait for messages all the time|keep messages coming when heme is closed|let messages ring when heme is closed|ring for messages when heme is closed|tell me about new messages when heme is closed",
+     "انتظر الرسائل دائما|انتظر الرسائل دائماً|نبهني بالرسائل حين يكون هيمي مغلقا|نبهني بالرسائل وهيمي مغلق", "warte immer auf nachrichten|nachrichten auch wenn heme zu ist|sag mir neue nachrichten wenn heme zu ist",
+     "attends toujours les messages|préviens-moi des messages quand heme est fermé|les messages même quand heme est fermé", "espera siempre los mensajes|avísame de los mensajes con heme cerrado|los mensajes también con heme cerrado"),
+    ("letter.awake.charging", "wait for messages only while charging|wait for messages only on the charger|messages only while charging",
+     "انتظر الرسائل أثناء الشحن فقط|الرسائل أثناء الشحن فقط", "warte nur beim laden auf nachrichten|nachrichten nur beim laden",
+     "attends les messages seulement en charge|les messages seulement pendant la charge", "espera los mensajes solo cargando|los mensajes solo mientras carga"),
+    ("letter.awake.off", "don't wait for messages when heme is closed|do not wait for messages when heme is closed|stop waiting for messages|never wait for messages",
+     "لا تنتظر الرسائل حين يكون هيمي مغلقا|توقف عن انتظار الرسائل", "warte nicht auf nachrichten wenn heme zu ist|hör auf auf nachrichten zu warten",
+     "n'attends pas les messages quand heme est fermé|arrête d'attendre les messages", "no esperes los mensajes con heme cerrado|deja de esperar los mensajes"),
+    ("letter.awake.how", "how do messages reach me when heme is closed|do messages ring when heme is closed|will i get messages when heme is closed|do i get messages when heme is closed",
+     "هل تصلني الرسائل وهيمي مغلق|هل ترن الرسائل وهيمي مغلق", "kommen nachrichten wenn heme zu ist|klingeln nachrichten wenn heme zu ist",
+     "est-ce que les messages arrivent quand heme est fermé|les messages sonnent-ils quand heme est fermé", "me llegan los mensajes con heme cerrado|suenan los mensajes con heme cerrado"),
+]
+ROWS += LETTERS
+
+
+# Letting somebody see what was ticked (core/care*.blood). Stars: who, then what.
+CARE = [
+    ("care.offer", "* may see that i took my *|* may see that i take my *|* may see that i ticked my *|* may see when i take my *|* may see when i tick my *|* may see whether i took my *|* may see my *|* can see that i took my *|* can see my *|let * see that i took my *|let * see when i take my *|let * see whether i took my *|let * see my *|show * that i took my *",
+     "يمكن ل* أن ترى أنني أخذت *|يمكن ل* أن يرى أنني أخذت *|يمكن ل* أن ترى *|يمكن ل* أن يرى *|دع * ترى أنني أخذت *|دع * يرى أنني أخذت *|دع * ترى *|دع * يرى *|اسمح ل* أن ترى *|اسمح ل* أن يرى *|اسمح ل* برؤية *",
+     "* darf sehen dass ich meine * genommen habe|* darf sehen ob ich meine * genommen habe|* darf sehen wann ich meine * nehme|* darf meine * sehen|lass * sehen dass ich meine * genommen habe|lass * sehen ob ich meine * genommen habe|lass * meine * sehen",
+     "* peut voir que j'ai pris mes *|* peut voir si j'ai pris mes *|* peut voir quand je prends mes *|* peut voir mes *|laisse * voir que j'ai pris mes *|laisse * voir si j'ai pris mes *|laisse * voir mes *",
+     "* puede ver que tomé mis *|* puede ver si tomé mis *|* puede ver cuándo tomo mis *|* puede ver mis *|deja que * vea que tomé mis *|deja que * vea si tomé mis *|deja que * vea mis *|deja a * ver mis *"),
+    ("care.offer.up", "* may see that i am up|* may see that im up|* may see that i used heme today|* may see that i am all right|* may see that im all right|let * see that i am up|let * see that im up|let * know that i am up|let * know that im up|let * see that i used heme today",
+     "يمكن ل* أن ترى أنني استيقظت|يمكن ل* أن يرى أنني استيقظت|يمكن ل* أن ترى أنني بخير|يمكن ل* أن يرى أنني بخير|دع * ترى أنني استيقظت|دع * يرى أنني استيقظت",
+     "* darf sehen dass ich auf bin|* darf sehen dass ich heme benutzt habe|lass * sehen dass ich auf bin|lass * wissen dass ich auf bin",
+     "* peut voir que je suis levé|* peut voir que je suis levée|* peut voir que j'ai utilisé heme|laisse * voir que je suis levé|laisse * voir que je suis levée",
+     "* puede ver que estoy levantado|* puede ver que estoy levantada|* puede ver que usé heme hoy|deja que * vea que estoy levantado|deja que * vea que estoy levantada"),
+    ("care.ask", "ask * whether i may see her *|ask * whether i may see his *|ask * whether i may see their *|ask * if i may see her *|ask * if i may see his *|ask * if i may see their *|ask * if i can see her *|ask * if i can see his *|ask * to let me see her *|ask * to let me see his *|ask * whether i can see her *|ask * whether i can see his *",
+     "اسأل * إن كان يمكنني أن أرى *|اسأل * هل يمكنني أن أرى *|اسأل * أن تسمح لي برؤية *|اسأل * أن يسمح لي برؤية *|اسأل * إن كنت أستطيع رؤية *",
+     "frag * ob ich ihre * sehen darf|frag * ob ich seine * sehen darf|frage * ob ich ihre * sehen darf|frage * ob ich seine * sehen darf|frag * ob ich ihre * sehen kann|frag * ob ich seine * sehen kann",
+     "demande à * si je peux voir ses *|demande à * si je peux voir son *|demande à * si je peux voir sa *|demande à * de me laisser voir ses *",
+     "pregunta a * si puedo ver sus *|pregunta a * si puedo ver su *|pregúntale a * si puedo ver sus *|pregúntale a * si puedo ver su *|pide a * que me deje ver sus *"),
+    ("care.nudge", "tell * if i haven't ticked my *|tell * if i havent ticked my *|tell * if i haven't taken my *|tell * if i havent taken my *|tell * if i forget my *|let * know if i forget my *|* may get a notice if i forget my *|* may get a notice if i haven't ticked my *",
+     "أخبر * إن لم أعلّم *|أخبر * إن نسيت *|نبه * إن نسيت *|نبه * إن لم آخذ *",
+     "sag * bescheid wenn ich meine * vergesse|sag * bescheid wenn ich meine * nicht abgehakt habe|* darf einen hinweis bekommen wenn ich meine * vergesse",
+     "préviens * si j'oublie mes *|préviens * si je n'ai pas coché mes *|* peut recevoir un avis si j'oublie mes *",
+     "avisa a * si olvido mis *|avisa a * si no marqué mis *|* puede recibir un aviso si olvido mis *"),
+    ("care.nudge.one", "tell * if i haven't ticked|tell * if i havent ticked|tell * if i forget|let * know if i forget|tell * if i don't use heme|tell * if i dont use heme|tell * if nothing was touched",
+     "أخبر * إن لم أعلّم|أخبر * إن نسيت|نبه * إن نسيت|أخبر * إن لم أستخدم هيمي",
+     "sag * bescheid wenn ich es vergesse|sag * bescheid wenn ich heme nicht benutze", "préviens * si j'oublie|préviens * si je n'utilise pas heme", "avisa a * si lo olvido|avisa a * si no uso heme"),
+    ("care.nudge.off", "* gets no notices|* gets no notice|no notices for *|stop the notices for *|don't tell * when i forget|dont tell * when i forget",
+     "لا تنبه *|أوقف التنبيهات ل*|لا تخبر * إن نسيت", "keine hinweise für *|keine hinweise mehr für *|sag * nicht bescheid", "plus d'avis pour *|pas d'avis pour *|ne préviens pas *", "sin avisos para *|no avises a *|ya no avises a *"),
+    ("care.stop", "stop * seeing my *|stop letting * see my *|* may no longer see my *|* may not see my * any more|* may not see my * anymore|* can no longer see my *",
+     "أوقف رؤية * ل*|لا تدع * ترى *|لا تدع * يرى *|لم يعد يمكن ل* أن ترى *|لم يعد يمكن ل* أن يرى *",
+     "* soll meine * nicht mehr sehen|* darf meine * nicht mehr sehen|lass * meine * nicht mehr sehen",
+     "* ne voit plus mes *|* ne peut plus voir mes *|ne laisse plus * voir mes *",
+     "que * deje de ver mis *|* ya no puede ver mis *|no dejes que * vea mis *"),
+    ("care.stop.who", "stop * seeing|stop * watching|stop letting * see|* may no longer see|* may not see anything any more",
+     "أوقف رؤية *|لا تدع * ترى|لا تدع * يرى", "* soll nichts mehr sehen|* darf nichts mehr sehen", "* ne voit plus rien|* ne peut plus rien voir", "que * deje de ver|* ya no puede ver nada"),
+    ("care.stop.all", "nobody may see my *|nobody may see what i tick|stop sharing my ticks|stop showing my ticks|stop all watching|nobody may watch me",
+     "لا أحد يرى *|لا أحد يرى ما أعلّمه|أوقف مشاركة علاماتي", "niemand darf meine * sehen|niemand darf sehen was ich abhake|hör auf meine haken zu teilen", "personne ne voit mes *|personne ne voit ce que je coche|arrête de partager mes coches", "nadie puede ver mis *|nadie puede ver lo que marco|deja de compartir mis marcas"),
+    ("care.who", "who sees my *|who can see my *|who sees what i tick|who sees my ticks|who sees what|who can see what i tick|who watches me|who is watching me",
+     "من يرى *|من يرى ما أعلّمه|من يرى ماذا|من يراقبني", "wer sieht meine *|wer sieht was ich abhake|wer sieht was|wer beobachtet mich", "qui voit mes *|qui voit ce que je coche|qui voit quoi|qui me surveille", "quién ve mis *|quién ve lo que marco|quién ve qué|quién me vigila"),
+    ("care.fine", "i'm fine|im fine|i am fine|i'm ok|im ok|i am ok|i'm okay|i am okay|i'm all right|i am all right|i'm alright|all is well",
+     "أنا بخير|انا بخير|أنا تمام|كل شيء بخير", "mir geht es gut|mir gehts gut|mir geht's gut|alles in ordnung|alles gut bei mir", "je vais bien|tout va bien|je suis bien", "estoy bien|todo bien|estoy bien gracias"),
+    # What "who sees my *" and "* may see my *" are about.
+    ("care.what.medicine", "tablets|tablet|pills|pill|medicine|medicines|meds|medication|drops", "حبوبي|حبوب|الحبوب|دوائي|دواء|الدواء|أدويتي", "tabletten|tablette|pillen|medikamente|medizin|tropfen", "comprimés|comprimé|pilules|médicaments|cachets|gouttes", "pastillas|pastilla|medicinas|medicamentos|gotas"),
+    ("care.what.ticks", "ticks|tick|routine|habits", "علاماتي|علامات|روتيني", "haken|routine", "coches|routine", "marcas|rutina"),
+]
+ROWS += CARE
 
 def fold(s):
     out = []

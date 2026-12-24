@@ -26,6 +26,8 @@ final class Rings: NSObject, UNUserNotificationCenterDelegate {
         center.setNotificationCategories([UNNotificationCategory(identifier: "ring", actions: [
             UNNotificationAction(identifier: "later", title: words[3], options: .authenticationRequired),
             UNNotificationAction(identifier: "done", title: words[2], options: .authenticationRequired),
+        ], intentIdentifiers: []), UNNotificationCategory(identifier: "letter", actions: [
+            UNNotificationAction(identifier: "done", title: words.count > 8 ? words[8] : "Read", options: .authenticationRequired),
         ], intentIdentifiers: [])])
         // What was answered, here or on another device, goes away.
         let there = Set(all.map { $0[0] + " " + $0[1] })
@@ -44,7 +46,22 @@ final class Rings: NSObject, UNUserNotificationCenterDelegate {
             }
             center.add(UNNotificationRequest(identifier: l[0] + " " + l[1], content: c, trigger: when))
         }
+        letters(all.filter { $0[0].hasPrefix("letter-") }, title: words.count > 9 ? words[9] : words[1])
         if !all.isEmpty { ask() }
+    }
+
+    /// A message from somebody: one notification each, at once and quietly, and "done" on it is read. Without a push service
+    /// iOS lets Heme hear of a message only while it runs, so this is for one that came just before it was left.
+    private func letters(_ all: [[String]], title: String) {
+        var told = Set(UserDefaults.standard.stringArray(forKey: "letters told") ?? [])
+        told.formIntersection(all.map { $0[0] })
+        for l in all where !told.contains(l[0]) {
+            told.insert(l[0])
+            let c = UNMutableNotificationContent()
+            c.title = title; c.body = l[3]; c.sound = .default; c.categoryIdentifier = "letter"; c.threadIdentifier = "letters"
+            center.add(UNNotificationRequest(identifier: l[0] + " " + l[1], content: c, trigger: nil))
+        }
+        UserDefaults.standard.set(Array(told), forKey: "letters told")
     }
 
     /// Once, when there is something to ring for, and with a sentence that says why.

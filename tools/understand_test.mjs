@@ -17,7 +17,7 @@ import path from 'path'
 
 const root = path.resolve(import.meta.dirname, '..'), lab = `${root}/lab/understand`
 const KEPT = `${root}/tools/understand.tsv`, VECTORS = `${lab}/results/e5_669.b64`
-/// The power bit of a body that can find the meaning of a sentence with a model of its own (core/meaning.blood).
+/// The power bit of a body that can find the meaning of a sentence with a model of its own (core/sense.blood).
 export const MEANING_POWER = 134217728
 
 const fnv = s => { let h = 2166136261; for (const c of s) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619) >>> 0 } return h }

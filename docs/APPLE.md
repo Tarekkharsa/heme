@@ -100,7 +100,7 @@ Two settings can be given when Heme is started from Xcode (Product, Scheme, Edit
 - Installing without a Mac, a signature or the 7-day limit, except through TestFlight or the App Store. In the EU and some other places there
   are other stores, which also need a paid account.
 - Staying connected while the app is closed. An iPhone stops it a few seconds after you leave, so the circle catches up when
-  you open it again. A watch app stops when the screen changes.
+  you open it again. A message rings only if it came in those seconds: there is no push service (`docs/LETTERS.md`). A watch app stops when the screen changes.
 - TCP or a WebSocket from a watch app, except while it streams sound ([TN3135](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)).
   So the watch passes its sealed frames to Heme on the iPhone, which passes them to the hub and can't read them. The iPhone has to be near.
   Web requests work without it.

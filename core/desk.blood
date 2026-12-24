@@ -22,7 +22,7 @@ pub struct Win {
 pub struct Named { name: str, leash: Leash }
 
 @derive(Copy, Eq)
-pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper, Machine, Media }
+pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper, Machine, Media, Letters }
 
 /// What a yes on a card does.
 pub enum CardYes {
@@ -37,6 +37,10 @@ pub enum CardYes {
     SpareMake, SpareShow, SpareDone, SpareTake, SpareForget, SpareOut
     /// The card on paper, card_print.blood.
     SparePrint
+    /// Conversations with other people, letters_desk.blood.
+    Letters { name: str, what: str, arg: str }
+    /// Letting somebody see what was ticked, care_desk.blood.
+    Care { what: str, arg: str }
     /// Fetching a model that finds the meaning of what a person says (sense.blood).
     MeaningGet
 }
@@ -114,6 +118,10 @@ pub struct Desk {
     waits: Waits
     /// A line to go on with once the place is known, things.blood.
     things: Things
+    /// Conversations with other people, letters_desk.blood.
+    letters: Letters
+    /// What somebody may see of what this person ticked, care_desk.blood.
+    care: Care
     /// What the n-gram and a body's model make of the person's sentences (sense.blood).
     sense: Sense
 }
@@ -135,7 +143,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), spare: Spare.new(), net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, card_from: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), media: Media.new(), outward: "", heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), things: Things.new(), sense: Sense.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), media: Media.new(), letters: Letters.new(), care: Care.new(), outward: "", heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), things: Things.new(), sense: Sense.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -332,6 +340,7 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
     if !yes {
         d.share_no(c.act)
         d.spare_no(c.act)
+        d.letters_no(c.act)
         d.sense_no(c.act)
         return
     }
@@ -354,6 +363,8 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
         .SpareForget => d.spare_forget()
         .SpareOut => d.spare_out()
         .SparePrint => d.card_print()
+        .Letters { name, what, arg } => d.letters_yes(name, what, arg)
+        .Care { what, arg } => d.care_yes(what, arg)
         .MeaningGet => d.sense_yes()
     }
 }
@@ -519,6 +530,8 @@ pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
     }
     if code == HANG_UP {
         d.call_end("Heme was hidden or locked.")
+        // Nobody looks any more, so a message that comes now isn't read, also when the body keeps the kernel running.
+        d.used_at = 0
         return
     }
     d.keyed = true
@@ -580,7 +593,7 @@ pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
         return
     }
     if d.over != .None {
-        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else if d.over == .Machine { d.machine_key(code, mods) } else if d.over == .Media { d.media_view_key(code, mods) } else { d.over_key(code) }
+        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else if d.over == .Machine { d.machine_key(code, mods) } else if d.over == .Letters { d.letters_key(code, mods) } else if d.over == .Media { d.media_view_key(code, mods) } else { d.over_key(code) }
         return
     }
     if cmd {
@@ -737,7 +750,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
             }
         }
         .Launcher => d.launcher_key(code)
-        .Card | .Settle | .Web | .Paper | .Machine | .Media => {}
+        .Card | .Settle | .Web | .Paper | .Machine | .Media | .Letters => {}
         .Ahead => d.ahead_key(code)
         .Rewind => {
             let n = d.store.count()
@@ -1224,6 +1237,8 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.settle_tick()
     d.web_tick()
     d.paper_tick()
+    d.letters_tick()
+    d.care_tick()
     d.waits_tick()
     d.things_tick()
     d.machine_tick()
@@ -1309,6 +1324,11 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
         if d.over == .Web { d.web_point(kind, x, y) } else { d.paper_point(kind, x, y) }
         return
     }
+    if d.over == .Letters {
+        d.glass.press = .None
+        d.letters_point(kind, x, y)
+        return
+    }
     if d.over == .Machine || d.over == .Media {
         d.glass.press = .None
         if d.over == .Media { d.media_point(kind, x, y) } else { d.machine_point(kind, x, y) }
@@ -1376,6 +1396,7 @@ pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
     }
     if d.over == .Paper { return d.paper_takes(x, y) }
     if d.over == .Machine { return d.machine_takes(x, y) }
+    if d.over == .Letters { return d.letters_takes(x, y) }
     if d.over == .Media { return d.media_takes(x, y) }
     if d.over != .None || y + 1 == d.grid.h && !d.narrow() { return false }
     if d.space != 0 { return d.text_window_at(x, y) }

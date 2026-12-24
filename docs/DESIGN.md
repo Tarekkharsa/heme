@@ -390,6 +390,9 @@ before the new files are fetched, so after a fetch that failed "Heme from before
 when it has started well, as above, does it write `limine.conf` so that its place starts, with the other as "Heme from before"
 in the menu. If it doesn't within three minutes (not counting while it asks for a password), PID 1 restarts the machine; a
 panic does the same. The bootloader still starts the old place, which finds the copy of the ledger, puts it back and says so.
+Each place's first image holds the SHA-256 of the `extra-pc.sqfs` built with it, and each start's line keeps the
+disk's `heme.disk=` mark and `module.sig_enforce=1`, so an update changes neither which disk is used nor which drivers
+count (see [docs/INSTALL-LINUX.md](INSTALL-LINUX.md), "Which disk is yours").
 
 | Device | Updates |
 | --- | --- |
@@ -447,16 +450,20 @@ what could hide or turn text. It needs no right, since it can only call the pers
 - **In a circle** each device rings by itself, as the widget is on all of them. What was answered is in `state/rung.DEVICE`, one file for
   each device, so two never write the same one; the newest answer counts, and the card goes away everywhere.
 - **For the body.** RINGING says that something calls at this moment: show it, shake, ring a bell. RINGS says that `heme_rings` has changed.
-  Its first line is `words`, then the texts a body needs in the person's language: title, done, later, why, no. Then a line for each:
+  Its first line is `words`, then the texts a body needs in the person's language: title, done, later, why, no, the full screen button; then for messages
+  how to wait while Heme is closed (`""`, `charging` or `always`, for a body with power 67108864), the word on the button that marks one read, the title
+  of messages, and the words of the note while it waits. Then a line for each:
   `KEY`, `AT` (milliseconds since 1970), `WALL` (the same moment by the clock on the wall as if that were UTC, or 0), and the words. All with tabs between them.
   First what is due, then up to 32 that come within 14 days. When `WALL` isn't 0 a body works the moment out from it with its own time zone.
+  Last, a line for each new message, its key beginning with `letter-` and `AT` when it came: shown once, quietly, never as an alarm; `done` marks it read (`docs/LETTERS.md`).
 - **Back to the kernel.** `done` and `later` for a press outside of Heme, `rang` when the system called already, so that the kernel shows the card without a sound.
   `why` before the system asks whether Heme may send notifications (the kernel shows one sentence), `no` when that was refused.
 - **Wishes** (`core/ring_words.blood`). The maker has no clock, so it writes `when: "next 540"`; that becomes a moment when the draft is made. An hour without am or pm is
   the likelier one, and the other one stands beside the draft. What can't be noticed ("when I leave work") is said, and nothing is made.
 
-What each body does: Android `docs/ANDROID.md`, Apple `docs/APPLE.md`. A page adds a notification, if allowed, and the name of its tab; while it is closed nothing
-rings. A terminal without a speaker rings its bell. Windows adds a note at the tray. The session wakes a dark screen. A computer that starts straight into Heme shows the card, and has no sound.
+What each body does: Android `docs/ANDROID.md`, Apple `docs/APPLE.md`. A page adds a notification, if allowed, and the name of its tab, and a notice for a
+message while it isn't looked at; while it is closed nothing rings. A terminal without a speaker rings its bell. Windows adds a note at the tray. The session wakes a dark screen.
+A computer that starts straight into Heme shows the card and rings through its sound card, if it has one.
 
 ## Looking ahead
 
@@ -649,6 +656,10 @@ Nothing a person types or says may be lost or land where they didn't mean it.
 - **The past in words.** "What changed today", "who changed this", "show me my essay as it was yesterday", "rewind to yesterday"
   and "bring back the dentist" are answered from the ledger: who, when, what and on which device. Any thing tells its story, and
   one change in it can be taken back, also another person's; going back to a moment asks first.
+- **The same thing twice is one thing.** Who says "a shopping list with milk" every morning gets the list that is there, as long as it
+  is as it was made. "Another" makes a second one.
+- **What was read makes room.** Heme's own question, or a wish it has ready for the hour, waits until nobody types: ten seconds after
+  "it is kept", a minute after a short answer. A long answer stays.
 - **What is kept at once can be put right.** An offer under the answer changes the thing at once when the change allows nothing,
   "It is changed. “Undo” brings back what it was."; said with its number as a word it is the same offer. A reminder that is still
   as it was made takes the other hour with one press, since Heme chose which eight was meant. Only the person's own sentence
@@ -705,9 +716,11 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `wifi forget HEX` | leave it and don't use it again |
 | `board` | a password is asked where somebody pointed: show the keyboard on the screen, if that was a finger |
 | `light N` | the screen's light, 5 to 100 percent |
+| `volume N`, `mute 0\|1` | the sound's volume, 0 to 100, which turns it on again; off or on |
 | `stick ask ID`, a new line, a shelf's question | what is on the USB stick: `list` and `read` of [docs/BRING.md](BRING.md) |
 | `stick out` | let go of the stick |
 | `sleep` | save, then sleep |
+| `install look`, `install go TOKEN` | list the disks; write Heme onto one. The body refuses `go` unless a key or a touch came in the last 3 seconds |
 
 | Body to kernel (`heme_machine_in`) | |
 | --- | --- |
@@ -716,9 +729,13 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `wifi list`, then `n HEX STRENGTH LOCK KNOWN NOW` each | the networks in the order to show them: strength 0 to 100; lock 0 open, 1 a password, 2 more than Heme can give; remembered; in use |
 | `wifi joining\|joined\|wrong\|failed HEX`, `wifi idle` | how it goes |
 | `light none\|N`, `sleep 0\|1` | whether the screen's light can be changed and where it is, whether the computer can sleep |
+| `sound none\|N M`, `microphone 0\|1` | whether there is a card to play on, its volume and 1 when off; whether there is a microphone. The kernel sets power bits 64 and 32 by them |
 | `stick in\|here\|out\|safe\|unreadable` | a stick was put in, is still in after a new start, was pulled out, was let go as asked, can't be read |
 | `stick answer ID 1\|2`, a new line, the answer | 1 with the answer of a shelf, 2 with `{"why"}`: a word for the reason, which the kernel says in the person's language |
 | `key brighter\|darker\|louder\|quieter\|mute\|sleep` | a key of the computer for it was pressed; a lid that closes is `key sleep` |
+| `install able 0\|1\|2` | 2: this is a PC started from its stick image, which can install itself |
+| `install list`, then `d TOKEN BYTES SECTOR FLAGS WHAT JUDGED MAKER MODEL` each | the disks: flags `s` self, `b` busy, `r` read-only, `u` USB, `m` removable, `g` gone; what is on it; judged 0 fits, else why not; maker and model in hex |
+| `install step N`, `install done`, `install failed WHY` | how writing goes, steps 1 to 5 |
 
 - **Names are anybody's.** A name travels in hex, is at most 32 bytes, and is shown without control characters or
   characters that turn the writing. At most 24 networks are listed.
@@ -735,8 +752,25 @@ keys of a laptop and by the buttons under the answer, and never below 5 percent,
 screen. "sleep", the key for it and a closing lid save everything, put the computer to sleep in memory
 (`body/linux/power.c`, `/sys/power/state`) and start the kernel again on waking, because its clock stood still. Only
 where Linux says it can sleep; an old computer may still not wake, and then nothing is lost but the time. A voice may
-do these, a model's deed never sends the computer to sleep. The image has no sound drivers yet: "louder" and the keys
-for it say so. The battery is in the bar and in the answer to "how much battery is left".
+do these, a model's deed never sends the computer to sleep. The battery is in the bar and in the answer to "how much battery is left".
+
+**Sound.** The body (`body/linux/sound.c`) talks to Linux's sound cards through ALSA's own ioctls, with no library.
+It plays a USB card first, then the computer's own, then a screen's (HDMI), and turns the kernel's sound (16-bit mono,
+24,000 a second) into what the card takes; the microphone's sound becomes 16-bit mono at 16,000. A card is open only
+while something plays or the kernel listens. The card's own controls are set once to a little under full, since a
+fresh Linux leaves many silent; microphones that would play into the speakers stay off. Then it has power bits 64
+and 32, and says `sound N M` (volume 0 to 100, 1 when off), or `sound none`. "louder", "quieter", "mute" and "sound
+on", in five languages, the laptop's keys and the buttons under the answer change it in steps of ten; quieter stops
+at 10, since off is "mute" and says that reminders then show without ringing. Orders: `volume N` (which turns sound on
+again) and `mute 0|1`. The body keeps the volume beside the ledger. A voice or another device may change it; a model
+may turn it up or down but not off. Drivers: the HDA of most PCs since about 2005 (Intel, AMD, NVIDIA and VIA
+chipsets), older PCI cards, USB sound, Intel Atom's HDMI, AMD's microphones and the Pi's jack. Intel's newer sound
+processors (SOF) need firmware the image doesn't carry: `snd_intel_dspcfg.dsp_driver=1` (body/linux/modules.c) has
+them play through HDA instead, and their built-in microphones are silent. AMD's SOF is left out for the same reason. The
+drivers are in `extra-pc.sqfs`, which they make 4.1 MB larger (48.7 to 52.9 MB); the PC image grows by 8.4 MB, as
+HEME-BOOT keeps room for a second copy for updates. `heme.hear-test` on the command line opens the microphone for two
+seconds at the start and logs what came, for `tools/linux_vm_test.py sound`, since only a call or a held button with a
+device that has ears opens it otherwise.
 
 **A USB stick.** It appears when it is put in, with "show the stick" and "take the stick out" to press. The panel is
 the one for the shelves of other devices (`Nook` in `core/shelf.blood`, hosted by `core/machine_stick.blood`): folders,
@@ -749,6 +783,14 @@ a text to read, "keep" for a copy among Heme's own files, marked as having come 
 - **Only this computer sees it.** The questions go from the panel to the body and back; nothing is offered to the
   circle. Opening the panel is for who is at the computer, since a kept file does reach the circle.
 - **The disk Heme runs from** is never taken for a stick, also when Heme was started from one.
+
+**Installing.** "install heme" on a PC started from its stick lists the disks (`core/machine_install.blood`) and writes
+one (`body/linux/install.c`, with the choices and checks as pure functions in `body/linux/pick.c`, tested by
+`tools/pick_test.c`). Writing is only for who is at the computer: a voice, a model or another device can open the list
+and no more, a yes counts only from a key or a touch, twice for a disk that holds anything, and the body checks again
+that a person pressed something before it writes. The disk is checked once more just before (size, sectors, read-only,
+in use, the same maker and serial), opened exclusively, and its first and last MiB cleared first, so a cut of power
+leaves nothing that looks like a system. What was written is read back from the disk, not from the cache.
 - **Not yet:** copying to the stick (it is never written), pictures (the image has nothing that reads them) and
   searching. Each says so in words.
 
@@ -855,6 +897,7 @@ with no bytes once it was said, and a `stop` silences it. `docs/VOICE.md`, "On a
 8388608 it can print: `heme_open` may give `print:`, see "Paper".
 16777216 it keeps the person's photos and sound, sealed, and plays sound (`core/media.blood`): without it the kernel shows only names and small
 pictures and says that this device can't. 33554432 it can take a photo into Heme with the device's camera. [MEDIA.md](MEDIA.md).
+67108864 it can keep one quiet connection to the hub while Heme is closed, so that a message rings: `heme_rings` says when (`docs/LETTERS.md`).
 134217728 it can find the meaning of a sentence with a model on the device, once the person said yes: the `meaning` job, see "Meaning".
 
 Helper programs (the terminal body starts them, each without a shell):
@@ -1008,6 +1051,20 @@ one JSON record: `{"do":"shelves"}`, `{"do":"list","shelf","path","from"}`, `{"d
 A device must be allowed (as in Hands, level `look` or more, hands turned on) before it may look at a shelf, and proves with a signed
 deed which device it is. A computer looks at its own shelves without any of that. `keep` copies one file into the reader's own store.
 
+## Messages
+
+A conversation is a shared thing of the kind `heme letters 1` (`core/letters*.blood`, `docs/LETTERS.md`): the state holds the newest 12 messages and who has
+what; older ones are files of each device's own under `letters/`. Each person is a name of their own in each conversation, so two conversations
+can't be tied together. What others write is text from outside. Sent, arrived and read are said only when known.
+
+## Letting somebody see what one ticks
+
+"Sara may see that I took my tablets" is a shared thing of the kind `heme care 1` (`core/care*.blood`, `docs/CARE.md`). Only the person it is about
+starts it, with a press at their own device; the other can ask. The state holds each agreed thing's name, its times today, today's ticks and when that
+device last wrote, and nothing else; it is written on a change, a new day, or once for a time still unticked an hour after it, never for being there.
+The kernel draws the view itself for whoever looks: ticked at, not ticked yet as of, or no news since, never "not taken". Stopping writes nothing to
+the room. The care state is in no model's files and not in the card's sealed copy.
+
 ## Meaning
 
 What a person types or says is read by the tables (`core/said.blood` and the rest), at once and the same everywhere. Two checks
@@ -1027,7 +1084,7 @@ come after them, and neither may do more than the tables could ([lab/understand]
   meanings the kernel has a line for, it never deletes, sends, pays, shares or reaches another device (those need the words and the
   person's yes as before), and it is dropped when it comes after the person went on or later than 5 seconds. It is asked only about
   sentences the tables didn't understand, and acts alone only when it is sure (600 per mille, 200 ahead of the next) of a meaning that
-  needs no detail; otherwise its best guesses are the buttons. Without the power, before the yes, offline or while it is fetched,
+  needs no detail; otherwise its best guesses are the buttons. Models mix up opposites, so larger and smaller, dark and light are always both offered. Without the power, before the yes, offline or while it is fetched,
   everything works as above.
 
 `node tools/understand_test.mjs` runs the study's 669 sentences through the real kernel both ways, and fails when right answers go down

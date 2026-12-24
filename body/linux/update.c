@@ -21,8 +21,9 @@
 #define TRIAL "/data/update.trial"
 #define SEEN "/data/updates-seen"
 #define FETCHED RUN "/update.manifest"
-/* Alpine's kernel refuses kexec unless it was started with the last of these. update_before locks it again. */
-#define USUAL "quiet loglevel=3 vt.global_cursor_default=0 consoleblank=0 panic=20 kexec_load_disabled=0"
+/* Alpine's kernel refuses kexec unless it was started with kexec_load_disabled=0; update_before locks it again. Its
+   modules are signed, but it loads unsigned ones too unless told otherwise. */
+#define USUAL "quiet loglevel=3 vt.global_cursor_default=0 consoleblank=0 panic=20 kexec_load_disabled=0 module.sig_enforce=1"
 
 const char* update_note;
 static char kind[32], refused[24];
@@ -89,7 +90,7 @@ static const char* judge(kernel_t* k, const char* text, size_t n, manifest_t* m)
 
 /* The last options on this start's line that belong to the machine, not to an entry: console=… for example. */
 static void machine_options(char* out, size_t size) {
-  static const char* const ours[] = {"BOOT_IMAGE=", "initrd=", "quiet", "loglevel=", "vt.global_cursor_default=", "consoleblank=", "panic=", "kexec_load_disabled=", "nomodeset", "heme.simple", "heme.slot=", "heme.trial", 0};
+  static const char* const ours[] = {"BOOT_IMAGE=", "initrd=", "quiet", "loglevel=", "vt.global_cursor_default=", "consoleblank=", "panic=", "kexec_load_disabled=", "module.sig_enforce=", "nomodeset", "heme.simple", "heme.slot=", "heme.trial", 0};
   char line[4096]; out[0] = 0; size_t at = 0;
   if (!read_text("/proc/cmdline", line, sizeof line)) return;
   for (char* w = strtok(line, " \n"); w; w = strtok(0, " \n")) {
@@ -112,7 +113,7 @@ void update_started(void) {
     "timeout: 2\nquiet: yes\ndefault_entry: 1\n\n"
     "/Heme\n    protocol: linux\n    path: boot():%s/vmlinuz\n    module_path: boot():%s/initramfs\n    cmdline: %s heme.slot=%c%s\n\n"
     "/Heme with simple graphics\n    comment: Draws on the picture that the bootloader set up. For a screen that stays black.\n    protocol: linux\n    path: boot():%s/vmlinuz\n    module_path: boot():%s/initramfs\n    cmdline: %s nomodeset heme.simple heme.slot=%c%s\n\n"
-    "/Heme, showing what Linux says\n    protocol: linux\n    path: boot():%s/vmlinuz\n    module_path: boot():%s/initramfs\n    cmdline: loglevel=7 panic=60 kexec_load_disabled=0 heme.slot=%c%s\n\n"
+    "/Heme, showing what Linux says\n    protocol: linux\n    path: boot():%s/vmlinuz\n    module_path: boot():%s/initramfs\n    cmdline: loglevel=7 panic=60 kexec_load_disabled=0 module.sig_enforce=1 heme.slot=%c%s\n\n"
     "/Heme from before\n    comment: The version that was here before the last update.\n    protocol: linux\n    path: boot():%s/vmlinuz\n    module_path: boot():%s/initramfs\n    cmdline: %s heme.slot=%c%s\n",
     update_version(), here, here, here, base, s, extra, here, here, base, s, extra, here, here, s, extra, there, there, base, o, extra);
   bool ok = n > 0 && (size_t)n < sizeof conf && writable(true) && write_text(BOOT "/limine.conf.new", conf) && rename(BOOT "/limine.conf.new", BOOT "/limine.conf") == 0;

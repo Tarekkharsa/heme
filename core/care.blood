@@ -1,0 +1,261 @@
+/// Letting somebody see that a thing was ticked: "Sara may see that I took my tablets". It is one shared thing
+/// (share.blood) of its own kind, whose state holds as little as can be: for each agreed thing its name, the times it
+/// is due and whether and when it was ticked today, and when the device of the person it is about last spoke. Only
+/// that person's devices write it; the other side writes when they said they saw it, and a heart. Everything read
+/// from it came from outside and is checked here. What it is for and what it isn't: docs/CARE.md.
+namespace heme
+
+pub const CARE_KIND: str = "heme care 1"
+const CARE_THINGS: u64 = 8
+const CARE_SLOTS: u64 = 8
+/// A routine counts days, not moments: done today, at a time nobody knows.
+pub const CARE_DONE: i64 = 1440
+/// A notice comes an hour after the time, and not when that is long past: by then it would only startle.
+pub const CARE_NUDGE_AFTER: i64 = 60
+const CARE_NUDGE_UNTIL: i64 = 240
+
+/// One time a thing is due today. `due` is the minute of the day by the clock of the person it is about, -1 for no
+/// time. `at` is the minute it was ticked today, -1 not, `CARE_DONE` done at a time nobody knows. `label` is empty
+/// unless that person chose to show names.
+pub struct CareSlot { due: i64, label: str, at: i64 }
+/// `kind`: medicine, routine or up (Heme was used today).
+pub struct CareThing { name: str, kind: str, slots: Vec<CareSlot>, nudge: bool }
+/// `zone` is minutes east of UTC on that person's device, `day` their day since 1970 when it was written and `spoke`
+/// that moment in seconds since 1970 by their clock. `fine`, `saw` and `heart` are moments too, 0 for none.
+pub struct CareState { things: Vec<CareThing>, zone: i64, day: u64, spoke: u64, fine: u64, saw: u64, heart: u64 }
+
+pub fn care_none() -> CareState { CareState { things: [], zone: 0, day: 0, spoke: 0, fine: 0, saw: 0, heart: 0 } }
+
+/// The widget a care thing is. The kernel draws it itself, in the words and the clock of whoever looks
+/// (care_desk.blood); `show` is what any other kernel shows. Its events are the same in both.
+pub fn care_source(show: str) -> str {
+    // Tall enough for every line of the view, wrapped at about forty letters: a line cut short could hide "no news".
+    let rows: u64 = 4
+    for l in show.split("\n") { if l.trim() != "" { rows += 1 + l.len() / 44 } }
+    let s = "widget care\nabout What somebody may see of what you ticked. It is not a medical or emergency service\nsize 44 ${std.num.min(std.num.max(rows, 16), 30)}\nlet kind = \"$CARE_KIND\"\n"
+    s.push("# Written by the person it is about: each thing, when it is due and today's ticks; their zone, day, and when they last spoke.\n")
+    s.push("keep things = []\nkeep zone = 0\nkeep day = 0\nkeep spoke = 0\nkeep fine = 0\n")
+    s.push("# Written by whoever looks: when they said that they saw it, and a heart.\nkeep saw = 0\nkeep heart = 0\n\nshow\n")
+    s.push(if show == "" { "  for t in things\n    text t.name\n" } else { show.clone() })
+    s.push("\non put(t, z, dy, s)\n  things = t\n  zone = z\n  day = dy\n  spoke = s\n")
+    s.push("\non fine\n  fine = now\n  tell \"care fine\"\n\non saw\n  saw = now\n  tell \"care saw\"\n\non heart\n  heart = now\n  tell \"care heart\"\n")
+    s.push("\non stop\n  tell \"care stop\"\n")
+    s
+}
+
+pub fn care_is(src: str) -> bool { src.starts_with("widget ") && src.contains("let kind = \"$CARE_KIND\"") }
+
+/// A whole number of a record, or `none`; anything else is somebody playing.
+fn care_int(v: WVal, name: str, lo: i64, hi: i64, none: i64) -> i64 {
+    if w_field(v, name) is .Some(k) { if v is .Rec(ps) { if ps[k].value is .Num(n) { if n % W_ONE == 0 && n / W_ONE >= lo && n / W_ONE <= hi { return n / W_ONE } } } }
+    none
+}
+
+fn care_text(v: WVal, name: str) -> str {
+    if w_field(v, name) is .Some(k) { if v is .Rec(ps) { if ps[k].value is .Text(s) { return share_plain(s, 40) } } }
+    ""
+}
+
+fn care_moment(v: WVal, name: str) -> u64 { care_int(v, name, 0, 6_000_000_000, 0).to_u64() }
+
+fn care_thing(v: WVal) -> Option<CareThing> {
+    let name = care_text(v, "name")
+    if name == "" { return .None }
+    let kind = care_text(v, "kind")
+    if !(kind is "medicine" | "routine" | "up") { kind = "thing" }
+    let t = CareThing { name, kind, slots: [], nudge: false }
+    if w_field(v, "nudge") is .Some(k) { if v is .Rec(ps) { if ps[k].value is .Bool(b) { t.nudge = b } } }
+    if w_field(v, "slots") is .Some(k) { if v is .Rec(ps) { if ps[k].value is .List(xs) {
+        for x in xs {
+            if t.slots.len() >= CARE_SLOTS { break }
+            let .Rec(_) = x else { continue }
+            t.slots.push(CareSlot { due: care_int(x, "due", -1, 1439, -1), label: care_text(x, "label"), at: care_int(x, "at", -1, CARE_DONE, -1) })
+        }
+    } } }
+    if t.slots.len() == 0 { return .None }
+    .Some(t)
+}
+
+/// Reads a care thing's state. What is damaged is left out, never guessed at.
+pub fn care_read(state: str) -> CareState {
+    let out = care_none()
+    if state == "" || state.len() > SHARE_STATE { return out }
+    let got = try w_json(state, 20000)
+    let .Ok(v) = got else { return out }
+    let .Rec(ps) = v else { return out }
+    for p in ps { if p.name == "things" { if p.value is .List(xs) {
+        for x in xs { if out.things.len() < CARE_THINGS { if care_thing(x) is .Some(t) { out.things.push(t) } } }
+    } } }
+    out.zone = care_int(v, "zone", -840, 840, 0)
+    out.day = care_int(v, "day", 0, 200_000, 0).to_u64()
+    out.spoke = care_moment(v, "spoke")
+    out.fine = care_moment(v, "fine")
+    out.saw = care_moment(v, "saw")
+    out.heart = care_moment(v, "heart")
+    out
+}
+
+/// The things as the widget keeps them.
+pub fn care_things_value(all: Vec<CareThing>) -> WVal {
+    let out: Vec<WVal> = []
+    for t in all {
+        let slots: Vec<WVal> = []
+        for s in t.slots { slots.push(.Rec([WPair { name: "due", value: .Num(s.due * W_ONE) }, WPair { name: "label", value: .Text(s.label.clone()) }, WPair { name: "at", value: .Num(s.at * W_ONE) }])) }
+        out.push(.Rec([WPair { name: "name", value: .Text(t.name.clone()) }, WPair { name: "kind", value: .Text(t.kind.clone()) }, WPair { name: "slots", value: .List(move slots) }, WPair { name: "nudge", value: .Bool(t.nudge) }]))
+    }
+    .List(move out)
+}
+
+/// Whether two lists of things say the same.
+pub fn care_same(a: Vec<CareThing>, b: Vec<CareThing>) -> bool {
+    let x = ""
+    let y = ""
+    w_write(mut x, care_things_value(a))
+    w_write(mut y, care_things_value(b))
+    x == y
+}
+
+/// The day since 1970 and the minute of that day, on the clock of somebody `zone` minutes east.
+pub fn care_wall(utc_ms: u64, zone: i64) -> (u64, i64) {
+    let t = (utc_ms / 1000).to_i64() + zone * 60
+    if t <= 0 { return (0, 0) }
+    ((t / 86400).to_u64(), t % 86400 / 60)
+}
+
+/// What can honestly be said about one time a thing is due.
+pub enum CareSeen {
+    /// Ticked today, at that minute.
+    Ticked
+    /// Done today, at a time nobody knows.
+    Done
+    /// Its time hasn't come yet today.
+    Later
+    /// Not ticked, and that device spoke after its time: "not ticked yet, as of …".
+    NotYet
+    /// Not ticked as far as anybody knows, because that device hasn't spoken since before its time.
+    Unknown
+}
+
+/// `now` is the looker's clock, `news` the last moment that device was known to speak, both in ms since 1970.
+/// "Not ticked" is said only when a word came after the time, and never "not taken".
+pub fn care_seen(st: CareState, s: CareSlot, now: u64, news: u64) -> CareSeen {
+    let (today, minute) = care_wall(now, st.zone)
+    let (nday, nmin) = care_wall(news, st.zone)
+    let current = st.day == today
+    if current && s.at >= 0 && s.at < CARE_DONE { return .Ticked }
+    if current && s.at == CARE_DONE { return .Done }
+    if s.due >= 0 && minute < s.due { return .Later }
+    if current && nday == today && (s.due < 0 || nmin >= s.due) { return .NotYet }
+    .Unknown
+}
+
+/// Whether one quiet notice about this time is due now: 0 no, 1 it is known not to be ticked an hour after its time,
+/// 2 nothing is known, because that device has been silent since before then. Only for what was agreed to.
+pub fn care_nudge(st: CareState, t: CareThing, s: CareSlot, now: u64, news: u64) -> u8 {
+    if !t.nudge || s.due < 0 { return 0 }
+    let (_, minute) = care_wall(now, st.zone)
+    if minute < s.due + CARE_NUDGE_AFTER || minute > s.due + CARE_NUDGE_UNTIL { return 0 }
+    let seen = care_seen(st, s, now, news)
+    if seen is .Ticked | .Done | .Later { return 0 }
+    let (nday, nmin) = care_wall(news, st.zone)
+    let (today, _) = care_wall(now, st.zone)
+    if seen is .NotYet && nday == today && nmin >= s.due + CARE_NUDGE_AFTER { 1 } else { 2 }
+}
+
+/// The last word of that device: what it wrote, or a moment it was heard in the room since. Never later than now: a
+/// clock that runs ahead makes no news from the future.
+pub fn care_news(st: CareState, heard: u64, now: u64) -> u64 {
+    let n = std.num.max(st.spoke * 1000, heard)
+    if n > now { now } else { n }
+}
+
+/// How many minutes that device's clock seems ahead of the looker's (positive) or behind it (negative), as far as
+/// can be seen. Only a clock that runs ahead shows: a state written in the future. 0 when nothing is seen.
+pub fn care_skew(st: CareState, now: u64) -> i64 {
+    let at = st.spoke * 1000
+    if at > now + 300_000 { ((at - now) / 60_000).to_i64() } else { 0 }
+}
+
+/// A minute of the day as a clock shows it, 24 hours or 12.
+pub fn care_clock(minute: i64, twelve: bool) -> str {
+    let h = (minute / 60) % 24
+    let m = minute % 60
+    let mm = "${if m < 10 { "0" } else { "" }}$m"
+    if !twelve { return "$h:$mm" }
+    "${if h % 12 == 0 { 12 } else { h % 12 }}:$mm ${if h < 12 { "AM" } else { "PM" }}"
+}
+
+// What the person it is about agreed to, kept in their own circle and never in the shared room
+
+/// One agreed thing: where it is read from, what it is called for the other person, whether names of medicines go too,
+/// whether a notice may go, and for "up" the time by which Heme is usually used.
+pub struct CareAgreed { kind: str, widget: str, name: str, names: bool, nudge: bool, due: i64 }
+
+pub fn care_agreed_text(all: Vec<CareAgreed>) -> str {
+    let out = ""
+    for a in all { out.push("${a.kind}\t${a.widget}\t${share_plain(a.name, 40).replace("\t", " ")}\t${if a.names { "1" } else { "0" }}\t${if a.nudge { "1" } else { "0" }}\t${a.due}\n") }
+    out
+}
+
+pub fn care_agreed_read(text: str) -> Vec<CareAgreed> {
+    let out: Vec<CareAgreed> = []
+    if text.len() > 8000 { return out }
+    for l in text.split("\n") {
+        let w = l.split("\t")
+        if w.len() != 6 || out.len() >= CARE_THINGS || !(w[0] is "medicine" | "routine" | "up") { continue }
+        let due = std.num.parse_i64(w[5]) ?? -1
+        out.push(CareAgreed { kind: w[0].clone(), widget: w[1].clone(), name: share_plain(w[2], 40), names: w[3] == "1", nudge: w[4] == "1", due: if due >= 0 && due < 1440 { due } else { -1 } })
+    }
+    out
+}
+
+/// The day number the medicine widget counts with (catalogue/medicine.cell).
+pub fn care_med_day(year: i64, month: i64, day: i64) -> i64 { 367 * year - 7 * (year + (month + 9) / 12) / 4 + 275 * month / 9 + day }
+
+/// "8:12" as the medicine widget writes the moment of a tick, as a minute of the day, or -1.
+pub fn care_hhmm(text: str) -> i64 {
+    let w = text.trim().split(":")
+    if w.len() != 2 { return -1 }
+    let h = std.num.parse_i64(w[0]) ?? -1
+    let m = std.num.parse_i64(w[1]) ?? -1
+    if h < 0 || h > 23 || m < 0 || m > 59 { return -1 }
+    h * 60 + m
+}
+
+fn care_num(v: WVal, name: str) -> i64 {
+    if w_field(v, name) is .Some(k) { if v is .Rec(ps) { if ps[k].value is .Num(n) { return n / W_ONE } } }
+    -1
+}
+
+/// The slots of a medicine widget's state today: each time, its name if wanted, and the tick. `med_day` is today
+/// as that widget counts.
+pub fn care_from_medicine(state: str, names: bool, med_day: i64) -> Vec<CareSlot> {
+    let out: Vec<CareSlot> = []
+    let got = try w_json(state, 20000)
+    let .Ok(v) = got else { return out }
+    let .Some(k) = w_field(v, "items") else { return out }
+    let .Rec(ps) = v else { return out }
+    let .List(xs) = ps[k].value else { return out }
+    for x in xs {
+        if out.len() >= CARE_SLOTS { break }
+        let due = care_num(x, "at")
+        if due < 0 || due >= 1440 { continue }
+        let took = if w_field(x, "took") is .Some(j) { if x is .Rec(qs) { if qs[j].value is .Text(s) { care_hhmm(s) } else { -1 } } else { -1 } } else { -1 }
+        let at = if care_num(x, "day") == med_day { if took >= 0 { took } else { CARE_DONE } } else { -1 }
+        out.push(CareSlot { due, label: if names { care_text(x, "name") } else { "" }, at })
+    }
+    out
+}
+
+/// A routine's one slot: its time if it has one, and whether today (a day since 1970) is among the days done.
+pub fn care_from_routine(state: str, today: u64) -> Vec<CareSlot> {
+    let got = try w_json(state, 20000)
+    let .Ok(v) = got else { return [CareSlot { due: -1, label: "", at: -1 }] }
+    let due = care_num(v, "at")
+    let done = false
+    if w_field(v, "done") is .Some(k) { if v is .Rec(ps) { if ps[k].value is .List(xs) { for x in xs { if x is .Num(n) { if n == today.to_i64() * W_ONE { done = true } } } } } }
+    [CareSlot { due: if due >= 0 && due < 1440 { due } else { -1 }, label: "", at: if done { CARE_DONE } else { -1 } }]
+}
+
+/// Words from this side for a line of the widget's source: one line, no quote or brace that would end it or be worked out.
+pub fn care_quoted(s: str) -> str { "\"${s.replace("\n", " ").replace("\"", "'").replace("{", "(").replace("}", ")").replace("\\", "/")}\"" }

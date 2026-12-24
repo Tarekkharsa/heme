@@ -1,0 +1,309 @@
+/// Putting Heme onto a disk of the computer it runs on from a stick: "install heme". The body lists the disks
+/// and writes one (body/linux/install.c, its choices in body/linux/pick.c); here each disk is named by what a
+/// person knows of it, what would be lost is said plainly, and the person says yes at this computer, twice for
+/// a disk that holds something. Nobody else can: not a voice, a model or another device. The body checks all of
+/// it once more and writes only right after a key or a touch of its own.
+namespace heme
+
+const MACHINE_INSTALL: str = "install heme|install heme on this computer|install heme on the computer|install heme on this pc|install heme on the disk|install heme on my computer|put heme on this computer|put heme on the computer|put heme on my computer|put heme on the disk|install it on this computer|install on this computer|install|heme installieren|installiere heme|heme auf diesem computer installieren|heme auf dem computer installieren|heme auf die festplatte installieren|installieren|installer heme|installe heme|installer heme sur cet ordinateur|installer heme sur l'ordinateur|installe heme sur l'ordinateur|installer heme sur le disque|installer|instalar heme|instala heme|instalar heme en este ordenador|instala heme en el ordenador|instalar heme en el disco|instala heme en la computadora|instalar|ثبت heme|ثبت هيم|تثبيت heme|تثبيت هيم|ثبت heme على هذا الحاسوب|ثبت هيم على هذا الحاسوب|ثبت heme على الحاسوب|ثبت هيم على الحاسوب"
+
+/// What the body needs at the least, as body/linux/pick.h says: a MiB, the system's part, the person's part, a MiB.
+const INSTALL_NEED: u64 = 807_403_520
+
+/// A disk as the body described it. `maker` and `model` came in hex and are anybody's, so only the cleaned
+/// text is kept. `flags`: s the one Heme runs from, b in use, r read-only, u by USB, m removable, g gone.
+pub struct Disk { token: str, bytes: u64, sector: u64, flags: str, what: str, judged: u64, maker: str, model: str }
+
+pub struct Installer {
+    /// 0 the body said nothing, 1 it can't install, 2 it can.
+    able: u64
+    disks: Vec<Disk>
+    /// "", "looking", "list", "sure", "surer", "writing", "done", "failed"
+    state: str
+    /// The disk chosen, and its name and what would be lost, which stay when the list goes.
+    chosen: str, name: str, lost: str, yeses: u64
+    step: u64, why: str, since: u64, note: str
+}
+
+pub fn Installer.new() -> Installer { Installer { able: 0, disks: [], state: "", chosen: "", name: "", lost: "", yeses: 0, step: 0, why: "", since: 0, note: "" } }
+
+/// Why a disk can't take Heme, or "" when it can: the body's own judgement and this one's, the stricter of them,
+/// in the order the body has them.
+pub fn install_unfit(k: Disk) -> str {
+    let body = match k.judged { 0 => "", 1 => "gone", 2 => "self", 3 => "busy", 4 => "ro", 5 => "odd", _ => "tiny" }
+    let f = k.flags
+    if f.contains("g") || k.bytes == 0 || body == "gone" { return "gone" }
+    if f.contains("s") || body == "self" { return "self" }
+    if f.contains("b") || body == "busy" { return "busy" }
+    if f.contains("r") || body == "ro" { return "ro" }
+    if (k.sector != 512 && k.sector != 4096) || k.bytes % k.sector != 0 || body == "odd" { return "odd" }
+    if k.bytes < INSTALL_NEED || body == "tiny" { return "tiny" }
+    ""
+}
+
+/// How many times the person says yes: a disk with nothing on it once, any other twice.
+pub fn install_yeses(k: Disk) -> u64 { if k.what == "empty" { 1 } else { 2 } }
+
+/// Another system is on it, which a person may hope to keep beside Heme.
+fn install_system(k: Disk) -> bool { in_list("windows linux mac", k.what) }
+
+/// A size as makers print it on the box: 16 GB, 7.5 GB, 512 MB, 2 TB.
+pub fn Desk.install_size(d: Desk, bytes: u64) -> str {
+    let (n, key) = if bytes >= 999_950_000_000 { ((bytes + 50_000_000_000) / 100_000_000_000, "machine.install.tb") } else if bytes >= 999_950_000 { ((bytes + 50_000_000) / 100_000_000, "machine.install.gb") } else { ((bytes + 50_000) / 100_000, "machine.install.mb") }
+    let whole = n / 10
+    let comma = in_list("de fr es", words_tongue(d.settle_tongue()))
+    let text = if whole >= 10 || n % 10 == 0 { "$whole" } else { "$whole${if comma { "," } else { "." }}${n % 10}" }
+    d.word_with(key, "n", text)
+}
+
+/// What a person calls a disk: its maker and model where they are known, otherwise what kind it is; and its size.
+pub fn Desk.install_name(d: Desk, k: Disk) -> str {
+    let maker = machine_name(k.maker)
+    let model = machine_name(k.model)
+    let both = if maker == "" || lower(model).starts_with(lower(maker)) { model } else if model == "" { maker } else { "$maker $model" }
+    let kind = d.label(if k.flags.contains("u") || k.flags.contains("m") { "a USB stick" } else { "a disk inside the computer" })
+    "${if both == "" { kind } else { both }}, ${d.install_size(k.bytes)}"
+}
+
+fn Desk.install_on(d: Desk, k: Disk) -> str { d.word("machine.install.on.${k.what}") }
+
+fn Desk.install_disk(d: Desk, token: str) -> Option<Disk> {
+    for k in d.machine.setup.disks { if k.token == token { return .Some(k.clone()) } }
+    .None
+}
+
+/// "install heme": the panel opens and the body looks. Only for who is at the computer, since what follows erases a disk.
+fn Desk.install_open(mut d: Desk) {
+    if d.remote || d.glass.meaning_done {
+        d.glass.answer = [Line { text: d.word("machine.here"), tone: 0 }]
+        return
+    }
+    if d.machine.setup.able != 2 {
+        d.glass.answer = [Line { text: d.word("machine.install.not"), tone: 0 }]
+        return
+    }
+    d.go(0)
+    d.over = .Machine
+    d.machine.view = .Install
+    d.machine.pressed = false
+    d.machine.pick = 0
+    if d.machine.setup.state == "writing" { return }
+    d.install_look()
+}
+
+fn Desk.install_look(mut d: Desk) {
+    d.machine.setup.state = "looking"
+    d.machine.setup.since = d.now
+    d.machine.setup.note = ""
+    d.machine.pick = 0
+    d.machine_do("install look")
+}
+
+/// What the body says, in lines that start with "install":
+///
+///     install able 0|1                  whether this computer can install at all (a PC, from its stick)
+///     install list                      the disks follow, one in a line:
+///     d TOKEN BYTES SECTOR FLAGS WHAT JUDGED MAKERHEX MODELHEX
+///     install step N                    writing, step N of 5
+///     install done | install failed WHY
+pub fn Desk.install_told(mut d: Desk, text: str) {
+    if text.len() > 16384 || !d.is_machine() { return }
+    let disks: Vec<Disk> = []
+    let listed = false
+    for l in text.split("\n") {
+        let w = l.trim().split(" ")
+        if w.len() == 9 && w[0] == "d" && listed && disks.len() < 24 && w[1].len() < 100 {
+            let bytes = std.num.parse_u64(w[2]) ?? 0
+            disks.push(Disk { token: w[1].clone(), bytes, sector: std.num.parse_u64(w[3]) ?? 0, flags: w[4].clone(), what: if in_list("empty files heme linux mac windows unknown", w[5]) { w[5].clone() } else { "unknown" }, judged: smaller(std.num.parse_u64(w[6]) ?? 6, 6), maker: w[7].clone(), model: w[8].clone() })
+            continue
+        }
+        if w.len() < 2 || w[0] != "install" { continue }
+        match w[1] {
+            "able" => { d.machine.setup.able = if w.len() > 2 && w[2] == "1" { 2 } else { 1 } }
+            "list" => { listed = true }
+            "step" => {
+                let n = smaller(std.num.parse_u64(if w.len() > 2 { w[2] } else { "1" }) ?? 1, 5)
+                // A kernel that started again while the body writes: the panel comes back, with what it knows.
+                if d.machine.setup.state != "writing" {
+                    d.machine.setup.state = "writing"
+                    d.over = .Machine
+                    d.machine.view = .Install
+                }
+                d.machine.setup.step = larger(n, 1)
+                d.machine.setup.since = d.now
+            }
+            "done" => { d.install_end("done", "") }
+            "failed" => { d.install_end("failed", if w.len() > 2 { w[2] } else { "write" }) }
+            _ => {}
+        }
+    }
+    if listed && d.machine.setup.state == "looking" {
+        // The ones that can take Heme first, in the order the body found them.
+        let fit: Vec<Disk> = []
+        let rest: Vec<Disk> = []
+        for k in disks { if install_unfit(k) == "" { fit.push(k.clone()) } else { rest.push(k.clone()) } }
+        for k in rest { fit.push(k.clone()) }
+        d.machine.setup.disks = move fit
+        d.machine.setup.state = "list"
+        d.machine.pick = 0
+    }
+    d.stale = true
+}
+
+fn Desk.install_end(mut d: Desk, how: str, why: str) {
+    let was = d.machine.setup.state.clone()
+    if was == how && d.machine.setup.why == why { return }
+    // Only the end of what this kernel saw being written: the body tells a kernel that started again the step first.
+    if was != "writing" { return }
+    d.machine.setup.state = how.clone()
+    d.machine.setup.why = if in_list("busy changed gone write room check start files hand", why) { why.clone() } else if how == "failed" { "write" } else { "" }
+    d.machine.setup.since = d.now
+    d.machine.pick = 0
+    d.over = .Machine
+    d.machine.view = .Install
+}
+
+/// What the panel says above its rows.
+fn Desk.install_lines(d: Desk) -> Vec<Line> {
+    let s = d.machine.setup
+    let name = if s.name != "" { s.name.clone() } else { d.label("the disk") }
+    let out: Vec<Line> = []
+    match s.state {
+        "looking" => out.push(Line { text: d.word("machine.install.looking"), tone: 0 })
+        "list" => {
+            let fit = false
+            let other = false
+            for k in s.disks {
+                if install_unfit(k) == "" { fit = true }
+                if install_system(k) { other = true }
+            }
+            out.push(Line { text: d.word(if fit { "machine.install.choose" } else { "machine.install.none" }), tone: 0 })
+            if other { out.push(Line { text: d.word("machine.install.beside"), tone: 3 }) }
+        }
+        "sure" => {
+            out.push(Line { text: d.word_with("machine.install.sure", "name", name), tone: 0 })
+            out.push(Line { text: s.lost.clone(), tone: if s.yeses > 1 { 6 } else { 1 } })
+            out.push(Line { text: d.word("machine.install.kept"), tone: 1 })
+        }
+        "surer" => {
+            out.push(Line { text: d.word("machine.install.surer"), tone: 6 })
+            out.push(Line { text: s.lost.clone(), tone: 6 })
+        }
+        "writing" => {
+            out.push(Line { text: d.word_with("machine.install.writing", "name", name), tone: 0 })
+            out.push(Line { text: d.word_with("machine.install.step", "n", "${s.step}").replace("{what}", d.word("machine.install.step.${s.step}")), tone: 3 })
+        }
+        "done" => out.push(Line { text: d.word_with("machine.install.done", "name", name), tone: 0 })
+        "failed" => {
+            out.push(Line { text: d.word("machine.install.failed.${s.why}"), tone: 6 })
+            out.push(Line { text: d.word("machine.install.failed.after"), tone: 1 })
+        }
+        _ => {}
+    }
+    if s.note != "" { out.push(Line { text: s.note.clone(), tone: 5 }) }
+    out
+}
+
+/// What can be chosen now, in the order it stands. Where a yes erases a disk, "go back" stands first and is chosen.
+fn Desk.install_list(d: Desk) -> Vec<MachineRow> {
+    let s = d.machine.setup
+    let out: Vec<MachineRow> = []
+    match s.state {
+        "list" => {
+            for k in s.disks {
+                let why = install_unfit(k)
+                let hint = if why == "" { d.install_on(k) } else { d.word("machine.install.not.$why") }
+                let name = d.install_name(k)
+                out.push(MachineRow { what: "disk:${k.token}", label: name.clone(), hint: hint.clone(), read: "$name, $hint" })
+            }
+            out.push(MachineRow { what: "look", label: d.label("look again"), hint: "", read: "" })
+        }
+        "sure" | "surer" => {
+            out.push(MachineRow { what: "back", label: d.label("no, go back"), hint: "", read: "" })
+            let yes = d.word_with(if s.state == "sure" { "machine.install.yes" } else { "machine.install.yes.sure" }, "name", s.name)
+            out.push(MachineRow { what: "yes", label: yes, hint: "", read: "" })
+            return out
+        }
+        "writing" => return out
+        "done" => out.push(MachineRow { what: "off", label: d.label("turn off"), hint: "", read: "" })
+        "failed" => out.push(MachineRow { what: "look", label: d.label("look again"), hint: "", read: "" })
+        _ => {}
+    }
+    out.push(MachineRow { what: "close", label: d.label("close"), hint: "", read: "" })
+    out
+}
+
+/// Does what a row stands for. Called only for keys, clicks and touches of this computer (`machine_choose`).
+fn Desk.install_choose(mut d: Desk, what: str) {
+    if d.remote || d.glass.meaning_done { return }
+    d.machine.setup.note = ""
+    if what == "close" {
+        d.over = .None
+        return
+    }
+    if what == "look" { d.install_look() }
+    else if what == "back" {
+        d.machine.setup.state = "list"
+        d.machine.setup.chosen = ""
+        d.machine.pick = 0
+    }
+    else if what == "off" { d.turn_off() }
+    else if what == "yes" {
+        // A key held down or a tap that bounced is no yes: each question waits a moment for its answer.
+        if d.now < d.machine.setup.since + 700 { return }
+        let .Some(k) = d.install_disk(d.machine.setup.chosen) else {
+            d.install_look()
+            return
+        }
+        if d.machine.setup.state == "sure" && install_yeses(k) > 1 {
+            d.machine.setup.state = "surer"
+            d.machine.setup.since = d.now
+            d.machine.pick = 0
+            return
+        }
+        if install_unfit(k) != "" { return }
+        d.machine.setup.state = "writing"
+        d.machine.setup.step = 1
+        d.machine.setup.since = d.now
+        d.machine_do("install go ${k.token}")
+    }
+    else if what.starts_with("disk:") {
+        let token = what[5..what.len()].clone()
+        let .Some(k) = d.install_disk(token) else { return }
+        let why = install_unfit(k)
+        if why != "" {
+            d.machine.setup.note = d.word("machine.install.why.$why")
+            return
+        }
+        d.machine.setup.chosen = token
+        d.machine.setup.name = d.install_name(k)
+        d.machine.setup.lost = d.word("machine.install.lost.${k.what}")
+        d.machine.setup.yeses = install_yeses(k)
+        d.machine.setup.state = "sure"
+        d.machine.setup.since = d.now
+        d.machine.pick = 0
+    }
+}
+
+/// Esc goes one question back; while the disk is written it does nothing, since nothing should stop halfway.
+fn Desk.install_escape(mut d: Desk) {
+    let s = d.machine.setup.state.clone()
+    if s == "writing" { return }
+    if s == "sure" || s == "surer" { d.install_choose("back") } else { d.over = .None }
+}
+
+/// Whether the computer is being written now: it is not switched off or put to sleep by words meanwhile.
+fn Desk.install_busy(d: Desk) -> bool { d.machine.setup.state == "writing" }
+
+fn Desk.install_tick(mut d: Desk) {
+    if d.machine.setup.state == "looking" && d.now > d.machine.setup.since + 20_000 {
+        d.machine.setup.state = "list"
+        d.stale = true
+    }
+}
+
+/// The sentence as `answer_said` leaves it, which drops the name Heme too.
+fn install_said(said: str) -> bool {
+    for p in tongue_fold(MACHINE_INSTALL).split("|") { if comfort_said(p) == said { return true } }
+    false
+}

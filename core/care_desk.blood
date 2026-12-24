@@ -1,0 +1,808 @@
+/// What both people see and do with a care thing (care.blood): the sentences and the cards, what the device of the
+/// person it is about writes, what the other side can honestly say, a quiet notice, "I'm fine" and "I saw it", and
+/// stopping. Only the person it is about can start it, at their own device; either can end it, and the person it
+/// is about ends it without the other side being told by whom or that it was on purpose. docs/CARE.md says why.
+namespace heme
+
+/// Never in what a model is told, also a model on this device: what was agreed, and the state of a care widget, which on
+/// the other side's device is somebody else's health.
+pub fn care_private(files: Vec<File>, path: str) -> bool { path.starts_with(CARE_AGREED) || care_state_file(files, path) }
+
+/// The state of a care widget: never in the card's sealed copy either. The device of the person it is about writes it
+/// anew from their own things, and the other side gets it again from the room.
+pub fn care_state_file(files: Vec<File>, path: str) -> bool {
+    if !path.starts_with("state/") { return false }
+    if find_file(files, "widgets/${path[6..path.len()]}") is .Some(k) { care_is(files[k].text) } else { false }
+}
+
+/// What a person agreed to, beside each care widget: a file of their own circle, never of the shared room.
+const CARE_AGREED: str = "care/"
+/// How long the other side's silence may last before the view says plainly what silence can mean.
+const CARE_QUIET_DAYS: u64 = 2
+/// How long this device must have been awake and connected before it may give a notice: just woken, it hasn't heard yet
+/// what came in while it slept, and would call that silence.
+const CARE_SETTLE: u64 = 600_000
+
+/// A quiet notice for the body, shown once like a message and never as an alarm.
+pub struct CareNote { id: str, at: u64, words: str }
+
+pub struct Care {
+    /// The store's count, the minute and the last use when the care things were last looked at, and when.
+    mark: u64, minute: u64, used: u64, looked: u64
+    /// When each device of the other side was last heard in the room, by this device's clock: (share id, device, ms).
+    heard: Vec<(str, str, u64)>
+    /// Notices given today, each once: "share-id day thing slot".
+    told: Vec<str>
+    news: Vec<CareNote>, fresh: bool
+    /// The first use of Heme on a day, as that day and a minute: the sign that somebody living alone is up.
+    up_day: u64, up_min: i64
+    /// Since when this device has been awake and connected without a break, by its own clock.
+    since: u64
+}
+
+pub fn Care.new() -> Care { Care { mark: 0, minute: 0, used: 0, looked: 0, heard: [], told: [], news: [], fresh: false, up_day: 0, up_min: -1, since: 0 } }
+
+// Which care things there are
+
+pub fn Desk.care_of(d: Desk, name: str) -> bool { if file_at(d.store.files, "widgets/$name") is .Some(f) { care_is(f.text) && !is_copy(name) } else { false } }
+
+fn Desk.care_names(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in d.store.files { if f.path.starts_with("widgets/") && !is_copy(f.path) && care_is(f.text) { out.push(f.path[8..f.path.len()].clone()) } }
+    out
+}
+
+/// What kind of thing a widget is for this: medicine, a routine, or "".
+pub fn Desk.care_kind_of(d: Desk, widget: str) -> str {
+    let src = d.source_of(widget)
+    if src == "" || care_is(src) || letters_is(src) { return "" }
+    if src.contains("\non rang(ring)") && src.contains("took") { return "medicine" }
+    if src.contains(ROUTINE_MARK) { return "routine" }
+    ""
+}
+
+fn Desk.care_agreed(d: Desk, name: str) -> Vec<CareAgreed> {
+    if file_at(d.store.files, "$CARE_AGREED$name") is .Some(f) { care_agreed_read(f.text) } else { [] }
+}
+
+fn Desk.care_state(d: Desk, name: str) -> CareState { care_read(d.share_state(name)) }
+
+/// The other person in a sentence.
+fn Desk.care_who_of(d: Desk, i: u64) -> str { d.share_whom(d.shares.all[i].with_) }
+
+/// A care widget's name for the screen: who looks, or whom one looks at.
+pub fn Desk.care_title(d: Desk, name: str) -> str {
+    if !d.care_of(name) { return "" }
+    let .Some(i) = d.shares.of(name) else { return d.word("care.title.none") }
+    if d.shares.all[i].owner { d.word_with("care.title.mine", "name", d.care_who_of(i)) } else { d.care_who_of(i) }
+}
+
+// The device of the person it is about writes what was agreed, and nothing else
+
+/// Today on this device: the day since 1970, the minute, and the day the medicine widget counts with.
+fn Desk.care_today(d: Desk) -> (u64, i64, i64) {
+    let (day, minute) = care_wall(d.env().utc, d.zone)
+    let t = w_date(w_seconds(d.env().utc), d.zone)
+    (day, minute, care_med_day(t.year, t.month, t.day))
+}
+
+/// The things as they are now, from the person's own widgets.
+fn Desk.care_build(d: Desk, name: str) -> Vec<CareThing> {
+    let (day, _, med) = d.care_today()
+    let out: Vec<CareThing> = []
+    for a in d.care_agreed(name) {
+        let slots: Vec<CareSlot> = []
+        if a.kind == "medicine" { slots = care_from_medicine(d.share_state(a.widget), a.names, med) }
+        else if a.kind == "routine" { slots = care_from_routine(d.share_state(a.widget), day) }
+        else if a.kind == "up" { slots = care_one_slot(a.due)
+            slots[0].at = if d.care.up_day == day { d.care.up_min } else { -1 } }
+        if a.kind != "up" && !d.has_widget(a.widget) { continue }
+        if slots.len() == 0 { continue }
+        out.push(CareThing { name: a.name.clone(), kind: a.kind.clone(), slots: move slots, nudge: a.nudge })
+    }
+    out
+}
+
+/// Runs an `on` block of a care widget as a press would.
+fn Desk.care_give(mut d: Desk, name: str, event: str, args: Vec<WVal>) -> bool {
+    d.sync()
+    let .Some(i) = d.live_at(name) else { return false }
+    let out: Vec<Want> = []
+    if !d.glass.live[i].w.happen(event, args, d.env(), d.store.files, d.glass.plugins, mut out) { return false }
+    d.after_event(name, i, move out)
+    true
+}
+
+/// Writes the state when what it says changed, a day began, or a time passed unticked an hour ago and the state
+/// doesn't know yet that this device was there to see it. Never more: each write stays in the ledger.
+fn Desk.care_write(mut d: Desk, name: str, force: bool) {
+    let things = d.care_build(name)
+    let st = d.care_state(name)
+    let (day, minute) = care_wall(d.env().utc, d.zone)
+    let changed = force || st.day != day || st.zone != d.zone || !care_same(things, st.things)
+    if !changed {
+        // The last word was before a time that has now passed unticked: one word, so that "not ticked yet, as of"
+        // can be said at all. One for each such time, not one every few minutes.
+        let (sday, smin) = care_wall(st.spoke * 1000, d.zone)
+        for t in things { for s in t.slots {
+            if s.due < 0 || s.at >= 0 { continue }
+            let mark = s.due + CARE_NUDGE_AFTER
+            if minute >= mark && (sday < day || smin < mark) { changed = true }
+        } }
+    }
+    if !changed { return }
+    let _ = d.care_give(name, "put", [care_things_value(things), .Num(d.zone * W_ONE), .Num(day.to_i64() * W_ONE), .Num((d.env().utc / 1000).to_i64() * W_ONE)])
+}
+
+// The other side: when that device was last heard, and what can honestly be said
+
+fn Desk.care_heard_at(d: Desk, id: str) -> u64 {
+    let best: u64 = 0
+    for (x, _, at) in d.care.heard { if x == id && at > best { best = at } }
+    best
+}
+
+/// Notes which devices of the other side are in the room now. Only once this device holds what they hold: until then
+/// what it shows may be older than that moment.
+fn Desk.care_listen(mut d: Desk, i: u64) {
+    let s = d.shares.all[i]
+    if !s.agrees() { return }
+    let utc = d.env().utc
+    for m in s.link.mates {
+        if !m.here || m.sure && s.own.contains(link_id(m.dev)) { continue }
+        let dev = share_plain(s.link.shown_as(m.dev, m.name), 24)
+        let at = less(utc, less(d.now, m.heard))
+        let found = false
+        for k in 0..d.care.heard.len() { if d.care.heard[k].0 == s.id && d.care.heard[k].1 == dev {
+            found = true
+            if at > d.care.heard[k].2 { d.care.heard[k].2 = at }
+        } }
+        if !found && d.care.heard.len() < 64 { d.care.heard.push((s.id.clone(), dev, at)) }
+    }
+}
+
+/// A moment by the clock of the person it is about: "8:12", "yesterday 20:15", "Monday 20:15", "3 May 20:15".
+fn Desk.care_when(d: Desk, at: u64, zone: i64) -> str {
+    let (day, minute) = care_wall(at, zone)
+    let (today, _) = care_wall(d.env().utc, zone)
+    let time = care_clock(minute, d.settle.comfort.clock == 12)
+    if day == today { return time }
+    if day + 1 == today { return "${d.settle_word("ring.yesterday")} $time" }
+    if day + 7 > today { return "${d.settle_word("ring.day.${(day + 4) % 7}")} $time" }
+    let t = w_date(w_seconds(at), zone)
+    if moving_is_arabic(d.settle_tongue()) { "${t.day}/${t.month} $time" } else { "${t.day} ${ask_month_name(t.month.to_u64())} $time" }
+}
+
+fn Desk.care_slot_name(d: Desk, t: CareThing, s: CareSlot, many: bool) -> str {
+    if s.label != "" { return "${t.name}, ${s.label}" }
+    if many && s.due >= 0 { return "${t.name} ${care_clock(s.due, d.settle.comfort.clock == 12)}" }
+    t.name.clone()
+}
+
+/// Widget lines, one a sentence: a line of the widget language wraps to two rows at most, and a sentence cut short
+/// could hide what matters, such as "it says nothing about".
+fn care_line(mut out: str, how: str, words: str) {
+    let parts = words.split(". ")
+    for k in 0..parts.len() {
+        let one = if k + 1 < parts.len() { "${parts[k]}." } else { parts[k].clone() }
+        if one.trim() != "" { out.push("  $how ${care_quoted(one)}\n") }
+    }
+}
+
+/// What the other person sees, in their own words, as the lines of a widget's `show`.
+fn Desk.care_watch_view(d: Desk, i: u64, st: CareState) -> str {
+    let s = d.shares.all[i]
+    let who = d.care_who_of(i)
+    let utc = d.env().utc
+    let now_ = utc
+    let current = st.day == care_wall(now_, st.zone).0
+    let heard = if current { d.care_heard_at(s.id) } else { 0 }
+    let news = care_news(st, heard, now_)
+    let twelve = d.settle.comfort.clock == 12
+    let out = ""
+    let tiny = d.tiny()
+    if st.things.len() == 0 && st.spoke == 0 {
+        care_line(mut out, "dim", d.word_with("care.nothing", "name", who))
+    }
+    let first = if st.things.len() > 0 { st.things[0].name.clone() } else { d.word("care.name.thing") }
+    for t in st.things {
+        let many = t.slots.len() > 1
+        for sl in t.slots {
+            let what = d.care_slot_name(t, sl, many)
+            let due = if sl.due >= 0 { care_clock(sl.due, twelve) } else { "" }
+            match care_seen(st, sl, now_, news) {
+                .Ticked => care_line(mut out, "good", d.word("care.ticked").replace("{thing}", what).replace("{time}", care_clock(sl.at, twelve)))
+                .Done => care_line(mut out, "good", d.word("care.done").replace("{thing}", what))
+                .Later => care_line(mut out, "dim", d.word("care.later").replace("{thing}", what).replace("{time}", due))
+                .NotYet => care_line(mut out, "text", d.word(if due == "" { "care.notyet.free" } else { "care.notyet" }).replace("{thing}", what).replace("{due}", due).replace("{time}", d.care_when(news, st.zone)))
+                .Unknown => care_line(mut out, "dim", d.word(if due == "" { "care.unknown.free" } else { "care.unknown" }).replace("{thing}", what).replace("{due}", due).replace("{time}", d.care_when(news, st.zone)))
+            }
+        }
+    }
+    let unknown = false
+    for t in st.things { for sl in t.slots { if care_seen(st, sl, now_, news) is .Unknown { unknown = true } } }
+    if news > 0 {
+        let silent = less(now_, news)
+        if silent >= CARE_QUIET_DAYS * 86_400_000 { care_line(mut out, "text", d.word("care.quiet").replace("{name}", who).replace("{n}", "${silent / 86_400_000}").replace("{thing}", first)) }
+        else {
+            if !tiny || silent > 3_600_000 { care_line(mut out, "dim", d.word("care.last").replace("{name}", who).replace("{time}", d.care_when(news, st.zone))) }
+            if unknown && !tiny { care_line(mut out, "dim", d.word("care.silent").replace("{thing}", first)) }
+        }
+    }
+    // One of two devices of the same person away: a tick made there isn't here yet.
+    let theirs: Vec<(str, bool)> = []
+    for (dev, mine, here) in s.who() { if !mine { theirs.push((share_plain(dev, 24), here)) } }
+    if theirs.len() > 1 && !tiny {
+        for (dev, here) in theirs { if !here {
+            let at: u64 = 0
+            for (x, y, a) in d.care.heard { if x == s.id && y == dev { at = a } }
+            if at > 0 { care_line(mut out, "dim", d.word("care.device").replace("{device}", dev).replace("{time}", d.care_when(at, st.zone))) }
+        } }
+    }
+    if !tiny {
+        let mine_zone = d.zone
+        if st.zone != mine_zone && st.spoke > 0 { care_line(mut out, "dim", d.word("care.zone").replace("{name}", who).replace("{time}", care_clock(care_wall(now_, st.zone).1, twelve))) }
+        let skew = care_skew(st, now_)
+        if skew > 0 { care_line(mut out, "warn", d.word("care.clock").replace("{name}", who).replace("{n}", "$skew")) }
+    }
+    if st.fine > 0 && st.fine * 1000 + 86_400_000 > now_ { care_line(mut out, "good", d.word("care.fine.said").replace("{name}", who).replace("{time}", d.care_when(st.fine * 1000, st.zone))) }
+    let mark = std.num.max(st.saw, st.heart)
+    if mark > 0 && mark * 1000 + 86_400_000 > now_ && !tiny { care_line(mut out, "dim", d.word("care.saw.you").replace("{time}", d.care_when(mark * 1000, d.zone))) }
+    out.push("  row\n    button ${care_quoted(d.label("I saw it"))} -> saw\n    button \"♥\" -> heart\n    button ${care_quoted(d.label("stop"))} -> stop\n")
+    out
+}
+
+/// What the person it is about sees: who sees what, exactly, and the way to stop it.
+fn Desk.care_mine_view(d: Desk, i: u64, name: str, st: CareState) -> str {
+    let who = d.care_who_of(i)
+    let twelve = d.settle.comfort.clock == 12
+    let tiny = d.tiny()
+    let out = ""
+    let agreed = d.care_agreed(name)
+    if d.shares.all[i].phase == 2 {
+        care_line(mut out, "text", d.word_with("care.mine.ended", "name", who))
+        out.push("  button ${care_quoted(d.label("remove"))} -> stop\n")
+        return out
+    }
+    care_line(mut out, "text", d.word_with("care.mine.sees", "name", who))
+    let names = false
+    let nudge = false
+    // What this device sends, from what was agreed: never what the shared state says, which the other side can write.
+    let sent = d.care_build(name)
+    for t in sent {
+        let times: Vec<str> = []
+        for s in t.slots { if s.due >= 0 { times.push(if s.label != "" { "${s.label} ${care_clock(s.due, twelve)}" } else { care_clock(s.due, twelve) }) } }
+        care_line(mut out, "text", if times.len() == 0 { "· ${t.name}" } else { "· ${t.name}: ${std.text.join(times, ", ")}" })
+        if t.kind == "medicine" && t.slots.len() > 0 && t.slots[0].label != "" { names = true }
+        if t.nudge { nudge = true }
+    }
+    if sent.len() == 0 && agreed.len() > 0 { care_line(mut out, "dim", d.word("care.mine.nothing.yet")) }
+    if !tiny {
+        care_line(mut out, "dim", d.word(if names { "care.mine.names" } else { "care.mine.nonames" }))
+        if nudge { care_line(mut out, "dim", d.word_with("care.mine.nudge", "name", who)) }
+        let came = false
+        for (_, mine, _) in d.shares.all[i].who() { if !mine { came = true } }
+        if !came { care_line(mut out, "dim", d.word_with("care.mine.waits", "name", who)) }
+    }
+    let mark = std.num.max(st.saw, st.heart)
+    if mark > 0 && mark * 1000 + 86_400_000 > d.env().utc { care_line(mut out, "good", d.word(if st.heart >= st.saw { "care.mine.heart" } else { "care.mine.saw" }).replace("{name}", who).replace("{time}", d.ring_when(mark * 1000))) }
+    if st.fine > 0 && st.fine * 1000 + 86_400_000 > d.env().utc && !tiny { care_line(mut out, "dim", d.word("care.mine.fine").replace("{time}", d.ring_when(st.fine * 1000))) }
+    out.push("  row\n    button ${care_quoted(d.label("I'm fine"))} -> fine\n    button ${care_quoted(d.label("stop"))} -> stop\n")
+    out
+}
+
+/// Puts the view in place of the widget's own `show`: the same keeps and events, so pressing and keeping work as
+/// ever, only the words are worked out here. The file stays as it was; nothing of this is written anywhere.
+fn Desk.care_show(mut d: Desk, name: str) {
+    let .Some(k) = d.live_at(name) else { return }
+    let show = ""
+    if d.shares.of(name) is .Some(i) {
+        let st = d.care_read_live(k)
+        show = if d.shares.all[i].owner { d.care_mine_view(i, name, st) } else { d.care_watch_view(i, st) }
+    } else {
+        for i in 0..d.shares.all.len() { if d.shares.all[i].name == name && d.shares.all[i].phase == 2 && d.shares.all[i].owner {
+            show = d.care_mine_view(i, name, d.care_read_live(k))
+        } }
+        if show == "" {
+            care_line(mut show, "dim", d.word("care.title.none"))
+            show.push("  button ${care_quoted(d.label("remove"))} -> stop\n")
+        }
+    }
+    let src = renamed(care_source(show), false, name)
+    if d.glass.live[k].w.source == src { return }
+    let (w, _, _) = read_widget(name, src, false)
+    let .Some(g) = move w else { return }
+    let kept = d.glass.live[k].w.state()
+    g.set_state(kept)
+    d.glass.live[k].w = move g
+    d.glass.live[k].fresh = false
+    d.stale = true
+}
+
+fn Desk.care_read_live(d: Desk, k: u64) -> CareState { care_read(d.glass.live[k].w.state()) }
+
+// Notices
+
+/// One quiet notice for each time that wasn't ticked an hour after it, when that was agreed to. Its words on a
+/// screen that may be locked say nothing about health; the rest is in Heme.
+fn Desk.care_nudges(mut d: Desk, i: u64) {
+    let s = d.shares.all[i]
+    let name = s.name.clone()
+    if d.now < d.care.since + CARE_SETTLE { return }
+    let .Some(k) = d.live_at(name) else { return }
+    let st = d.care_read_live(k)
+    let utc = d.env().utc
+    let current = st.day == care_wall(utc, st.zone).0
+    let news = care_news(st, if current { d.care_heard_at(s.id) } else { 0 }, utc)
+    let (day, _) = care_wall(utc, st.zone)
+    let who = d.care_who_of(i)
+    for ti in 0..st.things.len() {
+        let t = st.things[ti]
+        for si in 0..t.slots.len() {
+            let how = care_nudge(st, t, t.slots[si], utc, news)
+            if how == 0 { continue }
+            let key = "${s.id} $day $ti $si"
+            if d.care.told.contains(key) { continue }
+            if d.care.told.len() >= 64 { d.care.told.drop_front(1) }
+            d.care.told.push(key.clone())
+            let what = d.care_slot_name(t, t.slots[si], t.slots.len() > 1)
+            let due = care_clock(t.slots[si].due, d.settle.comfort.clock == 12)
+            let words = if how == 1 { d.word("care.nudge.known").replace("{name}", who).replace("{thing}", what).replace("{due}", due) }
+                else { d.word("care.nudge.silent").replace("{name}", who).replace("{thing}", what).replace("{due}", due).replace("{time}", d.care_when(news, st.zone)) }
+            d.toast = words
+            d.toast_until = d.now + 10_000
+            d.stale = true
+            if d.care.news.len() >= 8 { d.care.news.drop_front(1) }
+            d.care.news.push(CareNote { id: hex(std.crypto.sha256(std.bytes.of_str(key).view_of()), 6), at: utc, words: d.word_with(if how == 1 { "care.nudge.closed" } else { "care.nudge.closed.silent" }, "name", who) })
+            d.care.fresh = true
+            d.ring.news = true
+            d.log_note(.Info, "care", "a notice", [])
+        }
+    }
+}
+
+/// For the body, after what rings: a quiet line for each notice, keyed as a message so that every body shows it once
+/// and never as an alarm.
+pub fn Desk.care_rings(mut d: Desk) -> str {
+    d.care.fresh = false
+    let out = ""
+    for x in d.care.news { if x.at + 6 * 3_600_000 > d.env().utc { out.push("letter-care${x.id}\t${x.at}\t0\t${letters_clean(x.words, 200).replace("\t", " ")}\n") } }
+    out
+}
+
+// Every tick
+
+pub fn Desk.care_tick(mut d: Desk) {
+    if !d.loaded || d.shares.all.len() == 0 && d.care.news.len() == 0 { return }
+    let sum = d.store.count() + d.shares.version()
+    let minute = d.time() / 60_000
+    let used = d.used_at
+    if sum == d.care.mark && minute == d.care.minute && used == d.care.used && d.now < d.care.looked + 2000 { return }
+    // Asleep or cut off: what is heard from now on is news again only after a while.
+    if !d.shares.up || d.care.looked == 0 || d.now > d.care.looked + 120_000 { d.care.since = d.now }
+    d.care.mark = sum
+    d.care.minute = minute
+    d.care.looked = d.now
+    // Heme was touched today: the first touch is the sign of being up.
+    if used != d.care.used && used != 0 {
+        let (day, m) = care_wall(d.env().utc, d.zone)
+        if d.care.up_day != day {
+            d.care.up_day = day
+            d.care.up_min = m
+        }
+    }
+    d.care.used = used
+    for name in d.care_names() {
+        let .Some(i) = d.shares.of(name) else {
+            d.care_show(name)
+            continue
+        }
+        if d.shares.all[i].owner {
+            if d.care.up_day == 0 { d.care_up_from(name) }
+            d.care_write(name, false)
+        } else {
+            d.care_listen(i)
+            d.care_nudges(i)
+        }
+        d.care_show(name)
+    }
+    if d.care.news.len() > 0 && d.care.news[0].at + 6 * 3_600_000 < d.env().utc {
+        d.care.news.drop_front(1)
+        d.ring.news = true
+    }
+}
+
+/// After a restart, the first use of today as the state still says it.
+fn Desk.care_up_from(mut d: Desk, name: str) {
+    let st = d.care_state(name)
+    let (day, _) = care_wall(d.env().utc, d.zone)
+    if st.day != day { return }
+    for t in st.things { if t.kind == "up" && t.slots.len() > 0 && t.slots[0].at >= 0 {
+        d.care.up_day = day
+        d.care.up_min = t.slots[0].at
+    } }
+}
+
+/// What a care widget's buttons ask: kept here, never as words on the screen.
+pub fn Desk.care_told(mut d: Desk, name: str, text: str, person: bool) -> bool {
+    if !text.starts_with("care ") || !d.care_of(name) { return false }
+    if !person { return true }
+    let .Some(i) = d.shares.of(name) else {
+        if text == "care stop" { d.care_remove(name) }
+        return true
+    }
+    let who = d.care_who_of(i)
+    if text == "care stop" {
+        if d.shares.all[i].owner { d.care_stop(name) } else { d.care_look_stop_ask(name) }
+    }
+    else if text == "care fine" { d.say(d.word_with("care.fine.sent", "name", who)) }
+    else if text == "care saw" || text == "care heart" { d.say(d.word_with("care.saw.sent", "name", who)) }
+    d.care.mark = 0
+    true
+}
+
+// Starting it: only the person it is about, at their own device
+
+/// The agreed things from the words of a sentence: "tablets", "my walk", or being up. Empty when nothing fits.
+fn Desk.care_things_of(d: Desk, words: str, up: bool) -> Vec<CareAgreed> {
+    let out: Vec<CareAgreed> = []
+    if up { out.push(CareAgreed { kind: "up", widget: "-", name: d.word("care.name.up"), names: false, nudge: false, due: 600 }) }
+    if words.trim() == "" { return out }
+    let named = d.plain_thing(words)
+    let kind = if named != "" { d.care_kind_of(named) } else { "" }
+    if kind == "" {
+        // "Tablets" or "my medicine" mean the medicine widget, whatever it is called.
+        let row = said_row("care.what.medicine")
+        let is_med = false
+        for w in said_words(words) { if said_listed(row, w) { is_med = true } }
+        if is_med { for n in d.widget_names() { if named == "" && d.care_kind_of(n) == "medicine" { named = n.clone() } } }
+        kind = if named != "" { d.care_kind_of(named) } else { "" }
+    }
+    if kind == "" { return out }
+    let label = if kind == "medicine" { d.word("care.name.medicine") } else { ask_capital(share_thing(d.shown_name(named))) }
+    out.push(CareAgreed { kind, widget: named, name: label, names: false, nudge: false, due: -1 })
+    out
+}
+
+fn Desk.widget_names(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in d.store.files { if f.path.starts_with("widgets/") && !is_copy(f.path) { out.push(f.path[8..f.path.len()].clone()) } }
+    out
+}
+
+/// What the other person would see, in words for the card: "Tablets at 8:00 and 20:00".
+fn Desk.care_says(d: Desk, a: Vec<CareAgreed>) -> str {
+    let parts: Vec<str> = []
+    let twelve = d.settle.comfort.clock == 12
+    let (day, _, med) = d.care_today()
+    for x in a {
+        let times: Vec<str> = []
+        let slots = if x.kind == "medicine" { care_from_medicine(d.share_state(x.widget), false, med) } else if x.kind == "routine" { care_from_routine(d.share_state(x.widget), day) } else { care_one_slot(x.due) }
+        for s in slots { if s.due >= 0 { times.push(care_clock(s.due, twelve)) } }
+        parts.push(if times.len() == 0 { x.name.clone() } else { d.word("care.card.at").replace("{thing}", x.name).replace("{times}", std.text.join(times, ", ")) })
+    }
+    std.text.join(parts, "; ")
+}
+
+/// "Sara may see that I took my tablets": a card that says exactly what Sara will see and what not.
+pub fn Desk.care_offer(mut d: Desk, who: str, words: str, up: bool) {
+    let them = share_plain(who, 40)
+    if them == "" { return }
+    let things = d.care_things_of(words, up)
+    if things.len() == 0 {
+        d.care_answer(d.word_with("care.what.none", "name", them), 1)
+        return
+    }
+    if d.seed.len() == 0 || !d.link.in_circle() && d.hub == "" {
+        d.care_answer(d.word("share.place"), 1)
+        return
+    }
+    // What the other side calls this person, asked once as for any shared thing; the answer comes back here by share_ask.
+    if share_plain(d.settle.comfort.name, 40) == "" && !d.shares.unnamed && things[0].kind != "up" {
+        d.share_name_ask(things[0].widget, them)
+        return
+    }
+    // Already: one thing more for the same person goes into what they see.
+    for n in d.care_names() { if d.shares.of(n) is .Some(i) { if d.shares.all[i].owner && tongue_fold(d.shares.all[i].with_) == tongue_fold(them) {
+        let had = d.care_agreed(n)
+        let all = had.clone()
+        for x in things { let dup = false
+            for h in had { if h.kind == x.kind && h.widget == x.widget { dup = true } }
+            if !dup { all.push(x.clone()) }
+        }
+        if all.len() == had.len() {
+            d.care_answer(d.word_with("care.already", "name", them).replace("{thing}", d.care_says(had)), 0)
+            return
+        }
+        things = all
+    } } }
+    let says = d.care_says(things)
+    let via = d.letters_with(them)
+    let rows: Vec<Line> = [
+        Line { text: d.word_with("care.card.sees", "name", them).replace("{what}", says), tone: 0 }
+        Line { text: d.word_with("care.card.spoke", "name", them), tone: 0 }
+        Line { text: d.word("care.card.not"), tone: 1 }
+        Line { text: d.word_with("care.card.stop", "name", them), tone: 1 }
+        Line { text: d.word("care.card.medical"), tone: 6 }
+        Line { text: d.word_with(if via != "" { "care.card.letter" } else { "care.card.link" }, "name", them), tone: 1 }
+    ]
+    if d.tiny() { rows = [Line { text: d.word_with("care.card.tiny", "name", them).replace("{what}", says), tone: 0 }] }
+    d.show_card(Card { title: d.word_with("care.card.title", "name", them), rows: move rows, yes: d.label("allow"), no: d.label("don't"), act: .Care { what: "offer", arg: "$them\n${care_agreed_text(things)}" } })
+}
+
+/// A card's yes about care.
+pub fn Desk.care_yes(mut d: Desk, what: str, arg: str) {
+    if what == "offer" {
+        let nl = arg.find("\n") ?? arg.len()
+        if nl >= arg.len() { return }
+        let who = arg[0..nl].clone()
+        let rest = arg[nl + 1..arg.len()].clone()
+        d.care_begin(who, care_agreed_read(rest))
+    }
+    else if what == "nudge" { d.care_nudge_set(arg, true) }
+    else if what == "look.stop" { d.care_remove(arg) }
+}
+
+/// The person said yes: the widget that shows who sees what, what was agreed, its own room, and the way to the other person.
+fn Desk.care_begin(mut d: Desk, who: str, agreed: Vec<CareAgreed>) {
+    if agreed.len() == 0 { return }
+    let t = d.time()
+    // One more thing for somebody who sees already goes into the same.
+    for n in d.care_names() { if d.shares.of(n) is .Some(i) { if d.shares.all[i].owner && tongue_fold(d.shares.all[i].with_) == tongue_fold(who) {
+        d.store.record(t, "you", .Write, "$CARE_AGREED$n", .Some(File { path: "$CARE_AGREED$n", text: care_agreed_text(agreed), foreign: false }), "what ${share_plain(who, 40)} may see")
+        d.care_write(n, true)
+        d.care.mark = 0
+        d.care_answer(d.word_with("care.more", "name", who).replace("{thing}", d.care_says(agreed)), 0)
+        return
+    } } }
+    let name = d.free_name("care", false)
+    d.store.record(t, "you", .Write, "widgets/$name", .Some(File { path: "widgets/$name", text: renamed(care_source(""), false, name), foreign: false }), "what ${share_plain(who, 40)} may see")
+    d.store.record(t, "you", .Write, "$CARE_AGREED$name", .Some(File { path: "$CARE_AGREED$name", text: care_agreed_text(agreed), foreign: false }), "what ${share_plain(who, 40)} may see")
+    d.sync()
+    d.care_write(name, true)
+    d.share_make(name, who)
+    let .Some(i) = d.shares.of(name) else {
+        let _ = d.remove_widget(name)
+        return
+    }
+    d.shares.all[i].news = true
+    d.log_note(.Info, "care", "begun", [])
+    // To somebody one writes with already, the link goes in that conversation: nothing to hand over.
+    let via = d.letters_with(who)
+    let them = if via != "" { letters_people(d.letters_talk(via), d.letters_me(via)).len() } else { 0 }
+    if via != "" && them <= 1 && d.letters_me(via) != "" {
+        let s = d.shares.all[i]
+        let items: Vec<str> = []
+        for a in agreed { items.push(a.name.clone()) }
+        let thing = LetterThing { kind: "care", what: share_link(s.hub, s.secret), items, day: 0, time: -1, when: 0 }
+        if d.letters_send(via, "", thing) {
+            d.card = .None
+            d.over = .None
+            d.put_on(name)
+            d.care_answer(d.word_with("care.sent", "name", who), 0)
+            return
+        }
+    }
+    d.put_on(name)
+    // The link is on the card share_make showed: to give in any way.
+    d.share_show(d.shares.all[i].id.clone())
+}
+
+/// "Tell Sara if I haven't ticked my tablets": one quiet notice an hour after a time, asked for exactly.
+fn Desk.care_nudge_ask(mut d: Desk, who: str) {
+    let name = d.care_for(who)
+    if name == "" {
+        d.care_answer(d.word_with("care.none.for", "name", who), 1)
+        return
+    }
+    let rows: Vec<Line> = [Line { text: d.word_with("care.nudge.how", "name", who), tone: 0 }, Line { text: d.word("care.nudge.silence"), tone: 1 }, Line { text: d.word("care.card.medical"), tone: 6 }]
+    if d.tiny() { rows = [Line { text: d.word_with("care.nudge.how", "name", who), tone: 0 }] }
+    d.show_card(Card { title: d.word_with("care.nudge.title", "name", who), rows: move rows, yes: d.label("allow"), no: d.label("don't"), act: .Care { what: "nudge", arg: name.clone() } })
+}
+
+fn Desk.care_nudge_set(mut d: Desk, name: str, on: bool) {
+    let all = d.care_agreed(name)
+    if all.len() == 0 { return }
+    for k in 0..all.len() { all[k].nudge = on && (all[k].kind == "medicine" || all[k].kind == "up" || all[k].kind == "routine") }
+    d.store.record(d.time(), "you", .Write, "$CARE_AGREED$name", .Some(File { path: "$CARE_AGREED$name", text: care_agreed_text(all), foreign: false }), if on { "a notice" } else { "no notice" })
+    d.care_write(name, true)
+    d.care.mark = 0
+    let who = if d.shares.of(name) is .Some(i) { d.care_who_of(i) } else { "" }
+    d.care_answer(d.word_with(if on { "care.nudge.on" } else { "care.nudge.off" }, "name", who), 0)
+}
+
+/// The care widget through which this person lets `who` see, or "".
+fn Desk.care_for(d: Desk, who: str) -> str {
+    for n in d.care_names() { if d.shares.of(n) is .Some(i) { if d.shares.all[i].owner && tongue_fold(d.shares.all[i].with_) == tongue_fold(who) { return n.clone() } } }
+    ""
+}
+
+// Seeing and stopping
+
+/// "Who sees my tablets": every person and what they see, in a few lines.
+fn Desk.care_who(mut d: Desk) {
+    let out: Vec<Line> = []
+    for n in d.care_names() {
+        let .Some(i) = d.shares.of(n) else { continue }
+        let who = d.care_who_of(i)
+        if d.shares.all[i].owner { out.push(Line { text: d.word_with("care.who.sees", "name", who).replace("{what}", d.care_says(d.care_agreed(n))), tone: 0 }) }
+        else { out.push(Line { text: d.word_with("care.who.you", "name", who), tone: 1 }) }
+    }
+    if out.len() == 0 { out.push(Line { text: d.word("care.who.nobody"), tone: 0 }) }
+    else if !d.tiny() { out.push(Line { text: d.word("care.who.stop"), tone: 1 }) }
+    d.go(0)
+    d.over = .None
+    d.glass.answer = move out
+}
+
+/// The person it is about stops it: at once on this device, whatever the other side can be reached by. Nothing is
+/// written to the room: the other side sees no "stopped by", only that no more news comes, which is all it would see
+/// of a device that is off. Somebody who lives with a person who watched them can stop it without being found out by it.
+pub fn Desk.care_stop(mut d: Desk, name: str) {
+    let who = if d.shares.of(name) is .Some(i) { d.care_who_of(i) } else { "" }
+    let i: u64 = 0
+    while i < d.shares.all.len() {
+        if d.shares.all[i].name == name && d.shares.all[i].owner { d.shares.drop(i) } else { i += 1 }
+    }
+    d.care_remove(name)
+    d.log_note(.Info, "care", "stopped", [])
+    d.care_answer(if who == "" { d.word("care.stopped.plain") } else { d.word_with("care.stopped", "name", who) }, 0)
+}
+
+/// The widget and what was agreed go from all of this person's devices. Their other devices then leave the room the
+/// same way (`care_gone`).
+fn Desk.care_remove(mut d: Desk, name: str) {
+    if file_at(d.store.files, "$CARE_AGREED$name") is .Some(_) { d.store.record(d.time(), "you", .Remove, "$CARE_AGREED$name", .None, "stopped") }
+    let _ = d.remove_widget(name)
+    d.care.mark = 0
+}
+
+/// A care thing of this person's whose widget went: stopped on another of their devices. This one leaves the same quiet
+/// way. True when it did; share_sync then writes no end.
+pub fn Desk.care_gone(mut d: Desk, i: u64) -> bool {
+    if !d.shares.all[i].owner || !care_is(d.shares.all[i].text("source")) { return false }
+    d.shares.drop(i)
+    true
+}
+
+/// The one who looks says "stop": that one may say so in the room, since it puts nobody at risk.
+fn Desk.care_look_stop_ask(mut d: Desk, name: str) {
+    let .Some(i) = d.shares.of(name) else { return }
+    let who = d.care_who_of(i)
+    d.show_card(Card { title: d.word_with("care.look.stop.title", "name", who), rows: [Line { text: d.word_with("care.look.stop.how", "name", who), tone: 0 }], yes: d.label("stop"), no: d.label("go on"), act: .Care { what: "look.stop", arg: name.clone() } })
+}
+
+/// "Stop Sara seeing my tablets", or all of it: at once, without a question, since stopping can harm nobody.
+fn Desk.care_stop_said(mut d: Desk, who: str) -> bool {
+    let name = d.care_for(who)
+    if name == "" { return false }
+    d.care_stop(name)
+    true
+}
+
+fn Desk.care_stop_all(mut d: Desk) {
+    let any = false
+    for n in d.care_names() { if d.shares.of(n) is .Some(i) { if d.shares.all[i].owner {
+        d.care_stop(n)
+        any = true
+    } } }
+    if !any { d.care_answer(d.word("care.who.nobody"), 1) } else { d.care_answer(d.word("care.stopped.all"), 0) }
+}
+
+/// "I'm fine": one press or sentence, seen by everybody who sees this person's ticks.
+fn Desk.care_fine(mut d: Desk) -> bool {
+    let done: Vec<str> = []
+    for n in d.care_names() { if d.shares.of(n) is .Some(i) { if d.shares.all[i].owner && d.shares.all[i].phase == 1 {
+        if d.care_give(n, "fine", []) { done.push(d.care_who_of(i)) }
+    } } }
+    if done.len() == 0 { return false }
+    d.care_answer(d.word_with("care.fine.sent", "name", std.text.join(done, ", ")), 3)
+    true
+}
+
+/// "Ask Mum whether I may see her tablets": a question in the conversation with her, which does nothing until she says yes there.
+fn Desk.care_ask(mut d: Desk, who: str, words: str) {
+    let them = share_plain(who, 40)
+    let via = d.letters_with(them)
+    if via == "" || d.letters_me(via) == "" {
+        d.care_answer(d.word_with("care.ask.how", "name", them), 1)
+        return
+    }
+    let what = letters_clean(words, 60)
+    if what == "" { what = d.word("care.name.thing") }
+    let thing = LetterThing { kind: "careask", what, items: [], day: 0, time: -1, when: 0 }
+    if !d.letters_send(via, "", thing) {
+        d.care_answer(d.word("letters.cannot"), 4)
+        return
+    }
+    d.care_answer(d.word_with("care.asked", "name", them), 0)
+}
+
+/// A press on what came in a conversation: a question to answer with the card above, or what somebody lets one see.
+pub fn Desk.care_from_letter(mut d: Desk, who: str, x: LetterThing) {
+    if x.kind == "careask" {
+        d.letters_close()
+        d.care_offer(who, x.what, false)
+        return
+    }
+    if x.kind == "care" {
+        d.letters_close()
+        d.share_open(x.what)
+    }
+}
+
+/// Somebody's care thing was opened here: what one will see, and what it means, before anything is shown.
+pub fn Desk.care_arrived(mut d: Desk, i: u64, who: str) {
+    let st = care_read(d.shares.all[i].text("state"))
+    let names: Vec<str> = []
+    for t in st.things { names.push(t.name.clone()) }
+    let what = if names.len() == 0 { d.word("care.name.thing") } else { std.text.join(names, ", ") }
+    let rows: Vec<Line> = [
+        Line { text: d.word_with("care.take.sees", "name", who).replace("{what}", what), tone: 0 }
+        Line { text: d.word("care.take.honest"), tone: 0 }
+        Line { text: d.word("care.card.medical"), tone: 6 }
+        Line { text: d.word_with("care.take.outside", "name", who), tone: 1 }
+    ]
+    if d.tiny() { rows = [Line { text: d.word_with("care.take.tiny", "name", who).replace("{what}", what), tone: 0 }] }
+    d.show_card(Card { title: d.word_with("care.take.title", "name", who), rows: move rows, yes: d.label("see it"), no: d.label("don't"), act: .ShareTake { id: d.shares.all[i].id.clone() } })
+}
+
+fn Desk.care_answer(mut d: Desk, text: str, tone: u32) {
+    d.go(0)
+    if d.over != .Card { d.over = .None }
+    d.glass.answer = [Line { text: text.clone(), tone }]
+}
+
+// Sentences
+
+pub fn Desk.care_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 300 || d.over == .Letters { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    for f in said_fits(w, "care.offer") { if f.len() == 2 && d.letters_somebody(said_written(line, f[0], false)) {
+        let who = ask_capital(said_written(line, f[0], false))
+        if d.care_things_of(said_written(line, f[1], false), false).len() == 0 { continue }
+        d.care_offer(who, said_written(line, f[1], false), false)
+        return true
+    } }
+    for f in said_fits(w, "care.offer.up") { if f.len() == 1 && d.letters_somebody(said_written(line, f[0], false)) {
+        d.care_offer(ask_capital(said_written(line, f[0], false)), "", true)
+        return true
+    } }
+    for f in said_fits(w, "care.ask") { if f.len() == 2 && d.letters_somebody(said_written(line, f[0], false)) {
+        d.care_ask(ask_capital(said_written(line, f[0], false)), said_written(line, f[1], false))
+        return true
+    } }
+    for key in ["care.nudge", "care.nudge.one"] { for f in said_fits(w, key) { if f.len() >= 1 && d.care_for(said_written(line, f[0], false)) != "" {
+        d.care_nudge_ask(said_written(line, f[0], false))
+        return true
+    } } }
+    for f in said_fits(w, "care.nudge.off") { if f.len() == 1 && d.care_for(said_written(line, f[0], false)) != "" {
+        d.care_nudge_set(d.care_for(said_written(line, f[0], false)), false)
+        return true
+    } }
+    for key in ["care.stop", "care.stop.who"] { for f in said_fits(w, key) { if f.len() >= 1 && d.care_stop_said(said_written(line, f[0], false)) { return true } } }
+    if said_is(w, "care.stop.all") || said_fits(w, "care.stop.all").len() > 0 && d.care_names().len() > 0 {
+        d.care_stop_all()
+        return true
+    }
+    if said_is(w, "care.who") || d.care_names().len() > 0 && said_fits(w, "care.who").len() > 0 && d.care_what_said(said_fits(w, "care.who")) {
+        d.care_who()
+        return true
+    }
+    if said_is(w, "care.fine") && d.care_fine() { return true }
+    false
+}
+
+/// Whether a star of "who sees my *" is about ticks: "tablets", a care thing, and not "who sees my shopping list".
+fn Desk.care_what_said(d: Desk, fits: Vec<Vec<str>>) -> bool {
+    let row = said_row("care.what.medicine")
+    for f in fits { if f.len() > 0 { for x in f[0].split(" ") { if said_listed(row, x) || said_listed(said_row("care.what.ticks"), x) { return true } } } }
+    false
+}
+
+fn care_one_slot(due: i64) -> Vec<CareSlot> {
+    let out: Vec<CareSlot> = []
+    out.push(CareSlot { due, label: "", at: -1 })
+    out
+}
