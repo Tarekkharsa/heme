@@ -35,7 +35,7 @@ wait
 ls -la $ESP/EFI/BOOT
 # A GPT disk with one FAT system partition: write it to a USB stick, or give it to a VM.
 rm -f out/$NAME.img out/fat$T.img
-truncate -s 62M out/fat$T.img && mkfs.fat -F 32 -s 1 -n HEME out/fat$T.img >/dev/null
+truncate -s 126M out/fat$T.img && mkfs.fat -F 32 -s 1 -n HEME out/fat$T.img >/dev/null
 mmd -i out/fat$T.img ::/EFI ::/EFI/BOOT && mcopy -i out/fat$T.img $ESP/EFI/BOOT/*.EFI ::/EFI/BOOT/
 python3 tools/gpt.py out/fat$T.img out/$NAME.img
 [ -z "$T" ] || exit 0

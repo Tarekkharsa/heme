@@ -233,6 +233,8 @@ pub fn swipe_of(x0: u64, y0: u64, x1: u64, y1: u64) -> Swipe {
 }
 
 const LONG_PRESS: u64 = 500
+/// The same on a button of a widget. A hand that trembles or is slow takes long to press one, and it wants the button.
+const LONG_BUTTON: u64 = 1500
 
 /// Whether (x, y) is on the corner that sizes a widget. A finger gets a larger one.
 pub fn on_corner(r: Rect, x: u64, y: u64, finger: bool) -> bool {
@@ -335,6 +337,10 @@ pub struct Glass {
     /// Letters come from fingers, one after the other: one that answers a draft waits until `held` to see
     /// whether it begins a sentence.
     patient: bool, held: u64
+    /// A long answer that is read in parts: which one, how far, and where it stands when there is more of it.
+    said_of: str, said_at: u64, said_box: Rect
+    /// A sentence is being typed although a card asks.
+    past_card: bool
     /// The widget that was kept last, which "change" means while the prompt has the keyboard.
     last: str, saying: Option<Saying>
     /// How many bytes of the line come after the cursor.
@@ -361,7 +367,7 @@ pub struct Glass {
 
 pub fn Glass.new() -> Glass {
     Glass {
-        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, shown: false, patient: false, held: 0, last: "", saying: .None
+        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, shown: false, patient: false, held: 0, said_of: "", said_at: 0, said_box: Rect { x: 0, y: 0, w: 0, h: 0 }, past_card: false, last: "", saying: .None
         back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, talk: [], meaning_done: false, forming: .None, formed: "", next_up: NextSteps.new(), errand: .None, undoing: Undoing { from_: 0, to: 0 }, press: .None, aside: Aside { name: "", by: 0 }, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         moving: .None, steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
@@ -2625,7 +2631,7 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
         d.tiny_tap(x, y)
         return
     }
-    if d.next_tap(x, y) || d.thumb_tap(x, y) || d.slide_tap(x, y) || d.settle_tap(x, y) { return }
+    if d.next_tap(x, y) || d.said_tap(x, y) || d.thumb_tap(x, y) || d.slide_tap(x, y) || d.settle_tap(x, y) { return }
     if y >= a.y + a.h {
         // The prompt gets the keyboard back, with the cursor where it was touched.
         d.glass.focus = ""
@@ -2871,6 +2877,21 @@ fn Desk.shift_spot(mut d: Desk, name: str, later: bool) {
     d.focus_on(name)
 }
 
+/// Whether a finger went down on a button of the widget it is on.
+fn Desk.on_button(d: Desk, p: Press) -> bool {
+    let .Some(i) = d.live_at(p.name) else { return false }
+    if d.glass.live[i].w.runs != "" { return false }
+    let a = d.glass_area()
+    if d.tiny() {
+        let off = d.watch_off(i, a.h)
+        return p.y > off && w_hit(d.glass.live[i].w, p.x, p.y - 1 - off) is .Some(_)
+    }
+    let q = inner(p.r)
+    let gx = less(p.x, a.x)
+    let gy = less(p.y, a.y) + p.scroll
+    gx >= q.x && gy >= q.y && w_hit(d.glass.live[i].w, gx - q.x, gy - q.y) is .Some(_)
+}
+
 /// A finger that stays where it is for half a second picks the widget up: let go and its menu is
 /// there, move on and it comes along.
 fn Desk.long_press(mut d: Desk) {
@@ -2878,7 +2899,7 @@ fn Desk.long_press(mut d: Desk) {
     if d.watch_talks() { return }
     let taken = std.mem.replace(mut d.glass.press, .None)
     let .Some(p) = move taken else { return }
-    if !p.moved && !p.long && p.name != "" && d.now >= p.at + LONG_PRESS && !d.is_draft(p.name) && d.on_glass(p.name) {
+    if !p.moved && !p.long && p.name != "" && d.now >= p.at + (if d.on_button(p) { LONG_BUTTON } else { LONG_PRESS }) && !d.is_draft(p.name) && d.on_glass(p.name) {
         p.long = true
         if !d.tiny() { p.grab = .Move }
         d.focus_on(p.name)

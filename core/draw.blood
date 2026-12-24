@@ -381,6 +381,36 @@ fn Desk.draw_menu(mut d: Desk, t: Theme) {
     }
 }
 
+/// What fits of an answer into `most` rows. A longer one is read in parts: its last row says that there is
+/// more, and a tap anywhere on it shows the next part, and after the last one the first again.
+fn Desk.said_part(mut d: Desk, move rows: Vec<Line>, most: u64) -> Vec<Line> {
+    if rows.len() <= most { return rows }
+    let all = ""
+    for l in rows { all.push(l.text) }
+    if d.glass.said_of != all {
+        d.glass.said_of = move all
+        d.glass.said_at = 0
+    }
+    let each = larger(less(most, 1), 1)
+    let parts = (rows.len() + each - 1) / each
+    let k = d.glass.said_at % parts
+    let out: Vec<Line> = []
+    for i in k * each..smaller((k + 1) * each, rows.len()) { out.push(rows[i].clone()) }
+    if most < 2 { return out }
+    // Always as high, so that nothing jumps from one part to the next.
+    while out.len() < each { out.push(Line { text: "", tone: 0 }) }
+    out.push(Line { text: "${d.word("said.more")} ${k + 1}/$parts", tone: 5 })
+    out
+}
+
+/// A tap on an answer that is only partly there.
+fn Desk.said_tap(mut d: Desk, x: u64, y: u64) -> bool {
+    if !inside(d.glass.said_box, x, y) { return false }
+    d.glass.said_at += 1
+    d.stale = true
+    true
+}
+
 /// The last three rows of the glass: what was said last, the line to type on, and a hint.
 fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     let w = d.grid.w
@@ -412,13 +442,16 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
         rows.truncate(less(most, said.len()))
         for p in said { rows.push(Line { text: p.clone(), tone: 0 }) }
     }
-    let n = smaller(rows.len(), most)
+    let cut = rows.len() > most
+    rows = d.said_part(move rows, most)
+    let n = rows.len()
     let press = d.next_rows()
     let y = less(h, 2 + n + press)
+    d.glass.said_box = if cut { Rect { x: side, y, w: above, h: n } } else { Rect { x: 0, y: 0, w: 0, h: 0 } }
     d.guests.words_at = if n > 1 { less(y, 1) } else if press > 0 { h - 2 - press } else { h }
     if n > 1 { d.grid.fill(Rect { x: 0, y: less(y, 1), w, h: n + 1 }, 32, t.fg, t.bg) }
     d.draw_next(t)
-    for k in 0..n { d.grid.text_aligned(side + 2, y + k, above, if k + 1 == n && rows.len() > n { "…" } else { rows[k].text.clone() }, .Auto, tone(t, rows[k].tone), t.bg) }
+    for k in 0..n { d.grid.text_aligned(side + 2, y + k, above, rows[k].text, .Auto, tone(t, rows[k].tone), t.bg) }
     let front = d.front() is .Some(_)
     let p = d.prompt_at()
     let own = if d.glass.line == "" && !front { d.talk_room() } else { 0 }
@@ -587,6 +620,11 @@ fn Desk.draw_card(mut d: Desk, t: Theme) {
     let lay = d.card_lay()
     let (_, under) = draw_panel(mut d.grid, c.title, lines, r.w, less(r.h, 4), lay.wide, t)
     if lay.side > 0 { if qr(c.pic) is .Some(q) { draw_qr(mut d.grid, q, if lay.beside { r.x + less(r.w, lay.side + 3) } else { r.x + less(r.w, lay.side) / 2 }, if lay.beside { r.y + 2 } else { under + 1 }) } }
+    // A sentence typed over the card stands where its answers were: a tap there means none of them now.
+    if d.glass.past_card {
+        d.grid.prompt(r.x + 3, row, less(r.w, 6), "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.panel, true)
+        return
+    }
     let (yes, no) = c.words()
     if !d.narrow() {
         d.grid.add_art(art(.Key, Rect { x: r.x + 3, y: row, w: columns(yes), h: 1 }, t.hot, mix(t.hot, t.panel, 4)))

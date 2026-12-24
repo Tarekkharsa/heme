@@ -262,3 +262,87 @@ test "first day: the other button of a mouse brings the menu a long press brings
     e.point(9, a.x + r.x + 3, a.y + r.y + 2)
     assert e.glass.press is .None && e.over == .None
 }
+
+test "first day: the clock on the wall is said as it is, wherever that is" {
+    for zone in [0i64, 240, -300] {
+        let d = fd_desk(110, 34)
+        d.zone = zone
+        d.wall = 1_798_084_200_000
+        d.born = d.now
+        assert d.time_words().starts_with("03:50. ")
+    }
+}
+
+test "first day: an answer that doesn't fit beside a draft is read on with a tap" {
+    let d = fd_desk(41, 43)
+    d.submit("a timer for 10 minutes")
+    let _ = d.tick(1100)
+    d.submit("help")
+    let _ = d.tick(1200)
+    let read = ""
+    for _ in 0u64..12 {
+        let r = d.glass.said_box
+        if r.w == 0 { break }
+        assert screen_text(d).contains("Tap to read on")
+        read.push(screen_text(d))
+        d.point(0, r.x + 4, r.y)
+        d.point(2, r.x + 4, r.y)
+        let _ = d.tick(d.now + 100)
+    }
+    for l in d.glass.answer { for p in wrap(l.text, 35) { assert read.contains(p) } }
+    assert d.glass.draft is .Some(_)
+}
+
+test "first day: a slow finger presses the button it is on" {
+    let d = fd_desk(41, 43)
+    d.submit("a timer for 10 minutes")
+    d.key('y', 0)
+    let _ = d.tick(1100)
+    for (ms, opens) in [(900u64, false), (1800, true)] {
+        let (x, y) = pa_spot(d, "button start")
+        assert x != 999
+        d.point(0, x, y)
+        for k in 0u64..ms / 100 { let _ = d.tick(d.now + 100) }
+        d.point(2, x, y)
+        let _ = d.tick(d.now + 100)
+        assert (d.over == .Menu) == opens
+        if !opens { assert pa_list(d).contains("button pause"); d.submit("stop the timer"); d.glass.answer = [] }
+        if opens { return }
+        let (px, py) = pa_spot(d, "button pause")
+        if px != 999 { d.point(0, px, py); d.point(2, px, py); let _ = d.tick(d.now + 100) }
+    }
+}
+
+test "first day: a sentence typed while a card asks answers nothing and is not lost" {
+    let d = fd_desk(110, 34)
+    d.show_card(Card { title: "share it?", rows: [Line { text: "x", tone: 0 }], yes: "share it", no: "don't", act: .ShareDone })
+    // The "y" of "my" would have been a yes, and an "n" a no.
+    for c in "timer for my nap, 20 minutes".chars() { d.key(c, 0) }
+    let _ = d.tick(d.now + 100)
+    assert d.over == .Card && d.card is .Some(_) && d.glass.line == "timer for my nap, 20 minutes" && screen_text(d).contains("› timer for my nap, 20 minutes")
+    d.key(ENTER, 0)
+    assert d.over == .None && d.card is .None && d.glass.draft is .Some(_)
+    // Esc takes the sentence away, and then the card can be answered again.
+    let e = fd_desk(110, 34)
+    e.show_card(Card { title: "share it?", rows: [Line { text: "x", tone: 0 }], yes: "share it", no: "don't", act: .ShareDone })
+    for c in "at".chars() { e.key(c, 0) }
+    e.key(ESC, 0)
+    assert e.over == .Card && e.glass.line == ""
+    e.key('n', 0)
+    assert e.over == .None && e.card is .None
+}
+
+test "first day: where a thing is stays on a phone until the next wish, with the thing in sight" {
+    let d = fd_desk(41, 30)
+    d.submit("a shopping list with milk and eggs")
+    d.key('y', 0)
+    d.submit("a calendar")
+    d.key('y', 0)
+    d.submit("a clock")
+    d.key('y', 0)
+    let _ = d.tick(d.now + 9000)
+    d.submit("where is my shopping list")
+    let _ = d.tick(d.now + 9000)
+    let s = screen_text(d)
+    assert s.contains("Here it is: Shopping.") && s.contains("○ Milk") && !s.contains("Which language")
+}

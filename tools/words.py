@@ -30,6 +30,7 @@ DAY = [
     ("prompt.or", "Or: change {name}", "أو: غيّر {name}", "Oder: {name} ändern", "Ou : changer {name}", "O: cambiar {name}"),
     ("prompt.town", "Your town", "مدينتك", "Ihr Ort", "Votre ville", "Su ciudad"),
     ("prompt.name", "Your name", "اسمك", "Ihr Name", "Votre nom", "Su nombre"),
+    ("said.more", "Tap to read on", "المس لتكمل القراءة", "Tippen zum Weiterlesen", "Toucher pour lire la suite", "Toque para seguir leyendo"),
     ("who.ask", "What is your name?", "ما اسمك؟", "Wie heißen Sie?", "Comment vous appelez-vous ?", "¿Cómo se llama?"),
     ("who.why", "{name} sees it on what you share.", "يراه {name} على ما تشاركه.", "{name} sieht ihn bei dem, was Sie teilen.", "{name} le voit sur ce que vous partagez.", "{name} lo ve en lo que usted comparte."),
     ("who.why.any", "The other person sees it on what you share.", "يراه الشخص الآخر على ما تشاركه.", "Die andere Person sieht ihn bei dem, was Sie teilen.", "L’autre personne le voit sur ce que vous partagez.", "La otra persona lo ve en lo que usted comparte."),

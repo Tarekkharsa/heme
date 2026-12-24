@@ -235,6 +235,7 @@ pub fn Desk.ask_join(mut d: Desk, invitation: str) {
 pub fn Desk.show_card(mut d: Desk, move c: Card) {
     d.card = .Some(move c)
     d.card_skip = 0
+    d.glass.past_card = false
     d.over = .Card
     d.stale = true
 }
@@ -251,6 +252,11 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
     let taken = std.mem.replace(mut d.card, .None)
     d.over = .None
     d.stale = true
+    if d.glass.past_card {
+        d.glass.past_card = false
+        d.glass.line = ""
+        d.glass.back = 0
+    }
     let .Some(c) = move taken else { return }
     if !yes {
         d.share_no(c.act)
@@ -454,13 +460,37 @@ pub fn Desk.remote_key(mut d: Desk, code: u32, mods: u32) {
     d.remote = false
 }
 
+/// A key while a card asks. A letter that is no answer begins a sentence: from there on nothing in it counts as
+/// a yes or a no, or "my list" would allow something with its second letter. Enter puts the card away, which
+/// is a no, and says the sentence.
+fn Desk.card_key(mut d: Desk, code: u32, mods: u32) {
+    let plain = mods & (CTRL | ALT | SUPER) == 0
+    if d.glass.past_card && !d.remote {
+        if code == ESC || code == ENTER {
+            let line = d.glass.line.clone()
+            d.glass.past_card = false
+            d.glass.line = ""
+            d.glass.back = 0
+            if code == ESC || line.trim() == "" { return }
+            d.card_answer(false)
+            if d.over != .Card { d.submit(line) }
+            return
+        }
+        if plain { let _ = line_key(mut d.glass.line, mut d.glass.back, code, 4000) }
+        if d.glass.line == "" { d.glass.past_card = false }
+        return
+    }
+    if code == 'y' { d.card_answer(true) } else if code == 'n' || code == ESC { d.card_answer(false) }
+    else if plain && !d.remote && code != ' ' && typed_char(code) != 0 && d.glass.line == "" && line_key(mut d.glass.line, mut d.glass.back, code, 4000) { d.glass.past_card = d.glass.line != "" }
+}
+
 /// A key for this device, from its own keyboard or, with `remote` set, from a peer that steers it.
 pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
     d.stale = true
     d.sync()
     // First, so that no other key can put a card away.
     if d.over == .Card {
-        if code == 'y' { d.card_answer(true) } else if code == 'n' || code == ESC { d.card_answer(false) }
+        d.card_key(code, mods)
         return
     }
     let cmd = mods & (ALT | SUPER) != 0
@@ -1283,7 +1313,7 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
             let (yes, no) = c.words()
             let at = r.x + 3 + columns(yes) + 3
             // A finger may also hit the row beside the words. Anywhere else nothing happens.
-            if y + 1 >= row && y <= row + 1 && x >= r.x && x < r.x + r.w {
+            if !d.glass.past_card && y + 1 >= row && y <= row + 1 && x >= r.x && x < r.x + r.w {
                 if x + 1 < at { d.card_answer(true) } else if x < at + columns(no) + 2 { d.card_answer(false) }
             }
         }
