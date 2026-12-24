@@ -53,8 +53,8 @@ final class Speech {
         int p = 0;
         if (!mute && !has.queryIntentServices(new Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0).isEmpty()) p |= VOICE | SYSTEM | SAYS;
         if (Build.VERSION.SDK_INT >= 33) {
-            if (SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) p |= EARS | SYSTEM;
-            else if (SpeechRecognizer.isRecognitionAvailable(app)) p |= EARS | SYSTEM | EARS_AWAY;
+            // "On the device" is what the phone was built with, also when the person has turned that service off.
+            if (SpeechRecognizer.isRecognitionAvailable(app)) p |= EARS | SYSTEM | (SpeechRecognizer.isOnDeviceRecognitionAvailable(app) ? 0 : EARS_AWAY);
         }
         return p;
     }
@@ -156,6 +156,7 @@ final class Speech {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, l.toLanguageTag())
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
@@ -163,11 +164,19 @@ final class Speech {
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16000);
         ear.setRecognitionListener(new RecognitionListener() {
             @Override public void onResults(Bundle b) {
-                java.util.ArrayList<String> all = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                finish(id, true, all == null || all.isEmpty() ? "" : all.get(0));
+                String last = first(b);
+                finish(id, true, last.isEmpty() ? sofar() : last);
+            }
+            // Android's own ears on a phone say everything here, piece by piece, and then nothing at the end.
+            private String sure = "", soon = "";
+            private String first(Bundle b) { java.util.ArrayList<String> all = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); return all == null || all.isEmpty() || all.get(0) == null ? "" : all.get(0).trim(); }
+            private String sofar() { return (sure + " " + soon).trim(); }
+            @Override public void onPartialResults(Bundle b) {
+                soon = first(b);
+                if (b.getBoolean("final_result")) { sure = sofar(); soon = ""; }
             }
             @Override public void onError(int e) {
-                if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) { finish(id, true, ""); return; }
+                if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) { finish(id, true, sofar()); return; }
                 if (e == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE && here) {
                     try { ear.triggerModelDownload(i); } catch (RuntimeException x) { Log.w(Core.TAG, "download", x); }
                     finish(id, false, "Android is fetching what it needs to understand " + l.getDisplayLanguage(Locale.ENGLISH) + " on this device. Try again in a minute.");
@@ -180,7 +189,6 @@ final class Speech {
             @Override public void onRmsChanged(float db) {}
             @Override public void onBufferReceived(byte[] b) {}
             @Override public void onEndOfSpeech() {}
-            @Override public void onPartialResults(Bundle b) {}
             @Override public void onEvent(int type, Bundle b) {}
         });
         ear.startListening(i);

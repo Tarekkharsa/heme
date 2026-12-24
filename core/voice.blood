@@ -65,6 +65,8 @@ pub struct Voice {
     play: Vec<u8>, played: u64, play_from: u64, shown: u64
     /// The system's own voice speaks it, outside: no sound passes here (`reading.blood`).
     outside: bool
+    /// Why no sound came, when it is known: the system asks the person for the microphone just now.
+    waits: str
     frame: u64, fresh: bool
 }
 
@@ -74,7 +76,7 @@ pub fn Voice.new() -> Voice {
         now: 0, since: 0, was: .Idle, down: false, down_at: 0, spent: false
         sound: [], half: .None, seq: 0, heard: 0, ended: false, sound_at: 0
         sum: 0, squares: 0, count: 0, floor: 70, loud: 0, spoke: false, quiet: 0, peak: 0, peaks: 0
-        takes: [], done: [], play: [], played: 0, play_from: 0, shown: 0, outside: false, frame: 0, fresh: false
+        takes: [], done: [], play: [], played: 0, play_from: 0, shown: 0, outside: false, waits: "", frame: 0, fresh: false
     }
 }
 
@@ -115,6 +117,7 @@ priv fn voice_listen(mut v: Voice, now: u64) {
     v.words = ""
     v.answer = ""
     v.why = ""
+    v.waits = ""
     voice_enter(mut v, .Listening, now)
 }
 
@@ -128,7 +131,7 @@ priv fn voice_finish(mut v: Voice, now: u64) {
     let any = v.heard > 0
     voice_forget_sound(mut v)
     voice_enter(mut v, .Idle, now)
-    v.why = if any { "I heard nothing." } else { "I heard nothing. Is the microphone allowed?" }
+    v.why = if any { "I heard nothing." } else if v.waits != "" { v.waits.clone() } else { "I heard nothing. Is the microphone allowed?" }
 }
 
 /// The button went down or up. `now` in ms.
@@ -156,7 +159,14 @@ pub fn Voice.wants_mic(v: Voice) -> bool { v.phase == .Listening }
 /// Sound from the microphone. Sound outside a hold is dropped.
 pub fn Voice.hear(mut v: Voice, pcm: [u8], now: u64) {
     if v.phase != .Listening { return }
-    if pcm.len() > 0 { v.sound_at = now }
+    if pcm.len() > 0 {
+        v.sound_at = now
+        if v.waits != "" {
+            v.waits = ""
+            v.why = ""
+            v.since = now
+        }
+    }
     let most = if v.free { VOICE_FREE_LONGEST } else { VOICE_LONGEST }
     for b in pcm {
         // A piece may end in the middle of a sample.
@@ -350,7 +360,8 @@ pub fn Voice.tick(mut v: Voice, now: u64) -> bool {
     let spent = less(now, v.since)
     match v.phase {
         .Idle => {
-            if v.why != "" && spent > 6000 {
+            // Somebody who reads what the system asks takes longer than for a short word.
+            if v.why != "" && spent > (if v.waits != "" { 30_000 } else { 6000 }) {
                 v.why = ""
                 v.fresh = true
             }
@@ -363,8 +374,9 @@ pub fn Voice.tick(mut v: Voice, now: u64) -> bool {
         }
         .Listening => {
             let silent = less(now, v.sound_at)
-            // The first sound may wait for a person who is being asked about the microphone.
-            if silent > (if v.heard == 0 { 15_000 } else { 5000 }) { v.fail("No sound comes from the microphone. Is it allowed?", now) }
+            // The first sound may wait for a person who is being asked about the microphone. Reading that takes a while.
+            if v.waits != "" { if spent > 60_000 { voice_finish(mut v, now) } }
+            else if silent > (if v.heard == 0 { 15_000 } else { 5000 }) { v.fail("No sound comes from the microphone. Is it allowed?", now) }
             else if spent >= (if v.free { 30_000 } else { 60_000 }) { voice_finish(mut v, now) }
         }
         .Hearing => if spent > 30_000 { v.fail("No words came back. Is the computer with ears awake?", now) }

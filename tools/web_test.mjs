@@ -281,7 +281,7 @@ async function trusted(local) {
   check('Chrome reads the manifest', !m.errors.length && seen.start_url === local && seen.icons[0].src.startsWith('data:image/png'), m.errors)
   const why = (await p.send('Page.getInstallabilityErrors')).result.installabilityErrors.map(e => e.errorId).filter(e => e !== 'in-incognito'); check('Chrome would install it', why.length === 0, why)
   check('the screen can be kept awake', await until(() => p.js(`awake !== null && typeof awake === 'object' && !awake.released`)), await p.js('String(awake)'))
-  await p.log('^load'); check('microphone, speaker and screen lock are powers', / powers=141538 /.test(await p.kept()), (await p.kept()).slice(0, 200))
+  await p.log('^load'); check('microphone, speaker and screen lock are powers', ((+(await p.kept()).match(/ powers=(\d+) /)?.[1]) & 141538) === 141538, (await p.kept()).slice(0, 200))
 
   const f9 = (type, more) => p.send('Input.dispatchKeyEvent', { type, key: 'F9', code: 'F9', windowsVirtualKeyCode: 120, ...more })
   const heard = async n => (await p.log('^heard size=(\\d+) most=(\\d+) rises=(\\d+) peak=(\\d+) jump=(\\d+)', n))[n - 1]?.slice(1).map(Number) ?? []

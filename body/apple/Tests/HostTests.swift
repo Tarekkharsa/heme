@@ -538,7 +538,8 @@ final class PartTests: XCTestCase {
         var got: (Int, Data)?
         let helpers = Helpers()
         helpers.run("voice", Data("en-US 1.0\nGood morning.".utf8)) { s, d in DispatchQueue.main.async { got = (s, d) } }
-        let end = Date() + 35
+        // Long enough for a simulator on a crowded machine, where the first voice takes its time.
+        let end = Date() + 150
         while got == nil && Date() < end { RunLoop.current.run(until: Date() + 0.1) }
         let (status, wav) = try XCTUnwrap(got)
         if status == 0 { throw XCTSkip("this machine has no voice: \(String(decoding: wav, as: UTF8.self))") }

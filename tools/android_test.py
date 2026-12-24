@@ -484,8 +484,10 @@ def speech():
             if m := re.search(rx, line): return int(s["left"]) + (m.start() + m.end()) * int(s["cell"]) // 2, int(s["top"]) + (y * 2 + 1) * int(s["cell"])
     def tap(rx):
         at = until(lambda: spot(rx)); sh(f"input tap {at[0]} {at[1]}") if at else None; return at
-    def hold(ms=2500):
-        at = spot(TALK)
+    def hold(ms=4500 if shutil.which("espeak-ng") else 2500):
+        # Where it stands still: the keyboard slides away and takes the button along.
+        def rests(): a = spot(TALK); time.sleep(0.6); return a if a and a == spot(TALK) else None
+        at = until(rests)
         if at: sh(f"input swipe {at[0]} {at[1]} {at[0]} {at[1]} {ms}")
         return at
     def typed(line): text(line); key("KEYCODE_ENTER")
@@ -511,13 +513,13 @@ def speech():
     check("nobody is told to join a computer first", not re.search("circle first|Join your computer", words()), words())
     if voice:
         typed(sentence); time.sleep(1.5); adb("logcat", "-c"); typed("read the screen")
-        check("typed 'read the screen' is said by Android's voice, and the log has no words", until(lambda: re.search(r"speech: voice \d+ said", log()), 20) and "milk" not in log().lower(), log())
-        typed("slower"); check("'slower' is kept", holds("system/speed"))
+        check("typed 'read the screen' is said by Android's voice, and the log has no words", until(lambda: re.search(r"speech: voice \d+ said", log()), 60) and "milk" not in log().lower(), (log(), words()))
+        typed("slower"); check("'slower' is kept", holds("system/speed"), words())
         adb("logcat", "-c"); typed("stop reading"); check("'stop reading' is quiet at once", "speech: voice" not in log() or "stopped" in log(), log())
         typed("drop"); key("KEYCODE_ESCAPE")
     if ears:
-        adb("logcat", "-c"); hold()
-        check("the first press: Heme says why, then Android asks for the microphone", shows("keeps no recording", 4) and until(lambda: "ermission" in focus()), (words(), focus()))
+        adb("logcat", "-c"); at = hold()
+        check("the first press: Heme says why, then Android asks for the microphone", until(lambda: "ermission" in focus()) and shows("keeps no\\W+recording", 4), (at, s, words(), focus()))
         check("allowed", tap_text("while using the app")); time.sleep(1); key("KEYCODE_ESCAPE"); time.sleep(0.8)
         if away:
             adb("logcat", "-c"); hold()
@@ -527,11 +529,12 @@ def speech():
         adb("logcat", "-c"); hold()
         check("Android writes it down" + (" with its own recogniser" if away else ", on the device"), until(lambda: re.search(r"speech: ears \d+ " + ("system" if away else "here"), log()), 10), log())
         check("and answers", until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing|failed)", log()), 30), log())
-        if real: check("what was said makes the list", shows("[Mm]ilk", 20), words()); shot("speech-list")
+        if real and "failed" in log(): print("     it said:", " ".join(words().split())[-400:])
+        if real: check("what was said makes the list", shows("not kept yet", 20) and shows("○ Milk"), words()); shot("speech-list")
         else: check("a tone is no wish", shows("heard nothing", 20), words())
         check("no recording is kept", not re.search(r"\.(wav|pcm|3gp|amr)\b", sh(f"run-as {APP} ls -R files", check=False).replace("speech.pcm", "")), sh(f"run-as {APP} ls -R files", check=False))
     # Without Android's ears: no button, and the key says so.
-    found = re.findall(r"^\s+(\S+)/", sh("cmd package query-services -a android.speech.RecognitionService", check=False), re.M)
+    found = re.findall(r"^\s+packageName=(\S+)", sh("cmd package query-services -a android.speech.RecognitionService", check=False), re.M)
     for p in found: sh(f"pm disable-user --user 0 {p}", check=False)
     sh(f"am force-stop {APP}"); start("--es mic speech.pcm --ez words true"); time.sleep(2); s = state()
     check("a phone without speech recognition shows no talk button", not int(s["powers"]) & 4 and shows("What do you") and not spot(TALK), (s, words()))

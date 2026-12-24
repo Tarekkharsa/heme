@@ -590,7 +590,13 @@ final class Core implements Runnable {
         catch (Exception e) { Log.w(TAG, "no microphone", e); asked = true; post(() -> deaf("The microphone can't be used. Does another app have it?")); }
     }
     /** What the person said to Android's question. If the kernel still listens, the microphone opens now. */
-    void microphone(boolean yes) { post(() -> { if (yes) asked = false; else deaf("Allow the microphone for Heme in Android's settings."); }); }
+    void microphone(boolean yes) { post(() -> {
+        if (yes) {
+            asked = false;
+            // Whoever held the button has let go of it by now, and meant to talk: a short press listens without a hand.
+            if (!listening && running) { tell(KEY, Screen.TALK, 0, 0, null); tell(KEY, Screen.TALKED, 0, 0, null); }
+        } else deaf("Allow the microphone for Heme in Android's settings.");
+    }); }
     private void deaf(String why) {
         // The kernel gave up while the person was still thinking about it, and its words are gone.
         // A listening that hears nothing makes it say them again.
