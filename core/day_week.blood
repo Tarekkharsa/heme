@@ -1,0 +1,281 @@
+/// The look back on a week: what went well (routines done, lists finished, people written to, pages written, threads
+/// finished), one thing that may not fit with a button, and what comes next week. Never a score, a row of days or a
+/// count of what was missed: a missed day changes little in how a habit grows, and a broken row puts people off.
+/// "How was my week" gives it at any time. Only after it was wanted once does Heme ask, once, whether to have it ready
+/// every week on a day the person chooses; then on that day it waits as one quiet line on a quiet screen, never a
+/// ring or a notification. docs/DAY.md.
+namespace heme
+
+/// What the person chose, for all of their devices: `wanted`, `asked`, `on N` (a weekday, Sunday 0) and `shown DAY`.
+pub const DAY_FILE: str = "system/day"
+/// A habit is looked at for one that may not fit after this many days, and what it was done on in this many.
+const DAY_FIT_AGE: u64 = 14
+const DAY_FIT_SPAN: u64 = 28
+/// The quiet line is looked for this often.
+const DAY_WEEK_EVERY: u64 = 20_000
+
+fn Desk.day_setting(d: Desk, key: str) -> str {
+    let .Some(f) = file_at(d.store.files, DAY_FILE) else { return "" }
+    if f.text.len() > 400 { return "" }
+    for line in f.text.split("\n") {
+        if line == key { return "1" }
+        if line.starts_with("$key ") { return line[key.len() + 1..line.len()].trim() }
+    }
+    ""
+}
+
+fn Desk.day_set(mut d: Desk, key: str, value: str) {
+    let rows: Vec<str> = []
+    if file_at(d.store.files, DAY_FILE) is .Some(f) { if f.text.len() <= 400 { for line in f.text.split("\n") { if line != "" && line != key && !line.starts_with("$key ") { rows.push(line.clone()) } } } }
+    if value != "" { rows.push(if value == "1" { key.clone() } else { "$key $value" }) }
+    let text = std.text.join(rows, "\n")
+    if file_at(d.store.files, DAY_FILE) is .Some(f) { if f.text == text { return } }
+    if text == "" { d.store.record(d.time(), "you", .Remove, DAY_FILE, .None, "") } else { d.store.write(d.time(), "you", DAY_FILE, text) }
+}
+
+/// A weekday's name in the person's language: "Monday".
+fn Desk.day_weekday(d: Desk, n: u64) -> str { d.settle_word("ring.day.${n % 7}").replace(",", "").replace("،", "").trim() }
+
+/// The weekday that words name, or 7.
+fn day_weekday_of(s: str) -> u64 {
+    let w = said_words(s)
+    for k in 0u64..7 { for x in w { if said_listed(said_row("day.wd.$k"), x) { return k } } }
+    for k in 0u64..7 { if said_listed(said_row("day.wd.$k"), std.text.join(w, " ")) { return k } }
+    7
+}
+
+/// The days since 1970 in a routine's `done`.
+fn day_done_days(v: WVal) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if v is .List(xs) { for x in xs { let n = thing_whole(x, -1); if n > 0 { out.push(n.to_u64()) } } }
+    out
+}
+
+/// Whether a line of a list is done: ticked, or `done: true`.
+fn day_ticked(v: WVal) -> bool {
+    if v is .Rec(ps) { for p in ps { if (p.name == "done" || p.name == "ticked" || p.name == "got") && p.value is .Bool(true) { return true } } }
+    false
+}
+
+/// One habit that may not fit: done on one or two weekdays only for weeks, while it is meant for every day.
+/// (name, weekdays) or ("", []).
+fn Desk.day_fit(d: Desk) -> (str, Vec<u64>) {
+    let today = d.time() / RING_DAY
+    for n in d.things_of(ROUTINE_MARK) {
+        if d.is_draft(n) || !(d.thing_kept(n, "weekdays") is .List(_)) || d.day_weekdays(n) != 127 { continue }
+        let done = day_done_days(d.thing_kept(n, "done"))
+        let first = today
+        for x in done { if x < first { first = x } }
+        if done.len() < 2 || first + DAY_FIT_AGE > today { continue }
+        let wds: Vec<u64> = []
+        let recent: u64 = 0
+        for x in done { if x + DAY_FIT_SPAN > today {
+            recent += 1
+            if !wds.contains((x + 4) % 7) { wds.push((x + 4) % 7) }
+        } }
+        if recent >= 2 && wds.len() <= 2 {
+            wds.sort()
+            return (n.clone(), wds)
+        }
+    }
+    ("", [])
+}
+
+/// The weekdays said together: "Monday and Thursday".
+fn Desk.day_weekdays_said(d: Desk, wds: Vec<u64>) -> str {
+    let names = [d.day_weekday(x) for x in wds]
+    if names.len() == 1 { names[0].clone() } else { d.list_names_of(names) }
+}
+
+/// The page itself.
+fn Desk.day_week(mut d: Desk) {
+    let t = d.time()
+    let today = t / RING_DAY
+    let from_ = (today - 6) * RING_DAY
+    let well: Vec<str> = []
+    for n in d.things_of(ROUTINE_MARK) {
+        if d.is_draft(n) { continue }
+        let k = [x for x in day_done_days(d.thing_kept(n, "done")) if x + 7 > today].len()
+        if k == 1 { well.push(d.word_with("day.week.routine.one", "name", d.routine_called(n))) }
+        if k > 1 { well.push(d.word("day.week.routine").replace("{name}", d.routine_called(n)).replace("{n}", "$k")) }
+    }
+    // What was ticked or taken off a list, and what was written, from the ledger of this week.
+    let lists: Vec<str> = []
+    let counts: Vec<u64> = []
+    let texts: Vec<str> = []
+    let i = d.store.log.len()
+    while i > 0 {
+        i -= 1
+        let e = d.store.log[i]
+        if e.at < from_ { break }
+        if !past_meant(e) || e.who == "share" || e.verb == .Rewind { continue }
+        if paper_is_text(e.path) {
+            if !texts.contains(e.path) && texts.len() < 3 && file_at(d.store.files, e.path) is .Some(_) { texts.push(e.path.clone()) }
+            continue
+        }
+        if !e.path.starts_with("state/") || e.path.starts_with(RING_FILE) { continue }
+        let name = e.path[6..e.path.len()].clone()
+        let .Some(src) = file_at(d.store.files, "widgets/$name") else { continue }
+        if day_private(src.text) || src.text.contains(ROUTINE_MARK) || src.text.contains(PRAYER_MARK) || src.text.contains("\non appointment(") { continue }
+        let f = d.past_fact(e)
+        let done = f.kind == 4 || f.kind == 5 && day_ticked(f.new) && !day_ticked(f.old)
+        if !done { continue }
+        let at = lists.len()
+        for k in 0..lists.len() { if lists[k] == name { at = k } }
+        if at == lists.len() {
+            lists.push(name.clone())
+            counts.push(0)
+        }
+        counts[at] += 1
+    }
+    for k in 0..lists.len() {
+        let all = d.thing_kept(lists[k], "items")
+        let whole = if all is .List(xs) { xs.len() > 0 && xs.len() == [x.clone() for x in xs if day_ticked(x)].len() } else { false }
+        well.push(if whole { d.word_with("day.week.list.all", "name", d.shown_name(lists[k])) } else if counts[k] == 1 { d.word_with("day.week.list.one", "name", d.shown_name(lists[k])) } else { d.word("day.week.list").replace("{name}", d.shown_name(lists[k])).replace("{n}", "${counts[k]}") })
+    }
+    let people: Vec<str> = []
+    for name in d.letters_names() {
+        let me = d.letters_me(name)
+        if me == "" { continue }
+        for m in d.letters_talk(name).said { if m.from == me && d.day_wall(m.at) >= from_ {
+            let who = d.letters_title(name)
+            if !people.contains(who) && people.len() < 4 { people.push(who) }
+        } }
+    }
+    if people.len() > 0 { well.push(d.word_with("day.week.wrote", "names", d.list_names_of(people))) }
+    for p in texts { well.push(d.word_with("day.week.text", "name", d.paper_title(p))) }
+    for k in d.day_kept() { if k.done >= from_ { well.push(d.word_with("day.week.thread", "what", k.what)) } }
+    let out: Vec<Line> = [Line { text: d.word("day.week.head"), tone: 1 }]
+    if well.len() == 0 { out.push(Line { text: d.word("day.week.quiet"), tone: 0 }) }
+    else {
+        out.push(Line { text: d.word("day.week.well"), tone: 1 })
+        for x in well.slice(0, smaller(6, well.len())) { out.push(Line { text: "• $x", tone: 0 }) }
+    }
+    let buttons: Vec<NextUp> = []
+    let (fit, wds) = d.day_fit()
+    if fit != "" {
+        let said = d.day_weekdays_said(wds)
+        out.push(Line { text: d.word("day.week.fit").replace("{name}", d.routine_called(fit)).replace("{days}", said), tone: 6 })
+        let line = "look back fit $fit ${std.text.join(["$x" for x in wds], ",")}"
+        buttons.push(NextUp { say: d.word_with("day.week.fit.button", "days", said), line: line.clone(), does: .Line })
+        d.day.fit = line
+        d.day.fit_until = d.now + DAY_SHOWN
+    }
+    // What comes: the calendar of the seven days after today.
+    let cal = d.calendar_name()
+    let coming: Vec<str> = []
+    if cal != "" { for k in 1u64..8 { for (when, what) in d.print_on(cal, today + k) { if coming.len() < 5 { coming.push("${d.day_weekday((today + k + 4) % 7)} ${if when == d.word("print.allday") { "" } else { when }} $what".replace("  ", " ")) } } } }
+    // A watch has room for what is, not for what isn't.
+    if coming.len() > 0 || !d.tiny() { out.push(Line { text: d.word("day.week.coming"), tone: 1 }) }
+    if coming.len() == 0 && !d.tiny() { out.push(Line { text: d.word("day.week.coming.none"), tone: 0 }) }
+    for c in coming { out.push(Line { text: "• $c", tone: 0 }) }
+    // Wanted once: then, and only then, the question of a day of its own, asked once.
+    let first = d.day_setting("wanted") == ""
+    d.day_set("wanted", "1")
+    // A watch has no row of buttons: the question waits for a bigger screen.
+    if !d.tiny() && (first || d.day_setting("asked") == "" && d.day_setting("on") == "") {
+        d.day_set("asked", "1")
+        out.push(Line { text: d.word("day.week.ask"), tone: 6 })
+        let wd = (today + 4) % 7
+        buttons.push(NextUp { say: d.word_with("day.week.every", "day", d.day_weekday(wd)), line: "look back on $wd", does: .Line })
+        let other = if wd == 0 { 5u64 } else { 0u64 }
+        buttons.push(NextUp { say: d.word_with("day.week.every", "day", d.day_weekday(other)), line: "look back on $other", does: .Line })
+        buttons.push(NextUp { say: d.word("day.week.no"), line: "look back never", does: .Line })
+        d.day.week_until = d.now + DAY_SHOWN
+    }
+    d.glass.answer = move out
+    if buttons.len() > 0 { d.offer(move buttons, "") }
+    d.log_note(.Info, "day", "looked back on the week", [("went well", log_num(well.len()))])
+}
+
+/// Moves a habit to the weekdays it was done on: the one thing that may not fit.
+fn Desk.day_fit_do(mut d: Desk, line: str) -> bool {
+    let f = line.split(" ")
+    if f.len() != 5 { return false }
+    let name = f[3].clone()
+    if !d.things_of(ROUTINE_MARK).contains(name) { return false }
+    let wds: Vec<u64> = []
+    for x in f[4].split(",") { let n = std.num.parse_u64(x) ?? 9; if n < 7 && !wds.contains(n) { wds.push(n) } }
+    if wds.len() == 0 { return false }
+    d.day.fit_until = 0
+    if !d.thing_do(name, "weekly", [.List([.Num(x.to_i64() * W_ONE) for x in wds])]) { return false }
+    d.day.anchor_sig = ""
+    d.list_told(d.word("day.week.moved").replace("{name}", d.routine_called(name)).replace("{days}", d.day_weekdays_said(wds)))
+    true
+}
+
+/// Sets the day of the look back, or none.
+fn Desk.day_week_on(mut d: Desk, wd: u64) {
+    d.day.week_until = 0
+    d.day_set("asked", "1")
+    if wd > 6 {
+        d.day_set("on", "")
+        d.glass.answer = [Line { text: d.word("day.week.off"), tone: 0 }]
+        return
+    }
+    d.day_set("on", "$wd")
+    // The day it is set is no day to offer it again.
+    d.day_set("shown", "${d.time() / RING_DAY}")
+    d.glass.answer = [Line { text: d.word_with("day.week.set", "day", d.day_weekday(wd)), tone: 0 }]
+}
+
+/// "How was my week", the day of it, its buttons. False for any other sentence.
+pub fn Desk.day_week_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 200 || d.dictating() { return false }
+    let t = line.trim()
+    if t.starts_with("look back fit ") { return d.day_fit_do(t) || true }
+    if t == "look back never" {
+        d.day_week_on(7)
+        return true
+    }
+    if t == "look back later" {
+        d.glass.answer = []
+        return true
+    }
+    if t.starts_with("look back on ") && t.len() == 14 {
+        d.day_week_on(std.num.parse_u64(t[13..14]) ?? 7)
+        return true
+    }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    if d.now < d.day.fit_until && said_is(w, "day.move") { return d.day_fit_do(d.day.fit) || true }
+    if said_is(w, "day.week") {
+        d.day_week()
+        return true
+    }
+    if said_is(w, "day.week.off") {
+        d.day_week_on(7)
+        return true
+    }
+    for f in said_fits(w, "day.week.on") {
+        if f.len() != 1 { continue }
+        let wd = day_weekday_of(f[0])
+        if wd < 7 {
+            d.day_week_on(wd)
+            return true
+        }
+    }
+    false
+}
+
+/// On the chosen day, once, on a quiet screen by day: one line that the week is ready. Never a ring or a notification.
+pub fn Desk.day_week_tick(mut d: Desk) {
+    // Not in the first moments after a start, while what rang meanwhile comes in; never over a reminder.
+    if d.now < d.day.week_check || d.now < d.born + 4 * WAITS_EVERY || d.ring_up() { return }
+    d.day.week_check = d.now + DAY_WEEK_EVERY
+    let on = d.day_setting("on")
+    if on == "" { return }
+    let today = d.time() / RING_DAY
+    if (today + 4) % 7 != (std.num.parse_u64(on) ?? 9) || d.day_setting("shown") == "$today" { return }
+    if !d.waits_may(0) { return }
+    d.day_set("shown", "$today")
+    d.glass.answer = [Line { text: d.word("day.week.ready"), tone: 1 }]
+    d.offer([NextUp { say: d.word("day.week.show"), line: d.word("day.week.line"), does: .Line }, NextUp { say: d.word("day.week.later"), line: "look back later", does: .Line }], "")
+    d.log_note(.Info, "day", "the week waits", [])
+}
+
+/// What the day's own parts do on each tick of the kernel.
+pub fn Desk.day_tick(mut d: Desk) {
+    d.day_anchor_tick()
+    d.day_week_tick()
+}

@@ -1,0 +1,67 @@
+/// What a year leaves behind, put away so that it doesn't grow without end. Each "remind me …" is a widget of its own,
+/// and once it has rung and was answered it says "Nothing to come" for ever: hundreds in a year, each drawn, run and
+/// looked through for every sentence on every device. One that has held nothing for a week is put away, by Heme and
+/// not as a step of the person's, so "undo" doesn't bring it back by mistake; going back in time does, like any file.
+namespace heme
+
+/// How long an answered reminder stays with nothing to come.
+const TIDY_AFTER: u64 = 7 * 86_400_000
+
+/// A widget of the maker's that only reminds: its source is the catalogue's reminder, under whatever name.
+fn tidy_reminder(source: str) -> bool { source.starts_with("widget reminder") && source.contains("\nrings ") && source.contains("keep items") }
+
+/// Whether a widget's state holds an empty list of items, and nothing else that was typed.
+fn tidy_empty(state: str) -> bool {
+    let .Some(ps) = share_rec(state) else { return false }
+    for p in ps { if p.name == "items" { if p.value is .List(v) { return v.len() == 0 } } }
+    false
+}
+
+/// When the widget or what it holds last changed, by the ledger; 0 when that is folded away, which is longer ago than a week.
+fn tidy_changed(s: Store, name: str) -> u64 {
+    let i = s.log.len()
+    while i > 0 {
+        i -= 1
+        let p = s.log[i].path
+        if s.log[i].verb.moves() && (p == "widgets/$name" || p == "state/$name") { return s.log[i].at }
+    }
+    0
+}
+
+/// The answered reminders that have held nothing for a week. Never one that is shared, open, in focus or new.
+pub fn Desk.tidy_due(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = d.time()
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || !tidy_reminder(f.text) { continue }
+        let name = f.path["widgets/".len()..].clone()
+        if is_copy(name) || d.is_draft(name) || d.glass.focus == name || d.shared(name) { continue }
+        let .Some(st) = file_at(d.store.files, "state/$name") else { continue }
+        if !tidy_empty(st.text) { continue }
+        let at = tidy_changed(d.store, name)
+        if at != 0 && less(now, at) < TIDY_AFTER { continue }
+        out.push(move name)
+    }
+    out
+}
+
+/// Puts them away: the widget, what it holds and its place on every device's page, as one entry each.
+pub fn Desk.tidy(mut d: Desk) {
+    let gone = d.tidy_due()
+    if gone.len() == 0 { return }
+    let t = d.time()
+    for f in d.store.files.clone() {
+        if !f.path.starts_with("glass/") { continue }
+        let spots = read_spots(f.text)
+        let n = spots.len()
+        spots.retain { s => !gone.contains(s.name) }
+        if spots.len() != n { d.store.record(t, "heme", .Write, f.path, .Some(File { text: write_page(read_page(f.text), spots), ..f.clone() }), "done for a week") }
+    }
+    d.glass.spots.retain { s => !gone.contains(s.name) }
+    for name in gone {
+        d.store.record(t, "heme", .Remove, "state/$name", .None, "done for a week")
+        d.store.record(t, "heme", .Remove, "widgets/$name", .None, "done for a week")
+    }
+    d.log_note(.Info, "tidy", "put away", [("reminders", log_num(gone.len()))])
+    d.sync()
+}

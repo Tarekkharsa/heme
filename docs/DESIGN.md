@@ -676,6 +676,8 @@ Words are about the thing in focus or, for six lines, the one just made or chang
   - It counts what was done in the last 30 days and never says what was missed: no days in a row, nothing that breaks. "I missed
     yesterday" gets a kind word and the short one. "Short day" leaves the starred steps, or the first.
   - What rings is what a person waits for. After 21 days that were done it offers once to stop ringing.
+  - A habit can also hang on a prayer, sunrise or sunset, another routine or school, and rings at moments that move with the sun;
+    "where was I" and the weekly look back belong with it ([DAY.md](DAY.md)).
 - **Units** (`core/units.blood`): "5 miles in km", "a cup in ml", "180 °C in Fahrenheit" are answered on the device. Money is not a unit:
   without the net "20 euros in dollars" says that today's rate needs it.
 
@@ -914,7 +916,8 @@ UTF-8, else base64, and of a buffer for answers only its size is written.
 - **Fuzzing.** `tools/fuzz.mjs` drives every export with sensible and hostile input: keys, pointers, sizes down to 1 by 1, time
   that jumps or goes back, zones, ledgers that are cut, flipped or older, frames of a member that holds the secret and of a
   stranger (`tools/circle_peer.mjs` is a member written in JavaScript, of a circle that shares one secret), answers of the web, the model and the helpers, guests,
-  rings, sound, sentences in five languages and widget sources changed from the catalogue's. After every step: no trap, memory
+  rings, sound, sentences in five languages and widget sources changed from the catalogue's, cards and their copies at the hub, printing,
+  wishes that wait, prayer times, tables, flashcards, calendar words and `.ics` files. After every step: no trap, memory
   under a limit, paint inside its buffer, `heme_parts` well formed and inside the grid, and `heme_rest` between 1 and a minute.
   Every save must load again to the same files, and an hour without input must neither grow memory nor keep the body awake.
   What fails is written to `out/fuzz/` as a recording, and a trap is shrunk. `tools/fuzz_test.mjs` runs fixed seeds for a minute, also on GitHub;
@@ -1162,3 +1165,36 @@ come after them, and neither may do more than the tables could ([lab/understand]
 
 `node tools/understand_test.mjs` runs the study's 669 sentences through the real kernel both ways, and fails when right answers go down
 or wrong deeds go up against `tools/understand.tsv`. A third of the sentences are held out of all tuning (`held()` in it).
+
+## What is kept, and for how long
+
+A person is promised their things, the past of the last month, and that nothing they kept goes because room runs out. All else has a limit.
+
+| What | Kept | Where |
+| --- | --- | --- |
+| Files (widgets, state, notes, glass) | always, until the person removes them | the ledger's base and log |
+| Each change, for undo and rewind | 30 days; older changes are folded into the base once the ledger passes 2 MB (`LEDGER_SOFT`) | `core/ledger_keep.blood` |
+| The whole ledger | at most the body's room, 8 MB; past that the oldest changes fold whatever their age, and at the last the person is told that new changes are not kept (`keep.room`) | `Desk.fold_ledger` |
+| A reminder answered, with nothing more to come | 7 days, then it is put away from the desk and its files removed by "heme" (rewind still reaches it) | `core/tidy.blood` |
+| Removals a circle remembers | the last 4000 | `LINK_GONE` |
+| The log | the last 512 records, in memory | `LOG_ROOM` |
+| What was answered to a ring | 2 days after it is no longer due | `state/rung.DEVICE` |
+| Wishes that wait | 12, each at most 30 days | `private/waiting` |
+| Shares | 32, an ended one 30 days | `SHARES`, `SHARE_LINGER` |
+| The card's copy at the hub | 8 MB, 400 days after its last write | `hub/keep.blood` |
+
+**Two devices apart.** When both changed the same widget's `state/` while apart, both changes are put together, value by value, from a
+version both had (`core/link_join.blood`, docs/CIRCLE.md); where none is known it only adds, so nothing added is lost. Sources and glass
+still go to the newest whole. A name the circle remembers, also of a thing removed, is not given to a new thing.
+
+**When room runs out.** Every body writes a save next to the old one and renames it over, so a cut save leaves the old one; a damaged file is set
+aside, not overwritten. A page whose storage is full tries again with a smaller ledger (older changes folded) before it says `keep.full`.
+A disk that fails says `keep.disk`. A card copy above 8 MB is not sent, and the copy before stays (`card.why.large`).
+
+**A year in minutes.** `tools/year.mjs` lets four devices and two friends live a year through the kernel, from a seed: lists, reminders that
+ring, weekly entries, an essay, shares, days away and offline, summer time, a clock a day ahead, a low battery, a restart each morning, a device
+lost and brought back with the card, a widget's source changed, and the first day on an older kernel. At the end all devices must agree and
+hold what each kept; `--measure N` writes sizes and times every N days. `tools/year_test.mjs` is its short form, with the other tests.
+
+**On a quiet day** four devices awake send about 9 MB to the hub: a hello every `LINK_REST` (12 s) for the 20 s bound on freshness.
+Each thing shared adds its own hello, about 2.5 MB a day for each device awake. A device asleep sends nothing.
