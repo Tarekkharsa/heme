@@ -269,6 +269,10 @@ What Heme says itself is in one table of keys and sentences, in English, Arabic,
 `--check` fails when a table is older than the list). The language is the file `system/language`. A person sets it by
 answering the question, by saying a language ("auf Deutsch"), or by writing Arabic letters when nothing was chosen. A
 language that has no line for a key gets the English one, and a kernel test fails when one of the five lacks a line.
+A fixed sentence (a notice, what a body tells, the words of a made widget, a button) is looked up whole by its
+English (`d.label`, `Desk.say`), so a new one needs only its row. `core/everywhere_tests.blood` walks the screens,
+panels, cards, a call and the fixed answers in Arabic, German, French and Spanish on a watch, phones and a computer,
+and fails on a line of Heme's that stayed English or was cut; words people wrote and names are theirs.
 
 - **What people say every day.** The sentences that need no AI are one table: a row for each meaning ("where is
   …", "add … to …", "share … with …", "call …", "go back", "my phone broke"), a cell for each language, `*` where
