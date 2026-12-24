@@ -935,6 +935,72 @@ FAMILY = [
 ROWS += FAMILY
 
 
+# Money at home: what was spent, a plan for the month, what is saved toward (core/money.blood).
+MONEY = [
+    ("money.book", "budget|a budget|my budget|the budget|a household budget|household budget|our budget|a family budget|track my spending|track spending|keep track of my spending|keep track of my money|my spending|spending|a spending tracker|spending tracker|an expense tracker|expense tracker|a money book|money book|my money|household money|where does my money go|a budget planner|budget planner|monthly budget|a monthly budget|my monthly budget|my expenses|expenses|money",
+     "ميزانية|ميزانيتي|الميزانية|ميزانية البيت|ميزانية المنزل|ميزانية العائلة|مصاريفي|مصروفي|المصاريف|تتبع مصاريفي|دفتر المصاريف|فلوسي|أموالي",
+     "budget|mein budget|das budget|haushaltsbudget|ein haushaltsbudget|haushaltsbuch|ein haushaltsbuch|mein haushaltsbuch|meine ausgaben|ausgaben|ausgaben verfolgen|meine ausgaben verfolgen|mein geld|monatsbudget|ein monatsbudget",
+     "budget|un budget|mon budget|le budget|budget du foyer|un budget du foyer|budget familial|mes dépenses|dépenses|suivre mes dépenses|suivi des dépenses|mon argent|carnet de dépenses|budget mensuel|un budget mensuel",
+     "presupuesto|un presupuesto|mi presupuesto|el presupuesto|presupuesto familiar|un presupuesto familiar|presupuesto del hogar|mis gastos|gastos|controlar mis gastos|seguir mis gastos|mi dinero|libro de gastos|presupuesto mensual|un presupuesto mensual"),
+    ("money.spent.ask", "what did i spend|what i spent|what have i spent|how much have i spent|how much did i spend|how much i spent|spending this month|my spending this month|what did i spend this month|what i spent this month|how much have i spent this month|how much did i spend this month|what have i spent this month|this month's spending|money spent this month|what did i spend this week|how much have i spent this week|how much did i spend this week|what i spent this week|spending this week",
+     "كم صرفت|ماذا صرفت|كم صرفت هذا الشهر|ماذا صرفت هذا الشهر|مصاريف هذا الشهر|مصاريفي هذا الشهر|كم صرفت هذا الأسبوع|كم أنفقت|كم أنفقت هذا الشهر",
+     "was habe ich ausgegeben|wie viel habe ich ausgegeben|was habe ich diesen monat ausgegeben|wie viel habe ich diesen monat ausgegeben|ausgaben diesen monat|meine ausgaben diesen monat|wie viel habe ich diese woche ausgegeben|was habe ich diese woche ausgegeben",
+     "qu'est-ce que j'ai dépensé|combien j'ai dépensé|combien ai-je dépensé|combien j'ai dépensé ce mois-ci|combien ai-je dépensé ce mois-ci|qu'est-ce que j'ai dépensé ce mois-ci|dépenses ce mois-ci|mes dépenses ce mois-ci|combien j'ai dépensé cette semaine|combien ai-je dépensé cette semaine",
+     "cuánto he gastado|qué he gastado|cuánto gasté|cuánto he gastado este mes|qué he gastado este mes|cuánto gasté este mes|gastos de este mes|mis gastos de este mes|cuánto he gastado esta semana|cuánto gasté esta semana"),
+    ("money.spent.on", "how much did i spend on *|how much have i spent on *|what did i spend on *|what have i spent on *|how much on *|how much did i spend for *|how much have i spent on * this month|how much did i spend on * this month",
+     "كم صرفت على *|كم أنفقت على *|كم صرفت على * هذا الشهر",
+     "wie viel habe ich für * ausgegeben|was habe ich für * ausgegeben|wie viel habe ich diesen monat für * ausgegeben",
+     "combien j'ai dépensé pour *|combien ai-je dépensé pour *|combien j'ai dépensé en *|combien ai-je dépensé en *",
+     "cuánto he gastado en *|cuánto gasté en *|qué he gastado en *"),
+    ("money.left", "how much is left|how much money is left|how much is left of my budget|how much is left of the budget|how much money is left this month|how much is left this month|what's left|what is left of my budget|what's left of my budget|what is left this month|how much can i still spend|how much can i spend|money left|how much do i have left|how much have i got left|how much is left in my budget|am i over budget|am i over my budget",
+     "كم بقي|كم بقي من الميزانية|كم بقي من ميزانيتي|كم بقي هذا الشهر|كم بقي لي|كم أستطيع أن أصرف|كم يمكنني أن أصرف",
+     "wie viel ist übrig|wie viel ist noch übrig|wie viel bleibt|wie viel bleibt mir|was ist vom budget übrig|wie viel ist vom budget übrig|wie viel kann ich noch ausgeben|wie viel geld ist übrig|wie viel geld bleibt diesen monat",
+     "combien il reste|combien reste-t-il|combien me reste-t-il|combien il me reste|que reste-t-il du budget|combien reste-t-il du budget|combien puis-je encore dépenser|combien il reste ce mois-ci",
+     "cuánto queda|cuánto me queda|cuánto queda del presupuesto|cuánto me queda del presupuesto|cuánto puedo gastar todavía|cuánto queda este mes|cuánto me queda este mes"),
+    ("money.saved", "how much have i saved|how much did i save|what have i saved|my savings|how are my savings|how much is saved|show my savings|savings",
+     "كم وفرت|كم ادخرت|مدخراتي|توفيري", "wie viel habe ich gespart|was habe ich gespart|meine ersparnisse|mein erspartes|ersparnisse",
+     "combien j'ai économisé|combien ai-je économisé|mes économies|économies", "cuánto he ahorrado|cuánto ahorré|mis ahorros|ahorros"),
+    ("money.goal", "save * for *|i want to save * for *|i'd like to save * for *|i need to save * for *|saving * for *|put aside * for *|set aside * for *|a savings goal of * for *|savings goal of * for *|save up * for *|i'm saving * for *|i am saving * for *",
+     "أريد أن أوفر * ل*|وفر * ل*|أدخر * ل*|أريد أن أدخر * ل*|ادخار * ل*",
+     "spare * für *|ich will * für * sparen|ich möchte * für * sparen|* für * sparen|ich spare * für *|leg * für * zurück",
+     "économiser * pour *|je veux économiser * pour *|mettre de côté * pour *|épargner * pour *|je veux épargner * pour *",
+     "ahorrar * para *|quiero ahorrar * para *|ahorra * para *|guardar * para *|apartar * para *"),
+    ("money.goal.new", "a savings goal|savings goal|a saving goal|a savings plan|savings plan|a savings jar|savings jar|start saving|i want to save money|i want to save|save money|help me save|help me save money",
+     "هدف ادخار|خطة ادخار|أريد أن أوفر|أريد أن أدخر|ساعدني على الادخار",
+     "ein sparziel|sparziel|ein sparplan|sparplan|ich will sparen|ich möchte sparen|geld sparen|hilf mir sparen",
+     "un objectif d'épargne|objectif d'épargne|un plan d'épargne|je veux économiser|économiser de l'argent|aide-moi à économiser",
+     "una meta de ahorro|meta de ahorro|un plan de ahorro|quiero ahorrar|ahorrar dinero|ayúdame a ahorrar"),
+    ("money.into", "put * into *|put * in *|put * towards *|put * toward *|add * to *|saved * for *|i saved * for *|saved * towards *|i saved * towards *|* more for *|* into *|* towards *",
+     "ضع * في *|أضف * إلى *|وفرت * ل*|ادخرت * ل*",
+     "leg * in *|lege * in *|* in *|ich habe * für * gespart|* für * gespart|füge * zu * hinzu",
+     "mets * dans *|ajoute * à *|ajoute * pour *|j'ai économisé * pour *|* de plus pour *",
+     "pon * en *|añade * a *|he ahorrado * para *|ahorré * para *|* más para *"),
+    ("money.plan", "a budget of * a month|a budget of * per month|a budget of * for *|a budget of *|budget of *|my budget is * a month|my budget is * per month|my budget is *|budget * a month|a monthly budget of *|monthly budget of *|plan * a month|i can spend * a month|i want to spend * a month|spend at most * a month|a plan of * a month|set my budget to *|set the budget to *|my budget for the month is *|the budget is *",
+     "ميزانية * في الشهر|ميزانيتي * في الشهر|ميزانيتي *|ميزانية *|ميزانية شهرية *|أصرف * في الشهر",
+     "ein budget von * im monat|ein budget von *|budget von *|mein budget ist * im monat|mein budget ist *|mein budget beträgt *|* im monat budget|monatsbudget *|ein monatsbudget von *|ich kann * im monat ausgeben",
+     "un budget de * par mois|un budget de *|budget de *|mon budget est de * par mois|mon budget est de *|mon budget est *|budget mensuel de *|je peux dépenser * par mois",
+     "un presupuesto de * al mes|un presupuesto de *|presupuesto de *|mi presupuesto es de * al mes|mi presupuesto es de *|mi presupuesto es *|presupuesto mensual de *|puedo gastar * al mes"),
+    # Words around what was spent: "spent 40 on fuel yesterday".
+    ("money.verb", "spent|spend|paid|bought|gave|i spent|i paid|i bought|cost me|costs me|i spend",
+     "صرفت|دفعت|اشتريت|أنفقت|انفقت", "ausgegeben|bezahlt|gezahlt|gekauft|ich habe|habe", "dépensé|payé|acheté|j'ai dépensé|j'ai payé|j'ai acheté", "gasté|gastado|pagué|pagado|compré|comprado|he gastado|he pagado"),
+    ("money.for", "for|on", "على|ل|في", "für|fürs|für den|für die|für das", "pour|en|de", "en|para|por"),
+    ("money.filler", "i|i've|ive|have|just|spent|spend|paid|bought|gave|for|on|the|a|an|some|my|add|put|today|this|morning|evening|euro|euros|eur|dollar|dollars|usd|pound|pounds|gbp|bucks|quid|cents|of|worth|it|was|cost|me|costs|in|at",
+     "صرفت|دفعت|اشتريت|أنفقت|انفقت|على|في|اليوم|يورو|دولار|جنيه|ريال|درهم|دراهم|دينار|ليرة|من",
+     "ich|habe|hab|heute|für|fürs|den|die|das|der|ein|eine|einen|euro|eur|dollar|pfund|ausgegeben|bezahlt|gezahlt|gekauft|auf|im|am",
+     "j'ai|je|ai|aujourd'hui|pour|en|le|la|les|l'|un|une|du|de|des|euro|euros|eur|dollar|dollars|livre|livres|dépensé|payé|acheté|ce|matin|soir",
+     "he|hoy|en|para|por|el|la|los|las|un|una|de|del|euro|euros|eur|dólar|dólares|libra|libras|gastado|gasté|pagado|pagué|comprado|compré|esta|tarde"),
+    ("money.yesterday", "yesterday|last night|yesterday evening|yesterday morning", "أمس|امس|البارحة|مبارح", "gestern|gestern abend", "hier|hier soir", "ayer|anoche"),
+    ("money.before", "the day before yesterday|day before yesterday", "أول أمس|أول امس|اول امس", "vorgestern", "avant-hier", "anteayer|antier"),
+    # What shows a sentence about money is somebody else's: a reminder, a split bill, a time.
+    ("money.not", "every|remind|reminder|tomorrow|next|split|between|each|tip|owe|owes|timer|minutes|minute|hours|hour|seconds|km|kg|miles|people|persons|price|prices|costs|alarm|later|until|calendar|list|weeks|days|years|times|percent|%|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tonight",
+     "الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة|السبت|الأحد|كل|ذكرني|غدا|بكرة|قسم|بين|دقيقة|دقائق|ساعة|ساعات|كيلو|أشخاص|سعر|منبه",
+     "montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|jeden|jede|jedes|erinnere|morgen|nächste|teile|zwischen|pro|trinkgeld|schulde|minuten|stunden|personen|preis|wecker|bis",
+     "lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|chaque|tous|rappelle|demain|prochain|partage|entre|pourboire|dois|minutes|heures|personnes|prix|réveil|jusqu'à",
+     "lunes|martes|miércoles|jueves|viernes|sábado|domingo|cada|todos|recuérdame|mañana|próximo|divide|entre|propina|debo|minutos|horas|personas|precio|alarma|hasta"),
+]
+ROWS += MONEY
+
+
 def table():
     lines = []
     for row in ROWS:

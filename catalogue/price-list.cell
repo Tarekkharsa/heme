@@ -1,5 +1,5 @@
 widget price-list
-about Things with what each costs, kept in whole cents. Changed by words or by touch; a budget has a total, and a till adds up a sale
+about Things with what each costs, kept in whole cents. Changed by words or by touch; a budget has a total, a till adds up a sale, and a money book keeps what was spent
 size 32 16
 keep title = "Prices"
 # Each row: a name and an amount in cents, a whole number, because money must not be rounded on the way.
@@ -12,42 +12,82 @@ keep point = "."
 keep till = false
 keep sale = []
 keep editing = false
+# A money book at home: what was spent, a plan for each month, and what is saved toward.
+keep book = false
+# Each: what it was for, the cents, and the day since 1970 it was spent.
+keep spent = []
+# How many cents may go in a month, or 0 for no plan.
+keep plan = 0
+# Each: what it is for, the cents wanted, and the cents put aside.
+keep goals = []
+# The sign of the money as the person wrote it, such as "€", or "" when it was never written.
+keep sign = ""
 let money = [join(split(fixed(r.cents / 100, 2), "."), point) for r in rows]
 let all = sum([r.cents for r in rows])
 let count = [sale[i] if i < len(sale) else 0 for r, i in rows]
 let due = sum([r.cents * count[i] for r, i in rows])
 let sold = sum(count)
+let now_day = days(today.year, today.month, today.day)
+let month_start = days(today.year, today.month, 1)
+# What was spent this month, by where it stands in spent; the newest six of it, newest first.
+let mine = [i for s, i in spent if s.day >= month_start]
+let month_all = sum([spent[i].cents for i in mine])
+let latest = [mine[len(mine) - 1 - k] for k in range(min(6, len(mine)))]
+let latest_money = ["{floor(spent[i].cents / 100)}{point}{"0" if spent[i].cents % 100 < 10 else ""}{spent[i].cents % 100}" for i in latest]
+let rest = plan - month_all if plan >= month_all else month_all - plan
+let plan_money = "{sign}{floor(plan / 100)}{point}{"0" if plan % 100 < 10 else ""}{plan % 100}"
+let rest_money = "{sign}{floor(rest / 100)}{point}{"0" if rest % 100 < 10 else ""}{rest % 100}"
+let goal_money = ["{sign}{floor(g.saved / 100)}{point}{"0" if g.saved % 100 < 10 else ""}{g.saved % 100} / {floor(g.cents / 100)}{point}{"0" if g.cents % 100 < 10 else ""}{g.cents % 100}" for g in goals]
 
 show
   title title
-  if len(rows) == 0
-    dim "Nothing here yet: say “bread 2.50”, or add a row"
-  for r, i in rows
-    if till
+  if book
+    big "{floor(month_all / 100)}{point}{"0" if month_all % 100 < 10 else ""}{month_all % 100}"
+    dim "spent this month"
+    if plan > 0
+      pair "Plan", plan_money
+      pair "Left" if plan >= month_all else "Over", rest_money
+    for k, i in latest
       row
-        button "{r.name}  {money[i]}" -> sell(i)
-        if count[i] > 0
-          hot "× {count[i]}"
-          button "−" -> unsell(i)
-    else
-      row
-        pair r.name, money[i]
+        pair "{date(spent[k].day).day}.{date(spent[k].day).month}  {spent[k].what}", latest_money[i]
         if editing
-          button "×" -> toss(i)
-  if total and not till and len(rows) > 0
-    pair "Total", join(split(fixed(all / 100, 2), "."), point)
-  if till
-    big join(split(fixed(due / 100, 2), "."), point)
-    dim "{sold} sold" if sold > 0 else "Press what is sold"
-    row
-      button "paid" -> clear
-      button "prices" -> tilling
-  else
+          button "×" -> unspend(k)
+    for g, i in goals
+      pair g.name, goal_money[i]
+    if (len(spent) == 0) and (len(goals) == 0)
+      dim "Nothing written yet: say “12.50 for lunch”"
     if editing
-      input entry "Name and amount: Tea 1.20" -> enter
-    row
-      button "done" if editing else "change" -> edit
-      button "till" -> tilling
+      input entry "What and amount: Lunch 12.50" -> enter
+    button "done" if editing else "change" -> edit
+  else
+    if len(rows) == 0
+      dim "Nothing here yet: say “bread 2.50”, or add a row"
+    for r, i in rows
+      if till
+        row
+          button "{r.name}  {money[i]}" -> sell(i)
+          if count[i] > 0
+            hot "× {count[i]}"
+            button "−" -> unsell(i)
+      else
+        row
+          pair r.name, money[i]
+          if editing
+            button "×" -> toss(i)
+    if total and not till and len(rows) > 0
+      pair "Total", join(split(fixed(all / 100, 2), "."), point)
+    if till
+      big join(split(fixed(due / 100, 2), "."), point)
+      dim "{sold} sold" if sold > 0 else "Press what is sold"
+      row
+        button "paid" -> clear
+        button "prices" -> tilling
+    else
+      if editing
+        input entry "Name and amount: Tea 1.20" -> enter
+      row
+        button "done" if editing else "change" -> edit
+        button "till" -> tilling
 
 on edit
   editing = not editing
@@ -68,7 +108,9 @@ on out(name)
   sale = []
 
 on enter
-  if (len(split(trim(typed), " ")) > 1) and (number(join(split(split(trim(typed), " ")[len(split(trim(typed), " ")) - 1], ","), ".")) != none)
+  if book and (len(split(trim(typed), " ")) > 1) and (number(join(split(split(trim(typed), " ")[len(split(trim(typed), " ")) - 1], ","), ".")) != none)
+    add (what: join(slice(split(trim(typed), " "), 0, len(split(trim(typed), " ")) - 1), " "), cents: max(0, round(number(join(split(split(trim(typed), " ")[len(split(trim(typed), " ")) - 1], ","), ".")) * 100)), day: now_day) to spent
+  else if not book and (len(split(trim(typed), " ")) > 1) and (number(join(split(split(trim(typed), " ")[len(split(trim(typed), " ")) - 1], ","), ".")) != none)
     add (name: join(slice(split(trim(typed), " "), 0, len(split(trim(typed), " ")) - 1), " "), cents: max(0, round(number(join(split(split(trim(typed), " ")[len(split(trim(typed), " ")) - 1], ","), ".")) * 100))) to rows
 
 on tilling
@@ -83,3 +125,25 @@ on unsell(i)
 
 on clear
   sale = []
+
+# Words of the person about money at home: what was spent and on which day, a plan for each month, what is saved toward.
+on spend(what, cents, day)
+  add (what: what, cents: max(0, round(cents)), day: round(day)) to spent
+
+on unspend(i)
+  drop i from spent
+
+on planning(cents)
+  plan = max(0, round(cents))
+
+on goal(name, cents)
+  if len([g for g in goals if lower(g.name) == lower(name)]) > 0
+    goals = [(name: g.name, cents: max(0, round(cents)) if lower(g.name) == lower(name) else g.cents, saved: g.saved) for g in goals]
+  else
+    add (name: name, cents: max(0, round(cents)), saved: 0) to goals
+
+on save_in(name, cents)
+  goals = [(name: g.name, cents: g.cents, saved: g.saved + max(0, round(cents)) if lower(g.name) == lower(name) else g.saved) for g in goals]
+
+on signing(mark)
+  sign = mark

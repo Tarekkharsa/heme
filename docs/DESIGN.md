@@ -679,6 +679,14 @@ Words are about the thing in focus or, for six lines, the one just made or chang
 - **Tables of amounts** (`catalogue/price-list.cell`, `core/tally.blood`): "a price list: bread 2, croissant 1.50", "my budget: rent 800,
   food 300" (with a total), "croissants are 1.60 now", "take the coffee out", "add up 2 breads and 3 coffees", "a till". Amounts are whole
   cents; commas and points are read as either language writes them, Arabic digits too, and shown with the person's.
+- **Money at home** (the same cell with `book = true`, `core/money.blood`): "12.50 for lunch", "spent 40 on fuel yesterday", "groceries
+  54.20" write down what was spent, with its day; "what did I spend this month", "how much did I spend on fuel", "my budget for January"
+  add it up; "a budget of 300 a month" and "how much is left" keep one plan for the month; "save 500 for a bike", "put 20 into the bike
+  savings" and "how much have I saved" keep goals. "A budget", "track my spending" and "a savings goal" make the book. No bank, no
+  advice. The money's sign is the one the person wrote, never guessed. A sentence with a time, a person to split with or a reminder in it
+  is somebody else's, and a price list in front keeps its own rows. A money book and a table with a total are the person's own: they go
+  to their devices and to whom they share them with, like any thing, but are never told to a model (`money_is`, `told_never`,
+  `files_for`), as care and letters aren't. A price list is no secret: a shop's prices are on its door.
 - **Flashcards** (`catalogue/flashcards.cell`, `core/study.blood`): "make flashcards for biology", then "mitochondria is the power house of
   the cell". "Quiz me on biology" says each front; "turn", "I knew it", "no" and "stop" answer, also by voice. A card that wasn't known
   comes back after the next one, a known one later and later.

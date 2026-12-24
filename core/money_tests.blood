@@ -1,0 +1,102 @@
+/// Money at home held to what people say: spending in one sentence, a month's total, what is left of a plan, saving
+/// toward something; whole cents, the person's way of writing money, and never told to a model. The clock of these tests
+/// starts on Sunday, 15 June 2025 (day 20254).
+namespace heme
+
+priv fn mo_is(ok: bool, what: str) {
+    if !ok { let _ = dbg(what.clone()) }
+    assert ok
+}
+
+/// What the book holds, as "What=cents@day" with spaces between.
+priv fn mo_spent(d: Desk) -> str {
+    let out: Vec<str> = []
+    for s in d.money_spent(d.money_name()) { out.push("${s.0}=${s.1}@${s.2}") }
+    std.text.join(out, " ")
+}
+
+test "money: what was spent, in one sentence" {
+    for (line, want) in [
+        ("12.50 for lunch", "Lunch=1250@20254")
+        ("spent 40 on fuel yesterday", "Fuel=4000@20253")
+        ("3 euros for coffee", "Coffee=300@20254")
+        ("groceries 54.20", "Groceries=5420@20254")
+        ("paid 9.99 for netflix", "Netflix=999@20254")
+        ("i spent 1,250 on the car", "Car=125000@20254")
+        ("I paid 60 for the electricity", "Electricity=6000@20254")
+        ("add 25 for the gas", "Gas=2500@20254")
+        ("12,50 für Mittagessen", "Mittagessen=1250@20254")
+        ("j'ai dépensé 40 pour l'essence hier", "L'essence=4000@20253")
+        ("ayer gasté 40 en gasolina", "Gasolina=4000@20253")
+        ("دفعت 12.50 للغداء", "للغداء=1250@20254")
+    ] {
+        let d = cal_desk(100, 40)
+        d.cal_say(line)
+        mo_is(mo_spent(d) == want, "$line: ${mo_spent(d)} ${cal_answer(d)}")
+    }
+    // Others are something else: a reminder, a split bill, a timer, an appointment, a list.
+    for line in ["remind me to pay 50 for the gas tomorrow", "split 60 between three people", "a timer for 10 minutes", "dentist on friday at 10", "meeting at 10.30", "dinner for 2 on friday", "add milk to the list", "chicken for 4 people", "we owe Tom 15 for pizza"] {
+        if money_spend(line).1 > 0 { dbg("$line: ${money_spend(line).0}") }
+        assert money_spend(line).1 <= 0
+    }
+}
+
+test "money: the month, the plan and what is left" {
+    let d = cal_desk(100, 40)
+    d.cal_say("a budget")
+    mo_is(d.money_name() != "" && cal_answer(d).contains("Your money book"), cal_answer(d))
+    d.cal_say("a budget of 300 a month")
+    d.cal_say("12.50 for lunch")
+    mo_is(cal_answer(d).contains("Lunch: 12.50, today. Spent this month: 12.50. 287.50 of your plan is left."), cal_answer(d))
+    d.cal_say("spent 40 on fuel yesterday")
+    d.cal_say("€3 for coffee")
+    d.cal_say("what did i spend this month")
+    mo_is(cal_answer(d).contains("Spent this month: €55.50."), cal_answer(d))
+    d.cal_say("how much is left of my budget")
+    mo_is(cal_answer(d).contains("Of €300.00 this month, €244.50 is left."), cal_answer(d))
+    d.cal_say("how much did i spend on fuel")
+    mo_is(cal_answer(d).contains("Spent on fuel this month: €40.00."), cal_answer(d))
+    d.cal_say("my budget for January")
+    mo_is(cal_answer(d).contains("Nothing written down in January."), cal_answer(d))
+    // Over the plan.
+    d.cal_say("paid 260 for the car")
+    mo_is(cal_answer(d).contains("That is €15.50 over your plan."), cal_answer(d))
+    // The screen shows the month and the plan.
+    let s = screen_text(d)
+    mo_is(s.contains("315.50") && s.contains("€300.00") && s.contains("Fuel"), s)
+}
+
+test "money: saving toward something" {
+    let d = cal_desk(100, 40)
+    d.cal_say("save 500 for a bike")
+    mo_is(cal_answer(d).contains("Saving for Bike: 0.00 of 500.00."), cal_answer(d))
+    d.cal_say("put 20 into the bike savings")
+    mo_is(cal_answer(d).contains("Saving for Bike: 20.00 of 500.00."), cal_answer(d))
+    d.cal_say("i want to save 1000 for a holiday")
+    d.cal_say("how much have i saved")
+    mo_is(cal_answer(d).contains("Bike: 20.00 of 500.00") && cal_answer(d).contains("Holiday: 0.00 of 1000.00"), cal_answer(d))
+    let e = cal_desk(100, 40)
+    e.cal_say("a savings goal")
+    mo_is(cal_answer(e).contains("What for, and how much?"), cal_answer(e))
+}
+
+test "money: a money book and a budget are never told to a model" {
+    let d = cal_desk(100, 40)
+    d.cal_say("12.50 for lunch")
+    d.cal_say("a price list: bread 2, coffee 3")
+    d.cal_say("my budget: rent 800, food 300")
+    let book = d.money_name()
+    assert book != ""
+    let told = files_for(d.store.files, "peer")
+    let names: Vec<str> = []
+    for f in told { if f.path.starts_with("widgets/") || f.path.starts_with("state/") { names.push(f.path.clone()) } }
+    mo_is(!names.contains("widgets/$book") && !names.contains("state/$book"), std.text.join(names, " "))
+    // The price list is no secret; the budget table is.
+    let prices = false
+    let budget = false
+    for f in d.store.files { if f.path.starts_with("widgets/") && f.text.contains(TALLY_MARK) && !f.text.contains(MONEY_MARK) {
+        if f.text.contains("\nkeep total = true") { budget = budget || !names.contains(f.path) } else { prices = prices || names.contains(f.path) }
+    } }
+    mo_is(prices && budget, std.text.join(names, " "))
+    assert !d.told_things().contains(book)
+}

@@ -1,0 +1,331 @@
+/// Money at home, without a bank and without advice: what was spent, written in one sentence ("12.50 for lunch",
+/// "spent 40 on fuel yesterday"), what a month came to, what is left of a plan, and what is saved toward ("save 500 for
+/// a bike"). It is the table of catalogue/price-list.cell with `book = true`, so it syncs and is shared and undone like
+/// any table; money is whole cents throughout. A money book is the person's own: it goes to their devices and to those
+/// they share it with, and never to a model (`told_never`).
+namespace heme
+
+/// What only a money book's source has.
+const MONEY_MARK: str = "\nkeep book = true"
+
+/// The money book words are about: the one in front, else the only one.
+fn Desk.money_name(d: Desk) -> str { d.thing_of(MONEY_MARK, "budget") }
+
+fn Desk.money_today(d: Desk) -> i64 { (ring_local(d.env().utc, d.zone) / RING_DAY).to_i64() }
+
+/// The sign of money a sentence writes, "€", "$", "£", or "".
+fn money_sign(words: Vec<str>) -> str {
+    for w in words { let s = money_sign_word(w); if s != "" { return s } }
+    ""
+}
+
+fn money_sign_word(w: str) -> str {
+    let f = tongue_fold(w)
+    if w.contains("€") || in_list("euro euros eur", f) { return "€" }
+    if w.contains("£") || in_list("pound pounds gbp quid pfund livre livres libra libras", f) { return "£" }
+    if w.contains("$") || in_list("dollar dollars usd bucks dolar dolares", f) { return "$" }
+    ""
+}
+
+/// Cents as the person writes money, with the sign the book was told: "€12.50", "12,50 €".
+fn money_said(cents: i64, sign: str, tongue: str) -> str {
+    let n = tally_money(cents, tongue)
+    if sign == "" { n } else if tongue == "en" || tongue == "" { "$sign$n" } else { "$n $sign" }
+}
+
+fn Desk.money_sign_of(d: Desk, name: str) -> str { if d.thing_kept(name, "sign") is .Text(s) { s.clone() } else { "" } }
+
+/// The book's entries: (what, cents, day since 1970).
+fn Desk.money_spent(d: Desk, name: str) -> Vec<(str, i64, i64)> {
+    let out: Vec<(str, i64, i64)> = []
+    if d.thing_kept(name, "spent") is .List(xs) { for x in xs { out.push((w_show(w_ring_field(x, "what")), thing_whole(w_ring_field(x, "cents"), 0), thing_whole(w_ring_field(x, "day"), 0))) } }
+    out
+}
+
+/// The goals: (name, cents wanted, cents saved).
+fn Desk.money_goals(d: Desk, name: str) -> Vec<(str, i64, i64)> {
+    let out: Vec<(str, i64, i64)> = []
+    if d.thing_kept(name, "goals") is .List(xs) { for x in xs { out.push((w_show(w_ring_field(x, "name")), thing_whole(w_ring_field(x, "cents"), 0), thing_whole(w_ring_field(x, "saved"), 0))) } }
+    out
+}
+
+/// The first day of the month a day is in.
+fn money_month_start(day: i64) -> i64 {
+    let t = w_date(day * 86400, 0)
+    days_to(t.year, t.month, 1)
+}
+
+/// What was spent in a sentence: (what as written, cents, days back, sign). Cents are -1 when it is no such sentence.
+/// "12.50 for lunch", "spent 40 on fuel yesterday", "3 euros for coffee", "groceries 54.20", "i spent 1,250 on the car".
+fn money_spend(line: str) -> (str, i64, i64, str) {
+    let none = ("", -1i64, 0i64, "")
+    let words = tally_words(line)
+    if words.len() == 0 || words.len() > 12 { return none }
+    // As the table writes them: "j'ai" is "j ai".
+    let folded = [tongue_fold(w).replace("'", " ") for w in words]
+    let not = said_row("money.not")
+    for f in folded { if said_listed(not, f) { return none } }
+    let w = said_heard(line)
+    let back: i64 = 0
+    if line_has(w, said_row("money.before")) { back = 2 } else if line_has(w, said_row("money.yesterday")) { back = 1 }
+    // Exactly one amount.
+    let at: u64 = words.len()
+    let cents: i64 = -1
+    for i in 0..words.len() {
+        if tally_cents(words[i]) is .Some(c) {
+            if at < words.len() { return none }
+            at = i
+            cents = c
+        }
+    }
+    if at >= words.len() || cents <= 0 { return none }
+    let verb = false
+    for f in folded { if said_listed(said_row("money.verb"), f) { verb = true } }
+    // "12.50 for lunch", "3 euros for coffee": the amount, perhaps its sign, then for or on.
+    let after = at + 1
+    if after < words.len() && money_sign_word(words[after]) != "" { after += 1 }
+    let shaped = at <= 1 && after < words.len() && said_listed(said_row("money.for"), folded[after]) && after + 1 < words.len()
+    // "groceries 54.20": a name and an amount with cents or a sign, and nothing more.
+    let tail = at == words.len() - 1 && at > 0 && at <= 3 && !in_list("at um a à las alle الساعة", folded[at - 1]) && (words[at].contains(".") || words[at].contains(",") || money_sign_word(words[at]) != "")
+    if !verb && !shaped && !tail { return none }
+    let filler = said_row("money.filler")
+    let days = "${said_row("money.yesterday")}|${said_row("money.before")}"
+    let name: Vec<str> = []
+    for i in 0..words.len() {
+        if i == at || money_sign_word(words[i]) != "" && tally_cents(words[i]) is .None && i == at + 1 { continue }
+        let f = folded[i]
+        if said_listed(filler, f) || said_listed(days, f) || f == "day" || f == "before" || f == "last" || f == "night" { continue }
+        name.push(words[i].clone())
+    }
+    (std.text.join(name, " "), cents, back, money_sign(words))
+}
+
+/// Whether one of the ways of a row stands in the words.
+fn line_has(w: Vec<str>, row: str) -> bool {
+    for p in row.split("|") {
+        let want = p.split(" ")
+        if want.len() == 0 || want.len() > w.len() { continue }
+        for i in 0..w.len() - want.len() + 1 {
+            let same = true
+            for k in 0..want.len() { if w[i + k] != want[k] { same = false } }
+            if same { return true }
+        }
+    }
+    false
+}
+
+/// Makes the money book, with what the sentence said already in it.
+fn Desk.money_make(mut d: Desk, line: str, spent: str, plan: i64, goals: str, sign: str, say: str) -> bool {
+    let tongue = d.settle_tongue()
+    let src = catalogue_source("price-list").replace("widget price-list", "widget budget")
+    src = ask_with_value(src, "title", ask_quoted(d.label("Money")))
+    src = ask_with_value(src, "book", "true")
+    src = ask_with_value(src, "point", "\"${tally_point(tongue)}\"")
+    if spent != "" { src = ask_with_value(src, "spent", "[$spent]") }
+    if plan > 0 { src = ask_with_value(src, "plan", "$plan") }
+    if goals != "" { src = ask_with_value(src, "goals", "[$goals]") }
+    // A sign such as "$" may not stand in a source: it is kept as a value.
+    if !d.thing_make(src, say, line) { return false }
+    if sign != "" { let _ = d.thing_do(d.draft_name(), "signing", [.Text(sign.clone())]) }
+    true
+}
+
+/// "Today", "yesterday", or the day and month.
+fn Desk.money_when(d: Desk, back: i64) -> str {
+    if back == 0 { return d.word("when.today") }
+    if back == 1 { return d.word("when.yesterday") }
+    let t = w_date((d.money_today() - back) * 86400, 0)
+    "${t.day} ${w_nth(w_names(d.settle_tongue(), "time.months", W_MONTHS), t.month - 1)}"
+}
+
+/// What a month came to, and how much of the plan is left: one or two sentences.
+fn Desk.money_month_said(d: Desk, name: str) -> (i64, str) {
+    let tongue = d.settle_tongue()
+    let sign = d.money_sign_of(name)
+    let start = money_month_start(d.money_today())
+    let all: i64 = 0
+    for s in d.money_spent(name) { if s.2 >= start { all += s.1 } }
+    let plan = thing_whole(d.thing_kept(name, "plan"), 0)
+    if plan <= 0 { return (all, "") }
+    if all <= plan { return (all, d.word_with("money.left.part", "left", money_said(plan - all, sign, tongue))) }
+    (all, d.word_with("money.over.part", "over", money_said(all - plan, sign, tongue)))
+}
+
+/// The month a sentence names, as its number, or 0.
+fn money_month_named(line: str) -> u64 {
+    for w in said_words(cal_english(line)) { let m = ask_month_named(w); if m > 0 && w.len() > 3 { return m } }
+    0
+}
+
+/// Answers a sentence about money at home. False when it is somebody else's.
+pub fn Desk.money_hears(mut d: Desk, line: str) -> bool {
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 16 { return false }
+    let name = d.money_name()
+    let tongue = d.settle_tongue()
+    let sign = if name != "" { d.money_sign_of(name) } else { "" }
+    let today = d.money_today()
+    // "save 500 for a bike"
+    for f in said_fits(w, "money.goal") {
+        if f.len() != 2 { continue }
+        let .Some(c) = tally_cents(f[0].replace(" ", "")) else { continue }
+        let what = said_written(line, f[1], true)
+        let small = said_row("small")
+        let words: Vec<str> = []
+        for x in what.split(" ") { if !said_listed(small, tongue_fold(x)) && !in_list("a an un une ein eine einen una uno new", tongue_fold(x)) || words.len() > 0 { words.push(x.clone()) } }
+        let called = tally_name(std.text.join(words, " "))
+        if called == "" || c <= 0 { continue }
+        let mark = if sign != "" { sign } else { money_sign(tally_words(line)) }
+        let say = d.word("money.goal").replace("{what}", called).replace("{saved}", money_said(0, mark, tongue)).replace("{amount}", money_said(c, mark, tongue))
+        if name == "" { return d.money_make(line, "", 0, "(name: ${ask_quoted_own(called)}, cents: $c, saved: 0)", mark, say) }
+        let _ = d.thing_do(name, "goal", [.Text(called), .Num(c * W_ONE)])
+        d.list_told(say)
+        return true
+    }
+    // "put 20 into the bike savings": only into a goal there is.
+    if name != "" {
+        let goals = d.money_goals(name)
+        for f in said_fits(w, "money.into") {
+            if f.len() != 2 { continue }
+            let .Some(c) = tally_cents(f[0].replace(" ", "")) else { continue }
+            let into = f[1].replace(" savings", "").replace(" fund", "").replace(" jar", "")
+            let k: i64 = -1
+            for i in 0..goals.len() { if tally_same(goals[i].0, into) { k = i.to_i64() } }
+            if k < 0 || c <= 0 { continue }
+            let g = goals[k.to_u64()].clone()
+            let _ = d.thing_do(name, "save_in", [.Text(g.0.clone()), .Num(c * W_ONE)])
+            d.list_told(d.word("money.goal").replace("{what}", g.0).replace("{saved}", money_said(g.2 + c, sign, tongue)).replace("{amount}", money_said(g.1, sign, tongue)))
+            return true
+        }
+    }
+    // "a budget of 300 a month"
+    for f in said_fits(w, "money.plan") {
+        if f.len() < 1 { continue }
+        let .Some(c) = tally_cents(f[0].replace(" ", "")) else { continue }
+        if c <= 0 { continue }
+        let mark = if sign != "" { sign } else { money_sign(tally_words(line)) }
+        let say = d.word_with("money.plan", "amount", money_said(c, mark, tongue))
+        if name == "" { return d.money_make(line, "", c, "", mark, say) }
+        let _ = d.thing_do(name, "planning", [.Num(c * W_ONE)])
+        let (_, left) = d.money_month_said(name)
+        d.list_told(if left == "" { say } else { "$say $left" })
+        return true
+    }
+    if said_is(w, "money.goal.new") {
+        if name == "" { return d.money_make(line, "", 0, "", "", d.word("money.goal.ask")) }
+        d.show_on(name)
+        d.glass.answer = [Line { text: d.word("money.goal.ask"), tone: 0 }]
+        return true
+    }
+    if said_is(w, "money.saved") {
+        if name == "" {
+            d.glass.answer = [Line { text: d.word("money.saved.none"), tone: 0 }]
+            return true
+        }
+        let goals = d.money_goals(name)
+        if goals.len() == 0 { d.glass.answer = [Line { text: d.word("money.saved.none"), tone: 0 }] } else {
+            d.glass.answer = []
+            for g in goals { d.glass.answer.push(Line { text: d.word("money.goal").replace("{what}", g.0).replace("{saved}", money_said(g.2, sign, tongue)).replace("{amount}", money_said(g.1, sign, tongue)), tone: 0 }) }
+        }
+        d.show_on(name)
+        return true
+    }
+    if said_is(w, "money.left") {
+        if name == "" { return false }
+        let (all, _) = d.money_month_said(name)
+        let plan = thing_whole(d.thing_kept(name, "plan"), 0)
+        let text = if plan <= 0 { d.word_with("money.noplan", "amount", money_said(all, sign, tongue)) }
+            else if all <= plan { d.word("money.left").replace("{plan}", money_said(plan, sign, tongue)).replace("{left}", money_said(plan - all, sign, tongue)) }
+            else { d.word("money.over").replace("{plan}", money_said(plan, sign, tongue)).replace("{over}", money_said(all - plan, sign, tongue)) }
+        d.show_on(name)
+        d.glass.answer = [Line { text, tone: 0 }]
+        return true
+    }
+    // "what did I spend this month", "how much did I spend on food", "my budget for January"
+    let on_what = ""
+    for f in said_fits(w, "money.spent.on") { if f.len() == 1 && on_what == "" { on_what = f[0].replace(" this month", "").clone() } }
+    let month = money_month_named(line)
+    let book = said_is(w, "money.book")
+    let asked = said_is(w, "money.spent.ask") || on_what != ""
+    if !asked && !book && month > 0 {
+        // "my budget for January", "what did I spend in November"
+        let rest: Vec<str> = []
+        let mw = said_words(cal_english(line))
+        for x in mw { if ask_month_named(x) == 0 && !in_list("for in of im en para pour fur", x) { rest.push(x.clone()) } }
+        let r = std.text.join(rest, " ")
+        if said_listed(said_row("money.book"), r) || said_listed(said_row("money.spent.ask"), r) { asked = true }
+    }
+    if book && !asked && month == 0 {
+        if name == "" { return d.money_make(line, "", 0, "", "", d.word("money.made")) }
+        d.show_on(name)
+        let (all, left) = d.money_month_said(name)
+        let total = d.word("money.total").replace("{when}", d.word("money.when.month")).replace("{amount}", money_said(all, sign, tongue))
+        d.glass.answer = [Line { text: if left == "" { total } else { "$total $left" }, tone: 0 }]
+        return true
+    }
+    if asked || book && month > 0 {
+        let week = line_has(w, "this week|diese woche|cette semaine|esta semana|هذا الاسبوع")
+        let now = w_date(today * 86400, 0)
+        let from_ = money_month_start(today)
+        let to = today
+        let when = d.word(if week { "money.when.week" } else { "money.when.month" })
+        if week { from_ = today - ((today + 3) % 7) }
+        if month > 0 && month.to_i64() != now.month {
+            let name_m = w_nth(w_names(tongue, "time.months", W_MONTHS), month.to_i64() - 1)
+            let y = if month.to_i64() < now.month { now.year } else { now.year - 1 }
+            from_ = days_to(y, month.to_i64(), 1)
+            to = days_to(if month == 12 { y + 1 } else { y }, if month == 12 { 1 } else { month.to_i64() + 1 }, 1) - 1
+            when = d.word_with("money.when.in", "month", name_m)
+        }
+        if name == "" {
+            d.glass.answer = [Line { text: d.word_with("money.none", "when", when), tone: 0 }]
+            return true
+        }
+        let all: i64 = 0
+        for s in d.money_spent(name) { if s.2 >= from_ && s.2 <= to && (on_what == "" || tally_same(s.0, on_what)) { all += s.1 } }
+        let text = if all == 0 && on_what == "" { d.word_with("money.none", "when", when) }
+            else if on_what != "" { d.word("money.on").replace("{what}", said_written(line, on_what, true)).replace("{when}", when).replace("{amount}", money_said(all, sign, tongue)) }
+            else { d.word("money.total").replace("{when}", when).replace("{amount}", money_said(all, sign, tongue)) }
+        d.show_on(name)
+        d.glass.answer = [Line { text, tone: 0 }]
+        return true
+    }
+    // "12.50 for lunch": a price list in front keeps its own rows.
+    let focus = d.focus_name()
+    if focus != "" && focus != name && d.source_of(focus).contains(TALLY_MARK) { return false }
+    let (what, cents, back, mark) = money_spend(line)
+    if cents <= 0 { return false }
+    let called = if what == "" { d.word("money.thing") } else { tally_name(what) }
+    let day = today - back
+    let own = if sign != "" { sign } else { mark }
+    let month_all = cents
+    if name != "" { for s in d.money_spent(name) { if s.2 >= money_month_start(today) { month_all += s.1 } } }
+    if day < money_month_start(today) { month_all -= cents }
+    let say = d.word("money.spent").replace("{what}", called).replace("{amount}", money_said(cents, own, tongue)).replace("{when}", d.money_when(back)).replace("{month}", money_said(month_all, own, tongue))
+    if name == "" { return d.money_make(line, "(what: ${ask_quoted_own(called)}, cents: $cents, day: $day)", 0, "", own, say) }
+    if sign == "" && mark != "" { let _ = d.thing_do(name, "signing", [.Text(mark)]) }
+    let _ = d.thing_do(name, "spend", [.Text(called), .Num(cents * W_ONE), .Num(day * W_ONE)])
+    let (_, left) = d.money_month_said(name)
+    d.list_told(if left == "" { say } else { "$say $left" })
+    true
+}
+
+/// Whether a line is about money at home, from its words alone.
+pub fn Desk.money_known(d: Desk, line: str) -> bool {
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    for key in ["money.book", "money.spent.ask", "money.left", "money.saved", "money.goal.new"] { if said_is(w, key) { return true } }
+    for key in ["money.goal", "money.plan", "money.spent.on"] { if said_fits(w, key).len() > 0 { return true } }
+    money_spend(line).1 > 0
+}
+
+/// Whether a thing is about the person's money: a money book, or a table of amounts with a total, a budget or bills.
+/// Neither is told to a model; a price list is.
+pub fn money_is(source: str) -> bool { source.contains(MONEY_MARK) || source.contains(TALLY_MARK) && source.contains("\nkeep total = true") }
+
+/// Whether a file is a money book's or a budget's, or what it keeps: left out of what any model is told.
+pub fn money_private(files: Vec<File>, path: str) -> bool {
+    let name = if path.starts_with("state/") { path[6..path.len()].clone() } else if path.starts_with("widgets/") { path[8..path.len()].clone() } else { "" }
+    if name == "" { return false }
+    if find_file(files, "widgets/$name") is .Some(k) { money_is(files[k].text) } else { false }
+}
