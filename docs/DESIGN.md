@@ -957,8 +957,9 @@ A person is promised their things, the past of the last month, and that nothing 
 | The card's copy at the hub | 8 MB, 400 days after its last write | `hub/keep.blood` |
 
 **Two devices apart.** When both changed the same widget's `state/` while apart, the device whose version lost merges both, value by value, as
-shares do (`share_merge`, with the last merged version as the base); without a base, what either added is kept, so a removal may come back once.
-Sources and glass still go to the newest whole.
+shares do (`share_merge`). It starts from the version it last took from the circle only when its own changed since and the other knows that
+one; otherwise it only adds, so a removal may come back once, and nothing added is lost. Sources and glass still go to the newest whole.
+A name the circle remembers, also of a thing removed, is not given to a new thing.
 
 **When room runs out.** Every body writes a save next to the old one and renames it over, so a cut save leaves the old one; a damaged file is set
 aside, not overwritten. A page whose storage is full tries again with a smaller ledger (older changes folded) before it says `keep.full`.
