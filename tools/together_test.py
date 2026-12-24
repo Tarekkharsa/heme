@@ -139,6 +139,9 @@ for t in starts: t.join()
 # Everybody is there, under the name typed on its own keyboard. The page's is the one it chose itself.
 others = [k for k in wanted if k != "phone"]; names = {}
 def here():
+    # The invitation alone lets nobody in: the person at the desk says yes to each device that asks. Esc would be a no.
+    desk.pump(0.5)
+    if "let this device in?" in desk.text(): time.sleep(0.8); desk.send("y", 0.6); return False
     line("circle", 0.6); text = desk.text(); part = text[text.rfind("circle"):] if "circle" in text else text
     for k in others:
         if re.search(rf"(?<![\w-]){k}(?![\w-])", part): names[k] = k
@@ -146,7 +149,7 @@ def here():
     return len(names) == len(wanted)
 end = time.time() + int(os.environ.get("HEME_PATIENCE", 240))
 while not here() and time.time() < end: desk.pump(2)
-for k in wanted: check(f"{k} is in the circle, named on its own keyboard" if k != "phone" else "a phone is in the circle from the link alone", k in names, lambda: desk.text() + "\n" + open(f"{OUT}/{k}.out").read())
+for k in wanted: check(f"{k} is in the circle, named on its own keyboard" if k != "phone" else "a phone is in the circle from the link and a yes at the desk", k in names, lambda: desk.text() + "\n" + open(f"{OUT}/{k}.out").read())
 print(f"     after {time.time() - begun:.0f} s", flush=True)
 
 def on(name, *lines):

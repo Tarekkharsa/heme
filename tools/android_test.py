@@ -407,7 +407,7 @@ esac
         key("KEYCODE_F9"); check("and the talk key says so, and that typing works", shows("write down what you say"), words()); check("and opens no keyboard", not keyboard()); key("KEYCODE_ESCAPE")
 
         pc.shows("Nothing here yet"); pc_line("name desk"); pc_line("circle new"); m = pc_shows(r"http://127\.0\.0\.1:\d+/#[\w-]+"); check("the computer starts a circle", m, pc.text())
-        sh(f"am start -W -a android.intent.action.VIEW -d {q(m.group().replace('http', 'heme', 1))}"); tap_text("join"); check("the phone joins from the invitation", pc_shows("joined|● "), pc.text())
+        sh(f"am start -W -a android.intent.action.VIEW -d {q(m.group().replace('http', 'heme', 1))}"); tap_text("join"); check("the computer asks whether to let the phone in", pc_shows("let this device in"), pc.text()); time.sleep(1); pc.send("y"); check("the phone joins from the invitation", pc_shows("joined|● "), pc.text())
         pc_line("hands on"); time.sleep(1.5); typed("use desk"); a, b = shows(r"\b\d{3} ?\d{3}\b"), pc_shows(r"\b\d{3} ?\d{3}\b"); check("the same six digits on both", a and b and a.group() == b.group(), words() + pc.text()); shot("circle-digits")
         time.sleep(1); tap("y the same  "); pc.send("3"); check("both say yes, and the phone can talk", waits(lambda: "y the same" not in words() and spot(TALK)), words())
         if keyboard(): key("KEYCODE_BACK"); time.sleep(1)
