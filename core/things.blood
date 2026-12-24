@@ -5,9 +5,13 @@ namespace heme
 
 /// A line to go on with once the person said where they live: "prayer times" asked before the town was known. And the
 /// flashcards a quiz is on, so that "no" is an answer to the card and not to nothing.
-/// When a card's sheet was made, card_print.blood.
-pub struct Things { after: str, quiz: str, card_at: u64 }
-pub fn Things.new() -> Things { Things { after: "", quiz: "", card_at: 0 } }
+/// When a card's sheet was made, card_print.blood. And the thing last made or changed by words, with the count of lines
+/// said then: after "make flashcards for biology" and its keep, the next lines are cards although nothing is in focus.
+pub struct Things { after: str, quiz: str, card_at: u64, last: str, last_at: u64 }
+pub fn Things.new() -> Things { Things { after: "", quiz: "", card_at: 0, last: "", last_at: 0 } }
+
+/// How many lines the thing last made stays the one words are about.
+const THINGS_LAST_LINES: u64 = 6
 
 /// The kept widgets whose source has `mark`, an `on` block only that kind has.
 fn Desk.things_of(d: Desk, mark: str) -> Vec<str> {
@@ -30,8 +34,13 @@ fn Desk.thing_of(d: Desk, mark: str, like: str) -> str {
     all[0].clone()
 }
 
-/// The name of the widget in front, or "".
-fn Desk.focus_name(d: Desk) -> str { if d.draft_name() != "" { d.draft_name() } else { d.glass.focus.clone() } }
+/// The name of the widget in front, or "": the draft, the one in focus, else the thing just made or changed by words.
+fn Desk.focus_name(d: Desk) -> str {
+    if d.draft_name() != "" { return d.draft_name() }
+    if d.glass.focus != "" { return d.glass.focus.clone() }
+    if d.things.last != "" && d.glass.past.len() <= d.things.last_at + THINGS_LAST_LINES && d.has_widget(d.things.last) { return d.things.last.clone() }
+    ""
+}
 
 /// The widget a name has now: the draft when it is the one shown, else the live one.
 fn Desk.thing_widget(d: Desk, name: str) -> Option<Widget> {
@@ -55,7 +64,11 @@ fn Desk.thing_kept(d: Desk, name: str, what: str) -> WVal {
 /// Makes a thing from its cell, shown before it is kept like anything made. False, with what went wrong said, when it can't be.
 fn Desk.thing_make(mut d: Desk, src: str, say: str, line: str) -> bool {
     let fault = d.propose(Made { path: "", source: made_in_source(d, src), say: say.clone() }, "", line)
-    if fault == "" { return true }
+    if fault == "" {
+        d.things.last = d.draft_name()
+        d.things.last_at = d.glass.past.len()
+        return true
+    }
     d.glass.answer = [Line { text: d.word_with("made.failed", "why", fault), tone: 4 }]
     false
 }
@@ -72,6 +85,8 @@ fn Desk.thing_do(mut d: Desk, name: str, event: str, args: Vec<WVal>) -> bool {
         d.stale = true
         return ok
     }
+    d.things.last = name.clone()
+    d.things.last_at = d.glass.past.len()
     d.cal_give(name, event, args)
 }
 
@@ -113,4 +128,22 @@ pub fn Desk.things_hears(mut d: Desk, line: str) -> bool {
     // The fridge is a sheet like any other: it may print on another device of the circle, or wait for one.
     if said_is(w, "print.fridge") { return d.print_hears("print fridge") }
     d.prayer_hears(line) || d.study_hears(line) || d.timetable_hears(line) || d.units_hears(line) || d.tally_hears(line)
+}
+
+/// Whether one of these things answers a line, from its words alone and changing nothing: while it is typed, no sketch
+/// of something else may stand behind it for Enter to take ("when is maghrib" is no countdown).
+pub fn Desk.things_known(d: Desk, line: str) -> bool {
+    if line.len() > 300 { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    for key in ["card.print", "print.fridge", "prayer.times", "sun.set", "sun.rise", "prayer.ring", "cards.new", "timetable", "table.till"] { if said_is(w, key) { return true } }
+    if prayer_which(w) < 6 { return true }
+    for f in said_fits(w, "prayer.when") { if f.len() == 1 && prayer_which(said_words(f[0])) < 6 { return true } }
+    for key in ["cards.make", "prayer.times.in"] { if said_fits(w, key).len() > 0 { return true } }
+    for f in said_fits(w, "units.in") {
+        if f.len() != 2 { continue }
+        let (_, unit) = units_amount(f[0])
+        if units_row(unit) != "" && units_row(f[1]) != "" || d.powers & 2 == 0 && said_listed(UNITS_MONEY, unit) && said_listed(UNITS_MONEY, f[1].trim()) { return true }
+    }
+    false
 }
