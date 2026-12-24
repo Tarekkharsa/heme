@@ -1424,6 +1424,7 @@ WEEK = [
     ("parts.todo", ", not done", "، لم يتم", ", nicht erledigt", ", pas fait", ", sin hacer"),
     ("parts.done", ", done", "، تم", ", erledigt", ", fait", ", hecho"),
     ("parts.field", ", write here", "، اكتب هنا", ", hier schreiben", ", écrivez ici", ", escriba aquí"),
+    ("parts.field.name", "Write here", "اكتب هنا", "Hier schreiben", "Écrivez ici", "Escriba aquí"),
     ("parts.prompt", "Say what you want, write here", "قل ما تريد، اكتب هنا", "Sagen Sie, was Sie möchten, hier schreiben", "Dites ce que vous voulez, écrivez ici", "Diga lo que quiere, escriba aquí"),
     ("parts.making", "Making it.", "جارٍ صنعه.", "Es wird gemacht.", "Je le prépare.", "Lo estoy haciendo."),
     ("parts.ready", "{name} is ready.", "{name} جاهز.", "{name} ist fertig.", "{name} est prêt.", "{name} está listo."),

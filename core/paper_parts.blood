@@ -1,0 +1,75 @@
+/// The page to write on, for somebody who hears it. Among the parts of a screen it was one field whose name was all
+/// the words in sight, with no caret and no lines. A screen reader reads a text by the line, word and letter at the
+/// caret, so a body is given the text as it is written, with its line ends, and where the caret stands in it.
+namespace heme
+
+/// As much text around the caret as a body is given at once. A longer one is given by the lines around the caret.
+const EDIT_MOST: u64 = 6000
+/// Between the fields of the line, and in place of a line end inside the text: signs no text holds. The line has
+/// no tab, so that a body that doesn't know it passes it over.
+const EDIT_FIELD: str = "\u{1f}"
+const EDIT_LINE: str = "\u{1e}"
+
+/// How many units a text takes in UTF-16, which is how the fields of a browser and of a phone count a caret.
+fn edit_units(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { n += if c >= 0x10000 { 2 } else { 1 } }
+    n
+}
+
+/// A line without what could end a field or a line early. Each sign stays one sign, so the caret keeps its count.
+fn edit_clean(s: str) -> str {
+    let out = ""
+    for c in s.chars() { out.push(if c < 32 { " " } else { std.text.from_scalar(c) }) }
+    out
+}
+
+/// `edit`, its place in cells, the caret and the other end of what is chosen, what the field is called, and the
+/// text, or "" when no text is open. The words in the field's place are still listed as a `field` for a body that
+/// reads only that.
+pub fn Desk.paper_edit(d: Desk) -> str {
+    if d.over != .Paper || d.paper.listing || d.paper.lines.len() == 0 { return "" }
+    let a = d.paper_area()
+    let row = smaller(d.paper.row, d.paper.lines.len() - 1)
+    // Whole lines, the caret's first, then those around it while there is room.
+    let first = row
+    let last = row
+    let size = d.paper.lines[row].len()
+    let grew = true
+    while grew {
+        grew = false
+        if last + 1 < d.paper.lines.len() && size + d.paper.lines[last + 1].len() + 1 <= EDIT_MOST {
+            last += 1
+            size += d.paper.lines[last].len() + 1
+            grew = true
+        }
+        if first > 0 && size + d.paper.lines[first - 1].len() + 1 <= EDIT_MOST {
+            first -= 1
+            size += d.paper.lines[first].len() + 1
+            grew = true
+        }
+    }
+    let text = ""
+    let before: u64 = 0
+    for k in first..last + 1 {
+        if k > first { text.push(EDIT_LINE) }
+        if k < row { before += edit_units(d.paper.lines[k]) + 1 }
+        text.push(edit_clean(d.paper.lines[k]))
+    }
+    let line = d.paper.lines[row]
+    let caret = before + edit_units(line[0..line.floor_char_boundary(smaller(d.paper.col, line.len()))])
+    // The other end of what is chosen, when it is among these lines.
+    let other = caret
+    if d.paper.mark is .Some((mr, mc)) { if mr >= first && mr <= last {
+        other = 0
+        for k in first..mr { other += edit_units(d.paper.lines[k]) + 1 }
+        other += edit_units(d.paper.lines[mr][0..d.paper.lines[mr].floor_char_boundary(smaller(mc, d.paper.lines[mr].len()))])
+    } }
+    // Called by its first line as it stands now, which is its title before it was ever kept.
+    let head = clipped(d.paper.lines[0].trim(), 60)
+    let name = "${d.word("parts.field.name")}: ${part_line(if head == "" { d.paper_title(d.paper.path) } else { head })}"
+    "edit$EDIT_FIELD${a.x} ${a.y} ${a.w} ${a.h}$EDIT_FIELD$caret$EDIT_FIELD$other$EDIT_FIELD${edit_clean(name)}$EDIT_FIELD$text\n"
+}
+
+/// What a body calls the things it makes for a screen reader itself: a field, and the field that types to Heme.
+pub fn Desk.parts_names(d: Desk) -> str { "names$EDIT_FIELD${d.word("parts.field.name")}$EDIT_FIELD${d.word("parts.prompt")}\n" }

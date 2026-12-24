@@ -526,3 +526,70 @@ test "week: plain things are kept at once, a miss promises only what could come,
         assert words_tongue(e.settle_tongue()) == tongue
     }
 }
+
+/// The line of the parts that is the page to write on: its fields, or none.
+priv fn wk_edit(d: Desk) -> Vec<str> {
+    for l in d.parts_text().split("\n") { if l.starts_with("edit\u{1f}") { return l.split("\u{1f}") } }
+    []
+}
+
+test "week: the page to write on is a field with its text, its lines and its caret, and a day of the calendar says what is on it" {
+    let d = wk_desk(100, 32, "Linux test")
+    let _ = wk_say(mut d, "write a letter to the bank")
+    for c in "Dear Sir,".chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+    for c in "please close my account. 😀".chars() { d.key(c, 0) }
+    let _ = wk_screen(mut d)
+    let e = wk_edit(d)
+    assert e.len() == 6
+    // Its place is the place of the field that shows its words, which is still listed for a body that reads only that.
+    let a = d.paper_area()
+    assert e[1] == "${a.x} ${a.y} ${a.w} ${a.h}" && d.parts_text().contains("field\t${e[1]}\t")
+    // The text as it is written, line by line, and the caret behind its last sign, counted as a browser counts.
+    let text = e[5].replace("\u{1e}", "\n")
+    assert text == "Letter to the bank\nDear Sir,\nplease close my account. 😀"
+    assert e[2] == "${edit_units(text)}" && e[3] == e[2] && edit_units("😀") == 2
+    assert e[4] == "Write here: Letter to the bank"
+    // The caret moves with the keys, and what is chosen has two ends.
+    d.key(HOME, 0)
+    assert wk_edit(d)[2] == "${edit_units("Letter to the bank\nDear Sir,\n")}"
+    d.key(UP, 0)
+    assert wk_edit(d)[2] == "${edit_units("Letter to the bank\n")}"
+    d.key(RIGHT, 1)
+    d.key(RIGHT, 1)
+    let chosen = wk_edit(d)
+    assert chosen[2] == "${edit_units("Letter to the bank\nDe")}" && chosen[3] == "${edit_units("Letter to the bank\n")}"
+    // No tab is in the line, so a body that doesn't know it passes it over; and none when no text is open.
+    for l in d.parts_text().split("\n") { if l.starts_with("edit") || l.starts_with("names") { assert !l.contains("\t") } }
+    assert d.parts_text().contains("names\u{1f}Write here\u{1f}Say what you want, write here\n")
+    // The first Escape lets go of what is chosen, the second closes the page.
+    d.key(ESC, 0)
+    assert wk_edit(d)[3] == wk_edit(d)[2]
+    d.key(ESC, 0)
+    let _ = wk_screen(mut d)
+    assert wk_edit(d).len() == 0
+    // A long text is given by the lines around the caret.
+    let _ = wk_say(mut d, "write a story about rain")
+    for k in 0u64..400 {
+        for c in "It rained on day $k and on.".chars() { d.key(c, 0) }
+        d.key(ENTER, 0)
+    }
+    let long = wk_edit(d)
+    assert long.len() == 6 && long[5].len() <= EDIT_MOST + 400 && long[5].contains("day 399") && !long[5].contains("day 12 ")
+    assert (std.num.parse_u64(long[2]) ?? 0) <= edit_units(long[5].replace("\u{1e}", "\n"))
+    d.key(ESC, 0)
+    // In Arabic the field is called in Arabic.
+    let _ = wk_say(mut d, "عربي")
+    assert d.parts_text().contains("names\u{1f}اكتب هنا\u{1f}قل ما تريد، اكتب هنا\n")
+
+    // The calendar: a day with something on it says the day and what, not a dot.
+    let c = wk_desk(100, 40, "Linux test")
+    let _ = wk_say(mut c, "the dentist on thursday at 10")
+    let _ = wk_say(mut c, "lunch with mona on thursday at 13")
+    let _ = wk_say(mut c, "holiday from 28 december to 30 december")
+    let _ = wk_screen(mut c)
+    let parts = c.parts_text()
+    assert parts.contains("\t24 December 2026: Dentist 10:00, Lunch with mona 13:00\n")
+    assert parts.contains("\t29 December 2026: Holiday\n") && parts.contains("\t25 December 2026\n")
+    assert !parts.contains("•")
+}
