@@ -221,6 +221,9 @@ fn Link.keep_loser(mut l: Link, mut s: Store, path: str, v: LinkVersion, won: Ve
 /// here nobody else will keep it. Answers whether the file here changed.
 fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, who: str, wall: u64, holding: bool) -> bool {
     let known = v.known.clone()
+    let mine_text: Option<str> = .None
+    let mine_foreign = false
+    let base: Option<str> = .None
     let mine: Option<LinkVersion> = .None
     if l.files.index.get_view(path) is .Some(e) { mine = .Some(e.v.clone()) }
     let live = false
@@ -230,8 +233,19 @@ fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, 
         let differs = m.gone || v.gone || !std.bytes.eq(m.hash, v.hash)
         if !link_beats(v, m) {
             if holding && !link_same(v, m) && apart && differs && !v.gone { let _ = l.keep_loser(mut s, path, v, m.known, text, wall) }
-            if holding || link_same(v, m) { l.learn(path, v.known) }
+            // What a widget holds is merged by the device whose version lost, so it must not be taken for known here.
+            let merges = link_merges(path, l.narrow) && apart && differs && !v.gone
+            if holding && !merges || link_same(v, m) { l.learn(path, v.known) }
             return false
+        }
+        if apart && differs && !m.gone && link_merges(path, l.narrow) {
+            if link_seek(s.files, path) is .Some(k) {
+                if s.files[k].text.len() == m.size {
+                    mine_text = .Some(s.files[k].text.clone())
+                    mine_foreign = s.files[k].foreign
+                    base = link_base(s, path)
+                }
+            }
         }
         if apart && differs && !m.gone && !link_quiet(path) {
             if link_seek(s.files, path) is .Some(k) {
@@ -257,7 +271,27 @@ fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, 
     }
     l.files.set(path, LinkVersion { known: move known, ..v.clone() })
     l.caught_up(s)
+    // Two devices changed what a widget holds apart: what each added stays, as for a thing shared with another person. Written as
+    // a change of this device, after the winner, so it goes round as a version that knows both. Every other device takes it.
+    if mine_text is .Some(lost) {
+        let both = if base is .Some(b) { share_merge(b, lost, text) } else { share_add("", lost, text) }
+        if both != text { s.record(wall, l.shown(), .Write, path, .Some(File { path: path.clone(), text: move both, foreign: v.foreign || mine_foreign }), "merged") }
+    }
     true
+}
+
+/// Files whose two versions made apart are merged value by value rather than one kept beside the other: what widgets hold.
+fn link_merges(path: str, narrow: bool) -> bool { !narrow && path.starts_with("state/") && !path.starts_with("state/rung.") }
+
+/// What a file was when this device last took it from the circle: what both sides of a clash most likely grew from. `.None`
+/// when that is folded away or never was, and then a merge may only add.
+fn link_base(s: Store, path: str) -> Option<str> {
+    let i = s.log.len()
+    while i > 0 {
+        i -= 1
+        if s.log[i].verb == .Merge && s.log[i].path == path { return .Some(if s.log[i].now is .Some(f) { f.text.clone() } else { "" }) }
+    }
+    .None
 }
 
 /// A file here that was too large or one too many has no version. Before another device's

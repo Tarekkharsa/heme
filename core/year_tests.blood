@@ -1,0 +1,60 @@
+/// What a year of use found: the circle, the ledger and the limits, each found by `tools/year.mjs` first.
+namespace heme
+
+fn yt_list(items: [str]) -> str {
+    let parts: Vec<str> = []
+    for i in items { parts.push("{\"name\":\"$i\",\"done\":false}") }
+    "{\n\"items\": [${std.text.join(parts, ",")}],\n\"rest\": []\n}\n"
+}
+
+fn yt_has(n: Net, i: u64, item: str) -> bool { n.text(i, "state/shopping").contains("\"$item\"") }
+
+test "year: two devices that change one list apart keep what both added" {
+    for seed in 0u64..12 {
+        let n = net(seed)
+        n.add("desk")
+        n.add("phone")
+        n.write(0, "state/shopping", yt_list(["Milk", "Eggs", "Salt"]))
+        n.run(3000)
+        assert n.agree()
+        // Both asleep: the desk adds bread and takes the salt off, then the phone adds rice.
+        n.wires(false)
+        n.write(seed % 2, "state/shopping", yt_list(["Milk", "Eggs", "Bread"]))
+        n.run(1000)
+        n.write(1 - seed % 2, "state/shopping", yt_list(["Milk", "Eggs", "Salt", "Rice"]))
+        n.run(2000)
+        n.wires(true)
+        n.run(8000)
+        assert n.agree()
+        for i in 0u64..2 {
+            assert yt_has(n, i, "Bread") && yt_has(n, i, "Rice") && yt_has(n, i, "Milk")
+            // Taken off on one side and untouched on the other, it stays off when the side that merges knows what both grew from:
+            // it took that from the circle. The phone did; the desk made the list itself, and then the salt comes back once.
+            if seed % 2 == 1 { assert !yt_has(n, i, "Salt") }
+        }
+        // No copy beside it: what a widget holds is merged, not kept twice.
+        assert n.nodes[0].store.files.len() == 1
+    }
+}
+
+test "year: three devices apart, in any order of coming back, lose nothing that was added" {
+    for seed in 0u64..9 {
+        let n = trio(seed)
+        n.write(0, "state/shopping", yt_list(["Milk"]))
+        n.run(3000)
+        n.wires(false)
+        for k in 0u64..3 {
+            let i = (k + seed) % 3
+            n.write(i, "state/shopping", yt_list(["Milk", "Thing$i"]))
+            n.run(700)
+        }
+        for k in 0u64..3 {
+            n.wire((k * (1 + seed / 3 % 2) + seed) % 3, true)
+            n.run(4000)
+        }
+        n.run(10_000)
+        assert n.agree()
+        for i in 0u64..3 { assert yt_has(n, 0, "Thing$i") && yt_has(n, 0, "Milk") }
+    }
+}
+
