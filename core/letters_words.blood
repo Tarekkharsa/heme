@@ -1,0 +1,166 @@
+/// The sentences about messages, in every language of said_table.blood: "write to Sara: I'm late", "tell Omar
+/// dinner is at 8", "read me my messages", "answer her: yes", "block Sara", "send my shopping list to Omar".
+namespace heme
+
+/// Words that never name a person to write to: "me" in "tell me a joke", "einen" in "schreib einen Text".
+const LETTERS_NOBODY: str = "me|us|myself|you|yourself|him|her|them|it|this|that|the|a|an|my|your|our|everyone|everybody|somebody|someone|nobody|something|anything|what|how|why|when|where|who|about|mir|mich|uns|dir|dich|ihm|ihr|ihnen|es|das|der|die|den|dem|ein|eine|einen|einem|einer|mein|meine|meinen|etwas|was|wie|moi|nous|toi|lui|leur|le|la|les|l|un|une|mon|ma|mes|quelque|quoi|comment|te|nos|el|los|las|una|mi|mis|ti|algo|que|como|انا|لي|نحن|هو|هي|هم|شيء|ماذا|كيف"
+
+/// Whether these words may be somebody's name.
+fn Desk.letters_somebody(d: Desk, who: str) -> bool {
+    let w = said_words(who)
+    if w.len() == 0 || w.len() > 3 || who.len() > 40 { return false }
+    for x in w {
+        if said_listed(LETTERS_NOBODY, x) { return false }
+        if x.byte(0) >= '0' && x.byte(0) <= '9' { return false }
+    }
+    // A thing here isn't a person: "write to the shopping list" is something else.
+    d.plain_thing(who) == ""
+}
+
+/// The end of a line as it was written, with as many words as `part` has: "I'm late", not "im late".
+fn letters_tail(line: str, part: str) -> str {
+    let want = said_words(part).len()
+    if want == 0 { return "" }
+    let raw = line.trim().split(" ")
+    let n = 0u64
+    let k = raw.len()
+    while k > 0 && n < want {
+        k -= 1
+        n += said_words(raw[k]).len()
+    }
+    let out = ""
+    for i in k..raw.len() {
+        if out != "" { out.push(" ") }
+        out.push(raw[i])
+    }
+    let s = out.trim()
+    while s.starts_with(":") || s.starts_with(",") || s.starts_with("-") { s = s[1..s.len()].trim() }
+    s
+}
+
+/// Who and what of a sentence that names a person and then the words, when the stars can be filled more than one
+/// way: the person of a conversation first, then the words after a colon, then the shortest name.
+fn Desk.letters_who(d: Desk, line: str, fits: Vec<Vec<str>>) -> (str, str) {
+    let colon = line.find(":") ?? line.len()
+    let after = if colon < line.len() { said_words(line[colon + 1..line.len()]).len() } else { 0 }
+    let best = 99u64
+    let pick: (str, str) = ("", "")
+    for f in fits {
+        if f.len() == 0 { continue }
+        let who = said_written(line, f[0], false)
+        let text = if f.len() > 1 { letters_tail(line, f[1]) } else { "" }
+        let rank = said_words(f[0]).len()
+        if d.letters_with(who) != "" { rank = 0 }
+        else if after > 0 && f.len() > 1 && said_words(f[1]).len() == after { rank = 1 }
+        else { rank += 1 }
+        if rank < best {
+            best = rank
+            pick = (who, text)
+        }
+    }
+    pick
+}
+
+pub fn Desk.letters_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > LETTERS_LONG + 200 { return false }
+    let w = said_heard(line)
+    if d.over == .Letters && d.letters.open != "" {
+        // A whole sentence to somebody, or asking what came, isn't words to write here.
+        let other = said_is(w, "letter.read")
+        for key in ["letter.to", "letter.tell"] { if !other {
+            let (who, _) = d.letters_who(line, said_fits(said_words(line), key))
+            let name = d.letters_with(who)
+            other = name != ""
+        } }
+        if !other { return d.letters_dictated(line) }
+        d.letters_close()
+    }
+    if w.len() == 0 { return false }
+    if said_is(w, "letter.read") {
+        d.letters_read_out()
+        return true
+    }
+    if said_is(w, "letter.group") {
+        d.letters_group(ask_capital(d.label("family")))
+        return true
+    }
+    for f in said_fits(w, "letter.group") { if f.len() == 1 {
+        d.letters_group(ask_capital(said_written(line, f[0], false)))
+        return true
+    } }
+    for (key, how) in [("letter.unblock", 1u64), ("letter.block", 2), ("letter.leave", 3), ("letter.delete", 4)] {
+        for f in said_fits(w, key) {
+            if f.len() != 1 { continue }
+            let who = said_written(line, f[0], false)
+            if how == 1 { d.letters_unblock(who) }
+            else if how == 2 { d.letters_block_ask(who) }
+            else {
+                let name = d.letters_with(who)
+                // "Leave the room" or "delete the photos" are somebody else's.
+                if name == "" { continue }
+                if how == 3 { d.letters_leave_ask(name) } else { d.letters_delete_ask(name) }
+            }
+            return true
+        }
+    }
+    // A list, a reminder or an appointment to somebody of a conversation.
+    for f in said_fits(w, "letter.give") { if f.len() == 2 && d.letters_send_thing(said_written(line, f[1], false), said_written(line, f[0], false)) { return true } }
+    for f in said_fits(w, "letter.give.to") { if f.len() == 2 && d.letters_send_thing(said_written(line, f[0], false), said_written(line, f[1], false)) { return true } }
+    // The words to write are read as said: "thanks" alone is a message, and no politeness to leave out.
+    let full = said_words(line)
+    let heme = said_fits(full, "letter.heme")
+    if heme.len() > 0 {
+        let (who, text) = d.letters_who(line, heme)
+        if !d.letters_somebody(who) { return false }
+        let name = d.letters_with(who)
+        if name != "" { d.letters_to(name, text) } else { d.letters_new(ask_capital(who), text) }
+        return true
+    }
+    // Somebody of a conversation first: "dile a Tom que ya voy" is to Tom, though "dile …" also answers.
+    let later: (str, str, bool) = ("", "", false)
+    for (key, tell) in [("letter.to", false), ("letter.tell", true)] {
+        let fits = said_fits(full, key)
+        if fits.len() == 0 { fits = said_fits(w, key) }
+        if fits.len() == 0 { continue }
+        let (who, text) = d.letters_who(line, fits)
+        if !d.letters_somebody(who) { continue }
+        let name = d.letters_with(who)
+        if name != "" {
+            d.letters_to(name, text)
+            return true
+        }
+        // "Tell" with nobody known and nothing to say is no message.
+        if later.0 == "" && !(tell && text == "") { later = (who, text, tell) }
+    }
+    let answer = said_fits(full, "letter.answer")
+    if answer.len() == 0 { answer = said_fits(w, "letter.answer") }
+    if answer.len() > 0 && answer[0].len() == 1 {
+        let text = letters_tail(line, answer[0][0])
+        let name = d.letters_last()
+        if name == "" {
+            d.letters_answer(d.word("letters.none.to.answer"), 1)
+            return true
+        }
+        d.letters_to(name, text)
+        return true
+    }
+    // Somebody whose number the phone knows, and who has no conversation here, gets the phone's own message.
+    if later.0 != "" && d.powers & OUT_PHONE != 0 && d.out_number_of(later.0).1 != "" { return false }
+    if later.0 != "" {
+        d.letters_somebody_new(ask_capital(later.0), later.1)
+        return true
+    }
+    false
+}
+
+/// Somebody without a conversation yet. Where the phone has its own messages, which way is asked; otherwise a link is offered.
+fn Desk.letters_somebody_new(mut d: Desk, who: str, text: str) {
+    if d.powers & OUT_PHONE == 0 {
+        d.letters_new(who, text)
+        return
+    }
+    d.letters_answer(d.word_with("letters.which.way", "name", who), 0)
+    let tail = if text == "" { "" } else { ": $text" }
+    let phone = if text == "" { "text $who" } else { "text $who saying $text" }
+    d.offer([NextUp { say: d.label("with Heme"), line: "write to $who with heme$tail", does: .Line }, NextUp { say: d.label("the phone's messages"), line: phone, does: .Line }], "")
+}

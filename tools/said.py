@@ -362,6 +362,56 @@ THINGS = [
 ]
 ROWS += THINGS
 
+
+# Messages between people who both have Heme (core/letters*.blood). Kept in one block, like the things above.
+LETTERS = [
+    # Who, then what to write. A way with one star names only who: the conversation opens, or is begun.
+    ("letter.to", "write to * saying *|write to * that *|write to * *|write to *|send a message to * saying *|send a message to * *|send a message to *|send * a message saying *|send * a message *|send * a message|message * saying *|message * *|message *|send * a text *|chat with *|my conversation with *|the conversation with *|open the conversation with *|open my conversation with *|my messages with *|messages from *|open my messages with *|open messages from *|write back to *",
+     "اكتب ل* *|اكتب إلى * *|اكتب ل*|اكتب إلى *|أرسل رسالة إلى * *|أرسل رسالة ل* *|أرسل رسالة إلى *|أرسل رسالة ل*|ارسل رسالة الى * *|ارسل رسالة الى *|أرسل ل* *|ارسل ل* *|ابعث ل* *|راسل *|محادثتي مع *|المحادثة مع *|رسائل من *|افتح المحادثة مع *",
+     "schreib * *|schreibe * *|schreib an * *|schreibe an * *|schreib *|schreibe *|schreib an *|schreibe an *|schick * eine nachricht *|schicke * eine nachricht *|schick * eine nachricht|schicke * eine nachricht|nachricht an * *|nachricht an *|schreib * eine nachricht *|meine nachrichten mit *|nachrichten von *|die unterhaltung mit *|öffne die unterhaltung mit *|chat mit *",
+     "écris à * que *|écris à * *|écris à *|écrire à * *|écrire à *|envoie un message à * *|envoie un message à *|envoie à * *|message à * *|message à *|mes messages avec *|les messages de *|la conversation avec *|ouvre la conversation avec *",
+     "escribe a * que *|escribe a * *|escribe a *|escríbele a * *|escríbele a *|envía un mensaje a * *|envía un mensaje a *|manda un mensaje a * *|manda un mensaje a *|envía a * *|manda a * *|mándale a * *|mensaje a * *|mensaje a *|mis mensajes con *|los mensajes de *|la conversación con *|abre la conversación con *"),
+    # Words only said to a person: with somebody unknown they begin a conversation.
+    ("letter.tell", "tell * that *|tell * *|let * know that *|let * know *|say to * that *|say to * *",
+     "قل ل* أن *|قل ل* *|قولي ل* *|بلغ * أن *|بلغ * *|خبر * أن *|أخبر * أن *|أخبر * *",
+     "sag * dass *|sage * dass *|sag * *|sage * *|sag * bescheid dass *|sage * bescheid dass *|richte * aus dass *|richte * aus *",
+     "dis à * que *|dis à * *|dites à * que *|dites à * *|préviens * que *|préviens * *",
+     "dile a * que *|dile a * *|di a * que *|di a * *|dígale a * que *|avisa a * que *|avisa a * *"),
+    # The answer to "with Heme or with the telephone's own messages".
+    ("letter.heme", "write to * with heme *|write to * with heme|message * with heme *|message * with heme",
+     "اكتب ل* عبر هيمي *|اكتب ل* عبر هيمي", "schreib * mit heme *|schreib * mit heme", "écris à * avec heme *|écris à * avec heme", "escribe a * con heme *|escribe a * con heme"),
+    # An answer, to whoever wrote last or to the conversation that is open.
+    ("letter.answer", "answer her *|answer him *|answer them *|reply to her *|reply to him *|reply to them *|tell her *|tell him *|tell them *|write back *|reply *|answer *",
+     "رد عليها *|رد عليه *|رد عليهم *|أجبها *|أجبه *|قل لها *|قل له *|رد *|أجب *",
+     "antworte ihr *|antworte ihm *|antworte ihnen *|sag ihr *|sag ihm *|sage ihr *|sage ihm *|schreib zurück *|antworte *",
+     "réponds-lui *|réponds lui *|réponds-leur *|dis-lui *|dis lui *|réponds *",
+     "contéstale *|respóndele *|contéstales *|dile *|contesta *|responde *"),
+    ("letter.read", "read me my messages|read my messages|read my new messages|read the messages|read me the messages|read them|my messages|messages|new messages|any messages|any new messages|do i have messages|do i have any messages|do i have new messages|do i have a message|did anyone write|did anybody write|did somebody write|has anyone written|has anybody written|what did they write|show my messages|show me my messages|who wrote",
+     "اقرأ رسائلي|اقرأ لي رسائلي|اقرأ الرسائل|رسائلي|الرسائل|رسائل جديدة|هل لدي رسائل|هل عندي رسائل|هل وصلتني رسائل|هل كتب أحد|من كتب",
+     "lies meine nachrichten|lies mir meine nachrichten vor|lies mir die nachrichten vor|lies die nachrichten|meine nachrichten|nachrichten|neue nachrichten|habe ich nachrichten|habe ich neue nachrichten|hab ich nachrichten|hat jemand geschrieben|wer hat geschrieben",
+     "lis mes messages|lis-moi mes messages|lis moi mes messages|lis les messages|mes messages|nouveaux messages|ai-je des messages|j'ai des messages|est-ce que j'ai des messages|quelqu'un a écrit|qui a écrit",
+     "lee mis mensajes|léeme mis mensajes|lee los mensajes|mis mensajes|mensajes nuevos|tengo mensajes|tengo mensajes nuevos|alguien escribió|alguien me escribió|quién escribió"),
+    ("letter.block", "block *|block * from writing to me|i don't want messages from *|stop messages from *", "احظر *|حظر *|لا أريد رسائل من *", "blockiere *|blockier *|sperre *|ich will keine nachrichten von *",
+     "bloque *|bloquer *|je ne veux plus de messages de *", "bloquea *|bloquear *|no quiero mensajes de *"),
+    ("letter.unblock", "unblock *|stop blocking *|let * write to me again", "ألغ حظر *|الغ حظر *|إلغاء حظر *", "entsperre *|blockierung von * aufheben|gib * wieder frei", "débloque *|débloquer *", "desbloquea *|desbloquear *"),
+    ("letter.leave", "leave the conversation with *|leave my conversation with *|leave the chat with *|leave the * conversation|leave the * chat|leave the * group|stop writing with *|end the conversation with *|leave *",
+     "غادر المحادثة مع *|اترك المحادثة مع *|غادر محادثة *|اترك محادثة *|أنه المحادثة مع *", "verlasse die unterhaltung mit *|verlass die unterhaltung mit *|verlasse den chat *|verlass den chat *|beende die unterhaltung mit *|verlasse *",
+     "quitte la conversation avec *|quitter la conversation avec *|quitte le groupe *|quitte la conversation *|quitte *", "sal de la conversación con *|deja la conversación con *|sal del grupo *|sal de la conversación *|sal de *"),
+    ("letter.delete", "delete the conversation with *|delete my conversation with *|delete the chat with *|delete my chat with *|delete my messages with *|delete the messages with *|delete the messages from *|delete all messages from *|delete the * conversation|delete the * chat",
+     "احذف المحادثة مع *|احذف محادثتي مع *|احذف رسائلي مع *|احذف الرسائل من *|احذف محادثة *", "lösche die unterhaltung mit *|lösch die unterhaltung mit *|lösche meine nachrichten mit *|lösche die nachrichten von *|lösche den chat mit *",
+     "supprime la conversation avec *|supprimer la conversation avec *|supprime mes messages avec *|supprime les messages de *", "borra la conversación con *|borrar la conversación con *|borra mis mensajes con *|borra los mensajes de *|elimina la conversación con *"),
+    # A thing, then who: "send my shopping list to Sara". And who, then a thing: "send Sara my shopping list".
+    ("letter.give", "send * to *|share * in the conversation with *", "أرسل * إلى *|أرسل * ل*|ارسل * الى *|ابعث * ل*", "schick * an *|schicke * an *|sende * an *", "envoie * à *|envoyer * à *", "envía * a *|manda * a *|mándale * a *"),
+    ("letter.give.to", "send * my *|send * the *|give * my *", "أرسل ل* *|ابعث ل* *", "schick * meine *|schicke * meine *|schick * meinen *|schick * mein *|schick * die *|schicke * die *|schick * den *|schicke * den *",
+     "envoie à * ma *|envoie à * mon *|envoie à * mes *|envoie à * la *|envoie à * le *", "envía a * mi *|envía a * mis *|manda a * mi *|manda a * mis *|envía a * la *|manda a * la *"),
+    # A conversation of several people.
+    ("letter.group", "start a family conversation|start a family chat|make a family conversation|make a family chat|a family conversation|a family chat|a family group|family chat|family conversation|a conversation for the family|a chat for the family|a group conversation called *|a group chat called *|a conversation called *|start a group called *|a group called *|a group conversation for *|a group chat for *",
+     "محادثة للعائلة|محادثة العائلة|ابدأ محادثة للعائلة|مجموعة العائلة|محادثة جماعية باسم *|مجموعة باسم *", "eine familienunterhaltung|ein familienchat|familienchat|familiengruppe|starte einen familienchat|eine gruppe namens *|ein gruppenchat namens *|eine unterhaltung namens *",
+     "une conversation de famille|un groupe famille|groupe famille|discussion de famille|crée une conversation de famille|un groupe appelé *|une conversation appelée *",
+     "una conversación familiar|un chat familiar|un grupo familiar|grupo familiar|chat familiar|crea un chat familiar|un grupo llamado *|una conversación llamada *"),
+]
+ROWS += LETTERS
+
 def fold(s):
     out = []
     for ch in s:

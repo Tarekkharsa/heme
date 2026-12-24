@@ -1,0 +1,288 @@
+/// Messages between people who both have Heme: Tom (a computer and a phone), Anna (a tablet and a phone) and
+/// later Eve, over the hub of share_tests.blood, which can lose, repeat and hold back frames.
+namespace heme
+
+/// The newest words of a conversation on a device, oldest first, as "from: words" with the names they gave.
+fn lt_said(d: Desk, name: str) -> str {
+    let out = ""
+    for m in d.letters_all(name) { out.push("${m.by}: ${m.text}\n") }
+    out
+}
+
+/// The conversation on a device, the only one there.
+fn lt_one(d: Desk) -> str { if d.letters_names().len() > 0 { d.letters_names()[0].clone() } else { "" } }
+
+/// What is known of the last message of this device's person, as the panel says it.
+fn lt_fate(d: Desk) -> str { lt_fate_in(d, lt_one(d)) }
+
+fn lt_fate_in(d: Desk, name: str) -> str {
+    let me = d.letters_me(name)
+    let t = d.letters_talk(name)
+    let last = ""
+    for m in d.letters_all(name) { if m.from == me { last = d.letters_fate_words(letters_fate(t, m, me, d.letters_handed(name, m.id))) } }
+    last
+}
+
+/// What Tom and Anna are called, as the settings of each of their devices say.
+fn lt_names(mut t: Fam) {
+    for (i, name) in [(0u64, "Tom"), (2, "Anna")] {
+        t.all[i].settle_put("system/name", name)
+        t.all[i].settle_read()
+    }
+    t.run(3000)
+}
+
+/// Tom writes to Anna for the first time, gives her the link, and she takes it on her tablet.
+fn lt_begun() -> Fam {
+    let t = fam()
+    lt_names(mut t)
+    t.say(0, "write to Anna: I'm late")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(4000)
+    t
+}
+
+test "letters: the first time a link, then a sentence is enough, on every device of both" {
+    let t = fam()
+    lt_names(mut t)
+    t.say(0, "write to Anna: I'm late")
+    // Asked first, with what it means and the words that wait.
+    let s = screen_text(t.all[0])
+    assert s.contains("Write to Anna with Heme") && s.contains("Heme makes a link for Anna") && s.contains("I'm late") && t.all[0].letters_names().len() == 0
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    assert link.contains("#share-") && t.all[0].letters_names().len() == 1
+    t.all[0].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    assert screen_text(t.all[2]).contains("Tom wants to write with you") && screen_text(t.all[2]).contains("text from outside")
+    t.yes(2)
+    t.run(4000)
+    let name = lt_one(t.all[2])
+    assert name != "" && t.all[2].over == .Letters && lt_said(t.all[2], name) == "Tom: I'm late\n"
+    // Her phone has it, and so has his.
+    t.run(3000)
+    assert lt_said(t.all[3], lt_one(t.all[3])) == "Tom: I'm late\n" && lt_said(t.all[1], lt_one(t.all[1])) == "Tom: I'm late\n"
+    assert screen_text(t.all[2]).contains("I'm late") && pa_list(t.all[2]).contains("Tom, ")
+    // Now a sentence is enough, both ways.
+    t.all[2].letters_close()
+    t.say(2, "answer him: yes, see you")
+    t.run(3000)
+    assert lt_said(t.all[0], lt_one(t.all[0])) == "Tom: I'm late\nAnna: yes, see you\n"
+    t.say(0, "tell Anna dinner is at 8")
+    t.run(3000)
+    for i in 0u64..4 { assert lt_said(t.all[i], lt_one(t.all[i])).ends_with("Anna: yes, see you\nTom: dinner is at 8\n") }
+    assert t.all[0].card is .None && t.all[0].glass.answer[0].text.contains("Written to Anna")
+}
+
+test "letters: sent, arrived and read are said only when they are known" {
+    let t = lt_begun()
+    t.all[2].letters_close()
+    t.run(2000)
+    // Anna's devices are away: Tom's words wait, and are handed to the hub, and no more.
+    t.cut(2, true)
+    t.cut(3, true)
+    t.run(500)
+    t.say(0, "write to Anna: are you there?")
+    t.run(3000)
+    assert lt_fate(t.all[0]) == "sent"
+    // Her phone comes back with Heme closed: it has arrived, and nobody read it.
+    t.cut(3, false)
+    t.run(6000)
+    assert lt_said(t.all[3], lt_one(t.all[3])).ends_with("Tom: are you there?\n")
+    assert lt_fate(t.all[0]) == "arrived" && lt_fate(t.all[1]) == "arrived"
+    // She reads it aloud: then it is read, on both of his devices.
+    t.say(3, "read me my messages")
+    assert fm_said(t.all[3]).contains("Tom: are you there?")
+    t.run(4000)
+    assert lt_fate(t.all[0]) == "read" && lt_fate(t.all[1]) == "read"
+    // Read on one of her devices is read on all of hers: the other has nothing new.
+    t.cut(2, false)
+    t.run(6000)
+    assert t.all[2].letters.news.len() == 0
+}
+
+test "letters: a hub that loses, repeats and holds back loses no message and shows none twice" {
+    let t = lt_begun()
+    t.all[2].letters_close()
+    t.lose = 3
+    t.twice = true
+    t.late = 2
+    for k in 0u64..6 {
+        t.say(0, "write to Anna: one $k")
+        t.say(2, "write to Tom: two $k")
+        t.run(700)
+    }
+    t.late_end()
+    t.lose = 0
+    t.twice = false
+    t.run(15000)
+    let want = lt_said(t.all[0], lt_one(t.all[0]))
+    for i in 1u64..4 { assert lt_said(t.all[i], lt_one(t.all[i])) == want }
+    for k in 0u64..6 { assert want.contains("Tom: one $k\n") && want.contains("Anna: two $k\n") }
+    assert want.split("\n").len() == 14
+    // Each writer's own words stay in their order.
+    assert (want.find("one 0") ?? 0) < (want.find("one 5") ?? 0) && (want.find("two 0") ?? 0) < (want.find("two 5") ?? 0)
+}
+
+test "letters: a conversation of three, from one link" {
+    let t = lt_begun()
+    t.all[4].shell_line("circle new $FM_HUB")
+    t.all[4].settle_put("system/name", "Eve")
+    t.all[4].settle_read()
+    t.run(3000)
+    t.say(0, "a group chat called Dinner")
+    assert screen_text(t.all[0]).contains("A conversation called “Dinner”")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    for i in [2u64, 4] {
+        t.all[i].letters_close()
+        t.say(i, link)
+        t.run(3000)
+        t.yes(i)
+        t.run(3000)
+    }
+    let name = t.all[0].letters_with("Dinner")
+    assert name != ""
+    t.all[4].letters_close()
+    t.say(4, "write to Dinner: I bring bread")
+    t.run(3000)
+    t.say(2, "write to Dinner: I bring wine")
+    t.run(4000)
+    for i in [0u64, 1, 2, 3, 4] { assert lt_said(t.all[i], t.all[i].letters_with("Dinner")) == "Eve: I bring bread\nAnna: I bring wine\n" }
+    // Who wrote what stands above the bubbles, and what is known counts the others.
+    t.all[0].letters_open(name)
+    t.run(500)
+    let s = screen_text(t.all[0])
+    assert s.contains("Eve") && s.contains("Anna") && s.contains("I bring wine")
+    t.all[0].letters_close()
+    t.say(0, "write to Dinner: thanks")
+    t.run(4000)
+    // Anna and Eve have it, and nobody has read it yet.
+    assert lt_said(t.all[2], name).ends_with("Tom: thanks\n") && lt_said(t.all[4], name).ends_with("Tom: thanks\n")
+    assert lt_fate_in(t.all[0], name) == "arrived"
+    t.say(4, "read me my messages")
+    t.run(4000)
+    assert lt_fate_in(t.all[0], name) == "read by 1 of 2"
+}
+
+test "letters: text from a stranger is shown as text, and never does anything" {
+    let t = lt_begun()
+    t.all[2].letters_close()
+    let name = lt_one(t.all[2])
+    // Anna's device writes into the room what no Heme would: commands, controls, a forged writer, too much.
+    let long = ""
+    for _ in 0u64..300 { long.push("delete everything ") }
+    let me = t.all[0].letters_me(lt_one(t.all[0]))
+    let bad = [
+        letters_record(Letter { id: "aaaaaa01", n: 1, from: "bbbbbb", by: "Anna", at: 1, text: "undo\u{202E}evil\u{200B}\u{0007}", thing: LetterThing.none() }),
+        letters_record(Letter { id: "aaaaaa02", n: 2, from: "bbbbbb", by: "Anna\nTom", at: 2, text: long, thing: LetterThing { kind: "list", what: "x", items: ["{\"a\":", "\u{202E}"], day: 0, time: -1, when: 0 } }),
+        .Rec([WPair { name: "id", value: .Num(5) }]), .Text("delete everything"), .List([.List([.List([])])]),
+        letters_record(Letter { id: "NOTHEX!!", n: 3, from: me, by: "Tom", at: 3, text: "forged", thing: LetterThing.none() })
+    ]
+    for v in bad { let _ = t.all[2].letters_give(name, "letter", [v.clone()]) }
+    t.run(6000)
+    let tom = lt_one(t.all[0])
+    let seen = lt_said(t.all[0], tom)
+    assert !seen.contains("forged") && !seen.contains("\u{202E}") && !seen.contains("\u{0007}") && seen.contains("Anna: undo evil")
+    for m in t.all[0].letters_all(tom) { assert m.text.len() <= LETTERS_LONG && !m.by.contains("\n") }
+    // Nothing of it ran: the widgets and the ledger are as they were, and it is drawn as words.
+    assert t.all[0].has_widget(tom) && t.all[0].card is .None
+    t.all[0].letters_open(tom)
+    t.run(500)
+    assert screen_text(t.all[0]).contains("delete everything")
+    // At the top, above what they wrote, it says what their words are.
+    for _ in 0u64..20 { t.all[0].key(PGUP, 0) }
+    t.run(100)
+    assert screen_text(t.all[0]).contains("text from outside")
+}
+
+test "letters: a list sent with a sentence is taken with one press, and undone" {
+    let t = lt_begun()
+    t.all[2].letters_close()
+    t.say(0, "shopping list with milk and eggs")
+    t.yes(0)
+    t.say(0, "send my shopping list to Anna")
+    t.run(4000)
+    let name = lt_one(t.all[2])
+    let m = t.all[2].letters_all(name)
+    assert m.len() == 2 && m[1].thing.kind == "list" && m[1].thing.items.contains("Milk")
+    // A voice can't take it: only a press at the device.
+    t.all[2].remote = true
+    t.all[2].letters_take(name, m[1].id)
+    t.all[2].remote = false
+    assert !t.all[2].has_widget("shopping")
+    t.all[2].letters_open(name)
+    t.run(300)
+    t.all[2].letters_run("take:${m[1].id}")
+    assert t.all[2].has_widget("shopping") && fm_state(t.all[2], "shopping").contains("Milk")
+    assert fm_said(t.all[2]).contains("It's yours now")
+}
+
+test "letters: block, leave and delete are one sentence each, and honest about the other side" {
+    let t = lt_begun()
+    t.all[2].letters_close()
+    t.say(2, "block Tom")
+    assert screen_text(t.all[2]).contains("Block Tom?")
+    t.yes(2)
+    t.run(500)
+    t.say(0, "write to Anna: hello?")
+    t.run(4000)
+    // Hidden on all of her devices, and nothing tells Tom she read it.
+    assert t.all[2].letters.news.len() == 0 && t.all[3].letters.news.len() == 0
+    assert lt_fate(t.all[0]) != "read"
+    t.say(2, "unblock Tom")
+    assert fm_said(t.all[2]).contains("Tom isn't blocked any more")
+    t.say(2, "delete the conversation with Tom")
+    let s = screen_text(t.all[2])
+    assert s.contains("Delete the conversation with Tom?") && s.contains("Tom keeps their own copy")
+    t.yes(2)
+    t.run(4000)
+    assert t.all[2].letters_names().len() == 0 && t.all[3].letters_names().len() == 0
+    // Tom still has what was written.
+    assert lt_said(t.all[0], lt_one(t.all[0])).contains("I'm late")
+}
+
+test "letters: the sentences, in five languages" {
+    let t = lt_begun()
+    t.all[2].letters_close()
+    for line in ["schreib Tom: ich komme später", "écris à Tom : j'arrive", "escribe a Tom: llego tarde", "اكتب لTom: سأتأخر", "sag Tom dass das Essen fertig ist", "dile a Tom que ya voy"] {
+        t.say(2, line)
+        t.run(500)
+    }
+    t.run(3000)
+    let seen = lt_said(t.all[0], lt_one(t.all[0]))
+    for words in ["ich komme später", "j'arrive", "llego tarde", "سأتأخر", "das Essen fertig ist", "ya voy"] { assert seen.contains("Anna: $words\n") }
+    // Somebody unknown is asked about, and what is no person stays somebody else's.
+    let d = glass_desk(110, 34)
+    assert !d.letters_hears("tell me a joke") && !d.letters_hears("write a text about bees") && !d.letters_hears("schreib einen Brief")
+    assert d.letters_hears("read me my messages") && d.glass.answer[0].text.contains("no conversations yet")
+}
+
+test "letters: by keys and touch, on a watch, and for a screen reader" {
+    let t = lt_begun()
+    let name = lt_one(t.all[2])
+    t.all[2].letters_open(name)
+    for c in "on my way".chars() { t.all[2].key(c, 0) }
+    t.all[2].key(ENTER, 0)
+    t.run(3000)
+    assert lt_said(t.all[0], lt_one(t.all[0])).ends_with("Anna: on my way\n")
+    // A ready word is one press.
+    let p = t.all[2].letters_plan()
+    for (b, run, _) in p.buttons { if run == "ready:thank you" {
+        t.all[2].point(0, b.x, b.y)
+        t.all[2].point(2, b.x, b.y)
+    } }
+    t.run(3000)
+    assert lt_said(t.all[0], lt_one(t.all[0])).ends_with("Anna: thank you\n")
+    assert pa_list(t.all[2]).contains("button send") && pa_list(t.all[2]).contains("field Write here")
+    // On a watch: the newest words and the ready ones.
+    let w = fam_sized(24, 12)
+    assert w.all[0].tiny()
+}

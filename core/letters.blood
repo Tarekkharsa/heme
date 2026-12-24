@@ -1,0 +1,367 @@
+/// Messages between people who both have Heme. A conversation is a shared thing (share.blood, docs/SHARING.md):
+/// a widget of its own kind whose state holds the last messages and what each person has got and read. So it
+/// travels sealed in the thing's own room, on every device of everybody who has the link, and merges like any
+/// shared list. Nothing here is a second protocol: it is what goes into that widget and how it is read back.
+/// Everything read from it was written by somebody else and is checked here first. docs/LETTERS.md says what for.
+namespace heme
+
+/// What tells a conversation from any other widget. It stands in the source, which travels with the share.
+pub const LETTERS_KIND: str = "heme letters 1"
+/// The newest messages that stay in the shared state when older ones go; the older ones are first kept in each
+/// person's own files. A short state keeps every message small for the ledger and the room.
+const LETTERS_KEEP: u64 = 12
+/// Above this many in the state, those that everybody has got go to the person's own files.
+const LETTERS_MOST: u64 = 24
+/// However many are waiting for somebody, the state never takes more than this: the room carries 64 KB.
+const LETTERS_ROOM: u64 = 40_000
+/// One message: what a person can write in one go.
+pub const LETTERS_LONG: u64 = 2000
+/// Items of a list carried in a message.
+const LETTERS_ITEMS: u64 = 60
+
+/// The widget a conversation is. `show` is only for a kernel that doesn't draw it itself: the kernel draws
+/// bubbles, and the words are in each viewer's own language.
+pub fn letters_source() -> str {
+    let s = "widget letters\nabout Messages between people who both have Heme\nsize 40 18\nlet kind = \"$LETTERS_KIND\"\n"
+    s.push("# Each one: id, n (its writer's own count), from (its writer, as an id of this conversation), by (the name they gave),\n")
+    s.push("# at (seconds since 1970 by the writer's clock), text, and what it carries: (kind, what, items, day, time, when).\n")
+    s.push("keep said = []\n# What each person's devices have got and read of each writer: (from, of, got, gid, read, rid).\nkeep marks = []\n")
+    s.push("# The name of a conversation of several people; two people see each other's name.\nkeep title = \"\"\n\n")
+    s.push("show\n  if title != \"\"\n    title title\n  for m in slice(said, max(0, len(said) - 4), len(said))\n    pair m.by, m.text\n\n")
+    s.push("on letter(m)\n  add m to said\n\non keep(ms)\n  said = ms\n\non mark(ms)\n  marks = ms\n\non named(t)\n  title = t\n")
+    s
+}
+
+/// Whether a widget's source is a conversation.
+pub fn letters_is(src: str) -> bool { src.starts_with("widget ") && src.contains("let kind = \"$LETTERS_KIND\"") }
+
+/// What a message carries besides its words: a list, a reminder or an appointment, to take with one press.
+pub struct LetterThing { kind: str, what: str, items: Vec<str>, day: u64, time: i64, when: u64 }
+
+pub fn LetterThing.none() -> LetterThing { LetterThing { kind: "", what: "", items: [], day: 0, time: -1, when: 0 } }
+
+/// One message as read from the state. Every field was checked: it came from outside.
+pub struct Letter { id: str, n: u64, from: str, by: str, at: u64, text: str, thing: LetterThing }
+
+/// What the devices of `from` have got and read of what `of` wrote: the writer's count and id of the newest.
+pub struct LetterMark { from: str, of: str, got: u64, gid: str, read: u64, rid: str }
+
+/// What a conversation holds now.
+pub struct LetterTalk { said: Vec<Letter>, marks: Vec<LetterMark>, title: str }
+
+/// An id as this file writes them: 4 to 16 small hex letters. Anything else is somebody playing.
+pub fn letters_id_ok(s: str) -> bool {
+    if s.len() < 4 || s.len() > 16 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+/// Words from outside, fit to be shown: no control characters but the line break, nothing that hides or turns
+/// text, at most `most` bytes cut at a whole letter, at most 40 lines.
+pub fn letters_clean(raw: str, most: u64) -> str {
+    let out = ""
+    let lines: u64 = 0
+    for c in raw.chars() {
+        if c == 10 {
+            lines += 1
+            if lines >= 40 { break }
+        }
+        let odd = c < 32 && c != 10 || c == 127 || c >= 0x200B && c <= 0x200F || c >= 0x202A && c <= 0x202E || c >= 0x2066 && c <= 0x2069 || c == 0xFEFF || c >= 0xE0000
+        let one = if odd { " " } else { std.text.from_scalar(c) }
+        if out.len() + one.len() > most { break }
+        out.push(one)
+    }
+    out.trim()
+}
+
+fn letters_text(v: WVal, name: str, most: u64) -> str {
+    if w_field(v, name) is .Some(k) { if v is .Rec(ps) { if ps[k].value is .Text(s) { return letters_clean(s, most) } } }
+    ""
+}
+
+/// A whole number of a record, or `none`. Fractions and negatives are somebody playing.
+fn letters_whole(v: WVal, name: str, none: u64) -> u64 {
+    if w_field(v, name) is .Some(k) { if v is .Rec(ps) { if ps[k].value is .Num(n) { if n >= 0 && n % W_ONE == 0 { return (n / W_ONE).to_u64() } } } }
+    none
+}
+
+fn letters_thing(v: WVal) -> LetterThing {
+    let t = LetterThing.none()
+    let .Some(k) = w_field(v, "thing") else { return t }
+    let .Rec(ps) = v else { return t }
+    let x = ps[k].value.clone()
+    let kind = letters_text(x, "kind", 12)
+    if !(kind is "list" | "reminder" | "date") { return t }
+    t.kind = kind
+    t.what = letters_clean(letters_text(x, "what", 160).replace("\n", " "), 160)
+    if w_field(x, "items") is .Some(j) { if x is .Rec(qs) { if qs[j].value is .List(xs) {
+        for y in xs {
+            if t.items.len() >= LETTERS_ITEMS { break }
+            if y is .Text(s) {
+                let one = letters_clean(s.replace("\n", " "), 120)
+                if one != "" { t.items.push(one) }
+            }
+        }
+    } } }
+    t.day = letters_whole(x, "day", 0)
+    let time = letters_whole(x, "time", 9999)
+    t.time = if time < 1440 { time.to_i64() } else { -1 }
+    t.when = letters_whole(x, "when", 0)
+    // A thing with nothing in it, or a day far beyond any calendar, is no thing.
+    if t.what == "" && t.items.len() == 0 || t.day > 200_000 || t.when > 6_000_000_000 { return LetterThing.none() }
+    t
+}
+
+/// One message from a record of the state, or none when anything in it is wrong.
+fn letters_one(v: WVal) -> Option<Letter> {
+    let .Rec(_) = v else { return .None }
+    let id = letters_text(v, "id", 16)
+    let from = letters_text(v, "from", 16)
+    if !letters_id_ok(id) || !letters_id_ok(from) { return .None }
+    let n = letters_whole(v, "n", 0)
+    let at = letters_whole(v, "at", 0)
+    if n == 0 || n > 1_000_000_000 || at > 6_000_000_000 { return .None }
+    let by = share_plain(letters_text(v, "by", 120), 40)
+    let text = letters_text(v, "text", LETTERS_LONG)
+    let thing = letters_thing(v)
+    if text == "" && thing.kind == "" { return .None }
+    .Some(Letter { id, n, from, by, at, text, thing })
+}
+
+fn letters_mark(v: WVal) -> Option<LetterMark> {
+    let .Rec(_) = v else { return .None }
+    let m = LetterMark { from: letters_text(v, "from", 16), of: letters_text(v, "of", 16), got: letters_whole(v, "got", 0), gid: letters_text(v, "gid", 16), read: letters_whole(v, "read", 0), rid: letters_text(v, "rid", 16) }
+    if !letters_id_ok(m.from) || !letters_id_ok(m.of) || m.got > 1_000_000_000 || m.read > m.got { return .None }
+    if m.got > 0 && !letters_id_ok(m.gid) || m.read > 0 && !letters_id_ok(m.rid) { return .None }
+    .Some(m)
+}
+
+/// Reads a conversation's state. Damaged parts are left out, never guessed at.
+pub fn letters_read(state: str) -> LetterTalk {
+    let out = LetterTalk { said: [], marks: [], title: "" }
+    if state == "" || state.len() > SHARE_STATE * 2 { return out }
+    let got = try w_json(state, 60000)
+    let .Ok(v) = got else { return out }
+    let .Rec(ps) = v else { return out }
+    for p in ps {
+        if p.name == "said" { if p.value is .List(xs) {
+            for x in xs {
+                if letters_one(x) is .Some(m) {
+                    // The same message twice is one: two devices may have brought it.
+                    let twice = false
+                    for o in out.said { if o.id == m.id { twice = true } }
+                    if !twice && out.said.len() < W_LIST { out.said.push(m) }
+                }
+            }
+        } }
+        else if p.name == "marks" { if p.value is .List(xs) { for x in xs { if letters_mark(x) is .Some(m) { if out.marks.len() < 400 { out.marks.push(m) } } } } }
+        else if p.name == "title" { if p.value is .Text(s) { out.title = share_plain(s, 40) } }
+    }
+    out
+}
+
+/// The record a message is written as.
+pub fn letters_record(m: Letter) -> WVal {
+    let ps: Vec<WPair> = [
+        WPair { name: "id", value: .Text(m.id.clone()) }, WPair { name: "n", value: .Num(m.n.to_i64() * W_ONE) }
+        WPair { name: "from", value: .Text(m.from.clone()) }, WPair { name: "by", value: .Text(m.by.clone()) }
+        WPair { name: "at", value: .Num(m.at.to_i64() * W_ONE) }, WPair { name: "text", value: .Text(m.text.clone()) }
+    ]
+    if m.thing.kind != "" {
+        let t = m.thing
+        let items: Vec<WVal> = []
+        for x in t.items { items.push(.Text(x.clone())) }
+        ps.push(WPair { name: "thing", value: .Rec([
+            WPair { name: "kind", value: .Text(t.kind.clone()) }, WPair { name: "what", value: .Text(t.what.clone()) }, WPair { name: "items", value: .List(move items) }
+            WPair { name: "day", value: .Num(t.day.to_i64() * W_ONE) }, WPair { name: "time", value: .Num((if t.time < 0 { 9999 } else { t.time }) * W_ONE) }
+            WPair { name: "when", value: .Num(t.when.to_i64() * W_ONE) }
+        ]) })
+    }
+    .Rec(move ps)
+}
+
+pub fn letters_mark_record(m: LetterMark) -> WVal {
+    .Rec([
+        WPair { name: "from", value: .Text(m.from.clone()) }, WPair { name: "of", value: .Text(m.of.clone()) }
+        WPair { name: "got", value: .Num(m.got.to_i64() * W_ONE) }, WPair { name: "gid", value: .Text(m.gid.clone()) }
+        WPair { name: "read", value: .Num(m.read.to_i64() * W_ONE) }, WPair { name: "rid", value: .Text(m.rid.clone()) }
+    ])
+}
+
+/// The order messages are shown in: by the writer's clock, and a writer's own in the order written.
+pub fn letters_sort(mut all: Vec<Letter>) {
+    all.sort_by { a, b => if a.at != b.at { a.at.cmp(b.at) } else if a.from == b.from { a.n.cmp(b.n) } else { a.id.cmp(b.id) } }
+}
+
+/// The next count of a writer, after everything of theirs that is known here.
+pub fn letters_next(all: Vec<Letter>, me: str) -> u64 {
+    let n: u64 = 0
+    for m in all { if m.from == me && m.n > n { n = m.n } }
+    n + 1
+}
+
+/// Whether `m` is covered by a mark that says the newest one had count `n` and id `id`. A writer's two devices
+/// may give the same count to two messages at once; then only the very one counts.
+fn letters_covered(m: Letter, n: u64, id: str) -> bool { n > 0 && (m.n < n || m.n == n && m.id == id) }
+
+/// The mark of what `reader` has of what `writer` wrote: the best of what its devices said.
+pub fn letters_mark_of(marks: Vec<LetterMark>, reader: str, writer: str) -> LetterMark {
+    let best = LetterMark { from: reader.clone(), of: writer.clone(), got: 0, gid: "", read: 0, rid: "" }
+    for m in marks {
+        if m.from != reader || m.of != writer { continue }
+        if m.got > best.got {
+            best.got = m.got
+            best.gid = m.gid.clone()
+        }
+        if m.read > best.read {
+            best.read = m.read
+            best.rid = m.rid.clone()
+        }
+    }
+    best
+}
+
+/// Everybody who wrote or said they read, without `me`, in the order first seen.
+pub fn letters_people(t: LetterTalk, me: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for m in t.said { if m.from != me && !out.contains(m.from) && out.len() < 32 { out.push(m.from.clone()) } }
+    for m in t.marks { if m.from != me && !out.contains(m.from) && out.len() < 32 { out.push(m.from.clone()) } }
+    out
+}
+
+/// What is known of one's own message, never more: 0 it waits here, 1 it is sent to the hub, 2 it arrived at
+/// a device of somebody, 3 somebody read it. With the count of people for each, out of all the others.
+pub struct LetterFate { step: u8, got: u64, read: u64, of: u64 }
+
+pub fn letters_fate(t: LetterTalk, m: Letter, me: str, room: bool) -> LetterFate {
+    let people = letters_people(t, me)
+    let got: u64 = 0
+    let read: u64 = 0
+    for p in people {
+        let k = letters_mark_of(t.marks, p, m.from)
+        if letters_covered(m, k.read, k.rid) { read += 1 }
+        if letters_covered(m, k.got, k.gid) || letters_covered(m, k.read, k.rid) { got += 1 }
+    }
+    let step: u8 = if read > 0 { 3 } else if got > 0 { 2 } else if room { 1 } else { 0 }
+    LetterFate { step, got, read, of: people.len() }
+}
+
+/// What this person's devices have of each other writer now: what their own marks should say. Only those that
+/// changed, with the newest of each.
+pub fn letters_marks_now(t: LetterTalk, me: str, reads: bool, blocked: Vec<str>) -> Vec<LetterMark> {
+    let out: Vec<LetterMark> = []
+    for p in letters_people(t, me) {
+        // Who is blocked isn't told that anything arrived.
+        if blocked.contains(p) { continue }
+        let newest = LetterMark { from: me.clone(), of: p.clone(), got: 0, gid: "", read: 0, rid: "" }
+        for m in t.said { if m.from == p && m.n >= newest.got && (m.n > newest.got || m.id > newest.gid) {
+            newest.got = m.n
+            newest.gid = m.id.clone()
+        } }
+        if newest.got == 0 { continue }
+        let had = letters_mark_of(t.marks, me, p)
+        newest.read = had.read
+        newest.rid = had.rid.clone()
+        if reads {
+            newest.read = newest.got
+            newest.rid = newest.gid.clone()
+        }
+        // Never back: a later count that was trimmed away here is still known by the mark.
+        if had.got > newest.got {
+            newest.got = had.got
+            newest.gid = had.gid.clone()
+        }
+        if newest.read > newest.got { newest.read = newest.got }
+        if had.got != newest.got || had.gid != newest.gid || had.read != newest.read || had.rid != newest.rid { out.push(newest) }
+    }
+    out
+}
+
+/// The marks with `fresh` put in: one record for each reader and writer, the others as they were.
+pub fn letters_marks_with(t: LetterTalk, fresh: Vec<LetterMark>) -> Vec<WVal> {
+    let out: Vec<WVal> = []
+    let done: Vec<str> = []
+    for f in fresh { done.push("${f.from} ${f.of}") }
+    // Two devices that marked at once leave two records of one pair after a merge: the best of them stays.
+    for m in t.marks { if !done.contains("${m.from} ${m.of}") {
+        done.push("${m.from} ${m.of}")
+        out.push(letters_mark_record(letters_mark_of(t.marks, m.from, m.of)))
+    } }
+    for f in fresh { out.push(letters_mark_record(f)) }
+    out
+}
+
+/// Whether every other person has got `m`. Until then it stays in the room, however old.
+fn letters_all_got(t: LetterTalk, m: Letter, people: Vec<str>) -> bool {
+    for p in people {
+        if p == m.from { continue }
+        let k = letters_mark_of(t.marks, p, m.from)
+        if !letters_covered(m, k.got, k.gid) && !letters_covered(m, k.read, k.rid) { return false }
+    }
+    true
+}
+
+/// Which messages may leave the shared state now, as their ids: when there are more than `LETTERS_MOST`, the
+/// oldest that everybody has, down to `LETTERS_KEEP`; and the oldest anyway when the state grows past what
+/// the room carries. Each device keeps them in its person's own files first.
+pub fn letters_trim(t: LetterTalk, me: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let all = t.said.clone()
+    letters_sort(mut all)
+    let people = letters_people(t, me)
+    let size: u64 = 0
+    for m in all { size += m.text.len() + m.by.len() + 120 + m.thing.what.len() + 60 * m.thing.items.len() }
+    let left = all.len()
+    if left > LETTERS_MOST {
+        for m in all {
+            if left <= LETTERS_KEEP { break }
+            if !letters_all_got(t, m, people) { break }
+            out.push(m.id.clone())
+            size = less(size, m.text.len() + m.by.len() + 120 + m.thing.what.len() + 60 * m.thing.items.len())
+            left -= 1
+        }
+    }
+    // Somebody away for long, or somebody who writes a great deal: the room can't wait for ever.
+    for m in all {
+        if size <= LETTERS_ROOM || left <= 1 { break }
+        if out.contains(m.id) { continue }
+        out.push(m.id.clone())
+        size = less(size, m.text.len() + m.by.len() + 120 + m.thing.what.len() + 60 * m.thing.items.len())
+        left -= 1
+    }
+    out
+}
+
+/// Messages as an archive file holds them: one JSON record a line, so that a file is read even when cut.
+pub fn letters_lines(all: Vec<Letter>) -> str {
+    let out = ""
+    for m in all {
+        w_write(mut out, letters_record(m))
+        out.push("\n")
+    }
+    out
+}
+
+pub fn letters_from_lines(text: str) -> Vec<Letter> {
+    let out: Vec<Letter> = []
+    if text.len() > 2_000_000 { return out }
+    for l in text.split("\n") {
+        if l == "" || l.len() > 8000 { continue }
+        let got = try w_json(l, 2000)
+        if got is .Ok(v) { if letters_one(v) is .Some(m) { out.push(m) } }
+    }
+    out
+}
+
+/// A message as one line to read aloud or show in a notice: who and what, never more than a sentence long.
+pub fn letters_short(m: Letter, most: u64) -> str {
+    let words = m.text.replace("\n", " ")
+    if words == "" { words = m.thing.what.clone() }
+    clipped(words, most)
+}
+
+/// An id for a new message, from randomness of the circle.
+pub fn letters_new_id(seed: [u8; 32]) -> str { hex(seed, 6) }
