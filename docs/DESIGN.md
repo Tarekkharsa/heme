@@ -207,7 +207,7 @@ needs `net` (or uses a plugin that does).
 | `plugins/NAME.engine` | an engine, base64 WebAssembly |
 | `state/NAME` | the widget's `keep` values |
 | `state/rung.DEVICE` | what was answered on that device to things that rang |
-| `glass/DEVICE` | lines `NAME X Y W H`, in the order made. A first line `page W H` says for which size; without it the places count as they are |
+| `glass/DEVICE` | lines `NAME X Y W H`, in the order made. A first line `page W H` says for which size; without it the places count as they are. `heme NAME` says that Heme places the thing and its numbers are only where it last stood; `you NAME` that a person put it there since. A thing with neither stays as it is (docs/LOOK.md, "A wide screen") |
 | `system/theme` | the look |
 | `fonts/NAME.pack` | letters the kernel doesn't have, see `docs/WRITING.md` |
 | `notes/NAME.txt` | a text from the page to write on: the first line is its title, see "A page to write on" |

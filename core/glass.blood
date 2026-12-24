@@ -5,7 +5,8 @@ namespace heme
 
 // Where widgets sit. Places are counted in cells from the glass's own corner.
 
-pub struct Spot { name: str, r: Rect }
+/// `how` it came to its place: see core/room.blood.
+pub struct Spot { name: str, r: Rect, how: u64 = 0 }
 
 pub const WIDE: u64 = 76
 const LEAST_W: u64 = 12
@@ -36,8 +37,11 @@ pub fn plain_name(s: str) -> str {
 
 pub fn read_spots(text: str) -> Vec<Spot> {
     let out: Vec<Spot> = []
+    // Who placed a thing stands on a line of its own, which an older Heme skips.
+    let hows: Vec<(str, u64)> = []
     for l in text.lines() {
         let w = shell_words(l)
+        if w.len() == 2 && hows.len() < 64 { if w[0] is "heme" | "you" { hows.push((w[1].clone(), if w[0] == "heme" { BY_HEME } else { BY_HAND })) } }
         if w.len() != 5 || !widget_name(w[0]) || out.len() >= 64 { continue }
         let n: Vec<u64> = []
         for k in 1u64..5 {
@@ -49,12 +53,14 @@ pub fn read_spots(text: str) -> Vec<Spot> {
         if n.len() != 4 || twice { continue }
         out.push(Spot { name: w[0].clone(), r: Rect { x: n[0], y: n[1], w: larger(n[2], LEAST_W), h: larger(n[3], LEAST_H) } })
     }
+    for s in mut out { for h in hows { if h.0 == s.name { s.how = h.1 } } }
     out
 }
 
 pub fn write_spots(spots: Vec<Spot>) -> str {
     let out = ""
     for s in spots { out.push("${s.name} ${s.r.x} ${s.r.y} ${s.r.w} ${s.r.h}\n") }
+    for s in spots { if s.how != AS_BEFORE { out.push("${if s.how == BY_HEME { "heme" } else { "you" }} ${s.name}\n") } }
     out
 }
 
@@ -272,6 +278,8 @@ pub struct LiveWidget {
     engine: Option<EngineRun>
     /// Its picture without the frame. Drawn again only when something changed.
     pic: Grid, fresh: bool, theme: u64, on: bool
+    /// How large it is written, in halves: see core/inset.blood.
+    zoom: u64 = 2
 }
 
 /// A widget or plugin file that can't be used, and why.
@@ -289,6 +297,8 @@ pub struct Draft {
     page: u64, seen: bool
     /// Tapped, so that it gets keys before keep, change and drop do.
     trying: bool
+    /// A person moved it, so it stays where they put it when it is kept.
+    hand: bool = false
 }
 
 pub struct Making { id: u64, words: str, now: str, target: str, tried: str, fault: str, round: u64 }
@@ -675,11 +685,11 @@ pub fn Desk.glass_places(d: Desk) -> Vec<Spot> {
         for s in mut here { s.r = Rect { x: 0, y: 0, w: a.w, h: a.h } }
         return here
     }
-    if d.narrow() { d.page_spots(here) } else { fit(here, a.w, a.h) }
+    if d.narrow() { d.page_spots(here) } else { d.room(move here) }
 }
 
 /// The places a widget must keep clear of. On a narrow screen that is the wide layout, which is
-/// what the file holds.
+/// what the file holds. On a wide one it is what stays where it is: what Heme placed makes room.
 pub fn Desk.others_of(d: Desk, name: str) -> Vec<Rect> {
     let out: Vec<Rect> = []
     if d.narrow() {
@@ -687,7 +697,7 @@ pub fn Desk.others_of(d: Desk, name: str) -> Vec<Rect> {
         for s in d.guest_spots() { if s.name != name { out.push(s.r) } }
         return out
     }
-    for s in d.glass_places() { if s.name != name { out.push(s.r) } }
+    for s in d.glass_places() { if s.name != name && s.how != BY_HEME { out.push(s.r) } }
     out
 }
 
@@ -699,6 +709,7 @@ fn Desk.place_of(d: Desk, name: str) -> Option<Rect> {
 /// Writes the layout with `who` and `note`, if it differs from the file.
 fn Desk.put_layout(mut d: Desk, who: str, note: str) {
     d.glass.layout_at = 0
+    d.note_room()
     let path = d.glass_file()
     let text = write_page(d.glass.page, d.glass.spots)
     let was = if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" }
@@ -712,13 +723,15 @@ fn Desk.set_spot(mut d: Desk, name: str, r: Rect) {
         return
     }
     d.take_page()
+    // Whoever calls this puts the thing there, so there it stays: see core/room.blood.
     for i in 0..d.glass.spots.len() {
         if d.glass.spots[i].name == name {
             d.glass.spots[i].r = r
+            d.glass.spots[i].how = BY_HAND
             return
         }
     }
-    d.glass.spots.push(Spot { name: name.clone(), r })
+    d.glass.spots.push(Spot { name: name.clone(), r, how: BY_HAND })
 }
 
 /// Puts a widget that exists on this device's glass.
@@ -733,6 +746,7 @@ pub fn Desk.put_on(mut d: Desk, name: str) {
         let a = d.glass_area()
         let (w, h) = d.size_of(name)
         d.set_spot(name, d.new_spot(name, w, h, d.grows(name)))
+        d.let_loose(name)
         d.to_front(name)
         d.put_layout("you", "put $name on the glass")
     }
@@ -839,7 +853,7 @@ pub fn Desk.only_shown(d: Desk) -> bool {
 
 /// Scrolls a column to a widget.
 fn Desk.reveal(mut d: Desk, name: str) {
-    if !d.narrow() || d.tiny() { return }
+    if d.tiny() { return }
     if d.place_of(name) is .Some(r) {
         let h = d.glass_area().h
         if r.y < d.glass.scroll { d.glass.scroll = r.y }
@@ -860,8 +874,9 @@ pub fn Desk.focus_step(mut d: Desk, step: u64) {
 
 pub fn Desk.clamp_scroll(mut d: Desk) {
     let tall: u64 = 0
-    if d.narrow() && !d.tiny() { for s in d.glass_places() { tall = larger(tall, s.r.y + s.r.h) } }
+    if !d.tiny() { for s in d.glass_places() { tall = larger(tall, s.r.y + s.r.h) } }
     if d.paged() && tall > 0 { tall += MORE_ROWS }
+    if !d.narrow() && tall > 0 { tall += d.rows_under_words() }
     d.glass.scroll = smaller(d.glass.scroll, less(tall, d.glass_area().h))
 }
 
@@ -1082,6 +1097,7 @@ fn Desk.keep_taken(mut d: Desk, move m: Draft) {
             let (w, h) = if d.narrow() { wanted(m.live.w) } else { m.size }
             let at = if d.narrow() { d.new_spot(name, w, h, false) } else { settle(d.others_of(name), Rect { x: m.x, y: m.y, w, h }, a.w, a.h) }
             d.set_spot(name, at)
+            if !m.hand { d.let_loose(name) }
             d.to_front(name)
             d.put_layout("agent", m.words)
         }
@@ -1829,7 +1845,8 @@ pub fn Desk.move_to(mut d: Desk, name: str, device: str) -> str {
     }
     if !there {
         let (w, h) = if d.live_at(name) is .Some(i) { wanted(d.glass.live[i].w) } else { (40u64, 6u64) }
-        theirs.push(Spot { name: name.clone(), r: page_spot(rs, w, h, d.grows(name) && p.cols >= WIDE, page.0, page.1) })
+        // That device places it itself (core/room.blood). The numbers are for one that still runs an older Heme.
+        theirs.push(Spot { name: name.clone(), r: page_spot(rs, w, h, d.grows(name) && p.cols >= WIDE, page.0, page.1), how: BY_HEME })
         d.store.record(t, "you", .Write, path, .Some(File { path: path.clone(), text: write_page(if rs.len() == 0 { page } else { read_page(text) }, theirs), foreign: false }), note)
     }
     d.glass.spots.retain { s => s.name != name }
@@ -1993,12 +2010,13 @@ fn Desk.glass_tick(mut d: Desk) {
 /// Draws a widget's picture at this size, unless the one it has is still right.
 fn picture(mut l: LiveWidget, w: u64, h: u64, on: bool, t: Theme, env: Env, files: Vec<File>, plugins: Vec<Widget>) {
     if l.fresh && l.pic.w == w && l.pic.h == h && l.on == on && l.theme == t.id { return }
-    // It draws on a grid of its own, so it can't reach outside its frame.
-    let g = Grid.new(w, h)
-    let r = Rect { x: 0, y: 0, w, h }
+    // It draws on a grid of its own, so it can't reach outside its frame. Written larger, it draws on fewer cells.
+    let u = if l.zoom > ZOOM_PLAIN && zoom_down(w, l.zoom) > 0 && zoom_down(h, l.zoom) > 0 { l.zoom } else { ZOOM_PLAIN }
+    let g = Grid.new(zoom_down(w, u), zoom_down(h, u))
+    let r = Rect { x: 0, y: 0, w: g.w, h: g.h }
     g.fill(r, 32, t.fg, t.panel)
     l.w.draw(mut g, r, t, on, env, files, plugins)
-    l.pic = move g
+    l.pic = if u > ZOOM_PLAIN { zoom_picture(move g, w, h, u, t, env.tongue) } else { move g }
     l.on = on
     l.theme = t.id
     l.fresh = true
@@ -2007,6 +2025,8 @@ fn picture(mut l: LiveWidget, w: u64, h: u64, on: bool, t: Theme, env: Env, file
 pub fn Desk.picture_of(mut d: Desk, i: u64, w: u64, h: u64, on: bool, t: Theme) {
     let env = d.env()
     d.glass.live[i].w.on_wide(!d.narrow())
+    // Only a room writes a thing larger: on a page or a watch it is written as usual, also after a larger screen.
+    if d.narrow() { d.glass.live[i].write_at(ZOOM_PLAIN) }
     picture(mut d.glass.live[i], w, h, on, t, env, d.store.files, d.glass.plugins)
 }
 
@@ -2081,6 +2101,7 @@ fn engine_key(mut l: LiveWidget, code: u32) -> bool {
 
 /// A tap inside a widget's picture, in its own cells.
 fn Desk.widget_tap(mut d: Desk, name: str, x: u64, y: u64) {
+    let (x, y) = d.into_thing(name, x, y)
     d.stir()
     let env = d.env()
     let out: Vec<Want> = []
@@ -2566,7 +2587,7 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
             d.launch()
             return
         }
-        if d.narrow() && code is UP | DOWN | PGUP | PGDN {
+        if d.page_turns(code) {
             let by: u64 = if code == UP || code == DOWN { 2 } else { less(d.glass_area().h, 2) }
             d.glass.scroll = if code == UP || code == PGUP { less(d.glass.scroll, by) } else { d.glass.scroll + by }
             d.clamp_scroll()
@@ -2626,7 +2647,7 @@ fn Desk.glass_down(mut d: Desk, x: u64, y: u64) -> Press {
         }
     }
     let gy = y - a.y + d.glass.scroll
-    if d.narrow() { press.grab = .Scroll }
+    if d.narrow() || d.glass_long() { press.grab = .Scroll }
     if d.widget_under(gx, gy) is .Some(s) {
         press.name = s.name.clone()
         press.r = s.r
@@ -2685,7 +2706,10 @@ fn Desk.glass_drop(mut d: Desk, p: Press) {
     if d.tiny() { return }
     let to = p.now(a.w, a.h)
     if d.is_draft(p.name) {
-        if p.grab == .Move { d.move_draft(to.x, to.y) }
+        if p.grab == .Move {
+            d.move_draft(to.x, to.y)
+            d.draft_by_hand()
+        }
         return
     }
     if d.narrow() {

@@ -38,6 +38,7 @@ export async function person(o = {}) {
   const outBytes = f => { const n = f(h, buf, cap); return Uint8Array.from(new Uint8Array(e.memory.buffer, buf, n)) }
   const out = f => plain.decode(outBytes(f))
   let now = 1000
+  const shots = {}
   const p = {
     e, h, cols, rows, asked: [], fetched: [], opened: [], sheets: [],
     /// Lets time pass, and answers what the kernel asks of the web and of an AI meanwhile.
@@ -89,12 +90,13 @@ export async function person(o = {}) {
     },
     /// A picture of the screen, as a body would show it, with `cell` pixels to a column.
     shot(file, cell = 10) {
-      const w = cols * cell, ht = rows * 2 * cell, px = e.blood_alloc(w * ht * 4, 16) >>> 0
+      // The same pixels for every picture of one size, as a body keeps them: the kernel paints only what changed.
+      const w = cols * cell, ht = rows * 2 * cell, px = (shots[cell] ??= e.blood_alloc(w * ht * 4, 16) >>> 0)
       // What changes fades from one frame to the next, so a single frame would show the middle of it.
       const frame = () => e.heme_paint(h, px, w * ht, w, cell < 10 ? 1 : cell, 1)
       for (let i = 0; i < 10; i++) { frame(); p.tick(3) }
       frame()
-      fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, png(new Uint8Array(e.memory.buffer, px, w * ht * 4), w, ht)); e.blood_free(px, w * ht * 4)
+      fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, png(new Uint8Array(e.memory.buffer, px, w * ht * 4), w, ht))
     },
   }
   p.tick(3)

@@ -75,13 +75,27 @@ fn Look.dial(mut l: Look, clip: Box4, b: Box4, a: Art, t: Theme) {
     l.words(clip, BIG, words, size, (at.x0 + at.x1) * 128 - wide / 2, (at.y0 + at.y1) / 2 + size * 43 / 1600, t.fg)
 }
 
-/// A straight stroke from the middle of `at` outwards with soft edges. Lengths are in 16ths of a pixel.
-fn Look.stroke(mut l: Look, clip: Box4, at: Box4, to: (i64, i64), from_: i64, long: i64, half: i64, c: u32) {
+/// The pixels such a stroke may touch.
+fn stroke_box(at: Box4, to: (i64, i64), from_: i64, long: i64, half: i64) -> Box4 {
     let mx = (at.x0 + at.x1) * 8
     let my = (at.y0 + at.y1) * 8
     let ends = Box4 { x0: mx + to.0 * from_ / 1024, y0: my + to.1 * from_ / 1024, x1: mx + to.0 * long / 1024, y1: my + to.1 * long / 1024 }
     let r = half + 24
-    let q = box_both(clip, Box4 { x0: (std.num.min(ends.x0, ends.x1) - r) / 16, y0: (std.num.min(ends.y0, ends.y1) - r) / 16, x1: (std.num.max(ends.x0, ends.x1) + r) / 16 + 1, y1: (std.num.max(ends.y0, ends.y1) + r) / 16 + 1 })
+    Box4 { x0: (std.num.min(ends.x0, ends.x1) - r) / 16, y0: (std.num.min(ends.y0, ends.y1) - r) / 16, x1: (std.num.max(ends.x0, ends.x1) + r) / 16 + 1, y1: (std.num.max(ends.y0, ends.y1) + r) / 16 + 1 }
+}
+
+/// How far a clock with a rim of dots reaches from its middle to the rim, and how thick its thin lines are, in 16ths of a pixel.
+fn face_reach(n: i64, s: i64) -> (i64, i64) {
+    let half = std.num.max(n / 18, 2)
+    let r = (n - 2 * half - 1) * s * 8
+    (r, std.num.max(r / 34, 9))
+}
+
+/// A straight stroke from the middle of `at` outwards with soft edges. Lengths are in 16ths of a pixel.
+fn Look.stroke(mut l: Look, clip: Box4, at: Box4, to: (i64, i64), from_: i64, long: i64, half: i64, c: u32) {
+    let mx = (at.x0 + at.x1) * 8
+    let my = (at.y0 + at.y1) * 8
+    let q = box_both(clip, stroke_box(at, to, from_, long, half))
     if q.none() { return }
     for y in q.y0..q.y1 {
         for x in q.x0..q.x1 {
@@ -126,8 +140,7 @@ fn Look.face(mut l: Look, clip: Box4, b: Box4, a: Art, t: Theme) {
         }
     }
     // In 16ths of a pixel from the middle.
-    let r = (mid - half) * s * 8
-    let thin = std.num.max(r / 34, 9)
+    let (r, thin) = face_reach(n, s)
     for k in 0i64..12 {
         let large = k % 3 == 0
         if !large && r < 400 { continue }
@@ -138,6 +151,52 @@ fn Look.face(mut l: Look, clip: Box4, b: Box4, a: Art, t: Theme) {
     l.stroke(q, at, turn_to(hands.1), 0, r * 80 / 100, thin * 8 / 5, t.fg)
     if hands.2 >= 0 { l.stroke(q, at, turn_to(hands.2), 0 - r / 5, r * 86 / 100, std.num.max(thin * 3 / 4, 8), t.hot) }
     l.stroke(q, at, (0, -1024), 0, 0, thin * 3, t.hot)
+}
+
+/// The pixels that a hand of these lengths leaves and takes when it turns from `was` to `now`: in short pieces along it,
+/// since one box around a hand that lies across is as large as the clock.
+fn hand_parts(at: Box4, was: i64, now: i64, from_: i64, long: i64, half: i64, mut boxes: Vec<Box4>) {
+    if was == now { return }
+    let one = (long - from_) / 4 + 1
+    for k in 0i64..4 { boxes.push(box_around(stroke_box(at, turn_to(was), from_ + k * one, from_ + (k + 1) * one, half), stroke_box(at, turn_to(now), from_ + k * one, from_ + (k + 1) * one, half))) }
+}
+
+/// Whether a piece of art stands where another did, and hides the same cells.
+fn Art.stands(a: Art, b: Art) -> bool { a.kind == b.kind && a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h && a.clip == b.clip }
+
+/// The pixels in which one piece of art differs from another at the same place, on cells `cw` wide; none when it has to
+/// be painted whole. A clock moves a hand and a timer the end of its ring: only there they are painted again, since that
+/// happens every second for as long as they are seen.
+fn art_parts(a: Art, b: Art, cw: i64) -> Option<Vec<Box4>> {
+    if !a.stands(b) || a.fg != b.fg || a.bg != b.bg || a.b != b.b { return .None }
+    let (at, s, n) = dots_in(Box4 { x0: a.x * cw, y0: a.y * 2 * cw, x1: (a.x + a.w) * cw, y1: (a.y + a.h) * 2 * cw })
+    if n < 8 { return .None }
+    let out: Vec<Box4> = []
+    if a.kind == .Face && a.a == b.a && a.text == b.text {
+        let (r, thin) = face_reach(n, s)
+        let (p, q) = (face_hands(a.nums), face_hands(b.nums))
+        if (p.2 >= 0) != (q.2 >= 0) { return .None }
+        hand_parts(at, p.0, q.0, 0, r * 52 / 100, thin * 5 / 2, mut out)
+        hand_parts(at, p.1, q.1, 0, r * 80 / 100, thin * 8 / 5, mut out)
+        hand_parts(at, p.2, q.2, 0 - r / 5, r * 86 / 100, std.num.max(thin * 3 / 4, 8), mut out)
+        return .Some(move out)
+    }
+    if a.kind != .Dial || a.nums != b.nums { return .None }
+    // Where it is empty or full there is no end to follow, and far from each other the ring bends between the two.
+    if a.a != b.a && ((a.a - b.a).abs() > W_ONE / 32 || a.a <= 0 || b.a <= 0 || a.a >= W_ONE || b.a >= W_ONE) { return .None }
+    let half = std.num.max(n / 8, 3)
+    let inner = (n - 2 * half - 1) * s
+    if a.a != b.a {
+        let wide = s * 32
+        out.push(box_around(stroke_box(at, turn_to(a.a), inner * 8, n * s * 8, wide), stroke_box(at, turn_to(b.a), inner * 8, n * s * 8, wide)))
+    }
+    if a.text != b.text {
+        // The words are at most as wide as eight tenths of the room inside, and seven tenths of that high.
+        let (x, y) = ((at.x0 + at.x1) / 2, (at.y0 + at.y1) / 2)
+        let (dx, dy) = (inner * 4 / 10 + s + 4, inner * 32 / 100 + s + 4)
+        out.push(Box4 { x0: x - dx, y0: y - dy, x1: x + dx, y1: y + dy })
+    }
+    .Some(move out)
 }
 
 /// Columns side by side. Each stands on a hatched ground as high as the highest, the last one in the loud colour.

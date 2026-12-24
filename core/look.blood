@@ -40,7 +40,11 @@ fn Art.seen(a: Art, w: u64, h: u64) -> Rect {
 
 const MAX_ART: u64 = 600
 
-pub fn Grid.add_art(mut g: Grid, move a: Art) { if g.art.len() < MAX_ART { g.art.push(move a) } }
+pub fn Grid.add_art(mut g: Grid, move a: Art) {
+    // What is drawn over a picture with larger cells is seen. A mark for a reader draws nothing.
+    if g.insets.len() > 0 && a.kind != .Part { g.cut_insets(a.seen(g.w, g.h)) }
+    if g.art.len() < MAX_ART { g.art.push(move a) }
+}
 
 /// Takes over the art of a picture that was copied to (x, y) of this one, `skip` rows down in it.
 pub fn Grid.take_art(mut g: Grid, from_: Grid, x: u64, y: u64, skip: u64, clip: Rect) {
@@ -56,6 +60,7 @@ pub fn Grid.take_art(mut g: Grid, from_: Grid, x: u64, y: u64, skip: u64, clip: 
         }
         g.add_art(move c)
     }
+    g.take_insets(from_, x, y, skip, clip)
     for c in from_.cuts { g.cut_at(c.s, c.seen) }
 }
 
@@ -83,6 +88,7 @@ pub fn Grid.open_art(mut g: Grid, t: Theme) {
             if a.kind == .Head { a.fg = t.fg }
         }
     }
+    for s in mut g.insets { s.open = true }
 }
 
 /// Whether the face for buttons can write these words.
@@ -125,19 +131,21 @@ struct Ink { key: u64, at: u64, w: i64, h: i64, x: i64, y: i64 }
 pub struct Look {
     want: Vec<u32>, w: u64, h: u64
     /// The cells and the art of the last picture.
-    cells: Vec<Cell>, art: Vec<Art>, theme: u64, cell: u64
+    cells: Vec<Cell>, art: Vec<Art>, insets: Vec<Inset>, theme: u64, cell: u64
     inks: Vec<u8>, slots: Vec<Ink>, used: u64
     /// Places still on their way to `want`, and how many steps they have left.
     fades: Vec<(Box4, u64)>
     /// What happened to things since the last picture, and what still moves because of it: core/motion.blood.
     cues: Vec<Cue>, moves: Vec<Motion>, things: Vec<Shown>, known: bool
+    /// The pixels an inset was drawn into last, to be used again (core/inset.blood).
+    spare: Vec<u32> = []
 }
 
 const INK_KEYS: u64 = 1024
 const LOOK_INKS: u64 = 3 * 1024 * 1024
 const FADE_STEPS: u64 = 4
 
-pub fn Look.new() -> Look { Look { want: [], w: 0, h: 0, cells: [], art: [], theme: 99, cell: 0, inks: [], slots: [], used: 0, fades: [], cues: [], moves: [], things: [], known: false } }
+pub fn Look.new() -> Look { Look { want: [], w: 0, h: 0, cells: [], art: [], insets: [], theme: 99, cell: 0, inks: [], slots: [], used: 0, fades: [], cues: [], moves: [], things: [], known: false } }
 /// Everything is drawn again next time.
 pub fn Look.forget(mut l: Look) { l.w = 0 }
 pub fn Look.fading(l: Look) -> bool { l.fades.len() > 0 || l.moves.len() > 0 }
@@ -544,6 +552,11 @@ fn look_page(g: Grid, t: Theme, cw: i64) -> Page {
             }
         }
     }
+    // The words under a picture with larger cells are for whoever reads them: that picture shows them itself.
+    for s in g.insets {
+        let r = s.seen(g.w, g.h)
+        for y in r.y..r.y + r.h { for x in r.x..r.x + r.w { if !s.holed(x, y) { p.hide[y * g.w + x] = true } } }
+    }
     for y in 0..g.h {
         let x: u64 = 0
         while x < g.w {
@@ -852,32 +865,73 @@ fn around(r: Rect, cw: i64) -> Box4 {
     Box4 { x0: (r.x.to_i64() - 1) * cw, y0: r.y.to_i64() * 2 * cw - cw, x1: (r.x + r.w + 1).to_i64() * cw, y1: (r.y + r.h).to_i64() * 2 * cw + cw }
 }
 
+/// The cells that lie under a clock, a timer or a larger picture, now as in the last picture: what they hold is for
+/// whoever reads them, and no pixel shows it.
+fn hidden_twice(art: Vec<Art>, insets: Vec<Inset>, g: Grid) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(g.w * g.h, false)
+    for k in 0..smaller(art.len(), g.art.len()) {
+        if !(art[k].kind is .Face | .Dial) || !art[k].stands(g.art[k]) { continue }
+        let r = art[k].seen(g.w, g.h)
+        for y in r.y..r.y + r.h { for x in r.x..r.x + r.w { out[y * g.w + x] = true } }
+    }
+    for k in 0..smaller(insets.len(), g.insets.len()) {
+        if !insets[k].stands(g.insets[k]) { continue }
+        let r = insets[k].seen(g.w, g.h)
+        for y in r.y..r.y + r.h { for x in r.x..r.x + r.w { if !insets[k].holed(x, y) { out[y * g.w + x] = true } } }
+    }
+    out
+}
+
+/// In each row the cells from the first that changed to the last, without those that nobody sees.
+fn cells_changed(was: Vec<Cell>, now: Vec<Cell>, hidden: Vec<bool>, w: u64, h: u64) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    for y in 0..h {
+        let a = w
+        let b: u64 = 0
+        for x in 0..w {
+            let i = y * w + x
+            if hidden[i] || was[i] == now[i] { continue }
+            if a > x { a = x }
+            b = x + 1
+        }
+        if b > 0 { out.push(Rect { x: a, y, w: b - a, h: 1 }) }
+    }
+    out
+}
+
+fn Box4.dots(b: Box4) -> i64 { if b.none() { 0 } else { (b.x1 - b.x0) * (b.y1 - b.y0) } }
+
 /// Which places are different from the last picture, in pixels.
 fn Look.changed(l: Look, g: Grid) -> Vec<Box4> {
     let cw = l.cell.to_i64()
     let out: Vec<Box4> = []
+    let hidden = hidden_twice(l.art, l.insets, g)
     for k in 0..larger(l.art.len(), g.art.len()) {
         if k < l.art.len() && k < g.art.len() { if l.art[k] == g.art[k] { continue } }
+        if k < l.art.len() && k < g.art.len() {
+            if art_parts(l.art[k], g.art[k], cw) is .Some(some) {
+                for q in some { out.push(q) }
+                continue
+            }
+        }
         if k < l.art.len() { out.push(around(l.art[k].seen(g.w, g.h), cw)) }
         if k < g.art.len() { out.push(around(g.art[k].seen(g.w, g.h), cw)) }
     }
-    for y in 0..g.h {
-        let a = g.w
-        let b: u64 = 0
-        for x in 0..g.w {
-            let i = y * g.w + x
-            if l.cells[i] == g.cells[i] { continue }
-            if a > x { a = x }
-            b = x + 1
-        }
-        if b > 0 { out.push(around(Rect { x: a, y, w: b - a, h: 1 }, cw)) }
+    for k in 0..larger(l.insets.len(), g.insets.len()) {
+        if k < l.insets.len() && k < g.insets.len() { if inset_parts(l.insets[k], g.insets[k], cw) is .Some(parts) {
+            for q in parts { out.push(q) }
+            continue
+        } }
+        if k < l.insets.len() { out.push(around(l.insets[k].seen(g.w, g.h), cw)) }
+        if k < g.insets.len() { out.push(around(g.insets[k].seen(g.w, g.h), cw)) }
     }
-    // What touches is drawn as one place, and there are never many.
+    for r in cells_changed(l.cells, g.cells, hidden, g.w, g.h) { out.push(around(r, cw)) }
+    // What lies on each other is drawn as one place where that saves something, and there are never many.
     let i: u64 = 0
     while i < out.len() {
         let j = i + 1
         while j < out.len() {
-            if out.len() > 12 || !box_both(out[i], out[j]).none() {
+            if out.len() > 24 || !box_both(out[i], out[j]).none() && box_around(out[i], out[j]).dots() <= (out[i].dots() + out[j].dots()) * 9 / 8 {
                 out[i] = box_around(out[i], out[j])
                 let _ = out.remove(j) ?? out[i]
                 j = i + 1
@@ -886,6 +940,19 @@ fn Look.changed(l: Look, g: Grid) -> Vec<Box4> {
         i += 1
     }
     out
+}
+
+/// The coloured grounds of cells and the cells themselves, in `c`: everything of a picture that is not art.
+fn Look.page_in(mut l: Look, g: Grid, page: Page, t: Theme, c: Box4, mut fonts: Fonts) {
+    let one = std.num.max(l.cell.to_i64() / 8, 1)
+    let two = (2 * l.cell).to_i64()
+    for k in page.blocks {
+        let b = if k.rows == 1 && k.words { Box4 { y0: k.b.y0 + one, y1: k.b.y1 - one, ..k.b } } else { k.b }
+        if k.c == t.hot && k.words { l.stamp(c, b, k.c) }
+        else if k.ends && k.words { l.key_cap(c, b, k.c, t) }
+        else { l.round(c, b, if k.ends { one * 2 } else { 0 }, k.c, k.c, 0) }
+    }
+    for y in (c.y0 / two).to_u64()..smaller(((c.y1 + two - 1) / two).to_u64(), g.h) { l.row_words(g, page, t, y, c, mut fonts) }
 }
 
 fn swap_red(c: u32) -> u32 { (c & 255) << 16 | c & 0xFF00 | c >> 16 & 255 }
@@ -913,25 +980,20 @@ pub fn Look.paint(mut l: Look, g: Grid, t: Theme, mut px: [u32], stride: u64, sc
     l.begin_moves(soft, cw.to_i64(), whole)
     if places.len() > 0 {
         let page = look_page(g, t, cw.to_i64())
-        let one = std.num.max(cw.to_i64() / 8, 1)
-        let two = (2 * cw).to_i64()
         for q in places {
             let c = box_both(q, whole)
             if c.none() { continue }
             l.ground(t, c)
             for a in g.art { l.paint_art(c, g, a, t) }
-            for k in page.blocks {
-                let b = if k.rows == 1 && k.words { Box4 { y0: k.b.y0 + one, y1: k.b.y1 - one, ..k.b } } else { k.b }
-                if k.c == t.hot && k.words { l.stamp(c, b, k.c) }
-                else if k.ends && k.words { l.key_cap(c, b, k.c, t) }
-                else { l.round(c, b, if k.ends { one * 2 } else { 0 }, k.c, k.c, 0) }
-            }
-            for y in (c.y0 / two).to_u64()..smaller(((c.y1 + two - 1) / two).to_u64(), g.h) { l.row_words(g, page, t, y, c, mut fonts) }
+            l.page_in(g, page, t, c, mut fonts)
+            for s in g.insets { l.paint_inset(s, t, c, mut fonts) }
             l.fades.retain { f => box_both(f.0, c) != f.0 }
             l.fades.push((c, if soft && !fresh { FADE_STEPS } else { 1 }))
         }
         l.cells = g.cells.clone()
         l.art = g.art.clone()
+        l.insets = []
+        for s in g.insets { l.insets.push(Inset { g: s.g.clone(), x: s.x, y: s.y, u: s.u, clip: s.clip, holes: s.holes.clone(), open: s.open }) }
     }
     let first = h
     let last: u64 = 0

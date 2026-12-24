@@ -91,7 +91,7 @@ final class ScreenTests: XCTestCase {
     }
     func testInvitationIsAskedAbout() {
         start()
-        app.open(URL(string: "heme://127.0.0.1:9/#144GJ289-144GJ289-144GJ289-144GJ289-144GJ289-144GJ289-144GJ289-144MSA0H")!)
+        app.open(URL(string: "heme://127.0.0.1:9/#144GJ289-144GJ289-144GJ289-144GJ289-144GJ289-144GJ289-144MSA0H")!)
         // Heme asks, once and in its own words, and no alert of the app stands before it.
         until("Heme's question") { text.contains("join this circle?") && text.contains("Another app sent") }
         XCTAssertFalse(app.alerts.firstMatch.exists)

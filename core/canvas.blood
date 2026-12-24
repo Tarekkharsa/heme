@@ -1,6 +1,6 @@
-/// The page: how things stand on a wide screen. One thing may be the large one in the middle, the rest
-/// stands around it in columns. The columns come from the size of the page and from nothing else, and a
-/// new thing takes a free place in them, so nothing that is there already ever has to move.
+/// The page of a wide screen as it was before the room (core/room.blood), which places things now. The
+/// columns here still carry a page that a person arranged to a screen of another size, give a place on the
+/// page a phone keeps for the day it is turned, and say where a thing that is let go lines up.
 /// Tools open as sheets side by side, and the top row names what is open.
 namespace heme
 
@@ -129,6 +129,11 @@ pub fn turn_page(spots: Vec<Spot>, from_: (u64, u64), aw: u64, ah: u64) -> Vec<S
     let new = page_columns(aw, ah)
     let taken: Vec<Rect> = []
     for s in spots {
+        // What Heme places has no place to turn: it gets one from the screen each time (core/room.blood).
+        if s.how == BY_HEME {
+            out.push(s.clone())
+            continue
+        }
         let r = s.r
         let k = old.sides.len()
         for i in 0..old.sides.len() { if old.sides[i] == r.x { k = i } }
@@ -139,7 +144,7 @@ pub fn turn_page(spots: Vec<Spot>, from_: (u64, u64), aw: u64, ah: u64) -> Vec<S
         r.y = if r.y >= old.top { new.top + r.y - old.top } else { less(new.top, old.top - r.y) }
         r = settle(taken, r, aw, ah)
         taken.push(r)
-        out.push(Spot { name: s.name.clone(), r })
+        out.push(Spot { name: s.name.clone(), r, how: s.how })
     }
     out
 }
@@ -165,8 +170,9 @@ fn Desk.page_size(d: Desk) -> (u64, u64) {
 
 /// Where something new goes on this device.
 pub fn Desk.new_spot(d: Desk, name: str, w: u64, h: u64, grows: bool) -> Rect {
+    if !d.narrow() { return d.room_for(name, w, h) }
     let (aw, ah) = d.page_size()
-    page_spot(d.others_of(name), w, h, grows && !d.narrow(), aw, ah)
+    page_spot(d.others_of(name), w, h, false, aw, ah)
 }
 
 /// A thing let go within two cells of a column or of a neighbour's top edge meant that line.
@@ -189,8 +195,8 @@ pub fn line_up(r: Rect, others: Vec<Rect>, aw: u64, ah: u64) -> Rect {
     to
 }
 
-/// Makes the page again. With a widget in focus that one becomes the large one, and only what stood
-/// there moves; at the prompt everything gets a new place, in the order it came.
+/// Makes the page again: everything is Heme's to place once more, in the order it came. With a thing in focus
+/// only that one is handed over, and it comes first, where things are largest; what a person placed stays.
 pub fn Desk.arrange(mut d: Desk) {
     d.sync()
     d.go(0)
@@ -200,41 +206,16 @@ pub fn Desk.arrange(mut d: Desk) {
     }
     if d.glass.spots.len() == 0 { return }
     d.take_page()
-    let a = d.glass_area()
-    let c = page_columns(a.w, a.h)
-    let had = d.glass.spots.clone()
     let first = if d.on_glass(d.glass.focus) { d.glass.focus.clone() } else { "" }
-    let alone = first != "" && c.mid.w > 0
-    // The large one now, which also stays the large one when everything is arranged.
-    let mid = ""
-    for s in had { if mid == "" && s.r.w == c.mid.w && s.r.x == c.mid.x && c.mid.w > 0 { mid = s.name.clone() } }
-    if first == "" { first = mid.clone() }
-    if first == "" { first = had[0].name.clone() }
-    let taken: Vec<Rect> = [g.r for g in d.guest_spots()]
     let to: Vec<Spot> = []
-    let large = d.arranged(first, page_spot(taken, d.size_of(first).0, d.size_of(first).1, d.grows(first), a.w, a.h))
-    taken.push(large.r)
-    to.push(move large)
-    if alone { for s in had { if s.name != first && s.name != mid && clear_of(s.r, taken, 0, 0) {
-        taken.push(s.r)
-        to.push(s.clone())
-    } } }
-    for s in had {
-        let there = false
-        for x in to { if x.name == s.name { there = true } }
-        if there { continue }
-        let (w, h) = if s.name == mid { d.size_of(s.name) } else { (s.r.w, s.r.h) }
-        let r = page_spot(taken, w, h, false, a.w, a.h)
-        taken.push(r)
-        to.push(Spot { name: s.name.clone(), r })
-    }
-    // The file keeps its order, which is also the order of Tab and of the column on a phone.
-    for s in mut d.glass.spots { for x in to { if x.name == s.name { s.r = x.r } } }
-    d.put_layout("you", if alone { "put $first in the middle" } else { "tidied up the screen" })
+    for s in d.glass.spots { if s.name == first { to.push(Spot { how: BY_HEME, ..s.clone() }) } }
+    for s in d.glass.spots { if s.name != first { to.push(if first == "" { Spot { how: BY_HEME, ..s.clone() } } else { s.clone() }) } }
+    d.glass.spots = move to
+    d.glass.scroll = 0
+    d.put_layout("you", if first != "" { "put $first in the middle" } else { "tidied up the screen" })
     d.stale = true
 }
 
-fn Desk.arranged(d: Desk, name: str, r: Rect) -> Spot { Spot { name: name.clone(), r } }
 fn Desk.size_of(d: Desk, name: str) -> (u64, u64) { if d.live_at(name) is .Some(i) { wanted(d.glass.live[i].w) } else { (40, 6) } }
 fn Desk.grows(d: Desk, name: str) -> bool { if d.live_at(name) is .Some(i) { gets_better(d.glass.live[i].w) } else { false } }
 
