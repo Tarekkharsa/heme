@@ -178,8 +178,8 @@ Values: numbers (decimal, exact to six places, no floats, so every machine agree
 
 Functions: `round floor ceil abs min max sum len upper lower trim join(list, sep) split(text, sep) slice(x, from, to) contains(x, y)
 range(n) sort(list) number(text) text(x) fixed(x, places) pad(x, width) clock(format, hours) random(n) file(path)` (needs read)
-`date(day)` (`(year, month, day, weekday)` of a day since 1970) `days(year, month, day)` (the other way round)
-`now` (seconds since 1970, UTC), `today` (`(year, month, day, weekday, hour, minute, second)`, local), `device`.
+`date(day)` (`(year, month, day, weekday)` of a day since 1970) `days(year, month, day)` (the other way round) `sin cos tan(degrees)` `asin acos(x)` `atan(y, x)` (degrees, in whole millionths: prayer times are worked out with them)
+`now` (seconds since 1970, UTC), `today` (`(year, month, day, weekday, hour, minute, second)`, local), `device`, `wide` (true when the glass has room for a week side by side, false on a phone or a watch).
 `clock` fills `HH H12 MM SS AM DDDD DDD D MMMM MMM YYYY MO`; without `hours` it is local time, with it UTC plus that many hours.
 
 Limits: source 16 KB, state 64 KB, 20,000 steps per event or picture, lists 2,000 long. Passing one stops that event with

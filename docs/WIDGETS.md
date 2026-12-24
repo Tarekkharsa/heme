@@ -382,9 +382,11 @@ on change
 | `pad(x, width)` | spaces in front up to `width`; with `-width` they go behind |
 | `clock(format)` `clock(format, hours)` | the time as text |
 | `random(n)` | a whole number from 0 to `n-1` |
+| `sin(d)` `cos(d)` `tan(d)` | of an angle in degrees, to a millionth; `tan(90)` is `none` |
+| `asin(x)` `acos(x)` `atan(y, x)` | the angle in degrees; `none` past 1 |
 | `file(path)` | a file's text |
 
-`device` is the name of the device it runs on.
+`device` is the name of the device it runs on. `wide` is true when the glass has room for things side by side, as on a computer, and false on a phone or a watch: a timetable shows the week, or today.
 
 ## In an event
 
