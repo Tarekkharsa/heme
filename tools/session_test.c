@@ -89,6 +89,7 @@ u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off || url_len + job_len + 
 void EXPORT(heme_now)(u64 h, u64 now) {}
 void EXPORT(heme_strain)(u64 h, u32 cpu, u32 memory, u32 heat) {}
 u32 EXPORT(heme_log_out)(u64 h, u8* to, u32 cap) { return 0; }
+void EXPORT(heme_leaving)(u64 h, u32 how) {}
 void EXPORT(heme_battery)(u64 h, u32 percent, u32 state) {}
 u32 EXPORT(heme_paint)(u64 h, u32* px, u32 n, u32 stride, u32 scale, u32 mode) {
   u32 s = scale < 10 ? scale * 10 : scale, w = cols * s, hh = rows * 2 * s; scale = s / 10;

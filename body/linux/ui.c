@@ -169,7 +169,7 @@ void on_finger(int kind, int x, int y) {
 void on_machine(const char* text) { if (awake) TRY(kernel_machine_in(&K, text)); }
 bool on_hash(const void* data, size_t len, uint8_t out[32]) { bool ok = awake && kernel_sha256(&K, data, len, out); if (awake && !ok) revive(); return ok; }
 void on_machine_key(const char* what) { char line[32]; used_at = now_ms(); if (!opt.system) return; snprintf(line, sizeof line, "key %s\n", what); on_machine(line); }
-static bool sleep_now; /* the kernel said so: done at the end of a round, with everything written */
+static bool sleep_now; static uint64_t sleep_at; /* the kernel said so: done at the end of a round, with everything written */
 void on_board_key(uint32_t code, uint32_t mods) { used_at = now_ms(); TRY(kernel_key(&K, code, mods)); }
 void on_board_hide(void) { show_board(false); }
 void on_mouse_at(int x, int y) { mouse_x = x; mouse_y = y; mouse_on = true; if (mouse_down && awake) point(1, x, y); }
@@ -440,7 +440,7 @@ int ui_main(void) {
     n += wifi_poll(p + n);
     n += sound_poll(p + n);
     /* The network, the disk and what one key repeats are looked at too, so it sleeps a second at most. */
-    int ms = board_held() ? 16 : rest > 1000 ? 1000 : (int)rest;
+    int ms = board_held() ? 16 : sleep_now && rest > 50 ? 50 : rest > 1000 ? 1000 : (int)rest;
     poll(p, n, ms);
     now = now_ms();
     if (now - t0 > 0) TRY(kernel_now(&K, now - t0));
@@ -490,7 +490,10 @@ int ui_main(void) {
       explicit_bzero(kernel_at(&K, K.buf), len);
       /* The keyboard on the screen comes up for a finger; who uses a mouse has keys. */
       if (!strcmp(order, "board")) { if (touched_at && now - touched_at < 3000) show_board(true); }
-      else if (!strcmp(order, "sleep")) sleep_now = true;
+      else if (!strcmp(order, "sleep")) {
+        /* The other devices of the circle have to ask once for what was in front here. */
+        if (!sleep_now) { sleep_now = true; sleep_at = now + 1200; TRY(kernel_leaving(&K, 2)); }
+      }
       else if (!strncmp(order, "install go ", 11)) {
         /* What the person made goes onto the new disk as it is now. */
         if (writer) { waitpid(writer, 0, 0); writer = 0; }
@@ -529,7 +532,7 @@ int ui_main(void) {
       if (!told && keeping) { told = true; say("HEME ledger: can't be written: %s", strerror(errno)); TRY(kernel_note(&K, "@keep.disk")); }
       if (leaving && store()) dirty = false; /* one more try */
     }
-    if (sleep_now && !leaving) {
+    if (sleep_now && !leaving && now >= sleep_at) {
       sleep_now = false;
       if (writer) { waitpid(writer, &how, 0); writer = 0; }
       TRY(kernel_save(&K)); bool kept = store();
@@ -544,7 +547,7 @@ int ui_main(void) {
         K.zone = (int32_t)zone_minutes(); TRY(born_again(false, 0)); enter_circle(); wifi_fresh(); power_fresh(); stick_fresh(); install_fresh(); sound_fresh();
         /* A graphics card may come back with nothing set up: the picture is set up anew, which costs a flicker. */
         input_scan(); screen_close(); screen_find(); new_screen();
-      }
+      } else TRY(kernel_leaving(&K, 0));
     }
     if (leaving) { link_to(""); screen_close(); say("HEME program: leaving, %s", dirty ? "with changes that could not be kept" : "everything is kept"); return LEAVE_OFF; }
   }

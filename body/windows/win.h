@@ -97,6 +97,7 @@ void link_send(void);
 void link_item(item_t* i, uint64_t now);
 void link_tick(uint64_t now);
 void link_drop(void);
+bool link_on(void);
 void link_hurry(uint64_t now);       /* the computer woke up */
 
 /* jobs.c */

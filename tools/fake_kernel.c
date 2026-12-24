@@ -131,6 +131,7 @@ u32 EXPORT(heme_rest)(u64 h) { return dirty | drew | off | dial_due | unlocking 
 void EXPORT(heme_now)(u64 h, u64 now) {}
 void EXPORT(heme_strain)(u64 h, u32 cpu, u32 memory, u32 heat) {}
 u32 EXPORT(heme_log_out)(u64 h, u8* to, u32 cap) { return 0; }
+void EXPORT(heme_leaving)(u64 h, u32 how) { str("leaving"); field("how", how); end(); }
 void EXPORT(heme_battery)(u64 h, u32 percent, u32 state) { if (state) { str("battery"); field("percent", percent); field("state", state); end(); } }
 u32 EXPORT(heme_paint)(u64 h, u32* px, u32 n, u32 stride, u32 scale, u32 mode) { return 0; }
 u32 EXPORT(heme_ansi)(u64 h, u8* to, u32 cap) { static const char s[] = "\x1b[1;1Hfake kernel"; return give(to, cap, s, sizeof s - 1); }

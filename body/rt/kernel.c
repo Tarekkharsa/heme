@@ -180,6 +180,7 @@ bool kernel_rest(kernel_t* k, uint32_t* ms) { GUARD(k); *ms = w2c_heme_heme_rest
 bool kernel_letters(kernel_t* k, uint32_t* size) { GUARD(k); *size = w2c_heme_heme_letters(&inst, k->h); return true; }
 bool kernel_now(kernel_t* k, uint64_t now) { GUARD(k); w2c_heme_heme_now(&inst, k->h, now); return true; }
 bool kernel_battery(kernel_t* k, uint32_t percent, uint32_t state) { GUARD(k); w2c_heme_heme_battery(&inst, k->h, percent, state); return true; }
+bool kernel_leaving(kernel_t* k, uint32_t how) { GUARD(k); w2c_heme_heme_leaving(&inst, k->h, how); return true; }
 bool kernel_strain(kernel_t* k, uint32_t cpu, uint32_t memory, uint32_t heat) { GUARD(k); w2c_heme_heme_strain(&inst, k->h, cpu, memory, heat); return true; }
 bool kernel_pixels(kernel_t* k, uint32_t count) {
   GUARD(k);

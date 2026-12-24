@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
 /** The kernel and its thread. There is one for the whole process, so a new Activity finds everything as it was. */
 final class Core implements Runnable {
     static final String TAG = "Heme";
-    static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15, MEDIA_IN = 16;
+    static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15, MEDIA_IN = 16, LEAVING = 17;
     private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9, OPEN = 10, PARTS = 11, SHEET = 12, MEDIA_OUT = 13, PICTURES = 14;
     private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192, WANT_OPEN = 16384, WANT_MEDIA = 65536;
     private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768, SHARE = 65536, PRINT = 8388608, MEDIA = 16777216, MEDIA_CAMERA = 33554432, AWAKE = 67108864, MEANING = 134217728; // powers
@@ -146,6 +146,7 @@ final class Core implements Runnable {
     private long playUntil, wordsAt = FOREVER;
     private long endAt; // when a press ends the listening, or 0
     private long hideAt; // when a call that nobody looks at ends, or 0
+    private long goAt; // when the circle is left after Heme went out of sight, or 0
     private boolean calling; // as of the last look, once a second
     private long callLook, strainAt, batteryAt;
     volatile int size; // of the letters, 0 to 2
@@ -217,7 +218,7 @@ final class Core implements Runnable {
     void show() {
         post(() -> {
             if (locked) main.post(() -> { if (host != null) host.locked(); }); // each time it comes to the front, until answered
-            shown = true; inSight = true; redraw = true; hideAt = 0;
+            shown = true; inSight = true; redraw = true; hideAt = goAt = 0;
             Rings.seen(app);
             Keep.check(app);
             calling = false; callLook = 0; // a new Activity isn't told yet
@@ -226,6 +227,7 @@ final class Core implements Runnable {
             // The kernel says once where to dial, so after a pause the hub is still known here.
             if (running && !hub.isEmpty()) dial(hub);
             hub = "";
+            if (running) tell(LEAVING, 0, 0, 0, null);
             if (running && media != null) media.shown();
         });
     }
@@ -234,10 +236,19 @@ final class Core implements Runnable {
     void front() { post(() -> { if (running && !stopped && powers != powersNow()) renew(); }); }
 
     /** Out of sight. A call goes on for a while, so that the person can look something up. */
-    void hide() { post(() -> { if (shown && inCall()) hideAt = SystemClock.elapsedRealtime() + 30_000; else sleep(); }); }
+    void hide() {
+        post(() -> {
+            boolean awake = shown && running && !stopped;
+            if (awake) tell(LEAVING, 2, 0, 0, null);
+            if (shown && inCall()) hideAt = SystemClock.elapsedRealtime() + 30_000;
+            // What was in front goes to the person's other devices, and they have to ask for it once: a moment more.
+            else if (awake && running && link != null && link.up) { goAt = SystemClock.elapsedRealtime() + 1200; quiet(); step(); }
+            else sleep();
+        });
+    }
     /** Keep what there is, leave the circle for now, and wait until somebody looks again. */
     private void sleep() {
-        hideAt = 0;
+        hideAt = goAt = 0;
         if (shown && running && !stopped) { tell(KEY, Screen.HANG_UP, 0, 0, null); step(); }
         shown = false; inSight = false;
         quiet();
@@ -463,7 +474,7 @@ final class Core implements Runnable {
             boolean on = inCall();
             if (on != calling) { calling = on; main.post(() -> { if (host != null) host.calling(on); }); }
         }
-        if (hideAt != 0 && (now >= hideAt || !inCall())) { sleep(); return; }
+        if (hideAt != 0 && (now >= hideAt || !inCall()) || goAt != 0 && now >= goAt) { sleep(); return; }
         if (readEvery > 0 && wordsAt == FOREVER && (want & DREW) != 0) wordsAt = now + readEvery;
         if (now >= wordsAt) {
             wordsAt = FOREVER;
@@ -486,6 +497,7 @@ final class Core implements Runnable {
         next = Math.min(next, wordsAt);
         if (endAt != 0) next = Math.min(next, endAt);
         if (hideAt != 0) next = Math.min(next, hideAt);
+        if (goAt != 0) next = Math.min(next, goAt);
         if (visit != 0) next = Math.min(next, visit);
     }
     @SuppressWarnings("deprecation")

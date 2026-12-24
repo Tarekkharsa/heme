@@ -199,8 +199,8 @@ static LRESULT CALLBACK handle(HWND w, UINT m, WPARAM a, LPARAM l) {
     case WM_GETOBJECT: if ((LONG)l == OBJID_CLIENT) return reader_object(a); break;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT p; HDC d = BeginPaint(w, &p); draw(d); EndPaint(w, &p); return 0; }
-    case WM_SIZE: if (a != SIZE_MINIMIZED) window_size(); return 0;
-    case WM_SHOWWINDOW: if (a) soon(); break;
+    case WM_SIZE: ok(kernel_leaving(&K, a == SIZE_MINIMIZED)); if (a != SIZE_MINIMIZED) window_size(); else soon(); return 0;
+    case WM_SHOWWINDOW: ok(kernel_leaving(&K, !a)); soon(); break;
     case WM_GETMINMAXINFO: {
       RECT r = {0, 0, 20 * (LONG)cell, 16 * (LONG)cell};
       AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi());
@@ -242,7 +242,15 @@ static LRESULT CALLBACK handle(HWND w, UINT m, WPARAM a, LPARAM l) {
     case WM_CLOSE: save_now(); if (quiet) ShowWindow(w, SW_HIDE); else quit(0); return 0;
     case WM_QUERYENDSESSION: return TRUE;
     case WM_ENDSESSION: if (a) { save_now(); quit(0); } return 0;
-    case WM_POWERBROADCAST: if (a == PBT_APMRESUMEAUTOMATIC) link_hurry(GetTickCount64()); return TRUE;
+    case WM_POWERBROADCAST:
+      if (a == PBT_APMSUSPEND) {
+        /* Windows waits two seconds for this. The other devices have to ask once for what was in front here. */
+        ok(kernel_leaving(&K, 2));
+        for (int i = 0; i < 24; i++) { soon(); beat(); if (!link_on()) break; Sleep(50); }
+        save_now();
+      }
+      if (a == PBT_APMRESUMEAUTOMATIC) { ok(kernel_leaving(&K, 0)); link_hurry(GetTickCount64()); soon(); }
+      return TRUE;
     case WM_COPYDATA: { /* a second start, or a browser */
       COPYDATASTRUCT* c = (COPYDATASTRUCT*)l; const wchar_t* s = c->lpData; size_t n = c->cbData / 2;
       if (c->dwData != 1 && c->dwData != 2) return FALSE;

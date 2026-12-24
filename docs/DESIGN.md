@@ -253,7 +253,7 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_password_key(password, salt, out)` | the 32-byte key of a password |
 | `heme_signed(key, text, signature)` | 1 when the Ed25519 signature of `text` is by `key` |
 | `heme_sha256(data, out)` | a hash, for files too large to read twice |
-| `heme_leaving(h, how)` | 0 the person is back, 1 the device is out of sight, 2 it is about to rest: running work is handed on, see [FOLLOWS.md](FOLLOWS.md). A body that can't tell need not call it |
+| `heme_leaving(h, how)` | 0 the person is back, 1 the device is out of sight, 2 it is about to rest: running work is handed on, see [FOLLOWS.md](FOLLOWS.md). A body that rests keeps the link for about a second after it, since the others have to ask for what was written. One that can't tell need not call it |
 
 `heme_key(h, code, mods)`: a character is sent as its Unicode number, and a key without one as a number from 0x10000 to 0x100FF
 (`core/keys.blood`). 256 characters of an old script, Linear B, have those numbers too, so a body sends them with the bit 0x200000 set. **Text

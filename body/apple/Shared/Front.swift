@@ -77,6 +77,11 @@ final class Front: ObservableObject {
             h.talks = { [weak self] on in self?.stayAwake(on) }
             Battery.follow { h.battery($0) }
             Front.locked { h.hangUp() }
+            #if os(macOS)
+            for (n, on) in [(NSWorkspace.willSleepNotification, true), (NSWorkspace.didWakeNotification, false)] {
+                NSWorkspace.shared.notificationCenter.addObserver(forName: n, object: nil, queue: .main) { _ in h.rests(on) }
+            }
+            #endif
             paths.pathUpdateHandler = { path in if path.status == .satisfied { h.moved() } }
             paths.start(queue: .global(qos: .utility))
         } catch {

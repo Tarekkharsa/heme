@@ -73,6 +73,7 @@ final class KernelHost: NSObject {
 
     private var glass = Glass()
     private var shown = false, running = false, ended = false, gone = false
+    private var parting: (Timer, () -> Void)? // out of sight, and the circle is not left yet
     private var forText = false // whether the finger came down on something text goes into
     private var life = 0 // which kernel this is, so an answer for the one before a restart is dropped
     private var zone = 0, skew: Int64 = 0, born: UInt64 = 0, ticked: UInt64 = 0
@@ -121,6 +122,7 @@ final class KernelHost: NSObject {
             if running { save() }
             quiet(); running = false; ended = true
             pace(nil); leaving?.invalidate()
+            if let (t, done) = parting { parting = nil; t.invalidate(); done() }
             #if !os(watchOS)
             frames?.invalidate(); frames = nil
             #endif
@@ -217,8 +219,10 @@ final class KernelHost: NSObject {
         post { host in
             host.shown = true; host.redraw = true
             host.leaving?.invalidate(); host.leaving = nil
+            host.parted()
             if host.gone { host.gone = false; host.running = false } // it was turned off, and is opened again
             host.link?.hurry()
+            if host.running { host.ok(kernel_leaving(host.k, 0)) }
             host.stir()
         }
     }
@@ -229,10 +233,20 @@ final class KernelHost: NSObject {
         thread.post { [self] in
             if !ended {
                 woke()
+                if running { ok(kernel_leaving(k, setup.stays ? 1 : 2)) }
                 if running { step(); save() }
                 let was = shown
                 shown = false
                 if !goesOn {
+                    // What was in front goes to the person's other devices, and they have to ask for it
+                    // once. So the circle is left a moment later, and only then the system is told.
+                    if was && up && !talking {
+                        setup.ledger.flush()
+                        let t = Timer(timeInterval: 1.2, repeats: false) { [weak self] _ in self?.parted() }
+                        RunLoop.current.add(t, forMode: .default)
+                        parting = (t, done)
+                        return nap()
+                    }
                     if talking { hangUpNow() } else { leave() }
                 } else if was {
                     let t = Timer(timeInterval: setup.patience, repeats: false) { [weak self] _ in self?.woke(); self?.hangUpNow() }
@@ -245,6 +259,17 @@ final class KernelHost: NSObject {
             done()
         }
     }
+    /// The moment after going out of sight is over, or the person is back before it was.
+    private func parted() {
+        guard let (t, done) = parting else { return }
+        parting = nil
+        t.invalidate()
+        if !goesOn { leave() }
+        setup.ledger.flush()
+        done()
+    }
+    /// The device is about to sleep, or it is awake again.
+    func rests(_ on: Bool) { post { host in if host.running { host.ok(kernel_leaving(host.k, on ? 2 : 0)); host.stir() } } }
     /// The device was locked: nobody may be listened to any more.
     func hangUp() { post { $0.hangUpNow() } }
     func battery(_ now: Battery.Charge) {
@@ -372,7 +397,7 @@ final class KernelHost: NSObject {
     }
 
     /// Whether the kernel runs, seen or not.
-    private var goesOn: Bool { shown || setup.stays || talking && setup.patience > 0 }
+    private var goesOn: Bool { shown || setup.stays || talking && setup.patience > 0 || parting != nil }
 
     /// Something happened: look at once.
     private func stir() { if goesOn { step(); nap() } }

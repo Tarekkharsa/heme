@@ -208,4 +208,5 @@ void link_item(item_t* i, uint64_t now) {
   }
 }
 void link_tick(uint64_t now) { if (!now_on && next_try && now >= next_try) try_now(); }
+bool link_on(void) { return up; }
 void link_hurry(uint64_t now) { if (!now_on && target[0]) { tries = 0; next_try = now; } }

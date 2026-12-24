@@ -59,6 +59,7 @@ static inline uint32_t kernel_cell(uint32_t cell, uint32_t size, uint32_t wide) 
 bool kernel_now(kernel_t*, uint64_t now_ms);
 bool kernel_strain(kernel_t*, uint32_t cpu, uint32_t memory, uint32_t heat); /* 0 to 100 each, now and then */
 bool kernel_battery(kernel_t*, uint32_t percent, uint32_t state); /* 0 none, 1 used, 2 charged or full */
+bool kernel_leaving(kernel_t*, uint32_t how); /* 0 the person is back, 1 out of sight, 2 about to rest */
 /* Pixels live at kernel_at(k, k->px). Answers changed rows as first << 16 | end. */
 bool kernel_pixels(kernel_t*, uint32_t count);
 bool kernel_paint(kernel_t*, uint32_t stride, uint32_t scale, uint32_t mode, uint32_t* rows);

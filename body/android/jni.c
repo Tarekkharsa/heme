@@ -10,7 +10,7 @@
 bool kernel_shape(kernel_t*, uint32_t round);
 bool kernel_text(kernel_t*, uint32_t* len);
 
-enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED, NOW, BATTERY, STRAIN, RANG, MEDIA_IN };  /* Core.java has the same lists */
+enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED, NOW, BATTERY, STRAIN, RANG, MEDIA_IN, LEAVING };  /* Core.java has the same lists */
 enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT, LOG, RINGS, OPEN, PARTS, SHEET, MEDIA_OUT, PICTURES };
 enum { ROOM = 1 << 18, WIDEST = 8192 };
 
@@ -89,6 +89,7 @@ FN(jboolean, call)(JNIEnv* e, jclass c, jint what, jint x, jint y, jint z, jbyte
     case UNLOCKED: return kernel_unlocked(&K, (uint32_t)x);
     case NOW: return kernel_now(&K, (uint64_t)(uint32_t)y << 32 | (uint32_t)x);
     case BATTERY: return kernel_battery(&K, (uint32_t)x, (uint32_t)y);
+    case LEAVING: return kernel_leaving(&K, (uint32_t)x);
     case RANG: return kernel_rang(&K, (char*)data);
     case STRAIN: return kernel_strain(&K, (uint32_t)x, (uint32_t)y, (uint32_t)z);
     case MEDIA_IN: return kernel_media_in(&K, data, n);

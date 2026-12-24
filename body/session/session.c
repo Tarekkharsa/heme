@@ -324,7 +324,7 @@ static void screen_new(struct wl_listener* l, void* data) {
 static void blank(uint64_t now) {
   bool want = blank_after && now - last_input > blank_after && !guest_watching();
   if (want == blanked) return;
-  blanked = want; screen_t* s;
+  blanked = want; screen_t* s; ok(kernel_leaving(&K, want));
   wl_list_for_each(s, &screens, link) {
     struct wlr_output_state state; wlr_output_state_init(&state); wlr_output_state_set_enabled(&state, !want);
     wlr_output_commit_state(s->output, &state); wlr_output_state_finish(&state);

@@ -111,6 +111,7 @@ worked out twice while two devices cannot hear each other. It is shown once.
 - Only questions to a model and deeds follow. Voice-only questions, a page's summary, bringing files and an agent's progress
   stay on their device.
 - An asker that never comes back leaves its row until "forget it" or until the device is put out.
-- Only the page tells the kernel that it leaves (`heme_leaving`); the other bodies rely on 20 seconds without a touch and on
-  the battery.
+- A device that is put away stays in the circle for about a second more, because the others have to ask for what it wrote
+  last. If the network is slower than that, they get it when it is opened again. In a plain terminal nothing says that the
+  person left: there 20 seconds without a key count.
 - A watch has no buttons for a row: "show it", "do it here", "forget it" are said.
