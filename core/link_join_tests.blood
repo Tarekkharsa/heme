@@ -1,0 +1,385 @@
+/// What a person changed on two of their own devices apart comes together, the same on all of them.
+namespace heme
+
+const JOIN_DAY: u64 = 739_000
+
+fn join_med(morning: u64, took_m: str, evening: u64, took_e: str) -> str {
+    "{\n\"items\": [{\"name\":\"Morning pills\",\"at\":480,\"day\":$morning,\"took\":\"$took_m\",\"free\":0},{\"name\":\"Evening pills\",\"at\":1200,\"day\":$evening,\"took\":\"$took_e\",\"free\":0}],\n\"editing\": false\n}\n"
+}
+
+fn join_rec(key: str, num: str, what: str, n: u64) -> WVal { .Rec([WPair { name: key.clone(), value: .Text(what.clone()) }, WPair { name: num.clone(), value: .Num(n.to_i64() * W_ONE) }]) }
+
+fn join_count(n: u64) -> str { "{\n\"count\": $n,\n\"before\": 0,\n\"day\": \"\"\n}\n" }
+
+fn join_list(key: str, items: Vec<WVal>) -> str { share_state_text([WPair { name: key.clone(), value: .List(items.clone()) }]) }
+
+fn join_shop(names: Vec<(str, bool)>) -> str {
+    let items: Vec<WVal> = []
+    for (n, done) in names { items.push(.Rec([WPair { name: "name", value: .Text(n.clone()) }, WPair { name: "done", value: .Bool(done) }])) }
+    share_state_text([WPair { name: "items", value: .List(items) }, WPair { name: "rest", value: .List([]) }])
+}
+
+/// The lines of a list in a widget's values, as (name, done) with done for a tick of any kind.
+fn join_lines(text: str, key: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    let .Some(ps) = share_rec(text) else { return out }
+    let .Some(k) = share_slot(ps, key) else { return out }
+    let .List(xs) = ps[k].value else { return out }
+    for x in xs {
+        let .Rec(f) = x else { continue }
+        let name = ""
+        let done = false
+        for p in f {
+            if p.name == "name" || p.name == "what" || p.name == "who" { if p.value is .Text(s) { name = s.clone() } }
+            if p.name == "done" { if p.value is .Bool(b) { done = b } }
+            if p.name == "day" { if p.value is .Num(n) { done = n > 0 } }
+        }
+        out.push((name, done))
+    }
+    out
+}
+
+fn join_has(lines: Vec<(str, bool)>, name: str, done: bool) -> u64 {
+    let c: u64 = 0
+    for (n, d) in lines { if n == name && d == done { c += 1 } }
+    c
+}
+
+fn join_num(text: str, key: str) -> i64 {
+    let .Some(ps) = share_rec(text) else { return -1 }
+    let .Some(k) = share_slot(ps, key) else { return -1 }
+    if ps[k].value is .Num(n) { n / W_ONE } else { -1 }
+}
+
+test "join: the widget's own source says what is counted and what a line is" {
+    let med = merge_ways(catalogue_source("medicine"))
+    let ch = med.changed("items") ?? []
+    assert ch.contains("day") && ch.contains("took") && ch.contains("free") && !ch.contains("name") && !ch.contains("at")
+    assert merge_ways(catalogue_source("counter")).counted.contains("count")
+    assert !merge_ways(catalogue_source("counter")).counted.contains("before")
+    assert (merge_ways(catalogue_source("shopping")).changed("items") ?? []).contains("done")
+    assert (merge_ways(catalogue_source("habits")).changed("habits") ?? []).contains("days")
+    // Nothing is set in place in these: their lines are known by what names them.
+    assert merge_ways(catalogue_source("reminder")).changed("items") is .None
+    assert merge_ways(catalogue_source("calendar")).changed("items") is .None
+    assert merge_ways("set x[\nset [1].a = 2\nset y[[[.a = 1\n= = +=\nx = x + ").counted.contains("x")
+}
+
+test "join: Medicine, ticked on two devices apart" {
+    let src = catalogue_source("medicine")
+    let base = join_med(0, "", 0, "")
+    // One ticks the morning, the other the evening: both stay ticked.
+    let both = state_merge(.Some(base.clone()), join_med(JOIN_DAY, "8:12", 0, ""), join_med(0, "", JOIN_DAY, "20:01"), src)
+    let lines = join_lines(both, "items")
+    assert lines.len() == 2 && join_has(lines, "Morning pills", true) == 1 && join_has(lines, "Evening pills", true) == 1
+    // The same one ticked on both, a minute apart: it is there once, ticked, with the winner's time.
+    let same = state_merge(.Some(base.clone()), join_med(JOIN_DAY, "8:12", 0, ""), join_med(JOIN_DAY, "8:13", 0, ""), src)
+    assert join_lines(same, "items").len() == 2 && same.contains("8:13") && !same.contains("8:12")
+    // An untick made knowing the tick survives a tick of something else.
+    let ticked = join_med(JOIN_DAY, "8:12", 0, "")
+    let un = state_merge(.Some(ticked.clone()), join_med(0, "8:12", 0, ""), join_med(JOIN_DAY, "8:12", JOIN_DAY, "20:01"), src)
+    assert join_has(join_lines(un, "items"), "Morning pills", false) == 1 && join_has(join_lines(un, "items"), "Evening pills", true) == 1
+    // The same the other way round: the untick is the winner.
+    let un2 = state_merge(.Some(ticked.clone()), join_med(JOIN_DAY, "8:12", JOIN_DAY, "20:01"), join_med(0, "8:12", 0, ""), src)
+    assert join_has(join_lines(un2, "items"), "Morning pills", false) == 1 && join_has(join_lines(un2, "items"), "Evening pills", true) == 1
+    // A medicine taken off the list on one device while the other ticked it stays, ticked.
+    let off = "{\n\"items\": [{\"name\":\"Morning pills\",\"at\":480,\"day\":0,\"took\":\"\",\"free\":0}],\n\"editing\": false\n}\n"
+    let kept = state_merge(.Some(base.clone()), off, join_med(0, "", JOIN_DAY, "20:01"), src)
+    assert join_has(join_lines(kept, "items"), "Evening pills", true) == 1
+    // Two medicines of one name are two lines, told apart by their time.
+    let two = "{\n\"items\": [{\"name\":\"Drops\",\"at\":480,\"day\":0,\"took\":\"\",\"free\":0},{\"name\":\"Drops\",\"at\":870,\"day\":0,\"took\":\"\",\"free\":0}],\n\"editing\": false\n}\n"
+    let a = two.replace("\"at\":480,\"day\":0,\"took\":\"\"", "\"at\":480,\"day\":$JOIN_DAY,\"took\":\"8:00\"")
+    let b = two.replace("\"at\":870,\"day\":0,\"took\":\"\"", "\"at\":870,\"day\":$JOIN_DAY,\"took\":\"14:31\"")
+    let drops = join_lines(state_merge(.Some(two.clone()), a, b, src), "items")
+    assert drops.len() == 2 && join_has(drops, "Drops", true) == 2
+}
+
+test "join: a table of real cases, one for each kind of widget" {
+    // Shopping: each side adds a thing, one ticks one; a thing both added is there once.
+    let shop = catalogue_source("shopping")
+    let base = join_shop([("bread", false)])
+    let got = join_lines(state_merge(.Some(base.clone()), join_shop([("bread", false), ("eggs", false), ("milk", false)]), join_shop([("bread", true), ("milk", false), ("tea", false)]), shop), "items")
+    assert got.len() == 4 && join_has(got, "bread", true) == 1 && join_has(got, "eggs", false) == 1 && join_has(got, "milk", false) == 1 && join_has(got, "tea", false) == 1
+    // The basket emptied on one, while on the other something in it was found not bought after all.
+    let full = join_shop([("bread", true), ("eggs", true)])
+    let got2 = join_lines(state_merge(.Some(full.clone()), join_shop([]), join_shop([("bread", true), ("eggs", false)]), shop), "items")
+    assert got2.len() == 1 && join_has(got2, "eggs", false) == 1
+
+    // Habits: the same habit done today on both is one day; another one on each side, both.
+    let hab = catalogue_source("habits")
+    let h0 = "{\n\"habits\": [{\"name\":\"Move\",\"last\":0,\"days\":[]},{\"name\":\"Read\",\"last\":0,\"days\":[]}]\n}\n"
+    let h1 = h0.replace("{\"name\":\"Move\",\"last\":0,\"days\":[]}", "{\"name\":\"Move\",\"last\":$JOIN_DAY,\"days\":[$JOIN_DAY]}")
+    let h2 = h1.replace("{\"name\":\"Read\",\"last\":0,\"days\":[]}", "{\"name\":\"Read\",\"last\":$JOIN_DAY,\"days\":[$JOIN_DAY]}")
+    let hm = state_merge(.Some(h0.clone()), h1, h2, hab)
+    assert hm == h2
+    let h3 = h0.replace("{\"name\":\"Read\",\"last\":0,\"days\":[]}", "{\"name\":\"Read\",\"last\":$JOIN_DAY,\"days\":[$JOIN_DAY]}")
+    assert state_merge(.Some(h0.clone()), h1, h3, hab).replace(" ", "") == h2.replace(" ", "")
+
+    // Reminders: one added on each side, one tossed on one side.
+    let rem = catalogue_source("reminder")
+    let r0 = join_list("items", [join_rec("what", "at", "call mum", 100), join_rec("what", "at", "bins", 200)])
+    let rl = join_list("items", [join_rec("what", "at", "call mum", 100), join_rec("what", "at", "bins", 200), join_rec("what", "at", "dentist", 300)])
+    let rh = join_list("items", [join_rec("what", "at", "bins", 200), join_rec("what", "at", "tea", 400)])
+    let rm = join_lines(state_merge(.Some(r0.clone()), rl, rh, rem), "items")
+    assert rm.len() == 3 && join_has(rm, "bins", false) == 1 && join_has(rm, "tea", false) == 1 && join_has(rm, "dentist", false) == 1
+
+    // Appointments: both move the same one to another day, which drops it and adds it again: it is there once.
+    let cal = catalogue_source("calendar")
+    let c0 = join_list("items", [join_rec("what", "day", "dentist", 10), join_rec("what", "day", "school", 11)])
+    let cm = state_merge(.Some(c0.clone()), join_list("items", [join_rec("what", "day", "school", 11), join_rec("what", "day", "dentist", 12)]), join_list("items", [join_rec("what", "day", "school", 11), join_rec("what", "day", "dentist", 13)]), cal)
+    let cl = join_lines(cm, "items")
+    assert cl.len() == 2 && join_has(cl, "dentist", true) == 1 && cm.contains("13")
+    let cn = join_lines(state_merge(.Some(c0.clone()), join_list("items", [join_rec("what", "day", "dentist", 10), join_rec("what", "day", "school", 11), join_rec("what", "day", "swim", 14)]), join_list("items", [join_rec("what", "day", "dentist", 10), join_rec("what", "day", "school", 11), join_rec("what", "day", "party", 15)]), cal), "items")
+    assert cn.len() == 4
+
+    // Scores: what each device counted is added up; a reset knowing the count stays a reset, plus what came after.
+    let ctr = catalogue_source("counter")
+    assert join_num(state_merge(.Some(join_count(5)), join_count(7), join_count(6), ctr), "count") == 8
+    // Two that are the very same text are one change: a circle can't tell them apart.
+    assert join_num(state_merge(.Some(join_count(5)), join_count(6), join_count(6), ctr), "count") == 6
+    assert join_num(state_merge(.Some(join_count(5)), join_count(8), join_count(6), ctr), "count") == 9
+    assert join_num(state_merge(.Some(join_count(5)), join_count(0), join_count(6), ctr), "count") == 1
+    // Without the source, of two changes of one number the winner's counts.
+    assert join_num(state_merge(.Some(join_count(5)), join_count(8), join_count(6), ""), "count") == 6
+
+    // Who owes: payments added apart are all there, and the people too.
+    let costs = catalogue_source("shared-costs")
+    let w0 = share_state_text([WPair { name: "people", value: .List([.Text("Anna")]) }, WPair { name: "paid", value: .List([join_rec("who", "cost", "Anna", 12)]) }])
+    let wl = share_state_text([WPair { name: "people", value: .List([.Text("Anna"), .Text("Ben")]) }, WPair { name: "paid", value: .List([join_rec("who", "cost", "Anna", 12), join_rec("who", "cost", "Ben", 5)]) }])
+    let wh = share_state_text([WPair { name: "people", value: .List([.Text("Anna")]) }, WPair { name: "paid", value: .List([join_rec("who", "cost", "Anna", 12), join_rec("who", "cost", "Anna", 30)]) }])
+    let wm = state_merge(.Some(w0.clone()), wl, wh, costs)
+    assert join_lines(wm, "paid").len() == 3 && wm.contains("Ben") && wm.contains("30")
+
+    // Without a base nothing is taken away, and what is not a widget's values is left to the winner.
+    let add = join_lines(state_merge(.None, join_shop([("eggs", false)]), join_shop([("milk", false)]), shop), "items")
+    assert add.len() == 2
+    assert state_merge(.Some("a"), "b", "c", "") == "c"
+    assert state_merge(.None, "{\"x\": 1}", "{\"x\": 1}", "") == "{\"x\": 1}"
+    // The same values in other words are the winner's own text.
+    assert state_merge(.Some(join_shop([])), join_shop([]).replace("\n", " "), join_shop([("a", false)]), shop) == join_shop([("a", false)])
+}
+
+// Through the circle
+
+fn Net.state(n: Net, i: u64, path: str) -> str {
+    if file_at(n.nodes[i].store.files, path) is .Some(f) { f.text.clone() } else { "" }
+}
+
+test "join: Morning pills ticked on a phone offline and on the tablet, both come together" {
+    for seed in 0u64..6 {
+        let n = net(seed)
+        n.add("phone")
+        n.add("tablet")
+        n.write(0, "widgets/medicine", catalogue_source("medicine"))
+        n.write(0, "state/medicine", join_med(0, "", 0, ""))
+        n.run(3000)
+        assert n.agree()
+        n.wire(0, false)
+        n.run(4000)
+        if seed % 2 == 0 {
+            n.write(0, "state/medicine", join_med(JOIN_DAY, "8:12", 0, ""))
+            n.write(1, "state/medicine", join_med(0, "", JOIN_DAY, "20:01"))
+        } else {
+            // The very same one, a minute apart.
+            n.write(1, "state/medicine", join_med(JOIN_DAY, "8:13", 0, ""))
+            n.write(0, "state/medicine", join_med(JOIN_DAY, "8:12", 0, ""))
+        }
+        n.run(1000)
+        if seed >= 4 { n.quit(1) }
+        n.run(2000)
+        n.wire(0, true)
+        n.run(12_000)
+        assert n.agree()
+        let lines = join_lines(n.state(0, "state/medicine"), "items")
+        assert lines.len() == 2 && join_has(lines, "Morning pills", true) == 1
+        if seed % 2 == 0 { assert join_has(lines, "Evening pills", true) == 1 }
+        // Nobody hears of a clash, and nothing is kept beside it.
+        assert n.clashes(0) + n.clashes(1) == 0 && n.nodes[0].store.files.len() == 2
+        // Quiet afterwards: the ledgers stay as they are.
+        let a = n.nodes[0].store.log.len()
+        let b = n.nodes[1].store.log.len()
+        n.run(30_000)
+        assert n.nodes[0].store.log.len() == a && n.nodes[1].store.log.len() == b
+    }
+}
+
+/// One device does something to the shopping list: adds a thing nobody had, or ticks one. Nothing is ever unticked
+/// or taken away here, so at the end every line and every tick must be there.
+fn Net.shop(mut n: Net, i: u64, mut made: u64, mut ticked: Vec<str>) {
+    let lines = join_lines(n.state(i, "state/shopping"), "items")
+    if lines.len() > 0 && n.dice.roll(3) == 0 {
+        let name = lines[n.dice.roll(lines.len())].0.clone()
+        if !ticked.contains(name) { ticked.push(name.clone()) }
+        let next: Vec<(str, bool)> = []
+        for (x, d) in lines { next.push((x.clone(), d || x == name)) }
+        n.write(i, "state/shopping", join_shop(next))
+        return
+    }
+    made += 1
+    lines.push(("thing $made", false))
+    n.write(i, "state/shopping", join_shop(lines))
+}
+
+test "join: any edits by two or three devices, over a hub that loses, repeats and shuffles: nothing lost" {
+    for seed in 0u64..60 {
+        let n = net(seed + 500)
+        for name in ["desk", "phone", "tablet", "watch"][..2 + seed % 3] { n.add(name) }
+        n.write(0, "widgets/shopping", catalogue_source("shopping"))
+        n.write(0, "state/shopping", join_shop([("bread", false)]))
+        n.run(3000)
+        n.drop = [0u64, 10, 30][seed % 3]
+        n.twice = [0u64, 20][seed % 2]
+        n.mix = [0u64, 30, 60][seed / 2 % 3]
+        n.again = [0u64, 10][seed / 3 % 2]
+        let made: u64 = 0
+        let ticked: Vec<str> = []
+        for _ in 0u64..20 {
+            let i = n.dice.roll(n.nodes.len())
+            match n.dice.roll(10) {
+                0 => n.wire(i, false)
+                1 | 2 => n.wire(i, true)
+                3 => n.quit(i)
+                _ => n.shop(i, mut made, mut ticked)
+            }
+            n.run(250 * (1 + n.dice.roll(16)))
+        }
+        n.drop = 0
+        let same = n.settle_down()
+        if !same { let _ = dbg(seed) }
+        assert same
+        let lines = join_lines(n.state(0, "state/shopping"), "items")
+        assert join_has(lines, "bread", false) + join_has(lines, "bread", true) == 1
+        for k in 1..made + 1 { assert join_has(lines, "thing $k", false) + join_has(lines, "thing $k", true) == 1 }
+        for t in ticked { assert join_has(lines, t, true) == 1 }
+        assert lines.len() == made + 1
+        let sizes: Vec<u64> = []
+        for v in n.nodes { sizes.push(v.store.log.len()) }
+        n.run(60_000)
+        for i in 0..n.nodes.len() { assert n.nodes[i].store.log.len() == sizes[i] }
+    }
+}
+
+test "join: what both grew from is found at the end of a year of use" {
+    let n = net(9)
+    n.add("phone")
+    n.add("tablet")
+    n.write(0, "widgets/medicine", catalogue_source("medicine"))
+    n.write(0, "state/medicine", join_med(0, "", 0, ""))
+    n.run(3000)
+    // A year of other changes on both, then medicine ticked on both apart.
+    for d in 0u64..365 {
+        n.wall += 86_400_000
+        n.write(d % 2, "notes/day.txt", "day $d")
+        n.write(d % 2, "state/medicine", join_med(JOIN_DAY + d, "8:00", JOIN_DAY + d, "20:00"))
+        if d % 30 == 0 { n.run(1000) }
+    }
+    n.run(5000)
+    assert n.agree()
+    n.wire(1, false)
+    n.run(4000)
+    n.write(0, "state/medicine", join_med(JOIN_DAY + 400, "8:05", JOIN_DAY + 364, "20:00"))
+    n.write(1, "state/medicine", join_med(JOIN_DAY + 364, "8:00", JOIN_DAY + 400, "20:07"))
+    n.wire(1, true)
+    n.run(12_000)
+    assert n.agree()
+    let text = n.state(0, "state/medicine")
+    assert text.contains("8:05") && text.contains("20:07")
+    // What is remembered for it stays small.
+    for v in n.nodes {
+        let held: Vec<LinkHeld> = (try v.link.files.held.get("state/medicine")).ok() ?? []
+        assert held.len() <= LINK_HELD
+    }
+}
+
+test "join: what is remembered for merging survives a restart, and a damaged save forgets only that" {
+    let f = LinkFiles.new()
+    f.set("state/x", LinkVersion { dot: LinkDot { dev: 7, count: 3 }, hash: NO_KEY, gone: false, foreign: false, size: 4, by: "a", known: [LinkDot { dev: 7, count: 3 }] })
+    f.hold("state/x", LinkVersion { dot: LinkDot { dev: 8, count: 4 }, hash: NO_KEY, gone: false, foreign: false, size: 4, by: "b", known: [LinkDot { dev: 8, count: 4 }] }, "text")
+    let b = std.bytes.Bytes.new()
+    f.put_held(mut b)
+    let g = LinkFiles.new()
+    let r = std.bytes.Reader.new(b.view_of())
+    assert g.get_held(mut r) is .Some(_)
+    let list = (try g.held.get("state/x")).ok() ?? []
+    assert list.len() == 2 && list[1].text == "text"
+    let bad = b.view_of().to_vec()
+    bad[4] = 200
+    let r2 = std.bytes.Reader.new(bad)
+    assert g.get_held(mut r2) is .None
+}
+
+test "join: ticks and unticks, restarts and losses on three or four devices: all end the same, and then stay quiet" {
+    for seed in 0u64..60 {
+        let n = net(seed + 900)
+        for name in ["desk", "phone", "tablet", "watch"][..3 + seed % 2] { n.add(name) }
+        n.write(0, "widgets/medicine", catalogue_source("medicine"))
+        n.write(0, "state/medicine", join_med(0, "", 0, ""))
+        n.run(3000)
+        n.drop = [0u64, 20][seed % 2]
+        n.twice = [0u64, 30][seed / 2 % 2]
+        n.mix = [0u64, 50][seed / 4 % 2]
+        n.again = [0u64, 20][seed / 8 % 2]
+        for step in 0u64..24 {
+            let i = n.dice.roll(n.nodes.len())
+            match n.dice.roll(8) {
+                0 => n.wire(i, false)
+                1 => n.wire(i, true)
+                2 => n.quit(i)
+                _ => {
+                    let lines = join_lines(n.state(i, "state/medicine"), "items")
+                    let m = join_has(lines, "Morning pills", true) > 0
+                    let e = join_has(lines, "Evening pills", true) > 0
+                    if n.dice.roll(2) == 0 { m = !m } else { e = !e }
+                    n.write(i, "state/medicine", join_med(if m { JOIN_DAY } else { 0 }, if m { "8:$step" } else { "" }, if e { JOIN_DAY } else { 0 }, if e { "20:$step" } else { "" }))
+                }
+            }
+            n.run(250 * (1 + n.dice.roll(12)))
+        }
+        n.drop = 0
+        let same = n.settle_down()
+        if !same { let _ = dbg(seed) }
+        assert same
+        assert join_lines(n.state(0, "state/medicine"), "items").len() == 2
+        let sizes: Vec<u64> = []
+        for v in n.nodes { sizes.push(v.store.log.len()) }
+        n.run(60_000)
+        for i in 0..n.nodes.len() { assert n.nodes[i].store.log.len() == sizes[i] }
+    }
+}
+
+test "join: a text written on two devices apart keeps both, as two texts, and is told once" {
+    let n = net(4)
+    n.add("phone")
+    n.add("tablet")
+    n.write(0, "notes/trip.txt", "Trip\nbread")
+    n.run(3000)
+    n.wire(0, false)
+    n.run(4000)
+    n.write(0, "notes/trip.txt", "Trip\nbread\nmaps")
+    n.write(1, "notes/trip.txt", "Trip\nbread\nsun cream")
+    n.run(1000)
+    n.wire(0, true)
+    n.run(12_000)
+    assert n.agree()
+    let copies: u64 = 0
+    for f in n.nodes[0].store.files {
+        if f.path.contains(".from-") {
+            copies += 1
+            assert paper_is_text(f.path)
+        }
+    }
+    assert copies == 1
+    assert n.clashes(0) + n.clashes(1) == 1
+    n.quit(0)
+    n.quit(1)
+    n.run(20_000)
+    assert n.clashes(0) + n.clashes(1) == 1
+}
+
+test "join: the person hears of a kept text in plain words" {
+    let d = jd_desk()
+    d.store.record(d.time(), "you", .Write, "notes/trip.txt", .Some(File { path: "notes/trip.txt", text: "Our trip\nbread", foreign: false }), "")
+    let said = d.clash_words("notes/trip.txt", "notes/trip.from-phone.txt")
+    assert said.contains("Our trip") && said.contains("phone") && !said.contains("notes/") && !said.contains(".txt")
+    assert !d.clash_words("notes/trip.txt", "").contains("notes/")
+}

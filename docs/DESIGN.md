@@ -64,7 +64,8 @@ theme are files, so they follow you without a feature each.
 - **Move, don't mirror.** Moving a widget to another device moves the program and its state. It then runs there.
 - **Lend.** A device without a network or a model uses another's. The lender checks the request itself.
 - **Steer.** One keyboard drives any device in the circle.
-- **Drift and mend.** Devices work alone and merge when they meet. When two changed the same file, both versions are kept.
+- **Drift and mend.** Devices work alone and merge when they meet. When two changed the same file, both versions are kept; what a widget
+  keeps is put together line by line (`docs/CIRCLE.md`).
 
 **One thing for another person.** "Share my shopping list with Anna" gives a link to that one widget and what it holds. Anna's devices are a circle of
 their own and stay one: the shared thing is a small circle beside both, with its own key, its own room at the hub and four files, and no way to ask,

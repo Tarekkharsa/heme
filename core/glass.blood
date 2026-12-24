@@ -611,7 +611,8 @@ pub fn Desk.sync(mut d: Desk) {
     for i in 0..live.len() {
         live[i].fresh = false
         if file_at(d.store.files, "state/${live[i].name}") is .Some(f) {
-            if f.text != live[i].kept {
+            // Not while it is being used: then they show a moment later.
+            if f.text != live[i].kept && !state_waits(live[i], d.now, d.store) {
                 live[i].w.set_state(f.text)
                 live[i].kept = f.text.clone()
                 live[i].dirty = false
@@ -1799,7 +1800,7 @@ pub fn Desk.link_event(mut d: Desk, move e: LinkEvent) {
         }
         .Clash { path, kept } => {
             d.log_note(.Warn, "circle", "clash", [])
-            d.say(if kept == "" { "Two devices changed $path. The other version is only in the history." } else { "Two devices changed $path. The other version is $kept" })
+            d.say(d.clash_words(path, kept))
         }
     }
 }
@@ -1886,11 +1887,15 @@ fn Desk.holds_outside(d: Desk, name: str) -> bool {
 fn Desk.save_state(mut d: Desk, i: u64) {
     d.glass.live[i].dirty = false
     d.glass.live[i].kept_at = d.now
-    let text = d.glass.live[i].w.state()
-    if text == d.glass.live[i].kept || text.len() > 65536 { return }
+    let own = d.glass.live[i].w.state()
+    if own == d.glass.live[i].kept || own.len() > 65536 { return }
+    // What was written meanwhile from elsewhere is put together with this, not written over (join_desk.blood).
+    let text = d.state_joined(i, own)
+    if text != own { d.glass.live[i].w.set_state(text) }
     let name = d.glass.live[i].name.clone()
     let foreign = tainted(d.glass.live[i].w, d.glass.plugins, d.store.files) || d.holds_outside(name)
     d.glass.live[i].kept = text.clone()
+    if file_at(d.store.files, "state/$name") is .Some(f) { if f.text == text { return } }
     d.store.record(d.time(), name, .Write, "state/$name", .Some(File { path: "state/$name", text: move text, foreign }), d.glass.noting)
 }
 
@@ -1963,6 +1968,7 @@ fn Desk.glass_tick(mut d: Desk) {
         if d.live_at(name) is .Some(j) { d.log_health(name, d.glass.live[j].w.fault) }
         if d.live_at(name) is .Some(j) {
             if (d.glass.live[j].dirty || d.glass.live[j].later.len() > 0) && d.now >= d.glass.live[j].kept_at + STATE_EVERY { d.flush_live(j) }
+            d.state_catch_up(j)
         }
     }
     let taken = std.mem.replace(mut d.glass.draft, .None)
