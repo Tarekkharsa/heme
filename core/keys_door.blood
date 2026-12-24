@@ -113,7 +113,10 @@ fn Link.keys_ask(mut l: Link) {
     said.push_bytes(l.keys.once_open)
     if l.keys.way == 2 && !l.keys.wait {
         // No person is asked about a device of the list, so there are no digits. The answer has to say this number back.
-        l.keys.asking = KeyAsking { said: said.into_vec(), blind: NO_KEY, commit: NO_KEY, nonce: NO_KEY, got: true, bind: l.draw(), at: now, since: now, member: true, again: false }
+        // Its first byte says that the person here asked to be brought to where the others are, also back.
+        let blind = NO_KEY
+        blind[0] = l.keys.mend
+        l.keys.asking = KeyAsking { said: said.into_vec(), blind, commit: NO_KEY, nonce: NO_KEY, got: true, bind: l.draw(), at: now, since: now, member: true, again: false, mend: l.keys.mend }
         l.keys_reveal()
         return
     }
@@ -123,7 +126,7 @@ fn Link.keys_ask(mut l: Link) {
         let blind = l.draw()
         let had = l.keys.asking.got
         let commit = keys_commit(blind, said.view_of())
-        l.keys.asking = KeyAsking { said: said.into_vec(), blind, commit, nonce: NO_KEY, got: false, bind: NO_KEY, at: now, since: now, member: false, again: false }
+        l.keys.asking = KeyAsking { said: said.into_vec(), blind, commit, nonce: NO_KEY, got: false, bind: NO_KEY, at: now, since: now, member: false, again: false, mend: 0 }
         if had { l.edition += 1 }
     }
     l.keys.asking.at = now
@@ -138,6 +141,7 @@ pub fn Link.keys_again(mut l: Link) {
     if !l.waiting() { return }
     l.keys.asking = KeyAsking.none()
     l.keys.ask_at = 0
+    l.keys.asks = false
     l.keys.again += 1
     l.edition += 1
     if l.keys.way == 1 { l.keys_ask() }
@@ -195,7 +199,7 @@ fn Link.keys_speaks(l: Link) -> bool {
 
 /// Remembers the number given for a promise. When there is no room, the oldest that never said who it is goes
 /// first: whoever only announces can't push out one that a person may be looking at.
-fn Link.keys_pend(mut l: Link, commit: [u8; 32], nonce: [u8; 32]) {
+fn Link.keys_pend(mut l: Link, commit: [u8; 32], nonce: [u8; 32], by: u64) {
     if l.keys.pending.len() >= KEYS_PENDING {
         let at: u64 = 0
         for i in 0..l.keys.pending.len() { if !l.keys.pending[i].shown {
@@ -204,7 +208,7 @@ fn Link.keys_pend(mut l: Link, commit: [u8; 32], nonce: [u8; 32]) {
         } }
         let _ = (try l.keys.pending.remove(at)).ok()
     }
-    l.keys.pending.push(KeyPending { commit, nonce, at: l.now, told: l.now, shown: false })
+    l.keys.pending.push(KeyPending { commit, nonce, at: l.now, told: l.now, shown: false, born: l.now, by })
 }
 
 /// Tells the device at the door the number for its promise, signed by the door when the circle has one.
@@ -226,7 +230,8 @@ fn Link.keys_tell_nonce(mut l: Link, commit: [u8; 32], nonce: [u8; 32]) {
 
 /// A device outside says that it will ask. The one device that answers for the circle gives it a number: one
 /// for each promise, the same again when it asks again, and only so many in a while. Each number is one try at
-/// showing digits somebody else shows, so there must not be many.
+/// showing digits somebody else shows, so there must not be many: a dozen at once for a family that adds its
+/// devices, one more a minute, and once thirty-two led to nothing the person is told and there are four an hour.
 fn Link.keys_knocked(mut l: Link, plain: [u8]) {
     if l.keys.way != 2 || l.keys.wait || plain.len() != 32 { return }
     let commit = keys_32(plain)
@@ -245,10 +250,16 @@ fn Link.keys_knocked(mut l: Link, plain: [u8]) {
     }
     if had || !speaks || l.keys.nonces == 0 { return }
     l.keys.nonces -= 1
+    l.keys.odd += 1
+    if l.keys.odd >= KEYS_ODD && (l.keys.odd_told == 0 || now >= l.keys.odd_told + 3_600_000) {
+        l.keys.odd_told = now
+        l.keys.news.push(.Knocking)
+        l.edition += 1
+    }
     let nonce = l.draw()
-    l.keys_pend(commit, nonce)
+    l.keys_pend(commit, nonce, 0)
     l.keys_tell_nonce(commit, nonce)
-    // The other devices inside show the same digits, so they are told the number too, as a word of the circle.
+    // The other devices inside are told, as a word of the circle: they say where the yes is to be given.
     let b = std.bytes.Bytes.new()
     b.push_byte(KEY_DOOR)
     b.push_bytes(commit)
@@ -263,7 +274,8 @@ fn Link.keys_hear_door(mut l: Link, m: u64, rest: [u8]) {
     let nonce = keys_32(rest[32..])
     // Two devices that each thought they answer for the circle may both have given one. Both are remembered.
     for p in l.keys.pending { if std.bytes.eq(p.commit, commit) && std.bytes.eq(p.nonce, nonce) { return } }
-    l.keys_pend(commit, nonce)
+    let by = l.mates[m].dev
+    l.keys_pend(commit, nonce, by)
 }
 
 /// The circle's number for this device's promise. The first one counts. In a circle whose invitation names its
@@ -290,6 +302,8 @@ fn Link.keys_nonce(mut l: Link, plain: [u8]) {
     }
     l.keys.asking.nonce = nonce
     l.keys.asking.got = true
+    // The digits stand from now.
+    l.keys.asking.since = l.now
     l.keys.asking.bind = keys_bind(l.keys.asking.blind, commit, nonce)
     l.edition += 1
     l.keys_reveal()
@@ -317,9 +331,11 @@ fn Link.keys_asked(mut l: Link, plain: [u8]) {
         let mine = l.keys.list
         let none = std.bytes.eq(has, NO_KEY)
         let same = std.bytes.eq(has, mine.id)
-        // Told when it holds nothing, an earlier list, an earlier step, or the lower of two foundings.
+        // Told when it holds nothing, an earlier list, an earlier step, or the lower of two foundings. And when it
+        // is ahead and its person said to bring it back to the others.
+        let back = same && step > l.keys.step && blind[0] == 1
         let behind = none || n < mine.n || same && step < l.keys.step || !same && n == 0 && mine.n == 0 && link_less_bytes(has, mine.id)
-        if !behind { return }
+        if !behind && !back { return }
         for w in l.keys.welcomed { if std.bytes.eq(w.0, line.sign) { return } }
         l.keys.welcomed.push((line.sign, now + 3000))
         l.keys_welcome(known.sign, known.open, once, known.seals, bind)
@@ -336,14 +352,34 @@ fn Link.keys_asked(mut l: Link, plain: [u8]) {
         for p in mut l.keys.pending { if std.bytes.eq(p.commit, commit) { p.at = now } }
         return
     } }
+    // Digits are shown, and a yes is taken, only for a number this device gave: of that one it knows that nobody
+    // picked it to make the digits come out. For a number of another device it says where the yes belongs.
     let fits = false
+    let born = now
+    let by: u64 = 0
     for p in mut l.keys.pending { if std.bytes.eq(p.commit, commit) && std.bytes.eq(keys_bind(blind, commit, p.nonce), bind) {
         p.shown = true
         p.at = now
-        fits = true
+        if p.by == 0 {
+            fits = true
+            born = p.born
+        }
+        else { by = p.by }
     } }
-    if !fits { return }
-    let knock = KeyKnock { dev: line.dev, name: line.name.clone(), sign: line.sign, open: line.open, once, seals: line.seals, more: line.more.clone(), at: now, commit, bind }
+    if !fits {
+        if by == 0 { return }
+        let name: str = line.name.clone()
+        for o in mut l.keys.others { if std.bytes.eq(o.sign, line.sign) {
+            o.at = now
+            return
+        } }
+        if l.keys.others.len() < KEYS_KNOCKS {
+            l.keys.others.push(KeyElse { sign: line.sign, name, by, at: now })
+            l.edition += 1
+        }
+        return
+    }
+    let knock = KeyKnock { dev: line.dev, name: line.name.clone(), sign: line.sign, open: line.open, once, seals: line.seals, more: line.more.clone(), at: now, commit, bind, born, used: 1 }
     // Two that show the same digits can't be told apart by a person. Both are sent away, and get other numbers
     // when they ask again: the numbers they had are forgotten here.
     let digits = keys_digits(l.secret, line.sign, bind)
@@ -358,7 +394,8 @@ fn Link.keys_asked(mut l: Link, plain: [u8]) {
     }
     for i in 0..l.keys.knocks.len() {
         if std.bytes.eq(l.keys.knocks[i].sign, line.sign) {
-            // It asks again, perhaps after a restart: the newer session is the one to answer.
+            // It asks again, perhaps after a restart or with new digits: the newer asking is the one to answer.
+            knock.used = l.keys.knocks[i].used + 1
             l.keys.knocks[i] = move knock
             l.edition += 1
             return
@@ -460,10 +497,36 @@ fn Link.keys_welcomed(mut l: Link, plain: [u8]) {
         let .Some(known) = have.find(from_) else { return }
         if !std.bytes.eq(known.open, open) { return }
         if std.bytes.eq(have.id, id) {
-            // The same list, further along: every step is checked, and the lines join the ones that are here.
-            if gift.step < l.keys.step || gift.step > KEYS_STEP_MOST || gift.step - l.keys.step > KEYS_FAR || !std.bytes.eq(gift.door, l.keys.door) { return }
+            if gift.step > KEYS_STEP_MOST || !std.bytes.eq(gift.door, l.keys.door) { return }
+            let mend = l.keys.mend != 0 && l.keys.asking.mend != 0
+            if gift.step < l.keys.step {
+                // Behind this one. Only when the person here said so does it go back, and when the way from there
+                // to here is short enough, only when every step of it leads to this device's own secret. A longer
+                // way is one no honest circle has gone: then a device of the list is taken at its word.
+                if !mend { return }
+                let gap = l.keys.step - gift.step
+                if gap <= KEYS_MEND {
+                    let group = gift.group
+                    for _ in 0..gap { group = keys_step_on(group) }
+                    if !std.crypto.ct_eq(group, l.keys.group) { return }
+                }
+                l.keys.asking = KeyAsking.none()
+                let _ = l.keys.list.merge(gift.list)
+                l.keys.tell = true
+                l.keys_follow(gift.step, gift.group, 0)
+                l.keys.stepped = l.keys.wall
+                l.keys_calm()
+                l.keys.own_at = l.keys.wall
+                if l.up { l.say_hello() }
+                l.keys.news.push(.Mended)
+                return
+            }
+            // The same list, further along: as far as this device's own days allow, as with a frame, and further
+            // only when the person here said so. Every step is checked, and the lines join the ones that are here.
+            let gap = gift.step - l.keys.step
+            if gap > (if mend { KEYS_MEND } else { l.keys_credit() }) { return }
             let group = l.keys.group
-            for _ in l.keys.step..gift.step { group = keys_step_on(group) }
+            for _ in 0..gap { group = keys_step_on(group) }
             if !std.crypto.ct_eq(group, gift.group) { return }
             l.keys.asking = KeyAsking.none()
             l.keys.strange = 0
@@ -471,11 +534,16 @@ fn Link.keys_welcomed(mut l: Link, plain: [u8]) {
                 l.edition += 1
                 l.keys.tell = true
             }
-            if gift.step > l.keys.step {
-                l.keys_follow(gift.step, group, 0)
-                l.keys.stepped = l.keys.wall
+            if gap > 0 {
+                let far = gap > l.keys_credit()
+                l.keys_follow(gift.step, group, gap.to_u64())
+                if far {
+                    l.keys.stepped = l.keys.wall
+                    l.keys_calm()
+                    l.keys.own_at = l.keys.wall
+                }
                 if l.up { l.say_hello() }
-                l.keys.news.push(.In)
+                l.keys.news.push(if far { .Mended } else { .In })
             }
             return
         }
@@ -516,6 +584,30 @@ pub fn Link.knocks(l: Link) -> Vec<Knock> {
     out
 }
 
+/// The name of the device that answers at the door, and so asks its person, when that is not this one.
+pub fn Link.door_on(l: Link) -> str {
+    let at = l.dev
+    let name = ""
+    for m in l.mates { if m.here && m.dev < at {
+        at = m.dev
+        name = l.keys_name_of(m.dev)
+    } }
+    name
+}
+
+/// Devices at the door that another device of the circle answers for: their names, and where the yes belongs.
+pub fn Link.elsewhere(l: Link) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if l.keys.way != 2 || l.keys.wait { return out }
+    for o in l.keys.others {
+        if l.keys.list.find(o.sign) is .Some(_) { continue }
+        let shown = false
+        for k in l.keys.knocks { if std.bytes.eq(k.sign, o.sign) { shown = true } }
+        if !shown { out.push((o.name.clone(), l.keys_name_of(o.by))) }
+    }
+    out
+}
+
 /// A person looks at the question about this device: it stays, whoever else comes to the door meanwhile.
 pub fn Link.hold(mut l: Link, key: [u8; 32]) { l.keys.held = key }
 
@@ -532,6 +624,8 @@ pub fn Link.let_in(mut l: Link, key: [u8; 32]) -> bool {
     while dev == l.dev || l.keys.list.of(dev) is .Some(_) { dev = l.draw_dev() }
     let line = KeyLine { dev, name: k.name.clone(), sign: k.sign, open: k.open, seals: k.seals, more: k.more.clone(), by: 0, sig: NO_SIG }
     if !l.keys.list.let_in(move line, l.dev, l.keys.sign) { return false }
+    // The numbers this one used led to a yes: they don't count as knocking.
+    l.keys.odd = less(l.keys.odd, k.used)
     l.edition += 1
     l.keys.tell = true
     l.keys.told_at = 0

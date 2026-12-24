@@ -1,0 +1,125 @@
+/// A second review of the circle's keys, after the door got a promise and a number (docs/KEYS.md). Each test
+/// fails today and passes once what it shows is closed. Helpers are those of keys_door_tests.blood.
+namespace heme
+
+// 1. A device gone bad splits the circle for good.
+//
+// A welcome moves a device of the list on by up to KEYS_FAR steps, and a device that is behind asks again every
+// ten seconds when it sees a frame from far ahead. So a member gone bad answers twice and the phone is 40,000
+// steps ahead of the desk and the tablet. The phone hears nobody (their steps are behind its own), so it answers
+// their asks itself, but 40,000 is more than any device takes from a welcome. From then on the phone and the
+// others never read each other again: each shows the other as away, files stop going across, and nobody is told
+// why. docs/KEYS.md says such a member "opens nothing" with the step; it can still cut the circle in two.
+test "keys again: a device gone bad puts the phone forty thousand steps ahead, and the others never reach it again" {
+    let n = trio(95)
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    assert n.text(1, "notes/p") == "zebra" && n.text(2, "notes/p") == "zebra"
+    let real = n.nodes[1].link.keys.list.clone_of()
+    let g = n.nodes[2].link.keys.group
+    let step = n.nodes[2].link.keys.step
+    // The tablet sends the phone a frame from far ahead, the phone asks, the tablet answers. Twice.
+    for turn in 0u32..2 {
+        n.nodes[1].link.keys_ask()
+        for _ in 0u32..KEYS_FAR { g = keys_step_on(g) }
+        n.bad_welcome(2, 1, g, step + (turn + 1) * KEYS_FAR, real.clone_of(), turn.to_u64())
+    }
+    // This line was `== step + 2 * KEYS_FAR`: it asked that the phone takes both answers. The fix is that it takes
+    // neither, because no day went by on its own clock. keys_far_tests.blood puts a phone forty thousand steps
+    // ahead by its saved file instead, and shows that this is said on both sides and that one yes ends it.
+    assert n.nodes[1].link.keys.step == step
+    n.write(0, "notes/q", "from the desk")
+    n.write(1, "notes/r", "from the phone")
+    n.run(120_000)
+    n.wall += KEYS_STEP_EVERY
+    n.run(60_000)
+    // Fails today: neither file ever arrives, a day later too.
+    assert n.text(1, "notes/q") == "from the desk" && n.text(0, "notes/r") == "from the phone"
+}
+
+// 2. The six digits can be guessed over a whole day, not only in the minute a person needs.
+//
+// The phone that waits keeps one promise and so the same digits for as long as it waits: an hour, a night. A
+// hub that drops what the phone says keeps it waiting (the person sees "say yes on your other device" and no
+// question on the desk). Meanwhile somebody with the invitation asks the desk for a number with a new promise
+// every four seconds: 21,600 a day for each device that answers, each one a try at one in a million, and only
+// a try that fits is ever shown. That is about 2% a day with one device inside, and a hub that keeps the
+// devices inside from hearing each other makes each of them answer (4 devices: about 8%). The phone's own card,
+// which would make the two "twins", is the frame the hub drops. Nothing tells a person that a stranger keeps
+// knocking. Two tests: the phone's digits never change, and the numbers never run out and nobody is told.
+test "keys again: a phone whose asking goes unanswered shows the same digits an hour later" {
+    let n = net(96)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    n.add("phone")
+    n.run(3000)
+    let digits = n.nodes[1].link.digits()
+    assert digits.len() == 7 && n.nodes[0].link.knocks().len() == 1
+    // From here the desk hears nothing of the phone, as when the hub drops it.
+    n.wire(0, false)
+    n.run(3_600_000)
+    assert n.nodes[1].link.waiting()
+    // Fails today: the same digits, so every try of the hour was at one target, and a fit found at any moment still fits.
+    assert n.nodes[1].link.digits() != digits
+}
+
+test "keys again: through an hour whoever has the invitation is given nine hundred numbers, and nobody is told" {
+    let n = net(97)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    let secret = n.nodes[0].link.secret
+    let given: u64 = 0
+    for t in 0u64..900 {
+        n.nodes[0].link.receive(door_knock(secret, evil_key("hour $t"), t), mut n.nodes[0].store, n.now, n.wall)
+        given += door_numbers(n.nodes[0].link.raw)
+        n.run(4000)
+    }
+    let told = n.nodes[0].link.take_key_news().len() > 0
+    // Fails today: about 900 numbers, none of the promises ever said who it is, and nothing was said to the person.
+    assert given <= 60 || told
+}
+
+// 3. A device gone bad makes an honest yes let in a stranger with the phone's own digits.
+//
+// The devices inside learn the number for a promise from each other (KEY_DOOR), from any device of the list,
+// with whatever number it says. The tablet, gone bad, reads the phone's ask (it holds the invitation), so it
+// knows the phone's digits; it searches a number with which a stranger's promise gives those digits (a million
+// hashes) and tells the desk. With the phone's own ask dropped by the hub, or its number never passed on by the
+// tablet when the tablet is the one that answers, the desk shows one card: "phone asks to join your devices. It
+// must show the same numbers", with the numbers on the phone. The person compares, says yes, and the list says
+// the desk let the stranger in. A member gone bad can say yes itself; what is new is that the person is fooled
+// and "the list says who let whom in" (docs/KEYS.md) names the wrong device.
+test "keys again: a device gone bad makes the desk show a stranger with the phone's digits" {
+    let n = net(98)
+    n.add("desk")
+    n.add("tablet")
+    n.run(4000)
+    assert n.nodes[1].link.own_keys() && !n.nodes[1].link.waiting()
+    n.shut = true
+    n.add("phone")
+    n.run(3000)
+    let digits = n.nodes[2].link.digits()
+    assert digits.len() == 7
+    // The hub drops what the phone says from now on; its card on the desk goes with it.
+    n.wire(2, false)
+    n.nodes[0].link.keys.knocks = []
+    let secret = n.nodes[0].link.secret
+    let seed = evil_key("stranger")
+    let once = std.crypto.x25519_public(evil_key("stranger once"))
+    let blind = evil_key("stranger blind")
+    let commit = keys_commit(blind, door_said(seed, 777, "phone", once))
+    let number = door_grind(secret, std.crypto.ed25519_public(seed), blind, commit, digits)
+    let b = std.bytes.Bytes.new()
+    b.push_byte(KEY_DOOR)
+    b.push_bytes(commit)
+    b.push_bytes(number)
+    assert n.nodes[1].link.queue(b.into_vec(), true)
+    n.run(1000)
+    n.nodes[0].link.receive(door_reveal(secret, seed, 777, "phone", once, blind, keys_bind(blind, commit, number), 0), mut n.nodes[0].store, n.now, n.wall)
+    let asks = n.nodes[0].link.knocks()
+    let fooled = asks.len() == 1 && asks[0].digits == digits && asks[0].name == "phone"
+    // Fails today: the desk shows the stranger with the digits the phone shows.
+    assert !fooled
+}
