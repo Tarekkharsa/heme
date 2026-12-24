@@ -1,6 +1,6 @@
 /// A fourth review of the circle's keys (docs/KEYS.md), after the step was bound to a device's days, the door's
 /// count was saved and a device too far for a yes was told to open its invitation again. Each test says what must
-/// hold, so it fails today and passes once what it shows is closed. Helpers are those of the tests before it.
+/// hold: each failed before what it shows was closed. Helpers are those of the tests before it.
 namespace heme
 
 /// The invitation of `d`'s own circle as a link that names somebody else's hub.
@@ -26,7 +26,7 @@ test "keys fourth: a link from another app with the circle's own invitation and 
     assert real != "" && t.sees(1) == "desk "
     t.all[1].join("outside ${fourth_elsewhere(t.all[1])}")
     t.run(1000)
-    // Fails today: no question, and the phone dials the stranger's hub.
+    // Before the fix: no question, and the phone dialed the stranger's hub.
     assert t.all[1].card is .Some(_) || t.all[1].link.dial() == real
     t.all[1].key('n', 0)
     t.run(1000)
@@ -63,6 +63,109 @@ test "keys fourth: heads that anybody can make up and a link from another app do
     let own = t.all[1].link.invitation()
     t.all[1].join("outside $own")
     t.run(500)
-    // Fails today: no question, the secret is gone, and the phone stands at the door of its own circle.
+    // Before the fix: no question, the secret was gone, and the phone stood at the door of its own circle.
     assert t.all[1].card is .Some(_) || std.bytes.eq(t.all[1].link.keys.group, g) && !t.all[1].link.waiting()
+}
+
+// 3. A circle from before devices had keys changes over and keeps its invitation, which names no door. So nothing
+// signs for the list that a device is told when it comes in again. Whoever once had that invitation can found a
+// list of their own with it and wait there: such a device takes the word only of one it knew.
+test "keys fourth: a device that comes in again to a circle from before is not taken in by a stranger who has its invitation" {
+    let n = old_net(77)
+    n.past = false
+    n.add("desk")
+    n.add("phone")
+    n.write(0, "notes/p", "zebra")
+    n.run(60_000)
+    assert n.nodes[1].link.own_keys() && n.nodes[1].link.keys.kind == 1 && n.nodes[1].link.keys.list.count() == 2
+    // The stranger, with the same secret and a second machine, founds a circle of that name.
+    n.wire(0, false)
+    n.wire(1, false)
+    n.add("thief")
+    n.add("machine")
+    n.run(60_000)
+    let thief = n.nodes[2].link.keys.signs
+    assert n.nodes[2].link.own_keys() && !n.nodes[2].link.waiting()
+    // The phone is too far for a yes, and its person opens the invitation again while only the stranger is there.
+    n.nodes[1].link.keys_rejoin()
+    n.quit(1)
+    n.wire(1, true)
+    n.run(60_000)
+    assert n.nodes[1].link.waiting() && n.nodes[1].link.keys.list.find(thief) is .None
+    // The desk is on again: the phone is in, among its own.
+    n.wire(2, false)
+    n.wire(3, false)
+    n.wire(0, true)
+    n.run(90_000)
+    assert !n.nodes[1].link.waiting() && n.nodes[1].link.keys.list.count() == 2 && n.nodes[1].link.keys.list.find(thief) is .None
+    assert n.text(1, "notes/p") == "zebra"
+}
+
+test "keys fourth: the circle's own link at the same address asks nothing, and a yes to another address moves the device there" {
+    let t = many(["desk", "phone"])
+    t.run(2000)
+    let own = t.all[1].link.invitation()
+    t.all[1].join("outside $own")
+    assert t.all[1].card is .None
+    let away = fourth_elsewhere(t.all[1])
+    t.all[1].join(away)
+    let .Some(c) = t.all[1].card else {
+        assert false
+        return
+    }
+    let said = std.text.join([l.text.clone() for l in c.rows], " ")
+    assert said.contains("10.0.0.1:7000") && said.contains("203.0.113.9:7000") && t.all[1].link.dial() == "10.0.0.1:7000"
+    t.run(2000)
+    t.all[1].key('y', 0)
+    assert t.all[1].link.dial() == "203.0.113.9:7000" && !t.all[1].link.waiting()
+}
+
+// 4. Clocks. Devices are off for weeks, wake with a date of 1970 or of next year, and restart. Whatever happened,
+// once their clocks are right and their people say yes where Heme asks, or open the invitation again where it says
+// so, all of them read each other again, and nothing written anywhere is lost.
+test "keys fourth: whatever clocks, restarts and absences did, the devices of a circle find each other again" {
+    for seed in 0u64..8 {
+        let n = trio(seed + 900)
+        n.run(3000)
+        let day: u64 = 86_400_000
+        let wrote: u64 = 0
+        for _ in 0u64..14 {
+            let i = n.dice.roll(3)
+            match n.dice.roll(9) {
+                0 => n.wire(i, false)
+                1 | 2 => n.wire(i, true)
+                3 => n.quit(i)
+                4 => { n.nodes[i].early = n.dice.roll(400) * day }
+                5 => { n.nodes[i].late = if n.dice.roll(2) == 0 { n.dice.roll(40) * day } else { n.wall - day } }
+                6 => {
+                    n.nodes[i].early = 0
+                    n.nodes[i].late = 0
+                }
+                7 => { n.wall += n.dice.roll(60) * day }
+                _ => {
+                    n.write(i, "notes/n$wrote.txt", "said $wrote")
+                    wrote += 1
+                }
+            }
+            n.run(1000 + 1000 * n.dice.roll(40))
+        }
+        for i in 0u64..3 {
+            n.nodes[i].early = 0
+            n.nodes[i].late = 0
+            n.wire(i, true)
+        }
+        let turns: u64 = 0
+        while turns < 60 && !(n.agree() && n.nodes[0].link.keys.step == n.nodes[1].link.keys.step && n.nodes[1].link.keys.step == n.nodes[2].link.keys.step) {
+            turns += 1
+            n.run(30_000)
+            for i in 0u64..3 {
+                let a = n.nodes[i].link.apart()
+                if a.kind == 1 || a.kind == 2 { n.nodes[i].link.mend() }
+                if a.kind == 4 { let _ = n.nodes[i].link.join(n.nodes[i].link.invitation()) }
+            }
+        }
+        if turns >= 60 { let _ = dbg((seed, n.nodes[0].link.keys.step, n.nodes[1].link.keys.step, n.nodes[2].link.keys.step)) }
+        assert turns < 60
+        for k in 0..wrote { for i in 0u64..3 { assert n.text(i, "notes/n$k.txt") == "said $k" } }
+    }
 }

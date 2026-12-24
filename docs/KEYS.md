@@ -148,6 +148,11 @@ every line goes by, never fewer, and a later step only as above. The one excepti
 The device that waits says *say yes on your other device* with its digits, and gets nothing until then. What it made while it
 waited is a newcomer's: where both have a file, the circle's is used. With *I have no other device* it goes on alone.
 
+**The circle's own link** changes two things: the address where the devices meet, and, for a device that lost the others, it starts the way in
+again. Whoever once saw the invitation can write such a link with an address of their own, and any app or page can open it. So it asks when it
+would do either, with both addresses on the card, and does nothing silently. A circle from before devices had keys has an invitation that names no
+door, so nothing signs for what a returning device is told: there it takes the word only of a device it knew (`core/keys_fourth_tests.blood`).
+
 ## Putting a device out
 
 The device where the person says so makes a new door, a new `G`, and a list without the one that goes (and names its keys as put out). It sends each

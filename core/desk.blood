@@ -300,7 +300,7 @@ fn Desk.join_link(mut d: Desk, invitation: str, outside: bool) {
 fn Desk.join_asks(d: Desk, invitation: str, outside: bool) -> bool {
     let .Some(i) = link_read_invite(invitation) else { return false }
     if d.seed.len() == 0 || d.link.was_left(invitation) { return false }
-    if d.link.in_circle() { return !std.crypto.ct_eq(i.secret, d.link.secret) }
+    if d.link.in_circle() { return !std.crypto.ct_eq(i.secret, d.link.secret) || i.hub != d.link.hub || d.link.apart().kind == 4 }
     if outside { return true }
     for f in d.store.files { if !f.path.starts_with("system/") && !f.path.starts_with("private/") && f.path != THEME_FILE { return true } }
     false
@@ -327,6 +327,10 @@ pub fn Desk.circle_changed(mut d: Desk) {
 /// Asks before joining, since from then on the files are shared.
 pub fn Desk.ask_join(mut d: Desk, invitation: str) {
     if d.only_here() { return }
+    if link_read_invite(invitation) is .Some(i) { if d.link.in_circle() && std.crypto.ct_eq(i.secret, d.link.secret) {
+        d.ask_same(invitation, i.hub)
+        return
+    } }
     let rows: Vec<Line> = [
         Line { text: d.label("The devices of that circle get everything here that isn’t private, and this one gets theirs."), tone: 0 }
         Line { text: d.label("Where both have the same thing, the circle’s one is used and yours is kept beside it."), tone: 1 }
@@ -335,6 +339,23 @@ pub fn Desk.ask_join(mut d: Desk, invitation: str) {
     if d.link.in_circle() { rows.push(Line { text: d.label("This device leaves the circle it is in now."), tone: 6 }) }
     if d.tiny() { rows = [Line { text: d.label(if d.link.in_circle() { "Leaves this circle and shares everything with that one." } else { "You share everything with it. Only join your own." }), tone: 0 }] }
     d.show_card(Card { title: d.label("join this circle?"), rows: move rows, yes: d.label("join"), no: d.label("don't"), act: .Join { invitation: invitation.clone() } })
+}
+
+/// The same question about the circle this device is in: it would meet the others at another address, or come in again.
+fn Desk.ask_same(mut d: Desk, invitation: str, hub: str) {
+    let moves = hub != d.link.hub
+    if !moves && d.link.apart().kind != 4 {
+        d.join_now(invitation)
+        return
+    }
+    let rows: Vec<Line> = []
+    if moves { rows.push(Line { text: d.label("Your devices meet at {now}. This link says {new}.").replace("{now}", d.link.hub).replace("{new}", hub), tone: 0 }) }
+    if d.link.apart().kind == 4 { rows.push(Line { text: d.label("This device lost the others. It comes in again when one of them is on, and nothing here is lost."), tone: 0 }) }
+    if moves { rows.push(Line { text: d.label("Only if you or your family made this link: the wrong address keeps this device away from the others."), tone: 6 }) }
+    d.show_card(Card {
+        title: d.label(if moves { "use another address for your circle?" } else { "come in to your circle again?" }), rows: move rows
+        yes: d.label("yes"), no: d.label("don't"), act: .Join { invitation: invitation.clone() }
+    })
 }
 
 pub fn Desk.show_card(mut d: Desk, move c: Card) {
