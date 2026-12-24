@@ -121,7 +121,7 @@ static int zone(void) { time_t t = time(0); struct tm at; localtime_r(&t, &at); 
 static bool store(void) { return shut || keep_store(&sealed, &K); }
 static void keep(void) {
   static bool told;
-  if (ok(kernel_save(&K)) && !store() && !told) { told = true; tell("The ledger file can't be written. Changes will be lost."); }
+  if (ok(kernel_save(&K)) && !store() && !told) { told = true; tell("@keep.disk"); }
 }
 /* Two at once would overwrite each other's ledger. The lock is a file of its own, the same the
    terminal body uses, because the ledger is replaced whenever it is written. */

@@ -1342,7 +1342,7 @@ SPARE = [
     ("card.age.same", "Nothing has changed since.", "لم يتغير شيء منذ ذلك.", "Seitdem hat sich nichts geändert.", "Rien n’a changé depuis.", "Nada ha cambiado desde entonces."),
     ("card.age.changed", "Things have changed since. The next copy goes by itself in a few minutes.", "تغيرت أشياء منذ ذلك. النسخة التالية تذهب وحدها بعد دقائق.", "Seitdem hat sich etwas geändert. Die nächste Kopie geht in ein paar Minuten von selbst.", "Des choses ont changé depuis. La prochaine copie part toute seule dans quelques minutes.", "Han cambiado cosas desde entonces. La próxima copia sale sola en unos minutos."),
     ("card.age.failed", "The last try didn't work.", "المحاولة الأخيرة لم تنجح.", "Der letzte Versuch hat nicht geklappt.", "Le dernier essai n’a pas marché.", "El último intento no funcionó."),
-    ("card.why.large", "Your things are too large for one copy. It holds 8 MB at most.", "أشياؤك أكبر من أن تسعها نسخة واحدة. تسع 8 ميغابايت على الأكثر.", "Ihre Sachen sind zu groß für eine Kopie. Sie fasst höchstens 8 MB.", "Vos affaires sont trop grandes pour une copie. Elle contient 8 Mo au plus.", "Sus cosas son demasiado grandes para una copia. Caben 8 MB como máximo."),
+    ("card.why.large", "Your things are too large for one copy. It holds 8 MB at most. Nothing was sent, and a copy kept before stays as it was. Delete long texts you don't need, and the next copy goes by itself.", "أشياؤك أكبر من أن تسعها نسخة واحدة. تسع 8 ميغابايت على الأكثر. لم يُرسل شيء، وتبقى أي نسخة محفوظة من قبل كما كانت. احذف النصوص الطويلة التي لا تحتاجها، وستذهب النسخة التالية وحدها.", "Ihre Sachen sind zu groß für eine Kopie. Sie fasst höchstens 8 MB. Nichts wurde gesendet, und eine frühere Kopie bleibt, wie sie war. Löschen Sie lange Texte, die Sie nicht brauchen, dann geht die nächste Kopie von selbst.", "Vos affaires sont trop grandes pour une copie. Elle contient 8 Mo au plus. Rien n’a été envoyé, et une copie gardée avant reste telle quelle. Supprimez les longs textes inutiles, et la prochaine copie partira toute seule.", "Sus cosas son demasiado grandes para una copia. Caben 8 MB como máximo. No se envió nada, y una copia guardada antes sigue como estaba. Borre los textos largos que no necesite y la próxima copia se enviará sola."),
     ("card.why.full", "The place where your devices meet has no room for another copy.", "المكان الذي تلتقي فيه أجهزتك لا يتسع لنسخة أخرى.", "Der Treffpunkt Ihrer Geräte hat keinen Platz für eine weitere Kopie.", "Le lieu où vos appareils se retrouvent n’a plus de place pour une autre copie.", "El lugar donde se encuentran sus dispositivos no tiene sitio para otra copia."),
     ("card.why.often", "That place took a copy a moment ago. It takes the next one in a few minutes.", "ذلك المكان أخذ نسخة قبل قليل. يأخذ التالية بعد بضع دقائق.", "Der Treffpunkt hat eben erst eine Kopie angenommen. Die nächste nimmt er in ein paar Minuten.", "Ce lieu a pris une copie il y a un instant. Il prendra la suivante dans quelques minutes.", "Ese lugar aceptó una copia hace un momento. Aceptará la siguiente en unos minutos."),
     ("card.why.absent", "There is no copy for this card. It was removed, or the card is from another place.", "لا توجد نسخة لهذه البطاقة. أزيلت، أو البطاقة من مكان آخر.", "Zu dieser Karte gibt es keine Kopie. Sie wurde entfernt, oder die Karte gehört zu einem anderen Treffpunkt.", "Il n’y a pas de copie pour cette carte. Elle a été retirée, ou la carte vient d’un autre lieu.", "No hay copia para esta tarjeta. Se quitó, o la tarjeta es de otro lugar."),
@@ -1579,16 +1579,35 @@ def table(rows):
         out.append(f"{key}|{text}")
     return "\n".join(out)
 
+# A year of use: when the room to keep things runs out, what to do, in plain words (tools/year.mjs).
+YEAR = [
+    ("keep.room", "There is no room left here, so new changes are not kept. Delete a long text or old things you don't need, or go on with Heme on another device of yours.",
+     "لم يبقَ مكان هنا، فالتغييرات الجديدة لا تُحفظ. احذف نصاً طويلاً أو أشياء قديمة لا تحتاجها، أو تابع مع Heme على جهاز آخر من أجهزتك.",
+     "Hier ist kein Platz mehr, neue Änderungen werden nicht behalten. Löschen Sie einen langen Text oder alte Dinge, die Sie nicht brauchen, oder machen Sie auf einem anderen Ihrer Geräte weiter.",
+     "Il n’y a plus de place ici, les nouveaux changements ne sont pas gardés. Supprimez un long texte ou de vieilles choses inutiles, ou continuez avec Heme sur un autre de vos appareils.",
+     "Aquí no queda sitio, así que los cambios nuevos no se guardan. Borre un texto largo o cosas viejas que no necesite, o siga con Heme en otro de sus dispositivos."),
+    ("keep.full", "This browser has no room left for Heme, so new changes are not kept. Allow this site more storage in the browser's settings, or go on with Heme on another device of yours.",
+     "لم يبقَ في هذا المتصفح مكان لـ Heme، فالتغييرات الجديدة لا تُحفظ. اسمح لهذا الموقع بمساحة أكبر في إعدادات المتصفح، أو تابع مع Heme على جهاز آخر من أجهزتك.",
+     "Dieser Browser hat keinen Platz mehr für Heme, neue Änderungen werden nicht behalten. Erlauben Sie dieser Seite in den Einstellungen des Browsers mehr Speicher, oder machen Sie auf einem anderen Ihrer Geräte weiter.",
+     "Ce navigateur n’a plus de place pour Heme, les nouveaux changements ne sont pas gardés. Donnez plus d’espace à ce site dans les réglages du navigateur, ou continuez avec Heme sur un autre de vos appareils.",
+     "Este navegador no tiene más sitio para Heme, así que los cambios nuevos no se guardan. Permita más almacenamiento a este sitio en los ajustes del navegador, o siga con Heme en otro de sus dispositivos."),
+    ("keep.disk", "Heme can't write to the disk of this device, so new changes are not kept. Make some room on it. What was kept before is safe, and Heme tries again by itself.",
+     "لا يستطيع Heme الكتابة على قرص هذا الجهاز، فالتغييرات الجديدة لا تُحفظ. أفرغ بعض المساحة عليه. ما حُفظ من قبل آمن، وسيحاول Heme من جديد وحده.",
+     "Heme kann nicht auf den Speicher dieses Geräts schreiben, neue Änderungen werden nicht behalten. Machen Sie dort etwas Platz. Was vorher behalten wurde, ist sicher, und Heme versucht es von selbst wieder.",
+     "Heme ne peut pas écrire sur le disque de cet appareil, les nouveaux changements ne sont pas gardés. Libérez de la place. Ce qui était gardé avant ne risque rien, et Heme réessaie tout seul.",
+     "Heme no puede escribir en el disco de este dispositivo, así que los cambios nuevos no se guardan. Haga algo de sitio. Lo que se guardó antes está a salvo, y Heme lo vuelve a intentar solo."),
+]
+
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + YEAR:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
     for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + YEAR] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

@@ -343,7 +343,7 @@ __attribute__((used)) void start_c(long* sp) {
       out((char*)kernel_at(&K, K.buf), len);
       if (update_trial >= 0 && ok(kernel_save(&K)) && store()) update_started(ledger); /* a new version that got this far works */
     }
-    if (want & WANT_SAVE) { static bool told; ok(kernel_save(&K)); if (!store() && !told) { told = true; tell("The ledger file can't be written. Changes will be lost."); } }
+    if (want & WANT_SAVE) { static bool told; ok(kernel_save(&K)); if (!store() && !told) { told = true; tell("@keep.disk"); } }
     if (want & WANT_MODEL) { len = 0; if (ok(kernel_outbox(&K, &len)) && len && model_command) model_start(len); }
     if (want & WANT_DIAL || dial_due) { dial_due = false; link_dial(now); }
     if (want & WANT_LINK) link_send(now);
