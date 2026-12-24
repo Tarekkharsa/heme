@@ -29,7 +29,7 @@ Heme makes one worse.
 
 ## What isn't promised yet
 
-- Nothing here is audited. The keys of the circle had two outside reviews; what they found is closed or named as open ([the keys](docs/KEYS.md));
+- Nothing here is audited. The keys of the circle had three outside reviews; what they found is closed or named as open ([the keys](docs/KEYS.md));
   the other protocols and Blood's cryptography have had none.
 - A hub can't read a circle, but it can hold messages back and see when and how much is sent.
 - Each device of a circle has keys of its own, and [the keys](docs/KEYS.md) says exactly what that reaches and what not: no healing
