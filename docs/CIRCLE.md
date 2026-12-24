@@ -1,30 +1,41 @@
 # The circle: protocol and threat model
 
-A circle is the devices of one person. They share one secret, find each other through a hub, and keep
-the same files. The hub passes frames and can read none of them. The code is `core/link.blood` (sessions
-and presence), `core/link_files.blood` (file sync) and `core/link_wire.blood` (keys and bytes).
+A circle is the devices of one person. They find each other through a hub and keep the same files. The hub
+passes frames and can read none of them. The code is `core/link.blood` (sessions and presence),
+`core/link_files.blood` (file sync), `core/link_wire.blood` (keys and bytes) and `core/keys_*.blood` (each device's own keys).
+
+**There are two locks.** A circle made by a Heme of today has **its own keys**: each device has a key pair that never leaves it, a
+signed list says who is in, and nobody comes in without a yes at a device inside. That is `docs/KEYS.md`, with what it is worth and
+what not. A circle made before **shares one secret** among all its devices, and changes over by itself once its devices
+understand (KEYS.md, "Moving from the old lock"). Things shared with other people (`docs/SHARING.md`) stay with one secret. This
+file describes the shared secret first, and says where a circle with its own keys differs. Sessions, freshness, messages and files
+are the same in both.
 
 **The cryptography is not audited.** The construction below is ours, and Blood's `std.crypto` (SHA-256,
-HMAC, HKDF, ChaCha20-Poly1305) says itself that it is not for production. Don't trust a circle with
+HMAC, HKDF, ChaCha20-Poly1305, X25519, Ed25519) says itself that it is not for production. Don't trust a circle with
 something that must not leak.
 
 ## Secret and invitation
 
-- The secret is 32 random bytes. Whoever has it is in the circle, until the others move on without them.
+- The secret is 32 random bytes. In a circle that shares one secret, whoever has it is in the circle, until the others move on
+  without them. In a circle with its own keys the 32 bytes of the invitation are a hash of a public key: they say which circle is
+  meant and let a device **ask**. It shows six numbers, a device inside shows the same, and a person there says yes or no.
 - An invitation is `http://HOST:PORT/#CODE`. The code is the secret and three check bytes in Crockford's
   base32: 56 letters in groups of eight. Case, blanks, `-`, `_` and `.` don't matter, `O` reads as 0 and `I`, `L`
   as 1. A typo gets through once in 16 million. `heme://`, `https://` and `HOST:PORT CODE` work too.
 - **A link moves nobody by itself.** Any page or message can open an address with somebody else's code. A device that is in another circle, or that holds
   something of its person, asks first. The question never takes the place of another one, no letter of a sentence being typed answers it, and a yes in
-  its first 0.7 seconds doesn't count. An empty device joins at once: look at whose circle it says it is in before you put something there.
+  its first 0.7 seconds doesn't count. An empty device joins at once (into a circle with its own keys: asks at once): look at whose
+  circle it says it is in before you put something there.
 - A browser doesn't send what follows `#`. It does keep it in its history, and a page served by a bad hub can read it.
 - `root = HKDF-Extract("heme circle", secret)`. Every other value is `HKDF-Expand(root, "heme circle 1 " + label + more)`.
 - The room name is the one with label `room`. The hub sees it and can't get back to the secret.
 
 ## Putting one device out
 
-`circle without PHONE`, for one that was lost or sold. Everybody holds the same secret, so the others go on with a new one
-(`core/link_move.blood`).
+`circle without PHONE`, for one that was lost or sold. The others go on with a new secret (`core/link_move.blood`). What follows is
+the circle that shares one secret. With its own keys the steps and the questions are the same, and what is handed over differs: a
+new door, a new secret and a list without the one that goes, in a note for each device (KEYS.md, "Putting a device out").
 
 - Every device has an X25519 key of its own, kept in its save, and shows the public half in its hellos. The others remember the first one
   they saw for an id and never believe a second.
@@ -37,7 +48,8 @@ something that must not leak.
 - A device that isn't here at that moment, or doesn't answer within 8 seconds, joins again with the new code. The code of the circle before is refused by every
   device that moved, so an old stick or link can't lead it back.
 - What the lost device already has stays on it, and it can read what was sent before. A device it had slipped in under a new id
-  would come along: look at the names on the card.
+  would come along: look at the names on the card. With its own keys, what it holds opens nothing from before the circle's last
+  daily step, nothing comes along that no person let in, and a device that the lost one let in is named in the question.
 
 ## Frames
 
@@ -55,6 +67,11 @@ shared with another person: `docs/SHARING.md`. Such a thing is a circle too, mad
 
 The key is the one with label `send` and `more` = id + salt. The nonce is the counter, and the 33 bytes of the head are
 authenticated. Frames are at most 64 KB. Messages are sealed when they leave, so counters go out in order.
+
+A circle with its own keys uses **format 2**: the same head and four more bytes, the step of the circle's secret, and inside the
+seal the sender's signature after the message. **Format 3** is a frame of the door: a device that asks to be let in, the welcome
+for it, and a notice for a device that still speaks format 1. A circle with its own keys reads no frame of format 1: it only
+tells the sender, by that notice, that it has changed over. All of it is in KEYS.md.
 
 ### Why a nonce is never used twice
 
@@ -99,9 +116,15 @@ Until a session is proven all it gets is a hello, at most five a second.
 | 6 said | one | question (with the id of the wish it is for, see the log) or answer, id, status, kind, part `k` of `n`, text |
 | 7 steer | one | key code, modifiers |
 | 8 bye | all | nothing |
+| 9 list | all | the signed list of devices (KEYS.md) |
+| 10 keys | all | a device's signing key and its key for notes, signed; in a circle that shares one secret, before it changes over |
+| 11 note | one | the circle's new secret and list, sealed for one device, when a circle changes over |
+
+A Heme from before drops 9 to 11 unread.
 
 "To one" is a rule the devices follow, not a wall: every member holds the same secret, so every member *could* read
-and even forge everything in the circle. A sender's id is a label among friends and not a proof.
+and even forge everything in the circle. A sender's id is a label among friends and not a proof. With its own keys every member
+can still read everything, but every frame is signed by its device: none can speak as another.
 
 - A hello goes out every 3 s and when something about the device changes. Ten seconds without one is `Left`. A hello whose
   echo of our clock is over 20 s old doesn't count: it was held back.
@@ -109,7 +132,8 @@ and even forge everything in the circle. A sender's id is a label among friends 
 - A question's kind is a word of up to 16 bytes that the circle only passes on. Questions and answers can be 256 KB (longer
   answers are cut). They go to one peer in the order they were made. 64 may wait for an answer from one peer; a
   question that is not answered (40 s for `net`, 180 s for the rest) or can't be sent gets status 0. One that gets lost is not sent again.
-- A device that proves itself with our own id is a copy of our saved state. Both take a new id.
+- A device that proves itself with our own id is a copy of our saved state. Both take a new id. With its own keys one of the
+  two stays who it is and the other becomes a new device (KEYS.md, "A copy").
 
 ## Files
 
@@ -156,7 +180,9 @@ devices, 16 unproven sessions. 16 half-arrived long texts per device. Every leng
 
 **Someone who gets the secret** (a photo of the code, a stolen disk, the saved link) can read everything, *also what they recorded
 earlier*: there is no forward secrecy. They can change every file and steer every device. Leaving wipes the secret from memory here, but
-not from old saves, and does not keep out anyone who has it.
+not from old saves, and does not keep out anyone who has it. **This is the circle that shares one secret.** With its own keys a
+photo of the code lets nobody in and opens nothing, and a stolen device opens nothing from before the last step: KEYS.md says
+exactly what is reached and what is not.
 
 **A device in the circle that has gone bad** can do all of that too. The limits keep it from crashing the others, not
 from ruining files. The ledger of each device still has what was there. It can also push the counts to their end (2^60), after which
@@ -279,8 +305,10 @@ On the connection a device has anyway, frames that begin with `HEME3` are for th
 ## What is in the copy, and what never is
 
 In it: when it was made and its number (1 for the first copy of a card, one more each time), the name of the device that made it and
-the id the circle's other devices know it by (so that "take the lost device out" takes the right one), the circle's hub and secret,
-the keys of the things shared with other people, and every file that goes round a circle, as it is now.
+the id the circle's other devices know it by (so that "take the lost device out" takes the right one), the circle's hub and
+invitation (the shared secret, or with own keys the 32 bytes that only let a device ask, and which of the two it is),
+the keys of the things shared with other people, and every file that goes round a circle, as it is now. A copy of a circle with
+its own keys has format 2; copies made before are format 1 and open as they did.
 
 Never in it, and so never at the hub even sealed:
 
@@ -309,9 +337,12 @@ A copy is at most 8 MiB. When a person's things are more than that, Heme says so
   joins: a new id, its own keys, its own name. Its files count as a newcomer's, so what the circle's other devices have wins over the
   copy where they differ, and what only the copy has goes to them. What the lost device was allowed (hands, shelves) the new one is
   not: that was given to a key which is gone.
+- **With its own keys the circle asks first.** The files of the copy are on the device at once. To be in the circle again it needs a
+  yes on a device that is still inside, like any other, and says so: *say yes on your other device*. Somebody whose only device is
+  gone answers *I have no other device*: this one goes on alone, in a new circle of its own, and the lost one is in no circle with it.
 - **Where things stand.** The layout of the device that made the copy becomes this device's, unless it has one.
 - **The lost device is one touch away from out.** After bringing things back Heme names it and offers "take NAME out", which is
-  `circle without NAME` above: the circle goes on with a new secret.
+  `circle without NAME` above: the circle goes on with a new secret. On a device that still waits for its yes it means going on alone.
 - **A card ends everywhere at once.** Forgetting it writes half of its place into `system/cards-gone`, a file that goes round the
   circle. Every other device that holds the same card gives it up when it sees that, and removes the copy once more, in case one of
   its own was still on its way.
@@ -339,6 +370,8 @@ an hour later. "Copy my things now" sends at once.
   each need a signature by a key they don't have, over a number the hub just made.
 - **Whoever gets the card** (a photo of it, the paper) has everything: the copy, the circle's secret in it, and with that every device
   of the circle. Keep it like the key to a house. "Forget the card" ends what it opens at the hub; it can't take back what somebody
-  already fetched, and the circle's secret they got then is still the circle's. `circle without` makes a new one.
+  already fetched, and the circle's secret they got then is still the circle's. `circle without` makes a new one. In a circle with
+  its own keys the card still gives every file as of the copy, but no way into the circle: only a place at its door, where a
+  person inside is asked.
 - **A lost device** that is unlocked can show the card, like everything else on it.
 - **A page from a bad hub** gets everything a browser types into it, the card too: see "The page is the weak spot" in ANYWHERE.md.
