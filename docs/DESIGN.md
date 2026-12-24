@@ -519,7 +519,9 @@ letting time run, also for a widget that isn't on the screen (`core/ring_cell.bl
 A reminder is said that way in five languages (`core/ring_month.blood`): "on the 1st of every month", "on the last day of the month",
 "the first Saturday of every month", "every three months on the 1st", "every other Tuesday", "every year on 4 May". What could mean two
 things asks with a button for each: "every month" with no day asks which day, "every second Tuesday" asks whether every other week or
-the second of the month.
+the second of the month. "On the 12th" alone is the next 12th. "Every three days" or "every 3 hours" can't be kept yet, as rings
+come on days of the week; the answer says so in one sentence and offers days of the week. "Whose turn is it to do the dishes" is
+answered with what a chore chart does, and a button to make one.
 
 `from` is optional: nothing before that second counts. `until` is optional too: nothing after that second rings, so one of every
 week can end. Times by the wall are kept as such, and not as seconds, so nine in the morning stays nine
@@ -684,9 +686,10 @@ Words are about the thing in focus or, for six lines, the one just made or chang
   add it up; "a budget of 300 a month" and "how much is left" keep one plan for the month; "save 500 for a bike", "put 20 into the bike
   savings" and "how much have I saved" keep goals. "A budget", "track my spending" and "a savings goal" make the book. No bank, no
   advice. The money's sign is the one the person wrote, never guessed. A sentence with a time, a person to split with or a reminder in it
-  is somebody else's, and a price list in front keeps its own rows. A money book and a table with a total are the person's own: they go
-  to their devices and to whom they share them with, like any thing, but are never told to a model (`money_is`, `told_never`,
-  `files_for`), as care and letters aren't. A price list is no secret: a shop's prices are on its door.
+  is somebody else's, and so is one with two kinds of money ("20 euros in dollars") or "we were three"; a price list in front keeps its
+  own rows. A money book is the person's own: it goes to their devices and to whom they share it with, like any thing, but is never told
+  to a model (`money_is`, `told_never`, `files_for`), as care and letters aren't: day by day it says where they were and what they
+  bought. A table of amounts ("my budget: rent 800, food 300") is told, as before the book, so a helper can change one of its rows.
 - **Flashcards** (`catalogue/flashcards.cell`, `core/study.blood`): "make flashcards for biology", then "mitochondria is the power house of
   the cell". "Quiz me on biology" says each front; "turn", "I knew it", "no" and "stop" answer, also by voice. A card that wasn't known
   comes back after the next one, a known one later and later.

@@ -118,6 +118,17 @@ fn AskText.ring_day(mut r: AskText) -> str {
         let _ = r.take("on the|on")
         return "date ${p.0.day} ${p.0.month} ${p.0.year}"
     }
+    // "On the 12th": the next 12th, this month or the next.
+    for i in 0..r.words.len() {
+        if r.words[i].used || r.words[i].low != "the" || i + 1 >= r.words.len() || r.words[i + 1].used { continue }
+        let low = r.words[i + 1].low.clone()
+        let dom = month_dom(low)
+        if dom == 0 || low == "$dom" || ask_listed("first second third", low) && !(i > 0 && r.words[i - 1].low == "on") { continue }
+        if i + 2 < r.words.len() && (ask_month_named(r.words[i + 2].low) > 0 || ask_listed("of day days week weeks month months", r.words[i + 2].low)) { continue }
+        let from_ = if i > 0 && !r.words[i - 1].used && r.words[i - 1].low == "on" { i - 1 } else { i }
+        r.use_words(from_, i + 2 - from_)
+        return "mday $dom"
+    }
     if r.take("today") { return "day 0" }
     ""
 }
@@ -287,13 +298,24 @@ fn RingWish.items(w: RingWish) -> str {
 const RING_WHEN: str = "When shall it ring?"
 
 /// Why a reminder can't be made, and what would work, or "" when nothing is known against it.
+/// "Every 3 hours", "every two hours": a number of hours or minutes after "every".
+fn ask_hours_said(r: AskText) -> bool {
+    for i in 0..r.words.len() {
+        if r.words[i].low != "every" || i + 2 >= r.words.len() { continue }
+        if ask_number_word(r.words[i + 1].low) != "" && ask_listed("hours minutes", r.words[i + 2].low) { return true }
+    }
+    false
+}
+
 fn ring_cannot(words: str) -> (str, Vec<str>) {
     let none: Vec<str> = []
     let .Some(r) = ask_read(everyday(words)) else { return ("", none) }
     let _ = ask_wishes(mut r)
     // "A birthday reminder" is another thing.
     let kind = r.clone()
-    if ask_kind_of(mut kind) != "reminder" { return ("", none) }
+    // "Feed the baby every 3 hours" says what a reminder would, without the word.
+    let hourly = r.has("every hour|every hours|hourly|every half hour|every minute|every minutes") || ask_hours_said(r)
+    if ask_kind_of(mut kind) != "reminder" && !hourly { return ("", none) }
     let made = ring_wish(r)
     if made is .Some(p) { if p.0.when.len() > 0 || p.0.what == "" && r.words.len() < 4 { return ("", none) } }
     // Which day of the month, or which of two meanings, is asked with a button for each.
@@ -308,7 +330,7 @@ fn ring_cannot(words: str) -> (str, Vec<str>) {
     while bare.ring_day() != "" {}
     let _ = bare.ring_half()
     let event = r.has("when|whenever|if|once|as soon as|as long as|while|until|before|after")
-    let often = r.has("hour|hours|minute|minutes|hourly|month|monthly|year|yearly|week|other|second|third|twice|times|fortnightly|fortnight") && r.has("every|each|a day|a week|hourly|monthly|yearly|weekly|fortnightly|twice|times")
+    let often = r.has("hour|hours|minute|minutes|hourly|days|month|monthly|year|yearly|week|other|second|third|twice|times|fortnightly|fortnight") && r.has("every|each|a day|a week|hourly|monthly|yearly|weekly|fortnightly|twice|times")
     if event { for i in 0..bare.words.len() { if ask_listed("when whenever if once as while until before after", bare.words[i].low) { bare.use_words(i, bare.words.len() - i); break } } }
     if often {
         let _ = bare.take("twice a day|twice a week|times a day|times a week|a day|a week|twice|hourly|monthly|yearly|weekly|fortnightly")
@@ -474,6 +496,10 @@ fn ring_time(when: str, env: Env, twelve: bool) -> (str, str, str) {
     else if w[0] == "near" {
         day = n[0]
         if day < today || day == today && m <= now { day = if m <= now { today + 1 } else { today } }
+    }
+    else if w[0] == "mday" {
+        day = month_first(MONTH_DATE, n[0], today, m <= now)
+        if day == 0 { return bad }
     }
     else if w[0] == "date" && n.len() == 4 {
         let d = AskDay { day: n[0], month: n[1], year: n[2] }

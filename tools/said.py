@@ -992,11 +992,11 @@ MONEY = [
     ("money.yesterday", "yesterday|last night|yesterday evening|yesterday morning", "أمس|امس|البارحة|مبارح", "gestern|gestern abend", "hier|hier soir", "ayer|anoche"),
     ("money.before", "the day before yesterday|day before yesterday", "أول أمس|أول امس|اول امس", "vorgestern", "avant-hier", "anteayer|antier"),
     # What shows a sentence about money is somebody else's: a reminder, a split bill, a time.
-    ("money.not", "every|remind|reminder|tomorrow|next|split|between|each|tip|owe|owes|timer|minutes|minute|hours|hour|seconds|km|kg|miles|people|persons|price|prices|costs|alarm|later|until|calendar|list|weeks|days|years|times|percent|%|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tonight",
-     "الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة|السبت|الأحد|كل|ذكرني|غدا|بكرة|قسم|بين|دقيقة|دقائق|ساعة|ساعات|كيلو|أشخاص|سعر|منبه",
-     "montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|jeden|jede|jedes|erinnere|morgen|nächste|teile|zwischen|pro|trinkgeld|schulde|minuten|stunden|personen|preis|wecker|bis",
-     "lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|chaque|tous|rappelle|demain|prochain|partage|entre|pourboire|dois|minutes|heures|personnes|prix|réveil|jusqu'à",
-     "lunes|martes|miércoles|jueves|viernes|sábado|domingo|cada|todos|recuérdame|mañana|próximo|divide|entre|propina|debo|minutos|horas|personas|precio|alarma|hasta"),
+    ("money.not", "every|remind|reminder|tomorrow|next|split|between|each|tip|owe|owes|timer|minutes|minute|hours|hour|seconds|km|kg|miles|people|persons|price|prices|costs|alarm|later|until|calendar|list|weeks|days|years|times|percent|%|convert|exchange|were|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tonight",
+     "الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة|السبت|الأحد|كل|ذكرني|غدا|بكرة|قسم|بين|دقيقة|دقائق|ساعة|ساعات|كيلو|أشخاص|سعر|منبه|كنا|حول",
+     "montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|jeden|jede|jedes|erinnere|morgen|nächste|teile|waren|zwischen|pro|trinkgeld|schulde|minuten|stunden|personen|preis|wecker|bis",
+     "lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|chaque|tous|rappelle|demain|prochain|partage|entre|pourboire|dois|minutes|heures|personnes|prix|réveil|étions|convertis|jusqu'à",
+     "lunes|martes|miércoles|jueves|viernes|sábado|domingo|cada|todos|recuérdame|mañana|próximo|divide|entre|propina|debo|minutos|horas|personas|precio|alarma|éramos|convierte|hasta"),
 ]
 ROWS += MONEY
 
