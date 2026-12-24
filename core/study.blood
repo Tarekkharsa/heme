@@ -1,0 +1,146 @@
+/// Flashcards by words and by voice (catalogue/flashcards.cell): "make flashcards for biology", "mitochondria is the
+/// power house of the cell", "quiz me on biology". In a quiz Heme says the front, and the person answers "turn", "I knew
+/// it" or "no"; a card that wasn't known comes back sooner. All of it works without a screen, so by voice alone.
+namespace heme
+
+/// The `on` block only flashcards have.
+const CARDS_MARK: str = "\non missed"
+/// The first words of a way to ask for a quiz that is one whatever follows: "quiz me on piano" with no such cards is
+/// still about cards, "practise piano" is somebody else's.
+const CARDS_SURE: str = "quiz|test|اختبرني|frag|teste|interroge|pregúntame|preguntame|examíname|examiname"
+
+/// The set of cards for a subject, or "".
+fn Desk.cards_for(d: Desk, subject: str) -> str {
+    for name in d.things_of(CARDS_MARK) { if tally_same(w_show(d.thing_kept(name, "subject")), subject) { return name.clone() } }
+    ""
+}
+
+/// Makes a set for a subject, or shows the one there is.
+fn Desk.cards_make(mut d: Desk, subject: str, line: str) -> bool {
+    let had = if subject == "" { d.thing_of(CARDS_MARK, "flashcards") } else { d.cards_for(subject) }
+    if had != "" {
+        if d.draft_name() != had { d.show_on(had) }
+        d.glass.answer = [Line { text: d.word(if d.cards_count(had) == 0 { "cards.empty" } else { "cards.how" }), tone: 0 }]
+        return true
+    }
+    let src = catalogue_source("flashcards")
+    if subject != "" { src = ask_with_value(src, "subject", ask_quoted(ask_capital(subject))) }
+    d.thing_make(src, if subject == "" { d.word("cards.made.none") } else { d.word_with("cards.made", "subject", subject) }, line)
+}
+
+fn Desk.cards_count(d: Desk, name: str) -> u64 { if d.thing_kept(name, "cards") is .List(xs) { xs.len() } else { 0 } }
+
+/// What the card shown now says on one side.
+fn Desk.cards_side(d: Desk, name: str, side: str) -> str { w_show(w_ring_field(d.thing_let(name, "card"), side)) }
+
+/// Says the front of the card that comes now.
+fn Desk.cards_ask(mut d: Desk, name: str, first: Vec<Line>) {
+    let said = first.clone()
+    said.push(Line { text: d.word_with("cards.ask", "front", d.cards_side(name, "front")), tone: 0 })
+    d.glass.answer = move said
+}
+
+/// Starts a quiz on a set.
+fn Desk.cards_quiz(mut d: Desk, name: str) -> bool {
+    if d.cards_count(name) == 0 {
+        d.glass.answer = [Line { text: d.word("cards.empty"), tone: 0 }]
+        return true
+    }
+    if !(d.thing_kept(name, "quizzing") is .Bool(true)) { let _ = d.thing_do(name, "quiz", []) }
+    if d.draft_name() != name { d.show_on(name) }
+    d.things.quiz = name.clone()
+    d.cards_ask(name, [Line { text: d.word("cards.how"), tone: 1 }])
+    true
+}
+
+/// An answer while a quiz is on: "turn", "I knew it", "no", "stop". False for any other line, and when no quiz is on.
+pub fn Desk.study_answer(mut d: Desk, line: str) -> bool {
+    let name = d.things.quiz.clone()
+    if name == "" { return false }
+    if !(d.thing_kept(name, "quizzing") is .Bool(true)) {
+        d.things.quiz = ""
+        return false
+    }
+    let w = said_heard(line)
+    let open = d.thing_kept(name, "open") is .Bool(true)
+    if said_is(w, "cards.turn") {
+        if !open { let _ = d.thing_do(name, "turn", []) }
+        d.glass.answer = [Line { text: d.word_with("cards.back", "back", d.cards_side(name, "back")), tone: 0 }, Line { text: d.word("cards.knew.ask"), tone: 1 }]
+        return true
+    }
+    if said_is(w, "cards.knew") {
+        let _ = d.thing_do(name, "knew", [])
+        d.cards_ask(name, [Line { text: d.word("cards.good"), tone: 1 }])
+        return true
+    }
+    if said_is(w, "cards.didnt") {
+        // Whoever didn't know it hears it before the next one.
+        let back = d.cards_side(name, "back")
+        let _ = d.thing_do(name, "missed", [])
+        d.cards_ask(name, [Line { text: d.word_with("cards.back", "back", back), tone: 1 }])
+        return true
+    }
+    if said_is(w, "cards.stop") {
+        let knew = thing_whole(d.thing_kept(name, "knew"), 0)
+        let missed = thing_whole(d.thing_kept(name, "missed"), 0)
+        let _ = d.thing_do(name, "quiz", [])
+        d.things.quiz = ""
+        d.glass.answer = [Line { text: d.word("cards.stopped").replace("{k}", "$knew").replace("{m}", "$missed"), tone: 0 }]
+        return true
+    }
+    false
+}
+
+/// Answers a sentence about flashcards: making a set, a quiz. False when it is somebody else's.
+pub fn Desk.study_hears(mut d: Desk, line: str) -> bool {
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 12 { return false }
+    if said_is(w, "cards.new") { return d.cards_make("", line) }
+    for f in said_fits(w, "cards.make") { if f.len() == 1 { return d.cards_make(said_written(line, f[0], true), line) } }
+    if said_is(w, "cards.quiz.any") {
+        let name = d.thing_of(CARDS_MARK, "flashcards")
+        if name != "" { return d.cards_quiz(name) }
+        if d.things_of(CARDS_MARK).len() == 0 {
+            d.glass.answer = [Line { text: d.word("cards.none.any"), tone: 0 }]
+            d.offer_lines([d.word("cards.button")])
+            return true
+        }
+        d.glass.answer = [Line { text: d.word("cards.which"), tone: 6 }]
+        let out: Vec<NextUp> = []
+        for n in d.things_of(CARDS_MARK) {
+            let s = w_show(d.thing_kept(n, "subject"))
+            if s != "" && out.len() < 3 { next_add(mut out, s.clone(), d.word_with("cards.quiz.line", "subject", s)) }
+        }
+        d.offer(move out, "")
+        return true
+    }
+    for f in said_fits(w, "cards.quiz") {
+        if f.len() != 1 { continue }
+        let subject = said_written(line, f[0], true)
+        let name = d.cards_for(subject)
+        if name != "" { return d.cards_quiz(name) }
+        if !said_listed(CARDS_SURE, w[0]) { continue }
+        d.glass.answer = [Line { text: d.word_with("cards.none", "subject", subject), tone: 0 }]
+        d.offer_lines([d.word_with("cards.make.line", "subject", subject)])
+        return true
+    }
+    false
+}
+
+/// "mitochondria is the power house of the cell": a card for the set in front. False when no set is in front, or the line
+/// has no word between a front and a back.
+pub fn Desk.study_card(mut d: Desk, line: str) -> bool {
+    let name = d.focus_name()
+    if name == "" || !(d.things_of(CARDS_MARK).contains(name)) || line.len() > 300 { return false }
+    let words = line.trim().split(" ")
+    let row = said_row("cards.is")
+    for k in 1..words.len() {
+        if k + 1 >= words.len() || !said_listed(row, tongue_fold(words[k])) { continue }
+        let front = std.text.join(words.slice(0, k), " ")
+        let back = std.text.join(words.slice(k + 1, words.len()), " ")
+        let _ = d.thing_do(name, "add", [.Text(ask_capital(front.trim())), .Text(back.trim().clone())])
+        d.glass.answer = [Line { text: d.word("cards.added").replace("{front}", front).replace("{back}", back), tone: 0 }]
+        return true
+    }
+    false
+}
