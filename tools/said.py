@@ -1019,11 +1019,23 @@ def table():
     return "\n".join(lines)
 
 
+def places(all):
+    """Where the ways of each row stand in the table, in bytes. Rows are asked for hundreds of times for every letter
+    that is typed, and looking the whole table through for each was most of what a letter cost."""
+    out, at = [], 0
+    for line in all.split("\n"):
+        key, long = line.split(";", 1)[0], len(line.encode())
+        out.append(f'        "{key}" => ({at + len(key.encode()) + 1}, {at + long})\n')
+        at += long + 1
+    return ("/// From where to where the ways of a row stand in the table; the same place twice when there is no such row.\n"
+            "fn said_place_of(key: str) -> (u64, u64) {\n    match key {\n" + "".join(out) + "        _ => (0, 0)\n    }\n}\n")
+
+
 if __name__ == "__main__":
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "core", "said_table.blood")
     text = ("/// Written by tools/said.py from rows as people write them: change the sentences there, not here.\n"
             "/// A row is one thing somebody can mean, then the ways to say it in each language of `WORDS_TONGUES`.\n"
-            "namespace heme\n\n" + f'const SAID_WAYS: str = "{table()}"\n')
+            "namespace heme\n\n" + f'const SAID_WAYS: str = "{table()}"\n\n' + places(table()))
     same = os.path.exists(path) and open(path, encoding="utf-8").read() == text
     if "--check" in sys.argv:
         if not same: sys.exit("core/said_table.blood is not as tools/said.py writes it")
