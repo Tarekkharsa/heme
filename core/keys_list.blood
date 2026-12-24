@@ -1,0 +1,273 @@
+/// The list of a circle: which devices are in it, each with its own two public keys, and who let each one in.
+/// A list begins with a founding that one device signs, and grows by lines that a device already in it signs.
+/// Nobody leaves a list: the circle goes on with a new one. Everything read here may come from anyone.
+/// docs/KEYS.md says what the list is for.
+namespace heme
+
+pub const KEYS_MOST: u64 = 32
+const KEYS_GONE: u64 = 64
+const KEYS_MORE: u64 = 2048
+const NO_SIG: [u8; 64] = b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+
+/// The one sealing there is: HPKE with X25519, keys_hpke.blood. A later one gets the next bit.
+pub const SEAL_X25519: u8 = 1
+
+/// One device. `sign` is its Ed25519 key and `open` its X25519 key, both public. `seals` has a bit for each way of
+/// sealing a note that it understands, and `more` is room for the key of a later one. `by` let it in, and `sig`
+/// is that device's signature; in a founding both are empty and the founder's one signature covers all.
+pub struct KeyLine { dev: u64, name: str, sign: [u8; 32], open: [u8; 32], seals: u8, more: Vec<u8>, by: u64, sig: [u8; 64] }
+
+/// `id` is a random number of this list alone. `n` counts how often the circle went on without somebody, and
+/// `before` is the list it came from. `door` is the public key that the invitation is a hash of, or zeros for an
+/// invitation from before devices had keys. `gone` names the signing keys that were put out, so that a question
+/// about one of them can say so; a person may still let it in again.
+pub struct KeyList {
+    id: [u8; 32], n: u64, before: [u8; 32], door: [u8; 32], by: u64
+    base: Vec<KeyLine>, gone: Vec<[u8; 32]>, sig: [u8; 64], adds: Vec<KeyLine>
+}
+
+pub fn KeyList.none() -> KeyList { KeyList { id: NO_KEY, n: 0, before: NO_KEY, door: NO_KEY, by: 0, base: [], gone: [], sig: NO_SIG, adds: [] } }
+
+pub fn KeyList.is_none(l: KeyList) -> bool { l.base.len() == 0 }
+
+pub fn KeyLine.clone_of(k: KeyLine) -> KeyLine { KeyLine { dev: k.dev, name: k.name.clone(), sign: k.sign, open: k.open, seals: k.seals, more: k.more.clone(), by: k.by, sig: k.sig } }
+
+fn keys_64(raw: [u8]) -> [u8; 64] {
+    let out = NO_SIG
+    for i in 0u64..64 { out[i] = raw[i] }
+    out
+}
+
+/// What of a line is signed and sent, without who let it in.
+fn KeyLine.put_bare(k: KeyLine, mut b: std.bytes.Bytes) {
+    b.push_u64_le(k.dev)
+    link_put_short(mut b, k.name)
+    b.push_bytes(k.sign)
+    b.push_bytes(k.open)
+    b.push_byte(k.seals)
+    b.push_u16_le(k.more.len().to_u16())
+    b.push_bytes(k.more)
+}
+
+pub fn KeyLine.put(k: KeyLine, mut b: std.bytes.Bytes) {
+    k.put_bare(mut b)
+    b.push_u64_le(k.by)
+    b.push_bytes(k.sig)
+}
+
+fn key_line_get_bare(mut r: std.bytes.Reader) -> Option<KeyLine> {
+    let dev = r.u64_le()?
+    let raw = link_get_short(mut r)?
+    let sign = link_get_key(mut r)?
+    let open = link_get_key(mut r)?
+    let seals = r.u8()?
+    let n = r.u16_le()?.to_u64()
+    if n > KEYS_MORE { return .None }
+    let more = r.take(n)?.to_vec()
+    // A name is shown to a person, so it is cleaned like every name from outside.
+    if dev == 0 || seals & SEAL_X25519 == 0 || raw.len() > 24 || std.bytes.eq(sign, NO_KEY) || std.bytes.eq(open, NO_KEY) { return .None }
+    .Some(KeyLine { dev, name: link_name(raw, 24), sign, open, seals, more, by: 0, sig: NO_SIG })
+}
+
+pub fn key_line_get(mut r: std.bytes.Reader) -> Option<KeyLine> {
+    let k = key_line_get_bare(mut r)?
+    k.by = r.u64_le()?
+    k.sig = keys_64(r.take(64)?)
+    .Some(k)
+}
+
+fn keys_signed_line(id: [u8; 32], k: KeyLine) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme circle 2 line")
+    b.push_bytes(id)
+    k.put_bare(mut b)
+    b.push_u64_le(k.by)
+    b.into_vec()
+}
+
+fn KeyList.signed(l: KeyList) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme circle 2 founding")
+    b.push_bytes(l.id)
+    b.push_u64_le(l.n)
+    b.push_bytes(l.before)
+    b.push_bytes(l.door)
+    b.push_u64_le(l.by)
+    b.push_byte(l.base.len().to_u8())
+    for k in l.base { k.put_bare(mut b) }
+    b.push_byte(l.gone.len().to_u8())
+    for g in l.gone { b.push_bytes(g) }
+    b.into_vec()
+}
+
+/// Founds a list. `seed` is the signing key of the device `by`, which must be one of `base`.
+pub fn key_list_found(id: [u8; 32], n: u64, before: [u8; 32], door: [u8; 32], by: u64, move base: Vec<KeyLine>, move gone: Vec<[u8; 32]>, seed: [u8; 32]) -> KeyList {
+    let l = KeyList { id, n, before, door, by, base: move base, gone: move gone, sig: NO_SIG, adds: [] }
+    while l.gone.len() > KEYS_GONE { l.gone.drop_front(1) }
+    for k in mut l.base {
+        k.by = 0
+        k.sig = NO_SIG
+    }
+    l.sig = std.crypto.ed25519_sign_bytes(seed, l.signed())
+    l
+}
+
+pub fn KeyList.count(l: KeyList) -> u64 { l.base.len() + l.adds.len() }
+
+/// The line of a signing key.
+pub fn KeyList.find(l: KeyList, sign: [u8]) -> Option<KeyLine> {
+    for k in l.base { if std.bytes.eq(k.sign, sign) { return .Some(k.clone_of()) } }
+    for k in l.adds { if std.bytes.eq(k.sign, sign) { return .Some(k.clone_of()) } }
+    .None
+}
+
+/// The line of a device's id.
+pub fn KeyList.of(l: KeyList, dev: u64) -> Option<KeyLine> {
+    for k in l.base { if k.dev == dev { return .Some(k.clone_of()) } }
+    for k in l.adds { if k.dev == dev { return .Some(k.clone_of()) } }
+    .None
+}
+
+pub fn KeyList.was_out(l: KeyList, sign: [u8]) -> bool {
+    for g in l.gone { if std.bytes.eq(g, sign) { return true } }
+    false
+}
+
+/// Every device in it, the founding's first.
+pub fn KeyList.all(l: KeyList) -> Vec<KeyLine> {
+    let out: Vec<KeyLine> = []
+    for k in l.base { out.push(k.clone_of()) }
+    for k in l.adds { out.push(k.clone_of()) }
+    out
+}
+
+/// Takes a line that somebody signed. False unless a device of this list signed exactly this line for this
+/// list, and neither its id nor its key is another's. A line that is here already is fine.
+pub fn KeyList.take(mut l: KeyList, k: KeyLine) -> bool {
+    if l.find(k.sign) is .Some(have) { return have.dev == k.dev && std.bytes.eq(have.open, k.open) }
+    if l.count() >= KEYS_MOST || k.dev == 0 || l.of(k.dev) is .Some(_) { return false }
+    let .Some(by) = l.of(k.by) else { return false }
+    if std.crypto.ed25519_verify_bytes(by.sign, keys_signed_line(l.id, k), k.sig) != .Valid { return false }
+    l.adds.push(k.clone_of())
+    true
+}
+
+/// Lets a device in: the line as device `by` signs it with `seed`. False when the list has no room, or the id
+/// or key is taken.
+pub fn KeyList.let_in(mut l: KeyList, move k: KeyLine, by: u64, seed: [u8; 32]) -> bool {
+    if l.count() >= KEYS_MOST || k.dev == 0 || l.of(k.dev) is .Some(_) || l.find(k.sign) is .Some(_) || l.of(by) is .None { return false }
+    k.by = by
+    k.sig = std.crypto.ed25519_sign_bytes(seed, keys_signed_line(l.id, k))
+    l.adds.push(move k)
+    true
+}
+
+/// Takes what another device's copy of the same list has more. True when something was new.
+pub fn KeyList.merge(mut l: KeyList, other: KeyList) -> bool {
+    if !std.bytes.eq(l.id, other.id) { return false }
+    let grew = false
+    // A line can be signed by one that comes later in their order, so look again while anything fits.
+    for _ in 0..other.adds.len() {
+        let any = false
+        for k in other.adds {
+            if l.find(k.sign) is .None { if l.take(k) {
+                any = true
+                grew = true
+            } }
+        }
+        if !any { break }
+    }
+    grew
+}
+
+/// One number for who is in, equal on two devices that hold the same list.
+pub fn KeyList.mark(l: KeyList) -> [u8; 32] {
+    let keys: Vec<str> = []
+    for k in l.all() { keys.push(std.enc.hex_str(k.sign)) }
+    keys.sort()
+    let h = std.crypto.Sha256.new()
+    h.update(b"heme circle 2 mark")
+    h.update(l.id)
+    for k in keys { h.update(k) }
+    h.finish()
+}
+
+/// Whether everything in it is what it says: the founder is in it and signed it, every later line was signed by
+/// one that was in before it, and no id or key stands twice.
+pub fn KeyList.sound(l: KeyList) -> bool {
+    if l.base.len() == 0 || l.count() > KEYS_MOST || l.gone.len() > KEYS_GONE || std.bytes.eq(l.id, NO_KEY) { return false }
+    let founder = NO_KEY
+    for i in 0..l.base.len() {
+        let k = l.base[i]
+        if k.dev == l.by { founder = k.sign }
+        for j in 0..i { if l.base[j].dev == k.dev || std.bytes.eq(l.base[j].sign, k.sign) { return false } }
+    }
+    if std.bytes.eq(founder, NO_KEY) || std.crypto.ed25519_verify_bytes(founder, l.signed(), l.sig) != .Valid { return false }
+    let check = KeyList { id: l.id, n: l.n, before: l.before, door: l.door, by: l.by, base: l.all_base(), gone: l.gone.clone(), sig: l.sig, adds: [] }
+    for k in l.adds { if check.find(k.sign) is .Some(_) || !check.take(k) { return false } }
+    true
+}
+
+fn KeyList.all_base(l: KeyList) -> Vec<KeyLine> {
+    let out: Vec<KeyLine> = []
+    for k in l.base { out.push(k.clone_of()) }
+    out
+}
+
+pub fn KeyList.clone_of(l: KeyList) -> KeyList {
+    KeyList { id: l.id, n: l.n, before: l.before, door: l.door, by: l.by, base: l.all_base(), gone: l.gone.clone(), sig: l.sig, adds: l.all()[l.base.len()..].to_vec() }
+}
+
+pub fn KeyList.put(l: KeyList, mut b: std.bytes.Bytes) {
+    b.push_bytes(l.id)
+    b.push_u64_le(l.n)
+    b.push_bytes(l.before)
+    b.push_bytes(l.door)
+    b.push_u64_le(l.by)
+    b.push_byte(l.base.len().to_u8())
+    for k in l.base { k.put_bare(mut b) }
+    b.push_byte(l.gone.len().to_u8())
+    for g in l.gone { b.push_bytes(g) }
+    b.push_bytes(l.sig)
+    b.push_byte(l.adds.len().to_u8())
+    for k in l.adds { k.put(mut b) }
+}
+
+pub fn KeyList.bytes(l: KeyList) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    l.put(mut b)
+    b.into_vec()
+}
+
+/// Reads a list and believes it only when it is sound.
+pub fn key_list_get(mut r: std.bytes.Reader) -> Option<KeyList> {
+    let l = KeyList.none()
+    l.id = link_get_key(mut r)?
+    l.n = r.u64_le()?
+    l.before = link_get_key(mut r)?
+    l.door = link_get_key(mut r)?
+    l.by = r.u64_le()?
+    let n = r.u8()?.to_u64()
+    if n == 0 || n > KEYS_MOST { return .None }
+    for _ in 0..n { l.base.push(key_line_get_bare(mut r)?) }
+    let gone = r.u8()?.to_u64()
+    if gone > KEYS_GONE { return .None }
+    for _ in 0..gone { l.gone.push(link_get_key(mut r)?) }
+    l.sig = keys_64(r.take(64)?)
+    let adds = r.u8()?.to_u64()
+    if n + adds > KEYS_MOST { return .None }
+    for _ in 0..adds { l.adds.push(key_line_get(mut r)?) }
+    if !l.sound() { return .None }
+    .Some(l)
+}
+
+/// The best sealing two devices share, by what their signed lines say. 0 when they share none.
+pub fn keys_best(a: u8, b: u8) -> u8 {
+    let both = a & b
+    let bit: u8 = 128
+    while bit > 0 {
+        if both & bit != 0 { return bit }
+        bit = bit >> 1u8
+    }
+    0
+}
