@@ -1,0 +1,56 @@
+/// Ahead, kindly. When the person themselves changed the calendar and two things are at the same time now,
+/// Heme says so once, under its answer: they are looking at the calendar, so it is a good moment. One press has
+/// it sorted out, when there is a model to do that, and one press ends such offers for good. What was noticed
+/// is kept in `private/`, which never leaves this device and which no model is told.
+namespace heme
+
+pub const KINDLY_FILE: str = "private/noticed"
+const KINDLY_OFF: str = "off clash"
+const KINDLY_NEVER: str = "don't offer this again|dont offer this again|do not offer this again|don't offer that again|nicht mehr anbieten|biete das nicht mehr an|ne plus proposer|ne le propose plus|no ofrecer más|no lo ofrezcas más|لا تعرض هذا مرة أخرى|لا تعرض هذا مجددا"
+const KINDLY_AGAIN: str = "offer clashes again|tell me about clashes again|biete das wieder an|propose-le de nouveau|ofrécelo otra vez|اعرض هذا مرة أخرى"
+
+fn Desk.kindly_known(d: Desk) -> Vec<str> { if file_at(d.store.files, KINDLY_FILE) is .Some(f) { f.text.split("\n") } else { [] } }
+
+fn Desk.kindly_write(mut d: Desk, lines: Vec<str>) {
+    let keep: Vec<str> = []
+    // The newest hundred are enough to not say a thing twice.
+    for k in 0..lines.len() { if lines[k] != "" && k + 100 >= lines.len() { keep.push(lines[k].clone()) } }
+    d.store.record(d.time(), "heme", .Write, KINDLY_FILE, .Some(File { path: KINDLY_FILE, text: "${std.text.join(keep, "\n")}\n", foreign: false }), "")
+}
+
+/// After a line that Heme did by itself. `before` is the newest entry of the ledger when the line came.
+pub fn Desk.kindly_after(mut d: Desk, before: u64) {
+    if d.glass.meaning_done || d.glass.draft is .Some(_) { return }
+    let state = "state/${d.calendar_name()}"
+    let touched = false
+    for n in before + 1..d.store.count() + 1 { if d.store.entry(n) is .Some(e) { if e.path == state { touched = true } } }
+    if !touched { return }
+    let known = d.kindly_known()
+    if known.contains(KINDLY_OFF) { return }
+    for c in d.plan_clashes() {
+        let key = clipped(guest_words(c.0, 300), 300)
+        if known.contains(key) { continue }
+        known.push(key)
+        d.kindly_write(known)
+        d.glass.answer.push(Line { text: "⚠ ${d.word_with("several.clash", "what", c.1)}", tone: 6 })
+        let offers = d.glass.next_up.all.clone()
+        // Sorting it out is several things at once, which a model does and the person then sees as one draft.
+        if d.brain() is .Some(_) { offers.push(NextUp { say: d.word("kindly.sort"), line: "${c.0.replace(" + ", " and ")} are at the same time, move one of them to a free time", does: .Line }) }
+        offers.push(NextUp { say: d.word("kindly.never"), line: "don't offer this again", does: .Line })
+        d.offer(move offers, "")
+        return
+    }
+}
+
+/// "Don't offer this again", pressed or said, and the way back.
+pub fn Desk.kindly_hears(mut d: Desk, line: str) -> bool {
+    let off = reading_is(KINDLY_NEVER, line) || lower(line.trim()) == lower(d.word("kindly.never"))
+    if !off && !reading_is(KINDLY_AGAIN, line) { return false }
+    let known = d.kindly_known()
+    known.retain { l => l != KINDLY_OFF }
+    if off { known.push(KINDLY_OFF.clone()) }
+    d.kindly_write(known)
+    d.glass.next_up = NextSteps.new()
+    d.glass.answer = [Line { text: d.word(if off { "kindly.off" } else { "kindly.on" }), tone: 1 }]
+    true
+}

@@ -317,6 +317,11 @@ the one place where a stranger's words can become the person's, and it takes the
 `node tools/clever_test.mjs` put hostile text in every place it can come from: a file, a shared thing, a pasted wish, the model's
 own reply, a voice.
 
+**Ahead, kindly** (`core/several_kindly.blood`). When the person themselves changed the calendar and two things are at the same
+time now, Heme says so once under its answer, while they are looking at it. One press has a model sort it out, as a wish like any
+other with its draft; without a model that press isn't there. One press, or "don't offer this again", ends such notices until
+"offer clashes again". What was noticed is in `private/noticed`, which never leaves the device and which no model is told.
+
 `node tools/clever_test.mjs` runs sixty wishes of a family against the kernel and checks each on the ledger: with a stand-in for the
 model it takes a minute and is a test; with `--engine DIR --gguf FILE` it measures a real model.
 
