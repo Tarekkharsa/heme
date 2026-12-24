@@ -174,7 +174,7 @@ Durations: `10s 5m 2h 1d`. Show elements, one per line: `text`, `big` (large dig
 or `.` is a lit half-cell) or a picture by name, `dots NAME, EXPR of EXPR` for a smaller one; `stamp EXPR` (a red label);
 `pair EXPR, EXPR` (both ends of a line); `dial EXPR of EXPR, TEXT` (a ring with a short text inside); `face TIME` (a clock with hands);
 `month N, DATES` or `month N, DATES -> EVENT` (DATES are texts like `"2027-01-31"`, days since 1970, or a calendar's records with `day`, `last` and
-`every: "year"`, or `every: "week"` and `until`, which mark that weekday from the first day to the last; each day is then a button that gives EVENT the day since 1970); `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
+`every: "year"`, or `every: "week"` and `until`, which mark that weekday from the first day to the last, or `every: "month"` as in the rings; each day is then a button that gives EVENT the day since 1970); `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
 `input NAME EXPR -> EVENT` (a text field; EXPR is its hint; in the event `typed` is what was entered and the field is cleared);
 `row` + block (children side by side); `column` + block (below each other, inside a row); `if`/`else if`/`else`; `for X in LIST` or `for X, I in LIST` (I starts at 0).
 
@@ -513,6 +513,15 @@ letting time run, also for a widget that isn't on the screen (`core/ring_cell.bl
 | `time`, `day` | once, at that minute of the day by the clock on the wall, on that day since 1970 |
 | `time`, `days` | again and again, on those weekdays (Sunday 0). `days` may be left out for every day |
 | `time`, `day`, `every: "year"` | every year on the date of that day, a birthday. One of 29 February comes on the 28th in other years |
+| `time`, `day`, `every: "week"`, `weeks` | every `weeks` weeks (2 to 52) on the weekday of that day, from that day on: "every other Tuesday" |
+| `time`, `day`, `every: "month"`, `months`, `date` or `on` | every `months` months (1 when left out) from the month of that day: on `date` (1 to 31), on the last day (`on: "last"`), on that weekday of the month as the day is (`on: "week"`: the second Tuesday), or on the last such weekday (`on: "lastweek"`). The 31st comes on the last day of a shorter month, and the 29th of February on the 28th; the answer to the wish says so. The next three are told, so a closed phone rings for months |
+
+A reminder is said that way in five languages (`core/ring_month.blood`): "on the 1st of every month", "on the last day of the month",
+"the first Saturday of every month", "every three months on the 1st", "every other Tuesday", "every year on 4 May". What could mean two
+things asks with a button for each: "every month" with no day asks which day, "every second Tuesday" asks whether every other week or
+the second of the month. "On the 12th" alone is the next 12th. "Every three days" or "every 3 hours" can't be kept yet, as rings
+come on days of the week; the answer says so in one sentence and offers days of the week. "Whose turn is it to do the dishes" is
+answered with what a chore chart does, and a button to make one.
 
 `from` is optional: nothing before that second counts. `until` is optional too: nothing after that second rings, so one of every
 week can end. Times by the wall are kept as such, and not as seconds, so nine in the morning stays nine
@@ -577,8 +586,9 @@ kept at once like any plain thing; the next go straight into it, and "undo" take
 or a span of days, since "lunch with Sara tomorrow" may be meant for a list.
 
 - **Plain entries.** The calendar widget (`catalogue/calendar.cell`) keeps `items`, each `(what, day, time, end, last, every, until)`: the day
-  since 1970, the minute of the day or none for the whole day, the minute it ends, the last day of several, and `every: "year"` or
-  `every: "week"` with the last day it comes. A calendar kept before `every: "week"` keeps its own source, and shows such an entry once. Heme hands it what was said through
+  since 1970, the minute of the day or none for the whole day, the minute it ends, the last day of several, and `every: "year"`,
+  `every: "week"` with the last day it comes, or `every: "month"` with `months`, `date` and `on` as in the rings above ("rent on the 1st of
+  every month", "book club on the last Friday of the month"). "Count down to Christmas" and "days until" are no entry: they go to what counts days. A calendar kept before `every: "week"` keeps its own source, and shows such an entry once. Heme hands it what was said through
   `on appointment(a)` and `on moved(i, a)`. So [sharing](SHARING.md) merges a calendar entry by entry like any list.
 - **Rings.** Its `rings` line calls 30 minutes before something starts, and at 8:00 on a day that has no time. Only the 64 soonest are told,
   from the day something was last put in.
@@ -671,6 +681,15 @@ Words are about the thing in focus or, for six lines, the one just made or chang
 - **Tables of amounts** (`catalogue/price-list.cell`, `core/tally.blood`): "a price list: bread 2, croissant 1.50", "my budget: rent 800,
   food 300" (with a total), "croissants are 1.60 now", "take the coffee out", "add up 2 breads and 3 coffees", "a till". Amounts are whole
   cents; commas and points are read as either language writes them, Arabic digits too, and shown with the person's.
+- **Money at home** (the same cell with `book = true`, `core/money.blood`): "12.50 for lunch", "spent 40 on fuel yesterday", "groceries
+  54.20" write down what was spent, with its day; "what did I spend this month", "how much did I spend on fuel", "my budget for January"
+  add it up; "a budget of 300 a month" and "how much is left" keep one plan for the month; "save 500 for a bike", "put 20 into the bike
+  savings" and "how much have I saved" keep goals. "A budget", "track my spending" and "a savings goal" make the book. No bank, no
+  advice. The money's sign is the one the person wrote, never guessed. A sentence with a time, a person to split with or a reminder in it
+  is somebody else's, and so is one with two kinds of money ("20 euros in dollars") or "we were three"; a price list in front keeps its
+  own rows. A money book is the person's own: it goes to their devices and to whom they share it with, like any thing, but is never told
+  to a model (`money_is`, `told_never`, `files_for`), as care and letters aren't: day by day it says where they were and what they
+  bought. A table of amounts ("my budget: rent 800, food 300") is told, as before the book, so a helper can change one of its rows.
 - **Flashcards** (`catalogue/flashcards.cell`, `core/study.blood`): "make flashcards for biology", then "mitochondria is the power house of
   the cell". "Quiz me on biology" says each front; "turn", "I knew it", "no" and "stop" answer, also by voice. A card that wasn't known
   comes back after the next one, a known one later and later.

@@ -228,7 +228,7 @@ const tablesFile = () => { const i = process.argv.indexOf('--tables'); return i 
 if (process.argv[1]?.endsWith('meaning.mjs') && process.argv.includes('--try')) {
   const { allSaid } = await import(`${lab}/said.mjs`)
   const { held } = await import('./understand_test.mjs')
-  const ALSO = { timer: ['remind'], remind: ['event', 'timer'], event: ['remind'], counter: ['habit'], habit: ['counter'], quiz: ['flashcards'], world_clock: ['clock'] }
+  const ALSO = { timer: ['remind'], remind: ['event', 'timer'], event: ['remind'], counter: ['habit'], habit: ['counter'], quiz: ['flashcards'], world_clock: ['clock'], list_new: ['list_add'] }
   const RISKY = new Set(['delete', 'share', 'call', 'undo', 'remind', 'list_tick'])
   const tuned = allSaid(`${lab}/said`).filter(r => !held(r.id))
   const kept = new Map(fs.readFileSync(tablesFile(), 'utf8').split('\n').filter(l => l.startsWith('tables\t')).map(l => { const f = l.split('\t'); return [f[1], { v: f[2], how: f[3], label: f[4] }] }))
@@ -255,7 +255,7 @@ if (process.argv[1]?.endsWith('meaning.mjs') && process.argv.includes('--try')) 
 if (process.argv[1]?.endsWith('meaning.mjs') && process.argv.includes('--deeds')) {
   const { allSaid } = await import(`${lab}/said.mjs`)
   const { held } = await import('./understand_test.mjs')
-  const ALSO = { timer: ['remind'], remind: ['event', 'timer'], event: ['remind'], counter: ['habit'], habit: ['counter'], quiz: ['flashcards'], world_clock: ['clock'] }
+  const ALSO = { timer: ['remind'], remind: ['event', 'timer'], event: ['remind'], counter: ['habit'], habit: ['counter'], quiz: ['flashcards'], world_clock: ['clock'], list_new: ['list_add'] }
   const tuned = allSaid(`${lab}/said`).filter(r => !held(r.id))
   const kept = new Map(fs.readFileSync(tablesFile(), 'utf8').split('\n').filter(l => l.startsWith('tables\t')).map(l => { const f = l.split('\t'); return [f[1], { v: f[2], how: f[3], label: f[4] }] }))
   const m = trainNgram(trainingRows(), { bits: 12, most: 24000 })
@@ -277,7 +277,7 @@ export const LINES = { timer: 'a timer', clock: 'a clock', world_clock: 'a world
 export const ONLY_OFFERED = new Set(['remind', 'event', 'undo', 'print', 'list_new', 'flashcards', 'counter', 'countdown', 'convert', 'world_clock', 'price_list', 'timetable', 'habit', 'note', 'split',
   // A model mixes up opposites: "make the writing smaller" lies close to "larger". The person picks one of the two.
   'larger', 'smaller', 'dark', 'light'])
-export const ALSO = { timer: ['remind'], remind: ['event', 'timer'], event: ['remind'], counter: ['habit'], habit: ['counter'], quiz: ['flashcards'], world_clock: ['clock'] }
+export const ALSO = { timer: ['remind'], remind: ['event', 'timer'], event: ['remind'], counter: ['habit'], habit: ['counter'], quiz: ['flashcards'], world_clock: ['clock'], list_new: ['list_add'] }
 export const RISKY = new Set(['delete', 'share', 'call', 'undo', 'remind', 'list_tick'])
 
 if (process.argv[1]?.endsWith('meaning.mjs') && process.argv.includes('--cascade')) {

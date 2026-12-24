@@ -675,7 +675,7 @@ EVERYDAY_LABELS = [
     ("a calculator", "آلة حاسبة", "ein Taschenrechner", "une calculatrice", "una calculadora"),
     ("notes", "ملاحظات", "Notizen", "notes", "notas"),
     ("the weather", "الطقس", "das Wetter", "la météo", "el tiempo"),
-    ("I can ring on days of the week, at times of the day. Say it that way, such as every day at 9:00.", "أستطيع أن أرن في أيام الأسبوع، في أوقات من اليوم. قلها هكذا، مثل: كل يوم الساعة 9:00.", "Ich kann an Wochentagen zu Uhrzeiten klingeln. Sagen Sie es so, zum Beispiel: jeden Tag um 9:00.", "Je peux sonner certains jours de la semaine, à certaines heures. Dites-le ainsi, par exemple : tous les jours à 9:00.", "Puedo sonar en días de la semana, a horas del día. Dígalo así, por ejemplo: todos los días a las 9:00."),
+    ("I can ring on days of the week, of the month and of the year, at times of the day. Say it that way, such as every day at 9:00.", "أستطيع أن أرن في أيام الأسبوع والشهر والسنة، في أوقات من اليوم. قلها هكذا، مثل: كل يوم الساعة 9:00.", "Ich kann an Wochentagen, an Tagen im Monat und im Jahr klingeln, zu Uhrzeiten. Sagen Sie es so, etwa: jeden Tag um 9:00.", "Je peux sonner certains jours de la semaine, du mois et de l’année, à certaines heures. Dites-le ainsi, par exemple : tous les jours à 9:00.", "Puedo sonar en días de la semana, del mes y del año, a ciertas horas. Dígalo así, por ejemplo: todos los días a las 9:00."),
     ("I can't notice when that happens, so I would ring at the wrong time. I can ring at a time you say.", "لا أستطيع أن ألاحظ متى يحدث ذلك، فسأرن في وقت خاطئ. أستطيع أن أرن في وقت تقوله.", "Ich merke nicht, wann das geschieht, und würde zur falschen Zeit klingeln. Ich kann zu einer Zeit klingeln, die Sie sagen.", "Je ne peux pas remarquer quand cela arrive, je sonnerais donc au mauvais moment. Je peux sonner à l’heure que vous dites.", "No puedo notar cuándo ocurre eso, así que sonaría a destiempo. Puedo sonar a la hora que usted diga."),
     ("Which day is that? Say it with the day and the time, such as on Monday at 10.", "أي يوم هذا؟ قله مع اليوم والوقت، مثل: يوم الاثنين الساعة 10.", "Welcher Tag ist das? Sagen Sie es mit Tag und Uhrzeit, zum Beispiel: am Montag um 10.", "Quel jour est-ce ? Dites-le avec le jour et l’heure, par exemple : lundi à 10 h.", "¿Qué día es? Dígalo con el día y la hora, por ejemplo: el lunes a las 10."),
     ("When shall it ring? Say it with the time, such as tomorrow at 9, or in 20 minutes.", "متى أرن؟ قلها مع الوقت، مثل: غداً الساعة 9، أو بعد 20 دقيقة.", "Wann soll es klingeln? Sagen Sie es mit der Zeit, zum Beispiel: morgen um 9 oder in 20 Minuten.", "Quand dois-je sonner ? Dites-le avec l’heure, par exemple : demain à 9 h, ou dans 20 minutes.", "¿Cuándo debe sonar? Dígalo con la hora, por ejemplo: mañana a las 9, o en 20 minutos."),
@@ -915,6 +915,7 @@ MORE = [
     ("answer.business", "I can't make invoices or books yet. These help with the numbers.", "لا أستطيع صنع فواتير أو دفاتر حسابات بعد. هذه تساعد في الأرقام.", "Rechnungen und Buchhaltung kann ich noch nicht. Das hier hilft bei den Zahlen.", "Je ne sais pas encore faire de factures ni de comptes. Ceci aide pour les chiffres.", "Todavía no sé hacer facturas ni cuentas. Esto ayuda con los números."),
     ("answer.draw", "I can't let you draw yet. For writing there is a note.", "لا أستطيع أن أتيح لك الرسم بعد. للكتابة هناك ملاحظة.", "Zeichnen geht noch nicht. Zum Schreiben gibt es eine Notiz.", "Je ne peux pas encore vous laisser dessiner. Pour écrire, il y a une note.", "Todavía no puede dibujar aquí. Para escribir hay una nota."),
     ("answer.recipe", "I don't know recipes yet. I can keep the plan for the week and the shopping.", "لا أعرف وصفات بعد. أستطيع أن أحفظ خطة الأسبوع والتسوق.", "Rezepte kenne ich noch nicht. Den Plan für die Woche und den Einkauf kann ich behalten.", "Je ne connais pas encore de recettes. Je peux garder le plan de la semaine et les courses.", "Todavía no sé recetas. Puedo guardar el plan de la semana y la compra."),
+    ("answer.chores-who", "Who does what each week is kept in a chore chart. Its turns change every Monday.", "من يفعل ماذا كل أسبوع يُحفظ في جدول المهام. يتبدل الدور كل يوم اثنين.", "Wer was jede Woche macht, steht in einem Putzplan. Die Reihe wechselt jeden Montag.", "Qui fait quoi chaque semaine se note dans un tableau des tâches. Le tour change chaque lundi.", "Quién hace qué cada semana se guarda en un cuadro de tareas. El turno cambia cada lunes."),
     ("answer.kids-off", "I can't lock a screen by the clock yet. A timer that children can read helps.", "لا أستطيع قفل الشاشة بحسب الساعة بعد. مؤقت يستطيع الأطفال قراءته يساعد.", "Einen Bildschirm nach der Uhr sperren kann ich noch nicht. Ein Timer, den Kinder lesen können, hilft.", "Je ne peux pas encore verrouiller un écran selon l’heure. Un minuteur que les enfants savent lire aide.", "Todavía no puedo bloquear una pantalla por horario. Ayuda un temporizador que los niños sepan leer."),
     ("answer.translate", "I can't translate by myself yet. An AI could, once one of your devices has one.", "لا أستطيع الترجمة وحدي بعد. يستطيع ذلك ذكاء اصطناعي حين يصير على أحد أجهزتك.", "Übersetzen kann ich allein noch nicht. Eine KI könnte es, sobald eines Ihrer Geräte eine hat.", "Je ne sais pas encore traduire seul. Une IA le pourrait, dès qu’un de vos appareils en a une.", "Todavía no sé traducir solo. Una IA podría, cuando uno de sus dispositivos tenga una."),
     ("answer.hurt", "Please don't stay alone with this. Call somebody you trust now, or the emergency number: 112 from a mobile phone almost everywhere, 911 in America. On findahelpline.com there are people to talk to in your country, at any hour.", "من فضلك لا تبقَ وحدك مع هذا. اتصل الآن بشخص تثق به، أو برقم الطوارئ: 112 من الهاتف المحمول في أغلب الأماكن، و911 في أمريكا. وفي findahelpline.com أناس تتحدث معهم في بلدك، في أي ساعة.", "Bitte bleiben Sie damit nicht allein. Rufen Sie jetzt jemanden an, dem Sie vertrauen, oder den Notruf: 112 vom Handy fast überall, 911 in Amerika. Auf findahelpline.com finden Sie Menschen in Ihrem Land zum Reden, zu jeder Stunde.", "S’il vous plaît, ne restez pas seul avec cela. Appelez maintenant quelqu’un de confiance, ou le numéro d’urgence : 112 depuis un portable presque partout, 911 en Amérique. Sur findahelpline.com, il y a des gens à qui parler dans votre pays, à toute heure.", "Por favor, no se quede solo con esto. Llame ahora a alguien de confianza, o al número de emergencias: 112 desde un móvil casi en todas partes, 911 en América. En findahelpline.com hay personas con quien hablar en su país, a cualquier hora."),
@@ -2711,15 +2712,77 @@ FIRST_HOUR_LABELS = [
 ]
 
 
+HOUSEHOLD = [
+    # what comes back each month, every few weeks or each year (core/ring_month.blood)
+    ("ring.reminds", "Reminds you {when}: {what}.", "يذكّرك {when}: {what}.", "Erinnert Sie {when}: {what}.", "Vous rappelle {when} : {what}.", "Le recuerda {when}: {what}."),
+    ("when.at", "{when} at {time}", "{when} الساعة {time}", "{when} um {time}", "{when} à {time}", "{when} a las {time}"),
+    ("when.today", "today", "اليوم", "heute", "aujourd’hui", "hoy"),
+    ("when.yesterday", "yesterday", "أمس", "gestern", "hier", "ayer"),
+    ("when.tomorrow", "tomorrow", "غداً", "morgen", "demain", "mañana"),
+    ("when.on", "on {day}", "يوم {day}", "am {day}", "le {day}", "el {day}"),
+    ("when.every.day", "every day", "كل يوم", "jeden Tag", "tous les jours", "todos los días"),
+    ("when.every.weekday", "every weekday", "كل يوم عمل", "an jedem Werktag", "chaque jour de semaine", "cada día laborable"),
+    ("when.every", "every {days}", "كل {days}", "jeden {days}", "chaque {days}", "cada {days}"),
+    ("when.and", "and", "و", "und", "et", "y"),
+    ("when.first", ", the first time {when}", "، أول مرة {when}", ", zum ersten Mal {when}", ", la première fois {when}", ", la primera vez {when}"),
+    ("when.year", "every year on {date}", "كل سنة في {date}", "jedes Jahr am {date}", "chaque année le {date}", "cada año el {date}"),
+    ("when.weeks", "every {m} weeks on {day}", "كل {m} أسابيع يوم {day}", "alle {m} Wochen am {day}", "toutes les {m} semaines le {day}", "cada {m} semanas el {day}"),
+    ("when.weeks.2", "every other {day}", "كل أسبوعين يوم {day}", "jeden zweiten {day}", "un {day} sur deux", "cada dos semanas el {day}"),
+    ("month.date", "on the {date} of every month", "يوم {date} من كل شهر", "am {date}. jedes Monats", "le {date} de chaque mois", "el día {date} de cada mes"),
+    ("month.date.n", "on the {date} of every {m} months", "يوم {date} كل {m} أشهر", "am {date}. alle {m} Monate", "le {date} tous les {m} mois", "el día {date} cada {m} meses"),
+    ("month.last", "on the last day of every month", "في آخر يوم من كل شهر", "am letzten Tag jedes Monats", "le dernier jour de chaque mois", "el último día de cada mes"),
+    ("month.last.n", "on the last day of every {m} months", "في آخر يوم كل {m} أشهر", "am letzten Tag alle {m} Monate", "le dernier jour tous les {m} mois", "el último día cada {m} meses"),
+    ("month.week", "on the {nth} {day} of every month", "يوم {day} {nth} من كل شهر", "am {nth} {day} jedes Monats", "le {nth} {day} de chaque mois", "el {nth} {day} de cada mes"),
+    ("month.week.n", "on the {nth} {day} of every {m} months", "يوم {day} {nth} كل {m} أشهر", "am {nth} {day} alle {m} Monate", "le {nth} {day} tous les {m} mois", "el {nth} {day} cada {m} meses"),
+    ("month.nths", "first second third fourth fifth last", "الأول الثاني الثالث الرابع الخامس الأخير", "ersten zweiten dritten vierten fünften letzten", "premier deuxième troisième quatrième cinquième dernier", "primer segundo tercer cuarto quinto último"),
+    # money at home (core/money.blood)
+    ("money.made", "Your money book. Say what you spend, like “12.50 for lunch”, and ask “what did I spend this month”.", "دفتر مصاريفك. قل ما تصرفه، مثل «12.50 للغداء»، واسأل «كم صرفت هذا الشهر».", "Ihr Haushaltsbuch. Sagen Sie, was Sie ausgeben, etwa „12,50 für Mittagessen“, und fragen Sie „wie viel habe ich diesen Monat ausgegeben“.", "Votre carnet de dépenses. Dites ce que vous dépensez, par exemple « 12,50 pour le déjeuner », et demandez « combien j’ai dépensé ce mois-ci ».", "Su libro de gastos. Diga lo que gasta, por ejemplo «12,50 en la comida», y pregunte «cuánto he gastado este mes»."),
+    ("money.spent", "{what}: {amount}, {when}. Spent this month: {month}.", "{what}: {amount}، {when}. المصروف هذا الشهر: {month}.", "{what}: {amount}, {when}. Diesen Monat ausgegeben: {month}.", "{what} : {amount}, {when}. Dépensé ce mois-ci : {month}.", "{what}: {amount}, {when}. Gastado este mes: {month}."),
+    ("money.thing", "Spent", "مصروف", "Ausgabe", "Dépense", "Gasto"),
+    ("money.left.part", "{left} of your plan is left.", "بقي {left} من خطتك.", "Vom Plan sind noch {left} übrig.", "Il reste {left} sur votre plan.", "Quedan {left} de su plan."),
+    ("money.over.part", "That is {over} over your plan.", "هذا يزيد {over} على خطتك.", "Das sind {over} über dem Plan.", "C’est {over} de plus que votre plan.", "Son {over} por encima de su plan."),
+    ("money.when.month", "this month", "هذا الشهر", "diesen Monat", "ce mois-ci", "este mes"),
+    ("money.when.week", "this week", "هذا الأسبوع", "diese Woche", "cette semaine", "esta semana"),
+    ("money.when.in", "in {month}", "في {month}", "im {month}", "en {month}", "en {month}"),
+    ("money.total", "Spent {when}: {amount}.", "المصروف {when}: {amount}.", "Ausgegeben {when}: {amount}.", "Dépensé {when} : {amount}.", "Gastado {when}: {amount}."),
+    ("money.on", "Spent on {what} {when}: {amount}.", "المصروف على {what} {when}: {amount}.", "Für {what} ausgegeben {when}: {amount}.", "Dépensé pour {what} {when} : {amount}.", "Gastado en {what} {when}: {amount}."),
+    ("money.none", "Nothing written down {when}. Say what you spend, like “12.50 for lunch”.", "لا شيء مكتوب {when}. قل ما تصرفه، مثل «12.50 للغداء».", "{when} ist nichts eingetragen. Sagen Sie, was Sie ausgeben, etwa „12,50 für Mittagessen“.", "Rien de noté {when}. Dites ce que vous dépensez, par exemple « 12,50 pour le déjeuner ».", "Nada anotado {when}. Diga lo que gasta, por ejemplo «12,50 en la comida»."),
+    ("money.plan", "A plan of {amount} a month, for all you write down.", "خطة من {amount} في الشهر، لكل ما تكتبه.", "Ein Plan von {amount} im Monat, für alles, was Sie eintragen.", "Un plan de {amount} par mois, pour tout ce que vous notez.", "Un plan de {amount} al mes, para todo lo que anote."),
+    ("money.left", "Of {plan} this month, {left} is left.", "من {plan} هذا الشهر بقي {left}.", "Von {plan} sind diesen Monat noch {left} übrig.", "Sur {plan} ce mois-ci, il reste {left}.", "De {plan} este mes, quedan {left}."),
+    ("money.over", "This month is {over} over the plan of {plan}.", "هذا الشهر يزيد {over} على خطة {plan}.", "Dieser Monat liegt {over} über dem Plan von {plan}.", "Ce mois-ci dépasse de {over} le plan de {plan}.", "Este mes va {over} por encima del plan de {plan}."),
+    ("money.noplan", "There is no plan yet: say “a budget of 300 a month”. Spent this month: {amount}.", "لا خطة بعد: قل «ميزانية 300 في الشهر». المصروف هذا الشهر: {amount}.", "Noch kein Plan: Sagen Sie „ein Budget von 300 im Monat“. Diesen Monat ausgegeben: {amount}.", "Pas encore de plan : dites « un budget de 300 par mois ». Dépensé ce mois-ci : {amount}.", "Aún no hay plan: diga «un presupuesto de 300 al mes». Gastado este mes: {amount}."),
+    ("money.goal", "Saving for {what}: {saved} of {amount}.", "ادخار لـ{what}: {saved} من {amount}.", "Sparen für {what}: {saved} von {amount}.", "Épargne pour {what} : {saved} sur {amount}.", "Ahorro para {what}: {saved} de {amount}."),
+    ("money.goal.ask", "What for, and how much? Say it like “save 500 for a bike”.", "لماذا، وكم؟ قلها مثل «وفر 500 لدراجة».", "Wofür, und wie viel? Sagen Sie etwa „spare 500 für ein Fahrrad“.", "Pour quoi, et combien ? Dites par exemple « économiser 500 pour un vélo ».", "¿Para qué y cuánto? Dígalo así: «ahorrar 500 para una bici»."),
+    ("money.saved.none", "Nothing is saved toward anything yet. Say it like “save 500 for a bike”.", "لا ادخار لشيء بعد. قلها مثل «وفر 500 لدراجة».", "Noch wird auf nichts gespart. Sagen Sie etwa „spare 500 für ein Fahrrad“.", "Rien n’est encore épargné. Dites par exemple « économiser 500 pour un vélo ».", "Aún no ahorra para nada. Dígalo así: «ahorrar 500 para una bici»."),
+    ("money.later", "{month} hasn't come yet.", "{month} لم يأتِ بعد.", "Der {month} ist noch nicht da.", "{month} n’est pas encore arrivé.", "{month} aún no ha llegado."),
+    ("near.remind", "remind me {when}", "ذكّرني {when}", "erinnere mich {when}", "rappelle-moi {when}", "recuérdame {when}"),
+    ("month.short", "In a month with fewer days, on its last day.", "وفي شهر أقصر، في آخر يوم منه.", "In einem kürzeren Monat am letzten Tag.", "Dans un mois plus court, le dernier jour.", "En un mes más corto, el último día."),
+]
+
+HOUSEHOLD_LABELS = [
+    ("Money", "المصاريف", "Haushaltsbuch", "Dépenses", "Gastos"),
+    ("spent this month", "مصروف هذا الشهر", "diesen Monat ausgegeben", "dépensé ce mois-ci", "gastado este mes"),
+    ("Plan", "الخطة", "Plan", "Plan", "Plan"),
+    ("Left", "الباقي", "Übrig", "Reste", "Queda"),
+    ("Over", "زيادة", "Darüber", "Dépassé", "Excedido"),
+    ("Nothing written yet: say “12.50 for lunch”", "لا شيء مكتوب بعد: قل «12.50 للغداء»", "Noch nichts eingetragen: Sagen Sie „12,50 für Mittagessen“", "Rien de noté : dites « 12,50 pour le déjeuner »", "Nada anotado: diga «12,50 en la comida»"),
+    ("What and amount: Lunch 12.50", "ماذا والمبلغ: غداء 12.50", "Was und Betrag: Mittagessen 12,50", "Quoi et montant : Déjeuner 12,50", "Qué e importe: Comida 12,50"),
+    ("every month", "كل شهر", "jeden Monat", "chaque mois", "cada mes"),
+    ("On which day of the month? Say it such as on the 1st of every month.", "في أي يوم من الشهر؟ قلها مثل: يوم 1 من كل شهر.", "An welchem Tag des Monats? Sagen Sie es etwa so: am 1. jedes Monats.", "Quel jour du mois ? Dites-le par exemple ainsi : le 1 de chaque mois.", "¿Qué día del mes? Dígalo así, por ejemplo: el día 1 de cada mes."),
+    ("Every few weeks, or that day of each month? Press the one you mean.", "كل بضعة أسابيع، أم ذلك اليوم من كل شهر؟ اضغط ما تقصده.", "Alle paar Wochen oder dieser Tag in jedem Monat? Drücken Sie, was Sie meinen.", "Toutes les quelques semaines, ou ce jour-là de chaque mois ? Appuyez sur ce que vous voulez dire.", "¿Cada pocas semanas, o ese día de cada mes? Pulse lo que quiere decir."),
+    ("Which day of the year? Say it with the date, such as every year on 4 May.", "أي يوم من السنة؟ قلها مع التاريخ، مثل: كل سنة في 4 مايو.", "Welcher Tag im Jahr? Sagen Sie es mit dem Datum, etwa: jedes Jahr am 4. Mai.", "Quel jour de l’année ? Dites-le avec la date, par exemple : chaque année le 4 mai.", "¿Qué día del año? Dígalo con la fecha, por ejemplo: cada año el 4 de mayo."),
+]
+
+
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS:
+    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

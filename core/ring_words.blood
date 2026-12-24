@@ -118,6 +118,17 @@ fn AskText.ring_day(mut r: AskText) -> str {
         let _ = r.take("on the|on")
         return "date ${p.0.day} ${p.0.month} ${p.0.year}"
     }
+    // "On the 12th": the next 12th, this month or the next.
+    for i in 0..r.words.len() {
+        if r.words[i].used || r.words[i].low != "the" || i + 1 >= r.words.len() || r.words[i + 1].used { continue }
+        let low = r.words[i + 1].low.clone()
+        let dom = month_dom(low)
+        if dom == 0 || low == "$dom" || ask_listed("first second third", low) && !(i > 0 && r.words[i - 1].low == "on") { continue }
+        if i + 2 < r.words.len() && (ask_month_named(r.words[i + 2].low) > 0 || ask_listed("of day days week weeks month months", r.words[i + 2].low)) { continue }
+        let from_ = if i > 0 && !r.words[i - 1].used && r.words[i - 1].low == "on" { i - 1 } else { i }
+        r.use_words(from_, i + 2 - from_)
+        return "mday $dom"
+    }
     if r.take("today") { return "day 0" }
     ""
 }
@@ -221,8 +232,11 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
     let pills = r.words.any({ w => ask_listed(RING_PILLS, w.low) })
     let _ = r.take("remind me|remind us|remind|a reminder|reminder|reminders")
     // "Remind me about Alarm" is how "set an alarm" arrives here.
-    if !r.has("about alarm") { let _ = r.take("an alarm|alarm|alarms") }
-    let every = r.ring_every()
+    if !r.has("about alarm|smoke alarm|fire alarm|burglar alarm|car alarm|house alarm|the alarm") { let _ = r.take("an alarm|alarm|alarms") }
+    // The rent on the 1st, the bins every other week, a birthday each year: see core/ring_month.blood.
+    let again = r.ring_month()
+    if again.starts_with("ask.") { return .None }
+    let every = if again == "" { r.ring_every() } else { 0 }
     let when: Vec<str> = []
     // How long from now, but not how long the thing itself takes: "bake for 20 minutes at 5".
     let long = r.clone()
@@ -231,7 +245,7 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
     let clocked = both.time_of_day() is .Some(_)
     if after is .Some(_) && clocked && !r.has("in") { after = .None }
     if after is .Some(s) {
-        if every != 0 { return .None }
+        if every != 0 || again != "" { return .None }
         r = move long
         if r.ring_day() != "" { return .None }
         let _ = r.take("from now|later")
@@ -239,23 +253,26 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
     } else {
         let day = r.ring_day()
         // A second day, or a day beside "every", was meant in a way that isn't known here.
-        if day != "" { let more = r.clone(); if every != 0 || more.ring_day() != "" { return .None } }
+        if day != "" { let more = r.clone(); if every != 0 || again != "" || more.ring_day() != "" { return .None } }
         let tonight = r.has("tonight|this evening|this afternoon|this morning")
         let half = r.ring_half()
         if tonight && day == "" && every == 0 { day = "day 0" }
         let times = r.ring_times()
         // Medicine that is taken at 9 and at 21 is taken in the morning and in the evening.
         let several = times.len() > 1 && pills
-        if times.len() > 1 && !several && times.any({ t => !t.1 }) && every == 0 { return .None }
+        if times.len() > 1 && !several && times.any({ t => !t.1 }) && every == 0 && again == "" { return .None }
         for (m, sure) in times {
-            let said = if sure { (m, "") } else { ring_hour(m, half, wake, pills, every != 0 || several, day != "" && day != "day 0") }
+            let said = if sure { (m, "") } else { ring_hour(m, half, wake, pills, every != 0 || again != "" || several, day != "" && day != "day 0") }
             if every != 0 { when.push("every $every ${said.0}") }
+            else if again != "" { when.push("$again ${said.0}") }
             else if day == "" { when.push("next ${said.0}${said.1}") }
             else { when.push("$day ${said.0}${if day == "day 0" { said.1 } else { "" }}") }
         }
         if times.len() == 0 {
             // Three days from now is three days from now, at this time of day.
             if day.starts_with("day ") && every == 0 && half == 0 && whole.has("in") { when.push("in ${ask_small_number(day[4..day.len()]) * 86400}") }
+            // The rent on the 1st without an hour rings at 9 that morning, as a day without an hour does.
+            else if again != "" && half < 2 { when.push("$again 540") }
             // A day without an hour, "tomorrow" or "on Friday morning", rings at 9 that morning: the draft
             // shows the time before it is kept, and asking for it again only held people up.
             else if every == 0 && day != "" && day != "day 0" && half < 2 { when.push("$day 540") }
@@ -281,15 +298,31 @@ fn RingWish.items(w: RingWish) -> str {
 const RING_WHEN: str = "When shall it ring?"
 
 /// Why a reminder can't be made, and what would work, or "" when nothing is known against it.
+/// "Every 3 hours", "every two hours": a number of hours or minutes after "every".
+fn ask_hours_said(r: AskText) -> bool {
+    for i in 0..r.words.len() {
+        if r.words[i].low != "every" || i + 2 >= r.words.len() { continue }
+        if ask_number_word(r.words[i + 1].low) != "" && ask_listed("hours minutes", r.words[i + 2].low) { return true }
+    }
+    false
+}
+
 fn ring_cannot(words: str) -> (str, Vec<str>) {
     let none: Vec<str> = []
     let .Some(r) = ask_read(everyday(words)) else { return ("", none) }
     let _ = ask_wishes(mut r)
     // "A birthday reminder" is another thing.
     let kind = r.clone()
-    if ask_kind_of(mut kind) != "reminder" { return ("", none) }
+    // "Feed the baby every 3 hours" says what a reminder would, without the word.
+    let hourly = r.has("every hour|every hours|hourly|every half hour|every minute|every minutes") || ask_hours_said(r)
+    if ask_kind_of(mut kind) != "reminder" && !hourly { return ("", none) }
     let made = ring_wish(r)
     if made is .Some(p) { if p.0.when.len() > 0 || p.0.what == "" && r.words.len() < 4 { return ("", none) } }
+    // Which day of the month, or which of two meanings, is asked with a button for each.
+    let probe = r.clone()
+    let _ = probe.take("remind me|remind us|remind|a reminder|reminder|an alarm|alarm")
+    let again = probe.ring_month()
+    if again.starts_with("ask.") { return ring_which(again, mut probe) }
     // The task alone, for what is offered.
     let bare = r.clone()
     let _ = bare.take("remind me|remind us|remind|a reminder|reminder|an alarm|alarm")
@@ -297,7 +330,7 @@ fn ring_cannot(words: str) -> (str, Vec<str>) {
     while bare.ring_day() != "" {}
     let _ = bare.ring_half()
     let event = r.has("when|whenever|if|once|as soon as|as long as|while|until|before|after")
-    let often = r.has("hour|hours|minute|minutes|hourly|month|monthly|year|yearly|week|other|second|third|twice|times|fortnightly|fortnight") && r.has("every|each|a day|a week|hourly|monthly|yearly|weekly|fortnightly|twice|times")
+    let often = r.has("hour|hours|minute|minutes|hourly|days|month|monthly|year|yearly|week|other|second|third|twice|times|fortnightly|fortnight") && r.has("every|each|a day|a week|hourly|monthly|yearly|weekly|fortnightly|twice|times")
     if event { for i in 0..bare.words.len() { if ask_listed("when whenever if once as while until before after", bare.words[i].low) { bare.use_words(i, bare.words.len() - i); break } } }
     if often {
         let _ = bare.take("twice a day|twice a week|times a day|times a week|a day|a week|twice|hourly|monthly|yearly|weekly|fortnightly")
@@ -316,10 +349,38 @@ fn ring_cannot(words: str) -> (str, Vec<str>) {
     if what != "" && often { offers = ["$one every day at 9:00", "$one every Monday at 9:00"] }
     let good: Vec<str> = []
     for l in offers { if make_offline(l, "", []) is .Some(_) { good.push(l.clone()) } }
-    if often { return ("I can ring on days of the week, at times of the day. Say it that way, such as every day at 9:00.", move good) }
+    if often { return ("I can ring on days of the week, of the month and of the year, at times of the day. Say it that way, such as every day at 9:00.", move good) }
     if event { return ("I can't notice when that happens, so I would ring at the wrong time. I can ring at a time you say.", move good) }
     if r.has("next week|next month|next year|this week|this month") { return ("Which day is that? Say it with the day and the time, such as on Monday at 10.", move good) }
     ("$RING_WHEN Say it with the time, such as tomorrow at 9, or in 20 minutes.", move good)
+}
+
+/// What to ask when the day of something that comes back wasn't said, or "every second Tuesday" can mean two things.
+fn ring_which(again: str, mut r: AskText) -> (str, Vec<str>) {
+    let n = again.split(" ")
+    let times = r.ring_times()
+    let _ = r.ring_half()
+    let what = r.ring_what()
+    let at = if times.len() == 1 { " at ${ring_minute_text(times[0].0, false)}" } else { "" }
+    let one = "remind me to $what"
+    let offers: Vec<str> = []
+    let why = ""
+    if n[0] == "ask.month" && n.len() == 2 {
+        let step = ask_small_number(n[1])
+        let every = if step > 1 { "every $step months" } else { "every month" }
+        offers = ["$one on the 1st of $every$at", "$one on the last day of $every$at"]
+        why = "On which day of the month? Say it such as on the 1st of every month."
+    }
+    if n[0] == "ask.second" && n.len() == 3 {
+        let nth = ask_small_number(n[1])
+        let day = ring_day_name(ask_small_number(n[2]))
+        offers = [if nth == 2 { "$one every other $day$at" } else { "$one every $nth weeks on $day$at" }, "$one on the ${if nth == 2 { "second" } else { "third" }} $day of every month$at"]
+        why = "Every few weeks, or that day of each month? Press the one you mean."
+    }
+    if n[0] == "ask.year" { why = "Which day of the year? Say it with the date, such as every year on 4 May." }
+    let good: Vec<str> = []
+    if what != "" { for l in offers { if make_offline(l, "", []) is .Some(_) { good.push(l.clone()) } } }
+    (why, move good)
 }
 
 /// Whether nothing but the time is missing.
@@ -373,18 +434,47 @@ fn ring_time(when: str, env: Env, twelve: bool) -> (str, str, str) {
     let today = local / RING_DAY
     let now = local % RING_DAY / 60_000
     let zone = env.zone
+    let tongue = env.tongue.clone()
     if w[0] == "in" && n.len() == 1 {
         let at = env.utc / 1000 + n[0]
         let on = ring_local(at * 1000, zone)
         let time = ring_minute_text(on % RING_DAY / 60_000, twelve)
         let far = n[0] >= 86400
-        let words = if far { "${ring_day_text(on / RING_DAY, today)} at $time" } else { "in ${ask_spoken(n[0])}, at $time" }
+        let words = if far { ring_at_said(tongue, ring_day_said(tongue, on / RING_DAY, today), time) } else if ring_english(tongue) { "in ${ask_spoken(n[0])}, at $time" } else { ring_at_said(tongue, ring_day_said(tongue, on / RING_DAY, today), time) }
         return ("at: $at, after: ${n[0]}", words, "")
     }
     if w[0] == "every" && n.len() == 2 {
         let days: Vec<str> = []
         for k in 0u64..7 { if n[0] >> k.to_u8() & 1 == 1 { days.push("$k") } }
-        return ("time: ${n[1]}, days: [${std.text.join(days, ", ")}], from: ${env.utc / 1000}", "${ring_days_text(n[0])} at ${ring_minute_text(n[1], twelve)}", "")
+        return ("time: ${n[1]}, days: [${std.text.join(days, ", ")}], from: ${env.utc / 1000}", ring_at_said(tongue, ring_days_said(tongue, n[0]), ring_minute_text(n[1], twelve)), "")
+    }
+    if w[0] == "month" && n.len() == 4 {
+        let (step, how, arg, m) = (n[0], n[1], n[2], n[3])
+        let first = month_first(how, arg, today, m <= now)
+        if first == 0 || step == 0 || step > 120 || how > 3 { return bad }
+        let on = match how { 1 => ", on: \"last\"", 2 => ", on: \"week\"", 3 => ", on: \"lastweek\"", _ => ", date: $arg" }
+        let words = ring_at_said(tongue, month_said(tongue, step, how, arg), ring_minute_text(m, twelve))
+        if step > 1 { words.push(moving_say(tongue, "when.first").replace("{when}", ring_day_said(tongue, first, today))) }
+        return ("time: $m, day: $first, every: \"month\"${if step > 1 { ", months: $step" } else { "" }}$on, said: ${ask_quoted(month_said(tongue, step, how, arg))}", words, "")
+    }
+    if w[0] == "year" && n.len() == 3 {
+        let d = AskDay { day: n[0], month: n[1], year: w_date(w_seconds(env.utc), zone).year.to_u64() }
+        for _ in 0u64..8 { if ring_day_of(d) < today || ring_day_of(d) == today && n[2] <= now { d.year += 1 } }
+        let day = ring_day_of(d)
+        if day == 0 { return ("", "", "There is no such day") }
+        let words = ring_at_said(tongue, moving_say(tongue, "when.year").replace("{date}", month_date_said(tongue, n[0], n[1])), ring_minute_text(n[2], twelve))
+        return ("time: ${n[2]}, day: $day, every: \"year\", said: ${ask_quoted(moving_say(tongue, "when.year").replace("{date}", month_date_said(tongue, n[0], n[1])))}", words, "")
+    }
+    if w[0] == "weeks" && n.len() == 3 {
+        let (step, wd, m) = (n[0], n[1], n[2])
+        if step < 2 || step > 52 { return bad }
+        let first = if wd > 6 { if m <= now { today + 1 } else { today } } else { today + (wd + 7 - (today + 4) % 7) % 7 }
+        if first == today && m <= now { first += 7 }
+        let name = w_nth(w_names(tongue, "time.days", W_DAYS), ((first + 4) % 7).to_i64())
+        let said = if step == 2 { moving_say(tongue, "when.weeks.2") } else { moving_say(tongue, "when.weeks") }
+        let words = ring_at_said(tongue, said.replace("{day}", name).replace("{m}", "$step"), ring_minute_text(m, twelve))
+        words.push(moving_say(tongue, "when.first").replace("{when}", ring_day_said(tongue, first, today)))
+        return ("time: $m, day: $first, every: \"week\", weeks: $step, said: ${ask_quoted(said.replace("{day}", name).replace("{m}", "$step"))}", words, "")
     }
     if n.len() == 0 { return bad }
     let m = n[n.len() - 1]
@@ -407,6 +497,10 @@ fn ring_time(when: str, env: Env, twelve: bool) -> (str, str, str) {
         day = n[0]
         if day < today || day == today && m <= now { day = if m <= now { today + 1 } else { today } }
     }
+    else if w[0] == "mday" {
+        day = month_first(MONTH_DATE, n[0], today, m <= now)
+        if day == 0 { return bad }
+    }
     else if w[0] == "date" && n.len() == 4 {
         let d = AskDay { day: n[0], month: n[1], year: n[2] }
         if d.year == 0 {
@@ -419,7 +513,47 @@ fn ring_time(when: str, env: Env, twelve: bool) -> (str, str, str) {
         if day < today || day == today && m <= now { return ("", "", "That day is over already") }
     }
     else { return bad }
-    ("day: $day, time: $m", "${ring_day_text(day, today)} at ${ring_minute_text(m, twelve)}", "")
+    ("day: $day, time: $m", ring_at_said(tongue, ring_day_said(tongue, day, today), ring_minute_text(m, twelve)), "")
+}
+
+fn ring_english(tongue: str) -> bool { tongue == "" || tongue == "en" }
+
+/// "tomorrow at 7:00", "morgen um 7:00"
+fn ring_at_said(tongue: str, when: str, time: str) -> str {
+    if ring_english(tongue) { return "$when at $time" }
+    moving_say(tongue, "when.at").replace("{when}", when).replace("{time}", time)
+}
+
+/// "today", "on Monday", "on Monday 4 May" in a language.
+fn ring_day_said(tongue: str, day: u64, today: u64) -> str {
+    if ring_english(tongue) { return ring_day_text(day, today) }
+    if day == today { return moving_say(tongue, "when.today") }
+    if day == today + 1 { return moving_say(tongue, "when.tomorrow") }
+    let name = w_nth(w_names(tongue, "time.days", W_DAYS), ((day + 4) % 7).to_i64())
+    if day > today && day < today + 7 { return moving_say(tongue, "when.on").replace("{day}", name) }
+    let t = w_date((day * 86400).to_i64(), 0)
+    moving_say(tongue, "when.on").replace("{day}", "$name ${month_date_said(tongue, t.day.to_u64(), t.month.to_u64())}")
+}
+
+/// "every day", "every weekday", "every Monday and Thursday" in a language.
+fn ring_days_said(tongue: str, days: u64) -> str {
+    if ring_english(tongue) { return ring_days_text(days) }
+    if days == RING_ALL_DAYS { return moving_say(tongue, "when.every.day") }
+    if days == RING_WORKDAYS { return moving_say(tongue, "when.every.weekday") }
+    let names: Vec<str> = []
+    for k in 1u64..8 { if days >> (k % 7).to_u8() & 1 == 1 { names.push(w_nth(w_names(tongue, "time.days", W_DAYS), (k % 7).to_i64())) } }
+    moving_say(tongue, "when.every").replace("{days}", ring_and(tongue, names))
+}
+
+/// "a, b and c" in a language.
+fn ring_and(tongue: str, xs: Vec<str>) -> str {
+    if ring_english(tongue) { return ask_in_words(xs) }
+    let out = ""
+    for i in 0..xs.len() {
+        if i > 0 { out.push(if i + 1 == xs.len() { " ${moving_say(tongue, "when.and")} " } else { ", " }) }
+        out.push(xs[i])
+    }
+    out
 }
 
 /// Puts the days and minutes where the maker wrote down what was said, and `{when}` into its sentence.
@@ -443,11 +577,25 @@ fn ring_fix(m: Made, env: Env, twelve: bool) -> (Made, str) {
     }
     out.push(m.source[from_..m.source.len()])
     // "every day at 8:00 and every day at 20:00" says the days twice.
+    // The same in every language: what both begin with, up to the hour, is said once.
     for i in 1..told.len() {
-        let cut = told[i].find(" at ") ?? 0
-        if cut > 0 { if told[0].starts_with(told[i][0..cut + 4]) { told[i] = told[i][cut + 4..told[i].len()].clone() } }
+        let same: u64 = 0
+        while same < told[0].len() && same < told[i].len() && told[0].byte(same) == told[i].byte(same) { same += 1 }
+        while same > 0 && told[i].byte(same - 1) != ' ' { same -= 1 }
+        if same > 0 && same < told[i].len() && ask_is_digit(told[i].byte(same)) && told[i].is_char_boundary(same) { told[i] = told[i][same..told[i].len()].clone() }
     }
-    (Made { path: m.path.clone(), source: move out, say: m.say.replace("{when}", ask_in_words(told)), runs: false }, "")
+    let tongue = env.tongue.clone()
+    let say = m.say.replace("{when}", ring_and(tongue, told))
+    // Elsewhere the maker's English made way for a word about the draft: the reminder says when, in the person's language.
+    if !ring_english(tongue) && m.say == moving_say(tongue, "draft.look") {
+        let what = ask_value_of(out, "items")
+        let at = what.find("what: \"") ?? what.len()
+        let end = if at < what.len() { what.find_from("\"", at + 7) ?? what.len() } else { what.len() }
+        if end < what.len() { say = moving_say(tongue, "ring.reminds").replace("{when}", ring_and(tongue, told)).replace("{what}", what[at + 7..end]) }
+    }
+    // The 31st in April is said before it is kept.
+    if m.source.contains("when: \"month ") { for x in m.source.split("when: \"month ") { let n = x.split(" "); if n.len() > 3 && n[1] == "0" && ask_small_number(n[2]) > 28 && !say.contains(moving_say(tongue, "month.short")) { say = "$say ${moving_say(tongue, "month.short")}" } } }
+    (Made { path: m.path.clone(), source: move out, say: move say, runs: false }, "")
 }
 
 /// The same for a device, with the way its person reads the time.
@@ -473,6 +621,15 @@ fn ring_change(src: str, mut r: AskText) -> str {
     let after = ring_field(src, "after")
     if time == "" && after == "" { return "" }
     let items = ask_value_of(src, "items")
+    // One that comes back by its first day keeps its days: only another hour is understood.
+    if items.contains("every: \"") {
+        let times = r.ring_times()
+        let half = r.ring_half()
+        if times.len() != 1 && half == 0 { return "" }
+        let minute = if times.len() == 1 { if times[0].1 || half == 0 { times[0].0 } else { ring_hour(times[0].0, half, false, false, false, true).0 } } else { ring_hour(ask_small_number(time) % 720, half, false, false, false, true).0 }
+        let _ = r.take("remind me|remind|reminder|ring|rings")
+        return ask_with_value(src, "items", items.replace(", time: $time,", ", time: $minute,"))
+    }
     let head = items[0..items.find("\", ") ?? 0].clone()
     let every: u64 = 0
     if items.split("days: [").len() == 2 { for x in items.split("days: [")[1].split("]")[0].split(", ") { every = every | 1u64 << (ask_small_number(x) % 7).to_u8() } }
@@ -496,6 +653,16 @@ fn ring_change(src: str, mut r: AskText) -> str {
     ask_with_value(src, "items", "$head\", when: \"$when\")]")
 }
 
+/// How the only record of one that comes back is said, with its hour: "on the 1st of every month at 20:00".
+fn ring_again_words(src: str) -> str {
+    let items = ask_value_of(src, "items")
+    let at = items.find("said: \"") ?? items.len()
+    let end = if at < items.len() { items.find_from("\"", at + 7) ?? items.len() } else { items.len() }
+    let said = if end < items.len() { items[at + 7..end].clone() } else { "" }
+    let m = ask_small_number(ring_field(src, "time"))
+    if said == "" { "at ${ring_minute_text(m, false)}" } else { "$said at ${ring_minute_text(m, false)}" }
+}
+
 /// What may be meant instead, for one press: the other half of the day, or more time.
 fn ring_changes(src: str) -> Vec<str> {
     let out: Vec<str> = []
@@ -504,7 +671,7 @@ fn ring_changes(src: str) -> Vec<str> {
         let m = ask_small_number(time)
         let other = if m < 720 { m + 720 } else { m - 720 }
         out.push("at ${other / 60}:${two(other % 60)}")
-        if ring_field(src, "day") != "" { out.push("every day") }
+        if ring_field(src, "day") != "" && !ask_value_of(src, "items").contains("every: \"") { out.push("every day") }
     }
     let after = ask_small_number(ring_field(src, "after"))
     if after > 0 { for (say, s) in [("in 30 minutes", 1800u64), ("in 1 hour", 3600), ("in 2 hours", 7200)] { if s > after && out.len() < 2 { out.push(say.clone()) } } }

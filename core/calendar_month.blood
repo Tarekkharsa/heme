@@ -1,0 +1,50 @@
+/// Calendar entries that come back each month: "rent on the 1st of every month", "book club on the last Friday of
+/// the month at 7". They are entries of the calendar's list like the others, with `every: "month"` and how, so that
+/// sharing merges them entry by entry, and its `rings` line calls before each, through core/ring_month.blood.
+namespace heme
+
+/// How a monthly one is given to `month_said`: (how often, how, which).
+fn RingMonth.said_args(m: RingMonth) -> (u64, u64, u64) {
+    let a = w_date((m.first * 86400).to_i64(), 0)
+    let arg = match m.how { 2 => ((a.day - 1) / 7 + 1).to_u64() * 10 + a.weekday.to_u64(), 3 => a.weekday.to_u64(), 1 => 0, _ => m.mday }
+    (m.step, m.how, arg)
+}
+
+/// "on the 1st of every month", in the person's language, or "" for an entry that isn't monthly.
+fn cal_month_said(e: WVal, tongue: str) -> str {
+    let .Some(m) = ring_month_of(e) else { return "" }
+    let (step, how, arg) = m.said_args()
+    month_said(tongue, step, how, arg)
+}
+
+/// The fields that make an entry come back as `again` says (`month STEP HOW ARG`), on top of its own.
+fn cal_month_record(base: WVal, again: str) -> WVal {
+    let n = again.split(" ")
+    let .Rec(ps) = base else { return base.clone() }
+    if n.len() != 4 { return .Rec(ps.clone()) }
+    let step = ask_small_number(n[1])
+    let how = ask_small_number(n[2])
+    let out = ps.clone()
+    out.push(cal_pair("every", .Text("month")))
+    if step > 1 { out.push(cal_pair("months", cal_num(step))) }
+    if how == MONTH_DATE { out.push(cal_pair("date", cal_num(ask_small_number(n[3])))) }
+    else { out.push(cal_pair("on", .Text(match how { 1 => "last", 2 => "week", _ => "lastweek" }))) }
+    .Rec(move out)
+}
+
+/// The entry for a wish of every month, and how it is said; "" when no day comes within a year.
+fn Desk.cal_month_entry(d: Desk, w: CalWish, minute: u64, end: u64) -> (WVal, str) {
+    let n = w.again.split(" ")
+    let none = (WVal.None, "")
+    if n.len() != 4 { return none }
+    let local = ring_local(d.env().utc, d.env().zone)
+    let past = minute != CAL_NO_TIME && minute <= local % RING_DAY / 60_000
+    let first = month_first(ask_small_number(n[2]), ask_small_number(n[3]), local / RING_DAY, past)
+    if first == 0 { return none }
+    let e = cal_month_record(cal_record(w.what, first, first, minute, end, "", 0), w.again)
+    let tongue = d.env().tongue
+    let when = cal_month_said(e, tongue)
+    if minute != CAL_NO_TIME { when.push("${d.cal_comma()} ${cal_clock_text(minute)}") }
+    if end != CAL_NO_TIME && minute != CAL_NO_TIME { when.push("–${cal_clock_text(end)}") }
+    (move e, move when)
+}
