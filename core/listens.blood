@@ -1,0 +1,77 @@
+/// Where typed words go. They go to Heme, always, except while a thing's own field listens: after a finger, the mouse
+/// or Enter pressed that field. A sentence typed after a tick on a list would otherwise become an item of the list.
+namespace heme
+
+/// A field that is empty lets go by itself after this long without a key.
+const LISTENS_FOR: u64 = 60_000
+
+/// The widget whose field takes the letters now, or "".
+pub fn Desk.listening(d: Desk) -> str {
+    let name = d.glass.focus.clone()
+    if name == "" || d.space != 0 || d.over != .None || d.glass.line != "" { return "" }
+    if d.is_draft(name) { return if d.glass.draft is .Some(m) { if m.live.w.writes() { name } else { "" } } else { "" } }
+    if d.live_at(name) is .Some(i) { if d.glass.live[i].w.writes() { return name } }
+    ""
+}
+
+/// Whether letters typed now begin a sentence for Heme, so that the prompt shows its caret. A game in focus takes every key.
+pub fn Desk.prompt_hears(d: Desk) -> bool {
+    if d.over != .None { return false }
+    let focus = d.glass.focus.clone()
+    if focus == "" || d.glass.line != "" || d.only_shown() { return true }
+    if d.listening() != "" { return false }
+    let game = if d.live_at(focus) is .Some(i) { d.glass.live[i].w.runs != "" } else if d.is_draft(focus) { if d.glass.draft is .Some(m) { m.live.w.runs != "" } else { false } } else { d.guest_at(focus) is .Some(_) }
+    !game
+}
+
+/// The words in the prompt while a field listens: where the letters go, and how to talk to Heme again.
+fn Desk.listening_words(d: Desk, room: u64) -> str {
+    let name = d.shown_name(d.listening())
+    for key in ["prompt.field", "prompt.field.short"] {
+        let s = d.word_with(key, "name", name)
+        if columns(s) <= room { return s }
+    }
+    d.word("prompt.field.least")
+}
+
+/// A key went into the field that listens.
+fn Desk.listened(mut d: Desk) { d.glass.wrote_at = d.now }
+
+/// An empty field that nobody wrote in for a minute lets go: the next sentence is for Heme again.
+fn Desk.listens_tick(mut d: Desk) {
+    let name = d.listening()
+    if name == "" || less(d.now, d.glass.wrote_at) < LISTENS_FOR { return }
+    if d.is_draft(name) {
+        let taken = std.mem.replace(mut d.glass.draft, .None)
+        if move taken is .Some(m) {
+            if m.live.w.writes_nothing() { m.live.w.writes_no_more() } else { d.glass.wrote_at = d.now }
+            d.glass.draft = .Some(move m)
+        }
+    }
+    else if d.live_at(name) is .Some(i) {
+        if d.glass.live[i].w.writes_nothing() { d.glass.live[i].w.writes_no_more() } else { d.glass.wrote_at = d.now }
+    }
+    d.stale = true
+}
+
+/// Esc in a field that listens: first what was typed there goes, then the field lets go. False when none listens.
+fn Desk.listens_esc(mut d: Desk) -> bool {
+    let name = d.listening()
+    if name == "" { return false }
+    d.stale = true
+    if d.widget_key(ESC) { return true }
+    if d.is_draft(name) {
+        let taken = std.mem.replace(mut d.glass.draft, .None)
+        if move taken is .Some(m) {
+            m.live.w.writes_no_more()
+            d.glass.draft = .Some(move m)
+        }
+    }
+    else if d.live_at(name) is .Some(i) { d.glass.live[i].w.writes_no_more() }
+    true
+}
+
+/// When a field's minute is over, for a body that sleeps.
+fn Desk.listens_rest(d: Desk, mut least: u64) {
+    if d.listening() != "" { least = std.num.min(least, larger(less(d.glass.wrote_at + LISTENS_FOR, d.now), 20)) }
+}

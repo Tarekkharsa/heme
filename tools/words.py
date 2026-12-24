@@ -1406,6 +1406,19 @@ WAITING = [
     ("wait.forgot", "Forgotten. Nothing is waiting now.", "نُسيت. لا شيء ينتظر الآن.", "Vergessen. Jetzt wartet nichts mehr.", "Oublié. Plus rien n’attend.", "Olvidado. Ya no espera nada."),
 ]
 
+# Nothing typed is lost (core/listens.blood, core/ring.blood, core/tongue_sure.blood, core/past.blood, core/parts.blood)
+WEEK = [
+    # the prompt while a thing's own field takes the letters
+    ("prompt.field", "Writing in {name}. Press here to talk to Heme", "الكتابة في {name}. اضغط هنا للتحدث مع Heme", "Sie schreiben in {name}. Hier drücken, um mit Heme zu sprechen", "Vous écrivez dans {name}. Appuyez ici pour parler à Heme", "Escribe en {name}. Pulse aquí para hablar con Heme"),
+    ("prompt.field.short", "Writing in {name}", "الكتابة في {name}", "Sie schreiben in {name}", "Vous écrivez dans {name}", "Escribe en {name}"),
+    ("prompt.field.least", "Press to talk", "اضغط للتحدث", "Zum Sprechen drücken", "Appuyez pour parler", "Pulse para hablar"),
+    # a reminder card and what is typed while it stands there
+    ("ring.said.quiet", "It is quiet now. The reminder stays until you say done or later.", "هدأ الآن. يبقى التذكير حتى تقول: تم، أو: لاحقاً.", "Jetzt ist es still. Die Erinnerung bleibt, bis Sie erledigt oder später sagen.", "C’est silencieux maintenant. Le rappel reste jusqu’à ce que vous disiez fait ou plus tard.", "Ahora está en silencio. El recordatorio se queda hasta que diga hecho o más tarde."),
+]
+
+WEEK_LABELS = [
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -1419,13 +1432,13 @@ def table(rows):
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + WEEK:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + WEEK_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + WEEK] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + WEEK_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

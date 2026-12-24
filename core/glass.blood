@@ -334,6 +334,8 @@ pub struct Glass {
     /// Heme put the widget in focus there to be looked at. What is typed is still for the prompt, until
     /// the person goes into the widget.
     shown: bool
+    /// When a key last went into a field that listens (`core/listens.blood`).
+    wrote_at: u64
     /// Letters come from fingers, one after the other: one that answers a draft waits until `held` to see
     /// whether it begins a sentence.
     patient: bool, held: u64
@@ -367,7 +369,7 @@ pub struct Glass {
 
 pub fn Glass.new() -> Glass {
     Glass {
-        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, shown: false, patient: false, held: 0, said_of: "", said_at: 0, said_box: Rect { x: 0, y: 0, w: 0, h: 0 }, past_card: false, last: "", saying: .None
+        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, shown: false, wrote_at: 0, patient: false, held: 0, said_of: "", said_at: 0, said_box: Rect { x: 0, y: 0, w: 0, h: 0 }, past_card: false, last: "", saying: .None
         back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, talk: [], meaning_done: false, forming: .None, formed: "", next_up: NextSteps.new(), errand: .None, undoing: Undoing { from_: 0, to: 0 }, press: .None, aside: Aside { name: "", by: 0 }, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         moving: .None, steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
@@ -1197,7 +1199,8 @@ fn Desk.held_acts(mut d: Desk) {
     if line.len() != 1 { return }
     d.glass.line = ""
     d.glass.back = 0
-    let _ = d.draft_key(line.byte(0).to_u32())
+    if d.draft_key(line.byte(0).to_u32()) { return }
+    if line == "e" && d.glass.focus != "" { d.begin_change() }
 }
 
 fn Desk.draft_key(mut d: Desk, code: u32) -> bool {
@@ -1885,6 +1888,7 @@ fn Desk.glass_tick(mut d: Desk) {
         d.held_acts()
         d.stale = true
     }
+    d.listens_tick()
     d.keep_name()
     d.sync()
     let events = d.link.take_events()
@@ -2330,6 +2334,8 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     d.glass.past.push(line.clone())
     if d.glass.past.len() > 100 { let _ = d.glass.past.remove(0) ?? "" }
     d.glass.past_at = d.glass.past.len()
+    // A card that rings is in front of everything: "done" and "later" are for it, any other sentence goes on.
+    if d.ring_hears(line) { return }
     if d.glass.draft is .Some(_) {
         // As a voice writes it too: "Keep it." A spoken one comes here only for a draft that allows nothing (`far_words`).
         if line == "keep" || line == "yes" || reading_is(DRAFT_KEEP, line) {
@@ -2472,6 +2478,14 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
         }
         if focus != "" && code != ESC && d.widget_key(code) {
             if only && !game { d.gone_into() }
+            if d.listening() != "" { d.listened() }
+            return
+        }
+        // One letter that the thing in focus would take for itself may begin a sentence: it waits to see.
+        if d.glass.patient && (on_draft && code is 'y' | 'n' | 'e' || focus != "" && code == 'e') {
+            d.glass.line = char_text(code)
+            d.glass.back = 0
+            d.glass.held = d.now + HOLD
             return
         }
         if on_draft && d.draft_key(code) { return }
@@ -2503,6 +2517,7 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
     if code is ESC | TAB | UP | DOWN { d.glass.back = 0 }
     if code == ESC {
         if d.glass.line != "" { d.glass.line = "" }
+        else if d.listens_esc() {}
         else if d.errand_stop() {}
         else if d.glass.answer.len() > 0 && d.glass.draft is .None {
             d.stop_saying()

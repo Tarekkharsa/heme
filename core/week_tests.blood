@@ -1,0 +1,157 @@
+/// A week with Heme, as eight people lived it: what they typed and said, and what stood in their way. One test for each.
+namespace heme
+
+priv fn wk_desk(w: u64, h: u64, body: str) -> Desk {
+    let d = Desk.new(w, h, 1_797_750_000_000, body)
+    d.powers = 2 | SETTLE_SCALES
+    d.set_seed(seed_of(4))
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d.settle.moving.eager = false
+    d
+}
+
+priv fn wk_said(d: Desk) -> str {
+    let said = std.text.join([l.text.clone() for l in d.glass.answer], " ")
+    if said == "" { d.toast.clone() } else { said }
+}
+
+priv fn wk_say(mut d: Desk, line: str) -> str {
+    d.submit(line)
+    let _ = d.tick(d.now + 200)
+    wk_said(d)
+}
+
+/// Types a sentence key by key, as a person does, and Enter.
+priv fn wk_type(mut d: Desk, line: str) -> str {
+    for c in line.chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+    let _ = d.tick(d.now + 200)
+    wk_said(d)
+}
+
+priv fn wk_file(d: Desk, path: str) -> str { if find_file(d.store.files, path) is .Some(i) { d.store.files[i].text.clone() } else { "" } }
+
+priv fn wk_screen(mut d: Desk) -> str {
+    d.stale = true
+    let _ = d.tick(d.now + 100)
+    d.draw()
+    let out = ""
+    for y in 0..d.grid.h { out.push("${d.grid.words_in(0, d.grid.w, y)}\n") }
+    out
+}
+
+priv fn wk_find(d: Desk, words: str) -> Option<(u64, u64)> {
+    for y in 0..d.grid.h {
+        let row = d.grid.words_in(0, d.grid.w, y)
+        if !row.contains(words) { continue }
+        for x in 0..d.grid.w { if !part_silent(cell_char(d.grid.cells[y * d.grid.w + x].ch)) && d.grid.words_in(x, d.grid.w, y).starts_with(words) { return .Some((x, y)) } }
+    }
+    .None
+}
+
+priv fn wk_tap(mut d: Desk, x: u64, y: u64) {
+    d.point(0, x, y)
+    d.point(2, x, y)
+    let _ = d.tick(d.now + 200)
+}
+
+/// A finger on the first place where these words stand.
+priv fn wk_press(mut d: Desk, words: str) -> bool {
+    let _ = wk_screen(mut d)
+    let .Some((x, y)) = wk_find(d, words) else { return false }
+    wk_tap(mut d, x + 1, y)
+    true
+}
+
+/// A shopping list with two things on it, kept.
+priv fn wk_list(mut d: Desk) {
+    let _ = wk_say(mut d, "a shopping list")
+    if d.glass.draft is .Some(_) { d.keep_draft() }
+    let _ = wk_say(mut d, "add milk to my shopping list")
+    let _ = wk_say(mut d, "add honey")
+    let _ = d.tick(d.now + 200)
+}
+
+test "week: after a tick on a list a sentence is for Heme, and the list's field takes letters only once it was pressed" {
+    let d = wk_desk(110, 36, "pc")
+    wk_list(mut d)
+    let before = wk_file(d, "state/shopping")
+    assert before.contains("milk") && before.contains("honey")
+    // A tick on an item: the list has the focus now.
+    assert wk_press(mut d, "milk")
+    assert d.glass.focus == "shopping" && d.listening() == ""
+    let _ = wk_type(mut d, "remind me to call Anna at 5")
+    assert !wk_file(d, "state/shopping").contains("Anna")
+    assert d.glass.draft is .Some(_) || wk_file(d, "widgets/reminder") != "" || wk_said(d).contains("Anna")
+    if d.glass.draft is .Some(_) { d.drop_draft() }
+    assert wk_press(mut d, "honey")
+    let said = wk_type(mut d, "what time is it")
+    assert !wk_file(d, "state/shopping").contains("what time") && said.contains(":")
+    // The field itself is pressed: now it listens, and the prompt says so instead of asking what one wants.
+    assert wk_press(mut d, "Milk, eggs, bread")
+    assert d.listening() == "shopping"
+    let screen = wk_screen(mut d)
+    assert screen.contains("Writing in Shopping") && !screen.contains("What do you want?")
+    let _ = wk_type(mut d, "bread")
+    assert wk_file(d, "state/shopping").contains("bread")
+    // A minute with nothing typed, and it lets go by itself.
+    let _ = d.tick(d.now + 61_000)
+    assert d.listening() == ""
+    let _ = wk_type(mut d, "what time is it")
+    assert !wk_file(d, "state/shopping").contains("what time")
+    // By keys alone: Enter on the field is a press on it.
+    d.glass.focus = "shopping"
+    d.key(ENTER, 0)
+    assert d.listening() == "shopping"
+    let _ = wk_type(mut d, "butter")
+    assert wk_file(d, "state/shopping").contains("butter")
+    d.key(ESC, 0)
+    assert d.listening() == ""
+}
+
+/// A desk on which "Take your tablets" rings now.
+priv fn wk_rings(body: str, w: u64, h: u64) -> Desk {
+    let d = wk_desk(w, h, body)
+    d.rg_set("[{\"what\": \"Take your tablets\", \"at\": ${rg_sec(10)}}]")
+    let _ = d.rg_until(12_000)
+    d
+}
+
+test "week: a reminder card hears done and later in five languages, and any other sentence goes on behind it" {
+    for (words, done) in [("I took my tablets", true), ("done", true), ("ok", true), ("Erledigt.", true), ("ich habe sie genommen", true), ("c'est fait", true), ("j'ai pris mes comprimés", true), ("hecho", true), ("ya me las tomé", true), ("تم", true), ("أخذت الدواء", true), ("later", false), ("in ten minutes", false), ("später", false), ("plus tard", false), ("más tarde", false), ("لاحقاً", false)] {
+        let d = wk_rings("pc", 100, 30)
+        assert d.ring_up()
+        let _ = wk_type(mut d, words)
+        if d.ring_up() { assert words == "still up" }
+        if done != d.toast.contains("Take your tablets") || done == d.toast.contains("rings again") { assert "$words: ${d.toast}" == "" }
+        // What the widget holds follows: done takes it off, later keeps it.
+        assert d.st_file("state/calls").contains("tablets") != done
+    }
+    // Any other sentence is answered as always, and the card stays where it is.
+    let d = wk_rings("pc", 100, 30)
+    let said = wk_type(mut d, "what time is it")
+    assert said.contains(":") && d.ring_up() && d.glass.line == ""
+    let seen = wk_screen(mut d)
+    assert seen.contains("Take your tablets") && seen.contains(said)
+    // Stop makes it quiet and answers nothing.
+    let quiet = wk_rings("pc", 100, 30)
+    quiet.powers |= FAR_SPEAKER
+    let _ = wk_type(mut quiet, "stop")
+    assert quiet.ring_up()
+    // With nothing typed, Enter still answers it, and a phone can reach the line beside the card.
+    let _ = d.tick(d.now + 2000)
+    d.key(ENTER, 0)
+    assert !d.ring_up()
+    let p = wk_rings("android", 40, 36)
+    let a = p.glass_area()
+    assert p.ring_up() && p.ring_beside(5, a.y + a.h + 1) && p.takes_text(5, a.y + a.h + 1) && !p.ring_beside(20, p.ring_plan().done.y)
+}
+
+test "week: a card that asks for a permission is still answered only by hand" {
+    let d = wk_rings("pc", 100, 30)
+    d.show_card(Card { title: "join this circle?", rows: [], yes: "join", no: "don't", act: .ShareDone })
+    assert !d.ring_up()
+    let _ = wk_say(mut d, "done")
+    assert d.over == .Card && d.card is .Some(_) && d.st_file("state/calls").contains("tablets")
+}
