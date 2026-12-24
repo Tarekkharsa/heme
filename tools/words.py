@@ -1758,6 +1758,15 @@ HABITS = [
     ("aim.day.tomorrow", "tomorrow", "غداً", "morgen", "demain", "mañana"),
 ]
 HABITS_LABELS = [
+    # On the buttons under what was just made (core/nextsteps.blood).
+    ("minutes of work", "دقيقة عمل", "Minuten Arbeit", "minutes de travail", "minutos de trabajo"),
+    ("rest 10 minutes", "10 دقائق راحة", "10 Minuten Pause", "10 minutes de pause", "10 minutos de descanso"),
+    ("pages", "صفحة", "Seiten", "pages", "páginas"),
+    ("steps", "خطوة", "Schritte", "pas", "pasos"),
+    ("dice", "أحجار نرد", "Würfel", "dés", "dados"),
+    ("into euros", "إلى اليورو", "in Euro", "en euros", "a euros"),
+    ("into pounds", "إلى الجنيه", "in Pfund", "en livres", "a libras"),
+    ("into dollars", "إلى الدولار", "in Dollar", "en dollars", "a dólares"),
     # Titles and first words of widgets that stood in English in every language.
     ("Birthdays", "أعياد الميلاد", "Geburtstage", "Anniversaires", "Cumpleaños"),
     ("Name and day: Anna 14 March", "الاسم واليوم: Anna 14 مارس", "Name und Tag: Anna 14 März", "Nom et jour : Anna 14 mars", "Nombre y día: Anna 14 marzo"),
