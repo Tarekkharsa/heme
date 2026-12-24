@@ -346,7 +346,7 @@ const setupLogin = async () => {
 }
 
 // ------------------------------------------------------------------------------------------- home
-const homeActions = ["home_look", "home_set", "home_open"]
+const homeActions = ["home_look", "home_watch", "home_set", "home_open"]
 const allowHome = (on) => {
   const old = readJson(handsFile) ?? {}, actions = isObject(old.actions) ? old.actions : {}
   for (const name of homeActions) actions[name] = { ...actions[name], on }

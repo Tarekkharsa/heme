@@ -88,7 +88,9 @@ function reader(on) {
 /// Starts it. `mode` says how it behaves and can be changed while it runs: good, wrongkey, notha, stall, stalllater,
 /// liar, huge, many, ids, dies, slow. Every call of an action is kept in `calls`.
 export async function startHome({ token = 'test-token-0123456789abcdefghij', mode = 'good', lang = 'en', admin = false } = {}) {
-  const fake = { token, mode, home: homeIn(lang), calls: [], sockets: new Set(), served: 0, admin }
+  const fake = { token, mode, home: homeIn(lang), calls: [], sockets: new Set(), served: 0, admin, watchers: new Set() }
+  /// Tells every subscription what changed, in the compressed form of subscribe_entities.
+  fake.changed = (id, state) => { for (const w of fake.watchers) if (w.ids.has(id)) w.send({ id: w.id, type: 'event', event: { c: { [id]: { '+': { s: state, lc: Date.now() / 1000 } } } } }) }
   const server = http.createServer((req, res) => {
     if (fake.mode === 'notha') { res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>Router</h1>'); return }
     if (req.url !== '/api/') { res.writeHead(404).end('404: Not Found'); return }
@@ -117,6 +119,8 @@ export async function startHome({ token = 'test-token-0123456789abcdefghij', mod
       answer(fake, m, send, sock)
     }))
   })
+  /// Somebody at home changes something by hand.
+  fake.set = (id, state) => { const st = fake.home.states.find(s => s.entity_id === id); st.state = state; st.last_changed = new Date().toISOString(); fake.changed(id, state) }
   await new Promise(r => server.listen(0, '127.0.0.1', r))
   fake.port = server.address().port
   fake.address = `http://127.0.0.1:${fake.port}`
@@ -186,7 +190,7 @@ function answer(fake, m, send, sock) {
       for (const id of ids) {
         const st = h.states.find(s => s.entity_id === id); if (!st) return no('not_found', 'Entity not found')
         const a = st.attributes, d = m.service_data ?? {}
-        const set = v => { st.state = v; st.last_changed = new Date().toISOString() }
+        const set = v => { st.state = v; st.last_changed = new Date().toISOString(); fake.changed(id, v) }
         switch (`${m.domain}.${m.service}`) {
           case 'light.turn_on': set('on'); if (d.brightness_pct !== undefined) a.brightness = Math.round(d.brightness_pct * 2.55); break
           case 'light.turn_off': set('off'); break
@@ -211,6 +215,12 @@ function answer(fake, m, send, sock) {
         }
       }
       return ok({ context: { id: crypto.randomUUID(), parent_id: null, user_id: null } })
+    }
+    case 'subscribe_entities': {
+      const ids = new Set(m.entity_ids ?? h.states.map(s => s.entity_id)), w = { id: m.id, ids, send }
+      fake.watchers.add(w); sock.on('close', () => fake.watchers.delete(w))
+      ok(null)
+      return send({ id: m.id, type: 'event', event: { a: Object.fromEntries(h.states.filter(s => ids.has(s.entity_id)).map(s => [s.entity_id, { s: s.state, a: s.attributes, c: s.context.id, lc: 0 }])) } })
     }
     case 'ping': return send({ id: m.id, type: 'pong' })
     default: return no('unknown_command', 'Unknown command.')

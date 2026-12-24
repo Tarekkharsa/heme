@@ -49,7 +49,7 @@ try {
   check('the key is in a file of its own that only the person can read', (kept.mode & 0o777) === 0o600 && (fs.statSync(path.dirname(keyFile(h))).mode & 0o077) === 0, kept.mode.toString(8))
   check('the key is never printed', !r.out.includes(fake.token) && !r.err.includes(fake.token), r.out)
   const handsJson = JSON.parse(fs.readFileSync(`${h}/.config/heme/hands.json`, 'utf8'))
-  check('the three home actions are allowed, nothing else changed', ['home_look', 'home_set', 'home_open'].every(n => handsJson.actions[n].on) && Object.keys(handsJson.actions).length === 3, JSON.stringify(handsJson))
+  check('the four home actions are allowed, nothing else changed', ['home_look', 'home_watch', 'home_set', 'home_open'].every(n => handsJson.actions[n].on) && Object.keys(handsJson.actions).length === 4, JSON.stringify(handsJson))
 
   r = await run(h, ['offers'])
   const offers = r.out.trim().split('\n').map(l => JSON.parse(l))
@@ -70,6 +70,14 @@ try {
   check('a plug for a kettle is risky by its name', thing('switch.kettle')?.[5] === '1', r.out)
   check('what Home Assistant keeps from its voice assistant is not there, nor automations', !thing('switch.router') && !r.out.includes('automation.'), r.out)
   check('every line has the same parts', look.slice(1).every(l => l[0] === 'room' ? l.length === 4 : l[0] === 'thing' ? l.length === 13 : false), r.out)
+
+  // Watching: the list comes again as soon as somebody changes something at home.
+  let t0 = Date.now()
+  const watched = deed(h, 'home_watch')
+  setTimeout(() => fake.set('light.hall', 'on'), 1500)
+  r = await watched
+  check('home_watch answers when the hall light goes on by hand, not after 25 seconds', r.code === 0 && Date.now() - t0 < 10000 && lines(r.out).find(l => l[1] === 'light.hall')?.[6] === 'on', `${Date.now() - t0} ${r.out}${r.err}`)
+  fake.set('light.hall', 'off')
 
   // Doing.
   fake.calls.length = 0

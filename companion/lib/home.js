@@ -80,7 +80,7 @@ export const connect = async ({ address, token }, seconds = 20) => {
   // Tests wait less for a Home Assistant that stalls.
   seconds = Math.min(seconds, Number(process.env.HEME_HOME_SECONDS) || seconds)
   let socket, phase = "hello", version = "", next = 1, gone = null
-  const waiting = new Map()
+  const waiting = new Map(), events = new Map()
   const end = (error) => {
     if (gone) return
     gone = error
@@ -114,7 +114,7 @@ export const connect = async ({ address, token }, seconds = 20) => {
       waiting.delete(id)
       if (message.success === true) one.resolve(message.result)
       else one.reject(new HomeSaid(isObject(message.error) ? message.error : {}))
-    }
+    } else if (message.type === "event" && events.has(id)) events.get(id)(message.event)
   }
   socket.onmessage = ({ data }) => {
     if (typeof data !== "string") return end(new Fail("Home Assistant sent something Heme cannot read."))
@@ -137,7 +137,23 @@ export const connect = async ({ address, token }, seconds = 20) => {
     socket.send(JSON.stringify({ ...fields, id, type }))
     return new Promise((resolve, reject) => waiting.set(id, { resolve, reject }))
   }
-  return { version, ask, close: () => end(new Fail("closed")) }
+  /** Subscribes, and ends when `test` likes an event or after `seconds`. Answers whether something came. */
+  const until = async (type, fields, test, seconds) => {
+    const id = next
+    let done
+    const came = new Promise((resolve) => { done = resolve })
+    events.set(id, (event) => { if (isObject(event) && test(event)) done(true) })
+    const timer = setTimeout(() => done(false), seconds * 1000)
+    try {
+      await ask(type, fields)
+      return await Promise.race([came, new Promise((resolve, reject) => waiting.set(-id, { resolve, reject }))])
+    } finally {
+      clearTimeout(timer)
+      events.delete(id)
+      waiting.delete(-id)
+    }
+  }
+  return { version, ask, until, close: () => end(new Fail("closed")) }
 }
 /** Home Assistant answered a command with an error. Its message is somebody else's text: shown, cut, never obeyed. */
 export class HomeSaid extends Fail {
@@ -413,6 +429,18 @@ export const actions = [
     why: "Only reads, and only what you let Heme use.",
     missing: notSet,
     run: async () => withHome(async (session) => listed(await readHome(session)), 20)
+  },
+  {
+    name: "home_watch", risk: "look", on: false, args: [], about: "The same list as home_look, as soon as something at home changes, or after 25 seconds",
+    why: "Only reads, like home_look. A device that shows the home keeps one of these open.",
+    missing: notSet,
+    run: async () => withHome(async (session) => {
+      const first = await readHome(session), ids = first.things.map((one) => one.id)
+      if (ids.length === 0) return listed(first)
+      // The first event holds every state; after that only changes count.
+      const changed = await session.until("subscribe_entities", { entity_ids: ids }, (event) => isObject(event.c) || Array.isArray(event.r), 25)
+      return listed(changed ? await readHome(session) : first)
+    }, 40)
   },
   {
     name: "home_set", risk: "safe", on: false, args: [arg("thing", "Which thing, as home_look names it", 64), arg("called", "Its name, as home_look shows it", 48), arg("to", "on, off, open, close, stop, or a number", 8)],
