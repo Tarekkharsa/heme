@@ -1622,6 +1622,7 @@ LETTERS = [
     ("letters.fate.1", "sent", "أُرسلت", "gesendet", "envoyé", "enviado"),
     ("letters.fate.2", "arrived", "وصلت", "angekommen", "arrivé", "entregado"),
     ("letters.fate.3", "read", "قُرئت", "gelesen", "lu", "leído"),
+    ("letters.fate.4", "didn't reach everybody: too much waited while they were away", "لم تصل إلى الجميع: انتظر الكثير وهم غائبون", "nicht bei allen angekommen: Es wartete zu viel, während sie weg waren", "n’a pas atteint tout le monde : trop de choses attendaient pendant leur absence", "no llegó a todos: esperaba demasiado mientras no estaban"),
     ("letters.fate.some", "read by {n} of {of}", "قرأها {n} من {of}", "von {n} von {of} gelesen", "lu par {n} sur {of}", "leído por {n} de {of}"),
     ("letters.fate.got", "arrived for {n} of {of}", "وصلت إلى {n} من {of}", "bei {n} von {of} angekommen", "arrivé chez {n} sur {of}", "entregado a {n} de {of}"),
     ("letters.say.first", "Say what to write first.", "قل أولاً ما تريد كتابته.", "Sagen Sie zuerst, was geschrieben werden soll.", "Dites d’abord quoi écrire.", "Diga primero qué escribir."),

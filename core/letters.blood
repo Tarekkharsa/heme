@@ -12,8 +12,9 @@ pub const LETTERS_KIND: str = "heme letters 1"
 const LETTERS_KEEP: u64 = 12
 /// Above this many in the state, those that everybody has got go to the person's own files.
 const LETTERS_MOST: u64 = 24
-/// However many are waiting for somebody, the state never takes more than this: the room carries 64 KB.
-const LETTERS_ROOM: u64 = 40_000
+/// However many are waiting for somebody, the state never takes more than this. Every message writes the state
+/// again, and the ledger keeps it before and after: this is what a message costs at most while somebody is away.
+const LETTERS_ROOM: u64 = 12_000
 /// One message: what a person can write in one go.
 pub const LETTERS_LONG: u64 = 2000
 /// Items of a list carried in a message.
@@ -41,7 +42,8 @@ pub struct LetterThing { kind: str, what: str, items: Vec<str>, day: u64, time: 
 pub fn LetterThing.none() -> LetterThing { LetterThing { kind: "", what: "", items: [], day: 0, time: -1, when: 0 } }
 
 /// One message as read from the state. Every field was checked: it came from outside.
-pub struct Letter { id: str, n: u64, from: str, by: str, at: u64, text: str, thing: LetterThing }
+/// `missed`: it had to leave the room before everybody got it, so somebody never will. Known from the person's own files.
+pub struct Letter { id: str, n: u64, from: str, by: str, at: u64, text: str, thing: LetterThing, missed: bool = false }
 
 /// What the devices of `from` have got and read of what `of` wrote: the writer's count and id of the newest.
 pub struct LetterMark { from: str, of: str, got: u64, gid: str, read: u64, rid: str }
@@ -245,7 +247,10 @@ pub fn letters_fate(t: LetterTalk, m: Letter, me: str, room: bool) -> LetterFate
         if letters_covered(m, k.read, k.rid) { read += 1 }
         if letters_covered(m, k.got, k.gid) || letters_covered(m, k.read, k.rid) { got += 1 }
     }
-    let step: u8 = if read > 0 { 3 } else if got > 0 { 2 } else if room { 1 } else { 0 }
+    // What had to leave the room unseen by somebody is never claimed to have reached everybody.
+    if m.missed && got >= people.len() { got = less(people.len(), 1) }
+    if m.missed && read >= people.len() { read = less(people.len(), 1) }
+    let step: u8 = if m.missed && got == 0 { 4 } else if read > 0 { 3 } else if got > 0 { 2 } else if room { 1 } else { 0 }
     LetterFate { step, got, read, of: people.len() }
 }
 
@@ -324,9 +329,11 @@ pub fn letters_trim(t: LetterTalk, me: str) -> Vec<str> {
             left -= 1
         }
     }
-    // Somebody away for long, or somebody who writes a great deal: the room can't wait for ever.
+    // Somebody away for long, or somebody who writes a great deal: the room can't wait for ever. It goes down to two
+    // thirds at once, so that the next messages don't each write the state twice.
+    let goal = if size > LETTERS_ROOM { LETTERS_ROOM * 2 / 3 } else { LETTERS_ROOM }
     for m in all {
-        if size <= LETTERS_ROOM || left <= 1 { break }
+        if size <= goal || left <= 1 { break }
         if out.contains(m.id) { continue }
         out.push(m.id.clone())
         size = less(size, m.text.len() + m.by.len() + 120 + m.thing.what.len() + 60 * m.thing.items.len())
