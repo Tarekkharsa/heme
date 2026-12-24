@@ -61,7 +61,7 @@ final class Hooks {
     /** What the sealed ledger holds, beside it as ledger.opened, or "locked" when it can't be opened. */
     private static void opened(File dir) {
         try (FileInputStream in = new FileInputStream(new File(dir, "ledger")); FileOutputStream out = new FileOutputStream(new File(dir, "ledger.opened"))) {
-            byte[] b = new byte[in.available() + 1 << 16]; int n = 0;
+            byte[] b = new byte[in.available() + (1 << 16)]; int n = 0;
             for (int r; (r = in.read(b, n, b.length - n)) > 0; ) { n += r; if (n == b.length) b = java.util.Arrays.copyOf(b, b.length * 2); }
             byte[] plain = Seal.open(java.util.Arrays.copyOf(b, n));
             out.write(plain == null ? "locked".getBytes(StandardCharsets.US_ASCII) : plain);
