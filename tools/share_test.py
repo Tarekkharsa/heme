@@ -52,7 +52,7 @@ def circle(first, second):
     return bool(link) and all_(lambda: "joined" in first.text() or "joined" in second.text())
 
 def hub_start():
-    return subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--letters", "none"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
 hub = hub_start()
 def device(name, cols=110, rows=34):

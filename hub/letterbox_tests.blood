@@ -1,0 +1,269 @@
+namespace hub
+
+fn lb_fresh(n: u8) -> Vec<u8> { [n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] }
+
+fn lb_seed(n: u8) -> [u8; 32] {
+    let out: [u8; 32] = [0; 32]
+    for i in 0u64..32 { out[i] = n ^ i.to_u8() }
+    out
+}
+
+fn lb_place(n: u8) -> Vec<u8> { std.slice.to_vec(box_place(std.crypto.ed25519_public(lb_seed(n)))) }
+
+fn lb_frame(op: u8, place: [u8], more: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("HEME4")
+    b.push_byte(op)
+    b.push_bytes(place)
+    b.push_bytes(more)
+    b.into_vec()
+}
+
+/// A connection asks whether there is a letterbox and shows the key of place `n`. Answers the hub's word to that.
+fn lb_enter(mut k: Boxes, mut g: BoxGuest, n: u8, now: u64, day: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let _ = k.take(mut g, 0, b"HEME4?", lb_fresh(n), 0, now, day)
+    let seed = lb_seed(n)
+    let place = lb_place(n)
+    let more = std.bytes.Bytes.new()
+    more.push_bytes(std.crypto.ed25519_public(seed))
+    more.push_bytes(std.crypto.ed25519_sign_bytes(seed, box_signed(place, g.fresh)))
+    let said = k.take(mut g, 0, lb_frame('W', place, more.view_of()), lb_fresh(n), 0, now, day)
+    said.back[0].clone()
+}
+
+/// Puts `data` into a box in place of the one with hash `prev`. Answers how it went: the status of the last word.
+fn lb_put_from(mut k: Boxes, mut g: BoxGuest, home: u32, n: u8, slot: u8, data: [u8], prev: [u8], now: u64, day: u64) -> u8 needs { std.sys.Fs } {
+    let place = lb_place(n)
+    let more = std.bytes.Bytes.new()
+    more.push_byte(slot)
+    more.push_u32_le(data.len().to_u32())
+    more.push_bytes(std.crypto.sha256(data))
+    more.push_bytes(prev)
+    let said = k.take(mut g, home, lb_frame('P', place, more.view_of()), lb_fresh(n), 0, now, day)
+    if said.back.len() != 1 { return 99 }
+    let first = said.back[0].clone()
+    if first[39] != 0 || first[5] == 'k' { return first[39] }
+    let at: u64 = 0
+    let last: u8 = 98
+    while at < data.len() {
+        let end = std.num.min(at + 48_000, data.len())
+        let piece = std.bytes.Bytes.new()
+        piece.push_byte(slot)
+        piece.push_u32_le(at.to_u32())
+        piece.push_bytes(data[at..end])
+        let got = k.take(mut g, home, lb_frame('+', place, piece.view_of()), lb_fresh(n), 0, now, day)
+        if got.back.len() == 1 {
+            last = got.back[0][39]
+            // Whoever else watches the place is told, and only when something was kept.
+            assert (got.news.len() == 32) == (last == 0)
+        }
+        at = end
+    }
+    last
+}
+
+fn lb_put(mut k: Boxes, mut g: BoxGuest, n: u8, slot: u8, data: [u8], prev: [u8], now: u64, day: u64) -> u8 needs { std.sys.Fs } { lb_put_from(mut k, mut g, 0, n, slot, data, prev, now, day) }
+
+fn lb_hash(data: [u8]) -> Vec<u8> { std.slice.to_vec(std.crypto.sha256(data)) }
+
+/// The whole box of a slot as the hub hands it over, piece by piece.
+fn lb_get(mut k: Boxes, mut g: BoxGuest, n: u8, slot: u8, size: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let out: Vec<u8> = []
+    while out.len() < size {
+        let more = std.bytes.Bytes.new()
+        more.push_byte(slot)
+        more.push_u32_le(out.len().to_u32())
+        let got = k.take(mut g, 0, lb_frame('G', lb_place(n), more.view_of()), lb_fresh(n), 0, 1000, 20_000)
+        if got.back.len() != 1 { break }
+        out.push_bytes(got.back[0].view_of()[43..])
+    }
+    out
+}
+
+fn lb_bytes(n: u64, seed: u8) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(n)
+    for i in 0..n { out.push((i * 7 + seed.to_u64()).to_u8()) }
+    out
+}
+
+test "letterbox: only who shows the key of a place is told what lies there, and the eighth wrong key is counted" {
+    provide { std.sys.MemFs() } {
+        let k = Boxes.new("/boxes", 8)
+        let g = BoxGuest {}
+        let said = lb_enter(mut k, mut g, 1, 1000, 20_000)
+        assert said[5] == 'w' && said[38] == 0 && said.len() == 39 + 160 && g.watches.len() == 1
+        assert lb_put(mut k, mut g, 1, 3, [7, 7, 7], [], 1000, 20_000) == 0
+        // Somebody who only knows the place: no listing, no piece, no put, no removal.
+        let spy = BoxGuest {}
+        let _ = k.take(mut spy, 0, b"HEME4?", lb_fresh(9), 0, 1000, 20_000)
+        assert lb_get(mut k, mut spy, 1, 3, 3).len() == 0
+        assert lb_put(mut k, mut spy, 1, 3, [8], lb_hash([7, 7, 7]), 1000, 20_000) == BOX_STRANGER
+        assert k.take(mut spy, 0, lb_frame('D', lb_place(1), [15]), lb_fresh(9), 0, 1000, 20_000).back.len() == 0
+        assert std.slice.eq(lb_get(mut k, mut g, 1, 3, 3).view_of(), [7, 7, 7])
+        // A signature by another key, or over another connection's number, lets nobody in.
+        let seed = lb_seed(2)
+        let more = std.bytes.Bytes.new()
+        more.push_bytes(std.crypto.ed25519_public(lb_seed(1)))
+        more.push_bytes(std.crypto.ed25519_sign_bytes(seed, box_signed(lb_place(1), spy.fresh)))
+        for n in 1u64..=8 {
+            let no = k.take(mut spy, 0, lb_frame('W', lb_place(1), more.view_of()), lb_fresh(9), 0, 1000, 20_000)
+            assert no.back[0][38] == BOX_WRONG_KEY && no.back[0].len() == 39 && spy.wrong == n
+        }
+        let old = std.bytes.Bytes.new()
+        old.push_bytes(std.crypto.ed25519_public(lb_seed(1)))
+        old.push_bytes(std.crypto.ed25519_sign_bytes(lb_seed(1), box_signed(lb_place(1), g.fresh)))
+        assert k.take(mut spy, 0, lb_frame('W', lb_place(1), old.view_of()), lb_fresh(9), 0, 1000, 20_000).back[0][38] == BOX_WRONG_KEY
+        // Without random bytes, and without a folder, there is no letterbox.
+        let none: Vec<u8> = []
+        let h = BoxGuest {}
+        assert std.slice.eq(k.take(mut h, 0, b"HEME4?", none, 0, 1000, 20_000).back[0].view_of(), b"HEME4!")
+        let off = Boxes.new("", 8)
+        assert std.slice.eq(off.take(mut h, 0, b"HEME4?", lb_fresh(3), 0, 1000, 20_000).back[0].view_of(), b"HEME4!")
+    }
+}
+
+test "letterbox: a box takes the place of the one its writer has seen, and of no other" {
+    provide { std.sys.MemFs() } {
+        let k = Boxes.new("/boxes", 8)
+        let tom = BoxGuest {}
+        let anna = BoxGuest {}
+        let _ = lb_enter(mut k, mut tom, 1, 1000, 20_000)
+        let _ = lb_enter(mut k, mut anna, 1, 1000, 20_000)
+        let first = lb_bytes(60_000, 1)
+        assert lb_put(mut k, mut tom, 1, 3, first, [], 1000, 20_000) == 0
+        assert std.slice.eq(lb_get(mut k, mut anna, 1, 3, 60_000).view_of(), first.view_of())
+        // Anna hasn't seen Tom's and says the place is empty, or names an older box: she is sent to look.
+        assert lb_put(mut k, mut anna, 1, 3, [1, 2], [], 1000, 20_000) == BOX_CHANGED
+        assert lb_put(mut k, mut anna, 1, 3, [1, 2], lb_hash([9]), 1000, 20_000) == BOX_CHANGED
+        assert lb_put(mut k, mut anna, 1, 3, [1, 2], lb_hash(first), 1000, 20_000) == 0
+        assert lb_put(mut k, mut tom, 1, 3, [3], lb_hash(first), 1000, 20_000) == BOX_CHANGED
+        // The other boxes of the room are their own.
+        assert lb_put(mut k, mut tom, 1, 0, [5, 5], [], 1000, 20_000) == 0
+        let l = k.listing(lb_place(1))
+        assert std.slice.eq(l.view_of()[..32], lb_hash([5, 5]).view_of()) && keep_u32(l, 32) == 2 && keep_u32(l, 36) == 20_000
+        assert keep_u32(l, 40 + 32) == 0 && std.slice.eq(l.view_of()[120..152], lb_hash([1, 2]).view_of())
+        // A box that doesn't arrive whole changes nothing.
+        let more = std.bytes.Bytes.new()
+        more.push_byte(3)
+        more.push_u32_le(4)
+        more.push_bytes(std.crypto.sha256([1, 1, 1, 1]))
+        more.push_bytes(lb_hash([1, 2]))
+        assert k.take(mut tom, 0, lb_frame('P', lb_place(1), more.view_of()), lb_fresh(1), 0, 1000, 20_000).back[0][39] == 0
+        let bad = k.take(mut tom, 0, lb_frame('+', lb_place(1), [3, 0, 0, 0, 0, 1, 1, 1, 2]), lb_fresh(1), 0, 1000, 20_000)
+        assert bad.back[0][39] == BOX_NOT_WHOLE && bad.news.len() == 0
+        assert std.slice.eq(lb_get(mut k, mut anna, 1, 3, 2).view_of(), [1, 2])
+        // Removing empties what it names and leaves the rest. A room with nothing left is gone, and its file too.
+        let gone = k.take(mut anna, 0, lb_frame('D', lb_place(1), [8]), lb_fresh(1), 0, 1000, 20_000)
+        assert gone.back[0][5] == 'd' && gone.news.len() == 32 && k.all.len() == 1 && k.total == 2
+        let _ = k.take(mut anna, 0, lb_frame('D', lb_place(1), [15]), lb_fresh(1), 0, 1000, 20_000)
+        assert k.all.len() == 0 && k.total == 0 && !(std.sys.Fs.exists(k.path(lb_place(1))) ?? true)
+    }
+}
+
+test "letterbox: a box, a room and the hub each have their most, and a full hub says so" {
+    provide { std.sys.MemFs() } {
+        let k = Boxes.new("/boxes", 2)
+        let g = BoxGuest {}
+        let _ = lb_enter(mut k, mut g, 1, 1000, 20_000)
+        assert lb_put(mut k, mut g, 1, 3, lb_bytes(BOX_LARGEST + 1, 1), [], 1000, 20_000) == BOX_LARGE
+        let big = lb_bytes(BOX_LARGEST, 2)
+        assert lb_put(mut k, mut g, 1, 3, big, [], 1000, 20_000) == 0
+        // The room's four boxes together.
+        assert lb_put(mut k, mut g, 1, 2, lb_bytes(BOX_ROOM - BOX_LARGEST + 1, 3), [], 1000, 20_000) == BOX_LARGE
+        assert lb_put(mut k, mut g, 1, 2, lb_bytes(BOX_ROOM - BOX_LARGEST, 3), [], 1000, 20_000) == 0 && k.total == BOX_ROOM
+        // All rooms together: here two rooms' worth of 64 KiB each, which the first room has used up.
+        let _ = lb_enter(mut k, mut g, 2, 1000, 20_000)
+        assert lb_put(mut k, mut g, 2, 3, [1], [], 1000, 20_000) == BOX_FULL
+        let _ = k.take(mut g, 0, lb_frame('D', lb_place(1), [4]), lb_fresh(1), 0, 1000, 20_000)
+        assert lb_put(mut k, mut g, 2, 3, [1], [], 1000, 20_000) == 0
+        // A third room has no place, and no room that is there makes way for it.
+        let _ = lb_enter(mut k, mut g, 3, 1000, 20_000)
+        assert lb_put(mut k, mut g, 3, 3, [1], [], 1000, 20_000) == BOX_FULL && k.all.len() == 2
+        assert std.slice.eq(lb_get(mut k, mut g, 1, 3, BOX_LARGEST).view_of(), big.view_of())
+    }
+}
+
+test "letterbox: thirty boxes at once at a place, then one every two seconds; new places are counted for an address" {
+    provide { std.sys.MemFs() } {
+        let k = Boxes.new("/boxes", 256)
+        let g = BoxGuest {}
+        let _ = lb_enter(mut k, mut g, 1, 1000, 20_000)
+        let prev: Vec<u8> = []
+        for n in 0u8..30 {
+            assert lb_put(mut k, mut g, 1, 3, [n], prev, 1000, 20_000) == 0
+            prev = lb_hash([n])
+        }
+        assert lb_put(mut k, mut g, 1, 3, [99], prev, 1000, 20_000) == BOX_OFTEN
+        assert lb_put(mut k, mut g, 1, 3, [99], prev, 2999, 20_000) == BOX_OFTEN && lb_put(mut k, mut g, 1, 3, [99], prev, 3000, 20_000) == 0
+        // The very box that lies there may be put again at any time: nothing of it travels.
+        for _ in 0u64..40 { assert lb_put(mut k, mut g, 1, 3, [99], lb_hash([99]), 3000, 20_000) == 0 }
+        // One address: thirty-two new places at once, and the next one half an hour later. Another address has its own.
+        let home: u32 = 0x0A00_0005
+        let many = BoxGuest {}
+        for n in 10u8..42 {
+            let _ = lb_enter(mut k, mut many, n, 5000, 20_000)
+            assert lb_put_from(mut k, mut many, home, n, 3, [n], [], 5000, 20_000) == 0
+        }
+        let more = BoxGuest {}
+        let _ = lb_enter(mut k, mut more, 50, 5000, 20_000)
+        assert lb_put_from(mut k, mut more, home, 50, 3, [1], [], 5000, 20_000) == BOX_OFTEN
+        assert lb_put_from(mut k, mut more, home + 1, 50, 3, [1], [], 5000, 20_000) == 0
+        let _ = lb_enter(mut k, mut more, 51, 5000, 20_000)
+        assert lb_put_from(mut k, mut more, home, 51, 3, [1], [], 5000 + 1_800_000, 20_000) == 0
+        // A connection watches thirty-two places, and is told when that is all.
+        assert many.watches.len() == 32
+        assert lb_enter(mut k, mut many, 60, 5000, 20_000)[38] == BOX_BUSY
+        let _ = k.take(mut many, 0, lb_frame('-', lb_place(10), []), lb_fresh(1), 0, 5000, 20_000)
+        assert lb_enter(mut k, mut many, 60, 5000, 20_000)[38] == 0
+    }
+}
+
+test "letterbox: a box on its way in for more than a minute is dropped, and sixteen at once are the most" {
+    provide { std.sys.MemFs() } {
+        let k = Boxes.new("/boxes", 8)
+        let g = BoxGuest {}
+        let _ = lb_enter(mut k, mut g, 1, 1000, 20_000)
+        let more = std.bytes.Bytes.new()
+        more.push_byte(3)
+        more.push_u32_le(100)
+        more.push_bytes(std.crypto.sha256([1]))
+        let ask = lb_frame('P', lb_place(1), more.view_of())
+        assert k.take(mut g, 0, ask, lb_fresh(1), 16, 1000, 20_000).back[0][39] == BOX_BUSY && g.upload is .None
+        assert k.take(mut g, 0, ask, lb_fresh(1), 15, 1000, 20_000).back[0][39] == 0 && g.upload is .Some(_)
+        g.tidy(61_000)
+        assert g.upload is .Some(_)
+        g.tidy(61_001)
+        assert g.upload is .None
+    }
+}
+
+test "letterbox: a box that nobody put again for sixty days is removed, and the rest is there after a restart" {
+    provide { std.sys.MemFs() } {
+        let k = Boxes.new("/boxes", 8)
+        let g = BoxGuest {}
+        let _ = lb_enter(mut k, mut g, 1, 1000, 20_000)
+        let _ = lb_enter(mut k, mut g, 2, 1000, 20_000)
+        assert lb_put(mut k, mut g, 1, 3, [1, 1], [], 1000, 20_000) == 0 && lb_put(mut k, mut g, 1, 1, [2], [], 1000, 20_030) == 0
+        assert lb_put(mut k, mut g, 2, 3, [3], [], 1000, 20_000) == 0
+        k.sweep(20_060)
+        assert k.all.len() == 2 && k.total == 4
+        // Put again on day 20,050, the first room's old box stays; the second room's goes, and the room with it.
+        assert lb_put(mut k, mut g, 1, 3, [1, 1], lb_hash([1, 1]), 1000, 20_050) == 0
+        k.sweep(20_061)
+        assert k.all.len() == 1 && k.total == 3 && k.at(lb_place(1)) is .Some(_)
+        assert !(std.sys.Fs.exists(k.path(lb_place(2))) ?? true)
+        // A hub that starts again on the same folder has what was kept, with its days.
+        let again = Boxes.new("/boxes", 8)
+        let h = BoxGuest {}
+        let said = lb_enter(mut again, mut h, 1, 1000, 20_061)
+        assert again.all.len() == 1 && again.total == 3
+        assert std.slice.eq(said.view_of()[39 + 120..39 + 152], lb_hash([1, 1]).view_of()) && keep_u32(said, 39 + 156) == 20_050
+        assert std.slice.eq(lb_get(mut again, mut h, 1, 1, 1).view_of(), [2])
+        // A clock that jumps ahead by years removes nothing: it must have gone evenly for a day first.
+        again.look_back(20_061, 5_000)
+        again.look_back(30_000, 6_000)
+        assert again.all.len() == 1
+        again.look_back(30_001, 6_000 + 86_400_000)
+        assert again.all.len() == 0
+    }
+}

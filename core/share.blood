@@ -109,6 +109,8 @@ pub struct Share {
     own: Vec<str>, told: u64
     /// This device began a circle of its own only to look at the thing.
     alone: bool
+    /// Its place in the hub's letterbox, for the devices that aren't here now (share_box.blood).
+    box: ShareBox = ShareBox {}
 }
 
 fn Share.new(secret: [u8; 32], hub: str, owner: bool, label: str, seed: [u8; 32]) -> Share {
@@ -173,7 +175,8 @@ pub fn Share.agrees(s: Share) -> bool {
         for k in 0u64..16 { if m.marks[k] != s.link.files.marks[k] { same = false } }
         if same { return true }
     }
-    false
+    // Nobody is here: the letterbox may hold the very same.
+    s.box_agrees()
 }
 
 /// Notes with whom this device agrees on the state now. True when that is new.
@@ -275,6 +278,8 @@ pub struct Shares {
     stir: bool, mark: u64, wait: bool, looked: u64
     /// What waits to be shared until the person said what they are called, and whether they would rather not.
     waits: (str, str), unnamed: bool
+    /// What the hub said about its letterbox on this connection, and the edition the screen last showed.
+    post: Letterbox = Letterbox {}, drawn: u64 = 0
 }
 
 pub fn Shares.new() -> Shares { Shares { all: [], up: false, old: false, said: false, out: [], turn: 0, edition: 0, asked: [], heard: 0, at: "", stir: true, mark: 0, wait: false, looked: 0, waits: ("", ""), unnamed: false } }
@@ -303,6 +308,7 @@ fn Shares.room_for(mut h: Shares) -> bool {
 fn Shares.drop(mut h: Shares, i: u64) {
     if i >= h.all.len() { return }
     if h.up && h.all[i].door > 0 { h.out.push(share_frame('-', h.all[i].room, [])) }
+    h.box_leave(i)
     h.all[i].link.leave()
     std.mem.volatile_zero(mut h.all[i].secret)
     let _ = h.all.remove(i) ?? Share.new(NO_KEY, "", false, "", NO_KEY)
@@ -328,10 +334,12 @@ pub fn Shares.set_up(mut h: Shares, up: bool, now: u64) {
         h.all[i].link.set_up(false, now)
         h.all[i].door = 0
     }
+    h.box_set_up()
 }
 
 /// A frame from the hub. True when it was about another room, whatever came of it.
 pub fn Shares.frame_in(mut h: Shares, frame: [u8], now: u64, wall: u64) -> bool {
+    if h.box_in(frame, now, wall) { return true }
     if frame.len() < SHARE_HEAD || !std.bytes.eq(frame[..5], b"HEME2") { return false }
     let op = frame[5]
     let room = frame[6..SHARE_HEAD]
@@ -380,13 +388,15 @@ pub fn Shares.next_out(mut h: Shares) -> Option<Vec<u8>> {
 /// `hub` is where this device's circle meets, "" in none: a thing shared elsewhere waits.
 pub fn Shares.tick(mut h: Shares, now: u64, wall: u64, used: bool, hub: str) {
     if h.at != hub { h.at = hub.clone() }
+    h.box_ask(now)
     let i: u64 = 0
     while i < h.all.len() {
         if h.all[i].phase == 2 && wall > h.all[i].ended + SHARE_LINGER {
             h.drop(i)
             continue
         }
-        if h.up && h.all[i].door == 0 && h.all[i].hub == hub {
+        // A device that nobody uses stays out of a room whose letterbox does the waiting.
+        if h.up && h.all[i].door == 0 && h.all[i].hub == hub && h.all[i].box_due(used, now) {
             h.out.push(share_frame('+', h.all[i].room, []))
             h.all[i].door = 1
             h.all[i].asked = now
@@ -396,6 +406,7 @@ pub fn Shares.tick(mut h: Shares, now: u64, wall: u64, used: bool, hub: str) {
         h.all[i].link.tick(mut h.all[i].store, now, wall)
         // Who comes and goes there is told when somebody asks, not as it happens.
         let _ = h.all[i].link.take_events()
+        h.box_tick(i, now, wall, used)
         i += 1
     }
 }
@@ -405,10 +416,10 @@ pub fn Shares.rest(h: Shares, now: u64) -> u64 {
     for s in h.all {
         if s.door == 2 { least = std.num.min(least, s.link.rest()) }
         if s.door == 1 && !h.old { least = std.num.min(least, less(s.asked + SHARE_DOOR, now) + 1) }
-        if s.door == 0 && h.up && s.hub == h.at { least = 1 }
+        if s.door == 0 && h.up && s.hub == h.at && !s.box.quiet { least = 1 }
     }
     if h.wait { least = std.num.min(least, 1000) }
-    least
+    std.num.min(least, h.box_rest(now))
 }
 
 /// Goes up whenever what `save` writes has changed.
@@ -469,6 +480,7 @@ pub fn Shares.save(h: Shares) -> Vec<u8> {
             put_text(mut b, f.text)
         }
     }
+    h.box_save(mut b)
     b.push_bytes(std.crypto.sha256(b.view_of()))
     b.into_vec()
 }
@@ -527,6 +539,7 @@ pub fn load_shares(raw: [u8], wall: u64) -> Option<Shares> {
             link: move link, store: move store, room, door: 0, asked: 0, fresh: flags & 2 != 0, base, seen, mine, refused, news: true, past, lag: 0, came: "", met, own, told: 0, alone: flags & 4 != 0
         })
     }
+    if r.remaining() > 0 { h.box_load(mut r) }
     .Some(h)
 }
 

@@ -1,0 +1,748 @@
+/// The letterbox of a shared thing: what its devices leave at the hub for those that aren't there, and take from
+/// it when they come. A box holds one of the thing's four files with its version, sealed with the thing's key: the
+/// hub keeps it and can't read it. What comes out of a box is merged like a version from a device that is here, so
+/// an old box loses to what this device holds, and one made apart is merged with it. A hub without a letterbox
+/// never answers the question, and then everything is as it was. docs/SHARING.md, "The letterbox".
+namespace heme
+
+/// How long the hub may take to say whether it has a letterbox. One from before never says.
+const BOX_DOOR: u64 = 6000
+/// How long an answer about one box may take, and how long this device waits after a no.
+const BOX_SLOW: u64 = 20_000
+const BOX_LATER: u64 = 30_000
+const BOX_MUCH_LATER: u64 = 600_000
+/// One box for each file at most every two seconds. A version that another device made is put by that one: this
+/// one waits three seconds for it. And while somebody is in the room the news comes from them: a box that
+/// changed is looked at a second later.
+const BOX_PACE: u64 = 2000
+const BOX_THEIRS: u64 = 3000
+const BOX_ROOM: u64 = 1000
+/// A device that waits at the letterbox still looks into the room every five minutes, for twenty seconds or
+/// until everybody there holds what it holds: a Heme from before the letterbox puts no box, and says it only there.
+const BOX_LOOK: u64 = 300_000
+const BOX_STAY: u64 = 20_000
+/// The pieces a box travels in, the largest a device takes, and what its length is rounded up to.
+const BOX_PIECE: u64 = 48_000
+const BOX_MOST: u64 = 73_728
+const BOX_PAD: u64 = 512
+/// Before the sealed bytes: the format, which file, and the number its key is made from.
+const BOX_HEAD: u64 = 34
+const BOX_FORMAT: u8 = 1
+/// A box that lies there is put again after a week, long before the hub would remove it.
+const BOX_AGAIN: u64 = 7
+const BOX_NO_NONCE: [u8; 12] = b"\0\0\0\0\0\0\0\0\0\0\0\0"
+
+/// What a hub says about a box it won't keep or hand over.
+const BOX_SAID_LARGE: u8 = 1
+const BOX_SAID_FULL: u8 = 2
+const BOX_SAID_CHANGED: u8 = 5
+const BOX_SAID_STRANGER: u8 = 9
+
+/// The file a box is for: the four a shared thing has, in the order of their names.
+fn box_path(slot: u64) -> str { if slot == 0 { "about" } else if slot == 1 { "end" } else if slot == 2 { "source" } else { "state" } }
+
+fn box_expand(key: [u8; 32], label: str, more: [u8]) -> [u8; 32] {
+    let info = std.bytes.Bytes.new()
+    info.push_str(label)
+    info.push_bytes(more)
+    let raw = std.crypto.hkdf_sha256_expand(key, info, 32) ?? []
+    let out = NO_KEY
+    // An empty answer would trap here: better than a key of zeros.
+    for i in 0u64..32 { out[i] = raw[i] }
+    out
+}
+
+/// The number a box's key is made from: everything that is in the box. No device has to count or to draw
+/// anything for it, so nothing can repeat after a restart or a copy brought back: two boxes have the same
+/// key only when they are the same box.
+fn box_number(ring: [u8; 32], slot: u64, plain: [u8]) -> [u8; 32] {
+    let b = std.bytes.Bytes.with_capacity(plain.len() + 2)
+    b.push_byte(BOX_FORMAT)
+    b.push_byte(slot.to_u8())
+    b.push_bytes(plain)
+    std.crypto.hmac_sha256(share_key(ring, "box number"), b.view_of())
+}
+
+fn box_lock(ring: [u8; 32], head: [u8]) -> [u8; 32] { box_expand(share_key(ring, "box seal"), "heme box 1 lock ", head) }
+
+/// What a box holds: a file's version and its text.
+pub struct BoxHeld { v: LinkVersion, text: str }
+
+/// Seals one file and its version. The same file and version give the same box on every device, so a device
+/// knows a box it never fetched by its hash. Nothing when it can't be sealed.
+pub fn box_seal(ring: [u8; 32], slot: u64, v: LinkVersion, text: str) -> Vec<u8> {
+    let body = std.bytes.Bytes.new()
+    link_put_version(mut body, box_path(slot), v)
+    put_text(mut body, text)
+    let plain = std.bytes.Bytes.with_capacity(body.len() + 4 + BOX_PAD)
+    plain.push_u32_le(body.len().to_u32())
+    plain.push_bytes(body.view_of())
+    // The hub sees how long a box is only to the next half thousand.
+    while plain.len() % BOX_PAD != 0 { plain.push_byte(0) }
+    let out = std.bytes.Bytes.with_capacity(BOX_HEAD + plain.len() + 16)
+    out.push_byte(BOX_FORMAT)
+    out.push_byte(slot.to_u8())
+    out.push_bytes(box_number(ring, slot, plain.view_of()))
+    let head = out.view_of().to_vec()
+    let sealed = (try std.crypto.chacha20_poly1305_seal(box_lock(ring, head), BOX_NO_NONCE, head, plain.view_of(), mut out)).is_ok()
+    if sealed && out.len() <= BOX_MOST { out.into_vec() } else { [] }
+}
+
+/// Opens a box that lay in `slot`. Nothing when it is for another thing or another file, when a bit of it
+/// changed, or when what is in it is no whole version of that file.
+pub fn box_open(ring: [u8; 32], slot: u64, sealed: [u8]) -> Option<BoxHeld> {
+    if sealed.len() < BOX_HEAD + BOX_PAD + 16 || sealed.len() > BOX_MOST || (sealed.len() - BOX_HEAD - 16) % BOX_PAD != 0 { return .None }
+    if sealed[0] != BOX_FORMAT || sealed[1].to_u64() != slot { return .None }
+    let plain = std.bytes.Bytes.new()
+    if !(try std.crypto.chacha20_poly1305_open(box_lock(ring, sealed[..BOX_HEAD]), BOX_NO_NONCE, sealed[..BOX_HEAD], sealed[BOX_HEAD..], mut plain)).is_ok() { return .None }
+    if !std.crypto.ct_eq(box_number(ring, slot, plain.view_of()), sealed[2..BOX_HEAD]) { return .None }
+    let all = plain.view_of()
+    let r = std.bytes.Reader.new(all)
+    let n = r.u32_le()?.to_u64()
+    if n + 4 > all.len() { return .None }
+    let inner = std.bytes.Reader.new(all[4..4 + n])
+    let one = link_get_version(mut inner)?
+    let text = get_text(mut inner)?
+    if inner.remaining() != 0 || one.path != box_path(slot) || one.v.gone || one.v.size != text.len() || text.len() > SHARE_STATE { return .None }
+    if !std.bytes.eq(link_hash(one.v.foreign, text), one.v.hash) { return .None }
+    .Some(BoxHeld { v: one.v.clone(), text })
+}
+
+/// The place of a shared thing's boxes at the hub: the hash of a public key that only the thing's secret gives.
+fn box_place(open: [u8]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme box place")
+    b.push_bytes(open)
+    std.crypto.sha256(b.view_of())
+}
+
+/// `HEME4`, what it is, the place, and the rest.
+fn box_frame(op: u8, place: [u8; 32], rest: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(38 + rest.len())
+    b.push_str("HEME4")
+    b.push_byte(op)
+    b.push_bytes(place)
+    b.push_bytes(rest)
+    b.into_vec()
+}
+
+/// What the hub says lies in one slot. Nothing when `size` is 0.
+struct BoxAt { hash: [u8; 32] = NO_KEY, size: u64 = 0, day: u64 = 0 }
+
+/// A box and the version in it.
+struct BoxSeen { hash: [u8; 32] = NO_KEY, dot: LinkDot = LinkDot { dev: 0, count: 0 } }
+
+fn box_entry(raw: [u8]) -> BoxAt {
+    let at = BoxAt {}
+    if raw.len() != 40 { return at }
+    let r = std.bytes.Reader.new(raw[32..])
+    at.size = (r.u32_le() ?? 0).to_u64()
+    at.day = (r.u32_le() ?? 0).to_u64()
+    if at.size > 0 { for i in 0u64..32 { at.hash[i] = raw[i] } }
+    at
+}
+
+fn box_listing(raw: [u8]) -> Vec<BoxAt> {
+    let out: Vec<BoxAt> = []
+    if raw.len() != 160 { return out }
+    for s in 0u64..4 { out.push(box_entry(raw[s * 40..s * 40 + 40])) }
+    out
+}
+
+/// What this connection knows of the hub's letterbox.
+pub struct Letterbox {
+    /// 0 not asked, 1 asked at `asked`, 2 it has one, 3 it said it has none, 4 it never answered: one from before.
+    door: u8 = 0, asked: u64 = 0
+    /// The hub's number for this connection, which is signed to be let at a place, and the largest box it takes.
+    number: Vec<u8> = [], largest: u64 = 0
+}
+
+/// One shared thing's place in the letterbox, as this device knows it.
+pub struct ShareBox {
+    /// 0 not asked, 1 asked at `asked`, 2 the hub lets this connection at the place, 3 it won't for now.
+    door: u8 = 0, asked: u64 = 0
+    keyed: bool = false, place: [u8; 32] = NO_KEY
+    /// What lies there, as the hub last said: four, or none before it said.
+    lies: Vec<BoxAt> = []
+    /// For each file the box this device last opened or put, kept across restarts; the one it would put for what
+    /// it holds now; and one that lay there and didn't open.
+    seen: Vec<BoxSeen> = [], made: Vec<BoxSeen> = [], bad: Vec<[u8; 32]> = []
+    /// What is under way: 0 nothing, 1 a box comes, 2 the hub is asked to take one, 3 its bytes went, 4 it is asked to empty.
+    job: u8 = 0, slot: u64 = 0, since: u64 = 0
+    /// The box that comes or goes, which version goes, and the state in it.
+    bytes: Vec<u8> = [], going: BoxSeen = BoxSeen {}, text: str = ""
+    /// When each file last went, when something last changed here or there, and when to look again (0: when something happens).
+    put_at: Vec<u64> = [], stir_at: u64 = 0, not_before: u64 = 0, wake: u64 = 0, edition: u64 = 0
+    /// Files put again on this connection, files to take out of the letterbox, and when the hub was last asked to.
+    again: u8 = 0, empty: u8 = 0, emptied: u64 = 0
+    /// A state this device took out of the letterbox and won't put back as it is. Kept.
+    hush: LinkDot = LinkDot { dev: 0, count: 0 }
+    /// The hub keeps no box of this: it is full. The state this device knows lay there at the hub's last word (kept).
+    full: bool = false, there: bool = false
+    /// Nothing is left to do; and the letterbox does the waiting, so this device is in no room for it.
+    calm: bool = false, quiet: bool = false, left: u64 = 0
+    /// Something that is kept or shown changed.
+    news: bool = false
+}
+
+fn ShareBox.ready(mut b: ShareBox) {
+    while b.seen.len() < 4 { b.seen.push(BoxSeen {}) }
+    while b.made.len() < 4 { b.made.push(BoxSeen {}) }
+    while b.bad.len() < 4 { b.bad.push(NO_KEY) }
+    while b.put_at.len() < 4 { b.put_at.push(0) }
+}
+
+fn ShareBox.at(b: ShareBox, slot: u64) -> BoxAt { if b.lies.len() == 4 { BoxAt { hash: b.lies[slot].hash, size: b.lies[slot].size, day: b.lies[slot].day } } else { BoxAt {} } }
+
+/// Whether the box this device knows lies in a slot.
+fn ShareBox.known(b: ShareBox, slot: u64) -> bool { b.lies.len() == 4 && b.seen.len() == 4 && b.lies[slot].size > 0 && std.bytes.eq(b.lies[slot].hash, b.seen[slot].hash) }
+
+/// Looks again at `at` at the latest.
+fn ShareBox.wait(mut b: ShareBox, at: u64) { if b.wake == 0 || at < b.wake { b.wake = at } }
+
+/// The connection is gone: what the hub said on it counts no more.
+fn ShareBox.hang_up(mut b: ShareBox) {
+    b.door = 0
+    b.job = 0
+    b.bytes = []
+    b.text = ""
+    b.lies = []
+    b.bad = []
+    b.again = 0
+    b.not_before = 0
+    b.wake = 0
+    b.calm = false
+    b.quiet = false
+}
+
+/// What this device holds of a file, when it holds it whole.
+fn Share.box_version(s: Share, slot: u64) -> Option<LinkVersion> {
+    let path = box_path(slot)
+    if !s.has(path) { return .None }
+    if s.link.files.index.get_view(path) is .Some(e) { if !e.v.gone { return .Some(e.v.clone()) } }
+    .None
+}
+
+/// Whether this device takes what lies in a slot. Of a thing that ended only the end is of interest.
+fn Share.box_takes(s: Share, slot: u64) -> bool { s.phase != 2 || slot == 1 }
+
+/// Whether this device puts its file into a slot. One that only looks, or only heard of the thing, holds nothing
+/// that the others agreed on yet.
+fn Share.box_gives(s: Share, slot: u64) -> bool { if s.phase == 2 { slot == 1 } else { s.phase == 1 && !s.fresh } }
+
+/// The box this device would put for what it holds now: sealed once for each version.
+fn Share.box_mine(mut s: Share, ring: [u8; 32], slot: u64) -> Option<BoxSeen> {
+    let v = s.box_version(slot)?
+    if s.box.made[slot].dot != v.dot {
+        let sealed = box_seal(ring, slot, v, s.text(box_path(slot)))
+        if sealed.len() == 0 { return .None }
+        s.box.made[slot] = BoxSeen { hash: std.crypto.sha256(sealed), dot: v.dot }
+    }
+    .Some(BoxSeen { hash: s.box.made[slot].hash, dot: s.box.made[slot].dot })
+}
+
+/// The letterbox and this device hold the same state: noted like agreeing with a device, as device 0, which no
+/// device is. What two people then change apart grew from it. The newest three are kept.
+fn Share.met_box(mut s: Share, dot: LinkDot, text: str) {
+    if dot.count == 0 { return }
+    for x in s.met { if x.dot == dot && x.with_.contains(0) { return } }
+    let found = false
+    for k in 0..s.met.len() { if s.met[k].dot == dot {
+        s.met[k].with_.push(0)
+        found = true
+    } }
+    if !found {
+        if s.met.len() >= 8 { let _ = s.met.remove(0) ?? ShareMet { dot, text: "", with_: [] } }
+        s.met.push(ShareMet { dot, text: text.clone(), with_: [0] })
+    }
+    let n: u64 = 0
+    for x in s.met { if x.with_.contains(0) { n += 1 } }
+    let k: u64 = 0
+    while n > 3 && k < s.met.len() {
+        if s.met[k].with_.contains(0) {
+            let left: Vec<u64> = []
+            for dev in s.met[k].with_ { if dev != 0 { left.push(dev) } }
+            s.met[k].with_ = move left
+            n -= 1
+            if s.met[k].with_.len() == 0 {
+                let _ = s.met.remove(k) ?? ShareMet { dot, text: "", with_: [] }
+                continue
+            }
+        }
+        k += 1
+    }
+    s.box.news = true
+}
+
+/// Whether the letterbox holds exactly what this device holds, and that is a whole shared thing: then a device
+/// that was never there with another one may count what it has as agreed on.
+fn Share.box_agrees(s: Share) -> bool {
+    if s.box.door != 2 || s.box.job != 0 || !s.has("about") { return false }
+    for slot in 0u64..4 {
+        if s.box_version(slot) is .Some(v) { if !s.box.known(slot) || s.box.seen[slot].dot != v.dot { return false } }
+        else if s.box.at(slot).size > 0 { return false }
+    }
+    true
+}
+
+/// Whether a state with these words in it lies in the letterbox, as far as the hub's last word goes. Never more
+/// than that: a hub can say it keeps a box and throw it away.
+pub fn Share.boxed(s: Share, words: str) -> bool {
+    if !s.box.there || s.box.seen.len() != 4 { return false }
+    for x in s.met { if x.dot == s.box.seen[3].dot && x.with_.contains(0) { return x.text.contains(words) } }
+    false
+}
+
+/// Whether a device that isn't this person's own is here and holds the state this one holds.
+pub fn Share.handed(s: Share) -> bool {
+    if s.door != 2 || s.link.files.seen != s.store.log.len() { return false }
+    let part = link_part_of("state")
+    for m in s.link.mates { if m.here && m.on && !(m.sure && s.own.contains(link_id(m.dev))) && m.marks[part] == s.link.files.marks[part] { return true } }
+    false
+}
+
+/// Whether the other side ever took it: one of their devices came, or the thing itself says who took it.
+pub fn Share.taken(s: Share) -> bool {
+    if share_about(s.text("about"), "by") != "" { return true }
+    for (_, mine, _) in s.who() { if !mine { return true } }
+    false
+}
+
+/// A version out of a box, merged as one from a device would be. The text is this device's to lose: if it loses
+/// to what was made apart here, nobody else may ever bring it again.
+fn Link.box_settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, wall: u64) {
+    l.notice(s, wall)
+    // What the box knows counts for the clock too, this device's own earlier changes among it: a device brought
+    // back from an old copy then numbers its next change above all of them.
+    for k in v.known { if k.count > l.files.clock { l.files.clock = k.count } }
+    if v.dot.count > l.files.clock { l.files.clock = v.dot.count }
+    let _ = l.settle(mut s, path, v, text, v.by, wall, true)
+}
+
+/// A box arrived whole. One that isn't what the hub listed, or doesn't open, is never asked for again, and is
+/// written over when this device has something to put.
+fn Share.box_came(mut s: Share, wall: u64) {
+    let slot = s.box.slot
+    let sealed = std.mem.replace(mut s.box.bytes, [])
+    let at = s.box.at(slot)
+    let opened: Option<BoxHeld> = if std.bytes.eq(std.crypto.sha256(sealed), at.hash) { box_open(share_ring(s.secret), slot, sealed) } else { .None }
+    let .Some(x) = move opened else {
+        s.box.bad[slot] = at.hash
+        return
+    }
+    s.link.box_settle(mut s.store, box_path(slot), x.v, x.text, wall)
+    s.box.seen[slot] = BoxSeen { hash: at.hash, dot: x.v.dot }
+    s.box.news = true
+    if slot == 3 { s.remember() }
+}
+
+/// What is due for this thing's boxes now: at most one frame for the hub, into `out`.
+fn Share.box_step(mut s: Share, mut out: Vec<Vec<u8>>, number: Vec<u8>, largest: u64, now: u64, wall: u64) {
+    s.box.ready()
+    s.box.wake = 0
+    s.box.calm = false
+    let ring = share_ring(s.secret)
+    if s.box.door == 0 {
+        let seed = share_key(ring, "box post")
+        let open = std.crypto.ed25519_public(seed)
+        if !s.box.keyed {
+            s.box.place = box_place(open)
+            s.box.keyed = true
+        }
+        let said = std.bytes.Bytes.new()
+        said.push_str("heme box 1 watch")
+        said.push_bytes(s.box.place)
+        said.push_bytes(number)
+        let b = std.bytes.Bytes.new()
+        b.push_bytes(open)
+        b.push_bytes(std.crypto.ed25519_sign_bytes(seed, said.view_of()))
+        out.push(box_frame('W', s.box.place, b.view_of()))
+        s.box.door = 1
+        s.box.asked = now
+    }
+    if s.box.door == 1 {
+        if now >= s.box.asked + BOX_SLOW { s.box.door = 3 } else { s.box.wait(s.box.asked + BOX_SLOW) }
+        return
+    }
+    if s.box.door == 3 {
+        if now >= s.box.asked + BOX_MUCH_LATER { s.box.door = 0 }
+        s.box.wait(s.box.asked + BOX_MUCH_LATER)
+        return
+    }
+    if s.box.job != 0 {
+        if now < s.box.since + BOX_SLOW { return s.box.wait(s.box.since + BOX_SLOW) }
+        s.box.job = 0
+        s.box.bytes = []
+        s.box.not_before = now + BOX_PACE
+    }
+    // What this device hasn't looked at yet has no version.
+    if s.link.files.seen != s.store.log.len() { return s.box.wait(now + 1) }
+    if s.link.files.edition != s.box.edition {
+        s.box.edition = s.link.files.edition
+        s.box.stir_at = now
+    }
+    let room = false
+    for m in s.link.mates { if m.here && m.on { room = true } }
+    // A box that this device doesn't know: the very one it would put, or one to fetch.
+    for slot in 0u64..4 {
+        let at = s.box.at(slot)
+        if at.size == 0 || s.box.known(slot) && s.box_version(slot) is .Some(_) { continue }
+        if s.box_mine(ring, slot) is .Some(m) { if std.bytes.eq(m.hash, at.hash) {
+            s.box.seen[slot] = m
+            s.box.news = true
+            continue
+        } }
+        if !s.box_takes(slot) || std.bytes.eq(at.hash, s.box.bad[slot]) { continue }
+        if at.size > BOX_MOST {
+            s.box.bad[slot] = at.hash
+            continue
+        }
+        if room && now < s.box.stir_at + BOX_ROOM { return s.box.wait(s.box.stir_at + BOX_ROOM) }
+        let ask = std.bytes.Bytes.new()
+        ask.push_byte(slot.to_u8())
+        ask.push_u32_le(0)
+        out.push(box_frame('G', s.box.place, ask.view_of()))
+        s.box.job = 1
+        s.box.slot = slot
+        s.box.since = now
+        s.box.bytes = []
+        return
+    }
+    let day = wall / 86_400_000
+    for slot in 0u64..4 {
+        if !s.box_gives(slot) { continue }
+        let .Some(v) = s.box_version(slot) else { continue }
+        let at = s.box.at(slot)
+        let head = std.bytes.Bytes.new()
+        head.push_byte(slot.to_u8())
+        if s.box.known(slot) && s.box.seen[slot].dot == v.dot {
+            if at.day + BOX_AGAIN >= day || s.box.again >> slot.to_u8() & 1 != 0 { continue }
+            // The very box again, without a byte of it: it then stays for its days.
+            s.box.again = s.box.again | 1u8 << slot.to_u8()
+            head.push_u32_le(at.size.to_u32())
+            head.push_bytes(at.hash)
+            head.push_bytes(at.hash)
+            out.push(box_frame('P', s.box.place, head.view_of()))
+            s.box.job = 2
+            s.box.slot = slot
+            s.box.since = now
+            s.box.going = BoxSeen { hash: at.hash, dot: v.dot }
+            s.box.bytes = []
+            return
+        }
+        // One that lies there unseen is fetched first. One that didn't open is written over.
+        if at.size > 0 && !s.box.known(slot) && !std.bytes.eq(at.hash, s.box.bad[slot]) { continue }
+        // What was made apart is merged before it goes, and what was taken out stays out until it changes.
+        if slot == 3 && (v.dot == s.box.hush || s.link.files.aside.len() > 0) { continue }
+        let due = larger(larger(s.box.not_before, s.box.put_at[slot] + BOX_PACE), if v.dot.dev != s.link.dev { s.box.stir_at + BOX_THEIRS } else { 0 })
+        if now < due {
+            s.box.wait(due)
+            continue
+        }
+        let sealed = box_seal(ring, slot, v, s.text(box_path(slot)))
+        if sealed.len() == 0 || sealed.len() > largest {
+            if !s.box.full { s.box.news = true }
+            s.box.full = true
+            continue
+        }
+        s.box.going = BoxSeen { hash: std.crypto.sha256(sealed), dot: v.dot }
+        s.box.made[slot] = BoxSeen { hash: s.box.going.hash, dot: v.dot }
+        head.push_u32_le(sealed.len().to_u32())
+        head.push_bytes(s.box.going.hash)
+        if at.size > 0 { head.push_bytes(at.hash) }
+        out.push(box_frame('P', s.box.place, head.view_of()))
+        s.box.job = 2
+        s.box.slot = slot
+        s.box.since = now
+        s.box.put_at[slot] = now
+        s.box.text = if slot == 3 { s.text("state") } else { "" }
+        s.box.bytes = move sealed
+        return
+    }
+    // A thing that ended leaves only its end there, once that lies there: who comes later reads it and nothing else.
+    let mask = s.box.empty
+    if s.phase == 2 && s.box.known(1) { mask = mask | 13 }
+    for slot in 0u64..4 { if s.box.at(slot).size == 0 && mask >> slot.to_u8() & 1 != 0 { mask -= 1u8 << slot.to_u8() } }
+    s.box.empty = s.box.empty & mask
+    if mask != 0 {
+        if s.box.emptied != 0 && now < s.box.emptied + BOX_LATER { return s.box.wait(s.box.emptied + BOX_LATER) }
+        let which = std.bytes.Bytes.new()
+        which.push_byte(mask)
+        out.push(box_frame('D', s.box.place, which.view_of()))
+        s.box.job = 4
+        s.box.since = now
+        s.box.emptied = now
+        return
+    }
+    // The state as the letterbox and this device both hold it.
+    let there = s.box.known(3)
+    if there { if s.box_version(3) is .Some(v) { if s.box.seen[3].dot == v.dot { s.met_box(v.dot, s.text("state")) } } }
+    if there != s.box.there {
+        s.box.there = there
+        s.box.news = true
+    }
+    s.box.calm = s.box.wake == 0
+}
+
+/// The hub's answer about one box that it didn't take or hasn't got.
+fn Share.box_refused(mut s: Share, status: u8, now: u64) {
+    s.box.job = 0
+    s.box.bytes = []
+    s.box.text = ""
+    // Another box lies there: it is fetched, and what is in it merged, before this device puts again.
+    if status == BOX_SAID_CHANGED { return }
+    if status == BOX_SAID_STRANGER {
+        s.box.door = 0
+        return
+    }
+    let full = status == BOX_SAID_LARGE || status == BOX_SAID_FULL
+    if full != s.box.full { s.box.news = true }
+    s.box.full = full
+    s.box.not_before = now + (if full { BOX_MUCH_LATER } else { BOX_LATER })
+}
+
+/// A frame from the hub about one place. Everything in it is the hub's word and no more: what a box holds is
+/// believed only when it opens with the thing's key.
+fn Share.box_heard(mut s: Share, mut out: Vec<Vec<u8>>, op: u8, rest: [u8], now: u64, wall: u64) {
+    s.box.ready()
+    if op == 'w' && s.box.door == 1 && rest.len() >= 1 {
+        if rest[0] == 0 && rest.len() == 161 {
+            s.box.door = 2
+            s.box.lies = box_listing(rest[1..])
+            s.box.stir_at = now
+        }
+        else {
+            s.box.door = 3
+            s.box.asked = now
+            let full = rest[0] == BOX_SAID_FULL
+            if full != s.box.full { s.box.news = true }
+            s.box.full = full
+        }
+        return
+    }
+    if s.box.door != 2 { return }
+    if op == '*' && rest.len() == 160 {
+        s.box.lies = box_listing(rest)
+        s.box.stir_at = now
+        return
+    }
+    if op == 'd' && rest.len() == 161 {
+        s.box.lies = box_listing(rest[1..])
+        if s.box.job == 4 { s.box.job = 0 }
+        s.box.empty = 0
+        return
+    }
+    if rest.len() < 1 || rest[0].to_u64() != s.box.slot || s.box.job == 0 { return }
+    let slot = s.box.slot
+    if op == '<' && s.box.job == 1 && rest.len() > 5 {
+        let r = std.bytes.Reader.new(rest[1..5])
+        let off = (r.u32_le() ?? 0).to_u64()
+        let size = s.box.at(slot).size
+        if off != s.box.bytes.len() || off + rest.len() - 5 > size { return }
+        s.box.bytes.push_bytes(rest[5..])
+        s.box.since = now
+        if s.box.bytes.len() < size {
+            let b = std.bytes.Bytes.new()
+            b.push_byte(slot.to_u8())
+            b.push_u32_le(s.box.bytes.len().to_u32())
+            out.push(box_frame('G', s.box.place, b.view_of()))
+            return
+        }
+        s.box.job = 0
+        s.box_came(wall)
+        return
+    }
+    if (op == 'p' || op == 'k') && (s.box.job == 2 || s.box.job == 3) && rest.len() == 42 {
+        let status = rest[1]
+        if s.box.lies.len() != 4 { return }
+        s.box.lies[slot] = box_entry(rest[2..])
+        if status != 0 { return s.box_refused(status, now) }
+        if op == 'p' {
+            if s.box.job != 2 { return }
+            // The hub wants it: all of it at once, in pieces that fit a frame.
+            let at: u64 = 0
+            while at < s.box.bytes.len() {
+                let end = smaller(at + BOX_PIECE, s.box.bytes.len())
+                let b = std.bytes.Bytes.with_capacity(5 + end - at)
+                b.push_byte(slot.to_u8())
+                b.push_u32_le(at.to_u32())
+                b.push_bytes(s.box.bytes.view_of()[at..end])
+                out.push(box_frame('+', s.box.place, b.view_of()))
+                at = end
+            }
+            s.box.job = 3
+            s.box.since = now
+            return
+        }
+        s.box.job = 0
+        s.box.bytes = []
+        if !std.bytes.eq(s.box.lies[slot].hash, s.box.going.hash) || s.box.lies[slot].size == 0 { return }
+        s.box.seen[slot] = BoxSeen { hash: s.box.going.hash, dot: s.box.going.dot }
+        if s.box.full { s.box.full = false }
+        s.box.news = true
+        if slot == 3 && s.box.text != "" { s.met_box(s.box.going.dot, std.mem.replace(mut s.box.text, "")) }
+    }
+}
+
+/// The connection to the hub opened or closed: the hub is asked again, and every place is shown its key again.
+fn Shares.box_set_up(mut h: Shares) {
+    h.post = Letterbox {}
+    for i in 0..h.all.len() { h.all[i].box.hang_up() }
+}
+
+/// The hub has no letterbox: nothing is said to lie in one.
+fn Shares.box_none(mut h: Shares, door: u8) {
+    h.post.door = door
+    for i in 0..h.all.len() {
+        if h.all[i].box.there || h.all[i].box.full { h.edition += 1 }
+        h.all[i].box.there = false
+        h.all[i].box.full = false
+    }
+    h.stir = true
+}
+
+/// Asks the hub once on a connection whether it has a letterbox. A hub from before passes the question into the
+/// circle's room, where nobody can read it, and never answers.
+fn Shares.box_ask(mut h: Shares, now: u64) {
+    if !h.up || h.at == "" { return }
+    if h.post.door == 0 {
+        let any = false
+        for s in h.all { if s.hub == h.at { any = true } }
+        if !any { return }
+        h.out.push(std.slice.to_vec(b"HEME4?"))
+        h.post.door = 1
+        h.post.asked = now
+    }
+    else if h.post.door == 1 && now >= h.post.asked + BOX_DOOR { h.box_none(4) }
+}
+
+/// What is due for one thing's boxes, and whether the letterbox may do its waiting: a device that nobody uses
+/// leaves the room once the letterbox holds all it has, says no hello there, and is told by the hub when a box changes.
+fn Shares.box_tick(mut h: Shares, i: u64, now: u64, wall: u64, used: bool) {
+    if !h.up || h.post.door != 2 || h.all[i].hub != h.at { return }
+    h.all[i].box_step(mut h.out, h.post.number.clone(), h.post.largest, now, wall)
+    let rests = !used && h.all[i].box_rests()
+    if rests && h.all[i].box_idle(now) {
+        h.out.push(share_frame('-', h.all[i].room, []))
+        h.all[i].door = 0
+        h.all[i].link.set_up(false, now)
+        h.all[i].box.left = now
+    }
+    // Once it waits there it goes on waiting there while boxes come and go, until somebody uses it or the
+    // letterbox takes nothing: then the room is the way again.
+    if rests { h.all[i].box.quiet = true }
+    else if used || h.all[i].box.door != 2 || h.all[i].box.full || now < h.all[i].box.not_before { h.all[i].box.quiet = false }
+    h.box_told(i)
+}
+
+/// Whether the letterbox holds all this device has of the thing, so that nothing is lost by leaving its room.
+fn Share.box_rests(s: Share) -> bool {
+    s.box.door == 2 && s.box.job == 0 && s.box.calm && !s.fresh && (s.phase == 2 && s.box.known(1) || s.phase == 1 && s.box_agrees())
+}
+
+/// Whether this device is in the room, has been for a while, has nothing under way there, and everybody who is
+/// there holds what it holds.
+fn Share.box_idle(s: Share, now: u64) -> bool {
+    if s.door != 2 || now < s.asked + BOX_STAY || s.link.has_out() || s.link.files.wants.len() + s.link.files.flights.len() > 0 { return false }
+    for m in s.link.mates {
+        if !m.here || !m.on { continue }
+        for k in 0u64..16 { if m.marks[k] != s.link.files.marks[k] { return false } }
+    }
+    true
+}
+
+/// Whether a device that waits at the letterbox is due in the room: when it is used, and now and then.
+fn Share.box_due(s: Share, used: bool, now: u64) -> bool { used || !s.box.quiet || now >= s.box.left + BOX_LOOK }
+
+/// Something that is kept or shown changed: it is saved, and looked at.
+fn Shares.box_told(mut h: Shares, i: u64) {
+    if !h.all[i].box.news { return }
+    h.all[i].box.news = false
+    h.edition += 1
+    h.stir = true
+}
+
+/// A frame from the hub. True when it was about the letterbox, whatever came of it.
+fn Shares.box_in(mut h: Shares, frame: [u8], now: u64, wall: u64) -> bool {
+    if frame.len() < 6 || !std.bytes.eq(frame[..5], b"HEME4") { return false }
+    let op = frame[5]
+    if op == '=' && frame.len() == 30 && h.post.door == 1 {
+        let r = std.bytes.Reader.new(frame[22..26])
+        h.post.number = std.slice.to_vec(frame[6..22])
+        h.post.largest = smaller((r.u32_le() ?? 0).to_u64(), BOX_MOST)
+        h.post.door = 2
+        h.stir = true
+    }
+    else if op == '!' && frame.len() == 6 && h.post.door == 1 { h.box_none(3) }
+    if frame.len() < 38 || h.post.door != 2 { return true }
+    for i in 0..h.all.len() {
+        if !h.all[i].box.keyed || h.all[i].box.door == 0 || !std.bytes.eq(h.all[i].box.place, frame[6..38]) { continue }
+        h.all[i].box_heard(mut h.out, op, frame[38..], now, wall)
+        h.box_told(i)
+    }
+    true
+}
+
+/// When the letterbox next needs a look.
+fn Shares.box_rest(h: Shares, now: u64) -> u64 {
+    let least: u64 = 60_000
+    if !h.up { return least }
+    if h.post.door == 1 { least = less(h.post.asked + BOX_DOOR, now) + 1 }
+    if h.post.door != 2 { return least }
+    for s in h.all {
+        if s.hub != h.at { continue }
+        if s.box.door == 0 { return 1 }
+        if s.box.wake != 0 { least = std.num.min(least, less(s.box.wake, now) + 1) }
+        if s.box.quiet && s.door == 0 { least = std.num.min(least, less(s.box.left + BOX_LOOK, now) + 1) }
+        if s.box.quiet && s.door == 2 { least = std.num.min(least, less(s.asked + BOX_STAY, now) + 1) }
+    }
+    least
+}
+
+/// This device stops looking at a thing's place: the thing is gone from here.
+fn Shares.box_leave(mut h: Shares, i: u64) {
+    if h.up && h.post.door == 2 && h.all[i].box.keyed && h.all[i].box.door > 0 { h.out.push(box_frame('-', h.all[i].box.place, [])) }
+}
+
+/// The state of a thing is taken out of the letterbox, as far as the hub obeys, and this device doesn't put it
+/// back as it is: after somebody was blocked, what they wrote doesn't lie there for this person's devices.
+pub fn Shares.box_hush(mut h: Shares, i: u64) {
+    h.all[i].box.ready()
+    if h.all[i].box_version(3) is .Some(v) { h.all[i].box.hush = v.dot }
+    h.all[i].box.empty = h.all[i].box.empty | 8
+    h.all[i].box.emptied = 0
+    h.all[i].box.there = false
+    h.edition += 1
+    h.stir = true
+}
+
+/// What is kept of the letterbox across a restart, behind the shared things: a Heme from before reads those and stops.
+fn Shares.box_save(h: Shares, mut b: std.bytes.Bytes) {
+    b.push_byte(BOX_FORMAT)
+    for s in h.all {
+        for slot in 0u64..4 {
+            let x = if s.box.seen.len() == 4 { BoxSeen { hash: s.box.seen[slot].hash, dot: s.box.seen[slot].dot } } else { BoxSeen {} }
+            b.push_bytes(x.hash)
+            b.push_u64_le(x.dot.dev)
+            b.push_u64_le(x.dot.count)
+        }
+        b.push_u64_le(s.box.hush.dev)
+        b.push_u64_le(s.box.hush.count)
+        b.push_byte(if s.box.there { 1 } else { 0 })
+    }
+}
+
+/// Reads it back. When it isn't whole nothing of it counts, and the boxes are looked at as if for the first time.
+fn Shares.box_load(mut h: Shares, mut r: std.bytes.Reader) {
+    if (r.u8() ?? 0) != BOX_FORMAT || r.remaining() != h.all.len() * 209 { return }
+    for i in 0..h.all.len() {
+        let seen: Vec<BoxSeen> = []
+        for _ in 0u64..4 {
+            let hash = link_get_key(mut r) ?? NO_KEY
+            seen.push(BoxSeen { hash, dot: LinkDot { dev: r.u64_le() ?? 0, count: r.u64_le() ?? 0 } })
+        }
+        h.all[i].box.seen = move seen
+        h.all[i].box.hush = LinkDot { dev: r.u64_le() ?? 0, count: r.u64_le() ?? 0 }
+        h.all[i].box.there = (r.u8() ?? 0) == 1
+    }
+}

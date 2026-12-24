@@ -108,7 +108,7 @@ if grep -q 'Contents you asked for' $f; then echo "SAY thank you"; echo DONE; el
 os.chmod(f"{d}/model", 0o755)
 asked = lambda k: [t for n in os.listdir(d) if n.startswith("asked.") for t in [open(f"{d}/{n}", errors="replace").read()] if re.search(rf"greetings from {k}(?![\w-])", t)]
 with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
-hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--page", f"{ROOT}/out/heme.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); atexit.register(hub.kill)
+hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--page", f"{ROOT}/out/heme.html", "--letters", "none"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); atexit.register(hub.kill)
 desk = Term("--ledger", f"{d}/desk", "--no-net", "--model", f"{d}/model", "--hub", f"127.0.0.1:{port}", exe=f"{ROOT}/out/heme-linux-x64", cols=150, rows=60); atexit.register(desk.p.kill)
 def line(text, t=0.4): desk.send("\x1b", 0.1); desk.send(text); return desk.send("\r", t)
 desk.shows("Nothing here yet"); line("name desk"); line("circle new"); desk.until(lambda: re.search(r"http://127\.0\.0\.1:\d+/#[\w-]+", desk.text()))

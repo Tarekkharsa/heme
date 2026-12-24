@@ -1,0 +1,445 @@
+/// The letterbox. The devices of a shared room are seldom there at the same moment, so the hub keeps what the room
+/// last agreed on for whoever comes later: four sealed boxes for a room, one for each of its four files. The hub can
+/// open none of them. A place is the hash of a public key, and only a connection that signed this hub's number with
+/// that key is told what lies there, handed it, or allowed to put or remove anything. docs/SHARING.md, "The letterbox".
+namespace hub
+
+pub const LETTERBOX: [u8; 5] = b"HEME4"
+/// A room's four files, a box for each.
+pub const BOX_SLOTS: u64 = 4
+/// The largest box, what one room's boxes may weigh together, and the pieces a box travels in.
+pub const BOX_LARGEST: u64 = 73_728
+pub const BOX_ROOM: u64 = 131_072
+const BOX_PIECE: u64 = 48_000
+/// How many rooms a hub keeps boxes for unless it is told otherwise, and what all of them may weigh for each room allowed.
+pub const BOX_PLACES: u64 = 256
+const BOX_SHARE: u64 = 65_536
+/// A box that nobody put again for so many days is removed.
+pub const BOX_DAYS: u64 = 60
+/// Places one connection may watch, and the wrong signature that closes it.
+pub const BOX_WATCHES: u64 = 32
+pub const BOX_WRONG: u64 = 8
+/// Boxes on their way in at once for the whole hub, each within a minute, one for a connection.
+pub const BOX_UPLOADS: u64 = 16
+const BOX_UPLOAD_MS: u64 = 60_000
+/// Boxes put at one place: thirty at once, then one every two seconds. New places, for the whole hub: sixty-four at
+/// once, then one a minute. For one address: thirty-two at once (as many shared things as one person can have), then
+/// one every half hour.
+const BOX_BURST: u64 = 30
+const BOX_EVERY: u64 = 2000
+const BOX_NEW_BURST: u64 = 64
+const BOX_NEW_EVERY: u64 = 60_000
+const BOX_HOME_BURST: u64 = 32
+const BOX_HOME_EVERY: u64 = 1_800_000
+const BOX_HOMES: u64 = 512
+
+const BOX_FILE: [u8; 8] = b"HEMEBOX1"
+/// Before the boxes in a room's file: the eight letters, then the day and the size of each.
+const BOX_HEAD: u64 = 40
+/// What the hub says of one box: its hash, its size and the day it was put.
+const BOX_ENTRY: u64 = 40
+
+pub const BOX_LARGE: u8 = 1
+pub const BOX_FULL: u8 = 2
+pub const BOX_OFTEN: u8 = 3
+pub const BOX_WRONG_KEY: u8 = 4
+/// Another box lies there than the one this was to take the place of: look at that one first.
+pub const BOX_CHANGED: u8 = 5
+pub const BOX_NOT_WHOLE: u8 = 6
+pub const BOX_NOT_WRITTEN: u8 = 7
+pub const BOX_BUSY: u8 = 8
+/// This connection hasn't shown the key of that place.
+pub const BOX_STRANGER: u8 = 9
+
+/// One box. Without bytes there is none.
+pub struct BoxSlot { data: Vec<u8>, hash: Vec<u8>, day: u64 }
+
+pub struct BoxPlace { place: Vec<u8>, slots: Vec<BoxSlot>, allow: Allow }
+
+pub struct BoxUpload { place: Vec<u8>, slot: u64, size: u64, hash: Vec<u8>, prev: Vec<u8>, data: Vec<u8>, until: u64 }
+
+/// What is remembered of one connection: the number its signatures must hold, the places it has shown the key of,
+/// a box on its way in, and how often it was wrong.
+pub struct BoxGuest { fresh: Vec<u8> = [], watches: Vec<Vec<u8>> = [], upload: Option<BoxUpload> = .None, wrong: u64 = 0 }
+
+/// What the hub says to one frame: to the connection it came from, and the place whose boxes changed, for the
+/// others who watch it.
+pub struct BoxSaid { back: Vec<Vec<u8>>, news: Vec<u8> }
+
+/// `dir` is "" for a hub without a letterbox. The folder is read when the first device asks, and made when the
+/// first box is kept. Boxes are small and few, so they are held in memory too.
+pub struct Boxes { dir: str, most: u64, all: Vec<BoxPlace>, total: u64, fresh_places: Allow, homes: Vec<(u32, Allow)>, looked: bool, swept: u64
+    /// The machine's own count and the clock's day when both were last compared from the start.
+    since: (u64, u64)
+}
+
+pub fn Boxes.new(dir: str, most: u64) -> Boxes {
+    Boxes { dir: dir.clone(), most, all: [], total: 0, fresh_places: Allow { left: BOX_NEW_BURST, at: 0 }, homes: [], looked: false, swept: 0, since: (0, 0) }
+}
+
+fn box_none() -> BoxSlot { BoxSlot { data: [], hash: [], day: 0 } }
+
+fn Boxes.path(k: Boxes, place: [u8]) -> str { "${k.dir}/${keep_hex(place)}.box" }
+
+pub fn Boxes.at(k: Boxes, place: [u8]) -> Option<u64> {
+    for i in 0..k.all.len() { if std.slice.eq(k.all[i].place.view_of(), place) { return .Some(i) } }
+    .None
+}
+
+pub fn BoxGuest.watches_at(g: BoxGuest, place: [u8]) -> bool {
+    for w in g.watches { if std.slice.eq(w.view_of(), place) { return true } }
+    false
+}
+
+/// A box on its way in that took too long is dropped.
+pub fn BoxGuest.tidy(mut g: BoxGuest, now: u64) {
+    if g.upload is .Some(u) { if now > u.until { g.upload = .None } }
+}
+
+/// The place a public key belongs to.
+pub fn box_place(open: [u8]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme box place")
+    b.push_bytes(open)
+    std.crypto.sha256(b.view_of())
+}
+
+/// What a device signs to be let in at a place: this hub's number for this connection.
+pub fn box_signed(place: [u8], fresh: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme box 1 watch")
+    b.push_bytes(place)
+    b.push_bytes(fresh)
+    b.into_vec()
+}
+
+fn box_entry(mut b: std.bytes.Bytes, s: BoxSlot) {
+    if s.data.len() == 0 {
+        for _ in 0..BOX_ENTRY { b.push_byte(0) }
+        return
+    }
+    b.push_bytes(s.hash)
+    b.push_u32_le(s.data.len().to_u32())
+    b.push_u32_le(s.day.to_u32())
+}
+
+/// What lies at a place, box by box. Nothing but zeros where there is none.
+pub fn Boxes.listing(k: Boxes, place: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(BOX_SLOTS * BOX_ENTRY)
+    let at = k.at(place)
+    for s in 0..BOX_SLOTS {
+        if at is .Some(i) { box_entry(mut b, k.all[i].slots[s]) } else { box_entry(mut b, box_none()) }
+    }
+    b.into_vec()
+}
+
+/// The word the hub sends to everybody who watches a place when its boxes changed.
+pub fn Boxes.notice(k: Boxes, place: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(38 + BOX_SLOTS * BOX_ENTRY)
+    b.push_bytes(LETTERBOX)
+    b.push_byte('*')
+    b.push_bytes(place)
+    b.push_bytes(k.listing(place))
+    b.into_vec()
+}
+
+fn box_reply(op: u8, place: [u8], more: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(38 + more.len())
+    b.push_bytes(LETTERBOX)
+    b.push_byte(op)
+    b.push_bytes(place)
+    b.push_bytes(more)
+    b.into_vec()
+}
+
+/// The answer about one box: which, how it went, and what lies there now.
+fn Boxes.slot_reply(k: Boxes, op: u8, place: [u8], slot: u64, status: u8) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(slot.to_u8())
+    b.push_byte(status)
+    if k.at(place) is .Some(i) { box_entry(mut b, k.all[i].slots[slot]) } else { box_entry(mut b, box_none()) }
+    box_reply(op, place, b.view_of())
+}
+
+/// Reads every room's file in the folder: once, when the first device asks. A file that is no whole one is
+/// left alone and not counted.
+fn Boxes.look(mut k: Boxes) needs { std.sys.Fs } {
+    if k.looked || k.dir == "" { return }
+    k.looked = true
+    let names: Vec<std.sys.DirEntry> = std.sys.Fs.list(k.dir) catch { std.sys.IoError { .. } => [] }
+    for e in names {
+        if e.name.len() != 68 || !e.name.ends_with(".box") || k.all.len() >= k.most { continue }
+        let .Some(place) = keep_unhex(e.name[..64]) else { continue }
+        let raw: Vec<u8> = std.sys.Fs.read("${k.dir}/${e.name}") catch { std.sys.IoError { .. } => [] }
+        let r = raw.view_of()
+        if r.len() < BOX_HEAD || r.len() > BOX_HEAD + BOX_ROOM || !std.slice.eq(r[..8], BOX_FILE) { continue }
+        let slots: Vec<BoxSlot> = []
+        let at = BOX_HEAD
+        let whole = true
+        for s in 0..BOX_SLOTS {
+            let size = keep_u32(r, 12 + s * 8)
+            if size > BOX_LARGEST || at + size > r.len() {
+                whole = false
+                break
+            }
+            if size == 0 { slots.push(box_none()) }
+            else { slots.push(BoxSlot { data: std.slice.to_vec(r[at..at + size]), hash: std.slice.to_vec(std.crypto.sha256(r[at..at + size])), day: keep_u32(r, 8 + s * 8) }) }
+            at += size
+        }
+        if !whole || at != r.len() || at == BOX_HEAD { continue }
+        k.total += at - BOX_HEAD
+        k.all.push(BoxPlace { place: move place, slots: move slots, allow: Allow { left: BOX_BURST, at: 0 } })
+    }
+}
+
+/// Writes a room's boxes: whole or not at all, and still there after the power went. A room without any has no file.
+fn Boxes.write(k: Boxes, i: u64) -> bool needs { std.sys.Fs } {
+    let p = k.all[i]
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(BOX_FILE)
+    for s in p.slots {
+        b.push_u32_le(s.day.to_u32())
+        b.push_u32_le(s.data.len().to_u32())
+    }
+    for s in p.slots { b.push_bytes(s.data) }
+    if b.len() == BOX_HEAD {
+        std.sys.Fs.remove(k.path(p.place)) catch { std.sys.IoError { .. } => {} }
+        return true
+    }
+    try {
+        std.sys.Fs.make_dir_all(k.dir)?
+        std.sys.Fs.write_durable(k.path(p.place), b.view_of(), .Stable)?
+    } catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+/// Whether this address may have one more new place. Only in memory: the hub writes no addresses down.
+fn Boxes.home_may(mut k: Boxes, home: u32, now: u64) -> bool {
+    for i in 0..k.homes.len() { if k.homes[i].0 == home { return k.homes[i].1.take(BOX_HOME_BURST, BOX_HOME_EVERY, now) } }
+    if k.homes.len() >= BOX_HOMES { let _ = k.homes.try_remove(0) }
+    k.homes.push((home, Allow { left: BOX_HOME_BURST - 1, at: now }))
+    true
+}
+
+fn Boxes.weight(k: Boxes, i: u64) -> u64 {
+    let sum: u64 = 0
+    for s in k.all[i].slots { sum += s.data.len() }
+    sum
+}
+
+/// Whether a box of `size` may take the place of the one in `slot`, and why not. `prev` is the hash of the one it
+/// knows to lie there, nothing for none: a device that hasn't seen what another one put is sent to look first.
+fn Boxes.may(k: Boxes, place: [u8], slot: u64, size: u64, prev: [u8]) -> u8 {
+    if size == 0 || slot >= BOX_SLOTS { return BOX_NOT_WHOLE }
+    if size > BOX_LARGEST { return BOX_LARGE }
+    let old: u64 = 0
+    let room: u64 = 0
+    if k.at(place) is .Some(i) {
+        let s = k.all[i].slots[slot]
+        if s.data.len() > 0 && !std.slice.eq(s.hash.view_of(), prev) || s.data.len() == 0 && prev.len() > 0 { return BOX_CHANGED }
+        old = s.data.len()
+        room = k.weight(i)
+    }
+    else {
+        if prev.len() > 0 { return BOX_CHANGED }
+        if k.all.len() >= k.most { return BOX_FULL }
+    }
+    if room - old + size > BOX_ROOM { return BOX_LARGE }
+    if k.total - old + size > k.most * BOX_SHARE { return BOX_FULL }
+    0
+}
+
+/// Keeps a box that arrived whole. A place is made with its first box, and that is when it is counted.
+fn Boxes.keep(mut k: Boxes, home: u32, u: BoxUpload, day: u64, now: u64) -> u8 needs { std.sys.Fs } {
+    let why = k.may(u.place, u.slot, u.size, u.prev)
+    if why != 0 { return why }
+    let i = k.at(u.place) ?? k.all.len()
+    if i == k.all.len() {
+        if home != 0 && !k.home_may(home, now) || !k.fresh_places.take(BOX_NEW_BURST, BOX_NEW_EVERY, now) { return BOX_OFTEN }
+        // Its first box is one of the thirty.
+        k.all.push(BoxPlace { place: u.place.clone(), slots: [box_none(), box_none(), box_none(), box_none()], allow: Allow { left: BOX_BURST - 1, at: now } })
+    }
+    let was = std.mem.replace(mut k.all[i].slots[u.slot], BoxSlot { data: u.data.clone(), hash: u.hash.clone(), day })
+    if !k.write(i) {
+        k.all[i].slots[u.slot] = move was
+        if k.weight(i) == 0 { let _ = k.all.try_remove(i) }
+        return BOX_NOT_WRITTEN
+    }
+    k.total = k.total - was.data.len() + u.size
+    0
+}
+
+/// Empties the boxes of `mask` at a place. True when anything lay there.
+fn Boxes.empty(mut k: Boxes, place: [u8], mask: u8) -> bool needs { std.sys.Fs } {
+    let .Some(i) = k.at(place) else { return false }
+    let any = false
+    for s in 0..BOX_SLOTS {
+        if mask >> s.to_u8() & 1 == 0 || k.all[i].slots[s].data.len() == 0 { continue }
+        k.total -= k.all[i].slots[s].data.len()
+        k.all[i].slots[s] = box_none()
+        any = true
+    }
+    if any {
+        let _ = k.write(i)
+        if k.weight(i) == 0 { let _ = k.all.try_remove(i) }
+    }
+    any
+}
+
+/// Looks for boxes that are too old, once the clock is worth believing: one that jumps ahead by years would have
+/// every box removed. It must have gone along with the machine's own count, `now`, for a whole day.
+pub fn Boxes.look_back(mut k: Boxes, day: u64, now: u64) needs { std.sys.Fs } {
+    let went = (now - k.since.0) / 86_400_000
+    if k.since.0 == 0 || day < k.since.1 || day - k.since.1 > went + 1 {
+        k.since = (now, day)
+        return
+    }
+    if went >= 1 { k.sweep(day) }
+}
+
+/// Removes what nobody put again for too long. `day` counts days since 1970.
+pub fn Boxes.sweep(mut k: Boxes, day: u64) needs { std.sys.Fs } {
+    if !k.looked { return }
+    let i: u64 = 0
+    while i < k.all.len() {
+        let mask: u8 = 0
+        for s in 0..BOX_SLOTS { if k.all[i].slots[s].data.len() > 0 && k.all[i].slots[s].day + BOX_DAYS < day { mask = mask | 1u8 << s.to_u8() } }
+        let n = k.all.len()
+        if mask != 0 { let _ = k.empty(k.all[i].place.clone(), mask) }
+        if k.all.len() == n { i += 1 }
+    }
+}
+
+/// What the hub answers to one frame about the letterbox. `fresh` is sixteen new random bytes, or nothing when the
+/// machine has none to give, and then there is no letterbox. `busy` is how many other connections have a box on
+/// its way in, `home` the address this one counts for.
+pub fn Boxes.take(mut k: Boxes, mut g: BoxGuest, home: u32, frame: [u8], fresh: [u8], busy: u64, now: u64, day: u64) -> BoxSaid needs { std.sys.Fs } {
+    let out = BoxSaid { back: [], news: [] }
+    if frame.len() < 6 { return out }
+    let op = frame[5]
+    let keeps = k.dir != "" && fresh.len() == 16
+    if op == '?' {
+        if !keeps {
+            out.back.push(std.slice.to_vec(b"HEME4!"))
+            return out
+        }
+        k.look()
+        // One number for a connection: what is signed with it means nothing on any other.
+        if g.fresh.len() != 16 { g.fresh = std.slice.to_vec(fresh) }
+        let b = std.bytes.Bytes.new()
+        b.push_str("HEME4=")
+        b.push_bytes(g.fresh)
+        b.push_u32_le(BOX_LARGEST.to_u32())
+        b.push_u32_le(BOX_DAYS.to_u32())
+        out.back.push(b.into_vec())
+        return out
+    }
+    // Whoever never asked has no number to sign, and gets no answer.
+    if !keeps || !k.looked || frame.len() < 38 || g.fresh.len() != 16 { return out }
+    let place = frame[6..38]
+    g.tidy(now)
+    if op == 'W' {
+        if frame.len() != 134 { return out }
+        let open = frame[38..70]
+        let right = std.slice.eq(box_place(open), place) && std.crypto.ed25519_verify_bytes(keep_key(open), box_signed(place, g.fresh), frame[70..134]) == .Valid
+        let status: u8 = 0
+        if !right {
+            g.wrong += 1
+            status = BOX_WRONG_KEY
+        }
+        else if !g.watches_at(place) {
+            if g.watches.len() >= BOX_WATCHES { status = BOX_BUSY } else { g.watches.push(std.slice.to_vec(place)) }
+        }
+        let b = std.bytes.Bytes.new()
+        b.push_byte(status)
+        if status == 0 { b.push_bytes(k.listing(place)) }
+        out.back.push(box_reply('w', place, b.view_of()))
+        return out
+    }
+    if op == '-' && frame.len() == 38 {
+        g.watches.retain { w => !std.slice.eq(w.view_of(), place) }
+        if g.upload is .Some(u) { if std.slice.eq(u.place.view_of(), place) { g.upload = .None } }
+        return out
+    }
+    // Everything else is for a connection that has shown the key of this place.
+    if !g.watches_at(place) {
+        if op == 'P' && frame.len() >= 39 && frame[38].to_u64() < BOX_SLOTS { out.back.push(k.slot_reply('p', place, frame[38].to_u64(), BOX_STRANGER)) }
+        return out
+    }
+    if op == 'P' && (frame.len() == 107 || frame.len() == 75) {
+        let slot = frame[38].to_u64()
+        if slot >= BOX_SLOTS { return out }
+        let size = keep_u32(frame, 39)
+        let hash = frame[43..75]
+        let prev: [u8] = if frame.len() == 107 { frame[75..107] } else { frame[0..0] }
+        g.upload = .None
+        let status = k.may(place, slot, size, prev)
+        if status == 0 {
+            if k.at(place) is .Some(i) {
+                // The very box that lies there: it is put again, and so stays for its days, without a byte of it.
+                if std.slice.eq(k.all[i].slots[slot].hash.view_of(), hash) {
+                    if k.all[i].slots[slot].day != day {
+                        k.all[i].slots[slot].day = day
+                        let _ = k.write(i)
+                    }
+                    out.back.push(k.slot_reply('k', place, slot, 0))
+                    return out
+                }
+                if !k.all[i].allow.take(BOX_BURST, BOX_EVERY, now) { status = BOX_OFTEN }
+            }
+            else if home != 0 && !k.home_has(home, now) || !k.fresh_places.has(BOX_NEW_EVERY, now) { status = BOX_OFTEN }
+        }
+        if status == 0 && busy >= BOX_UPLOADS { status = BOX_BUSY }
+        if status == 0 { g.upload = .Some(BoxUpload { place: std.slice.to_vec(place), slot, size, hash: std.slice.to_vec(hash), prev: std.slice.to_vec(prev), data: Vec.with_capacity(size), until: now + BOX_UPLOAD_MS }) }
+        out.back.push(k.slot_reply('p', place, slot, status))
+        return out
+    }
+    if op == '+' && frame.len() > 43 {
+        let .Some(u) = std.mem.replace(mut g.upload, .None) else { return out }
+        if !std.slice.eq(u.place.view_of(), place) || u.slot != frame[38].to_u64() {
+            g.upload = .Some(move u)
+            return out
+        }
+        let more = frame[43..]
+        let whole = keep_u32(frame, 39) == u.data.len() && u.data.len() + more.len() <= u.size
+        if whole {
+            u.data.push_bytes(more)
+            if u.data.len() < u.size {
+                g.upload = .Some(move u)
+                return out
+            }
+        }
+        let status: u8 = if !whole || !std.slice.eq(std.crypto.sha256(u.data), u.hash.view_of()) { BOX_NOT_WHOLE } else { k.keep(home, u, day, now) }
+        out.back.push(k.slot_reply('k', place, u.slot, status))
+        if status == 0 { out.news = std.slice.to_vec(place) }
+        return out
+    }
+    if op == 'G' && frame.len() == 43 {
+        let slot = frame[38].to_u64()
+        let off = keep_u32(frame, 39)
+        let .Some(i) = k.at(place) else { return out }
+        if slot >= BOX_SLOTS || off >= k.all[i].slots[slot].data.len() { return out }
+        let end = std.num.min(off + BOX_PIECE, k.all[i].slots[slot].data.len())
+        let b = std.bytes.Bytes.with_capacity(5 + end - off)
+        b.push_byte(slot.to_u8())
+        b.push_u32_le(off.to_u32())
+        b.push_bytes(k.all[i].slots[slot].data.view_of()[off..end])
+        out.back.push(box_reply('<', place, b.view_of()))
+        return out
+    }
+    if op == 'D' && frame.len() == 39 {
+        let any = k.empty(place, frame[38])
+        let b = std.bytes.Bytes.new()
+        b.push_byte(0)
+        b.push_bytes(k.listing(place))
+        out.back.push(box_reply('d', place, b.view_of()))
+        if any { out.news = std.slice.to_vec(place) }
+    }
+    out
+}
+
+/// Whether this address has a new place left, without taking it.
+fn Boxes.home_has(k: Boxes, home: u32, now: u64) -> bool {
+    for x in k.homes { if x.0 == home { return x.1.has(BOX_HOME_EVERY, now) } }
+    true
+}

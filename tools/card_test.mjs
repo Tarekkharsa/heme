@@ -15,7 +15,7 @@ const until = async (f, t = 8000) => { const end = Date.now() + t; for (;;) { co
 
 // The hub keeps its copies in a folder of this test, never in the one a real hub of this user has.
 const copies = `${dir}/copies`
-const hub = spawn(`${root}/out/heme-hub`, ['--port', '0', '--page', `${root}/out/heme.html`, '--copies', copies], { stdio: ['ignore', 'pipe', 'inherit'] })
+const hub = spawn(`${root}/out/heme-hub`, ['--port', '0', '--page', `${root}/out/heme.html`, '--copies', copies, '--letters', 'none'], { stdio: ['ignore', 'pipe', 'inherit'] })
 const port = await new Promise(r => { let s = ''; hub.stdout.on('data', d => { s += d; const m = /127\.0\.0\.1:(\d+)/.exec(s); if (m) r(m[1]) }) })
 const base = `http://127.0.0.1:${port}/`
 const kept = () => fs.existsSync(copies) ? fs.readdirSync(copies).filter(n => n.endsWith('.copy')) : []

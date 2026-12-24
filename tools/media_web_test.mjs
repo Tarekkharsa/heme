@@ -37,7 +37,7 @@ function hidden() {
   return Buffer.concat([seg(0xFFE1, Buffer.concat([Buffer.from('Exif\0\0'), t])), seg(0xFFFE, Buffer.from('HIDDEN-NOTE-TO-SELF'))])
 }
 
-const hub = spawn(`${root}/out/heme-hub`, ['--port', '0', '--page', `${root}/out/heme.html`, '--copies', `${dir}/copies`], { stdio: ['ignore', 'pipe', 'inherit'] })
+const hub = spawn(`${root}/out/heme-hub`, ['--port', '0', '--page', `${root}/out/heme.html`, '--copies', `${dir}/copies`, '--letters', 'none'], { stdio: ['ignore', 'pipe', 'inherit'] })
 const port = await new Promise(r => { let s = ''; hub.stdout.on('data', d => { s += d; const m = /127\.0\.0\.1:(\d+)/.exec(s); if (m) r(m[1]) }) })
 const chrome = spawn('google-chrome', ['--headless=new', '--password-store=basic', '--no-first-run', '--remote-debugging-port=0', '--autoplay-policy=no-user-gesture-required', '--mute-audio', `--user-data-dir=${dir}/chrome`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
 process.on('exit', () => { chrome.kill(); hub.kill() })

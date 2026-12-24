@@ -931,6 +931,10 @@ UTF-8, else base64, and of a buffer for answers only its size is written.
 - Frames that begin with `HEME3` are for the hub itself: it keeps one sealed copy for each card, as files in `--copies DIR`. Reading, writing and
   removing one each need a signature by a key of their own; a copy is at most 8 MiB, there are at most 64, and one that nobody wrote for 400 days
   goes. `docs/CIRCLE.md`, "The card", has the frames and all limits. The hub on Cloudflare answers that it keeps none.
+- Frames that begin with `HEME4` are for the hub too: its letterbox keeps four sealed boxes for each shared room, as one file in `--letters DIR`, for the
+  devices that aren't there. A connection must sign the hub's number with the room's key before it is told, handed or allowed anything; a box is at most
+  73,728 bytes, there are at most 256 rooms, and a box nobody put again for 60 days goes. `docs/SHARING.md`, "The letterbox", has the frames, the limits
+  and what a hub that means harm can do. A hub from before answers nothing, and the hub on Cloudflare that it has none: then both sides must be there at once.
 - Frames are at most 64 KB. Limits: 64 clients, 1 MB waiting per client (then it is closed).
 - Listens on 127.0.0.1 unless told `--lan`.
 

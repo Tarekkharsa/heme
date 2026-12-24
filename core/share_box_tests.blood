@@ -1,0 +1,788 @@
+/// The letterbox between people who are never there at the same moment: Tom, Anna and Eve of share_tests.blood,
+/// through a hub that keeps boxes as the real one does, and that can lose, repeat and turn round its frames, put
+/// old boxes back, forget who watches, and lose everything it kept.
+namespace heme
+
+struct FmPlace { place: Vec<u8>, slots: Vec<Vec<u8>> }
+
+struct FmPut { place: Vec<u8>, slot: u64, size: u64, hash: Vec<u8>, prev: Vec<u8>, data: Vec<u8> }
+
+struct FmPost {
+    on: bool = false
+    places: Vec<FmPlace> = []
+    /// For each connection: the number it signs, the places it showed the key of, and a box on its way in.
+    number: Vec<Vec<u8>> = [], watch: Vec<Vec<Vec<u8>>> = [], put: Vec<Option<FmPut>> = []
+    /// Loses every `lose`th frame either way (0: none), says everything twice, holds its answers back until
+    /// `post_flush` and gives them the other way round, tells nobody that a box changed, or takes no box at all.
+    lose: u64 = 0, twice: bool = false, turned: bool = false, mute: bool = false, full: bool = false
+    passed: u64 = 0, held: Vec<(u64, Vec<u8>)> = []
+    /// Every box it ever kept: the place, the slot and the bytes.
+    old: Vec<(Vec<u8>, u64, Vec<u8>)> = []
+    /// Frames about the letterbox from each device, wrong signatures seen, and the day it says.
+    from_: Vec<u64> = [], wrong: u64 = 0, day: u64 = 20_000
+    /// Devices that get no answer about the letterbox, as if they asked a hub from before: they use rooms only,
+    /// as a Heme from before the letterbox does.
+    deaf: Vec<u64> = []
+}
+
+fn FmPost.ready(mut p: FmPost, n: u64) {
+    while p.number.len() < n {
+        p.number.push([])
+        p.watch.push([])
+        p.put.push(.None)
+        p.from_.push(0)
+    }
+}
+
+fn FmPost.at(p: FmPost, place: [u8]) -> Option<u64> {
+    for k in 0..p.places.len() { if std.bytes.eq(p.places[k].place, place) { return .Some(k) } }
+    .None
+}
+
+fn FmPost.listing(p: FmPost, place: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for s in 0u64..4 { b.push_bytes(p.entry(place, s)) }
+    b.into_vec()
+}
+
+fn FmPost.entry(p: FmPost, place: [u8], slot: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    let data: Vec<u8> = if p.at(place) is .Some(k) { p.places[k].slots[slot].clone() } else { [] }
+    if data.len() == 0 { for _ in 0u64..40 { b.push_byte(0) } }
+    else {
+        b.push_bytes(std.crypto.sha256(data))
+        b.push_u32_le(data.len().to_u32())
+        b.push_u32_le(p.day.to_u32())
+    }
+    b.into_vec()
+}
+
+fn FmPost.watches(p: FmPost, i: u64, place: [u8]) -> bool {
+    for w in p.watch[i] { if std.bytes.eq(w, place) { return true } }
+    false
+}
+
+/// What the hub says to connection `i`, through whatever is wrong with it.
+fn Fam.post_say(mut t: Fam, i: u64, op: u8, place: [u8], rest: [u8]) {
+    let b = std.bytes.Bytes.new()
+    b.push_str("HEME4")
+    b.push_byte(op)
+    b.push_bytes(place)
+    b.push_bytes(rest)
+    t.post.passed += 1
+    if t.post.lose > 0 && t.post.passed % t.post.lose == 0 { return }
+    if t.post.turned {
+        t.post.held.push((i, b.into_vec()))
+        return
+    }
+    if t.off[i] { return }
+    t.all[i].frame_in(b.view_of())
+    if t.post.twice { t.all[i].frame_in(b.view_of()) }
+}
+
+/// The answers that were held back, the last first.
+fn Fam.post_flush(mut t: Fam) {
+    let held = std.mem.replace(mut t.post.held, [])
+    let k = held.len()
+    while k > 0 {
+        k -= 1
+        if !t.off[held[k].0] { t.all[held[k].0].frame_in(held[k].1) }
+    }
+}
+
+/// Everybody else who watches a place is told what lies there now.
+fn Fam.post_news(mut t: Fam, i: u64, place: [u8]) {
+    if t.post.mute { return }
+    let listing = t.post.listing(place)
+    for j in 0..t.all.len() { if j != i && !t.off[j] && t.post.watches(j, place) { t.post_say(j, '*', place, listing) } }
+}
+
+fn fm_slot_answer(slot: u64, status: u8, entry: Vec<u8>) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(slot.to_u8())
+    b.push_byte(status)
+    b.push_bytes(entry)
+    b.into_vec()
+}
+
+fn fm_u32(f: [u8], at: u64) -> u64 { f[at].to_u64() | f[at + 1].to_u64() << 8 | f[at + 2].to_u64() << 16 | f[at + 3].to_u64() << 24 }
+
+/// What the hub does with one frame about the letterbox from connection `i`: as hub/letterbox.blood, without its limits.
+fn Fam.post_pass(mut t: Fam, i: u64, f: Vec<u8>) {
+    t.post.ready(t.all.len())
+    t.post.from_[i] += 1
+    t.post.passed += 1
+    if t.post.lose > 0 && t.post.passed % t.post.lose == 0 { return }
+    let op = f[5]
+    if op == '?' {
+        // A device asks once on a connection, so this is a new one.
+        let n = std.bytes.Bytes.new()
+        n.push_str("number")
+        n.push_u64_le(t.post.passed)
+        t.post.number[i] = std.slice.to_vec(std.crypto.sha256(n.view_of())[..16])
+        t.post.watch[i] = []
+        t.post.put[i] = .None
+        let b = std.bytes.Bytes.new()
+        b.push_bytes(t.post.number[i])
+        b.push_u32_le(73_728)
+        b.push_u32_le(60)
+        return t.post_say(i, '=', b.view_of(), [])
+    }
+    if f.len() < 38 || t.post.number[i].len() != 16 { return }
+    let place = std.slice.to_vec(f[6..38])
+    if op == 'W' && f.len() == 134 {
+        let open = NO_KEY
+        for k in 0u64..32 { open[k] = f[38 + k] }
+        let said = std.bytes.Bytes.new()
+        said.push_str("heme box 1 watch")
+        said.push_bytes(place)
+        said.push_bytes(t.post.number[i])
+        let right = std.bytes.eq(box_place(open), place) && std.crypto.ed25519_verify_bytes(open, said.view_of(), f[70..134]) == .Valid
+        let b = std.bytes.Bytes.new()
+        b.push_byte(if right { 0 } else { 4 })
+        if right {
+            if !t.post.watches(i, place) { t.post.watch[i].push(place.clone()) }
+            b.push_bytes(t.post.listing(place))
+        }
+        else { t.post.wrong += 1 }
+        return t.post_say(i, 'w', place, b.view_of())
+    }
+    if op == '-' && f.len() == 38 {
+        let rest: Vec<Vec<u8>> = []
+        for w in t.post.watch[i] { if !std.bytes.eq(w, place) { rest.push(w.clone()) } }
+        t.post.watch[i] = move rest
+        return
+    }
+    if !t.post.watches(i, place) {
+        if op == 'P' && f.len() >= 39 && f[38] < 4 { t.post_say(i, 'p', place, fm_slot_answer(f[38].to_u64(), 9, t.post.entry(place, f[38].to_u64()))) }
+        return
+    }
+    if op == 'P' && (f.len() == 75 || f.len() == 107) && f[38] < 4 {
+        let slot = f[38].to_u64()
+        let hash = std.slice.to_vec(f[43..75])
+        let prev: Vec<u8> = if f.len() == 107 { std.slice.to_vec(f[75..107]) } else { [] }
+        let lies: Vec<u8> = if t.post.at(place) is .Some(k) { t.post.places[k].slots[slot].clone() } else { [] }
+        t.post.put[i] = .None
+        let status: u8 = if lies.len() > 0 && !std.bytes.eq(std.crypto.sha256(lies), prev) || lies.len() == 0 && prev.len() > 0 { 5 } else if t.post.full { 2 } else { 0 }
+        if status == 0 && lies.len() > 0 && std.bytes.eq(std.crypto.sha256(lies), hash) { return t.post_say(i, 'k', place, fm_slot_answer(slot, 0, t.post.entry(place, slot))) }
+        if status == 0 { t.post.put[i] = .Some(FmPut { place: place.clone(), slot, size: fm_u32(f, 39), hash, prev, data: [] }) }
+        return t.post_say(i, 'p', place, fm_slot_answer(slot, status, t.post.entry(place, slot)))
+    }
+    if op == '+' && f.len() > 43 {
+        let .Some(u) = std.mem.replace(mut t.post.put[i], .None) else { return }
+        if !std.bytes.eq(u.place, place) || u.slot != f[38].to_u64() || fm_u32(f, 39) != u.data.len() || u.data.len() + f.len() - 43 > u.size { return }
+        u.data.push_bytes(f[43..])
+        if u.data.len() < u.size {
+            t.post.put[i] = .Some(move u)
+            return
+        }
+        let lies: Vec<u8> = if t.post.at(place) is .Some(k) { t.post.places[k].slots[u.slot].clone() } else { [] }
+        let status: u8 = if !std.bytes.eq(std.crypto.sha256(u.data), u.hash) { 6 } else if lies.len() > 0 && !std.bytes.eq(std.crypto.sha256(lies), u.prev) || lies.len() == 0 && u.prev.len() > 0 { 5 } else { 0 }
+        if status == 0 {
+            let k = t.post.at(place) ?? t.post.places.len()
+            if k == t.post.places.len() { t.post.places.push(FmPlace { place: place.clone(), slots: [[], [], [], []] }) }
+            t.post.places[k].slots[u.slot] = u.data.clone()
+            t.post.old.push((place.clone(), u.slot, u.data.clone()))
+        }
+        t.post_say(i, 'k', place, fm_slot_answer(u.slot, status, t.post.entry(place, u.slot)))
+        if status == 0 { t.post_news(i, place) }
+        return
+    }
+    if op == 'G' && f.len() == 43 && f[38] < 4 {
+        let .Some(k) = t.post.at(place) else { return }
+        let data = t.post.places[k].slots[f[38].to_u64()].clone()
+        let off = fm_u32(f, 39)
+        if off >= data.len() { return }
+        let b = std.bytes.Bytes.new()
+        b.push_byte(f[38])
+        b.push_u32_le(off.to_u32())
+        b.push_bytes(data.view_of()[off..smaller(off + 48_000, data.len())])
+        return t.post_say(i, '<', place, b.view_of())
+    }
+    if op == 'D' && f.len() == 39 {
+        let any = false
+        if t.post.at(place) is .Some(k) { for s in 0u64..4 { if f[38] >> s.to_u8() & 1 != 0 && t.post.places[k].slots[s].len() > 0 {
+            t.post.places[k].slots[s] = []
+            any = true
+        } } }
+        let b = std.bytes.Bytes.new()
+        b.push_byte(0)
+        b.push_bytes(t.post.listing(place))
+        t.post_say(i, 'd', place, b.view_of())
+        if any { t.post_news(i, place) }
+    }
+}
+
+/// The hub starts again: every connection is new. With `lost` it also kept nothing.
+fn Fam.post_restart(mut t: Fam, lost: bool) {
+    if lost { t.post.places = [] }
+    for i in 0..t.all.len() {
+        if t.off[i] { continue }
+        t.cut(i, true)
+        t.cut(i, false)
+    }
+}
+
+/// The hub puts the first box it ever kept for a file back in its place, for every room, and says so.
+fn Fam.post_replay(mut t: Fam, slot: u64) {
+    for k in 0..t.post.places.len() {
+        let place = t.post.places[k].place.clone()
+        for x in t.post.old { if std.bytes.eq(x.0, place) && x.1 == slot {
+            t.post.places[k].slots[slot] = x.2.clone()
+            break
+        } }
+        t.post_news(99, place)
+    }
+}
+
+/// A device stops and starts again from what it saved.
+fn Fam.reborn(mut t: Fam, i: u64, name: str, w: u64, h: u64) {
+    let raw = t.all[i].kept()
+    // Its clock goes on where it was.
+    let again = Desk.new(w, h, t.all[i].time(), name)
+    again.set_seed(seed_of(60 + i))
+    assert again.load(raw, false) == 1
+    again.shares.unnamed = true
+    t.all[i] = move again
+    t.first[i] = []
+    t.more[i] = []
+    t.all[i].dialed = ""
+}
+
+/// Tom, Anna and Eve at a hub with a letterbox, each called by name. Eve has a circle of her one computer.
+fn fam_post() -> Fam {
+    let t = fam()
+    t.post.on = true
+    lt_names(mut t)
+    t.all[4].shell_line("circle new $FM_HUB")
+    t.all[4].settle_put("system/name", "Eve")
+    t.all[4].settle_read()
+    t.run(3000)
+    t
+}
+
+/// Only these devices are on.
+fn Fam.only(mut t: Fam, on: Vec<u64>) {
+    for i in 0..t.all.len() { if t.off[i] == on.contains(i) { t.cut(i, !on.contains(i)) } }
+    t.run(500)
+}
+
+/// Everything a device has of its one conversation.
+fn pb_said(d: Desk) -> str { lt_said(d, lt_one(d)) }
+
+fn pb_ring() -> [u8; 32] { share_ring(link_key(NO_KEY, "a test", [])) }
+
+fn pb_version(dev: u64, count: u64, text: str) -> LinkVersion {
+    let dot = LinkDot { dev, count }
+    LinkVersion { dot, hash: link_hash(true, text), gone: false, foreign: true, size: text.len(), by: "tom", known: [dot] }
+}
+
+test "letterbox: a box opens only with its thing's key, in its own slot, and whole" {
+    let ring = pb_ring()
+    let v = pb_version(7, 100, "{\n\"said\": []\n}\n")
+    let box = box_seal(ring, 3, v, "{\n\"said\": []\n}\n")
+    assert box.len() == BOX_HEAD + BOX_PAD + 16
+    let .Some(x) = box_open(ring, 3, box) else {
+        assert false
+        return
+    }
+    assert x.text == "{\n\"said\": []\n}\n" && x.v.dot == v.dot && x.v.by == "tom" && x.v.known.len() == 1
+    // Another thing's key, and another file's slot.
+    assert box_open(share_ring(link_key(NO_KEY, "another", [])), 3, box) is .None
+    assert box_open(ring, 2, box) is .None
+    // The hub can't make a box for another slot out of it by changing the slot it names.
+    let moved = box.clone()
+    moved[1] = 2
+    assert box_open(ring, 2, moved) is .None
+    // No bit of it may change, anywhere, and no part of it is a box.
+    for at in [0u64, 1, 2, 33, 34, 300, box.len() - 1] {
+        let hurt = box.clone()
+        hurt[at] = hurt[at] ^ 1
+        assert box_open(ring, 3, hurt) is .None
+    }
+    assert box_open(ring, 3, box.view_of()[..box.len() - 1]) is .None && box_open(ring, 3, box.view_of()[..BOX_HEAD + 16]) is .None && box_open(ring, 3, []) is .None
+    // The length says how much is in it only to the next half thousand.
+    assert box_seal(ring, 3, pb_version(7, 100, "a"), "a").len() == box.len()
+    let long = "x".repeat(600)
+    assert box_seal(ring, 3, pb_version(7, 100, long), long).len() == box.len() + BOX_PAD
+    // The largest state there may be still fits the largest box, and one byte more is no box.
+    let most = "y".repeat(SHARE_STATE)
+    let big = box_seal(ring, 3, pb_version(7, 100, most), most)
+    assert big.len() > SHARE_STATE && big.len() <= BOX_MOST && box_open(ring, 3, big) is .Some(_)
+}
+
+test "letterbox: no key seals two different boxes, with no number kept and none drawn" {
+    let ring = pb_ring()
+    // The same file and version give the very same box, on any device and after any restart: there is nothing to repeat.
+    let a = box_seal(ring, 3, pb_version(7, 100, "one"), "one")
+    assert std.bytes.eq(a, box_seal(ring, 3, pb_version(7, 100, "one"), "one"))
+    // Anything else in it gives another number in its head, and so another key.
+    let others: Vec<Vec<u8>> = [box_seal(ring, 3, pb_version(7, 100, "two"), "two"), box_seal(ring, 3, pb_version(7, 101, "one"), "one"), box_seal(ring, 3, pb_version(8, 100, "one"), "one"), box_seal(ring, 2, pb_version(7, 100, "one"), "one"), box_seal(share_ring(link_key(NO_KEY, "another", [])), 3, pb_version(7, 100, "one"), "one")]
+    for k in 0..others.len() {
+        assert !std.bytes.eq(others[k].view_of()[2..BOX_HEAD], a.view_of()[2..BOX_HEAD])
+        for j in 0..k { assert !std.bytes.eq(others[k].view_of()[2..BOX_HEAD], others[j].view_of()[2..BOX_HEAD]) }
+    }
+    // A version whose text is not the one it names is no box's content.
+    let lie = pb_version(7, 100, "one")
+    assert box_open(ring, 3, box_seal(ring, 3, lie, "two")) is .None
+    // Nor is one that says the file is gone: a box can't take a file away.
+    let gone = LinkVersion { gone: true, ..pb_version(7, 100, "") }
+    assert box_open(ring, 3, box_seal(ring, 3, gone, "")) is .None
+}
+
+test "letterbox: Tom writes and goes, Anna comes later and has it, and each is told only what is known" {
+    let t = fam_post()
+    t.only([0, 1])
+    t.say(0, "write to Anna: I'm late")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.run(5000)
+    // Nobody of Anna's was ever there. It lies in the letterbox, and that is all Tom is told.
+    assert lt_fate(t.all[0]) == "in the letterbox"
+    assert t.all[0].letters_away(lt_one(t.all[0])).contains("waits in the letterbox until they do")
+    // His phone heard of it in his own circle and took the rest out of the letterbox.
+    assert pb_said(t.all[1]) == "Tom: I'm late\n" && lt_fate(t.all[1]) == "in the letterbox"
+    // The hub holds four boxes at most for it and can read none: no word of his is in them.
+    assert t.post.places.len() == 1
+    for b in t.post.places[0].slots { assert !std.text.from_utf8_lossy(b).contains("late") && !std.text.from_utf8_lossy(b).contains("Tom") }
+    t.only([2])
+    t.say(2, link)
+    t.run(3000)
+    assert screen_text(t.all[2]).contains("Tom")
+    t.yes(2)
+    t.run(5000)
+    assert pb_said(t.all[2]) == "Tom: I'm late\n"
+    t.say(2, "write to Tom: no hurry")
+    t.run(5000)
+    assert lt_fate(t.all[2]) == "in the letterbox"
+    assert t.all[2].letters_away(lt_one(t.all[2])).contains("It waits in the letterbox, locked, until one of Tom's devices comes")
+    // Her phone hears of the conversation from her tablet, in her own circle: that still needs the two together once.
+    t.only([2, 3])
+    t.run(6000)
+    assert pb_said(t.all[3]) == "Tom: I'm late\nAnna: no hurry\n"
+    // Tom's phone comes alone: her answer is there, and her tablet wrote into the conversation that his words arrived.
+    t.only([1])
+    t.run(6000)
+    assert pb_said(t.all[1]) == "Tom: I'm late\nAnna: no hurry\n" && (lt_fate(t.all[1]) == "arrived" || lt_fate(t.all[1]) == "read")
+    t.say(1, "write to Anna: good")
+    t.run(5000)
+    assert lt_fate(t.all[1]) == "in the letterbox" && t.all[1].letters_away(lt_one(t.all[1])).contains("waits in the letterbox")
+    // Her phone comes alone, with Heme closed: it has all three, and then he knows that it arrived and no more.
+    t.only([3])
+    t.run(6000)
+    assert pb_said(t.all[3]) == "Tom: I'm late\nAnna: no hurry\nTom: good\n"
+    t.only([1])
+    t.run(6000)
+    assert lt_fate(t.all[1]) == "arrived"
+    // Nothing of his waits any more, so no sentence says that it does.
+    assert t.all[1].letters_away(lt_one(t.all[1])) == ""
+    // Not once were a device of his and one of hers there together.
+    for i in [1u64, 3] { for m in t.all[i].shares.all[0].link.mates { assert m.sure && t.all[i].shares.all[0].own.contains(link_id(m.dev)) } }
+}
+
+test "letterbox: three people who are never there together all have every word, once" {
+    let t = fam_post()
+    t.only([0])
+    t.say(0, "a group chat called Dinner")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.say(0, "write to Dinner: who brings what?")
+    t.run(5000)
+    for (i, words) in [(2u64, "I bring wine"), (4, "I bring bread")] {
+        t.only([i])
+        t.say(i, link)
+        t.run(3000)
+        t.yes(i)
+        t.run(4000)
+        t.all[i].letters_close()
+        t.say(i, "write to Dinner: $words")
+        t.run(5000)
+    }
+    // Each writes again while off, so that every box they meet was made apart from what they hold.
+    t.only([])
+    t.say(0, "write to Dinner: thanks")
+    t.say(2, "write to Dinner: red or white?")
+    t.say(4, "write to Dinner: with butter")
+    // One person at a time. A person's second device hears of the conversation from the first, in their own circle.
+    let turns: Vec<Vec<u64>> = [[0], [2], [4], [0, 1], [2, 3], [4], [1], [3]]
+    for round in 0u64..2 { for on in turns {
+        t.only(on.clone())
+        t.run(6000)
+    } }
+    let want = lt_said(t.all[0], t.all[0].letters_with("Dinner"))
+    for w in ["Tom: who brings what?\n", "Anna: I bring wine\n", "Eve: I bring bread\n", "Tom: thanks\n", "Anna: red or white?\n", "Eve: with butter\n"] { assert want.contains(w) }
+    assert want.split("\n").len() == 7
+    for i in [1u64, 2, 3, 4] { assert lt_said(t.all[i], t.all[i].letters_with("Dinner")) == want }
+    // What Tom knows of his last words counts the two others, from what their devices wrote into the conversation.
+    assert lt_fate_in(t.all[0], t.all[0].letters_with("Dinner")) == "arrived"
+}
+
+test "letterbox: a hub that loses, repeats, turns round and holds back loses no word and shows none twice" {
+    let t = fam_post()
+    t.only([0])
+    t.say(0, "write to Anna: I'm late")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.run(5000)
+    t.only([2])
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(5000)
+    t.all[2].letters_close()
+    t.post.lose = 3
+    t.post.twice = true
+    for k in 0u64..5 {
+        // Every other round the hub also tells nobody what changed, and gives its answers the last first.
+        t.post.mute = k % 2 == 1
+        t.post.turned = k % 2 == 1
+        t.only([0])
+        t.say(0, "write to Anna: one $k")
+        for _ in 0u64..12 {
+            t.run(2000)
+            t.post_flush()
+        }
+        t.only([2])
+        t.say(2, "write to Tom: two $k")
+        for _ in 0u64..12 {
+            t.run(2000)
+            t.post_flush()
+        }
+    }
+    t.post.lose = 0
+    t.post.twice = false
+    t.post.mute = false
+    t.post.turned = false
+    let turns: Vec<Vec<u64>> = [[0], [2], [0, 1], [2, 3], [1], [3], [0], [2]]
+    for on in turns {
+        t.only(on.clone())
+        t.run(30_000)
+    }
+    let want = pb_said(t.all[0])
+    for k in 0u64..5 { assert want.contains("Tom: one $k\n") && want.contains("Anna: two $k\n") }
+    assert want.split("\n").len() == 12
+    assert (want.find("one 0") ?? 0) < (want.find("one 4") ?? 0) && (want.find("two 0") ?? 0) < (want.find("two 4") ?? 0)
+    for i in 1u64..4 { assert pb_said(t.all[i]) == want }
+}
+
+test "letterbox: an old box put back undoes nothing, and a box that is no box is written over" {
+    let t = fam_post()
+    t.only([0])
+    t.say(0, "write to Anna: I'm late")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.run(5000)
+    t.only([2])
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(5000)
+    t.all[2].letters_close()
+    t.say(2, "write to Tom: no hurry")
+    t.run(5000)
+    t.only([0])
+    t.run(6000)
+    t.say(0, "write to Anna: good")
+    t.run(5000)
+    let now_ = pb_said(t.all[0])
+    assert now_ == "Tom: I'm late\nAnna: no hurry\nTom: good\n"
+    let state = fm_state(t.all[0], lt_one(t.all[0]))
+    // The hub puts the first state it ever kept back, and says that it changed.
+    t.post_replay(3)
+    t.run(8000)
+    assert pb_said(t.all[0]) == now_ && fm_state(t.all[0], lt_one(t.all[0])) == state
+    // Tom's device looked at it, found it older than what it holds, and put its own there again.
+    let k = t.post.at(t.all[0].shares.all[0].box.place) ?? 9
+    let .Some(x) = box_open(share_ring(t.all[0].shares.all[0].secret), 3, t.post.places[k].slots[3]) else {
+        assert false
+        return
+    }
+    assert x.text.contains("good") && lt_fate(t.all[0]) == "in the letterbox"
+    // The same while he is away and comes back, and for Anna, who never saw his last words before.
+    t.only([])
+    t.post_replay(3)
+    t.only([0])
+    t.run(8000)
+    assert pb_said(t.all[0]) == now_
+    t.post_replay(3)
+    t.only([2])
+    t.run(8000)
+    // She is shown the old state as the hub has it, and loses nothing she had: her own words are hers.
+    assert pb_said(t.all[2]).contains("Anna: no hurry")
+    t.only([0])
+    t.run(8000)
+    t.only([2])
+    t.run(8000)
+    assert pb_said(t.all[2]) == now_
+    // Bytes that are no box, and Tom's box of another file in the state's place: neither is taken, both are written over.
+    for junk in [std.slice.to_vec(std.bytes.of_str("x".repeat(700)).view_of()), t.post.places[k].slots[0].clone()] {
+        t.only([])
+        t.post.places[k].slots[3] = junk.clone()
+        t.only([0])
+        t.run(8000)
+        assert pb_said(t.all[0]) == now_ && box_open(share_ring(t.all[0].shares.all[0].secret), 3, t.post.places[k].slots[3]) is .Some(_)
+    }
+}
+
+test "letterbox: the hub and a device start again in between, and a hub that lost everything is filled again" {
+    let t = fam_post()
+    t.only([0])
+    t.say(0, "write to Anna: I'm late")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.run(5000)
+    // The hub starts again while Tom is there: he shows his key again and finds his boxes.
+    t.post_restart(false)
+    t.run(8000)
+    assert lt_fate(t.all[0]) == "in the letterbox"
+    // Tom's computer stops, and starts again while nobody is there: what it knew of the letterbox it still knows.
+    t.only([])
+    t.reborn(0, "=tom-desk", 110, 34)
+    t.run(1000)
+    assert pb_said(t.all[0]) == "Tom: I'm late\n" && lt_fate(t.all[0]) == "in the letterbox"
+    t.only([2])
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(5000)
+    t.all[2].letters_close()
+    t.say(2, "write to Tom: no hurry")
+    t.run(5000)
+    // Anna's tablet starts again too, and then the hub loses all it kept.
+    t.only([])
+    t.reborn(2, "=anna-tablet", 110, 34)
+    t.post_restart(true)
+    assert t.post.places.len() == 0
+    t.only([2])
+    t.run(1000)
+    // Until it has looked, it says what it last knew. Then it sees the place empty and puts everything again.
+    t.run(8000)
+    assert t.post.places.len() == 1 && lt_fate(t.all[2]) == "in the letterbox"
+    t.only([0])
+    t.run(8000)
+    assert pb_said(t.all[0]) == "Tom: I'm late\nAnna: no hurry\n"
+    // A device brought back from an old copy of itself takes the newer state and numbers its next change above it.
+    let old = t.all[0].kept()
+    t.say(0, "write to Anna: see you")
+    t.run(5000)
+    t.only([2])
+    t.run(8000)
+    t.say(2, "write to Tom: yes")
+    t.run(5000)
+    t.only([])
+    let back = Desk.new(110, 34, t.all[0].time(), "=tom-desk")
+    back.set_seed(seed_of(60))
+    assert back.load(old, false) == 1
+    t.all[0] = move back
+    t.first[0] = []
+    t.more[0] = []
+    t.all[0].dialed = ""
+    t.only([0])
+    t.run(8000)
+    assert pb_said(t.all[0]) == "Tom: I'm late\nAnna: no hurry\nTom: see you\nAnna: yes\n"
+    t.say(0, "write to Anna: good")
+    t.run(5000)
+    t.only([2])
+    t.run(8000)
+    assert pb_said(t.all[2]) == "Tom: I'm late\nAnna: no hurry\nTom: see you\nAnna: yes\nTom: good\n"
+}
+
+test "letterbox: a conversation that was left or deleted stays gone, and a blocked person stays blocked, whatever the hub puts back" {
+    let t = fam_post()
+    t.only([0])
+    t.say(0, "write to Anna: I'm late")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.run(5000)
+    t.only([2])
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(5000)
+    t.all[2].letters_close()
+    // Anna blocks Tom: what he wrote leaves the letterbox, and her tablet doesn't put it back.
+    let k = t.post.at(t.all[2].shares.all[0].box.place) ?? 9
+    assert t.post.places[k].slots[3].len() > 0
+    t.say(2, "block Tom")
+    t.yes(2)
+    t.run(5000)
+    assert t.post.places[k].slots[3].len() == 0
+    // The hub puts his words back, and he writes more. Her phone, which was away, takes the state and hides them:
+    // the list of who is blocked is in her own circle, where no hub and no box reaches.
+    t.post_replay(3)
+    t.only([0])
+    t.run(6000)
+    t.say(0, "write to Anna: hello?")
+    t.run(6000)
+    t.only([2, 3])
+    t.run(8000)
+    t.only([3])
+    t.run(8000)
+    assert pb_said(t.all[3]).contains("hello?") && t.all[3].letters_blocked().len() > 0 && t.all[3].letters.news.len() == 0 && t.all[2].letters.news.len() == 0
+    // And nothing tells Tom that it arrived.
+    t.only([0])
+    t.run(8000)
+    assert lt_fate(t.all[0]) == "in the letterbox"
+    // She deletes the conversation while Tom is away. Only its end lies there afterwards.
+    t.only([2])
+    t.say(2, "delete the conversation with Tom")
+    t.yes(2)
+    t.run(8000)
+    assert t.all[2].letters_names().len() == 0
+    assert t.post.places[k].slots[1].len() > 0 && t.post.places[k].slots[0].len() == 0 && t.post.places[k].slots[2].len() == 0 && t.post.places[k].slots[3].len() == 0
+    // The hub puts every old box back and takes the end away. Nothing comes back on her devices.
+    for s in [0u64, 2, 3] { t.post_replay(s) }
+    t.post.places[k].slots[1] = []
+    t.run(8000)
+    t.only([3])
+    t.run(8000)
+    t.only([2, 3])
+    t.run(8000)
+    for i in [2u64, 3] { assert t.all[i].letters_names().len() == 0 && t.all[i].shares.all[0].phase == 2 }
+    // Tom comes when nobody is there and learns that it ended, from the box her tablet put again.
+    t.only([2])
+    t.run(8000)
+    t.only([0])
+    t.run(8000)
+    assert t.all[0].shares.all[0].phase == 2 && pb_said(t.all[0]).contains("I'm late")
+    // Somebody who opens the link later is told that it is over, and is offered nothing.
+    t.only([4])
+    t.say(4, link)
+    t.run(6000)
+    assert t.all[4].card is .None && t.all[4].letters_names().len() == 0
+}
+
+test "letterbox: a hub from before and a hub that says no behave as today, and no word claims more" {
+    // A hub from before passes the question into the circle's room, where it is dropped, and never answers.
+    let t = fam()
+    lt_names(mut t)
+    t.only([0, 1])
+    t.say(0, "write to Anna: I'm late")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.run(9000)
+    assert t.all[0].shares.post.door == 4 && lt_fate(t.all[0]) == "waiting"
+    assert t.all[0].letters_away(lt_one(t.all[0])).contains("The message waits in the conversation until they do")
+    assert t.all[1].link.peers().len() == 1 && t.all[1].link.peers()[0].here
+    // Then both must be there at once, as before.
+    t.only([0, 1, 2])
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(5000)
+    assert pb_said(t.all[2]) == "Tom: I'm late\n" && lt_fate(t.all[0]) == "read"
+    t.only([0])
+    t.say(0, "write to Anna: are you there?")
+    t.run(5000)
+    assert lt_fate(t.all[0]) == "waiting"
+    // Once her device is known to be gone, the sentence says what it waits for.
+    t.run(40_000)
+    assert lt_fate(t.all[0]) == "waiting"
+    assert t.all[0].letters_away(lt_one(t.all[0])).contains("goes when one of theirs and one of yours are on at the same time")
+    // A hub with a letterbox that is full keeps nothing, and the words say so.
+    let u = fam_post()
+    u.post.full = true
+    u.only([0])
+    u.say(0, "write to Anna: I'm late")
+    u.yes(0)
+    let link2 = fm_link(u.all[0])
+    u.all[0].key('y', 0)
+    u.run(6000)
+    assert u.post.places.len() == 0 && lt_fate(u.all[0]) == "waiting" && u.all[0].shares.all[0].box.full
+    u.only([0, 2])
+    u.say(2, link2)
+    u.run(3000)
+    u.yes(2)
+    u.run(5000)
+    assert pb_said(u.all[2]) == "Tom: I'm late\n"
+    u.only([0])
+    u.say(0, "write to Anna: are you there?")
+    u.run(45_000)
+    assert lt_fate(u.all[0]) == "waiting"
+    assert u.all[0].letters_away(lt_one(u.all[0])).contains("The letterbox is full")
+}
+
+test "letterbox: a device nobody uses waits at the letterbox, in no room, and still gets what is written" {
+    let t = fam_post()
+    t.only([0, 2])
+    t.say(0, "write to Anna: I'm late")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(5000)
+    t.all[2].letters_close()
+    // Both there and in use: a device of the other is here and has it.
+    t.say(0, "write to Anna: one")
+    t.run(1500)
+    assert lt_fate(t.all[0]) == "sent" || lt_fate(t.all[0]) == "arrived"
+    // Nobody touches either for a while: both leave the room and say nothing in it.
+    t.run(40_000)
+    assert t.more[0].len() == 0 && t.more[2].len() == 0
+    let rooms = t.passed
+    let asked = (t.post.from_[0], t.post.from_[2])
+    t.run(120_000)
+    assert t.passed == rooms && t.post.from_[0] == asked.0 && t.post.from_[2] == asked.1
+    // Tom writes: his device is in use and in the room, Anna's is not, and has it all the same, from the letterbox.
+    t.all[2].used_at = 0
+    t.all[0].used_at = t.all[0].now
+    t.say(0, "write to Anna: two")
+    t.run(1000)
+    assert t.more[0].len() == 1
+    t.all[2].used_at = 0
+    t.run(6000)
+    assert t.more[2].len() == 0 && pb_said(t.all[2]).ends_with("Tom: two\n")
+    // Her device said so in the conversation, and that came back the same way.
+    t.run(6000)
+    assert lt_fate(t.all[0]) == "arrived"
+}
+
+test "letterbox: a Heme that knows no letterbox still reaches a device that waits at one, and is reached by it" {
+    let t = fam_post()
+    // Anna's tablet gets no answer about the letterbox, like a Heme from before it: it is in the room and nowhere else.
+    t.post.deaf = [2]
+    t.only([0, 2])
+    t.say(0, "write to Anna: I'm late")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(8000)
+    t.all[2].letters_close()
+    assert pb_said(t.all[2]) == "Tom: I'm late\n" && t.all[2].shares.post.door == 4 && t.post.from_[2] == 0
+    // Nobody touches Tom's computer: it waits at the letterbox, out of the room.
+    t.all[0].used_at = 0
+    t.run(60_000)
+    assert t.more[0].len() == 0 && t.more[2].len() == 1
+    // Anna writes. Her tablet puts no box, so nothing comes that way; Tom's computer looks into the room every
+    // five minutes and has it then.
+    t.say(2, "write to Tom: no hurry")
+    t.all[0].used_at = 0
+    t.run(20_000)
+    assert !pb_said(t.all[0]).contains("no hurry")
+    t.run(300_000)
+    assert pb_said(t.all[0]) == "Tom: I'm late\nAnna: no hurry\n" && lt_fate(t.all[2]) == "arrived"
+    // Tom's computer put it into the letterbox for both: his phone, alone, has her words too.
+    t.only([0, 1])
+    t.run(8000)
+    t.only([1])
+    t.run(8000)
+    assert pb_said(t.all[1]) == "Tom: I'm late\nAnna: no hurry\n"
+    // He writes while he uses it: then it is in the room, and she has it at once.
+    t.only([0, 2])
+    t.all[0].used_at = t.all[0].now
+    t.say(0, "write to Anna: good")
+    t.run(8000)
+    assert pb_said(t.all[2]).ends_with("Tom: good\n")
+}

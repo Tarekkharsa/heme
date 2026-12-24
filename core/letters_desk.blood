@@ -263,14 +263,28 @@ pub fn Desk.letters_away(d: Desk, name: str) -> str {
     let .Some(i) = d.shares.of(name) else { return "" }
     let s = d.shares.all[i]
     let who = d.letters_title(name)
-    // Nobody of the other side ever came: the link wasn't opened yet.
-    let theirs = false
-    for (_, mine, _) in s.who() { if !mine { theirs = true } }
-    if !theirs && s.owner { return d.word_with("letters.link.waits", "name", who) }
+    // With a letterbox at the hub the message waits there, and goes without this device.
+    let boxed = d.shares.up && s.box.door == 2 && !s.box.full
+    // Nobody of the other side ever took it: the link wasn't opened yet.
+    if !s.taken() && s.owner { return d.word_with(if boxed { "letters.link.box" } else { "letters.link.waits" }, "name", who) }
     let away = d.share_away(i)
     if away != "" { return away }
     for (_, mine, here) in s.who() { if !mine && here { return "" } }
-    d.word_with("letters.wait", "name", who)
+    // With a letterbox their devices come and go by themselves: a word only while something hasn't arrived.
+    if boxed && !d.letters_waits(name) { return "" }
+    d.word_with(if boxed { "letters.wait.box" } else if s.box.full { "letters.box.full" } else { "letters.wait" }, "name", who)
+}
+
+/// Whether something this person wrote is not yet known to have arrived with everybody else.
+fn Desk.letters_waits(d: Desk, name: str) -> bool {
+    let me = d.letters_me(name)
+    let t = d.letters_talk(name)
+    for m in t.said {
+        if m.from != me || m.missed { continue }
+        let f = letters_fate(t, m, me, 0)
+        if f.got < f.of || f.of == 0 { return true }
+    }
+    false
 }
 
 fn Desk.letters_answer(mut d: Desk, text: str, tone: u32) {
@@ -546,6 +560,8 @@ fn Desk.letters_block(mut d: Desk, name: str, who: str) {
     // Without anything written by them yet, the name is enough to warn about a new link from them.
     if !text.contains("\t${share_plain(who, 40)}\n") { text.push("-\t${share_plain(who, 40)}\n") }
     d.store.record(d.time(), "you", .Write, LETTERS_BLOCKED, .Some(File { path: LETTERS_BLOCKED, text: move text, foreign: false }), "blocked")
+    // What they wrote leaves the letterbox too, as far as the hub obeys. The list above is what hides it.
+    if d.shares.of(name) is .Some(i) { d.shares.box_hush(i) }
     d.letters.mark = 0
     d.letters_answer(d.word_with("letters.blocked", "name", who), 0)
 }

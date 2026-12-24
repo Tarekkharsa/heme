@@ -27,7 +27,7 @@ const wave = (rate, seconds, f) => { const n = Math.round(rate * seconds), b = B
 fs.writeFileSync(`${dir}/answer.wav`, wave(24000, 2, t => 0.3 * Math.sin(t * 2500)))
 fs.writeFileSync(`${dir}/mic.wav`, wave(48000, 4, t => 0.5 * Math.sin(t * 2 * Math.PI * 220) * (0.4 + 0.6 * Math.abs(Math.sin(t * 9)))))
 
-const hub = spawn(`${root}/out/heme-hub`, ['--port', port, '--page', `${root}/out/heme.html`], { stdio: 'ignore' })
+const hub = spawn(`${root}/out/heme-hub`, ['--port', port, '--page', `${root}/out/heme.html`, '--letters', 'none'], { stdio: 'ignore' })
 const pcProcess = spawn('python3', [`${root}/tools/term_serve.py`, 110, 34, `${root}/out/heme-linux-x64`, '--ledger', `${dir}/pc`, '--companion', helper, '--hub', `127.0.0.1:${port}`, '--no-net'], { stdio: ['pipe', 'pipe', 'inherit'] })
 let text = '', answers = []; pcProcess.stdout.on('data', d => { text += d; for (let i; (i = text.indexOf('\n')) >= 0; text = text.slice(i + 1)) answers.shift()(JSON.parse(text.slice(0, i))) })
 const pc = o => new Promise(r => { answers.push(r); pcProcess.stdin.write(JSON.stringify(o) + '\n') })
