@@ -115,6 +115,7 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     tools/build-all.sh
     (cd core && ../in.sh blood test)
     node tools/fuzz_test.mjs
+    node tools/year_test.mjs
     python3 tools/tty_test.py
     node tools/web_test.mjs
     node tools/hub_test.mjs
