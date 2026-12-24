@@ -104,7 +104,7 @@ names the others. Narrow and very small screens keep their own ways.
 
 A widget can show one of these: `sun` `moon` `cloud` `partly` `rain` `snow` `storm` `drop` `ball`, `die1` to `die6`,
 `mood1` to `mood5`, `cup` `glass` `basket` `hourglass` `heart` `bell` `coin` `globe` `book` `flame` `note` `target` `star` `gift`
-`pill` `plate`. A new one is a few shapes in `tools/genlook_things.py`; each takes about 4 KB for every colour it has.
+`pill` `plate` `brush` `shirt` `shoe` `bag` `bed`. A new one is a few shapes in `tools/genlook_things.py`; each takes about 4 KB for every colour it has.
 
 ```
 show

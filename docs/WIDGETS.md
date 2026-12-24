@@ -242,7 +242,7 @@ show
 | `line` `gap` | a rule, and some air |
 
 The pictures: `sun` `moon` `cloud` `partly` `rain` `snow` `storm` `drop` `ball` `die1` to `die6` `mood1` (sad) to `mood5` (happy)
-`cup` `glass` `basket` `hourglass` `heart` `bell` `coin` `globe` `book` `flame` `note` `target` `star` `gift` `pill` `plate`.
+`cup` `glass` `basket` `hourglass` `heart` `bell` `coin` `globe` `book` `flame` `note` `target` `star` `gift` `pill` `plate` `brush` `shirt` `shoe` `bag` `bed`.
 
 ### Make it look designed
 
@@ -387,7 +387,7 @@ on change
 | `asin(x)` `acos(x)` `atan(y, x)` | the angle in degrees; `none` past 1 |
 | `file(path)` | a file's text |
 
-`device` is the name of the device it runs on. `wide` is true when the glass has room for things side by side, as on a computer, and false on a phone or a watch: a timetable shows the week, or today.
+`device` is the name of the device it runs on. `wide` is true when the glass has room for things side by side, as on a computer, and false on a phone or a watch: a timetable shows the week, or today. `me` is what the person at this device asked to be called, or "": a thing shared between people writes beside a tick who set it. Only a widget that `needs` nothing knows it, so a name never travels to a server.
 
 ## In an event
 

@@ -2533,15 +2533,127 @@ AGENTS = [
     ("agents.why.denied", "{name} doesn't let this device see its agents. At {name}: hands on, and allow this device.", "{name} لا يسمح لهذا الجهاز برؤية وكلائه. على {name}: hands on، واسمح لهذا الجهاز.", "{name} lässt dieses Gerät seine Agenten nicht sehen. Auf {name}: hands on, und dieses Gerät erlauben.", "{name} ne laisse pas cet appareil voir ses agents. Sur {name} : hands on, et autorisez cet appareil.", "{name} no deja que este dispositivo vea sus agentes. En {name}: hands on, y permita este dispositivo."),
 ]
 
+# The family (core/family.blood, core/mayi*.blood, core/doing.blood, docs/FAMILY.md): a child's routine as pictures,
+# "May I?", and what several people do together. Nothing here praises a person, counts for one, or scolds.
+FAMILY = [
+    ("kind.kids-routine", "My routine", "روتيني", "Meine Routine", "Ma routine", "Mi rutina"),
+    ("kind.together", "Together", "معاً", "Zusammen", "Ensemble", "Juntos"),
+    ("kind.may-i", "May I?", "هل يمكنني؟", "Darf ich?", "Est-ce que je peux ?", "¿Puedo?"),
+    ("kids.made", "{name} is ready, as pictures: one step at a time, and one tap says done. Keep it, then put it on {child}'s device.", "«{name}» جاهز بالصور: خطوة واحدة في كل مرة، ولمسة واحدة تقول تم. احتفظ به ثم ضعه على جهاز {child}.", "„{name}“ ist fertig, als Bilder: ein Schritt nach dem anderen, ein Tipp heißt fertig. Behalten Sie es und legen Sie es dann auf das Gerät von {child}.", "« {name} » est prêt, en images : une étape à la fois, un toucher pour dire fait. Gardez-le, puis mettez-le sur l’appareil de {child}.", "«{name}» está listo, con dibujos: un paso cada vez, y un toque dice hecho. Guárdelo y póngalo en el dispositivo de {child}."),
+    ("kids.changed", "{name} has its new steps.", "«{name}» فيه الخطوات الجديدة.", "„{name}“ hat die neuen Schritte.", "« {name} » a ses nouvelles étapes.", "«{name}» tiene los pasos nuevos."),
+    ("kids.which", "Is the child called {a} or {b}?", "هل اسم الطفل {a} أم {b}؟", "Heißt das Kind {a} oder {b}?", "L’enfant s’appelle {a} ou {b} ?", "¿El niño se llama {a} o {b}?"),
+    ("kids.share.button", "put it on {child}'s device", "ضعه على جهاز {child}", "auf das Gerät von {child}", "sur l’appareil de {child}", "en el dispositivo de {child}"),
+    ("kids.ring.button", "ring at {time}", "يرن الساعة {time}", "um {time} klingeln", "sonner à {time}", "sonar a las {time}"),
+    ("kids.ring.line", "{name} rings at {time}", "{name} يرن الساعة {time}", "{name} klingelt um {time}", "{name} sonne à {time}", "{name} suena a las {time}"),
+    ("kids.rings", "It rings at {time}, on every device that has it.", "يرن الساعة {time} على كل جهاز عليه.", "Es klingelt um {time}, auf jedem Gerät, das es hat.", "Il sonne à {time}, sur chaque appareil qui l’a.", "Suena a las {time}, en cada dispositivo que lo tiene."),
+    ("kids.quiet", "It doesn't ring any more.", "لن يرن بعد الآن.", "Es klingelt nicht mehr.", "Il ne sonne plus.", "Ya no suena."),
+    ("kids.over", "All done.", "تم كل شيء.", "Alles fertig.", "Tout est fait.", "Todo hecho."),
+    ("kids.sees", "{name} sees this · {thing}", "{name} يرى هذا · {thing}", "{name} sieht das · {thing}", "{name} voit ceci · {thing}", "{name} ve esto · {thing}"),
+    # May I?
+    ("mayi.title.none", "May I?", "هل يمكنني؟", "Darf ich?", "Est-ce que je peux ?", "¿Puedo?"),
+    ("mayi.title.mine", "{name} asks", "{name} يسأل", "{name} fragt", "{name} demande", "{name} pregunta"),
+    ("mayi.title.theirs", "Ask {name}", "اسأل {name}", "{name} fragen", "Demander à {name}", "Preguntar a {name}"),
+    ("mayi.what.time", "More time", "وقت أكثر", "Mehr Zeit", "Plus de temps", "Más tiempo"),
+    ("mayi.what.video", "A video", "فيديو", "Ein Video", "Une vidéo", "Un vídeo"),
+    ("mayi.what.friend", "Visit a friend", "زيارة صديق", "Zu einem Freund", "Aller chez un ami", "Ir con un amigo"),
+    ("mayi.other", "Something else", "شيء آخر", "Etwas anderes", "Autre chose", "Otra cosa"),
+    ("mayi.ask.whom", "Ask {name}:", "اسأل {name}:", "{name} fragen:", "Demander à {name} :", "Preguntar a {name}:"),
+    ("mayi.asked", "You asked {name}:", "سألت {name}:", "Du hast {name} gefragt:", "Tu as demandé à {name} :", "Le preguntaste a {name}:"),
+    ("mayi.waiting", "{time} · waiting for the answer", "{time} · بانتظار الجواب", "{time} · wartet auf die Antwort", "{time} · en attente de la réponse", "{time} · esperando la respuesta"),
+    ("mayi.says.yes", "{name} says: yes", "{name} يقول: نعم", "{name} sagt: ja", "{name} dit : oui", "{name} dice: sí"),
+    ("mayi.says.no", "{name} says: not now", "{name} يقول: ليس الآن", "{name} sagt: jetzt nicht", "{name} dit : pas maintenant", "{name} dice: ahora no"),
+    ("mayi.says.talk", "{name} says: let's talk about it", "{name} يقول: لنتحدث عن ذلك", "{name} sagt: lass uns darüber reden", "{name} dit : parlons-en", "{name} dice: hablemos de eso"),
+    ("mayi.over.child", "No answer came in time. You can ask again, or go and ask {name}.", "لم يصل جواب في الوقت. يمكنك أن تسأل مرة أخرى، أو اذهب واسأل {name}.", "Es kam keine Antwort in der Zeit. Du kannst noch einmal fragen oder zu {name} gehen.", "Aucune réponse n’est arrivée à temps. Tu peux redemander, ou aller voir {name}.", "No llegó respuesta a tiempo. Puedes preguntar otra vez, o ir a preguntarle a {name}."),
+    ("mayi.sees", "{name} sees what you ask here, and nothing else on this device.", "{name} يرى ما تسأله هنا، ولا شيء آخر على هذا الجهاز.", "{name} sieht, was du hier fragst, und sonst nichts auf diesem Gerät.", "{name} voit ce que tu demandes ici, et rien d’autre sur cet appareil.", "{name} ve lo que preguntas aquí, y nada más de este dispositivo."),
+    ("mayi.idle", "{name} can ask you here.", "{name} يستطيع أن يسألك هنا.", "{name} kann Sie hier fragen.", "{name} peut vous demander ici.", "{name} puede preguntarle aquí."),
+    ("mayi.only", "Only your own devices can answer. Your yes is your word: Heme locks and unlocks nothing.", "أجهزتك وحدها تستطيع الجواب. نعم منك هي كلمتك: هيمي لا يقفل ولا يفتح شيئاً.", "Nur Ihre eigenen Geräte können antworten. Ihr Ja ist Ihr Wort: Heme sperrt und öffnet nichts.", "Seuls vos appareils peuvent répondre. Votre oui est votre parole : Heme ne verrouille ni ne déverrouille rien.", "Solo sus dispositivos pueden responder. Su sí es su palabra: Heme no bloquea ni desbloquea nada."),
+    ("mayi.asks", "{name} asks:", "{name} يسأل:", "{name} fragt:", "{name} demande :", "{name} pregunta:"),
+    ("mayi.said.yes", "You said: yes ({time})", "قلت: نعم ({time})", "Sie haben gesagt: ja ({time})", "Vous avez dit : oui ({time})", "Usted dijo: sí ({time})"),
+    ("mayi.said.no", "You said: not now ({time})", "قلت: ليس الآن ({time})", "Sie haben gesagt: jetzt nicht ({time})", "Vous avez dit : pas maintenant ({time})", "Usted dijo: ahora no ({time})"),
+    ("mayi.said.talk", "You said: let's talk about it ({time})", "قلت: لنتحدث عن ذلك ({time})", "Sie haben gesagt: lass uns darüber reden ({time})", "Vous avez dit : parlons-en ({time})", "Usted dijo: hablemos de eso ({time})"),
+    ("mayi.seen", "{name} has seen it.", "{name} رآه.", "{name} hat es gesehen.", "{name} l’a vu.", "{name} lo ha visto."),
+    ("mayi.unseen", "It hasn't reached {name}'s device yet.", "لم يصل إلى جهاز {name} بعد.", "Es ist noch nicht auf dem Gerät von {name}.", "Ce n’est pas encore arrivé sur l’appareil de {name}.", "Aún no ha llegado al dispositivo de {name}."),
+    ("mayi.missed", "It didn't reach {name}'s device in time, so nothing is shown there.", "لم يصل إلى جهاز {name} في الوقت، فلا يظهر هناك شيء.", "Es kam nicht rechtzeitig auf dem Gerät von {name} an, also wird dort nichts gezeigt.", "Ce n’est pas arrivé à temps sur l’appareil de {name} : rien n’y est montré.", "No llegó a tiempo al dispositivo de {name}: allí no se muestra nada."),
+    ("mayi.over.parent", "It is no longer open. An answer now would do nothing.", "لم يعد مفتوحاً. جواب الآن لن يفعل شيئاً.", "Sie ist nicht mehr offen. Eine Antwort jetzt bewirkt nichts.", "Elle n’est plus ouverte. Une réponse maintenant ne ferait rien.", "Ya no está abierta. Una respuesta ahora no haría nada."),
+    ("mayi.note.asks", "{name} asks: {what}?", "{name} يسأل: {what}؟", "{name} fragt: {what}?", "{name} demande : {what} ?", "{name} pregunta: ¿{what}?"),
+    ("mayi.sent", "Asked {name}: {what}?", "سُئل {name}: {what}؟", "{name} gefragt: {what}?", "Demandé à {name} : {what} ?", "Preguntado a {name}: ¿{what}?"),
+    ("mayi.late", "{name}'s question is no longer open, so nothing was sent.", "سؤال {name} لم يعد مفتوحاً، فلم يُرسل شيء.", "Die Frage von {name} ist nicht mehr offen, also wurde nichts gesendet.", "La question de {name} n’est plus ouverte : rien n’a été envoyé.", "La pregunta de {name} ya no está abierta: no se envió nada."),
+    ("mayi.changed", "{name} has only just asked this: {what}? Nothing was sent. Read it, then answer.", "{name} سأل هذا للتو: {what}؟ لم يُرسل شيء. اقرأه ثم أجب.", "{name} hat das gerade erst gefragt: {what}? Es wurde nichts gesendet. Lesen Sie es und antworten Sie dann.", "{name} vient tout juste de demander : {what} ? Rien n’a été envoyé. Lisez, puis répondez.", "{name} acaba de preguntar esto: ¿{what}? No se envió nada. Léalo y luego responda."),
+    ("mayi.nothing.open", "{name} has no open question.", "ليس لدى {name} سؤال مفتوح.", "{name} hat keine offene Frage.", "{name} n’a pas de question ouverte.", "{name} no tiene ninguna pregunta abierta."),
+    ("mayi.no.key", "This device can't answer: the key for answers isn't here. Answer on the device where it was made, or make it again.", "هذا الجهاز لا يستطيع الجواب: مفتاح الأجوبة ليس هنا. أجب من الجهاز الذي أُنشئ عليه، أو أنشئه من جديد.", "Dieses Gerät kann nicht antworten: der Schlüssel für Antworten ist nicht hier. Antworten Sie auf dem Gerät, auf dem es gemacht wurde, oder machen Sie es neu.", "Cet appareil ne peut pas répondre : la clé des réponses n’est pas ici. Répondez sur l’appareil où cela a été créé, ou refaites-le.", "Este dispositivo no puede responder: la clave de las respuestas no está aquí. Responda en el dispositivo donde se creó, o créelo de nuevo."),
+    ("mayi.answered.yes", "{name} sees: yes ({what}).", "{name} يرى: نعم ({what}).", "{name} sieht: ja ({what}).", "{name} voit : oui ({what}).", "{name} ve: sí ({what})."),
+    ("mayi.answered.no", "{name} sees: not now ({what}).", "{name} يرى: ليس الآن ({what}).", "{name} sieht: jetzt nicht ({what}).", "{name} voit : pas maintenant ({what}).", "{name} ve: ahora no ({what})."),
+    ("mayi.answered.talk", "{name} sees: let's talk about it ({what}).", "{name} يرى: لنتحدث عن ذلك ({what}).", "{name} sieht: lass uns darüber reden ({what}).", "{name} voit : parlons-en ({what}).", "{name} ve: hablemos de eso ({what})."),
+    ("mayi.card.title", "Let {name} ask you?", "السماح لـ{name} أن يسألك؟", "Soll {name} Sie fragen können?", "Laisser {name} vous demander ?", "¿Dejar que {name} le pregunte?"),
+    ("mayi.card.how", "{name} can ask you from their device: more time, a video, a visit to a friend, or in their own words. You answer with one press: yes, not now, or let's talk.", "{name} يستطيع أن يسألك من جهازه: وقت أكثر، فيديو، زيارة صديق، أو بكلماته. تجيب بضغطة واحدة: نعم، ليس الآن، أو لنتحدث.", "{name} kann Sie vom eigenen Gerät fragen: mehr Zeit, ein Video, zu einem Freund, oder mit eigenen Worten. Sie antworten mit einem Druck: ja, jetzt nicht, oder lass uns reden.", "{name} peut vous demander depuis son appareil : plus de temps, une vidéo, aller chez un ami, ou avec ses mots. Vous répondez d’un appui : oui, pas maintenant, ou parlons-en.", "{name} puede preguntarle desde su dispositivo: más tiempo, un vídeo, ir con un amigo, o con sus palabras. Usted responde con una pulsación: sí, ahora no, o hablemos."),
+    ("mayi.card.only", "Only your own devices can answer. Each answer belongs to one exact question, and one that comes after two hours does nothing.", "أجهزتك وحدها تستطيع الجواب. كل جواب يخص سؤالاً واحداً بعينه، وما يأتي بعد ساعتين لا يفعل شيئاً.", "Nur Ihre eigenen Geräte können antworten. Jede Antwort gehört zu genau einer Frage, und eine, die nach zwei Stunden kommt, bewirkt nichts.", "Seuls vos appareils peuvent répondre. Chaque réponse appartient à une question précise, et celle qui arrive après deux heures ne fait rien.", "Solo sus dispositivos pueden responder. Cada respuesta pertenece a una pregunta exacta, y la que llega después de dos horas no hace nada."),
+    ("mayi.card.sees", "You see what {name} asks here, and {name}'s device says so. Nothing else of that device is shown to you.", "ترى ما يسأله {name} هنا، وجهاز {name} يقول ذلك. لا يُعرض عليك شيء آخر من ذلك الجهاز.", "Sie sehen, was {name} hier fragt, und das Gerät von {name} sagt das auch. Sonst wird Ihnen nichts von diesem Gerät gezeigt.", "Vous voyez ce que {name} demande ici, et son appareil le dit. Rien d’autre de cet appareil ne vous est montré.", "Usted ve lo que {name} pregunta aquí, y su dispositivo lo dice. No se le muestra nada más de ese dispositivo."),
+    ("mayi.card.honest", "Your yes is your word. Heme can't lock or unlock an app, a video or a door on {name}'s device.", "نعم منك هي كلمتك. هيمي لا يستطيع قفل أو فتح تطبيق أو فيديو أو باب على جهاز {name}.", "Ihr Ja ist Ihr Wort. Heme kann auf dem Gerät von {name} keine App, kein Video und keine Tür sperren oder öffnen.", "Votre oui est votre parole. Heme ne peut ni verrouiller ni ouvrir une application, une vidéo ou une porte sur l’appareil de {name}.", "Su sí es su palabra. Heme no puede bloquear ni abrir una aplicación, un vídeo o una puerta en el dispositivo de {name}."),
+    ("mayi.card.tiny", "{name} may ask you, and only you answer?", "{name} يسألك وأنت وحدك تجيب؟", "{name} darf fragen, nur Sie antworten?", "{name} demande, vous seul répondez ?", "¿{name} pregunta y solo usted responde?"),
+    ("mayi.take.title", "Ask {name} here?", "اسأل {name} هنا؟", "{name} hier fragen?", "Demander à {name} ici ?", "¿Preguntar a {name} aquí?"),
+    ("mayi.take.how", "You can ask {name} here: more time, a video, a visit to a friend, or your own words. The answer comes here.", "يمكنك أن تسأل {name} هنا: وقت أكثر، فيديو، زيارة صديق، أو بكلماتك. الجواب يأتي هنا.", "Du kannst {name} hier fragen: mehr Zeit, ein Video, zu einem Freund, oder mit deinen Worten. Die Antwort kommt hierher.", "Tu peux demander à {name} ici : plus de temps, une vidéo, aller chez un ami, ou avec tes mots. La réponse arrive ici.", "Puedes preguntar a {name} aquí: más tiempo, un vídeo, ir con un amigo, o con tus palabras. La respuesta llega aquí."),
+    ("mayi.take.only", "Only {name}'s devices can answer. You can take it away whenever you like.", "أجهزة {name} وحدها تستطيع الجواب. يمكنك إزالته متى شئت.", "Nur die Geräte von {name} können antworten. Du kannst es jederzeit wegnehmen.", "Seuls les appareils de {name} peuvent répondre. Tu peux l’enlever quand tu veux.", "Solo los dispositivos de {name} pueden responder. Puedes quitarlo cuando quieras."),
+    ("mayi.confirm", "Ask {name}: “{what}”?", "أسأل {name}: «{what}»؟", "{name} fragen: „{what}“?", "Demander à {name} : « {what} » ?", "¿Preguntar a {name}: «{what}»?"),
+    ("mayi.confirm.yes", "ask {name}", "اسأل {name}", "{name} fragen", "demander à {name}", "preguntar a {name}"),
+    ("mayi.confirm.line", "ask {name} whether I may {what}", "اسأل {name} هل يمكنني {what}", "frag {name} ob ich {what} darf", "demande à {name} si je peux {what}", "pregunta a {name} si puedo {what}"),
+    # Together
+    ("doing.made", "{thing}, together with {names}. Each ticks for themselves. It shows who did it today, never who did more.", "{thing}، مع {names}. كل واحد يعلّم لنفسه. يظهر من فعلها اليوم، ولا يظهر أبداً من فعل أكثر.", "{thing}, zusammen mit {names}. Jeder hakt für sich ab. Es zeigt, wer es heute getan hat, nie, wer mehr getan hat.", "{thing}, avec {names}. Chacun coche pour soi. On voit qui l’a fait aujourd’hui, jamais qui en a fait plus.", "{thing}, con {names}. Cada uno marca lo suyo. Muestra quién lo hizo hoy, nunca quién hizo más."),
+    ("doing.made.turns", "{thing}, in turns with {names}. After whoever did it comes the next one who is here.", "{thing}، بالدور مع {names}. بعد من فعلها يأتي التالي الموجود.", "{thing}, abwechselnd mit {names}. Nach dem, der es getan hat, kommt der Nächste, der da ist.", "{thing}, à tour de rôle avec {names}. Après celui qui l’a fait vient le suivant qui est là.", "{thing}, por turnos con {names}. Después de quien lo hizo viene el siguiente que esté."),
+    ("doing.made.noname", "You are not on it yourself: Heme doesn't know your name.", "أنت لست عليه: هيمي لا يعرف اسمك.", "Sie selbst stehen nicht darauf: Heme kennt Ihren Namen nicht.", "Vous n’y êtes pas vous-même : Heme ne connaît pas votre nom.", "Usted no está: Heme no sabe cómo se llama."),
+    ("doing.share.button", "share it with {name}", "شاركه مع {name}", "mit {name} teilen", "partager avec {name}", "compartir con {name}"),
+    ("doing.which", "Which one are you?", "أيهم أنت؟", "Wer davon sind Sie?", "Lequel êtes-vous ?", "¿Cuál es usted?"),
+    ("doing.did.line", "{name} did {thing}", "{name} فعل {thing}", "{name} hat {thing} gemacht", "{name} a fait {thing}", "{name} hizo {thing}"),
+    ("doing.ill.line", "{name} is ill", "{name} مريض", "{name} ist krank", "{name} est malade", "{name} está enfermo"),
+    ("doing.back.line", "{name} is back", "{name} عاد", "{name} ist wieder da", "{name} est de retour", "{name} ha vuelto"),
+    ("doing.did", "{thing}: {name} did it today.", "{thing}: {name} فعلها اليوم.", "{thing}: {name} hat es heute getan.", "{thing} : {name} l’a fait aujourd’hui.", "{thing}: {name} lo hizo hoy."),
+    ("doing.next", "Next: {name}.", "التالي: {name}.", "Als Nächstes: {name}.", "Ensuite : {name}.", "Después: {name}."),
+    ("doing.has", "{thing}: {name} has it today.", "{thing}: اليوم دور {name}.", "{thing}: heute ist {name} dran.", "{thing} : aujourd’hui c’est {name}.", "{thing}: hoy le toca a {name}."),
+    ("doing.nobody", "{thing}: nobody is here today.", "{thing}: لا أحد موجود اليوم.", "{thing}: heute ist niemand da.", "{thing} : personne n’est là aujourd’hui.", "{thing}: hoy no hay nadie."),
+    ("doing.away", "{name} is away until {day}. The others go on, and nothing is counted.", "{name} غائب حتى {day}. الآخرون يكملون، ولا يُحسب شيء.", "{name} ist bis {day} weg. Die anderen machen weiter, und nichts wird gezählt.", "{name} est absent jusqu’à {day}. Les autres continuent, et rien n’est compté.", "{name} está fuera hasta {day}. Los demás siguen, y no se cuenta nada."),
+    ("doing.ill", "{name} rests today. The others go on, and nothing is counted. Get well soon.", "{name} يرتاح اليوم. الآخرون يكملون، ولا يُحسب شيء. بالشفاء.", "{name} ruht sich heute aus. Die anderen machen weiter, und nichts wird gezählt. Gute Besserung.", "{name} se repose aujourd’hui. Les autres continuent, et rien n’est compté. Bon rétablissement.", "{name} descansa hoy. Los demás siguen, y no se cuenta nada. Que se mejore."),
+    ("doing.back", "{name} is back.", "{name} عاد.", "{name} ist wieder da.", "{name} est de retour.", "{name} ha vuelto."),
+    ("doing.today", "today", "اليوم", "heute", "aujourd’hui", "hoy"),
+]
+
+FAMILY_LABELS = [
+    ("My routine", "روتيني", "Meine Routine", "Ma routine", "Mi rutina"),
+    ("Another step: Teeth", "خطوة أخرى: الأسنان", "Noch ein Schritt: Zähne", "Une autre étape : Dents", "Otro paso: Dientes"),
+    ("ready", "جاهز", "fertig", "prêt", "listo"),
+    ("No steps yet", "لا خطوات بعد", "Noch keine Schritte", "Pas encore d’étapes", "Aún no hay pasos"),
+    ("You did every step", "فعلت كل الخطوات", "Du hast jeden Schritt gemacht", "Tu as fait chaque étape", "Hiciste todos los pasos"),
+    ("once more", "مرة أخرى", "noch einmal", "encore une fois", "otra vez"),
+    ("read to me", "اقرأ لي", "vorlesen", "lis-moi", "léemelo"),
+    ("Together", "معاً", "Zusammen", "Ensemble", "Juntos"),
+    ("Who takes part?", "من يشارك؟", "Wer macht mit?", "Qui participe ?", "¿Quién participa?"),
+    ("{now_did[0].who} did it today", "{now_did[0].who} فعلها اليوم", "{now_did[0].who} hat es heute getan", "{now_did[0].who} l’a fait aujourd’hui", "{now_did[0].who} lo hizo hoy"),
+    ("Next: {people[up].name}", "التالي: {people[up].name}", "Als Nächstes: {people[up].name}", "Ensuite : {people[up].name}", "Después: {people[up].name}"),
+    ("Today", "اليوم", "Heute", "Aujourd’hui", "Hoy"),
+    ("Nobody is here today", "لا أحد موجود اليوم", "Heute ist niemand da", "Personne n’est là aujourd’hui", "Hoy no hay nadie"),
+    ("not today", "ليس اليوم", "heute nicht", "pas aujourd’hui", "hoy no"),
+    ("says {x.by}", "يقول {x.by}", "sagt {x.by}", "dit {x.by}", "dice {x.by}"),
+    ("Done on {week} of the last 7 days", "تم في {week} من آخر 7 أيام", "An {week} der letzten 7 Tage getan", "Fait {week} des 7 derniers jours", "Hecho {week} de los últimos 7 días"),
+    ("{p.name} is away until {names[(today.weekday + p.away - now_day) % 7]}", "{p.name} غائب حتى {names[(today.weekday + p.away - now_day) % 7]}", "{p.name} ist bis {names[(today.weekday + p.away - now_day) % 7]} weg", "{p.name} est absent jusqu’à {names[(today.weekday + p.away - now_day) % 7]}", "{p.name} está fuera hasta el {names[(today.weekday + p.away - now_day) % 7]}"),
+    ("{p.name} is away", "{p.name} غائب", "{p.name} ist weg", "{p.name} est absent", "{p.name} está fuera"),
+    ("{p.name} is not here today", "{p.name} ليس هنا اليوم", "{p.name} ist heute nicht da", "{p.name} n’est pas là aujourd’hui", "{p.name} no está hoy"),
+    ("away today", "غائب اليوم", "heute weg", "absent aujourd’hui", "fuera hoy"),
+    ("each for themselves", "كل واحد لنفسه", "jeder für sich", "chacun pour soi", "cada uno lo suyo"),
+    ("in turns", "بالدور", "abwechselnd", "à tour de rôle", "por turnos"),
+    ("I take part", "أنا أشارك", "ich mache mit", "je participe", "yo participo"),
+    ("let's talk", "لنتحدث", "lass uns reden", "parlons-en", "hablemos"),
+    ("take it back", "اسحبه", "zurücknehmen", "retirer", "retirar"),
+    ("ask something else", "اسأل شيئاً آخر", "etwas anderes fragen", "demander autre chose", "preguntar otra cosa"),
+]
+
+
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS:
+    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

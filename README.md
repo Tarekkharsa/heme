@@ -37,6 +37,10 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **Letting family see that the tablets are ticked.** "Sara may see that I took my tablets", said once and allowed with a press, shows Sara "Tablets 8:00:
   ticked at 8:12", and only that. Only the person it is about can start it, and stopping it takes one press and tells nobody. Not ticked is never
   shown as not taken, nor silence as either. Not a medical device. [How](docs/CARE.md)
+- **A family.** "Lina's evening: pyjamas, teeth, story, light off at 8" makes a child's routine as pictures, one step at a time, on a tablet, an old
+  phone or a watch, and the child sees that a parent sees it too. "Lina may ask me" lets her ask for more time or a video, and only the parent's own
+  devices can answer. "Cook in turns with Sam and Noor" says whose turn it is and who did it, without points, streaks or a ranking, and shifts when
+  somebody is ill. A yes is the parent's word: Heme locks no app. [How](docs/FAMILY.md)
 - **Your home, by words.** "Turn off the light in the kitchen", "is the front door locked", "all lights off", from any device you allowed, through
   your own Home Assistant and the computer with the companion. Locks and doors always ask with a card in your hand. [How](docs/HOME.md)
 - **One device lends to another.** A browser without a model uses your computer's. A phone without the net borrows it.

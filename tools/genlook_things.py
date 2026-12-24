@@ -193,8 +193,31 @@ def plate(side):
     edge = at(ring(0.50, 0.045), 0, 0, 0.10); fork = both(rod((-0.76, 0.0, 0), (-0.76, 0.62, 0), 0.045, 0.06), rod((-0.88, -0.12, 0), (-0.64, -0.12, 0), 0.05), *[rod((x, -0.55, 0), (x, -0.12, 0), 0.032) for x in (-0.88, -0.76, -0.64)], rod((-0.76, -0.12, 0), (-0.76, 0.05, 0), 0.06))
     knife = both(rod((0.76, 0.05, 0), (0.76, 0.62, 0), 0.05, 0.06), flat([(0.70, 0.08), (0.70, -0.58), (0.80, -0.50), (0.86, -0.25), (0.84, 0.08)], 0.04, 0.02)); return scene([(k(both(dish, edge, fork, knife)), 0, {"spec": 0.5})], side)
 
+# A child's day (catalogue/kids-routine.cell): what is cleaned, put on, packed and slept in.
+def brush(side):
+    k = lambda f: tilt(f, 0.10, -0.20, 0.78); handle = both(rod((0.06, 0.96, 0), (0.06, -0.10, 0), 0.17, 0.14), at(box(0.20, 0.40, 0.10, 0.08), 0.06, -0.56, 0))
+    hairs = at(box(0.17, 0.36, 0.09, 0.04), -0.30, -0.56, 0); tufts = lambda q, i: (i == 1) & (np.abs(((q @ k(hairs).m)[..., 1] * 7.0) % 1 - 0.5) > 0.38)
+    return scene([(k(handle), 0, {"spec": 0.8, "glow": 0.12}), (k(hairs), 1, {"rough": 1.0, "spec": 0.3, "glow": 0.12})], side, None, tufts)
+def shirt(side):
+    pts = [(-0.20, -0.66), (0.0, -0.50), (0.20, -0.66), (0.52, -0.56), (0.90, -0.16), (0.66, 0.08), (0.46, -0.08), (0.46, 0.74), (-0.46, 0.74), (-0.46, -0.08), (-0.66, 0.08), (-0.90, -0.16), (-0.52, -0.56)]
+    neck = at(ring(0.21, 0.045, 0.62), 0, -0.63, 0.06); return scene([(tilt(flat(pts, 0.10, 0.05), 0.08, -0.22), 1, {"rough": 1.0, "spec": 0.25, "gloss": 10}), (tilt(only(neck, below(-0.62)), 0.08, -0.22), 0, {})], side)
+def shoe(side):
+    k = lambda f: tilt(f, 0.22, -0.50); sole = at(box(0.80, 0.085, 0.28, 0.07), 0.02, 0.52, 0)
+    upper = flat([(-0.74, 0.44), (-0.76, -0.22), (-0.34, -0.34), (-0.22, -0.06), (0.34, 0.08), (0.74, 0.22), (0.80, 0.44)], 0.24, 0.10)
+    laces = both(*[rod((x, y, 0.27), (x + 0.10, y + 0.16, 0.27), 0.035) for x, y in ((-0.14, -0.12), (0.04, -0.07), (0.22, -0.02))])
+    return scene([(k(upper), 1, {"spec": 0.5}), (k(both(sole, laces)), 0, {"spec": 0.4})], side)
+def bag(side):
+    k = lambda f: tilt(f, 0.16, -0.48); body = at(box(0.50, 0.56, 0.30, 0.20), 0, 0.16, 0); pocket = at(box(0.34, 0.22, 0.10, 0.09), 0, 0.42, 0.30)
+    handle = only(at(ring(0.17, 0.05), 0, -0.42, 0), above(-0.40)); straps = both(rod((-0.52, -0.20, -0.20), (-0.60, 0.62, -0.20), 0.06), rod((0.52, -0.20, -0.20), (0.60, 0.62, -0.20), 0.06))
+    return scene([(k(body), 1, {"rough": 0.95, "spec": 0.3}), (k(both(pocket, handle, straps)), 0, {"spec": 0.4})], side)
+def bed(side):
+    k = lambda f: tilt(f, 0.30, -0.50); frame = both(at(box(0.84, 0.10, 0.44, 0.05), 0, 0.36, 0), at(box(0.07, 0.36, 0.46, 0.05), -0.86, 0.10, 0), at(box(0.06, 0.22, 0.46, 0.05), 0.86, 0.26, 0),
+        *[rod((x, 0.42, z), (x, 0.76, z), 0.055) for x in (-0.82, 0.82) for z in (-0.36, 0.36)])
+    pillow_ = at(box(0.21, 0.10, 0.34, 0.09), -0.52, 0.15, 0); cover = at(box(0.50, 0.13, 0.47, 0.10), 0.30, 0.18, 0)
+    return scene([(k(frame), 0, {"rough": 1.0, "spec": 0.3}), (k(pillow_), 0, {"glow": 0.30, "spec": 0.2}), (k(cover), 1, {"rough": 1.0, "spec": 0.25})], side)
+
 def pictures(side):
     """Name: what makes its one or two layers."""
     out = {f"die{n}": (lambda n=n: die(n, side)) for n in range(1, 7)}; out |= {f"mood{n}": (lambda n=n: face(n, side)) for n in range(1, 6)}
-    for f in (cup, glass, basket, hourglass, heart, bell, coin, globe, book, flame, note, target, star, gift, pill, plate): out[f.__name__] = lambda f=f: f(side)
+    for f in (cup, glass, basket, hourglass, heart, bell, coin, globe, book, flame, note, target, star, gift, pill, plate, brush, shirt, shoe, bag, bed): out[f.__name__] = lambda f=f: f(side)
     return out

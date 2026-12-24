@@ -1,0 +1,149 @@
+/// "May I?": a child asks (more time, a video, a visit to a friend), a parent answers on their own device, and the
+/// child sees the answer. It is one shared thing (share.blood) of its own kind. Whoever answers holds a key that
+/// never leaves their own circle, and signs each answer over the exact question; the other half of the key stands
+/// in the widget's text, which each side agreed to on a card. So a device that only has the link can ask, and can't
+/// answer: not the child's, and no third one. A yes is the parent's word and locks or unlocks nothing: docs/FAMILY.md.
+namespace heme
+
+pub const MAYI_KIND: str = "heme ask 1"
+/// How long a question is open, in seconds. An answer that comes later does nothing.
+pub const MAYI_OPEN: u64 = 7200
+const MAYI_KEEP: u64 = 4
+/// The signing keys, one file for each thing: in the circle of whoever answers, never in the shared room.
+pub const MAYI_KEYS: str = "asks/"
+/// The questions that are ready to press. Their words are each viewer's own; anything else is the asker's words.
+const MAYI_READY: str = "time|video|friend"
+
+/// `what` is "=time" for a ready question, else the words as they were asked. `at` is seconds since 1970 by the asker's clock.
+pub struct MayQ { id: str, what: str, at: u64 }
+/// `says` is yes, no or talk. `sig` is the signature of whoever answers, as hex.
+pub struct MayA { id: str, says: str, at: u64, sig: str }
+pub struct MayState { asks: Vec<MayQ>, got: Vec<MayQ>, answers: Vec<MayA> }
+
+/// The widget a "May I?" is. The kernel draws it for whoever looks (mayi_desk.blood); `show` is what any other
+/// kernel shows. `key` is the public half of the answerer's key.
+pub fn mayi_source(show: str, key: str) -> str {
+    let s = "widget may-i\nabout A child asks and a parent answers. Only the parent's own devices can answer\nsize 40 14\nlet kind = \"$MAYI_KIND\"\n"
+    s.push("# An answer counts when it is signed with the secret half of this key, which stays on the devices of whoever answers.\nlet key = \"$key\"\n")
+    s.push("# Written by whoever asks: each question (id, what, at), the newest last, and the answers they have seen (id, at).\nkeep asks = []\nkeep got = []\n")
+    s.push("# Written by whoever answers: (id, says, at, sig).\nkeep answers = []\n\nshow\n")
+    s.push(if show == "" { "  for a in asks\n    text a.what\n" } else { show.clone() })
+    s.push("\non ask(a)\n  asks = slice(asks + [a], -$MAYI_KEEP)\n\non unask(id)\n  asks = [a for a in asks if a.id != id]\n")
+    s.push("\non answer(a)\n  answers = slice([x for x in answers if x.id != a.id] + [a], -$MAYI_KEEP)\n\non seen(g)\n  got = slice([x for x in got if x.id != g.id] + [g], -$MAYI_KEEP)\n")
+    s.push("\non wish(w)\n  tell \"ask wish {w}\"\n\non other\n  tell \"ask wish {typed}\"\n\non reply(s)\n  tell \"ask reply {s}\"\n\non back\n  tell \"ask back\"\n")
+    s
+}
+
+pub fn mayi_is(src: str) -> bool { src.starts_with("widget ") && src.contains("let kind = \"$MAYI_KIND\"") }
+
+/// The public key in a "May I?" widget's text, or none when it isn't one.
+pub fn mayi_key_of(src: str) -> Option<[u8; 32]> {
+    for l in src.split("\n") {
+        if !l.starts_with("let key = \"") || l.len() != 11 + 64 + 1 { continue }
+        let raw = std.enc.hex_decode_vec(l[11..75]) ?? []
+        if raw.len() != 32 { return .None }
+        let out: [u8; 32] = [0u8; 32]
+        for i in 0u64..32 { out[i] = raw[i] }
+        return .Some(out)
+    }
+    .None
+}
+
+fn mayi_q(v: WVal) -> Option<MayQ> {
+    let .Rec(_) = v else { return .None }
+    let id = letters_text(v, "id", 16)
+    let what = letters_clean(letters_text(v, "what", 80).replace("\n", " "), 80)
+    let at = letters_whole(v, "at", 0)
+    if !letters_id_ok(id) || at == 0 || at > 6_000_000_000 { return .None }
+    .Some(MayQ { id, what, at })
+}
+
+fn mayi_a(v: WVal) -> Option<MayA> {
+    let .Rec(_) = v else { return .None }
+    let id = letters_text(v, "id", 16)
+    let says = letters_text(v, "says", 8)
+    let at = letters_whole(v, "at", 0)
+    let sig = letters_text(v, "sig", 128)
+    if !letters_id_ok(id) || !(says is "yes" | "no" | "talk") || at == 0 || at > 6_000_000_000 || sig.len() != 128 { return .None }
+    .Some(MayA { id, says, at, sig })
+}
+
+/// Reads the state. It came from outside: what is damaged is left out, never guessed at.
+pub fn mayi_read(state: str) -> MayState {
+    let out = MayState { asks: [], got: [], answers: [] }
+    if state == "" || state.len() > SHARE_STATE { return out }
+    let got = try w_json(state, 20000)
+    let .Ok(v) = got else { return out }
+    let .Rec(ps) = v else { return out }
+    for p in ps {
+        let .List(xs) = p.value else { continue }
+        for x in xs {
+            if p.name == "asks" && out.asks.len() < 8 { if mayi_q(x) is .Some(q) { if q.what != "" { out.asks.push(q) } } }
+            if p.name == "got" && out.got.len() < 8 { if mayi_q(x) is .Some(q) { out.got.push(q) } }
+            if p.name == "answers" && out.answers.len() < 8 { if mayi_a(x) is .Some(a) { out.answers.push(a) } }
+        }
+    }
+    out
+}
+
+/// What an answer is signed over: this thing, the question's id, its exact words and its moment, the answer and its
+/// moment. So a yes can't be put under another question, nor under the same one asked again later.
+pub fn mayi_statement(share: str, q: MayQ, says: str, at: u64) -> Vec<u8> { std.bytes.of_str("$MAYI_KIND\n$share\n${q.id}\n${q.at}\n${q.what}\n$says\n$at") }
+
+/// Signs an answer with the secret half of the key.
+pub fn mayi_sign(secret: [u8; 32], share: str, q: MayQ, says: str, at: u64) -> MayA {
+    let said = mayi_statement(share, q, says, at)
+    MayA { id: q.id.clone(), says: says.clone(), at, sig: hex(std.crypto.ed25519_sign_bytes(secret, said.view_of()), 64) }
+}
+
+/// Whether an answer is the answerer's own, for exactly this question.
+pub fn mayi_true(key: [u8; 32], share: str, q: MayQ, a: MayA) -> bool {
+    if a.id != q.id { return false }
+    let sig = std.enc.hex_decode_vec(a.sig) ?? []
+    if sig.len() != 64 { return false }
+    let said = mayi_statement(share, q, a.says, a.at)
+    std.crypto.ed25519_verify_bytes(key, said.view_of(), sig.view_of()) == .Valid
+}
+
+/// Where a "May I?" stands for whoever looks.
+pub enum MayNow {
+    /// Nothing is asked.
+    Idle
+    /// The newest question waits for its answer.
+    Open
+    /// It has its answer, signed by whoever answers.
+    Answered
+    /// Its time is over: an answer now, or one that comes now, does nothing.
+    Over
+}
+
+/// The question that counts, which is the newest, where it stands, and its answer when it has a true one. `now` is
+/// the looker's clock in seconds. `asker`: on that side an answer counts from the moment it was first seen there
+/// (`got`), so that one seen in time stays, and one that comes after the time is over never shows.
+pub fn mayi_now(st: MayState, key: [u8; 32], share: str, now: u64, asker: bool) -> (MayNow, MayQ, MayA) {
+    let none_q = MayQ { id: "", what: "", at: 0 }
+    let none_a = MayA { id: "", says: "", at: 0, sig: "" }
+    if st.asks.len() == 0 { return (.Idle, none_q, none_a) }
+    let q = st.asks[st.asks.len() - 1].clone()
+    let late = now > q.at + MAYI_OPEN
+    for a in st.answers {
+        if !mayi_true(key, share, q, a) { continue }
+        if asker {
+            let seen = false
+            for g in st.got { if g.id == q.id { seen = true } }
+            if !seen && late { return (.Over, q, none_a) }
+        }
+        return (.Answered, q, a.clone())
+    }
+    (if late { .Over } else { .Open }, q, none_a)
+}
+
+/// A question or an answer as the widget keeps it.
+pub fn mayi_q_value(q: MayQ) -> WVal { .Rec([WPair { name: "id", value: .Text(q.id.clone()) }, WPair { name: "what", value: .Text(q.what.clone()) }, WPair { name: "at", value: .Num(q.at.to_i64() * W_ONE) }]) }
+
+pub fn mayi_a_value(a: MayA) -> WVal { .Rec([WPair { name: "id", value: .Text(a.id.clone()) }, WPair { name: "says", value: .Text(a.says.clone()) }, WPair { name: "at", value: .Num(a.at.to_i64() * W_ONE) }, WPair { name: "sig", value: .Text(a.sig.clone()) }]) }
+
+/// Whether `what` is one of the ready questions, as its key: "=time" is "time".
+pub fn mayi_ready(what: str) -> str {
+    if what.starts_with("=") && in_list(MAYI_READY.replace("|", " "), what[1..what.len()]) { what[1..what.len()].clone() } else { "" }
+}
