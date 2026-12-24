@@ -1,0 +1,375 @@
+/// A third review of the circle's keys, after the step was bound to a device's own days and the digits were given
+/// minutes to live (docs/KEYS.md). Each test says what must hold, so it fails today and passes once what it shows
+/// is closed. Helpers are those of the tests before it.
+namespace heme
+
+/// The head of a frame that says it comes from `dev` at `step`. Nothing in it opens: a hub can make these up.
+fn third_head(dev: u64, step: u32, turn: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(LINK_FORMAT2)
+    b.push_u64_le(dev)
+    b.push_bytes(evil_key("head $turn")[..16])
+    b.push_u64_le(1)
+    b.push_u32_le(step)
+    for i in 0u64..4 { b.push_bytes(evil_key("filler $turn $i")) }
+    b.into_vec()
+}
+
+/// Whether a recorded frame holds `words` for somebody who has a secret of the circle and steps it on `most` times.
+fn third_finds(group: [u8; 32], id: [u8; 32], tape: [Vec<u8>], words: str, most: u64) -> bool {
+    for f in tape {
+        if f.len() <= LINK_HEAD2 + LINK_TAG + 64 || f[0] != LINK_FORMAT2 { continue }
+        let g = group
+        for _ in 0..most {
+            let key = keys_send_key(g, id, std.bytes.load_u64_le(f, 1), f[9..25])
+            if keys_open(key, std.bytes.load_u64_le(f, 25), f) is .Some(body) { if has(body, words) { return true } }
+            g = keys_step_on(g)
+        }
+    }
+    false
+}
+
+/// As `Net.carry`, through a hub that passes nothing between the devices `a` and `b`.
+fn Net.carry_cut(mut n: Net, i: u64, a: u64, b: u64) {
+    while n.nodes[i].link.has_out() {
+        let .Some(f) = n.nodes[i].link.next_out() else { return }
+        if n.nodes[i].room.len() == 0 {
+            n.nodes[i].room = f.clone()
+            continue
+        }
+        n.tape.push(f.clone())
+        for j in 0..n.nodes.len() {
+            if j == i || !n.nodes[j].wire || n.nodes[j].room.len() == 0 { continue }
+            if i == a && j == b || i == b && j == a { continue }
+            n.nodes[j].box.push(f.clone())
+        }
+    }
+}
+
+/// As `Net.run`, through that hub: each of the two thinks the other is off, and both hear everybody else.
+fn Net.run_cut(mut n: Net, ms: u64, a: u64, b: u64) {
+    let end = n.now + ms
+    while n.now < end {
+        n.now += 250
+        n.wall += 250
+        for i in 0..n.nodes.len() {
+            if n.nodes[i].wire && n.nodes[i].room.len() > 0 { n.carry_cut(i, a, b) }
+            let up = n.nodes[i].wire && n.nodes[i].link.dial() != ""
+            if up != n.nodes[i].room.len() > 0 {
+                n.nodes[i].room = []
+                n.nodes[i].box = []
+                n.nodes[i].link.set_up(up, n.now)
+            }
+            n.nodes[i].link.tick(mut n.nodes[i].store, n.now, n.clock(i))
+            if !n.shut { n.nodes[i].link.yes_to_all() }
+            n.carry_cut(i, a, b)
+        }
+        for _ in 0u64..60 {
+            let quiet = true
+            for i in 0..n.nodes.len() {
+                let box = std.mem.replace(mut n.nodes[i].box, [])
+                for f in box {
+                    quiet = false
+                    n.nodes[i].link.receive(f, mut n.nodes[i].store, n.now, n.clock(i))
+                }
+                n.carry_cut(i, a, b)
+            }
+            if quiet { break }
+        }
+    }
+}
+
+// 1. Honest devices, right clocks, and they stop talking: a step at every start.
+//
+// A device now takes one step of its own "in a day of running", but when it last did is not saved: after a
+// start it counts from the day its step stands for. A device whose circle was off for weeks (the one device of a
+// circle that is opened now and then) has that many days in hand, and takes one step at every start. A device
+// that was added today has two. So the desk is opened three times in an afternoon, as an app on a phone or a
+// page in a browser is, and the phone can't follow the third step: the two can't read each other, files stop,
+// and both ask "bring your devices together?". A yes on the phone holds for two more starts of the desk.
+test "keys third: a desk that was off for six weeks and is opened three times in an afternoon stays with the phone added today" {
+    let n = net(121)
+    n.add("desk")
+    n.write(0, "notes/p", "zebra")
+    n.run(2000)
+    // Six weeks in which the desk was off. It is the only device, so nobody took a step.
+    n.wall += 42 * KEYS_STEP_EVERY
+    n.quit(0)
+    n.run(4000)
+    n.add("phone")
+    n.run(8000)
+    assert !n.nodes[1].link.waiting() && n.text(1, "notes/p") == "zebra"
+    for _ in 0u64..3 {
+        n.quit(0)
+        n.run(60_000)
+    }
+    n.write(0, "notes/q", "from the desk")
+    n.write(1, "notes/r", "from the phone")
+    n.run(60_000)
+    // Fails today: the desk is one step ahead of what the phone's days allow.
+    assert n.nodes[0].link.keys.step == n.nodes[1].link.keys.step
+    assert n.text(1, "notes/q") == "from the desk" && n.text(0, "notes/r") == "from the phone"
+    assert n.nodes[0].link.apart().kind == 0 && n.nodes[1].link.apart().kind == 0
+}
+
+// 2. The same rule keeps an old secret alive on a device that is on.
+//
+// Before, a device took a step for every day it had been off as soon as it started, so what it held opened
+// nothing older than a day. Now it takes one. A tablet that lay in a drawer for a month and is switched on where
+// no other device is on (a train, a holiday) holds the secret of a month ago, less one day, for as long as it
+// meets nobody. docs/KEYS.md still says "at most 24 hours back while any device is on and has a clock".
+test "keys third: a tablet back after a month and on for an hour by itself holds nothing that opens what was said three weeks ago" {
+    let n = trio(122)
+    n.run(4000)
+    // The tablet is switched off: what it saved is all there is of it for a month.
+    n.wire(2, false)
+    n.run(2000)
+    let off = n.nodes[2].link.save()
+    let files = n.nodes[2].store.save().into_vec()
+    let from_ = n.tape.len()
+    for day in 0u64..30 {
+        n.wall += KEYS_STEP_EVERY
+        if day == 9 { n.write(0, "notes/diary", "what nobody should read later") }
+        n.run(2000)
+    }
+    assert n.nodes[0].link.keys.step == 30 && n.text(1, "notes/diary") == "what nobody should read later"
+    let tape = n.tape[from_..].to_vec()
+    let id = n.nodes[2].link.keys.list.id
+    // The others are off. The tablet is switched on and used for an hour, and then it is taken.
+    n.wire(0, false)
+    n.wire(1, false)
+    n.restore(2, off, files)
+    n.wire(2, true)
+    n.run(3_600_000)
+    let taken = n.nodes[2].link.keys.group
+    // Fails today: it is at step 1 of 30, and its secret opens the frames of twenty days ago.
+    assert !third_finds(taken, id, tape, "what nobody should read later", 40)
+}
+
+// 3. A device gone bad and two yeses: the phone holds a secret of the bad one's making, for good.
+//
+// "Bring your devices together?" lets a device of the list move this one on by 60,000 steps (checked), and back
+// by more than 60,000 on its word alone. docs/KEYS.md names the second for a changed save. It needs no changed
+// save: the first yes makes the distance the second one needs. The tablet, gone bad, waits until the phone is the
+// only other device on (the heads it sends say "far ahead", and a device that is alone is asked). Yes: the phone
+// is 60,000 on. It is asked again, as it would be: yes, and the tablet answers with a step below and a secret
+// it made up. After that no honest answer fits the phone's secret, forward or back, so no later yes mends it,
+// and the tablet may be long gone. What the phone seals from then on, whoever was given that secret reads.
+test "keys third: a device gone bad and two yeses on the phone leave it no secret that the bad one made up" {
+    let n = trio(123)
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    n.wall += KEYS_STEP_EVERY
+    n.run(8000)
+    let step = n.nodes[1].link.keys.step
+    assert step == 1 && n.nodes[0].link.keys.step == 1
+    let real = n.nodes[1].link.keys.list.clone_of()
+    let g = n.nodes[1].link.keys.group
+    let tablet = n.nodes[2].link.dev
+    // The desk is off, as on most evenings, and the tablet no longer speaks as a Heme does.
+    n.wire(0, false)
+    n.wire(2, false)
+    n.run(45_000)
+    for t in 0u64..12 {
+        n.nodes[1].link.receive(third_head(tablet, step + 50_000, t), mut n.nodes[1].store, n.now, n.wall)
+        n.run(2000)
+    }
+    assert n.nodes[1].link.apart().kind == 1
+    n.nodes[1].link.mend()
+    n.nodes[1].link.keys_ask()
+    n.bad_welcome(2, 1, far_on(g, 60_000), step + 60_000, real.clone_of(), 0)
+    assert n.nodes[1].link.keys.step == step + 60_000
+    // The phone and the others can't read each other, as its person was told they would be able to. It asks again.
+    for t in 0u64..12 {
+        n.nodes[1].link.receive(third_head(tablet, step, 100 + t), mut n.nodes[1].store, n.now, n.wall)
+        n.run(2000)
+    }
+    assert n.nodes[1].link.apart().kind == 1
+    n.nodes[1].link.mend()
+    n.nodes[1].link.keys_ask()
+    n.bad_welcome(2, 1, evil_key("made up"), step - 1, real.clone_of(), 1)
+    // Fails today: the phone took it.
+    assert !std.bytes.eq(n.nodes[1].link.keys.group, evil_key("made up"))
+    // And with the desk back, a yes wherever one is asked for brings the two together.
+    n.wire(0, true)
+    n.write(0, "notes/q", "from the desk")
+    for _ in 0u64..3 {
+        n.run(45_000)
+        n.nodes[1].link.mend()
+        n.nodes[0].link.mend()
+    }
+    n.run(20_000)
+    assert n.text(1, "notes/q") == "from the desk"
+}
+
+// 4. A hub makes the waiting phone show other digits every few seconds, so each number is many tries.
+//
+// docs/KEYS.md counts each number a device inside gives as one try at the digits the phone shows. But a number
+// lives three minutes, and in that time the phone shows as many different digits as it can be made to: it starts
+// over whenever it is given a second number for its promise. A hub that keeps two devices inside from hearing
+// each other gets that for nothing, since both answer every promise. (A member gone bad signs such numbers
+// itself, with the door's key.) So the tries are the numbers given to the stranger times the digits the phone
+// showed meanwhile, not their sum: with four devices inside about six times what is written, with 31 about thirty.
+test "keys third: a hub that keeps two devices inside apart can't make the waiting phone show more than three digits in three minutes" {
+    let n = net(124)
+    n.add("desk")
+    n.run(1000)
+    n.add("tablet")
+    n.run(8000)
+    assert !n.nodes[1].link.waiting() && n.nodes[0].link.keys.list.count() == 2
+    n.shut = true
+    n.run_cut(45_000, 0, 1)
+    n.add("phone")
+    let seen: Vec<str> = []
+    for _ in 0u64..720 {
+        n.run_cut(250, 0, 1)
+        let digits = n.nodes[2].link.digits()
+        let known = digits == ""
+        for d in seen { if d == digits { known = true } }
+        if !known { seen.push(digits) }
+    }
+    // Fails today: a dozen and more.
+    assert seen.len() <= 3
+}
+
+// 5. The question that moves a device back hands a stolen device a secret it had forgotten.
+//
+// The tablet is taken while it is at today's step: by docs/KEYS.md it opens nothing from before. The phone was
+// off for ten days and comes back (it holds the step of nine days ago, see 2). The hub keeps the tablet's hellos
+// from the phone, so the phone doesn't follow. The tablet sees a device behind it and is alone, so it asks
+// "bring your devices together?", and whoever holds it says yes: the phone hands it the secret of nine days ago.
+// The same works without the question for somebody who writes the ask by hand and says "I am behind".
+test "keys third: a tablet taken today is not handed the secret of last week by a phone that was off" {
+    let n = trio(125)
+    n.run(4000)
+    n.wire(1, false)
+    n.run(2000)
+    let off = n.nodes[1].link.save()
+    let files = n.nodes[1].store.save().into_vec()
+    let from_ = n.tape.len()
+    for day in 0u64..10 {
+        n.wall += KEYS_STEP_EVERY
+        if day == 4 { n.write(0, "notes/diary", "what nobody should read later") }
+        n.run(2000)
+    }
+    assert n.nodes[2].link.keys.step == 10 && n.text(2, "notes/diary") == "what nobody should read later"
+    let tape = n.tape[from_..].to_vec()
+    let id = n.nodes[2].link.keys.list.id
+    // What the tablet holds when it is taken opens none of it.
+    assert !third_finds(n.nodes[2].link.keys.group, id, tape, "what nobody should read later", 40)
+    // The desk is off. The phone is switched on, and the hub passes nothing between it and the tablet but what follows.
+    n.wire(0, false)
+    n.restore(1, off, files)
+    n.wire(1, true)
+    n.run_cut(45_000, 1, 2)
+    let phone = n.nodes[1].link.dev
+    let at = n.nodes[1].link.keys.step
+    assert at < 10
+    for t in 0u64..12 {
+        n.nodes[2].link.receive(third_head(phone, at, t), mut n.nodes[2].store, n.now, n.wall)
+        n.run_cut(2000, 1, 2)
+    }
+    assert n.nodes[2].link.apart().kind == 1
+    n.nodes[2].link.mend()
+    n.nodes[2].link.keys_ask()
+    for f in n.nodes[2].link.raw.clone() { if f[0] == LINK_DOOR { n.nodes[1].link.receive(f, mut n.nodes[1].store, n.now, n.wall) } }
+    for f in n.nodes[1].link.raw.clone() { if f[0] == LINK_DOOR { n.nodes[2].link.receive(f, mut n.nodes[2].store, n.now, n.wall) } }
+    // Fails today: the tablet is at the phone's step, and reads the diary.
+    assert !third_finds(n.nodes[2].link.keys.group, id, tape, "what nobody should read later", 40)
+}
+
+// 6. Two devices that are apart each ask, and a yes on both at once makes them change places.
+//
+// Each is alone, so each shows the question, and a person with both in front of them answers both. Each then
+// asks the other and each answers with where it is: the one ahead goes back, the one behind goes on.
+test "keys third: a yes on both of two devices that are apart brings them to one step" {
+    let n = net(126)
+    n.add("desk")
+    n.add("phone")
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    n.nodes[1].link.keys.group = far_on(n.nodes[1].link.keys.group, 5)
+    n.nodes[1].link.keys.step = 5
+    n.quit(1)
+    n.run(45_000)
+    assert n.nodes[0].link.apart().kind == 1 && n.nodes[1].link.apart().kind == 1
+    n.nodes[0].link.mend()
+    n.nodes[1].link.mend()
+    n.run(12_000)
+    // Fails today: the desk is at 5 and the phone at 0.
+    assert n.nodes[0].link.keys.step == n.nodes[1].link.keys.step
+}
+
+// 7. What a device inside counts at its door is forgotten when it starts again.
+//
+// The dozen numbers, the count that leads to "somebody keeps knocking" and the slow giving after it are kept
+// nowhere. A device inside that is an app on a phone starts many times a day, and each start is a new dozen and
+// a count from nothing: here one start every quarter of an hour, six hours, a stranger who knocks all the time.
+test "keys third: a device inside that starts again every quarter of an hour gives a stranger no more numbers than one that stays on, or says so" {
+    let n = net(127)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    let secret = n.nodes[0].link.secret
+    let given: u64 = 0
+    let told = false
+    for t in 0u64..2160 {
+        if t % 90 == 89 { n.quit(0) }
+        n.nodes[0].link.receive(door_knock(secret, evil_key("starts $t"), t), mut n.nodes[0].store, n.now, n.wall)
+        given += door_numbers(n.nodes[0].link.raw)
+        n.run(10_000)
+        if n.far_news(0).0 { told = true }
+    }
+    // A device that stays on gives 32 and then about five an hour: some 60 in six hours, and it says so after 32.
+    // Fails today: several hundred, and nobody is told.
+    assert given <= 70 || told
+}
+
+// 8. Somebody with the invitation who keeps knocking keeps the person's own phone out for as long as they like.
+//
+// docs/KEYS.md says a device of yours "then waits up to a quarter of an hour". That is when the next number is
+// due, but the one who knocks all the time is there first for that one too, every time. Here four knocks a
+// second (a real one sends hundreds) and a phone that asks every four seconds, as it does.
+test "keys third: while somebody keeps knocking, the person's own phone is given a number within an hour" {
+    let n = net(128)
+    n.shut = true
+    n.add("desk")
+    n.run(1250)
+    let secret = n.nodes[0].link.secret
+    let turn: u64 = 0
+    for _ in 0u64..14_400 {
+        n.nodes[0].link.receive(door_knock(secret, evil_key("flood $turn"), turn), mut n.nodes[0].store, n.now, n.wall)
+        n.nodes[0].link.raw = []
+        turn += 1
+        n.run(250)
+    }
+    n.add("phone")
+    let got = false
+    for _ in 0u64..14_400 {
+        n.nodes[0].link.receive(door_knock(secret, evil_key("flood $turn"), turn), mut n.nodes[0].store, n.now, n.wall)
+        turn += 1
+        n.run(250)
+        if n.nodes[1].link.digits() != "" { got = true }
+    }
+    // Fails today: not once in the hour.
+    assert got
+}
+
+// 9. Two devices of the family that are left waiting at the door look like somebody who keeps knocking.
+//
+// A device that waits asks once an hour, and the count at the door goes down by one an hour: one such device is
+// in balance, two are one more every hour.
+test "keys third: two devices left waiting at the door for two days are not called knocking" {
+    let n = net(129)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    n.add("old tablet")
+    n.add("tv")
+    let told = false
+    for _ in 0u64..48 {
+        n.run(3_600_000)
+        if n.far_news(0).0 { told = true }
+    }
+    assert !told
+}
