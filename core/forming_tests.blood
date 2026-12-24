@@ -19,7 +19,8 @@ fn fo_type(mut d: Desk, s: str) {
 /// Makes and keeps.
 fn fo_keep(mut d: Desk, wish: str) {
     fo_type(mut d, "$wish\r")
-    fo_type(mut d, "y")
+    // What asks for nothing is kept already.
+    if d.glass.draft is .Some(_) { fo_type(mut d, "y") }
     assert d.glass.draft is .None
 }
 
@@ -64,8 +65,7 @@ test "forming: without its day a countdown asks for it, and Enter makes nothing 
     d.key(ENTER, 0)
     assert d.glass.draft is .None && d.glass.line == "how long until school starts on "
     fo_type(mut d, "1 september\r")
-    let .Some(m) = d.glass.draft else { assert false; return }
-    assert m.live.source.contains("month = 9") && m.live.source.contains("School")
+    assert d.glass.live.len() == 1 && d.glass.live[0].source.contains("month = 9") && d.glass.live[0].source.contains("School")
 }
 
 test "forming: Enter makes what is shown, also what was only half typed" {
@@ -73,8 +73,7 @@ test "forming: Enter makes what is shown, also what was only half typed" {
     fo_type(mut d, "a timer for 25 mi")
     assert d.goes_on() == ("nutes", true)
     d.key(ENTER, 0)
-    let .Some(m) = d.glass.draft else { assert false; return }
-    assert m.live.source.contains("length = 1500")
+    assert d.glass.live.len() == 1 && d.glass.live[0].source.contains("length = 1500")
 }
 
 test "forming: a change stands beside what is kept, and is said in words" {
@@ -101,12 +100,20 @@ test "forming: a clock moves to another city, and a reminder that waits is not c
     let d = fo_desk()
     fo_keep(mut d, "a clock")
     fo_type(mut d, "make it in Tokyo\r")
-    let .Some(m) = d.glass.draft else { assert false; return }
-    assert m.live.name == "clock" && m.live.source.contains("Time in Tokyo")
+    // A clock asks for nothing in Tokyo either: it is changed, and undo brings back what it was.
+    assert d.glass.draft is .None && d.glass.live.len() == 1 && d.source_of("clock").contains("Time in Tokyo")
+    assert d.glass.answer.any({ l => l.text.contains("It is changed") })
+    // A reminder that is still as it was made takes the other hour, and says so: there is one, at nine.
     let e = fo_desk()
     fo_keep(mut e, "remind me to call home at 8")
     fo_type(mut e, "make it at 9\r")
-    assert e.glass.draft is .None && e.glass.answer.len() == 1 && e.glass.answer[0].text.contains("set already")
+    assert e.glass.draft is .None && e.glass.live.len() == 1 && e.glass.live[0].source.contains("time: 540") && e.glass.answer.any({ l => l.text.contains("9:00") })
+    // One that holds something of its own by now is not changed: it says how to set another.
+    let state = e.glass.live[0].w.state().replace("Call home", "Call home and Grandma")
+    e.store.write(e.time(), "you", "state/reminder", state)
+    e.sync()
+    fo_type(mut e, "make it at 10\r")
+    assert e.glass.draft is .None && e.glass.answer.len() == 1 && e.glass.answer[0].text.contains("set already") && e.glass.live[0].source.contains("time: 540")
 }
 
 fn glass_screen(d: Desk) -> str {

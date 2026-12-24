@@ -37,9 +37,9 @@
 </style>
 </head>
 <body>
-<div id="screen"><canvas id="c" aria-hidden="true"></canvas><div id="words" role="region" aria-label="Heme's screen"></div><div id="say" role="status" aria-live="polite"></div><textarea id="type" aria-label="Type to Heme" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<div id="screen"><canvas id="c" aria-hidden="true"></canvas><div id="words" role="region" aria-label="Heme"></div><div id="say" role="status" aria-live="polite"></div><textarea id="type" aria-label="Type to Heme" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
 <div id="notice" role="alert" hidden><span id="why"></span><button id="here" type="button">Use it here</button><button id="over" type="button" hidden>Start over here</button></div></div>
-<div id="keys" role="toolbar" aria-label="Keys"></div>
+<div id="keys" role="toolbar"></div>
 <script>
 /* The browser body: keys, time and messages go in, pixels and requests come out. The kernel can't
    reach the page. */
@@ -60,6 +60,7 @@ const bytes = s => new TextEncoder().encode(s), wall = () => BigInt(Date.now() -
    kernel than runs is kept ready: after a crash the next one starts at once. */
 let mod = null, spare = null;
 const another = () => WebAssembly.instantiate(mod, {}).then(i => { spare = i; });
+const fresh = () => { const i = spare ?? new WebAssembly.Instance(mod, {}); spare = null; another().catch(() => {}); return i.exports; };
 const made = WebAssembly.compile(unb64(WASM)).then(m => { mod = m; return another(); });
 const served = /^https?:$/.test(location.protocol), secure = location.protocol === 'https:';
 let e, h, skew, zone, cell, letters = 0, cols, rows, px = 0, pxn = 0, buf, last = 0, running = false, crashes = [];
@@ -197,7 +198,7 @@ const costly = () => { const c = navigator.connection; return !!c && (c.saveData
 function born(crashed) {
   hang(); target = ''; dialDue = true; dropNet(); listen(false); hush(); quiet(); held = null; talking = false;
   skew = Date.now() - performance.now(); zone = new Date().getTimezoneOffset();
-  e = (spare ?? new WebAssembly.Instance(mod, {})).exports; spare = null; another().catch(() => {}); if (tape) e = taped(e); e.__wasm_call_ctors?.(); px = 0;
+  e = fresh(); if (tape) e = taped(e); e.__wasm_call_ctors?.(); px = 0;
   pass(bytes('browser'), (p, n) => { h = e.heme_boot(cols, rows, wall(), (window.heme.model ? 1 : 0) | 2 | (canHear ? 32 : 0) | (canPlay ? 64 : 0) | (canLock ? 128 : 0) | 2048 | 8192 | (PHONE ? 16384 : 0) | (canShare ? 65536 : 0) | (canCopy ? 131072 : 0) | (costly() ? 4194304 : 0) | (canPrint ? 8388608 : 0) | (canMedia ? 16777216 : 0) | (canMedia && PHONE ? 33554432 : 0) | speechPowers(), p, n); });
   pass(crypto.getRandomValues(new Uint8Array(32)), (p, n) => e.heme_seed(h, p, n));
   e.heme_zone(h, 1440 - new Date().getTimezoneOffset());
@@ -880,12 +881,31 @@ function rouse() {
 document.addEventListener('visibilitychange', () => { asked = 0; rouse(); });
 /* What a screen reader finds: real buttons, boxes to tick and headings, one for each thing the kernel lists. */
 const TAGS = { head: 'h2', button: 'button', on: 'button', off: 'button', field: 'button' };
-let telling = 0, byKeys = false, heard = [], focused = null, things = [];
+let telling = 0, byKeys = false, heard = [], focused = null, things = [], edit = null, names = ['Write here', 'Type to Heme'];
+/* The page to write on is a real field to a screen reader: the field that takes the typing holds its text with its
+   line ends and its caret, and lies where the page is, so it is read by the line, the word and the letter. */
+function paper(ed) {
+  if (composing) return;
+  const was = edit; edit = ed;
+  const label = ed ? ed.name : names[1]; if (typing.getAttribute('aria-label') !== label) typing.setAttribute('aria-label', label);
+  if (!ed) { if (was) { typing.value = ''; typing.style.cssText = ''; } return; }
+  if (typing.value !== ed.text) typing.value = ed.text;
+  const a = Math.min(ed.caret, ed.other), b = Math.max(ed.caret, ed.other);
+  if (typing.selectionStart !== a || typing.selectionEnd !== b) typing.setSelectionRange(a, b, ed.caret < ed.other ? 'backward' : 'forward');
+  const w = canvas.clientWidth / cols, tall = canvas.clientHeight / rows, [x, y, c, r] = ed.at, place = `left:${x * w}px;top:${y * tall}px;width:${c * w}px;height:${r * tall}px;bottom:auto;pointer-events:none`;
+  if (ed.place !== place && was?.place !== place) typing.style.cssText = place;
+  ed.place = place;
+}
 function tell() {
   telling = 0; if (document.hidden || !running || !e.heme_parts) return;
   let list = ''; guard(() => { list = said(e.heme_parts(h, buf, CAP)); }, true);
-  const now = [], parts = []; let focus = '';
-  for (const l of list.split('\n')) { const f = l.split('\t'); if (f[0] === 'said') now.push(f[1]); else if (f[0] === 'focus') focus = f[1]; else if (f.length === 3) parts.push({ what: f[0], at: f[1].split(' ').map(Number), text: f[2] }); }
+  const now = [], parts = []; let focus = '', ed = null;
+  for (const l of list.split('\n')) {
+    const f = l.split('\t'); if (f[0] === 'said') now.push(f[1]); else if (f[0] === 'focus') focus = f[1]; else if (f.length === 3) parts.push({ what: f[0], at: f[1].split(' ').map(Number), text: f[2] });
+    /* Lines without a tab: the text of a page to write on, and what this page calls its own fields. */
+    else { const u = l.split('\x1f'); if (u[0] === 'edit' && u.length === 6) ed = { at: u[1].split(' ').map(Number), caret: +u[2], other: +u[3], name: u[4], text: u[5].replace(/\x1e/g, '\n') }; else if (u[0] === 'names' && u.length >= 3) { names = [u[1], u[2]]; const full = $('full'); if (full && u[3] && full.textContent !== u[3]) full.textContent = u[3]; } }
+  }
+  paper(ed);
   const same = s => s.replace(/\d+/g, '0'), had = new Set(heard.map(same)), fresh = now.filter(s => !had.has(same(s)));
   heard = now;
   /* Where the keys go matters to who uses them. */
@@ -895,9 +915,10 @@ function tell() {
   const w = canvas.clientWidth / cols, tall = canvas.clientHeight / rows, old = things; things = [];
   /* A thing that is still there stays the same element, or the reader would lose its place. */
   for (const p of parts) {
+    if (ed && p.what === 'field' && p.at.join() === ed.at.join()) continue; /* the field that takes the typing stands for it */
     const tag = TAGS[p.what] ?? 'p', key = tag + same(p.text), i = old.findIndex(o => o.key === key), t = i >= 0 ? old.splice(i, 1)[0] : { key, el: document.createElement(tag) }, el = t.el;
     if (el.textContent !== p.text) el.textContent = p.text;
-    if (tag === 'button') { el.type = 'button'; el.tabIndex = -1; if (p.what === 'on' || p.what === 'off') { el.setAttribute('role', 'checkbox'); el.setAttribute('aria-checked', p.what === 'on'); } else if (p.what === 'field') el.setAttribute('aria-label', 'Write here: ' + p.text); }
+    if (tag === 'button') { el.type = 'button'; el.tabIndex = -1; if (p.what === 'on' || p.what === 'off') { el.setAttribute('role', 'checkbox'); el.setAttribute('aria-checked', p.what === 'on'); } else if (p.what === 'field') el.setAttribute('aria-label', names[0] + ': ' + p.text); }
     const [x, y, c, r] = p.at, place = `left:${x * w}px;top:${y * tall}px;width:${c * w}px;height:${r * tall}px`;
     if (t.place !== place) { t.place = place; el.style.cssText = place; }
     t.p = p; things.push(t);
@@ -915,7 +936,7 @@ $('words').addEventListener('click', ev => {
 /* Set heme.model to an async function from prompt to reply, then reload the kernel with heme.reboot(). */
 /* The screen as words: for people who hear it instead, and for tests. */
 const words = () => { let s = ''; if (running && e.heme_text) guard(() => { s = said(e.heme_text(h, buf, CAP)); }, true); return s; };
-window.heme = { model: null, restarts: 0, sheets: 0, media: async id => { const g = canMedia && await mediaGet(id).catch(() => null); return g ? b64(g.bytes) : null; }, tune: () => ({ at: tuneAt, paused: !tune || tune.paused, time: tune?.currentTime ?? 0, volume: tune?.volume ?? 0, list: tunes.length }), kept: async () => { const b = await opened(shelf?.getItem('heme') || ''); let t = ''; for (let i = 0; b && i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return b ? t : null; }, leave: at => { location.href = at; }, key, text: words, log: on => { logged = !!on; soon(); }, record, reboot: () => { if (running) guard(() => born(false)); }, selftest: () => { const x = new WebAssembly.Instance(mod, {}).exports; x.__wasm_call_ctors?.(); return BigInt.asUintN(64, x.heme_selftest()).toString(16); } };
+window.heme = { model: null, restarts: 0, sheets: 0, media: async id => { const g = canMedia && await mediaGet(id).catch(() => null); return g ? b64(g.bytes) : null; }, tune: () => ({ at: tuneAt, paused: !tune || tune.paused, time: tune?.currentTime ?? 0, volume: tune?.volume ?? 0, list: tunes.length }), kept: async () => { const b = await opened(shelf?.getItem('heme') || ''); let t = ''; for (let i = 0; b && i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return b ? t : null; }, leave: at => { location.href = at; }, key, text: words, log: on => { logged = !!on; soon(); }, record, reboot: () => { if (running) guard(() => born(false)); }, selftest: () => { const x = fresh(); x.__wasm_call_ctors?.(); return BigInt.asUintN(64, x.heme_selftest()).toString(16); } };
 
 addEventListener('pointerdown', () => { byKeys = false; });
 addEventListener('keydown', ev => {
@@ -934,6 +955,8 @@ addEventListener('keydown', ev => {
   ev.preventDefault();
   if (code === TALK) { if (ev.repeat || talking) return; talking = true; }
   key(code, mods); copied(); soon();
+  /* A screen reader reads what is at the caret right after the key, so the field has it by then. */
+  if (edit) tell();
 });
 /* The page to write on copies to the system's clipboard: Ctrl C as the browser's own copy, its button and
    Ctrl X right after they were pressed, which is when a browser allows it. */
@@ -967,7 +990,7 @@ const type = s => { for (const c of s) key(c === '\n' ? 13 : typed(c.codePointAt
    keyboards), the text changes until the person accepts it. Until then it stands in the page's own
    field, which is seen only then, and the kernel gets the finished text once. */
 let composing = false;
-typing.addEventListener('compositionstart', () => { composing = true; typing.value = ''; typing.classList.add('open'); });
+typing.addEventListener('compositionstart', () => { composing = true; typing.value = ''; typing.style.cssText = ''; if (edit) edit.place = ''; typing.classList.add('open'); });
 typing.addEventListener('compositionend', ev => {
   composing = false; typing.value = ''; typing.classList.remove('open');
   type(ev.data ?? ''); soon();
@@ -979,7 +1002,7 @@ typing.addEventListener('beforeinput', ev => {
   else if (ev.data) type(ev.data);
   if (ev.cancelable) ev.preventDefault();
 });
-typing.addEventListener('input', () => { if (!composing) typing.value = ''; });
+typing.addEventListener('input', () => { if (!composing) { typing.value = ''; const ed = edit; edit = null; paper(ed); } });
 /* A press on the screen or on a button of the page comes after the word that was being made. */
 const finish = () => { if (composing) { typing.blur(); typing.focus({ preventScroll: true }); } };
 

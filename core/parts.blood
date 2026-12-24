@@ -44,12 +44,12 @@ fn Art.part(a: Art) -> u64 {
 }
 
 /// The words of a picture that has none in its cells.
-fn Art.says(a: Art) -> str {
+fn Art.says(a: Art, tongue: str) -> str {
     match a.kind {
         .Part | .Stamp | .Big => a.text.clone()
-        .Dial => { let p = "${part_hundred(a.a)} percent"; if a.text == "" { p } else { "${a.text}, $p" } }
-        .Bar => "${part_hundred(a.a)} percent"
-        .Face => "A clock."
+        .Dial => { let p = moving_say(tongue, "parts.percent").replace("{n}", "${part_hundred(a.a)}"); if a.text == "" { p } else { "${a.text}, $p" } }
+        .Bar => moving_say(tongue, "parts.percent").replace("{n}", "${part_hundred(a.a)}")
+        .Face => moving_say(tongue, "parts.clock")
         .Curve => {
             if a.nums.len() == 0 { return "" }
             let lo = a.nums[0]
@@ -58,7 +58,7 @@ fn Art.says(a: Art) -> str {
                 lo = std.num.min(lo, n)
                 hi = std.num.max(hi, n)
             }
-            "A line from ${part_number(a.nums[0])} to ${part_number(a.nums[a.nums.len() - 1])}, lowest ${part_number(lo)}, highest ${part_number(hi)}."
+            moving_say(tongue, "parts.curve").replace("{a}", part_number(a.nums[0])).replace("{b}", part_number(a.nums[a.nums.len() - 1])).replace("{lo}", part_number(lo)).replace("{hi}", part_number(hi))
         }
         _ => ""
     }
@@ -142,7 +142,10 @@ fn Grid.words_in(g: Grid, x0: u64, x1: u64, y: u64) -> str {
 }
 
 /// Everything that can be read on a picture, in the order it is read: from the top, and one box after the other.
-fn parts_of(g: Grid) -> Vec<Part> {
+fn parts_of(g: Grid) -> Vec<Part> { parts_in(g, "en") }
+
+/// The same, with what a picture says for itself ("A clock.", "40 percent") in the person's language.
+fn parts_in(g: Grid, tongue: str) -> Vec<Part> {
     let size = g.w * g.h
     if size == 0 { return [] }
     // Which box each cell is in, and which piece of art speaks for it.
@@ -187,7 +190,7 @@ fn parts_of(g: Grid) -> Vec<Part> {
         if b.w == 0 { continue }
         let a = g.art[k]
         let r = Rect { x: b.x, y: b.y, w: b.w - b.x, h: b.h - b.y }
-        let text = a.says()
+        let text = a.says(tongue)
         if text == "" {
             for y in r.y..r.y + r.h {
                 let s = g.words_in(r.x, r.x + r.w, y)
@@ -267,7 +270,8 @@ fn Desk.said_now(d: Desk) -> Vec<str> {
     if d.over == .Card {
         if d.card is .Some(c) {
             let all = [l.text.clone() for l in d.card_part().0]
-            let (yes, no) = c.words()
+            // The letters are keys. Somebody who answers with a finger hears what the two buttons say.
+            let (yes, no) = d.card_words(c)
             out.push("${c.title}. ${std.text.join(all, " ")} $yes, $no?")
         }
     }
@@ -276,13 +280,13 @@ fn Desk.said_now(d: Desk) -> Vec<str> {
     if answer != "" { out.push(answer.clone()) }
     if d.far.voice.answer != "" && d.far.voice.answer != answer { out.push(d.far.voice.answer.clone()) }
     if d.errand_shown() is .Some(e) { for k in 0..e.steps.len() { if k + 1 == e.steps.len() { out.push(e.steps[k].text.clone()) } } }
-    if d.glass.making is .Some(_) { out.push("Making it.") }
+    if d.glass.making is .Some(_) { out.push(d.word("parts.making")) }
     if d.glass.draft is .Some(m) {
         let rights = std.text.join([l.text.clone() for l in d.draft_rows(200)], " ")
-        out.push("${d.shown_name(m.live.name)} is ready. $rights Keep it, change it or drop it?")
+        out.push("${d.word_with("parts.ready", "name", d.shown_name(m.live.name))} $rights ${d.word("parts.ready.ask")}")
     }
     let next = [n.say.clone() for n in d.glass.next_up.all]
-    if next.len() > 0 && answer != "" { out.push("You can press: ${std.text.join(next, ", ")}.") }
+    if next.len() > 0 && answer != "" { out.push(d.word_with("parts.press", "all", std.text.join(next, ", "))) }
     out
 }
 
@@ -298,13 +302,16 @@ fn Desk.focus_now(d: Desk, g: Grid) -> str {
         let what = a.a.to_u64()
         if what == PART_HEAD { out = move text }
         else {
-            let more = match what { 1 => ", button", 2 => ", not done", 3 => ", done", 4 => ", write here", _ => "" }
+            let more = d.part_kind(what)
             out = if out == "" { "$text$more" } else { "$out: $text$more" }
         }
     }
-    // Nothing else has them, so they write at the bottom.
-    if out == "" && d.space == 0 && d.over == .None && d.glass.line == "" { "Say what you want, write here" } else { out }
+    // Nothing else has them, so they write at the bottom, or in the field that listens.
+    if out == "" && d.space == 0 && d.over == .None && d.glass.line == "" { d.types_into() } else { out }
 }
+
+/// What kind of part it is, as it is said after its words: ", button", ", done".
+fn Desk.part_kind(d: Desk, what: u64) -> str { match what { 1 => d.word("parts.button"), 2 => d.word("parts.todo"), 3 => d.word("parts.done"), 4 => d.word("parts.field"), _ => "" } }
 
 // Heme's own voice, for a system without a screen reader
 
@@ -338,9 +345,9 @@ fn Desk.reads_hears(mut d: Desk, line: str) -> bool {
         return true
     }
     let out = ""
-    for p in parts_of(if d.round { d.face } else { d.grid }) {
+    for p in parts_in(if d.round { d.face } else { d.grid }, d.settle_tongue()) {
         if out.len() > 1500 { break }
-        let more = match p.what { 1 => ", button", 2 => ", not done", 3 => ", done", 4 => ", write here", _ => "" }
+        let more = d.part_kind(p.what)
         if p.r.y > 0 { out.push("${part_line(p.text)}$more. ") }
     }
     d.far_speaks(out)
@@ -356,6 +363,9 @@ pub fn Desk.parts_text(d: Desk) -> str {
     let out = ""
     for s in d.said_now() { let l = part_line(s); if l != "" { out.push("said\t$l\n") } }
     out.push("focus\t${part_line(d.focus_now(g))}\n")
-    for p in parts_of(g) { out.push("${part_word(p.what)}\t${p.r.x} ${p.r.y} ${p.r.w} ${p.r.h}\t${part_line(p.text)}\n") }
+    for p in parts_in(g, d.settle_tongue()) { out.push("${part_word(p.what)}\t${p.r.x} ${p.r.y} ${p.r.w} ${p.r.h}\t${part_line(p.text)}\n") }
+    // Two lines without a tab, which a body that doesn't know them passes over (core/paper_parts.blood).
+    out.push(d.parts_names())
+    out.push(d.paper_edit())
     out
 }

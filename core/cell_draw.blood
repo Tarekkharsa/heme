@@ -28,6 +28,9 @@ pub struct WView {
     controls: Vec<WControl>, fields: Vec<WField>, focus: u64
     /// The person went to the control in focus. Until then it is one that takes nothing away.
     chosen: bool
+    /// The field in focus was pressed, by a finger or with Enter: only then letters are for it, and it shows a caret.
+    /// What is typed at any other time is a sentence for Heme.
+    writes: bool
     scroll: u64, tall: u64
     /// Set when the focus moved: the next picture scrolls to it.
     snap: bool
@@ -45,7 +48,7 @@ pub struct WView {
 
 pub fn WView.new() -> WView {
     WView {
-        at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0, chosen: false
+        at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0, chosen: false, writes: false
         scroll: 0, tall: 0, snap: true, bare: false, secs: 0, zone: 0, stage: PLAIN_STAGE, slim: false, titled: false, wide: false
     }
 }
@@ -814,6 +817,8 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             }
         }
         .Input => {
+            // The caret and the bright edge say that letters go here now.
+            let live = live && v.writes
             // Under a finger it is as tall as the prompt, with an edge.
             let bg = if h == 3 { t.panel } else { mix(t.line, t.panel, 8) }
             if h == 3 && w > 2 {
@@ -1091,6 +1096,8 @@ fn w_draw(mut w: Widget, mut g: Grid, r: Rect, t: Theme, on: bool, e: Env, files
     w.view.at = own
     w.view.theme = t
     w.view.on = on
+    // A field listens only while its widget has the keys.
+    if !on { w.view.writes = false }
     let c = w_arrange(mut w, e, files, plugins)
     g.fill(own, 32, t.fg, t.panel)
     let side = w.view.side()
@@ -1137,6 +1144,7 @@ fn w_tap(mut w: Widget, x: u64, y: u64, e: Env, files: Vec<File>, plugins: Vec<W
         w.view.chosen = !w.view.takes_away(i)
         w.view.focus = i
         w.view.snap = true
+        w.view.writes = input
         if input {
             let f = w.view.field(name)
             let seen = w.view.fields[f].seen(less(w.view.controls[i].w, 3))
@@ -1164,17 +1172,20 @@ fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Wid
     let i = std.num.min(w.view.focus, n - 1)
     let typed_ = typed_char(code)
     let letter = typed_ != 0 && w_clean(typed_)
-    if letter && w.view.controls[i].does != .Input && code != ' ' {
-        // Letters look for a text field by themselves.
-        let k: u64 = 0
-        while k < n && w.view.controls[k].does != .Input { k += 1 }
-        if k == n { return false }
-        w.view.focus = k
-        w.view.chosen = true
-        w.view.snap = true
-        i = k
+    let field = w.view.controls[i].does == .Input
+    // Letters never look for a field by themselves: a sentence typed after a tick would become an item.
+    if letter && code != ' ' && !(field && w.view.writes) { return false }
+    if field && !w.view.writes {
+        // Enter on a field is a press on it. Nothing else of it is touched by keys until then.
+        if code == ENTER {
+            w.view.writes = true
+            w.view.chosen = true
+            w.view.snap = true
+            return true
+        }
+        if code is BACK | DELETE | HOME | END || code == ' ' { return false }
     }
-    if w.view.controls[i].does == .Input {
+    if field && w.view.writes {
         let name = w.view.controls[i].name.clone()
         let f = w.view.field(name)
         let caret = std.num.min(w.view.fields[f].caret, w.view.fields[f].chars.len())
@@ -1241,8 +1252,18 @@ fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Wid
     w.view.focus = to
     w.view.chosen = true
     w.view.snap = true
+    w.view.writes = false
     true
 }
+
+/// Whether a field of this widget takes what is typed now, and whether nothing stands in it.
+pub fn Widget.writes(w: Widget) -> bool { w.view.writes && w.view.focus < w.view.controls.len() && w.view.controls[w.view.focus].does == .Input }
+pub fn Widget.writes_nothing(w: Widget) -> bool {
+    if !w.writes() { return true }
+    for f in w.view.fields { if f.name == w.view.controls[w.view.focus].name { return f.chars.len() == 0 } }
+    true
+}
+pub fn Widget.writes_no_more(mut w: Widget) { w.view.writes = false }
 
 /// True for the "×" of a line.
 fn WView.takes_away(v: WView, i: u64) -> bool { v.controls[i].away }

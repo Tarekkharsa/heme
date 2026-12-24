@@ -1707,6 +1707,85 @@ BROWSER_LABELS = [
     ("This browser did not allow printing.", "لم يسمح هذا المتصفح بالطباعة.", "Dieser Browser hat das Drucken nicht erlaubt.", "Ce navigateur n’a pas permis l’impression.", "Este navegador no permitió imprimir."),
 ]
 
+# Nothing typed is lost (core/listens.blood, core/ring.blood, core/tongue_sure.blood, core/past.blood, core/parts.blood)
+WEEK = [
+    ("share.give.plain", "Give this to {who} and to nobody else: it opens on their device.", "أعطِ هذا إلى {who} ولا أحد غيره: يُفتح على جهازه.", "Geben Sie das {who} und niemandem sonst: Es wird auf dem Gerät dort geöffnet.", "Donnez ceci à {who} et à personne d’autre : à ouvrir sur son appareil.", "Dé esto a {who} y a nadie más: se abre en su dispositivo."),
+    # the prompt while a thing's own field takes the letters
+    ("prompt.field", "Writing in {name}. Press here to talk to Heme", "الكتابة في {name}. اضغط هنا للتحدث مع Heme", "Sie schreiben in {name}. Hier drücken, um mit Heme zu sprechen", "Vous écrivez dans {name}. Appuyez ici pour parler à Heme", "Escribe en {name}. Pulse aquí para hablar con Heme"),
+    ("prompt.field.short", "Writing in {name}", "الكتابة في {name}", "Sie schreiben in {name}", "Vous écrivez dans {name}", "Escribe en {name}"),
+    ("prompt.field.least", "Press to talk", "اضغط للتحدث", "Zum Sprechen drücken", "Appuyez pour parler", "Pulse para hablar"),
+    # a reminder card and what is typed while it stands there
+    ("ring.said.quiet", "It is quiet now. The reminder stays until you say done or later.", "هدأ الآن. يبقى التذكير حتى تقول: تم، أو: لاحقاً.", "Jetzt ist es still. Die Erinnerung bleibt, bis Sie erledigt oder später sagen.", "C’est silencieux maintenant. Le rappel reste jusqu’à ce que vous disiez fait ou plus tard.", "Ahora está en silencio. El recordatorio se queda hasta que diga hecho o más tarde."),
+    # the ideas of the first screen that a new person asks for: a reminder, an appointment, a call
+    ("idea.remind", "remind me to take my tablets at 8", "ذكرني أن آخذ الدواء الساعة 8", "erinnere mich um 8 an meine Tabletten", "rappelle-moi de prendre mes comprimés à 8h", "recuérdame tomar mis pastillas a las 8"),
+    ("idea.remind.short", "remind me", "ذكرني", "erinnere mich", "rappelle-moi", "recuérdame"),
+    ("idea.meet.short", "dentist Friday at 10", "طبيب الجمعة الساعة 10", "Arzt Freitag um 10", "médecin vendredi 10h", "cita viernes a las 10"),
+    ("idea.meet", "dentist on Friday at 10", "طبيب الأسنان الجمعة الساعة 10", "Zahnarzt am Freitag um 10", "dentiste vendredi à 10 h", "dentista el viernes a las 10"),
+    ("idea.call", "call Mum", "اتصل بأمي", "Mama anrufen", "appelle maman", "llama a mamá"),
+    # what a screen reader is told (core/parts.blood)
+    ("parts.button", ", button", "، زر", ", Schaltfläche", ", bouton", ", botón"),
+    ("parts.todo", ", not done", "، لم يتم", ", nicht erledigt", ", pas fait", ", sin hacer"),
+    ("parts.done", ", done", "، تم", ", erledigt", ", fait", ", hecho"),
+    ("parts.field", ", write here", "، اكتب هنا", ", hier schreiben", ", écrivez ici", ", escriba aquí"),
+    ("parts.field.name", "Write here", "اكتب هنا", "Hier schreiben", "Écrivez ici", "Escriba aquí"),
+    ("parts.prompt", "Say what you want, write here", "قل ما تريد، اكتب هنا", "Sagen Sie, was Sie möchten, hier schreiben", "Dites ce que vous voulez, écrivez ici", "Diga lo que quiere, escriba aquí"),
+    ("parts.making", "Making it.", "جارٍ صنعه.", "Es wird gemacht.", "Je le prépare.", "Lo estoy haciendo."),
+    ("parts.ready", "{name} is ready.", "{name} جاهز.", "{name} ist fertig.", "{name} est prêt.", "{name} está listo."),
+    ("parts.ready.ask", "Keep it, change it or drop it?", "هل تحتفظ به، أم تغيّره، أم تتركه؟", "Behalten, ändern oder verwerfen?", "Le garder, le modifier ou l’abandonner ?", "¿Guardarlo, cambiarlo o descartarlo?"),
+    ("parts.press", "You can press: {all}.", "يمكنك الضغط على: {all}.", "Sie können drücken: {all}.", "Vous pouvez appuyer sur : {all}.", "Puede pulsar: {all}."),
+    ("parts.percent", "{n} percent", "{n} بالمئة", "{n} Prozent", "{n} pour cent", "{n} por ciento"),
+    ("parts.clock", "A clock.", "ساعة.", "Eine Uhr.", "Une horloge.", "Un reloj."),
+    ("parts.curve", "A line from {a} to {b}, lowest {lo}, highest {hi}.", "خط من {a} إلى {b}، الأدنى {lo}، الأعلى {hi}.", "Eine Linie von {a} bis {b}, am niedrigsten {lo}, am höchsten {hi}.", "Une ligne de {a} à {b}, minimum {lo}, maximum {hi}.", "Una línea de {a} a {b}, mínimo {lo}, máximo {hi}."),
+    ("kept.at.once", "It is kept. “Undo” takes it away again.", "تم حفظه. «تراجع» يزيله مرة أخرى.", "Es ist behalten. „Rückgängig“ nimmt es wieder weg.", "C’est gardé. « Annuler » l’enlève de nouveau.", "Está guardado. «Deshacer» lo quita otra vez."),
+    ("kept.at.once.named", "{name} is kept. “Undo” takes it away again.", "تم حفظ {name}. «تراجع» يزيله مرة أخرى.", "{name} ist behalten. „Rückgängig“ nimmt es wieder weg.", "{name} est gardé. « Annuler » l’enlève de nouveau.", "{name} está guardado. «Deshacer» lo quita otra vez."),
+    ("changed.at.once", "It is changed. “Undo” brings back what it was.", "تم تغييره. «تراجع» يعيده كما كان.", "Es ist geändert. „Rückgängig“ bringt zurück, was es war.", "C’est changé. « Annuler » le remet comme avant.", "Está cambiado. «Deshacer» lo deja como estaba."),
+    # undo says what it took back, and the past is told in words (core/past.blood)
+    ("past.you", "You", "أنت", "Sie", "Vous", "Usted"),
+    ("past.you.on", "You, on {name},", "أنت، على {name}،", "Sie, auf {name},", "Vous, sur {name},", "Usted, en {name},"),
+    ("past.other", "Somebody you share with", "شخص تشارك معه", "Jemand, mit dem Sie teilen,", "Quelqu’un avec qui vous partagez", "Alguien con quien comparte"),
+    ("past.it", "It", "ذلك", "Das", "Cela", "Eso"),
+    ("past.made", "{who} made {name}", "{who}: صُنع {name}", "{who}: {name} gemacht", "{who} : {name} créé", "{who}: se hizo {name}"),
+    ("past.removed", "{who} deleted {name}", "{who}: حُذف {name}", "{who}: {name} gelöscht", "{who} : {name} supprimé", "{who}: se borró {name}"),
+    ("past.added", "{who} put “{what}” on {name}", "{who}: أُضيف «{what}» إلى {name}", "{who}: „{what}“ kam auf {name}", "{who} : « {what} » ajouté à {name}", "{who}: «{what}» se añadió a {name}"),
+    ("past.took", "{who} took “{what}” off {name}", "{who}: أُزيل «{what}» من {name}", "{who}: „{what}“ von {name} genommen", "{who} : « {what} » retiré de {name}", "{who}: «{what}» se quitó de {name}"),
+    ("past.changed", "{who} changed “{what}” on {name}", "{who}: تغيّر «{what}» في {name}", "{who}: „{what}“ auf {name} geändert", "{who} : « {what} » modifié dans {name}", "{who}: «{what}» cambió en {name}"),
+    ("past.touched", "{who} changed {name}", "{who}: تغيّر {name}", "{who}: {name} geändert", "{who} : {name} modifié", "{who}: cambió {name}"),
+    ("past.setting", "{who} changed a setting", "{who}: تغيّر إعداد", "{who}: eine Einstellung geändert", "{who} : un réglage modifié", "{who}: cambió un ajuste"),
+    ("past.undid", "{who} took a change back", "{who}: تراجع عن تغيير", "{who}: eine Änderung zurückgenommen", "{who} : un changement annulé", "{who}: se deshizo un cambio"),
+    ("past.head.today", "What changed today, the newest first:", "ما تغيّر اليوم، الأحدث أولاً:", "Was sich heute geändert hat, das Neueste zuerst:", "Ce qui a changé aujourd’hui, le plus récent d’abord :", "Lo que cambió hoy, lo más nuevo primero:"),
+    ("past.head.yesterday", "What changed yesterday, the newest first:", "ما تغيّر أمس، الأحدث أولاً:", "Was sich gestern geändert hat, das Neueste zuerst:", "Ce qui a changé hier, le plus récent d’abord :", "Lo que cambió ayer, lo más nuevo primero:"),
+    ("past.none.today", "Nothing was changed today.", "لم يتغيّر شيء اليوم.", "Heute wurde nichts geändert.", "Rien n’a changé aujourd’hui.", "Hoy no cambió nada."),
+    ("past.none.yesterday", "Nothing was changed yesterday.", "لم يتغيّر شيء أمس.", "Gestern wurde nichts geändert.", "Rien n’a changé hier.", "Ayer no cambió nada."),
+    ("past.more", "and {n} more before that", "و{n} أخرى قبل ذلك", "und {n} weitere davor", "et {n} autres avant", "y {n} más antes"),
+    ("past.story", "The last changes to {name}, the newest first:", "آخر التغييرات في {name}، الأحدث أولاً:", "Die letzten Änderungen an {name}, die neueste zuerst:", "Les derniers changements de {name}, le plus récent d’abord :", "Los últimos cambios de {name}, el más nuevo primero:"),
+    ("past.story.none", "I remember no change to {name}.", "لا أتذكر أي تغيير في {name}.", "Ich erinnere mich an keine Änderung an {name}.", "Je ne me souviens d’aucun changement de {name}.", "No recuerdo ningún cambio de {name}."),
+    ("past.which", "Which thing do you mean? Press it first, or say its name: who changed the shopping list.", "أي شيء تقصد؟ اضغط عليه أولاً، أو قل اسمه: من غيّر قائمة التسوق.", "Welches Ding meinen Sie? Drücken Sie es zuerst, oder sagen Sie seinen Namen: wer hat die Einkaufsliste geändert.", "De quelle chose parlez-vous ? Appuyez d’abord dessus, ou dites son nom : qui a changé la liste de courses.", "¿Qué cosa quiere decir? Púlsela primero, o diga su nombre: quién cambió la lista de la compra."),
+    ("past.take", "take back {n}", "تراجع عن {n}", "{n} zurücknehmen", "annuler {n}", "deshacer {n}"),
+    ("past.later", "{name} was changed again after that, so this one change can't be taken back alone. Undo takes back the newest one.", "تغيّر {name} مرة أخرى بعد ذلك، فلا يمكن التراجع عن هذا التغيير وحده. التراجع يعيد الأحدث.", "{name} wurde danach noch einmal geändert, deshalb lässt sich diese eine Änderung nicht allein zurücknehmen. Rückgängig nimmt die neueste zurück.", "{name} a encore changé après, donc ce seul changement ne peut pas être annulé seul. Annuler reprend le plus récent.", "{name} cambió otra vez después, así que este cambio no se puede deshacer solo. Deshacer quita el más nuevo."),
+    ("past.was", "{name} as it was {when}:", "{name} كما كان {when}:", "{name}, wie es {when} war:", "{name} comme c’était {when} :", "{name} como estaba {when}:"),
+    ("past.was.same", "{name} was the same {when} as it is now.", "{name} كان {when} كما هو الآن.", "{name} war {when} so wie jetzt.", "{name} était {when} comme maintenant.", "{name} estaba {when} igual que ahora."),
+    ("past.was.not", "{name} wasn't there yet {when}.", "{name} لم يكن موجوداً بعد {when}.", "{name} gab es {when} noch nicht.", "{name} n’existait pas encore {when}.", "{name} todavía no existía {when}."),
+    ("past.rewind.ask", "Going back to {when} takes back {n} changes. The newest: {change}. Undo brings today back afterwards.", "العودة إلى {when} تتراجع عن {n} من التغييرات. الأحدث: {change}. والتراجع يعيد اليوم بعد ذلك.", "Zurück zu {when} nimmt {n} Änderungen zurück. Die neueste: {change}. Rückgängig bringt danach heute wieder.", "Revenir à {when} annule {n} changements. Le plus récent : {change}. Annuler ramène ensuite aujourd’hui.", "Volver a {when} deshace {n} cambios. El más nuevo: {change}. Deshacer trae después el día de hoy."),
+    ("past.rewind.done", "Everything is as it was {when}. Undo takes that back.", "كل شيء كما كان {when}. التراجع يلغي ذلك.", "Alles ist, wie es {when} war. Rückgängig nimmt das zurück.", "Tout est comme c’était {when}. Annuler revient en arrière.", "Todo está como estaba {when}. Deshacer lo revierte."),
+    ("past.rewind.none", "Nothing has changed since {when}.", "لم يتغيّر شيء منذ {when}.", "Seit {when} hat sich nichts geändert.", "Rien n’a changé depuis {when}.", "No ha cambiado nada desde {when}."),
+    ("past.far", "I don't remember further back than that.", "لا أتذكر أبعد من ذلك.", "Weiter zurück erinnere ich mich nicht.", "Je ne me souviens pas plus loin que cela.", "No recuerdo más atrás que eso."),
+    ("undo.made", "{name} is gone again.", "{name} ذهب مرة أخرى.", "{name} ist wieder weg.", "{name} a de nouveau disparu.", "{name} ya no está otra vez."),
+    ("undo.removed", "{name} is back.", "{name} عاد.", "{name} ist wieder da.", "{name} est de retour.", "{name} ha vuelto."),
+    ("undo.added", "“{what}” is off {name} again.", "«{what}» أُزيل من {name} مرة أخرى.", "„{what}“ ist wieder von {name} weg.", "« {what} » n’est plus dans {name}.", "«{what}» ya no está en {name}."),
+    ("undo.took", "“{what}” is back on {name}.", "«{what}» عاد إلى {name}.", "„{what}“ steht wieder auf {name}.", "« {what} » est de retour dans {name}.", "«{what}» ha vuelto a {name}."),
+    ("undo.took.day", "“{what}” is back: {day}.", "«{what}» عاد: {day}.", "„{what}“ ist wieder da: {day}.", "« {what} » est de retour : {day}.", "«{what}» ha vuelto: {day}."),
+    ("undo.changed", "“{what}” on {name} is as it was before.", "«{what}» في {name} كما كان من قبل.", "„{what}“ auf {name} ist wieder wie vorher.", "« {what} » dans {name} est comme avant.", "«{what}» en {name} está como antes."),
+    ("undo.touched", "{name} is as it was before.", "{name} كما كان من قبل.", "{name} ist wieder wie vorher.", "{name} est comme avant.", "{name} está como antes."),
+    ("undo.ask", "“{said}” changed nothing I could take back. The last change was at {when}: {change}. Take that back?", "«{said}» لم يغيّر شيئاً يمكن التراجع عنه. آخر تغيير كان في {when}: {change}. هل أتراجع عنه؟", "„{said}“ hat nichts geändert, das sich zurücknehmen lässt. Die letzte Änderung war um {when}: {change}. Soll ich die zurücknehmen?", "« {said} » n’a rien changé que je puisse annuler. Le dernier changement date de {when} : {change}. Faut-il l’annuler ?", "«{said}» no cambió nada que se pueda deshacer. El último cambio fue a las {when}: {change}. ¿Lo deshago?"),
+]
+
+WEEK_LABELS = [
+    ("Everything on the screen has a good place again. Undo puts it back.", "صار لكل شيء على الشاشة مكان جيد من جديد. التراجع يعيده.", "Alles auf dem Bildschirm hat wieder einen guten Platz. Rückgängig stellt es zurück.", "Tout ce qui est à l’écran a de nouveau une bonne place. Annuler le remet.", "Todo en la pantalla tiene otra vez un buen sitio. Deshacer lo devuelve."),
+    ("take that back", "تراجع عن ذلك", "das zurücknehmen", "annuler cela", "deshacer eso"),
+    ("have it like this again", "أعده هكذا", "wieder so haben", "le remettre ainsi", "dejarlo así otra vez"),
+    ("yes, go back", "نعم، عد", "ja, zurück", "oui, revenir", "sí, volver"),
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -1720,13 +1799,13 @@ def table(rows):
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

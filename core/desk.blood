@@ -522,10 +522,7 @@ pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
         d.panel_key(code)
         return
     }
-    if d.ring_up() {
-        d.ring_key(code)
-        return
-    }
+    if d.ring_up() && d.ring_key(code) { return }
     if code == ESC && d.call_escape() { return }
     d.voice_away()
     if d.glass.steer != "" { d.steer_key(code, mods) } else { d.local_key(code, mods) }
@@ -534,7 +531,7 @@ pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
 /// A key from another device. Whatever it sets off runs with `remote` set.
 pub fn Desk.remote_key(mut d: Desk, code: u32, mods: u32) {
     d.remote = true
-    if d.ring_up() { d.ring_key(code) } else { d.local_key(code, mods) }
+    if !(d.ring_up() && d.ring_key(code)) { d.local_key(code, mods) }
     d.remote = false
 }
 
@@ -791,9 +788,12 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
     }
     d.paper_choices(q, mut out)
     d.web_choices(q, mut out)
+    // The looks have names of their own ("marrow", "plasma", "vein"), which say nothing to somebody who asked to see
+    // everything they have. They are found by asking for them: "look", "colours", or one of the names.
     for i in 0..THEMES {
+        if q == "" { break }
         let n = "theme ${theme_name(i)}"
-        if fuzzy(q, n) || easy_finds(q, theme_name(i), "look colours colors ${lower(d.label("look"))}") { out.push(Choice { name: if easy { theme_name(i) } else { "${d.label("colours")}: ${theme_name(i)}" }, hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
+        if fuzzy(q, n) || easy_finds(q, theme_name(i), "look colours colors ${lower(d.label("look"))}") { out.push(Choice { name: "${d.label("colours")}: ${theme_name(i)}", hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
     }
     if easy { d.inside_choices(q, mut out) }
     for (n, h, r) in [("close this", if easy { "Alt W" } else { "" }, "close"), (if easy { "turn it off" } else { "power off" }, "", "off")] { if fuzzy(q, n) || fuzzy(q, lower(d.label(n))) || easy && r == "off" && fuzzy(q, "power off") { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
@@ -1287,7 +1287,7 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
         d.let_go()
         return
     }
-    let rings = d.ring_up()
+    let rings = d.ring_up() && !d.ring_beside(x, y)
     if rings && !d.far.holding && d.ring_point(kind, x, y) || d.far_point(kind, x, y) || rings {
         d.glass.press = .None
         return
@@ -1360,7 +1360,7 @@ pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
     let at = if d.round { d.face_box() } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
     let x = less(ax, at.x)
     let y = less(ay, at.y)
-    if d.asks_person() || d.ring_up() || y == 0 { return false }
+    if d.asks_person() || d.ring_up() && !d.ring_beside(x, y) || y == 0 { return false }
     if d.over == .Launcher {
         // Where it fills the screen, a finger on the list wants to open something.
         if d.tiny() { return y == launcher_rect(d.grid).y }
@@ -1414,16 +1414,7 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
         return
     }
     if d.over == .Card {
-        if d.card is .Some(c) {
-            let (r, row) = d.card_shape()
-            let (yes, no) = c.words()
-            let at = r.x + 3 + columns(yes) + 3
-            // A finger may also hit the row beside the words. Anywhere else nothing happens.
-            if !d.glass.past_card && y + 1 >= row && y <= row + 1 && x >= r.x && x < r.x + r.w {
-                if x + 1 < at { d.card_answer(true) } else if x < at + columns(no) + 2 { d.card_answer(false) }
-            }
-        }
-        else { d.over = .None }
+        if d.card is .Some(_) { d.card_tapped(x, y) } else { d.over = .None }
         return
     }
     if d.over == .Circle { for (word, r) in d.circle_keys() { if inside(r, x, y) && word != "close" {

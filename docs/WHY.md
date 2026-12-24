@@ -21,7 +21,10 @@ of what you wanted, and any screen can show it.**
 
 1. **Empty first.** Nothing is there that you didn't ask for.
 2. **Wanting is the interface.** Words, voice, touch and keys all end up as the same request.
-3. **See it before it is real.** Every made thing runs as a draft, without rights, until you keep it.
+3. **See it before it gets a right.** What reaches the net, uses a plugin or runs a program runs as a draft, without rights,
+   until you keep it, and so does anything a model wrote. A plain thing, a list, a timer, a reminder or an appointment, has no
+   right to give: it is kept as you ask for it, the answer says so, and "undo" takes it away. Its draft asked a question with
+   one answer, and whoever said "add milk" without pressing "keep" first lost the list.
 4. **Nothing is lost, and everything has a reason.**
 5. **One system, many bodies.** A phone, a watch, an old PC and a browser tab are views of the same thing.
 6. **Trust is small and visible.** Rights are short sentences. A voice never approves. One key stops everything.

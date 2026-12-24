@@ -1,0 +1,155 @@
+/// Heme speaks the person's language from the first sentence. A sentence that is clearly in another of the five
+/// languages changes it when nobody chose one (or when Heme only followed before), and otherwise offers it once
+/// with one press. "Je parle français" and "sprechen Sie Deutsch" say it outright.
+namespace heme
+
+/// Everyday words that belong to one of the four languages in Latin letters and to none of the others, folded as
+/// `tongue_fold` folds them. A word that two of them share ("du", "die", "son", "es", "no") is in no list.
+const SURE_EN: str = "hello hi thanks thank the what is are my please show where add to remind time how you can want need make with and of for it this that weather list give tell when does have"
+const SURE_FR: str = "bonjour bonsoir salut merci je nous vous suis une quelle quel heure avec dans mets ajoute montre rappelle ecris ouvre veux voudrais oui tres aujourd'hui demain courses meteo plait c'est qu'est-ce j'ai besoin fais faut pouvez il mon et comment combien pourquoi quand j'habite parle le texte gros"
+const SURE_DE: str = "hallo guten morgen abend danke bitte ich wir ist sind eine einen der das und oder nicht mit fur auf wie spat uhr mein meine zeig zeige mir wetter erinnere mich mach mache schreib schreibe heute ja nein kannst konnen mochte brauche wann warum wo welche wohne spreche schrift"
+const SURE_ES: str = "hola buenos buenas dias tardes noches gracias por yo soy una el los las para hora mi mis muestra muestrame donde anade recuerdame escribe abre borra hoy manana quiero necesito puedes tiempo hace como cuando cuanto compra ahora tengo vivo hablo pon letra mas"
+/// One of these alone is enough, in a line of three words or fewer.
+const SURE_GREETS: str = "hello hi thanks bonjour bonsoir salut merci hallo danke hola gracias"
+
+fn sure_list(tongue: str) -> str { match tongue { "fr" => SURE_FR, "de" => SURE_DE, "es" => SURE_ES, _ => SURE_EN } }
+
+/// The language a sentence is clearly in: "en", "ar", "de", "fr", "es", or "" when it could be more than one.
+pub fn tongue_of(line: str) -> str {
+    if line.len() > 300 { return "" }
+    let arabic: u64 = 0
+    let latin: u64 = 0
+    for c in line.chars() {
+        if c >= 0x620 && c < 0x700 { arabic += 1 }
+        else if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0xC0 && c < 0x250 { latin += 1 }
+    }
+    if arabic > 0 { return if arabic >= latin { "ar" } else { "" } }
+    let words = [w.low.clone() for w in tongue_words(line.replace("¿", "").replace("¡", ""))]
+    let best = ""
+    let most: u64 = 0
+    let others: u64 = 0
+    let greets = false
+    for t in ["en", "fr", "de", "es"] {
+        let n: u64 = 0
+        let seen: Vec<str> = []
+        for w in words { if in_list(sure_list(t), w) && !seen.contains(w) {
+            n += 1
+            seen.push(w.clone())
+            if in_list(SURE_GREETS, w) { greets = true }
+        } }
+        if n > most {
+            others += most
+            most = n
+            best = t.clone()
+        } else { others += n }
+    }
+    if others > 0 { return "" }
+    if most >= 2 || most == 1 && greets && words.len() <= 3 { best } else { "" }
+}
+
+/// How somebody says which language they speak or want, and how they ask whether Heme speaks it. The language of
+/// the words themselves stands before each list.
+const SURE_SPEAK: str = "en;i speak|i only speak|we speak|speak|talk to me in|answer in|answer me in|i want|i would like
+fr;je parle|je ne parle que|nous parlons|on parle|parlez|parle|parle-moi en|parlez-moi en|reponds en|repondez en|je veux|je voudrais
+de;ich spreche|ich spreche nur|wir sprechen|sprich|sprechen sie|antworte auf|ich mochte
+es;hablo|solo hablo|hablamos|habla|hable|hablame en|responde en|quiero
+ar;اتكلم|اتحدث|انا اتكلم|انا اتحدث|تكلم|تحدث|اريد"
+const SURE_ASKS: str = "en;do you speak|can you speak|do you understand
+fr;parlez-vous|parles-tu|tu parles|vous parlez|est-ce que tu parles|est-ce que vous parlez
+de;sprechen sie|sprichst du|kannst du|konnen sie|verstehst du
+es;habla usted|hablas|usted habla|puedes hablar
+ar;هل تتكلم|هل تتحدث|تتكلم|تتحدث"
+
+/// The language a comfort phrase names: "français" and "auf Deutsch" as the table of settings knows them.
+fn sure_named(said: str) -> str {
+    for l in COMFORT_SAID.split("\n") {
+        let f = l.split(";")
+        if f.len() == 5 && f[3] == "tongue" && comfort_is(said, f[0]) { return f[4].clone() }
+    }
+    ""
+}
+
+/// The language that a sentence asks for outright, or "". A question whether Heme speaks a language asks for it
+/// only when it is put in that language: "do you speak French" is answered, "parlez-vous français" is done.
+pub fn tongue_asked(line: str) -> str {
+    if line.len() > 120 { return "" }
+    // As they were written, since the table of settings knows "العربية" and "français" that way, and folded for the rest.
+    let said = comfort_said(line.replace("¿", "").replace("¡", "")).split(" ")
+    for tail in ["s'il vous plaît", "s'il vous plait", "s'il te plaît", "s'il te plait", "svp", "bitte", "por favor", "من فضلك", "لو سمحت", "merci", "danke", "gracias", "thanks"] {
+        let t = tail.split(" ")
+        if said.len() > t.len() && std.text.join(said.slice(said.len() - t.len(), said.len()), " ") == tail { said.truncate(said.len() - t.len()) }
+    }
+    for (list, asks) in [(SURE_SPEAK, false), (SURE_ASKS, true)] {
+        for row in list.split("\n") {
+            let f = row.split(";")
+            if f.len() != 2 { continue }
+            for lead in f[1].split("|") {
+                let head = lead.split(" ")
+                if said.len() <= head.len() { continue }
+                let same = true
+                for k in 0..head.len() { if tongue_fold(said[k]) != tongue_fold(head[k]) { same = false } }
+                if !same { continue }
+                let from_ = head.len()
+                while from_ + 1 < said.len() && in_list("only nur que solo the le el en in auf", said[from_]) { from_ += 1 }
+                let rest = std.text.join(said.slice(from_, said.len()), " ")
+                let named = sure_named(rest)
+                if named == "" { named = sure_named(tongue_fold(rest)) }
+                if named != "" && (!asks || named == f[0]) { return named }
+            }
+        }
+    }
+    ""
+}
+
+/// The word that sets a language, as the table of settings hears it.
+fn sure_word(tongue: str) -> str { match tongue { "ar" => "العربية", "de" => "deutsch", "fr" => "français", "es" => "español", _ => "english" } }
+/// What each language calls itself, for a button.
+fn sure_name(tongue: str) -> str { match tongue { "ar" => "العربية", "de" => "Deutsch", "fr" => "Français", "es" => "Español", _ => "English" } }
+
+/// Looks at a sentence before it is answered. True when it was only about the language, and is answered.
+pub fn Desk.tongue_follows(mut d: Desk, line: str) -> bool {
+    if d.settle.typing != "" || d.remote { return false }
+    // Taking back the last thing must not become a thing to take back.
+    if d.plain(line) == .Undo { return false }
+    let now = d.settle_tongue()
+    let chosen = moving_language_known(d.settle.comfort.language) || d.settle.moving.picked("tongue") != ""
+    let asked = tongue_asked(line)
+    if asked != "" {
+        if asked == now && chosen { return false }
+        d.settle.moving.keep("heard", "", std.num.max(d.time() / 60_000, 1), 0)
+        return d.settle_hears(sure_word(asked))
+    }
+    // The bare name of a language is a choice, also "عربي", which its letters alone would tell: it is set by the
+    // table of settings further on, and it is not something Heme followed.
+    if sure_named(comfort_said(line)) != "" {
+        d.settle.moving.keep("heard", "", std.num.max(d.time() / 60_000, 1), 0)
+        return false
+    }
+    let heard = tongue_of(line)
+    if heard == "" || heard == now && chosen { return false }
+    // Heme followed before, or nobody ever said: it follows again, and the sentence is answered in that language.
+    if !chosen || d.settle.moving.picked("heard") == now {
+        let _ = d.settle_hears(sure_word(heard))
+        d.settle.moving.keep("heard", heard, std.num.max(d.time() / 60_000, 1), 0)
+        d.settle_write()
+        return false
+    }
+    // The person chose a language once. Another one is offered with one press, and only once.
+    let offered = d.settle.moving.picked("offered")
+    if !in_list(offered, heard) {
+        d.settle.moving.keep("offered", "$offered $heard".trim(), std.num.max(d.time() / 60_000, 1), 0)
+        d.settle_write()
+        d.glass.tongue_offer = heard
+    }
+    false
+}
+
+/// After the sentence was answered: the button for the language it was in, under the answer.
+fn Desk.tongue_tick(mut d: Desk) {
+    if d.glass.tongue_offer == "" { return }
+    let heard = std.mem.replace(mut d.glass.tongue_offer, "")
+    let all: Vec<NextUp> = [NextUp { say: sure_name(heard), line: sure_word(heard), does: .Line }]
+    for n in d.glass.next_up.all { all.push(n.clone()) }
+    let about = d.glass.next_up.about.clone()
+    d.offer(move all, about)
+}

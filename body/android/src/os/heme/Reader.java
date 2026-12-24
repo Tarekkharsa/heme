@@ -20,7 +20,8 @@ import java.util.Set;
  *  with its place, its words and what it is. Pressing one is a tap in its middle. */
 @SuppressWarnings("deprecation") // what replaces these is not on older systems
 final class Reader extends AccessibilityNodeProvider {
-    private static final class Part { int id; String what, text; final Rect r = new Rect(); int x, y; }
+    /** `caret`, `other` and `hint` are for a page to write on: where its caret stands, the other end of what is chosen, and what the field is called. */
+    private static final class Part { int id; String what, text, hint = ""; final Rect r = new Rect(); int x, y, caret, other; }
     private final Screen screen;
     private final Map<String, Integer> ids = new HashMap<>(); // a thing keeps its number, or the reader would lose its place
     private List<Part> parts = new ArrayList<>();
@@ -43,15 +44,23 @@ final class Reader extends AccessibilityNodeProvider {
                 said.add(same(f[1]));
                 if (!heard.contains(same(f[1]))) fresh.append(f[1]).append(' ');
             }
-            if (f.length != 3) continue;
-            String[] n = f[1].split(" ");
+            // A line without a tab: a page to write on, with its text and its caret. It takes the place of the field that shows its words.
+            String[] u = f.length == 1 ? line.split("\u001f", -1) : f;
+            boolean edit = f.length == 1 && u.length == 6 && u[0].equals("edit");
+            if (f.length != 3 && !edit) continue;
+            String[] n = (edit ? u[1] : f[1]).split(" ");
             if (n.length != 4) continue;
             Part p = new Part();
-            p.what = f[0]; p.text = f[2];
+            p.what = edit ? "edit" : f[0]; p.text = edit ? u[5].replace('\u001e', '\n') : f[2];
+            if (edit) try {
+                p.caret = Math.max(0, Math.min(p.text.length(), Integer.parseInt(u[2]))); p.other = Math.max(0, Math.min(p.text.length(), Integer.parseInt(u[3]))); p.hint = u[4];
+            } catch (NumberFormatException e) { continue; }
             int x = Integer.parseInt(n[0]), y = Integer.parseInt(n[1]), w = Integer.parseInt(n[2]), h = Integer.parseInt(n[3]);
             p.r.set(left + x * cell, top + y * 2 * cell, left + (x + w) * cell, top + (y + h) * 2 * cell);
             p.x = x + w / 2; p.y = y + h / 2;
-            String key = (p.what.equals("on") || p.what.equals("off") ? "box" : p.what) + same(p.text);
+            if (edit) for (int i = now.size() - 1; i >= 0; i--) if (now.get(i).what.equals("field") && now.get(i).r.equals(p.r)) now.remove(i);
+            // The page keeps its number while its text changes, or the reader would lose its place at every letter.
+            String key = edit ? "edit" : (p.what.equals("on") || p.what.equals("off") ? "box" : p.what) + same(p.text);
             while (!used.add(key)) key += "+";
             Integer id = ids.get(key);
             if (id == null) { if (ids.size() > 2000) ids.clear(); ids.put(key, id = next++); }
@@ -60,7 +69,11 @@ final class Reader extends AccessibilityNodeProvider {
         }
         for (Part p : parts) was.append(p.id).append(p.what).append(p.text).append(p.r.top).append('\n');
         for (Part p : now) is.append(p.id).append(p.what).append(p.text).append(p.r.top).append('\n');
+        Part wrote = null, writes = null;
+        for (Part p : parts) if (p.what.equals("edit")) wrote = p;
+        for (Part p : now) if (p.what.equals("edit")) writes = p;
         parts = now;
+        if (wrote != null && writes != null && wrote.id == writes.id) written(wrote, writes);
         heard = said;
         if (at >= 0 && find(at) == null) at = -1;
         if (!was.toString().contentEquals(is)) screen.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
@@ -82,9 +95,9 @@ final class Reader extends AccessibilityNodeProvider {
         Part p = find(id);
         if (p == null) return null;
         AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain(screen, id);
-        boolean box = p.what.equals("on") || p.what.equals("off"), press = box || p.what.equals("button") || p.what.equals("field");
+        boolean box = p.what.equals("on") || p.what.equals("off"), edit = p.what.equals("edit"), press = box || edit || p.what.equals("button") || p.what.equals("field");
         n.setPackageName(screen.getContext().getPackageName());
-        n.setClassName(box ? "android.widget.CheckBox" : p.what.equals("button") ? "android.widget.Button" : p.what.equals("field") ? "android.widget.EditText" : p.what.equals("picture") ? "android.widget.ImageView" : "android.widget.TextView");
+        n.setClassName(box ? "android.widget.CheckBox" : p.what.equals("button") ? "android.widget.Button" : p.what.equals("field") || edit ? "android.widget.EditText" : p.what.equals("picture") ? "android.widget.ImageView" : "android.widget.TextView");
         n.setText(p.text);
         n.setParent(screen);
         n.setBoundsInParent(p.r);
@@ -93,6 +106,13 @@ final class Reader extends AccessibilityNodeProvider {
         n.setBoundsInScreen(r);
         n.setEnabled(true); n.setVisibleToUser(true);
         if (box) { n.setCheckable(true); n.setChecked(p.what.equals("on")); }
+        // A text with its lines and its caret, which a reader goes through by the letter, the word and the line.
+        if (edit) {
+            n.setEditable(true); n.setMultiLine(true); n.setFocusable(true); n.setFocused(true);
+            n.setTextSelection(Math.min(p.caret, p.other), Math.max(p.caret, p.other));
+            n.setMovementGranularities(AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER | AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD | AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE | AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH);
+            if (Build.VERSION.SDK_INT >= 26) Oreo.hint(n, p.hint); else n.setContentDescription(p.hint);
+        }
         if (press) { n.setClickable(true); n.addAction(AccessibilityNodeInfo.ACTION_CLICK); }
         if (p.what.equals("head") && Build.VERSION.SDK_INT >= 28) Pie.heading(n);
         n.setAccessibilityFocused(id == at);
@@ -100,6 +120,34 @@ final class Reader extends AccessibilityNodeProvider {
         return n;
     }
     @TargetApi(28) private static final class Pie { static void heading(AccessibilityNodeInfo n) { n.setHeading(true); } }
+    @TargetApi(26) private static final class Oreo { static void hint(AccessibilityNodeInfo n, String s) { n.setHintText(s); } }
+
+    /** What changed on the page to write on, told as a field tells it: the letters that came or went, and where the caret is now. */
+    private void written(Part was, Part is) {
+        if (!screen.heardNow() || screen.getParent() == null) return;
+        if (!was.text.equals(is.text)) {
+            int a = 0, most = Math.min(was.text.length(), is.text.length());
+            while (a < most && was.text.charAt(a) == is.text.charAt(a)) a++;
+            int b = 0;
+            while (b < most - a && was.text.charAt(was.text.length() - 1 - b) == is.text.charAt(is.text.length() - 1 - b)) b++;
+            AccessibilityEvent e = event(is, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED);
+            e.setBeforeText(was.text); e.setFromIndex(a); e.setRemovedCount(was.text.length() - a - b); e.setAddedCount(is.text.length() - a - b);
+            screen.getParent().requestSendAccessibilityEvent(screen, e);
+        }
+        if (was.caret != is.caret || was.other != is.other || !was.text.equals(is.text)) {
+            AccessibilityEvent e = event(is, AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED);
+            e.setFromIndex(Math.min(is.caret, is.other)); e.setToIndex(Math.max(is.caret, is.other)); e.setItemCount(is.text.length());
+            screen.getParent().requestSendAccessibilityEvent(screen, e);
+        }
+    }
+    private AccessibilityEvent event(Part p, int what) {
+        AccessibilityEvent e = AccessibilityEvent.obtain(what);
+        e.setPackageName(screen.getContext().getPackageName());
+        e.setClassName("android.widget.EditText");
+        e.setSource(screen, p.id);
+        e.getText().add(p.text);
+        return e;
+    }
 
     @Override public boolean performAction(int id, int action, Bundle more) {
         if (id == HOST_VIEW_ID) {
@@ -122,7 +170,7 @@ final class Reader extends AccessibilityNodeProvider {
                 tell(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
                 return true;
             case AccessibilityNodeInfo.ACTION_CLICK:
-                screen.press(p.x, p.y, p.what.equals("field"));
+                screen.press(p.x, p.y, p.what.equals("field") || p.what.equals("edit"));
                 tell(id, AccessibilityEvent.TYPE_VIEW_CLICKED);
                 return true;
         }

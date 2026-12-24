@@ -29,8 +29,9 @@ test "hearing: the words appear while somebody speaks, the thing forms, and noth
     assert s.contains("pills at 8") && s.contains("not kept") == false
     t.phone.key(TALKED, 0)
     t.run(3000)
-    assert t.phone.hearing() == "" && t.phone.glass.draft is .Some(_)
-    assert t.phone.far.voice.answer.contains("Reminds you today at 20:00") && t.phone.far.voice.answer.contains("keep")
+    // A reminder asks for nothing, so it is kept as it is said, and the voice says so.
+    assert t.phone.hearing() == "" && t.phone.glass.draft is .None && t.phone.has_widget("reminder")
+    assert t.phone.far.voice.answer.contains("Reminds you today at 20:00") && t.phone.far.voice.answer.contains("It is kept")
 }
 
 test "hearing: words so far that name a deed do nothing, not even form" {
@@ -45,7 +46,7 @@ test "hearing: words so far that name a deed do nothing, not even form" {
     t.heard = "Make a clock."
     t.phone.key(TALKED, 0)
     t.run(3000)
-    assert t.done.len() == 0 && t.phone.glass.draft is .Some(_)
+    assert t.done.len() == 0 && t.phone.has_widget("clock")
 }
 
 test "hearing: a strained computer, a noise and a late answer change nothing" {
@@ -67,17 +68,15 @@ test "hearing: a strained computer, a noise and a late answer change nothing" {
 
 test "hearing: one offer can be said, and a voice keeps only what allows nothing" {
     let t = ft_two(FAR_MIC)
+    // A timer sees and changes nothing, so it is kept as it is said, also for somebody who can't see.
     t.say("A 5 minute timer.")
-    let .Some(a) = t.phone.glass.draft else { assert false; return }
-    assert a.live.source.contains("length = 300")
+    assert t.phone.glass.draft is .None && t.phone.has_widget("timer") && t.phone.source_of("timer").contains("length = 300")
+    // One of its offers, said with the number as a word: the timer is changed, and undo would bring the five back.
     t.say("Ten minutes.")
-    let .Some(b) = t.phone.glass.draft else { assert false; return }
-    assert b.live.source.contains("length = 600")
-    // A timer sees and changes nothing, so somebody who can't see may keep it by voice.
-    t.say("Keep.")
-    assert t.phone.glass.draft is .None && t.phone.has_widget("timer")
+    assert t.phone.glass.draft is .None && t.phone.source_of("timer").contains("length = 600") && t.phone.glass.live.len() == 1
+    assert t.phone.far.voice.answer.contains("It is changed")
     // What would get rights needs a touch.
-    t.say("A 5 minute timer.")
+    assert t.phone.propose(Made { path: "", source: t.phone.source_of("timer"), say: "" }, "", "another") == ""
     let taken = std.mem.replace(mut t.phone.glass.draft, .None)
     let .Some(m) = move taken else { assert false; return }
     m.live.w.needs.push(Need { power: "net", target: "example.com" })
@@ -85,4 +84,11 @@ test "hearing: one offer can be said, and a voice keeps only what allows nothing
     assert t.phone.draft_asks()
     t.say("Keep it.")
     assert t.phone.glass.draft is .Some(_) && t.phone.far.voice.answer.contains("touch")
+    // Without that it may be kept by voice.
+    let again = std.mem.replace(mut t.phone.glass.draft, .None)
+    let .Some(n) = move again else { assert false; return }
+    n.live.w.needs = []
+    t.phone.glass.draft = .Some(move n)
+    t.say("Keep.")
+    assert t.phone.glass.draft is .None && t.phone.glass.live.len() == 2
 }

@@ -334,6 +334,14 @@ pub struct Glass {
     /// Heme put the widget in focus there to be looked at. What is typed is still for the prompt, until
     /// the person goes into the widget.
     shown: bool
+    /// When a key last went into a field that listens (`core/listens.blood`).
+    wrote_at: u64
+    /// For "undo" (core/past.blood): how many entries the ledger had when the last sentence was said, that
+    /// sentence, the count at which "undo" asked before taking an older change back, and the note that what a
+    /// widget keeps next is written with.
+    said_from: u64, said_last: str, undo_at: u64, noting: str, fresh_plain: bool
+    /// A language to offer under the next answer (`core/tongue_sure.blood`).
+    tongue_offer: str
     /// Letters come from fingers, one after the other: one that answers a draft waits until `held` to see
     /// whether it begins a sentence.
     patient: bool, held: u64
@@ -367,7 +375,7 @@ pub struct Glass {
 
 pub fn Glass.new() -> Glass {
     Glass {
-        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, shown: false, patient: false, held: 0, said_of: "", said_at: 0, said_box: Rect { x: 0, y: 0, w: 0, h: 0 }, past_card: false, last: "", saying: .None
+        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, shown: false, wrote_at: 0, said_from: 0, said_last: "", undo_at: 0, noting: "", fresh_plain: false, tongue_offer: "", patient: false, held: 0, said_of: "", said_at: 0, said_box: Rect { x: 0, y: 0, w: 0, h: 0 }, past_card: false, last: "", saying: .None
         back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, talk: [], meaning_done: false, forming: .None, formed: "", next_up: NextSteps.new(), errand: .None, undoing: Undoing { from_: 0, to: 0 }, press: .None, aside: Aside { name: "", by: 0 }, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         moving: .None, steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
@@ -965,6 +973,8 @@ pub fn Desk.propose(mut d: Desk, made: Made, target: str, words: str) -> str {
     if !ours && now_source != "" { for l in differences_in(now_source, src, 4) { d.glass.answer.push(l.clone()) } }
     d.offer(d.next_for(name, src, words, false, ours && target == ""), name)
     d.stale = true
+    // A plain thing the person asked Heme for is theirs at once, when their sentence is done (core/atonce.blood).
+    d.glass.fresh_plain = ours && d.draft_plain()
     ""
 }
 
@@ -1034,8 +1044,6 @@ pub fn Desk.keep_draft(mut d: Desk) {
     let room = shape.room
     let taken = std.mem.replace(mut d.glass.draft, .None)
     let .Some(m) = move taken else { return }
-    // Something else kept is what words are about now, not the flashcards made before it (things.blood).
-    if m.live.name != d.things.last { d.things.last = "" }
     // A watch that has no rows says that it asks for nothing.
     if rows > 0 && (room == 0 || (m.page + 1) * room < rows) {
         if room > 0 { m.page += 1 }
@@ -1043,6 +1051,13 @@ pub fn Desk.keep_draft(mut d: Desk) {
         d.say(if room == 0 { "Make the window bigger to see what it may do." } else { "There is more it may do. Read on, then keep it." })
         return
     }
+    d.keep_taken(move m)
+}
+
+/// Writes a draft into the ledger and puts it on the glass.
+fn Desk.keep_taken(mut d: Desk, move m: Draft) {
+    // Something else kept is what words are about now, not the flashcards made before it (things.blood).
+    if m.live.name != d.things.last { d.things.last = "" }
     let t = d.time()
     let began = d.store.count()
     let name = m.live.name.clone()
@@ -1199,7 +1214,8 @@ fn Desk.held_acts(mut d: Desk) {
     if line.len() != 1 { return }
     d.glass.line = ""
     d.glass.back = 0
-    let _ = d.draft_key(line.byte(0).to_u32())
+    if d.draft_key(line.byte(0).to_u32()) { return }
+    if line == "e" && d.glass.focus != "" { d.begin_change() }
 }
 
 fn Desk.draft_key(mut d: Desk, code: u32) -> bool {
@@ -1346,7 +1362,7 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
     // What this device understands whole it makes itself, at once: it is what the person saw forming.
     let left: Vec<str> = []
     if target != "" && !d.is_draft(target) && change_late(words, now, d.store.files) {
-        d.glass.answer = [Line { text: "This reminder is set already. Press × beside it, and say the new one: remind me to…", tone: 6 }]
+        if !d.remake_fresh(target, words, now) { d.glass.answer = [Line { text: "This reminder is set already. Press × beside it, and say the new one: remind me to…", tone: 6 }] }
         return
     }
     if target == "" && asks_town(words) && d.ask_town(words) { return }
@@ -1393,7 +1409,8 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
     let fault = d.propose(m, target, words)
     if fault != "" { d.glass.answer = [Line { text: d.word_with("made.failed", "why", fault), tone: 4 }] }
     else if meant != "" { d.glass.answer.push(Line { text: d.word_with("made.read", "words", meant), tone: 1 }) }
-    if fault == "" && d.powers & RING_CLOSED == 0 && target == "" && !d.thumb_draft() && d.draft_rings() { d.glass.answer.push(Line { text: d.settle_word("ring.open"), tone: 1 }) }
+    // On a phone the sheet of a draft says it. What is kept at once has no sheet.
+    if fault == "" && d.powers & RING_CLOSED == 0 && target == "" && (!d.thumb_draft() || d.glass.fresh_plain) && d.made_rings() { d.glass.answer.push(Line { text: d.settle_word("ring.open"), tone: 1 }) }
     if fault == "" && left.len() > 0 { d.glass.answer.push(Line { text: d.word_with("made.left", "words", quoted_words(left)), tone: 6 }) }
 }
 
@@ -1450,7 +1467,9 @@ fn Desk.made(mut d: Desk, reply: str) {
     let fault = "there was no widget in the reply"
     let written = read_made(reply)
     if k.round == 0 && written is .None {
+        d.glass.fresh_plain = false
         d.understood(k.words, reply)
+        d.keep_fresh()
         return
     }
     if move written is .Some(m) {
@@ -1862,7 +1881,7 @@ fn Desk.save_state(mut d: Desk, i: u64) {
     let name = d.glass.live[i].name.clone()
     let foreign = tainted(d.glass.live[i].w, d.glass.plugins, d.store.files) || d.holds_outside(name)
     d.glass.live[i].kept = text.clone()
-    d.store.record(d.time(), name, .Write, "state/$name", .Some(File { path: "state/$name", text: move text, foreign }), "")
+    d.store.record(d.time(), name, .Write, "state/$name", .Some(File { path: "state/$name", text: move text, foreign }), d.glass.noting)
 }
 
 fn Desk.flush_live(mut d: Desk, i: u64) {
@@ -1890,6 +1909,8 @@ fn Desk.glass_tick(mut d: Desk) {
         d.held_acts()
         d.stale = true
     }
+    d.listens_tick()
+    d.tongue_tick()
     d.keep_name()
     d.sync()
     let events = d.link.take_events()
@@ -2288,7 +2309,8 @@ pub fn Desk.meaning(d: Desk, line: str) -> Meaning {
     if c == "change" && w.len() > 1 && d.change_of(line.trim()).0 != "" { return .Change }
     if d.is_shell(shell_words(line)) { return if in_list(QUIET, c) { .Quiet } else { .Shell } }
     if low.contains("widget") || low.contains("plugin") { return .Make }
-    if in_list("remember tidy", c) || low.starts_with("clean up") { return .Agent }
+    // Only with a file or a folder in it. Without one these are everyday words (core/inside.blood).
+    if (in_list("remember tidy", c) || low.starts_with("clean up")) && d.inside_meant(line) { return .Agent }
     if in_list("note delete", c) && (path_in(d.store.files, line) is .Some(_) || low.contains("notes")) { return .Agent }
     if c == "theme" || low.contains("theme to ") { return .Agent }
     let path = path_in(d.store.files, line) is .Some(_)
@@ -2305,6 +2327,12 @@ pub fn invitation_in(line: str) -> str {
 
 /// Does what a line at the prompt asks.
 pub fn Desk.submit(mut d: Desk, text: str) {
+    d.glass.fresh_plain = false
+    d.submit_heard(text)
+    d.keep_fresh()
+}
+
+fn Desk.submit_heard(mut d: Desk, text: str) {
     let line = d.half_dropped(text.trim())
     d.sync()
     d.stop_saying()
@@ -2335,6 +2363,9 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     d.glass.past.push(line.clone())
     if d.glass.past.len() > 100 { let _ = d.glass.past.remove(0) ?? "" }
     d.glass.past_at = d.glass.past.len()
+    // A card that rings is in front of everything: "done" and "later" are for it, any other sentence goes on.
+    d.past_said(line)
+    if d.ring_hears(line) { return }
     if d.glass.draft is .Some(_) {
         // As a voice writes it too: "Keep it." A spoken one comes here only for a draft that allows nothing (`far_words`).
         if line == "keep" || line == "yes" || reading_is(DRAFT_KEEP, line) {
@@ -2355,8 +2386,9 @@ pub fn Desk.submit(mut d: Desk, text: str) {
     if line != "undo" && d.next_hears(line) { return }
     d.glass.next_up = NextSteps.new()
     if d.glass.errand is .Some(e) { if e.ended != 0 { d.glass.errand = .None } }
-    d.tongue_follows(line)
-    if d.share_name_hears(line) || d.waits_hears(line) || d.settle.typing == "" && d.things_hears(line) || d.print_hears(line) || d.paper_hears(line) || d.settle.typing == "" && d.spare_hears(line) || d.where_hears(line) || d.settle.typing == "" && d.share_hears(line) || d.reads_hears(line) || d.machine_hears(line) || d.settle.typing == "" && d.calendar_hears(line) || d.settle.typing == "" && d.media_hears(line) || d.answers(line) || d.call_hears(line) || d.outside_hears(line) || d.web_hears(line) || d.settle.typing == "" && (d.study_card(line) || d.said_hears(line) || d.plain_hears(line)) || d.settle_hears(line) { return }
+    if d.tongue_follows(line) { return }
+    // What an offer wrote, "change calendar start on Sunday", is a change of that thing and nobody else's sentence.
+    if !d.offer_line(line) && (d.share_name_hears(line) || d.waits_hears(line) || d.settle.typing == "" && (d.things_hears(line) || d.past_hears(line)) || d.print_hears(line) || d.paper_hears(line) || d.settle.typing == "" && d.spare_hears(line) || d.where_hears(line) || d.settle.typing == "" && d.share_hears(line) || d.reads_hears(line) || d.machine_hears(line) || d.settle.typing == "" && d.calendar_hears(line) || d.settle.typing == "" && d.media_hears(line) || d.settle.typing == "" && (d.size_hears(line) || d.inside_hears(line)) || d.answers(line) || d.call_hears(line) || d.outside_hears(line) || d.web_hears(line) || d.settle.typing == "" && (d.study_card(line) || d.said_hears(line) || d.plain_hears(line)) || d.settle_hears(line)) { return }
     let easy = d.easy_wish(line)
     if easy != "" {
         d.easy_do(easy)
@@ -2480,6 +2512,14 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
         }
         if focus != "" && code != ESC && d.widget_key(code) {
             if only && !game { d.gone_into() }
+            if d.listening() != "" { d.listened() }
+            return
+        }
+        // One letter that the thing in focus would take for itself may begin a sentence: it waits to see.
+        if d.glass.patient && (on_draft && code is 'y' | 'n' | 'e' || focus != "" && code == 'e') {
+            d.glass.line = char_text(code)
+            d.glass.back = 0
+            d.glass.held = d.now + HOLD
             return
         }
         if on_draft && d.draft_key(code) { return }
@@ -2511,6 +2551,7 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
     if code is ESC | TAB | UP | DOWN { d.glass.back = 0 }
     if code == ESC {
         if d.glass.line != "" { d.glass.line = "" }
+        else if d.listens_esc() {}
         else if d.errand_stop() {}
         else if d.glass.answer.len() > 0 && d.glass.draft is .None {
             d.stop_saying()
@@ -2917,20 +2958,13 @@ fn Desk.long_press(mut d: Desk) {
     d.glass.press = .Some(move p)
 }
 
-/// The starters that can be read whole in `w` columns.
-fn short_starters(all: Vec<str>, w: u64) -> Vec<str> {
-    let out: Vec<str> = []
-    for s in all { if columns(s) <= w { out.push(s.clone()) } }
-    out
-}
-
 /// The starters shown on an empty glass, in screen cells.
 pub fn Desk.ideas(d: Desk) -> Vec<(str, Rect)> {
     let out: Vec<(str, Rect)> = []
     if d.tiny() {
         // Typing on a watch is hard, so they are always on its prompt page.
         if d.glass.focus != "" || d.glass.line != "" || d.glass.answer.len() > 0 || d.glass.making is .Some(_) { return out }
-        let some = short_starters(d.said_ideas(), d.grid.w)
+        let some = d.starters(d.grid.w)
         if d.voice_rests() { return if d.grid.h >= 8 { [(d.more_word(), Rect { x: 2, y: d.grid.h - 2, w: less(d.grid.w, 4), h: 2 })] } else { out } }
         // Two rows for each, for a finger, when three of them fit like that.
         let each: u64 = if d.grid.h >= 9 { 2 } else { 1 }
@@ -2944,7 +2978,7 @@ pub fn Desk.ideas(d: Desk) -> Vec<(str, Rect)> {
     if d.glass.draft is .Some(_) || d.glass.making is .Some(_) || d.glass_places().len() > 0 || d.glass.forming is .Some(_) { return out }
     if d.paged() { return d.page_ideas() }
     let a = d.glass_area()
-    let some = short_starters(d.said_ideas(), less(a.w, 4))
+    let some = d.starters(less(a.w, 4))
     let n = smaller(smaller(some.len(), 6), less(a.h, 6))
     let wide: u64 = 0
     for i in 0..n { wide = larger(wide, columns(some[i])) }

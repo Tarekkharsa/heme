@@ -168,7 +168,7 @@ def real_strain():
 def real_reminder():
     """A reminder a minute away: the card, the sound of a device with a speaker, and an answer by keys."""
     s = script("bell", f"exec cat > {d}/rung"); t = Term("--ledger", f"{d}/eight", "--no-net", "--speaker", s); t.ready().send("remind me to water the plants in 1 minute\r")
-    check("a reminder is repeated back", t.shows("Reminds you in 1 minute", "Water the plants"), t.text); t.send("y"); t.pump(3); quiet = not os.path.exists(f"{d}/rung")
+    check("a reminder is repeated back, and kept at once", t.shows("Reminds you in 1 minute", "Water the plants", "It is kept"), t.text); t.pump(3); quiet = not os.path.exists(f"{d}/rung")
     check("it rings when it is due", t.shows("done", "in 10 minutes", t=75), t.text); t.pump(1.5); n = os.path.getsize(f"{d}/rung") if os.path.exists(f"{d}/rung") else 0
     check("aloud, and not before", quiet and n > 20000 and any(open(f"{d}/rung", "rb").read()), (quiet, n))
     t.send("\t"); t.send("\r"); check("a press on done ends it", t.until(lambda: "in 10 minutes" not in t.text(), 5), t.text); t.end()

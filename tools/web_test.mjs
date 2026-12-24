@@ -110,7 +110,7 @@ async function reminder() {
   await p.go(`file://${root}/out/heme.html`)
   const shows = s => until(async () => ((await p.js('heme.text()')) ?? '').includes(s))
   await p.type('remind me to water the plants in 1 minute\n'); check('a reminder is repeated back', await shows('Reminds you in 1 minute'), await p.js('heme.text()'))
-  await p.type('y'); await until(async () => !(await p.js('heme.text()')).includes('not kept yet')); check('and says that a closed page is silent', await p.js('sounds2') === 0 && !(await p.js('heme.text()')).includes('in 10 minutes'), await p.js('heme.text()'))
+  check('it is kept at once, and says that a closed page is silent', await shows('It is kept') && await shows('rings while Heme is open') && await p.js('sounds2') === 0 && !(await p.js('heme.text()')).includes('in 10 minutes'), await p.js('heme.text()'))
   await p.js('later = 65000'); check('it rings when it is due, also after a sleep', await shows('in 10 minutes') && await shows('Water the plants'), await p.js('heme.text()'))
   check('aloud, and in the name of the tab', await until(() => p.js('sounds2')) > 0 && await p.js('document.title') === '● Water the plants', await p.js('document.title')); await p.shot('rings')
   await sleep(1000); await p.js(`heme.key(9)`); await p.js(`heme.key(13)`); check('done ends it', await until(async () => await p.js('document.title') === 'Heme' && !(await p.js('heme.text()')).includes('in 10 minutes')), await p.js('heme.text()'))
@@ -119,7 +119,7 @@ async function reminder() {
 // Tomorrow, on a computer and on a phone.
 async function tomorrow() {
   const p = await openPage(await context(), `file://${root}/out/heme.html`), shows = (...s) => until(async () => { const t = (await p.js('heme.text()')) ?? ''; return s.every(x => t.includes(x)) })
-  for (const l of ['remind me to take my pills every day at 9 am', 'remind me to call the dentist tomorrow at 9:10 am', 'remind me to feed the cat every day at 18:00', 'a clock']) { await p.type(l + '\n'); await shows('not kept yet'); await sleep(300); await p.type('y'); await until(async () => !(await p.js('heme.text()')).includes('not kept yet')); await p.js('heme.key(27)') }
+  for (const l of ['remind me to take my pills every day at 9 am', 'remind me to call the dentist tomorrow at 9:10 am', 'remind me to feed the cat every day at 18:00', 'a clock']) { await p.type(l + '\n'); await shows('It is kept'); await sleep(300); await p.js('heme.key(27)'); await until(async () => !(await p.js('heme.text()')).includes('It is kept')) }
   await p.type('show me tomorrow\n'); check('tomorrow shows what rings, and what comes close together', await shows('Tomorrow', '9:10 Call the dentist', 'come close', 'later →'), await p.js('heme.text()')); await sleep(1200); await p.shot('tomorrow')
   await p.js('heme.key(27)'); await p.view(390, 844, 3, true); await sleep(500)
   await p.type('show me tomorrow\n'); check('also on a phone', await shows('Tomorrow', '9:10 Call the dentist', 'next day'), await p.js('heme.text()')); await sleep(1200); await p.shot('tomorrow-phone')
@@ -130,7 +130,7 @@ async function shared() {
   const hub = await startHub({ pages: { '/': `${root}/out/heme.html` } }), home = `http://heme.test:${hub.port}/`
   const text = async p => (await p.js('heme.text()')) ?? '', shows = (p, ...s) => until(async () => { const t = await text(p); return s.every(x => t.includes(x)) }, 10000)
   const tom = await openPage(await context(), home), anna = await openPage(await context(), home)
-  await tom.type('a shopping list with milk and eggs\n'); await shows(tom, 'not kept yet'); await sleep(300); await tom.type('y'); await until(async () => !(await text(tom)).includes('not kept yet'))
+  await tom.type('a shopping list with milk and eggs\n'); check('a plain list is kept at once', await shows(tom, 'It is kept'), await text(tom)); await sleep(300)
   await tom.type('share my shopping list with Anna\n'); check('it asks what the person is called', await shows(tom, 'What is your name?', 'Anna sees it'), await text(tom)); await tom.type('Tom\n'); check('sharing one thing asks first', await shows(tom, 'share Shopping with Anna?', 'Nothing else of yours'), await text(tom)); await sleep(600); await tom.shot('share-ask')
   await tom.type('y'); check('and gives a link with its picture', await shows(tom, 'the link for Anna', '#share-', '▀'.repeat(20)), await text(tom)); await sleep(800); await tom.shot('share-link')
   // The link is broken over rows, with the picture beside it.
@@ -359,7 +359,7 @@ async function told(home) {
   const q = await openPage(await context(), `file://${root}/out/heme.html`), idea = `[...document.querySelectorAll('#words button')].find(x => x.textContent === 'a timer for 10 minutes')`
   check('the ideas of an empty screen are buttons', await until(() => q.js(`!!${idea}`)), await all(q))
   await q.js(`window.aloud = []; new MutationObserver(() => aloud.push(document.getElementById('say').textContent)).observe(document.getElementById('say'), { childList: true }); ${idea}.click()`)
-  check('and making one is told', await until(() => q.js(`aloud.join().toLowerCase().includes('timer is ready')`)), [await q.js('aloud'), await all(q)])
+  check('and making one is told', await until(() => q.js(`aloud.join().toLowerCase().includes('it is kept')`)), [await q.js('aloud'), await all(q)])
   check('with its name as a heading', await until(async () => /h2,,,[^|]*timer/i.test(await all(q))), await all(q))
 }
 // The filter in front of the microphone, without a browser.

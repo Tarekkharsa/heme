@@ -81,7 +81,7 @@ try:
     check("joining asks first", both(lambda: "join this circle?" in phone.text()), phone); phone.send("y")
     check("the phone is in it", both(lambda: "joined" in pc.text() or "joined" in phone.text()), pc, phone)
     rest(1)
-    line(phone, "a clock"); both(lambda: "not kept yet" in phone.text()); phone.send("y"); rest(4)
+    line(phone, "a clock"); both(lambda: "It is kept" in phone.text()); rest(4)
     line(pc, "put clock"); check("a widget made on the phone is on the computer", both(lambda: re.search(r"─ Clock ─", pc.text())), pc, phone)
 
     line(pc, "name desk"); rest(4)
