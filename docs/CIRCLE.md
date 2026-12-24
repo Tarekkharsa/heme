@@ -172,7 +172,8 @@ versions made apart are **put together**, not lost (`core/link_join.blood`, `cor
   their `known`, and of those the newest). A device remembers the last 16 versions of each such file it had, as dot and hash; the texts
   are in its ledger, and those that came only to be merged are kept beside, 256 KB at most. Only that very version counts as base, so
   every device that has it starts from the same text. **When no base is known, the merge only adds**: nothing counts as taken away, and of
-  a value both changed the winner's counts.
+  a value both changed the winner's counts. In a line of a list, what is ticked on either side is ticked then, and the greater number counts
+  (the day a medicine was last taken): a tick that nobody made is seen and undone, a lost one is not noticed.
 - **Line by line, field by field.** A line that stayed or moved is matched first. A line that changed is the same thing as a line of the
   base when the fields its widget never changes are equal: the source says which ones it changes in place (`set items[i].day = ...`), so
   for Medicine a line is its name and time, whatever is ticked. Without that, the first of `id`, `name`, `what`, `title`, `text`, `word`,
