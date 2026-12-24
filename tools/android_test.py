@@ -165,6 +165,7 @@ def want_hash():
 def alone():
     sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset"); key("KEYCODE_HOME")
     want = want_hash()
+    sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1) # another part may have left it locked
     adb("install", "-g", f"{ROOT}/out/heme-debug.apk"); start(); time.sleep(2)
     check("starts", APP in focus(), focus())
     m = logged(r"HEME selftest (\w+) in (\d+) ms (\S+)", lambda: start("--ez selftest true"), 60)
@@ -422,6 +423,10 @@ esac
         # Whoever once saw the invitation can write it with an address of their own.
         sh(f"am start -W -a android.intent.action.VIEW -d {q(re.sub('127.0.0.1:[0-9]+', '203.0.113.9:7000', m.group()).replace('http', 'heme', 1))}"); check("the circle's own link with another address asks, and names both", shows("use another address") and shows("203.0.113.9") and "127.0.0.1" in words(), words()); shot("circle-elsewhere")
         time.sleep(1); key("KEYCODE_N"); check("a no leaves the phone where it was", waits(lambda: "use another address" not in words()), words()); pc.pump(3); check("and still linked", state()["linked"] == "true", state())
+        # Put away in the middle of a sentence: the phone stays in the circle just long enough for the computer to have it.
+        key("KEYCODE_F3"); time.sleep(0.2); text("buy milk and"); time.sleep(0.6); key("KEYCODE_HOME"); pc.pump(3)
+        pc_line("carry on here"); check("what was half typed on it goes on at the computer", pc_shows("buy milk and"), pc.text()); pc.send("\x1b", 0.5); pc.send("\x1b", 0.5)
+        hook(); check("and is not on the phone too", waits(lambda: state()["linked"] == "true") and waits(lambda: "buy milk and" not in words()), words())
         pc_line("hands on"); time.sleep(1.5); typed("use desk"); a, b = shows(r"\b\d{3} ?\d{3}\b"), pc_shows(r"\b\d{3} ?\d{3}\b"); check("the same six digits on both", a and b and a.group() == b.group(), words() + pc.text()); shot("circle-digits")
         time.sleep(1); tap("y the same  "); pc.send("3"); check("both say yes, and the phone can talk", waits(lambda: "y the same" not in words() and spot(TALK)), words())
         if keyboard(): key("KEYCODE_BACK"); time.sleep(1)
