@@ -2738,6 +2738,9 @@ HOUSEHOLD = [
     # money at home (core/money.blood)
     ("money.made", "Your money book. Say what you spend, like “12.50 for lunch”, and ask “what did I spend this month”.", "دفتر مصاريفك. قل ما تصرفه، مثل «12.50 للغداء»، واسأل «كم صرفت هذا الشهر».", "Ihr Haushaltsbuch. Sagen Sie, was Sie ausgeben, etwa „12,50 für Mittagessen“, und fragen Sie „wie viel habe ich diesen Monat ausgegeben“.", "Votre carnet de dépenses. Dites ce que vous dépensez, par exemple « 12,50 pour le déjeuner », et demandez « combien j’ai dépensé ce mois-ci ».", "Su libro de gastos. Diga lo que gasta, por ejemplo «12,50 en la comida», y pregunte «cuánto he gastado este mes»."),
     ("money.spent", "{what}: {amount}, {when}. Spent this month: {month}.", "{what}: {amount}، {when}. المصروف هذا الشهر: {month}.", "{what}: {amount}, {when}. Diesen Monat ausgegeben: {month}.", "{what} : {amount}, {when}. Dépensé ce mois-ci : {month}.", "{what}: {amount}, {when}. Gastado este mes: {month}."),
+    ("money.doubt", "Did you spend {amount}, or is it something else?", "هل {amount} مبلغ صرفته أم شيء آخر؟", "Haben Sie {amount} ausgegeben, oder ist es etwas anderes?", "{amount}, est-ce une dépense ou autre chose ?", "¿{amount} es un gasto u otra cosa?"),
+    ("money.doubt.spent", "I spent it", "صرفته", "ausgegeben", "une dépense", "un gasto"),
+    ("money.doubt.time", "it is a time", "هو موعد", "eine Uhrzeit", "une heure", "una hora"),
     ("money.thing", "Spent", "مصروف", "Ausgabe", "Dépense", "Gasto"),
     ("money.left.part", "{left} of your plan is left.", "بقي {left} من خطتك.", "Vom Plan sind noch {left} übrig.", "Il reste {left} sur votre plan.", "Quedan {left} de su plan."),
     ("money.over.part", "That is {over} over your plan.", "هذا يزيد {over} على خطتك.", "Das sind {over} über dem Plan.", "C’est {over} de plus que votre plan.", "Son {over} por encima de su plan."),

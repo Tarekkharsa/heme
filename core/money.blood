@@ -96,6 +96,11 @@ fn money_spend(line: str) -> (str, i64, i64, str) {
     // "groceries 54.20": a name and an amount with cents or a sign, and nothing more.
     let tail = at == words.len() - 1 && at > 0 && at <= 3 && !in_list("at um a à las alle الساعة", folded[at - 1]) && (words[at].contains(".") || words[at].contains(",") || money_sign_word(words[at]) != "")
     if !verb && !shaped && !tail { return none }
+    // "I weigh 72.5", "run 5.2": nobody writes cents with one figure.
+    if !verb && money_sign(words) == "" {
+        let part = words[at].replace(",", ".")
+        if (part.find(".") ?? part.len()) + 2 == part.len() { return none }
+    }
     let filler = said_row("money.filler")
     let days = "${said_row("money.yesterday")}|${said_row("money.before")}"
     let name: Vec<str> = []
@@ -106,6 +111,21 @@ fn money_spend(line: str) -> (str, i64, i64, str) {
         name.push(words[i].clone())
     }
     (std.text.join(name, " "), cents, back, money_sign(words))
+}
+
+/// Whether an amount could be something else: 1 for a time, "dentist 10.30", 2 for a number of anything, "4 for dinner",
+/// 0 when a verb, a sign or its shape says that it is money.
+fn money_doubt(line: str, book: bool) -> u64 {
+    let words = tally_words(line)
+    if money_sign(words) != "" { return 0 }
+    for w in words { if said_listed(said_row("money.verb"), tongue_fold(w).replace("'", " ")) { return 0 } }
+    if words.len() > 0 && in_list("add put note ajoute añade اضف", tongue_fold(words[0])) { return 0 }
+    for i in 0..words.len() {
+        if tally_cents(words[i]) is .None { continue }
+        if !words[i].contains(".") && !words[i].contains(",") { return if book { 0 } else { 2 } }
+        return if i == words.len() - 1 && i > 0 && dot_time(words[i].replace(",", ".")) is .Some(_) { 1 } else { 0 }
+    }
+    0
 }
 
 /// Whether one of the ways of a row stands in the words.
@@ -314,6 +334,15 @@ pub fn Desk.money_hears(mut d: Desk, line: str) -> bool {
     let (what, cents, back, mark) = money_spend(line)
     if cents <= 0 { return false }
     let called = if what == "" { d.word("money.thing") } else { tally_name(what) }
+    let doubt = money_doubt(line, name != "")
+    if doubt > 0 {
+        let amount = money_said(cents, sign, tongue)
+        d.glass.answer = [Line { text: d.word("money.doubt").replace("{amount}", if doubt == 1 { amount } else { "${cents / 100}" }), tone: 6 }]
+        let offers: Vec<NextUp> = [NextUp { say: d.word("money.doubt.spent"), line: "spent ${money_said(cents, "", "en")} on $called", does: .Line }]
+        if doubt == 1 { offers.push(NextUp { say: d.word("money.doubt.time"), line: "$called today at ${cents / 100}:${two((cents % 100).to_u64())}", does: .Line }) }
+        d.offer(move offers, "")
+        return true
+    }
     let day = today - back
     let own = if sign != "" { sign } else { mark }
     let month_all = cents

@@ -1,0 +1,70 @@
+/// Times that are written with a dot: "wake me at 6.45", "Zahnarzt morgen um 14.30 Uhr", "a las 10.30". Whole countries
+/// write them so, and somebody who isn't understood here oversleeps. The dot becomes a colon at the door every sentence
+/// comes through, typed or spoken, and only where the words around it say that it is a time: 6.45 can be money, a
+/// weight or a date as well.
+namespace heme
+
+/// What stands right before a time.
+const DOT_AT: str = "at um gegen à las la الساعة around before by vers"
+/// What stands right after one.
+const DOT_AFTER: str = "uhr am pm a.m p.m a.m. p.m. o'clock"
+/// A sentence with one of these, or with a day, is about a time.
+const DOT_ABOUT: str = "alarm wake wecker weck wecke weckt réveil réveille réveillez réveille-moi réveillez-moi despiértame despiérteme alarma منبه أيقظني remind erinnere recuérdame rappelle meeting appointment termin rendez-vous cita"
+/// A price is no time, whatever stands before it, and an amount that is paid is one only after "at".
+const DOT_PRICE: str = "price prices each per kg sell sells sold buy bought cost costs preis kostet verkauft gekauft prix coûte vendu acheté precio cuesta vendido comprado"
+const DOT_PAID: str = "pay paid spent spend gave budget zahlen bezahlt bezahlen ausgegeben payer payé dépensé pagar pagado gastado pagué gasté دفعت صرفت"
+
+/// The hour and the minute of "6.45", "14.30" or "7.15pm", or nothing.
+fn dot_time(word: str) -> Option<(u64, u64)> {
+    let s = lower(word)
+    for end in ["uhr", "am", "pm"] { if s.ends_with(end) { s = s[0..s.len() - end.len()].clone(); break } }
+    let at = s.find(".") ?? s.len()
+    if at == 0 || at > 2 || s.len() != at + 3 || !ask_all_digits(s[0..at]) || !ask_all_digits(s[at + 1..s.len()]) { return .None }
+    let (h, m) = (ask_small_number(s[0..at]), ask_small_number(s[at + 1..s.len()]))
+    if h > 23 || m > 59 { return .None }
+    .Some((h, m))
+}
+
+/// The line with the dot of every time in it made a colon. It stays as long as it was.
+pub fn clock_dots(line: str) -> str {
+    if !line.contains(".") || line.len() > 1000 { return line.clone() }
+    let words = line.split(" ")
+    let lows = [lower(w) for w in words]
+    let about = false
+    let paid = false
+    let said_at = false
+    for i in 0..words.len() {
+        let w = moving_bare_word(lows[i])
+        if w == "" { continue }
+        if in_list(DOT_PRICE, w) { return line.clone() }
+        if in_list(DOT_PAID, w) || money_sign_word(w) != "" { paid = true }
+        if in_list(DOT_ABOUT, w) || cal_is_day(lower(cal_english(w))) { about = true }
+        if i > 0 && in_list(DOT_AT, lows[i - 1]) && dot_time(w) is .Some(_) { said_at = true }
+    }
+    let out: Vec<str> = []
+    for i in 0..words.len() {
+        let bare = moving_bare_word(words[i])
+        let next = if i + 1 < lows.len() { lows[i + 1].clone() } else { "" }
+        let is_time = if dot_time(bare) is .Some((h, m)) {
+            let near = i > 0 && in_list(DOT_AT, lows[i - 1]) || in_list(DOT_AFTER, moving_bare_word(next)) || in_list(DOT_AFTER, next) || !ask_is_digit(bare.byte(bare.len() - 1))
+            // "10.12." is the tenth of December, and "10.10" may be one.
+            let date = words[i].ends_with(".") && i + 1 < words.len() || m % 5 != 0 || m > 5 && m < 13
+            // "20 € at 6.45" is both; "6.45 €" is money.
+            money_sign_word(next) == "" && money_sign_word(bare) == "" && (near || about && !paid && !said_at && !date)
+        } else { false }
+        if !is_time { out.push(words[i].clone()); continue }
+        let at = words[i].find(".") ?? 0
+        out.push("${words[i][0..at]}:${words[i][at + 1..words[i].len()]}")
+    }
+    std.text.join(out, " ")
+}
+
+test "times: with a dot they are times where the words say so, and money, weights and dates stay" {
+    for (line, want) in [
+        ("wake me at 6.45", "wake me at 6:45"), ("wake me at 6.45.", "wake me at 6:45."), ("wake me at 6.45am", "wake me at 6:45am"), ("alarm 6.45", "alarm 6:45"),
+        ("Weck mich um 6.45 Uhr", "Weck mich um 6:45 Uhr"), ("réveille-moi à 6.45", "réveille-moi à 6:45"), ("despiértame a las 6.45", "despiértame a las 6:45"), ("ذكرني الساعة 6.45", "ذكرني الساعة 6:45"),
+        ("dentist tomorrow at 10.30", "dentist tomorrow at 10:30"), ("meeting tomorrow 14.30", "meeting tomorrow 14:30"), ("Zahnarzt am 10.12. um 14.30 Uhr", "Zahnarzt am 10.12. um 14:30 Uhr"),
+        ("Zahnarzt am Freitag 14.30", "Zahnarzt am Freitag 14:30"), ("remind me at 6.45 to pay 12.50 €", "remind me at 6:45 to pay 12.50 €"),
+    ] { assert clock_dots(line) == want }
+    for line in ["12.50 for lunch", "groceries 54.20", "I weigh 72.5", "milk at 1.20 each", "Termin am 10.12.", "meeting 10.12", "spent 12.50 today", "remind me to pay 12.50 tomorrow", "coffee 2.50 €", "bread 2, croissant 1.50", "version 2.30", "192.168.1.10", "price of milk at 1.20"] { assert clock_dots(line) == line }
+}
