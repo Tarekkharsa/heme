@@ -427,13 +427,13 @@ export const actions = [
   {
     name: "home_look", risk: "look", on: false, args: [], about: "What is at home: rooms, lights, heating, doors and sensors, from Home Assistant",
     why: "Only reads, and only what you let Heme use.",
-    missing: notSet,
+    missing: notSet, setup: "home",
     run: async () => withHome(async (session) => listed(await readHome(session)), 20)
   },
   {
     name: "home_watch", risk: "look", on: false, args: [], about: "The same list as home_look, as soon as something at home changes, or after 25 seconds",
     why: "Only reads, like home_look. A device that shows the home keeps one of these open.",
-    missing: notSet,
+    missing: notSet, setup: "home",
     run: async () => withHome(async (session) => {
       const first = await readHome(session), ids = first.things.map((one) => one.id)
       if (ids.length === 0) return listed(first)
@@ -446,14 +446,14 @@ export const actions = [
     name: "home_set", risk: "safe", on: false, args: [arg("thing", "Which thing, as home_look names it", 64), arg("called", "Its name, as home_look shows it", 48), arg("to", "on, off, open, close, stop, or a number", 8)],
     about: "Turn something at home on or off, or set it: lights, plugs, heating, blinds, scenes, volume",
     why: "Easy to undo. Whatever opens or guards the house is refused here and always asks.",
-    missing: notSet,
+    missing: notSet, setup: "home",
     run: async (values) => doHome(values, false)
   },
   {
     name: "home_open", risk: "ask", on: false, args: [arg("thing", "Which thing, as home_look names it", 64), arg("called", "Its name, as home_look shows it", 48), arg("to", "lock, unlock, open, close, arm, disarm, on or off", 8)],
     about: "Locks, doors, gates, alarms, water and heat: always with a card first",
     why: "It can open the house, or leave water, gas or heat running.",
-    missing: notSet,
+    missing: notSet, setup: "home",
     run: async (values) => doHome(values, true)
   }
 ]

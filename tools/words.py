@@ -2231,7 +2231,7 @@ CARE_LABELS = [
 
 # The home (core/home*.blood, docs/HOME.md). Names of things and rooms are the family's own, from Home Assistant.
 HOME = [
-    ("home.title", "Home", "البيت", "Zuhause", "Maison", "Casa"),
+    ("home.view", "Home", "البيت", "Zuhause", "Maison", "Casa"),
     ("home.none", "This device can't reach a home yet. On the computer with Heme's companion, run: heme-companion setup home. Then allow this device there: say hands on.",
      "لا يصل هذا الجهاز إلى بيت بعد. على الحاسوب الذي فيه رفيق Heme شغّل: heme-companion setup home. ثم اسمح لهذا الجهاز هناك: قل hands on.",
      "Dieses Gerät erreicht noch kein Zuhause. Auf dem Computer mit Hemes Begleiter: heme-companion setup home. Dann dieses Gerät dort erlauben: sag hands on.",

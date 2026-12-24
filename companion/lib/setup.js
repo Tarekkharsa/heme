@@ -94,9 +94,11 @@ const setupHands = async () => {
   say("This only makes the list. A device can use it after you allow that device by name, on this computer.")
   say("Actions marked \"asks\" show a card with the exact words each time, and only a touch on the card allows them.\n")
   const before = (action) => typeof had[action.name]?.on === "boolean" ? had[action.name].on : action.on
-  const usual = builtIn.filter((action) => action.on), extra = builtIn.filter((action) => !action.on)
+  // The home's actions are allowed by `setup home`, together with its key: here they stay as they are.
+  const elsewhere = builtIn.filter((action) => action.setup), usual = builtIn.filter((action) => action.on && !action.setup), extra = builtIn.filter((action) => !action.on && !action.setup)
   for (const action of usual) say(`  ${action.name.padEnd(16)} ${action.risk === "ask" ? "asks  " : "      "} ${action.about}`)
   const next = {}
+  for (const action of elsewhere) if (isObject(had[action.name])) next[action.name] = had[action.name]
   const all = await yes("\nAllow all of these? With no, you choose one by one.", true)
   for (const action of usual) next[action.name] = { ...had[action.name], on: all || await yes(`  ${action.name}: ${action.about}?`, before(action)) }
   if (next.open_file.on || next.find_files.on) {
@@ -116,7 +118,7 @@ const setupHands = async () => {
     }
   }
   say("\nThis is exactly what will be allowed:")
-  for (const action of builtIn.filter(({ name }) => next[name].on)) say(`  ${action.name.padEnd(17)} ${(next[action.name].risk ?? action.risk) === "ask" ? "asks each time" : "goes at once"}`)
+  for (const action of builtIn.filter(({ name }) => next[name]?.on)) say(`  ${action.name.padEnd(17)} ${(next[action.name].risk ?? action.risk) === "ask" ? "asks each time" : "goes at once"}`)
   if (next.open_file.on) say(`  Folders: ${next.open_file.folders?.join(", ") || "none"}`)
   for (const own of Array.isArray(old?.own) ? old.own : []) say(`  ${own?.name} (your own)`)
   if (!await yes("Save this?")) return say("Nothing changed.")
