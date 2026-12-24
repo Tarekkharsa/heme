@@ -66,6 +66,12 @@ fn Net.put_out(mut n: Net, by: u64, out: u64, yes: [u64]) {
     n.run(6000)
 }
 
+/// The device inside that gave the one at the door its number, and so the one whose person is asked.
+fn Net.door_at(n: Net) -> u64 {
+    for i in 0..n.nodes.len() { if n.nodes[i].link.knocks().len() > 0 { return i } }
+    0
+}
+
 fn Net.lacks(n: Net, i: u64, path: str) -> bool { file_at(n.nodes[i].store.files, path) is .None }
 
 fn Net.way(n: Net) -> str {
@@ -227,14 +233,15 @@ test "keys: a device that is put out reads nothing new and comes back under no n
     // Under its own keys with the new invitation: the question says that it was put out, and without a yes nothing.
     assert n.nodes[2].link.join(n.nodes[0].link.invitation())
     n.run(8000)
-    let asks = n.nodes[0].link.knocks()
+    let at = n.door_at()
+    let asks = n.nodes[at].link.knocks()
     assert asks.len() == 1 && asks[0].was_out && n.nodes[2].link.waiting() && n.lacks(2, "notes/after")
-    n.nodes[0].link.turn_away(asks[0].key)
+    n.nodes[at].link.turn_away(asks[0].key)
     // Under a new name with new keys it is a stranger at the door, and waits like one.
     let ghost = n.add("tablet")
     n.run(8000)
     assert n.nodes[ghost].link.waiting() && n.lacks(ghost, "notes/after") && n.nodes[0].link.keys.list.count() == 2
-    for k in n.nodes[0].link.knocks() { n.nodes[0].link.turn_away(k.key) }
+    for i in 0u64..2 { for k in n.nodes[i].link.knocks() { n.nodes[i].link.turn_away(k.key) } }
     // With the old invitation and all it had, it stands in a room where nobody is.
     n.restore(2, state, files)
     n.run(8000)
@@ -253,12 +260,16 @@ test "keys: a device the lost one let in is named, stays while only the lost one
     n.add("phone")
     n.write(0, "notes/p", "zebra")
     n.run(3000)
-    // Whoever holds the phone opens the invitation on a device of their own and says yes on the phone.
+    // Whoever holds the phone opens the invitation on a device of their own and says yes on the phone. The
+    // question comes on the device that gave the number, so they do it while the desk is off.
     n.shut = true
+    n.wire(0, false)
+    n.run(45_000)
     let ghost = n.add("ghost")
-    n.run(2000)
+    n.run(6000)
     assert n.nodes[1].link.knocks().len() == 1
     assert n.nodes[1].link.let_in(n.nodes[1].link.knocks()[0].key)
+    n.wire(0, true)
     n.run(6000)
     assert n.text(ghost, "notes/p") == "zebra"
     // The desk knows who let it in, and the question about the phone says so.
@@ -434,13 +445,14 @@ test "keys: a restart in the middle of joining, of being let in and of a step lo
     n.run(2000)
     let unsaved = n.nodes[2].link.save()
     let none = n.nodes[2].store.save().into_vec()
-    let more = n.nodes[0].link.knocks()
-    assert more.len() == 1 && n.nodes[0].link.let_in(more[0].key)
+    let at = n.door_at()
+    let more = n.nodes[at].link.knocks()
+    assert more.len() == 1 && n.nodes[at].link.let_in(more[0].key)
     n.run(4000)
     assert !n.nodes[2].link.waiting()
     n.restore(2, unsaved, none)
     n.run(10_000)
-    assert !n.nodes[2].link.waiting() && n.nodes[0].link.knocks().len() == 0 && n.text(2, "notes/p") == "zebra"
+    assert !n.nodes[2].link.waiting() && n.nodes[0].link.knocks().len() == 0 && n.nodes[1].link.knocks().len() == 0 && n.text(2, "notes/p") == "zebra"
     // A step, and every device restarts right after it, one of them twice from the same saved bytes.
     n.wall += KEYS_STEP_EVERY
     n.run(500)

@@ -122,7 +122,7 @@ Until a session is proven all it gets is a hello, at most five a second.
 | 9 list | all | the signed list of devices (KEYS.md) |
 | 10 keys | all | a device's signing key and its key for notes, signed; in a circle that shares one secret, before it changes over |
 | 11 note | one | the circle's new secret and list, sealed for one device, when a circle changes over |
-| 12 door | all | a promise from the door and the number this device gave it, so that the others show the same digits |
+| 12 door | all | a promise from the door and the number this device gave it, so that the others can say where the yes is asked |
 
 A Heme from before drops 9 to 12 unread.
 
