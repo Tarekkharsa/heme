@@ -1417,7 +1417,8 @@ WEEK = [
     ("ring.said.quiet", "It is quiet now. The reminder stays until you say done or later.", "هدأ الآن. يبقى التذكير حتى تقول: تم، أو: لاحقاً.", "Jetzt ist es still. Die Erinnerung bleibt, bis Sie erledigt oder später sagen.", "C’est silencieux maintenant. Le rappel reste jusqu’à ce que vous disiez fait ou plus tard.", "Ahora está en silencio. El recordatorio se queda hasta que diga hecho o más tarde."),
     # the ideas of the first screen that a new person asks for: a reminder, an appointment, a call
     ("idea.remind", "remind me to take my tablets at 8", "ذكرني أن آخذ الدواء الساعة 8", "erinnere mich um 8 an meine Tabletten", "rappelle-moi de prendre mes comprimés à 8h", "recuérdame tomar mis pastillas a las 8"),
-    ("idea.remind.short", "a reminder", "تذكير", "eine Erinnerung", "un rappel", "un recordatorio"),
+    ("idea.remind.short", "remind me", "ذكرني", "erinnere mich", "rappelle-moi", "recuérdame"),
+    ("idea.meet.short", "dentist Friday at 10", "طبيب الجمعة الساعة 10", "Arzt Freitag um 10", "médecin vendredi 10h", "cita viernes a las 10"),
     ("idea.meet", "dentist on Friday at 10", "طبيب الأسنان يوم الجمعة الساعة 10", "Zahnarzt am Freitag um 10", "dentiste vendredi à 10 h", "dentista el viernes a las 10"),
     ("idea.call", "call Mum", "اتصل بأمي", "Mama anrufen", "appelle maman", "llama a mamá"),
     # what a screen reader is told (core/parts.blood)
@@ -1436,6 +1437,7 @@ WEEK = [
     ("parts.curve", "A line from {a} to {b}, lowest {lo}, highest {hi}.", "خط من {a} إلى {b}، الأدنى {lo}، الأعلى {hi}.", "Eine Linie von {a} bis {b}, am niedrigsten {lo}, am höchsten {hi}.", "Une ligne de {a} à {b}, minimum {lo}, maximum {hi}.", "Una línea de {a} a {b}, mínimo {lo}, máximo {hi}."),
     ("kept.at.once", "It is kept. “Undo” takes it away again.", "تم حفظه. «تراجع» يزيله مرة أخرى.", "Es ist behalten. „Rückgängig“ nimmt es wieder weg.", "C’est gardé. « Annuler » l’enlève de nouveau.", "Está guardado. «Deshacer» lo quita otra vez."),
     ("kept.at.once.named", "{name} is kept. “Undo” takes it away again.", "تم حفظ {name}. «تراجع» يزيله مرة أخرى.", "{name} ist behalten. „Rückgängig“ nimmt es wieder weg.", "{name} est gardé. « Annuler » l’enlève de nouveau.", "{name} está guardado. «Deshacer» lo quita otra vez."),
+    ("changed.at.once", "It is changed. “Undo” brings back what it was.", "تم تغييره. «تراجع» يعيده كما كان.", "Es ist geändert. „Rückgängig“ bringt zurück, was es war.", "C’est changé. « Annuler » le remet comme avant.", "Está cambiado. «Deshacer» lo deja como estaba."),
     # undo says what it took back, and the past is told in words (core/past.blood)
     ("past.you", "You", "أنت", "Sie", "Vous", "Usted"),
     ("past.you.on", "You, on {name},", "أنت، على {name}،", "Sie, auf {name},", "Vous, sur {name},", "Usted, en {name},"),

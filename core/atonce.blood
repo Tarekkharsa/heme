@@ -4,11 +4,16 @@
 /// shown first with what it may do, since keeping it is what allows that, and so is anything a model wrote or changed.
 namespace heme
 
-/// Whether there is nothing to allow in the draft, and nothing it would take the place of.
+/// Whether there is nothing to allow in the draft. That holds for a change of a kept thing too: "10 minutes" under
+/// a timer of five is a change the person asked for, and undo brings the five back.
 fn Desk.draft_plain(d: Desk) -> bool {
     let .Some(m) = d.glass.draft else { return false }
-    !d.draft_asks() && m.live.w.runs == "" && m.base == ""
+    !d.draft_asks() && m.live.w.runs == ""
 }
+
+/// After a sentence was heard: what it made is kept, when there was nothing to allow. A draft that came any other
+/// way, proposed by a program or written by a model, waits for its yes as before.
+pub fn Desk.keep_fresh(mut d: Desk) { if std.mem.replace(mut d.glass.fresh_plain, false) && d.draft_plain() { d.keep_at_once() } }
 
 /// Keeps the draft that was just made, and says so under what it was made with. "Undo" takes it away again.
 fn Desk.keep_at_once(mut d: Desk) {
@@ -16,12 +21,16 @@ fn Desk.keep_at_once(mut d: Desk) {
     let look = d.word("draft.look")
     let said: Vec<Line> = [l.clone() for l in d.glass.answer if l.text != look]
     let named = said.len() < d.glass.answer.len()
+    // Where a model is at hand, it can still be asked instead of what Heme made by itself.
+    let better: Vec<NextUp> = [s.clone() for s in d.glass.next_up.all if s.does == .Better]
     let taken = std.mem.replace(mut d.glass.draft, .None)
     let .Some(m) = move taken else { return }
     let name = m.live.name.clone()
+    let changed = m.base != ""
     d.keep_taken(move m)
     d.toast = ""
-    let kept = Line { text: if named { d.word_with("kept.at.once.named", "name", d.shown_name(name)) } else { d.word("kept.at.once") }, tone: if named { 0 } else { 1 } }
+    for s in better { d.glass.next_up.all.push(s.clone()) }
+    let kept = Line { text: if changed { d.word("changed.at.once") } else if named { d.word_with("kept.at.once.named", "name", d.shown_name(name)) } else { d.word("kept.at.once") }, tone: if named { 0 } else { 1 } }
     // Where nothing else names it, that it is kept comes first.
     let out: Vec<Line> = if named { [kept.clone()] } else { [] }
     for l in said { out.push(l.clone()) }
@@ -33,4 +42,33 @@ fn Desk.keep_at_once(mut d: Desk) {
 fn Desk.made_rings(d: Desk) -> bool {
     if d.glass.draft is .Some(m) { return m.live.w.can_ring() }
     if d.live_at(d.glass.last) is .Some(i) { d.glass.live[i].w.can_ring() } else { false }
+}
+
+/// Whether a kept thing holds exactly what it was made with: nothing rang, nothing was ticked or written in it.
+fn Desk.as_made(d: Desk, name: str, src: str) -> bool {
+    let .Some(i) = d.live_at(name) else { return false }
+    let (w, _, _) = read_widget(name, src, false)
+    if move w is .Some(first) { first.state() == d.glass.live[i].w.state() } else { false }
+}
+
+/// A reminder that is kept can't take another time, since what it holds has begun. One that is still as it was
+/// made can: "at 20:00" under a reminder Heme set for eight in the morning is how a person says which eight they
+/// meant, and before it was kept at once that was a press on its draft. It is made again whole, in its place.
+/// True when that was done.
+fn Desk.remake_fresh(mut d: Desk, name: str, words: str, src: str) -> bool {
+    if !d.as_made(name, src) { return false }
+    let left: Vec<str> = []
+    let .Some(m) = make_partly(words, src, d.store.files, mut left) else { return false }
+    if left.len() > 0 || !d.remove_widget(name) { return false }
+    d.sync()
+    d.propose(Made { path: "widgets/$name", source: m.source.clone(), say: m.say.clone() }, "", words) == ""
+}
+
+/// Whether a line is a change as Heme's own offers write it: "change NAME …", by the name a thing is kept under.
+/// It was heard as an appointment, "Change start, Sunday", once the calendar it meant was kept.
+pub fn Desk.offer_line(d: Desk, line: str) -> bool {
+    if !line.starts_with("change ") { return false }
+    let rest = line[7..line.len()].trim()
+    let name = rest[0..(rest.find(" ") ?? rest.len())]
+    name != "" && d.has_widget(name)
 }
