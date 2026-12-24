@@ -41,6 +41,8 @@ const VOICE_PLAY_MS: u64 = 48
 const VOICE_PLAY_PIECE: u64 = 8192
 /// How far ahead of the ear sound is given to the body. Little, so that hush is quick.
 const VOICE_AHEAD_MS: u64 = 700
+/// The system's own voice that never says it is done has stopped by then.
+const VOICE_OUTSIDE_MS: u64 = 180_000
 
 pub struct Voice {
     phase: VoicePhase, words: str, answer: str, why: str
@@ -61,6 +63,8 @@ pub struct Voice {
     takes: Vec<VoiceTake>, done: Vec<VoiceDone>
     // What is being said aloud.
     play: Vec<u8>, played: u64, play_from: u64, shown: u64
+    /// The system's own voice speaks it, outside: no sound passes here (`reading.blood`).
+    outside: bool
     frame: u64, fresh: bool
 }
 
@@ -70,7 +74,7 @@ pub fn Voice.new() -> Voice {
         now: 0, since: 0, was: .Idle, down: false, down_at: 0, spent: false
         sound: [], half: .None, seq: 0, heard: 0, ended: false, sound_at: 0
         sum: 0, squares: 0, count: 0, floor: 70, loud: 0, spoke: false, quiet: 0, peak: 0, peaks: 0
-        takes: [], done: [], play: [], played: 0, play_from: 0, shown: 0, frame: 0, fresh: false
+        takes: [], done: [], play: [], played: 0, play_from: 0, shown: 0, outside: false, frame: 0, fresh: false
     }
 }
 
@@ -299,6 +303,21 @@ pub fn Voice.speak(mut v: Voice, wav: [u8], now: u64) -> bool {
     true
 }
 
+/// The system's own voice says it: Speaking without sound, until `said_outside` or `hush`.
+pub fn Voice.speak_outside(mut v: Voice, now: u64) -> bool {
+    if v.phase == .Listening { return false }
+    v.hush()
+    v.outside = true
+    v.play_from = now
+    v.level = []
+    v.why = ""
+    voice_enter(mut v, .Speaking, now)
+    true
+}
+
+/// The system's voice is done.
+pub fn Voice.said_outside(mut v: Voice) { if v.outside { v.hush() } }
+
 /// `.None` also means "not yet": sound goes out only a little ahead of the ear. Ask again while the
 /// phase is Speaking.
 pub fn Voice.next_play(mut v: Voice) -> Option<Vec<u8>> {
@@ -317,6 +336,7 @@ pub fn Voice.hush(mut v: Voice) {
     v.play = []
     v.played = 0
     v.shown = 0
+    v.outside = false
     if v.phase == .Speaking { voice_enter(mut v, .Idle, v.now) }
 }
 
@@ -366,6 +386,19 @@ pub fn Voice.tick(mut v: Voice, now: u64) -> bool {
 /// While speaking, the wave shows what is heard now, not what was handed out.
 priv fn voice_follow(mut v: Voice, now: u64) {
     let at = less(now, v.play_from)
+    if v.outside {
+        // Nothing to measure: the mouth moves in syllables until the system says it is done.
+        if at > VOICE_OUTSIDE_MS {
+            v.hush()
+            return
+        }
+        while v.shown + 60 <= at {
+            v.shown += 60
+            v.peak = if v.shown / 180 % 3 == 2 { 400 } else { 2500 }
+            voice_note(mut v)
+        }
+        return
+    }
     let whole = v.play.len() / VOICE_PLAY_MS
     if at > whole + 200 && v.played >= v.play.len() || at > whole + 10_000 {
         v.hush()

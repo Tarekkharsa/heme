@@ -134,6 +134,22 @@ DAY = [
     ("kind.to-do", "To-do", "مهام", "Aufgaben", "À faire", "Tareas"),
     ("kind.calculator", "Calculator", "آلة حاسبة", "Rechner", "Calculatrice", "Calculadora"),
     ("kind.stopwatch", "Stopwatch", "ساعة توقيف", "Stoppuhr", "Chronomètre", "Cronómetro"),
+    # hearing and speaking on a device alone (core/reading.blood)
+    ("hear.none", "This device can't write down what you say by itself. Typing always works.", "لا يستطيع هذا الجهاز وحده كتابة ما تقوله. الكتابة تعمل دائماً.", "Dieses Gerät kann nicht allein aufschreiben, was Sie sagen. Schreiben geht immer.", "Cet appareil ne peut pas écrire seul ce que vous dites. Écrire marche toujours.", "Este dispositivo no puede escribir solo lo que dice. Escribir siempre funciona."),
+    ("hear.circle", "None of your devices can write down speech yet. The guide shows how to teach your computer.", "لا يستطيع أي من أجهزتك كتابة الكلام بعد. الدليل يشرح كيف تعلّم حاسوبك ذلك.", "Noch keines Ihrer Geräte kann Gesprochenes aufschreiben. Die Anleitung zeigt, wie Ihr Computer es lernt.", "Aucun de vos appareils ne sait encore écrire ce qui est dit. Le guide montre comment l’apprendre à votre ordinateur.", "Ninguno de sus dispositivos sabe aún escribir lo que se dice. La guía muestra cómo enseñárselo a su ordenador."),
+    ("ears.title", "Where your voice goes", "أين يذهب صوتك", "Wohin Ihre Stimme geht", "Où va votre voix", "Adónde va su voz"),
+    ("ears.away", "To write down what you say, this device uses the speech service of its system. That service may send the sound to the company that made it. Heme itself keeps no recording.", "لكتابة ما تقوله يستخدم هذا الجهاز خدمة الكلام في نظامه. قد ترسل هذه الخدمة الصوت إلى الشركة التي صنعتها. Heme نفسه لا يحتفظ بأي تسجيل.", "Um aufzuschreiben, was Sie sagen, nutzt dieses Gerät den Sprachdienst seines Systems. Dieser Dienst kann den Ton an die Firma schicken, die ihn gemacht hat. Heme selbst behält keine Aufnahme.", "Pour écrire ce que vous dites, cet appareil utilise le service vocal de son système. Ce service peut envoyer le son à l’entreprise qui l’a fait. Heme ne garde aucun enregistrement.", "Para escribir lo que dice, este dispositivo usa el servicio de voz de su sistema. Ese servicio puede enviar el sonido a la empresa que lo hizo. Heme no guarda ninguna grabación."),
+    ("ears.else", "Typing always works without it.", "الكتابة تعمل دائماً بدونها.", "Schreiben geht immer, auch ohne.", "Écrire marche toujours, sans lui.", "Escribir siempre funciona, sin él."),
+    ("ears.yes", "use it", "استخدمها", "nutzen", "l’utiliser", "usarlo"),
+    ("ears.no", "not now", "ليس الآن", "jetzt nicht", "pas maintenant", "ahora no"),
+    ("ears.ready", "Now you can talk to me.", "يمكنك الآن أن تتحدث إليّ.", "Jetzt können Sie mit mir sprechen.", "Vous pouvez maintenant me parler.", "Ahora puede hablarme."),
+    ("read.mute", "This device has no voice of its own. The screen reader of its system can read everything here.", "ليس لهذا الجهاز صوت خاص به. قارئ الشاشة في نظامه يستطيع قراءة كل شيء هنا.", "Dieses Gerät hat keine eigene Stimme. Der Bildschirmleser seines Systems kann alles hier vorlesen.", "Cet appareil n’a pas de voix à lui. Le lecteur d’écran de son système peut tout lire ici.", "Este dispositivo no tiene voz propia. El lector de pantalla de su sistema puede leerlo todo aquí."),
+    ("read.slower", "Slower now.", "أبطأ الآن.", "Jetzt langsamer.", "Plus lentement maintenant.", "Ahora más despacio."),
+    ("read.faster", "Faster now.", "أسرع الآن.", "Jetzt schneller.", "Plus vite maintenant.", "Ahora más rápido."),
+    ("read.normal", "The usual speed again.", "عدت إلى السرعة المعتادة.", "Wieder im üblichen Tempo.", "De nouveau à la vitesse habituelle.", "Otra vez a la velocidad de siempre."),
+    ("read.slowest", "This is as slow as I read.", "هذه أبطأ سرعة أقرأ بها.", "Langsamer lese ich nicht.", "Je ne lis pas plus lentement.", "No leo más despacio que esto."),
+    ("read.fastest", "This is as fast as I read.", "هذه أسرع سرعة أقرأ بها.", "Schneller lese ich nicht.", "Je ne lis pas plus vite.", "No leo más rápido que esto."),
+
 ]
 
 # Short words: on the bar, in menus, in help, and inside the widgets this device makes by itself.
@@ -295,6 +311,8 @@ LABELS = [
     ("Write a note", "اكتب ملاحظة", "Notiz schreiben", "Écrivez une note", "Escriba una nota"),
     ("Enter keeps a note", "Enter يحفظ الملاحظة", "Enter behält die Notiz", "Entrée garde la note", "Intro guarda la nota"),
     ("Nothing here yet", "لا شيء هنا بعد", "Hier ist noch nichts", "Encore rien ici", "Aquí no hay nada todavía"),
+    # beside the button to talk: a conversation with Heme, which a person must not take for the telephone
+    ("chat", "محادثة", "Gespräch", "discussion", "charla"),
 ]
 
 # Lines of core/moving_words.blood that a person meets on the first day: German, French, Spanish.

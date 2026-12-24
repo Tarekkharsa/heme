@@ -42,6 +42,10 @@ pub struct Far {
     /// What is being said, as far as it is known, and until when the ears here only take whole sentences.
     heard: Heard, soon_rests: u64
     call: Call
+    /// Counts what the voice was told to do, so that a spoken line that did that isn't answered aloud as well.
+    voiced: u64
+    /// The job in which the system's own voice says `say_text`, and the text that a new speed says again.
+    says_job: u64, again: str
 }
 
 const FAR_EARS: u32 = 4
@@ -75,7 +79,7 @@ pub fn Far.new() -> Far {
         out: [], jobs: [], asks: [], next: 1, panels: [], pressed: false, holding: false
         unlocking: false, unlock_due: false, ear: "", aloud: false
         say_to: "", say_text: "", wav: [], saids: [], cards: [], needs_left: 0, needs_until: 0
-        offers_at: 0, hands_at: 0, heard: Heard { take: 0, text: "" }, soon_rests: 0, call: Call.new()
+        offers_at: 0, hands_at: 0, heard: Heard { take: 0, text: "" }, soon_rests: 0, call: Call.new(), voiced: 0, says_job: 0, again: ""
     }
 }
 
@@ -170,10 +174,11 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
                 }
             }
             // Without its sound the answer still stands on the screen.
+            else if d.far.voice.outside { if j.text == d.far.say_text { d.far.voice.said_outside() } }
             else if ok && j.text == d.far.say_text { let _ = d.far.voice.speak(body, d.now) }
         }
         .CallEars => d.call_words(j.deed, ok, text)
-        .CallVoice => { if ok { d.call_sound(j.deed, body) } else { d.call_sound(j.deed, []) } }
+        .CallVoice => { if d.far.call.mouth.outside { d.call_said(j.deed) } else if ok { d.call_sound(j.deed, body) } else { d.call_sound(j.deed, []) } }
         .Offers => if ok { d.far_offers(text) }
         .Do => { d.far.hands.finished(j.deed, ok, text, d.now) }
         .GuestNeeds => { d.far.hands.finished(j.deed, ok, text, d.now) }
@@ -209,10 +214,11 @@ pub fn Desk.talk(mut d: Desk, down: bool) {
     d.stale = true
     if d.call_press(down) { return }
     if d.far.voice.phase == .Speaking { d.far.voice.hush() }
-    let .Some(ear) = d.far_lender(FAR_EARS) else {
+    let .Some(ear) = d.ear_for() else {
         d.far_no_ears()
         return
     }
+    if ear == "" && d.ears_ask() { return }
     d.far.ear = ear.clone()
     d.far.aloud = false
     d.far.voice.hold(true, d.now)
@@ -220,7 +226,7 @@ pub fn Desk.talk(mut d: Desk, down: bool) {
     d.log.voice = d.log.story
 }
 
-fn Desk.far_no_ears(mut d: Desk) { d.far.voice.fail(if d.link.in_circle() { "None of your devices can write down speech yet. The guide shows how to teach your computer." } else { "Join your computer's circle first. It writes down what you say." }, d.now) }
+fn Desk.far_no_ears(mut d: Desk) { d.far.voice.fail(d.word(if d.link.in_circle() { "hear.circle" } else { "hear.none" }), d.now) }
 
 /// Passes recorded sound on to whoever has ears.
 fn Desk.far_sound(mut d: Desk) {
@@ -233,7 +239,7 @@ fn Desk.far_sound(mut d: Desk) {
             let wav = d.far.voice.collect("", take, piece.0, piece.1, piece.2, d.now)
             if move wav is .Some(w) {
                 d.hear_soon_over("", take)
-                d.far_job(.Ears, "ears", w.clone(), "", 0, take, "")
+                d.far_job(.Ears, "ears", d.ears_body(w), "", 0, take, "")
             } else { let _ = d.hear_soon("", take, 0) }
         } else {
             let end = if piece.1 { "1" } else { "0" }
@@ -246,7 +252,7 @@ fn Desk.far_sound(mut d: Desk) {
 
 /// Another device wants its sound written down.
 fn Desk.far_hear(mut d: Desk, from_: str, id: u64, text: str) -> str {
-    if d.powers & FAR_EARS == 0 { return "no ears here" }
+    if d.powers & FAR_EARS == 0 || d.powers & FAR_EARS_AWAY != 0 { return "no ears here" }
     let nl = text.find("\n") ?? 0
     let head = text[0..nl].clone()
     let w = head.split(" ")
@@ -260,7 +266,7 @@ fn Desk.far_hear(mut d: Desk, from_: str, id: u64, text: str) -> str {
     if last { d.hear_soon_over(from_, take) }
     // The answer to a piece is the words so far. It waits until they are written down.
     if !last { if !d.hear_soon(from_, take, id) { d.link.answer(from_, id, 200, "") } }
-    else if move wav is .Some(f) { d.far_job(.Ears, "ears", f.clone(), from_, id, 0, "") }
+    else if move wav is .Some(f) { d.far_job(.Ears, "ears", d.ears_body(f), from_, id, 0, "") }
     else { return "a piece of the sound is missing. Please say it again" }
     ""
 }
@@ -286,6 +292,11 @@ fn Desk.far_words(mut d: Desk, words: str) {
     }
     let said = d.far.voice.words.clone()
     if d.far_next(said) { return }
+    // What is said to the voice itself is for this device, never a deed on a computer.
+    if reading_line(said) {
+        d.far_act(.Make { words: said.clone() }, false)
+        return
+    }
     let means = intent(said, d.computers(), d.far_id(), d.far.cards)
     // What this device can make by itself needs no model to be understood.
     if means is .Unsure { .. } { if d.is_wish(said) { means = .Make { words: said.clone() } } }
@@ -325,9 +336,16 @@ fn Desk.far_act(mut d: Desk, means: Intent, foreign: bool) {
         .Deed { deed } => d.far_deed(deed, foreign)
         .Make { words } => {
             // A voice asks like a remote key does: it can't give rights.
+            let voiced = d.far.voiced
             d.remote = true
             d.submit(words)
             d.remote = false
+            // It was something to read, or to stop reading: that is the answer.
+            if d.far.voiced != voiced {
+                d.far.aloud = false
+                if d.far.voice.phase is .Thinking { voice_enter(mut d.far.voice, .Idle, d.now) }
+                return
+            }
             // A model is asked what that means, and then there is something to say.
             if d.glass.making is .Some(k) { if k.round == 0 { return } }
             d.far_answer(d.wish_told())
@@ -363,10 +381,17 @@ fn Desk.far_answer(mut d: Desk, text: str) {
 fn Desk.far_speaks(mut d: Desk, said: str) {
     if said == "" || d.powers & FAR_SPEAKER == 0 { return }
     let .Some(who) = d.far_lender(FAR_VOICE) else { return }
+    d.far.voiced += 1
+    d.far.again = said.clone()
     d.far.say_text = said.clone()
     d.far.say_to = who.clone()
     d.far.wav = []
-    if who == "" { d.far_job(.Voice, "voice", far_bytes("default 1.0\n$said"), "", 0, 0, said) }
+    if who == "" {
+        d.far_job(.Voice, "voice", far_bytes("${d.voice_head()}\n$said"), "", 0, 0, said)
+        d.far.says_job = d.far.next - 1
+        // The system's voice speaks it itself, and tells when it is done.
+        if d.powers & FAR_SAYS != 0 { let _ = d.far.voice.speak_outside(d.now) }
+    }
     else { d.far_fetch_sound() }
 }
 
@@ -393,7 +418,7 @@ fn Desk.far_sound_in(mut d: Desk, text: str) {
 
 /// Another device wants text made into sound. It asks again for each further piece.
 fn Desk.far_say(mut d: Desk, from_: str, id: u64, text: str) -> str {
-    if d.powers & FAR_VOICE == 0 { return "no voice here" }
+    if d.powers & FAR_VOICE == 0 || d.powers & FAR_SAYS != 0 { return "no voice here" }
     let nl = text.find("\n") ?? 0
     let at = std.num.parse_u64(text[0..nl]) ?? 0
     let said = text[nl..].trim()
@@ -404,7 +429,7 @@ fn Desk.far_say(mut d: Desk, from_: str, id: u64, text: str) -> str {
     } }
     if at != 0 { return "that sound is gone" }
     if d.far_lent() >= FAR_LENT { return "busy" }
-    d.far_job(.Voice, "voice", far_bytes("default 1.0\n$said"), from_, id, 0, said)
+    d.far_job(.Voice, "voice", far_bytes("${d.voice_head()}\n$said"), from_, id, 0, said)
     ""
 }
 
@@ -643,6 +668,7 @@ pub fn Desk.far_tick(mut d: Desk) {
     d.hear_tick()
     d.far_sound()
     d.call_tick()
+    d.says_tick()
     if d.now >= d.far.hands_at + 1000 {
         d.far.hands_at = d.now
         d.far.hands.tick(d.now)
@@ -919,7 +945,7 @@ fn Desk.voice_place(d: Desk) -> Option<Rect> {
     let busy = d.voice_busy()
     let w = d.grid.w
     let h = d.grid.h
-    if d.tiny() { return if h > 3 && (busy || d.glass.focus == "" && d.glass.line == "" && d.powers & FAR_MIC != 0) && d.space == 0 { .Some(Rect { x: 0, y: 1, w, h: h - 1 }) } else { .None } }
+    if d.tiny() { return if h > 3 && (busy || d.glass.focus == "" && d.glass.line == "" && d.powers & FAR_MIC != 0 && d.can_hear()) && d.space == 0 { .Some(Rect { x: 0, y: 1, w, h: h - 1 }) } else { .None } }
     if !busy || h < 12 || w < 24 { return .None }
     let wide = smaller(w - 2, 64)
     let rows: u64 = if d.far.voice.answer.len() > 60 || d.far.voice.why.len() > 60 { 8 } else { 3 }
@@ -935,7 +961,7 @@ fn Desk.voice_busy(d: Desk) -> bool { d.far.voice.phase != .Idle || d.far.voice.
 
 /// The small button while nobody talks.
 fn Desk.talk_chip(d: Desk) -> Option<Rect> {
-    if d.powers & FAR_MIC == 0 || d.settle_silent() || d.tiny() || d.grid.h < 12 || d.glass.line != "" || d.space != 0 || d.voice_place() is .Some(_) { return .None }
+    if d.powers & FAR_MIC == 0 || !d.can_hear() || d.settle_silent() || d.tiny() || d.grid.h < 12 || d.glass.line != "" || d.space != 0 || d.voice_place() is .Some(_) { return .None }
     // A thumb needs more room than a mouse, also after its keyboard was used.
     let big = d.touched || d.narrow()
     let w: u64 = if big && d.grid.w < 60 { 8 } else if big { 16 } else { 12 }

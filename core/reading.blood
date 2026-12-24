@@ -1,0 +1,176 @@
+/// A device that hears and speaks by itself, with the speech of its own system: Android's recogniser and voice, a
+/// browser's. And what a person says to the voice: read this, stop reading, slower. docs/VOICE.md, "On a device alone".
+namespace heme
+
+/// Power bits. The ears and the voice are the system's: an `ears` job begins with the person's language, `LANG\n`, before the WAV.
+pub const FAR_SYSTEM: u32 = 65536
+/// Those ears may send the sound to the maker of the system. They are used only after the person said yes to it here, by touch.
+pub const FAR_EARS_AWAY: u32 = 131072
+/// The voice speaks by itself: a `voice` job is answered when it was said, with no sound, and a `stop` silences it.
+pub const FAR_SAYS: u32 = 262144
+
+/// The devices whose person allowed their system's ears, one id in a line.
+const EARS_AWAY_FILE: str = "system/ears away"
+const SPEED_FILE: str = "system/speed"
+const SPEED_LEAST: u64 = 50
+const SPEED_MOST: u64 = 200
+
+// What a person says to the voice. Compared after `answer_said`, the list as much as the sentence.
+const READ_NOW: str = "read this to me|read this|read it to me|read it|read it out|read it aloud|read this aloud|read the screen|read me the screen|read that again|read it again|read again|lies mir das vor|lies das vor|lies es vor|lies vor|lies den bildschirm vor|lies mir den bildschirm vor|vorlesen|lies es noch einmal|lis-moi ça|lis moi ca|lis ça|lis-le|lis le|lis l'écran|lis-moi l'écran|lis à voix haute|relis|relis-le|léeme esto|leeme esto|lee esto|léelo|leelo|lee la pantalla|léeme la pantalla|lee en voz alta|léelo otra vez|lee otra vez|اقرأ هذا|اقرأ هذا لي|اقرا هذا|اقرأ الشاشة|اقرأ الشاشة لي|اقرا الشاشه|اقرأها|اقرأ بصوت عال|اقرأ مرة أخرى|اقرأها مرة أخرى"
+const READ_STOP: str = "stop reading|stop reading aloud|stop reading to me|stop speaking|enough|that's enough|thats enough|hush|shush|shh|hör auf zu lesen|hör auf vorzulesen|nicht mehr vorlesen|genug|das reicht|arrête de lire|arrête la lecture|ça suffit|ca suffit|assez|deja de leer|para de leer|basta|ya basta|توقف عن القراءة|توقف عن القراءه|كفى|كفاية|يكفي"
+const READ_SLOWER: str = "slower|speak slower|read slower|talk slower|slow down|more slowly|slower please|too fast|not so fast|langsamer|sprich langsamer|lies langsamer|zu schnell|nicht so schnell|plus lentement|moins vite|parle plus lentement|lis plus lentement|trop vite|más despacio|mas despacio|más lento|mas lento|habla más despacio|lee más despacio|demasiado rápido|أبطأ|ابطأ|ببطء|تكلم ببطء|اقرأ ببطء|على مهلك|سريع جدا"
+const READ_FASTER: str = "faster|speak faster|read faster|talk faster|speed up|too slow|schneller|sprich schneller|lies schneller|zu langsam|plus vite|parle plus vite|lis plus vite|trop lent|más rápido|mas rapido|habla más rápido|lee más rápido|demasiado lento|أسرع|اسرع|تكلم بسرعة|اقرأ بسرعة|بطيء جدا"
+const READ_NORMAL: str = "normal speed|usual speed|read normally|speak normally|normales tempo|normale geschwindigkeit|vitesse normale|velocidad normal|سرعة عادية|السرعة العادية"
+/// A conversation with Heme without holding a button. "call" alone belongs to the telephone.
+/// "call" alone, "call heme" and "start a call" stay as the old ways in; "call Sara" is the telephone's.
+const CHAT_BEGINS: str = "call|call heme|start a call|chat|a chat|chat with me|let's chat|lets chat|start a chat|let's talk|lets talk|talk with me|talk to me|have a conversation|let's have a conversation|start a conversation|a conversation|gespräch|ein gespräch|lass uns reden|lass uns sprechen|sprich mit mir|rede mit mir|unterhalte dich mit mir|discussion|une discussion|discuter|discutons|parlons|parle avec moi|parle-moi|une conversation|charla|una charla|charlar|charlemos|hablemos|habla conmigo|háblame|una conversación|محادثة|دردشة|لنتحدث|تحدث معي|كلمني"
+
+/// Whether a line is one of a list, both folded the same way.
+fn reading_is(list: str, line: str) -> bool {
+    if line.len() > 200 { return false }
+    let said = answer_said(line)
+    if said == "" { return false }
+    for p in list.split("|") { if answer_said(p) == said { return true } }
+    false
+}
+
+fn chat_begins(words: str) -> bool { reading_is(CHAT_BEGINS, words) }
+
+/// A line that tells the voice what to do.
+fn reading_line(line: str) -> bool {
+    in_list_of(READ_ALL, answer_said(line)) || reading_is(READ_NOW, line) || reading_is(READ_STOP, line) || reading_is(READ_SLOWER, line) || reading_is(READ_FASTER, line) || reading_is(READ_NORMAL, line)
+}
+
+// The voice
+
+/// How fast the voice reads, in percent.
+fn Desk.read_speed(d: Desk) -> u64 {
+    let .Some(i) = find_file(d.store.files, SPEED_FILE) else { return 100 }
+    let n = std.num.parse_u64(d.store.files[i].text.trim()) ?? 100
+    if n < SPEED_LEAST || n > SPEED_MOST { 100 } else { n }
+}
+
+/// `VOICE SPEED` of a `voice` job: the person's language, and the speed as "0.80". A body that has no voice
+/// of that name uses its usual one.
+fn Desk.voice_head(d: Desk) -> str {
+    let p = d.read_speed()
+    "${words_tongue(d.settle_tongue())} ${p / 100}.${two(p % 100)}"
+}
+
+/// The bytes of an `ears` job for the body here.
+fn Desk.ears_body(d: Desk, move wav: Vec<u8>) -> Vec<u8> {
+    if d.powers & FAR_SYSTEM == 0 { return move wav }
+    let out = far_bytes("${words_tongue(d.settle_tongue())}\n")
+    out.push_bytes(wav.view_of())
+    out
+}
+
+// The ears
+
+/// Something can write down what is said here, so talking is offered.
+fn Desk.can_hear(d: Desk) -> bool { d.ear_for() is .Some(_) }
+
+/// Whether the person here said yes to the system's ears sending sound away.
+fn Desk.ears_agreed(d: Desk) -> bool {
+    let .Some(i) = find_file(d.store.files, EARS_AWAY_FILE) else { return false }
+    let me = d.far_id()
+    for l in d.store.files[i].text.lines() { if l.trim() == me { return true } }
+    false
+}
+
+/// Who writes down what is said here. Ears that send the sound away come last until they were allowed.
+fn Desk.ear_for(d: Desk) -> Option<str> {
+    let ear = d.far_lender(FAR_EARS)?
+    if ear == "" && d.powers & FAR_EARS_AWAY != 0 && !d.ears_agreed() { if d.place_away(FAR_EARS) is .Some(b) { return .Some(b.0) } }
+    .Some(ear)
+}
+
+/// Asks once, before any sound could leave the device. True while the question stands. A card is
+/// answered only by this device's own touch or keys, so no voice can say yes to it.
+fn Desk.ears_ask(mut d: Desk) -> bool {
+    if d.powers & FAR_EARS_AWAY == 0 || d.ears_agreed() { return false }
+    if d.card is .Some(_) { return true }
+    let rows: Vec<Line> = [Line { text: d.word("ears.away"), tone: 0 }, Line { text: d.word("ears.else"), tone: 1 }]
+    d.show_card(Card { title: d.word("ears.title"), rows: move rows, yes: d.word("ears.yes"), no: d.word("ears.no"), act: .EarsAway })
+    true
+}
+
+/// The yes of that card.
+fn Desk.ears_away_yes(mut d: Desk) {
+    let text = if find_file(d.store.files, EARS_AWAY_FILE) is .Some(i) { d.store.files[i].text.clone() } else { "" }
+    let lines: Vec<str> = []
+    for l in text.lines() { if l.trim() != "" && lines.len() < 31 { lines.push(l.trim()) } }
+    lines.push(d.far_id())
+    d.store.write(d.time(), "heme", EARS_AWAY_FILE, std.text.join(lines, "\n"))
+    d.say(d.word("ears.ready"))
+}
+
+// The system's own voice
+
+/// A voice that speaks by itself is silenced by ending its job: when Heme no longer speaks that text.
+fn Desk.says_tick(mut d: Desk) {
+    if d.powers & FAR_SAYS == 0 { return }
+    let speaks = d.far.voice.outside && d.far.voice.phase == .Speaking
+    let calls = d.far.call.on && d.far.call.mouth.outside && d.far.call.mouth.phase == .Speaking
+    let over: Vec<u64> = []
+    for j in d.far.jobs {
+        if j.work == .Voice && j.ask == 0 && !(speaks && j.id == d.far.says_job) { over.push(j.id) }
+        if j.work == .CallVoice && !(calls && j.deed == d.far.call.asking) { over.push(j.id) }
+    }
+    for id in over { d.far_end_job(id) }
+}
+
+/// A call with the system's voice: one sentence at a time, said while it is made.
+fn Desk.call_say_outside(mut d: Desk, waits: bool) {
+    if d.far.call.saying || waits || d.far.call.asking != 0 || d.far.call.says.len() == 0 { return }
+    let id = d.far.call.says[0].id
+    let text = d.far.call.says[0].text.clone()
+    d.far.call.asking = id
+    d.far.call.asked_at = d.now
+    d.far.call.from_ = ""
+    d.far_job(.CallVoice, "voice", far_bytes("${d.voice_head()}\n$text"), "", 0, id, "")
+    if d.far.call.mouth.speak_outside(d.now) {
+        d.far.call.saying = true
+        d.far.call.said.push(text.clone())
+        if d.far.call.said.len() > 3 { d.far.call.said.drop_front(1) }
+    }
+    d.stale = true
+}
+
+/// The system said a sentence of the call, or couldn't.
+fn Desk.call_said(mut d: Desk, id: u64) {
+    if id != d.far.call.asking { return }
+    d.far.call.asking = 0
+    d.far.call.mouth.said_outside()
+    d.call_talk()
+}
+
+// What a person says to the voice
+
+/// "read this to me", "stop reading", "slower", "faster", "normal speed". True when the line was one of them.
+fn Desk.reading_hears(mut d: Desk, line: str) -> bool {
+    if reading_is(READ_STOP, line) {
+        d.far.voice.hush()
+        d.call_quiet()
+        d.far.voiced += 1
+        return true
+    }
+    let speed = d.read_speed()
+    let want = if reading_is(READ_SLOWER, line) { less(speed, 20) } else if reading_is(READ_FASTER, line) { speed + 20 } else if reading_is(READ_NORMAL, line) { 100 } else { 0 }
+    if want == 0 { return false }
+    if d.powers & FAR_SPEAKER == 0 || d.far_lender(FAR_VOICE) is .None {
+        d.glass.answer = [Line { text: d.word("read.mute"), tone: 0 }]
+        return true
+    }
+    let fit = if want < SPEED_LEAST { SPEED_LEAST } else if want > SPEED_MOST { SPEED_MOST } else { want }
+    let key = if fit == speed && fit != 100 { if fit == SPEED_LEAST { "read.slowest" } else { "read.fastest" } } else if fit == 100 { "read.normal" } else if fit < speed { "read.slower" } else { "read.faster" }
+    d.store.write(d.time(), "heme", SPEED_FILE, "$fit")
+    let told = d.word(key)
+    // What was being read comes again at the new speed, after a word about the speed, which isn't said again later.
+    let again = d.far.again.clone()
+    d.glass.answer = [Line { text: told.clone(), tone: 0 }]
+    d.heard.was.push(told.clone())
+    d.far_speaks(if again == "" || again.len() > 3000 { told } else { "$told $again" })
+    d.far.again = move again
+    true
+}
