@@ -73,7 +73,8 @@ fn ring_local(utc: u64, zone: i64) -> u64 {
 /// Whether it rings on this day since 1970, which began with a Thursday.
 fn Ring.on_day(r: Ring, day: u64) -> bool {
     if r.days == RING_YEARLY { return ring_yearly_on(r.day, day) }
-    r.days >> ((day + 4) % 7).to_u8() & 1 == 1
+    if r.days == RING_MONTHLY { return r.month().on(day) }
+    r.days >> ((day + 4) % 7).to_u8() & 1 == 1 && (r.step <= 1 || ring_weeks_on(r.day, r.step, day))
 }
 
 /// Whether `day` is the date of `first` in another year. One of 29 February comes on the 28th in other years.
@@ -113,7 +114,15 @@ fn Ring.last(r: Ring, utc: u64, zone: i64) -> Option<u64> {
         return if at <= utc && at >= r.from_ * 1000 { .Some(at) } else { .None }
     }
     let today = ring_local(utc, zone) / RING_DAY
-    for back in 0u64..8 {
+    if r.days == RING_MONTHLY {
+        // Today's may be still to come: then the one before.
+        let day = r.month().before(today)
+        if day != 0 && ring_moment(day, r.time, zone) > utc { day = r.month().before(day - 1) }
+        let at = if day == 0 { 0 } else { ring_moment(day, r.time, zone) }
+        if at == 0 || r.until != 0 && at > r.until * 1000 { return .None }
+        return if at >= r.from_ * 1000 { .Some(at) } else { .None }
+    }
+    for back in 0u64..(7 * larger(r.step, 1) + 1) {
         if back > today { break }
         let at = ring_moment(today - back, r.time, zone)
         // After its last day it has stopped: what came before that was answered or missed then.
@@ -143,7 +152,18 @@ fn Ring.next(r: Ring, utc: u64, zone: i64) -> Vec<u64> {
     // One that starts later is looked for from there.
     let start = larger(utc, less(r.from_ * 1000, 1))
     let today = ring_local(start, zone) / RING_DAY
-    for ahead in 0..RING_AHEAD {
+    // The next three, also when they are months away: a phone that isn't opened for a while still rings.
+    if r.days == RING_MONTHLY {
+        let day = r.month().after(today)
+        while day != 0 && out.len() < 3 {
+            let at = ring_moment(day, r.time, zone)
+            if r.until != 0 && at > r.until * 1000 { break }
+            if at > start { out.push(at) }
+            day = r.month().after(day + 1)
+        }
+        return out
+    }
+    for ahead in 0..(RING_AHEAD * larger(r.step, 1)) {
         let at = ring_moment(today + ahead, r.time, zone)
         if r.until != 0 && at > r.until * 1000 { break }
         if at > start && r.on_day(today + ahead) { out.push(at) }

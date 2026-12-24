@@ -6,14 +6,18 @@ namespace heme
 /// One thing that rings: once at `at`, or at minute `time` by the clock on the wall, either on `day`,
 /// counted from 1970, or on each of `days`, a bit for each weekday with Sunday the lowest. Seconds since
 /// 1970. Nothing rings before `from_`, nor after `until`, when it isn't 0.
-pub struct Ring { key: u64, what: str, at: u64, time: u64, day: u64, days: u32, from_: u64, until: u64, val: WVal }
+pub struct Ring {
+    key: u64, what: str, at: u64, time: u64, day: u64, days: u32, from_: u64, until: u64, val: WVal
+    /// Every so many weeks from the week of `day`, or months for `RING_MONTHLY`, with how it finds its day in a month and which date (core/ring_month.blood).
+    step: u64 = 0, how: u64 = 0, mday: u64 = 0
+}
 
 const RINGS_MOST: u64 = 64
 /// `days` of one that rings on the date of its `day` every year. The bits of weekdays end below it.
 const RING_YEARLY: u32 = 128
 /// Longer words don't fit on a card, nor into a notification.
 const RING_WORDS: u64 = 160
-const RING_HOW: str = "rings takes a list like [(what: \"Tea\", at: until)], [(what: \"Pills\", time: 540, days: [1, 2])] or [(what: \"Anna\", time: 540, day: 20500, every: \"year\")]"
+const RING_HOW: str = "rings takes a list like [(what: \"Tea\", at: until)], [(what: \"Pills\", time: 540, days: [1, 2])], [(what: \"Anna\", time: 540, day: 20500, every: \"year\")] or [(what: \"Rent\", time: 540, day: 20500, every: \"month\")]"
 
 /// A list that asks for the clock would have to be worked out again every second, and nobody could know
 /// ahead what it says later.
@@ -93,6 +97,18 @@ fn w_rings(mut w: Widget, e: Env) -> Vec<Ring> fails { Mistake } {
         if minute >= 1440 { fail w_fail(line, "time is a minute of the day, 0 to 1439, but here it is $minute") }
         if w_ring_number(v, "day", line)? is .Some(day) {
             if day == 0 || day > 3_000_000 { continue }
+            // The rent: every month, or every few, from that day on.
+            if ring_month_of(v) is .Some(m) {
+                out.push(Ring { key: w_hash("${w.name}\n$what\n$day+$minute/month${m.step}.${m.how}.${m.mday}"), what: move what, at: 0, time: minute, day, days: RING_MONTHLY, from_, until, val: v.clone(), step: m.step, how: m.how, mday: m.mday })
+                continue
+            }
+            // The bins: on the weekday of that day, every few weeks.
+            let weeks = w_ring_number(v, "weeks", line)? ?? 0
+            if w_show(w_ring_field(v, "every")) == "week" && weeks > 1 {
+                let days = 1u32 << ((day + 4) % 7).to_u8()
+                out.push(Ring { key: w_hash("${w.name}\n$what\n$day+$minute/weeks${smaller(weeks, 52)}"), what: move what, at: 0, time: minute, day, days, from_: larger(from_, less(day, 1) * 86400), until, val: v.clone(), step: smaller(weeks, 52) })
+                continue
+            }
             // A birthday: on the date of that day, every year.
             let yearly = w_show(w_ring_field(v, "every")) == "year"
             out.push(Ring { key: w_hash("${w.name}\n$what\n$day+$minute${if yearly { "/year" } else { "" }}"), what: move what, at: 0, time: minute, day, days: if yearly { RING_YEARLY } else { 0 }, from_, until, val: v.clone() })

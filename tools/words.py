@@ -675,7 +675,7 @@ EVERYDAY_LABELS = [
     ("a calculator", "آلة حاسبة", "ein Taschenrechner", "une calculatrice", "una calculadora"),
     ("notes", "ملاحظات", "Notizen", "notes", "notas"),
     ("the weather", "الطقس", "das Wetter", "la météo", "el tiempo"),
-    ("I can ring on days of the week, at times of the day. Say it that way, such as every day at 9:00.", "أستطيع أن أرن في أيام الأسبوع، في أوقات من اليوم. قلها هكذا، مثل: كل يوم الساعة 9:00.", "Ich kann an Wochentagen zu Uhrzeiten klingeln. Sagen Sie es so, zum Beispiel: jeden Tag um 9:00.", "Je peux sonner certains jours de la semaine, à certaines heures. Dites-le ainsi, par exemple : tous les jours à 9:00.", "Puedo sonar en días de la semana, a horas del día. Dígalo así, por ejemplo: todos los días a las 9:00."),
+    ("I can ring on days of the week, of the month and of the year, at times of the day. Say it that way, such as every day at 9:00.", "أستطيع أن أرن في أيام الأسبوع والشهر والسنة، في أوقات من اليوم. قلها هكذا، مثل: كل يوم الساعة 9:00.", "Ich kann an Wochentagen, an Tagen im Monat und im Jahr klingeln, zu Uhrzeiten. Sagen Sie es so, etwa: jeden Tag um 9:00.", "Je peux sonner certains jours de la semaine, du mois et de l’année, à certaines heures. Dites-le ainsi, par exemple : tous les jours à 9:00.", "Puedo sonar en días de la semana, del mes y del año, a ciertas horas. Dígalo así, por ejemplo: todos los días a las 9:00."),
     ("I can't notice when that happens, so I would ring at the wrong time. I can ring at a time you say.", "لا أستطيع أن ألاحظ متى يحدث ذلك، فسأرن في وقت خاطئ. أستطيع أن أرن في وقت تقوله.", "Ich merke nicht, wann das geschieht, und würde zur falschen Zeit klingeln. Ich kann zu einer Zeit klingeln, die Sie sagen.", "Je ne peux pas remarquer quand cela arrive, je sonnerais donc au mauvais moment. Je peux sonner à l’heure que vous dites.", "No puedo notar cuándo ocurre eso, así que sonaría a destiempo. Puedo sonar a la hora que usted diga."),
     ("Which day is that? Say it with the day and the time, such as on Monday at 10.", "أي يوم هذا؟ قله مع اليوم والوقت، مثل: يوم الاثنين الساعة 10.", "Welcher Tag ist das? Sagen Sie es mit Tag und Uhrzeit, zum Beispiel: am Montag um 10.", "Quel jour est-ce ? Dites-le avec le jour et l’heure, par exemple : lundi à 10 h.", "¿Qué día es? Dígalo con el día y la hora, por ejemplo: el lunes a las 10."),
     ("When shall it ring? Say it with the time, such as tomorrow at 9, or in 20 minutes.", "متى أرن؟ قلها مع الوقت، مثل: غداً الساعة 9، أو بعد 20 دقيقة.", "Wann soll es klingeln? Sagen Sie es mit der Zeit, zum Beispiel: morgen um 9 oder in 20 Minuten.", "Quand dois-je sonner ? Dites-le avec l’heure, par exemple : demain à 9 h, ou dans 20 minutes.", "¿Cuándo debe sonar? Dígalo con la hora, por ejemplo: mañana a las 9, o en 20 minutos."),
@@ -2711,15 +2711,48 @@ FIRST_HOUR_LABELS = [
 ]
 
 
+HOUSEHOLD = [
+    # what comes back each month, every few weeks or each year (core/ring_month.blood)
+    ("ring.reminds", "Reminds you {when}: {what}.", "يذكّرك {when}: {what}.", "Erinnert Sie {when}: {what}.", "Vous rappelle {when} : {what}.", "Le recuerda {when}: {what}."),
+    ("when.at", "{when} at {time}", "{when} الساعة {time}", "{when} um {time}", "{when} à {time}", "{when} a las {time}"),
+    ("when.today", "today", "اليوم", "heute", "aujourd’hui", "hoy"),
+    ("when.tomorrow", "tomorrow", "غداً", "morgen", "demain", "mañana"),
+    ("when.on", "on {day}", "يوم {day}", "am {day}", "le {day}", "el {day}"),
+    ("when.every.day", "every day", "كل يوم", "jeden Tag", "tous les jours", "todos los días"),
+    ("when.every.weekday", "every weekday", "كل يوم عمل", "an jedem Werktag", "chaque jour de semaine", "cada día laborable"),
+    ("when.every", "every {days}", "كل {days}", "jeden {days}", "chaque {days}", "cada {days}"),
+    ("when.and", "and", "و", "und", "et", "y"),
+    ("when.first", ", the first time {when}", "، أول مرة {when}", ", zum ersten Mal {when}", ", la première fois {when}", ", la primera vez {when}"),
+    ("when.year", "every year on {date}", "كل سنة في {date}", "jedes Jahr am {date}", "chaque année le {date}", "cada año el {date}"),
+    ("when.weeks", "every {m} weeks on {day}", "كل {m} أسابيع يوم {day}", "alle {m} Wochen am {day}", "toutes les {m} semaines le {day}", "cada {m} semanas el {day}"),
+    ("when.weeks.2", "every other {day}", "كل أسبوعين يوم {day}", "jeden zweiten {day}", "un {day} sur deux", "cada dos semanas el {day}"),
+    ("month.date", "on the {date} of every month", "يوم {date} من كل شهر", "am {date}. jedes Monats", "le {date} de chaque mois", "el día {date} de cada mes"),
+    ("month.date.n", "on the {date} of every {m} months", "يوم {date} كل {m} أشهر", "am {date}. alle {m} Monate", "le {date} tous les {m} mois", "el día {date} cada {m} meses"),
+    ("month.last", "on the last day of every month", "في آخر يوم من كل شهر", "am letzten Tag jedes Monats", "le dernier jour de chaque mois", "el último día de cada mes"),
+    ("month.last.n", "on the last day of every {m} months", "في آخر يوم كل {m} أشهر", "am letzten Tag alle {m} Monate", "le dernier jour tous les {m} mois", "el último día cada {m} meses"),
+    ("month.week", "on the {nth} {day} of every month", "يوم {day} {nth} من كل شهر", "am {nth} {day} jedes Monats", "le {nth} {day} de chaque mois", "el {nth} {day} de cada mes"),
+    ("month.week.n", "on the {nth} {day} of every {m} months", "يوم {day} {nth} كل {m} أشهر", "am {nth} {day} alle {m} Monate", "le {nth} {day} tous les {m} mois", "el {nth} {day} cada {m} meses"),
+    ("month.nths", "first second third fourth fifth last", "الأول الثاني الثالث الرابع الخامس الأخير", "ersten zweiten dritten vierten fünften letzten", "premier deuxième troisième quatrième cinquième dernier", "primer segundo tercer cuarto quinto último"),
+    ("near.remind", "remind me {when}", "ذكّرني {when}", "erinnere mich {when}", "rappelle-moi {when}", "recuérdame {when}"),
+    ("month.short", "In a month with fewer days, on its last day.", "وفي شهر أقصر، في آخر يوم منه.", "In einem kürzeren Monat am letzten Tag.", "Dans un mois plus court, le dernier jour.", "En un mes más corto, el último día."),
+]
+
+HOUSEHOLD_LABELS = [
+    ("On which day of the month? Say it such as on the 1st of every month.", "في أي يوم من الشهر؟ قلها مثل: يوم 1 من كل شهر.", "An welchem Tag des Monats? Sagen Sie es etwa so: am 1. jedes Monats.", "Quel jour du mois ? Dites-le par exemple ainsi : le 1 de chaque mois.", "¿Qué día del mes? Dígalo así, por ejemplo: el día 1 de cada mes."),
+    ("Every few weeks, or that day of each month? Press the one you mean.", "كل بضعة أسابيع، أم ذلك اليوم من كل شهر؟ اضغط ما تقصده.", "Alle paar Wochen oder dieser Tag in jedem Monat? Drücken Sie, was Sie meinen.", "Toutes les quelques semaines, ou ce jour-là de chaque mois ? Appuyez sur ce que vous voulez dire.", "¿Cada pocas semanas, o ese día de cada mes? Pulse lo que quiere decir."),
+    ("Which day of the year? Say it with the date, such as every year on 4 May.", "أي يوم من السنة؟ قلها مع التاريخ، مثل: كل سنة في 4 مايو.", "Welcher Tag im Jahr? Sagen Sie es mit dem Datum, etwa: jedes Jahr am 4. Mai.", "Quel jour de l’année ? Dites-le avec la date, par exemple : chaque année le 4 mai.", "¿Qué día del año? Dígalo con la fecha, por ejemplo: cada año el 4 de mayo."),
+]
+
+
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS:
+    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

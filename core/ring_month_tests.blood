@@ -1,0 +1,135 @@
+/// What comes back each month, every few months or every few weeks: the right day in every month, also a short one.
+namespace heme
+
+fn rm_day(y: i64, m: i64, d: i64) -> u64 { days_to(y, m, d).to_u64() }
+
+fn rm_text(day: u64) -> str {
+    let t = w_date((day * 86400).to_i64(), 0)
+    "${t.year}-${t.month}-${t.day}"
+}
+
+/// The days it comes from its first on, `n` of them.
+fn rm_days(m: RingMonth, n: u64) -> str {
+    let out: Vec<str> = []
+    let d = m.after(m.first)
+    while d != 0 && out.len() < n {
+        out.push(rm_text(d))
+        d = m.after(d + 1)
+    }
+    std.text.join(out, " ")
+}
+
+test "month: the 31st comes on the last day of a short month, and the rest as said" {
+    let rent = RingMonth { first: rm_day(2027, 1, 31), step: 1, how: MONTH_DATE, mday: 31 }
+    assert rm_days(rent, 5) == "2027-1-31 2027-2-28 2027-3-31 2027-4-30 2027-5-31"
+    // In a leap year the 29th of February.
+    let leap = RingMonth { first: rm_day(2028, 1, 30), step: 1, how: MONTH_DATE, mday: 30 }
+    assert rm_days(leap, 3) == "2028-1-30 2028-2-29 2028-3-30"
+    let last = RingMonth { first: rm_day(2027, 1, 31), step: 1, how: MONTH_LAST, mday: 31 }
+    assert rm_days(last, 3) == "2027-1-31 2027-2-28 2027-3-31"
+    // 12 January 2027 is the second Tuesday of January.
+    let second = RingMonth { first: rm_day(2027, 1, 12), step: 1, how: MONTH_WEEK, mday: 12 }
+    assert rm_days(second, 4) == "2027-1-12 2027-2-9 2027-3-9 2027-4-13"
+    let friday = RingMonth { first: rm_day(2027, 1, 29), step: 1, how: MONTH_LAST_WEEK, mday: 29 }
+    assert rm_days(friday, 3) == "2027-1-29 2027-2-26 2027-3-26"
+    let quarter = RingMonth { first: rm_day(2027, 1, 1), step: 3, how: MONTH_DATE, mday: 1 }
+    assert rm_days(quarter, 4) == "2027-1-1 2027-4-1 2027-7-1 2027-10-1"
+    assert quarter.on(rm_day(2027, 4, 1)) && !quarter.on(rm_day(2027, 2, 1)) && !quarter.on(rm_day(2026, 10, 1))
+    assert quarter.before(rm_day(2027, 6, 30)) == rm_day(2027, 4, 1) && quarter.before(rm_day(2026, 12, 31)) == 0
+    // Every second week from a Tuesday.
+    let bins = rm_day(2027, 1, 5)
+    assert ring_weeks_on(bins, 2, bins) && !ring_weeks_on(bins, 2, bins + 7) && ring_weeks_on(bins, 2, bins + 14) && !ring_weeks_on(bins, 2, bins - 14)
+}
+
+test "month: a ring of every month is read from its record and tells a body the next three" {
+    let first = rm_day(2025, 6, 30)
+    let read: Option<Widget> = try { .Some(parse_widget("widget a\nkeep k = 1\nshow\n  text 1\nrings [(what: \"Rent\", time: 540, day: $first, every: \"month\", date: 31), (what: \"Bins\", time: 420, day: ${rm_day(2025, 6, 17)}, every: \"week\", weeks: 2)]")?) } catch { Mistake { line: _, why: _ } => .None }
+    let .Some(w) = move read else { assert false; return }
+    let now = 1_750_000_000_000u64
+    let _ = w.look_rings(Env { utc: now, zone: 0, device: "", seed: 0 })
+    assert w.fault == "" && w.rings.len() == 2
+    let rent = w.rings[0].clone()
+    assert rent.days == RING_MONTHLY && rent.mday == 31
+    let next = rent.next(now, 120)
+    assert next.len() == 3
+    // 9:00 two hours east is 7:00 by UTC.
+    assert next[0] == first * RG_DAY + 7 * 3_600_000 && next[1] == rm_day(2025, 7, 31) * RG_DAY + 7 * 3_600_000 && next[2] == rm_day(2025, 8, 31) * RG_DAY + 7 * 3_600_000
+    for t in next { assert rent.last(t, 120) == .Some(t) && rent.last(t - 1, 120) != .Some(t) }
+    assert rent.last(now, 120) is .None
+    let bins = w.rings[1].clone()
+    let b = bins.next(now, 0)
+    assert b.len() == 2 && b[0] == rm_day(2025, 6, 17) * RG_DAY + 7 * 3_600_000 && b[1] == rm_day(2025, 7, 1) * RG_DAY + 7 * 3_600_000
+    assert bins.last(rm_day(2025, 6, 25) * RG_DAY, 0) == .Some(rm_day(2025, 6, 17) * RG_DAY + 7 * 3_600_000)
+}
+
+test "month: what people say about the rent, the bins and a birthday is set for the day they mean" {
+    // Sunday, 15 June 2025, at 15:06.
+    let told = [
+        ("remind me to pay rent on the 1st of every month", "Reminds you on the 1st of every month at 9:00: Pay rent.")
+        ("remind me on the first of each month to pay the rent", "Reminds you on the 1st of every month at 9:00: Pay the rent.")
+        ("remind me every month on the 15th at 8 to pay the nanny", "Reminds you on the 15th of every month at 8:00: Pay the nanny.")
+        ("remind me to pay rent on the 31st of every month at 8", "Reminds you on the 31st of every month at 8:00: Pay rent. In a month with fewer days, on its last day.")
+        ("remind me to pay the water bill on the last day of the month", "Reminds you on the last day of every month at 9:00: Pay the water bill.")
+        ("remind me at the end of every month to send the invoices", "Reminds you on the last day of every month at 9:00: Send the invoices.")
+        ("remind me to clean the gutters on the first Saturday of every month", "Reminds you on the first Saturday of every month at 9:00: Clean the gutters.")
+        ("remind me to go to book club on the last Friday of the month at 7 pm", "Reminds you on the last Friday of every month at 19:00: Go to book club.")
+        ("remind me to check the smoke alarm every three months on the 1st", "Reminds you on the 1st of every 3 months at 9:00, the first time on Tuesday 1 July: Check the smoke alarm.")
+        ("remind me to water the plants every other Tuesday", "Reminds you every other Tuesday at 9:00, the first time on Tuesday: Water the plants.")
+        ("remind me every two weeks on friday to change the sheets", "Reminds you every other Friday at 9:00, the first time on Friday: Change the sheets.")
+        ("remind me every 3 weeks to clean the fridge at 18:00", "Reminds you every 3 weeks on Sunday at 18:00, the first time today: Clean the fridge.")
+        ("remind me about mum's birthday every year on 4 May", "Reminds you every year on 4 May at 9:00: Mum's birthday.")
+        ("remind me on 20 june every year to renew the car insurance", "Reminds you every year on 20 June at 9:00: Renew the car insurance.")
+        ("remind me to put the bins out on the second Tuesday of every month at 7", "Reminds you on the second Tuesday of every month at 7:00: Put the bins out.")
+    ]
+    let wrong = ""
+    for (words, want) in told { if rw_said(words) != want { wrong.push("\n$words\n    ${rw_said(words)}\n    $want") } }
+    assert wrong == ""
+    // What isn't sure is asked, with a button for each meaning.
+    let (why, offers) = ring_cannot("remind me to put the bins out every second Tuesday")
+    assert why.contains("Every few weeks") && offers == ["remind me to put the bins out every other Tuesday", "remind me to put the bins out on the second Tuesday of every month"]
+    let (day, which) = ring_cannot("remind me every month to pay rent at 10")
+    assert day.contains("On which day of the month") && which == ["remind me to pay rent on the 1st of every month at 10:00", "remind me to pay rent on the last day of every month at 10:00"]
+    assert ring_cannot("remind me to renew the insurance every year").0.contains("Which day of the year")
+    // "On the 4th of May" is a date, "every 2 weeks" a span: neither is a day of every month.
+    assert rw_said("remind me to call grandma on the 4th of May at 10") == "Reminds you on Sunday 4 May at 10:00: Call grandma." || rw_said("remind me to call grandma on the 4th of May at 10").contains("4 May")
+}
+
+test "month: the answer says when in the person's language" {
+    for (tongue, words, want) in [
+        ("de", "remind me to pay rent on the 31st of every month", "Erinnert Sie am 31. jedes Monats um 9:00: Pay rent. In einem kürzeren Monat am letzten Tag.")
+        ("fr", "remind me to pay rent on the last day of the month", "Vous rappelle le dernier jour de chaque mois à 9:00 : Pay rent.")
+        ("es", "remind me to water the plants every other Tuesday", "Le recuerda cada dos semanas el martes a las 9:00, la primera vez el martes: Water the plants.")
+        ("ar", "remind me about mum's birthday every year on 4 May", "يذكّرك كل سنة في 4 مايو الساعة 9:00: Mum's birthday.")
+        ("de", "remind me to call mom tomorrow at 7", "Erinnert Sie morgen um 7:00: Call mom.")
+        ("fr", "remind me to take my pills every day at 8 and 20:00", "Vous rappelle tous les jours à 8:00 et 20:00 : Take my pills.")
+    ] {
+        let m = make_offline(words, "", []) ?? return
+        let local = Made { path: m.path.clone(), source: m.source.clone(), say: moving_say(tongue, "draft.look"), runs: false }
+        let (f, why) = ring_fix(local, Env { tongue: tongue.clone(), ..rw_env() }, false)
+        if why != "" || f.say != want { assert "$tongue $words: $why ${f.say}" == want }
+    }
+}
+
+test "month: one of every month rings on the day, again a month later, and stays after done" {
+    let d = rg_desk(FAR_SPEAKER)
+    // Sunday 15 June 2025 at 15:06: the rent on the 16th at 9.
+    d.cal_say("remind me to pay rent on the 16th of every month")
+    let name = "reminder"
+    let src = d.source_of(name)
+    assert src.contains("every: \"month\"") && src.contains("date: 16")
+    assert d.ring.coming.len() == 3 && d.ring.coming[0].at == rm_day(2025, 6, 16) * RG_DAY + 9 * 3_600_000 && d.ring.coming[1].at == rm_day(2025, 7, 16) * RG_DAY + 9 * 3_600_000
+    // A body is told all three, so a phone that isn't opened for two months rings all the same.
+    let told = d.ring_list()
+    assert told.contains("${rm_day(2025, 8, 16) * RG_DAY + 9 * 3_600_000}")
+    let at = rm_day(2025, 6, 16) * RG_DAY + 9 * 3_600_000
+    let _ = d.tick(1000 + at - RG_WALL - 2000)
+    let _ = d.rg_until(at - RG_WALL + 100)
+    assert d.ring_up()
+    d.cal_say("done")
+    assert !d.ring_up()
+    assert d.source_of(name) != ""
+    assert d.ring.coming.len() > 0
+    assert "${d.ring.coming[0].at}" == "${rm_day(2025, 7, 16) * RG_DAY + 9 * 3_600_000}"
+    let seen = d.ft_screen()
+    assert seen.contains("Pay rent") && seen.contains("16th") && seen.contains("every month")
+}
