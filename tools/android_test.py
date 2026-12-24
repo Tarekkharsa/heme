@@ -419,6 +419,9 @@ esac
 
         pc.shows("Nothing here yet"); pc_line("name desk"); pc_line("circle new"); m = pc_shows(r"http://127\.0\.0\.1:\d+/#[\w-]+"); check("the computer starts a circle", m, pc.text())
         sh(f"am start -W -a android.intent.action.VIEW -d {q(m.group().replace('http', 'heme', 1))}"); check("the phone asks", shows("join this circle")); time.sleep(1); key("KEYCODE_Y"); check("the computer asks whether to let the phone in", pc_shows("let this device in"), pc.text()); time.sleep(1); pc.send("y"); check("the phone joins from the invitation", pc_shows("joined|● "), pc.text())
+        # Whoever once saw the invitation can write it with an address of their own.
+        sh(f"am start -W -a android.intent.action.VIEW -d {q(re.sub('127.0.0.1:[0-9]+', '203.0.113.9:7000', m.group()).replace('http', 'heme', 1))}"); check("the circle's own link with another address asks, and names both", shows("use another address") and shows("203.0.113.9") and "127.0.0.1" in words(), words()); shot("circle-elsewhere")
+        time.sleep(1); key("KEYCODE_N"); check("a no leaves the phone where it was", waits(lambda: "use another address" not in words()), words()); pc.pump(3); check("and still linked", state()["linked"] == "true", state())
         pc_line("hands on"); time.sleep(1.5); typed("use desk"); a, b = shows(r"\b\d{3} ?\d{3}\b"), pc_shows(r"\b\d{3} ?\d{3}\b"); check("the same six digits on both", a and b and a.group() == b.group(), words() + pc.text()); shot("circle-digits")
         time.sleep(1); tap("y the same  "); pc.send("3"); check("both say yes, and the phone can talk", waits(lambda: "y the same" not in words() and spot(TALK)), words())
         if keyboard(): key("KEYCODE_BACK"); time.sleep(1)
