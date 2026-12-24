@@ -289,6 +289,7 @@ No line is done as it stands. This is the order, and each step is the kernel's a
    changed, in the thing the line named ("add … to my budget" that lands on another list is a fault), and inside the leash: what things
    hold (`state/`), where they stand (`glass/`), `notes/`, and a thing that comes or goes as a whole. A program that is there, `system/`,
    `plugins/` and `private/` are never written, and a new thing that asks for a right is a fault: that is asked for by itself.
+   Second notes, a second calendar or a second list beside the person's own of that name is a fault too: they mean theirs.
    A line that failed is undone in the copy.
 3. **Once more.** Lines that failed, and things in the calendar that are at the same time after the lines and weren't before, go back
    to the model once, with what the desk said. What still fails is shown with ✗, a clash with ⚠.
@@ -305,7 +306,8 @@ said to remember. All of that stands before the time and the wish and always in 
 `private/` is never told.
 
 **Text that others wrote** is a shared thing, a thing or file marked `foreign`, a widget that fetches, and a wish of several lines or
-more than 280 bytes. It is told only when the wish names it, in a block of its own after the person's things, and it marks the reply.
+more than 280 bytes, or with a sentence of somebody else between quotation marks. It is told only when the wish names it (a file
+by a word such as letter, mail or invoice: "the school trip" is not the letter from the school), in a block of its own after the person's things, and it marks the reply.
 A marked reply can add and change, and nothing else:
 
 - it takes nothing away, except entries of the thing those words stand in (who shares a list could have deleted them anyway);
