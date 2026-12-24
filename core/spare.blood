@@ -1,0 +1,279 @@
+/// The card: one secret that opens a sealed copy of a person's things, kept by the hub. This file holds
+/// what follows from the secret, the letters on the card, and what a copy is. What it protects against
+/// is in docs/CIRCLE.md, "The card".
+namespace heme
+
+/// The largest copy, sealed, and the most files in one. A hub may take less and says so.
+pub const SPARE_MOST: u64 = 8_388_608
+const SPARE_FILES: u64 = 2000
+const SPARE_SHARES: u64 = 65536
+/// What a sealed copy says where a sealed ledger says how its key is kept.
+const SPARE_HOW: u8 = 4
+const SPARE_MAGIC: [u8; 8] = b"HEMECOPY"
+const SPARE_FORMAT: u8 = 1
+const SPARE_GROUPS: u64 = 8
+
+fn spare_ring(secret: [u8; 32]) -> [u8; 32] { std.crypto.hkdf_sha256_extract(b"heme card", secret) }
+
+fn spare_key(ring: [u8; 32], label: str) -> [u8; 32] {
+    let info = std.bytes.Bytes.new()
+    info.push_str("heme card 1 ")
+    info.push_str(label)
+    let raw = std.crypto.hkdf_sha256_expand(ring, info, 32) ?? []
+    let out = NO_KEY
+    // An empty answer would trap here: better than a key of zeros.
+    for i in 0u64..32 { out[i] = raw[i] }
+    out
+}
+
+/// Everything a card's secret leads to. Reading, writing and removing the copy each have a key of their
+/// own, and none of them opens what is inside: that is `seal`. `opens` is the three public keys in that order.
+pub struct SpareKeys { seal: [u8; 32], read: [u8; 32], write: [u8; 32], drop: [u8; 32], opens: Vec<u8>, place: [u8; 32] }
+
+/// Where a copy lies at the hub: a hash of the three public keys, so the hub can check that keys belong to a place.
+pub fn spare_place(opens: [u8]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme card place")
+    b.push_bytes(opens)
+    std.crypto.sha256(b.view_of())
+}
+
+pub fn spare_keys(secret: [u8; 32]) -> SpareKeys {
+    let ring = spare_ring(secret)
+    let k = SpareKeys { seal: spare_key(ring, "seal"), read: spare_key(ring, "read"), write: spare_key(ring, "write"), drop: spare_key(ring, "drop"), opens: [], place: NO_KEY }
+    for seed in [k.read, k.write, k.drop] { k.opens.push_bytes(std.crypto.ed25519_public(seed)) }
+    k.place = spare_place(k.opens)
+    k
+}
+
+/// What is signed for the hub: the word says what is asked, `fresh` is the hub's number for this once, and
+/// `more` is the size and hash of a copy that is written.
+pub fn spare_signed(word: str, place: [u8], fresh: [u8], more: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme card 1 ")
+    b.push_str(word)
+    b.push_bytes(place)
+    b.push_bytes(fresh)
+    b.push_bytes(more)
+    b.into_vec()
+}
+
+// The letters on the card
+
+fn spare_check(secret: [u8; 32]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme card code ")
+    b.push_bytes(secret)
+    std.crypto.sha256(b)
+}
+
+/// The eighth letter of a group: a check of its seven, so a slip can be found where it is.
+fn spare_group_check(group: u64, seven: [u64]) -> u64 {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme card group")
+    b.push_byte(group.to_u8())
+    for v in seven { b.push_byte(v.to_u8()) }
+    (std.crypto.sha256(b)[0] & 31).to_u64()
+}
+
+/// The secret and three check bytes as 56 letters of five bits each.
+fn spare_fives(secret: [u8; 32]) -> Vec<u64> {
+    let sum = spare_check(secret)
+    let all: Vec<u8> = []
+    all.push_bytes(secret)
+    for i in 0u64..3 { all.push(sum[i]) }
+    let out: Vec<u64> = []
+    let bits: u64 = 0
+    let held: u64 = 0
+    for b in all {
+        held = (held << 8) | b.to_u64()
+        bits += 8
+        while bits >= 5 {
+            bits -= 5
+            out.push((held >> bits) & 31)
+        }
+        held = held & 31
+    }
+    out
+}
+
+/// The card's groups: eight of eight letters, the last letter of each its check.
+pub fn spare_groups(secret: [u8; 32]) -> Vec<str> {
+    let fives = spare_fives(secret)
+    let out: Vec<str> = []
+    for g in 0..SPARE_GROUPS {
+        let seven: Vec<u64> = [fives[g * 7 + k] for k in 0u64..7]
+        let s = ""
+        for v in seven { s.push(std.text.from_scalar(LINK_LETTERS[v].to_u32())) }
+        s.push(std.text.from_scalar(LINK_LETTERS[spare_group_check(g, seven)].to_u32()))
+        out.push(move s)
+    }
+    out
+}
+
+/// All of it in one line, with dashes between the groups.
+pub fn spare_code(secret: [u8; 32]) -> str { std.text.join(spare_groups(secret), "-") }
+
+/// What typed letters are: a card, a card with a slip in one group (0 when the groups are fine and the
+/// whole is not), too few or too many letters to be one, or something else altogether.
+pub enum SpareRead { Card { secret: [u8; 32] }, Slip { group: u64 }, Count { letters: u64 }, Not }
+
+/// Reads a code as a person types it: any case, blanks and dashes anywhere, O for 0, I or L for 1.
+pub fn spare_uncode(code: str) -> SpareRead {
+    if code.len() > 400 { return .Not }
+    let v: Vec<u64> = []
+    for i in 0..code.len() {
+        let c = code.byte(i)
+        if c <= 32 || c == '-' || c == '_' || c == '.' { continue }
+        let .Some(x) = link_letter(c) else { return .Not }
+        v.push(x)
+    }
+    if v.len() != SPARE_GROUPS * 8 { return .Count { letters: v.len() } }
+    let all: Vec<u8> = []
+    let bits: u64 = 0
+    let held: u64 = 0
+    for g in 0..SPARE_GROUPS {
+        let seven: Vec<u64> = [v[g * 8 + k] for k in 0u64..7]
+        if spare_group_check(g, seven) != v[g * 8 + 7] { return .Slip { group: g + 1 } }
+        for x in seven {
+            held = ((held << 5) | x) & 0xFFFF
+            bits += 5
+            if bits >= 8 {
+                bits -= 8
+                all.push(((held >> bits) & 255).to_u8())
+            }
+        }
+    }
+    if all.len() != 35 { return .Not }
+    let secret = NO_KEY
+    for i in 0u64..32 { secret[i] = all[i] }
+    let sum = spare_check(secret)
+    for i in 0u64..3 { if sum[i] != all[32 + i] { return .Slip { group: 0 } } }
+    .Card { secret }
+}
+
+/// The address a camera reads from the card: the page, and the secret after `#`, which no browser sends.
+pub fn spare_link(hub: str, secret: [u8; 32]) -> str {
+    let code = std.text.join(spare_groups(secret), "")
+    if hub.ends_with(":443") { return "https://${hub[..hub.len() - 4]}/#card-$code" }
+    "http://$hub/#card-$code"
+}
+
+pub struct SpareLink { hub: str, read: SpareRead }
+
+/// Reads such an address. An invitation or a share link is none: the word in front and the checks differ.
+pub fn spare_read_link(raw: str) -> Option<SpareLink> {
+    let p = link_place(raw)?
+    let at = (try p.rest.find("#")).ok()?
+    let rest: str = p.rest[at + 1..].clone()
+    if !std.text.ascii_lower_str(rest).starts_with("card-") { return .None }
+    .Some(SpareLink { hub: p.hub.clone(), read: spare_uncode(rest[5..]) })
+}
+
+/// The card's address in a line, or "".
+pub fn spare_in(line: str) -> str {
+    for w in shell_words(line) { if spare_read_link(w) is .Some(_) { return w.clone() } }
+    ""
+}
+
+/// Whether a line is the letters of a card and nothing else, right or with a slip: then it holds most of a
+/// secret, and nothing may remember it or show it to a model.
+pub fn spare_typed(line: str, asked: bool) -> bool {
+    let n: u64 = match spare_uncode(line) {
+        .Card { .. } => return true
+        .Slip { .. } => SPARE_GROUPS * 8
+        .Count { letters } => letters
+        .Not => 0
+    }
+    if n < 8 || n > 80 { return false }
+    // A sentence without a comma can be made of these letters too. A card comes in long groups with digits among them.
+    let digit = false
+    let long = true
+    let short = false
+    for w in line.replace("-", " ").split(" ") {
+        if w == "" { continue }
+        if w.len() < 6 { long = false }
+        if w.len() < 4 { short = true }
+        for i in 0..w.len() { if w.byte(i) >= '0' && w.byte(i) <= '9' { digit = true } }
+    }
+    // Asked for, a part of one is still a card: somebody pressed enter too early.
+    if asked { n >= 40 || digit && !short } else { n >= 40 && long && digit }
+}
+
+// The copy
+
+/// What a copy holds. `circle` and `hub` are the way back into the person's circle, `shares` the keys of the
+/// things shared with other people as their devices tell them to each other, `files` what goes round a circle.
+/// `by` is the name of the device that made it and `dev` its id in the circle, so that it can be put out when it is lost.
+pub struct SpareCopy { made: u64, count: u64, by: str, dev: str, hub: str, circle: [u8; 32], shares: str, files: Vec<File> }
+
+/// The bytes that are sealed. With `bare`, without the moment and the number: what two copies of the same
+/// things have in common.
+pub fn spare_pack(c: SpareCopy, bare: bool) -> std.bytes.Bytes {
+    let size: u64 = 128 + c.hub.len() + c.by.len() + c.shares.len()
+    for f in c.files { size += 9 + f.path.len() + f.text.len() }
+    let b = std.bytes.Bytes.with_capacity(size)
+    b.push_bytes(SPARE_MAGIC)
+    b.push_byte(SPARE_FORMAT)
+    b.push_u64_le(if bare { 0 } else { c.made })
+    b.push_u64_le(if bare { 0 } else { c.count })
+    link_put_short(mut b, c.by)
+    link_put_short(mut b, c.dev)
+    link_put_short(mut b, c.hub)
+    b.push_bytes(c.circle)
+    put_text(mut b, c.shares)
+    b.push_u32_le(c.files.len().to_u32())
+    for f in c.files { put_there(mut b, f) }
+    b
+}
+
+/// Reads what opened with the card's key. It is the person's own, and still every length is checked: a
+/// card can be anybody's, and a copy can be older than this kernel.
+pub fn spare_unpack(raw: [u8]) -> Option<SpareCopy> {
+    let r = std.bytes.Reader.new(raw)
+    let magic = r.take(8)?
+    if !std.bytes.eq(magic, SPARE_MAGIC) || r.u8()? != SPARE_FORMAT { return .None }
+    let made = r.u64_le()?
+    let count = r.u64_le()?
+    let by = link_get_short(mut r)?
+    let dev = link_get_short(mut r)?
+    let hub = link_get_short(mut r)?
+    let circle = link_get_key(mut r)?
+    let shares = get_text(mut r)?
+    let n = r.u32_le()?.to_u64()
+    if n > SPARE_FILES || shares.len() > SPARE_SHARES || link_host(hub, "") is .None || count == 0 || !spare_id(dev) { return .None }
+    let files: Vec<File> = []
+    for _ in 0..n {
+        let .Some(f) = get_file(mut r)? else { return .None }
+        if !link_shares(f.path) || f.text.len() > LINK_TEXT { return .None }
+        // In the order of a tree, each path once.
+        if files.len() > 0 { if files[files.len() - 1].path >= f.path { return .None } }
+        files.push(move f)
+    }
+    if r.remaining() != 0 { return .None }
+    .Some(SpareCopy { made, count, by: link_name(by, 48), dev, hub, circle, shares, files })
+}
+
+/// A device's id as a circle writes it: sixteen letters of hex.
+fn spare_id(s: str) -> bool {
+    if s.len() != 16 { return false }
+    for i in 0..s.len() { if !std.text.is_ascii_hexdigit(s.byte(i)) { return false } }
+    true
+}
+
+/// The sealed copy for the hub, or nothing when it would be larger than `most`.
+pub fn spare_seal(keys: SpareKeys, fresh: [u8], c: SpareCopy, most: u64) -> Option<Vec<u8>> {
+    let plain = spare_pack(c, false)
+    if plain.len() + SEAL_HEAD + 16 > most { return .None }
+    seal_ledger(keys.seal, SPARE_HOW, NO_SALT, fresh, plain.view_of())
+}
+
+/// Opens what a hub handed over. Nothing when the card doesn't fit it or a single bit was changed.
+pub fn spare_open(keys: SpareKeys, sealed: [u8]) -> Option<SpareCopy> {
+    if sealed.len() < SEAL_HEAD + 16 || sealed.len() > SPARE_MOST || sealed[9] != SPARE_HOW { return .None }
+    let plain = unseal_ledger(keys.seal, sealed)?
+    spare_unpack(plain)
+}
+
+/// What two copies of the same things have in common, as a hash: whether anything changed since the last one.
+pub fn spare_mark(c: SpareCopy) -> [u8; 32] { std.crypto.sha256(spare_pack(c, true).view_of()) }

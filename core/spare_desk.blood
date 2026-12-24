@@ -1,0 +1,706 @@
+/// What a person sees of the card: the question before anything leaves the device, the card itself, bringing
+/// things back on a new device, forgetting it, and the copy that follows changes by itself.
+/// spare.blood holds the keys and the copy, spare_wire.blood the talk with the hub, docs/CIRCLE.md what it is worth.
+namespace heme
+
+/// A changed device sends a new copy after this much quiet, not more often than this, on a network that
+/// costs money once a day at most, and unchanged at least every thirty days so that the hub keeps it.
+const SPARE_QUIET: u64 = 900_000
+const SPARE_EVERY: u64 = 21_600_000
+const SPARE_DAILY: u64 = 86_400_000
+const SPARE_STILL: u64 = 2_592_000_000
+/// After a copy that the hub didn't take, the next one waits this long.
+const SPARE_AGAIN: u64 = 3_600_000
+/// Below this much battery, without a charger, a copy waits.
+const SPARE_BATTERY: u32 = 30
+/// Power bit: the network of this device costs money or is slow, as its system says.
+pub const SPARE_METERED: u32 = 4194304
+const SPARE_KEPT: u32 = 0x31525053
+
+/// The card a device holds, and what it is doing about it.
+pub struct Spare {
+    has: bool, secret: [u8; 32]
+    /// Where the copy was last kept, when the card was made, and the number, the moment and the mark of
+    /// the last copy the hub took.
+    hub: str, born: u64, count: u64, at: u64, mark: [u8; 32]
+    /// When a copy was last tried and why it failed (0: it didn't), by the clock on the wall.
+    tried: u64, why: u8
+    /// The device a copy was brought back from, until it is put out: its id and its name.
+    lost: (str, str)
+    /// The ledger's count when it was last looked at, when it last differed, and the next look by the clock of ticks.
+    looked: u64, changed: u64, look_at: u64
+    wire: SpareWire
+    /// 0 nothing, 1 the first copy of a new card, 2 a copy by itself, 3 a copy that was asked for, 4 reading
+    /// one for a card that was typed here, 5 removing it, 6 removing it because a device was put out.
+    doing: u8
+    /// The copy on its way: number, moment, mark. They count once the hub has kept it.
+    going: (u64, u64, [u8; 32])
+    /// A card typed or scanned here and what it opened, until the person says yes or no.
+    held: [u8; 32], found: Option<SpareCopy>
+    /// This device began a circle of its own only to reach the hub for it.
+    alone: bool
+    edition: u64
+}
+
+pub fn Spare.new() -> Spare {
+    Spare {
+        has: false, secret: NO_KEY, hub: "", born: 0, count: 0, at: 0, mark: NO_KEY, tried: 0, why: 0, lost: ("", ""), looked: 0, changed: 0, look_at: 0
+        wire: SpareWire.new(), doing: 0, going: (0, 0, NO_KEY), held: NO_KEY, found: .None, alone: false, edition: 0
+    }
+}
+
+/// What is kept across a restart: the card. It never leaves the device, and is in no file of the ledger.
+pub fn Spare.save(s: Spare) -> Vec<u8> {
+    if !s.has && s.lost.0 == "" { return [] }
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(SPARE_KEPT)
+    b.push_byte(if s.has { 1 } else { 0 })
+    b.push_bytes(s.secret)
+    link_put_short(mut b, s.hub)
+    for n in [s.born, s.count, s.at, s.tried] { b.push_u64_le(n) }
+    b.push_bytes(s.mark)
+    b.push_byte(s.why)
+    link_put_short(mut b, s.lost.0)
+    link_put_short(mut b, s.lost.1)
+    b.into_vec()
+}
+
+pub fn load_spare(raw: [u8]) -> Option<Spare> {
+    let s = Spare.new()
+    if raw.len() == 0 { return .Some(move s) }
+    let r = std.bytes.Reader.new(raw)
+    if r.u32_le()? != SPARE_KEPT { return .None }
+    s.has = r.u8()? == 1
+    s.secret = link_get_key(mut r)?
+    s.hub = link_get_short(mut r)?
+    s.born = r.u64_le()?
+    s.count = r.u64_le()?
+    s.at = r.u64_le()?
+    s.tried = r.u64_le()?
+    s.mark = link_get_key(mut r)?
+    s.why = r.u8()?
+    let id = link_get_short(mut r)?
+    let name = link_get_short(mut r)?
+    if s.has && link_host(s.hub, "") is .None || id != "" && !spare_id(id) { return .None }
+    s.lost = (id, link_name(name, 48))
+    if !s.has { s.secret = NO_KEY }
+    .Some(move s)
+}
+
+pub fn Desk.spare_kept(d: Desk) -> Vec<u8> { d.spare.save() }
+
+/// False when what was kept is damaged: the card is then gone from this device, and the paper still opens the copy.
+pub fn Desk.spare_load(mut d: Desk, raw: [u8]) -> bool {
+    let .Some(s) = load_spare(raw) else {
+        d.spare = Spare.new()
+        return false
+    }
+    d.spare = move s
+    true
+}
+
+// Words
+
+/// A moment by the clock on the wall as this person writes it: "25 December, 14:05".
+fn Desk.spare_when(d: Desk, wall: u64) -> str {
+    let local = ring_local(wall, d.zone)
+    let minute = local % 86_400_000 / 60_000
+    "${d.date_words(local / 86_400_000, false)}, ${two(minute / 60)}:${two(minute % 60)}"
+}
+
+/// Why something with the hub didn't work, in a sentence.
+fn Desk.spare_why(d: Desk, why: u8) -> str {
+    let key = match why {
+        1 => "card.why.large", 2 => "card.why.full", 3 => "card.why.often", 5 => "card.why.absent"
+        20 => "card.why.none", 21 => "card.why.old", 22 => "card.why.away", 23 => "card.why.damaged"
+        _ => "card.why.other"
+    }
+    d.word(key)
+}
+
+/// Says something about the card: as an answer with lines to press where the glass is free, else as a notice.
+fn Desk.spare_tell(mut d: Desk, text: str, tone: u32, lines: Vec<str>) {
+    if d.space != 0 || d.over != .None || d.glass.line != "" {
+        d.say(text)
+        return
+    }
+    d.glass.answer = [Line { text: text.clone(), tone }]
+    let out: Vec<NextUp> = []
+    for l in lines { next_add(mut out, l, l) }
+    d.offer(move out, "")
+    d.stale = true
+}
+
+fn Desk.spare_answer(mut d: Desk, text: str, tone: u32, lines: Vec<str>) {
+    d.go(0)
+    d.over = .None
+    d.spare_tell(text, tone, lines)
+}
+
+/// The place where a copy would be kept: where this device's circle meets, or the hub its body knows.
+fn Desk.spare_meets(d: Desk) -> str { if d.link.in_circle() { d.link.hub.clone() } else { d.hub.clone() } }
+
+/// Whether this device can keep a copy anywhere at all.
+pub fn Desk.spare_can(d: Desk) -> bool { d.seed.len() > 0 && d.spare_meets() != "" }
+
+// What people say
+
+@derive(Eq)
+pub enum SpareSaid { None, Make, Show, Put, Forget, Age, Now, Out, Lose }
+
+pub fn spare_said(line: str) -> SpareSaid {
+    if line.len() > 120 { return .None }
+    let w = said_heard(line)
+    if said_is(w, "card.make") { return .Make }
+    if said_is(w, "card.show") { return .Show }
+    if said_is(w, "card.put") { return .Put }
+    if said_is(w, "card.forget") { return .Forget }
+    if said_is(w, "card.age") { return .Age }
+    if said_is(w, "card.now") { return .Now }
+    if said_is(w, "card.out") { return .Out }
+    if said_is(w, "card.lose") { return .Lose }
+    .None
+}
+
+/// "Make me a card", "show my card", "put my things here", "forget the card", "how old is my copy", in the
+/// five languages. False when the line is about something else.
+pub fn Desk.spare_hears(mut d: Desk, line: str) -> bool {
+    let said = spare_said(line)
+    if said == .None { return false }
+    d.settle.typing = ""
+    match said {
+        .Make => d.spare_wanted()
+        .Show => d.spare_show()
+        .Put => d.spare_put_ask()
+        .Forget => d.spare_forget_ask()
+        .Age => d.spare_age()
+        .Now => d.spare_now()
+        .Out => d.spare_out_ask()
+        .Lose => d.spare_lose()
+        .None => {}
+    }
+    d.settle.focus = false
+    d.stale = true
+    true
+}
+
+/// A line that holds a card, as its address or as its letters: it is taken before anything remembers the
+/// line or shows it to a model. True when it was one, right or with a slip.
+pub fn Desk.spare_line(mut d: Desk, line: str) -> bool {
+    let asked = d.settle.typing == "spare"
+    let link = spare_in(line)
+    if link == "" && !spare_typed(line, asked) {
+        // The question is over when the person says something else.
+        if asked { d.settle.typing = "" }
+        return false
+    }
+    d.settle.typing = ""
+    let hub = d.spare_meets()
+    let read = spare_uncode(line)
+    if link != "" { if spare_read_link(link) is .Some(l) {
+        hub = l.hub.clone()
+        read = l.read
+    } }
+    match read {
+        .Card { secret } => d.spare_fetch(hub, secret)
+        .Slip { group } => d.spare_again(if group == 0 { d.word("card.slip.any") } else { d.word_with("card.slip", "n", "$group") }, if link == "" { line.trim() } else { "" })
+        .Count { letters } => d.spare_again(d.word_with("card.count", "n", "$letters"), if link == "" { line.trim() } else { "" })
+        .Not => d.spare_again(d.word("card.slip.any"), "")
+    }
+    true
+}
+
+/// Says what is wrong with typed letters and leaves them in the line, so that one letter can be mended.
+fn Desk.spare_again(mut d: Desk, why: str, typed: str) {
+    d.go(0)
+    d.over = .None
+    d.glass.answer = [Line { text: why.clone(), tone: 4 }]
+    d.settle.typing = "spare"
+    d.glass.line = typed.clone()
+    d.glass.back = 0
+    d.stale = true
+}
+
+// Making a card
+
+/// "Make me a card", "keep a copy of my things": the question, or what there is already.
+pub fn Desk.spare_wanted(mut d: Desk) {
+    if d.spare.has && d.spare.doing != 1 {
+        d.spare_age()
+        return
+    }
+    d.spare_ask()
+}
+
+/// "What if I lose my phone": what the card does, or the question whether to make one.
+pub fn Desk.spare_lose(mut d: Desk) {
+    if d.spare.has && d.spare.at != 0 { d.spare_answer(d.word_with("card.lose.has", "when", d.spare_when(d.spare.at)), 0, ["show my card"]) }
+    else { d.spare_wanted() }
+}
+
+/// Says what will happen, and asks. A voice or another device may bring the question up; only a touch or a
+/// key at this device answers it.
+pub fn Desk.spare_ask(mut d: Desk) {
+    if d.spare.has { return }
+    if !d.spare_can() {
+        d.spare_answer(d.word("card.nowhere"), 1, [])
+        return
+    }
+    let rows: Vec<Line> = [
+        Line { text: d.word_with("card.ask.goes", "hub", d.spare_meets()), tone: 0 }
+        Line { text: d.word("card.ask.opens"), tone: 0 }
+        Line { text: d.word("card.ask.who"), tone: 6 }
+    ]
+    if d.tiny() { rows = [Line { text: d.word("card.ask.tiny"), tone: 0 }] }
+    d.show_card(Card { title: d.word("card.ask"), rows: move rows, yes: d.label("make it"), no: d.label("don't"), act: .SpareMake })
+}
+
+/// Everything that goes round this person's circle, as it is now, with the way back into the circle.
+fn Desk.spare_copy(mut d: Desk, count: u64) -> SpareCopy {
+    d.flush()
+    let files: Vec<File> = []
+    for f in d.store.files { if link_shares(f.path) { files.push(f.clone()) } }
+    let shares: Vec<str> = []
+    for s in d.shares.all { if s.phase > 0 { shares.push(s.word()) } }
+    SpareCopy { made: d.time(), count, by: d.link.shown(), dev: d.link.id(), hub: d.link.hub.clone(), circle: d.link.secret, shares: std.text.join(shares, "\n"), files }
+}
+
+/// Seals the things as they are and hands them to the wire. False, with `why` set, when that can't be.
+fn Desk.spare_send(mut d: Desk, doing: u8) -> bool {
+    if !d.spare.has || d.spare.wire.busy() || !d.link.in_circle() { return false }
+    let c = d.spare_copy(d.spare.count + 1)
+    let mark = spare_mark(c)
+    let fresh = d.link.draw()
+    let keys = spare_keys(d.spare.secret)
+    d.spare.tried = d.time()
+    let .Some(sealed) = spare_seal(keys, fresh[..16], c, SPARE_MOST) else {
+        d.spare.why = SPARE_LARGE
+        d.spare.edition += 1
+        return false
+    }
+    d.spare.going = (c.count, c.made, mark)
+    d.spare.doing = doing
+    d.spare.wire.put(keys, move sealed, d.now)
+}
+
+/// The person said yes at this device: a secret for the card, and the first copy.
+fn Desk.spare_make(mut d: Desk) {
+    if d.spare.has || !d.spare_can() { return }
+    if !d.link.in_circle() {
+        if !d.link.begin(d.hub) { return }
+        d.circle_changed()
+    }
+    d.spare.has = true
+    d.spare.secret = d.link.draw()
+    d.spare.hub = d.link.hub.clone()
+    d.spare.born = d.time()
+    d.spare.count = 0
+    d.spare.at = 0
+    d.spare.why = 0
+    d.spare.edition += 1
+    if !d.spare_send(1) {
+        d.spare_drop_card()
+        d.spare_answer(d.spare_why(SPARE_LARGE), 4, [])
+        return
+    }
+    d.log_note(.Info, "card", "made", [])
+    d.say(d.word("card.making"))
+}
+
+/// Forgets the card on this device. The copy at the hub is another matter.
+fn Desk.spare_drop_card(mut d: Desk) {
+    d.spare.has = false
+    std.mem.volatile_zero(mut d.spare.secret)
+    d.spare.hub = ""
+    d.spare.count = 0
+    d.spare.at = 0
+    d.spare.mark = NO_KEY
+    d.spare.why = 0
+    d.spare.doing = 0
+    d.spare.edition += 1
+}
+
+/// The groups as rows that fit this screen: four in a row, two, or one with its number.
+fn Desk.spare_rows(d: Desk, secret: [u8; 32]) -> Vec<Line> {
+    let g = spare_groups(secret)
+    let room = less(smaller(60, d.grid.w), 6)
+    let out: Vec<Line> = []
+    if room >= 35 { for k in [0u64, 4] { out.push(Line { text: "${g[k]} ${g[k + 1]} ${g[k + 2]} ${g[k + 3]}", tone: 2 }) } }
+    else if room >= 17 { for k in [0u64, 2, 4, 6] { out.push(Line { text: "${g[k]} ${g[k + 1]}", tone: 2 }) } }
+    else { for k in 0..g.len() { out.push(Line { text: "${k + 1} ${g[k]}", tone: 2 }) } }
+    out
+}
+
+/// The card: its picture and its letters. Only for whoever is at this device.
+pub fn Desk.spare_show(mut d: Desk) {
+    if !d.spare.has || d.spare.doing == 1 {
+        d.spare_answer(d.word(if d.spare.has { "card.making" } else { "card.none" }), 1, if d.spare.has { [] } else { ["make me a card"] })
+        return
+    }
+    // A voice or another device may ask for it. Whether it comes onto this screen is answered here by hand.
+    if d.remote {
+        d.show_card(Card { title: d.word("card.show.ask"), rows: [Line { text: d.word("card.show.keep"), tone: 6 }], yes: d.label("show it"), no: d.label("don't"), act: .SpareShow })
+        return
+    }
+    let rows: Vec<Line> = []
+    if !d.tiny() { rows.push(Line { text: d.word("card.show.how"), tone: 0 }) }
+    for l in d.spare_rows(d.spare.secret) { rows.push(l.clone()) }
+    if !d.tiny() {
+        rows.push(Line { text: d.word("card.show.use"), tone: 1 })
+        if d.spare.at != 0 { rows.push(Line { text: d.word_with("card.show.from", "when", d.spare_when(d.spare.at)), tone: 1 }) }
+        rows.push(Line { text: d.word("card.show.keep"), tone: 6 })
+    }
+    d.show_card(Card { title: d.word("card.yours"), rows: move rows, yes: d.label("done"), no: d.label("close"), act: .SpareDone, pic: if d.tiny() { "" } else { spare_link(d.spare.hub, d.spare.secret) } })
+}
+
+/// "How old is my copy": from when it is, which one it is, and whether anything changed since.
+pub fn Desk.spare_age(mut d: Desk) {
+    if !d.spare.has {
+        d.spare_answer(d.word(if d.said_others() > 0 { "card.none.circle" } else { "card.none" }), 0, ["make me a card"])
+        return
+    }
+    if d.spare.at == 0 {
+        d.spare_answer(d.word("card.making"), 1, [])
+        return
+    }
+    let text = d.word("card.age").replace("{when}", d.spare_when(d.spare.at)).replace("{n}", "${d.spare.count}")
+    let same = std.bytes.eq(spare_mark(d.spare_copy(1)), d.spare.mark)
+    text.push(" ${d.word(if same { "card.age.same" } else { "card.age.changed" })}")
+    if d.spare.why != 0 { text.push(" ${d.word("card.age.failed")} ${d.spare_why(d.spare.why)}") }
+    d.spare_answer(text, 0, if same { ["show my card"] } else { ["copy my things now", "show my card"] })
+}
+
+/// "Copy my things now."
+pub fn Desk.spare_now(mut d: Desk) {
+    if !d.spare.has {
+        d.spare_age()
+        return
+    }
+    if d.spare.wire.busy() || d.spare.doing != 0 {
+        d.spare_answer(d.word("card.making"), 1, [])
+        return
+    }
+    if !d.spare_send(3) {
+        d.spare_answer(d.spare_why(if d.spare.why != 0 { d.spare.why } else { SPARE_AWAY }), 4, [])
+        return
+    }
+    d.spare_answer(d.word("card.making"), 1, [])
+}
+
+// Forgetting it
+
+pub fn Desk.spare_forget_ask(mut d: Desk) {
+    if !d.spare.has {
+        d.spare_answer(d.word("card.none"), 1, [])
+        return
+    }
+    let rows: Vec<Line> = [Line { text: d.word("card.forget.goes"), tone: 0 }, Line { text: d.word("card.forget.stays"), tone: 1 }]
+    if d.tiny() { rows = [Line { text: d.word("card.forget.goes"), tone: 0 }] }
+    d.show_card(Card { title: d.word("card.forget.ask"), rows: move rows, yes: d.label("forget it"), no: d.label("keep it"), act: .SpareForget })
+}
+
+/// The person said yes: the copy at the hub goes first, and the card here only once it is gone.
+fn Desk.spare_forget(mut d: Desk) {
+    if !d.spare.has { return }
+    d.spare.wire.stop()
+    d.spare.doing = 5
+    let _ = d.spare.wire.drop(spare_keys(d.spare.secret), d.now)
+}
+
+/// The circle went on without a device. That device knew the card, so the copy under it must not get the
+/// new secret: it is removed, and the person is asked for a new card.
+pub fn Desk.spare_moved(mut d: Desk, out: str) {
+    if d.spare.lost.0 == out { d.spare.lost = ("", "") }
+    d.spare.edition += 1
+    if !d.spare.has { return }
+    d.spare.wire.stop()
+    d.spare.doing = 6
+    let _ = d.spare.wire.drop(spare_keys(d.spare.secret), d.now)
+}
+
+// Bringing things back
+
+/// "Put my things here": asks for the card.
+pub fn Desk.spare_put_ask(mut d: Desk) {
+    if !d.spare_can() {
+        d.spare_answer(d.word("card.nowhere"), 1, [])
+        return
+    }
+    d.go(0)
+    d.over = .None
+    d.glass.answer = [Line { text: d.word(if d.tiny() { "card.put.tiny" } else { "card.put.ask" }), tone: 0 }]
+    d.settle.typing = "spare"
+    d.glass.line = ""
+    d.glass.back = 0
+}
+
+/// A whole card was typed or scanned: asks the hub for what it opens.
+fn Desk.spare_fetch(mut d: Desk, hub: str, secret: [u8; 32]) {
+    if d.seed.len() == 0 || hub == "" {
+        d.spare_answer(d.word("card.nowhere"), 1, [])
+        return
+    }
+    if d.link.in_circle() && d.link.hub != hub {
+        d.spare_answer(d.word("card.put.place").replace("{there}", hub).replace("{here}", d.link.hub), 4, [])
+        return
+    }
+    if d.spare.wire.busy() || d.spare.doing != 0 {
+        d.spare_answer(d.word("card.making"), 1, [])
+        return
+    }
+    // A device that is alone starts a circle of one, to have a way to the hub.
+    d.spare.alone = !d.link.in_circle()
+    if d.spare.alone {
+        if !d.link.begin(hub) { return }
+        d.circle_changed()
+    }
+    d.spare.held = secret
+    d.spare.found = .None
+    d.spare.doing = 4
+    let _ = d.spare.wire.get(spare_keys(secret), d.now)
+    d.spare_answer(d.word("card.looking"), 1, [])
+}
+
+/// The things a copy holds, by the names a person knows them by.
+fn Desk.spare_names(d: Desk, c: SpareCopy) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in c.files {
+        let path = f.path.clone()
+        if path.starts_with("widgets/") && !is_copy(path) {
+            let name = "${path[8..path.len()]}"
+            out.push(share_thing(name))
+        }
+        else if path.starts_with("notes/") && path.ends_with(".txt") && !is_copy(path) { out.push(moving_one_line(f.text, 30)) }
+    }
+    out
+}
+
+/// The hub handed something over. It counts for nothing until it opens with the card's key.
+fn Desk.spare_found(mut d: Desk, sealed: Vec<u8>) {
+    let .Some(c) = spare_open(spare_keys(d.spare.held), sealed) else {
+        d.spare_fetch_over()
+        d.spare_answer(d.word("card.why.damaged"), 4, [])
+        return
+    }
+    let names = d.spare_names(c)
+    let rows: Vec<Line> = [Line { text: d.word("card.take.from").replace("{name}", c.by).replace("{when}", d.spare_when(c.made)).replace("{n}", "${c.count}"), tone: 0 }]
+    // A device that made copies itself knows how many there were.
+    if d.spare.has && std.crypto.ct_eq(d.spare.held, d.spare.secret) && c.count < d.spare.count { rows.push(Line { text: d.word_with("card.take.older", "n", "${d.spare.count}"), tone: 4 }) }
+    if names.len() == 0 { rows.push(Line { text: d.word("card.take.empty"), tone: 1 }) }
+    else {
+        let some = std.text.join([names[k].clone() for k in 0..smaller(names.len(), 5)], ", ")
+        rows.push(Line { text: d.word("card.take.holds").replace("{n}", "${names.len()}").replace("{names}", if names.len() > 5 { "$some…" } else { some }), tone: 0 })
+    }
+    rows.push(Line { text: d.word("card.take.stays"), tone: 1 })
+    if d.tiny() { rows = [Line { text: d.word("card.take.tiny").replace("{name}", c.by).replace("{when}", d.spare_when(c.made)).replace("{n}", "${c.count}"), tone: 0 }] }
+    d.spare.found = .Some(move c)
+    d.show_card(Card { title: d.word("card.take"), rows: move rows, yes: d.label("take them"), no: d.label("don't"), act: .SpareTake })
+}
+
+/// Nothing is taken: what was typed and what it opened are forgotten, and a circle begun only to look is left.
+fn Desk.spare_fetch_over(mut d: Desk) {
+    std.mem.volatile_zero(mut d.spare.held)
+    d.spare.found = .None
+    d.spare.doing = 0
+    if d.spare.alone && d.link.in_circle() && d.link.mates.len() == 0 && d.shares.all.len() == 0 && !d.spare.has {
+        d.link.leave()
+        d.circle_changed()
+    }
+    d.spare.alone = false
+}
+
+/// A no on one of the card's questions.
+pub fn Desk.spare_no(mut d: Desk, act: CardYes) {
+    if act is .SpareTake {
+        d.spare_fetch_over()
+        d.say(d.word("card.taken.not"))
+    }
+}
+
+/// The person said yes at this device: the things of the copy come here, and the device goes into their circle.
+fn Desk.spare_take(mut d: Desk) {
+    let .Some(c) = std.mem.replace(mut d.spare.found, .None) else { return }
+    let t = d.time()
+    // Into the person's circle, as a new device with its own id and keys. A device that is in a circle with
+    // others already stays there, and the things come to them.
+    let same = d.link.in_circle() && std.crypto.ct_eq(c.circle, d.link.secret)
+    if !same && (d.spare.alone || d.link.mates.len() == 0) {
+        let place = if c.hub.ends_with(":443") { "https://${c.hub[..c.hub.len() - 4]}" } else { "http://${c.hub}" }
+        if d.link.join("$place/#${link_code(c.circle)}") {
+            d.circle_changed()
+            d.settle_circle(true)
+        }
+    }
+    let me = d.link.shown()
+    let took: u64 = 0
+    for f in c.files {
+        let was = file_at(d.store.files, f.path)
+        if was is .Some(w) {
+            if w.text == f.text && w.foreign == f.foreign { continue }
+            // What was here is not lost: it stands beside. Where things stand and how Heme looks follow the copy.
+            let beside = "${f.path}.from-$me"
+            if !f.path.starts_with("glass/") && !f.path.starts_with("system/") && clean_path(beside) && !is_copy(f.path) {
+                d.store.record(t, "card", .Merge, beside, .Some(File { path: beside.clone(), text: w.text.clone(), foreign: w.foreign }), "was here before the card")
+            }
+        }
+        d.store.record(t, "card", .Merge, f.path, .Some(f.clone()), "from the card")
+        took += 1
+    }
+    // Where things stood on the device that made the copy is where they stand here, unless this one has places of its own.
+    let own = d.glass_file()
+    let mine = if file_at(d.store.files, own) is .Some(f) { read_spots(f.text).len() } else { 0 }
+    if mine == 0 { if file_at(c.files, "glass/${c.by}") is .Some(f) {
+        d.store.record(t, "card", .Merge, own, .Some(File { path: own.clone(), text: f.text.clone(), foreign: false }), "from the card")
+    } }
+    if c.shares != "" && d.link.in_circle() { let _ = d.share_told(c.shares) }
+    // The person still has the paper, so this device holds the card from here on.
+    d.spare.wire.stop()
+    // A device that made later copies itself goes on counting from its own.
+    d.spare.count = larger(c.count, if d.spare.has && std.crypto.ct_eq(d.spare.held, d.spare.secret) { d.spare.count } else { 0 })
+    d.spare.has = true
+    d.spare.secret = d.spare.held
+    std.mem.volatile_zero(mut d.spare.held)
+    d.spare.hub = d.spare_meets()
+    d.spare.born = t
+    d.spare.at = c.made
+    d.spare.mark = NO_KEY
+    d.spare.why = 0
+    d.spare.doing = 0
+    d.spare.alone = false
+    d.spare.lost = if c.dev != d.link.id() && c.by != me { (c.dev.clone(), c.by.clone()) } else { ("", "") }
+    d.spare.edition += 1
+    d.glass.layout_at = 0
+    d.sync()
+    d.settle_read()
+    d.log_note(.Info, "card", "brought back", [("files", log_num(took))])
+    let text = d.word_with("card.taken", "name", me)
+    let lines: Vec<str> = []
+    if d.spare.lost.0 != "" {
+        text.push(" ${d.word_with("card.taken.lost", "name", d.spare.lost.1)}")
+        lines.push("take the lost device out")
+    }
+    d.spare_answer(text, 3, lines)
+}
+
+// The lost device
+
+/// "Take the lost device out": the circle goes on without the device the copy came from.
+pub fn Desk.spare_out_ask(mut d: Desk) {
+    if d.spare.lost.0 == "" || !d.link.in_circle() {
+        d.spare_answer(d.word("card.out.none"), 1, ["my devices"])
+        return
+    }
+    if d.glass.moving is .Some(_) { return }
+    let name = d.spare.lost.1.clone()
+    let rows: Vec<Line> = [Line { text: d.word_with("card.out.means", "name", name), tone: 0 }, Line { text: d.word("card.out.card"), tone: 6 }]
+    let along = ""
+    for p in d.link.peers() { if p.here && p.id != d.spare.lost.0 { along.push("${if along == "" { "" } else { ", " }}${p.name}") } }
+    if along != "" { rows.push(Line { text: d.word_with("card.out.along", "names", along), tone: 0 }) }
+    if d.tiny() { rows = [Line { text: d.word_with("card.out.means", "name", name), tone: 0 }] }
+    d.show_card(Card { title: d.word_with("card.out.ask", "name", name), rows: move rows, yes: d.label("take it out"), no: d.label("don't"), act: .SpareOut })
+}
+
+/// The person said yes: everybody who is here gets a new secret, as with `circle without`. The lost device
+/// was never met by this one, so it is named by the id the copy carries.
+fn Desk.spare_out(mut d: Desk) {
+    let (out, name) = d.spare.lost.clone()
+    if out == "" || !d.link.in_circle() || d.glass.moving is .Some(_) { return }
+    let secret = d.link.draw()
+    let asked: Vec<(u64, str)> = []
+    for p in d.link.peers() {
+        if p.id == out || !p.here { continue }
+        if d.link.move_note(p.id, secret, out) is .Some(note) { asked.push((d.link.ask(p.id, "move", note), p.name.clone())) }
+    }
+    d.log_note(.Info, "circle", "goes on without one", [("asked", log_num(asked.len()))])
+    d.far.hands.forget(out)
+    d.glass.moving = .Some(Parting { secret, out, name, asked: move asked, came: 0, until: d.now + MOVE_WAIT })
+}
+
+// What happens by itself
+
+/// How one thing with the hub ended.
+fn Desk.spare_ended(mut d: Desk, move e: SpareEnd) {
+    let doing = d.spare.doing
+    d.spare.doing = 0
+    d.spare.edition += 1
+    match move e {
+        .Kept => {
+            d.spare.count = d.spare.going.0
+            d.spare.at = d.spare.going.1
+            d.spare.mark = d.spare.going.2
+            d.spare.why = 0
+            d.spare.hub = d.link.hub.clone()
+            if doing == 1 { d.spare_show() }
+            else if doing == 3 { d.spare_tell(d.word_with("card.kept", "when", d.spare_when(d.spare.at)), 3, ["show my card"]) }
+        }
+        .Got { sealed, day } => {
+            let _ = day
+            if doing == 4 { d.spare_found(sealed) }
+        }
+        .Gone => d.spare_gone(doing)
+        .Failed { why } => {
+            if doing == 1 {
+                // No copy, no card: one that opens nothing would be a false comfort.
+                d.spare_drop_card()
+                d.spare_tell(d.spare_why(why), 4, [])
+            }
+            else if doing == 2 || doing == 3 {
+                d.spare.why = why
+                if doing == 3 { d.spare_tell(d.spare_why(why), 4, []) }
+            }
+            else if doing == 4 {
+                d.spare_fetch_over()
+                d.spare_tell(d.spare_why(why), 4, [])
+            }
+            // There was no copy to remove, which is what was wanted.
+            else if why == SPARE_ABSENT || doing == 6 { d.spare_gone(doing) }
+            else if doing == 5 { d.spare_tell(d.word("card.forget.away"), 4, []) }
+        }
+    }
+}
+
+fn Desk.spare_gone(mut d: Desk, doing: u8) {
+    d.spare_drop_card()
+    d.log_note(.Info, "card", "forgotten", [])
+    d.spare_tell(d.word(if doing == 6 { "card.moved" } else { "card.forgot" }), if doing == 6 { 6 } else { 0 }, ["make me a card"])
+}
+
+/// Whether a copy may go out by itself now: not on a battery that runs low, not while the device saves power
+/// or is strained, and only through a connection that is there.
+fn Desk.spare_fit(d: Desk) -> bool {
+    let low = d.battery != 0 && d.battery & CHARGING == 0 && d.battery & 127 < SPARE_BATTERY
+    !low && !d.saves() && !d.steward.strained && d.link.in_circle() && d.link.up
+}
+
+/// The wire's turn, and now and then a look whether the things changed.
+pub fn Desk.spare_tick(mut d: Desk) {
+    if d.spare.wire.busy() { d.spare.wire.tick(d.now) }
+    if d.spare.wire.take_end() is .Some(e) { d.spare_ended(move e) }
+    if !d.spare.has || d.spare.doing != 0 || !d.loaded || d.now < d.spare.look_at { return }
+    d.spare.look_at = d.now + 60_000
+    let wall = d.time()
+    let n = d.store.count()
+    if n != d.spare.looked {
+        d.spare.looked = n
+        d.spare.changed = wall
+    }
+    // A clock that was put back says nothing about how long it has been.
+    if d.spare.at > wall + SPARE_DAILY { d.spare.at = wall }
+    if d.spare.tried > wall { d.spare.tried = wall }
+    let every = if d.powers & SPARE_METERED != 0 { SPARE_DAILY } else { SPARE_EVERY }
+    let due = wall >= d.spare.at + SPARE_STILL || d.spare.changed > d.spare.at && wall >= d.spare.changed + SPARE_QUIET && wall >= d.spare.at + every
+    if !due || wall < d.spare.tried + SPARE_AGAIN || !d.spare_fit() { return }
+    // Looking costs a pass over everything, so only now, when a copy would be due.
+    if wall < d.spare.at + SPARE_STILL && std.bytes.eq(spare_mark(d.spare_copy(1)), d.spare.mark) {
+        d.spare.changed = 0
+        return
+    }
+    let _ = d.spare_send(2)
+}
+
+/// For how long the card needs nothing.
+pub fn Desk.spare_rest(d: Desk) -> u64 {
+    if d.spare.wire.end is .Some(_) { return 1 }
+    if d.spare.wire.busy() { return d.spare.wire.rest(d.now) }
+    if d.spare.has && d.spare.doing == 0 { less(d.spare.look_at, d.now) + 1 } else { std.u64.MAX }
+}

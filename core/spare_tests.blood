@@ -1,0 +1,887 @@
+/// The card that brings everything back: its letters, its keys, the copy, and people who make one, lose
+/// their device and get everything back on another. The hub here does what the real one does with `HEME3`
+/// frames, signatures and all, and keeps a tape of every byte it ever saw.
+namespace heme
+
+const SP_HUB: str = "10.0.0.1:7000"
+
+struct SpKept { place: Vec<u8>, data: Vec<u8> }
+struct SpUp { place: Vec<u8>, size: u64, hash: Vec<u8>, data: Vec<u8> }
+
+struct Sp {
+    all: Vec<Desk>, room: Vec<Vec<u8>>, fresh: Vec<Vec<u8>>, up: Vec<SpUp>, off: Vec<bool>
+    now: u64
+    /// 0 keeps copies, 1 says that it keeps none, 2 a hub from before, which passes everything on.
+    kind: u8
+    kept: Vec<SpKept>, n: u64, most: u64
+    /// How many frames about copies the hub got, and everything it ever saw.
+    seen: u64, tape: Vec<u8>
+}
+
+fn sp_secret(n: u8) -> [u8; 32] {
+    let s = NO_KEY
+    for i in 0u64..32 { s[i] = (i.to_u8() * 7) ^ n }
+    s
+}
+
+fn sp_key(raw: [u8]) -> [u8; 32] {
+    let k = NO_KEY
+    for i in 0u64..32 { k[i] = raw[i] }
+    k
+}
+
+fn sp_has(hay: [u8], needle: [u8]) -> bool {
+    if needle.len() == 0 || hay.len() < needle.len() { return false }
+    for i in 0..hay.len() - needle.len() + 1 {
+        if hay[i] == needle[0] && std.bytes.eq(hay[i..i + needle.len()], needle) { return true }
+    }
+    false
+}
+
+/// Devices that know the hub and are in no circle: a phone, a computer, a watch-sized one and so on.
+fn sp_world(n: u64) -> Sp {
+    let t = Sp { all: [], room: [], fresh: [], up: [], off: [], now: 90_000_000, kind: 0, kept: [], n: 0, most: SPARE_MOST, seen: 0, tape: [] }
+    let shapes: Vec<(str, u64, u64)> = [("=tom-phone", 45, 40), ("=new-phone", 45, 40), ("=tom-desk", 110, 34), ("=other", 110, 34)]
+    for i in 0..n {
+        let d = ft_desk(shapes[i].0, shapes[i].1, shapes[i].2, 0, 80 + i)
+        d.hub = SP_HUB
+        d.shares.unnamed = true
+        t.all.push(move d)
+        t.room.push([])
+        t.fresh.push([])
+        t.up.push(SpUp { place: [], size: 0, hash: [], data: [] })
+        t.off.push(false)
+    }
+    t.run(300)
+    t
+}
+
+fn Sp.number(mut t: Sp) -> Vec<u8> {
+    t.n += 1
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(t.n)
+    b.push_u64_le(0x5EED)
+    b.into_vec()
+}
+
+fn sp_reply(op: u8, place: [u8], status: u8, fresh: [u8], rest: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("HEME3")
+    b.push_byte(op)
+    b.push_bytes(place)
+    b.push_byte(status)
+    b.push_bytes(fresh)
+    b.push_bytes(rest)
+    b.into_vec()
+}
+
+fn Sp.kept_at(t: Sp, place: [u8]) -> Option<u64> {
+    for k in 0..t.kept.len() { if std.bytes.eq(t.kept[k].place, place) { return .Some(k) } }
+    .None
+}
+
+/// What the hub does with a frame about copies.
+fn Sp.copies(mut t: Sp, i: u64, f: Vec<u8>) {
+    t.seen += 1
+    let op = f[5]
+    if op == '?' {
+        if t.kind == 1 {
+            t.all[i].frame_in(b"HEME3!")
+            return
+        }
+        t.fresh[i] = t.number()
+        let b = std.bytes.Bytes.new()
+        b.push_str("HEME3=")
+        b.push_bytes(t.fresh[i])
+        b.push_u32_le(t.most.to_u32())
+        b.push_u32_le(400)
+        t.all[i].frame_in(b.view_of())
+        return
+    }
+    if t.kind == 1 || f.len() < 38 { return }
+    let place = std.slice.to_vec(f[6..38])
+    if op == 'W' || op == 'R' || op == 'D' {
+        if f.len() != (if op == 'W' { 234 } else { 198 }) { return }
+        let opens = std.slice.to_vec(f[38..134])
+        let more: Vec<u8> = if op == 'W' { std.slice.to_vec(f[134..170]) } else { [] }
+        let at: u64 = if op == 'R' { 0 } else if op == 'W' { 32 } else { 64 }
+        let word = if op == 'R' { "read" } else if op == 'W' { "write" } else { "drop" }
+        let ok = std.bytes.eq(spare_place(opens), place) && std.crypto.ed25519_verify_bytes(sp_key(opens[at..at + 32]), spare_signed(word, place, t.fresh[i], more), f[f.len() - 64..]) == .Valid
+        t.fresh[i] = t.number()
+        let status: u8 = if ok { 0 } else { 4 }
+        let rest = std.bytes.Bytes.new()
+        if ok && op == 'W' {
+            let size = std.bytes.load_u32_le(f, 134).to_u64()
+            if size > t.most { status = 1 }
+            else { t.up[i] = SpUp { place: place.clone(), size, hash: std.slice.to_vec(f[138..170]), data: [] } }
+        }
+        if ok && op != 'W' {
+            if t.kept_at(place) is .Some(k) {
+                if op == 'R' {
+                    rest.push_u32_le(t.kept[k].data.len().to_u32())
+                    rest.push_bytes(std.crypto.sha256(t.kept[k].data))
+                    rest.push_u32_le(20_500)
+                }
+                else { let _ = t.kept.remove(k) ?? SpKept { place: [], data: [] } }
+            }
+            else { status = 5 }
+        }
+        t.all[i].frame_in(sp_reply(op + 32, place, status, t.fresh[i], rest.view_of()))
+        return
+    }
+    if op == '+' && f.len() > 42 && std.bytes.eq(t.up[i].place, place) && std.bytes.load_u32_le(f, 38).to_u64() == t.up[i].data.len() {
+        t.up[i].data.push_bytes(f[42..])
+        if t.up[i].data.len() < t.up[i].size { return }
+        let whole = t.up[i].data.len() == t.up[i].size && std.bytes.eq(std.crypto.sha256(t.up[i].data), t.up[i].hash)
+        let data = std.mem.replace(mut t.up[i].data, [])
+        t.up[i].place = []
+        if whole {
+            if t.kept_at(place) is .Some(k) { t.kept[k].data = move data } else { t.kept.push(SpKept { place: place.clone(), data: move data }) }
+        }
+        t.fresh[i] = t.number()
+        t.all[i].frame_in(sp_reply('k', place, if whole { 0 } else { 6 }, t.fresh[i], []))
+    }
+    if op == '-' && f.len() == 42 {
+        let .Some(k) = t.kept_at(place) else { return }
+        let off = std.bytes.load_u32_le(f, 38).to_u64()
+        if off >= t.kept[k].data.len() { return }
+        let b = std.bytes.Bytes.new()
+        b.push_str("HEME3<")
+        b.push_bytes(place)
+        b.push_u32_le(off.to_u32())
+        b.push_bytes(t.kept[k].data[off..smaller(off + 48_000, t.kept[k].data.len())])
+        t.all[i].frame_in(b.view_of())
+    }
+}
+
+fn Sp.pass(mut t: Sp, i: u64, f: Vec<u8>) {
+    t.tape.push_bytes(f)
+    if t.room[i].len() == 0 {
+        t.room[i] = std.slice.to_vec(f[5..])
+        return
+    }
+    if t.kind != 2 && f.len() >= 6 && std.bytes.eq(f[..5], b"HEME3") {
+        t.copies(i, f)
+        return
+    }
+    for j in 0..t.all.len() {
+        if j != i && !t.off[j] && t.all[j].dialed == t.all[i].dialed && std.bytes.eq(t.room[j], t.room[i]) { t.all[j].frame_in(f) }
+    }
+}
+
+fn Desk.sp_saved(mut d: Desk) {
+    d.saved = d.store.count()
+    d.link_saved = d.link.version() + d.shares.version() + d.spare.edition
+    d.far_saved()
+}
+
+fn Sp.run(mut t: Sp, ms: u64) {
+    let end = t.now + ms
+    while t.now < end {
+        t.now += 50
+        for i in 0..t.all.len() {
+            let w = t.all[i].tick(t.now)
+            if w & WANT_SAVE != 0 { t.all[i].sp_saved() }
+            if w & WANT_DIAL != 0 {
+                t.all[i].dialed = t.all[i].link.dial()
+                t.room[i] = []
+                t.all[i].linked(t.all[i].dialed != "" && !t.off[i])
+            }
+        }
+        for i in 0..t.all.len() {
+            if t.off[i] {
+                while t.all[i].frame_out() is .Some(_) {}
+                continue
+            }
+            while t.all[i].frame_out() is .Some(f) { t.pass(i, f.clone()) }
+        }
+    }
+}
+
+/// Time passes with nothing to see: the clock jumps, and then everything gets its turn.
+fn Sp.later(mut t: Sp, ms: u64) {
+    t.now += ms
+    t.run(4000)
+}
+
+fn Sp.say(mut t: Sp, i: u64, line: str) {
+    t.all[i].glass.line = ""
+    t.all[i].submit(line)
+    t.run(300)
+}
+
+fn Sp.yes(mut t: Sp, i: u64) {
+    t.all[i].key('y', 0)
+    t.run(3000)
+}
+
+fn Sp.cut(mut t: Sp, i: u64, off: bool) {
+    t.off[i] = off
+    t.room[i] = []
+    t.all[i].linked(!off)
+}
+
+fn sp_said(d: Desk) -> str {
+    let out = d.toast.clone()
+    for l in d.glass.answer { out.push(" ${l.text}") }
+    out
+}
+
+/// Everything an open card says, and "" when none is open.
+fn sp_card(d: Desk) -> str {
+    let .Some(c) = d.card else { return "" }
+    let out = c.title.clone()
+    for r in c.rows { out.push("\n${r.text}") }
+    out
+}
+
+fn sp_pic(d: Desk) -> str { if d.card is .Some(c) { c.pic.clone() } else { "" } }
+
+fn sp_text(d: Desk, path: str) -> str { if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" } }
+
+fn Sp.write(mut t: Sp, i: u64, path: str, text: str) {
+    let at = t.all[i].time()
+    t.all[i].store.record(at, "you", .Write, path, .Some(File { path: path.clone(), text: text.clone(), foreign: false }), "changed")
+    t.all[i].sync()
+    t.run(500)
+}
+
+/// Tom has a list and a note on his phone, and a card for them.
+fn sp_carded() -> Sp {
+    let t = sp_world(3)
+    t.say(0, "shopping list with milk and eggs")
+    t.yes(0)
+    t.write(0, "notes/door.txt", "the code of the door is 4711")
+    t.write(0, "private/diary.txt", "nobody reads this")
+    t.say(0, "make me a card")
+    t.yes(0)
+    t.run(3000)
+    t
+}
+
+/// The letters of the card as a person copies them from the screen.
+fn sp_letters(d: Desk) -> str { spare_code(d.spare.secret) }
+
+test "spare: the letters of a card come back as the secret, in any case, with dashes, blanks, O for 0 and I for 1" {
+    for n in [0u8, 1, 77, 255] {
+        let s = sp_secret(n)
+        let code = spare_code(s)
+        assert code.len() == 71 && spare_groups(s).len() == 8
+        for g in spare_groups(s) { assert g.len() == 8 }
+        for typed in [code.clone(), lower(code), code.replace("-", " "), code.replace("-", ""), " ${code.replace("0", "O").replace("1", "l")} ", lower(code).replace("1", "i").replace("-", "  ")] {
+            assert spare_uncode(typed) is .Card { secret } && std.bytes.eq(secret, s)
+        }
+        // No letter of the code is one that is easily taken for another.
+        for c in code.chars() { assert c == '-' || link_letter(c.to_u8()) is .Some(_) && c != 'U' && c != 'O' && c != 'I' && c != 'L' }
+    }
+    assert spare_code(sp_secret(1)) != spare_code(sp_secret(2))
+}
+
+test "spare: one wrong letter is found, and the group it is in is named" {
+    let s = sp_secret(9)
+    let code = spare_code(s)
+    let found: u64 = 0
+    for at in 0..code.len() {
+        if code.byte(at) == '-' { continue }
+        for other in ["0", "7", "Z", "K"] {
+            if code[at..at + 1] == other { continue }
+            let wrong = "${code[..at]}$other${code[at + 1..]}"
+            let read = spare_uncode(wrong)
+            assert !(read is .Card { .. })
+            // Of the 31 other letters one gives the same check letter by chance. The check over the whole finds that.
+            if read is .Slip { group } { if group == at / 9 + 1 { found += 1 } else { assert group == 0 } }
+        }
+    }
+    assert found >= 64 * 3
+    // Two letters the wrong way round in one group.
+    let turned = "${code[1..2]}${code[0..1]}${code[2..]}"
+    assert code[0..1] == code[1..2] || !(spare_uncode(turned) is .Card { .. })
+    // A letter too few or too many says how many there are, and is no slip.
+    assert spare_uncode(code[1..]) is .Count { letters } && letters == 63
+    assert spare_uncode("${code}7") is .Count { letters } && letters == 65
+    assert spare_uncode("$code!") is .Not && spare_uncode("") is .Count { letters } && letters == 0
+}
+
+test "spare: the address on a card is read, and an invitation or a shared thing is not a card" {
+    let s = sp_secret(3)
+    let link = spare_link(SP_HUB, s)
+    assert link.starts_with("http://$SP_HUB/#card-") && link.len() == 14 + SP_HUB.len() + 64
+    let .Some(l) = spare_read_link(link) else { assert false; return }
+    assert l.hub == SP_HUB && l.read is .Card { secret } && std.bytes.eq(secret, s)
+    assert spare_in("look at $link please") == link && spare_in("make a list") == ""
+    assert spare_link("heme.example:443", s).starts_with("https://heme.example/#card-")
+    // A slip in the address still counts as a card's address, so that nothing remembers the line.
+    let wrong = "${link[..link.len() - 1]}${if link.ends_with("0") { "1" } else { "0" }}"
+    assert spare_in(wrong) == wrong && !(spare_read_link(wrong) is .Some(SpareLink { read: .Card { .. }, .. }))
+    let a = Link.new("a")
+    a.set_seed(seed_of(5))
+    let _ = a.begin(SP_HUB)
+    assert spare_read_link(a.invitation()) is .None && spare_in(a.invitation()) == ""
+    assert invitation_in(link) == "" && share_in(link) == ""
+}
+
+test "spare: letters typed unasked are a card only when they look like one, and a sentence never is" {
+    let code = spare_code(sp_secret(4))
+    assert spare_typed(code, false) && spare_typed(lower(code).replace("-", " "), false) && spare_typed(code.replace("-", ""), false)
+    // With a slip, and with a letter missing, it still holds most of a secret.
+    assert spare_typed("${code[..5]}${if code[5..6] == "7" { "8" } else { "7" }}${code[6..]}", false) && spare_typed(code[1..], false)
+    for line in ["make a shopping list and a clock for the kitchen and for dad", "remind me at 7 to call the doctor and ask for the test of dad again",
+        "a list with milk and eggs and bread and cheese and apples and rice", "show me the weather and the calendar and the 3 notes i made today"] {
+        assert !spare_typed(line, false)
+    }
+    assert !spare_typed("milk", true) && !spare_typed("never mind", true) && !spare_typed("call dad at 7", true) && spare_typed(code[1..], true) && spare_typed(code[..26], true) && !spare_typed(code[..26], false)
+}
+
+test "spare: the secret gives a key to seal and three to sign, each its own, and the place is a hash of the public ones" {
+    let a = spare_keys(sp_secret(1))
+    let b = spare_keys(sp_secret(2))
+    assert !std.bytes.eq(a.place, b.place) && !std.bytes.eq(a.seal, b.seal) && a.opens.len() == 96
+    let all: Vec<[u8; 32]> = [a.seal, a.read, a.write, a.drop]
+    for i in 0u64..4 { for j in 0u64..4 { assert i == j || !std.bytes.eq(all[i], all[j]) } }
+    assert std.bytes.eq(spare_place(a.opens), a.place)
+    // Nothing a hub is shown leads to the secret or the sealing key: they are not in it.
+    assert !sp_has(a.opens, sp_secret(1)) && !sp_has(a.opens, a.seal)
+    // A signature says what it is for: one for reading is none for writing or removing.
+    let fresh: Vec<u8> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    let sig = std.crypto.ed25519_sign_bytes(a.read, spare_signed("read", a.place, fresh, []))
+    assert std.crypto.ed25519_verify_bytes(sp_key(a.opens[0..32]), spare_signed("read", a.place, fresh, []), sig) == .Valid
+    assert std.crypto.ed25519_verify_bytes(sp_key(a.opens[32..64]), spare_signed("read", a.place, fresh, []), sig) != .Valid
+    assert std.crypto.ed25519_verify_bytes(sp_key(a.opens[0..32]), spare_signed("write", a.place, fresh, []), sig) != .Valid
+    assert std.crypto.ed25519_verify_bytes(sp_key(a.opens[0..32]), spare_signed("read", b.place, fresh, []), sig) != .Valid
+    fresh[0] = 2
+    assert std.crypto.ed25519_verify_bytes(sp_key(a.opens[0..32]), spare_signed("read", a.place, fresh, []), sig) != .Valid
+}
+
+fn sp_copy() -> SpareCopy {
+    SpareCopy {
+        made: 1_750_000_000_000, count: 3, by: "tom-phone", dev: "00000000000000a1", hub: SP_HUB, circle: sp_secret(8), shares: "one\ntwo"
+        files: [File { path: "notes/a.txt", text: "hello", foreign: false }, File { path: "widgets/list", text: "list src", foreign: false }]
+    }
+}
+
+test "spare: a copy is packed and read again, sealed and opened, and only the right key opens it" {
+    let c = sp_copy()
+    let raw = spare_pack(c, false)
+    let .Some(back) = spare_unpack(raw.view_of()) else { assert false; return }
+    assert back.made == c.made && back.count == 3 && back.by == "tom-phone" && back.dev == c.dev && back.hub == SP_HUB && std.bytes.eq(back.circle, c.circle) && back.shares == "one\ntwo"
+    assert back.files.len() == 2 && back.files[1].path == "widgets/list" && back.files[1].text == "list src"
+    let k = spare_keys(sp_secret(1))
+    let .Some(sealed) = spare_seal(k, sp_secret(6)[..16], c, SPARE_MOST) else { assert false; return }
+    assert !sp_has(sealed, b"hello") && !sp_has(sealed, sp_secret(8)) && !sp_has(sealed, b"tom-phone")
+    assert spare_open(k, sealed) is .Some(o) && o.files.len() == 2 && o.count == 3
+    assert spare_open(spare_keys(sp_secret(2)), sealed) is .None
+    // One bit changed anywhere, and it is nothing.
+    for at in [0u64, 9, 20, 45, sealed.len() - 1] {
+        let bad = sealed.clone()
+        bad[at] = bad[at] ^ 1
+        assert spare_open(k, bad) is .None
+    }
+    // A sealed ledger or backup of the same key is no copy: what it is for is part of the seal.
+    assert spare_open(k, seal_ledger(k.seal, 1, sp_secret(6)[..16], sp_secret(7)[..16], raw.view_of()) ?? []) is .None
+    // Too large is refused before anything is sent.
+    assert spare_seal(k, sp_secret(6)[..16], c, 40) is .None
+    // The mark of a copy is the same whenever it was made and whichever it is, and differs with its things.
+    let later = sp_copy()
+    later.made += 5000
+    later.count = 9
+    assert std.bytes.eq(spare_mark(c), spare_mark(later))
+    later.files[0].text = "hello!"
+    assert !std.bytes.eq(spare_mark(c), spare_mark(later))
+}
+
+test "spare: a copy from outside is read with limits: cut short, out of order, private or too many is refused without a trap" {
+    let c = sp_copy()
+    let raw = spare_pack(c, false).into_vec()
+    for n in 0..raw.len() { assert spare_unpack(raw[..n]) is .None }
+    let more = raw.clone()
+    more.push(0)
+    assert spare_unpack(more) is .None
+    let c2 = sp_copy()
+    c2.files = [File { path: "widgets/list", text: "", foreign: false }, File { path: "notes/a.txt", text: "", foreign: false }]
+    assert spare_unpack(spare_pack(c2, false).view_of()) is .None
+    c2.files = [File { path: "notes/a.txt", text: "", foreign: false }, File { path: "notes/a.txt", text: "x", foreign: false }]
+    assert spare_unpack(spare_pack(c2, false).view_of()) is .None
+    for path in ["private/diary.txt", "../etc", "/abs", "notes//x", ""] {
+        c2.files = [File { path: path.clone(), text: "", foreign: false }]
+        assert spare_unpack(spare_pack(c2, false).view_of()) is .None
+    }
+    c2.files = []
+    for i in 0u64..2001 { c2.files.push(File { path: "notes/n${100_000 + i}", text: "", foreign: false }) }
+    assert spare_unpack(spare_pack(c2, false).view_of()) is .None
+    let _ = (try c2.files.pop()).ok()
+    assert spare_unpack(spare_pack(c2, false).view_of()) is .Some(_)
+    c2.files = []
+    c2.dev = "not an id"
+    assert spare_unpack(spare_pack(c2, false).view_of()) is .None
+}
+
+test "spare: nothing leaves the device before a yes at the device itself: not by a voice, not by keys from elsewhere" {
+    let t = sp_world(1)
+    t.say(0, "shopping list with milk and eggs")
+    t.yes(0)
+    t.say(0, "keep a copy of my things")
+    let asked = sp_card(t.all[0])
+    assert asked.contains("Keep a copy of your things?") && asked.contains(SP_HUB) && asked.contains("Only a card opens it")
+    t.run(5000)
+    assert t.seen == 0 && t.kept.len() == 0 && !t.all[0].spare.has && !t.all[0].link.in_circle()
+    // Keys from another device and a voice arrive as remote keys: the question stays open.
+    t.all[0].remote_key('y', 0)
+    t.run(3000)
+    assert t.all[0].card is .Some(_) && t.seen == 0 && !t.all[0].spare.has
+    // No.
+    t.all[0].key('n', 0)
+    t.run(3000)
+    assert t.all[0].card is .None && t.seen == 0 && !t.all[0].spare.has && t.tape.len() == 0
+    // A voice may bring the question up again, and still can't answer it.
+    t.all[0].remote = true
+    t.all[0].submit("make me a card")
+    t.all[0].remote = false
+    assert t.all[0].card is .Some(_)
+    t.all[0].remote_key('y', 0)
+    t.run(2000)
+    assert t.seen == 0 && !t.all[0].spare.has
+    t.yes(0)
+    t.run(3000)
+    assert t.all[0].spare.has && t.kept.len() == 1 && t.all[0].spare.count == 1
+}
+
+test "spare: a card is made: the hub holds one copy it can't read, and the screen shows letters and a picture to scan" {
+    let t = sp_carded()
+    let d = t.all[0].clone()
+    assert d.spare.has && d.spare.count == 1 && d.spare.at != 0 && d.link.in_circle() && t.kept.len() == 1
+    let k = spare_keys(d.spare.secret)
+    assert std.bytes.eq(t.kept[0].place, k.place)
+    // The card came up by itself once the copy was kept.
+    let card = sp_card(d)
+    assert card.starts_with("Your card") && card.contains("Whoever has this card has your things")
+    for g in spare_groups(d.spare.secret) { assert card.contains(g) }
+    assert sp_pic(d) == spare_link(SP_HUB, d.spare.secret)
+    // What the hub saw, all of it: never the card, the circle's secret, a file's text or a name.
+    assert !sp_has(t.tape, d.spare.secret) && !sp_has(t.tape, d.link.secret) && !sp_has(t.tape, k.seal) && !sp_has(t.tape, k.write)
+    for clear in ["4711", "milk", "tom-phone", "nobody reads this", "shopping", SP_HUB] { assert !sp_has(t.tape, std.bytes.of_str(clear)) }
+    // And what is inside, for the one who has the card: everything that goes round a circle, and nothing private or of this device alone.
+    let .Some(c) = spare_open(k, t.kept[0].data) else { assert false; return }
+    assert c.count == 1 && c.by == "tom-phone" && c.dev == d.link.id() && c.hub == SP_HUB && std.bytes.eq(c.circle, d.link.secret)
+    let paths: Vec<str> = [f.path.clone() for f in c.files]
+    assert paths.contains("widgets/shopping") && paths.contains("notes/door.txt") && paths.contains("state/shopping")
+    for p in paths { assert !p.starts_with("private/") }
+    let plain = spare_pack(c, false).into_vec()
+    assert !sp_has(plain, std.bytes.of_str("nobody reads this")) && !sp_has(plain, d.spare.secret) && !sp_has(plain, seed_of(80)[..16])
+    t.all[0].key('y', 0)
+    assert t.all[0].card is .None
+}
+
+test "spare: the card is shown again only by a hand at the device, on a phone, a computer and a watch" {
+    let t = sp_carded()
+    t.all[0].key('y', 0)
+    // Asked by a voice or from another device, it asks first, and only this device's keys answer.
+    t.all[0].remote = true
+    t.all[0].submit("show my card")
+    t.all[0].remote = false
+    assert sp_card(t.all[0]).starts_with("Show your card on this screen?") && sp_pic(t.all[0]) == ""
+    for g in spare_groups(t.all[0].spare.secret) { assert !sp_card(t.all[0]).contains(g) && !t.all[0].ft_screen().contains(g) }
+    t.all[0].remote_key('y', 0)
+    assert sp_card(t.all[0]).starts_with("Show your card on this screen?")
+    t.all[0].key('y', 0)
+    assert sp_card(t.all[0]).starts_with("Your card")
+    t.all[0].key('y', 0)
+    let secret = t.all[0].spare.secret
+    let groups = spare_groups(secret)
+    // Every letter is on the screen, whatever its size: 45 columns, 110, and a watch of 20.
+    for (w, h) in [(45u64, 40u64), (110, 34), (20, 10), (30, 20)] {
+        t.all[0].resize(w, h)
+        t.say(0, "show my card")
+        let rows = sp_card(t.all[0])
+        for g in groups { assert rows.contains(g) }
+        let seen = t.all[0].ft_screen()
+        let on: u64 = 0
+        for g in groups { if seen.contains(g) { on += 1 } }
+        // A small screen shows a part and reads on with yes, as every card does.
+        let turns: u64 = 0
+        while t.all[0].card is .Some(_) && turns < 12 {
+            t.all[0].key('y', 0)
+            let more = t.all[0].ft_screen()
+            for g in groups { if more.contains(g) && !seen.contains(g) { on += 1; seen.push(g) } }
+            turns += 1
+        }
+        assert on == 8 && t.all[0].card is .None
+    }
+}
+
+test "spare: the card outlives a restart, and what is saved without one is as it always was" {
+    let t = sp_carded()
+    t.all[0].key('y', 0)
+    let raw = t.all[0].kept()
+    let d = Desk.new(45, 40, 1_750_000_000_000, "=tom-phone")
+    d.set_seed(seed_of(80))
+    assert d.load(raw, false) == 1
+    assert d.spare.has && std.bytes.eq(d.spare.secret, t.all[0].spare.secret) && d.spare.count == 1 && d.spare.at == t.all[0].spare.at && d.spare.hub == SP_HUB
+    // The secret is in no file, so nothing that reads files or goes round the circle has it.
+    for f in t.all[0].store.files { assert !sp_has(std.bytes.of_str(f.text), std.bytes.of_str(sp_letters(t.all[0])[..8])) }
+    // Without a card nothing is added to what is saved.
+    let plain = sp_world(1)
+    let before = plain.all[0].kept()
+    assert unpack_kept(before) is .Some(k) && k.spare.len() == 0 && !k.hurt
+    let b = pack_kept(plain.all[0].store, plain.all[0].link.save(), plain.all[0].link.name, plain.all[0].far.hands.save())
+    assert std.bytes.eq(b.view_of(), before)
+    // A damaged card part loses the card and nothing else, and says that something was hurt.
+    let bad = raw.clone()
+    bad[bad.len() - 3] = bad[bad.len() - 3] ^ 1
+    let e = Desk.new(45, 40, 1_750_000_000_000, "=tom-phone")
+    e.set_seed(seed_of(80))
+    assert e.load(bad, false) == 1 && !e.spare.has && sp_text(e, "notes/door.txt") == "the code of the door is 4711"
+}
+
+test "spare: a lost phone: a new one gets everything back from the address on the card, and is in the circle as itself" {
+    let t = sp_carded()
+    let link = sp_pic(t.all[0])
+    let old_id = t.all[0].link.id()
+    t.all[0].key('y', 0)
+    // The phone is gone.
+    t.cut(0, true)
+    // The new one has something of its own already.
+    t.write(1, "notes/door.txt", "my own note")
+    t.write(1, "notes/new.txt", "made on the new phone")
+    t.all[1].join(link)
+    t.run(4000)
+    let asked = sp_card(t.all[1])
+    assert asked.starts_with("Put these things here?") && asked.contains("tom-phone") && asked.contains("copy number 1") && asked.contains("shopping") && asked.contains("stays")
+    // Nothing is taken before the yes.
+    assert sp_text(t.all[1], "widgets/shopping") == "" && !t.all[1].spare.has
+    t.yes(1)
+    t.run(4000)
+    let d = t.all[1].clone()
+    assert d.card is .None && d.has_widget("shopping") && sp_text(d, "notes/door.txt") == "the code of the door is 4711"
+    for path in ["widgets/shopping", "state/shopping"] { assert sp_text(d, path) != "" && sp_text(d, path) == sp_text(t.all[0], path) }
+    // What was here is beside it, and what the copy didn't have is untouched.
+    assert sp_text(d, "notes/door.txt.from-${d.link.shown()}") == "my own note" && sp_text(d, "notes/new.txt") == "made on the new phone"
+    assert sp_text(d, "private/diary.txt") == ""
+    // In the same circle, with an id and keys of its own, and holding the card from here on.
+    assert d.link.in_circle() && std.bytes.eq(d.link.secret, t.all[0].link.secret) && d.link.id() != old_id && d.link.id() != ""
+    assert d.spare.has && std.bytes.eq(d.spare.secret, t.all[0].spare.secret) && d.spare.count == 1
+    assert d.on_glass("shopping")
+    let said = sp_said(d)
+    assert said.contains("Your things are here") && said.contains("tom-phone is still in your circle")
+    // The address went into nothing that remembers.
+    for p in d.glass.past { assert !p.contains("card-") }
+    // The next copy is number 2 and comes from the new phone.
+    t.say(1, "copy my things now")
+    t.run(4000)
+    assert t.all[1].spare.count == 2 && t.kept.len() == 1
+    assert spare_open(spare_keys(d.spare.secret), t.kept[0].data) is .Some(c) && c.count == 2 && c.dev == d.link.id()
+}
+
+test "spare: typed letters bring everything back too: a slip is named by its group and mended in the line" {
+    let t = sp_carded()
+    let code = sp_letters(t.all[0])
+    t.all[0].key('y', 0)
+    t.cut(0, true)
+    let seen = t.seen
+    t.say(1, "put my things here")
+    assert sp_said(t.all[1]).contains("Type the letters of your card") && t.all[1].settle.typing == "spare"
+    // A wrong letter in the third group.
+    let at: u64 = 2 * 9 + 3
+    let wrong = "${code[..at]}${if code[at..at + 1] == "7" { "8" } else { "7" }}${code[at + 1..]}"
+    t.say(1, lower(wrong))
+    assert sp_said(t.all[1]).contains("Group 3 has a wrong letter") && t.all[1].glass.line == lower(wrong) && t.all[1].settle.typing == "spare"
+    // The hub was asked nothing yet.
+    assert t.all[1].card is .None && t.seen == seen
+    t.say(1, code[..40])
+    assert sp_said(t.all[1]).contains("A card has 64")
+    for p in t.all[1].glass.past { assert !p.contains(code[..8]) && !p.contains(lower(code[..8])) }
+    t.say(1, lower(code).replace("-", " "))
+    t.run(4000)
+    assert sp_card(t.all[1]).starts_with("Put these things here?")
+    t.yes(1)
+    t.run(3000)
+    assert t.all[1].has_widget("shopping") && t.all[1].spare.has && t.all[1].settle.typing == ""
+    // Saying something else instead ends the question.
+    t.say(2, "put my things here")
+    t.say(2, "make a clock")
+    assert t.all[2].settle.typing == ""
+}
+
+test "spare: a no takes nothing, and a device that was alone is alone again" {
+    let t = sp_carded()
+    let link = sp_pic(t.all[0])
+    t.all[0].key('y', 0)
+    t.all[1].join(link)
+    t.run(4000)
+    assert t.all[1].card is .Some(_) && t.all[1].link.in_circle()
+    t.all[1].key('n', 0)
+    t.run(2000)
+    assert !t.all[1].link.in_circle() && !t.all[1].spare.has && sp_text(t.all[1], "widgets/shopping") == "" && sp_said(t.all[1]).contains("Nothing was taken")
+    // A card that opens nothing: there is no copy at its place.
+    t.say(1, spare_code(sp_secret(40)))
+    t.run(4000)
+    assert sp_said(t.all[1]).contains("There is no copy for this card") && t.all[1].card is .None && !t.all[1].link.in_circle()
+}
+
+test "spare: the lost device is taken out, the circle goes on, and the card it knew is forgotten everywhere" {
+    let t = sp_carded()
+    let link = sp_pic(t.all[0])
+    t.all[0].key('y', 0)
+    // Tom's computer is in his circle too.
+    t.all[2].join(t.all[0].link.invitation())
+    t.run(6000)
+    assert t.all[2].link.in_circle() && t.all[2].has_widget("shopping")
+    let lost = t.all[0].link.id()
+    t.cut(0, true)
+    t.all[1].join(link)
+    t.run(4000)
+    t.yes(1)
+    t.run(6000)
+    assert t.all[1].spare.lost.0 == lost && t.all[1].spare.lost.1 == "tom-phone"
+    // The computer learns of the card from nobody: it is not among the files.
+    assert !t.all[2].spare.has
+    t.say(1, "take the lost device out")
+    let asked = sp_card(t.all[1])
+    assert asked.contains("Take tom-phone out of your circle?") && asked.contains("Your card goes with it") && asked.contains("tom-desk")
+    let before = t.all[1].link.secret
+    t.yes(1)
+    // The computer is asked, as with any device that is put out.
+    assert sp_card(t.all[2]).contains("go on without")
+    t.yes(2)
+    t.later(20_000)
+    assert !std.bytes.eq(t.all[1].link.secret, before) && std.bytes.eq(t.all[1].link.secret, t.all[2].link.secret) && std.bytes.eq(t.all[0].link.secret, before)
+    // The lost phone knew the card, so the copy under it is removed and no device holds it any longer.
+    assert !t.all[1].spare.has && t.all[1].spare.lost.0 == "" && t.kept.len() == 0
+    assert sp_said(t.all[1]).contains("Make a new one")
+    // A new card has a new secret and a new place, and holds the new circle.
+    let old = t.all[0].spare.secret
+    t.say(1, "make me a card")
+    t.yes(1)
+    t.run(4000)
+    assert t.all[1].spare.has && !std.bytes.eq(t.all[1].spare.secret, old) && t.kept.len() == 1
+    assert spare_open(spare_keys(old), t.kept[0].data) is .None
+    assert spare_open(spare_keys(t.all[1].spare.secret), t.kept[0].data) is .Some(c) && std.bytes.eq(c.circle, t.all[1].link.secret)
+}
+
+test "spare: forget the card: the copy at the hub is gone and the paper opens nothing" {
+    let t = sp_carded()
+    let code = sp_letters(t.all[0])
+    t.all[0].key('y', 0)
+    t.say(0, "forget the card")
+    assert sp_card(t.all[0]).starts_with("Forget the card?")
+    t.all[0].remote_key('y', 0)
+    t.run(2000)
+    assert t.all[0].spare.has && t.kept.len() == 1
+    t.yes(0)
+    assert !t.all[0].spare.has && t.kept.len() == 0 && sp_said(t.all[0]).contains("the card is useless now")
+    assert t.all[0].has_widget("shopping")
+    t.say(1, code)
+    t.run(4000)
+    assert sp_said(t.all[1]).contains("There is no copy for this card")
+    // While the hub can't be reached the card is kept, so that the copy is never left behind unknown.
+    t.say(0, "make me a card")
+    t.yes(0)
+    t.run(3000)
+    t.all[0].key('y', 0)
+    assert t.all[0].spare.has && t.kept.len() == 1 && !std.bytes.eq(std.bytes.of_str(sp_letters(t.all[0])), std.bytes.of_str(code))
+    t.cut(0, true)
+    t.say(0, "forget the card")
+    t.all[0].key('y', 0)
+    t.later(60_000)
+    assert t.all[0].spare.has && t.kept.len() == 1 && sp_said(t.all[0]).contains("still works")
+}
+
+test "spare: the copy follows changes by itself, rarely: after quiet, not before six hours, not on a low battery, once a day where the network costs" {
+    let t = sp_carded()
+    t.all[0].key('y', 0)
+    let first = t.all[0].spare.at
+    // Nothing changed: an hour, a day and a week later there is still one copy.
+    t.later(3_600_000)
+    t.later(86_400_000)
+    t.later(6 * 86_400_000)
+    assert t.all[0].spare.count == 1 && t.all[0].spare.at == first
+    t.write(0, "notes/door.txt", "the code of the door is 1234")
+    // Changed a moment ago: not yet.
+    t.later(120_000)
+    assert t.all[0].spare.count == 1
+    t.later(1_200_000)
+    assert t.all[0].spare.count == 2 && t.kept.len() == 1
+    assert spare_open(spare_keys(t.all[0].spare.secret), t.kept[0].data) is .Some(c) && c.count == 2 && file_at(c.files, "notes/door.txt") is .Some(f) && f.text.contains("1234")
+    // The next change within six hours waits for them.
+    t.write(0, "notes/door.txt", "the code of the door is 5678")
+    t.later(3 * 3_600_000)
+    assert t.all[0].spare.count == 2
+    // On a battery below thirty percent it waits longer, and goes when the charger is in.
+    t.all[0].set_battery(20, 1)
+    t.later(4 * 3_600_000)
+    assert t.all[0].spare.count == 2
+    t.all[0].set_battery(20, 2)
+    t.later(120_000)
+    assert t.all[0].spare.count == 3
+    // Where the network costs money, once a day.
+    t.all[0].powers = t.all[0].powers | SPARE_METERED
+    t.write(0, "notes/door.txt", "the code of the door is 9999")
+    t.later(8 * 3_600_000)
+    assert t.all[0].spare.count == 3
+    t.later(17 * 3_600_000)
+    assert t.all[0].spare.count == 4
+    // And unchanged, after thirty days, so that the hub goes on keeping it.
+    t.later(31 * 86_400_000)
+    assert t.all[0].spare.count == 5
+    // How old it is can be asked.
+    t.say(0, "how old is my copy")
+    assert sp_said(t.all[0]).contains("It is copy number 5") && sp_said(t.all[0]).contains("Nothing has changed since")
+}
+
+test "spare: an older copy handed out by the hub is seen: its date and number are shown, and a device that made a later one says so" {
+    let t = sp_carded()
+    let code = sp_letters(t.all[0])
+    t.all[0].key('y', 0)
+    let old = t.kept[0].data.clone()
+    t.write(0, "notes/door.txt", "changed")
+    t.say(0, "copy my things now")
+    t.run(4000)
+    assert t.all[0].spare.count == 2 && sp_said(t.all[0]).contains("The copy is made")
+    // The hub hands out the first one again. It opens: it was sealed by the card.
+    t.kept[0].data = move old
+    t.say(1, code)
+    t.run(4000)
+    assert sp_card(t.all[1]).contains("copy number 1") && sp_card(t.all[1]).contains("tom-phone")
+    t.all[1].key('n', 0)
+    // The device that made number 2 trying its own card is told that this is an older one.
+    t.say(0, code)
+    t.run(4000)
+    assert sp_card(t.all[0]).contains("copy number 1") && sp_card(t.all[0]).contains("This device made copy number 2 itself")
+    t.all[0].key('n', 0)
+    assert t.all[0].spare.has && t.all[0].spare.count == 2 && t.all[0].link.in_circle()
+    // Something that is no copy of this card at all, at its place: nothing is taken.
+    t.kept[0].data = spare_seal(spare_keys(sp_secret(50)), sp_secret(6)[..16], sp_copy(), SPARE_MOST) ?? []
+    t.say(1, code)
+    t.run(4000)
+    assert t.all[1].card is .None && sp_said(t.all[1]).contains("does not open with this card") && !t.all[1].link.in_circle()
+}
+
+test "spare: a hub that keeps no copies, an old one and one that is away each get a sentence, and no card is left behind" {
+    for kind in [1u8, 2] {
+        let t = sp_world(1)
+        t.kind = kind
+        t.say(0, "make me a card")
+        t.yes(0)
+        t.later(10_000)
+        assert !t.all[0].spare.has && t.all[0].card is .None && t.kept.len() == 0
+        assert sp_said(t.all[0]).contains(if kind == 1 { "keeps no copies" } else { "too old to keep copies" })
+    }
+    let t = sp_world(1)
+    t.off[0] = true
+    t.say(0, "make me a card")
+    t.yes(0)
+    t.later(60_000)
+    assert !t.all[0].spare.has && sp_said(t.all[0]).contains("I can't reach the place where your devices meet")
+    // Too large for the hub.
+    let u = sp_world(1)
+    u.most = 200
+    u.say(0, "shopping list with milk and eggs")
+    u.yes(0)
+    u.say(0, "make me a card")
+    u.yes(0)
+    u.later(5000)
+    assert !u.all[0].spare.has && sp_said(u.all[0]).contains("too large for one copy")
+    // A device that knows no hub says where to begin.
+    let v = sp_world(1)
+    v.all[0].hub = ""
+    v.say(0, "make me a card")
+    assert v.all[0].card is .None && sp_said(v.all[0]).contains("this device knows none")
+}
+
+test "spare: a copy of many pieces goes up and comes down whole" {
+    let t = sp_world(2)
+    let big = ""
+    for i in 0u64..9000 { big.push("line $i of a long note\n") }
+    t.write(0, "notes/long.txt", big)
+    t.say(0, "make me a card")
+    t.yes(0)
+    t.run(6000)
+    assert t.all[0].spare.has && t.kept.len() == 1 && t.kept[0].data.len() > 3 * 48_000
+    let link = sp_pic(t.all[0])
+    t.all[0].key('y', 0)
+    t.cut(0, true)
+    t.all[1].join(link)
+    t.run(6000)
+    t.yes(1)
+    assert sp_text(t.all[1], "notes/long.txt") == big
+}
+
+test "spare: what people say about a card is heard in five languages, and every line Heme offers is one of them" {
+    let lines: Vec<(str, SpareSaid)> = [("make me a card", .Make), ("show my card", .Show), ("put my things here", .Put), ("copy my things now", .Now), ("forget the card", .Forget), ("take the lost device out", .Out)]
+    let d = ft_desk("=a", 110, 34, 0, 3)
+    for tongue in ["en", "ar", "de", "fr", "es"] {
+        d.store.write(1, "you", "system/language", tongue)
+        d.settle_read()
+        for (line, means) in lines {
+            let own = d.label(line)
+            assert tongue == "en" || own != line
+            assert spare_said(own) == means && spare_said(line) == means
+        }
+    }
+    for (line, means) in [("Keep a copy of my things, please.", SpareSaid.Make), ("what if I lose my phone?", .Lose), ("How old is my copy?", .Age), ("Was, wenn ich mein Handy verliere?", .Lose),
+        ("Fais-moi une carte", .Make), ("¿De cuándo es mi copia?", .Age), ("ضع أشيائي هنا", .Put), ("Olvida la tarjeta", .Forget), ("mets mes affaires ici", .Put), ("Leg meine Sachen hierher", .Put), ("انس البطاقة", .Forget)] {
+        assert spare_said(line) == means
+    }
+    for line in ["make a card game", "show my cards", "put my things away", "forget it", "copy", "make me a list", "where is my list"] { assert spare_said(line) == .None }
+}
+
+test "spare: back up my things and my phone broke are answered with the card where a copy can be kept" {
+    let t = sp_world(1)
+    t.say(0, "back up my things")
+    assert sp_card(t.all[0]).starts_with("Keep a copy of your things?")
+    t.all[0].key('n', 0)
+    t.say(0, "my phone broke")
+    assert sp_said(t.all[0]).contains("put my things here") && sp_said(t.all[0]).contains("If you made a card")
+    t.say(0, "what if I lose my phone")
+    assert sp_card(t.all[0]).starts_with("Keep a copy of your things?")
+    t.yes(0)
+    t.run(3000)
+    t.all[0].key('y', 0)
+    t.say(0, "what if I lose my phone")
+    assert sp_said(t.all[0]).contains("Then your card brings everything back")
+    t.say(0, "back up my things")
+    assert sp_said(t.all[0]).contains("Your copy is from")
+    // Without a hub the old answers stand.
+    let u = sp_world(1)
+    u.all[0].hub = ""
+    u.say(0, "back up my things")
+    assert sp_said(u.all[0]).contains("There is no copy yet")
+}
+
+test "spare: the card is offered once, after the first day, to somebody who has things and a place to keep a copy" {
+    let m = Moving.new()
+    let s = Sight { body: "phone", cols: 45, rows: 40, touch: true, keys: false, powers: 0, in_circle: false, peers: 0, peer_powers: 0, widgets: ["shopping"], language: "en", hour: 12, days: 0, meets: true }
+    assert m.fits("card", s) && !m.wants("card", s, 10)
+    s.days = 1
+    assert m.wants("card", s, 10)
+    let q = m.ask("card", s)
+    assert q.title.contains("Keep a copy of your things") && q.picks.len() == 3 && q.picks[0].key == "yes" && q.picks[0].label == "Make a card"
+    for tongue in ["ar", "de", "fr", "es"] {
+        s.language = tongue.clone()
+        let own = m.ask("card", s)
+        assert own.title != q.title && own.text != q.text && own.why != q.why && own.picks[0].label != "Make a card"
+    }
+    s.language = "en"
+    // Not without things, not without a hub, not with a card, not on a watch or a television.
+    s.widgets = []
+    assert !m.fits("card", s)
+    s.widgets = ["shopping"]
+    s.meets = false
+    assert !m.fits("card", s)
+    s.meets = true
+    s.card = true
+    assert !m.fits("card", s)
+    s.card = false
+    s.body = "watch"
+    assert !m.fits("card", s)
+    s.body = "tv"
+    assert !m.fits("card", s)
+    s.body = "phone"
+    // Not now, and it is never offered again, however long ago that was. The same after a yes.
+    for pick in ["later", "never", "yes"] {
+        let n = Moving.new()
+        let out: Vec<Stride> = []
+        n.choose("card", pick, s, mut out)
+        assert !n.wants("card", s, 10 + 400 * MOVING_DAY)
+        assert pick != "yes" || out.len() == 1 && out[0] is .Open(p) && p == "card"
+    }
+}

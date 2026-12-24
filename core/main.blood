@@ -14,7 +14,7 @@ pub fn heme_boot(cols: u32, rows: u32, wall_ms: u64, powers: u32, body: [u8]) ->
 }
 
 /// What was kept: the ledger, the circle and this device's name.
-pub struct Kept { store: Store, link: Vec<u8>, name: str, hands: Vec<u8>, hurt: bool, shares: Vec<u8> = [] }
+pub struct Kept { store: Store, link: Vec<u8>, name: str, hands: Vec<u8>, hurt: bool, shares: Vec<u8> = [], spare: Vec<u8> = [] }
 
 const KEPT: u32 = 0x32534d48
 
@@ -62,8 +62,10 @@ pub fn unpack_kept(raw: [u8]) -> Option<Kept> {
     let hands = get_part(mut r)
     // And what is shared with other people comes last, when anything is.
     let shares: Option<Vec<u8>> = if r.remaining() > 0 { get_part(mut r) } else { .Some([]) }
-    let hurt = link is .None || name is .None || more && hands is .None || shares is .None
-    .Some(Kept { store: move store, link: link ?? [], name: std.text.from_utf8_lossy(name ?? []), hands: hands ?? [], hurt, shares: shares ?? [] })
+    // And after that the card that brings everything back, when this device holds one.
+    let spare: Option<Vec<u8>> = if r.remaining() > 0 { get_part(mut r) } else { .Some([]) }
+    let hurt = link is .None || name is .None || more && hands is .None || shares is .None || spare is .None
+    .Some(Kept { store: move store, link: link ?? [], name: std.text.from_utf8_lossy(name ?? []), hands: hands ?? [], hurt, shares: shares ?? [], spare: spare ?? [] })
 }
 
 /// Restores what was saved, or starts a new ledger when `raw` is empty. Answers 0 when there was
@@ -96,6 +98,7 @@ pub fn Desk.load(mut d: Desk, raw: [u8], after_crash: bool) -> u32 {
             }
             d.link_saved = 0
             if !d.share_load(k.shares) { hurt = true }
+            if !d.spare_load(k.spare) { hurt = true }
             d.store = k.store.clone()
             d.saved = d.store.count()
         }
@@ -253,15 +256,15 @@ pub fn heme_save(h: u64, mut out: [u8]) -> u32 {
     d.shares.notice(d.time())
     if out.len() > 0 {
         let shared = d.share_kept().len()
-        let extra = kept_extra(d.link.save(), d.link.name, d.far.hands.save()) + (if shared > 0 { shared + 36 } else { 0 })
+        let card = d.spare_kept().len()
+        let extra = kept_extra(d.link.save(), d.link.name, d.far.hands.save()) + (if shared > 0 || card > 0 { shared + 36 } else { 0 }) + (if card > 0 { card + 36 } else { 0 })
         d.fold_ledger(less(out.len(), extra))
     }
     // After folding, and together with the ledger it belongs to. It holds the circle's secret.
     let link = d.link.save()
     let hands = d.far.hands.save()
     let b = pack_kept(d.store, link, d.link.name, hands)
-    let shares = d.share_kept()
-    if shares.len() > 0 { put_part(mut b, shares) }
+    d.kept_more(mut b)
     let n = b.len().to_u32()
     if out.len() == 0 { return n }
     if b.len() <= out.len() { let _ = fill(mut out, b.view_of()) }
@@ -271,7 +274,7 @@ pub fn heme_save(h: u64, mut out: [u8]) -> u32 {
         d.say("There is no room left. New changes are not being kept.")
     }
     d.saved = d.store.count()
-    d.link_saved = d.link.version() + d.shares.version()
+    d.link_saved = d.link.version() + d.shares.version() + d.spare.edition
     d.far_saved()
     n
 }
@@ -411,6 +414,8 @@ pub fn Desk.frame_in(mut d: Desk, frame: [u8]) {
     let time = d.time()
     // A frame of another room is about one shared thing and nothing else.
     if d.shares.frame_in(frame, d.now, time) { return }
+    // And one about the copy the hub keeps is not for the circle either.
+    if d.spare.wire.frame_in(frame, d.now) { return }
     let was = (d.link.looks(), d.store.count())
     d.link.receive(frame, mut d.store, d.now, time)
     // Before the next frame, which may bring the layout of a device with the same name.
