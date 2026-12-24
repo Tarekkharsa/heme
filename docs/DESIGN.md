@@ -723,6 +723,9 @@ Words are about the thing in focus or, for six lines, the one just made or chang
     What a person leaves or measures is told to no model (`told_never`).
   - A habit can also hang on a prayer, sunrise or sunset, another routine or school, and rings at moments that move with the sun;
     "where was I" and the weekly look back belong with it ([DAY.md](DAY.md)).
+- **A life in danger** (`Desk.danger_hears` in `core/answers.blood`): "I have chest pain", "I took too many pills" and "I don't want to live" are
+  heard before anything else reads the sentence, on the device, without a model, in five languages. The answer is the number to call where the
+  person is. Heme dials nothing by itself.
 - **What anybody would say** (`core/aims.blood`): the last look before Heme says that it can't. "What should I do today" opens the day, "milk
   bread and eggs" is a shopping list, "dentist at 10:30" asks today or tomorrow, "learn Spanish" and "call my grandma more often" are small
   habits, "pack for Rome" is a list with what most trips need, "help me focus" is a timer for work and rest.
