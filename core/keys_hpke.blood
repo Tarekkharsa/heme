@@ -1,0 +1,151 @@
+/// A note sealed for one device: HPKE as RFC 9180 writes it, with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and
+/// ChaCha20Poly1305. Nothing here is ours but the typing: every label and every order of bytes is the RFC's, and
+/// keys_hpke_tests.blood holds the RFC's own vectors for all four modes. Why the circle uses it is in docs/KEYS.md.
+namespace heme
+
+pub const HPKE_BASE: u8 = 0
+pub const HPKE_PSK: u8 = 1
+pub const HPKE_AUTH: u8 = 2
+pub const HPKE_AUTH_PSK: u8 = 3
+/// What a sealed note has around its text: the sender's number used once, and the tag.
+pub const HPKE_AROUND: u64 = 48
+
+/// "KEM" and 0x0020, and "HPKE" with 0x0020, 0x0001, 0x0003: sections 4.1 and 5.1.
+const HPKE_KEM: [u8; 5] = [75, 69, 77, 0, 32]
+const HPKE_SUITE: [u8; 10] = [72, 80, 75, 69, 0, 32, 0, 1, 0, 3]
+
+fn keys_32(raw: [u8]) -> [u8; 32] {
+    let out = NO_KEY
+    // Shorter would trap here: better than a key that is half zeros.
+    for i in 0u64..32 { out[i] = raw[i] }
+    out
+}
+
+/// LabeledExtract of section 4.
+fn hpke_extract(suite: [u8], salt: [u8], label: str, ikm: [u8]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("HPKE-v1")
+    b.push_bytes(suite)
+    b.push_str(label)
+    b.push_bytes(ikm)
+    let out = std.crypto.hkdf_sha256_extract(salt, b.view_of())
+    b.zeroize()
+    out
+}
+
+/// LabeledExpand of section 4.
+fn hpke_expand(suite: [u8], prk: [u8; 32], label: str, info: [u8], len: u64) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_u16_be(len.to_u16())
+    b.push_str("HPKE-v1")
+    b.push_bytes(suite)
+    b.push_str(label)
+    b.push_bytes(info)
+    std.crypto.hkdf_sha256_expand(prk, b.view_of(), len) ?? []
+}
+
+fn hpke_dh(mine: [u8; 32], theirs: [u8; 32]) -> Option<[u8; 32]> {
+    // A point of low order gives zeros, which section 7.1.4 says to refuse.
+    let shared = std.crypto.x25519_shared(mine, theirs) catch { std.crypto.X25519Error.LowOrderPoint => return .None }
+    .Some(shared)
+}
+
+/// ExtractAndExpand of section 4.1: the secret both ends reach.
+fn hpke_shared(dh: [u8], context: [u8]) -> [u8; 32] {
+    let prk = hpke_extract(HPKE_KEM, [], "eae_prk", dh)
+    let out = keys_32(hpke_expand(HPKE_KEM, prk, "shared_secret", context, 32))
+    std.mem.volatile_zero(mut prk)
+    out
+}
+
+/// Encap and AuthEncap. `eph` is the sender's number used once, whose public half goes with the note, and
+/// `own` its lasting key in the modes that say who wrote.
+fn hpke_encap(mode: u8, eph: [u8; 32], to: [u8; 32], own: [u8; 32]) -> Option<[u8; 32]> {
+    let dh = std.bytes.Bytes.new()
+    let context = std.bytes.Bytes.new()
+    dh.push_bytes(hpke_dh(eph, to)?)
+    context.push_bytes(std.crypto.x25519_public(eph))
+    context.push_bytes(to)
+    if mode == HPKE_AUTH || mode == HPKE_AUTH_PSK {
+        dh.push_bytes(hpke_dh(own, to)?)
+        context.push_bytes(std.crypto.x25519_public(own))
+    }
+    let out = hpke_shared(dh.view_of(), context.view_of())
+    dh.zeroize()
+    .Some(out)
+}
+
+/// Decap and AuthDecap. `from_` is the sender's lasting public key.
+fn hpke_decap(mode: u8, enc: [u8; 32], mine: [u8; 32], from_: [u8; 32]) -> Option<[u8; 32]> {
+    let dh = std.bytes.Bytes.new()
+    let context = std.bytes.Bytes.new()
+    dh.push_bytes(hpke_dh(mine, enc)?)
+    context.push_bytes(enc)
+    context.push_bytes(std.crypto.x25519_public(mine))
+    if mode == HPKE_AUTH || mode == HPKE_AUTH_PSK {
+        dh.push_bytes(hpke_dh(mine, from_)?)
+        context.push_bytes(from_)
+    }
+    let out = hpke_shared(dh.view_of(), context.view_of())
+    dh.zeroize()
+    .Some(out)
+}
+
+/// What KeySchedule of section 5.1 gives.
+pub struct HpkeKeys { key: [u8; 32], nonce: [u8; 12], exp: [u8; 32] }
+
+fn hpke_schedule(mode: u8, shared: [u8; 32], info: [u8], psk: [u8], psk_id: [u8]) -> HpkeKeys {
+    let context = std.bytes.Bytes.new()
+    context.push_byte(mode)
+    context.push_bytes(hpke_extract(HPKE_SUITE, [], "psk_id_hash", psk_id))
+    context.push_bytes(hpke_extract(HPKE_SUITE, [], "info_hash", info))
+    let secret = hpke_extract(HPKE_SUITE, shared, "secret", psk)
+    let k = HpkeKeys { key: keys_32(hpke_expand(HPKE_SUITE, secret, "key", context.view_of(), 32)), nonce: b"\0\0\0\0\0\0\0\0\0\0\0\0", exp: keys_32(hpke_expand(HPKE_SUITE, secret, "exp", context.view_of(), 32)) }
+    let base = hpke_expand(HPKE_SUITE, secret, "base_nonce", context.view_of(), 12)
+    for i in 0u64..12 { k.nonce[i] = base[i] }
+    std.mem.volatile_zero(mut secret)
+    k
+}
+
+/// The nonce of the `seq`-th sealing, section 5.2. A note is sealed once, so `seq` is 0 everywhere but in the tests.
+fn hpke_nonce(base: [u8; 12], seq: u64) -> [u8; 12] {
+    let out = base
+    for i in 0u64..8 { out[11 - i] = out[11 - i] ^ ((seq >> (i * 8)) & 255).to_u8() }
+    out
+}
+
+/// Export of section 5.3.
+fn hpke_export(k: HpkeKeys, context: [u8], len: u64) -> Vec<u8> { hpke_expand(HPKE_SUITE, k.exp, "sec", context, len) }
+
+/// Whether the mode and the shared secret fit each other, section 5.1 (VerifyPSKInputs).
+fn hpke_fits(mode: u8, psk: [u8], psk_id: [u8]) -> bool {
+    if mode > HPKE_AUTH_PSK || (psk.len() == 0) != (psk_id.len() == 0) { return false }
+    let wants = mode == HPKE_PSK || mode == HPKE_AUTH_PSK
+    // Section 9.5: a psk has at least 32 bytes.
+    if wants { psk.len() >= 32 } else { psk.len() == 0 }
+}
+
+/// Seals once (section 6.1). Answers the sender's number and the sealed text, one after the other.
+pub fn hpke_seal(mode: u8, eph: [u8; 32], to: [u8; 32], own: [u8; 32], psk: [u8], psk_id: [u8], info: [u8], aad: [u8], plain: [u8]) -> Option<Vec<u8>> {
+    if !hpke_fits(mode, psk, psk_id) { return .None }
+    let shared = hpke_encap(mode, eph, to, own)?
+    let k = hpke_schedule(mode, shared, info, psk, psk_id)
+    std.mem.volatile_zero(mut shared)
+    let out = std.bytes.Bytes.with_capacity(plain.len() + HPKE_AROUND)
+    out.push_bytes(std.crypto.x25519_public(eph))
+    let sealed = (try std.crypto.chacha20_poly1305_seal(k.key, hpke_nonce(k.nonce, 0), aad, plain, mut out)).is_ok()
+    std.mem.volatile_zero(mut k.key)
+    if sealed { .Some(out.into_vec()) } else { .None }
+}
+
+/// Opens what `hpke_seal` made. Nothing unless every input is the one the sender used.
+pub fn hpke_open(mode: u8, mine: [u8; 32], from_: [u8; 32], psk: [u8], psk_id: [u8], info: [u8], aad: [u8], sealed: [u8]) -> Option<Vec<u8>> {
+    if !hpke_fits(mode, psk, psk_id) || sealed.len() < HPKE_AROUND { return .None }
+    let shared = hpke_decap(mode, keys_32(sealed[..32]), mine, from_)?
+    let k = hpke_schedule(mode, shared, info, psk, psk_id)
+    std.mem.volatile_zero(mut shared)
+    let out = std.bytes.Bytes.new()
+    let good = (try std.crypto.chacha20_poly1305_open(k.key, hpke_nonce(k.nonce, 0), aad, sealed[32..], mut out)).is_ok()
+    std.mem.volatile_zero(mut k.key)
+    if good { .Some(out.into_vec()) } else { .None }
+}
