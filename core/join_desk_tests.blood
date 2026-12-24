@@ -1,0 +1,86 @@
+/// A widget that is in use while a merge comes in, and "undo" after one.
+namespace heme
+
+fn Desk.jd_tap(mut d: Desk, event: str, args: Vec<WVal>) {
+    let .Some(i) = d.live_at("medicine") else { return }
+    let env = d.env()
+    let out: Vec<Want> = []
+    let _ = d.glass.live[i].w.happen(event, args, env, d.store.files, d.glass.plugins, mut out)
+    d.after_event("medicine", i, move out)
+}
+
+fn Desk.jd_lines(d: Desk, path: str) -> Vec<(str, bool)> {
+    if path == "" {
+        let .Some(i) = d.live_at("medicine") else { return [] }
+        return join_lines(d.glass.live[i].w.state(), "items")
+    }
+    join_lines(if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" }, "items")
+}
+
+fn jd_desk() -> Desk {
+    let d = Desk.new(120, 40, 1_750_000_000_000, "browser")
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d.store.record(d.time(), "you", .Write, "widgets/medicine", .Some(File { path: "widgets/medicine", text: catalogue_source("medicine"), foreign: false }), "")
+    d.put_on("medicine")
+    let _ = d.tick(d.now + 200)
+    d
+}
+
+/// What another device's merge writes: these values together with what is on this device now.
+fn Desk.jd_merge_in(mut d: Desk, evening: bool) {
+    let now_ = if file_at(d.store.files, "state/medicine") is .Some(f) { f.text.clone() } else { "" }
+    let ps = share_rec(now_) ?? []
+    let .Some(k) = share_slot(ps, "items") else { return }
+    let .List(xs) = ps[k].value else { return }
+    let items: Vec<WVal> = []
+    for x in xs {
+        let one = x.clone()
+        if evening && join_lines(join_list("items", [x.clone()]), "items")[0].0 == "Evening pills" {
+            if one is .Rec(f) {
+                let g: Vec<WPair> = []
+                for p in f { g.push(if p.name == "day" { WPair { name: "day", value: .Num(5 * W_ONE) } } else { p.clone() }) }
+                one = .Rec(g)
+            }
+        }
+        items.push(one)
+    }
+    ps[k] = WPair { name: "items", value: .List(items) }
+    d.store.record(d.time(), "tablet", .Merge, "state/medicine", .Some(File { path: "state/medicine", text: share_state_text(ps), foreign: false }), LINK_TOGETHER)
+    d.sync()
+}
+
+test "join: a merge that comes in while Medicine is used moves nothing under the finger and loses nothing" {
+    let d = jd_desk()
+    d.jd_tap("tick", [.Num(0)])
+    assert join_has(d.jd_lines("state/medicine"), "Morning pills", true) == 1
+    // The tablet's evening tick arrives at once: the widget waits with it while the person is at it.
+    d.jd_merge_in(true)
+    assert join_has(d.jd_lines(""), "Evening pills", true) == 0
+    // A second press in that moment counts, and so does what came.
+    d.now += 500
+    d.jd_tap("edit", [])
+    let after = d.jd_lines("state/medicine")
+    assert join_has(after, "Morning pills", true) == 1 && join_has(after, "Evening pills", true) == 1
+    assert join_has(d.jd_lines(""), "Evening pills", true) == 1
+    // Left alone, what came shows by itself a moment later.
+    d.jd_merge_in(false)
+    let _ = d.tick(d.now + 3000)
+    let _ = d.tick(d.now + 300)
+    assert d.jd_lines("") == d.jd_lines("state/medicine")
+}
+
+test "join: undo after a merge takes back the person's own last deed, not the merge" {
+    let d = jd_desk()
+    d.jd_tap("tick", [.Num(0)])
+    d.now += 5000
+    d.jd_merge_in(true)
+    let _ = d.tick(d.now + 3000)
+    assert join_has(d.jd_lines(""), "Evening pills", true) == 1
+    d.past_undo()
+    let _ = d.tick(d.now + 3000)
+    // The morning tick made here is taken back; the evening one from the tablet stays.
+    let lines = d.jd_lines("state/medicine")
+    assert join_has(lines, "Morning pills", false) == 1 && join_has(lines, "Evening pills", true) == 1
+}

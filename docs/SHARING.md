@@ -95,7 +95,7 @@ the circle's own code (`core/link*.blood`) does the sealing and the merging, and
   thing may do there. One touch puts it on her page. Until that touch nothing is written, run or shown. A device in no circle has
   to call the place of the link to see what it is; after a no it stops calling and forgets the place.
 - **Both change the same list.** A change is on the other's screen within a second or two. Changes made apart are merged when the two meet again: a list keeps
-  what both added and loses what either took out; of a single value that both changed, the later one counts.
+  what both added and loses what either took out, a tick made by either stays; of a single value that both changed, the later one counts.
 - **Each person's other devices have it too**, because the widget and what it holds are files of their circle. They tell each other what is shared, sealed like
   everything in a circle, and each then comes to the shared room by itself: no device has to be on for another one's changes to get across.
 - **"Who sees this"** names who a thing is shared with and which of their devices have come for it. A shared widget wears a small sign.
@@ -163,14 +163,15 @@ The small circle is **narrow**. It knows four files and no others, and understan
 ### Two ways to the same file
 
 A person's devices now get what a shared widget holds twice: through their circle, as ever, and through the thing's room. The two don't decide alike. The
-circle lets the later clock win, whole file by whole file. The room merges. So a device tells apart what it sees in the widget's file:
+circle merges two changes made apart too (CIRCLE.md, "What widgets keep"), but from what one person's devices knew, which can be another base than the
+room's. So a device tells apart what it sees in the widget's file:
 
 - **Written here** (typed, ticked, changed by an agent): it goes to the room at once, merged with what the room has if that changed too.
 - **Brought by the circle, and the room held exactly that before**: an old text coming round again. The room's is put back, and nothing is sent.
 - **Brought by the circle, and new**: another device of this person changed it and is saying so in the room itself. This one waits. If the room hasn't got it
   after two and a half seconds, that device can't say it (it runs a Heme from before sharing) or the room is behind, and this one says it for it. Nobody
-  knows what such a text grew from: the circle's later clock may have put a list without the salt over one with it, and nobody took the salt out. So it
-  only adds to what the room has. The price: something taken out on a device that can't say so in the room comes back once.
+  knows what such a text grew from as far as the room is concerned: the person's devices may have agreed on a list without the salt while the other person
+  was away, and the other person took nothing out. So it only adds to what the room has. The price: something taken out on a device that can't say so in the room comes back once.
 
 A device that only heard of a shared thing from its siblings sends nothing of its own until it has agreed once with a device in the room. Then it merges what
 was changed on it meanwhile, starting from what it held when it heard.
@@ -181,9 +182,10 @@ A device remembers which state it last agreed on with each of the others. Two st
 `share_merge` starts from that one. It must not be simply the last agreement: one person's two devices agree with each other while the other person is away,
 and what was added there would then look like something the other took out. When no such state is known, the merge only adds.
 
-`share_merge` takes that state and the two that grew from it, value by value: what only one side changed is kept. A list that both
-changed keeps what either added and loses what either took out; an entry that one side changed (a tick) counts as taken out and added. Of anything else that
-both changed, the one the room chose counts, which is the later clock. A value that one side doesn't have was not taken away, because the two may run
+`share_merge` takes that state and the two that grew from it, and is the very merge of a person's own devices (`state_merge` in `core/merge.blood`,
+described in CIRCLE.md): value by value, what only one side changed is kept. A list that both changed keeps what either added and loses what either took
+out, unless the other side changed that line: a tick made anywhere survives. A line that both changed (the same medicine ticked by both, an appointment both
+moved) is one line, put together field by field. Of anything else that both changed, the one the room chose counts, which is the later clock. A value that one side doesn't have was not taken away, because the two may run
 different texts of the widget. A widget marks each value with a hash of its first value, and starts a value again when that differs: two who run different
 texts that begin a value differently will each see their own beginning until one takes the other's change.
 

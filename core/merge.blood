@@ -1,0 +1,287 @@
+/// Puts together what a widget keeps after it was changed in two places apart: on two of a person's devices,
+/// or by two people who share it. It starts from a text both had (the base), goes value by value and line by
+/// line, and gives the same answer on every device for the same three texts.
+namespace heme
+
+/// What a widget's own source says about how its values change. A number that its events count up or down
+/// (`count += 1`, `count = max(0, count + by)`) adds what both sides counted. A line of a list that its events
+/// change in place (`set items[i].day = ...`) stays the same thing as long as the fields they never change stay
+/// the same: for Medicine that is the name and the time, whatever is ticked.
+struct MergeWays { counted: Vec<str>, changes: Vec<(str, Vec<str>)> }
+
+/// Fields that name a line, in the order they are tried, when the source says nothing about a list.
+const MERGE_NAMES: [str; 8] = ["id", "name", "what", "title", "text", "word", "label", "who"]
+
+fn merge_word_char(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
+
+/// The name at the start of `t`, or "".
+fn merge_word(t: str) -> str {
+    let n: u64 = 0
+    while n < t.len() && merge_word_char(t.byte(n)) { n += 1 }
+    t[..n].clone()
+}
+
+/// Whether `word` stands in `t` on its own, followed by ` +` or ` -`.
+fn merge_counts_on(t: str, word: str) -> bool {
+    let at: u64 = 0
+    while at + word.len() <= t.len() {
+        let .Some(k) = (try t[at..].find(word)).ok() else { return false }
+        let i = at + k
+        let j = i + word.len()
+        let alone = (i == 0 || !merge_word_char(t.byte(i - 1))) && (j >= t.len() || !merge_word_char(t.byte(j)))
+        if alone && j + 2 <= t.len() && t.byte(j) == ' ' && (t.byte(j + 1) == '+' || t.byte(j + 1) == '-') { return true }
+        at = j
+    }
+    false
+}
+
+/// Reads the ways from a widget's source. Text from anywhere: it only looks, and an odd line means nothing.
+fn merge_ways(src: str) -> MergeWays {
+    let out = MergeWays { counted: [], changes: [] }
+    if src.len() > 65536 { return out }
+    for line in src.split("\n") {
+        let t = line.trim()
+        if t.starts_with("set ") {
+            let rest: str = t[4..].clone()
+            let list = merge_word(rest)
+            if list == "" || list.len() >= rest.len() || rest.byte(list.len()) != '[' { continue }
+            // The index can hold brackets of its own: items[ring.i], items[len(items) - 1].
+            let depth: u64 = 0
+            let k = list.len()
+            while k < rest.len() {
+                if rest.byte(k) == '[' { depth += 1 }
+                else if rest.byte(k) == ']' {
+                    depth -= 1
+                    if depth == 0 { break }
+                }
+                k += 1
+            }
+            if k + 2 >= rest.len() || rest.byte(k + 1) != '.' { continue }
+            let field = merge_word(rest[k + 2..])
+            if field == "" { continue }
+            let found = false
+            for i in 0..out.changes.len() {
+                if out.changes[i].0 == list {
+                    found = true
+                    if !out.changes[i].1.contains(field) && out.changes[i].1.len() < 32 { out.changes[i].1.push(field.clone()) }
+                }
+            }
+            if !found && out.changes.len() < 32 { out.changes.push((list.clone(), [field.clone()])) }
+            continue
+        }
+        let name = merge_word(t)
+        if name == "" || name.len() + 3 > t.len() || out.counted.contains(name) || out.counted.len() >= 32 { continue }
+        let after: str = t[name.len()..].clone()
+        if after.starts_with(" += ") || after.starts_with(" -= ") || after.starts_with(" = ") && merge_counts_on(after[3..], name) { out.counted.push(name.clone()) }
+    }
+    out
+}
+
+/// The fields of a list's lines that its events change, if they change any in place.
+fn MergeWays.changed(m: MergeWays, list: str) -> Option<Vec<str>> {
+    for c in m.changes { if c.0 == list { return .Some(c.1.clone()) } }
+    .None
+}
+
+/// What makes a line the same thing as another one, as text, or "" when nothing does. With what the source
+/// changes, it is all the other fields; without, the first field that names it.
+fn merge_ident(v: WVal, fixed: Option<Vec<str>>) -> str {
+    let .Rec(ps) = v else { return "" }
+    if fixed is .Some(f) {
+        let out = ""
+        for p in ps {
+            if f.contains(p.name) || p.name == "#" { continue }
+            w_quote(mut out, p.name)
+            out.push(":")
+            w_write(mut out, p.value)
+            out.push(",")
+        }
+        return out
+    }
+    for key in MERGE_NAMES {
+        for p in ps { if p.name == key { if p.value is .Text(s) { if s != "" { return "$key:$s" } } } }
+    }
+    ""
+}
+
+/// How the lines of one side come from the base: for each line of the base the line it became, if any.
+struct MergeMatch { of: Vec<Option<u64>>, used: Vec<bool> }
+
+fn merge_match(base: Vec<WVal>, side: Vec<WVal>, fixed: Option<Vec<str>>) -> MergeMatch {
+    let m = MergeMatch { of: Vec.filled(base.len(), .None), used: Vec.filled(side.len(), false) }
+    // Lines that stayed as they were, in order.
+    let at: u64 = 0
+    for k in 0..base.len() {
+        let j = at
+        while j < side.len() && !w_same(base[k], side[j]) { j += 1 }
+        if j < side.len() {
+            m.of[k] = .Some(j)
+            m.used[j] = true
+            at = j + 1
+        }
+    }
+    // Lines that moved. Then lines that changed but are the same thing.
+    for round in 0u64..2 {
+        for k in 0..base.len() {
+            if m.of[k] is .Some(_) { continue }
+            let id = if round == 1 { merge_ident(base[k], fixed) } else { "" }
+            if round == 1 && id == "" { continue }
+            for j in 0..side.len() {
+                if m.used[j] { continue }
+                if round == 0 && w_same(base[k], side[j]) || round == 1 && merge_ident(side[j], fixed) == id {
+                    m.of[k] = .Some(j)
+                    m.used[j] = true
+                    break
+                }
+            }
+        }
+    }
+    m
+}
+
+/// Two lists changed apart. A line either side added stays, and one both added alike is there once. A line
+/// either side took out goes, unless the other side changed it: a tick made anywhere survives. A line both
+/// changed is put together field by field. The order is the winner's, and what only the loser has stands
+/// after the line it stood after there.
+fn merge_list(base: Option<Vec<WVal>>, lo: Vec<WVal>, hi: Vec<WVal>, ways: MergeWays, list: str) -> Vec<WVal> {
+    let b: Vec<WVal> = if base is .Some(x) { x.clone() } else { [] }
+    let fixed = ways.changed(list)
+    let ml = merge_match(b, lo, fixed)
+    let mh = merge_match(b, hi, fixed)
+    // What becomes of each line of the base.
+    let kept: Vec<Option<WVal>> = []
+    for k in 0..b.len() {
+        let l = ml.of[k]
+        let h = mh.of[k]
+        let v: Option<WVal> = .None
+        if l is .Some(i) {
+            if h is .Some(j) {
+                let lc = !w_same(b[k], lo[i])
+                let hc = !w_same(b[k], hi[j])
+                v = .Some(if lc && hc { merge_value(.Some(b[k].clone()), lo[i], hi[j], ways, "") } else if lc { lo[i].clone() } else { hi[j].clone() })
+            } else if !w_same(b[k], lo[i]) { v = .Some(lo[i].clone()) }
+        } else if h is .Some(j) { if !w_same(b[k], hi[j]) { v = .Some(hi[j].clone()) } }
+        kept.push(move v)
+    }
+    // Lines both added: alike, or the same thing by what the source says.
+    let pair: Vec<Option<u64>> = Vec.filled(hi.len(), .None)
+    let paired: Vec<bool> = Vec.filled(lo.len(), false)
+    for round in 0u64..2 {
+        if round == 1 && fixed is .None { break }
+        for j in 0..hi.len() {
+            if mh.used[j] || pair[j] is .Some(_) { continue }
+            let id = if round == 1 { merge_ident(hi[j], fixed) } else { "" }
+            if round == 1 && id == "" { continue }
+            for i in 0..lo.len() {
+                if ml.used[i] || paired[i] { continue }
+                if round == 0 && w_same(lo[i], hi[j]) || round == 1 && merge_ident(lo[i], fixed) == id {
+                    pair[j] = .Some(i)
+                    paired[i] = true
+                    break
+                }
+            }
+        }
+    }
+    // Where each line of the loser stands in what comes out.
+    let back: Vec<u64> = Vec.filled(b.len(), std.u64.MAX)
+    for k in 0..b.len() { if ml.of[k] is .Some(i) { back[k] = i } }
+    let place: Vec<u64> = Vec.filled(lo.len(), std.u64.MAX)
+    let out: Vec<WVal> = []
+    let from_base: Vec<Option<u64>> = Vec.filled(hi.len(), .None)
+    for k in 0..b.len() { if mh.of[k] is .Some(j) { from_base[j] = .Some(k) } }
+    for j in 0..hi.len() {
+        if from_base[j] is .Some(k) {
+            if kept[k] is .Some(v) {
+                if back[k] != std.u64.MAX { place[back[k]] = out.len() }
+                out.push(v.clone())
+            }
+        } else if pair[j] is .Some(i) {
+            place[i] = out.len()
+            out.push(if w_same(lo[i], hi[j]) { hi[j].clone() } else { merge_value(.None, lo[i], hi[j], ways, "") })
+        } else { out.push(hi[j].clone()) }
+    }
+    let gone_hi: Vec<bool> = Vec.filled(lo.len(), false)
+    for k in 0..b.len() { if back[k] != std.u64.MAX && mh.of[k] is .None && kept[k] is .Some(_) { gone_hi[back[k]] = true } }
+    let after: u64 = 0
+    for i in 0..lo.len() {
+        if place[i] != std.u64.MAX {
+            after = place[i] + 1
+            continue
+        }
+        if ml.used[i] && !gone_hi[i] { continue }
+        if out.len() >= W_LIST { break }
+        if !(try out.insert(after, lo[i].clone())).is_ok() { break }
+        for x in 0..lo.len() { if place[x] != std.u64.MAX && place[x] >= after { place[x] += 1 } }
+        place[i] = after
+        after += 1
+    }
+    out
+}
+
+/// One value changed apart. What only one side changed is kept; lists and records go deeper; of anything else
+/// that both changed, the winner's counts. Without a base nothing counts as taken away.
+fn merge_value(base: Option<WVal>, lo: WVal, hi: WVal, ways: MergeWays, list: str) -> WVal {
+    if w_same(lo, hi) { return hi.clone() }
+    if base is .Some(b) {
+        if w_same(lo, b) { return hi.clone() }
+        if w_same(hi, b) { return lo.clone() }
+    }
+    if hi is .List(hs) {
+        if lo is .List(ls) {
+            let from_: Option<Vec<WVal>> = .None
+            if base is .Some(b) { if b is .List(bs) { from_ = .Some(bs.clone()) } }
+            return .List(merge_list(from_, ls, hs, ways, list))
+        }
+    }
+    if hi is .Rec(hs) {
+        if lo is .Rec(ls) {
+            let from_: Option<Vec<WPair>> = .None
+            if base is .Some(b) { if b is .Rec(bs) { from_ = .Some(bs.clone()) } }
+            return .Rec(merge_fields(from_, ls, hs, ways, false))
+        }
+    }
+    hi.clone()
+}
+
+fn merge_fields(base: Option<Vec<WPair>>, lo: Vec<WPair>, hi: Vec<WPair>, ways: MergeWays, top: bool) -> Vec<WPair> {
+    let out: Vec<WPair> = []
+    for p in hi {
+        let v = p.value.clone()
+        if share_slot(lo, p.name) is .Some(k) {
+            let old: Option<WVal> = .None
+            if base is .Some(bs) { if share_slot(bs, p.name) is .Some(j) { old = .Some(bs[j].value.clone()) } }
+            let sum: Option<i64> = .None
+            if top && ways.counted.contains(p.name) {
+                if old is .Some(o) { if o is .Num(x) { if lo[k].value is .Num(a) { if p.value is .Num(c) { sum = w_sub(w_add(a, c) ?? 0, x) } } } }
+            }
+            v = if sum is .Some(n) { .Num(n) } else { merge_value(old, lo[k].value, p.value, ways, if top { p.name } else { "" }) }
+        }
+        out.push(WPair { name: p.name.clone(), value: move v })
+    }
+    // A value the winner doesn't have was not taken away: the two may run different versions of the widget.
+    for p in lo { if share_slot(hi, p.name) is .None { out.push(p.clone()) } }
+    out
+}
+
+/// What a widget keeps, put together from `lo` and `hi`, which were made apart; `hi` is the one that wins alone.
+/// `base` is a text both grew from, or none when no such text is known: then nothing is taken away. `src` is the
+/// widget's source, or "". A text that is not a widget's values is not merged, and `hi` wins as before.
+pub fn state_merge(base: Option<str>, lo: str, hi: str, src: str) -> str {
+    if lo == hi { return hi.clone() }
+    if base is .Some(b) {
+        if lo == b { return hi.clone() }
+        if hi == b { return lo.clone() }
+    }
+    let .Some(h) = share_rec(hi) else { return hi.clone() }
+    let .Some(l) = share_rec(lo) else { return hi.clone() }
+    if hi == "" { return lo.clone() }
+    if lo == "" { return hi.clone() }
+    let from_: Option<Vec<WPair>> = .None
+    if base is .Some(b) { from_ = share_rec(b) }
+    let out = merge_fields(from_, l, h, merge_ways(src), true)
+    // The same values in other words are the very text that came: nothing new to send round.
+    if w_same(.Rec(out.clone()), .Rec(h)) { return hi.clone() }
+    if w_same(.Rec(out.clone()), .Rec(l)) { return lo.clone() }
+    let text = share_state_text(out)
+    if text.len() > SHARE_STATE { hi.clone() } else { text }
+}

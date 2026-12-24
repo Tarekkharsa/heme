@@ -1,0 +1,193 @@
+/// What a widget keeps (`state/`) is put together when two of a person's devices changed it apart, instead of one
+/// whole text winning and the other being dropped. Every device that meets the two versions makes the same text
+/// from them, so the circle agrees again after one round, whatever order things come in.
+namespace heme
+
+/// How many versions of one widget's values a device remembers, to find what two changes grew from.
+const LINK_HELD: u64 = 16
+/// Texts that came only to be merged are in no ledger here. This many bytes of them are kept, the newest.
+const LINK_HELD_TEXT: u64 = 262_144
+/// The note of a ledger entry that put two versions together. "undo" passes over it: it is nobody's deed.
+pub const LINK_TOGETHER: str = "together"
+
+/// A version this device had, and its text when that is in no ledger here.
+struct LinkHeld { dot: LinkDot, hash: [u8; 32], size: u64, text: str }
+
+/// The files whose versions are put together. A layout (`glass/`) is one device's page, and the newest one wins.
+fn link_joins(path: str) -> bool { path.starts_with("state/") }
+
+/// Whether two versions of a file were made apart and differ, so that they need putting together.
+fn link_apart(path: str, a: LinkVersion, b: LinkVersion) -> bool {
+    link_joins(path) && !a.gone && !b.gone && !std.bytes.eq(a.hash, b.hash) && !link_covers(a.known, b.dot) && !link_covers(b.known, a.dot)
+}
+
+/// Remembers a version of `path`. `text` is "" when the ledger has it.
+fn LinkFiles.hold(mut f: LinkFiles, path: str, v: LinkVersion, text: str) {
+    if !link_joins(path) || v.gone { return }
+    let list: Vec<LinkHeld> = (try f.held.get(path)).ok() ?? []
+    for i in 0..list.len() {
+        if list[i].dot == v.dot {
+            if text != "" && list[i].text == "" && std.bytes.eq(list[i].hash, v.hash) { list[i].text = text.clone() }
+            f.held.insert(path.clone(), move list)
+            f.trim_held()
+            return
+        }
+    }
+    if list.len() >= LINK_HELD { let _ = list.remove(0) ?? LinkHeld { dot: v.dot, hash: NO_KEY, size: 0, text: "" } }
+    list.push(LinkHeld { dot: v.dot, hash: v.hash, size: v.size, text: text.clone() })
+    f.held.insert(path.clone(), move list)
+    if text != "" { f.trim_held() }
+}
+
+/// Keeps the texts that are in no ledger under their bound, dropping the oldest.
+fn LinkFiles.trim_held(mut f: LinkFiles) {
+    let total: u64 = 0
+    f.held.for_each { _, list => for h in list { total += h.text.len() } }
+    while total > LINK_HELD_TEXT {
+        let low = ""
+        let at = LinkDot { dev: 0, count: LINK_COUNT }
+        f.held.for_each { path, list =>
+            for h in list {
+                if h.text != "" && h.dot.count < at.count {
+                    at = h.dot
+                    low = path.clone()
+                }
+            }
+        }
+        if low == "" { return }
+        let _ = f.held.modify(low) { mut list =>
+            for i in 0..list.len() {
+                if list[i].dot == at {
+                    total = less(total, list[i].text.len())
+                    list[i].text = ""
+                }
+            }
+        }
+    }
+}
+
+/// The newest change that both versions were made knowing: what they both grew from.
+fn link_both_knew(a: Vec<LinkDot>, b: Vec<LinkDot>) -> Option<LinkDot> {
+    let out: Option<LinkDot> = .None
+    for x in a {
+        for y in b {
+            if x.dev != y.dev { continue }
+            let c = if x.count < y.count { x.count } else { y.count }
+            let better = if out is .Some(o) { c > o.count || c == o.count && x.dev > o.dev } else { true }
+            if better { out = .Some(LinkDot { dev: x.dev, count: c }) }
+        }
+    }
+    out
+}
+
+/// The text of what both grew from, if this device has it: from what it remembers, then from the ledger. Only that
+/// very version counts, so that every device that has it starts from the same text.
+fn Link.base_of(l: Link, s: Store, path: str, a: Vec<LinkDot>, b: Vec<LinkDot>) -> Option<str> {
+    let .Some(dot) = link_both_knew(a, b) else { return .None }
+    let list: Vec<LinkHeld> = (try l.files.held.get(path)).ok() ?? []
+    let hash = NO_KEY
+    let size: u64 = 0
+    let found = false
+    for h in list {
+        if h.dot != dot { continue }
+        if h.text != "" { return .Some(h.text.clone()) }
+        hash = h.hash
+        size = h.size
+        found = true
+    }
+    if !found { return .None }
+    let i = s.log.len()
+    while i > 0 {
+        i -= 1
+        if s.log[i].path != path { continue }
+        if s.log[i].now is .Some(f) { if f.text.len() == size && std.bytes.eq(link_hash(f.foreign, f.text), hash) { return .Some(f.text.clone()) } }
+        if s.log[i].was is .Some(f) { if f.text.len() == size && std.bytes.eq(link_hash(f.foreign, f.text), hash) { return .Some(f.text.clone()) } }
+    }
+    for f in s.base.files { if f.path == path && f.text.len() == size && std.bytes.eq(link_hash(f.foreign, f.text), hash) { return .Some(f.text.clone()) } }
+    .None
+}
+
+/// The source of the widget whose values are at `path`, or "".
+fn link_source_of(s: Store, path: str) -> str {
+    if !path.starts_with("state/") { return "" }
+    if link_seek(s.files, "widgets/${path[6..]}") is .Some(k) { s.files[k].text.clone() } else { "" }
+}
+
+/// Two versions of a widget's values made apart: ours `m`, with its text `mine`, and `v` with `text`. Both are put
+/// together from what both grew from. When that is the winner's text already, nothing new is made; otherwise this
+/// device makes a version that knows both. Answers whether the file here changed.
+fn Link.join_state(mut l: Link, mut s: Store, path: str, m: LinkVersion, mine: str, v: LinkVersion, text: str, who: str, wall: u64) -> bool {
+    let theirs = link_beats(v, m)
+    let base = l.base_of(s, path, m.known, v.known)
+    let joined = if theirs { state_merge(base, mine, text, link_source_of(s, path)) } else { state_merge(base, text, mine, link_source_of(s, path)) }
+    // Their text is in no ledger here, and a later round may start from it.
+    l.files.hold(path, v, text)
+    let known = m.known.clone()
+    link_learn(mut known, v.known)
+    if joined == mine && !theirs {
+        l.learn(path, v.known)
+        return false
+    }
+    let foreign = m.foreign || v.foreign
+    let version = if joined == text && theirs {
+        LinkVersion { known: move known, ..v.clone() }
+    } else {
+        let count = l.files.clock + 1
+        if wall > count && wall < LINK_COUNT / 2 { count = wall }
+        if count >= LINK_COUNT { count = LINK_COUNT - 1 }
+        let dot = LinkDot { dev: l.dev, count }
+        link_learn(mut known, [dot])
+        l.files.news.push(path.clone())
+        LinkVersion { dot, hash: link_hash(foreign, joined), gone: false, foreign, size: joined.len(), by: link_name(l.shown(), 48), known: move known }
+    }
+    let changed = joined != mine
+    if changed {
+        let note = if joined == text { "" } else { LINK_TOGETHER }
+        s.record(wall, who, .Merge, path, .Some(File { path: path.clone(), text: joined.clone(), foreign: version.foreign }), note)
+    }
+    l.files.set(path, version)
+    l.caught_up(s)
+    changed
+}
+
+fn LinkFiles.put_held(f: LinkFiles, mut b: std.bytes.Bytes) {
+    let paths: Vec<str> = []
+    f.held.for_each { path, _ => if f.index.get_view(path) is .Some(e) { if !e.v.gone { paths.push(path.clone()) } } }
+    b.push_u32_le(paths.len().to_u32())
+    for p in paths {
+        let list: Vec<LinkHeld> = (try f.held.get(p)).ok() ?? []
+        put_text(mut b, p)
+        b.push_byte(list.len().to_u8())
+        for h in list {
+            b.push_u64_le(h.dot.dev)
+            b.push_u64_le(h.dot.count)
+            b.push_bytes(h.hash)
+            b.push_u32_le(h.size.to_u32())
+            put_text(mut b, h.text)
+        }
+    }
+}
+
+/// Reads what `put_held` wrote. What can't be read is forgotten: then a merge only adds.
+fn LinkFiles.get_held(mut f: LinkFiles, mut r: std.bytes.Reader) -> Option<()> {
+    let n = r.u32_le()?.to_u64()
+    if n > LINK_FILES { return .None }
+    let held: Map<str, Vec<LinkHeld>> = Map.new()
+    for _ in 0..n {
+        let path = get_text(mut r)?
+        let k = r.u8()?.to_u64()
+        if k > LINK_HELD || !link_joins(path) { return .None }
+        let list: Vec<LinkHeld> = []
+        for _ in 0..k {
+            let dot = link_get_dot(mut r)?
+            let hash = link_get_key(mut r)?
+            let size = r.u32_le()?.to_u64()
+            let text = get_text(mut r)?
+            list.push(LinkHeld { dot, hash, size, text })
+        }
+        held.insert(path, move list)
+    }
+    f.held = move held
+    f.trim_held()
+    .Some(())
+}

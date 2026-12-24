@@ -46,12 +46,14 @@ pub struct LinkFiles {
     edition: u64
     /// For a narrow link: texts that lost to a change made apart, for whoever can merge them.
     aside: Vec<LinkLost>
+    /// Versions of what widgets keep that this device had, to put two changes made apart together (link_join.blood).
+    held: Map<str, Vec<LinkHeld>>
 }
 
 fn LinkFiles.new() -> LinkFiles {
     LinkFiles {
         index: Map.new(), marks: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], clock: 0, live: 0, gone: 0, total: 0
-        seen: 0, seen_mark: NO_KEY, start: .Joined, news: [], wants: Map.new(), flights: [], moved_at: 0, edition: 0, aside: []
+        seen: 0, seen_mark: NO_KEY, start: .Joined, news: [], wants: Map.new(), flights: [], moved_at: 0, edition: 0, aside: [], held: Map.new()
     }
 }
 
@@ -84,6 +86,7 @@ fn LinkFiles.set(mut f: LinkFiles, path: str, move v: LinkVersion) {
         f.live += 1
         f.total += v.size
     }
+    f.hold(path, v, "")
     f.index.insert(path.clone(), LinkEntry { v: move v, mark })
     f.edition += 1
     if f.gone > LINK_GONE { f.forget_oldest() }
@@ -198,6 +201,12 @@ fn Link.look_at(mut l: Link, s: Store, path: str, wall: u64) {
     l.files.news.push(path.clone())
 }
 
+/// Where the text that lost is kept. A text keeps its ending, so that it is one of the person's texts too.
+fn link_copy_path(path: str, by: str) -> str {
+    if path.starts_with("notes/") && path.ends_with(".txt") && path.len() > 10 { return "${path[..path.len() - 4]}.from-$by.txt" }
+    "$path.from-$by"
+}
+
 /// Keeps the text of a version that lost. The copy has the loser's own version, so every
 /// device that does this makes the very same file, and one the person removed or changed
 /// stays removed or changed. `won` is what the winner knew. Answers where, or "" when it couldn't be kept.
@@ -207,7 +216,7 @@ fn Link.keep_loser(mut l: Link, mut s: Store, path: str, v: LinkVersion, won: Ve
         if l.files.aside.len() < 8 { l.files.aside.push(LinkLost { path: path.clone(), text: text.clone(), mine: v.known.clone(), theirs: won.clone() }) }
         return ""
     }
-    let to = "$path.from-${v.by}"
+    let to = link_copy_path(path, v.by)
     if !clean_path(to) { to = "lost/${hex(v.hash, 8)}" }
     let copy = LinkVersion {
         dot: v.dot, hash: v.hash, gone: false, foreign: v.foreign, size: v.size, by: v.by.clone(), known: [v.dot]
@@ -228,6 +237,14 @@ fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, 
         live = !m.gone
         let apart = !link_covers(v.known, m.dot) && !link_covers(m.known, v.dot)
         let differs = m.gone || v.gone || !std.bytes.eq(m.hash, v.hash)
+        // What a widget keeps is put together, not lost to the other one.
+        if !l.narrow && link_apart(path, m, v) {
+            if link_seek(s.files, path) is .Some(k) {
+                if s.files[k].text.len() == m.size && std.bytes.eq(link_hash(s.files[k].foreign, s.files[k].text), m.hash) {
+                    return l.join_state(mut s, path, m, s.files[k].text.clone(), v, text, who, wall)
+                }
+            }
+        }
         if !link_beats(v, m) {
             if holding && !link_same(v, m) && apart && differs && !v.gone { let _ = l.keep_loser(mut s, path, v, m.known, text, wall) }
             if holding || link_same(v, m) { l.learn(path, v.known) }
@@ -237,8 +254,10 @@ fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, 
             if link_seek(s.files, path) is .Some(k) {
                 let old = s.files[k].text.clone()
                 if old != "" && old.len() == m.size {
+                    // Said once: not again when the same copy is made again after a restart or a repeat.
+                    let had = link_seek(s.files, link_copy_path(path, m.by)) is .Some(_)
                     let kept = l.keep_loser(mut s, path, m, v.known, old, wall)
-                    l.tell(.Clash { path: path.clone(), kept })
+                    if !had || kept == "" { l.tell(.Clash { path: path.clone(), kept }) }
                 }
             }
         }
@@ -296,7 +315,8 @@ fn Link.consider(mut l: Link, m: u64, path: str, v: LinkVersion, mut s: Store, w
     let live = false
     if l.files.index.get_view(path) is .Some(e) {
         live = !e.v.gone
-        if !link_beats(v, e.v) {
+        // A version that loses is wanted too when it was made apart from ours and the two are to be put together.
+        if !link_beats(v, e.v) && (l.narrow || !link_apart(path, e.v, v)) {
             if link_same(e.v, v) { l.learn(path, v.known) }
             return
         }

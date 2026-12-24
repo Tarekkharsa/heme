@@ -1,0 +1,67 @@
+/// A widget that is in use while its values change elsewhere: another device, an agent, the other person of a
+/// shared thing. Nothing moves under a finger, and nothing typed or ticked here is written over.
+namespace heme
+
+/// How long after this device saved a widget's values those from elsewhere wait before they show.
+const STATE_HOLD: u64 = 2000
+
+/// Whether values from elsewhere wait before they show in this widget: it was just used, and the newest change of its
+/// values came from another device or person. What the person asked for here (undo, words, an agent) shows at once.
+fn state_waits(l: LiveWidget, now: u64, s: Store) -> bool {
+    if l.kept == "" || now >= l.kept_at + STATE_HOLD { return false }
+    let path = "state/${l.name}"
+    let i = s.log.len()
+    while i > 0 {
+        i -= 1
+        if s.log[i].path == path { return s.log[i].verb == .Merge && s.log[i].who != "agent" }
+    }
+    false
+}
+
+/// What a widget holds now, put together with what was written to its file since it last read it. The person's
+/// own change here wins where both changed one value.
+fn Desk.state_joined(d: Desk, i: u64, text: str) -> str {
+    let .Some(f) = file_at(d.store.files, "state/${d.glass.live[i].name}") else { return text.clone() }
+    if f.text == d.glass.live[i].kept || f.text == text { return text.clone() }
+    state_merge(.Some(d.glass.live[i].kept.clone()), f.text, text, d.glass.live[i].source)
+}
+
+/// Values that waited show once the widget has been let go.
+fn Desk.state_catch_up(mut d: Desk, i: u64) {
+    if state_waits(d.glass.live[i], d.now, d.store) { return }
+    let .Some(f) = file_at(d.store.files, "state/${d.glass.live[i].name}") else { return }
+    if f.text == d.glass.live[i].kept { return }
+    // Something of its own waits to be saved: saving puts the two together.
+    if d.glass.live[i].dirty { return d.save_state(i) }
+    d.glass.live[i].w.set_state(f.text)
+    d.glass.live[i].kept = f.text.clone()
+    d.stale = true
+}
+
+/// What taking entry `k` of the ledger back puts there. What a widget keeps may have changed since, by a merge
+/// with another device: then only this change is taken back, and the rest stays.
+fn Desk.past_was(d: Desk, k: u64) -> Option<File> {
+    let e = d.store.log[k]
+    if !e.path.starts_with("state/") { return e.was.clone() }
+    let .Some(n) = e.now else { return e.was.clone() }
+    let .Some(f) = file_at(d.store.files, e.path) else { return e.was.clone() }
+    if f.text == n.text { return e.was.clone() }
+    let src = link_source_of(d.store, e.path)
+    // Before its first change a widget held its first values.
+    let was = ""
+    if e.was is .Some(w) { was = w.text.clone() }
+    else {
+        let (w, _, _) = read_widget(e.path[6..], src, false)
+        if move w is .Some(g) { was = g.state() } else { return .None }
+    }
+    .Some(File { path: e.path.clone(), text: state_merge(.Some(n.text.clone()), f.text, was, src), foreign: f.foreign })
+}
+
+/// Two devices changed one file apart and the other text is kept beside it: said in plain words.
+fn Desk.clash_words(d: Desk, path: str, kept: str) -> str {
+    let name = if paper_is_text(path) { d.paper_title(path) } else if path.starts_with("widgets/") { d.shown_name(path[8..].clone()).clone() } else { path[(path.rfind("/") ?? 0) + 1..].clone() }
+    if kept == "" { return d.word_with("join.lost", "name", name) }
+    let device = kept[(kept.rfind(".from-") ?? 0) + 6..].clone()
+    if device.ends_with(".txt") { device = device[..device.len() - 4].clone() }
+    d.word_with("join.kept", "name", name).replace("{device}", device)
+}

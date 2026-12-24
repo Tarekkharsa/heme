@@ -120,15 +120,53 @@ device, and up to 16 dots that it was made **knowing**, the newest one of each d
   clock, so of two changes made apart the later one wins, and a device put back to an old state doesn't reuse counts.
 - **The highest version wins on every device.** Count, then device, then hash decide. Order of arrival plays no part.
 - If the winner was made knowing the loser, that is an update. If neither knew the other, it is a clash: whoever holds the losing
-  text keeps it at `PATH.from-DEVICE` and gets a `Clash` event. The copy carries the loser's own version, so
+  text keeps it at `PATH.from-DEVICE` (a text `notes/NAME.txt` at `notes/NAME.from-DEVICE.txt`, so that it is one of the person's
+  texts too) and gets a `Clash` event, which Heme says once, in plain words. The copy carries the loser's own version, so
   every device that does this makes the very same file, and a copy you threw away stays away. A path that would get too long
-  goes to `lost/HASH`. For `state/` and `glass/` the winner is enough.
+  goes to `lost/HASH`. What widgets keep (`state/`) is merged instead, below. For `glass/`, where widgets stand on one device's page,
+  the winner is enough: two layouts put together could put two widgets on one place.
 - A plain counter with a device id, as first planned, can't tell a clash from an update that skipped a version. That is why versions carry
   what they know.
 - A removal is a version too. The last 4,000 are remembered. A device that was away for longer than that can bring a file back.
 - Someone who joins has all their files at count 1: what the circle has wins, and what differs is kept beside it.
 - Local changes are read from the new end of the ledger. If the ledger isn't the one the link was saved with, the device starts over like a
   newcomer, so a lost ledger never looks like a removal of everything.
+
+### What widgets keep
+
+`state/NAME` holds a widget's values: the medicines and when each was taken, a shopping list, habits, reminders, appointments, counts. Two
+versions made apart are **put together**, not lost (`core/link_join.blood`, `core/merge.blood`):
+
+- **From what both grew from.** The base is the newest change that both versions were made knowing (the smaller count of each device in
+  their `known`, and of those the newest). A device remembers the last 16 versions of each such file it had, as dot and hash; the texts
+  are in its ledger, and those that came only to be merged are kept beside, 256 KB at most. Only that very version counts as base, so
+  every device that has it starts from the same text. **When no base is known, the merge only adds**: nothing counts as taken away, and of
+  a value both changed the winner's counts.
+- **Line by line, field by field.** A line that stayed or moved is matched first. A line that changed is the same thing as a line of the
+  base when the fields its widget never changes are equal: the source says which ones it changes in place (`set items[i].day = ...`), so
+  for Medicine a line is its name and time, whatever is ticked. Without that, the first of `id`, `name`, `what`, `title`, `text`, `word`,
+  `label`, `who` names it, so an appointment that was dropped and added again on another day is still that appointment. What either
+  side added stays, and a line both added alike is there once. What either took out goes, unless the other changed that line: a tick made
+  anywhere survives, and an untick made knowing the tick counts like any change. A line both changed is put together field by field;
+  of a field both changed, the winner's counts (the later clock). A number that the source counts (`count += 1`,
+  `count = max(0, count + by)`) gets what both counted. The order is the winner's, with what only the loser has after the line it stood
+  after there.
+- **The same on every device.** A device that meets two versions made apart, the one that lost and the one that won alike, fetches what
+  it lacks and puts them together. If that is the winner's text, nothing new is made. Otherwise it writes the result as a new version that
+  knows both, by its own dot, as one ledger entry by the sender's name, with the note `together`. Every device that does this makes the
+  same text, so the versions agree by their hash and the highest one stays, without another round; where one device lacked the base and
+  only added, the next round starts from one of the two versions every merger had in hand, and agrees. Nothing is written while nothing
+  changes.
+- **The same values in other words** are the text that came: a merge never sends a text round only because it was written differently.
+- **A Heme from before** keeps taking the winner. It loses its own change when it loses, unless a device that merges fetches it first;
+  when it wins, the device that merges does the work.
+- Two changes that make the very same text are one change: two devices that each counted one from 5 make 6, not 7.
+- **On the screen**, values that come while the person is using that widget (two seconds after this device last saved it) wait, and then
+  show; what the person does meanwhile is put together with them when it is saved, so nothing under a finger moves or is written over.
+  What is typed in a widget's field is not one of its values and stays.
+- **"undo"** passes over an entry with the note `together`: it takes back the person's own last change, and only that change, from the
+  values as they are now.
+- A text that isn't a widget's values (not a JSON record) is not merged: the winner is enough, as before.
 
 A **mark** is the xor of a hash of every version in one sixteenth of the paths. When marks differ, a device asks for the listing of
 those sixteenths, wants what beats its own, and fetches it in pieces, 256 KB under way at most. The hash of the whole
