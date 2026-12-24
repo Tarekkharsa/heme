@@ -764,7 +764,9 @@ try:
     if opt.join: member(opt.join)
     for part in () if opt.join else (alone, leaves, rings, circle, speech, media, meaning, plain, letters):
         if opt.part in (None, part.__name__):
-            sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1) # the part before may have left it locked
+            # The part before may have left it locked. An open pad for a PIN that is gone only goes with the screen.
+            sh("input keyevent KEYCODE_SLEEP"); time.sleep(1.5); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1.5)
+            check("the phone is awake and unlocked", "isKeyguardShowing=false" in sh("dumpsys window"))
             part()
     print("failed:", bad)
 finally:
