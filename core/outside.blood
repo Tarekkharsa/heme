@@ -18,7 +18,6 @@ pub const WANT_OPEN: u32 = 16384
 const OUT_NUMBERS: str = "notes/numbers.txt"
 const OUT_LONGEST: u64 = 1900
 
-const OUT_CALL: str = "call |phone |dial |telephone |give a call to |appelle |appeler |telephone a |ruf |rufe |llama a |llama al |llamar a |llama |اتصل ب|اتصل علي |كلم "
 const OUT_TEXT: str = "send a message to |send a text to |send a text message to |send an sms to |text |message |sms |envoie un message a |envoie un sms a |ecris a |schicke eine nachricht an |schick eine nachricht an |sende eine nachricht an |manda un mensaje a |envia un mensaje a |escribe a |ارسل رساله الي |ابعث رساله الي |اكتب رساله الي "
 const OUT_MAIL: str = "send an email to |write an email to |send a mail to |email |mail |envoie un e-mail a |envoie un email a |schreibe eine e-mail an |schreib eine e-mail an |manda un correo a |ارسل بريدا الي "
 /// Between whom it goes to and what it says.
@@ -87,7 +86,7 @@ fn out_split(rest: str) -> (str, str) {
 fn out_who(s: str) -> str {
     let w: Vec<str> = []
     for x in shell_words(s) { w.push(moving_bare_word(x)) }
-    while w.len() > 1 && in_list(OUT_SMALL, tongue_fold(w[0])) { let _ = w.remove(0) ?? "" }
+    while w.len() > 1 && (in_list(OUT_SMALL, tongue_fold(w[0])) || said_listed(said_row("small"), tongue_fold(w[0]))) { let _ = w.remove(0) ?? "" }
     // "ruf Anna an"
     if w.len() > 1 && in_list("an please bitte por favor", lower(w[w.len() - 1])) { let _ = w.remove(w.len() - 1) ?? "" }
     if w.len() == 0 || w.len() > 4 || in_list(OUT_NOT, tongue_fold(w[0])) { return "" }
@@ -133,9 +132,12 @@ fn out_wish(line: str) -> Option<Outward> {
     if out_mailbox(mail.0) != "" { return .Some(.Mail { to: mail.0, words: mail.1 }) }
     let text = out_split(out_after(bare, OUT_TEXT))
     if out_who(text.0) != "" { return .Some(.Text { who: out_who(text.0), words: text.1 }) }
-    let call = out_after(bare, OUT_CALL)
-    if out_number(call) != "" { return .Some(.Call { who: call }) }
-    if out_who(call) != "" { return .Some(.Call { who: out_who(call) }) }
+    // "call Sara", "ruf meine Tochter an", "اتصل بابنتي": the ways are in said_table.blood.
+    for got in said_fits(said_heard(line), "call") {
+        if out_number(got[0]) != "" { return .Some(.Call { who: got[0].clone() }) }
+        let who = out_who(said_written(line, got[0], false))
+        if who != "" { return .Some(.Call { who }) }
+    }
     let find = out_after(bare, OUT_FIND)
     if find != "" { return .Some(.Find { words: find }) }
     let way = out_after(bare, OUT_WAY)
@@ -216,21 +218,21 @@ pub fn Desk.out_give(mut d: Desk, link: str, words: str, who: str) {
     let way = d.out_gives()
     if way == "share" {
         d.outward = "share:${out_escape("$words $link")}"
-        d.glass.answer = [Line { text: "Choose the app you write to $who with.", tone: 0 }]
+        d.glass.answer = [Line { text: d.word_with("out.choose", "name", who), tone: 0 }]
     } else if way == "copy" {
         d.outward = "copy:${out_escape(link)}"
-        d.glass.answer = [Line { text: "Copied. Paste it into a message to $who, and to nobody else.", tone: 0 }]
+        d.glass.answer = [Line { text: d.word_with("out.copied", "name", who), tone: 0 }]
     }
 }
 
 /// Opens `at` in the app for it, or offers a button when it wasn't the person here who asked.
 fn Desk.goes_out(mut d: Desk, at: str, say: str, button: str) {
     if at.len() > OUT_LONGEST {
-        d.glass.answer = [Line { text: "That is too long for one message.", tone: 4 }]
+        d.glass.answer = [Line { text: d.word("out.long"), tone: 4 }]
         return
     }
     if d.remote || d.glass.meaning_done {
-        d.glass.answer = [Line { text: "Press the button to open it.", tone: 0 }]
+        d.glass.answer = [Line { text: d.word("out.press"), tone: 0 }]
         d.offer([NextUp { say: button.clone(), line: at.clone(), does: .Out }], "")
         return
     }
@@ -243,8 +245,8 @@ fn Desk.out_help(mut d: Desk) {
     // In the Americas it is 911. Mobile phones know 112 almost everywhere.
     let first = if d.zone >= -600 && d.zone <= -240 { "911" } else { "112" }
     let second = if first == "112" { "911" } else { "112" }
-    d.glass.answer = [Line { text: "Press to call $first now. Say where you are first.", tone: 4 }, Line { text: "Britain 999. Emirates: ambulance 998, police 999.", tone: 1 }]
-    d.offer([NextUp { say: "call $first", line: "tel:$first", does: .Out }, NextUp { say: "call $second", line: "tel:$second", does: .Out }], "")
+    d.glass.answer = [Line { text: d.word_with("out.sos", "n", first), tone: 4 }, Line { text: d.word("out.sos.more"), tone: 1 }]
+    d.offer([NextUp { say: d.word_with("out.call", "name", first), line: "tel:$first", does: .Out }, NextUp { say: d.word_with("out.call", "name", second), line: "tel:$second", does: .Out }], "")
 }
 
 /// A line at the prompt. Answers whether it was for an app of the device or about a number.
@@ -252,8 +254,8 @@ pub fn Desk.outside_hears(mut d: Desk, line: str) -> bool {
     let told = out_told(line)
     if told.0 != "" {
         d.out_keep(told.0, told.1)
-        d.glass.answer = [Line { text: "Kept, for all your devices: ${told.0}, ${told.1}.", tone: 0 }]
-        if d.powers & OUT_PHONE != 0 { d.offer([NextUp { say: "call ${clipped(told.0, 20)}", line: "tel:${told.1}", does: .Out }], "") }
+        d.glass.answer = [Line { text: d.word_with("out.kept", "name", told.0).replace("{number}", told.1), tone: 0 }]
+        if d.powers & OUT_PHONE != 0 { d.offer([NextUp { say: d.word_with("out.call", "name", clipped(told.0, 20)), line: "tel:${told.1}", does: .Out }], "") }
         return true
     }
     let low = tongue_fold(line)
@@ -263,7 +265,7 @@ pub fn Desk.outside_hears(mut d: Desk, line: str) -> bool {
         let (name, number) = d.out_number_of(who)
         if number == "" { continue }
         d.glass.answer = [Line { text: "$name: $number", tone: 0 }]
-        if d.powers & OUT_PHONE != 0 { d.offer([NextUp { say: "call ${clipped(name, 20)}", line: "tel:$number", does: .Out }], "") }
+        if d.powers & OUT_PHONE != 0 { d.offer([NextUp { say: d.word_with("out.call", "name", clipped(name, 20)), line: "tel:$number", does: .Out }], "") }
         return true
     }
     let .Some(wish) = out_wish(line) else { return false }
@@ -272,20 +274,21 @@ pub fn Desk.outside_hears(mut d: Desk, line: str) -> bool {
         .Text { who, words } => d.out_person(who, words, true)
         .Mail { to, words } => {
             if d.powers & OUT_WEB == 0 { return false }
-            d.goes_out("mailto:$to${if words == "" { "" } else { "?body=${out_escape(words)}" }}", "The mail to $to is ready. You send it there.", "write to ${clipped(to, 24)}")
+            d.goes_out("mailto:$to${if words == "" { "" } else { "?body=${out_escape(words)}" }}", d.word_with("out.mail", "name", to), d.word_with("out.write", "name", clipped(to, 24)))
             true
         }
         .Camera => d.out_app("camera:", "open the camera")
         .Photos => d.out_app("photos:", "open my photos")
         .Find { words } => {
-            if d.powers & OUT_WEB == 0 || d.web_lender() is .Some(_) { return false }
-            d.goes_out("https://duckduckgo.com/?q=${web_escape(words)}", "Looking on the web for ${clipped(words, 60)}.", "look on the web")
+            // "busca mi lista" looks for a thing that is here before it looks on the web.
+            if d.powers & OUT_WEB == 0 || d.web_lender() is .Some(_) || d.plain(line) != .None { return false }
+            d.goes_out("https://duckduckgo.com/?q=${web_escape(words)}", d.word_with("out.find", "name", clipped(words, 60)), "look on the web")
             true
         }
         .Way { to } => {
             if d.powers & (OUT_WEB | OUT_PHONE) == 0 { return false }
             let at = if d.powers & OUT_PHONE != 0 { "geo:0,0?q=${out_escape(to)}" } else { "https://www.openstreetmap.org/search?query=${out_escape(to)}" }
-            d.goes_out(at, "The map shows ${clipped(to, 60)}.", "open the map")
+            d.goes_out(at, d.word_with("out.map", "name", clipped(to, 60)), "open the map")
             true
         }
     }
@@ -293,7 +296,7 @@ pub fn Desk.outside_hears(mut d: Desk, line: str) -> bool {
 
 fn Desk.out_app(mut d: Desk, at: str, button: str) -> bool {
     if d.powers & OUT_CAMERA == 0 { return false }
-    d.goes_out(at, "The app of this device has it.", button)
+    d.goes_out(at, d.word("out.app"), button)
     true
 }
 
@@ -307,18 +310,19 @@ fn Desk.out_person(mut d: Desk, who: str, words: str, text: bool) -> bool {
     }
     if d.powers & OUT_PHONE == 0 {
         if number == "" || name == number { return false }
-        d.glass.answer = [Line { text: "This device has no telephone. $name: $number. Your phone can do it.", tone: 0 }]
+        d.glass.answer = [Line { text: d.word_with("out.nophone", "name", name).replace("{number}", number), tone: 0 }]
         return true
     }
     if number == "" {
         // Written once, it is known on every device. It stands in the line already, so only the digits are missing.
-        d.glass.answer = [Line { text: "I don't know the number yet. Write it here once, and I keep it.", tone: 0 }]
+        d.glass.answer = [Line { text: d.word("out.unknown"), tone: 0 }]
         d.offer([NextUp { say: "open the telephone", line: "tel:", does: .Out }], "")
-        if !d.remote { d.glass.line = "${ask_capital(who)}'s number is " }
+        // In the person's own words, which `out_told` reads back: "Die Nummer von Tochter ist ".
+        if !d.remote { d.glass.line = "${d.word_with("out.number.line", "name", ask_capital(who))} " }
         return true
     }
-    if text { d.goes_out("sms:$number${if words == "" { "" } else { "?body=${out_escape(words)}" }}", "The message to $name is ready. You send it there.", "write to ${clipped(name, 20)}") }
-    else { d.goes_out("tel:$number", "The telephone has the number of $name. Press call there.", "call ${clipped(name, 20)}") }
+    if text { d.goes_out("sms:$number${if words == "" { "" } else { "?body=${out_escape(words)}" }}", d.word_with("out.text", "name", name), d.word_with("out.write", "name", clipped(name, 20))) }
+    else { d.goes_out("tel:$number", d.word_with("out.tel", "name", name), d.word_with("out.call", "name", clipped(name, 20))) }
     true
 }
 
