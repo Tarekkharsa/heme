@@ -1,0 +1,413 @@
+/// What both sides see and do with a "May I?" (mayi.blood): the child's questions, the parent's answer by one press
+/// or a word at their own device, the quiet notice on each side, and the cards before it begins. The child's side
+/// always says who sees what is asked. Heme enforces nothing with a yes, and says so. docs/FAMILY.md.
+namespace heme
+
+/// What this device has told its person already, each once: "share-id question-id" for a question, and with
+/// " a" for its answer. And the quiet notices for the body.
+pub struct MayDesk { mark: u64, minute: u64, looked: u64, told: Vec<str>, news: Vec<CareNote>, fresh: bool }
+
+pub fn MayDesk.new() -> MayDesk { MayDesk { mark: 0, minute: 0, looked: 0, told: [], news: [], fresh: false } }
+
+/// The signing keys are never in what a model is told, also a model on this device.
+pub fn mayi_private(path: str) -> bool { path.starts_with(MAYI_KEYS) }
+
+/// What no model is told: the key for answers, and a child's routine and questions, in which the child's name, steps
+/// and times stand. They stay on the family's devices.
+pub fn family_private(files: Vec<File>, path: str) -> bool {
+    if mayi_private(path) { return true }
+    let name = if path.starts_with("state/") { path[6..path.len()].clone() } else if path.starts_with("widgets/") { path[8..path.len()].clone() } else { "" }
+    if name == "" { return false }
+    if find_file(files, "widgets/$name") is .Some(k) { files[k].text.contains(KIDS_MARK) || mayi_is(files[k].text) } else { false }
+}
+
+pub fn Desk.mayi_of(d: Desk, name: str) -> bool { if file_at(d.store.files, "widgets/$name") is .Some(f) { mayi_is(f.text) && !is_copy(name) } else { false } }
+
+fn Desk.mayi_names(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in d.store.files { if f.path.starts_with("widgets/") && !is_copy(f.path) && mayi_is(f.text) { out.push(f.path[8..f.path.len()].clone()) } }
+    out
+}
+
+/// The other person, as this side calls them.
+fn Desk.mayi_who(d: Desk, i: u64) -> str { d.share_whom(d.shares.all[i].with_) }
+
+/// The name of the thing on the screen: who asks, or whom one asks.
+pub fn Desk.mayi_title(d: Desk, name: str) -> str {
+    if !d.mayi_of(name) { return "" }
+    let .Some(i) = d.shares.of(name) else { return d.word("mayi.title.none") }
+    d.word_with(if d.shares.all[i].owner { "mayi.title.mine" } else { "mayi.title.theirs" }, "name", d.mayi_who(i))
+}
+
+/// The secret half of the key, on the devices of whoever answers, or none.
+fn Desk.mayi_secret(d: Desk, name: str) -> Option<[u8; 32]> {
+    let .Some(f) = file_at(d.store.files, "$MAYI_KEYS$name") else { return .None }
+    let raw = std.enc.hex_decode_vec(f.text.trim()) ?? []
+    if raw.len() != 32 { return .None }
+    let out: [u8; 32] = [0u8; 32]
+    for k in 0u64..32 { out[k] = raw[k] }
+    .Some(out)
+}
+
+/// A question in the words of whoever looks: a ready one in their language, any other as it was asked.
+fn Desk.mayi_words(d: Desk, what: str) -> str {
+    let ready = mayi_ready(what)
+    if ready != "" { d.word("mayi.what.$ready") } else { what.clone() }
+}
+
+/// Where the thing stands on this device now.
+fn Desk.mayi_state(d: Desk, i: u64, name: str) -> (MayNow, MayQ, MayA, MayState) {
+    let st = mayi_read(if d.live_at(name) is .Some(k) { d.glass.live[k].w.state() } else { d.share_state(name) })
+    let none = (MayNow.Idle, MayQ { id: "", what: "", at: 0 }, MayA { id: "", says: "", at: 0, sig: "" }, mayi_read(""))
+    let .Some(key) = mayi_key_of(d.source_of(name)) else { return none }
+    let s = d.shares.all[i]
+    let (how, q, a) = mayi_now(st, key, s.id, d.env().utc / 1000, !s.owner)
+    (how, q, a, st)
+}
+
+/// What the one who asks sees: the ready questions, then the one that waits, then its answer in large words.
+fn Desk.mayi_child_view(d: Desk, i: u64, name: str) -> str {
+    let who = d.mayi_who(i)
+    let (how, q, a, _) = d.mayi_state(i, name)
+    let out = ""
+    let what = d.mayi_words(q.what)
+    match how {
+        .Idle => {
+            care_line(mut out, "text", d.word_with("mayi.ask.whom", "name", who))
+            for r in ["time", "video", "friend"] { out.push("  button ${care_quoted(d.word("mayi.what.$r"))} -> wish(\"=$r\")\n") }
+            out.push("  input other ${care_quoted(d.word("mayi.other"))} -> other\n")
+        }
+        .Open => {
+            out.push("  row\n    dots \"hourglass\"\n    column\n      dim ${care_quoted(d.word_with("mayi.asked", "name", who))}\n      hot ${care_quoted("$what?")}\n      dim ${care_quoted(d.word_with("mayi.waiting", "time", d.ring_when(q.at * 1000)))}\n")
+            out.push("  button ${care_quoted(d.label("take it back"))} -> back\n")
+        }
+        .Answered => {
+            let pic = if a.says == "yes" { "sun" } else if a.says == "talk" { "heart" } else { "cloud" }
+            out.push("  row\n    dots \"$pic\"\n    column\n      dim ${care_quoted("$what?")}\n      ${if a.says == "yes" { "good" } else { "hot" }} ${care_quoted(d.word_with("mayi.says.${a.says}", "name", who))}\n      dim ${care_quoted(d.ring_when(a.at * 1000))}\n")
+            out.push("  button ${care_quoted(d.label("ask something else"))} -> back\n")
+        }
+        .Over => {
+            care_line(mut out, "dim", "$what?")
+            care_line(mut out, "text", d.word_with("mayi.over.child", "name", who))
+            out.push("  button ${care_quoted(d.label("ask something else"))} -> back\n")
+        }
+    }
+    // No secret watching: the child reads here who sees what is asked.
+    if !d.tiny() { care_line(mut out, "dim", d.word_with("mayi.sees", "name", who)) }
+    out
+}
+
+/// What the one who answers sees: the exact question with its three answers, or what they said.
+fn Desk.mayi_parent_view(d: Desk, i: u64, name: str) -> str {
+    let who = d.mayi_who(i)
+    let (how, q, a, st) = d.mayi_state(i, name)
+    let out = ""
+    let what = d.mayi_words(q.what)
+    match how {
+        .Idle => {
+            care_line(mut out, "text", d.word_with("mayi.idle", "name", who))
+            if !d.tiny() { care_line(mut out, "dim", d.word("mayi.only")) }
+        }
+        .Open => {
+            out.push("  row\n    dots \"bell\"\n    column\n      dim ${care_quoted(d.word_with("mayi.asks", "name", who))}\n      hot ${care_quoted("$what?")}\n      dim ${care_quoted(d.ring_when(q.at * 1000))}\n")
+            out.push("  row\n    button ${care_quoted(d.label("yes"))} -> reply(\"yes\")\n    button ${care_quoted(d.label("not now"))} -> reply(\"no\")\n    button ${care_quoted(d.label("let's talk"))} -> reply(\"talk\")\n")
+        }
+        .Answered => {
+            care_line(mut out, "dim", "${d.word_with("mayi.asks", "name", who)} $what?")
+            care_line(mut out, if a.says == "yes" { "good" } else { "text" }, d.word("mayi.said.${a.says}").replace("{time}", d.ring_when(a.at * 1000)))
+            let seen = false
+            for g in st.got { if g.id == q.id { seen = true } }
+            // An answer that didn't arrive in time shows nothing there, and this side says so.
+            let late = d.env().utc / 1000 > q.at + MAYI_OPEN
+            if !d.tiny() || !seen && late { care_line(mut out, "dim", d.word_with(if seen { "mayi.seen" } else if late { "mayi.missed" } else { "mayi.unseen" }, "name", who)) }
+        }
+        .Over => {
+            care_line(mut out, "dim", "${d.word_with("mayi.asks", "name", who)} $what? (${d.ring_when(q.at * 1000)})")
+            care_line(mut out, "text", d.word("mayi.over.parent"))
+        }
+    }
+    out
+}
+
+/// Puts the view in place of the widget's own `show`, as a care thing does: the same keeps and events, the words
+/// worked out here for whoever looks. Nothing of it is written anywhere.
+fn Desk.mayi_show(mut d: Desk, name: str) {
+    let .Some(k) = d.live_at(name) else { return }
+    let key = if mayi_key_of(d.source_of(name)) is .Some(b) { hex(b, 32) } else { "" }
+    let show = ""
+    if d.shares.of(name) is .Some(i) { show = if d.shares.all[i].owner { d.mayi_parent_view(i, name) } else { d.mayi_child_view(i, name) } }
+    else { care_line(mut show, "dim", d.word("mayi.title.none")) }
+    let src = renamed(mayi_source(show, key), false, name)
+    if d.glass.live[k].w.source == src { return }
+    let (w, _, _) = read_widget(name, src, false)
+    let .Some(g) = move w else { return }
+    let kept = d.glass.live[k].w.state()
+    g.set_state(kept)
+    d.glass.live[k].w = move g
+    d.glass.live[k].fresh = false
+    d.stale = true
+}
+
+/// One quiet line for the person, on the screen and, while Heme is closed, as a message of the body.
+fn Desk.mayi_notice(mut d: Desk, key: str, words: str) {
+    if d.mayi.told.contains(key) { return }
+    if d.mayi.told.len() >= 64 { d.mayi.told.drop_front(1) }
+    d.mayi.told.push(key.clone())
+    d.toast = words.clone()
+    d.toast_until = d.now + 10_000
+    d.stale = true
+    if d.mayi.news.len() >= 8 { d.mayi.news.drop_front(1) }
+    d.mayi.news.push(CareNote { id: hex(std.crypto.sha256(std.bytes.of_str(key).view_of()), 6), at: d.env().utc, words: words.clone() })
+    d.mayi.fresh = true
+    d.ring.news = true
+    d.log_note(.Info, "may i", "a notice", [])
+}
+
+/// For the body, after what rings: shown once like a message, never as an alarm.
+pub fn Desk.mayi_rings(mut d: Desk) -> str {
+    d.mayi.fresh = false
+    let out = ""
+    for x in d.mayi.news { if x.at + 3 * 3_600_000 > d.env().utc { out.push("letter-mayi${x.id}\t${x.at}\t0\t${letters_clean(x.words, 200).replace("\t", " ")}\n") } }
+    out
+}
+
+pub fn Desk.mayi_tick(mut d: Desk) {
+    if !d.loaded || d.shares.all.len() == 0 && d.mayi.news.len() == 0 { return }
+    let sum = d.store.count() + d.shares.version()
+    let minute = d.time() / 60_000
+    if sum == d.mayi.mark && minute == d.mayi.minute && d.now < d.mayi.looked + 2000 { return }
+    d.mayi.mark = sum
+    d.mayi.minute = minute
+    d.mayi.looked = d.now
+    for name in d.mayi_names() {
+        if d.shares.of(name) is .Some(i) {
+            if d.shares.all[i].phase == 1 {
+                let owner = d.shares.all[i].owner
+                let id = d.shares.all[i].id.clone()
+                let who = d.mayi_who(i)
+                let (how, q, a, st) = d.mayi_state(i, name)
+                if owner && how is .Open { d.mayi_notice("$id ${q.id}", d.word_with("mayi.note.asks", "name", who).replace("{what}", d.mayi_words(q.what))) }
+                if !owner && how is .Answered {
+                    // Seen here, in time: written down once, so that it stays an answer and the other side knows it arrived.
+                    let seen = false
+                    for g in st.got { if g.id == q.id { seen = true } }
+                    if !seen { let _ = d.care_give(name, "seen", [mayi_q_value(MayQ { id: q.id.clone(), what: "", at: d.env().utc / 1000 })]) }
+                    d.mayi_notice("$id ${q.id} a", d.word_with("mayi.says.${a.says}", "name", who))
+                }
+            }
+        }
+        d.mayi_show(name)
+    }
+    if d.mayi.news.len() > 0 && d.mayi.news[0].at + 3 * 3_600_000 < d.env().utc {
+        d.mayi.news.drop_front(1)
+        d.ring.news = true
+    }
+}
+
+/// A question's words: one short line, without the mark at its end, which the screen writes itself.
+fn mayi_plain(words: str) -> str {
+    let what = letters_clean(words.replace("\n", " ").replace("=", " "), 80)
+    while what.ends_with("?") || what.ends_with("؟") || what.ends_with(".") { what = what[0..what.len() - (if what.ends_with("؟") { 2 } else { 1 })].trim().clone() }
+    what
+}
+
+/// The child's side asks. Only a press or a sentence of the person at this device: no timer, and nothing a widget does by itself.
+fn Desk.mayi_ask(mut d: Desk, name: str, words: str) -> bool {
+    let .Some(i) = d.shares.of(name) else { return false }
+    if d.shares.all[i].owner || d.shares.all[i].phase != 1 { return false }
+    let what = if mayi_ready(words.trim()) != "" { words.trim().clone() } else { ask_capital(mayi_plain(words)) }
+    if what == "" { return false }
+    let at = d.env().utc / 1000
+    d.stir()
+    let id = hex(std.crypto.sha256(std.bytes.of_str("$name $at ${d.glass.rand} $what").view_of()), 6)
+    if !d.care_give(name, "ask", [mayi_q_value(MayQ { id, what: what.clone(), at })]) { return false }
+    d.mayi.mark = 0
+    d.say(d.word_with("mayi.sent", "name", d.mayi_who(i)).replace("{what}", d.mayi_words(what)))
+    true
+}
+
+/// The parent's side answers the question that is open now, and no other: at this device, signed with its own key.
+/// Words from a model, a widget's own doing or a key from another device are no answer.
+fn Desk.mayi_reply(mut d: Desk, name: str, says: str) -> bool {
+    if !(says is "yes" | "no" | "talk") { return false }
+    let .Some(i) = d.shares.of(name) else { return false }
+    if !d.shares.all[i].owner || d.shares.all[i].phase != 1 { return false }
+    if d.only_here() { return false }
+    let who = d.mayi_who(i)
+    let (how, q, _, _) = d.mayi_state(i, name)
+    if !(how is .Open) {
+        // A late yes to an old question does nothing, and says so.
+        d.say(d.word_with(if how is .Over { "mayi.late" } else { "mayi.nothing.open" }, "name", who))
+        return true
+    }
+    let .Some(secret) = d.mayi_secret(name) else {
+        d.say(d.word("mayi.no.key"))
+        return true
+    }
+    let a = mayi_sign(secret, d.shares.all[i].id, q, says, d.env().utc / 1000)
+    if !d.care_give(name, "answer", [mayi_a_value(a)]) { return false }
+    d.mayi.mark = 0
+    d.say(d.word("mayi.answered.$says").replace("{name}", who).replace("{what}", d.mayi_words(q.what)))
+    true
+}
+
+/// What the widget's buttons ask: kept here, never as words on the screen.
+pub fn Desk.mayi_told(mut d: Desk, name: str, text: str, person: bool) -> bool {
+    if !text.starts_with("ask ") || !d.mayi_of(name) { return false }
+    if !person { return true }
+    if text.starts_with("ask wish ") { let _ = d.mayi_ask(name, text[9..text.len()].clone()) }
+    else if text.starts_with("ask reply ") { let _ = d.mayi_reply(name, text[10..text.len()].clone()) }
+    else if text == "ask back" {
+        if d.shares.of(name) is .Some(i) { if !d.shares.all[i].owner {
+            let (_, q, _, _) = d.mayi_state(i, name)
+            if q.id != "" { let _ = d.care_give(name, "unask", [.Text(q.id.clone())]) }
+        } }
+    }
+    d.mayi.mark = 0
+    true
+}
+
+// Beginning it
+
+/// "Lina may ask me": a card that says what it is and what it can't do, before anything is made.
+fn Desk.mayi_offer(mut d: Desk, who: str, line: str) {
+    let them = share_plain(who, 40)
+    if them == "" || d.only_here() { return }
+    for n in d.mayi_names() { if d.shares.of(n) is .Some(i) { if d.shares.all[i].owner && d.shares.all[i].phase == 1 && tongue_fold(d.shares.all[i].with_) == tongue_fold(them) {
+        d.share_show(d.shares.all[i].id.clone())
+        return
+    } } }
+    if d.seed.len() == 0 || !d.link.in_circle() && d.hub == "" {
+        d.care_answer(d.word("share.place"), 1)
+        return
+    }
+    // The child reads whom they ask: asked once, as for anything shared.
+    if share_plain(d.settle.comfort.name, 40) == "" && !d.shares.unnamed {
+        d.share_name_ask("$FAMILY_AGAIN$line", them)
+        return
+    }
+    let rows: Vec<Line> = [
+        Line { text: d.word_with("mayi.card.how", "name", them), tone: 0 }
+        Line { text: d.word_with("mayi.card.only", "name", them), tone: 0 }
+        Line { text: d.word_with("mayi.card.sees", "name", them), tone: 1 }
+        Line { text: d.word_with("mayi.card.honest", "name", them), tone: 6 }
+    ]
+    if d.tiny() { rows = [Line { text: d.word_with("mayi.card.tiny", "name", them), tone: 0 }] }
+    d.show_card(Card { title: d.word_with("mayi.card.title", "name", them), rows: move rows, yes: d.label("make it"), no: d.label("don't"), act: .Family { what: "mayi", arg: them.clone() } })
+}
+
+/// A card's yes about the family's things.
+pub fn Desk.family_yes(mut d: Desk, what: str, arg: str) {
+    if what == "mayi" { d.mayi_begin(arg) }
+}
+
+/// The person said yes: a key of its own, whose secret half stays in this circle, the widget with the other half in
+/// its text, and the thing's own room. The link is shown to give to the child's device.
+fn Desk.mayi_begin(mut d: Desk, who: str) {
+    let t = d.time()
+    let secret = d.link.draw()
+    let public = std.crypto.ed25519_public(secret)
+    let name = d.free_name("may-i", false)
+    d.store.record(t, "you", .Write, "$MAYI_KEYS$name", .Some(File { path: "$MAYI_KEYS$name", text: hex(secret, 32), foreign: false }), "the key for answers")
+    d.store.record(t, "you", .Write, "widgets/$name", .Some(File { path: "widgets/$name", text: renamed(mayi_source("", hex(public, 32)), false, name), foreign: false }), "${share_plain(who, 40)} may ask")
+    d.sync()
+    d.share_make(name, who)
+    let .Some(i) = d.shares.of(name) else {
+        let _ = d.remove_widget(name)
+        d.store.record(d.time(), "you", .Remove, "$MAYI_KEYS$name", .None, "not shared")
+        return
+    }
+    d.shares.all[i].news = true
+    d.log_note(.Info, "may i", "begun", [])
+    d.put_on(name)
+    d.mayi.mark = 0
+    d.share_show(d.shares.all[i].id.clone())
+}
+
+/// Somebody's "May I?" was opened here: what it is and who sees what, before anything is shown.
+pub fn Desk.mayi_arrived(mut d: Desk, i: u64, who: str) {
+    let rows: Vec<Line> = [
+        Line { text: d.word_with("mayi.take.how", "name", who), tone: 0 }
+        Line { text: d.word_with("mayi.sees", "name", who), tone: 0 }
+        Line { text: d.word_with("mayi.take.only", "name", who), tone: 1 }
+    ]
+    if d.tiny() { rows = [Line { text: d.word_with("mayi.take.how", "name", who), tone: 0 }] }
+    d.show_card(Card { title: d.word_with("mayi.take.title", "name", who), rows: move rows, yes: d.label(if d.tiny() { "take" } else { "take it" }), no: d.label(if d.tiny() { "no" } else { "don't" }), act: .ShareTake { id: d.shares.all[i].id.clone() } })
+}
+
+// Sentences
+
+/// The things on this device where this person answers and a question is open (`over`: or its time is over), or
+/// where this person asks.
+fn Desk.mayi_mine(d: Desk, answers: bool, over: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in d.mayi_names() { if d.shares.of(n) is .Some(i) { if d.shares.all[i].phase == 1 && d.shares.all[i].owner == answers {
+        if !answers { out.push(n.clone()) }
+        else {
+            let (how, _, _, _) = d.mayi_state(i, n)
+            if how is .Open || over && how is .Over { out.push(n.clone()) }
+        }
+    } } }
+    out
+}
+
+/// The words without the name of the other person of a thing, and whether it was among them.
+fn Desk.mayi_without(d: Desk, w: Vec<str>, name: str) -> (Vec<str>, bool) {
+    let .Some(i) = d.shares.of(name) else { return (w.clone(), false) }
+    let theirs = said_words(d.shares.all[i].with_)
+    let out: Vec<str> = []
+    let named = false
+    for x in w { if theirs.contains(x) { named = true } else { out.push(x.clone()) } }
+    (move out, named)
+}
+
+/// "Yes", "not now", "let's talk", with the child's name or while the question is in front: the parent's word.
+/// A bare "yes" with the question somewhere else on the screen is no answer: it may have been meant for anything.
+pub fn Desk.mayi_answer(mut d: Desk, line: str) -> bool {
+    if d.dictating() || line.len() > 60 { return false }
+    let open = d.mayi_mine(true, false)
+    let w = said_words(line)
+    // With the child's name a question whose time is over hears it too, and says that nothing was sent: otherwise
+    // "tell Lina yes" would go to her as a message, and look like the answer it no longer is.
+    for name in d.mayi_mine(true, true) {
+        let (rest, named) = d.mayi_without(w, name)
+        if !named && (!open.contains(name) || d.focus_name() != name || open.len() > 1) { continue }
+        let bare = said_without(rest, "mayi.tell", true)
+        let says = if said_is(bare, "mayi.yes") { "yes" } else if said_is(bare, "mayi.no") { "no" } else if said_is(bare, "mayi.talk") { "talk" } else { "" }
+        if says == "" { continue }
+        return d.mayi_reply(name, says)
+    }
+    false
+}
+
+pub fn Desk.mayi_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 200 { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    for f in said_fits(w, "mayi.offer") { if f.len() == 1 && d.letters_somebody(said_written(line, f[0], false)) {
+        d.mayi_offer(ask_capital(said_written(line, f[0], false)), line)
+        return true
+    } }
+    let mine = d.mayi_mine(false, false)
+    if mine.len() == 0 { return false }
+    // "Ask Mum whether I may watch a video": said so, it goes.
+    for f in said_fits(w, "mayi.ask.who") {
+        if f.len() != 2 { continue }
+        for name in mine {
+            let (_, named) = d.mayi_without(said_words(f[0]), name)
+            if named { return d.mayi_ask(name, letters_tail(line, f[1])) }
+        }
+    }
+    // "May I watch a video?" could be meant for Heme: one question back, with the way to send it.
+    for f in said_fits(w, "mayi.ask") {
+        if f.len() != 1 || mine.len() != 1 { continue }
+        let .Some(i) = d.shares.of(mine[0]) else { continue }
+        let who = d.mayi_who(i)
+        let what = mayi_plain(letters_tail(line, f[0]))
+        if what == "" { continue }
+        d.glass.answer = [Line { text: d.word_with("mayi.confirm", "name", who).replace("{what}", what), tone: 6 }]
+        d.offer([NextUp { say: d.word_with("mayi.confirm.yes", "name", who), line: d.word("mayi.confirm.line").replace("{name}", who).replace("{what}", what), does: .Line }], "")
+        return true
+    }
+    false
+}

@@ -1,0 +1,302 @@
+/// A child's morning or evening as pictures (catalogue/kids-routine.cell), made by a parent in one sentence: "Lina's
+/// evening: pyjamas, teeth, story, light off at 8". It is an ordinary widget, so it is shared like any other and the
+/// child sees the same picture the parent sees; a shared one says in its name who else sees it. Nothing here counts,
+/// rewards or scolds. docs/FAMILY.md says why.
+namespace heme
+
+/// The `on` block only a child's routine has.
+const KIDS_MARK: str = "\non aloud"
+/// The pictures a step can have, the surest first. Each has a row of words, "kids.pic.NAME".
+const KIDS_PICS: str = "brush|shirt|shoe|bag|bed|moon|book|plate|glass|drop|basket|note|pill|ball|sun|heart"
+const KIDS_STEPS: u64 = 12
+
+/// One step: its few words, its picture or "", and its time on the clock in minutes, -1 for none.
+struct KidStep { what: str, pic: str, at: i64 }
+/// What a line wants: whose routine (`child`, and `other` when the name can be read two ways), what it is called, and its steps.
+struct KidsWish { ours: bool, child: str, other: str, raw: str, called: str, late: bool, steps: Vec<KidStep> }
+
+/// The picture for a step's words, or "": the whole of it first, then two words, then one. No picture is no guess.
+fn kids_picture(what: str) -> str {
+    let w = said_words(what)
+    if w.len() == 0 { return "" }
+    let tries: Vec<str> = [std.text.join(w, " ")]
+    for i in 0..less(w.len(), 1) { tries.push("${w[i]} ${w[i + 1]}") }
+    for x in w { tries.push(x.clone()) }
+    for t in tries { for p in KIDS_PICS.split("|") { if said_listed(said_row("kids.pic.$p"), t) { return p.clone() } } }
+    ""
+}
+
+/// One step as said: "teeth", "light off at 8". `late` is an evening, where "at 8" is 20:00.
+fn kids_step(text: str, late: bool) -> KidStep {
+    let words = [x.clone() for x in text.trim().split(" ") if x != ""]
+    let row = said_row("kids.at")
+    let cut = words.len()
+    for i in 0..words.len() {
+        let w = tongue_fold(moving_bare_word(words[i]))
+        if i == 0 { continue }
+        if w.len() == 0 || w.byte(0) < '0' || w.byte(0) > '9' { continue }
+        let from = i
+        while from > 0 && said_listed(row, tongue_fold(moving_bare_word(words[from - 1]))) { from -= 1 }
+        if from < i && from > 0 {
+            cut = from
+            break
+        }
+    }
+    let at: i64 = -1
+    if cut < words.len() {
+        if ask_read(cal_english(std.text.join(words.slice(cut, words.len()), " "))) is .Some(t) {
+            let r = t.clone()
+            if r.time_of_day() is .Some(m) { at = m.to_i64() }
+        }
+        if at < 0 { cut = words.len() }
+        else if late && at >= 4 * 60 && at < 12 * 60 && !lower(text).contains("am") { at += 12 * 60 }
+    }
+    let what = std.text.join(words.slice(0, cut), " ")
+    while what.ends_with(".") || what.ends_with("!") { what = what[0..what.len() - 1].clone() }
+    let said = ask_capital(share_plain(what.trim(), 40))
+    KidStep { what: said.clone(), pic: kids_picture(said), at }
+}
+
+fn kids_steps(text: str, late: bool) -> Vec<KidStep> {
+    let out: Vec<KidStep> = []
+    for s in routine_steps(text) {
+        // routine_steps reads a number at the end as minutes: here it is part of the words again.
+        let k = kids_step(if s.mins > 0 { "${s.what} ${s.mins}" } else { s.what.clone() }, late)
+        if k.what != "" && out.len() < KIDS_STEPS { out.push(k) }
+    }
+    out
+}
+
+/// The steps as the widget's source writes them.
+fn kids_source(steps: Vec<KidStep>) -> str {
+    let out = [ "(what: ${ask_quoted_own(s.what)}, pic: \"${s.pic}\", at: ${if s.at < 0 { "none" } else { "${s.at}" }})" for s in steps]
+    "[${std.text.join(out, ", ")}]"
+}
+
+/// Reads "Lina's evening: pyjamas, teeth, story": a name, a time of day or the word routine, and steps. Anything else
+/// is somebody else's, also "evening routine: tea, book", which is the person's own.
+fn kids_wish(line: str) -> KidsWish {
+    let none = KidsWish { ours: false, child: "", other: "", raw: "", called: "", late: false, steps: [] }
+    let (head, tail) = routine_cut(line)
+    if tail.trim() == "" || head.len() > 80 { return none }
+    let row = said_row("routine.word")
+    let small = said_row("small")
+    let link = said_row("routine.for")
+    let kind = ""
+    let has = false
+    let names: Vec<str> = []
+    let token = ""
+    let owned = false
+    let first = true
+    let leads = false
+    // "For Lina", "de Lina" and "مساء لينا" say whose it is as "Lina's" does. A word that only stands there doesn't.
+    let linked = false
+    let sure = false
+    for raw in head.replace("’", "'").split(" ") {
+        let bare = moving_bare_word(raw)
+        let low = tongue_fold(bare).replace("'", "")
+        if low == "" { continue }
+        let k = routine_kind([low.clone()])
+        if said_listed(row, low) || k != "" {
+            has = true
+            if k != "" && kind == "" { kind = k }
+            first = false
+            linked = low.byte(0) >= 0xD8
+            continue
+        }
+        if said_listed(link, low) || said_listed(small, low) || in_list("a an ein eine einen une un una", low) {
+            first = false
+            linked = in_list("for of fur für von pour de du para", low)
+            continue
+        }
+        if said_listed(LETTERS_NOBODY, low) || said_listed(said_row("routine.day"), low) || low.byte(0) >= '0' && low.byte(0) <= '9' { return none }
+        // "Lina's": the name without what says whose.
+        let name = raw.replace("’", "'")
+        while name.ends_with(":") || name.ends_with(",") { name = name[0..name.len() - 1].clone() }
+        if lower(name).ends_with("'s") {
+            name = name[0..name.len() - 2].clone()
+            owned = true
+        } else if name.ends_with("'") {
+            name = name[0..name.len() - 1].clone()
+            owned = true
+        }
+        if first { leads = true }
+        if linked && names.len() == 0 { sure = true }
+        first = false
+        if token == "" { token = raw.clone() }
+        names.push(name)
+    }
+    if !has || names.len() == 0 || names.len() > 2 { return none }
+    let child = share_plain(std.text.join(names, " "), 40)
+    if child == "" { return none }
+    // "Linas Abend" is Lina's or Linas's, and "Jonas' Abend" was written out: only the first is asked about.
+    let other = if leads && !owned && names.len() == 1 && lower(child).ends_with("s") && child.len() > 3 { child[0..child.len() - 1].clone() } else { "" }
+    if !owned && !sure && other == "" { return none }
+    let late = kind == "evening" || kind == "bedtime"
+    let steps = kids_steps(tail, late)
+    if steps.len() == 0 { return none }
+    let called = head.trim().clone()
+    while called.ends_with(":") { called = called[0..called.len() - 1].clone() }
+    KidsWish { ours: true, child: ask_capital(child), other: ask_capital(other), raw: token, called: ask_capital(share_plain(called, 60)), late, steps }
+}
+
+fn Desk.kids_called(d: Desk, name: str) -> str {
+    let s = w_show(d.thing_kept(name, "name"))
+    if s == "" { d.label("My routine") } else { s }
+}
+
+/// The child's routine of that name, or "".
+fn Desk.kids_for(d: Desk, called: str) -> str {
+    let want = std.text.join(said_words(called), " ")
+    for name in d.things_of(KIDS_MARK) { if std.text.join(said_words(w_show(d.thing_kept(name, "name"))), " ") == want { return name.clone() } }
+    ""
+}
+
+/// The one in front, else the only one, else "".
+fn Desk.kids_front(d: Desk) -> str {
+    let all = d.things_of(KIDS_MARK)
+    let front = d.focus_name()
+    if all.contains(front) { front } else if all.len() == 1 { all[0].clone() } else { "" }
+}
+
+fn kids_step_args(s: KidStep) -> Vec<WVal> { [.Text(s.what.clone()), .Text(s.pic.clone()), if s.at < 0 { WVal.None } else { .Num(s.at * W_ONE) }] }
+
+/// In place of a thing's name when Heme first asks what the person is called (share_desk.blood): the sentence that
+/// is heard again once that is answered. Both a "May I?" and a thing done together show this person's name to others.
+const FAMILY_AGAIN: str = "say again: "
+
+/// The name was given, or the person would rather not: the sentence goes on from where it stopped.
+pub fn Desk.family_again(mut d: Desk, line: str) { if !d.mayi_hears(line) { let _ = d.together_hears(line) } }
+
+/// Whether a thing is one of the family's, whose names hold the names of people: "Lina's evening", "Ask Mum".
+pub fn Desk.family_thing(d: Desk, name: str) -> bool {
+    let src = d.source_of(name)
+    src.contains(KIDS_MARK) || src.contains(DOING_MARK) || mayi_is(src)
+}
+
+/// What can be pressed once a child's routine or a thing done together is kept: putting it on the other person's
+/// device, and a bell half an hour before a step with a time. Empty for any other thing.
+pub fn Desk.family_next(d: Desk, name: str, src: str) -> Vec<NextUp> {
+    let out: Vec<NextUp> = []
+    if src.contains(KIDS_MARK) {
+        if d.shares.of(name) is .Some(_) { return out }
+        let called = d.kids_called(name)
+        let x = kids_wish("$called: x")
+        if x.ours && x.other == "" { next_add(mut out, d.word_with("kids.share.button", "child", x.child), "share $called with ${x.child}") }
+        let at: i64 = -1
+        if d.thing_kept(name, "steps") is .List(xs) { for s in xs { if at < 0 { at = thing_whole(w_ring_field(s, "at"), -1) } } }
+        if at >= 30 && d.thing_kept(name, "at") is .None { next_add(mut out, d.word_with("kids.ring.button", "time", things_clock(at - 30)), d.word("kids.ring.line").replace("{name}", called).replace("{time}", things_clock(at - 30))) }
+    } else if src.contains(DOING_MARK) {
+        if d.shares.of(name) is .Some(_) { return out }
+        let me = tongue_fold(share_plain(d.settle.comfort.name, 40))
+        for p in d.doing_people(name) { if tongue_fold(p) != me && out.len() < 3 { next_add(mut out, d.word_with("doing.share.button", "name", p), "share ${d.doing_called(name)} with $p") } }
+    }
+    out
+}
+
+fn Desk.kids_wished(mut d: Desk, x: KidsWish, line: str) -> bool {
+    // Never a guess at a name: "Linas Abend" asks once, with both.
+    if x.other != "" {
+        d.glass.answer = [Line { text: d.word("kids.which").replace("{a}", x.other).replace("{b}", x.child), tone: 6 }]
+        // Each button says the line again with the name marked as one: "Lina's", "Linas'".
+        let out: Vec<NextUp> = []
+        next_add(mut out, x.other, line.replace(x.raw, "${x.other}'s"))
+        next_add(mut out, x.child, line.replace(x.raw, "${x.child}'"))
+        d.offer(move out, "")
+        return true
+    }
+    let name = d.kids_for(x.called)
+    if name != "" {
+        let _ = d.thing_do(name, "clear", [])
+        for s in x.steps { let _ = d.thing_do(name, "put", kids_step_args(s)) }
+        if d.draft_name() != name { d.show_on(name) }
+        d.list_told(d.word_with("kids.changed", "name", x.called))
+        return true
+    }
+    let src = catalogue_source("kids-routine")
+    src = ask_with_value(src, "name", ask_quoted_own(x.called))
+    src = ask_with_value(src, "steps", kids_source(x.steps))
+    d.thing_make(src, d.word("kids.made").replace("{name}", x.called).replace("{child}", x.child), line)
+}
+
+/// Reads a step aloud where there is a voice, and shows it large where there is none.
+fn Desk.kids_aloud(mut d: Desk, words: str) {
+    let said = share_plain(words, 80)
+    if said == "" { return }
+    if d.powers & FAR_SPEAKER != 0 && d.far_lender(FAR_VOICE) is .Some(_) { d.far_speaks(aloud(said)) } else { d.say(said) }
+}
+
+/// What a child's routine asks of Heme: reading a step aloud, and the pictures for steps typed into it.
+pub fn Desk.kids_told(mut d: Desk, name: str, text: str, person: bool) -> bool {
+    if !d.source_of(name).contains(KIDS_MARK) { return false }
+    if text.starts_with("aloud ") {
+        if person { d.kids_aloud(text[6..text.len()]) }
+        return true
+    }
+    if text.starts_with("steps ") {
+        if person { for s in kids_steps(text[6..text.len()], false) { let _ = d.thing_do(name, "put", kids_step_args(s)) } }
+        return true
+    }
+    false
+}
+
+/// "Done", "later", "read it" while a child's routine is in front. False for any other line, and when none is.
+pub fn Desk.kids_answer(mut d: Desk, line: str) -> bool {
+    if d.dictating() || line.len() > 60 { return false }
+    let name = d.kids_front()
+    if name == "" || thing_whole(d.thing_let(name, "cur"), -1) < 0 { return false }
+    let w = said_heard(line)
+    if said_is(w, "kids.read") {
+        d.kids_aloud(w_show(w_ring_field(d.thing_let(name, "mine"), "what")))
+        return true
+    }
+    let ok = said_is(w, "routine.done")
+    if !ok && !said_is(w, "routine.skip") && !said_is(w, "kids.later") { return false }
+    let _ = d.thing_do(name, if ok { "tick" } else { "wait" }, [])
+    let mine = d.thing_let(name, "mine")
+    let what = w_show(w_ring_field(mine, "what"))
+    d.glass.answer = [Line { text: if thing_whole(d.thing_let(name, "cur"), -1) < 0 { d.word("kids.over") } else { what }, tone: 0 }]
+    true
+}
+
+/// A child's routine is known by its own name, "Lina's evening". Shared, the name begins with who else sees it, on
+/// both sides, where a narrow screen cuts it last: no secret watching. "" for any other thing.
+pub fn Desk.kids_title(d: Desk, name: str) -> str {
+    if !d.source_of(name).contains(KIDS_MARK) { return "" }
+    if d.shares.of(name) is .Some(i) { if d.shares.all[i].phase == 1 { return d.word("kids.sees").replace("{thing}", d.kids_called(name)).replace("{name}", d.share_whom(d.shares.all[i].with_)) } }
+    w_show(d.thing_kept(name, "name"))
+}
+
+/// Answers a sentence about a child's routine. False when it is somebody else's.
+pub fn Desk.kids_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 400 { return false }
+    let x = kids_wish(line)
+    if x.ours { return d.kids_wished(x, line) }
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 14 || d.things_of(KIDS_MARK).len() == 0 { return false }
+    for f in said_fits(w, "kids.ring") {
+        if f.len() != 2 { continue }
+        let name = d.kids_for(f[0])
+        if name == "" { continue }
+        let minute: i64 = -1
+        if ask_read(cal_english("at ${f[1]}")) is .Some(t) {
+            let r = t.clone()
+            if r.time_of_day() is .Some(m) { minute = m.to_i64() }
+        }
+        if minute < 0 { continue }
+        // "Lina's evening rings at 7:30" is in the evening.
+        if minute < 720 && in_list("evening bedtime", routine_kind(said_words(d.kids_called(name)))) { minute += 720 }
+        if !d.thing_do(name, "ring", [.Num(minute * W_ONE)]) { return false }
+        d.list_told(d.word_with("kids.rings", "time", things_clock(minute)))
+        return true
+    }
+    for f in said_fits(w, "kids.quiet") {
+        if f.len() != 1 { continue }
+        let name = d.kids_for(f[0])
+        if name == "" { continue }
+        if !d.thing_do(name, "quiet", []) { return false }
+        d.list_told(d.word("kids.quiet"))
+        return true
+    }
+    false
+}

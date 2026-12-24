@@ -1,0 +1,231 @@
+/// What several people do together (doing.blood, catalogue/together.cell): made with one sentence, said by words or
+/// one tap, shared between two homes over the hub of share_tests.blood. Held to here: it says who did it today and
+/// who said so, it shifts when somebody is ill or away, and it never counts for one person or names what was missed.
+namespace heme
+
+priv fn dt_is(ok: bool, what: str) {
+    if !ok { let _ = dbg(what.clone()) }
+    assert ok
+}
+
+/// A device whose person is called Tom.
+priv fn dt_desk(w: u64, h: u64) -> Desk {
+    let d = cal_desk(w, h)
+    d.settle_put("system/name", "Tom")
+    d.settle_read()
+    d
+}
+
+/// The people of the one such thing, as "Tom|Sam", and whether it goes in turns.
+priv fn dt_people(d: Desk) -> str { "${std.text.join(d.doing_people("together"), "|")}${if d.doing_turns("together") { " turns" } else { "" }}" }
+
+/// A day passes.
+priv fn Desk.dt_night(mut d: Desk) { let _ = d.tick(d.now + 86_400_000) }
+
+/// What the thing shows, as a screen reader reads it.
+priv fn Desk.dt_seen(mut d: Desk) -> str {
+    d.put_on("together")
+    let _ = d.tick(d.now + 300)
+    pa_list(d)
+}
+
+test "doing: made with one sentence in five languages, each for themselves or in turns" {
+    for (line, called, people) in [
+        ("walk every evening together with Sam", "Walk every evening", "Tom|Sam")
+        ("learn Spanish together with Noor", "Learn Spanish", "Tom|Noor")
+        ("cook in turns with Sam and Noor", "Cook", "Tom|Sam|Noor turns")
+        ("pick up the children in turns with Sam", "Pick up the children", "Tom|Sam turns")
+        ("spazieren zusammen mit Sam", "Spazieren", "Tom|Sam")
+        ("kochen abwechselnd mit Sam und Noor", "Kochen", "Tom|Sam|Noor turns")
+        ("marcher ensemble avec Sam", "Marcher", "Tom|Sam")
+        ("cuisiner à tour de rôle avec Sam et Noor", "Cuisiner", "Tom|Sam|Noor turns")
+        ("caminar junto con Sam", "Caminar", "Tom|Sam")
+        ("cocinar por turnos con Sam y Noor", "Cocinar", "Tom|Sam|Noor turns")
+        ("المشي معاً مع سام", "المشي", "Tom|سام")
+        ("الطبخ بالدور مع سام و نور", "الطبخ", "Tom|سام|نور turns")] {
+        let d = dt_desk(100, 40)
+        d.cal_say(line)
+        dt_is(d.has_widget("together") && w_show(d.thing_kept("together", "name")) == called && dt_people(d) == people, "$line: ${w_show(d.thing_kept("together", "name"))} ${dt_people(d)} ${cal_answer(d)}")
+    }
+    // Heme doesn't know this person's name: it asks once, and the sentence goes on from the answer.
+    let d = cal_desk(100, 40)
+    d.submit("walk together with Sam")
+    dt_is(cal_answer(d).contains("What is your name?") && !d.cal_made("together"), cal_answer(d))
+    d.cal_say("Tom")
+    dt_is(dt_people(d) == "Tom|Sam", "${dt_people(d)} ${cal_answer(d)}")
+    // Somebody who would rather not say is not on it, and it says so. Nobody is made up.
+    let n = cal_desk(100, 40)
+    n.submit("walk together with Sam")
+    n.cal_say("Not now")
+    dt_is(dt_people(n) == "Sam" && cal_answer(n).contains("doesn't know your name") && n.dt_seen().contains("off Sam") && !n.dt_seen().contains("button I take part"), "${dt_people(n)} ${cal_answer(n)}")
+    // Once it is kept, the first thing offered is to share it with the other person.
+    let e = dt_desk(100, 40)
+    e.submit("cook in turns with Sam and Noor")
+    let _ = e.tick(e.now + 300)
+    if e.glass.draft is .Some(_) { e.key('y', 0) }
+    let _ = e.tick(e.now + 1500)
+    dt_is(pa_list(e).contains("button share it with Sam") && pa_list(e).contains("button share it with Noor"), pa_list(e))
+}
+
+test "doing: in turns it says who has it, moves on when it is done, and shifts when somebody is ill or away" {
+    let d = dt_desk(100, 40)
+    d.cal_say("cook in turns with Sam and Noor")
+    dt_is(d.dt_seen().contains("text Today\ntext Tom") && d.dt_seen().contains("button done") && d.dt_seen().contains("button not today"), d.dt_seen())
+    d.submit("I cooked")
+    dt_is(cal_answer(d).contains("Cook: Tom did it today.") && cal_answer(d).contains("Next: Sam."), cal_answer(d))
+    dt_is(d.dt_seen().contains("Tom did it today") && d.dt_seen().contains("Next: Sam") && !d.dt_seen().contains("button not today"), d.dt_seen())
+    d.submit("whose turn is it")
+    dt_is(cal_answer(d).contains("Tom did it today. Next: Sam."), cal_answer(d))
+    // The next day Sam is ill: it is Noor's, with a kind word and nothing about what Sam owes.
+    d.dt_night()
+    dt_is(d.dt_seen().contains("text Today\ntext Sam"), d.dt_seen())
+    d.submit("Sam is ill")
+    dt_is(cal_answer(d).contains("Sam rests today.") && cal_answer(d).contains("Get well soon.") && cal_answer(d).contains("Cook: Noor has it today."), cal_answer(d))
+    dt_is(d.dt_seen().contains("text Today\ntext Noor") && d.dt_seen().contains("Sam is not here today"), d.dt_seen())
+    d.submit("who cooks today")
+    dt_is(cal_answer(d).contains("Cook: Noor has it today."), cal_answer(d))
+    d.submit("Noor cooked")
+    dt_is(cal_answer(d).contains("Cook: Noor did it today.") && d.dt_seen().contains("Noor did it today"), "${cal_answer(d)} ${d.dt_seen()}")
+    // The day after, Sam is simply there again: nobody has to say so, and nothing is made up for.
+    d.dt_night()
+    dt_is(d.dt_seen().contains("text Today\ntext Tom") && !d.dt_seen().contains("Sam is not here"), d.dt_seen())
+    d.submit("Tom is away until Friday")
+    dt_is(cal_answer(d).contains("Tom is away until Friday.") && cal_answer(d).contains("Cook: Sam has it today."), cal_answer(d))
+    dt_is(d.dt_seen().contains("Tom is away until Friday") && d.dt_seen().contains("text Today\ntext Sam"), d.dt_seen())
+    // "Not today" passes it on, and writes nothing about it.
+    d.fam_press("button not today")
+    dt_is(d.dt_seen().contains("text Today\ntext Noor") && !fm_state(d, "together").contains("pass"), d.dt_seen())
+    d.submit("I'm back")
+    dt_is(cal_answer(d).contains("Tom is back.") && !d.dt_seen().contains("Tom is away"), cal_answer(d))
+    // Everybody away: it says so, and asks nothing of anybody.
+    for who in ["Tom", "Sam", "Noor"] { d.submit("$who is ill") }
+    dt_is(d.dt_seen().contains("Nobody is here") && !d.dt_seen().contains("button not today"), d.dt_seen())
+    d.submit("whose turn is it")
+    dt_is(cal_answer(d).contains("Cook: nobody is here today."), cal_answer(d))
+    // "Who picks up the children today", as it is asked at home.
+    let e = dt_desk(100, 40)
+    e.cal_say("pick up the children in turns with Sam")
+    for line in ["who picks up the children today", "whose turn is it to pick up the children"] {
+        e.submit(line)
+        dt_is(cal_answer(e).contains("Pick up the children: Tom has it today."), "$line: ${cal_answer(e)}")
+    }
+    e.submit("I picked up the children")
+    dt_is(cal_answer(e).contains("Pick up the children: Tom did it today.") && cal_answer(e).contains("Next: Sam."), cal_answer(e))
+}
+
+test "doing: it says who did it today and who said so, never who did more or what was missed" {
+    let d = dt_desk(100, 40)
+    d.cal_say("walk together with Sam and Noor")
+    let first = d.dt_seen()
+    dt_is(first.contains("off Tom") && first.contains("off Sam") && first.contains("off Noor"), first)
+    // His own tick is his. One he sets for Sam says who set it.
+    d.submit("I walked")
+    dt_is(cal_answer(d).contains("Walk: Tom did it today."), cal_answer(d))
+    d.submit("Sam walked")
+    dt_is(cal_answer(d).contains("Walk: Sam did it today."), cal_answer(d))
+    let seen = d.dt_seen()
+    dt_is(seen.contains("says Tom") && fm_state(d, "together").contains("\"by\":\"Tom\"") && fm_state(d, "together").contains("\"by\":\"\""), "$seen ${fm_state(d, "together")}")
+    d.fam_press("off Noor")
+    dt_is(fm_state(d, "together").contains("\"who\":\"Noor\",\"by\":\"Tom\""), fm_state(d, "together"))
+    // Somebody Heme doesn't know here is no tick: it never guesses a person.
+    d.submit("Eve walked")
+    dt_is(!fm_state(d, "together").contains("Eve"), cal_answer(d))
+    // Three weeks of walking, with gaps: no count for a person, no days in a row, no first or last, no word for a gap.
+    for k in 0u64..21 {
+        d.dt_night()
+        if k % 3 != 1 { d.submit("I walked") }
+        if k % 4 == 0 { d.submit("Sam walked") }
+    }
+    let after = d.dt_seen()
+    for bad in ["streak", "in a row", "missed", "behind", "most", "least", "best", "points", "%", "only", "should", "lazy", "×", "times"] { dt_is(!lower(after).contains(bad) && !lower(cal_answer(d)).contains(bad), "$bad: $after") }
+    for who in ["Tom", "Sam", "Noor"] { for n in 0u64..10 { dt_is(!after.contains("$who $n") && !after.contains("$who: $n"), "$who $n: $after") } }
+    dt_is(after.contains("Done on ") && after.contains(" of the last 7 days"), after)
+    // Two weeks are kept and no longer.
+    let kept = fm_state(d, "together")
+    let days = kept.split("\"day\":").len() - 1
+    dt_is(days <= 14 * 3 && days > 0 && kept.len() < 4000, "$days ${kept.len()}")
+    // Ill for a day in a thing each does for themselves: said on that row only, as "not today".
+    d.submit("Noor is ill")
+    dt_is(d.dt_seen().contains("not today") && cal_answer(d).contains("Noor rests today."), d.dt_seen())
+}
+
+test "doing: two homes share it, each sees who did it and who said so, and no name leaves in the clear" {
+    let t = fam()
+    lt_names(mut t)
+    t.say(0, "walk every evening together with Anna")
+    t.yes(0)
+    dt_is(t.all[0].has_widget("together") && dt_people(t.all[0]) == "Tom|Anna", "${dt_people(t.all[0])} ${fm_said(t.all[0])}")
+    t.press(0, "button share it with Anna")
+    let card = screen_text(t.all[0])
+    dt_is(t.all[0].card is .Some(_), card)
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    dt_is(link.contains("#share-"), "$link $card")
+    t.all[0].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(5000)
+    let hers = t.all[2].things_of(DOING_MARK)
+    dt_is(hers.len() == 1, screen_text(t.all[2]))
+    // She ticks her own row on her phone: in his home it is ticked, with nobody's name beside it.
+    t.run(3000)
+    t.all[3].put_on(hers[0])
+    t.run(500)
+    dt_is(pa_list(t.all[3]).contains("off Anna") && pa_list(t.all[3]).contains("off Tom"), pa_list(t.all[3]))
+    t.press(3, "off Anna")
+    t.run(4000)
+    dt_is(fm_state(t.all[0], "together").contains("\"who\":\"Anna\",\"by\":\"\""), fm_state(t.all[0], "together"))
+    // She ticks his row too: his home sees that Anna said so.
+    t.press(3, "off Tom")
+    t.run(4000)
+    dt_is(fm_state(t.all[0], "together").contains("\"who\":\"Tom\",\"by\":\"Anna\"") && pa_list(t.all[0]).contains("says Anna"), "${fm_state(t.all[0], "together")} ${pa_list(t.all[0])}")
+    // He is ill tomorrow, said in his home: her home shows it on his row, and no reproach anywhere.
+    t.jump(86_400_000)
+    t.say(0, "I am ill")
+    dt_is(fm_said(t.all[0]).contains("Tom rests today."), fm_said(t.all[0]))
+    t.run(8000)
+    t.all[2].put_on(hers[0])
+    t.run(500)
+    let seen = pa_list(t.all[2])
+    dt_is(seen.contains("not today") && !lower(seen).contains("missed") && !lower(seen).contains("streak"), "$seen ${fm_state(t.all[0], "together")} / ${fm_state(t.all[2], hers[0])}")
+    // What went through the hub is sealed: no name, no doing, no day in the clear.
+    let through = ""
+    for f in t.tape { through.push(std.text.from_utf8_lossy(f)) }
+    dt_is(t.tape.len() > 0 && !through.contains("Anna") && !through.contains("Tom") && !through.contains("Walk") && !through.contains("away"), "${t.tape.len()}")
+}
+
+test "doing: in every language and on a watch, and sentences that stay somebody else's" {
+    for (tongue, word) in [("ar", "بالدور"), ("de", "abwechselnd"), ("fr", "tour"), ("es", "turnos")] {
+        let d = ft_desk("=x", 110, 34, 0, 9)
+        d.settle_put("system/language", tongue)
+        d.settle_read()
+        dt_is(d.word("doing.made.turns").contains(word), tongue)
+        for k in ["doing.made", "doing.made.noname", "doing.share.button", "doing.which", "doing.did.line", "doing.ill.line", "doing.back.line", "doing.did", "doing.next", "doing.has", "doing.nobody", "doing.away", "doing.ill", "doing.back", "doing.today"] { dt_is(d.word(k) != k && d.word(k) != "", "$tongue $k") }
+        for l in ["Together", "Who takes part?", "Today", "Nobody is here today", "not today", "away today", "each for themselves", "in turns", "I take part"] { dt_is(d.label(l) != l, "$tongue $l") }
+    }
+    for (line, key, parts) in [("ich bin krank", "doing.ill.me", ""), ("je suis malade", "doing.ill.me", ""), ("estoy enferma", "doing.ill.me", ""), ("أنا مريض", "doing.ill.me", ""), ("wer ist dran", "doing.who", ""), ("à qui le tour", "doing.who", ""), ("a quién le toca", "doing.who", ""), ("دور من", "doing.who", ""),
+        ("Sam ist krank", "doing.ill", "sam"), ("Sam est malade", "doing.ill", "sam"), ("Sam está enfermo", "doing.ill", "sam"), ("سام مريض", "doing.ill", "سام"), ("Sam ist bis Freitag weg", "doing.away", "sam|freitag"), ("Sam est absent jusqu'à vendredi", "doing.away", "sam|vendredi"), ("Sam está fuera hasta el viernes", "doing.away", "sam|el viernes"),
+        ("ich habe gekocht gemacht", "doing.did", "gekocht"), ("j'ai fait la cuisine", "doing.did", "la cuisine"), ("hice la comida", "doing.did", "la comida"), ("Sam hat das Kochen gemacht", "doing.did.who", "sam|das kochen"), ("Sam a fait la cuisine", "doing.did.who", "sam|la cuisine")] {
+        let w = said_heard(line)
+        if parts == "" { dt_is(said_is(w, key), line) } else {
+            let fits = said_fits(w, key)
+            dt_is(fits.len() > 0 && std.text.join(fits[0], "|") == parts, "$line: ${if fits.len() > 0 { std.text.join(fits[0], "|") } else { "-" }}")
+        }
+    }
+    // On a watch: whose turn, and one tap.
+    let d = dt_desk(110, 34)
+    d.cal_say("cook in turns with Sam")
+    d.resize(24, 12)
+    let _ = d.tick(d.now + 500)
+    dt_is(d.dt_seen().contains("Tom") && d.dt_seen().contains("button done"), d.dt_seen())
+    d.fam_press("button done")
+    dt_is(d.dt_seen().contains("Tom did it today"), d.dt_seen())
+    // With no such thing, nothing here is taken. With one, what is about something else still isn't.
+    let e = dt_desk(100, 40)
+    for line in ["I am ill", "Sam is ill", "whose turn is it", "I walked", "Sam is away until Friday", "I'm back", "done"] { dt_is(!e.together_hears(line) && !e.doing_answer(line), line) }
+    e.cal_say("a shopping list with milk")
+    e.cal_say("walk together with Sam")
+    for line in ["share my shopping list together with Sam", "Sam is back in town", "I did it", "I need to walk the dog", "I walked the dog", "Sam walked home", "Sam walks", "the weather", "a timer for 5 minutes", "Eve is ill", "dentist on friday at 10", "Sam called"] { dt_is(!e.together_hears(line), line) }
+    dt_is(e.things_of(DOING_MARK).len() == 1, "one")
+}

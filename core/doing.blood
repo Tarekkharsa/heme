@@ -1,0 +1,286 @@
+/// What several people do together (catalogue/together.cell): "walk together with Tom", "cook in turns with Mum and
+/// Dad", "I walked", "Tom is away until Friday", "whose turn is it". It is an ordinary widget, shared like any other,
+/// so it works between two homes and two circles. It says who did it today and never who did more: no count for
+/// each person, no days in a row, no ranking. Somebody who is ill or away is passed over, and nothing is written
+/// about that. docs/FAMILY.md says why.
+namespace heme
+
+/// The `on` block only such a thing has.
+const DOING_MARK: str = "\non said(who, by)"
+const DOING_PEOPLE: u64 = 12
+
+/// The names in "Tom, Anna and Mum", each as it was written. Empty when one of them is no name.
+fn Desk.doing_names(d: Desk, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let ands = said_row("list.and")
+    let now: Vec<str> = []
+    let parts: Vec<str> = []
+    for x in text.replace("،", ",").replace(",", " , ").split(" ") {
+        if x == "" { continue }
+        if x == "," || said_listed(ands, tongue_fold(x)) {
+            if now.len() > 0 { parts.push(std.text.join(now, " ")) }
+            now = []
+            continue
+        }
+        now.push(x.clone())
+    }
+    if now.len() > 0 { parts.push(std.text.join(now, " ")) }
+    for p in parts {
+        let w = said_words(p)
+        let small = said_without(w, "small", true)
+        let name = if small.len() < w.len() && small.len() > 0 { said_written(p, std.text.join(small, " "), true) } else { p.clone() }
+        if !d.letters_somebody(name) || out.len() >= DOING_PEOPLE { return [] }
+        out.push(ask_capital(share_plain(name, 40)))
+    }
+    out
+}
+
+fn Desk.doing_called(d: Desk, name: str) -> str {
+    let s = w_show(d.thing_kept(name, "name"))
+    if s == "" { d.label("Together") } else { s }
+}
+
+/// A thing done together is known by what is done, "Walk every evening". "" for any other thing.
+pub fn Desk.doing_title(d: Desk, name: str) -> str { if d.source_of(name).contains(DOING_MARK) { w_show(d.thing_kept(name, "name")) } else { "" } }
+
+/// The names of the people of a thing, in their order.
+fn Desk.doing_people(d: Desk, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if d.thing_kept(name, "people") is .List(xs) { for x in xs { out.push(w_show(w_ring_field(x, "name"))) } }
+    out
+}
+
+/// The one of a thing's people that words name, as the thing writes it, or "".
+fn Desk.doing_person(d: Desk, name: str, who: str) -> str {
+    let want = tongue_fold(who.trim())
+    for p in d.doing_people(name) { if tongue_fold(p) == want { return p.clone() } }
+    ""
+}
+
+/// Whether two words are the same doing: "walk" and "walked", "cook" and "cooking".
+fn doing_near(a: str, b: str) -> bool {
+    if a == b { return true }
+    let n = std.num.min(a.len(), b.len())
+    n >= 4 && (a.starts_with(b) || b.starts_with(a)) || thing_near(a, b)
+}
+
+/// The things that words are about: "the walk", "cooked", "picks up the children". All of them when no word says which.
+fn Desk.doing_for(d: Desk, words: str) -> Vec<str> {
+    let all = d.things_of(DOING_MARK)
+    let w = said_without(said_words(words), "small", false)
+    let out: Vec<str> = []
+    for name in all {
+        let called = said_words(d.doing_called(name))
+        let hit = false
+        for x in w { for y in called { if x.len() >= 3 && y.len() >= 3 && doing_near(x, y) { hit = true } } }
+        if hit { out.push(name.clone()) }
+    }
+    out
+}
+
+/// What this person is called here: as one of the thing's people when they are, else as they told Heme, else "".
+fn Desk.doing_me(d: Desk, name: str) -> str {
+    let me = share_plain(d.settle.comfort.name, 40)
+    if me == "" { return "" }
+    let there = d.doing_person(name, me)
+    if there != "" { there } else { me }
+}
+
+/// "Which one are you?", with a button for each of the people: Heme never guesses who somebody is.
+fn Desk.doing_which(mut d: Desk, name: str, key: str) {
+    d.glass.answer = [Line { text: d.word("doing.which"), tone: 6 }]
+    let out: Vec<NextUp> = []
+    for p in d.doing_people(name) { if out.len() < 6 { next_add(mut out, p, d.word(key).replace("{name}", p).replace("{thing}", d.doing_called(name))) } }
+    d.offer(move out, "")
+}
+
+/// Whose turn it is in a thing done in turns, or "".
+fn Desk.doing_up(d: Desk, name: str) -> str {
+    let up = thing_whole(d.thing_let(name, "up"), -1)
+    let people = d.doing_people(name)
+    if up >= 0 && up.to_u64() < people.len() { people[up.to_u64()].clone() } else { "" }
+}
+
+fn Desk.doing_turns(d: Desk, name: str) -> bool { d.thing_kept(name, "turns") is .Bool(true) }
+
+/// Makes one. `what` is the doing as it was said, `with_` the others; this person is the first when Heme knows their name.
+fn Desk.doing_make(mut d: Desk, what: str, with_: Vec<str>, turns: bool, line: str) -> bool {
+    let called = ask_capital(share_plain(what, 40))
+    if called == "" || with_.len() == 0 { return false }
+    let me = share_plain(d.settle.comfort.name, 40)
+    // This person is one of them, under the name the others will read: asked once, as for anything shared.
+    if me == "" && !d.shares.unnamed && !d.only_here() {
+        d.share_name_ask("$FAMILY_AGAIN$line", with_[0])
+        return true
+    }
+    let people: Vec<str> = if me == "" { [] } else { [me.clone()] }
+    for p in with_ { if tongue_fold(p) != tongue_fold(me) && people.len() < DOING_PEOPLE { people.push(p.clone()) } }
+    let recs = [ "(name: ${ask_quoted_own(p)}, away: 0)" for p in people]
+    let src = catalogue_source("together")
+    src = ask_with_value(src, "name", ask_quoted_own(called))
+    src = ask_with_value(src, "people", "[${std.text.join(recs, ", ")}]")
+    if turns { src = ask_with_value(src, "turns", "true") }
+    let say = d.word(if turns { "doing.made.turns" } else { "doing.made" }).replace("{thing}", called).replace("{names}", std.text.join(with_, ", "))
+    d.thing_make(src, if me == "" { "$say ${d.word("doing.made.noname")}" } else { say }, line)
+}
+
+/// "I walked", "Tom cooked": written on the thing, with who said it when that is somebody else.
+fn Desk.doing_did(mut d: Desk, name: str, who: str) -> bool {
+    let me = d.doing_me(name)
+    let person = if who == "" { d.doing_person(name, me) } else { d.doing_person(name, who) }
+    if person == "" {
+        if who != "" { return false }
+        d.doing_which(name, "doing.did.line")
+        return true
+    }
+    let by = if tongue_fold(person) == tongue_fold(me) { "" } else { me.clone() }
+    if !d.thing_do(name, "said", [.Text(person.clone()), .Text(by)]) { return false }
+    let said: Vec<Line> = [Line { text: d.word("doing.did").replace("{name}", person).replace("{thing}", d.doing_called(name)), tone: 0 }]
+    let next = d.doing_up(name)
+    if d.doing_turns(name) && next != "" { said.push(Line { text: d.word_with("doing.next", "name", next), tone: 1 }) }
+    d.glass.answer = move said
+    true
+}
+
+/// Ill or away until a day (counted from 1970), 0 for back: in every thing that person takes part in. It shifts and
+/// says who has it now; nothing is said about what was left undone.
+fn Desk.doing_away(mut d: Desk, who: str, until: u64, key: str) -> bool {
+    let any = false
+    let said: Vec<Line> = []
+    let asked = ""
+    for name in d.things_of(DOING_MARK) {
+        let person = if who == "" { d.doing_person(name, d.doing_me(name)) } else { d.doing_person(name, who) }
+        if person == "" {
+            if who == "" && asked == "" { asked = name.clone() }
+            continue
+        }
+        if !d.thing_do(name, "away", [.Text(person.clone()), .Num(until.to_i64() * W_ONE)]) { continue }
+        if !any { said.push(Line { text: d.word(key).replace("{name}", person).replace("{day}", d.doing_day_name(until)), tone: 0 }) }
+        any = true
+        if until > 0 && d.doing_turns(name) { said.push(Line { text: d.doing_turn_line(name), tone: 1 }) }
+    }
+    if !any {
+        if asked == "" { return false }
+        d.doing_which(asked, if until == 0 { "doing.back.line" } else { "doing.ill.line" })
+        return true
+    }
+    d.glass.answer = move said
+    true
+}
+
+/// The day (counted from 1970) that words such as "Friday", "tomorrow" or "3 May" mean, or 0.
+fn Desk.doing_until(d: Desk, words: str) -> u64 {
+    let .Some(read) = ask_read(cal_english(words)) else { return 0 }
+    let r = read.clone()
+    let (day, _, _) = r.cal_day()
+    if day == "" { return 0 }
+    let (n, why) = d.cal_day_of(day, 1439)
+    if why != "" { 0 } else { n }
+}
+
+/// A day as people say it from today on: "today", "Friday", "3 May".
+fn Desk.doing_day_name(d: Desk, day: u64) -> str {
+    if day == 0 { return "" }
+    let (today, _) = care_wall(d.env().utc, d.zone)
+    if day <= today { return d.word("doing.today") }
+    if day < today + 7 { return d.label(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][(day + 4) % 7]) }
+    let t = w_date((day * 86400).to_i64(), 0)
+    "${t.day} ${ask_month_name(t.month.to_u64())}"
+}
+
+/// Where a thing done in turns stands: who did it today and who is next, or who has it today.
+fn Desk.doing_turn_line(d: Desk, name: str) -> str {
+    let up = d.doing_up(name)
+    let called = d.doing_called(name)
+    if d.thing_let(name, "now_did") is .List(xs) { if xs.len() > 0 {
+        let who = w_show(w_ring_field(xs[0], "who"))
+        return "${d.word("doing.did").replace("{name}", who).replace("{thing}", called)}${if up == "" { "" } else { " ${d.word_with("doing.next", "name", up)}" }}"
+    } }
+    if up == "" { d.word_with("doing.nobody", "thing", called) } else { d.word("doing.has").replace("{name}", up).replace("{thing}", called) }
+}
+
+/// "Whose turn is it": for each thing done in turns that the words fit, who has it today.
+fn Desk.doing_who(mut d: Desk, names: Vec<str>) -> bool {
+    let said: Vec<Line> = []
+    for name in names {
+        if !d.doing_turns(name) { continue }
+        said.push(Line { text: d.doing_turn_line(name), tone: 0 })
+    }
+    if said.len() == 0 { return false }
+    d.glass.answer = move said
+    true
+}
+
+/// "Done" while such a thing is in front: this person did it.
+pub fn Desk.doing_answer(mut d: Desk, line: str) -> bool {
+    if d.dictating() || line.len() > 60 { return false }
+    let front = d.focus_name()
+    if !d.things_of(DOING_MARK).contains(front) || !said_is(said_heard(line), "routine.done") { return false }
+    d.doing_did(front, "")
+}
+
+/// Answers a sentence about what people do together. False when it is somebody else's.
+pub fn Desk.together_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 300 { return false }
+    let w = said_heard(line)
+    if w.len() < 2 || w.len() > 24 { return false }
+    for key in ["doing.turns", "doing.each"] {
+        for f in said_fits(w, key) {
+            if f.len() != 2 { continue }
+            // "A shopping list together with Tom" and "share my list together with Tom" are about a thing that is there.
+            let what = f[0].split(" ")
+            if what.len() > 6 || d.plain_thing(f[0]) != "" || what.len() > 1 && d.plain_thing(std.text.join(what.slice(1, what.len()), " ")) != "" { continue }
+            let people = d.doing_names(letters_tail(line, f[1]))
+            if people.len() == 0 { continue }
+            return d.doing_make(said_written(line, f[0], false), people, key == "doing.turns", line)
+        }
+    }
+    let all = d.things_of(DOING_MARK)
+    if all.len() == 0 { return false }
+    if said_is(w, "doing.who") { return d.doing_who(all) }
+    for f in said_fits(w, "doing.who.what") {
+        if f.len() == 1 && d.doing_for(f[0]).len() > 0 { return d.doing_who(d.doing_for(f[0])) }
+    }
+    if said_is(w, "doing.ill.me") { return d.doing_away("", care_wall(d.env().utc, d.zone).0, "doing.ill") }
+    if said_is(w, "doing.back.me") { return d.doing_away("", 0, "doing.back") }
+    for f in said_fits(w, "doing.away.me") {
+        if f.len() != 1 { continue }
+        let day = d.doing_until(f[0])
+        if day > 0 { return d.doing_away("", day, "doing.away") }
+    }
+    for f in said_fits(w, "doing.away") {
+        if f.len() != 2 { continue }
+        let day = d.doing_until(f[1])
+        if day > 0 && d.doing_away(said_written(line, f[0], false), day, "doing.away") { return true }
+    }
+    for f in said_fits(w, "doing.ill") { if f.len() == 1 && d.doing_away(said_written(line, f[0], false), care_wall(d.env().utc, d.zone).0, "doing.ill") { return true } }
+    for f in said_fits(w, "doing.back") { if f.len() == 1 && d.doing_away(said_written(line, f[0], false), 0, "doing.back") { return true } }
+    // "I did the dishes" before "Tom did the dishes": the first is nobody called I.
+    for f in said_fits(w, "doing.did") {
+        if f.len() != 1 { continue }
+        let fits = d.doing_for(f[0])
+        if fits.len() == 1 { return d.doing_did(fits[0], "") }
+    }
+    for f in said_fits(w, "doing.did.who") {
+        if f.len() != 2 { continue }
+        for name in d.doing_for(f[1]) { if d.doing_did(name, said_written(line, f[0], false)) { return true } }
+    }
+    // "I cooked", "Sam walked", "I picked up the children": the thing's name with its first word in another form,
+    // after I or one of its people, and no word that isn't in the name ("I walked the dog" is not the evening walk).
+    // "Sam cooks" may be a plan, so the word has to differ and not only by an s.
+    if w.len() <= 7 && !w[1].ends_with("s") {
+        let fits = d.doing_for(w[1])
+        let called = if fits.len() == 1 { said_words(d.doing_called(fits[0])) } else { [] }
+        let only = true
+        for k in 1..w.len() {
+            let known = said_listed(said_row("small"), w[k])
+            for y in called { if doing_near(w[k], y) { known = true } }
+            if !known { only = false }
+        }
+        if fits.len() == 1 && only && !called.contains(w[1]) {
+            if said_listed(said_row("doing.i"), w[0]) { return d.doing_did(fits[0], "") }
+            if d.doing_person(fits[0], w[0]) != "" { return d.doing_did(fits[0], said_written(line, w[0], false)) }
+        }
+    }
+    false
+}

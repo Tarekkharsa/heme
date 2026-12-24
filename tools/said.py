@@ -830,6 +830,53 @@ def words(folded):
         else: out.append(w.replace("'", ""))
     return out
 
+# The family (core/family.blood, core/mayi_desk.blood, core/doing.blood, docs/FAMILY.md). The `kids.pic.` rows are the
+# words a step's picture is found by: a whole step, two words of it or one.
+FAMILY = [
+    ("kids.at", "at|by", "الساعة|في|عند", "um|bis", "à|vers", "a|las|la"),
+    ("kids.pic.brush", "teeth|brush teeth|toothbrush|brush", "أسنان|الأسنان|فرشاة|تنظيف الأسنان", "zähne|zähne putzen|zähneputzen|zahnbürste", "dents|brosse|brosse à dents", "dientes|cepillo|cepillarse"),
+    ("kids.pic.shirt", "clothes|get dressed|dressed|dress|shirt|pyjamas|pajamas|pjs|uniform", "ملابس|الملابس|بيجامة|البيجامة|قميص|لبس", "anziehen|kleidung|schlafanzug|pyjama|hemd|umziehen", "habits|habiller|vêtements|pyjama", "ropa|vestirse|pijama|camisa"),
+    ("kids.pic.shoe", "shoes|shoe|boots", "أحذية|الحذاء|حذاء", "schuhe|schuh|stiefel", "chaussures|chaussure|bottes", "zapatos|zapato|botas"),
+    ("kids.pic.bag", "bag|schoolbag|school bag|backpack", "حقيبة|الحقيبة|شنطة", "tasche|schultasche|ranzen|rucksack", "sac|cartable", "mochila|bolsa"),
+    ("kids.pic.bed", "bed|sleep|go to bed|make bed|nap", "سرير|السرير|النوم|نوم", "bett|schlafen|ins bett", "lit|dormir|au lit", "cama|a la cama|acostarse"),
+    ("kids.pic.moon", "light off|lights off|light out|lights out|good night|goodnight|night", "إطفاء النور|النور|تصبح على خير", "licht aus|gute nacht|nacht", "lumière éteinte|éteindre|bonne nuit|lumière", "luz apagada|apagar la luz|buenas noches|luz"),
+    ("kids.pic.book", "story|book|read|reading|homework", "قصة|القصة|كتاب|قراءة|واجب|الواجب", "geschichte|buch|lesen|vorlesen|hausaufgaben", "histoire|livre|lire|lecture|devoirs", "cuento|libro|leer|lectura|deberes|tarea"),
+    ("kids.pic.plate", "breakfast|dinner|lunch|supper|eat|snack", "فطور|الفطور|عشاء|العشاء|غداء|أكل", "frühstück|abendessen|mittagessen|essen", "petit déjeuner|dîner|déjeuner|manger|goûter", "desayuno|cena|comida|almuerzo|comer|merienda"),
+    ("kids.pic.glass", "drink|water|milk", "ماء|شرب|حليب", "trinken|wasser|milch", "boire|eau|lait", "beber|agua|leche"),
+    ("kids.pic.drop", "bath|shower|wash|wash hands|wash face|toilet|potty", "حمام|الحمام|استحمام|غسل|غسل اليدين", "baden|duschen|waschen|hände waschen|toilette|dusche", "bain|douche|laver|toilettes|mains", "baño|ducha|lavarse|lavar|manos"),
+    ("kids.pic.basket", "tidy|tidy up|toys|clean up|laundry", "ترتيب|الألعاب|ألعاب", "aufräumen|spielzeug|wäsche", "ranger|jouets|linge", "recoger|ordenar|juguetes"),
+    ("kids.pic.note", "music|practice|practise|piano|song|sing", "موسيقى|أغنية|بيانو|تمرين", "musik|üben|klavier|lied|singen", "musique|chanson|chanter", "música|canción|cantar|practicar"),
+    ("kids.pic.pill", "medicine|pill|tablet|vitamins|vitamin", "دواء|الدواء|حبة|فيتامين", "medizin|tablette|medikament|vitamine", "médicament|comprimé|vitamines", "medicina|pastilla|vitaminas"),
+    ("kids.pic.ball", "play|sport|football|outside|ball", "لعب|رياضة|كرة", "spielen|fußball|draußen", "jouer|foot|dehors|ballon", "jugar|deporte|fútbol|fuera|pelota"),
+    ("kids.pic.sun", "wake up|get up|wake", "استيقاظ|الاستيقاظ", "aufstehen|aufwachen", "se lever|réveil|lever", "levantarse|despertar|despertarse"),
+    ("kids.pic.heart", "hug|cuddle|kiss|prayer|pray", "حضن|قبلة|دعاء|صلاة", "kuscheln|umarmung|kuss|gebet", "câlin|bisou|prière", "abrazo|beso|oración"),
+    ("kids.ring", "* rings at *|* ring at *|ring * at *", "* يرن الساعة *|* يرن في *", "* klingelt um *", "* sonne à *", "* suena a las *|* suena a la *|* suena a *"),
+    ("kids.quiet", "* does not ring|* doesn't ring|* rings no more|stop ringing *", "* لا يرن", "* klingelt nicht|* klingelt nicht mehr", "* ne sonne pas|* ne sonne plus", "* no suena|* ya no suena"),
+    ("kids.read", "read it|read it to me|read to me|read it aloud|read aloud", "اقرأ لي|اقرأها|اقرأه", "lies vor|vorlesen|lies es vor|lies mir vor", "lis-moi|lis le moi|lis", "léemelo|léelo|lee"),
+    ("kids.later", "later|not yet|not now", "لاحقاً|ليس الآن|بعدين", "später|noch nicht|jetzt nicht", "plus tard|pas encore|pas maintenant", "luego|más tarde|todavía no|ahora no"),
+    ("mayi.offer", "* may ask me|* can ask me|let * ask me", "يمكن ل* أن يسألني|يمكن ل* أن تسألني|دع * يسألني|دع * تسألني|اسمح ل* أن يسألني|اسمح ل* أن تسألني", "* darf mich fragen|* kann mich fragen|lass * mich fragen", "* peut me demander|laisse * me demander", "* puede preguntarme|* me puede preguntar|deja que * me pregunte"),
+    ("mayi.ask.who", "ask * whether i may *|ask * if i may *|ask * whether i can *|ask * if i can *", "اسأل * هل يمكنني *|اسأل * إن كان يمكنني *|اسأل * هل أستطيع *", "frag * ob ich * darf|frage * ob ich * darf|frag * ob ich * kann", "demande à * si je peux *", "pregunta a * si puedo *|pregúntale a * si puedo *"),
+    ("mayi.ask", "may i *|am i allowed to *", "هل يمكنني *|هل أستطيع *|ممكن *", "darf ich *", "est-ce que je peux *|puis-je *", "puedo *|me dejas *"),
+    ("mayi.yes", "yes|ok|okay|sure|yes you may|you may", "نعم|أجل|موافق|طيب", "ja|ok|okay|ja du darfst|du darfst|in ordnung", "oui|d'accord|ok|oui tu peux|tu peux", "sí|vale|ok|sí puedes|puedes|de acuerdo"),
+    ("mayi.no", "no|not now|not today|no not now", "لا|ليس الآن|ليس اليوم", "nein|jetzt nicht|heute nicht|nein jetzt nicht", "non|pas maintenant|pas aujourd'hui", "no|ahora no|hoy no"),
+    ("mayi.talk", "let's talk|lets talk|let's talk about it|lets talk about it|come and talk to me", "لنتحدث|لنتحدث عن ذلك|تعال نتحدث", "lass uns reden|lass uns darüber reden|wir reden|komm zu mir", "parlons-en|on en parle|viens me voir", "hablemos|hablemos de eso|lo hablamos|ven a verme"),
+    ("mayi.tell", "tell|say|answer|to", "قل|أخبر|أجب", "sag|sage|antworte", "dis à|dis|réponds à|réponds", "dile a|dile|di a|di|responde a|responde"),
+    ("doing.turns", "* in turns with *|* by turns with *|take turns * with *|we take turns * with *|* taking turns with *", "* بالدور مع *|* بالتناوب مع *", "* abwechselnd mit *|* im wechsel mit *|* reihum mit *", "* à tour de rôle avec *|* chacun son tour avec *|* tour à tour avec *", "* por turnos con *|* turnándonos con *"),
+    ("doing.each", "* together with *", "* معاً مع *|* سوياً مع *|* مع بعض مع *", "* zusammen mit *|* gemeinsam mit *", "* ensemble avec *|* avec * ensemble", "* junto con *|* juntos con *|* juntas con *|* junto a *"),
+    ("doing.who", "whose turn is it|whose turn is it today|whose turn|who is next|who has it today", "دور من|دور من اليوم|من التالي|على من الدور", "wer ist dran|wer ist heute dran|wer ist an der reihe", "c'est à qui|c'est le tour de qui|à qui le tour|qui est le suivant", "a quién le toca|a quién le toca hoy|de quién es el turno"),
+    ("doing.who.what", "whose turn is it to *|whose turn is *|who has * today|who does * today|who is next for *|who * today", "دور من في *|من عليه * اليوم|من * اليوم", "wer ist mit * dran|wer ist dran mit *|wer ist heute mit * dran|wer * heute", "c'est à qui de *|à qui le tour de *|qui * aujourd'hui", "a quién le toca *|quién * hoy"),
+    ("doing.ill.me", "i am ill|i'm ill|i am sick|i'm sick|i am ill today|i'm ill today|i am sick today|i'm sick today|i am not well|i can't today|i cannot today", "أنا مريض|أنا مريضة|أنا مريض اليوم|أنا مريضة اليوم|لا أستطيع اليوم", "ich bin krank|ich bin heute krank|ich kann heute nicht", "je suis malade|je suis malade aujourd'hui|je ne peux pas aujourd'hui", "estoy enfermo|estoy enferma|estoy malo|estoy mala|hoy no puedo"),
+    ("doing.back.me", "i am back|i'm back|i am well again|i'm well again|i am better|i'm better", "عدت|رجعت|تعافيت|أنا بخير الآن", "ich bin wieder da|ich bin zurück|ich bin wieder gesund", "je suis de retour|je suis guéri|je suis guérie|je vais mieux", "he vuelto|estoy de vuelta|ya estoy bien|ya estoy mejor"),
+    ("doing.away.me", "i am away until *|i'm away until *|i am away till *|i'm away till *|i am not here until *|i am travelling until *|i am traveling until *", "أنا مسافر حتى *|أنا مسافرة حتى *|أنا غائب حتى *|أنا غائبة حتى *", "ich bin bis * weg|ich bin bis * nicht da|ich bin bis * verreist", "je suis absent jusqu'à *|je suis absente jusqu'à *|je ne suis pas là jusqu'à *", "estoy fuera hasta *|no estoy hasta *|estoy de viaje hasta *"),
+    ("doing.away", "* is away until *|* is away till *|* is not here until *|* is travelling until *|* is traveling until *", "* مسافر حتى *|* مسافرة حتى *|* غائب حتى *|* غائبة حتى *", "* ist bis * weg|* ist bis * nicht da|* ist bis * verreist", "* est absent jusqu'à *|* est absente jusqu'à *|* n'est pas là jusqu'à *", "* está fuera hasta *|* no está hasta *|* está de viaje hasta *"),
+    ("doing.ill", "* is ill|* is sick|* is ill today|* is sick today|* can't today|* cannot today|* is not well", "* مريض|* مريضة|* مريض اليوم|* مريضة اليوم|* لا يستطيع اليوم|* لا تستطيع اليوم", "* ist krank|* ist heute krank|* kann heute nicht", "* est malade|* est malade aujourd'hui|* ne peut pas aujourd'hui", "* está enfermo|* está enferma|* está malo|* está mala|* hoy no puede|* no puede hoy"),
+    ("doing.back", "* is back|* is well again|* is better|* is here again", "* عاد|* عادت|* رجع|* رجعت|* تعافى|* تعافت", "* ist wieder da|* ist zurück|* ist wieder gesund", "* est de retour|* est guéri|* est guérie|* va mieux", "* ha vuelto|* está de vuelta|* ya está bien|* está mejor"),
+    ("doing.did", "i did *|i have done *|we did *|* is done|* done", "فعلت *|أنجزت *|* تم", "ich habe * gemacht|ich habe * erledigt|* ist erledigt|* erledigt|* ist gemacht", "j'ai fait *|* est fait|* c'est fait", "hice *|he hecho *|* está hecho|* hecho"),
+    ("doing.i", "i|we", "أنا|نحن", "ich|wir", "je|nous|on", "yo|nosotros|nosotras"),
+    ("doing.did.who", "* did *|* has done *", "* فعل *|* فعلت *|* أنجز *|* أنجزت *", "* hat * gemacht|* hat * erledigt|* hat * getan", "* a fait *", "* hizo *|* ha hecho *"),
+]
+ROWS += FAMILY
+
 
 def table():
     lines = []

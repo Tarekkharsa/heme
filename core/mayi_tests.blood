@@ -1,0 +1,317 @@
+/// "May I?" between a parent and a child (mayi.blood, mayi_desk.blood), over the hub of share_tests.blood: Tom (a
+/// computer and a phone) is the parent, Anna (a tablet and a phone) the child. What is held to here: only Tom's
+/// devices can answer, an answer belongs to one exact question, a late yes does nothing, and Anna reads who sees.
+namespace heme
+
+priv fn mt_is(ok: bool, what: str) {
+    if !ok { let _ = dbg(what.clone()) }
+    assert ok
+}
+
+/// The "May I?" on a device, the only one there.
+priv fn mt_name(d: Desk) -> str {
+    let all = d.mayi_names()
+    if all.len() > 0 { all[0].clone() } else { "" }
+}
+
+/// What a device shows of it, as a screen reader reads it.
+priv fn Fam.mayi(mut t: Fam, i: u64) -> str {
+    let name = mt_name(t.all[i])
+    if name == "" { return "" }
+    t.all[i].card = .None
+    t.all[i].over = .None
+    t.all[i].mayi.mark = 0
+    t.all[i].put_on(name)
+    t.run(300)
+    pa_list(t.all[i])
+}
+
+/// Tom says that Anna may ask him, and she takes the link on her tablet.
+priv fn mt_begun() -> Fam {
+    let t = fam()
+    lt_names(mut t)
+    t.say(0, "Anna may ask me")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    t.all[0].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(4000)
+    t
+}
+
+/// The newest question on a device.
+priv fn mt_q(d: Desk) -> MayQ {
+    let name = mt_name(d)
+    let .Some(i) = d.shares.of(name) else { return MayQ { id: "", what: "", at: 0 } }
+    let (_, q, _, _) = d.mayi_state(i, name)
+    q
+}
+
+/// How many entries of a device's ledger are about its "May I?".
+priv fn mt_written(d: Desk) -> u64 {
+    let n: u64 = 0
+    for e in d.store.log { if e.path.ends_with("/${mt_name(d)}") { n += 1 } }
+    n
+}
+
+priv fn mt_how(d: Desk) -> str {
+    let name = mt_name(d)
+    let .Some(i) = d.shares.of(name) else { return "none" }
+    let (how, _, a, _) = d.mayi_state(i, name)
+    match how {
+        .Idle => "idle"
+        .Open => "open"
+        .Answered => "answered ${a.says}"
+        .Over => "over"
+    }
+}
+
+test "may i: a parent makes it with one sentence, the child asks with one tap, and sees the answer" {
+    let t = fam()
+    lt_names(mut t)
+    t.say(0, "Anna may ask me")
+    let card = screen_text(t.all[0])
+    mt_is(card.contains("Let Anna ask you?") && card.contains("Only your own devices can answer") && card.contains("Heme can't lock or unlock an"), card)
+    // Nothing is made before the yes, and a yes from afar is none.
+    assert mt_name(t.all[0]) == ""
+    t.all[0].remote = true
+    t.all[0].key('y', 0)
+    t.all[0].remote = false
+    t.run(1000)
+    assert mt_name(t.all[0]) == ""
+    t.say(0, "Anna may ask me")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    mt_is(link.contains("#share-") && mt_name(t.all[0]) != "", link)
+    t.all[0].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    // The child reads who sees what, before taking it.
+    let take = screen_text(t.all[2])
+    mt_is(take.contains("Ask Tom here?") && take.contains("Tom sees what you ask here, and nothing else on this") && take.contains("Only Tom's devices can answer"), take)
+    t.yes(2)
+    t.run(4000)
+    let idle = t.mayi(2)
+    mt_is(idle.contains("head Ask Tom") && idle.contains("button More time") && idle.contains("button A video") && idle.contains("button Visit a friend") && idle.contains("field Something else") && idle.contains("Tom sees what you ask here"), idle)
+    mt_is(t.mayi(0).contains("head Anna asks") && t.mayi(0).contains("Anna can ask you here.") && t.mayi(0).contains("Heme locks and unlocks nothing"), t.mayi(0))
+    // One tap asks. It is on both of her devices and both of his, with a quiet line on his.
+    t.press(2, "button A video")
+    mt_is(fm_said(t.all[2]).contains("Asked Tom: A video?"), fm_said(t.all[2]))
+    t.run(3000)
+    mt_is(t.mayi(3).contains("You asked Tom:") && t.mayi(3).contains("text A video?") && t.mayi(3).contains("button take it back"), t.mayi(3))
+    mt_is(fm_said(t.all[0]).contains("Anna asks: A video?") && t.all[0].mayi_rings().contains("letter-mayi") && t.all[0].mayi_rings().contains("Anna asks: A video?"), fm_said(t.all[0]))
+    let asked = t.mayi(1)
+    mt_is(asked.contains("text Anna asks:") && asked.contains("text A video?") && asked.contains("button yes") && asked.contains("button not now") && asked.contains("button let's talk"), asked)
+    // He answers on his phone with one press. She sees it on both of hers, and he sees that she saw.
+    t.press(1, "button yes")
+    mt_is(fm_said(t.all[1]).contains("Anna sees: yes (A video)."), fm_said(t.all[1]))
+    t.run(3000)
+    for i in [2u64, 3] { mt_is(t.mayi(i).contains("text Tom says: yes") && t.mayi(i).contains("button ask something else"), t.mayi(i)) }
+    t.run(3000)
+    mt_is(t.mayi(0).contains("You said: yes (") && t.mayi(0).contains("Anna has seen it.") && !t.mayi(0).contains("button yes"), t.mayi(0))
+    // The next question is her own words, and his answer a word at his device.
+    t.press(2, "button ask something else")
+    t.run(1000)
+    t.say(2, "ask Tom whether I may go to the park with Noor")
+    mt_is(fm_said(t.all[2]).contains("Asked Tom: Go to the park with Noor?"), fm_said(t.all[2]))
+    t.run(3000)
+    mt_is(t.mayi(0).contains("text Anna asks: Go to the park with Noor?"), t.mayi(0))
+    t.say(0, "tell Anna not now")
+    mt_is(fm_said(t.all[0]).contains("Anna sees: not now"), fm_said(t.all[0]))
+    t.run(3000)
+    mt_is(t.mayi(2).contains("text Tom says: not now"), t.mayi(2))
+    // "May I" without a name could be meant for Heme: one question back, and one press sends it.
+    t.press(2, "button ask something else")
+    t.run(1000)
+    t.say(2, "May I watch one more episode?")
+    mt_is(fm_said(t.all[2]).contains("Ask Tom: “watch one more episode”?") && mt_how(t.all[2]) == "idle", "${fm_said(t.all[2])} ${mt_how(t.all[2])}")
+    t.press(2, "button ask Tom")
+    t.run(3000)
+    mt_is(t.mayi(0).contains("text Anna asks: Watch one more episode?"), t.mayi(0))
+    t.say(0, "let's talk")
+    t.run(3000)
+    mt_is(t.mayi(2).contains("text Tom says: let's talk about it"), t.mayi(2))
+    // Two minutes in which nothing happens: nothing about it is written on either side.
+    t.run(5000)
+    let (a, b) = (mt_written(t.all[0]), mt_written(t.all[2]))
+    t.run(120_000)
+    mt_is(mt_written(t.all[0]) == a && mt_written(t.all[2]) == b, "${mt_written(t.all[0]) - a} ${mt_written(t.all[2]) - b}")
+}
+
+test "may i: a child's device can't give itself a yes" {
+    let t = mt_begun()
+    let name = mt_name(t.all[2])
+    t.press(2, "button More time")
+    t.run(3000)
+    let q = mt_q(t.all[2])
+    mt_is(q.id != "" && mt_how(t.all[0]) == "open", mt_how(t.all[0]))
+    // The key for answers is on his devices only: not on hers, not in the room, not in what a model is told.
+    for i in [0u64, 1] { mt_is(file_at(t.all[i].store.files, "asks/${mt_name(t.all[i])}") is .Some(_), "key $i") }
+    let secret = if file_at(t.all[0].store.files, "asks/${mt_name(t.all[0])}") is .Some(f) { f.text.clone() } else { "" }
+    assert secret.len() == 64
+    for i in [2u64, 3] {
+        for f in t.all[i].store.files { mt_is(!f.path.starts_with("asks/") && !f.text.contains(secret), f.path) }
+    }
+    for f in files_for(t.all[0].store.files, "") { mt_is(!f.path.starts_with("asks/") && !f.text.contains(secret) && f.path != "state/${mt_name(t.all[0])}", f.path) }
+    // Her kernel doesn't answer: not by the event, not by a word, not by the button's own message.
+    mt_is(!t.all[2].mayi_reply(name, "yes"), "reply")
+    t.say(2, "yes")
+    t.say(2, "tell Tom yes")
+    mt_is(t.all[2].mayi_told(name, "ask reply yes", true), "told")
+    t.run(3000)
+    mt_is(mt_how(t.all[2]) == "open" && mt_how(t.all[0]) == "open", "${mt_how(t.all[2])} ${mt_how(t.all[0])}")
+    // A device that writes an answer into the room by itself: without his key it is no answer anywhere. One with
+    // no signature, one signed with a key of her own, and his true yes to another question put under this one.
+    let own: [u8; 32] = [7u8; 32]
+    let other = MayQ { id: "abcdefabcdef", what: q.what.clone(), at: q.at }
+    let share = t.all[2].shares.all[t.all[2].shares.of(name) ?? 0].id.clone()
+    let tom = [0u8; 32]
+    let raw = std.enc.hex_decode_vec(secret) ?? []
+    for k in 0u64..32 { tom[k] = raw[k] }
+    let true_other = mayi_sign(tom, share, other, "yes", q.at + 5)
+    for a in [MayA { id: q.id.clone(), says: "yes", at: q.at + 5, sig: std.text.repeat("0", 128) }, mayi_sign(own, share, q, "yes", q.at + 5), MayA { id: q.id.clone(), says: "yes", at: true_other.at, sig: true_other.sig.clone() }] {
+        mt_is(t.all[2].care_give(name, "answer", [mayi_a_value(a)]), "write")
+        t.run(3000)
+        mt_is(mt_how(t.all[2]) == "open" && mt_how(t.all[3]) == "open" && mt_how(t.all[0]) == "open", "${mt_how(t.all[2])} ${mt_how(t.all[0])}")
+        mt_is(!t.mayi(2).contains("says: yes") && !t.mayi(0).contains("You said"), t.mayi(2))
+    }
+    // His yes to "more time" put under other words, or under the same words asked again later, is none either.
+    t.press(0, "button yes")
+    t.run(3000)
+    mt_is(mt_how(t.all[2]) == "answered yes", mt_how(t.all[2]))
+    let st = mayi_read(fm_state(t.all[2], name))
+    let yes = st.answers[st.answers.len() - 1].clone()
+    let key = mayi_key_of(fm_source(t.all[2], name)) ?? [0u8; 32]
+    assert mayi_true(key, share, q, yes)
+    mt_is(!mayi_true(key, share, MayQ { id: q.id.clone(), what: "A new phone", at: q.at }, yes), "other words")
+    mt_is(!mayi_true(key, share, MayQ { id: q.id.clone(), what: q.what.clone(), at: q.at + 86_400 }, yes), "asked again")
+    mt_is(!mayi_true(key, "other-thing", q, yes), "other thing")
+    mt_is(!mayi_true(key, share, q, MayA { id: yes.id.clone(), says: "yes", at: yes.at + 1, sig: yes.sig.clone() }), "other moment")
+    // Her device writes the widget anew with a key of its own: his side doesn't take it, and still shows his own answer.
+    let mine = fm_source(t.all[0], mt_name(t.all[0]))
+    t.rewrite(2, name, mayi_source("", hex(std.crypto.ed25519_public(own), 32)))
+    t.run(4000)
+    mt_is(fm_source(t.all[0], mt_name(t.all[0])) == mine && mt_how(t.all[0]) == "answered yes", mt_how(t.all[0]))
+}
+
+test "may i: a late yes to an old question does nothing, and says so" {
+    let t = mt_begun()
+    t.press(2, "button More time")
+    t.run(3000)
+    // Two hours and a minute later it is no longer open on either side, and there is nothing to press.
+    t.jump(121 * 60_000)
+    mt_is(mt_how(t.all[0]) == "over" && mt_how(t.all[2]) == "over", "${mt_how(t.all[0])} ${mt_how(t.all[2])}")
+    let late = t.mayi(0)
+    mt_is(late.contains("no longer open") && !late.contains("button yes"), late)
+    mt_is(t.mayi(2).contains("No answer came in time") && t.mayi(2).contains("button ask something else"), t.mayi(2))
+    let before = fm_state(t.all[0], mt_name(t.all[0]))
+    t.say(0, "tell Anna yes")
+    mt_is(fm_said(t.all[0]).contains("no longer open, so nothing was sent") && t.all[0].card is .None, fm_said(t.all[0]))
+    mt_is(t.all[0].mayi_told(mt_name(t.all[0]), "ask reply yes", true) && fm_said(t.all[0]).contains("no longer open, so nothing was sent"), fm_said(t.all[0]))
+    t.run(3000)
+    mt_is(fm_state(t.all[0], mt_name(t.all[0])) == before && mt_how(t.all[2]) == "over", mt_how(t.all[2]))
+    // A yes given in time that reaches her device after the time shows nothing there, and his side says that.
+    t.press(2, "button ask something else")
+    t.run(1000)
+    t.press(2, "button A video")
+    t.run(3000)
+    for i in [2u64, 3] { t.cut(i, true) }
+    t.press(0, "button yes")
+    t.jump(125 * 60_000)
+    for i in [2u64, 3] { t.cut(i, false) }
+    t.run(8000)
+    mt_is(mt_how(t.all[2]) == "over" && !t.mayi(2).contains("says: yes"), "${mt_how(t.all[2])} ${t.mayi(2)}")
+    mt_is(t.mayi(0).contains("didn't reach Anna's device in time"), t.mayi(0))
+    // A yes to the question before is nothing for the one after it.
+    let key: [u8; 32] = [9u8; 32]
+    let a = MayQ { id: "aaaaaaaaaaaa", what: "=time", at: 1000 }
+    let b = MayQ { id: "bbbbbbbbbbbb", what: "=video", at: 1100 }
+    let yes = mayi_sign(key, "s", a, "yes", 1050)
+    let (how, q, _) = mayi_now(MayState { asks: [a.clone(), b.clone()], got: [], answers: [yes.clone()] }, std.crypto.ed25519_public(key), "s", 1200, true)
+    mt_is(how is .Open && q.id == b.id, "newer")
+    let (one, _, got) = mayi_now(MayState { asks: [a.clone()], got: [], answers: [yes] }, std.crypto.ed25519_public(key), "s", 1200, true)
+    mt_is(one is .Answered && got.says == "yes", "own")
+}
+
+test "may i: what comes from outside is checked, and the thing shows only what was agreed" {
+    let t = mt_begun()
+    let name = mt_name(t.all[2])
+    // Damaged and oversized states are read as nothing, never guessed at.
+    for bad in ["", "{", "[1, 2]", "{\"asks\": 4}", "{\"asks\": [{\"id\": \"x\", \"what\": \"a\", \"at\": 1}]}", "{\"asks\": [{\"id\": \"abcdefabcdef\", \"what\": \"a\", \"at\": 99999999999}]}", "{\"answers\": [{\"id\": \"abcdefabcdef\", \"says\": \"maybe\", \"at\": 5, \"sig\": \"00\"}]}"] {
+        let st = mayi_read(bad)
+        mt_is(st.asks.len() == 0 && st.answers.len() == 0, bad)
+    }
+    // A question is kept short and on one line, whatever was typed.
+    mt_is(t.all[2].mayi_ask(name, "a tablet of my own\nyes = always ${std.text.repeat("x", 300)}"), "ask")
+    t.run(3000)
+    let q = mt_q(t.all[0])
+    mt_is(q.what.len() <= 80 && !q.what.contains("\n") && !q.what.contains("="), q.what)
+    // Only the newest few are kept: what was asked last week isn't there to be read.
+    for k in 0u64..7 {
+        let _ = t.all[2].mayi_ask(name, "question $k")
+        t.run(600)
+    }
+    t.run(3000)
+    let st = mayi_read(fm_state(t.all[0], mt_name(t.all[0])))
+    mt_is(st.asks.len() <= MAYI_KEEP && !fm_state(t.all[0], mt_name(t.all[0])).contains("question 1"), "${st.asks.len()}")
+    // It is told to no model on either side, and neither side can make it into something else.
+    for i in [0u64, 2] {
+        for f in files_for(t.all[i].store.files, "") { mt_is(!f.text.contains("question 6") && !f.path.ends_with("/${mt_name(t.all[i])}"), f.path) }
+        mt_is(!t.all[i].told_things().contains(mt_name(t.all[i])), "told $i")
+    }
+    let mine = fm_source(t.all[0], mt_name(t.all[0]))
+    t.say(2, "change Ask Tom show what Tom is doing")
+    t.run(2000)
+    mt_is(fm_source(t.all[2], name).contains("let kind = \"heme ask 1\"") && fm_source(t.all[0], mt_name(t.all[0])) == mine, fm_said(t.all[2]))
+    // She takes it away whenever she likes, and he sees that it ended, nothing more.
+    t.press(2, "button take it back")
+    t.run(2000)
+    mt_is(mt_how(t.all[0]) != "open" || mt_q(t.all[0]).what != "Question 6", mt_how(t.all[0]))
+}
+
+test "may i: in every language, on a watch, and sentences that stay somebody else's" {
+    for (tongue, word) in [("ar", "يرى"), ("de", "sieht"), ("fr", "voit"), ("es", "ve")] {
+        let d = ft_desk("=x", 110, 34, 0, 9)
+        d.settle_put("system/language", tongue)
+        d.settle_read()
+        mt_is(d.word("mayi.sees").contains(word), tongue)
+        for k in ["mayi.title.none", "mayi.title.mine", "mayi.title.theirs", "mayi.what.time", "mayi.what.video", "mayi.what.friend", "mayi.other", "mayi.ask.whom", "mayi.asked", "mayi.waiting", "mayi.says.yes", "mayi.says.no", "mayi.says.talk", "mayi.over.child", "mayi.idle", "mayi.only", "mayi.asks", "mayi.said.yes", "mayi.said.no", "mayi.said.talk", "mayi.seen", "mayi.unseen", "mayi.missed", "mayi.over.parent", "mayi.note.asks", "mayi.sent", "mayi.late", "mayi.nothing.open", "mayi.no.key", "mayi.answered.yes", "mayi.answered.no", "mayi.answered.talk", "mayi.card.title", "mayi.card.how", "mayi.card.only", "mayi.card.sees", "mayi.card.honest", "mayi.card.tiny", "mayi.take.title", "mayi.take.how", "mayi.take.only", "mayi.confirm", "mayi.confirm.yes", "mayi.confirm.line"] { mt_is(d.word(k) != k && d.word(k) != "", "$tongue $k") }
+        for l in ["yes", "not now", "let's talk", "take it back", "ask something else", "make it", "don't", "take it"] { mt_is(d.label(l) != l, "$tongue $l") }
+    }
+    // The sentences, as each language says them.
+    for (line, key, parts) in [("Lina may ask me", "mayi.offer", "lina"), ("Lina darf mich fragen", "mayi.offer", "lina"), ("Lina peut me demander", "mayi.offer", "lina"), ("Lina puede preguntarme", "mayi.offer", "lina"), ("دع لينا تسألني", "mayi.offer", "لينا"),
+        ("ask Mum whether I may watch a video", "mayi.ask.who", "mum|watch a video"), ("frag Mama ob ich ein Video schauen darf", "mayi.ask.who", "mama|ein video schauen"), ("demande à maman si je peux regarder une vidéo", "mayi.ask.who", "maman|regarder une video"),
+        ("pregunta a mamá si puedo ver un vídeo", "mayi.ask.who", "mama|ver un video"), ("اسأل ماما هل يمكنني مشاهدة فيديو", "mayi.ask.who", "ماما|مشاهده فيديو"), ("darf ich zu Noor gehen", "mayi.ask", "zu noor gehen"), ("est-ce que je peux aller chez Noor", "mayi.ask", "aller chez noor"), ("puedo ir a casa de Noor", "mayi.ask", "ir a casa de noor")] {
+        let fits = said_fits(said_heard(line), key)
+        mt_is(fits.len() > 0 && std.text.join(fits[0], "|") == parts, "$line: ${if fits.len() > 0 { std.text.join(fits[0], "|") } else { "-" }}")
+    }
+    for (line, key) in [("ja", "mayi.yes"), ("oui", "mayi.yes"), ("sí", "mayi.yes"), ("نعم", "mayi.yes"), ("jetzt nicht", "mayi.no"), ("pas maintenant", "mayi.no"), ("ahora no", "mayi.no"), ("ليس الآن", "mayi.no"), ("lass uns reden", "mayi.talk"), ("parlons-en", "mayi.talk"), ("hablemos", "mayi.talk"), ("لنتحدث", "mayi.talk")] { mt_is(said_is(said_words(line), key), line) }
+    // His phone is a watch: the question and its three answers. Her tablet is a small screen.
+    let t = mt_begun()
+    t.all[1].resize(24, 12)
+    t.all[2].resize(30, 16)
+    t.run(2000)
+    mt_is(t.mayi(2).contains("button A video"), t.mayi(2))
+    t.press(2, "button A video")
+    t.run(3000)
+    let small = t.mayi(1)
+    mt_is(small.contains("A video?") && small.contains("button yes") && small.contains("button not now"), small)
+    t.press(1, "button not now")
+    t.run(3000)
+    mt_is(t.mayi(2).contains("Tom says: not now"), t.mayi(2))
+    // Somebody Heme has no name for is asked once, so that the child reads whom they ask.
+    let n = cal_desk(100, 40)
+    n.seed = t.all[4].seed.clone()
+    n.hub = FM_HUB.clone()
+    n.submit("Lina may ask me")
+    mt_is(cal_answer(n).contains("What is your name?") && n.card is .None, cal_answer(n))
+    n.submit("Mum")
+    let _ = n.tick(n.now + 300)
+    mt_is(n.card is .Some(_) && screen_text(n).contains("Let Lina ask you?") && n.settle.comfort.name == "Mum", screen_text(n))
+    // Without a "May I?" on the device, and without an open question, these are nobody's here.
+    let d = cal_desk(100, 40)
+    for line in ["may I ask you something", "yes", "no", "not now", "let's talk", "ask Tom whether I may see his tablets", "tell Anna yes", "can I have a timer for 5 minutes"] { mt_is(!d.mayi_hears(line) && !d.mayi_answer(line), line) }
+    for line in ["yes", "tell Anna yes", "ok"] { mt_is(!t.all[0].mayi_answer(line), line) }
+}

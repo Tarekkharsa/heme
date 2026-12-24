@@ -188,7 +188,7 @@ Values: numbers (decimal, exact to six places, no floats, so every machine agree
 Functions: `round floor ceil abs min max sum len upper lower trim join(list, sep) split(text, sep) slice(x, from, to) contains(x, y)
 range(n) sort(list) number(text) text(x) fixed(x, places) pad(x, width) clock(format, hours) random(n) file(path)` (needs read)
 `date(day)` (`(year, month, day, weekday)` of a day since 1970) `days(year, month, day)` (the other way round) `sin cos tan(degrees)` `asin acos(x)` `atan(y, x)` (degrees, in whole millionths: prayer times are worked out with them)
-`now` (seconds since 1970, UTC), `today` (`(year, month, day, weekday, hour, minute, second)`, local), `device`, `wide` (true when the glass has room for a week side by side, false on a phone or a watch).
+`now` (seconds since 1970, UTC), `today` (`(year, month, day, weekday, hour, minute, second)`, local), `device`, `wide` (true when the glass has room for a week side by side, false on a phone or a watch), `me` (what this person asked to be called, or ""; only a widget that needs nothing knows it).
 `clock` fills `HH H12 MM SS AM DDDD DDD D MMMM MMM YYYY MO`; without `hours` it is local time, with it UTC plus that many hours.
 
 Limits: source 16 KB, state 64 KB, 20,000 steps per event or picture, lists 2,000 long. Passing one stops that event with
@@ -1140,6 +1140,16 @@ starts it, with a press at their own device; the other can ask. The state holds 
 device last wrote, and nothing else; it is written on a change, a new day, or once for a time still unticked an hour after it, never for being there.
 The kernel draws the view itself for whoever looks: ticked at, not ticked yet as of, or no news since, never "not taken". Stopping writes nothing to
 the room. The care state is in no model's files and not in the card's sealed copy.
+
+## A family
+
+Three things on shared things as they are (`docs/FAMILY.md`). A child's routine is the widget `kids-routine`, made by one sentence of a parent
+("Lina's evening: pyjamas, teeth, story, light off at 8"): one step at a time with a picture, one tap for done, nothing counted and nothing kept of the
+days before; while it is shared its head says on each side who else sees it. "May I?" is a shared thing of the kind `heme ask 1` (`core/mayi*.blood`):
+whoever answers holds an Ed25519 key in a file of their own circle (`asks/NAME`), and an answer is shown only when it is signed over the newest
+question's id, moment and exact words, within two hours. A yes is the parent's word: Heme locks nothing. What people do together is the widget
+`together` (`core/doing.blood`): who did it today and who said so, in turns or each for themselves, shifting when somebody is ill or away, with no
+count for any one person. A child's routine, a "May I?" and the answer key are in no model's files (`family_private`).
 
 ## Meaning
 
