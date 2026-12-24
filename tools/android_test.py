@@ -234,6 +234,9 @@ def alone():
     sh(f"am start -W -a android.intent.action.VIEW -d {q(link)}"); time.sleep(1); shot("phone-invitation")
     check("an invitation asks first", tap_text("not now")); time.sleep(1); b = shot(); check("and no means no", differ(a, b) < 0.02, differ(a, b))
     sh(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {q('Come in: http://10.0.2.2:%d/#%s :)' % (hub.port, code))} -n {MAIN}"); check("shared text can hold one too", tap_text("join")); time.sleep(0.5)
+    # This phone holds notes, so Heme asks once more before they are shared.
+    start("--ez words true"); screen = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
+    check("and Heme asks before the notes here are shared", until(lambda: "join this circle?" in screen(), 8), screen()[:600]); time.sleep(1); key("KEYCODE_Y")
     check("and the kernel dials that hub and greets the room", until(lambda: hub.met > met and hub.frames, 15) and hub.frames[0][:5] == b"HEME1" and len(hub.frames[0]) == 37, hub.frames[:1])
     n = hub.met; key("KEYCODE_HOME"); f = hub.frames; until(lambda: f and f[-1] is None, 8); start(); check("after hiding, it links again", until(lambda: hub.met > n and hub.frames, 15))
     n = hub.met; run("crash"); check("after a crash too", until(lambda: hub.met > n and hub.frames, 15) and state()["running"] == "true")
@@ -543,7 +546,7 @@ def speech():
             def again(): fetch(6); adb("logcat", "-b", "main", "-c"); hold(); return until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing)", log()), 20)
             check("and hears a little later", until(again, 150), log())
         if "failed" in log(): print("     it said:", " ".join(words().split())[-400:], "\n    ", " | ".join(re.findall(r"speech: .*", log())))
-        if real: check("what was said makes the list", shows("It is kept", 20) and shows("○ Milk"), words()); shot("speech-list")
+        if real: check("what was said makes the list", shows(r"It is[\s│]+kept", 20) and shows("○ Milk"), words()); shot("speech-list")
         else: check("a tone is no wish", shows("heard nothing", 20), words())
         check("no recording is kept", not re.search(r"\.(wav|pcm|3gp|amr)\b", sh(f"run-as {APP} ls -R files", check=False).replace("speech.pcm", "")), sh(f"run-as {APP} ls -R files", check=False))
     # Without Android's ears: no button, and the key says so.

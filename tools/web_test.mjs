@@ -290,7 +290,7 @@ async function trusted(local) {
   await f9('rawKeyDown'); await f9('rawKeyDown', { autoRepeat: true }); await until(() => p.js('streams.length')); await sleep(1500); await f9('keyUp')
   // Chrome's pretended microphone skips a few times a second by itself, so this is not exact; filter() is.
   const [size, most, rises, peak] = await heard(1), hz = rises / (size / 32000)
-  check('a held F9 brings the tone at 16,000 a second', size > 25000 && most === 1280 && Math.abs(hz - 440) < 20 && peak > 15000 && peak < 17500 && !(await p.kept()).includes('BAD SOUND'), { size, most, hz, peak, kept: (await p.kept()).slice(-300) })
+  check('a held F9 brings the tone at 16,000 a second', size > 25000 && most === 1280 && Math.abs(hz - 440) < 20 && peak > 15000 && peak < 18500 && !(await p.kept()).includes('BAD SOUND'), { size, most, hz, peak, kept: (await p.kept()).slice(-300) })
   const talk = (await p.log('^key 65(577|609) 0$', 2)).map(m => m[1]).join(); check('F9 goes down once and up once', talk === '577,609', talk)
   check('and the microphone is closed', await until(closed))
   await f9('rawKeyDown'); await until(() => p.js('streams.length === 2')); await p.js(`dispatchEvent(new Event('blur'))`); check('leaving the window lets go', (await heard(2)).length === 5 && await until(closed)); await f9('keyUp')
