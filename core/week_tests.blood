@@ -155,3 +155,63 @@ test "week: a card that asks for a permission is still answered only by hand" {
     let _ = wk_say(mut d, "done")
     assert d.over == .Card && d.card is .Some(_) && d.st_file("state/calls").contains("tablets")
 }
+
+test "week: a clear sentence tells its language, and a word that two languages share tells none" {
+    for (line, want) in [("bonjour", "fr"), ("Bonjour !", "fr"), ("quelle heure est-il", "fr"), ("mets le texte plus gros", "fr"), ("ajoute du pain à ma liste de courses", "fr"), ("Hallo", "de"), ("wie spät ist es", "de"), ("zeig mir das Wetter", "de"), ("hola", "es"), ("¿qué hora es?", ""), ("muéstrame el tiempo de hoy", "es"), ("recuérdame llamar a Ana mañana", "es"), ("ما الوقت الآن", "ar"), ("what time is it", "en"), ("show me the weather", "en"), ("a clock", ""), ("timer 10 min", ""), ("weather in Los Angeles", ""), ("Anna", ""), ("pizza", ""), ("die Uhr", ""), ("no", ""), ("ok", "")] {
+        if tongue_of(line) != want { assert "$line: ${tongue_of(line)}" == want }
+    }
+    for (line, want) in [("je parle français", "fr"), ("Je parle français.", "fr"), ("je ne parle que le français", "fr"), ("en français s'il vous plaît", ""), ("parlez-vous français", "fr"), ("ich spreche Deutsch", "de"), ("Sprechen Sie Deutsch?", "de"), ("hablo español", "es"), ("¿Hablas español?", "es"), ("أتكلم العربية", "ar"), ("هل تتكلم العربية", "ar"), ("I speak English", "en"), ("i speak french", "fr"), ("do you speak french", ""), ("do you speak english", "en"), ("speak to my sister", ""), ("i want french fries", "")] {
+        if tongue_asked(line) != want { assert "$line: ${tongue_asked(line)}" == want }
+    }
+}
+
+test "week: Heme follows the first clear sentence into its language, in all five, and says it outright forms too" {
+    // French, as the week went: a greeting, then a question that used to stay English.
+    let d = wk_desk(110, 36, "pc")
+    let hello = wk_say(mut d, "bonjour")
+    assert d.settle_tongue() == "fr" && wk_file(d, "system/language") == "fr" && !hello.contains("Hello")
+    assert wk_say(mut d, "la météo").starts_with("Où habitez-vous")
+    assert wk_screen(mut d).contains("Votre ville")
+    // "je parle français" used not to be understood at all.
+    for (line, tongue, now) in [("je parle français", "fr", "Maintenant en français"), ("Ich spreche Deutsch", "de", "Jetzt auf Deutsch"), ("hablo español", "es", "Ahora en español"), ("أتكلم العربية", "ar", "الآن بالعربية"), ("parlez-vous français ?", "fr", "Maintenant en français")] {
+        let p = wk_desk(110, 36, "pc")
+        let said = wk_say(mut p, line)
+        if p.settle_tongue() != tongue || !said.contains(now) { assert "$line: ${p.settle_tongue()} $said" == "" }
+        assert p.glass.draft is .None && p.glass.making is .None
+    }
+    // The other three by a sentence, and back to English by one, since Heme only followed.
+    for (hello, line, tongue) in [("Hallo", "wie spät ist es", "de"), ("hola", "¿qué hora es?", "es"), ("مرحبا", "كم الساعة", "ar")] {
+        let p = wk_desk(110, 36, "pc")
+        let _ = wk_say(mut p, hello)
+        let said = wk_say(mut p, line)
+        if p.settle_tongue() != tongue || !said.contains(":") { assert "$line: ${p.settle_tongue()} $said" == "" }
+        let _ = wk_say(mut p, "what is the time please")
+        assert p.settle_tongue() == "en"
+    }
+    // A town, a name or one word that could be anything changes nothing.
+    let q = wk_desk(110, 36, "pc")
+    let _ = wk_say(mut q, "a clock")
+    assert q.settle_tongue() == "en" && q.settle.moving.picked("tongue") == ""
+}
+
+test "week: a language that the person chose stays, and another one is offered once with one press" {
+    let d = wk_desk(110, 36, "pc")
+    let _ = wk_say(mut d, "in english")
+    assert d.settle.moving.picked("tongue") == "en"
+    let said = wk_say(mut d, "quelle heure est-il")
+    assert d.settle_tongue() == "en" && said.contains(":")
+    let _ = d.tick(d.now + 100)
+    assert d.glass.next_up.all.len() > 0 && d.glass.next_up.all[0].say == "Français"
+    assert wk_screen(mut d).contains("Français")
+    // Only once: the next French sentence is answered and nothing is offered.
+    let _ = wk_say(mut d, "bonjour")
+    let _ = d.tick(d.now + 100)
+    for n in d.glass.next_up.all { assert n.say != "Français" }
+    // One press, and Heme speaks it.
+    let p = wk_desk(110, 36, "pc")
+    let _ = wk_say(mut p, "in english")
+    let _ = wk_say(mut p, "quelle heure est-il")
+    let _ = p.tick(p.now + 100)
+    assert wk_press(mut p, "Français")
+    assert p.settle_tongue() == "fr"
+}
