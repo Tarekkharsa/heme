@@ -10,7 +10,7 @@ import { person } from '../../tools/person.mjs'
 import { readSaid } from './said.mjs'
 
 const here = import.meta.dirname
-const phone = { cols: 53, rows: 52, body: 'browser', powers: 2 | 2048 | 8192 | 16384 }
+export const phone = { cols: 53, rows: 52, body: 'browser', powers: 2 | 2048 | 8192 | 16384 }
 const weather = () => '{"current":{"temperature_2m":12,"weather_code":3},"daily":{"time":[],"temperature_2m_max":[],"temperature_2m_min":[],"weather_code":[]}}'
 
 // What a widget's kind means here. Kinds come from the line `widget KIND` of what Heme stored.
@@ -23,8 +23,8 @@ const KIND = {
   essay: 'write', writer: 'write', document: 'write', snake: 'game', game: 'game', world: 'world_clock', picker: 'dice', price: 'price_list', converter: 'convert', to: 'list_new', todo: 'list_new', medicine: 'remind', birthdays: 'event', mood: 'habit',
 }
 
-async function desk() {
-  const p = await person({ ...phone, web: weather })
+export async function desk(more = {}) {
+  const p = await person({ ...phone, web: weather, ...more })
   for (const s of ['a shopping list with milk', 'a clock', 'a timer for 10 minutes', 'football practice for Tom every tuesday at 5pm']) {
     p.say(s); p.wait(300)
     if (/not kept yet/.test(p.parts())) { p.say('keep'); p.wait(300) }
@@ -48,8 +48,9 @@ const text = b => new TextDecoder().decode(b)
 const counts = t => { const c = {}; for (const m of t.matchAll(/(widgets|state|glass|system|private)\/([\w\-]+?)(?=[^\w\-]|$)/g)) c[m[0]] = (c[m[0]] ?? 0) + 1; return c }
 
 /// What Heme did with one sentence.
-export async function outcome(base, sentence) {
-  const p = await person({ ...phone, web: weather, saved: base })
+/// `more` goes to the person: other powers, a helper for jobs.
+export async function outcome(base, sentence, more = {}) {
+  const p = await person({ ...phone, web: weather, saved: base, ...more })
   const before = counts(text(base)), had = heads(p)
   p.say(sentence); p.wait(500)
   const words = said(p), shown = heads(p), parts = p.parts()

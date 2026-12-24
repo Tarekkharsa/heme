@@ -7,6 +7,8 @@ const root = path.resolve(import.meta.dirname, '..')
 // HEME_WASM names another kernel, to compare two.
 const bytes = fs.readFileSync(process.env.HEME_WASM ?? `${root}/out/heme.wasm`)
 const utf8 = new TextEncoder(), plain = new TextDecoder()
+// Compiled once: many tests start hundreds of people.
+let compiled = null
 
 const crcs = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0 })
 const crc = b => { let c = ~0; for (const x of b) c = crcs[(c ^ x) & 255] ^ (c >>> 8); return ~c >>> 0 }
@@ -23,7 +25,7 @@ export function png(px, w, h) {
 /// web (address -> text, or nothing for a net that fails), model (question -> answer), saved (what `save` gave, to start again from it).
 export async function person(o = {}) {
   const { cols = 100, rows = 34, body = 'pc', powers = 0, zone = 0, round = false, wall = 1_797_750_000_000 } = o
-  const { instance } = await WebAssembly.instantiate(bytes, {})
+  const instance = await WebAssembly.instantiate(compiled ??= await WebAssembly.compile(bytes), {})
   const e = instance.exports; e.__wasm_call_ctors?.()
   const give = b => { const p = e.blood_alloc(Math.max(16, b.length), 16) >>> 0; new Uint8Array(e.memory.buffer).set(b, p); return p }
   const name = utf8.encode(body)
@@ -33,7 +35,8 @@ export async function person(o = {}) {
   e.heme_load(h, give(saved), saved.length, 0); e.heme_zone(h, zone + 1440)
   if (round) e.heme_shape(h, 1)
   const cap = 1 << 20, buf = e.blood_alloc(cap, 16) >>> 0
-  const out = f => { const n = f(h, buf, cap); return plain.decode(new Uint8Array(e.memory.buffer, buf, n)) }
+  const outBytes = f => { const n = f(h, buf, cap); return Uint8Array.from(new Uint8Array(e.memory.buffer, buf, n)) }
+  const out = f => plain.decode(outBytes(f))
   let now = 1000
   const p = {
     e, h, cols, rows, asked: [], fetched: [], opened: [], sheets: [],
@@ -46,6 +49,11 @@ export async function person(o = {}) {
         if (r & 64) for (let q; (q = out(e.heme_net_out));) {
           const at = q.indexOf('\n'), id = +q.slice(0, at), url = q.slice(at + 1); p.fetched.push(url)
           const a = o.web?.(url), b = utf8.encode(a ?? 'no connection'); e.heme_net_in(h, id, a == null ? 0 : 200, give(b), b.length)
+        }
+        // A helper of the body, such as `meaning`: o.job(kind, bytes) gives [status, answer], or nothing for none.
+        if (r & 512 && o.job) for (let q; (q = outBytes(e.heme_job_out)).length;) {
+          const nl = q.indexOf(10), [id, kind] = plain.decode(q.subarray(0, nl)).split(' '), a = kind === 'stop' ? null : o.job?.(kind, q.subarray(nl + 1)) ?? [0, 'no helper here']
+          if (a) { const b = typeof a[1] === 'string' ? utf8.encode(a[1]) : a[1]; e.heme_job_in(h, +id, a[0], give(b), b.length) }
         }
         // An address to open; "print:" means a sheet waits, which a body hands to its printing.
         if (r & 16384) { const at = out(e.heme_open); if (at === 'print:') p.sheets.push(out(e.heme_sheet)); else if (at) p.opened.push(at) }
