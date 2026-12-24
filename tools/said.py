@@ -161,6 +161,12 @@ ROWS = [
      "lösch * von *|lösche * von *|lösche * aus *|lösch * aus *|entferne * von *|entferne * aus *|nimm * von *|nimm * aus *|streich * von *|streiche * von *",
      "enlève * de *|retire * de *|supprime * de *|efface * de *|enlève * du *|retire * du *|supprime * du *|efface * du *|enlève * des *",
      "quita * de *|borra * de *|elimina * de *|saca * de *|quita * del *|borra * del *|elimina * del *|saca * del *"),
+    # Words to be kept as they are, on the notes that are there.
+    ("note.down", "write down that *|write down *|note down that *|note down *|jot down that *|jot down *|make a note that *|make a note of *|take a note that *|write this down *|note that *",
+     "اكتب أن *|اكتب ملاحظة *|سجل أن *|سجل ملاحظة *|دوّن أن *|دوّن *",
+     "schreib auf dass *|schreibe auf dass *|schreib dir auf dass *|schreib * auf|notiere dass *|notier dass *|notiere *|notier *|halte fest dass *",
+     "note que *|notez que *|écris que *|prends note que *|prends note de *",
+     "apunta que *|anota que *|anota *|apunta *|escribe que *|toma nota de que *"),
     # What stands on it, to be told: "what is on the shopping list".
     ("list.what", "what is on *|what's on *|whats on *|what is still on *|what's still on *|what is left on *|what's left on *|what do i have on *|what do we have on *|read * to me|read me *|read out *|read *|tell me what is on *|tell me what's on *",
      "ماذا في *|ما الموجود في *|ماذا يوجد في *|ما في *|وش في *|شو في *|ايش في *|اقرأ *|اقرأ لي *",
