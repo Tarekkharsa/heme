@@ -526,7 +526,7 @@ int ui_main(void) {
     if (dirty && !writer && !failed && (now - saved_at > 1000 || leaving)) { saved_at = now; dirty = false; failed = leaving ? !store() : !store_beside(); }
     if (failed) {
       static bool told; dirty = true; saved_at = now + 4000;
-      if (!told && keeping) { told = true; say("HEME ledger: can't be written: %s", strerror(errno)); TRY(kernel_note(&K, "Your files can't be written to the disk. Changes will be lost.")); }
+      if (!told && keeping) { told = true; say("HEME ledger: can't be written: %s", strerror(errno)); TRY(kernel_note(&K, "@keep.disk")); }
       if (leaving && store()) dirty = false; /* one more try */
     }
     if (sleep_now && !leaving) {

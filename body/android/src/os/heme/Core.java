@@ -516,7 +516,7 @@ final class Core implements Runnable {
         disk.execute(() -> {
             byte[] b = unsaved.getAndSet(null);
             if (b == null || write(b)) return;
-            post(() -> { if (!told && running) { told = true; tell(NOTE, 0, 0, 0, "The ledger can't be written. Changes will be lost.".getBytes(StandardCharsets.US_ASCII)); } });
+            post(() -> { if (!told && running) { told = true; tell(NOTE, 0, 0, 0, "@keep.disk".getBytes(StandardCharsets.US_ASCII)); } });
         });
     }
     /** A sealed ledger whose key is gone: it is kept aside, never deleted, and a new one begins. */

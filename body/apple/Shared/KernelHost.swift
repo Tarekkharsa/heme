@@ -102,7 +102,7 @@ final class KernelHost: NSObject {
         k.pointee.name = UnsafePointer(name)
         k.pointee.powers = setup.powers
         setup.ledger.failed = { [weak self] in self?.post { host in
-            if !host.told { host.told = true; host.note("The ledger can't be written right now. Changes may be lost.") }
+            if !host.told { host.told = true; host.note("@keep.disk") }
         } }
         sound.heard = { [weak self] pcm in self?.post { host in if host.listening { host.give(pcm) { kernel_hear(host.k, $0, $1) }; host.stir() } } }
         sound.trouble = { [weak self] why in self?.post { $0.note(why); $0.stir() } }

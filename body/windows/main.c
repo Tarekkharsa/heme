@@ -221,7 +221,7 @@ void beat(void) {
   uint32_t mine = age;
   if (want & DREW) { drew_at = now; window_paint(); reader_drew(); }
 #define STILL (mine == age)
-  if (STILL && want & WANT_SAVE) { static bool told; if (ok(kernel_save(&K)) && !store() && !told) { told = true; ok(kernel_note(&K, "The ledger file can't be written. Changes will be lost.")); } }
+  if (STILL && want & WANT_SAVE) { static bool told; if (ok(kernel_save(&K)) && !store() && !told) { told = true; ok(kernel_note(&K, "@keep.disk")); } }
   if (STILL && want & WANT_MODEL) { if (ok(kernel_outbox(&K, &len)) && len && model_command) model_start(len); }
   if (dial_due || (STILL && want & WANT_DIAL)) { dial_due = false; link_dial(now); }
   if (STILL && want & WANT_LINK) link_send();
