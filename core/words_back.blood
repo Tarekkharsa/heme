@@ -1,0 +1,92 @@
+/// What a reminder or an appointment is called is read out of a sentence that was put into English to be understood:
+/// "rappelle-moi de préparer le goûter des enfants" leaves "Préparer goûter enfants", and "Kinder vom Fußball abholen"
+/// has a "from" in it. Here the person's own words come back, from the sentence as they wrote it.
+namespace heme
+
+/// The most small words that may stand between two that were kept.
+const BACK_SMALL: u64 = 3
+/// What the small words of the other languages became in English. One of these that nobody wrote is left out.
+const BACK_ENGLISH: str = "in on at for from to the of a an with my and by"
+
+/// Whether a word of the sentence is the one that was kept, also with its short article: "l'eau" for "eau".
+fn back_same(raw: str, word: str) -> bool {
+    let a = tongue_fold(raw)
+    let b = tongue_fold(word)
+    if a == b { return true }
+    let cut = a.find("'") ?? a.len()
+    cut + 1 < a.len() && a[cut + 1..a.len()] == b
+}
+
+fn back_small(raw: str) -> bool {
+    let x = tongue_fold(raw)
+    if x.byte(0) >= '0' && x.byte(0) <= '9' { return false }
+    said_listed(said_row("small"), x) || said_listed(said_row("routine.for"), x) || said_listed(said_row("back.small"), x)
+}
+
+/// `what` with the words of `line`. What has no place in the sentence stays as it is.
+pub fn words_back(line: str, what: str) -> str {
+    if line.len() > 300 || what == "" { return what.clone() }
+    let raw = [moving_bare_word(x) for x in line.replace("’", "'").split(" ") if moving_bare_word(x) != ""]
+    let words = [x.clone() for x in what.split(" ") if x != ""]
+    let at: Vec<u64> = []
+    let from: u64 = 0
+    let none = raw.len()
+    let found: u64 = 0
+    for w in words {
+        let k = none
+        for i in from..raw.len() { if k == none && back_same(raw[i], w) { k = i } }
+        at.push(k)
+        if k < none {
+            from = k + 1
+            found += 1
+        }
+    }
+    if found == 0 { return what.clone() }
+    let out: Vec<str> = []
+    let last = none
+    let waits: Vec<str> = []
+    for i in 0..words.len() {
+        if at[i] == none {
+            waits.push(words[i].clone())
+            continue
+        }
+        // The words of the sentence that lie between the last one that was kept and this one.
+        let k = at[i]
+        let begin = if last < none { last + 1 } else { k }
+        if last == none { while begin > 0 && k - begin < waits.len() && back_small(raw[begin - 1]) { begin -= 1 } }
+        let small = k - begin <= BACK_SMALL
+        for j in begin..k { if !back_small(raw[j]) { small = false } }
+        if small && (k > begin || waits.len() > 0 && k == begin) {
+            for j in begin..k { out.push(raw[j].clone()) }
+            // Nothing small stood there: a word that is only English was never said, any other stays.
+            if k == begin { for x in waits { if !in_list(BACK_ENGLISH, lower(x)) && !raw[k].contains("'") { out.push(x.clone()) } } }
+        } else { for x in waits { out.push(x.clone()) } }
+        waits = []
+        // The first word is a deed: "Appeler", and not "d'appeler".
+        out.push(if last == none && out.len() == 0 && raw[k].contains("'") { words[i].clone() } else { raw[k].clone() })
+        last = k
+    }
+    for x in waits { out.push(x.clone()) }
+    ask_capital(std.text.join(out, " "))
+}
+
+/// Whether a sentence is in another language than English, so that its words have to come back.
+fn back_foreign(line: str) -> bool {
+    let t = tongue_of(line)
+    t != "en" && (t != "" || tongue_english(line) != "")
+}
+
+/// A reminder made of such a sentence, with the person's own words in it and in what is said about it.
+fn back_made(line: str, m: Made) -> Made {
+    if !m.source.starts_with("widget reminder") { return m.clone() }
+    let mark = "(what: \""
+    let at = m.source.find(mark) ?? m.source.len()
+    if at >= m.source.len() { return m.clone() }
+    let from = at + mark.len()
+    let to = m.source.find_from("\"", from) ?? m.source.len()
+    if to >= m.source.len() { return m.clone() }
+    let what = m.source[from..to].clone()
+    let own = words_back(line, what)
+    if own == what || own.contains("\"") || own.contains("\\") || own.contains("{") || what == "" { return m.clone() }
+    Made { source: m.source.replace("\"$what\"", "\"$own\""), say: m.say.replace(what, own), ..m.clone() }
+}

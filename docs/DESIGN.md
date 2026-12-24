@@ -527,8 +527,8 @@ the last missed one is a card, and a body is told twelve of its coming moments, 
 A reminder is said that way in five languages (`core/ring_month.blood`): "on the 1st of every month", "on the last day of the month",
 "the first Saturday of every month", "every three months on the 1st", "every other Tuesday", "every year on 4 May". What could mean two
 things asks with a button for each: "every month" with no day asks which day, "every second Tuesday" asks whether every other week or
-the second of the month. "On the 12th" alone is the next 12th. "Three times a week" can't be kept, as nobody
-said on which days; the answer says so in one sentence and offers days of the week. "Whose turn is it to do the dishes" is
+the second of the month. "On the 12th" alone is the next 12th. "Three times a week" is a habit
+(`core/habit_words.blood`), on days with rest between them, which the person moves by saying others. "Whose turn is it to do the dishes" is
 answered with what a chore chart does, and a button to make one.
 
 `from` is optional: nothing before that second counts. `until` is optional too: nothing after that second rings, so one of every
@@ -713,6 +713,14 @@ Words are about the thing in focus or, for six lines, the one just made or chang
   - It counts what was done in the last 30 days and never says what was missed: no days in a row, nothing that breaks. "I missed
     yesterday" gets a kind word and the short one. "Short day" leaves the starred steps, or the first.
   - What rings is what a person waits for. After 21 days that were done it offers once to stop ringing.
+  - **Said by how often** (`core/habit_words.blood`): "run twice a week", "meditate every morning", "go to the gym three times a week at 18:00", in
+    five languages. Several times a week gets days with rest between them, and the answer says that any other day counts too; "Tuesday and
+    Thursday" or "at 18:00" said afterwards moves it. "Every day" and "once a week" are habits only when no other part of Heme knew the sentence.
+  - **Left**: "quit smoking", "I stopped smoking 3 weeks ago" (`catalogue/without.cell`). A slip begins a new first day, and the days before still
+    count. Whoever stops drinking is told to ask a doctor first when they drink a lot every day. "Drink less coffee" is a counter, never a goal.
+  - **Measured**: "I weigh 72.5", "I slept 7 hours", "blood pressure 120 over 80" (`catalogue/measure.cell`): the value, the last thirty days as a
+    line and the last time. Heme never says whether a value is good, but for a blood pressure from 180 or 120 on, where every guide says not to wait.
+    What a person leaves or measures is told to no model (`told_never`).
   - A habit can also hang on a prayer, sunrise or sunset, another routine or school, and rings at moments that move with the sun;
     "where was I" and the weekly look back belong with it ([DAY.md](DAY.md)).
 - **Units** (`core/units.blood`): "5 miles in km", "a cup in ml", "180 °C in Fahrenheit" are answered on the device. Money is not a unit:

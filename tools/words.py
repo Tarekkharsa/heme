@@ -1701,6 +1701,94 @@ THINGS_LABELS = [
     ("keep ringing", "أبقِ التنبيه", "weiter klingeln", "continuer à sonner", "seguir sonando"),
 ]
 
+# What people want to do again and again, to leave or to measure (core/habit_words.blood).
+HABITS = [
+    ("habit.made", "{what}, {when}. Small is enough to begin with.", "{what}، {when}. القليل يكفي للبداية.", "{what}, {when}. Klein anzufangen reicht.", "{what}, {when}. Commencer petit suffit.", "{what}, {when}. Empezar con poco basta."),
+    ("habit.every.day", "every day", "كل يوم", "jeden Tag", "chaque jour", "cada día"),
+    ("habit.on.days", "on {days}", "يوم {days}", "am {days}", "le {days}", "el {days}"),
+    ("habit.other.days", "Any other day counts as well. Say the days that suit you, like “Tuesday and Thursday”.", "أي يوم آخر يُحسب أيضاً. قل الأيام التي تناسبك، مثل «الثلاثاء والخميس».", "Jeder andere Tag zählt auch. Sagen Sie die Tage, die Ihnen passen, etwa „Dienstag und Donnerstag“.", "Tout autre jour compte aussi. Dites les jours qui vous conviennent, comme « mardi et jeudi ».", "Cualquier otro día también cuenta. Diga los días que le convengan, como «martes y jueves»."),
+    ("habit.time", "Say a time, like “at 18:00”, and it rings.", "قل وقتاً، مثل «الساعة 18:00»، فينبهك.", "Sagen Sie eine Uhrzeit, etwa „um 18:00“, dann klingelt es.", "Dites une heure, comme « à 18:00 », et cela sonne.", "Diga una hora, como «a las 18:00», y suena."),
+    ("habit.cue.morning", "getting up", "الاستيقاظ", "dem Aufstehen", "le réveil", "levantarse"),
+    ("habit.cue.evening", "dinner", "العشاء", "dem Abendessen", "le dîner", "la cena"),
+    ("habit.exercise", "Move 10", "تحرّك 10", "Bewegen 10", "Bouger 10", "Moverse 10"),
+    ("habit.phone", "Put the phone in another room", "ضع الهاتف في غرفة أخرى", "Das Handy in ein anderes Zimmer legen", "Poser le téléphone dans une autre pièce", "Dejar el móvil en otra habitación"),
+    ("quit.name", "Without {what}", "بدون {what}", "Ohne {what}", "Sans {what}", "Sin {what}"),
+    ("quit.made", "{name}: today is the first day. If it happens again, say “it happened”. The days before still count.", "{name}: اليوم هو اليوم الأول. إن حدث ذلك مجدداً فقل «حدث ذلك مجدداً». الأيام السابقة تبقى محسوبة.", "{name}: Heute ist der erste Tag. Wenn es wieder passiert, sagen Sie „es ist passiert“. Die Tage davor zählen weiter.", "{name} : aujourd’hui est le premier jour. Si cela arrive encore, dites « c’est arrivé ». Les jours d’avant comptent toujours.", "{name}: hoy es el primer día. Si vuelve a pasar, diga «ha pasado». Los días de antes siguen contando."),
+    ("quit.made.ago", "{name}: {n} days already. If it happens again, say “it happened”. The days before still count.", "{name}: {n} من الأيام حتى الآن. إن حدث ذلك مجدداً فقل «حدث ذلك مجدداً». الأيام السابقة تبقى محسوبة.", "{name}: schon {n} Tage. Wenn es wieder passiert, sagen Sie „es ist passiert“. Die Tage davor zählen weiter.", "{name} : déjà {n} jours. Si cela arrive encore, dites « c’est arrivé ». Les jours d’avant comptent toujours.", "{name}: ya {n} días. Si vuelve a pasar, diga «ha pasado». Los días de antes siguen contando."),
+    ("quit.doctor", "If you drink a lot every day, ask a doctor before you stop all at once: that can make you ill.", "إن كنت تشرب كثيراً كل يوم فاسأل طبيباً قبل أن تتوقف دفعة واحدة، فقد يمرضك ذلك.", "Wenn Sie jeden Tag viel trinken, fragen Sie einen Arzt, bevor Sie auf einmal aufhören: Das kann krank machen.", "Si vous buvez beaucoup chaque jour, parlez à un médecin avant d’arrêter d’un coup : cela peut rendre malade.", "Si bebe mucho cada día, pregunte a un médico antes de dejarlo de golpe: puede enfermar."),
+    ("quit.first", "{name}: today is the first day.", "{name}: اليوم هو اليوم الأول.", "{name}: Heute ist der erste Tag.", "{name} : aujourd’hui est le premier jour.", "{name}: hoy es el primer día."),
+    ("quit.count.one", "{name}: one day.", "{name}: يوم واحد.", "{name}: ein Tag.", "{name} : un jour.", "{name}: un día."),
+    ("quit.count", "{name}: {n} days.", "{name}: {n} من الأيام.", "{name}: {n} Tage.", "{name} : {n} jours.", "{name}: {n} días."),
+    ("quit.all", "{n} in all.", "المجموع {n}.", "Insgesamt {n}.", "{n} en tout.", "{n} en total."),
+    ("quit.slipped", "That happens to most people. Your {all} days still count, and the next one begins now.", "هذا يحدث لمعظم الناس. أيامك وعددها {all} ما زالت محسوبة، واليوم التالي يبدأ الآن.", "Das passiert den meisten. Ihre {all} Tage zählen weiter, und der nächste beginnt jetzt.", "Cela arrive à presque tout le monde. Vos {all} jours comptent toujours, et le prochain commence maintenant.", "Le pasa a casi todo el mundo. Sus {all} días siguen contando, y el siguiente empieza ahora."),
+    ("quit.slipped.first", "That happens to most people. The first day begins now.", "هذا يحدث لمعظم الناس. اليوم الأول يبدأ الآن.", "Das passiert den meisten. Der erste Tag beginnt jetzt.", "Cela arrive à presque tout le monde. Le premier jour commence maintenant.", "Le pasa a casi todo el mundo. El primer día empieza ahora."),
+    ("less.made", "{what}: press + each time. Seeing the number is what helps most.", "{what}: اضغط + في كل مرة. رؤية العدد هي أكثر ما يساعد.", "{what}: jedes Mal + drücken. Die Zahl zu sehen hilft am meisten.", "{what} : appuyez sur + à chaque fois. Voir le nombre est ce qui aide le plus.", "{what}: pulse + cada vez. Ver el número es lo que más ayuda."),
+    ("less.cigarettes", "Cigarettes", "السجائر", "Zigaretten", "Cigarettes", "Cigarrillos"),
+    ("measure.name.weight", "Weight", "الوزن", "Gewicht", "Poids", "Peso"),
+    ("measure.name.sleep", "Sleep", "النوم", "Schlaf", "Sommeil", "Sueño"),
+    ("measure.name.pressure", "Blood pressure", "ضغط الدم", "Blutdruck", "Tension artérielle", "Tensión arterial"),
+    ("measure.name.sugar", "Blood sugar", "سكر الدم", "Blutzucker", "Glycémie", "Glucosa"),
+    ("measure.name.pulse", "Pulse", "النبض", "Puls", "Pouls", "Pulso"),
+    ("measure.name.fever", "Temperature", "الحرارة", "Temperatur", "Température", "Temperatura"),
+    ("measure.unit.weight", "kg", "كغ", "kg", "kg", "kg"),
+    ("measure.unit.sleep", "hours", "ساعات", "Stunden", "heures", "horas"),
+    ("measure.unit.pressure", "mmHg", "mmHg", "mmHg", "mmHg", "mmHg"),
+    ("measure.unit.pulse", "a minute", "في الدقيقة", "pro Minute", "par minute", "por minuto"),
+    ("measure.unit.fever", "°", "°", "°", "°", "°"),
+    ("measure.made.weight", "Next time say “I weigh 72.5”.", "في المرة القادمة قل «وزني 72.5».", "Sagen Sie nächstes Mal „ich wiege 72,5“.", "La prochaine fois, dites « je pèse 72,5 ».", "La próxima vez diga «peso 72,5»."),
+    ("measure.made.sleep", "In the morning say “I slept 7 hours”.", "في الصباح قل «نمت 7 ساعات».", "Sagen Sie morgens „ich habe 7 Stunden geschlafen“.", "Le matin, dites « j’ai dormi 7 heures ».", "Por la mañana diga «he dormido 7 horas»."),
+    ("measure.made.pressure", "Next time say “blood pressure 120 over 80”.", "في المرة القادمة قل «ضغطي 120 على 80».", "Sagen Sie nächstes Mal „Blutdruck 120 zu 80“.", "La prochaine fois, dites « tension 120 sur 80 ».", "La próxima vez diga «tensión 120 sobre 80»."),
+    ("measure.made.sugar", "Next time say “blood sugar 98”.", "في المرة القادمة قل «سكر الدم 98».", "Sagen Sie nächstes Mal „Blutzucker 98“.", "La prochaine fois, dites « glycémie 98 ».", "La próxima vez diga «glucosa 98»."),
+    ("measure.made.pulse", "Next time say “pulse 65”.", "في المرة القادمة قل «نبضي 65».", "Sagen Sie nächstes Mal „Puls 65“.", "La prochaine fois, dites « pouls 65 ».", "La próxima vez diga «pulso 65»."),
+    ("measure.made.fever", "Next time say “my temperature is 37.2”.", "في المرة القادمة قل «حرارتي 37.2».", "Sagen Sie nächstes Mal „meine Temperatur ist 37,2“.", "La prochaine fois, dites « ma température est de 37,2 ».", "La próxima vez diga «mi temperatura es 37,2»."),
+    ("measure.before", "Last time {value}.", "المرة السابقة {value}.", "Letztes Mal {value}.", "La dernière fois {value}.", "La última vez {value}."),
+    ("measure.pressure.high", "That is very high. Rest for five minutes and measure again. If it stays so high, call a doctor today. With pain in the chest, trouble breathing or trouble speaking, call an ambulance now.", "هذا مرتفع جداً. استرح خمس دقائق وقس مرة أخرى. إن بقي مرتفعاً هكذا فاتصل بطبيب اليوم. ومع ألم في الصدر أو صعوبة في التنفس أو الكلام، اتصل بالإسعاف الآن.", "Das ist sehr hoch. Ruhen Sie fünf Minuten und messen Sie noch einmal. Bleibt es so hoch, rufen Sie heute einen Arzt an. Bei Schmerzen in der Brust, Atemnot oder Mühe beim Sprechen rufen Sie sofort den Notruf.", "C’est très élevé. Reposez-vous cinq minutes et mesurez encore. Si cela reste aussi élevé, appelez un médecin aujourd’hui. En cas de douleur dans la poitrine, de difficulté à respirer ou à parler, appelez une ambulance tout de suite.", "Es muy alta. Descanse cinco minutos y mida otra vez. Si sigue tan alta, llame hoy a un médico. Con dolor en el pecho, dificultad para respirar o para hablar, llame ya a una ambulancia."),
+]
+HABITS_LABELS = [
+    # Titles and first words of widgets that stood in English in every language.
+    ("Birthdays", "أعياد الميلاد", "Geburtstage", "Anniversaires", "Cumpleaños"),
+    ("Name and day: Anna 14 March", "الاسم واليوم: Anna 14 مارس", "Name und Tag: Anna 14 März", "Nom et jour : Anna 14 mars", "Nombre y día: Anna 14 marzo"),
+    ("Write a name, a day and a month, like Anna 14 March", "اكتب اسماً ويوماً وشهراً، مثل Anna 14 مارس", "Schreiben Sie Name, Tag und Monat, etwa Anna 14 März", "Écrivez un nom, un jour et un mois, comme Anna 14 mars", "Escriba un nombre, un día y un mes, como Anna 14 marzo"),
+    ("Chores", "أعمال البيت", "Hausarbeit", "Tâches ménagères", "Tareas de casa"),
+    ("Dishes", "الصحون", "Abwasch", "Vaisselle", "Platos"),
+    ("Laundry", "الغسيل", "Wäsche", "Lessive", "Colada"),
+    ("Floor", "الأرضية", "Boden", "Sol", "Suelo"),
+    ("Mum", "أمي", "Mama", "Maman", "Mamá"),
+    ("Dad", "أبي", "Papa", "Papa", "Papá"),
+    ("Dinners", "وجبات العشاء", "Abendessen", "Dîners", "Cenas"),
+    ("Dinner on {names[(today.weekday + next - day) % 7]}", "عشاء يوم {names[(today.weekday + next - day) % 7]}", "Abendessen am {names[(today.weekday + next - day) % 7]}", "Dîner de {names[(today.weekday + next - day) % 7]}", "Cena del {names[(today.weekday + next - day) % 7]}"),
+    ("Habits", "عادات", "Gewohnheiten", "Habitudes", "Hábitos"),
+    ("Move", "حركة", "Bewegen", "Bouger", "Moverse"),
+    ("Read", "قراءة", "Lesen", "Lire", "Leer"),
+    ("Sleep early", "نوم مبكر", "Früh schlafen", "Dormir tôt", "Dormir temprano"),
+    ("Water", "الماء", "Wasser", "Eau", "Agua"),
+    ("glasses", "أكواب", "Gläser", "verres", "vasos"),
+    ("Kids timer", "مؤقت للأطفال", "Kinder-Timer", "Minuteur pour enfants", "Temporizador infantil"),
+    ("Medicine", "الأدوية", "Medikamente", "Médicaments", "Medicinas"),
+    ("Morning pills", "أدوية الصباح", "Tabletten am Morgen", "Comprimés du matin", "Pastillas de la mañana"),
+    ("Evening pills", "أدوية المساء", "Tabletten am Abend", "Comprimés du soir", "Pastillas de la noche"),
+    ("Mood", "المزاج", "Stimmung", "Humeur", "Ánimo"),
+    ("awful", "سيئ جداً", "furchtbar", "affreux", "fatal"),
+    ("low", "منخفض", "bedrückt", "bas", "bajo"),
+    ("fine", "لا بأس", "in Ordnung", "correct", "regular"),
+    ("great", "رائع", "großartig", "super", "genial"),
+    ("World news", "أخبار العالم", "Weltnachrichten", "Nouvelles du monde", "Noticias del mundo"),
+    ("Picker", "اختيار", "Auswahl", "Au hasard", "Elegir"),
+    ("Shared costs", "مصاريف مشتركة", "Gemeinsame Kosten", "Dépenses partagées", "Gastos compartidos"),
+    ("Split", "تقسيم الحساب", "Rechnung teilen", "Partage", "Dividir la cuenta"),
+    ("Stopwatch", "ساعة إيقاف", "Stoppuhr", "Chronomètre", "Cronómetro"),
+    ("Measurements", "القياسات", "Messungen", "Mesures", "Medidas"),
+    ("Write the first one", "اكتب القياس الأول", "Schreiben Sie die erste", "Écrivez la première", "Escriba la primera"),
+    ("yesterday", "أمس", "gestern", "hier", "ayer"),
+    ("{ago} days ago", "قبل {ago} أيام", "vor {ago} Tagen", "il y a {ago} jours", "hace {ago} días"),
+    ("30 days: {min(month)} to {max(month)}", "30 يوماً: من {min(month)} إلى {max(month)}", "30 Tage: {min(month)} bis {max(month)}", "30 jours : {min(month)} à {max(month)}", "30 días: {min(month)} a {max(month)}"),
+    ("Days without", "أيام بدون", "Tage ohne", "Jours sans", "Días sin"),
+    ("The first day", "اليوم الأول", "Der erste Tag", "Le premier jour", "El primer día"),
+    ("{n + before} in all", "المجموع {n + before}", "insgesamt {n + before}", "{n + before} en tout", "{n + before} en total"),
+    ("it happened", "حدث ذلك مجدداً", "es ist passiert", "c’est arrivé", "ha pasado"),
+    ("a day more", "يوم إضافي", "ein Tag mehr", "un jour de plus", "un día más"),
+]
+
 # Photos and sound of the person's own (core/media.blood, core/media_words.blood).
 MEDIA = [
     ("media.none", "This device can't keep photos or play sound inside Heme yet. Heme in a browser or on an Android phone can.", "هذا الجهاز لا يستطيع بعد حفظ الصور أو تشغيل الصوت داخل Heme. يستطيع ذلك Heme في المتصفح أو على هاتف أندرويد.", "Dieses Gerät kann in Heme noch keine Fotos aufbewahren und keinen Ton abspielen. Heme im Browser oder auf einem Android-Telefon kann es.", "Cet appareil ne peut pas encore garder de photos ni jouer de son dans Heme. Heme dans un navigateur ou sur un téléphone Android le peut.", "Este dispositivo todavía no puede guardar fotos ni reproducir sonido dentro de Heme. Heme en un navegador o en un teléfono Android sí puede."),
@@ -2792,13 +2880,13 @@ HOUSEHOLD_LABELS = [
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD:
+    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

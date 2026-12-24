@@ -73,6 +73,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **What the old phone was for.** Prayer times worked out from the sun on the device ("when is maghrib"), a price list and a till
   ("croissants are 1.60 now"), flashcards with a quiz by voice, a timetable, "5 miles in km", and the recovery card on one page to fold.
   No AI and no net needed, in all five languages.
+- **Habits in your words.** "Run twice a week", "quit smoking", "drink less coffee", "I slept 7 hours": each becomes the right thing at once, in five
+  languages. A day missed or slipped on takes nothing from the days before.
 - **A day that holds together.** "A morning routine", or "after breakfast I want to walk 10 minutes": one step at a time, on any device
   and by voice, with a short version for a bad day. It counts what you did and never what you missed.
 - **It follows you.** Ask on the phone and sit down at the computer: the running work and its answer are there, once. A device that

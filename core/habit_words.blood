@@ -1,0 +1,464 @@
+/// What people want of their days, in the words they say it in: something again and again ("run twice a week",
+/// "meditate every morning"), something left or less of ("quit smoking", "drink less coffee"), something measured
+/// ("I weigh 72.5", "blood pressure 120 over 80"). A habit becomes a routine (core/routine.blood), the others a cell
+/// of the catalogue. Nothing here scolds: a day that was missed or slipped on takes nothing from the days before.
+namespace heme
+
+/// The `on` blocks only these two have. What a person leaves or measures is nobody's to guess about, see `told_never`.
+const WITHOUT_MARK: str = "\non slipped"
+const MEASURE_MARK: str = "\non measured("
+/// "Twice a week" and up to six times: days with rest between them, Sunday 0. Once is the day it was said on.
+const HABIT_SPREAD: str = "||14|135|1246|12345|123456"
+/// What can be measured, with its unit. The longer names stand before a word they hold.
+const MEASURES: str = "pressure sugar weight sleep pulse fever"
+
+/// A habit as said. `part` is the part of the day, "morning", "evening" or "". `minute` is -1 when no time was said.
+struct HabitWish { what: str, days: Vec<u64>, times: u64, part: str, minute: i64 }
+
+fn habit_none() -> HabitWish { HabitWish { what: "", days: [], times: 0, part: "", minute: -1 } }
+
+/// Where the longest entry of a row stands in the words, and how many words it has: (at, 0) when none does.
+fn habit_place(w: Vec<str>, key: str) -> (u64, u64) {
+    let at: u64 = 0
+    let len: u64 = 0
+    for p in said_row(key).split("|") {
+        let parts = p.split(" ")
+        if parts.len() <= len || parts.len() > w.len() { continue }
+        for i in 0..w.len() - parts.len() + 1 {
+            let same = true
+            for k in 0..parts.len() { if parts[k] != w[i + k] { same = false } }
+            if same {
+                at = i
+                len = parts.len()
+                break
+            }
+        }
+    }
+    (at, len)
+}
+
+fn habit_cut(w: Vec<str>, at: u64, len: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..w.len() { if i < at || i >= at + len { out.push(w[i].clone()) } }
+    out
+}
+
+/// Words as the person wrote them. They may stand apart in the sentence, since "every day" was taken out between them.
+fn habit_written(line: str, w: Vec<str>) -> str {
+    let whole = std.text.join(w, " ")
+    let out = said_written(line, whole, false)
+    if out == whole { out = std.text.join([said_written(line, x, false) for x in w], " ") }
+    // "l'eau" is two words for the table.
+    let raw = line.replace("’", "'")
+    for x in raw.split(" ") {
+        let p = moving_bare_word(x)
+        let cut = p.find("'") ?? p.len()
+        if cut + 1 < p.len() { out = out.replace("${p[0..cut]} ${p[cut + 1..p.len()]}", p) }
+    }
+    out
+}
+
+/// A time said at the end or beside: "at 18:00", "um 18 Uhr". Takes its words out; -1 when there is none.
+fn habit_clock(mut w: Vec<str>) -> i64 {
+    let at = said_row("routine.at")
+    for i in 0..w.len() {
+        if !said_listed(at, w[i]) && w[i] != "las" || i + 1 >= w.len() { continue }
+        let from_ = i
+        let k = i + 1
+        while k < w.len() && (said_listed(at, w[k]) || in_list("las la الساعه", w[k])) { k += 1 }
+        if k >= w.len() || answer_number(w[k].replace(":", "")) is .None && !w[k].ends_with("h") { continue }
+        let end = k + 1
+        while end < w.len() && in_list("am pm uhr h heures heure o clock oclock مساء صباحا", w[end]) { end += 1 }
+        let said = cal_english(std.text.join(w.slice(from_, end), " "))
+        let .Some(t) = ask_read(if said.starts_with("at ") { said } else { "at $said" }) else { continue }
+        let r = t.clone()
+        let .Some(m) = r.time_of_day() else { continue }
+        w = habit_cut(w, from_, end - from_)
+        return m.to_i64()
+    }
+    -1
+}
+
+/// Reads a habit. With `late` nobody else understood the sentence, so that "every day" and "once a week" are enough;
+/// before that only what no other thing of Heme means by it.
+fn habit_wish(line: str, late: bool, today: u64) -> HabitWish {
+    let none = habit_none()
+    let w = said_without(said_words(line), "please", false)
+    if w.len() < 2 || w.len() > 24 { return none }
+    w = said_without(w, "habit.lead", true)
+    if said_listed(said_row("habit.not"), w[0]) { return none }
+    let times: u64 = 0
+    let part = ""
+    let place = (0u64, 0u64)
+    for n in 1u64..7 {
+        let p = habit_place(w, "habit.week.$n")
+        if p.1 > place.1 {
+            place = p
+            times = n
+        }
+    }
+    if place.1 == 0 {
+        for x in ["morning", "evening"] {
+            let p = habit_place(w, "habit.$x")
+            if p.1 > place.1 {
+                place = p
+                part = x.clone()
+            }
+        }
+        if place.1 == 0 { place = habit_place(w, "habit.day") }
+        if place.1 == 0 { return none }
+        times = 7
+    }
+    if !late && (times == 1 || times == 7 && part == "") { return none }
+    // A reminder for each day or week, and what several do together, have their own places. "Remind me to train three
+    // times a week" had none: it is a habit, which rings once it has a time.
+    if (times == 1 || times == 7) && habit_place(said_words(line), "habit.others").1 > 0 { return none }
+    let rest = habit_cut(w, place.0, place.1)
+    if rest.len() == 0 { return none }
+    let minute = habit_clock(mut rest)
+    // A morning or an evening with its time is a reminder, which the maker makes.
+    if !late && part != "" && minute >= 0 { return none }
+    if part == "evening" && minute >= 0 && minute < 12 * 60 { minute += 12 * 60 }
+    rest = said_without(rest, "habit.lead", true)
+    if rest.len() == 0 || rest.len() > 10 || said_listed(said_row("habit.not"), rest[0]) { return none }
+    // A day that was named is a date, and somebody else's.
+    for x in cal_english(std.text.join(rest, " ")).split(" ") { if in_list("today tomorrow tonight monday tuesday wednesday thursday friday saturday sunday", lower(x)) { return none } }
+    let letters = false
+    for x in rest { if answer_number(x) is .None && said_letters(x) > 1 { letters = true } }
+    if !letters { return none }
+    let days: Vec<u64> = []
+    if times == 1 { days.push((today + 4) % 7) }
+    else if times == 7 { days = [x for x in 0u64..7] }
+    else { for c in HABIT_SPREAD.split("|")[times].chars() { days.push((c - '0').to_u64()) } }
+    HabitWish { what: habit_written(line, rest), days, times, part, minute }
+}
+
+/// Whether two names are the same habit.
+fn Desk.habit_for(d: Desk, what: str) -> str {
+    for n in d.things_of(ROUTINE_MARK) { if tongue_fold(w_show(d.thing_kept(n, "name"))) == tongue_fold(what) { return n.clone() } }
+    ""
+}
+
+fn habit_days(days: Vec<u64>) -> WVal { .List([.Num(x.to_i64() * W_ONE) for x in days]) }
+
+/// Makes the habit, or moves the one there is to the days that were said.
+fn Desk.habit_make(mut d: Desk, x: HabitWish, line: str) -> bool {
+    let s = routine_step(x.what)
+    if s.what == "" { return false }
+    let when = if x.times == 7 { d.word("habit.every.day") } else { d.word_with("habit.on.days", "days", d.day_weekdays_said(x.days)) }
+    let say = d.word("habit.made").replace("{what}", s.what).replace("{when}", when)
+    // Days that were chosen for the person are only a beginning.
+    if x.times < 7 { say = "$say ${d.word("habit.other.days")}" }
+    say = if x.minute >= 0 { "$say ${d.word_with("routine.rings", "time", things_clock(x.minute))}" } else { "$say ${d.word("habit.time")}" }
+    let had = d.habit_for(s.what)
+    if had != "" {
+        if !d.thing_do(had, "weekly", [habit_days(x.days)]) { return false }
+        if x.minute >= 0 { let _ = d.thing_do(had, "ring", [.Num(x.minute * W_ONE)]) }
+        d.day.anchor_sig = ""
+        d.list_told(say)
+        return true
+    }
+    let src = ask_with_value(ask_with_value(catalogue_source("routine"), "name", ask_quoted(s.what)), "title", ask_quoted(s.what)).replace("\nsize 40 17\n", "\nsize 40 12\n")
+    if x.minute < 0 && x.part != "" { src = ask_with_value(src, "after", ask_quoted(d.word("habit.cue.${x.part}"))) }
+    if x.minute >= 0 { src = ask_with_value(src, "at", "${x.minute}") }
+    src = ask_with_value(src, "weekdays", "[${std.text.join(["$n" for n in x.days], ", ")}]")
+    src = ask_with_value(src, "steps", routine_source([s]))
+    d.thing_make(src, say, line)
+}
+
+/// "On Tuesday and Thursday", "at 18:00": days or a time, and nothing else, for the habit in front.
+fn Desk.habit_moved(mut d: Desk, line: str) -> bool {
+    let name = d.focus_name()
+    if name == "" || line.len() > 80 || !d.things_of(ROUTINE_MARK).contains(name) { return false }
+    let w = said_without(said_words(line), "please", false)
+    let minute = habit_clock(mut w)
+    let days: Vec<u64> = []
+    let and_ = said_row("time.and")
+    let i: u64 = 0
+    while i < w.len() {
+        let n = day_weekday_of(w[i])
+        if n < 7 { if !days.contains(n) { days.push(n) } }
+        else if i + 1 < w.len() && day_weekday_of("${w[i]} ${w[i + 1]}") < 7 {
+            days.push(day_weekday_of("${w[i]} ${w[i + 1]}"))
+            i += 1
+        } else if !said_listed(and_, w[i]) { return false }
+        i += 1
+    }
+    if days.len() == 0 && minute < 0 { return false }
+    let said: Vec<str> = []
+    if days.len() > 0 {
+        days.sort()
+        if !d.thing_do(name, "weekly", [habit_days(days)]) { return false }
+        d.day.anchor_sig = ""
+        said.push(d.word("day.week.moved").replace("{name}", d.routine_called(name)).replace("{days}", d.day_weekdays_said(days)))
+    }
+    if minute >= 0 {
+        if !d.thing_do(name, "ring", [.Num(minute * W_ONE)]) { return false }
+        said.push(d.word_with("routine.rings", "time", things_clock(minute)))
+    }
+    d.list_told(std.text.join(said, " "))
+    true
+}
+
+// Leaving something
+
+/// "3 weeks ago", "seit 12 Tagen": the days, and the words without it.
+fn habit_ago(w: Vec<str>) -> (u64, Vec<str>) {
+    for (unit, each) in [("1", 1u64), ("7", 7), ("30", 30), ("365", 365)] {
+        let row = said_row("time.days.$unit")
+        for i in 0..w.len() {
+            if !said_listed(row, w[i]) { continue }
+            let n: u64 = 1
+            let from_ = i
+            if i > 0 {
+                if said_listed(said_row("time.one"), w[i - 1]) { from_ = i - 1 }
+                else if answer_number(w[i - 1]) is .Some(k) {
+                    from_ = i - 1
+                    n = if k > 0 && k < 10_000 * W_ONE { (k / W_ONE).to_u64() } else { 0 }
+                }
+            }
+            let end = i + 1
+            let ago = said_row("time.ago")
+            while from_ > 0 && said_listed(ago, w[from_ - 1]) { from_ -= 1 }
+            while end < w.len() && said_listed(ago, w[end]) { end += 1 }
+            // "Days without sugar" says no time.
+            if end - from_ == 1 { continue }
+            return (smaller(n * each, 36_500), habit_cut(w, from_, end - from_))
+        }
+    }
+    (0, w.clone())
+}
+
+/// What a sentence wants to leave, or "".
+fn habit_leaves(w: Vec<str>) -> str {
+    let what = said_row("quit.what")
+    for f in said_fits(w, "quit.lead") {
+        if f.len() != 1 { continue }
+        let x = std.text.join(said_without(said_words(f[0]), "small", true), " ")
+        if said_listed(what, x) { return x }
+    }
+    for f in said_fits(w, "quit.open") { if f.len() == 1 && f[0].split(" ").len() <= 4 { return f[0].clone() } }
+    ""
+}
+
+/// The days since something was left, and those of all times together.
+fn Desk.without_days(d: Desk, name: str) -> (i64, i64) {
+    let n = thing_whole(d.thing_let(name, "n"), 0)
+    (n, n + thing_whole(d.thing_kept(name, "before"), 0))
+}
+
+fn Desk.without_said(d: Desk, name: str) -> str {
+    let (n, all) = d.without_days(name)
+    let said = d.word(if n == 0 { "quit.first" } else if n == 1 { "quit.count.one" } else { "quit.count" }).replace("{name}", w_show(d.thing_kept(name, "name"))).replace("{n}", "$n")
+    if all > n { "$said ${d.word_with("quit.all", "n", "$all")}" } else { said }
+}
+
+fn Desk.habit_leave(mut d: Desk, what: str, ago: u64, line: str) -> bool {
+    let shown = habit_written(line, what.split(" "))
+    let name = d.word_with("quit.name", "what", shown)
+    let since = d.time() / RING_DAY
+    since = less(since, ago)
+    for n in d.things_of(WITHOUT_MARK) {
+        if tongue_fold(w_show(d.thing_kept(n, "name"))) != tongue_fold(name) { continue }
+        if d.draft_name() != n { d.show_on(n) }
+        d.glass.answer = [Line { text: d.without_said(n), tone: 0 }]
+        return true
+    }
+    let src = ask_with_value(ask_with_value(ask_with_value(catalogue_source("without"), "name", ask_quoted(name)), "title", ask_quoted(name)), "since", "$since")
+    let say = d.word_with(if ago == 0 { "quit.made" } else { "quit.made.ago" }, "name", name).replace("{n}", "$ago")
+    if said_listed(said_row("quit.alcohol"), what) { say = "$say ${d.word("quit.doctor")}" }
+    d.thing_make(src, say, line)
+}
+
+/// The one thing that is being left: the one in front, else the only one.
+fn Desk.without_of(d: Desk) -> str { d.thing_of(WITHOUT_MARK, "without") }
+
+// Measuring
+
+/// The numbers written in a line: "120/80" and "72,5 kg".
+fn habit_numbers(line: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let now = ""
+    let all = [c for c in line.chars()]
+    for i in 0..all.len() + 1 {
+        let c: u32 = if i < all.len() { all[i] } else { ' ' }
+        let digit = c >= '0' && c <= '9'
+        let next = i + 1 < all.len() && all[i + 1] >= '0' && all[i + 1] <= '9'
+        if digit || (c == '.' || c == ',') && now != "" && !now.contains(".") && next {
+            now.push(if digit { char_text(c) } else { "." })
+            continue
+        }
+        // "7:30" hours are seven and a half.
+        if now != "" {
+            if c == ':' && next && !now.contains(".") && out.len() == 0 {
+                let mins = (if i + 2 < all.len() && all[i + 2] >= '0' && all[i + 2] <= '9' { (all[i + 1] - '0') * 10 + (all[i + 2] - '0') } else { all[i + 1] - '0' }).to_i64()
+                let h = answer_number(now) ?? 0
+                return [h + mins * W_ONE / 60]
+            }
+            if answer_number(now) is .Some(n) { out.push(n) }
+            now = ""
+        }
+    }
+    out
+}
+
+/// The value a sentence tells: (first, second or -1), or (-1, -1). Only numbers and what may stand beside them.
+fn habit_value(line: str, said: str) -> (i64, i64) {
+    let none = (-1i64, -1i64)
+    let w = said_words(said)
+    if w.len() == 0 || w.len() > 9 { return none }
+    let unit = said_row("measure.unit")
+    let half = said_row("measure.half")
+    let spoken: Vec<i64> = []
+    let halves = false
+    for x in w {
+        if x.byte(0) >= '0' && x.byte(0) <= '9' { continue }
+        if said_listed(half, x) {
+            halves = true
+            continue
+        }
+        // "A" is a word beside the number and no number.
+        if said_listed(unit, x) { continue }
+        let .Some(n) = answer_number(x) else { return none }
+        spoken.push(n)
+    }
+    let got = habit_numbers(line)
+    if got.len() == 0 { got = spoken }
+    if got.len() == 0 || got.len() > 2 { return none }
+    let first = got[0] + (if halves { W_ONE / 2 } else { 0 })
+    if first <= 0 || first >= 1000 * W_ONE { return none }
+    (first, if got.len() == 2 { got[1] } else { -1 })
+}
+
+fn Desk.measure_for(d: Desk, kind: str) -> str {
+    for n in d.things_of(MEASURE_MARK) { if w_show(d.thing_kept(n, "kind")) == kind { return n.clone() } }
+    ""
+}
+
+fn Desk.measure_said(d: Desk, first: i64, second: i64, unit: str) -> str {
+    let v = w_show(.Num(first))
+    if second >= 0 { v = "$v/${w_show(.Num(second))}" }
+    if unit == "" { v } else { "$v $unit" }
+}
+
+/// Keeps a value, and makes the thing for it when there is none. Never says whether it is a good one, but for a blood
+/// pressure at which every guide says not to wait.
+fn Desk.measure_put(mut d: Desk, kind: str, first: i64, second: i64, pounds: bool, line: str) -> bool {
+    let had = d.measure_for(kind)
+    let name = d.word("measure.name.$kind")
+    let high = kind == "pressure" && (first >= 180 * W_ONE || second >= 120 * W_ONE)
+    if had == "" {
+        let day = d.time() / RING_DAY
+        // Blood sugar is told in one of two units, whose numbers are far apart.
+        let unit = if pounds { "lb" } else if kind == "sugar" { if first > 0 && first < 40 * W_ONE { "mmol/l" } else { "mg/dl" } } else { d.word("measure.unit.$kind") }
+        let src = ask_with_value(ask_with_value(ask_with_value(catalogue_source("measure"), "kind", ask_quoted(kind)), "name", ask_quoted(name)), "unit", ask_quoted(unit))
+        src = ask_with_value(src, "title", ask_quoted(name))
+        let say = d.word("measure.made.$kind")
+        if first > 0 {
+            src = ask_with_value(src, "entries", "[(day: $day, value: ${w_show(.Num(first))}, second: ${if second >= 0 { w_show(.Num(second)) } else { "none" }})]")
+            say = "$name: ${d.measure_said(first, second, unit)}. $say"
+        }
+        if !d.thing_make(src, say, line) { return false }
+    } else if first > 0 {
+        let before = d.thing_let(had, "last")
+        let some = d.thing_kept(had, "entries") is .List(xs) && xs.len() > 0
+        let unit = w_show(d.thing_kept(had, "unit"))
+        if !d.thing_do(had, "measured", [.Num(first), if second >= 0 { .Num(second) } else { .None }]) { return false }
+        let told = "$name: ${d.measure_said(first, second, unit)}."
+        if some {
+            let was = w_ring_field(before, "value")
+            let low = w_ring_field(before, "second")
+            if was is .Num(v) { told = "$told ${d.word_with("measure.before", "value", d.measure_said(v, if low is .Num(l) { l } else { -1 }, unit))}" }
+        }
+        d.list_told(told)
+    } else {
+        if d.draft_name() != had { d.show_on(had) }
+        d.glass.answer = [Line { text: d.word("measure.made.$kind"), tone: 0 }]
+    }
+    if high { d.glass.answer.push(Line { text: d.word("measure.pressure.high"), tone: 4 }) }
+    true
+}
+
+/// What a sentence measures: (kind, first, second), the kind alone when it only asks for one, or ("", -1, -1).
+fn habit_measures(line: str) -> (str, i64, i64) {
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 14 { return ("", -1, -1) }
+    for kind in MEASURES.split(" ") { if said_is(w, "measure.make.$kind") { return (kind.clone(), -1, -1) } }
+    for kind in MEASURES.split(" ") {
+        for f in said_fits(w, "measure.say.$kind") {
+            if f.len() != 1 { continue }
+            let (a, b) = habit_value(line, f[0])
+            // Two numbers are a blood pressure, and nothing else has two.
+            if a > 0 && (b >= 0) == (kind == "pressure") { return (kind.clone(), a, b) }
+        }
+    }
+    ("", -1, -1)
+}
+
+/// What to count for "drink less coffee", or "".
+fn habit_less(w: Vec<str>) -> str {
+    for f in said_fits(w, "less.of") { if f.len() == 1 && said_listed(said_row("less.what"), f[0]) { return f[0].clone() } }
+    ""
+}
+
+/// Whether a line is one of these, from its words alone.
+fn habit_known(line: str) -> bool {
+    if line.len() > 200 { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    for key in ["habit.sleep", "habit.exercise", "habit.phone", "less.smoke"] { if said_is(w, key) || said_is(said_words(line), key) { return true } }
+    habit_wish(line, false, 0).what != "" || habit_leaves(habit_ago(w).1) != "" || habit_leaves(habit_ago(said_words(line)).1) != "" || habit_less(w) != "" || habit_measures(line).0 != ""
+}
+
+fn habit_is(w: Vec<str>, raw: Vec<str>, key: str) -> bool { said_is(w, key) || said_is(raw, key) }
+
+/// Answers a sentence about any of these. False when it is somebody else's.
+pub fn Desk.habit_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 200 || d.dictating() { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    // "I want to" is also the beginning of some of these.
+    let raw = said_without(said_words(line), "please", false)
+    if habit_is(w, raw, "habit.sleep") { return d.routine_hears(d.word("routine.line.evening")) }
+    if habit_is(w, raw, "habit.exercise") { return d.habit_make(HabitWish { what: d.word("habit.exercise"), days: [1, 3, 5], times: 3, part: "", minute: -1 }, line) }
+    if habit_is(w, raw, "habit.phone") { return d.habit_make(HabitWish { what: d.word("habit.phone"), days: [x for x in 0u64..7], times: 7, part: "evening", minute: -1 }, line) }
+    let (kind, a, b) = habit_measures(line)
+    if kind != "" {
+        let pounds = false
+        for x in w { if said_listed(said_row("measure.pound"), x) { pounds = true } }
+        return d.measure_put(kind, a, b, pounds && kind == "weight", line)
+    }
+    let less_ = if habit_is(w, raw, "less.smoke") { d.word("less.cigarettes") } else { habit_less(w) }
+    if less_ != "" {
+        let shown = ask_capital(if habit_is(w, raw, "less.smoke") { less_.clone() } else { habit_written(line, less_.split(" ")) })
+        return d.thing_make(ask_with_value(catalogue_source("counter"), "title", ask_quoted(shown)), d.word_with("less.made", "what", shown), line)
+    }
+    let (ago, left) = habit_ago(raw)
+    let leaves = habit_leaves(left)
+    if leaves == "" { leaves = habit_leaves(habit_ago(w).1) }
+    if leaves != "" { return d.habit_leave(leaves, ago, line) }
+    let without = d.without_of()
+    if without != "" {
+        if said_is(raw, "quit.slip") {
+            let (n, all) = d.without_days(without)
+            if !d.thing_do(without, "slipped", []) { return false }
+            d.list_told(if all > 0 { d.word("quit.slipped").replace("{n}", "$n").replace("{all}", "$all") } else { d.word("quit.slipped.first") })
+            return true
+        }
+        for f in said_fits(raw, "quit.how") {
+            if f.len() != 1 { continue }
+            d.glass.answer = [Line { text: d.without_said(without), tone: 0 }]
+            return true
+        }
+    }
+    if d.habit_moved(line) { return true }
+    let x = habit_wish(line, false, d.time() / RING_DAY)
+    x.what != "" && d.habit_make(x, line)
+}
+
+/// The last look at a sentence nobody understood: "meditate every day" is a habit then.
+pub fn Desk.habit_last(mut d: Desk, line: str) -> bool {
+    if line.len() > 200 { return false }
+    let x = habit_wish(line, true, d.time() / RING_DAY)
+    x.what != "" && d.habit_make(x, line)
+}
