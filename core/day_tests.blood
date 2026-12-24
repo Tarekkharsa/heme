@@ -1,0 +1,332 @@
+/// "Where was I", threads kept by hand, habits that hang on the sun, a prayer, a routine or school, and the look back
+/// on the week: as a person says them, in five languages, and what stays private.
+namespace heme
+
+priv fn day_is(ok: bool, what: str) {
+    if !ok { let _ = dbg(what.clone()) }
+    assert ok
+}
+
+/// The buttons offered now, as "say=line|…".
+priv fn day_buttons(d: Desk) -> str {
+    let out = ""
+    for n in d.glass.next_up.all { out.push("${n.say}=${n.line}|") }
+    out
+}
+
+/// Presses the first button whose words hold `say`, as a finger would. False when there is none.
+priv fn day_press(mut d: Desk, say: str) -> bool {
+    let line = ""
+    for n in d.glass.next_up.all { if line == "" && n.say.contains(say) { line = n.line.clone() } }
+    if line == "" { return false }
+    d.submit(line)
+    let _ = d.tick(d.now + 200)
+    true
+}
+
+/// A routine's moments, in seconds since 1970.
+priv fn day_ms(d: Desk, name: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    if d.thing_kept(name, "moments") is .List(xs) { for x in xs { if x is .Num(n) { out.push(n / W_ONE) } } }
+    out
+}
+
+/// A desk in a town, `zone` minutes east of UTC, on a day given by the wall clock of that town.
+priv fn day_town(town: str, zone: i64, wall: u64) -> Desk {
+    let d = Desk.new(100, 40, wall, "Linux test")
+    d.zone = zone
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d.settle.moving.eager = false
+    d.cal_say("I live in $town")
+    d
+}
+
+/// "After fajr I want to read", every day, kept, and the moments put in. What it answered.
+priv fn day_habit(mut d: Desk, line: str) -> str {
+    d.submit(line)
+    let _ = d.tick(d.now + 200)
+    if d.glass.draft is .None && d.glass.next_up.all.len() == 2 { d.submit(d.glass.next_up.all[0].line.clone()) }
+    let said = cal_answer(d)
+    let _ = d.tick(d.now + 200)
+    if d.glass.draft is .Some(_) { d.key('y', 0) }
+    let _ = d.tick(d.now + 1200)
+    let _ = d.tick(d.now + 200)
+    said
+}
+
+test "day: where was I, newest first, at most three, each with a button that goes on there" {
+    let d = cal_desk(100, 40)
+    d.submit("where was I")
+    day_is(cal_answer(d).contains("I don't see anything you were in the middle of"), cal_answer(d))
+    d.cal_say("a shopping list with milk, eggs and bread")
+    let _ = d.tick(d.now + 60_000)
+    d.cal_say("I bought the milk")
+    let _ = d.tick(d.now + 60_000)
+    d.cal_say("a timer for 10 minutes")
+    let _ = d.tick(d.now + 60_000)
+    d.cal_say("I'm in the middle of the taxes")
+    day_is(cal_answer(d).contains("I'll keep your place: taxes"), cal_answer(d))
+    let _ = d.tick(d.now + 60_000)
+    for line in ["where was I", "what was I doing", "I lost my thread", "I got distracted"] {
+        d.submit(line)
+        let a = cal_answer(d)
+        day_is(a.starts_with("Where you were, the newest first:") && a.contains("• taxes: you said you are doing it") && a.contains("Timer is running: ") && a.contains("Shopping"), "$line: $a")
+        // The thread first, then the newest; never more than three.
+        day_is(d.glass.answer.len() <= 4 && d.glass.answer[1].text.contains("taxes") && d.glass.next_up.all.len() == d.glass.answer.len() - 1, day_buttons(d))
+    }
+    // The button of the list puts the list in front.
+    day_is(day_press(mut d, "Shopping"), day_buttons(d))
+    day_is([x.name.clone() for x in d.glass.spots if x.name.contains("shop")].len() > 0, cal_answer(d))
+    d.submit("where was I")
+    day_is(day_press(mut d, "Timer"), day_buttons(d))
+    day_is(cal_answer(d).contains("Timer: "), cal_answer(d))
+    // Going on by words, and "done" lets it go: it is no longer given back.
+    d.submit("go on with the taxes")
+    day_is(cal_answer(d) == "Back to “taxes”. ", cal_answer(d))
+    d.submit("the taxes are done")
+    day_is(cal_answer(d).contains("is done. I let it go"), cal_answer(d))
+    d.submit("where was I")
+    day_is(!cal_answer(d).contains("taxes") && cal_answer(d).contains("Timer"), cal_answer(d))
+    // Nothing comes by itself: an hour later, nothing was said or shown that wasn't asked.
+    d.glass.answer = []
+    for _ in 0..120 { let _ = d.tick(d.now + 30_000) }
+    day_is(!cal_answer(d).contains("Where you were"), cal_answer(d))
+}
+
+test "day: a thread is tied to the page in front, and two alike are asked about, never guessed" {
+    let d = cal_desk(100, 40)
+    d.cal_say("I'm in the middle of the tax return")
+    d.cal_say("I'm in the middle of the tax letter")
+    day_is(d.day_kept().len() == 2, "${d.day_kept().len()}")
+    // The same words twice are one thread.
+    d.cal_say("remember I'm doing the tax letter")
+    day_is(d.day_kept().len() == 2, "${d.day_kept().len()}")
+    d.submit("go on with the tax")
+    day_is(cal_answer(d).contains("I'm not sure which one you mean") && d.glass.next_up.all.len() == 2, day_buttons(d))
+    day_is(day_press(mut d, "tax letter"), day_buttons(d))
+    day_is(cal_answer(d).contains("Back to “tax letter”"), cal_answer(d))
+    d.submit("I'm done with the tax")
+    day_is(cal_answer(d).contains("I'm not sure which one you mean") && d.glass.next_up.all.len() == 2, day_buttons(d))
+    day_is(day_press(mut d, "tax return"), day_buttons(d))
+    day_is(cal_answer(d).contains("“tax return” is done") && d.day_kept()[0].done != 0 && d.day_kept()[1].done == 0, cal_answer(d))
+    // Sentences that are somebody else's.
+    for line in ["done", "I'm done", "where is the station", "go on", "the shopping is done", "continue", "remember to buy milk", "what was the weather"] { day_is(!d.day_hears(line), line) }
+    // Kept with the list in front when it was said, and given back with it.
+    let e = cal_desk(100, 40)
+    e.cal_say("a shopping list with socks and shirts")
+    e.cal_say("I'm in the middle of the packing")
+    day_is(cal_answer(e).contains("It is kept with Shopping"), cal_answer(e))
+    let link = e.day_kept()[0].link.clone()
+    day_is(link != "" && e.has_widget(link), link)
+    // The thread stays one, for twelve at most, and the oldest go first.
+    for k in 0..14 { e.cal_say("I'm in the middle of chore $k") }
+    day_is([x.clone() for x in e.day_kept() if x.done == 0].len() == 12, "${e.day_kept().len()}")
+}
+
+test "day: where was I, keep and done, in five languages" {
+    for (tongue, keep, where_, done, what) in [
+        ("de", "ich bin mitten in der Steuererklärung", "wo war ich", "die Steuererklärung ist fertig", "Steuererklärung")
+        ("fr", "je suis au milieu de ma déclaration d'impôts", "où en étais-je", "j'ai fini ma déclaration d'impôts", "déclaration d'impôts")
+        ("es", "estoy en medio de la declaración de la renta", "dónde estaba", "terminé la declaración de la renta", "declaración de la renta")
+        ("ar", "أنا في منتصف الضرائب", "أين كنت", "انتهيت من الضرائب", "الضرائب")
+    ] {
+        let d = cal_desk(100, 40)
+        d.settle_put("system/language", tongue)
+        d.settle_read()
+        d.cal_say(keep)
+        day_is(d.day_kept().len() == 1 && d.day_kept()[0].what.contains(what) && cal_answer(d).contains(what), "$tongue $keep: ${cal_answer(d)}")
+        d.submit(where_)
+        day_is(d.glass.answer.len() == 2 && d.glass.answer[0].text == d.word("day.where.one") && cal_answer(d).contains(what), "$tongue $where_: ${cal_answer(d)}")
+        d.submit(done)
+        day_is(d.day_kept()[0].done != 0 && cal_answer(d).contains(what), "$tongue $done: ${cal_answer(d)}")
+        for k in ["day.where.none", "day.kept", "day.ended", "day.week.head", "day.week.ask", "day.anchor.prayer", "day.after.next"] { day_is(d.word(k) != k && d.word(k) != d.settle_word("x") && !d.word(k).contains("$k"), "$tongue $k") }
+    }
+}
+
+test "day: where was I names who wrote, never what; no model and no log is told the threads" {
+    let t = lt_begun()
+    t.all[2].letters_close()
+    t.all[2].powers = t.all[2].powers | 1
+    t.say(2, "I'm in the middle of the taxes")
+    t.say(2, "where was I")
+    let a = cal_answer(t.all[2])
+    day_is(a.contains("Tom wrote to you, not answered yet") && a.contains("taxes") && !a.contains("late"), a)
+    // The button opens the conversation; the words are on the screen only then, where they always were.
+    day_is(day_press(mut t.all[2], "Tom"), day_buttons(t.all[2]))
+    day_is(t.all[2].over == .Letters, "${t.all[2].letters.open}")
+    t.all[2].letters_close()
+    // No model is asked, and none may be told: not the threads, not a conversation.
+    day_is(t.all[2].glass.questions.len() == 0 && t.all[2].glass.asked is .None, "asked")
+    for peer in ["", "peer"] { for f in files_for(t.all[2].store.files, peer) { day_is(f.path != DAY_THREADS && !f.path.starts_with("letters/"), f.path) } }
+    day_is(file_at(t.all[2].store.files, DAY_THREADS) is .Some(_), "kept")
+    // The log keeps that it happened, not the words.
+    let log = lt_all(mut t.all[2])
+    day_is(log.contains("kept a thread") && log.contains("said where the person was") && !log.contains("taxes") && !log.contains("late"), log)
+    // Who sees Anna's tablets: neither device's "where was I" says a word of it, and nothing of it changes.
+    let c = ct_begun()
+    let room = fm_state(c.all[0], ct_name(c.all[0]))
+    for i in [0u64, 2] {
+        c.all[i].letters_close()
+        c.say(i, "where was I")
+        let s = cal_answer(c.all[i])
+        day_is(!s.contains("Tablets") && !s.contains("tablets") && !s.contains("medicine"), "$i: $s")
+    }
+    c.run(3000)
+    day_is(fm_state(c.all[0], ct_name(c.all[0])) == room, "care changed")
+}
+
+test "day: a habit after fajr rings 20 minutes after it, moves with the days, and keeps its place across a clock change" {
+    // 15 March 2025 in Dubai, 10:00 by its clock: Fajr comes a minute earlier each day.
+    let d = day_town("Dubai", 240, 1_742_032_800_000)
+    let said = day_habit(mut d, "after fajr I want to read")
+    let name = d.thing_of(ROUTINE_MARK, "routine")
+    let ms = day_ms(d, name)
+    day_is(ms.len() >= 9 && said.contains("It rings 20 minutes after Fajr each day") && said.contains("The next time:"), "${ms.len()} $said")
+    // Each is Fajr of its own day and 20 minutes.
+    let .Some(w) = d.prayer_widget() else { assert false; return }
+    for m in ms {
+        let e = Env { utc: (m * 1000).to_u64(), ..d.env() }
+        let fajr = thing_whole(thing_at(thing_at(w.worked("here", e, d.store.files, d.glass.plugins), 0), 0), -1)
+        day_is((m / 60 + 240) % 1440 == fajr + 20, "$m $fajr")
+    }
+    let gap = ms[ms.len() - 1] - ms[0]
+    day_is(gap < (ms.len() - 1).to_i64() * 86400 - 300, "$gap")
+    // It rings then: the routine's rings are these moments.
+    let .Some(r) = d.thing_widget(name) else { assert false; return }
+    let rings = w_rings(mut r, d.env()) catch { _ => [] }
+    day_is(rings.len() == ms.len(), "${rings.len()}")
+    // The clocks go forward an hour: the sun doesn't, and neither does the habit.
+    d.zone = 300
+    d.wall += 3_600_000
+    let _ = d.tick(d.now + 31_000)
+    let again = day_ms(d, name)
+    day_is(again.len() == ms.len() && again[0] == ms[0] && again[again.len() - 1] == ms[ms.len() - 1], "$again")
+    // "Undo" and "what changed" are about the person's own deeds, not these.
+    d.submit("what changed")
+    day_is(!cal_answer(d).contains("moments"), cal_answer(d))
+}
+
+test "day: sunset and sunrise, far in the north too, and a prayer with no place asks for one" {
+    let d = day_town("Cairo", 120, 1_750_000_000_000)
+    let said = day_habit(mut d, "after sunset I want to walk 10 minutes")
+    let name = d.thing_of(ROUTINE_MARK, "routine")
+    day_is(day_ms(d, name).len() >= 9 && said.contains("It rings at sunset each day"), said)
+    // Cairo, 15 June 2025: the sun sets at 16:58 UTC.
+    let m = day_ms(d, name)[0]
+    day_is(m / 60 % 1440 >= 1017 && m / 60 % 1440 <= 1019, "$m")
+    // Tromsø in June: no night at all. The times of 65° are used, and nothing traps.
+    let n = cal_desk(100, 40)
+    n.cal_say("prayer times")
+    if n.settle.typing == "place" { n.cal_say("Oslo") }
+    let pt = n.thing_of(PRAYER_MARK, "prayer-times")
+    day_is(n.thing_do(pt, "place", [.Text("Tromsø"), .Num(69_650_000), .Num(18_960_000)]), "place")
+    let _ = n.tick(n.now + 200)
+    for line in ["after isha I want to read", "after sunrise I want to stretch 5 minutes"] {
+        let said = day_habit(mut n, line)
+        day_is(said.contains("The next time:"), "$line: $said")
+    }
+    for r in n.things_of(ROUTINE_MARK) { for x in day_ms(n, r) { day_is(x > 0, "$r $x") } }
+    // Nowhere known yet: it says what it needs, with a button.
+    let e = cal_desk(100, 40)
+    e.submit("after fajr I want to read")
+    if e.glass.next_up.all.len() == 2 { e.submit(e.glass.next_up.all[0].line.clone()) }
+    day_is(cal_answer(e).contains("Heme needs to know where you live"), cal_answer(e))
+}
+
+test "day: a habit after another routine is offered when that one ends, and one after school when school ends" {
+    let d = cal_desk(100, 40)
+    d.cal_say("a morning routine")
+    let said = day_habit(mut d, "after my morning routine I want to stretch 5 minutes")
+    day_is(said.contains("It comes right after Morning routine"), said)
+    d.submit("start my morning routine")
+    d.submit("done")
+    d.submit("where was I")
+    day_is(cal_answer(d).contains("Morning routine: at the step"), cal_answer(d))
+    for _ in 0..8 { if !cal_answer(d).contains("Next, after") { d.submit("done") } }
+    day_is(cal_answer(d).contains("Next, after Morning routine: Stretch"), cal_answer(d))
+    day_is(day_press(mut d, "start"), day_buttons(d))
+    day_is(cal_answer(d).contains("Stretch"), cal_answer(d))
+    // School on Monday at 8, an hour long: the habit rings at its end.
+    let s = cal_desk(100, 40)
+    s.cal_say("school on monday at 8")
+    let said_s = day_habit(mut s, "after school I want to read")
+    day_is(said_s.contains("when school ends"), said_s)
+    let ms = day_ms(s, s.thing_of(ROUTINE_MARK, "routine"))
+    day_is(ms.len() >= 1 && ms[0] == ((CAL_SUNDAY + 1) * 1440 + 540).to_i64() * 60, "$ms")
+}
+
+/// A routine for every day, done on the days given (days since 1970).
+priv fn day_routine(mut d: Desk, what: str, done: Vec<u64>) {
+    let src = catalogue_source("routine")
+    src = ask_with_value(src, "name", "\"$what\"")
+    src = ask_with_value(src, "steps", "[(what: \"$what\", mins: 10, least: false)]")
+    src = ask_with_value(src, "done", "[${std.text.join(["$x" for x in done], ", ")}]")
+    assert d.thing_make(src, what, what)
+    let _ = d.tick(d.now + 200)
+    if d.glass.draft is .Some(_) { d.key('y', 0) }
+    let _ = d.tick(d.now + 1200)
+}
+
+test "day: the look back is kind, offers one thing that may not fit, and comes weekly only once it was wanted" {
+    let d = cal_desk(100, 40)
+    let today = d.time() / RING_DAY
+    // A walk meant for every day, done on Mondays only for four weeks.
+    let mondays = [today - k for k in 1u64..29 if (today - k + 4) % 7 == 1]
+    day_routine(mut d, "Walk", mondays)
+    day_is(d.things_of(ROUTINE_MARK).len() == 1 && !d.is_draft(d.things_of(ROUTINE_MARK)[0]) && day_done_days(d.thing_kept(d.things_of(ROUTINE_MARK)[0], "done")).len() == 4, "${d.things_of(ROUTINE_MARK)} ${w_show(d.thing_kept(d.things_of(ROUTINE_MARK)[0], "done"))} $mondays")
+    d.cal_say("a shopping list with milk and eggs")
+    d.cal_say("I bought the milk")
+    d.cal_say("I bought the eggs")
+    d.cal_say("dentist on tuesday at 10")
+    d.cal_say("I'm in the middle of the taxes")
+    d.cal_say("the taxes are done")
+    // Nothing is offered before it was wanted.
+    for _ in 0..6 { let _ = d.tick(d.now + 3_600_000) }
+    day_is(!cal_answer(d).contains("week"), cal_answer(d))
+    d.submit("how was my week")
+    let a = cal_answer(d)
+    day_is(a.starts_with("Your week What went well:") && a.contains("Walk: done once") && a.contains("Shopping: everything done") && a.contains("Finished: taxes") && a.contains("Dentist"), a)
+    day_is(a.contains("“Walk” was done on Monday only. Move it to Monday?"), a)
+    for bad in ["missed", "streak", "score", "%", " of 7", "failed", "only 1"] { day_is(!a.contains(bad), "$bad: $a") }
+    // Asked once for a day of its own.
+    day_is(a.contains("Shall I have this ready once a week?") && day_buttons(d).contains("no, thank you"), day_buttons(d))
+    // The one thing that may not fit, by its button: the walk is on Mondays now, and "undo" brings every day back.
+    day_is(day_press(mut d, "only on Monday"), day_buttons(d))
+    let name = d.thing_of(ROUTINE_MARK, "routine")
+    day_is(d.day_weekdays(name) == 2 && cal_answer(d).contains("is on Monday now"), "${d.day_weekdays(name)} ${cal_answer(d)}")
+    d.submit("undo")
+    let _ = d.tick(d.now + 200)
+    day_is(d.day_weekdays(name) == 127, "${d.day_weekdays(name)}")
+    // Asked again, the question isn't: it was asked once.
+    d.submit("how was my week")
+    day_is(!cal_answer(d).contains("Shall I have this ready"), cal_answer(d))
+    // A day chosen by words; on that day, once, a quiet line, never on another.
+    d.submit("look back every friday")
+    day_is(cal_answer(d).contains("every Friday") && d.day_setting("on") == "5", cal_answer(d))
+    d.glass.answer = []
+    let seen: u64 = 0
+    // The person picks the device up now and then; it never wakes them.
+    for _ in 0u64..336 {
+        d.used_at = d.now + 1_799_000
+        let _ = d.tick(d.now + 1_800_000)
+        if cal_answer(d).contains("Your week is ready to look back on") {
+            seen += 1
+            day_is((d.time() / RING_DAY + 4) % 7 == 5, "day ${d.time() / RING_DAY}")
+            day_is(day_press(mut d, "not now"), day_buttons(d))
+        }
+    }
+    day_is(seen == 1, "$seen")
+    d.submit("no more look back")
+    day_is(cal_answer(d).contains("No more look back") && d.day_setting("on") == "", cal_answer(d))
+    // A quiet week is fine too, in every language.
+    for (tongue, line, word) in [("en", "how was my week", "quiet"), ("de", "wie war meine Woche", "ruhige"), ("fr", "comment s'est passée ma semaine", "calme"), ("es", "cómo fue mi semana", "tranquila"), ("ar", "كيف كان أسبوعي", "هادئ")] {
+        let e = cal_desk(100, 40)
+        e.settle_put("system/language", tongue)
+        e.settle_read()
+        e.submit(line)
+        day_is(cal_answer(e).contains(word) && cal_answer(e).contains(e.word("day.week.ask")), "$tongue: ${cal_answer(e)}")
+        day_is(day_press(mut e, e.word("day.week.no")), day_buttons(e))
+        day_is(e.day_setting("on") == "" && e.day_setting("asked") == "1", "$tongue")
+    }
+}
