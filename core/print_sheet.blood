@@ -1,0 +1,269 @@
+/// A sheet of paper: what a thing says, dark on white, in the person's size of letters, with page breaks where they belong.
+/// The kernel writes it as one HTML document of its own (docs/DESIGN.md, "Paper"). Whatever stands on it may have come
+/// from a stranger, a shared list or the web, so every word is escaped and goes between tags only: no attribute, no
+/// address and no style takes a word of it, and the document loads nothing, not even a font.
+namespace heme
+
+/// What a part of a sheet is.
+const SHEET_TEXT: u64 = 0
+const SHEET_HEAD: u64 = 1
+const SHEET_BOX: u64 = 2
+const SHEET_TICKED: u64 = 3
+const SHEET_PAIR: u64 = 4
+const SHEET_DIM: u64 = 5
+const SHEET_BIG: u64 = 6
+/// `cells`: seven names of days, then a cell for every day from the Monday before the first: "" outside the month,
+/// else its number, a new line, and what is on it.
+const SHEET_MONTH: u64 = 7
+
+/// The most parts and letters a sheet takes: a text of 900 KB is about 400 pages.
+const SHEET_PARTS: u64 = 20_000
+const SHEET_LETTERS: u64 = 1_000_000
+
+struct SheetPart { kind: u64, text: str, more: str, cells: Vec<str> }
+
+/// `size` is the person's size of letters (0, 1, 2); `tongue` their language; `code` what the small code on the
+/// paper holds, or "".
+pub struct Sheet { title: str, date: str, tongue: str, size: u64, parts: Vec<SheetPart>, code: str, scan: str, letters: u64 }
+
+pub fn Sheet.new(title: str, date: str, tongue: str, size: u64) -> Sheet {
+    Sheet { title: sheet_clean(title), date: date.clone(), tongue: tongue.clone(), size, parts: [], code: "", scan: "", letters: 0 }
+}
+
+fn Sheet.add(mut s: Sheet, kind: u64, text: str, more: str) {
+    if s.parts.len() >= SHEET_PARTS || s.letters >= SHEET_LETTERS { return }
+    let t = sheet_clean(text)
+    let m = sheet_clean(more)
+    if t == "" && m == "" && kind != SHEET_BOX { return }
+    s.letters += t.len() + m.len()
+    s.parts.push(SheetPart { kind, text: move t, more: move m, cells: [] })
+}
+
+fn Sheet.add_month(mut s: Sheet, move cells: Vec<str>) {
+    for c in cells { s.letters += c.len() }
+    s.parts.push(SheetPart { kind: SHEET_MONTH, text: "", more: "", cells: [sheet_clean(c) for c in cells] })
+}
+
+/// A text as somebody may have typed it, without what could hide or turn it: control characters and the marks that
+/// make letters run the other way. A tab is a space.
+fn sheet_clean(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c == '\t' { out.push(" ") }
+        else if c == '\n' { out.push("\n") }
+        else if c < 32 || c == 127 || c >= 0x80 && c < 0xA0 || c >= 0x202A && c <= 0x202E || c >= 0x2066 && c <= 0x2069 || c == 0xFEFF { continue }
+        else { out.push_scalar(c) }
+    }
+    out
+}
+
+/// Text between tags. Nothing in it can open a tag, end one, or name a character that does.
+pub fn sheet_escape(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c == '&' { out.push("&amp;") }
+        else if c == '<' { out.push("&lt;") }
+        else if c == '>' { out.push("&gt;") }
+        else if c == '"' { out.push("&quot;") }
+        else if c == '\'' { out.push("&#39;") }
+        else if c == '\n' { out.push("<br>") }
+        else if c < 32 || c == 127 || c >= 0x80 && c < 0xA0 || c >= 0x202A && c <= 0x202E || c >= 0x2066 && c <= 0x2069 { continue }
+        else { out.push_scalar(c) }
+    }
+    out
+}
+
+/// The look of every sheet. It is the same for everybody and holds no word of a thing. Margins in millimetres fit A4 and
+/// Letter alike; the person chooses the paper in the dialog of their system.
+const SHEET_STYLE: str = "@page{margin:16mm 15mm 18mm}
+html{background:#fff;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0 auto;max-width:180mm;font-family:\"Noto Sans\",\"Noto Naskh Arabic\",\"Segoe UI\",Tahoma,\"Helvetica Neue\",Arial,sans-serif;line-height:1.45}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:6mm;border-bottom:.5mm solid #111;padding-bottom:3mm;margin-bottom:6mm}
+h1{font-size:1.9em;line-height:1.15;margin:0;overflow-wrap:anywhere}
+.date{color:#444;margin-top:1.5mm}
+.code{flex:none;text-align:center;font-size:7pt;color:#444;width:24mm}
+.code svg{display:block;width:22mm;height:22mm;margin:0 auto 1mm}
+h2{font-size:1.3em;line-height:1.2;margin:1.1em 0 .4em;break-after:avoid;page-break-after:avoid}
+p{margin:0 0 .65em;orphans:3;widows:3;overflow-wrap:anywhere}
+p.d{color:#555}
+p.big{font-size:1.6em;font-weight:600;margin:.2em 0 .4em}
+ul{list-style:none;margin:0 0 .8em;padding:0}
+li{display:flex;gap:3.5mm;align-items:flex-start;padding:1.8mm 0;border-bottom:.25mm solid #bbb;break-inside:avoid;page-break-inside:avoid;overflow-wrap:anywhere}
+li i{flex:none;box-sizing:border-box;width:1.05em;height:1.05em;margin-top:.2em;border:.45mm solid #111;border-radius:.7mm;font-style:normal;font-size:1em;line-height:.9;text-align:center}
+li.done i::after{content:\"\\2713\"}
+li.done span{color:#555;text-decoration:line-through}
+.pair{display:flex;justify-content:space-between;gap:6mm;border-bottom:.25mm solid #ccc;padding:1.2mm 0;margin:0;break-inside:avoid}
+.pair b{font-weight:400;color:#444;white-space:nowrap}
+table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:2mm}
+th{font-size:.8em;font-weight:600;text-align:start;padding:1mm 1.5mm;border-bottom:.5mm solid #111;overflow:hidden}
+td{vertical-align:top;height:24mm;border:.25mm solid #888;padding:1mm 1.5mm;font-size:.78em;line-height:1.3;overflow-wrap:anywhere}
+td b{display:block;font-size:1.25em;margin-bottom:.5mm}
+td.out{background:#f2f2f2}
+tr{break-inside:avoid;page-break-inside:avoid}"
+
+/// The size of the letters on paper for each of the person's sizes, in points.
+fn sheet_points(size: u64) -> u64 { if size >= 2 { 19 } else if size == 1 { 15 } else { 12 } }
+
+/// The whole document.
+pub fn Sheet.html(s: Sheet) -> str {
+    let right = s.tongue == "ar"
+    let lang = if in_list("en ar de fr es", s.tongue) { s.tongue.clone() } else { "en" }
+    let out = "<!doctype html>\n<html lang=\"$lang\" dir=\"${if right { "rtl" } else { "ltr" }}\"><head><meta charset=\"utf-8\">"
+    // Nothing on the sheet may load or run, whatever a body or a browser would allow.
+    out.push("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\"><meta name=\"referrer\" content=\"no-referrer\">")
+    out.push("<title>${sheet_escape(s.title)}</title><style>$SHEET_STYLE\nbody{font-size:${sheet_points(s.size)}pt}</style></head><body>")
+    out.push("<header><div><h1 dir=\"auto\">${sheet_escape(s.title)}</h1><div class=\"date\" dir=\"auto\">${sheet_escape(s.date)}</div></div>")
+    let svg = sheet_code(s.code)
+    if svg != "" { out.push("<div class=\"code\">$svg<span dir=\"auto\">${sheet_escape(s.scan)}</span></div>") }
+    out.push("</header>\n<main>")
+    let list = false
+    for p in s.parts {
+        let item = p.kind == SHEET_BOX || p.kind == SHEET_TICKED
+        if item && !list { out.push("<ul>") }
+        if !item && list { out.push("</ul>") }
+        list = item
+        out.push(sheet_part(p))
+        out.push("\n")
+    }
+    if list { out.push("</ul>") }
+    out.push("</main></body></html>\n")
+    out
+}
+
+fn sheet_part(p: SheetPart) -> str {
+    let t = sheet_escape(p.text)
+    match p.kind {
+        1 => "<h2 dir=\"auto\">$t</h2>"
+        2 => "<li dir=\"auto\"><i></i><span>$t</span></li>"
+        3 => "<li class=\"done\" dir=\"auto\"><i></i><span>$t</span></li>"
+        4 => "<p class=\"pair\" dir=\"auto\"><span>$t</span><b>${sheet_escape(p.more)}</b></p>"
+        5 => "<p class=\"d\" dir=\"auto\">$t</p>"
+        6 => "<p class=\"big\" dir=\"auto\">$t</p>"
+        7 => sheet_month(p.cells)
+        _ => "<p dir=\"auto\">$t</p>"
+    }
+}
+
+fn sheet_month(cells: Vec<str>) -> str {
+    if cells.len() < 7 { return "" }
+    let out = "<table><tr>"
+    for k in 0..7 { out.push("<th dir=\"auto\">${sheet_escape(cells[k])}</th>") }
+    out.push("</tr>")
+    let k: u64 = 7
+    while k < cells.len() {
+        out.push("<tr>")
+        for j in 0..7 {
+            let c = if k + j < cells.len() { cells[k + j].clone() } else { "" }
+            if c == "" { out.push("<td class=\"out\"></td>"); continue }
+            let cut = c.find("\n") ?? c.len()
+            let rest = if cut < c.len() { c[cut + 1..c.len()].clone() } else { "" }
+            out.push("<td dir=\"auto\"><b>${sheet_escape(c[0..cut])}</b>${sheet_escape(rest)}</td>")
+        }
+        out.push("</tr>")
+        k += 7
+    }
+    out.push("</table>")
+    out
+}
+
+/// The small code as a drawing of squares: only digits and the letters of a path, so nothing in it can name an address.
+fn sheet_code(text: str) -> str {
+    if text == "" { return "" }
+    let .Some(q) = qr(text) else { return "" }
+    let side = q.n + 8
+    let out = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 $side $side\" shape-rendering=\"crispEdges\"><rect width=\"$side\" height=\"$side\" fill=\"#fff\"/><path fill=\"#000\" d=\""
+    for y in 0..q.n { for x in 0..q.n { if q.dark[y * q.n + x] { out.push("M${x + 4} ${y + 4}h1v1h-1z") } } }
+    out.push("\"/></svg>")
+    out
+}
+
+// From what is on the screen
+
+/// The words of a widget's picture, as they would be read: titles, lines, boxes to tick, pairs, months. Buttons and fields
+/// to type into mean nothing on paper.
+fn sheet_items(mut s: Sheet, items: Vec<WItem>, tongue: str) {
+    for it in items {
+        let text = w_str(it.chars, 0, it.chars.len())
+        match it.does {
+            .Say => {
+                let kind = if it.role == "title" { SHEET_HEAD } else if it.role == "dim" { SHEET_DIM } else if it.role == "big" { SHEET_BIG } else { SHEET_TEXT }
+                s.add(kind, text, "")
+            }
+            .Check => s.add(if it.on { SHEET_TICKED } else { SHEET_BOX }, text, "")
+            .Pair => s.add(SHEET_PAIR, text, if it.dots.len() > 0 { w_str(it.dots[0], 0, it.dots[0].len()) } else { "" })
+            .Bar | .Dial => s.add(SHEET_TEXT, "${if text == "" { "" } else { "$text: " }}${part_hundred(it.part)} %", "")
+            .Spark | .Bars => {
+                let all: Vec<str> = []
+                for k in 0..it.nums.len() {
+                    let name = if k < it.dots.len() { "${w_str(it.dots[k], 0, it.dots[k].len())} " } else { "" }
+                    all.push("$name${part_number(it.nums[k])}")
+                }
+                s.add(SHEET_TEXT, std.text.join(all, ", "), "")
+            }
+            .Month => sheet_month_item(mut s, it, tongue)
+            .Row | .Column => {
+                // A row of words is one line, "3 left to buy"; one with boxes or months keeps them.
+                if it.does == .Row && it.kids.all({ k => k.does is .Say | .Button | .Dots | .Gap | .Line | .Face | .Pair }) {
+                    let words: Vec<str> = []
+                    for k in it.kids { if k.does is .Say | .Pair { words.push(w_str(k.chars, 0, k.chars.len())) } }
+                    for k in it.kids { if k.does == .Pair && k.dots.len() > 0 { words.push(w_str(k.dots[0], 0, k.dots[0].len())) } }
+                    s.add(SHEET_TEXT, std.text.join(words, "  "), "")
+                } else if it.does == .Row && it.kids.all({ k => k.does is .Say | .Button | .Dots | .Gap | .Column }) && it.kids.any({ k => k.does == .Column }) {
+                    let words: Vec<str> = []
+                    for k in it.kids {
+                        if k.does == .Say { words.push(w_str(k.chars, 0, k.chars.len())) }
+                        if k.does == .Column { for c in k.kids { if c.does == .Say { words.push(w_str(c.chars, 0, c.chars.len())) } } }
+                    }
+                    s.add(SHEET_TEXT, std.text.join(words, " "), "")
+                } else { sheet_items(mut s, it.kids, tongue) }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A `month` of a widget: its days, those that are marked in bold letters of their own.
+fn sheet_month_item(mut s: Sheet, it: WItem, tongue: str) {
+    if it.nums.len() < 4 { return }
+    s.add(SHEET_HEAD, w_str(it.chars, 0, it.chars.len()), "")
+    let first = it.nums[0].to_u64()
+    let long = it.nums[1].to_u64()
+    let sunday = it.nums[3] != 0
+    let names = w_names(tongue, "time.days", W_DAYS).split(" ")
+    let cells: Vec<str> = []
+    for k in 0..7 { cells.push(names[(k + (if sunday { 0 } else { 1 })) % 7].clone()) }
+    for _ in 0..first { cells.push("") }
+    for day in 1..long + 1 {
+        let marked = false
+        for k in 4..it.nums.len() { if it.nums[k] == day.to_i64() { marked = true } }
+        cells.push(if marked { "$day\n•" } else { "$day" })
+    }
+    while (cells.len() - 7) % 7 != 0 { cells.push("") }
+    s.add_month(move cells)
+}
+
+/// A text of the page to write on: its first line is the title, a line that begins with `#` a heading, "[ ]" and "[x]"
+/// boxes to tick, and an empty line only a gap.
+fn sheet_text(mut s: Sheet, lines: Vec<str>) {
+    for k in 1..lines.len() {
+        let l = lines[k].trim()
+        if l == "" { continue }
+        if l.starts_with("#") {
+            let h = l.clone()
+            while h.starts_with("#") { h = h[1..h.len()].clone() }
+            s.add(SHEET_HEAD, h.trim(), "")
+            continue
+        }
+        let low = lower(l)
+        for lead in ["- ", "* "] { if low.starts_with("$lead[") { low = low[2..low.len()].clone() } }
+        if low.starts_with("[ ] ") || low.starts_with("[] ") {
+            s.add(SHEET_BOX, l[(l.find("]") ?? 0) + 1..l.len()].trim(), "")
+            continue
+        }
+        if low.starts_with("[x] ") {
+            s.add(SHEET_TICKED, l[(l.find("]") ?? 0) + 1..l.len()].trim(), "")
+            continue
+        }
+        s.add(SHEET_TEXT, l, "")
+    }
+}

@@ -39,7 +39,7 @@ final class KernelHost: NSObject {
             #endif
         }()
     }
-    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128, LETTERS: UInt32 = 2048, CLOSED: UInt32 = 4096, WEB: UInt32 = 8192, PHONE: UInt32 = 16384, SHARE: UInt32 = 65536, COPY: UInt32 = 131072
+    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128, LETTERS: UInt32 = 2048, CLOSED: UInt32 = 4096, WEB: UInt32 = 8192, PHONE: UInt32 = 16384, SHARE: UInt32 = 65536, COPY: UInt32 = 131072, PRINT: UInt32 = 8388608
 
     // Told on the main thread.
     var picture: ((CGImage, Glass) -> Void)?
@@ -61,6 +61,8 @@ final class KernelHost: NSObject {
     var rings: ((String) -> Void)?
     /// An address for another app, that the person in front of the screen asked for.
     var opens: ((String) -> Void)?
+    /// A sheet to print, that the person in front of the screen asked for: `Paper`.
+    var prints: ((String) -> Void)?
 
     private let thread = KernelThread()
     private let setup: Setup
@@ -171,6 +173,15 @@ final class KernelHost: NSObject {
         }
     }
     func say(_ text: String) { post { $0.note(text); $0.stir() } }
+    /// The code on a printed sheet, heme:open/…: it only shows what is already on this device, so it needs no question.
+    func reopen(_ link: String) {
+        post { host in
+            if !host.running { host.begin(false) }
+            guard host.running else { return }
+            host.ok(kernel_join(host.k, link))
+            host.stir()
+        }
+    }
 
     /// What was pressed on a notification, "done KEY AT" or "later KEY AT", also when nobody sees Heme.
     func rang(_ line: String, then done: @escaping () -> Void = {}) {
@@ -464,7 +475,14 @@ final class KernelHost: NSObject {
         }
         if running && has(WANT_OPEN), let at = take({ kernel_open(k, $0) }), !at.isEmpty {
             let s = String(decoding: at, as: UTF8.self)
-            DispatchQueue.main.async { [self] in opens?(s) }
+            if s == "print:" {
+                if let page = take({ kernel_sheet(k, $0) }), !page.isEmpty {
+                    let sheet = String(decoding: page, as: UTF8.self)
+                    DispatchQueue.main.async { [self] in prints?(sheet) }
+                }
+            } else {
+                DispatchQueue.main.async { [self] in opens?(s) }
+            }
         }
         if setup.log {
             while running, let d = take({ kernel_log_out(k, $0) }), !d.isEmpty {

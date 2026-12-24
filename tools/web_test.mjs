@@ -156,7 +156,7 @@ async function served() {
   check('a page from a hub has no secure context, like at home', await p.js('isSecureContext') === false)
   await p.log('^join'); let out = await p.kept()
   check('the kernel gets its seed, zone, hub and invitation, in order', (out.match(/^(boot|seed|zone|hub|load|join)\b/gm) ?? []).join() === 'boot,seed,zone,hub,load,join', out)
-  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=10306 /.test(out), out)
+  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=8398914 /.test(out), out)
   check('the invitation arrives whole', out.includes(`\njoin ${home}#secret-code\n`), out)
   const history = (await p.send('Page.getNavigationHistory')).result.entries.map(e => e.url)
   check('and leaves the address and the history', await p.js('location.href') === home && !history.some(u => u.includes('secret')), history)
@@ -338,6 +338,10 @@ async function leaves(home) {
   await p.order('open tel:+971501234567'); await left(2); await p.order('open mailto:a@b.example?body=hi%20there'); check('a call and a letter go to their apps', (await left(3)).slice(1).join() === 'tel:+971501234567,mailto:a@b.example?body=hi%20there', await p.js('left'))
   for (const bad of ['javascript:left.push(1)', 'file:///etc/hosts', 'http://example.org/', 'data:text/html,x', 'camera:', 'https://a b']) { await p.order('open ' + bad); await sleep(60) }
   await sleep(300); check('and nothing else does', (await p.js('left.length')) === 3, await p.js('left'))
+  // Paper: the sheet goes to the browser's print dialog from a frame of its own that runs nothing, under the hub's rules for pages.
+  await p.order('open print:')
+  const sheet = () => p.js(`(() => { const f = document.querySelector('iframe[title=Sheet]'), d = f?.contentDocument; return [heme.sheets, f?.getAttribute('sandbox'), d?.body?.textContent, d && getComputedStyle(d.querySelector('p')).color].join() })()`)
+  check('a sheet is printed from a frame that runs nothing, with its own style', await until(async () => await sheet() === '1,allow-same-origin allow-modals,A sheet,rgb(18, 52, 86)', 3000) && (await p.js('left.length')) === 3, await sheet())
   await p.js(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { left.push('copied ' + t) } } })`); await p.order('open copy:https%3A%2F%2Fa.example%2F%23b'); check('a text goes into the clipboard as it was meant', (await left(4))[3] === 'copied https://a.example/#b', await p.js('left')); await p.js('left.pop()')
   // Asked without a gesture, or the question itself would count as a press.
   await until(async () => (await p.send('Runtime.evaluate', { expression: 'navigator.userActivation.isActive', returnByValue: true })).result?.result?.value === false, 20000)

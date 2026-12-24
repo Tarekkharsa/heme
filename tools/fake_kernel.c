@@ -178,6 +178,7 @@ u32 EXPORT(heme_parts)(u64 h, u8* to, u32 cap) {
   return n + give(to + n, cap - n, rest, sizeof rest - 1);
 }
 u32 EXPORT(heme_open)(u64 h, u8* to, u32 cap) { u32 n = address_len; address_len = 0; return give(to, cap, address, n); }
+u32 EXPORT(heme_sheet)(u64 h, u8* to, u32 cap) { static const char s[] = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>Sheet</title><style>p{color:#123456}</style><p>A sheet</p>"; return give(to, cap, s, sizeof s - 1); }
 void EXPORT(heme_rang)(u64 h, const u8* s, u32 n) { str("rang"); text(s, n); end(); }
 u32 EXPORT(heme_machine_out)(u64 h, u8* to, u32 cap) { return 0; }
 void EXPORT(heme_machine_in)(u64 h, const u8* s, u32 n) {}

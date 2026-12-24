@@ -229,6 +229,7 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_rings(h, out)` | what rings and what will, see "Rings". Ask when tick says RINGS (8192) |
 | `heme_rang(h, line)` | `done KEY AT`, `later KEY AT`, `rang KEY AT`, `why` or `no`, see "Rings" |
 | `heme_open(h, out)` | an address for another app, see "The apps that are there already". Ask when tick says OPEN (16384) |
+| `heme_sheet(h, out)` | the sheet to print after `heme_open` gave `print:`, once: see "Paper" |
 | `heme_copy(h, how, out)` | text for the system's clipboard from the page to write on: 0 what is chosen, 1 the same cut out, 2 what its copy button or Ctrl X copied. A body asks for 0 or 1 on its own copy and cut, and for 2 after a key or a press. 0 when there is none |
 | `heme_machine_out(h, out)` | the next order for a computer that runs only Heme, see "The computer itself". Ask when tick says MACHINE (32768), until 0 |
 | `heme_machine_in(h, text)` | what such a body found out about the computer: the networks near it, whether the net answers |
@@ -497,6 +498,58 @@ Hebrew stands at the right. Headings and lists are only plain text: a line that 
   texts" lists them, the newest first.
 - **Voice.** While a page is open, what is said is written at the caret; "new line" and "close" are understood in the five languages.
 
+## Paper
+
+"Print my shopping list", "print my essay", "print the calendar for august", "print this", "اطبع قائمة التسوق", "drucke meine
+Einkaufsliste aus" (`core/print.blood`). What is printed is what the sentence names or, for "this", what is open: a page to write on, the
+widget in focus, the only one on the screen. A list becomes tick boxes, a written page its paragraphs and headings, the calendar the month it
+shows or the day chosen in it, any other widget what it says, line by line.
+
+- **The sheet** (`core/print_sheet.blood`) is a whole HTML document of its own, dark on white, at the person's letter size (12, 15 or 19
+  points), with a title, the date it was printed and real page breaks; a right-to-left language sets the whole sheet from the right. The
+  paper size is the printer's: the sheet only gives margins, so A4 and Letter both work.
+- **The contract.** The kernel says `print:` through `heme_open`; the body then takes the sheet once with `heme_sheet` and gives it to the
+  system's print window. A body loads the sheet as a page of its own (a sandboxed frame from text, a web view with script off) and must not
+  add to it. What the kernel promises, because a list may hold a stranger's words: every letter of content is escaped and stands only
+  between tags; controls and the marks that turn text around are taken out; there is no script, no event, no link, no `src`, no `url()`, no
+  form, only a fixed set of tags; the page says so itself (`Content-Security-Policy: default-src 'none'`), so nothing is loaded, also by a
+  body that forgets. "print: what a stranger wrote stays words" in `core/print_tests.blood` checks a sheet made of hostile items.
+- **A small code** in the corner opens the same thing live: `heme:open/widgets/NAME` or `heme:open/notes/NAME.txt`. It holds only the
+  name already printed beside it, so whoever finds the paper on a bus learns nothing more and can open nothing: the link shows a thing only
+  on a device of the circle that has it, and says "That isn't on this device" elsewhere. It is drawn only when a device of the circle opens
+  `heme:` links (the phone and Apple apps, the ones with power 4096); a browser can't, so for a circle of browsers the code is left out
+  rather than printed as a promise nobody keeps. A month or a day opens the calendar.
+- **Only the person here.** Asked from another device's keys or by a model, the answer is a button that only the person in front of
+  this device can press, as with "The apps that are there already". Only a sentence or a press of that person starts a print.
+- **Where it can't print.** A body says power 8388608 only when it can. Without it the print goes to a device of the circle that can,
+  as a question (`print` in `Desk.asked`) that shows a button there; with none on, it says which one can; with none at all, it says what
+  would. The browser prints with the system's print dialog, Android with its print services, iPhone, iPad and Mac with theirs. The Linux
+  session, Windows, the terminal and a computer that runs only Heme don't say it: they have no engine that lays out a page, and handing
+  HTML to CUPS or the old Windows one would print it badly. They pass the print to a phone or a browser in the circle.
+- **The log** keeps that a sheet was made and how many parts it had, never its words.
+
+## Wishes that wait
+
+When Heme can't do a wish because something is missing, it keeps the wish and says so in half a sentence: "I'll keep the wish on
+this device until I can." (`core/waits.blood`). When that changes, it offers it once: "You asked: “make me a timetable for my week at
+school”. Now I can.", with "yes, do it" and "no, forget it", which also answer by voice. Yes goes on with the wish as if the person had
+said it again; no takes it off.
+
+- **What could help.** An AI in the circle, for what only a model could make or answer; a device that prints, for a print; a newer
+  Heme that understands more sentences, found by a mark of what this one understands. Heme only looks at whether that changed (every
+  five seconds, for nearly nothing); it doesn't run the wish to find out.
+- **Kept as said, on this device only**, in `private/waiting`: one line a wish, at most 300 letters and twelve wishes, the oldest going
+  first. A wish older than 30 days fades. `files_for` leaves the file out of what any model is told, also a model on this device. The log
+  records that a wish was kept, offered or forgotten, never its words. Taking one off removes it like any file: this device's own history
+  (rewind) still holds what was there, as for every file, and it never leaves the device.
+- **Not kept:** what another device's keys typed, a reminder whose time has to be said otherwise, what is done already another way
+  (later, on a list), and what Heme won't ever do: order and pay, or something about a printer itself.
+- **No nagging.** At most one offer a day; none between ten at night and seven in the morning, none in a call, none to a device nobody
+  touched in the last ten minutes, and none over anything on the screen: only when the screen is quiet. It never goes into a
+  notification, so nothing of it shows on a locked screen.
+- **"What couldn't you do"** lists the wishes, the newest first, each with a button to take it off, and "forget them"; "forget them" counts
+  only right after the list, and "forget what you couldn't do" always. In the five languages.
+
 ## The apps that are there already
 
 A phone can call, write messages, take pictures and show maps better than Heme will soon. So on top of another
@@ -514,6 +567,7 @@ body opens it.
 | `camera:`, `photos:` | those apps |
 | `share:TEXT` | the system's list of apps to give a text to. Power 65536 |
 | `copy:TEXT` | nothing: the text is in the clipboard. Power 131072 |
+| `print:` | the system's print window with the sheet from `heme_sheet`. Power 8388608, see "Paper" |
 
 - **The person sends.** Nothing is called, sent or bought by Heme: the last press is always in the other app. So Heme
   needs no permission for calls, messages, contacts or the camera.
@@ -691,6 +745,7 @@ this device (`system/ears away`), and prefers ears in the circle until then. 104
 with no bytes once it was said, and a `stop` silences it. `docs/VOICE.md`, "On a device alone".
 2097152 Heme is all this computer runs (`core/machine.blood`): no answer may send the person to a system under it.
 4194304 the network this device is on costs money or is slow, as its system says: the copy for the card is then sent once a day at most.
+8388608 it can print: `heme_open` may give `print:`, see "Paper".
 
 Helper programs (the terminal body starts them, each without a shell):
 

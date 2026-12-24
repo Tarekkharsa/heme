@@ -1,7 +1,9 @@
 // People on their first day and on an ordinary one, in five languages, played on the real kernel: `node tools/people_test.mjs` after
 // tools/build-core.sh. Each one only types sentences and taps. Pictures go to out/shots/people-*.png.
 import path from 'path'
+import fs from 'fs'
 import { person } from './person.mjs'
+import { paper } from './paper.mjs'
 
 const shots = path.resolve(import.meta.dirname, '../out/shots')
 const phone = { cols: 53, rows: 52, body: 'browser', powers: 2 | 2048 | 8192 | 16384 }
@@ -218,6 +220,74 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
   q.say('where is my essay'); q.wait(400)
   check(who, '"where is my essay" brings it', q.shows(/Paragraph 60:/), q)
   plain(who, q)
+}
+{ // Wishes that wait: somebody asks for what nothing here can do yet, and gets it once an AI is in the circle.
+  const who = 'a wish that waits', p = await person(phone)
+  p.say('make me a timetable for my week at school'); p.wait(500)
+  check(who, 'it says in half a sentence that the wish stays here', p.shows(/keep the wish on this device until I can/), p)
+  p.key(27); p.wait(300)
+  p.say("what couldn't you do"); p.wait(400)
+  check(who, '"what couldn\'t you do" lists it, with a way to take it off', p.shows(/What I couldn't do yet/) && p.shows(/timetable/) && p.shows(/forget them/), p)
+  p.wait(1500); p.shot(`${shots}/people-waiting-list.png`, 16)
+  // The next day an AI is there: the same phone, started again from what it kept, now with a pretended model.
+  const q = await person({ ...phone, powers: phone.powers | 1, saved: p.save(), model: x => x.includes('timetable') ? 'MAKE a timetable for the school week' : 'NOTHING' })
+  q.wait(6000)
+  check(who, 'once an AI is there it is offered once, with yes and no', /You asked: “make me a timetable for my week at school”\. Now I can\./.test(q.text().replace(/\s+/g, ' ')) && q.shows(/yes, do it/) && q.shows(/no, forget it/), q)
+  q.wait(1500); q.shot(`${shots}/people-waiting-offer.png`, 16)
+  q.press(/yes, do it/); q.wait(800)
+  check(who, 'yes goes on with the wish, now with the AI', q.asked.some(a => a.includes('timetable')), q)
+  q.key(27); q.wait(300); q.say("what couldn't you do"); q.wait(400)
+  check(who, 'and it no longer waits', q.shows(/Nothing is waiting/), q); plain(who, q)
+}
+{ // Paper: somebody prints a list, an essay, a list in Arabic and a month. Each sheet is laid out on A4 and Letter
+  // by headless Chrome, and its pages are kept as pictures to look at: out/shots/paper-*.png.
+  const printer = 8388608, sheets = []
+  const sheet = (who, what, p, also = () => true) => {
+    const html = p.sheets.at(-1) ?? ''
+    check(who, `${what}: one clean sheet comes out`, p.sheets.length > 0 && html.startsWith('<!doctype html>') && !/<script|<a |href|src=|url\(|\son\w+=/i.test(html) && also(html), p)
+    p.sheets.length = 0; return html
+  }
+  { const who = 'printing a list', p = await person({ ...phone, powers: phone.powers | printer })
+    p.say('a shopping list with milk, eggs and bread'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(1200)
+    p.say('print my shopping list'); p.wait(400)
+    check(who, 'it says what is printed and what comes next', p.shows(/Printing “Shopping”/) && p.shows(/choose the printer/), p)
+    sheets.push(['list', sheet(who, 'a short list', p, h => /<li[^>]*><i><\/i><span>Milk</.test(h) && /<h1[^>]*>Shopping</.test(h))])
+    p.say('larger text'); p.wait(300); p.say('print this'); p.wait(400)
+    sheet(who, 'larger text is larger on paper too', p, h => /font-size:15pt/.test(h)); plain(who, p) }
+  { const who = 'printing an essay', p = await person({ cols: 110, rows: 34, powers: printer })
+    p.say('i want to write an essay'); p.wait(400)
+    const words = ['valley', 'mill', 'river', 'harvest', 'road', 'winter']
+    p.paste(Array.from({ length: 70 }, (_, n) => `${n % 12 === 0 ? `# Part ${n / 12 + 1}\n` : ''}Paragraph ${n + 1}: the farmers of the ${words[n % 6]} met again in the long hall, spoke of the old ${words[(n + 2) % 6]}, of the prices at the market and of the weather that had turned, and went home before the rain came down over the hills.`).join('\n')); p.wait(2500)
+    p.key(27); p.wait(300)
+    p.say('print my essay'); p.wait(400)
+    sheets.push(['essay', sheet(who, 'a long essay', p, h => /Paragraph 70:/.test(h) && /<h2[^>]*>Part 6</.test(h))]) }
+  { // On the phone app, which opens heme: links: the sheet gets a small code that opens the list again there.
+    const who = 'printing in Arabic', p = await person({ ...phone, body: 'android', powers: phone.powers | printer | 4096 })
+    p.say('بالعربية'); p.wait(500); p.say('قائمة تسوق مع حليب'); p.wait(900); p.key('y'.codePointAt(0)); p.wait(1200)
+    p.say('أضف زبدة إلى قائمة التسوق'); p.wait(400); p.say('أضف خبز'); p.wait(400)
+    p.say('اطبع قائمة التسوق'); p.wait(400)
+    check(who, 'it is said in Arabic', p.text().normalize('NFKC').includes([...'طباعة'].reverse().join('')), p)
+    sheets.push(['arabic', sheet(who, 'an Arabic list', p, h => /dir="rtl"/.test(h) && /lang="ar"/.test(h) && /زبدة/.test(h) && /<svg[^>]*>/.test(h) && /يفتحه في Heme/.test(h))]) }
+  { const who = 'printing a month', p = await person({ ...phone, powers: phone.powers | printer })
+    p.say('holiday from 3 to 10 august'); p.wait(500); p.press(/keep/, 0, 0, true); p.wait(1200)
+    p.say('dentist on 14 august at 10'); p.wait(500); p.say('piano lesson on 20 august at 16'); p.wait(500)
+    p.say('print the calendar for august'); p.wait(400)
+    sheets.push(['month', sheet(who, 'a month', p, h => /August 2027/.test(h) && /<table/.test(h) && /Dentist/.test(h))])
+    p.say('print my appointments on 14 august'); p.wait(400)
+    sheet(who, 'a day', p, h => /10:00/.test(h) && /Dentist/.test(h)) }
+  { const who = 'a watch that cannot print', p = await person({ cols: 22, rows: 11, body: 'wear', round: true })
+    p.say('print my shopping list'); p.wait(400)
+    check(who, 'it says so and what would help, and prints nothing', p.sheets.length === 0 && p.shows(/can't print/), p) }
+  fs.mkdirSync(shots, { recursive: true })
+  const chrome = await paper(path.resolve(import.meta.dirname, '../out/log/paper'))
+  if (!chrome) console.log('skip paper: no google-chrome or pdftoppm here')
+  for (const [name, html] of sheets) {
+    fs.writeFileSync(`${shots}/paper-${name}.html`, html)
+    if (!chrome) continue
+    const pages = await chrome.print(html, `${shots}/paper-${name}`), want = name === 'essay' ? n => n >= 5 : n => n === 1
+    check('paper', `the ${name} takes ${name === 'essay' ? 'five pages or more' : 'one page'} on A4 (${pages.A4}) and Letter (${pages.Letter})`, want(pages.A4) && want(pages.Letter), { text: () => '' })
+  }
+  chrome?.close()
 }
 console.log(failed ? `${failed} failed` : 'everybody got through')
 process.exit(failed ? 1 : 0)

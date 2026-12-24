@@ -10,7 +10,7 @@ bool kernel_shape(kernel_t*, uint32_t round);
 bool kernel_text(kernel_t*, uint32_t* len);
 
 enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED, NOW, BATTERY, STRAIN, RANG };  /* Core.java has the same lists */
-enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT, LOG, RINGS, OPEN, PARTS };
+enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT, LOG, RINGS, OPEN, PARTS, SHEET };
 enum { ROOM = 1 << 18, WIDEST = 8192 };
 
 static kernel_t K;
@@ -106,6 +106,7 @@ FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
     case RINGS: ok = kernel_rings(&K, &n); break;
     case OPEN: ok = kernel_open(&K, &n); break;
     case PARTS: ok = kernel_parts(&K, &n); break;
+    case SHEET: ok = kernel_sheet(&K, &n); break;
     case TEXT:
 #ifdef HEME_HAS_TEXT
       ok = kernel_text(&K, &n);

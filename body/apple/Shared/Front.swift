@@ -50,6 +50,7 @@ final class Front: ObservableObject {
         if Helpers.ears { powers |= KernelHost.EARS }
         if Sound.mayListen { powers |= KernelHost.MIC }
         if KernelHost.hasLock { powers |= KernelHost.LOCK }
+        if Paper.can { powers |= KernelHost.PRINT }
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { host = nil; return }
         do {
             let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -69,6 +70,7 @@ final class Front: ObservableObject {
             h.stopped = { [weak self] why in self?.stopped = why }
             h.shut = { [weak self] why in self?.shut = why }
             h.opens = { [weak h] at in Front.leave(to: at) { h?.say("No app on this device opens that.") } }
+            h.prints = { [weak h] sheet in Paper.print(sheet) { h?.say("This device did not allow printing.") } }
             h.talks = { [weak self] on in self?.stayAwake(on) }
             Battery.follow { h.battery($0) }
             Front.locked { h.hangUp() }
@@ -138,7 +140,10 @@ final class Front: ObservableObject {
         #endif
     }
     /// Any app and any web page can send a link, so a person decides.
-    func open(_ url: URL) { offer(url.absoluteString) }
+    func open(_ url: URL) {
+        let at = url.absoluteString
+        if at.hasPrefix("heme:open/") && at.count <= 600 { host?.reopen(at) } else { offer(at) }
+    }
     func offer(_ text: String) {
         if let i = Invitation(text) { invitation = i } else { host?.say("There is no invitation in that.") }
     }

@@ -35,7 +35,7 @@ export async function person(o = {}) {
   const out = f => { const n = f(h, buf, cap); return plain.decode(new Uint8Array(e.memory.buffer, buf, n)) }
   let now = 1000
   const p = {
-    e, h, cols, rows, asked: [], fetched: [],
+    e, h, cols, rows, asked: [], fetched: [], opened: [], sheets: [],
     /// Lets time pass, and answers what the kernel asks of the web and of an AI meanwhile.
     tick(n = 1) {
       let r = 0
@@ -46,6 +46,8 @@ export async function person(o = {}) {
           const at = q.indexOf('\n'), id = +q.slice(0, at), url = q.slice(at + 1); p.fetched.push(url)
           const a = o.web?.(url), b = utf8.encode(a ?? 'no connection'); e.heme_net_in(h, id, a == null ? 0 : 200, give(b), b.length)
         }
+        // An address to open; "print:" means a sheet waits, which a body hands to its printing.
+        if (r & 16384) { const at = out(e.heme_open); if (at === 'print:') p.sheets.push(out(e.heme_sheet)); else if (at) p.opened.push(at) }
       }
       return r
     },

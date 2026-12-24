@@ -1,0 +1,390 @@
+/// Paper is a device. "Print my shopping list", "drucke den Kalender für August", "اطبع هذا": what is on the screen or
+/// named becomes a sheet (core/print_sheet.blood), and the body hands it to the printing of its own system. Only the person
+/// at this device starts that. Asked from another device or by a model, it is a button that this person can press; a
+/// device that can't print puts that button on one of the circle that can.
+namespace heme
+
+/// Power bit: the system under Heme prints a sheet. The kernel asks with the address `print:`, then `heme_sheet` gives it.
+pub const PRINT_POWER: u32 = 8388608
+/// The bodies that are apps of their own system (Android, Apple) say so with this bit, and they also own `heme:` links,
+/// so a code on paper means something only where one of them is in the circle.
+const PRINT_APP: u32 = 4096
+/// What the small code on paper holds before the thing's own name.
+const PRINT_LINK: str = "heme:open/"
+
+pub struct Printer { sheet: str }
+
+pub fn Printer.new() -> Printer { Printer { sheet: "" } }
+
+/// What a sheet is of. `Which` is several things on the screen and none chosen.
+@derive(Eq)
+enum PrintOf { Nothing, Unknown, Which, Widget { name: str }, Text { path: str }, Month { name: str, year: i64, month: i64 }, Day { name: str, day: u64 } }
+
+/// The words after "print", "" for what is on the screen now, or `.None` when the line is not about printing.
+fn print_wish(line: str) -> Option<str> {
+    if line.len() > 300 || line.contains("\n") { return .None }
+    // A button and another device name the thing exactly.
+    let t = line.trim()
+    if t.len() > 6 && t.is_char_boundary(6) && lower(t[0..6]) == "print " && print_is_ref(t[6..t.len()].trim()) { return .Some(t[6..t.len()].trim().clone()) }
+    let w = said_heard(line)
+    if said_is(w, "print.this") { return .Some("") }
+    let fits = said_fits(w, "print")
+    if fits.len() == 0 || fits[0].len() == 0 { return .None }
+    let x = fits[0][0].clone()
+    if said_listed(said_row("this"), x) { return .Some("") }
+    .Some(said_written(line, x, false))
+}
+
+fn print_is_ref(s: str) -> bool { s.starts_with("widgets/") || paper_is_text(s) || s.starts_with("month ") || s.starts_with("day ") }
+
+/// How a button and another device name a sheet.
+fn print_ref(of: PrintOf) -> str {
+    match of {
+        .Widget { name } => "widgets/$name"
+        .Text { path } => path.clone()
+        .Month { name, year, month } => "month $name $year $month"
+        .Day { name, day } => "day $name $day"
+        _ => ""
+    }
+}
+
+/// The sheet a name stands for, if that thing is here.
+fn Desk.print_ref_of(d: Desk, s: str) -> PrintOf {
+    if s.starts_with("widgets/") {
+        let name = s[8..s.len()].clone()
+        return if d.has_widget(name) { .Widget { name } } else { .Unknown }
+    }
+    if paper_is_text(s) && clean_path(s) { return if file_at(d.store.files, s) is .Some(_) || d.paper.path == s { .Text { path: s.clone() } } else { .Unknown } }
+    let p = s.split(" ")
+    if p.len() == 4 && p[0] == "month" && d.has_widget(p[1]) {
+        let year = std.num.parse_i64(p[2]) catch { _ => 0 }
+        let month = std.num.parse_i64(p[3]) catch { _ => 0 }
+        if year > 1970 && year < 3000 && month >= 1 && month <= 12 { return .Month { name: p[1].clone(), year, month } }
+    }
+    if p.len() == 3 && p[0] == "day" && d.has_widget(p[1]) {
+        let day = std.num.parse_u64(p[2]) catch { _ => 0 }
+        if day > 0 && day < 400_000 { return .Day { name: p[1].clone(), day } }
+    }
+    .Unknown
+}
+
+/// The widgets on the screen that can be printed, in their order there.
+fn Desk.print_on_glass(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in d.glass.spots { if d.has_widget(s.name) && !d.is_draft(s.name) && !out.contains(s.name) { out.push(s.name.clone()) } }
+    out
+}
+
+/// What "print this" means: the page being written, the thing in focus, or the one thing on the screen.
+fn Desk.print_current(d: Desk) -> PrintOf {
+    if d.over == .Paper && !d.paper.listing && d.paper.path != "" { return .Text { path: d.paper.path.clone() } }
+    let f = d.glass.focus.clone()
+    if f != "" && !d.is_draft(f) && d.has_widget(f) { return d.print_widget(f) }
+    let on = d.print_on_glass()
+    if on.len() == 1 { return d.print_widget(on[0]) }
+    if on.len() == 0 { .Nothing } else { .Which }
+}
+
+/// A widget, or of the calendar the month it shows, or the day that is open in it.
+fn Desk.print_widget(d: Desk, name: str) -> PrintOf {
+    if name != d.calendar_name() { return .Widget { name: name.clone() } }
+    let .Some(i) = d.live_at(name) else { return .Widget { name: name.clone() } }
+    let picked = d.glass.live[i].w.kept("picked")
+    if picked is .Num(n) { if n > 0 { return .Day { name: name.clone(), day: (n / W_ONE).to_u64() } } }
+    let shift: i64 = if d.glass.live[i].w.kept("shift") is .Num(n) { std.num.clamp(n / W_ONE, -1200, 1200) } else { 0 }
+    let now = d.clock_here()
+    let at = now.year * 12 + now.month - 1 + shift
+    .Month { name: name.clone(), year: at / 12, month: at % 12 + 1 }
+}
+
+/// Words that name a thing: a text, the calendar or a part of it, or a widget.
+fn Desk.print_of(d: Desk, words: str) -> PrintOf {
+    if words == "" { return d.print_current() }
+    if print_is_ref(words) { return d.print_ref_of(words) }
+    let cal = d.calendar_name()
+    if cal != "" {
+        let c = d.print_calendar(cal, words)
+        if c != .Nothing { return c }
+    }
+    let tw = tongue_words(words)
+    let kind = ""
+    for k in 0..tw.len() { if paper_kind(tw, k).0 != "" { kind = paper_kind(tw, k).0 } }
+    if kind != "" {
+        let p = d.paper_find(tw, kind)
+        if p != "" { return .Text { path: p } }
+    }
+    let name = d.plain_thing(words)
+    if name != "" { return d.print_widget(name) }
+    let p = d.paper_find(tw, "")
+    if p != "" { .Text { path: p } } else { .Unknown }
+}
+
+/// "the calendar for August", "den Kalender für August", "my appointments on Friday", "August": a month or a day of it.
+fn Desk.print_calendar(d: Desk, name: str, words: str) -> PrintOf {
+    let w = lower(cal_english(words)).replace(",", " ").split(" ")
+    let calendar = false
+    let month: i64 = 0
+    let year: i64 = 0
+    let number: i64 = 0
+    let day = ""
+    for x in w {
+        if in_list("calendar appointment appointments diary agenda month", x) { calendar = true }
+        let m = if x.len() > 2 { ask_month_named(x) } else { 0 }
+        if m > 0 { month = m.to_i64() }
+        else if x.len() == 4 && cal_digits(x) { year = std.num.parse_i64(x) catch { _ => 0 } }
+        else if x.len() <= 2 && cal_digits(x) { number = std.num.parse_i64(x) catch { _ => 0 } }
+        else if x == "today" { day = "day 0" }
+        else if x == "tomorrow" { day = "day 1" }
+        else if x.len() > 3 && ring_weekday(x) is .Some(n) { day = "week $n" }
+    }
+    if !calendar && month == 0 { return .Nothing }
+    let now = d.clock_here()
+    if month > 0 {
+        if year == 0 { year = if month >= now.month { now.year } else { now.year + 1 } }
+        let on = days_to(year, month, number)
+        if number >= 1 && number <= 31 && on > 0 { return .Day { name: name.clone(), day: on.to_u64() } }
+        return .Month { name: name.clone(), year, month }
+    }
+    if day != "" {
+        let (n, why) = d.cal_day_of(day, 0)
+        if why == "" && n > 0 { return .Day { name: name.clone(), day: n } }
+    }
+    d.print_widget(name)
+}
+
+/// What the person calls it.
+fn Desk.print_title(d: Desk, of: PrintOf) -> str {
+    match of {
+        .Widget { name } => d.shown_name(name)
+        .Text { path } => d.paper_title(path)
+        .Month { name: _, year, month } => "${w_nth(w_names(d.env().tongue, "time.months", W_MONTHS), month - 1)} $year"
+        .Day { name: _, day } => d.cal_date(day)
+        _ => ""
+    }
+}
+
+/// "Thursday 24 December 2026", in the person's language: when it was printed.
+fn Desk.print_today(d: Desk) -> str {
+    let t = d.clock_here()
+    "${d.cal_date(days_to(t.year, t.month, t.day).to_u64())} ${t.year}"
+}
+
+/// One device of the circle that prints, one that is on first.
+fn Desk.print_peer(d: Desk) -> Option<Peer> {
+    let found: Option<Peer> = .None
+    for p in d.link.peers() {
+        if p.powers & PRINT_POWER == 0 { continue }
+        if p.here { return .Some(p.clone()) }
+        if found is .None { found = .Some(p.clone()) }
+    }
+    found
+}
+
+/// A line at the prompt. Answers whether it was about printing.
+pub fn Desk.print_hears(mut d: Desk, line: str) -> bool {
+    let .Some(words) = print_wish(line) else { return false }
+    let here = d.powers & PRINT_POWER != 0
+    let other = d.print_peer()
+    if !here && other is .None {
+        d.glass.answer = [Line { text: d.word("print.alone"), tone: 6 }]
+        d.offer_lines(["add a device"])
+        d.waits_keep(line, "print")
+        return true
+    }
+    let of = d.print_of(words)
+    match of {
+        .Nothing => {
+            d.glass.answer = [Line { text: d.word("print.nothing"), tone: 0 }]
+            return true
+        }
+        .Unknown | .Which => {
+            d.glass.answer = [Line { text: if of == .Which { d.word("print.which") } else { d.word_with("print.none", "name", plain_line(clipped(words, 60))) }, tone: 0 }]
+            let out: Vec<NextUp> = []
+            for n in d.print_on_glass() { if out.len() < 4 { out.push(NextUp { say: d.word_with("print.button", "name", clipped(d.shown_name(n), 20)), line: "print widgets/$n", does: .Line }) } }
+            d.offer(move out, "")
+            return true
+        }
+        _ => {}
+    }
+    let title = plain_line(clipped(d.print_title(of), 60))
+    let button = NextUp { say: d.word_with("print.button", "name", clipped(d.print_title(of), 20)), line: "print ${print_ref(of)}", does: .Line }
+    if here {
+        // Only the person here starts the printing. A model or another device leaves a button for them.
+        if d.remote || d.glass.meaning_done {
+            d.glass.answer = [Line { text: d.word("print.press"), tone: 0 }]
+            d.offer([button], "")
+            return true
+        }
+        d.print_send(of)
+        d.glass.answer = [Line { text: d.word_with("print.sent", "name", title), tone: 0 }]
+        return true
+    }
+    let .Some(p) = other else { return true }
+    if p.here {
+        let _ = d.link.ask(p.id, "print", print_ref(of))
+        d.glass.answer = [Line { text: d.word_with("print.there", "device", plain_line(p.name)).replace("{name}", title), tone: 0 }]
+    } else {
+        d.glass.answer = [Line { text: d.word_with("print.later", "device", plain_line(p.name)), tone: 0 }]
+        d.waits_keep(line, "print")
+    }
+    true
+}
+
+/// Another device of the circle can't print and asks this one. Its person presses the button here, or doesn't.
+/// Answers why not, or "".
+pub fn Desk.print_asked(mut d: Desk, from_: str, text: str) -> str {
+    if d.powers & PRINT_POWER == 0 { return "this device can't print" }
+    let of = d.print_ref_of(text)
+    if of is .Unknown { return "that is not here" }
+    let title = d.print_title(of)
+    d.glass.answer = [Line { text: d.word_with("print.asked", "device", plain_line(d.peer_name(from_))).replace("{name}", plain_line(clipped(title, 60))), tone: 0 }]
+    d.offer([NextUp { say: d.word_with("print.button", "name", clipped(title, 20)), line: "print ${print_ref(of)}", does: .Line }], "")
+    ""
+}
+
+/// Makes the sheet and hands it to the body.
+fn Desk.print_send(mut d: Desk, of: PrintOf) {
+    let s = d.print_sheet(of)
+    d.printer.sheet = s.html()
+    d.outward = "print:"
+    let kind = match of { .Widget { .. } => "widget", .Text { .. } => "text", .Month { .. } => "month", .Day { .. } => "day", _ => "" }
+    d.log_note(.Info, "print", "made a sheet", [("of", log_word(kind)), ("parts", log_num(s.parts.len()))])
+}
+
+pub fn Desk.print_sheet(d: Desk, of: PrintOf) -> Sheet {
+    let tongue = d.env().tongue
+    let s = Sheet.new(d.print_title(of), d.print_today(), tongue, d.settle.comfort.text)
+    match of {
+        .Widget { name } => {
+            let items = d.print_items(name)
+            // Its own title is the title of the sheet.
+            if items.len() > 0 && items[0].does == .Say && items[0].role == "title" && lower(w_str(items[0].chars, 0, items[0].chars.len())) == lower(s.title) { let _ = items.try_remove(0) }
+            sheet_items(mut s, items, tongue)
+        }
+        .Text { path } => {
+            let lines = if d.paper.path == path && d.over == .Paper { d.paper.lines.clone() } else if file_at(d.store.files, path) is .Some(f) { f.text.split("\n") } else { [] }
+            sheet_text(mut s, lines)
+        }
+        .Month { name, year, month } => d.print_month(mut s, name, year, month)
+        .Day { name, day } => d.print_day(mut s, name, day)
+        _ => {}
+    }
+    s.code = d.print_code(of)
+    s.scan = d.word("print.scan")
+    s
+}
+
+/// The items a widget's picture is made of now, worked out on a copy so that nothing of it changes.
+fn Desk.print_items(d: Desk, name: str) -> Vec<WItem> {
+    let .Some(i) = d.live_at(name) else { return [] }
+    let w = d.glass.live[i].w.clone()
+    if w.runs != "" || w.plugin { return [] }
+    w.run.fresh(w.code)
+    w.run.drawing = true
+    let count: u64 = 0
+    let got = try w_items(mut w.run, w.code, w.code.show, d.env(), d.store.files, d.glass.plugins, 0, mut count)
+    match move got { .Ok(all) => all, .Err(_) => [] }
+}
+
+/// What is on a day of the calendar, the whole day first, then by the clock: (when, what).
+fn Desk.print_on(d: Desk, name: str, day: u64) -> Vec<(str, str)> {
+    let found: Vec<(u64, str, str)> = []
+    let year = w_date((day * 86400).to_i64(), 0).year
+    for e in d.cal_items(name) {
+        let from_ = cal_field(e, "day")
+        if from_ == 0 { continue }
+        let last = larger(cal_field(e, "last"), from_)
+        let start = if w_show(w_ring_field(e, "every")) == "year" { ring_yearly_day(from_, year) } else { from_ }
+        if day < start || day > start + smaller(last - from_, 366) { continue }
+        let minute: u64 = if w_ring_field(e, "time") is .Num(n) { if n >= 0 { (n / W_ONE).to_u64() } else { CAL_NO_TIME } } else { CAL_NO_TIME }
+        let what = clipped(w_show(w_ring_field(e, "what")), 160)
+        found.push((if minute == CAL_NO_TIME { 0 } else { minute + 1 }, if minute == CAL_NO_TIME { d.word("print.allday") } else { cal_clock_text(minute) }, move what))
+        if found.len() >= 40 { break }
+    }
+    let keys: Vec<u64> = []
+    for k in 0..found.len() { keys.push(found[k].0 * 100 + k) }
+    keys.sort()
+    [(found[k % 100].1.clone(), found[k % 100].2.clone()) for k in keys]
+}
+
+fn Desk.print_month(d: Desk, mut s: Sheet, name: str, year: i64, month: i64) {
+    let first = days_to(year, month, 1)
+    let long = (if month == 12 { days_to(year + 1, 1, 1) } else { days_to(year, month + 1, 1) }) - first
+    let monday = ((first + 4) % 7 + 7) % 7
+    let names = w_names(s.tongue, "time.days", W_DAYS).split(" ")
+    let cells: Vec<str> = []
+    for k in 0..7 { cells.push(names[(k + 1) % 7].clone()) }
+    for _ in 0..(monday + 6) % 7 { cells.push("") }
+    for n in 0..long {
+        let cell = "${n + 1}"
+        // A day is a box already: "all day" would only take its room.
+        for (when, what) in d.print_on(name, (first + n).to_u64()) { cell.push(if when == d.word("print.allday") { "\n$what" } else { "\n$when $what" }) }
+        cells.push(move cell)
+    }
+    while (cells.len() - 7) % 7 != 0 { cells.push("") }
+    s.add_month(move cells)
+}
+
+fn Desk.print_day(d: Desk, mut s: Sheet, name: str, day: u64) {
+    let all = d.print_on(name, day)
+    if all.len() == 0 { s.add(SHEET_DIM, d.word("print.day.empty"), "") }
+    for (when, what) in all { s.add(SHEET_PAIR, what, when) }
+}
+
+/// What the small code on the sheet holds: the name of the thing behind `heme:open/`, which the sheet shows anyway, and
+/// nothing secret: no key, hub or device. Only an app of the person's own (Android, Apple) opens it, so without one in the
+/// circle there is no code.
+fn Desk.print_code(d: Desk, of: PrintOf) -> str {
+    let app = d.powers & PRINT_APP != 0
+    for p in d.link.peers() { if p.powers & PRINT_APP != 0 { app = true } }
+    if !app { return "" }
+    match of {
+        .Widget { name } => "${PRINT_LINK}widgets/${web_escape(name)}"
+        .Month { name, .. } | .Day { name, .. } => "${PRINT_LINK}widgets/${web_escape(name)}"
+        .Text { path } => if file_at(d.store.files, path) is .Some(_) { "${PRINT_LINK}notes/${web_escape(path[6..path.len()])}" } else { "" }
+        _ => ""
+    }
+}
+
+/// A code from paper, opened here: `heme:open/` and the thing. It only shows what is there, so it needs no yes.
+pub fn Desk.print_opened(mut d: Desk, link: str) {
+    let path = print_unescape(link[smaller(PRINT_LINK.len(), link.len())..link.len()])
+    if path.starts_with("widgets/") && d.has_widget(path[8..path.len()]) {
+        let name = path[8..path.len()].clone()
+        d.over = .None
+        if !d.on_glass(name) { d.put_on(name) }
+        d.go(0)
+        d.show_on(name)
+        return
+    }
+    if paper_is_text(path) && clean_path(path) && file_at(d.store.files, path) is .Some(_) {
+        d.paper_open(path)
+        return
+    }
+    d.say(d.word("print.gone"))
+}
+
+/// `%E2%9C%93` back into letters; anything that isn't a whole character gives "".
+fn print_unescape(s: str) -> str {
+    let b: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '%' && i + 2 < s.len() {
+            let h = print_hex(s.byte(i + 1))
+            let l = print_hex(s.byte(i + 2))
+            if h > 15 || l > 15 { return "" }
+            b.push((h * 16 + l).to_u8())
+            i += 3
+            continue
+        }
+        b.push(if c == '+' { ' ' } else { c })
+        i += 1
+    }
+    if b.len() > 200 { return "" }
+    std.text.from_utf8(b) catch { _ => "" }
+}
+
+fn print_hex(c: u8) -> u64 {
+    if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a' + 10).to_u64() } else if c >= 'A' && c <= 'F' { (c - 'A' + 10).to_u64() } else { 99 }
+}

@@ -1,0 +1,246 @@
+/// Wishes that wait. What Heme couldn't do is kept on this device only, as the person said it, and offered once when
+/// something changed that could make it possible: an AI in the circle, a device that prints, a newer Heme that understands
+/// more. It is never sent anywhere, never told to a model and never shown where the person isn't looking.
+namespace heme
+
+/// In `private/`, so it never leaves this device. `files_for` leaves it out of what a model is told, also a model here.
+pub const WAITS_FILE: str = "private/waiting"
+/// Enough to be useful, too few to become a list to keep up with.
+const WAITS_MOST: u64 = 12
+const WAITS_LETTERS: u64 = 300
+/// A wish older than this fades: by then the person has done it otherwise or doesn't want it.
+const WAITS_DAYS: u64 = 30
+const WAITS_DAY: u64 = 86_400_000
+/// How often it looks whether something changed. Looking costs nearly nothing.
+const WAITS_EVERY: u64 = 5000
+/// Offered only to somebody who did something here in the last ten minutes, so it waits for them, not on an empty room.
+const WAITS_AWAY: u64 = 600_000
+/// No offer at night: between ten in the evening and seven in the morning by this device's clock.
+const WAITS_EARLIEST: u64 = 7
+const WAITS_LATEST: u64 = 22
+/// How long "forget them" means these wishes after they were listed.
+const WAITS_LISTED: u64 = 300_000
+
+/// `offer` names the wish offered last, which "yes" and "no" answer until `offer_until`.
+pub struct Waits { check_at: u64, listed_until: u64, offer: u64, offer_until: u64 }
+pub fn Waits.new() -> Waits { Waits { check_at: 0, listed_until: 0, offer: 0, offer_until: 0 } }
+
+/// One wish. `at` is when it was said, by this device's clock, and names it. `kind` is what could make it possible:
+/// "ai", "print", or "new" for a newer Heme. `mark` is the Heme that couldn't. An offered wish isn't offered again.
+struct Waiting { at: u64, kind: str, mark: u64, offered: bool, words: str }
+
+/// This Heme, as what it understands. A newer one knows more sentences, and so has another mark.
+fn waits_mark() -> u64 { SAID_WAYS.len() * 1_000_003 + NEAR_NOT.len() * 1009 + ANSWERS.len() }
+
+/// The wish as it is kept: one line, without what can't be shown, at most a few hundred letters.
+fn waits_clean(s: str) -> str {
+    let out = ""
+    for c in s.trim().chars() {
+        if c == '\t' || c == '\n' || c == '\r' { out.push(" ") } else if c >= 32 && c != 127 && !(c >= 0x80 && c < 0xA0) { out.push_scalar(c) }
+    }
+    if out.len() <= WAITS_LETTERS { out } else { out[0..out.floor_char_boundary(WAITS_LETTERS)].clone() }
+}
+
+/// The file: "last DAY", the day of the last offer, then a wish a line as AT KIND MARK OFFERED WORDS, by tabs.
+/// Read from a ledger that could have been changed, so whatever doesn't fit is left out.
+fn waits_read(text: str) -> (u64, Vec<Waiting>) {
+    let last: u64 = 0
+    let all: Vec<Waiting> = []
+    for l in text.split("\n") {
+        if l.starts_with("last ") { last = std.num.parse_u64(l[5..l.len()]) ?? 0; continue }
+        // The words have no tabs: `waits_clean` took them out.
+        let f = l.split("\t")
+        if f.len() != 5 || all.len() >= WAITS_MOST || !in_list("ai print new", f[1]) { continue }
+        let words = waits_clean(f[4])
+        if words == "" { continue }
+        all.push(Waiting { at: std.num.parse_u64(f[0]) ?? 0, kind: f[1].clone(), mark: std.num.parse_u64(f[2]) ?? 0, offered: f[3] == "1", words })
+    }
+    (last, all)
+}
+
+fn waits_text(last: u64, all: Vec<Waiting>) -> str {
+    if all.len() == 0 { return "" }
+    let out = "last $last\n"
+    for w in all { out.push("${w.at}\t${w.kind}\t${w.mark}\t${if w.offered { "1" } else { "0" }}\t${w.words}\n") }
+    out
+}
+
+fn Desk.waits_load(d: Desk) -> (u64, Vec<Waiting>) {
+    if file_at(d.store.files, WAITS_FILE) is .Some(f) { waits_read(f.text) } else { (0, []) }
+}
+
+/// Written by "heme", so that "undo" passes over it: nobody means these. An empty list is no file at all.
+fn Desk.waits_save(mut d: Desk, last: u64, all: Vec<Waiting>) {
+    let text = waits_text(last, all)
+    let was = if file_at(d.store.files, WAITS_FILE) is .Some(f) { f.text } else { "" }
+    if text == was { return }
+    if text == "" { d.store.record(d.time(), "heme", .Remove, WAITS_FILE, .None, "") } else { d.store.write(d.time(), "heme", WAITS_FILE, text) }
+}
+
+/// The row of what can't be done that a wish fell into, or "".
+fn waits_row(words: str) -> str {
+    let w = said_words(words)
+    for l in NEAR_NOT.split("\n") {
+        let f = l.split(";")
+        if said_holds(w, "not.${f[0]}") { return f[0].clone() }
+    }
+    ""
+}
+
+/// Keeps a wish that couldn't be done, and says so in half a sentence. `kind` "" means: whatever could help, found
+/// here. Not kept: what another device steered, a time that has to be said otherwise, and what Heme won't ever do
+/// (order and pay, or something about a printer itself) or does another way already (later, on a list).
+pub fn Desk.waits_keep(mut d: Desk, words: str, kind: str) {
+    if d.remote { return }
+    let wish = waits_clean(words)
+    // The letters of a card are most of a secret, also with a slip in them or half typed.
+    if spare_typed(wish, false) || spare_part(wish) { return }
+    if wish == "" || said_heard(wish).len() == 0 { return }
+    let why = if kind != "" { kind.clone() } else {
+        if ring_cannot(wish).0 != "" || in_list("later buy print", waits_row(wish)) { return }
+        if d.brain() is .None { "ai" } else { "new" }
+    }
+    let (last, all) = d.waits_load()
+    // Said again, it is the newest and waits once.
+    let kept: Vec<Waiting> = []
+    for w in all { if lower(w.words) != lower(wish) { kept.push(w.clone()) } }
+    while kept.len() >= WAITS_MOST { let _ = kept.remove(0) catch { std.NotFound { .. } => Waiting { at: 0, kind: "", mark: 0, offered: false, words: "" } } }
+    // `at` names the wish on its buttons, so no two share one.
+    let at = d.time()
+    for w in kept { if w.at >= at { at = w.at + 1 } }
+    kept.push(Waiting { at, kind: why.clone(), mark: waits_mark(), offered: false, words: wish })
+    let n = kept.len()
+    d.waits_save(last, kept)
+    d.glass.answer.push(Line { text: d.word("wait.kept"), tone: 1 })
+    d.log_note(.Info, "waits", "kept a wish", [("for", log_word(why)), ("waiting", log_num(n))])
+}
+
+/// Whether what kept the wish from being done has changed. Nothing is done to find out: only looked at.
+fn Desk.waits_can(d: Desk, w: Waiting) -> bool {
+    if w.kind == "print" {
+        if d.powers & PRINT_POWER != 0 { return true }
+        return if d.print_peer() is .Some(p) { p.here } else { false }
+    }
+    if w.kind == "ai" && d.brain() is .Some(_) { return true }
+    w.mark != waits_mark() && make_offline(w.words, "", d.store.files) is .Some(_)
+}
+
+/// Whether now is a time to offer anything: once a day at most, by day, not in a call, to somebody who is here, and
+/// on a quiet screen. It never goes into a notification, so nothing of it is on a locked screen.
+fn Desk.waits_may(d: Desk, last: u64) -> bool {
+    let t = d.time()
+    let hour = (t / 3_600_000) % 24
+    if hour < WAITS_EARLIEST || hour >= WAITS_LATEST { return false }
+    if last != 0 && t / WAITS_DAY <= last { return false }
+    if d.far.call.on || d.now > d.used_at + WAITS_AWAY { return false }
+    d.over == .None && d.glass.line == "" && d.glass.answer.len() == 0 && d.glass.making is .None && d.glass.errand is .None && d.glass.next_up.all.len() == 0
+}
+
+/// Lets old wishes fade, and offers the first that can be done now.
+pub fn Desk.waits_tick(mut d: Desk) {
+    // Not in the first moments after a start: the screen settles first.
+    if d.waits.check_at == 0 || d.now < d.waits.check_at {
+        if d.waits.check_at == 0 { d.waits.check_at = d.now + WAITS_EVERY }
+        return
+    }
+    d.waits.check_at = d.now + WAITS_EVERY
+    if file_at(d.store.files, WAITS_FILE) is .None { return }
+    let (last, all) = d.waits_load()
+    let t = d.time()
+    let kept: Vec<Waiting> = []
+    for w in all { if w.at + WAITS_DAYS * WAITS_DAY > t { kept.push(w.clone()) } }
+    if kept.len() != all.len() {
+        d.waits_save(last, kept.clone())
+        d.log_note(.Info, "waits", "old wishes faded", [("left", log_num(kept.len()))])
+    }
+    if !d.waits_may(last) { return }
+    for i in 0..kept.len() {
+        if kept[i].offered || !d.waits_can(kept[i]) { continue }
+        kept[i].offered = true
+        let w = kept[i].clone()
+        d.waits_save(t / WAITS_DAY, kept)
+        d.glass.answer = [Line { text: d.word_with("wait.offer", "words", plain_line(clipped(w.words, 80))), tone: 1 }]
+        d.offer([NextUp { say: d.word("wait.yes"), line: "waiting do ${w.at}", does: .Line }, NextUp { say: d.word("wait.no"), line: "waiting off ${w.at}", does: .Line }], "")
+        d.waits.offer = w.at
+        d.waits.offer_until = d.glass.next_up.until
+        d.log_note(.Info, "waits", "offered a wish", [("for", log_word(w.kind))])
+        return
+    }
+}
+
+/// "What couldn't you do", "forget them", and the buttons of both.
+pub fn Desk.waits_hears(mut d: Desk, line: str) -> bool {
+    let t = line.trim()
+    if t.len() > 300 { return false }
+    // Yes or no to the offer, said or typed, while its buttons are there.
+    if d.now < d.waits.offer_until {
+        let w = said_heard(line)
+        let yes = said_is(w, "waits.yes")
+        if yes || said_is(w, "waits.no") {
+            d.waits.offer_until = 0
+            return d.waits_hears("waiting ${if yes { "do" } else { "off" }} ${d.waits.offer}")
+        }
+    }
+    for (lead, doing) in [("waiting do ", true), ("waiting off ", false)] {
+        if !t.starts_with(lead) { continue }
+        d.waits.offer_until = 0
+        let at = std.num.parse_u64(t[lead.len()..t.len()]) ?? 0
+        let (last, all) = d.waits_load()
+        let kept: Vec<Waiting> = []
+        let found = ""
+        for w in all { if w.at == at && found == "" { found = w.words.clone() } else { kept.push(w.clone()) } }
+        if found == "" {
+            d.glass.answer = [Line { text: d.word("wait.gone"), tone: 0 }]
+            return true
+        }
+        d.waits_save(last, kept)
+        if doing {
+            // The person pressed yes here: the wish goes on as if they had said it again now.
+            d.submit(found)
+        } else {
+            let listed = d.now < d.waits.listed_until
+            d.glass.answer = []
+            if listed { d.waits_list() }
+            let rest = std.mem.replace(mut d.glass.answer, [Line { text: d.word("wait.off"), tone: 0 }])
+            for l in rest { d.glass.answer.push(l.clone()) }
+        }
+        return true
+    }
+    let w = said_heard(line)
+    if said_is(w, "waits") {
+        d.glass.answer = []
+        d.waits_list()
+        return true
+    }
+    if said_is(w, "waits.forget") || d.now < d.waits.listed_until && said_is(w, "waits.them") {
+        let (_, all) = d.waits_load()
+        d.waits_save(0, [])
+        d.waits.listed_until = 0
+        d.glass.answer = [Line { text: d.word(if all.len() == 0 { "wait.none" } else { "wait.forgot" }), tone: 0 }]
+        d.log_note(.Info, "waits", "forgot the wishes", [("were", log_num(all.len()))])
+        return true
+    }
+    false
+}
+
+/// The wishes that wait, the newest first, each with a button that takes it off. Added to what the screen says.
+fn Desk.waits_list(mut d: Desk) {
+    let (_, all) = d.waits_load()
+    if all.len() == 0 {
+        d.glass.answer.push(Line { text: d.word("wait.none"), tone: 0 })
+        d.waits.listed_until = 0
+        return
+    }
+    d.glass.answer.push(Line { text: d.word("wait.list"), tone: 0 })
+    let out: Vec<NextUp> = []
+    let k = all.len()
+    while k > 0 {
+        k -= 1
+        let w = all[k].clone()
+        d.glass.answer.push(Line { text: "• ${plain_line(clipped(w.words, 120))}", tone: 1 })
+        if out.len() < 4 { out.push(NextUp { say: d.word_with("wait.take", "words", clipped(w.words, 12)), line: "waiting off ${w.at}", does: .Line }) }
+    }
+    out.push(NextUp { say: d.word("wait.all"), line: "forget what you couldn't do", does: .Line })
+    d.offer(move out, "")
+    d.waits.listed_until = d.now + WAITS_LISTED
+}
