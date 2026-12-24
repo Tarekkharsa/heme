@@ -170,7 +170,9 @@ final class DeskTests: HostCase {
         until("the words on the screen") { h.screen().contains("wrote notes/apple.txt") }
         XCTAssertTrue(h.screen().contains("study"), h.screen())
         // Not on every frame any more.
-        until("it rests", within: 40) { let a = h.state.looks; wait(2); return h.state.looks - a < 30 }
+        var seen: [Int] = []
+        until("it rests", within: 40) { let a = h.state.looks; wait(2); seen.append(h.state.looks - a); return seen.last! < 30 }
+        if seen.last! >= 30 { XCTFail("looks in two seconds each: \(seen), \(h.why)") }
     }
 
     func testSmallScreen() throws {

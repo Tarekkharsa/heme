@@ -129,6 +129,13 @@ static bool mount_extra(void) {
    When two disks fit (copies of one image share their mark) neither is taken: the person is asked to take one out, and
    this waits as long as it takes. HEME-DATA is taken only from the disk of HEME-BOOT, or, when there is no HEME-BOOT at
    all, from the only disk that has it. */
+/* A machine without a clock, such as a Pi, starts in 1970, and no certificate is valid there. Until the network tells
+   the time it is at least as late as this was built, and as the last thing that was written here. */
+static void clock_least(time_t at) {
+  struct timespec t = {.tv_sec = at};
+  if (at > (time_t)(unix_ms() / 1000) && clock_settime(CLOCK_REALTIME, &t) == 0) shared->guessed = 1;
+}
+
 static void storage_main(void) {
   bool data = false, boot = false, ready = false, clash = false; uint64_t began = now_ms(), boot_at = 0, data_at = 0, seen = 0;
   char want[16] = "", disk[40] = ""; boot_option("heme.disk", want, sizeof want); want[strspn(want, "0123456789abcdef")] = 0;
@@ -160,7 +167,11 @@ static void storage_main(void) {
     for (int i = 0; disk[0] && i < n; i++) {
       if (strcmp(f[i].disk, disk)) continue;
       if (f[i].boot && !boot && (boot = mount_part(f[i].path, f[i].type, "HEME-BOOT", BOOT, false))) { boot_at = t; if (mount_extra()) kill(loader, SIGUSR1); }
-      if (!f[i].boot && !data && (data = mount_part(f[i].path, f[i].type, "HEME-DATA", DATA, true))) data_at = t;
+      if (!f[i].boot && !data && (data = mount_part(f[i].path, f[i].type, "HEME-DATA", DATA, true))) {
+        struct stat last; data_at = t;
+        /* A file that a wrong clock dated far ahead would make this one wrong as well. */
+        if (shared->guessed && stat(DATA "/ledger", &last) == 0 && last.st_mtime < BUILT + 5 * 31536000LL) clock_least(last.st_mtime);
+      }
     }
     /* Not before the settings are there too: they say whether the files are locked, for example. */
     if (data_at && !ready && (boot || t - data_at > 2500)) { write_text(RUN "/ready", "data"); ready = true; }
@@ -375,6 +386,7 @@ void boot_main(void) {
   int signals = signalfd(-1, &all, SFD_CLOEXEC | SFD_NONBLOCK), heard = uevents(), drivers = uevents();
   if ((loader = branch()) == 0) modules_main(drivers);
   close(drivers);
+  clock_least(BUILT);
   if ((storage = branch()) == 0) storage_main();
   console_mode(true);
   for (;;) {
@@ -419,7 +431,7 @@ void boot_main(void) {
         if (cards[c].radio == gone) { cards[c].radio = 0; cards[c].again = now + 5000; }
       }
       if (gone == storage) { storage = 0; if (access(RUN "/ready", F_OK) < 0) write_text(RUN "/ready", "none"); }
-      if (gone == clock_setter) clock_setter = 0;
+      if (gone == clock_setter) { clock_setter = 0; if (WIFEXITED(status) && !WEXITSTATUS(status)) shared->guessed = 0; }
       if (gone == loader) { int again = uevents(); if ((loader = branch()) == 0) modules_main(again); close(again); }
       if (gone != face) continue;
       face = 0;

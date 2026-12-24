@@ -85,6 +85,7 @@ final class KernelHost: NSObject {
     private var link: HubLink?, dialed = "", dialDue = true, up = false
     private var speaking = false, unsaid = false, saidAt = 0.0, lastSaid = "", lastList = ""
     private var restarts = 0, looks = 0
+    private var lastRest: UInt32 = 0, lastWant: UInt32 = 0
 
     init(_ setup: Setup) {
         self.setup = setup
@@ -302,6 +303,8 @@ final class KernelHost: NSObject {
     func screen() -> String { var s = ""; thread.wait { [self] in if running { s = read() } }; return s }
     /// Waits until everything posted so far has happened, and one more look at the kernel.
     func settle() { thread.wait { [self] in woke(); stir() } }
+    /// For a test that finds it awake: what the kernel last wanted, and how long it would rest.
+    var why: String { var s = ""; thread.wait { [self] in s = "wants \(lastWant), rests \(lastRest) ms, pressure \(pressure), owes \(owed), fetches \(fetching)" }; return s }
     /// `looks` counts how often the kernel was woken.
     var state: (running: Bool, linked: Bool, restarts: Int, looks: Int) {
         var s = (false, false, 0, 0)
@@ -462,7 +465,7 @@ final class KernelHost: NSObject {
         }
         guard let now = tick() else { return }
         let want = now | owed
-        owed = 0
+        owed = 0; lastWant = want
         let has = { (bit: Int) in want & UInt32(bit) != 0 }
         if has(DREW) && !reading { unsaid = true } // reading makes the kernel draw everything again
         if shown && (has(DREW) || redraw) { draw() }
@@ -575,6 +578,7 @@ final class KernelHost: NSObject {
         if !goesOn && !gone && !ended { return leave() } // the call it went on for is over
         var ms: UInt32 = 0
         guard running, ok(kernel_rest(k, &ms)) else { return pace(running ? 1 : nil) }
+        lastRest = ms
         var asked = size
         guard ok(kernel_letters(k, &asked)) else { return pace(1) }
         if asked != size { size = asked; DispatchQueue.main.async { [weak self] in self?.letters?(asked) } }

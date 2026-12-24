@@ -44,7 +44,7 @@ bool boot_option(const char* name, char* out, size_t size); /* NAME or NAME=VALU
 bool has_address(void);
 bool clock_right(void);     /* false on a machine without a clock until the network has told the time */
 #ifndef BUILT
-#define BUILT 1766448000    /* when this was built: an earlier clock is a wrong one */
+#define BUILT 1797984000    /* 23 December 2026, moved on with a release: an earlier clock is a wrong one */
 #endif
 /* Starts a program in a session of its own, without a shell. A pipe end that is not wanted is null. */
 pid_t start(const char* const* argv, int* out, int* err, bool humble);
@@ -114,7 +114,7 @@ int dhcp_main(const char* event);
 /* ui.c */
 /* The key of a password-sealed ledger stays here, so that a restarted program doesn't ask again. */
 /* `asking`: a person is being asked something, which may take long; PID 1 waits for a new version meanwhile. */
-typedef struct { volatile uint64_t beat; volatile uint32_t failures; volatile uint8_t key_how, salt[16], key[32], asking; } shared_t;
+typedef struct { volatile uint64_t beat; volatile uint32_t failures; volatile uint8_t key_how, salt[16], key[32], asking, guessed; } shared_t; /* guessed: the clock was set to the least it can be */
 extern shared_t* shared;
 enum { LEAVE_OFF = 0, LEAVE_BROKEN = 20, LEAVE_NO_SCREEN = 21, LEAVE_NEW = 22 /* a new version is loaded: start it (kexec) */ };
 int ui_main(void);

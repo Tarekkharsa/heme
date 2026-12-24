@@ -26,7 +26,7 @@ void say(const char* format, ...) {
 uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 uint64_t unix_ms(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return t.tv_sec < 0 ? 0 : (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 
-bool clock_right(void) { return unix_ms() / 1000 >= BUILT; }
+bool clock_right(void) { return !shared->guessed && unix_ms() / 1000 >= BUILT; }
 
 bool read_text(const char* path, char* out, size_t size) {
   int fd = open(path, O_RDONLY | O_CLOEXEC); size_t n = 0;
