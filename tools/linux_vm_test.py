@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boots the Linux images in QEMU and uses them as a person would.
-linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, power, arm64 or pi
+linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, power, stick, install, arm64 or pi
 arm64 and pi start themselves again in the build container, which has QEMU for ARM; the others use KVM.
 Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
 Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
@@ -66,9 +66,17 @@ def changed(p, q, y0=0.0, y1=1.0):
     a, z = int(h * y0), int(h * y1); n = sum(1 for y in range(a, z, 2) for x in range(0, w, 2) if rows[y][x * b:x * b + 3] != q[3][y][x * b:x * b + 3])
     return n / max(1, len(range(a, z, 2)) * len(range(0, w, 2)))
 
+def own(path):
+    """A disk for a virtual machine: only an image file under out/, never a device of this computer."""
+    real = os.path.realpath(path)
+    if not real.startswith(os.path.join(os.path.realpath(ROOT), "out") + os.sep) or not os.path.isfile(real) or real.startswith("/dev"):
+        raise SystemExit(f"refused: {path} is not an image file under out/")
+    return real
+
 class Machine:
     def __init__(s, name, out, extra="", size=(1280, 800), touch=True, disk=None, usb=True):
         s.usb = usb; s.name, s.out, s.size, s.slow = name, out, size, name in ("arm64", "pi"); s.tmp = tempfile.mkdtemp(prefix="vm-", dir=out); s.seen = 0; s.p = None; s.reason = "?"
+        s.drives = None  # [(file, how)] in place of the one disk: how is "virtio", "usb" (a stick) or "sata MODEL"
         s.arm = s.slow; image = disk or os.path.join(ROOT, "out", "heme-linux-arm64.img" if s.arm else "heme-linux-pc.img")
         s.disk = f"{s.tmp}/disk.img"; subprocess.run(["cp", "--sparse=always", image, s.disk], check=True)
         if name == "pi": os.truncate(s.disk, 256 << 20)  # an SD card's size is a power of two here
@@ -85,7 +93,15 @@ class Machine:
         def flash(code, vars_):
             if not begun: shutil.copy(vars_, f"{s.tmp}/vars")
             return ["-drive", f"if=pflash,format=raw,readonly=on,file={code}", "-drive", f"if=pflash,format=raw,file={s.tmp}/vars"]
-        block = ["-drive", f"if=none,id=d,format=raw,file={s.disk}", "-device", "virtio-blk-pci,drive=d"]
+        block = ["-drive", f"if=none,id=d,format=raw,file={own(s.disk)}", "-device", "virtio-blk-pci,drive=d"]
+        if s.drives is not None:
+            block = []
+            for i, (f, how, *more) in enumerate(s.drives):
+                block += ["-drive", f"if=none,id=d{i},format=raw,file={own(f)}" + "".join("," + x for x in more)]
+                if how == "usb": block += ["-device", f"usb-storage,drive=d{i},removable=on,bootindex={i + 1}"]
+                elif how.startswith("sata"): block += ["-device", f"ide-hd,drive=d{i},bus=ide.{i},bootindex={i + 1},model={how[5:] or 'QEMU HARDDISK'},serial=T{i}"]
+                else: block += ["-device", f"virtio-blk-pci,drive=d{i},bootindex={i + 1}"]
+            if any(d[1] == "usb" for d in s.drives) and not s.usb: block = ["-device", "qemu-xhci"] + block
         if s.name == "pi":
             boot = f"{s.tmp}/pi"; os.makedirs(boot, exist_ok=True); s.fat("mcopy", "-n", "-o", "::/pi/vmlinuz", "::/pi/initramfs", "::/pi/bcm2710-rpi-3-b.dtb", boot)
             without_node(f"{boot}/bcm2710-rpi-3-b.dtb", b"bluetooth")
@@ -458,6 +474,108 @@ def stick(name, out):
         check("the program on the stick never ran", "this must never run" not in m.text()); check("the file system was left clean", clean)
     finally: m.stop()
 
+def windows_disk(path, size=6 << 30):
+    """A disk as a PC with Windows has it: a GPT with the EFI part, Microsoft's reserved part, NTFS and recovery."""
+    import uuid
+    def guid(text): return uuid.UUID(text).bytes_le
+    parts = [("C12A7328-F81F-11D2-BA4B-00A0C93EC93B", 2048, 206847, b"EFI system partition"), ("E3C9E316-0B5C-4DB8-817D-F92DF00215AE", 206848, 239615, b"Microsoft reserved partition"),
+             ("EBD0A0A2-B9E5-4433-87C0-68B6B72699C7", 239616, size // 512 - 2 * 1024 * 1024 // 512 - 1, b"Basic data partition"), ("DE94BBA4-06D1-4D40-A16A-BFD50179D6AC", size // 512 - 2 * 1024 * 1024 // 512, size // 512 - 34, b"Recovery")]
+    entries = b"".join(guid(t) + os.urandom(16) + struct.pack("<QQQ", a, b, 0) + name.decode().encode("utf-16-le").ljust(72, b"\0") for t, a, b, name in parts).ljust(128 * 128, b"\0")
+    last = size // 512 - 1
+    def header(me, other, table):
+        h = bytearray(struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0, me, other, 34, last - 33, os.urandom(16), table, 128, 128, zlib.crc32(entries)))
+        h[16:20] = struct.pack("<I", zlib.crc32(bytes(h))); return bytes(h).ljust(512, b"\0")
+    mbr = bytearray(512); mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\0\2\0", 0xEE, b"\xff\xff\xff", 1, min(last, 0xFFFFFFFF)); mbr[510:512] = b"\x55\xaa"
+    with open(path, "wb") as d:
+        d.truncate(size); d.write(mbr); d.write(header(1, last, 2)); d.write(entries)
+        d.seek((last - 32) * 512); d.write(entries); d.write(header(last, 1, last - 32))
+        d.seek(239616 * 512); d.write(b"\xebR\x90NTFS    " + b"\0" * 500)  # what Windows' own part starts with
+    subprocess.run(["mformat", "-i", f"{path}@@{2048 * 512}", "-T", str(206847 - 2048 + 1), "-v", "SYSTEM", "-F", "::"], check=True)
+    subprocess.run(["mmd", "-i", f"{path}@@{2048 * 512}", "::/EFI", "::/EFI/Microsoft", "::/EFI/Microsoft/Boot"], check=True)
+
+def table_of(path):
+    """The signature and the parts of an old-style table, or None when the disk has none."""
+    s = open(path, "rb").read(512)
+    if s[510:512] != b"\x55\xaa": return None
+    return s[440:444].hex(), [struct.unpack("<BxxxBxxxII", s[446 + 16 * i:462 + 16 * i]) for i in range(4)]
+
+def part_file(path, n, tmp):
+    """Part n (from 1) of a disk image, copied out to be looked at."""
+    _, parts = table_of(path); _, _, first, count = parts[n - 1]; out = f"{tmp}/part{n}"
+    with open(path, "rb") as d, open(out, "wb") as o: d.seek(first * 512); o.write(d.read(count * 512))
+    return out
+
+def install(name, out):
+    """Installing from the stick onto the computer's own disk, as a person with nothing beside it would: an empty
+    disk, and one with Windows. Then the stick is taken away and the disk starts by UEFI and by BIOS, with what
+    was made before, takes an update, and a cut of power in the middle of a second install harms nothing."""
+    m = Machine("uefi", out, "console=ttyS0", touch=True); stick = m.disk
+    disk, win = f"{m.tmp}/disk.raw", f"{m.tmp}/windows.raw"; open(disk, "wb").truncate(4 << 30); windows_disk(win)
+    m.setting("wifi", "Home\nsecret-of-home\n")
+    def put_fat(img, path, data): open(f"{m.tmp}/f", "wb").write(data); subprocess.run(["mcopy", "-i", f"{img}@@1M", "-o", f"{m.tmp}/f", path], check=True, capture_output=True)
+    r = Releases(m.fat("mtype", "::/heme/initramfs")); put_fat(stick, "::/heme/initramfs", r.initramfs("0.2"))
+    boots = [0]
+    def boot(drives, firmware="uefi"):
+        if boots[0]: shutil.copy(m.log, f"{out}/install-{boots[0]}.log")  # each start empties the serial log
+        boots[0] += 1; m.drives = drives; m.name = firmware; m.start()
+        up = m.wait(r"picture up", 90); time.sleep(4); return up
+    def choose_and_write(shots, yeses):
+        m.press("esc"); m.type("install heme\n"); listed = m.wait(r"HEME install: disk", 20); time.sleep(1.5); m.settle(f"{shots}-1-list")
+        m.press("ret"); time.sleep(0.5); m.settle(f"{shots}-2-sure")
+        for i in range(yeses):
+            time.sleep(1); m.press("down"); m.press("ret"); time.sleep(0.5)
+            if i + 1 < yeses: m.settle(f"{shots}-3-surer")
+        return listed and m.wait(r"HEME install: writing", 10)
+    try:
+        check("starts from the stick", boot([(stick, "usb"), (disk, "virtio")]))
+        m.press("ret"); m.type("write notes/keep.txt remember me\n"); time.sleep(1)
+        check("one yes for an empty disk, and it writes", choose_and_write("install-a", 1))
+        for n in range(1, 6): m.wait(rf"HEME install: step {n}", 120); m.shot(f"install-a-4-step{n}")
+        done = m.wait(r"HEME install: (done|failed.*)", 300); time.sleep(1); m.settle("install-a-5-done")
+        check("Heme is written and checked", done and done[1] == "done", done and done[0])
+        t = table_of(disk); check("the disk has a table of its own, with a mark of its own", t and t[0] not in ("48454d45", "00000000") and t[1][0][1] == 0x0C and t[1][1][1] == 0x83, t)
+        conf = subprocess.run(["mtype", "-i", f"{disk}@@1M", "::/limine.conf"], capture_output=True, text=True).stdout
+        check("every start on it names that mark", t and conf.count(f"heme.disk={t[0]}") == conf.count("cmdline:") > 0, conf[-300:])
+        check("the Wi-Fi came along", subprocess.run(["mtype", "-i", f"{disk}@@1M", "::/heme/wifi"], capture_output=True).stdout == b"Home\nsecret-of-home\n")
+        check("both places of the system are there as on the stick", all(subprocess.run(["mdir", "-i", f"{disk}@@1M", f"::/heme/{f}"], capture_output=True).returncode == 0 for f in ("vmlinuz", "initramfs", "extra-pc.sqfs")) and subprocess.run(["mdir", "-i", f"{disk}@@1M", "::/EFI/BOOT/BOOTX64.EFI"], capture_output=True).returncode == 0)
+        m.press("ret"); why = m.ended(60); check("turn off on the last screen switches off", why == "guest-shutdown", why)
+        data = part_file(disk, 2, m.tmp)
+        check("what was made is on the disk, which is clean", b"remember me" in subprocess.run(["debugfs", "-R", "cat /ledger", data], capture_output=True).stdout and subprocess.run(["e2fsck", "-f", "-n", data], capture_output=True).returncode == 0)
+
+        check("the stick taken away, the disk starts by UEFI", boot([(disk, "virtio")]))
+        r1 = re.search(r"ledger (\w+), (\d+) bytes", m.text()); check("with what was made before", r1 and r1[1] == "restored", r1 and r1[0])
+        check("and its own data part", re.search(r"HEME storage HEME-DATA: ext4 on /dev/vda2", m.text()))
+        m.press("ret"); m.type("cat notes/keep.txt\n"); m.settle("install-b-uefi"); m.ask("system_powerdown"); m.ended()
+        check("by BIOS too, and with the stick put back in it still uses its own disk", boot([(disk, "virtio"), (stick, "usb")], "bios") and re.search(r"HEME storage HEME-DATA: ext4 on /dev/vda2", m.text()) and re.search(r"ledger restored", m.text()))
+        m.press("ret"); m.type("cat notes/keep.txt\n"); m.settle("install-c-bios"); m.ask("system_powerdown"); m.ended()
+
+        # One update, as an installed PC takes it: looked for, asked, fetched into the second place, started well.
+        r.offer("0.3", lambda *a: subprocess.run([a[0], "-i", f"{disk}@@1M", *a[1:]], check=True, capture_output=True).stdout, r.initramfs("0.3")); put_fat(disk, "::/heme/updates", f"http://10.0.2.2:{r.port}\n".encode())
+        boot([(disk, "virtio")]); check("the installed disk looks for an update", m.wait(r"HEME update: looked, found version 0\.3", 120)); time.sleep(1); m.ask("system_powerdown"); m.ended()
+        m.drives = [(disk, "virtio")]; m.start(); check("and asks", m.wait(r"HEME asks: Heme 0\.3 is here", 90)); m.press("ret")
+        check("takes it, and it starts well", m.wait(r"HEME update: version 0\.3 started well, and starts from now on", 300))
+        conf = subprocess.run(["mtype", "-i", f"{disk}@@1M", "::/limine.conf"], capture_output=True, text=True).stdout
+        check("its bootloader still names the disk's own mark", t and conf.count(f"heme.disk={t[0]}") == conf.count("cmdline:") > 0, conf[-400:])
+        time.sleep(2); m.ask("system_powerdown"); m.ended()
+
+        # A disk with Windows on it, and the power cut while it is written.
+        check("the stick starts again", boot([(stick, "usb"), (win, "sata TOSHIBA MQ01ABD050", "throttling.bps-write=8000000")]))
+        m.press("ret"); m.press("esc"); m.type("install heme\n"); m.wait(r"HEME install: disk", 20); time.sleep(1.5)
+        check("Windows is seen on its disk", re.search(r"HEME install: disk sd\w+, 6442 MB, sectors of 512, -, windows, TOSHIBA MQ01ABD0, judged 0", m.text()), re.findall(r"HEME install: disk .*", m.text()))
+        check("the stick it runs from is never offered", re.search(r"HEME install: disk sd\w+, \d+ MB, sectors of 512, sum, heme, .*judged 2", m.text()))
+        m.settle("install-d-1-windows"); m.press("ret"); time.sleep(0.5); m.settle("install-d-2-sure"); time.sleep(1); m.press("down"); m.press("ret"); time.sleep(0.5); m.settle("install-d-3-surer")
+        check("a disk that holds something asks twice", "HEME install: writing" not in m.text())
+        time.sleep(1); m.press("down"); m.press("ret"); check("and writes after the second yes", m.wait(r"HEME install: writing", 10))
+        m.wait(r"HEME install: step 2", 60); time.sleep(3); m.p.kill(); m.p.wait(); shutil.copy(m.log, f"{out}/install-cut.log")
+        check("cut in the middle: the disk holds nothing that starts or looks like anything", table_of(win) is None)
+        check("the stick still starts, with what was made", boot([(stick, "usb"), (win, "sata TOSHIBA MQ01ABD050", "throttling.bps-write=8000000")]) and re.search(r"ledger restored", m.text()))
+        m.press("ret"); m.press("esc"); m.type("install heme\n"); m.wait(r"HEME install: disk", 20); time.sleep(1.5)
+        check("and the half-written disk is empty, to install again", re.search(r"HEME install: disk sd\w+, 6442 MB, sectors of 512, -, empty, TOSHIBA MQ01ABD0, judged 0", m.text()), re.findall(r"HEME install: disk .*", m.text()))
+        m.press("ret"); time.sleep(1.5); m.press("down"); m.press("ret")
+        check("installed again", m.wait(r"HEME install: writing", 10) and m.wait(r"HEME install: done", 300)); m.settle("install-e-done"); m.press("ret"); m.ended(60)
+        check("and it starts by itself", boot([(win, "sata TOSHIBA MQ01ABD050", "throttling.bps-write=8000000")]) and re.search(r"ledger restored", m.text())); m.settle("install-f-started"); m.ask("system_powerdown"); m.ended()
+    finally: m.stop(); r.stop()
+
 class Releases:
     """Where updates come from, on this computer: keys made here, files signed here, every request kept."""
     def __init__(s, base_initramfs):
@@ -576,5 +694,5 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
         sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
-    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power, "stick": stick}.get(name, whole)(name, out)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power, "stick": stick, "install": install}.get(name, whole)(name, out)
     print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

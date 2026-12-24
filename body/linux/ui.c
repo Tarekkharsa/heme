@@ -76,7 +76,7 @@ static void revive(void) {
   say("HEME kernel trapped: %s; starting it again from the ledger", K.trap ? K.trap : "?");
   if (kernel_hopeless(&K, now_ms())) { say("HEME kernel keeps failing; the ledger is untouched"); _exit(LEAVE_BROKEN); }
   if (!kernel_start(&K, wall(), true, 0)) { say("HEME kernel did not start again: %s", K.trap ? K.trap : "?"); _exit(LEAVE_BROKEN); }
-  enter_circle(); all_dirty = true; wifi_fresh(); power_fresh(); stick_fresh();
+  enter_circle(); all_dirty = true; wifi_fresh(); power_fresh(); stick_fresh(); install_fresh();
 }
 #define TRY(call) do { if (!(call)) revive(); } while (0)
 
@@ -461,11 +461,11 @@ int ui_main(void) {
       if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
         K.powers = have; clock_gap = gap;
         TRY(kernel_save(&K)); TRY(kernel_start(&K, wall(), false, 0)); all_dirty = true;
-        enter_circle(); wifi_fresh(); power_fresh(); stick_fresh();
+        enter_circle(); wifi_fresh(); power_fresh(); stick_fresh(); install_fresh();
         say("HEME kernel: started again with%s the network", have & 2 ? "" : "out");
       }
     }
-    wifi_run(now, net_now); power_run(now); stick_run(now);
+    wifi_run(now, net_now); power_run(now); stick_run(now); install_run();
     if (!opt.no_net) { link_run(now); web_run(now); }
     uint32_t want = 0, len = 0; rest = 0;
     TRY(kernel_tick(&K, now - t0 + 1, &want));
@@ -483,7 +483,13 @@ int ui_main(void) {
       /* The keyboard on the screen comes up for a finger; who uses a mouse has keys. */
       if (!strcmp(order, "board")) { if (touched_at && now - touched_at < 3000) show_board(true); }
       else if (!strcmp(order, "sleep")) sleep_now = true;
-      else if (!power_order(order) && !stick_order(order)) wifi_order(order, now);
+      else if (!strncmp(order, "install go ", 11)) {
+        /* What the person made goes onto the new disk as it is now. */
+        if (writer) { waitpid(writer, 0, 0); writer = 0; }
+        TRY(kernel_save(&K)); store();
+        install_order(order, used_at && now - used_at < 3000);
+      }
+      else if (!power_order(order) && !stick_order(order) && !install_order(order, false)) wifi_order(order, now);
       explicit_bzero(order, sizeof order);
     }
     if (want & WANT_MODEL) { len = 0; TRY(kernel_outbox(&K, &len)); if (len) TRY(kernel_reply(&K, "SAY This device has no model.\nDONE", 34)); }
@@ -522,7 +528,7 @@ int ui_main(void) {
         /* Its own clock stood still meanwhile. The kernel learns the time when it starts, so it starts again:
            what it had is in the ledger. */
         now = now_ms(); used_at = touched_at = now; clock_gap = (int64_t)unix_ms() - (int64_t)now;
-        K.zone = (int32_t)zone_minutes(); TRY(kernel_start(&K, wall(), false, 0)); enter_circle(); wifi_fresh(); power_fresh(); stick_fresh();
+        K.zone = (int32_t)zone_minutes(); TRY(kernel_start(&K, wall(), false, 0)); enter_circle(); wifi_fresh(); power_fresh(); stick_fresh(); install_fresh();
         /* A graphics card may come back with nothing set up: the picture is set up anew, which costs a flicker. */
         input_scan(); screen_close(); screen_find(); new_screen();
       }

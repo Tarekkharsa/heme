@@ -37,14 +37,26 @@ static bool label_is(const char* device, const char* label, const char** type) {
     }
   return false;
 }
-static bool mount_label(const char* label, const char* at, bool write) {
+/* Whether a part lies on the disk with this mark (heme.disk=, its table's 4 bytes in hex): an installed Heme and
+   the stick it came from may both be in, with the same names, and each uses its own. */
+static bool marked(const char* part, const char* mark) {
+  char disk[40], path[300], hex[9]; uint8_t s[512];
+  if (!disk_of(part, disk, sizeof disk)) return false;
+  snprintf(path, sizeof path, "/dev/%s", disk);
+  int fd = open(path, O_RDONLY | O_CLOEXEC); if (fd < 0) return false;
+  ssize_t r = pread(fd, s, sizeof s, 0); close(fd);
+  if (r != sizeof s || s[510] != 0x55 || s[511] != 0xAA) return false;
+  snprintf(hex, sizeof hex, "%02x%02x%02x%02x", s[440], s[441], s[442], s[443]);
+  return !strcmp(hex, mark);
+}
+static bool mount_label(const char* label, const char* at, bool write, const char* mark) {
   DIR* d = opendir("/sys/class/block"); struct dirent* e; bool ok = false;
   if (!d) return false;
   while (!ok && (e = readdir(d))) {
     char path[300]; const char* type = 0;
     if (e->d_name[0] == '.' || !strncmp(e->d_name, "loop", 4) || !strncmp(e->d_name, "ram", 3)) continue;
     snprintf(path, sizeof path, "/dev/%s", e->d_name);
-    if (!label_is(path, label, &type)) continue;
+    if (!label_is(path, label, &type) || (mark[0] && !marked(e->d_name, mark))) continue;
     unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME | (write ? 0 : MS_RDONLY);
     const char* how = !strcmp(type, "vfat") ? "umask=077,utf8" : "";
     ok = mount(path, at, type, flags, how) == 0;
@@ -80,9 +92,13 @@ static bool mount_extra(void) {
 }
 static void storage_main(void) {
   bool data = false, boot = false, ready = false; uint64_t began = now_ms(), boot_at = 0, data_at = 0;
+  /* The disk it was started from is named on the command line. One whose table was changed since is found by
+     the names alone after a while, as before there were marks. */
+  char want[16] = ""; boot_option("heme.disk", want, sizeof want); want[strspn(want, "0123456789abcdef")] = 0;
   for (;;) {
-    if (!data && (data = mount_label("HEME-DATA", DATA, true))) data_at = now_ms();
-    bool came = !boot && (boot = mount_label("HEME-BOOT", BOOT, false)); if (came) boot_at = now_ms();
+    const char* mark = now_ms() - began < 8000 ? want : "";
+    if (!data && (data = mount_label("HEME-DATA", DATA, true, mark))) data_at = now_ms();
+    bool came = !boot && (boot = mount_label("HEME-BOOT", BOOT, false, mark)); if (came) boot_at = now_ms();
     /* Not before the settings are there too: they say whether the files are locked, for example. */
     if (data_at && !ready && (boot || now_ms() - data_at > 2500)) { write_text(RUN "/ready", "data"); ready = true; }
     if (came && mount_extra()) kill(loader, SIGUSR1);

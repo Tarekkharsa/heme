@@ -15,6 +15,8 @@ system() { # KIND CPU RELEASE_ENDING: makes $work/initramfs-KIND and $work/fat/h
   cp $u/bin/busybox "$b/bin/"; cp $u/usr/bin/curl "$b/usr/bin/"; cp $u/sbin/wpa_supplicant $u/usr/sbin/wpa_supplicant "$b/usr/sbin/" 2>/dev/null || [ -e "$b/usr/sbin/wpa_supplicant" ]
   cp $u/sbin/e2fsck "$b/sbin/"; cp -P $u/lib/*.so* "$b/lib/"; cp -P $u/usr/lib/*.so* "$b/usr/lib/"
   [ $kind != pc ] || cp $u/usr/sbin/kexec "$b/usr/sbin/" 2>/dev/null || cp $u/sbin/kexec "$b/sbin/" # for updates (body/linux/update.c)
+  # for installing onto a disk of the PC (body/linux/install.c); the container is the same Alpine for x86_64
+  [ $kind != pc ] || { cp $u/sbin/mke2fs "$b/sbin/"; cp /sbin/mkfs.fat /usr/bin/limine "$b/usr/sbin/"; }
   cp $u/etc/ssl/certs/ca-certificates.crt "$b/etc/ssl/certs/"; ln -s certs/ca-certificates.crt "$b/etc/ssl/cert.pem"
   case $cpu in x86_64) cp out/heme-init-x64 "$b/init" ;; *) cp out/heme-init-arm64 "$b/init" ;; esac
   ln -s /init "$b/sbin/modprobe"; ln -s /init "$b/sbin/heme-dhcp"

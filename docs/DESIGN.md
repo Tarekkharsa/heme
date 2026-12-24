@@ -657,6 +657,7 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `stick ask ID`, a new line, a shelf's question | what is on the USB stick: `list` and `read` of [docs/BRING.md](BRING.md) |
 | `stick out` | let go of the stick |
 | `sleep` | save, then sleep |
+| `install look`, `install go TOKEN` | list the disks; write Heme onto one. The body refuses `go` unless a key or a touch came in the last 3 seconds |
 
 | Body to kernel (`heme_machine_in`) | |
 | --- | --- |
@@ -668,6 +669,9 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `stick in\|here\|out\|safe\|unreadable` | a stick was put in, is still in after a new start, was pulled out, was let go as asked, can't be read |
 | `stick answer ID 1\|2`, a new line, the answer | 1 with the answer of a shelf, 2 with `{"why"}`: a word for the reason, which the kernel says in the person's language |
 | `key brighter\|darker\|louder\|quieter\|mute\|sleep` | a key of the computer for it was pressed; a lid that closes is `key sleep` |
+| `install able 0\|1\|2` | 2: this is a PC started from its stick image, which can install itself |
+| `install list`, then `d TOKEN BYTES SECTOR FLAGS WHAT JUDGED MAKER MODEL` each | the disks: flags `s` self, `b` busy, `r` read-only, `u` USB, `m` removable, `g` gone; what is on it; judged 0 fits, else why not; maker and model in hex |
+| `install step N`, `install done`, `install failed WHY` | how writing goes, steps 1 to 5 |
 
 - **Names are anybody's.** A name travels in hex, is at most 32 bytes, and is shown without control characters or
   characters that turn the writing. At most 24 networks are listed.
@@ -698,6 +702,14 @@ a text to read, "keep" for a copy among Heme's own files, marked as having come 
 - **Only this computer sees it.** The questions go from the panel to the body and back; nothing is offered to the
   circle. Opening the panel is for who is at the computer, since a kept file does reach the circle.
 - **The disk Heme runs from** is never taken for a stick, also when Heme was started from one.
+
+**Installing.** "install heme" on a PC started from its stick lists the disks (`core/machine_install.blood`) and writes
+one (`body/linux/install.c`, with the choices and checks as pure functions in `body/linux/pick.c`, tested by
+`tools/pick_test.c`). Writing is only for who is at the computer: a voice, a model or another device can open the list
+and no more, a yes counts only from a key or a touch, twice for a disk that holds anything, and the body checks again
+that a person pressed something before it writes. The disk is checked once more just before (size, sectors, read-only,
+in use, the same maker and serial), opened exclusively, and its first and last MiB cleared first, so a cut of power
+leaves nothing that looks like a system. What was written is read back from the disk, not from the cache.
 - **Not yet:** copying to the stick (it is never written), pictures (the image has nothing that reads them) and
   searching. Each says so in words.
 

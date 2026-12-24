@@ -140,6 +140,11 @@ bool power_sleeps(void);
 void stick_fresh(void);
 void stick_run(uint64_t now);
 bool stick_order(const char* text);              /* true when the order was for this */
+/* install.c: Heme onto a disk of this computer, from the stick it runs from; the choices are in pick.c */
+void install_fresh(void);
+void install_run(void);
+bool install_order(const char* text, bool by_hand); /* by_hand: a key, click or touch of this machine came just now */
+bool disk_of(const char* part, char* out, size_t size); /* the disk a part of it belongs to: sda for sda1 */
 /* ui.c: small files of Heme's own beside the ledger, read by nobody else and sealed as the ledger is */
 size_t kept_read(const char* name, char* out, size_t cap); /* its length, with a 0 after it; 0 when there is none */
 bool kept_write(const char* name, const char* text);

@@ -27,7 +27,7 @@ pub const WANT_MACHINE: u32 = 32768
 pub struct Network { raw: str, name: str, strength: u64, lock: u64, known: bool, now: bool }
 
 @derive(Copy, Eq)
-pub enum MachineView { List, Secret, Stick }
+pub enum MachineView { List, Secret, Stick, Install }
 
 /// What Heme knows of the computer it is alone on, and the panel for its network. Nothing of it is kept in
 /// the ledger: the body remembers networks and their passwords, in a file only Heme reads.
@@ -50,12 +50,14 @@ pub struct Machine {
     target: str, secret: str, secret_back: u64, shown: bool, note: str
     /// A USB stick, see core/machine_stick.blood.
     stick: Stick
+    /// Putting Heme on a disk of this computer, see core/machine_install.blood.
+    setup: Installer
 }
 
 pub fn Machine.new() -> Machine {
     Machine {
         orders: [], radio: 0, cable: false, nets: [], looking: false, looked: 0, state: "", with: "", since: 0, asked: false, offered: false, lit: false, light: 0, sleeps: false
-        view: .List, pick: 0, pressed: false, target: "", secret: "", secret_back: 0, shown: false, note: "", stick: Stick.new()
+        view: .List, pick: 0, pressed: false, target: "", secret: "", secret_back: 0, shown: false, note: "", stick: Stick.new(), setup: Installer.new()
     }
 }
 
@@ -124,6 +126,7 @@ fn Desk.machine_net(d: Desk, raw: str) -> Option<u64> {
 pub fn Desk.machine_told(mut d: Desk, text: str) {
     // What a helper read from a stick is long, and is not a list of lines.
     if text.starts_with("stick answer ") { d.stick_answer(text); return }
+    if text.starts_with("install ") { d.install_told(text); return }
     if text.len() > 16384 || !d.is_machine() { return }
     let nets: Vec<Network> = []
     let listed = false
@@ -292,6 +295,7 @@ pub fn Desk.machine_tick(mut d: Desk) {
         d.machine_do("wifi look")
     }
     d.stick_tick()
+    d.install_tick()
 }
 
 /// Whether Heme is all this computer runs.
@@ -299,6 +303,7 @@ pub fn Desk.is_machine(d: Desk) -> bool { d.powers & MACHINE != 0 }
 
 /// What a sentence about the computer itself is about, or "". Only for a computer that runs nothing but Heme.
 fn machine_about(said: str) -> str {
+    if install_said(said) { return "install" }
     for (what, ways) in [("stick", MACHINE_STICK), ("stick out", MACHINE_STICK_OUT), ("wifi", MACHINE_WIFI), ("forget", MACHINE_FORGET), ("radio", MACHINE_RADIO), ("brighter", MACHINE_BRIGHTER), ("darker", MACHINE_DARKER), ("loud", MACHINE_LOUD), ("sleep", MACHINE_SLEEP), ("off", MACHINE_OFF), ("lock", MACHINE_LOCK)] {
         if in_list_of(ways, said) { return what.clone() }
     }
@@ -312,6 +317,8 @@ pub fn Desk.machine_hears(mut d: Desk, line: str) -> bool {
     let what = machine_about(answer_said(line))
     if what == "" { return false }
     match what {
+        "install" => d.install_open()
+        "off" | "sleep" if d.install_busy() => { d.glass.answer = [Line { text: d.word("machine.install.wait"), tone: 0 }] }
         "off" => {
             // Switching a computer off is for the person in front of it, not for another device or a model.
             if d.remote || d.glass.meaning_done { d.glass.answer = [Line { text: d.word("machine.here"), tone: 0 }] } else { d.turn_off() }
