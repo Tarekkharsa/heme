@@ -42,6 +42,8 @@ typedef struct { uint64_t boot_at, boot_len, data_at, data_len; } layout_t; /* i
 int pick_table(const uint8_t* head, size_t len, uint32_t sector, uint64_t sectors, part_t* out, int most); /* -1: no table */
 int pick_fs(const uint8_t* b, size_t len);
 bool pick_at_start(const uint8_t* head, size_t len); /* a file system with no table, as some sticks have */
+/* Nothing was ever written here, as far as these bytes tell. */
+bool pick_blank(const uint8_t* b, size_t len);
 int pick_what(int table, const part_t* parts, bool fs_at_start, int fs_at_start_kind);
 int pick_judge(const disk_t* d);
 bool pick_holds(const disk_t* d);          /* there is something on it that would be lost */

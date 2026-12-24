@@ -101,6 +101,8 @@ int main(void) {
   pick_clean("Evil\x1b[2J\xe2\x80\xae" "Disk\n", out, sizeof out); CHECK("nothing that moves or turns text", !strcmp(out, "Evil[2JDisk") && !strchr(out, 0x1b));
   pick_clean("WDC_WD10EZEX-08WN4A0", out, sizeof out); CHECK("underlines are spaces", !strcmp(out, "WDC WD10EZEX-08WN4A0"));
   pick_clean("A very long name of a disk that never ends at all", out, sizeof out); CHECK("long names are cut", strlen(out) == 32);
+  { uint8_t b[4096]; memset(b, 0, sizeof b); CHECK("zeros are blank", pick_blank(b, sizeof b)); memset(b, 0xFF, sizeof b); CHECK("and ones are", pick_blank(b, sizeof b));
+    b[4095] = 0; CHECK("one other byte is content", !pick_blank(b, sizeof b)); CHECK("nothing read is not blank", !pick_blank(b, 0)); }
   pick_clean("\xc3\x9c\xc3\xab", out, sizeof out); CHECK("a name of letters Heme won't show is empty", !strcmp(out, ""));
   char hex[80]; pick_hex("", hex, sizeof hex); CHECK("an empty name goes over as -", !strcmp(hex, "-"));
   pick_hex("Ab", hex, sizeof hex); CHECK("others in hex", !strcmp(hex, "4162"));

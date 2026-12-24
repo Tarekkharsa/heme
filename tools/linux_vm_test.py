@@ -549,8 +549,18 @@ def install(name, out):
         r1 = re.search(r"ledger (\w+), (\d+) bytes", m.text()); check("with what was made before", r1 and r1[1] == "restored", r1 and r1[0])
         check("and its own data part", re.search(r"HEME storage HEME-DATA: ext4 on /dev/vda2", m.text()))
         m.press("ret"); m.type("cat notes/keep.txt\n"); m.settle("install-b-uefi"); m.ask("system_powerdown"); m.ended()
-        check("by BIOS too, and with the stick put back in it still uses its own disk", boot([(disk, "virtio"), (stick, "usb")], "bios") and re.search(r"HEME storage HEME-DATA: ext4 on /dev/vda2", m.text()) and re.search(r"ledger restored", m.text()))
-        m.press("ret"); m.type("cat notes/keep.txt\n"); m.settle("install-c-bios"); m.ask("system_powerdown"); m.ended()
+        # Beside it a disk whose content no table names, as LVM, btrfs and encrypted disks have it: that is never "empty".
+        odd, bare = f"{out}/install-odd.img", f"{out}/install-bare.img"
+        for name, at in ((odd, 3 << 30), (bare, None)):
+            with open(name, "wb") as f:
+                f.truncate(4 << 30)
+                if at: f.seek(at - (at % 4096)); f.write(os.urandom(1 << 20) * 80)
+        check("by BIOS too, and with the stick put back in it still uses its own disk", boot([(disk, "virtio"), (stick, "usb"), (odd, "virtio"), (bare, "virtio")], "bios") and re.search(r"HEME storage HEME-DATA: ext4 on /dev/vda2", m.text()) and re.search(r"ledger restored", m.text()))
+        m.press("ret"); m.type("cat notes/keep.txt\n"); m.settle("install-c-bios")
+        m.press("esc"); m.type("install heme\n"); m.wait(r"HEME install: disk vdc", 30)
+        check("a disk with things on it and no table is not called empty", re.search(r"disk vdb, 4294 MB, sectors of 512, \S+, unknown", m.text()), re.findall(r"HEME install: disk .*", m.text()))
+        check("and one with nothing at all is", re.search(r"disk vdc, 4294 MB, sectors of 512, \S+, empty", m.text()), re.findall(r"HEME install: disk .*", m.text())); m.settle("install-c-odd")
+        m.ask("system_powerdown"); m.ended()
 
         # One update, as an installed PC takes it: looked for, asked, fetched into the second place, started well.
         r.offer("0.3", lambda *a: subprocess.run([a[0], "-i", f"{disk}@@1M", *a[1:]], check=True, capture_output=True).stdout, r.initramfs("0.3")); put_fat(disk, "::/heme/updates", f"http://10.0.2.2:{r.port}\n".encode())
@@ -573,8 +583,9 @@ def install(name, out):
         check("cut in the middle: the disk holds nothing that starts or looks like anything", table_of(win) is None)
         check("the stick still starts, with what was made", boot([(stick, "usb"), (win, "sata TOSHIBA MQ01ABD050", "throttling.bps-write=8000000")]) and re.search(r"ledger restored", m.text()))
         m.press("ret"); m.press("esc"); m.type("install heme\n"); m.wait(r"HEME install: disk", 20); time.sleep(1.5)
-        check("and the half-written disk is empty, to install again", re.search(r"HEME install: disk sd\w+, 6442 MB, sectors of 512, -, empty, TOSHIBA MQ01ABD0, judged 0", m.text()), re.findall(r"HEME install: disk .*", m.text()))
-        m.press("ret"); time.sleep(1.5); m.press("down"); m.press("ret")
+        check("the half-written disk is not called empty, and fits to install again", re.search(r"HEME install: disk sd\w+, 6442 MB, sectors of 512, -, unknown, TOSHIBA MQ01ABD0, judged 0", m.text()), re.findall(r"HEME install: disk .*", m.text()))
+        m.press("ret")
+        for _ in range(2): time.sleep(1.5); m.press("down"); m.press("ret")
         check("installed again", m.wait(r"HEME install: writing", 10) and m.wait(r"HEME install: done", 300)); m.settle("install-e-done"); m.press("ret"); m.ended(60)
         check("and it starts by itself", boot([(win, "sata TOSHIBA MQ01ABD050", "throttling.bps-write=8000000")]) and re.search(r"ledger restored", m.text())); m.settle("install-f-started"); m.ask("system_powerdown"); m.ended()
     finally: m.stop(); r.stop()

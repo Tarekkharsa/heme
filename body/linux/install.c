@@ -5,8 +5,8 @@
 
    The order of writing is what makes a cut of power harmless: the old tables at both ends of the disk are wiped
    first, then both file systems are written and checked through loop devices, without any table, and the
-   table that makes the disk start is written last. Until then the disk holds nothing a computer starts from
-   or that Heme would call anything but empty, so it can be installed again. The stick is only read. */
+   table that makes the disk start is written last. Until then the disk holds nothing a computer starts from,
+   and it can be installed again like any disk that holds something Heme doesn't know. The stick is only read. */
 #include "init.h"
 #include "pick.h"
 #include <dirent.h>
@@ -74,6 +74,24 @@ static uint64_t sys_number(const char* name, const char* what) {
   return read_text(path, raw, sizeof raw) ? strtoull(raw, 0, 10) : 0;
 }
 
+/* Whether there is really nothing on a disk that has no parts: btrfs, XFS, LVM, a disk out of a RAID or an encrypted
+   one can all lie on a whole disk without a table, and "empty" is the one word that lets a person give a disk away with
+   a single yes. So the start and the end are read, where such things keep their marks, and 64 places between. A table
+   without any part is no content; the places after it still count. */
+static bool blank(int fd, uint64_t bytes, bool table) {
+  static uint8_t b[1 << 16]; const uint64_t mib = PICK_MIB, most = sizeof b;
+  for (uint64_t at = table ? mib : 0; at < 2 * mib && at + most <= bytes; at += most) if (pread(fd, b, most, (off_t)at) != (ssize_t)most || !pick_blank(b, most)) return false;
+  /* The copy of a GPT is in the last 33 sectors: of a disk with a table that much may be written. */
+  uint64_t end = bytes > 2 * mib ? bytes - mib : bytes;
+  for (uint64_t at = end; at + most <= bytes; at += most) if (pread(fd, b, most, (off_t)at) != (ssize_t)most || (!pick_blank(b, most) && !(table && at + 3 * most > bytes))) return false;
+  for (uint64_t i = 1; i <= 64; i++) {
+    uint64_t at = i == 1 ? 64 * mib : bytes / 65 * i; at -= at % 4096;
+    if (at + 4096 > bytes) continue;
+    if (pread(fd, b, 4096, (off_t)at) != 4096 || !pick_blank(b, 4096)) return false;
+  }
+  return true;
+}
+
 /* Everything that is known of one disk, read without changing anything. */
 static void look_at(const char* name, disk_t* d, char self[4][32], int selves, char busy[8][32], int busies) {
   char path[300], real[600];
@@ -105,9 +123,10 @@ static void look_at(const char* name, disk_t* d, char self[4][32], int selves, c
     uint64_t at = parts[i].first * sector;
     parts[i].fs = at && at + sizeof first <= d->bytes && pread(fd, first, sizeof first, (off_t)at) == (ssize_t)sizeof first ? pick_fs(first, sizeof first) : FS_NONE;
   }
-  close(fd);
   d->parts = n < 0 ? 0 : n;
   d->what = pick_what(n, parts, pick_at_start(head, want), pick_fs(head, want));
+  if (d->what == WHAT_EMPTY && !blank(fd, d->bytes, n == 0)) d->what = WHAT_UNKNOWN;
+  close(fd);
 }
 
 static bool listed(const char* name) {

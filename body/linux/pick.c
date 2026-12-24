@@ -84,6 +84,11 @@ int pick_fs(const uint8_t* b, size_t len) {
   return FS_NONE;
 }
 
+bool pick_blank(const uint8_t* b, size_t len) {
+  for (size_t i = 0; i < len; i++) if (b[i] != b[0]) return false;
+  return len > 0 && (b[0] == 0 || b[0] == 0xFF); /* some memory says all ones where nothing was written */
+}
+
 bool pick_at_start(const uint8_t* head, size_t len) {
   int fs = pick_fs(head, len);
   return fs != FS_NONE;
