@@ -521,6 +521,28 @@ shows or the day chosen in it, any other widget what it says, line by line.
   HTML to CUPS or the old Windows one would print it badly. They pass the print to a phone or a browser in the circle.
 - **The log** keeps that a sheet was made and how many parts it had, never its words.
 
+## Wishes that wait
+
+When Heme can't do a wish because something is missing, it keeps the wish and says so in half a sentence: "I'll keep the wish on
+this device until I can." (`core/waits.blood`). When that changes, it offers it once: "You asked: “make me a timetable for my week at
+school”. Now I can.", with "yes, do it" and "no, forget it", which also answer by voice. Yes goes on with the wish as if the person had
+said it again; no takes it off.
+
+- **What could help.** An AI in the circle, for what only a model could make or answer; a device that prints, for a print; a newer
+  Heme that understands more sentences, found by a mark of what this one understands. Heme only looks at whether that changed (every
+  five seconds, for nearly nothing); it doesn't run the wish to find out.
+- **Kept as said, on this device only**, in `private/waiting`: one line a wish, at most 300 letters and twelve wishes, the oldest going
+  first. A wish older than 30 days fades. `files_for` leaves the file out of what any model is told, also a model on this device. The log
+  records that a wish was kept, offered or forgotten, never its words. Taking one off removes it like any file: this device's own history
+  (rewind) still holds what was there, as for every file, and it never leaves the device.
+- **Not kept:** what another device's keys typed, a reminder whose time has to be said otherwise, what is done already another way
+  (later, on a list), and what Heme won't ever do: order and pay, or something about a printer itself.
+- **No nagging.** At most one offer a day; none between ten at night and seven in the morning, none in a call, none to a device nobody
+  touched in the last ten minutes, and none over anything on the screen: only when the screen is quiet. It never goes into a
+  notification, so nothing of it shows on a locked screen.
+- **"What couldn't you do"** lists the wishes, the newest first, each with a button to take it off, and "forget them"; "forget them" counts
+  only right after the list, and "forget what you couldn't do" always. In the five languages.
+
 ## The apps that are there already
 
 A phone can call, write messages, take pictures and show maps better than Heme will soon. So on top of another

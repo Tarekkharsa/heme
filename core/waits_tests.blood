@@ -1,0 +1,183 @@
+/// Wishes that wait: kept on this device only, as said; offered once, by day, to somebody who is there, when an AI, a
+/// printer or a newer Heme could do them; listed, taken off and forgotten in five languages; never in the log.
+namespace heme
+
+/// A device at a quarter past three in the afternoon, with no AI.
+priv fn waits_desk(powers: u32) -> Desk {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "browser")
+    d.powers = powers
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d.settle.moving.eager = false
+    d
+}
+
+/// Lets `ms` pass with somebody at the device: a key now and then, as when a person looks at it.
+priv fn Desk.waits_pass(mut d: Desk, ms: u64) {
+    let end = d.now + ms
+    while d.now + 1000 <= end { let _ = d.tick(d.now + 1000) }
+}
+
+/// Esc, as somebody who read the answer: the screen is quiet again.
+priv fn Desk.waits_read_it(mut d: Desk) {
+    d.key(27, 0)
+    d.glass.answer = []
+    d.glass.next_up = NextSteps.new()
+    let _ = d.tick(d.now + 10)
+}
+
+/// Hours at once, with nobody pressing anything meanwhile.
+priv fn Desk.waits_jump(mut d: Desk, ms: u64) {
+    let _ = d.tick(d.now + ms)
+    let _ = d.tick(d.now + 10)
+}
+
+priv fn Desk.waits_kept(d: Desk) -> str { if file_at(d.store.files, WAITS_FILE) is .Some(f) { f.text } else { "" } }
+
+priv fn Desk.waits_offered(d: Desk) -> bool { d.glass.answer.len() > 0 && d.glass.answer[0].text.contains(d.word("wait.offer").split("{words}")[0].trim()) }
+
+test "waits: a wish no AI was there for waits here as said, and is offered once when one comes" {
+    let d = waits_desk(2)
+    let wish = "make me a timetable for my week at school"
+    d.submit(wish)
+    assert d.glass.answer.len() > 1 && d.glass.answer[d.glass.answer.len() - 1].text == d.word("wait.kept")
+    assert d.waits_kept().contains("\tai\t") && d.waits_kept().contains(wish)
+    // Never told to a model, not even one on this device, and never in the log.
+    for f in files_for(d.store.files, "") { assert f.path != WAITS_FILE }
+    let log = lt_all(mut d)
+    assert log.contains("kept a wish") && !log.contains("timetable")
+    d.waits_read_it()
+    d.waits_pass(60_000)
+    assert !d.waits_offered()
+    // A pretended AI arrives later.
+    d.powers = d.powers | 1
+    d.waits_pass(6000)
+    assert d.waits_offered() && d.glass.answer[0].text.contains(wish)
+    assert d.glass.next_up.all.len() == 2 && d.glass.next_up.all[0].say == d.word("wait.yes") && d.glass.next_up.all[1].say == d.word("wait.no")
+    // Yes, pressed here: the wish goes on as if said again, now to the AI.
+    let yes = d.glass.next_up.all[0].clone()
+    d.next_do(yes)
+    assert d.outbox.contains("timetable")
+    assert !d.waits_kept().contains(wish)
+    assert !lt_all(mut d).contains("timetable")
+}
+
+test "waits: no nagging: one offer a day, none at night, in a call or to an empty room" {
+    let d = waits_desk(2)
+    d.submit("make me a timetable for my week at school")
+    d.waits_read_it()
+    d.submit("make me a chess game")
+    d.waits_read_it()
+    assert d.waits_kept().split("\n").len() == 4
+    d.powers = d.powers | 1
+    // In a call: nothing.
+    d.far.call.on = true
+    assert !d.waits_may(0)
+    d.far.call.on = false
+    d.waits_pass(6000)
+    assert d.waits_offered()
+    // "No", said, takes it off. The other one waits for tomorrow.
+    d.submit("no")
+    assert d.waits_kept().split("\n").len() == 3
+    d.waits_read_it()
+    d.waits_pass(30_000)
+    assert !d.waits_offered()
+    // Tomorrow at one in the morning: night. Nobody has touched it for hours, either.
+    d.waits_jump(10 * 3_600_000)
+    d.key(0x10000, 0)
+    d.waits_pass(6000)
+    assert !d.waits_offered()
+    // Nobody there in the morning: still nothing, until somebody does something.
+    d.waits_jump(8 * 3_600_000)
+    d.waits_pass(6000)
+    assert !d.waits_offered()
+    d.key(0x10000, 0)
+    d.waits_pass(6000)
+    assert d.waits_offered() && d.glass.answer[0].text.contains("chess")
+}
+
+test "waits: listed, taken off one at a time and forgotten, in five languages" {
+    for w in ["what couldn't you do", "ماذا لم تستطع أن تفعل", "was konntest du nicht", "qu'est-ce que tu n'as pas pu faire", "qué no pudiste hacer"] { assert said_is(said_heard(w), "waits") }
+    for w in ["forget what you couldn't do", "انس ما لم تستطع فعله", "vergiss die Wünsche", "oublie les souhaits", "olvida los deseos"] { assert said_is(said_heard(w), "waits.forget") }
+    for w in ["forget them", "انسها", "vergiss sie", "oublie-les", "olvídalos"] { assert said_is(said_heard(w), "waits.them") }
+    let d = waits_desk(2)
+    d.submit("what couldn't you do")
+    assert d.glass.answer[d.glass.answer.len() - 1].text == d.word("wait.none")
+    // "Forget them" means the wishes only right after they were listed.
+    assert !d.waits_hears("forget them")
+    d.submit("make me a timetable for my week at school")
+    d.submit("make me a chess game")
+    d.submit("what couldn't you do")
+    assert d.glass.answer[0].text == d.word("wait.list") && d.glass.answer[1].text.contains("chess") && d.glass.answer[2].text.contains("timetable")
+    let all = d.glass.next_up.all.clone()
+    assert all.len() == 3 && all[0].say.contains("make me a ch") && all[2].say == d.word("wait.all")
+    d.next_do(all[0])
+    assert !d.waits_kept().contains("chess") && d.waits_kept().contains("timetable")
+    assert d.glass.answer[0].text == d.word("wait.off") && d.glass.answer[1].text == d.word("wait.list") && d.glass.answer.len() == 3
+    d.submit("forget them")
+    assert d.glass.answer[0].text == d.word("wait.forgot") && d.waits_kept() == ""
+    // The same in German, with its own words.
+    let g = waits_desk(2)
+    g.submit("auf Deutsch")
+    g.submit("mach mir ein Schachspiel")
+    assert g.waits_kept().contains("Schachspiel")
+    g.submit("was konntest du nicht")
+    assert g.glass.answer[0].text == "Was ich noch nicht konnte. Es bleibt auf diesem Gerät:"
+    g.submit("vergiss sie")
+    assert g.waits_kept() == ""
+}
+
+test "waits: at most twelve, said again once, old ones fade, and not what can't ever be or comes from elsewhere" {
+    let d = waits_desk(2)
+    for i in 0u64..14 { d.waits_keep("make me chess game number $i please", "") }
+    let kept = d.waits_kept()
+    assert kept.split("\n").len() == 14 && !kept.contains("number 0 ") && !kept.contains("number 1 ") && kept.contains("number 13 ")
+    d.waits_keep("MAKE me chess game number 13 please", "")
+    assert d.waits_kept().split("\n").len() == 14
+    // What Heme won't ever do, or does already another way, doesn't wait.
+    let e = waits_desk(2)
+    e.submit("order a pizza")
+    e.submit("remind me tomorrow to call mum")
+    assert e.waits_kept() == ""
+    // Another device's keys: the sentence isn't of the person here.
+    e.remote = true
+    e.submit("make me a chess game")
+    e.remote = false
+    assert e.waits_kept() == ""
+    // A month later they are gone.
+    d.waits_jump(31 * WAITS_DAY)
+    assert d.waits_kept() == ""
+    // A ledger that was tampered with gives what fits, and no more.
+    let (last, all) = waits_read("last x\n1\tai\t2\t0\t\n1\tevil\t2\t0\tx\n5\tnew\t3\t1\tthe words\ttab\n5\tnew\t3\t1\tthe words\n")
+    assert last == 0 && all.len() == 1 && all[0].words == "the words" && all[0].offered
+}
+
+test "waits: a print waits for a device that prints, and a wish for a newer Heme" {
+    let d = waits_desk(2)
+    d.submit("a shopping list with milk")
+    let _ = d.tick(d.now + 100)
+    d.submit("keep")
+    let _ = d.tick(d.now + 100)
+    d.submit("print my shopping list")
+    assert d.glass.answer[0].text == d.word("print.alone") && d.waits_kept().contains("\tprint\t")
+    d.waits_read_it()
+    d.waits_pass(10_000)
+    assert !d.waits_offered()
+    d.powers = d.powers | PRINT_POWER
+    d.waits_pass(6000)
+    assert d.waits_offered()
+    let yes = d.glass.next_up.all[0].clone()
+    d.next_do(yes)
+    assert d.outward == "print:" && d.printer.sheet.contains("Milk")
+    // Kept by an older Heme that couldn't, and this one can: offered. By this same Heme: not.
+    let n = waits_desk(2 | 1)
+    n.waits_save(0, [Waiting { at: n.time(), kind: "new", mark: waits_mark(), offered: false, words: "a timer for 10 minutes" }])
+    n.waits_pass(6000)
+    assert !n.waits_offered()
+    n.waits_save(0, [Waiting { at: n.time(), kind: "new", mark: 1, offered: false, words: "a timer for 10 minutes" }])
+    n.waits_pass(6000)
+    assert n.waits_offered()
+    n.submit("yes do it")
+    assert n.waits_kept() == "" && !n.waits_offered()
+}

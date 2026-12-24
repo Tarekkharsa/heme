@@ -42,6 +42,7 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **See tomorrow.** "Show me tomorrow" runs your widgets ahead: what will ring, what comes too close together, and how your screen looks then.
 - **A page to write on.** "Write an essay" or "a letter to the bank" opens a calm page with a title that keeps itself; "where is my essay" and the words inside find it again.
 - **Paper is a device.** "Print my shopping list", "print my essay" or "print the calendar for august" gives a clean sheet with boxes to tick, from the right in Arabic. A device that can't print hands it to one of yours that can.
+- **Wishes that wait.** What Heme can't do yet stays on your device, as you said it, and is offered once when it can: "You asked: “make me a timetable”. Now I can."
 - **A calendar that holds appointments.** "Dentist on Friday at 10" or "Urlaub vom 3. bis 10. August" lands on its day and rings before it.
   A day can be pressed and a time chosen with large buttons, and the calendar is shared like a list.
 - **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.

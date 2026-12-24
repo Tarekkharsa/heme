@@ -107,6 +107,16 @@ ROWS = [
     ("print.this", "print|print it|print this|print that|print it out|print this out|print the screen|print this page|print what i see|printout",
      "اطبع|اطبعي|اطبعه|اطبعها|اطبع هذا|اطبع هذه|اطبع الشاشة|طباعة", "drucken|ausdrucken|drucke|druck|drucke das|druck das|drucke es|drucke das aus|druck das aus|drucke es aus|das drucken|das ausdrucken",
      "imprime|imprimer|imprimez|imprime ça|imprime cela|imprime-le|imprime-la|imprimer ça", "imprime|imprimir|imprima|imprímelo|imprímela|imprime esto|imprime eso|imprimir esto"),
+    # Wishes that wait (core/waits.blood). "waits.them" counts only right after they were listed.
+    ("waits", "what couldn't you do|what could you not do|what couldn't you do yet|what didn't you manage|what did you not manage|what is waiting|what's waiting|what wishes are waiting|what did i ask that you couldn't do|what you couldn't do",
+     "ماذا لم تستطع أن تفعل|ما الذي لم تستطع فعله|ماذا لم تستطع|ما الذي ينتظر|ما لم تستطع فعله", "was konntest du nicht|was konntest du nicht machen|was konntest du nicht tun|was wartet noch|was hast du nicht geschafft",
+     "qu'est-ce que tu n'as pas pu faire|qu'est-ce que tu n'as pas pu|qu'est-ce qui attend|ce que tu n'as pas pu faire", "qué no pudiste hacer|qué no has podido hacer|qué está esperando|lo que no pudiste hacer"),
+    ("waits.forget", "forget what you couldn't do|forget the wishes|forget those wishes|forget all the wishes|forget the waiting wishes",
+     "انس ما لم تستطع فعله|انس الأمنيات|انس كل الأمنيات", "vergiss was du nicht konntest|vergiss die wünsche|vergiss alle wünsche",
+     "oublie ce que tu n'as pas pu faire|oublie les souhaits|oublie tous les souhaits", "olvida lo que no pudiste hacer|olvida los deseos|olvida todos los deseos"),
+    ("waits.yes", "yes|yes do it|do it|yes please|go ahead|ok do it", "نعم|نعم افعلها|افعلها|نعم من فضلك", "ja|ja mach es|mach es|ja bitte|ja mach", "oui|oui fais-le|fais-le|oui s'il te plaît|vas-y", "sí|sí hazlo|hazlo|sí por favor|adelante"),
+    ("waits.no", "no|no forget it|forget it|no thanks|not now", "لا|لا انسها|انسها|لا شكرا|ليس الآن", "nein|nein vergiss es|vergiss es|nein danke|nicht jetzt", "non|non oublie|oublie|non merci|pas maintenant", "no|no olvídalo|olvídalo|no gracias|ahora no"),
+    ("waits.them", "forget them|forget them all|forget all of them|forget it all", "انسها|انسها كلها|انسهم", "vergiss sie|vergiss sie alle|alle vergessen", "oublie-les|oublie-les tous|tout oublier", "olvídalos|olvídalos todos|olvidarlos"),
     # Wishes that nothing here can do: one of these words is enough, and what is said is `cannot.` and the key.
     ("not.later", "tomorrow|next week|next month|on monday|on tuesday|on wednesday|on thursday|on friday|on saturday|on sunday", "غدا|الأسبوع القادم|الشهر القادم|يوم الاثنين|يوم الثلاثاء|يوم الأربعاء|يوم الخميس|يوم الجمعة|يوم السبت|يوم الأحد",
      "morgen|nächste woche|nächsten monat|am montag|am dienstag|am mittwoch|am donnerstag|am freitag|am samstag|am sonntag", "demain|la semaine prochaine|le mois prochain|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche",

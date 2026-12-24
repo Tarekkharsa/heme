@@ -221,6 +221,24 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
   check(who, '"where is my essay" brings it', q.shows(/Paragraph 60:/), q)
   plain(who, q)
 }
+{ // Wishes that wait: somebody asks for what nothing here can do yet, and gets it once an AI is in the circle.
+  const who = 'a wish that waits', p = await person(phone)
+  p.say('make me a timetable for my week at school'); p.wait(500)
+  check(who, 'it says in half a sentence that the wish stays here', p.shows(/keep the wish on this device until I can/), p)
+  p.key(27); p.wait(300)
+  p.say("what couldn't you do"); p.wait(400)
+  check(who, '"what couldn\'t you do" lists it, with a way to take it off', p.shows(/What I couldn't do yet/) && p.shows(/timetable/) && p.shows(/forget them/), p)
+  p.wait(1500); p.shot(`${shots}/people-waiting-list.png`, 16)
+  // The next day an AI is there: the same phone, started again from what it kept, now with a pretended model.
+  const q = await person({ ...phone, powers: phone.powers | 1, saved: p.save(), model: x => x.includes('timetable') ? 'MAKE a timetable for the school week' : 'NOTHING' })
+  q.wait(6000)
+  check(who, 'once an AI is there it is offered once, with yes and no', /You asked: “make me a timetable for my week at school”\. Now I can\./.test(q.text().replace(/\s+/g, ' ')) && q.shows(/yes, do it/) && q.shows(/no, forget it/), q)
+  q.wait(1500); q.shot(`${shots}/people-waiting-offer.png`, 16)
+  q.press(/yes, do it/); q.wait(800)
+  check(who, 'yes goes on with the wish, now with the AI', q.asked.some(a => a.includes('timetable')), q)
+  q.key(27); q.wait(300); q.say("what couldn't you do"); q.wait(400)
+  check(who, 'and it no longer waits', q.shows(/Nothing is waiting/), q); plain(who, q)
+}
 { // Paper: somebody prints a list, an essay, a list in Arabic and a month. Each sheet is laid out on A4 and Letter
   // by headless Chrome, and its pages are kept as pictures to look at: out/shots/paper-*.png.
   const printer = 8388608, sheets = []

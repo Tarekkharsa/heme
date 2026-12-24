@@ -740,6 +740,20 @@ PRINTING = [
     ("print.gone", "That isn't on this device.", "هذا ليس على هذا الجهاز.", "Das ist nicht auf diesem Gerät.", "Ce n’est pas sur cet appareil.", "Eso no está en este dispositivo."),
 ]
 
+# Wishes that wait (core/waits.blood): kept on this device only, offered once when something changed.
+WAITING = [
+    ("wait.kept", "I'll keep the wish on this device until I can.", "سأحتفظ بالأمنية على هذا الجهاز حتى أستطيع.", "Ich behalte den Wunsch auf diesem Gerät, bis ich es kann.", "Je garde le souhait sur cet appareil jusqu’à ce que je puisse.", "Guardo el deseo en este dispositivo hasta que pueda."),
+    ("wait.offer", "You asked: “{words}”. Now I can.", "طلبت: «{words}». الآن أستطيع.", "Sie wollten: „{words}“. Jetzt kann ich es.", "Vous avez demandé : « {words} ». Maintenant je peux.", "Pediste: «{words}». Ahora puedo."),
+    ("wait.yes", "yes, do it", "نعم، افعلها", "ja, mach es", "oui, fais-le", "sí, hazlo"),
+    ("wait.no", "no, forget it", "لا، انسها", "nein, vergiss es", "non, oublie", "no, olvídalo"),
+    ("wait.list", "What I couldn't do yet. It stays on this device:", "ما لم أستطع فعله بعد. يبقى على هذا الجهاز:", "Was ich noch nicht konnte. Es bleibt auf diesem Gerät:", "Ce que je n’ai pas encore pu faire. Cela reste sur cet appareil :", "Lo que aún no pude hacer. Se queda en este dispositivo:"),
+    ("wait.none", "Nothing is waiting: there is nothing you asked that I couldn't do.", "لا شيء ينتظر: لم تطلب شيئاً لم أستطع فعله.", "Nichts wartet: Sie haben nichts gewünscht, was ich nicht konnte.", "Rien n’attend : vous n’avez rien demandé que je n’aie pu faire.", "Nada espera: no pediste nada que no pudiera hacer."),
+    ("wait.take", "take off “{words}”", "احذف «{words}»", "„{words}“ streichen", "retirer « {words} »", "quitar «{words}»"),
+    ("wait.all", "forget them", "انسها كلها", "alle vergessen", "tout oublier", "olvidarlos"),
+    ("wait.off", "Taken off.", "حُذفت.", "Gestrichen.", "Retiré.", "Quitado."),
+    ("wait.gone", "That wish isn't waiting any more.", "هذه الأمنية لم تعد تنتظر.", "Dieser Wunsch wartet nicht mehr.", "Ce souhait n’attend plus.", "Ese deseo ya no espera."),
+    ("wait.forgot", "Forgotten. Nothing is waiting now.", "نُسيت. لا شيء ينتظر الآن.", "Vergessen. Jetzt wartet nichts mehr.", "Oublié. Plus rien n’attend.", "Olvidado. Ya no espera nada."),
+]
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -753,13 +767,13 @@ def table(rows):
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + PRINTING:
+    for row in DAY + EVERYDAY + PRINTING + WAITING:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
     for row in LABELS + EVERYDAY_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + PRINTING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + PRINTING + WAITING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"
