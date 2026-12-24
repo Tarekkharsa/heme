@@ -1419,7 +1419,7 @@ WEEK = [
     ("idea.remind", "remind me to take my tablets at 8", "ذكرني أن آخذ الدواء الساعة 8", "erinnere mich um 8 an meine Tabletten", "rappelle-moi de prendre mes comprimés à 8h", "recuérdame tomar mis pastillas a las 8"),
     ("idea.remind.short", "remind me", "ذكرني", "erinnere mich", "rappelle-moi", "recuérdame"),
     ("idea.meet.short", "dentist Friday at 10", "طبيب الجمعة الساعة 10", "Arzt Freitag um 10", "médecin vendredi 10h", "cita viernes a las 10"),
-    ("idea.meet", "dentist on Friday at 10", "طبيب الأسنان يوم الجمعة الساعة 10", "Zahnarzt am Freitag um 10", "dentiste vendredi à 10 h", "dentista el viernes a las 10"),
+    ("idea.meet", "dentist on Friday at 10", "طبيب الأسنان الجمعة الساعة 10", "Zahnarzt am Freitag um 10", "dentiste vendredi à 10 h", "dentista el viernes a las 10"),
     ("idea.call", "call Mum", "اتصل بأمي", "Mama anrufen", "appelle maman", "llama a mamá"),
     # what a screen reader is told (core/parts.blood)
     ("parts.button", ", button", "، زر", ", Schaltfläche", ", bouton", ", botón"),

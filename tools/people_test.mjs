@@ -4,6 +4,7 @@ import path from 'path'
 import fs from 'fs'
 import { person } from './person.mjs'
 import { paper } from './paper.mjs'
+import { browser } from './page.mjs'
 
 const shots = path.resolve(import.meta.dirname, '../out/shots')
 const phone = { cols: 53, rows: 52, body: 'browser', powers: 2 | 2048 | 8192 | 16384 }
@@ -24,7 +25,7 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   p.say('Lyon'); p.wait(900)
   check(who, 'the answer is kept and said', p.shows(/remember that you live in Lyon/) && p.shows(/Lyon/), p)
   p.press(/keep/, 0, 0, true); p.wait(1200)
-  p.say('remind me to call the dentist at 5'); p.wait(500); p.press(/keep/, 0, 0, true); p.wait(1200)
+  p.say('remind me to call the dentist at 5'); p.wait(1700)
   check(who, 'the reminder is called what it says', p.shows(/Call the dentist/) && !p.shows(/reminder-?\d|REMINDER/), p)
   p.say('larger text'); p.wait(300)
   check(who, 'a setting says how to go back', p.shows(/normal text/), p)
@@ -42,7 +43,7 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   const who = 'arabic', p = await person(phone)
   p.say('مؤقت لمدة 10 دقائق'); p.wait(500)
   check(who, 'the screen turns to Arabic', !p.shows(/What do you want|keep|drop|not kept/), p)
-  p.key('y'.codePointAt(0)); p.wait(1200)
+  p.wait(1200)
   p.say('كم الساعة'); p.wait(300)
   check(who, 'the day is said in Arabic', !p.shows(/Sunday|December/), p)
   p.say('احذف المؤقت'); p.wait(300)
@@ -50,10 +51,13 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   p.say('مؤقت لمدة 10 دقائق'); p.wait(2500); p.shot(`${shots}/people-arabic.png`, 16)
 }
 { // Somebody whose hand shakes: beside the button, sliding, twice.
-  const who = 'shaking hand', p = await person(phone)
-  p.press(/a timer/, 0, 1); p.wait(400)
+  const who = 'shaking hand', p = await person({ ...phone, web: weather })
+  // The weather reaches the net, so it waits to be kept. A timer asks for nothing and is kept as it is made.
+  p.say('the weather in Lyon'); p.wait(900)
   const keep = p.find(/keep/, true); p.shaky(keep[0] + 6, keep[1], 2, 1); p.wait(1200)
   check(who, 'a slide beside keep keeps', p.shows(/Kept/), p)
+  p.say('a timer for 10 minutes'); p.wait(600)
+  check(who, 'a timer is kept as it is made, and says so', p.shows(/It is kept/) && !p.shows(/not kept yet/), p)
   const plus = p.find(/\+1 min/)
   p.tap(plus[0] + 9, plus[1] + 1); p.wait(300); p.tap(plus[0] + 9, plus[1] + 1); p.wait(400)
   check(who, 'two taps two columns beside a button count', p.shows(/12:00/), p)
@@ -69,7 +73,7 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   check(who, 'help fits the screen', p.shows(/a timer/) && !p.shows(/…/), p)
   p.say('the weather'); p.wait(400)
   check(who, 'the town is said, not typed', p.shows(/Say your town/) && !p.shows(/Type/), p)
-  p.say('a timer for 1 minute'); p.wait(500); p.press(/keep/, 0, 0, true); p.wait(1200)
+  p.say('a timer for 1 minute'); p.wait(1700)
   p.press(/start/); p.wait(62000)
   check(who, 'the timer rings on the watch', p.shows(/time/i) && p.shows(/done/), p)
   p.wait(2500); p.shot(`${shots}/people-watch.png`, 20)
@@ -87,8 +91,8 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
   const who = 'german day', p = await person({ ...phone, powers: phone.powers | 32 })
   p.say('auf Deutsch'); p.wait(500); whole(who, 'the empty screen', p); own(who, 'the empty screen', p)
   p.type('eine Einkaufsliste mit Milch'); p.wait(300); whole(who, 'while typing', p); own(who, 'while typing', p)
-  p.key(13); p.wait(900); whole(who, 'the draft', p); own(who, 'the draft', p)
-  p.key('y'.codePointAt(0)); p.wait(1200)
+  p.key(13); p.wait(900); whole(who, 'what was made', p); own(who, 'what was made', p)
+  p.wait(1200)
   p.say('wo ist meine Einkaufsliste'); p.wait(400)
   check(who, 'the list is found by the name it shows', p.shows(/Hier ist es: Einkauf/), p)
   p.say('füge Butter zur Einkaufsliste hinzu'); p.wait(400)
@@ -120,8 +124,8 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
   const who = 'arabic day', p = await person(phone), t = () => p.text().normalize('NFKC')
   p.say('بالعربية'); p.wait(500); whole(who, 'the empty screen', p); own(who, 'the empty screen', p)
   p.type('قائمة تسوق مع حليب'); p.wait(300); whole(who, 'while typing', p); own(who, 'while typing', p)
-  p.key(13); p.wait(900); whole(who, 'the draft', p); own(who, 'the draft', p)
-  p.key('y'.codePointAt(0)); p.wait(1200)
+  p.key(13); p.wait(900); whole(who, 'what was made', p); own(who, 'what was made', p)
+  p.wait(1200)
   for (const [say, what] of [['أين قائمة التسوق', 'where is'], ['أضف زبدة إلى قائمة التسوق', 'add to'], ['أضف خبز', 'add'], ['اتصل بابنتي', 'call'], ['شارك قائمة التسوق مع سارة', 'share'], ['هاتفي انكسر', 'my phone broke'], ['شغل موسيقى', 'music'], ['ارجع', 'go back'], ['مساعدة', 'help']]) {
     p.say(say); p.wait(500)
     check(who, `"${what}" is answered in Arabic`, /[\u0600-\u06ff]/.test(t().split('\n').filter(l => l.trim()).slice(-4, -1).join(' ')) && !p.shows(/I can't|I don't|Your devices|This is/), p)
@@ -136,7 +140,7 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
     ['french day', 'en français', 'une liste de courses avec du lait', 'où est ma liste de courses', 'ajoute du beurre à la liste de courses', /Le voici : Courses/, /est maintenant sur Courses/],
     ['spanish day', 'en español', 'una lista de la compra con leche', 'dónde está mi lista de la compra', 'añade mantequilla a la lista de la compra', /Aquí está: Compra/, /ya está en Compra/]]) {
     const p = await person(phone)
-    p.say(set); p.wait(500); p.say(list); p.wait(900); p.key('y'.codePointAt(0)); p.wait(1200)
+    p.say(set); p.wait(500); p.say(list); p.wait(2100)
     p.say(where); p.wait(400); check(who, 'the list is found by the name it shows', p.shows(here), p)
     p.say(add); p.wait(400); check(who, 'something is added to it', p.shows(added), p)
     p.say('google'); p.wait(400); own(who, 'a page', p); whole(who, 'a page', p)
@@ -144,7 +148,7 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
 }
 { // Somebody who is stuck, in their own words.
   const who = 'stuck', p = await person(phone)
-  p.say('a shopping list with milk'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(1200)
+  p.say('a shopping list with milk'); p.wait(2100)
   p.say('i dont understand'); p.wait(300)
   check(who, '"i dont understand" gets help', p.shows(/in your own words/i) || p.shows(/For example/), p)
   p.say('my phone broke'); p.wait(300)
@@ -171,9 +175,9 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
       const who = `${lang} on ${dev}`, p = await person(o)
       p.say(set); p.wait(500); whole(who, 'the empty screen', p)
       p.type(list); p.wait(300); whole(who, 'while typing', p)
-      p.key(13); p.wait(900); whole(who, 'the draft', p)
-      p.wait(1500); p.shot(`${shots}/people-${lang.toLowerCase()}-${dev.split(' ').pop()}-draft.png`, dev === 'a computer' ? 10 : 16)
-      p.key('y'.codePointAt(0)); p.wait(1200); whole(who, 'what was kept', p)
+      p.key(13); p.wait(900); whole(who, 'what was made', p)
+      p.wait(1500); p.shot(`${shots}/people-${lang.toLowerCase()}-${dev.split(' ').pop()}-made.png`, dev === 'a computer' ? 10 : 16)
+      p.wait(1200); whole(who, 'what was kept', p)
       p.say(ahead); p.wait(600); whole(who, 'the day ahead', p); own(who, 'the day ahead', p)
       p.wait(1500); p.shot(`${shots}/people-${lang.toLowerCase()}-${dev.split(' ').pop()}-ahead.png`, dev === 'a computer' ? 10 : 16)
     }
@@ -182,8 +186,8 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
 { // A family that keeps its week in one calendar, on a phone.
   const who = 'family', p = await person(phone)
   p.say('dentist on friday at 10'); p.wait(500)
-  check(who, 'the first appointment makes the calendar', p.shows(/Dentist/) && p.shows(/10:00/) && p.shows(/December 2026/), p)
-  p.press(/keep/, 0, 0, true); p.wait(1200)
+  check(who, 'the first appointment makes the calendar, kept at once', p.shows(/Dentist/) && p.shows(/10:00/) && p.shows(/December 2026/) && p.shows(/It is kept/), p)
+  p.wait(1200)
   p.say('holiday from 3 to 10 august'); p.wait(500)
   check(who, 'the next one goes in at once', p.shows(/Holiday/) && p.shows(/August/), p)
   p.say('what do i have on friday'); p.wait(500)
@@ -248,7 +252,7 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
     p.sheets.length = 0; return html
   }
   { const who = 'printing a list', p = await person({ ...phone, powers: phone.powers | printer })
-    p.say('a shopping list with milk, eggs and bread'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(1200)
+    p.say('a shopping list with milk, eggs and bread'); p.wait(2100)
     p.say('print my shopping list'); p.wait(400)
     check(who, 'it says what is printed and what comes next', p.shows(/Printing “Shopping”/) && p.shows(/choose the printer/), p)
     sheets.push(['list', sheet(who, 'a short list', p, h => /<li[^>]*><i><\/i><span>Milk</.test(h) && /<h1[^>]*>Shopping</.test(h))])
@@ -263,13 +267,13 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
     sheets.push(['essay', sheet(who, 'a long essay', p, h => /Paragraph 70:/.test(h) && /<h2[^>]*>Part 6</.test(h))]) }
   { // On the phone app, which opens heme: links: the sheet gets a small code that opens the list again there.
     const who = 'printing in Arabic', p = await person({ ...phone, body: 'android', powers: phone.powers | printer | 4096 })
-    p.say('بالعربية'); p.wait(500); p.say('قائمة تسوق مع حليب'); p.wait(900); p.key('y'.codePointAt(0)); p.wait(1200)
+    p.say('بالعربية'); p.wait(500); p.say('قائمة تسوق مع حليب'); p.wait(2100)
     p.say('أضف زبدة إلى قائمة التسوق'); p.wait(400); p.say('أضف خبز'); p.wait(400)
     p.say('اطبع قائمة التسوق'); p.wait(400)
     check(who, 'it is said in Arabic', p.text().normalize('NFKC').includes([...'طباعة'].reverse().join('')), p)
     sheets.push(['arabic', sheet(who, 'an Arabic list', p, h => /dir="rtl"/.test(h) && /lang="ar"/.test(h) && /زبدة/.test(h) && /<svg[^>]*>/.test(h) && /يفتحه في Heme/.test(h))]) }
   { const who = 'printing a month', p = await person({ ...phone, powers: phone.powers | printer })
-    p.say('holiday from 3 to 10 august'); p.wait(500); p.press(/keep/, 0, 0, true); p.wait(1200)
+    p.say('holiday from 3 to 10 august'); p.wait(1700)
     p.say('dentist on 14 august at 10'); p.wait(500); p.say('piano lesson on 20 august at 16'); p.wait(500)
     p.say('print the calendar for august'); p.wait(400)
     sheets.push(['month', sheet(who, 'a month', p, h => /August 2027/.test(h) && /<table/.test(h) && /Dentist/.test(h))])
@@ -288,6 +292,45 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
     check('paper', `the ${name} takes ${name === 'essay' ? 'five pages or more' : 'one page'} on A4 (${pages.A4}) and Letter (${pages.Letter})`, want(pages.A4) && want(pages.Letter), { text: () => '' })
   }
   chrome?.close()
+}
+// What a screen reader is really given: not the kernel's list of parts but the browser's own accessibility tree of the built
+// page, on a phone, in Arabic. It needs out/heme.html (tools/build-web.py) and google-chrome.
+{
+  const who = 'a blind person in Arabic, in a browser', dir = path.resolve(import.meta.dirname, '../out/log/reader'), built = path.resolve(import.meta.dirname, '../out/heme.html')
+  fs.rmSync(dir, { recursive: true, force: true })
+  const b = fs.existsSync(built) ? await browser(dir) : null
+  if (!b) console.log('skip the page as a screen reader gets it: no google-chrome or no out/heme.html here')
+  else {
+    const p = await b.open(`file://${built}`, 390, 844, true)
+    let tree = []
+    const see = async () => { tree = await p.tree() }, line = n => `${n.role} "${n.name}"${n.value ? ` = ${JSON.stringify(n.value)}` : ''}${n.checked === undefined ? '' : ` checked=${n.checked}`}`
+    const shown = { text: () => tree.map(line).join('\n') }
+    const has = (role, name, more = () => true) => tree.some(n => n.role === role && (name instanceof RegExp ? name.test(n.name) : n.name === name) && more(n))
+    // Latin letters are a word that stayed English, but for Heme's own name and the languages, each called as it calls itself.
+    const latin = () => tree.filter(n => /[A-Za-z]{2,}/.test(`${n.name} ${n.value}`.replace(/\b(heme|English|Deutsch|français|español)\b/gi, '')))
+    const arabic = what => check(who, `${what}: nothing a screen reader gets is left in English`, latin().length === 0, { text: () => latin().map(line).join('\n') })
+    await p.wait(1500); await see()
+    check(who, 'the page starts without an error of its own', b.errors.length === 0, { text: () => b.errors.join('\n') })
+    check(who, 'before a word is said the ideas are buttons and the field to type in has a name', has('button', 'a clock') && has('textbox', 'Say what you want, write here'), shown)
+    check(who, 'a narrow phone offers a list, a reminder and an appointment first', has('button', 'a shopping list') && has('button', 'remind me') && has('button', 'dentist on Friday at 10'), shown)
+    await p.shot(`${shots}/people-page-first.png`)
+    await p.say('عربي'); await see()
+    check(who, 'after one word the field and the ideas are Arabic', has('textbox', 'قل ما تريد، اكتب هنا') && has('button', 'ساعة') && has('button', /^قائمة تسوق/) && has('button', /^ذكرني/) && has('button', /^اكتب هنا: /), shown); arabic('the first screen')
+    await p.say('قائمة تسوق فيها حليب وخبز'); await see()
+    check(who, 'a list is a heading and boxes to tick', has('heading', 'التسوق') && has('checkbox', 'حليب', n => String(n.checked) === 'false') && has('checkbox', 'خبز'), shown)
+    check(who, 'it is kept at once, and that is read out in Arabic', has('StaticText', /تم حفظ/) && has('StaticText', /يمكنك الضغط على/), shown); arabic('a list')
+    check(who, 'a press ticks the box', await p.press('[role=checkbox]', 'حليب') && (await see(), has('checkbox', 'حليب', n => String(n.checked) === 'true')), shown)
+    await p.say('طبيب الأسنان الجمعة الساعة 10'); await see()
+    check(who, 'a sentence after a tick is an appointment and no item of the list', !has('checkbox', /طبيب/) && has('StaticText', /في تقويمك/), shown)
+    check(who, 'and its day says the date and what is on it', has('button', /^\d+ \S+ \d{4}: طبيب الأسنان 10:00$/), shown); arabic('a calendar')
+    await p.shot(`${shots}/people-page-arabic.png`)
+    await p.say('اكتب مقالاً'); await p.keys('عن البحر\nسطر ثان'); await see()
+    const field = tree.find(n => n.role === 'textbox'), caret = await p.js(`(() => { const t = document.getElementById('type'); return t.selectionStart === t.value.length && t.selectionEnd === t.value.length })()`)
+    check(who, 'the page to write on is one field with its lines, named in Arabic', !!field?.multiline && field.name.startsWith('اكتب هنا: ') && field.value.endsWith('عن البحر\nسطر ثان'), shown)
+    check(who, 'and its caret stands where the next letter goes', caret === true, shown); arabic('a page to write on')
+    await p.shot(`${shots}/people-page-essay.png`)
+    b.close()
+  }
 }
 console.log(failed ? `${failed} failed` : 'everybody got through')
 process.exit(failed ? 1 : 0)

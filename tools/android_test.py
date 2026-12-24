@@ -278,8 +278,8 @@ def leaves():
     """Calls, messages, pages, maps and the camera, in the apps that are there already."""
     words = lambda: " ".join(adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False).split())
     sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); adb("install", "-g", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
-    sh("uiautomator dump /sdcard/w.xml", check=False); tree = sh("cat /sdcard/w.xml", check=False); check("a screen reader finds the ideas as buttons", re.search(r'text="a timer for 10 minutes"[^>]*class="android.widget.Button"', tree), tree[-1500:])
-    m = logged(r"HEME pressed (.*)", lambda: start("--es press " + q("a timer for 10 minutes"))); check("and can go to one and press it", m and m.group(1) == "android.widget.Button true true" and until(lambda: "not kept yet" in words()), (m and m.group(1), words())); sh("uiautomator dump /sdcard/w.xml", check=False); logged(r"HEME pressed", lambda: start("--es press drop")); check("and drop it again", until(lambda: "not kept yet" not in words()), words()); time.sleep(1)
+    sh("uiautomator dump /sdcard/w.xml", check=False); tree = sh("cat /sdcard/w.xml", check=False); check("a screen reader finds the ideas as buttons", re.search(r'text="a clock"[^>]*class="android.widget.Button"', tree), tree[-1500:])
+    m = logged(r"HEME pressed (.*)", lambda: start("--es press " + q("a clock"))); check("and can go to one and press it", m and m.group(1) == "android.widget.Button true true" and until(lambda: "It is kept" in words()), (m and m.group(1), words())); sh("uiautomator dump /sdcard/w.xml", check=False); logged(r"HEME pressed", lambda: start("--es press undo")); check("and take it back again", until(lambda: "It is kept" not in words()), words()); time.sleep(1)
     powers = int(state()["powers"]); print("     telephone", bool(powers & 16384), "browser", bool(powers & 8192), "camera", bool(powers & 32768))
     def goes(line, name, bit, held=None):
         if not powers & bit: return
@@ -295,7 +295,7 @@ def leaves():
     start("--es out " + q("share:Open%20this%3A%20https%3A%2F%2Fa.example%2F%23b")); time.sleep(1)
     def sheet(): sh("uiautomator dump /sdcard/w.xml", check=False); return sh("cat /sdcard/w.xml", check=False)
     check("a link goes to the phone's own list of apps, as it was meant", powers & 65536 and until(lambda: "https://a.example/#b" in sheet(), 15), (powers, sheet()[-1500:])); shot("leaves-share"); key("KEYCODE_BACK")
-    time.sleep(1); start("--ez words true"); time.sleep(1); text("make a shopping list with milk and bread"); key("KEYCODE_ENTER"); time.sleep(1); text("y"); time.sleep(1); text("print my shopping list"); key("KEYCODE_ENTER")
+    time.sleep(1); start("--ez words true"); time.sleep(1); text("make a shopping list with milk and bread"); key("KEYCODE_ENTER"); time.sleep(2); text("print my shopping list"); key("KEYCODE_ENTER")
     check("a list goes to Android's own print window", powers & 8388608 and until(lambda: "printspooler" in focus(), 20), (powers, focus(), words())); time.sleep(6); shot("leaves-print"); key("KEYCODE_BACK"); time.sleep(1)
     adb("uninstall", APP)
 
@@ -315,7 +315,7 @@ def rings():
     alarm = lambda: [int(v) // 1000 for v in re.findall(r"tag=\*walarm\*:os\.heme\.RING\n(?:.*\n){1,4}?.*?triggerTime=(\d+)", sh("dumpsys alarm"))]
     def remind(what):
         # Just installed, Heme is some seconds behind the typing: wait for the whole sentence to come back.
-        text(f"remind me to {what}"); key("KEYCODE_ENTER"); until(lambda: "Reminds you " + what[what.index("in "):] in flat() and "remind me to" not in flat()); time.sleep(0.8); seen = flat(); text("y"); time.sleep(0.8); return seen
+        text(f"remind me to {what}"); key("KEYCODE_ENTER"); until(lambda: "Reminds you " + what[what.index("in "):] in flat() and "remind me to" not in flat()); time.sleep(0.8); seen = flat(); time.sleep(0.8); return seen
     def fresh():
         sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); adb("install", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
     asleep = lambda: "mWakefulness=Awake" not in sh("dumpsys power")
@@ -449,7 +449,7 @@ esac
 
         # A reminder rings on both, and an answer on one is enough. In real time, since the computer's clock stays as it is.
         def rung(what):
-            pc_line(f"remind me to {what} in 1 minute"); pc_shows("Reminds you in 1 minute"); pc.send("y"); ok = waits(set_, 15)
+            pc_line(f"remind me to {what} in 1 minute"); pc_shows("Reminds you in 1 minute"); ok = waits(set_, 15)
             if waits(lambda: "ermission" in focus(), 5): tap_text("allow")
             key("KEYCODE_HOME"); time.sleep(1); key("KEYCODE_SLEEP"); return ok and waits(lambda: "os.heme.Card" in focus(), 80) and pc_shows("in 10 minutes", 10)
         check("a reminder rings on the computer and on the sleeping phone", rung("feed the cat"), (focus(), set_(), words(), pc.text())); pc.pump(2); pc.send("\t"); pc.send("\r"); check("done on the computer ends it on the phone", waits(lambda: "Card" not in focus(), 10), focus())
@@ -539,7 +539,7 @@ def speech():
             def again(): fetch(6); adb("logcat", "-c"); hold(); return until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing)", log()), 20)
             check("and hears a little later", until(again, 150), log())
         if "failed" in log(): print("     it said:", " ".join(words().split())[-400:], "\n    ", " | ".join(re.findall(r"speech: .*", log())))
-        if real: check("what was said makes the list", shows("not kept yet", 20) and shows("○ Milk"), words()); shot("speech-list")
+        if real: check("what was said makes the list", shows("It is kept", 20) and shows("○ Milk"), words()); shot("speech-list")
         else: check("a tone is no wish", shows("heard nothing", 20), words())
         check("no recording is kept", not re.search(r"\.(wav|pcm|3gp|amr)\b", sh(f"run-as {APP} ls -R files", check=False).replace("speech.pcm", "")), sh(f"run-as {APP} ls -R files", check=False))
     # Without Android's ears: no button, and the key says so.

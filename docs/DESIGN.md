@@ -13,7 +13,11 @@ Everybody: a child, a grandparent, somebody who can't see the screen, and a deve
   they are, in each of the five languages and by the name the screen shows for a thing (`core/said.blood`,
   `core/plain.blood`). An answer never names a command to learn when a sentence would do.
 - Words on the screen are words people use. *Ledger*, *kernel* and *glass* are for this folder, not for the screen.
-- Nothing is lost by trying: what you make is shown before you keep it, and undo brings back what you delete.
+- Nothing is lost by trying. A plain thing, a list, a timer, a reminder or an appointment, is kept as soon as it is asked
+  for, and its answer says so and that "undo" takes it away (`core/atonce.blood`). A draft asked "keep it?" about a thing that
+  had nothing to allow, and whoever went on talking without pressing "keep" lost it. What reaches the net, uses a plugin or
+  runs a program is still shown first, with what it may do, because keeping it is what allows that; so is anything a model
+  wrote, and anything that didn't come from the person's own sentence. Undo says what it took back.
 - The terminal, the files and the monitor are one wish away. They are not what a new person sees first.
 
 ## Apps, widgets or plugins?
@@ -259,7 +263,7 @@ What Heme's own maker understands whole, it makes at once and asks nobody. Any o
 | Line | What comes of it |
 | --- | --- |
 | `SAY` an answer | it is shown, or spoken when it was asked aloud |
-| `MAKE` a wish in simple English | Heme's own maker makes it, like a wish somebody typed, and the person sees it before it is kept |
+| `MAKE` a wish in simple English | Heme's own maker makes it, like a wish somebody typed: kept at once when it allows nothing, shown first when it would reach somewhere |
 | `DO` a deed in simple English | only deeds from a short list that can be seen and undone: larger text, a dark look, "delete the …". Never one that gives a right, sends something or lets somebody in |
 
 So a small model is enough: it needs to understand, not to write programs. Only a wish that the maker can't fulfil goes on to the long question,
@@ -452,7 +456,7 @@ rings. A terminal without a speaker rings its bell. Windows adds a note at the t
 "Show me tomorrow", "what do I have on Friday" or "what's on today" show the screen as it will be (`core/ahead.blood`), up to 14 days ahead. The kernel
 has no clock of its own, so it can let time run in copies of the widgets: their timers run up to the chosen moment and they are drawn by the clock of then.
 Below stand the things that will ring that day, and which of them come within 15 minutes of each other. A new reminder that comes that close to another says so
-before it is kept.
+in its answer.
 
 Only copies run. What they would ask of the web, write or tell is thrown away, and closing it leaves nothing behind. It is what happens if nobody does anything, with
 three limits: what comes from the web stands as it is now, a widget's timers run 300 times at most on the way, and engines aren't run ahead. The words on the
@@ -463,7 +467,7 @@ screen say the first one when it matters.
 "Dentist on Friday at 10", "add Anna's birthday on 14 March to the calendar", "holiday from 3 to 10 August" and "move the dentist to
 Monday" are understood in English, German, French, Spanish and Arabic without a model (`core/calendar.blood`): the words of another language are put
 into English one by one, and what is left of the sentence is what the appointment is called, as it was written. The first one makes the calendar,
-shown before it is kept; the next go straight into it, and "undo" takes one back. A sentence without a time needs the word calendar, appointment
+kept at once like any plain thing; the next go straight into it, and "undo" takes one back. A sentence without a time needs the word calendar, appointment
 or a span of days, since "lunch with Sara tomorrow" may be meant for a list.
 
 - **Plain entries.** The calendar widget (`catalogue/calendar.cell`) keeps `items`, each `(what, day, time, last, every)`: the day since 1970,
@@ -543,12 +547,44 @@ said it again; no takes it off.
   records that a wish was kept, offered or forgotten, never its words. Taking one off removes it like any file: this device's own history
   (rewind) still holds what was there, as for every file, and it never leaves the device.
 - **Not kept:** what another device's keys typed, a reminder whose time has to be said otherwise, what is done already another way
-  (later, on a list), and what Heme won't ever do: order and pay, or something about a printer itself.
+  (later, on a list), and what Heme won't ever do: order and pay, or something about a printer itself. Nor a sentence Heme merely
+  didn't understand: the promise is made only where something could really come, a thing to make, a print or a question a
+  model could answer. It followed nearly every miss before, and nothing ever came of most of them.
 - **No nagging.** At most one offer a day; none between ten at night and seven in the morning, none in a call, none to a device nobody
   touched in the last ten minutes, and none over anything on the screen: only when the screen is quiet. It never goes into a
   notification, so nothing of it shows on a locked screen.
 - **"What couldn't you do"** lists the wishes, the newest first, each with a button to take it off, and "forget them"; "forget them" counts
   only right after the list, and "forget what you couldn't do" always. In the five languages.
+
+## Where words go, and what is taken back
+
+Nothing a person types or says may be lost or land where they didn't mean it.
+
+- **Typed words go to Heme.** A thing's own field takes them only after that field was pressed, by a finger, the mouse, or Enter
+  on it (`core/listens.blood`). A tick on a list or taking a shared list doesn't make the next sentence an item. While a field
+  listens, the prompt says so, "Writing in Shopping. Press here to talk to Heme"; Esc, a press on the prompt, or a minute without
+  a key in an empty field lets go.
+- **A reminder card hears.** "Done", "I took them", "ok" and their kin answer it, "later" and "in ten minutes" put it off, in the
+  five languages (`core/ring.blood`). Any other sentence is heard as usual while the card stays in sight. A card that asks for a
+  right or a secret is answered only by hand at the device, as before.
+- **Heme follows a clear sentence into its language** (`core/tongue_sure.blood`). While nobody chose a language, or Heme followed
+  before, a sentence that is clearly in another of the five switches, and its answer is already in it. Somebody who chose one is
+  not overruled: the other language is offered once, with one press. The bare name of a language is a choice. So the question
+  about the language is asked only of somebody whose sentences never told. A question that waits in its row is put off by itself
+  after a day, like one the person put off (a week, then a month, then no more).
+- **Undo says what it took back**, "The dentist is back on Thursday", from the ledger (`core/past.blood`). It skips what Heme
+  wrote for itself and what a ring wrote, so an answered reminder card stays answered. When the last sentence changed nothing,
+  it doesn't quietly take back something older: it says what the last change was, and asks.
+- **The past in words.** "What changed today", "who changed this", "show me my essay as it was yesterday", "rewind to yesterday"
+  and "bring back the dentist" are answered from the ledger: who, when, what and on which device. Any thing tells its story, and
+  one change in it can be taken back, also another person's; going back to a moment asks first.
+- **What is kept at once can be put right.** An offer under the answer changes the thing at once when the change allows nothing,
+  "It is changed. “Undo” brings back what it was."; said with its number as a word it is the same offer. A reminder that is still
+  as it was made takes the other hour with one press, since Heme chose which eight was meant. Only the person's own sentence
+  keeps without asking: a draft that came any other way waits for its yes.
+- **The engine room has its own door.** "Tidy up" puts the things on the screen in good places and "remember that …" makes a
+  note; neither starts an agent on the files, and "show me everything" lists no themes. A sentence that names files, a folder
+  or notes still reaches the agent, and a developer gets there by its name (`core/inside.blood`).
 
 ## The apps that are there already
 
@@ -796,7 +832,22 @@ each thing it draws, and `heme_parts` lists them in the order in which one reads
     KIND<TAB>X Y W H<TAB>WORDS    one thing and its place in cells
 
 KIND is `text`, `button`, `off` and `on` (a box to tick), `field` (press it, then write), `picture` or `head`. Lines, frames and signs that only
-look nice aren't in it, a chart is told in numbers, and Arabic comes in the order it is spoken.
+look nice aren't in it, a chart is told in numbers, and Arabic comes in the order it is spoken. Every word in it is in the person's
+language, also the ones Heme adds itself ("ready", "you can press", "percent"). A day of a calendar is called by its date and what
+is on it, "24 December 2026: Dentist 10:00", not by a dot, and the two answers of a card are buttons without the letter of a key
+wherever a finger answers.
+
+Two more lines have no tab, so that a body from before passes them over. Their fields are divided by U+001F:
+
+    names␟FIELD␟TYPING␟FULL               what a body calls a field it makes itself, the field that takes the typing (Heme,
+                                          or the thing whose own field listens), and its button for the whole screen
+    edit␟X Y W H␟CARET␟OTHER␟NAME␟TEXT    the open page to write on
+
+`edit` is there while a page to write on is open. TEXT is the text as it is written, its line ends as U+001E, at most 6000 bytes of
+whole lines around the caret; CARET and OTHER are the two ends of what is chosen, counted in UTF-16 units as a browser and a phone
+count. A body makes a real edit field of it at that place, with the text, the caret and NAME, so that a screen reader reads by the
+line, the word and the letter; the keys still go to the kernel, which is the one that writes (`core/paper_parts.blood`). The same
+place is still listed as a `field` for a body that reads only that.
 
 A body gives each thing to its system as an element of its own. Pressing one is a pointer down and up at `X + W/2, Y + H/2`, the same as a
 finger, so nothing works for the eye only. A body reads out the `said` lines that weren't there before, where a changed number doesn't

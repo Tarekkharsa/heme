@@ -148,8 +148,8 @@ function madeLedgers() {
   let now = 1000; const tick = () => k.call('heme_tick', now += 40)
   const type = s => { for (const c of s) { k.call('heme_key', c.codePointAt(0), 0); tick() } for (let i = 0; i < 8; i++) tick() }
   made = []
-  for (const w of ['a clock\r', 'y', 'a shopping list with milk and eggs\r', 'y', 'write notes/a.txt one two\r', 'a timer for 10 minutes\r', 'y', 'count my coffees\r', 'y', 'circle new\r', 'remind me at 9 to call mum\r', 'y']) {
-    type(w); if (w === 'y') made.push(k.save())
+  for (const w of ['a clock\r', 'a shopping list with milk and eggs\r', 'write notes/a.txt one two\r', 'a timer for 10 minutes\r', 'count my coffees\r', 'circle new\r', 'remind me at 9 to call mum\r']) {
+    type(w); if (!/^(write|circle) /.test(w)) made.push(k.save()) // a plain thing is kept as it is made
   }
   return made
 }

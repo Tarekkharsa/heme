@@ -69,8 +69,8 @@ const pictured = async p => ((await p.text()).match(/[▀▄█]{20,}/g) ?? []).
 try {
   // A computer, with a list on it.
   const a = await profile('computer')
-  await a.type('a shopping list with milk and eggs\n'); await a.shows(/not kept yet/); await sleep(1200); await a.key('y')
-  check('a list is made and kept', await a.shows(/Milk/i) && await until(async () => !/not kept yet/.test(await a.text())), await a.text()); await sleep(800)
+  await a.type('a shopping list with milk and eggs\n')
+  check('a list is made and kept', await a.shows(/Milk/i) && await a.shows(/It is kept/), await a.text()); await sleep(800)
   await a.type('make me a card\n')
   check('Heme says what will happen and asks', await a.shows(/Keep a copy of your things\?/) && await a.shows(new RegExp(`127\\.0\\.0\\.1:${port}`)) && await a.shows(/Only a card opens it/), await a.text())
   await a.shot('ask'); await sleep(1500)
