@@ -83,7 +83,7 @@ try:
 
     # Through the circle.
     line(pc, "circle new"); link = both(lambda: re.search(r"http://127\.0\.0\.1:\d+/#[\w-]+", pc.text()))
-    line(phone, f"circle join {link[0]}"); both(lambda: "join this circle?" in phone.text()); phone.send("y"); rest(3)
+    line(phone, f"circle join {link[0]}"); both(lambda: "join this circle?" in phone.text()); phone.send("y"); both(lambda: "let this device in?" in pc.text()); rest(1); pc.send("y"); rest(3)
     line(pc, "name desk"); rest(3)
     line(phone, "web"); check("a device of the circle isn't let in by that alone", both(lambda: "has a browser to lend" in phone.text()), phone)
     line(pc, "hands on"); rest(2); line(phone, "use desk")

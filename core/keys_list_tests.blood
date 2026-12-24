@@ -1,0 +1,101 @@
+/// The signed list by itself.
+namespace heme
+
+fn kl_seed(n: u8) -> [u8; 32] {
+    let s = NO_KEY
+    for i in 0u64..32 { s[i] = n ^ (i.to_u8() * 7) }
+    s
+}
+
+fn kl_line(n: u8, name: str) -> KeyLine {
+    KeyLine { dev: n.to_u64() * 1000 + 7, name: name.clone(), sign: std.crypto.ed25519_public(kl_seed(n)), open: std.crypto.x25519_public(kl_seed(n + 100)), seals: SEAL_X25519, more: [], by: 0, sig: NO_SIG }
+}
+
+fn kl_list() -> KeyList {
+    let id = kl_seed(200)
+    key_list_found(id, 0, NO_KEY, NO_KEY, 1007, [kl_line(1, "desk"), kl_line(2, "phone")], [], kl_seed(1))
+}
+
+fn kl_back(l: KeyList) -> Option<KeyList> {
+    let raw = l.bytes()
+    let r = std.bytes.Reader.new(raw)
+    let got = key_list_get(mut r)?
+    if r.remaining() != 0 { return .None }
+    .Some(got)
+}
+
+test "keys list: a founding is believed, and comes back from its bytes the same" {
+    let l = kl_list()
+    assert l.sound() && l.count() == 2
+    let .Some(got) = kl_back(l) else { assert false; return }
+    assert std.bytes.eq(got.bytes(), l.bytes()) && std.bytes.eq(got.mark(), l.mark())
+    assert (l.of(2007) is .Some(_)) && (l.of(5) is .None) && (l.find(std.crypto.ed25519_public(kl_seed(2))) is .Some(_))
+}
+
+test "keys list: only a device of the list lets another in, and every line says who did" {
+    let l = kl_list()
+    // The phone lets the tablet in.
+    assert l.let_in(kl_line(3, "tablet"), 2007, kl_seed(2))
+    assert l.sound() && l.count() == 3
+    if l.of(3007) is .Some(k) { assert k.by == 2007 } else { assert false }
+    // The tablet may then let the watch in, and a copy of the list that hears the lines in the other order still takes both.
+    assert l.let_in(kl_line(4, "watch"), 3007, kl_seed(3))
+    let other = kl_list()
+    let mixed = l.clone_of()
+    let first = mixed.adds[0].clone_of()
+    mixed.adds[0] = mixed.adds[1].clone_of()
+    mixed.adds[1] = move first
+    assert other.merge(mixed) && other.count() == 4 && std.bytes.eq(other.mark(), l.mark()) && other.sound()
+    assert !other.merge(l)
+    // A stranger's signature lets nobody in, nor does a member's signature for another line or another list.
+    let fake = kl_line(5, "ghost")
+    fake.by = 2007
+    fake.sig = std.crypto.ed25519_sign_bytes(kl_seed(9), keys_signed_line(l.id, fake))
+    assert !l.take(fake)
+    fake.sig = std.crypto.ed25519_sign_bytes(kl_seed(2), keys_signed_line(l.id, kl_line(6, "ghost")))
+    assert !l.take(fake)
+    fake.sig = std.crypto.ed25519_sign_bytes(kl_seed(2), keys_signed_line(kl_seed(77), fake))
+    assert !l.take(fake)
+    // Nobody is let in by a device that isn't in.
+    assert !l.let_in(kl_line(5, "ghost"), 5007, kl_seed(5))
+    // An id or a key that is taken stays taken.
+    let twin = kl_line(7, "twin")
+    twin.dev = 1007
+    assert !l.let_in(move twin, 2007, kl_seed(2))
+    let same = kl_line(1, "desk again")
+    same.dev = 99
+    assert !l.let_in(move same, 2007, kl_seed(2))
+    assert l.count() == 4
+}
+
+test "keys list: a list with one byte changed, a line too many or a founder who isn't in it is refused" {
+    let l = kl_list()
+    assert l.let_in(kl_line(3, "tablet"), 2007, kl_seed(2))
+    let raw = l.bytes()
+    for i in 0..raw.len() {
+        let bent = raw.clone()
+        bent[i] = bent[i] ^ 1
+        let r = std.bytes.Reader.new(bent)
+        if key_list_get(mut r) is .Some(got) {
+            // All that can go unseen is the count of later lines: the list as it was before somebody was let in.
+            assert std.bytes.eq(got.mark(), l.mark()) || got.count() == 2 && std.bytes.eq(got.mark(), kl_list().mark())
+        }
+    }
+    for cut in 0..raw.len() {
+        let r = std.bytes.Reader.new(raw[..cut])
+        assert key_list_get(mut r) is .None
+    }
+    // Signed by somebody who is not among those it names.
+    let alone = key_list_found(kl_seed(201), 0, NO_KEY, NO_KEY, 9007, [kl_line(1, "desk")], [], kl_seed(9))
+    assert !alone.sound()
+    // The same device twice.
+    let twice = key_list_found(kl_seed(202), 0, NO_KEY, NO_KEY, 1007, [kl_line(1, "desk"), kl_line(1, "desk")], [], kl_seed(1))
+    assert !twice.sound()
+    // A line moved into another list.
+    let other = key_list_found(kl_seed(203), 0, NO_KEY, NO_KEY, 1007, [kl_line(1, "desk"), kl_line(2, "phone")], [], kl_seed(1))
+    assert !other.take(l.adds[0]) && !other.merge(l)
+}
+
+test "keys list: the best sealing two devices share is the highest both name" {
+    assert keys_best(1, 1) == 1 && keys_best(3, 1) == 1 && keys_best(3, 3) == 2 && keys_best(2, 1) == 0 && keys_best(7, 6) == 4
+}

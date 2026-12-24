@@ -62,7 +62,7 @@ const pc = await (async () => {
   }, 20)
   const line = s => { for (const c of `${s}\r`) e.heme_key(h, c.charCodeAt(0), 0) }
   const text = () => out(e.heme_text(h, buf, cap)).toString()
-  return { line, text, stop() { clearInterval(timer); ws?.close() } }
+  return { line, text, key: c => e.heme_key(h, c.charCodeAt(0), 0), stop() { clearInterval(timer); ws?.close() } }
 })()
 
 // Chrome
@@ -92,6 +92,8 @@ try {
     const later = window.setTimeout; window.setTimeout = (f, t, ...a) => later(f, t === 30000 ? 1500 : t, ...a)` })
   pc.line('circle new'); const link = await until(() => pc.text().match(/https?:\/\/[^\s]*#[\w-]+/)?.[0])
   await send('Page.navigate', { url: `http://localhost:${port}/#${link.split('#')[1]}` }); await until(() => js('!!window.heme && !!heme.text()'))
+  // The invitation alone lets nobody in: the person at the computer says yes to the phone.
+  check('the computer asks whether to let the phone in', await until(() => /let this device in\?/.test(pc.text()), 8000), pc.text()); await sleep(900); pc.key('y')
   check('a phone joins the circle', await has('● linux-', 8000), await text()); await sleep(1500)
   check('a phone has the big button and a small one beside it, a chat and not a call', await has(' talk ') && /chat/.test(await text()) && !/\bcall\b/.test(await text()), await text()); await shot('call-before')
 

@@ -79,6 +79,11 @@ try:
     check("the computer starts a circle", link, pc)
     line(phone, f"circle join {link[0]}")
     check("joining asks first", both(lambda: "join this circle?" in phone.text()), phone); phone.send("y")
+    # The invitation alone lets nobody in: both show six digits, and a yes at the computer does.
+    door = both(lambda: (a := re.search(r"numbers: (\d{3} \d{3})", pc.text())) and (b := re.search(r"numbers: (\d{3} \d{3})", phone.text())) and "let this device in?" in pc.text() and (a[1], b[1]))
+    check("the computer asks whether to let it in, and both show the same six digits", door and door[0] == door[1], pc, phone)
+    check("nothing is shared before the yes", "joined" not in pc.text() and "joined" not in phone.text(), pc, phone)
+    rest(1); pc.send("y")
     check("the phone is in it", both(lambda: "joined" in pc.text() or "joined" in phone.text()), pc, phone)
     rest(1)
     line(phone, "a clock"); both(lambda: "It is kept" in phone.text()); rest(4)

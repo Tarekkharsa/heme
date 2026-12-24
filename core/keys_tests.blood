@@ -1,0 +1,781 @@
+/// A circle whose devices have their own keys, against what docs/KEYS.md says it keeps: who reads what, who gets
+/// in, who can speak as whom, and what a restart, a lying hub or an older Heme do to it. The findings these
+/// close are shown on the old lock in keys_found_tests.blood.
+namespace heme
+
+/// Whether `needle` stands anywhere in `hay`.
+fn holds_bytes(hay: [u8], needle: [u8]) -> bool {
+    if needle.len() == 0 || hay.len() < needle.len() { return false }
+    for i in 0..hay.len() - needle.len() + 1 { if std.bytes.eq(hay[i..i + needle.len()], needle) { return true } }
+    false
+}
+
+/// What a recorded frame says to somebody who holds a circle's secret of some step and the list's id: it can
+/// step the secret on as far as it likes, and not back.
+fn taken_reads(group: [u8; 32], id: [u8; 32], frame: [u8]) -> Option<Vec<u8>> {
+    if frame.len() <= LINK_HEAD2 + LINK_TAG + 64 || frame[0] != LINK_FORMAT2 { return .None }
+    let g = group
+    for _ in 0u64..6 {
+        let key = keys_send_key(g, id, std.bytes.load_u64_le(frame, 1), frame[9..25])
+        if keys_open(key, std.bytes.load_u64_le(frame, 25), frame) is .Some(body) { return .Some(body) }
+        g = keys_step_on(g)
+    }
+    .None
+}
+
+fn taken_finds(group: [u8; 32], id: [u8; 32], tape: [Vec<u8>], words: str) -> bool {
+    for f in tape { if taken_reads(group, id, f) is .Some(body) { if has(body, words) { return true } } }
+    false
+}
+
+fn salt_of(frame: [u8]) -> [u8; 16] {
+    let out = NO_SALT
+    for i in 0u64..16 { out[i] = frame[9 + i] }
+    out
+}
+
+/// The note device `by` wrote to `j` about going on without somebody, as it arrived.
+fn Net.note_from(n: Net, j: u64, by: u64) -> str {
+    let who = n.nodes[by].link.id()
+    let out = ""
+    for e in n.nodes[j].events { if e is .Ask { from_, kind, text, .. } { if kind == "move" && from_ == who { out = text.clone() } } }
+    out
+}
+
+/// The person at `j` says yes to going along with `by`.
+fn Net.follow(mut n: Net, j: u64, by: u64) -> bool {
+    let who = n.nodes[by].link.id()
+    let text = n.note_from(j, by)
+    let .Some(m) = n.nodes[j].link.read_move(who, text) else { return false }
+    n.nodes[j].link.move_on(m.secret, m.out)
+    true
+}
+
+/// A person at `by` puts `out` out, and those in `yes` say yes on their devices.
+fn Net.put_out(mut n: Net, by: u64, out: u64, yes: [u64]) {
+    let who = n.nodes[out].link.id()
+    let secret = n.nodes[by].link.part(who)
+    for j in 0..n.nodes.len() {
+        if j == by || j == out { continue }
+        let to = n.nodes[j].link.id()
+        if n.nodes[by].link.move_note(to, secret, who) is .Some(note) { let _ = n.nodes[by].link.ask(to, "move", note) }
+    }
+    n.run(1000)
+    for j in yes { assert n.follow(j, by) }
+    n.nodes[by].link.move_on(secret, who)
+    n.run(6000)
+}
+
+fn Net.lacks(n: Net, i: u64, path: str) -> bool { file_at(n.nodes[i].store.files, path) is .None }
+
+fn Net.way(n: Net) -> str {
+    let out = ""
+    for v in n.nodes { out.push("${v.link.keys.way}") }
+    out
+}
+
+test "keys: no private key and no secret of the circle is in any frame" {
+    let n = trio(40)
+    n.write(0, "notes/p", "zebra")
+    n.run(3000)
+    n.put_out(0, 2, [1])
+    n.write(0, "notes/q", "zebra two")
+    n.run(3000)
+    for v in n.nodes {
+        for secret in [v.link.keys.sign, v.link.box, v.link.keys.once, v.link.keys.group, v.link.keys.door, v.link.secret] {
+            if std.bytes.eq(secret, NO_KEY) { continue }
+            for f in n.tape { assert !holds_bytes(f, secret) }
+        }
+    }
+    assert_sealed(n)
+}
+
+test "keys: the invitation alone lets nobody in, both show the same six digits, and a no holds" {
+    let n = net(41)
+    n.shut = true
+    n.add("desk")
+    n.write(0, "notes/p", "zebra inside")
+    n.run(1000)
+    n.add("phone")
+    n.run(20_000)
+    assert n.nodes[1].link.waiting() && n.lacks(1, "notes/p") && n.nodes[0].link.peers().len() == 0
+    // All it holds is the invitation, and that opens no frame of the circle.
+    assert std.bytes.eq(n.nodes[1].link.keys.group, NO_KEY)
+    for f in n.tape { assert (taken_reads(n.nodes[1].link.secret, NO_KEY, f) is .None) && (found_open(n.nodes[1].link.secret, f) is .None) }
+    let asks = n.nodes[0].link.knocks()
+    assert asks.len() == 1 && asks[0].name == "phone" && !asks[0].was_out
+    assert asks[0].digits == n.nodes[1].link.digits() && asks[0].digits.len() == 7
+    n.nodes[0].link.turn_away(asks[0].key)
+    n.run(20_000)
+    assert n.nodes[0].link.knocks().len() == 0 && n.nodes[1].link.waiting()
+    // Once the no has run out it asks again, and a yes lets it in.
+    n.run(50_000)
+    let again = n.nodes[0].link.knocks()
+    assert again.len() == 1 && again[0].digits == n.nodes[1].link.digits()
+    assert n.nodes[0].link.let_in(again[0].key)
+    n.run(4000)
+    assert !n.nodes[1].link.waiting() && n.text(1, "notes/p") == "zebra inside" && n.nodes[0].link.keys.list.count() == 2
+    assert_sealed(n)
+}
+
+test "keys: somebody else who holds the invitation shows other digits, and a yes to one lets only that one in" {
+    let n = net(42)
+    n.shut = true
+    n.add("desk")
+    n.write(0, "notes/p", "zebra inside")
+    n.run(1000)
+    // The person's phone, and somebody who saw the invitation and gives the same name.
+    n.add("phone")
+    n.add("phone")
+    n.run(3000)
+    let asks = n.nodes[0].link.knocks()
+    assert asks.len() == 2 && asks[0].digits != asks[1].digits
+    let mine = n.nodes[1].link.digits()
+    let key = NO_KEY
+    for k in asks { if k.digits == mine { key = k.key } }
+    assert std.bytes.eq(key, n.nodes[1].link.keys.signs) && n.nodes[2].link.digits() != mine
+    assert n.nodes[0].link.let_in(key)
+    n.run(6000)
+    assert n.text(1, "notes/p") == "zebra inside" && n.nodes[2].link.waiting() && n.lacks(2, "notes/p")
+    // What the other one recorded of the welcome opens with nothing it holds.
+    for f in n.tape { assert taken_reads(n.nodes[2].link.secret, NO_KEY, f) is .None }
+    assert std.bytes.eq(n.nodes[2].link.keys.group, NO_KEY)
+}
+
+test "keys: what is taken from a device opens nothing that was recorded before the circle's last step" {
+    let n = net(43)
+    n.add("desk")
+    n.add("phone")
+    n.write(0, "notes/diary", "what nobody should read later")
+    n.run(3000)
+    let before = n.tape.clone()
+    let id = n.nodes[1].link.keys.list.id
+    // On the day itself the phone's secret opens the tape: that is what a step has to end.
+    let that_day = n.nodes[1].link.keys.group
+    assert taken_finds(that_day, id, before, "what nobody should read later")
+    for _ in 0u64..2 {
+        n.wall += KEYS_STEP_EVERY
+        n.run(1000)
+    }
+    assert n.nodes[0].link.keys.step == 2 && n.nodes[1].link.keys.step == 2
+    // The phone is taken, with everything it holds and everything it saved.
+    let taken = n.nodes[1].link.keys.group
+    let saved = n.nodes[1].link.save()
+    for f in before { assert taken_reads(taken, id, f) is .None }
+    assert !holds_bytes(saved, that_day) && !std.bytes.eq(taken, that_day)
+    // The key of a session, which a note to this device is sealed for, is never saved.
+    assert !holds_bytes(saved, n.nodes[1].link.keys.once)
+    // What is said after the theft it does open, until the device is put out.
+    n.write(0, "notes/new", "said after the theft")
+    n.run(3000)
+    assert taken_finds(taken, id, n.tape[before.len()..], "said after the theft")
+    assert_sealed(n)
+}
+
+test "keys: one device can't speak as another, though both hold the circle's secret" {
+    let n = trio(44)
+    n.write(0, "notes/p", "zebra")
+    n.run(3000)
+    let desk = n.nodes[0].link.dev
+    let last: Vec<u8> = []
+    for f in n.tape { if f[0] == LINK_FORMAT2 && std.bytes.load_u64_le(f, 1) == desk { last = f.clone() } }
+    assert last.len() > 0
+    // The phone makes a goodbye in the desk's session. It has the key of that session, as every device has.
+    let thief = n.nodes[1].link.keys.sign
+    let group = n.nodes[1].link.keys.group
+    let id = n.nodes[1].link.keys.list.id
+    let step = n.nodes[1].link.keys.step
+    let key = keys_send_key(group, id, desk, last[9..25])
+    let count = std.bytes.load_u64_le(last, 25)
+    assert keys_open(key, count, last) is .Some(_)
+    let forged = keys_seal(key, desk, salt_of(last), count + 500, step, id, thief, [BYE]) ?? []
+    n.play(2, [forged.clone()])
+    n.run(250)
+    assert n.count(2, "left") == 0 && n.nodes[2].link.peers()[0].here && n.nodes[2].link.peers()[1].here
+    // The same words under the desk's own signature are the desk's.
+    let real = keys_seal(key, desk, salt_of(last), count + 501, step, id, n.nodes[0].link.keys.sign, [BYE]) ?? []
+    n.play(2, [real.clone()])
+    n.run(250)
+    assert n.count(2, "left") == 1
+}
+
+test "keys: a device that is put out reads nothing new and comes back under no name" {
+    let n = trio(45)
+    n.write(0, "notes/p", "zebra before")
+    n.run(3000)
+    let state = n.nodes[2].link.save()
+    let files = n.nodes[2].store.save().into_vec()
+    let old_code = n.nodes[0].link.invitation()
+    let old_id = n.nodes[2].link.keys.list.id
+    let lost = n.nodes[2].link.keys.signs
+    let lost_dev = n.nodes[2].link.dev
+    let lost_seed = n.nodes[2].link.keys.sign
+    let lost_group = n.nodes[2].link.keys.group
+    n.shut = true
+    n.put_out(0, 2, [1])
+    let mark = n.tape.len()
+    assert n.nodes[0].link.invitation() != old_code && n.nodes[0].link.keys.list.count() == 2 && n.nodes[0].link.keys.list.was_out(lost)
+    n.write(0, "notes/after", "zebra after")
+    n.run(4000)
+    assert n.text(1, "notes/after") == "zebra after" && n.lacks(2, "notes/after")
+    // What it holds, stepped on as far as it likes, opens nothing that is said now.
+    let new_id = n.nodes[0].link.keys.list.id
+    for f in n.tape[mark..] {
+        if std.bytes.load_u64_le(f, 1) == lost_dev { continue }
+        assert (taken_reads(lost_group, old_id, f) is .None) && (taken_reads(lost_group, new_id, f) is .None)
+    }
+    // Under its own keys with the new invitation: the question says that it was put out, and without a yes nothing.
+    assert n.nodes[2].link.join(n.nodes[0].link.invitation())
+    n.run(8000)
+    let asks = n.nodes[0].link.knocks()
+    assert asks.len() == 1 && asks[0].was_out && n.nodes[2].link.waiting() && n.lacks(2, "notes/after")
+    n.nodes[0].link.turn_away(asks[0].key)
+    // Under a new name with new keys it is a stranger at the door, and waits like one.
+    let ghost = n.add("tablet")
+    n.run(8000)
+    assert n.nodes[ghost].link.waiting() && n.lacks(ghost, "notes/after") && n.nodes[0].link.keys.list.count() == 2
+    for k in n.nodes[0].link.knocks() { n.nodes[0].link.turn_away(k.key) }
+    // With the old invitation and all it had, it stands in a room where nobody is.
+    n.restore(2, state, files)
+    n.run(8000)
+    assert n.lacks(2, "notes/after") && n.nodes[0].link.peers().len() == 1
+    for p in n.nodes[2].link.peers() { assert !p.here }
+    // And its signature lets nobody into the new list, itself included.
+    let list = n.nodes[0].link.keys.list.clone_of()
+    let own = KeyLine { dev: 77, name: "tablet", sign: lost, open: n.nodes[2].link.open, seals: SEAL_X25519, more: [], by: 0, sig: NO_SIG }
+    assert !list.let_in(move own, lost_dev, lost_seed)
+    assert_sealed(n)
+}
+
+test "keys: a device the lost one let in is named, stays while only the lost one is put out, and goes when it is put out too" {
+    let n = net(46)
+    n.add("desk")
+    n.add("phone")
+    n.write(0, "notes/p", "zebra")
+    n.run(3000)
+    // Whoever holds the phone opens the invitation on a device of their own and says yes on the phone.
+    n.shut = true
+    let ghost = n.add("ghost")
+    n.run(2000)
+    assert n.nodes[1].link.knocks().len() == 1
+    assert n.nodes[1].link.let_in(n.nodes[1].link.knocks()[0].key)
+    n.run(6000)
+    assert n.text(ghost, "notes/p") == "zebra"
+    // The desk knows who let it in, and the question about the phone says so.
+    let by = n.nodes[0].link.let_in_by(n.nodes[1].link.id())
+    assert by.len() == 1 && by[0] == "ghost" && n.nodes[0].link.let_in_by(n.nodes[ghost].link.id()).len() == 0
+    // Its holder says yes to going along, as anybody at a device can.
+    n.put_out(0, 1, [ghost])
+    n.write(0, "notes/q", "zebra after the phone")
+    n.run(4000)
+    assert n.text(ghost, "notes/q") == "zebra after the phone" && n.lacks(1, "notes/q")
+    n.put_out(0, ghost, [])
+    n.write(0, "notes/r", "zebra alone")
+    n.run(4000)
+    assert n.lacks(ghost, "notes/r") && n.lacks(1, "notes/r") && n.nodes[0].link.keys.list.count() == 1
+}
+
+test "keys: two devices put each other out at the same time, and no device is in both circles" {
+    let n = net(47)
+    for name in ["anna", "ben", "desk", "watch"] { let _ = n.add(name) }
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    n.shut = true
+    let anna = n.nodes[0].link.id()
+    let ben = n.nodes[1].link.id()
+    let a = n.nodes[0].link.part(ben)
+    let b = n.nodes[1].link.part(anna)
+    for j in [2u64, 3] {
+        let to = n.nodes[j].link.id()
+        if n.nodes[0].link.move_note(to, a, ben) is .Some(note) { let _ = n.nodes[0].link.ask(to, "move", note) }
+        if n.nodes[1].link.move_note(to, b, anna) is .Some(note) { let _ = n.nodes[1].link.ask(to, "move", note) }
+    }
+    n.run(1000)
+    // Both questions stand on both devices. The desk goes with anna and the watch with ben.
+    assert n.note_from(2, 0) != "" && n.note_from(2, 1) != "" && n.note_from(3, 0) != "" && n.note_from(3, 1) != ""
+    assert n.follow(2, 0) && n.follow(3, 1)
+    // A device that went can't be taken along by the other note as well.
+    assert !n.follow(2, 1) && !n.follow(3, 0)
+    n.nodes[0].link.move_on(a, ben)
+    n.nodes[1].link.move_on(b, anna)
+    n.run(6000)
+    n.write(0, "notes/a", "zebra of anna")
+    n.write(1, "notes/b", "zebra of ben")
+    n.run(5000)
+    assert n.text(2, "notes/a") == "zebra of anna" && n.lacks(2, "notes/b") && n.lacks(1, "notes/a")
+    assert n.text(3, "notes/b") == "zebra of ben" && n.lacks(3, "notes/a") && n.lacks(0, "notes/b")
+    assert !std.bytes.eq(n.nodes[0].link.keys.group, n.nodes[1].link.keys.group) && std.bytes.eq(n.nodes[0].link.keys.group, n.nodes[2].link.keys.group)
+    // The watch is in anna's list too, only not there. With her invitation it comes over without a question,
+    // and ben, whom her list doesn't have, stays outside.
+    assert n.nodes[3].link.join(n.nodes[0].link.invitation())
+    n.run(8000)
+    assert n.nodes[0].link.knocks().len() == 0 && n.text(3, "notes/a") == "zebra of anna"
+    n.write(0, "notes/c", "zebra later")
+    n.run(4000)
+    assert n.text(3, "notes/c") == "zebra later" && n.lacks(1, "notes/c")
+    assert_sealed(n)
+}
+
+test "keys: devices that step the secret while apart meet again, and one that slept follows" {
+    let n = trio(48)
+    n.write(0, "notes/p", "zebra")
+    n.run(3000)
+    let slept = n.nodes[2].link.save()
+    let files = n.nodes[2].store.save().into_vec()
+    // The phone is cut off for three days and goes on by its own clock.
+    n.wire(1, false)
+    for day in 0u64..3 {
+        n.wall += KEYS_STEP_EVERY
+        n.write(0, "notes/day", "zebra day $day")
+        n.write(1, "notes/apart", "zebra apart $day")
+        n.run(1000)
+    }
+    assert n.nodes[0].link.keys.step == 3 && n.nodes[1].link.keys.step == 3
+    n.wire(1, true)
+    n.run(6000)
+    assert n.agree() && n.text(0, "notes/apart") == "zebra apart 2"
+    // The tablet was off all the time, and wakes with the secret of three days ago.
+    n.restore(2, slept, files)
+    assert n.nodes[2].link.keys.step == 0
+    n.run(8000)
+    assert n.nodes[2].link.keys.step == 3 && n.agree()
+    assert std.bytes.eq(n.nodes[2].link.keys.group, n.nodes[0].link.keys.group)
+    assert_sealed(n)
+}
+
+test "keys: each half puts another device out while apart: two circles, each shows the other as away, and an invitation joins them" {
+    let n = net(49)
+    for name in ["anna", "ben", "desk", "watch"] { let _ = n.add(name) }
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    n.shut = true
+    // anna and the desk on one side, ben and the watch on the other.
+    n.wire(1, false)
+    n.wire(3, false)
+    n.run(40_000)
+    n.put_out(0, 3, [2])
+    n.wires(false)
+    n.wire(1, true)
+    n.wire(3, true)
+    n.run(40_000)
+    n.put_out(1, 2, [3])
+    n.wires(true)
+    n.run(8000)
+    // Neither half hears the other: each has its own room. Nothing is read across, and nobody is told a lie:
+    // ben stands in anna's devices as one that isn't there.
+    n.write(0, "notes/a", "zebra of anna")
+    n.write(1, "notes/b", "zebra of ben")
+    n.run(5000)
+    assert n.text(2, "notes/a") == "zebra of anna" && n.lacks(1, "notes/a") && n.lacks(3, "notes/a")
+    assert n.text(3, "notes/b") == "zebra of ben" && n.lacks(0, "notes/b") && n.lacks(2, "notes/b")
+    let away = ""
+    for p in n.nodes[0].link.peers() { if !p.here { away.push("${p.name} ") } }
+    assert away == "ben "
+    // ben opens anna's invitation. Her list has him, so he is in without a question, and the watch she put out is not.
+    assert n.nodes[1].link.join(n.nodes[0].link.invitation())
+    n.run(8000)
+    n.write(0, "notes/c", "zebra together")
+    n.run(5000)
+    assert n.text(1, "notes/c") == "zebra together" && n.text(2, "notes/c") == "zebra together" && n.lacks(3, "notes/c")
+    // What ben decided about the desk went with the list he left: the desk is in his devices again.
+    assert n.nodes[1].link.keys.list.count() == 3 && n.nodes[1].link.peers().len() == 2
+}
+
+test "keys: a device back after years is too far behind to follow, asks, and is told as the device it is" {
+    let n = net(50)
+    n.add("desk")
+    n.add("phone")
+    n.write(0, "notes/p", "zebra")
+    n.run(3000)
+    let slept = n.nodes[1].link.save()
+    let files = n.nodes[1].store.save().into_vec()
+    n.wire(1, false)
+    n.shut = true
+    // The desk is used on more days than a device can step over.
+    for _ in 0..KEYS_JUMP + 20 {
+        n.wall += KEYS_STEP_EVERY
+        n.run(250)
+    }
+    n.write(0, "notes/q", "zebra years later")
+    n.restore(1, slept, files)
+    n.wire(1, true)
+    assert n.nodes[0].link.keys.step.to_u64() == KEYS_JUMP + 20 && n.nodes[1].link.keys.step == 0
+    n.run(20_000)
+    // Nobody was asked: its key is in the list, and what it is told is sealed for that key.
+    assert n.nodes[0].link.knocks().len() == 0 && n.nodes[1].link.keys.step == n.nodes[0].link.keys.step
+    assert n.text(1, "notes/q") == "zebra years later" && n.agree() && n.nodes[0].link.keys.list.count() == 2
+}
+
+test "keys: a restart in the middle of joining, of being let in and of a step loses nothing and repeats no key" {
+    let n = net(51)
+    n.shut = true
+    n.add("desk")
+    n.write(0, "notes/p", "zebra")
+    n.run(1000)
+    n.add("phone")
+    n.run(2000)
+    // The one that asks restarts: it asks again, with new numbers, since a session's key is never saved.
+    let first = n.nodes[1].link.digits()
+    n.quit(1)
+    n.run(6000)
+    assert n.nodes[1].link.waiting() && n.nodes[1].link.digits() != first
+    // The one inside restarts with the question open: the question comes again.
+    n.quit(0)
+    n.run(6000)
+    let asks = n.nodes[0].link.knocks()
+    assert asks.len() == 1 && asks[0].digits == n.nodes[1].link.digits()
+    // Yes, and the one inside restarts at once, before the welcome is out.
+    assert n.nodes[0].link.let_in(asks[0].key)
+    n.quit(0)
+    n.run(10_000)
+    assert !n.nodes[1].link.waiting() && n.text(1, "notes/p") == "zebra" && n.nodes[0].link.knocks().len() == 0
+    // Let in, and the new one restarts before it could save anything: it asks again and is told without a question.
+    n.add("tablet")
+    n.run(2000)
+    let unsaved = n.nodes[2].link.save()
+    let none = n.nodes[2].store.save().into_vec()
+    let more = n.nodes[0].link.knocks()
+    assert more.len() == 1 && n.nodes[0].link.let_in(more[0].key)
+    n.run(4000)
+    assert !n.nodes[2].link.waiting()
+    n.restore(2, unsaved, none)
+    n.run(10_000)
+    assert !n.nodes[2].link.waiting() && n.nodes[0].link.knocks().len() == 0 && n.text(2, "notes/p") == "zebra"
+    // A step, and every device restarts right after it, one of them twice from the same saved bytes.
+    n.wall += KEYS_STEP_EVERY
+    n.run(500)
+    let twice = n.nodes[1].link.save()
+    let kept = n.nodes[1].store.save().into_vec()
+    for i in 0u64..3 { n.quit(i) }
+    n.run(3000)
+    n.restore(1, twice, kept)
+    n.write(0, "notes/q", "zebra after the step")
+    n.run(8000)
+    assert n.nodes[0].link.keys.step == 1 && n.nodes[1].link.keys.step == 1 && n.nodes[2].link.keys.step == 1 && n.agree()
+    assert_sealed(n)
+}
+
+test "keys: a restart in the middle of putting a device out: who began can still go, and who restarted before a yes comes in by the new invitation" {
+    let n = net(52)
+    for name in ["desk", "phone", "tablet", "lost"] { let _ = n.add(name) }
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    n.shut = true
+    let lost = n.nodes[3].link.id()
+    let secret = n.nodes[0].link.part(lost)
+    for j in [1u64, 2] {
+        let to = n.nodes[j].link.id()
+        if n.nodes[0].link.move_note(to, secret, lost) is .Some(note) { let _ = n.nodes[0].link.ask(to, "move", note) }
+    }
+    n.run(1000)
+    // The tablet's person says yes. The phone restarts with the question open, and the desk before it goes.
+    assert n.follow(2, 0)
+    n.quit(1)
+    n.quit(0)
+    n.run(2000)
+    // The note was sealed for a session of the phone that is over: after the restart it opens for nobody.
+    assert !n.follow(1, 0)
+    // The desk saved what it had prepared, and goes on to the same circle the tablet went to.
+    n.nodes[0].link.move_on(secret, lost)
+    n.run(8000)
+    n.write(0, "notes/q", "zebra after")
+    n.run(5000)
+    assert n.text(2, "notes/q") == "zebra after" && n.lacks(3, "notes/q") && n.lacks(1, "notes/q")
+    // The phone is in the list, and the new invitation brings it in without a question.
+    assert n.nodes[1].link.join(n.nodes[0].link.invitation())
+    n.run(8000)
+    assert n.text(1, "notes/q") == "zebra after" && n.nodes[0].link.knocks().len() == 0 && n.lacks(3, "notes/q")
+    assert_sealed(n)
+}
+
+test "keys: an older Heme among new ones: the circle stays as it was and says who is behind, and changes over once that one is new" {
+    let n = net(53)
+    n.old = true
+    n.add("desk")
+    n.add("phone")
+    n.past = true
+    n.add("old tablet")
+    n.write(0, "notes/p", "zebra")
+    n.run(8000)
+    let code = n.nodes[0].link.invitation()
+    assert n.agree() && n.way() == "111" && n.nodes[0].link.old_lock() && !n.nodes[0].link.own_keys()
+    assert n.nodes[0].link.behind().len() == 1 && n.nodes[0].link.behind()[0] == "old-tablet" && n.nodes[1].link.behind().len() == 1
+    // Days go by with the old one there now and then: nothing changes, and nothing is lost.
+    for day in 0u64..3 {
+        n.wall += 86_400_000
+        n.write(2, "notes/day", "zebra day $day")
+        n.run(3000)
+    }
+    assert n.agree() && n.way() == "111"
+    let before = n.tape.len()
+    // It gets the new Heme and starts again.
+    n.nodes[2].link.keys.past = false
+    n.quit(2)
+    n.run(12_000)
+    assert n.way() == "222" && n.nodes[0].link.own_keys() && n.nodes[0].link.behind().len() == 0 && !n.nodes[0].link.old_lock()
+    assert n.nodes[0].link.keys.list.count() == 3 && std.bytes.eq(n.nodes[0].link.keys.list.id, n.nodes[2].link.keys.list.id)
+    n.write(1, "notes/q", "zebra with own keys")
+    n.run(5000)
+    assert n.agree() && n.text(2, "notes/q") == "zebra with own keys"
+    // The invitation is the one it was, and from now on it lets nobody in by itself.
+    assert n.nodes[0].link.invitation() == code
+    n.shut = true
+    n.past = false
+    let late = n.add("watch")
+    n.run(8000)
+    assert n.nodes[late].link.waiting() && n.lacks(late, "notes/q") && n.nodes[0].link.knocks().len() + n.nodes[1].link.knocks().len() + n.nodes[2].link.knocks().len() >= 1
+    // Never back: what was recorded under the old lock moves nobody, and no frame of the old lock is sent again.
+    let after = n.tape.len()
+    let old: Vec<Vec<u8>> = []
+    for i in 0..before { old.push(n.tape[i].clone()) }
+    for j in 0u64..3 { n.play(j, old) }
+    n.run(3000)
+    assert n.way().starts_with("222")
+    for i in after..n.tape.len() {
+        let dev = std.bytes.load_u64_le(n.tape[i], 1)
+        for j in 0u64..3 { if n.nodes[j].link.dev == dev { assert n.tape[i][0] != LINK_FORMAT } }
+    }
+}
+
+test "keys: an older Heme that stays away for thirty days is left behind and named, and gets in with a new Heme and a yes" {
+    let n = net(54)
+    n.old = true
+    n.add("desk")
+    n.add("phone")
+    n.past = true
+    n.add("old tablet")
+    n.write(0, "notes/p", "zebra")
+    n.run(8000)
+    assert n.agree() && n.way() == "111"
+    n.wire(2, false)
+    n.wall += KEYS_OLD_AWAY - 86_400_000
+    n.run(4000)
+    assert n.way() == "111"
+    n.wall += 2 * 86_400_000
+    n.run(8000)
+    assert n.way() == "221" && n.nodes[0].link.keys.list.count() == 2
+    n.write(0, "notes/q", "zebra with own keys")
+    n.wire(2, true)
+    n.shut = true
+    n.run(8000)
+    // It reads nothing new, and the others say in whose way it is.
+    assert n.lacks(2, "notes/q") && n.text(1, "notes/q") == "zebra with own keys"
+    assert n.nodes[0].link.behind().len() == 1 && n.nodes[0].link.behind()[0] == "old-tablet" && !n.nodes[0].link.old_lock()
+    // With a new Heme it is told to ask, and is a device at the door.
+    n.nodes[2].link.keys.past = false
+    n.quit(2)
+    n.run(10_000)
+    assert n.nodes[2].link.waiting()
+    let asks = n.nodes[0].link.knocks()
+    assert asks.len() == 1 && asks[0].digits == n.nodes[2].link.digits()
+    assert n.nodes[0].link.let_in(asks[0].key)
+    n.run(8000)
+    assert n.way() == "222" && n.text(2, "notes/q") == "zebra with own keys" && n.nodes[0].link.keys.list.count() == 3
+}
+
+test "keys: a hub that plays frames again, bends them, mixes rooms or keeps old ones for later moves nobody" {
+    let n = trio(55)
+    n.write(0, "notes/p", "zebra")
+    n.run(3000)
+    n.shut = true
+    let other = net(56)
+    other.add("desk")
+    other.add("phone")
+    other.write(0, "notes/x", "zebra elsewhere")
+    other.run(3000)
+    let tape = n.tape.clone()
+    let state = "${n.nodes[0].link.keys.step} ${n.count(0, "joined")} ${n.count(0, "left")} ${n.count(1, "joined")} ${n.count(2, "left")} ${n.nodes[0].link.keys.list.count()} ${n.nodes[0].store.count()}"
+    let back: Vec<Vec<u8>> = []
+    for i in 0..tape.len() { back.push(tape[tape.len() - 1 - i].clone()) }
+    let bent: Vec<Vec<u8>> = []
+    for i in 0..smaller(tape.len(), 60) {
+        let f = tape[i].clone()
+        // One bit in the head, one in the body, the end cut off, another frame's body behind this head.
+        for at in [3u64, 30, 36, f.len() - 1] {
+            let g = f.clone()
+            g[at] = g[at] ^ 4
+            bent.push(move g)
+        }
+        bent.push(f[..f.len() - 1].to_vec())
+        let mixed = f[..LINK_HEAD2].to_vec()
+        let next = tape[(i + 1) % tape.len()]
+        if next.len() > LINK_HEAD2 { for x in next[LINK_HEAD2..] { mixed.push(x) } }
+        bent.push(move mixed)
+    }
+    for j in 0u64..3 {
+        n.play(j, tape)
+        n.play(j, back)
+        n.play(j, bent)
+        n.play(j, other.tape)
+    }
+    n.run(2000)
+    assert "${n.nodes[0].link.keys.step} ${n.count(0, "joined")} ${n.count(0, "left")} ${n.count(1, "joined")} ${n.count(2, "left")} ${n.nodes[0].link.keys.list.count()} ${n.nodes[0].store.count()}" == state
+    assert n.agree() && n.nodes[0].link.knocks().len() == 0 && n.lacks(0, "notes/x")
+    // Two days on, the frames of the first day take nobody back to its secret.
+    for _ in 0u64..2 {
+        n.wall += KEYS_STEP_EVERY
+        n.run(1000)
+    }
+    let group = n.nodes[1].link.keys.group
+    for j in 0u64..3 { n.play(j, tape) }
+    n.run(1000)
+    assert n.nodes[1].link.keys.step == 2 && std.bytes.eq(n.nodes[1].link.keys.group, group)
+    // After the tablet is put out, what it once asked and what it was once told open no door of the new circle.
+    n.put_out(0, 2, [1])
+    for j in 0u64..2 { n.play(j, tape) }
+    n.run(2000)
+    assert n.nodes[0].link.knocks().len() == 0 && n.nodes[1].link.knocks().len() == 0 && n.nodes[0].link.keys.list.count() == 2
+    n.write(0, "notes/q", "zebra after")
+    n.run(4000)
+    let all = n.tape.clone()
+    n.play(2, all)
+    n.run(1000)
+    assert n.text(1, "notes/q") == "zebra after" && n.lacks(2, "notes/q")
+}
+
+test "keys: any edits, any losses, any order under the circle's own keys: the same files everywhere" {
+    for seed in 200u64..212 {
+        let n = net(seed)
+        for name in ["desk", "phone", "tablet"][..2 + seed % 2] { n.add(name) }
+        n.drop = [0u64, 5, 20, 40][seed % 4]
+        n.twice = [0u64, 20, 50][seed % 3]
+        n.mix = [0u64, 30, 80][seed / 3 % 3]
+        n.again = [0u64, 10, 30][seed / 9 % 3]
+        for _ in 0u64..12 {
+            for _ in 0..n.dice.roll(4) { n.meddle() }
+            n.run(250 * (1 + n.dice.roll(12)))
+        }
+        if seed % 2 == 0 { n.drop = 0 }
+        let same = n.settle_down()
+        if !same { let _ = dbg(seed) }
+        assert same
+        assert_sealed(n)
+    }
+}
+
+test "keys: a note opens for the one device, the one purpose and the one session it was sealed for" {
+    let a = keys_32(seed_of(1))
+    let b = keys_32(seed_of(2))
+    let once = keys_32(seed_of(3))
+    let eph = keys_32(seed_of(4))
+    let from_ = std.crypto.ed25519_public(keys_32(seed_of(5)))
+    let to = std.crypto.ed25519_public(keys_32(seed_of(6)))
+    let id = keys_32(seed_of(7))
+    let shared = seed_of(8)
+    let seal = KeyEnds { own: a, from_, open: std.crypto.x25519_public(b), once: std.crypto.x25519_public(once), to }
+    let open = KeyEnds { own: std.crypto.x25519_public(a), from_, open: b, once, to }
+    let note = keys_note_seal(eph, "welcome", SEAL_X25519, shared, seal, id, b"the secret of the circle") ?? []
+    assert note.len() == 24 + HPKE_AROUND && !holds_bytes(note, b"secret")
+    assert std.bytes.eq(keys_note_open("welcome", SEAL_X25519, shared, open, id, note) ?? [], b"the secret of the circle")
+    // Another purpose, another list, another secret beside it.
+    assert (keys_note_open("move", SEAL_X25519, shared, open, id, note) is .None) && (keys_note_open("welcome", SEAL_X25519, shared, open, keys_32(seed_of(9)), note) is .None)
+    assert keys_note_open("welcome", SEAL_X25519, seed_of(9), open, id, note) is .None
+    // Another session of the receiver: what a restart leaves it with.
+    assert keys_note_open("welcome", SEAL_X25519, shared, KeyEnds { own: open.own, from_, open: b, once: keys_32(seed_of(10)), to }, id, note) is .None
+    // Somebody who has the receiver's lasting key and not its session's, or the other way round.
+    assert keys_note_open("welcome", SEAL_X25519, shared, KeyEnds { own: open.own, from_, open: keys_32(seed_of(11)), once, to }, id, note) is .None
+    // Said to come from another device, by its exchange key or by its signing key.
+    assert keys_note_open("welcome", SEAL_X25519, shared, KeyEnds { own: std.crypto.x25519_public(keys_32(seed_of(12))), from_, open: b, once, to }, id, note) is .None
+    assert keys_note_open("welcome", SEAL_X25519, shared, KeyEnds { own: open.own, from_: to, open: b, once, to }, id, note) is .None
+    // One bit.
+    for at in [0u64, 31, 40, note.len() - 1] {
+        let bent = note.clone()
+        bent[at] = bent[at] ^ 1
+        assert keys_note_open("welcome", SEAL_X25519, shared, open, id, bent) is .None
+    }
+    // A point of low order in place of a key gives no note.
+    assert keys_note_seal(eph, "welcome", SEAL_X25519, shared, KeyEnds { own: a, from_, open: NO_KEY, once: seal.once, to }, id, b"x") is .None
+}
+
+test "keys: a sealing this Heme doesn't know is neither made nor opened, and two devices use the best both signed for" {
+    let a = keys_32(seed_of(1))
+    let b = keys_32(seed_of(2))
+    let once = keys_32(seed_of(3))
+    let from_ = std.crypto.ed25519_public(keys_32(seed_of(5)))
+    let to = std.crypto.ed25519_public(keys_32(seed_of(6)))
+    let id = keys_32(seed_of(7))
+    let seal = KeyEnds { own: a, from_, open: std.crypto.x25519_public(b), once: std.crypto.x25519_public(once), to }
+    let open = KeyEnds { own: std.crypto.x25519_public(a), from_, open: b, once, to }
+    let note = keys_note_seal(keys_32(seed_of(4)), "welcome", SEAL_X25519, seed_of(8), seal, id, b"words") ?? []
+    // The place for a second exchange is there, and empty: nothing is sealed under its number.
+    assert keys_note_seal(keys_32(seed_of(4)), "welcome", 2, seed_of(8), seal, id, b"words") is .None
+    // The number is part of what a note is bound to: one made under 1 is none under 2.
+    assert (keys_note_open("welcome", 2, seed_of(8), open, id, note) is .None) && (keys_note_open("welcome", SEAL_X25519, seed_of(8), open, id, note) is .Some(_))
+    assert keys_note_info("welcome", 1, from_, to, seal.once, id) != keys_note_info("welcome", 2, from_, to, seal.once, id)
+    // Two devices that both know a better one use it, whatever anybody in between would like.
+    assert keys_best(1, 1) == 1 && keys_best(3, 3) == 2 && keys_best(3, 1) == 1 && keys_best(1, 2) == 0 && keys_best(0, 3) == 0
+}
+
+test "keys: what a device saves comes back the same, a circle of before loads as one, and damaged bytes are refused" {
+    let n = trio(57)
+    n.write(0, "notes/p", "zebra")
+    n.run(3000)
+    n.shut = true
+    // With a put-out prepared, so that everything a device can hold is in what it saves.
+    let _ = n.nodes[0].link.part(n.nodes[2].link.id())
+    let raw = n.nodes[0].link.save()
+    let l = load_link(raw) ?? Link.new("")
+    assert l.keys.way == 2 && std.bytes.eq(l.keys.group, n.nodes[0].link.keys.group) && std.bytes.eq(l.keys.sign, n.nodes[0].link.keys.sign)
+    assert l.keys.list.sound() && l.keys.list.count() == 3
+    assert l.keys.next is .Some(_)
+    assert std.bytes.eq(l.keys.once, NO_KEY)
+    // Cut short or changed anywhere, it is no saved circle at all.
+    for cut in [1u64, 7, 40, 99, 200] { assert load_link(raw[..raw.len() - cut]) is .None }
+    for back in [40u64, 150, 400] {
+        let bent = raw.clone()
+        bent[raw.len() - back] = bent[raw.len() - back] ^ 1
+        assert load_link(bent) is .None
+    }
+    // Saved whole, and still not to be used: a circle with its own keys without the circle's secret, or with a
+    // list that doesn't have this device.
+    let empty = load_link(raw) ?? Link.new("")
+    empty.keys.group = NO_KEY
+    assert load_link(empty.save()) is .None
+    let stranger = load_link(raw) ?? Link.new("")
+    stranger.keys.sign = keys_32(seed_of(9))
+    assert load_link(stranger.save()) is .None
+    // What a Heme from before saved has nothing about keys in it, and is a circle of the old lock.
+    let before = old_net(58)
+    before.add("desk")
+    before.add("phone")
+    before.run(3000)
+    let was = before.nodes[0].link.save()
+    let o = load_link(was) ?? Link.new("")
+    assert o.keys.way == 1 && o.in_circle() && o.pins.len() == 1 && std.bytes.eq(o.secret, before.nodes[0].link.secret)
+}
+
+test "keys: two halves of an old circle that change over apart end in one list, and nothing is lost" {
+    let n = net(59)
+    n.old = true
+    for name in ["anna", "ben", "desk", "watch"] { let _ = n.add(name) }
+    n.past = true
+    n.add("old tablet")
+    n.write(0, "notes/p", "zebra")
+    n.run(8000)
+    assert n.agree() && n.way() == "11111"
+    // The old tablet is gone. For a month only anna and ben are on, then only the desk and the watch.
+    n.wires(false)
+    n.wire(0, true)
+    n.wire(1, true)
+    n.wall += KEYS_OLD_AWAY + 86_400_000
+    n.write(0, "notes/a", "zebra of the first two")
+    n.run(30_000)
+    assert n.way() == "22111" && n.nodes[0].link.keys.list.count() == 4
+    n.wires(false)
+    n.wire(2, true)
+    n.wire(3, true)
+    n.write(2, "notes/b", "zebra of the other two")
+    n.run(30_000)
+    assert n.way() == "22221" && !std.bytes.eq(n.nodes[0].link.keys.list.id, n.nodes[2].link.keys.list.id)
+    // They meet. One founding stays: the one whose id is higher, whoever made it.
+    n.shut = true
+    n.wires(true)
+    n.wire(4, false)
+    n.run(30_000)
+    let a = n.nodes[0].link.keys.list.id
+    let b = n.nodes[2].link.keys.list.id
+    assert std.bytes.eq(a, b) && std.bytes.eq(a, n.nodes[1].link.keys.list.id) && std.bytes.eq(a, n.nodes[3].link.keys.list.id)
+    for i in 0u64..4 { assert n.nodes[i].link.keys.list.count() == 4 && std.bytes.eq(n.nodes[i].link.keys.group, n.nodes[0].link.keys.group) && n.nodes[i].link.knocks().len() == 0 }
+    n.run(10_000)
+    for i in 0u64..4 { assert n.text(i, "notes/a") == "zebra of the first two" && n.text(i, "notes/b") == "zebra of the other two" }
+}

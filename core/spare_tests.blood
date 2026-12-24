@@ -215,6 +215,12 @@ fn Sp.yes(mut t: Sp, i: u64) {
     t.run(3000)
 }
 
+/// The person at device `by` says yes to the one that waits at the door of the circle.
+fn Sp.let_in(mut t: Sp, by: u64) {
+    t.run(1500)
+    let _ = door_yes(mut t.all[by])
+}
+
 fn Sp.cut(mut t: Sp, i: u64, off: bool) {
     t.off[i] = off
     t.room[i] = []
@@ -553,6 +559,10 @@ test "spare: a lost phone: a new one gets everything back from the address on th
     assert sp_text(t.all[1], "widgets/shopping") == "" && !t.all[1].spare.has
     t.yes(1)
     t.run(4000)
+    // The circle lets nobody in by its secret alone, and the phone that could say yes is gone. The device says
+    // so with the numbers, and what the card brought is here all the same.
+    assert sp_card(t.all[1]).contains("say yes on your other device") && sp_card(t.all[1]).contains(t.all[1].link.digits()) && t.all[1].link.waiting()
+    t.all[1].key('n', 0)
     let d = t.all[1].clone()
     assert d.card is .None && d.has_widget("shopping") && sp_text(d, "notes/door.txt") == "the code of the door is 4711"
     for path in ["widgets/shopping", "state/shopping"] { assert sp_text(d, path) != "" && sp_text(d, path) == sp_text(t.all[0], path) }
@@ -564,7 +574,7 @@ test "spare: a lost phone: a new one gets everything back from the address on th
     assert d.spare.has && std.bytes.eq(d.spare.secret, t.all[0].spare.secret) && d.spare.count == 1
     assert d.on_glass("shopping")
     let said = sp_said(d)
-    assert said.contains("Your things are here") && said.contains("tom-phone is still in your circle")
+    assert said.contains("Your things are here. Say yes on one of your other devices") && said.contains("tom-phone is still in your circle")
     // The address went into nothing that remembers.
     for p in d.glass.past { assert !p.contains("card-") }
     // The next copy is number 2 and comes from the new phone.
@@ -572,6 +582,13 @@ test "spare: a lost phone: a new one gets everything back from the address on th
     t.run(4000)
     assert t.all[1].spare.count == 2 && t.kept.len() == 1
     assert spare_open(spare_keys(d.spare.secret), t.kept[0].data) is .Some(c) && c.count == 2 && c.dev == d.link.id()
+    // With no device left to say yes, taking the lost one out is going on alone: a circle of its own, which the
+    // lost phone is not in.
+    t.say(1, "take the lost device out")
+    assert sp_card(t.all[1]).contains("Take tom-phone out of your circle?")
+    t.yes(1)
+    assert !t.all[1].link.waiting() && t.all[1].link.own_keys() && !std.bytes.eq(t.all[1].link.secret, t.all[0].link.secret) && t.all[1].spare.lost.0 == ""
+    assert t.all[1].has_widget("shopping") && t.all[1].link.invitation() != ""
 }
 
 test "spare: typed letters bring everything back too: a slip is named by its group and mended in the line" {
@@ -626,6 +643,7 @@ test "spare: the lost device is taken out, the circle goes on, and the card it k
     t.all[0].key('y', 0)
     // Tom's computer is in his circle too.
     t.all[2].join(t.all[0].link.invitation())
+    t.let_in(0)
     t.run(6000)
     assert t.all[2].link.in_circle() && t.all[2].has_widget("shopping")
     let lost = t.all[0].link.id()
@@ -633,7 +651,11 @@ test "spare: the lost device is taken out, the circle goes on, and the card it k
     t.all[1].join(link)
     t.run(4000)
     t.yes(1)
+    // The card brought the things. Into the circle the computer lets it, with the numbers on both.
+    assert t.all[1].link.waiting() && sp_card(t.all[2]).contains(t.all[1].link.digits())
+    t.let_in(2)
     t.run(6000)
+    assert !t.all[1].link.waiting() && t.all[1].card is .None
     assert t.all[1].spare.lost.0 == lost && t.all[1].spare.lost.1 == "tom-phone"
     // The computer learns of the card from nobody: it is not among the files.
     assert !t.all[2].spare.has
@@ -908,6 +930,7 @@ test "spare: forgotten on one device, the card is gone on every device that held
     t.all[1].join(link)
     t.run(4000)
     t.yes(1)
+    t.let_in(0)
     t.run(6000)
     assert t.all[0].spare.has && t.all[1].spare.has && std.bytes.eq(t.all[0].spare.secret, t.all[1].spare.secret)
     t.say(1, "forget the card")
@@ -936,6 +959,7 @@ test "spare: a device that was away when the circle went on gives up its card be
     let t = sp_carded()
     t.all[0].key('y', 0)
     t.all[2].join(t.all[0].link.invitation())
+    t.let_in(0)
     t.run(6000)
     let old = t.all[0].spare.secret
     // The phone is off. The computer leaves that circle behind and starts another, and the phone is invited later.
@@ -950,8 +974,9 @@ test "spare: a device that was away when the circle went on gives up its card be
     // It is asked first, since it is in a circle.
     t.run(1000)
     t.all[0].key('y', 0)
+    t.let_in(2)
     t.run(6000)
-    assert std.bytes.eq(t.all[0].link.secret, t.all[2].link.secret)
+    assert std.bytes.eq(t.all[0].link.secret, t.all[2].link.secret) && !t.all[0].link.waiting()
     t.write(0, "notes/door.txt", "written in the new circle")
     t.later(90_000)
     t.later(7 * 3_600_000)
@@ -985,6 +1010,7 @@ test "spare: a stranger's card takes over no device that has a card or a circle 
     assert std.bytes.eq(t.all[0].spare.secret, mine) && std.bytes.eq(t.all[0].link.secret, circle) && sp_text(t.all[0], "notes/bait.txt") == ""
     // His computer has no card, and is in his circle.
     t.all[2].join(t.all[0].link.invitation())
+    t.let_in(0)
     t.run(6000)
     t.all[2].join(link)
     t.run(4000)
@@ -1006,6 +1032,7 @@ test "spare: a device that is alone is told what a yes to a card means, and a ci
     assert sp_card(t.all[2]).contains("Say yes only to a card you made yourself")
     // While the question stands, the device comes into Tom's circle.
     let _ = t.all[2].link.join(t.all[0].link.invitation())
+    t.let_in(0)
     t.run(6000)
     let circle = t.all[0].link.secret
     assert std.bytes.eq(t.all[2].link.secret, circle)

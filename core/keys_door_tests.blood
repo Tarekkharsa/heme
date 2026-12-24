@@ -1,0 +1,473 @@
+/// The door of a circle against somebody who speaks its own words: a promise, the circle's number, then who it
+/// is. And what a device of the list that went bad can do to the others. docs/KEYS.md says what must hold.
+namespace heme
+
+/// What a device at the door says of itself, as its promise covers it.
+fn door_said(seed: [u8; 32], dev: u64, name: str, once: [u8; 32]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    evil_line(seed, dev, name).put_bare(mut b)
+    b.push_bytes(once)
+    b.into_vec()
+}
+
+fn door_knock(secret: [u8; 32], commit: [u8; 32], turn: u64) -> Vec<u8> {
+    keys_door_seal(keys_door_key(secret), DOOR_KNOCK, evil_key("knock $turn"), commit) ?? []
+}
+
+/// Who it is, with whatever it likes to say its digits are made of.
+fn door_reveal(secret: [u8; 32], seed: [u8; 32], dev: u64, name: str, once: [u8; 32], blind: [u8; 32], bind: [u8; 32], turn: u64) -> Vec<u8> {
+    let door = keys_door_key(secret)
+    let b = std.bytes.Bytes.new()
+    evil_line(seed, dev, name).put_bare(mut b)
+    b.push_bytes(bind)
+    b.push_bytes(blind)
+    b.push_bytes(once)
+    b.push_bytes(NO_KEY)
+    b.push_u64_le(0)
+    b.push_u32_le(0)
+    b.push_bytes(std.crypto.ed25519_sign_bytes(seed, keys_ask_said(door, b.view_of())))
+    keys_door_seal(door, DOOR_ASK, evil_key("reveal $turn"), b.view_of()) ?? []
+}
+
+/// The number a device inside gave for a promise, in what it is about to send.
+fn door_number(secret: [u8; 32], frames: [Vec<u8>], commit: [u8; 32]) -> Option<[u8; 32]> {
+    for f in frames {
+        if f.len() < DOOR_HEAD + LINK_TAG || f[0] != LINK_DOOR || f[1] != DOOR_NONCE { continue }
+        let .Some(plain) = keys_door_open(keys_door_key(secret), f) else { continue }
+        if plain.len() == 160 && std.bytes.eq(plain[..32], commit) { return .Some(keys_32(plain[32..64])) }
+    }
+    .None
+}
+
+fn door_numbers(frames: [Vec<u8>]) -> u64 {
+    let n: u64 = 0
+    for f in frames { if f.len() > 1 && f[0] == LINK_DOOR && f[1] == DOOR_NONCE { n += 1 } }
+    n
+}
+
+/// Somebody who holds the invitation asks as a Heme does. Answers the digits the device inside shows for it, or
+/// nothing when it was given no number.
+fn Link.evil_asks(mut l: Link, mut s: Store, now: u64, wall: u64, seed: [u8; 32], dev: u64, name: str, turn: u64) -> str {
+    let secret = l.secret
+    let once = std.crypto.x25519_public(evil_key("once $turn"))
+    let blind = evil_key("blind $turn")
+    let commit = keys_commit(blind, door_said(seed, dev, name, once))
+    l.receive(door_knock(secret, commit, turn), mut s, now, wall)
+    let .Some(number) = door_number(secret, l.raw, commit) else { return "" }
+    let bind = keys_bind(blind, commit, number)
+    l.receive(door_reveal(secret, seed, dev, name, once, blind, bind, turn), mut s, now, wall)
+    keys_digits(secret, std.crypto.ed25519_public(seed), bind)
+}
+
+/// A number for a promise with which the digits come out as `want`. Only a test can put it where the circle's own goes.
+fn door_grind(secret: [u8; 32], sign: [u8; 32], blind: [u8; 32], commit: [u8; 32], want: str) -> [u8; 32] {
+    let number = evil_key("number")
+    let i: u64 = 0
+    loop {
+        for k in 0u64..8 { number[k] = ((i >> (k * 8)) & 255).to_u8() }
+        if keys_digits(secret, sign, keys_bind(blind, commit, number)) == want { return number }
+        i += 1
+    }
+}
+
+/// A welcome from a device of the list, for the asking that `bind` names, with any list, secret and step it likes.
+fn door_welcome(secret: [u8; 32], door: [u8; 32], own: [u8; 32], from_: [u8; 32], to: [u8; 32], to_open: [u8; 32], to_once: [u8; 32], group: [u8; 32], step: u32, list: KeyList, bind: [u8; 32], turn: u64) -> Vec<u8> {
+    let gift = keys_pack_gift(group, step, door, list)
+    if std.bytes.eq(door, NO_KEY) { gift.push_bytes(NO_SIG) }
+    else { gift.push_bytes(std.crypto.ed25519_sign_bytes(door, keys_welcome_said(list.id, list.mark(), to, to_once))) }
+    gift.push_bytes(bind)
+    let e = KeyEnds { own, from_, open: to_open, once: to_once, to }
+    let sealed = keys_note_seal(evil_key("eph $turn"), "welcome", SEAL_X25519, keys_welcome_psk(keys_door_key(secret)), e, list.id, gift.view_of()) ?? []
+    let b = std.bytes.Bytes.new()
+    for part in [to, from_, std.crypto.x25519_public(own), list.id] { b.push_bytes(part) }
+    b.push_byte(SEAL_X25519)
+    b.push_bytes(sealed)
+    keys_door_seal(keys_door_key(secret), DOOR_WELCOME, evil_key("welcome $turn"), b.view_of()) ?? []
+}
+
+/// The device `by`, gone bad, answers what `to` just asked.
+fn Net.bad_welcome(mut n: Net, by: u64, to: u64, group: [u8; 32], step: u32, list: KeyList, turn: u64) {
+    let f = door_welcome(n.nodes[by].link.secret, n.nodes[by].link.keys.door, n.nodes[by].link.box, n.nodes[by].link.keys.signs, n.nodes[to].link.keys.signs, n.nodes[to].link.open, n.nodes[to].link.keys.once_open, group, step, list, n.nodes[to].link.keys.asking.bind, turn)
+    assert f.len() > 0
+    n.nodes[to].link.receive(f, mut n.nodes[to].store, n.now, n.wall)
+}
+
+fn high_id() -> [u8; 32] {
+    let id = NO_KEY
+    for i in 0u64..32 { id[i] = 255 }
+    id
+}
+
+test "keys door: the circle gives one number for a promise, and only what was promised, with digits nobody picked, is shown" {
+    let n = net(81)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    let secret = n.nodes[0].link.secret
+    let seed = evil_key("seed a")
+    let sign = std.crypto.ed25519_public(seed)
+    let once = std.crypto.x25519_public(evil_key("once a"))
+    let blind = evil_key("blind a")
+    let commit = keys_commit(blind, door_said(seed, 300, "tv", once))
+    // Who it is, without a promise before it: not shown, whatever it says its digits are made of.
+    n.nodes[0].link.receive(door_reveal(secret, seed, 300, "tv", once, blind, evil_key("any"), 0), mut n.nodes[0].store, n.now, n.wall)
+    assert n.nodes[0].link.knocks().len() == 0
+    n.nodes[0].link.receive(door_knock(secret, commit, 0), mut n.nodes[0].store, n.now, n.wall)
+    let .Some(number) = door_number(secret, n.nodes[0].link.raw, commit) else { assert false; return }
+    // The same promise gets the same number again, never another: one promise is one try.
+    n.run(2000)
+    n.nodes[0].link.receive(door_knock(secret, commit, 1), mut n.nodes[0].store, n.now, n.wall)
+    let .Some(second) = door_number(secret, n.nodes[0].link.raw, commit) else { assert false; return }
+    assert std.bytes.eq(second, number)
+    // Something other than what was promised, here another session key: not shown.
+    let other = std.crypto.x25519_public(evil_key("once b"))
+    n.nodes[0].link.receive(door_reveal(secret, seed, 300, "tv", other, blind, keys_bind(blind, commit, number), 1), mut n.nodes[0].store, n.now, n.wall)
+    assert n.nodes[0].link.knocks().len() == 0
+    // What was promised, but with digits searched for until they are the ones wanted: not shown.
+    let picked = evil_grind(secret, sign, "123 456", 0)
+    n.nodes[0].link.receive(door_reveal(secret, seed, 300, "tv", once, blind, picked, 2), mut n.nodes[0].store, n.now, n.wall)
+    assert n.nodes[0].link.knocks().len() == 0
+    // What was promised, with what the two numbers give.
+    n.nodes[0].link.receive(door_reveal(secret, seed, 300, "tv", once, blind, keys_bind(blind, commit, number), 3), mut n.nodes[0].store, n.now, n.wall)
+    let asks = n.nodes[0].link.knocks()
+    assert asks.len() == 1 && asks[0].digits == keys_digits(secret, sign, keys_bind(blind, commit, number)) && asks[0].digits != "123 456"
+}
+
+test "keys door: numbers are given out slowly, so nobody gets many tries at somebody else's digits" {
+    let n = net(82)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    let secret = n.nodes[0].link.secret
+    // Forty promises at once get eight numbers.
+    for i in 0u64..40 { n.nodes[0].link.receive(door_knock(secret, evil_key("promise $i"), i), mut n.nodes[0].store, n.now, n.wall) }
+    assert door_numbers(n.nodes[0].link.raw) == KEYS_NONCES
+    // And in the minute after, with five new promises every second, one every four seconds.
+    let more: u64 = 0
+    for t in 0u64..60 {
+        n.run(1000)
+        for i in 0u64..5 { n.nodes[0].link.receive(door_knock(secret, evil_key("later $t $i"), 100 + t * 5 + i), mut n.nodes[0].store, n.now, n.wall) }
+        more += door_numbers(n.nodes[0].link.raw)
+    }
+    assert more >= 14 && more <= 16
+    // The person's phone still gets one, a few seconds later.
+    n.add("phone")
+    n.run(12_000)
+    let mine = false
+    for k in n.nodes[0].link.knocks() { if std.bytes.eq(k.key, n.nodes[1].link.keys.signs) && k.digits == n.nodes[1].link.digits() { mine = true } }
+    assert mine && n.nodes[1].link.digits().len() == 7
+}
+
+test "keys door: a crowd that asks as a Heme does keeps the phone out for no longer than it takes to ask again, and what a person looks at stays" {
+    let n = net(83)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    let shown: Vec<str> = []
+    for i in 0u64..4 { shown.push(n.nodes[0].link.evil_asks(mut n.nodes[0].store, n.now, n.wall, evil_key("crowd $i"), 400 + i, "phone", i)) }
+    assert n.nodes[0].link.knocks().len() == 4
+    // The person looks at the first of them.
+    let first = n.nodes[0].link.knocks()[0].key
+    n.nodes[0].link.hold(first)
+    n.add("phone")
+    n.run(3000)
+    let mine = false
+    for k in n.nodes[0].link.knocks() { if std.bytes.eq(k.key, n.nodes[1].link.keys.signs) && k.digits == n.nodes[1].link.digits() { mine = true } }
+    assert mine
+    // More of the crowd. The phone asks every few seconds and is there again each time.
+    for i in 4u64..10 {
+        let _ = n.nodes[0].link.evil_asks(mut n.nodes[0].store, n.now, n.wall, evil_key("crowd $i"), 400 + i, "phone", i)
+        n.run(5000)
+        let still = false
+        for k in n.nodes[0].link.knocks() { if std.bytes.eq(k.key, n.nodes[1].link.keys.signs) && k.digits == n.nodes[1].link.digits() { still = true } }
+        assert still
+    }
+    // The one the person looks at is the same device with the same numbers, and a yes lets in that key and no other.
+    let held = false
+    for k in n.nodes[0].link.knocks() { if std.bytes.eq(k.key, first) && k.digits == shown[0] { held = true } }
+    assert held && n.nodes[0].link.let_in(first)
+    assert n.nodes[0].link.keys.list.count() == 2 && (n.nodes[0].link.keys.list.find(first) is .Some(_))
+}
+
+test "keys door: two that show the same numbers are both sent away, the person is told, and both get other numbers" {
+    let n = net(84)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    let secret = n.nodes[0].link.secret
+    let digits = n.nodes[0].link.evil_asks(mut n.nodes[0].store, n.now, n.wall, evil_key("twin a"), 500, "phone", 0)
+    assert n.nodes[0].link.knocks().len() == 1 && digits.len() == 7
+    // A second one whose digits are the same. Nobody outside can make that happen: the test puts the number in.
+    let seed = evil_key("twin b")
+    let sign = std.crypto.ed25519_public(seed)
+    let once = std.crypto.x25519_public(evil_key("once twin b"))
+    let blind = evil_key("blind twin b")
+    let commit = keys_commit(blind, door_said(seed, 501, "phone", once))
+    n.nodes[0].link.receive(door_knock(secret, commit, 1), mut n.nodes[0].store, n.now, n.wall)
+    let .Some(given) = door_number(secret, n.nodes[0].link.raw, commit) else { assert false; return }
+    let number = door_grind(secret, sign, blind, commit, digits)
+    for p in mut n.nodes[0].link.keys.pending { if std.bytes.eq(p.commit, commit) { p.nonce = number } }
+    n.nodes[0].link.receive(door_reveal(secret, seed, 501, "phone", once, blind, keys_bind(blind, commit, number), 1), mut n.nodes[0].store, n.now, n.wall)
+    assert n.nodes[0].link.knocks().len() == 0
+    let told = false
+    for news in n.nodes[0].link.take_key_news() { if news == .Twice { told = true } }
+    assert told
+    // The promise of before gets another number now: the one it had is forgotten.
+    n.run(2000)
+    n.nodes[0].link.receive(door_knock(secret, commit, 2), mut n.nodes[0].store, n.now, n.wall)
+    let .Some(next) = door_number(secret, n.nodes[0].link.raw, commit) else { assert false; return }
+    assert !std.bytes.eq(next, number) && !std.bytes.eq(next, given)
+}
+
+test "keys door: a device that waits takes the first number only, and begins anew with another promise when it is given a second" {
+    let n = net(85)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    n.add("phone")
+    n.run(3000)
+    let digits = n.nodes[1].link.digits()
+    let commit = n.nodes[1].link.keys.asking.commit
+    assert digits.len() == 7 && n.nodes[0].link.knocks().len() == 1 && n.nodes[0].link.knocks()[0].digits == digits
+    // A number that the door didn't sign: nothing changes.
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(commit)
+    b.push_bytes(evil_key("a number of somebody's own"))
+    b.push_bytes(std.crypto.ed25519_public(evil_key("no door")))
+    b.push_bytes(std.crypto.ed25519_sign_bytes(evil_key("no door"), keys_nonce_said(commit, evil_key("a number of somebody's own"))))
+    let forged = keys_door_seal(keys_door_key(n.nodes[1].link.secret), DOOR_NONCE, evil_key("forged"), b.view_of()) ?? []
+    n.run(4000)
+    n.nodes[1].link.receive(forged, mut n.nodes[1].store, n.now, n.wall)
+    n.run(6000)
+    assert n.nodes[1].link.digits() == digits && std.bytes.eq(n.nodes[1].link.keys.asking.commit, commit)
+    // The device inside forgets, as after a restart, and gives another number for the same promise. The phone
+    // doesn't take it for the promise it made: it makes a new one, and both show the new digits.
+    n.quit(0)
+    n.run(8000)
+    let now = n.nodes[1].link.digits()
+    assert now.len() == 7 && now != digits && !std.bytes.eq(n.nodes[1].link.keys.asking.commit, commit)
+    assert n.nodes[0].link.knocks().len() == 1 && n.nodes[0].link.knocks()[0].digits == now
+}
+
+test "keys door: a welcome answers this device's own asking, and from its own list it takes no shorter list and no other secret" {
+    let n = trio(86)
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    assert n.text(1, "notes/p") == "zebra" && n.text(2, "notes/p") == "zebra"
+    let desk = n.nodes[0].link.dev
+    let real = n.nodes[1].link.keys.list.clone_of()
+    let group = n.nodes[1].link.keys.group
+    // The phone asks, as a device does that can't open what it hears. The tablet, gone bad, reads the ask and answers.
+    n.nodes[1].link.keys_ask()
+    assert n.nodes[1].link.keys.asking.member
+    // The same list by its id, but founded by the tablet without the desk, and with a secret of the tablet's.
+    let base: Vec<KeyLine> = []
+    if real.of(n.nodes[1].link.dev) is .Some(k) { base.push(k.clone_of()) }
+    if real.of(n.nodes[2].link.dev) is .Some(k) { base.push(k.clone_of()) }
+    let short = key_list_found(real.id, real.n, real.before, real.door, n.nodes[2].link.dev, move base, real.gone.clone(), n.nodes[2].link.keys.sign)
+    assert short.sound()
+    n.bad_welcome(2, 1, evil_key("group"), 0, short.clone_of(), 0)
+    assert n.nodes[1].link.keys.list.count() == 3 && std.bytes.eq(n.nodes[1].link.keys.group, group) && n.nodes[1].link.keys.asking.member
+    // The whole list, a step further, with a secret that isn't the phone's own stepped on.
+    n.bad_welcome(2, 1, evil_key("group"), 1, real.clone_of(), 1)
+    assert n.nodes[1].link.keys.step == 0 && std.bytes.eq(n.nodes[1].link.keys.group, group)
+    // Further ahead than anybody is told at once, with the right secret for it or not.
+    n.bad_welcome(2, 1, evil_key("group"), KEYS_FAR + 1, real.clone_of(), 2)
+    assert n.nodes[1].link.keys.step == 0
+    // Another list altogether, with the desk's id under a key of the tablet's.
+    let other: Vec<KeyLine> = []
+    if real.of(n.nodes[1].link.dev) is .Some(k) { other.push(k.clone_of()) }
+    if real.of(n.nodes[2].link.dev) is .Some(k) { other.push(k.clone_of()) }
+    other.push(evil_line(evil_key("desk as told by the tablet"), desk, "desk"))
+    let made = key_list_found(high_id(), 0, NO_KEY, real.door, n.nodes[2].link.dev, move other, [], n.nodes[2].link.keys.sign)
+    n.bad_welcome(2, 1, evil_key("group"), 0, made, 3)
+    assert std.bytes.eq(n.nodes[1].link.keys.list.id, real.id) && std.bytes.eq(n.nodes[1].link.keys.group, group)
+    // The short list with the right secret says nothing new: the phone keeps every line it has.
+    n.bad_welcome(2, 1, group, 0, short, 4)
+    let sure = false
+    if n.nodes[1].link.keys.list.of(desk) is .Some(k) { sure = std.bytes.eq(k.sign, n.nodes[0].link.keys.signs) }
+    assert sure && n.nodes[1].link.keys.list.count() == 3
+    // That one answered the asking. A second answer to it is none.
+    assert n.nodes[1].link.keys.asking.said.len() == 0
+    n.write(0, "notes/q", "zebra two")
+    n.run(8000)
+    assert n.text(1, "notes/q") == "zebra two"
+}
+
+test "keys door: of two foundings one stays only when both name the same devices with the same keys" {
+    let n = net(87)
+    n.old = true
+    n.add("desk")
+    n.add("phone")
+    n.add("tablet")
+    n.write(0, "notes/p", "zebra")
+    n.run(12_000)
+    assert n.way() == "222" && n.text(1, "notes/p") == "zebra"
+    let desk = n.nodes[0].link.dev
+    let real = n.nodes[1].link.keys.list.clone_of()
+    let group = n.nodes[1].link.keys.group
+    assert std.bytes.eq(real.door, NO_KEY) && real.n == 0
+    n.nodes[1].link.keys_ask()
+    // A founding with a higher id that leaves the desk out.
+    let two: Vec<KeyLine> = []
+    if real.of(n.nodes[1].link.dev) is .Some(k) { two.push(k.clone_of()) }
+    if real.of(n.nodes[2].link.dev) is .Some(k) { two.push(k.clone_of()) }
+    let without = key_list_found(high_id(), 0, NO_KEY, NO_KEY, n.nodes[2].link.dev, move two, [], n.nodes[2].link.keys.sign)
+    n.bad_welcome(2, 1, evil_key("group"), 0, without, 0)
+    assert std.bytes.eq(n.nodes[1].link.keys.list.id, real.id) && std.bytes.eq(n.nodes[1].link.keys.group, group)
+    // One that names the desk with a key of the tablet's.
+    let three: Vec<KeyLine> = []
+    if real.of(n.nodes[1].link.dev) is .Some(k) { three.push(k.clone_of()) }
+    if real.of(n.nodes[2].link.dev) is .Some(k) { three.push(k.clone_of()) }
+    three.push(evil_line(evil_key("desk as told by the tablet"), desk, "desk"))
+    let swapped = key_list_found(high_id(), 0, NO_KEY, NO_KEY, n.nodes[2].link.dev, move three, [], n.nodes[2].link.keys.sign)
+    n.bad_welcome(2, 1, evil_key("group"), 0, swapped, 1)
+    assert std.bytes.eq(n.nodes[1].link.keys.list.id, real.id) && std.bytes.eq(n.nodes[1].link.keys.group, group)
+    // The same three devices with the same keys, founded apart: that is the one case in which the higher id stays.
+    let same: Vec<KeyLine> = []
+    for k in real.base { same.push(KeyLine { dev: k.dev, name: k.name.clone(), sign: k.sign, open: k.open, seals: k.seals, more: [], by: 0, sig: NO_SIG }) }
+    let apart = key_list_found(high_id(), 0, NO_KEY, NO_KEY, n.nodes[2].link.dev, move same, [], n.nodes[2].link.keys.sign)
+    n.bad_welcome(2, 1, evil_key("group"), 0, apart, 2)
+    assert std.bytes.eq(n.nodes[1].link.keys.list.id, high_id()) && n.nodes[1].link.keys.list.count() == 3
+    let sure = false
+    if n.nodes[1].link.keys.list.of(desk) is .Some(k) { sure = std.bytes.eq(k.sign, n.nodes[0].link.keys.signs) }
+    assert sure
+}
+
+test "keys door: a note to go on is refused by a device that knows of somebody the sender doesn't, and taken once their lists met" {
+    let n = trio(88)
+    n.add("watch")
+    n.run(6000)
+    assert !n.nodes[3].link.waiting() && n.nodes[0].link.keys.list.count() == 4
+    // The desk as it was before it heard that the watch was let in.
+    let watch = n.nodes[3].link.dev
+    let kept: Vec<KeyLine> = []
+    for k in n.nodes[0].link.keys.list.adds { if k.dev != watch { kept.push(k.clone_of()) } }
+    n.nodes[0].link.keys.list.adds = move kept
+    assert n.nodes[0].link.keys.list.count() == 3 && n.nodes[0].link.keys.list.sound()
+    let tablet = n.nodes[2].link.id()
+    let phone = n.nodes[1].link.id()
+    let secret = n.nodes[0].link.part(tablet)
+    let .Some(early) = n.nodes[0].link.move_note(phone, secret, tablet) else { assert false; return }
+    // By saying yes the phone would leave the watch behind. It doesn't ask its person, and tells its list.
+    n.nodes[1].link.keys.tell = false
+    assert n.nodes[1].link.read_move(n.nodes[0].link.id(), early) is .None
+    assert n.nodes[1].link.keys.tell
+    n.run(8000)
+    assert n.nodes[0].link.keys.list.count() == 4
+    let again = n.nodes[0].link.part(tablet)
+    let .Some(note) = n.nodes[0].link.move_note(phone, again, tablet) else { assert false; return }
+    let .Some(m) = n.nodes[1].link.read_move(n.nodes[0].link.id(), note) else { assert false; return }
+    assert m.out == tablet
+}
+
+test "keys step: a frame from far ahead moves nobody, work for one is not done twice, and two steps early are the most" {
+    let n = trio(89)
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    let group = n.nodes[0].link.keys.group
+    // A hello of the tablet's, said again as from other sessions and from steps far ahead. It opens with nothing.
+    let hello: Vec<u8> = []
+    for f in n.tape { if f.len() > LINK_HEAD2 + LINK_TAG + 64 && f[0] == LINK_FORMAT2 && std.bytes.load_u64_le(f, 1) == n.nodes[2].link.dev && hello.len() == 0 { hello = f.clone() } }
+    assert hello.len() > 0
+    let steps: Vec<u32> = [500, 0xFFFF_FFFF, KEYS_STEP_MOST, 3]
+    for i in 0..steps.len() {
+        let f = hello.clone()
+        f[9] = (200 + i).to_u8()
+        let step = steps[i].to_u64()
+        for k in 0u64..4 { f[33 + k] = ((step >> (k * 8)) & 255).to_u8() }
+        n.nodes[0].link.receive(f, mut n.nodes[0].store, n.now, n.wall)
+    }
+    // No day went by here, so nothing beyond two steps is even worked out.
+    assert n.nodes[0].link.keys.step == 0 && n.nodes[0].link.keys.ahead.0 == 0 && std.bytes.eq(n.nodes[0].link.keys.group, group)
+    // After a thousand days off, a frame from nine hundred steps on is worth looking at, once. A second one
+    // right after it, from elsewhere, is not.
+    let was = n.nodes[0].link.keys.stepped
+    n.nodes[0].link.keys.stepped = n.wall - 1000 * KEYS_STEP_EVERY
+    for i in 0u64..2 {
+        let f = hello.clone()
+        f[9] = (210 + i).to_u8()
+        let step: u64 = if i == 0 { 900 } else { 500 }
+        for k in 0u64..4 { f[33 + k] = ((step >> (k * 8)) & 255).to_u8() }
+        n.nodes[0].link.receive(f, mut n.nodes[0].store, n.now, n.wall)
+        assert n.nodes[0].link.keys.ahead.0 == 900 && n.nodes[0].link.keys.step == 0
+    }
+    n.nodes[0].link.keys.stepped = was
+    // The tablet's clock is wrong, or the tablet is: it is five steps on. The others follow two, and no more today.
+    let g = n.nodes[2].link.keys.group
+    for _ in 0u64..2 { g = keys_step_on(g) }
+    n.nodes[2].link.keys_follow(2, g, 0)
+    n.nodes[2].link.say_hello()
+    while n.nodes[2].link.next_out() is .Some(f) { n.nodes[0].link.receive(f, mut n.nodes[0].store, n.now, n.wall) }
+    assert n.nodes[0].link.keys.step == 2 && n.nodes[0].link.keys_reach() == 0
+    for _ in 0u64..3 { g = keys_step_on(g) }
+    n.nodes[2].link.keys_follow(5, g, 0)
+    n.nodes[2].link.say_hello()
+    while n.nodes[2].link.next_out() is .Some(f) { n.nodes[0].link.receive(f, mut n.nodes[0].store, n.now, n.wall) }
+    assert n.nodes[0].link.keys.step == 2
+}
+
+test "keys step: the count of steps has an end that nothing runs over" {
+    let n = net(90)
+    n.add("desk")
+    n.run(1000)
+    n.nodes[0].link.keys.step = KEYS_STEP_MOST - 1
+    for _ in 0u64..4 {
+        n.wall += KEYS_STEP_EVERY
+        n.run(500)
+    }
+    assert n.nodes[0].link.keys.step == KEYS_STEP_MOST
+    // And many days at once are that many steps, for a device that was off.
+    let m = net(91)
+    m.add("desk")
+    m.run(1000)
+    let g = m.nodes[0].link.keys.group
+    for _ in 0u64..40 { g = keys_step_on(g) }
+    m.wall += 40 * KEYS_STEP_EVERY + 1000
+    m.run(500)
+    assert m.nodes[0].link.keys.step == 40 && std.bytes.eq(m.nodes[0].link.keys.group, g)
+    // A clock that is set seventy years on is one step, not twenty-five thousand that nobody could follow.
+    m.wall += 25_000 * KEYS_STEP_EVERY
+    m.run(2000)
+    assert m.nodes[0].link.keys.step == 41
+}
+
+/// Somebody who holds the old lock's one secret shows the device `at` a key of its own under the id of `about`.
+fn Net.second_card(mut n: Net, at: u64, about: u64) {
+    let dev = n.nodes[about].link.dev
+    let .Some(m) = n.nodes[at].link.mate_at(dev) else { assert false; return }
+    let .Some(i) = n.nodes[at].link.session_at(n.nodes[about].link.salt) else { assert false; return }
+    let .Some(pin) = n.nodes[at].link.pin_of(dev) else { assert false; return }
+    let seed = evil_key("a second key")
+    let sign = std.crypto.ed25519_public(seed)
+    let once = std.crypto.x25519_public(evil_key("a second session"))
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(sign)
+    b.push_bytes(once)
+    b.push_byte(SEAL_X25519)
+    b.push_bytes(std.crypto.ed25519_sign_bytes(seed, keys_card_said(dev, n.nodes[at].link.sessions[i].salt, pin.key, sign, once, SEAL_X25519)))
+    n.nodes[at].link.keys_hear_card(i, m, b.view_of())
+}
+
+test "keys old lock: a second key for one device is said by name, and the change to own keys waits" {
+    let n = net(92)
+    n.old = true
+    n.add("desk")
+    n.add("phone")
+    n.past = true
+    n.add("old tablet")
+    n.run(8000)
+    assert n.way() == "111" && n.nodes[0].link.clashed().len() == 0
+    // Each of the two hears a second key for the other, so whichever would found the list has seen it.
+    n.second_card(0, 1)
+    n.second_card(1, 0)
+    assert n.nodes[0].link.clashed().len() == 1 && n.nodes[0].link.clashed()[0] == "phone" && n.nodes[1].link.clashed()[0] == "desk"
+    // The key that was there first stays the phone's.
+    let .Some(still) = n.nodes[0].link.pin_of(n.nodes[1].link.dev) else { assert false; return }
+    assert std.bytes.eq(still.sign, n.nodes[1].link.keys.signs)
+    // The old tablet stays away for more than thirty days. Without the second keys the list would be founded now.
+    n.wire(2, false)
+    n.wall += KEYS_OLD_AWAY + 2 * 86_400_000
+    n.run(8000)
+    assert n.way() == "111" && n.nodes[0].link.clashed().len() == 1
+}

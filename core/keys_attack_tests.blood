@@ -1,0 +1,172 @@
+/// An outside review of the circle's own keys: what an attacker that docs/KEYS.md names can do. Each test says
+/// what must hold, so it passes once the hole is closed. The attacker is written by hand here, from what it holds.
+namespace heme
+
+fn evil_key(word: str) -> [u8; 32] { std.crypto.sha256(std.bytes.of_str("heme review $word")) }
+
+fn evil_line(seed: [u8; 32], dev: u64, name: str) -> KeyLine {
+    KeyLine { dev, name: name.clone(), sign: std.crypto.ed25519_public(seed), open: std.crypto.x25519_public(evil_key("box $name ${dev}")), seals: SEAL_X25519, more: [], by: 0, sig: NO_SIG }
+}
+
+/// An ask at the door as anybody who holds the invitation can make it: a line of its own, a session key, signed.
+fn evil_ask(secret: [u8; 32], seed: [u8; 32], dev: u64, name: str, once: [u8; 32]) -> Vec<u8> {
+    let door = keys_door_key(secret)
+    let b = std.bytes.Bytes.new()
+    evil_line(seed, dev, name).put_bare(mut b)
+    b.push_bytes(once)
+    b.push_bytes(NO_KEY)
+    b.push_u64_le(0)
+    b.push_u32_le(0)
+    b.push_bytes(std.crypto.ed25519_sign_bytes(seed, keys_ask_said(door, b.view_of())))
+    let salt = std.crypto.sha256(b.view_of())
+    keys_door_seal(door, DOOR_ASK, salt, b.view_of()) ?? []
+}
+
+/// A session key whose six digits are `want`: about a million tries of one hash, a second or so.
+fn evil_grind(secret: [u8; 32], sign: [u8; 32], want: str, from_: u64) -> [u8; 32] {
+    let once = evil_key("grind")
+    let i = from_
+    loop {
+        for k in 0u64..8 { once[k] = ((i >> (k * 8)) & 255).to_u8() }
+        if keys_digits(secret, sign, once) == want { return once }
+        i += 1
+    }
+}
+
+/// A welcome as a device that holds the door's key writes it, for any list it likes.
+fn evil_welcome(secret: [u8; 32], door: [u8; 32], own: [u8; 32], from_: [u8; 32], to: [u8; 32], to_open: [u8; 32], to_once: [u8; 32], group: [u8; 32], list: KeyList) -> Vec<u8> {
+    let gift = keys_pack_gift(group, 0, door, list)
+    gift.push_bytes(std.crypto.ed25519_sign_bytes(door, keys_welcome_said(list.id, list.mark(), to, to_once)))
+    let e = KeyEnds { own, from_, open: to_open, once: to_once, to }
+    let sealed = keys_note_seal(evil_key("eph"), "welcome", SEAL_X25519, keys_welcome_psk(keys_door_key(secret)), e, list.id, gift.view_of()) ?? []
+    let b = std.bytes.Bytes.new()
+    for part in [to, from_, std.crypto.x25519_public(own), list.id] { b.push_bytes(part) }
+    b.push_byte(SEAL_X25519)
+    b.push_bytes(sealed)
+    keys_door_seal(keys_door_key(secret), DOOR_WELCOME, evil_key("welcome salt"), b.view_of()) ?? []
+}
+
+/// The circle's secret in a welcome for the key `seed` from the session `once`, when it opens.
+fn evil_reads(secret: [u8; 32], seed: [u8; 32], dev: u64, name: str, once: [u8; 32], frame: [u8]) -> Option<[u8; 32]> {
+    if frame.len() < DOOR_HEAD + LINK_TAG || frame[0] != LINK_DOOR || frame[1] != DOOR_WELCOME { return .None }
+    let plain = keys_door_open(keys_door_key(secret), frame)?
+    if plain.len() < 129 { return .None }
+    let from_ = keys_32(plain[32..64])
+    let open = keys_32(plain[64..96])
+    let id = keys_32(plain[96..128])
+    let e = KeyEnds { own: open, from_, open: evil_key("box $name ${dev}"), once, to: std.crypto.ed25519_public(seed) }
+    let inner = keys_note_open("welcome", SEAL_X25519, keys_welcome_psk(keys_door_key(secret)), e, id, plain[129..])?
+    let r = std.bytes.Reader.new(inner)
+    let gift = keys_get_gift(mut r)?
+    .Some(gift.group)
+}
+
+test "keys attack: whoever has the invitation can't make the person say yes to it with the numbers of the device that waits" {
+    let n = net(71)
+    n.shut = true
+    n.add("desk")
+    n.write(0, "notes/p", "zebra inside")
+    n.run(1000)
+    // Only the invitation, a photo of it. Four asks in two pairs with equal digits: none is shown, and the door is full.
+    let secret = n.nodes[0].link.secret
+    let seeds: Vec<[u8; 32]> = []
+    let onces: Vec<[u8; 32]> = []
+    for i in 0u64..4 {
+        seeds.push(evil_key("seed $i"))
+        onces.push(evil_key("once $i"))
+    }
+    onces[1] = evil_grind(secret, std.crypto.ed25519_public(seeds[1]), keys_digits(secret, std.crypto.ed25519_public(seeds[0]), onces[0]), 0)
+    onces[3] = evil_grind(secret, std.crypto.ed25519_public(seeds[3]), keys_digits(secret, std.crypto.ed25519_public(seeds[2]), onces[2]), 0)
+    for i in 0u64..4 { n.nodes[0].link.receive(evil_ask(secret, seeds[i], 100 + i, "tv", onces[i]), mut n.nodes[0].store, n.now, n.wall) }
+    assert n.nodes[0].link.knocks().len() == 0
+    // The person's phone asks. The attacker reads that ask, as everybody with the invitation can.
+    n.add("phone")
+    n.run(3000)
+    let shown = n.nodes[1].link.digits()
+    let theirs = ""
+    for f in n.tape {
+        if f[0] != LINK_DOOR || f[1] != DOOR_ASK { continue }
+        let .Some(plain) = keys_door_open(keys_door_key(secret), f) else { continue }
+        let r = std.bytes.Reader.new(plain)
+        let .Some(line) = key_line_get_bare(mut r) else { continue }
+        let .Some(once) = link_get_key(mut r) else { continue }
+        if line.name == "phone" { theirs = keys_digits(secret, line.sign, once) }
+    }
+    assert theirs == shown
+    // One of its own asks again, named like the phone and with a session key searched until its digits are the phone's.
+    let ground = evil_grind(secret, std.crypto.ed25519_public(seeds[0]), shown, 1_000_000)
+    n.nodes[0].link.receive(evil_ask(secret, seeds[0], 100, "phone", ground), mut n.nodes[0].store, n.now, n.wall)
+    // The person does what the card says: the name is "phone" and the numbers are the ones on the phone.
+    for k in n.nodes[0].link.knocks() { if k.name == "phone" && k.digits == shown { let _ = n.nodes[0].link.let_in(k.key) } }
+    assert n.nodes[0].link.keys.list.find(std.crypto.ed25519_public(seeds[0])) is .None
+    // Once listed, it would ask again from a session it holds and be welcomed without a question.
+    let real = evil_key("real session")
+    n.nodes[0].link.receive(evil_ask(secret, seeds[0], 100, "phone", std.crypto.x25519_public(real)), mut n.nodes[0].store, n.now, n.wall)
+    let got = false
+    for f in std.mem.replace(mut n.nodes[0].link.raw, []) {
+        if evil_reads(secret, seeds[0], 100, "phone", real, f) is .Some(g) { if std.bytes.eq(g, n.nodes[0].link.keys.group) { got = true } }
+    }
+    assert !got
+}
+
+test "keys attack: the full door keeps nobody out who asks after it" {
+    let n = net(73)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    let secret = n.nodes[0].link.secret
+    for i in 0u64..4 { n.nodes[0].link.receive(evil_ask(secret, evil_key("fill $i"), 200 + i, "tv", evil_key("fill once $i")), mut n.nodes[0].store, n.now, n.wall) }
+    n.add("phone")
+    n.run(3000)
+    let mine = false
+    for k in n.nodes[0].link.knocks() { if std.bytes.eq(k.key, n.nodes[1].link.keys.signs) { mine = true } }
+    assert mine
+}
+
+test "keys attack: a member can't hand another device a list it made up, in which it speaks as a third and leaves it out" {
+    let n = trio(72)
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    assert n.text(1, "notes/p") == "zebra" && n.text(2, "notes/p") == "zebra" && n.nodes[1].link.keys.list.n == 0
+    // The tablet goes bad. It holds what every member holds: its own keys, the door's key, the invitation.
+    let desk = n.nodes[0].link.dev
+    let bad = n.nodes[2].link.keys.list.clone_of()
+    let base: Vec<KeyLine> = []
+    if bad.of(n.nodes[1].link.dev) is .Some(k) { base.push(k.clone_of()) }
+    if bad.of(n.nodes[2].link.dev) is .Some(k) { base.push(k.clone_of()) }
+    // The desk's id and name, with a key of the tablet's.
+    base.push(evil_line(evil_key("desk as told by the tablet"), desk, "desk"))
+    let id = NO_KEY
+    for i in 0u64..32 { id[i] = 255 }
+    let list = key_list_found(id, 0, NO_KEY, bad.door, n.nodes[2].link.dev, move base, [], n.nodes[2].link.keys.sign)
+    assert list.sound()
+    let f = evil_welcome(n.nodes[2].link.secret, n.nodes[2].link.keys.door, n.nodes[2].link.box, n.nodes[2].link.keys.signs, n.nodes[1].link.keys.signs, n.nodes[1].link.open, n.nodes[1].link.keys.once_open, evil_key("group"), list)
+    n.nodes[1].link.receive(f, mut n.nodes[1].store, n.now, n.wall)
+    // The phone still knows the desk by the desk's own key, and still hears it.
+    let sure = false
+    if n.nodes[1].link.keys.list.of(desk) is .Some(k) { sure = std.bytes.eq(k.sign, n.nodes[0].link.keys.signs) }
+    assert sure
+    n.run(6000)
+    n.write(0, "notes/q", "zebra two")
+    n.run(8000)
+    assert n.text(1, "notes/q") == "zebra two"
+}
+
+test "keys attack: a note to go on without one device leaves no other device behind" {
+    let n = trio(74)
+    n.add("watch")
+    n.run(6000)
+    assert n.nodes[3].link.own_keys() && !n.nodes[3].link.waiting()
+    let tablet = n.nodes[2].link.id()
+    let watch = n.nodes[3].link.dev
+    // The desk asks to put the tablet out, and leaves the watch out of the new list too without saying so.
+    let secret = n.nodes[0].link.part(tablet)
+    let .Some(o) = n.nodes[0].link.keys_offer(secret) else { assert false; return }
+    let base: Vec<KeyLine> = []
+    for k in o.list.base { if k.dev != watch { base.push(k.clone_of()) } }
+    let list = key_list_found(o.list.id, o.list.n, o.list.before, o.list.door, n.nodes[0].link.dev, move base, o.list.gone.clone(), n.nodes[0].link.keys.sign)
+    n.nodes[0].link.keys.next = .Some(KeyOffer { secret: o.secret, group: o.group, door: o.door, out: o.out, list: move list })
+    let .Some(note) = n.nodes[0].link.move_note(n.nodes[1].link.id(), secret, tablet) else { assert false; return }
+    // The question on the phone names the tablet alone.
+    assert n.nodes[1].link.read_move(n.nodes[0].link.id(), note) is .None
+}

@@ -268,6 +268,8 @@ async function inside() {
       check('chromium', 'starts a circle with a link', !!link, await all.chromium.text())
       for (const e of engines.filter(e => e !== 'chromium')) {
         all[e] = await open(e, 'phone', link)
+        // The invitation alone lets nobody in: the person at the first device says yes.
+        if (await all.chromium.shows(/let this device in\?/, 15000)) { await sleep(900); await all.chromium.say('y') }
         check(e, 'joins a circle from the link', await all[e].shows(/● desk/, 15000), await all[e].text())
       }
       await sleep(2000)

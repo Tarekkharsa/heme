@@ -62,7 +62,10 @@ try {
   const link = (await pcShows(/http:\/\/127\.0\.0\.1:\d+\/#[\w-]+/))?.[0]; check('the computer starts a circle', link)
   await send('Page.navigate', { url: link }); await until(() => js('!!window.heme'))
   await sleep(1500); if (await where(/y join/)) await tap(/y join/)
-  check('the phone is in the circle from the link alone', await pcShows(/joined|● /), await pc({}))
+  // The link alone lets nobody in: the computer asks, and a key there says yes.
+  check('the computer asks whether to let the phone in', await pcShows(/let this device in\?/), await pc({}))
+  await sleep(1000); await pc({ send: ['y'] })
+  check('the phone is in the circle after a yes at the computer', await pcShows(/joined|● /), await pc({}))
   await shot('phone-start')
   // Bare metal, started with the same invitation on its disk.
   const vm = spawn('python3', [`${root}/tools/vm.py`, '--patience=100', '--net', `--join=${link.replace('127.0.0.1', '10.0.2.2')}`, 'x64', shots, 'serial=HEME desktop up', 'wait=45', 'shot=world-metal', 'type=off\n', 'off'], { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -80,7 +83,10 @@ try {
   check('a risky wish is a card', await phoneShows(/example\.com[^]*do it/), await phone()); await shot('phone-card'); await sleep(900)
   check('and nothing happened yet', !read('done').includes('example.com')); await tap(/y do it/)
   check('a touch on it does it', await until(() => read('done').includes('example.com')), await phone())
-  check('the computer sees the PC that runs on bare metal', await until(async () => { await pcLine('circle'); return /machine-\w+/.exec(await pc({})) }, 60000), await pc({}) + metal)
+  // It asks at the door like any device, and a key at the computer says yes. Esc would be a no, so the question is looked for first.
+  check('the computer lets in and sees the PC that runs on bare metal', await until(async () => {
+    if (/let this device in\?/.test(await pc({}))) { await sleep(1000); await pc({ send: ['y'] }); await sleep(2000) } else await pcLine('circle')
+    const t = await pc({}); return !/let this device in\?/.test(t) && /machine-\w+/.exec(t) }, 180000), await pc({}) + metal)
   await pc({ send: ['\x1b'] }); await ended; console.log(metal.split('\n').slice(-4).join('\n'))
   check('no page errors', errors.length === 0, errors)
 } finally { ws.close(); chrome.kill(); hub.kill(); pcProcess.stdin.end(); await sleep(400); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) }

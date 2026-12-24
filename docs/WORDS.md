@@ -10,10 +10,10 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Memory safety, undefined behavior, checked arithmetic | has | the kernel is Blood. The bodies are small C programs around it, and those are not memory safe |
 | Least privilege, deny by default, allowlist | has | a widget names what it touches; helpers and actions are lists ([hands](HANDS.md)) |
 | Sandbox | has | the kernel and engines are WebAssembly without imports; guests on Linux can run in a cage |
-| End-to-end encryption, replay attack | half | [the circle](CIRCLE.md); nobody has audited it |
+| End-to-end encryption, replay attack | half | [the circle](CIRCLE.md) and [its keys](KEYS.md); nobody has audited it |
 | Revocation, key rotation | has | `circle without PHONE` goes on with new keys ([the circle](CIRCLE.md)) |
-| Forward secrecy | missing | who gets the secret can read what was recorded before |
-| Post-quantum | half | a circle's messages use only a shared secret. Putting a device out and the signatures of hands use curves that a quantum computer would break |
+| Forward secrecy | half | a circle with its own keys steps its secret once a day, so a stolen device opens nothing from before the last step ([the keys](KEYS.md)). A circle from before, until it changes over, and things shared with other people: missing. No healing after a key was copied |
+| Post-quantum | missing | the circle's secret travels in notes that rest on X25519, and signatures are Ed25519. A place for a second exchange is kept, with its number signed ([the keys](KEYS.md)); no ML-KEM is written |
 | Encryption at rest | has | sealed with the system's own keys on every device but bare metal ([sealed at rest](DESIGN.md#sealed-at-rest)). On a Linux desktop the key lies beside it, which stops a copy, not your account |
 | Prompt injection | has | outside text is marked, and an agent that read some can't act on it alone |
 | Human in the loop, step-up authentication | has | a card for risky deeds, only a touch says yes, with the screen lock if asked |

@@ -5,7 +5,9 @@
 namespace heme
 
 /// The key a device showed when it was first met. A later one under the same id is not believed.
-pub struct LinkPin { dev: u64, key: [u8; 32] }
+/// `sign` is its signing key once it has told it, `seen` when it was last here by this device's clock, and `name`
+/// what it was called then: what a circle of the old lock needs to change over (keys_door.blood).
+pub struct LinkPin { dev: u64, key: [u8; 32], sign: [u8; 32], seals: u8, seen: u64, name: str }
 
 pub struct LinkMove { secret: [u8; 32], out: str }
 
@@ -29,9 +31,22 @@ fn Link.make_box(mut l: Link) {
 fn Link.pin(mut l: Link, dev: u64, key: [u8; 32]) -> bool {
     for p in l.pins { if p.dev == dev { return std.bytes.eq(p.key, key) } }
     if l.pins.len() >= LINK_PINS || std.bytes.eq(key, NO_KEY) { return false }
-    l.pins.push(LinkPin { dev, key })
+    l.pins.push(LinkPin { dev, key, sign: NO_KEY, seals: 0, seen: l.keys.wall, name: "" })
     l.edition += 1
     true
+}
+
+/// Remembers that a device was here now, and under which name. Saved again only when the day or the name changed.
+fn Link.pin_seen(mut l: Link, dev: u64, name: str) {
+    let wall = l.keys.wall
+    let news = false
+    for p in mut l.pins {
+        if p.dev != dev { continue }
+        if p.name != name || wall > p.seen + 86_400_000 || p.seen == 0 { news = true }
+        if p.name != name { p.name = name.clone() }
+        if wall > p.seen || p.seen == 0 { p.seen = wall }
+    }
+    if news { l.edition += 1 }
 }
 
 /// The key for one note: from a number used once, which hides it from whoever learns the secret of
@@ -61,6 +76,7 @@ fn link_move_head(from_: u64, to: u64) -> Vec<u8> {
 fn Link.move_note(mut l: Link, to: str, secret: [u8; 32], out: str) -> Option<str> {
     let m = l.mate_named(to)?
     if !l.mates[m].here || !l.mates[m].sure { return .None }
+    if l.keys.way == 2 { return l.keys_move_note(m, secret) }
     let dev = l.mates[m].dev
     let theirs = NO_KEY
     for p in l.pins { if p.dev == dev { theirs = p.key } }
@@ -80,10 +96,12 @@ fn Link.move_note(mut l: Link, to: str, secret: [u8; 32], out: str) -> Option<st
 }
 
 /// Reads such a note. `.None` unless exactly this device wrote it for this one.
-fn Link.read_move(l: Link, from_: str, text: str) -> Option<LinkMove> {
-    if !l.inside || text.len() > 400 { return .None }
+fn Link.read_move(mut l: Link, from_: str, text: str) -> Option<LinkMove> {
+    if !l.inside { return .None }
     let m = l.mate_named(from_)?
     if !l.mates[m].sure { return .None }
+    if l.keys.way == 2 { return l.keys_read_move(m, text) }
+    if text.len() > 400 { return .None }
     let dev = l.mates[m].dev
     let theirs = NO_KEY
     for p in l.pins { if p.dev == dev { theirs = p.key } }
@@ -106,12 +124,12 @@ fn Link.read_move(l: Link, from_: str, text: str) -> Option<LinkMove> {
 /// stay as they are: only the keys and the room are others.
 fn Link.move_on(mut l: Link, secret: [u8; 32], out: str) {
     if !l.inside { return }
+    // A circle with its own keys goes on only to a list that was prepared here or offered by a device of it.
+    let offer = l.keys_offer(secret)
+    if l.keys.way == 2 && offer is .None { return }
     if l.old.len() >= LINK_OLD { l.old.drop_front(1) }
     l.old.push(link_check(l.secret))
-    if l.up {
-        l.sent += 1
-        if link_seal(l.key, l.dev, l.salt, l.sent, [BYE]) is .Some(f) { l.raw.push(f.clone()) }
-    }
+    if l.up { if l.seal_out([BYE]) is .Some(f) { l.raw.push(f.clone()) } }
     l.hold = l.hold || l.up
     l.up = false
     l.drop_waiting()
@@ -128,6 +146,10 @@ fn Link.move_on(mut l: Link, secret: [u8; 32], out: str) {
     l.secret = secret
     l.root = std.crypto.hkdf_sha256_extract(b"heme circle", secret)
     l.edition += 1
+    if l.keys.way == 2 { if move offer is .Some(o) {
+        l.keys.kind = 2
+        l.keys_adopt(KeyGift { group: o.group, step: 0, door: o.door, list: o.list.clone_of() })
+    } }
 }
 
 /// Whether an invitation is for a circle this device has moved on from.
@@ -160,6 +182,9 @@ pub fn Desk.ask_without(mut d: Desk, who: str) -> str {
     let rows: Vec<Line> = [Line { text: "It gets nothing new, sends nothing and can't use your devices any more.", tone: 0 }, Line { text: "What it has already stays on it.", tone: 6 }]
     if along != "" { rows.push(Line { text: "These come along once you say yes on each of them: $along", tone: 0 }) }
     if later != "" { rows.push(Line { text: "These aren't here now and have to join again: $later", tone: 6 }) }
+    // A device can let others in by itself. Whoever holds it may have, so the person is told which ones.
+    let by = std.text.join(d.link.let_in_by(id), ", ")
+    if by != "" { rows.push(Line { text: d.label("It let these in: {names}. If one of them isn't yours, put it out too.").replace("{names}", by), tone: 6 }) }
     if d.tiny() { rows = [Line { text: "The circle goes on without it. Say yes on each other device too.", tone: 0 }] }
     d.show_card(Card { title: "put $name out?", rows: move rows, yes: "put it out", no: "don't", act: .Without { out: move id } })
     ""
@@ -168,7 +193,7 @@ pub fn Desk.ask_without(mut d: Desk, who: str) -> str {
 /// The person said yes: everybody but one gets the new secret.
 fn Desk.go_without(mut d: Desk, out: str) {
     if d.link.mate_named(out) is .None { return }
-    let secret = d.link.draw()
+    let secret = d.link.part(out)
     let name = d.peer_name(out)
     let asked: Vec<(u64, str)> = []
     for p in d.link.peers() {

@@ -223,6 +223,9 @@ fn Net.shop(mut n: Net, i: u64, mut made: u64, mut ticked: Vec<str>) {
 test "join: any edits by two or three devices, over a hub that loses, repeats and shuffles: nothing lost" {
     for seed in 0u64..60 {
         let n = net(seed + 500)
+        // As in link_tests.blood: a signature on every frame is slow here, and the old lock carries the same files.
+        n.old = seed % 10 != 0
+        n.past = n.old
         for name in ["desk", "phone", "tablet", "watch"][..2 + seed % 3] { n.add(name) }
         n.write(0, "widgets/shopping", catalogue_source("shopping"))
         n.write(0, "state/shopping", join_shop([("bread", false)]))
@@ -311,6 +314,9 @@ test "join: what is remembered for merging survives a restart, and a damaged sav
 test "join: ticks and unticks, restarts and losses on three or four devices: all end the same, and then stay quiet" {
     for seed in 0u64..60 {
         let n = net(seed + 900)
+        // As in link_tests.blood: a signature on every frame is slow here, and the old lock carries the same files.
+        n.old = seed % 10 != 0
+        n.past = n.old
         for name in ["desk", "phone", "tablet", "watch"][..3 + seed % 2] { n.add(name) }
         n.write(0, "widgets/medicine", catalogue_source("medicine"))
         n.write(0, "state/medicine", join_med(0, "", 0, ""))
@@ -382,4 +388,37 @@ test "join: the person hears of a kept text in plain words" {
     let said = d.clash_words("notes/trip.txt", "notes/trip.from-phone.txt")
     assert said.contains("Our trip") && said.contains("phone") && !said.contains("notes/") && !said.contains(".txt")
     assert !d.clash_words("notes/trip.txt", "").contains("notes/")
+}
+
+/// A save as it was between the two: what merges start from, and no keys of the devices yet.
+fn join_saved_between(l: Link) -> Vec<u8> {
+    let whole = l.save()
+    let keys = std.bytes.Bytes.new()
+    l.keys_put(mut keys)
+    let held = std.bytes.Bytes.new()
+    l.files.put_held(mut held)
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(whole.view_of()[..whole.len() - 32 - held.len() - keys.len()])
+    b.push_bytes(held)
+    b.push_bytes(std.crypto.sha256(b.view_of()))
+    b.into_vec()
+}
+
+test "join: a device that was saved before it had a key of its own is still in its circle, with what merges start from" {
+    for many in 0u64..5 {
+        let n = net(41 + many)
+        n.old = true
+        n.past = true
+        for name in ["desk", "phone"] { n.add(name) }
+        n.run(3000)
+        // Also with two lists, whose count looks like the mark the keys begin with.
+        for i in 0..many { n.write(0, "state/list$i", "{\n\"items\": [{\"name\":\"Milk\",\"done\":false}],\n\"#\": {\"items\":\"0\"}\n}") }
+        n.run(3000)
+        let was = n.nodes[0].link.clone()
+        assert was.files.held.len() == many
+        let .Some(l) = load_link(join_saved_between(was)) else { assert false; return }
+        assert l.inside && l.dev == was.dev && std.bytes.eq(l.secret, was.secret) && l.files.held.len() == was.files.held.len()
+        let .Some(k) = load_link(was.save()) else { assert false; return }
+        assert k.files.held.len() == was.files.held.len() && k.keys.step == was.keys.step
+    }
 }

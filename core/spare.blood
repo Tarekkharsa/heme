@@ -11,6 +11,8 @@ const SPARE_SHARES: u64 = 65536
 const SPARE_HOW: u8 = 4
 const SPARE_MAGIC: [u8; 8] = b"HEMECOPY"
 const SPARE_FORMAT: u8 = 1
+/// The same, of a circle whose invitation is of kind 2: its devices have keys of their own (docs/KEYS.md).
+const SPARE_FORMAT2: u8 = 2
 const SPARE_GROUPS: u64 = 8
 
 fn spare_ring(secret: [u8; 32]) -> [u8; 32] { std.crypto.hkdf_sha256_extract(b"heme card", secret) }
@@ -264,7 +266,8 @@ pub fn spare_part(line: str) -> bool {
 /// What a copy holds. `circle` and `hub` are the way back into the person's circle, `shares` the keys of the
 /// things shared with other people as their devices tell them to each other, `files` what goes round a circle.
 /// `by` is the name of the device that made it and `dev` its id in the circle, so that it can be put out when it is lost.
-pub struct SpareCopy { made: u64, count: u64, by: str, dev: str, hub: str, circle: [u8; 32], shares: str, files: Vec<File> }
+/// `kind` is the kind of the circle's invitation, link_wire.blood: 2 for a circle whose door has a key of its own.
+pub struct SpareCopy { made: u64, count: u64, by: str, dev: str, hub: str, circle: [u8; 32], shares: str, files: Vec<File>, kind: u8 = 1 }
 
 /// The bytes that are sealed. With `bare`, without the moment and the number: what two copies of the same
 /// things have in common.
@@ -273,7 +276,8 @@ pub fn spare_pack(c: SpareCopy, bare: bool) -> std.bytes.Bytes {
     for f in c.files { size += 9 + f.path.len() + f.text.len() }
     let b = std.bytes.Bytes.with_capacity(size)
     b.push_bytes(SPARE_MAGIC)
-    b.push_byte(SPARE_FORMAT)
+    // A copy of a circle as it always was is written as it always was, so that an older Heme opens it too.
+    b.push_byte(if c.kind == 2 { SPARE_FORMAT2 } else { SPARE_FORMAT })
     b.push_u64_le(if bare { 0 } else { c.made })
     b.push_u64_le(if bare { 0 } else { c.count })
     link_put_short(mut b, c.by)
@@ -291,7 +295,9 @@ pub fn spare_pack(c: SpareCopy, bare: bool) -> std.bytes.Bytes {
 pub fn spare_unpack(raw: [u8]) -> Option<SpareCopy> {
     let r = std.bytes.Reader.new(raw)
     let magic = r.take(8)?
-    if !std.bytes.eq(magic, SPARE_MAGIC) || r.u8()? != SPARE_FORMAT { return .None }
+    if !std.bytes.eq(magic, SPARE_MAGIC) { return .None }
+    let format = r.u8()?
+    if format != SPARE_FORMAT && format != SPARE_FORMAT2 { return .None }
     let made = r.u64_le()?
     let count = r.u64_le()?
     let by = link_get_short(mut r)?
@@ -310,7 +316,7 @@ pub fn spare_unpack(raw: [u8]) -> Option<SpareCopy> {
         files.push(move f)
     }
     if r.remaining() != 0 { return .None }
-    .Some(SpareCopy { made, count, by: link_name(by, 48), dev, hub, circle, shares, files })
+    .Some(SpareCopy { made, count, by: link_name(by, 48), dev, hub, circle, shares, files, kind: format })
 }
 
 /// A device's id as a circle writes it: sixteen letters of hex.

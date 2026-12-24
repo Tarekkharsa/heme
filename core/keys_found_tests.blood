@@ -1,0 +1,107 @@
+/// What a review found in a circle that shares one secret, shown on the code as it is. Each of these is
+/// true of the old lock and stays here as the reason for the new one: docs/KEYS.md.
+namespace heme
+
+/// Opens a recorded frame the way anybody can who holds the circle's secret and nothing else.
+fn found_open(secret: [u8; 32], frame: [u8]) -> Option<Vec<u8>> {
+    if frame.len() <= LINK_HEAD + LINK_TAG || frame[0] != LINK_FORMAT { return .None }
+    let root = std.crypto.hkdf_sha256_extract(b"heme circle", secret)
+    let key = link_send_key(root, std.bytes.load_u64_le(frame, 1), frame[9..25])
+    link_open(key, std.bytes.load_u64_le(frame, 25), frame)
+}
+
+test "found, old lock: the secret of a phone lost today opens what a hub recorded before" {
+    let n = old_net(31)
+    n.add("desk")
+    n.add("phone")
+    n.write(0, "notes/diary", "what nobody should read later")
+    n.run(3000)
+    let tape = n.tape.clone()
+    // Weeks later the phone is lost. All that is taken from it is the secret it holds now.
+    n.run(60_000)
+    let taken = n.nodes[1].link.secret
+    let read = false
+    for f in tape { if found_open(taken, f) is .Some(body) { if has(body, "what nobody should read later") { read = true } } }
+    assert read
+}
+
+test "found, old lock: one device can speak as another, since all hold the same key" {
+    let n = old_net(32)
+    n.add("desk")
+    n.add("phone")
+    n.add("tablet")
+    n.run(3000)
+    assert n.count(2, "left") == 0
+    // The tablet says goodbye in the desk's name to the phone, with what every member can work out.
+    let desk = n.nodes[0].link.dev
+    let salt = n.nodes[0].link.salt
+    let key = link_send_key(n.nodes[2].link.root, desk, salt)
+    let forged = link_seal(key, desk, salt, n.nodes[0].link.sent + 1, [BYE]) ?? []
+    n.nodes[1].link.receive(forged, mut n.nodes[1].store, n.now, n.wall)
+    let more = n.nodes[1].link.take_events()
+    let gone = false
+    for e in more { if e is .Left { name } { if name == "desk" { gone = true } } }
+    assert gone
+}
+
+test "found, old lock: a device that is put out comes along under a second name it made before" {
+    let t = old_many(["desk", "phone", "lost"])
+    // Whoever holds the lost device also holds the invitation, and that is all a second device needs.
+    let ghost = ft_desk("=ghost", 100, 34, 0, 49)
+    ghost.link.keys.past = true
+    t.all.push(move ghost)
+    t.rooms.push([])
+    t.dead.push(false)
+    t.run(300)
+    t.all[3].join(t.all[2].link.invitation())
+    t.run(6000)
+    t.all[0].shell_line("circle without lost")
+    t.run(1000)
+    t.all[0].key('y', 0)
+    t.run(1500)
+    // Nobody at the ghost has to be the person: its holder says yes.
+    for i in [1u64, 3] { t.all[i].key('y', 0) }
+    t.run(8000)
+    t.all[1].shell_line("write notes/after.txt only us")
+    t.run(4000)
+    assert !t.has(2, "notes/after.txt") && t.has(3, "notes/after.txt")
+}
+
+test "found, old lock: the one that is put out can read the note for the others down to two public numbers" {
+    let t = old_many(["desk", "phone", "lost"])
+    let old = t.all[2].link.secret
+    let before = t.tape.len()
+    t.all[0].shell_line("circle without lost")
+    t.run(1000)
+    t.all[0].key('y', 0)
+    t.run(1500)
+    // The new secret went out inside frames that the lost device opens. What stands between it and the secret
+    // is one X25519 exchange, whose public halves it now has: enough for a machine that breaks X25519 one day.
+    let seen = false
+    for i in before..t.tape.len() { if found_open(old, t.tape[i]) is .Some(body) { if has(body, "move") && body.len() > 150 { seen = true } } }
+    assert seen
+}
+
+/// A circle of the kind every Heme made before devices had keys of their own.
+fn old_net(seed: u64) -> Net {
+    let n = net(seed)
+    n.old = true
+    n.past = true
+    n
+}
+
+fn old_many(names: [str]) -> Many {
+    let t = Many { all: [], rooms: [], dead: [], now: 90_000_000, tape: [] }
+    for i in 0..names.len() {
+        t.all.push(ft_desk("=${names[i]}", 100, 34, 0, 40 + i))
+        t.all[i].link.keys.past = true
+        t.rooms.push([])
+        t.dead.push(false)
+    }
+    t.run(300)
+    let _ = t.all[0].link.begin_old("10.0.0.1:7000")
+    t.all[0].circle_changed()
+    for i in 1..t.all.len() { t.all[i].join(t.all[0].link.invitation()) }
+    t.run(6000)
+    t
+}

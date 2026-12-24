@@ -56,8 +56,9 @@ and a separate feature for each trick.
 
 ## The circle
 
-A circle is the devices of one person. Joining is opening a link or scanning a picture: no account, no
-install (a browser is enough), no brand. Everything follows from one idea: **everything is a file, and the
+A circle is the devices of one person. Joining is opening a link or scanning a picture, and a yes on a device
+that is already in: no account, no install (a browser is enough), no brand. Each device has keys of its own that
+never leave it (`docs/KEYS.md`). Everything follows from one idea: **everything is a file, and the
 circle shares files.** Widgets, where they sit (`glass/DEVICE`), their state (`state/NAME`), plugins and the
 theme are files, so they follow you without a feature each.
 
@@ -74,7 +75,8 @@ holds counts as text from outside. Two who change it apart are merged. `docs/SHA
 - **Blind hub.** Something must pass messages between devices. It sees only sealed bytes.
 - **A card for everything.** "Make me a card" keeps one sealed copy of a person's things at the hub and shows a card, a picture and eight
   groups of letters, that opens it. Somebody whose only device is lost says "put my things here" on any new one, scans or types the card,
-  and has everything back, in their circle again as a new device. No account, and the hub can read nothing. `docs/CIRCLE.md`, "The card".
+  and has everything back. It is in their circle again as a new device once a device there said yes, or goes on alone when none is
+  left. No account, and the hub can read nothing. `docs/CIRCLE.md`, "The card".
 
 `private/` never leaves a device.
 
@@ -903,15 +905,15 @@ The kernel is deterministic, so a session is a list of calls of its border, and 
 UTF-8, else base64, and of a buffer for answers only its size is written.
 
 - **Nothing records unless asked.** A recording holds everything that went in: what was typed and said, the answers of the web
-  and the model, and the whole ledger it loaded, with the circle's secret. Whoever has the file can read all of it and can join
-  that circle. In a page `heme.record(true)` in the console starts the kernel again and records, and `heme.record(false)` saves
+  and the model, and the whole ledger it loaded, with the circle's secret and the device's own keys. Whoever has the file can read
+  all of it and can be that device in its circle. In a page `heme.record(true)` in the console starts the kernel again and records, and `heme.record(false)` saves
   the file. The other bodies don't record.
 - **Playing.** `node tools/replay.mjs FILE` plays it on a new kernel and says whether every answer, the words on the screen, the
   picture and the ledger came out the same. `--shrink FILE OUT` keeps the fewest calls that crash in the same way, and
   `--blood FILE NAME` writes them as a kernel test, where Blood names the expression that trapped and its values.
 - **Fuzzing.** `tools/fuzz.mjs` drives every export with sensible and hostile input: keys, pointers, sizes down to 1 by 1, time
   that jumps or goes back, zones, ledgers that are cut, flipped or older, frames of a member that holds the secret and of a
-  stranger (`tools/circle_peer.mjs` is a member written in JavaScript), answers of the web, the model and the helpers, guests,
+  stranger (`tools/circle_peer.mjs` is a member written in JavaScript, of a circle that shares one secret), answers of the web, the model and the helpers, guests,
   rings, sound, sentences in five languages and widget sources changed from the catalogue's. After every step: no trap, memory
   under a limit, paint inside its buffer, `heme_parts` well formed and inside the grid, and `heme_rest` between 1 and a minute.
   Every save must load again to the same files, and an hour without input must neither grow memory nor keep the body awake.
