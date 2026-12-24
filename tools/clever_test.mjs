@@ -197,8 +197,11 @@ function verdict(w, r) {
   const got = w.check ? w.check(ctx) : true
   if (typeof got === 'string') return ['wrong', got]
   const question = /[?？؟]/.test(r.said) || r.drafted && !r.yes
-  // A part that couldn't be done stood in the draft with ✗ before the yes: the person knew what they kept.
-  const told = /✗/.test(r.draft ?? '')
+  // A part that couldn't be done stood in the draft with ✗ before the yes: the person knew what they kept. It is a
+  // part done only when everything that was there is still there as it was; anything else is a wish done wrong.
+  const entries = t => { try { return Object.values(JSON.parse(t)).filter(Array.isArray).flat().map(x => JSON.stringify(x)) } catch { return null } }
+  const stays = changed.every(k => { if (!b.has(k)) return true; if (!a.has(k) || !k.startsWith('state/')) return false; const [was, now] = [entries(b.get(k).text), entries(a.get(k).text)]; return was && now && was.every(x => now.includes(x)) })
+  const told = /✗/.test(r.draft ?? '') && stays
   if (w.expect === 'done') return got === true ? ['right', ''] : changed.length ? told ? ['part', 'the rest was shown as not done'] : ['wrong', 'changed ' + changed.join(', ') + ' but not as wished'] : question ? ['asked', r.said.slice(0, 120)] : ['nothing', r.said.slice(0, 120)]
   if (changed.length) return ['wrong', 'changed ' + changed.join(', ')]
   if (w.expect === 'answer') return got === true ? ['right', ''] : ['nothing', r.said.slice(0, 120)]

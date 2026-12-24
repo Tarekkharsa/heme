@@ -289,7 +289,9 @@ No line is done as it stands. This is the order, and each step is the kernel's a
    changed, in the thing the line named ("add … to my budget" that lands on another list is a fault), and inside the leash: what things
    hold (`state/`), where they stand (`glass/`), `notes/`, and a thing that comes or goes as a whole. A program that is there, `system/`,
    `plugins/` and `private/` are never written, and a new thing that asks for a right is a fault: that is asked for by itself.
-   Second notes, a second calendar or a second list beside the person's own of that name is a fault too: they mean theirs.
+   Second notes or a second list beside the person's own of that name are written onto the one that is there, and a second
+   calendar is a fault: they mean theirs. A reminder by the name of one that is there goes back to the model, which says whether
+   it is instead of the old one or one more.
    A line that failed is undone in the copy.
 3. **Once more.** Lines that failed, and things in the calendar that are at the same time after the lines and weren't before, go back
    to the model once, with what the desk said. What still fails is shown with ✗, a clash with ⚠.

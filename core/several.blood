@@ -74,13 +74,17 @@ fn plan_step(l: str) -> Option<PlanStep> {
         if rest == "" { continue }
         if word == "SAY" { return .Some(.Say { text: guest_words(rest, MEANT_SAY) }) }
         if word == "REMEMBER" { return .Some(.Remember { text: guest_words(meant_bare(rest), 200) }) }
-        if word == "DO" { return .Some(.Do { deed: guest_words(meant_bare(rest), 200) }) }
+        if word == "DO" { return .Some(.Do { deed: guest_words(plan_no_weekday(meant_bare(rest)), 200) }) }
         if word == "MAKE" {
             // Small models call a deed a wish.
-            let bare = meant_bare(rest)
+            let bare = plan_no_weekday(meant_bare(rest))
             if meant_may(bare) && !lower(bare).starts_with("add ") { return .Some(.Do { deed: guest_words(bare, 200) }) }
+            for called in ["a calendar event for ", "a calendar entry for ", "a calendar event: ", "an appointment for "] { if lower(bare).starts_with(called) { return .Some(.Do { deed: guest_words("calendar: ${bare[called.len()..bare.len()]}", 200) }) } }
             return .Some(.Make { wish: guest_words(bare, 600) })
         }
+        // "PUT Notes: the boiler needs a valve", with the colon of a sentence where the stroke belongs.
+        let colon = rest.find(": ") ?? rest.len()
+        if word != "ASK" && !rest.contains("|") && colon > 0 && colon <= 40 { rest = "${rest[0..colon]} | ${rest[colon + 2..rest.len()]}" }
         let parts = rest.split("|")
         let first = guest_words(parts[0], 200)
         if word == "ASK" {
@@ -95,6 +99,19 @@ fn plan_step(l: str) -> Option<PlanStep> {
     .None
 }
 
+/// "Tuesday 12 January" is 12 January: a model that gets the day of the week wrong must not move the date.
+fn plan_no_weekday(text: str) -> str {
+    let words = text.split(" ")
+    let out: Vec<str> = []
+    for k in 0..words.len() {
+        let w = lower(words[k]).replace(",", "")
+        let next = if k + 1 < words.len() { if lower(words[k + 1]) == "the" && k + 2 < words.len() { words[k + 2].clone() } else { words[k + 1].clone() } } else { "" }
+        if w is "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday" && next.len() > 0 && ask_is_digit(next.byte(0)) { continue }
+        out.push(words[k].clone())
+    }
+    std.text.join(out, " ")
+}
+
 /// The lines of a reply, one more than are allowed when there are too many. Words in no form after a SAY belong to it.
 pub fn read_plan(reply: str) -> Vec<PlanStep> {
     let out: Vec<PlanStep> = []
@@ -102,6 +119,8 @@ pub fn read_plan(reply: str) -> Vec<PlanStep> {
     let text = reply.replace("\r", "\n")
     let end = text.find("</think>") ?? text.len()
     if end < text.len() { text = text[end + 8..text.len()].clone() }
+    // Small models write two lines as one, the way the rules list their examples: "MAKE … | PUT Shopping | cake".
+    for form in ["PUT", "TAKE", "DO", "MAKE", "SAY", "REMEMBER"] { text = text.replace(" | $form ", "\n$form ") }
     for raw in text.split("\n") {
         let l = plan_bare(raw)
         if l == "" { continue }
@@ -294,9 +313,16 @@ fn Desk.plan_put(mut s: Desk, name: str, text: str) -> str {
     }
     if s.source_of(name).contains(TALLY_MARK) {
         // A table takes a name and an amount, through its own block as words do (tally.blood).
-        let (said, cents) = tally_row(tally_words(text))
-        if said == "" || cents < 0 { return s.word("several.fault.nothing") }
-        return if s.thing_do(name, "put", [.Text(tally_name(said)), .Num(cents * W_ONE)]) { "" } else { s.word("several.fault.nothing") }
+        // "Rent 850, Food 320" is two rows.
+        let rows: u64 = 0
+        for part in text.replace("،", ",").replace(";", ",").split(",") {
+            if part.trim() == "" || rows >= 30 { continue }
+            let (said, cents) = tally_row(tally_words(part))
+            if said == "" || cents < 0 { return s.word("several.fault.nothing") }
+            if !s.thing_do(name, "put", [.Text(tally_name(said)), .Num(cents * W_ONE)]) { return s.word("several.fault.nothing") }
+            rows += 1
+        }
+        return if rows > 0 { "" } else { s.word("several.fault.nothing") }
     }
     if s.list_names().contains(name) {
         let things: Vec<str> = []
@@ -358,10 +384,34 @@ fn Desk.plan_twice(d: Desk, path: str) -> str {
     ""
 }
 
-/// Whether Heme's own maker would make second notes or a second calendar of this wish.
+/// Whether Heme's own maker would make second notes or a second list of this wish, or a reminder by a name that
+/// one has already: then one line of a model is held against what is there like several.
 fn Desk.plan_second(d: Desk, wish: str) -> bool {
     let left: Vec<str> = []
-    if make_partly(wish, "", d.store.files, mut left) is .Some(m) { d.plan_twice(m.path) != "" } else { false }
+    let .Some(m) = make_partly(wish, "", d.store.files, mut left) else { return false }
+    if d.plan_twice(m.path) != "" { return true }
+    if !m.source.contains("\nrings ") { return false }
+    let s = d.shadow()
+    let before = s.store.files.clone()
+    if s.propose(m, "", "") != "" || s.draft_asks() { return false }
+    s.keep_draft()
+    s.flush()
+    s.sync()
+    s.plan_same(before) != ""
+}
+
+/// The name of a thing that rings and was there before, when a new one that rings is called the same, or "".
+fn Desk.plan_same(d: Desk, before: Vec<File>) -> str {
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || is_copy(f.path) || !f.text.contains("\nrings ") || find_file(before, f.path) is .Some(_) { continue }
+        let called = lower(d.shown_name(plan_thing(f.path)))
+        for g in before {
+            if !g.path.starts_with("widgets/") || is_copy(g.path) || !g.text.contains("\nrings ") || lower(d.shown_name(plan_thing(g.path))) != called { continue }
+            // One that was emptied a line before is the one this is instead of.
+            if told_holds(plan_text(file_at(before, "state/${plan_thing(g.path)}"))) != "nothing yet" { return d.shown_name(plan_thing(g.path)) }
+        }
+    }
+    ""
 }
 
 /// Makes what Heme can make by itself, all of it or not at all: half a reminder is worse than none.
@@ -373,8 +423,44 @@ fn Desk.plan_make(mut s: Desk, wish: str, words: str) -> str {
     let .Some(m) = move made else { return s.word("several.fault.alone") }
     if left.len() > 0 { return s.word("several.fault.alone") }
     let twice = s.plan_twice(m.path)
-    if twice != "" { return s.word_with("several.fault.twice", "name", s.shown_name(twice)) }
-    s.propose(m, "", words)
+    if twice == "" { return s.propose(m, "", words) }
+    // What would stand in the second one is written onto the one that is there, and the draft shows where it went.
+    let fault = s.word_with("several.fault.twice", "name", s.shown_name(twice))
+    if title_kind(twice) == "calendar" { return fault }
+    let t = s.clone()
+    let had = t.told_things()
+    if t.propose(m, "", words) != "" || t.draft_asks() { return fault }
+    t.keep_draft()
+    t.flush()
+    t.sync()
+    let heads: Vec<str> = []
+    for name in t.told_things() { if !had.contains(name) { if file_at(t.store.files, "state/$name") is .Some(f) { heads = plan_heads(f.text) } } }
+    if heads.len() == 0 { return fault }
+    if s.list_names().contains(twice) { return if s.list_add(twice, heads) { "" } else { s.word("several.fault.nothing") } }
+    for h in heads {
+        let wrong = s.plan_put(twice, h)
+        if wrong != "" { return wrong }
+    }
+    ""
+}
+
+/// What the entries of a thing say, each by its own words and without its day or its tick.
+fn plan_heads(state: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if state.len() > 65536 { return out }
+    let got = try w_json(state, 60000)
+    let .Ok(v) = got else { return out }
+    let .Rec(ps) = v else { return out }
+    for p in ps {
+        let .List(xs) = p.value else { continue }
+        for x in xs {
+            let .Rec(fs) = x else { continue }
+            let head = ""
+            for f in fs { if head == "" && (f.name == "what" || f.name == "name" || f.name == "text") { head = guest_words(w_show(f.value), 240) } }
+            if head != "" && out.len() < 30 { out.push(move head) }
+        }
+    }
+    out
 }
 
 /// Tries one line on the copy. Says what is wrong with it, or "". `outs` gets what it prepared for another app.
@@ -398,8 +484,16 @@ fn Desk.plan_try(mut s: Desk, step: PlanStep, words: str, outside: bool, mut out
                 outward = true
                 if !s.outside_hears(deed) { return s.word("several.fault.nothing") }
             } else {
-                aim = s.plan_aim(deed)
-                s.submit(deed)
+                // "notes: return the slip by 8 January" writes onto the notes, as "calendar: …" writes into the calendar.
+                let cut = deed.find(": ") ?? deed.len()
+                let onto = if cut > 0 && cut <= 40 && cut < deed.len() { s.told_thing(deed[0..cut]) } else { "" }
+                if onto != "" && title_kind(onto) != "calendar" {
+                    aim = move onto
+                    fault = s.plan_put(aim, deed[cut + 2..deed.len()].clone())
+                } else {
+                    aim = s.plan_aim(deed)
+                    s.submit(deed)
+                }
             }
         }
         .Make { wish } => fault = s.plan_make(wish, words)
@@ -427,6 +521,11 @@ fn Desk.plan_try(mut s: Desk, step: PlanStep, words: str, outside: bool, mut out
     s.flush()
     s.sync()
     if s.outward != "" || s.glass.making is .Some(_) { return s.word("several.fault.alone") }
+    // A reminder by the name of one that is there may be meant instead of it. Only the model can say, and is asked once.
+    if step is .Make { .. } {
+        let same = s.plan_same(before)
+        if same != "" && s.glass.several.round == 0 { return "A reminder called $same is there already. When the new one is instead of it, write TAKE $same | $same before this line. When it is one more, write this line again." }
+    }
     let said = plan_said(s.glass.answer)
     for b in s.glass.next_up.all { if b.does is .Out {
         // A message that a stranger's text asked for is not even prepared.
@@ -488,6 +587,7 @@ fn Desk.plan_clashes(d: Desk) -> Vec<(str, str)> {
 fn Desk.several_run(mut d: Desk, words: str, steps: Vec<PlanStep>) {
     let outside = d.glass.several.outside
     let s = d.shadow()
+    s.glass.several.round = d.glass.several.round
     let says: Vec<str> = []
     let faults: Vec<(str, str)> = []
     let outs: Vec<NextUp> = []

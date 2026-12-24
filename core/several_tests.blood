@@ -50,6 +50,12 @@ test "several: the lines of a model are read, with the marks small models put ar
     assert plan_wrote(p[2]) == "TAKE Shopping | eggs"
     assert plan_wrote(p[3]) == "REMEMBER Omar is allergic to nuts"
     assert plan_wrote(p[4]) == "SAY Done so far and a second line"
+    // Two lines written as one, a colon for the stroke, and a day of the week that would move the date.
+    let q = read_plan("MAKE remind me to bring the cake on 26 December at 9:00 | PUT Shopping: flour, sugar\nDO calendar: museum trip on Tuesday 12 January at 10:00\nMAKE a calendar event for the school trip on Friday the 12th of January")
+    assert q.len() == 4
+    assert plan_wrote(q[1]) == "PUT Shopping | flour, sugar"
+    assert plan_wrote(q[2]) == "DO calendar: museum trip on 12 January at 10:00"
+    assert plan_wrote(q[3]) == "DO calendar: the school trip on the 12th of January"
     assert plan_wrote(p[5]) == "ASK Which one? | the dentist | piano | football"
     // Words that only look like a form are none, and a program is no line.
     assert read_plan("DOnt worry\nput it there\n{\"tool\": \"delete\"}").len() == 0
@@ -404,26 +410,48 @@ test "several: a clash the person just made is told once, with a press to end su
     for b in e.glass.next_up.all { assert !b.line.contains("move one of them") }
 }
 
-test "several: a model that would make second notes or a second list of that name is sent to the one that is there" {
+test "several: second notes or a second list of that name are written onto the one that is there" {
     let d = several_desk()
     let before = d.told_things().len()
     d.submit("we are out of bread and tom needs new football socks, and write down that the boiler needs a valve")
     let _ = std.mem.replace(mut d.outbox, "")
-    d.reply("MAKE a shopping list with bread and football socks\nMAKE a note saying the boiler needs a valve")
-    let again = std.mem.replace(mut d.outbox, "")
-    assert again.contains("=> Shopping is there already. It is written onto that one.")
-    assert again.contains("=> Notes is there already. It is written onto that one.")
-    d.reply("PUT Shopping | bread, football socks\nPUT Notes | the boiler needs a valve")
+    d.reply("MAKE a shopping list with bread and football socks | MAKE a note saying the boiler needs a valve")
+    assert d.outbox == ""
     assert d.glass.several.wait is .Some(_)
+    assert several_answer(d).contains("Shopping: + Bread")
     d.submit("yes")
     assert d.told_things().len() == before
-    assert several_file(d, "state/shopping").contains("football socks")
-    assert several_file(d, "state/notes").contains("boiler")
-    // And one line that would make the second one is not left to the maker either.
+    assert several_file(d, "state/shopping").contains("ootball socks")
+    assert several_file(d, "state/notes").contains("boiler needs a valve")
+    // One line that would make the second one is not left to the maker either.
     let e = several_desk()
     e.submit("we are out of bread and tom needs new football socks")
     let _ = std.mem.replace(mut e.outbox, "")
     e.reply("MAKE a shopping list with bread and football socks")
     assert e.glass.draft is .None
-    assert e.outbox.contains("Shopping is there already")
+    assert e.glass.several.wait is .Some(_)
+    e.submit("no")
+    assert e.told_things().len() == before
+}
+
+test "several: a reminder by the name of one that is there is asked about once, and may be one more" {
+    let d = several_desk()
+    d.cal_say("remind me to water the plants tomorrow at 17:00")
+    let _ = std.mem.replace(mut d.outbox, "")
+    let before = d.told_things().len()
+    assert before == 4
+    d.submit("remind me to water the plants on friday at ten, not tomorrow")
+    let _ = std.mem.replace(mut d.outbox, "")
+    d.reply("MAKE remind me to water the plants on 20 June at 10:00")
+    // Not made as it stands: the model reads that one of that name is there.
+    assert d.glass.draft is .None
+    let again = std.mem.replace(mut d.outbox, "")
+    assert again.contains("A reminder called Water the plants is there already")
+    // It may say that it is one more, by the same line. Then it is shown, and nothing is written yet.
+    d.reply("MAKE remind me to water the plants on 20 June at 10:00")
+    assert d.outbox == ""
+    assert d.glass.several.wait is .Some(_)
+    assert d.told_things().len() == before
+    d.submit("yes")
+    assert d.told_things().len() == before + 1
 }
