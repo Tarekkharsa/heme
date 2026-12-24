@@ -1,5 +1,62 @@
 # Third-party notices
 
+Heme itself is under the MIT License (`LICENSE`). This file says what in it, or in what is built from it, came from
+somewhere else, under which licence, and what that licence asks of whoever hands a copy on. The licence texts follow
+below, in `licenses/` and, for the Linux images, in `linux/NOTICE.md`.
+
+**Whoever hands out a built copy** (the page, the APK, the Windows program, the Apple app, an image, the hub's
+container) hands this file and `licenses/` out with it, beside the file or inside the archive. `about` in every
+copy names the works below and their licences.
+
+## In every copy of Heme
+
+Everything here is inside the kernel, so it is in the page, the APK, the Windows and Apple programs, the terminal
+programs, the UEFI image, the Linux images and the hub's page.
+
+| What | From | Licence | It asks |
+| --- | --- | --- | --- |
+| Letters: OpenMono Kinky and Condensed, as outlines in `core/look_data.blood` | github.com/anomalyco/openmono, built on Iosevka | SIL OFL 1.1 | its notice and licence with each copy; not sold alone; no reserved name on a changed font. Text: `licenses/OpenMono-OFL.txt` |
+| Letters: Anton, as outlines in `core/look_data.blood` | github.com/googlefonts/AntonFont | SIL OFL 1.1 | the same. Text: `licenses/Anton-OFL.txt` |
+| Letters: pictures and outlines from DejaVu Sans Mono (`core/font.blood`, `core/font_lines.blood`) | dejavu-fonts.github.io | Bitstream Vera licence, DejaVu changes public domain | its notice with each copy; a changed font may not be called "Bitstream" or "Vera". Text below |
+| Letters: outlines from Noto Sans Mono, Hebrew, Arabic, Thai, Noto Emoji (`core/font_lines.blood`), and Noto Sans CJK in `fonts/*.pack` | github.com/notofonts, github.com/googlefonts | SIL OFL 1.1, Reserved Font Name "Source" for CJK | as for OpenMono. Text below |
+| Unicode data: `core/font_tables.blood`, cases in `core/writing_tests.blood` | unicode.org, UCD | Unicode License v3 | its notice with the copies or in their documentation. Text below |
+| Parts of Blood's standard library, compiled in | github.com/anomalyco/blood | MIT, (c) 2026 Anomaly | its notice with copies. The MIT text is the same as `LICENSE` with that name |
+| The look: near-black ground, one red, stamps, underlined names | the Blood website, whose source is in `site/` of the Blood repository | MIT, (c) 2026 Anomaly | nothing is copied from it but the manner: no code, no pictures, no logo. Heme's drop and cell are drawn in Heme's own code |
+| Rules for prayer times, the calendar, units | public formulas | not protected | — |
+
+## Only in some copies
+
+| Copy | What else is inside | Licence |
+| --- | --- | --- |
+| Linux images (`heme-linux-pc.img`, `heme-linux-arm64.img`) | Linux, firmware, BusyBox, musl, curl, OpenSSL, Limine and more, as Alpine built them | each its own, listed with source offer in `linux/NOTICE.md`, which goes into the image. The GPL parts ask for their source to go with the image, or a written offer |
+| Terminal programs, UEFI image, Windows, Android, Apple | nothing else: no C library is linked in. Windows, Android and Apple programs call the system's own libraries | — |
+| Linux desktop session (`tools/build-session.sh`) | links wlroots, Wayland, xkbcommon, pixman, libdrm, xcb from the system | MIT and alike; they stay on the system and are not handed out with Heme |
+| The hub (`out/heme-hub`) and its container (`hub-cloud/own`) | the GNU C Library of the build image, linked in statically by `tools/build-hub.sh` | LGPL-2.1-or-later. It asks that whoever hands out the hub also offers glibc's source and lets the receiver link the hub again with another glibc: Heme's source and `tools/build-hub.sh` do that, glibc's source is Ubuntu's `glibc` package of the build image. Linking with musl instead would end this |
+| The hub on Cloudflare (`hub-cloud/`) | the worker is Heme's; `wrangler` is a tool to put it there, not shipped | wrangler: MIT OR Apache-2.0 |
+
+## Fetched on a person's behalf, never handed out by Heme
+
+`heme-companion setup` downloads these only when the person says yes, from their own makers, and checks each file
+against a SHA-256 kept in `companion/lib/setup.js` (Kokoro's libraries: against `companion/kokoro/package-lock.json`).
+
+| What | From | Licence |
+| --- | --- | --- |
+| Hex, speech to text, and the speech model it fetches itself | github.com/anomalyco/hex | Hex: MIT. Its model: see Hex |
+| llama.cpp, the engine of the small AI | github.com/ggml-org/llama.cpp | MIT |
+| Gemma 4 E2B or E4B, the small AI | huggingface.co/google | Apache-2.0 |
+| Kokoro-82M, the voice | huggingface.co/onnx-community | Apache-2.0 |
+| kokoro-js, Transformers.js, ONNX Runtime and their libraries | npmjs.org | Apache-2.0, MIT and others; the `phonemizer` library inside contains eSpeak NG, which is GPL-3.0-or-later. Fine for a person's own use; whoever hands out a bundle of it must follow the GPL |
+| Claude, through the person's own Claude Code | Anthropic | the person's own terms with Anthropic. Heme ships nothing of it |
+
+## Only for building and testing
+
+The build image (`Dockerfile`, Ubuntu with Clang, QEMU, wabt; Blood, pinned by SHA-256), the image for the Linux
+images (`linux/Dockerfile`, Alpine, pinned by digest), the Windows headers of MinGW-w64, the Android SDK, Xcode,
+Python for Windows in `tools/windows_test.Dockerfile`, and Node. They make Heme but are not part of what is handed out,
+except the Alpine packages listed in `linux/NOTICE.md`.
+
+## Licence texts
+
 - `core/font.blood` holds glyph pictures, and `core/font_lines.blood` outlines, made from DejaVu Sans Mono. Its licence:
 
     Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
