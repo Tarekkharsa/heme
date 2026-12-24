@@ -1,0 +1,167 @@
+/// Motion that explains. A thing that is made comes up out of the ground, one that arrives from another device
+/// comes down from the top, where the devices are; one that is moved comes from where it was, one that is taken
+/// away sinks, and one that is kept is stamped once. It is short and calm, a sixth of a second, and there is
+/// none of it for somebody who asked for less motion or whose battery is low.
+///
+/// Nothing here has a clock or chance of its own. What happened is read off the things on the glass, between one
+/// picture and the next, so the same events move the same way on every device, and when the last step is drawn
+/// the picture is the one that would have been drawn at once. Only a screen with pixels moves; cells never do.
+namespace heme
+
+@derive(Copy, Eq)
+pub enum CueKind { Made, Arrived, Moved, Gone, Kept }
+
+/// What happened to the thing at `r`, in cells of the screen. `clip` is the part of the screen it lives in.
+/// `dx` and `dy` say in cells where a moved one came from.
+@derive(Copy, Eq)
+pub struct Cue { kind: CueKind, r: Rect, clip: Rect, dx: i64, dy: i64 }
+
+/// A cue on its way, in pixels: `left` steps are still to draw.
+@derive(Copy)
+struct Motion { kind: CueKind, b: Box4, dx: i64, dy: i64, left: i64 }
+
+/// A thing as the last picture had it: where it stands on the glass, and where that is on the screen.
+pub struct Shown { name: str, r: Rect, at: Rect, draft: bool }
+
+const MOTION_STEPS: i64 = 10
+/// After this long without a key or a finger, what changes was not done here.
+const MOTION_NEAR: u64 = 1500
+
+/// Whether changes may come up softly just now. What changes by itself, such as the hand of a clock, is drawn
+/// at once: a step for each second would wake a sleeping computer four times as often for nothing.
+pub fn Desk.soft_now(d: Desk) -> bool {
+    !d.settle.comfort.calm && !d.saves() && (d.now < d.used_at + MOTION_NEAR || d.look.cues.len() > 0 || d.look.moves.len() > 0)
+}
+
+/// Notes what stands on the glass now, and what that says about the picture before. Called once for each picture.
+pub fn Desk.note_things(mut d: Desk) {
+    let a = d.glass_area()
+    let off = if d.round { d.face_box() } else { Rect { x: 0, y: 0, w: 0, h: 0 } }
+    let clip = Rect { x: a.x + off.x, y: a.y + off.y, w: a.w, h: a.h }
+    let now: Vec<Shown> = []
+    if d.tiny() {
+        // A watch shows one thing, and it fills the screen.
+        if d.glass.focus != "" { now.push(Shown { name: d.glass.focus.clone(), r: a, at: clip, draft: d.is_draft(d.glass.focus) }) }
+    } else {
+        let scroll = d.glass.scroll
+        for s in d.glass_places() {
+            if s.r.y + s.r.h <= scroll || s.r.y >= scroll + a.h { continue }
+            now.push(Shown { name: s.name.clone(), r: s.r, at: rect_both(Rect { x: s.r.x + off.x, y: a.y + off.y + less(s.r.y, scroll), w: s.r.w, h: less(s.r.h, less(scroll, s.r.y)) }, clip), draft: false })
+        }
+        if d.glass.draft is .Some(m) {
+            let r = d.draft_shape().r
+            now.push(Shown { name: m.live.name.clone(), r, at: rect_both(Rect { x: r.x + off.x, y: r.y + a.y + off.y, ..r }, clip), draft: true })
+        }
+    }
+    // Only the glass itself moves: behind a tool or a list nothing is seen, and the first picture has no before.
+    let quiet = !d.look.known || d.space != 0 || d.over != .None || d.settle.comfort.calm || d.saves()
+    if !quiet {
+        let away = d.now >= d.used_at + MOTION_NEAR
+        for n in now {
+            let was: Option<Shown> = .None
+            for o in d.look.things { if o.name == n.name { was = .Some(Shown { name: o.name.clone(), ..o }) } }
+            if was is .Some(o) {
+                if o.draft && !n.draft { d.look.cue(Cue { kind: .Kept, r: n.at, clip, dx: 0, dy: 0 }) }
+                else if !o.draft && !n.draft && o.r != n.r && o.r.w == n.r.w && o.r.h == n.r.h { d.look.cue(Cue { kind: .Moved, r: n.at, clip, dx: o.r.x.to_i64() - n.r.x.to_i64(), dy: o.r.y.to_i64() - n.r.y.to_i64() }) }
+            } else { d.look.cue(Cue { kind: if away { .Arrived } else { .Made }, r: n.at, clip, dx: 0, dy: 0 }) }
+        }
+        for o in d.look.things { if !now.any({ n => n.name == o.name }) { d.look.cue(Cue { kind: .Gone, r: o.at, clip, dx: 0, dy: 0 }) } }
+    }
+    d.look.things = move now
+    d.look.known = true
+}
+
+/// A body that never asks for pixels never takes them, so there are never many.
+fn Look.cue(mut l: Look, c: Cue) {
+    if c.r.w == 0 || c.r.h == 0 { return }
+    if l.cues.len() >= 12 { l.cues.clear() }
+    l.cues.push(c)
+}
+
+/// Turns what happened into what moves, for a picture whose cells are `cw` pixels wide.
+fn Look.begin_moves(mut l: Look, soft: bool, cw: i64, whole: Box4) {
+    if !soft {
+        // Whatever was on its way is finished in this one picture.
+        for m in l.moves { l.fades.push((m.b, 1)) }
+        l.moves = []
+        l.cues = []
+        return
+    }
+    for c in l.cues {
+        let clip = Box4 { x0: c.clip.x.to_i64() * cw, y0: c.clip.y.to_i64() * 2 * cw, x1: (c.clip.x + c.clip.w).to_i64() * cw, y1: (c.clip.y + c.clip.h).to_i64() * 2 * cw }
+        // What it is drawn with reaches half a cell past its cells.
+        let b = box_both(box_both(Box4 { x0: c.r.x.to_i64() * cw - cw / 2, y0: c.r.y.to_i64() * 2 * cw, x1: (c.r.x + c.r.w).to_i64() * cw + cw / 2, y1: (c.r.y + c.r.h).to_i64() * 2 * cw }, clip), whole)
+        if b.none() { continue }
+        // One thing moves one way: what was said last about a place counts.
+        l.moves.retain { m => box_both(m.b, b).none() }
+        let far = 4 * cw
+        l.moves.push(Motion { kind: c.kind, b, dx: std.num.clamp(c.dx * cw, 0 - far, far), dy: std.num.clamp(c.dy * 2 * cw, 0 - far, far), left: MOTION_STEPS })
+    }
+    l.cues = []
+}
+
+/// Draws the next step of everything that moves, over what `paint` has put there. Answers the first and the
+/// row after the last pixel row it touched, or (the height, 0).
+fn Look.step_moves(mut l: Look, t: Theme, mut px: [u32], stride: u64, mode: u32) -> (u64, u64) {
+    let first = l.h
+    let last: u64 = 0
+    let w = l.w.to_i64()
+    let cw = l.cell.to_i64()
+    let on: Vec<Motion> = []
+    for m in l.moves {
+        // How far it still is from its place: fast at first, then slower.
+        let rem = m.left - 1
+        let part = rem * rem * 256 / (MOTION_STEPS * MOTION_STEPS)
+        let b = m.b
+        match m.kind {
+            .Made | .Arrived | .Moved => {
+                let ox = if m.kind == .Moved { m.dx * part / 256 } else { 0 }
+                let oy = if m.kind == .Moved { m.dy * part / 256 } else if m.kind == .Made { cw * 3 / 2 * part / 256 } else { 0 - 4 * cw * part / 256 }
+                // What is made or arrives also comes out of the ground.
+                let a = if m.kind == .Moved { 256 } else { (256 - rem * 256 / MOTION_STEPS).to_u32() }
+                for y in b.y0..b.y1 {
+                    let sy = y - oy
+                    for x in b.x0..b.x1 {
+                        let sx = x - ox
+                        let c = if sy >= b.y0 && sy < b.y1 && sx >= b.x0 && sx < b.x1 { l.want[(sy * w + sx).to_u64()] } else { t.bg }
+                        px[y.to_u64() * stride + x.to_u64()] = encode(if a >= 256 { c } else { tint(t.bg, c, a) }, mode)
+                    }
+                }
+            }
+            .Gone => {
+                // What is there sinks a little with each step, and what belongs there comes through it.
+                let down = std.num.max(cw / 4, 1)
+                let a = (256 / (rem + 1)).to_u32()
+                for k in 0..b.y1 - b.y0 {
+                    let y = b.y1 - 1 - k
+                    for x in b.x0..b.x1 {
+                        let c = l.want[(y * w + x).to_u64()]
+                        let j = y.to_u64() * stride + x.to_u64()
+                        if a < 256 && y - down >= b.y0 {
+                            let from_ = px[(y - down).to_u64() * stride + x.to_u64()]
+                            c = tint(if mode == 0 { from_ & 0xFFFFFF } else { swap_red(from_) }, c, a)
+                        }
+                        px[j] = encode(c, mode)
+                    }
+                }
+            }
+            .Kept => {
+                // A stamp around it, in the loud colour, that dries away.
+                let thick = std.num.max(cw / 5, 2)
+                let a = (rem * 256 / MOTION_STEPS).to_u32()
+                for y in b.y0..b.y1 {
+                    let edge = y < b.y0 + thick || y >= b.y1 - thick
+                    for x in b.x0..b.x1 {
+                        if !edge && x >= b.x0 + thick && x < b.x1 - thick { continue }
+                        px[y.to_u64() * stride + x.to_u64()] = encode(tint(l.want[(y * w + x).to_u64()], t.hot, a), mode)
+                    }
+                }
+            }
+        }
+        first = smaller(first, b.y0.to_u64())
+        last = larger(last, b.y1.to_u64())
+        if rem > 0 { on.push(Motion { left: rem, ..m }) }
+    }
+    l.moves = move on
+    (first, last)
+}

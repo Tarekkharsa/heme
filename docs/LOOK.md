@@ -3,7 +3,7 @@
 Heme draws cells: a letter, its colour and the colour behind it. A terminal, a screen reader and the tests see
 exactly those. A body with pixels gets a better picture of the same thing from `core/look.blood`, in the manner of
 the [Blood website](https://blood-lang.org): near-black ground, one red, stamps, names in capitals with a line drawn
-under them by hand, and solid things made of dots.
+under them by hand, and solid things made of dots. The ground is plain: what stands on it is the picture.
 
 ## Cells and art
 
@@ -14,7 +14,7 @@ While something draws its cells, it may add **art**: what a screen with pixels s
 | `Card` | a panel with a thin edge | a frame of line signs |
 | `Cover` | what is written over older art | nothing |
 | `Field` `Key` | a box under the prompt, or under a word that can be pressed | nothing |
-| `Stamp` | words on a button | the words on a colour |
+| `Stamp` | words on a button: the loud one a stamp in ink, the others keys with round corners and a lit upper edge. Words the button face can't write, such as Arabic or an arrow, stay in their cells and stand in the middle of the key all the same | the words on a colour |
 | `Head` | the name of a panel, underlined in red when it is in use | the name |
 | `Big` | large figures in one heavy face | figures of half blocks |
 | `Bar` `Curve` `Bars` | how much, a line through numbers, and numbers side by side | half blocks, and eighths |
@@ -35,11 +35,48 @@ cover over what was there.
 ## Drawing
 
 `heme_paint` calls `Look.paint`. It keeps its own canvas and the last cells and art, finds the places that changed
-(at most 12), and draws those again from the ground up. New things come up in 4 steps, which is off when somebody
-wants less motion or the battery is low; the kernel asks for these steps itself (`Desk.rest`). Drawing only what changed has to
-give the same picture as drawing everything, and `core/look_tests.blood` checks it.
+(at most 12), and draws those again from the ground up. What a person just did comes up in 4 steps; the kernel asks for
+these steps itself (`Desk.rest`). Drawing only what changed has to give the same picture as drawing everything, and
+`core/look_tests.blood` checks it.
 
-The rough edges and the dust are worked out from where they are (`grain`), so they never flicker.
+The rough edges of a stamp are worked out from where they are (`grain`), so they never flicker.
+
+## Motion that explains
+
+A screen with pixels shows what happened to a thing (`core/motion.blood`):
+
+| What happened | What is seen |
+| --- | --- |
+| it was made, or put on the screen | it comes up out of the ground |
+| it arrived from another device | it comes down from the top, where the devices are |
+| it was moved, or others made room | it comes from where it was |
+| it was taken away, dropped or undone | it sinks, and what belongs there comes through |
+| it was kept | a stamp around it, once, that dries away |
+
+Ten steps, about a sixth of a second. There is none of it for somebody who said "less motion" or whose battery is low:
+then every picture is drawn at once. The kernel reads what happened off the things on the screen, between one picture
+and the next, so there is no clock and no chance in it: the same events move the same way on every device, and the last
+step is exactly the picture that would have been drawn at once (`core/motion_tests.blood`). A body adds only what is
+truly its own, such as a tick in the hand.
+
+What changes by itself, such as the hand of a clock or a new minute, is drawn at once and never in steps. Nothing moves
+while nothing happens, so nothing wakes a sleeping computer for it.
+
+## Words that can be read
+
+Every letter stands at least 4.5 to 1 against what is behind it, in every look, with strong colours and without, on
+every kind of device. That is not left to each place that draws: when a screen is finished it is gone over once
+(`core/legible.blood`), and a colour that is too close is moved towards the ink of the look, no further than it has to
+be. Lines, blocks and the dots of pictures keep their shade, which is their meaning. A terminal gets the same cells, so
+it can be read as well. `core/look_contrast_tests.blood` draws real screens in all looks and measures them.
+
+## Looking at it
+
+Tests of text can't see pixels. `node tools/look_shots.mjs after` draws the same scenes (empty, six things, a question,
+typing, a call, Arabic, light, large letters) on a phone, an old small phone, two watches, a tablet, a laptop, a monitor
+and a television, at the cells and pixels each really has, into `out/shots/look/`; with pictures of an earlier kernel in
+`before/` it puts both side by side. `node tools/look_shots.mjs readme` makes the pictures of the README.
+`node tools/look_cost.mjs` says how long a frame takes and how often an idle minute wakes a body and makes it draw.
 
 The cell on an empty glass turns for 12 seconds after somebody was there. Then it stands still and costs nothing.
 
@@ -103,7 +140,13 @@ One kernel, but not one layout made smaller:
 - **Computer:** on an empty screen the prompt stands in the middle. Later it is a wide canvas, with the prompt at the foot.
 - **Terminal:** the same cells, with frames.
 
-What nobody uses just now stands open on the ground, without a box. An edge shows what is in use.
+What nobody uses just now stands open on the ground, without a box. An edge shows what is in use. On a page that is
+full a new thing lies on an older one, and then it keeps its box, so that the two can be told apart.
+
+What is not good yet: a television is drawn as a small computer and not as a room with one large thing; a tablet has
+the computer's page, whose buttons are one row high, which is small for a finger; a full page of a computer leaves its
+top fifth empty and lets things lie on each other instead; all text has one width of letter, which is plain to read and
+looks like a typewriter.
 
 A wish **forms while it is typed** (`Desk.form`): what this device can make by itself is shown at once, before Enter. It has no
 rights, is not in the ledger, and can't be pressed. The dim rest of the line is what Tab would add, and the last row says what

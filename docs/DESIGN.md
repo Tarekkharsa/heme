@@ -411,6 +411,7 @@ clock it has: a widget that shows seconds, a source that is due, a notice that e
 sleeps beside one that never does, with the same keys, and their screens must be the same. A body that ignores all this still works.
 
 - **Widgets**: only what shows seconds is drawn each second. `clock("HH:MM")` and `today.day` wait for the minute.
+- **Pictures**: what changes by itself is drawn in one picture. Only what a person or another device did moves, for a sixth of a second (`docs/LOOK.md`).
 - **The circle**: a device says hello every 3 seconds while anybody uses any of them, and every 12 seconds while nobody does. The last word of
   a hello says whether its device is used, and its battery. When one starts being used the others answer at once, so that keys and questions
   carry a young clock: the limits against delayed ones are as strict as before.

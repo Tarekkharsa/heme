@@ -1,0 +1,82 @@
+/// Words have to be read: every letter Heme draws stands at least 4.5 to 1 against what is behind it, in every
+/// look, on a phone, a watch and a computer. A terminal shows these cells as they are.
+namespace heme
+
+fn is_letter_cell(ch: u32) -> bool {
+    let c = cell_char(ch)
+    c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 0xC0 && c <= 0x24F || c >= 0x620 && c <= 0x6FF || c >= 0xFB50 && c <= 0xFEFC
+}
+
+/// The pairs of a screen that are too close, each once, as "letters on ground".
+fn contrast_faults(d: Desk, mut out: Vec<str>) {
+    let g = if d.round { d.face.clone() } else { d.grid.clone() }
+    for c in g.cells {
+        if !is_letter_cell(c.ch) || c.fg == c.bg { continue }
+        let n = contrast_of(c.fg, c.bg)
+        if n < 450 {
+            let s = "${c.fg} on ${c.bg} is $n"
+            if !out.contains(s) { out.push(s) }
+        }
+    }
+    for a in g.art {
+        if !(a.kind is .Stamp | .Title | .Big) || a.fg == a.bg { continue }
+        let n = contrast_of(a.fg, a.bg)
+        if n < 450 {
+            let s = "art ${a.fg} on ${a.bg} is $n"
+            if !out.contains(s) { out.push(s) }
+        }
+    }
+}
+
+fn contrast_desk(w: u64, h: u64, body: str, look_: u64, strong: bool) -> Desk {
+    let d = Desk.new(w, h, 1_790_000_000_000, body)
+    let _ = d.load([], false)
+    d.store.write(d.time(), "you", THEME_FILE, theme_name(look_))
+    if strong { d.store.write(d.time(), "you", "system/contrast", "high") }
+    d.settle.comfort = read_comfort(d.store.files)
+    let _ = d.tick(1000)
+    d
+}
+
+test "contrast: black on white is 21 to 1" {
+    assert contrast_of(0, 0xffffff) == 2100
+    assert contrast_of(0x777777, 0xffffff) < 450 && contrast_of(0x767676, 0xffffff) >= 450
+}
+
+test "contrast: every letter on every screen can be read in every look" {
+    let bad: Vec<str> = []
+    for look_ in 0..THEMES {
+        for strong in [false, true] {
+            for (w, h, body) in [(39u64, 42u64, "browser"), (120, 40, "pc"), (22, 11, "wear"), (96, 27, "android")] {
+                let d = contrast_desk(w, h, body, look_, strong)
+                if w < 76 { d.touched = true }
+                let now: u64 = 1000
+                let seen: Vec<str> = []
+                contrast_faults(d, mut seen)
+                for wish in ["a timer for 10 minutes", "shopping list with milk and bread", "a clock", "count my coffees", "help", "more things", "larger text", "what can you do"] {
+                    d.submit(wish)
+                    for _ in 0..4 {
+                        now += 400
+                        let _ = d.tick(now)
+                    }
+                    contrast_faults(d, mut seen)
+                    d.key(121, 0)
+                    for _ in 0..4 {
+                        now += 400
+                        let _ = d.tick(now)
+                    }
+                    contrast_faults(d, mut seen)
+                }
+                d.key(0x10022, 0)
+                let _ = d.tick(now + 400)
+                contrast_faults(d, mut seen)
+                for s in seen {
+                    let line = "${theme_name(look_)}${if strong { " strong" } else { "" }}: $s"
+                    if !bad.contains(line) { bad.push(line) }
+                }
+            }
+        }
+    }
+    for s in bad { let _ = dbg("$s") }
+    assert bad.len() == 0
+}

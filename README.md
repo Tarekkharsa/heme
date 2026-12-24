@@ -7,13 +7,17 @@ devices act as one.
 **This is an early version.** Nobody independent has checked how safe it is, and most of it has only run in virtual
 machines, emulators and headless browsers. Keep nothing important in it. [What is tested](#what-is-tested-and-what-isnt) says exactly what.
 
-![Four pictures of a phone: an empty start, a timer that forms while its wish is typed, the timer before it is kept, and a reminder at 8:00](docs/img/phone.png)
+![Four pictures of a phone: an empty start, a timer that forms while its wish is typed, the timer before it is kept, and the weather above a shopping list](docs/img/phone.png)
 
 *A phone. The timer forms while you type, you see what it may touch, and you keep it. Below stands what fits next.*
 
 ![A computer with the weather, a timer, a clock and a shopping list](docs/img/computer.png)
 
 *A computer. Everything on it was asked for in a sentence.*
+
+![Four pictures of a watch: the cell and hold to talk, a timer with keep and drop, the kept timer with three large keys, and a call](docs/img/watch.png)
+
+*A watch. One thing at a glance, a few large keys, and a button to talk.*
 
 ## Ideas
 
