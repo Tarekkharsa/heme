@@ -61,7 +61,8 @@ export async function outcome(base, sentence, more = {}) {
   const changed = Object.keys(now).filter(k => now[k] !== before[k])
   const fresh = changed.filter(k => k.startsWith('widgets/') && !before[k])
   const has = key => said_is(key, words)
-  if (has('plain.undone')) { label = 'undo'; how = 'act' }
+  // Undo says what it took back since the study began: "Calendar is gone again."
+  if (has('plain.undone') || ['made', 'removed', 'added', 'took', 'took.day', 'changed', 'touched'].some(k => said_is(`undo.${k}`, words, true))) { label = 'undo'; how = 'act' }
   else if (has('print.alone') || has('print.there')) { how = 'not' }
   else if (fresh.length) {
     const at = after.lastIndexOf(fresh[0]), m = /widget (\w+)/.exec(after.slice(at))
