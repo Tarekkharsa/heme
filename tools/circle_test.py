@@ -122,7 +122,7 @@ node = os.path.dirname(subprocess.run(["node", "-p", "process.execPath"], captur
 one = Term(exe=f"{ROOT}/heme", env={"HOME": f"{d}/home", "HEME_PORT": str(port), "PATH": f"{node}:{os.environ['PATH']}"}, cols=100, rows=30, keep=("DISPLAY", "WAYLAND_DISPLAY"))
 check("./heme asks once which AI it should have", one.until(lambda: b"Which one?" in one.raw, 10), one); one.send("\r")
 check("./heme starts", one.shows("What do you want", t=10), one)
-line(one, "clock"); one.shows("y keep"); one.send("y"); check("after the first thing kept it asks its first question", one.shows("Which language", t=8), one)
+line(one, "clock"); check("after the first thing kept it asks its first question", one.shows("Which language", t=8), one)
 one.send("\t"); one.send("1"); one.shows("another device"); one.send("\t"); one.send("2"); check("and one answer later there is a circle to scan", one.shows("▀" * 30, t=8) and "on another device" in one.text(), one)
 one.p.terminate(); one.wait(5); time.sleep(0.3)
 with socket.socket() as s: check("its hub ends with it, and the terminal is as before", s.connect_ex(("127.0.0.1", port)) != 0 and one.restored(), one)
