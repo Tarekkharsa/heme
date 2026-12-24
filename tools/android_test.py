@@ -435,6 +435,8 @@ esac
         ready(); say("[BLANK_AUDIO]"); check("a yes the next time", tap_text("while using the app") and waits(granted)); check("and it listens at once", waits(lambda: "mic open" in log()), log()); time.sleep(1); tap("tap when done"); check("until a tap says it is done", waits(lambda: "mic closed" in log(), 2), log()); check("noise is not a wish", shows("heard nothing"), words())
         ready(); adb("logcat", "-b", "main", "-c")
 
+        # It was open when Android asked, and Android brings it back after that.
+        if keyboard(): key("KEYCODE_BACK"); waits(lambda: not keyboard()); time.sleep(1)
         at = spot(TALK); put("words", "Open Firefox on my computer."); finger("DOWN", at); check("a held finger opens the microphone", waits(lambda: "mic open" in log()), log()); pc.pump(2); shot("circle-listening")
         check("and it stays open", "mic closed" not in log()); finger("UP", at); check("letting go closes it", waits(lambda: "mic closed" in log(), 2), log()); check("no keyboard for that", not keyboard())
         check("a sentence said to the phone opens a program on the computer", waits(lambda: '"open_app"' in read("done"), 15), words() + pc.text()); check("the computer got the sound", os.path.exists(f"{work}/sound.wav") and os.path.getsize(f"{work}/sound.wav") > 30000)

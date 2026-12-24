@@ -419,7 +419,9 @@ def glass():
         s.type("open letter writer\n"); g = s.guests(1, 20); check("a program asked for at the prompt starts, and its window has the keys", g and s.until(lambda: front(1)), (g, s.said()))
         time.sleep(1); s.type("Dear Ada"); check("typing reaches it", s.until(lambda: read(entry) == "Dear Ada"), lambda: read(entry))
         both = s.shot("glass-side-by-side"); _, x, y, _, _ = s.list()[1]
-        check("it lies beside the widget, not on it", near(both.getpixel((x * 10, y * 20)), (246, 245, 244), 12) and not differ(empty, both, (20, 120, 400, 200)), (x, y))
+        # The clock was as large as the screen: it makes room, and is whole on the other side.
+        clock = both.crop((0, 60, x * 10 - 30, 760)).point(lambda v: 255 if v > 200 else 0).getbbox()
+        check("it lies beside the widget, not on it", near(both.getpixel((x * 10, y * 20)), (246, 245, 244), 12) and differ(empty, both) and clock and clock[2] - clock[0] > 300, (x, y, clock))
         s.key("super", "esc"); check("Super with Esc gives the keys to the prompt", s.until(keys_home), s.list); s.click(x * 10, y * 20); check("a tap on the window takes them back", s.until(lambda: front(1)), s.list)
         s.key("super", "esc"); s.until(keys_home); s.type(invitation() + "\n"); check("while Heme asks for a yes no window is seen and none has the keys", s.until(lambda: not shown(1)) and keys_home(), s.list); card = s.shot("glass-card")
         s.client("foot"); s.guests(2); time.sleep(0.6); after = s.shot("glass-card-2"); check("a new window can't get above the question", not differ(card, after, (505, 345, 1095, 555)) and not any(g[0] for g in s.list().values()) and keys_home(), (differ(card, after), s.list()))
