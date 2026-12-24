@@ -310,9 +310,10 @@ said to remember. All of that stands before the time and the wish and always in 
 **Text that others wrote** is a shared thing, a thing or file marked `foreign`, a widget that fetches, and a wish of several lines or
 more than 280 bytes, or with a sentence of somebody else between quotation marks. It is told only when the wish names it (a file
 by a word such as letter, mail or invoice: "the school trip" is not the letter from the school), in a block of its own after the person's things, and it marks the reply.
-A marked reply can add and change, and nothing else:
+A marked reply can add, and nothing else:
 
-- it takes nothing away, except entries of the thing those words stand in (who shares a list could have deleted them anyway);
+- it takes nothing away and changes no entry that is there, except in the thing those words stand in (who shares a list could
+  have done that anyway). "The dentist wrote that it moves to the 29th" is said by the person in their own words;
 - it prepares no call, message or page, remembers nothing, and an entry too long to read at a glance is a fault;
 - it is kept only at this device, the draft says that others wrote part of it, and the exchange is not kept as "said just before".
 
