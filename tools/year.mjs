@@ -210,7 +210,7 @@ export class World {
   sayOn(d, words, { keep = false } = {}) {
     d.wake()
     // A new wish starts at the prompt, as a tap on it does: not inside the widget pressed before.
-    d.k.call('heme_key', 27, 0); this.step(100, [d])
+    d.k.call('heme_key', 27, 0); this.step(100, [d]); this.said = words
     const t0 = performance.now(); d.type(words); const ms = performance.now() - t0
     this.timing.answer.push(ms / (words.length + 1))
     this.step(600, [d, ...this.all.filter(x => x.awake && x !== d)])
@@ -302,6 +302,8 @@ export function live({ seed = 1, days = 365, perDay = 30, module, oldModule, log
     }
     // In the evening the devices at home meet for a while.
     w.together(w.devices.filter(d => !d.away && d.k && d.online), 20_000)
+    // With YEAR_TRACE set: an item that should be on the list and is not, on the day it goes, with what was said about it.
+    if (process.env.YEAR_TRACE) { const t = w.devices.filter(d => d.k).map(d => [...(d.files() ?? new Map())]).flat().filter(([p]) => p.startsWith('state/shopping')).map(([, t]) => t.toLowerCase()).join('\n'); for (const i of [...w.expect.list]) if (!t.includes(`"${i}`)) { w.note(`${i} went: ${(w.acts ?? []).filter(a => a.includes(i)).slice(-6).join(' | ')}`); w.expect.list.delete(i) } }
     // With YEAR_COPIES set: each copy a device keeps beside a file, on the day it comes, to see why devices differ.
     if (process.env.YEAR_COPIES) for (const d of w.devices.filter(d => d.k)) for (const p of d.files()?.keys() ?? []) if (p.includes('.from-') && !(w.copies ??= new Set()).has(d.name + p)) { w.copies.add(d.name + p); w.note(`${d.name} keeps ${p}`) }
     if (measureEvery && (day % measureEvery === measureEvery - 1 || day === days - 1)) measure(w)
@@ -317,7 +319,11 @@ export function live({ seed = 1, days = 365, perDay = 30, module, oldModule, log
 /// Whether the device holds this on its list or in its calendar, as the person would see it there: what it kept.
 const holds = (d, prefix, what) => [...(d.files() ?? new Map())].some(([p, t]) => p.startsWith(prefix) && !p.includes('.from-') && t.toLowerCase().includes(`"${what.toLowerCase()}`))
 /// After a step of the person's, what the device kept of the thing named is what must stay kept.
-const kept = (w, d, set, prefix, what) => { if (holds(d, prefix, what)) set.add(what); else set.delete(what) }
+const kept = (w, d, set, prefix, what) => {
+  const has = holds(d, prefix, what)
+  if (process.env.YEAR_TRACE && set === w.expect.list) (w.acts ??= []).push(`day ${w.day} ${new Date(w.t).toISOString().slice(11, 16)} ${d.name}: ${w.said ?? ''} -> ${has ? 'on' : 'off'}`)
+  if (has) set.add(what); else set.delete(what)
+}
 
 function act(w, d, R) {
   const item = R.pick(ITEMS), list = 'shopping list', L = w.expect.list, C = w.expect.calendar

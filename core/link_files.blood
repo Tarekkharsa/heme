@@ -46,12 +46,14 @@ pub struct LinkFiles {
     edition: u64
     /// For a narrow link: texts that lost to a change made apart, for whoever can merge them.
     aside: Vec<LinkLost>
+    /// For each file, the version this device last took from the circle, in memory only: what its next merge may start from.
+    taken: Map<str, LinkDot>
 }
 
 fn LinkFiles.new() -> LinkFiles {
     LinkFiles {
         index: Map.new(), marks: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], clock: 0, live: 0, gone: 0, total: 0
-        seen: 0, seen_mark: NO_KEY, start: .Joined, news: [], wants: Map.new(), flights: [], moved_at: 0, edition: 0, aside: []
+        seen: 0, seen_mark: NO_KEY, start: .Joined, news: [], wants: Map.new(), flights: [], moved_at: 0, edition: 0, aside: [], taken: Map.new()
     }
 }
 
@@ -243,7 +245,9 @@ fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, 
                 if s.files[k].text.len() == m.size {
                     mine_text = .Some(s.files[k].text.clone())
                     mine_foreign = s.files[k].foreign
-                    base = link_base(s, path)
+                    // What both grew from is the version taken last, only when ours was changed since and theirs knows it. Else
+                    // (ours is a version taken as it was, or it is not known what theirs grew from) the merge only adds.
+                    if l.files.taken.get_view(path) is .Some(t) { if m.dot != t && link_covers(v.known, t) { base = link_base(s, path) } }
                 }
             }
         }
@@ -261,14 +265,16 @@ fn Link.settle(mut l: Link, mut s: Store, path: str, v: LinkVersion, text: str, 
     if !v.gone && !live && !l.files.fits(v.size) { return false }
     if live || !v.gone { l.spare(mut s, path, live, wall) }
     let at = link_seek(s.files, path)
+    let took = false
     if v.gone {
-        if at is .Some(_) && live { s.record(wall, who, .Merge, path, .None, "") }
+        if at is .Some(_) && live { s.record(wall, who, .Merge, path, .None, ""); took = true }
     }
     else {
         let equal = false
         if at is .Some(k) { equal = s.files[k].foreign == v.foreign && s.files[k].text == text }
-        if !equal { s.record(wall, who, .Merge, path, .Some(File { path: path.clone(), text: text.clone(), foreign: v.foreign }), "") }
+        if !equal { s.record(wall, who, .Merge, path, .Some(File { path: path.clone(), text: text.clone(), foreign: v.foreign }), ""); took = true }
     }
+    if took { l.files.taken.insert(path.clone(), v.dot) } else { let _ = l.files.taken.remove(path) }
     l.files.set(path, LinkVersion { known: move known, ..v.clone() })
     l.caught_up(s)
     // Two devices changed what a widget holds apart: what each added stays, as for a thing shared with another person. Written as
