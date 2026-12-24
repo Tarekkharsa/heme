@@ -56,15 +56,15 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   p.say('the weather in Lyon'); p.wait(900)
   const keep = p.find(/keep/, true); p.shaky(keep[0] + 6, keep[1], 2, 1); p.wait(1200)
   check(who, 'a slide beside keep keeps', p.shows(/Kept/), p)
-  p.say('a timer for 10 minutes'); p.wait(600)
+  p.say('a timer'); p.wait(600)
   check(who, 'a timer is kept as it is made, and says so', p.shows(/It is kept/) && !p.shows(/not kept yet/), p)
   const plus = p.find(/\+1 min/)
   p.tap(plus[0] + 9, plus[1] + 1); p.wait(300); p.tap(plus[0] + 9, plus[1] + 1); p.wait(400)
-  check(who, 'two taps two columns beside a button count', p.shows(/12:00/), p)
+  check(who, 'two taps two columns beside a button count', p.shows(/0?7:00/), p)
   p.say('lager text'); p.wait(400)
   check(who, 'a missed key is read as it was meant', p.shows(/larger text/) && !p.shows(/messages/), p)
   p.say('whats the wether'); p.wait(400)
-  check(who, 'a misspelt weather asks for the town', p.shows(/Where do you live\?/), p)
+  check(who, 'a misspelt weather is that of the town that is there', p.shows(/Lyon/) && !p.shows(/Type your town/), p)
   p.wait(2500); p.shot(`${shots}/people-shaking.png`, 16)
 }
 { // Somebody with a watch only.

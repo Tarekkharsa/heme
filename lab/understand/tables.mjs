@@ -42,6 +42,14 @@ for (const f of fs.readdirSync(`${here}/../../core`).filter(f => /words.*\.blood
     ;(WORDS[m[1]] ??= []).push(re)
   }
 const said_is = (key, s, whole = false) => (WORDS[key] ?? []).some(re => new RegExp(whole ? re + '$' : re).test(s))
+// "Uhr" and "Horloge" are the clock: the names of things on the screen, back to their kind.
+const brought = s => {
+  for (const f of ['words_day', 'words_de', 'words_fr', 'words_es', 'words']) {
+    const file = `${here}/../../core/${f}.blood`; if (!fs.existsSync(file)) continue
+    for (const l of fs.readFileSync(file, 'utf8').split('\n')) { const m = /^kind\.(clock|timer|shopping|calendar|world-clock)\|(.+?)"?$/.exec(l); if (m && s.includes(m[2])) return m[1].replace('-', '_') }
+  }
+  return (/(Clock|Timer|Shopping|Calendar)/.exec(s)?.[1] ?? '').toLowerCase()
+}
 const said = p => p.parts().split('\n').filter(l => l.startsWith('said\t')).map(l => l.slice(5)).join(' / ')
 const heads = p => p.parts().split('\n').filter(l => l.startsWith('head\t')).map(l => l.split('\t').pop())
 const text = b => new TextDecoder().decode(b)
@@ -70,6 +78,8 @@ export async function outcome(base, sentence, more = {}) {
     label = KIND[kind] ?? KIND[kind.replace(/\d+$/, '')] ?? `made:${kind}`; how = 'act'
   }
   else if (draft) { const k = draft.replace(/ .*/, '').toLowerCase(); label = KIND[k] ?? 'made:' + draft; how = 'act' }
+  // The same thing is there already, or its timer runs: it is brought, not made twice.
+  else if (has('share.have') || has('timer.runs')) { label = KIND[brought(words)] ?? 'made:' + words; how = 'act' }
   else if (has('said.added')) { label = 'list_add'; how = 'act' }
   else if (has('list.ticked') || has('list.ticked.already')) { label = 'list_tick'; how = 'act' }
   else if (has('plain.deleted')) { label = 'delete'; how = 'act' }
