@@ -1,0 +1,234 @@
+/// The calendar: appointments said in five languages, by touch, moved, rung, looked ahead to and read from a
+/// file. The clock of these tests starts on Sunday, 15 June 2025, at 15:06:40 UTC; Friday is the 20th.
+namespace heme
+
+const CAL_SUNDAY: u64 = 20254
+
+fn cal_desk(w: u64, h: u64) -> Desk {
+    let d = glass_desk(w, h)
+    d.settle.moving.eager = false
+    d
+}
+
+/// Says a line, and keeps what it made.
+fn Desk.cal_say(mut d: Desk, line: str) {
+    d.submit(line)
+    let _ = d.tick(d.now + 200)
+    if d.glass.draft is .Some(_) {
+        d.key('y', 0)
+        let _ = d.tick(d.now + 1200)
+    }
+}
+
+fn Desk.cal_entries(d: Desk) -> str {
+    let out = ""
+    for e in d.cal_items(d.calendar_name()) { out.push("${cal_source(e)}\n") }
+    out
+}
+
+fn cal_answer(d: Desk) -> str {
+    let out = ""
+    for l in d.glass.answer { out.push("${l.text} ") }
+    out
+}
+
+test "calendar: sentences in English become entries on their day" {
+    for (line, what, day, rest) in [
+        ("dentist on friday at 10", "Dentist", CAL_SUNDAY + 5, ", time: 600)")
+        ("add dentist on friday at 10 to the calendar", "Dentist", CAL_SUNDAY + 5, ", time: 600)")
+        ("put lunch with Sara in my calendar tomorrow at 1pm", "Lunch with Sara", CAL_SUNDAY + 1, ", time: 780)")
+        ("holiday from 3 to 10 august", "Holiday", CAL_SUNDAY + 49, ", last: 20310)")
+        ("an appointment with the doctor on 1 July at 3", "Doctor", CAL_SUNDAY + 16, ", time: 900)")
+        ("add Anna's birthday on 14 March to the calendar", "Anna's birthday", 20526, ", every: \"year\")")
+    ] {
+        let .Some(w) = cal_wish(cal_english(line)) else { dbg("$line: nothing"); assert false; return }
+        let d = cal_desk(100, 40)
+        d.cal_say(line)
+        let all = d.cal_entries()
+        if !all.contains("(what: \"$what\", day: $day$rest") { dbg("$line: $all ${cal_answer(d)} ${w.what}") }
+        assert all.contains("(what: \"$what\", day: $day$rest")
+    }
+    // Others are something else.
+    for line in ["remind me to call the dentist on friday at 10", "what do i have on friday", "a calendar", "lunch with Sara tomorrow", "the weather on friday", "a timer for 10 minutes", "wake me up tomorrow at 7", "pills every day at 9"] {
+        if cal_wish(cal_english(line)) is .Some(w) { dbg("$line: ${w.what}") }
+        assert cal_wish(cal_english(line)) is .None
+    }
+}
+
+test "calendar: German, French, Spanish and Arabic" {
+    for (line, what, rest) in [
+        ("Zahnarzt am Freitag um 10", "Zahnarzt", "day: 20259, time: 600)")
+        ("Trag Zahnarzt am Freitag um 10 Uhr in den Kalender ein", "Zahnarzt", "day: 20259, time: 600)")
+        ("Urlaub vom 3. bis 10. August", "Urlaub", "day: 20303, last: 20310)")
+        ("dentiste vendredi à 10h", "Dentiste", "day: 20259, time: 600)")
+        ("ajoute dentiste vendredi à 10h30 au calendrier", "Dentiste", "day: 20259, time: 630)")
+        ("vacances du 3 au 10 août", "Vacances", "day: 20303, last: 20310)")
+        ("dentista el viernes a las 10", "Dentista", "day: 20259, time: 600)")
+        ("vacaciones del 3 al 10 de agosto", "Vacaciones", "day: 20303, last: 20310)")
+        ("طبيب الأسنان يوم الجمعة الساعة 10", "طبيب الأسنان", "day: 20259, time: 600)")
+        ("إجازة من 3 إلى 10 أغسطس", "إجازة", "day: 20303, last: 20310)")
+    ] {
+        let d = cal_desk(100, 40)
+        d.cal_say(line)
+        let all = d.cal_entries()
+        if !all.contains("(what: \"$what\", $rest") { dbg("$line => ${cal_english(line)}: $all ${cal_answer(d)}") }
+        assert all.contains("(what: \"$what\", $rest")
+    }
+}
+
+test "calendar: the first makes it, the next go in, and moving keeps the time" {
+    let d = cal_desk(100, 40)
+    d.submit("dentist on friday at 10")
+    let _ = d.tick(d.now + 200)
+    // Shown before it is kept, like anything made.
+    assert d.glass.draft is .Some(_) && cal_answer(d).contains("Dentist") && cal_answer(d).contains("10:00")
+    d.key('y', 0)
+    let _ = d.tick(d.now + 1200)
+    assert d.calendar_name() == "calendar"
+    d.cal_say("swimming on saturday at 9")
+    assert d.glass.draft is .None && cal_answer(d).contains("Swimming") && cal_answer(d).contains("30 minutes")
+    assert d.cal_items("calendar").len() == 2
+    d.cal_say("move the dentist to monday")
+    let all = d.cal_entries()
+    // The next Monday is tomorrow.
+    if !all.contains("(what: \"Dentist\", day: 20255, time: 600)") { dbg(all.clone()) }
+    assert all.contains("(what: \"Dentist\", day: 20255, time: 600)") && !all.contains("day: 20259") && cal_answer(d).contains("Monday")
+    d.cal_say("verschiebe den Zahnarzt auf Dienstag")
+    assert cal_answer(d).contains("Zahnarzt")
+    d.cal_say("move swimming to 11")
+    if !d.cal_entries().contains("time: 660") { dbg("${d.cal_entries()} ${cal_answer(d)}") }
+    assert d.cal_entries().contains("(what: \"Swimming\", day: 20260, time: 660)")
+    // Undo takes the last one back.
+    d.submit("undo")
+    let _ = d.tick(d.now + 200)
+    assert d.cal_entries().contains("(what: \"Swimming\", day: 20260, time: 540)")
+}
+
+test "calendar: it rings before, shows in what is ahead, and a birthday comes every year" {
+    let d = cal_desk(120, 44)
+    d.cal_say("dentist tomorrow at 10")
+    d.cal_say("holiday from tuesday to thursday")
+    d.cal_say("add Anna's birthday on 17 June to the calendar")
+    let _ = d.tick(d.now + 200)
+    d.submit("show me tomorrow")
+    let _ = d.tick(d.now + 200)
+    let s = screen_text(d)
+    if !s.contains("9:30 Dentist, 10:00") { dbg(s.clone()) }
+    assert d.over == .Ahead && s.contains("9:30 Dentist, 10:00")
+    d.key(ESC, 0)
+    d.submit("what do i have on wednesday")
+    let _ = d.tick(d.now + 200)
+    s = screen_text(d)
+    if !s.contains("All day: Holiday") || !s.contains("Anna's birthday") { dbg(s.clone()) }
+    assert s.contains("All day: Holiday") && s.contains("Anna's birthday")
+    d.key(ESC, 0)
+    // The same question in German.
+    d.submit("was habe ich am Mittwoch")
+    let _ = d.tick(d.now + 200)
+    assert d.over == .Ahead && d.ahead.day == CAL_SUNDAY + 3
+    d.key(ESC, 0)
+    // The birthday rings again next year.
+    let .Some(i) = d.live_at("calendar") else { assert false; return }
+    let found = false
+    for r in d.glass.live[i].w.rings { if r.days == RING_YEARLY {
+        found = true
+        let next = r.next(ring_moment(CAL_SUNDAY + 3, 600, 0), 0)
+        assert next.len() == 1 && ring_local(next[0], 0) / RING_DAY == CAL_SUNDAY + 2 + 365
+    } }
+    assert found
+    // The dentist rings at 9:30 tomorrow.
+    let rang = false
+    for r in d.glass.live[i].w.rings { if r.what == "Dentist, 10:00" { rang = r.day == CAL_SUNDAY + 1 && r.time == 570 } }
+    assert rang
+}
+
+test "calendar: a day is pressed, a time is chosen" {
+    let d = cal_desk(60, 44)
+    d.cal_say("a calendar")
+    let .Some(i) = d.live_at("calendar") else { assert false; return }
+    let env = d.env()
+    let out: Vec<Want> = []
+    // The 20th of this month, by its own button.
+    assert d.glass.live[i].w.happen("pick", [cal_num(CAL_SUNDAY + 5)], env, d.store.files, d.glass.plugins, mut out)
+    d.after_event("calendar", i, move out)
+    let _ = d.tick(d.now + 200)
+    let s = screen_text(d)
+    if !s.contains("Friday 20 June") { dbg(s.clone()) }
+    assert s.contains("Friday 20 June") && s.contains("What is on this day?")
+    let .Some(k) = d.live_at("calendar") else { assert false; return }
+    let more: Vec<Want> = []
+    assert d.glass.live[k].w.write_in("Piano lesson", d.env(), d.store.files, d.glass.plugins, mut more)
+    d.after_event("calendar", k, move more)
+    let _ = d.tick(d.now + 200)
+    s = screen_text(d)
+    assert s.contains("Piano lesson") && s.contains("all day")
+    let last: Vec<Want> = []
+    assert d.glass.live[k].w.happen("at", [cal_num(16)], d.env(), d.store.files, d.glass.plugins, mut last)
+    d.after_event("calendar", k, move last)
+    assert d.cal_entries().contains("(what: \"Piano lesson\", day: 20259, time: 960)")
+}
+
+test "calendar: a press on a day of the month" {
+    let src = catalogue_source("calendar")
+    let w = try parse_widget(src)
+    let .Ok(cal) = w else { assert false; return }
+    let g = Grid.new(60, 30)
+    let env = Env { utc: 1_750_000_000_000, zone: 0, device: "", seed: 1, tongue: "" }
+    cal.draw(mut g, Rect { x: 0, y: 0, w: 42, h: 24 }, look(0), true, env, [], [])
+    // Its cells, found by the words a screen reader hears.
+    let out: Vec<Want> = []
+    let hit = false
+    let seen = false
+    for p in parts_of(g) { if p.text == "20 June 2025" && !hit {
+        seen = p.what == PART_BUTTON
+        hit = cal.tap(p.r.x, p.r.y, env, [], [], mut out)
+    } }
+    assert seen
+    assert hit && w_show(cal.kept("picked")) == "${CAL_SUNDAY + 5}"
+}
+
+test "calendar: an iCalendar file" {
+    let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:Team lunch\\, upstairs\r\nDTSTART:20250620T110000Z\r\nDTEND:20250620T120000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Grandma's\r\n  birthday\r\nDTSTART;VALUE=DATE:19500704\r\nRRULE:FREQ=YEARLY\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Trip\r\nDTSTART;VALUE=DATE:20250801\r\nDTEND;VALUE=DATE:20250804\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:\r\nDTSTART:2025\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:broken\r\nDTSTART:20251340T999999\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    let all = ical_entries(ics, 120)
+    let shown = ""
+    for e in all { shown.push("${cal_source(e)}\n") }
+    if all.len() != 3 { dbg(shown.clone()) }
+    assert all.len() == 3
+    // 11:00 UTC is 13:00 two hours east.
+    assert shown.contains("(what: \"Team lunch, upstairs\", day: 20259, time: 780)")
+    assert shown.contains("(what: \"Grandma's birthday\", day: 11142, every: \"year\")")
+    assert shown.contains("(what: \"Trip\", day: 20301, last: 20303)")
+    let d = cal_desk(100, 40)
+    d.store.write(d.time(), "you", "files/family.ics", ics)
+    d.cal_say("put files/family.ics into my calendar")
+    assert d.cal_items("calendar").len() == 3
+}
+
+test "calendar: shared with another person like a list, and what both put in apart is merged" {
+    let t = fam()
+    t.say(0, "dentist on friday at 10")
+    t.yes(0)
+    assert t.all[0].calendar_name() == "calendar"
+    t.say(0, "share my calendar with Anna")
+    t.yes(0)
+    let link = fm_link(t.all[0])
+    assert link != ""
+    t.all[0].key('y', 0)
+    t.say(2, link)
+    t.run(3000)
+    t.yes(2)
+    t.run(4000)
+    assert t.all[2].shared("calendar") && fm_state(t.all[2], "calendar").contains("Dentist")
+    for i in 0u64..4 { t.cut(i, true) }
+    t.say(0, "swimming on saturday at 9")
+    t.say(2, "Urlaub vom 3. bis 10. August")
+    t.run(2000)
+    assert !fm_state(t.all[0], "calendar").contains("Urlaub") && !fm_state(t.all[2], "calendar").contains("Swimming")
+    for i in 0u64..4 { t.cut(i, false) }
+    t.run(12000)
+    for i in [0u64, 2] {
+        let s = fm_state(t.all[i], "calendar")
+        if !s.contains("Urlaub") || !s.contains("Swimming") || !s.contains("Dentist") { dbg(s.clone()) }
+        assert s.contains("Urlaub") && s.contains("Swimming") && s.contains("Dentist")
+    }
+}

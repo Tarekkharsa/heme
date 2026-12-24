@@ -160,7 +160,8 @@ Durations: `10s 5m 2h 1d`. Show elements, one per line: `text`, `big` (large dig
 `hot`, `good`, `warn`, `bad` (each + EXPR); `bar EXPR of EXPR`; `spark LIST`; `dots LIST` (texts; any character but space
 or `.` is a lit half-cell) or a picture by name, `dots NAME, EXPR of EXPR` for a smaller one; `stamp EXPR` (a red label);
 `pair EXPR, EXPR` (both ends of a line); `dial EXPR of EXPR, TEXT` (a ring with a short text inside); `face TIME` (a clock with hands);
-`month N, DATES`; `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
+`month N, DATES` or `month N, DATES -> EVENT` (DATES are texts like `"2027-01-31"`, days since 1970, or a calendar's records with `day`, `last` and
+`every: "year"`; each day is then a button that gives EVENT the day since 1970); `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
 `input NAME EXPR -> EVENT` (a text field; EXPR is its hint; in the event `typed` is what was entered and the field is cleared);
 `row` + block (children side by side); `column` + block (below each other, inside a row); `if`/`else if`/`else`; `for X in LIST` or `for X, I in LIST` (I starts at 0).
 
@@ -173,6 +174,7 @@ Values: numbers (decimal, exact to six places, no floats, so every machine agree
 
 Functions: `round floor ceil abs min max sum len upper lower trim join(list, sep) split(text, sep) slice(x, from, to) contains(x, y)
 range(n) sort(list) number(text) text(x) fixed(x, places) pad(x, width) clock(format, hours) random(n) file(path)` (needs read)
+`date(day)` (`(year, month, day, weekday)` of a day since 1970) `days(year, month, day)` (the other way round)
 `now` (seconds since 1970, UTC), `today` (`(year, month, day, weekday, hour, minute, second)`, local), `device`.
 `clock` fills `HH H12 MM SS AM DDDD DDD D MMMM MMM YYYY MO`; without `hours` it is local time, with it UTC plus that many hours.
 
@@ -386,6 +388,7 @@ letting time run, also for a widget that isn't on the screen (`core/ring_cell.bl
 | `at` | once, at that second since 1970 |
 | `time`, `day` | once, at that minute of the day by the clock on the wall, on that day since 1970 |
 | `time`, `days` | again and again, on those weekdays (Sunday 0). `days` may be left out for every day |
+| `time`, `day`, `every: "year"` | every year on the date of that day, a birthday. One of 29 February comes on the 28th in other years |
 
 `from` is optional: nothing before that second counts. Times by the wall are kept as such, and not as seconds, so nine in the morning stays nine
 through summer time and a journey. EVENT is optional and gets the record when the person says "done", with `due`, the moment it was for.
@@ -420,6 +423,26 @@ before it is kept.
 Only copies run. What they would ask of the web, write or tell is thrown away, and closing it leaves nothing behind. It is what happens if nobody does anything, with
 three limits: what comes from the web stands as it is now, a widget's timers run 300 times at most on the way, and engines aren't run ahead. The words on the
 screen say the first one when it matters.
+
+## The calendar
+
+"Dentist on Friday at 10", "add Anna's birthday on 14 March to the calendar", "holiday from 3 to 10 August" and "move the dentist to
+Monday" are understood in English, German, French, Spanish and Arabic without a model (`core/calendar.blood`): the words of another language are put
+into English one by one, and what is left of the sentence is what the appointment is called, as it was written. The first one makes the calendar,
+shown before it is kept; the next go straight into it, and "undo" takes one back. A sentence without a time needs the word calendar, appointment
+or a span of days, since "lunch with Sara tomorrow" may be meant for a list.
+
+- **Plain entries.** The calendar widget (`catalogue/calendar.cell`) keeps `items`, each `(what, day, time, last, every)`: the day since 1970,
+  the minute of the day or none for the whole day, the last day of several, and `every: "year"`. Heme hands it what was said through
+  `on appointment(a)` and `on moved(i, a)`. So [sharing](SHARING.md) merges a calendar entry by entry like any list.
+- **Rings.** Its `rings` line calls 30 minutes before something starts, and at 8:00 on a day that has no time. Only the 64 soonest are told,
+  from the day something was last put in.
+- **By touch.** A day of the month is pressed; the day is shown in words with what is on it, a field asks what, and large buttons give the
+  hour, the quarter and "all day".
+- **Looking ahead** shows what rings, and in a sentence what lasts the whole day. "Was habe ich am Freitag" and the like open it in all five languages.
+- **A file from another calendar program.** "Put family.ics into my calendar" reads an iCalendar file that is here: its events, days and
+  times, those in UTC put on this zone's clock, and yearly ones. It is text from outside: at most 200 events of 120 letters each, cleaned like
+  the words of a ring.
 
 ## The apps that are there already
 

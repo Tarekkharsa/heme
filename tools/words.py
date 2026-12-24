@@ -133,7 +133,18 @@ DAY = [
     ("kind.notes", "Notes", "ملاحظات", "Notizen", "Notes", "Notas"),
     ("kind.to-do", "To-do", "مهام", "Aufgaben", "À faire", "Tareas"),
     ("kind.calculator", "Calculator", "آلة حاسبة", "Rechner", "Calculatrice", "Calculadora"),
-    ("kind.stopwatch", "Stopwatch", "ساعة توقيف", "Stoppuhr", "Chronomètre", "Cronómetro"),
+    ("kind.stopwatch", "Stopwatch", "ساعة توقيف", "Stoppuhr", "Chronomètre", "Cronómetro"),    # the calendar
+    ("cal.added", "In your calendar: {what}, {when}.", "في تقويمك: {what}، {when}.", "In Ihrem Kalender: {what}, {when}.", "Dans votre calendrier : {what}, {when}.", "En su calendario: {what}, {when}."),
+    ("cal.rings", "It rings 30 minutes before.", "يرن قبل 30 دقيقة.", "Es klingelt 30 Minuten vorher.", "Il sonne 30 minutes avant.", "Suena 30 minutos antes."),
+    ("cal.rings.day", "It rings that morning at 8:00.", "يرن صباح ذلك اليوم الساعة 8:00.", "Es klingelt an dem Morgen um 8:00.", "Il sonne ce matin-là à 8:00.", "Suena esa mañana a las 8:00."),
+    ("cal.moved", "{what} is now on {when}.", "{what} الآن في {when}.", "{what} ist jetzt am {when}.", "{what} est maintenant le {when}.", "{what} es ahora el {when}."),
+    ("cal.none", "There is no {what} in your calendar.", "لا يوجد {what} في تقويمك.", "In Ihrem Kalender steht kein {what}.", "Il n’y a pas de {what} dans votre calendrier.", "No hay {what} en su calendario."),
+    ("cal.which", "Which day is that? Say it with the day, such as on Friday at 10.", "أي يوم؟ قله مع اليوم، مثل يوم الجمعة الساعة 10.", "Welcher Tag ist das? Sagen Sie es mit dem Tag, zum Beispiel am Freitag um 10.", "Quel jour ? Dites-le avec le jour, par exemple vendredi à 10h.", "¿Qué día es? Dígalo con el día, por ejemplo el viernes a las 10."),
+    ("cal.over", "That day is over already. Say another one.", "هذا اليوم انتهى. قل يوماً آخر.", "Dieser Tag ist schon vorbei. Sagen Sie einen anderen.", "Ce jour est déjà passé. Dites-en un autre.", "Ese día ya pasó. Diga otro."),
+    ("cal.order", "The last day comes before the first. Say them the other way round.", "اليوم الأخير قبل الأول. قلهما بالعكس.", "Der letzte Tag kommt vor dem ersten. Sagen Sie sie andersherum.", "Le dernier jour vient avant le premier. Dites-les dans l’autre sens.", "El último día va antes del primero. Dígalos al revés."),
+    ("cal.ical", "{n} things from that file are in your calendar.", "{n} أشياء من ذلك الملف في تقويمك.", "{n} Dinge aus dieser Datei stehen in Ihrem Kalender.", "{n} choses de ce fichier sont dans votre calendrier.", "{n} cosas de ese archivo están en su calendario."),
+    ("cal.ical.none", "That file has nothing for a calendar in it.", "لا يوجد في ذلك الملف شيء للتقويم.", "In dieser Datei steht nichts für einen Kalender.", "Ce fichier ne contient rien pour un calendrier.", "Ese archivo no tiene nada para un calendario."),
+    ("ahead.all.day", "All day: {what}.", "طوال اليوم: {what}.", "Den ganzen Tag: {what}.", "Toute la journée : {what}.", "Todo el día: {what}."),
 ]
 
 # Short words: on the bar, in menus, in help, and inside the widgets this device makes by itself.
@@ -294,7 +305,25 @@ LABELS = [
     ("Notes", "ملاحظات", "Notizen", "Notes", "Notas"),
     ("Write a note", "اكتب ملاحظة", "Notiz schreiben", "Écrivez une note", "Escriba una nota"),
     ("Enter keeps a note", "Enter يحفظ الملاحظة", "Enter behält die Notiz", "Entrée garde la note", "Intro guarda la nota"),
-    ("Nothing here yet", "لا شيء هنا بعد", "Hier ist noch nichts", "Encore rien ici", "Aquí no hay nada todavía"),
+    ("Nothing here yet", "لا شيء هنا بعد", "Hier ist noch nichts", "Encore rien ici", "Aquí no hay nada todavía"),    ("Calendar", "التقويم", "Kalender", "Calendrier", "Calendario"),
+    ("Press a day to put something on it", "اضغط على يوم لتضع فيه شيئاً", "Tippen Sie auf einen Tag, um etwas einzutragen", "Touchez un jour pour y mettre quelque chose", "Toque un día para poner algo"),
+    ("Nothing on this day", "لا شيء في هذا اليوم", "An diesem Tag ist nichts", "Rien ce jour-là", "Nada este día"),
+    ("What is on this day?", "ماذا في هذا اليوم؟", "Was ist an diesem Tag?", "Qu’y a-t-il ce jour-là ?", "¿Qué hay este día?"),
+    ("all day", "طوال اليوم", "ganztägig", "toute la journée", "todo el día"),
+    ("When?", "متى؟", "Wann?", "Quand ?", "¿Cuándo?"),
+    ("back", "رجوع", "zurück", "retour", "volver"),
+    ("January", "يناير", "Januar", "janvier", "enero"),
+    ("February", "فبراير", "Februar", "février", "febrero"),
+    ("March", "مارس", "März", "mars", "marzo"),
+    ("April", "أبريل", "April", "avril", "abril"),
+    ("May", "مايو", "Mai", "mai", "mayo"),
+    ("June", "يونيو", "Juni", "juin", "junio"),
+    ("July", "يوليو", "Juli", "juillet", "julio"),
+    ("August", "أغسطس", "August", "août", "agosto"),
+    ("September", "سبتمبر", "September", "septembre", "septiembre"),
+    ("October", "أكتوبر", "Oktober", "octobre", "octubre"),
+    ("November", "نوفمبر", "November", "novembre", "noviembre"),
+    ("December", "ديسمبر", "Dezember", "décembre", "diciembre"),
 ]
 
 # Lines of core/moving_words.blood that a person meets on the first day: German, French, Spanish.

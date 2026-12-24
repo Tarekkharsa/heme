@@ -19,7 +19,7 @@ export function png(px, w, h) {
 }
 
 /// `o`: cols, rows, body ("browser", "android", "wear", "pc"), powers, zone (minutes east), round, wall (ms),
-/// web (address -> text, or nothing for a net that fails), model (question -> answer).
+/// web (address -> text, or nothing for a net that fails), model (question -> answer), saved (what `save` gave, to start again from it).
 export async function person(o = {}) {
   const { cols = 100, rows = 34, body = 'pc', powers = 0, zone = 0, round = false, wall = 1_797_750_000_000 } = o
   const { instance } = await WebAssembly.instantiate(bytes, {})
@@ -28,7 +28,8 @@ export async function person(o = {}) {
   const name = utf8.encode(body)
   const h = e.heme_boot(cols, rows, BigInt(wall), powers, give(name), name.length)
   const seed = Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 3); e.heme_seed(h, give(seed), 32)
-  e.heme_load(h, give(new Uint8Array(0)), 0, 0); e.heme_zone(h, zone + 1440)
+  const saved = o.saved ?? new Uint8Array(0)
+  e.heme_load(h, give(saved), saved.length, 0); e.heme_zone(h, zone + 1440)
   if (round) e.heme_shape(h, 1)
   const cap = 1 << 20, buf = e.blood_alloc(cap, 16) >>> 0
   const out = f => { const n = f(h, buf, cap); return plain.decode(new Uint8Array(e.memory.buffer, buf, n)) }
@@ -65,6 +66,11 @@ export async function person(o = {}) {
     press(re, dx = 0, dy = 0, last = false) { const at = p.find(re, last); if (!at) return false; p.tap(Math.max(0, at[0] + Math.floor(at[2] / 2) + dx), Math.max(0, at[1] + dy)); return true },
     hold(x, y, ms = 900) { p.down(x, y); p.wait(ms); p.up(x, y); return p },
     shows(re) { return re.test(p.text()) },
+    /// What a body would keep on its disk, to start the same person again: a reload.
+    save() {
+      const need = e.heme_save(h, buf, 0), at = e.blood_alloc(need + 64, 16) >>> 0, n = e.heme_save(h, at, need + 64)
+      const b = Uint8Array.from(new Uint8Array(e.memory.buffer, at, n)); e.blood_free(at, need + 64); return b
+    },
     /// A picture of the screen, as a body would show it, with `cell` pixels to a column.
     shot(file, cell = 10) {
       const w = cols * cell, ht = rows * 2 * cell, px = e.blood_alloc(w * ht * 4, 16) >>> 0

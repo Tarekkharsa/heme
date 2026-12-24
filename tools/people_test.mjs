@@ -72,5 +72,27 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   check(who, 'the timer rings on the watch', p.shows(/time/i) && p.shows(/done/), p)
   p.wait(2500); p.shot(`${shots}/people-watch.png`, 20)
 }
+{ // A family that keeps its week in one calendar, on a phone.
+  const who = 'family', p = await person(phone)
+  p.say('dentist on friday at 10'); p.wait(500)
+  check(who, 'the first appointment makes the calendar', p.shows(/Dentist/) && p.shows(/10:00/) && p.shows(/December 2026/), p)
+  p.press(/keep/, 0, 0, true); p.wait(1200)
+  p.say('holiday from 3 to 10 august'); p.wait(500)
+  check(who, 'the next one goes in at once', p.shows(/Holiday/) && p.shows(/August/), p)
+  p.say('what do i have on friday'); p.wait(500)
+  check(who, 'looking ahead shows it rings before', p.shows(/9:30/) && p.shows(/Dentist, 10:00/), p)
+  p.key(27); p.wait(300)
+  p.say('move the dentist to monday'); p.wait(500)
+  check(who, 'moving keeps the time', p.shows(/Monday/) && p.shows(/10:00/), p)
+  p.shot(`${shots}/people-family-month.png`, 16)
+  // By touch alone: a day, a word, an hour.
+  p.press(/\b23\b/); p.wait(400)
+  check(who, 'a pressed day is shown in words', p.shows(/Wednesday 23 December/) && p.shows(/What is on this day/), p)
+  p.press(/What is on this day/); p.type('Piano lesson\n'); p.wait(400)
+  p.press(/\b16\b/); p.wait(400)
+  check(who, 'a time is chosen with large buttons', p.shows(/16:00/) && p.shows(/Piano lesson/), p)
+  plain(who, p)
+  p.wait(2500); p.shot(`${shots}/people-family.png`, 16)
+}
 console.log(failed ? `${failed} failed` : 'all five got through')
 process.exit(failed ? 1 : 0)

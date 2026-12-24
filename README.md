@@ -40,6 +40,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
   A device where nothing happens really sleeps.
 - **You can see what happened.** `trace` shows what came of a wish, `why` where it failed, and each device keeps its part. Never what was said in it.
 - **See tomorrow.** "Show me tomorrow" runs your widgets ahead: what will ring, what comes too close together, and how your screen looks then.
+- **A calendar that holds appointments.** "Dentist on Friday at 10" or "Urlaub vom 3. bis 10. August" lands on its day and rings before it.
+  A day can be pressed and a time chosen with large buttons, and the calendar is shared like a list.
 - **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 
