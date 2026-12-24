@@ -140,6 +140,8 @@ try {
   check('Lina asks for more time', await lina.press(/More time/) && await has(lina, 'You asked Mum'), await lina.text())
   check("Mum's watch shows it", await turnTo(mum, 'More time?') || await has(mum, 'More time?', 15000), await mum.text())
   await sleep(500); await mum.shot('mayi-watch')
+  // An answer counts once the question has stood there to be read.
+  await sleep(1500)
   await mum.line('tell Lina not now')
   check('a word at her own device is an answer too', await has(lina, 'Mum says: not now', 15000), await lina.text())
   await mum.view(...PHONE); await sleep(1500)
