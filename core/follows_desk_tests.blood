@@ -1,0 +1,576 @@
+/// Work that follows the person, on whole devices of one circle: a computer, a phone, a tablet and a watch.
+namespace heme
+
+/// The devices of one person, each with the powers given, in this order: desk, phone, tablet, watch.
+priv fn fw_circle(powers: [u32]) -> Many {
+    let names = ["desk", "phone", "tablet", "watch"]
+    let wide: [u64] = [110, 44, 70, 24]
+    let high: [u64] = [34, 40, 50, 12]
+    let t = Many { all: [], rooms: [], dead: [], now: 90_000_000, tape: [] }
+    for i in 0..powers.len() {
+        t.all.push(ft_desk("=${names[i]}", wide[i], high[i], powers[i], 70 + i))
+        t.rooms.push([])
+        t.dead.push(false)
+    }
+    t.run(300)
+    t.all[0].shell_line("circle new 10.0.0.1:7000")
+    for i in 1..t.all.len() {
+        t.all[i].join(t.all[0].link.invitation())
+        // Whichever device of the circle shows the card says yes.
+        for _ in 0u64..20 {
+            t.run(500)
+            for j in 0..i { let _ = door_yes(mut t.all[j]) }
+            if t.all[i].link.peers().len() >= i { break }
+        }
+    }
+    t.run(6000)
+    for i in 0..t.all.len() { assert t.all[i].link.peers().len() + 1 == t.all.len() }
+    // Nobody holds any of them, as a body says when its screen goes dark.
+    for i in 0..t.all.len() {
+        t.all[i].used_at = 0
+        t.all[i].glass.answer = []
+    }
+    t.run(1000)
+    t
+}
+
+/// The same as `Many.run` in larger steps, for an hour in which little happens.
+priv fn Many.long(mut t: Many, ms: u64) {
+    let end = t.now + ms
+    while t.now < end {
+        t.now += 500
+        for i in 0..t.all.len() {
+            if t.dead[i] { continue }
+            let w = t.all[i].tick(t.now)
+            if w & WANT_SAVE != 0 { t.all[i].ft_save() }
+        }
+        for i in 0..t.all.len() {
+            if t.dead[i] { continue }
+            while t.all[i].link.next_out() is .Some(f) {
+                for j in 0..t.all.len() {
+                    if j == i || t.dead[j] || !std.bytes.eq(t.rooms[i], t.rooms[j]) { continue }
+                    let wall = t.all[j].time()
+                    t.all[j].link.receive(f, mut t.all[j].store, t.now, wall)
+                }
+            }
+        }
+    }
+}
+
+/// The lines with this verb in all the files of the circle, as device `i` holds them.
+priv fn Many.said(t: Many, i: u64, verb: str) -> Vec<FollowSaid> {
+    let out: Vec<FollowSaid> = []
+    for f in t.all[i].store.files { if f.path.starts_with(FOLLOWS_FILE) { for s in follow_read(f.text) { if s.verb == verb { out.push(s.clone()) } } } }
+    out
+}
+
+/// What stands above the prompt about work that is elsewhere, in one line.
+priv fn Desk.fw_above(d: Desk) -> str {
+    let .Some(e) = d.errand_shown() else { return "" }
+    if e.away == "" { return "" }
+    let out = e.away.clone()
+    for s in e.steps { out.push(" / ${s.text}") }
+    out
+}
+
+priv fn Desk.fw_answer(d: Desk) -> str { std.text.join([l.text.clone() for l in d.glass.answer], " / ") }
+
+priv fn Desk.fw_buttons(d: Desk) -> str { std.text.join([s.line.clone() for s in d.next_now()], " / ") }
+
+priv const FW_ASK: str = "who is the president of france"
+
+test "follows: asked on the phone and put away, the computer shows it running, and the answer once" {
+    let t = fw_circle([0, 1, 0])
+    t.all[1].shell_line(FW_ASK)
+    t.run(1500)
+    assert t.all[1].outbox.contains(FW_ASK)
+    // The other devices say where it was asked and that it runs, in a row above the prompt, with a way to let it go.
+    for i in [0u64, 2] {
+        let above = t.all[i].fw_above()
+        assert above.contains("phone") && above.contains("“$FW_ASK”") && above.contains(t.all[i].word_with("follow.doing", "name", "phone"))
+        assert t.all[i].ft_screen().contains(FW_ASK) && t.all[i].fw_buttons().starts_with("follow drop #")
+        assert t.all[i].glass.answer.len() == 0 && t.all[i].toast == ""
+    }
+    // The phone itself shows its own work as it always did.
+    assert t.all[1].fw_above() == "" && t.all[1].glass.errand is .Some(_)
+    // The phone goes into a pocket, and the person sits down at the computer.
+    t.all[1].used_at = 0
+    t.all[0].key(ESC, 0)
+    t.run(500)
+    let _ = std.mem.replace(mut t.all[1].outbox, "")
+    t.all[1].reply("SAY Emmanuel Macron, as far as I know.")
+    t.run(3000)
+    assert t.all[0].fw_answer().contains("phone") && t.all[0].fw_answer().ends_with("/ Emmanuel Macron, as far as I know.")
+    // Once: the tablet stays quiet, nothing rings anywhere, and one device wrote that it was seen.
+    assert t.all[2].glass.answer.len() == 0 && t.all[2].toast == ""
+    for i in 0u64..3 { assert !t.all[i].ring_list().contains("letter-work") && t.all[i].fw_above() == "" }
+    assert t.said(0, "seen").len() == 1 && t.said(2, "seen").len() == 1
+    // Picked up later, the tablet doesn't say it again, and neither does the phone, where the answer stands as its own.
+    t.all[2].key(ESC, 0)
+    t.all[1].key(ESC, 0)
+    t.run(2000)
+    assert t.all[2].glass.answer.len() == 0 && t.said(0, "seen").len() == 1
+    // No model was asked twice.
+    assert t.all[0].outbox == "" && t.all[1].outbox == "" && t.all[2].outbox == ""
+    // "What are you doing for me" lists it as read.
+    t.all[2].shell_line("what are you doing for me")
+    assert t.all[2].fw_answer().contains(FW_ASK) && t.all[2].fw_answer().contains(t.all[2].word("follow.read"))
+}
+
+test "follows: with no device in a hand only the one that was asked gives notice, and the first one picked up shows it" {
+    let t = fw_circle([0, 1, 0])
+    t.all[1].shell_line(FW_ASK)
+    t.run(1000)
+    t.all[1].used_at = 0
+    let _ = std.mem.replace(mut t.all[1].outbox, "")
+    t.all[1].reply("SAY Emmanuel Macron.")
+    t.run(3000)
+    assert t.all[1].ring_list().contains("letter-work") && t.all[1].ring_list().contains(FW_ASK)
+    assert !t.all[0].ring_list().contains("letter-work") && !t.all[2].ring_list().contains("letter-work")
+    assert t.all[0].glass.answer.len() == 0 && t.all[2].glass.answer.len() == 0 && t.said(0, "seen").len() == 0
+    // The tablet is picked up: there it is, and the phone's notice goes.
+    t.all[2].key(ESC, 0)
+    t.run(3000)
+    assert t.all[2].fw_answer().ends_with("/ Emmanuel Macron.") && t.all[0].glass.answer.len() == 0
+    assert !t.all[1].ring_list().contains("letter-work") && t.said(1, "seen").len() == 1
+}
+
+test "follows: a device that works and goes away is replaced by one that can do the same, after half a minute" {
+    let t = fw_circle([1, 1, 0])
+    t.all[1].shell_line(FW_ASK)
+    t.run(1000)
+    assert t.all[1].outbox.contains(FW_ASK)
+    t.dead[1] = true
+    t.run(20_000)
+    // Not yet: it may only be slow. What is shown is what is known.
+    assert t.all[0].outbox == "" && t.all[0].fw_above().contains(t.all[0].word("follow.silent").split("{name}")[0])
+    assert t.all[0].follows.due != 0
+    t.run(20_000)
+    // The computer has a model of its own and takes it; the tablet has none and doesn't.
+    assert t.all[0].outbox.contains(FW_ASK) && t.all[2].outbox == "" && t.all[2].glass.jobs.len() == 0
+    let does = t.said(2, "do")
+    assert does.len() == 2 && does[0].n + does[1].n == 3
+    assert t.all[2].fw_above().contains(t.all[2].word_with("follow.doing", "name", "desk"))
+    let _ = std.mem.replace(mut t.all[0].outbox, "")
+    t.all[0].reply("SAY Emmanuel Macron.")
+    t.run(2000)
+    // Nobody holds a device: nothing appears. Whoever is picked up first shows it.
+    assert t.all[0].glass.answer.len() == 0 && t.all[2].glass.answer.len() == 0
+    t.all[2].key(ESC, 0)
+    t.run(2000)
+    assert t.all[2].fw_answer().ends_with("/ Emmanuel Macron.") && t.all[0].follows.due == 0 && t.all[2].follows.due == 0
+}
+
+test "follows: a device about to rest, or nearly empty, hands on what another can do, and two answers are shown as one" {
+    let t = fw_circle([1, 1, 0])
+    t.all[1].shell_line(FW_ASK)
+    t.run(1000)
+    t.all[1].follows_leaving(2)
+    t.run(1500)
+    assert t.all[0].outbox.contains(FW_ASK)
+    assert t.said(0, "gave").len() == 1 && t.said(0, "gave")[0].a == "before"
+    // Both finish. It is one answer, the same on every device, and it is shown once.
+    t.all[1].used_at = 0
+    let _ = std.mem.replace(mut t.all[1].outbox, "")
+    t.all[1].reply("SAY From the phone.")
+    let _ = std.mem.replace(mut t.all[0].outbox, "")
+    t.all[0].reply("SAY From the computer.")
+    t.run(2000)
+    for i in 0u64..3 { assert t.all[i].follows.works.len() == 1 && t.all[i].follows.works[0].state == .Done && t.all[i].follows.works[0].answer == "From the computer." }
+    t.all[2].key(ESC, 0)
+    t.run(2000)
+    t.all[0].key(ESC, 0)
+    t.run(2000)
+    assert t.all[2].fw_answer().ends_with("/ From the computer.") && t.all[0].glass.answer.len() == 0
+    // A battery at eight in a hundred, not charging: the same, without a word from the body.
+    let u = fw_circle([1, 1])
+    u.all[1].battery = 8
+    u.all[1].shell_line(FW_ASK)
+    u.run(2500)
+    assert u.all[0].outbox.contains(FW_ASK) && u.said(0, "gave").len() == 1
+    // And a device that is the only one with a model hands nothing on: there is nobody to take it.
+    let v = fw_circle([0, 1])
+    v.all[1].shell_line(FW_ASK)
+    v.run(1000)
+    v.all[1].follows_leaving(2)
+    v.run(1500)
+    assert v.said(0, "gave").len() == 0
+}
+
+test "follows: what has an effect is never done again elsewhere: it says where it stopped, and asks" {
+    let t = fw_circle([1, 1, 1])
+    let id = t.all[1].follows_begin("deed", true, "aaaaaaaaaaaaaaaa home_switch|thing|light.kitchen|to|on", "home_switch thing=light.kitchen to=on")
+    assert id != ""
+    t.run(1000)
+    assert t.all[0].fw_above().contains("home_switch") && t.all[0].fw_above().contains(t.all[0].word_with("follow.doing", "name", "phone"))
+    t.dead[1] = true
+    t.run(40_000)
+    // Half a minute of silence, with two devices that have a model: nobody does it. It says what it knows.
+    assert t.all[0].outbox == "" && t.all[2].outbox == "" && t.said(0, "do").len() == 1
+    assert t.all[0].fw_above().contains(t.all[0].word("follow.silent.effect").split("{name}")[0]) && t.all[0].fw_above().contains("can't tell whether it happened")
+    t.run(100_000)
+    assert t.said(0, "do").len() == 1 && t.said(2, "do").len() == 1 && t.all[0].far.panels.len() == 0
+    // This computer doesn't know the one it was for: it can't offer to do it, only to let it go.
+    assert t.all[0].fw_buttons() == "follow drop #$id"
+    // The phone comes back from a start in which it lost what it was doing, and says so.
+    t.dead[1] = false
+    t.all[1].follows_woke()
+    t.run(30_000)
+    for i in 0u64..3 {
+        assert t.all[i].follows.works[0].state == .Stopped && t.all[i].follows.works[0].how == "mid"
+        assert t.all[i].fw_above().contains(t.all[i].word_with("follow.unsure", "name", if i == 1 { t.all[1].word("follow.this") } else { "phone" }))
+    }
+    // "Forget it", pressed or said on one device, is over on all of them.
+    t.all[2].submit("vergiss es")
+    assert t.all[2].fw_answer() == t.all[2].word("follow.dropped")
+    t.run(3000)
+    for i in 0u64..3 { assert t.all[i].fw_above() == "" && t.all[i].follows.works[0].state == .Dropped }
+    assert t.said(0, "do").len() == 1 && t.all[0].outbox == "" && t.all[2].outbox == ""
+}
+
+test "follows: doing a deed here is offered only where it can be done, and then shows the deed and waits for a finger" {
+    let t = fw_circle([1, 1])
+    t.all[0].far.hands.set_offers("{\"name\":\"open_app\",\"risk\":\"safe\",\"about\":\"Opens a program\",\"args\":[{\"name\":\"name\",\"about\":\"its name\",\"max\":100}]}\n")
+    let desk = t.all[0].link.id()
+    let id = t.all[1].follows_begin("deed", true, follow_deed_text(Deed { to: desk.clone(), name: "open_app", args: [("name", "Fire|fox 100%")] }), "open_app name=Firefox")
+    t.run(1000)
+    t.dead[1] = true
+    t.run(130_000)
+    // Two minutes of silence: the computer it was for may be asked by the person, who sees that it may have happened.
+    assert t.all[0].fw_buttons() == "follow here #$id / follow drop #$id"
+    t.all[0].submit("follow here #$id")
+    assert t.all[0].far.panels.len() == 1 && t.all[0].far.panels[0].kind == .Mine
+    assert t.all[0].far.panels[0].text.contains("Fire|fox 100%") && t.all[0].far.panels[0].text.contains("from outside")
+    assert t.all[0].fw_answer() == t.all[0].word("follow.twice")
+    // Nothing ran: it waits for a yes at this device. The old work is over, so that it is not asked about twice.
+    assert t.all[0].next_job() is .None && t.all[0].follows.works[0].state == .Dropped
+    // A secret, and what an agent is told, never travel: such a deed can be let go elsewhere and nothing else.
+    let u = fw_circle([1, 1])
+    u.all[1].follows_deed(Deed { to: "aaaaaaaaaaaaaaaa", name: "type", args: [("password", "hunter2")] }, false)
+    u.all[1].follows_deed(Deed { to: "aaaaaaaaaaaaaaaa", name: "agent_start", args: [("task", "tidy the garden"), ("hours", "2"), ("may", "all")] }, false)
+    u.run(2000)
+    let all = ""
+    for f in u.all[0].store.files { if f.path.starts_with(FOLLOWS_FILE) { all.push(f.text) } }
+    assert all.contains("\tdeed\taaaaaaaaaaaaaaaa type|\t") && all.contains("\tdeed\taaaaaaaaaaaaaaaa agent_start|\t") && !all.contains("hunter2") && !all.contains("|hours|")
+    for w in u.all[0].follows.works { assert u.all[0].follows_deed_of(w) is .None && !u.all[0].follows_here_fits(w) }
+}
+
+test "follows: an hour without a connection: nothing is lost, nothing is done twice, and what is shown is what is known" {
+    let t = fw_circle([1, 1, 0])
+    t.all[1].shell_line(FW_ASK)
+    let deed = t.all[1].follows_begin("deed", true, "aaaaaaaaaaaaaaaa home_switch|thing|light.kitchen|to|on", "home_switch thing=light.kitchen to=on")
+    t.run(1500)
+    let asked_at = t.all[0].past_when(t.all[0].follows.works[0].at)
+    // The phone is on, and cut off from the others for an hour. Each side goes on alone.
+    let rooms = t.rooms[1].clone()
+    t.rooms[1] = [1, 2, 3]
+    t.long(3_600_000)
+    // On the computer: when it was asked, on which device, and since when nothing was heard. No guess about the deed.
+    let above = t.all[0].fw_above()
+    assert above.contains("phone") && above.contains(asked_at) && above.contains("can't tell whether it happened")
+    assert t.said(0, "do").len() == 3 && t.all[0].outbox.contains(FW_ASK)
+    for s in t.said(0, "do") { assert s.id != deed || s.n == 1 }
+    // The phone finished both meanwhile, and the computer the one it could safely do again.
+    let _ = std.mem.replace(mut t.all[1].outbox, "")
+    t.all[1].reply("SAY From the phone.")
+    t.all[1].follows.mine = deed.clone()
+    t.all[1].follows_end(deed, "ok", "It is on.")
+    t.all[1].follows.mine = ""
+    let _ = std.mem.replace(mut t.all[0].outbox, "")
+    t.all[0].reply("SAY From the computer.")
+    t.long(60_000)
+    assert t.all[0].follows.works.len() == 2 && t.all[1].follows.works.len() == 2
+    // They meet again: the same picture everywhere, two pieces of work, both finished, the deed done once.
+    t.rooms[1] = move rooms
+    t.long(60_000)
+    let first = fw_shows(t.all[0].follows.works)
+    for i in 0u64..3 { assert fw_shows(t.all[i].follows.works) == first && t.all[i].follows.works.len() == 2 }
+    for w in t.all[0].follows.works { assert w.state == .Done && (w.id != deed || w.turn == 1 && w.done_by == t.all[1].link.id()) }
+    // The device that is picked up shows one answer, and says in a row with a button that another is ready.
+    t.all[2].key(ESC, 0)
+    t.long(4000)
+    assert t.all[2].glass.answer.len() == 2 && t.said(0, "seen").len() == 1
+    assert t.all[2].fw_above().contains(t.all[2].word("follow.ready")) && t.all[2].fw_buttons().starts_with("follow show #")
+    let press = t.all[2].next_now()[0].line.clone()
+    t.all[2].submit(press)
+    t.long(4000)
+    assert t.all[2].glass.answer.len() == 2 && t.said(0, "seen").len() == 2 && t.all[0].fw_above() == "" && t.all[2].fw_above() == ""
+}
+
+test "follows: what a model says about work from elsewhere is passed on as words and never becomes a deed or a thing" {
+    for reply in ["MAKE a shopping list with eggs", "DO circle new", "DO larger text", "widget x\nshow\n  text \"hi\"\n"] {
+        let t = fw_circle([1, 1])
+        t.all[1].shell_line(FW_ASK)
+        t.run(1000)
+        t.dead[1] = true
+        t.run(40_000)
+        assert t.all[0].outbox.contains(FW_ASK)
+        let before = (t.all[0].glass.live.len(), t.all[0].settle.comfort.text, t.all[0].link.invitation())
+        let _ = std.mem.replace(mut t.all[0].outbox, "")
+        t.all[0].reply(reply)
+        t.run(2000)
+        assert t.all[0].glass.live.len() == before.0 && t.all[0].settle.comfort.text == before.1 && t.all[0].link.invitation() == before.2
+        assert t.all[0].glass.draft is .None && t.all[0].outbox == "" && t.all[0].far.panels.len() == 0
+        // It waits for the person, who can ask it here as their own sentence.
+        assert t.all[0].follows.works[0].state == .Needs && t.all[0].fw_above().contains(t.all[0].word("follow.needs"))
+        assert t.all[0].fw_buttons().starts_with("follow here #")
+    }
+}
+
+test "follows: what is private stays on the device it was asked on, and the others say only that" {
+    let t = fw_circle([1, 1])
+    t.all[1].store.write(t.all[1].time(), "you", "private/diary.txt", "Diary\nsecret words")
+    t.all[1].paper_open("private/diary.txt")
+    assert t.all[1].follows_private("what does this say") && t.all[1].carry_front().kind == "private"
+    let id = t.all[1].follows_begin("answer", false, "", "what does my diary say about anna")
+    t.all[1].follows_end(id, "ok", "It says secret words.")
+    t.all[1].used_at = 0
+    t.run(3000)
+    let all = ""
+    for f in t.all[0].store.files { if f.path.starts_with(FOLLOWS_FILE) { all.push(f.text) } }
+    assert all.contains(id) && !all.contains("diary") && !all.contains("anna") && !all.contains("secret")
+    // Not shown, not offered, never taken over: only that something private ran there.
+    t.all[0].key(ESC, 0)
+    t.run(2000)
+    assert t.all[0].glass.answer.len() == 0 && t.all[0].fw_above() == "" && !t.all[0].ring_list().contains("letter-work")
+    t.all[0].shell_line("what are you doing for me")
+    assert t.all[0].fw_answer().contains(t.all[0].word("follow.head.private").split("{name}")[0]) && !t.all[0].fw_buttons().contains("follow show")
+    // "Carry on here" says that what is open there stays there.
+    t.all[0].shell_line("carry on here")
+    assert t.all[0].fw_answer() == t.all[0].word_with("carry.private.there", "name", "phone") && t.all[0].over == .None
+    // And no model is told of these files.
+    assert files_for(t.all[0].store.files, "").filter { f => f.path.starts_with(FOLLOWS_FILE) }.len() == 0
+}
+
+test "follows: a device that was put out of the circle tells nothing, and a share with another person never carries it" {
+    let t = fw_circle([1, 1, 0])
+    t.all[2].store.write(t.all[2].time(), "heme", "$FOLLOWS_FILE${t.all[2].link.id()}", "ask\t${t.all[2].link.id()}-7\t0\t7\tanswer\t\tfrom the tablet\ndo\t${t.all[2].link.id()}-7\t1\t7\t\t\t")
+    // One device writes into another's name, and one that never was in the circle has a file here.
+    t.all[2].store.write(t.all[2].time(), "heme", "${FOLLOWS_FILE}0000000000000bad", "ask\t0000000000000bad-7\t0\t7\tanswer\t\tfrom nobody\nask\t${t.all[1].link.id()}-9\t0\t9\tanswer\t\tin the phone's name")
+    t.run(3000)
+    assert t.all[0].follows.works.len() == 1 && t.all[0].follows.works[0].words == "from the tablet"
+    t.all[0].shell_line("circle without tablet")
+    t.run(1100)
+    t.all[0].key('y', 0)
+    t.run(1500)
+    t.all[1].key('y', 0)
+    t.run(8000)
+    assert t.all[0].link.peers().len() == 1
+    // Its file is still in the ledger, and counts for nothing.
+    assert file_at(t.all[0].store.files, "$FOLLOWS_FILE${t.all[2].link.id()}") is .Some(_)
+    assert t.all[0].follows.works.len() == 0 && t.all[0].fw_above() == ""
+    // And what the others ask now doesn't reach it.
+    t.all[1].shell_line(FW_ASK)
+    t.run(3000)
+    assert t.all[0].follows.works.len() == 1 && !t.has(2, "$FOLLOWS_FILE${t.all[1].link.id()}")
+    // A narrow link, which is all a guest or a child's device has to this person, knows four files and this is none.
+    assert !share_holds("$FOLLOWS_FILE${t.all[1].link.id()}") && !share_holds("system/follows.x")
+    let alone = ft_desk("=alone", 100, 34, 1, 5)
+    let _ = alone.tick(1000)
+    alone.shell_line(FW_ASK)
+    let _ = alone.tick(2000)
+    // A device alone writes nothing and looks at nothing.
+    assert !alone.follows_on() && alone.follows.due == 0
+    for f in alone.store.files { assert !f.path.starts_with(FOLLOWS_FILE) }
+}
+
+test "follows: nothing is looked at while nothing runs, and what is over leaves the files by itself" {
+    let t = fw_circle([0, 1, 0])
+    t.run(30_000)
+    for i in 0u64..3 { assert t.all[i].follows.due == 0 && t.said(i, "ask").len() == 0 }
+    let writes = t.all[0].store.count()
+    t.run(60_000)
+    assert t.all[0].store.count() == writes
+    t.all[1].shell_line(FW_ASK)
+    t.run(1000)
+    let _ = std.mem.replace(mut t.all[1].outbox, "")
+    t.all[1].reply("SAY Emmanuel Macron.")
+    t.run(3000)
+    assert t.said(0, "ask").len() == 1 && t.said(0, "seen").len() == 1
+    // While work ran, nobody was silent, so nothing was timed.
+    for i in 0u64..3 { assert t.all[i].follows.due == 0 }
+    // An hour after it was seen, the next time the phone is picked up, its lines are gone, and then the others' too.
+    t.long(3_700_000)
+    t.all[1].key(ESC, 0)
+    t.long(3000)
+    assert t.said(0, "ask").len() == 0
+    t.long(3_700_000)
+    t.all[0].key(ESC, 0)
+    t.all[2].key(ESC, 0)
+    t.long(3000)
+    for v in ["ask", "do", "done", "seen"] { assert t.said(1, v).len() == 0 }
+}
+
+/// A device is held for a moment and put down again: that is when it says what was in front.
+priv fn Many.put_down(mut t: Many, i: u64) {
+    t.all[i].used_at = t.all[i].now
+    t.run(500)
+    t.all[i].used_at = 0
+    t.run(3000)
+}
+
+test "follows: carry on here opens the page that was open there, at the letter where it was left, in five languages" {
+    let t = fw_circle([0, 0, 0])
+    t.all[1].store.write(t.all[1].time(), "you", "notes/letter.txt", "Letter\nDear Anna,\nthank you for the cake.\nMore soon")
+    t.all[1].paper_open("notes/letter.txt")
+    t.all[1].paper.row = 2
+    t.all[1].paper.col = 9
+    t.put_down(1)
+    for said in ["carry on here", "أكمل هنا", "Hier weitermachen", "continuer ici", "seguir aquí", "Can you continue here please"] {
+        t.all[0].paper_close()
+        t.all[0].submit(said)
+        assert t.all[0].over == .Paper && t.all[0].paper.path == "notes/letter.txt" && t.all[0].paper.row == 2 && t.all[0].paper.col == 9
+        assert t.all[0].fw_answer() == t.all[0].word("carry.here").replace("{name}", "phone").replace("{what}", t.all[0].word_with("carry.what.page", "name", "Letter"))
+    }
+    // One line about it travelled, with the place and without the text, and one that it was taken.
+    t.run(2000)
+    assert t.said(2, "took").len() == 1
+    for s in t.said(2, "front") { assert s.b == "notes/letter.txt" && s.text == "Letter" }
+    // It is open on the computer now: asked on a third device, it comes from there, and there is nothing to choose.
+    t.all[2].submit("carry on here")
+    assert t.all[2].over == .Paper && t.all[2].fw_answer().contains("desk")
+    t.all[2].paper_close()
+    // A place past the end of what is here is the end, never further.
+    t.all[1].paper.row = 900_000
+    t.all[1].paper.col = 900_000
+    t.all[1].follows.front = ""
+    t.put_down(1)
+    t.all[0].paper_close()
+    t.all[0].submit("carry on here")
+    assert t.all[0].over == .Paper && t.all[0].paper.row == 3 && t.all[0].paper.col == 9
+    // Alone, without a circle, it is the question "where was I".
+    let alone = ft_desk("=alone", 100, 34, 0, 5)
+    let _ = alone.tick(1000)
+    alone.submit("carry on here")
+    assert alone.fw_answer() == alone.word("day.where.none")
+}
+
+test "follows: of two devices that had something open it asks which, and half a typed line moves and is gone there" {
+    let t = fw_circle([0, 0, 0])
+    t.all[1].store.write(t.all[1].time(), "you", "notes/letter.txt", "Letter\nDear Anna")
+    t.all[1].paper_open("notes/letter.txt")
+    t.put_down(1)
+    for c in "buy milk and".chars() { t.all[2].key(c, 0) }
+    t.run(500)
+    t.all[2].used_at = 0
+    t.run(3000)
+    t.all[0].submit("carry on here")
+    assert t.all[0].glass.answer.len() == 3 && t.all[0].glass.answer[0].text == t.all[0].word("day.which") && t.all[0].over == .None
+    let tablet = t.all[2].link.id()
+    assert t.all[0].fw_buttons().contains("carry take #$tablet") && t.all[0].fw_buttons().contains("carry take #${t.all[1].link.id()}")
+    // By a finger or a key on the button: the line is here, to go on typing.
+    t.all[0].submit("carry take #$tablet")
+    assert t.all[0].glass.line == "buy milk and" && t.all[0].fw_answer().contains("tablet") && t.all[0].fw_answer().contains("buy milk and")
+    t.run(3000)
+    assert t.all[2].glass.line == ""
+    // Had the tablet's line changed meanwhile, it would have stayed.
+    assert t.all[2].follows.acted != 0
+}
+
+test "follows: take this to a device, by its name or its kind: it opens there when nobody is busy there, and is offered otherwise" {
+    let t = fw_circle([0, 0, 0, 0])
+    t.all[0].submit("a shopping list with eggs")
+    if t.all[0].glass.draft is .Some(_) { t.all[0].keep_draft() }
+    t.run(2000)
+    let thing = t.all[0].carry_front().link
+    assert thing != "" && t.all[0].carry_front().kind == "thing"
+    // Who is meant: by name, and by kind where no device has that name, in every language.
+    for (said, name) in [("the tablet", "tablet"), ("my phone", "phone"), ("mi móvil", "phone"), ("dem Handy", "phone"), ("هاتفي", "phone"), ("ma montre", "watch"), ("la tablette", "tablet")] {
+        let fit = t.all[0].carry_devices(day_key(said))
+        assert fit.len() == 1 && fit[0].name == name
+    }
+    assert t.all[1].carry_devices(day_key("the computer")).len() == 1 && t.all[1].carry_devices(day_key("el ordenador"))[0].name == "desk"
+    t.all[0].submit("take this to the tablet")
+    assert t.all[0].fw_answer().starts_with(t.all[0].word("carry.sent").split("{name}")[0]) && t.all[0].fw_answer().contains("tablet")
+    t.run(3000)
+    // Nobody was at the tablet: it is in front there. The computer says that it arrived.
+    assert t.all[2].glass.focus == thing && t.all[2].fw_answer().contains("desk") && t.all[0].toast == t.all[0].word_with("carry.arrived", "name", "tablet")
+    assert t.all[1].glass.focus != thing && t.all[1].glass.answer.len() == 0
+    // Somebody types on the phone: there it is offered with a button, and opens when that is pressed.
+    for c in "half a line".chars() { t.all[1].key(c, 0) }
+    t.all[0].glass.focus = thing.clone()
+    t.all[0].submit("weiter auf dem Handy")
+    t.run(3000)
+    assert t.all[1].glass.focus != thing && t.all[1].toast.contains("desk") && t.all[1].glass.line == "half a line"
+    let press = t.all[1].glass.next_up.all[0].line.clone()
+    assert press == "carry take #${t.all[0].link.id()}"
+    t.all[1].submit(press)
+    assert t.all[1].glass.focus == thing
+    // A screen that may be a tablet or a small computer fits both words, and then Heme asks which is meant.
+    let wide = fw_circle([0, 0])
+    wide.all[1].resize(88, 40)
+    wide.run(8000)
+    assert wide.all[0].carry_devices(day_key("the tablet")).len() == 1 && wide.all[0].carry_devices(day_key("the computer")).len() == 1
+    // A name that is no device is somebody else's sentence.
+    assert t.all[3].carry_devices(day_key("the big one")).len() == 0
+    assert !t.all[0].follows_hears("continue on the taxes") && !t.all[0].follows_hears("send this to anna") && !t.all[0].follows_hears("put this on the list")
+    // Two things on the screen and none in front: it asks which, and the button sends that one.
+    let two = fw_circle([0, 0])
+    two.all[0].submit("a shopping list with eggs")
+    two.all[0].submit("a timer for 10 minutes")
+    two.run(1000)
+    two.all[0].glass.focus = ""
+    two.all[0].things.last = ""
+    two.all[0].store.write(two.all[0].time(), "you", "notes/other.txt", "Other\nx")
+    two.all[0].store.record(two.all[0].time(), "you", .Remove, "notes/other.txt", .None, "")
+    two.all[0].submit("take this to my phone")
+    assert two.all[0].glass.spots.len() == 2 && two.all[0].fw_answer() == two.all[0].word("day.which") && two.all[0].fw_buttons().contains("carry thing #")
+    let which = two.all[0].next_now()[0].line.clone()
+    two.all[0].submit(which)
+    assert two.all[0].fw_answer().contains("phone") && two.said(0, "carry").len() == 1
+    // With nothing in front there is nothing to send, and that is said.
+    t.all[3].submit("take this to my phone")
+    assert t.all[3].fw_answer() == t.all[3].word("carry.nothing")
+}
+
+test "follows: music goes on at its place on the device one is at, and stops where it was" {
+    let t = fw_circle([MEDIA_POWER, MEDIA_POWER, MEDIA_POWER])
+    let h = "07".repeat(32)
+    for i in [0u64, 1] {
+        t.all[i].submit("add music")
+        while t.all[i].media_wants() != 0 { let _ = t.all[i].media_order() }
+        t.all[i].media_told(std.bytes.of_str("sound $h 4000000 audio/mpeg 180000\tNight Train\tA\tAlbum\n"))
+        t.all[i].key(ESC, 0)
+    }
+    t.run(2000)
+    t.all[1].submit("play night train")
+    assert t.all[1].media.state == 1
+    t.run(45_000)
+    assert t.said(0, "front").len() == 1 && t.said(0, "front")[0].a == "media"
+    let at = t.all[1].media_pos()
+    t.all[0].key(ESC, 0)
+    while t.all[0].media_wants() != 0 { let _ = t.all[0].media_order() }
+    t.all[0].submit("carry on here")
+    assert t.all[0].media.state == 1 && t.all[0].media.list[0].title == "Night Train" && t.all[0].media.pos >= 40_000 && t.all[0].media.pos <= at
+    let orders = ""
+    while t.all[0].media_wants() != 0 { orders.push("${std.text.from_utf8_lossy(t.all[0].media_order())};") }
+    assert orders.contains("play 0 ${t.all[0].media.pos};")
+    t.run(3000)
+    assert t.all[1].media.state == 2
+    // A device that doesn't hold the song says so, and nothing plays there.
+    t.all[1].media_resume()
+    t.all[1].follows.front = ""
+    t.put_down(1)
+    t.all[2].submit("carry on here")
+    assert t.all[2].media.state == 0 && t.all[2].fw_answer().contains("Night Train") && t.all[2].fw_answer().contains("phone")
+}
+
+test "follows: a watch says in a row that work runs elsewhere, shows the answer, and is told by voice what a button would do" {
+    let t = fw_circle([0, 1, 0, 0])
+    t.all[1].shell_line(FW_ASK)
+    t.run(1500)
+    // No room for a row of buttons: the one sentence that matters, under the dot.
+    assert t.all[3].tiny() && t.all[3].ft_screen().contains("phone is working") && t.all[3].next_places().len() == 0
+    t.all[1].used_at = 0
+    let _ = std.mem.replace(mut t.all[1].outbox, "")
+    t.all[1].reply("SAY Emmanuel Macron.")
+    t.run(3000)
+    assert t.all[3].ft_screen().contains(t.all[3].word("follow.ready").split(" ")[1])
+    // Said to the watch, in any language: the answer, once, here.
+    t.all[3].submit("montre la réponse")
+    assert t.all[3].fw_answer().ends_with("/ Emmanuel Macron.") && t.all[3].ft_screen().contains("Macron")
+    t.run(3000)
+    assert t.said(0, "seen").len() == 1 && t.all[0].fw_above() == ""
+    // With no work shown these sentences are somebody else's.
+    assert !t.all[3].follows_hears("forget it") && !t.all[3].follows_hears("show it") && !t.all[0].follows_hears("do it here")
+}

@@ -407,6 +407,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
     [1, () => { round = !round; k.call('heme_shape', round ? 1 : R(3)); tick() }],
     [2, () => k.call('heme_zone', R.chance(0.8) ? R(2881) : R(2 ** 32))],
     [2, () => { k.call('heme_strain', R(130), R(130), R(130)); k.call('heme_battery', R(130), R(4)); tick() }],
+    [1, () => { k.call('heme_leaving', R.chance(0.9) ? R(3) : R(2 ** 32)); tick() }],
     [6, () => {
       const scale = R.chance(0.8) ? pick([1, 2, 3, 4, 6, 10, 15, 20, 30]) : pick([0, 5, 7, 9, 11, 63, 64, 65, 1000])
       const cw = scale < 10 ? 10 * scale : scale, w = cols * cw, h = rows * 2 * cw

@@ -829,6 +829,38 @@ def fold(s):
     return "".join(out)
 
 
+
+# What Heme is doing follows the person (core/follows.blood, core/follows_carry.blood, docs/FOLLOWS.md). A star in
+# "follow.to" is a device: its name, or what kind it is.
+FOLLOWS = [
+    ("follow.what", "what are you doing for me|what are you doing for me now|what are you working on|what are you working on for me|what is running|what's running|what is running now|what is still running|what's still running|is my answer ready|what did i ask for|what did i ask you",
+     "ماذا تفعل لي|ماذا تفعل لي الآن|على ماذا تعمل|ما الذي يعمل الآن|ما الذي ما زال يعمل|هل جوابي جاهز|ماذا طلبت منك",
+     "was machst du gerade für mich|was machst du für mich|woran arbeitest du|woran arbeitest du gerade|was läuft gerade|was läuft noch|was läuft gerade noch|ist meine antwort fertig|ist meine antwort da|was habe ich gefragt",
+     "que fais-tu pour moi|qu'est-ce que tu fais pour moi|sur quoi travailles-tu|qu'est-ce qui tourne|qu'est-ce qui est en cours|qu'est-ce qui tourne encore|ma réponse est-elle prête|est-ce que ma réponse est prête|qu'est-ce que j'ai demandé",
+     "qué estás haciendo por mí|qué estás haciendo para mí|en qué estás trabajando|qué está en marcha|qué sigue en marcha|está lista mi respuesta|ya está mi respuesta|qué te pedí"),
+    ("follow.here", "carry on here|continue here|go on here|pick up here|pick it up here|take over here|i'll carry on here|i will carry on here|i'll continue here|i will continue here|continue on this device|carry on on this device|carry on where i was|continue where i left off|pick up where i left off|bring it over here",
+     "أكمل هنا|تابع هنا|واصل هنا|سأكمل هنا|أكمل على هذا الجهاز|تابع على هذا الجهاز|أكمل من حيث توقفت|تابع من حيث توقفت",
+     "hier weitermachen|mach hier weiter|weiter hier|hier weiter|ich mache hier weiter|hier fortsetzen|auf diesem gerät weitermachen|weitermachen wo ich war|da weitermachen wo ich war|mach da weiter wo ich war",
+     "continuer ici|continue ici|je continue ici|reprendre ici|reprends ici|on continue ici|continuer sur cet appareil|reprendre où j'en étais|reprends où j'en étais",
+     "seguir aquí|sigue aquí|continuar aquí|continúa aquí|sigo aquí|retomar aquí|seguir en este dispositivo|seguir donde lo dejé|continuar donde lo dejé|sigue donde lo dejé"),
+    ("follow.to", "take this to *|take it to *|move this to *|move it to *|send this to *|send it to *|bring this to *|put this on *|put it on *|open this on *|open it on *|show this on *|show it on *|continue on *|continue this on *|carry on on *|carry this on on *|go on on *|i'll continue on *|i will continue on *|hand this to *|hand it to *|hand this over to *",
+     "انقل هذا إلى *|انقله إلى *|انقل هذا الى *|انقله الى *|أرسل هذا إلى *|أرسله إلى *|افتح هذا على *|افتحه على *|أكمل على *|تابع على *|واصل على *|سأكمل على *",
+     "bring das auf *|bring das zu *|bring das zum *|schick das auf *|schick das an *|schick das zum *|öffne das auf *|öffne das am *|zeig das auf *|zeig das am *|weiter auf *|weiter am *|mach auf * weiter|mach am * weiter|auf * weitermachen|am * weitermachen|auf * fortsetzen|nimm das mit auf *|ich mache auf * weiter|ich mache am * weiter",
+     "envoie ça sur *|envoie ça à *|envoie ça au *|mets ça sur *|ouvre ça sur *|montre ça sur *|continuer sur *|continue sur *|je continue sur *|reprendre sur *|reprends sur *|passe ça sur *|passe ça à *|passe ça au *",
+     "lleva esto a *|lleva esto al *|llévalo a *|llévalo al *|manda esto a *|manda esto al *|pasa esto a *|pasa esto al *|pásalo a *|pásalo al *|abre esto en *|ábrelo en *|seguir en *|sigue en *|continuar en *|continúa en *|sigo en *"),
+    # About the work that is shown above the prompt, where its buttons can't be pressed.
+    ("follow.show", "show it|show me|show the answer|show me the answer|read it|read it to me|what is the answer|what's the answer", "أرني الجواب|أظهر الجواب|اقرأه|اقرأه لي|ما الجواب", "zeig die antwort|zeig mir die antwort|zeig es|lies es vor|lies vor|was ist die antwort", "montre la réponse|montre-moi la réponse|montre-le|lis-le|lis-la|quelle est la réponse", "muestra la respuesta|muéstrame la respuesta|muéstralo|léelo|léemelo|cuál es la respuesta"),
+    ("follow.do.here", "do it here|do it on this device|do that here|ask it here", "افعله هنا|افعله على هذا الجهاز|اسأل هنا", "mach es hier|tu es hier|mach das hier|auf diesem gerät machen", "fais-le ici|fais ça ici|fais-le sur cet appareil", "hazlo aquí|haz eso aquí|hazlo en este dispositivo"),
+    ("follow.drop", "forget it|forget that|never mind|let it go|i don't need it any more|i don't need it anymore", "انس ذلك|انسه|لا يهم|لم أعد أحتاجه", "vergiss es|vergiss das|schon gut|ich brauche es nicht mehr", "oublie ça|oublie-le|laisse tomber|je n'en ai plus besoin", "olvídalo|olvida eso|déjalo|ya no lo necesito"),
+    # What kind of device somebody means, when no device has that name.
+    ("follow.dev.phone", "phone|mobile|cell|cellphone|smartphone|iphone", "هاتف|هاتفي|الهاتف|جوال|جوالي|الجوال|موبايل|موبايلي|الموبايل", "handy|telefon|smartphone|iphone", "téléphone|portable|smartphone|iphone|mobile", "teléfono|móvil|celular|smartphone|iphone"),
+    ("follow.dev.watch", "watch|smartwatch|wrist", "ساعة|ساعتي|الساعة", "uhr|armbanduhr|smartwatch", "montre", "reloj"),
+    ("follow.dev.computer", "computer|pc|laptop|desktop|mac|notebook", "حاسوب|حاسوبي|الحاسوب|كمبيوتر|كمبيوتري|الكمبيوتر|لابتوب|اللابتوب", "computer|rechner|pc|laptop|notebook|mac", "ordinateur|ordi|pc|mac", "ordenador|computadora|computador|portátil|pc|mac"),
+    ("follow.dev.tablet", "tablet|ipad|pad", "لوح|لوحي|اللوح|تابلت|التابلت|آيباد|الآيباد", "tablet|ipad", "tablette|ipad", "tableta|tablet|ipad"),
+]
+ROWS += FOLLOWS
+
+
 MARKS = [".", ",", "!", "?", ":", ";", '"', "'", "(", ")", "؟", "،", "؛"]
 
 

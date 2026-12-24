@@ -2533,15 +2533,63 @@ AGENTS = [
     ("agents.why.denied", "{name} doesn't let this device see its agents. At {name}: hands on, and allow this device.", "{name} لا يسمح لهذا الجهاز برؤية وكلائه. على {name}: hands on، واسمح لهذا الجهاز.", "{name} lässt dieses Gerät seine Agenten nicht sehen. Auf {name}: hands on, und dieses Gerät erlauben.", "{name} ne laisse pas cet appareil voir ses agents. Sur {name} : hands on, et autorisez cet appareil.", "{name} no deja que este dispositivo vea sus agentes. En {name}: hands on, y permita este dispositivo."),
 ]
 
+# What Heme is doing follows the person from device to device (core/follows.blood, core/follows_carry.blood, docs/FOLLOWS.md).
+FOLLOWS = [
+    ("follow.this", "this device", "هذا الجهاز", "dieses Gerät", "cet appareil", "este dispositivo"),
+    ("follow.a.device", "another device", "جهاز آخر", "ein anderes Gerät", "un autre appareil", "otro dispositivo"),
+    ("follow.head", "Asked on {name} at {when}: “{what}”", "طُلب على {name} الساعة {when}: «{what}»", "Auf {name} um {when} gefragt: „{what}“", "Demandé sur {name} à {when} : « {what} »", "Pedido en {name} a las {when}: «{what}»"),
+    ("follow.head.here", "Asked here at {when}: “{what}”", "طُلب هنا الساعة {when}: «{what}»", "Hier um {when} gefragt: „{what}“", "Demandé ici à {when} : « {what} »", "Pedido aquí a las {when}: «{what}»"),
+    ("follow.head.private", "Something private, asked on {name} at {when}. It stays there.", "شيء خاص، طُلب على {name} الساعة {when}. يبقى هناك.", "Etwas Privates, auf {name} um {when} gefragt. Es bleibt dort.", "Quelque chose de privé, demandé sur {name} à {when}. Cela reste là-bas.", "Algo privado, pedido en {name} a las {when}. Se queda allí."),
+    ("follow.head.private.here", "Something private, asked here at {when}. It stays on this device.", "شيء خاص، طُلب هنا الساعة {when}. يبقى على هذا الجهاز.", "Etwas Privates, hier um {when} gefragt. Es bleibt auf diesem Gerät.", "Quelque chose de privé, demandé ici à {when}. Cela reste sur cet appareil.", "Algo privado, pedido aquí a las {when}. Se queda en este dispositivo."),
+    ("follow.ready", "The answer is ready.", "الجواب جاهز.", "Die Antwort ist da.", "La réponse est prête.", "La respuesta está lista."),
+    ("follow.needs", "It can't go on alone. It needs you.", "لا يستطيع المتابعة وحده. يحتاج إليك.", "Allein geht es nicht weiter. Es braucht Sie.", "Cela ne peut pas continuer seul. Il faut que vous regardiez.", "No puede seguir solo. Le necesita a usted."),
+    ("follow.stopped", "It stopped on {name} before it was finished. Nothing was done yet.", "توقف على {name} قبل أن ينتهي. لم يُفعل شيء بعد.", "Auf {name} hat es aufgehört, bevor es fertig war. Es wurde noch nichts getan.", "Cela s’est arrêté sur {name} avant la fin. Rien n’a encore été fait.", "Se detuvo en {name} antes de terminar. Todavía no se hizo nada."),
+    ("follow.unsure", "It stopped on {name} in the middle. I can't tell whether it happened.", "توقف على {name} في المنتصف. لا أستطيع أن أعرف هل حدث.", "Auf {name} hat es mittendrin aufgehört. Ich kann nicht sagen, ob es geschehen ist.", "Cela s’est arrêté sur {name} en plein milieu. Je ne peux pas dire si cela a eu lieu.", "Se detuvo en {name} a la mitad. No puedo saber si llegó a ocurrir."),
+    ("follow.doing", "{name} is working on it.", "{name} يعمل عليه.", "{name} arbeitet daran.", "{name} y travaille.", "{name} está trabajando en ello."),
+    ("follow.doing.here", "This device is working on it.", "هذا الجهاز يعمل عليه.", "Dieses Gerät arbeitet daran.", "Cet appareil y travaille.", "Este dispositivo está trabajando en ello."),
+    ("follow.silent", "Not heard from {name} since {when}.", "لم يصل شيء من {name} منذ {when}.", "Seit {when} nichts mehr von {name} gehört.", "Plus de nouvelles de {name} depuis {when}.", "Sin noticias de {name} desde las {when}."),
+    ("follow.silent.effect", "Not heard from {name} since {when}. I can't tell whether it happened.", "لم يصل شيء من {name} منذ {when}. لا أستطيع أن أعرف هل حدث.", "Seit {when} nichts mehr von {name} gehört. Ich kann nicht sagen, ob es geschehen ist.", "Plus de nouvelles de {name} depuis {when}. Je ne peux pas dire si cela a eu lieu.", "Sin noticias de {name} desde las {when}. No puedo saber si llegó a ocurrir."),
+    ("follow.more", "and {n} more", "و{n} أخرى", "und {n} weitere", "et {n} de plus", "y {n} más"),
+    ("follow.notice", "Your answer is ready: {what}", "جوابك جاهز: {what}", "Ihre Antwort ist da: {what}", "Votre réponse est prête : {what}", "Su respuesta está lista: {what}"),
+    ("follow.read", "answered, and you read it", "أُجيب عليه وقرأتَه", "beantwortet, und Sie haben es gelesen", "répondu, et vous l’avez lu", "respondido, y usted lo leyó"),
+    ("follow.none", "Nothing is running for you now.", "لا شيء يعمل لك الآن.", "Gerade läuft nichts für Sie.", "Rien n’est en cours pour vous.", "Ahora no hay nada en marcha para usted."),
+    ("follow.list", "What I am doing for you:", "ما أفعله لك:", "Was ich gerade für Sie tue:", "Ce que je fais pour vous :", "Lo que estoy haciendo para usted:"),
+    ("follow.here.no", "This device can't do that itself.", "هذا الجهاز لا يستطيع فعل ذلك بنفسه.", "Dieses Gerät kann das nicht selbst tun.", "Cet appareil ne peut pas le faire lui-même.", "Este dispositivo no puede hacerlo por sí mismo."),
+    ("follow.twice", "It may have happened already. Look first, and say yes only if it should happen now.", "ربما حدث بالفعل. انظر أولاً، وقل نعم فقط إذا كان يجب أن يحدث الآن.", "Vielleicht ist es schon geschehen. Sehen Sie erst nach, und sagen Sie nur Ja, wenn es jetzt geschehen soll.", "Cela a peut-être déjà eu lieu. Regardez d’abord, et ne dites oui que si cela doit se faire maintenant.", "Puede que ya haya ocurrido. Mire primero, y diga sí solo si debe hacerse ahora."),
+    ("follow.dropped", "Forgotten. Nothing more is done about it.", "نُسي. لن يُفعل أي شيء آخر بشأنه.", "Vergessen. Es wird nichts mehr dafür getan.", "Oublié. Plus rien ne sera fait pour cela.", "Olvidado. No se hará nada más al respecto."),
+    ("carry.what.page", "the text “{name}”", "النص «{name}»", "der Text „{name}“", "le texte « {name} »", "el texto «{name}»"),
+    ("carry.what.web", "the page at {name}", "الصفحة على {name}", "die Seite bei {name}", "la page de {name}", "la página de {name}"),
+    ("carry.what.talk", "the conversation “{name}”", "المحادثة «{name}»", "das Gespräch „{name}“", "la conversation « {name} »", "la conversación «{name}»"),
+    ("carry.what.line", "what you were typing: “{name}”", "ما كنت تكتبه: «{name}»", "was Sie gerade tippten: „{name}“", "ce que vous étiez en train d’écrire : « {name} »", "lo que estaba escribiendo: «{name}»"),
+    ("carry.what.media", "“{name}” at {at}", "«{name}» عند {at}", "„{name}“ bei {at}", "« {name} » à {at}", "«{name}» en {at}"),
+    ("carry.later", "It isn't on this device yet. Try again in a moment.", "لم يصل إلى هذا الجهاز بعد. حاول بعد لحظة.", "Es ist noch nicht auf diesem Gerät. Versuchen Sie es gleich noch einmal.", "Ce n’est pas encore sur cet appareil. Réessayez dans un instant.", "Todavía no está en este dispositivo. Pruebe de nuevo en un momento."),
+    ("carry.media.none", "“{name}” isn't on this device. It stays on {device}.", "«{name}» ليس على هذا الجهاز. يبقى على {device}.", "„{name}“ ist nicht auf diesem Gerät. Es bleibt auf {device}.", "« {name} » n’est pas sur cet appareil. Cela reste sur {device}.", "«{name}» no está en este dispositivo. Se queda en {device}."),
+    ("carry.none", "Nothing was open there.", "لم يكن هناك شيء مفتوح.", "Dort war nichts offen.", "Rien n’était ouvert là-bas.", "Allí no había nada abierto."),
+    ("carry.private.there", "What is open on {name} is private. It stays there.", "ما هو مفتوح على {name} خاص. يبقى هناك.", "Was auf {name} offen ist, ist privat. Es bleibt dort.", "Ce qui est ouvert sur {name} est privé. Cela reste là-bas.", "Lo que está abierto en {name} es privado. Se queda allí."),
+    ("carry.here", "From {name}: {what}", "من {name}: {what}", "Von {name}: {what}", "De {name} : {what}", "De {name}: {what}"),
+    ("carry.private", "This is private. It stays on this device.", "هذا خاص. يبقى على هذا الجهاز.", "Das ist privat. Es bleibt auf diesem Gerät.", "Ceci est privé. Cela reste sur cet appareil.", "Esto es privado. Se queda en este dispositivo."),
+    ("carry.nothing", "Nothing is open here to take along.", "لا شيء مفتوح هنا لأخذه.", "Hier ist nichts offen, das mitkommen könnte.", "Rien n’est ouvert ici à emporter.", "Aquí no hay nada abierto que llevar."),
+    ("carry.sent", "Sent to {name}: {what}", "أُرسل إلى {name}: {what}", "An {name} geschickt: {what}", "Envoyé à {name} : {what}", "Enviado a {name}: {what}"),
+    ("carry.sent.later", "{name} is not on now. It gets it when it is on again: {what}", "{name} ليس متصلاً الآن. سيصله عندما يعود: {what}", "{name} ist gerade nicht an. Es bekommt es, wenn es wieder an ist: {what}", "{name} n’est pas allumé. Il le recevra quand il le sera : {what}", "{name} no está encendido ahora. Lo recibirá cuando lo esté: {what}"),
+    ("carry.offer", "From {name}: {what}", "من {name}: {what}", "Von {name}: {what}", "De {name} : {what}", "De {name}: {what}"),
+    ("carry.arrived", "It is on {name} now.", "هو الآن على {name}.", "Es ist jetzt auf {name}.", "C’est maintenant sur {name}.", "Ahora está en {name}."),
+]
+
+FOLLOWS_LABELS = [
+    ("do it here", "افعله هنا", "hier tun", "le faire ici", "hacerlo aquí"),
+    ("all of it", "الكل", "alles", "tout", "todo"),
+]
+
+
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS:
+    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FOLLOWS:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FOLLOWS_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FOLLOWS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FOLLOWS_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

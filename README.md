@@ -68,6 +68,9 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
   No AI and no net needed, in all five languages.
 - **A day that holds together.** "A morning routine", or "after breakfast I want to walk 10 minutes": one step at a time, on any device
   and by voice, with a short version for a bad day. It counts what you did and never what you missed.
+- **It follows you.** Ask on the phone and sit down at the computer: the running work and its answer are there, once. A device that
+  goes to sleep hands its work on, nothing that sends or pays is ever done twice, and "carry on here" opens the page, the line or
+  the song that was in front on another device ([docs/FOLLOWS.md](docs/FOLLOWS.md)).
 - **Changes can be taken back.** Every change is an entry in a ledger. Rewind to an earlier moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 
@@ -144,6 +147,7 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     python3 tools/lent_circle_test.py
     node tools/world_test.mjs
     node tools/people_test.mjs
+    node tools/follows_test.mjs
     python3 tools/together_test.py
 
 `node tools/fuzz.mjs --minutes 30` fuzzes the kernel for longer, and `node tools/replay.mjs FILE` plays a recording again:
