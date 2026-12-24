@@ -1,0 +1,76 @@
+/// The card on paper and the sheet for the fridge.
+namespace heme
+
+priv fn cp_desk(powers: u32) -> Desk {
+    let d = print_desk(powers)
+    d.spare.has = true
+    d.spare.hub = "hub.example.org"
+    d.spare.secret = sp_secret(7)
+    d
+}
+
+priv fn cp_taken(mut d: Desk) -> str {
+    if d.outward_take() != "print:" { return "" }
+    std.mem.replace(mut d.printer.sheet, "")
+}
+
+test "card print: a question at this device, then one sheet that doesn't stay" {
+    for line in ["print my card", "اطبع بطاقتي", "druck meine Karte", "imprime ma carte", "imprime mi tarjeta"] {
+        let d = cp_desk(PRINT_POWER)
+        d.submit(line)
+        let .Some(c) = d.card else { let _ = dbg(line.clone()); assert false; return }
+        assert c.act is .SparePrint && d.printer.sheet == ""
+        d.key('y', 0)
+        let sheet = cp_taken(mut d)
+        let g = spare_groups(d.spare.secret)
+        assert sheet.contains("${g[0]} ${g[1]} ${g[2]} ${g[3]}") && sheet.contains("${g[4]} ${g[5]} ${g[6]} ${g[7]}") && sheet.contains("big-code") && sheet.contains("class=\"fold\"")
+        print_inert(sheet)
+        // Handed over once: nothing of it is left.
+        assert d.printer.sheet == ""
+        assert (file_at(d.store.files, WAITS_FILE) is .None)
+    }
+    // Not taken: it goes after two minutes.
+    let d = cp_desk(PRINT_POWER)
+    d.submit("print my card")
+    d.key('y', 0)
+    assert d.printer.sheet != ""
+    let _ = d.tick(d.now + CARD_SHEET_WAIT + 1000)
+    assert d.printer.sheet == ""
+}
+
+test "card print: never sent, never waiting, never for another device or without a hand" {
+    // A device that can't print says so and keeps nothing to do later.
+    let d = cp_desk(0)
+    d.submit("print my card")
+    assert d.card is .None && d.printer.sheet == "" && (file_at(d.store.files, WAITS_FILE) is .None) && cal_answer(d).len() > 20
+    // Keys from another device.
+    let r = cp_desk(PRINT_POWER)
+    r.remote = true
+    r.submit("print my card")
+    assert r.card is .None && r.printer.sheet == ""
+    // A model that read the words.
+    let m = cp_desk(PRINT_POWER)
+    m.glass.meaning_done = true
+    assert m.things_hears("print my card")
+    assert m.card is .None && m.printer.sheet == ""
+    // No card: the way to make one.
+    let n = print_desk(PRINT_POWER)
+    n.submit("print my card")
+    assert n.card is .None && n.printer.sheet == ""
+    // Another device asking by name finds nothing to print.
+    let o = cp_desk(PRINT_POWER)
+    assert o.print_asked("x", "card") != ""
+}
+
+test "card print: the fridge, this week and what is to buy" {
+    let d = print_desk(PRINT_POWER)
+    d.cal_say("add milk and eggs to my shopping list")
+    d.cal_say("dentist on friday at 10")
+    for line in ["print for the fridge", "اطبع للثلاجة", "drucke für den Kühlschrank", "imprime pour le frigo", "imprime para la nevera"] {
+        d.submit(line)
+        let sheet = cp_taken(mut d)
+        if !(sheet.contains("Dentist") && sheet.contains("ilk") && sheet.contains("<li")) { let _ = dbg("$line: ${cal_answer(d)}") }
+        assert sheet.contains("Dentist") && sheet.contains("<li")
+        print_inert(sheet)
+    }
+}
