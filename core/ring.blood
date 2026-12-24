@@ -74,6 +74,7 @@ fn ring_local(utc: u64, zone: i64) -> u64 {
 fn Ring.on_day(r: Ring, day: u64) -> bool {
     if r.days == RING_YEARLY { return ring_yearly_on(r.day, day) }
     if r.days == RING_MONTHLY { return r.month().on(day) }
+    if r.days == RING_STEPPED { return day >= r.day && (day - r.day) % larger(r.step, 1) == 0 }
     r.days >> ((day + 4) % 7).to_u8() & 1 == 1 && (r.step <= 1 || ring_weeks_on(r.day, r.step, day))
 }
 
@@ -113,6 +114,10 @@ fn Ring.last(r: Ring, utc: u64, zone: i64) -> Option<u64> {
         let at = r.once(zone)
         return if at <= utc && at >= r.from_ * 1000 { .Some(at) } else { .None }
     }
+    if r.days == RING_HOURLY {
+        let at = r.often_last(if r.until != 0 { smaller(utc, r.until * 1000) } else { utc }, zone)
+        return if at != 0 && at >= r.from_ * 1000 { .Some(at) } else { .None }
+    }
     let today = ring_local(utc, zone) / RING_DAY
     if r.days == RING_MONTHLY {
         // Today's may be still to come: then the one before.
@@ -151,6 +156,10 @@ fn Ring.next(r: Ring, utc: u64, zone: i64) -> Vec<u64> {
     }
     // One that starts later is looked for from there.
     let start = larger(utc, less(r.from_ * 1000, 1))
+    if r.days == RING_HOURLY {
+        for at in r.often_next(start, zone) { if r.until == 0 || at <= r.until * 1000 { out.push(at) } }
+        return out
+    }
     let today = ring_local(start, zone) / RING_DAY
     // The next three, also when they are months away: a phone that isn't opened for a while still rings.
     if r.days == RING_MONTHLY {
@@ -294,7 +303,7 @@ fn Desk.ring_look(mut d: Desk, env: Env) {
     // What calls now comes first, then what waits longest.
     due.sort_by { a, b => if a.loud != b.loud { if a.loud { .Less } else { .Greater } } else { a.since.cmp(b.since) } }
     coming.sort_by { a, b => a.at.cmp(b.at) }
-    coming.truncate(RING_TOLD)
+    coming = ring_told_first(coming)
     if coming.len() > 0 { look_at = smaller(look_at, coming[0].at) }
     d.ring.look_at = look_at
     let was = d.ring_mark()

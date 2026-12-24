@@ -1,0 +1,311 @@
+/// What comes back every few hours or every few days: a glass of water every two hours, the plants every three days,
+/// medicine three times a day. Every few hours means the day, from 9 to 21, unless hours were said: nobody wants to be
+/// woken to stand up. Medicine and a baby are the exception, and what comes every six hours or more goes on at night.
+/// The answer always says which of the two it is, with a button for the other.
+namespace heme
+
+/// `days` of a ring that comes every `gap` minutes: from minute `time` to `till` of each day in `how` (a bit for each
+/// weekday), or, when it has a moment `at`, from there on day and night.
+const RING_HOURLY: u32 = 512
+/// `days` of one that comes every `step` days from `day` on.
+const RING_STEPPED: u32 = 1024
+const OFTEN_FROM: u64 = 540
+const OFTEN_TILL: u64 = 1260
+/// How many of the coming ones of an hourly ring a body is told: a day of them, so that they leave room for the rest.
+const OFTEN_TOLD: u64 = 12
+const OFTEN_NIGHT: str = "day and night|night and day|around the clock|round the clock|24 hours a day|at night too|also at night"
+const OFTEN_BABY: str = "baby babies newborn infant bottle nappy nappies diaper diapers bébé bebé säugling fläschchen biberon biberón"
+/// How a sentence begins that tells or asks, or names a thing to make.
+const OFTEN_NOT: str = "i we he she it they you my what what's how why when where which who is are was were do does did can could would show play turn a the"
+
+// When
+
+/// The last moment up to `utc` of one that comes every few hours, or 0.
+fn Ring.often_last(r: Ring, utc: u64, zone: i64) -> u64 {
+    let gap = larger(r.gap, 1) * 60_000
+    if r.at != 0 {
+        let first = r.at * 1000
+        return if utc < first { 0 } else { first + (utc - first) / gap * gap }
+    }
+    let today = ring_local(utc, zone) / RING_DAY
+    // Yesterday's may go on past midnight.
+    for back in 0u64..9 {
+        if back > today { break }
+        let day = today - back
+        if r.how >> ((day + 4) % 7).to_u8() & 1 == 0 { continue }
+        let k = less(r.till, r.time) / larger(r.gap, 1) + 1
+        while k > 0 {
+            k -= 1
+            let at = ring_moment(day, r.time + k * r.gap, zone)
+            if at <= utc && at > 0 { return at }
+        }
+    }
+    0
+}
+
+/// The next moments after `utc`.
+fn Ring.often_next(r: Ring, utc: u64, zone: i64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let gap = larger(r.gap, 1) * 60_000
+    if r.at != 0 {
+        let at = r.at * 1000
+        if at <= utc { at += ((utc - at) / gap + 1) * gap }
+        while out.len() < OFTEN_TOLD { out.push(at); at += gap }
+        return out
+    }
+    let today = less(ring_local(utc, zone) / RING_DAY, 1)
+    for ahead in 0u64..10 {
+        let day = today + ahead
+        if r.how >> ((day + 4) % 7).to_u8() & 1 == 0 { continue }
+        for k in 0..(less(r.till, r.time) / larger(r.gap, 1) + 1) {
+            let at = ring_moment(day, r.time + k * r.gap, zone)
+            if at > utc && out.len() < OFTEN_TOLD { out.push(at) }
+        }
+    }
+    out
+}
+
+/// A record with `every: "hours"` as a ring, or nothing when it isn't one that can ring.
+fn ring_hours_of(v: WVal, name: str, what: str) -> Option<Ring> {
+    let gap = cal_field(v, "gap")
+    if gap < 5 || gap > 10_080 { return .None }
+    let from_ = cal_field(v, "from")
+    let until = cal_field(v, "until")
+    let at = cal_field(v, "at")
+    if at != 0 {
+        if at > 253_402_300_799 { return .None }
+        return .Some(Ring { key: w_hash("$name\n$what\n$at/hours$gap"), what: what.clone(), at, time: 0, day: 0, days: RING_HOURLY, from_, until, val: v.clone(), gap })
+    }
+    let time = cal_field(v, "time")
+    let till = cal_field(v, "till")
+    if time >= 1440 || till < time || till >= time + 1440 { return .None }
+    let how: u64 = 0
+    if w_ring_field(v, "days") is .List(xs) { for x in xs { if x is .Num(n) { if n >= 0 && n < 7 * W_ONE { how = how | 1u64 << (n / W_ONE).to_u8() } } } } else { how = RING_ALL_DAYS }
+    if how == 0 { return .None }
+    .Some(Ring { key: w_hash("$name\n$what\n$time-$till/hours$gap.$how"), what: what.clone(), at: 0, time, day: 0, days: RING_HOURLY, from_, until, val: v.clone(), how, gap, till })
+}
+
+/// As many of the coming moments as a body is told: the first of each thing before the second of any, so that what
+/// rings each hour never crowds out next week's doctor.
+fn ring_told_first(all: Vec<RingNext>) -> Vec<RingNext> {
+    if all.len() <= RING_TOLD { return all.clone() }
+    let seen: Vec<u64> = []
+    let first: Vec<bool> = []
+    for x in all {
+        first.push(!seen.contains(x.key) && seen.len() < RING_TOLD)
+        if !seen.contains(x.key) { seen.push(x.key) }
+    }
+    let room = less(RING_TOLD, smaller(seen.len(), RING_TOLD))
+    let out: Vec<RingNext> = []
+    for i in 0..all.len() {
+        if first[i] { out.push(all[i].clone()) }
+        else if room > 0 { out.push(all[i].clone()); room -= 1 }
+    }
+    out
+}
+
+// In words
+
+/// "every 2 hours", "every half hour", "hourly": how many minutes lie between two, or 0.
+fn AskText.often_gap(mut r: AskText) -> u64 {
+    if r.take("every hour and a half|every one and a half hours") { return 90 }
+    if r.take("every half hour|every half an hour|each half hour|half-hourly") { return 30 }
+    if r.take("every quarter of an hour|every quarter hour") { return 15 }
+    if r.take("every couple of hours|every other hour|every second hour") { return 120 }
+    for i in 0..r.words.len() {
+        if r.words[i].used || !ask_listed("every each", r.words[i].low) || i + 2 >= r.words.len() || r.words[i + 1].used || r.words[i + 2].used { continue }
+        let n = ask_small_number(ask_number_word(r.words[i + 1].low))
+        let unit = ask_unit_seconds(r.words[i + 2].low)
+        if n == 0 || n > 600 || unit < 60 { continue }
+        let gap = n * unit / 60
+        if gap < 5 || gap > 10_080 { continue }
+        r.use_words(i, 3)
+        return gap
+    }
+    if r.take("every single hour|every hour|each hour|once an hour|hourly") { return 60 }
+    0
+}
+
+/// "8", "8:30", "8am", "8 am", "8 in the evening" at word `i`: the minute, whether the half of the day was said, and
+/// how many words it takes.
+fn AskText.often_clock(r: AskText, i: u64) -> Option<(u64, bool, u64)> {
+    if i >= r.words.len() || r.words[i].used { return .None }
+    let low = r.words[i].low.clone()
+    if low == "noon" { return .Some((720, true, 1)) }
+    if low == "midnight" { return .Some((0, true, 1)) }
+    let half = ""
+    for end in ["am", "pm"] { if low.ends_with(end) && low.len() > 2 { half = end.clone(); low = low[0..low.len() - 2].clone() } }
+    let .Some(m) = cal_minute_of(low) else { return .None }
+    let n: u64 = 1
+    let next = if i + 1 < r.words.len() { r.words[i + 1].low.clone() } else { "" }
+    if half == "" && ask_listed("am pm a.m p.m a.m. p.m.", next) { half = if next.starts_with("a") { "am" } else { "pm" }; n = 2 }
+    if half == "" && next == "in" && i + 3 < r.words.len() && r.words[i + 2].low == "the" && ask_listed("morning afternoon evening", r.words[i + 3].low) { half = if r.words[i + 3].low == "morning" { "am" } else { "pm" }; n = 4 }
+    if half == "" && next == "at" && i + 2 < r.words.len() && r.words[i + 2].low == "night" { half = if m >= 300 { "pm" } else { "am" }; n = 3 }
+    if half == "am" && m / 60 == 12 { m -= 720 }
+    if half == "pm" && m < 720 { m += 720 }
+    .Some((m, half != "" || m >= 720 || low.starts_with("0") || low.contains(":") && m >= 360, n))
+}
+
+/// "from 9 to 17", "between 8 and 8", "from 22 until 6": from which minute to which, the second a day later when it
+/// goes past midnight.
+fn AskText.often_span(mut r: AskText) -> Option<(u64, u64)> {
+    for i in 0..r.words.len() {
+        if r.words[i].used || !ask_listed("from between", r.words[i].low) { continue }
+        let .Some(a) = r.often_clock(i + 1) else { continue }
+        let k = i + 1 + a.2
+        if k >= r.words.len() || !ask_listed("to until till and -", r.words[k].low) { continue }
+        let .Some(b) = r.often_clock(k + 1) else { continue }
+        let from_ = if !a.1 && a.0 < 360 { a.0 + 720 } else { a.0 }
+        let till = if !b.1 && b.0 <= from_ && b.0 < 720 && b.0 + 720 > from_ { b.0 + 720 } else { b.0 }
+        if till <= from_ { till += 1440 }
+        r.use_words(i, k + 1 + b.2 - i)
+        return .Some((from_, till))
+    }
+    .None
+}
+
+/// What comes back every few hours or days, in words of `ring_time`: `hours GAP` day and night from now, `hours GAP
+/// FROM` from that minute, `hours GAP FROM TILL DAYS` between two minutes; `days STEP` without the minute; `times N` for
+/// so many times a day. `night` for what doesn't wait for the morning. "" when nothing of the kind was said.
+fn AskText.ring_often(mut r: AskText, night: bool) -> str {
+    let gap = r.often_gap()
+    if gap > 0 {
+        let round = r.take(OFTEN_NIGHT)
+        let _ = r.take("all day long|all day|during the day|through the day|throughout the day|in the daytime")
+        let span = r.often_span()
+        let days = r.ring_every()
+        if span is .Some(p) { return if p.1 - p.0 < gap { "" } else { "hours $gap ${p.0} ${p.1} ${if days == 0 { RING_ALL_DAYS } else { days }}" } }
+        // "Starting at 8"
+        for i in 0..r.words.len() {
+            if r.words[i].used || !ask_listed("starting beginning start from", r.words[i].low) { continue }
+            let k = if i + 1 < r.words.len() && ask_listed("at from", r.words[i + 1].low) { i + 2 } else { i + 1 }
+            let .Some(a) = r.often_clock(k) else { continue }
+            r.use_words(i, k + a.2 - i)
+            if round || night || gap >= 360 || a.0 + gap > OFTEN_TILL { return if days == 0 { "hours $gap ${a.0}" } else { "" } }
+            return "hours $gap ${a.0} $OFTEN_TILL ${if days == 0 { RING_ALL_DAYS } else { days }}"
+        }
+        if round || night || gap >= 360 {
+            // On some days only there is no night to go on through.
+            return if days == 0 || days == RING_ALL_DAYS { "hours $gap" } else if gap < 1440 { "hours $gap 0 1439 $days" } else { "" }
+        }
+        return "hours $gap $OFTEN_FROM $OFTEN_TILL ${if days == 0 { RING_ALL_DAYS } else { days }}"
+    }
+    if r.take("every other day|every second day|each second day|every two days|every 2 days|on alternate days|alternate days") { return "days 2" }
+    for i in 0..r.words.len() {
+        if r.words[i].used || !ask_listed("every each", r.words[i].low) || i + 2 >= r.words.len() || r.words[i + 1].used || r.words[i + 2].used { continue }
+        let n = ask_small_number(ask_number_word(r.words[i + 1].low))
+        if n < 2 || n > 365 || !ask_listed("days day", r.words[i + 2].low) { continue }
+        r.use_words(i, 3)
+        return "days $n"
+    }
+    if r.take("twice a day|twice daily|two times a day|2 times a day|twice each day|twice every day") { return "times 2" }
+    for i in 0..r.words.len() {
+        if r.words[i].used || i + 3 >= r.words.len() || !ask_listed("times time", r.words[i + 1].low) || !ask_listed("a each every per", r.words[i + 2].low) || r.words[i + 3].low != "day" { continue }
+        let n = ask_small_number(ask_number_word(r.words[i].low))
+        if n < 2 || n > 6 { continue }
+        r.use_words(i, 4)
+        return "times $n"
+    }
+    ""
+}
+
+/// The minutes for so many times a day when none were said: the waking day, evenly.
+fn often_minutes(n: u64) -> Vec<u64> {
+    if n <= 2 { return [540, 1260] }
+    if n == 3 { return [480, 840, 1200] }
+    let out: Vec<u64> = []
+    for k in 0..n { out.push(480 + k * (720 / (n - 1)) / 30 * 30) }
+    out
+}
+
+/// Whether a sentence without "remind me" wants a reminder all the same: "drink water every two hours", "water the
+/// plants every three days". Not what somebody tells or asks: "I drink coffee every two hours".
+fn ask_often_wish(r: AskText) -> bool {
+    if r.words.len() < 4 || ask_listed(OFTEN_NOT, r.words[0].low) { return false }
+    let t = r.clone()
+    let _ = t.take("remind me|remind us")
+    if t.ring_often(false) == "" { return false }
+    // "Every 3 days at 10" alone is another time for what is there.
+    let _ = t.ring_times()
+    let _ = t.ring_half()
+    t.ring_what() != ""
+}
+
+/// "every 2 hours", "every other day", in a language: `key` is `when.hours`, `when.minutes` or `when.days`.
+fn often_count(tongue: str, key: str, n: u64) -> str {
+    let own = if n == 1 { "$key.1" } else if n == 2 { "$key.2" } else if n > 10 { "$key.many" } else { key.clone() }
+    moving_say(tongue, own).replace("{m}", "$n")
+}
+
+fn often_gap_said(tongue: str, gap: u64) -> str {
+    if gap % 1440 == 0 && gap > 1440 { return often_count(tongue, "when.days", gap / 1440) }
+    if gap % 60 == 0 { often_count(tongue, "when.hours", gap / 60) } else { often_count(tongue, "when.minutes", gap) }
+}
+
+/// What `hours …` comes to, as `ring_time` answers: the fields, the words, and why it can't be.
+fn often_time(n: Vec<u64>, env: Env, twelve: bool) -> (str, str, str) {
+    let bad = ("", "", "I didn't understand that time")
+    if n.len() == 0 || n[0] < 5 || n[0] > 10_080 { return bad }
+    let gap = n[0]
+    let tongue = env.tongue.clone()
+    let every = often_gap_said(tongue, gap)
+    if n.len() == 4 {
+        let (a, b, days) = (n[1], n[2], n[3])
+        if a >= 1440 || b < a || b >= a + 1440 || days == 0 { return bad }
+        let said = moving_say(tongue, "when.between").replace("{when}", every).replace("{from}", ring_minute_text(a, twelve)).replace("{to}", ring_minute_text(b % 1440, twelve))
+        let on: Vec<str> = []
+        if days != RING_ALL_DAYS {
+            for k in 0u64..7 { if days >> k.to_u8() & 1 == 1 { on.push("$k") } }
+            said = "${ring_days_said(tongue, days)}${if tongue == "ar" { "،" } else { "," }} $said"
+        }
+        return ("time: $a, till: $b, gap: $gap, ${if on.len() > 0 { "days: [${std.text.join(on, ", ")}], " } else { "" }}from: ${env.utc / 1000}, every: \"hours\", said: ${ask_quoted(said)}", said, "")
+    }
+    let now = env.utc / 1000
+    let step = gap * 60
+    let at = now + step
+    let today = ring_local(env.utc, env.zone) / RING_DAY
+    if n.len() == 2 {
+        if n[1] >= 1440 { return bad }
+        at = ring_moment(today, n[1], env.zone) / 1000
+        if at > now { at -= less(at - now, 1) / step * step } else { at += ((now - at) / step + 1) * step }
+    }
+    let said = moving_say(tongue, "when.round").replace("{when}", every)
+    let on = ring_local(at * 1000, env.zone)
+    let first = ring_at_said(tongue, ring_day_said(tongue, on / RING_DAY, today), ring_minute_text(on % RING_DAY / 60_000, twelve))
+    ("at: $at, gap: $gap, every: \"hours\", said: ${ask_quoted(said)}", "$said${moving_say(tongue, "when.first").replace("{when}", first)}", "")
+}
+
+/// The same for `days STEP MINUTE`.
+fn often_days_time(n: Vec<u64>, env: Env, twelve: bool) -> (str, str, str) {
+    if n.len() != 2 || n[0] < 2 || n[0] > 365 || n[1] >= 1440 { return ("", "", "I didn't understand that time") }
+    let local = ring_local(env.utc, env.zone)
+    let today = local / RING_DAY
+    let first = if n[1] <= local % RING_DAY / 60_000 { today + 1 } else { today }
+    let tongue = env.tongue.clone()
+    let said = often_count(tongue, "when.days", n[0])
+    let words = ring_at_said(tongue, said, ring_minute_text(n[1], twelve))
+    words.push(moving_say(tongue, "when.first").replace("{when}", ring_day_said(tongue, first, today)))
+    ("time: ${n[1]}, day: $first, every: \"days\", step: ${n[0]}, said: ${ask_quoted(said)}", words, "")
+}
+
+/// Another rhythm or other hours for the only record of a reminder: "every 3 hours", "from 8 to 18", "day and night".
+/// The new `when`, or "".
+fn often_change(src: str, mut r: AskText) -> str {
+    let hourly = ask_value_of(src, "items").contains("every: \"hours\"")
+    let try_ = r.clone()
+    let new = try_.ring_often(false)
+    if new.starts_with("hours ") { r = move try_; return new }
+    if new.starts_with("days ") {
+        let had = ring_field(src, "time")
+        let times = try_.ring_times()
+        if times.len() > 1 { return "" }
+        r = move try_
+        return "$new ${if times.len() == 1 { times[0].0 } else if had != "" { ask_small_number(had) } else { OFTEN_FROM }}"
+    }
+    if !hourly { return "" }
+    let gap = ask_small_number(ring_field(src, "gap"))
+    if r.take(OFTEN_NIGHT) { return "hours $gap" }
+    let span = r.often_span()
+    if span is .Some(p) { if p.1 - p.0 >= gap { return "hours $gap ${p.0} ${p.1} $RING_ALL_DAYS" } }
+    ""
+}

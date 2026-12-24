@@ -1,0 +1,128 @@
+/// What comes back every few hours, every few days or so many times a day.
+namespace heme
+
+/// The next moments of a widget's only ring from `utc` on, as the clock on the wall shows them.
+fn ro_next(items: str, utc: u64, zone: i64, n: u64) -> str {
+    let r = ring_hours_of(ro_value(items), "w", "Water") ?? return "none"
+    let out: Vec<str> = []
+    for t in r.next(utc, zone) { if out.len() < n { out.push(ring_minute_text(ring_local(t, zone) % RING_DAY / 60_000, false)) } }
+    std.text.join(out, " ")
+}
+
+fn ro_value(fields: str) -> WVal {
+    let ps: Vec<WPair> = []
+    for f in fields.split(" ") { let p = f.split(":"); ps.push(WPair { name: p[0].clone(), value: cal_num(std.num.parse_u64(p[1]) ?? 0) }) }
+    .Rec(move ps)
+}
+
+fn ro_last(items: str, utc: u64) -> str {
+    let r = ring_hours_of(ro_value(items), "w", "Water") ?? return "none"
+    let .Some(t) = r.last(utc, 0) else { return "never" }
+    "${rm_text(t / RING_DAY)} ${ring_minute_text(t % RING_DAY / 60_000, false)}"
+}
+
+test "often: every few hours is said back with its hours" {
+    let told = [
+        ("remind me to drink water every 2 hours", "Reminds you every 2 hours from 9:00 to 21:00: Drink water.")
+        ("remind me every hour to stand up", "Reminds you every hour from 9:00 to 21:00: Stand up.")
+        ("remind me to stand up every hour from 9 to 5", "Reminds you every hour from 9:00 to 17:00: Stand up.")
+        ("remind me to stand up every hour between 8am and 6pm on weekdays", "Reminds you every weekday, every hour from 8:00 to 18:00: Stand up.")
+        ("remind me to look out of the window every 20 minutes", "Reminds you every 20 minutes from 9:00 to 21:00: Look out of the window.")
+        ("remind me to check the oven every half hour from 22 to 2", "Reminds you every 30 minutes from 22:00 to 2:00: Check the oven.")
+        ("remind me to drink water every 2 hours day and night", "Reminds you every 2 hours, day and night, the first time today at 17:06: Drink water.")
+        ("remind me to take my antibiotics every 8 hours", "Reminds you every 8 hours, day and night, the first time today at 23:06: Take my antibiotics.")
+        ("remind me to take my antibiotics every 8 hours starting at 7", "Reminds you every 8 hours, day and night, the first time today at 23:00: Take my antibiotics.")
+        ("feed the baby every 3 hours", "Reminds you every 3 hours, day and night, the first time today at 18:06: Feed the baby.")
+        ("drink water every two hours", "Reminds you every 2 hours from 9:00 to 21:00: Drink water.")
+        ("remind me to water the plants every 3 days", "Reminds you every 3 days at 9:00, the first time tomorrow: Water the plants.")
+        ("water the plants every three days at 18:00", "Reminds you every 3 days at 18:00, the first time today: Water the plants.")
+        ("remind me every other day to run at 7", "Reminds you every other day at 7:00, the first time tomorrow: Run.")
+        ("remind me to take my antibiotics three times a day", "Reminds you every day at 8:00, 14:00 and 20:00: Take my antibiotics.")
+        ("remind me to take my drops twice a day at 8 and 20:00", "Reminds you every day at 8:00 and 20:00: Take my drops.")
+        // What was there before stays.
+        ("remind me to call mom in 2 hours", "Reminds you in 2 hours, at 17:06: Call mom.")
+        ("remind me to water the plants every other Tuesday", "Reminds you every other Tuesday at 9:00, the first time on Tuesday: Water the plants.")
+        ("remind me to take my pills every day at 8 and 20:00", "Reminds you every day at 8:00 and 20:00: Take my pills.")
+    ]
+    let wrong = ""
+    for (words, want) in told { if rw_said(words) != want { wrong.push("\n$words\n    ${rw_said(words)}\n    $want") } }
+    if wrong != "" { dbg(wrong.clone()) }
+    assert wrong == ""
+    // What somebody tells is no wish.
+    for s in ["i drink coffee every two hours", "how often is every three days", "the bus comes every 20 minutes"] { assert !ask_often_wish(ask_read(s) ?? return) }
+}
+
+test "often: the hours of a day, over midnight, and on some days only" {
+    // Sunday 15 June 2025, 15:06.
+    let now: u64 = 1_750_000_000_000
+    assert ro_next("time:540 till:1260 gap:120", now, 0, 5) == "17:00 19:00 21:00 9:00 11:00"
+    assert ro_next("time:1320 till:1560 gap:60", now, 0, 6) == "22:00 23:00 0:00 1:00 2:00 22:00"
+    assert ro_next("at:1750000000 gap:480", now, 0, 3) == "23:06 7:06 15:06"
+    assert ro_last("time:540 till:1260 gap:120", now) == "2025-6-15 15:00"
+    assert ro_last("time:540 till:1260 gap:120", now - 8 * 3_600_000) == "2025-6-14 21:00"
+    assert ro_last("time:1320 till:1560 gap:60", now - 14 * 3_600_000) == "2025-6-15 1:00"
+    assert ro_last("time:540 till:1260 gap:120 from:1750000000", now + 60_000) == "never"
+    // Told to a body: one day of them, and never in the place of something else.
+    let one = RingNext { key: 1, what: "Water", at: 1, local: 0 }
+    let many: Vec<RingNext> = []
+    for i in 0u64..40 { many.push(RingNext { at: i, ..one.clone() }) }
+    many.push(RingNext { key: 2, what: "Doctor", at: 99, local: 0 })
+    let told = ring_told_first(many)
+    assert told.len() == RING_TOLD && told[RING_TOLD - 1].what == "Doctor" && told[RING_TOLD - 2].at == RING_TOLD - 2
+}
+
+test "often: in the other languages" {
+    for (words, want) in [
+        ("erinnere mich alle 2 Stunden ans Trinken", "every 2 hours"), ("erinnere mich jede Stunde aufzustehen", "every hour"), ("erinnere mich alle drei Tage die Blumen zu gießen", "every 3 days"), ("erinnere mich dreimal am Tag an die Tabletten", "three times a day")
+        ("rappelle-moi toutes les 2 heures de boire de l'eau", "every 2 hours"), ("rappelle-moi tous les 3 jours d'arroser les plantes", "every 3 days"), ("rappelle-moi de me lever toutes les heures", "every hour")
+        ("recuérdame beber agua cada 2 horas", "every 2 hours"), ("recuérdame regar las plantas cada tres días", "every 3 days"), ("recuérdame tomar las pastillas tres veces al día", "three times a day")
+        ("ذكرني بشرب الماء كل ساعتين", "every 2 hours"), ("ذكرني بشرب الماء كل 3 ساعات", "every 3 hours"), ("ذكرني بسقي النباتات كل ثلاثة أيام", "every 3 days"), ("ذكرني بالدواء ثلاث مرات في اليوم", "three times a day")
+        // Without "remind me", and with its hours.
+        ("Baby alle 3 Stunden füttern", "every 3 hours"), ("arroser les plantes tous les 3 jours", "every 3 days"), ("beber agua cada 2 horas", "every 2 hours"), ("erinnere mich von 8 bis 18 Uhr jede Stunde ans Aufstehen", "from 8 to 18")
+        ("rappelle-moi de me lever toutes les heures de 9h à 17h", "from 9:00 am to 17:00"), ("recuérdame levantarme cada hora de 9 a 17", "from 9 to 17"), ("ذكرني بالوقوف كل ساعة من 9 إلى 17", "from 9 to 17")
+    ] {
+        let said = tongue_english(words)
+        if !said.contains(want) || rw_said(said).starts_with("no") { assert "$words: $said / ${rw_said(said)}" == want }
+    }
+    for (tongue, words, want) in [
+        ("de", "remind me to drink water every 2 hours", "Erinnert Sie alle 2 Stunden von 9:00 bis 21:00: Drink water.")
+        ("fr", "remind me to drink water every hour", "Vous rappelle toutes les heures de 9:00 à 21:00 : Drink water.")
+        ("es", "remind me to water the plants every other day", "Le recuerda cada dos días a las 9:00, la primera vez mañana: Water the plants.")
+        ("ar", "remind me to take my antibiotics every 8 hours", "يذكّرك كل 8 ساعات، ليلاً ونهاراً، أول مرة اليوم الساعة 23:06: Take my antibiotics.")
+    ] {
+        let m = make_offline(words, "", []) ?? return
+        let local = Made { path: m.path.clone(), source: m.source.clone(), say: moving_say(tongue, "draft.look"), runs: false }
+        let (f, why) = ring_fix(local, Env { tongue: tongue.clone(), ..rw_env() }, false)
+        if why != "" || f.say != want { assert "$tongue $words: $why ${f.say}" == want }
+    }
+}
+
+test "often: it rings, is answered once, rings again, and its rhythm can be changed" {
+    let d = rg_desk(FAR_SPEAKER)
+    d.cal_say("remind me to drink water every 2 hours")
+    let src = d.source_of("reminder")
+    assert src.contains("every: \"hours\"") && src.contains("gap: 120") && src.contains("till: 1260")
+    let day = RG_WALL / RG_DAY * RG_DAY
+    assert d.ring.coming[0].at == day + 17 * 3_600_000 && d.ring.coming.len() == OFTEN_TOLD
+    let seen = d.ft_screen()
+    assert seen.contains("Drink water") && seen.contains("every 2 hours from 9:00 to 21:00")
+    let _ = d.tick(1000 + day + 17 * 3_600_000 - RG_WALL - 2000)
+    let _ = d.rg_until(day + 17 * 3_600_000 - RG_WALL + 100)
+    assert d.ring_up()
+    // Nobody was there until 21:30: one card, not three.
+    let _ = d.tick(1000 + day + 21 * 3_600_000 + 1_800_000 - RG_WALL)
+    let _ = d.tick(d.now + 100)
+    assert d.ring.due.len() == 1
+    d.cal_say("done")
+    assert !d.ring_up() && d.source_of("reminder") != ""
+    assert d.ring.coming[0].at == day + RG_DAY + 9 * 3_600_000
+    d.cal_say("from 8 to 18")
+    assert d.source_of("reminder").contains("time: 480, till: 1080, gap: 120")
+    d.cal_say("day and night")
+    let round = d.source_of("reminder")
+    assert round.contains("gap: 120") && !round.contains("till: 1")
+    d.cal_say("every 3 days at 10")
+    assert d.source_of("reminder").contains("time: 600") && d.source_of("reminder").contains("every: \"days\", step: 3")
+    let shown = d.ft_screen()
+    assert shown.contains("every 3 days")
+}

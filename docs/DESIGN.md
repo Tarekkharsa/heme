@@ -514,13 +514,21 @@ letting time run, also for a widget that isn't on the screen (`core/ring_cell.bl
 | `time`, `days` | again and again, on those weekdays (Sunday 0). `days` may be left out for every day |
 | `time`, `day`, `every: "year"` | every year on the date of that day, a birthday. One of 29 February comes on the 28th in other years |
 | `time`, `day`, `every: "week"`, `weeks` | every `weeks` weeks (2 to 52) on the weekday of that day, from that day on: "every other Tuesday" |
+| `time`, `day`, `every: "days"`, `step` | every `step` days (2 to 365) from that day on: "every three days" |
+| `time`, `till`, `gap`, `every: "hours"`, perhaps `days` | every `gap` minutes from minute `time` to `till`, which may lie past midnight, on those weekdays: "every two hours from 9 to 21" |
+| `at`, `gap`, `every: "hours"` | every `gap` minutes from that moment on, day and night: "antibiotics every 8 hours" |
 | `time`, `day`, `every: "month"`, `months`, `date` or `on` | every `months` months (1 when left out) from the month of that day: on `date` (1 to 31), on the last day (`on: "last"`), on that weekday of the month as the day is (`on: "week"`: the second Tuesday), or on the last such weekday (`on: "lastweek"`). The 31st comes on the last day of a shorter month, and the 29th of February on the 28th; the answer to the wish says so. The next three are told, so a closed phone rings for months |
+
+**Every few hours** means the day, from 9:00 to 21:00, unless hours were said; medicine, a baby and what comes every six hours or
+more go on at night (`core/ring_often.blood`). The answer says which, with a button for the other. Of one that rings each hour only
+the last missed one is a card, and a body is told twelve of its coming moments, never in the place of the next one of something else.
+"Three times a day" is 8:00, 14:00 and 20:00.
 
 A reminder is said that way in five languages (`core/ring_month.blood`): "on the 1st of every month", "on the last day of the month",
 "the first Saturday of every month", "every three months on the 1st", "every other Tuesday", "every year on 4 May". What could mean two
 things asks with a button for each: "every month" with no day asks which day, "every second Tuesday" asks whether every other week or
-the second of the month. "On the 12th" alone is the next 12th. "Every three days" or "every 3 hours" can't be kept yet, as rings
-come on days of the week; the answer says so in one sentence and offers days of the week. "Whose turn is it to do the dishes" is
+the second of the month. "On the 12th" alone is the next 12th. "Three times a week" can't be kept, as nobody
+said on which days; the answer says so in one sentence and offers days of the week. "Whose turn is it to do the dishes" is
 answered with what a chore chart does, and a button to make one.
 
 `from` is optional: nothing before that second counts. `until` is optional too: nothing after that second rings, so one of every

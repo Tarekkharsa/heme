@@ -234,9 +234,16 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
     // "Remind me about Alarm" is how "set an alarm" arrives here.
     if !r.has("about alarm|smoke alarm|fire alarm|burglar alarm|car alarm|house alarm|the alarm") { let _ = r.take("an alarm|alarm|alarms") }
     // The rent on the 1st, the bins every other week, a birthday each year: see core/ring_month.blood.
-    let again = r.ring_month()
-    if again.starts_with("ask.") { return .None }
-    let every = if again == "" { r.ring_every() } else { 0 }
+    // Water every two hours, the plants every three days, drops three times a day: see core/ring_often.blood.
+    let often = r.ring_often(pills || r.words.any({ w => ask_listed(OFTEN_BABY, w.low) }))
+    let again = if often.starts_with("days ") { often.clone() } else { r.ring_month() }
+    if again.starts_with("ask.") || again != "" && again != often && often != "" { return .None }
+    if often.starts_with("hours ") {
+        let more = r.clone()
+        if more.ring_day() != "" || more.ring_times().len() > 0 || r.ring_odd() { return .None }
+        return .Some((RingWish { what: ask_capital(r.ring_what()), when: [often] }, move r))
+    }
+    let every = if often.starts_with("times ") { let _ = r.ring_every(); RING_ALL_DAYS } else if again == "" { r.ring_every() } else { 0 }
     let when: Vec<str> = []
     // How long from now, but not how long the thing itself takes: "bake for 20 minutes at 5".
     let long = r.clone()
@@ -259,7 +266,7 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
         if tonight && day == "" && every == 0 { day = "day 0" }
         let times = r.ring_times()
         // Medicine that is taken at 9 and at 21 is taken in the morning and in the evening.
-        let several = times.len() > 1 && pills
+        let several = times.len() > 1 && (pills || often != "")
         if times.len() > 1 && !several && times.any({ t => !t.1 }) && every == 0 && again == "" { return .None }
         for (m, sure) in times {
             let said = if sure { (m, "") } else { ring_hour(m, half, wake, pills, every != 0 || again != "" || several, day != "" && day != "day 0") }
@@ -268,7 +275,10 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
             else if day == "" { when.push("next ${said.0}${said.1}") }
             else { when.push("$day ${said.0}${if day == "day 0" { said.1 } else { "" }}") }
         }
-        if times.len() == 0 {
+        if times.len() == 0 && often.starts_with("times ") {
+            if day != "" || half != 0 { return .None }
+            for m in often_minutes(ask_small_number(often[6..often.len()])) { when.push("every $every $m") }
+        } else if times.len() == 0 {
             // Three days from now is three days from now, at this time of day.
             if day.starts_with("day ") && every == 0 && half == 0 && whole.has("in") { when.push("in ${ask_small_number(day[4..day.len()]) * 86400}") }
             // The rent on the 1st without an hour rings at 9 that morning, as a day without an hour does.
@@ -315,7 +325,13 @@ fn ring_cannot(words: str) -> (str, Vec<str>) {
     let kind = r.clone()
     // "Feed the baby every 3 hours" says what a reminder would, without the word.
     let hourly = r.has("every hour|every hours|hourly|every half hour|every minute|every minutes") || ask_hours_said(r)
-    if ask_kind_of(mut kind) != "reminder" && !hourly { return ("", none) }
+    if ask_often_wish(r) && ring_wish(r) is .Some(_) { return ("", none) }
+    if ask_kind_of(mut kind) != "reminder" && !hourly {
+        // "Put the bins out every second Tuesday": which of the two is asked, also without "remind me".
+        let second = r.clone()
+        let which = if ask_listed(OFTEN_NOT, r.words[0].low) { "" } else { second.ring_month() }
+        return if which.starts_with("ask.second") { ring_which(which, mut second) } else { ("", none) }
+    }
     let made = ring_wish(r)
     if made is .Some(p) { if p.0.when.len() > 0 || p.0.what == "" && r.words.len() < 4 { return ("", none) } }
     // Which day of the month, or which of two meanings, is asked with a button for each.
@@ -361,6 +377,7 @@ fn ring_which(again: str, mut r: AskText) -> (str, Vec<str>) {
     let times = r.ring_times()
     let _ = r.ring_half()
     let what = r.ring_what()
+    for tail in [" is", " are"] { if what.ends_with(tail) { what = what[0..what.len() - tail.len()].clone() } }
     let at = if times.len() == 1 { " at ${ring_minute_text(times[0].0, false)}" } else { "" }
     let one = "remind me to $what"
     let offers: Vec<str> = []
@@ -448,6 +465,8 @@ fn ring_time(when: str, env: Env, twelve: bool) -> (str, str, str) {
         for k in 0u64..7 { if n[0] >> k.to_u8() & 1 == 1 { days.push("$k") } }
         return ("time: ${n[1]}, days: [${std.text.join(days, ", ")}], from: ${env.utc / 1000}", ring_at_said(tongue, ring_days_said(tongue, n[0]), ring_minute_text(n[1], twelve)), "")
     }
+    if w[0] == "hours" { return often_time(n, env, twelve) }
+    if w[0] == "days" { return often_days_time(n, env, twelve) }
     if w[0] == "month" && n.len() == 4 {
         let (step, how, arg, m) = (n[0], n[1], n[2], n[3])
         let first = month_first(how, arg, today, m <= now)
@@ -619,8 +638,13 @@ fn ring_field(src: str, name: str) -> str {
 fn ring_change(src: str, mut r: AskText) -> str {
     let time = ring_field(src, "time")
     let after = ring_field(src, "after")
-    if time == "" && after == "" { return "" }
     let items = ask_value_of(src, "items")
+    let rhythm = often_change(src, mut r)
+    if rhythm != "" {
+        let _ = r.take("remind me|remind|reminder|ring|rings")
+        return ask_with_value(src, "items", "${items[0..items.find("\", ") ?? 0]}\", when: \"$rhythm\")]")
+    }
+    if time == "" && after == "" || items.contains("every: \"hours\"") { return "" }
     // One that comes back by its first day keeps its days: only another hour is understood.
     if items.contains("every: \"") {
         let times = r.ring_times()
@@ -667,6 +691,8 @@ fn ring_again_words(src: str) -> str {
 fn ring_changes(src: str) -> Vec<str> {
     let out: Vec<str> = []
     let time = ring_field(src, "time")
+    // Whether it shall go on at night is the one thing nobody can guess for sure.
+    if ask_value_of(src, "items").contains("every: \"hours\"") { return if ring_field(src, "gap") == "" { out } else if time != "" { ["day and night"] } else { ["from 9:00 to 21:00"] } }
     if time != "" {
         let m = ask_small_number(time)
         let other = if m < 720 { m + 720 } else { m - 720 }
