@@ -22,6 +22,11 @@ const run = (home, args, input = '') => start(home, args, input).done
 const deed = (home, name, args = {}) => run(home, ['do'], JSON.stringify({ id: 1, name, args }))
 const lines = text => text.trim().split('\n').map(l => l.split('¦'))
 const passFile = home => `${home}/.local/share/heme-companion/agent-passes.json`
+/** The processes that watch the passes of this test's own home folders: other tests of this checkout may run beside it. */
+const watching = () => fs.readdirSync('/proc').filter(p => /^\d+$/.test(p)).filter(p => {
+  try { return fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes('heme-companion\0passes') && dirs.some(d => fs.readFileSync(`/proc/${p}/environ`, 'utf8').split('\0').includes(`HOME=${d}`)) } catch { return false }
+}).map(Number)
+const unwatch = () => { for (const p of watching()) try { process.kill(p) } catch {} }
 const all = ['agents_look', 'agents_watch', 'agent_read', 'agent_answer', 'agent_stop', 'agent_send', 'agent_start']
 
 const fake = await startAgents()
@@ -234,7 +239,7 @@ try {
   const many = await Promise.all([1, 2, 3, 4, 5, 6].flatMap(n => [deed(h, 'agent_start', { ...pump, task: `Job ${n}`, ticket: `tk-many-000${n}` }), deed(h, 'agents_look')]))
   const after = JSON.parse(fs.readFileSync(passFile(h), 'utf8')).passes.filter(one => one.ticket.startsWith('tk-many'))
   check('six starts and six looks at once: every pass is kept, with its agent', many.every(x => x.code === 0) && after.length === 6 && after.every(one => one.agent), JSON.stringify(after) + many.map(x => x.out).join(''))
-  const watchers = await new Promise(done => { let s = ''; const c = spawn('pgrep', ['-fc', `${root}/companion/heme-companion passes`]); c.stdout.on('data', d => s += d); c.on('close', () => done(Number(s))) })
+  const watchers = watching().length
   check('and one process watches them all', watchers === 1, watchers)
   // The clock on the wall is turned back: the time since the computer started ends the pass all the same.
   const back2 = JSON.parse(fs.readFileSync(passFile(h), 'utf8'))
@@ -259,12 +264,12 @@ try {
   r = await deed(h, 'agents_look')
   check('a new pass is kept, and the loss is still said', r.code === 0 && lines(r.out)[0].length === 4 && JSON.parse(fs.readFileSync(passFile(h), 'utf8')).passes.some(one => one.ticket === 'tk-start-0011') && fs.existsSync(`${passFile(h)}.damaged`), r.out)
   for (const n of [4, 5, 6]) await deed(h, 'agent_stop', { agent: `t3:${job(n).threadId}` })
-  await new Promise(r => spawn('pkill', ['-f', `${root}/companion/heme-companion passes`]).on('close', r))
+  unwatch()
   // The computer started again, and nobody watches: asking what is allowed begins it.
   await run(h, ['offers'])
   await new Promise(r => setTimeout(r, 700))
   check('after a restart the watch begins again when Heme starts', fs.existsSync(`${h}/.local/share/heme-companion/agent-passes.watch`) && Number(process.kill(Number(fs.readFileSync(`${h}/.local/share/heme-companion/agent-passes.watch`, 'utf8')), 0)) === 1, '')
-  await new Promise(r => spawn('pkill', ['-f', `${root}/companion/heme-companion passes`]).on('close', r))
+  unwatch()
   fs.rmSync(`${h}/.local/share/heme-companion/agent-passes.watch`, { force: true })
   // Nobody looks: the small process ends it in time.
   const timed = fake.thread({ title: 'Timed', clientRequestId: 'heme-tk-timed-0001' })
@@ -307,7 +312,7 @@ try {
 } finally {
   await fake.close().catch(() => {})
   // The watcher that ends passes outlives the start that spawned it; the ones of this test go with it.
-  await new Promise(r => spawn('pkill', ['-f', `${root}/companion/heme-companion passes`]).on('close', r))
+  unwatch()
   for (const d of dirs) fs.rmSync(d, { recursive: true, force: true })
 }
 console.log('failed:', bad)

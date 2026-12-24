@@ -205,7 +205,9 @@ try {
   clearInterval(clock)
   await fake.close().catch(() => {})
   // A pass left the companion's watcher behind: it is this test's own.
-  spawn('pkill', ['-f', `${root}/companion/heme-companion passes`])
+  for (const p of fs.readdirSync('/proc').filter(p => /^\d+$/.test(p))) try {
+    if (fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').includes('heme-companion\0passes') && fs.readFileSync(`/proc/${p}/environ`, 'utf8').includes(`HOME=${dir}`)) process.kill(Number(p))
+  } catch {}
   await sleep(400); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
 }
 console.log('failed:', bad)
