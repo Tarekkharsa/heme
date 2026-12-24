@@ -1414,7 +1414,26 @@ WEEK = [
     ("prompt.field.least", "Press to talk", "اضغط للتحدث", "Zum Sprechen drücken", "Appuyez pour parler", "Pulse para hablar"),
     # a reminder card and what is typed while it stands there
     ("ring.said.quiet", "It is quiet now. The reminder stays until you say done or later.", "هدأ الآن. يبقى التذكير حتى تقول: تم، أو: لاحقاً.", "Jetzt ist es still. Die Erinnerung bleibt, bis Sie erledigt oder später sagen.", "C’est silencieux maintenant. Le rappel reste jusqu’à ce que vous disiez fait ou plus tard.", "Ahora está en silencio. El recordatorio se queda hasta que diga hecho o más tarde."),
+    # the ideas of the first screen that a new person asks for: a reminder, an appointment, a call
+    ("idea.remind", "remind me to take my tablets at 8", "ذكرني أن آخذ الدواء الساعة 8", "erinnere mich um 8 an meine Tabletten", "rappelle-moi de prendre mes comprimés à 8h", "recuérdame tomar mis pastillas a las 8"),
+    ("idea.remind.short", "a reminder", "تذكير", "eine Erinnerung", "un rappel", "un recordatorio"),
+    ("idea.meet", "dentist on Friday at 10", "طبيب الأسنان يوم الجمعة الساعة 10", "Zahnarzt am Freitag um 10", "dentiste vendredi à 10 h", "dentista el viernes a las 10"),
+    ("idea.call", "call Mum", "اتصل بأمي", "Mama anrufen", "appelle maman", "llama a mamá"),
+    # what a screen reader is told (core/parts.blood)
+    ("parts.button", ", button", "، زر", ", Schaltfläche", ", bouton", ", botón"),
+    ("parts.todo", ", not done", "، لم يتم", ", nicht erledigt", ", pas fait", ", sin hacer"),
+    ("parts.done", ", done", "، تم", ", erledigt", ", fait", ", hecho"),
+    ("parts.field", ", write here", "، اكتب هنا", ", hier schreiben", ", écrivez ici", ", escriba aquí"),
+    ("parts.prompt", "Say what you want, write here", "قل ما تريد، اكتب هنا", "Sagen Sie, was Sie möchten, hier schreiben", "Dites ce que vous voulez, écrivez ici", "Diga lo que quiere, escriba aquí"),
+    ("parts.making", "Making it.", "جارٍ صنعه.", "Es wird gemacht.", "Je le prépare.", "Lo estoy haciendo."),
+    ("parts.ready", "{name} is ready.", "{name} جاهز.", "{name} ist fertig.", "{name} est prêt.", "{name} está listo."),
+    ("parts.ready.ask", "Keep it, change it or drop it?", "هل تحتفظ به، أم تغيّره، أم تتركه؟", "Behalten, ändern oder verwerfen?", "Le garder, le modifier ou l’abandonner ?", "¿Guardarlo, cambiarlo o descartarlo?"),
+    ("parts.press", "You can press: {all}.", "يمكنك الضغط على: {all}.", "Sie können drücken: {all}.", "Vous pouvez appuyer sur : {all}.", "Puede pulsar: {all}."),
+    ("parts.percent", "{n} percent", "{n} بالمئة", "{n} Prozent", "{n} pour cent", "{n} por ciento"),
+    ("parts.clock", "A clock.", "ساعة.", "Eine Uhr.", "Une horloge.", "Un reloj."),
+    ("parts.curve", "A line from {a} to {b}, lowest {lo}, highest {hi}.", "خط من {a} إلى {b}، الأدنى {lo}، الأعلى {hi}.", "Eine Linie von {a} bis {b}, am niedrigsten {lo}, am höchsten {hi}.", "Une ligne de {a} à {b}, minimum {lo}, maximum {hi}.", "Una línea de {a} a {b}, mínimo {lo}, máximo {hi}."),
     ("kept.at.once", "It is kept. “Undo” takes it away again.", "تم حفظه. «تراجع» يزيله مرة أخرى.", "Es ist behalten. „Rückgängig“ nimmt es wieder weg.", "C’est gardé. « Annuler » l’enlève de nouveau.", "Está guardado. «Deshacer» lo quita otra vez."),
+    ("kept.at.once.named", "{name} is kept. “Undo” takes it away again.", "تم حفظ {name}. «تراجع» يزيله مرة أخرى.", "{name} ist behalten. „Rückgängig“ nimmt es wieder weg.", "{name} est gardé. « Annuler » l’enlève de nouveau.", "{name} está guardado. «Deshacer» lo quita otra vez."),
     # undo says what it took back, and the past is told in words (core/past.blood)
     ("past.you", "You", "أنت", "Sie", "Vous", "Usted"),
     ("past.you.on", "You, on {name},", "أنت، على {name}،", "Sie, auf {name},", "Vous, sur {name},", "Usted, en {name},"),
@@ -1456,6 +1475,7 @@ WEEK = [
 ]
 
 WEEK_LABELS = [
+    ("Everything on the screen has a good place again. Undo puts it back.", "صار لكل شيء على الشاشة مكان جيد من جديد. التراجع يعيده.", "Alles auf dem Bildschirm hat wieder einen guten Platz. Rückgängig stellt es zurück.", "Tout ce qui est à l’écran a de nouveau une bonne place. Annuler le remet.", "Todo en la pantalla tiene otra vez un buen sitio. Deshacer lo devuelve."),
     ("take that back", "تراجع عن ذلك", "das zurücknehmen", "annuler cela", "deshacer eso"),
     ("have it like this again", "أعده هكذا", "wieder so haben", "le remettre ainsi", "dejarlo así otra vez"),
     ("yes, go back", "نعم، عد", "ja, zurück", "oui, revenir", "sí, volver"),

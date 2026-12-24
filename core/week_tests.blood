@@ -388,3 +388,141 @@ test "week: a text and a list are shown as they were yesterday, and going back a
         assert wk_say(mut d, asks).contains(want)
     }
 }
+
+test "week: in Arabic a screen reader hears Arabic, the prompt keeps its letters, and help and towns are Arabic" {
+    let d = wk_desk(100, 32, "Linux test")
+    d.zone = 180
+    let _ = wk_say(mut d, "عربي")
+    d.key(ESC, 0)
+    // The cursor stands on the hint and writes no letter into it.
+    let screen = wk_screen(mut d)
+    assert screen.contains("ماذا تريد؟") && !screen.contains("تريدم") && !screen.contains("؟م")
+    assert d.parts_text().contains("focus\tقل ما تريد، اكتب هنا\n")
+    // Towns to press are written as Arabic writes them, and the one that is pressed is kept in its one spelling.
+    let said = wk_say(mut d, "الطقس")
+    assert said.contains("أين تسكن؟")
+    let towns = std.text.join([n.say.clone() for n in d.glass.next_up.all], " ")
+    assert towns.contains("الرياض؟") && towns.contains("جدة؟") && !towns.contains("Riyadh") && !towns.contains("?")
+    assert d.parts_text().contains("يمكنك الضغط على: الرياض؟")
+    assert wk_button(mut d, "جدة؟")
+    assert wk_file(d, "system/place") == "Jeddah" && wk_said(d).contains("جدة") && !wk_said(d).contains("Jeddah")
+    // The weather reaches the net, so it is still a draft, and what is said about it is Arabic.
+    assert d.glass.draft is .Some(_)
+    let parts = d.parts_text()
+    assert parts.contains("جاهز.") && parts.contains("هل تحتفظ به، أم تغيّره، أم تتركه؟")
+    for english in ["is ready", "Keep it, change it", "You can press", "write here", ", button", "Making it"] { assert !parts.contains(english) }
+    d.drop_draft()
+    // A list: its lines are "not done" in Arabic.
+    let _ = wk_say(mut d, "قائمة تسوق فيها حليب وخبز")
+    // Its field says "write here" in Arabic once it was pressed, and a line of it says "not done".
+    assert wk_press(mut d, "حليب، بيض، خبز")
+    assert d.focus_now(d.grid).ends_with("، اكتب هنا")
+    let _ = wk_screen(mut d)
+    for y in 0..d.grid.h { if d.grid.words_in(0, d.grid.w, y).trim() == "حليب" { wk_tap(mut d, 8, y) } }
+    let _ = wk_screen(mut d)
+    // The line that was ticked went down to what is done, and the one that stands there now is said with its state.
+    assert d.focus_now(d.grid).ends_with("خبز، لم يتم") && wk_file(d, "state/shopping").contains("true")
+    for english in ["Drag it", "write here", "not done"] { assert !d.parts_text().contains(english) }
+    // Help gives its examples in Arabic, and they work.
+    let help = "${d.word("plain.help.1")} ${d.word("plain.help.2")} ${d.word("plain.help.3")}"
+    assert !help.contains("timer") && !help.contains("weather") && help.contains("مؤقت لمدة 10 دقائق")
+    let _ = wk_say(mut d, "مؤقت لمدة 10 دقائق")
+    assert wk_file(d, "widgets/timer") != ""
+    // A town typed in Arabic is the same town.
+    let e = wk_desk(100, 32, "Linux test")
+    let _ = wk_say(mut e, "عربي")
+    let _ = wk_say(mut e, "أسكن في مكة")
+    assert wk_file(e, "system/place") == "Mecca"
+}
+
+test "week: the engine room is not within an everyday sentence's reach, and still there by its own name" {
+    for (tongue, tidy) in [("english", "tidy up"), ("english", "clean up"), ("deutsch", "aufräumen"), ("français", "range l'écran"), ("español", "ordena la pantalla"), ("عربي", "رتّب الشاشة")] {
+        let d = wk_desk(100, 32, "Linux test")
+        wk_list(mut d)
+        let _ = wk_say(mut d, "a clock")
+        let _ = wk_say(mut d, tongue)
+        let said = wk_say(mut d, tidy)
+        assert said == d.label("Everything on the screen has a good place again. Undo puts it back.")
+        // No window of the agent, no plan, nothing that waits for a "y".
+        assert d.space == 0 && d.dream is .None && d.glass.errand is .None
+        let screen = wk_screen(mut d)
+        for no in ["HELP WITH MY FILES", "agent waits", "yes, do it"] { assert !screen.contains(no) }
+    }
+    let d = wk_desk(100, 32, "Linux test")
+    wk_list(mut d)
+    // "Show me everything" lists what the person has and what they can do, and no look by its own name.
+    let _ = wk_say(mut d, "show me everything")
+    assert d.over == .Launcher
+    let all = std.text.join([c.name.clone() for c in d.choices()], "|")
+    assert all.contains("Shopping") && all.contains("go back in time")
+    for no in ["marrow", "plasma", "vein", "oxygen", "hemoglobin"] { assert !all.contains(no) }
+    // Somebody who asks for a look finds them.
+    d.query = "colours"
+    assert std.text.join([c.name.clone() for c in d.choices()], "|").contains("colours: plasma")
+    d.query = "marrow"
+    assert d.choices()[0].run == "theme marrow"
+    d.key(ESC, 0)
+    // "Remember …" is a note, or a reminder when it has a time.
+    let _ = wk_say(mut d, "remember the key is under the pot")
+    assert wk_file(d, "state/notes").contains("The key is under the pot") && d.dream is .None && d.space == 0
+    let _ = wk_say(mut d, "remember to call Anna at 17:00")
+    assert wk_file(d, "state/reminder").contains("Call Anna") && d.space == 0
+    // The agent by its own name, and a sentence that names a file.
+    assert d.meaning("ask tidy up") == .Shell && d.meaning("tidy up my notes") == .Agent && d.meaning("tidy up") == .Make
+}
+
+test "week: plain things are kept at once, a miss promises only what could come, and the first screen offers what people ask for" {
+    let d = wk_desk(100, 32, "Linux test")
+    // Kept at once, with the way back in the answer and under it.
+    let said = wk_say(mut d, "a shopping list")
+    assert d.glass.draft is .None && wk_file(d, "widgets/shopping") != ""
+    assert said.contains(d.word("kept.at.once")) && d.glass.next_up.all.any({ n => n.does == .Undo })
+    assert d.glass.focus == ""
+    let _ = wk_say(mut d, "undo")
+    assert wk_file(d, "widgets/shopping") == ""
+    for wish in ["a timer for 10 minutes", "remind me to take my tablets at 8", "dentist on Friday at 10"] {
+        said = wk_say(mut d, wish)
+        assert d.glass.draft is .None && said.contains(d.word("kept.at.once"))
+    }
+    assert wk_file(d, "widgets/timer") != "" && wk_file(d, "widgets/reminder") != "" && wk_file(d, "widgets/calendar") != ""
+    // What reaches the net is still shown first, with what it may do, and nothing is kept before a press.
+    said = wk_say(mut d, "the weather in Cairo")
+    assert d.glass.draft is .Some(_) && d.draft_asks() && d.draft_rows(60).len() > 0 && wk_file(d, "widgets/weather") == ""
+    assert !said.contains(d.word("kept.at.once"))
+    d.drop_draft()
+    // Changing a thing that is there is shown first too: there is something it takes the place of.
+    let _ = wk_say(mut d, "change timer to 5 minutes")
+    assert wk_file(d, "widgets/timer").contains("600") || d.glass.draft is .Some(_)
+    d.drop_draft()
+    // "I'll keep the wish" only where an AI or a newer Heme could do it one day.
+    let kept = d.word("wait.kept")
+    for miss in ["flibber gabber", "call Anna", "delete the dentist please now", "turn on the lamp", "12 plus banana"] { assert !wk_say(mut d, miss).contains(kept) }
+    for wish in ["make me a timetable for my week at school", "what is the capital of France"] { assert wk_say(mut d, wish).contains(kept) }
+    // The first screen.
+    let ideas = d.said_ideas()
+    for want in ["a shopping list with milk, eggs and bread", "remind me to take my tablets at 8", "dentist on Friday at 10"] { assert ideas.contains(want) }
+    for gone in ["count my coffees", "a world clock for Tokyo, Paris and New York", "call Mum"] { assert !ideas.contains(gone) }
+    // A call is offered where the device can phone, and every idea does something in each language.
+    for t in ["english", "عربي", "deutsch", "français", "español"] {
+        let p = wk_desk(40, 60, "phone")
+        p.powers = p.powers | OUT_PHONE
+        let _ = wk_say(mut p, t)
+        assert p.said_ideas().contains(p.word("idea.call")) && p.said_ideas().len() == 9
+        for idea in p.said_ideas() {
+            let e = wk_desk(40, 60, "phone")
+            e.powers = e.powers | OUT_PHONE
+            let _ = wk_say(mut e, t)
+            let heard = wk_say(mut e, idea)
+            let made = e.store.files.any({ f => f.path.starts_with("widgets/") })
+            assert made || e.settle.typing == "place" || heard.contains(e.word("out.unknown"))
+            assert !heard.contains(e.word("wait.kept")) && !heard.contains(e.word("cannot.none"))
+        }
+    }
+    // Larger text, also where the sentence holds a word of a sum.
+    for (line, tongue) in [("كبّر الخط", "ar"), ("mets le texte plus gros", "fr"), ("mach die Schrift größer", "de"), ("pon la letra más grande", "es"), ("make the text bigger", "en")] {
+        let e = wk_desk(100, 32, "Linux test")
+        let _ = wk_say(mut e, line)
+        assert e.settle.comfort.text == 1 && e.store.files.all({ f => !f.path.starts_with("widgets/") })
+        assert words_tongue(e.settle_tongue()) == tongue
+    }
+}
