@@ -377,7 +377,8 @@ esac
     put("page.html", "<title>a page</title>"); open(f"{work}/talk.pcm", "wb").write(b"".join(struct.pack("<h", int(16000 * math.sin(i / 16000 * 2 * math.pi * 220) * (0.4 + 0.6 * abs(math.sin(i / 16000 * 9))))) for i in range(480000)))
     port = free(18800); hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--page", f"{work}/page.html", "--letters", "none"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pc = Term("--ledger", f"{work}/pc", "--companion", helper, "--hub", f"127.0.0.1:{port}", "--no-net", exe=f"{ROOT}/out/heme-linux-x64", cols=110, rows=34)
-    pc_line = lambda s: [pc.send(k, 0.06) for k in ("\x1b", *s, "\r")]
+    # Esc and a letter that arrive together are Alt and that letter in every terminal, so Esc gets time of its own.
+    pc_line = lambda s: [pc.send(k, 0.5 if k == "\x1b" else 0.06) for k in ("\x1b", *s, "\r")]
     pc_shows = lambda rx, t=8: pc.until(lambda: re.search(rx, pc.text()), t)
     def waits(f, t=8): return pc.until(f, t) # the terminal is read meanwhile, or it would stop
     words = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
@@ -493,7 +494,7 @@ def letters():
     port = free(18900); hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--page", f"{ROOT}/out/heme.html", "--letters", "none"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pc = Term("--ledger", f"{work}/tom", "--hub", f"127.0.0.1:{port}", "--no-net", exe=f"{ROOT}/out/heme-linux-x64", cols=110, rows=34)
     pc_type = lambda s: [pc.send(k, 0.06) for k in (*s, "\r")]
-    pc_line = lambda s: [pc.send(k, 0.06) for k in ("\x1b", *s, "\r")]
+    pc_line = lambda s: [pc.send(k, 0.5 if k == "\x1b" else 0.06) for k in ("\x1b", *s, "\r")]
     pc_shows = lambda rx, t=8: pc.until(lambda: re.search(rx, " ".join(pc.text().split())), t)
     shows = lambda rx, t=8: pc.until(lambda: re.search(rx, flat()), t)
     typed = lambda line: (text(line), key("KEYCODE_ENTER"), time.sleep(0.5))

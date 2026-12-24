@@ -53,7 +53,7 @@ async function openPage(browserContextId, address) {
     tap: async (x, y) => { await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] }); await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) },
     go: async to => { await send('Page.navigate', { url: to }); await p.ready() },
     reload: async () => { await p.js('window.old = true'); await send('Page.reload'); await p.ready() },
-    ready: () => until(() => p.js('!window.old && !!window.heme')),
+    ready: () => until(() => p.js('!window.old && !!window.heme?.text?.()')),
     // The fake kernel's list: the matches of a pattern, once there are that many.
     log: async (re, times = 1, t = 5000) => { let m; await until(async () => (m = [...(await p.kept()).matchAll(new RegExp(re, 'gm'))]).length >= times, t); return m },
     order: line => p.js(`for (const c of ${JSON.stringify(line + '\r')}) heme.key(c.charCodeAt(0))`),

@@ -51,9 +51,10 @@ export async function person(o = {}) {
           const at = q.indexOf('\n'), id = +q.slice(0, at), url = q.slice(at + 1); p.fetched.push(url)
           const a = o.web?.(url), b = utf8.encode(a ?? 'no connection'); e.heme_net_in(h, id, a == null ? 0 : 200, give(b), b.length)
         }
-        // A helper of the body, such as `meaning`: o.job(kind, bytes) gives [status, answer], or nothing for none.
+        // A helper of the body, such as `meaning`: o.job(kind, bytes, id) gives [status, answer], or nothing for none,
+        // or null for one that answers later through e.heme_job_in with that id.
         if (r & 512 && o.job) for (let q; (q = outBytes(e.heme_job_out)).length;) {
-          const nl = q.indexOf(10), [id, kind] = plain.decode(q.subarray(0, nl)).split(' '), a = kind === 'stop' ? null : o.job?.(kind, q.subarray(nl + 1)) ?? [0, 'no helper here']
+          const nl = q.indexOf(10), [id, kind] = plain.decode(q.subarray(0, nl)).split(' '), got = kind === 'stop' ? null : o.job?.(kind, q.subarray(nl + 1), +id), a = got === null ? null : got ?? [0, 'no helper here']
           if (a) { const b = typeof a[1] === 'string' ? utf8.encode(a[1]) : a[1]; e.heme_job_in(h, +id, a[0], give(b), b.length) }
         }
         // An address to open; "print:" means a sheet waits, which a body hands to its printing.

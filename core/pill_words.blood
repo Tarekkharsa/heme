@@ -1,0 +1,94 @@
+/// When medicine is taken: "my pills at 8, 14 and 21:30", "tablets twice a day", "medicine in the evening". A time that
+/// was said is never put aside for the usual ones.
+namespace heme
+
+const PILL_MORNING: u64 = 480
+const PILL_MIDDAY: u64 = 840
+const PILL_EVENING: u64 = 1200
+
+/// The minutes of the day that were said, in their order. None said: an empty list.
+fn AskText.pill_times(mut r: AskText) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n = r.words.len()
+    // A number alone is an hour here, but not in "2 pills" or "500 mg".
+    for i in 0..n {
+        let low = r.words[i].low.clone()
+        if r.words[i].used || !ask_all_digits(low) || low.len() > 2 || ask_small_number(low) > 24 { continue }
+        let next = if i + 1 < n { r.words[i + 1].low.clone() } else { "" }
+        if ask_listed(RING_PILLS, next) || ask_listed("mg ml g mcg times time drop puff puffs days day weeks hours minutes min", next) { continue }
+        if ask_listed("h uhr o'clock oclock", next) { r.use_words(i + 1, 1) }
+        r.words[i].low = if low == "24" { "0:00" } else { "$low:00" }
+    }
+    // "8 in the morning and 8 in the evening": each has its own.
+    for i in 0..n {
+        let low = r.words[i].low.clone()
+        let mark = low.find(":") ?? 0
+        if r.words[i].used || mark == 0 || !ask_all_digits(low[0..mark]) || low.len() != mark + 3 || !ask_all_digits(low[mark + 1..]) { continue }
+        let j = i + 1
+        while j < n && j < i + 3 && ask_listed("in the at", r.words[j].low) { j += 1 }
+        if j >= n || r.words[j].used { continue }
+        let part = r.words[j].low.clone()
+        let h = ask_small_number(low[0..mark].clone())
+        let end = if ask_listed("morning mornings", part) { "am" } else if ask_listed("evening evenings afternoon afternoons", part) { "pm" } else if ask_listed("night nights", part) { if h >= 5 && h < 12 { "pm" } else { "am" } } else { "" }
+        if end == "" { continue }
+        r.use_words(i + 1, j - i)
+        if h > 0 && h < 13 { r.words[i].low = "$low$end" }
+    }
+    let half = r.ring_half()
+    let other = r.ring_half()
+    while out.len() < 8 {
+        let had = r.words.map({ w => w.used })
+        let .Some(m) = r.time_of_day() else { break }
+        let sure = m >= 720 || m == 0
+        for i in 0..had.len() { if r.words[i].used && !had[i] {
+            let low = r.words[i].low.clone()
+            if low.ends_with("am") || low.ends_with("pm") || low.ends_with(".m") { sure = true }
+            let k = i
+            while k > 0 && !r.words[k - 1].used && ask_listed("at by and around about", r.words[k - 1].low) { r.use_words(k - 1, 1); k -= 1 }
+        } }
+        let at = if sure || out.len() > 0 { m } else { ring_hour(m, half, false, true, true, false).0 }
+        if !out.contains(at) { out.push(at) }
+    }
+    if out.len() == 0 {
+        // "Times" and "day" may be used already, as words of a medicine list.
+        for i in 0..n {
+            let often = r.words[i].low.clone()
+            let next = if i + 1 < n { r.words[i + 1].low.clone() } else { "" }
+            let k = if often == "twice" { 2u64 } else if often == "once" { 1 } else if next is "times" | "time" { if often is "three" | "3" { 3 } else if often is "two" | "2" { 2 } else if often is "one" | "1" { 1 } else { 0 } } else { 0 }
+            if k == 0 { continue }
+            r.use_words(i, if next is "times" | "time" { 2 } else { 1 })
+            let _ = r.take("a day|per day|daily|every day|day")
+            for j in i..n { if !r.words[j].used && ask_listed("a per", r.words[j].low) { r.use_words(j, 1) } }
+            return if k == 3 { [PILL_MORNING, PILL_MIDDAY, PILL_EVENING] } else if k == 2 { [PILL_MORNING, PILL_EVENING] } else { [PILL_MORNING] }
+        }
+        if half == 1 && other > 1 { return [PILL_MORNING, PILL_EVENING] }
+        if half == 1 { return [PILL_MORNING] }
+        if half == 2 || half == 3 { return [PILL_EVENING] }
+    }
+    out.sort()
+    out
+}
+
+/// "9:00, 14:00 and 21:30".
+fn pill_said(times: Vec<u64>) -> str {
+    let out = ""
+    for i in 0..times.len() {
+        if i > 0 { out.push(if i + 1 == times.len() { " and " } else { ", " }) }
+        out.push(cal_clock_text(times[i]))
+    }
+    out
+}
+
+/// The list as Medicine keeps it.
+fn pill_items(times: Vec<u64>) -> str {
+    let out: Vec<str> = []
+    for t in times { out.push("(name: \"${if t < 660 { "Morning pills" } else if t < 1020 { "Midday pills" } else { "Evening pills" }}\", at: $t, day: 0, took: \"\", free: 0)") }
+    "[${std.text.join(out, ", ")}]"
+}
+
+/// Whether a sentence asks for Medicine and nothing of it was left out.
+fn pill_whole(words: str, files: Vec<File>) -> bool {
+    let left: Vec<str> = []
+    let .Some(m) = make_partly(words, "", files, mut left) else { return false }
+    left.len() == 0 && m.source.starts_with("widget medicine")
+}

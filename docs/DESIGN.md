@@ -1198,3 +1198,9 @@ hold what each kept; `--measure N` writes sizes and times every N days. `tools/y
 
 **On a quiet day** four devices awake send about 9 MB to the hub: a hello every `LINK_REST` (12 s) for the 20 s bound on freshness.
 Each thing shared adds its own hello, about 2.5 MB a day for each device awake. A device asleep sends nothing.
+
+## The home
+
+"Turn off the light in the kitchen" goes to the family's Home Assistant through the one computer whose companion holds its key (`core/home*.blood`,
+`companion/lib/home.js`, [HOME.md](HOME.md)). Reading is a sealed way of kind `home` with a key from the deed `open-home`; doing is `home_set`
+or, for whatever opens or guards the house, `home_open` with a card. Names from the home are foreign text, and two that fit are asked about.

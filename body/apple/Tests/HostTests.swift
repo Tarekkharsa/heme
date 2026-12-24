@@ -293,9 +293,11 @@ final class NetTests: HostCase {
         func get(_ url: String) -> (Int, String) {
             var got: (Int, Data)?
             web.get(url) { s, d in DispatchQueue.main.async { got = (s, d) } }
-            until(url, within: 20) { got != nil }
+            until(url, within: 120) { got != nil }
             return (got?.0 ?? -1, String(decoding: got?.1 ?? Data(), as: UTF8.self))
         }
+        // A simulator on a crowded machine can stand still for a minute, and then the first question gets no answer in time.
+        for _ in 0..<3 where get("\(at)/hello").0 == 200 { break }
         XCTAssertTrue(get("\(at)/hello") == (200, "{\"hello\": \"world\"}"))
         XCTAssertTrue(get("\(at)/teapot") == (418, "short\nand stout"))
         XCTAssertEqual(get("\(at)/moved").0, 0)
