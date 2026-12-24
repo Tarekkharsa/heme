@@ -2198,6 +2198,7 @@ MYDAY = [
     ("day.week.routine", "{name}: done on {n} days", "{name}: أُنجز في {n} أيام", "{name}: an {n} Tagen gemacht", "{name} : fait {n} jours", "{name}: hecho {n} días"),
     ("day.week.routine.one", "{name}: done once", "{name}: أُنجز مرة", "{name}: einmal gemacht", "{name} : fait une fois", "{name}: hecho una vez"),
     ("day.week.list", "{name}: {n} things done", "{name}: {n} أشياء أُنجزت", "{name}: {n} Dinge erledigt", "{name} : {n} choses faites", "{name}: {n} cosas hechas"),
+    ("day.week.list.one", "{name}: one thing done", "{name}: أُنجز شيء واحد", "{name}: eine Sache erledigt", "{name} : une chose faite", "{name}: una cosa hecha"),
     ("day.week.list.all", "{name}: everything done", "{name}: كل شيء أُنجز", "{name}: alles erledigt", "{name} : tout est fait", "{name}: todo hecho"),
     ("day.week.wrote", "You wrote to {names}.", "كتبت إلى {names}.", "Sie haben {names} geschrieben.", "Vous avez écrit à {names}.", "Escribió a {names}."),
     ("day.week.text", "You wrote on “{name}”.", "كتبت في «{name}».", "Sie haben an „{name}“ geschrieben.", "Vous avez écrit « {name} ».", "Escribió en «{name}»."),
