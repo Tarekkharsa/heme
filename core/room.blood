@@ -21,6 +21,10 @@ const ROOM_GAP_H: u64 = 1
 /// No strips are tried past this many: nothing that many across can be read.
 const STRIPS_MOST: u64 = 12
 
+/// Up to this many things give up rows to stand on one screen, and no thing goes below this many rows for it.
+const FEW: u64 = 6
+const LOWEST: u64 = 9
+
 /// The size of a thing that wants `w` by `h` when it is written `u` halves as large.
 pub fn zoomed_size(w: u64, h: u64, u: u64) -> (u64, u64) { (zoom_up(w, u), zoom_up(h, u)) }
 
@@ -203,8 +207,32 @@ pub fn room_share(wants: Vec<(u64, u64)>, room: Rect, most: u64) -> Vec<Rect> {
             if c.u > 0 && (best.u == 0 || c.beats(best)) { best = move c }
         }
     }
-    if best.u == 0 { return room_page(wants, room, most) }
-    cut_places(fitted, best, room)
+    if best.u > 0 { return cut_places(fitted, best, room) }
+    let (lower_, cut) = room_lower(fitted, room)
+    if cut.u > 0 { cut_places(lower_, cut, room) } else { room_page(wants, room, most) }
+}
+
+/// A few things that nearly fit: the tallest give up rows until all stand on the screen together. A thing with
+/// fewer rows draws its picture smaller and keeps its words, so this loses less than a page cut off at the top.
+fn room_lower(wants: Vec<(u64, u64)>, room: Rect) -> (Vec<(u64, u64)>, Cut) {
+    let n = wants.len()
+    let none = Cut { across: false, counts: [], u: 0, first: 0, fill: (0, 1) }
+    if n > FEW { return ([], move none) }
+    let top: u64 = 0
+    for w in wants { top = larger(top, w.1) }
+    while top > LOWEST {
+        top -= 1
+        let less_: Vec<(u64, u64)> = [(w.0, smaller(w.1, top)) for w in wants]
+        let best = none.clone()
+        for across in [false, true] {
+            for strips in 1..n + 1 {
+                let c = cut_try(less_, across, strip_counts(n, strips), room, ZOOM_PLAIN, false)
+                if c.u > 0 && (best.u == 0 || c.beats(best)) { best = move c }
+            }
+        }
+        if best.u > 0 { return (move less_, move best) }
+    }
+    ([], move none)
 }
 
 /// A page that scrolls, from the top of a room: rows of as many things as stand side by side at their usual

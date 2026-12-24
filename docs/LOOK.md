@@ -99,6 +99,8 @@ the things and from nothing else.**
   the cell it meant, and somebody who doesn't see is told the same words. All things of a page are written alike;
   only the first may be larger. A game and a photo keep sizes of their own. A screen of letters alone writes
   everything at one size, and is only placed.
+- **A few that nearly fit** (up to six) stand on one screen all the same: the tallest give up rows, down to nine. A thing
+  draws its picture smaller first and keeps its words.
 - **Too many** make a page that scrolls, in rows of as many as stand side by side. There they are written larger
   only while two of them still stand on the screen together.
 - **Nothing is remembered** about a thing Heme places, so the same things look right again after the screen was
