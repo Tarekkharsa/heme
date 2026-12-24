@@ -29,7 +29,8 @@ Heme makes one worse.
 
 ## What isn't promised yet
 
-- The protocols and Blood's cryptography have not been reviewed.
+- Nothing here is audited. The keys of the circle had one outside review, whose findings are closed ([the keys](docs/KEYS.md));
+  the other protocols and Blood's cryptography have had none.
 - A hub can't read a circle, but it can hold messages back and see when and how much is sent.
 - Each device of a circle has keys of its own, and [the keys](docs/KEYS.md) says exactly what that reaches and what not: no healing
   after a key was copied unnoticed, and nothing against a later quantum computer for whoever held the invitation. A circle made

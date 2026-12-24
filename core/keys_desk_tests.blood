@@ -115,15 +115,21 @@ test "door: with no other device left, the one that waits goes on alone with wha
     // It has something of its own, so it is asked before it joins.
     t.all[1].key('y', 0)
     t.run(3000)
-    assert door_card(t.all[1]).contains("say yes on your other device")
+    // No device of the circle is on, so there are no numbers to compare, and the card says what to do about it.
+    assert door_card(t.all[1]).contains("say yes on your other device") && door_card(t.all[1]).contains("Turn on a device that is in the circle.")
+    assert t.all[1].link.digits() == "" && !door_card(t.all[1]).contains("numbers") && door_panel(mut t.all[1]).contains("Waiting for a device of the circle. Turn one on.")
     // Waiting is the no. A letter of a sentence that was being typed when the card came answers nothing.
     t.all[1].key('n', 0)
     t.run(1000)
     assert t.all[1].card is .None && t.all[1].link.waiting()
-    // A new session has new numbers, so the card comes again: this time into the middle of a sentence.
+    // A new session changes nothing on the screen. The person opens the invitation again, and the card comes
+    // again: this time into the middle of a sentence.
     t.all[1].link.set_up(false, t.now)
     t.all[1].link.set_up(true, t.now)
+    t.run(3000)
+    assert t.all[1].card is .None
     t.all[1].glass.line = "my "
+    t.all[1].join(code)
     t.run(3000)
     assert door_card(t.all[1]).contains("say yes on your other device")
     let rest: Vec<u32> = ['y', 'a', 'r', 'n']
@@ -196,5 +202,77 @@ test "door: on a watch both questions have a short title and two answers that fi
     for tongue in ["ar", "de", "fr", "es"] {
         for title in ["waiting", "let it in?"] { assert label_in(tongue, title) != title && columns(label_in(tongue, title)) <= 14 }
         assert columns(label_in(tongue, "alone")) + columns(label_in(tongue, "wait")) <= 12 && columns(label_in(tongue, "yes")) + columns(label_in(tongue, "no")) <= 12
+    }
+}
+
+test "door: the numbers come from a device inside, so the one that waits shows them once such a device is on" {
+    let t = door_devices(["desk", "phone"])
+    t.all[0].shell_line("circle new 10.0.0.1:7000")
+    let code = t.all[0].link.invitation()
+    t.dead[0] = true
+    t.all[1].join(code)
+    t.run(4000)
+    assert t.all[1].link.waiting() && t.all[1].link.digits() == "" && door_card(t.all[1]).contains("Turn on a device that is in the circle.")
+    // The desk is turned on. Both now show the same numbers, and the card of the phone says them.
+    t.dead[0] = false
+    t.run(8000)
+    let digits = t.all[1].link.digits()
+    assert digits.len() == 7 && door_card(t.all[1]).contains("Both show these numbers: $digits") && door_card(t.all[0]).contains(digits)
+    assert door_panel(mut t.all[1]).contains("Numbers: $digits")
+    assert door_yes(mut t.all[0])
+    t.run(6000)
+    assert !t.all[1].link.waiting() && t.sees(0) == "phone "
+}
+
+test "door: the question a person looks at stays about that device, however many others come to the door" {
+    let t = door_devices(["desk", "phone"])
+    t.all[0].shell_line("circle new 10.0.0.1:7000")
+    t.run(1000)
+    // Somebody who holds the invitation is at the door first, four times, under the phone's name.
+    let wall = t.all[0].time()
+    for i in 0u64..4 { let _ = t.all[0].link.evil_asks(mut t.all[0].store, t.now, wall, evil_key("crowd $i"), 400 + i, "phone", i) }
+    t.run(1000)
+    let first = door_card(t.all[0])
+    assert first.contains("let this device in?") && first.contains("phone asks to join your devices")
+    // The person's phone comes, and more of the crowd, while the card is open.
+    t.all[1].join(t.all[0].link.invitation())
+    t.run(3000)
+    let mine = t.all[1].link.digits()
+    assert mine.len() == 7 && !first.contains(mine)
+    for i in 4u64..8 {
+        let _ = t.all[0].link.evil_asks(mut t.all[0].store, t.now, wall, evil_key("crowd $i"), 400 + i, "phone", i)
+        t.run(4500)
+        assert door_card(t.all[0]) == first
+    }
+    // The numbers on a card are not the phone's: no. One card after the other, until the one that shows them.
+    let found = false
+    for _ in 0u64..8 {
+        if found { break }
+        t.run(1000)
+        if door_card(t.all[0]).contains(mine) {
+            found = true
+            assert door_yes(mut t.all[0])
+        }
+        else { t.all[0].key('n', 0) }
+    }
+    assert found
+    t.run(6000)
+    assert !t.all[1].link.waiting() && t.sees(0) == "phone " && t.all[0].link.keys.list.count() == 2
+}
+
+test "door: two at the door with the same numbers, and a device with two keys under the old lock, are said in plain words" {
+    let t = door_devices(["desk"])
+    t.all[0].shell_line("circle new 10.0.0.1:7000")
+    t.run(500)
+    t.all[0].link.keys.news.push(.Twice)
+    t.run(100)
+    assert t.all[0].toast.contains("Two devices ask with the same numbers.")
+    let o = old_many(["desk", "phone"])
+    o.all[0].link.keys.clashed.push(o.all[1].link.dev)
+    assert door_panel(mut o.all[0]).contains("phone shows two different keys.")
+    for tongue in ["ar", "de", "fr", "es"] {
+        for words in ["Two devices ask with the same numbers. One of them is not yours. Wait until the numbers change.", "{name} shows two different keys. One of them is not your device: put {name} out and add it again.", "Turn on a device that is in the circle. It then asks whether this one may come in.", "Waiting for a device of the circle. Turn one on.", "Turn on a device of the circle and say yes there."] {
+            assert label_in(tongue, words) != words
+        }
     }
 }

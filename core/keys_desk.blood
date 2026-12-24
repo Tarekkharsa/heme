@@ -3,9 +3,16 @@
 namespace heme
 
 /// The numbers the card of a waiting device was shown for, so that it comes once and not every tick.
-pub struct AtDoor { told: str }
+/// `since` is when this device began to wait, so that a card without numbers comes only when none came soon.
+pub struct AtDoor { told: str, since: u64, waits: bool, again: u64 }
 
-pub fn AtDoor.new() -> AtDoor { AtDoor { told: "" } }
+pub fn AtDoor.new() -> AtDoor { AtDoor { told: "", since: 0, waits: false, again: 0 } }
+
+/// What the card of a waiting device is about: its numbers, or that there are none yet.
+fn Desk.keys_shows(d: Desk) -> str {
+    let digits = d.link.digits()
+    if digits == "" { "-" } else { digits }
+}
 
 fn Desk.keys_word(d: Desk, english: str, name: str, digits: str) -> str {
     d.label(english).replace("{name}", clip_words(name, 24)).replace("{digits}", digits)
@@ -23,30 +30,54 @@ pub fn Desk.keys_tick(mut d: Desk) {
             }
             .Own => d.say("Your devices are safer now: each has a key of its own.")
             .Twin => d.say("This device was a copy of another one. It is a device of its own now.")
+            .Twice => d.say("Two devices ask with the same numbers. One of them is not yours. Wait until the numbers change.")
         }
     }
-    if !d.link.waiting() { d.at_door.told = "" }
+    if !d.link.waiting() { d.at_door = AtDoor.new() }
+    else if !d.at_door.waits {
+        d.at_door.waits = true
+        d.at_door.since = d.now
+    }
+    // The person opened the invitation again: what the card said is said again.
+    if d.at_door.again != d.link.asked_again() {
+        d.at_door.again = d.link.asked_again()
+        d.at_door.told = ""
+    }
     // A question that somebody answered on another device, or that nobody asks any more, goes away by itself.
     if d.card is .Some(c) {
         // Also one whose numbers are no longer those of the device: it began a new session, and asks anew.
         let gone = match c.act {
             .LetIn { key, digits } => !d.keys_asks(key, digits)
-            .LetWait => !d.link.waiting() || d.link.digits() != d.at_door.told
+            .LetWait => !d.link.waiting() || d.keys_shows() != d.at_door.told
             _ => false
         }
         if gone { d.keys_close() }
     }
+    // The device a person is asked about stays the one in question, whoever else comes to the door meanwhile.
+    let held = NO_KEY
+    if d.card is .Some(c) && c.act is .LetIn { key, .. } { held = key }
+    d.link.hold(held)
     if d.card is .Some(_) || d.asks_person() { return }
     if d.link.waiting() {
         let digits = d.link.digits()
-        if digits == d.at_door.told { return }
-        d.at_door.told = digits.clone()
+        let shows = d.keys_shows()
+        if shows == d.at_door.told { return }
+        // The numbers come from a device inside, a moment after this one asked. Without one that is on, there are none.
+        if digits == "" && d.now < d.at_door.since + 2000 { return }
+        d.at_door.told = move shows
         let rows: Vec<Line> = [
             Line { text: d.label("A device that is in the circle now asks whether this one may come in."), tone: 0 }
             Line { text: d.keys_word("Both show these numbers: {digits}", "", digits), tone: 1 }
             Line { text: d.label("Until somebody says yes there, this device gets nothing from the others."), tone: 6 }
         ]
         if d.tiny() { rows = [Line { text: d.keys_word("Say yes on a device of the circle. Numbers: {digits}", "", digits), tone: 0 }] }
+        if digits == "" {
+            rows = [
+                Line { text: d.label("Turn on a device that is in the circle. It then asks whether this one may come in."), tone: 0 }
+                Line { text: d.label("Until somebody says yes there, this device gets nothing from the others."), tone: 6 }
+            ]
+            if d.tiny() { rows = [Line { text: d.label("Turn on a device of the circle and say yes there."), tone: 0 }] }
+        }
         let typing = d.glass.line != ""
         // Waiting is the answer that changes nothing, so it is the no: a letter typed for something else must not send this device off alone.
         // A watch has room for two short words side by side.
@@ -126,7 +157,12 @@ pub fn Desk.keys_alone(mut d: Desk) {
 /// What the devices panel says about the circle's keys, most pressing first. Nothing when all is as it should be.
 pub fn Desk.keys_notice(d: Desk) -> Vec<str> {
     let out: Vec<str> = []
-    if d.link.waiting() { out.push(d.keys_word("Waiting for a yes on a device of the circle. Numbers: {digits}", "", d.link.digits())) }
+    if d.link.waiting() {
+        let digits = d.link.digits()
+        if digits == "" { out.push(d.label("Waiting for a device of the circle. Turn one on.")) }
+        else { out.push(d.keys_word("Waiting for a yes on a device of the circle. Numbers: {digits}", "", digits)) }
+    }
+    for name in d.link.clashed() { out.push(d.keys_word("{name} shows two different keys. One of them is not your device: put {name} out and add it again.", name, "")) }
     let old = d.link.old_lock()
     for name in d.link.behind() {
         out.push(d.keys_word(if old { "{name} needs a newer Heme. Until then your devices share one key." } else { "{name} has an older Heme and can't come in. Put a newer Heme on it." }, name, ""))

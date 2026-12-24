@@ -19,7 +19,8 @@ something that must not leak.
 
 - The secret is 32 random bytes. In a circle that shares one secret, whoever has it is in the circle, until the others move on
   without them. In a circle with its own keys the 32 bytes of the invitation are a hash of a public key: they say which circle is
-  meant and let a device **ask**. It shows six numbers, a device inside shows the same, and a person there says yes or no.
+  meant and let a device **ask**. A device inside gives it a number, both then show the same six digits, and a person there
+  says yes or no. With no device of the circle on there are no digits, and the one that waits says so.
 - An invitation is `http://HOST:PORT/#CODE`. The code is the secret and three check bytes in Crockford's
   base32: 56 letters in groups of eight. Case, blanks, `-`, `_` and `.` don't matter, `O` reads as 0 and `I`, `L`
   as 1. A typo gets through once in 16 million. `heme://`, `https://` and `HOST:PORT CODE` work too.
@@ -69,9 +70,11 @@ The key is the one with label `send` and `more` = id + salt. The nonce is the co
 authenticated. Frames are at most 64 KB. Messages are sealed when they leave, so counters go out in order.
 
 A circle with its own keys uses **format 2**: the same head and four more bytes, the step of the circle's secret, and inside the
-seal the sender's signature after the message. **Format 3** is a frame of the door: a device that asks to be let in, the welcome
-for it, and a notice for a device that still speaks format 1. A circle with its own keys reads no frame of format 1: it only
-tells the sender, by that notice, that it has changed over. All of it is in KEYS.md.
+seal the sender's signature after the message. **Format 3** is a frame of the door, sealed with a key that comes from the
+invitation. Its second byte says which: 4 a device's promise (a hash of what it will say), 5 the circle's number for that promise,
+signed by the door, 1 the device saying who it is, 2 the welcome for it, which is taken only by a device that asked and names
+that asking, and 3 a notice for a device that still speaks format 1. A circle with its own keys reads no frame of format 1: it
+only tells the sender, by that notice, that it has changed over. All of it is in KEYS.md, "Joining needs a yes".
 
 ### Why a nonce is never used twice
 
@@ -119,8 +122,9 @@ Until a session is proven all it gets is a hello, at most five a second.
 | 9 list | all | the signed list of devices (KEYS.md) |
 | 10 keys | all | a device's signing key and its key for notes, signed; in a circle that shares one secret, before it changes over |
 | 11 note | one | the circle's new secret and list, sealed for one device, when a circle changes over |
+| 12 door | all | a promise from the door and the number this device gave it, so that the others show the same digits |
 
-A Heme from before drops 9 to 11 unread.
+A Heme from before drops 9 to 12 unread.
 
 "To one" is a rule the devices follow, not a wall: every member holds the same secret, so every member *could* read
 and even forge everything in the circle. A sender's id is a label among friends and not a proof. With its own keys every member

@@ -14,11 +14,24 @@ const LINK_HEAD2: u64 = 37
 const KEY_LIST: u8 = 9
 const KEY_CARD: u8 = 10
 const KEY_NOTE: u8 = 11
+/// The number a device inside gave to one at the door, for the other devices inside.
+const KEY_DOOR: u8 = 12
 
 /// How long one step of the circle's secret is used, by the device's clock.
 const KEYS_STEP_EVERY: u64 = 86_400_000
 /// How many steps a device follows at once. One that is further behind asks to be told.
 const KEYS_JUMP: u32 = 1024
+/// How many steps a device goes on when a device of its list tells it the secret: it checks every one of them.
+const KEYS_FAR: u32 = 20_000
+/// No step is counted beyond this, so no count ever runs over.
+const KEYS_STEP_MOST: u32 = 4_000_000_000
+/// How many devices that announced themselves at the door are remembered, how many numbers are given out at
+/// once, and how long it takes until there is another one to give.
+const KEYS_PENDING: u64 = 8
+const KEYS_NONCES: u64 = 8
+const KEYS_NONCE_EVERY: u64 = 4000
+/// How long a device at the door stays with the number it was given first, when it is then given another.
+const KEYS_DOOR_FRESH: u64 = 3000
 /// An old device that didn't come for this long no longer keeps a circle on the old lock.
 const KEYS_OLD_AWAY: u64 = 2_592_000_000
 const KEYS_KNOCKS: u64 = 4
@@ -28,7 +41,18 @@ const KEYS_ASK_EVERY: u64 = 4000
 const KEYS_TELL_EVERY: u64 = 2000
 
 /// A device outside that asks to be let in, until a person here says yes or no.
-pub struct KeyKnock { dev: u64, name: str, sign: [u8; 32], open: [u8; 32], once: [u8; 32], seals: u8, more: Vec<u8>, at: u64 }
+/// `commit` is what it promised before it was given a number, and `bind` is the two together: its digits come from that.
+pub struct KeyKnock { dev: u64, name: str, sign: [u8; 32], open: [u8; 32], once: [u8; 32], seals: u8, more: Vec<u8>, at: u64, commit: [u8; 32], bind: [u8; 32] }
+
+/// A device at the door that said it will ask, and the number it was given for that. `shown` once it said who it is.
+pub struct KeyPending { commit: [u8; 32], nonce: [u8; 32], at: u64, told: u64, shown: bool }
+
+/// What this device asks the circle with. `said` is its line and session key as it promised them, `blind` hides
+/// them until the circle answered with `nonce`, and `bind` ties the answer to the promise. A device of the list
+/// needs no numbers: its `bind` is a number of its own that the answer has to say back.
+pub struct KeyAsking { said: Vec<u8>, blind: [u8; 32], commit: [u8; 32], nonce: [u8; 32], got: bool, bind: [u8; 32], at: u64, since: u64, member: bool, again: bool }
+
+fn KeyAsking.none() -> KeyAsking { KeyAsking { said: [], blind: NO_KEY, commit: NO_KEY, nonce: NO_KEY, got: false, bind: NO_KEY, at: 0, since: 0, member: false, again: false } }
 
 /// A circle to go on with: its invitation's secret, its first secret, its door and its list. `out` stays behind.
 pub struct KeyOffer { secret: [u8; 32], group: [u8; 32], door: [u8; 32], out: u64, list: KeyList }
@@ -45,6 +69,8 @@ pub enum KeyNews {
     In
     /// A copy of this device's saved state is in the circle, so this one has to be let in anew.
     Twin
+    /// Two devices asked with the same numbers, and both were sent away.
+    Twice
 }
 
 /// What a device keeps for the circle's lock. `way` is 1 while the circle shares one secret and 2 once its
@@ -77,6 +103,15 @@ pub struct Keys {
     past: bool
     /// Until when a device of the old lock that was told to ask shows that it waits. Never saved.
     asked_until: u64
+    /// The door, none of it saved. On the device that asks: its asking. Inside: who announced itself, how many
+    /// numbers are left to give and since when, and the key of the device a person is looking at right now.
+    asking: KeyAsking, pending: Vec<KeyPending>, nonces: u64, nonce_at: u64, held: [u8; 32]
+    /// How often the person opened the invitation again while this device waited.
+    again: u64
+    /// A later step of the secret that was worked out for a frame, and when: the same work isn't done twice.
+    ahead: (u32, [u8; 32]), ahead_at: u64
+    /// Devices of the old lock that showed two different signing keys. Never saved.
+    clashed: Vec<u64>
 }
 
 pub fn Keys.new() -> Keys {
@@ -85,6 +120,7 @@ pub fn Keys.new() -> Keys {
         group: NO_KEY, step: 0, stepped: 0, door: NO_KEY, list: KeyList.none(), wait: false, ask_at: 0
         knocks: [], shut: [], welcomed: [], next: .None, offers: [], older: [], wall: 0, tell: false, told_at: 0
         card: false, strange: 0, noticed_at: 0, news: [], past: false, asked_until: 0
+        asking: KeyAsking.none(), pending: [], nonces: KEYS_NONCES, nonce_at: 0, held: NO_KEY, again: 0, ahead: (0, NO_KEY), ahead_at: 0, clashed: []
     }
 }
 
@@ -105,6 +141,8 @@ fn Link.keys_session(mut l: Link) {
     l.keys.once = l.draw()
     l.keys.once_open = std.crypto.x25519_public(l.keys.once)
     l.keys.card = true
+    // What was asked with the key of before is answered for nobody.
+    l.keys.asking = KeyAsking.none()
 }
 
 /// Whether this circle's devices have keys of their own.
@@ -133,6 +171,11 @@ fn Link.keys_leave(mut l: Link) {
     l.keys.tell = false
     l.keys.strange = 0
     l.keys.asked_until = 0
+    l.keys.asking = KeyAsking.none()
+    l.keys.pending = []
+    l.keys.held = NO_KEY
+    l.keys.ahead = (0, NO_KEY)
+    l.keys.clashed = []
 }
 
 fn Link.keys_line(l: Link) -> KeyLine {
@@ -241,13 +284,43 @@ fn Link.seal_out(mut l: Link, body: [u8]) -> Option<Vec<u8>> {
 }
 
 /// Goes on to a later step of the circle's secret and forgets the one of before. Every session begins anew.
-fn Link.keys_follow(mut l: Link, step: u32, group: [u8; 32]) {
+/// `days` is how many days of this device's clock the steps use up: a step that came early is paid for by the
+/// days after it, so nobody moves a device on faster than its days go by.
+fn Link.keys_follow(mut l: Link, step: u32, group: [u8; 32], days: u64) {
     std.mem.volatile_zero(mut l.keys.group)
     l.keys.group = group
     l.keys.step = step
-    l.keys.stepped = l.keys.wall
+    l.keys.stepped = if l.keys.wall == 0 || l.keys.stepped == 0 { l.keys.wall } else { l.keys.stepped + days * KEYS_STEP_EVERY }
     l.edition += 1
     if l.up { l.new_session() }
+}
+
+/// How many steps beyond its own this device follows a frame: one for each day since it took its step, by its
+/// own clock, and two more because clocks differ. Steps that came early count against the days after them.
+fn Link.keys_reach(l: Link) -> u32 {
+    let wall = l.keys.wall
+    let at = l.keys.stepped
+    if wall == 0 || at == 0 { return 2 }
+    if at > wall { return less(2, (at - wall + KEYS_STEP_EVERY - 1) / KEYS_STEP_EVERY).to_u32() }
+    smaller((wall - at) / KEYS_STEP_EVERY + 2, KEYS_JUMP.to_u64()).to_u32()
+}
+
+/// The circle's secret at a later step, for a frame that says it is from there. Nobody has shown yet that the
+/// frame is genuine, so the work is kept for the next such frame, and long work isn't done twice in a second.
+fn Link.keys_ahead(mut l: Link, step: u32) -> Option<[u8; 32]> {
+    if step == l.keys.step { return .Some(l.keys.group) }
+    let from_ = l.keys.step
+    let group = l.keys.group
+    if l.keys.ahead.0 > l.keys.step && l.keys.ahead.0 <= step {
+        from_ = l.keys.ahead.0
+        group = l.keys.ahead.1
+    }
+    else if step - l.keys.step > 8 && l.keys.ahead_at != 0 && l.now < l.keys.ahead_at + 1000 { return .None }
+    if from_ == step { return .Some(group) }
+    for _ in from_..step { group = keys_step_on(group) }
+    l.keys.ahead = (step, group)
+    l.keys.ahead_at = l.now
+    .Some(group)
 }
 
 /// A frame of a circle with its own keys. It is opened with the session's key, and then believed only when the
@@ -275,14 +348,13 @@ fn Link.keys_frame(mut l: Link, frame: [u8], mut s: Store, wall: u64) {
     }
     else {
         // Only a hello opens a session. A step that is behind ours can't be read any more: its sender hears us and follows.
-        if n > 8192 || step < l.keys.step { return }
-        if step - l.keys.step > KEYS_JUMP {
-            // Too far ahead to follow by stepping: this device was away for years, and asks to be told.
+        if n > 8192 || step < l.keys.step || step > KEYS_STEP_MOST { return }
+        if step - l.keys.step > l.keys_reach() {
+            // Further ahead than this device's days allow: it asks a device of its list, and checks what it is told.
             l.keys.strange = l.now
             return
         }
-        let group = l.keys.group
-        for _ in l.keys.step..step { group = keys_step_on(group) }
+        let .Some(group) = l.keys_ahead(step) else { return }
         let key = keys_send_key(group, l.keys.list.id, dev, salt)
         let .Some(plain) = keys_open(key, count, frame) else {
             l.keys.strange = l.now
@@ -301,7 +373,7 @@ fn Link.keys_frame(mut l: Link, frame: [u8], mut s: Store, wall: u64) {
         }
         let .Some(line) = l.keys.list.of(dev) else { return }
         if !keys_frame_signed(l.keys.list.id, frame[..LINK_HEAD2], body, plain[m..], line.sign) { return }
-        if step > l.keys.step { l.keys_follow(step, group) }
+        if step > l.keys.step { l.keys_follow(step, group, (step - l.keys.step).to_u64()) }
         l.meet(dev, salt, key, count)
         if l.session_at(salt) is .Some(i) { l.hear_hello(i, count, body) }
     }
@@ -424,6 +496,9 @@ fn Link.keys_adopt(mut l: Link, move g: KeyGift) {
     l.keys.wait = false
     l.keys.asked_until = 0
     l.keys.knocks = []
+    l.keys.pending = []
+    l.keys.asking = KeyAsking.none()
+    l.keys.ahead = (0, NO_KEY)
     l.keys.offers = []
     l.keys.next = .None
     l.keys.strange = 0
@@ -447,6 +522,14 @@ fn Link.keys_tick(mut l: Link, wall: u64) {
     l.keys.welcomed.retain { x => x.1 > now }
     l.keys.older.retain { o => now < o.at + 600_000 }
     l.keys.knocks.retain { k => now < k.at + 60_000 }
+    // A number is remembered for as long as the device it was given to goes on asking.
+    l.keys.pending.retain { p => now < p.at + (if p.shown { 90_000 } else { 30_000 }) }
+    if l.keys.nonce_at == 0 { l.keys.nonce_at = now }
+    let more = less(now, l.keys.nonce_at) / KEYS_NONCE_EVERY
+    if more > 0 {
+        l.keys.nonces = smaller(l.keys.nonces + more, KEYS_NONCES)
+        l.keys.nonce_at += more * KEYS_NONCE_EVERY
+    }
     if l.keys.way == 1 {
         // A device known from before this Heme counts as seen today: the thirty days start now, not at nothing.
         if wall != 0 { for p in mut l.pins { if p.seen == 0 { p.seen = wall } } }
@@ -462,10 +545,18 @@ fn Link.keys_tick(mut l: Link, wall: u64) {
     }
     // A circle that was founded before this device knew the time counts its first day from now. And a clock
     // that was put back must not hold the step for longer than a day.
-    if l.keys.stepped == 0 || wall < l.keys.stepped { l.keys.stepped = wall }
-    if wall >= l.keys.stepped + KEYS_STEP_EVERY {
-        let next = keys_step_on(l.keys.group)
-        l.keys_follow(l.keys.step + 1, next)
+    // Steps that came early may be two days ahead of the clock, and no more.
+    if l.keys.stepped == 0 || wall + 2 * KEYS_STEP_EVERY < l.keys.stepped { l.keys.stepped = wall }
+    if wall >= l.keys.stepped + KEYS_STEP_EVERY && l.keys.step < KEYS_STEP_MOST {
+        // One step for each day that went by, also for the days this device was off. A clock that is years on is
+        // more likely wrong than right: then it is one step, and the days are counted from now.
+        let gone = (wall - l.keys.stepped) / KEYS_STEP_EVERY
+        let far = gone > KEYS_JUMP.to_u64()
+        let days = if far { 1 } else { smaller(gone, (KEYS_STEP_MOST - l.keys.step).to_u64()) }
+        let next = l.keys.group
+        for _ in 0..days { next = keys_step_on(next) }
+        l.keys_follow(l.keys.step + days.to_u32(), next, days)
+        if far { l.keys.stepped = wall }
         if l.up { l.say_hello() }
     }
     if !l.up { return }
@@ -683,10 +774,28 @@ fn Link.keys_read_move(mut l: Link, m: u64, text: str) -> Option<LinkMove> {
         if k.dev == l.dev { me = true }
     }
     if !me { return .None }
+    // And nobody else is left behind: it is this device's list without the one that goes, no shorter. When this
+    // device knows of somebody the sender doesn't know yet, the lists have to meet first.
+    let .Some(goes) = mine.of(out) else { return .None }
+    for k in mine.all() {
+        if k.dev == out { continue }
+        if g.list.of(k.dev) is .None {
+            l.keys.tell = true
+            return .None
+        }
+    }
+    // Whoever was put out before stays named as put out, and the one that goes is named too.
+    if !keys_has_key(g.list.gone, goes.sign) { return .None }
+    if g.list.gone.len() < KEYS_GONE { for old in mine.gone { if !keys_has_key(g.list.gone, old) { return .None } } }
     l.keys.offers.retain { o => !std.crypto.ct_eq(o.secret, secret) }
     if l.keys.offers.len() >= KEYS_OFFERS { l.keys.offers.drop_front(1) }
     l.keys.offers.push(KeyOffer { secret, group: g.group, door: g.door, out, list: move g.list })
     .Some(LinkMove { secret, out: link_id(out) })
+}
+
+fn keys_has_key(all: [[u8; 32]], key: [u8]) -> bool {
+    for k in all { if std.bytes.eq(k, key) { return true } }
+    false
 }
 
 /// The circle to go on with for this secret: the one prepared here, or one that was offered.
