@@ -1569,6 +1569,17 @@ THINGS_LABELS = [
     ("The sun doesn't sink far enough tonight: Fajr and Isha are a share of the night", "الشمس لا تنزل بما يكفي الليلة: الفجر والعشاء جزء من الليل", "Die Sonne sinkt heute Nacht nicht tief genug: Fadschr und Ischa sind ein Teil der Nacht", "Le soleil ne descend pas assez cette nuit : Fajr et Isha sont une part de la nuit", "El sol no baja lo suficiente esta noche: Fajr e Isha son una parte de la noche"),
 ]
 
+# What the browser's page says where an engine can't do something (body/web/index.html, docs/WEB.md).
+BROWSER = [
+    ("page.forgets", "This browser may throw away your things here: Safari does after seven days without a visit, unless Heme is on the home screen. Your other devices or a card bring them back.", "قد يحذف هذا المتصفح أشياءك هنا: يفعل Safari ذلك بعد سبعة أيام بلا زيارة، إلا إذا كان Heme على الشاشة الرئيسية. أجهزتك الأخرى أو البطاقة تعيدها.", "Dieser Browser kann Ihre Sachen hier löschen: Safari tut das nach sieben Tagen ohne Besuch, außer Heme ist auf dem Home-Bildschirm. Ihre anderen Geräte oder eine Karte bringen sie zurück.", "Ce navigateur peut effacer vos affaires ici : Safari le fait après sept jours sans visite, sauf si Heme est sur l’écran d’accueil. Vos autres appareils ou une carte les ramènent.", "Este navegador puede borrar sus cosas aquí: Safari lo hace tras siete días sin visita, salvo que Heme esté en la pantalla de inicio. Sus otros dispositivos o una tarjeta las devuelven."),
+]
+BROWSER_LABELS = [
+    ("This browser keeps nothing for this page: what you do here is gone when it closes.", "هذا المتصفح لا يحفظ شيئاً لهذه الصفحة: ما تفعله هنا يضيع حين تُغلق.", "Dieser Browser behält nichts für diese Seite: Was Sie hier tun, ist weg, wenn sie geschlossen wird.", "Ce navigateur ne garde rien pour cette page : ce que vous faites ici disparaît à sa fermeture.", "Este navegador no guarda nada para esta página: lo que haga aquí se pierde al cerrarla."),
+    ("Press once more to open it.", "اضغط مرة أخرى لفتحه.", "Drücken Sie noch einmal, um es zu öffnen.", "Appuyez encore une fois pour l’ouvrir.", "Pulse una vez más para abrirlo."),
+    ("This browser did not allow it. Let them scan the picture.", "لم يسمح هذا المتصفح بذلك. دعهم يمسحون الصورة.", "Dieser Browser hat es nicht erlaubt. Lassen Sie das Bild scannen.", "Ce navigateur ne l’a pas permis. Faites scanner l’image.", "Este navegador no lo permitió. Que escaneen la imagen."),
+    ("This browser did not allow printing.", "لم يسمح هذا المتصفح بالطباعة.", "Dieser Browser hat das Drucken nicht erlaubt.", "Ce navigateur n’a pas permis l’impression.", "Este navegador no permitió imprimir."),
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -1582,13 +1593,13 @@ def table(rows):
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + BROWSER:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + BROWSER_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + BROWSER] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + BROWSER_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"
