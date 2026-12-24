@@ -302,6 +302,8 @@ export function live({ seed = 1, days = 365, perDay = 30, module, oldModule, log
     }
     // In the evening the devices at home meet for a while.
     w.together(w.devices.filter(d => !d.away && d.k && d.online), 20_000)
+    // With YEAR_COPIES set: each copy a device keeps beside a file, on the day it comes, to see why devices differ.
+    if (process.env.YEAR_COPIES) for (const d of w.devices.filter(d => d.k)) for (const p of d.files()?.keys() ?? []) if (p.includes('.from-') && !(w.copies ??= new Set()).has(d.name + p)) { w.copies.add(d.name + p); w.note(`${d.name} keeps ${p}`) }
     if (measureEvery && (day % measureEvery === measureEvery - 1 || day === days - 1)) measure(w)
     if (w.failures.length > 20) break
   }
