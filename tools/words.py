@@ -2200,7 +2200,7 @@ MYDAY = [
     ("day.week.list", "{name}: {n} things done", "{name}: {n} أشياء أُنجزت", "{name}: {n} Dinge erledigt", "{name} : {n} choses faites", "{name}: {n} cosas hechas"),
     ("day.week.list.one", "{name}: one thing done", "{name}: أُنجز شيء واحد", "{name}: eine Sache erledigt", "{name} : une chose faite", "{name}: una cosa hecha"),
     ("day.week.list.all", "{name}: everything done", "{name}: كل شيء أُنجز", "{name}: alles erledigt", "{name} : tout est fait", "{name}: todo hecho"),
-    ("day.week.wrote", "You wrote to {names}.", "كتبت إلى {names}.", "Sie haben {names} geschrieben.", "Vous avez écrit à {names}.", "Escribió a {names}."),
+    ("day.week.wrote", "You wrote to {names}.", "كتبت إلى {names}.", "Geschrieben an {names}.", "Vous avez écrit à {names}.", "Escribió a {names}."),
     ("day.week.text", "You wrote on “{name}”.", "كتبت في «{name}».", "Sie haben an „{name}“ geschrieben.", "Vous avez écrit « {name} ».", "Escribió en «{name}»."),
     ("day.week.thread", "Finished: {what}.", "انتهى: {what}.", "Fertig: {what}.", "Fini : {what}.", "Terminado: {what}."),
     ("day.week.quiet", "A quiet week. That is fine too.", "أسبوع هادئ. وهذا جيد أيضاً.", "Eine ruhige Woche. Das ist auch gut so.", "Une semaine calme. C’est bien aussi.", "Una semana tranquila. También está bien."),
