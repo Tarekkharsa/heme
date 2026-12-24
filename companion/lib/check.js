@@ -8,6 +8,7 @@ import { recover } from "./keep.js"
 import { alive } from "./link.js"
 import { settings } from "./settings.js"
 import { connected } from "./t3.js"
+import * as house from "./home.js"
 import { aiDir, engineFile } from "./think.js"
 
 const line = (mark, name, text) => `  ${mark} ${name.padEnd(17)} ${text}\n`
@@ -48,6 +49,18 @@ export const main = async () => {
   }
   const typing = await desk.typing()
   if (typing.way) out += `  Keys are pressed with ${{ portal: "the desktop portal, which you allowed once", mac: "System Events" }[typing.way] ?? typing.way}.${typing.way === "ydotool" ? " It types letters by their place on a US keyboard." : ""}\n`
+
+  out += "\nHome\n"
+  const found = house.key()
+  if (found === undefined) out += line("-", "Home Assistant", "not connected. To connect it: heme-companion setup home")
+  else {
+    try {
+      const session = await house.connect(found, 10)
+      try { out += line("✓", "Home Assistant", `${session.version} at ${found.address}: ${(await house.readHome(session)).things.length} things Heme may use`) } finally { session.close() }
+    } catch (error) {
+      out += line("✗", "Home Assistant", error.message)
+    }
+  }
 
   out += "\nWhat waits for you\n"
   out += line(connected() ? "✓" : "-", "T3 Code", connected() ? now.needs.t3 ? "connected" : "connected, but its questions are not shown" : "not connected. To connect it: heme-companion setup t3")
