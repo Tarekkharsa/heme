@@ -236,7 +236,7 @@ async function served() {
   // The keys are there only beside the phone's own keyboard, and only in a tool. The fake kernel has no tools.
   const bar = () => q.js(`getComputedStyle(document.querySelector('#keys button')).display !== 'none' && document.getElementById('keys').offsetHeight > 0`); check('a phone at rest shows no keys', !await bar())
   await q.js(`typing.focus(); document.body.classList.add('tool')`); check('in a tool they come with the keyboard', await bar())
-  const keys = await q.js(`[...document.querySelectorAll('#keys button')].map(b => b.textContent).join()`); check('the key bar', keys.startsWith('open,keep,drop,next,rewind,esc,↑,↓,←,→,⏎') && keys.endsWith('full screen'), keys)
+  const keys = await q.js(`[...document.querySelectorAll('#keys button')].map(b => b.textContent).join()`); check('the key bar', keys.startsWith('open,keep,drop,next,go back,close,↑,↓,←,→,⏎') && keys.endsWith('full screen'), keys)
   had = (await q.kept()).length; const spot = JSON.parse(await q.js(`(() => { const r = document.querySelectorAll('#keys button')[1].getBoundingClientRect(); return JSON.stringify([r.x + 9, r.y + 9]) })()`))
   const touch = (type, x, y) => q.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
   await touch('touchStart', ...spot); for (let i = 1; i < 6; i++) await touch('touchMove', spot[0] - i * 12, spot[1]); await touch('touchEnd'); await sleep(200)
@@ -383,7 +383,17 @@ function filter() {
   }
 }
 
+// Somebody whose browser speaks German, at the very first screen.
+async function german() {
+  const p = await openPage(await context())
+  await p.send('Emulation.setLocaleOverride', { locale: 'de-DE' }); await p.send('Network.setUserAgentOverride', { userAgent: 'Mozilla/5.0', acceptLanguage: 'de-DE' })
+  await p.go(`file://${root}/out/heme.html`)
+  const keys = () => p.js(`[...document.querySelectorAll('#keys [data-word]')].map(b => b.textContent).join()`)
+  check('a German browser gets German from the first screen, its row of keys too', await until(async () => await keys() === 'öffnen,behalten,verwerfen,weiter,zurück,schließen' && await p.js('document.documentElement.lang') === 'de' && !(await p.js('heme.text()')).includes('Nothing here yet')), [await keys(), await p.js('document.documentElement.lang'), (await p.js('heme.text()')).slice(0, 200)])
+  await p.view(390, 844, 3, true); await sleep(1200); await p.shot('german-phone')
+}
+
 filter()
-for (const [i, r] of (await Promise.allSettled([real(), reminder(), served(), tomorrow(), shared()])).entries()) if (r.status === 'rejected') check(['real', 'reminder', 'served', 'tomorrow', 'shared'][i], false, r.reason.stack)
+for (const [i, r] of (await Promise.allSettled([real(), reminder(), served(), tomorrow(), shared(), german()])).entries()) if (r.status === 'rejected') check(['real', 'reminder', 'served', 'tomorrow', 'shared', 'german'][i], false, r.reason.stack)
 check('no page errors', errors.length === 0, errors.join('\n'))
 ws.close(); chrome.kill(); await sleep(300); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (lacking.length) console.log('note: the policy in hub/conn.blood still lacks', lacking.join(' and ')); console.log('failed:', bad); process.exit(bad ? 1 : 0)

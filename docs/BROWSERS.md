@@ -1,6 +1,8 @@
 # Heme in Chrome, Firefox and Safari
 
-The page `out/heme.html` is the same in every browser: opened as a file, or given by a hub. Heme draws its own letters, so a word looks the
+The page `out/heme.html` is the same in every browser: opened as a file, or given by a hub. There is no public address yet: the page
+comes from a computer where `./heme` runs (its address for other devices stands in `~/.heme/hub.log`), or as the file itself,
+which `tools/build-all.sh` makes. It speaks the browser's language from the first screen, when Heme speaks it. Heme draws its own letters, so a word looks the
 same in each of them, down to the pixel. What differs is what a browser lets a page do. Where one can't do something, Heme doesn't offer it,
 or says so in a sentence in the person's language.
 

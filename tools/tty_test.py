@@ -26,6 +26,9 @@ SCREEN = {
 }
 
 d = tempfile.mkdtemp(prefix="heme-tty-"); lock = threading.Lock(); bad = 0
+# Heme speaks the language of the terminal's settings, and these tests read English.
+os.environ["LANG"] = "C.UTF-8"
+for k in ("LANGUAGE", "LC_ALL", "LC_MESSAGES"): os.environ.pop(k, None)
 def check(name, passed, seen=""):
     global bad
     with lock:
@@ -190,6 +193,19 @@ def start():
     check("--join is wiped from the process list", b"fromargs" not in open(f"/proc/{t.p.pid}/cmdline", "rb").read())
     t.order("get http://127.0.0.1:1/"); check("without the net a request is answered at once", t.log(r"^net 1 0 .*no way to the web"), t.seen()); t.end()
     t = Fake(env={"PATH": d}); check("no curl, no net", " powers=0 " in t.lines(), t.seen()); t.end()
+    # Without HEME_UTC_OFFSET the clock is the computer's own: a reminder at 8 must ring at 8 here, not in London.
+    from zoneinfo import ZoneInfo; from datetime import datetime
+    east = lambda z: int(datetime.now(ZoneInfo(z)).utcoffset().total_seconds()) // 60
+    for tz, want in [("Europe/Berlin", east("Europe/Berlin")), ("America/New_York", east("America/New_York")), ("Australia/Sydney", east("Australia/Sydney")),
+                     (":Asia/Kathmandu", east("Asia/Kathmandu")), ("CET-1CEST,M3.5.0,M10.5.0/3", east("Europe/Berlin")), ("AEST-10AEDT,M10.1.0,M4.1.0/3", east("Australia/Sydney")),
+                     ("<-03>3", -180), ("", 0), ("Nowhere/Atlantis", 0), ("../../etc/passwd", 0)]:
+        t = Fake("--no-net", env={"TZ": tz}, keep=("HEME_UTC_OFFSET",)); out = t.lines()
+        check(f"the time zone of TZ={tz!r} is {want} minutes", f"\nzone {want + 1440}\n" in out, out); t.end()
+    for env, want in [({"LANG": "de_DE.UTF-8"}, "de_DE.UTF-8"), ({"LANG": "de_DE.UTF-8", "LC_ALL": "ar_EG.UTF-8"}, "ar_EG.UTF-8"), ({"LANGUAGE": "fr:en", "LANG": "es_ES.UTF-8"}, "fr")]:
+        t = Fake("--no-net", env=env); out = t.lines()
+        check(f"the kernel hears the terminal's language: {want}", f"\nnote @language {want}\n" in out, out); t.end()
+    t = Fake("--no-net", keep=("HEME_UTC_OFFSET", "TZ")); out = t.lines()
+    check("without TZ, /etc/localtime", not os.path.exists("/etc/localtime") or f"\nzone {east(os.path.realpath('/etc/localtime').split('zoneinfo/')[-1]) + 1440}\n" in out, out); t.end()
     r = subprocess.run([HEME, "--net", "no-such-program"], capture_output=True, text=True); check("a missing --net program is an error", r.returncode == 2 and "no-such-program" in r.stdout, r)
     r = subprocess.run([HEME, "--help"], capture_output=True, text=True); check("--help prefers the variable", r.returncode == 0 and "HEME_JOIN" in r.stdout, r)
 
@@ -380,7 +396,7 @@ def speaker():
     check("a speaker is a power", " powers=64 " in t.lines(), t.seen()); a = time.time(); t.order("play 10 4800"); t.pump(0.4); half = os.path.getsize(f"{d}/said")
     check("sound is given in time, not at once", 9600 <= half <= 35000, half); who = pids(f"{d}/speaker.pid", 1); check("the speaker ends after the last sound", gone(who[0], 4) and time.time() - a > 1); check("every sample arrives", open(f"{d}/said", "rb").read() == want)
     t.order("play 100 4800"); t.pump(0.5); t.order("hush"); t.pump(0.3); n = os.path.getsize(f"{d}/said"); t.pump(0.3); check("falls silent when the kernel does", n == os.path.getsize(f"{d}/said") and n < 60000, n); t.end()
-    t = Fake("--no-net", "--speaker", script("nospeaker", "echo 'no card' >&2; exit 1")); t.order("play 200 4800"); check("a broken speaker says why", t.log(r"^note .*speaker program stopped: no card"), t.seen()); t.pump(0.3); t.order("job x"); check("and the kernel isn't kept waiting", t.log(r"^job 1 0") and len(t.log("^note")) == 1, t.seen()); t.end()
+    t = Fake("--no-net", "--speaker", script("nospeaker", "echo 'no card' >&2; exit 1")); t.order("play 200 4800"); check("a broken speaker says why", t.log(r"^note .*speaker program stopped: no card"), t.seen()); t.pump(0.3); t.order("job x"); check("and the kernel isn't kept waiting", t.log(r"^job 1 0") and len(t.log("^note (?!@language)")) == 1, t.seen()); t.end()
     t = Fake("--no-net"); t.order("unlock"); check("a terminal proves nothing", t.log(r"^unlocked 0$"), t.seen()); t.end()
 
 def bell():

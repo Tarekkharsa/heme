@@ -1129,6 +1129,15 @@ http.createServer((q, s) => {
     done(await w.heme(["setup", "ai"], "\n"), /AI/)
     assert.ok(!existsSync(join(w.data, "thinks")))
   })
+  test("at the very first start Enter is no AI, and a wish typed there is not taken for an answer", async () => {
+    const first = await w.heme(["setup", "ai", "first"], "\n")
+    done(first, /Enter skips it/)
+    assert.doesNotMatch(first.out, /Leave it as it is/)
+    assert.match(first.out, /Heme works without one/)
+    assert.ok(!existsSync(join(w.data, "thinks")))
+    done(await w.heme(["setup", "ai", "first"], "a shopping list\n"), /not one of the four, so Heme starts without an AI/)
+    assert.ok(!existsSync(join(w.data, "thinks")))
+  })
   test("the small one answers over a private socket, stays loaded, and says what is too much", async () => {
     const { brains } = await import("../companion/lib/setup.js")
     fake()

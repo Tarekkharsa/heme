@@ -8,6 +8,9 @@ the only program: it is the first process, and there is no shell, no login and n
 
 ## Build
 
+There is no release yet: the images come from this repository, built on Linux with these two commands, or from somebody
+who built them and hands them to you.
+
 ```
 tools/build-all.sh              # makes out/heme.wasm, among other things
 tools/build-linux.sh            # both images; "pc" or "arm64" makes only one
@@ -96,7 +99,7 @@ Plain text files with no ending, in the folder `heme` on `HEME-BOOT`, or on `HEM
 | `scale` | size of the letters: 1, 2, 3 … |
 | `turn` | 0, 90, 180 or 270, when the picture is not the right way up |
 | `hub` | `HOST:PORT` of your own hub |
-| `circle` | an invitation, to join your other devices. Read only while this machine is in no circle. Remove the file afterwards |
+| `circle` | an invitation, to join your other devices. A device inside says yes once it shows the same six digits as this machine. A machine that already holds things, or is in another circle, asks first. Remove the file afterwards |
 | `lock` | `password`: the ledger is sealed with a password, asked at every start. It needs a keyboard |
 | `updates` | an address where Heme may look for a new version, once a day. On a PC only, for now |
 
@@ -133,7 +136,8 @@ PCI cards, USB sound, AMD's built-in microphones, and the Pi's headphone jack. N
 speakers, but their built-in microphone stays silent, since its sound processor needs firmware the image doesn't carry;
 a USB headset works there. None of this has been tried on a real computer yet.
 
-A Wi-Fi password in the file `wifi` and the invitation are readable by anyone who has the stick, and whoever has the invitation is in your circle for good. A cable needs no settings: the address comes by DHCP.
+A Wi-Fi password in the file `wifi` and the invitation are readable by anyone who has the stick. Whoever has the invitation can ask to join
+your circle, and gets in only when somebody says yes at one of your devices after comparing six digits ([the keys](KEYS.md)). A cable needs no settings: the address comes by DHCP.
 Heme contacts nobody by itself, with one exception: a machine whose clock is plainly wrong, such as a Pi, asks
 `pool.ntp.org` for the time, because secure pages can't be checked without it.
 

@@ -218,6 +218,12 @@ needs `net` (or uses a plugin that does).
 
 As in 0.1 (`heme_boot` … `heme_note`), plus:
 
+A body tells its device's language once after each `heme_load`, as the note `@language` and the setting: `@language de-AT`
+from a browser, `@language ar` from Android or Windows, `@language de_DE.UTF-8` from a terminal's `LANG`. The kernel keeps
+it in `private/language` when it is one of its five, speaks it until the person says which language they read
+(`system/language`), and never sends it to the circle (`core/here_tongue.blood`). The terminal body takes its time zone
+from `TZ` or `/etc/localtime` itself (`body/rt/zone.h`), unless `HEME_UTC_OFFSET` names one.
+
 | Export | Meaning |
 | --- | --- |
 | `heme_boot(cols, rows, wall_ms, powers, body)` | `powers`: 1 a model answers, 2 the net answers. `body`: the kind of device, or `=NAME` when the person has named it |
@@ -523,7 +529,9 @@ what could hide or turn text. It needs no right, since it can only call the pers
 - **For the body.** RINGING says that something calls at this moment: show it, shake, ring a bell. RINGS says that `heme_rings` has changed.
   Its first line is `words`, then the texts a body needs in the person's language: title, done, later, why, no, the full screen button; then for messages
   how to wait while Heme is closed (`""`, `charging` or `always`, for a body with power 67108864), the word on the button that marks one read, the title
-  of messages, and the words of the note while it waits. Then a line for each:
+  of messages, and the words of the note while it waits; then the language itself (`en`, `ar`, `de`, `fr`, `es`), the words for music, previous,
+  play, pause and next on a lock screen, and for open, keep, drop, go back and close on the keys under a page. A body asks again when the
+  language changes. Then a line for each:
   `KEY`, `AT` (milliseconds since 1970), `WALL` (the same moment by the clock on the wall as if that were UTC, or 0), and the words. All with tabs between them.
   First what is due, then up to 32 that come within 14 days. When `WALL` isn't 0 a body works the moment out from it with its own time zone.
   Last, a line for each new message, its key beginning with `letter-` and `AT` when it came: shown once, quietly, never as an alarm; `done` marks it read (`docs/LETTERS.md`).

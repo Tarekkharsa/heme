@@ -23,6 +23,9 @@ Heme uses the computer's built-in drivers. Wi-Fi usually does not work that way;
 Write `heme.img` to a USB stick of any size with a tool such as balenaEtcher or Rufus ("DD image" mode).
 This erases the stick.
 
+There is no release yet, so nobody offers `heme.img` for download: it is `out/heme.img`, which `tools/build-all.sh` makes on a
+Linux computer with Docker, or a copy from somebody who built it and whom you trust.
+
 ## 2. Start from it
 
 ### Windows PC

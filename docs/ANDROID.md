@@ -3,23 +3,20 @@
 One small app for phones, tablets, televisions and Wear OS watches, from Android 5 (2014) on. It is an app like any
 other, and it can also be the home screen. Android itself stays: Heme replaces the home screen, not the system.
 
-## Build
+## Get it
 
-```
-tools/build-android.sh
-```
-
-Needs docker, a JDK (17 or later) and an Android SDK with build-tools, a platform and an NDK. It uses `aapt2`, `javac`,
-`d8`, `zipalign` and `apksigner` directly, and installs nothing. It makes:
-
-- `out/heme.apk`, for 64-bit and 32-bit ARM and x86 in one file
-- `out/heme-debug.apk`, the same with hooks for the tests. Don't keep real things in it: over USB, anyone can read its files.
-- `out/android-debug.keystore`, the signing key, made once. **Keep it.** Android only updates an app when the key is the
-  same; with another key Heme must be removed first, and its ledger goes with it.
+There is no release and no entry in a store yet. `heme.apk` comes from `tools/build-android.sh` on Linux ([below](#build)), or
+from somebody who built it and hands it to you like any file. Take it only from somebody you trust: every build is signed
+with the key of whoever made it, and later versions must come from the same person.
 
 ## Install
 
 - **Phone or tablet:** copy `heme.apk` to it and open it, or `adb install out/heme.apk`. Android asks once whether that source may install apps.
+  Heme's app comes from no developer Google has verified. On phones with Google's apps, where Google asks for that (from
+  September 2026 in a few countries, later everywhere), Android only installs it after its *advanced flow*: turn on the
+  developer options, ask there to allow apps from unverified developers, wait the one day Android asks for, confirm with
+  your PIN or finger, and then press "Install anyway". Google's
+  [announcement](https://android-developers.googleblog.com/2026/03/android-developer-verification.html) says more.
 - **Television:** turn on developer options and network debugging, then `adb connect ADDRESS` and `adb install out/heme.apk`. Heme appears in the row of apps.
 - **Wear OS watch:** turn on wireless debugging in the developer options, `adb pair ADDRESS:PORT`, `adb connect ADDRESS:PORT`, then `adb install out/heme.apk`. It needs no phone.
 
@@ -34,7 +31,24 @@ one's name, or `adb uninstall os.heme`. Removing Heme removes its ledger: join a
 
 Heme doesn't list Android's apps yet. As the home screen, reach them from the overview of recent apps, notifications or Settings.
 
+## Build
+
+```
+tools/build-android.sh
+```
+
+Needs docker, a JDK (17 or later) and an Android SDK with build-tools, a platform and an NDK. It uses `aapt2`, `javac`,
+`d8`, `zipalign` and `apksigner` directly, and installs nothing. It makes:
+
+- `out/heme.apk`, for 64-bit and 32-bit ARM and x86 in one file
+- `out/heme-debug.apk`, the same with hooks for the tests. Don't keep real things in it: over USB, anyone can read its files.
+- `out/android-debug.keystore`, the signing key, made once. **Keep it.** Android only updates an app when the key is the
+  same; with another key Heme must be removed first, and its ledger goes with it.
+
 ## Using it
+
+Heme starts in the phone's language, when that is English, Arabic, German, French or Spanish. "In English" or "بالعربية"
+changes it.
 
 | You do | Heme gets |
 | --- | --- |
@@ -85,7 +99,8 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
   in pieces in `files/media`, sealed like the ledger, out of backups, on Android 6 and later; before that Heme says that this device can't.
 - **Music goes on** while the screen is off or another app is in sight: a notice with back, pause and next, the same buttons on the lock screen, a headset, a watch
   and a car. Pulling the headphones out pauses. A phone call or another app's sound makes it wait or go quiet. "Stop in 20 minutes" stops it then. While nothing
-  plays, there is no service, no notice and nothing awake. The words on those buttons are English for now.
+  plays, there is no service, no notice and nothing awake. The words on those buttons, on the lock screen and in the notices
+  are in the person's language, as Heme's own words are.
 - The ledger is `files/ledger` in the app's private folder. It holds the secret of your circle, so it is kept out of Android's backups and transfers to a new phone.
 - On Android 6 and later the ledger is sealed with a key in the Android Keystore, which never leaves it. A copy of the file, or a phone
   opened up, gives nothing. An older ledger is sealed at the next save. On Android 5 it stays as before.

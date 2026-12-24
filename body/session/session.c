@@ -129,11 +129,19 @@ static bool alone(void) {
   char* path = text_of("%s.lock", ledger); int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600); free(path);
   return fd < 0 || !flock(fd, LOCK_EX | LOCK_NB) || errno != EWOULDBLOCK;
 }
+/* The language this desktop's settings name, as glibc picks it for messages: "@language de_DE.UTF-8". The kernel keeps
+   only the languages it speaks, and what the person says wins. */
+static const char* language(void) {
+  static char note[64]; static const char* const names[] = {"LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"}; const char* v = "";
+  for (int i = 0; i < 4 && !*v; i++) { const char* x = getenv(names[i]); if (x) v = x; }
+  snprintf(note, sizeof note, "@language %.*s", (int)(strcspn(v, ":") < 40 ? strcspn(v, ":") : 40), v);
+  return note;
+}
 /* Fresh randomness for every start: a restarted kernel must not repeat what it used before. */
 static bool born(bool crashed, uint32_t* result) {
   int off = zone();
   K.zone = off / 60; K.seeded = getrandom(K.seed, 32, 0) == 32;
-  in_kernel = 1; bool good = kernel_start(&K, clock_ms(CLOCK_REALTIME) + (uint64_t)((int64_t)off * 1000), crashed, result); in_kernel = 0;
+  in_kernel = 1; bool good = kernel_start(&K, clock_ms(CLOCK_REALTIME) + (uint64_t)((int64_t)off * 1000), crashed, result) && kernel_note(&K, language()); in_kernel = 0;
   return good;
 }
 bool kernel_done(bool worked) {

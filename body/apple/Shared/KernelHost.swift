@@ -347,6 +347,8 @@ final class KernelHost: NSObject {
         life += 1; ticked = 0; running = true; dialed = ""; dialDue = true; redraw = true; fetching = 0; asked = false
         owed = 0; strainAt = 0; unsaid = true
         if charge.state > 0 { ok(kernel_battery(k, charge.percent, charge.state)) }
+        // The device's language, so that Heme speaks it from the first screen; what the person says wins.
+        note("@language " + (Locale.preferredLanguages.first ?? "").prefix(40))
         shape()
     }
     /// Stops until the person opens Heme again.
