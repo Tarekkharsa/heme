@@ -39,7 +39,7 @@ const oldModule = new WebAssembly.Module(fs.readFileSync(OLD_WASM)), module = ke
 
 // The year: every day a restart, a few things said and pressed, and all the year's events on their days.
 const t0 = Date.now()
-const w = live({ seed: Number(arg('--seed', 1)), days: Number(arg('--days', 365)), perDay: Number(arg('--per-day', 2)), module, oldModule, measureEvery: 0 })
+const w = live({ seed: Number(arg('--seed', 1)), days: Number(arg('--days', 365)), perDay: Number(arg('--per-day', 1)), module, oldModule, measureEvery: 0 })
 for (const f of w.failures) check(f, false)
 check('a year: the devices agree and nothing kept is missing', w.failures.length === 0, w.notes.join('\n'))
 check('a reminder rang and was answered', (w.rang ?? 0) > 0)

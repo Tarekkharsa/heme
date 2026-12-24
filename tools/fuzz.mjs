@@ -43,13 +43,28 @@ const WORDS = {
   ar: { thing: ['موقت', 'ساعه', 'قائمه تسوق', 'ساعه توقيف', 'حاسبه', 'تقويم', 'ملاحظه', 'طقس', 'عداد', 'نرد'],
     item: ['حليب', 'بيض', 'خبز'], task: ['اتصل بامي', 'خذ الدواء'], lead: ['اريد', 'اعمل لي', 'ذكرني ان', 'اضبط منبه', ''], tail: ['', 'من فضلك', 'غدا', 'كل يوم'] },
 }
+const PEOPLE = ['dentist', 'Zahnarzt', 'coiffeur', 'médico', 'الطبيب', 'football practice for Tom', 'x'.repeat(170), '\u202Eevil', 'parents evening']
 const TOWNS = ['Dubai', 'Paris', 'Tokyo', 'New York', 'دبي', 'Berlin', 'القاهره', 'Zürich', 'São Paulo']
 const COMMANDS = ['help', 'undo', 'undo that', 'ls', 'trace', 'trace 1', 'why', 'verify', 'setup', 'hands on', 'hands off', 'circle new', 'circle',
   'show me tomorrow', "what's on today", 'what do I have on Friday', 'read the screen to me', 'what is on the screen?', 'save power', 'full power',
   'normal power', 'larger text', 'smaller text', 'a dark look', 'theme vein', 'work', '/log', 'rewind 3', 'name desk', 'call Anna', 'text Anna saying on my way',
   "Anna's number is 050 123 4567", 'open wikipedia.org', 'directions to Dubai Mall', 'take a photo', 'my photos', 'write notes/a.txt one', 'read notes/a.txt',
   'ask write notes/b.txt saying two', 'remove clock', 'forget notes/a.txt', 'play snake', 'life', 'open firefox', 'use desk', 'circle without phone', 'leave the circle',
-  'remind me at 9 to call mum', 'remind me in 10 minutes', 'every monday at 8 take out the bins', 'wake me at 6:30', 'emergency', 'find milk', 'bring my notes']
+  'remind me at 9 to call mum', 'remind me in 10 minutes', 'every monday at 8 take out the bins', 'wake me at 6:30', 'emergency', 'find milk', 'bring my notes',
+  // What came after: cards, paper, wishes that wait, prayer times, tables, flashcards, a timetable, units, calendar words, a file of another calendar.
+  'make me a card', 'show my card', 'put my things here', 'forget the card', 'copy my things now', 'print my card', 'what if I lose my phone', 'take phone out',
+  'print my shopping list', 'print for the fridge', 'print this', 'print my essay', 'print the calendar for august', 'اطبع قائمة التسوق', 'drucke meine Einkaufsliste aus',
+  "what couldn't you do", 'forget them', 'forget what you couldn\'t do', 'yes, do it', 'no, forget it',
+  'prayer times', 'when is maghrib', 'أوقات الصلاة', 'متى المغرب', 'ring for prayers', 'when does it get dark', 'I live in Dubai', 'I live in ' + 'x'.repeat(300), 'forget where I live',
+  'a price list: bread 2, croissant 1.50', 'my budget: rent 800, food 300', 'croissants are 1.60 now', 'take the coffee out', 'add up 2 breads and 3 coffees', 'a till', 'bread ٢٫٥٠',
+  'make flashcards for biology', 'mitochondria is the power house of the cell', 'quiz me on biology', 'turn', 'I knew it', 'stop',
+  'maths on Monday at 9', 'a timetable', '5 miles in km', 'a cup in ml', '180 °C in Fahrenheit', '20 euros in dollars', '1e999 km in miles',
+  'dentist on Friday at 10', "add Anna's birthday on 14 March to the calendar", 'holiday from 3 to 10 August', 'move the dentist to Monday', 'cancel the dentist',
+  'Sara works Tuesday and Thursday 7 to 3', 'Lina has swimming every Wednesday at 4 until March', 'Fußball jeden Dienstag', 'natación todos los miércoles a las 4',
+  'ألغِ موعد الطبيب', 'der Zahnarzt fällt aus', 'annule le coiffeur', 'what do I have next week', 'show me the calendar for January', 'put family.ics into my calendar',
+  'add milk, nappies and pasta', 'I bought the milk', 'empty the shopping list', 'we are out of toothpaste', 'write an essay', 'a letter to the bank', 'where is my essay', 'my texts']
+const CARD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const cardTyped = R => Array.from({ length: R.pick([8, 8, 7, 1, 9]) }, () => Array.from({ length: R.pick([8, 8, 8, 7, 9]) }, () => R.chance(0.97) ? R.pick([...CARD]) : R.pick(['I', 'L', 'O', 'U', 'é', ' ', '-'])).join('')).join(R.pick([' ', '-', '', '\n']))
 function sentence(R) {
   const lang = R.pick(Object.keys(WORDS)), w = WORDS[lang]
   const n = R.pick([1, 2, 5, 9, 10, 30, 90, 0, 1000000, -3, 2.5])
@@ -60,6 +75,12 @@ function sentence(R) {
     () => `${R.pick(w.lead)} ${R.pick(w.thing)} ${R.pick(['with', 'con', 'avec', 'mit', 'مع'])} ${R.pick(w.item)} ${R.pick(['and', 'y', 'et', 'und', 'و'])} ${R.pick(w.item)}`,
     () => `${R.pick(w.lead)} ${R.pick(w.task)} ${R.pick(['at', 'a las', 'a', 'um', 'الساعه'])} ${R(25)}${R.chance(0.5) ? ':' + String(R(60)).padStart(2, '0') : ''} ${R.pick(['', 'am', 'pm', 'Uhr'])}`,
     () => `${R.pick(['the weather in', 'el tiempo en', 'meteo a', 'wetter in', 'طقس'])} ${R.pick(TOWNS)}`,
+    () => R.chance(0.5) ? cardTyped(R) : `http://127.0.0.1:${R(70000)}/#card-${cardTyped(R).replace(/ /g, '-')}`,
+    () => `${R.pick(['print', 'drucke', 'imprime', 'اطبع', 'imprimir'])} ${R.pick(w.thing)}`,
+    () => `${R.pick(['a price list:', 'my budget:', 'eine Preisliste:', 'une liste de prix :', 'قائمة أسعار:'])} ${Array.from({ length: R(8) }, () => `${R.pick(w.item)} ${R.pick(['2', '1.50', '1,50', '٣', '-4', '99999999999', '0.001', ''])}`).join(R.pick([', ', ' and ', '، ']))}`,
+    () => `${R.pick(['make flashcards for', 'quiz me on', 'Karteikarten für', 'des fiches pour', 'بطاقات عن'])} ${R.pick(['biology', 'Biologie', 'الأحياء', '', 'x'.repeat(200)])}`,
+    () => `${R.pick(PEOPLE)} ${R.pick(['on', 'am', 'le', 'el', 'يوم'])} ${R.pick(['Friday', 'Freitag', 'vendredi', 'viernes', 'الجمعة', '31 February', '2027-13-40'])} ${R.pick(['at 10', 'um 10', 'à 10h', 'a las 10', 'الساعة 10', 'at 25:99', ''])}`,
+    () => `${R.pick(PEOPLE)} ${R.pick(['every', 'jeden', 'tous les', 'todos los', 'كل'])} ${R.pick(['Tuesday', 'Dienstag', 'mardis', 'martes', 'ثلاثاء'])} ${R.pick(['at 5pm', 'um 17 Uhr', 'à 17h', 'a las 5', ''])} ${R.pick(['', 'until March', 'bis März', "jusqu'en mars", 'hasta marzo'])}`,
   ]
   return mutate(R, R.pick(forms)(), 0.15)
 }
@@ -197,6 +218,7 @@ export function crafted(R) {
     put(`plugins/${e}.engine`, (R.chance(0.2) ? raw.subarray(0, R(raw.length)) : raw).toString('base64')); put(`widgets/${e}`, `widget ${e}\nabout An engine\nsize ${R(80)} ${R(40)}\nruns ${e}\n`)
     put(`glass/${name}`, `${e} 0 1 40 14`)
   }
+  if (R.chance(0.3)) put(R.pick(['files/family.ics', 'notes/family.ics', 'calendar/x.ics']), ics(R))
   for (let n = R(4); n--;) put(R.pick(['system/theme', 'system/moving', 'notes/numbers.txt', 'fonts/x.pack', `state/rung.${name}`, 'private/habits', 'private/moving', 'notes/a.txt', 'calendar/x.ics', 'plugins/p']), R.chance(0.5) ? sentence(R) : json(R))
   let prev = Buffer.alloc(32), at = BigInt(1_750_000_000_000 + R(1e9))
   const body = []
@@ -210,6 +232,14 @@ export function crafted(R) {
   const part = b => { const n = Buffer.alloc(4); n.writeUInt32LE(b.length); return Buffer.concat([n, sha256(b), b]) }
   const magic = Buffer.alloc(4); magic.writeUInt32LE(KEPT)
   return Buffer.concat([magic, part(ledger), part(Buffer.alloc(0)), part(Buffer.from(name)), part(Buffer.alloc(0))])
+}
+/// A file of another calendar program: whole, cut, or with lines that lie.
+function ics(R) {
+  const ev = () => ['BEGIN:VEVENT', `DTSTART${R.pick([';VALUE=DATE:', ':', ';TZID=Europe/Paris:'])}${R.pick(['20270314', '20270314T090000Z', '20271340T999999', '1', ''])}`,
+    `DTEND:${R.pick(['20270315', '20270314T100000', ''])}`, `SUMMARY:${mutate(R, R.pick(['Dentist', 'Geburtstag', 'عيد ميلاد', 'x'.repeat(R.pick([10, 500]))]), 0.3)}`,
+    ...(R.chance(0.3) ? [`RRULE:FREQ=${R.pick(['YEARLY', 'WEEKLY', 'DAILY', 'x'])}`] : []), 'END:VEVENT']
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', ...Array.from({ length: R.pick([1, 3, 50, 300]) }, ev).flat(), 'END:VCALENDAR']
+  return R.chance(0.2) ? lines.slice(0, R(lines.length)).join('\r\n') : lines.join(R.pick(['\r\n', '\n', '\r\n ']))
 }
 function ledger(R) {
   if (R.chance(0.3)) return crafted(R)
@@ -248,7 +278,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
   const seeded = R.chance(0.9)
   const boot = kk => { if (seeded) kk.call('heme_seed', rng(seed + 1).bytes(32)) }
   const fail = (kind, why, extra = {}) => ({ seed, kind, why, k, ...extra })
-  const state = { pending: [], nets: [], jobs: [], ringKeys: [], peer: null, b: null, stranger: [], frames: [], linked: false, secret: null }
+  const state = { copyAsks: [], copies: new Map(), pending: [], nets: [], jobs: [], ringKeys: [], peer: null, b: null, stranger: [], frames: [], linked: false, secret: null }
   const pick = R.pick.bind(R)
 
   const tick = (dt = 40) => {
@@ -309,6 +339,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
     if (!state.linked) return
     for (let n = 0; n < 200; n++) {
       const f = k.bytes('heme_link_out', R.chance(0.02) ? 40 : 70000); if (!f.length) break
+      if (f.length >= 6 && Buffer.from(f.subarray(0, 5)).toString() === 'HEME3') { saw('the kernel asked the hub about a copy'); state.copyAsks.push(Buffer.from(f)); continue }
       const o = state.peer?.hear(f); if (o && o.body[0] !== 1) saw(`the kernel told the member ${o.body[0]}`)
       state.frames.push(f); if (state.frames.length > 50) state.frames.shift()
       if (state.b) state.b.call('heme_link_in', f)
@@ -336,6 +367,23 @@ export function run(seed, { steps = 400, record = true } = {}) {
     saw('the member sealed something')
     if (body === 'hello') k.call('heme_link_in', p.hello(BigInt(now), { cols: R(500), rows: R(500), powers: R(2 ** 16), state: R(2 ** 32), marks: Array.from({ length: 16 }, () => BigInt(R(2 ** 40))) }))
     else if (body) k.call('heme_link_in', p.seal(body))
+  }
+  // The hub that keeps copies for cards: what it answers, true or made up, whole or cut, in order or not.
+  const hubCopy = () => {
+    const ask = state.copyAsks.length && R.chance(0.8) ? state.copyAsks.shift() : null
+    const op = ask ? String.fromCharCode(ask[5]) : R.pick(['?', 'W', 'R', 'D', '+', '-'])
+    const place = ask && ask.length >= 38 ? ask.subarray(6, 38) : Buffer.from(R.bytes(32)), fresh = () => Buffer.from(R.bytes(16))
+    const u32 = v => { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0); return b }, status = () => Buffer.from([R.chance(0.7) ? 0 : R(30)])
+    const reply = R.weighted([
+      [4, () => op === '?' ? Buffer.concat([Buffer.from('HEME3='), fresh(), u32(R.chance(0.8) ? 8 << 20 : R(2 ** 32)), u32(R.pick([400, 0, 2 ** 32 - 1]))]) : null],
+      [1, () => Buffer.from('HEME3!')],
+      [4, () => op === 'W' || op === '+' ? Buffer.concat([Buffer.from('HEME3' + (op === 'W' ? 'w' : 'k')), place, status(), fresh()]) : null],
+      [4, () => op === 'R' ? Buffer.concat([Buffer.from('HEME3r'), place, status(), fresh(), u32(R.pick([0, 100, 48000, 96001, 8 << 20, 2 ** 32 - 1])), Buffer.from(R.bytes(32)), u32(R(30000))]) : null],
+      [4, () => op === '-' && ask?.length >= 42 ? Buffer.concat([Buffer.from('HEME3<'), place, R.chance(0.8) ? ask.subarray(38, 42) : u32(R(2 ** 32)), Buffer.from(R.bytes(R.pick([0, 1, 48000, 48001, 60000])))]) : null],
+      [2, () => op === 'D' ? Buffer.concat([Buffer.from('HEME3d'), place, status(), fresh()]) : null],
+      [2, () => Buffer.concat([Buffer.from('HEME3' + R.pick(['=', 'w', 'k', 'r', '<', 'd', '?', 'x'])), Buffer.from(R.bytes(R.pick([0, 1, 32, 48, 49, 70, 200])))])],
+    ])()
+    if (reply) k.call('heme_link_in', R.chance(0.9) ? reply : reply.subarray(0, R(reply.length)))
   }
   const strangerFrame = () => {
     const f = R.weighted([[2, () => R.bytes(R(120))], [2, () => state.frames.length ? pick(state.frames) : R.bytes(60)],
@@ -394,6 +442,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
     [2, () => { if (!state.secret) joinCircle(); else if (R.chance(0.2)) k.call('heme_join', mutate(R, `http://x:1/#${code(Buffer.from(R.bytes(32)))}`, 0.5)); tick() }],
     [3, () => { if (state.dial || R.chance(0.1)) { const up = R.chance(0.85) ? 1 : 0; k.call('heme_linked', up); state.linked = !!up && !!state.dial } tick() }],
     [10, () => { pump(); member(); pump(); tick() }], [3, () => { strangerFrame(); tick() }],
+    [4, () => { if (state.linked) { for (let n = 1 + R(6); n--;) hubCopy(); tick() } }],
     // A member who floods: many long questions in pieces, each new. What waits must stay bounded.
     [1, () => {
       const p = state.peer, them = p && [...p.heard.values()].filter(h => h.dev !== p.dev)
