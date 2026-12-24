@@ -77,7 +77,7 @@ async function tab(ears, voices) {
   const touch = (type, at) => send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] })
   const tap = async at => { await touch('touchStart', at); await touch('touchEnd') }
   /* Holds the talk button while the microphone plays, and lets go: what the ears will write down is `said`. */
-  const say = async said => { await js(`hears.push(${JSON.stringify(said)})`); const at = await spot(' talk '); if (!at) return false; await touch('touchStart', at); await sleep(2300); await touch('touchEnd'); return true }
+  const say = async (said, button = ' talk ') => { await js(`hears.push(${JSON.stringify(said)})`); const at = await spot(button); if (!at) return false; await touch('touchStart', at); await sleep(2300); await touch('touchEnd'); return true }
   const shot = async n => fs.writeFileSync(`${root}/out/shots/voice-${n}.png`, Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64'))
   return { send, js, text, spot, tap, say, shot, close: async () => { await raw('Target.closeTarget', { targetId }); await raw('Target.disposeBrowserContext', { browserContextId }) } }
 }
@@ -119,7 +119,7 @@ try {
     const t = await tab(true, true); await sleep(1200)
     await t.js(`for (const c of 'auf deutsch\\r') heme.key(c.charCodeAt(0))`); await sleep(1200)
     check('in German the open conversation is a Gespräch', /Gespräch/.test(await t.text()), await t.text())
-    await t.say('lies den Bildschirm vor')
+    await t.say('lies den Bildschirm vor', ' sprechen ')
     check('German is written down and said in German', await until(() => t.js(`written.at(-1)?.lang.startsWith('de') && spoken.at(-1)?.voice === 'Hier'`), 6000), await t.js('[written, spoken]'))
     await t.shot('de'); await t.close()
   }
