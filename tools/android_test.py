@@ -95,7 +95,7 @@ def pid(): return sh(f"pidof {APP}", check=False).strip()
 def keyboard(): return "mInputShown=true" in sh("dumpsys input_method")
 def focus(): return sh("dumpsys window | grep mCurrentFocus", check=False) # asked many times in a row, and adb fails now and then
 def run(line):
-    """A command at the prompt. If the prompt isn't in front, F3 brings it."""
+    """A command in the terminal, which F3 brings to the front."""
     key("KEYCODE_F3"); time.sleep(0.2); text(line); key("KEYCODE_ENTER"); time.sleep(0.3)
 def shot(name=None):
     p = f"{opt.shots}/{name}.png" if name else f"{work}/shot.png"
@@ -424,7 +424,7 @@ esac
         sh(f"am start -W -a android.intent.action.VIEW -d {q(re.sub('127.0.0.1:[0-9]+', '203.0.113.9:7000', m.group()).replace('http', 'heme', 1))}"); check("the circle's own link with another address asks, and names both", shows("use another address") and shows("203.0.113.9") and "127.0.0.1" in words(), words()); shot("circle-elsewhere")
         time.sleep(1); key("KEYCODE_N"); check("a no leaves the phone where it was", waits(lambda: "use another address" not in words()), words()); pc.pump(3); check("and still linked", state()["linked"] == "true", state())
         # Put away in the middle of a sentence: the phone stays in the circle just long enough for the computer to have it.
-        key("KEYCODE_F3"); time.sleep(0.2); text("buy milk and"); time.sleep(0.6); key("KEYCODE_HOME"); pc.pump(3)
+        text("buy milk and"); check("half a sentence stands at the bottom", shows("buy milk and"), words()); key("KEYCODE_HOME"); pc.pump(3)
         pc_line("carry on here"); check("what was half typed on it goes on at the computer", pc_shows("buy milk and"), pc.text()); pc.send("\x1b", 0.5); pc.send("\x1b", 0.5)
         hook(); check("and is not on the phone too", waits(lambda: state()["linked"] == "true") and waits(lambda: "buy milk and" not in words()), words())
         pc_line("hands on"); time.sleep(1.5); typed("use desk"); a, b = shows(r"\b\d{3} ?\d{3}\b"), pc_shows(r"\b\d{3} ?\d{3}\b"); check("the same six digits on both", a and b and a.group() == b.group(), words() + pc.text()); shot("circle-digits")
