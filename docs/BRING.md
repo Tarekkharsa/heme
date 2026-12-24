@@ -72,6 +72,9 @@ answer: a question of the circle proves that somebody is in the circle, not whic
 asking device must be allowed there, and hands must be on. `docs/HANDS.md` has the form under "Shelves". Inside the seal the
 answer's status is 1 for yes and 2 for no. An answer above 196,000 bytes is refused, so ask for at most 131,072 bytes of a file.
 
+On a computer that runs only Heme a USB stick is a shelf of its own kind: the body answers `list` and `read` itself,
+for that computer alone (`docs/DESIGN.md`, "The computer itself").
+
 ## What it never opens
 
 Password stores, key rings, keys and tokens, cookies, sessions, browsing history, mail and messages. `bring/deny.mjs` has the one

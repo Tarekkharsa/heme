@@ -417,6 +417,47 @@ def power(name, out):
         check("the file system was left clean", m.files()[1])
     finally: m.stop()
 
+STICK_STAGE = """#!/bin/busybox sh
+# Says how the stick was mounted, once it is.
+while ! /bin/busybox grep -q /run/heme/stick /proc/mounts; do /bin/busybox sleep 0.5; done
+echo "STAGE stick: $(/bin/busybox grep /run/heme/stick /proc/mounts)"
+"""
+
+def stick(name, out):
+    """A USB stick on a machine that is only Heme: put in while it runs, looked at, a text opened and kept,
+    let go and pulled out. The stick is a second disk image with one FAT partition, as sticks are sold."""
+    m = Machine("bios", out, "console=ttyS0 heme.stage=/stage/run", touch=False)
+    files = {"stage": (0o40755, b""), "stage/run": (0o100755, STICK_STAGE.encode())}
+    open(f"{m.tmp}/f", "wb").write(with_files(m.fat("mtype", "::/heme/initramfs"), files)); m.fat("mcopy", "-o", f"{m.tmp}/f", "::/heme/initramfs")
+    img, part = f"{m.tmp}/stick.img", f"{m.tmp}/stick.part"; sectors = 30720
+    subprocess.run(["mformat", "-C", "-i", part, "-T", str(sectors), "-v", "HOLIDAY", "::"], check=True)
+    def put(path, data): open(f"{m.tmp}/f", "wb").write(data); subprocess.run(["mcopy", "-i", part, "-o", f"{m.tmp}/f", f"::/{path}"], check=True)
+    subprocess.run(["mmd", "-i", part, "::/Photos"], check=True)
+    put("letter.txt", b"Dear Heme,\nhello from the stick.\n"); put("run.sh", b"#!/bin/sh\necho this must never run\n"); put("Photos/sea.png", open(os.path.join(ROOT, "body/web/icon-192.png"), "rb").read() if os.path.exists(os.path.join(ROOT, "body/web/icon-192.png")) else b"\x89PNG")
+    table = bytearray(512); table[446:462] = struct.pack("<B3sB3sII", 0, b"\0\0\0", 0x0E, b"\0\0\0", 2048, sectors); table[510:512] = b"\x55\xaa"
+    with open(img, "wb") as o: o.write(table); o.seek(2048 * 512); o.write(open(part, "rb").read())
+    def plug(): m.ask("device_add", driver="usb-storage", drive="stick", id="stickdev", removable=True)
+    try:
+        m.start(); check("starts to a picture", m.wait("picture up", 60)); time.sleep(6); m.settle("stick-0-before")
+        m.ask("blockdev-add", **{"driver": "raw", "node-name": "stick", "file": {"driver": "file", "filename": img}})
+        plug(); check("the stick is found when it is put in", m.wait("HEME stick: in", 40))
+        m.wait("STAGE stick: ", 15); how = re.search(r"STAGE stick: (.*)", m.text()); how = how[1] if how else ""
+        check("it is mounted to be read, and nothing on it can run", all(f in re.split("[ ,]", how) for f in ("ro", "nosuid", "nodev", "noexec")), how)
+        a = m.settle("stick-1-in")
+        m.type("show the stick\n"); b = m.settle("stick-2-list"); check("its files are shown", changed(a, b) > 0.05, f"{changed(a, b):.1%}")
+        m.press("down"); m.press("ret"); c = m.settle("stick-3-letter"); check("a text on it opens", changed(b, c) > 0.01, f"{changed(b, c):.1%}")
+        m.press("k"); time.sleep(1); m.settle("stick-4-kept")
+        m.press("esc"); m.press("down"); m.press("down"); m.press("ret"); time.sleep(1); m.settle("stick-5-program")
+        m.press("esc"); m.press("esc"); time.sleep(0.5)
+        m.type("take the stick out\n"); check("it is let go when asked", m.wait("HEME stick: let go", 20)); d = m.settle("stick-6-safe")
+        m.ask("device_del", id="stickdev"); time.sleep(4)
+        plug(); check("put in again, it is found again", m.wait("HEME stick: in", 40)); time.sleep(2)
+        m.ask("device_del", id="stickdev"); check("pulled out without asking, Heme notices", m.wait("HEME stick: out", 30)); time.sleep(1); m.settle("stick-7-pulled")
+        m.type("turn off\n"); why = m.ended(); check("it switches off", why == "guest-shutdown", why)
+        ledger, clean = m.files(); check("the text was kept among Heme's own files", b"kept/letter.txt" in ledger and b"hello from the stick" in ledger)
+        check("the program on the stick never ran", "this must never run" not in m.text()); check("the file system was left clean", clean)
+    finally: m.stop()
+
 class Releases:
     """Where updates come from, on this computer: keys made here, files signed here, every request kept."""
     def __init__(s, base_initramfs):
@@ -535,5 +576,5 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
         sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
-    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power}.get(name, whole)(name, out)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power, "stick": stick}.get(name, whole)(name, out)
     print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

@@ -349,3 +349,99 @@ test "machine: the screen's light by words, by the computer's keys and by a butt
     o.machine_told("net 1\nlight 50\nkey brighter\n")
     assert o.powers & 2 == 0 && o.mt_orders().len() == 0
 }
+
+/// The number of the question in an order to the stick's helper, when it asks what is expected.
+priv fn mt_asked(order: str, part: str) -> str {
+    assert order.starts_with("stick ask ") && order.contains(part)
+    let head = order[10..order.find("\n") ?? order.len()].clone()
+    head
+}
+
+test "machine: a stick appears, its files are seen, a text is opened and kept, and it is let go" {
+    let d = machine_desk(MACHINE)
+    assert machine_said(mut d, "show the stick").contains("no USB stick") && d.over == .None
+    d.machine_told("stick in\n")
+    assert d.glass.answer[0].text.contains("A USB stick is in") && d.glass.next_up.all.len() == 2
+    d.next_do(d.glass.next_up.all[0].clone())
+    assert d.over == .Machine && d.machine.view == .Stick
+    let orders = d.mt_orders()
+    assert orders.len() == 1
+    let id = mt_asked(orders[0], "{\"do\":\"list\",\"shelf\":\"USB\",\"path\":\"\",\"from\":0}")
+    // Names in any writing reach the body as they are.
+    assert nook_question(.List, "USB", "Café/صور", 0, 0, 0).contains("\"path\":\"Café/صور\"")
+    // What a stick says of itself is anybody's: a name that leads elsewhere or turns the writing is left out.
+    d.machine_told("stick answer $id 1\n{\"path\":\"\",\"from\":0,\"next\":0,\"total\":4,\"hidden\":1,\"cut\":false,\"stamp\":\"1-4\",\"items\":[{\"name\":\"Photos\",\"dir\":true,\"size\":0,\"at\":0},{\"name\":\"letter.txt\",\"dir\":false,\"size\":11,\"at\":1750000000},{\"name\":\"../evil\",\"dir\":false,\"size\":1,\"at\":0},{\"name\":\"sea.jpg\",\"dir\":false,\"size\":900,\"at\":0}]}")
+    let seen = d.mt_screen()
+    assert seen.contains("The USB stick") && seen.contains("Photos") && seen.contains("letter.txt") && seen.contains("sea.jpg") && !seen.contains("evil")
+    // The text is opened: it comes in pieces, as bytes.
+    d.key(DOWN, 0)
+    d.key(ENTER, 0)
+    let orders = d.mt_orders()
+    assert orders.len() == 1
+    let id = mt_asked(orders[0], "\"do\":\"read\",\"shelf\":\"USB\",\"path\":\"letter.txt\",\"at\":0")
+    d.machine_told("stick answer $id 1\n{\"path\":\"letter.txt\",\"at\":0,\"n\":49152,\"size\":11,\"last\":true,\"stamp\":\"5-11\",\"sum\":\"${hex(std.crypto.sha256(std.bytes.of_str("hello there")), 32)}\",\"data\":\"aGVsbG8gdGhlcmU=\"}")
+    assert d.mt_screen().contains("hello there")
+    // Kept: a copy among this computer's own files, marked as having come from outside.
+    d.key('k', 0)
+    let _ = d.mt_orders()
+    let .Some(f) = file_at(d.store.files, "kept/letter.txt") else { assert false; return }
+    assert f.text == "hello there" && f.foreign
+    // A picture can't be shown yet, and that is said in words, not as an error.
+    d.key(ESC, 0)
+    d.key(DOWN, 0)
+    d.key(ENTER, 0)
+    let orders = d.mt_orders()
+    assert orders.len() >= 1
+    let id = mt_asked(orders[0], "sea.jpg")
+    d.machine_told("stick answer $id 2\n{\"why\":\"picture\"}")
+    // What was said about keeping stands for a moment first.
+    let _ = d.tick(d.now + 6000)
+    assert d.mt_screen().contains("can't show pictures from a stick yet")
+    // Back out of the file, and out of the stick: the panel closes.
+    d.key(ESC, 0)
+    assert d.over == .Machine
+    d.key(ESC, 0)
+    assert d.over == .None
+    // An answer that is too long, or to a question nobody asked, changes nothing.
+    d.machine_told("stick answer 999 1\n{\"path\":\"\",\"from\":0,\"items\":[]}")
+    d.machine_told("stick answer")
+    // Let go by words, and the body says when it is safe.
+    let _ = machine_said(mut d, "take the stick out")
+    assert d.mt_orders()[0] == "stick out"
+    d.machine_told("stick safe\n")
+    assert d.glass.answer[0].text.contains("pull the stick out now") && !d.machine.stick.here
+    assert machine_said(mut d, "the stick").contains("no USB stick")
+    // Pulled out while it is looked at: the panel goes, and nothing is asked any more.
+    d.machine_told("stick in\n")
+    let _ = machine_said(mut d, "what is on the stick")
+    assert d.over == .Machine
+    d.machine_told("stick out\n")
+    assert d.over == .None && d.toast.contains("The stick is out") && d.mt_orders().len() == 0
+}
+
+test "machine: the stick is for who is at the computer, and its words are in the five languages" {
+    let d = machine_desk(MACHINE)
+    d.machine_told("stick here\n")
+    assert d.glass.answer.len() == 0
+    d.remote = true
+    let _ = machine_said(mut d, "show the stick")
+    d.remote = false
+    assert d.over == .None
+    // A body that has a system under it has no such stick.
+    let other = machine_desk(0)
+    other.machine_told("stick in\n")
+    assert !other.machine.stick.here
+    // Every button about the computer is understood when it is pressed, in each language.
+    for tongue in ["en", "de", "fr", "es", "ar"] {
+        let e = machine_desk(MACHINE)
+        e.submit("in ${tongue_name(tongue)}")
+        let _ = e.tick(e.now + 200)
+        let lost = ""
+        for label in ["show the stick", "take the stick out", "connect to wifi", "turn off", "brighter", "darker"] {
+            if machine_about(answer_said(e.label(label))) == "" { lost.push(" $tongue: ${answer_said(e.label(label))}") }
+        }
+        assert lost == ""
+        e.machine_told("stick in\n")
+        assert e.glass.answer.len() == 1 && !e.glass.answer[0].text.contains("machine.") && (tongue == "en" || !e.glass.answer[0].text.contains("stick is in"))
+    }
+}

@@ -1,0 +1,173 @@
+/// A USB stick as a shelf, on a computer that runs only Heme. The body finds it, mounts it to be read and
+/// answers the questions of a shelf (docs/BRING.md). Here are the sentences and the panel, which is the
+/// one that looks at the shelves of other devices (`Nook`). Nothing on a stick is trusted: its names go
+/// through the panel's checks, what is kept from it counts as text from outside, and no other device sees it.
+namespace heme
+
+const MACHINE_STICK: str = "stick|the stick|usb|usb stick|the usb stick|my stick|show the stick|open the stick|look at the stick|what is on the stick|what's on the stick|files on the stick|show the usb stick|der stick|usb-stick|stick zeigen|zeig den stick|zeig mir den stick|stick oeffnen|stick offnen|was ist auf dem stick|cle usb|la cle usb|la cle|montrer la cle usb|montre la cle usb|montre la cle|ouvre la cle usb|ouvre la cle|qu'y a-t-il sur la cle|pendrive|el pendrive|memoria usb|la memoria usb|mostrar el pendrive|muestra el pendrive|abre el pendrive|que hay en el pendrive|فلاشه|الفلاشه|اعرض الفلاشه|افتح الفلاشه|ماذا في الفلاشه|ماذا علي الفلاشه"
+const MACHINE_STICK_OUT: str = "take the stick out|take out the stick|remove the stick|eject the stick|eject|eject the usb stick|safely remove the stick|i want to pull the stick out|can i pull the stick out|can i take the stick out|stick herausnehmen|nimm den stick heraus|stick auswerfen|wirf den stick aus|stick entfernen|kann ich den stick herausziehen|retirer la cle usb|retire la cle usb|retire la cle|ejecter la cle usb|ejecte la cle|je veux retirer la cle|sacar el pendrive|saca el pendrive|expulsar el pendrive|expulsa el pendrive|quiero sacar el pendrive|اخرج الفلاشه|اريد اخراج الفلاشه|ازل الفلاشه|هل استطيع اخراج الفلاشه"
+
+/// The panel's name for the stick, where another device's id would be.
+const STICK_ID: str = "stick"
+
+pub struct Stick {
+    /// A stick is in and can be read.
+    here: bool
+    nook: Nook
+    /// The number of the last question that went to the body.
+    asked: u64
+    /// The person is in the stick's folder, so stepping back out of it closes the panel.
+    inside: bool
+}
+
+pub fn Stick.new() -> Stick { Stick { here: false, nook: Nook.new(), asked: 0, inside: false } }
+
+fn Desk.stick_shown(d: Desk) -> bool { d.over == .Machine && d.machine.view == .Stick }
+
+/// What the body says about the stick: "in" (just put in), "here" (still in, after a new start), "out",
+/// "safe" (let go, as asked) and "unreadable".
+fn Desk.stick_told(mut d: Desk, what: str) {
+    let was = d.machine.stick.here
+    if what == "in" || what == "here" {
+        d.machine.stick.here = true
+        if what == "here" || was { return }
+        // With chips where nothing else is going on; otherwise in passing, so that no work is covered.
+        if d.over == .None && d.space == 0 && d.glass.line == "" {
+            d.glass.answer = [Line { text: d.word("machine.stick.in"), tone: 0 }]
+            d.offer_lines(["show the stick", "take the stick out"])
+        } else { d.say(d.word("machine.stick.in")) }
+        return
+    }
+    if what == "unreadable" { d.say(d.word("machine.stick.unreadable")) }
+    if what != "out" && what != "safe" { return }
+    d.machine.stick.here = false
+    d.machine.stick.nook = Nook.new()
+    d.machine.orders.retain { o => !o.starts_with("stick ask ") }
+    if d.stick_shown() { d.over = .None }
+    if what == "safe" { d.glass.answer = [Line { text: d.word("machine.stick.safe"), tone: 0 }] }
+    else if was { d.say(d.word("machine.stick.gone")) }
+}
+
+/// "show the stick". Only for who is at the computer: a file can be kept from here, and so reach the circle.
+fn Desk.stick_open(mut d: Desk) {
+    if !d.machine.stick.here {
+        d.glass.answer = [Line { text: d.word("machine.stick.none"), tone: 0 }]
+        return
+    }
+    if d.only_here() { return }
+    d.go(0)
+    d.over = .Machine
+    d.machine.view = .Stick
+    d.machine.pressed = false
+    d.machine.stick.inside = false
+    d.machine.stick.nook = Nook.new()
+    d.machine.stick.nook.set_peers([NookPeer { id: STICK_ID.clone(), name: d.word("machine.stick.name"), here: true }], d.now)
+    d.machine.stick.nook.go_to(STICK_ID, d.now)
+}
+
+/// "take the stick out": the body lets go of it and says when it has.
+fn Desk.stick_leave(mut d: Desk) {
+    if !d.machine.stick.here {
+        d.glass.answer = [Line { text: d.word("machine.stick.none"), tone: 0 }]
+        return
+    }
+    if d.stick_shown() { d.over = .None }
+    // Nothing more is asked of a stick that is leaving.
+    d.machine.orders.retain { o => !o.starts_with("stick ask ") }
+    d.machine_do("stick out")
+}
+
+/// `stick answer ID STATUS`, a new line, and what the body's helper said. A no carries a word for the
+/// reason, which is said in the person's language.
+fn Desk.stick_answer(mut d: Desk, text: str) {
+    if !d.is_machine() || text.len() > 400_000 { return }
+    let end = text.find("\n") ?? text.len()
+    let head = text[0..end].clone()
+    let w = head.split(" ")
+    if w.len() != 4 || end >= text.len() { return }
+    let id = std.num.parse_u64(w[2]) ?? 0
+    let said = text[end + 1..text.len()].clone()
+    if w[3] == "1" {
+        let _ = d.machine.stick.nook.answered(id, NOOK_YES, said, d.now)
+    } else {
+        let key = match nook_why(said) { "picture" => "machine.stick.picture", "find" => "machine.stick.find", _ => "machine.stick.why" }
+        let b = std.bytes.Bytes.new()
+        b.push_str("{\"why\":")
+        std.json.push_str(mut b, d.word(key))
+        b.push_str("}")
+        let _ = d.machine.stick.nook.answered(id, NOOK_NO, b.to_str() ?? "", d.now)
+    }
+    d.stale = true
+}
+
+/// Stepping back out of the stick's own folder leaves nothing to look at.
+fn Desk.stick_edge(mut d: Desk) {
+    let place = d.machine.stick.nook.place()
+    if d.machine.stick.inside && (place == .Peers || place == .Shelves) { d.over = .None }
+}
+
+fn Desk.stick_tick(mut d: Desk) {
+    if !d.stick_shown() { return }
+    if d.machine.stick.nook.tick(d.now) { d.stale = true }
+    while d.machine.stick.nook.next_ask() is .Some(a) {
+        d.machine.stick.asked += 1
+        let id = d.machine.stick.asked
+        d.machine.stick.nook.asked(a.tag, id, d.now)
+        // A stick is one shelf, and the person is taken straight into it.
+        if a.what == .Shelves {
+            let _ = d.machine.stick.nook.answered(id, NOOK_YES, "{\"shelves\":[{\"name\":\"USB\",\"here\":true}]}", d.now)
+            if !d.machine.stick.inside && d.machine.stick.nook.place() == .Shelves {
+                d.machine.stick.nook.enter()
+                d.machine.stick.inside = d.machine.stick.nook.place() == .Folder
+            }
+            d.stale = true
+        } else { d.machine_do("stick ask $id\n${a.text}") }
+    }
+    if d.machine.stick.nook.settle(mut d.store, d.time()) > 0 { d.stale = true }
+}
+
+fn Desk.stick_frame(d: Desk) -> Rect {
+    if d.narrow() || d.grid.w < 50 || d.grid.h < 16 { return Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
+    let w = smaller(d.grid.w - 8, 110)
+    Rect { x: (d.grid.w - w) / 2, y: 2, w, h: d.grid.h - 4 }
+}
+
+fn Desk.stick_draw(mut d: Desk, t: Theme) {
+    let r = d.stick_frame()
+    let whole = r.w == d.grid.w
+    if whole { d.grid.fill(r, 32, t.fg, t.panel) }
+    else { d.grid.frame(r, d.word("machine.stick.title"), t.hot, t.hot, t.panel) }
+    let _ = d.grid.text(r.x + less(r.w, 4), r.y, " × ", t.hot, t.panel, 3)
+    d.grid.mark(Rect { x: r.x + less(r.w, 4), y: r.y, w: 3, h: 1 }, PART_BUTTON, d.label("close"), false)
+    let a = if whole { Rect { y: r.y + 1, h: less(r.h, 1), ..r } } else { inner(r) }
+    if a.w < 8 || a.h < 4 { return }
+    d.machine.stick.nook.touch = d.by_finger() && !d.tiny()
+    d.machine.stick.nook.draw(mut d.grid, a, t, true)
+}
+
+/// Another device may close the panel and nothing else.
+fn Desk.stick_key(mut d: Desk, code: u32, mods: u32) {
+    if d.remote {
+        if code == ESC { d.over = .None }
+        return
+    }
+    if !d.machine.stick.nook.key(code, mods, d.now) && code is ESC | LEFT | BACK { d.over = .None }
+    d.stick_edge()
+    d.stale = true
+}
+
+fn Desk.stick_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    if d.remote { return }
+    if kind == 0 { d.machine.pressed = true }
+    // The touch that opened the panel ends here too, and means nothing.
+    if !d.machine.pressed { return }
+    if kind == 2 { d.machine.pressed = false }
+    d.stale = true
+    let r = d.stick_frame()
+    if kind == 2 && (!inside(r, x, y) || y == r.y && x + 5 >= r.x + r.w) {
+        d.over = .None
+        return
+    }
+    let _ = d.machine.stick.nook.point(kind, x, y, d.now)
+    d.stick_edge()
+}

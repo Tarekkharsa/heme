@@ -76,7 +76,7 @@ static void revive(void) {
   say("HEME kernel trapped: %s; starting it again from the ledger", K.trap ? K.trap : "?");
   if (kernel_hopeless(&K, now_ms())) { say("HEME kernel keeps failing; the ledger is untouched"); _exit(LEAVE_BROKEN); }
   if (!kernel_start(&K, wall(), true, 0)) { say("HEME kernel did not start again: %s", K.trap ? K.trap : "?"); _exit(LEAVE_BROKEN); }
-  enter_circle(); all_dirty = true; wifi_fresh(); power_fresh();
+  enter_circle(); all_dirty = true; wifi_fresh(); power_fresh(); stick_fresh();
 }
 #define TRY(call) do { if (!(call)) revive(); } while (0)
 
@@ -165,6 +165,7 @@ void on_finger(int kind, int x, int y) {
   if (kind == 2) { finger_in = false; if (open_board && y >= off_y + ((int)K.rows - 3) * cell_h) show_board(true); open_board = false; }
 }
 void on_machine(const char* text) { if (awake) TRY(kernel_machine_in(&K, text)); }
+bool on_hash(const void* data, size_t len, uint8_t out[32]) { bool ok = awake && kernel_sha256(&K, data, len, out); if (awake && !ok) revive(); return ok; }
 void on_machine_key(const char* what) { char line[32]; used_at = now_ms(); if (!opt.system) return; snprintf(line, sizeof line, "key %s\n", what); on_machine(line); }
 static bool sleep_now; /* the kernel said so: done at the end of a round, with everything written */
 void on_board_key(uint32_t code, uint32_t mods) { used_at = now_ms(); TRY(kernel_key(&K, code, mods)); }
@@ -460,11 +461,11 @@ int ui_main(void) {
       if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
         K.powers = have; clock_gap = gap;
         TRY(kernel_save(&K)); TRY(kernel_start(&K, wall(), false, 0)); all_dirty = true;
-        enter_circle(); wifi_fresh(); power_fresh();
+        enter_circle(); wifi_fresh(); power_fresh(); stick_fresh();
         say("HEME kernel: started again with%s the network", have & 2 ? "" : "out");
       }
     }
-    wifi_run(now, net_now); power_run(now);
+    wifi_run(now, net_now); power_run(now); stick_run(now);
     if (!opt.no_net) { link_run(now); web_run(now); }
     uint32_t want = 0, len = 0; rest = 0;
     TRY(kernel_tick(&K, now - t0 + 1, &want));
@@ -476,13 +477,13 @@ int ui_main(void) {
     if (want & WANT_NET) web_take(now);
     if (want & WANT_MACHINE) for (int i = 0; i < 16; i++) {
       /* An order may hold a password: it is taken out of the kernel's memory and out of this one. */
-      char order[400]; len = 0; TRY(kernel_machine_out(&K, &len)); if (!len) break;
+      char order[2048]; len = 0; TRY(kernel_machine_out(&K, &len)); if (!len) break;
       if (len < sizeof order) { memcpy(order, kernel_at(&K, K.buf), len); order[len] = 0; } else order[0] = 0;
       explicit_bzero(kernel_at(&K, K.buf), len);
       /* The keyboard on the screen comes up for a finger; who uses a mouse has keys. */
       if (!strcmp(order, "board")) { if (touched_at && now - touched_at < 3000) show_board(true); }
       else if (!strcmp(order, "sleep")) sleep_now = true;
-      else if (!power_order(order)) wifi_order(order, now);
+      else if (!power_order(order) && !stick_order(order)) wifi_order(order, now);
       explicit_bzero(order, sizeof order);
     }
     if (want & WANT_MODEL) { len = 0; TRY(kernel_outbox(&K, &len)); if (len) TRY(kernel_reply(&K, "SAY This device has no model.\nDONE", 34)); }
@@ -521,7 +522,7 @@ int ui_main(void) {
         /* Its own clock stood still meanwhile. The kernel learns the time when it starts, so it starts again:
            what it had is in the ledger. */
         now = now_ms(); used_at = touched_at = now; clock_gap = (int64_t)unix_ms() - (int64_t)now;
-        K.zone = (int32_t)zone_minutes(); TRY(kernel_start(&K, wall(), false, 0)); enter_circle(); wifi_fresh(); power_fresh();
+        K.zone = (int32_t)zone_minutes(); TRY(kernel_start(&K, wall(), false, 0)); enter_circle(); wifi_fresh(); power_fresh(); stick_fresh();
         /* A graphics card may come back with nothing set up: the picture is set up anew, which costs a flicker. */
         input_scan(); screen_close(); screen_find(); new_screen();
       }

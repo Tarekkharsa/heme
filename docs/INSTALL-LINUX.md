@@ -92,6 +92,12 @@ password is kept beside the ledger in a file only Heme reads, sealed with your p
 the ledger, which your other devices get. Networks that ask for a name as well as a password (at work, at a university)
 can't be joined yet.
 
+**The screen's light, sleep, a USB stick.** "brighter" and "darker", or the laptop's keys for it, change the light of the
+screen where the computer lets Linux do that. "sleep", its key or closing the lid puts the computer to sleep after saving
+everything; some old computers don't wake from it, and then nothing is lost. A USB stick appears when it is put in: "show
+the stick" lists what is on it and opens texts, "keep" copies one into Heme, "take the stick out" lets it go. Heme only
+reads a stick (FAT or exFAT), so it can't copy onto one yet, and it can't show pictures from one yet. There is no sound yet.
+
 A Wi-Fi password in the file `wifi` and the invitation are readable by anyone who has the stick, and whoever has the invitation is in your circle for good. A cable needs no settings: the address comes by DHCP.
 Heme contacts nobody by itself, with one exception: a machine whose clock is plainly wrong, such as a Pi, asks
 `pool.ntp.org` for the time, because secure pages can't be checked without it.

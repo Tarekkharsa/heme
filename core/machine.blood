@@ -8,7 +8,7 @@ namespace heme
 pub const MACHINE: u32 = 65536
 
 /// As `tongue_fold` leaves them: small letters without marks.
-const MACHINE_WIFI: str = "wifi|wi-fi|wlan|the wifi|connect to wifi|connect to the wifi|connect to wi-fi|connect to a network|connect to the internet|connect to internet|set up wifi|set up the wifi|set up the internet|choose a wifi|choose a network|another wifi|another network|change the wifi|networks|show the networks|go online|internet|the internet|turn on wifi|turn on the wifi|wifi on|the internet doesn't work|the internet is not working|the internet does not work|the wifi is not working|the wifi doesn't work|no internet|i have no internet|mit wlan verbinden|mit dem wlan verbinden|verbinde mich mit dem wlan|verbinde mit dem wlan|wlan einrichten|wlan verbinden|ein anderes wlan|netzwerke|das internet geht nicht|internet geht nicht|kein internet|connecte-toi au wifi|se connecter au wifi|connecter au wifi|connexion wifi|le wifi|un autre wifi|reseaux|les reseaux|internet ne marche pas|pas d'internet|conectar al wifi|conectate al wifi|conectar a internet|conectate a internet|el wifi|otra wifi|otro wifi|redes|las redes|el internet no funciona|internet no funciona|no hay internet|واي فاي|الواي فاي|اتصل بالواي فاي|اتصل بالانترنت|اتصل بالشبكه|الشبكات|شبكه اخري|الانترنت لا يعمل|لا يوجد انترنت"
+const MACHINE_WIFI: str = "wifi|wi-fi|wlan|the wifi|connect to wifi|connect to the wifi|connect to wi-fi|connect to a network|connect to the internet|connect to internet|set up wifi|set up the wifi|set up the internet|choose a wifi|choose a network|another wifi|another network|change the wifi|networks|show the networks|go online|internet|the internet|turn on wifi|turn on the wifi|wifi on|the internet doesn't work|the internet is not working|the internet does not work|the wifi is not working|the wifi doesn't work|no internet|i have no internet|mit wlan verbinden|mit dem wlan verbinden|verbinde mich mit dem wlan|verbinde mit dem wlan|wlan einrichten|wlan verbinden|ein anderes wlan|netzwerke|das internet geht nicht|internet geht nicht|kein internet|connecte-toi au wifi|se connecter au wifi|connecter au wifi|connecter au wi-fi|se connecter au wi-fi|le wi-fi|connexion wifi|le wifi|un autre wifi|reseaux|les reseaux|internet ne marche pas|pas d'internet|conectar al wifi|conectate al wifi|conectar a internet|conectate a internet|el wifi|otra wifi|otro wifi|redes|las redes|el internet no funciona|internet no funciona|no hay internet|واي فاي|الواي فاي|اتصل بالواي فاي|اتصل بالانترنت|اتصل بالشبكه|الشبكات|شبكه اخري|الانترنت لا يعمل|لا يوجد انترنت"
 const MACHINE_RADIO: str = "turn on bluetooth|turn off bluetooth|bluetooth on|bluetooth off|bluetooth|turn on airplane mode|airplane mode|bluetooth einschalten|bluetooth an|active le bluetooth|activa el bluetooth|بلوتوث|شغل البلوتوث"
 const MACHINE_BRIGHTER: str = "make it brighter|make the screen brighter|brighter|the screen is too dark|more light|heller|mach es heller|bildschirm heller|der bildschirm ist zu dunkel|plus clair|plus lumineux|l'ecran est trop sombre|mas brillo|mas claro|la pantalla esta muy oscura|اسطع|زد السطوع|الشاشه مظلمه"
 const MACHINE_DARKER: str = "make it darker|make the screen darker|darker|dimmer|the screen is too bright|less light|dunkler|mach es dunkler|bildschirm dunkler|der bildschirm ist zu hell|plus sombre|moins lumineux|l'ecran est trop clair|menos brillo|mas oscuro|la pantalla esta muy clara|اخفض السطوع|اقل سطوعا|اغمق|الشاشه ساطعه جدا"
@@ -27,7 +27,7 @@ pub const WANT_MACHINE: u32 = 32768
 pub struct Network { raw: str, name: str, strength: u64, lock: u64, known: bool, now: bool }
 
 @derive(Copy, Eq)
-pub enum MachineView { List, Secret }
+pub enum MachineView { List, Secret, Stick }
 
 /// What Heme knows of the computer it is alone on, and the panel for its network. Nothing of it is kept in
 /// the ledger: the body remembers networks and their passwords, in a file only Heme reads.
@@ -48,12 +48,14 @@ pub struct Machine {
     view: MachineView, pick: u64, pressed: bool
     /// The network a password is typed for, and what was typed so far. Never leaves this struct but as an order.
     target: str, secret: str, secret_back: u64, shown: bool, note: str
+    /// A USB stick, see core/machine_stick.blood.
+    stick: Stick
 }
 
 pub fn Machine.new() -> Machine {
     Machine {
         orders: [], radio: 0, cable: false, nets: [], looking: false, looked: 0, state: "", with: "", since: 0, asked: false, offered: false, lit: false, light: 0, sleeps: false
-        view: .List, pick: 0, pressed: false, target: "", secret: "", secret_back: 0, shown: false, note: ""
+        view: .List, pick: 0, pressed: false, target: "", secret: "", secret_back: 0, shown: false, note: "", stick: Stick.new()
     }
 }
 
@@ -120,6 +122,8 @@ fn Desk.machine_net(d: Desk, raw: str) -> Option<u64> {
 ///
 /// Further orders: "light N" sets the light, "sleep" sends the computer to sleep.
 pub fn Desk.machine_told(mut d: Desk, text: str) {
+    // What a helper read from a stick is long, and is not a list of lines.
+    if text.starts_with("stick answer ") { d.stick_answer(text); return }
     if text.len() > 16384 || !d.is_machine() { return }
     let nets: Vec<Network> = []
     let listed = false
@@ -134,6 +138,7 @@ pub fn Desk.machine_told(mut d: Desk, text: str) {
             d.machine.light = machine_small(w[1], 100)
         }
         else if w[0] == "key" { d.machine_pressed(w[1]) }
+        else if w[0] == "stick" { d.stick_told(w[1]) }
         else if w[0] == "n" && w.len() == 6 && listed && nets.len() < 24 {
             let name = machine_name(w[1])
             if name == "" { continue }
@@ -286,6 +291,7 @@ pub fn Desk.machine_tick(mut d: Desk) {
         d.machine.looked = d.now
         d.machine_do("wifi look")
     }
+    d.stick_tick()
 }
 
 /// Whether Heme is all this computer runs.
@@ -293,7 +299,7 @@ pub fn Desk.is_machine(d: Desk) -> bool { d.powers & MACHINE != 0 }
 
 /// What a sentence about the computer itself is about, or "". Only for a computer that runs nothing but Heme.
 fn machine_about(said: str) -> str {
-    for (what, ways) in [("wifi", MACHINE_WIFI), ("forget", MACHINE_FORGET), ("radio", MACHINE_RADIO), ("brighter", MACHINE_BRIGHTER), ("darker", MACHINE_DARKER), ("loud", MACHINE_LOUD), ("sleep", MACHINE_SLEEP), ("off", MACHINE_OFF), ("lock", MACHINE_LOCK)] {
+    for (what, ways) in [("stick", MACHINE_STICK), ("stick out", MACHINE_STICK_OUT), ("wifi", MACHINE_WIFI), ("forget", MACHINE_FORGET), ("radio", MACHINE_RADIO), ("brighter", MACHINE_BRIGHTER), ("darker", MACHINE_DARKER), ("loud", MACHINE_LOUD), ("sleep", MACHINE_SLEEP), ("off", MACHINE_OFF), ("lock", MACHINE_LOCK)] {
         if in_list_of(ways, said) { return what.clone() }
     }
     ""
@@ -319,6 +325,8 @@ pub fn Desk.machine_hears(mut d: Desk, line: str) -> bool {
         }
         "brighter" | "darker" => d.machine_light(what == "brighter", false)
         "wifi" => d.machine_wifi()
+        "stick" => d.stick_open()
+        "stick out" => d.stick_leave()
         "forget" => { if d.machine_on() == "" { d.machine_wifi() } else { d.machine_forget(d.machine_on()) } }
         _ => { d.glass.answer = [Line { text: d.word("machine.$what"), tone: 0 }] }
     }

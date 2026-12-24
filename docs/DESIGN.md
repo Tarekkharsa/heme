@@ -457,7 +457,7 @@ body opens it.
 
 On the Linux image Heme is all the computer runs (power bit 65536), so nothing under it has a network chooser, a
 browser or keys for the light. `core/machine.blood` hears the sentences about the computer in the five languages
-("connect to wifi", "forget this network", "turn off", "louder", "sleep") before the answers that send a person to
+("connect to wifi", "forget this network", "turn off", "louder", "sleep", "show the stick") before the answers that send a person to
 their system, and no answer names a place that isn't there.
 
 **Wi-Fi.** "wifi" opens a panel (`core/machine_wifi.blood`): the networks with their strength, one to choose, its
@@ -471,6 +471,8 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `wifi forget HEX` | leave it and don't use it again |
 | `board` | a password is asked where somebody pointed: show the keyboard on the screen, if that was a finger |
 | `light N` | the screen's light, 5 to 100 percent |
+| `stick ask ID`, a new line, a shelf's question | what is on the USB stick: `list` and `read` of [docs/BRING.md](BRING.md) |
+| `stick out` | let go of the stick |
 | `sleep` | save, then sleep |
 
 | Body to kernel (`heme_machine_in`) | |
@@ -480,6 +482,8 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `wifi list`, then `n HEX STRENGTH LOCK KNOWN NOW` each | the networks in the order to show them: strength 0 to 100; lock 0 open, 1 a password, 2 more than Heme can give; remembered; in use |
 | `wifi joining\|joined\|wrong\|failed HEX`, `wifi idle` | how it goes |
 | `light none\|N`, `sleep 0\|1` | whether the screen's light can be changed and where it is, whether the computer can sleep |
+| `stick in\|here\|out\|safe\|unreadable` | a stick was put in, is still in after a new start, was pulled out, was let go as asked, can't be read |
+| `stick answer ID 1\|2`, a new line, the answer | 1 with the answer of a shelf, 2 with `{"why"}`: a word for the reason, which the kernel says in the person's language |
 | `key brighter\|darker\|louder\|quieter\|mute\|sleep` | a key of the computer for it was pressed; a lid that closes is `key sleep` |
 
 - **Names are anybody's.** A name travels in hex, is at most 32 bytes, and is shown without control characters or
@@ -500,7 +504,22 @@ where Linux says it can sleep; an old computer may still not wake, and then noth
 do these, a model's deed never sends the computer to sleep. The image has no sound drivers yet: "louder" and the keys
 for it say so. The battery is in the bar and in the answer to "how much battery is left".
 
-- **Tests.** `tools/linux_vm_test.py power` sleeps and wakes a virtual machine. `heme.stage=PROGRAM` on the kernel's command line starts a program from the first image once the extra
+**A USB stick.** It appears when it is put in, with "show the stick" and "take the stick out" to press. The panel is
+the one for the shelves of other devices (`Nook` in `core/shelf.blood`, hosted by `core/machine_stick.blood`): folders,
+a text to read, "keep" for a copy among Heme's own files, marked as having come from outside.
+
+- **Nothing on it is trusted, and nothing on it changes.** The body (`body/linux/stick.c`) mounts FAT and exFAT only,
+  which know no links, devices or rights, read-only with nosuid, nodev and noexec, and opens every path below the
+  stick's folder with `openat2` (`RESOLVE_BENEATH`, no links, no other drive). Names that aren't whole characters,
+  hidden ones and anything but files and folders are left out; the panel checks every name again.
+- **Only this computer sees it.** The questions go from the panel to the body and back; nothing is offered to the
+  circle. Opening the panel is for who is at the computer, since a kept file does reach the circle.
+- **The disk Heme runs from** is never taken for a stick, also when Heme was started from one.
+- **Not yet:** copying to the stick (it is never written), pictures (the image has nothing that reads them) and
+  searching. Each says so in words.
+
+- **Tests.** `tools/linux_vm_test.py stick` puts a second disk in as a USB stick, reads it, keeps a text, lets it go
+  and pulls it out. `tools/linux_vm_test.py power` sleeps and wakes a virtual machine. `heme.stage=PROGRAM` on the kernel's command line starts a program from the first image once the extra
   drivers are there, and `heme.leave=CARD` keeps Heme off one card: `tools/linux_vm_test.py wifi` sets up a pretended
   radio (`mac80211_hwsim`) and a network at home with them.
 

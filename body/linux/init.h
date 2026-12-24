@@ -129,11 +129,17 @@ int wifi_poll(struct pollfd* p);
 void wifi_run(uint64_t now, bool online);
 void wifi_order(char* text, uint64_t now);       /* an order of the kernel; a password may be in it */
 void on_machine(const char* text);               /* what the kernel is told */
+bool on_hash(const void* data, size_t len, uint8_t out[32]); /* SHA-256, by the kernel */
 /* power.c: the light of the screen and sleep, for the same computer */
 void power_fresh(void);
 void power_run(uint64_t now);
 bool power_order(const char* text);              /* true when the order was for this */
 bool power_sleeps(void);
+
+/* stick.c: a USB stick as a shelf, for the same computer */
+void stick_fresh(void);
+void stick_run(uint64_t now);
+bool stick_order(const char* text);              /* true when the order was for this */
 /* ui.c: small files of Heme's own beside the ledger, read by nobody else and sealed as the ledger is */
 size_t kept_read(const char* name, char* out, size_t cap); /* its length, with a 0 after it; 0 when there is none */
 bool kept_write(const char* name, const char* text);
