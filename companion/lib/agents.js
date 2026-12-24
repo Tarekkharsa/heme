@@ -32,8 +32,17 @@ const whole = (value, bytes) => {
   return { text: cut, cut: cut.length < all.length }
 }
 const idOf = (value) => typeof value === "string" && /^[A-Za-z0-9_.:-]{1,100}$/.test(value) ? value : undefined
-/** What binds an answer to one question: its id, its header, its words and its choices, every byte of them. */
-export const hashOf = (requestId, q) => createHash("sha256").update(JSON.stringify([requestId, q?.header ?? "", q?.question ?? "", (q?.options ?? []).map((one) => one?.label ?? "")])).digest("hex").slice(0, 16)
+/** What binds an answer to one question: its id, its header, its words and its choices with what each means, every byte of them. */
+export const hashOf = (requestId, q) => createHash("sha256").update(JSON.stringify([requestId, q?.header ?? "", q?.question ?? "", (q?.options ?? []).map((one) => [one?.label ?? "", one?.description ?? ""]), q?.multiSelect === true])).digest("hex").slice(0, 16)
+
+/** A question as a device shows it. `cut` when anything a person needs for the answer would be missing: then Heme offers none. */
+const shownAs = (questions) => {
+  const [q] = questions, options = Array.isArray(q?.options) ? q.options : []
+  const means = options.filter((one) => plain(one?.description, 400) !== "").map((one) => ` “${plain(one.label, 100)}”: ${plain(one.description, 100_000)}`)
+  const text = whole([q?.question ?? "", ...means].join(" "), longest), labels = options.map((one) => whole(one?.label, 60)), choices = labels.map((one) => one.text)
+  const odd = questions.length !== 1 || q?.multiSelect === true || options.length === 0 || options.length > 6 || labels.some((one) => one.cut || one.text === "") || new Set(choices).size < choices.length
+  return { text: text.text, cut: text.cut || odd, choices }
+}
 
 // ------------------------------------------------------------------------------------- passes
 const modes = { asks: "approval-required", edits: "auto-accept-edits" }
@@ -50,30 +59,47 @@ const keepPasses = (passes) => {
 }
 const passOf = (passes, agent) => passes.findLast((one) => one.agent === agent)
 
-/** Ends what is over: the time of a pass, or a mode raised above it. Returns the passes as they are now. */
+/** Changes one pass in the file as it is now: this process and the one that ends passes both write it. */
+const changePass = (ticket, change) => {
+  const passes = readPasses(), one = passes.find((x) => x.ticket === ticket)
+  if (one === undefined) return
+  Object.assign(one, change)
+  keepPasses(passes)
+}
+/** Why a pass no longer holds, or undefined. Its time counts by itself, whether or not the agent could be stopped yet. */
+const overBy = (pass) => pass.ended ?? (Date.now() >= pass.until ? "time" : undefined)
+
+/**
+ * Ends what is over: the time of a pass, or a mode raised above it. Returns the passes as they are now. A pass has ended only
+ * when T3 Code has taken the stop: while T3 Code is away, or its key is, the next round tries again, for a day.
+ */
 export const endPasses = async (threads) => {
-  const passes = readPasses(), now = Date.now()
-  let changed = false
-  for (const pass of passes) {
+  for (const pass of readPasses()) {
+    const now = Date.now()
     if (pass.ended !== undefined) continue
     // Started, but the answer was lost: the ticket finds the thread.
     if (pass.agent === undefined && t3.connected()) {
-      const { threads: found } = await t3.tool("t3_thread_list", { allProjects: true, clientRequestId: pass.ticket, limit: 5 }).catch(() => ({}))
+      const { threads: found } = await t3.tool("t3_thread_list", { allProjects: true, clientRequestId: `heme-${pass.ticket}`, limit: 5 }).catch(() => ({}))
       const one = Array.isArray(found) ? found.find((x) => idOf(x?.threadId)) : undefined
-      if (one !== undefined) { pass.agent = `t3:${one.threadId}`; changed = true }
-      else if (now > pass.until) { pass.ended = "time"; changed = true; continue }
+      if (one !== undefined) { pass.agent = `t3:${one.threadId}`; changePass(pass.ticket, { agent: pass.agent }) }
+      // T3 Code was asked and has none of that ticket: it never started.
+      else if (Array.isArray(found) && now > pass.until) { changePass(pass.ticket, { ended: "time" }); continue }
     }
-    if (pass.agent === undefined) continue
-    const seen = threads?.find((one) => `t3:${one.threadId}` === pass.agent)
+    const seen = pass.agent === undefined ? undefined : threads?.find((one) => `t3:${one.threadId}` === pass.agent)
     const raised = seen !== undefined && rank.indexOf(seen.runtimeMode) > rank.indexOf(modes[pass.may])
     const moved = seen !== undefined && seen.projectId !== undefined && seen.projectId !== pass.project
     if (now < pass.until && !raised && !moved) continue
-    await kinds.t3.stop(pass.agent.slice(3), "Heme: its pass ended").catch((error) => console.error(error.message))
-    pass.ended = raised ? "mode" : moved ? "place" : "time"
-    changed = true
+    const why = raised ? "mode" : moved ? "place" : "time"
+    try {
+      if (pass.agent === undefined) throw new Fail("The agent of this pass could not be looked up.")
+      await kinds.t3.stop(pass.agent.slice(3), "Heme: its pass ended")
+    } catch (error) {
+      console.error(error.message)
+      if (now < pass.until + 86_400_000) continue
+    }
+    changePass(pass.ticket, { ended: why })
   }
-  if (changed) keepPasses(passes)
-  return passes
+  return readPasses()
 }
 
 /** A small process of its own ends passes in time, also when no device looks. One is enough; a second finds nothing to do. */
@@ -85,7 +111,8 @@ export const passesMain = async () => {
     const open = readPasses().filter((one) => one.ended === undefined)
     if (open.length === 0) return ""
     const next = Math.min(...open.map((one) => one.until)) - Date.now()
-    await sleep(Math.max(1000, Math.min(next + 500, 600_000)))
+    // One that is over and still open could not be stopped: again in half a minute.
+    await sleep(next < 0 ? 30_000 : Math.max(1000, Math.min(next + 500, 600_000)))
     const { threads } = await kinds.t3.threads().catch(() => ({ threads: undefined }))
     await endPasses(threads).catch((error) => console.error(error.message))
   }
@@ -168,16 +195,15 @@ export const listed = async (got) => {
     const id = `t3:${one.threadId}`, pass = passOf(passes, id)
     const state = one.waitingForInput === true ? "waits" : states[one.status] ?? "idle"
     const last = shown < 8 ? await kinds.t3.last(one.threadId).catch(() => "") : ""
-    const passPart = pass === undefined ? "0¦¦" : `${Math.floor(pass.until / 1000)}¦${pass.may}¦${pass.ended ?? ""}`
+    const passPart = pass === undefined ? "0¦¦" : `${Math.floor(pass.until / 1000)}¦${pass.may}¦${overBy(pass) ?? ""}`
     const lineOf = (words) => ["agent", id, state, idOf(one.projectId) ?? "", titleOf(one.projectId), plain(one.title, 80), words, plain(one.runtimeMode, 20), passPart].join("¦")
     let extra = []
     if (state === "waits") {
       const wait = await kinds.t3.waiting(one.threadId).catch(() => undefined)
       if (wait?.requestId !== undefined) {
         // Heme answers one question at a time; more at once are answered in T3 Code.
-        const [q] = wait.questions, text = whole(q?.question ?? "", longest), many = wait.questions.length !== 1
-        const choices = (q?.options ?? []).slice(0, 6).map((o) => plain(o?.label, 60)).filter(Boolean)
-        extra = [["ask", id, wait.requestId, hashOf(wait.requestId, q), text.cut || many ? "1" : "0", plain(q?.header, 60), text.text, choices.join("|")].join("¦")]
+        const [q] = wait.questions, shown = shownAs(wait.questions)
+        extra = [["ask", id, wait.requestId, hashOf(wait.requestId, q), shown.cut ? "1" : "0", plain(q?.header, 60), shown.text, shown.choices.slice(0, 6).join("|")].join("¦")]
       } else if (wait?.approval !== undefined) {
         const what = whole(wait.approval.what, 2000)
         extra = [["okay", id, wait.approval.kind, what.cut || wait.approval.cut ? "1" : "0", what.text].join("¦")]
@@ -222,8 +248,8 @@ const ticketOf = (value) => {
 const notSet = () => t3.connected() ? undefined : { why: "T3 Code is not connected", fix: "heme-companion setup t3" }
 const arg = (name, about, max) => ({ name, about, max })
 const noPass = (agent) => {
-  const pass = passOf(readPasses(), agent)
-  if (pass?.ended !== undefined) throw new Fail(`Its pass has ended${pass.ended === "time" ? "" : pass.ended === "mode" ? ", because its mode was raised" : ", because it moved to another project"}. Start it again with a new pass.`)
+  const pass = passOf(readPasses(), agent), why = pass === undefined ? undefined : overBy(pass)
+  if (why !== undefined) throw new Fail(`Its pass has ended${why === "mode" ? ", because its mode was raised" : why === "place" ? ", because it moved to another project" : ""}. Start it again with a new pass.`)
 }
 
 const answer = async ({ agent, question, asked, choice }) => {
@@ -234,11 +260,11 @@ const answer = async ({ agent, question, asked, choice }) => {
   if (wait.requestId !== question) throw new Fail("It asks something else now. Nothing was sent: look again.")
   const [q] = wait.questions
   if (wait.questions.length !== 1 || hashOf(question, q) !== asked) throw new Fail("The question changed meanwhile. Nothing was sent: look again.")
-  if (whole(q.question, longest).cut) throw new Fail("This question is too long to show whole, so Heme doesn't answer it. Answer it in T3 Code.")
-  const labels = (q.options ?? []).map((one) => plain(one?.label, 60))
-  const at = labels.indexOf(choice)
-  if (at < 0 && q.allowCustomAnswer !== true) throw new Fail(`That is not one of its answers. It offers: ${labels.join(", ")}.`)
-  await kinds.t3.answer(threadId, question, { [q.id]: at < 0 ? choice : q.options[at].label })
+  const shown = shownAs(wait.questions), at = shown.choices.indexOf(choice)
+  if (shown.cut) throw new Fail("This question can't be shown whole, or it wants more than one choice, so Heme doesn't answer it. Answer it in T3 Code.")
+  // Words of one's own are telling an agent something, which asks first: `agent_send`.
+  if (at < 0) throw new Fail(`That is not one of its answers. It offers: ${shown.choices.join(", ")}.`)
+  await kinds.t3.answer(threadId, question, { [q.id]: q.options[at].label })
   return `Answered: ${choice}`
 }
 
@@ -263,8 +289,7 @@ const start = async ({ project, called, task, hours, may, ticket }) => {
     else watchPasses()
     throw error
   }
-  const now = readPasses(), mine = now.find((one) => one.ticket === ticket)
-  if (mine !== undefined && idOf(sent?.threadId)) { mine.agent = `t3:${sent.threadId}`; keepPasses(now) }
+  if (idOf(sent?.threadId)) changePass(ticket, { agent: `t3:${sent.threadId}` })
   watchPasses()
   return `Started “${title}” in ${plain(found.title, 48)}, for ${h} ${h === 1 ? "hour" : "hours"}.`
 }
@@ -310,9 +335,9 @@ export const actions = [
     why: "Stopping loses nothing that is done, and it can be told to go on later.",
     missing: notSet, setup: "t3",
     run: async ({ agent }) => {
-      const threadId = agentOf(agent), passes = readPasses(), pass = passOf(passes, agent)
+      const threadId = agentOf(agent), pass = passOf(readPasses(), agent)
       const { status } = await kinds.t3.stop(threadId, "Stopped from a device of Heme")
-      if (pass !== undefined && pass.ended === undefined) { pass.ended = "stopped"; keepPasses(passes) }
+      if (pass !== undefined && pass.ended === undefined) changePass(pass.ticket, { ended: "stopped" })
       return status === "no_active_run" ? "It wasn't working. Its pass has ended." : "Stopped."
     }
   },

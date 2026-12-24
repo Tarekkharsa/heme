@@ -13,7 +13,7 @@ const rank = ['approval-required', 'auto-accept-edits', 'auto', 'full-access']
 
 export const startAgents = async () => {
   const fake = {
-    token: 'stand-in-key-' + randomBytes(12).toString('hex'), access: 'approval-required', calls: [], mode: 'good', lose: new Set(),
+    token: 'stand-in-key-' + randomBytes(12).toString('hex'), access: 'approval-required', calls: [], mode: 'good', lose: new Set(), deaf: new Set(), refuse: new Set(),
     projects: [{ id: 'proj-garden', title: 'garden', workspaceRoot: '/work/garden' }, { id: 'proj-shop', title: 'shop', workspaceRoot: '/work/shop' }],
     threads: [], codes: new Map(), clients: new Map(), sessions: new Set(), launched: new Map(), sent: new Map(), serial: 0
   }
@@ -142,6 +142,7 @@ export const startAgents = async () => {
     let reply
     try {
       if (!tools[name]) fail(`No tool called ${name}.`)
+      if (fake.refuse.has(name)) fail('Something went wrong.')
       if (writes.has(name) && fake.access === 'read-only') fail('This tool changes the environment, and this MCP client was approved for read-only access.')
       const result = tools[name](args ?? {})
       reply = { jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result } }
@@ -151,6 +152,7 @@ export const startAgents = async () => {
     }
     // The deed is done, and then the answer is lost on its way: the connection breaks.
     if (fake.lose.has(name)) { fake.lose.delete(name); return req.socket.destroy() }
+    if (fake.deaf.has(name)) return req.socket.destroy()
     // T3 Code answers as an event stream.
     res.writeHead(200, { 'content-type': 'text/event-stream' }).end(`event: message\ndata: ${JSON.stringify(reply)}\n\n`)
   })

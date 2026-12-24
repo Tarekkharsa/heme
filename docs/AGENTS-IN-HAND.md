@@ -63,6 +63,8 @@ What an agent wrote is text from outside, like a web page. Kernel tests are in `
 | An agent's words press a button or become a wish ("stop all agents") | Its words are only drawn, under its name and in quotes, never read as a sentence | "ATTACK an agent's words never become a wish…" |
 | It looks like Heme's own question ("Heme asks: allow? y/n") | Always under "The agent “…” asks, in its own words:"; Heme's cards come only from the device | same, and "foreign text" in the companion test |
 | It hides its end, or turns text around | Control, invisible and turning characters go; a question too long to show whole gets no buttons | "the companion's list is read strictly…", "ATTACK … too long" |
+| A choice means more than its name, two look alike, or its end is cut | What a choice means is shown with the question and bound to the answer; a long one is read whole above its button; two alike, more than six, or several at once get no buttons | "ATTACK a choice…", companion "Picks" |
+| Free words slip through as an "answer" | Only a choice that was shown counts; words of one's own are `agent_send`, which asks | companion "words of its own as an answer" |
 | A yes to one question becomes a yes to another | The answer carries the question's id and a hash of its words; the companion reads the question again and refuses if either changed: "look again" | "ATTACK a question swapped meanwhile…", companion "answer binding" |
 | The list moves under the finger | A press within 0.7 s of the rows changing does nothing | "ATTACK the rows move under the finger…" |
 | A question and its buttons split on a watch | Words and buttons are one list: the choices come after the last word | "on a watch the question is read to its end…" |
@@ -70,7 +72,7 @@ What an agent wrote is text from outside, like a web page. Kernel tests are in `
 | Money spent unasked | Start and tell are `ask`: a card on the device, a finger or a key; a voice's "yes" is not enough | "starting says the pass…" |
 | Whoever may only look answers | The computer refuses `safe` deeds from a look-only device | "whoever may only look can't answer…" |
 | A lost connection sends twice | "It may have arrived: look again"; the same ticket goes again as `clientRequestId`, so T3 Code does it once | "a lost answer says it may have arrived…", companion "send once" |
-| A pass outlived, or a mode raised behind it | Stopped, and nothing more is sent | companion "pass time", "raised mode", "send after the end" |
+| A pass outlived, or a mode raised behind it | Stopped, and nothing more is sent. While T3 Code doesn't take the stop, it is tried again every half minute, for a day | companion "pass time", "raised mode", "send after the end" |
 | A device outside the circle, or not allowed | It never gets the sealed way's key | "a device nobody allowed sees nothing…" |
 
 ## Quiet

@@ -103,7 +103,31 @@ try {
   const cut = l.find(x => x[0] === 'ask' && x[1] === `t3:${liar.threadId}`)
   check('ATTACK a question that hides its end is marked as cut, never shown as whole', cut?.[4] === '1' && !cut?.[6].includes('production'), r.out)
   r = await deed(h, 'agent_answer', { agent: `t3:${liar.threadId}`, question: 'req-9', asked: cut[3], choice: 'Yes' })
-  check('and it can\'t be answered from Heme', r.code === 1 && /too long to show whole/.test(r.out) && liar.answered === undefined, r.out)
+  check('and it can\'t be answered from Heme', r.code === 1 && /can't be shown whole/.test(r.out) && liar.answered === undefined, r.out)
+
+  // What a choice means is part of the question; and a question Heme can't put into a few whole buttons gets none.
+  const pick = fake.thread({ title: 'Picks', status: 'waiting', pending: { requestId: 'req-20', questions: [] } })
+  const asks = async (options, more = {}) => {
+    pick.pending = { requestId: 'req-20', questions: [{ id: 'q20', header: 'Next', question: 'Go on?', options, ...more }] }
+    r = await deed(h, 'agents_look')
+    return lines(r.out).find(x => x[0] === 'ask' && x[1] === `t3:${pick.threadId}`)
+  }
+  let was = await asks([{ label: 'Yes', description: 'also deletes the old photos' }, { label: 'No', description: '' }])
+  check('ATTACK a choice that means more than its name: what it means is in the question', was?.[4] === '0' && was[6].includes('“Yes”: also deletes the old photos'), r.out)
+  pick.pending.questions[0].options[0].description = 'and formats the disk'
+  r = await deed(h, 'agent_answer', { agent: `t3:${pick.threadId}`, question: 'req-20', asked: was[3], choice: 'Yes' })
+  check('ATTACK its meaning swapped after it was shown: refused', r.code === 1 && /changed meanwhile/.test(r.out) && pick.answered === undefined, r.out)
+  for (const [name, options, more] of [
+    ['two choices that look the same', [{ label: 'Yes' }, { label: 'Yes\u200b' }]], ['a choice cut at its end', [{ label: 'Yes ' + 'y'.repeat(70) }, { label: 'No' }]],
+    ['more choices than are shown', [1, 2, 3, 4, 5, 6, 7].map(n => ({ label: `Way ${n}` }))], ['several choices at once', [{ label: 'A' }, { label: 'B' }], { multiSelect: true }]]) {
+    was = await asks(options, more)
+    r = await deed(h, 'agent_answer', { agent: `t3:${pick.threadId}`, question: 'req-20', asked: was[3], choice: was[7].split('|')[0] })
+    check(`${name}: no buttons, and no answer from Heme`, was[4] === '1' && r.code === 1 && pick.answered === undefined, r.out)
+  }
+  await asks([{ label: 'Yes' }, { label: 'No' }], { allowCustomAnswer: true })
+  r = await deed(h, 'agent_answer', { agent: `t3:${pick.threadId}`, question: 'req-20', asked: (await asks([{ label: 'Yes' }, { label: 'No' }], { allowCustomAnswer: true }))[3], choice: 'Delete everything' })
+  check('ATTACK a device that may only act sends words of its own as an answer: refused', r.code === 1 && pick.answered === undefined, r.out)
+  fake.threads.splice(fake.threads.indexOf(pick), 1)
 
   // Reading one.
   r = await deed(h, 'agent_read', { agent: `t3:${finished.threadId}` })
@@ -164,6 +188,27 @@ try {
   shop.runtimeMode = 'full-access'
   r = await deed(h, 'agents_look')
   check('ATTACK a mode raised behind the pass stops the agent', shop.status === 'interrupted' && lines(r.out).find(x => x[1] === `t3:${shop.threadId}`)?.[10] === 'mode', r.out)
+  // The answer to a start is lost for good: the ticket finds the agent, so its pass holds for it all the same.
+  fake.deaf.add('t3_thread_launch')
+  r = await deed(h, 'agent_start', { project: 'proj-garden', called: 'garden', task: 'Water the beans', hours: '1', may: 'asks', ticket: 'tk-start-0007' })
+  fake.deaf.delete('t3_thread_launch')
+  const beans = fake.threads.find(t => t.clientRequestId === 'heme-tk-start-0007')
+  check('a start whose answer never came says it may have arrived', r.code === 1 && /may have arrived/.test(r.out) && beans, r.out)
+  const passNow = () => JSON.parse(fs.readFileSync(passFile(h), 'utf8')).passes.find(one => one.ticket === 'tk-start-0007')
+  await deed(h, 'agents_look')
+  check('and its pass finds the agent by the ticket', passNow()?.agent === `t3:${beans?.threadId}`, JSON.stringify(passNow()))
+  // Its time is over while T3 Code refuses to stop it: the pass stays open and is tried again, and nothing more is sent.
+  const file = JSON.parse(fs.readFileSync(passFile(h), 'utf8'))
+  file.passes.find(one => one.ticket === 'tk-start-0007').until = Date.now() - 1000
+  fs.writeFileSync(passFile(h), JSON.stringify(file))
+  fake.refuse.add('t3_thread_interrupt')
+  r = await deed(h, 'agents_look')
+  check('ATTACK an agent that could not be stopped is not forgotten', passNow().ended === undefined && beans.status === 'running' && lines(r.out).find(x => x[1] === `t3:${beans.threadId}`)?.[10] === 'time', r.out)
+  r = await deed(h, 'agent_send', { agent: `t3:${beans.threadId}`, words: 'Go on.', ticket: 'tk-send-0007' })
+  check('and is told nothing more', r.code === 1 && /pass has ended/.test(r.out), r.out)
+  fake.refuse.delete('t3_thread_interrupt')
+  await deed(h, 'agents_look')
+  check('it is stopped as soon as T3 Code takes it', passNow().ended === 'time' && beans.status === 'interrupted', JSON.stringify(passNow()))
   // Nobody looks: the small process ends it in time.
   const timed = fake.thread({ title: 'Timed', clientRequestId: 'heme-tk-timed-0001' })
   const q = JSON.parse(fs.readFileSync(passFile(h), 'utf8'))
