@@ -885,3 +885,60 @@ test "spare: the card is offered once, after the first day, to somebody who has 
         assert pick != "yes" || out.len() == 1 && out[0] is .Open(p) && p == "card"
     }
 }
+
+test "spare: forgotten on one device, the card is gone on every device that held it, and nobody writes the copy back" {
+    let t = sp_carded()
+    let link = sp_pic(t.all[0])
+    t.all[0].key('y', 0)
+    // A second device of Tom's got everything from the card, while the phone was not lost at all.
+    t.all[1].join(link)
+    t.run(4000)
+    t.yes(1)
+    t.run(6000)
+    assert t.all[0].spare.has && t.all[1].spare.has && std.bytes.eq(t.all[0].spare.secret, t.all[1].spare.secret)
+    t.say(1, "forget the card")
+    t.yes(1)
+    t.run(6000)
+    assert !t.all[1].spare.has && t.kept.len() == 0
+    // The phone hears of it from the circle, and its next look gives the card up instead of copying again.
+    t.write(0, "notes/door.txt", "changed after the card was forgotten")
+    t.later(90_000)
+    assert !t.all[0].spare.has && sp_said(t.all[0]).contains("forgotten on another of your devices")
+    t.later(7 * 3_600_000)
+    t.later(31 * 86_400_000)
+    assert t.kept.len() == 0
+    // The name it was forgotten by is half of its place and nothing of its secret.
+    let gone = sp_text(t.all[0], "system/cards-gone")
+    assert gone.len() == 32 && !gone.contains(sp_letters(t.all[1])[..8])
+    // A new card on either device works, and is not taken for the old one.
+    t.say(0, "make me a card")
+    t.yes(0)
+    t.run(4000)
+    t.later(120_000)
+    assert t.all[0].spare.has && t.kept.len() == 1 && !t.all[1].spare.has
+}
+
+test "spare: a device that was away when the circle went on gives up its card before anything is sealed with it" {
+    let t = sp_carded()
+    t.all[0].key('y', 0)
+    t.all[2].join(t.all[0].link.invitation())
+    t.run(6000)
+    let old = t.all[0].spare.secret
+    // The phone is off. The computer leaves that circle behind and starts another, and the phone is invited later.
+    t.cut(0, true)
+    t.all[2].shell_line("circle leave")
+    t.run(500)
+    t.all[2].shell_line("circle new $SP_HUB")
+    t.run(2000)
+    assert !std.bytes.eq(t.all[2].link.secret, t.all[0].link.secret)
+    t.cut(0, false)
+    t.all[0].join(t.all[2].link.invitation())
+    t.run(6000)
+    assert std.bytes.eq(t.all[0].link.secret, t.all[2].link.secret)
+    t.write(0, "notes/door.txt", "written in the new circle")
+    t.later(90_000)
+    t.later(7 * 3_600_000)
+    // The copy of the circle before is removed, the card is forgotten, and nothing of the new circle was put under it.
+    assert !t.all[0].spare.has && t.kept.len() == 0 && sp_said(t.all[0]).contains("Make a new one")
+    assert !sp_has(t.tape, old)
+}

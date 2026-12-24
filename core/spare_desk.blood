@@ -16,10 +16,17 @@ const SPARE_BATTERY: u32 = 30
 /// Power bit: the network of this device costs money or is slow, as its system says.
 pub const SPARE_METERED: u32 = 4194304
 const SPARE_KEPT: u32 = 0x31525053
+/// The cards that were forgotten, one to a line, for the other devices of the person that held them too.
+const SPARE_GONE: str = "system/cards-gone"
+const SPARE_GONE_MOST: u64 = 16
 
 /// The card a device holds, and what it is doing about it.
 pub struct Spare {
     has: bool, secret: [u8; 32]
+    /// Its place at the hub, and the circle it was made for (`spare_circle`).
+    place: [u8; 32], circle: [u8; 32]
+    /// The hub was reachable at the last look already, so what the circle has to say has arrived.
+    up_seen: bool
     /// Where the copy was last kept, when the card was made, and the number, the moment and the mark of
     /// the last copy the hub took.
     hub: str, born: u64, count: u64, at: u64, mark: [u8; 32]
@@ -44,7 +51,7 @@ pub struct Spare {
 
 pub fn Spare.new() -> Spare {
     Spare {
-        has: false, secret: NO_KEY, hub: "", born: 0, count: 0, at: 0, mark: NO_KEY, tried: 0, why: 0, lost: ("", ""), looked: 0, changed: 0, look_at: 0
+        has: false, secret: NO_KEY, place: NO_KEY, circle: NO_KEY, up_seen: false, hub: "", born: 0, count: 0, at: 0, mark: NO_KEY, tried: 0, why: 0, lost: ("", ""), looked: 0, changed: 0, look_at: 0
         wire: SpareWire.new(), doing: 0, going: (0, 0, NO_KEY), held: NO_KEY, found: .None, alone: false, edition: 0
     }
 }
@@ -59,6 +66,7 @@ pub fn Spare.save(s: Spare) -> Vec<u8> {
     link_put_short(mut b, s.hub)
     for n in [s.born, s.count, s.at, s.tried] { b.push_u64_le(n) }
     b.push_bytes(s.mark)
+    b.push_bytes(s.circle)
     b.push_byte(s.why)
     link_put_short(mut b, s.lost.0)
     link_put_short(mut b, s.lost.1)
@@ -78,12 +86,13 @@ pub fn load_spare(raw: [u8]) -> Option<Spare> {
     s.at = r.u64_le()?
     s.tried = r.u64_le()?
     s.mark = link_get_key(mut r)?
+    s.circle = link_get_key(mut r)?
     s.why = r.u8()?
     let id = link_get_short(mut r)?
     let name = link_get_short(mut r)?
     if s.has && link_host(s.hub, "") is .None || id != "" && !spare_id(id) { return .None }
     s.lost = (id, link_name(name, 48))
-    if !s.has { s.secret = NO_KEY }
+    if s.has { s.place = spare_keys(s.secret).place } else { s.secret = NO_KEY }
     .Some(move s)
 }
 
@@ -267,7 +276,7 @@ fn Desk.spare_copy(mut d: Desk, count: u64) -> SpareCopy {
 
 /// Seals the things as they are and hands them to the wire. False, with `why` set, when that can't be.
 fn Desk.spare_send(mut d: Desk, doing: u8) -> bool {
-    if !d.spare.has || d.spare.wire.busy() || !d.link.in_circle() { return false }
+    if d.spare_over() || !d.spare.has || d.spare.wire.busy() || !d.link.in_circle() { return false }
     let c = d.spare_copy(d.spare.count + 1)
     let mark = spare_mark(c)
     let fresh = d.link.draw()
@@ -292,6 +301,8 @@ fn Desk.spare_make(mut d: Desk) {
     }
     d.spare.has = true
     d.spare.secret = d.link.draw()
+    d.spare.place = spare_keys(d.spare.secret).place
+    d.spare.circle = spare_circle(d.link.secret)
     d.spare.hub = d.link.hub.clone()
     d.spare.born = d.time()
     d.spare.count = 0
@@ -311,6 +322,8 @@ fn Desk.spare_make(mut d: Desk) {
 fn Desk.spare_drop_card(mut d: Desk) {
     d.spare.has = false
     std.mem.volatile_zero(mut d.spare.secret)
+    d.spare.place = NO_KEY
+    d.spare.circle = NO_KEY
     d.spare.hub = ""
     d.spare.count = 0
     d.spare.at = 0
@@ -412,10 +425,50 @@ fn Desk.spare_forget(mut d: Desk) {
 pub fn Desk.spare_moved(mut d: Desk, out: str) {
     if d.spare.lost.0 == out { d.spare.lost = ("", "") }
     d.spare.edition += 1
-    if !d.spare.has { return }
-    d.spare.wire.stop()
-    d.spare.doing = 6
-    let _ = d.spare.wire.drop(spare_keys(d.spare.secret), d.now)
+    // Whatever is on its way is of the circle before.
+    if d.spare.doing == 1 || d.spare.doing == 2 || d.spare.doing == 3 {
+        d.spare.wire.stop()
+        d.spare.doing = 0
+    }
+    d.spare.look_at = 0
+}
+
+/// Whether a line of the forgotten cards names this one.
+fn Desk.spare_listed(d: Desk) -> bool {
+    let .Some(f) = file_at(d.store.files, SPARE_GONE) else { return false }
+    let name = spare_gone_name(d.spare.place)
+    for l in f.text.split("\n") { if l.trim() == name { return true } }
+    false
+}
+
+/// Writes this card among the forgotten ones, so that no other device of the person writes its copy back.
+fn Desk.spare_list(mut d: Desk) {
+    if d.spare_listed() { return }
+    let lines: Vec<str> = []
+    if file_at(d.store.files, SPARE_GONE) is .Some(f) { for l in f.text.split("\n") { if l.len() == 32 && lines.len() < SPARE_GONE_MOST { lines.push(l.clone()) } } }
+    if lines.len() >= SPARE_GONE_MOST { let _ = lines.remove(0) ?? "" }
+    lines.push(spare_gone_name(d.spare.place))
+    d.store.write(d.time(), "card", SPARE_GONE, std.text.join(lines, "\n"))
+    d.sync()
+}
+
+/// A card that is of no use any more is given up before anything is done with it: another device forgot it,
+/// or the circle is no longer the one it was made for. True when it was, and then nothing may be sealed with it.
+fn Desk.spare_over(mut d: Desk) -> bool {
+    if !d.spare.has || d.spare.doing == 5 || d.spare.doing == 6 { return false }
+    if d.spare_listed() {
+        d.spare.wire.stop()
+        d.spare_drop_card()
+        d.spare_tell(d.word("card.forgot.there"), 6, ["make me a card"])
+        return true
+    }
+    if d.link.in_circle() && !std.crypto.ct_eq(spare_circle(d.link.secret), d.spare.circle) {
+        d.spare.wire.stop()
+        d.spare.doing = 6
+        let _ = d.spare.wire.drop(spare_keys(d.spare.secret), d.now)
+        return true
+    }
+    false
 }
 
 // Bringing things back
@@ -535,6 +588,8 @@ fn Desk.spare_take(mut d: Desk) {
     let took: u64 = 0
     for f in c.files {
         let was = file_at(d.store.files, f.path)
+        // What this device knows of forgotten cards stays known.
+        if f.path == SPARE_GONE && was is .Some(_) { continue }
         if was is .Some(w) {
             if w.text == f.text && w.foreign == f.foreign { continue }
             // What was here is not lost: it stands beside. Where things stand and how Heme looks follow the copy.
@@ -560,6 +615,8 @@ fn Desk.spare_take(mut d: Desk) {
     d.spare.has = true
     d.spare.secret = d.spare.held
     std.mem.volatile_zero(mut d.spare.held)
+    d.spare.place = spare_keys(d.spare.secret).place
+    d.spare.circle = spare_circle(d.link.secret)
     d.spare.hub = d.spare_meets()
     d.spare.born = t
     d.spare.at = c.made
@@ -660,6 +717,7 @@ fn Desk.spare_ended(mut d: Desk, move e: SpareEnd) {
 }
 
 fn Desk.spare_gone(mut d: Desk, doing: u8) {
+    d.spare_list()
     d.spare_drop_card()
     d.log_note(.Info, "card", "forgotten", [])
     d.spare_tell(d.word(if doing == 6 { "card.moved" } else { "card.forgot" }), if doing == 6 { 6 } else { 0 }, ["make me a card"])
@@ -678,6 +736,10 @@ pub fn Desk.spare_tick(mut d: Desk) {
     if d.spare.wire.take_end() is .Some(e) { d.spare_ended(move e) }
     if !d.spare.has || d.spare.doing != 0 || !d.loaded || d.now < d.spare.look_at { return }
     d.spare.look_at = d.now + 60_000
+    if d.spare_over() { return }
+    // Just connected, the circle may not have said yet that this card was forgotten elsewhere.
+    let settled = d.spare.up_seen
+    d.spare.up_seen = d.link.up
     let wall = d.time()
     let n = d.store.count()
     if n != d.spare.looked {
@@ -689,7 +751,7 @@ pub fn Desk.spare_tick(mut d: Desk) {
     if d.spare.tried > wall { d.spare.tried = wall }
     let every = if d.powers & SPARE_METERED != 0 { SPARE_DAILY } else { SPARE_EVERY }
     let due = wall >= d.spare.at + SPARE_STILL || d.spare.changed > d.spare.at && wall >= d.spare.changed + SPARE_QUIET && wall >= d.spare.at + every
-    if !due || wall < d.spare.tried + SPARE_AGAIN || !d.spare_fit() { return }
+    if !due || !settled || wall < d.spare.tried + SPARE_AGAIN || !d.spare_fit() { return }
     // Looking costs a pass over everything, so only now, when a copy would be due.
     if wall < d.spare.at + SPARE_STILL && std.bytes.eq(spare_mark(d.spare_copy(1)), d.spare.mark) {
         d.spare.changed = 0
