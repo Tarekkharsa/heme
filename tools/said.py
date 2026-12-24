@@ -604,6 +604,61 @@ CARE = [
 ]
 ROWS += CARE
 
+# The day (core/day.blood, core/day_anchor.blood, core/day_week.blood, docs/DAY.md): where one was, what a habit hangs on,
+# and the look back on a week.
+DAY = [
+    ("day.where", "where was i|where was i again|what was i doing|what was i doing again|what was i in the middle of|what was i working on|i lost my thread|i've lost my thread|i lost the thread|i lost track|i've lost track|i got distracted|i was distracted|i got interrupted|i was interrupted|i forgot what i was doing|where did i leave off|where did i stop|remind me what i was doing|what am i in the middle of",
+     "أين كنت|أين وصلت|أين توقفت|ماذا كنت أفعل|ماذا كنت أعمل|نسيت ماذا كنت أفعل|ضاع مني الخيط|فقدت الخيط|تشتت انتباهي|تشتت|انقطعت|قاطعوني|ذكرني ماذا كنت أفعل",
+     "wo war ich|wo war ich stehen geblieben|wo bin ich stehen geblieben|was habe ich gerade gemacht|was hab ich gerade gemacht|was wollte ich gerade machen|was wollte ich gerade tun|woran habe ich gearbeitet|ich habe den faden verloren|ich hab den faden verloren|ich bin abgelenkt worden|ich wurde abgelenkt|ich wurde unterbrochen|ich weiß nicht mehr was ich gemacht habe",
+     "où en étais-je|où j'en étais|j'en étais où|qu'est-ce que je faisais|que faisais-je|je faisais quoi|j'ai perdu le fil|j'ai été distrait|j'ai été distraite|on m'a interrompu|on m'a interrompue|où je me suis arrêté|où je me suis arrêtée|je ne sais plus ce que je faisais",
+     "dónde estaba|dónde me quedé|en qué estaba|qué estaba haciendo|perdí el hilo|he perdido el hilo|me distraje|me he distraído|me interrumpieron|no sé qué estaba haciendo|recuérdame qué estaba haciendo"),
+    ("day.keep", "i'm in the middle of *|i am in the middle of *|im in the middle of *|remember i'm doing *|remember i am doing *|remember that i'm doing *|remember that i am doing *|remember i'm in the middle of *|remember that i'm in the middle of *|remember i'm working on *|remember that i'm working on *|i'm halfway through *|i am halfway through *|keep my place in *|hold my place in *|keep my thread *",
+     "أنا في منتصف *|انا في منتصف *|أنا في وسط *|تذكر أنني أعمل على *|تذكر أني أعمل على *|تذكر أنني في منتصف *|تذكر أنني أقوم ب*|احفظ مكاني في *",
+     "ich bin mitten in *|ich bin mitten im *|ich bin mitten bei *|merk dir dass ich * mache|merk dir ich mache *|merke dir dass ich * mache|merk dir dass ich an * arbeite|merk dir dass ich mitten in * bin|ich bin halb durch mit *|merk dir wo ich bei * bin",
+     "je suis au milieu de *|je suis au milieu des *|je suis au milieu du *|je suis en plein dans *|je suis en plein *|souviens-toi que je fais *|rappelle-toi que je fais *|retiens que je fais *|retiens que je suis sur *|souviens-toi que je suis sur *|garde ma place dans *",
+     "estoy en medio de *|estoy en medio del *|estoy a mitad de *|estoy a mitad del *|recuerda que estoy haciendo *|acuérdate de que estoy haciendo *|recuerda que estoy con *|recuerda que estoy en medio de *|guarda mi lugar en *"),
+    ("day.done", "i'm done with *|i am done with *|im done with *|i'm finished with *|i am finished with *|i finished *|i've finished *|i have finished *|* is done|* are done|* is finished|* are finished|done with *|finished with *|i'm through with *|i'm not doing * any more|forget *",
+     "انتهيت من *|خلصت من *|خلصت *|أنهيت *|انتهى *|انتهت *|لم أعد أعمل على *|انس *",
+     "ich bin fertig mit *|ich bin mit * fertig|* ist fertig|* sind fertig|* ist erledigt|* sind erledigt|ich habe * fertig|ich habe * erledigt|fertig mit *|vergiss *",
+     "j'ai fini *|j'ai terminé *|j'en ai fini avec *|j'ai fini avec *|* est fini|* est finie|* est terminé|* est terminée|* sont finis|* sont terminés|fini avec *|oublie *",
+     "terminé *|ya terminé *|he terminado *|acabé *|ya acabé *|terminé con *|acabé con *|* está hecho|* están hechos|* está terminado|* está terminada|* están terminados|olvida *"),
+    ("day.go", "go on with *|go on *|continue *|continue with *|carry on with *|back to *|take me back to *|resume *|let's go on with *|let me go on with *",
+     "أكمل *|تابع *|واصل *|ارجع إلى *|ارجع الى *|عد إلى *|عد الى *|أكمل في *",
+     "weiter mit *|mach weiter mit *|weitermachen mit *|zurück zu *|zurück zum *|zurück zur *|* fortsetzen|setze * fort",
+     "continuer *|continue *|continuer avec *|continue avec *|reprendre *|reprends *|retour à *|retourner à *|on reprend *",
+     "seguir con *|sigue con *|continuar con *|continúa con *|continuar *|volver a *|vuelve a *|retomar *|retoma *"),
+    ("day.move", "move it|yes move it|ok move it|please move it|move it there|yes, move it", "انقله|نعم انقله|حسنا انقله", "verschieb es|ja verschieb es|verschiebe es|ok verschieb es", "déplace-le|oui déplace-le|déplace-la|oui déplace-la", "muévelo|sí muévelo|muévela|sí muévela"),
+    ("day.week", "how was my week|how was the week|how was this week|how did my week go|how did the week go|look back on my week|look back at my week|look back on the week|look back|the week in review|weekly review|my week in review|what did i do this week|what went well this week",
+     "كيف كان أسبوعي|كيف كان الأسبوع|كيف مر أسبوعي|راجع أسبوعي|نظرة على أسبوعي|مراجعة الأسبوع|ماذا فعلت هذا الأسبوع|ما الذي سار جيدا هذا الأسبوع",
+     "wie war meine woche|wie war die woche|wie lief meine woche|wie lief die woche|rückblick auf meine woche|rückblick auf die woche|wochenrückblick|rückblick|was habe ich diese woche gemacht|was lief gut diese woche",
+     "comment s'est passée ma semaine|comment était ma semaine|comment a été ma semaine|comment s'est passée la semaine|bilan de la semaine|bilan de ma semaine|retour sur ma semaine|ma semaine en bref|qu'ai-je fait cette semaine|qu'est-ce qui a bien marché cette semaine",
+     "cómo fue mi semana|cómo ha ido mi semana|cómo fue la semana|qué tal mi semana|qué tal la semana|resumen de la semana|repaso de mi semana|repaso de la semana|qué hice esta semana|qué salió bien esta semana"),
+    ("day.week.on", "look back every *|look back on *|show me my week every *|show me my week on *|my week every *|look back on my week every *|how was my week every *|weekly review on *|the look back on *",
+     "راجع أسبوعي كل *|راجع أسبوعي يوم *|مراجعة الأسبوع كل *|مراجعة الأسبوع يوم *|نظرة على أسبوعي كل *",
+     "rückblick jeden *|rückblick am *|wochenrückblick am *|wochenrückblick jeden *|zeig mir meine woche jeden *|zeig mir meine woche am *|rückblick *",
+     "bilan chaque *|bilan le *|bilan tous les *|retour sur ma semaine chaque *|retour sur ma semaine le *|montre-moi ma semaine chaque *|montre-moi ma semaine le *",
+     "repaso cada *|repaso los *|repaso el *|resumen cada *|resumen los *|muéstrame mi semana cada *|muéstrame mi semana los *"),
+    ("day.week.off", "stop the look back|no more look back|no look back|don't show me my week|stop looking back|no weekly review|stop the weekly review|no more weekly review",
+     "أوقف مراجعة الأسبوع|لا تعرض أسبوعي|بدون مراجعة الأسبوع|لا مزيد من مراجعة الأسبوع",
+     "kein wochenrückblick mehr|keinen rückblick mehr|rückblick aus|wochenrückblick aus|kein rückblick",
+     "plus de bilan|arrête le bilan|pas de bilan|plus de bilan de la semaine",
+     "no más repaso|quita el repaso|sin repaso|no más resumen de la semana"),
+    # What a habit can hang on besides "breakfast" and the prayers of "routine.anchor": the sun, places and kinds of appointment.
+    ("day.anchor", "sunrise|sunset|the sunrise|the sunset|sun rise|sun set|dawn|dusk|it gets dark|it gets light|the gym|gym|football|football practice|swimming|training|practice|class|my class|church|the mosque|mosque|my shift|the meeting|the dentist|kindergarten|nursery|university|college|uni",
+     "الشروق|شروق الشمس|الغروب|غروب الشمس|المدرسة|الدوام|العمل|النادي|الجامعة|المسجد|الحضانة|التمرين",
+     "sonnenaufgang|sonnenuntergang|der schule|schule|der arbeit|arbeit|dem training|training|dem sport|sport|der uni|uni|der kita|kita|der kirche|kirche|der moschee|moschee",
+     "lever du soleil|coucher du soleil|le coucher du soleil|le lever du soleil|l'école|école|le travail|travail|la gym|le sport|sport|l'entraînement|entraînement|la fac|fac|la crèche|crèche|la mosquée|mosquée|l'église|église",
+     "amanecer|atardecer|el amanecer|el atardecer|la puesta del sol|la salida del sol|la escuela|escuela|el colegio|colegio|el trabajo|trabajo|el gimnasio|gimnasio|el entrenamiento|entrenamiento|la universidad|universidad|la guardería|guardería|la mezquita|mezquita|la iglesia|iglesia"),
+    ("day.wd.0", "sunday|sundays", "الأحد|يوم الأحد|احد", "sonntag|sonntags", "dimanche|dimanches", "domingo|domingos"),
+    ("day.wd.1", "monday|mondays", "الاثنين|يوم الاثنين|الإثنين|اثنين", "montag|montags", "lundi|lundis", "lunes"),
+    ("day.wd.2", "tuesday|tuesdays", "الثلاثاء|يوم الثلاثاء|ثلاثاء", "dienstag|dienstags", "mardi|mardis", "martes"),
+    ("day.wd.3", "wednesday|wednesdays", "الأربعاء|يوم الأربعاء|اربعاء", "mittwoch|mittwochs", "mercredi|mercredis", "miércoles"),
+    ("day.wd.4", "thursday|thursdays", "الخميس|يوم الخميس|خميس", "donnerstag|donnerstags", "jeudi|jeudis", "jueves"),
+    ("day.wd.5", "friday|fridays", "الجمعة|يوم الجمعة|جمعة", "freitag|freitags", "vendredi|vendredis", "viernes"),
+    ("day.wd.6", "saturday|saturdays", "السبت|يوم السبت|سبت", "samstag|samstags|sonnabend", "samedi|samedis", "sábado|sábados"),
+]
+ROWS += DAY
+
 def fold(s):
     out = []
     for ch in s:

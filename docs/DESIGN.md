@@ -674,6 +674,8 @@ Words are about the thing in focus or, for six lines, the one just made or chang
   - It counts what was done in the last 30 days and never says what was missed: no days in a row, nothing that breaks. "I missed
     yesterday" gets a kind word and the short one. "Short day" leaves the starred steps, or the first.
   - What rings is what a person waits for. After 21 days that were done it offers once to stop ringing.
+  - A habit can also hang on a prayer, sunrise or sunset, another routine or school, and rings at moments that move with the sun;
+    "where was I" and the weekly look back belong with it ([DAY.md](DAY.md)).
 - **Units** (`core/units.blood`): "5 miles in km", "a cup in ml", "180 °C in Fahrenheit" are answered on the device. Money is not a unit:
   without the net "20 euros in dollars" says that today's rate needs it.
 

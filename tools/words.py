@@ -2166,6 +2166,60 @@ CARE = [
     ("care.take.tiny", "See whether {name} ticked {what}?", "ترى هل علّم {name} {what}؟", "Sehen, ob {name} {what} abgehakt hat?", "Voir si {name} a coché {what} ?", "¿Ver si {name} marcó {what}?"),
 ]
 
+# The day (core/day.blood, core/day_anchor.blood, core/day_week.blood, docs/DAY.md).
+MYDAY = [
+    ("day.where.head", "Where you were, the newest first:", "أين كنت، الأحدث أولاً:", "Wo Sie waren, das Neueste zuerst:", "Où vous en étiez, le plus récent d’abord :", "Dónde estaba, lo más reciente primero:"),
+    ("day.where.one", "This is where you were:", "هنا كنت:", "Hier waren Sie:", "Voici où vous en étiez :", "Aquí estaba:"),
+    ("day.where.none", "I don't see anything you were in the middle of. To keep your place next time, say: I'm in the middle of the taxes.", "لا أرى شيئاً كنت في منتصفه. لتحفظ مكانك في المرة القادمة قل: أنا في منتصف الضرائب.", "Ich sehe nichts, mitten in dem Sie waren. Damit ich Ihren Platz merke, sagen Sie nächstes Mal: ich bin mitten in der Steuer.", "Je ne vois rien que vous étiez en train de faire. Pour garder votre place la prochaine fois, dites : je suis au milieu des impôts.", "No veo nada que estuviera a medias. Para guardar su sitio la próxima vez, diga: estoy en medio de los impuestos."),
+    ("day.where.thread", "{what}: you said you are doing it, {when}", "{what}: قلت إنك تعمل عليه، {when}", "{what}: Sie sagten, dass Sie daran sind, {when}", "{what} : vous avez dit que vous y étiez, {when}", "{what}: dijo que estaba con ello, {when}"),
+    ("day.where.routine", "{name}: at the step “{what}”", "{name}: عند خطوة «{what}»", "{name}: beim Schritt „{what}“", "{name} : à l’étape « {what} »", "{name}: en el paso «{what}»"),
+    ("day.where.text", "Writing “{name}”, {when}", "تكتب «{name}»، {when}", "Sie schrieben an „{name}“, {when}", "Vous écriviez « {name} », {when}", "Escribía «{name}», {when}"),
+    ("day.where.list", "{change}, {when}", "{change}، {when}", "{change}, {when}", "{change}, {when}", "{change}, {when}"),
+    ("day.where.timer", "{name} is running: {left} left", "{name} يعمل: بقي {left}", "{name} läuft: noch {left}", "{name} tourne : encore {left}", "{name} está en marcha: quedan {left}"),
+    ("day.where.talk", "{name} wrote to you, not answered yet ({when})", "كتب إليك {name}، لم ترد بعد ({when})", "{name} hat Ihnen geschrieben, noch nicht beantwortet ({when})", "{name} vous a écrit, pas encore de réponse ({when})", "{name} le escribió, aún sin responder ({when})"),
+    ("day.where.draft", "A message to {name}, half written", "رسالة إلى {name}، نصفها مكتوب", "Eine Nachricht an {name}, halb geschrieben", "Un message à {name}, à moitié écrit", "Un mensaje para {name}, a medio escribir"),
+    ("day.which", "I'm not sure which one you mean. This one?", "لست متأكداً أيها تقصد. هذا؟", "Ich bin nicht sicher, welches Sie meinen. Dieses?", "Je ne suis pas sûr de ce que vous voulez dire. Celui-ci ?", "No estoy seguro de cuál quiere decir. ¿Este?"),
+    ("day.kept", "I'll keep your place: {what}. Ask “where was I” to come back to it, and say “I'm done with {what}” when it is done.", "سأحفظ مكانك: {what}. اسأل «أين كنت» لتعود إليه، وقل «انتهيت من {what}» عندما تنتهي.", "Ich merke mir Ihren Platz: {what}. Fragen Sie „wo war ich“, um zurückzukommen, und sagen Sie „ich bin fertig mit {what}“, wenn es fertig ist.", "Je garde votre place : {what}. Demandez « où en étais-je » pour y revenir, et dites « j’ai fini {what} » quand c’est fini.", "Guardo su sitio: {what}. Pregunte «dónde estaba» para volver, y diga «terminé {what}» cuando esté hecho."),
+    ("day.kept.with", "It is kept with {thing}, which was in front.", "حُفظ مع {thing}، الذي كان أمامك.", "Es ist mit {thing} gemerkt, das vorne war.", "C’est gardé avec {thing}, qui était devant vous.", "Queda guardado con {thing}, que estaba delante."),
+    ("day.ended", "Good, “{what}” is done. I let it go.", "جيد، انتهى «{what}». تركته.", "Gut, „{what}“ ist fertig. Ich lasse es los.", "Bien, « {what} » est fini. Je le laisse.", "Bien, «{what}» está hecho. Lo suelto."),
+    ("day.back", "Back to “{what}”.", "عودة إلى «{what}».", "Zurück zu „{what}“.", "Retour à « {what} ».", "De vuelta a «{what}»."),
+    ("day.back.timer", "{name}: {left} left.", "{name}: بقي {left}.", "{name}: noch {left}.", "{name} : encore {left}.", "{name}: quedan {left}."),
+    ("day.anchor.prayer", "It rings {gap} minutes after {anchor} each day. That time moves with the sun by itself.", "ينبهك بعد {anchor} ب{gap} دقيقة كل يوم. يتحرك الوقت مع الشمس من تلقاء نفسه.", "Es klingelt jeden Tag {gap} Minuten nach {anchor}. Die Zeit wandert von selbst mit der Sonne.", "Cela sonne chaque jour {gap} minutes après {anchor}. L’heure suit le soleil d’elle-même.", "Suena cada día {gap} minutos después de {anchor}. La hora sigue al sol por sí sola."),
+    ("day.anchor.sun", "It rings at {anchor} each day. That time moves with the sun by itself.", "ينبهك عند {anchor} كل يوم. يتحرك الوقت مع الشمس من تلقاء نفسه.", "Es klingelt jeden Tag bei {anchor}. Die Zeit wandert von selbst mit der Sonne.", "Cela sonne chaque jour au {anchor}. L’heure suit le soleil d’elle-même.", "Suena cada día al {anchor}. La hora sigue al sol por sí sola."),
+    ("day.anchor.next", "The next time: {time}.", "المرة القادمة: {time}.", "Das nächste Mal: {time}.", "La prochaine fois : {time}.", "La próxima vez: {time}."),
+    ("day.anchor.where", "To ring after {anchor}, Heme needs to know where you live.", "لكي ينبهك بعد {anchor}، يحتاج هيمي أن يعرف أين تسكن.", "Um nach {anchor} zu klingeln, muss Heme wissen, wo Sie wohnen.", "Pour sonner après {anchor}, Heme doit savoir où vous habitez.", "Para sonar después de {anchor}, Heme necesita saber dónde vive."),
+    ("day.anchor.cal", "It rings when {anchor} ends, as your calendar or timetable has it.", "ينبهك عندما ينتهي {anchor}، كما في تقويمك أو جدولك.", "Es klingelt, wenn {anchor} endet, wie es in Ihrem Kalender oder Stundenplan steht.", "Cela sonne quand {anchor} se termine, selon votre agenda ou votre emploi du temps.", "Suena cuando termina {anchor}, según su calendario u horario."),
+    ("day.anchor.quiet", "{anchor} has no time in your calendar, so it doesn't ring. Once it has, it will ring when {anchor} ends.", "ليس ل{anchor} وقت في تقويمك، لذلك لا ينبهك. عندما يصبح له وقت سينبهك حين ينتهي.", "{anchor} hat keine Zeit in Ihrem Kalender, darum klingelt es nicht. Sobald es eine hat, klingelt es, wenn {anchor} endet.", "{anchor} n’a pas d’heure dans votre agenda, donc rien ne sonne. Dès qu’il en aura une, cela sonnera à la fin de {anchor}.", "{anchor} no tiene hora en su calendario, así que no suena. Cuando la tenga, sonará al terminar {anchor}."),
+    ("day.anchor.routine", "It comes right after {anchor}: when that is over, Heme offers it.", "يأتي مباشرة بعد {anchor}: عندما ينتهي، يعرضه هيمي.", "Es kommt gleich nach {anchor}: Wenn das vorbei ist, bietet Heme es an.", "Cela vient juste après {anchor} : quand c’est fini, Heme le propose.", "Viene justo después de {anchor}: cuando termina, Heme lo ofrece."),
+    ("day.after.next", "Next, after {anchor}: {name}.", "التالي، بعد {anchor}: {name}.", "Als Nächstes, nach {anchor}: {name}.", "Ensuite, après {anchor} : {name}.", "Lo siguiente, después de {anchor}: {name}."),
+    ("day.after.start", "start {name}", "ابدأ {name}", "{name} starten", "commencer {name}", "empezar {name}"),
+    ("day.week.head", "Your week", "أسبوعك", "Ihre Woche", "Votre semaine", "Su semana"),
+    ("day.week.well", "What went well:", "ما سار جيداً:", "Was gut lief:", "Ce qui s’est bien passé :", "Lo que salió bien:"),
+    ("day.week.routine", "{name}: done on {n} days", "{name}: أُنجز في {n} أيام", "{name}: an {n} Tagen gemacht", "{name} : fait {n} jours", "{name}: hecho {n} días"),
+    ("day.week.routine.one", "{name}: done once", "{name}: أُنجز مرة", "{name}: einmal gemacht", "{name} : fait une fois", "{name}: hecho una vez"),
+    ("day.week.list", "{name}: {n} things done", "{name}: {n} أشياء أُنجزت", "{name}: {n} Dinge erledigt", "{name} : {n} choses faites", "{name}: {n} cosas hechas"),
+    ("day.week.list.one", "{name}: one thing done", "{name}: أُنجز شيء واحد", "{name}: eine Sache erledigt", "{name} : une chose faite", "{name}: una cosa hecha"),
+    ("day.week.list.all", "{name}: everything done", "{name}: كل شيء أُنجز", "{name}: alles erledigt", "{name} : tout est fait", "{name}: todo hecho"),
+    ("day.week.wrote", "You wrote to {names}.", "كتبت إلى {names}.", "Geschrieben an {names}.", "Vous avez écrit à {names}.", "Escribió a {names}."),
+    ("day.week.text", "You wrote on “{name}”.", "كتبت في «{name}».", "Sie haben an „{name}“ geschrieben.", "Vous avez écrit « {name} ».", "Escribió en «{name}»."),
+    ("day.week.thread", "Finished: {what}.", "انتهى: {what}.", "Fertig: {what}.", "Fini : {what}.", "Terminado: {what}."),
+    ("day.week.quiet", "A quiet week. That is fine too.", "أسبوع هادئ. وهذا جيد أيضاً.", "Eine ruhige Woche. Das ist auch gut so.", "Une semaine calme. C’est bien aussi.", "Una semana tranquila. También está bien."),
+    ("day.week.fit", "“{name}” was done on {days} only. Move it to {days}?", "أُنجز «{name}» أيام {days} فقط. هل تنقله إلى {days}؟", "„{name}“ wurde nur am {days} gemacht. Auf {days} verschieben?", "« {name} » n’a été fait que le {days}. Le mettre au {days} ?", "«{name}» solo se hizo el {days}. ¿Pasarlo al {days}?"),
+    ("day.week.fit.button", "only on {days}", "{days} فقط", "nur am {days}", "seulement le {days}", "solo el {days}"),
+    ("day.week.moved", "“{name}” is on {days} now. “Undo” brings back every day.", "«{name}» الآن أيام {days}. «تراجع» يعيده كل يوم.", "„{name}“ ist jetzt am {days}. „Rückgängig“ bringt jeden Tag zurück.", "« {name} » est maintenant le {days}. « Annuler » remet tous les jours.", "«{name}» ahora es el {days}. «Deshacer» devuelve todos los días."),
+    ("day.week.coming", "Next week:", "الأسبوع القادم:", "Nächste Woche:", "La semaine prochaine :", "La próxima semana:"),
+    ("day.week.coming.none", "Nothing in the calendar for next week yet.", "لا شيء في التقويم للأسبوع القادم بعد.", "Für nächste Woche steht noch nichts im Kalender.", "Rien dans l’agenda pour la semaine prochaine.", "Nada en el calendario para la próxima semana todavía."),
+    ("day.week.ask", "Shall I have this ready once a week? You choose the day. It waits here and never rings.", "هل أجهز هذا مرة في الأسبوع؟ أنت تختار اليوم. ينتظرك هنا ولا ينبهك أبداً.", "Soll ich das einmal in der Woche bereithalten? Sie wählen den Tag. Es wartet hier und klingelt nie.", "Je vous le prépare une fois par semaine ? Vous choisissez le jour. Cela attend ici et ne sonne jamais.", "¿Lo tengo listo una vez por semana? Usted elige el día. Espera aquí y nunca suena."),
+    ("day.week.every", "every {day}", "كل {day}", "jeden {day}", "chaque {day}", "cada {day}"),
+    ("day.week.no", "no, thank you", "لا، شكراً", "nein, danke", "non, merci", "no, gracias"),
+    ("day.week.set", "Your week will be ready to look back on every {day}. It waits for you and never rings. “No more look back” stops it.", "سيكون أسبوعك جاهزاً للمراجعة كل {day}. ينتظرك ولا ينبهك أبداً. «أوقف مراجعة الأسبوع» يوقفه.", "Ihre Woche liegt jeden {day} zum Rückblick bereit. Sie wartet auf Sie und klingelt nie. „Kein Wochenrückblick mehr“ beendet es.", "Votre semaine sera prête chaque {day}. Elle vous attend et ne sonne jamais. « Plus de bilan » l’arrête.", "Su semana estará lista cada {day}. Le espera y nunca suena. «No más repaso» lo detiene."),
+    ("day.week.off", "No more look back. “How was my week” still shows it whenever you ask.", "لا مزيد من المراجعة. «كيف كان أسبوعي» يعرضه متى سألت.", "Kein Rückblick mehr. „Wie war meine Woche“ zeigt ihn trotzdem, wann immer Sie fragen.", "Plus de bilan. « Comment s’est passée ma semaine » le montre quand vous voulez.", "No más repaso. «Cómo fue mi semana» lo muestra cuando quiera."),
+    ("day.week.ready", "Your week is ready to look back on, whenever you like.", "أسبوعك جاهز للمراجعة، متى شئت.", "Ihre Woche liegt zum Rückblick bereit, wann immer Sie möchten.", "Votre semaine est prête, quand vous voulez.", "Su semana está lista para repasar, cuando quiera."),
+    ("day.week.show", "show me", "أرني", "zeigen", "montrer", "muéstrame"),
+    ("day.week.line", "how was my week", "كيف كان أسبوعي", "wie war meine woche", "comment s'est passée ma semaine", "cómo fue mi semana"),
+    ("day.week.later", "not now", "ليس الآن", "jetzt nicht", "pas maintenant", "ahora no"),
+]
+
 CARE_LABELS = [
     ("I saw it", "رأيته", "gesehen", "vu", "lo vi"),
     ("I'm fine", "أنا بخير", "mir geht es gut", "je vais bien", "estoy bien"),
@@ -2177,13 +2231,13 @@ CARE_LABELS = [
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
     for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"
