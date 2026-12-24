@@ -1406,6 +1406,79 @@ WAITING = [
     ("wait.forgot", "Forgotten. Nothing is waiting now.", "نُسيت. لا شيء ينتظر الآن.", "Vergessen. Jetzt wartet nichts mehr.", "Oublié. Plus rien n’attend.", "Olvidado. Ya no espera nada."),
 ]
 
+# Photos and sound of the person's own (core/media.blood, core/media_words.blood).
+MEDIA = [
+    ("media.none", "This device can't keep photos or play sound inside Heme yet. Heme in a browser or on an Android phone can.", "هذا الجهاز لا يستطيع بعد حفظ الصور أو تشغيل الصوت داخل Heme. يستطيع ذلك Heme في المتصفح أو على هاتف أندرويد.", "Dieses Gerät kann in Heme noch keine Fotos aufbewahren und keinen Ton abspielen. Heme im Browser oder auf einem Android-Telefon kann es.", "Cet appareil ne peut pas encore garder de photos ni jouer de son dans Heme. Heme dans un navigateur ou sur un téléphone Android le peut.", "Este dispositivo todavía no puede guardar fotos ni reproducir sonido dentro de Heme. Heme en un navegador o en un teléfono Android sí puede."),
+    ("media.not.large", "That file is too large to keep here.", "هذا الملف أكبر من أن يُحفظ هنا.", "Diese Datei ist zu groß, um sie hier aufzubewahren.", "Ce fichier est trop grand pour être gardé ici.", "Ese archivo es demasiado grande para guardarlo aquí."),
+    ("media.not.full", "There is no room left on this device for it.", "لم يبقَ مكان له على هذا الجهاز.", "Auf diesem Gerät ist dafür kein Platz mehr.", "Il n’y a plus de place pour cela sur cet appareil.", "No queda sitio para eso en este dispositivo."),
+    ("media.not.strange", "This device can't read that file as a photo or as sound, so it was not kept.", "هذا الجهاز لا يستطيع قراءة هذا الملف كصورة أو كصوت، فلم يُحفظ.", "Dieses Gerät kann die Datei nicht als Foto oder Ton lesen, sie wurde nicht aufbewahrt.", "Cet appareil ne sait pas lire ce fichier comme une photo ou un son, il n’a donc pas été gardé.", "Este dispositivo no puede leer ese archivo como foto ni como sonido, así que no se guardó."),
+    ("media.photo.again", "That photo is here already.", "هذه الصورة موجودة هنا من قبل.", "Dieses Foto ist schon hier.", "Cette photo est déjà ici.", "Esa foto ya está aquí."),
+    ("media.photo.most", "There are {n} photos here, and that is as many as Heme keeps. Delete one first.", "هنا {n} صورة، وهذا أقصى ما يحفظه Heme. احذف واحدة أولاً.", "Hier sind {n} Fotos, mehr bewahrt Heme nicht auf. Löschen Sie zuerst eins.", "Il y a {n} photos ici, Heme n’en garde pas plus. Supprimez-en une d’abord.", "Aquí hay {n} fotos, y Heme no guarda más. Borre una primero."),
+    ("media.song.most", "There are {n} songs on this device, and that is as many as Heme keeps. Delete one first.", "على هذا الجهاز {n} أغنية، وهذا أقصى ما يحفظه Heme. احذف واحدة أولاً.", "Auf diesem Gerät sind {n} Lieder, mehr bewahrt Heme nicht auf. Löschen Sie zuerst eins.", "Il y a {n} chansons sur cet appareil, Heme n’en garde pas plus. Supprimez-en une d’abord.", "En este dispositivo hay {n} canciones, y Heme no guarda más. Borre una primero."),
+    ("media.play.failed", "This device can't play {name}.", "هذا الجهاز لا يستطيع تشغيل {name}.", "Dieses Gerät kann {name} nicht abspielen.", "Cet appareil ne peut pas jouer {name}.", "Este dispositivo no puede reproducir {name}."),
+    ("media.photo.added", "The photo is in Heme now. Say who or what it is, like: this is Lina at the lake.", "الصورة الآن في Heme. قل من أو ما فيها، مثل: هذه لينا عند البحيرة.", "Das Foto ist jetzt in Heme. Sagen Sie, wer oder was es ist, zum Beispiel: Das ist Lina am See.", "La photo est maintenant dans Heme. Dites qui ou ce que c’est, par exemple : c’est Lina au lac.", "La foto ya está en Heme. Diga quién o qué es, por ejemplo: esta es Lina en el lago."),
+    ("media.photo.named", "It is called “{name}” now. You find it by that name.", "اسمها الآن «{name}». تجدها بهذا الاسم.", "Es heißt jetzt „{name}“. Unter diesem Namen finden Sie es.", "Elle s’appelle maintenant « {name} ». Vous la retrouvez sous ce nom.", "Ahora se llama «{name}». La encuentra por ese nombre."),
+    ("media.photo.which", "Which photo? Open it first, with: show my photos.", "أي صورة؟ افتحها أولاً بقول: أرني صوري.", "Welches Foto? Öffnen Sie es zuerst mit: Zeig meine Fotos.", "Quelle photo ? Ouvrez-la d’abord avec : montre mes photos.", "¿Qué foto? Ábrala primero con: muestra mis fotos."),
+    ("media.photo.several", "{n} photos have that name. Delete the one you mean.", "{n} صور بهذا الاسم. احذف التي تقصدها.", "{n} Fotos heißen so. Löschen Sie das, das Sie meinen.", "{n} photos portent ce nom. Supprimez celle que vous voulez dire.", "{n} fotos se llaman así. Borre la que quiere decir."),
+    ("media.photo.deleted", "Deleted. For 7 days “undo” brings it back, then it is gone from this device.", "حُذفت. لمدة 7 أيام يعيدها «تراجع»، ثم تزول من هذا الجهاز.", "Gelöscht. 7 Tage lang holt „rückgängig“ es zurück, dann ist es von diesem Gerät verschwunden.", "Supprimée. Pendant 7 jours, « annuler » la ramène, puis elle disparaît de cet appareil.", "Borrada. Durante 7 días «deshacer» la devuelve, después desaparece de este dispositivo."),
+    ("media.photos.none", "There are no photos in Heme yet.", "لا توجد صور في Heme بعد.", "In Heme sind noch keine Fotos.", "Il n’y a pas encore de photos dans Heme.", "Todavía no hay fotos en Heme."),
+    ("media.add.picture", "add a picture", "أضف صورة", "Bild hinzufügen", "ajouter une photo", "añadir una foto"),
+    ("media.take.photo", "take a photo", "التقط صورة", "Foto machen", "prendre une photo", "hacer una foto"),
+    ("media.add.music", "add music", "أضف موسيقى", "Musik hinzufügen", "ajouter de la musique", "añadir música"),
+    ("media.play.it", "play my music", "شغّل موسيقاي", "meine Musik spielen", "jouer ma musique", "poner mi música"),
+    ("media.frame.made", "A frame for your photos. They change by themselves.", "إطار لصورك. تتبدل وحدها.", "Ein Rahmen für Ihre Fotos. Sie wechseln von selbst.", "Un cadre pour vos photos. Elles changent toutes seules.", "Un marco para sus fotos. Cambian solas."),
+    ("media.player.made", "A player for your own music.", "مشغّل لموسيقاك.", "Ein Player für Ihre eigene Musik.", "Un lecteur pour votre propre musique.", "Un reproductor para su propia música."),
+    ("media.song.added", "“{name}” is in Heme now.", "«{name}» الآن في Heme.", "„{name}“ ist jetzt in Heme.", "« {name} » est maintenant dans Heme.", "«{name}» ya está en Heme."),
+    ("media.song.deleted", "“{name}” is deleted. For 7 days “undo” brings it back.", "حُذفت «{name}». لمدة 7 أيام يعيدها «تراجع».", "„{name}“ ist gelöscht. 7 Tage lang holt „rückgängig“ es zurück.", "« {name} » est supprimée. Pendant 7 jours, « annuler » la ramène.", "«{name}» está borrada. Durante 7 días «deshacer» la devuelve."),
+    ("media.songs.none", "There is no music in Heme yet. Add files of your own from this device.", "لا توجد موسيقى في Heme بعد. أضف ملفاتك من هذا الجهاز.", "In Heme ist noch keine Musik. Fügen Sie eigene Dateien von diesem Gerät hinzu.", "Il n’y a pas encore de musique dans Heme. Ajoutez vos propres fichiers depuis cet appareil.", "Todavía no hay música en Heme. Añada archivos suyos desde este dispositivo."),
+    ("media.plays", "Playing “{name}”.", "يُشغَّل الآن «{name}».", "„{name}“ läuft.", "Lecture de « {name} ».", "Suena «{name}»."),
+    ("media.there", "It plays on {name}.", "يُشغَّل على {name}.", "Es läuft auf {name}.", "Cela joue sur {name}.", "Suena en {name}."),
+    ("media.there.not", "That device doesn't answer now.", "ذلك الجهاز لا يجيب الآن.", "Das Gerät antwortet gerade nicht.", "Cet appareil ne répond pas pour l’instant.", "Ese dispositivo no responde ahora."),
+    ("media.away", "“{name}” is on another device of yours, which is not here now.", "«{name}» على جهاز آخر لك، وهو ليس هنا الآن.", "„{name}“ ist auf einem anderen Ihrer Geräte, das gerade nicht da ist.", "« {name} » est sur un autre de vos appareils, qui n’est pas là pour l’instant.", "«{name}» está en otro dispositivo suyo, que ahora no está aquí."),
+    ("media.sleep.set", "It stops by itself in {n} minutes.", "يتوقف وحده بعد {n} دقيقة.", "Es hört in {n} Minuten von selbst auf.", "Cela s’arrête tout seul dans {n} minutes.", "Se para solo en {n} minutos."),
+    ("media.sleep.off", "It plays on until you stop it.", "يستمر حتى توقفه.", "Es spielt weiter, bis Sie es anhalten.", "Cela continue jusqu’à ce que vous l’arrêtiez.", "Sigue sonando hasta que usted lo pare."),
+    ("media.costly", "This network costs money by the megabyte. Bring it here anyway?", "هذه الشبكة تكلّف مالاً بحسب الحجم. هل أجلبه إلى هنا مع ذلك؟", "Dieses Netz kostet Geld pro Megabyte. Trotzdem hierher holen?", "Ce réseau coûte de l’argent au mégaoctet. L’apporter ici quand même ?", "Esta red cuesta dinero por megabyte. ¿Traerlo aquí de todos modos?"),
+    ("media.bring", "bring it here", "اجلبه إلى هنا", "hierher holen", "l’apporter ici", "traerlo aquí"),
+    ("media.hauling", "Bringing it here from another device of yours. It goes in pieces over the sealed link.", "أجلبه إلى هنا من جهاز آخر لك. يأتي قطعاً عبر الوصلة المختومة.", "Ich hole es von einem anderen Ihrer Geräte hierher. Es kommt in Stücken über die versiegelte Verbindung.", "Je l’apporte ici depuis un autre de vos appareils. Cela vient par morceaux sur le lien scellé.", "Lo traigo aquí desde otro dispositivo suyo. Viene en trozos por el enlace sellado."),
+    ("media.hauled", "All of it is on this device now.", "صار كله على هذا الجهاز الآن.", "Jetzt ist alles davon auf diesem Gerät.", "Tout est maintenant sur cet appareil.", "Ya está todo en este dispositivo."),
+    ("media.haul.none", "None of your devices that holds it is here now.", "لا يوجد هنا الآن جهاز من أجهزتك يحمله.", "Keines Ihrer Geräte, das es hat, ist gerade da.", "Aucun de vos appareils qui l’a n’est là pour l’instant.", "Ningún dispositivo suyo que lo tenga está aquí ahora."),
+    ("media.haul.busy", "Something else is still coming. One at a time.", "شيء آخر ما زال يأتي. واحد في كل مرة.", "Etwas anderes kommt noch. Eins nach dem anderen.", "Autre chose est encore en route. Un à la fois.", "Otra cosa todavía está llegando. De uno en uno."),
+    ("media.whole", "the whole picture", "الصورة كاملة", "das ganze Bild", "l’image entière", "la imagen entera"),
+    ("media.to.page", "on a page", "على صفحة", "auf eine Seite", "sur une page", "en una página"),
+    ("media.to.this.page", "on this page", "على هذه الصفحة", "auf diese Seite", "sur cette page", "en esta página"),
+    ("media.name.here", "Who or what is it? Write its name here.", "من أو ما هذا؟ اكتب اسمه هنا.", "Wer oder was ist das? Schreiben Sie den Namen hier.", "Qui ou qu’est-ce ? Écrivez son nom ici.", "¿Quién o qué es? Escriba aquí su nombre."),
+    ("media.before", "the photo before", "الصورة السابقة", "das Foto davor", "la photo précédente", "la foto anterior"),
+    ("media.after", "the next photo", "الصورة التالية", "das nächste Foto", "la photo suivante", "la foto siguiente"),
+    ("media.station.say", "A station that plays from {host}. It reaches the net there and nowhere else. Keep it only if you know that address.", "محطة تُشغَّل من {host}. تصل إلى الشبكة هناك فقط. احتفظ بها فقط إن كنت تعرف هذا العنوان.", "Ein Sender, der von {host} spielt. Er erreicht das Netz dort und nirgends sonst. Behalten Sie ihn nur, wenn Sie diese Adresse kennen.", "Une station qui joue depuis {host}. Elle atteint le réseau là et nulle part ailleurs. Ne la gardez que si vous connaissez cette adresse.", "Una emisora que suena desde {host}. Llega a la red allí y a ningún otro sitio. Guárdela solo si conoce esa dirección."),
+    ("media.station.how", "A station needs its address, which begins with https://. Say: add the station, its name, and the address.", "المحطة تحتاج عنوانها الذي يبدأ بـ https://. قل: أضف المحطة، ثم اسمها، ثم العنوان.", "Ein Sender braucht seine Adresse, die mit https:// beginnt. Sagen Sie: Füge den Sender hinzu, seinen Namen und die Adresse.", "Une station a besoin de son adresse, qui commence par https://. Dites : ajoute la station, son nom et l’adresse.", "Una emisora necesita su dirección, que empieza por https://. Diga: añade la emisora, su nombre y la dirección."),
+    ("media.room", "{photos} photos and {songs} songs are on this device. They take {size}.", "على هذا الجهاز {photos} صورة و{songs} أغنية. تأخذ {size}.", "{photos} Fotos und {songs} Lieder sind auf diesem Gerät. Sie brauchen {size}.", "{photos} photos et {songs} chansons sont sur cet appareil. Elles prennent {size}.", "En este dispositivo hay {photos} fotos y {songs} canciones. Ocupan {size}."),
+    ("media.room.card", "The card that brings everything back holds their names and small pictures, not the photos and songs themselves.", "البطاقة التي تعيد كل شيء تحمل أسماءها وصوراً صغيرة منها، لا الصور والأغاني نفسها.", "Die Karte, die alles zurückbringt, enthält ihre Namen und kleinen Bilder, nicht die Fotos und Lieder selbst.", "La carte qui ramène tout contient leurs noms et de petites images, pas les photos et les chansons elles-mêmes.", "La tarjeta que lo devuelve todo guarda sus nombres e imágenes pequeñas, no las fotos ni las canciones mismas."),
+    ("kind.picture-frame", "Picture frame", "إطار صور", "Bilderrahmen", "Cadre photo", "Marco de fotos"),
+    ("kind.player", "Player", "مشغّل الموسيقى", "Player", "Lecteur", "Reproductor"),
+]
+
+# The words on their buttons and in the two things of catalogue/ that show them.
+MEDIA_LABELS = [
+    ("A photo", "صورة", "Ein Foto", "Une photo", "Una foto"),
+    ("Photos", "الصور", "Fotos", "Photos", "Fotos"),
+    ("photo", "صورة", "Foto", "photo", "foto"),
+    ("Player", "المشغّل", "Player", "Lecteur", "Reproductor"),
+    ("Music", "الموسيقى", "Musik", "Musique", "Música"),
+    ("delete", "احذف", "löschen", "supprimer", "borrar"),
+    ("play", "شغّل", "abspielen", "lecture", "reproducir"),
+    ("louder", "أعلى", "lauter", "plus fort", "más alto"),
+    ("quieter", "أخفض", "leiser", "moins fort", "más bajo"),
+    ("more", "المزيد", "mehr", "plus", "más"),
+    ("No photos yet", "لا صور بعد", "Noch keine Fotos", "Pas encore de photos", "Todavía no hay fotos"),
+    ("Add a picture", "أضف صورة", "Bild hinzufügen", "Ajouter une photo", "Añadir una foto"),
+    ("Take a photo", "التقط صورة", "Foto machen", "Prendre une photo", "Hacer una foto"),
+    ("keep this one", "أبقِ هذه", "dieses behalten", "garder celle-ci", "dejar esta"),
+    ("No music yet", "لا موسيقى بعد", "Noch keine Musik", "Pas encore de musique", "Todavía no hay música"),
+    ("Add music", "أضف موسيقى", "Musik hinzufügen", "Ajouter de la musique", "Añadir música"),
+    ("on {player.where}", "على {player.where}", "auf {player.where}", "sur {player.where}", "en {player.where}"),
+    ("stops in {player.left} min", "يتوقف بعد {player.left} د", "stoppt in {player.left} Min.", "s’arrête dans {player.left} min", "se para en {player.left} min"),
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -1419,13 +1492,13 @@ def table(rows):
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + MEDIA:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + MEDIA_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + MEDIA] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + MEDIA_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"
