@@ -32,7 +32,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | OOM killer, nice | has | helpers and guests go before the desktop, on Linux |
 | Thermal throttling | half | Heme reads heat on Linux; no phone or Mac tells it yet |
 | cgroups, scheduler priority for the program in front | missing | |
-| Sleep, hibernate | half | sleep on request; no hibernate |
+| Sleep, hibernate | half | on the Linux image by words, its key and the lid ([the computer itself](DESIGN.md#the-computer-itself)); no hibernate |
 | App size | half | the kernel is one file of about 4.5 MB; its letters could go into packs |
 | Streaming (first word early) | missing | an answer comes when it is whole |
 

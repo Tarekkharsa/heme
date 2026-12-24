@@ -470,6 +470,8 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `wifi join HEX`, a new line, the password | join it; without a password: the one remembered, or an open one |
 | `wifi forget HEX` | leave it and don't use it again |
 | `board` | a password is asked where somebody pointed: show the keyboard on the screen, if that was a finger |
+| `light N` | the screen's light, 5 to 100 percent |
+| `sleep` | save, then sleep |
 
 | Body to kernel (`heme_machine_in`) | |
 | --- | --- |
@@ -477,6 +479,8 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `wifi none` | there is no radio |
 | `wifi list`, then `n HEX STRENGTH LOCK KNOWN NOW` each | the networks in the order to show them: strength 0 to 100; lock 0 open, 1 a password, 2 more than Heme can give; remembered; in use |
 | `wifi joining\|joined\|wrong\|failed HEX`, `wifi idle` | how it goes |
+| `light none\|N`, `sleep 0\|1` | whether the screen's light can be changed and where it is, whether the computer can sleep |
+| `key brighter\|darker\|louder\|quieter\|mute\|sleep` | a key of the computer for it was pressed; a lid that closes is `key sleep` |
 
 - **Names are anybody's.** A name travels in hex, is at most 32 bytes, and is shown without control characters or
   characters that turn the writing. At most 24 networks are listed.
@@ -488,7 +492,15 @@ on its first screen with a button. The kernel orders and the body reports, in li
 - **The body** (`body/linux/wifi.c`) talks to wpa_supplicant's control socket; PID 1 keeps wpa_supplicant running on
   every radio. The settings file `wifi` still works; a network from it that was forgotten is listed in
   `wifi.forgotten` and left out from then on. A cable needs nothing.
-- **Tests.** `heme.stage=PROGRAM` on the kernel's command line starts a program from the first image once the extra
+**Light, sleep, sound, battery.** "brighter" and "darker" change the screen's light in steps of ten, by words, by the
+keys of a laptop and by the buttons under the answer, and never below 5 percent, so that nobody is left with a black
+screen. "sleep", the key for it and a closing lid save everything, put the computer to sleep in memory
+(`body/linux/power.c`, `/sys/power/state`) and start the kernel again on waking, because its clock stood still. Only
+where Linux says it can sleep; an old computer may still not wake, and then nothing is lost but the time. A voice may
+do these, a model's deed never sends the computer to sleep. The image has no sound drivers yet: "louder" and the keys
+for it say so. The battery is in the bar and in the answer to "how much battery is left".
+
+- **Tests.** `tools/linux_vm_test.py power` sleeps and wakes a virtual machine. `heme.stage=PROGRAM` on the kernel's command line starts a program from the first image once the extra
   drivers are there, and `heme.leave=CARD` keeps Heme off one card: `tools/linux_vm_test.py wifi` sets up a pretended
   radio (`mac80211_hwsim`) and a network at home with them.
 

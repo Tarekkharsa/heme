@@ -76,7 +76,7 @@ static void revive(void) {
   say("HEME kernel trapped: %s; starting it again from the ledger", K.trap ? K.trap : "?");
   if (kernel_hopeless(&K, now_ms())) { say("HEME kernel keeps failing; the ledger is untouched"); _exit(LEAVE_BROKEN); }
   if (!kernel_start(&K, wall(), true, 0)) { say("HEME kernel did not start again: %s", K.trap ? K.trap : "?"); _exit(LEAVE_BROKEN); }
-  enter_circle(); all_dirty = true; wifi_fresh();
+  enter_circle(); all_dirty = true; wifi_fresh(); power_fresh();
 }
 #define TRY(call) do { if (!(call)) revive(); } while (0)
 
@@ -165,6 +165,8 @@ void on_finger(int kind, int x, int y) {
   if (kind == 2) { finger_in = false; if (open_board && y >= off_y + ((int)K.rows - 3) * cell_h) show_board(true); open_board = false; }
 }
 void on_machine(const char* text) { if (awake) TRY(kernel_machine_in(&K, text)); }
+void on_machine_key(const char* what) { char line[32]; used_at = now_ms(); if (!opt.system) return; snprintf(line, sizeof line, "key %s\n", what); on_machine(line); }
+static bool sleep_now; /* the kernel said so: done at the end of a round, with everything written */
 void on_board_key(uint32_t code, uint32_t mods) { used_at = now_ms(); TRY(kernel_key(&K, code, mods)); }
 void on_board_hide(void) { show_board(false); }
 void on_mouse_at(int x, int y) { mouse_x = x; mouse_y = y; mouse_on = true; if (mouse_down && awake) point(1, x, y); }
@@ -458,11 +460,11 @@ int ui_main(void) {
       if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
         K.powers = have; clock_gap = gap;
         TRY(kernel_save(&K)); TRY(kernel_start(&K, wall(), false, 0)); all_dirty = true;
-        enter_circle(); wifi_fresh();
+        enter_circle(); wifi_fresh(); power_fresh();
         say("HEME kernel: started again with%s the network", have & 2 ? "" : "out");
       }
     }
-    wifi_run(now, net_now);
+    wifi_run(now, net_now); power_run(now);
     if (!opt.no_net) { link_run(now); web_run(now); }
     uint32_t want = 0, len = 0; rest = 0;
     TRY(kernel_tick(&K, now - t0 + 1, &want));
@@ -478,7 +480,9 @@ int ui_main(void) {
       if (len < sizeof order) { memcpy(order, kernel_at(&K, K.buf), len); order[len] = 0; } else order[0] = 0;
       explicit_bzero(kernel_at(&K, K.buf), len);
       /* The keyboard on the screen comes up for a finger; who uses a mouse has keys. */
-      if (!strcmp(order, "board")) { if (touched_at && now - touched_at < 3000) show_board(true); } else wifi_order(order, now);
+      if (!strcmp(order, "board")) { if (touched_at && now - touched_at < 3000) show_board(true); }
+      else if (!strcmp(order, "sleep")) sleep_now = true;
+      else if (!power_order(order)) wifi_order(order, now);
       explicit_bzero(order, sizeof order);
     }
     if (want & WANT_MODEL) { len = 0; TRY(kernel_outbox(&K, &len)); if (len) TRY(kernel_reply(&K, "SAY This device has no model.\nDONE", 34)); }
@@ -504,6 +508,23 @@ int ui_main(void) {
       static bool told; dirty = true; saved_at = now + 4000;
       if (!told && keeping) { told = true; say("HEME ledger: can't be written: %s", strerror(errno)); TRY(kernel_note(&K, "Your files can't be written to the disk. Changes will be lost.")); }
       if (leaving && store()) dirty = false; /* one more try */
+    }
+    if (sleep_now && !leaving) {
+      sleep_now = false;
+      if (writer) { waitpid(writer, &how, 0); writer = 0; }
+      TRY(kernel_save(&K)); bool kept = store();
+      if (power_sleeps() && (kept || !keeping)) {
+        /* Everything is on the disk first: a battery may run out while it sleeps. This returns when it wakes. */
+        say("HEME sleep: going to sleep"); sync();
+        bool slept = write_text("/sys/power/state", "mem");
+        say("HEME sleep: %s", slept ? "awake again" : "this machine wouldn't sleep");
+        /* Its own clock stood still meanwhile. The kernel learns the time when it starts, so it starts again:
+           what it had is in the ledger. */
+        now = now_ms(); used_at = touched_at = now; clock_gap = (int64_t)unix_ms() - (int64_t)now;
+        K.zone = (int32_t)zone_minutes(); TRY(kernel_start(&K, wall(), false, 0)); enter_circle(); wifi_fresh(); power_fresh();
+        /* A graphics card may come back with nothing set up: the picture is set up anew, which costs a flicker. */
+        input_scan(); screen_close(); screen_find(); new_screen();
+      }
     }
     if (leaving) { link_to(""); screen_close(); say("HEME program: leaving, %s", dirty ? "with changes that could not be kept" : "everything is kept"); return LEAVE_OFF; }
   }

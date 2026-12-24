@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boots the Linux images in QEMU and uses them as a person would.
-linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, arm64 or pi
+linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, power, arm64 or pi
 arm64 and pi start themselves again in the build container, which has QEMU for ARM; the others use KVM.
 Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
 Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
@@ -67,8 +67,8 @@ def changed(p, q, y0=0.0, y1=1.0):
     return n / max(1, len(range(a, z, 2)) * len(range(0, w, 2)))
 
 class Machine:
-    def __init__(s, name, out, extra="", size=(1280, 800), touch=True, disk=None):
-        s.name, s.out, s.size, s.slow = name, out, size, name in ("arm64", "pi"); s.tmp = tempfile.mkdtemp(prefix="vm-", dir=out); s.seen = 0; s.p = None; s.reason = "?"
+    def __init__(s, name, out, extra="", size=(1280, 800), touch=True, disk=None, usb=True):
+        s.usb = usb; s.name, s.out, s.size, s.slow = name, out, size, name in ("arm64", "pi"); s.tmp = tempfile.mkdtemp(prefix="vm-", dir=out); s.seen = 0; s.p = None; s.reason = "?"
         s.arm = s.slow; image = disk or os.path.join(ROOT, "out", "heme-linux-arm64.img" if s.arm else "heme-linux-pc.img")
         s.disk = f"{s.tmp}/disk.img"; subprocess.run(["cp", "--sparse=always", image, s.disk], check=True)
         if name == "pi": os.truncate(s.disk, 256 << 20)  # an SD card's size is a power of two here
@@ -98,7 +98,7 @@ class Machine:
         else:
             cmd = ["qemu-system-x86_64", "-M", "q35", "-enable-kvm", "-cpu", "host", "-smp", "2", "-m", "512"]
             cmd += ["-device", f"virtio-vga,id=gpu,edid=off,xres={w},yres={h}"] if s.name in ("phone", "turned") else ["-vga", "std"]
-            cmd += ["-device", "qemu-xhci", "-device", "usb-tablet"] if s.name not in ("phone", "turned") else []
+            cmd += ["-device", "qemu-xhci", "-device", "usb-tablet"] if s.usb and s.name not in ("phone", "turned") else []
             if s.name == "guest": cmd += ["-kernel", f"{ROOT}/out/linux/pc-image/fat/heme/vmlinuz", "-initrd", f"{ROOT}/out/linux/guest.zst", "-append", "console=tty0 console=ttyS0 quiet"]
             elif s.name != "bios": cmd += flash("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd")
             cmd += block
@@ -389,6 +389,34 @@ def wifi(name, out):
         m.wait("picture up", 60); time.sleep(2); m.ask("system_powerdown"); m.ended()
     finally: m.stop()
 
+def power(name, out):
+    """Sleep, by words and by the key for it, and waking up. A virtual machine has no light to change, so that is only said.
+    The machine has no USB and the plain graphics card: with QEMU's USB controller Linux itself never comes back from
+    sleep (it stops while waking its devices), and its virtio graphics card stays dark after it. No program can help either."""
+    m = Machine("bios", out, "console=ttyS0", touch=False, usb=False)
+    def asleep():
+        for _ in range(100):
+            if m.ask("query-status")["return"]["status"] == "suspended": return True
+            time.sleep(0.1)
+        return False
+    try:
+        m.start(); check("starts to a picture", m.wait("picture up", 60)); time.sleep(3); r = re.search(r"HEME power: ([^\r\n]*)", m.text())
+        check("it says what the machine has", r and "no light to change, can sleep" in r[1], r and r[1])
+        m.press("ret"); m.type("write notes/keep.txt before sleep\n"); m.press("esc"); m.press("ret"); m.type("brighter\n"); m.settle("power-1-no-light")
+        m.press("ret"); m.type("sleep\n"); check("sleep sends the machine to sleep", m.wait("HEME sleep: going to sleep", 20) and asleep()); a = m.shot("power-2-asleep")
+        ledger, clean = m.files(); check("with everything on the disk first", b"before sleep" in ledger, f"{len(ledger)} bytes")
+        time.sleep(3); m.ask("system_wakeup"); check("a wake-up brings it back", m.wait("HEME sleep: awake again", 30)); time.sleep(2); b = m.settle("power-3-awake")
+        check("and it draws", colors(b) > 8, f"{colors(b)} colours")
+        m.press("ret"); m.type("cat notes/keep.txt\n"); c = m.settle("power-4-typed"); check("and takes keys again", changed(b, c) > 0.003, f"{changed(b, c):.1%}")
+        # Letting the key go wakes this machine at once, so only the words in the log say that it slept.
+        m.press("esc"); time.sleep(0.5); m.ask("send-key", keys=[{"type": "qcode", "data": "sleep"}]); slept = m.wait("HEME sleep: going to sleep", 20)
+        if slept and asleep(): time.sleep(1); m.ask("system_wakeup")
+        check("the key for sleep does the same, and it wakes again", slept and m.wait("HEME sleep: awake again", 30)); time.sleep(2)
+        # After a sleep QEMU ignores Linux asking for the power to go off, so the machine itself stays on here.
+        m.press("ret"); m.type("turn off\n"); check("turn off saves and asks Linux to switch off", m.wait("HEME program: leaving, everything is kept", 20) and m.wait("HEME off", 20)); time.sleep(1)
+        check("the file system was left clean", m.files()[1])
+    finally: m.stop()
+
 class Releases:
     """Where updates come from, on this computer: keys made here, files signed here, every request kept."""
     def __init__(s, base_initramfs):
@@ -507,5 +535,5 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
         sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
-    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi}.get(name, whole)(name, out)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power}.get(name, whole)(name, out)
     print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

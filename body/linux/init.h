@@ -74,6 +74,7 @@ void on_mouse_move(double dx, double dy);        /* in pixels */
 void on_mouse_at(int x, int y);
 void on_mouse_button(bool down);
 void on_mouse_menu(void); /* the right button */
+void on_machine_key(const char* what); /* a key for the computer itself: brighter, darker, louder, quieter, mute, sleep (also the lid closing) */
 
 /* board.c: the keyboard on the screen */
 void board_layout(int w, int h, int cell);       /* the picture's size and the height of a cell */
@@ -128,6 +129,11 @@ int wifi_poll(struct pollfd* p);
 void wifi_run(uint64_t now, bool online);
 void wifi_order(char* text, uint64_t now);       /* an order of the kernel; a password may be in it */
 void on_machine(const char* text);               /* what the kernel is told */
+/* power.c: the light of the screen and sleep, for the same computer */
+void power_fresh(void);
+void power_run(uint64_t now);
+bool power_order(const char* text);              /* true when the order was for this */
+bool power_sleeps(void);
 /* ui.c: small files of Heme's own beside the ledger, read by nobody else and sealed as the ledger is */
 size_t kept_read(const char* name, char* out, size_t cap); /* its length, with a 0 after it; 0 when there is none */
 bool kept_write(const char* name, const char* text);

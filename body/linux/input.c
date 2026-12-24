@@ -58,6 +58,10 @@ static void key(device_t* d, int code, int value) {
     case KEY_LEFTMETA: super_l = down; return;
     case KEY_RIGHTMETA: super_r = down; return;
     case KEY_POWER: case KEY_POWER2: if (value == 1) on_power(); return;
+    /* The keys of a laptop for the computer itself. Held down, the light goes on changing. */
+    case KEY_BRIGHTNESSUP: case KEY_BRIGHTNESSDOWN: if (down) on_machine_key(code == KEY_BRIGHTNESSUP ? "brighter" : "darker"); return;
+    case KEY_VOLUMEUP: case KEY_VOLUMEDOWN: case KEY_MUTE: if (value == 1) on_machine_key(code == KEY_VOLUMEUP ? "louder" : code == KEY_VOLUMEDOWN ? "quieter" : "mute"); return;
+    case KEY_SLEEP: if (value == 1) on_machine_key("sleep"); return;
     case KEY_CAPSLOCK: case KEY_NUMLOCK:
       if (value == 1) {
         if (code == KEY_CAPSLOCK) caps = !caps; else num = !num;
@@ -95,7 +99,7 @@ static void drop(device_t* d) {
   close(d->fd); d->fd = -1;
 }
 static void add(const char* name) {
-  char path[64]; unsigned long ev[4] = {0}, keys[16] = {0}, rel[4] = {0}, abs[4] = {0}, prop[4] = {0}; int free_ = -1;
+  char path[64]; unsigned long ev[4] = {0}, keys[16] = {0}, rel[4] = {0}, abs[4] = {0}, prop[4] = {0}, sw[4] = {0}; int free_ = -1;
   for (int i = 0; i < DEVICES; i++) { if (dev[i].fd >= 0 && !strcmp(dev[i].name, name)) return; if (dev[i].fd < 0 && free_ < 0) free_ = i; }
   if (free_ < 0) return;
   snprintf(path, sizeof path, "/dev/input/%.23s", name);
@@ -103,9 +107,11 @@ static void add(const char* name) {
   if (fd < 0) fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return;
   ioctl(fd, EVIOCGBIT(0, sizeof ev), ev); ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys); ioctl(fd, EVIOCGBIT(EV_REL, sizeof rel), rel);
-  ioctl(fd, EVIOCGBIT(EV_ABS, sizeof abs), abs); ioctl(fd, EVIOCGPROP(sizeof prop), prop);
+  ioctl(fd, EVIOCGBIT(EV_ABS, sizeof abs), abs); ioctl(fd, EVIOCGPROP(sizeof prop), prop); ioctl(fd, EVIOCGBIT(EV_SW, sizeof sw), sw);
   device_t d = {.fd = fd, .finger = -1, .button = -1}; snprintf(d.name, sizeof d.name, "%s", name);
   d.keys = bit(ev, EV_KEY) && (bit(keys, KEY_A) || bit(keys, KEY_ENTER) || bit(keys, KEY_POWER) || bit(keys, KEY_POWER2));
+  /* A laptop's keys for the light, the sound and sleep, and its lid, are often devices of their own. */
+  d.keys = d.keys || (bit(ev, EV_KEY) && (bit(keys, KEY_BRIGHTNESSUP) || bit(keys, KEY_VOLUMEUP) || bit(keys, KEY_SLEEP))) || (bit(ev, EV_SW) && bit(sw, SW_LID));
   d.multi = bit(abs, ABS_MT_SLOT) && bit(abs, ABS_MT_POSITION_X);
   bool place_ = d.multi || (bit(abs, ABS_X) && bit(abs, ABS_Y)), direct = bit(prop, INPUT_PROP_DIRECT);
   if (place_ && !bit(prop, INPUT_PROP_ACCELEROMETER) && (bit(keys, BTN_TOUCH) || bit(keys, BTN_LEFT) || direct)) {
@@ -182,6 +188,7 @@ static void event(device_t* d, const struct input_event* e) {
     if (e->code == REL_X) d->dx += e->value; else if (e->code == REL_Y) d->dy += e->value; else if (e->code == REL_WHEEL) d->wheel += e->value;
     return;
   }
+  if (e->type == EV_SW) { if (e->code == SW_LID && e->value == 1) on_machine_key("sleep"); return; }
   if (e->type == EV_KEY) {
     if (e->code == BTN_LEFT) { if (e->value < 2) d->button = e->value; }
     else if (e->code == BTN_RIGHT) { if (e->value == 1) d->menu = true; }
