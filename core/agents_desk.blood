@@ -618,7 +618,10 @@ fn Desk.agents_rows(d: Desk) -> Vec<AgentRow> {
         return out
     }
     if d.agents.at == "" {
-        agents_add(mut out, d.agents_sum(l), w, 2)
+        // A watch says only what matters most: who waits, or else how many work.
+        let sum = d.agents_sum(l)
+        if d.tiny() && sum.contains(", ") && agents_waiting(l) > 0 { sum = d.agents_sum(AgentList { agents: [a.clone() for a in l.agents if a.state == "waits"], places: [], ..l.clone() }) }
+        agents_add(mut out, sum, w, 2)
         // Waiting first, as the companion sent them.
         for a in l.agents {
             let mark = if a.state == "waits" { "◆" } else if a.state == "working" { "●" } else { "○" }
@@ -679,18 +682,43 @@ fn Desk.agents_frame(d: Desk) -> Rect {
     Rect { x: (d.grid.w - w) / 2, y: 2, w, h }
 }
 
-/// Where each row stands: the chosen one is always in view.
-fn Desk.agents_plan(d: Desk, all: u64) -> (Rect, Vec<(u64, Rect)>, u64) {
+/// How high a button is, and how far it is to the next one: broad with room between them for a finger, when all fits.
+fn Desk.agents_step(d: Desk, list: Vec<AgentRow>, room: u64) -> (u64, u64) {
+    let buttons: u64 = 0
+    for r in list { if r.what != "text" { buttons += 1 } }
+    let words = list.len() - buttons
+    if d.by_finger() || d.narrow() && !d.tiny() { return if !d.tiny() && words + 1 + buttons * 4 <= room { (3, 4) } else { (1, 2) } }
+    if words + 1 + buttons * 2 <= room { (1, 2) } else { (1, 1) }
+}
+
+/// Where each row stands: the chosen one is always in view. A button counts as pressed down to the next one.
+fn Desk.agents_plan(d: Desk, list: Vec<AgentRow>) -> (Rect, Vec<(u64, Rect)>, u64, u64) {
     let r = d.agents_frame()
     let a = if d.tiny() { Rect { x: 1, y: 0, w: less(r.w, 2), h: r.h } } else { inner(r) }
-    let fit = larger(a.h, 1)
-    let top = if d.agents.pick >= fit { d.agents.pick + 1 - fit } else { 0 }
+    let (high, step) = d.agents_step(list, a.h)
+    let top: u64 = 0
     let rows: Vec<(u64, Rect)> = []
-    for k in 0..fit {
-        if top + k >= all { break }
-        rows.push((top + k, Rect { x: a.x, y: a.y + k, w: a.w, h: 1 }))
+    // From the first row on; and as long as the chosen one is not in view, from the one after it.
+    loop {
+        rows = []
+        let y: u64 = 0
+        let seen = false
+        for k in top..list.len() {
+            let text = list[k].what == "text"
+            // The first button after words stands a little apart from them.
+            if !text && step > 1 && k > top && list[k - 1].what == "text" { y += 1 }
+            let h = if text { 1 } else { high }
+            if y + h > larger(a.h, 1) { break }
+            let next = if text { 1 } else { step }
+            rows.push((k, Rect { x: a.x, y: a.y + y, w: a.w, h: smaller(next, larger(a.h, 1) - y) }))
+            if k == d.agents.pick { seen = true }
+            y += next
+        }
+        if seen || top >= d.agents.pick || top + 1 >= list.len() { break }
+        top += 1
     }
-    (r, move rows, less(all, top + fit))
+    let shown = if rows.len() == 0 { top } else { rows[rows.len() - 1].0 + 1 }
+    (r, move rows, less(list.len(), shown), high)
 }
 
 pub fn Desk.draw_agents(mut d: Desk, t: Theme) {
@@ -703,7 +731,7 @@ pub fn Desk.draw_agents(mut d: Desk, t: Theme) {
         d.agents.changed = d.now
     }
     let lit = d.agents_lit(list)
-    let (r, rows, more) = d.agents_plan(list.len())
+    let (r, rows, more, high) = d.agents_plan(list)
     let whole = r.w == d.grid.w
     if whole { d.grid.fill(r, 32, t.fg, t.panel) } else { d.grid.frame(r, d.word("agents.view"), t.hot, t.hot, t.panel) }
     if !d.tiny() {
@@ -712,15 +740,21 @@ pub fn Desk.draw_agents(mut d: Desk, t: Theme) {
     }
     let side = if d.from_right() { Side.Rtl } else { Side.Ltr }
     let keys = !d.by_finger()
-    for (k, b) in rows {
+    for (k, place) in rows {
         let row = list[k]
         let text = row.what == "text"
+        let b = Rect { h: smaller(if text { 1 } else { high }, place.h), ..place }
         // Going down a long question passes through its words; only a button is lit as the one Enter presses.
         let on = keys && !text && lit == k
         let bg = if on { t.hot } else if text { t.panel } else { t.line }
         if !text { d.grid.fill(b, 32, t.fg, bg) }
         let fore = if on { t.panel } else { tone(t, row.tone) }
-        let _ = d.grid.text_aligned(b.x + (if text { 0 } else { 1 }), b.y, less(b.w, if text { 0 } else { 2 }), clip_words(row.label, less(b.w, if text { 0 } else { 2 })), side, fore, bg)
+        // A broad button has room for a label of two or three lines.
+        let wide = less(b.w, if text { 0 } else { 2 })
+        let lines: Vec<str> = [clip_words(row.label, wide)]
+        if b.h > 1 { let all = wrap(row.label, larger(wide, 8)); if all.len() <= b.h { lines = move all } }
+        let down = less(b.h, lines.len()) / 2
+        for i in 0..lines.len() { let _ = d.grid.text_aligned(b.x + (if text { 0 } else { 1 }), b.y + down + i, wide, lines[i], side, fore, bg) }
         d.grid.mark(b, if text { PART_TEXT } else { PART_BUTTON }, row.label.clone(), on)
     }
     if more > 0 { let _ = d.grid.text(r.x + less(r.w, 7), r.y + less(r.h, 1), " ↓ $more ", t.cool, t.panel, 7) }
@@ -802,7 +836,7 @@ pub fn Desk.agents_point(mut d: Desk, kind: u32, x: u64, y: u64) {
     d.agents.pressed = false
     d.stale = true
     let list = d.agents_rows()
-    let (r, rows, _) = d.agents_plan(list.len())
+    let (r, rows, _, _) = d.agents_plan(list)
     if !inside(r, x, y) || !d.tiny() && y == r.y && x + 5 >= r.x + r.w {
         d.over = .None
         return
