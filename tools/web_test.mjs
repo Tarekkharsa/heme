@@ -339,7 +339,9 @@ async function leaves(home) {
   for (const bad of ['javascript:left.push(1)', 'file:///etc/hosts', 'http://example.org/', 'data:text/html,x', 'camera:', 'https://a b']) { await p.order('open ' + bad); await sleep(60) }
   await sleep(300); check('and nothing else does', (await p.js('left.length')) === 3, await p.js('left'))
   await p.js(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { left.push('copied ' + t) } } })`); await p.order('open copy:https%3A%2F%2Fa.example%2F%23b'); check('a text goes into the clipboard as it was meant', (await left(4))[3] === 'copied https://a.example/#b', await p.js('left')); await p.js('left.pop()')
-  await sleep(5500); await p.send('Runtime.evaluate', { expression: `(() => { const s = 'open https://late.example/'; for (const c of s) heme.key(c.charCodeAt(0)); heme.key(13) })()` })
+  // Asked without a gesture, or the question itself would count as a press.
+  await until(async () => (await p.send('Runtime.evaluate', { expression: 'navigator.userActivation.isActive', returnByValue: true })).result?.result?.value === false, 20000)
+  await p.send('Runtime.evaluate', { expression: `(() => { const s = 'open https://late.example/'; for (const c of s) heme.key(c.charCodeAt(0)); heme.key(13) })()` })
   check('what was only spoken waits for a press', (await p.log('^note Press once more')).length === 1 && (await p.js('left.length')) === 3, await p.js('left'))
   await p.tap(200, 200); check('and then opens', (await left(4))[3]?.startsWith('https://late.example/'), await p.js('left'))
 }

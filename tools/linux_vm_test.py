@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boots the Linux images in QEMU and uses them as a person would.
-linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, arm64 or pi
+linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, power, arm64 or pi
 arm64 and pi start themselves again in the build container, which has QEMU for ARM; the others use KVM.
 Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
 Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
@@ -67,8 +67,8 @@ def changed(p, q, y0=0.0, y1=1.0):
     return n / max(1, len(range(a, z, 2)) * len(range(0, w, 2)))
 
 class Machine:
-    def __init__(s, name, out, extra="", size=(1280, 800), touch=True, disk=None):
-        s.name, s.out, s.size, s.slow = name, out, size, name in ("arm64", "pi"); s.tmp = tempfile.mkdtemp(prefix="vm-", dir=out); s.seen = 0; s.p = None; s.reason = "?"
+    def __init__(s, name, out, extra="", size=(1280, 800), touch=True, disk=None, usb=True):
+        s.usb = usb; s.name, s.out, s.size, s.slow = name, out, size, name in ("arm64", "pi"); s.tmp = tempfile.mkdtemp(prefix="vm-", dir=out); s.seen = 0; s.p = None; s.reason = "?"
         s.arm = s.slow; image = disk or os.path.join(ROOT, "out", "heme-linux-arm64.img" if s.arm else "heme-linux-pc.img")
         s.disk = f"{s.tmp}/disk.img"; subprocess.run(["cp", "--sparse=always", image, s.disk], check=True)
         if name == "pi": os.truncate(s.disk, 256 << 20)  # an SD card's size is a power of two here
@@ -98,7 +98,7 @@ class Machine:
         else:
             cmd = ["qemu-system-x86_64", "-M", "q35", "-enable-kvm", "-cpu", "host", "-smp", "2", "-m", "512"]
             cmd += ["-device", f"virtio-vga,id=gpu,edid=off,xres={w},yres={h}"] if s.name in ("phone", "turned") else ["-vga", "std"]
-            cmd += ["-device", "qemu-xhci", "-device", "usb-tablet"] if s.name not in ("phone", "turned") else []
+            cmd += ["-device", "qemu-xhci", "-device", "usb-tablet"] if s.usb and s.name not in ("phone", "turned") else []
             if s.name == "guest": cmd += ["-kernel", f"{ROOT}/out/linux/pc-image/fat/heme/vmlinuz", "-initrd", f"{ROOT}/out/linux/guest.zst", "-append", "console=tty0 console=ttyS0 quiet"]
             elif s.name != "bios": cmd += flash("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd")
             cmd += block
@@ -303,6 +303,161 @@ def with_init(packed, init):
         out += (b"070701" + b"".join(b"%08X" % v for v in f) + n).ljust(110 + len(n) + 3 & ~3, b"\0") + body.ljust(len(body) + 3 & ~3, b"\0")
     return subprocess.run(["zstd", "-q", "-19", "-T0", "-c"], input=out, capture_output=True, check=True).stdout
 
+def with_files(packed, files):
+    """The same first image with more in it: {name: (mode, bytes)}, folders first."""
+    data = subprocess.run(["zstd", "-d", "-c"], input=packed, capture_output=True, check=True).stdout; out, lead = b"", ""
+    def entry(name, f, body):
+        n = name.encode() + b"\0"; f[11] = len(n); f[6] = len(body)
+        return (b"070701" + b"".join(b"%08X" % v for v in f) + n).ljust(110 + len(n) + 3 & ~3, b"\0") + body.ljust(len(body) + 3 & ~3, b"\0")
+    for name, f, body in newc(data):
+        if name.startswith("./"): lead = "./"
+        if name == "TRAILER!!!":
+            for i, (more, (mode, text)) in enumerate(files.items()): out += entry(lead + more, [900000 + i, mode, 0, 0, 2 if mode & 0o40000 else 1, 0, 0, 0, 0, 0, 0, 0, 0], text)
+        out += entry(name, f, body)
+    return subprocess.run(["zstd", "-q", "-19", "-T0", "-c"], input=out, capture_output=True, check=True).stdout
+
+HOME, HOME_WORD = "Home", "helphelp"  # a password the keyboard on the screen can be made to type: see `whole`
+STAGE = f"""#!/bin/busybox sh
+# A pretended radio with two cards: Heme gets wlan0, and on wlan1 wpa_supplicant plays the box at home.
+/sbin/modprobe mac80211_hwsim
+i=0; while [ ! -e /sys/class/net/wlan1 ] && [ $i -lt 100 ]; do /bin/busybox sleep 0.1; i=$((i+1)); done
+echo "STAGE radios: $(/bin/busybox ls /sys/class/net | /bin/busybox tr '\\n' ' ')"
+exec /usr/sbin/wpa_supplicant -i wlan1 -D nl80211 -c /stage/home.conf
+"""
+STAGE_HOME = f'network={{\n ssid="{HOME}"\n mode=2\n frequency=2437\n key_mgmt=WPA-PSK\n proto=RSN\n pairwise=CCMP\n group=CCMP\n psk="{HOME_WORD}"\n}}\n'
+
+def wifi(name, out):
+    """Choosing a network on a machine that is only Heme. The radio is pretended (mac80211_hwsim), and so is
+    the network at home; the cable of the virtual machine is pulled out, so that Wi-Fi is all there is.
+    No address is handed out there (the image has nothing that could), so "joined" is the radio's word."""
+    def machine(lock=False):
+        m = Machine("bios", out, "console=ttyS0 heme.stage=/stage/run heme.leave=wlan1")
+        files = {"stage": (0o40755, b""), "stage/run": (0o100755, STAGE.encode()), "stage/home.conf": (0o100600, STAGE_HOME.encode())}
+        open(f"{m.tmp}/f", "wb").write(with_files(m.fat("mtype", "::/heme/initramfs"), files)); m.fat("mcopy", "-o", f"{m.tmp}/f", "::/heme/initramfs")
+        if lock: m.setting("lock", "password\n")
+        return m
+    def start(m): m.start(); m.ask("set_link", name="n", up=False)
+    def kept(m):
+        table = open(m.disk, "rb").read(512)[446:510]; first, count = struct.unpack("<II", table[24:32]); part = f"{m.tmp}/part"
+        with open(m.disk, "rb") as d, open(part, "wb") as o: d.seek(first * 512); o.write(d.read(count * 512))
+        return subprocess.run(["debugfs", "-R", "stat /wifi.kept", part], capture_output=True, text=True).stdout
+    home, word = HOME.encode().hex(), HOME_WORD.encode().hex()
+    m = machine()
+    try:
+        start(m); check("starts to a picture", m.wait("picture up", 60))
+        check("the pretended radio is found, with no network remembered", m.wait("HEME wifi: a radio is here", 60) and "HEME wifi: on a network" not in m.text())
+        time.sleep(8); a = m.settle("wifi-1-first-screen")
+        m.press("ret"); m.type("wifi\n"); check("wifi looks and finds the network at home", m.wait("HEME wifi: 1 near", 30))
+        b = m.settle("wifi-2-list"); check("and opens the list", changed(a, b) > 0.05, f"{changed(a, b):.1%}")
+        m.press("ret"); c = m.settle("wifi-3-password"); check("choosing one asks for its password", changed(b, c) > 0.01, f"{changed(b, c):.1%}")
+        m.type("helpless\n"); check("a wrong password is tried", m.wait("HEME wifi: joining a network", 10))
+        check("and said not to fit", m.wait("HEME wifi: the password didn't fit", 40)); m.settle("wifi-4-wrong")
+        m.type(HOME_WORD + "\n"); check("the right one joins", m.wait("HEME wifi: joining a network", 10) and m.wait("HEME wifi: joined", 40)); time.sleep(1); m.settle("wifi-5-joined")
+        m.press("esc"); m.press("ret"); m.type("off\n"); m.ended()
+        text, clean = m.files("wifi.kept"); ledger = m.files()[0]
+        check("the network is remembered beside the ledger", text.decode(errors="replace").strip() == f"{home} {word}" and clean, text[:80])
+        check("in a file only Heme reads", "Mode:  0600" in kept(m) and "User:     0" in kept(m), kept(m)[:120])
+        secret = lambda blob: any(w in blob for w in (HOME_WORD.encode(), word.encode(), b"helpless"))
+        check("the password is not in the ledger", ledger and not secret(ledger), f"{len(ledger)} bytes")
+        check("nor in what the machine wrote to its log", not secret(m.text().encode()) and HOME not in m.text().replace("STAGE", ""))
+
+        start(m); check("after a restart it joins by itself", m.wait("HEME wifi: on a network", 90)); m.wait("picture up", 60); time.sleep(3)
+        m.press("ret"); m.type("wifi\n"); m.settle("wifi-6-remembered"); m.press("esc")
+        m.press("ret"); m.type("forget this network\n"); check("forget this network leaves it", m.wait("HEME wifi: forgotten", 10) and m.wait("HEME wifi: on none", 20)); m.settle("wifi-7-forgotten")
+        # By a finger alone: the list, the network, the keyboard on the screen, the password on it.
+        m.press("ret"); m.type("wifi\n"); d = m.settle("wifi-8-list-again"); m.tap(0.5, 0.14); e = m.settle("wifi-9-board")
+        check("a finger on a network brings the keyboard on the screen", changed(d, e, 0.75, 1) > 0.3, f"{changed(d, e, 0.75, 1):.1%} of the lower quarter")
+        top, row = 0.7, 0.05; keys = {"h": (0.55, 2), "e": (0.25, 1), "l": (0.85, 2), "p": (0.95, 1), "enter": (0.9, 4)}
+        for k in [*HOME_WORD, "enter"]: m.tap(keys[k][0], top + row * (keys[k][1] + 0.5))
+        check("and the password typed on it joins", m.wait("HEME wifi: joined", 40)); time.sleep(1); m.settle("wifi-10-joined-by-finger")
+        m.ask("system_powerdown"); m.ended()
+        check("and it is remembered again", m.files("wifi.kept")[0].decode(errors="replace").strip() == f"{home} {word}")
+        shutil.copy(m.log, m.log.replace(".log", "-open.log"))
+    finally: m.stop()
+    # With a password on the ledger, what is remembered is sealed with it.
+    m = machine(lock=True)
+    try:
+        start(m); m.wait("HEME asks: Choose a password", 60); m.type("pear tree\n"); m.wait("HEME asks: Type the same password", 10); m.type("pear tree\n")
+        check("locked: Heme starts and finds the radio", m.wait("picture up", 60) and m.wait("HEME wifi: a radio is here", 60)); time.sleep(8)
+        m.press("ret"); m.type("wifi\n"); m.wait("HEME wifi: 1 near", 30); m.settle("wifi-11-locked-list"); m.press("ret"); m.type(HOME_WORD + "\n")
+        check("locked: it joins", m.wait("HEME wifi: joined", 40)); time.sleep(1); m.press("esc"); m.press("ret"); m.type("off\n"); m.ended()
+        text = m.files("wifi.kept")[0]
+        check("locked: what is remembered is sealed with the password", text[:8] == b"HEMESEAL" and text[9] == 2 and home.encode() not in text and word.encode() not in text, text[:12])
+        start(m); m.wait("HEME asks: This Heme is locked", 60); time.sleep(3)
+        check("locked: nothing is joined before the password", "HEME wifi: on a network" not in m.text()); m.type("pear tree\n")
+        check("locked: and with it, it joins by itself", m.wait("HEME wifi: on a network", 90))
+        m.wait("picture up", 60); time.sleep(2); m.ask("system_powerdown"); m.ended()
+    finally: m.stop()
+
+def power(name, out):
+    """Sleep, by words and by the key for it, and waking up. A virtual machine has no light to change, so that is only said.
+    The machine has no USB and the plain graphics card: with QEMU's USB controller Linux itself never comes back from
+    sleep (it stops while waking its devices), and its virtio graphics card stays dark after it. No program can help either."""
+    m = Machine("bios", out, "console=ttyS0", touch=False, usb=False)
+    def asleep():
+        for _ in range(100):
+            if m.ask("query-status")["return"]["status"] == "suspended": return True
+            time.sleep(0.1)
+        return False
+    try:
+        m.start(); check("starts to a picture", m.wait("picture up", 60)); time.sleep(3); r = re.search(r"HEME power: ([^\r\n]*)", m.text())
+        check("it says what the machine has", r and "no light to change, can sleep" in r[1], r and r[1])
+        m.press("ret"); m.type("write notes/keep.txt before sleep\n"); m.press("esc"); m.press("ret"); m.type("brighter\n"); m.settle("power-1-no-light")
+        m.press("ret"); m.type("sleep\n"); check("sleep sends the machine to sleep", m.wait("HEME sleep: going to sleep", 20) and asleep()); a = m.shot("power-2-asleep")
+        ledger, clean = m.files(); check("with everything on the disk first", b"before sleep" in ledger, f"{len(ledger)} bytes")
+        time.sleep(3); m.ask("system_wakeup"); check("a wake-up brings it back", m.wait("HEME sleep: awake again", 30)); time.sleep(2); b = m.settle("power-3-awake")
+        check("and it draws", colors(b) > 8, f"{colors(b)} colours")
+        m.press("ret"); m.type("cat notes/keep.txt\n"); c = m.settle("power-4-typed"); check("and takes keys again", changed(b, c) > 0.003, f"{changed(b, c):.1%}")
+        # Letting the key go wakes this machine at once, so only the words in the log say that it slept.
+        m.press("esc"); time.sleep(0.5); m.ask("send-key", keys=[{"type": "qcode", "data": "sleep"}]); slept = m.wait("HEME sleep: going to sleep", 20)
+        if slept and asleep(): time.sleep(1); m.ask("system_wakeup")
+        check("the key for sleep does the same, and it wakes again", slept and m.wait("HEME sleep: awake again", 30)); time.sleep(2)
+        # After a sleep QEMU ignores Linux asking for the power to go off, so the machine itself stays on here.
+        m.press("ret"); m.type("turn off\n"); check("turn off saves and asks Linux to switch off", m.wait("HEME program: leaving, everything is kept", 20) and m.wait("HEME off", 20)); time.sleep(1)
+        check("the file system was left clean", m.files()[1])
+    finally: m.stop()
+
+STICK_STAGE = """#!/bin/busybox sh
+# Says how the stick was mounted, once it is.
+while ! /bin/busybox grep -q /run/heme/stick /proc/mounts; do /bin/busybox sleep 0.5; done
+echo "STAGE stick: $(/bin/busybox grep /run/heme/stick /proc/mounts)"
+"""
+
+def stick(name, out):
+    """A USB stick on a machine that is only Heme: put in while it runs, looked at, a text opened and kept,
+    let go and pulled out. The stick is a second disk image with one FAT partition, as sticks are sold."""
+    m = Machine("bios", out, "console=ttyS0 heme.stage=/stage/run", touch=False)
+    files = {"stage": (0o40755, b""), "stage/run": (0o100755, STICK_STAGE.encode())}
+    open(f"{m.tmp}/f", "wb").write(with_files(m.fat("mtype", "::/heme/initramfs"), files)); m.fat("mcopy", "-o", f"{m.tmp}/f", "::/heme/initramfs")
+    img, part = f"{m.tmp}/stick.img", f"{m.tmp}/stick.part"; sectors = 30720
+    subprocess.run(["mformat", "-C", "-i", part, "-T", str(sectors), "-v", "HOLIDAY", "::"], check=True)
+    def put(path, data): open(f"{m.tmp}/f", "wb").write(data); subprocess.run(["mcopy", "-i", part, "-o", f"{m.tmp}/f", f"::/{path}"], check=True)
+    subprocess.run(["mmd", "-i", part, "::/Photos"], check=True)
+    put("letter.txt", b"Dear Heme,\nhello from the stick.\n"); put("run.sh", b"#!/bin/sh\necho this must never run\n"); put("Photos/sea.png", open(os.path.join(ROOT, "body/web/icon-192.png"), "rb").read() if os.path.exists(os.path.join(ROOT, "body/web/icon-192.png")) else b"\x89PNG")
+    table = bytearray(512); table[446:462] = struct.pack("<B3sB3sII", 0, b"\0\0\0", 0x0E, b"\0\0\0", 2048, sectors); table[510:512] = b"\x55\xaa"
+    with open(img, "wb") as o: o.write(table); o.seek(2048 * 512); o.write(open(part, "rb").read())
+    def plug(): m.ask("device_add", driver="usb-storage", drive="stick", id="stickdev", removable=True)
+    try:
+        m.start(); check("starts to a picture", m.wait("picture up", 60)); time.sleep(6); m.settle("stick-0-before")
+        m.ask("blockdev-add", **{"driver": "raw", "node-name": "stick", "file": {"driver": "file", "filename": img}})
+        plug(); check("the stick is found when it is put in", m.wait("HEME stick: in", 40))
+        m.wait("STAGE stick: ", 15); how = re.search(r"STAGE stick: (.*)", m.text()); how = how[1] if how else ""
+        check("it is mounted to be read, and nothing on it can run", all(f in re.split("[ ,]", how) for f in ("ro", "nosuid", "nodev", "noexec")), how)
+        a = m.settle("stick-1-in")
+        m.type("show the stick\n"); b = m.settle("stick-2-list"); check("its files are shown", changed(a, b) > 0.05, f"{changed(a, b):.1%}")
+        m.press("down"); m.press("ret"); c = m.settle("stick-3-letter"); check("a text on it opens", changed(b, c) > 0.01, f"{changed(b, c):.1%}")
+        m.press("k"); time.sleep(1); m.settle("stick-4-kept")
+        m.press("esc"); m.press("down"); m.press("down"); m.press("ret"); time.sleep(1); m.settle("stick-5-program")
+        m.press("esc"); m.press("esc"); time.sleep(0.5)
+        m.type("take the stick out\n"); check("it is let go when asked", m.wait("HEME stick: let go", 20)); d = m.settle("stick-6-safe")
+        m.ask("device_del", id="stickdev"); time.sleep(4)
+        plug(); check("put in again, it is found again", m.wait("HEME stick: in", 40)); time.sleep(2)
+        m.ask("device_del", id="stickdev"); check("pulled out without asking, Heme notices", m.wait("HEME stick: out", 30)); time.sleep(1); m.settle("stick-7-pulled")
+        m.type("turn off\n"); why = m.ended(); check("it switches off", why == "guest-shutdown", why)
+        ledger, clean = m.files(); check("the text was kept among Heme's own files", b"kept/letter.txt" in ledger and b"hello from the stick" in ledger)
+        check("the program on the stick never ran", "this must never run" not in m.text()); check("the file system was left clean", clean)
+    finally: m.stop()
+
 class Releases:
     """Where updates come from, on this computer: keys made here, files signed here, every request kept."""
     def __init__(s, base_initramfs):
@@ -421,5 +576,5 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
         sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
-    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update}.get(name, whole)(name, out)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power, "stick": stick}.get(name, whole)(name, out)
     print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

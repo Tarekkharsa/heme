@@ -76,7 +76,7 @@ static void revive(void) {
   say("HEME kernel trapped: %s; starting it again from the ledger", K.trap ? K.trap : "?");
   if (kernel_hopeless(&K, now_ms())) { say("HEME kernel keeps failing; the ledger is untouched"); _exit(LEAVE_BROKEN); }
   if (!kernel_start(&K, wall(), true, 0)) { say("HEME kernel did not start again: %s", K.trap ? K.trap : "?"); _exit(LEAVE_BROKEN); }
-  enter_circle(); all_dirty = true;
+  enter_circle(); all_dirty = true; wifi_fresh(); power_fresh(); stick_fresh();
 }
 #define TRY(call) do { if (!(call)) revive(); } while (0)
 
@@ -164,6 +164,10 @@ void on_finger(int kind, int x, int y) {
   if (kind == 0) open_board = !board && y >= off_y + ((int)K.rows - 2) * cell_h;
   if (kind == 2) { finger_in = false; if (open_board && y >= off_y + ((int)K.rows - 3) * cell_h) show_board(true); open_board = false; }
 }
+void on_machine(const char* text) { if (awake) TRY(kernel_machine_in(&K, text)); }
+bool on_hash(const void* data, size_t len, uint8_t out[32]) { bool ok = awake && kernel_sha256(&K, data, len, out); if (awake && !ok) revive(); return ok; }
+void on_machine_key(const char* what) { char line[32]; used_at = now_ms(); if (!opt.system) return; snprintf(line, sizeof line, "key %s\n", what); on_machine(line); }
+static bool sleep_now; /* the kernel said so: done at the end of a round, with everything written */
 void on_board_key(uint32_t code, uint32_t mods) { used_at = now_ms(); TRY(kernel_key(&K, code, mods)); }
 void on_board_hide(void) { show_board(false); }
 void on_mouse_at(int x, int y) { mouse_x = x; mouse_y = y; mouse_on = true; if (mouse_down && awake) point(1, x, y); }
@@ -195,6 +199,35 @@ static bool store_beside(void) {
   if ((writer = fork()) == 0) _exit(store() ? 0 : errno ? errno : EIO);
   if (writer < 0) { writer = 0; return store(); }
   return true;
+}
+
+/* Small files of Heme's own beside the ledger, such as the networks it remembers. Nobody else may
+   read them, and where the ledger is sealed with a password, so are they. */
+size_t kept_read(const char* name, char* out, size_t cap) {
+  static uint8_t raw[8192 + SEAL_MORE]; char path[700]; size_t got = 0; bool opened = false;
+  out[0] = 0; if (!opt.system || cap < 2) return 0;
+  snprintf(path, sizeof path, "%s/%s", opt.conf[0], name);
+  size_t n = slurp(path, raw, sizeof raw);
+  if (!n) return 0;
+  if (!sealed_ledger(raw, n)) { if (n >= cap) n = 0; memcpy(out, raw, n); out[n] = 0; explicit_bzero(raw, sizeof raw); return n; }
+  if (sealed.key_how != SEAL_PASSWORD) return 0;
+  TRY(kernel_unseal(&K, sealed.key, raw, n, (uint8_t*)out, cap - 1, &opened, &got));
+  if (!opened) got = 0;
+  out[got] = 0; return got;
+}
+bool kept_write(const char* name, const char* text) {
+  static uint8_t room[8192 + SEAL_MORE]; char path[700]; const void* b = text; size_t n = strlen(text);
+  if (!opt.system || n > 8192) return false;
+  snprintf(path, sizeof path, "%s/%s", opt.conf[0], name);
+  if (sealed.how == SEAL_PASSWORD) {
+    uint8_t fresh[16]; size_t m = 0;
+    if (sealed.key_how != SEAL_PASSWORD || !keep_random(fresh, 16)) return false;
+    TRY(kernel_seal(&K, sealed.key, SEAL_PASSWORD, sealed.salt, fresh, text, n, room, sizeof room, &m));
+    if (!m) return false;
+    b = room; n = m;
+  }
+  bool ok = keep_put(path, b, n); explicit_bzero(room, sizeof room);
+  return ok;
 }
 
 /* A password typed before Heme starts, with a real keyboard. Esc gives up. */
@@ -304,6 +337,9 @@ static bool online(void) {
   return clock_right() || now_ms() - since > 30000;
 }
 
+/* What this body can do. As the whole system there is nothing under Heme to send a person to. */
+static uint32_t powers_now(void) { return (online() ? 2u : 0u) | POWER_LETTERS | (opt.system ? POWER_MACHINE : 0u); }
+
 static uint32_t probe_frames; enum { PROBE_ID = 0xFFFFFFF0u };
 void on_link(bool up) {
   if (probe_hub[0]) {
@@ -378,7 +414,7 @@ int ui_main(void) {
   K.arena = arena;
   input_open(); lay_out(); count_cells(); all_dirty = true;
   mouse_x = screen.w / 2; mouse_y = screen.h / 2;
-  uint64_t t0 = now_ms(), net_at = 0; K.powers = (online() ? 2u : 0u) | POWER_LETTERS;
+  uint64_t t0 = now_ms(), net_at = 0; K.powers = powers_now();
   int64_t clock_gap = (int64_t)unix_ms() - (int64_t)t0;
   update_before(&K); /* when a new version is taken, it starts instead, before anything is opened */
   wake_kernel(); enter_circle(); awake = true; used_at = 0;
@@ -394,6 +430,7 @@ int ui_main(void) {
     inputs = input_poll(p + n, 50); n += inputs;
     web = web_poll(p + n, 10); n += web;
     n += link_poll(p + n);
+    n += wifi_poll(p + n);
     /* The network, the disk and what one key repeats are looked at too, so it sleeps a second at most. */
     int ms = board_held() ? 16 : rest > 1000 ? 1000 : (int)rest;
     poll(p, n, ms);
@@ -411,19 +448,24 @@ int ui_main(void) {
       if (look && screen_find()) new_screen();
     }
     if (board_tick(now)) board_dirty = true;
+    static bool net_now;
     if (now - net_at > 1000) {
       net_at = now; probe(now);
-      const char* news = update_look(&K, online()); if (news) TRY(kernel_note(&K, news));
-      /* The kernel hears of the network, and of the right time, only when it starts. Everything it
-         has is in the ledger, so it is started again when nobody is in the middle of something. */
-      uint32_t have = (online() ? 2u : 0u) | POWER_LETTERS; int64_t gap = (int64_t)unix_ms() - (int64_t)now; bool jumped = llabs(gap - clock_gap) > 5000;
+      const char* news = update_look(&K, net_now = online()); if (news) TRY(kernel_note(&K, news));
+      /* The kernel hears of the right time only when it starts, and as a program on another Linux of
+         the network too. Everything it has is in the ledger, so it is started again when nobody is
+         in the middle of something. As the whole system it is told of the network as it comes and
+         goes (wifi.c), and somebody may be choosing one, so that alone starts nothing again. */
+      uint32_t have = powers_now(); int64_t gap = (int64_t)unix_ms() - (int64_t)now; bool jumped = llabs(gap - clock_gap) > 5000;
+      if (opt.system && !jumped) K.powers = have;
       if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
         K.powers = have; clock_gap = gap;
         TRY(kernel_save(&K)); TRY(kernel_start(&K, wall(), false, 0)); all_dirty = true;
-        enter_circle();
+        enter_circle(); wifi_fresh(); power_fresh(); stick_fresh();
         say("HEME kernel: started again with%s the network", have & 2 ? "" : "out");
       }
     }
+    wifi_run(now, net_now); power_run(now); stick_run(now);
     if (!opt.no_net) { link_run(now); web_run(now); }
     uint32_t want = 0, len = 0; rest = 0;
     TRY(kernel_tick(&K, now - t0 + 1, &want));
@@ -433,6 +475,17 @@ int ui_main(void) {
     }
     if (want & WANT_LINK) while (link_room()) { len = 0; TRY(kernel_link_out(&K, &len)); if (!len) break; link_send(kernel_at(&K, K.buf), len); }
     if (want & WANT_NET) web_take(now);
+    if (want & WANT_MACHINE) for (int i = 0; i < 16; i++) {
+      /* An order may hold a password: it is taken out of the kernel's memory and out of this one. */
+      char order[2048]; len = 0; TRY(kernel_machine_out(&K, &len)); if (!len) break;
+      if (len < sizeof order) { memcpy(order, kernel_at(&K, K.buf), len); order[len] = 0; } else order[0] = 0;
+      explicit_bzero(kernel_at(&K, K.buf), len);
+      /* The keyboard on the screen comes up for a finger; who uses a mouse has keys. */
+      if (!strcmp(order, "board")) { if (touched_at && now - touched_at < 3000) show_board(true); }
+      else if (!strcmp(order, "sleep")) sleep_now = true;
+      else if (!power_order(order) && !stick_order(order)) wifi_order(order, now);
+      explicit_bzero(order, sizeof order);
+    }
     if (want & WANT_MODEL) { len = 0; TRY(kernel_outbox(&K, &len)); if (len) TRY(kernel_reply(&K, "SAY This device has no model.\nDONE", 34)); }
     TRY(kernel_rest(&K, &rest));
     paint();
@@ -456,6 +509,23 @@ int ui_main(void) {
       static bool told; dirty = true; saved_at = now + 4000;
       if (!told && keeping) { told = true; say("HEME ledger: can't be written: %s", strerror(errno)); TRY(kernel_note(&K, "Your files can't be written to the disk. Changes will be lost.")); }
       if (leaving && store()) dirty = false; /* one more try */
+    }
+    if (sleep_now && !leaving) {
+      sleep_now = false;
+      if (writer) { waitpid(writer, &how, 0); writer = 0; }
+      TRY(kernel_save(&K)); bool kept = store();
+      if (power_sleeps() && (kept || !keeping)) {
+        /* Everything is on the disk first: a battery may run out while it sleeps. This returns when it wakes. */
+        say("HEME sleep: going to sleep"); sync();
+        bool slept = write_text("/sys/power/state", "mem");
+        say("HEME sleep: %s", slept ? "awake again" : "this machine wouldn't sleep");
+        /* Its own clock stood still meanwhile. The kernel learns the time when it starts, so it starts again:
+           what it had is in the ledger. */
+        now = now_ms(); used_at = touched_at = now; clock_gap = (int64_t)unix_ms() - (int64_t)now;
+        K.zone = (int32_t)zone_minutes(); TRY(kernel_start(&K, wall(), false, 0)); enter_circle(); wifi_fresh(); power_fresh(); stick_fresh();
+        /* A graphics card may come back with nothing set up: the picture is set up anew, which costs a flicker. */
+        input_scan(); screen_close(); screen_find(); new_screen();
+      }
     }
     if (leaving) { link_to(""); screen_close(); say("HEME program: leaving, %s", dirty ? "with changes that could not be kept" : "everything is kept"); return LEAVE_OFF; }
   }

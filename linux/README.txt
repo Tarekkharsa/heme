@@ -6,7 +6,8 @@ ledger on the other partition (HEME-DATA), which goes first. Each is a plain tex
 ending such as .txt. They are read when the machine starts.
 
   wifi     the network's name on the first line, its password on the second;
-           an empty line and another pair for each further network
+           an empty line and another pair for each further network.
+           Not needed: type "wifi" in Heme and choose yours there
   country  two letters, such as DE, for the Wi-Fi rules where you are
   layout   us, uk, de, fr, es or dvorak
   zone     hours east of UTC, such as +4 or -3:30

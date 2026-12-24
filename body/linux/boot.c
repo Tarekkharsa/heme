@@ -105,6 +105,11 @@ static pid_t branch(void) { /* a child that runs a part of this program */
 
 typedef struct { char name[IFNAMSIZ]; pid_t dhcp, radio; uint64_t again; bool wireless, here, lead; } card_t;
 static card_t cards[16];
+/* For tests (tools/linux_vm_test.py): `heme.leave=CARD` is a card that Heme doesn't use, and
+   `heme.stage=PROGRAM` a program from the first image that is started once, when the extra drivers
+   are there. With them a pretended radio and a pretended network at home are set up beside Heme.
+   Who can write the kernel's command line can replace the whole image, so this gives nobody anything. */
+static char leave[IFNAMSIZ], stage[200]; static bool staged;
 
 static void flags_up(const char* name) {
   struct ifreq r = {0}; int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0); if (s < 0) return;
@@ -119,15 +124,21 @@ static void no_address(const char* name) { /* so that nothing is sent into a cab
 }
 static void stop(pid_t* p) { if (*p > 0) kill(*p, SIGTERM); *p = 0; }
 
-/* `wifi`: the network's name on one line and its password on the next; an empty line and another
-   pair for each further network. The name goes over in hex, so no character in it can do harm. */
+/* What wpa_supplicant starts with. It always runs where there is a radio, so that the person can
+   choose a network on the screen (wifi.c talks to it at ctrl_interface, as root alone).
+   `wifi`: the network's name on one line and its password on the next; an empty line and another
+   pair for each further network. The name goes over in hex, so no character in it can do harm.
+   One that the person told Heme to forget (wifi.forgotten, names in hex) is left out. */
 static bool wifi_plan(void) {
-  static char text[4096]; char name[256] = ""; bool any = false;
-  if (!setting_file("wifi", text, sizeof text)) return false;
-  char* s = text; if (!memcmp(s, "\xEF\xBB\xBF", 3)) s += 3;
+  static char text[4096], gone[8192]; char name[256] = "";
   int old = umask(077); FILE* f = fopen(RUN "/wifi.conf", "we"); umask(old);
   if (!f) return false;
+  fprintf(f, "ctrl_interface=" RUN "/wpa\n");
   char country[8]; if (setting("country", country, sizeof country) && strlen(country) == 2) fprintf(f, "country=%c%c\n", country[0] & ~32, country[1] & ~32);
+  if (!setting_file("wifi", text, sizeof text)) text[0] = 0;
+  /* Sealed with the person's password it can't be read here; then wifi.c takes them out once Heme runs. */
+  if (!read_text(DATA "/wifi.forgotten", gone, sizeof gone)) gone[0] = 0;
+  char* s = text; if (!memcmp(s, "\xEF\xBB\xBF", 3)) s += 3;
   while (*s) {
     size_t n = strcspn(s, "\r\n"); char line[256]; snprintf(line, sizeof line, "%.*s", (int)n, s);
     s += n; if (*s == '\r') s++;
@@ -136,14 +147,25 @@ static bool wifi_plan(void) {
     if (!pass && line[0] == '#') continue;
     if (!pass && line[0]) { snprintf(name, sizeof name, "%s", line); if (*s) continue; line[0] = 0; }
     if (!name[0]) continue;
-    size_t len = strlen(line);
-    fprintf(f, "network={\n scan_ssid=1\n ssid="); for (char* c = name; *c && c < name + 32; c++) fprintf(f, "%02x", (unsigned char)*c);
+    size_t len = strlen(line); char hex[66] = "", *found = gone;
+    for (char* c = name; *c && c < name + 32; c++) sprintf(hex + 2 * (c - name), "%02x", (unsigned char)*c);
+    size_t h = strlen(hex);
+    while ((found = strstr(found, hex)) && !((found == gone || found[-1] == '\n') && (found[h] == '\n' || !found[h]))) found++;
+    if (found) { name[0] = 0; continue; }
+    fprintf(f, "network={\n scan_ssid=1\n ssid=%s", hex);
     if (len >= 8 && len <= 63) fprintf(f, "\n key_mgmt=WPA-PSK WPA-PSK-SHA256 SAE\n ieee80211w=1\n psk=\"%s\"\n}\n", line); else fprintf(f, "\n key_mgmt=NONE\n}\n");
     if (len && (len < 8 || len > 63)) say("HEME network: a Wi-Fi password has 8 to 63 characters");
-    name[0] = 0; any = true;
+    name[0] = 0;
   }
-  fclose(f);
-  return any;
+  return fclose(f) == 0;
+}
+/* A card with a radio. Linux says so in two places, and the first is there before the card can be seen at
+   all: asked a moment too early, the second alone would call a radio a cable for good. */
+static bool has_radio(const char* name) {
+  char path[300], text[512];
+  snprintf(path, sizeof path, "/sys/class/net/%s/phy80211", name); if (access(path, F_OK) == 0) return true;
+  snprintf(path, sizeof path, "/sys/class/net/%s/uevent", name);
+  return read_text(path, text, sizeof text) && strstr(text, "DEVTYPE=wlan");
 }
 static void network(uint64_t now) {
   DIR* d = opendir("/sys/class/net"); struct dirent* e; char path[300], text[32];
@@ -160,14 +182,16 @@ static void network(uint64_t now) {
     if (!c) {
       if (!(c = spare)) continue;
       *c = (card_t){0}; strcpy(c->name, e->d_name);
-      snprintf(path, sizeof path, "/sys/class/net/%s/phy80211", c->name); c->wireless = access(path, F_OK) == 0;
+      c->wireless = has_radio(c->name);
       say("HEME network %s: %s", c->name, c->wireless ? "wireless" : "wired");
     }
     c->here = true;
+    if (!strcmp(c->name, leave)) continue;
     if (access(RUN "/ready", F_OK) < 0 || now < c->again) continue; /* the settings are not there yet */
     if (c->wireless && !c->radio) {
       c->again = now + 5000;
       if (!wifi_plan()) { c->again = now + 60000; continue; }
+      snprintf(path, sizeof path, RUN "/wpa/%s", c->name); unlink(path); /* left by one that was stopped: it won't start beside it */
       const char* const argv[] = {"wpa_supplicant", "-i", c->name, "-D", "nl80211,wext", "-c", RUN "/wifi.conf", "-q", 0};
       c->radio = start(argv, 0, 0, false);
     }
@@ -260,6 +284,7 @@ static void prepare(void) {
   opt.system = true; opt.no_net = boot_option("heme.offline", none, sizeof none);
   strcpy(opt.ledger, DATA "/ledger"); strcpy(opt.conf[0], DATA); strcpy(opt.conf[1], BOOT "/heme");
   static char probe[1024]; if (boot_option("heme.probe", probe, sizeof probe)) opt.probe = probe;
+  boot_option("heme.leave", leave, sizeof leave); boot_option("heme.stage", stage, sizeof stage);
 }
 
 void boot_main(void) {
@@ -291,6 +316,7 @@ void boot_main(void) {
     if (face > 0 && now > shared->beat + 60000) { say("HEME program: no sign of life for a minute"); shared->beat = now; kill(face, SIGKILL); }
     if (now - looked >= 1000 || !looked) {
       looked = now; if (!opt.no_net) network(now);
+      if (stage[0] && !staged && access("/extra/modules", F_OK) == 0) { const char* const argv[] = {stage, 0}; staged = true; start(argv, 0, 0, false); }
       if (!clock_setter && !clock_right() && now >= clock_at && !opt.no_net && has_address()) {
         const char* const argv[] = {"busybox", "ntpd", "-n", "-q", "-p", "pool.ntp.org", 0};
         clock_setter = start(argv, 0, 0, false); clock_at = now + 60000;

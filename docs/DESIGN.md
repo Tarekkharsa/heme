@@ -227,6 +227,8 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_rang(h, line)` | `done KEY AT`, `later KEY AT`, `rang KEY AT`, `why` or `no`, see "Rings" |
 | `heme_open(h, out)` | an address for another app, see "The apps that are there already". Ask when tick says OPEN (16384) |
 | `heme_copy(h, how, out)` | text for the system's clipboard from the page to write on: 0 what is chosen, 1 the same cut out, 2 what its copy button or Ctrl X copied. A body asks for 0 or 1 on its own copy and cut, and for 2 after a key or a press. 0 when there is none |
+| `heme_machine_out(h, out)` | the next order for a computer that runs only Heme, see "The computer itself". Ask when tick says MACHINE (32768), until 0 |
+| `heme_machine_in(h, text)` | what such a body found out about the computer: the networks near it, whether the net answers |
 | `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
 | `heme_seal(key, how, salt, fresh, plain, out)` | a sealed ledger, see "Sealed at rest". These five need no kernel started |
 | `heme_unseal(key, file, out)` | the ledger inside, as length + 1; 0 when the key doesn't fit or the file was changed |
@@ -241,7 +243,7 @@ start the microphone. The kernel takes the bit with any character, and every oth
 
 `heme_paint(h, px, stride, scale, mode)`: `scale` 1 to 6 are cells of 10x20 pixels times that; from 10 to 64 it is the width of a cell, which is twice as high.
 
-Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 4096, RINGS 8192, OPEN 16384. The others are with what they belong to.
+Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 4096, RINGS 8192, OPEN 16384, MACHINE 32768. The others are with what they belong to.
 
 A body whose model failed replies `FAIL ` and one line that says why, best the model program's own. The person sees it, also on a
 device that only borrowed the model.
@@ -327,6 +329,10 @@ password instead. A TPM there is still to do.
 for a password, 16 fresh random bytes, then ChaCha20-Poly1305 of the ledger. The key for it is HKDF-SHA256 extract
 of the key and these first 42 bytes, so every save has a key of its own and the nonce can be 0; the 42 bytes are the
 associated data. A password becomes a key with Argon2id (19 MiB, 2 passes). `body/rt/keep.h` does it for C bodies.
+
+The Linux image remembers Wi-Fi networks in `wifi.kept` beside the ledger: a file of root's alone (0600) on a system where
+nothing else runs, and sealed with the same password where the ledger is. A password of a network is never in the ledger,
+which goes round the circle, and never in a log.
 
 A ledger from before is read as it is and sealed at the next save. A ledger that can't be opened is never written
 over: Heme says, in one sentence, that its key is gone and that starting over here and joining the circle from
@@ -513,6 +519,76 @@ body opens it.
 - **For the body.** Open these kinds and no others, only while Heme is in sight, and say so when there is no app for it.
   A browser opens other apps only shortly after a press, so what was spoken there waits for one more.
 
+## The computer itself
+
+On the Linux image Heme is all the computer runs (power bit 65536), so nothing under it has a network chooser, a
+browser or keys for the light. `core/machine.blood` hears the sentences about the computer in the five languages
+("connect to wifi", "forget this network", "turn off", "louder", "sleep", "show the stick") before the answers that send a person to
+their system, and no answer names a place that isn't there.
+
+**Wi-Fi.** "wifi" opens a panel (`core/machine_wifi.blood`): the networks with their strength, one to choose, its
+password, "forget". It needs nothing set up, and a computer with a radio, no net and no network it remembers says so
+on its first screen with a button. The kernel orders and the body reports, in lines:
+
+| Kernel to body (`heme_machine_out`) | |
+| --- | --- |
+| `wifi look` | look for networks again |
+| `wifi join HEX`, a new line, the password | join it; without a password: the one remembered, or an open one |
+| `wifi forget HEX` | leave it and don't use it again |
+| `board` | a password is asked where somebody pointed: show the keyboard on the screen, if that was a finger |
+| `light N` | the screen's light, 5 to 100 percent |
+| `stick ask ID`, a new line, a shelf's question | what is on the USB stick: `list` and `read` of [docs/BRING.md](BRING.md) |
+| `stick out` | let go of the stick |
+| `sleep` | save, then sleep |
+
+| Body to kernel (`heme_machine_in`) | |
+| --- | --- |
+| `net 0\|1`, `cable 0\|1` | whether the net answers, whether a network cable is in. The kernel changes power bit 2 by it, with no restart |
+| `wifi none` | there is no radio |
+| `wifi list`, then `n HEX STRENGTH LOCK KNOWN NOW` each | the networks in the order to show them: strength 0 to 100; lock 0 open, 1 a password, 2 more than Heme can give; remembered; in use |
+| `wifi joining\|joined\|wrong\|failed HEX`, `wifi idle` | how it goes |
+| `light none\|N`, `sleep 0\|1` | whether the screen's light can be changed and where it is, whether the computer can sleep |
+| `stick in\|here\|out\|safe\|unreadable` | a stick was put in, is still in after a new start, was pulled out, was let go as asked, can't be read |
+| `stick answer ID 1\|2`, a new line, the answer | 1 with the answer of a shelf, 2 with `{"why"}`: a word for the reason, which the kernel says in the person's language |
+| `key brighter\|darker\|louder\|quieter\|mute\|sleep` | a key of the computer for it was pressed; a lid that closes is `key sleep` |
+
+- **Names are anybody's.** A name travels in hex, is at most 32 bytes, and is shown without control characters or
+  characters that turn the writing. At most 24 networks are listed.
+- **The password** is typed in the panel, hidden unless asked for, and leaves the kernel in one order. It is in no file
+  of the ledger, no remembered line and no log. The body gives it to wpa_supplicant and keeps it in `wifi.kept`, see
+  "Sealed at rest". A password that didn't work is not kept.
+- **Only for who is there.** A voice or another device may open the panel. Joining, forgetting and typing the password
+  are for the keys and the screen of the computer itself, and so is "turn off".
+- **The body** (`body/linux/wifi.c`) talks to wpa_supplicant's control socket; PID 1 keeps wpa_supplicant running on
+  every radio. The settings file `wifi` still works; a network from it that was forgotten is listed in
+  `wifi.forgotten` and left out from then on. A cable needs nothing.
+**Light, sleep, sound, battery.** "brighter" and "darker" change the screen's light in steps of ten, by words, by the
+keys of a laptop and by the buttons under the answer, and never below 5 percent, so that nobody is left with a black
+screen. "sleep", the key for it and a closing lid save everything, put the computer to sleep in memory
+(`body/linux/power.c`, `/sys/power/state`) and start the kernel again on waking, because its clock stood still. Only
+where Linux says it can sleep; an old computer may still not wake, and then nothing is lost but the time. A voice may
+do these, a model's deed never sends the computer to sleep. The image has no sound drivers yet: "louder" and the keys
+for it say so. The battery is in the bar and in the answer to "how much battery is left".
+
+**A USB stick.** It appears when it is put in, with "show the stick" and "take the stick out" to press. The panel is
+the one for the shelves of other devices (`Nook` in `core/shelf.blood`, hosted by `core/machine_stick.blood`): folders,
+a text to read, "keep" for a copy among Heme's own files, marked as having come from outside.
+
+- **Nothing on it is trusted, and nothing on it changes.** The body (`body/linux/stick.c`) mounts FAT and exFAT only,
+  which know no links, devices or rights, read-only with nosuid, nodev and noexec, and opens every path below the
+  stick's folder with `openat2` (`RESOLVE_BENEATH`, no links, no other drive). Names that aren't whole characters,
+  hidden ones and anything but files and folders are left out; the panel checks every name again.
+- **Only this computer sees it.** The questions go from the panel to the body and back; nothing is offered to the
+  circle. Opening the panel is for who is at the computer, since a kept file does reach the circle.
+- **The disk Heme runs from** is never taken for a stick, also when Heme was started from one.
+- **Not yet:** copying to the stick (it is never written), pictures (the image has nothing that reads them) and
+  searching. Each says so in words.
+
+- **Tests.** `tools/linux_vm_test.py stick` puts a second disk in as a USB stick, reads it, keeps a text, lets it go
+  and pulls it out. `tools/linux_vm_test.py power` sleeps and wakes a virtual machine. `heme.stage=PROGRAM` on the kernel's command line starts a program from the first image once the extra
+  drivers are there, and `heme.leave=CARD` keeps Heme off one card: `tools/linux_vm_test.py wifi` sets up a pretended
+  radio (`mac80211_hwsim`) and a network at home with them.
+
 ## Who does what
 
 One steward for all devices of a person (`core/steward.blood`), so that each gives its best and none is worn out. `work` in a shell shows it.
@@ -603,6 +679,7 @@ Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microp
 before the WAV. 524288 those ears may send the sound to their maker: the kernel uses them only after the person said yes by touch on
 this device (`system/ears away`), and prefers ears in the circle until then. 1048576 the voice speaks by itself: a `voice` job is answered
 with no bytes once it was said, and a `stop` silences it. `docs/VOICE.md`, "On a device alone".
+2097152 Heme is all this computer runs (`core/machine.blood`): no answer may send the person to a system under it.
 
 Helper programs (the terminal body starts them, each without a shell):
 

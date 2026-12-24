@@ -226,7 +226,7 @@ function ledger(R) {
 }
 
 const SIZES = [[1, 1], [2, 1], [1, 3], [4, 2], [10, 5], [22, 11], [30, 14], [40, 30], [80, 24], [100, 40], [120, 36], [200, 60], [400, 150]]
-const POWERS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]
+const POWERS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
 const SPECIAL = Array.from({ length: 0x100 }, (_, i) => 0x10000 + i)
 const LIMIT = 768 << 20 // no growth without end: far more than any kernel needs
 /// What the runs reached, for --stats: a fuzzer that never gets anywhere finds nothing.
@@ -241,7 +241,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
   const tiny = R.chance(0.25), size = () => tiny ? [1 + R(12), 1 + R(8)] : R.chance(0.1) ? [R(600), R(300)] : R.pick(SIZES)
   const [cols0, rows0] = size()
   let cols = cols0, rows = rows0, round = false
-  const powers = R.chance(0.2) ? R(2 ** 16) : POWERS.filter(() => R.chance(0.4)).reduce((a, b) => a | b, 0) | 1 | 2
+  const powers = R.chance(0.2) ? R(2 ** 17) : POWERS.filter(() => R.chance(0.4)).reduce((a, b) => a | b, 0) | 1 | 2
   const body = R.weighted([[6, () => R.pick(['node', 'browser', 'phone', 'pc', 'watch', 'tv', 'tablet'])], [1, () => '=' + sentence(R)], [1, () => R.bytes(R(100))], [1, () => 'x'.repeat(R(300))]])()
   let now = 1000 + R(1e6), wall = R.chance(0.9) ? 1_750_000_000_000 + R(1e11) : R.pick([0, 1, 2 ** 53, 2 ** 62])
   const k = new Kernel({ record }).boot(cols, rows, wall, powers, body)
@@ -264,6 +264,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
     if (want & 2048) for (let n = 0; n < 50 && k.text('heme_guest_out', 1 << 16); n++);
     if (want & 8192) { const s = k.text('heme_rings', 1 << 20); state.ringKeys = s.split('\n').slice(1).map(l => l.split('\t')[0]).filter(Boolean) }
     if (want & 16384) k.text('heme_open', 4096)
+    if (want & 32768) for (let n = 0; n < 20; n++) if (!k.text('heme_machine_out', R.pick([4096, 4096, 8]))) break
     if (want & 1024) k.call('heme_unlocked', R(3))
     if (want & 16) state.dial = k.text('heme_dial', 512)
     return want
@@ -388,6 +389,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
     [1, () => k.call('heme_guest_programs', Array.from({ length: R(6) }, () => `${R(9)}\t${pick(['Firefox', 'Files', 'é'.repeat(R(100)), ''])}`).join('\n'))],
     [2, () => { const key = state.ringKeys.length ? pick(state.ringKeys) : String(R(100)); k.call('heme_rang', pick([`done ${key} ${R(2 ** 42)}`, `later ${key} ${now}`, `rang ${key} ${R(2 ** 42)}`, 'why', 'no', mutate(R, `done ${key} 1`, 1), ''])); tick() }],
     [1, () => k.call('heme_note', sentence(R))], [1, () => k.call('heme_unlocked', R(3))],
+    [2, () => { const hex = n => Buffer.from(R.bytes(R(n))).toString('hex'); k.call('heme_machine_in', R.chance(0.8) ? `net ${R(2)}\ncable ${R(2)}\nwifi list\n${Array.from({ length: R(40) }, () => `n ${hex(36)} ${R(200)} ${R(4)} ${R(2)} ${R(2)}`).join('\n')}\nwifi ${pick(['joined', 'joining', 'wrong', 'failed', 'idle', 'none'])} ${hex(34)}` : mutate(R, 'wifi list\nn 486f6d65 80 1 0 0\nwifi wrong 486f6d65', 1)); tick() }],
     [1, () => k.call('heme_hub', R.chance(0.7) ? `127.0.0.1:${R(70000)}` : mutate(R, 'hub.example:443', 1))],
     [2, () => { if (!state.secret) joinCircle(); else if (R.chance(0.2)) k.call('heme_join', mutate(R, `http://x:1/#${code(Buffer.from(R.bytes(32)))}`, 0.5)); tick() }],
     [3, () => { if (state.dial || R.chance(0.1)) { const up = R.chance(0.85) ? 1 : 0; k.call('heme_linked', up); state.linked = !!up && !!state.dial } tick() }],

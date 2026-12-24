@@ -22,7 +22,7 @@ pub struct Win {
 pub struct Named { name: str, leash: Leash }
 
 @derive(Copy, Eq)
-pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper }
+pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper, Machine }
 
 /// What a yes on a card does.
 pub enum CardYes {
@@ -94,6 +94,8 @@ pub struct Desk {
     outward: str, heard: Aloud
     /// The page to write on, paper.blood.
     paper: Paper
+    /// The computer itself, where Heme is all it runs. See core/machine.blood.
+    machine: Machine
 }
 
 pub struct NetAsk { id: u32, url: str }
@@ -111,7 +113,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), outward: "", heard: Aloud { was: [], focus: "" }, guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), outward: "", heard: Aloud { was: [], focus: "" }, guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -507,7 +509,7 @@ pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
         return
     }
     if d.over != .None {
-        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else { d.over_key(code) }
+        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else if d.over == .Machine { d.machine_key(code, mods) } else { d.over_key(code) }
         return
     }
     if cmd {
@@ -664,7 +666,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
             }
         }
         .Launcher => d.launcher_key(code)
-        .Card | .Settle | .Web | .Paper => {}
+        .Card | .Settle | .Web | .Paper | .Machine => {}
         .Ahead => d.ahead_key(code)
         .Rewind => {
             let n = d.store.count()
@@ -805,9 +807,11 @@ fn Desk.scroll_key(mut d: Desk, i: u64, code: u32, n: u64) {
 fn Desk.files_key(mut d: Desk, i: u64, code: u32) {
     let n = d.store.files.len()
     d.scroll_key(i, code, n)
+    if code == 'n' { d.files_new(); return }
     if n == 0 { return }
     let path = d.store.files[d.wins[i].pick].path.clone()
     if code == ENTER { d.edit(path) }
+    if (code == DELETE || code == 'x') && files_own(path) { d.say(d.word("files.own")); return }
     if code == DELETE || code == 'x' {
         d.store.record(d.time(), "you", .Remove, path, .None, "")
         d.say("removed $path. Alt Z brings it back.")
@@ -1135,6 +1139,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.settle_tick()
     d.web_tick()
     d.paper_tick()
+    d.machine_tick()
     let out: u32 = 0
     let second = d.shows_seconds() && time / 1000 != turned / 1000
     d.next_tick()
@@ -1167,7 +1172,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     if d.link.dial() != d.dialed { out = out | WANT_DIAL }
     if d.link.has_out() || d.shares.has_out() { out = out | WANT_LINK }
     if d.net_out.len() > 0 { out = out | WANT_NET }
-    out | d.far_wants() | d.guests_wants() | d.ring_wants() | (if d.outward != "" { WANT_OPEN } else { 0 })
+    out | d.far_wants() | d.guests_wants() | d.ring_wants() | (if d.outward != "" { WANT_OPEN } else { 0 }) | d.machine_wants()
 }
 
 /// The menu that a long press brings, at once, for the widget at this cell. A body says so when the other
@@ -1213,6 +1218,11 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     if d.over == .Web || d.over == .Paper {
         d.glass.press = .None
         if d.over == .Web { d.web_point(kind, x, y) } else { d.paper_point(kind, x, y) }
+        return
+    }
+    if d.over == .Machine {
+        d.glass.press = .None
+        d.machine_point(kind, x, y)
         return
     }
     if kind == 0 {
@@ -1276,6 +1286,7 @@ pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
         return inside(launcher_rect(d.grid), x, y)
     }
     if d.over == .Paper { return d.paper_takes(x, y) }
+    if d.over == .Machine { return d.machine_takes(x, y) }
     if d.over != .None || y + 1 == d.grid.h && !d.narrow() { return false }
     if d.space != 0 { return d.text_window_at(x, y) }
     // The buttons to talk and to call are beside the prompt.

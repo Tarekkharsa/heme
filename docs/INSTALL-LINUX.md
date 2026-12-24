@@ -61,7 +61,7 @@ Plain text files with no ending, in the folder `heme` on `HEME-BOOT`, or on `HEM
 
 | File | Holds |
 | --- | --- |
-| `wifi` | the network's name on the first line and its password on the second; an empty line and another pair for each further one |
+| `wifi` | the network's name on the first line and its password on the second; an empty line and another pair for each further one. Not needed: say "wifi" in Heme and choose yours there |
 | `country` | two letters, such as `DE`: the Wi-Fi rules where you are |
 | `layout` | `us`, `uk`, `de`, `fr`, `es` or `dvorak`. Accents that wait for a letter come out alone |
 | `zone` | hours east of UTC: `+4`, `-3:30`. Summer time is not known |
@@ -86,7 +86,19 @@ boot menu (a key right after switching on) starts the version that an update rep
 version. A machine that won't hand over directly (kexec) stays as it is and says so. Images built from this repository
 have no key, so they take no updates.
 
-The Wi-Fi password and the invitation are readable by anyone who has the stick, and whoever has the invitation is in your circle for good. A cable needs no settings: the address comes by DHCP.
+**Wi-Fi.** Type or say "wifi" (or press "connect to wifi" on the first screen): Heme lists the networks near you with their
+strength, asks for the password of the one you choose, and remembers it. "forget this network" makes it leave one. The
+password is kept beside the ledger in a file only Heme reads, sealed with your password when `lock` is set; it is never in
+the ledger, which your other devices get. Networks that ask for a name as well as a password (at work, at a university)
+can't be joined yet.
+
+**The screen's light, sleep, a USB stick.** "brighter" and "darker", or the laptop's keys for it, change the light of the
+screen where the computer lets Linux do that. "sleep", its key or closing the lid puts the computer to sleep after saving
+everything; some old computers don't wake from it, and then nothing is lost. A USB stick appears when it is put in: "show
+the stick" lists what is on it and opens texts, "keep" copies one into Heme, "take the stick out" lets it go. Heme only
+reads a stick (FAT or exFAT), so it can't copy onto one yet, and it can't show pictures from one yet. There is no sound yet.
+
+A Wi-Fi password in the file `wifi` and the invitation are readable by anyone who has the stick, and whoever has the invitation is in your circle for good. A cable needs no settings: the address comes by DHCP.
 Heme contacts nobody by itself, with one exception: a machine whose clock is plainly wrong, such as a Pi, asks
 `pool.ntp.org` for the time, because secure pages can't be checked without it.
 

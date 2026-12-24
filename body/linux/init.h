@@ -74,6 +74,7 @@ void on_mouse_move(double dx, double dy);        /* in pixels */
 void on_mouse_at(int x, int y);
 void on_mouse_button(bool down);
 void on_mouse_menu(void); /* the right button */
+void on_machine_key(const char* what); /* a key for the computer itself: brighter, darker, louder, quieter, mute, sleep (also the lid closing) */
 
 /* board.c: the keyboard on the screen */
 void board_layout(int w, int h, int cell);       /* the picture's size and the height of a cell */
@@ -121,6 +122,27 @@ bool ui_ask(const char* words);  /* Enter is yes, Esc no */
 bool ui_leaving(void); /* switched off while it was asked: that was no answer */
 void ui_words(const char* text); /* a few lines on the screen, before the kernel runs */
 bool ui_online(void);
+
+/* wifi.c: the network of a computer that is only Heme, see core/machine.blood */
+void wifi_fresh(void);                           /* the kernel has started: it is told everything again */
+int wifi_poll(struct pollfd* p);
+void wifi_run(uint64_t now, bool online);
+void wifi_order(char* text, uint64_t now);       /* an order of the kernel; a password may be in it */
+void on_machine(const char* text);               /* what the kernel is told */
+bool on_hash(const void* data, size_t len, uint8_t out[32]); /* SHA-256, by the kernel */
+/* power.c: the light of the screen and sleep, for the same computer */
+void power_fresh(void);
+void power_run(uint64_t now);
+bool power_order(const char* text);              /* true when the order was for this */
+bool power_sleeps(void);
+
+/* stick.c: a USB stick as a shelf, for the same computer */
+void stick_fresh(void);
+void stick_run(uint64_t now);
+bool stick_order(const char* text);              /* true when the order was for this */
+/* ui.c: small files of Heme's own beside the ledger, read by nobody else and sealed as the ledger is */
+size_t kept_read(const char* name, char* out, size_t cap); /* its length, with a 0 after it; 0 when there is none */
+bool kept_write(const char* name, const char* text);
 
 /* update.c: signed updates of the installed image, see docs/DESIGN.md "Updates" */
 extern const char* update_note;  /* to tell the person once the kernel runs */
