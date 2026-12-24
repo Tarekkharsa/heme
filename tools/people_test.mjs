@@ -104,7 +104,7 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
   p.say('teile meine Einkaufsliste mit Anna'); p.wait(400)
   check(who, 'sharing says in German what is missing', p.shows(/Treffpunkt/), p); own(who, 'sharing', p)
   p.say('spiel Musik'); p.wait(400)
-  check(who, 'music gets the truth and something near', p.shows(/keine Musik|Musik oder Filme/) && !p.shows(/Timer für 10 Minuten/), p); own(who, 'what can\'t be done', p)
+  check(who, 'music gets the truth and something near', p.shows(/keinen Ton abspielen/) && !p.shows(/Timer für 10 Minuten/), p); own(who, 'what can\'t be done', p)
   p.say('erinnere mich morgen an die Blumen'); p.wait(600); own(who, 'a reminder without a time', p); whole(who, 'a reminder without a time', p)
   p.key(27); p.wait(200)
   p.say('was habe ich morgen'); p.wait(600)
