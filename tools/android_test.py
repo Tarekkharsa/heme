@@ -504,7 +504,7 @@ def letters():
         pc.shows("Nothing here yet"); pc_line("circle new"); pc.pump(2); pc_line("write to Anna: are you there?")
         if pc_shows("What", 4): pc_type("Tom")
         pc_shows("Write to Anna with Heme"); pc.send("y"); m = pc_shows(r"http://127\.0\.0\.1:\d+/#share-[0-9A-Za-z-]+", 10); check("Tom gets a link to give to Anna", m, pc.text()); pc.send("y")
-        typed(m.group() if m else "no link"); check("the phone is asked, plainly, and says it is text from outside", shows("Tom wants to write with you", 15) and "outside" in flat(), words()); text("y")
+        typed(m.group() if m else "no link"); check("the phone is asked, plainly, and says Heme does nothing a message says", shows("Tom wants to write with you", 15) and "never does" in flat(), words()); text("y")
         check("the conversation opens with his words", shows("are you there", 15), words()); time.sleep(1); shot("letters-phone")
         typed("yes, on my way"); pc_line("open the conversation with Anna"); check("Tom has her answer", pc_shows("yes, on my way", 15), pc.text()); check("and that it was read", pc_shows("read", 15), pc.text())
 
@@ -599,7 +599,8 @@ def speech():
             def again(): fetch(6); adb("logcat", "-b", "main", "-c"); hold(); return until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing)", log()), 20)
             check("and hears a little later", until(again, 150), log())
         if "failed" in log(): print("     it said:", " ".join(words().split())[-400:], "\n    ", " | ".join(re.findall(r"speech: .*", log())))
-        if real: check("what was said makes the list", shows(r"It is[\s│]+kept", 20) and shows("○ Milk"), words()); shot("speech-list")
+        # Where the same was typed before, for the voice to read, the answer to the spoken one is that it is there.
+        if real: check("what was said makes the list", shows(r"You have that[\s│]+already" if voice else r"It is[\s│]+kept", 20) and shows("○ Milk"), words()); shot("speech-list")
         else: check("a tone is no wish", shows("heard nothing", 20), words())
         check("no recording is kept", not re.search(r"\.(wav|pcm|3gp|amr)\b", sh(f"run-as {APP} ls -R files", check=False).replace("speech.pcm", "")), sh(f"run-as {APP} ls -R files", check=False))
     # Without Android's ears: no button, and the key says so.

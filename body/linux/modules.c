@@ -91,7 +91,9 @@ static void load(module_t* m, int depth) {
     *end = 0;
   }
   free(list);
-  if (syscall(SYS_finit_module, fd, "", 0) < 0 && errno != EEXIST && errno != ENODEV) say("HEME driver %s: %s", m->name, strerror(errno));
+  /* Without the firmware for Intel's sound processor, its sound still plays the older HDA way. */
+  const char* options = !strcmp(m->name, "snd_intel_dspcfg") ? "dsp_driver=1" : "";
+  if (syscall(SYS_finit_module, fd, options, 0) < 0 && errno != EEXIST && errno != ENODEV) say("HEME driver %s: %s", m->name, strerror(errno));
   close(fd);
   load_named(m->after, depth);
 }

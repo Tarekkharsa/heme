@@ -1,0 +1,306 @@
+/// Putting Heme on a disk, played with a pretended body: which disks are offered and how they are named, how
+/// many times the person says yes, and that nobody but the person at the computer can say it.
+namespace heme
+
+priv fn mi_machine(powers: u32) -> Desk {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "pc")
+    d.powers = powers
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d
+}
+
+priv fn mi_said(mut d: Desk, line: str) -> str {
+    d.submit(line)
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    let out = d.toast.clone()
+    for l in d.glass.answer { out.push(" ${l.text}") }
+    out
+}
+
+priv fn Desk.mi_screen(mut d: Desk) -> str {
+    d.draw()
+    let out = ""
+    for y in 0..d.grid.h {
+        for x in 0..d.grid.w {
+            let c = d.grid.cells[y * d.grid.w + x].ch
+            if c >= 32 && c < 0xD800 { out.push(char_text(c)) }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn Desk.mi_panel(d: Desk) -> str {
+    let out = ""
+    if d.over == .Machine { for l in d.machine_lines() { out.push(" ${l.text}") } }
+    out
+}
+
+priv fn mi_hex(s: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(s).view_of() { out.push("0123456789abcdef"[(b / 16).to_u64()..(b / 16).to_u64() + 1]); out.push("0123456789abcdef"[(b % 16).to_u64()..(b % 16).to_u64() + 1]) }
+    out
+}
+
+priv fn Desk.mi_orders(mut d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    while d.tick(d.now + 10) & WANT_MACHINE != 0 { out.push(d.machine_order()) }
+    out
+}
+
+priv fn mi_desk() -> Desk {
+    let d = mi_machine(MACHINE)
+    d.machine_told("install able 1\n")
+    d
+}
+
+/// The disks of an odd computer, as the body lists them.
+priv fn mi_disks() -> str {
+    let out = "install list\n"
+    out.push("d sda:16008609792:512:aaaa 16008609792 512 sum heme 2 ${mi_hex("SanDisk")} ${mi_hex("Cruzer Blade")}\n")
+    out.push("d sdb:16008609792:512:bbbb 16008609792 512 um heme 0 ${mi_hex("SanDisk")} ${mi_hex("Cruzer Blade")}\n")
+    out.push("d nvme0n1:256060514304:512:cccc 256060514304 512 - empty 0 - ${mi_hex("Samsung SSD 970 EVO 250GB")}\n")
+    out.push("d sdc:500107862016:4096:dddd 500107862016 4096 - windows 0 - ${mi_hex("WDC WD5000AAKX")}\n")
+    out.push("d mmcblk0:512000000:512:eeee 512000000 512 m files 6 - ${mi_hex("SD32G")}\n")
+    out.push("d sdd:8000000000:512:ffff 8000000000 512 urm files 4 ${mi_hex("Kingston")} ${mi_hex("DataTraveler")}\n")
+    out.push("d sde:8000000000:2048:gggg 8000000000 2048 - empty 5 - -\n")
+    out.push("d sdf:64000000000:512:hhhh 64000000000 512 u linux 0 1b5b324a e280ae${mi_hex("Evil")}0a\n")
+    out.push("d sdg:0:512:iiii 0 512 g empty 1 - -\n")
+    out
+}
+
+priv fn Desk.mi_rows(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in d.machine_list() { out.push(r.what.clone()) }
+    out
+}
+
+/// Chooses a row as a hand does: the arrows to it, then Enter.
+priv fn Desk.mi_press(mut d: Desk, what: str) {
+    let rows = d.mi_rows()
+    let i: u64 = 0
+    while i < rows.len() && rows[i] != what { i += 1 }
+    assert i < rows.len()
+    while d.machine.pick > i { d.key(UP, 0) }
+    while d.machine.pick < i { d.key(DOWN, 0) }
+    d.key(ENTER, 0)
+    let _ = d.tick(d.now + 10)
+}
+
+test "machine install: install heme opens the installer in five languages, and the body looks" {
+    for (line, part) in [("install heme", "disks of this computer"), ("Heme installieren", "Festplatten"), ("installer Heme sur cet ordinateur", "disques"), ("instalar Heme", "discos"), ("ثبت Heme على هذا الحاسوب", "أقراص")] {
+        let d = mi_desk()
+        let tongue = if part == "Festplatten" { "de" } else if part == "disques" { "fr" } else if part == "discos" { "es" } else if part == "أقراص" { "ar" } else { "" }
+        if tongue != "" {
+            d.submit("in ${tongue_name(tongue)}")
+            let _ = d.tick(d.now + 200)
+        }
+        let _ = mi_said(mut d, line)
+        assert d.over == .Machine && d.machine.view == .Install
+        assert d.mi_panel().contains(part)
+        let orders = d.mi_orders()
+        assert orders.len() == 1 && orders[0] == "install look"
+    }
+}
+
+test "machine install: no voice, model or other device opens it, and a computer that can't install says so" {
+    let d = mi_desk()
+    d.remote = true
+    assert mi_said(mut d, "install heme").contains("this computer itself") && d.over == .None && d.mi_orders().len() == 0
+    let m = mi_desk()
+    m.glass.meaning_done = true
+    let _ = mi_said(mut m, "install heme")
+    assert m.over == .None && m.mi_orders().len() == 0
+    let pi = mi_machine(MACHINE)
+    pi.machine_told("install able 0\n")
+    assert mi_said(mut pi, "install heme").contains("only on a PC") && pi.over == .None
+    // A body that never said anything is one that can't.
+    let old = mi_machine(MACHINE)
+    assert mi_said(mut old, "install heme").contains("only on a PC")
+}
+
+test "machine install: sentences that are somebody else's stay theirs" {
+    let d = mi_desk()
+    let _ = mi_said(mut d, "remind me to install the shelf at 5pm")
+    assert d.over != .Machine
+    let w = mi_desk()
+    let _ = mi_said(mut w, "write notes/install.txt the shelf")
+    assert w.over != .Machine && w.mi_orders().len() == 0
+    // On a body that runs under another system the words mean what they meant there.
+    let other = mi_machine(0)
+    let _ = mi_said(mut other, "install heme")
+    assert other.over != .Machine && other.mi_orders().len() == 0
+}
+
+test "machine install: each disk is named by what a person knows, and only those that can take Heme are offered" {
+    let d = mi_desk()
+    let _ = mi_said(mut d, "install heme")
+    let _ = d.mi_orders()
+    d.machine_told(mi_disks())
+    let rows = d.mi_rows()
+    // The ones that fit first: the other stick, the empty disk and the one with Windows (4K sectors).
+    assert rows[0] == "disk:sdb:16008609792:512:bbbb" && rows[1] == "disk:nvme0n1:256060514304:512:cccc" && rows[2] == "disk:sdc:500107862016:4096:dddd"
+    assert rows[3] == "disk:sdf:64000000000:512:hhhh" && rows[4] == "disk:sda:16008609792:512:aaaa" && rows[rows.len() - 1] == "close"
+    let s = d.mi_screen()
+    assert s.contains("SanDisk Cruzer Blade, 16 GB") && s.contains("Samsung SSD 970 EVO 250GB, 256 GB") && s.contains("WDC WD5000AAKX, 500 GB")
+    assert s.contains("nothing on it") && s.contains("Windows is on it") && s.contains("Heme runs from this") && s.contains("too small") && s.contains("can only be read") && s.contains("can't be written yet") && s.contains("gone")
+    // Somebody else may go beside Windows; Heme says honestly that it doesn't.
+    assert d.mi_panel().contains("beside another system")
+    // A name made to move the screen or turn text shows as plain letters.
+    assert !s.contains("\u{1b}") && !s.contains("\u{202e}") && s.contains("Evil")
+}
+
+test "machine install: odd disks, judged as the body judges them" {
+    let k = Disk { token: "x", bytes: 8_000_000_000, sector: 512, flags: "-", what: "empty", judged: 0, maker: "", model: "" }
+    assert install_unfit(k) == ""
+    assert install_unfit(Disk { bytes: 512_000_000, ..k.clone() }) == "tiny"
+    assert install_unfit(Disk { bytes: INSTALL_NEED, ..k.clone() }) == ""
+    assert install_unfit(Disk { bytes: INSTALL_NEED - 1048576, ..k.clone() }) == "tiny"
+    assert install_unfit(Disk { sector: 4096, bytes: 7_999_995_904, ..k.clone() }) == ""
+    assert install_unfit(Disk { sector: 4096, bytes: 8_000_000_512, ..k.clone() }) == "odd"
+    assert install_unfit(Disk { sector: 2048, ..k.clone() }) == "odd"
+    assert install_unfit(Disk { flags: "r", ..k.clone() }) == "ro"
+    assert install_unfit(Disk { flags: "um", ..k.clone() }) == ""
+    assert install_unfit(Disk { flags: "srb", ..k.clone() }) == "self"
+    assert install_unfit(Disk { flags: "g", ..k.clone() }) == "gone"
+    assert install_unfit(Disk { bytes: 0, ..k.clone() }) == "gone"
+    // The body's own no counts even where the flags look fine.
+    assert install_unfit(Disk { judged: 3, ..k.clone() }) == "busy"
+    assert install_yeses(k) == 1 && install_yeses(Disk { what: "files", ..k.clone() }) == 2 && install_yeses(Disk { what: "unknown", ..k.clone() }) == 2
+}
+
+test "machine install: sizes as the box says, in the person's language" {
+    let d = mi_desk()
+    assert d.install_size(16_008_609_792) == "16 GB" && d.install_size(7_500_000_000) == "7.5 GB" && d.install_size(512_000_000) == "512 MB" && d.install_size(2_000_398_934_016) == "2 TB" && d.install_size(8_000_000_000) == "8 GB" && d.install_size(4_294_967_296) == "4.3 GB" && d.install_size(999_999_000_000) == "1 TB"
+    d.submit("in French")
+    let _ = d.tick(d.now + 200)
+    assert d.install_size(7_500_000_000) == "7,5 Go"
+}
+
+test "machine install: an empty disk wants one deliberate yes, and go back stands first" {
+    let d = mi_desk()
+    let _ = mi_said(mut d, "install heme")
+    let _ = d.mi_orders()
+    d.machine_told(mi_disks())
+    d.mi_press("disk:nvme0n1:256060514304:512:cccc")
+    assert d.machine.setup.state == "sure" && d.mi_panel().contains("Erase Samsung SSD 970 EVO 250GB, 256 GB") && d.mi_panel().contains("nothing is lost") && d.mi_panel().contains("Wi-Fi come along")
+    // Enter twice in a row, as a key held down gives, lands on "no".
+    assert d.mi_rows()[0] == "back" && d.machine.pick == 0
+    d.key(ENTER, 0)
+    assert d.machine.setup.state == "list" && d.mi_orders().len() == 0
+    d.mi_press("disk:nvme0n1:256060514304:512:cccc")
+    // A yes at once after the question is no yes.
+    d.key(DOWN, 0)
+    d.key(ENTER, 0)
+    assert d.machine.setup.state == "sure" && d.mi_orders().len() == 0
+    let _ = d.tick(d.now + 1000)
+    d.key(ENTER, 0)
+    assert d.machine.setup.state == "writing"
+    let orders = d.mi_orders()
+    assert orders.len() == 1 && orders[0] == "install go nvme0n1:256060514304:512:cccc"
+}
+
+test "machine install: a disk with Windows on it wants a second yes that names what is lost" {
+    let d = mi_desk()
+    let _ = mi_said(mut d, "install heme")
+    let _ = d.mi_orders()
+    d.machine_told(mi_disks())
+    d.mi_press("disk:sdc:500107862016:4096:dddd")
+    assert d.mi_panel().contains("Windows and every file on this disk will be lost")
+    let _ = d.tick(d.now + 1000)
+    d.mi_press("yes")
+    assert d.machine.setup.state == "surer" && d.mi_panel().contains("can't be undone") && d.mi_orders().len() == 0 && d.machine.pick == 0
+    let _ = d.tick(d.now + 1000)
+    d.mi_press("yes")
+    let orders = d.mi_orders()
+    assert d.machine.setup.state == "writing" && orders.len() == 1 && orders[0] == "install go sdc:500107862016:4096:dddd"
+}
+
+test "machine install: the stick Heme runs from, or a disk that can't take it, says why and is never written" {
+    let d = mi_desk()
+    let _ = mi_said(mut d, "install heme")
+    let _ = d.mi_orders()
+    d.machine_told(mi_disks())
+    for (row, part) in [("disk:sda:16008609792:512:aaaa", "running from this one"), ("disk:mmcblk0:512000000:512:eeee", "at least 1 GB"), ("disk:sdd:8000000000:512:ffff", "small switch"), ("disk:sde:8000000000:2048:gggg", "this kind of disk"), ("disk:sdg:0:512:iiii", "isn't there any more")] {
+        d.mi_press(row)
+        assert d.machine.setup.state == "list" && d.mi_panel().contains(part) && d.mi_orders().len() == 0
+    }
+}
+
+test "machine install: another device, a voice or a model can't say yes" {
+    let d = mi_desk()
+    let _ = mi_said(mut d, "install heme")
+    let _ = d.mi_orders()
+    d.machine_told(mi_disks())
+    d.mi_press("disk:nvme0n1:256060514304:512:cccc")
+    let _ = d.tick(d.now + 1000)
+    d.key(DOWN, 0)
+    d.remote = true
+    d.key(ENTER, 0)
+    assert d.machine.setup.state == "sure" && d.mi_orders().len() == 0
+    d.remote = false
+    d.glass.meaning_done = true
+    d.key(ENTER, 0)
+    assert d.machine.setup.state == "sure" && d.mi_orders().len() == 0
+    // A sentence that says yes is no key: it doesn't reach the panel.
+    d.glass.meaning_done = false
+    let _ = mi_said(mut d, "yes")
+    assert d.mi_orders().len() == 0
+}
+
+test "machine install: a disk that went away between the list and the yes is looked for again, not written" {
+    let d = mi_desk()
+    let _ = mi_said(mut d, "install heme")
+    let _ = d.mi_orders()
+    d.machine_told(mi_disks())
+    d.mi_press("disk:nvme0n1:256060514304:512:cccc")
+    d.machine.setup.disks = []
+    let _ = d.tick(d.now + 1000)
+    d.mi_press("yes")
+    let orders = d.mi_orders()
+    assert d.machine.setup.state == "looking" && orders.len() == 1 && orders[0] == "install look"
+}
+
+test "machine install: while it writes, nothing switches the computer off by words, and it says when it is done" {
+    let d = mi_desk()
+    let _ = mi_said(mut d, "install heme")
+    let _ = d.mi_orders()
+    d.machine_told(mi_disks())
+    d.mi_press("disk:nvme0n1:256060514304:512:cccc")
+    let _ = d.tick(d.now + 1000)
+    d.mi_press("yes")
+    let _ = d.mi_orders()
+    d.machine_told("install step 3\n")
+    assert d.mi_panel().contains("Step 3 of 5: writing your things and your Wi-Fi") && d.mi_panel().contains("Don't switch the computer off")
+    d.key(ESC, 0)
+    assert d.over == .Machine
+    d.over = .None
+    assert mi_said(mut d, "turn off").contains("Wait until it is done") && d.tick(d.now + 10) & WANT_OFF == 0
+    d.machine_told("install step 5\ninstall done\n")
+    assert d.over == .Machine && d.mi_panel().contains("take the stick out") && d.mi_rows()[0] == "off"
+    d.mi_press("off")
+    assert d.tick(d.now + 10) & WANT_OFF != 0
+}
+
+test "machine install: a failure is said plainly, with what didn't change" {
+    let d = mi_desk()
+    let _ = mi_said(mut d, "install heme")
+    let _ = d.mi_orders()
+    d.machine_told(mi_disks())
+    d.mi_press("disk:nvme0n1:256060514304:512:cccc")
+    let _ = d.tick(d.now + 1000)
+    d.mi_press("yes")
+    d.machine_told("install step 2\ninstall failed gone\n")
+    assert d.mi_panel().contains("went away") && d.mi_panel().contains("Nothing on the stick changed") && d.mi_rows()[0] == "look"
+    // A kernel that starts again while the body writes gets its panel back.
+    let fresh = mi_desk()
+    fresh.machine_told("install able 1\ninstall step 4\n")
+    assert fresh.over == .Machine && fresh.machine.view == .Install && fresh.mi_panel().contains("Step 4 of 5")
+    // An end told again to a kernel that saw nothing begin is not shown.
+    let later = mi_desk()
+    later.machine_told("install able 1\ninstall done\n")
+    assert later.over == .None
+}

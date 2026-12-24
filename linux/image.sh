@@ -15,6 +15,8 @@ system() { # KIND CPU RELEASE_ENDING: makes $work/initramfs-KIND and $work/fat/h
   cp $u/bin/busybox "$b/bin/"; cp $u/usr/bin/curl "$b/usr/bin/"; cp $u/sbin/wpa_supplicant $u/usr/sbin/wpa_supplicant "$b/usr/sbin/" 2>/dev/null || [ -e "$b/usr/sbin/wpa_supplicant" ]
   cp $u/sbin/e2fsck "$b/sbin/"; cp -P $u/lib/*.so* "$b/lib/"; cp -P $u/usr/lib/*.so* "$b/usr/lib/"
   [ $kind != pc ] || cp $u/usr/sbin/kexec "$b/usr/sbin/" 2>/dev/null || cp $u/sbin/kexec "$b/sbin/" # for updates (body/linux/update.c)
+  # for installing onto a disk of the PC (body/linux/install.c); the container is the same Alpine for x86_64
+  [ $kind != pc ] || { cp $u/sbin/mke2fs "$b/sbin/"; cp /sbin/mkfs.fat /usr/bin/limine "$b/usr/sbin/"; }
   cp $u/etc/ssl/certs/ca-certificates.crt "$b/etc/ssl/certs/"; ln -s certs/ca-certificates.crt "$b/etc/ssl/cert.pem"
   case $cpu in x86_64) cp out/heme-init-x64 "$b/init" ;; *) cp out/heme-init-arm64 "$b/init" ;; esac
   ln -s /init "$b/sbin/modprobe"; ln -s /init "$b/sbin/heme-dhcp"
@@ -23,8 +25,10 @@ system() { # KIND CPU RELEASE_ENDING: makes $work/initramfs-KIND and $work/fat/h
   printf 'root:x:0:\nnobody:x:65534:\n' > "$b/etc/group"
   python3 linux/pick.py /opt/$cpu/kernel "$release" linux/modules.txt "$b" "$x"
   chmod -R u+rwX,go+rX "$b" "$x"
-  (cd "$b" && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) | zstd -q -T0 -19 -o "$work/initramfs-$kind"
   mksquashfs "$x" "$work/fat/heme/extra-$kind.sqfs" -all-root -comp zstd -Xcompression-level 19 -no-xattrs -quiet -no-progress
+  # The extra drivers count only when they are these very ones (mount_extra in body/linux/boot.c).
+  sha256sum "$work/fat/heme/extra-$kind.sqfs" | cut -c1-64 > "$b/etc/heme-extra-$kind"
+  (cd "$b" && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) | zstd -q -T0 -19 -o "$work/initramfs-$kind"
   echo "$kind: $(du -sm "$b" | cut -f1) MB of files in a first image of $(du -m "$work/initramfs-$kind" | cut -f1) MB, extra $(du -m "$work/fat/heme/extra-$kind.sqfs" | cut -f1) MB"
 }
 

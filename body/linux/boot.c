@@ -37,39 +37,81 @@ static bool label_is(const char* device, const char* label, const char** type) {
     }
   return false;
 }
-static bool mount_label(const char* label, const char* at, bool write) {
-  DIR* d = opendir("/sys/class/block"); struct dirent* e; bool ok = false;
-  if (!d) return false;
-  while (!ok && (e = readdir(d))) {
-    char path[300]; const char* type = 0;
-    if (e->d_name[0] == '.' || !strncmp(e->d_name, "loop", 4) || !strncmp(e->d_name, "ram", 3)) continue;
-    snprintf(path, sizeof path, "/dev/%s", e->d_name);
-    if (!label_is(path, label, &type)) continue;
-    unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME | (write ? 0 : MS_RDONLY);
-    const char* how = !strcmp(type, "vfat") ? "umask=077,utf8" : "";
+/* The mark of a disk: its table's 4 bytes at 440, in hex, which heme.disk= names. An installed Heme has a random one of
+   its own (body/linux/install.c); every copy of the stick image has 48454d45 ("HEME"). */
+static bool mark_of(const char* disk, char hex[9]) {
+  char path[300]; uint8_t s[512];
+  snprintf(path, sizeof path, "/dev/%s", disk);
+  int fd = open(path, O_RDONLY | O_CLOEXEC); if (fd < 0) return false;
+  ssize_t r = pread(fd, s, sizeof s, 0); close(fd);
+  if (r != sizeof s || s[510] != 0x55 || s[511] != 0xAA) return false;
+  snprintf(hex, 9, "%02x%02x%02x%02x", s[440], s[441], s[442], s[443]);
+  return true;
+}
+static bool mount_part(const char* path, const char* type, const char* label, const char* at, bool write) {
+  unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME | (write ? 0 : MS_RDONLY);
+  const char* how = !strcmp(type, "vfat") ? "umask=077,utf8" : "";
+  bool ok = mount(path, at, type, flags, how) == 0;
+  if (!ok && errno != EBUSY && write && !strcmp(type, "ext4")) {
+    const char* const fix[] = {"e2fsck", "-p", path, 0}; pid_t p = start(fix, 0, 0, false);
+    if (p > 0) waitpid(p, 0, 0);
     ok = mount(path, at, type, flags, how) == 0;
-    if (!ok && errno != EBUSY && write && !strcmp(type, "ext4")) {
-      const char* const fix[] = {"e2fsck", "-p", path, 0}; pid_t p = start(fix, 0, 0, false);
-      if (p > 0) waitpid(p, 0, 0);
-      ok = mount(path, at, type, flags, how) == 0;
-    }
-    if (!ok && write) ok = mount(path, at, type, flags | MS_RDONLY, how) == 0; /* a locked card can still be read */
-    say("HEME storage %s: %s on %s%s%s", label, type, path, ok ? "" : ": ", ok ? "" : strerror(errno));
   }
-  closedir(d);
+  if (!ok && write) ok = mount(path, at, type, flags | MS_RDONLY, how) == 0; /* a locked card can still be read */
+  say("HEME storage %s: %s on %s%s%s", label, type, path, ok ? "" : ": ", ok ? "" : strerror(errno));
   return ok;
 }
-/* Wireless drivers and their firmware, kept out of the first image so that it starts fast. */
+/* The parts named HEME-BOOT and HEME-DATA that are in now, each with its disk: only those on the disk with the mark
+   when the command line names one. */
+typedef struct { char path[48], disk[40]; const char* type; bool boot; } heme_part_t;
+static int heme_parts(heme_part_t* f, int most, const char* mark) {
+  DIR* d = opendir("/sys/class/block"); struct dirent* e; int n = 0;
+  if (!d) return 0;
+  while (n < most && (e = readdir(d))) {
+    heme_part_t* p = &f[n]; char hex[9];
+    if (e->d_name[0] == '.' || !strncmp(e->d_name, "loop", 4) || !strncmp(e->d_name, "ram", 3) || strlen(e->d_name) > 32) continue;
+    snprintf(p->path, sizeof p->path, "/dev/%s", e->d_name);
+    if (label_is(p->path, "HEME-BOOT", &p->type)) p->boot = true;
+    else if (label_is(p->path, "HEME-DATA", &p->type)) p->boot = false;
+    else continue;
+    if (!disk_of(e->d_name, p->disk, sizeof p->disk)) continue;
+    if (mark[0] && (!mark_of(p->disk, hex) || strcmp(hex, mark))) continue;
+    n++;
+  }
+  closedir(d);
+  return n;
+}
+/* Wireless drivers and their firmware, kept out of the first image so that it starts fast. Linux loads what is in
+   there as part of itself, so it counts only when it is the very file this image was built with: the initramfs holds
+   its SHA-256 (linux/image.sh). It is copied into memory and checked there, and the copy is what is used, so a disk
+   that answers differently the second time it is read gets nothing through. That costs its size in memory (about
+   50 MB on a PC); dm-verity, which Alpine's kernel has as a module, would check it block by block instead. */
 static bool mount_extra(void) {
-  struct loop_config c = {.info = {.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR}}; char path[32], file[300], kind[32];
+  struct loop_config c = {.info = {.lo_flags = LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR}}; char path[32], file[300], kind[32], want[80] = "", got[80] = "";
   read_text("/etc/heme-kind", kind, sizeof kind); kind[strcspn(kind, "\n")] = 0; /* one card can hold more than one kernel */
   char place[8]; bool b = boot_option("heme.slot", place, sizeof place) && place[0] == 'b'; /* the second place, after an update */
+  snprintf(file, sizeof file, "/etc/heme-extra-%s", kind);
+  if (!read_text(file, want, sizeof want) || strlen(want) < 64) { say("HEME storage: this image names no extra drivers"); return false; }
   snprintf(file, sizeof file, "%s/heme%s/extra-%s.sqfs", BOOT, b ? "/b" : "", kind);
-  int f = open(file, O_RDONLY | O_CLOEXEC); if (f < 0) return false;
+  int from = open(file, O_RDONLY | O_CLOEXEC); if (from < 0) return false;
+  const char* copy = RUN "/extra.sqfs"; int f = open(copy, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0400);
+  bool same = f >= 0; static char buf[1 << 16]; ssize_t n; uint64_t total = 0;
+  while (same && (n = read(from, buf, sizeof buf)) > 0) { total += (uint64_t)n; same = total < (512ull << 20) && write(f, buf, (size_t)n) == n; }
+  close(from);
+  const char* const sum[] = {"busybox", "sha256sum", copy, 0}; int out = -1; pid_t p = same ? start(sum, &out, 0, false) : -1;
+  if (p > 0) waitpid(p, 0, 0); /* first: the pipe doesn't wait */
+  if (out >= 0) { same = same && read(out, got, 64) == 64; close(out); }
+  same = same && !strncmp(got, want, 64);
+  if (!same) {
+    say("HEME storage: %s is not the one this Heme was built with, so it is not used", file);
+    if (f >= 0) close(f);
+    unlink(copy); return false;
+  }
+  unlink(copy); /* the loop device keeps it, and nothing else can reach it now */
   int control = -1;
   for (int i = 0; i < 40 && (control = open("/dev/loop-control", O_RDWR | O_CLOEXEC)) < 0; i++) usleep(50000);
-  int n = control < 0 ? -1 : ioctl(control, LOOP_CTL_GET_FREE); if (n < 0) return false;
-  snprintf(path, sizeof path, "/dev/loop%d", n);
+  int k = control < 0 ? -1 : ioctl(control, LOOP_CTL_GET_FREE); if (k < 0) { close(f); return false; }
+  snprintf(path, sizeof path, "/dev/loop%d", k);
   int l = open(path, O_RDWR | O_CLOEXEC); if (l < 0) l = open(path, O_RDONLY | O_CLOEXEC);
   c.fd = f;
   bool ok = l >= 0 && ioctl(l, LOOP_CONFIGURE, &c) == 0 && mount(path, "/extra", "squashfs", MS_RDONLY | MS_NOSUID | MS_NODEV, "") == 0;
@@ -78,16 +120,52 @@ static bool mount_extra(void) {
   if (ok) write_text("/sys/module/firmware_class/parameters/path", "/extra/firmware");
   return ok;
 }
+#define CLASH "Two disks with Heme are in this computer, and Heme can't tell which one is yours.\n" \
+  "Take out the one that isn't yours. Heme waits.\n\n" \
+  "Zwei Laufwerke mit Heme stecken in diesem Computer. Zieh das heraus, das nicht deins ist.\n\n" \
+  "Deux disques avec Heme sont dans cet ordinateur. Retire celui qui ne t'appartient pas.\n\n" \
+  "Hay dos discos con Heme en este ordenador. Saca el que no es tuyo."
+/* Both partitions come from one disk: the one that heme.disk= names, or with no mark the only one that has Heme on it.
+   When two disks fit (copies of one image share their mark) neither is taken: the person is asked to take one out, and
+   this waits as long as it takes. HEME-DATA is taken only from the disk of HEME-BOOT, or, when there is no HEME-BOOT at
+   all, from the only disk that has it. */
 static void storage_main(void) {
-  bool data = false, boot = false, ready = false; uint64_t began = now_ms(), boot_at = 0, data_at = 0;
+  bool data = false, boot = false, ready = false, clash = false; uint64_t began = now_ms(), boot_at = 0, data_at = 0, seen = 0;
+  char want[16] = "", disk[40] = ""; boot_option("heme.disk", want, sizeof want); want[strspn(want, "0123456789abcdef")] = 0;
+  /* Copies of the stick image all carry the same mark, and a second stick may come up a little after the first: it
+     is waited for this long. One that comes later still is not seen. An installed disk's mark is its own. */
+  uint64_t settle = !want[0] || !strcmp(want, "48454d45") ? 3000 : 0;
+  heme_part_t f[16];
   for (;;) {
-    if (!data && (data = mount_label("HEME-DATA", DATA, true))) data_at = now_ms();
-    bool came = !boot && (boot = mount_label("HEME-BOOT", BOOT, false)); if (came) boot_at = now_ms();
-    /* Not before the settings are there too: they say whether the files are locked, for example. */
-    if (data_at && !ready && (boot || now_ms() - data_at > 2500)) { write_text(RUN "/ready", "data"); ready = true; }
-    if (came && mount_extra()) kill(loader, SIGUSR1);
-    if (data && boot) break;
+    int n = heme_parts(f, 16, want), disks = 0, data_disks = 0; const char* one = 0; const char* one_data = 0;
+    for (int i = 0; i < n; i++) {
+      bool first = true, first_data = true;
+      for (int j = 0; j < i; j++) if (!strcmp(f[j].disk, f[i].disk)) { if (f[j].boot) first = false; else first_data = false; }
+      if (f[i].boot && first) { disks++; one = f[i].disk; }
+      if (!f[i].boot && first_data) { data_disks++; one_data = f[i].disk; }
+    }
     uint64_t t = now_ms();
+    if (!disk[0] && n && !seen) seen = t;
+    bool two = disks > 1 || (!disks && data_disks > 1);
+    if (!disk[0] && two != clash) {
+      clash = two;
+      say("HEME storage: %s", two ? "two disks have Heme on them, and neither is taken" : "only one disk has Heme now");
+      if (two) write_text(RUN "/clash", CLASH); else unlink(RUN "/clash");
+    }
+    if (!disk[0] && !clash && seen && t - seen >= settle) {
+      if (disks == 1) snprintf(disk, sizeof disk, "%s", one);
+      else if (!disks && data_disks == 1 && t - began > 3000) snprintf(disk, sizeof disk, "%s", one_data);
+      if (disk[0]) say("HEME storage: using the disk %s%s%s", disk, want[0] ? ", marked " : "", want);
+    }
+    for (int i = 0; disk[0] && i < n; i++) {
+      if (strcmp(f[i].disk, disk)) continue;
+      if (f[i].boot && !boot && (boot = mount_part(f[i].path, f[i].type, "HEME-BOOT", BOOT, false))) { boot_at = t; if (mount_extra()) kill(loader, SIGUSR1); }
+      if (!f[i].boot && !data && (data = mount_part(f[i].path, f[i].type, "HEME-DATA", DATA, true))) data_at = t;
+    }
+    /* Not before the settings are there too: they say whether the files are locked, for example. */
+    if (data_at && !ready && (boot || t - data_at > 2500)) { write_text(RUN "/ready", "data"); ready = true; }
+    if (data && boot) break;
+    if (clash) { began = t; usleep(500000); continue; } /* no time runs out while the person is asked */
     if (!data && (t - began > 12000 || (boot && t - boot_at > 2500))) { write_text(RUN "/ready", "none"); data = true; }
     if (t - began > 30000) break; /* started some other way: there is no boot partition */
     usleep(t - began < 5000 ? 50000 : 500000);

@@ -96,7 +96,7 @@ Every other way:
 | with an AI of its own | `./heme` asks at its first start; later, `companion/heme-companion setup ai` ([more](docs/COMPANION.md#the-ai)) |
 | with ears, a voice and hands | add `--companion companion/heme-companion` ([setup](docs/COMPANION.md)) |
 | A PC without any other system | write `out/heme.img` to a USB stick and start from it, or [install it](docs/INSTALL-PC.md) |
-| A PC with Linux's drivers underneath | `tools/build-linux.sh`, then write `out/heme-linux-pc.img` ([more](docs/INSTALL-LINUX.md)) |
+| A PC with Linux's drivers underneath | `tools/build-linux.sh`, then write `out/heme-linux-pc.img` to a stick; from there it installs itself on the PC's disk ([more](docs/INSTALL-LINUX.md)) |
 | As the desktop of a Linux computer, with your old programs in it | `tools/build-session.sh` ([more](docs/SESSION.md)) |
 | Virtual machine | `python3 tools/vm.py x64 out/shots "serial=HEME desktop up" shot=desk` |
 

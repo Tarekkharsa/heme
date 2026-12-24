@@ -50,10 +50,37 @@ it says so and keeps nothing.
 
 Leaving the stick in is a fine way to keep it: your files are on it, and it moves to another PC with you.
 
-To put it on the computer's own disk, write the image to that disk as you did to the stick, from another system. **That
-erases the whole disk.** There is no installer beside another system for this version yet, and the data partition keeps
-its 32 MB, which is enough since the ledger never passes 8 MB. With two disks named `HEME-DATA` in one machine, the first
-one found is used, so take the stick out.
+To put Heme on the computer's own disk, start from the stick and say or type "install heme" (or choose it in the first steps;
+"installer Heme", "Heme installieren", "instalar Heme" and "ثبت هيم" work too). Heme lists the disks by
+what a person knows of them: their size, their maker, and what seems to be on them, such as Windows. The stick it runs
+from is never offered, nor a disk that is read-only, in use, or too small (it needs about 800 MB). It says what will be lost,
+and asks for a yes at this computer, by key or by touch: once for an empty disk, twice for one that holds anything. A
+spoken yes, a model or another device can't give it.
+
+Then it writes the whole disk: a new table with a mark of its own, HEME-BOOT with both places for updates, HEME-DATA
+over the rest of the disk, and the bootloader for UEFI and for BIOS (on disks with sectors of 4096 bytes, UEFI only).
+It reads everything back, carries over your things and your Wi-Fi, and says to take the stick out. A cut of power in the
+middle leaves a disk with no table at all, which can be installed again, and the stick as it was.
+
+**It erases the whole disk.** Installing beside another system is not offered: that would need free room on the disk
+that is already there, and Heme never shrinks or moves a partition. Only PCs have the installer; on a Pi, the card is
+the disk.
+
+**Which disk is yours.** Heme takes HEME-BOOT and HEME-DATA from one disk only: the one whose mark (the 4 bytes at 440
+in its table) `heme.disk=` in `limine.conf` names. HEME-DATA comes only from the disk of HEME-BOOT. An installed disk
+has a random mark of its own, so with the stick, or a stranger's stick, still in, it uses its own files and nothing of
+theirs. Every copy of the stick image has the same mark, `48454d45`: with two such sticks in at the start, Heme takes
+neither and asks, in plain words, for the one that isn't yours to be taken out, and waits. It waits 3 seconds for a
+second stick to come up; one that comes up later is not seen. A Pi card has no mark and is found by its names, with
+the same question when two cards or sticks have them. A tool that rewrites the mark of an installed disk makes Heme
+find no files there; they are still on the disk, and putting the mark back in `limine.conf` finds them again.
+
+**Drivers.** Linux loads the drivers in `extra-pc.sqfs` as part of itself, so they count only when they are the very
+file this image was built with: its SHA-256 is inside the first image. The file is copied into memory and checked
+there, so a disk can't hand over something else the second time it is read; that costs about 50 MB of memory.
+Alpine's kernels sign their modules but load unsigned ones too unless told not to (`CONFIG_MODULE_SIG_FORCE` is not
+set), so the PC and ARM images start with `module.sig_enforce=1`, and updates keep it. The Pi's kernel has no module
+signing, so on a Pi only the file's hash protects the drivers.
 
 ## Settings
 
@@ -96,7 +123,15 @@ can't be joined yet.
 screen where the computer lets Linux do that. "sleep", its key or closing the lid puts the computer to sleep after saving
 everything; some old computers don't wake from it, and then nothing is lost. A USB stick appears when it is put in: "show
 the stick" lists what is on it and opens texts, "keep" copies one into Heme, "take the stick out" lets it go. Heme only
-reads a stick (FAT or exFAT), so it can't copy onto one yet, and it can't show pictures from one yet. There is no sound yet.
+reads a stick (FAT or exFAT), so it can't copy onto one yet, and it can't show pictures from one yet.
+
+**Sound.** Reminders ring, and calls and a voice from your other devices are heard, through the computer's own
+speakers, a USB headset or a screen's speakers, in that order: USB first, then the computer's own, then HDMI. "louder",
+"quieter", "mute" and "sound on", the volume keys of a laptop and the buttons under the answer change it, and the
+volume is kept. A microphone is used in calls. The drivers are those for the HDA of most PCs since about 2005, older
+PCI cards, USB sound, AMD's built-in microphones, and the Pi's headphone jack. Newer Intel laptops play through their
+speakers, but their built-in microphone stays silent, since its sound processor needs firmware the image doesn't carry;
+a USB headset works there. None of this has been tried on a real computer yet.
 
 A Wi-Fi password in the file `wifi` and the invitation are readable by anyone who has the stick, and whoever has the invitation is in your circle for good. A cable needs no settings: the address comes by DHCP.
 Heme contacts nobody by itself, with one exception: a machine whose clock is plainly wrong, such as a Pi, asks
@@ -157,10 +192,13 @@ Everything here ran in QEMU, driven by `tools/linux_vm_test.py`, and nowhere els
 | Files kept, clean switch off | yes | yes | yes | yes | switch off only |
 | Kernel crash, program killed, restarted | yes | yes | yes | yes | no |
 | Link frames, HTTPS with a checked certificate | yes | yes | yes | yes | no |
+| Installed from the stick onto an empty disk and over Windows, then started from it | yes | yes | no | no | no |
+| A reminder rings through Intel HDA (into a file), volume and mute, a microphone opened | no | yes | no | no | no |
 
 The link and HTTPS were tried with test frames and addresses named at boot, not by the kernel. One virtual PC also
 joined a circle from the `circle` file, and its first two frames reached a hub; syncing files with a second device was not tried.
 
 A tall phone-sized screen and a panel built in sideways were tried on the virtual PC. On the Pi board QEMU loads the kernel
-itself, so the Pi's own start files, `config.txt` and the HDMI driver have not run. Never run at all: Wi-Fi (only
+itself, so the Pi's own start files, `config.txt` and the HDMI driver have not run. The installer wrote only image files that QEMU showed as disks, one of them slowed down
+so that the power could be cut in the middle. Never run at all: the installer on a real disk, Wi-Fi (only
 the settings file was checked), touchpads, 32-bit UEFI, the Pi 4 and 5, real graphics cards, real phones.

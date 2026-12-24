@@ -113,7 +113,7 @@ try {
 
   // Anna opens it on her phone: who wants to write, and that it is text from outside.
   await anna.line(link)
-  check('Anna is asked, plainly', await has(anna, 'Tom wants to write with you', 12000) && (await anna.text()).includes('outside'), await anna.text())
+  check('Anna is asked, plainly', await has(anna, 'Tom wants to write with you', 12000) && (await anna.text()).includes('never does'), await anna.text())
   await anna.key('y'.codePointAt(0))
   check('the conversation opens with his words', await has(anna, "I'm late", 12000), await anna.text())
   await sleep(1500); await anna.shot('phone')
