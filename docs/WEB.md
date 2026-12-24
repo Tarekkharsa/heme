@@ -1,5 +1,7 @@
 # A lent web browser
 
+This is about a browser that one computer lends to Heme's other devices. Heme itself in Chrome, Firefox and Safari is in [BROWSERS.md](BROWSERS.md).
+
 Most devices that run Heme have no web browser. A computer with Chrome lends one: the page stands in a pane on the watch, the phone or
 the bare PC, and the person and an agent use it together. It isn't video. The page comes as cells: real text with its colours, links,
 fields, buttons, and pictures as half blocks. So it is readable everywhere, and an agent reads exactly what the person sees.

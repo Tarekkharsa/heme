@@ -56,7 +56,11 @@ const $ = id => document.getElementById(id), canvas = $('c'), box = $('screen'),
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const b64 = b => { let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
 const bytes = s => new TextEncoder().encode(s), wall = () => BigInt(Date.now() - new Date().getTimezoneOffset() * 60000);
-const mod = new WebAssembly.Module(unb64(WASM));
+/* Chrome refuses to compile or start more than 8 MB at once on a page's main thread, so both are done beside it. One more
+   kernel than runs is kept ready: after a crash the next one starts at once. */
+let mod = null, spare = null;
+const another = () => WebAssembly.instantiate(mod, {}).then(i => { spare = i; });
+const made = WebAssembly.compile(unb64(WASM)).then(m => { mod = m; return another(); });
 const served = /^https?:$/.test(location.protocol), secure = location.protocol === 'https:';
 let e, h, skew, zone, cell, letters = 0, cols, rows, px = 0, pxn = 0, buf, last = 0, running = false, crashes = [];
 
@@ -111,7 +115,18 @@ async function sealed(b) {
   const o = shelf.getItem('heme-owner'); /* null as the page closes, and that last one counts */
   return (o === me || o === null) && put('heme', SEALED + b64(all));
 }
-const stored = ok => { if (ok) told = false; else if (!told) { told = true; note("This browser can't keep the ledger. Changes will be lost."); } };
+const stored = ok => { if (ok) told = false; else if (!told) { told = true; note("This browser keeps nothing for this page: what you do here is gone when it closes."); } };
+/* A browser may throw away what a page keeps: when room runs short, and Safari after seven days without a visit unless the page is on
+   the home screen. Once there is something to lose, the browser is asked to keep it, at the next press (Firefox asks the person then).
+   If it won't, Heme says so once, in the person's language, with what brings it back. */
+function keepAsked() {
+  if (!navigator.storage?.persist || !shelf?.getItem('heme') || shelf.getItem('heme-told-forgets')) return;
+  const ask = () => {
+    for (const w of ['pointerup', 'keyup']) removeEventListener(w, ask);
+    navigator.storage.persist().then(yes => { if (!yes && running && put('heme-told-forgets', '1')) note('@page.forgets'); }, () => {});
+  };
+  navigator.storage.persisted().then(yes => { if (!yes) for (const w of ['pointerup', 'keyup']) addEventListener(w, ask); }, () => {});
+}
 /* Sealing takes a moment, so saves wait in line and only the newest is written. One made as the page
    closes may not finish: then the one before it stays. */
 function store(b) {
@@ -140,13 +155,13 @@ async function begin(take) {
     const heard = await ask(take ? 'give' : 'here', take ? 1500 : 500);
     if (heard === 'here' && !take) return leave("Heme is already open in another tab. Two at once would overwrite each other's work.");
   }
-  await lockKnown; await speechKnown;
+  await lockKnown; await speechKnown; await made;
   if (running) return;
   if (shelf) put('heme-owner', me);
   const was = shelf?.getItem('heme') || '', b = await opened(was);
   if (running) return;
   if (!b) return shut(was);
-  kept = b; $('notice').hidden = true; $('over').hidden = true; measure(); born(false); running = true; rouse(); join(); stayAwake();
+  kept = b; $('notice').hidden = true; $('over').hidden = true; measure(); born(false); running = true; rouse(); join(); stayAwake(); keepAsked();
 }
 /* A sealed ledger whose key is gone: the browser cleared part of what this site kept. */
 function shut(was) {
@@ -182,7 +197,7 @@ const costly = () => { const c = navigator.connection; return !!c && (c.saveData
 function born(crashed) {
   hang(); target = ''; dialDue = true; dropNet(); listen(false); hush(); quiet(); held = null; talking = false;
   skew = Date.now() - performance.now(); zone = new Date().getTimezoneOffset();
-  e = new WebAssembly.Instance(mod, {}).exports; if (tape) e = taped(e); e.__wasm_call_ctors?.(); px = 0;
+  e = (spare ?? new WebAssembly.Instance(mod, {})).exports; spare = null; another().catch(() => {}); if (tape) e = taped(e); e.__wasm_call_ctors?.(); px = 0;
   pass(bytes('browser'), (p, n) => { h = e.heme_boot(cols, rows, wall(), (window.heme.model ? 1 : 0) | 2 | (canHear ? 32 : 0) | (canPlay ? 64 : 0) | (canLock ? 128 : 0) | 2048 | 8192 | (PHONE ? 16384 : 0) | (canShare ? 65536 : 0) | (canCopy ? 131072 : 0) | (costly() ? 4194304 : 0) | (canPrint ? 8388608 : 0) | (canMedia ? 16777216 : 0) | (canMedia && PHONE ? 33554432 : 0) | speechPowers(), p, n); });
   pass(crypto.getRandomValues(new Uint8Array(32)), (p, n) => e.heme_seed(h, p, n));
   e.heme_zone(h, 1440 - new Date().getTimezoneOffset());

@@ -78,7 +78,7 @@ Every other way:
 
 | Where | How |
 | --- | --- |
-| Browser, phone | open `out/heme.html`, or start `out/heme-hub --lan --page out/heme.html` and open the address it shows |
+| Browser, phone | open `out/heme.html`, or start `out/heme-hub --lan --page out/heme.html` and open the address it shows. Chrome, Firefox and Safari ([what each can do](docs/BROWSERS.md)) |
 | Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static). `--updates URL` allows signed updates, which go back by themselves ([updates](docs/DESIGN.md#updates)) |
 | Windows 10 and 11 (tried on 11 and Server 2025) | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
 | Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
@@ -108,7 +108,7 @@ A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.
 ## Read more
 
 [Widgets](docs/WIDGETS.md) · [Circle](docs/CIRCLE.md) · [Voice](docs/VOICE.md) · [Hands](docs/HANDS.md) · [Sharing](docs/SHARING.md) · [Moving in](docs/MOVING.md) ·
-[Bringing your files](docs/BRING.md) · [Photos and sound](docs/MEDIA.md) · [A lent browser](docs/WEB.md) · [Look](docs/LOOK.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
+[Bringing your files](docs/BRING.md) · [Photos and sound](docs/MEDIA.md) · [Browsers](docs/BROWSERS.md) · [A lent browser](docs/WEB.md) · [Look](docs/LOOK.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
 
 `core/` is the kernel, `body/` the part for each machine, `hub/` and `hub-cloud/` pass messages, `companion/`, `bring/` and `browse/` help on a
 computer with another system, `linux/` makes a full system on Linux's drivers, `tools/` builds and tests.
@@ -122,6 +122,7 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     node tools/fuzz_test.mjs
     python3 tools/tty_test.py
     node tools/web_test.mjs
+    node tools/engines_test.mjs
     node tools/hub_test.mjs
     python3 tools/circle_test.py
     python3 tools/share_test.py
@@ -141,12 +142,12 @@ The last one puts eleven devices of every kind this computer can hold into one c
 
 ## What is tested, and what isn't
 
-- **Tested by programs:** the kernel; the Linux terminal; Chrome without a window; bare metal in QEMU on x86-64, ARM64 and RISC-V; the Linux image
+- **Tested by programs:** the kernel; the Linux terminal; Chrome, Firefox and WebKit (Safari's engine) without a window; bare metal in QEMU on x86-64, ARM64 and RISC-V; the Linux image
   in QEMU; the desktop session without a screen; Windows on x64 and ARM64
   machines of GitHub; Android in an emulator; iPhone, iPad and Apple Watch in simulators and the Mac app on a Mac, all of GitHub; a phone and a computer as two processes in one circle, from a spoken sentence to
   the deed and back; and eleven devices at once (a terminal on three processors, a phone's page, the Android app, Windows, the Linux desktop, the Linux image and
   bare metal, both on two processors), where each gets the files of all others and asks the model of one.
-- **Not tried yet:** any real phone, watch, graphics card, Wi-Fi, microphone, camera or loudspeaker; a PC of a person; Firefox and Safari; an installation on a real disk.
+- **Not tried yet:** any real phone, watch, graphics card, Wi-Fi, microphone, camera or loudspeaker; a PC of a person; Safari on a real iPhone ([what only one can tell](docs/BROWSERS.md#on-an-iphone)); an installation on a real disk.
 - **Not reviewed:** the protocols and Blood's cryptography. A hub can't read your circle, but it can hold messages back.
 - **Not finished:** letters of Devanagari aren't joined.
 - The ledger is sealed on the disk except on bare metal; on a Linux desktop its key lies beside it ([sealed at rest](docs/DESIGN.md#sealed-at-rest)). The images aren't signed for Secure Boot. Updates are signed, but there is no release with a key yet. Blood itself is an early pre-release.
