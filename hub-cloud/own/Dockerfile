@@ -5,4 +5,4 @@ COPY out/heme-hub /heme-hub
 COPY out/heme.html /heme.html
 USER 65534:65534
 EXPOSE 7777
-ENTRYPOINT ["/heme-hub", "--lan", "--page", "/heme.html"]
+ENTRYPOINT ["/heme-hub", "--lan", "--behind-proxy", "--page", "/heme.html"]

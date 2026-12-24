@@ -342,7 +342,8 @@ The Linux image remembers Wi-Fi networks in `wifi.kept` beside the ledger: a fil
 nothing else runs, and sealed with the same password where the ledger is. A password of a network is never in the ledger,
 which goes round the circle, and never in a log.
 
-A ledger from before is read as it is and sealed at the next save. A ledger that can't be opened is never written
+A ledger from before is read as it is and sealed at the next save. But where a key file lies beside it, a plain ledger is refused:
+somebody who can write there but not read put it in the sealed one's place. A ledger that can't be opened is never written
 over: Heme says, in one sentence, that its key is gone and that starting over here and joining the circle from
 another device brings everything back. Starting over keeps the locked file beside the new one (`ledger.locked-…`).
 
