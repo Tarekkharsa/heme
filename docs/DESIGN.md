@@ -649,6 +649,10 @@ Nothing a person types or says may be lost or land where they didn't mean it.
 - **The past in words.** "What changed today", "who changed this", "show me my essay as it was yesterday", "rewind to yesterday"
   and "bring back the dentist" are answered from the ledger: who, when, what and on which device. Any thing tells its story, and
   one change in it can be taken back, also another person's; going back to a moment asks first.
+- **The same thing twice is one thing.** Who says "a shopping list with milk" every morning gets the list that is there, as long as it
+  is as it was made. "Another" makes a second one.
+- **What was read makes room.** Heme's own question, or a wish it has ready for the hour, waits until nobody types: ten seconds after
+  "it is kept", a minute after a short answer. A long answer stays.
 - **What is kept at once can be put right.** An offer under the answer changes the thing at once when the change allows nothing,
   "It is changed. “Undo” brings back what it was."; said with its number as a word it is the same offer. A reminder that is still
   as it was made takes the other hour with one press, since Heme chose which eight was meant. Only the person's own sentence

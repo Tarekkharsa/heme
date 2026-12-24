@@ -30,6 +30,8 @@ ROWS = [
     ("tail", "any more|anymore|any longer|now|again|too|as well", "بعد الآن|الآن|أيضا", "nicht mehr|jetzt|wieder|auch", "plus|maintenant|aussi|encore", "más|ya|ahora|también|otra vez"),
     # With one of these first or last, somebody wants a new one made.
     ("new", "a|an|another|new|some|more", "جديد|جديدة|آخر|أخرى", "ein|eine|einen|einem|noch|neue|neuen|neues|neuer", "un|une|nouveau|nouvelle|autre", "un|una|otro|otra|nuevo|nueva"),
+    # And with one of these anywhere, a second one like the one that is there.
+    ("one.more", "another|second|extra|one more|two", "آخر|أخرى|ثاني|ثانية|إضافي|إضافية", "noch|weitere|weiteren|weiterer|weiteres|zweite|zweiten|zweiter|zweites|zwei", "autre|deuxième|second|seconde|deux", "otro|otra|segundo|segunda|dos"),
     # Things that are there already. A star is the thing.
     ("where", "where is *|where's *|where are *|where did i put *|where did * go|where is * now|i lost *|i can't find *|i cannot find *|i can't see *|what happened to *|* is gone",
      "أين *|وين *|فين *|أين ذهب *|أين ذهبت *|لا أجد *|أضعت *", "wo ist *|wo sind *|wo war *|wo finde ich *|ich finde * nicht|ich kann * nicht finden|ich sehe * nicht|wo habe ich * hingelegt|wo ist * hin",
