@@ -199,6 +199,9 @@ Tests, all in `core/`: `keys_tests` (`keys:`), `keys_desk_tests` (`door:`), the 
   invitation, or was a member, and recorded the hub when a note passed, can open that note with such a machine and read on. A stranger at the hub
   can't: notes travel inside seals whose keys come from the invitation. See the next section.
 - **Old saves.** The step is forgotten in memory and in the next save. A body or a disk that keeps older saves keeps older steps.
+- **An old backup of a device.** Put back to a day before somebody was put out, a device knows nothing of it: it waits at the old place, where that
+  one may be too, and shares with it what it writes until the new invitation is opened on it. It can't tell this from the others being off. Nothing
+  that seals is used twice by it, and what the circle wrote since stays closed (`keys fourth: a device put back to an old backup …`).
 - **The door can be kept shut.** Whoever has the invitation can use up the numbers by saying each of many promises twice, as a Heme does (said once
   they get none), or, with the hub, drop what the phone says. Nothing at a door tells one device from many, so a device of yours stays out while
   that lasts. Nobody gets in by it, the person is told, and *make a new invitation* ends it. A card's name is what the asking device calls itself.
