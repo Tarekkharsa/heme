@@ -18,6 +18,7 @@ export const BORDER = {
   heme_link_in: 'b', heme_net_out: 'o', heme_net_in: 'uub', heme_open: 'o', heme_sheet: 'o', heme_parts: 'o', heme_rings: 'o', heme_rang: 'b',
   heme_hear: 'b', heme_play_out: 'o', heme_job_out: 'o', heme_job_in: 'uub', heme_unlocked: 'u', heme_guest: 'uuuub',
   heme_guest_programs: 'b', heme_guest_out: 'o', heme_copy: 'uo', heme_machine_out: 'o', heme_machine_in: 'b', heme_media_out: 'o', heme_media_in: 'b', heme_pictures: 'o',
+  heme_leaving: 'u',
 }
 // Exports that answer how many bytes they wrote, or would need.
 const WROTE = new Set(['heme_text', 'heme_ansi', 'heme_save', 'heme_log_out', 'heme_outbox', 'heme_dial', 'heme_link_out', 'heme_net_out',

@@ -1,0 +1,398 @@
+/// Work that follows the person: the rule by itself against random orders, and whole devices in one circle.
+namespace heme
+
+priv fn fw_dice(mut n: u64) -> u64 {
+    n = n ^ n << 13
+    n = n ^ n >> 7
+    n = n ^ n << 17
+    n
+}
+
+/// What one device holds of another's file, and one thing it is doing.
+struct FwCopy { dev: str, version: u64, said: Vec<FollowSaid> }
+struct FwRun { id: str, turn: u64, effect: bool, stage: u64 }
+
+/// One device of the play: its own file, what reached it of the others', its own two clocks, and what it does. It
+/// decides with the kernel's own rules (`follows_picture`, `follow_move`, `follow_keep`, `follow_woke`, `follow_hand_on`).
+struct FwDev {
+    id: str, own: Vec<FollowSaid>, version: u64, have: Vec<FwCopy>
+    heard: Vec<(str, u64)>
+    now: u64, ahead: u64, dead: bool, linked: bool
+    running: Vec<FwRun>, free: Vec<(str, u64)>
+}
+
+/// The play: the devices, the dice, how often each effect happened in the world, and what went wrong.
+struct FwPlay { devs: Vec<FwDev>, dice: u64, happened: Vec<(str, u64)>, asked: Vec<str>, takes: u64, wrong: str }
+
+priv fn FwDev.files(d: FwDev) -> Vec<(str, Vec<FollowSaid>)> {
+    let out: Vec<(str, Vec<FollowSaid>)> = [(d.id.clone(), d.own.clone())]
+    for c in d.have { out.push((c.dev.clone(), c.said.clone())) }
+    out
+}
+
+priv fn FwDev.picture(d: FwDev) -> Vec<FollowWork> { follows_picture(d.files()) }
+
+priv fn FwDev.time(d: FwDev) -> u64 { d.now + d.ahead }
+
+priv fn FwDev.write(mut d: FwDev, move all: Vec<FollowSaid>) {
+    d.own = follow_keep(all, d.id, d.picture(), d.time())
+    d.version += 1
+}
+
+priv fn FwDev.say(mut d: FwDev, verb: str, id: str, n: u64, a: str, text: str) {
+    let all = d.own.clone()
+    all.push(FollowSaid { verb: verb.clone(), id: id.clone(), n, at: d.time(), a: a.clone(), b: "", text: text.clone() })
+    d.write(move all)
+}
+
+/// How long a device wasn't heard, as the circle's hello tells it: here for ten seconds after each one.
+priv fn FwDev.silent(d: FwDev, dev: str) -> u64 {
+    if dev == d.id { return 0 }
+    for (k, at) in d.heard { if k == dev { return if d.now < at + 10_000 { 0 } else { d.now - at } } }
+    std.u64.MAX / 2
+}
+
+priv fn FwDev.hears(mut d: FwDev, dev: str) {
+    let now = d.now
+    for h in mut d.heard { if h.0 == dev {
+        h.1 = now
+        return
+    } }
+    d.heard.push((dev.clone(), now))
+}
+
+priv fn FwDev.takes(mut d: FwDev, c: FwCopy) {
+    if c.dev == d.id { return }
+    // As it crosses the wire: text, read again with every check.
+    let said = follow_read(follow_text(c.said))
+    for x in mut d.have { if x.dev == c.dev {
+        if c.version > x.version {
+            x.version = c.version
+            x.said = move said
+        }
+        return
+    } }
+    d.have.push(FwCopy { dev: c.dev.clone(), version: c.version, said: move said })
+}
+
+priv fn fw_play(n: u64, seed: u64) -> FwPlay {
+    let p = FwPlay { devs: [], dice: seed * 7_919 + 1, happened: [], asked: [], takes: 0, wrong: "" }
+    for i in 0..n {
+        // Clocks on the wall differ by up to six hours, and one of them is years behind.
+        let ahead = if i == 2 { 1000 } else { 1_750_000_000_000 + fw_dice(mut p.dice) % 21_600_000 }
+        p.devs.push(FwDev { id: "d$i", own: [], version: 0, have: [], heard: [], now: 100_000 + fw_dice(mut p.dice) % 50_000, ahead, dead: false, linked: true, running: [], free: [] })
+    }
+    p
+}
+
+priv fn FwPlay.happens(mut p: FwPlay, id: str) {
+    for h in mut p.happened { if h.0 == id {
+        h.1 += 1
+        return
+    } }
+    p.happened.push((id.clone(), 1))
+}
+
+priv fn FwPlay.ask(mut p: FwPlay, i: u64) {
+    let effect = fw_dice(mut p.dice) % 2 == 0
+    let t = p.devs[i].time()
+    let id = "${p.devs[i].id}-$t"
+    if p.asked.contains(id) { return }
+    let all = p.devs[i].own.clone()
+    all.push(FollowSaid { verb: "ask", id: id.clone(), n: if effect { FOLLOW_EFFECT } else { 0 }, at: t, a: if effect { "deed" } else { "answer" }, b: "", text: "words" })
+    // As on a device: that it is being done is written before anything is done.
+    all.push(FollowSaid { verb: "do", id: id.clone(), n: 1, at: t, a: "", b: "", text: "" })
+    p.devs[i].write(move all)
+    p.devs[i].running.push(FwRun { id: id.clone(), turn: 1, effect, stage: 0 })
+    p.asked.push(move id)
+}
+
+/// One step of what a device is doing: the effect in the world first, and its ending after it.
+priv fn FwPlay.work(mut p: FwPlay, i: u64) {
+    if p.devs[i].running.len() == 0 { return }
+    let k = fw_dice(mut p.dice) % p.devs[i].running.len()
+    let r = p.devs[i].running[k].clone()
+    if r.effect && r.stage == 0 {
+        p.happens(r.id)
+        p.devs[i].running[k].stage = 1
+        return
+    }
+    let open = false
+    for w in p.devs[i].picture() { if w.id == r.id && w.open() { open = true } }
+    if open { p.devs[i].say("done", r.id, r.turn, "ok", "answer of ${p.devs[i].id}") }
+    let kept: Vec<FwRun> = []
+    for j in 0..p.devs[i].running.len() { if j != k { kept.push(p.devs[i].running[j].clone()) } }
+    p.devs[i].running = move kept
+}
+
+/// The device stops in the middle of everything. It comes back knowing only its files, or never.
+priv fn FwPlay.crash(mut p: FwPlay, i: u64) {
+    p.devs[i].running = []
+    p.devs[i].free = []
+    if fw_dice(mut p.dice) % 3 == 0 {
+        p.devs[i].dead = true
+        return
+    }
+    let gave = follow_woke(p.devs[i].picture(), p.devs[i].id, [], p.devs[i].time())
+    if gave.len() == 0 { return }
+    let all = p.devs[i].own.clone()
+    for g in gave { all.push(g.clone()) }
+    p.devs[i].write(move all)
+}
+
+priv fn FwPlay.leave(mut p: FwPlay, i: u64) {
+    let gave = follow_hand_on(p.devs[i].picture(), p.devs[i].id, p.devs[i].time())
+    if gave.len() == 0 { return }
+    let all = p.devs[i].own.clone()
+    for g in gave { all.push(g.clone()) }
+    p.devs[i].write(move all)
+}
+
+/// A hello and one file go from one device to another, or are lost on the way. A device also passes on what it holds of a third.
+priv fn FwPlay.carry(mut p: FwPlay, from_: u64, to: u64, lossy: bool) {
+    if from_ == to || p.devs[from_].dead || p.devs[to].dead || !p.devs[from_].linked || !p.devs[to].linked { return }
+    if lossy && fw_dice(mut p.dice) % 10 < 3 { return }
+    let name = p.devs[from_].id.clone()
+    p.devs[to].hears(name)
+    if lossy && fw_dice(mut p.dice) % 10 < 3 { return }
+    let pick = if lossy { fw_dice(mut p.dice) % (p.devs[from_].have.len() + 1) } else { 0 }
+    let c = if pick == 0 { FwCopy { dev: name, version: p.devs[from_].version, said: p.devs[from_].own.clone() } } else { p.devs[from_].have[pick - 1].clone() }
+    p.devs[to].takes(c)
+}
+
+/// A device looks at every piece of work and does what the rule says.
+priv fn FwPlay.look(mut p: FwPlay, i: u64) {
+    let me = p.devs[i].id.clone()
+    let kept: Vec<(str, u64)> = []
+    for w in p.devs[i].picture() {
+        if !w.open() { continue }
+        let doer = if w.turn == 0 { w.by.clone() } else { w.doer.clone() }
+        let silent = p.devs[i].silent(doer)
+        let since = p.devs[i].now
+        if w.state == .Stopped || silent > 0 {
+            for f in p.devs[i].free { if f.0 == w.id { since = f.1 } }
+            kept.push((w.id.clone(), since))
+        }
+        let rank: u64 = 0
+        for x in p.devs { if x.id != me && x.id != doer && p.devs[i].silent(x.id) == 0 && w_hash("${w.id} ${x.id}") < w_hash("${w.id} $me") { rank += 1 } }
+        if follow_move(w, me, true, p.devs[i].linked, silent, less(p.devs[i].now, since), rank) is .Take {
+            if w.effect() { p.wrong.push("[took an effect ${w.id}] ") }
+            p.devs[i].say("do", w.id, w.turn + 1, "", "")
+            p.devs[i].running.push(FwRun { id: w.id.clone(), turn: w.turn + 1, effect: w.effect(), stage: 0 })
+            p.takes += 1
+        }
+    }
+    p.devs[i].free = move kept
+}
+
+priv fn FwPlay.step(mut p: FwPlay) {
+    let n = p.devs.len()
+    for k in 0..n { p.devs[k].now += fw_dice(mut p.dice) % 15_000 }
+    let roll = fw_dice(mut p.dice) % 100
+    let i = fw_dice(mut p.dice) % n
+    if roll >= 45 && roll < 70 {
+        let to = fw_dice(mut p.dice) % n
+        p.carry(i, to, true)
+        return
+    }
+    if p.devs[i].dead { return }
+    if roll < 10 { p.ask(i) }
+    else if roll < 35 { p.work(i) }
+    else if roll < 40 { p.crash(i) }
+    else if roll < 45 { p.leave(i) }
+    else if roll < 80 { p.devs[i].linked = !p.devs[i].linked }
+    else { p.look(i) }
+    for h in p.happened { if h.1 > 1 { p.wrong.push("[${h.0} happened ${h.1} times] ") } }
+}
+
+/// Everything that is still on reaches everything else that is.
+priv fn FwPlay.meet(mut p: FwPlay) {
+    let n = p.devs.len()
+    for _ in 0u64..3 { for a in 0..n { for b in 0..n {
+        if a == b || p.devs[a].dead || p.devs[b].dead { continue }
+        p.carry(a, b, false)
+        for c in p.devs[a].have.clone() { p.devs[b].takes(c) }
+    } } }
+}
+
+priv fn fw_turned(files: Vec<(str, Vec<FollowSaid>)>) -> Vec<(str, Vec<FollowSaid>)> {
+    let out: Vec<(str, Vec<FollowSaid>)> = []
+    for k in 0..files.len() { out.push(files[files.len() - 1 - k].clone()) }
+    out
+}
+
+priv fn fw_said(verb: str, n: u64, at: u64, a: str, text: str) -> FollowSaid { FollowSaid { verb: verb.clone(), id: "a-5", n, at, a: a.clone(), b: "", text: text.clone() } }
+
+priv fn fw_keeps(own: Vec<FollowSaid>, t: u64) -> u64 { follow_keep(own, "a", follows_picture([("a", own.clone())]), t).len() }
+
+priv fn fw_shows(works: Vec<FollowWork>) -> str {
+    let out = ""
+    for w in works {
+        let state = match w.state { .Asked => "asked", .Doing => "doing", .Stopped => "stopped", .Needs => "needs", .Done => "done", .Failed => "failed", .Dropped => "dropped" }
+        out.push("${w.id} $state ${w.doer} ${w.turn} ${w.how} ${w.answer} ${w.done_by} ${w.seen}\n")
+    }
+    out
+}
+
+/// One play: several hundred random steps, then quiet, and what must be true then.
+priv fn fw_plays(n: u64, seed: u64) -> str {
+    let p = fw_play(n, seed)
+    for _ in 0u64..400 { p.step() }
+    let wrong = p.wrong.clone()
+    let before = p.wrong.len()
+    for k in 0..n { p.devs[k].linked = true }
+    let alive: Vec<u64> = []
+    for k in 0..n { if !p.devs[k].dead { alive.push(k) } }
+    if alive.len() == 0 { return wrong }
+    p.meet()
+    // Same files, same picture: on every device, and in whatever order the files are handed over.
+    let first = fw_shows(p.devs[alive[0]].picture())
+    for k in alive { if fw_shows(p.devs[k].picture()) != first { wrong.push("[d$k sees another picture] ") } }
+    let turned = fw_turned(p.devs[alive[0]].files())
+    if fw_shows(follows_picture(turned)) != first { wrong.push("[the order of the files changes the picture] ") }
+    // Nothing is silently lost: what reached any device that is still on is in everybody's picture.
+    for id in p.asked {
+        let known = false
+        for k in alive { for (_, said) in p.devs[k].files() { for s in said { if s.verb == "ask" && s.id == id { known = true } } } }
+        if known && !first.contains("$id ") { wrong.push("[$id is gone] ") }
+    }
+    // Two minutes pass in which the devices that are on hear each other and nothing of the others.
+    for k in alive {
+        p.devs[k].now += FOLLOW_UNSURE + 1000
+        for j in alive { if j != k { p.devs[k].hears(p.devs[j].id) } }
+    }
+    for k in alive { for w in p.devs[k].picture() {
+        if !w.effect() || !w.open() { continue }
+        let doer = if w.turn == 0 { w.by.clone() } else { w.doer.clone() }
+        // Work with an effect is at work on a device that is on and knows it, or it is put before the person.
+        let at_work = false
+        for j in alive { if p.devs[j].id == doer && w.state == .Doing { for r in p.devs[j].running { if r.id == w.id { at_work = true } } } }
+        let asks = follow_move(w, p.devs[k].id, true, true, p.devs[k].silent(doer), 0, 0) is .Unsure
+        if !at_work && !asks { wrong.push("[${w.id} waits on d$k and nobody is told] ") }
+        if w.turn > 1 { wrong.push("[${w.id} was taken over] ") }
+    } }
+    // And what can safely be done again is finished by whoever is left, or waits for the person after four tries.
+    for _ in 0u64..80 {
+        for k in alive { p.devs[k].now += 10_000 }
+        p.meet()
+        for k in alive {
+            p.look(k)
+            p.work(k)
+            p.work(k)
+        }
+    }
+    p.meet()
+    for w in p.devs[alive[0]].picture() { if !w.effect() && w.state != .Done && w.turn < FOLLOW_TRIES { wrong.push("[${w.id} was never finished: ${fw_shows([w.clone()])}] ") } }
+    for h in p.happened { if h.1 > 1 { wrong.push("[${h.0} happened ${h.1} times at the end] ") } }
+    if p.wrong.len() > before { wrong.push(p.wrong[before..p.wrong.len()].clone()) }
+    wrong
+}
+
+test "follows: random orders, losses and clocks: an effect never happens twice and is never silently lost, one" {
+    let wrong = ""
+    for seed in 0u64..30 { wrong.push(fw_plays(3 + seed % 3, seed)) }
+    assert wrong == ""
+}
+
+test "follows: random orders, losses and clocks: an effect never happens twice and is never silently lost, two" {
+    let wrong = ""
+    for seed in 30u64..60 { wrong.push(fw_plays(3 + seed % 3, seed)) }
+    assert wrong == ""
+}
+
+test "follows: the play itself asks, takes over and loses devices" {
+    // A play in which nothing happens would prove nothing.
+    let (asked, takes, dead, happened): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    for seed in 0u64..10 {
+        let p = fw_play(4, seed)
+        for _ in 0u64..400 { p.step() }
+        asked += p.asked.len()
+        takes += p.takes
+        happened += p.happened.len()
+        for d in p.devs { if d.dead { dead += 1 } }
+    }
+    assert asked > 50 && takes > 10 && dead > 3 && happened > 10
+}
+
+test "follows: who does it is the highest try, and of two devices that took it at once the same one everywhere" {
+    let ask = fw_said("ask", 0, 5, "answer", "hi")
+    let files: Vec<(str, Vec<FollowSaid>)> = [("a", [ask.clone(), fw_said("do", 1, 9, "", "")]), ("b", [fw_said("do", 2, 9, "", "")]), ("c", [fw_said("do", 2, 9, "", "")])]
+    let w = follows_picture(files)[0]
+    assert w.doer == "c" && w.turn == 2 && w.state == .Doing
+    assert follows_picture(fw_turned(files))[0].doer == "c"
+    // The one that lost may still finish: a good answer is one, whoever gave it.
+    files.push(("d", [fw_said("done", 2, 1, "ok", "from b")]))
+    assert follows_picture(files)[0].state == .Done && follows_picture(files)[0].answer == "from b"
+    // An ending that isn't good counts only while nobody took it over since.
+    let bad: Vec<(str, Vec<FollowSaid>)> = [("a", [ask.clone(), fw_said("do", 1, 9, "", ""), fw_said("done", 1, 7, "no", "")])]
+    assert follows_picture(bad)[0].state == .Failed
+    bad.push(("b", [fw_said("do", 2, 9, "", "")]))
+    assert follows_picture(bad)[0].state == .Doing
+    // Nobody asks in another device's name.
+    assert follows_picture([("b", [ask.clone()])]).len() == 0
+}
+
+test "follows: the rule for one piece of work" {
+    let w = FollowWork { id: "a-1", by: "a", at: 1, kind: "answer", flags: 0, extra: "", words: "hi", doer: "a", turn: 1, how: "", state: .Doing, answer: "", done_by: "", done_at: 0, seen: false, last: 1 }
+    // Whoever does it leaves it alone, and so does everybody while the doer is here.
+    assert follow_move(w, "a", true, true, 0, 0, 0) is .Nothing && follow_move(w, "b", true, true, 0, 0, 0) is .Nothing
+    // Silent for less than half a minute: wait. Longer: the first in the order takes it, the next ones a little later.
+    assert follow_move(w, "b", true, true, 10_000, 0, 0) is .Wait(20_000)
+    assert follow_move(w, "b", true, true, FOLLOW_GONE, 0, 0) is .Take && follow_move(w, "b", true, true, FOLLOW_GONE, 0, 2) is .Wait(10_000)
+    assert follow_move(w, "b", true, true, FOLLOW_GONE, 10_000, 2) is .Take
+    // A device that is cut off itself can't tell who is gone, and takes nothing.
+    assert follow_move(w, "b", true, false, 3_600_000, 3_600_000, 0) is .Nothing
+    // One that can't do it tells the person after two minutes.
+    assert follow_move(w, "b", false, true, FOLLOW_GONE, 0, 0) is .Wait(90_000) && follow_move(w, "b", false, true, FOLLOW_UNSURE, 0, 0) is .Unsure
+    // After four tries it is the person's turn.
+    let tried = w.clone()
+    tried.turn = FOLLOW_TRIES
+    assert follow_move(tried, "b", true, true, FOLLOW_GONE, 0, 0) is .Wait(_) && follow_move(tried, "b", true, true, FOLLOW_UNSURE, 0, 0) is .Unsure
+    // With an effect: never taken, by nobody, however long it is silent or however it stopped.
+    let deed = w.clone()
+    deed.flags = FOLLOW_EFFECT
+    assert follow_move(deed, "b", true, true, 3_600_000, 3_600_000, 0) is .Unsure && follow_move(deed, "b", true, true, 60_000, 0, 0) is .Wait(60_000)
+    deed.state = .Stopped
+    assert follow_move(deed, "b", true, true, 0, 3_600_000, 0) is .Unsure && follow_move(deed, "a", true, true, 0, 3_600_000, 0) is .Unsure
+    // What is private or was cut on the way is never done elsewhere.
+    let mine = w.clone()
+    mine.flags = FOLLOW_PRIVATE
+    assert follow_move(mine, "b", true, true, FOLLOW_UNSURE, FOLLOW_UNSURE, 0) is .Unsure
+}
+
+test "follows: a file from elsewhere is read with every check, and one that is bent says nothing" {
+    let good = "ask\ta-1\t0\t5\tanswer\t\thello there"
+    assert follow_read(good).len() == 1 && follow_read(good)[0].text == "hello there" && follow_read("do\ta-1\t1\t5").len() == 1
+    for bad in ["ask\ta-1\t0", "ask\ta-1\t0\t5\tanswer\t\tx\ty", "run\ta-1\t0\t5\tanswer\t\tx", "ask\ta 1\t0\t5\tanswer\t\tx", "ask\ta-1\t-1\t5\tanswer\t\tx", "ask\ta-1\t0\t99999999999999999999\tanswer\t\tx", "ask\ta-1\t0\t5\tANSWER\t\tx", "ask\t${"a".repeat(60)}\t0\t5\tanswer\t\tx", ""] {
+        assert follow_read(bad).len() == 0
+    }
+    // Too many lines, a line that is too long and a file that is too large: read to a bound, never further.
+    let many_lines = ""
+    for i in 0u64..400 { many_lines.push("seen\ta-$i\t0\t5\t\t\t\n") }
+    assert follow_read(many_lines).len() == FOLLOW_LINES
+    assert follow_read("ask\ta-1\t0\t5\tanswer\t\t${"x".repeat(3000)}").len() == 0
+    assert follow_read("ask\ta-1\t0\t5\tanswer\t\t${"x".repeat(2000)}")[0].text.len() <= FOLLOW_ANSWER
+    assert follow_read("${good}\n".repeat(2000)).len() == 0
+    // What could hide or turn the text is gone, and lines stay lines.
+    let turned = follow_read("done\ta-1\t1\t5\tok\t\tone\u{202e}two\rthree\u{0007}")[0].text
+    assert turned == "one two\rthree" || turned == "onetwo\rthree"
+    // What a device keeps of its own file has a bound too.
+    let own: Vec<FollowSaid> = []
+    for i in 0u64..300 { own.push(FollowSaid { verb: "front", id: "", n: i, at: 100, a: "line", b: "", text: "y".repeat(300) }) }
+    assert follow_text(follow_keep(own, "a", [], 200)).len() <= FOLLOW_ROOM
+}
+
+test "follows: finished work goes by itself, by the clock of the device it was asked on" {
+    let own: Vec<FollowSaid> = [fw_said("ask", 0, 1000, "answer", "hi"), fw_said("do", 1, 1000, "", "")]
+    // Open: a week. Answered and not looked at: three days. Looked at: an hour.
+    assert fw_keeps(own, 1000 + 6 * 86_400_000) == 2 && fw_keeps(own, 1000 + 8 * 86_400_000) == 0
+    own.push(fw_said("done", 1, 2000, "ok", "there"))
+    assert fw_keeps(own, 2000 + 2 * 86_400_000) == 3 && fw_keeps(own, 2000 + 4 * 86_400_000) == 0
+    own.push(fw_said("seen", 0, 3000, "", ""))
+    assert fw_keeps(own, 3000 + 1_800_000) == 4 && fw_keeps(own, 3000 + 3_700_000) == 0
+    // What another device asked stays as long as that device keeps it, whatever this device's clock says.
+    let theirs: Vec<FollowSaid> = [fw_said("do", 2, 5, "", "")]
+    assert follow_keep(theirs, "b", follows_picture([("a", own.clone())]), 5 + 400 * 86_400_000).len() == 1
+    // And goes an hour after that device has let go of it.
+    assert follow_keep(theirs, "b", [], 5 + 1_800_000).len() == 1 && follow_keep(theirs, "b", [], 5 + 3_700_000).len() == 0
+}

@@ -212,6 +212,7 @@ needs `net` (or uses a plugin that does).
 | `fonts/NAME.pack` | letters the kernel doesn't have, see `docs/WRITING.md` |
 | `notes/NAME.txt` | a text from the page to write on: the first line is its title, see "A page to write on" |
 | `media/p-ID`, `media/sounds.DEVICE` | a photo's name, hash, size and small picture; the songs a device holds. The bytes stay with the body: [MEDIA.md](MEDIA.md) |
+| `system/follows.DEVICE` | what this device was asked, does and has in front, for the others of the circle: [FOLLOWS.md](FOLLOWS.md) |
 
 ## The border (exports)
 
@@ -252,6 +253,7 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_password_key(password, salt, out)` | the 32-byte key of a password |
 | `heme_signed(key, text, signature)` | 1 when the Ed25519 signature of `text` is by `key` |
 | `heme_sha256(data, out)` | a hash, for files too large to read twice |
+| `heme_leaving(h, how)` | 0 the person is back, 1 the device is out of sight, 2 it is about to rest: running work is handed on, see [FOLLOWS.md](FOLLOWS.md). A body that can't tell need not call it |
 
 `heme_key(h, code, mods)`: a character is sent as its Unicode number, and a key without one as a number from 0x10000 to 0x100FF
 (`core/keys.blood`). 256 characters of an old script, Linear B, have those numbers too, so a body sends them with the bit 0x200000 set. **Text
@@ -1190,6 +1192,7 @@ A person is promised their things, the past of the last month, and that nothing 
 | The log | the last 512 records, in memory | `LOG_ROOM` |
 | What was answered to a ring | 2 days after it is no longer due | `state/rung.DEVICE` |
 | Wishes that wait | 12, each at most 30 days | `private/waiting` |
+| Work that follows the person | open 7 days, an answer not read 3 days, read or given up 1 hour; what is in front a day | `system/follows.DEVICE`, [FOLLOWS.md](FOLLOWS.md) |
 | Shares | 32, an ended one 30 days | `SHARES`, `SHARE_LINGER` |
 | The card's copy at the hub | 8 MB, 400 days after its last write | `hub/keep.blood` |
 
@@ -1208,6 +1211,12 @@ hold what each kept; `--measure N` writes sizes and times every N days. `tools/y
 
 **On a quiet day** four devices awake send about 9 MB to the hub: a hello every `LINK_REST` (12 s) for the 20 s bound on freshness.
 Each thing shared adds its own hello, about 2.5 MB a day for each device awake. A device asleep sends nothing.
+
+## What follows the person
+
+What Heme was asked on one device is seen on all devices of the circle, its answer is shown once, and a device that goes away hands its
+work on; work with an effect is never done a second time, and "carry on here" opens what was in front elsewhere
+(`core/follows.blood`, `core/follows_carry.blood`, [FOLLOWS.md](FOLLOWS.md)).
 
 ## The home
 

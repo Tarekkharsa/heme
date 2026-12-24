@@ -1,0 +1,358 @@
+/// "Carry on here", "take this to the kitchen tablet", "continue on my phone": what one is in the middle of goes to the
+/// device one is at. The things themselves are in the circle already (a page, a list, a timer, a routine at its step are
+/// files); what was missing is which of them was in front, how far, and what was half typed. A device writes that into its
+/// own file at the moment it is put down, once, and when it is told to send it on. "Where was I" (day.blood) answers from
+/// the ledger; this adds the place and the hand. What is private stays where it is, and the person is told that it does.
+namespace heme
+
+/// What is in front counts for this long, by the clock of whoever asks for it.
+const CARRY_AGE: u64 = 12 * 3_600_000
+
+/// One thing in front. `kind`: page, web, talk, thing, line, media, private, or "" for nothing. `link` is its path or
+/// name, `pos` how far, `text` its words: a title, an address, or what was half typed.
+pub struct CarryFront { kind: str, link: str, pos: u64, text: str }
+
+fn carry_none() -> CarryFront { CarryFront { kind: "", link: "", pos: 0, text: "" } }
+
+/// What is in front on this device now. A pane first, then what is half typed, a thing, and music when nothing else is.
+pub fn Desk.carry_front(d: Desk) -> CarryFront {
+    if d.over == .Paper && d.paper.path != "" && !d.paper.listing {
+        if d.paper.path.starts_with("private/") { return CarryFront { kind: "private", link: "", pos: 0, text: "" } }
+        return CarryFront { kind: "page", link: d.paper.path.clone(), pos: smaller(d.paper.row, 1_000_000) << 20u64 | smaller(d.paper.col, 1_000_000), text: d.paper_title(d.paper.path) }
+    }
+    if d.over == .Web && d.web.page && d.web.at != "" { return CarryFront { kind: "web", link: "", pos: 0, text: clipped(d.web.at, 300) } }
+    // A conversation is named by who it is with. What is half written in it stays here.
+    if d.over == .Letters && d.letters.open != "" { return CarryFront { kind: "talk", link: d.letters.open.clone(), pos: 0, text: d.letters_title(d.letters.open) } }
+    if d.over == .Media { return d.carry_sound() }
+    if d.over != .None { return carry_none() }
+    // Half a line may be the letters of a card, a password or a word about somebody: such a line stays where it is typed.
+    if d.glass.line.trim() != "" && (d.settle.typing != "" || d.glass.line.contains("/#") || habit_secret(d.glass.line) || d.follows_private(d.glass.line)) { return CarryFront { kind: "private", link: "", pos: 0, text: "" } }
+    if d.glass.line.trim() != "" && d.glass.line.len() <= 300 { return CarryFront { kind: "line", link: "", pos: 0, text: d.glass.line.clone() } }
+    // The thing in focus, else the one that was touched in the last ten minutes, as "where was I" sees it.
+    let f = d.focus_name()
+    // With one thing on the screen, that is the one.
+    if (f == "" || !d.has_widget(f)) && d.glass.spots.len() == 1 { f = d.glass.spots[0].name.clone() }
+    if f == "" || !d.has_widget(f) { f = d.day_front() }
+    if f != "" && d.has_widget(f) && !d.is_draft(f) {
+        if d.letters_of(f) { return CarryFront { kind: "talk", link: f.clone(), pos: 0, text: d.letters_title(f) } }
+        if day_private(d.source_of(f)) { return CarryFront { kind: "private", link: "", pos: 0, text: "" } }
+        return CarryFront { kind: "thing", link: f.clone(), pos: 0, text: d.shown_name(f) }
+    }
+    d.carry_sound()
+}
+
+/// What plays or is paused here, at its place.
+fn Desk.carry_sound(d: Desk) -> CarryFront {
+    if d.media.state == 0 || d.media.at >= d.media.list.len() { return carry_none() }
+    let t = d.media.list[d.media.at]
+    CarryFront { kind: if d.media.state == 1 { "media" } else { "paused" }, link: t.item.clone(), pos: d.media_pos(), text: t.title.clone() }
+}
+
+/// Writes what is in front into this device's file, when it is another thing or another place than was written last.
+pub fn Desk.follows_front_now(mut d: Desk) {
+    if !d.follows_on() { return }
+    if d.over == .Paper { d.paper_save() }
+    let f = d.carry_front()
+    let mark = "${f.kind}\t${f.link}\t${f.pos}\t${f.text}"
+    if mark == d.follows.front { return }
+    d.follows.front = move mark
+    d.follows.front_at = if f.kind == "" { 0 } else { d.time() }
+    let all: Vec<FollowSaid> = []
+    for s in d.follows_own() { if s.verb != "front" { all.push(s.clone()) } }
+    if f.kind != "" { all.push(FollowSaid { verb: "front", id: "", n: f.pos, at: d.follows.front_at, a: f.kind.clone(), b: f.link.clone(), text: f.text.clone() }) }
+    d.follows_write(move all)
+}
+
+fn carry_of(s: FollowSaid) -> CarryFront { CarryFront { kind: s.a.clone(), link: s.b.clone(), pos: s.n, text: s.text.replace("\r", " ") } }
+
+/// The same as it is now: what plays has gone on since it was written. How long is counted by this device's own clock,
+/// from the moment it first saw that line, so a line that came late only makes the music begin a little earlier.
+fn Desk.carry_now(d: Desk, dev: str, s: FollowSaid) -> CarryFront {
+    let f = carry_of(s)
+    if f.kind == "media" { for (k, at, seen) in d.follows.met { if k == dev && at == s.at { f.pos += less(d.now, seen) } } }
+    if f.kind == "paused" { f.kind = "media" }
+    f
+}
+
+/// What another device had in front when it was last put down, if that is young enough to mean anything.
+fn Desk.carry_there(d: Desk, dev: str) -> Option<FollowSaid> {
+    let best: Option<FollowSaid> = .None
+    for (from_, s) in d.follows.fronts {
+        if from_ != dev || s.at + CARRY_AGE < d.time() { continue }
+        if best is .Some(b) { if b.at >= s.at { continue } }
+        best = .Some(s.clone())
+    }
+    best
+}
+
+/// The name of the place a web address is at, which is what a person knows it by.
+fn carry_host(url: str) -> str {
+    let at = url.find("://") ?? 0
+    let rest = if url.contains("://") { url[at + 3..url.len()].clone() } else { url.clone() }
+    let host = rest[0..(rest.find("/") ?? rest.len())].clone()
+    clipped(host, 40)
+}
+
+fn carry_clock(ms: u64) -> str { "${ms / 60_000}:${if ms / 1000 % 60 < 10 { "0" } else { "" }}${ms / 1000 % 60}" }
+
+/// A thing in front, in the words a person would use for it.
+fn Desk.carry_words(d: Desk, f: CarryFront) -> str {
+    match f.kind {
+        "page" => d.word_with("carry.what.page", "name", f.text)
+        "web" => d.word_with("carry.what.web", "name", carry_host(f.text))
+        "talk" => d.word_with("carry.what.talk", "name", f.text)
+        "line" => d.word_with("carry.what.line", "name", clipped(f.text, 40))
+        "media" | "paused" => d.word("carry.what.media").replace("{name}", f.text).replace("{at}", carry_clock(f.pos))
+        _ => if d.has_widget(f.link) { d.shown_name(f.link) } else { f.text.clone() }
+    }
+}
+
+/// Opens here what was in front there. Answers why not, or "".
+fn Desk.carry_open(mut d: Desk, f: CarryFront, from_: str) -> str {
+    match f.kind {
+        "page" => {
+            if !paper_is_text(f.link) || file_at(d.store.files, f.link) is .None { return d.word("carry.later") }
+            d.paper_open(f.link)
+            // To the line and letter where it was left, as far as the text here reaches.
+            let row = smaller(f.pos >> 20u64, d.paper.lines.len() - 1)
+            d.paper.row = row
+            d.paper.col = d.paper.lines[row].floor_char_boundary(smaller(f.pos & 0xfffff, d.paper.lines[row].len()))
+            d.paper.follow = true
+        }
+        "web" => {
+            if !clean_url(f.text) { return d.word("carry.later") }
+            d.web_open(f.text)
+        }
+        "talk" => {
+            if !d.letters_of(f.link) { return d.word("carry.later") }
+            d.letters_open(f.link)
+        }
+        "thing" => {
+            if !d.has_widget(f.link) { return d.word("carry.later") }
+            d.day_open(f.link)
+        }
+        "line" => {
+            d.glass.line = guest_words(f.text, 300)
+            d.glass.back = 0
+        }
+        "media" => {
+            let tune: Option<Tune> = .None
+            for s in media_songs(d.store.files, d.media_me()) { if s.id == f.link && d.media_here(s.id) { tune = .Some(Tune { item: s.id.clone(), title: s.shown(), artist: s.artist.clone(), long: s.long }) } }
+            let .Some(t) = tune else { return d.word("carry.media.none").replace("{name}", f.text).replace("{device}", d.peer_name_or(from_)) }
+            if !d.media_can() { return d.word("carry.media.none").replace("{name}", f.text).replace("{device}", d.peer_name_or(from_)) }
+            let long = t.long
+            d.media_play([t], 0)
+            d.media.pos = if long > 0 { smaller(f.pos, long) } else { f.pos }
+            d.media_do("play 0 ${d.media.pos}")
+        }
+        _ => return d.word("carry.later")
+    }
+    d.stale = true
+    ""
+}
+
+// An answer that only says why not is cool, not a warning: a warning alone is read as "found nothing" and asked of a model (several.blood).
+
+/// Takes what a device had in front, says so, and writes that it was taken, so that music stops there and half a line
+/// isn't in two places.
+fn Desk.carry_take(mut d: Desk, dev: str) {
+    let .Some(s) = d.carry_there(dev) else {
+        d.glass.answer = [Line { text: d.word("carry.none"), tone: 0 }]
+        return
+    }
+    let f = d.carry_now(dev, s)
+    let name = d.peer_name_or(dev)
+    if f.kind == "private" {
+        d.glass.answer = [Line { text: d.word_with("carry.private.there", "name", name), tone: 5 }]
+        return
+    }
+    let what = d.carry_words(f)
+    let why = d.carry_open(f, dev)
+    if why != "" {
+        d.glass.answer = [Line { text: why, tone: 5 }]
+        return
+    }
+    d.glass.answer = [Line { text: d.word("carry.here").replace("{name}", name).replace("{what}", what), tone: 0 }]
+    let all: Vec<FollowSaid> = []
+    for x in d.follows_own() { if !(x.verb == "took" && x.id == dev) { all.push(x.clone()) } }
+    all.push(FollowSaid { verb: "took", id: dev.clone(), n: s.at, at: d.time(), a: f.kind.clone(), b: "", text: "" })
+    d.follows_write(move all)
+    d.log_note(.Info, "follows", "carried on here", [("kind", log_word(f.kind))])
+}
+
+/// "Carry on here": what the other devices had in front, the newest first. One is opened, of several Heme asks which.
+fn Desk.carry_here(mut d: Desk) {
+    d.follows_look()
+    let me = d.link.id()
+    let found: Vec<(str, FollowSaid)> = []
+    let private = ""
+    for p in d.link.peers() {
+        if p.id == me { continue }
+        let .Some(s) = d.carry_there(p.id) else { continue }
+        // What a third device took from there is there now, and is found there.
+        let moved = false
+        for (by, k) in d.follows.tooks { if k.id == p.id && k.n == s.at && by != me { moved = true } }
+        if moved { continue }
+        if s.a == "private" { private = p.name.clone() } else { found.push((p.id.clone(), s)) }
+    }
+    found.sort_by { a, b => b.1.at.cmp(a.1.at) }
+    if found.len() == 0 {
+        // Nothing was left open elsewhere: what the ledger knows of the last day and a half is the next best answer.
+        if private != "" { d.glass.answer = [Line { text: d.word_with("carry.private.there", "name", private), tone: 5 }] } else { d.day_where() }
+        return
+    }
+    if found.len() == 1 {
+        d.carry_take(found[0].0)
+        return
+    }
+    let out: Vec<Line> = [Line { text: d.word("day.which"), tone: 6 }]
+    let buttons: Vec<NextUp> = []
+    for (dev, s) in found {
+        if buttons.len() >= 3 { break }
+        out.push(Line { text: "• ${d.peer_name_or(dev)}: ${d.carry_words(d.carry_now(dev, s))}", tone: 0 })
+        buttons.push(NextUp { say: clipped(d.peer_name_or(dev), 18), line: "carry take #$dev", does: .Line })
+    }
+    d.glass.answer = move out
+    d.offer(move buttons, "")
+}
+
+/// The devices a person may mean by words: by the name it has, or by what kind of device it is.
+fn Desk.carry_devices(d: Desk, asked: Vec<str>) -> Vec<Peer> {
+    let out: Vec<Peer> = []
+    if asked.len() == 0 { return out }
+    for p in d.link.peers() {
+        let name = said_words(p.name.replace("-", " "))
+        let all = true
+        for x in asked { if !name.contains(x) { all = false } }
+        if all { out.push(p.clone()) }
+    }
+    if out.len() > 0 { return out }
+    // A device says how large its screen is and nothing else about itself, so a kind is a guess by size, and two that fit are asked about.
+    let (phone, watch, big, tablet) = (said_row("follow.dev.phone"), said_row("follow.dev.watch"), said_row("follow.dev.computer"), said_row("follow.dev.tablet"))
+    for p in d.link.peers() {
+        let tiny = is_tiny(p.cols, p.rows)
+        let fits = false
+        for x in asked { if said_listed(watch, x) && tiny || said_listed(phone, x) && !tiny && p.cols < 50 || said_listed(big, x) && p.cols >= WIDE || said_listed(tablet, x) && p.cols >= 50 && p.cols < 100 { fits = true } }
+        if fits { out.push(p.clone()) }
+    }
+    out
+}
+
+/// "Take this to the kitchen tablet": what is in front here is sent on its way. It opens there by itself when nobody is
+/// in the middle of something there, and is offered there otherwise.
+fn Desk.carry_to(mut d: Desk, asked: Vec<str>) -> bool {
+    let fit = d.carry_devices(asked)
+    if fit.len() == 0 { return false }
+    if fit.len() > 1 {
+        d.glass.answer = [Line { text: d.word("day.which"), tone: 6 }]
+        let buttons: Vec<NextUp> = []
+        for p in fit { if buttons.len() < 3 { buttons.push(NextUp { say: clipped(p.name, 18), line: "carry to #${p.id}", does: .Line }) } }
+        d.offer(move buttons, "")
+        return true
+    }
+    d.carry_send(fit[0])
+    true
+}
+
+fn Desk.carry_send(mut d: Desk, to: Peer) {
+    let f = d.carry_front()
+    if f.kind == "private" {
+        d.glass.answer = [Line { text: d.word("carry.private"), tone: 5 }]
+        return
+    }
+    if f.kind == "" {
+        // Several things and none in front: which one is asked, not guessed.
+        let buttons: Vec<NextUp> = []
+        for s in d.glass.spots { if buttons.len() < 3 && d.has_widget(s.name) && !day_private(d.source_of(s.name)) { buttons.push(NextUp { say: clipped(d.shown_name(s.name), 18), line: "carry thing #${s.name} #${to.id}", does: .Line }) } }
+        d.glass.answer = [Line { text: d.word(if buttons.len() > 1 { "day.which" } else { "carry.nothing" }), tone: if buttons.len() > 1 { 6 } else { 0 } }]
+        if buttons.len() > 1 { d.offer(move buttons, "") }
+        return
+    }
+    // Written fresh, so that the place is the one of this moment.
+    d.follows.front = ""
+    d.follows_front_now()
+    let all: Vec<FollowSaid> = []
+    for s in d.follows_own() { if s.verb != "carry" { all.push(s.clone()) } }
+    all.push(FollowSaid { verb: "carry", id: to.id.clone(), n: d.follows.front_at, at: d.time(), a: f.kind.clone(), b: "", text: "" })
+    d.follows_write(move all)
+    d.follows.sent = d.follows.front_at
+    d.glass.answer = [Line { text: d.word(if to.here { "carry.sent" } else { "carry.sent.later" }).replace("{what}", d.carry_words(f)).replace("{name}", to.name), tone: 0 }]
+    d.log_note(.Info, "follows", "sent on its way", [("kind", log_word(f.kind))])
+}
+
+/// The pane that is open, in one word: when it changes, what is in front is written again.
+pub fn Desk.carry_pane(d: Desk) -> str {
+    if d.over == .Paper && !d.paper.listing { return "p${d.paper.path}" }
+    if d.over == .Web { return "w${d.web.at}" }
+    if d.over == .Letters { return "l${d.letters.open}" }
+    // Music that starts, stops or goes to the next song: its place is written at that moment, and counted on from it.
+    if d.media.state != 0 && d.media.at < d.media.list.len() { return "m${d.media.state}${d.media.list[d.media.at].item}" }
+    ""
+}
+
+/// What came for this device, and what of this device arrived elsewhere.
+pub fn Desk.follows_carry_tick(mut d: Desk) {
+    let me = d.link.id()
+    let t = d.time()
+    for (dev, s) in d.follows.carries.clone() {
+        if s.id != me || dev == me || s.at + CARRY_AGE < t { continue }
+        let had = false
+        for (by, k) in d.follows.tooks { if by == me && k.id == dev && k.n >= s.n { had = true } }
+        if had { continue }
+        // Under a hand that is in the middle of something it only offers itself, once.
+        if d.follows_quiet() || !d.follows_in_hand() && d.over == .None && d.glass.line == "" { d.carry_take(dev) }
+        else if d.follows.offered != s.n && d.glass.next_up.all.len() == 0 {
+            let .Some(x) = d.carry_there(dev) else { continue }
+            d.follows.offered = s.n
+            d.toast = d.word("carry.offer").replace("{name}", d.peer_name_or(dev)).replace("{what}", d.carry_words(d.carry_now(dev, x)))
+            d.toast_until = d.now + 12_000
+            d.offer([NextUp { say: d.label("open it"), line: "carry take #$dev", does: .Line }], "")
+        }
+    }
+    // It arrived: music goes on there and not here too, and what was half typed is there now.
+    for (dev, k) in d.follows.tooks.clone() {
+        if k.id != me || k.n == 0 || k.n != d.follows.front_at || k.n == d.follows.acted { continue }
+        d.follows.acted = k.n
+        if k.a == "media" && d.media.state == 1 { d.media_pause() }
+        if k.a == "line" && d.follows.front.ends_with("\t${d.glass.line}") { d.glass.line = "" }
+        if k.n == d.follows.sent {
+            d.follows.sent = 0
+            d.toast = d.word_with("carry.arrived", "name", d.peer_name_or(dev))
+            d.toast_until = d.now + 6000
+        }
+        d.stale = true
+    }
+}
+
+/// The sentences about going on somewhere else, and the lines of its buttons. `w` are the words as the table reads them.
+pub fn Desk.carry_hears(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    let t = line.trim()
+    if t.starts_with("carry take #") {
+        if !d.follows_on() { return false }
+        d.follows_look()
+        d.carry_take(t[12..t.len()])
+        return true
+    }
+    if t.starts_with("carry thing #") {
+        let f = t.split(" #")
+        if !d.follows_on() || f.len() != 3 || !d.has_widget(f[1]) { return false }
+        d.glass.focus = f[1].clone()
+        for p in d.link.peers() { if p.id == f[2] { d.carry_send(p) } }
+        return true
+    }
+    if t.starts_with("carry to #") {
+        if !d.follows_on() { return false }
+        for p in d.link.peers() { if p.id == t[10..t.len()] { d.carry_send(p) } }
+        return true
+    }
+    if said_is(w, "follow.here") {
+        // Alone, "where was I" is the same question.
+        if d.follows_on() { d.carry_here() } else { d.day_where() }
+        return true
+    }
+    for f in said_fits(w, "follow.to") {
+        if f.len() != 1 || !d.follows_on() { continue }
+        if d.carry_to(day_key(f[0])) { return true }
+    }
+    false
+}

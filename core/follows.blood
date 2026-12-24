@@ -1,0 +1,850 @@
+/// What Heme is doing for a person belongs to the person, not to the device it was asked on. A question to an AI, a deed
+/// at a computer: each is a piece of work with a name of its own, and every device of the circle writes what it knows
+/// about it into one small file that only it writes (`system/follows.DEVICE`). No two devices ever write the same file,
+/// so nothing clashes, and the picture is the same on every device that holds the same files, in whatever order they came.
+/// Who does a piece of work is read from those files and from nothing else. docs/FOLLOWS.md.
+namespace heme
+
+pub const FOLLOWS_FILE: str = "system/follows."
+/// What travels of a wish and of its answer. A wish that is longer is marked as cut, and is never done again elsewhere.
+const FOLLOW_WORDS: u64 = 200
+const FOLLOW_ANSWER: u64 = 1500
+/// One device's file, and how many lines of it are read.
+const FOLLOW_ROOM: u64 = 16_384
+const FOLLOW_LINES: u64 = 240
+/// Work nobody finished goes after a week, an answer nobody looked at after three days, and one that was seen after an
+/// hour: each by the clock of the device it was asked on, counted from what that device last wrote about it.
+const FOLLOW_OPEN_KEEP: u64 = 7 * 86_400_000
+const FOLLOW_DONE_KEEP: u64 = 3 * 86_400_000
+const FOLLOW_SEEN_KEEP: u64 = 3_600_000
+/// A device that does work and wasn't heard for this long counts as gone, for work that can safely be done again.
+const FOLLOW_GONE: u64 = 30_000
+/// Each device further down the order waits this much longer before it takes work over, so that mostly one does.
+const FOLLOW_TURN: u64 = 5_000
+/// Work with an effect whose device is silent this long is put before the person.
+const FOLLOW_UNSURE: u64 = 120_000
+/// How often one piece of work is taken over. After that it waits for the person.
+const FOLLOW_TRIES: u64 = 4
+/// A device used this short a while ago is the one in the hand. The circle's hello says the same.
+const FOLLOW_HAND: u64 = 20_000
+const FOLLOW_EFFECT: u64 = 1
+const FOLLOW_PRIVATE: u64 = 2
+const FOLLOW_CUT: u64 = 4
+
+/// One line of a device's file. `verb`: ask (n: flags, a: kind, b: what a deed needs, text: the words), do (n: which
+/// try), gave (n: the try, a: `before` anything happened or `mid`), done (n: the try, a: ok, no or needs, text: the
+/// answer), seen, drop, and for what is in front: front, carry, took (follows_carry.blood).
+pub struct FollowSaid { verb: str, id: str, n: u64, at: u64, a: str, b: str, text: str }
+
+@derive(Copy, Eq)
+pub enum FollowState { Asked, Doing, Stopped, Needs, Done, Failed, Dropped }
+
+/// One piece of work as all files together tell it.
+pub struct FollowWork {
+    id: str, by: str, at: u64, kind: str, flags: u64, extra: str, words: str
+    /// Who does it: the highest try, and of two devices with the same try the higher id. `how` is how that try was given up.
+    doer: str, turn: u64, how: str
+    state: FollowState, answer: str, done_by: str, done_at: u64, seen: bool
+    /// The newest moment any device wrote about it, each by its own clock.
+    last: u64
+}
+
+pub fn FollowWork.effect(w: FollowWork) -> bool { w.flags & FOLLOW_EFFECT != 0 }
+pub fn FollowWork.private(w: FollowWork) -> bool { w.flags & FOLLOW_PRIVATE != 0 }
+pub fn FollowWork.open(w: FollowWork) -> bool { w.state is .Asked | .Doing | .Stopped | .Needs }
+
+fn follow_word(s: str, most: u64) -> bool {
+    if s.len() > most { return false }
+    for c in s.chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '/' || c == '_' || c == ':') { return false } }
+    true
+}
+
+/// Text of one line: what could hide or turn text goes, and the ends of its lines are kept as one sign.
+fn follow_clean(s: str, most: u64) -> str {
+    let rows: Vec<str> = []
+    let left = most
+    for l in s.replace("\r", "").split("\n") {
+        if left == 0 { break }
+        let c = guest_words(l.replace("\t", " "), left)
+        if c == "" { continue }
+        left = less(left, c.len() + 1)
+        rows.push(c)
+    }
+    std.text.join(rows, "\r")
+}
+
+/// A file as another device wrote it. It is text from elsewhere: every size is checked, and a line that isn't whole is none.
+pub fn follow_read(text: str) -> Vec<FollowSaid> {
+    let out: Vec<FollowSaid> = []
+    if text.len() > 2 * FOLLOW_ROOM { return out }
+    for line in text.split("\n") {
+        if out.len() >= FOLLOW_LINES { break }
+        if line.len() > 2400 { continue }
+        let f = line.split("\t")
+        // A file may come without the empty ends of its last line.
+        while f.len() >= 4 && f.len() < 7 { f.push("") }
+        if f.len() != 7 || !in_list("ask do gave done seen drop front carry took", f[0]) { continue }
+        if !follow_word(f[1], 48) || !follow_word(f[4], 16) || f[5].len() > 400 { continue }
+        let (n, at) = (std.num.parse_u64(f[2]) ?? std.u64.MAX, std.num.parse_u64(f[3]) ?? std.u64.MAX)
+        if n > 100_000_000_000_000 || at > 100_000_000_000_000 { continue }
+        out.push(FollowSaid { verb: f[0].clone(), id: f[1].clone(), n, at, a: f[4].clone(), b: follow_clean(f[5], 400), text: follow_clean(f[6].replace("\r", "\n"), FOLLOW_ANSWER) })
+    }
+    out
+}
+
+pub fn follow_text(all: Vec<FollowSaid>) -> str {
+    let rows = ["${s.verb}\t${s.id}\t${s.n}\t${s.at}\t${s.a}\t${s.b.replace("\t", " ").replace("\n", " ")}\t${s.text.replace("\t", " ").replace("\n", "\r")}" for s in all]
+    std.text.join(rows, "\n")
+}
+
+/// The device a piece of work was asked on is the first part of its name, so nobody else can ask in its name.
+fn follow_by(id: str) -> str { id[0..(id.find("-") ?? 0)].clone() }
+
+/// Whether (try, device) a comes after b.
+fn follow_after(an: u64, a: str, bn: u64, b: str) -> bool { an > bn || an == bn && a.cmp(b) is .Greater }
+
+/// Every piece of work that the files of these devices tell of. `files` holds, for each device that is in the circle, what
+/// it wrote. The same files give the same picture, in whatever order they are handed over.
+pub fn follows_picture(files: Vec<(str, Vec<FollowSaid>)>) -> Vec<FollowWork> {
+    let out: Vec<FollowWork> = []
+    for (dev, said) in files { for s in said {
+        if s.verb != "ask" || follow_by(s.id) != dev || dev == "" { continue }
+        let known = false
+        for w in out { if w.id == s.id { known = true } }
+        if known || out.len() >= 64 { continue }
+        out.push(FollowWork { id: s.id.clone(), by: dev.clone(), at: s.at, kind: s.a.clone(), flags: s.n, extra: s.b.clone(), words: s.text.clone(), doer: "", turn: 0, how: "", state: .Asked, answer: "", done_by: "", done_at: 0, seen: false, last: s.at })
+    } }
+    out.sort_by { a, b => if a.at != b.at { a.at.cmp(b.at) } else { a.id.cmp(b.id) } }
+    for w in mut out {
+        let dropped = false
+        // The best ending: a good one before any other, then the highest try.
+        let (end, end_n, end_by) = ("", 0u64, "")
+        for (dev, said) in files { for s in said {
+            if s.id != w.id || s.verb == "ask" { continue }
+            w.last = larger(w.last, s.at)
+            if s.verb == "do" && s.n > 0 && follow_after(s.n, dev, w.turn, w.doer) {
+                w.turn = s.n
+                w.doer = dev.clone()
+            }
+            if s.verb == "seen" { w.seen = true }
+            if s.verb == "drop" { dropped = true }
+            if s.verb == "done" {
+                let good = s.a == "ok"
+                if end == "" || good && end != "ok" || good == (end == "ok") && follow_after(s.n, dev, end_n, end_by) {
+                    end = s.a.clone()
+                    end_n = s.n
+                    end_by = dev.clone()
+                    w.answer = s.text.clone()
+                    w.done_at = s.at
+                }
+            }
+        } }
+        for (dev, said) in files { for s in said { if s.verb == "gave" && s.id == w.id && s.n == w.turn && dev == w.doer { w.how = if s.a == "before" { "before" } else { "mid" } } } }
+        w.done_by = end_by.clone()
+        w.state = if dropped { .Dropped } else if end == "ok" { .Done }
+            // An ending that isn't good counts only for the try that is the newest: one taken over since is at work again.
+            else if end != "" && end_n == w.turn && end_by == w.doer { if end == "needs" { .Needs } else { .Failed } }
+            else if w.how != "" { .Stopped } else if w.turn > 0 { .Doing } else { .Asked }
+        if w.state != .Done { w.answer = "" }
+    }
+    out
+}
+
+pub enum FollowMove {
+    Nothing
+    /// Look again after this many milliseconds.
+    Wait(u64)
+    /// Do it here, as the next try.
+    Take
+    /// It has to be put before the person: nobody can tell whether it happened, or nobody can go on alone.
+    Unsure
+}
+
+/// What one device does about one piece of work now. `can`: it could do this work itself, with its own rights. `linked`:
+/// it reaches the meeting place, so a device it doesn't hear is gone and not merely out of its own reach. `silent`: how long
+/// the device that does the work wasn't heard, by this device's own clock, 0 while it is here. `free_for`: how long this
+/// device has seen the work without anybody doing it. `rank`: its place among those that could take it, 0 the first.
+/// Work with an effect is never taken: that is the whole rule, and `follows_tests.blood` plays it against random orders.
+pub fn follow_move(w: FollowWork, me: str, can: bool, linked: bool, silent: u64, free_for: u64, rank: u64) -> FollowMove {
+    if !(w.state is .Asked | .Doing | .Stopped) { return if w.state == .Needs { .Unsure } else { .Nothing } }
+    let mine = w.doer == me || w.turn == 0 && w.by == me
+    if w.effect() {
+        if w.state == .Stopped { return .Unsure }
+        if mine { return .Nothing }
+        if silent >= FOLLOW_UNSURE { return .Unsure }
+        return if silent > 0 { .Wait(FOLLOW_UNSURE - silent) } else { .Nothing }
+    }
+    if mine && w.state != .Stopped { return .Nothing }
+    let free = w.state == .Stopped || linked && silent >= FOLLOW_GONE
+    let able = can && w.flags & (FOLLOW_PRIVATE | FOLLOW_CUT) == 0 && w.turn < FOLLOW_TRIES
+    if !free { return if silent > 0 && linked { .Wait(FOLLOW_GONE - silent) } else { .Nothing } }
+    if !able { return if w.state == .Stopped || silent >= FOLLOW_UNSURE { .Unsure } else { .Wait(FOLLOW_UNSURE - silent) } }
+    let wait = rank * FOLLOW_TURN
+    if free_for >= wait { .Take } else { .Wait(wait - free_for) }
+}
+
+/// What a device keeps of its own file at the moment `t` of its clock, given the picture. Finished work goes by itself.
+pub fn follow_keep(own: Vec<FollowSaid>, me: str, works: Vec<FollowWork>, t: u64) -> Vec<FollowSaid> {
+    let out: Vec<FollowSaid> = []
+    for s in own {
+        if s.verb is "front" | "carry" | "took" {
+            if s.at + 86_400_000 > t { out.push(s.clone()) }
+            continue
+        }
+        let found: Option<FollowWork> = .None
+        for w in works { if w.id == s.id { found = .Some(w.clone()) } }
+        let .Some(w) = found else {
+            // Lines about work whose asker isn't heard yet wait an hour for it, and those about work it has let go of go with it.
+            if s.at + FOLLOW_SEEN_KEEP > t { out.push(s.clone()) }
+            continue
+        }
+        // What another device asked lives as long as that device keeps it: nothing is forgotten by a clock that isn't its own.
+        if w.by != me {
+            out.push(s.clone())
+            continue
+        }
+        // Counted from the last thing this device itself wrote about it, by its own clock.
+        let last: u64 = 0
+        for x in own { if x.id == w.id { last = larger(last, x.at) } }
+        let keep = if w.state is .Dropped | .Failed || w.seen { FOLLOW_SEEN_KEEP } else if w.state == .Done { FOLLOW_DONE_KEEP } else { FOLLOW_OPEN_KEEP }
+        if last + keep > t { out.push(s.clone()) }
+    }
+    // Room runs out: the oldest lines go first, whatever they say.
+    while out.len() > 1 && follow_text(out).len() > FOLLOW_ROOM { out.drop_front(1) }
+    out
+}
+
+/// What a device writes after a start: work it was doing when it stopped, and isn't doing now (`running`), is given up
+/// in the open, so that nobody waits for it.
+pub fn follow_woke(works: Vec<FollowWork>, me: str, running: Vec<str>, t: u64) -> Vec<FollowSaid> {
+    let out: Vec<FollowSaid> = []
+    for w in works { if w.doer == me && w.state == .Doing && !running.contains(w.id) { out.push(FollowSaid { verb: "gave", id: w.id.clone(), n: w.turn, at: t, a: "mid", b: "", text: "" }) } }
+    out
+}
+
+/// What a device writes when it is about to rest: work that can safely be done again is let go of before it goes.
+pub fn follow_hand_on(works: Vec<FollowWork>, me: str, t: u64) -> Vec<FollowSaid> {
+    let out: Vec<FollowSaid> = []
+    for w in works {
+        if w.doer != me || w.state != .Doing || w.effect() || w.flags & (FOLLOW_PRIVATE | FOLLOW_CUT) != 0 || w.kind != "answer" { continue }
+        out.push(FollowSaid { verb: "gave", id: w.id.clone(), n: w.turn, at: t, a: "before", b: "", text: "" })
+    }
+    out
+}
+
+// The desk
+
+/// Work taken over here: the number its question to a model carries, and which try it is.
+pub struct FollowRun { n: u64, id: str, turn: u64 }
+
+pub struct Follows {
+    /// The ledger and the circle as the picture was made from them.
+    count: u64, mark: u64, made: bool
+    /// Whether this device has said what it stopped doing when it last started.
+    woke: bool
+    works: Vec<FollowWork>
+    /// What each other device had in front, and what was sent on its way, follows_carry.blood.
+    fronts: Vec<(str, FollowSaid)>, carries: Vec<(str, FollowSaid)>, tooks: Vec<(str, FollowSaid)>
+    /// The work that the thing being made here belongs to, or "".
+    mine: str
+    runs: Vec<FollowRun>
+    /// When this device first saw a piece of work with nobody doing it, by its own clock.
+    free: Vec<(str, u64)>
+    /// The body said that it is about to rest, and whether this device was in the hand at the last look.
+    away: bool, used: bool
+    /// What was last written as in front, and what was sent on its way from here and has not arrived.
+    front: str, front_at: u64, sent: u64
+    /// When this device first saw what another had in front: the device, the moment its line names, and this device's tick.
+    met: Vec<(str, u64, u64)>
+    /// The pane that was open at the last look, the hand-over that was acted on here, and the one that was offered here.
+    pane: str, acted: u64, offered: u64
+    /// When to look again, 0 for never: nothing is looked at while nothing runs.
+    due: u64
+    /// The answer that the device's own notice tells of while nobody holds any device.
+    notice: str
+}
+
+pub fn Follows.new() -> Follows {
+    Follows { count: std.u64.MAX, mark: 0, made: false, woke: false, works: [], fronts: [], carries: [], tooks: [], mine: "", runs: [], free: [], away: false, used: true, front: "", front_at: 0, sent: 0, met: [], pane: "", acted: 0, offered: 0, due: 0, notice: "" }
+}
+
+/// Only in a circle with somebody else in it. A device alone writes nothing.
+pub fn Desk.follows_on(d: Desk) -> bool { d.link.in_circle() && d.link.id() != "" && d.link.mates.len() > 0 && !d.link.narrow }
+
+fn Desk.follows_path(d: Desk) -> str { "$FOLLOWS_FILE${d.link.id()}" }
+
+fn Desk.follows_own(d: Desk) -> Vec<FollowSaid> {
+    if file_at(d.store.files, d.follows_path()) is .Some(f) { follow_read(f.text) } else { [] }
+}
+
+/// Whether a device is in this circle now. One that was put out, or that never was in, tells nothing here.
+fn Desk.follows_member(d: Desk, dev: str) -> bool {
+    if dev == d.link.id() { return true }
+    for m in d.link.mates {
+        if link_id(m.dev) != dev { continue }
+        return d.link.keys.way != 2 || d.link.keys.list.of(m.dev) is .Some(_)
+    }
+    false
+}
+
+/// One number for who is in the circle and who is here, so that the picture is made again when that changes.
+fn Desk.follows_mark(d: Desk) -> u64 {
+    let sum: u64 = d.link.mates.len()
+    for m in d.link.mates { sum = link_mix(sum, link_mix(m.dev, if m.here { 1 } else { 0 })) }
+    sum
+}
+
+/// Reads the files again when the ledger or the circle changed.
+fn Desk.follows_look(mut d: Desk) {
+    let (count, mark) = (d.store.count(), d.follows_mark())
+    if d.follows.made && d.follows.count == count && d.follows.mark == mark { return }
+    d.follows.count = count
+    d.follows.mark = mark
+    let files: Vec<(str, Vec<FollowSaid>)> = []
+    let (fronts, carries, tooks): (Vec<(str, FollowSaid)>, Vec<(str, FollowSaid)>, Vec<(str, FollowSaid)>) = ([], [], [])
+    for f in d.store.files {
+        if !f.path.starts_with(FOLLOWS_FILE) || files.len() >= 33 { continue }
+        let dev = f.path[FOLLOWS_FILE.len()..f.path.len()].clone()
+        if !follow_word(dev, 16) || !d.follows_member(dev) { continue }
+        let said = follow_read(f.text)
+        for s in said {
+            if s.verb == "front" { fronts.push((dev.clone(), s.clone())) }
+            if s.verb == "carry" { carries.push((dev.clone(), s.clone())) }
+            if s.verb == "took" { tooks.push((dev.clone(), s.clone())) }
+        }
+        files.push((move dev, move said))
+    }
+    d.follows.works = follows_picture(files)
+    let met: Vec<(str, u64, u64)> = []
+    for (dev, s) in fronts {
+        let seen = d.now
+        for (k, at, was) in d.follows.met { if k == dev && at == s.at { seen = was } }
+        met.push((dev.clone(), s.at, seen))
+    }
+    d.follows.met = move met
+    d.follows.fronts = move fronts
+    d.follows.carries = move carries
+    d.follows.tooks = move tooks
+    d.follows.made = true
+    d.follows.due = d.now
+    d.stale = true
+    if !std.mem.replace(mut d.follows.woke, true) { d.follows_woke() }
+}
+
+/// Writes this device's file, without what is over.
+fn Desk.follows_write(mut d: Desk, move all: Vec<FollowSaid>) {
+    if !d.follows_on() { return }
+    let t = d.time()
+    let text = follow_text(follow_keep(all, d.link.id(), d.follows.works, t))
+    let path = d.follows_path()
+    if file_at(d.store.files, path) is .Some(f) { if f.text == text { return } } else if text == "" { return }
+    if text == "" { d.store.record(t, "heme", .Remove, path, .None, "") } else { d.store.write(t, "heme", path, text) }
+    d.follows_look()
+}
+
+fn Desk.follows_say(mut d: Desk, verb: str, id: str, n: u64, a: str, text: str) {
+    let all = d.follows_own()
+    all.push(FollowSaid { verb: verb.clone(), id: id.clone(), n, at: d.time(), a: a.clone(), b: "", text: text.clone() })
+    d.follows_write(move all)
+}
+
+fn Desk.follows_work(d: Desk, id: str) -> Option<FollowWork> {
+    for w in d.follows.works { if w.id == id { return .Some(w.clone()) } }
+    .None
+}
+
+/// Whether somebody holds this device now.
+pub fn Desk.follows_in_hand(d: Desk) -> bool { d.now < d.used_at + FOLLOW_HAND }
+
+/// Whether somebody holds another device of the circle now, as its hello says.
+fn Desk.follows_held_elsewhere(d: Desk) -> bool {
+    for m in d.link.mates { if m.here && m.state & LINK_USED != 0 { return true } }
+    false
+}
+
+/// Whether a wish is about something that is the person's alone: such words stay on the device they were said on.
+fn Desk.follows_private(d: Desk, words: str) -> bool {
+    let front = d.day_front()
+    if front.starts_with("private/") || d.letters_of(front) { return true }
+    if d.has_widget(front) && day_private(d.source_of(front)) { return true }
+    let asked = day_key(words)
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || !told_never(f.text) { continue }
+        for x in day_key(d.shown_name(f.path[8..f.path.len()].clone())) { if asked.contains(x) { return true } }
+    }
+    lower(words).contains("private/")
+}
+
+/// A piece of work begins on this device. Answers its name, or "" where nothing follows.
+pub fn Desk.follows_begin(mut d: Desk, kind: str, effect: bool, extra: str, words: str) -> str {
+    if !d.follows_on() || d.remote { return "" }
+    d.follows_look()
+    let t = d.time()
+    let private = d.follows_private(words)
+    let said = follow_clean(words, FOLLOW_WORDS)
+    let flags = (if effect { FOLLOW_EFFECT } else { 0 }) | (if private { FOLLOW_PRIVATE } else { 0 }) | (if said.len() < words.trim().len() || said.contains("\r") { FOLLOW_CUT } else { 0 })
+    let all = d.follows_own()
+    let n = t
+    let taken = true
+    while taken {
+        taken = false
+        for s in all { if s.id == "${d.link.id()}-$n" { taken = true } }
+        if taken { n += 1 }
+    }
+    let id = "${d.link.id()}-$n"
+    all.push(FollowSaid { verb: "ask", id: id.clone(), n: flags, at: t, a: kind.clone(), b: if private { "" } else { extra.clone() }, text: if private { "" } else { said.replace("\r", " ") } })
+    // That it is being done is written before anything is done: a device that stops later is known to have begun.
+    all.push(FollowSaid { verb: "do", id: id.clone(), n: 1, at: t, a: "", b: "", text: "" })
+    d.follows_write(move all)
+    d.log_note(.Info, "follows", "work began", [("kind", log_word(kind)), ("effect", log_num(if effect { 1 } else { 0 })), ("private", log_num(if private { 1 } else { 0 }))])
+    id
+}
+
+/// It ended here: `how` is ok, no or needs. A person who is looking has seen the answer with it.
+pub fn Desk.follows_end(mut d: Desk, id: str, how: str, answer: str) {
+    if id == "" || !d.follows_on() { return }
+    let .Some(w) = d.follows_work(id) else { return }
+    if !w.open() { return }
+    let turn = if w.doer == d.link.id() { w.turn } else { 1 }
+    for r in d.follows.runs { if r.id == id { turn = r.turn } }
+    let all = d.follows_own()
+    let t = d.time()
+    all.push(FollowSaid { verb: "done", id: id.clone(), n: turn, at: t, a: how.clone(), b: "", text: if w.private() { "" } else { follow_clean(answer, FOLLOW_ANSWER) } })
+    if how == "ok" && d.follows_in_hand() && w.by == d.link.id() && d.follows.mine == id { all.push(FollowSaid { verb: "seen", id: id.clone(), n: 0, at: t, a: "", b: "", text: "" }) }
+    d.follows.runs.retain { r => r.id != id }
+    d.follows_write(move all)
+    d.log_note(.Info, "follows", "work ended", [("how", log_word(how))])
+}
+
+// A question to an AI, which is safe to ask again
+
+/// A sentence went to a model to be understood (understand.blood).
+pub fn Desk.follows_asked(mut d: Desk, words: str) {
+    d.follows_let_go()
+    d.follows.mine = d.follows_begin("answer", false, "", words)
+}
+
+/// The model answered it in words.
+pub fn Desk.follows_said(mut d: Desk, text: str) {
+    let id = std.mem.replace(mut d.follows.mine, "")
+    if id == "" { return }
+    // `mine` is still set inside, so that a person who looks has seen it.
+    d.follows.mine = id.clone()
+    d.follows_end(id, "ok", text)
+    d.follows.mine = ""
+}
+
+/// What was being made here is over without words to pass on: it became a thing on this device, or it was stopped.
+fn Desk.follows_let_go(mut d: Desk) {
+    let id = std.mem.replace(mut d.follows.mine, "")
+    if id != "" { d.follows_end(id, "no", "") }
+}
+
+// A deed at a computer, which has an effect
+
+/// Deeds that only look, and those that have their own way of saying how they went.
+fn follow_deed_counts(name: str) -> bool { !(name is "needs" | "agents_look" | "agent_stop") && name != SHELF_DEED && name != WEB_DEED && name != HOME_DEED && name != AGENTS_DEED }
+
+/// A deed on one line that can be seen: its computer and its name, then what it needs, with "|" between them.
+fn follow_deed_text(deed: Deed) -> str {
+    let out = "${deed.to} ${deed.name}"
+    for (k, v) in deed.args { out.push("|${follow_bar(k)}|${follow_bar(v)}") }
+    out
+}
+
+fn follow_bar(s: str) -> str { s.replace("%", "%25").replace("|", "%7C") }
+fn follow_unbar(s: str) -> str { s.replace("%7C", "|").replace("%25", "%") }
+
+/// A deed for another computer leaves this device.
+pub fn Desk.follows_deed(mut d: Desk, deed: Deed, foreign: bool) {
+    if foreign || !follow_deed_counts(deed.name) || !d.follows_on() { return }
+    if d.far.hands.host_at(deed.to) is .Some(i) {
+        if hands_find_offer(d.far.hands.hosts[i].offers, deed.name) is .Some(k) { if d.far.hands.hosts[i].offers[k].risk == .Look { return } }
+    }
+    // What an agent is told and allowed, and anything secret, is between this device and that computer: of such a deed
+    // only that it was asked travels, as the record of it is written, and no other device can ask for it again.
+    let whole = follow_deed_text(deed)
+    // Nor one that wouldn't arrive letter for letter.
+    let closed = deed.name.starts_with("agent_") || deed.name == "start_thread" || guest_words(whole, 380) != whole
+    for (k, _) in deed.args { if hands_is_secret(k) { closed = true } }
+    let extra = if closed { "${deed.to} ${deed.name}|" } else { move whole }
+    let _ = d.follows_begin("deed", true, extra, hands_record(deed.name, deed.args))
+}
+
+/// Its result came.
+pub fn Desk.follows_deed_done(mut d: Desk, to: str, name: str, ok: bool, text: str) {
+    if !d.follows_on() { return }
+    let head = "$to $name"
+    let found = ""
+    for w in d.follows.works { if w.kind == "deed" && w.by == d.link.id() && w.open() && (w.extra == head || w.extra.starts_with("$head|")) { found = w.id.clone() } }
+    if found == "" { return }
+    d.follows.mine = found.clone()
+    d.follows_end(found, if ok { "ok" } else { "no" }, text)
+    d.follows.mine = ""
+}
+
+// Everything that happens by itself
+
+/// After a start: what this device was doing when it stopped is not being done any more, and that is said, not hidden.
+fn Desk.follows_woke(mut d: Desk) {
+    let running: Vec<str> = [d.follows.mine.clone()]
+    for r in d.follows.runs { running.push(r.id.clone()) }
+    // A deed that still waits for its computer is at work.
+    for w in d.follows.works { if w.kind == "deed" && d.far.hands.waits() { running.push(w.id.clone()) } }
+    let gave = follow_woke(d.follows.works, d.link.id(), running, d.time())
+    if gave.len() == 0 { return }
+    let all = d.follows_own()
+    for g in gave { all.push(g.clone()) }
+    d.follows_write(move all)
+}
+
+/// Whether this device could do such work itself, by its own rights and powers.
+fn Desk.follows_can(d: Desk, w: FollowWork) -> bool {
+    if d.follows.away || d.follows_low() { return false }
+    // Only with a model of its own: one that borrows would ask the very device that may be gone.
+    w.kind == "answer" && d.powers & 1 != 0 && d.brain() is .Some(_) && d.glass.questions.len() < 4
+}
+
+/// Nearly empty and not charging: such a device hands on what it can.
+fn Desk.follows_low(d: Desk) -> bool { d.battery != 0 && d.battery & CHARGING == 0 && d.battery & 127 <= 10 }
+
+/// How long a device wasn't heard, by this one's clock: 0 while it is here.
+fn Desk.follows_silent(d: Desk, dev: str) -> u64 {
+    if dev == d.link.id() { return 0 }
+    for m in d.link.mates { if link_id(m.dev) == dev { return if m.here { 0 } else { larger(less(d.now, m.heard), 1) } } }
+    std.u64.MAX / 2
+}
+
+/// The place of this device among those that could take a piece of work. The order is the same for every device that
+/// sees the same ones, and another for each piece of work, so that not one device takes everything.
+fn Desk.follows_rank(d: Desk, w: FollowWork) -> u64 {
+    let mine = w_hash("${w.id} ${d.link.id()}")
+    let rank: u64 = 0
+    for m in d.link.mates { if m.here && m.powers & 1 != 0 && link_id(m.dev) != w.doer && w_hash("${w.id} ${link_id(m.dev)}") < mine { rank += 1 } }
+    rank
+}
+
+/// Takes a piece of work over: writes that it does, and asks its own model. Only words come of it, never a deed.
+fn Desk.follows_take(mut d: Desk, w: FollowWork) {
+    let n = d.next_id_of()
+    if !d.think(Asker { kind: .Follow, id: n, peer: "" }, d.told(w.words, "").text) { return }
+    d.follows.runs.push(FollowRun { n, id: w.id.clone(), turn: w.turn + 1 })
+    d.follows_say("do", w.id, w.turn + 1, "", "")
+    d.log_note(.Info, "follows", "took work over", [("try", log_num(w.turn + 1))])
+}
+
+/// A model answered work that was taken over. Its reply is text from elsewhere about a wish from elsewhere: words are
+/// passed on, and anything that would make or do something waits for the person.
+pub fn Desk.follows_reply(mut d: Desk, n: u64, reply: str) {
+    let run: Option<FollowRun> = .None
+    for r in d.follows.runs { if r.n == n { run = .Some(FollowRun { n: r.n, id: r.id.clone(), turn: r.turn }) } }
+    let .Some(r) = run else { return }
+    if reply.trim() == "" {
+        d.follows.runs.retain { x => x.n != n }
+        d.follows_say("gave", r.id, r.turn, "before", "")
+        return
+    }
+    if read_meant(reply) is .Say { text } { d.follows_end(r.id, "ok", text) } else { d.follows_end(r.id, "needs", "") }
+}
+
+/// The body is out of sight (1), about to rest (2), or back (0): `heme_leaving`.
+pub fn Desk.follows_leaving(mut d: Desk, how: u32) {
+    d.follows.away = how >= 2
+    d.follows.due = d.now
+    if how != 0 { d.follows_front_now() }
+}
+
+/// Hands on what this device does and another could do as well, when it rests or its battery ends.
+fn Desk.follows_hand_on(mut d: Desk) {
+    if !(d.follows.away || d.follows_low()) { return }
+    let other = false
+    for m in d.link.mates { if m.here && m.powers & 1 != 0 { other = true } }
+    if !other { return }
+    let gave = follow_hand_on(d.follows.works, d.link.id(), d.time())
+    if gave.len() == 0 { return }
+    let all = d.follows_own()
+    for g in gave { all.push(g.clone()) }
+    d.follows_write(move all)
+}
+
+pub fn Desk.follows_tick(mut d: Desk) {
+    if !d.follows_on() { return }
+    let used = d.follows_in_hand()
+    // The moment a device is put down is when it says what was in front, once.
+    let pane = d.carry_pane()
+    if d.follows.used && !used || pane != d.follows.pane { d.follows_front_now() }
+    d.follows.pane = move pane
+    let came = used && !d.follows.used
+    d.follows.used = used
+    d.follows_look()
+    if d.follows.mine != "" && d.glass.making is .None && !d.errand_works() { d.follows_let_go() }
+    if !(came || d.follows.due != 0 && d.now >= d.follows.due) { return }
+    d.follows.due = 0
+    if came { d.follows_write(d.follows_own()) }
+    d.follows_hand_on()
+    d.follows_carry_tick()
+    let me = d.link.id()
+    let next: u64 = 0
+    let kept: Vec<(str, u64)> = []
+    for w in d.follows.works.clone() {
+        if !w.open() { continue }
+        let doer = if w.turn == 0 { w.by.clone() } else { w.doer.clone() }
+        let silent = d.follows_silent(doer)
+        let since = d.now
+        if w.state == .Stopped || silent > 0 { for f in d.follows.free { if f.0 == w.id { since = f.1 } } }
+        if w.state == .Stopped || silent > 0 { kept.push((w.id.clone(), since)) }
+        match follow_move(w, me, d.follows_can(w), d.link.up, silent, less(d.now, since), d.follows_rank(w)) {
+            .Take => d.follows_take(w)
+            .Wait(ms) => { next = if next == 0 { d.now + ms } else { smaller(next, d.now + ms) } }
+            _ => {}
+        }
+    }
+    d.follows.free = move kept
+    if d.follows.due == 0 { d.follows.due = next }
+    d.follows_present()
+}
+
+pub fn Desk.follows_rest(d: Desk, mut least: u64) {
+    if d.follows.due != 0 { least = std.num.min(least, larger(less(d.follows.due, d.now), 1)) }
+}
+
+// What the person sees
+
+fn Desk.follows_dev_name(d: Desk, dev: str) -> str { if dev == d.link.id() { d.word("follow.this") } else { d.peer_name_or(dev) } }
+
+fn Desk.peer_name_or(d: Desk, id: str) -> str {
+    for p in d.link.peers() { if p.id == id { return p.name.clone() } }
+    d.word("follow.a.device")
+}
+
+/// The moment a device was last heard, by the clock on this wall.
+fn Desk.follows_heard(d: Desk, dev: str, w: FollowWork) -> str {
+    for m in d.link.mates { if link_id(m.dev) == dev && m.heard > 0 { return d.past_when(less(d.time(), less(d.now, m.heard))) } }
+    d.past_when(w.last)
+}
+
+/// The first line of a piece of work: where and when it was asked, and its words, or that they are private.
+fn Desk.follows_head(d: Desk, w: FollowWork) -> str {
+    let when = d.past_when(w.at)
+    if w.private() { return if w.by == d.link.id() { d.word_with("follow.head.private.here", "when", when) } else { d.word("follow.head.private").replace("{name}", d.follows_dev_name(w.by)).replace("{when}", when) } }
+    let what = clipped(w.words, 120)
+    if w.by == d.link.id() { return d.word("follow.head.here").replace("{when}", when).replace("{what}", what) }
+    d.word("follow.head").replace("{name}", d.follows_dev_name(w.by)).replace("{when}", when).replace("{what}", what)
+}
+
+/// How it stands, in one plain sentence, and how it is marked.
+fn Desk.follows_stands(d: Desk, w: FollowWork) -> (str, ErrandMark) {
+    let doer = if w.turn == 0 { w.by.clone() } else { w.doer.clone() }
+    let name = d.follows_dev_name(doer)
+    match w.state {
+        .Done => (d.word("follow.ready"), .Done)
+        .Needs => (d.word("follow.needs"), .Waits)
+        .Stopped => (d.word_with(if w.how == "before" || !w.effect() { "follow.stopped" } else { "follow.unsure" }, "name", name), if w.effect() && w.how != "before" { .Failed } else { .Waits })
+        _ => {
+            if doer == d.link.id() { return (d.word("follow.doing.here"), .Now) }
+            if d.follows_silent(doer) == 0 { return (d.word_with("follow.doing", "name", name), .Now) }
+            (d.word(if w.effect() { "follow.silent.effect" } else { "follow.silent" }).replace("{name}", name).replace("{when}", d.follows_heard(doer, w)), .Waits)
+        }
+    }
+}
+
+/// The work that is shown above the prompt on this device: what runs elsewhere, what stopped, and an answer that waits to
+/// be read. What is being made here has its own rows already.
+fn Desk.follows_shown(d: Desk) -> Vec<FollowWork> {
+    let out: Vec<FollowWork> = []
+    if !d.follows_on() { return out }
+    for w in d.follows.works {
+        if w.id == d.follows.mine { continue }
+        let waits = w.state == .Done && !w.seen && !w.private()
+        // Its own deed that still runs here is said by the hands already.
+        if w.open() && w.doer == d.link.id() && w.by == d.link.id() && w.state == .Doing { continue }
+        if w.open() || waits { out.push(w.clone()) }
+    }
+    // What waits for the person first, then an answer, then what runs, and of each the newest.
+    let order = [(d.follows_weight(w), w.at, w.id.clone()) for w in out]
+    order.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { b.1.cmp(a.1) } else { a.2.cmp(b.2) } }
+    let sorted: Vec<FollowWork> = []
+    for o in order { for w in out { if w.id == o.2 { sorted.push(w.clone()) } } }
+    sorted
+}
+
+fn Desk.follows_weight(d: Desk, w: FollowWork) -> u64 {
+    if w.state is .Stopped | .Needs { return 0 }
+    if w.state == .Done { return 1 }
+    let silent = d.follows_silent(if w.turn == 0 { w.by.clone() } else { w.doer.clone() })
+    if silent >= FOLLOW_UNSURE { 0 } else if silent > 0 { 2 } else { 3 }
+}
+
+/// The same rows that work on this device has (atwork.blood), for work that is somewhere else.
+pub fn Desk.follows_errand(d: Desk) -> Option<Errand> {
+    let all = d.follows_shown()
+    if all.len() == 0 { return .None }
+    let w = all[0]
+    let (text, mark) = d.follows_stands(w)
+    let steps: Vec<ErrandStep> = [ErrandStep { text, mark, more: [] }]
+    if all.len() > 1 { steps.push(ErrandStep { text: d.word_with("follow.more", "n", "${all.len() - 1}"), mark: .Waits, more: [] }) }
+    .Some(Errand { kind: .Make, goal: w.words.clone(), who: "", steps: move steps, began: d.now, ended: 0, open: false, made: "", away: d.follows_head(w) })
+}
+
+/// Whether doing it on this device is something to offer.
+fn Desk.follows_here_fits(d: Desk, w: FollowWork) -> bool {
+    if w.private() || w.flags & FOLLOW_CUT != 0 || w.words == "" { return false }
+    if w.kind == "deed" { return d.follows_deed_of(w) is .Some(_) && (w.state == .Stopped || d.follows_silent(w.doer) >= FOLLOW_UNSURE) }
+    w.state is .Stopped | .Needs || d.follows_silent(if w.turn == 0 { w.by.clone() } else { w.doer.clone() }) > 0
+}
+
+/// What can be pressed for the work that is shown.
+pub fn Desk.follows_presses(d: Desk) -> Vec<NextUp> {
+    let out: Vec<NextUp> = []
+    let all = d.follows_shown()
+    if all.len() == 0 { return out }
+    let w = all[0]
+    if w.state == .Done { out.push(NextUp { say: d.label("show it"), line: "follow show #${w.id}", does: .Line }) }
+    else if d.follows_here_fits(w) { out.push(NextUp { say: d.label("do it here"), line: "follow here #${w.id}", does: .Line }) }
+    out.push(NextUp { say: d.label("forget it"), line: "follow drop #${w.id}", does: .Line })
+    if all.len() > 1 { out.push(NextUp { say: d.label("all of it"), line: "follow all", does: .Line }) }
+    out
+}
+
+/// Whether the screen is quiet enough for an answer to appear by itself: nothing is being typed, read or asked.
+fn Desk.follows_quiet(d: Desk) -> bool {
+    d.over == .None && d.space == 0 && d.glass.line == "" && d.glass.answer.len() == 0 && d.glass.draft is .None && d.glass.errand is .None && d.card is .None && !d.asks_person() && !d.far.call.on && d.ring.due.len() == 0
+}
+
+/// Shows the answer of a piece of work, and writes that it was seen, so that no other device shows it again.
+fn Desk.follows_show(mut d: Desk, w: FollowWork) {
+    let out: Vec<Line> = [Line { text: d.follows_head(w), tone: 1 }]
+    for l in w.answer.split("\r") { out.push(Line { text: l.clone(), tone: 0 }) }
+    d.glass.answer = move out
+    d.glass.next_up = NextSteps.new()
+    d.stale = true
+    if !w.seen { d.follows_say("seen", w.id, 0, "", "") }
+    d.log_note(.Info, "follows", "showed an answer", [("here", log_num(if w.by == d.link.id() { 1 } else { 0 }))])
+}
+
+/// An answer that nobody has seen is told once, by the device in the hand. The others stay quiet.
+fn Desk.follows_present(mut d: Desk) {
+    let notice = ""
+    for w in d.follows.works.clone() {
+        if w.state != .Done || w.seen || w.private() { continue }
+        if d.follows_in_hand() {
+            // What was asked and answered on this very device stands on it already.
+            if w.by == d.link.id() && w.done_by == d.link.id() && d.glass.answer.len() > 0 { d.follows_say("seen", w.id, 0, "", "") }
+            else if d.follows_quiet() { d.follows_show(w) }
+            return
+        }
+        // Nobody holds any device: the one it was asked on may say so outside of Heme, quietly.
+        if w.by == d.link.id() && !d.follows_held_elsewhere() && notice == "" { notice = w.id.clone() }
+    }
+    if notice != d.follows.notice {
+        d.follows.notice = move notice
+        d.ring.news = true
+    }
+}
+
+/// For the body, after what rings: one quiet line for an answer that is ready while no device is in a hand.
+pub fn Desk.follows_rings(d: Desk) -> str {
+    let .Some(w) = d.follows_work(d.follows.notice) else { return "" }
+    "letter-work${w.id}\t${w.done_at}\t0\t${d.word_with("follow.notice", "what", clipped(w.words, 80)).replace("\t", " ")}\n"
+}
+
+/// A press outside of Heme on that line.
+pub fn Desk.follows_rang(mut d: Desk, said: str, key: str) -> bool {
+    if !key.starts_with("letter-work") { return false }
+    if said == "done" { if d.follows_work(key[11..key.len()]) is .Some(w) { if !w.seen { d.follows_say("seen", w.id, 0, "", "") } } }
+    true
+}
+
+/// "What are you doing for me": every piece of work in a line, the newest first.
+fn Desk.follows_list(mut d: Desk) {
+    d.follows_look()
+    let out: Vec<Line> = [Line { text: d.word("follow.list"), tone: 1 }]
+    let buttons: Vec<NextUp> = []
+    let n = d.follows.works.len()
+    for k in 0..n {
+        let w = d.follows.works[n - 1 - k]
+        if !(w.open() || w.state == .Done) || out.len() >= 13 { continue }
+        let (text, _) = d.follows_stands(w)
+        out.push(Line { text: "• ${d.follows_head(w)}", tone: 0 })
+        out.push(Line { text: "  ${if w.state == .Done && w.seen { d.word("follow.read") } else { text }}", tone: 1 })
+        if w.state == .Done && !w.private() && buttons.len() < 3 { buttons.push(NextUp { say: clipped(w.words, 18), line: "follow show #${w.id}", does: .Line }) }
+    }
+    if out.len() == 1 { out = [Line { text: d.word("follow.none"), tone: 0 }] }
+    d.glass.answer = move out
+    if buttons.len() > 0 { d.offer(move buttons, "") }
+}
+
+/// The deed a piece of work stands for, when this device could ask the same computer for it with its own rights.
+fn Desk.follows_deed_of(d: Desk, w: FollowWork) -> Option<Deed> {
+    let f = w.extra.split("|")
+    let head = f[0].split(" ")
+    if head.len() != 2 || f.len() % 2 != 1 { return .None }
+    if d.far.hands.host_at(head[0]) is .None && head[0] != d.far_id() { return .None }
+    let args: Vec<(str, str)> = []
+    for k in 0..f.len() / 2 { args.push((follow_unbar(f[1 + 2 * k]), follow_unbar(f[2 + 2 * k]))) }
+    .Some(Deed { to: head[0].clone(), name: head[1].clone(), args: move args })
+}
+
+/// "Do it here", pressed by the person at this device. Work that can be done again goes on as their own sentence; a deed
+/// is shown first as the computer will understand it, and only a finger or a key of this device says yes.
+fn Desk.follows_here(mut d: Desk, w: FollowWork) {
+    if !d.follows_here_fits(w) {
+        d.glass.answer = [Line { text: d.word("follow.here.no"), tone: 5 }]
+        return
+    }
+    // The work that was is over: what happens now is asked here, under a name of its own.
+    d.follows_say("drop", w.id, 0, "", "")
+    if w.kind == "deed" {
+        if d.follows_deed_of(w) is .Some(deed) {
+            d.glass.answer = [Line { text: d.word("follow.twice"), tone: 2 }]
+            d.far_deed(deed, true)
+        }
+        return
+    }
+    d.submit(w.words)
+}
+
+/// The lines of its own buttons, and what people ask about work. False for any other sentence.
+pub fn Desk.follows_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 200 { return false }
+    let t = line.trim()
+    if t.starts_with("follow ") && d.follows_on() {
+        d.follows_look()
+        if t == "follow all" {
+            d.follows_list()
+            return true
+        }
+        let cut = t.find("#") ?? t.len()
+        let id = if cut < t.len() { t[cut + 1..t.len()].clone() } else { "" }
+        let .Some(w) = d.follows_work(id) else { return false }
+        if t.starts_with("follow show #") && w.state == .Done && !w.private() { d.follows_show(w) }
+        else if t.starts_with("follow here #") && w.open() { d.follows_here(w) }
+        else if t.starts_with("follow drop #") {
+            d.follows_say("drop", w.id, 0, "", "")
+            if d.follows.mine == w.id { d.follows.mine = "" }
+            d.follows.runs.retain { r => r.id != w.id }
+            d.glass.answer = [Line { text: d.word("follow.dropped"), tone: 0 }]
+        }
+        else { return false }
+        return true
+    }
+    if d.dictating() { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    if said_is(w, "follow.what") && d.follows_on() {
+        d.follows_list()
+        return true
+    }
+    // The same as its buttons, said or typed, about the work that is shown: a watch has no room for buttons.
+    if d.follows_on() && (said_is(w, "follow.show") || said_is(w, "follow.do.here") || said_is(w, "follow.drop")) {
+        d.follows_look()
+        let shown = d.follows_shown()
+        if shown.len() == 0 { return false }
+        if said_is(w, "follow.show") && shown[0].state == .Done { d.follows_show(shown[0]) }
+        else if said_is(w, "follow.do.here") && shown[0].open() { d.follows_here(shown[0]) }
+        else if said_is(w, "follow.drop") { return d.follows_hears("follow drop #${shown[0].id}") }
+        else { return false }
+        return true
+    }
+    d.carry_hears(line, w)
+}
