@@ -208,7 +208,7 @@ fn paper_row_of(starts: Vec<u64>, col: u64) -> u64 {
 fn paper_side(s: str) -> Side { if base_direction(s) == .Rtl { .Rtl } else { .Ltr } }
 
 /// Rows a line takes on the screen. Under the title there is a row of air.
-fn Paper.rows_of(p: Paper, k: u64, w: u64) -> u64 { paper_rows(p.lines[k], w).len() + (if k == 0 { 1 } else { 0 }) }
+fn Paper.rows_of(p: Paper, k: u64, w: u64) -> u64 { paper_rows(p.lines[k], w).len() + (if k == 0 { 1 } else { 0 }) + paper_photo_rows(p.lines[k], w) }
 
 /// Moves what is seen by `by` rows.
 fn Paper.scroll(mut p: Paper, by: i64, w: u64) {
@@ -358,6 +358,7 @@ fn Desk.paper_buttons(d: Desk) -> Vec<(Rect, str, str)> {
         if d.paper.undo.len() > 0 { words.push(("undo", d.label("undo"))) }
         if d.paper.chosen() is .Some(_) { words.push(("copy", d.label("copy"))) }
         if d.paper.clip != "" { words.push(("paste", d.label("paste"))) }
+        if d.media_for_page() { words.push(("photo", d.label("photo"))) }
     }
     for (run, label) in words {
         let w = columns(label) + pad
@@ -380,7 +381,7 @@ fn Desk.paper_spot(d: Desk, x: u64, y: u64) -> (u64, u64) {
     let skip = d.paper.skip
     while k < d.paper.lines.len() {
         let starts = paper_rows(d.paper.lines[k], w)
-        let rows = starts.len() + (if k == 0 { 1 } else { 0 })
+        let rows = starts.len() + (if k == 0 { 1 } else { 0 }) + paper_photo_rows(d.paper.lines[k], w)
         if want < rows - smaller(skip, rows) {
             let r = skip + want
             let line = d.paper.lines[k].clone()
@@ -432,6 +433,13 @@ pub fn Desk.draw_paper(mut d: Desk, t: Theme) {
         let starts = paper_rows(line, w)
         let side = paper_side(line)
         let fg = if k == 0 || line.starts_with("#") { t.hot } else { t.fg }
+        // A photo stands under its line. The line says its name, and what is written there while the caret is in it.
+        let photo = paper_photo_rows(line, w)
+        if photo > 0 && k != d.paper.row && skip < starts.len() {
+            d.media_caption(paper_photo(line), a.x, y, w, t)
+            y += starts.len() - skip
+            skip = starts.len()
+        }
         // Before anything is written, what goes where.
         let empty = if k == 0 { d.label("Title") } else if k == 1 && d.paper.lines.len() == 2 { d.label("Write here") } else { "" }
         if line == "" && empty != "" && skip == 0 { d.grid.text_aligned(a.x, y, w, empty, if d.from_right() { .Rtl } else { .Ltr }, t.dim, t.panel) }
@@ -459,6 +467,11 @@ pub fn Desk.draw_paper(mut d: Desk, t: Theme) {
         if k == 0 && y < end_y {
             d.grid.fill(Rect { x: a.x, y, w, h: 1 }, 0x2500, mix(t.line, t.panel, 8), t.panel)
             y += 1
+        }
+        let cut = less(skip, starts.len())
+        if cut < photo && y < end_y {
+            d.media_on_page(paper_photo(line), Rect { x: a.x, y, w, h: end_y - y }, photo, cut, t)
+            y += smaller(photo - cut, end_y - y)
         }
         k += 1
         skip = 0
@@ -621,6 +634,7 @@ fn Desk.paper_run(mut d: Desk, run: str) {
     else if run == "list" { d.paper_list() }
     else if run == "new" { d.paper_begin(d.label("Text")) }
     else if run == "undo" { d.paper.swap(true) }
+    else if run == "photo" { d.media_from_page() }
     else if run == "copy" || run == "cut" {
         let .Some((ca, cb)) = d.paper.chosen() else { return }
         d.paper.clip = d.paper.text_of(ca, cb)

@@ -1,0 +1,909 @@
+/// A person's own photos and sound. The bytes are far too large for the ledger, so they stay with the body,
+/// sealed on the device; the ledger holds a line for each: a name, a hash, a size and a small preview. The
+/// kernel never decodes a file: the body's system does, and tells numbers. docs/MEDIA.md has all of it.
+namespace heme
+
+/// Bits of `powers`: the body keeps photos and sound and plays them; it can take a photo into Heme.
+pub const MEDIA_POWER: u32 = 16777216
+pub const MEDIA_CAMERA: u32 = 33554432
+/// The tick bit that says an order waits for `heme_media_out`.
+pub const WANT_MEDIA: u32 = 65536
+
+/// How many there may be, and how large one may be after the body made it anew.
+const MEDIA_PHOTOS: u64 = 300
+const MEDIA_SONGS: u64 = 2000
+const MEDIA_PHOTO_BYTES: u64 = 8 * 1024 * 1024
+const MEDIA_SOUND_BYTES: u64 = 256 * 1024 * 1024
+/// A preview has at most this many dots a side, and a name this many letters.
+const MEDIA_SIDE: u64 = 32
+const MEDIA_NAME: u64 = 120
+/// How long "undo" brings a deleted one back before its bytes go.
+const MEDIA_UNDO: u64 = 7 * 86_400_000
+/// One piece between two devices, and how many orders may wait for a body that never asks.
+const MEDIA_PIECE: u64 = 96 * 1024
+const MEDIA_ORDERS: u64 = 64
+const MEDIA_LIST: u64 = 500
+/// This device's own notes: how loud, and what was deleted and when. It never leaves the device.
+/// No song is longer than this many milliseconds: a file may say anything.
+const MEDIA_LONGEST: u64 = 1_000_000_000
+const MEDIA_FILE: str = "private/media"
+const MEDIA_DIR: str = "media/"
+
+/// A photo's line in the ledger. `dots` is the preview as it stands in the file, checked for its length only.
+pub struct Photo { id: str, hash: str, size: u64, kind: str, wide: u64, high: u64, name: str, at: u64, by: str, pw: u64, ph: u64, dots: str }
+
+/// A song. `on` is the device whose list it stands in.
+pub struct Song { id: str, hash: str, size: u64, kind: str, long: u64, title: str, artist: str, album: str, on: str }
+
+/// One thing in the list that plays: a song's id or an https address.
+pub struct Tune { item: str, title: str, artist: str, long: u64 }
+
+/// Something that comes from another device, piece by piece.
+/// What comes from another device, piece by piece; an empty hash is nothing. `from_` are the devices to ask, the first one now; `at` is when the last question went.
+pub struct Haul { hash: str, size: u64, kind: str, got: u64, from_: Vec<str>, ask: u64, song: bool, at: u64 }
+
+/// A piece another device asked for, until the body gave it.
+pub struct MediaRead { n: u64, peer: str, ask: u64, at: u64 }
+
+pub struct Media {
+    /// Orders for the body, the oldest first.
+    orders: Vec<Vec<u8>>
+    /// The bytes that are on this device: ids and sizes, as the body told.
+    have: Vec<(str, u64)>
+    /// What plays: the list, which of it, and where in it at the tick `since`. `state`: 0 nothing, 1 playing, 2 paused.
+    list: Vec<Tune>, at: u64, pos: u64, since: u64, state: u64
+    loud: u64, hush: u64
+    /// The tick at which it stops by itself, or 0.
+    sleep: u64
+    /// The photo that was added or looked at last, and when: "this is Lina" names it.
+    last: str, last_at: u64
+    /// The photo shown in full, or "", with its name as it is typed there, and what the keys are on. `among`
+    /// are the photos the arrows go through when some were found. `board` asks for the keyboard of the device.
+    view: str, name: str, among: Vec<str>, pick: u64, pressed: bool, board: bool
+    /// What the chooser was opened for, until the body answers: "photo", "sound" or "".
+    asked: str, asked_at: u64
+    /// What to do with the next photo that comes: "" nothing more, "page" put it on the open page.
+    then: str
+    haul: Haul, reads: Vec<MediaRead>, read_n: u64
+    /// A device of the circle that was asked to play, and what it said plays there.
+    there: str, there_ask: u64, there_says: str
+    /// When this device last looked for bytes whose line is gone.
+    swept: u64, loaded: bool
+    /// The photo was opened from a page, and "on the page" puts it there.
+    page: bool
+    /// A question about bringing something over a network that costs money, until it is answered.
+    costly: str
+}
+
+pub fn Media.new() -> Media {
+    Media {
+        orders: [], have: [], list: [], at: 0, pos: 0, since: 0, state: 0, loud: 70, hush: 0, sleep: 0, last: "", last_at: 0
+        view: "", name: "", among: [], pick: 0, pressed: false, board: false, asked: "", asked_at: 0, then: "", haul: Haul { hash: "", size: 0, kind: "", got: 0, from_: [], ask: 0, song: false, at: 0 }, reads: [], read_n: 0
+        there: "", there_ask: 0, there_says: "", swept: 0, loaded: false, page: false, costly: ""
+    }
+}
+
+// Text that came from a file
+
+/// A name or a title as it may be shown: on one line, without what hides or turns writing, and not too long.
+pub fn media_clean(s: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in s.chars() {
+        if n >= most { break }
+        if c < 32 || c == 0xFFFD || c == '|' || !w_clean(c) { continue }
+        out.push(char_text(c))
+        n += 1
+    }
+    out.trim().clone()
+}
+
+fn media_hex(s: str, n: u64) -> bool {
+    if s.len() != n { return false }
+    for i in 0..n { let c = s.byte(i); if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false } }
+    true
+}
+
+/// "image/jpeg", "audio/mpeg": a kind of file as two short plain words, or "".
+fn media_kind(s: str) -> str {
+    if s.len() < 3 || s.len() > 40 { return "" }
+    let slash: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '/' { slash += 1 }
+        else if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '+') { return "" }
+    }
+    if slash == 1 && (s.starts_with("image/") || s.starts_with("audio/")) { s.clone() } else { "" }
+}
+
+fn media_num(s: str, most: u64) -> Option<u64> {
+    if s.len() == 0 || s.len() > 18 { return .None }
+    let n = std.num.parse_u64(s) ?? most + 1
+    if n > most { .None } else { .Some(n) }
+}
+
+/// The id of a hash: its first twelve letters.
+pub fn media_id(hash: str) -> str { if hash.len() >= 12 { hash[0..12].clone() } else { "" } }
+
+/// The id as a number, for a picture's art.
+fn media_id_num(id: str) -> i64 {
+    let v: i64 = 0
+    for i in 0..smaller(id.len(), 12) {
+        let c = id.byte(i)
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { 0 }
+        v = v * 16 + d.to_i64()
+    }
+    v
+}
+
+fn media_id_text(n: i64) -> str {
+    let ds: Vec<u8> = Vec.filled(12, '0')
+    let v = n
+    for k in 0u64..12 {
+        ds[11 - k] = HEX[(v % 16).to_u64()]
+        v = v / 16
+    }
+    std.text.from_utf8_lossy(ds)
+}
+
+/// The path of a photo's line.
+pub fn media_photo_path(id: str) -> str { "media/p-$id" }
+
+/// What a photo's file says, or none when it isn't one or doesn't hold together.
+pub fn media_photo(f: File) -> Option<Photo> {
+    if !f.path.starts_with("media/p-") || f.text.len() > 8192 || !f.text.starts_with("photo\n") { return .None }
+    let p = Photo { id: f.path[8..f.path.len()].clone(), hash: "", size: 0, kind: "", wide: 0, high: 0, name: "", at: 0, by: "", pw: 0, ph: 0, dots: "" }
+    if !media_hex(p.id, 12) { return .None }
+    for l in f.text.split("\n") {
+        let cut = l.find(" ") ?? l.len()
+        if cut >= l.len() { continue }
+        let v = l[cut + 1..l.len()].clone()
+        match l[0..cut] {
+            "hash" => p.hash = v.clone()
+            "size" => p.size = media_num(v, MEDIA_PHOTO_BYTES)?
+            "kind" => p.kind = media_kind(v)
+            "wide" => p.wide = media_num(v, 100_000)?
+            "high" => p.high = media_num(v, 100_000)?
+            "name" => p.name = media_clean(v, MEDIA_NAME)
+            "at" => p.at = media_num(v, 4_000_000_000_000_000)?
+            "by" => p.by = media_clean(v, 40)
+            "small" => {
+                let w = v.split(" ")
+                if w.len() != 3 { return .None }
+                p.pw = media_num(w[0], MEDIA_SIDE)?
+                p.ph = media_num(w[1], MEDIA_SIDE)?
+                p.dots = w[2].clone()
+            }
+            _ => {}
+        }
+    }
+    if !media_hex(p.hash, 64) || !p.hash.starts_with(p.id) || p.wide == 0 || p.high == 0 || p.pw == 0 || p.ph == 0 || p.dots.len() != p.pw * p.ph * 4 { return .None }
+    .Some(move p)
+}
+
+fn media_photo_text(p: Photo) -> str {
+    "photo\nhash ${p.hash}\nsize ${p.size}\nkind ${p.kind}\nwide ${p.wide}\nhigh ${p.high}\nname ${p.name}\nat ${p.at}\nby ${p.by}\nsmall ${p.pw} ${p.ph} ${p.dots}\n"
+}
+
+/// Every photo, the newest first.
+pub fn media_photos(files: Vec<File>) -> Vec<Photo> {
+    let out: Vec<Photo> = []
+    for f in files {
+        if !f.path.starts_with("media/p-") || out.len() >= MEDIA_PHOTOS { continue }
+        let .Some(p) = media_photo(f) else { continue }
+        let at = out.len()
+        for i in 0..out.len() { if at == out.len() && out[i].at < p.at { at = i } }
+        let _ = try out.insert(at, move p)
+    }
+    out
+}
+
+pub fn media_photo_at(files: Vec<File>, id: str) -> Option<Photo> {
+    if !media_hex(id, 12) { return .None }
+    let f = file_at(files, media_photo_path(id))?
+    media_photo(f)
+}
+
+/// The colours of a preview, a number for each dot, or nothing when it isn't what its size says.
+fn media_dots(p: Photo) -> Vec<u32> {
+    let .Some(raw) = decode64(p.dots) else { return [] }
+    if raw.len() != p.pw * p.ph * 3 { return [] }
+    [raw[3 * i].to_u32() << 16u8 | raw[3 * i + 1].to_u32() << 8u8 | raw[3 * i + 2].to_u32() for i in 0..p.pw * p.ph]
+}
+
+// Songs
+
+fn media_songs_path(device: str) -> str { "media/sounds.$device" }
+
+/// One line of a device's list, or none.
+fn media_song(l: str, on: str) -> Option<Song> {
+    let f = l.split("\t")
+    if f.len() < 8 || !media_hex(f[0], 12) || !media_hex(f[1], 64) || !f[1].starts_with(f[0]) { return .None }
+    .Some(Song { id: f[0].clone(), hash: f[1].clone(), size: media_num(f[2], MEDIA_SOUND_BYTES)?, kind: media_kind(f[3]), long: media_num(f[4], MEDIA_LONGEST)?, title: media_clean(f[5], MEDIA_NAME), artist: media_clean(f[6], MEDIA_NAME), album: media_clean(f[7], MEDIA_NAME), on: on.clone() })
+}
+
+fn media_song_line(s: Song) -> str { "${s.id}\t${s.hash}\t${s.size}\t${s.kind}\t${s.long}\t${s.title}\t${s.artist}\t${s.album}" }
+
+/// The songs of one device's list.
+fn media_songs_of(f: File) -> Vec<Song> {
+    let out: Vec<Song> = []
+    if !f.path.starts_with("media/sounds.") || f.text.len() > 1_000_000 { return out }
+    let on = media_clean(f.path[13..f.path.len()], 40)
+    for l in f.text.split("\n") {
+        if out.len() >= MEDIA_SONGS { break }
+        if media_song(l, on) is .Some(s) { out.push(s.clone()) }
+    }
+    out
+}
+
+/// Every song once, in the order it was added. One that is on this device says so, wherever else it is too.
+pub fn media_songs(files: Vec<File>, device: str) -> Vec<Song> {
+    let out: Vec<Song> = []
+    for f in files {
+        if !f.path.starts_with("media/sounds.") { continue }
+        for s in media_songs_of(f) {
+            let known: Option<u64> = .None
+            for i in 0..out.len() { if out[i].id == s.id { known = .Some(i) } }
+            if known is .Some(i) { if s.on == device { out[i].on = device.clone() } }
+            else if out.len() < MEDIA_SONGS { out.push(s.clone()) }
+        }
+    }
+    out
+}
+
+/// What a song is called where its file said nothing.
+fn Song.shown(s: Song) -> str { if s.title != "" { s.title.clone() } else { s.id[0..6].clone() } }
+
+// For widgets
+
+/// Whether a widget's rights reach photos and sound: `needs read media/`.
+pub fn media_may(needs: Vec<Need>) -> bool {
+    for n in needs { if n.power == "read" && n.target != "" && MEDIA_DIR.starts_with(n.target) { return true } }
+    false
+}
+
+fn media_pair(name: str, value: WVal) -> WPair { WPair { name: name.clone(), value: value.clone() } }
+
+/// `photos`: a record for each, the newest first.
+pub fn media_photos_value(files: Vec<File>) -> WVal {
+    let out: Vec<WVal> = []
+    for p in media_photos(files) { out.push(.Rec([media_pair("id", .Text(p.id.clone())), media_pair("name", .Text(p.name.clone())), media_pair("wide", .Num(p.wide.to_i64() * W_ONE)), media_pair("high", .Num(p.high.to_i64() * W_ONE))])) }
+    .List(move out)
+}
+
+/// `songs`: a record for each. `here` says that this device holds it.
+pub fn media_songs_value(files: Vec<File>, told: str) -> WVal {
+    let device = told[0..told.find("\t") ?? told.len()].clone()
+    let out: Vec<WVal> = []
+    for s in media_songs(files, device) {
+        out.push(.Rec([media_pair("id", .Text(s.id.clone())), media_pair("title", .Text(s.shown())), media_pair("artist", .Text(s.artist.clone())), media_pair("album", .Text(s.album.clone()))
+            media_pair("long", .Num((s.long / 1000).to_i64() * W_ONE)), media_pair("here", .Bool(s.on == device)), media_pair("station", .Bool(false))]))
+    }
+    // The stations the person kept stand after the songs. Their address is not a widget's to know.
+    for f in files {
+        if !f.path.starts_with("plugins/station-") || out.len() >= MEDIA_SONGS + 50 || media_station_address(f.text) == "" { continue }
+        let about = ""
+        for l in f.text.split("\n") { if l.starts_with("about ") && about == "" { about = media_clean(l[6..l.len()], 60) } }
+        out.push(.Rec([media_pair("id", .Text("station $about")), media_pair("title", .Text(about.clone())), media_pair("artist", .Text("")), media_pair("album", .Text(""))
+            media_pair("long", .Num(0)), media_pair("here", .Bool(true)), media_pair("station", .Bool(true))]))
+    }
+    .List(move out)
+}
+
+/// `player`: what `Desk.media_env` wrote, as a record. `can` and `camera` say what this device is able to.
+pub fn media_player_value(told: str) -> WVal {
+    let f = told.split("\t")
+    let text = [if i < f.len() { f[i].clone() } else { "" } for i in 0u64..14]
+    let num = [WVal.Num((std.num.parse_u64(text[i]) ?? 0).to_i64() * W_ONE) for i in 0u64..14]
+    .Rec([media_pair("state", .Text(text[1].clone())), media_pair("title", .Text(text[2].clone())), media_pair("artist", .Text(text[3].clone())), media_pair("at", num[4]), media_pair("long", num[5])
+        media_pair("loud", num[6]), media_pair("n", num[7]), media_pair("of", num[8]), media_pair("where", .Text(text[9].clone())), media_pair("left", num[10])
+        media_pair("can", .Bool(text[11] == "1")), media_pair("camera", .Bool(text[12] == "1")), media_pair("small", .Bool(text[13] == "1"))])
+}
+
+/// A photo as numbers for its art: its id, its true size, and the dots of its preview.
+fn media_nums(p: Photo) -> Vec<i64> {
+    let out: Vec<i64> = [media_id_num(p.id), p.wide.to_i64(), p.high.to_i64(), p.pw.to_i64(), p.ph.to_i64()]
+    for c in media_dots(p) { out.push(c.to_i64()) }
+    out
+}
+
+/// A `photo` line of a widget, worked out: its name for who hears it and its dots for who sees it.
+/// `nameless` is what one without a name is called, in the person's language.
+pub fn media_item(mut it: WItem, files: Vec<File>, id: str, nameless: str) {
+    it.name = id.clone()
+    it.chars = w_chars(nameless)
+    let .Some(p) = media_photo_at(files, id) else { return }
+    if p.name != "" { it.chars = w_chars(p.name) }
+    it.nums = media_nums(p)
+}
+
+/// The largest box of the picture's shape inside `w` by `h`, in the middle: (x, y, w, h).
+fn media_fit(w: i64, h: i64, wide: i64, high: i64) -> (i64, i64, i64, i64) {
+    if w <= 0 || h <= 0 || wide <= 0 || high <= 0 { return (0, 0, 0, 0) }
+    let fw = if wide * h > high * w { w } else { std.num.max(h * wide / high, 1) }
+    let fh = if wide * h > high * w { std.num.max(w * high / wide, 1) } else { h }
+    ((w - fw) / 2, (h - fh) / 2, fw, fh)
+}
+
+/// Draws a photo into `r`: half cells of colour for a terminal, and art that says the same in dots. Without
+/// its line there is only its place.
+pub fn media_draw(mut g: Grid, whole: Rect, nums: Vec<i64>, name: str, press: bool, live: bool, t: Theme) {
+    if whole.w == 0 || whole.h == 0 { return }
+    if nums.len() < 5 {
+        g.fill(whole, 0x2591, if live { t.hot } else { t.line }, t.panel)
+        return
+    }
+    let r = whole
+    let pw = nums[3]
+    let ph = nums[4]
+    if pw <= 0 || ph <= 0 || nums.len().to_i64() != 5 + pw * ph { return }
+    let (ox, oy, fw, fh) = media_fit(r.w.to_i64(), 2 * r.h.to_i64(), nums[1], nums[2])
+    for cy in 0..r.h {
+        for cx in 0..r.w {
+            let both: [u32; 2] = [t.panel, t.panel]
+            for k in 0u64..2 {
+                let sx = cx.to_i64() - ox
+                let sy = (2 * cy + k).to_i64() - oy
+                if sx < 0 || sy < 0 || sx >= fw || sy >= fh { continue }
+                both[k] = nums[(5 + (sy * ph / fh) * pw + sx * pw / fw).to_u64()].to_u32()
+            }
+            g.put(r.x + cx, r.y + cy, 0x2580, both[0], both[1])
+        }
+    }
+    // The one the keys stand on has its corners marked in cells, and a thin rim where there are dots.
+    let rim = press && live && r.w > 2 && r.h > 1
+    if rim { for (x, y) in [(r.x, r.y), (r.x + r.w - 1, r.y), (r.x, r.y + r.h - 1), (r.x + r.w - 1, r.y + r.h - 1)] { g.put(x, y, 0x2588, t.hot, t.hot) } }
+    let a = art(.Photo, r, t.hot, t.panel)
+    a.text = name.clone()
+    a.nums = nums.clone()
+    a.b = if rim { 1 } else { 0 }
+    g.add_art(move a)
+    // Who can't see it hears its name, and that it can be pressed where it can.
+    g.mark(r, if press { PART_BUTTON } else { PART_PICTURE }, name, live)
+}
+
+pub fn media_paint(mut g: Grid, it: WItem, r: Rect, live: bool, t: Theme) { media_draw(mut g, r, it.nums, w_str(it.chars, 0, it.chars.len()), it.event != "", live, t) }
+
+/// The same picture in dots: the preview laid into the box whole, each dot between its four nearest.
+pub fn Look.photo(mut l: Look, clip: Box4, b: Box4, a: Art) {
+    if a.nums.len() < 5 { return }
+    let pw = a.nums[3]
+    let ph = a.nums[4]
+    if pw <= 0 || ph <= 0 || a.nums.len().to_i64() != 5 + pw * ph { return }
+    let (ox, oy, fw, fh) = media_fit(b.x1 - b.x0, b.y1 - b.y0, a.nums[1], a.nums[2])
+    let q = box_both(clip, Box4 { x0: b.x0 + ox, y0: b.y0 + oy, x1: b.x0 + ox + fw, y1: b.y0 + oy + fh })
+    if q.none() { return }
+    for y in q.y0..q.y1 {
+        // In 256ths of a dot of the preview, from the middle of each.
+        let v = std.num.clamp((y - b.y0 - oy) * ph * 256 / fh - 128, 0, (ph - 1) * 256)
+        let y0 = v / 256
+        let y1 = std.num.min(y0 + 1, ph - 1)
+        let fy = (v % 256).to_u32()
+        for x in q.x0..q.x1 {
+            let u = std.num.clamp((x - b.x0 - ox) * pw * 256 / fw - 128, 0, (pw - 1) * 256)
+            let x0 = u / 256
+            let x1 = std.num.min(x0 + 1, pw - 1)
+            let fx = (u % 256).to_u32()
+            let top = tint(a.nums[(5 + y0 * pw + x0).to_u64()].to_u32(), a.nums[(5 + y0 * pw + x1).to_u64()].to_u32(), fx)
+            let low = tint(a.nums[(5 + y1 * pw + x0).to_u64()].to_u32(), a.nums[(5 + y1 * pw + x1).to_u64()].to_u32(), fx)
+            let rim = a.b == 1 && (x < b.x0 + ox + MEDIA_RIM || x >= b.x0 + ox + fw - MEDIA_RIM || y < b.y0 + oy + MEDIA_RIM || y >= b.y0 + oy + fh - MEDIA_RIM)
+            l.want[(y * l.w.to_i64() + x).to_u64()] = if rim { a.fg } else { tint(top, low, fy) }
+        }
+    }
+}
+
+/// How many dots wide the rim of the photo is that the keys stand on. A body lays the real picture inside it.
+pub const MEDIA_RIM: i64 = 2
+
+/// The photos on a screen that nothing covers, a line each: `ID X Y W H TW TH CX CY CW CH RIM`: its place in
+/// cells, the dots of the real picture, the part of the place that is to be seen, and 1 when it has a rim.
+/// A body that holds the bytes lays the picture into that place, whole and in the middle, and cuts it there.
+pub fn media_pictures(g: Grid) -> str {
+    let out = ""
+    for i in 0..g.art.len() {
+        let a = g.art[i]
+        if a.kind != .Photo || a.nums.len() < 5 { continue }
+        let seen = a.seen(g.w, g.h)
+        if seen.w == 0 || seen.h == 0 { continue }
+        // One that lies under something stays the preview.
+        let under = false
+        for k in i + 1..g.art.len() {
+            if !(g.art[k].kind is .Card | .Cover) { continue }
+            let s = rect_both(g.art[k].seen(g.w, g.h), seen)
+            if s.w > 0 && s.h > 0 { under = true }
+        }
+        if under { continue }
+        out.push("${media_id_text(a.nums[0])} ${a.x} ${a.y} ${a.w} ${a.h} ${a.nums[1]} ${a.nums[2]} ${seen.x} ${seen.y} ${seen.w} ${seen.h} ${a.b}\n")
+    }
+    out
+}
+
+// The body
+
+fn Desk.media_can(d: Desk) -> bool { d.powers & MEDIA_POWER != 0 }
+
+/// Whether the bytes of this id are on this device.
+pub fn Desk.media_here(d: Desk, id: str) -> bool {
+    for (k, _) in d.media.have { if k == id { return true } }
+    false
+}
+
+fn Desk.media_do(mut d: Desk, order: str) {
+    // A body that never asks must not make this grow.
+    if d.media.orders.len() < MEDIA_ORDERS { d.media.orders.push(std.bytes.of_str(order)) }
+}
+
+/// The next order for the body, or nothing.
+pub fn Desk.media_order(mut d: Desk) -> Vec<u8> { if d.media.orders.len() == 0 { [] } else { d.media.orders.remove(0) ?? [] } }
+
+pub fn Desk.media_wants(d: Desk) -> u32 { if d.media.orders.len() > 0 { WANT_MEDIA } else { 0 } }
+
+/// This device as its list of songs is called: by its id in the circle, which stays when its name changes.
+pub fn Desk.media_me(d: Desk) -> str {
+    let id = d.link.id()
+    if id == "" { "here" } else { id }
+}
+
+/// This device's own notes, as lines `loud N` and `gone ID AT`.
+fn Desk.media_notes(d: Desk) -> Vec<str> {
+    if file_at(d.store.files, MEDIA_FILE) is .Some(f) { if f.text.len() < 65536 { return [l.clone() for l in f.text.split("\n") if l != ""] } }
+    []
+}
+
+/// Written by "heme", so that "undo" passes over it: nobody means these notes.
+fn Desk.media_note(mut d: Desk, lines: Vec<str>) {
+    let text = if lines.len() == 0 { "" } else { "${std.text.join(lines, "\n")}\n" }
+    let was = if file_at(d.store.files, MEDIA_FILE) is .Some(f) { f.text.clone() } else { "" }
+    if was == text { return }
+    if text == "" { d.store.record(d.time(), "heme", .Remove, MEDIA_FILE, .None, "") } else { d.store.record(d.time(), "heme", .Write, MEDIA_FILE, .Some(File { path: MEDIA_FILE, text: move text, foreign: false }), "") }
+}
+
+/// What the body tells, as lines. The first line says what it is; a `piece` has bytes after it.
+pub fn Desk.media_told(mut d: Desk, raw: [u8]) {
+    if !d.media_can() || raw.len() > 4 * 1024 * 1024 { return }
+    let cut = raw.len()
+    for i in 0..smaller(raw.len(), 200) { if cut == raw.len() && raw[i] == 10 { cut = i } }
+    let first = std.text.from_utf8_lossy(raw[0..cut])
+    if first.starts_with("piece ") {
+        d.media_piece(std.num.parse_u64(first[6..first.len()].trim()) ?? 0, raw[smaller(cut + 1, raw.len())..raw.len()])
+        d.stale = true
+        return
+    }
+    if raw.len() > 262_144 { return }
+    let have: Vec<(str, u64)> = []
+    let listed = false
+    for l in std.text.from_utf8_lossy(raw).split("\n") {
+        let tab = l.find("\t") ?? l.len()
+        let w = l[0..tab].trim().split(" ")
+        if w.len() == 0 { continue }
+        match w[0] {
+            // Every `have` of one telling is the whole truth when it begins with `holds`.
+            "holds" => listed = true
+            "have" => { if w.len() == 3 && media_hex(w[1], 12) && have.len() < MEDIA_PHOTOS + MEDIA_SONGS { have.push((w[1].clone(), std.num.parse_u64(w[2]) ?? 0)) } }
+            "photo" => d.media_new_photo(w)
+            "sound" => d.media_new_sound(w, if tab < l.len() { l[tab + 1..l.len()].clone() } else { "" })
+            "not" => { if w.len() == 2 { d.media_not(w[1]) } }
+            "at" => { if w.len() == 4 { d.media_at(std.num.parse_u64(w[1]) ?? 0, std.num.parse_u64(w[2]) ?? 0, w[3]) } }
+            "key" => { if w.len() == 2 { d.media_key(w[1]) } }
+            "bad" => { if w.len() == 2 { d.media_haul_failed(w[1]) } }
+            _ => {}
+        }
+    }
+    if listed { d.media.have = [] }
+    for (id, size) in have {
+        if !d.media_here(id) { d.media.have.push((id.clone(), size)) }
+        d.media_haul_done(id)
+    }
+    if listed || d.media.have.len() > 0 { d.media_sweep() }
+    d.media_stir()
+}
+
+/// Everything that shows photos or what plays is drawn again.
+fn Desk.media_stir(mut d: Desk) {
+    for l in mut d.glass.live { l.fresh = false }
+    d.stale = true
+}
+
+fn Desk.media_not(mut d: Desk, why: str) {
+    d.media.asked = ""
+    d.media.then = ""
+    if why == "none" { return }
+    d.say(d.word(match why { "large" => "media.not.large", "full" => "media.not.full", _ => "media.not.strange" }))
+}
+
+/// `photo HASH SIZE KIND WIDE HIGH PW PH DOTS`: the body made a photo anew and keeps it.
+fn Desk.media_new_photo(mut d: Desk, w: Vec<str>) {
+    if w.len() != 9 || !media_hex(w[1], 64) { return }
+    // Nobody here asked for one: a body doesn't add photos by itself.
+    if d.media.asked != "photo" || d.now > d.media.asked_at + 1_800_000 { return }
+    let id = media_id(w[1])
+    let p = Photo { id: id.clone(), hash: w[1].clone(), size: std.num.parse_u64(w[2]) ?? 0, kind: media_kind(w[3]), wide: std.num.parse_u64(w[4]) ?? 0, high: std.num.parse_u64(w[5]) ?? 0, name: "", at: d.time(), by: d.media_me(), pw: std.num.parse_u64(w[6]) ?? 0, ph: std.num.parse_u64(w[7]) ?? 0, dots: w[8].clone() }
+    let path = media_photo_path(id)
+    // Read back as any device will read it: what doesn't hold together is not written.
+    let f = File { path: path.clone(), text: media_photo_text(p), foreign: false }
+    if media_photo(f) is .None || p.size == 0 || media_dots(p).len() == 0 || !p.kind.starts_with("image/") {
+        d.media_do("drop $id")
+        d.say(d.word("media.not.strange"))
+        return
+    }
+    if !d.media_here(id) { d.media.have.push((id.clone(), p.size)) }
+    d.media.last = id.clone()
+    d.media.last_at = d.now
+    if media_photo_at(d.store.files, id) is .Some(old) {
+        // The same picture again: its name stays.
+        d.say(d.word("media.photo.again"))
+    } else if media_photos(d.store.files).len() >= MEDIA_PHOTOS {
+        d.media_do("drop $id")
+        d.say(d.word_with("media.photo.most", "n", "$MEDIA_PHOTOS"))
+        return
+    } else {
+        d.store.record(d.time(), "you", .Write, path, .Some(move f), "a photo")
+        d.media_unsweep(id)
+    }
+    d.media_added_photo(id)
+}
+
+/// `sound HASH SIZE KIND MS` and after a tab the title, the artist and the album as the file says them.
+fn Desk.media_new_sound(mut d: Desk, w: Vec<str>, tags: str) {
+    if w.len() != 5 || !media_hex(w[1], 64) { return }
+    if d.media.asked != "sound" || d.now > d.media.asked_at + 1_800_000 { return }
+    let t = tags.split("\t")
+    let id = media_id(w[1])
+    let s = Song { id: id.clone(), hash: w[1].clone(), size: std.num.parse_u64(w[2]) ?? 0, kind: media_kind(w[3]), long: smaller(std.num.parse_u64(w[4]) ?? 0, MEDIA_LONGEST)
+        title: media_clean(if t.len() > 0 { t[0].clone() } else { "" }, MEDIA_NAME), artist: media_clean(if t.len() > 1 { t[1].clone() } else { "" }, MEDIA_NAME), album: media_clean(if t.len() > 2 { t[2].clone() } else { "" }, MEDIA_NAME), on: d.media_me() }
+    if s.size == 0 || s.size > MEDIA_SOUND_BYTES || !s.kind.starts_with("audio/") {
+        d.media_do("drop $id")
+        d.say(d.word("media.not.strange"))
+        return
+    }
+    if !d.media_here(id) { d.media.have.push((id.clone(), s.size)) }
+    if !d.media_lists(s) {
+        d.media_do("drop $id")
+        d.say(d.word_with("media.song.most", "n", "$MEDIA_SONGS"))
+        return
+    }
+    d.media_unsweep(id)
+    d.media_added_sound(s)
+}
+
+/// Writes a song into this device's list. False when the list is full.
+fn Desk.media_lists(mut d: Desk, s: Song) -> bool {
+    let path = media_songs_path(d.media_me())
+    let old = if file_at(d.store.files, path) is .Some(f) { media_songs_of(f) } else { [] }
+    for o in old { if o.id == s.id { return true } }
+    if old.len() >= MEDIA_SONGS { return false }
+    let lines: Vec<str> = [media_song_line(o) for o in old]
+    lines.push(media_song_line(s))
+    // What a file says about itself is text from outside.
+    d.store.record(d.time(), "you", .Write, path, .Some(File { path: path.clone(), text: "${std.text.join(lines, "\n")}\n", foreign: true }), "a song")
+    true
+}
+
+// Deleting
+
+/// Takes a photo's line away. Its bytes stay for a while, so that undo brings all of it back.
+pub fn Desk.media_delete_photo(mut d: Desk, id: str) -> bool {
+    let path = media_photo_path(id)
+    if file_at(d.store.files, path) is .None { return false }
+    d.store.record(d.time(), "you", .Remove, path, .None, "delete a photo")
+    if d.media.view == id { d.media.view = "" }
+    d.media_sweep()
+    true
+}
+
+/// Takes a song out of every device's list.
+pub fn Desk.media_delete_song(mut d: Desk, id: str) -> bool {
+    let done = false
+    let lists: Vec<File> = [f.clone() for f in d.store.files if f.path.starts_with("media/sounds.")]
+    for f in lists {
+        let kept: Vec<str> = []
+        let hit = false
+        for s in media_songs_of(f) { if s.id == id { hit = true } else { kept.push(media_song_line(s)) } }
+        if !hit { continue }
+        done = true
+        if kept.len() == 0 { d.store.record(d.time(), "you", .Remove, f.path, .None, "delete a song") }
+        else { d.store.record(d.time(), "you", .Write, f.path, .Some(File { path: f.path.clone(), text: "${std.text.join(kept, "\n")}\n", foreign: true }), "delete a song") }
+    }
+    if done {
+        for i in 0..d.media.list.len() { if i < d.media.list.len() && d.media.list[i].item == id { d.media_stop() } }
+        d.media_sweep()
+    }
+    done
+}
+
+/// Whether any line still names these bytes.
+fn Desk.media_listed(d: Desk, id: str) -> bool {
+    if file_at(d.store.files, media_photo_path(id)) is .Some(_) { return true }
+    for f in d.store.files { if f.path.starts_with("media/sounds.") { for s in media_songs_of(f) { if s.id == id { return true } } } }
+    false
+}
+
+/// A line came back, by undo or from another device: its bytes are wanted again.
+fn Desk.media_unsweep(mut d: Desk, id: str) {
+    let notes = d.media_notes()
+    let kept: Vec<str> = [l.clone() for l in notes if !l.starts_with("gone $id ")]
+    if kept.len() != notes.len() { d.media_note(kept) }
+}
+
+/// Looks for bytes on this device whose line is gone: writes down since when, and after the time for undo
+/// tells the body to remove them for good.
+pub fn Desk.media_sweep(mut d: Desk) {
+    d.media.swept = d.now
+    if !d.media_can() || !d.loaded { return }
+    let notes = d.media_notes()
+    let out: Vec<str> = []
+    let now = d.time()
+    for l in notes {
+        let w = l.split(" ")
+        if w.len() != 3 || w[0] != "gone" { out.push(l.clone()); continue }
+        // Listed again, or not here any more: nothing to remember.
+        if d.media_listed(w[1]) || !d.media_here(w[1]) { continue }
+        let at = std.num.parse_u64(w[2]) ?? 0
+        if now >= at + MEDIA_UNDO || now + MEDIA_UNDO < at {
+            d.media_do("drop ${w[1]}")
+            d.media.have.retain { h => h.0 != w[1] }
+            continue
+        }
+        out.push(l.clone())
+    }
+    for (id, _) in d.media.have.clone() {
+        if d.media_listed(id) || out.any({ l => l.starts_with("gone $id ") }) { continue }
+        // Something that is still coming in pieces has no line yet.
+        if d.media.haul.hash != "" && media_id(d.media.haul.hash) == id { continue }
+        out.push("gone $id $now")
+    }
+    d.media_note(out)
+}
+
+// What plays
+
+/// The place in what plays, in milliseconds, by the time of the ticks.
+pub fn Desk.media_pos(d: Desk) -> u64 {
+    let p = if d.media.state == 1 { d.media.pos + (d.now - smaller(d.media.since, d.now)) } else { d.media.pos }
+    let long = if d.media.at < d.media.list.len() { d.media.list[d.media.at].long } else { 0 }
+    if long > 0 { smaller(p, long) } else { p }
+}
+
+/// What widgets are told: this device, then what plays: state, title, artist, seconds in, seconds long,
+/// how loud, which of how many, on which other device, the minutes until it stops by itself, and whether this
+/// device can keep photos and sound and take a photo. Tabs between them.
+pub fn Desk.media_env(d: Desk) -> str {
+    let can = "${if d.media_can() { "1" } else { "0" }}\t${if d.powers & MEDIA_CAMERA != 0 { "1" } else { "0" }}\t${if d.tiny() { "1" } else { "0" }}"
+    if d.media.state == 0 || d.media.at >= d.media.list.len() {
+        // What another device of the circle said it plays.
+        if d.media.there_says != "" { return "${d.media.there_says}\t$can" }
+        return "${d.media_me()}\t\t\t\t0\t0\t${d.media.loud}\t0\t0\t\t0\t$can"
+    }
+    let t = d.media.list[d.media.at]
+    let left = if d.media.sleep > d.now { (d.media.sleep - d.now + 59_999) / 60_000 } else { 0 }
+    "${d.media_me()}\t${if d.media.state == 1 { "playing" } else { "paused" }}\t${t.title}\t${t.artist}\t${d.media_pos() / 1000}\t${t.long / 1000}\t${d.media.loud}\t${d.media.at + 1}\t${d.media.list.len()}\t\t$left\t$can"
+}
+
+/// Gives the body a list and starts it at `n`.
+pub fn Desk.media_play(mut d: Desk, move list: Vec<Tune>, n: u64) {
+    if list.len() == 0 || !d.media_can() { return }
+    while list.len() > MEDIA_LIST { let _ = list.pop() ?? Tune { item: "", title: "", artist: "", long: 0 } }
+    let b = "list"
+    for t in list { b.push("\n${t.item}\t${t.title}\t${t.artist}") }
+    d.media.list = move list
+    d.media.at = smaller(n, d.media.list.len() - 1)
+    d.media.pos = 0
+    d.media.since = d.now
+    d.media.state = 1
+    d.media.there_says = ""
+    d.media_do(b)
+    d.media_do("loud ${d.media.loud}")
+    d.media_do("play ${d.media.at} 0")
+    d.media_stir()
+}
+
+pub fn Desk.media_pause(mut d: Desk) {
+    if d.media.state != 1 { return }
+    d.media.pos = d.media_pos()
+    d.media.state = 2
+    d.media_do("pause")
+    d.media_stir()
+}
+
+pub fn Desk.media_resume(mut d: Desk) {
+    if d.media.state != 2 { return }
+    d.media.since = d.now
+    d.media.state = 1
+    d.media_do("play ${d.media.at} ${d.media.pos}")
+    d.media_stir()
+}
+
+/// The next one, or with `back` the one before. Past the last one it is the first again.
+pub fn Desk.media_step(mut d: Desk, back: bool) {
+    let n = d.media.list.len()
+    if d.media.state == 0 || n == 0 { return }
+    // A song that is well under way begins again first, as every player does.
+    let again = back && d.media_pos() > 5000
+    d.media.at = if again { d.media.at } else if back { (d.media.at + n - 1) % n } else { (d.media.at + 1) % n }
+    d.media.pos = 0
+    d.media.since = d.now
+    d.media.state = 1
+    d.media_do("play ${d.media.at} 0")
+    d.media_stir()
+}
+
+pub fn Desk.media_stop(mut d: Desk) {
+    if d.media.state == 0 && d.media.list.len() == 0 { return }
+    d.media.state = 0
+    d.media.list = []
+    d.media.at = 0
+    d.media.pos = 0
+    d.media.sleep = 0
+    d.media_do("stop")
+    d.media_stir()
+}
+
+/// Louder or quieter by a step, never silent: for that there is pause.
+pub fn Desk.media_loud(mut d: Desk, up: bool) {
+    d.media.loud = if up { smaller(d.media.loud + 15, 100) } else { larger(less(d.media.loud, 15), 10) }
+    d.media_do("loud ${d.media.loud}")
+    let notes: Vec<str> = [l.clone() for l in d.media_notes() if !l.starts_with("loud ")]
+    notes.push("loud ${d.media.loud}")
+    d.media_note(notes)
+    d.media_stir()
+}
+
+/// Stops by itself after so many minutes. The body counts them, since the kernel may sleep by then.
+pub fn Desk.media_sleep(mut d: Desk, minutes: u64) {
+    let m = smaller(minutes, 24 * 60)
+    d.media.sleep = if m == 0 { 0 } else { d.now + m * 60_000 }
+    d.media_do("sleep ${m * 60_000}")
+    d.media_stir()
+}
+
+/// `at N MS playing|paused|ended|failed`: what the body's player does now.
+fn Desk.media_at(mut d: Desk, n: u64, ms: u64, how: str) {
+    if d.media.list.len() == 0 { return }
+    match how {
+        "playing" | "paused" => {
+            d.media.at = smaller(n, d.media.list.len() - 1)
+            d.media.pos = ms
+            d.media.since = d.now
+            d.media.state = if how == "playing" { 1 } else { 2 }
+        }
+        // The list is through, or the sleep the person asked for came.
+        "ended" => {
+            d.media.state = 0
+            d.media.list = []
+            d.media.sleep = 0
+        }
+        "failed" => {
+            let what = if n < d.media.list.len() { d.media.list[n].title.clone() } else { "" }
+            d.media.state = 0
+            d.media.list = []
+            d.say(d.word_with("media.play.failed", "name", clipped(what, 40)))
+        }
+        _ => {}
+    }
+}
+
+/// A button outside of Heme: on the lock screen, a headset, a keyboard.
+fn Desk.media_key(mut d: Desk, what: str) {
+    match what {
+        "play" => d.media_resume()
+        "pause" => d.media_pause()
+        "toggle" => { if d.media.state == 1 { d.media_pause() } else { d.media_resume() } }
+        "next" => d.media_step(false)
+        "back" => d.media_step(true)
+        "stop" => d.media_stop()
+        _ => {}
+    }
+}
+
+/// How quiet the music has to be for Heme: 2 while it listens or a call is on, 1 while it speaks or
+/// something rings, 0 otherwise.
+fn Desk.media_hush(d: Desk) -> u64 {
+    let s = d.sound_needs()
+    if s.mic || d.far.call.on { 2 } else if s.play || d.ring_wants() & WANT_RING != 0 { 1 } else { 0 }
+}
+
+pub fn Desk.media_tick(mut d: Desk) {
+    if !d.media_can() { return }
+    if d.loaded && !d.media.loaded {
+        d.media.loaded = true
+        d.media_load()
+    }
+    if d.media.state != 0 {
+        let hush = d.media_hush()
+        if hush != d.media.hush {
+            d.media.hush = hush
+            d.media_do("hush $hush")
+        }
+        if d.media.sleep != 0 && d.now >= d.media.sleep {
+            // The body stopped it by its own clock; this is for a body that didn't.
+            d.media.sleep = 0
+            d.media_pause()
+        }
+    }
+    // Once an hour, on a tick that came anyway.
+    if d.loaded && d.now >= d.media.swept + 3_600_000 { d.media_sweep() }
+    d.media_far_tick()
+}
+
+/// How loud it was set here before.
+pub fn Desk.media_load(mut d: Desk) {
+    for l in d.media_notes() { if l.starts_with("loud ") { d.media.loud = std.num.clamp(std.num.parse_u64(l[5..l.len()]) ?? 70, 10, 100) } }
+}
+
+// On a page and on paper
+
+/// The id in a line of a page that is a photo: `[photo 0123456789ab]` and nothing else. "" for any other line.
+pub fn paper_photo(line: str) -> str {
+    let l = line.trim()
+    if l.len() == 20 && l.starts_with("[photo ") && l.ends_with("]") && media_hex(l[7..19], 12) { l[7..19].clone() } else { "" }
+}
+
+/// The rows a photo takes under its line, on a page `w` columns wide. 0 for a line that is none.
+pub fn paper_photo_rows(line: str, w: u64) -> u64 {
+    if line.len() < 20 || paper_photo(line) == "" { return 0 }
+    std.num.clamp(w / 4, 4, 14)
+}
+
+/// The line above a photo on a page: its name, or that it is a photo, or that it isn't here any more.
+pub fn Desk.media_caption(mut d: Desk, id: str, x: u64, y: u64, w: u64, t: Theme) {
+    let says = if media_photo_at(d.store.files, id) is .Some(p) { if p.name == "" { d.label("A photo") } else { p.name.clone() } } else { d.word("media.photo.gone") }
+    d.grid.text_aligned(x, y, w, clip_words(says, w), if d.from_right() { .Rtl } else { .Ltr }, t.dim, t.panel)
+}
+
+/// A photo on a page, `tall` rows of it from row `cut` on, as far as `room` reaches.
+pub fn Desk.media_on_page(mut d: Desk, id: str, room: Rect, tall: u64, cut: u64, t: Theme) {
+    let .Some(p) = media_photo_at(d.store.files, id) else { return }
+    let whole = Grid.new(room.w, tall)
+    whole.fill(Rect { x: 0, y: 0, w: room.w, h: tall }, 32, t.fg, t.panel)
+    media_draw(mut whole, Rect { x: 0, y: 0, w: room.w, h: tall }, media_nums(p), if p.name == "" { d.label("A photo") } else { p.name.clone() }, false, false, t)
+    paste(mut d.grid, whole, room.x, room.y, cut, room)
+}
+
+/// The small picture as a file a sheet can hold: a BMP, the plainest there is.
+fn media_bmp(p: Photo) -> Vec<u8> {
+    let dots = media_dots(p)
+    if dots.len() == 0 { return [] }
+    let row = (p.pw * 3 + 3) / 4 * 4
+    let size = 54 + row * p.ph
+    let out: Vec<u8> = Vec.filled(size, 0)
+    out[0] = 'B'
+    out[1] = 'M'
+    out[26] = 1
+    out[28] = 24
+    // Numbers of four bytes, the small end first: the size, where the dots begin, the head, wide, high, and dots to a metre.
+    for (at, v) in [(2u64, size), (10, 54), (14, 40), (18, p.pw), (22, p.ph), (34, row * p.ph), (38, 2835), (42, 2835)] {
+        let n = v
+        for k in 0u64..4 {
+            out[at + k] = (n % 256).to_u8()
+            n = n / 256
+        }
+    }
+    // Its rows stand from the last to the first, each dot as blue, green, red.
+    for y in 0..p.ph {
+        for x in 0..p.pw {
+            let c = dots[(p.ph - 1 - y) * p.pw + x]
+            let at = 54 + y * row + x * 3
+            out[at] = (c & 255).to_u8()
+            out[at + 1] = (c >> 8u8 & 255).to_u8()
+            out[at + 2] = (c >> 16u8 & 255).to_u8()
+        }
+    }
+    out
+}
+
+/// Fills in the photos of a sheet: the name and the small picture of each that is still here.
+pub fn media_sheet(mut s: Sheet, files: Vec<File>) {
+    for part in mut s.parts {
+        if part.kind != SHEET_PHOTO { continue }
+        let .Some(p) = media_photo_at(files, part.text) else { continue }
+        part.more = sheet_clean(p.name)
+        part.cells = [std.enc.base64_str(media_bmp(p).view_of(), .Standard)]
+    }
+}
+
+/// A photo on the sheet. It names the photo, so that a body that holds its bytes prints the real one in its place.
+pub fn media_figure(p: SheetPart) -> str {
+    if p.cells.len() != 1 || !media_hex(p.text, 12) { return "" }
+    let name = sheet_escape(p.more)
+    "<figure><img data-photo=\"${p.text}\" src=\"data:image/bmp;base64,${p.cells[0]}\" alt=\"$name\">${if name == "" { "" } else { "<figcaption dir=\"auto\">$name</figcaption>" }}</figure>"
+}

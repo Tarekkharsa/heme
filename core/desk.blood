@@ -22,7 +22,7 @@ pub struct Win {
 pub struct Named { name: str, leash: Leash }
 
 @derive(Copy, Eq)
-pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper, Machine }
+pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper, Machine, Media }
 
 /// What a yes on a card does.
 pub enum CardYes {
@@ -104,6 +104,8 @@ pub struct Desk {
     paper: Paper
     /// The computer itself, where Heme is all it runs. See core/machine.blood.
     machine: Machine
+    /// The person's photos and sound. See core/media.blood.
+    media: Media
     /// A sheet that waits for the body to print it, print.blood.
     printer: Printer
     /// Wishes that couldn't be done yet, offered once when they can (`core/waits.blood`).
@@ -129,7 +131,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), spare: Spare.new(), net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, card_from: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), outward: "", heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), things: Things.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), media: Media.new(), outward: "", heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), things: Things.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -575,7 +577,7 @@ pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
         return
     }
     if d.over != .None {
-        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else if d.over == .Machine { d.machine_key(code, mods) } else { d.over_key(code) }
+        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else if d.over == .Machine { d.machine_key(code, mods) } else if d.over == .Media { d.media_view_key(code, mods) } else { d.over_key(code) }
         return
     }
     if cmd {
@@ -732,7 +734,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
             }
         }
         .Launcher => d.launcher_key(code)
-        .Card | .Settle | .Web | .Paper | .Machine => {}
+        .Card | .Settle | .Web | .Paper | .Machine | .Media => {}
         .Ahead => d.ahead_key(code)
         .Rewind => {
             let n = d.store.count()
@@ -1219,6 +1221,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.waits_tick()
     d.things_tick()
     d.machine_tick()
+    d.media_tick()
     let out: u32 = 0
     let second = d.shows_seconds() && time / 1000 != turned / 1000
     d.next_tick()
@@ -1251,7 +1254,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     if d.link.dial() != d.dialed { out = out | WANT_DIAL }
     if d.link.has_out() || d.shares.has_out() || d.spare.wire.has_out() { out = out | WANT_LINK }
     if d.net_out.len() > 0 { out = out | WANT_NET }
-    out | d.far_wants() | d.guests_wants() | d.ring_wants() | (if d.outward != "" { WANT_OPEN } else { 0 }) | d.machine_wants()
+    out | d.far_wants() | d.guests_wants() | d.ring_wants() | (if d.outward != "" { WANT_OPEN } else { 0 }) | d.machine_wants() | d.media_wants()
 }
 
 /// The menu that a long press brings, at once, for the widget at this cell. A body says so when the other
@@ -1299,9 +1302,9 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
         if d.over == .Web { d.web_point(kind, x, y) } else { d.paper_point(kind, x, y) }
         return
     }
-    if d.over == .Machine {
+    if d.over == .Machine || d.over == .Media {
         d.glass.press = .None
-        d.machine_point(kind, x, y)
+        if d.over == .Media { d.media_point(kind, x, y) } else { d.machine_point(kind, x, y) }
         return
     }
     if kind == 0 {
@@ -1366,6 +1369,7 @@ pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
     }
     if d.over == .Paper { return d.paper_takes(x, y) }
     if d.over == .Machine { return d.machine_takes(x, y) }
+    if d.over == .Media { return d.media_takes(x, y) }
     if d.over != .None || y + 1 == d.grid.h && !d.narrow() { return false }
     if d.space != 0 { return d.text_window_at(x, y) }
     // The buttons to talk and to call are beside the prompt.
@@ -1441,6 +1445,7 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
         return
     }
     if y == 0 {
+        if d.media_small_tap(x) { return }
         if x < 8 || d.tiny() || d.paged() && d.chips().len() == 0 { d.launch() }
         else if x < 8 + SPACES * d.space_wide() && d.shows_spaces() && d.narrow() { d.go((x - 8) / d.space_wide()) }
         else {

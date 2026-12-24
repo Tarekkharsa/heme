@@ -13,7 +13,7 @@ from term import Term
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Android/Sdk")
 ap = argparse.ArgumentParser(); ap.add_argument("--keep", action="store_true", help="leave the emulator running"); ap.add_argument("--serial", help="use this running emulator, started by --keep"); ap.add_argument("--shots", default=f"{ROOT}/out/android/shots")
-ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "speech", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
+ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "speech", "media", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
 opt = ap.parse_args()
 APP, MAIN = "os.heme", "os.heme/.Heme"
 os.makedirs(opt.shots, exist_ok=True)
@@ -553,6 +553,85 @@ def speech():
     for p in found: sh(f"pm enable --user 0 {p}", check=False)
     sh("wm size reset; wm density reset"); adb("uninstall", APP)
 
+def media():
+    """Photos and sound of the person's own: chosen in Android's chooser, kept sealed and without hidden data, shown as they are, and played with Android's own buttons while the screen is off."""
+    import io
+    words = lambda: " ".join(adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False).split())
+    def tune():
+        m = logged(r"HEME tune (.*)", lambda: start("--ez tune true"), 8); return dict(re.findall(r"(\w+)=(\S*)", m.group(1))) if m else {}
+    def session(): return sh("dumpsys media_session", check=False)
+    def vivid(im):
+        """The share of dots that are pure magenta or green: the real photo has many, its small picture is a grey blur."""
+        b = im.resize((im.width // 4, im.height // 4), Image.NEAREST).tobytes(); return sum(1 for i in range(0, len(b), 3) if b[i] > 180 and b[i + 2] > 180 and b[i + 1] < 90 or b[i + 1] > 180 and b[i] < 90 and b[i + 2] < 90) * 3 / len(b)
+    def choose(names): return logged(r"HEME chooses (\d+)", lambda: start("--es choose " + q(names)), 8)
+    sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); adb("install", "-g", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
+    powers = int(state()["powers"]); check("this phone keeps photos and sound inside Heme", powers & 16777216, powers); print("     takes photos into Heme", bool(powers & 33554432))
+    asks = sh(f"dumpsys package {APP}"); check("no permission for files or the camera is asked for", not re.search(r"android\.permission\.(READ_MEDIA|READ_EXTERNAL|WRITE_EXTERNAL|CAMERA|MANAGE_EXTERNAL)", asks))
+
+    # A photo of small squares, taken with the phone on its side, that says where it was taken, with what, and a note.
+    im = Image.new("RGB", (400, 300)); im.putdata([(255, 0, 255) if (x // 10 + y // 10) % 2 else (0, 255, 0) for y in range(300) for x in range(400)])
+    ex = Image.Exif(); ex[0x010F] = "HemeCam"; ex[0x0112] = 6; ex[0x8825] = {1: "N", 2: (25.0, 12.0, 0.0), 3: "E", 4: (55.0, 16.0, 0.0)}
+    out = io.BytesIO(); im.save(out, "JPEG", quality=92, subsampling=0, exif=ex.tobytes()); raw = out.getvalue(); raw = raw[:2] + b"\xff\xfe" + struct.pack(">H", 13) + b"secret note" + raw[2:]
+    check("the test photo carries a place, a camera and a note", b"HemeCam" in raw and b"secret note" in raw and len(Image.open(io.BytesIO(raw)).getexif().get_ifd(0x8825)) == 4 and Image.open(io.BytesIO(raw)).size == (400, 300))
+    files = {"lake.jpg": raw, "nothing.jpg": b"this is no picture, only words\n" * 40, "nothing.mp3": b"this is no sound, only words\n" * 400}
+    for name, secs in (("Morning.wav", 40), ("Evening.wav", 6)):
+        w = io.BytesIO()
+        with wave.open(w, "wb") as f: f.setparams((1, 2, 8000, 0, "NONE", "")); f.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(i * (0.2 if secs > 10 else 0.3)))) for i in range(8000 * secs)))
+        files[name] = w.getvalue()
+    for name, b in files.items():
+        open(f"{work}/{name}", "wb").write(b); adb("push", f"{work}/{name}", f"/data/local/tmp/{name}"); sh(f"run-as {APP} cp /data/local/tmp/{name} files/{name}")
+
+    key("KEYCODE_F3"); text("add a picture"); key("KEYCODE_ENTER")
+    check("Android's own chooser opens for pictures", until(lambda: APP not in focus() and re.search(r"documentsui|photopicker|providers\.media", focus()), 12), focus()); shot("media-chooser")
+    key("KEYCODE_BACK"); time.sleep(1); key("KEYCODE_BACK") if APP not in focus() else None; time.sleep(1); start("--ez words true"); time.sleep(1)
+    check("choosing nothing keeps nothing", APP in focus() and b"media/p-" not in ledger(), focus())
+
+    choose("nothing.jpg"); key("KEYCODE_F3"); text("add a picture"); key("KEYCODE_ENTER")
+    check("a file that is no picture is not kept, and Heme says so", until(lambda: "can't read that file" in words(), 8) and b"media/p-" not in ledger(), words())
+    choose("lake.jpg"); key("KEYCODE_F3"); text("add a picture"); key("KEYCODE_ENTER")
+    m = until(lambda: re.search(rb"media/p-([0-9a-f]{12})", ledger()), 12); pid_ = m.group(1).decode() if m else "none"
+    check("the photo is a line in the ledger, and Heme asks who or what it is", m and until(lambda: "Who or what is it" in words(), 6), words())
+    logged(r"HEME media (-?\d+) sealed=(\d+)", lambda: start(f"--es show {pid_}"), 8); kept = adb("exec-out", f"run-as {APP} cat files/media.opened", check=False, raw=True)
+    check("what is kept is a picture again", kept[:3] == b"\xff\xd8\xff", kept[:8])
+    check("the place, the camera and the note are gone from it", kept[:2] == b"\xff\xd8" and not any(t in kept for t in (b"HemeCam", b"secret note", b"Exif")) and len(Image.open(io.BytesIO(kept)).getexif()) == 0, [t for t in (b"HemeCam", b"secret note", b"Exif") if t in kept])
+    check("and it stands upright, as it was held", kept[:2] == b"\xff\xd8" and Image.open(io.BytesIO(kept)).size == (300, 400), kept[:2] == b"\xff\xd8" and Image.open(io.BytesIO(kept)).size)
+    sealed = adb("exec-out", f"run-as {APP} cat files/media/{pid_}", check=False, raw=True)
+    check("at rest it is sealed: no picture can be read from the file", sealed[:8] == b"HEMEMED1" and b"JFIF" not in sealed and b"\xff\xd8\xff" not in sealed[:64], sealed[:16])
+    time.sleep(1.5); a = shot("media-viewer"); check("the real photo is on the screen, not only its small picture", vivid(a) > 0.1, vivid(a))
+    text("Lina at the lake"); key("KEYCODE_ENTER"); check("a name written under it is kept", holds("name Lina at the lake"))
+    sh("uiautomator dump /sdcard/w.xml", check=False); tree = sh("cat /sdcard/w.xml", check=False); check("a screen reader hears its name", "Lina at the lake" in tree, tree[-1500:])
+    key("KEYCODE_ESCAPE"); time.sleep(0.5)
+
+    run("a picture frame"); until(lambda: "not kept yet" in words(), 8); time.sleep(1); text("y"); time.sleep(2)
+    a = shot("media-frame"); check("a frame on the glass shows it", vivid(a) > 0.02, vivid(a))
+    run("show the photo of lina"); check("it is found by its name", until(lambda: "on a page" in words(), 6), words())
+    text("delete this photo"); key("KEYCODE_ENTER"); check("it can be deleted, and its bytes wait for undo", until(lambda: "For 7 days" in words(), 6) and pid_ in sh(f"run-as {APP} ls files/media"), words())
+    run("undo"); time.sleep(1); check("undo brings it back", holds("name Lina at the lake"))
+
+    choose("nothing.mp3"); run("add music")
+    check("a file that is no sound is not kept", until(lambda: "can't read that file" in words(), 10) and len(sh(f"run-as {APP} ls files/media").split()) == 2, (words(), sh(f"run-as {APP} ls files/media")))
+    choose("Morning.wav,Evening.wav"); run("add music"); check("two songs are in Heme, called by their names", holds("\tMorning\t", 15) and holds("\tEvening\t"))
+    run("a music player"); until(lambda: "not kept yet" in words(), 8); time.sleep(1); text("y"); time.sleep(1.5)
+    run("play my music"); t = until(lambda: (lambda t: t if t.get("sounds") == "true" else None)(tune()), 15) or {}
+    check("it plays", t.get("at") == "0" and t.get("title") == "Morning", t); shot("media-player")
+    check("Android is told what plays, and a service keeps it going", t.get("session") == "true" and t.get("service") == "true" and "Morning" in session() and "isForeground=true" in sh(f"dumpsys activity services {APP}"), (t, session()[-800:]))
+    key("KEYCODE_MEDIA_PAUSE"); t = until(lambda: (lambda t: t if t.get("sounds") == "false" else None)(tune()), 8) or {}; check("the pause button of a headset or the lock screen pauses it", t.get("playing") == "false", t)
+    key("KEYCODE_MEDIA_PLAY"); t = until(lambda: (lambda t: t if t.get("sounds") == "true" else None)(tune()), 8) or {}; check("and its play button goes on", t.get("playing") == "true", t)
+    run("louder"); t = tune(); check("louder is louder", t.get("loud") == "85", t)
+    before = int(tune().get("ms", 0)); key("KEYCODE_SLEEP"); time.sleep(5); dark = session(); in_front = sh(f"dumpsys activity services {APP}")
+    sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1); start("--ez words true"); time.sleep(1.5); t = tune()
+    check("it goes on while the screen is off", t.get("sounds") == "true" and int(t.get("ms", 0)) >= before + 3500 and "isForeground=true" in in_front and "Morning" in dark, (before, t))
+    key("KEYCODE_MEDIA_NEXT"); t = until(lambda: (lambda t: t if t.get("at") == "1" and t.get("sounds") == "true" else None)(tune()), 8) or {}
+    check("the next button plays the next one, and Heme shows it", t.get("title") == "Evening" and until(lambda: "Evening" in words(), 5), (t, words()))
+    t = until(lambda: (lambda t: t if t.get("at") == "-1" else None)(tune()), 15) or {}
+    check("the list ends by itself, and then nothing runs", t.get("service") == "false" and t.get("session") == "false" and "Player" not in sh(f"dumpsys activity services {APP}"), (t, sh(f"dumpsys activity services {APP}")[-600:]))
+
+    run("play my music"); until(lambda: tune().get("sounds") == "true", 10); sh(f"am force-stop {APP}"); size(450, 450, 320); start("--ez round true --ez words true"); time.sleep(2.5)
+    run("a music player"); time.sleep(1.5); shot("media-watch"); w = words(); check("on a watch the player is play, pause and next", "play" in w and "louder" not in w and "Add music" not in w, w)
+    sh("wm size reset; wm density reset"); time.sleep(2)
+    check("nothing crashed on the way", "FATAL EXCEPTION" not in adb("logcat", "-d", "-b", "crash"), adb("logcat", "-d", "-b", "crash")[-1500:])
+    adb("uninstall", APP)
+
 def plain():
     want = want_hash()
     if "arm64" in sh("getprop ro.product.cpu.abilist"):
@@ -574,7 +653,7 @@ try:
     if not serial: begin()
     for s in ("secure immersive_mode_confirmations confirmed", "system accelerometer_rotation 0", "system user_rotation 0", "global auto_time 0", "global auto_time_zone 0", "secure show_ime_with_hard_keyboard 1"): sh("settings put " + s)
     if opt.join: member(opt.join)
-    for part in () if opt.join else (alone, leaves, rings, circle, speech, plain):
+    for part in () if opt.join else (alone, leaves, rings, circle, speech, media, plain):
         if opt.part in (None, part.__name__): part()
     print("failed:", bad)
 finally:

@@ -31,6 +31,9 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **One device lends to another.** A browser without a model uses your computer's. A phone without the net borrows it.
 - **It uses what your phone already has.** "Call Anna", "text Anna saying on my way", "take a photo", "directions to the station": the phone's
   own app opens with everything filled in, and you press call or send. Heme never does that by itself.
+- **Your own photos and music.** "Take a photo", "this is Lina at the lake", "a picture frame", "play my music", "stop in 20 minutes": in a
+  browser and on Android, sealed on the device. Where it was taken is removed from a photo before it is kept. Your other devices get the name
+  and a small picture, and the whole thing only when you ask. Nothing is built in, and there are no films yet ([photos and sound](docs/MEDIA.md)).
 - **Say it in your language.** The screen itself is in English, Arabic, German, French or Spanish: say which. An AI understands the sentences that Heme's own rules don't, and answers questions. A small one can run on
   your own computer, for all your devices, so what you say goes to nobody else. Claude is there if you choose it. Without any AI Heme still works.
 - **Your voice, their hands.** Hold a button on the phone and say "open Firefox on my computer". You allow each device once, at the
@@ -105,7 +108,7 @@ A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.
 ## Read more
 
 [Widgets](docs/WIDGETS.md) · [Circle](docs/CIRCLE.md) · [Voice](docs/VOICE.md) · [Hands](docs/HANDS.md) · [Sharing](docs/SHARING.md) · [Moving in](docs/MOVING.md) ·
-[Bringing your files](docs/BRING.md) · [A lent browser](docs/WEB.md) · [Look](docs/LOOK.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
+[Bringing your files](docs/BRING.md) · [Photos and sound](docs/MEDIA.md) · [A lent browser](docs/WEB.md) · [Look](docs/LOOK.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
 
 `core/` is the kernel, `body/` the part for each machine, `hub/` and `hub-cloud/` pass messages, `companion/`, `bring/` and `browse/` help on a
 computer with another system, `linux/` makes a full system on Linux's drivers, `tools/` builds and tests.
@@ -143,7 +146,7 @@ The last one puts eleven devices of every kind this computer can hold into one c
   machines of GitHub; Android in an emulator; iPhone, iPad and Apple Watch in simulators and the Mac app on a Mac, all of GitHub; a phone and a computer as two processes in one circle, from a spoken sentence to
   the deed and back; and eleven devices at once (a terminal on three processors, a phone's page, the Android app, Windows, the Linux desktop, the Linux image and
   bare metal, both on two processors), where each gets the files of all others and asks the model of one.
-- **Not tried yet:** any real phone, watch, graphics card, Wi-Fi or microphone; a PC of a person; Firefox and Safari; an installation on a real disk.
+- **Not tried yet:** any real phone, watch, graphics card, Wi-Fi, microphone, camera or loudspeaker; a PC of a person; Firefox and Safari; an installation on a real disk.
 - **Not reviewed:** the protocols and Blood's cryptography. A hub can't read your circle, but it can hold messages back.
 - **Not finished:** letters of Devanagari aren't joined.
 - The ledger is sealed on the disk except on bare metal; on a Linux desktop its key lies beside it ([sealed at rest](docs/DESIGN.md#sealed-at-rest)). The images aren't signed for Secure Boot. Updates are signed, but there is no release with a key yet. Blood itself is an early pre-release.
