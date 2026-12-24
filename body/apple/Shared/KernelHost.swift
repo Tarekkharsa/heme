@@ -39,7 +39,7 @@ final class KernelHost: NSObject {
             #endif
         }()
     }
-    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128, LETTERS: UInt32 = 2048, CLOSED: UInt32 = 4096, WEB: UInt32 = 8192, PHONE: UInt32 = 16384
+    static let NET: UInt32 = 2, EARS: UInt32 = 4, VOICE: UInt32 = 8, MIC: UInt32 = 32, SPEAKER: UInt32 = 64, LOCK: UInt32 = 128, LETTERS: UInt32 = 2048, CLOSED: UInt32 = 4096, WEB: UInt32 = 8192, PHONE: UInt32 = 16384, SHARE: UInt32 = 65536, COPY: UInt32 = 131072
 
     // Told on the main thread.
     var picture: ((CGImage, Glass) -> Void)?

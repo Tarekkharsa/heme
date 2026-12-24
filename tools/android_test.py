@@ -292,6 +292,9 @@ def leaves():
     text("Anna's number is 050 123 4567"); key("KEYCODE_ENTER"); check("a number is kept", until(lambda: "0501234567" in words(), 6), words())
     goes("call Anna", "call", 16384); goes("text Anna saying on my way", "message", 16384, "on my way")
     goes("open wikipedia.org", "page", 8192); goes("directions to Dubai Mall", "map", 16384); goes("take a photo", "camera", 32768); goes("my photos", "photos", 32768)
+    start("--es out " + q("share:Open%20this%3A%20https%3A%2F%2Fa.example%2F%23b")); time.sleep(1)
+    def sheet(): sh("uiautomator dump /sdcard/w.xml", check=False); return sh("cat /sdcard/w.xml", check=False)
+    check("a link goes to the phone's own list of apps, as it was meant", powers & 65536 and until(lambda: "https://a.example/#b" in sheet(), 15), (powers, sheet()[-1500:])); shot("leaves-share"); key("KEYCODE_BACK")
     adb("uninstall", APP)
 
 def set_(): return "os.heme.RING" in sh("dumpsys alarm").split("Past-due")[0] # Android has an alarm of ours

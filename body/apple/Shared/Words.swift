@@ -44,6 +44,14 @@ enum Words {
         return first.uppercased() + words.dropFirst()
     }
 
+    /// A text to give to another app: "share:" for the list of apps, "copy:" for the clipboard.
+    static func given(_ at: String) -> (sheet: Bool, text: String)? {
+        for kind in ["share:", "copy:"] where at.hasPrefix(kind) && at.utf8.count <= 6000 {
+            if let text = String(at.dropFirst(kind.count)).removingPercentEncoding, !text.isEmpty { return (kind == "share:", text) }
+        }
+        return nil
+    }
+
     /// What the kernel wants opened, the way Apple writes it. Nothing but these is ever opened.
     static func address(_ at: String) -> URL? {
         guard at.utf8.count <= 2000, at.unicodeScalars.allSatisfy({ $0.value > 32 && $0.value < 127 }) else { return nil }

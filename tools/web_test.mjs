@@ -281,7 +281,7 @@ async function trusted(local) {
   check('Chrome reads the manifest', !m.errors.length && seen.start_url === local && seen.icons[0].src.startsWith('data:image/png'), m.errors)
   const why = (await p.send('Page.getInstallabilityErrors')).result.installabilityErrors.map(e => e.errorId).filter(e => e !== 'in-incognito'); check('Chrome would install it', why.length === 0, why)
   check('the screen can be kept awake', await until(() => p.js(`awake !== null && typeof awake === 'object' && !awake.released`)), await p.js('String(awake)'))
-  await p.log('^load'); check('microphone, speaker and screen lock are powers', / powers=10466 /.test(await p.kept()), (await p.kept()).slice(0, 200))
+  await p.log('^load'); check('microphone, speaker and screen lock are powers', / powers=141538 /.test(await p.kept()), (await p.kept()).slice(0, 200))
 
   const f9 = (type, more) => p.send('Input.dispatchKeyEvent', { type, key: 'F9', code: 'F9', windowsVirtualKeyCode: 120, ...more })
   const heard = async n => (await p.log('^heard size=(\\d+) most=(\\d+) rises=(\\d+) peak=(\\d+) jump=(\\d+)', n))[n - 1]?.slice(1).map(Number) ?? []
@@ -338,6 +338,7 @@ async function leaves(home) {
   await p.order('open tel:+971501234567'); await left(2); await p.order('open mailto:a@b.example?body=hi%20there'); check('a call and a letter go to their apps', (await left(3)).slice(1).join() === 'tel:+971501234567,mailto:a@b.example?body=hi%20there', await p.js('left'))
   for (const bad of ['javascript:left.push(1)', 'file:///etc/hosts', 'http://example.org/', 'data:text/html,x', 'camera:', 'https://a b']) { await p.order('open ' + bad); await sleep(60) }
   await sleep(300); check('and nothing else does', (await p.js('left.length')) === 3, await p.js('left'))
+  await p.js(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { left.push('copied ' + t) } } })`); await p.order('open copy:https%3A%2F%2Fa.example%2F%23b'); check('a text goes into the clipboard as it was meant', (await left(4))[3] === 'copied https://a.example/#b', await p.js('left')); await p.js('left.pop()')
   await sleep(5500); await p.send('Runtime.evaluate', { expression: `(() => { const s = 'open https://late.example/'; for (const c of s) heme.key(c.charCodeAt(0)); heme.key(13) })()` })
   check('what was only spoken waits for a press', (await p.log('^note Press once more')).length === 1 && (await p.js('left.length')) === 3, await p.js('left'))
   await p.tap(200, 200); check('and then opens', (await left(4))[3]?.startsWith('https://late.example/'), await p.js('left'))

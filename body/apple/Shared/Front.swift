@@ -40,12 +40,12 @@ final class Front: ObservableObject {
         powers |= KernelHost.LETTERS
         #endif
         #if os(iOS)
-        powers |= KernelHost.WEB
+        powers |= KernelHost.WEB | KernelHost.SHARE
         if UIDevice.current.userInterfaceIdiom == .phone { powers |= KernelHost.PHONE }
         #elseif os(watchOS)
         powers |= KernelHost.PHONE
         #else
-        powers |= KernelHost.WEB
+        powers |= KernelHost.WEB | KernelHost.COPY
         #endif
         if Helpers.ears { powers |= KernelHost.EARS }
         if Sound.mayListen { powers |= KernelHost.MIC }
@@ -108,6 +108,25 @@ final class Front: ObservableObject {
 
     /// A call, a message, a page or a map, in the app for it. The person presses call or send there.
     private static func leave(to at: String, not: @escaping () -> Void) {
+        #if os(iOS)
+        if let given = Words.given(at) {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            guard var top = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return not() }
+            while let over = top.presentedViewController { top = over }
+            let sheet = UIActivityViewController(activityItems: [given.text], applicationActivities: nil)
+            // An iPad shows it as a bubble, which has to come from somewhere.
+            sheet.popoverPresentationController?.sourceView = top.view
+            sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+            sheet.popoverPresentationController?.permittedArrowDirections = []
+            return top.present(sheet, animated: true)
+        }
+        #elseif os(macOS)
+        if let given = Words.given(at) {
+            NSPasteboard.general.clearContents()
+            if !NSPasteboard.general.setString(given.text, forType: .string) { not() }
+            return
+        }
+        #endif
         guard let url = Words.address(at) else { return not() }
         #if os(iOS)
         UIApplication.shared.open(url) { if !$0 { not() } }

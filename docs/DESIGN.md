@@ -436,9 +436,12 @@ body opens it.
 | `https://...` | the page |
 | `geo:0,0?q=PLACE` | the map; without a telephone it is a page of OpenStreetMap |
 | `camera:`, `photos:` | those apps |
+| `share:TEXT` | the system's list of apps to give a text to. Power 65536 |
+| `copy:TEXT` | nothing: the text is in the clipboard. Power 131072 |
 
 - **The person sends.** Nothing is called, sent or bought by Heme: the last press is always in the other app. So Heme
   needs no permission for calls, messages, contacts or the camera.
+- **A share link** is given away with the first of the two that a device has; without either there is the picture to scan.
 - **Only for who is there.** Asked from another device, or by a model, the line becomes a button that only the person in
   front of the device can press.
 - **Numbers.** "Anna's number is 050 123 4567" is kept in `notes/numbers.txt`, for the whole circle. A number is digits

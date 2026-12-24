@@ -50,6 +50,7 @@ HANDLE thread(DWORD (WINAPI* f)(void*), void* with);
 /* window.c */
 extern HWND window;
 void window_make(void);
+void window_copy(const char* s, size_t n); /* %XX for signs */
 void window_show(void);
 void window_full(void);              /* the whole screen, or back */
 bool window_visible(void);

@@ -84,6 +84,21 @@ static void key(uint32_t code, uint32_t mods) { reader_input(true); ok(kernel_ke
 static bool pressed(int vk) { return GetKeyState(vk) < 0; }
 static bool eaten; /* the key that is down was used, so the character Windows makes of it is not */
 
+static int hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+/* A text the person here asked for, for another program to paste. It comes with its signs as %XX. */
+void window_copy(const char* s, size_t n) {
+  char* plain = take(n + 1); size_t m = 0;
+  for (size_t i = 0; i < n; i++) if (s[i] == '%' && i + 2 < n && hex(s[i + 1]) >= 0 && hex(s[i + 2]) >= 0) { plain[m++] = (char)(hex(s[i + 1]) << 4 | hex(s[i + 2])); i += 2; } else plain[m++] = s[i];
+  wchar_t* w = wide(plain, m); size_t size = (wlen(w) + 1) * 2; bool done = false;
+  if (OpenClipboard(window)) {
+    HGLOBAL h = EmptyClipboard() ? GlobalAlloc(GMEM_MOVEABLE, size) : 0; void* to = h ? GlobalLock(h) : 0;
+    if (to) { memcpy(to, w, size); GlobalUnlock(h); done = SetClipboardData(CF_UNICODETEXT, h) != 0; } /* from then on it is Windows' */
+    if (h && !done) GlobalFree(h);
+    CloseClipboard();
+  }
+  drop(w); drop(plain);
+  if (!done) ok(kernel_note(&K, "Another program holds the clipboard. Try it once more."));
+}
 static void paste(void) {
   if (!OpenClipboard(window)) return;
   HANDLE h = GetClipboardData(CF_UNICODETEXT); const wchar_t* s = h ? GlobalLock(h) : 0;

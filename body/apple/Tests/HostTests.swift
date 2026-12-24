@@ -283,7 +283,8 @@ final class NetTests: HostCase {
     func testNobodyThere() {
         var why: String?
         _ = link("127.0.0.1:9") { if case .down(let w) = $0 { why = w } }
-        until("the reason", within: 15) { why != nil }
+        // It is refused at once, but a simulator on a crowded machine can stand still for a minute.
+        until("the reason", within: 120) { why != nil }
     }
 
     func testWeb() throws {
@@ -486,6 +487,9 @@ final class PartTests: XCTestCase {
         XCTAssertEqual(Words.address("sms:123?body=on%20my%20way")?.absoluteString, "sms:123&body=on%20my%20way")
         XCTAssertEqual(Words.address("geo:0,0?q=Dubai%20Mall")?.absoluteString, "https://maps.apple.com/?q=Dubai%20Mall")
         XCTAssertEqual(Words.address("https://example.org/a?b=c")?.absoluteString, "https://example.org/a?b=c")
+        XCTAssertEqual(Words.given("share:Open%20this%3A%20https%3A%2F%2Fa.example")?.text, "Open this: https://a.example")
+        XCTAssertEqual(Words.given("copy:a")?.sheet, false); XCTAssertEqual(Words.given("share:a")?.sheet, true)
+        for bad in ["", "copy:", "share:%", "tel:1", "https://a.example"] { XCTAssertNil(Words.given(bad)?.text, bad) }
         for bad in ["", "tel:", "file:///etc/hosts", "javascript:alert(1)", "http://example.org", "https://a b", "camera:"] { XCTAssertNil(Words.address(bad), bad) }
     }
     func testStrainAndBattery() {

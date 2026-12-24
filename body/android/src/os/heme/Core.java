@@ -45,7 +45,7 @@ final class Core implements Runnable {
     static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15;
     private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9, OPEN = 10, PARTS = 11;
     private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192, WANT_OPEN = 16384;
-    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768; // powers
+    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768, SHARE = 65536; // powers
     static final int TEST = -1; // the kernel a test speaks for
     private static final long FOREVER = Long.MAX_VALUE;
 
@@ -555,7 +555,8 @@ final class Core implements Runnable {
             | (Rings.closed(app) ? CLOSED : 0)
             | (opens(has, new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")).addCategory(Intent.CATEGORY_BROWSABLE)) ? BROWSER : 0)
             | (has.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && opens(has, new Intent(Intent.ACTION_DIAL)) ? PHONE : 0)
-            | (opens(has, new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ? CAMERA : 0);
+            | (opens(has, new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ? CAMERA : 0)
+            | (opens(has, new Intent(Intent.ACTION_SEND).setType("text/plain")) ? SHARE : 0);
     }
     private static boolean opens(PackageManager has, Intent i) { return has.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY) != null; }
 

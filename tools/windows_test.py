@@ -249,7 +249,8 @@ def real():
     u.ShowWindow(h.w, 6); time.sleep(0.6); was = cpu(); time.sleep(3); used = cpu() - was; check(f"and minimised ({used / 3 * 100:.1f}%)", used < 0.4); u.ShowWindow(h.w, 9); time.sleep(0.5)
     check("closes cleanly", h.end() == 0); h = Heme(exe=REAL, ledger=led); h.key(13); time.sleep(0.4); h.order("cat notes/keep.txt"); time.sleep(0.6); picture(h.w, "real-again"); check("remembers after a restart", b"remember me" in unseal(led) and b"still here" in unseal(led))
     h.order("write notes/third.txt before the kill"); has(b"before the kill"); h.kill(); h = Heme(exe=REAL, ledger=led); check("starts after being killed", h.w and b"before the kill" in unseal(led) and until(lambda: u.IsWindowVisible(h.w)))
-    u.SendMessageW(h.w, 0x104, 13, 1 << 29); time.sleep(0.8); r = W.RECT(); u.GetWindowRect(h.w, C.byref(r)); check("Alt+Enter takes the whole screen", (r.left, r.top, r.right, r.bottom) == (0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1)), (r.left, r.top, r.right, r.bottom)); picture(None, "real-full"); u.SendMessageW(h.w, 0x100, 0x7A, 1); time.sleep(0.4); u.GetWindowRect(h.w, C.byref(r)); check("F11 gives it back", (r.right, r.bottom) != (u.GetSystemMetrics(0), u.GetSystemMetrics(1)))
+    r = W.RECT(); whole = lambda: u.GetWindowRect(h.w, C.byref(r)) and (r.left, r.top, r.right, r.bottom) == (0, 0, u.GetSystemMetrics(0), u.GetSystemMetrics(1))
+    u.SendMessageW(h.w, 0x104, 13, 1 << 29); until(whole, 6); time.sleep(0.3); check("Alt+Enter takes the whole screen", whole(), (r.left, r.top, r.right, r.bottom)); picture(None, "real-full"); u.SendMessageW(h.w, 0x100, 0x7A, 1); time.sleep(0.4); u.GetWindowRect(h.w, C.byref(r)); check("F11 gives it back", (r.right, r.bottom) != (u.GetSystemMetrics(0), u.GetSystemMetrics(1)))
     h.key(13); time.sleep(0.4); h.order("off"); check("switching off ends it", h.wait() == 0)
 
 # --- the body alone ---
@@ -275,6 +276,8 @@ def keys():
         press(0x26); press(0x70); press(0x11, 0x41); press(0x10, 9); press(0x2E); press(8); press(27); got = after(r"^key 27 "); check("named keys and Ctrl", got == ["key 65537 0", "key 65569 0", "key 97 2", "key 9 1", "key 65545 0", "key 8 0", "key 27 0"], got)
         press(0x12, 0x58); press(0x12, 0x10, 0x58); press(0x12, 0x20); press(0x12); press(0x51); got = after(r"^key 113 "); check("Alt reaches the kernel and opens no menu", got == ["key 120 4", "key 120 5", "key 32 4", "key 113 0"], got)
         clipboard("a\tb\r\nc\x1b[31m\u00e9😀\r\n"); press(0x11, 0x56); press(0x51); got = after(r"^key 113 "); check("pasted text is only text", got == [f"key {ord(c)} 0" for c in "a  b\rc[31mé😀q"], got)
+        h.key(13); h.order("open copy:Take%20this%3A%20https%3A%2F%2Fa.example%2F%23%C3%A9"); time.sleep(0.4); after("^nothing", 0.3); press(0x11, 0x56); press(0x51); got = after(r"^key 113 "); check("a text Heme gives away can be pasted", got == [f"key {ord(c)} 0" for c in "Take this: https://a.example/#éq"], got); h.key(13)
+        after("^nothing", 0.3)
         press(0x78); got = after(r"^key 65609 "); u.PostMessageW(w, 0x100, 0x78, 0); u.PostMessageW(w, 0x100, 0x78, 1 << 30); u.PostMessageW(w, 8, 0, 0); u.PostMessageW(w, 0x101, 0x78, 0); u.PostMessageW(w, 0x102, 0x71, 0); got += after(r"^key 113 ")
         check("F9 is held to talk, and ends when let go or when the window loses the keys", got == ["key 65577 0", "key 65609 0"] * 2 + ["key 113 0"], got)
         dead(h, after)

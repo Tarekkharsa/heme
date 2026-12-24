@@ -31,7 +31,7 @@ typedef struct {
   const char* trap; uint32_t restarts; uint64_t restart_at; uint32_t burst;
 } kernel_t;
 
-enum { LEDGER_MAX = 8 << 20, POWER_LETTERS = 2048, POWER_WEB = 8192, POWER_PHONE = 16384, POWER_CAMERA = 32768 };
+enum { LEDGER_MAX = 8 << 20, POWER_LETTERS = 2048, POWER_WEB = 8192, POWER_PHONE = 16384, POWER_CAMERA = 32768, POWER_SHARE = 65536, POWER_COPY = 131072 };
 /* True when the kernel keeps crashing right after it restarts, so restarting again is no use. */
 bool kernel_hopeless(kernel_t*, uint64_t now_ms);
 /* Every call answers false when the kernel trapped; call kernel_start again to restart it. */

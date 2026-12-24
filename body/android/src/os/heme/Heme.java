@@ -173,6 +173,7 @@ public final class Heme extends Activity implements Core.Host {
                 go(i); break;
             }
             case "camera": go(new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)); break;
+            case "share": go(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Uri.decode(at.substring(6))), null)); break;
             case "photos": go(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY), new Intent(Intent.ACTION_VIEW, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)); break;
         }
     }
