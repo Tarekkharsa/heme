@@ -49,7 +49,9 @@ def add(t, item):
 def circle(first, second):
     line(first, "circle new"); link = all_(lambda: link_on(first, "(?!share-)"))
     line(second, f"circle join {link}"); all_(lambda: "join this circle?" in second.text()); second.send("y")
-    return bool(link) and all_(lambda: "joined" in first.text() or "joined" in second.text())
+    # A person at the device that is inside says yes to the one at the door.
+    asked = all_(lambda: "let this device in?" in first.text()); rest(1); first.send("y")
+    return bool(link) and bool(asked) and all_(lambda: "joined" in first.text() or "joined" in second.text())
 
 def hub_start():
     return subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

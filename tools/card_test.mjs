@@ -118,6 +118,10 @@ try {
   await b.shot('take-phone')
   check('a finger says yes', await b.tap(/take them/), await b.text())
   check('everything is back', await b.shows(/Your things are here/, 15000) && await b.shows(/Milk/i), await b.text())
+  // The circle lets nobody in by the card alone: the device says where the yes has to come from, and waiting is one touch.
+  check('the device says that it waits for a yes on another one, with its numbers', await b.shows(/say yes on your other device/) && await b.says(/Both show these numbers: \d{3} \d{3}/) && await b.says(/Say yes on one of your other devices/), await b.text())
+  await sleep(900); await b.shot('door-phone'); await b.view('watch'); await sleep(500); await b.shot('door-watch'); await b.view('phone'); await sleep(500)
+  check('a finger on "wait" puts the question away', await b.tap(/\bwait\b/) && await until(async () => !/say yes on your other device/.test(await b.text())), await b.text())
   check('and the device the copy came from can be taken out', await b.says(/browser-\w+ is still in your circle\. If it is lost, take it out\./) && await b.shows(/take the lost device out/), await b.text())
   await sleep(600); await b.shot('back-phone')
 
