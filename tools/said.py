@@ -161,6 +161,12 @@ ROWS = [
      "lösch * von *|lösche * von *|lösche * aus *|lösch * aus *|entferne * von *|entferne * aus *|nimm * von *|nimm * aus *|streich * von *|streiche * von *",
      "enlève * de *|retire * de *|supprime * de *|efface * de *|enlève * du *|retire * du *|supprime * du *|efface * du *|enlève * des *",
      "quita * de *|borra * de *|elimina * de *|saca * de *|quita * del *|borra * del *|elimina * del *|saca * del *"),
+    # What stands on it, to be told: "what is on the shopping list".
+    ("list.what", "what is on *|what's on *|whats on *|what is still on *|what's still on *|what is left on *|what's left on *|what do i have on *|what do we have on *|read * to me|read me *|read out *|read *|tell me what is on *|tell me what's on *",
+     "ماذا في *|ما الموجود في *|ماذا يوجد في *|ما في *|وش في *|شو في *|ايش في *|اقرأ *|اقرأ لي *",
+     "was steht auf *|was steht noch auf *|was ist auf *|was ist noch auf *|lies * vor|lies mir * vor|was habe ich auf *",
+     "qu'est-ce qu'il y a sur *|qu'est-ce qu'il reste sur *|qu'y a-t-il sur *|il y a quoi sur *|que reste-t-il sur *|lis *|lis-moi *",
+     "qué hay en *|qué queda en *|qué tengo en *|qué falta en *|léeme *|lee *"),
     ("list.empty", "empty *|empty out *|clear *|clear out *|clear everything on *|clear everything from *|clear all of *|wipe *|delete everything on *|delete everything from *|remove everything from *|remove everything on *|start * again|start * over",
      "أفرغ *|فرغ *|امسح كل *|امسح كل ما في *|احذف كل ما في *|نظف *",
      "leere *|leer *|* leeren|lösche alles auf *|lösch alles auf *|lösche alles von *|alles von * löschen|mach * leer",

@@ -251,6 +251,7 @@ pub fn Desk.list_hears(mut d: Desk, line: str) -> bool {
     let w = said_heard(line)
     if w.len() == 0 { return false }
     let lists = d.list_names()
+    if d.list_what(line, w, lists) { return true }
     if d.list_where(line, w, lists) { return true }
     if d.list_need(line, w, lists) { return true }
     if lists.len() == 0 { return false }
@@ -341,6 +342,51 @@ fn Desk.list_do(mut d: Desk, line: str, what: str, lists: Vec<str>, how: str) ->
     if missing.len() > 0 { said.push(" ${d.word_with("list.not.on", "what", d.list_names_of(missing)).replace("{name}", shown)}") }
     d.list_told(said)
     true
+}
+
+/// Whether a folded word says "list": alone, or at the end of a German one, "Einkaufsliste".
+fn list_word(x: str) -> bool { x.ends_with("liste") || x.ends_with("zettel") || said_listed(said_row("list"), x) && !in_list("app page thing widget program panel", x) }
+
+/// "what is on the shopping list": it is told, and nothing is made. A question about a list that isn't there says so,
+/// with a button that makes it. False when no list is asked about.
+fn Desk.list_what(mut d: Desk, line: str, w: Vec<str>, lists: Vec<str>) -> bool {
+    if line.len() > 120 { return false }
+    for got in said_fits(w, "list.what") {
+        let key = thing_key(said_words(got[0]), said_row("small"), "")
+        let named = d.plain_thing(got[0])
+        let name = if named != "" && lists.contains(named) { named } else { "" }
+        if name == "" {
+            if !key.any({ x => list_word(x) }) { continue }
+            if key.all({ x => said_listed(said_row("list"), x) }) {
+                name = if lists.len() == 1 { lists[0].clone() } else { d.list_recent(lists) }
+                if name == "" && lists.len() > 1 {
+                    d.list_ask(d.word("list.which.list"), lists, "what is on {list}")
+                    return true
+                }
+            }
+        }
+        if name != "" {
+            let left: Vec<str> = []
+            let more = false
+            for t in d.list_things(name) { if !t.done { if left.len() < 12 { left.push(clipped(t.name, 40)) } else { more = true } } }
+            let shown = d.shown_name(name)
+            let all = std.text.join(left, ", ")
+            if more { all.push(", …") }
+            d.over = .None
+            d.show_on(name)
+            d.glass.answer = [Line { text: if left.len() == 0 { d.word_with("list.nothing", "name", shown) } else { d.word_with("list.on", "name", shown).replace("{what}", all) }, tone: 0 }]
+            return true
+        }
+        // Its name as it was written, without the word for a list.
+        let own: Vec<str> = []
+        for x in said_words(got[0]) { if !said_listed(said_row("small"), tongue_fold(x)) && !said_listed(said_row("list"), tongue_fold(x)) { own.push(x.clone()) } }
+        let title = if own.len() == 0 { "" } else { ask_capital(said_written(line, std.text.join(own, " "), true)) }
+        let bought = got[0].contains("shopping") || tongue_english(got[0]).contains("shopping")
+        d.glass.answer = [Line { text: if title == "" { d.word("list.none.yet") } else { d.word_with("list.missing", "name", title) }, tone: 0 }]
+        d.offer([NextUp { say: d.word("list.make"), line: if title == "" || bought { "a shopping list" } else { "a list called $title" }, does: .Line }], "")
+        return true
+    }
+    false
 }
 
 /// "where is my list": the list that is meant, or a question which one. False when a thing is named.
