@@ -28,6 +28,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
   is sealed, so the hub that passes it on can't read it. No account.
 - **One thing for somebody else.** "Share my shopping list with Anna" gives a link to that list and nothing else. Anna keeps her own
   circle, both change the list, and either can stop.
+- **Messages, without an account.** "Write to Sara: I'm late": the first time a link to give her, then a sentence is enough. Sent, arrived and read
+  only when known, groups, and a list sent with a sentence that she takes with one press. On the charger a closed phone still rings for them. [How](docs/LETTERS.md)
 - **One device lends to another.** A browser without a model uses your computer's. A phone without the net borrows it.
 - **It uses what your phone already has.** "Call Anna", "text Anna saying on my way", "take a photo", "directions to the station": the phone's
   own app opens with everything filled in, and you press call or send. Heme never does that by itself.

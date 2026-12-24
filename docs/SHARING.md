@@ -187,6 +187,8 @@ both changed, the one the room chose counts, which is the later clock. A value t
 different texts of the widget. A widget marks each value with a hash of its first value, and starts a value again when that differs: two who run different
 texts that begin a value differently will each see their own beginning until one takes the other's change.
 
+Messages are such a thing: `docs/LETTERS.md`.
+
 ## A thing from somebody else
 
 - **It runs only after a yes at the device**, by its own keys, mouse or screen: not by keys that arrive by steering, words, a voice or an agent.

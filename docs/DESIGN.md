@@ -437,16 +437,19 @@ what could hide or turn text. It needs no right, since it can only call the pers
 - **In a circle** each device rings by itself, as the widget is on all of them. What was answered is in `state/rung.DEVICE`, one file for
   each device, so two never write the same one; the newest answer counts, and the card goes away everywhere.
 - **For the body.** RINGING says that something calls at this moment: show it, shake, ring a bell. RINGS says that `heme_rings` has changed.
-  Its first line is `words`, then the texts a body needs in the person's language: title, done, later, why, no. Then a line for each:
+  Its first line is `words`, then the texts a body needs in the person's language: title, done, later, why, no, the full screen button; then for messages
+  how to wait while Heme is closed (`""`, `charging` or `always`, for a body with power 67108864), the word on the button that marks one read, the title
+  of messages, and the words of the note while it waits. Then a line for each:
   `KEY`, `AT` (milliseconds since 1970), `WALL` (the same moment by the clock on the wall as if that were UTC, or 0), and the words. All with tabs between them.
   First what is due, then up to 32 that come within 14 days. When `WALL` isn't 0 a body works the moment out from it with its own time zone.
+  Last, a line for each new message, its key beginning with `letter-` and `AT` when it came: shown once, quietly, never as an alarm; `done` marks it read (`docs/LETTERS.md`).
 - **Back to the kernel.** `done` and `later` for a press outside of Heme, `rang` when the system called already, so that the kernel shows the card without a sound.
   `why` before the system asks whether Heme may send notifications (the kernel shows one sentence), `no` when that was refused.
 - **Wishes** (`core/ring_words.blood`). The maker has no clock, so it writes `when: "next 540"`; that becomes a moment when the draft is made. An hour without am or pm is
   the likelier one, and the other one stands beside the draft. What can't be noticed ("when I leave work") is said, and nothing is made.
 
-What each body does: Android `docs/ANDROID.md`, Apple `docs/APPLE.md`. A page adds a notification, if allowed, and the name of its tab; while it is closed nothing
-rings. A terminal without a speaker rings its bell. Windows adds a note at the tray. The session wakes a dark screen. A computer that starts straight into Heme shows the card, and has no sound.
+What each body does: Android `docs/ANDROID.md`, Apple `docs/APPLE.md`. A page adds a notification, if allowed, and the name of its tab, and a notice for a
+message while it isn't looked at; while it is closed nothing rings. A terminal without a speaker rings its bell. Windows adds a note at the tray. The session wakes a dark screen. A computer that starts straight into Heme shows the card, and has no sound.
 
 ## Looking ahead
 
@@ -802,6 +805,7 @@ with no bytes once it was said, and a `stop` silences it. `docs/VOICE.md`, "On a
 2097152 Heme is all this computer runs (`core/machine.blood`): no answer may send the person to a system under it.
 4194304 the network this device is on costs money or is slow, as its system says: the copy for the card is then sent once a day at most.
 8388608 it can print: `heme_open` may give `print:`, see "Paper".
+67108864 it can keep one quiet connection to the hub while Heme is closed, so that a message rings: `heme_rings` says when (`docs/LETTERS.md`).
 
 Helper programs (the terminal body starts them, each without a shell):
 
@@ -937,3 +941,9 @@ one JSON record: `{"do":"shelves"}`, `{"do":"list","shelf","path","from"}`, `{"d
 `{"do":"read","shelf","path","at","n"}` (n up to 128 KB, answered as base64), `{"do":"picture","shelf","path","w","h"}` (a small picture as rows of colours). Read-only.
 A device must be allowed (as in Hands, level `look` or more, hands turned on) before it may look at a shelf, and proves with a signed
 deed which device it is. A computer looks at its own shelves without any of that. `keep` copies one file into the reader's own store.
+
+## Messages
+
+A conversation is a shared thing of the kind `heme letters 1` (`core/letters*.blood`, `docs/LETTERS.md`): the state holds the newest 12 messages and who has
+what; older ones are files of each device's own under `letters/`. Each person is a name of their own in each conversation, so two conversations
+can't be tied together. What others write is text from outside. Sent, arrived and read are said only when known.

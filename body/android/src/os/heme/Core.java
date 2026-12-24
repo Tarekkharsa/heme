@@ -45,7 +45,7 @@ final class Core implements Runnable {
     static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15;
     private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9, OPEN = 10, PARTS = 11, SHEET = 12;
     private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192, WANT_OPEN = 16384;
-    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768, SHARE = 65536, PRINT = 8388608; // powers
+    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768, SHARE = 65536, PRINT = 8388608, AWAKE = 67108864; // powers
     static final int TEST = -1; // the kernel a test speaks for
     private static final long FOREVER = Long.MAX_VALUE;
 
@@ -120,6 +120,7 @@ final class Core implements Runnable {
     /** Somebody can see and hear the kernel, so nothing else has to ring. */
     static volatile boolean inSight;
     private long visit; // until when a kernel that nobody sees runs, or 0
+    private boolean kept; // Keep holds one quiet connection to the hub while nobody sees Heme
     private final java.util.ArrayList<Runnable> visitors = new java.util.ArrayList<>();
     private boolean ringing, asking;
     private long shookAt;
@@ -201,6 +202,7 @@ final class Core implements Runnable {
             if (locked) main.post(() -> { if (host != null) host.locked(); }); // each time it comes to the front, until answered
             shown = true; inSight = true; redraw = true; hideAt = 0;
             Rings.seen(app);
+            Keep.check(app);
             calling = false; callLook = 0; // a new Activity isn't told yet
             watchNetwork(true); watchDevice(true);
             if (stopped) { stopped = false; running = false; }
@@ -227,6 +229,25 @@ final class Core implements Runnable {
         // It was ringing when the person left: from here on Android does it.
         if (ringing) { ringing = false; Rings.call(app, System.currentTimeMillis() - 60_000); }
         watchNetwork(false); watchDevice(false);
+        // Android allows the quiet connection to begin only now, right after Heme was seen.
+        Keep.check(app);
+    }
+    /** From Keep: the kernel runs without a screen and stays in the circle, so that a message reaches it. */
+    void keep(boolean on) {
+        post(() -> {
+            if (kept == on) return;
+            kept = on;
+            if (!on) { if (!shown && visit == 0) { if (!dialed.isEmpty()) hub = dialed; hangUp(); flush(); watchNetwork(false); } return; }
+            if (shown) return;
+            if (cols == 0) { cols = 40; rows = 40; cell = 20; }
+            if (stopped) { stopped = false; running = false; }
+            if (!running) begin(false);
+            if (!running) return;
+            watchNetwork(true);
+            if (!hub.isEmpty()) dial(hub);
+            hub = "";
+            next = 0;
+        });
     }
     /**
      * Runs the kernel for a moment without a screen: it hears what was pressed on a notification, says what
@@ -248,7 +269,7 @@ final class Core implements Runnable {
     }
     private void leave() {
         visit = 0;
-        if (!shown) { if (!dialed.isEmpty()) hub = dialed; hangUp(); }
+        if (!shown && !kept) { if (!dialed.isEmpty()) hub = dialed; hangUp(); }
         thanks();
     }
     private void thanks() {
@@ -269,7 +290,7 @@ final class Core implements Runnable {
             if (running && (powers & CLOSED) == 0) tell(RANG, 0, 0, 0, "no".getBytes(StandardCharsets.US_ASCII));
         });
     }
-    private boolean awake() { return (shown || visit != 0) && cols > 0 && !stopped; }
+    private boolean awake() { return (shown || visit != 0 || kept) && cols > 0 && !stopped; }
 
     /** The kernel shows a call in its first row, whatever else is there: "● 0:12" or "○ 0:12 muted".
      *  THE PLACE TO CHANGE when it says so itself. */
@@ -393,7 +414,7 @@ final class Core implements Runnable {
         ringing = (want & RINGING) != 0;
         if (ringing && shown && now - shookAt >= 2500) { shookAt = now; shake(); }
         // Nobody sees this one, and Android already rings for it.
-        if (visit != 0 && !shown) want &= ~(WANT_PLAY | WANT_LISTEN | WANT_UNLOCK);
+        if ((visit != 0 || kept) && !shown) want &= ~(WANT_PLAY | WANT_LISTEN | WANT_UNLOCK);
         listening = (want & WANT_LISTEN) != 0;
         listen(listening, (want & WANT_PLAY) != 0);
         if (!play((want & WANT_PLAY) != 0, now)) { revive(); return; }
@@ -570,6 +591,8 @@ final class Core implements Runnable {
             | (has.hasSystemFeature(PackageManager.FEATURE_AUDIO_OUTPUT) ? SPEAKER : 0)
             | (lock != null && (Build.VERSION.SDK_INT >= 23 ? lock.isDeviceSecure() : lock.isKeyguardSecure()) ? LOCK : 0)
             | (Rings.closed(app) ? CLOSED : 0)
+            // Keep can hold a quiet connection for messages; a television is never far from its cable and has no use for it.
+            | (has.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ? 0 : AWAKE)
             | (opens(has, new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")).addCategory(Intent.CATEGORY_BROWSABLE)) ? BROWSER : 0)
             | (has.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && opens(has, new Intent(Intent.ACTION_DIAL)) ? PHONE : 0)
             | (opens(has, new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ? CAMERA : 0)
@@ -664,7 +687,7 @@ final class Core implements Runnable {
         if (at.equals(dialed)) return;
         hangUp();
         dialed = at;
-        if (at.isEmpty() || !shown && visit == 0) return;
+        if (at.isEmpty() || !shown && visit == 0 && !kept) return;
         link = new Link(this, at);
         // The circle needs a little longer than the kernel alone, and Android gives ten seconds at most.
         if (visit != 0) visit = Math.max(visit, SystemClock.elapsedRealtime() + 6000);

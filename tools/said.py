@@ -409,6 +409,19 @@ LETTERS = [
      "محادثة للعائلة|محادثة العائلة|ابدأ محادثة للعائلة|مجموعة العائلة|محادثة جماعية باسم *|مجموعة باسم *", "eine familienunterhaltung|ein familienchat|familienchat|familiengruppe|starte einen familienchat|eine gruppe namens *|ein gruppenchat namens *|eine unterhaltung namens *",
      "une conversation de famille|un groupe famille|groupe famille|discussion de famille|crée une conversation de famille|un groupe appelé *|une conversation appelée *",
      "una conversación familiar|un chat familiar|un grupo familiar|grupo familiar|chat familiar|crea un chat familiar|un grupo llamado *|una conversación llamada *"),
+    # Whether this phone waits for messages while Heme is closed (core/letters_awake.blood). Heard with "Heme" in it.
+    ("letter.awake.on", "always wait for messages|wait for messages all the time|keep messages coming when heme is closed|let messages ring when heme is closed|ring for messages when heme is closed|tell me about new messages when heme is closed",
+     "انتظر الرسائل دائما|انتظر الرسائل دائماً|نبهني بالرسائل حين يكون هيمي مغلقا|نبهني بالرسائل وهيمي مغلق", "warte immer auf nachrichten|nachrichten auch wenn heme zu ist|sag mir neue nachrichten wenn heme zu ist",
+     "attends toujours les messages|préviens-moi des messages quand heme est fermé|les messages même quand heme est fermé", "espera siempre los mensajes|avísame de los mensajes con heme cerrado|los mensajes también con heme cerrado"),
+    ("letter.awake.charging", "wait for messages only while charging|wait for messages only on the charger|messages only while charging",
+     "انتظر الرسائل أثناء الشحن فقط|الرسائل أثناء الشحن فقط", "warte nur beim laden auf nachrichten|nachrichten nur beim laden",
+     "attends les messages seulement en charge|les messages seulement pendant la charge", "espera los mensajes solo cargando|los mensajes solo mientras carga"),
+    ("letter.awake.off", "don't wait for messages when heme is closed|do not wait for messages when heme is closed|stop waiting for messages|never wait for messages",
+     "لا تنتظر الرسائل حين يكون هيمي مغلقا|توقف عن انتظار الرسائل", "warte nicht auf nachrichten wenn heme zu ist|hör auf auf nachrichten zu warten",
+     "n'attends pas les messages quand heme est fermé|arrête d'attendre les messages", "no esperes los mensajes con heme cerrado|deja de esperar los mensajes"),
+    ("letter.awake.how", "how do messages reach me when heme is closed|do messages ring when heme is closed|will i get messages when heme is closed|do i get messages when heme is closed",
+     "هل تصلني الرسائل وهيمي مغلق|هل ترن الرسائل وهيمي مغلق", "kommen nachrichten wenn heme zu ist|klingeln nachrichten wenn heme zu ist",
+     "est-ce que les messages arrivent quand heme est fermé|les messages sonnent-ils quand heme est fermé", "me llegan los mensajes con heme cerrado|suenan los mensajes con heme cerrado"),
 ]
 ROWS += LETTERS
 
