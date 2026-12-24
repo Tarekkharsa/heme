@@ -504,7 +504,7 @@ def letters():
         pc.shows("Nothing here yet"); pc_line("circle new"); pc.pump(2); pc_line("write to Anna: are you there?")
         if pc_shows("What", 4): pc_type("Tom")
         pc_shows("Write to Anna with Heme"); pc.send("y"); m = pc_shows(r"http://127\.0\.0\.1:\d+/#share-[0-9A-Za-z-]+", 10); check("Tom gets a link to give to Anna", m, pc.text()); pc.send("y")
-        typed(m.group() if m else "no link"); check("the phone is asked, plainly, and says it is text from outside", shows("Tom wants to write with you", 15) and "outside" in flat(), words()); text("y")
+        typed(m.group() if m else "no link"); check("the phone is asked, plainly, and says Heme does nothing a message says", shows("Tom wants to write with you", 15) and "never does" in flat(), words()); text("y")
         check("the conversation opens with his words", shows("are you there", 15), words()); time.sleep(1); shot("letters-phone")
         typed("yes, on my way"); pc_line("open the conversation with Anna"); check("Tom has her answer", pc_shows("yes, on my way", 15), pc.text()); check("and that it was read", pc_shows("read", 15), pc.text())
 
