@@ -18,6 +18,8 @@ Everybody: a child, a grandparent, somebody who can't see the screen, and a deve
   had nothing to allow, and whoever went on talking without pressing "keep" lost it. What reaches the net, uses a plugin or
   runs a program is still shown first, with what it may do, because keeping it is what allows that; so is anything a model
   wrote, and anything that didn't come from the person's own sentence. Undo says what it took back.
+- What was said is done, not only made ready. A timer whose length was said runs at once: who says "a timer for 10 minutes" turns to the stove. Said again, the same
+  timer runs again when it is over; while it runs, a second one begins beside it.
 - The terminal, the files and the monitor are one wish away. They are not what a new person sees first.
 
 ## Apps, widgets or plugins?

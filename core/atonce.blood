@@ -25,7 +25,9 @@ fn Desk.keep_at_once(mut d: Desk) {
     let better: Vec<NextUp> = [s.clone() for s in d.glass.next_up.all if s.does == .Better]
     let taken = std.mem.replace(mut d.glass.draft, .None)
     let .Some(m) = move taken else { return }
-    if d.twin(m) is .Some(twin) {
+    let runs = std.mem.replace(mut d.glass.fresh_runs, false)
+    let again = if runs { d.timer_at_rest(m) } else { d.twin(m) }
+    if move again is .Some(twin) {
         d.glass.next_up = NextSteps.new()
         d.glass.making = .None
         if d.errand_is(.Make) { d.glass.errand = .None }
@@ -35,12 +37,30 @@ fn Desk.keep_at_once(mut d: Desk) {
             d.reveal(twin)
         }
         d.glass.last = twin.clone()
+        if runs {
+            let began = d.store.count()
+            let _ = d.cal_give(twin, "reset", [])
+            let _ = d.cal_give(twin, "start", [])
+            d.undoing_from(began)
+            d.glass.answer = [Line { text: d.word_with("timer.runs", "name", d.shown_name(twin)), tone: 0 }]
+            return
+        }
         d.glass.answer = [Line { text: d.word_with("share.have", "thing", d.shown_name(twin)), tone: 0 }]
+        // What was not understood is said here too: "what time is it in Lyon" is no answered question.
+        for i in 0..said.len() { if i > 0 || said[i].text.contains("I don't know") { d.glass.answer.push(said[i].clone()) } }
         return
     }
     let name = m.live.name.clone()
     let changed = m.base != ""
+    let began = d.store.count()
     d.keep_taken(move m)
+    // "A timer for 10 minutes" is said by somebody who turns to the stove: it runs without another press.
+    if runs {
+        let _ = d.cal_give(name, "start", [])
+        d.undoing_from(began)
+        d.glass.last = name.clone()
+        said.push(Line { text: d.word_with("timer.runs", "name", d.shown_name(name)), tone: 0 })
+    }
     d.toast = ""
     for s in better { d.glass.next_up.all.push(s.clone()) }
     let kept = Line { text: if changed { d.word("changed.at.once") } else if named { d.word_with("kept.at.once.named", "name", d.shown_name(name)) } else { d.word("kept.at.once") }, tone: if named { 0 } else { 1 } }
@@ -65,6 +85,23 @@ fn Desk.twin(d: Desk, m: Draft) -> Option<str> {
     .None
 }
 
+/// The timer of the same length and name that isn't used now: never started, or over. It runs again instead of a new
+/// one beside it; one that still runs or was paused stays, since two things can cook at once.
+fn Desk.timer_at_rest(d: Desk, m: Draft) -> Option<str> {
+    let own = twin_text(m.live.source)
+    for l in d.glass.live {
+        if l.name == m.live.name || twin_text(l.source) != own { continue }
+        let going = if l.w.kept("running") is .Bool(b) { b } else { true }
+        let used = if l.w.kept("used") is .Num(n) { n } else { 0 }
+        let extra = if l.w.kept("extra") is .Num(n) { n } else { 0 }
+        let began = if l.w.kept("started") is .Num(n) { n } else { 0 }
+        let whole = (std.num.parse_i64(ask_value_of(l.source, "length")) ?? 0) * W_ONE + extra
+        // One that rings counts as running until somebody answers it, but its time is over.
+        let gone = if going { used + (d.env().utc / 1000).to_i64() * W_ONE - began } else { used }
+        if !going && used == 0 || gone >= whole { return .Some(l.name.clone()) }
+    }
+    .None
+}
 fn twin_text(src: str) -> str { src[(src.find("\n") ?? 0)..src.len()].clone() }
 
 /// Whether what was just made can ring: the draft, or what was kept at once.
@@ -90,7 +127,7 @@ fn Desk.remake_fresh(mut d: Desk, name: str, words: str, src: str) -> bool {
     let .Some(m) = make_partly(words, src, d.store.files, mut left) else { return false }
     if left.len() > 0 || !d.remove_widget(name) { return false }
     d.sync()
-    d.propose(Made { path: "widgets/$name", source: m.source.clone(), say: m.say.clone() }, "", words) == ""
+    d.propose(Made { path: "widgets/$name", source: m.source.clone(), say: m.say.clone(), runs: false }, "", words) == ""
 }
 
 /// Whether a line is a change as Heme's own offers write it: "change NAME …", by the name a thing is kept under.
