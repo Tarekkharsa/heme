@@ -48,13 +48,15 @@ pub struct Home {
     /// Things a deed is on its way for, with when it was asked.
     busy: Vec<(str, u64)>
     given: Vec<ShelfLock>, opens: Vec<HomeOpen>
+    /// The person's last sentence, to do once more after a fresh look when its thing was renamed meanwhile.
+    last: Option<HomeSaid>, redone: bool
 }
 
 pub fn Home.new() -> Home {
     Home {
         from_: "", list: .None, got: 0, why: "", said: "", asked: 0, out: [], key: .None, key_at: 0, since: 0, waiting: false
         wish: .None, wish_until: 0, choice: [], choice_said: .None, room: "", pick: 0, pressed: false, note: "", later: 0, fails: 0
-        busy: [], given: [], opens: []
+        busy: [], given: [], opens: [], last: .None, redone: false
     }
 }
 
@@ -388,15 +390,22 @@ fn Desk.home_claim(d: Desk, line: str) -> Option<HomeSaid> {
 /// A line at the prompt.
 pub fn Desk.home_hears(mut d: Desk, line: str) -> bool {
     let .Some(s) = d.home_claim(line) else { return false }
-    d.home_run(s)
+    d.home_new(s)
     true
+}
+
+/// A sentence the person just said, not one done again.
+fn Desk.home_new(mut d: Desk, s: HomeSaid) {
+    d.home.last = .Some(s.clone())
+    d.home.redone = false
+    d.home_run(s)
 }
 
 /// A spoken line: the same, before the voice's own rules take "lock" and "open" for the computer.
 pub fn Desk.home_spoken(mut d: Desk, said: str) -> bool {
     let .Some(s) = d.home_claim(said) else { return false }
     d.far.voice.doing(d.now)
-    d.home_run(s)
+    d.home_new(s)
     true
 }
 
@@ -451,6 +460,7 @@ fn Desk.home_run(mut d: Desk, s: HomeSaid) {
         // "How warm is it" without a room: the rooms that say it.
         if picks.len() == 0 && s.verb == "warm" { for i in 0..l.things.len() { if home_is_kind(l.things[i], "temperature") && picks.len() < 6 { picks.push(i) } } }
         if picks.len() == 0 {
+            if d.home_again(s, young) { return }
             d.home_tell(d.word_with("home.unknown", "name", s.phrase), 6)
             return
         }
@@ -470,6 +480,8 @@ fn Desk.home_run(mut d: Desk, s: HomeSaid) {
         }
     }
     if f.picks.len() == 0 {
+        // Something new or renamed at home since the list was read: it is read once more before "I don't know".
+        if d.home_again(s, young) { return }
         // A name of something that can't do this is said so; a word nobody uses at home too.
         let any = home_find(l, s.phrase, "")
         if any.picks.len() == 1 { d.home_tell(d.word_with("home.cant", "thing", l.things[any.picks[0]].name), 6) } else { d.home_tell(d.word_with("home.unknown", "name", s.phrase), 6) }
@@ -480,6 +492,18 @@ fn Desk.home_run(mut d: Desk, s: HomeSaid) {
         return
     }
     d.home_do(l.things[f.picks[0]], s)
+}
+
+/// Reads the list again and does the sentence then, when what is known is not young. Once: then it is.
+fn Desk.home_again(mut d: Desk, s: HomeSaid, young: bool) -> bool {
+    if young { return false }
+    d.home.wish = .Some(s.clone())
+    d.home.wish_until = d.now + HOME_WAIT + 5000
+    if !d.home_ask(false) {
+        d.home.wish = .None
+        return false
+    }
+    true
 }
 
 /// The names, at most `most` of them, then how many more.
@@ -581,6 +605,13 @@ pub fn Desk.home_result(mut d: Desk, name: str, ok: bool, text: str) {
         if text == "you said no" {
             d.home_tell(d.word("home.no"), 1)
             return
+        }
+        // Renamed since this device read the list: read it again and do the sentence once more, by the new names.
+        // Whatever is risky gets its card again then, with the name as it is now.
+        if why == "renamed" && !d.home.redone && d.home.last is .Some(_) {
+            d.home.redone = true
+            let s = d.home.last.clone() ?? return
+            if d.home_again(s, false) { return }
         }
         d.home.why = why.clone()
         d.home.said = said.clone()
@@ -792,12 +823,17 @@ pub fn Desk.draw_home(mut d: Desk, t: Theme) {
         if on { d.grid.fill(Rect { y, h: 1, ..b }, 32, t.panel, bg) }
         let chips = d.home_chips(row, b)
         let right: u64 = if chips is .Some(_) { 9 } else { 0 }
-        let own = smaller(columns(row.hint), less(b.w, right + 8) / 2)
+        // On a watch: a state that doesn't fit says its first word, "on" rather than "on 1…".
+        let half = less(b.w, right + 8) / 2
+        let hint = if columns(row.hint) > half && row.hint.contains(" ") { row.hint.split(" ")[0].clone() } else { row.hint.clone() }
+        let own = smaller(columns(hint), half)
         let room = row.what.starts_with("room:") || row.what == "all"
         let fore = if on { t.panel } else if row.what == "close" || room { t.cool } else { t.fg }
-        let label = clip_words(if row.what == "t" { "${if row.on { "●" } else { "○" }} ${row.label}" } else { row.label.clone() }, less(b.w, own + right + 3))
+        // Narrow, "Kitchen ceiling" under Kitchen is "ceiling": otherwise every row of a room is cut to its room's name.
+        let name = if row.what == "t" && b.w < 30 && d.home.list is .Some(l) && row.at < l.things.len() { home_short(row.label, d.home_room_name(l, l.things[row.at].room)) } else { row.label.clone() }
+        let label = clip_words(if row.what == "t" { "${if row.on { "●" } else { "○" }} $name" } else { name }, less(b.w, own + right + 3))
         let _ = d.grid.text_aligned(b.x + 1, y, less(b.w, own + right + 3), label, side, fore, bg)
-        if own > 0 { let _ = d.grid.text(b.x + less(b.w, own + right + 1), y, clip_words(row.hint, own), if on { t.panel } else if row.on { t.warn } else { t.dim }, bg, own) }
+        if own > 0 { let _ = d.grid.text(b.x + less(b.w, own + right + 1), y, clip_words(hint, own), if on { t.panel } else if row.on { t.warn } else { t.dim }, bg, own) }
         d.grid.mark(Rect { y, h: 1, w: less(b.w, right), ..b }, if row.what == "t" && d.home_flips(row.at) == "" { PART_TEXT } else { PART_BUTTON }, if row.read != "" { row.read.clone() } else { row.label.clone() }, on)
         if chips is .Some((minus, plus)) {
             let _ = d.grid.text(minus.x, minus.y, " − ", t.fg, t.line, 3)
@@ -806,7 +842,15 @@ pub fn Desk.draw_home(mut d: Desk, t: Theme) {
             d.grid.mark(plus, PART_BUTTON, d.word_with("home.more.warm", "thing", row.label), false)
         }
     }
-    if p.more > 0 { let _ = d.grid.text(a.x + less(a.w, 6), a.y + a.h - (if d.tiny() { 1 } else { 0 }), "↓ ${p.more}", t.cool, t.panel, 6) }
+    // On a watch every line is a row, so how many more stands beside the title.
+    if p.more > 0 { let _ = d.grid.text(a.x + less(a.w, 6), if d.tiny() { a.y } else { a.y + a.h }, "↓ ${p.more}", t.cool, t.panel, 6) }
+}
+
+/// A thing's name without its room's in front, when there is more to it: whole words only.
+fn home_short(name: str, room: str) -> str {
+    if room == "" || !name.starts_with("$room ") { return name.clone() }
+    let rest = name[room.len() + 1..].trim()
+    if rest == "" { name.clone() } else { rest.clone() }
 }
 
 /// What a press on a thing does: the opposite of what it does now, or "" for one that can only be read.

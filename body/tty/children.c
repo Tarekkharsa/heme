@@ -322,6 +322,11 @@ static void job_pump(task_t* t, uint64_t now) {
   task_end(t, r == DONE ? 0 : SIGKILL_);
   if (r == DONE && !t->status) { event("helper done:", t->what); ok(kernel_job_in(&K, t->id, 200, t->text, t->len)); }
   else if (r == DONE && t->says && t->len) { event("helper refused:", t->what); ok(kernel_job_in(&K, t->id, 0, t->text, t->len)); }
+  else if (r == DONE && t->len && !t->why_len) {
+    /* The companion says why on its first line, a plain sentence for the person, and stays quiet on stderr. */
+    uint32_t n = 0; while (n < t->len && n < 400 && t->text[n] != '\n') n++;
+    t->text[n] = 0; job_fail(t->id, "helper failed:", t->text);
+  }
   else if (r == DONE) job_fail(t->id, "helper failed:", reason(t));
   else if (r == FLOOD) { put_str(put_str(put_str(why, "The "), t->what), " answered with more than 20 MB."); job_fail(t->id, "helper failed:", why); }
   else { put_str(put_num(put_str(put_str(put_str(why, "The "), t->what), " gave no answer within "), t->seconds), " seconds."); job_fail(t->id, "helper failed:", why); }

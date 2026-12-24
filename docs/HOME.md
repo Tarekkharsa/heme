@@ -67,4 +67,4 @@ release 2026.12. Weighed against it:
 - **MQTT** carries states, not areas, aliases or what the voice assistant may use.
 
 `node tools/home_test.mjs` tests the companion against `tools/home_fake.mjs`, a pretend Home Assistant that can also lie, stall, send 20 MB, change
-ids and die in the middle. `core/home_tests.blood` tests the kernel. `node tools/home_people_test.mjs` is the person test with pictures.
+ids and die in the middle. `core/home_tests.blood` tests the kernel. `node tools/home_people_test.mjs` is the person test: the real hub, a computer in a terminal with the real companion, a phone in Chrome, five languages, pictures on a phone, a computer, a square watch and a round one (the kernel in Node, as tools/person.mjs makes it).
