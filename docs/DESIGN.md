@@ -582,6 +582,15 @@ Words are about the thing in focus or, for six lines, the one just made or chang
 - **A timetable** (`catalogue/timetable.cell`, `core/timetable.blood`): "maths on Monday at 9". The week side by side where `wide`, today
   (or the next day with lessons) on a phone or a watch. A lesson goes in when the line names the timetable, it is in focus, has that
   lesson or the line says every week; otherwise, with a timetable there, Heme asks: every week, or once in the calendar.
+- **Routines and habits** (`catalogue/routine.cell`, `core/routine.blood`): "a morning routine" comes with four steps to change;
+  "a morning routine at 7: water, stretch for 5 minutes" with the person's own; "help me get organised" asks for one part of the day.
+  "Start my evening routine" says one step at a time, with its minutes; "done", "skip" and "stop" answer by voice too.
+  - A new habit hangs on something done anyway, and Heme offers that before a time: "after breakfast I want to walk 10 minutes". A
+    second one after breakfast goes behind the first. "After work I want to buy milk" may be an errand, so Heme asks: every day, or
+    only today.
+  - It counts what was done in the last 30 days and never says what was missed: no days in a row, nothing that breaks. "I missed
+    yesterday" gets a kind word and the short one. "Short day" leaves the starred steps, or the first.
+  - What rings is what a person waits for. After 21 days that were done it offers once to stop ringing.
 - **Units** (`core/units.blood`): "5 miles in km", "a cup in ml", "180 °C in Fahrenheit" are answered on the device. Money is not a unit:
   without the net "20 euros in dollars" says that today's rate needs it.
 

@@ -289,6 +289,25 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
   check(who, '"no" answers the card, and the next comes', p.shows(/power house/) && p.shows(/DNA\?/), p)
   p.say('stop'); p.wait(300); p.shot(`${shots}/people-things-cards.png`, 16); plain(who, p)
 }
+{ // Somebody whose days fall apart: a routine of small steps, gone through by words, and a new habit after breakfast.
+  // Pictures: out/shots/people-routine-*.png.
+  const who = 'a day that holds together', p = await person({ ...phone, powers: 2048 | 8192 | 16384 })
+  p.say('help me get organised'); p.wait(400)
+  check(who, 'one part of the day is asked for, not a plan for life', p.shows(/One is enough/) && p.shows(/Morning routine/), p)
+  p.say('a morning routine'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(1200)
+  check(who, 'it comes with steps to change', p.shows(/Drink a glass of water/) && p.shows(/Breakfast/), p)
+  p.shot(`${shots}/people-routine.png`, 16)
+  p.say('start my morning routine'); p.wait(400); p.say('done'); p.wait(400)
+  check(who, 'one step at a time, with what comes then', p.shows(/Now: Wash and get dressed/) && p.shows(/then: Breakfast/), p)
+  p.wait(1500); p.shot(`${shots}/people-routine-step.png`, 16)
+  for (const s of ['done', 'skip', 'done']) { p.say(s); p.wait(400) }
+  check(who, 'the end is said, and what was done counts', p.shows(/Well done/) && p.shows(/1 of the last 30 days/), p)
+  p.say('I missed yesterday'); p.wait(400)
+  check(who, 'a missed day takes nothing away', p.shows(/still counts/), p)
+  p.say('after breakfast I want to walk for 10 minutes'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(1200)
+  check(who, 'a habit hangs on breakfast', p.shows(/after breakfast/) && p.shows(/Walk/), p)
+  p.wait(1500); p.shot(`${shots}/people-routine-habit.png`, 16); plain(who, p)
+}
 { // The same in Arabic, and a timetable on a computer: the week side by side.
   const who = 'old phone things in Arabic', p = await person({ ...phone, powers: 2048 | 8192 | 16384, zone: 180 })
   p.say('بالعربية'); p.wait(300); p.say('أسكن في القاهرة'); p.wait(300)

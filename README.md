@@ -52,6 +52,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **What the old phone was for.** Prayer times worked out from the sun on the device ("when is maghrib"), a price list and a till
   ("croissants are 1.60 now"), flashcards with a quiz by voice, a timetable, "5 miles in km", and the recovery card on one page to fold.
   No AI and no net needed, in all five languages.
+- **A day that holds together.** "A morning routine", or "after breakfast I want to walk 10 minutes": one step at a time, on any device
+  and by voice, with a short version for a bad day. It counts what you did and never what you missed.
 - **Changes can be taken back.** Every change is an entry in a ledger. Rewind to an earlier moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 

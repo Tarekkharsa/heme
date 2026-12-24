@@ -99,7 +99,8 @@ def real_ledger():
     t.send("verify\r"); check("the ledger still verifies", t.shows(SCREEN["verified"]), t.text)
     check("leaves cleanly", t.end() == 0 and t.restored(), t.text)
     t = Term("--ledger", led); t.shell().send("cat notes/keep.txt\r"); check("remembers after a restart", t.shows("remember me"), t.text); t.end()
-    plain = unseal(led); raw = bytearray(plain); raw[len(raw) // 2] ^= 1; open(led, "wb").write(raw)
+    # Without its key: where one is, a ledger that isn't sealed is refused before anybody looks at what it says.
+    plain = unseal(led); os.remove(led + ".key"); raw = bytearray(plain); raw[len(raw) // 2] ^= 1; open(led, "wb").write(raw)
     t = Term("--ledger", led); check("notices an altered ledger", t.shows(SCREEN["damaged"]), t.text); t.end()
     check("and keeps it beside the new one", any(f.startswith("ledger.damaged-") and open(f"{d}/{f}", "rb").read() == raw for f in os.listdir(d)), os.listdir(d))
 # --- sealed at rest: docs/DESIGN.md ---
