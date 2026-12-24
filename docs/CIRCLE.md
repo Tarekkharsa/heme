@@ -51,6 +51,8 @@ new door, a new secret and a list without the one that goes, in a note for each 
 - What the lost device already has stays on it, and it can read what was sent before. A device it had slipped in under a new id
   would come along: look at the names on the card. With its own keys, what it holds opens nothing from before the circle's last
   daily step, nothing comes along that no person let in, and a device that the lost one let in is named in the question.
+- *Make a new invitation* (the devices panel, or the card *somebody keeps knocking*; `circle renew`) goes the same way with nobody put out:
+  every device stays, the code of before lets nobody in any more, and a device that was off is shown the new one.
 
 ## Frames
 

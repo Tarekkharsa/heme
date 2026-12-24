@@ -1,0 +1,112 @@
+/// "Make a new invitation": the same devices behind a new door, for when somebody else holds the old invitation.
+/// It goes the way that putting a device out goes (link_move.blood), with nobody put out.
+namespace heme
+
+test "new door: the devices that say yes go on together, and the old invitation lets nobody in any more" {
+    let t = many(["desk", "phone", "tablet"])
+    t.all[1].shell_line("write notes/before.txt all of us")
+    t.run(3000)
+    assert t.has(2, "notes/before.txt")
+    let old = t.all[0].link.invitation()
+    let ids = "${t.all[0].link.id()} ${t.all[1].link.id()} ${t.all[2].link.id()}"
+    let list = t.all[0].link.keys.list.count()
+    // The devices panel offers it where a person chose their own device.
+    t.all[0].query = "me"
+    assert door_panel(mut t.all[0]).contains("make a new invitation leave these devices")
+    t.all[0].query = ""
+    t.all[0].shell_line("circle renew")
+    let card = door_card(t.all[0])
+    assert card.starts_with("make a new invitation?\nmake it|don't\n") && card.contains("These come along once you say yes on each of them: ")
+    assert card.contains("phone") && card.contains("tablet") && !card.contains("join again")
+    t.all[0].key('y', 0)
+    t.run(1500)
+    let asked = door_card(t.all[1])
+    assert asked.starts_with("use the new invitation?\ngo along|stay\n") && asked.contains("desk made a new invitation for your devices.")
+    assert door_card(t.all[2]).contains("The old invitation then lets nobody in.")
+    t.all[1].key('y', 0)
+    t.all[2].key('y', 0)
+    // The desk says what is left to do. A moment later the others are back, and it says that.
+    let said = false
+    for _ in 0u64..200 {
+        t.run(50)
+        if t.all[0].toast == "There is a new invitation. Say yes on your other devices now." { said = true }
+    }
+    assert said
+    let code = t.all[0].link.invitation()
+    assert code != old && t.all[1].link.invitation() == code && t.all[2].link.invitation() == code
+    // The same devices with the same keys and names: nobody left, nobody joined, and files go on.
+    assert "${t.all[0].link.id()} ${t.all[1].link.id()} ${t.all[2].link.id()}" == ids && t.all[0].link.keys.list.count() == list
+    assert t.sees(1).contains("desk ") && t.sees(1).contains("tablet ")
+    t.all[2].shell_line("write notes/after.txt still us")
+    t.run(4000)
+    assert t.has(0, "notes/after.txt") && t.has(1, "notes/after.txt")
+    // Somebody who holds the old invitation: nobody is behind that door. No device is asked, none gives a number.
+    t.all.push(ft_desk("=stranger", 100, 34, 0, 77))
+    t.rooms.push([])
+    t.dead.push(false)
+    t.run(300)
+    t.all[3].join(old)
+    t.run(30_000)
+    assert t.all[3].link.waiting() && t.all[3].link.digits() == ""
+    for i in 0u64..3 { assert !door_yes(mut t.all[i]) && t.all[i].link.knocks().len() == 0 && t.all[i].link.keys.odd == 0 }
+    assert !t.has(3, "notes/before.txt")
+    // And for a device that moved, the old invitation is the one of the circle before.
+    assert t.all[1].link.was_left(old)
+}
+
+test "new door: a device that was off comes in with the new invitation, without a question, as the device it was" {
+    let t = many(["desk", "phone", "tablet"])
+    t.all[0].shell_line("write notes/before.txt all of us")
+    t.run(3000)
+    t.dead[2] = true
+    t.run(40_000)
+    let old = t.all[0].link.invitation()
+    t.all[0].shell_line("circle renew")
+    assert door_card(t.all[0]).contains("These aren’t here now and have to join again: tablet")
+    t.all[0].key('y', 0)
+    t.run(1500)
+    t.all[1].key('y', 0)
+    t.run(10_000)
+    let code = t.all[0].link.invitation()
+    assert code != old && t.all[1].link.invitation() == code && t.sees(0) == "phone "
+    t.all[0].shell_line("write notes/after.txt while the tablet was off")
+    t.run(3000)
+    // The tablet is turned on: it is where the others were, and hears nobody.
+    t.dead[2] = false
+    t.run(30_000)
+    assert t.sees(2) == "" && !t.has(2, "notes/after.txt") && t.all[2].link.invitation() == old
+    // The new invitation is opened on it. It is asked first, since it is in a circle.
+    let key = t.all[2].link.keys.signs
+    t.all[2].join(code)
+    t.run(1000)
+    t.all[2].key('y', 0)
+    t.run(1500)
+    // Nobody is asked about it: its key is in the list of the new door.
+    assert !door_yes(mut t.all[0]) && !door_yes(mut t.all[1])
+    t.run(8000)
+    assert !t.all[2].link.waiting() && std.bytes.eq(t.all[2].link.keys.signs, key) && t.all[0].link.keys.list.count() == 3
+    assert t.sees(0).contains("tablet") && t.has(2, "notes/after.txt") && t.has(2, "notes/before.txt")
+}
+
+test "new door: a note for a new door is read only from a device of the list, for the same devices, and a no keeps a device where it was" {
+    let n = trio(131)
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    let desk = n.nodes[0].link.id()
+    let phone = n.nodes[1].link.id()
+    let tablet = n.nodes[2].link.id()
+    let secret = n.nodes[0].link.part("")
+    let .Some(note) = n.nodes[0].link.move_note(phone, secret, "") else { assert false; return }
+    // Not for the tablet, and not from anybody but the one who wrote it.
+    assert n.nodes[2].link.read_move(desk, note) is .None && n.nodes[1].link.read_move(tablet, note) is .None
+    let .Some(m) = n.nodes[1].link.read_move(desk, note) else { assert false; return }
+    assert m.out == "" && std.bytes.eq(m.secret, secret)
+    // The desk and the phone go on. The tablet's person said no: it stays, in the circle it was in, by itself.
+    n.nodes[0].link.move_on(secret, "")
+    n.nodes[1].link.move_on(m.secret, "")
+    n.write(0, "notes/q", "behind the new door")
+    n.run(40_000)
+    assert n.text(1, "notes/q") == "behind the new door" && n.lacks(2, "notes/q")
+    assert n.nodes[0].link.keys.list.count() == 3 && n.nodes[0].link.keys.step == 0 && n.nodes[0].link.apart().kind == 0
+    assert !std.bytes.eq(n.nodes[2].link.secret, secret) && n.nodes[2].link.in_circle()
+}

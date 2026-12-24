@@ -54,18 +54,18 @@ test "keys far: what a device of the list tells moves nobody further than their 
     assert n.text(1, "notes/q") == "still together" && n.nodes[0].link.keys.step == step
 }
 
-test "keys far: a phone forty thousand steps ahead by its saved file says so, the others say so, and one yes on it brings it back" {
+test "keys far: a phone three thousand steps ahead by its saved file says so, the others say so, and one yes on it brings it back" {
     let n = trio(102)
     n.write(0, "notes/p", "zebra")
     n.run(4000)
-    // Its file says step 40,000, with the secret that belongs there. It starts from that file.
-    n.nodes[1].link.keys.group = far_on(n.nodes[1].link.keys.group, 40_000)
-    n.nodes[1].link.keys.step = 40_000
+    // Its file says step 3,000, with the secret that belongs there. It starts from that file.
+    n.nodes[1].link.keys.group = far_on(n.nodes[1].link.keys.group, 3000)
+    n.nodes[1].link.keys.step = 3000
     n.quit(1)
     n.write(0, "notes/q", "from the desk")
     n.write(1, "notes/r", "from the phone")
     n.run(45_000)
-    assert n.nodes[1].link.keys.step == 40_000 && n.nodes[0].link.keys.step == 0 && n.lacks(1, "notes/q")
+    assert n.nodes[1].link.keys.step == 3000 && n.nodes[0].link.keys.step == 0 && n.lacks(1, "notes/q")
     // The phone is alone where it is: the yes belongs there. The desk and the tablet have each other, and name the phone.
     let phone = n.nodes[1].link.apart()
     let desk = n.nodes[0].link.apart()
@@ -75,7 +75,7 @@ test "keys far: a phone forty thousand steps ahead by its saved file says so, th
     // On the desk there is nothing to press.
     n.nodes[0].link.mend()
     n.run(8000)
-    assert n.nodes[0].link.keys.step == 0 && n.nodes[1].link.keys.step == 40_000
+    assert n.nodes[0].link.keys.step == 0 && n.nodes[1].link.keys.step == 3000
     // One yes on the phone. It is still in the circle, with its own key and the same list: nobody left or joined.
     let list = n.nodes[1].link.keys.list.mark()
     n.nodes[1].link.mend()
@@ -118,6 +118,55 @@ test "keys far: a yes brings a device back only to a secret that leads to its ow
     assert n.nodes[1].link.keys.step == 0 && std.bytes.eq(n.nodes[1].link.keys.group, g)
 }
 
+test "keys far: beyond what a yes can check there is no yes: the phone is told to open the invitation again, and that brings it back" {
+    let n = trio(110)
+    n.write(0, "notes/p", "zebra")
+    n.run(4000)
+    let invitation = n.nodes[0].link.invitation()
+    let real = n.nodes[1].link.keys.list.clone_of()
+    let g = n.nodes[1].link.keys.group
+    let far = KEYS_BACK + 1
+    n.nodes[1].link.keys.group = far_on(g, far.to_u64())
+    n.nodes[1].link.keys.step = far
+    n.quit(1)
+    n.write(0, "notes/q", "from the desk")
+    n.run(45_000)
+    n.wire(2, false)
+    n.run(60_000)
+    // Too far to check, so there is nothing to say yes to, on the phone or anywhere, and no answer is taken:
+    // not the true one, and not one that a device gone bad makes up.
+    assert n.nodes[1].link.apart().kind == 4 && n.nodes[1].link.apart().name == "desk"
+    n.nodes[1].link.mend()
+    assert n.nodes[1].link.keys.mend == 0
+    n.nodes[1].link.keys.mend = 1
+    n.nodes[1].link.keys.mend_until = n.now + 60_000
+    n.nodes[1].link.keys_ask()
+    n.bad_welcome(2, 1, evil_key("made up"), 0, real.clone_of(), 0)
+    n.nodes[1].link.keys_ask()
+    n.bad_welcome(2, 1, g, 0, real.clone_of(), 1)
+    n.run(8000)
+    assert n.nodes[1].link.keys.step == far
+    // The same on the way forward: the desk is not moved that far by any yes.
+    n.nodes[0].link.keys.mend = 1
+    n.nodes[0].link.keys.mend_until = n.now + 60_000
+    n.run(8000)
+    assert n.nodes[0].link.keys.step == 0 && n.nodes[0].link.apart().kind == 4
+    // The invitation of its own circle, opened on the phone again: it asks as a device of the list that holds
+    // nothing, is told without a question, and keeps its key, its id and its files.
+    let key = n.nodes[1].link.keys.signs
+    let dev = n.nodes[1].link.dev
+    n.shut = true
+    assert n.nodes[1].link.join(invitation)
+    n.run(12_000)
+    assert !n.nodes[1].link.waiting() && n.nodes[1].link.keys.step == 0 && std.bytes.eq(n.nodes[1].link.keys.group, n.nodes[0].link.keys.group)
+    assert std.bytes.eq(n.nodes[1].link.keys.signs, key) && n.nodes[1].link.dev == dev && n.nodes[0].link.knocks().len() == 0
+    assert n.text(1, "notes/q") == "from the desk" && n.text(1, "notes/p") == "zebra" && n.nodes[0].link.keys.list.count() == 3
+    // While nothing is wrong, the same invitation opened again changes nothing.
+    assert n.nodes[1].link.join(invitation)
+    n.run(4000)
+    assert !n.nodes[1].link.waiting() && n.nodes[1].link.keys.step == 0
+}
+
 test "keys far: a phone whose date is 1970 drags nobody along, is named, and follows by itself once its clock is right" {
     let n = trio(104)
     n.write(0, "notes/p", "zebra")
@@ -140,37 +189,51 @@ test "keys far: a phone whose date is 1970 drags nobody along, is named, and fol
     assert n.nodes[1].link.apart().kind == 0 && n.nodes[0].link.apart().kind == 0
 }
 
-test "keys far: a tablet whose clock is three years ahead takes one step a day like the others, and one press ends a date that was wrong at the start" {
+test "keys far: a tablet that starts with its clock three years ahead drags nobody, says so, and one yes brings it back; twenty years ahead is asked as a wrong date" {
     let n = trio(105)
     n.write(0, "notes/p", "zebra")
     n.run(4000)
+    // Its battery was empty and its clock came back three years on. It takes the steps of those days, as it
+    // would after three years in a drawer. Nobody follows: their own days don't allow it.
     n.nodes[2].early = 1100 * KEYS_STEP_EVERY
-    for _ in 0u64..3 {
-        n.wall += KEYS_STEP_EVERY
-        n.run(4000)
-    }
-    // Three days, three steps, on all of them: nobody ran ahead and nobody was left.
-    assert "${n.nodes[0].link.keys.step} ${n.nodes[1].link.keys.step} ${n.nodes[2].link.keys.step}" == "3 3 3"
-    n.write(2, "notes/t", "from the tablet")
-    n.run(4000)
-    assert n.text(0, "notes/t") == "from the tablet"
-    // The phone came into the circle while its own clock was years ahead, and the clock is right now: it can't
-    // tell how many days went by, so it follows nobody, and asks its person.
-    n.nodes[1].link.keys.stepped = n.wall + 1000 * KEYS_STEP_EVERY
-    n.wall += KEYS_STEP_EVERY
-    n.run(40_000)
-    assert n.nodes[1].link.apart().kind == 2 && n.nodes[1].link.keys.step == 3 && n.nodes[0].link.keys.step == 4
-    n.nodes[1].link.mend()
-    n.run(8000)
-    assert n.nodes[1].link.keys.step == 4 && n.nodes[1].link.apart().kind == 0
-    // The tablet's clock is put right as well. Its steps were counted one a day, so nothing is wrong with it.
+    n.quit(2)
+    n.write(0, "notes/q", "while the tablet is away")
+    n.run(45_000)
+    assert "${n.nodes[0].link.keys.step} ${n.nodes[1].link.keys.step} ${n.nodes[2].link.keys.step}" == "0 0 1100"
+    assert n.text(1, "notes/q") == "while the tablet is away" && n.lacks(2, "notes/q")
+    // It is the one that is alone, so the yes belongs there, and the others name it.
+    assert n.nodes[2].link.apart().kind == 1 && n.nodes[0].link.apart().kind == 3 && n.nodes[0].link.apart().name == "tablet"
+    n.nodes[2].link.mend()
+    n.run(12_000)
+    assert n.nodes[2].link.keys.step == 0 && n.text(2, "notes/q") == "while the tablet is away" && n.far_news(2).1
+    // Its clock is still wrong, and it takes no more steps for that: its days count from the yes.
+    n.quit(2)
+    n.run(45_000)
+    assert n.nodes[2].link.keys.step == 0 && n.nodes[2].link.apart().kind == 0 && n.nodes[0].link.apart().kind == 0
+    // The clock is put right. Now the date is behind the day its step stands for: it asks, and a yes settles it.
     n.nodes[2].early = 0
+    n.run(4000)
+    assert n.nodes[2].link.apart().kind == 2
+    n.nodes[2].link.mend()
     n.wall += KEYS_STEP_EVERY
-    n.run(8000)
-    assert n.nodes[2].link.apart().kind == 0 && n.nodes[2].link.keys.step == 5 && n.nodes[1].link.keys.step == 5
+    n.run(12_000)
+    assert "${n.nodes[0].link.keys.step} ${n.nodes[1].link.keys.step} ${n.nodes[2].link.keys.step}" == "1 1 1"
+    assert n.nodes[2].link.apart().kind == 0
+    // Twenty years ahead is more than any device is away: no step at all, and the question about the date.
+    n.nodes[1].early = 7300 * KEYS_STEP_EVERY
+    n.quit(1)
+    n.run(4000)
+    assert n.nodes[1].link.keys.step == 1 && n.nodes[1].link.apart().kind == 2 && n.nodes[1].link.keys_credit() == 0
+    // A yes: it counts its days from the date it has. It is with the others, and stays with them.
+    n.nodes[1].link.mend()
+    n.wall += KEYS_STEP_EVERY
+    n.write(0, "notes/r", "a day later")
+    n.run(12_000)
+    assert "${n.nodes[0].link.keys.step} ${n.nodes[1].link.keys.step} ${n.nodes[2].link.keys.step}" == "2 2 2"
+    assert n.text(1, "notes/r") == "a day later" && n.nodes[1].link.apart().kind == 0
 }
 
-test "keys far: a waiting phone shows other digits every few minutes, then asks once an hour, and uses few numbers" {
+test "keys far: a waiting phone shows other digits every few minutes, then asks now and then, and uses few numbers" {
     let n = net(106)
     n.shut = true
     n.add("desk")
@@ -220,13 +283,12 @@ test "keys far: a family adds five devices in ten minutes and nobody is told of 
     for i in 0u64..5 { m.add("device $i") }
     m.run(600_000)
     assert !m.far_news(0).0 && m.nodes[0].link.keys.odd <= 22
-    // A stranger with the invitation and a new promise every ten seconds, for a day: told within the first
+    // A stranger with the invitation and a new promise every ten seconds, each said twice, for a day: told within the first
     // hour, and given a hundred and sixty numbers at most where it was 21,600.
-    let secret = m.nodes[0].link.secret
     let given = m.nodes[0].link.keys.odd
     let told = false
     for t in 0u64..8640 {
-        m.nodes[0].link.receive(door_knock(secret, evil_key("day $t"), t), mut m.nodes[0].store, m.now, m.wall)
+        m.nodes[0].link.knocked(mut m.nodes[0].store, m.now, m.wall, evil_key("day $t"), t)
         given += door_numbers(m.nodes[0].link.raw)
         m.run(10_000)
         if m.far_news(0).0 { told = true }
@@ -254,4 +316,99 @@ test "keys far: the question comes only where the number was given, and the othe
     assert n.nodes[at].link.let_in(n.nodes[2].link.keys.signs)
     n.run(8000)
     assert !n.nodes[2].link.keys.wait && n.nodes[other].link.elsewhere().len() == 0 && n.nodes[other].link.keys.list.count() == 3
+}
+
+/// Six hours of a stranger's promise every ten seconds, each said twice, at a device that starts again every
+/// `every` tens of seconds, or never. Answers the numbers it gave, how many of them after it told its person, and the net.
+fn far_knocked(seed: u64, every: u64) -> (u64, u64, Net) {
+    let n = net(seed)
+    n.shut = true
+    n.add("desk")
+    n.run(1000)
+    let given: u64 = 0
+    let told = false
+    let after: u64 = 0
+    for t in 0u64..2160 {
+        if every != 0 && t % every == every - 1 { n.quit(0) }
+        n.nodes[0].link.knocked(mut n.nodes[0].store, n.now, n.wall, evil_key("starts $t"), t)
+        let now = door_numbers(n.nodes[0].link.raw)
+        given += now
+        if told { after += now }
+        n.run(10_000)
+        if n.far_news(0).0 { told = true }
+    }
+    assert told
+    (given, after, move n)
+}
+
+test "keys far: the door's count is saved: a device inside that starts again every few minutes gives the numbers of one that stays on, and says that somebody knocks" {
+    // The dozen, one a minute up to thirty-two, the word to the person, and from then on five an hour.
+    let (stays, late, _) = far_knocked(111, 0)
+    assert stays >= 50 && stays <= 64 && late <= 32
+    // Starting again every quarter of an hour, or every four minutes, changes neither: no new dozen, and no
+    // wait that begins anew with every start.
+    let (often, after, n) = far_knocked(111, 90)
+    assert often + 3 >= stays && often <= stays + 3 && after <= late + 3
+    let (more, _, _) = far_knocked(111, 24)
+    assert more + 3 >= stays && more <= stays + 3
+    assert n.nodes[0].link.keys.odd >= KEYS_ODD
+    // A save from before the count was kept is read: the same keys and step, a full dozen, nothing counted.
+    let was = n.nodes[0].link.clone()
+    let whole = was.save()
+    let keys = std.bytes.Bytes.new()
+    was.keys_put(mut keys)
+    let held = std.bytes.Bytes.new()
+    was.files.put_held(mut held)
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(whole.view_of()[..whole.len() - 32 - held.len() - keys.len()])
+    b.push_byte(2)
+    b.push_bytes(keys.view_of()[1..keys.len() - 45])
+    b.push_bytes(held)
+    b.push_bytes(std.crypto.sha256(b.view_of()))
+    let .Some(l) = load_link(b.into_vec()) else { assert false; return }
+    assert l.inside && l.keys.way == 2 && l.keys.step == was.keys.step && std.bytes.eq(l.keys.group, was.keys.group)
+    assert l.keys.nonces == KEYS_NONCES && l.keys.odd == 0 && l.keys.beyond == 0
+    // And today's save keeps them.
+    let .Some(k) = load_link(whole) else { assert false; return }
+    assert k.keys.odd == was.keys.odd && k.keys.nonces == was.keys.nonces
+}
+
+test "keys far: the device whose person has the invitation open answers at the door, and when it is closed the lowest id does again" {
+    let n = trio(112)
+    n.run(4000)
+    n.shut = true
+    // By itself the one with the lowest id answers.
+    let low: u64 = 0
+    for i in 1u64..3 { if n.nodes[i].link.dev < n.nodes[low].link.dev { low = i } }
+    let open = (low + 1) % 3
+    let third = (low + 2) % 3
+    assert n.nodes[low].link.keys_speaks() && !n.nodes[open].link.keys_speaks()
+    assert n.nodes[low].link.door_on() == "" && n.nodes[open].link.door_on() == n.nodes[open].link.keys_name_of(n.nodes[low].link.dev)
+    // The person opens the invitation on another one. All three agree on who answers, and say so beside the invitation.
+    n.nodes[open].link.door_here()
+    n.run(1000)
+    assert n.nodes[open].link.keys_speaks() && !n.nodes[low].link.keys_speaks() && !n.nodes[third].link.keys_speaks()
+    let there = n.nodes[low].link.keys_name_of(n.nodes[open].link.dev)
+    assert there != "" && n.nodes[open].link.door_on() == "" && n.nodes[low].link.door_on() == there && n.nodes[third].link.door_on() == there
+    n.add("watch")
+    for _ in 0u64..12 {
+        n.nodes[open].link.door_here()
+        n.run(500)
+    }
+    assert n.nodes[open].link.knocks().len() == 1 && n.nodes[open].link.knocks()[0].digits == n.nodes[3].link.digits()
+    assert n.nodes[low].link.knocks().len() == 0 && n.nodes[low].link.elsewhere().len() == 1
+    // Only one of them gave a number.
+    assert n.nodes[open].link.keys.odd == 1 && n.nodes[low].link.keys.odd == 0 && n.nodes[third].link.keys.odd == 0
+    assert n.nodes[open].link.let_in(n.nodes[3].link.keys.signs)
+    n.run(8000)
+    assert !n.nodes[3].link.keys.wait
+    // The invitation is closed: half a minute later the door is the lowest one's again.
+    n.run(40_000)
+    assert n.nodes[low].link.keys_speaks() && !n.nodes[open].link.keys_speaks()
+    // Two that have it open at once: the lower of the two.
+    n.nodes[open].link.door_here()
+    n.nodes[third].link.door_here()
+    n.run(1000)
+    let first = if n.nodes[open].link.dev < n.nodes[third].link.dev { open } else { third }
+    assert n.nodes[first].link.keys_speaks() && !n.nodes[open + third - first].link.keys_speaks() && !n.nodes[low].link.keys_speaks()
 }

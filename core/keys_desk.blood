@@ -6,9 +6,10 @@ namespace heme
 /// `blank` is since when it has no numbers, so that a card without numbers comes only when none came soon.
 /// `quiet`: the person said to wait, and is not asked again for every new numbers. The rest is what was said
 /// about devices that can't read each other, about one that another device answers for, and about knocking.
-pub struct AtDoor { told: str, blank: u64, again: u64, quiet: bool, apart: u8, apart_at: u64, there: str, knocking: bool, mended: u64 }
+/// `left`: whose question went away because its numbers ran out, and when: it comes again with other numbers.
+pub struct AtDoor { told: str, blank: u64, again: u64, quiet: bool, apart: u8, apart_at: u64, there: str, knocking: bool, mended: u64, left: [u8; 32], left_at: u64 }
 
-pub fn AtDoor.new() -> AtDoor { AtDoor { told: "", blank: 0, again: 0, quiet: false, apart: 0, apart_at: 0, there: "", knocking: false, mended: 0 } }
+pub fn AtDoor.new() -> AtDoor { AtDoor { told: "", blank: 0, again: 0, quiet: false, apart: 0, apart_at: 0, there: "", knocking: false, mended: 0, left: NO_KEY, left_at: 0 } }
 
 /// What the card of a waiting device is about: its numbers, that there are none yet, or that it asks rarely now.
 fn Desk.keys_shows(d: Desk) -> str {
@@ -28,6 +29,8 @@ fn Desk.keys_word(d: Desk, english: str, name: str, digits: str) -> str {
 
 /// Looks at who waits at the door and at what changed in the circle's keys. Once a tick.
 pub fn Desk.keys_tick(mut d: Desk) {
+    // The devices panel shows the invitation: whoever joins now is asked about here, where the person looks.
+    if d.over == .Circle { d.link.door_here() }
     for n in d.link.take_key_news() {
         d.circle_changed()
         match n {
@@ -70,7 +73,14 @@ pub fn Desk.keys_tick(mut d: Desk) {
         let gone = match c.act {
             .LetIn { key, digits } => {
                 let asks = d.keys_asks(key, digits)
-                if !asks { for k in d.link.knocks() { if std.bytes.eq(k.key, key) { changed = true } } }
+                if !asks {
+                    for k in d.link.knocks() { if std.bytes.eq(k.key, key) { changed = true } }
+                    // A number lives as long as the numbers on the device that waits: it asks anew in a moment.
+                    if !changed {
+                        d.at_door.left = key
+                        d.at_door.left_at = d.now
+                    }
+                }
                 !asks
             }
             .LetWait => !waits || d.keys_shows() != d.at_door.told && !soon
@@ -112,7 +122,7 @@ pub fn Desk.keys_tick(mut d: Desk) {
         }
         if rests {
             rows = [
-                Line { text: d.label("Nobody said yes in ten minutes. This device now asks only once an hour."), tone: 0 }
+                Line { text: d.label("Nobody said yes in ten minutes. This device now asks only now and then."), tone: 0 }
                 Line { text: d.label("Until somebody says yes there, this device gets nothing from the others."), tone: 6 }
             ]
             if d.tiny() { rows = [Line { text: d.label("Nobody said yes. Ask again?"), tone: 0 }] }
@@ -139,6 +149,8 @@ pub fn Desk.keys_tick(mut d: Desk) {
         if d.tiny() { rows = [Line { text: d.keys_word("New device, calls itself {name}. Same numbers there? {digits}", k.name, k.digits), tone: 0 }] }
         let typing = d.glass.line != ""
         let small = d.tiny()
+        if std.bytes.eq(k.key, d.at_door.left) && d.now < d.at_door.left_at + 10_000 { d.say("The numbers changed. Compare them again.") }
+        d.at_door.left = NO_KEY
         d.show_card(Card { title: d.label(if small { "let it in?" } else { "let this device in?" }), rows: move rows, yes: d.label(if small { "yes" } else { "let it in" }), no: d.label(if small { "no" } else { "don't" }), act: .LetIn { key: k.key, digits: k.digits.clone() } })
         // It came from outside, perhaps under a finger that meant something else, or into the middle of a sentence.
         d.glass.past_card = typing
@@ -158,12 +170,12 @@ pub fn Desk.keys_tick(mut d: Desk) {
         let rows: Vec<Line> = [
             Line { text: d.label("A device asked to come in many times, and nobody let it in."), tone: 0 }
             Line { text: d.label("If that was not you, somebody else has your invitation. They can't come in without your yes."), tone: 6 }
-            Line { text: d.label("To end it, put out a device you don't need and add it again: that makes a new invitation."), tone: 6 }
+            Line { text: d.label("A new invitation ends it: the old one then lets nobody in."), tone: 6 }
         ]
-        if d.tiny() { rows = [Line { text: d.label("Somebody keeps knocking. Look at your devices?"), tone: 0 }] }
+        if d.tiny() { rows = [Line { text: d.label("Somebody keeps knocking. Make a new invitation?"), tone: 0 }] }
         let small = d.tiny()
         let typing = d.glass.line != ""
-        d.show_card(Card { title: d.label(if small { "knocking" } else { "somebody keeps knocking" }), rows: move rows, yes: d.label(if small { "yes" } else { "show my devices" }), no: d.label(if small { "no" } else { "not now" }), act: .Knocks })
+        d.show_card(Card { title: d.label(if small { "knocking" } else { "somebody keeps knocking" }), rows: move rows, yes: d.label(if small { "yes" } else { "new invitation" }), no: d.label(if small { "no" } else { "not now" }), act: .Knocks })
         d.glass.past_card = typing
         d.card_from = d.now + CARD_SETTLES
         return
@@ -184,6 +196,11 @@ fn Desk.keys_apart(mut d: Desk) {
         d.say(d.keys_word("{name} and this device can't read each other. Say yes on {name}.", a.name, ""))
         return
     }
+    if a.kind == 4 {
+        // Too far for a yes that could be checked. The invitation brings it in again, as a device of the list.
+        d.say(d.keys_word("This device is too far from {name} to come back by a yes. Open the invitation of your devices on it again.", a.name, ""))
+        return
+    }
     let today = d.keys_today()
     let date = if today == "" { d.label("This device doesn't know what day it is.") } else { d.label("Today is {date} here.").replace("{date}", today) }
     let small = d.tiny()
@@ -198,7 +215,7 @@ fn Desk.keys_apart(mut d: Desk) {
     }
     else {
         rows = [
-            Line { text: d.label("The date on this device went back. Until it is right, it can't follow your other devices."), tone: 0 }
+            Line { text: d.label("The date on this device changed a lot. Until it is right, it can't follow your other devices."), tone: 0 }
             Line { text: date.clone(), tone: 1 }
             Line { text: d.label("If that is right, say yes. If not, set the date first."), tone: 6 }
         ]
@@ -210,6 +227,48 @@ fn Desk.keys_apart(mut d: Desk) {
     d.show_card(Card { title: d.label(title), rows: move rows, yes: d.label(yes), no: d.label(if small { "no" } else { "not now" }), act: .Mend })
     d.glass.past_card = typing
     d.card_from = d.now + CARD_SETTLES
+}
+
+/// "Make a new invitation": shows what it means before anything happens. The same devices go on behind a new
+/// door, each told by a note sealed for it, as when a device is put out. Whoever holds the old invitation knocks
+/// at a door that nobody is behind any more.
+pub fn Desk.ask_new_door(mut d: Desk) -> str {
+    if d.only_here() { return "" }
+    if !d.link.in_circle() { return "this device is in no circle" }
+    if d.glass.moving is .Some(_) { return "the circle is already moving" }
+    let along = ""
+    let later = ""
+    for p in d.link.peers() {
+        let sure = false
+        if d.link.mate_named(p.id) is .Some(k) { sure = d.link.mates[k].sure }
+        if p.here && sure { along.push("${if along == "" { "" } else { ", " }}${p.name}") }
+        else { later.push("${if later == "" { "" } else { ", " }}${p.name}") }
+    }
+    let rows: Vec<Line> = [Line { text: d.label("The invitation you have now will let nobody in any more."), tone: 0 }, Line { text: d.label("Your devices stay, with all that is on them."), tone: 6 }]
+    if along != "" { rows.push(Line { text: d.label("These come along once you say yes on each of them: {names}").replace("{names}", along), tone: 0 }) }
+    if later != "" { rows.push(Line { text: d.label("These aren’t here now and have to join again: {names}").replace("{names}", later), tone: 6 }) }
+    if d.tiny() { rows = [Line { text: d.label("Make a new one? The old one then lets nobody in."), tone: 0 }] }
+    let small = d.tiny()
+    d.show_card(Card { title: d.label(if small { "invitation" } else { "make a new invitation?" }), rows: move rows, yes: d.label(if small { "yes" } else { "make it" }), no: d.label(if small { "no" } else { "don't" }), act: .Without { out: "" } })
+    ""
+}
+
+/// Another device of the circle made a new invitation and asks this one to come along.
+fn Desk.asked_new_door(mut d: Desk, by: str, secret: [u8; 32]) {
+    let rows: Vec<Line> = [
+        Line { text: d.label("{by} made a new invitation for your devices.").replace("{by}", by), tone: 0 }
+        Line { text: d.label("With yes this device goes along. The old invitation then lets nobody in."), tone: 0 }
+        Line { text: d.label("If that wasn’t you, say no and look at {name}.").replace("{name}", by), tone: 6 }
+    ]
+    if d.tiny() { rows = [Line { text: d.label("{by} made a new invitation. Go along?").replace("{by}", by), tone: 0 }] }
+    let small = d.tiny()
+    d.show_card(Card { title: d.label(if small { "go along?" } else { "use the new invitation?" }), rows: move rows, yes: d.label(if small { "yes" } else { "go along" }), no: d.label(if small { "no" } else { "stay" }), act: .Follow { secret, out: "" } })
+}
+
+/// The new door stands. What is left to do depends on who came along.
+fn Desk.said_new_door(mut d: Desk, came: u64) {
+    let others = d.link.peers().len() > 0
+    d.say(d.label(if came > 0 { "There is a new invitation. Say yes on your other devices now." } else if others { "There is a new invitation. Show it to your other devices." } else { "There is a new invitation. The old one lets nobody in any more." }))
 }
 
 /// The person said yes: this device goes to where the others are.
@@ -277,13 +336,14 @@ pub fn Desk.keys_notice(d: Desk) -> Vec<str> {
     if d.link.waiting() {
         let digits = d.link.digits()
         if digits != "" { out.push(d.keys_word("Waiting for a yes on a device of the circle. Numbers: {digits}", "", digits)) }
-        else if d.link.door_rests() { out.push(d.label("This device asks only once an hour now. Open the invitation on it again to ask now.")) }
+        else if d.link.door_rests() { out.push(d.label("This device now asks only now and then. Open the invitation on it again to ask at once.")) }
         else { out.push(d.label("Waiting for a device of the circle. Turn one on.")) }
     }
     let a = d.link.apart()
     if a.kind == 1 { out.push(d.keys_word("This device and {name} can't read each other.", a.name, "")) }
     if a.kind == 2 { out.push(d.label("The date on this device seems wrong. It can't follow your other devices.")) }
     if a.kind == 3 { out.push(d.keys_word("{name} and this device can't read each other. Say yes on {name}.", a.name, "")) }
+    if a.kind == 4 { out.push(d.keys_word("This device is too far from {name} to come back by a yes. Open the invitation of your devices on it again.", a.name, "")) }
     if d.at_door.there != "" { out.push(d.at_door.there.clone()) }
     for name in d.link.clashed() { out.push(d.keys_word("{name} shows two different keys. One of them is not your device: put {name} out and add it again.", name, "")) }
     let old = d.link.old_lock()

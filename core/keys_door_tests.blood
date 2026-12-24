@@ -39,6 +39,13 @@ fn door_number(secret: [u8; 32], frames: [Vec<u8>], commit: [u8; 32]) -> Option<
     .None
 }
 
+/// Says a promise twice, as a device at the door does: a promise heard once is given no number.
+fn Link.knocked(mut l: Link, mut s: Store, now: u64, wall: u64, commit: [u8; 32], turn: u64) {
+    let secret = l.secret
+    l.receive(door_knock(secret, commit, turn), mut s, now, wall)
+    l.receive(door_knock(secret, commit, turn + 1_000_000), mut s, now, wall)
+}
+
 fn door_numbers(frames: [Vec<u8>]) -> u64 {
     let n: u64 = 0
     for f in frames { if f.len() > 1 && f[0] == LINK_DOOR && f[1] == DOOR_NONCE { n += 1 } }
@@ -52,7 +59,7 @@ fn Link.evil_asks(mut l: Link, mut s: Store, now: u64, wall: u64, seed: [u8; 32]
     let once = std.crypto.x25519_public(evil_key("once $turn"))
     let blind = evil_key("blind $turn")
     let commit = keys_commit(blind, door_said(seed, dev, name, once))
-    l.receive(door_knock(secret, commit, turn), mut s, now, wall)
+    l.knocked(mut s, now, wall, commit, turn)
     let .Some(number) = door_number(secret, l.raw, commit) else { return "" }
     let bind = keys_bind(blind, commit, number)
     l.receive(door_reveal(secret, seed, dev, name, once, blind, bind, turn), mut s, now, wall)
@@ -112,7 +119,10 @@ test "keys door: the circle gives one number for a promise, and only what was pr
     // Who it is, without a promise before it: not shown, whatever it says its digits are made of.
     n.nodes[0].link.receive(door_reveal(secret, seed, 300, "tv", once, blind, evil_key("any"), 0), mut n.nodes[0].store, n.now, n.wall)
     assert n.nodes[0].link.knocks().len() == 0
+    // A promise said once gets no number. Said again, it does.
     n.nodes[0].link.receive(door_knock(secret, commit, 0), mut n.nodes[0].store, n.now, n.wall)
+    assert door_number(secret, n.nodes[0].link.raw, commit) is .None
+    n.nodes[0].link.receive(door_knock(secret, commit, 50), mut n.nodes[0].store, n.now, n.wall)
     let .Some(number) = door_number(secret, n.nodes[0].link.raw, commit) else { assert false; return }
     // The same promise gets the same number again, never another: one promise is one try.
     n.run(2000)
@@ -140,13 +150,13 @@ test "keys door: numbers are given out slowly, so nobody gets many tries at some
     n.run(1000)
     let secret = n.nodes[0].link.secret
     // Forty promises at once get a dozen numbers.
-    for i in 0u64..40 { n.nodes[0].link.receive(door_knock(secret, evil_key("promise $i"), i), mut n.nodes[0].store, n.now, n.wall) }
+    for i in 0u64..40 { n.nodes[0].link.knocked(mut n.nodes[0].store, n.now, n.wall, evil_key("promise $i"), i) }
     assert door_numbers(n.nodes[0].link.raw) == KEYS_NONCES
     // And in the minute after, with five new promises every second, one more.
     let more: u64 = 0
     for t in 0u64..60 {
         n.run(1000)
-        for i in 0u64..5 { n.nodes[0].link.receive(door_knock(secret, evil_key("later $t $i"), 100 + t * 5 + i), mut n.nodes[0].store, n.now, n.wall) }
+        for i in 0u64..5 { n.nodes[0].link.knocked(mut n.nodes[0].store, n.now, n.wall, evil_key("later $t $i"), 100 + t * 5 + i) }
         more += door_numbers(n.nodes[0].link.raw)
     }
     assert more <= 1
@@ -189,7 +199,7 @@ test "keys door: a crowd that asks as a Heme does keeps the phone out for no lon
     assert n.nodes[0].link.keys.list.count() == 2 && (n.nodes[0].link.keys.list.find(first) is .Some(_))
 }
 
-test "keys door: two that show the same numbers are both sent away, the person is told, and both get other numbers" {
+test "keys door: two that show the same numbers are both sent away and the person is told; they show nothing until their numbers change" {
     let n = net(84)
     n.shut = true
     n.add("desk")
@@ -203,8 +213,8 @@ test "keys door: two that show the same numbers are both sent away, the person i
     let once = std.crypto.x25519_public(evil_key("once twin b"))
     let blind = evil_key("blind twin b")
     let commit = keys_commit(blind, door_said(seed, 501, "phone", once))
-    n.nodes[0].link.receive(door_knock(secret, commit, 1), mut n.nodes[0].store, n.now, n.wall)
-    let .Some(given) = door_number(secret, n.nodes[0].link.raw, commit) else { assert false; return }
+    n.nodes[0].link.knocked(mut n.nodes[0].store, n.now, n.wall, commit, 1)
+    assert door_number(secret, n.nodes[0].link.raw, commit) is .Some(_)
     let number = door_grind(secret, sign, blind, commit, digits)
     for p in mut n.nodes[0].link.keys.pending { if std.bytes.eq(p.commit, commit) { p.nonce = number } }
     n.nodes[0].link.receive(door_reveal(secret, seed, 501, "phone", once, blind, keys_bind(blind, commit, number), 1), mut n.nodes[0].store, n.now, n.wall)
@@ -212,14 +222,19 @@ test "keys door: two that show the same numbers are both sent away, the person i
     let told = false
     for news in n.nodes[0].link.take_key_news() { if news == .Twice { told = true } }
     assert told
-    // The promise of before gets another number now: the one it had is forgotten.
+    // The promise of before keeps its number, so asking again is no new try, and nothing is shown for it again.
     n.run(2000)
-    n.nodes[0].link.receive(door_knock(secret, commit, 2), mut n.nodes[0].store, n.now, n.wall)
+    n.nodes[0].link.knocked(mut n.nodes[0].store, n.now, n.wall, commit, 2)
     let .Some(next) = door_number(secret, n.nodes[0].link.raw, commit) else { assert false; return }
-    assert !std.bytes.eq(next, number) && !std.bytes.eq(next, given)
+    assert std.bytes.eq(next, number)
+    n.nodes[0].link.receive(door_reveal(secret, seed, 501, "phone", once, blind, keys_bind(blind, commit, number), 2), mut n.nodes[0].store, n.now, n.wall)
+    assert n.nodes[0].link.knocks().len() == 0 && n.nodes[0].link.take_key_news().len() == 0
+    // With another promise, as after its turn, it is asked about again.
+    assert n.nodes[0].link.evil_asks(mut n.nodes[0].store, n.now, n.wall, seed, 501, "phone", 7).len() == 7
+    assert n.nodes[0].link.knocks().len() == 1
 }
 
-test "keys door: a device that waits takes the first number only, and begins anew with another promise when it is given a second" {
+test "keys door: a device that waits keeps its promise and its digits for its whole turn, whatever second number comes, also when the device inside starts again" {
     let n = net(85)
     n.shut = true
     n.add("desk")
@@ -240,13 +255,72 @@ test "keys door: a device that waits takes the first number only, and begins ane
     n.nodes[1].link.receive(forged, mut n.nodes[1].store, n.now, n.wall)
     n.run(6000)
     assert n.nodes[1].link.digits() == digits && std.bytes.eq(n.nodes[1].link.keys.asking.commit, commit)
-    // The device inside forgets, as after a restart, and gives another number for the same promise. The phone
-    // doesn't take it for the promise it made: it makes a new one, and both show the new digits.
+    // A second number that the door did sign, as a second device inside or one gone bad gives it, at once and
+    // later: the phone keeps the first. Its digits are what its person compares, and nobody makes them change.
+    let c = std.bytes.Bytes.new()
+    let door = n.nodes[0].link.keys.door
+    c.push_bytes(commit)
+    c.push_bytes(evil_key("a second number"))
+    c.push_bytes(std.crypto.ed25519_public(door))
+    c.push_bytes(std.crypto.ed25519_sign_bytes(door, keys_nonce_said(commit, evil_key("a second number"))))
+    for t in 0u64..6 {
+        let signed = keys_door_seal(keys_door_key(n.nodes[1].link.secret), DOOR_NONCE, evil_key("signed $t"), c.view_of()) ?? []
+        n.nodes[1].link.receive(signed, mut n.nodes[1].store, n.now, n.wall)
+        n.run(4000)
+        assert n.nodes[1].link.digits() == digits && std.bytes.eq(n.nodes[1].link.keys.asking.commit, commit)
+    }
+    // The device inside starts again and has forgotten what it gave. The same promise gets the same number, so
+    // the digits on the phone still are the ones the desk asks about.
     n.quit(0)
     n.run(8000)
+    assert n.nodes[1].link.digits() == digits && std.bytes.eq(n.nodes[1].link.keys.asking.commit, commit)
+    assert n.nodes[0].link.knocks().len() == 1 && n.nodes[0].link.knocks()[0].digits == digits
+    // The turn ends: other digits, on both.
+    n.run(150_000)
     let now = n.nodes[1].link.digits()
-    assert now.len() == 7 && now != digits && !std.bytes.eq(n.nodes[1].link.keys.asking.commit, commit)
-    assert n.nodes[0].link.knocks().len() == 1 && n.nodes[0].link.knocks()[0].digits == now
+    assert now.len() == 7 && now != digits && n.nodes[0].link.knocks().len() == 1 && n.nodes[0].link.knocks()[0].digits == now
+}
+
+test "keys door: a hub that cuts the waiting phone off again and again can't make it show other digits, and a yes still lets it in" {
+    let n = net(92)
+    n.shut = true
+    n.add("desk")
+    n.write(0, "notes/p", "zebra")
+    n.run(1000)
+    n.add("phone")
+    n.run(3000)
+    let digits = n.nodes[1].link.digits()
+    let commit = n.nodes[1].link.keys.asking.commit
+    assert digits.len() == 7
+    let given = n.nodes[0].link.keys.odd
+    for _ in 0u64..12 {
+        n.wire(1, false)
+        n.run(3000)
+        n.wire(1, true)
+        n.run(6000)
+        assert n.nodes[1].link.digits() == digits && std.bytes.eq(n.nodes[1].link.keys.asking.commit, commit)
+    }
+    // One promise, one number: the count at the door didn't move, and the question is still about these digits.
+    assert n.nodes[0].link.keys.odd == given
+    assert n.nodes[0].link.knocks().len() == 1 && n.nodes[0].link.knocks()[0].digits == digits
+    assert n.nodes[0].link.let_in(n.nodes[1].link.keys.signs)
+    n.run(8000)
+    assert !n.nodes[1].link.waiting() && n.text(1, "notes/p") == "zebra"
+    // A device that rests at the door (no promise open) takes a new key for notes with a new connection, as ever.
+    let m = net(93)
+    m.shut = true
+    m.add("desk")
+    m.run(1000)
+    m.add("phone")
+    m.run(3000)
+    let once = m.nodes[1].link.keys.once_open
+    m.run(900_000)
+    assert m.nodes[1].link.door_rests()
+    m.wire(1, false)
+    m.run(3000)
+    m.wire(1, true)
+    m.run(6000)
+    assert !std.bytes.eq(m.nodes[1].link.keys.once_open, once)
 }
 
 test "keys door: a welcome answers this device's own asking, and from its own list it takes no shorter list and no other secret" {
@@ -417,19 +491,27 @@ test "keys step: the count of steps has an end that nothing runs over" {
         n.run(500)
     }
     assert n.nodes[0].link.keys.step == KEYS_STEP_MOST
-    // A device takes one step of its own in a day of running, however many days its clock says went by: after
-    // forty days off it is one step, and with a clock set seventy years on it is one more, not twenty-five
-    // thousand that nobody could follow.
+    // A device takes the steps of all its days at once: after forty days off it is forty, and none at the next
+    // start. With a clock set seventy years on it is none: that is no absence but a wrong date. A device that is
+    // the only one of its list has nobody to be apart from, so it counts from that date; one of several asks.
     let m = net(91)
     m.add("desk")
     m.run(1000)
-    let g = keys_step_on(m.nodes[0].link.keys.group)
+    let g = far_on(m.nodes[0].link.keys.group, 40)
     m.wall += 40 * KEYS_STEP_EVERY + 1000
     m.run(2000)
-    assert m.nodes[0].link.keys.step == 1 && std.bytes.eq(m.nodes[0].link.keys.group, g)
+    assert m.nodes[0].link.keys.step == 40 && std.bytes.eq(m.nodes[0].link.keys.group, g)
+    m.quit(0)
+    m.run(2000)
+    m.quit(0)
+    m.run(2000)
+    assert m.nodes[0].link.keys.step == 40
     m.wall += 25_000 * KEYS_STEP_EVERY
     m.run(2000)
-    assert m.nodes[0].link.keys.step == 2
+    assert m.nodes[0].link.keys.step == 40 && !m.nodes[0].link.keys_doubt()
+    m.wall += KEYS_STEP_EVERY
+    m.run(2000)
+    assert m.nodes[0].link.keys.step == 41
 }
 
 /// Somebody who holds the old lock's one secret shows the device `at` a key of its own under the id of `about`.
