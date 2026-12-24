@@ -1807,6 +1807,7 @@ WEEK = [
     ("parts.clock", "A clock.", "ساعة.", "Eine Uhr.", "Une horloge.", "Un reloj."),
     ("parts.curve", "A line from {a} to {b}, lowest {lo}, highest {hi}.", "خط من {a} إلى {b}، الأدنى {lo}، الأعلى {hi}.", "Eine Linie von {a} bis {b}, am niedrigsten {lo}, am höchsten {hi}.", "Une ligne de {a} à {b}, minimum {lo}, maximum {hi}.", "Una línea de {a} a {b}, mínimo {lo}, máximo {hi}."),
     ("kept.at.once", "It is kept. “Undo” takes it away again.", "تم حفظه. «تراجع» يزيله مرة أخرى.", "Es ist behalten. „Rückgängig“ nimmt es wieder weg.", "C’est gardé. « Annuler » l’enlève de nouveau.", "Está guardado. «Deshacer» lo quita otra vez."),
+    ("timer.runs", "{name} is running.", "{name} يعمل الآن.", "{name} läuft.", "{name} est en marche.", "{name} está en marcha."),
     ("kept.at.once.named", "{name} is kept. “Undo” takes it away again.", "تم حفظ {name}. «تراجع» يزيله مرة أخرى.", "{name} ist behalten. „Rückgängig“ nimmt es wieder weg.", "{name} est gardé. « Annuler » l’enlève de nouveau.", "{name} está guardado. «Deshacer» lo quita otra vez."),
     ("changed.at.once", "It is changed. “Undo” brings back what it was.", "تم تغييره. «تراجع» يعيده كما كان.", "Es ist geändert. „Rückgängig“ bringt zurück, was es war.", "C’est changé. « Annuler » le remet comme avant.", "Está cambiado. «Deshacer» lo deja como estaba."),
     # undo says what it took back, and the past is told in words (core/past.blood)

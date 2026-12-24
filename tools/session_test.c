@@ -141,3 +141,6 @@ void EXPORT(heme_link_in)(u64 h, const u8* s, u32 n) {}
 u32 EXPORT(heme_net_out)(u64 h, u8* to, u32 cap) { if (!url_len) return 0; to[0] = '1'; to[1] = '\n'; u32 n = give(to + 2, cap - 2, url, url_len); url_len = 0; return n + 2; }
 void EXPORT(heme_net_in)(u64 h, u32 id, u32 status, const u8* s, u32 n) { nums("net", id, status, n); text(s, n, 200); end(); }
 u64 EXPORT(heme_selftest)(void) { return 0xFA4E; }
+u32 EXPORT(heme_media_out)(u64 h, u8* to, u32 cap) { return 0; }
+void EXPORT(heme_media_in)(u64 h, const u8* s, u32 n) {}
+u32 EXPORT(heme_pictures)(u64 h, u8* to, u32 cap) { return 0; }
