@@ -1,0 +1,131 @@
+/// The person's side of a circle whose devices have their own keys: the question at the door, the numbers that
+/// both devices show, and what the devices panel says about a circle that isn't there yet. docs/KEYS.md.
+namespace heme
+
+/// The numbers the card of a waiting device was shown for, so that it comes once and not every tick.
+pub struct AtDoor { told: str }
+
+pub fn AtDoor.new() -> AtDoor { AtDoor { told: "" } }
+
+fn Desk.keys_word(d: Desk, english: str, name: str, digits: str) -> str {
+    d.label(english).replace("{name}", clip_words(name, 24)).replace("{digits}", digits)
+}
+
+/// Looks at who waits at the door and at what changed in the circle's keys. Once a tick.
+pub fn Desk.keys_tick(mut d: Desk) {
+    for n in d.link.take_key_news() {
+        d.circle_changed()
+        match n {
+            .In => {
+                d.keys_close()
+                d.settle_circle(true)
+                d.say("This device is in the circle now.")
+            }
+            .Own => d.say("Your devices are safer now: each has a key of its own.")
+            .Twin => d.say("This device was a copy of another one. It is a device of its own now.")
+        }
+    }
+    if !d.link.waiting() { d.at_door.told = "" }
+    // A question that somebody answered on another device, or that nobody asks any more, goes away by itself.
+    if d.card is .Some(c) {
+        // Also one whose numbers are no longer those of the device: it began a new session, and asks anew.
+        let gone = match c.act {
+            .LetIn { key, digits } => !d.keys_asks(key, digits)
+            .LetWait => !d.link.waiting() || d.link.digits() != d.at_door.told
+            _ => false
+        }
+        if gone { d.keys_close() }
+    }
+    if d.card is .Some(_) || d.asks_person() { return }
+    if d.link.waiting() {
+        let digits = d.link.digits()
+        if digits == d.at_door.told { return }
+        d.at_door.told = digits.clone()
+        let rows: Vec<Line> = [
+            Line { text: d.label("A device that is in the circle now asks whether this one may come in."), tone: 0 }
+            Line { text: d.keys_word("Both show these numbers: {digits}", "", digits), tone: 1 }
+            Line { text: d.label("Until somebody says yes there, this device gets nothing from the others."), tone: 6 }
+        ]
+        if d.tiny() { rows = [Line { text: d.keys_word("Say yes on a device of the circle. Numbers: {digits}", "", digits), tone: 0 }] }
+        d.show_card(Card { title: d.label("say yes on your other device"), rows: move rows, yes: d.label("ok"), no: d.label("I have no other device"), act: .LetWait })
+        return
+    }
+    let knocks = d.link.knocks()
+    if knocks.len() == 0 { return }
+    let k = knocks[0]
+    let rows: Vec<Line> = [
+        Line { text: d.keys_word("{name} asks to join your devices.", k.name, ""), tone: 0 }
+        Line { text: d.keys_word("It must show the same numbers: {digits}", "", k.digits), tone: 1 }
+        Line { text: d.label("Say yes only if it is your device. It then gets all your files."), tone: 6 }
+    ]
+    if k.was_out { rows.push(Line { text: d.label("This device was put out of the circle before."), tone: 6 }) }
+    if d.tiny() { rows = [Line { text: d.keys_word("{name} asks to come in. Same numbers there? {digits}", k.name, k.digits), tone: 0 }] }
+    let typing = d.glass.line != ""
+    d.show_card(Card { title: d.label("let this device in?"), rows: move rows, yes: d.label("let it in"), no: d.label("don't"), act: .LetIn { key: k.key, digits: k.digits.clone() } })
+    // It came from outside, perhaps under a finger that meant something else, or into the middle of a sentence.
+    d.glass.past_card = typing
+    d.card_from = d.now + CARD_SETTLES
+}
+
+fn Desk.keys_asks(d: Desk, key: [u8; 32], digits: str) -> bool {
+    for k in d.link.knocks() { if std.bytes.eq(k.key, key) && k.digits == digits { return true } }
+    false
+}
+
+/// Takes a card of this file away without an answer.
+fn Desk.keys_close(mut d: Desk) {
+    let .Some(c) = d.card else { return }
+    if !(c.act is .LetIn { .. } | .LetWait) { return }
+    d.card = .None
+    d.over = .None
+    d.glass.past_card = false
+    d.stale = true
+}
+
+/// The person at this device said yes to the one at the door.
+pub fn Desk.keys_let_in(mut d: Desk, key: [u8; 32], digits: str) {
+    let name = ""
+    for k in d.link.knocks() { if std.bytes.eq(k.key, key) { name = k.name.clone() } }
+    // The yes is for the numbers the person compared, and for nothing that asks under other ones.
+    if d.keys_asks(key, digits) && d.link.let_in(key) {
+        d.circle_changed()
+        d.log_note(.Info, "circle", "let in", [])
+        d.say(d.keys_word("{name} is in the circle now.", name, ""))
+    }
+    else { d.say("It doesn't ask any more. Open the invitation on it again.") }
+}
+
+/// The person said no, which holds for a while however often the device asks. At the door, the other answer
+/// is that there is nobody to say yes.
+pub fn Desk.keys_no(mut d: Desk, act: CardYes) {
+    if act is .LetIn { key, .. } { d.link.turn_away(key) }
+    if act is .LetWait { d.keys_alone() }
+}
+
+/// The person has no other device to say yes on: this one goes on alone, in a circle of its own at the same
+/// place, with everything it holds. A device that is gone is then in no circle with it.
+pub fn Desk.keys_alone(mut d: Desk) {
+    if d.only_here() || !d.link.waiting() { return }
+    let hub = d.link.hub.clone()
+    d.link.leave()
+    let began = d.link.begin(hub)
+    d.circle_changed()
+    if began { d.say("This device goes on alone. Add your other devices here.") }
+}
+
+/// What the devices panel says about the circle's keys, most pressing first. Nothing when all is as it should be.
+pub fn Desk.keys_notice(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    if d.link.waiting() { out.push(d.keys_word("Waiting for a yes on a device of the circle. Numbers: {digits}", "", d.link.digits())) }
+    let old = d.link.old_lock()
+    for name in d.link.behind() {
+        out.push(d.keys_word(if old { "{name} needs a newer Heme. Until then your devices share one key." } else { "{name} has an older Heme and can't come in. Put a newer Heme on it." }, name, ""))
+    }
+    out
+}
+
+/// What stands beside the invitation: in a circle with own keys the invitation alone lets nobody in.
+pub fn Desk.keys_invites(d: Desk, add: bool) -> str {
+    if !d.link.own_keys() { return d.label(if add { "To add a device, open this on it or scan the picture. Whoever has it gets all your files." } else { "Open this on another device or scan the picture. Whoever has it gets all your files." }) }
+    d.label(if add { "To add a device, open this on it or scan the picture. Then say yes here." } else { "Open this on another device or scan the picture. Then say yes here." })
+}

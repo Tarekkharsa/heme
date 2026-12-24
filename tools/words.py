@@ -1786,6 +1786,34 @@ WEEK_LABELS = [
     ("yes, go back", "نعم، عد", "ja, zurück", "oui, revenir", "sí, volver"),
 ]
 
+# A circle whose devices have their own keys: core/keys_desk.blood.
+KEYS_LABELS = [
+    ("let this device in?", "هل تُدخل هذا الجهاز؟", "Dieses Gerät hereinlassen?", "Laisser entrer cet appareil ?", "¿Dejar entrar este dispositivo?"),
+    ("let it in", "أدخله", "hereinlassen", "laisser entrer", "dejar entrar"),
+    ("{name} asks to join your devices.", "{name} يطلب الانضمام إلى أجهزتك.", "{name} möchte zu Ihren Geräten dazukommen.", "{name} demande à rejoindre vos appareils.", "{name} pide unirse a sus dispositivos."),
+    ("It must show the same numbers: {digits}", "يجب أن يعرض الأرقام نفسها: {digits}", "Es muss dieselben Zahlen zeigen: {digits}", "Il doit montrer les mêmes chiffres : {digits}", "Debe mostrar los mismos números: {digits}"),
+    ("Say yes only if it is your device. It then gets all your files.", "قل نعم فقط إذا كان جهازك. بعدها يحصل على كل ملفاتك.", "Sagen Sie nur Ja, wenn es Ihr Gerät ist. Es bekommt dann alle Ihre Dateien.", "Ne dites oui que si c’est votre appareil. Il reçoit alors tous vos fichiers.", "Diga sí solo si es su dispositivo. Entonces recibe todos sus archivos."),
+    ("This device was put out of the circle before.", "هذا الجهاز أُخرج من الدائرة من قبل.", "Dieses Gerät wurde früher aus dem Kreis genommen.", "Cet appareil a déjà été retiré du cercle.", "Este dispositivo ya fue sacado del círculo antes."),
+    ("{name} asks to come in. Same numbers there? {digits}", "{name} يطلب الدخول. هل الأرقام نفسها هناك؟ {digits}", "{name} möchte herein. Dort dieselben Zahlen? {digits}", "{name} demande à entrer. Mêmes chiffres là-bas ? {digits}", "{name} pide entrar. ¿Los mismos números allí? {digits}"),
+    ("{name} is in the circle now.", "{name} صار في الدائرة الآن.", "{name} ist jetzt im Kreis.", "{name} est maintenant dans le cercle.", "{name} ya está en el círculo."),
+    ("It doesn't ask any more. Open the invitation on it again.", "لم يعد يطلب. افتح الدعوة عليه مرة أخرى.", "Es fragt nicht mehr. Öffnen Sie die Einladung dort noch einmal.", "Il ne demande plus. Ouvrez de nouveau l’invitation dessus.", "Ya no pregunta. Abra otra vez la invitación en él."),
+    ("say yes on your other device", "قل نعم على جهازك الآخر", "Sagen Sie Ja auf Ihrem anderen Gerät", "dites oui sur votre autre appareil", "diga sí en su otro dispositivo"),
+    ("A device that is in the circle now asks whether this one may come in.", "جهاز موجود في الدائرة يسأل الآن إن كان هذا الجهاز يدخل.", "Ein Gerät, das im Kreis ist, fragt jetzt, ob dieses hereindarf.", "Un appareil qui est dans le cercle demande maintenant si celui-ci peut entrer.", "Un dispositivo que está en el círculo pregunta ahora si este puede entrar."),
+    ("Both show these numbers: {digits}", "كلاهما يعرض هذه الأرقام: {digits}", "Beide zeigen diese Zahlen: {digits}", "Les deux montrent ces chiffres : {digits}", "Los dos muestran estos números: {digits}"),
+    ("Until somebody says yes there, this device gets nothing from the others.", "إلى أن يقول أحد نعم هناك، لا يحصل هذا الجهاز على شيء من الأجهزة الأخرى.", "Bis dort jemand Ja sagt, bekommt dieses Gerät nichts von den anderen.", "Tant que personne n’a dit oui là-bas, cet appareil ne reçoit rien des autres.", "Hasta que alguien diga sí allí, este dispositivo no recibe nada de los otros."),
+    ("Say yes on a device of the circle. Numbers: {digits}", "قل نعم على جهاز في الدائرة. الأرقام: {digits}", "Sagen Sie Ja auf einem Gerät im Kreis. Zahlen: {digits}", "Dites oui sur un appareil du cercle. Chiffres : {digits}", "Diga sí en un dispositivo del círculo. Números: {digits}"),
+    ("Waiting for a yes on a device of the circle. Numbers: {digits}", "بانتظار نعم على جهاز في الدائرة. الأرقام: {digits}", "Wartet auf ein Ja auf einem Gerät im Kreis. Zahlen: {digits}", "En attente d’un oui sur un appareil du cercle. Chiffres : {digits}", "Esperando un sí en un dispositivo del círculo. Números: {digits}"),
+    ("This device is in the circle now.", "هذا الجهاز صار في الدائرة الآن.", "Dieses Gerät ist jetzt im Kreis.", "Cet appareil est maintenant dans le cercle.", "Este dispositivo ya está en el círculo."),
+    ("Your devices are safer now: each has a key of its own.", "أجهزتك أكثر أماناً الآن: لكل جهاز مفتاحه الخاص.", "Ihre Geräte sind jetzt sicherer: Jedes hat einen eigenen Schlüssel.", "Vos appareils sont plus sûrs maintenant : chacun a sa propre clé.", "Sus dispositivos están más seguros ahora: cada uno tiene su propia llave."),
+    ("This device was a copy of another one. It is a device of its own now.", "كان هذا الجهاز نسخة من جهاز آخر. صار الآن جهازاً مستقلاً.", "Dieses Gerät war eine Kopie eines anderen. Jetzt ist es ein eigenes Gerät.", "Cet appareil était une copie d’un autre. C’est maintenant un appareil à part.", "Este dispositivo era una copia de otro. Ahora es un dispositivo propio."),
+    ("{name} needs a newer Heme. Until then your devices share one key.", "{name} يحتاج إلى Heme أحدث. إلى ذلك الحين تتشارك أجهزتك مفتاحاً واحداً.", "{name} braucht ein neueres Heme. Bis dahin teilen sich Ihre Geräte einen Schlüssel.", "{name} a besoin d’un Heme plus récent. D’ici là, vos appareils partagent une seule clé.", "{name} necesita un Heme más nuevo. Hasta entonces sus dispositivos comparten una sola llave."),
+    ("{name} has an older Heme and can't come in. Put a newer Heme on it.", "{name} عليه Heme أقدم ولا يستطيع الدخول. ضع عليه Heme أحدث.", "{name} hat ein älteres Heme und kann nicht herein. Spielen Sie dort ein neueres Heme auf.", "{name} a un Heme plus ancien et ne peut pas entrer. Mettez-y un Heme plus récent.", "{name} tiene un Heme más antiguo y no puede entrar. Póngale un Heme más nuevo."),
+    ("I have no other device", "ليس لدي جهاز آخر", "ich habe kein anderes Gerät", "je n’ai pas d’autre appareil", "no tengo otro dispositivo"),
+    ("This device goes on alone. Add your other devices here.", "هذا الجهاز يكمل وحده. أضف أجهزتك الأخرى من هنا.", "Dieses Gerät macht allein weiter. Fügen Sie Ihre anderen Geräte hier hinzu.", "Cet appareil continue seul. Ajoutez vos autres appareils ici.", "Este dispositivo sigue solo. Añada aquí sus otros dispositivos."),
+    ("To add a device, open this on it or scan the picture. Then say yes here.", "لإضافة جهاز، افتح هذا عليه أو امسح الصورة. ثم قل نعم هنا.", "Für ein weiteres Gerät öffnen Sie das dort oder scannen das Bild. Sagen Sie dann hier Ja.", "Pour ajouter un appareil, ouvrez ceci dessus ou scannez l’image. Dites ensuite oui ici.", "Para añadir un dispositivo, abra esto en él o escanee la imagen. Luego diga sí aquí."),
+    ("Open this on another device or scan the picture. Then say yes here.", "افتح هذا على جهاز آخر أو امسح الصورة. ثم قل نعم هنا.", "Öffnen Sie das auf einem anderen Gerät oder scannen Sie das Bild. Sagen Sie dann hier Ja.", "Ouvrez ceci sur un autre appareil ou scannez l’image. Dites ensuite oui ici.", "Abra esto en otro dispositivo o escanee la imagen. Luego diga sí aquí."),
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -1801,11 +1829,11 @@ def files():
     day = {k: [] for k, _ in LANGS}
     for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + KEYS_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + KEYS_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

@@ -134,8 +134,20 @@ fn link_check(secret: [u8; 32]) -> [u8; 32] {
     std.crypto.sha256(b)
 }
 
+/// The check of an invitation that is the hash of a door's key (keys_lock.blood). An older Heme takes such a code for
+/// a slip of the hand, which is right: it could not enter that circle.
+fn link_check2(secret: [u8; 32]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme invitation 2 ")
+    b.push_bytes(secret)
+    std.crypto.sha256(b)
+}
+
 /// The secret and three check bytes as 56 letters, in groups of eight.
 fn link_code(secret: [u8; 32]) -> str { link_spell(secret, link_check(secret)) }
+
+/// The same for either kind of invitation: 1 a secret, 2 the hash of a door's key.
+fn link_code_of(secret: [u8; 32], kind: u8) -> str { link_spell(secret, if kind == 2 { link_check2(secret) } else { link_check(secret) }) }
 
 /// `sum` says what kind of secret it is, so that one kind is never read as another.
 fn link_spell(secret: [u8; 32], sum: [u8; 32]) -> str {
@@ -176,6 +188,20 @@ fn link_uncode(code: str) -> Option<[u8; 32]> {
     let sum = link_check(secret)
     for i in 0u64..3 { if sum[i] != all[32 + i] { return .None } }
     .Some(secret)
+}
+
+pub struct LinkCode { secret: [u8; 32], kind: u8 }
+
+/// Reads a code of either kind, and says which it is.
+fn link_uncode_kind(code: str) -> Option<LinkCode> {
+    let all = link_unspell(code)?
+    let secret = NO_KEY
+    for i in 0u64..32 { secret[i] = all[i] }
+    for kind in [1u8, 2] {
+        let sum = if kind == 2 { link_check2(secret) } else { link_check(secret) }
+        if sum[0] == all[32] && sum[1] == all[33] && sum[2] == all[34] { return .Some(LinkCode { secret, kind }) }
+    }
+    .None
 }
 
 /// The 35 bytes that 56 letters spell: a secret and its check, which the caller looks at.
@@ -252,14 +278,14 @@ fn link_place(raw: str) -> Option<LinkPlace> {
     .Some(LinkPlace { hub: hub.clone(), rest: s[end..].clone() })
 }
 
-struct LinkInvite { hub: str, secret: [u8; 32] }
+struct LinkInvite { hub: str, secret: [u8; 32], kind: u8 }
 
 fn link_read_invite(raw: str) -> Option<LinkInvite> {
     let p = link_place(raw)?
     let from_: u64 = 0
     if (try p.rest.find("#")).ok() is .Some(at) { from_ = at + 1 }
-    let secret = link_uncode(p.rest[from_..])?
-    .Some(LinkInvite { hub: p.hub.clone(), secret })
+    let code = link_uncode_kind(p.rest[from_..])?
+    .Some(LinkInvite { hub: p.hub.clone(), secret: code.secret, kind: code.kind })
 }
 
 /// A device name that can stand in a path: no blanks or slashes, not too long, never empty.

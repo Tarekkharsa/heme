@@ -5,6 +5,8 @@
 namespace heme
 
 pub const KEYS_MOST: u64 = 32
+/// Lines after the founding: one for each device let in, and one for each time a device took a new id.
+const KEYS_LINES: u64 = 200
 const KEYS_GONE: u64 = 64
 const KEYS_MORE: u64 = 2048
 const NO_SIG: [u8; 64] = b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
@@ -112,20 +114,33 @@ pub fn key_list_found(id: [u8; 32], n: u64, before: [u8; 32], door: [u8; 32], by
     l
 }
 
-pub fn KeyList.count(l: KeyList) -> u64 { l.base.len() + l.adds.len() }
+/// How many devices are in it. A device that changed its id is still one.
+pub fn KeyList.count(l: KeyList) -> u64 { l.all().len() }
 
-/// The line of a signing key.
+/// The line of a signing key: the newest, since a device may have changed its id.
 pub fn KeyList.find(l: KeyList, sign: [u8]) -> Option<KeyLine> {
+    for i in 0..l.adds.len() {
+        let k = l.adds[l.adds.len() - 1 - i]
+        if std.bytes.eq(k.sign, sign) { return .Some(k.clone_of()) }
+    }
     for k in l.base { if std.bytes.eq(k.sign, sign) { return .Some(k.clone_of()) } }
-    for k in l.adds { if std.bytes.eq(k.sign, sign) { return .Some(k.clone_of()) } }
     .None
 }
 
-/// The line of a device's id.
+/// The line of a device's id, when that is the id the device has now.
 pub fn KeyList.of(l: KeyList, dev: u64) -> Option<KeyLine> {
-    for k in l.base { if k.dev == dev { return .Some(k.clone_of()) } }
-    for k in l.adds { if k.dev == dev { return .Some(k.clone_of()) } }
-    .None
+    let sign = NO_KEY
+    for k in l.base { if k.dev == dev { sign = k.sign } }
+    for k in l.adds { if k.dev == dev { sign = k.sign } }
+    let k = l.find(sign)?
+    if k.dev == dev { .Some(k) } else { .None }
+}
+
+/// Whether an id stands anywhere in the list, also as one a device had before.
+fn KeyList.used(l: KeyList, dev: u64) -> bool {
+    for k in l.base { if k.dev == dev { return true } }
+    for k in l.adds { if k.dev == dev { return true } }
+    false
 }
 
 pub fn KeyList.was_out(l: KeyList, sign: [u8]) -> bool {
@@ -133,21 +148,43 @@ pub fn KeyList.was_out(l: KeyList, sign: [u8]) -> bool {
     false
 }
 
-/// Every device in it, the founding's first.
+/// Every device in it once, under the id it has now, the founding's first.
 pub fn KeyList.all(l: KeyList) -> Vec<KeyLine> {
     let out: Vec<KeyLine> = []
-    for k in l.base { out.push(k.clone_of()) }
-    for k in l.adds { out.push(k.clone_of()) }
+    for k in l.base { if l.find(k.sign) is .Some(now) { out.push(move now) } }
+    for k in l.adds {
+        let seen = false
+        for o in out { if std.bytes.eq(o.sign, k.sign) { seen = true } }
+        if !seen { if l.find(k.sign) is .Some(now) { out.push(move now) } }
+    }
     out
 }
 
-/// Takes a line that somebody signed. False unless a device of this list signed exactly this line for this
-/// list, and neither its id nor its key is another's. A line that is here already is fine.
+/// The id of the device that let this one in, however often either changed its id since. 0 for one of the founding.
+pub fn KeyList.let_in_of(l: KeyList, sign: [u8]) -> u64 {
+    for k in l.base { if std.bytes.eq(k.sign, sign) { return 0 } }
+    for k in l.adds { if std.bytes.eq(k.sign, sign) { return k.by } }
+    0
+}
+
+/// Takes a line that somebody signed. A new device needs the signature of one that is in the list, for exactly
+/// this line and this list. A device that is in the list may give itself a new id, with its own signature (it
+/// has to after its ledger was put back to another day, see `Link.renew`). No id is ever used twice.
 pub fn KeyList.take(mut l: KeyList, k: KeyLine) -> bool {
-    if l.find(k.sign) is .Some(have) { return have.dev == k.dev && std.bytes.eq(have.open, k.open) }
-    if l.count() >= KEYS_MOST || k.dev == 0 || l.of(k.dev) is .Some(_) { return false }
-    let .Some(by) = l.of(k.by) else { return false }
-    if std.crypto.ed25519_verify_bytes(by.sign, keys_signed_line(l.id, k), k.sig) != .Valid { return false }
+    for a in l.adds { if a.dev == k.dev && std.bytes.eq(a.sign, k.sign) { return true } }
+    for a in l.base { if a.dev == k.dev && std.bytes.eq(a.sign, k.sign) { return true } }
+    if l.adds.len() >= KEYS_LINES || k.dev == 0 || l.used(k.dev) { return false }
+    let signer = NO_KEY
+    if l.find(k.sign) is .Some(have) {
+        if !std.bytes.eq(have.open, k.open) || k.by != have.dev { return false }
+        signer = k.sign
+    }
+    else {
+        if l.count() >= KEYS_MOST { return false }
+        let .Some(by) = l.of(k.by) else { return false }
+        signer = by.sign
+    }
+    if std.crypto.ed25519_verify_bytes(signer, keys_signed_line(l.id, k), k.sig) != .Valid { return false }
     l.adds.push(k.clone_of())
     true
 }
@@ -155,8 +192,19 @@ pub fn KeyList.take(mut l: KeyList, k: KeyLine) -> bool {
 /// Lets a device in: the line as device `by` signs it with `seed`. False when the list has no room, or the id
 /// or key is taken.
 pub fn KeyList.let_in(mut l: KeyList, move k: KeyLine, by: u64, seed: [u8; 32]) -> bool {
-    if l.count() >= KEYS_MOST || k.dev == 0 || l.of(k.dev) is .Some(_) || l.find(k.sign) is .Some(_) || l.of(by) is .None { return false }
+    if l.count() >= KEYS_MOST || l.adds.len() >= KEYS_LINES || k.dev == 0 || l.used(k.dev) || l.find(k.sign) is .Some(_) || l.of(by) is .None { return false }
     k.by = by
+    k.sig = std.crypto.ed25519_sign_bytes(seed, keys_signed_line(l.id, k))
+    l.adds.push(move k)
+    true
+}
+
+/// A device of the list takes a new id, and signs that itself.
+pub fn KeyList.new_id(mut l: KeyList, seed: [u8; 32], dev: u64) -> bool {
+    let .Some(k) = l.find(std.crypto.ed25519_public(seed)) else { return false }
+    if l.adds.len() >= KEYS_LINES || dev == 0 || l.used(dev) { return false }
+    k.by = k.dev
+    k.dev = dev
     k.sig = std.crypto.ed25519_sign_bytes(seed, keys_signed_line(l.id, k))
     l.adds.push(move k)
     true
@@ -170,10 +218,11 @@ pub fn KeyList.merge(mut l: KeyList, other: KeyList) -> bool {
     for _ in 0..other.adds.len() {
         let any = false
         for k in other.adds {
-            if l.find(k.sign) is .None { if l.take(k) {
+            let n = l.adds.len()
+            if l.take(k) && l.adds.len() > n {
                 any = true
                 grew = true
-            } }
+            }
         }
         if !any { break }
     }
@@ -183,7 +232,7 @@ pub fn KeyList.merge(mut l: KeyList, other: KeyList) -> bool {
 /// One number for who is in, equal on two devices that hold the same list.
 pub fn KeyList.mark(l: KeyList) -> [u8; 32] {
     let keys: Vec<str> = []
-    for k in l.all() { keys.push(std.enc.hex_str(k.sign)) }
+    for k in l.all() { keys.push("${std.enc.hex_str(k.sign)}${k.dev}") }
     keys.sort()
     let h = std.crypto.Sha256.new()
     h.update(b"heme circle 2 mark")
@@ -193,9 +242,9 @@ pub fn KeyList.mark(l: KeyList) -> [u8; 32] {
 }
 
 /// Whether everything in it is what it says: the founder is in it and signed it, every later line was signed by
-/// one that was in before it, and no id or key stands twice.
+/// one that was in before it or by the device itself for a new id, and no id or key stands twice.
 pub fn KeyList.sound(l: KeyList) -> bool {
-    if l.base.len() == 0 || l.count() > KEYS_MOST || l.gone.len() > KEYS_GONE || std.bytes.eq(l.id, NO_KEY) { return false }
+    if l.base.len() == 0 || l.base.len() > KEYS_MOST || l.adds.len() > KEYS_LINES || l.gone.len() > KEYS_GONE || std.bytes.eq(l.id, NO_KEY) { return false }
     let founder = NO_KEY
     for i in 0..l.base.len() {
         let k = l.base[i]
@@ -204,7 +253,10 @@ pub fn KeyList.sound(l: KeyList) -> bool {
     }
     if std.bytes.eq(founder, NO_KEY) || std.crypto.ed25519_verify_bytes(founder, l.signed(), l.sig) != .Valid { return false }
     let check = KeyList { id: l.id, n: l.n, before: l.before, door: l.door, by: l.by, base: l.all_base(), gone: l.gone.clone(), sig: l.sig, adds: [] }
-    for k in l.adds { if check.find(k.sign) is .Some(_) || !check.take(k) { return false } }
+    for k in l.adds {
+        let n = check.adds.len()
+        if !check.take(k) || check.adds.len() == n { return false }
+    }
     true
 }
 
@@ -215,7 +267,9 @@ fn KeyList.all_base(l: KeyList) -> Vec<KeyLine> {
 }
 
 pub fn KeyList.clone_of(l: KeyList) -> KeyList {
-    KeyList { id: l.id, n: l.n, before: l.before, door: l.door, by: l.by, base: l.all_base(), gone: l.gone.clone(), sig: l.sig, adds: l.all()[l.base.len()..].to_vec() }
+    let adds: Vec<KeyLine> = []
+    for k in l.adds { adds.push(k.clone_of()) }
+    KeyList { id: l.id, n: l.n, before: l.before, door: l.door, by: l.by, base: l.all_base(), gone: l.gone.clone(), sig: l.sig, adds: move adds }
 }
 
 pub fn KeyList.put(l: KeyList, mut b: std.bytes.Bytes) {
@@ -255,7 +309,7 @@ pub fn key_list_get(mut r: std.bytes.Reader) -> Option<KeyList> {
     for _ in 0..gone { l.gone.push(link_get_key(mut r)?) }
     l.sig = keys_64(r.take(64)?)
     let adds = r.u8()?.to_u64()
-    if n + adds > KEYS_MOST { return .None }
+    if adds > KEYS_LINES { return .None }
     for _ in 0..adds { l.adds.push(key_line_get(mut r)?) }
     if !l.sound() { return .None }
     .Some(l)

@@ -20,6 +20,22 @@ struct Net {
     /// Out of a hundred frames, how many are dropped, sent twice, shuffled, or joined by an old one.
     drop: u64, twice: u64, mix: u64, again: u64
     tape: Vec<Vec<u8>>, frames: u64, bytes: u64
+    /// A circle of the old lock, as every Heme made them before devices had keys. And whether nobody says yes at the door.
+    old: bool, past: bool, shut: bool
+}
+
+/// Starts a circle the way an older Heme does: one secret, and whoever has it is in.
+fn Link.begin_old(mut l: Link, hub: str) -> bool {
+    if !l.seeded { return false }
+    let .Some(p) = link_place(hub) else { return false }
+    let secret = l.draw()
+    l.enter(p.hub, secret, .Began)
+    true
+}
+
+/// The person at this device says yes to everybody who asks to be let in.
+fn Link.yes_to_all(mut l: Link) {
+    for k in l.knocks() { let _ = l.let_in(k.key) }
 }
 
 fn seed_of(n: u64) -> Vec<u8> {
@@ -29,14 +45,15 @@ fn seed_of(n: u64) -> Vec<u8> {
 }
 
 fn net(seed: u64) -> Net {
-    Net { nodes: [], now: 1000, wall: 1_800_000_000_000, dice: dice(seed), drop: 0, twice: 0, mix: 0, again: 0, tape: [], frames: 0, bytes: 0 }
+    Net { nodes: [], now: 1000, wall: 1_800_000_000_000, dice: dice(seed), drop: 0, twice: 0, mix: 0, again: 0, tape: [], frames: 0, bytes: 0, old: false, past: false, shut: false }
 }
 
 /// Adds a device. The first one starts the circle and the others join it.
 fn Net.add(mut n: Net, name: str) -> u64 {
     let l = Link.new(name)
     l.set_seed(seed_of(n.dice.roll(1_000_000_000)))
-    if n.nodes.len() == 0 { let _ = l.begin("10.0.0.1:7000") }
+    l.keys.past = n.past
+    if n.nodes.len() == 0 { let _ = if n.old { l.begin_old("10.0.0.1:7000") } else { l.begin("10.0.0.1:7000") } }
     else { let _ = l.join(n.nodes[0].link.invitation()) }
     n.nodes.push(Node { link: move l, store: Store.new(), wire: true, room: [], box: [], events: [] })
     n.nodes.len() - 1
@@ -93,6 +110,7 @@ fn Net.run(mut n: Net, ms: u64) {
                 n.nodes[i].link.set_up(up, n.now)
             }
             n.nodes[i].link.tick(mut n.nodes[i].store, n.now, n.wall)
+            if !n.shut { n.nodes[i].link.yes_to_all() }
             n.carry(i)
         }
         for _ in 0u64..60 {
@@ -150,6 +168,7 @@ fn Net.quit(mut n: Net, i: u64) {
 fn Net.restore(mut n: Net, i: u64, link: Vec<u8>, store: Vec<u8>) {
     let l = load_link(link) ?? Link.new("broken")
     l.set_seed(seed_of(n.dice.roll(1_000_000_000)))
+    l.keys.past = n.nodes[i].link.keys.past
     n.nodes[i].link = move l
     n.nodes[i].store = load_store(store) ?? Store.new()
     n.nodes[i].room = []
@@ -237,7 +256,11 @@ fn Net.settle_down(mut n: Net) -> bool {
 
 test "link: any edits, any losses, any order: the same files everywhere" {
     for seed in 0u64..150 {
+        // A signature on every frame makes a circle with its own keys some fifty times slower here. Most seeds run
+        // on the old lock, which carries the same files the same way; `keys_tests.blood` has more for the new one.
         let n = net(seed)
+        n.old = seed % 10 != 0
+        n.past = n.old
         for name in ["desk", "phone", "tablet", "phone"][..2 + seed % 3] { n.add(name) }
         n.drop = [0u64, 5, 20, 40][seed % 4]
         n.twice = [0u64, 20, 50][seed % 3]
@@ -275,7 +298,10 @@ fn Net.count(n: Net, i: u64, what: str) -> u64 {
 
 test "link: when devices changed one file apart, no text is lost and the later one wins" {
     for seed in 0u64..60 {
-        let n = trio(seed)
+        let n = net(seed)
+        n.old = seed % 10 != 0
+        n.past = n.old
+        for name in ["desk", "phone", "tablet"] { n.add(name) }
         n.write(0, "notes/p", "zebra base")
         n.run(2000)
         n.wires(false)
@@ -847,7 +873,8 @@ test "link: what waits to be sent stays small when nobody takes it" {
     assert l.waiting <= 2_000_000 && l.quick.len() + l.talk.len() + l.bulk.len() <= 4000 && l.waits.len() <= 64 && l.events.len() <= 1000
     let sum: u64 = 0
     while l.next_out() is .Some(f) { sum += f.len() }
-    assert sum < 2_300_000 && l.waiting == 0 && !l.has_out()
+    // Each of up to 4,000 frames has a head, a signature and a tag around it.
+    assert sum < 2_500_000 && l.waiting == 0 && !l.has_out()
 }
 
 test "link: a hub behind https has an https invitation" {

@@ -12,7 +12,12 @@ fn many(names: [str]) -> Many {
     }
     t.run(300)
     t.all[0].shell_line("circle new 10.0.0.1:7000")
-    for i in 1..t.all.len() { t.all[i].join(t.all[0].link.invitation()) }
+    for i in 1..t.all.len() {
+        t.all[i].join(t.all[0].link.invitation())
+        t.run(1500)
+        let _ = door_yes(mut t.all[0])
+        t.run(500)
+    }
     t.run(6000)
     t
 }
@@ -57,8 +62,11 @@ fn Many.sees(t: Many, i: u64) -> str {
 
 fn Many.has(t: Many, i: u64, path: str) -> bool { file_at(t.all[i].store.files, path) is .Some(_) }
 
-test "circle without: the others go on together, and the lost one hears nothing more" {
-    let t = many(["desk", "phone", "tablet", "lost"])
+test "circle without: the others go on together, and the lost one hears nothing more" { without_goes_on(many(["desk", "phone", "tablet", "lost"])) }
+
+test "circle without, old lock: the others go on together, and the lost one hears nothing more" { without_goes_on(old_many(["desk", "phone", "tablet", "lost"])) }
+
+fn without_goes_on(move t: Many) {
     assert t.sees(0).contains("phone ") && t.sees(0).contains("tablet ") && t.sees(0).contains("lost ")
     t.all[1].shell_line("write notes/before.txt all of us")
     t.run(3000)
@@ -80,8 +88,11 @@ test "circle without: the others go on together, and the lost one hears nothing 
     t.all[2].key('y', 0)
     t.run(8000)
     assert t.sees(0) == "phone tablet " || t.sees(0) == "tablet phone "
-    assert !t.sees(1).contains("lost") && t.sees(1).contains("desk ") && t.sees(3) == ""
+    assert !t.sees(1).contains("lost") && t.sees(1).contains("desk ")
     assert "${t.all[0].link.id()} ${t.all[1].link.id()}" == ids
+    // To the lost one they are away once they were silent for as long as a device at rest may be.
+    t.run(24_000)
+    assert t.sees(3) == ""
     // News goes to everyone but it.
     t.all[2].shell_line("write notes/after.txt only us")
     t.run(4000)
@@ -95,8 +106,11 @@ test "circle without: the others go on together, and the lost one hears nothing 
     assert l.invitation() == t.all[1].link.invitation() && l.was_left(old) && std.bytes.eq(l.box, t.all[1].link.box) && l.pins.len() == t.all[1].link.pins.len()
 }
 
-test "circle without: whoever is away or says no stays behind, and can join again" {
-    let t = many(["desk", "phone", "tablet", "lost"])
+test "circle without: whoever is away or says no stays behind, and can join again" { without_stays(many(["desk", "phone", "tablet", "lost"])) }
+
+test "circle without, old lock: whoever is away or says no stays behind, and can join again" { without_stays(old_many(["desk", "phone", "tablet", "lost"])) }
+
+fn without_stays(move t: Many) {
     t.dead[2] = true
     t.run(40_000)
     t.all[0].shell_line("circle without lost")
@@ -114,12 +128,44 @@ test "circle without: whoever is away or says no stays behind, and can join agai
     // It is asked first, since it is in a circle.
     t.run(1000)
     t.all[2].key('y', 0)
+    t.run(1500)
+    // Nobody is asked: it is one of the circle's devices, and only the lost one was put out.
+    assert !door_yes(mut t.all[0])
     t.run(8000)
-    assert t.sees(0) == "tablet "
+    // In a circle of the old lock it came back under a new id, and may show a bit of it beside its name.
+    assert t.sees(0).starts_with("tablet") && !t.sees(0).contains("lost") && !t.sees(0).contains("phone")
 }
 
 test "circle without: a thief can neither read the new secret nor give one in another's name" {
     let t = many(["desk", "phone", "lost"])
+    let phone = t.all[1].link.id()
+    let desk = t.all[0].link.id()
+    let lost = t.all[2].link.id()
+    let fresh = t.all[0].link.part(lost)
+    let note = t.all[0].link.move_note(phone, fresh, lost) ?? ""
+    assert note != ""
+    // The right one reads it. The lost one, who holds the circle's secret and its own keys, doesn't.
+    assert (t.all[1].link.read_move(desk, note) is .Some(_)) && (t.all[2].link.read_move(desk, note) is .None)
+    // Nor does it count as coming from anybody else, or with one letter changed.
+    assert t.all[1].link.read_move(lost, note) is .None
+    let bent = if note.starts_with("A") { "B${note[1..]}" } else { "A${note[1..]}" }
+    assert (t.all[1].link.read_move(desk, bent) is .None) && (t.all[1].link.read_move(desk, "") is .None) && (t.all[1].link.read_move(desk, "%%%") is .None)
+    // A secret that no list was prepared for goes into no note at all.
+    assert t.all[0].link.move_note(phone, NO_KEY, lost) is .None
+    // What the thief writes itself says that it was the thief, and a person is asked.
+    let theirs = t.all[2].link.part(desk)
+    let own = t.all[2].link.move_note(phone, theirs, desk) ?? ""
+    assert own != "" && (t.all[1].link.read_move(desk, own) is .None)
+    let _ = t.all[2].link.ask(phone, "move", own)
+    t.run(1000)
+    assert screen_text(t.all[1]).contains("lost has put desk out")
+    t.all[1].key('n', 0)
+    t.run(1000)
+    assert t.sees(1).contains("desk ")
+}
+
+test "circle without, old lock: a thief can neither read the new secret nor give one in another's name" {
+    let t = old_many(["desk", "phone", "lost"])
     let phone = t.all[1].link.id()
     let desk = t.all[0].link.id()
     let lost = t.all[2].link.id()

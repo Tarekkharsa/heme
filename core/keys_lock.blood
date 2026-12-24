@@ -1,0 +1,824 @@
+/// The circle's own lock: every device has keys of its own, a signed list says who is in, and one secret that
+/// moves forward by a one-way step seals the frames. This file holds what a device keeps, the frames, the step and
+/// the note for one device. keys_door.blood has joining and the change from the old lock, keys_list.blood the
+/// list, keys_hpke.blood the sealing of a note. What all of it is worth is in docs/KEYS.md.
+namespace heme
+
+/// In a hello's last word: this Heme understands a circle whose devices have keys of their own. Older ones ignore it.
+pub const LINK_KEYED: u32 = 0x20000
+const LINK_FORMAT2: u8 = 2
+const LINK_DOOR: u8 = 3
+/// Format, device, salt, counter, step.
+const LINK_HEAD2: u64 = 37
+/// Messages that older Hemes drop unread: the whole list, a device's keys, and a note for one device.
+const KEY_LIST: u8 = 9
+const KEY_CARD: u8 = 10
+const KEY_NOTE: u8 = 11
+
+/// How long one step of the circle's secret is used, by the device's clock.
+const KEYS_STEP_EVERY: u64 = 86_400_000
+/// How many steps a device follows at once. One that is further behind asks to be told.
+const KEYS_JUMP: u32 = 1024
+/// An old device that didn't come for this long no longer keeps a circle on the old lock.
+const KEYS_OLD_AWAY: u64 = 2_592_000_000
+const KEYS_KNOCKS: u64 = 4
+const KEYS_OFFERS: u64 = 4
+const KEYS_OLDER: u64 = 8
+const KEYS_ASK_EVERY: u64 = 4000
+const KEYS_TELL_EVERY: u64 = 2000
+
+/// A device outside that asks to be let in, until a person here says yes or no.
+pub struct KeyKnock { dev: u64, name: str, sign: [u8; 32], open: [u8; 32], once: [u8; 32], seals: u8, more: Vec<u8>, at: u64 }
+
+/// A circle to go on with: its invitation's secret, its first secret, its door and its list. `out` stays behind.
+pub struct KeyOffer { secret: [u8; 32], group: [u8; 32], door: [u8; 32], out: u64, list: KeyList }
+
+/// A device with an older Heme that knocked at a circle it can't enter.
+pub struct KeyOlder { dev: u64, name: str, at: u64 }
+
+/// What the desk should tell the person.
+@derive(Copy, Eq)
+pub enum KeyNews {
+    /// The circle changed from one shared key to a key for each device.
+    Own
+    /// This device was let in.
+    In
+    /// A copy of this device's saved state is in the circle, so this one has to be let in anew.
+    Twin
+}
+
+/// What a device keeps for the circle's lock. `way` is 1 while the circle shares one secret and 2 once its
+/// devices have their own keys. `kind` says what the invitation is: 1 a secret, 2 the hash of the door's key.
+pub struct Keys {
+    way: u8, kind: u8, seals: u8
+    /// This device's Ed25519 key and its public half. Made here, saved here, sent nowhere.
+    sign: [u8; 32], signs: [u8; 32]
+    /// The X25519 key of the running session, for notes. Never saved.
+    once: [u8; 32], once_open: [u8; 32]
+    /// The circle's secret at its current step, and when this device took that step by its clock.
+    group: [u8; 32], step: u32, stepped: u64
+    /// The key that signs a welcome. Zeros in a circle whose invitation is from before.
+    door: [u8; 32]
+    list: KeyList
+    /// Asking to be let in: no secret yet.
+    wait: bool, ask_at: u64
+    knocks: Vec<KeyKnock>, shut: Vec<([u8; 32], u64)>, welcomed: Vec<([u8; 32], u64)>
+    next: Option<KeyOffer>, offers: Vec<KeyOffer>
+    older: Vec<KeyOlder>
+    wall: u64
+    /// The list should go to everybody, and when it last did.
+    tell: bool, told_at: u64
+    /// This device's keys should go to everybody in a circle of the old lock.
+    card: bool
+    /// When a frame of the new lock last came that didn't open, and when a notice last went out.
+    strange: u64, noticed_at: u64
+    news: Vec<KeyNews>
+    /// Only a test sets this: the device behaves like a Heme from before circles had keys of their own. Never saved.
+    past: bool
+}
+
+pub fn Keys.new() -> Keys {
+    Keys {
+        way: 1, kind: 1, seals: SEAL_X25519, sign: NO_KEY, signs: NO_KEY, once: NO_KEY, once_open: NO_KEY
+        group: NO_KEY, step: 0, stepped: 0, door: NO_KEY, list: KeyList.none(), wait: false, ask_at: 0
+        knocks: [], shut: [], welcomed: [], next: .None, offers: [], older: [], wall: 0, tell: false, told_at: 0
+        card: false, strange: 0, noticed_at: 0, news: [], past: false
+    }
+}
+
+fn KeyOffer.clone_of(o: KeyOffer) -> KeyOffer { KeyOffer { secret: o.secret, group: o.group, door: o.door, out: o.out, list: o.list.clone_of() } }
+
+/// This device's signing key. Made once, with the first randomness, and kept with its other key.
+fn Link.keys_start(mut l: Link) {
+    if std.bytes.eq(l.keys.sign, NO_KEY) {
+        l.keys.sign = l.draw()
+        l.edition += 1
+    }
+    l.keys.signs = std.crypto.ed25519_public(l.keys.sign)
+}
+
+/// A new session gets a new key for notes. The one of before is gone with everything sealed for it.
+fn Link.keys_session(mut l: Link) {
+    std.mem.volatile_zero(mut l.keys.once)
+    l.keys.once = l.draw()
+    l.keys.once_open = std.crypto.x25519_public(l.keys.once)
+    l.keys.card = true
+}
+
+/// Whether this circle's devices have keys of their own.
+pub fn Link.own_keys(l: Link) -> bool { l.inside && l.keys.way == 2 }
+
+/// Whether this device asks to be let in and waits for a yes on a device inside.
+pub fn Link.waiting(l: Link) -> bool { l.inside && l.keys.way == 2 && l.keys.wait }
+
+/// Forgets everything of the circle, and keeps the device's own keys.
+fn Link.keys_leave(mut l: Link) {
+    std.mem.volatile_zero(mut l.keys.group)
+    std.mem.volatile_zero(mut l.keys.door)
+    l.keys.way = 1
+    l.keys.kind = 1
+    l.keys.step = 0
+    l.keys.stepped = 0
+    l.keys.list = KeyList.none()
+    l.keys.wait = false
+    l.keys.knocks = []
+    l.keys.shut = []
+    l.keys.welcomed = []
+    l.keys.next = .None
+    l.keys.offers = []
+    l.keys.older = []
+    l.keys.tell = false
+    l.keys.strange = 0
+}
+
+fn Link.keys_line(l: Link) -> KeyLine {
+    KeyLine { dev: l.dev, name: link_name(l.name, 24), sign: l.keys.signs, open: l.open, seals: l.keys.seals, more: [], by: 0, sig: NO_SIG }
+}
+
+/// The invitation of a circle with its own keys: a hash of the door's public key, so that a welcome signed
+/// with the door's key proves it comes from the circle the invitation names.
+fn keys_door_code(door: [u8; 32]) -> [u8; 32] {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme circle 2 door")
+    b.push_bytes(door)
+    std.crypto.sha256(b.view_of())
+}
+
+/// Founds a circle with this device alone in it.
+fn Link.keys_found(mut l: Link, door: [u8; 32]) {
+    l.keys.way = 2
+    l.keys.kind = 2
+    l.keys.door = door
+    l.keys.group = l.draw()
+    l.keys.step = 0
+    l.keys.stepped = l.keys.wall
+    l.keys.wait = false
+    let id = l.draw()
+    l.keys.list = key_list_found(id, 0, NO_KEY, std.crypto.ed25519_public(door), l.dev, [l.keys_line()], [], l.keys.sign)
+    l.edition += 1
+}
+
+/// Stands at the door of a circle with its own keys: nothing is known yet but the room.
+fn Link.keys_wait(mut l: Link) {
+    l.keys.way = 2
+    l.keys.kind = 2
+    l.keys.wait = true
+    l.keys.ask_at = 0
+    l.edition += 1
+}
+
+fn keys_expand(key: [u8; 32], label: str, more: [u8]) -> [u8; 32] {
+    let info = std.bytes.Bytes.new()
+    info.push_str("heme circle 2 ")
+    info.push_str(label)
+    info.push_bytes(more)
+    keys_32(std.crypto.hkdf_sha256_expand(key, info.view_of(), 32) ?? [])
+}
+
+/// The next step of the circle's secret. There is no way back from it.
+fn keys_step_on(group: [u8; 32]) -> [u8; 32] { keys_expand(group, "step", []) }
+
+fn keys_send_key(group: [u8; 32], id: [u8; 32], dev: u64, salt: [u8]) -> [u8; 32] {
+    let who = std.bytes.Bytes.new()
+    who.push_bytes(id)
+    who.push_u64_le(dev)
+    who.push_bytes(salt)
+    keys_expand(group, "send", who.view_of())
+}
+
+fn Link.keys_send(l: Link) -> [u8; 32] { keys_send_key(l.keys.group, l.keys.list.id, l.dev, l.salt) }
+
+fn keys_frame_said(id: [u8; 32], head: [u8], body: [u8]) -> Vec<u8> {
+    let h = std.crypto.Sha256.new()
+    h.update(head)
+    h.update(body)
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme circle 2 frame")
+    b.push_bytes(id)
+    b.push_bytes(h.finish())
+    b.into_vec()
+}
+
+/// Frame: format 2, device 8, salt 16, counter 8, step 4, then the sealed message with the sender's signature
+/// after it. The signature is over the list's id and a hash of head and message, so a frame says which device
+/// wrote it, to every other device and in this circle only.
+fn keys_seal(key: [u8; 32], dev: u64, salt: [u8; 16], count: u64, step: u32, id: [u8; 32], seed: [u8; 32], body: [u8]) -> Option<Vec<u8>> {
+    let out = std.bytes.Bytes.with_capacity(LINK_HEAD2 + body.len() + 64 + LINK_TAG)
+    out.push_byte(LINK_FORMAT2)
+    out.push_u64_le(dev)
+    out.push_bytes(salt)
+    out.push_u64_le(count)
+    out.push_u32_le(step)
+    let head = out.view_of().to_vec()
+    let plain = std.bytes.Bytes.with_capacity(body.len() + 64)
+    plain.push_bytes(body)
+    plain.push_bytes(std.crypto.ed25519_sign_bytes(seed, keys_frame_said(id, head, body)))
+    let sealed = (try std.crypto.chacha20_poly1305_seal(key, link_nonce(count), head, plain.view_of(), mut out)).is_ok()
+    if sealed { .Some(out.into_vec()) } else { .None }
+}
+
+/// The message and the signature behind it, when the seal is whole. Whose signature it is, the caller checks.
+fn keys_open(key: [u8; 32], count: u64, frame: [u8]) -> Option<Vec<u8>> {
+    if frame.len() <= LINK_HEAD2 + LINK_TAG + 64 { return .None }
+    let out = std.bytes.Bytes.new()
+    let good = (try std.crypto.chacha20_poly1305_open(key, link_nonce(count), frame[..LINK_HEAD2], frame[LINK_HEAD2..], mut out)).is_ok()
+    if good { .Some(out.into_vec()) } else { .None }
+}
+
+fn keys_frame_signed(id: [u8; 32], head: [u8], body: [u8], sig: [u8], sign: [u8; 32]) -> bool {
+    std.crypto.ed25519_verify_bytes(sign, keys_frame_said(id, head, body), sig) == .Valid
+}
+
+/// Seals what leaves, in the way of this circle.
+fn Link.seal_out(mut l: Link, body: [u8]) -> Option<Vec<u8>> {
+    l.sent += 1
+    if l.keys.way == 2 { return keys_seal(l.key, l.dev, l.salt, l.sent, l.keys.step, l.keys.list.id, l.keys.sign, body) }
+    link_seal(l.key, l.dev, l.salt, l.sent, body)
+}
+
+/// Goes on to a later step of the circle's secret and forgets the one of before. Every session begins anew.
+fn Link.keys_follow(mut l: Link, step: u32, group: [u8; 32]) {
+    std.mem.volatile_zero(mut l.keys.group)
+    l.keys.group = group
+    l.keys.step = step
+    l.keys.stepped = l.keys.wall
+    l.edition += 1
+    if l.up { l.new_session() }
+}
+
+/// A frame of a circle with its own keys. It is opened with the session's key, and then believed only when the
+/// device that the list names for it signed it.
+fn Link.keys_frame(mut l: Link, frame: [u8], mut s: Store, wall: u64) {
+    let n = frame.len()
+    if n <= LINK_HEAD2 + LINK_TAG + 64 { return }
+    let dev = std.bytes.load_u64_le(frame, 1)
+    let count = std.bytes.load_u64_le(frame, 25)
+    let step = std.bytes.load_u32_le(frame, 33)
+    let salt = frame[9..25]
+    if dev == 0 || count == 0 || std.bytes.eq(l.salt, salt) { return }
+    if l.session_at(salt) is .Some(i) {
+        if l.sessions[i].dev != dev || l.sessions[i].retired || !l.sessions[i].unused(count) { return }
+        let .Some(plain) = keys_open(l.sessions[i].key, count, frame) else { return }
+        let .Some(line) = l.keys.list.of(dev) else { return }
+        let m = plain.len() - 64
+        if !keys_frame_signed(l.keys.list.id, frame[..LINK_HEAD2], plain[..m], plain[m..], line.sign) { return }
+        l.sessions[i].use_up(count)
+        let body = plain[..m]
+        if body[0] == HELLO { l.hear_hello(i, count, body) }
+        else if l.sessions[i].proven && count > l.sessions[i].floor {
+            if l.mate_at(dev) is .Some(mate) { l.hear(i, mate, count, body, mut s, wall) }
+        }
+    }
+    else {
+        // Only a hello opens a session. A step that is behind ours can't be read any more: its sender hears us and follows.
+        if n > 8192 || step < l.keys.step || step - l.keys.step > KEYS_JUMP { return }
+        let group = l.keys.group
+        for _ in l.keys.step..step { group = keys_step_on(group) }
+        let key = keys_send_key(group, l.keys.list.id, dev, salt)
+        let .Some(plain) = keys_open(key, count, frame) else {
+            l.keys.strange = l.now
+            return
+        }
+        let m = plain.len() - 64
+        let body = plain[..m]
+        if body[0] != HELLO { return }
+        let .Some(h) = link_get_hello(body, l.salt, true) else { return }
+        // A device that was let in while this one was away shows its line, signed by the one that let it in.
+        if l.keys.list.of(dev) is .None {
+            if h.line is .Some(k) { if k.dev == dev && l.keys.list.take(k) {
+                l.edition += 1
+                l.keys.tell = true
+            } }
+        }
+        let .Some(line) = l.keys.list.of(dev) else { return }
+        if !keys_frame_signed(l.keys.list.id, frame[..LINK_HEAD2], body, plain[m..], line.sign) { return }
+        if step > l.keys.step { l.keys_follow(step, group) }
+        l.meet(dev, salt, key, count)
+        if l.session_at(salt) is .Some(i) { l.hear_hello(i, count, body) }
+    }
+    l.think(mut s, wall)
+}
+
+/// What of a frame the circle's own lock takes care of. False when it is a frame of the old lock in a circle of
+/// the old lock, which goes the way it always went.
+fn Link.keys_receive(mut l: Link, frame: [u8], mut s: Store, wall: u64) -> bool {
+    if l.one_key() || frame.len() == 0 { return false }
+    if frame[0] == LINK_DOOR {
+        l.door_frame(frame)
+        return true
+    }
+    if l.keys.way == 2 {
+        if l.keys.wait { return true }
+        if frame[0] == LINK_FORMAT2 { l.keys_frame(frame, mut s, wall) }
+        // Never back: a frame of the old lock is no word of the circle any more, only a sign of who is behind.
+        else if frame[0] == LINK_FORMAT { l.keys_older(frame) }
+        return true
+    }
+    if frame[0] == LINK_FORMAT2 {
+        // The others may have changed over while this device was away.
+        l.keys.strange = l.now
+        return true
+    }
+    false
+}
+
+// A note for one device
+
+/// The secret a note needs beside the exchange: what both already share, and what only the two devices' own
+/// keys give. So it opens for the holder of the receiver's session key and of its lasting key, and nobody else.
+fn keys_note_psk(shared: [u8], mine: [u8; 32], theirs: [u8; 32]) -> Option<[u8; 32]> {
+    let dh = link_shared(mine, theirs)?
+    let out = std.crypto.hkdf_sha256_extract(shared, dh)
+    std.mem.volatile_zero(mut dh)
+    .Some(out)
+}
+
+/// What a note is bound to: what it is for, the number of its sealing, who wrote it for whom and for which of
+/// the receiver's sessions, and the list it belongs to.
+fn keys_note_info(what: str, seal: u8, from_: [u8; 32], to: [u8; 32], once: [u8; 32], id: [u8; 32]) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("heme circle 2 note ")
+    b.push_str(what)
+    b.push_byte(0)
+    b.push_byte(seal)
+    for part in [from_, to, once, id] { b.push_bytes(part) }
+    b.into_vec()
+}
+
+pub struct KeyEnds {
+    /// The sender's lasting X25519 key (its private half when sealing) and its public signing key.
+    own: [u8; 32], from_: [u8; 32]
+    /// The receiver's lasting X25519 key, its session's key (the private halves when opening) and its public signing key.
+    open: [u8; 32], once: [u8; 32], to: [u8; 32]
+}
+
+/// Seals `plain` for one device: HPKE in mode AuthPSK, RFC 9180. `eph` is used this once. Nothing unless `seal`
+/// is the one sealing this Heme knows.
+fn keys_note_seal(eph: [u8; 32], what: str, seal: u8, shared: [u8], e: KeyEnds, id: [u8; 32], plain: [u8]) -> Option<Vec<u8>> {
+    if seal != SEAL_X25519 { return .None }
+    let psk = keys_note_psk(shared, e.own, e.open)?
+    let label = "heme circle 2 $what"
+    let out = hpke_seal(HPKE_AUTH_PSK, eph, e.once, e.own, psk, label, keys_note_info(what, seal, e.from_, e.to, e.once, id), [], plain)
+    std.mem.volatile_zero(mut psk)
+    out
+}
+
+/// Opens such a note. Here `e.open` and `e.once` are this device's private keys, and `e.own` is the sender's public one.
+fn keys_note_open(what: str, seal: u8, shared: [u8], e: KeyEnds, id: [u8; 32], sealed: [u8]) -> Option<Vec<u8>> {
+    if seal != SEAL_X25519 { return .None }
+    let psk = keys_note_psk(shared, e.open, e.own)?
+    let label = "heme circle 2 $what"
+    let out = hpke_open(HPKE_AUTH_PSK, e.once, e.own, psk, label, keys_note_info(what, seal, e.from_, e.to, std.crypto.x25519_public(e.once), id), [], sealed)
+    std.mem.volatile_zero(mut psk)
+    out
+}
+
+/// What a note hands over: the circle's secret, its step, its door and its list.
+pub struct KeyGift { group: [u8; 32], step: u32, door: [u8; 32], list: KeyList }
+
+fn keys_pack_gift(group: [u8; 32], step: u32, door: [u8; 32], list: KeyList) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(group)
+    b.push_u32_le(step)
+    b.push_bytes(door)
+    let raw = list.bytes()
+    b.push_u32_le(raw.len().to_u32())
+    b.push_bytes(raw)
+    b
+}
+
+/// Reads a gift. The list in it has to be sound, and the door has to be the one the list names.
+fn keys_get_gift(mut r: std.bytes.Reader) -> Option<KeyGift> {
+    let group = link_get_key(mut r)?
+    let step = r.u32_le()?
+    let door = link_get_key(mut r)?
+    let n = r.u32_le()?.to_u64()
+    let raw = r.take(n)?
+    let inner = std.bytes.Reader.new(raw)
+    let list = key_list_get(mut inner)?
+    if inner.remaining() != 0 || std.bytes.eq(group, NO_KEY) { return .None }
+    let named = if std.bytes.eq(door, NO_KEY) { NO_KEY } else { std.crypto.ed25519_public(door) }
+    if !std.bytes.eq(named, list.door) { return .None }
+    .Some(KeyGift { group, step, door, list })
+}
+
+/// Takes what a note handed over: from here on this device is in the circle of that list.
+fn Link.keys_adopt(mut l: Link, move g: KeyGift) {
+    let .Some(mine) = g.list.find(l.keys.signs) else { return }
+    std.mem.volatile_zero(mut l.keys.group)
+    l.keys.way = 2
+    l.keys.group = g.group
+    l.keys.step = g.step
+    l.keys.stepped = l.keys.wall
+    l.keys.door = g.door
+    l.keys.list = move g.list
+    l.keys.wait = false
+    l.keys.knocks = []
+    l.keys.offers = []
+    l.keys.next = .None
+    l.keys.strange = 0
+    // The id the list knows this device by is the one it has.
+    l.dev = mine.dev
+    l.edition += 1
+    l.drop_waiting()
+    if l.up {
+        l.new_session()
+        l.say_hello()
+    }
+}
+
+// The step, and what is due
+
+fn Link.keys_tick(mut l: Link, wall: u64) {
+    l.keys.wall = wall
+    if l.one_key() || !l.inside || !l.seeded { return }
+    let now = l.now
+    l.keys.shut.retain { x => x.1 > now }
+    l.keys.welcomed.retain { x => x.1 > now }
+    l.keys.older.retain { o => now < o.at + 600_000 }
+    l.keys.knocks.retain { k => now < k.at + 60_000 }
+    if l.keys.way == 1 {
+        // A device known from before this Heme counts as seen today: the thirty days start now, not at nothing.
+        if wall != 0 { for p in mut l.pins { if p.seen == 0 { p.seen = wall } } }
+        l.keys_old_tick(wall)
+        return
+    }
+    if l.keys.wait {
+        if l.up && now >= l.keys.ask_at {
+            l.keys.ask_at = now + KEYS_ASK_EVERY
+            l.keys_ask()
+        }
+        return
+    }
+    // A clock that was put back must not hold the step for longer than a day from now.
+    if wall < l.keys.stepped { l.keys.stepped = wall }
+    if wall >= l.keys.stepped + KEYS_STEP_EVERY {
+        let next = keys_step_on(l.keys.group)
+        l.keys_follow(l.keys.step + 1, next)
+        if l.up { l.say_hello() }
+    }
+    if !l.up { return }
+    if l.keys.tell && now >= l.keys.told_at + KEYS_TELL_EVERY {
+        l.keys.tell = false
+        l.keys.told_at = now
+        let b = std.bytes.Bytes.new()
+        b.push_byte(KEY_LIST)
+        l.keys.list.put(mut b)
+        let _ = l.queue(b.into_vec(), true)
+    }
+    // Frames that don't open may be those of a list founded at the same time elsewhere: ask, and the lower one follows.
+    if l.keys.list.n == 0 && l.keys.strange != 0 && now < l.keys.strange + 10_000 && now >= l.keys.ask_at {
+        l.keys.ask_at = now + 10_000
+        l.keys_ask()
+    }
+}
+
+/// How soon `tick` has something of the keys to do.
+fn Link.keys_rest(l: Link) -> u64 {
+    if l.one_key() || !l.inside || !l.up || l.keys.way != 2 { return std.u64.MAX }
+    if l.keys.wait { return l.keys.ask_at }
+    if l.keys.tell { return l.keys.told_at + KEYS_TELL_EVERY }
+    std.u64.MAX
+}
+
+/// The whole list from another device: what it has more is taken when its signatures hold.
+fn Link.keys_hear_list(mut l: Link, rest: [u8]) {
+    if l.keys.way != 2 { return }
+    let r = std.bytes.Reader.new(rest)
+    let .Some(theirs) = key_list_get(mut r) else { return }
+    if l.keys.list.merge(theirs) {
+        l.edition += 1
+        l.keys.tell = true
+    }
+}
+
+/// What a hello of this circle says beyond one of the old lock: the session's key for notes, a mark of the list,
+/// and the sender's own line.
+fn Link.keys_hello(l: Link, mut b: std.bytes.Bytes) {
+    b.push_bytes(l.keys.once_open)
+    b.push_bytes(l.keys.list.mark())
+    let line = std.bytes.Bytes.new()
+    if l.keys.list.find(l.keys.signs) is .Some(k) { k.put(mut line) }
+    b.push_u16_le(line.len().to_u16())
+    b.push_bytes(line.view_of())
+}
+
+/// After a hello of a device in the list: whether it shows the key the list has for it.
+fn Link.keys_heard(mut l: Link, m: u64, h: LinkHello) -> bool {
+    l.mates[m].once = h.once
+    if !std.bytes.eq(h.listed, l.keys.list.mark()) { l.keys.tell = true }
+    let .Some(line) = l.keys.list.of(l.mates[m].dev) else { return false }
+    std.bytes.eq(line.open, h.open)
+}
+
+/// Our own id and key came from another session that is alive: a copy of this device's saved state. One of the
+/// two keeps who it is, the one whose session's salt is lower, and the other becomes a new device. Both see both
+/// salts, so both decide alike. True when this one became the new device.
+fn Link.keys_twin(mut l: Link, theirs: [u8; 16]) -> bool {
+    if link_less_bytes(l.salt, theirs) { return false }
+    // Whoever holds a device's keys can let a device in, so the copy lets itself in under new keys of its own
+    // and a new id: nobody waits outside a circle that may have no other device left to say yes.
+    let was = l.dev
+    let sign = l.keys.sign
+    let line = KeyLine { dev: l.draw_dev(), name: link_name(l.name, 24), sign: NO_KEY, open: NO_KEY, seals: l.keys.seals, more: [], by: 0, sig: NO_SIG }
+    let own = l.draw()
+    let box = l.draw()
+    line.sign = std.crypto.ed25519_public(own)
+    line.open = std.crypto.x25519_public(box)
+    let dev = line.dev
+    if !l.keys.list.let_in(move line, was, sign) {
+        l.keys_leave_as_new()
+        return true
+    }
+    std.mem.volatile_zero(mut l.keys.sign)
+    std.mem.volatile_zero(mut l.box)
+    l.keys.sign = own
+    l.keys.signs = std.crypto.ed25519_public(own)
+    l.box = box
+    l.open = std.crypto.x25519_public(box)
+    l.dev = dev
+    l.keys.tell = true
+    l.keys.told_at = 0
+    l.keys.news.push(.Twin)
+    l.sessions = []
+    l.drop_waiting()
+    l.edition += 1
+    if l.up { l.new_session() }
+    true
+}
+
+/// A new id for this device in a circle with its own keys: the list has to know it, so the device adds a line
+/// for itself and signs it. Without room in the list the id stays.
+fn Link.keys_new_id(mut l: Link) {
+    if l.keys.wait {
+        l.dev = l.draw_dev()
+        return
+    }
+    let dev = l.draw_dev()
+    if !l.keys.list.new_id(l.keys.sign, dev) { return }
+    l.dev = dev
+    l.keys.tell = true
+    l.keys.told_at = 0
+}
+
+fn Link.keys_leave_as_new(mut l: Link) {
+    let secret = l.secret
+    let hub = l.hub.clone()
+    let kind = l.keys.kind
+    l.keys_leave()
+    l.keys.sign = l.draw()
+    l.keys.signs = std.crypto.ed25519_public(l.keys.sign)
+    l.box = l.draw()
+    l.open = std.crypto.x25519_public(l.box)
+    l.dev = l.draw_dev()
+    l.secret = secret
+    l.hub = hub
+    l.keys.way = 2
+    l.keys.kind = kind
+    l.keys.wait = true
+    l.keys.ask_at = 0
+    l.keys.news.push(.Twin)
+    l.sessions = []
+    l.mates = []
+    l.drop_waiting()
+    l.edition += 1
+    if l.up { l.new_session() }
+}
+
+// Going on without a device
+
+/// Prepares the circle that goes on without `out`: a new door, a new first secret, and a list without it that
+/// names its key as put out. Answers the new invitation's secret. In a circle of the old lock that is all there is.
+pub fn Link.part(mut l: Link, out: str) -> [u8; 32] {
+    if l.keys.way != 2 || l.keys.wait { return l.draw() }
+    let door = l.draw()
+    let named = std.crypto.ed25519_public(door)
+    let base: Vec<KeyLine> = []
+    let gone = l.keys.list.gone.clone()
+    let dev: u64 = 0
+    for k in l.keys.list.all() {
+        if link_id(k.dev) == out {
+            dev = k.dev
+            gone.push(k.sign)
+        }
+        else { base.push(k.clone_of()) }
+    }
+    let id = l.draw()
+    let list = key_list_found(id, l.keys.list.n + 1, l.keys.list.id, named, l.dev, move base, move gone, l.keys.sign)
+    let secret = keys_door_code(named)
+    l.keys.next = .Some(KeyOffer { secret, group: l.draw(), door, out: dev, list: move list })
+    l.edition += 1
+    secret
+}
+
+/// The secret of the step in use that a note for going on rests on: whoever was not in the circle can't make it.
+fn Link.keys_move_psk(l: Link) -> [u8; 32] { keys_expand(l.keys.group, "move", l.keys.list.id) }
+
+fn Link.keys_ends_to(l: Link, m: u64) -> Option<KeyEnds> {
+    let line = l.keys.list.of(l.mates[m].dev)?
+    if std.bytes.eq(l.mates[m].once, NO_KEY) || keys_best(l.keys.seals, line.seals) != SEAL_X25519 { return .None }
+    .Some(KeyEnds { own: l.box, from_: l.keys.signs, open: line.open, once: l.mates[m].once, to: line.sign })
+}
+
+fn Link.keys_ends_from(l: Link, m: u64) -> Option<KeyEnds> {
+    let line = l.keys.list.of(l.mates[m].dev)?
+    if keys_best(l.keys.seals, line.seals) != SEAL_X25519 { return .None }
+    .Some(KeyEnds { own: line.open, from_: line.sign, open: l.box, once: l.keys.once, to: l.keys.signs })
+}
+
+/// The note that takes mate `m` along, as text for a question.
+fn Link.keys_move_note(mut l: Link, m: u64, secret: [u8; 32]) -> Option<str> {
+    let .Some(next) = l.keys.next else { return .None }
+    if !std.crypto.ct_eq(next.secret, secret) { return .None }
+    let e = l.keys_ends_to(m)?
+    let plain = std.bytes.Bytes.new()
+    plain.push_bytes(next.secret)
+    plain.push_u64_le(next.out)
+    plain.push_bytes(keys_pack_gift(next.group, 0, next.door, next.list).view_of())
+    let eph = l.draw()
+    let note = keys_note_seal(eph, "move", SEAL_X25519, l.keys_move_psk(), e, next.list.id, plain.view_of())
+    plain.zeroize()
+    std.mem.volatile_zero(mut eph)
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(next.list.id)
+    b.push_bytes(note?)
+    .Some(std.enc.base64_str(b.view_of(), .UrlNoPad))
+}
+
+/// Reads such a note from mate `m`. Nothing unless that device wrote it for this one, and the circle it offers is
+/// this one without exactly one device: the same others with the same keys, founded by the sender.
+fn Link.keys_read_move(mut l: Link, m: u64, text: str) -> Option<LinkMove> {
+    if text.len() > 40_000 || l.keys.wait { return .None }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(text), .UrlNoPad) catch { std.Malformed { .. } => return .None }
+    if raw.len() < 32 + HPKE_AROUND { return .None }
+    let e = l.keys_ends_from(m)?
+    let id = keys_32(raw[..32])
+    let plain = keys_note_open("move", SEAL_X25519, l.keys_move_psk(), e, id, raw[32..])?
+    let r = std.bytes.Reader.new(plain)
+    let secret = link_get_key(mut r)?
+    let out = r.u64_le()?
+    let g = keys_get_gift(mut r)?
+    if r.remaining() != 0 || g.step != 0 { return .None }
+    let from_ = l.mates[m].dev
+    let mine = l.keys.list
+    if !std.bytes.eq(g.list.id, id) || g.list.n != mine.n + 1 || !std.bytes.eq(g.list.before, mine.id) || g.list.by != from_ || g.list.adds.len() != 0 { return .None }
+    if !std.bytes.eq(keys_door_code(g.list.door), secret) || std.crypto.ct_eq(secret, l.secret) || out == l.dev || out == 0 { return .None }
+    // Nobody new comes in with it, everybody it names is who they were, and the one that goes is not among them.
+    let me = false
+    for k in g.list.base {
+        let .Some(was) = mine.of(k.dev) else { return .None }
+        if k.dev == out || !std.bytes.eq(was.sign, k.sign) || !std.bytes.eq(was.open, k.open) { return .None }
+        if k.dev == l.dev { me = true }
+    }
+    if !me { return .None }
+    l.keys.offers.retain { o => !std.crypto.ct_eq(o.secret, secret) }
+    if l.keys.offers.len() >= KEYS_OFFERS { l.keys.offers.drop_front(1) }
+    l.keys.offers.push(KeyOffer { secret, group: g.group, door: g.door, out, list: move g.list })
+    .Some(LinkMove { secret, out: link_id(out) })
+}
+
+/// The circle to go on with for this secret: the one prepared here, or one that was offered.
+fn Link.keys_offer(l: Link, secret: [u8; 32]) -> Option<KeyOffer> {
+    if l.keys.next is .Some(n) { if std.crypto.ct_eq(n.secret, secret) { return .Some(n.clone_of()) } }
+    for o in l.keys.offers { if std.crypto.ct_eq(o.secret, secret) { return .Some(o.clone_of()) } }
+    .None
+}
+
+/// Who was let in by the device with this id, by the names in the list.
+pub fn Link.let_in_by(l: Link, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    // Either may have changed its id since: the list knows each id a device ever had.
+    let who = NO_KEY
+    for k in l.keys.list.base { if link_id(k.dev) == id { who = k.sign } }
+    for k in l.keys.list.adds { if link_id(k.dev) == id { who = k.sign } }
+    for k in l.keys.list.all() {
+        if k.dev == l.dev || std.bytes.eq(k.sign, who) { continue }
+        let by = l.keys.list.let_in_of(k.sign)
+        let theirs = false
+        for a in l.keys.list.base { if a.dev == by && std.bytes.eq(a.sign, who) { theirs = true } }
+        for a in l.keys.list.adds { if a.dev == by && std.bytes.eq(a.sign, who) { theirs = true } }
+        if theirs { out.push(l.shown_as(k.dev, k.name)) }
+    }
+    out
+}
+
+/// The names of devices that keep the circle from having a key for each: those with an older Heme.
+pub fn Link.behind(l: Link) -> Vec<str> {
+    let out: Vec<str> = []
+    if !l.inside || l.one_key() { return out }
+    if l.keys.way == 2 {
+        for o in l.keys.older { out.push(o.name.clone()) }
+        return out
+    }
+    for p in l.pins {
+        if !std.bytes.eq(p.sign, NO_KEY) || l.keys.wall >= p.seen + KEYS_OLD_AWAY { continue }
+        out.push(if p.name == "" { link_id(p.dev)[..4].clone() } else { p.name.clone() })
+    }
+    out
+}
+
+/// A circle that goes on with one shared key and knows nothing of this file: one with other people, which has
+/// its own way, or in a test a device that behaves like a Heme from before circles had keys of their own.
+fn Link.one_key(l: Link) -> bool { l.narrow || l.keys.past }
+
+/// The kind of this circle's invitation, as `link_code_of` takes it.
+pub fn Link.code_kind(l: Link) -> u8 { l.keys.kind }
+
+/// Whether this circle still shares one key among all its devices.
+pub fn Link.old_lock(l: Link) -> bool { l.inside && !l.one_key() && l.keys.way == 1 }
+
+pub fn Link.take_key_news(mut l: Link) -> Vec<KeyNews> { std.mem.replace(mut l.keys.news, []) }
+
+// What is saved
+
+const KEYS_SAVED: u8 = 2
+
+fn keys_put_offer(mut b: std.bytes.Bytes, o: KeyOffer) {
+    b.push_bytes(o.secret)
+    b.push_bytes(o.group)
+    b.push_bytes(o.door)
+    b.push_u64_le(o.out)
+    let raw = o.list.bytes()
+    b.push_u32_le(raw.len().to_u32())
+    b.push_bytes(raw)
+}
+
+/// The keys as they are saved, behind everything an older Heme reads. The session's key and the questions that
+/// wait are not in it: a restart begins those anew.
+fn Link.keys_put(l: Link, mut b: std.bytes.Bytes) {
+    b.push_byte(KEYS_SAVED)
+    b.push_byte(l.keys.way)
+    b.push_byte(l.keys.kind)
+    b.push_byte(if l.keys.wait { 1 } else { 0 })
+    b.push_bytes(l.keys.sign)
+    b.push_bytes(l.keys.group)
+    b.push_u32_le(l.keys.step)
+    b.push_u64_le(l.keys.stepped)
+    b.push_bytes(l.keys.door)
+    let raw: Vec<u8> = if l.keys.list.is_none() { [] } else { l.keys.list.bytes() }
+    b.push_u32_le(raw.len().to_u32())
+    b.push_bytes(raw)
+    if l.keys.next is .Some(n) {
+        b.push_byte(1)
+        keys_put_offer(mut b, n)
+    }
+    else { b.push_byte(0) }
+    b.push_byte(l.pins.len().to_u8())
+    for p in l.pins {
+        b.push_bytes(p.sign)
+        b.push_byte(p.seals)
+        b.push_u64_le(p.seen)
+        link_put_short(mut b, p.name)
+    }
+}
+
+fn keys_get_list(mut r: std.bytes.Reader) -> Option<KeyList> {
+    let n = r.u32_le()?.to_u64()
+    if n == 0 { return .Some(KeyList.none()) }
+    let raw = r.take(n)?
+    let inner = std.bytes.Reader.new(raw)
+    let list = key_list_get(mut inner)?
+    if inner.remaining() != 0 { return .None }
+    .Some(list)
+}
+
+/// Reads them back. Nothing when a circle with its own keys has no sound list with this device in it: then the
+/// keys are damaged, and the device says so and has to join again.
+fn Link.keys_get(mut l: Link, mut r: std.bytes.Reader) -> Option<bool> {
+    if r.u8()? != KEYS_SAVED { return .None }
+    l.keys.way = r.u8()?
+    l.keys.kind = r.u8()?
+    l.keys.wait = r.u8()? == 1
+    l.keys.sign = link_get_key(mut r)?
+    l.keys.group = link_get_key(mut r)?
+    l.keys.step = r.u32_le()?
+    l.keys.stepped = r.u64_le()?
+    l.keys.door = link_get_key(mut r)?
+    l.keys.list = keys_get_list(mut r)?
+    if r.u8()? == 1 {
+        let secret = link_get_key(mut r)?
+        let group = link_get_key(mut r)?
+        let door = link_get_key(mut r)?
+        let out = r.u64_le()?
+        l.keys.next = .Some(KeyOffer { secret, group, door, out, list: keys_get_list(mut r)? })
+    }
+    let n = r.u8()?.to_u64()
+    for i in 0..n {
+        let sign = link_get_key(mut r)?
+        let seals = r.u8()?
+        let seen = r.u64_le()?
+        let name = link_name(link_get_short(mut r)?, 24)
+        if i < l.pins.len() {
+            l.pins[i].sign = sign
+            l.pins[i].seals = seals
+            l.pins[i].seen = seen
+            l.pins[i].name = if name == "device" { "" } else { name }
+        }
+    }
+    if l.keys.way != 1 && l.keys.way != 2 || l.keys.kind != 1 && l.keys.kind != 2 { return .None }
+    if l.inside && l.keys.way == 2 && !l.keys.wait {
+        l.keys.signs = std.crypto.ed25519_public(l.keys.sign)
+        if l.keys.list.find(l.keys.signs) is .None || std.bytes.eq(l.keys.group, NO_KEY) { return .None }
+    }
+    .Some(true)
+}

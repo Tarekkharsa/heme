@@ -75,8 +75,10 @@ pub struct LinkMate {
     marks: [u64; 16], told: bool, ask_at: u64, tries: u64, listed_at: u64
     /// Whether it has listed anything since we last asked.
     listed: bool
-    /// It shows the key it had when it was first met.
+    /// It shows the key it had when it was first met, or in a circle with its own keys the one the list has for it.
     sure: bool
+    /// The key of its running session, for a note to it alone (keys_lock.blood).
+    once: [u8; 32] = NO_KEY
 }
 
 /// A long question or answer on its way in.
@@ -108,6 +110,8 @@ pub struct Link {
     /// The small circle of one shared thing, see share.blood: it knows a few files and nothing else,
     /// neither questions nor keys.
     narrow: bool
+    /// The circle's own lock: this device's keys, the signed list and the secret that moves on, see keys_lock.blood.
+    keys: Keys
 }
 
 pub fn Link.new(name: str) -> Link {
@@ -118,7 +122,7 @@ pub fn Link.new(name: str) -> Link {
         raw: [], quick: std.VecDeque.new(), talk: std.VecDeque.new(), bulk: std.VecDeque.new(), waiting: 0
         sessions: [], mates: [], beat_at: 0, greet: false, greets: 0, greets_at: 0, easing: 0
         files: LinkFiles.new(), parts: [], waits: [], edition: 0
-        box: NO_KEY, open: NO_KEY, pins: [], old: [], narrow: false
+        box: NO_KEY, open: NO_KEY, pins: [], old: [], narrow: false, keys: Keys.new()
     }
 }
 
@@ -137,6 +141,7 @@ pub fn Link.set_seed(mut l: Link, seed: [u8]) {
     b.zeroize()
     if l.dev == 0 { l.dev = l.draw_dev() }
     l.make_box()
+    l.keys_start()
 }
 
 fn Link.draw(mut l: Link) -> [u8; 32] {
@@ -159,8 +164,10 @@ fn Link.draw_dev(mut l: Link) -> u64 {
 pub fn Link.begin(mut l: Link, hub: str) -> bool {
     if !l.seeded { return false }
     let .Some(p) = link_place(hub) else { return false }
-    let secret = l.draw()
-    l.enter(p.hub, secret, .Began)
+    // The invitation of a new circle is the hash of its door's key, and this device is the first in its list.
+    let door = l.draw()
+    l.enter(p.hub, keys_door_code(std.crypto.ed25519_public(door)), .Began)
+    l.keys_found(door)
     true
 }
 
@@ -176,6 +183,8 @@ pub fn Link.join(mut l: Link, invitation: str) -> bool {
     }
     if l.was_left(invitation) { return false }
     l.enter(i.hub, i.secret, .Joined)
+    // A circle with its own keys lets nobody in by the invitation alone: this device asks and waits.
+    if i.kind == 2 { l.keys_wait() }
     true
 }
 
@@ -194,10 +203,8 @@ fn Link.enter(mut l: Link, hub: str, secret: [u8; 32], how: LinkStart) {
 /// Says goodbye and forgets the secret. The files stay.
 pub fn Link.leave(mut l: Link) {
     l.edition += 1
-    if l.inside && l.up {
-        l.sent += 1
-        if link_seal(l.key, l.dev, l.salt, l.sent, [BYE]) is .Some(f) { l.raw.push(f.clone()) }
-    }
+    if l.inside && l.up && !l.keys.wait { if l.seal_out([BYE]) is .Some(f) { l.raw.push(f.clone()) } }
+    l.keys_leave()
     l.hold = l.hold || l.up
     l.up = false
     l.inside = false
@@ -226,8 +233,9 @@ pub fn Link.in_circle(l: Link) -> bool { l.inside }
 /// The invitation to show, or "". It holds the secret: whoever reads it is in.
 pub fn Link.invitation(l: Link) -> str {
     if !l.inside { return "" }
-    if l.hub.ends_with(":443") { return "https://${l.hub[..l.hub.len() - 4]}/#${link_code(l.secret)}" }
-    "http://${l.hub}/#${link_code(l.secret)}"
+    let code = link_code_of(l.secret, l.keys.kind)
+    if l.hub.ends_with(":443") { return "https://${l.hub[..l.hub.len() - 4]}/#$code" }
+    "http://${l.hub}/#$code"
 }
 
 /// The hub to be connected to, or "". After changing circles it is "" until the old connection
@@ -303,6 +311,7 @@ pub fn Link.rest(l: Link) -> u64 {
             if l.greet { least = std.num.min(least, l.greets_at + 1000) }
             for m in l.mates { if m.here && m.ask_at != 0 { least = std.num.min(least, m.ask_at) } }
             if l.files.flights.len() + l.files.wants.len() > 0 { least = std.num.min(least, l.now + 250) }
+            least = std.num.min(least, l.keys_rest())
         }
     }
     less(least, l.now)
@@ -342,7 +351,8 @@ pub fn Link.set_up(mut l: Link, up: bool, now: u64) {
 fn Link.new_session(mut l: Link) {
     let r = l.draw()
     for i in 0u64..16 { l.salt[i] = r[i] }
-    l.key = link_send_key(l.root, l.dev, l.salt)
+    l.key = if l.keys.way == 2 { l.keys_send() } else { link_send_key(l.root, l.dev, l.salt) }
+    l.keys_session()
     l.sent = 0
     l.sessions = []
     l.parts = []
@@ -351,7 +361,7 @@ fn Link.new_session(mut l: Link) {
 }
 
 fn Link.has_room(l: Link, size: u64) -> bool {
-    l.up && l.inside && l.waiting + size <= LINK_QUEUE && l.quick.len() + l.talk.len() + l.bulk.len() < 4000
+    l.up && l.inside && !l.keys.wait && l.waiting + size <= LINK_QUEUE && l.quick.len() + l.talk.len() + l.bulk.len() < 4000
 }
 
 fn Link.queue(mut l: Link, move body: Vec<u8>, fast: bool) -> bool {
@@ -365,15 +375,14 @@ pub fn Link.has_out(l: Link) -> bool { l.raw.len() > 0 || l.up && l.inside && l.
 
 pub fn Link.next_out(mut l: Link) -> Option<Vec<u8>> {
     if l.raw.len() > 0 { return (try l.raw.remove(0)).ok() }
-    if !l.up || !l.inside { return .None }
+    if !l.up || !l.inside || l.keys.wait { return .None }
     let body: Vec<u8> = []
     if l.quick.pop_front() is .Some(b) { body = b.clone() }
     else if l.talk.pop_front() is .Some(b) { body = b.clone() }
     else if l.bulk.pop_front() is .Some(b) { body = b.clone() }
     else { return .None }
     l.waiting = less(l.waiting, body.len())
-    l.sent += 1
-    link_seal(l.key, l.dev, l.salt, l.sent, body)
+    l.seal_out(body)
 }
 
 fn Link.tell(mut l: Link, move e: LinkEvent) {
@@ -411,9 +420,10 @@ fn Link.say_hello(mut l: Link) {
     b.push_u32_le(l.cols.to_u32())
     b.push_u32_le(l.rows.to_u32())
     b.push_u32_le(l.powers)
-    b.push_u32_le(l.state)
+    b.push_u32_le(if l.one_key() { l.state } else { l.state | LINK_KEYED })
     for m in l.files.marks { b.push_u64_le(m) }
     b.push_bytes(l.open)
+    if l.keys.way == 2 { l.keys_hello(mut b) }
     for s in l.sessions {
         if s.retired { continue }
         b.push_bytes(s.salt)
@@ -454,7 +464,9 @@ fn Link.message_to(l: Link, m: u64, kind: u8) -> Option<std.bytes.Bytes> {
 pub fn Link.receive(mut l: Link, frame: [u8], mut s: Store, now: u64, wall: u64) {
     if now > l.now { l.now = now }
     let n = frame.len()
-    if !l.up || !l.inside || n <= LINK_HEAD + LINK_TAG || n > LINK_FRAME || frame[0] != LINK_FORMAT { return }
+    if !l.up || !l.inside || n > LINK_FRAME { return }
+    if l.keys_receive(frame, mut s, wall) { return }
+    if n <= LINK_HEAD + LINK_TAG || frame[0] != LINK_FORMAT { return }
     let dev = std.bytes.load_u64_le(frame, 1)
     let count = std.bytes.load_u64_le(frame, 25)
     let salt = frame[9..25]
@@ -526,20 +538,24 @@ fn Link.meet(mut l: Link, dev: u64, salt: [u8], key: [u8; 32], count: u64) {
 /// Our own id came from someone else who is alive: a copy of this device's saved state. Both
 /// take a new id, since two devices with one id can't tell their changes apart.
 fn Link.renew(mut l: Link) {
-    l.dev = l.draw_dev()
+    if l.keys.way == 2 { l.keys_new_id() }
+    else { l.dev = l.draw_dev() }
     l.edition += 1
     if l.up { l.new_session() }
 }
 
 fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
-    let .Some(h) = link_get_hello(body, l.salt) else { return }
+    let .Some(h) = link_get_hello(body, l.salt, l.keys.way == 2) else { return }
     if h.clock > l.sessions[i].clock { l.sessions[i].clock = h.clock }
     // Without our salt in it this may be a recording. An echo from the future is nonsense.
     let .Some(echo) = h.echo else { return }
     if echo > l.now { return }
     let dev = l.sessions[i].dev
     if dev == l.dev {
-        l.renew()
+        // Of two copies in a circle with its own keys one becomes a new device and the other stays who it is. It
+        // must not start a new session over this: the copy has to hear this one to know which of the two it is.
+        if l.keys.way == 2 { let _ = l.keys_twin(l.sessions[i].salt) }
+        else { l.renew() }
         return
     }
     if !l.sessions[i].proven {
@@ -548,7 +564,7 @@ fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
             if at >= LINK_MATES { return }
             l.mates.push(LinkMate {
                 dev, name: h.name.clone(), cols: 0, rows: 0, powers: 0, state: LINK_USED, here: false, on: false, salt: NO_SALT, heard: 0
-                marks: h.marks, told: false, ask_at: 0, tries: 0, listed_at: 0, listed: false, sure: false
+                marks: h.marks, told: false, ask_at: 0, tries: 0, listed_at: 0, listed: false, sure: false, once: NO_KEY
             })
         }
         if l.mates[at].on {
@@ -577,7 +593,8 @@ fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
     l.mates[m].cols = h.cols
     l.mates[m].rows = h.rows
     l.mates[m].powers = h.powers
-    l.mates[m].sure = l.pin(dev, h.open)
+    l.mates[m].sure = if l.keys.way == 2 { l.keys_heard(m, h) } else { l.pin(dev, h.open) }
+    l.pin_seen(dev, h.name)
     // Whoever is used now needs our clock fresh: keys and questions carry it back, and old ones count for nothing.
     if h.state & LINK_USED != 0 && l.mates[m].state & LINK_USED == 0 { l.greet = true }
     l.mates[m].state = h.state
@@ -596,9 +613,10 @@ fn Link.hear_hello(mut l: Link, i: u64, count: u64, body: [u8]) {
     }
 }
 
-struct LinkHello { clock: u64, name: str, cols: u64, rows: u64, powers: u32, state: u32, marks: [u64; 16], open: [u8; 32], echo: Option<u64> }
+/// `once`, `listed` and `line` stand only in the hello of a circle whose devices have keys of their own.
+struct LinkHello { clock: u64, name: str, cols: u64, rows: u64, powers: u32, state: u32, marks: [u64; 16], open: [u8; 32], echo: Option<u64>, once: [u8; 32], listed: [u8; 32], line: Option<KeyLine> }
 
-fn link_get_hello(body: [u8], salt: [u8; 16]) -> Option<LinkHello> {
+fn link_get_hello(body: [u8], salt: [u8; 16], own: bool) -> Option<LinkHello> {
     let r = std.bytes.Reader.new(body)
     let _ = r.u8()?
     let clock = r.u64_le()?
@@ -610,13 +628,26 @@ fn link_get_hello(body: [u8], salt: [u8; 16]) -> Option<LinkHello> {
     let marks: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for i in 0u64..16 { marks[i] = r.u64_le()? }
     let open = link_get_key(mut r)?
+    let once = NO_KEY
+    let listed = NO_KEY
+    let line: Option<KeyLine> = .None
+    if own {
+        once = link_get_key(mut r)?
+        listed = link_get_key(mut r)?
+        let n = r.u16_le()?.to_u64()
+        let raw = r.take(n)?
+        if n > 0 {
+            let inner = std.bytes.Reader.new(raw)
+            line = key_line_get(mut inner)
+        }
+    }
     let echo: Option<u64> = .None
     while r.remaining() > 0 {
         let one = link_get_salt(mut r)?
         let at = r.u64_le()?
         if std.bytes.eq(one, salt) { echo = .Some(at) }
     }
-    .Some(LinkHello { clock, name: link_name(raw, 24), cols: cols.to_u64(), rows: rows.to_u64(), powers, state, marks, open, echo })
+    .Some(LinkHello { clock, name: link_name(raw, 24), cols: cols.to_u64(), rows: rows.to_u64(), powers, state, marks, open, echo, once, listed, line })
 }
 
 /// A message of a proven session. Those for one device carry its salt and its clock.
@@ -640,6 +671,15 @@ fn Link.hear(mut l: Link, i: u64, m: u64, count: u64, body: [u8], mut s: Store, 
     }
     // Whoever holds the key of one shared thing may list and fetch its files, and nothing more.
     if l.narrow && kind != TELL && kind != FETCH { return }
+    if l.keys.past && (kind == KEY_LIST || kind == KEY_CARD || kind == KEY_NOTE) { return }
+    if kind == KEY_LIST {
+        l.keys_hear_list(body[r.pos()..])
+        return
+    }
+    if kind == KEY_CARD {
+        l.keys_hear_card(i, m, body[r.pos()..])
+        return
+    }
     let .Some(to) = link_get_salt(mut r) else { return }
     let .Some(echo) = r.u64_le() else { return }
     if !std.bytes.eq(to, l.salt) || echo > l.now { return }
@@ -650,6 +690,7 @@ fn Link.hear(mut l: Link, i: u64, m: u64, count: u64, body: [u8], mut s: Store, 
         }
         FETCH => l.answer_fetch(r, s, wall)
         SAID => l.hear_said(m, age, body)
+        KEY_NOTE => l.keys_hear_note(m, body[r.pos()..])
         STEER => {
             let code = r.u32_le() ?? 0
             let mods = r.u32_le() ?? 0
@@ -679,6 +720,7 @@ pub fn Link.tick(mut l: Link, mut s: Store, now: u64, wall: u64) {
     if now > l.now { l.now = now }
     l.expire()
     if !l.inside || !l.seeded { return }
+    l.keys_tick(wall)
     l.notice(s, wall)
     for m in 0..l.mates.len() { if l.mates[m].here && l.now - l.mates[m].heard > l.mates[m].patience() { l.lose(m) } }
     if l.up && l.now >= l.beat_at { l.say_hello() }
@@ -865,6 +907,7 @@ pub fn Link.save(l: Link) -> Vec<u8> {
     }
     b.push_byte(l.old.len().to_u8())
     for o in l.old { b.push_bytes(o) }
+    l.keys_put(mut b)
     b.push_bytes(std.crypto.sha256(b.view_of()))
     b.into_vec()
 }
@@ -887,9 +930,11 @@ pub fn load_link(raw: [u8]) -> Option<Link> {
     // Older saves end here. The key is then made with the first randomness.
     if r.remaining() > 0 {
         l.box = link_get_key(mut r)?
-        for _ in 0u8..r.u8()? { l.pins.push(LinkPin { dev: r.u64_le()?, key: link_get_key(mut r)? }) }
+        for _ in 0u8..r.u8()? { l.pins.push(LinkPin { dev: r.u64_le()?, key: link_get_key(mut r)?, sign: NO_KEY, seals: 0, seen: 0, name: "" }) }
         for _ in 0u8..r.u8()? { l.old.push(link_get_key(mut r)?) }
     }
+    // Saves of a Heme before devices had keys of their own end here: the circle is one of the old lock.
+    if r.remaining() > 0 { let _ = l.keys_get(mut r)? }
     if l.inside {
         if l.dev == 0 { return .None }
         l.root = std.crypto.hkdf_sha256_extract(b"heme circle", l.secret)

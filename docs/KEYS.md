@@ -2,7 +2,7 @@
 
 How the devices of one person know each other, and what each of them holds. `docs/CIRCLE.md` has the frames, the files and the card;
 this file has the keys. The code is `core/keys_hpke.blood` (sealing a note for one device), `core/keys_list.blood` (the signed list),
-`core/keys.blood` (the circle's own lock), `core/keys_door.blood` (joining, and moving from the old lock) and `core/keys_desk.blood`
+`core/keys_lock.blood` (the circle's own lock), `core/keys_door.blood` (joining, and moving from the old lock) and `core/keys_desk.blood`
 (what the person sees).
 
 **Nobody independent has reviewed this.** The design is ours. Every part of it is a standard construction, named below with the
