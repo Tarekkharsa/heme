@@ -202,8 +202,9 @@ Nothing here is new cryptography, and none of it is audited: see the warning at 
   (five bits of SHA-256 of `heme card group`, the group's number and its seven letters). So a slip is found, and Heme can say in
   which group it is: 31 times of 32 by the group's letter, and the three check bytes catch the rest. Case, blanks and dashes don't
   matter, `O` reads as 0 and `I`, `L` as 1.
-- **The address on the picture** is `http://HOST:PORT/#card-CODE`. What follows `#` never goes to the hub. A browser does keep it in its
-  history until Heme takes it out, which the page does at once.
+- **The address on the picture** is `http://HOST:PORT/#card-CODE`. What follows `#` never goes to the hub. The page takes it out
+  of the address line at once, but a browser may still keep the visit in its history, with the whole address. So the picture is best
+  scanned with Heme's own app, or with a browser that only you use.
 - `ring = HKDF-Extract("heme card", secret)`. Every other value is `HKDF-Expand(ring, "heme card 1 " + label)`, as in a circle:
 
 | Label | What it is | Who needs it |
@@ -258,10 +259,12 @@ On the connection a device has anyway, frames that begin with `HEME3` are for th
 | Copies in all | 64, or what `--copies-most` says. A full hub takes no new place and never removes one for it |
 | Age | a copy that was not written for 400 days is removed. A device writes at least every 30 days, changed or not |
 | Writes to one place | 6 at once, then one every 10 minutes |
-| New places | 8 at once, then one every 8 minutes, for the whole hub |
+| New places | 8 at once, then one every 8 minutes, for the whole hub. For one address 4 at once, then one every 6 hours |
 | Wrong keys or signatures | the eighth on one connection closes it |
-| Copies arriving at the same time | 4, each within 2 minutes, one for each connection |
+| Copies arriving at the same time | 4, each within 2 minutes, one for each connection and two for each address |
 
+- An address is remembered only in memory, for these limits. One that is the hub's own machine is a proxy in front of it, and only the
+  limits for the whole hub count there.
 - `--copies DIR` says where they are kept, `--copies none` keeps none. Without either it is `heme-hub/copies` in the folder for
   programs' own data of whoever runs the hub. The hub looks into the folder when the first device asks about copies, and makes it when
   the first copy comes: a hub that nobody asks never touches it. The container in `hub-cloud/own` has no such folder and keeps none
@@ -292,6 +295,9 @@ A copy is at most 8 MiB. When a person's things are more than that, Heme says so
 - **Untrusted until it opens.** What the hub hands over is checked against the size and hash it announced, and then opened with the `seal`
   key. Bytes that don't open are dropped, and Heme says that this card opens nothing there. Only then is it read, with limits: 2,000
   files, 1 MB each, paths that a circle would take, names cleaned like every name from outside.
+- **A card can come from a stranger**, as a link or a picture, and a yes to it would put this device into the stranger's circle. So a
+  device that has another card, or is in a circle with others, refuses a card of any other circle and says how to change over. One that
+  has neither says what a yes means before it asks. If the circle changed while the question stood, nothing is taken.
 - **An old copy is noticeable.** A dishonest hub can keep an older copy and hand that out; it can't make one. So the question before
   anything is taken says the date, the number of the copy and the device that made it. A device that made copies itself remembers its
   last number, and says so when the hub's is lower.
@@ -303,7 +309,8 @@ A copy is at most 8 MiB. When a person's things are more than that, Heme says so
 - **The lost device is one touch away from out.** After bringing things back Heme names it and offers "take NAME out", which is
   `circle without NAME` above: the circle goes on with a new secret.
 - **A card ends everywhere at once.** Forgetting it writes half of its place into `system/cards-gone`, a file that goes round the
-  circle. Every other device that holds the same card gives it up when it sees that, and none writes the copy back.
+  circle. Every other device that holds the same card gives it up when it sees that, and removes the copy once more, in case one of
+  its own was still on its way.
 - **A card belongs to one circle.** It remembers a hash of the secret of the circle it was made in. A device that is put out knew the
   card, so when a circle goes on without a device, moves to another hub, or the device joins another circle, each device that holds
   the card removes the copy at the hub, forgets the card and says that a new one is needed. The new copy holds the new secret, under
@@ -313,11 +320,12 @@ A copy is at most 8 MiB. When a person's things are more than that, Heme says so
 
 ## Keeping it fresh
 
-A device that holds a card looks now and then whether its things changed, and sends a new copy: not before 15 minutes of quiet after
-the last change, not more often than every 6 hours, and at least every 30 days. It waits while the battery is used and below 30
-percent, while the device saves power or is strained (the steward, DESIGN.md), and on a network that costs money (power bit 4194304,
-which a body sets when its system says so) it sends once a day at most. It looks once a minute, sends only when the hub was there
-at the look before, and after a failure tries again an hour later. "Copy my things now" sends at once.
+A device that holds a card looks once a minute whether its things changed, and sends a new copy after a minute of quiet, a quarter of
+an hour after the last one at the earliest. Somebody who never stops typing gets one every hour. More than half a megabyte goes
+every 6 hours, and on a network that costs money (power bit 4194304, which a body sets when its system says so) once a day at most.
+Unchanged, a copy goes every 30 days. It waits while the battery is used and below 30 percent and while the device saves power or is
+strained (the steward, DESIGN.md), sends only when the hub was there at the look before, and after a failure tries again a quarter of
+an hour later. "Copy my things now" sends at once.
 
 ## Who can do what
 

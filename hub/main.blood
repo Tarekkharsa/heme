@@ -212,7 +212,14 @@ priv fn Hub.take(mut h: Hub, i: u64, frame: Vec<u8>) needs { std.sys.Fs, std.sys
 priv fn Hub.copies(mut h: Hub, i: u64, frame: Vec<u8>) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
     let fresh: Vec<u8> = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => [] }
     let busy: u64 = 0
-    for j in 0..h.conns.len() { if j != i && h.conns[j].guest.upload is .Some(_) { busy += 1 } }
+    let same: u64 = 0
+    let home = h.conns[i].guest.home
+    for j in 0..h.conns.len() {
+        if j == i || h.conns[j].guest.upload is .None { continue }
+        busy += 1
+        if home != 0 && h.conns[j].guest.home == home { same += 1 }
+    }
+    if same >= KEEP_HOME_UPLOADS { busy = KEEP_UPLOADS }
     let said = h.keep.take(mut h.conns[i].guest, frame, fresh, busy, h.now, today())
     for f in said { h.conns[i].push(f) }
     if h.conns[i].guest.wrong >= KEEP_WRONG { h.conns[i].end(1008) }
@@ -246,7 +253,10 @@ priv fn Hub.accept(mut h: Hub, listener: i32) needs { std.sys.Net, std.sys.Poll,
                 continue
             }
         }
-        h.conns.push(Conn { id, fd, heard: h.now, pinged: h.now, deadline: h.now + PATIENCE })
+        let from_ = std.os.from_raw(fd)
+        let home: u32 = std.os.peer_addr(from_) catch { std.os.Errno { .. } => 0 }
+        let _ = std.os.into_raw(move from_)
+        h.conns.push(Conn { id, fd, guest: Guest { home: keep_home(home) }, heard: h.now, pinged: h.now, deadline: h.now + PATIENCE })
     }
 }
 

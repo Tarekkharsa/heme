@@ -42,6 +42,7 @@ final class Speech {
     private final Done done;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean mute; // the voice could not start: no voice is offered any more
+    private volatile boolean away; // Heme was told that these ears may send the sound away, so it asked first
     volatile boolean off; // a test that wants a phone without them
 
     Speech(Context app, Done done) { this.app = app; this.done = done; }
@@ -54,7 +55,7 @@ final class Speech {
         if (!mute && !has.queryIntentServices(new Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0).isEmpty()) p |= VOICE | SYSTEM | SAYS;
         if (Build.VERSION.SDK_INT >= 33) {
             // "On the device" is what the phone was built with, also when the person has turned that service off.
-            if (SpeechRecognizer.isRecognitionAvailable(app)) p |= EARS | SYSTEM | (SpeechRecognizer.isOnDeviceRecognitionAvailable(app) ? 0 : EARS_AWAY);
+            if (SpeechRecognizer.isRecognitionAvailable(app)) { away = !SpeechRecognizer.isOnDeviceRecognitionAvailable(app); p |= EARS | SYSTEM | (away ? EARS_AWAY : 0); }
         }
         return p;
     }
@@ -146,6 +147,8 @@ final class Speech {
         int at = data(body, nl + 1);
         if (at < 0) { done.done(id, false, "That was no sound."); next(); return; }
         boolean here = SpeechRecognizer.isOnDeviceRecognitionAvailable(app);
+        // The person turned Android's own ears off since Heme started: the others send the sound away, and nobody said yes to that.
+        if (!here && !away) { done.done(id, false, "This device no longer understands speech by itself. Close Heme and open it again, and it asks before your voice goes anywhere."); next(); return; }
         try {
             ear = here ? SpeechRecognizer.createOnDeviceSpeechRecognizer(app) : SpeechRecognizer.createSpeechRecognizer(app);
             pipe = ParcelFileDescriptor.createPipe();

@@ -295,6 +295,8 @@ def leaves():
     start("--es out " + q("share:Open%20this%3A%20https%3A%2F%2Fa.example%2F%23b")); time.sleep(1)
     def sheet(): sh("uiautomator dump /sdcard/w.xml", check=False); return sh("cat /sdcard/w.xml", check=False)
     check("a link goes to the phone's own list of apps, as it was meant", powers & 65536 and until(lambda: "https://a.example/#b" in sheet(), 15), (powers, sheet()[-1500:])); shot("leaves-share"); key("KEYCODE_BACK")
+    time.sleep(1); start("--ez words true"); time.sleep(1); text("make a shopping list with milk and bread"); key("KEYCODE_ENTER"); time.sleep(1); text("y"); time.sleep(1); text("print my shopping list"); key("KEYCODE_ENTER")
+    check("a list goes to Android's own print window", powers & 8388608 and until(lambda: "printspooler" in focus(), 20), (powers, focus(), words())); time.sleep(6); shot("leaves-print"); key("KEYCODE_BACK"); time.sleep(1)
     adb("uninstall", APP)
 
 def set_(): return "os.heme.RING" in sh("dumpsys alarm").split("Past-due")[0] # Android has an alarm of ours

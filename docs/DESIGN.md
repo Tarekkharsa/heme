@@ -741,7 +741,7 @@ Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microp
 8192 it opens web pages, 16384 it has a telephone, 32768 it has a camera app and photos.
 262144 its ears and voice are the system's own (Android's, a browser's): an `ears` job then begins with the person's language, `LANG\n`,
 before the WAV. 524288 those ears may send the sound to their maker: the kernel uses them only after the person said yes by touch on
-this device (`system/ears away`), and prefers ears in the circle until then. 1048576 the voice speaks by itself: a `voice` job is answered
+this device (`private/ears away`), and prefers ears in the circle until then. 1048576 the voice speaks by itself: a `voice` job is answered
 with no bytes once it was said, and a `stop` silences it. `docs/VOICE.md`, "On a device alone".
 2097152 Heme is all this computer runs (`core/machine.blood`): no answer may send the person to a system under it.
 4194304 the network this device is on costs money or is slow, as its system says: the copy for the card is then sent once a day at most.

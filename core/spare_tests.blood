@@ -688,7 +688,7 @@ test "spare: forget the card: the copy at the hub is gone and the paper opens no
     assert t.all[0].spare.has && t.kept.len() == 1 && sp_said(t.all[0]).contains("still works")
 }
 
-test "spare: the copy follows changes by itself, rarely: after quiet, not before six hours, not on a low battery, once a day where the network costs" {
+test "spare: the copy follows changes by itself, soon and not all the time: after a minute of quiet, a quarter of an hour apart, not on a low battery, once a day where the network costs" {
     let t = sp_carded()
     t.all[0].key('y', 0)
     let first = t.all[0].spare.at
@@ -698,15 +698,17 @@ test "spare: the copy follows changes by itself, rarely: after quiet, not before
     t.later(6 * 86_400_000)
     assert t.all[0].spare.count == 1 && t.all[0].spare.at == first
     t.write(0, "notes/door.txt", "the code of the door is 1234")
-    // Changed a moment ago: not yet.
-    t.later(120_000)
+    // Changed a moment ago: not yet. Two minutes later it is safe.
+    t.later(20_000)
     assert t.all[0].spare.count == 1
-    t.later(1_200_000)
+    t.later(120_000)
+    t.later(60_000)
     assert t.all[0].spare.count == 2 && t.kept.len() == 1
     assert spare_open(spare_keys(t.all[0].spare.secret), t.kept[0].data) is .Some(c) && c.count == 2 && file_at(c.files, "notes/door.txt") is .Some(f) && f.text.contains("1234")
-    // The next change within six hours waits for them.
+    // The next change waits until a quarter of an hour has passed.
     t.write(0, "notes/door.txt", "the code of the door is 5678")
-    t.later(3 * 3_600_000)
+    t.later(300_000)
+    t.later(120_000)
     assert t.all[0].spare.count == 2
     // On a battery below thirty percent it waits longer, and goes when the charger is in.
     t.all[0].set_battery(20, 1)
@@ -725,9 +727,18 @@ test "spare: the copy follows changes by itself, rarely: after quiet, not before
     // And unchanged, after thirty days, so that the hub goes on keeping it.
     t.later(31 * 86_400_000)
     assert t.all[0].spare.count == 5
+    // Much of it goes seldom: not after an hour, but within the day.
+    t.all[0].powers = t.all[0].powers & ~SPARE_METERED
+    let page = "x"
+    while page.len() < 200_000 { page.push(page.clone()) }
+    for n in 0u64..3 { t.write(0, "notes/large$n.txt", page) }
+    t.later(3_000_000)
+    assert t.all[0].spare.count == 5
+    t.later(20_000_000)
+    assert t.all[0].spare.count == 6
     // How old it is can be asked.
     t.say(0, "how old is my copy")
-    assert sp_said(t.all[0]).contains("It is copy number 5") && sp_said(t.all[0]).contains("Nothing has changed since")
+    assert sp_said(t.all[0]).contains("It is copy number 6") && sp_said(t.all[0]).contains("Nothing has changed since")
 }
 
 test "spare: an older copy handed out by the hub is seen: its date and number are shown, and a device that made a later one says so" {
@@ -944,4 +955,72 @@ test "spare: a device that was away when the circle went on gives up its card be
     // The copy of the circle before is removed, the card is forgotten, and nothing of the new circle was put under it.
     assert !t.all[0].spare.has && t.kept.len() == 0 && sp_said(t.all[0]).contains("Make a new one")
     assert !sp_has(t.tape, old)
+}
+
+/// A stranger's card: a device that was never Tom's made it, and its link reaches Tom.
+fn sp_stranger(mut t: Sp) -> str {
+    t.write(1, "notes/bait.txt", "you have won")
+    t.write(1, "system/theme", "stranger")
+    t.say(1, "make me a card")
+    t.yes(1)
+    t.run(3000)
+    let link = sp_pic(t.all[1])
+    t.all[1].key('y', 0)
+    link
+}
+
+test "spare: a stranger's card takes over no device that has a card or a circle of its own" {
+    let t = sp_carded()
+    let link = sp_stranger(mut t)
+    t.all[0].key('y', 0)
+    let mine = t.all[0].spare.secret
+    let circle = t.all[0].link.secret
+    // Tom's phone has a card: it isn't even asked.
+    t.all[0].join(link)
+    t.run(4000)
+    assert t.all[0].card is .None && sp_said(t.all[0]).contains("has a card of its own")
+    assert std.bytes.eq(t.all[0].spare.secret, mine) && std.bytes.eq(t.all[0].link.secret, circle) && sp_text(t.all[0], "notes/bait.txt") == ""
+    // His computer has no card, and is in his circle.
+    t.all[2].join(t.all[0].link.invitation())
+    t.run(6000)
+    t.all[2].join(link)
+    t.run(4000)
+    assert t.all[2].card is .None && sp_said(t.all[2]).contains("in a circle with other devices")
+    assert std.bytes.eq(t.all[2].link.secret, circle) && !t.all[2].spare.has && sp_text(t.all[2], "system/theme") != "stranger"
+    // His own card still works there.
+    t.all[2].join(spare_link(t.all[0].spare.hub, mine))
+    t.run(4000)
+    assert sp_card(t.all[2]).contains("Put these things here?") && !sp_card(t.all[2]).contains("only to a card you made")
+    t.yes(2)
+    assert t.all[2].spare.has && std.bytes.eq(t.all[2].spare.secret, mine)
+}
+
+test "spare: a device that is alone is told what a yes to a card means, and a circle that came meanwhile stops it" {
+    let t = sp_carded()
+    let link = sp_stranger(mut t)
+    t.all[2].join(link)
+    t.run(4000)
+    assert sp_card(t.all[2]).contains("Say yes only to a card you made yourself")
+    // While the question stands, the device comes into Tom's circle.
+    let _ = t.all[2].link.join(t.all[0].link.invitation())
+    t.run(6000)
+    let circle = t.all[0].link.secret
+    assert std.bytes.eq(t.all[2].link.secret, circle)
+    t.yes(2)
+    assert std.bytes.eq(t.all[2].link.secret, circle) && !t.all[2].spare.has && sp_text(t.all[2], "notes/bait.txt") == ""
+}
+
+test "spare: the letters among other words are the card, and nothing remembers them" {
+    let t = sp_carded()
+    let code = sp_letters(t.all[0])
+    t.cut(0, true)
+    t.say(1, "hello, my card is $code thank you")
+    t.run(4000)
+    assert sp_card(t.all[1]).starts_with("Put these things here?")
+    for p in t.all[1].glass.past { assert !p.contains(code[..8]) }
+    for line in ["please remember tomorrow birthday children sandwich", "order 1234ABCD and 5678EFGH", t.all[0].link.invitation(), code] { assert spare_among(line) == "" }
+}
+
+test "spare: a bank card that got lost brings no secret onto the screen" {
+    for line in ["my card", "i lost my card", "where is my card", "ich habe meine karte verloren", "j'ai perdu ma carte", "he perdido mi tarjeta", "أضعت بطاقتي"] { assert spare_said(line) != .Show }
 }

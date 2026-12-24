@@ -21,6 +21,12 @@ const KEEP_BURST: u64 = 6
 const KEEP_EVERY: u64 = 600_000
 const KEEP_NEW_BURST: u64 = 8
 const KEEP_NEW_EVERY: u64 = 480_000
+/// And for one address: four new places at once, then one every six hours, and two copies on their way in. So nobody
+/// alone uses up what the hub gives to all. An address of this machine itself is a proxy, which stands for many.
+const KEEP_HOME_BURST: u64 = 4
+const KEEP_HOME_EVERY: u64 = 21_600_000
+pub const KEEP_HOME_UPLOADS: u64 = 2
+const KEEP_HOMES: u64 = 512
 
 const KEEP_FILE: [u8; 8] = b"HEMEKEEP"
 /// Before the copy in its file: the eight letters, 1, the day it was written and its hash.
@@ -57,16 +63,16 @@ pub struct Kept { place: Vec<u8>, size: u64, hash: Vec<u8>, day: u64, allow: All
 
 pub struct Upload { place: Vec<u8>, size: u64, hash: Vec<u8>, data: Vec<u8>, until: u64 }
 
-/// What is remembered of one connection: the number its next signature must hold, a copy on its way in,
+/// What is remembered of one connection: its address, 0 for one that tells nothing, the number its next signature must hold, a copy on its way in,
 /// the place it has shown the reading key for, and how often it was wrong.
-pub struct Guest { fresh: Vec<u8> = [], upload: Option<Upload> = .None, reads: Vec<u8> = [], wrong: u64 = 0 }
+pub struct Guest { home: u32 = 0, fresh: Vec<u8> = [], upload: Option<Upload> = .None, reads: Vec<u8> = [], wrong: u64 = 0 }
 
 /// `dir` is "" for a hub that keeps no copies. The folder is looked at when the first device asks, and
 /// made when the first copy is kept.
-pub struct Keeper { dir: str, most: u64, all: Vec<Kept>, fresh_places: Allow, looked: bool, swept: u64 }
+pub struct Keeper { dir: str, most: u64, all: Vec<Kept>, fresh_places: Allow, homes: Vec<(u32, Allow)>, looked: bool, swept: u64 }
 
 pub fn Keeper.new(dir: str, most: u64) -> Keeper {
-    Keeper { dir: dir.clone(), most, all: [], fresh_places: Allow { left: KEEP_NEW_BURST, at: 0 }, looked: false, swept: 0 }
+    Keeper { dir: dir.clone(), most, all: [], fresh_places: Allow { left: KEEP_NEW_BURST, at: 0 }, homes: [], looked: false, swept: 0 }
 }
 
 const KEEP_DIGITS: str = "0123456789abcdef"
@@ -230,6 +236,17 @@ fn Keeper.piece(k: Keeper, place: [u8], off: u64) -> Option<Vec<u8>> needs { std
     .Some(into.into_vec())
 }
 
+/// Whether this address may have one more new place. Only in memory: the hub writes no addresses down.
+fn Keeper.home_may(mut k: Keeper, home: u32, now: u64) -> bool {
+    for i in 0..k.homes.len() { if k.homes[i].0 == home { return k.homes[i].1.take(KEEP_HOME_BURST, KEEP_HOME_EVERY, now) } }
+    if k.homes.len() >= KEEP_HOMES { let _ = k.homes.try_remove(0) }
+    k.homes.push((home, Allow { left: KEEP_HOME_BURST - 1, at: now }))
+    true
+}
+
+/// The address a connection counts for. This machine itself, 127.x, is a proxy in front and counts for nobody.
+pub fn keep_home(addr: u32) -> u32 { if addr >> 24 == 127 { 0 } else { addr } }
+
 /// Whether a write may begin, and begins it. `busy` is how many other connections have a copy on its way in.
 fn Keeper.begin(mut k: Keeper, mut g: Guest, place: [u8], size: u64, hash: [u8], busy: u64, now: u64) -> u8 {
     g.upload = .None
@@ -240,6 +257,7 @@ fn Keeper.begin(mut k: Keeper, mut g: Guest, place: [u8], size: u64, hash: [u8],
         if !k.all[i].allow.take(KEEP_BURST, KEEP_EVERY, now) { return KEEP_OFTEN }
     } else {
         if k.all.len() >= k.most { return KEEP_FULL }
+        if g.home != 0 && !k.home_may(g.home, now) { return KEEP_OFTEN }
         if !k.fresh_places.take(KEEP_NEW_BURST, KEEP_NEW_EVERY, now) { return KEEP_OFTEN }
     }
     g.upload = .Some(Upload { place: std.slice.to_vec(place), size, hash: std.slice.to_vec(hash), data: Vec.with_capacity(size), until: now + KEEP_UPLOAD_MS })
