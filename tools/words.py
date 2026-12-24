@@ -738,6 +738,7 @@ SPARE = [
     ("card.yours", "Your card", "بطاقتك", "Ihre Karte", "Votre carte", "Su tarjeta"),
     ("card.show.how", "This brings everything back on a new device. Write these letters down, or take a picture.", "هذه تعيد كل شيء على جهاز جديد. اكتب هذه الحروف على ورقة، أو التقط صورة.", "Das bringt auf einem neuen Gerät alles zurück. Schreiben Sie diese Zeichen ab, oder machen Sie ein Foto.", "Ceci ramène tout sur un nouvel appareil. Recopiez ces lettres, ou prenez une photo.", "Esto lo devuelve todo en un dispositivo nuevo. Copie estas letras a mano, o haga una foto."),
     ("card.show.use", "There, scan the picture, or say: put my things here.", "هناك امسح الصورة، أو قل: ضع أشيائي هنا.", "Dort scannen Sie das Bild, oder sagen Sie: leg meine Sachen hierher.", "Là-bas, scannez l’image, ou dites : mets mes affaires ici.", "Allí, escanee la imagen, o diga: pon mis cosas aquí."),
+    ("card.show.say", "There, say: put my things here, and type these letters.", "هناك قل: ضع أشيائي هنا، ثم اكتب هذه الحروف.", "Dort sagen Sie: leg meine Sachen hierher, und tippen Sie diese Zeichen ein.", "Là-bas, dites : mets mes affaires ici, puis tapez ces lettres.", "Allí, diga: pon mis cosas aquí, y escriba estas letras."),
     ("card.show.from", "The copy is from {when}.", "النسخة من {when}.", "Die Kopie ist vom {when}.", "La copie date du {when}.", "La copia es del {when}."),
     ("card.show.keep", "Whoever has this card has your things. Keep it away from this device.", "من يملك هذه البطاقة يملك أشياءك. احفظها بعيداً عن هذا الجهاز.", "Wer diese Karte hat, hat Ihre Sachen. Bewahren Sie sie getrennt von diesem Gerät auf.", "Qui a cette carte a vos affaires. Gardez-la loin de cet appareil.", "Quien tiene esta tarjeta tiene sus cosas. Guárdela lejos de este dispositivo."),
     ("card.show.ask", "Show your card on this screen?", "هل أعرض بطاقتك على هذه الشاشة؟", "Ihre Karte auf diesem Bildschirm zeigen?", "Montrer votre carte sur cet écran ?", "¿Mostrar su tarjeta en esta pantalla?"),
@@ -770,7 +771,8 @@ SPARE = [
     ("card.take", "Put these things here?", "هل أضع هذه الأشياء هنا؟", "Diese Sachen hierher legen?", "Mettre ces affaires ici ?", "¿Poner estas cosas aquí?"),
     ("card.take.from", "A copy from {name}, made {when}. It is copy number {n}.", "نسخة من {name}، صُنعت {when}. وهي النسخة رقم {n}.", "Eine Kopie von {name}, gemacht am {when}. Es ist Kopie Nummer {n}.", "Une copie de {name}, faite le {when}. C’est la copie numéro {n}.", "Una copia de {name}, hecha el {when}. Es la copia número {n}."),
     ("card.take.older", "This device made copy number {n} itself, so this is an older one.", "هذا الجهاز صنع بنفسه النسخة رقم {n}، فهذه نسخة أقدم.", "Dieses Gerät hat selbst Kopie Nummer {n} gemacht, dies ist also eine ältere.", "Cet appareil a fait lui-même la copie numéro {n}, celle-ci est donc plus ancienne.", "Este dispositivo hizo él mismo la copia número {n}, así que esta es más antigua."),
-    ("card.take.holds", "{n} things: {names}", "{n} أشياء: {names}", "{n} Sachen: {names}", "{n} choses : {names}", "{n} cosas: {names}"),
+    ("card.take.holds", "In it: {names}", "فيها: {names}", "Darin: {names}", "Dedans : {names}", "Contiene: {names}"),
+    ("card.take.many", "{n} things, among them: {names}", "{n} من الأشياء، منها: {names}", "{n} Sachen, darunter: {names}", "{n} choses, dont : {names}", "{n} cosas, entre ellas: {names}"),
     ("card.take.empty", "It holds settings, and no things yet.", "فيها إعدادات، ولا أشياء بعد.", "Sie enthält Einstellungen und noch keine Sachen.", "Elle contient des réglages, et pas encore d’affaires.", "Contiene ajustes, y todavía ninguna cosa."),
     ("card.take.stays", "What is on this device already stays. This device joins your circle under a name of its own.", "ما على هذا الجهاز يبقى. وينضم هذا الجهاز إلى دائرتك باسم خاص به.", "Was schon auf diesem Gerät ist, bleibt. Dieses Gerät kommt mit einem eigenen Namen in Ihren Kreis.", "Ce qui est déjà sur cet appareil reste. Cet appareil rejoint votre cercle sous son propre nom.", "Lo que ya hay en este dispositivo se queda. Este dispositivo entra en su círculo con un nombre propio."),
     ("card.take.tiny", "From {name}, {when}, copy {n}.", "من {name}، {when}، النسخة {n}.", "Von {name}, {when}, Kopie {n}.", "De {name}, {when}, copie {n}.", "De {name}, {when}, copia {n}."),
@@ -804,6 +806,8 @@ SPARE_LABELS = [
     ("put my things here", "ضع أشيائي هنا", "leg meine Sachen hierher", "mets mes affaires ici", "pon mis cosas aquí"),
     ("copy my things now", "انسخ أشيائي الآن", "kopiere meine Sachen jetzt", "copie mes affaires maintenant", "copia mis cosas ahora"),
     ("forget the card", "انس البطاقة", "vergiss die Karte", "oublie la carte", "olvida la tarjeta"),
+    ("ok", "تم", "gut", "ok", "vale"),
+    ("show", "أرني", "zeigen", "montrer", "mostrar"),
     ("take the lost device out", "أخرج الجهاز المفقود", "nimm das verlorene Gerät heraus", "retire l'appareil perdu", "quita el dispositivo perdido"),
 ]
 
