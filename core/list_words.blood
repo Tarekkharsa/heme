@@ -1,0 +1,480 @@
+/// Lists changed by words, without an AI: "I bought the milk", "tick off pasta", "remove milk", "empty the shopping
+/// list", "we are out of toothpaste", "where is my list", "j'ai acheté le pain", "احذف الحليب من القائمة". The ways to
+/// say it are rows `list.…` of the table in tools/said.py. A thing is found on whichever list holds it; when two
+/// could be meant, Heme asks with a button for each. Every change is one step that "undo" takes back.
+namespace heme
+
+/// One thing written on a list: which list, where in it, what it says, whether it is ticked.
+struct ListThing { list: str, at: u64, name: str, done: bool }
+
+/// Every list there is, on the screen or put away: things with a field to write in that keep what was written.
+/// Medicine and the calendar keep records too, but nobody buys or ticks those by these words.
+fn Desk.list_names(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || is_copy(f.path) || !f.text.contains("  input ") || !f.text.contains("keep items") { continue }
+        let name = f.path[8..f.path.len()].clone()
+        if title_kind(name) is "calendar" | "medicine" || d.is_draft(name) || f.text.contains("\non appointment(") { continue }
+        out.push(name)
+    }
+    out
+}
+
+/// The things on a list, as it keeps them: records with a name, and done when they can be ticked.
+fn Desk.list_things(mut d: Desk, name: str) -> Vec<ListThing> {
+    let out: Vec<ListThing> = []
+    if d.live_at(name) is .None { d.put_on(name); d.sync() }
+    let .Some(i) = d.live_at(name) else { return out }
+    let all = d.glass.live[i].w.kept("items")
+    let .List(xs) = all else { return out }
+    for k in 0..xs.len() {
+        let n = w_ring_field(xs[k], "name")
+        if !(n is .Text(_)) { continue }
+        out.push(ListThing { list: name.clone(), at: k, name: w_show(n), done: w_ring_field(xs[k], "done") is .Bool(true) })
+    }
+    out
+}
+
+/// The words that say which thing it is: folded, without "the", "some", "du" and the Arabic "ال".
+fn list_key(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let small = said_row("small")
+    let fresh = said_row("new")
+    for w in said_words(s) {
+        let x = if w.starts_with("ال") && w.len() > 6 { w[4..w.len()].clone() } else { w.clone() }
+        if x == "" || said_listed(small, x) || said_listed(fresh, x) { continue }
+        out.push(x)
+    }
+    out
+}
+
+/// How well what was said names a thing on a list: 3 the same words, 2 the same but one and several ("egg",
+/// "eggs"), 1 every word said is in it ("milk" for "oat milk"), 0 not at all.
+fn list_fits(thing: str, said: str) -> u64 {
+    let a = list_key(thing)
+    let b = list_key(said)
+    if a.len() == 0 || b.len() == 0 { return 0 }
+    if std.text.join(a, " ") == std.text.join(b, " ") { return 3 }
+    if a.len() == b.len() {
+        let near = true
+        for k in 0..a.len() { if !(a[k] == b[k] || a[k].starts_with(b[k]) && in_list("s es n en e x", a[k][b[k].len()..a[k].len()]) || b[k].starts_with(a[k]) && in_list("s es n en e x", b[k][a[k].len()..b[k].len()])) { near = false } }
+        if near { return 2 }
+    }
+    for x in b {
+        let found = false
+        for y in a { if thing_near(x, y) { found = true } }
+        if !found { return 0 }
+    }
+    1
+}
+
+/// The things these words name, on one list or on all of them: the best ones only.
+fn Desk.list_find(mut d: Desk, said: str, lists: Vec<str>) -> Vec<ListThing> {
+    let best: u64 = 0
+    let out: Vec<ListThing> = []
+    let want = list_key(said)
+    for l in lists {
+        // A list that is put away is only brought out when its words hold the thing.
+        if d.live_at(l) is .None {
+            let kept = if file_at(d.store.files, "state/$l") is .Some(f) { tongue_fold(f.text) } else { "" }
+            if want.len() == 0 || !kept.contains(want[0]) { continue }
+        }
+        for t in d.list_things(l) {
+            let fit = list_fits(t.name, said)
+            if fit == 0 || fit < best { continue }
+            if fit > best { out.clear(); best = fit }
+            out.push(t.clone())
+        }
+    }
+    out
+}
+
+/// "milk, nappies and pasta" is three things, "fish and chips" one. Commas are read in the line as it was
+/// written, since the words of the table have none.
+fn list_split(line: str, what: str) -> Vec<str> {
+    let cut: Vec<str> = []
+    for raw in line.replace("،", ", ").split(" ") { if raw.ends_with(",") || raw.ends_with(";") { cut.push(tongue_fold(moving_bare_word(raw))) } }
+    let joins = said_row("list.and")
+    let pairs = said_row("list.together")
+    let w = what.split(" ")
+    let out: Vec<str> = []
+    let now: Vec<str> = []
+    for k in 0..w.len() {
+        let x = w[k].clone()
+        // "and" between two words that are one thing stays: "fish and chips".
+        if said_listed(joins, tongue_fold(x)) && now.len() > 0 && k + 1 < w.len() {
+            let pair = tongue_fold("${now[now.len() - 1]} $x ${w[k + 1]}")
+            if !said_listed(pairs, pair) {
+                out.push(std.text.join(now, " "))
+                now.clear()
+                continue
+            }
+        }
+        // "وخبز": the Arabic "and" is written onto the word. Only taken apart in a sentence that has a comma or "و" alone.
+        if x.starts_with("و") && x.len() > 6 && now.len() > 0 && (cut.len() > 0 || said_listed(joins, "و") && what.contains(" و ")) {
+            out.push(std.text.join(now, " "))
+            now.clear()
+            now.push(x[2..x.len()].clone())
+            continue
+        }
+        now.push(x.clone())
+        if cut.contains(tongue_fold(x)) && k + 1 < w.len() {
+            out.push(std.text.join(now, " "))
+            now.clear()
+        }
+    }
+    if now.len() > 0 { out.push(std.text.join(now, " ")) }
+    let kept: Vec<str> = []
+    for o in out { if o.trim() != "" && !kept.contains(o) && kept.len() < 20 { kept.push(o.trim()) } }
+    kept
+}
+
+/// Whether a thing is one that is bought: one of its words is food or for the house, in any language.
+fn list_food(thing: str) -> bool {
+    let food = said_row("list.food")
+    for x in list_key(thing) { if said_listed(food, x) || x.ends_with("s") && said_listed(food, x[0..x.len() - 1]) { return true } }
+    // "toilet paper", "cat food"
+    said_listed(food, std.text.join(list_key(thing), " "))
+}
+
+/// The list used last, if it was used in the last fifteen minutes: written on, ticked, made or opened.
+fn Desk.list_recent(d: Desk, lists: Vec<str>) -> str {
+    let now = d.time()
+    let i = d.store.log.len()
+    while i > 0 {
+        i -= 1
+        let e = d.store.log[i].clone()
+        if e.at + 15 * 60_000 < now { return "" }
+        for l in lists { if e.path == "state/$l" || e.path == "widgets/$l" { return l.clone() } }
+    }
+    ""
+}
+
+/// The shopping list: the one that is called so in any language, else the only list of what is bought.
+fn Desk.list_shopping(d: Desk, lists: Vec<str>) -> str {
+    for l in lists { if title_kind(l) == "shopping" { return l.clone() } }
+    let named = d.plain_thing("shopping")
+    if named != "" && lists.contains(named) { return named }
+    ""
+}
+
+/// Changes a kept value of a widget, as an on block would.
+pub fn Widget.set_kept(mut w: Widget, name: str, move v: WVal) -> bool {
+    let .Some(n) = w_def_at(w.code.keeps, name) else { return false }
+    if n >= w.run.vars.len() { return false }
+    w.run.vars[n] = v
+    true
+}
+
+/// A record with one field changed.
+fn list_with(v: WVal, name: str, move x: WVal) -> WVal {
+    let .Rec(ps) = v else { return v.clone() }
+    let out: Vec<WPair> = []
+    let put = false
+    for p in ps {
+        if p.name == name && !put { out.push(WPair { name: name.clone(), value: x.clone() }); put = true }
+        else { out.push(p.clone()) }
+    }
+    if !put { out.push(WPair { name: name.clone(), value: x }) }
+    .Rec(move out)
+}
+
+/// Does something to a list's things in one step, so that one "undo" takes all of it back. `how` is "tick", "toss"
+/// or "empty"; `which` are places in its list.
+fn Desk.list_change(mut d: Desk, name: str, how: str, which: Vec<u64>) -> bool {
+    d.sync()
+    if !d.on_glass(name) { d.put_on(name) }
+    d.sync()
+    let .Some(i) = d.live_at(name) else { return false }
+    let env = d.env()
+    let out: Vec<Want> = []
+    let all = d.glass.live[i].w.kept("items")
+    let .List(xs) = all else { return false }
+    let done = d.glass.live[i].w.kept("done")
+    let ticked: u64 = 0
+    let keep: Vec<WVal> = []
+    for k in 0..xs.len() {
+        let hit = how == "empty" || which.contains(k)
+        let was = w_ring_field(xs[k], "done") is .Bool(true)
+        if hit && was { ticked += 1 }
+        if !hit { keep.push(xs[k].clone()); continue }
+        if how == "tick" {
+            // A list that counts what is done is told by its own block, as a press would.
+            if d.glass.live[i].w.code.events.len() > 0 && w_def_at(d.glass.live[i].w.code.events, "tick") is .Some(_) && done is .Num(_) {
+                keep.push(xs[k].clone())
+                continue
+            }
+            keep.push(list_with(xs[k], "done", .Bool(true)))
+        }
+    }
+    if how == "tick" && done is .Num(_) {
+        for k in which { let _ = d.glass.live[i].w.happen("tick", [cal_num(k)], env, d.store.files, d.glass.plugins, mut out) }
+    } else {
+        if !d.glass.live[i].w.set_kept("items", .List(move keep)) { return false }
+        if done is .Num(n) {
+            let left = if how == "empty" { 0 } else { less((n / W_ONE).to_u64(), ticked) }
+            let _ = d.glass.live[i].w.set_kept("done", cal_num(left))
+        }
+    }
+    d.glass.live[i].fresh = false
+    d.glass.live[i].w.rings_old = true
+    d.after_event(name, i, move out)
+    d.show_on(name)
+    true
+}
+
+/// What the things are called together: "milk, nappies and pasta".
+fn Desk.list_names_of(d: Desk, things: Vec<str>) -> str {
+    if things.len() == 1 { return clipped(things[0], 60) }
+    let head = std.text.join(things.slice(0, things.len() - 1), ", ")
+    clipped("$head ${d.word("list.and")} ${things[things.len() - 1]}", 120)
+}
+
+/// An answer with a line that takes it back.
+fn Desk.list_told(mut d: Desk, text: str) {
+    // A sentence begins with a capital, also when the thing was written small: "Milk: ticked on Shopping."
+    d.glass.answer = [Line { text: ask_capital(text), tone: 0 }]
+    d.offer([NextUp { say: d.label("undo that"), line: "undo that", does: .Line }], "")
+}
+
+/// Asks which list is meant, a button for each that does it there.
+fn Desk.list_ask(mut d: Desk, text: str, lists: Vec<str>, line: str) {
+    d.glass.answer = [Line { text: text.clone(), tone: 0 }]
+    let out: Vec<NextUp> = []
+    for l in lists { if out.len() < 4 { out.push(NextUp { say: clipped(d.shown_name(l), 20), line: line.replace("{list}", l), does: .Line }) } }
+    d.offer(move out, "")
+}
+
+/// Ticks, takes off or empties: one of the sentences of this file. False when the line is about something else.
+pub fn Desk.list_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 300 || d.settle.typing != "" { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    let lists = d.list_names()
+    if d.list_where(line, w, lists) { return true }
+    if d.list_need(line, w, lists) { return true }
+    if lists.len() == 0 { return false }
+    // "tick milk off the shopping list", "remove milk from the list": the list is named.
+    for (row, how) in [("list.tick.on", "tick"), ("list.take", "toss")] {
+        for got in said_fits_short(w, row) {
+            // "enlève la liste de courses" is the list itself, which is for others to take away.
+            if thing_key(said_words(got[0]), said_row("small"), said_row("list")).len() == 0 { continue }
+            let name = d.list_named(got[1], lists)
+            if name == "" { continue }
+            return d.list_do(line, got[0], [name], how)
+        }
+    }
+    for got in said_fits(w, "list.empty") {
+        let name = d.list_named(got[0], lists)
+        if name == "" { continue }
+        let n = d.list_things(name).len()
+        let shown = d.shown_name(name)
+        if n == 0 { d.glass.answer = [Line { text: d.word_with("list.empty.none", "name", shown), tone: 0 }]; return true }
+        if !d.list_change(name, "empty", []) { return false }
+        d.list_told(d.word_with("list.emptied", "name", shown).replace("{n}", "$n"))
+        return true
+    }
+    // "I bought the milk", "remove milk": on whichever list has it. A thing that is no list's goes on to others.
+    for (row, how) in [("list.tick", "tick"), ("delete", "toss")] {
+        for got in said_fits(w, row) {
+            if how == "toss" && d.plain_thing(got[0]) != "" { continue }
+            if d.list_find(said_written(line, got[0], false), lists).len() == 0 && d.list_find(list_split(line, got[0])[0], lists).len() == 0 { continue }
+            return d.list_do(line, got[0], lists, how)
+        }
+    }
+    false
+}
+
+/// The list these words name, or "": "the shopping list", "Einkaufsliste", or "the list" when there is one.
+fn Desk.list_named(d: Desk, words: str, lists: Vec<str>) -> str {
+    let name = d.plain_thing(words)
+    if name != "" && lists.contains(name) { return name }
+    if thing_key(said_words(words), said_row("small"), said_row("list")).len() > 0 || thing_key(said_words(words), said_row("small"), "").len() == 0 { return "" }
+    if lists.len() == 1 { return lists[0].clone() }
+    d.list_recent(lists)
+}
+
+/// Ticks or takes off each thing said, on the lists given. Asks when one is on two lists.
+fn Desk.list_do(mut d: Desk, line: str, what: str, lists: Vec<str>, how: str) -> bool {
+    let things = list_split(line, what)
+    let found: Vec<ListThing> = []
+    let missing: Vec<str> = []
+    let already: Vec<str> = []
+    for t in things {
+        let said = d.added_what(line, t)
+        let hits = d.list_find(said, lists)
+        if hits.len() == 0 { missing.push(said); continue }
+        // On two lists, or two that fit as well: which is asked, with the sentence for each as a button.
+        let first = hits[0].list.clone()
+        let more: Vec<str> = [first.clone()]
+        for h in hits { if !more.contains(h.list) { more.push(h.list.clone()) } }
+        if more.len() > 1 {
+            let again = if how == "tick" { "tick off $said on {list}" } else { "remove $said from {list}" }
+            d.list_ask(d.word_with("list.which.thing", "what", clipped(said, 40)), more, again)
+            return true
+        }
+        let h = hits[0].clone()
+        if how == "tick" && h.done { already.push(h.name.clone()); continue }
+        let dup = false
+        for f in found { if f.list == h.list && f.at == h.at { dup = true } }
+        if !dup { found.push(h) }
+    }
+    if found.len() == 0 {
+        let shown = if lists.len() == 1 { d.shown_name(lists[0]) } else { "" }
+        if already.len() > 0 { d.glass.answer = [Line { text: ask_capital(d.word_with("list.ticked.already", "what", d.list_names_of(already))), tone: 0 }] }
+        else if shown != "" { d.glass.answer = [Line { text: ask_capital(d.word_with("list.not.on", "what", d.list_names_of(missing)).replace("{name}", shown)), tone: 6 }] }
+        else { return false }
+        return true
+    }
+    // All on one list, as nearly always. Things of a second list are done there too, each list one step.
+    let names: Vec<str> = []
+    let on: Vec<str> = []
+    for f in found { if !on.contains(f.list) { on.push(f.list.clone()) } }
+    for l in on {
+        let which: Vec<u64> = []
+        for f in found { if f.list == l { which.push(f.at); names.push(f.name.clone()) } }
+        if !d.list_change(l, how, which) { return false }
+    }
+    let shown = d.shown_name(on[0])
+    let key = if how == "tick" { "list.ticked" } else { "list.removed" }
+    let said = d.word_with(key, "what", d.list_names_of(names)).replace("{name}", shown)
+    if missing.len() > 0 { said.push(" ${d.word_with("list.not.on", "what", d.list_names_of(missing)).replace("{name}", shown)}") }
+    d.list_told(said)
+    true
+}
+
+/// "where is my list": the list that is meant, or a question which one. False when a thing is named.
+fn Desk.list_where(mut d: Desk, line: str, w: Vec<str>, lists: Vec<str>) -> bool {
+    if lists.len() == 0 || line.len() > 120 { return false }
+    for key in ["where", "show"] {
+        for got in said_fits(w, key) {
+            let words = said_words(got[0])
+            // Only "list", "my list", "die Liste", "القائمة": no name of a list.
+            if thing_key(words, said_row("small"), "").len() == 0 || thing_key(words, said_row("small"), said_row("list")).len() > 0 { continue }
+            let all = true
+            for x in thing_key(words, said_row("small"), "") { if !said_listed(said_row("list"), x) || x == "app" || x == "page" || x == "thing" || x == "widget" || x == "program" || x == "panel" { all = false } }
+            if !all { continue }
+            let name = if lists.len() == 1 { lists[0].clone() } else { d.list_recent(lists) }
+            if name == "" {
+                d.list_ask(d.word("list.which.list"), lists, "show {list}")
+                return true
+            }
+            d.over = .None
+            if !d.on_glass(name) { d.put_on(name) }
+            d.go(0)
+            d.show_on(name)
+            d.glass.answer = [Line { text: d.plain_word("plain.here", name), tone: 0 }]
+            return true
+        }
+    }
+    false
+}
+
+/// "we are out of toothpaste", "il n'y a plus de lait", "we need a shopping list for the family": onto the
+/// shopping list that is there, or into a new one.
+fn Desk.list_need(mut d: Desk, line: str, w: Vec<str>, lists: Vec<str>) -> bool {
+    if said_is(w, "help") { return false }
+    for row in ["list.need", "list.need.maybe"] {
+        for got in said_fits(w, row) {
+            let what = got[0].clone()
+            // A list that is wanted: "we need a shopping list for the family", "il nous faut une liste de courses".
+            let english = tongue_english(what)
+            let called = if english != "" { english } else { what.clone() }
+            let lw = said_words(called)
+            let listy = false
+            for x in lw { if said_listed(said_row("list"), x) && !in_list("app page thing widget program panel", x) { listy = true } }
+            if listy {
+                if row == "list.need" { continue }
+                let made = said_written(line, what, false)
+                if make_offline(if english != "" { english } else { made }, "", []) is .None { continue }
+                d.make(if english != "" { english } else { made }, "")
+                return true
+            }
+            let things: Vec<str> = []
+            for t in list_split(line, what) { let x = d.added_what(line, t); if x != "" { things.push(x) } }
+            if things.len() == 0 { continue }
+            // "We need help", "there's no sound": only things that are bought, or that were on a list before.
+            if row == "list.need.maybe" {
+                let ok = true
+                for t in things { if !list_food(t) && d.list_find(t, lists).len() == 0 { ok = false } }
+                if !ok { continue }
+            }
+            let shop = d.list_shopping(lists)
+            if shop == "" {
+                d.make("shopping list with ${std.text.join(things, ", ")}", "")
+                return true
+            }
+            return d.list_add(shop, things)
+        }
+    }
+    false
+}
+
+/// Writes things onto a list in one step and says so. A thing that is on it and not ticked is not written twice.
+fn Desk.list_add(mut d: Desk, name: str, things: Vec<str>) -> bool {
+    let have = d.list_things(name)
+    let fresh: Vec<str> = []
+    let there: Vec<str> = []
+    for raw in things {
+        // On an Arabic list a thing is written without "ال", as the list was made: "الشاي" is "شاي".
+        let t = if raw.starts_with("ال") && !raw.contains(" ") && raw.len() > 8 { raw[4..raw.len()].clone() } else { raw.clone() }
+        let on = false
+        for h in have { if !h.done && list_fits(h.name, t) >= 2 { on = true } }
+        if on { there.push(t.clone()) } else { fresh.push(t.clone()) }
+    }
+    let shown = d.shown_name(name)
+    if fresh.len() == 0 {
+        d.glass.answer = [Line { text: d.word_with("list.there", "what", d.list_names_of(there)).replace("{name}", shown), tone: 0 }]
+        d.show_on(name)
+        return true
+    }
+    d.sync()
+    if !d.on_glass(name) { d.put_on(name) }
+    d.sync()
+    let .Some(i) = d.live_at(name) else { return false }
+    let out: Vec<Want> = []
+    for t in fresh { if !d.glass.live[i].w.write_in(t, d.env(), d.store.files, d.glass.plugins, mut out) { return false } }
+    d.after_event(name, i, move out)
+    d.show_on(name)
+    let key = if fresh.len() == 1 { "said.added" } else { "list.added.many" }
+    let said = d.word_with(key, "what", if fresh.len() == 1 { clipped(fresh[0], 60) } else { d.list_names_of(fresh) }).replace("{name}", shown)
+    if there.len() > 0 { said.push(" ${d.word_with("list.there", "what", d.list_names_of(there)).replace("{name}", shown)}") }
+    d.list_told(said)
+    true
+}
+
+/// Which list "add eggs" is for when several are out: the one that had it, the shopping list for what is
+/// bought, the one used last, or "" to ask.
+fn Desk.list_for(mut d: Desk, things: Vec<str>, lists: Vec<str>) -> str {
+    let usable: Vec<str> = []
+    for l in lists { if !(title_kind(l) is "medicine" | "calendar") { usable.push(l.clone()) } }
+    if usable.len() == 1 { return usable[0].clone() }
+    if usable.len() == 0 { return "" }
+    let had = d.list_find(things[0], usable)
+    if had.len() > 0 {
+        let first = had[0].list.clone()
+        let one = true
+        for h in had { if h.list != first { one = false } }
+        if one { return first }
+    }
+    let food = true
+    for t in things { if !list_food(t) { food = false } }
+    let shop = d.list_shopping(usable)
+    if food && shop != "" { return shop }
+    d.list_recent(usable)
+}
+
+/// The ways a sentence fits a row, the shortest first star first: in "add bread to the to-do list" the thing
+/// is "bread", and not "bread to the" on a list called "do".
+fn said_fits_short(w: Vec<str>, key: str) -> Vec<Vec<str>> {
+    let all = said_fits(w, key)
+    let out: Vec<Vec<str>> = []
+    let used: Vec<bool> = Vec.filled(all.len(), false)
+    for _ in 0..all.len() {
+        let best = all.len()
+        for j in 0..all.len() { if !used[j] && (best == all.len() || all[j][0].len() < all[best][0].len()) { best = j } }
+        used[best] = true
+        out.push(all[best].clone())
+    }
+    out
+}

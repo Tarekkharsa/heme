@@ -198,6 +198,7 @@ rings walks
 
 - Each record has the words, `what`, and says when: `at`, a second since 1970, for once; or `time`, a minute of the day, with `days`
   (0 is Sunday) for again and again, or with `day`, a day counted from 1970.
+- `from` and `until`, seconds since 1970, are optional: nothing rings before the one or after the other.
 - `rings LIST -> EVENT` runs `on EVENT(ring)` when the person says "done". `ring` is the record.
 - The list can't use `now`, `today` or a `get`: Heme has to know ahead when to ring. Keep the moment instead, as the tea does.
 - At most 64 things ring for one widget. No right is needed, and you see the times before you keep the widget.

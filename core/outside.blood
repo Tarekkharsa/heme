@@ -171,7 +171,7 @@ fn out_front(line: str, low: str, n: u64) -> str {
     if rest != "" && t.len() > rest.len() && t.ends_with(rest) { t[0..t.len() - rest.len()].clone() } else { low[0..n].clone() }
 }
 
-const OUT_FILLER: str = "number numero nummer رقم my the save is of for telephone phone mobile mobil le la de du est die von meine meiner mein ist el es mi هو هاتف what what's whats quel wie lautet cual ما : ="
+const OUT_FILLER: str = "number numero nummer رقم my the save is of for telephone phone mobile mobil le la de du est die von meine meiner mein ist el es mi هو هاتف what what's whats quel wie lautet cual ما : = her his their its your our it it's son sa ses ihre seine ihr sein su sus"
 
 /// Whose number a line speaks of, or "".
 fn out_whose(words: str) -> str {
@@ -179,11 +179,13 @@ fn out_whose(words: str) -> str {
     let name: Vec<str> = []
     for w in shell_words(words.replace(":", " ").replace("?", " ").replace("’", "'")) {
         let low = tongue_fold(w)
-        if in_list("number numero nummer telefonnummer handynummer رقم", low) { speaks = true }
+        if in_list("number numero nummer telefonnummer handynummer رقم رقمها رقمه رقمهم", low) { speaks = true }
         else if in_list(OUT_FILLER, low) || low == "telefonnummer" || low == "handynummer" {}
         else if low.ends_with("'s") && w.len() > 2 { name.push(w[0..w.len() - 2].clone()) }
         else if low.starts_with("d'") && w.len() > 2 { name.push(w[2..w.len()].clone()) }
         else { name.push(w.clone()) }
+        // "Daughter's number is Daughter's number is …": a name said twice is one.
+        if name.len() > 1 && tongue_fold(name[name.len() - 1]) == tongue_fold(name[0]) { let _ = (try name.pop()).ok() }
     }
     if !speaks || name.len() == 0 || name.len() > 4 { "" } else { std.text.join(name, " ") }
 }
@@ -255,6 +257,17 @@ pub fn Desk.outside_hears(mut d: Desk, line: str) -> bool {
     if told.0 != "" {
         d.out_keep(told.0, told.1)
         d.glass.answer = [Line { text: d.word_with("out.kept", "name", told.0).replace("{number}", told.1), tone: 0 }]
+        // A message that waited for this number goes on now, as it was written.
+        let held = std.mem.replace(mut d.out_held, "")
+        let tab = held.find("\t") ?? held.len()
+        if tab < held.len() && tongue_fold(held[0..tab]) == tongue_fold(told.0) && d.powers & OUT_PHONE != 0 {
+            let said = d.glass.answer[0].text.clone()
+            let _ = d.out_person(told.0, held[tab + 1..held.len()], true)
+            let all: Vec<Line> = [Line { text: said, tone: 0 }]
+            for l in d.glass.answer { all.push(l.clone()) }
+            d.glass.answer = move all
+            return true
+        }
         if d.powers & OUT_PHONE != 0 { d.offer([NextUp { say: d.word_with("out.call", "name", clipped(told.0, 20)), line: "tel:${told.1}", does: .Out }], "") }
         return true
     }
@@ -319,6 +332,8 @@ fn Desk.out_person(mut d: Desk, who: str, words: str, text: bool) -> bool {
         d.offer([NextUp { say: "open the telephone", line: "tel:", does: .Out }], "")
         // In the person's own words, which `out_told` reads back: "Die Nummer von Tochter ist ".
         if !d.remote { d.glass.line = "${d.word_with("out.number.line", "name", ask_capital(who))} " }
+        // What was to be written waits for the number, and is not lost.
+        d.out_held = if text && words != "" { "${ask_capital(who)}\t$words" } else { "" }
         return true
     }
     if text { d.goes_out("sms:$number${if words == "" { "" } else { "?body=${out_escape(words)}" }}", d.word_with("out.text", "name", name), d.word_with("out.write", "name", clipped(name, 20))) }
