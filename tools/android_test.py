@@ -232,11 +232,11 @@ def alone():
     r = fetch(at + "/slow", 25); check("it gives up after 15 seconds", r and r[0] == 0, r)
     r = fetch("file:///etc/hosts"); check("only web addresses", r and r[0] == 0, r)
 
-    met = hub.met; code = invitation(bytes(range(32))); link = f"heme://10.0.2.2:{hub.port}/#{code}"; a = shot()
+    met = hub.met; code = invitation(bytes(range(32))); link = f"heme://10.0.2.2:{hub.port}/#{code}"
     # The kernel asks, once and in the person's language.
     start("--ez words true"); screen = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False); asks = lambda: until(lambda: "join this circle?" in screen(), 8)
     sh(f"am start -W -a android.intent.action.VIEW -d {q(link)}"); check("an invitation asks first, and says that another app sent it", asks() and "Another app sent" in screen(), screen()[:900]); shot("phone-invitation")
-    time.sleep(1); key("KEYCODE_N"); time.sleep(1); b = shot(); check("and no means no", differ(a, b) < 0.02, differ(a, b))
+    time.sleep(1); key("KEYCODE_N"); time.sleep(1); check("and no means no", until(lambda: "join this circle?" not in screen(), 5) and hub.met == met, screen()[:900])
     sh(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {q('Come in: http://10.0.2.2:%d/#%s :)' % (hub.port, code))} -n {MAIN}"); check("shared text can hold one too", asks(), screen()[:900]); time.sleep(1); key("KEYCODE_Y")
     check("and the kernel dials that hub and greets the room", until(lambda: hub.met > met and hub.frames, 15) and hub.frames[0][:5] == b"HEME1" and len(hub.frames[0]) == 37, hub.frames[:1])
     n = hub.met; key("KEYCODE_HOME"); f = hub.frames; until(lambda: f and f[-1] is None, 8); start(); check("after hiding, it links again", until(lambda: hub.met > n and hub.frames, 15))
