@@ -7,13 +7,17 @@ devices act as one.
 **This is an early version.** Nobody independent has checked how safe it is, and most of it has only run in virtual
 machines, emulators and headless browsers. Keep nothing important in it. [What is tested](#what-is-tested-and-what-isnt) says exactly what.
 
-![Four pictures of a phone: an empty start, a timer that forms while its wish is typed, the timer before it is kept, and a reminder at 8:00](docs/img/phone.png)
+![Four pictures of a phone: an empty start, a timer that forms while its wish is typed, the timer before it is kept, and the weather above a shopping list](docs/img/phone.png)
 
 *A phone. The timer forms while you type, you see what it may touch, and you keep it. Below stands what fits next.*
 
 ![A computer with the weather, a timer, a clock and a shopping list](docs/img/computer.png)
 
 *A computer. Everything on it was asked for in a sentence.*
+
+![Four pictures of a watch: the cell and hold to talk, a timer with keep and drop, the kept timer with three large keys, and a call](docs/img/watch.png)
+
+*A watch. One thing at a glance, a few large keys, and a button to talk.*
 
 ## Ideas
 
@@ -25,21 +29,26 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **No apps.** There are *widgets*, small programs in Heme's own language that you ask for in words, and *plugins*, which teach
   the system new words and data. A widget says what it may touch, and you see that before you keep it.
 - **Your devices are a circle.** One link or QR code joins a device. What you make is on all of them. Everything between them
-  is sealed, so the hub that passes it on can't read it. No account.
+  is sealed, so the hub that passes it on can't read it; it sees only when and how much. No account. Nobody independent has checked this yet.
 - **One thing for somebody else.** "Share my shopping list with Anna" gives a link to that list and nothing else. Anna keeps her own
   circle, both change the list, and either can stop.
+- **Messages, without an account.** "Write to Sara: I'm late": the first time a link to give her, then a sentence is enough. Sent, arrived and read
+  only when known, groups, and a list sent with a sentence that she takes with one press. On the charger a closed phone still rings for them. [How](docs/LETTERS.md)
 - **One device lends to another.** A browser without a model uses your computer's. A phone without the net borrows it.
 - **It uses what your phone already has.** "Call Anna", "text Anna saying on my way", "take a photo", "directions to the station": the phone's
   own app opens with everything filled in, and you press call or send. Heme never does that by itself.
+- **Your own photos and music.** "Take a photo", "this is Lina at the lake", "a picture frame", "play my music", "stop in 20 minutes": in a
+  browser and on Android, sealed on the device. Where it was taken is removed from a photo before it is kept. Your other devices get the name
+  and a small picture, and the whole thing only when you ask. Nothing is built in, and there are no films yet ([photos and sound](docs/MEDIA.md)).
 - **Say it in your language.** The screen itself is in English, Arabic, German, French or Spanish: say which. An AI understands the sentences that Heme's own rules don't, and answers questions. A small one can run on
-  your own computer, for all your devices, so nothing you say leaves them. Claude is there if you choose it. Without any AI Heme still works.
+  your own computer, for all your devices, so what you say goes to nobody else. Claude is there if you choose it. Without any AI Heme still works.
 - **Your voice, their hands.** Hold a button on the phone and say "open Firefox on my computer". You allow each device once, at the
   computer, by comparing six digits. A risky action shows a card with exactly what will be done, and only a touch says yes. A voice never does.
 - **One card brings everything back.** "Make me a card" keeps a locked copy of your things where your devices meet, and shows a picture
   and eight groups of letters. If your only device is lost, scan or type the card on a new one. No account, and the hub can't read the copy.
 - **Agents propose, people decide.** Text from outside is marked, and an agent that read some can't act on it alone.
 - **All of them work as one.** Work goes to the device that does it best now: by battery, heat, how busy it is and how fast it answered before.
-  A device where nothing happens really sleeps.
+  A device where nothing happens may sleep.
 - **You can see what happened.** `trace` shows what came of a wish, `why` where it failed, and each device keeps its part. Never what was said in it.
 - **See tomorrow.** "Show me tomorrow" runs your widgets ahead: what will ring, what comes too close together, and how your screen looks then.
 - **A page to write on.** "Write an essay" or "a letter to the bank" opens a calm page with a title that keeps itself; "where is my essay" and the words inside find it again.
@@ -52,7 +61,9 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **What the old phone was for.** Prayer times worked out from the sun on the device ("when is maghrib"), a price list and a till
   ("croissants are 1.60 now"), flashcards with a quiz by voice, a timetable, "5 miles in km", and the recovery card on one page to fold.
   No AI and no net needed, in all five languages.
-- **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.
+- **A day that holds together.** "A morning routine", or "after breakfast I want to walk 10 minutes": one step at a time, on any device
+  and by voice, with a short version for a bad day. It counts what you did and never what you missed.
+- **Changes can be taken back.** Every change is an entry in a ledger. Rewind to an earlier moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 
 [Why Heme exists](docs/WHY.md) has the longer story, and [the words, checked](docs/WORDS.md) says what is still missing.
@@ -73,9 +84,9 @@ Every other way:
 
 | Where | How |
 | --- | --- |
-| Browser, phone | open `out/heme.html`, or start `out/heme-hub --lan --page out/heme.html` and open the address it shows |
+| Browser, phone | open `out/heme.html`, or start `out/heme-hub --lan --page out/heme.html` and open the address it shows. Chrome, Firefox and Safari ([what each can do](docs/BROWSERS.md)) |
 | Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static). `--updates URL` allows signed updates, which go back by themselves ([updates](docs/DESIGN.md#updates)) |
-| Windows 10 and 11 | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
+| Windows 10 and 11 (tried on 11 and Server 2025) | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
 | Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
 | iPhone, iPad, Apple Watch, Mac | needs a Mac with Xcode 26 and an Apple ID, a free one is enough ([how](docs/APPLE.md)) |
 | with a model | `./heme --model claude` if you have Claude Code, or `--model 'COMMAND'`: any program that reads the prompt on stdin and answers on stdout, such as `ollama run NAME` |
@@ -103,7 +114,7 @@ A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.
 ## Read more
 
 [Widgets](docs/WIDGETS.md) · [Circle](docs/CIRCLE.md) · [Voice](docs/VOICE.md) · [Hands](docs/HANDS.md) · [Sharing](docs/SHARING.md) · [Moving in](docs/MOVING.md) ·
-[Bringing your files](docs/BRING.md) · [A lent browser](docs/WEB.md) · [Look](docs/LOOK.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
+[Bringing your files](docs/BRING.md) · [Photos and sound](docs/MEDIA.md) · [Browsers](docs/BROWSERS.md) · [A lent browser](docs/WEB.md) · [Look](docs/LOOK.md) · [Writing](docs/WRITING.md) · [Engines](docs/ENGINES.md) · [Design](docs/DESIGN.md)
 
 `core/` is the kernel, `body/` the part for each machine, `hub/` and `hub-cloud/` pass messages, `companion/`, `bring/` and `browse/` help on a
 computer with another system, `linux/` makes a full system on Linux's drivers, `tools/` builds and tests.
@@ -117,6 +128,7 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     node tools/fuzz_test.mjs
     python3 tools/tty_test.py
     node tools/web_test.mjs
+    node tools/engines_test.mjs
     node tools/hub_test.mjs
     python3 tools/circle_test.py
     python3 tools/share_test.py
@@ -136,12 +148,12 @@ The last one puts eleven devices of every kind this computer can hold into one c
 
 ## What is tested, and what isn't
 
-- **Tested by programs:** the kernel; the Linux terminal; Chrome without a window; bare metal in QEMU on x86-64, ARM64 and RISC-V; the Linux image
+- **Tested by programs:** the kernel; the Linux terminal; Chrome, Firefox and WebKit (Safari's engine) without a window; bare metal in QEMU on x86-64, ARM64 and RISC-V; the Linux image
   in QEMU; the desktop session without a screen; Windows on x64 and ARM64
   machines of GitHub; Android in an emulator; iPhone, iPad and Apple Watch in simulators and the Mac app on a Mac, all of GitHub; a phone and a computer as two processes in one circle, from a spoken sentence to
   the deed and back; and eleven devices at once (a terminal on three processors, a phone's page, the Android app, Windows, the Linux desktop, the Linux image and
   bare metal, both on two processors), where each gets the files of all others and asks the model of one.
-- **Not tried yet:** any real phone, watch, graphics card, Wi-Fi or microphone; a PC of a person; Firefox and Safari; an installation on a real disk.
+- **Not tried yet:** any real phone, watch, graphics card, Wi-Fi, microphone, camera or loudspeaker; a PC of a person; Safari on a real iPhone ([what only one can tell](docs/BROWSERS.md#on-an-iphone)); an installation on a real disk.
 - **Not reviewed:** the protocols and Blood's cryptography. A hub can't read your circle, but it can hold messages back.
 - **Not finished:** letters of Devanagari aren't joined.
 - The ledger is sealed on the disk except on bare metal; on a Linux desktop its key lies beside it ([sealed at rest](docs/DESIGN.md#sealed-at-rest)). The images aren't signed for Secure Boot. Updates are signed, but there is no release with a key yet. Blood itself is an early pre-release.
@@ -150,3 +162,7 @@ The last one puts eleven devices of every kind this computer can hold into one c
 
 The look follows the [Blood website](https://blood-lang.org). The letters are [OpenMono](https://github.com/anomalyco/openmono) and
 [Anton](https://github.com/googlefonts/AntonFont), both under the SIL Open Font License; the texts are in `licenses/`.
+Everything else that came from somewhere is in [THIRD-PARTY.md](THIRD-PARTY.md). Heme is made by one person. Neither Blood's
+authors nor any other company named here make it, check it or stand behind it.
+
+Heme is under the [MIT License](LICENSE). A safety problem goes to [SECURITY.md](SECURITY.md), not to an open issue.

@@ -17,11 +17,11 @@ export const BORDER = {
   heme_hub: 'b', heme_join: 'b', heme_pointer: 'uuu', heme_typing: 'uu', heme_dial: 'o', heme_linked: 'u', heme_link_out: 'o',
   heme_link_in: 'b', heme_net_out: 'o', heme_net_in: 'uub', heme_open: 'o', heme_sheet: 'o', heme_parts: 'o', heme_rings: 'o', heme_rang: 'b',
   heme_hear: 'b', heme_play_out: 'o', heme_job_out: 'o', heme_job_in: 'uub', heme_unlocked: 'u', heme_guest: 'uuuub',
-  heme_guest_programs: 'b', heme_guest_out: 'o', heme_copy: 'uo', heme_machine_out: 'o', heme_machine_in: 'b',
+  heme_guest_programs: 'b', heme_guest_out: 'o', heme_copy: 'uo', heme_machine_out: 'o', heme_machine_in: 'b', heme_media_out: 'o', heme_media_in: 'b', heme_pictures: 'o',
 }
 // Exports that answer how many bytes they wrote, or would need.
 const WROTE = new Set(['heme_text', 'heme_ansi', 'heme_save', 'heme_log_out', 'heme_outbox', 'heme_dial', 'heme_link_out', 'heme_net_out',
-  'heme_open', 'heme_sheet', 'heme_parts', 'heme_rings', 'heme_play_out', 'heme_job_out', 'heme_guest_out', 'heme_copy'])
+  'heme_open', 'heme_sheet', 'heme_parts', 'heme_rings', 'heme_play_out', 'heme_job_out', 'heme_guest_out', 'heme_copy', 'heme_media_out', 'heme_pictures'])
 const GUARD = 64 // bytes on each side of a picture, which no paint may touch
 
 export const sha = b => crypto.createHash('sha256').update(b).digest('hex').slice(0, 16)
@@ -204,7 +204,7 @@ export function bloodTest(calls, name) {
       if (k === 'o' || k === 'p') { const n = `${k}${v.o ?? v.p}`; bufs.set(n, `let ${n}: Vec<${k === 'o' ? 'u8' : 'u32'}> = Vec.filled(${v.o ?? v.p}, 0)`); return `mut ${n}` }
       return String(v)
     })
-    body.push(`${c.r !== undefined || /^heme_(tick|rest|letters|paint|text|ansi|save|log_out|outbox|typing|dial|link_out|net_out|open|parts|rings|play_out|job_out|guest_out|load)$/.test(c.c) ? 'let _ = ' : ''}${c.c}(h, ${args.join(', ')})`)
+    body.push(`${c.r !== undefined || /^heme_(tick|rest|letters|paint|text|ansi|save|log_out|outbox|typing|dial|link_out|net_out|open|parts|rings|play_out|job_out|guest_out|media_out|pictures|load)$/.test(c.c) ? 'let _ = ' : ''}${c.c}(h, ${args.join(', ')})`)
   }
   return `test "${name}" {\n${[...bufs.values(), ...body].map(l => '    ' + l).join('\n')}\n}\n`
 }

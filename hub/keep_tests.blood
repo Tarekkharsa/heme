@@ -6,7 +6,7 @@ fn kt_fresh(n: u8) -> Vec<u8> { [n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 1
 fn kt_put(mut k: Keeper, n: u8, day: u64) -> Vec<u8> needs { std.sys.Fs } {
     let place: Vec<u8> = []
     for i in 0u64..32 { place.push(n ^ i.to_u8()) }
-    assert k.store(place, [n, n, n], day, 1000) == 0
+    assert k.store(0, place, [n, n, n], day, 1000) == 0
     place
 }
 
@@ -63,19 +63,52 @@ test "copies: a write that takes more than two minutes is dropped, and four at o
 }
 
 test "copies: one address gets four new places and then waits, and others still get theirs" {
-    let k = Keeper.new("/copies", 64)
-    k.looked = true
-    let place: Vec<u8> = []
-    for i in 0u64..32 { place.push(i.to_u8()) }
-    let g = Guest { home: 0xC0A80005 }
-    for i in 0u64..4 {
-        place[0] = i.to_u8()
-        assert k.begin(mut g, place, 100, place, 0, 1000) == 0
+    provide { std.sys.MemFs() } {
+        let k = Keeper.new("/copies", 64)
+        k.looked = true
+        let place: Vec<u8> = []
+        for i in 0u64..32 { place.push(i.to_u8()) }
+        let g = Guest { home: 0xC0A80005 }
+        // What is only announced costs nobody a place, however often.
+        for i in 0u64..20 {
+            place[0] = (i + 100).to_u8()
+            assert k.begin(mut g, place, 100, place, 0, 1000) == 0
+        }
+        for i in 0u64..4 {
+            place[0] = i.to_u8()
+            assert k.begin(mut g, place, 100, place, 0, 1000) == 0 && k.store(g.home, place, b"abc", 20_000, 1000) == 0
+        }
+        place[0] = 9
+        assert k.begin(mut g, place, 100, place, 0, 1000) == KEEP_OFTEN && k.store(g.home, place, b"abc", 20_000, 1000) == KEEP_OFTEN
+        let other = Guest { home: 0xC0A80006 }
+        assert k.begin(mut other, place, 100, place, 0, 1000) == 0
+        assert k.begin(mut g, place, 100, place, 0, 1000 + KEEP_HOME_EVERY) == 0
     }
-    assert k.begin(mut g, place, 100, place, 0, 1000) == KEEP_OFTEN
-    let other = Guest { home: 0xC0A80006 }
-    assert k.begin(mut other, place, 100, place, 0, 1000) == 0
-    assert k.begin(mut g, place, 100, place, 0, 1000 + KEEP_HOME_EVERY) == 0
-    // Behind a proxy everybody has this machine's address, which says nothing.
+}
+
+test "copies: behind a proxy each person counts for themselves" {
     assert keep_home(0x7F000001) == 0 && keep_home(0xC0A80005) == 0xC0A80005
+    assert keep_near(0x7F000001) && keep_near(0xAC120003) && keep_near(0xC0A80005) && keep_near(0x0A000001) && !keep_near(0x08080808) && !keep_near(0xAC200001)
+    // Only the last address was written by the proxy. The ones before are what the visitor claims.
+    assert keep_told("1.2.3.4, 203.0.113.9") == 0xCB007109 && keep_told("203.0.113.9") == 0xCB007109
+    assert keep_told("") == 0 && keep_told("me") == 0 && keep_told("1.2.3.999") == 0
+    // One household has one first half of an IPv6 address.
+    assert keep_told("2001:db8:1:2:3:4:5:6") == keep_told("2001:db8:1:2:9::1") && keep_told("2001:db8:1:2::1") != keep_told("2001:db8:1:3::1") && keep_told("2001:db8::1") != 0
+}
+
+test "copies: a clock that jumps ahead removes nothing" {
+    provide { std.sys.MemFs() } {
+        let k = Keeper.new("/copies", 8)
+        let g = Guest {}
+        let _ = k.take(mut g, b"HEME3?", kt_fresh(1), 0, 1000, 20_000)
+        let _ = kt_put(mut k, 1, 20_000)
+        k.look_back(20_000, 5000)
+        // Twenty years ahead, for a few hours, and then right again.
+        for h in 1u64..9 { k.look_back(27_300, 5000 + h * 3_600_000) }
+        k.look_back(20_001, 5000 + 30 * 3_600_000)
+        assert k.all.len() == 1
+        // Four hundred days that really went by do count.
+        for d in 2u64..404 { k.look_back(20_000 + d, 5000 + d * 86_400_000) }
+        assert k.all.len() == 0
+    }
 }

@@ -170,6 +170,29 @@ static void ring(bool now) {
   if (!title || !text) return;
   wchar_t *a = wide(title, title_len), *b = wide(text, text_len); tray_balloon(a, b); drop(a); drop(b);
 }
+/* A message from somebody (a line whose key begins with "letter-") while Heme runs and another window is in front: a note
+   at the tray, once each. What came while Heme was in front was seen there. */
+static void letters(void) {
+  static char told[32][24]; static int told_n;
+  uint32_t n = 0;
+  if (!ok(kernel_rings(&K, &n)) || !n) return;
+  /* The first line holds the words for the body; the title of messages is its tenth field. */
+  const char *s = (const char*)kernel_at(&K, K.buf), *end = s + n, *title = 0; size_t title_len = 0;
+  char now[32][24]; int now_n = 0; bool front = GetForegroundWindow() == window;
+  for (const char* line = s; line < end; ) {
+    const char* stop = line; while (stop < end && *stop != '\n') stop++;
+    const char* f[4] = {line}; size_t fl[4] = {0}; int k = 0;
+    for (const char* c = line; c < stop; c++) { if (*c == '\t') { if (++k < 4) f[k] = c + 1; else if (line == s && k == 9) title = c + 1; } else if (k < 4) fl[k]++; else if (line == s && k == 9) title_len++; }
+    if (line != s && k >= 3 && fl[0] > 7 && fl[0] < 24 && !memcmp(f[0], "letter-", 7) && now_n < 32) {
+      memcpy(now[now_n], f[0], fl[0]); now[now_n][fl[0]] = 0;
+      bool was = false; for (int i = 0; i < told_n; i++) was |= same(told[i], now[now_n]);
+      if (!was && !front) { wchar_t *a = title && title_len ? wide(title, title_len) : wide("Heme", 4), *b = wide(f[3], (size_t)(stop - f[3])); tray_balloon(a, b); drop(a); drop(b); }
+      now_n++;
+    }
+    line = stop + 1;
+  }
+  memcpy(told, now, sizeof now); told_n = now_n;
+}
 void beat(void) {
   uint64_t now = GetTickCount64();
   if (beating || !K.h || (!due && now == beat_at)) return;
@@ -206,6 +229,7 @@ void beat(void) {
   if (STILL && want & WANT_JOB) jobs_take();
   if (STILL) { sound_listen(want & WANT_LISTEN); sound_play(want & WANT_PLAY); }
   if (STILL) ring(want & RINGING);
+  if (STILL && want & WANT_RINGS) letters();
   if (STILL && want & WANT_OPEN && ok(kernel_open(&K, &len)) && len && !hands_off && IsWindowVisible(window)) {
     const char* at = (const char*)kernel_at(&K, K.buf);
     if (len > 5 && !memcmp(at, "copy:", 5)) window_copy(at + 5, len - 5); else hands_open(at, len);

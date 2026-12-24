@@ -381,7 +381,10 @@ fn Desk.ring_answer(mut d: Desk, key: u64, at: u64, done: bool) {
         let out: Vec<Want> = []
         d.stir()
         d.glass.live[i].w.rang(val, at, env, d.store.files, d.glass.plugins, mut out)
+        // What the widget keeps for this is no change the person made: "undo" passes it over.
+        d.glass.noting = PAST_RANG
         d.after_event(widget, i, move out)
+        d.glass.noting = ""
     } }
     d.ring.old = true
     d.ring_look(d.env())
@@ -405,6 +408,7 @@ pub fn Desk.ring_told(mut d: Desk, line: str) {
         return
     }
     if w.len() != 3 { return }
+    if w[1].starts_with("letter-") { return d.letters_rang(w[0], w[1]) }
     let key = std.num.parse_u64(w[1]) ?? 0
     let at = std.num.parse_u64(w[2]) ?? 0
     let known = false
@@ -435,9 +439,11 @@ pub fn Desk.ring_list(mut d: Desk) -> str {
     for k in ["title", "done", "later", "why", "no"] { out.push("\t${d.settle_word("ring.$k")}") }
     // And the one word of the body's own button, which the kernel can't draw.
     out.push("\t${d.label("full screen")}")
+    out.push(d.letters_ring_words())
     out.push("\n")
     for x in d.ring.due { out.push("${x.key}\t${x.since}\t0\t${x.what}\n") }
     for x in d.ring.coming { out.push("${x.key}\t${x.at}\t${x.local}\t${x.what}\n") }
+    out.push(d.letters_rings())
     out
 }
 
@@ -448,17 +454,41 @@ fn Desk.ring_free(d: Desk) -> str {
     if d.powers & RING_CLOSED != 0 { "${d.word("ring.free")} $none" } else { d.settle_word("ring.open") }
 }
 
-const RING_DONE: str = "done|i'm done|i am done|it's done|it is done|i did it|did it|did that|all done|finished|taken|i took it|i took them|i have taken it|i've taken it|okay done|ok done|yes done|تم|انتهيت|أخذته|أخذتها|فعلت"
-const RING_AGAIN: str = "later|in 10 minutes|in ten minutes|10 minutes|ten minutes|ten more minutes|10 more minutes|again later|remind me later|remind me again|remind me again later|remind me in 10 minutes|remind me in ten minutes|snooze|not now|لاحقا|لاحقاً|بعد 10 دقائق|بعد عشر دقائق|ليس الآن|ذكرني لاحقا"
+const RING_DONE: str = "done|i'm done|i am done|it's done|it is done|i did it|did it|did that|all done|finished|taken|i took it|i took them|i have taken it|i've taken it|okay done|ok done|yes done|ok|okay|yes|thanks|thank you|got it|i did|already done|done already|تم|انتهيت|أخذته|أخذتها|فعلت|خلاص|نعم|حاضر|طيب|شكرا|تمام|erledigt|fertig|gemacht|schon gemacht|schon erledigt|habe ich gemacht|hab ich gemacht|ich habe es gemacht|ist erledigt|genommen|ja|in ordnung|gut|danke|fait|c'est fait|deja fait|je l'ai fait|pris|c'est pris|termine|fini|oui|d'accord|merci|c'est bon|hecho|ya esta|ya lo hice|listo|lista|tomado|ya lo tome|ya me las tome|terminado|si|vale|de acuerdo|gracias"
+const RING_AGAIN: str = "later|in 10 minutes|in ten minutes|10 minutes|ten minutes|ten more minutes|10 more minutes|again later|remind me later|remind me again|remind me again later|remind me in 10 minutes|remind me in ten minutes|snooze|not now|not yet|in a minute|in a bit|wait|لاحقا|لاحقاً|بعد 10 دقائق|بعد عشر دقائق|ليس الآن|ليس بعد|بعدين|ذكرني لاحقا|spater|in 10 minuten|in zehn minuten|10 minuten|zehn minuten|nicht jetzt|noch nicht|gleich|erinnere mich spater|plus tard|dans 10 minutes|dans dix minutes|10 minutes|dix minutes|pas maintenant|pas encore|tout a l'heure|rappelle-moi plus tard|mas tarde|luego|despues|en 10 minutos|en diez minutos|10 minutos|diez minutos|ahora no|todavia no|recuerdamelo luego"
+/// How a short sentence begins that says the thing was done: "I took my tablets", "j'ai pris mes comprimés".
+const RING_DID: str = "i took |i have taken |i've taken |i already |ich habe sie |ich habe es |ich habe meine |ich hab meine |j'ai pris |je les ai |je l'ai |he tomado |ya tome |ya me tome |ya me he tomado |اخذت |لقد اخذت "
 
-/// Words that were said while a card is up. True when they answered it.
+/// "Stop" makes it quiet and answers nothing, as it does everywhere.
+const RING_QUIET: str = "stop|stop it|stop that|quiet|be quiet|silence|enough|stopp|ruhe|sei still|arrete|tais-toi|para|basta|calla|silencio|توقف|اسكت|كفى|يكفي"
+
+/// What some words say to a card: 1 done, 2 later, 3 be quiet, 0 neither. Typed or spoken, in the five languages.
+fn ring_said(words: str) -> u64 {
+    let said = std.text.join(spoken(words).low, " ")
+    if said_as(said, RING_DONE) || reading_is(RING_DONE, words) { return 1 }
+    if said_as(said, RING_AGAIN) || reading_is(RING_AGAIN, words) { return 2 }
+    if reading_is(RING_QUIET, words) { return 3 }
+    let folded = answer_said(words)
+    if folded.split(" ").len() <= 7 { for p in RING_DID.split("|") { if folded.starts_with(answer_said(p)) && folded.len() > p.trim().len() { return 1 } } }
+    0
+}
+
+/// Words that were said or typed while a card is up. True when they answered it; any other sentence is heard as
+/// usual, and the card stays.
 fn Desk.ring_hears(mut d: Desk, words: str) -> bool {
     if !d.ring_up() { return false }
-    let said = std.text.join(spoken(words).low, " ")
-    let done = said_as(said, RING_DONE)
-    if !done && !said_as(said, RING_AGAIN) { return false }
+    let what = ring_said(words)
+    if what == 0 { return false }
+    if what == 3 {
+        // What else makes a sound or moves is stopped by the same word, on its usual way.
+        let was = d.ring_calls()
+        d.stop_all()
+        d.stale = true
+        if was { d.settle_tell(d.settle_word("ring.said.quiet")) }
+        return was
+    }
     let (key, at) = (d.ring.due[0].key, d.ring.due[0].at)
-    d.ring_answer(key, at, done)
+    d.ring_answer(key, at, what == 1)
     true
 }
 
@@ -548,23 +578,36 @@ fn Desk.draw_ring_card(mut d: Desk, t: Theme) {
     }
 }
 
-/// A key while the card is up. It takes them all: what is typed doesn't go on behind it.
-fn Desk.ring_key(mut d: Desk, code: u32) {
+/// A key while the card is up. True when the card took it: Tab and the arrows choose, Enter, space and Esc answer.
+/// Letters are never the card's: a sentence goes on behind it and is heard, and so do these keys while one is typed.
+fn Desk.ring_key(mut d: Desk, code: u32) -> bool {
     d.stale = true
     let just = less(d.now, larger(d.ring.up_at, d.ring.typed_at)) < RING_TYPING
+    let glass = d.space == 0 && d.over == .None
+    if !(code is TAB | LEFT | RIGHT | UP | DOWN | ENTER | ' ' | ESC) || glass && d.glass.line != "" || d.listening() != "" {
+        d.ring.typed_at = d.now
+        return false
+    }
     match code {
         TAB | LEFT | RIGHT | UP | DOWN => { d.ring.done = !d.ring.done }
-        ENTER | ' ' | ESC => {
-            // Somebody was typing when it came up, and this belongs to that.
+        _ => {
+            // Somebody was typing when it came up, and this belongs to that: in a text it is written, here it is nothing.
             if just {
                 d.ring.typed_at = d.now
-                return
+                return glass
             }
             let (key, at) = (d.ring.due[0].key, d.ring.due[0].at)
             d.ring_answer(key, at, d.ring.done && code != ESC)
         }
-        _ => { d.ring.typed_at = d.now }
     }
+    true
+}
+
+/// Whether a press beside the card is one on the line to type on, which stays in reach while the card is up.
+fn Desk.ring_beside(d: Desk, x: u64, y: u64) -> bool {
+    if d.space != 0 || d.over != .None || d.tiny() || d.ring.pressed { return false }
+    let a = d.glass_area()
+    !inside(d.ring_plan().r, x, y) && y >= a.y + a.h
 }
 
 /// A finger or the mouse on the card. Answers whether it was for here.

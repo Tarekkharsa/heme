@@ -4,7 +4,8 @@ import fs from 'fs'
 import zlib from 'zlib'
 import path from 'path'
 const root = path.resolve(import.meta.dirname, '..')
-const bytes = fs.readFileSync(`${root}/out/heme.wasm`)
+// HEME_WASM names another kernel, to compare two.
+const bytes = fs.readFileSync(process.env.HEME_WASM ?? `${root}/out/heme.wasm`)
 const utf8 = new TextEncoder(), plain = new TextDecoder()
 
 const crcs = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0 })
@@ -78,7 +79,10 @@ export async function person(o = {}) {
     /// A picture of the screen, as a body would show it, with `cell` pixels to a column.
     shot(file, cell = 10) {
       const w = cols * cell, ht = rows * 2 * cell, px = e.blood_alloc(w * ht * 4, 16) >>> 0
-      e.heme_paint(h, px, w * ht, w, cell < 10 ? 1 : cell, 1)
+      // What changes fades from one frame to the next, so a single frame would show the middle of it.
+      const frame = () => e.heme_paint(h, px, w * ht, w, cell < 10 ? 1 : cell, 1)
+      for (let i = 0; i < 10; i++) { frame(); p.tick(3) }
+      frame()
       fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, png(new Uint8Array(e.memory.buffer, px, w * ht * 4), w, ht)); e.blood_free(px, w * ht * 4)
     },
   }

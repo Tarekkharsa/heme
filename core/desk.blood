@@ -22,7 +22,7 @@ pub struct Win {
 pub struct Named { name: str, leash: Leash }
 
 @derive(Copy, Eq)
-pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper, Machine }
+pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper, Machine, Media, Letters }
 
 /// What a yes on a card does.
 pub enum CardYes {
@@ -37,6 +37,8 @@ pub enum CardYes {
     SpareMake, SpareShow, SpareDone, SpareTake, SpareForget, SpareOut
     /// The card on paper, card_print.blood.
     SparePrint
+    /// Conversations with other people, letters_desk.blood.
+    Letters { name: str, what: str, arg: str }
 }
 
 /// A question only the person at this device can answer: with its own keys, mouse or screen,
@@ -64,6 +66,8 @@ pub struct Desk {
     card: Option<Card>
     /// The first row that is shown of a card without room for all of it.
     card_skip: u64
+    /// Until then a yes to the card doesn't count: it came from outside, perhaps under a finger that meant something else.
+    card_from: u64
     /// True while a key from another device is carried out. See `only_here`.
     remote: bool
     /// Set once the ledger is loaded. An invitation that comes earlier waits in `invited`.
@@ -102,12 +106,16 @@ pub struct Desk {
     paper: Paper
     /// The computer itself, where Heme is all it runs. See core/machine.blood.
     machine: Machine
+    /// The person's photos and sound. See core/media.blood.
+    media: Media
     /// A sheet that waits for the body to print it, print.blood.
     printer: Printer
     /// Wishes that couldn't be done yet, offered once when they can (`core/waits.blood`).
     waits: Waits
     /// A line to go on with once the place is known, things.blood.
     things: Things
+    /// Conversations with other people, letters_desk.blood.
+    letters: Letters
 }
 
 pub struct NetAsk { id: u32, url: str }
@@ -115,6 +123,8 @@ pub struct NetAnswer { id: u32, status: u32, body: str }
 
 pub const SPACES: u64 = 5
 pub const FUEL: u64 = 1_500_000
+/// How long a question that came from outside stands before a yes counts.
+const CARD_SETTLES: u64 = 700
 
 pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
     let d = Desk {
@@ -124,8 +134,8 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         wins: [], next_id: 1, space: 0, focus: 0, over: .None, query: "", query_back: 0, pick: 0
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), spare: Spare.new(), net_out: [], net_in: []
-        glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), outward: "", heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), things: Things.new()
+        glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, card_from: 0, remote: false, loaded: false, invited: ""
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), media: Media.new(), letters: Letters.new(), outward: "", heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), things: Things.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -213,6 +223,8 @@ pub fn Desk.set_seed(mut d: Desk, seed: [u8]) {
     if !d.loaded { d.link.rename(device_name(d.body, seed)) }
 }
 
+/// Takes what a body was opened with: a link in a page's address, a scanned code, an argument. Anybody can have written
+/// it, and a page or a message can open it without a person meaning to. So a device that has something to lose asks first.
 pub fn Desk.join(mut d: Desk, invitation: str) {
     if !d.loaded {
         d.invited = invitation.clone()
@@ -233,6 +245,34 @@ pub fn Desk.join(mut d: Desk, invitation: str) {
         let _ = d.spare_line(invitation)
         return
     }
+    if d.join_asks(invitation) {
+        if d.over == .Card {
+            // Nothing from outside may take the place of a question the person is reading.
+            d.say("An invitation came while a question was open. Answer it, then open the invitation again.")
+            return
+        }
+        let typing = d.glass.line != ""
+        d.ask_join(invitation)
+        // Whoever is in the middle of a sentence goes on with it, and no letter of it is an answer.
+        d.glass.past_card = typing
+        d.card_from = d.now + CARD_SETTLES
+        return
+    }
+    d.join_now(invitation)
+}
+
+/// Whether an invitation from outside needs a yes: it leads to another circle, and this device is in one or holds something
+/// that would go there. Heme's own settings and what never leaves the device don't count.
+fn Desk.join_asks(d: Desk, invitation: str) -> bool {
+    let .Some(i) = link_read_invite(invitation) else { return false }
+    if d.seed.len() == 0 || d.link.was_left(invitation) { return false }
+    if d.link.in_circle() { return !std.crypto.ct_eq(i.secret, d.link.secret) }
+    for f in d.store.files { if !f.path.starts_with("system/") && !f.path.starts_with("private/") && f.path != THEME_FILE { return true } }
+    false
+}
+
+/// The person said yes, or there is nothing to ask about.
+fn Desk.join_now(mut d: Desk, invitation: str) {
     if d.link.join(invitation) {
         d.circle_changed()
         d.settle_circle(true)
@@ -265,6 +305,7 @@ pub fn Desk.ask_join(mut d: Desk, invitation: str) {
 pub fn Desk.show_card(mut d: Desk, move c: Card) {
     d.card = .Some(move c)
     d.card_skip = 0
+    d.card_from = 0
     d.glass.past_card = false
     d.over = .Card
     d.stale = true
@@ -272,7 +313,7 @@ pub fn Desk.show_card(mut d: Desk, move c: Card) {
 
 /// The one place where a card is answered.
 fn Desk.card_answer(mut d: Desk, yes: bool) {
-    if d.only_here() { return }
+    if d.only_here() || yes && d.now < d.card_from { return }
     if yes && d.card_part().1 {
         // Not all of it was on the screen yet, so this only reads on.
         d.card_skip += larger(less(d.card_shape().0.h, 5), 1)
@@ -291,10 +332,11 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
     if !yes {
         d.share_no(c.act)
         d.spare_no(c.act)
+        d.letters_no(c.act)
         return
     }
     match c.act {
-        .Join { invitation } => d.join(invitation)
+        .Join { invitation } => d.join_now(invitation)
         .Without { out } => d.go_without(out)
         .Follow { secret, out } => d.follow_move(secret, out)
         .ShareMake { name, who } => d.share_make(name, who)
@@ -312,6 +354,7 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
         .SpareForget => d.spare_forget()
         .SpareOut => d.spare_out()
         .SparePrint => d.card_print()
+        .Letters { name, what, arg } => d.letters_yes(name, what, arg)
     }
 }
 
@@ -476,6 +519,8 @@ pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
     }
     if code == HANG_UP {
         d.call_end("Heme was hidden or locked.")
+        // Nobody looks any more, so a message that comes now isn't read, also when the body keeps the kernel running.
+        d.used_at = 0
         return
     }
     d.keyed = true
@@ -485,10 +530,7 @@ pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
         d.panel_key(code)
         return
     }
-    if d.ring_up() {
-        d.ring_key(code)
-        return
-    }
+    if d.ring_up() && d.ring_key(code) { return }
     if code == ESC && d.call_escape() { return }
     d.voice_away()
     if d.glass.steer != "" { d.steer_key(code, mods) } else { d.local_key(code, mods) }
@@ -497,7 +539,7 @@ pub fn Desk.key(mut d: Desk, code: u32, mods: u32) {
 /// A key from another device. Whatever it sets off runs with `remote` set.
 pub fn Desk.remote_key(mut d: Desk, code: u32, mods: u32) {
     d.remote = true
-    if d.ring_up() { d.ring_key(code) } else { d.local_key(code, mods) }
+    if !(d.ring_up() && d.ring_key(code)) { d.local_key(code, mods) }
     d.remote = false
 }
 
@@ -540,7 +582,7 @@ pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
         return
     }
     if d.over != .None {
-        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else if d.over == .Machine { d.machine_key(code, mods) } else { d.over_key(code) }
+        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else if d.over == .Machine { d.machine_key(code, mods) } else if d.over == .Letters { d.letters_key(code, mods) } else if d.over == .Media { d.media_view_key(code, mods) } else { d.over_key(code) }
         return
     }
     if cmd {
@@ -697,7 +739,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
             }
         }
         .Launcher => d.launcher_key(code)
-        .Card | .Settle | .Web | .Paper | .Machine => {}
+        .Card | .Settle | .Web | .Paper | .Machine | .Media | .Letters => {}
         .Ahead => d.ahead_key(code)
         .Rewind => {
             let n = d.store.count()
@@ -754,9 +796,12 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
     }
     d.paper_choices(q, mut out)
     d.web_choices(q, mut out)
+    // The looks have names of their own ("marrow", "plasma", "vein"), which say nothing to somebody who asked to see
+    // everything they have. They are found by asking for them: "look", "colours", or one of the names.
     for i in 0..THEMES {
+        if q == "" { break }
         let n = "theme ${theme_name(i)}"
-        if fuzzy(q, n) || easy_finds(q, theme_name(i), "look colours colors ${lower(d.label("look"))}") { out.push(Choice { name: if easy { theme_name(i) } else { "${d.label("colours")}: ${theme_name(i)}" }, hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
+        if fuzzy(q, n) || easy_finds(q, theme_name(i), "look colours colors ${lower(d.label("look"))}") { out.push(Choice { name: "${d.label("colours")}: ${theme_name(i)}", hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
     }
     if easy { d.inside_choices(q, mut out) }
     for (n, h, r) in [("close this", if easy { "Alt W" } else { "" }, "close"), (if easy { "turn it off" } else { "power off" }, "", "off")] { if fuzzy(q, n) || fuzzy(q, lower(d.label(n))) || easy && r == "off" && fuzzy(q, "power off") { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
@@ -1181,9 +1226,11 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.settle_tick()
     d.web_tick()
     d.paper_tick()
+    d.letters_tick()
     d.waits_tick()
     d.things_tick()
     d.machine_tick()
+    d.media_tick()
     let out: u32 = 0
     let second = d.shows_seconds() && time / 1000 != turned / 1000
     d.next_tick()
@@ -1216,7 +1263,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     if d.link.dial() != d.dialed { out = out | WANT_DIAL }
     if d.link.has_out() || d.shares.has_out() || d.spare.wire.has_out() { out = out | WANT_LINK }
     if d.net_out.len() > 0 { out = out | WANT_NET }
-    out | d.far_wants() | d.guests_wants() | d.ring_wants() | (if d.outward != "" { WANT_OPEN } else { 0 }) | d.machine_wants()
+    out | d.far_wants() | d.guests_wants() | d.ring_wants() | (if d.outward != "" { WANT_OPEN } else { 0 }) | d.machine_wants() | d.media_wants()
 }
 
 /// The menu that a long press brings, at once, for the widget at this cell. A body says so when the other
@@ -1249,7 +1296,7 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
         d.let_go()
         return
     }
-    let rings = d.ring_up()
+    let rings = d.ring_up() && !d.ring_beside(x, y)
     if rings && !d.far.holding && d.ring_point(kind, x, y) || d.far_point(kind, x, y) || rings {
         d.glass.press = .None
         return
@@ -1264,9 +1311,14 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
         if d.over == .Web { d.web_point(kind, x, y) } else { d.paper_point(kind, x, y) }
         return
     }
-    if d.over == .Machine {
+    if d.over == .Letters {
         d.glass.press = .None
-        d.machine_point(kind, x, y)
+        d.letters_point(kind, x, y)
+        return
+    }
+    if d.over == .Machine || d.over == .Media {
+        d.glass.press = .None
+        if d.over == .Media { d.media_point(kind, x, y) } else { d.machine_point(kind, x, y) }
         return
     }
     if kind == 0 {
@@ -1322,7 +1374,7 @@ pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
     let at = if d.round { d.face_box() } else { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
     let x = less(ax, at.x)
     let y = less(ay, at.y)
-    if d.asks_person() || d.ring_up() || y == 0 { return false }
+    if d.asks_person() || d.ring_up() && !d.ring_beside(x, y) || y == 0 { return false }
     if d.over == .Launcher {
         // Where it fills the screen, a finger on the list wants to open something.
         if d.tiny() { return y == launcher_rect(d.grid).y }
@@ -1331,6 +1383,8 @@ pub fn Desk.takes_text(d: Desk, ax: u64, ay: u64) -> bool {
     }
     if d.over == .Paper { return d.paper_takes(x, y) }
     if d.over == .Machine { return d.machine_takes(x, y) }
+    if d.over == .Letters { return d.letters_takes(x, y) }
+    if d.over == .Media { return d.media_takes(x, y) }
     if d.over != .None || y + 1 == d.grid.h && !d.narrow() { return false }
     if d.space != 0 { return d.text_window_at(x, y) }
     // The buttons to talk and to call are beside the prompt.
@@ -1375,16 +1429,7 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
         return
     }
     if d.over == .Card {
-        if d.card is .Some(c) {
-            let (r, row) = d.card_shape()
-            let (yes, no) = c.words()
-            let at = r.x + 3 + columns(yes) + 3
-            // A finger may also hit the row beside the words. Anywhere else nothing happens.
-            if !d.glass.past_card && y + 1 >= row && y <= row + 1 && x >= r.x && x < r.x + r.w {
-                if x + 1 < at { d.card_answer(true) } else if x < at + columns(no) + 2 { d.card_answer(false) }
-            }
-        }
-        else { d.over = .None }
+        if d.card is .Some(_) { d.card_tapped(x, y) } else { d.over = .None }
         return
     }
     if d.over == .Circle { for (word, r) in d.circle_keys() { if inside(r, x, y) && word != "close" {
@@ -1406,6 +1451,7 @@ pub fn Desk.touch(mut d: Desk, x: u64, y: u64) {
         return
     }
     if y == 0 {
+        if d.media_small_tap(x) { return }
         if x < 8 || d.tiny() || d.paged() && d.chips().len() == 0 { d.launch() }
         else if x < 8 + SPACES * d.space_wide() && d.shows_spaces() && d.narrow() { d.go((x - 8) / d.space_wide()) }
         else {

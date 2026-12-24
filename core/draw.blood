@@ -57,6 +57,8 @@ pub fn Desk.draw(mut d: Desk) {
         .Web => d.draw_web(t)
         .Paper => d.draw_paper(t)
         .Machine => d.draw_machine(t)
+        .Letters => d.draw_letters(t)
+        .Media => d.draw_media(t)
     }
     // The words to press stand in the last row, whatever is open above them.
     d.draw_foot(t)
@@ -77,6 +79,9 @@ pub fn Desk.draw(mut d: Desk) {
         let _ = d.grid.text(r.x + 2, r.y + 1, d.toast, t.fg, t.panel, less(room, 4))
     }
     d.draw_call_bar(t)
+    // Last of all, so that it holds for everything above: see core/legible.blood.
+    d.grid.make_legible(t)
+    d.note_things()
 }
 
 /// Copies `from_` to column `x`, starting `skip` rows down in it, into the rows of `clip`.
@@ -110,12 +115,15 @@ fn Desk.draw_glass(mut d: Desk, t: Theme) {
     let focus = d.glass.focus.clone()
     // The one in focus is drawn last, so it is on top where two overlap.
     for pass in 0u64..2 {
-        for s in places { if (s.name == focus) == (pass == 1) && !(s.name == held && !d.narrow()) && s.name != carried { d.draw_widget(s.name, s.r, s.name == focus && d.over == .None, t) } }
+        for i in 0..places.len() {
+            let s = places[i]
+            if (s.name == focus) == (pass == 1) && !(s.name == held && !d.narrow()) && s.name != carried { d.draw_widget(s.name, s.r, s.name == focus && d.over == .None, lies_on(places, i, focus), t) }
+        }
     }
     if ghost is .Some(r) { if d.on_glass(held) && !d.narrow() {
         let land = settle(d.others_of(held), line_up(r, d.others_of(held), a.w, a.h), a.w, a.h)
         d.grid.frame(Rect { y: land.y + a.y, ..land }, "", t.line, t.line, t.bg)
-        d.draw_widget(held, r, true, t)
+        d.draw_widget(held, r, true, false, t)
     } }
     if carried != "" { d.draw_carried(carried, t) }
     let heading = true
@@ -164,8 +172,16 @@ fn Desk.turns(d: Desk) -> bool {
     d.now / TURN_EVERY < d.turns_until() && !d.settle.comfort.calm && !d.saves() && d.space == 0 && d.over == .None && !d.far.call.on && d.ideas().len() > 0 && !d.tiny()
 }
 
-/// One widget in its frame. `r` is in glass cells, so it may be partly scrolled away.
-fn Desk.draw_widget(mut d: Desk, name: str, r: Rect, on: bool, t: Theme) {
+/// Whether a thing on a full page lies on one that was drawn before it. Then it keeps its box, or the two would
+/// run into each other on the bare ground and neither could be read.
+fn lies_on(places: Vec<Spot>, i: u64, focus: str) -> bool {
+    for k in 0..i { if places[k].name != focus && too_near(places[i].r, places[k].r, 0, 0) { return true } }
+    false
+}
+
+/// One widget in its frame. `r` is in glass cells, so it may be partly scrolled away. `lies` is for one that
+/// stands on another.
+fn Desk.draw_widget(mut d: Desk, name: str, r: Rect, on: bool, lies: bool, t: Theme) {
     let a = d.glass_area()
     let top = r.y
     if top + r.h <= d.glass.scroll || top >= d.glass.scroll + a.h { return }
@@ -202,7 +218,7 @@ fn Desk.draw_widget(mut d: Desk, name: str, r: Rect, on: bool, t: Theme) {
         fault = d.glass.live[i].w.fault.clone()
     }
     // What nobody uses just now stands open on the ground, without a box.
-    if !on { g.open_art(t) }
+    if !on && !lies { g.open_art(t) }
     // On the frame, so that a widget can't draw over the fact that it failed.
     // The corner that makes it larger, where a hand looks for it.
     if on && !d.narrow() && r.w > 8 { g.put(r.w - 2, r.h - 1, 0x25E2, t.hot, t.panel) }
@@ -428,7 +444,7 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
         d.draw_thumb(t)
         return
     }
-    let on = d.over == .None && (d.glass.focus == "" || d.glass.line != "" || d.only_shown())
+    let on = d.prompt_hears()
     let rows: Vec<Line> = []
     let room = less(w, 6 + d.talk_room())
     let x = 2 + d.talk_left()
@@ -474,9 +490,8 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
         let ask = d.prompt_words(room)
         let or = d.word_with("prompt.or", "name", about)
         let hint = if about == "" || columns(ask) + columns(or) + 1 > room { ask.clone() } else { "$ask $or" }
-        let _ = d.grid.text(x + m, p.y, hint, t.dim, t.bg, room)
-        // The cursor stands on the first letter of it.
-        if on { for c in hint.chars() { d.grid.put(x + m, p.y, c, t.bg, t.hot); break } }
+        let n = d.grid.text(x + m, p.y, hint, t.dim, t.bg, room)
+        if on { d.hint_cursor(x + m, p.y, n, hint, t) }
     } else {
         d.grid.prompt(p.x, p.y, p.w, "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.bg, true)
         // How the line goes on. What Enter takes as well is brighter than what is only there for Tab.
@@ -578,6 +593,7 @@ fn Desk.draw_bar(mut d: Desk, t: Theme) {
         let (state, c, _) = d.bar_state()
         let _ = d.grid.text(r.x, 0, state, tone(t, c), t.bg, r.w)
     }
+    d.media_small_draw(t)
 }
 
 fn wrapped(rows: Vec<Line>, w: u64) -> Vec<Line> {
@@ -604,8 +620,8 @@ pub fn Desk.card_shape(d: Desk) -> (Rect, u64) {
     let .Some(c) = d.card else { return (Rect { x: 0, y: 0, w: 0, h: 0 }, 0) }
     let lay = d.card_lay()
     let rows = wrapped(c.rows, lay.wide).len()
-    let r = middle(d.grid, lay.across, if lay.beside { larger(rows, lay.tall) + 6 } else { rows + 6 + lay.under() })
-    (r, r.y + less(r.h, 2))
+    let r = middle(d.grid, lay.across, (if lay.beside { larger(rows, lay.tall) + 6 } else { rows + 6 + lay.under() }) + d.card_tall() - 1)
+    (r, r.y + less(r.h, 1 + d.card_tall()))
 }
 
 /// The rows of the open card that are seen now, and whether more follow.
@@ -614,7 +630,7 @@ pub fn Desk.card_part(d: Desk) -> (Vec<Line>, bool) {
     let r = d.card_shape().0
     let lay = d.card_lay()
     let all = wrapped(c.rows, lay.wide)
-    let room = less(r.h, 4 + lay.under())
+    let room = less(r.h, 3 + d.card_tall() + lay.under())
     let from_ = smaller(d.card_skip, less(all.len(), room))
     let more = from_ + room < all.len()
     let out: Vec<Line> = []
@@ -632,16 +648,10 @@ fn Desk.draw_card(mut d: Desk, t: Theme) {
     if lay.side > 0 { if qr(c.pic) is .Some(q) { draw_qr(mut d.grid, q, if lay.beside { r.x + less(r.w, lay.side + 3) } else { r.x + less(r.w, lay.side) / 2 }, if lay.beside { r.y + 2 } else { under + 1 }) } }
     // A sentence typed over the card stands where its answers were: a tap there means none of them now.
     if d.glass.past_card {
-        d.grid.prompt(r.x + 3, row, less(r.w, 6), "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.panel, true)
+        d.grid.prompt(r.x + 3, row + d.card_tall() / 2, less(r.w, 6), "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.panel, true)
         return
     }
-    let (yes, no) = c.words()
-    if !d.narrow() {
-        d.grid.add_art(art(.Key, Rect { x: r.x + 3, y: row, w: columns(yes), h: 1 }, t.hot, mix(t.hot, t.panel, 4)))
-        d.grid.add_art(art(.Key, Rect { x: r.x + 6 + columns(yes), y: row, w: columns(no), h: 1 }, t.line, t.panel))
-    }
-    let n = d.grid.text(r.x + 3, row, yes, t.good, t.panel, less(r.w, 6))
-    let _ = d.grid.text(r.x + 6 + n, row, no, t.bad, t.panel, less(r.w, 9 + n))
+    d.draw_card_keys(c, t)
 }
 
 /// The devices of the circle, and the way in for another one.

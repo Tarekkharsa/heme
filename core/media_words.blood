@@ -1,0 +1,922 @@
+/// What people say and press about photos and sound, the photo shown in full, and what the circle does with
+/// them: a song plays on the device that holds it, and the whole of something comes here when it is asked for.
+namespace heme
+
+/// How long "this is Lina" still means the photo that was just added or looked at.
+const MEDIA_RECENT: u64 = 180_000
+
+/// Says that this body can't, and where it can.
+fn Desk.media_cannot(mut d: Desk) { d.glass.answer = [Line { text: d.word("media.none"), tone: 6 }] }
+
+fn Desk.media_tell(mut d: Desk, text: str) { d.glass.answer = [Line { text: text.clone(), tone: 0 }] }
+
+/// Opens the chooser of the system, or its camera. Only for the person at this device: it shows their files.
+pub fn Desk.media_choose(mut d: Desk, what: str) {
+    if !d.media_can() || what == "camera" && d.powers & MEDIA_CAMERA == 0 {
+        d.media_cannot()
+        return
+    }
+    if d.only_here() { return }
+    d.media.asked = if what == "sound" { "sound" } else { "photo" }
+    d.media.asked_at = d.now
+    d.media_do(if what == "camera" { "camera" } else { "choose $what" })
+}
+
+/// A thing from the catalogue, shown before it is kept like anything made.
+fn Desk.media_make(mut d: Desk, kind: str, line: str) {
+    // One that stands on the glass already is led to, not made a second time.
+    if d.has_widget(kind) && d.on_glass(kind) {
+        d.focus_on(kind)
+        d.media_tell(d.word(if kind == "player" { "media.player.here" } else { "media.frame.here" }))
+        return
+    }
+    let said = d.word(if kind == "player" { "media.player.made" } else { "media.frame.made" })
+    let fault = d.propose(Made { path: "widgets/$kind", source: made_in_source(d, catalogue_source(kind)), say: move said }, "", line)
+    if fault != "" { d.glass.answer = [Line { text: d.word_with("made.failed", "why", fault), tone: 4 }] }
+}
+
+/// The photo that "this one" means: the one that is open, or the one added or looked at a moment ago.
+fn Desk.media_current(d: Desk) -> str {
+    if d.over == .Media && d.media.view != "" { return d.media.view.clone() }
+    if d.media.last != "" && d.now < d.media.last_at + MEDIA_RECENT && media_photo_at(d.store.files, d.media.last) is .Some(_) { return d.media.last.clone() }
+    ""
+}
+
+/// Whether every word of `what` begins a word of `text`. Both without marks, and small words don't count.
+fn media_fits(what: str, text: str) -> bool {
+    let want = thing_key(said_words(what), said_row("small"), "")
+    if want.len() == 0 { return false }
+    let have = said_words(text)
+    for w in want {
+        let hit = false
+        for h in have { if h.starts_with(w) { hit = true } }
+        if !hit { return false }
+    }
+    true
+}
+
+/// The photos whose name says `what`.
+pub fn Desk.media_found(d: Desk, what: str) -> Vec<Photo> { [p.clone() for p in media_photos(d.store.files) if p.name != "" && media_fits(what, p.name)] }
+
+/// Stations the person kept: a plugin `station-…` that gives an address and may reach it. As songs, to stand in a list.
+pub fn Desk.media_stations(d: Desk) -> Vec<Song> {
+    let out: Vec<Song> = []
+    for p in d.glass.plugins {
+        if !p.name.starts_with("station-") || out.len() >= 50 { continue }
+        let .Some(f) = file_at(d.store.files, "plugins/${p.name}") else { continue }
+        let url = media_station_address(f.text)
+        // The right to reach that host is the plugin's, given by hand when it was kept.
+        if url == "" || !may_get(p, d.glass.plugins, url) { continue }
+        out.push(Song { id: move url, hash: "", size: 0, kind: "station", long: 0, title: media_clean(p.about, 60), artist: "", album: "", on: d.media_me() })
+    }
+    out
+}
+
+/// The address in a station's source: `give address(x) = "https://…"`.
+fn media_station_address(src: str) -> str {
+    for l in src.split("\n") {
+        if !l.starts_with("give address(x) = \"") || !l.ends_with("\"") || l.len() < 22 { continue }
+        let url = l[19..l.len() - 1].clone()
+        if media_station_ok(url) { return url }
+    }
+    ""
+}
+
+/// An address a station may have: https, and nothing in it that a source would read as more than letters.
+fn media_station_ok(url: str) -> bool {
+    if !url.starts_with("https://") || url.len() < 12 || url.len() > 400 || !clean_url(url) { return false }
+    for c in url.chars() { if c == '"' || c == '\\' || c == '{' || c == '}' || c == '$' || c == '|' || c > 126 { return false } }
+    web_site(url) != ""
+}
+
+/// Songs and stations that `what` names: a station by its name first, then songs by title, artist or album.
+fn Desk.media_named(d: Desk, what: str) -> Vec<Song> {
+    let out: Vec<Song> = [s.clone() for s in d.media_stations() if media_fits(what, s.title)]
+    if out.len() > 0 { return out }
+    [s.clone() for s in media_songs(d.store.files, d.media_me()) if media_fits(what, "${s.title} ${s.artist} ${s.album}")]
+}
+
+/// A device of the circle that is here now, can play, and holds this song.
+fn Desk.media_holder(d: Desk, id: str) -> Option<Peer> {
+    for f in d.store.files {
+        if !f.path.starts_with("media/sounds.") { continue }
+        let on = f.path[13..f.path.len()].clone()
+        if !media_songs_of(f).any({ s => s.id == id }) { continue }
+        for p in d.link.peers() { if p.id == on && p.here && p.powers & MEDIA_POWER != 0 { return .Some(p.clone()) } }
+    }
+    .None
+}
+
+/// Plays these from the `n`th on: here what is here, otherwise on the device that holds it. With `exact`
+/// it is this one song that was meant, and nothing else will do in its place.
+pub fn Desk.media_start(mut d: Desk, list: Vec<Song>, n: u64, exact: bool) -> bool {
+    if list.len() == 0 { return false }
+    let at = smaller(n, list.len() - 1)
+    let here: Vec<Tune> = []
+    let first: u64 = 0
+    let hit = false
+    for i in 0..list.len() {
+        let s = list[i]
+        if !d.media_can() || !(s.kind == "station" || d.media_here(s.id)) { continue }
+        if i == at {
+            first = here.len()
+            hit = true
+        }
+        here.push(Tune { item: s.id.clone(), title: s.shown(), artist: s.artist.clone(), long: s.long })
+    }
+    if here.len() > 0 && (hit || !exact) {
+        let name = here[first].title.clone()
+        d.media.there = ""
+        d.media_play(move here, first)
+        d.media_tell(d.word_with("media.plays", "name", clipped(name, 60)))
+        return true
+    }
+    // Not here: the device that holds it plays it, and this one is its buttons.
+    let ids = ""
+    let peer: Option<Peer> = .None
+    for k in 0..list.len() {
+        let s = list[(at + k) % list.len()]
+        if s.kind == "station" || ids.len() > 2000 { continue }
+        if peer is .None { peer = d.media_holder(s.id) }
+        if peer is .Some(_) { ids.push(" ${s.id}") }
+    }
+    if peer is .Some(p) {
+        d.media_there_do(p.id, "play$ids")
+        d.media_tell(d.word_with("media.there", "name", p.name))
+        return true
+    }
+    let s = list[at]
+    d.media_tell(d.word_with("media.away", "name", clipped(s.shown(), 40)))
+    if d.media_can() { d.offer([NextUp { say: d.word("media.add.music"), line: "add music", does: .Line }], "") }
+    true
+}
+
+/// "Play my music": everything, the songs that are here first.
+fn Desk.media_play_all(mut d: Desk) -> bool {
+    let all = media_songs(d.store.files, d.media_me())
+    if all.len() == 0 {
+        let st = d.media_stations()
+        if st.len() > 0 { return d.media_start(st, 0, false) }
+        // "I can't play music yet" is no longer true of Heme: only of this device.
+        if !d.media_can() {
+            // With the nearest that can, as before: a game, something calm.
+            d.cannot_near("play music")
+            d.media_cannot()
+            return true
+        }
+        d.media_tell(d.word("media.songs.none"))
+        d.offer([NextUp { say: d.word("media.add.music"), line: "add music", does: .Line }], "")
+        return true
+    }
+    d.media_start(all, 0, false)
+}
+
+/// Whether something plays that this device steers: here, or on another device of the circle.
+fn Desk.media_on(d: Desk) -> bool { d.media.state != 0 || d.media.there != "" }
+
+/// One of the player's deeds, here or on the device that plays.
+fn Desk.media_deed(mut d: Desk, what: str) {
+    if d.media.state == 0 && d.media.there != "" {
+        let peer = d.media.there.clone()
+        d.media_there_do(peer, what)
+        return
+    }
+    match what {
+        "pause" => d.media_pause()
+        "resume" => d.media_resume()
+        "toggle" => { if d.media.state == 1 { d.media_pause() } else { d.media_resume() } }
+        "next" => d.media_step(false)
+        "back" => d.media_step(true)
+        "stop" => d.media_stop()
+        "louder" => d.media_loud(true)
+        "quieter" => d.media_loud(false)
+        _ => {}
+    }
+}
+
+/// A number written in digits, as "20" or "٢٠" after the marks are off.
+fn media_minutes(s: str) -> Option<u64> {
+    let t = tongue_fold(s).trim().clone()
+    if t.len() == 0 || t.len() > 4 { return .None }
+    for i in 0..t.len() { if t.byte(i) < '0' || t.byte(i) > '9' { return .None } }
+    let n = std.num.parse_u64(t) ?? 0
+    if n == 0 { .None } else { .Some(n) }
+}
+
+/// What a widget asks for when the person presses it: `media "pause"`. Short words, not sentences, so that
+/// they mean the same in every language.
+pub fn Desk.media_wish(mut d: Desk, text: str) {
+    let w = text.trim().split(" ")
+    if w.len() == 0 { return }
+    let arg = if w.len() > 1 { w[1].clone() } else { "" }
+    match w[0] {
+        "play" => {
+            if arg == "" {
+                if d.media.state == 2 { d.media_resume() } else if d.media_on() { d.media_deed("resume") } else { let _ = d.media_play_all() }
+                return
+            }
+            let all = media_songs(d.store.files, d.media_me())
+            for s in d.media_stations() { all.push(s.clone()) }
+            for i in 0..all.len() { if all[i].id == arg || arg == "station" && all[i].kind == "station" && w.len() > 2 && all[i].title == std.text.join([w[k].clone() for k in 2..w.len()], " ") { let _ = d.media_start(all, i, true); return } }
+        }
+        "pause" | "toggle" | "next" | "back" | "stop" | "louder" | "quieter" | "resume" => d.media_deed(w[0])
+        "sleep" => d.media_sleep(std.num.parse_u64(arg) ?? 0)
+        "look" => d.media_look(arg, [])
+        "add" => d.media_choose(if arg == "music" { "sound" } else { "photo" })
+        "take" => d.media_choose("camera")
+        "bring" => d.media_bring(arg)
+        _ => {}
+    }
+}
+
+/// Hears a sentence about photos or sound. False when it is somebody else's: "play chess" is a game, and
+/// "a picture of a cat" something to draw.
+pub fn Desk.media_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 500 || line.contains("\n") { return false }
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 24 { return false }
+    let can = d.media_can()
+    if d.media.costly != "" {
+        let id = std.mem.replace(mut d.media.costly, "")
+        if said_is(w, "media.bring") {
+            d.media_haul(id, true)
+            return true
+        }
+    }
+    if said_is(w, "media.take") {
+        // A body that can't take one into Heme may still open the camera of the device: that is outside.blood's.
+        if d.powers & MEDIA_CAMERA == 0 {
+            if !can || d.powers & OUT_CAMERA != 0 { return false }
+            d.media_tell(d.word("media.camera.none"))
+            d.offer([NextUp { say: d.word("media.add.picture"), line: "add a picture", does: .Line }], "")
+            return true
+        }
+        d.media_choose("camera")
+        return true
+    }
+    if said_is(w, "media.add.photo") || said_is(w, "media.add.sound") {
+        d.media_choose(if said_is(w, "media.add.sound") { "sound" } else { "photo" })
+        return true
+    }
+    if said_is(w, "media.frame") || said_is(w, "media.player") {
+        d.media_make(if said_is(w, "media.frame") { "picture-frame" } else { "player" }, line)
+        return true
+    }
+    if said_is(w, "media.photos") {
+        let all = media_photos(d.store.files)
+        if all.len() == 0 {
+            // None in Heme: the app of the device has them, where there is one.
+            if d.powers & OUT_CAMERA != 0 || !can { return false }
+            d.media_tell(d.word("media.photos.none"))
+            d.media_offer_add()
+            return true
+        }
+        d.media_look(all[0].id, [])
+        return true
+    }
+    if said_is(w, "media.room") {
+        d.media_room()
+        return true
+    }
+    if said_is(w, "media.delete") || said_is(w, "media.page") {
+        let id = d.media_current()
+        if id == "" {
+            if media_photos(d.store.files).len() == 0 { return false }
+            d.media_tell(d.word("media.photo.which"))
+            return true
+        }
+        if said_is(w, "media.page") { d.media_to_page(id) } else { d.media_delete_said(id) }
+        return true
+    }
+    for got in said_fits(w, "media.name") {
+        let id = d.media_current()
+        if id == "" { break }
+        d.media_name(id, said_written(line, got[0], true))
+        return true
+    }
+    for got in said_fits(w, "media.delete.of") {
+        let found = d.media_found(got[0])
+        if found.len() == 1 {
+            d.media_delete_said(found[0].id)
+            return true
+        }
+        if found.len() > 1 {
+            // Never a guess about what goes: they are shown, and the person deletes the one they mean.
+            let among: Vec<str> = [p.id.clone() for p in found]
+            d.media_look(found[0].id.clone(), among)
+            d.say(d.word_with("media.photo.several", "n", "${found.len()}"))
+            return true
+        }
+        let songs = [s.clone() for s in media_songs(d.store.files, d.media_me()) if media_fits(got[0], s.title)]
+        if songs.len() == 1 {
+            if d.media_delete_song(songs[0].id) {
+                d.media_tell(d.word_with("media.song.deleted", "name", clipped(songs[0].shown(), 40)))
+                d.offer([NextUp { say: d.label("undo"), line: "undo", does: .Line }], "")
+            }
+            return true
+        }
+    }
+    for got in said_fits(w, "media.find") {
+        let found = d.media_found(got[0])
+        if found.len() == 0 { continue }
+        let among: Vec<str> = if found.len() > 1 { [p.id.clone() for p in found] } else { [] }
+        d.media_look(found[0].id.clone(), among)
+        return true
+    }
+    if line.contains("https://") && (said_fits(w, "media.station").len() > 0 || said_fits(w, "media.play.what").len() > 0) { return d.media_station(line) }
+    if said_fits(w, "media.station").len() > 0 {
+        d.media_tell(d.word("media.station.how"))
+        return true
+    }
+    if d.media_on() {
+        for (key, deed) in [("media.pause", "pause"), ("media.resume", "resume"), ("media.next", "next"), ("media.back", "back"), ("media.louder", "louder"), ("media.quieter", "quieter")] {
+            if !said_is(w, key) { continue }
+            d.media_deed(deed)
+            return true
+        }
+        for got in said_fits(w, "media.sleep") {
+            let .Some(n) = media_minutes(got[0]) else { continue }
+            if d.media.state == 0 { d.media_deed("sleep $n") } else { d.media_sleep(n) }
+            d.media_tell(d.word_with("media.sleep.set", "n", "${smaller(n, 24 * 60)}"))
+            return true
+        }
+        if said_is(w, "media.sleep.off") {
+            if d.media.state == 0 { d.media_deed("sleep 0") } else { d.media_sleep(0) }
+            d.media_tell(d.word("media.sleep.off"))
+            return true
+        }
+    }
+    if said_is(w, "music") || said_is(w, "media.play") { return d.media_play_all() }
+    for got in said_fits(w, "media.play.what") {
+        let named = d.media_named(got[0])
+        if named.len() == 0 { continue }
+        return d.media_start(named, 0, false)
+    }
+    false
+}
+
+fn Desk.media_offer_add(mut d: Desk) {
+    let out: Vec<NextUp> = [NextUp { say: d.word("media.add.picture"), line: "add a picture", does: .Line }]
+    if d.powers & MEDIA_CAMERA != 0 { out.push(NextUp { say: d.word("media.take.photo"), line: "take a photo", does: .Line }) }
+    d.offer(move out, "")
+}
+
+/// A photo came. With nothing else open it is shown, and Heme asks who or what it is.
+fn Desk.media_added_photo(mut d: Desk, id: str) {
+    d.media.asked = ""
+    if std.mem.replace(mut d.media.then, "") == "page" && d.over == .Paper {
+        d.media_to_page(id)
+        return
+    }
+    if d.over == .None || d.over == .Media { d.media_look(id, []) }
+    d.media_tell(d.word("media.photo.added"))
+}
+
+/// Songs came: the chooser may give many, so the answer counts them.
+fn Desk.media_added_sound(mut d: Desk, s: Song) {
+    d.media_tell(d.word_with("media.song.added", "name", clipped(s.shown(), 60)))
+    let out: Vec<NextUp> = [NextUp { say: d.word("media.play.it"), line: "play my music", does: .Line }]
+    if d.live_at("player") is .None { out.push(NextUp { say: d.label("Player"), line: "a music player", does: .Line }) }
+    d.offer(move out, "")
+}
+
+/// Gives a photo its name, as the person said it.
+pub fn Desk.media_name(mut d: Desk, id: str, name: str) {
+    let .Some(p) = media_photo_at(d.store.files, id) else { return }
+    let clean = media_clean(name, MEDIA_NAME)
+    if clean == p.name { return }
+    let q = p.clone()
+    q.name = clean.clone()
+    let path = media_photo_path(id)
+    d.store.record(d.time(), "you", .Write, path, .Some(File { path: path.clone(), text: media_photo_text(q), foreign: false }), "name a photo")
+    d.media.last = id.clone()
+    d.media.last_at = d.now
+    if d.over == .Media { d.media.name = clean.clone() }
+    d.media_tell(d.word_with("media.photo.named", "name", clean))
+    d.media_stir()
+}
+
+fn Desk.media_delete_said(mut d: Desk, id: str) {
+    let next = d.media_beside(id)
+    if !d.media_delete_photo(id) { return }
+    d.media.last = ""
+    if d.over == .Media { if next == "" { d.over = .None } else { d.media_open(next) } }
+    d.media_tell(d.word("media.photo.deleted"))
+    d.offer([NextUp { say: d.label("undo"), line: "undo", does: .Line }], "")
+    d.media_stir()
+}
+
+/// How much is kept here, said in megabytes: nobody counts in bytes.
+fn Desk.media_room(mut d: Desk) {
+    let photos: u64 = 0
+    let songs: u64 = 0
+    let bytes: u64 = 0
+    for (id, size) in d.media.have {
+        if file_at(d.store.files, media_photo_path(id)) is .Some(_) { photos += 1 } else if d.media_listed(id) { songs += 1 } else { continue }
+        bytes += size
+    }
+    let mb = (bytes + 524_288) / 1_048_576
+    let size = if bytes == 0 { "0 MB" } else if mb == 0 { "1 MB" } else if mb >= 1024 { "${mb / 1024}.${mb % 1024 * 10 / 1024} GB" } else { "$mb MB" }
+    let lines: Vec<Line> = []
+    if d.media_can() { lines.push(Line { text: d.word_with("media.room", "photos", "$photos").replace("{songs}", "$songs").replace("{size}", size), tone: 0 }) }
+    else { lines.push(Line { text: d.word("media.none"), tone: 0 }) }
+    lines.push(Line { text: d.word("media.room.card"), tone: 1 })
+    d.glass.answer = move lines
+}
+
+/// "Add the station NAME https://…": a plugin that may reach that one host, shown as a draft. To keep it is
+/// the yes, by hand, as for every plugin that reaches the net.
+fn Desk.media_station(mut d: Desk, line: str) -> bool {
+    let at = line.find("https://") ?? 0
+    let end = line.find_from(" ", at) ?? line.len()
+    let url = line[at..end].clone()
+    if !media_station_ok(url) {
+        d.media_tell(d.word("media.station.how"))
+        return true
+    }
+    let host = web_site(url)
+    let rest = "${line[0..at]} ${line[end..line.len()]}".trim().clone()
+    let name = ""
+    for got in said_fits(said_heard(rest), "media.station") { if name == "" { name = media_clean(said_written(rest, got[0], true), 40) } }
+    if name == "" { name = host.clone() }
+    let slug = ""
+    for c in tongue_fold(name).chars() { if slug.len() < 20 { if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' { slug.push(char_text(c)) } else if !slug.ends_with("-") && slug != "" { slug.push("-") } } }
+    while slug.ends_with("-") { slug = slug[0..slug.len() - 1].clone() }
+    if slug == "" { slug = "radio" }
+    // A name is written into a source, so it holds letters only.
+    let about = ""
+    for c in name.chars() { if c != '"' && c != '\\' && c != '{' && c != '}' && c != '$' { about.push(char_text(c)) } }
+    let src = "plugin station-$slug\nabout $about\nneeds net $host\ngive address(x) = \"$url\"\n  about where this station plays from\n"
+    let fault = d.propose(Made { path: "plugins/station-$slug", source: move src, say: d.word_with("media.station.say", "host", host) }, "", line)
+    if fault != "" { d.glass.answer = [Line { text: d.word_with("made.failed", "why", fault), tone: 4 }] }
+    true
+}
+
+/// Puts a photo on the page: on the one it was opened from, or on a new one. It stands there as a line of
+/// its own, `[photo ID]`, and the page shows the picture under it.
+pub fn Desk.media_to_page(mut d: Desk, id: str) {
+    let .Some(p) = media_photo_at(d.store.files, id) else { return }
+    if d.media.page && d.paper.path != "" { d.over = .Paper } else { d.paper_begin(if p.name == "" { d.label("Photos") } else { clipped(p.name, 40) }) }
+    d.media.page = false
+    let row = d.paper.row
+    d.paper.col = d.paper.lines[row].len()
+    d.paper.mark = .None
+    d.paper_type(if d.paper.lines[row] == "" { "[photo $id]\n" } else { "\n[photo $id]\n" })
+    d.stale = true
+}
+
+/// The button of a page: the photos to choose one from, or the chooser of the device when there are none yet.
+pub fn Desk.media_from_page(mut d: Desk) {
+    let all = media_photos(d.store.files)
+    if all.len() == 0 {
+        d.media.then = "page"
+        d.media_choose("photo")
+        return
+    }
+    d.media_look(all[0].id, [])
+    d.media.page = true
+}
+
+/// Whether a page has a button for photos: where there are some, or where one can be added.
+pub fn Desk.media_for_page(d: Desk) -> bool { d.media_can() || d.store.files.any({ f => f.path.starts_with("media/p-") }) }
+
+// The photo in full
+
+/// The photos the arrows go through: those that were found, or all.
+fn Desk.media_row(d: Desk) -> Vec<str> {
+    let all: Vec<str> = [p.id.clone() for p in media_photos(d.store.files)]
+    let among: Vec<str> = [id.clone() for id in d.media.among if all.contains(id)]
+    if among.len() > 1 { among } else { all }
+}
+
+/// The one after `id`, or before it when it is the last. "" when it is the only one.
+fn Desk.media_beside(d: Desk, id: str) -> str {
+    let row = d.media_row()
+    for i in 0..row.len() { if row[i] == id && row.len() > 1 { return row[if i + 1 < row.len() { i + 1 } else { i - 1 }].clone() } }
+    ""
+}
+
+fn Desk.media_open(mut d: Desk, id: str) {
+    let .Some(p) = media_photo_at(d.store.files, id) else { return }
+    d.media.view = id.clone()
+    d.media.name = p.name.clone()
+    d.media.last = id.clone()
+    d.media.last_at = d.now
+    d.stale = true
+}
+
+/// Shows a photo in full. `among` are the others the arrows go to, or none for all.
+pub fn Desk.media_look(mut d: Desk, id: str, among: Vec<str>) {
+    if media_photo_at(d.store.files, id) is .None { return }
+    d.media.among = among.clone()
+    d.media.page = false
+    d.media.pick = 0
+    d.media.pressed = false
+    d.media_open(id)
+    d.over = .Media
+}
+
+struct MediaPlan { r: Rect, pic: Rect, field: Rect, keys: Vec<(Rect, str, str)> }
+
+fn Desk.media_plan(d: Desk) -> MediaPlan {
+    let r = d.paper_frame()
+    let tiny = d.tiny()
+    let tall: u64 = if d.narrow() && !tiny && r.h >= 24 { 3 } else { 1 }
+    let low = r.y + less(r.h, tall)
+    let field = if tiny { Rect { x: 0, y: 0, w: 0, h: 0 } } else { Rect { x: r.x + 1, y: less(low, 2), w: less(r.w, 2), h: 1 } }
+    let top = r.y + 1
+    let pic = Rect { x: r.x, y: top, w: r.w, h: less(if tiny { low } else { less(field.y, 1) }, top) }
+    let all: Vec<(str, str)> = [("back", "‹"), ("next", "›")]
+    if !tiny {
+        if !d.media_here(d.media.view) && d.media_can() { all.push(("whole", d.word("media.whole"))) }
+        all.push(("page", d.word(if d.media.page { "media.to.this.page" } else { "media.to.page" })))
+        all.push(("delete", d.label("delete")))
+    }
+    let keys: Vec<(Rect, str, str)> = []
+    let x = r.x + 1
+    for (run, label) in all {
+        let w = if tiny { less(r.w, 3) / 2 } else { columns(label) + 4 }
+        if x + w > r.x + r.w { break }
+        keys.push((Rect { x, y: low, w, h: tall }, run.clone(), label.clone()))
+        x += w + 1
+    }
+    MediaPlan { r, pic, field, keys: move keys }
+}
+
+pub fn Desk.draw_media(mut d: Desk, t: Theme) {
+    let p = d.media_plan()
+    d.grid.fill(p.r, 32, t.fg, t.panel)
+    let .Some(ph) = media_photo_at(d.store.files, d.media.view) else {
+        d.over = .None
+        return
+    }
+    let title = if ph.name == "" { d.label("A photo") } else { ph.name.clone() }
+    let _ = d.grid.text_aligned(p.r.x + 1, p.r.y, less(p.r.w, 6), clip_words(title, less(p.r.w, 6)), if d.from_right() { .Rtl } else { .Ltr }, t.hot, t.panel)
+    let _ = d.grid.text(p.r.x + less(p.r.w, 4), p.r.y, " × ", t.hot, t.panel, 3)
+    d.grid.mark(Rect { x: p.r.x + less(p.r.w, 4), y: p.r.y, w: 3, h: 1 }, PART_BUTTON, d.label("close"), false)
+    media_draw(mut d.grid, p.pic, media_nums(ph), title, false, false, t)
+    let keys = !d.by_finger()
+    if p.field.w > 0 {
+        let on = d.media.pick == 0
+        d.grid.fill(p.field, 32, t.fg, t.bg)
+        // Before a name is written the field says what goes there, with the caret on its first letter.
+        if d.media.name == "" {
+            d.grid.text_aligned(p.field.x + 1, p.field.y, less(p.field.w, 2), clip_words(d.word("media.name.here"), less(p.field.w, 2)), if d.from_right() { .Rtl } else { .Ltr }, t.dim, t.bg)
+            if on && keys { d.grid.cursor_on(if d.from_right() { p.field.x + less(p.field.w, 2) } else { p.field.x + 1 }, p.field.y, t.hot, t.bg) }
+        } else { d.grid.prompt(p.field.x + 1, p.field.y, less(p.field.w, 2), "", d.media.name, 0, t.fg, t.hot, t.bg, on && keys) }
+        d.grid.mark(p.field, PART_FIELD, if d.media.name == "" { d.word("media.name.here") } else { d.media.name.clone() }, on)
+    }
+    for k in 0..p.keys.len() {
+        let (b, run, label) = p.keys[k]
+        let on = keys && d.media.pick == k + 1
+        let bg = if on { t.hot } else { t.line }
+        d.grid.fill(b, 32, t.fg, bg)
+        let _ = d.grid.text(b.x + less(b.w, columns(label)) / 2, b.y + b.h / 2, label, if on { t.panel } else if run == "delete" { t.bad } else { t.fg }, bg, b.w)
+        d.grid.mark(b, PART_BUTTON, if run == "back" { d.word("media.before") } else if run == "next" { d.word("media.after") } else { label.clone() }, on)
+    }
+}
+
+fn Desk.media_run(mut d: Desk, run: str) {
+    let id = d.media.view.clone()
+    let row = d.media_row()
+    let at: u64 = 0
+    for i in 0..row.len() { if row[i] == id { at = i } }
+    match run {
+        "back" => { if row.len() > 1 { d.media_open(row[(at + row.len() - 1) % row.len()]) } }
+        "next" => { if row.len() > 1 { d.media_open(row[(at + 1) % row.len()]) } }
+        "delete" => d.media_delete_said(id)
+        "whole" => d.media_bring(id)
+        "page" => d.media_to_page(id)
+        _ => {}
+    }
+}
+
+/// Keeps the name that was typed under the photo.
+fn Desk.media_name_typed(mut d: Desk) {
+    let name = d.media.name.clone()
+    // "delete this photo", written under the photo, is no name for it: it is what the person wants done.
+    // The name it has stands in the field already, so the sentence may have been written behind it.
+    let id = d.media.view.clone()
+    let old = if media_photo_at(d.store.files, id) is .Some(p) { p.name.clone() } else { "" }
+    let w = said_heard(if old != "" && name.starts_with(old) { name[old.len()..name.len()].clone() } else { name.clone() })
+    if w.len() > 0 && w.len() <= 24 && (said_is(w, "media.delete") || said_is(w, "media.page")) {
+        d.media.name = old
+        if said_is(w, "media.page") { d.media_to_page(id) } else { d.media_delete_said(id) }
+        return
+    }
+    if media_photo_at(d.store.files, d.media.view) is .Some(p) { if media_clean(name, MEDIA_NAME) != p.name { d.media_name(d.media.view, name) } }
+}
+
+pub fn Desk.media_view_key(mut d: Desk, code: u32, mods: u32) {
+    let p = d.media_plan()
+    let n = p.keys.len() + 1
+    d.stale = true
+    if code == ESC {
+        d.media_name_typed()
+        d.over = .None
+        return
+    }
+    if mods & (CTRL | ALT | SUPER) != 0 { return }
+    let field = d.media.pick == 0 && p.field.w > 0
+    if code == LEFT && !field || code == PGUP { d.media_run(if d.from_right() && code == LEFT { "next" } else { "back" }) }
+    else if code == RIGHT && !field || code == PGDN { d.media_run(if d.from_right() && code == RIGHT { "back" } else { "next" }) }
+    else if code == UP { d.media.pick = less(d.media.pick, 1) }
+    else if code == DOWN || code == TAB { d.media.pick = (d.media.pick + 1) % n }
+    else if code == ENTER {
+        if field { d.media_name_typed() } else if d.media.pick >= 1 && d.media.pick <= p.keys.len() { d.media_run(p.keys[d.media.pick - 1].1) }
+    } else if p.field.w > 0 {
+        // Whatever is typed here is the name, wherever the choice stood.
+        if code == BACK {
+            d.media.pick = 0
+            let cut = prev_stop(d.media.name, d.media.name.len())
+            d.media.name = d.media.name[0..cut].clone()
+        } else if code >= 32 && code < 0x10000 && code != 127 || code >= 0x20000 {
+            d.media.pick = 0
+            if w_chars(d.media.name).len() < MEDIA_NAME { d.media.name.push(char_text(code)) }
+        }
+    }
+}
+
+pub fn Desk.media_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    if kind == 0 { d.media.pressed = true }
+    // The touch that opened the photo ends here too, and means nothing.
+    if !d.media.pressed || kind != 2 { return }
+    d.media.pressed = false
+    d.stale = true
+    let p = d.media_plan()
+    if !inside(p.r, x, y) || y == p.r.y && x + 5 >= p.r.x + p.r.w {
+        d.media_name_typed()
+        d.over = .None
+        return
+    }
+    for (b, run, _) in p.keys { if inside(b, x, y) { d.media_run(run); return } }
+    if p.field.w > 0 && inside(Rect { y: less(p.field.y, 1), h: 3, ..p.field }, x, y) {
+        d.media.pick = 0
+        d.media.board = true
+        return
+    }
+    // The left and the right of the picture turn the page, as in a book.
+    if inside(p.pic, x, y) && d.tiny() { d.media_run(if x < p.pic.x + p.pic.w / 2 { "back" } else { "next" }) }
+}
+
+/// Whether a touch at this cell is for typing: the keyboard of the device comes for the name only.
+pub fn Desk.media_takes(d: Desk, x: u64, y: u64) -> bool {
+    let f = d.media_plan().field
+    f.w > 0 && inside(Rect { y: less(f.y, 1), h: 3, ..f }, x, y)
+}
+
+// The circle
+
+/// Asks the device that plays to do something. Its answer says what plays there now.
+fn Desk.media_there_do(mut d: Desk, peer: str, what: str) {
+    if peer == "" { return }
+    d.media.there = peer.clone()
+    d.media.there_ask = d.link.ask(peer, "media", "do $what")
+}
+
+/// Brings the whole of a photo or a song here, when the person asked for it.
+pub fn Desk.media_bring(mut d: Desk, id: str) {
+    if !d.media_can() {
+        d.media_cannot()
+        return
+    }
+    if d.media_here(id) || !d.media_listed(id) { return }
+    // Over a network that is paid by the megabyte only with a yes.
+    if d.powers & SPARE_METERED != 0 {
+        d.media.costly = id.clone()
+        d.media_tell(d.word("media.costly"))
+        d.offer([NextUp { say: d.word("media.bring"), line: d.word("media.bring"), does: .Line }], "")
+        return
+    }
+    d.media_haul(id, false)
+}
+
+/// The devices that may hold these bytes and are here: who added it first, then the others.
+fn Desk.media_sources(d: Desk, id: str) -> Vec<Peer> {
+    let first = if media_photo_at(d.store.files, id) is .Some(p) { p.by.clone() } else { "" }
+    let out: Vec<Peer> = []
+    if d.media_holder(id) is .Some(p) { out.push(p.clone()) }
+    let peers = d.link.peers()
+    for round in 0u64..2 {
+        for p in peers {
+            if !p.here || p.powers & MEDIA_POWER == 0 || (p.id == first) != (round == 0) || out.any({ o => o.id == p.id }) { continue }
+            // A device that pays for its network is asked only when the person said yes to that.
+            out.push(p.clone())
+        }
+    }
+    out
+}
+
+fn Desk.media_haul(mut d: Desk, id: str, paid: bool) {
+    if d.media.haul.hash != "" {
+        if media_id(d.media.haul.hash) != id { d.say(d.word("media.haul.busy")) }
+        return
+    }
+    let h = Haul { hash: "", size: 0, kind: "", got: 0, from_: [], ask: 0, song: false, at: d.now }
+    if media_photo_at(d.store.files, id) is .Some(p) {
+        h.hash = p.hash.clone()
+        h.size = p.size
+        h.kind = p.kind.clone()
+    } else {
+        for s in media_songs(d.store.files, d.media_me()) { if s.id == id {
+            h.hash = s.hash.clone()
+            h.size = s.size
+            h.kind = s.kind.clone()
+            h.song = true
+        } }
+    }
+    if h.hash == "" { return }
+    h.from_ = [p.id.clone() for p in d.media_sources(id) if paid || p.powers & SPARE_METERED == 0]
+    if h.from_.len() == 0 {
+        d.media_tell(d.word("media.haul.none"))
+        return
+    }
+    d.media.haul = move h
+    d.media_tell(d.word("media.hauling"))
+    d.media_haul_ask()
+}
+
+fn Desk.media_haul_ask(mut d: Desk) {
+    if d.media.haul.hash == "" { return }
+    if d.media.haul.from_.len() == 0 {
+        d.media_haul_end("media.haul.none")
+        return
+    }
+    d.media.haul.ask = d.link.ask(d.media.haul.from_[0], "media", "get ${d.media.haul.hash} ${d.media.haul.got}")
+    d.media.haul.at = d.now
+}
+
+fn Desk.media_haul_end(mut d: Desk, word: str) {
+    if d.media.haul.hash != "" && word != "media.hauled" { d.media_do("drop ${media_id(d.media.haul.hash)}") }
+    d.media.haul.hash = ""
+    d.say(d.word(word))
+    d.media_stir()
+}
+
+/// The body took the last piece and the hash is right: the bytes are here.
+fn Desk.media_haul_done(mut d: Desk, id: str) {
+    if d.media.haul.hash == "" || media_id(d.media.haul.hash) != id { return }
+    let song = d.media.haul.song
+    d.media.haul.hash = ""
+    if song { for s in media_songs(d.store.files, d.media_me()) { if s.id == id {
+        let mine = s.clone()
+        mine.on = d.media_me()
+        let _ = d.media_lists(mine)
+    } } }
+    d.say(d.word("media.hauled"))
+}
+
+/// The next device is asked, from the beginning.
+fn Desk.media_haul_next(mut d: Desk) {
+    if d.media.haul.from_.len() > 0 { let _ = d.media.haul.from_.remove(0) ?? "" }
+    d.media.haul.got = 0
+    d.media_haul_ask()
+}
+
+/// What came is not what the ledger named: it is dropped, and the next device is asked.
+fn Desk.media_haul_failed(mut d: Desk, hash: str) { if d.media.haul.hash == hash && hash != "" { d.media_haul_next() } }
+
+/// An answer from the circle. True when it was one of ours.
+pub fn Desk.media_answered(mut d: Desk, id: u64, status: u32, text: str) -> bool {
+    if id != 0 && id == d.media.there_ask {
+        d.media.there_ask = 0
+        if status != 200 {
+            d.media.there = ""
+            d.media.there_says = ""
+            d.say(d.word("media.there.not"))
+        } else {
+            // What plays there, with that device's name in place of its own id.
+            let f = text.split("\t")
+            let playing = f.len() >= 9 && (f[1] == "playing" || f[1] == "paused")
+            d.media.there_says = if playing { "${d.media_me()}\t${f[1]}\t${media_clean(f[2], MEDIA_NAME)}\t${media_clean(f[3], MEDIA_NAME)}\t0\t0\t${std.num.parse_u64(f[6]) ?? 0}\t${std.num.parse_u64(f[7]) ?? 0}\t${std.num.parse_u64(f[8]) ?? 0}\t${d.peer_name(d.media.there)}\t0" } else { "" }
+            if !playing { d.media.there = "" }
+        }
+        d.media_stir()
+        return true
+    }
+    if d.media.haul.hash == "" || id == 0 || id != d.media.haul.ask { return false }
+    let h = d.media.haul.clone()
+    let cut = text.find("\n") ?? text.len()
+    let piece: Vec<u8> = if status == 200 && cut < text.len() { decode64(text[cut + 1..text.len()]) ?? [] } else { [] }
+    if piece.len() == 0 || piece.len() > MEDIA_PIECE || h.got + piece.len() > h.size {
+        // That device doesn't have it, or sent something else: the next one.
+        d.media_haul_next()
+        return true
+    }
+    let order = std.bytes.of_str("put ${h.hash} ${h.got} ${h.size} ${h.kind}\n")
+    for b in piece { order.push(b) }
+    if d.media.orders.len() < MEDIA_ORDERS { d.media.orders.push(move order) }
+    d.media.haul.got = h.got + piece.len()
+    // After the last piece the body checks the hash and says `have` or `bad`.
+    if d.media.haul.got < h.size { d.media_haul_ask() }
+    true
+}
+
+/// A device of the circle asks: to play, or for a piece. The circle is the person's own devices, and the
+/// answer to anything else is no.
+pub fn Desk.media_asked(mut d: Desk, from_: str, id: u64, text: str) {
+    let w = text.split(" ")
+    if !d.media_can() || w.len() < 2 || text.len() > 4000 {
+        d.link.answer(from_, id, 0, "no")
+        return
+    }
+    if w[0] == "do" {
+        match w[1] {
+            "play" => {
+                if w.len() > 2 {
+                    let mine = media_songs(d.store.files, d.media_me())
+                    let list: Vec<Tune> = []
+                    for k in 2..w.len() { for s in mine { if s.id == w[k] && d.media_here(s.id) { list.push(Tune { item: s.id.clone(), title: s.shown(), artist: s.artist.clone(), long: s.long }) } } }
+                    d.media_play(move list, 0)
+                } else { d.media_resume() }
+            }
+            "pause" | "resume" | "toggle" | "next" | "back" | "stop" | "louder" | "quieter" => d.media_deed(w[1])
+            "sleep" => d.media_sleep(if w.len() > 2 { std.num.parse_u64(w[2]) ?? 0 } else { 0 })
+            _ => {}
+        }
+        d.link.answer(from_, id, 200, d.media_env())
+        return
+    }
+    if w[0] == "get" && w.len() == 3 && media_hex(w[1], 64) {
+        let mid = media_id(w[1])
+        // Only what the ledger names and this device holds: a hash is no key to anything else.
+        if !d.media_here(mid) || !d.media_listed(mid) || d.media.reads.len() >= 8 {
+            d.link.answer(from_, id, 0, "none")
+            return
+        }
+        d.media.read_n += 1
+        d.media.reads.push(MediaRead { n: d.media.read_n, peer: from_.clone(), ask: id, at: d.now })
+        d.media_do("read ${d.media.read_n} $mid ${std.num.parse_u64(w[2]) ?? 0} $MEDIA_PIECE")
+        return
+    }
+    d.link.answer(from_, id, 0, "no")
+}
+
+/// The body read a piece for another device.
+fn Desk.media_piece(mut d: Desk, n: u64, bytes: [u8]) {
+    for i in 0..d.media.reads.len() {
+        if d.media.reads[i].n != n { continue }
+        let r = d.media.reads.remove(i) ?? MediaRead { n: 0, peer: "", ask: 0, at: 0 }
+        if bytes.len() == 0 || bytes.len() > MEDIA_PIECE { d.link.answer(r.peer, r.ask, 0, "none") }
+        else { d.link.answer(r.peer, r.ask, 200, "piece\n${std.enc.base64_str(bytes, .Standard)}") }
+        return
+    }
+}
+
+/// What never got its answer is given up: a body that doesn't read, a device that went away.
+fn Desk.media_far_tick(mut d: Desk) {
+    while d.media.reads.len() > 0 && d.now > d.media.reads[0].at + 30_000 {
+        let r = d.media.reads.remove(0) ?? MediaRead { n: 0, peer: "", ask: 0, at: 0 }
+        d.link.answer(r.peer, r.ask, 0, "none")
+    }
+    if d.media.haul.hash != "" && d.now > d.media.haul.at + 60_000 { d.media_haul_end("media.haul.none") }
+}
+
+// The small player
+
+/// Where the small player stands in the top row while something plays and the player itself is not in sight:
+/// in the room between Heme's name and the devices. None when it isn't needed or there is no room.
+fn Desk.media_small(d: Desk) -> Option<Rect> {
+    if !d.media_on() || d.tiny() || d.glass.steer != "" { return .None }
+    let seen = if d.paged() { d.glass.focus.starts_with("player") } else { d.glass.spots.any({ s => s.name.starts_with("player") }) }
+    if seen && d.over == .None && d.space == 0 { return .None }
+    let from: u64 = if d.shows_spaces() && d.narrow() { 8 + SPACES * d.space_wide() + 1 } else { 9 }
+    for r in d.rooms() { from = larger(from, r.x + r.w + 2) }
+    let to = less(d.grid.w, columns(d.battery_text()) + columns(d.bar_time()) + 2)
+    for c in d.chips() { to = smaller(to, less(c.x, 1)) }
+    if d.chips_more() is .Some(m) { to = smaller(to, less(m.x, 1)) }
+    if d.bar_state_at() is .Some(r) { to = smaller(to, less(r.x, 2)) }
+    if to < from + 7 { return .None }
+    .Some(Rect { x: from, y: 0, w: smaller(to - from, 34), h: 1 })
+}
+
+/// What plays, as the small player says it: (title, playing).
+fn Desk.media_small_says(d: Desk) -> (str, bool) {
+    let f = d.media_env().split("\t")
+    if f.len() < 3 { ("", false) } else { (f[2].clone(), f[1] == "playing") }
+}
+
+pub fn Desk.media_small_draw(mut d: Desk, t: Theme) {
+    let .Some(r) = d.media_small() else { return }
+    let (title, playing) = d.media_small_says()
+    d.grid.fill(r, 32, t.fg, t.bg)
+    // Signs every body's letters have.
+    let _ = d.grid.text(r.x, 0, if playing { "‖" } else { "▶" }, t.hot, t.bg, 2)
+    let _ = d.grid.text(r.x + 3, 0, "»", t.hot, t.bg, 2)
+    d.grid.mark(Rect { x: r.x, y: 0, w: 2, h: 1 }, PART_BUTTON, d.label(if playing { "pause" } else { "play" }), false)
+    d.grid.mark(Rect { x: r.x + 3, y: 0, w: 2, h: 1 }, PART_BUTTON, d.label("next"), false)
+    if r.w > 10 { let _ = d.grid.text(r.x + 6, 0, clip_words("♪ $title", r.w - 6), t.dim, t.bg, r.w - 6) }
+}
+
+/// A touch in the top row. True when it was for the small player.
+pub fn Desk.media_small_tap(mut d: Desk, x: u64) -> bool {
+    let .Some(r) = d.media_small() else { return false }
+    if x < r.x || x >= r.x + r.w { return false }
+    if x < r.x + 3 { d.media_deed("toggle") } else if x < r.x + 6 { d.media_deed("next") }
+    else {
+        // The title leads to the player itself.
+        d.over = .None
+        d.submit("a music player")
+    }
+    true
+}

@@ -42,10 +42,10 @@ import java.util.concurrent.atomic.AtomicReference;
 /** The kernel and its thread. There is one for the whole process, so a new Activity finds everything as it was. */
 final class Core implements Runnable {
     static final String TAG = "Heme";
-    static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15;
-    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9, OPEN = 10, PARTS = 11, SHEET = 12;
-    private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192, WANT_OPEN = 16384;
-    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768, SHARE = 65536, PRINT = 8388608; // powers
+    static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15, MEDIA_IN = 16;
+    private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9, OPEN = 10, PARTS = 11, SHEET = 12, MEDIA_OUT = 13, PICTURES = 14;
+    private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192, WANT_OPEN = 16384, WANT_MEDIA = 65536;
+    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768, SHARE = 65536, PRINT = 8388608, MEDIA = 16777216, MEDIA_CAMERA = 33554432, AWAKE = 67108864; // powers
     static final int TEST = -1; // the kernel a test speaks for
     private static final long FOREVER = Long.MAX_VALUE;
 
@@ -63,6 +63,9 @@ final class Core implements Runnable {
     private static native int draw(Surface s, int left, int top, int cell, int most, boolean all);
     private static native int typing(int x, int y);
     private static native String why();
+    /** A photo as Android decoded it, for one of a few places over the kernel's picture, and where that place is now. */
+    static native void picture(int slot, int[] dots, int w, int h);
+    static native void place(int slot, int x, int y, int cx, int cy, int cw, int ch);
 
     /** What the Activity does for the kernel. Called on the main thread. */
     interface Host {
@@ -80,6 +83,8 @@ final class Core implements Runnable {
         void open(String address);
         /** Hands a sheet, a page of its own made only of text, to Android's printing. */
         void print(String sheet);
+        /** Shows Android's own chooser for the person's files ("photo", "sound"), or its camera ("camera"), and answers with `media.chosen`. */
+        void choose(String what);
         /** The prompt was tapped. */
         void type();
         /** A call began or ended. Meanwhile the screen stays on, since turning it off hangs up. */
@@ -106,6 +111,8 @@ final class Core implements Runnable {
     private final ExecutorService disk = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     final Web web = new Web(this);
+    /** The person's photos and sound, on Android 6 and later. */
+    final Media media;
     /** Android's own ears and voice. Their answers come back here, and a voice that could not start is no power any more. */
     final Speech speech;
     volatile Host host;
@@ -120,6 +127,7 @@ final class Core implements Runnable {
     /** Somebody can see and hear the kernel, so nothing else has to ring. */
     static volatile boolean inSight;
     private long visit; // until when a kernel that nobody sees runs, or 0
+    private boolean kept; // Keep holds one quiet connection to the hub while nobody sees Heme
     private final java.util.ArrayList<Runnable> visitors = new java.util.ArrayList<>();
     private boolean ringing, asking;
     private long shookAt;
@@ -150,6 +158,7 @@ final class Core implements Runnable {
     private Core(Context app) {
         this.app = app;
         ledger = new File(app.getFilesDir(), "ledger");
+        media = Seal.can() ? new Media(app, this) : null;
         speech = new Speech(app, (id, ok, words) -> post(() -> {
             if (!running) return;
             tell(JOB_IN, id, ok ? 1 : 0, 0, words.getBytes(StandardCharsets.UTF_8));
@@ -201,12 +210,14 @@ final class Core implements Runnable {
             if (locked) main.post(() -> { if (host != null) host.locked(); }); // each time it comes to the front, until answered
             shown = true; inSight = true; redraw = true; hideAt = 0;
             Rings.seen(app);
+            Keep.check(app);
             calling = false; callLook = 0; // a new Activity isn't told yet
             watchNetwork(true); watchDevice(true);
             if (stopped) { stopped = false; running = false; }
             // The kernel says once where to dial, so after a pause the hub is still known here.
             if (running && !hub.isEmpty()) dial(hub);
             hub = "";
+            if (running && media != null) media.shown();
         });
     }
 
@@ -227,6 +238,25 @@ final class Core implements Runnable {
         // It was ringing when the person left: from here on Android does it.
         if (ringing) { ringing = false; Rings.call(app, System.currentTimeMillis() - 60_000); }
         watchNetwork(false); watchDevice(false);
+        // Android allows the quiet connection to begin only now, right after Heme was seen.
+        Keep.check(app);
+    }
+    /** From Keep: the kernel runs without a screen and stays in the circle, so that a message reaches it. */
+    void keep(boolean on) {
+        post(() -> {
+            if (kept == on) return;
+            kept = on;
+            if (!on) { if (!shown && visit == 0) { if (!dialed.isEmpty()) hub = dialed; hangUp(); flush(); watchNetwork(false); } return; }
+            if (shown) return;
+            if (cols == 0) { cols = 40; rows = 40; cell = 20; }
+            if (stopped) { stopped = false; running = false; }
+            if (!running) begin(false);
+            if (!running) return;
+            watchNetwork(true);
+            if (!hub.isEmpty()) dial(hub);
+            hub = "";
+            next = 0;
+        });
     }
     /**
      * Runs the kernel for a moment without a screen: it hears what was pressed on a notification, says what
@@ -248,7 +278,7 @@ final class Core implements Runnable {
     }
     private void leave() {
         visit = 0;
-        if (!shown) { if (!dialed.isEmpty()) hub = dialed; hangUp(); }
+        if (!shown && !kept) { if (!dialed.isEmpty()) hub = dialed; hangUp(); }
         thanks();
     }
     private void thanks() {
@@ -269,7 +299,7 @@ final class Core implements Runnable {
             if (running && (powers & CLOSED) == 0) tell(RANG, 0, 0, 0, "no".getBytes(StandardCharsets.US_ASCII));
         });
     }
-    private boolean awake() { return (shown || visit != 0) && cols > 0 && !stopped; }
+    private boolean awake() { return (shown || visit != 0 || kept) && cols > 0 && !stopped; }
 
     /** The kernel shows a call in its first row, whatever else is there: "● 0:12" or "○ 0:12 muted".
      *  THE PLACE TO CHANGE when it says so itself. */
@@ -321,6 +351,7 @@ final class Core implements Runnable {
         life++;
         running = true; redraw = true; next = 0; dialed = ""; hub = ""; endAt = 0; listening = false; strainAt = batteryAt = 0;
         tellRings();
+        if (media != null) media.born();
     }
 
     /** Hands something to the kernel. After a trap a new kernel carries on from the ledger. */
@@ -387,13 +418,14 @@ final class Core implements Runnable {
             if (at.equals("print:")) {
                 // A sheet waits. It is taken also when nobody looks, so that it can't come out later by surprise.
                 byte[] page = take(SHEET);
-                if (shown && page != null && page.length > 0) { String sheet = text(page); main.post(() -> { if (host != null) host.print(sheet); }); }
+                if (shown && page != null && page.length > 0) { String sheet = media == null ? text(page) : media.onPaper(text(page)); main.post(() -> { if (host != null) host.print(sheet); }); }
             } else if (shown && b.length > 0) main.post(() -> { if (host != null) host.open(at); });
         }
+        if ((want & WANT_MEDIA) != 0) for (byte[] b; ; ) { b = take(MEDIA_OUT); if (b == null) { revive(); return; } if (b.length == 0) break; if (media != null) media.order(b); }
         ringing = (want & RINGING) != 0;
         if (ringing && shown && now - shookAt >= 2500) { shookAt = now; shake(); }
         // Nobody sees this one, and Android already rings for it.
-        if (visit != 0 && !shown) want &= ~(WANT_PLAY | WANT_LISTEN | WANT_UNLOCK);
+        if ((visit != 0 || kept) && !shown) want &= ~(WANT_PLAY | WANT_LISTEN | WANT_UNLOCK);
         listening = (want & WANT_LISTEN) != 0;
         listen(listening, (want & WANT_PLAY) != 0);
         if (!play((want & WANT_PLAY) != 0, now)) { revive(); return; }
@@ -403,6 +435,8 @@ final class Core implements Runnable {
             main.post(() -> { if (host != null) host.off(); });
             return;
         }
+        // Where the person's photos stand, before the picture goes out, so that the real ones go out with it.
+        if (media != null && ((want & DREW) != 0 || redraw)) { byte[] b = take(PICTURES); if (b == null) { revive(); return; } media.pictures(text(b), cell, most); }
         if ((want & DREW) != 0 || redraw) synchronized (glass) {
             if (surface != null) {
                 int r = draw(surface, left, top, cell, most, redraw);
@@ -485,6 +519,7 @@ final class Core implements Runnable {
             if (!locked) return;
             if (!ledger.renameTo(new File(ledger.getPath() + ".locked-" + System.currentTimeMillis()))) { Log.e(TAG, "the locked ledger can't be put aside"); return; }
             locked = false;
+            if (media != null) media.forget();
             if (running) tell(NOTE, 0, 0, 0, "A new start. Join your circle from another of your devices to get your things back.".getBytes(StandardCharsets.US_ASCII));
         });
     }
@@ -570,12 +605,16 @@ final class Core implements Runnable {
             | (has.hasSystemFeature(PackageManager.FEATURE_AUDIO_OUTPUT) ? SPEAKER : 0)
             | (lock != null && (Build.VERSION.SDK_INT >= 23 ? lock.isDeviceSecure() : lock.isKeyguardSecure()) ? LOCK : 0)
             | (Rings.closed(app) ? CLOSED : 0)
+            // Keep can hold a quiet connection for messages; a television is never far from its cable and has no use for it.
+            | (has.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ? 0 : AWAKE)
             | (opens(has, new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")).addCategory(Intent.CATEGORY_BROWSABLE)) ? BROWSER : 0)
             | (has.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && opens(has, new Intent(Intent.ACTION_DIAL)) ? PHONE : 0)
             | (opens(has, new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ? CAMERA : 0)
             | (opens(has, new Intent(Intent.ACTION_SEND).setType("text/plain")) ? SHARE : 0)
             // Android's printing, with whatever printers its print services find. A watch has none.
             | (has.hasSystemFeature("android.software.print") ? PRINT : 0)
+            // Photos and sound of the person's own are kept sealed here; the camera is whatever app the device has for it.
+            | (media != null ? MEDIA | (opens(has, new Intent(MediaStore.ACTION_IMAGE_CAPTURE)) ? MEDIA_CAMERA : 0) : 0)
             | speech.powers();
     }
     private static boolean opens(PackageManager has, Intent i) { return has.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY) != null; }
@@ -664,7 +703,7 @@ final class Core implements Runnable {
         if (at.equals(dialed)) return;
         hangUp();
         dialed = at;
-        if (at.isEmpty() || !shown && visit == 0) return;
+        if (at.isEmpty() || !shown && visit == 0 && !kept) return;
         link = new Link(this, at);
         // The circle needs a little longer than the kernel alone, and Android gives ten seconds at most.
         if (visit != 0) visit = Math.max(visit, SystemClock.elapsedRealtime() + 6000);

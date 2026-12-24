@@ -72,10 +72,12 @@ static void enter_circle(void) {
   explicit_bzero(to, sizeof to);
 }
 
+/* Every start of the kernel gets new random numbers: with the old ones a start whose save was missed would repeat its keys. */
+static bool born_again(bool crashed, uint32_t* result) { K.seeded = getrandom(K.seed, 32, 0) == 32; return kernel_start(&K, wall(), crashed, result); }
 static void revive(void) {
   say("HEME kernel trapped: %s; starting it again from the ledger", K.trap ? K.trap : "?");
   if (kernel_hopeless(&K, now_ms())) { say("HEME kernel keeps failing; the ledger is untouched"); _exit(LEAVE_BROKEN); }
-  if (!kernel_start(&K, wall(), true, 0)) { say("HEME kernel did not start again: %s", K.trap ? K.trap : "?"); _exit(LEAVE_BROKEN); }
+  if (!born_again(true, 0)) { say("HEME kernel did not start again: %s", K.trap ? K.trap : "?"); _exit(LEAVE_BROKEN); }
   enter_circle(); all_dirty = true; wifi_fresh(); power_fresh(); stick_fresh(); install_fresh(); sound_fresh();
 }
 #define TRY(call) do { if (!(call)) revive(); } while (0)
@@ -466,7 +468,7 @@ int ui_main(void) {
       if (opt.system && !jumped) K.powers = have;
       if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
         K.powers = have; clock_gap = gap;
-        TRY(kernel_save(&K)); TRY(kernel_start(&K, wall(), false, 0)); all_dirty = true;
+        TRY(kernel_save(&K)); TRY(born_again(false, 0)); all_dirty = true;
         enter_circle(); wifi_fresh(); power_fresh(); stick_fresh(); install_fresh(); sound_fresh();
         say("HEME kernel: started again with%s the network", have & 2 ? "" : "out");
       }
@@ -539,7 +541,7 @@ int ui_main(void) {
         /* Its own clock stood still meanwhile. The kernel learns the time when it starts, so it starts again:
            what it had is in the ledger. */
         now = now_ms(); used_at = touched_at = now; clock_gap = (int64_t)unix_ms() - (int64_t)now;
-        K.zone = (int32_t)zone_minutes(); TRY(kernel_start(&K, wall(), false, 0)); enter_circle(); wifi_fresh(); power_fresh(); stick_fresh(); install_fresh(); sound_fresh();
+        K.zone = (int32_t)zone_minutes(); TRY(born_again(false, 0)); enter_circle(); wifi_fresh(); power_fresh(); stick_fresh(); install_fresh(); sound_fresh();
         /* A graphics card may come back with nothing set up: the picture is set up anew, which costs a flicker. */
         input_scan(); screen_close(); screen_find(); new_screen();
       }

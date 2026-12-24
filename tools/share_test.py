@@ -66,7 +66,7 @@ try:
     check("and Anna's two are another", circle(anna, anna2), anna, anna2)
     rest(1)
     # The list stays short enough to be seen whole: the screens are what is checked.
-    line(tom, "a shopping list with milk"); all_(lambda: "not kept yet" in tom.text()); tom.send("y"); rest(2)
+    line(tom, "a shopping list with milk"); all_(lambda: "It is kept" in tom.text()); rest(2)
     check("Tom has a shopping list", "○ Milk" in tom.text(), tom)
 
     line(tom, "share my shopping list with Anna"); all_(lambda: "What is your name?" in tom.text()); tom.send("Tom\r")

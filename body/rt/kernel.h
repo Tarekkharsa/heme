@@ -96,6 +96,10 @@ bool kernel_rang(kernel_t*, const char* text);    /* "done KEY AT", "later KEY A
 /* A computer that runs only Heme: core/machine.blood says what the lines mean. */
 bool kernel_machine_out(kernel_t*, uint32_t* len); /* the next order at kernel_at(k, k->buf), after WANT_MACHINE, until 0 */
 bool kernel_machine_in(kernel_t*, const char* text);
+/* Photos and sound: docs/MEDIA.md says what the lines mean. */
+bool kernel_media_out(kernel_t*, uint32_t* len);  /* the next order at kernel_at(k, k->buf), after WANT_MEDIA (65536), until 0 */
+bool kernel_media_in(kernel_t*, const void* told, uint32_t len); /* what happened; after a first line there may be bytes */
+bool kernel_pictures(kernel_t*, uint32_t* len);   /* where photos stand on the screen, a line each */
 uint8_t* kernel_at(kernel_t*, uint32_t p);
 /* Sealed at rest, and updates: docs/DESIGN.md. These work before kernel_start too. `how`: 1 the key
    is in a file beside the ledger, 2 it comes from a password. *n is 0 when sealing failed. */

@@ -95,8 +95,9 @@ These work in English, Arabic, German, French and Spanish, typed or said, on eve
 | Slower or faster | "slower", "faster", "langsamer", "plus vite", "más despacio", "أبطأ" |
 | As it was | "normal speed", "normales Tempo", "vitesse normale", "velocidad normal" |
 
-The speed is kept (`system/speed`). What was just made is dropped by voice too, and kept by voice when it may see and change nothing, such
-as a list or a timer: "keep it", "behalte es", "garde-le", "guárdalo", "احتفظ به". What would get any right needs a touch on keep.
+The speed is kept (`system/speed`). A list or a timer asked for by voice is kept as it is said, and the voice says so. A draft that
+waits is dropped by voice too, and kept by voice when it may see and change nothing: "keep it", "behalte es", "garde-le", "guárdalo",
+"احتفظ به". What would get any right needs a touch on keep.
 
 ## On a device alone
 

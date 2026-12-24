@@ -44,6 +44,9 @@ pub const KEEP_BUSY: u8 = 8
 /// So many at once, and one more every so often.
 pub struct Allow { left: u64, at: u64 }
 
+/// Whether one is left now, without taking it.
+fn Allow.has(a: Allow, every: u64, now: u64) -> bool { a.left > 0 || now > a.at && now - a.at >= every }
+
 pub fn Allow.take(mut a: Allow, burst: u64, every: u64, now: u64) -> bool {
     let grown = (if now > a.at { now - a.at } else { 0 }) / every
     if a.left + grown >= burst {
@@ -69,10 +72,13 @@ pub struct Guest { home: u32 = 0, fresh: Vec<u8> = [], upload: Option<Upload> = 
 
 /// `dir` is "" for a hub that keeps no copies. The folder is looked at when the first device asks, and
 /// made when the first copy is kept.
-pub struct Keeper { dir: str, most: u64, all: Vec<Kept>, fresh_places: Allow, homes: Vec<(u32, Allow)>, looked: bool, swept: u64 }
+pub struct Keeper { dir: str, most: u64, all: Vec<Kept>, fresh_places: Allow, homes: Vec<(u32, Allow)>, looked: bool, swept: u64
+    /// The machine's own count and the clock's day when both were last compared from the start.
+    since: (u64, u64)
+}
 
 pub fn Keeper.new(dir: str, most: u64) -> Keeper {
-    Keeper { dir: dir.clone(), most, all: [], fresh_places: Allow { left: KEEP_NEW_BURST, at: 0 }, homes: [], looked: false, swept: 0 }
+    Keeper { dir: dir.clone(), most, all: [], fresh_places: Allow { left: KEEP_NEW_BURST, at: 0 }, homes: [], looked: false, swept: 0, since: (0, 0) }
 }
 
 const KEEP_DIGITS: str = "0123456789abcdef"
@@ -166,6 +172,17 @@ fn Keeper.look(mut k: Keeper) needs { std.sys.Fs } {
     }
 }
 
+/// Looks for copies that are too old, once the clock is worth believing: a clock that jumps ahead by years would
+/// have every copy removed. It must have gone along with the machine's own count, `now`, for a whole day.
+pub fn Keeper.look_back(mut k: Keeper, day: u64, now: u64) needs { std.sys.Fs } {
+    let went = (now - k.since.0) / 86_400_000
+    if k.since.0 == 0 || day < k.since.1 || day - k.since.1 > went + 1 {
+        k.since = (now, day)
+        return
+    }
+    if went >= 1 { k.sweep(day) }
+}
+
 /// Removes what nobody wrote for too long. `day` counts days since 1970.
 pub fn Keeper.sweep(mut k: Keeper, day: u64) needs { std.sys.Fs } {
     if !k.looked { return }
@@ -188,9 +205,13 @@ fn Keeper.settle(k: Keeper) needs { std.sys.Fs } {
 }
 
 /// Keeps a copy: whole or not at all, and still there after the power went.
-fn Keeper.store(mut k: Keeper, place: [u8], data: [u8], day: u64, now: u64) -> u8 needs { std.sys.Fs } {
+fn Keeper.store(mut k: Keeper, home: u32, place: [u8], data: [u8], day: u64, now: u64) -> u8 needs { std.sys.Fs } {
     let known = k.at(place)
-    if known is .None && k.all.len() >= k.most { return KEEP_FULL }
+    if known is .None {
+        if k.all.len() >= k.most { return KEEP_FULL }
+        // Counted now that all of it is here: what is only announced takes no new place from anybody.
+        if home != 0 && !k.home_may(home, now) || !k.fresh_places.take(KEEP_NEW_BURST, KEEP_NEW_EVERY, now) { return KEEP_OFTEN }
+    }
     let hash = std.crypto.sha256(data)
     let b = std.bytes.Bytes.with_capacity(KEEP_HEAD + data.len())
     b.push_bytes(KEEP_FILE)
@@ -244,8 +265,48 @@ fn Keeper.home_may(mut k: Keeper, home: u32, now: u64) -> bool {
     true
 }
 
+/// The same question without taking the place.
+fn Keeper.home_has(k: Keeper, home: u32, now: u64) -> bool {
+    for x in k.homes { if x.0 == home { return x.1.has(KEEP_HOME_EVERY, now) } }
+    true
+}
+
 /// The address a connection counts for. This machine itself, 127.x, is a proxy in front and counts for nobody.
 pub fn keep_home(addr: u32) -> u32 { if addr >> 24 == 127 { 0 } else { addr } }
+
+/// Whether an address is one of a home or of this machine, where a proxy in front of the hub would be.
+pub fn keep_near(addr: u32) -> bool {
+    addr >> 24 == 127 || addr >> 24 == 10 || addr >> 20 == 0xAC1 || addr >> 16 == 0xC0A8
+}
+
+/// The address a proxy names in X-Forwarded-For: the last one, which the proxy itself wrote. Of an IPv6 address the first
+/// half counts, which is one household. 0 for anything else.
+pub fn keep_told(header: str) -> u32 {
+    let parts = header.split(",")
+    let last = parts[parts.len() - 1].trim()
+    let four = last.split(".")
+    if four.len() == 4 {
+        let out: u32 = 0
+        for p in four {
+            let n = std.num.parse_u64(p) ?? 256
+            if n > 255 { return 0 }
+            out = out << 8u8 | n.to_u32()
+        }
+        return out
+    }
+    if !last.contains(":") || last.len() > 45 { return 0 }
+    let half = ""
+    let groups: u64 = 0
+    for p in last.split(":") {
+        if groups == 4 || p == "" { break }
+        half.push(p)
+        half.push(":")
+        groups += 1
+    }
+    let hash = std.crypto.sha256(std.bytes.of_str(half))
+    // Never 0, and never one that reads as this machine.
+    0xF000_0000 | hash[0].to_u32() << 16u8 | hash[1].to_u32() << 8u8 | hash[2].to_u32()
+}
 
 /// Whether a write may begin, and begins it. `busy` is how many other connections have a copy on its way in.
 fn Keeper.begin(mut k: Keeper, mut g: Guest, place: [u8], size: u64, hash: [u8], busy: u64, now: u64) -> u8 {
@@ -257,8 +318,7 @@ fn Keeper.begin(mut k: Keeper, mut g: Guest, place: [u8], size: u64, hash: [u8],
         if !k.all[i].allow.take(KEEP_BURST, KEEP_EVERY, now) { return KEEP_OFTEN }
     } else {
         if k.all.len() >= k.most { return KEEP_FULL }
-        if g.home != 0 && !k.home_may(g.home, now) { return KEEP_OFTEN }
-        if !k.fresh_places.take(KEEP_NEW_BURST, KEEP_NEW_EVERY, now) { return KEEP_OFTEN }
+        if g.home != 0 && !k.home_has(g.home, now) || !k.fresh_places.has(KEEP_NEW_EVERY, now) { return KEEP_OFTEN }
     }
     g.upload = .Some(Upload { place: std.slice.to_vec(place), size, hash: std.slice.to_vec(hash), data: Vec.with_capacity(size), until: now + KEEP_UPLOAD_MS })
     0
@@ -340,7 +400,7 @@ pub fn Keeper.take(mut k: Keeper, mut g: Guest, frame: [u8], fresh: [u8], busy: 
                 return out
             }
         }
-        let status: u8 = if !whole || !std.slice.eq(std.crypto.sha256(u.data), u.hash.view_of()) { KEEP_NOT_WHOLE } else { k.store(place, u.data, day, now) }
+        let status: u8 = if !whole || !std.slice.eq(std.crypto.sha256(u.data), u.hash.view_of()) { KEEP_NOT_WHOLE } else { k.store(g.home, place, u.data, day, now) }
         g.fresh = std.slice.to_vec(fresh)
         out.push(keep_reply('k', place, status, g.fresh, []))
         return out

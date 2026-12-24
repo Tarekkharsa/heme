@@ -18,12 +18,12 @@ const SILENCE: u64 = 75000
 const LISTENER: u64 = 0
 const SIGNALS: u64 = 1
 
-const USAGE: str = "usage: heme-hub [--port 7777] [--lan] [--page out/heme.html] [--copies DIR|none] [--copies-most 64]"
+const USAGE: str = "usage: heme-hub [--port 7777] [--lan] [--page out/heme.html] [--copies DIR|none] [--copies-most 64] [--behind-proxy]"
 
-pub struct Hub { conns: Vec<Conn>, page: std.bytes.Bytes, poll: std.sys.Poller, next: u64, now: u64, keep: Keeper }
+pub struct Hub { conns: Vec<Conn>, page: std.bytes.Bytes, poll: std.sys.Poller, next: u64, now: u64, keep: Keeper, proxy: bool }
 
 /// `copies` is the folder for the copies that cards open: "" for the usual one, "none" to keep none.
-struct Options { port: u16 = 7777, lan: bool = false, page: str = "out/heme.html", help: bool = false, copies: str = "", copies_most: u64 = KEEP_COPIES }
+struct Options { port: u16 = 7777, lan: bool = false, page: str = "out/heme.html", help: bool = false, copies: str = "", copies_most: u64 = KEEP_COPIES, proxy: bool = false }
 
 struct Refused { why: str }
 
@@ -34,6 +34,8 @@ priv fn options(args: Vec<str>) -> Options fails { Refused } {
         let a: view str = args[i]
         if a == "--lan" {
             o.lan = true
+        } else if a == "--behind-proxy" {
+            o.proxy = true
         } else if a == "--help" || a == "-h" {
             o.help = true
         } else if a == "--port" || a == "--page" || a == "--copies" || a == "--copies-most" {
@@ -199,7 +201,10 @@ priv fn Hub.take(mut h: Hub, i: u64, frame: Vec<u8>) needs { std.sys.Fs, std.sys
             let room: Vec<u8> = frame.slice(head, head + ROOM)
             if op == '>' {
                 // Only who is in a room may speak in it.
-                if h.conns[i].in_also(room) { h.pass(i, room, frame.view_of()[head + ROOM..]) }
+                // What it says may not look like a word of the hub itself, which goes to a room without a name in front.
+                let said = frame.view_of()[head + ROOM..]
+                let ours = said.len() >= 5 && (std.slice.eq(said[..5], b"HEME2") || std.slice.eq(said[..5], b"HEME3"))
+                if h.conns[i].in_also(room) && !ours { h.pass(i, room, said) }
             } else {
                 let said = h.conns[i].set_also(op, room)
                 if said != 0 { h.conns[i].push(also_frame(said, room, [])) }
@@ -256,7 +261,9 @@ priv fn Hub.accept(mut h: Hub, listener: i32) needs { std.sys.Net, std.sys.Poll,
         let from_ = std.os.from_raw(fd)
         let home: u32 = std.os.peer_addr(from_) catch { std.os.Errno { .. } => 0 }
         let _ = std.os.into_raw(move from_)
-        h.conns.push(Conn { id, fd, guest: Guest { home: keep_home(home) }, heard: h.now, pinged: h.now, deadline: h.now + PATIENCE })
+        // A proxy on this machine is believed about who it speaks for, and one in a container beside the hub when told so.
+        let proxied = home >> 24 == 127 || h.proxy && keep_near(home)
+        h.conns.push(Conn { id, fd, proxied, guest: Guest { home: keep_home(home) }, heard: h.now, pinged: h.now, deadline: h.now + PATIENCE })
     }
 }
 
@@ -293,7 +300,7 @@ priv fn Hub.tick(mut h: Hub) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.
     // Once an hour, copies that nobody wrote for too long go.
     if h.now >= h.keep.swept + 3_600_000 {
         h.keep.swept = h.now
-        h.keep.sweep(today())
+        h.keep.look_back(today(), h.now)
     }
     for i in 0..h.conns.len() {
         h.conns[i].guest.tidy(h.now)
@@ -381,7 +388,7 @@ priv fn serve(o: Options, move page: std.bytes.Bytes) needs { std.sys.Net, std.s
     let stop = std.sys.Signals.open([.Term, .Int, .Hup])?
     defer std.sys.Signals.close(move stop) ?? ()
     let copies = copies_dir(o)
-    let h = Hub { conns: [], page: move page, poll: std.sys.Poll.open()?, next: 2, now: clock(), keep: Keeper.new(copies, o.copies_most) }
+    let h = Hub { conns: [], page: move page, poll: std.sys.Poll.open()?, next: 2, now: clock(), keep: Keeper.new(copies, o.copies_most), proxy: o.proxy }
     std.sys.Poll.register(mut h.poll, l.borrow().raw_fd(), token(LISTENER), std.sys.Interest.of(.Readable))?
     if std.sys.Signals.poll_fd(stop) is .Some(fd) { std.sys.Poll.register(mut h.poll, fd.raw_fd(), token(SIGNALS), std.sys.Interest.of(.Readable))? }
     std.sys.Stdio.write_out(addresses(o.lan, port, copies))?

@@ -16,6 +16,8 @@ struct Fam {
     spies: Vec<FmSpy>
     /// A device for which the shared rooms are slow just now (99: none), and what waits on the way to and from it.
     late: u64, held_out: Vec<Vec<u8>>, held_in: Vec<Vec<u8>>
+    /// A hub that loses every `lose`th frame of the shared rooms (0: none), and one that passes each of them twice.
+    lose: u64, twice: bool, passed: u64
 }
 
 fn fm_room(f: [u8]) -> Vec<u8> {
@@ -37,7 +39,7 @@ fn fm_frame(op: u8, room: Vec<u8>, rest: [u8]) -> Vec<u8> {
 fn fam() -> Fam { fam_sized(110, 34) }
 
 fn fam_sized(w: u64, h: u64) -> Fam {
-    let t = Fam { all: [], first: [], more: [], off: [], now: 90_000_000, old: false, tape: [], spies: [], late: 99, held_out: [], held_in: [] }
+    let t = Fam { all: [], first: [], more: [], off: [], now: 90_000_000, old: false, tape: [], spies: [], late: 99, held_out: [], held_in: [], lose: 0, twice: false, passed: 0 }
     // The fifth belongs to nobody here and is in no circle.
     for (name, cols, rows) in [("=tom-desk", w, h), ("=tom-phone", 45u64, 40u64), ("=anna-tablet", w, h), ("=anna-phone", 45, 40), ("=eve", 110, 34)] {
         t.all.push(ft_desk(name, cols, rows, 0, 60 + t.all.len()))
@@ -91,6 +93,13 @@ fn Fam.pass(mut t: Fam, i: u64, f: Vec<u8>) {
         room = fm_room(f)
         if !t.in_room(i, room) { return }
         body = std.slice.to_vec(f[38..])
+        t.passed += 1
+        if t.lose > 0 && t.passed % t.lose == 0 { return }
+        if t.twice {
+            t.twice = false
+            t.pass(i, f.clone())
+            t.twice = true
+        }
         t.tape.push(body.clone())
         for k in 0..t.spies.len() { if std.bytes.eq(t.spies[k].room, room) { t.spies[k].link.receive(body, mut t.spies[k].store, t.now, 1_750_000_000_000 + t.now) } }
     }
@@ -160,7 +169,8 @@ fn Fam.say(mut t: Fam, i: u64, line: str) {
 }
 
 fn Fam.yes(mut t: Fam, i: u64) {
-    t.all[i].key('y', 0)
+    // A list asks for nothing and is kept as it is made: then there is no question, and "y" would be a letter.
+    if t.all[i].glass.draft is .Some(_) || t.all[i].card is .Some(_) || t.all[i].over != .None { t.all[i].key('y', 0) }
     t.run(1500)
 }
 
@@ -463,7 +473,8 @@ test "share: on a watch, and on the phone page" {
     t.yes(0)
     t.say(0, "share my shopping list with Anna")
     assert screen_text(t.all[0]).contains("share Shopping") && t.all[0].parts_text().contains("said\tshare Shopping with Anna?. Anna sees it and")
-    assert pa_list(t.all[0]).contains("text y share\ntext n no\n")
+    // A watch has no keys: its two answers are buttons, and no letter is named.
+    assert pa_list(t.all[0]).contains("button share\nbutton no\n")
     t.yes(0)
     assert t.all[0].shared("shopping") && t.all[0].parts_text().contains("said\tthe link for Anna. Open it on a") && screen_text(t.all[0]).contains("larger device to")
     t.all[0].key('y', 0)
@@ -475,7 +486,7 @@ test "share: on a watch, and on the phone page" {
     t.all[1].key('y', 0)
     t.say(2, link)
     t.run(3000)
-    assert t.all[2].parts_text().contains("said\ttake shopping?. tom-desk shares") && pa_list(t.all[2]).contains("text y take\ntext n no\n")
+    assert t.all[2].parts_text().contains("said\ttake shopping?. tom-desk shares") && pa_list(t.all[2]).contains("button take\nbutton no\n")
     t.yes(2)
     t.run(3000)
     assert t.all[2].has_widget("shopping") && t.all[3].has_widget("shopping") && t.all[3].shared("shopping")
@@ -601,7 +612,7 @@ test "share: it asks once what the person is called, and the other one reads tha
     u.all[0].shares.unnamed = false
     u.say(0, "share my shopping list with Anna")
     u.say(0, "a timer for 10 minutes")
-    assert u.all[0].settle.comfort.name == "" && u.all[0].glass.draft is .Some(_)
+    assert u.all[0].settle.comfort.name == "" && u.all[0].has_widget("timer")
 }
 
 test "share: a link that is refused leaves nothing, not even the way to its hub" {

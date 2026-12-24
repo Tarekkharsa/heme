@@ -31,7 +31,7 @@ import java.util.TimeZone;
  */
 final class Rings {
     static final String RING = "os.heme.RING", QUIET = "os.heme.QUIET", DONE = "os.heme.DONE", LATER = "os.heme.LATER";
-    private static final String LOUD = "rings", TAG = "ring";
+    private static final String LOUD = "rings", LETTERS = "letters", TAG = "ring";
     /** How long it sounds, and how late it still sounds over and over. */
     private static final long MINUTE = 60_000;
     /** Android shows only so many of one app, and more than a few help nobody. */
@@ -43,10 +43,50 @@ final class Rings {
         One(String key, long at, long wall, String text) { this.key = key; this.at = at; this.wall = wall; this.text = text; }
         /** The words of `done` and the others: which one, and the moment it is for. */
         String name() { return key + " " + at; }
+        /** A message from somebody: shown once, quietly, and not as an alarm. */
+        boolean letter() { return key.startsWith("letter-"); }
     }
 
     private Rings() { }
-    private static SharedPreferences kept(Context c) { return c.getSharedPreferences("rings", Context.MODE_PRIVATE); }
+    /**
+     * Before the first unlock after a restart only the device's own storage can be read. A copy of the times is kept
+     * there, with the title instead of the words, so that a reminder rings then too and tells nobody what it is for.
+     */
+    private static SharedPreferences kept(Context c) {
+        return (locked(c) ? c.createDeviceProtectedStorageContext() : c).getSharedPreferences("rings", Context.MODE_PRIVATE);
+    }
+    static boolean locked(Context c) {
+        if (Build.VERSION.SDK_INT < 24) return false;
+        android.os.UserManager u = (android.os.UserManager) c.getSystemService(Context.USER_SERVICE);
+        return u != null && !u.isUserUnlocked();
+    }
+    /** After the unlock: what rang and what was pressed meanwhile counts here too. */
+    static synchronized void unlocked(Context c) {
+        if (Build.VERSION.SDK_INT < 24 || locked(c)) return;
+        SharedPreferences early = c.createDeviceProtectedStorageContext().getSharedPreferences("rings", Context.MODE_PRIVATE), here = kept(c);
+        if (!early.getBoolean("woke", false)) return;
+        String said = early.getString("said", "");
+        Set<String> called = new HashSet<>(here.getStringSet("called", new HashSet<>()));
+        called.addAll(early.getStringSet("called", new HashSet<>()));
+        here.edit().putString("said", here.getString("said", "") + said).putStringSet("called", called).commit();
+        early.edit().remove("said").remove("woke").commit();
+    }
+    /** What called already, also in the copy for before the unlock, so that a restart doesn't call it again. */
+    private static void remember(Context c, Set<String> called) {
+        kept(c).edit().putStringSet("called", called).putBoolean("woke", locked(c)).commit();
+        if (Build.VERSION.SDK_INT >= 24 && !locked(c)) c.createDeviceProtectedStorageContext().getSharedPreferences("rings", Context.MODE_PRIVATE).edit().putStringSet("called", called).commit();
+    }
+    /** The copy for before the unlock: no messages, and no words but the title. */
+    private static void early(Context c, String list) {
+        if (Build.VERSION.SDK_INT < 24) return;
+        String[] lines = list.split("\n");
+        StringBuilder out = new StringBuilder(lines.length > 0 ? lines[0] : "");
+        for (int i = 1; i < lines.length; i++) {
+            String[] p = lines[i].split("\t", 4);
+            if (p.length == 4 && !p[0].startsWith("letter-")) out.append('\n').append(p[0]).append('\t').append(p[1]).append('\t').append(p[2]).append('\t').append(word(c, 1, c.getString(R.string.rings)));
+        }
+        c.createDeviceProtectedStorageContext().getSharedPreferences("rings", Context.MODE_PRIVATE).edit().putString("list", out.append('\n').toString()).commit();
+    }
     private static NotificationManager shade(Context c) { return (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE); }
 
     // What the kernel said.
@@ -73,20 +113,26 @@ final class Rings {
     }
     /** A new list from the kernel. True when there is something to ring for and the person was never asked. */
     static synchronized boolean heard(Context c, String list) {
+        unlocked(c);
         kept(c).edit().putString("list", list).commit();
         List<One> all = list(c);
         Set<String> there = new HashSet<>(), called = new HashSet<>();
         for (One o : all) there.add(o.name());
         // What was answered, here or on another device, goes away.
         for (String s : kept(c).getStringSet("called", new HashSet<>())) if (there.contains(s)) called.add(s); else away(c, s);
-        kept(c).edit().putStringSet("called", called).commit();
+        // What came while Heme is in sight was seen there. What comes while it is closed is told now.
+        if (Core.inSight) for (One o : all) { if (o.letter()) called.add(o.name()); }
+        remember(c, called);
+        early(c, list);
+        if (!Core.inSight) call(c, 0);
+        Keep.check(c);
         next(c);
         return !all.isEmpty() && Build.VERSION.SDK_INT >= 33 && !mayNotify(c) && !kept(c).getBoolean("asked", false);
     }
 
     // What the person said, until a kernel has heard it.
 
-    private static void hold(Context c, String line) { kept(c).edit().putString("said", kept(c).getString("said", "") + line + "\n").commit(); }
+    private static void hold(Context c, String line) { kept(c).edit().putString("said", kept(c).getString("said", "") + line + "\n").putBoolean("woke", locked(c)).commit(); }
     static synchronized String[] said(Context c) {
         String s = kept(c).getString("said", "");
         if (s.isEmpty()) return new String[0];
@@ -97,7 +143,7 @@ final class Rings {
     static synchronized void answer(Context c, boolean done, String name) {
         hold(c, (done ? "done " : "later ") + name);
         away(c, name);
-        if (!done) for (One o : list(c)) if (o.name().equals(name)) {
+        if (!done) for (One o : list(c)) if (o.name().equals(name) && !o.letter()) {
             kept(c).edit().putString("list", kept(c).getString("list", "").trim() + "\n" + o.key + "\t" + (System.currentTimeMillis() + 10 * MINUTE) + "\t0\t" + o.text + "\n").commit();
             break;
         }
@@ -149,9 +195,9 @@ final class Rings {
             hold(c, "rang " + o.name());
             boolean fresh = now - o.at < MINUTE;
             if (n++ < MOST) show(c, o, fresh);
-            loud |= fresh;
+            loud |= fresh && !o.letter();
         }
-        kept(c).edit().putStringSet("called", called).commit();
+        remember(c, called);
         AlarmManager clock = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         // It sounds until somebody answers, and at most a minute.
         if (loud && clock != null) {
@@ -164,7 +210,7 @@ final class Rings {
     /** The same notifications, without going on sounding. */
     static synchronized void quiet(Context c) {
         Set<String> called = kept(c).getStringSet("called", new HashSet<>());
-        for (One o : list(c)) if (called.contains(o.name()) && isUp(c, o.name())) show(c, o, false);
+        for (One o : list(c)) if (called.contains(o.name()) && !o.letter() && isUp(c, o.name())) show(c, o, false);
     }
     /** Heme came into sight: it shows them itself. They count as called, so that leaving doesn't call again. */
     static synchronized void seen(Context c) { for (String s : kept(c).getStringSet("called", new HashSet<>())) away(c, s); }
@@ -187,8 +233,30 @@ final class Rings {
     }
     static final long[] SHAKE = {0, 400, 200, 400, 1500};
 
+    @TargetApi(26) private static void letterChannel(Context c) {
+        NotificationChannel n = new NotificationChannel(LETTERS, word(c, 9, c.getString(R.string.letters)), NotificationManager.IMPORTANCE_DEFAULT);
+        n.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+        shade(c).createNotificationChannel(n);
+    }
+    /** A message: once, with the sound of a notification, and "read" as its only button. Over the lock screen only "Messages". */
+    @SuppressWarnings("deprecation")
+    private static void letter(Context c, One o) {
+        Notification.Builder b, outside;
+        if (Build.VERSION.SDK_INT >= 26) { letterChannel(c); b = new Notification.Builder(c, LETTERS); outside = new Notification.Builder(c, LETTERS); }
+        else { b = new Notification.Builder(c).setDefaults(Notification.DEFAULT_SOUND); outside = new Notification.Builder(c); }
+        String title = word(c, 9, c.getString(R.string.letters));
+        outside.setSmallIcon(R.drawable.bell).setContentTitle(title);
+        b.setSmallIcon(R.drawable.bell).setColor(0xFFE8324C).setContentTitle(title).setContentText(o.text)
+            .setStyle(new Notification.BigTextStyle().bigText(o.text)).setWhen(o.at).setShowWhen(true)
+            .setCategory(Notification.CATEGORY_MESSAGE).setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(outside.build())
+            .setContentIntent(open(c, Heme.class, "")).setOnlyAlertOnce(true).setAutoCancel(true)
+            .addAction(new Notification.Action.Builder(0, word(c, 8, c.getString(R.string.read)), press(c, DONE, o.name())).build());
+        try { shade(c).notify(o.name(), 1, b.build()); Log.i(Core.TAG, "a message"); } catch (RuntimeException e) { Log.w(Core.TAG, "no notification", e); }
+    }
+
     @SuppressWarnings("deprecation")
     private static void show(Context c, One o, boolean fresh) {
+        if (o.letter()) { letter(c, o); return; }
         Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
         AudioAttributes how = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
         Notification.Builder b;

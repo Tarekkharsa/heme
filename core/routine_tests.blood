@@ -1,0 +1,166 @@
+/// Routines held to what people say: made in five languages, gone through by voice, never a word about a missed day.
+namespace heme
+
+priv fn rt_is(ok: bool, what: str) {
+    if !ok { let _ = dbg(what.clone()) }
+    assert ok
+}
+
+/// The steps of a routine as "Bath 15|A story 10".
+priv fn rt_steps(d: Desk, name: str) -> str {
+    let out: Vec<str> = []
+    if d.thing_kept(name, "steps") is .List(xs) { for x in xs { out.push("${w_show(w_ring_field(x, "what"))} ${w_show(w_ring_field(x, "mins"))}") } }
+    std.text.join(out, "|")
+}
+
+test "routine: made with steps to begin with, in five languages" {
+    for (line, kind) in [("a morning routine", "morning"), ("help me build an evening routine", "evening"), ("make me a study routine", "study"), ("a bedtime routine for my kids", "bedtime"),
+        ("روتين الصباح", "morning"), ("eine Morgenroutine", "morning"), ("mach mir eine Abendroutine", "evening"), ("une routine du matin", "morning"), ("aide-moi à créer une routine du soir", "evening"), ("una rutina de la mañana", "morning"), ("hazme una rutina de estudio", "study")] {
+        let d = cal_desk(100, 40)
+        d.submit(line)
+        let called = w_show(d.thing_kept("routine", "name"))
+        rt_is(d.cal_made("routine") && routine_kind(said_words(called)) == kind && d.routine_count("routine") == 4, "$line: $called ${rt_steps(d, "routine")} ${cal_answer(d)}")
+        // The same words find it again, in whatever language it was made.
+        rt_is(d.routine_for(kind, "") == "routine", line)
+    }
+}
+
+test "routine: with the person's own steps, a name and a time" {
+    let d = cal_desk(100, 40)
+    d.submit("a morning routine at 7: drink water, stretch for 5 minutes, wash and dress 10, coffee and read 20")
+    rt_is(rt_steps(d, "routine") == "Drink water 0|Stretch 5|Wash and dress 10|Coffee 0|Read 20", rt_steps(d, "routine"))
+    rt_is(d.thing_kept("routine", "at") is .Num(n) && n == 420 * W_ONE && cal_answer(d).contains("7:00"), cal_answer(d))
+    let e = cal_desk(100, 40)
+    e.submit("a routine for reading")
+    rt_is(w_show(e.thing_kept("routine", "name")) == "Reading routine" && cal_answer(e).contains("no steps"), "${w_show(e.thing_kept("routine", "name"))} ${cal_answer(e)}")
+    let f = cal_desk(100, 40)
+    f.submit("evening routine at 9")
+    rt_is(f.thing_kept("routine", "at") is .Num(n) && n == 1260 * W_ONE, cal_answer(f))
+}
+
+test "routine: gone through by voice, one step at a time" {
+    let d = cal_desk(100, 40)
+    d.cal_say("a bedtime routine")
+    d.submit("start my bedtime routine")
+    rt_is(cal_answer(d).contains("Tidy the toys, 5 minutes"), cal_answer(d))
+    d.submit("done")
+    rt_is(cal_answer(d).contains("Bath"), cal_answer(d))
+    d.submit("überspringen")
+    rt_is(cal_answer(d).contains("Pyjamas"), cal_answer(d))
+    d.submit("terminé")
+    rt_is(cal_answer(d).contains("A story"), cal_answer(d))
+    d.submit("تم")
+    rt_is(cal_answer(d).contains("Well done") && cal_answer(d).contains("1 of the last 30"), cal_answer(d))
+    // Now "done" is nobody's answer again.
+    assert !d.routine_answer("done")
+    d.submit("how am I doing")
+    rt_is(cal_answer(d).contains("1 of the last 30"), cal_answer(d))
+}
+
+test "routine: a bad day has a short one, and a missed one is no loss" {
+    let d = cal_desk(100, 40)
+    d.cal_say("a morning routine")
+    d.submit("I missed yesterday")
+    rt_is(cal_answer(d).contains("still counts") && d.glass.next_up.all.len() == 1, cal_answer(d))
+    d.submit("I'm tired today")
+    rt_is(cal_answer(d).contains("Drink a glass of water"), cal_answer(d))
+    d.submit("done")
+    // One step was the whole of it, and the day counts.
+    rt_is(cal_answer(d).contains("1 of the last 30"), cal_answer(d))
+    d.submit("start my morning routine")
+    d.submit("stop")
+    rt_is(cal_answer(d).contains("not today"), cal_answer(d))
+}
+
+test "routine: done without looking here, it only has to be said" {
+    let d = cal_desk(100, 40)
+    assert !d.routine_hears("I did my evening routine")
+    d.cal_say("an evening routine")
+    d.submit("I did my evening routine")
+    rt_is(cal_answer(d).contains("1 of the last 30"), cal_answer(d))
+    // Twice in a day is once.
+    for line in ["I did my evening routine today", "ich habe meine Abendroutine gemacht", "j'ai fait ma routine du soir", "hice mi rutina de la noche", "فعلت روتين المساء"] { rt_is(d.routine_hears(line) && cal_answer(d).contains("1 "), "$line: ${cal_answer(d)}") }
+    d.submit("how is my routine going")
+    rt_is(cal_answer(d).contains("1 of the last 30"), cal_answer(d))
+}
+
+test "routine: a habit hangs on what the person does anyway" {
+    for (line, after, step) in [("after breakfast I want to walk for 10 minutes", "breakfast", "Walk 10"), ("every day after lunch I want to read", "lunch", "Read 0"), ("I want to stretch 5 minutes after my morning coffee", "my morning coffee", "Stretch 5"),
+        ("Nach dem Frühstück will ich 10 Minuten gehen", "Frühstück", "Gehen 10"), ("après le dîner je veux lire 10 minutes", "dîner", "Lire 10"), ("después de desayunar quiero caminar 10 minutos", "desayunar", "Caminar 10"), ("بعد الفطور أريد أن أمشي 10 دقائق", "الفطور", "أمشي 10")] {
+        let d = cal_desk(100, 40)
+        d.submit(line)
+        rt_is(d.cal_made("routine") && w_show(d.thing_kept("routine", "after")) == after && rt_steps(d, "routine") == step, "$line: ${w_show(d.thing_kept("routine", "after"))} ${rt_steps(d, "routine")} ${cal_answer(d)}")
+    }
+    // The next one after the same goes behind it.
+    let d = cal_desk(100, 40)
+    d.cal_say("after breakfast I want to walk for 10 minutes")
+    d.submit("every day after breakfast I want to call my mother")
+    rt_is(rt_steps(d, "routine") == "Walk 10|Call my mother 0", rt_steps(d, "routine"))
+}
+
+test "routine: a wish that may be an errand is asked about, in five languages" {
+    for line in ["after work I want to buy milk", "nach der Arbeit will ich Milch kaufen", "après le travail je veux acheter du lait", "después del trabajo quiero comprar leche", "بعد العمل أريد أن أشتري الحليب"] {
+        let d = cal_desk(100, 40)
+        d.submit(line)
+        rt_is(d.glass.draft is .None && d.glass.next_up.all.len() == 2, "$line: ${cal_answer(d)}")
+        let daily = d.glass.next_up.all[0].line.clone()
+        let once = d.glass.next_up.all[1].line.clone()
+        d.submit(daily)
+        rt_is(d.cal_made("routine"), "$daily: ${cal_answer(d)}")
+        let e = cal_desk(100, 40)
+        e.submit(once)
+        rt_is((e.draft_name() != "" || e.glass.live.len() > 0) && !e.cal_made("routine"), "$once: ${cal_answer(e)}")
+    }
+}
+
+test "routine: help me get organised asks for one part of the day" {
+    for line in ["help me get organised", "a routine", "hilf mir meinen Tag zu organisieren", "aide-moi à organiser ma journée", "ayúdame a organizar mi día", "ساعدني في تنظيم يومي"] {
+        let d = cal_desk(100, 40)
+        d.submit(line)
+        rt_is(d.glass.next_up.all.len() == 3 && d.glass.draft is .None, "$line: ${cal_answer(d)}")
+        let pick = d.glass.next_up.all[0].line.clone()
+        d.submit(pick)
+        rt_is(d.cal_made("routine"), "$pick: ${cal_answer(d)}")
+    }
+}
+
+test "routine: the cue by words, once it is in front" {
+    let d = cal_desk(100, 40)
+    d.cal_say("an evening routine")
+    d.submit("after dinner")
+    rt_is(w_show(d.thing_kept("routine", "after")) == "dinner" && cal_answer(d).contains("after dinner"), cal_answer(d))
+    d.submit("my evening routine at 21:30")
+    rt_is(d.thing_kept("routine", "at") is .Num(n) && n == 1290 * W_ONE, cal_answer(d))
+}
+
+test "routine: sentences that stay somebody else's" {
+    let d = cal_desk(100, 40)
+    for line in ["share my morning routine with Anna", "a routine check at the dentist on friday at 10", "delete my evening routine", "what is a routine", "remind me to call the bank after lunch", "after work I want to go to the dentist tomorrow", "done", "stop", "start", "after dinner", "I failed", "how am I doing", "good morning", "a timer for 5 minutes", "I'm tired today", "a shopping list"] {
+        rt_is(!d.routine_hears(line) && !d.routine_answer(line), line)
+    }
+    d.cal_say("a morning routine")
+    for line in ["done", "stop", "yes", "good morning", "remind me to call the bank after lunch"] { rt_is(!d.routine_answer(line), line) }
+}
+
+test "routine: known by heart, it offers to stop ringing" {
+    let src = catalogue_source("routine")
+    src = ask_with_value(src, "at", "420")
+    src = ask_with_value(src, "steps", "[(what: \"Walk\", mins: 5, least: false)]")
+    src = ask_with_value(src, "done", "[${std.text.join(["${20000 + i}" for i in 0..21], ", ")}]")
+    let e = cal_desk(100, 40)
+    assert e.thing_make(src, "x", "x")
+    let _ = e.tick(e.now + 200)
+    rt_is(screen_text(e).contains("You know this one by now"), screen_text(e))
+}
+
+test "typing: no beginning of a sentence stops Heme" {
+    for line in ["note x", "note que je dois", "note to self buy milk", "الطوارئ x", "الاسعاف x", "بالشرطه x"] {
+        let d = cal_desk(53, 50)
+        for c in line.chars() {
+            d.key(c, 0)
+            let _ = d.tick(d.now + 40)
+        }
+        for _ in 0..20 { let _ = d.tick(d.now + 100) }
+        rt_is(d.glass.line == line, d.glass.line)
+    }
+}

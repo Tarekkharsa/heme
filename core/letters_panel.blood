@@ -1,0 +1,570 @@
+/// The conversation on the glass: large plain bubbles, who wrote what and when, what is known of each message of
+/// this person's own, a few ready words, the field, and a button to speak. On a watch: the newest, ready words, voice.
+namespace heme
+
+/// Ready words, a press each: what a watch answers with, and a quick answer anywhere. Labels, so in every language.
+const LETTERS_READY: str = "yes|no|OK|on my way|call you later|thank you"
+/// What a voice says into an open conversation to send it, or to close it.
+const LETTERS_GO: str = "send|send it|send that|send the message|senden|abschicken|schick es|envoie|envoyer|envoie le|envoie-le|envia|enviar|envialo|mandalo|ارسل|ارسلها|ابعت"
+
+/// One row of the conversation as drawn. `side` 0 the others', 1 this person's, 2 across; `kind` 0 words, 1 who wrote,
+/// 2 when and what is known, 3 a thing, 4 the button that takes it, 5 a notice.
+struct LetterRow { text: str, side: u8, kind: u8, id: str, said: str, w: u64 = 0 }
+
+/// Where everything of the panel is. `buttons`: place, what it does, label.
+struct LetterPlan { frame: Rect, bar: u64, talk: Rect, field: Rect, away: Rect, buttons: Vec<(Rect, str, str)> }
+
+pub fn Desk.letters_open(mut d: Desk, name: str) {
+    d.letters.open = name.clone()
+    d.letters.up = 0
+    d.letters.pick = 0
+    d.letters.press = .None
+    d.letters.mark = 0
+    d.over = .Letters
+    d.stale = true
+}
+
+/// The list of conversations, in the same panel.
+pub fn Desk.letters_list(mut d: Desk) {
+    d.letters_open("")
+}
+
+pub fn Desk.letters_close(mut d: Desk) {
+    if d.letters.speaking { d.talk(false) }
+    d.letters.speaking = false
+    d.letters.press = .None
+    if d.over == .Letters { d.over = .None }
+    d.stale = true
+}
+
+fn Desk.letters_frame(d: Desk) -> Rect { if d.tiny() { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } } else { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, 1) } } }
+
+/// Rows a button takes: a thumb needs more than a mouse.
+fn Desk.letters_tall(d: Desk) -> u64 { if d.narrow() && !d.tiny() && d.grid.h >= 24 { 3 } else { 1 } }
+
+fn Desk.letters_plan(d: Desk) -> LetterPlan {
+    let r = d.letters_frame()
+    let tall = d.letters_tall()
+    let tiny = d.tiny()
+    let buttons: Vec<(Rect, str, str)> = []
+    let pad: u64 = if tall > 1 { 4 } else { 2 }
+    let close = "×"
+    let right = less(r.x + r.w, columns(close) + pad + 1)
+    buttons.push((Rect { x: right, y: r.y, w: columns(close) + pad, h: tall }, "close", close.clone()))
+    if d.letters.open != "" && !tiny {
+        let label = if d.from_right() { "${d.label("messages")} ›" } else { "‹ ${d.label("messages")}" }
+        buttons.push((Rect { x: r.x + 1, y: r.y, w: columns(label) + pad, h: tall }, "back", label))
+    }
+    let bottom = r.y + r.h
+    if d.letters.open == "" { return LetterPlan { frame: r, bar: tall, talk: Rect { x: r.x, y: r.y + tall + 1, w: r.w, h: less(r.h, tall + 1) }, field: Rect { x: 0, y: 0, w: 0, h: 0 }, away: Rect { x: 0, y: 0, w: 0, h: 0 }, buttons } }
+    let mic = d.powers & FAR_MIC != 0 && d.can_hear() && !d.settle_silent()
+    // The field, with send beside it. A watch has no room to type: it shows the field only for words that were said.
+    let field = Rect { x: 0, y: 0, w: 0, h: 0 }
+    let typing = !tiny || d.letters.line != ""
+    if typing {
+        bottom = less(bottom, tall)
+        let send = d.label("send")
+        let sw = columns(send) + pad
+        let sx = less(r.x + r.w, sw + 1)
+        buttons.push((Rect { x: sx, y: bottom, w: sw, h: tall }, "send", send))
+        let fx = r.x + 1
+        let end = sx
+        if mic && !tiny {
+            let speak = d.label("speak")
+            let kw = columns(speak) + pad
+            end = less(sx, kw + 1)
+            buttons.push((Rect { x: end, y: bottom, w: kw, h: tall }, "speak", speak))
+        }
+        field = Rect { x: fx, y: bottom, w: less(end, fx + 1), h: tall }
+    }
+    // Ready words: as many as fit in one row, two rows on a watch, where they are most of what is pressed.
+    let lines: u64 = if tiny { 2 } else { 1 }
+    let ready: Vec<str> = []
+    if mic && tiny { ready.push("speak") }
+    for w in LETTERS_READY.split("|") { ready.push(w.clone()) }
+    let row = 0u64
+    let x = r.x + 1
+    let top = less(bottom, (tall + (if tiny { 0 } else { 1 })) * lines)
+    let used = false
+    for w in ready {
+        let label = d.label(w)
+        let bw = columns(label) + pad
+        if x + bw + 1 > r.x + r.w {
+            row += 1
+            x = r.x + 1
+        }
+        if row >= lines || bw + 2 > r.w { break }
+        buttons.push((Rect { x, y: top + row * (tall + (if tiny { 0 } else { 1 })), w: bw, h: tall }, if w == "speak" { "speak" } else { "ready:$w" }, label))
+        used = true
+        x += bw + 1
+    }
+    if used { bottom = top }
+    // Why messages wait, in a row of its own above the ready words.
+    let away = Rect { x: r.x + 1, y: 0, w: 0, h: 0 }
+    if !tiny && d.letters_away(d.letters.open) != "" {
+        bottom = less(bottom, 1)
+        away = Rect { x: r.x + 1, y: bottom, w: less(r.w, 2), h: 1 }
+    }
+    let head = if tiny { 1 } else { tall + 1 }
+    // In Arabic the panel is the other way round: back at the right, the field at the right, ready words from the right.
+    if d.from_right() {
+        for k in 0..buttons.len() { buttons[k].0.x = less(r.x + r.w, buttons[k].0.x - r.x + buttons[k].0.w) }
+        if field.w > 0 { field.x = less(r.x + r.w, field.x - r.x + field.w) }
+    }
+    LetterPlan { frame: r, bar: tall, talk: Rect { x: r.x, y: r.y + head, w: r.w, h: less(less(bottom, r.y + head), if tiny { 0 } else { 1 }) }, field, away, buttons }
+}
+
+/// The time of a message, as this person reads it: the hour today, else the day too.
+fn Desk.letters_when(d: Desk, at: u64) -> str { d.ring_when(at * 1000) }
+
+/// What is known of a message of this person's own, in words.
+fn Desk.letters_fate_words(d: Desk, f: LetterFate) -> str {
+    if f.of > 1 && f.step >= 2 {
+        if f.read == f.of { return d.word("letters.fate.3") }
+        if f.read > 0 { return d.word_with("letters.fate.some", "n", "${f.read}").replace("{of}", "${f.of}") }
+        if f.got == f.of { return d.word("letters.fate.2") }
+        return d.word_with("letters.fate.got", "n", "${f.got}").replace("{of}", "${f.of}")
+    }
+    d.word("letters.fate.${f.step}")
+}
+
+/// Whether the hub was handed this message: it is in what the room and this device last agreed on.
+fn Desk.letters_handed(d: Desk, name: str, id: str) -> bool {
+    let .Some(i) = d.shares.of(name) else { return false }
+    let s = d.shares.all[i]
+    s.door == 2 && d.shares.up && !s.fresh && s.seen.contains("\"$id\"")
+}
+
+/// The whole conversation as rows, in the width that bubbles may take.
+fn Desk.letters_rows(d: Desk, name: str, w: u64) -> Vec<LetterRow> {
+    let out: Vec<LetterRow> = []
+    let me = d.letters_me(name)
+    let t = d.letters_talk(name)
+    let blocked = d.letters_blocked()
+    let group = letters_people(t, me).len() > 1
+    // Whatever others write is text from outside: it is said once, at the top, and their bubbles look other.
+    let notice = d.word("letters.outside")
+    let first_row = true
+    for piece in wrap(notice, less(w, 2)) {
+        out.push(LetterRow { text: piece.clone(), side: 2, kind: 5, id: "", said: if first_row { notice.clone() } else { "" } })
+        first_row = false
+    }
+    out.push(LetterRow { text: "", side: 2, kind: 5, id: "", said: "" })
+    let bw = if d.tiny() { less(w, 1) } else { smaller(less(w * 4 / 5, 2), 56) }
+    let last = ""
+    let hidden = 0u64
+    // Only as many as can be seen, scrolled back included: each takes three rows at least.
+    let most = (d.letters.up + d.grid.h) / 2 + 8
+    let shown = d.letters_newest(name, most)
+    for m in shown {
+        if blocked.contains(m.from) {
+            hidden += 1
+            continue
+        }
+        let mine = m.from == me
+        let side: u8 = if mine { 1 } else { 0 }
+        let who = if mine { d.label("you") } else if m.by == "" { d.letters_title(name) } else { m.by.clone() }
+        if !mine && group && m.from != last { out.push(LetterRow { text: who.clone(), side, kind: 1, id: "", said: "" }) }
+        last = m.from.clone()
+        let when = d.letters_when(m.at)
+        let known = if mine { " · ${d.letters_fate_words(letters_fate(t, m, me, d.letters_handed(name, m.id)))}" } else { "" }
+        let said = "$who, $when$known: ${letters_short(m, 400)}"
+        let first = true
+        let start = out.len()
+        if m.text != "" {
+            for para in m.text.split("\n") {
+                for piece in wrap(para, less(bw, 2)) {
+                    out.push(LetterRow { text: piece.clone(), side, kind: 0, id: m.id.clone(), said: if first { said.clone() } else { "" } })
+                    first = false
+                }
+            }
+        }
+        if m.thing.kind != "" {
+            let thing = d.letters_thing_words(m.thing)
+            for piece in wrap(thing, less(bw, 2)) {
+                out.push(LetterRow { text: piece.clone(), side, kind: 3, id: m.id.clone(), said: if first { "$who, $when: $thing" } else { "" } })
+                first = false
+            }
+            if !mine && !d.letters.taken.contains(m.id) { out.push(LetterRow { text: d.label("take it"), side, kind: 4, id: m.id.clone(), said: "" }) }
+        }
+        // A bubble is as wide as its longest row: a short answer is a short bubble.
+        let widest = 0u64
+        for k in start..out.len() { if out[k].kind is 0 | 3 { widest = larger(widest, columns(out[k].text) + 2) } }
+        for k in start..out.len() { out[k].w = smaller(larger(widest, 4), bw) }
+        out.push(LetterRow { text: "$when$known", side, kind: 2, id: m.id.clone(), said: "" })
+        out.push(LetterRow { text: "", side: 2, kind: 5, id: "", said: "" })
+    }
+    if hidden > 0 { out.push(LetterRow { text: d.word_with("letters.hidden", "n", "$hidden"), side: 2, kind: 5, id: "", said: "" }) }
+    out
+}
+
+/// A list, a reminder or an appointment, in a line.
+fn Desk.letters_thing_words(d: Desk, x: LetterThing) -> str {
+    if x.kind == "list" {
+        let shown: Vec<str> = []
+        for k in 0..smaller(x.items.len(), 8) { shown.push(x.items[k].clone()) }
+        let more = if x.items.len() > 8 { ", …" } else { "" }
+        return "☰ ${if x.what == "" { d.label("list") } else { x.what.clone() }}: ${std.text.join(shown, ", ")}$more"
+    }
+    if x.kind == "date" {
+        let at = ring_moment(x.day, if x.time < 0 { 0 } else { x.time.to_u64() }, d.zone)
+        let when = d.ring_when(at)
+        // Without an hour, only the day counts.
+        if x.time < 0 { when = d.letters_day_words(x.day) }
+        return "▦ ${x.what}: $when"
+    }
+    if x.kind == "reminder" { return "⏰ ${x.what}: ${d.ring_when(x.when * 1000)}" }
+    ""
+}
+
+/// "Thursday" or "24 December": a day without its hour.
+fn Desk.letters_day_words(d: Desk, day: u64) -> str {
+    let w = d.ring_when(ring_moment(day, 0, d.zone))
+    // ring_when ends with the hour; the day is what comes before it.
+    let sp = w.rfind(" ") ?? 0
+    if sp == 0 { d.word("letters.today") } else { w[0..sp].clone() }
+}
+
+// Drawing
+
+pub fn Desk.draw_letters(mut d: Desk, t: Theme) {
+    let p = d.letters_plan()
+    let r = p.frame
+    d.grid.fill(r, 32, t.fg, t.panel)
+    d.grid.fill(Rect { x: r.x, y: r.y, w: r.w, h: p.bar }, 32, t.fg, t.bg)
+    let title = if d.letters.open == "" { d.label("messages") } else { d.letters_title(d.letters.open) }
+    // The title stands between the buttons of the bar.
+    let left = r.x + 1
+    let right = r.x + r.w
+    let middle = r.x + r.w / 2
+    for (b, _, _) in p.buttons {
+        if b.y != r.y { continue }
+        if b.x < middle { left = larger(left, b.x + b.w + 1) } else { right = smaller(right, b.x) }
+    }
+    let tw = less(right, left + 1)
+    d.grid.text_aligned(left, r.y + p.bar / 2, tw, clipped(title, tw), if d.from_right() { .Rtl } else { paper_side(title) }, t.hot, t.bg)
+    d.grid.mark(Rect { x: left, y: r.y, w: tw, h: p.bar }, PART_HEAD, title.clone(), false)
+    if d.letters.open == "" {
+        d.letters_draw_list(p, t)
+    } else {
+        d.letters_draw_talk(p, t)
+    }
+    let k = 0u64
+    for (b, run, label) in p.buttons {
+        k += 1
+        let picked = d.letters.pick == k
+        let bg = if run == "close" { t.bg } else if run == "send" { t.cool } else if run == "speak" && d.letters.speaking { t.hot } else { t.line }
+        let fg = if run == "send" || run == "speak" && d.letters.speaking { t.bg } else { t.fg }
+        d.grid.fill(b, 32, fg, if picked { t.hot } else { bg })
+        let _ = d.grid.text(b.x + less(b.w, columns(label)) / 2, b.y + b.h / 2, label, if picked { t.bg } else { fg }, if picked { t.hot } else { bg }, b.w)
+        d.grid.mark(b, PART_BUTTON, if run == "close" { d.label("close") } else { label.clone() }, false)
+    }
+    if p.field.w > 0 {
+        d.grid.fill(p.field, 32, t.fg, t.bg)
+        let y = p.field.y + p.field.h / 2
+        if d.letters.line == "" {
+            d.grid.text_aligned(p.field.x + 1, y, less(p.field.w, 2), d.label("Write here"), if d.from_right() { .Rtl } else { .Ltr }, t.dim, t.bg)
+        }
+        let s = d.letters.line.clone()
+        d.grid.typed(p.field.x + 1, y, seen_line(s, cursor_at(s, d.letters.back), less(p.field.w, 2)), t.fg, t.hot, t.bg, d.letters.pick == 0)
+        d.grid.mark(p.field, PART_FIELD, d.label("Write here"), true)
+    }
+    if p.away.w > 0 {
+        let away = d.letters_away(d.letters.open)
+        d.grid.text_aligned(p.away.x, p.away.y, p.away.w, clipped(away, p.away.w), if d.from_right() { .Rtl } else { .Ltr }, t.warn, t.panel)
+        d.grid.mark(p.away, PART_TEXT, away.clone(), false)
+    }
+}
+
+fn Desk.letters_draw_talk(mut d: Desk, p: LetterPlan, t: Theme) {
+    let a = p.talk
+    if a.h == 0 { return }
+    let rows = d.letters_rows(d.letters.open, a.w)
+    let most = less(rows.len(), a.h)
+    if d.letters.up > most { d.letters.up = most }
+    let end = rows.len() - d.letters.up
+    let top = less(end, a.h)
+    // The newest stand just above the ready words, as in any conversation, however few there are.
+    let pad = less(a.h, end - top)
+    let flip = d.from_right()
+    for k in top..end {
+        let row = rows[k]
+        let y = a.y + pad + k - top
+        if row.kind == 5 {
+            d.grid.text_aligned(a.x + 1, y, less(a.w, 2), row.text, if flip { .Rtl } else { paper_side(row.text) }, t.dim, t.panel)
+            if row.said != "" {
+                let n = 1u64
+                while k + n < end && rows[k + n].kind == 5 && rows[k + n].text != "" { n += 1 }
+                d.grid.mark(Rect { x: a.x, y, w: a.w, h: n }, PART_TEXT, row.said.clone(), false)
+            }
+            continue
+        }
+        // In Arabic the person's own words stand at the left, as their own messages do in such apps.
+        let right = (row.side == 1) != flip
+        let bw = if row.w > 0 { row.w } else { columns(row.text) + 2 }
+        let x = if right { less(a.x + a.w, bw + 1) } else { a.x + 1 }
+        if row.kind == 1 || row.kind == 2 {
+            let w = columns(row.text)
+            let tx = if right { less(a.x + a.w, w + 1) } else { a.x + 1 }
+            let _ = d.grid.text(tx, y, row.text, if row.kind == 1 { t.hot } else { t.dim }, t.panel, less(a.w, 1))
+            continue
+        }
+        if row.kind == 4 {
+            let label = row.text.clone()
+            let b = Rect { x: x + 1, y, w: columns(label) + 2, h: 1 }
+            d.grid.fill(b, 32, t.bg, t.good)
+            let _ = d.grid.text(b.x + 1, y, label, t.bg, t.good, b.w)
+            d.grid.mark(b, PART_BUTTON, label.clone(), false)
+            continue
+        }
+        // Words and things: a bubble, this person's in the calm colour, the others' as text from outside.
+        let bg = if row.side == 1 { mix(t.cool, t.panel, 5) } else { t.line }
+        d.grid.fill(Rect { x, y, w: bw, h: 1 }, 32, t.fg, bg)
+        d.grid.text_aligned(x + 1, y, less(bw, 2), row.text, paper_side(row.text), if row.kind == 3 { t.hot } else { t.fg }, bg)
+        if row.said != "" {
+            // The whole message is one part for a screen reader, on its first row.
+            let n = 1u64
+            while k + n < end && rows[k + n].id == row.id && rows[k + n].kind is 0 | 3 { n += 1 }
+            d.grid.mark(Rect { x, y, w: bw, h: n }, PART_TEXT, row.said.clone(), false)
+        }
+    }
+    if d.letters.up > 0 { let _ = d.grid.text(less(a.x + a.w, 3), a.y + less(a.h, 1), "↓", t.hot, t.panel, 2) }
+}
+
+/// The conversations, the newest first, with who wrote last and how many are new.
+fn Desk.letters_order(d: Desk) -> Vec<(str, str, u64)> {
+    let out: Vec<(str, str, u64, u64)> = []
+    for name in d.letters_names() {
+        let all = d.letters_talk(name).said
+        let at = 0u64
+        let line = ""
+        for m in all { if m.at >= at {
+            at = m.at
+            line = letters_short(m, 120)
+        } }
+        let new = 0u64
+        for x in d.letters.news { if x.name == name { new += 1 } }
+        out.push((name.clone(), line, new, at))
+    }
+    // The newest first.
+    let n = out.len()
+    for i in 0..n { for j in 0..less(n, i + 1) { if out[j].3 < out[j + 1].3 {
+        let a = out[j].clone()
+        out[j] = out[j + 1].clone()
+        out[j + 1] = a
+    } } }
+    let shown: Vec<(str, str, u64)> = []
+    for o in out { shown.push((o.0.clone(), o.1.clone(), o.2)) }
+    shown
+}
+
+fn Desk.letters_draw_list(mut d: Desk, p: LetterPlan, t: Theme) {
+    let a = p.talk
+    let list = d.letters_order()
+    if list.len() == 0 {
+        let lines = wrap(d.word("letters.none"), less(a.w, 2))
+        for k in 0..smaller(lines.len(), a.h) { let _ = d.grid.text(a.x + 1, a.y + k, lines[k], t.dim, t.panel, less(a.w, 2)) }
+        d.grid.mark(a, PART_TEXT, d.word("letters.none"), false)
+        return
+    }
+    let each: u64 = if d.tiny() { 1 } else { 3 }
+    let rows = a.h / each
+    let pick = smaller(d.letters.up, less(list.len(), 1))
+    let first = less(pick + 1, rows)
+    for k in first..smaller(list.len(), first + rows) {
+        let (name, line, new) = list[k].clone()
+        let y = a.y + (k - first) * each
+        let on = k == pick
+        let bg = if on { t.line } else { t.panel }
+        d.grid.fill(Rect { x: a.x, y, w: a.w, h: each }, 32, t.fg, bg)
+        let title = d.letters_title(name)
+        let count = if new > 0 { " ($new)" } else { "" }
+        d.grid.text_aligned(a.x + 1, y, less(a.w, 2), "$title$count", paper_side(title), if new > 0 { t.hot } else { t.fg }, bg)
+        if each > 1 { d.grid.text_aligned(a.x + 1, y + 1, less(a.w, 2), clipped(line, less(a.w, 2)), paper_side(line), t.dim, bg) }
+        d.grid.mark(Rect { x: a.x, y, w: a.w, h: each }, PART_BUTTON, "$title$count: $line", on)
+    }
+}
+
+// Keys, touch and voice
+
+/// Whether a tap here is on the field, so that a phone opens its keyboard.
+pub fn Desk.letters_takes(d: Desk, x: u64, y: u64) -> bool { d.letters.open != "" && inside(d.letters_plan().field, x, y) }
+
+pub fn Desk.letters_key(mut d: Desk, code: u32, mods: u32) {
+    d.stale = true
+    let p = d.letters_plan()
+    let n = p.buttons.len()
+    if code == ESC {
+        if d.letters.pick != 0 && d.letters.open != "" { d.letters.pick = 0 } else { d.letters_close() }
+        return
+    }
+    if d.letters.open == "" {
+        let list = d.letters_order()
+        if code == UP || code == PGUP { d.letters.up = less(d.letters.up, 1) }
+        else if code == DOWN || code == PGDN || code == TAB { d.letters.up = smaller(d.letters.up + 1, less(list.len(), 1)) }
+        else if code == ENTER && d.letters.up < list.len() { d.letters_open(list[d.letters.up].0) }
+        return
+    }
+    if code == TAB {
+        // Tab goes from the field to each button and round again; with Shift the other way.
+        d.letters.pick = if mods & SHIFT != 0 { if d.letters.pick == 0 { n } else { d.letters.pick - 1 } } else { (d.letters.pick + 1) % (n + 1) }
+        return
+    }
+    if code == UP || code == DOWN || code == PGUP || code == PGDN {
+        let by: u64 = if code == PGUP || code == PGDN { larger(less(p.talk.h, 2), 1) } else { 1 }
+        d.letters.up = if code == UP || code == PGUP { d.letters.up + by } else { less(d.letters.up, by) }
+        return
+    }
+    if code == ENTER {
+        if d.letters.pick == 0 { d.letters_run("send") } else if d.letters.pick <= n { d.letters_run(p.buttons[d.letters.pick - 1].1) }
+        return
+    }
+    if d.letters.pick != 0 && typed_char(code) == ' ' && d.letters.pick <= n {
+        d.letters_run(p.buttons[d.letters.pick - 1].1)
+        return
+    }
+    if typed_char(code) != 0 { d.letters.pick = 0 }
+    let _ = line_key(mut d.letters.line, mut d.letters.back, code, LETTERS_LONG)
+}
+
+/// Text from the body's keyboard or a paste.
+pub fn Desk.letters_type(mut d: Desk, s: str) {
+    d.letters.pick = 0
+    let line = d.letters.line.clone()
+    if line.len() + s.len() > LETTERS_LONG { return }
+    let at = cursor_at(line, d.letters.back)
+    d.letters.line = "${line[0..at]}$s${line[at..line.len()]}"
+    d.stale = true
+}
+
+/// What a button does.
+fn Desk.letters_run(mut d: Desk, run: str) {
+    d.stale = true
+    let name = d.letters.open.clone()
+    if run == "close" { d.letters_close() }
+    else if run == "back" { d.letters_list() }
+    else if run == "send" {
+        let text = d.letters.line.trim()
+        if text == "" || name == "" { return }
+        if d.letters_send(name, text, LetterThing.none()) {
+            d.letters.line = ""
+            d.letters.back = 0
+            d.letters.up = 0
+        } else { d.say(d.word("letters.cannot")) }
+    }
+    else if run.starts_with("ready:") {
+        let words = d.label(run[6..run.len()].clone())
+        if name != "" && !d.letters_send(name, words, LetterThing.none()) { d.say(d.word("letters.cannot")) }
+        d.letters.up = 0
+    }
+    else if run.starts_with("take:") {
+        let id = run[5..run.len()].clone()
+        d.letters_take(name, id)
+        d.letters.taken.push(id)
+    }
+    else if run.starts_with("open:") { d.letters_open(run[5..run.len()].clone()) }
+    else if run == "speak" {
+        // From keys, speak is a press and a second press.
+        d.letters.speaking = !d.letters.speaking
+        d.talk(d.letters.speaking)
+    }
+}
+
+pub fn Desk.letters_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    d.stale = true
+    let p = d.letters_plan()
+    if kind >= 3 {
+        if d.letters.speaking {
+            d.letters.speaking = false
+            d.talk(false)
+        }
+        d.letters.press = .None
+        return
+    }
+    if kind == 0 {
+        d.letters.press = .Some((x, y, y))
+        d.letters.dragged = false
+        // Speaking lasts as long as the finger stays down.
+        for (b, run, _) in p.buttons { if run == "speak" && inside(b, x, y) {
+            d.letters.speaking = true
+            d.talk(true)
+        } }
+        return
+    }
+    let .Some(at) = d.letters.press else { return }
+    if y != at.2 && (d.letters.dragged || y + 1 < at.1 || y > at.1 + 1) && !d.letters.speaking {
+        let by = at.2.to_i64() - y.to_i64()
+        d.letters.dragged = true
+        d.letters.press = .Some((at.0, at.1, y))
+        // Dragging down brings older messages: the rows follow the finger.
+        if d.letters.open == "" { d.letters.up = if by > 0 { d.letters.up + by.to_u64() } else { less(d.letters.up, (0 - by).to_u64()) } }
+        else { d.letters.up = if by < 0 { d.letters.up + (0 - by).to_u64() } else { less(d.letters.up, by.to_u64()) } }
+    }
+    if kind != 2 { return }
+    d.letters.press = .None
+    if d.letters.speaking {
+        d.letters.speaking = false
+        d.talk(false)
+        return
+    }
+    if d.letters.dragged { return }
+    d.letters_tap(p, at.0, at.1)
+}
+
+fn Desk.letters_tap(mut d: Desk, p: LetterPlan, x: u64, y: u64) {
+    for (b, run, _) in p.buttons { if inside(b, x, y) {
+        d.letters_run(run)
+        return
+    } }
+    if inside(p.field, x, y) {
+        d.letters.pick = 0
+        return
+    }
+    let a = p.talk
+    if !inside(a, x, y) { return }
+    if d.letters.open == "" {
+        let list = d.letters_order()
+        let each: u64 = if d.tiny() { 1 } else { 3 }
+        let rows = larger(a.h / each, 1)
+        let pick = smaller(d.letters.up, less(list.len(), 1))
+        let first = less(pick + 1, rows)
+        let k = first + (y - a.y) / each
+        if k < list.len() { d.letters_open(list[k].0) }
+        return
+    }
+    // A tap on "take it".
+    let rows = d.letters_rows(d.letters.open, a.w)
+    let end = less(rows.len(), smaller(d.letters.up, rows.len()))
+    let top = less(end, a.h)
+    let pad = less(a.h, end - top)
+    if y < a.y + pad { return }
+    let k = top + (y - a.y - pad)
+    if k < end && rows[k].kind == 4 { d.letters_run("take:${rows[k].id}") }
+}
+
+/// A line said while a conversation is open goes into the field; "send" sends it, "close" closes.
+fn Desk.letters_dictated(mut d: Desk, line: str) -> bool {
+    let said = answer_said(line)
+    if in_list_of(PAPER_CLOSE, said) {
+        d.letters_close()
+        return true
+    }
+    // "Send" after the words were read back is the yes: the person heard what goes.
+    if in_list_of(LETTERS_GO, said) {
+        if d.letters.line == "" {
+            d.say(d.word("letters.say.first"))
+            return true
+        }
+        d.letters_run("send")
+        if d.letters.line == "" { d.say(d.word_with("letters.sent.short", "name", d.letters_title(d.letters.open))) }
+        return true
+    }
+    let words = letters_clean(line.trim(), LETTERS_LONG)
+    if words == "" { return true }
+    if d.letters.line != "" && !d.letters.line.ends_with(" ") { d.letters.line.push(" ") }
+    d.letters.line.push(words)
+    d.letters.back = 0
+    d.letters.pick = 0
+    d.say(d.word_with("letters.press", "name", d.letters_title(d.letters.open)))
+    true
+}
