@@ -1162,3 +1162,9 @@ come after them, and neither may do more than the tables could ([lab/understand]
 
 `node tools/understand_test.mjs` runs the study's 669 sentences through the real kernel both ways, and fails when right answers go down
 or wrong deeds go up against `tools/understand.tsv`. A third of the sentences are held out of all tuning (`held()` in it).
+
+## The home
+
+"Turn off the light in the kitchen" goes to the family's Home Assistant through the one computer whose companion holds its key (`core/home*.blood`,
+`companion/lib/home.js`, [HOME.md](HOME.md)). Reading is a sealed way of kind `home` with a key from the deed `open-home`; doing is `home_set`
+or, for whatever opens or guards the house, `home_open` with a card. Names from the home are foreign text, and two that fit are asked about.

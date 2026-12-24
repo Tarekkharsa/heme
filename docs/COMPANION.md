@@ -42,6 +42,8 @@ characters that would make the card show something else than what happens.
 | Where | What |
 | --- | --- |
 | `~/.config/heme/hands.json` | what is allowed |
+| `~/.config/heme/home.json` | which things of Home Assistant Heme may use, and which always ask ([HOME.md](HOME.md)) |
+| `~/.local/share/heme-companion/home-key.json` | Home Assistant's address and key, readable by you only |
 | `~/.config/heme/companion.json` | which ears and voice, and where to look for what waits |
 | `~/.local/share/heme-companion/` | Hex, Kokoro, the small AI, the key for T3 Code, the desktop's token for typing |
 | `~/.local/share/heme-companion/keep/` | what ends by itself: which process, until when, and what to put back. Never a password |
@@ -116,6 +118,9 @@ The question behind each risk was: what is the worst a misheard sentence, or a m
 | `look_at_screen(question)` | ask | off | The picture can show passwords. It goes only to the program you set as `"run"` with `{image}` and `{question}`, and is deleted after. |
 | `start_thread(project, task)` | ask | off | An agent works on your code and costs money. It starts in T3 Code's "approval required" mode unless `"mode"` says otherwise. |
 | `run_command(command)` | ask, always | off | Can do anything you can. One program with quotes, no shell: `;`, `|`, `$( )` and the like are refused. |
+| `home_look`, `home_watch` | look | off | What is at home, from Home Assistant: only what you let Heme use. `home_watch` answers when something changes, or after 25 seconds. `setup home` turns these four on ([HOME.md](HOME.md)). |
+| `home_set(thing, called, to)` | safe | off | Lights, plugs, heating, blinds, scenes, volume. Refuses whatever opens or guards the house, and a thing whose name is not `called` any more. |
+| `home_open(thing, called, to)` | ask | off | Locks, doors, gates, alarms, water and heat. Never a code. |
 
 `risk` in `hands.json` can always raise a risk. It lowers only the two that say so.
 

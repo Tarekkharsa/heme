@@ -37,6 +37,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **Letting family see that the tablets are ticked.** "Sara may see that I took my tablets", said once and allowed with a press, shows Sara "Tablets 8:00:
   ticked at 8:12", and only that. Only the person it is about can start it, and stopping it takes one press and tells nobody. Not ticked is never
   shown as not taken, nor silence as either. Not a medical device. [How](docs/CARE.md)
+- **Your home, by words.** "Turn off the light in the kitchen", "is the front door locked", "all lights off", from any device you allowed, through
+  your own Home Assistant and the computer with the companion. Locks and doors always ask with a card in your hand. [How](docs/HOME.md)
 - **One device lends to another.** A browser without a model uses your computer's. A phone without the net borrows it.
 - **It uses what your phone already has.** "Call Anna", "text Anna saying on my way", "take a photo", "directions to the station": the phone's
   own app opens with everything filled in, and you press call or send. Heme never does that by itself.
