@@ -65,6 +65,9 @@ their own and stay one: the shared thing is a small circle beside both, with its
 steer, borrow or name anything else. What comes from another person needs a yes at the device, may never reach files, an agent or a plugin, and what it
 holds counts as text from outside. Two who change it apart are merged. `docs/SHARING.md` has all of it.
 - **Blind hub.** Something must pass messages between devices. It sees only sealed bytes.
+- **A card for everything.** "Make me a card" keeps one sealed copy of a person's things at the hub and shows a card, a picture and eight
+  groups of letters, that opens it. Somebody whose only device is lost says "put my things here" on any new one, scans or types the card,
+  and has everything back, in their circle again as a new device. No account, and the hub can read nothing. `docs/CIRCLE.md`, "The card".
 
 `private/` never leaves a device.
 
@@ -325,7 +328,7 @@ everything. A TPM was not taken for the desktop either: whoever can use it as yo
 new board loses it. On the image the key file would lie on the same stick, which stops nothing, so it asks for a
 password instead. A TPM there is still to do.
 
-`heme_seal` writes `HEMESEAL`, the format (1), how (1 a key file, 2 a password, 3 a system key), 16 bytes of salt
+`heme_seal` writes `HEMESEAL`, the format (1), how (1 a key file, 2 a password, 3 a system key, 4 a card, see `docs/CIRCLE.md`), 16 bytes of salt
 for a password, 16 fresh random bytes, then ChaCha20-Poly1305 of the ledger. The key for it is HKDF-SHA256 extract
 of the key and these first 42 bytes, so every save has a key of its own and the nonce can be 0; the 42 bytes are the
 associated data. A password becomes a key with Argon2id (19 MiB, 2 passes). `body/rt/keep.h` does it for C bodies.
@@ -651,6 +654,9 @@ UTF-8, else base64, and of a buffer for answers only its size is written.
 - A connection can be in up to 32 more rooms, for things shared with other people. `HEME2+` room asks (answered `HEME2=` room, or `HEME2!` room), `HEME2-`
   room leaves, `HEME2>` room frame passes a frame there, and what comes from such a room arrives as `HEME2<` room frame. A hub from before answers none of
   it, and the kernel then says that it is too old for sharing. The hub on Cloudflare is such a hub for now.
+- Frames that begin with `HEME3` are for the hub itself: it keeps one sealed copy for each card, as files in `--copies DIR`. Reading, writing and
+  removing one each need a signature by a key of their own; a copy is at most 8 MiB, there are at most 64, and one that nobody wrote for 400 days
+  goes. `docs/CIRCLE.md`, "The card", has the frames and all limits. The hub on Cloudflare answers that it keeps none.
 - Frames are at most 64 KB. Limits: 64 clients, 1 MB waiting per client (then it is closed).
 - Listens on 127.0.0.1 unless told `--lan`.
 
@@ -680,6 +686,7 @@ before the WAV. 524288 those ears may send the sound to their maker: the kernel 
 this device (`system/ears away`), and prefers ears in the circle until then. 1048576 the voice speaks by itself: a `voice` job is answered
 with no bytes once it was said, and a `stop` silences it. `docs/VOICE.md`, "On a device alone".
 2097152 Heme is all this computer runs (`core/machine.blood`): no answer may send the person to a system under it.
+4194304 the network this device is on costs money or is slow, as its system says: the copy for the card is then sent once a day at most.
 
 Helper programs (the terminal body starts them, each without a shell):
 
