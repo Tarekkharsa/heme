@@ -2738,6 +2738,7 @@ HOUSEHOLD = [
 ]
 
 HOUSEHOLD_LABELS = [
+    ("every month", "كل شهر", "jeden Monat", "chaque mois", "cada mes"),
     ("On which day of the month? Say it such as on the 1st of every month.", "في أي يوم من الشهر؟ قلها مثل: يوم 1 من كل شهر.", "An welchem Tag des Monats? Sagen Sie es etwa so: am 1. jedes Monats.", "Quel jour du mois ? Dites-le par exemple ainsi : le 1 de chaque mois.", "¿Qué día del mes? Dígalo así, por ejemplo: el día 1 de cada mes."),
     ("Every few weeks, or that day of each month? Press the one you mean.", "كل بضعة أسابيع، أم ذلك اليوم من كل شهر؟ اضغط ما تقصده.", "Alle paar Wochen oder dieser Tag in jedem Monat? Drücken Sie, was Sie meinen.", "Toutes les quelques semaines, ou ce jour-là de chaque mois ? Appuyez sur ce que vous voulez dire.", "¿Cada pocas semanas, o ese día de cada mes? Pulse lo que quiere decir."),
     ("Which day of the year? Say it with the date, such as every year on 4 May.", "أي يوم من السنة؟ قلها مع التاريخ، مثل: كل سنة في 4 مايو.", "Welcher Tag im Jahr? Sagen Sie es mit dem Datum, etwa: jedes Jahr am 4. Mai.", "Quel jour de l’année ? Dites-le avec la date, par exemple : chaque année le 4 mai.", "¿Qué día del año? Dígalo con la fecha, por ejemplo: cada año el 4 de mayo."),

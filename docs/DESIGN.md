@@ -174,7 +174,7 @@ Durations: `10s 5m 2h 1d`. Show elements, one per line: `text`, `big` (large dig
 or `.` is a lit half-cell) or a picture by name, `dots NAME, EXPR of EXPR` for a smaller one; `stamp EXPR` (a red label);
 `pair EXPR, EXPR` (both ends of a line); `dial EXPR of EXPR, TEXT` (a ring with a short text inside); `face TIME` (a clock with hands);
 `month N, DATES` or `month N, DATES -> EVENT` (DATES are texts like `"2027-01-31"`, days since 1970, or a calendar's records with `day`, `last` and
-`every: "year"`, or `every: "week"` and `until`, which mark that weekday from the first day to the last; each day is then a button that gives EVENT the day since 1970); `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
+`every: "year"`, or `every: "week"` and `until`, which mark that weekday from the first day to the last, or `every: "month"` as in the rings; each day is then a button that gives EVENT the day since 1970); `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
 `input NAME EXPR -> EVENT` (a text field; EXPR is its hint; in the event `typed` is what was entered and the field is cleared);
 `row` + block (children side by side); `column` + block (below each other, inside a row); `if`/`else if`/`else`; `for X in LIST` or `for X, I in LIST` (I starts at 0).
 
@@ -513,6 +513,13 @@ letting time run, also for a widget that isn't on the screen (`core/ring_cell.bl
 | `time`, `day` | once, at that minute of the day by the clock on the wall, on that day since 1970 |
 | `time`, `days` | again and again, on those weekdays (Sunday 0). `days` may be left out for every day |
 | `time`, `day`, `every: "year"` | every year on the date of that day, a birthday. One of 29 February comes on the 28th in other years |
+| `time`, `day`, `every: "week"`, `weeks` | every `weeks` weeks (2 to 52) on the weekday of that day, from that day on: "every other Tuesday" |
+| `time`, `day`, `every: "month"`, `months`, `date` or `on` | every `months` months (1 when left out) from the month of that day: on `date` (1 to 31), on the last day (`on: "last"`), on that weekday of the month as the day is (`on: "week"`: the second Tuesday), or on the last such weekday (`on: "lastweek"`). The 31st comes on the last day of a shorter month, and the 29th of February on the 28th; the answer to the wish says so. The next three are told, so a closed phone rings for months |
+
+A reminder is said that way in five languages (`core/ring_month.blood`): "on the 1st of every month", "on the last day of the month",
+"the first Saturday of every month", "every three months on the 1st", "every other Tuesday", "every year on 4 May". What could mean two
+things asks with a button for each: "every month" with no day asks which day, "every second Tuesday" asks whether every other week or
+the second of the month.
 
 `from` is optional: nothing before that second counts. `until` is optional too: nothing after that second rings, so one of every
 week can end. Times by the wall are kept as such, and not as seconds, so nine in the morning stays nine
@@ -577,8 +584,9 @@ kept at once like any plain thing; the next go straight into it, and "undo" take
 or a span of days, since "lunch with Sara tomorrow" may be meant for a list.
 
 - **Plain entries.** The calendar widget (`catalogue/calendar.cell`) keeps `items`, each `(what, day, time, end, last, every, until)`: the day
-  since 1970, the minute of the day or none for the whole day, the minute it ends, the last day of several, and `every: "year"` or
-  `every: "week"` with the last day it comes. A calendar kept before `every: "week"` keeps its own source, and shows such an entry once. Heme hands it what was said through
+  since 1970, the minute of the day or none for the whole day, the minute it ends, the last day of several, and `every: "year"`,
+  `every: "week"` with the last day it comes, or `every: "month"` with `months`, `date` and `on` as in the rings above ("rent on the 1st of
+  every month", "book club on the last Friday of the month"). "Count down to Christmas" and "days until" are no entry: they go to what counts days. A calendar kept before `every: "week"` keeps its own source, and shows such an entry once. Heme hands it what was said through
   `on appointment(a)` and `on moved(i, a)`. So [sharing](SHARING.md) merges a calendar entry by entry like any list.
 - **Rings.** Its `rings` line calls 30 minutes before something starts, and at 8:00 on a day that has no time. Only the 64 soonest are told,
   from the day something was last put in.
