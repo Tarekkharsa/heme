@@ -1437,6 +1437,9 @@ THINGS = [
     ("table.out", "{name} is off the table.", "حذفت {name} من الجدول.", "{name} ist gestrichen.", "{name} est retiré du tableau.", "{name} está fuera de la tabla."),
     ("table.sum", "{items}: {sum}.", "{items}: {sum}.", "{items}: {sum}.", "{items} : {sum}.", "{items}: {sum}."),
     ("table.unknown", "“{name}” isn't on the price list, so it isn't in that sum.", "«{name}» ليس في قائمة الأسعار، فليس في هذا المجموع.", "„{name}“ steht nicht auf der Preisliste und ist darum nicht in der Summe.", "« {name} » n’est pas sur la liste de prix, donc pas dans ce total.", "«{name}» no está en la lista de precios, así que no entra en la suma."),
+    ("units.is", "{a} is {b}.", "{a} = {b}.", "{a} sind {b}.", "{a} font {b}.", "{a} son {b}."),
+    ("units.cup", "A cup here is the American one, 237 ml; a metric cup is 250 ml.", "الكوب هنا هو الأمريكي، 237 مل؛ والكوب المتري 250 مل.", "Eine Tasse ist hier die amerikanische, 237 ml; eine metrische hat 250 ml.", "Une tasse est ici l’américaine, 237 ml ; une tasse métrique fait 250 ml.", "Una taza aquí es la americana, 237 ml; una taza métrica tiene 250 ml."),
+    ("units.net", "What {from} are in {to} changes every day, so I need the net for it, and this device isn't online now. Ask me again when it is.", "قيمة {from} بـ{to} تتغير كل يوم، فأحتاج الإنترنت لذلك، وهذا الجهاز غير متصل الآن. اسألني مرة أخرى حين يتصل.", "Was {from} in {to} wert sind, ändert sich jeden Tag. Dafür brauche ich das Netz, und dieses Gerät ist gerade nicht online. Fragen Sie mich wieder, wenn es das ist.", "Ce que valent des {from} en {to} change chaque jour : il me faut Internet pour cela, et cet appareil n’est pas en ligne. Redemandez-moi quand il le sera.", "Lo que valen {from} en {to} cambia cada día, así que necesito internet, y este dispositivo no está conectado ahora. Pregúnteme otra vez cuando lo esté."),
 ]
 
 THINGS_LABELS = [
