@@ -188,7 +188,7 @@ DAY = [
     ("machine.loud", "This computer has no sound card that Heme can use, so there is nothing to turn up or down.", "ليس في هذا الحاسوب بطاقة صوت يستطيع Heme استخدامها، فلا شيء يُرفع أو يُخفض.", "Dieser Computer hat keine Soundkarte, die Heme nutzen kann, also gibt es keinen Ton, den man lauter oder leiser stellen kann.", "Cet ordinateur n’a pas de carte son que Heme sache utiliser : il n’y a pas de son à monter ni à baisser.", "Este ordenador no tiene una tarjeta de sonido que Heme pueda usar, así que no hay sonido que subir ni bajar."),
     ("machine.sound", "The sound is at {n} of 100.", "الصوت عند {n} من 100.", "Der Ton steht auf {n} von 100.", "Le son est à {n} sur 100.", "El sonido está en {n} de 100."),
     ("machine.sound.most", "The sound is as loud as it goes: 100 of 100.", "الصوت في أعلى درجاته: 100 من 100.", "Lauter geht der Ton nicht: 100 von 100.", "Le son est au plus fort : 100 sur 100.", "El sonido está al máximo: 100 de 100."),
-    ("machine.sound.least", "The sound is as quiet as it goes, {n} of 100. To have none, say “mute”.", "الصوت في أخفض درجاته، {n} من 100. لإيقافه قل «اكتم الصوت».", "Leiser geht der Ton nicht, {n} von 100. Für gar keinen sag „Ton aus“.", "Le son est au plus bas, {n} sur 100. Pour ne plus en avoir, dis « coupe le son ».", "El sonido está al mínimo, {n} de 100. Para no tener ninguno, di «silencio»."),
+    ("machine.sound.least", "The sound is as quiet as it goes, {n} of 100. To have none, say “mute”.", "الصوت في أخفض درجاته، {n} من 100. لإيقافه قل «اكتم الصوت».", "Leiser geht der Ton nicht, {n} von 100. Für gar keinen sagen Sie „Ton aus“.", "Le son est au plus bas, {n} sur 100. Pour ne plus en avoir, dis « coupe le son ».", "El sonido está al mínimo, {n} de 100. Para no tener ninguno, di «silencio»."),
     ("machine.sound.off", "The sound is off. Reminders still show, without ringing.", "الصوت مكتوم. تظهر التذكيرات دون رنين.", "Der Ton ist aus. Erinnerungen erscheinen weiter, ohne zu klingeln.", "Le son est coupé. Les rappels s’affichent toujours, sans sonner.", "El sonido está apagado. Los recordatorios siguen apareciendo, sin sonar."),
     ("machine.sleep.not", "I can't put this computer to sleep yet. I can turn it off: everything is kept.", "لا أستطيع وضع هذا الحاسوب في السكون بعد. أستطيع إطفاءه: كل شيء محفوظ.", "Ich kann diesen Computer noch nicht schlafen legen. Ausschalten kann ich ihn: Alles bleibt erhalten.", "Je ne sais pas encore mettre cet ordinateur en veille. Je peux l’éteindre : tout est gardé.", "Todavía no sé poner este ordenador en reposo. Puedo apagarlo: todo se guarda."),
     ("machine.bright.not", "I can't change the light of this screen yet. A darker or lighter look I can do.", "لا أستطيع تغيير إضاءة هذه الشاشة بعد. أستطيع مظهراً أغمق أو أفتح.", "Das Licht dieses Bildschirms kann ich noch nicht ändern. Ein dunkleres oder helleres Aussehen geht.", "Je ne sais pas encore changer la lumière de cet écran. Un aspect plus sombre ou plus clair, oui.", "Todavía no sé cambiar la luz de esta pantalla. Un aspecto más oscuro o más claro sí."),
@@ -2248,15 +2248,110 @@ CARE_LABELS = [
 ]
 
 
+# The home (core/home*.blood, docs/HOME.md). Names of things and rooms are the family's own, from Home Assistant.
+HOME = [
+    ("home.view", "Home", "البيت", "Zuhause", "Maison", "Casa"),
+    ("home.none", "This device can't reach a home yet. On the computer with Heme's companion, run: heme-companion setup home. Then allow this device there: say hands on.",
+     "لا يصل هذا الجهاز إلى بيت بعد. على الحاسوب الذي فيه رفيق Heme شغّل: heme-companion setup home. ثم اسمح لهذا الجهاز هناك: قل hands on.",
+     "Dieses Gerät erreicht noch kein Zuhause. Auf dem Computer mit Hemes Begleiter: heme-companion setup home. Dann dieses Gerät dort erlauben: sagen Sie hands on.",
+     "Cet appareil n'atteint pas encore de maison. Sur l'ordinateur avec le compagnon de Heme, lancez : heme-companion setup home. Puis autorisez cet appareil là-bas : dites hands on.",
+     "Este dispositivo aún no llega a ninguna casa. En el ordenador con el compañero de Heme, ejecute: heme-companion setup home. Luego permita este dispositivo allí: diga hands on."),
+    ("home.asking", "Asking the home…", "أسأل البيت…", "Ich frage das Zuhause…", "Je demande à la maison…", "Preguntando a la casa…"),
+    ("home.later", "I can't do things at home at a set time yet: every device of your circle would do it, maybe more than once. Make it an automation in Home Assistant instead.",
+     "لا أستطيع بعد أن أفعل شيئاً في البيت في وقت محدد: كل جهاز في دائرتك سيفعله، وربما أكثر من مرة. اجعله أتمتة في Home Assistant بدلاً من ذلك.",
+     "Zu einer bestimmten Zeit kann ich zu Hause noch nichts tun: jedes Gerät Ihres Kreises würde es tun, vielleicht mehrmals. Machen Sie daraus lieber eine Automatisierung in Home Assistant.",
+     "Je ne peux pas encore agir dans la maison à une heure donnée : chaque appareil de votre cercle le ferait, peut-être plusieurs fois. Faites-en plutôt une automatisation dans Home Assistant.",
+     "Todavía no puedo hacer cosas en casa a una hora fija: cada dispositivo de su círculo lo haría, quizá más de una vez. Mejor cree una automatización en Home Assistant."),
+    ("home.unknown", "I don't know “{name}” at home.", "لا أعرف «{name}» في البيت.", "„{name}“ kenne ich zu Hause nicht.", "Je ne connais pas « {name} » dans la maison.", "No conozco «{name}» en casa."),
+    ("home.cant", "{thing} can't do that.", "{thing} لا يستطيع ذلك.", "{thing} kann das nicht.", "{thing} ne peut pas faire ça.", "{thing} no puede hacer eso."),
+    ("home.which", "Which one: {list}?", "أيّها: {list}؟", "Welches: {list}?", "Lequel : {list} ?", "¿Cuál: {list}?"),
+    ("home.is", "{thing}: {state}.", "{thing}: {state}.", "{thing}: {state}.", "{thing} : {state}.", "{thing}: {state}."),
+    ("home.is.heat", "{thing}: {now}, set to {target}.", "{thing}: {now}، مضبوط على {target}.", "{thing}: {now}, eingestellt auf {target}.", "{thing} : {now}, réglé sur {target}.", "{thing}: {now}, ajustado a {target}."),
+    ("home.done", "Done. {list}", "تم. {list}", "Erledigt. {list}", "C'est fait. {list}", "Hecho. {list}"),
+    ("home.done.not", "Asked, but not so yet: {list}", "طلبت ذلك، لكنه لم يحدث بعد: {list}", "Gesagt, aber noch nicht so: {list}", "Demandé, mais pas encore fait : {list}", "Pedido, pero aún no está así: {list}"),
+    ("home.no", "All right, nothing was done.", "حسناً، لم يُفعل شيء.", "In Ordnung, es wurde nichts getan.", "D'accord, rien n'a été fait.", "De acuerdo, no se hizo nada."),
+    ("home.still.none", "Nothing is on.", "لا شيء يعمل.", "Nichts ist an.", "Rien n'est allumé.", "No hay nada encendido."),
+    ("home.still.some", "Still on: {list}.", "ما زال يعمل: {list}.", "Noch an: {list}.", "Encore allumé : {list}.", "Sigue encendido: {list}."),
+    ("home.empty", "Home Assistant lets Heme use nothing yet. In Home Assistant: Settings, Voice assistants, Expose.", "لا يسمح Home Assistant لـ Heme باستخدام أي شيء بعد. في Home Assistant: الإعدادات، المساعدات الصوتية، الكشف.",
+     "Home Assistant lässt Heme noch nichts benutzen. In Home Assistant: Einstellungen, Sprachassistenten, Freigeben.", "Home Assistant ne laisse encore rien utiliser à Heme. Dans Home Assistant : Paramètres, Assistants vocaux, Exposer.",
+     "Home Assistant aún no deja usar nada a Heme. En Home Assistant: Ajustes, Asistentes de voz, Exponer."),
+    ("home.rooms.all", "All rooms", "كل الغرف", "Alle Räume", "Toutes les pièces", "Todas las habitaciones"),
+    ("home.room.other", "Elsewhere", "أماكن أخرى", "Anderswo", "Ailleurs", "En otro sitio"),
+    ("home.asof", "As of {time}", "حتى {time}", "Stand {time}", "À {time}", "A las {time}"),
+    ("home.old", "This is from {time}. The home doesn't answer now.", "هذا من الساعة {time}. البيت لا يجيب الآن.", "Das ist von {time}. Das Zuhause antwortet gerade nicht.", "Ceci date de {time}. La maison ne répond pas en ce moment.", "Esto es de las {time}. La casa no responde ahora."),
+    ("home.more", "{n} more are not shown.", "{n} أخرى غير معروضة.", "{n} weitere sind nicht zu sehen.", "{n} autres ne sont pas affichés.", "{n} más no se muestran."),
+    ("home.less", "{thing}: one degree less", "{thing}: درجة أقل", "{thing}: ein Grad weniger", "{thing} : un degré de moins", "{thing}: un grado menos"),
+    ("home.more.warm", "{thing}: one degree more", "{thing}: درجة أكثر", "{thing}: ein Grad mehr", "{thing} : un degré de plus", "{thing}: un grado más"),
+    ("home.why.off", "Home Assistant doesn't answer. Is it switched on, and on the same network as {name}?", "Home Assistant لا يجيب. هل هو مشغّل وعلى نفس الشبكة مع {name}؟", "Home Assistant antwortet nicht. Ist es eingeschaltet und im selben Netz wie {name}?", "Home Assistant ne répond pas. Est-il allumé et sur le même réseau que {name} ?", "Home Assistant no responde. ¿Está encendido y en la misma red que {name}?"),
+    ("home.why.key", "Home Assistant no longer accepts Heme's key. On {name}, run: heme-companion setup home", "لم يعد Home Assistant يقبل مفتاح Heme. على {name} شغّل: heme-companion setup home", "Home Assistant nimmt Hemes Schlüssel nicht mehr an. Auf {name}: heme-companion setup home", "Home Assistant n'accepte plus la clé de Heme. Sur {name}, lancez : heme-companion setup home", "Home Assistant ya no acepta la clave de Heme. En {name}, ejecute: heme-companion setup home"),
+    ("home.why.wrong", "What answers at the address on {name} is not Home Assistant. On {name}, run: heme-companion setup home", "ما يجيب على العنوان في {name} ليس Home Assistant. على {name} شغّل: heme-companion setup home", "Was unter der Adresse auf {name} antwortet, ist nicht Home Assistant. Auf {name}: heme-companion setup home", "Ce qui répond à l'adresse sur {name} n'est pas Home Assistant. Sur {name}, lancez : heme-companion setup home", "Lo que responde en la dirección de {name} no es Home Assistant. En {name}, ejecute: heme-companion setup home"),
+    ("home.why.address", "{name} can't find Home Assistant at its address. On {name}, run: heme-companion setup home", "لا يجد {name} Home Assistant على عنوانه. على {name} شغّل: heme-companion setup home", "{name} findet Home Assistant unter seiner Adresse nicht. Auf {name}: heme-companion setup home", "{name} ne trouve pas Home Assistant à son adresse. Sur {name}, lancez : heme-companion setup home", "{name} no encuentra Home Assistant en su dirección. En {name}, ejecute: heme-companion setup home"),
+    ("home.why.broke", "Home Assistant broke off in the middle. It may have happened all the same: look again.", "انقطع Home Assistant في المنتصف. ربما حدث الأمر مع ذلك: انظر مرة أخرى.", "Home Assistant hat mittendrin abgebrochen. Vielleicht ist es trotzdem geschehen: sehen Sie noch einmal nach.", "Home Assistant s'est interrompu en cours de route. C'est peut-être fait quand même : regardez à nouveau.", "Home Assistant se cortó a mitad. Puede que se haya hecho igualmente: vuelva a mirar."),
+    ("home.why.renamed", "That has another name in Home Assistant now. Nothing was done: look again first.", "لهذا اسم آخر في Home Assistant الآن. لم يُفعل شيء: انظر مرة أخرى أولاً.", "Das heißt in Home Assistant jetzt anders. Es wurde nichts getan: sehen Sie zuerst noch einmal nach.", "Cela porte un autre nom dans Home Assistant maintenant. Rien n'a été fait : regardez d'abord à nouveau.", "Eso tiene otro nombre en Home Assistant ahora. No se hizo nada: vuelva a mirar primero."),
+    ("home.why.code", "That needs its code, which Heme doesn't type. Use Home Assistant's own app for it.", "هذا يحتاج إلى رمزه، وHeme لا يكتب الرموز. استخدم تطبيق Home Assistant نفسه لذلك.", "Das braucht seinen Code, und den tippt Heme nicht. Nehmen Sie dafür die App von Home Assistant.", "Cela demande son code, que Heme ne tape pas. Utilisez l'application de Home Assistant pour ça.", "Eso necesita su código, que Heme no escribe. Use la aplicación de Home Assistant para ello."),
+    ("home.why.notset", "Home Assistant isn't connected on {name}, or Heme may not use it there. On {name}, run: heme-companion setup home", "Home Assistant غير موصول على {name}، أو لا يُسمح لـ Heme باستخدامه هناك. على {name} شغّل: heme-companion setup home", "Home Assistant ist auf {name} nicht verbunden, oder Heme darf es dort nicht benutzen. Auf {name}: heme-companion setup home", "Home Assistant n'est pas connecté sur {name}, ou Heme n'a pas le droit de l'y utiliser. Sur {name}, lancez : heme-companion setup home", "Home Assistant no está conectado en {name}, o Heme no puede usarlo allí. En {name}, ejecute: heme-companion setup home"),
+    ("home.why.slow", "The home took too long to answer.", "استغرق البيت وقتاً طويلاً في الرد.", "Das Zuhause hat zu lange gebraucht.", "La maison a mis trop de temps à répondre.", "La casa tardó demasiado en responder."),
+    ("home.why.denied", "{name} doesn't let this device use the home. There, say: hands on, and allow this device.", "لا يسمح {name} لهذا الجهاز باستخدام البيت. هناك قل: hands on، واسمح لهذا الجهاز.", "{name} lässt dieses Gerät nicht an das Zuhause. Sagen Sie dort: hands on, und erlauben Sie dieses Gerät.", "{name} ne laisse pas cet appareil utiliser la maison. Là-bas, dites : hands on, et autorisez cet appareil.", "{name} no deja que este dispositivo use la casa. Allí diga: hands on, y permita este dispositivo."),
+    ("home.why.asks", "That opens or guards the house, so it always asks first, with a card.", "هذا يفتح البيت أو يحرسه، لذلك يسأل دائماً أولاً ببطاقة.", "Das öffnet oder schützt das Haus, darum fragt es immer zuerst, mit einer Karte.", "Cela ouvre ou protège la maison, donc cela demande toujours d'abord, avec une carte.", "Eso abre o protege la casa, así que siempre pregunta antes, con una tarjeta."),
+    ("home.why.level", "{name} lets this device do only easy things. Locks, doors and alarms need “3 ask first”: on {name} say hands forget and this device's name, then connect them again.",
+     "يسمح {name} لهذا الجهاز بالأشياء السهلة فقط. الأقفال والأبواب والإنذار تحتاج «3 ask first»: على {name} قل hands forget واسم هذا الجهاز، ثم صِلهما من جديد.",
+     "{name} erlaubt diesem Gerät nur Einfaches. Schlösser, Türen und Alarm brauchen „3 ask first“: sagen Sie auf {name} hands forget und den Namen dieses Geräts, dann verbinden Sie sie neu.",
+     "{name} ne permet à cet appareil que des choses simples. Serrures, portes et alarmes demandent « 3 ask first » : sur {name}, dites hands forget et le nom de cet appareil, puis connectez-les à nouveau.",
+     "{name} solo deja a este dispositivo cosas sencillas. Cerraduras, puertas y alarmas necesitan «3 ask first»: en {name} diga hands forget y el nombre de este dispositivo, y vuelva a conectarlos."),
+    ("home.why.cant", "That can't be done to it. Look at what it can do in the home view.", "لا يمكن فعل ذلك به. انظر ما يستطيعه في عرض البيت.", "Das geht damit nicht. Sehen Sie in der Ansicht des Zuhauses, was es kann.", "Ce n'est pas possible avec lui. Regardez ce qu'il sait faire dans la vue de la maison.", "Eso no se puede hacer con él. Mire lo que puede hacer en la vista de la casa."),
+    ("home.why.said", "Home Assistant said no: {text}", "رفض Home Assistant: {text}", "Home Assistant hat nein gesagt: {text}", "Home Assistant a refusé : {text}", "Home Assistant dijo que no: {text}"),
+    ("home.why.other", "That didn't work: {text}", "لم ينجح ذلك: {text}", "Das hat nicht geklappt: {text}", "Ça n'a pas marché : {text}", "Eso no funcionó: {text}"),
+    ("home.why.lost", "{name} doesn't answer.", "{name} لا يجيب.", "{name} antwortet nicht.", "{name} ne répond pas.", "{name} no responde."),
+    ("home.card.on", "Turn on “{thing}”?", "تشغيل «{thing}»؟", "„{thing}“ einschalten?", "Allumer « {thing} » ?", "¿Encender «{thing}»?"),
+    ("home.card.off", "Turn off “{thing}”?", "إطفاء «{thing}»؟", "„{thing}“ ausschalten?", "Éteindre « {thing} » ?", "¿Apagar «{thing}»?"),
+    ("home.card.open", "Open “{thing}”?", "فتح «{thing}»؟", "„{thing}“ öffnen?", "Ouvrir « {thing} » ?", "¿Abrir «{thing}»?"),
+    ("home.card.close", "Close “{thing}”?", "إغلاق «{thing}»؟", "„{thing}“ schließen?", "Fermer « {thing} » ?", "¿Cerrar «{thing}»?"),
+    ("home.card.lock", "Lock “{thing}”?", "قفل «{thing}»؟", "„{thing}“ abschließen?", "Verrouiller « {thing} » ?", "¿Cerrar con llave «{thing}»?"),
+    ("home.card.unlock", "Unlock “{thing}”? Then anyone can open it.", "فتح قفل «{thing}»؟ عندها يستطيع أي أحد فتحه.", "„{thing}“ aufschließen? Dann kann jeder öffnen.", "Déverrouiller « {thing} » ? Alors n'importe qui pourra ouvrir.", "¿Abrir la cerradura de «{thing}»? Entonces cualquiera podrá abrir."),
+    ("home.card.arm", "Arm “{thing}”?", "تفعيل «{thing}»؟", "„{thing}“ scharf schalten?", "Activer « {thing} » ?", "¿Activar «{thing}»?"),
+    ("home.card.disarm", "Disarm “{thing}”? Then it no longer guards the house.", "إيقاف «{thing}»؟ عندها لن يحرس البيت.", "„{thing}“ unscharf schalten? Dann schützt es das Haus nicht mehr.", "Désactiver « {thing} » ? Alors elle ne protège plus la maison.", "¿Desactivar «{thing}»? Entonces ya no protege la casa."),
+    ("home.card.stop", "Stop “{thing}”?", "إيقاف «{thing}»؟", "„{thing}“ anhalten?", "Arrêter « {thing} » ?", "¿Detener «{thing}»?"),
+    ("home.card.set", "Set “{thing}” to {to}?", "ضبط «{thing}» على {to}؟", "„{thing}“ auf {to} stellen?", "Régler « {thing} » sur {to} ?", "¿Poner «{thing}» en {to}?"),
+    ("home.state.on", "on", "يعمل", "an", "allumé", "encendido"),
+    ("home.state.off", "off", "مطفأ", "aus", "éteint", "apagado"),
+    ("home.state.open", "open", "مفتوح", "offen", "ouvert", "abierto"),
+    ("home.state.closed", "closed", "مغلق", "geschlossen", "fermé", "cerrado"),
+    ("home.state.opening", "opening", "يُفتح", "öffnet", "en ouverture", "abriéndose"),
+    ("home.state.closing", "closing", "يُغلق", "schließt", "en fermeture", "cerrándose"),
+    ("home.state.locked", "locked", "مقفل", "abgeschlossen", "verrouillé", "cerrado con llave"),
+    ("home.state.unlocked", "unlocked", "غير مقفل", "nicht abgeschlossen", "déverrouillé", "sin llave"),
+    ("home.state.locking", "locking", "يُقفل", "schließt ab", "en verrouillage", "cerrándose con llave"),
+    ("home.state.unlocking", "unlocking", "يُفتح قفله", "schließt auf", "en déverrouillage", "abriéndose la cerradura"),
+    ("home.state.jammed", "jammed", "عالق", "klemmt", "bloqué", "atascado"),
+    ("home.state.playing", "playing", "يعمل", "spielt", "en lecture", "reproduciendo"),
+    ("home.state.paused", "paused", "متوقف مؤقتاً", "pausiert", "en pause", "en pausa"),
+    ("home.state.idle", "on, quiet", "يعمل، صامت", "an, still", "allumé, silencieux", "encendido, en silencio"),
+    ("home.state.armed", "armed", "مفعّل", "scharf", "activée", "activada"),
+    ("home.state.disarmed", "disarmed", "غير مفعّل", "unscharf", "désactivée", "desactivada"),
+    ("home.state.triggered", "RINGING", "يُنذر", "LÖST AUS", "DÉCLENCHÉE", "SONANDO"),
+    ("home.state.pending", "about to change", "على وشك التغيّر", "gleich anders", "va changer", "a punto de cambiar"),
+    ("home.state.unavailable", "can't be reached", "لا يمكن الوصول إليه", "nicht erreichbar", "injoignable", "no disponible"),
+    ("home.state.unknown", "not known", "غير معروف", "unbekannt", "inconnu", "desconocido"),
+    ("home.state.wet", "WET", "مبلل", "NASS", "MOUILLÉ", "MOJADO"),
+    ("home.state.dry", "dry", "جاف", "trocken", "sec", "seco"),
+    ("home.state.someone", "someone there", "يوجد أحد", "jemand da", "quelqu'un", "hay alguien"),
+    ("home.state.nobody", "nobody", "لا أحد", "niemand", "personne", "nadie"),
+    ("home.state.alarm", "ALARM", "إنذار", "ALARM", "ALARME", "ALARMA"),
+    ("home.state.clear", "all clear", "لا خطر", "alles gut", "rien à signaler", "todo bien"),
+    ("home.state.other", "something else", "شيء آخر", "etwas anderes", "autre chose", "otra cosa"),
+    ("home.state.value", "–", "–", "–", "–", "–"),
+]
+
+
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY:
+    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
     for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

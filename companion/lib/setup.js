@@ -16,6 +16,7 @@ import * as portal from "./portal.js"
 import { settings, voices } from "./settings.js"
 import { aiDir, engineFile, engineVersion, thinks } from "./think.js"
 import * as t3 from "./t3.js"
+import * as house from "./home.js"
 
 const say = (text = "") => process.stdout.write(text + "\n")
 let lines
@@ -26,6 +27,21 @@ const answer = async (question) => {
   if (!process.stdin.isTTY) say()
   // The input is over, so nobody is there to say yes.
   return done ? undefined : value.trim()
+}
+/** A line that is not shown while it is typed: the terminal stops echoing, and backspace still works. */
+const secret = async (question) => {
+  if (!process.stdin.isTTY) return answer(question)
+  process.stdin.setRawMode(true)
+  try {
+    const text = await answer(question)
+    say()
+    if (text === undefined || text.includes("\x03")) return undefined
+    let out = ""
+    for (const c of text) out = c === "\x7f" || c === "\b" ? out.slice(0, -1) : out + c
+    return out.trim()
+  } finally {
+    process.stdin.setRawMode(false)
+  }
 }
 /** Only a clear yes counts. An empty answer takes `usual`; no answer at all is a no. */
 const yes = async (question, usual = false) => {
@@ -78,9 +94,11 @@ const setupHands = async () => {
   say("This only makes the list. A device can use it after you allow that device by name, on this computer.")
   say("Actions marked \"asks\" show a card with the exact words each time, and only a touch on the card allows them.\n")
   const before = (action) => typeof had[action.name]?.on === "boolean" ? had[action.name].on : action.on
-  const usual = builtIn.filter((action) => action.on), extra = builtIn.filter((action) => !action.on)
+  // The home's actions are allowed by `setup home`, together with its key: here they stay as they are.
+  const elsewhere = builtIn.filter((action) => action.setup), usual = builtIn.filter((action) => action.on && !action.setup), extra = builtIn.filter((action) => !action.on && !action.setup)
   for (const action of usual) say(`  ${action.name.padEnd(16)} ${action.risk === "ask" ? "asks  " : "      "} ${action.about}`)
   const next = {}
+  for (const action of elsewhere) if (isObject(had[action.name])) next[action.name] = had[action.name]
   const all = await yes("\nAllow all of these? With no, you choose one by one.", true)
   for (const action of usual) next[action.name] = { ...had[action.name], on: all || await yes(`  ${action.name}: ${action.about}?`, before(action)) }
   if (next.open_file.on || next.find_files.on) {
@@ -100,7 +118,7 @@ const setupHands = async () => {
     }
   }
   say("\nThis is exactly what will be allowed:")
-  for (const action of builtIn.filter(({ name }) => next[name].on)) say(`  ${action.name.padEnd(17)} ${(next[action.name].risk ?? action.risk) === "ask" ? "asks each time" : "goes at once"}`)
+  for (const action of builtIn.filter(({ name }) => next[name]?.on)) say(`  ${action.name.padEnd(17)} ${(next[action.name].risk ?? action.risk) === "ask" ? "asks each time" : "goes at once"}`)
   if (next.open_file.on) say(`  Folders: ${next.open_file.folders?.join(", ") || "none"}`)
   for (const own of Array.isArray(old?.own) ? old.own : []) say(`  ${own?.name} (your own)`)
   if (!await yes("Save this?")) return say("Nothing changed.")
@@ -329,13 +347,68 @@ const setupLogin = async () => {
   say(`Done. The file is ${unit}`)
 }
 
-const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, ai: setupAi, typing: setupTyping, t3: setupT3, login: setupLogin }
+// ------------------------------------------------------------------------------------------- home
+const homeActions = ["home_look", "home_watch", "home_set", "home_open"]
+const allowHome = (on) => {
+  const old = readJson(handsFile) ?? {}, actions = isObject(old.actions) ? old.actions : {}
+  for (const name of homeActions) actions[name] = { ...actions[name], on }
+  privateDir(configDir)
+  writeJson(handsFile, { ...old, actions, own: Array.isArray(old.own) ? old.own : [] })
+}
+const setupHome = async () => {
+  say("\nHome: Heme can use the Home Assistant your family already has, from any of your devices.")
+  say("Its address and a key stay on this computer, in a file only you can read. Your other devices ask this computer,")
+  say("and nothing about your home goes anywhere else.")
+  const was = house.key()
+  if (was !== undefined) {
+    say(`It is connected to ${was.address} now.`)
+    if (await yes("Forget the key, so that no device can use the home through this computer?")) {
+      house.forget()
+      allowHome(false)
+      return say("Forgotten. You can also delete the key in Home Assistant: your name, Security, Long-lived access tokens.")
+    }
+    if (!await yes("Connect it anew?")) return
+  } else if (!await yes("Connect Home Assistant?")) return
+  let address, token
+  try {
+    address = house.readAddress(await answer("\nIts address, as your browser shows it when Home Assistant is open, such as http://homeassistant.local:8123\n> "))
+    say("\nA key for Heme. In Home Assistant click your name at the bottom left, then Security. Under Long-lived access tokens")
+    say("choose Create token, call it Heme, and copy it.")
+    token = house.readToken(await secret("Paste it here. It is not shown.\n> "))
+  } catch (error) {
+    if (!(error instanceof Fail)) throw error
+    return say(`${error.message}\nNothing was kept.`)
+  }
+  say("Asking Home Assistant…")
+  let home
+  try {
+    const session = await house.connect({ address, token }, 20)
+    try { home = await house.readHome(session) } finally { session.close() }
+  } catch (error) {
+    if (!(error instanceof Fail)) throw error
+    return say(`${error.message}\nNothing was kept.`)
+  }
+  const rooms = new Set(home.things.map((one) => one.room).filter(Boolean)).size, mine = house.choices()
+  say(`\nHome Assistant ${home.version} answers. Heme may use ${home.things.length} things in ${rooms} rooms:`)
+  say(mine.use === "assist" ? "those Home Assistant lets its own voice assistant use. To change which, in Home Assistant: Settings, Voice assistants, Expose."
+    : mine.use === "listed" ? `those listed in ${house.choicesFile}.` : `all that Home Assistant does not hide. ${house.choicesFile} says so.`)
+  const risky = home.things.filter((one) => one.risky).map((one) => one.name)
+  if (risky.length > 0) say(`These always ask with a card first, because they open or guard the house or let water or heat run:\n  ${risky.slice(0, 20).join(", ")}${risky.length > 20 ? ", …" : ""}`)
+  if (home.things.length === 0) say("Nothing yet. Choose things in Home Assistant first, then try again.")
+  if (!await yes("\nKeep the key, and let your allowed devices use the home?", true)) return say("Nothing was kept.")
+  house.keep(address, token)
+  allowHome(true)
+  say(`Kept in ${house.keyFile}, which only you can read.`)
+  say("A device you allowed at this computer can use the home now: with look it sees, with act it switches, with ask also locks and doors, each time after a card.")
+}
+
+const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, ai: setupAi, typing: setupTyping, t3: setupT3, home: setupHome, login: setupLogin }
 export const main = async (args) => {
   if (args.length > 1 || (args.length === 1 && !Object.hasOwn(parts, args[0]))) throw new Fail(`Use: heme-companion setup [${Object.keys(parts).join("|")}]`)
   if (args.length === 1) await parts[args[0]]()
   else {
     say("This sets up the computer side of Heme. Nothing changes and nothing is downloaded before you say yes.")
-    for (const name of ["hands", "ears", "voice", "ai", "t3", "login"]) await parts[name]()
+    for (const name of ["hands", "ears", "voice", "ai", "t3", "home", "login"]) await parts[name]()
     say("\nWhat works now: heme-companion check")
   }
 }
