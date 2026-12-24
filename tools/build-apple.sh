@@ -57,7 +57,7 @@ print(max(found)[1] if found else "")' "$1") && [ -n "$id" ] && { echo "$id"; re
 }
 
 check() {
-  scheme=Heme; more=
+  scheme=Heme; more=; sim=
   case $1 in
     mac) to="platform=macOS" ;;
     standin) to="platform=macOS"; more="HEME_C=$PWD/$at/fake/c -only-testing:HemeTests/StandInTests" ;;
@@ -77,8 +77,16 @@ check() {
   rm -rf $at/results/$1.xcresult $at/shots/$1 && mkdir -p $at/results $at/shots/$1
   worked=0
   # Signed for this Mac only ("-"), which needs no account.
-  try() { rm -rf $at/results/$what.xcresult; run "test-$what" xcodebuild test -project $project -scheme $scheme -destination "$to" -derivedDataPath $at/debug -resultBundlePath $at/results/$what.xcresult CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= $more "$@"; }
-  what=$1
+  xcode() { does=$1; shift; xcodebuild "$does" -project $project -scheme $scheme -destination "$to" -derivedDataPath $at/debug CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= $more "$@"; }
+  try() { rm -rf $at/results/$what.xcresult; run "test-$what" xcode $how -resultBundlePath $at/results/$what.xcresult "$@"; }
+  what=$1; how=test
+  # A slow machine can't build and wake a simulator at once: the helper that touches the screen then comes too
+  # late. So first the one, then the other, and the tests when both are done.
+  if [ -n "$sim" ]; then
+    how=test-without-building
+    run "make-$what" xcode build-for-testing || return 1
+    run "wake-$what" xcrun simctl bootstatus "$sim" -b || true
+  fi
   # On a busy machine the simulator's own helper may not wake in time. That says nothing about Heme, so what
   # needs the helper gets a second try. The other tests have run by then.
   try || { grep -q "failed to initialize for UI testing" $at/logs/test-$what.log && ! grep -qE "^Test Case .* failed" $at/logs/test-$what.log && try -only-testing:HemeUITests; } || worked=1
