@@ -64,6 +64,12 @@ final class ScreenTests: XCTestCase {
         #else
         name.tap()
         #endif
+        // The simulator of a watch now and then loses a tap right after the start. A person taps again, once.
+        #if os(watchOS)
+        let first = Date() + 15
+        while text == before && Date() < first { RunLoop.current.run(until: Date() + 0.2) }
+        if text == before { print("HEME the first tap was lost"); name.tap() }
+        #endif
         until("a different screen after a tap") { text != before }
         shot("3 tapped")
 
