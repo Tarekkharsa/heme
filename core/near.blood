@@ -1,0 +1,128 @@
+/// What Heme says when a wish can't be done: the truth, and the nearest thing it can do for these very
+/// words. Words it knows it can't act on ("music", "Licht", "imprime") are rows of the table that begin with
+/// "not.", and `cannot.` with the same name is the answer in the person's language. For anything else the
+/// kinds of things the maker knows are held against the words, and the closest ones are offered. When
+/// nothing is near it says so, and never offers the same three examples to everybody.
+namespace heme
+
+/// What can be pressed after each such answer, as lines that make it; "{}" is the wish itself. They are
+/// asked in this order, so a day that was named comes before the telephone.
+const NEAR_NOT: str = "later;a to-do list with {};remind me to {} at 9:00
+call;remind me to {} in 10 minutes
+send;remind me to {} in 10 minutes
+home;remind me to {} in 10 minutes
+play;snake;a breathing exercise
+buy;remind me to {} in 10 minutes;a to-do list with {}
+sum;a calculator
+translate;notes
+print
+know;the weather;a clock"
+
+/// Whether the words hold one of the entries of a row, as whole words.
+fn said_holds(w: Vec<str>, key: str) -> bool {
+    for p in said_row(key).split("|") {
+        let parts = p.split(" ")
+        if parts.len() == 0 || parts.len() > w.len() { continue }
+        for at in 0..w.len() - parts.len() + 1 {
+            let same = true
+            for k in 0..parts.len() { if parts[k] != w[at + k] { same = false } }
+            if same { return true }
+        }
+    }
+    false
+}
+
+/// The kinds of things nearest to a wish, the closest first, as (kind, the line that makes it). A kind
+/// counts when the wish has a word of its name, or one near it: "a stop watch for my run", "ein Würfelspiel".
+fn near_kinds(line: str) -> Vec<(str, str)> {
+    let bag = said_words(line)
+    // What words of other languages are in English, where the tongues know them.
+    let tw = tongue_words(line)
+    for rows in [TONGUE_ES, TONGUE_FR, TONGUE_DE, TONGUE_AR] {
+        for i in 0..tw.len() {
+            let (means, n, sure) = tongue_find(rows, tw, i)
+            if n > 0 && sure { for x in means.split(" ") { bag.push(x.clone()) } }
+        }
+    }
+    let found: Vec<(u64, str, str)> = []
+    for l in ASK_KINDS.split("\n") {
+        let f = l.split(";")
+        if f.len() != 3 { continue }
+        let score: u64 = 0
+        let seen: Vec<str> = []
+        for word in bag {
+            // Short words are in every sentence.
+            if said_letters(word) < 4 || seen.contains(word) || ask_listed(ASK_FILLER, word) { continue }
+            seen.push(word.clone())
+            let best: u64 = 0
+            for name in f[1].split("|") { for x in name.split(" ") { if x == word { best = 3 } else if best < 2 && x.len() > 3 && thing_near(x, word) { best = 2 } } }
+            if best == 0 { for x in f[2].split("|") { if x == word { best = 1 } } }
+            score += best
+        }
+        // One word of what it does is not enough: "show" is in many.
+        if score < 2 { continue }
+        let known = false
+        for (_, k, _) in found { if k == f[0] { known = true } }
+        let make = f[1][0..f[1].find("|") ?? f[1].len()].clone()
+        if known || make_offline(make, "", []) is .None { continue }
+        let at = found.len()
+        for i in 0..found.len() { if at == found.len() && found[i].0 < score { at = i } }
+        let _ = try found.insert(at, (score, f[0].clone(), move make))
+    }
+    [(found[i].1.clone(), found[i].2.clone()) for i in 0..smaller(found.len(), 3)]
+}
+
+/// The wish as it was written, without what only asks: "remind me to", "please", "kannst du".
+fn near_wish(line: str) -> str {
+    let out = said_written(line, std.text.join(said_heard(line), " "), false)
+    for lead in ["remind me to ", "i want you to "] { if lower(out).starts_with(lead) { out = out[lead.len()..out.len()].clone() } }
+    out
+}
+
+/// Says plainly that a wish can't be done, and offers the nearest things that can.
+fn Desk.cannot_near(mut d: Desk, words: str) {
+    let ring = ring_cannot(words)
+    if ring.0 != "" {
+        d.glass.answer = [Line { text: d.label(ring.0), tone: 6 }]
+        // Each button says when it would ring: what for was just typed.
+        let out: Vec<NextUp> = []
+        for l in ring.1 {
+            let say = l.clone()
+            for tail in ["in 1 hour", "tomorrow at 9:00", "every day at 9:00", "every Monday at 9:00"] { if l.ends_with(" $tail") { say = tail.clone() } }
+            out.push(NextUp { say, line: l.clone(), does: .Line })
+        }
+        d.offer(move out, "")
+        return
+    }
+    let w = said_words(words)
+    let sum = lower(words)
+    let row = if sum.contains(" times ") && ask_number_word(form_last(sum[0..sum.find(" times ") ?? 0])) != "" { "sum" } else { "" }
+    for l in NEAR_NOT.split("\n") {
+        let f = l.split(";")
+        if row != "" && row != f[0] || row == "" && !said_holds(w, "not.${f[0]}") { continue }
+        let wish = near_wish(words)
+        let lines: Vec<str> = []
+        for i in 1..f.len() {
+            let line = f[i].replace("{}", wish)
+            // Each was tried: what is offered works.
+            if make_offline(line, "", []) is .Some(_) { lines.push(move line) }
+        }
+        d.glass.answer = [Line { text: d.word("cannot.${f[0]}"), tone: 6 }]
+        d.offer_lines(lines)
+        return
+    }
+    let kinds = near_kinds(words)
+    if kinds.len() == 0 {
+        d.glass.answer = [Line { text: d.word("cannot.none"), tone: 6 }]
+        d.offer_lines(["help"])
+        return
+    }
+    d.glass.answer = [Line { text: d.word("cannot.near"), tone: 6 }]
+    let out: Vec<NextUp> = []
+    for (kind, line) in kinds {
+        // By the name a person reads on such a thing, in their language.
+        let name = d.word("kind.$kind")
+        out.push(NextUp { say: if name == "" { line.clone() } else { name }, line: line.clone(), does: .Line })
+    }
+    d.offer(move out, "")
+}

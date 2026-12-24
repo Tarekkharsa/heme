@@ -10,7 +10,8 @@ Everybody: a child, a grandparent, somebody who can't see the screen, and a deve
 - Everything can be done by touch, with a mouse, with keys alone, and by typing or saying what you want. Keys are a faster
   way for those who like them, and never the only way.
 - Nobody has to learn a command. "Where is my shopping list", "put the clock away", "undo that" and "help" work as
-  they are (`core/plain.blood`). An answer never names a command to learn when a sentence would do.
+  they are, in each of the five languages and by the name the screen shows for a thing (`core/said.blood`,
+  `core/plain.blood`). An answer never names a command to learn when a sentence would do.
 - Words on the screen are words people use. *Ledger*, *kernel* and *glass* are for this folder, not for the screen.
 - Nothing is lost by trying: what you make is shown before you keep it, and undo brings back what you delete.
 - The terminal, the files and the monitor are one wish away. They are not what a new person sees first.
@@ -263,6 +264,23 @@ What Heme says itself is in one table of keys and sentences, in English, Arabic,
 answering the question, by saying a language ("auf Deutsch"), or by writing Arabic letters when nothing was chosen. A
 language that has no line for a key gets the English one, and a kernel test fails when one of the five lacks a line.
 
+- **What people say every day.** The sentences that need no AI are one table: a row for each meaning ("where is
+  …", "add … to …", "share … with …", "call …", "go back", "my phone broke"), a cell for each language, `*` where
+  a name stands (`tools/said.py` writes `core/said_table.blood`; `core/said.blood` reads it). Finding, hiding,
+  deleting, adding to a list, sharing, calling, opening a page and what a stuck person types all ask this table, so
+  none of them has words of its own in the code. A thing is found by its file name, by the name it shows, and by what
+  its kind is called in any of the languages, with articles left out and near words taken ("Einkauf",
+  "Einkaufsliste", "قائمة التسوق"). With one list out, "add butter" goes to it.
+- **What can't be done.** The answer is the truth and the nearest thing that can (`core/near.blood`): rows `not.…`
+  of the same table name what Heme can't act on (music, lights, printing), `cannot.…` in the table of words is the
+  answer, and for anything else the kinds of things the maker knows are held against the words. Each thing offered
+  was tried first. When nothing is near, it says so and offers help, never the same examples to everybody.
+- **A sixth language** is one more column in `tools/words.py` (what Heme says), in `tools/said.py` (what people
+  say) and in the table of `core/sentences_tests.blood`, its two letters in `WORDS_TONGUES`, and the words of
+  `core/tongues.blood` that turn a wish into the maker's English. No code is written for it.
+- **Buttons fit their words.** No row of buttons has widths of its own (`core/fits.blood`): it is measured, takes a
+  shorter word for the same thing where it has to (`….short` in the table), and stands in two rows when even that
+  is too long. Nothing is cut. Dates are written in the order each language says them.
 - **Made widgets.** What Heme's own maker writes is put into the person's language before it is shown
   (`core/widgets_in.blood`): the words between quotes that the table knows, never names, addresses or code. A model is
   asked to write its sentence and the widget's words in that language. A widget that is kept stays as it was written.

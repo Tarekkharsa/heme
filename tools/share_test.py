@@ -70,7 +70,7 @@ try:
     check("Tom has a shopping list", "○ Milk" in tom.text(), tom)
 
     line(tom, "share my shopping list with Anna"); all_(lambda: "What is your name?" in tom.text()); tom.send("Tom\r")
-    check("sharing asks first, in plain words", all_(lambda: "share shopping with Anna?" in tom.text() and "Nothing else of yours" in tom.text()), tom)
+    check("sharing asks first, in plain words", all_(lambda: "share Shopping with Anna?" in tom.text() and "Nothing else of yours" in tom.text()), tom)
     tom.send("y"); link = all_(lambda: link_on(tom, "share-"))
     check("and gives a link with its picture", link and "the link for Anna" in tom.text() and "▀" * 20 in tom.text(), tom)
     tom.send("y"); rest(0.5)
@@ -110,13 +110,13 @@ try:
     check("on the other devices too", all_(lambda: all(w in x.text() for w in ("salt", "soap") for x in (tom2, anna2)), 20), tom2, anna2)
 
     line(tom, "stop sharing the shopping list")
-    check("stopping says what it can't undo", all_(lambda: "stop sharing shopping?" in tom.text() and "stays there" in tom.text()), tom)
+    check("stopping says what it can't undo", all_(lambda: "stop sharing Shopping?" in tom.text() and "stays there" in tom.text()), tom)
     tom.send("y")
     check("and ends it on both sides", all_(lambda: "no longer shared" in anna.text() and "∞" not in tom.text() and "∞" not in anna.text(), 10), tom, anna)
     rest(1); tap(anna, "○ Milk"); rest(3)
     check("from then on nothing goes across, and each keeps the list", "○ Milk" not in anna.text() and "○ Milk" in tom.text() and "soap" in tom.text() and "salt" in anna.text(), tom, anna)
     line(tom, "who sees my shopping list")
-    check("and Tom is told that only he sees it now", all_(lambda: "Only you see shopping now" in tom.text()), tom)
+    check("and Tom is told that only he sees it now", all_(lambda: "Only you see Shopping now" in tom.text()), tom)
 finally:
     for t in every:
         try: t.send("\x1b\r", 0.1); t.send("/off\r", 0.3); t.p.kill()

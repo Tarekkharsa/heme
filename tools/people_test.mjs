@@ -1,4 +1,4 @@
-// Five people on their first day, played on the real kernel: `node tools/people_test.mjs` after
+// People on their first day and on an ordinary one, in five languages, played on the real kernel: `node tools/people_test.mjs` after
 // tools/build-core.sh. Each one only types sentences and taps. Pictures go to out/shots/people-*.png.
 import path from 'path'
 import { person } from './person.mjs'
@@ -72,5 +72,110 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   check(who, 'the timer rings on the watch', p.shows(/time/i) && p.shows(/done/), p)
   p.wait(2500); p.shot(`${shots}/people-watch.png`, 20)
 }
-console.log(failed ? `${failed} failed` : 'all five got through')
+// No button cuts its word: each is as wide as what stands on it, in every language.
+const whole = (who, what, p) => {
+  const cut = p.parts().split('\n').map(l => l.split('\t')).filter(f => f[0] === 'button' && f[2] && +f[1].split(' ')[2] > 3 && [...f[2].replace(/\p{M}/gu, '')].length > +f[1].split(' ')[2])
+  check(who, `${what}: every button shows its whole word${cut.length ? ' (cut: ' + cut.map(f => f[2]).join(', ') + ')' : ''}`, cut.length === 0, p)
+}
+// Words of Heme that stayed English where another language was chosen.
+const english = /\b(call|talk|full screen|every day|make|ask|keep|drop|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|December|January|I can't|I don't|Your devices|This device)\b|\bat \d+:\d\d/
+const own = (who, what, p) => check(who, `${what}: nothing is left in English`, !english.test(p.text()), p)
+
+{ // A day in German on a phone: the sentences of the review, by the names the screen shows.
+  const who = 'german day', p = await person({ ...phone, powers: phone.powers | 32 })
+  p.say('auf Deutsch'); p.wait(500); whole(who, 'the empty screen', p); own(who, 'the empty screen', p)
+  p.type('eine Einkaufsliste mit Milch'); p.wait(300); whole(who, 'while typing', p); own(who, 'while typing', p)
+  p.key(13); p.wait(900); whole(who, 'the draft', p); own(who, 'the draft', p)
+  p.key('y'.codePointAt(0)); p.wait(1200)
+  p.say('wo ist meine Einkaufsliste'); p.wait(400)
+  check(who, 'the list is found by the name it shows', p.shows(/Hier ist es: Einkauf/), p)
+  p.say('füge Butter zur Einkaufsliste hinzu'); p.wait(400)
+  check(who, 'butter goes on the list', p.shows(/„Butter“ steht jetzt auf Einkauf/) && p.shows(/○ Butter/), p)
+  p.say('Äpfel hinzufügen'); p.wait(400)
+  check(who, 'with one list out, "add" alone goes to it, as it was spelled', p.shows(/○ Äpfel/), p)
+  p.say('ruf meine Tochter an'); p.wait(400)
+  check(who, 'a call asks for the number once, in German', p.shows(/Ich kenne die Nummer noch nicht/) && p.shows(/Die Nummer von Tochter ist/), p)
+  whole(who, 'the number line', p); own(who, 'the number line', p)
+  p.key(27); p.key(27); p.wait(300)
+  p.say('google'); p.wait(400)
+  check(who, '"google" opens the page', p.shows(/Browser dieses Geräts/), p)
+  p.say('teile meine Einkaufsliste mit Anna'); p.wait(400)
+  check(who, 'sharing says in German what is missing', p.shows(/Treffpunkt/), p); own(who, 'sharing', p)
+  p.say('spiel Musik'); p.wait(400)
+  check(who, 'music gets the truth and something near', p.shows(/keine Musik|Musik oder Filme/) && !p.shows(/Timer für 10 Minuten/), p); own(who, 'what can\'t be done', p)
+  p.say('erinnere mich morgen an die Blumen'); p.wait(600); own(who, 'a reminder without a time', p); whole(who, 'a reminder without a time', p)
+  p.key(27); p.wait(200)
+  p.say('was habe ich morgen'); p.wait(600)
+  check(who, 'the date is written the German way', p.shows(/(Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag), \d+\. \p{L}+/u), p)
+  whole(who, 'the day ahead', p); own(who, 'the day ahead', p)
+  p.wait(2500); p.shot(`${shots}/people-german-day.png`, 16); p.key(27); p.wait(300)
+  p.say('zurück'); p.wait(300)
+  check(who, '"go back" says where one is', p.shows(/Das ist der Anfang/), p)
+  p.say('lösche die Einkaufsliste'); p.wait(400)
+  check(who, 'the list is deleted by its shown name', p.shows(/Einkauf ist gelöscht/), p); plain(who, p)
+}
+{ // The same day in Arabic.
+  const who = 'arabic day', p = await person(phone), t = () => p.text().normalize('NFKC')
+  p.say('بالعربية'); p.wait(500); whole(who, 'the empty screen', p); own(who, 'the empty screen', p)
+  p.type('قائمة تسوق مع حليب'); p.wait(300); whole(who, 'while typing', p); own(who, 'while typing', p)
+  p.key(13); p.wait(900); whole(who, 'the draft', p); own(who, 'the draft', p)
+  p.key('y'.codePointAt(0)); p.wait(1200)
+  for (const [say, what] of [['أين قائمة التسوق', 'where is'], ['أضف زبدة إلى قائمة التسوق', 'add to'], ['أضف خبز', 'add'], ['اتصل بابنتي', 'call'], ['شارك قائمة التسوق مع سارة', 'share'], ['هاتفي انكسر', 'my phone broke'], ['شغل موسيقى', 'music'], ['ارجع', 'go back'], ['مساعدة', 'help']]) {
+    p.say(say); p.wait(500)
+    check(who, `"${what}" is answered in Arabic`, /[\u0600-\u06ff]/.test(t().split('\n').filter(l => l.trim()).slice(-4, -1).join(' ')) && !p.shows(/I can't|I don't|Your devices|This is/), p)
+    whole(who, what, p); own(who, what, p)
+    if (what === 'call') { p.key(27); p.key(27); p.wait(200) }
+  }
+  p.say('ماذا لدي غدا'); p.wait(600); whole(who, 'the day ahead', p); own(who, 'the day ahead', p)
+  p.wait(2500); p.shot(`${shots}/people-arabic-day.png`, 16)
+}
+{ // French and Spanish, a few sentences each.
+  for (const [who, set, list, where, add, here, added] of [
+    ['french day', 'en français', 'une liste de courses avec du lait', 'où est ma liste de courses', 'ajoute du beurre à la liste de courses', /Le voici : Courses/, /est maintenant sur Courses/],
+    ['spanish day', 'en español', 'una lista de la compra con leche', 'dónde está mi lista de la compra', 'añade mantequilla a la lista de la compra', /Aquí está: Compra/, /ya está en Compra/]]) {
+    const p = await person(phone)
+    p.say(set); p.wait(500); p.say(list); p.wait(900); p.key('y'.codePointAt(0)); p.wait(1200)
+    p.say(where); p.wait(400); check(who, 'the list is found by the name it shows', p.shows(here), p)
+    p.say(add); p.wait(400); check(who, 'something is added to it', p.shows(added), p)
+    p.say('google'); p.wait(400); own(who, 'a page', p); whole(who, 'a page', p)
+  }
+}
+{ // Somebody who is stuck, in their own words.
+  const who = 'stuck', p = await person(phone)
+  p.say('a shopping list with milk'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(1200)
+  p.say('i dont understand'); p.wait(300)
+  check(who, '"i dont understand" gets help', p.shows(/in your own words/i) || p.shows(/For example/), p)
+  p.say('my phone broke'); p.wait(300)
+  check(who, 'a broken phone gets the truth and a way on', p.shows(/I am sorry/) && p.shows(/add a device/), p)
+  p.say('how do i move to a new phone'); p.wait(300)
+  check(who, 'moving to a new phone is explained', p.shows(/Open Heme on the new device/), p)
+  p.say('back up my things'); p.wait(300)
+  check(who, 'a backup is answered honestly', p.shows(/There is no copy yet/), p)
+  p.say('go back'); p.wait(300)
+  check(who, '"go back" says where one is', p.shows(/This is the start/) && p.shows(/undo/), p)
+  p.say('blorf the quux'); p.wait(300)
+  check(who, 'nonsense does not get the same three examples', p.shows(/nothing near it/) && !p.shows(/a timer for 10 minutes/), p)
+  p.say('order a pizza'); p.wait(300)
+  check(who, 'a wish that can\'t be done gets the nearest thing', p.shows(/can't order/) && p.shows(/remind me|on a list/), p)
+  p.say('add butter'); p.wait(400)
+  check(who, 'with one list out, "add butter" goes to it', p.shows(/“butter” is on Shopping now/), p)
+  p.say('show me everything'); p.wait(400)
+  check(who, '"show me everything" shows what there is', p.shows(/shopping/i), p); plain(who, p)
+  p.wait(2500); p.shot(`${shots}/people-stuck.png`, 16)
+}
+{ // Larger text and a watch, in German and Arabic: fewer columns for the same words.
+  for (const [lang, set, list, ahead] of [['German', 'auf Deutsch', 'eine Einkaufsliste mit Milch', 'was habe ich morgen'], ['Arabic', 'بالعربية', 'قائمة تسوق مع حليب', 'ماذا لدي غدا']]) {
+    for (const [dev, o] of [['a narrow phone', { ...phone, cols: 34, rows: 40 }], ['a watch', { cols: 22, rows: 11, body: 'wear', round: true }], ['a computer', { cols: 120, rows: 40, body: 'pc', powers: 2 | 32 | 8192 }]]) {
+      const who = `${lang} on ${dev}`, p = await person(o)
+      p.say(set); p.wait(500); whole(who, 'the empty screen', p)
+      p.type(list); p.wait(300); whole(who, 'while typing', p)
+      p.key(13); p.wait(900); whole(who, 'the draft', p)
+      p.wait(1500); p.shot(`${shots}/people-${lang.toLowerCase()}-${dev.split(' ').pop()}-draft.png`, dev === 'a computer' ? 10 : 16)
+      p.key('y'.codePointAt(0)); p.wait(1200); whole(who, 'what was kept', p)
+      p.say(ahead); p.wait(600); whole(who, 'the day ahead', p); own(who, 'the day ahead', p)
+      p.wait(1500); p.shot(`${shots}/people-${lang.toLowerCase()}-${dev.split(' ').pop()}-ahead.png`, dev === 'a computer' ? 10 : 16)
+    }
+  }
+}
+console.log(failed ? `${failed} failed` : 'everybody got through')
 process.exit(failed ? 1 : 0)

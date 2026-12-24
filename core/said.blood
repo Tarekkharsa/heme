@@ -1,0 +1,290 @@
+/// The sentences people say every day, understood without an AI in every language Heme speaks: "where is my
+/// shopping list", "füge Butter zur Einkaufsliste hinzu", "اتصل بابنتي", "go back", "show me everything".
+/// They are in one table, `SAID_WAYS`, which tools/said.py writes: a row is one thing somebody can mean, with
+/// the ways to say it in each language. Nothing in here knows a language, so a new one is one more column.
+///
+/// A way is words and stars. A star stands for what the sentence is about: "fuge * zur * hinzu" reads
+/// "füge Butter zur Einkaufsliste hinzu" as Butter and Einkaufsliste. A row without stars holds whole
+/// sentences ("help"), or single words such as the small ones before a name.
+namespace heme
+
+/// Words as the table has them, from text without marks: one each, "l'" and "qu'" apart from their word
+/// and no other apostrophe, so that "wheres" is "where's" and "l'horloge" is the clock.
+fn said_split(folded: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for raw in folded.replace("-", " ").replace("\n", " ").split(" ") {
+        let p = moving_bare_word(raw)
+        if p == "" { continue }
+        let cut = p.find("'") ?? p.len()
+        if cut + 2 < p.len() && (cut == 1 && p.byte(0) != 'i' || cut == 2 && p.starts_with("qu")) {
+            out.push(p[0..cut].clone())
+            let rest = p[cut + 1..p.len()].clone()
+            out.push(rest.replace("'", ""))
+            continue
+        }
+        out.push(p.replace("'", ""))
+    }
+    out
+}
+
+/// The words of a sentence as the table has them.
+pub fn said_words(line: str) -> Vec<str> { said_split(tongue_fold(line.replace("’", "'").replace("‘", "'"))) }
+
+/// A row of the table: its ways in every language, with "|" between two. "" when there is no such row.
+fn said_row(key: str) -> str {
+    let head = "$key;"
+    let from = head.len()
+    if !SAID_WAYS.starts_with(head) {
+        let at = SAID_WAYS.find("\n$head") ?? SAID_WAYS.len()
+        if at >= SAID_WAYS.len() { return "" }
+        from = at + 1 + head.len()
+    }
+    let to = SAID_WAYS.find_from("\n", from) ?? SAID_WAYS.len()
+    SAID_WAYS[from..to].replace(";", "|")
+}
+
+/// Whether one entry of a row is exactly these words: "the" among the small words, "help me" among the ways to ask for help.
+fn said_listed(row: str, words: str) -> bool {
+    for p in row.split("|") { if p == words { return true } }
+    false
+}
+
+/// Whether the sentence is one of the whole sentences of a row.
+fn said_is(w: Vec<str>, key: str) -> bool { w.len() > 0 && said_listed(said_row(key), std.text.join(w, " ")) }
+
+/// What stands for the stars, for each way of the row that the sentence fits. A star takes as many words as
+/// it can first, so "add tea to go to my list" tries the last "to" before the first.
+fn said_fits(w: Vec<str>, key: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    if w.len() == 0 { return out }
+    for way in said_row(key).split("|") {
+        if !way.contains("*") { continue }
+        let parts = way.split(" ")
+        if parts.len() > w.len() { continue }
+        let got: Vec<str> = []
+        said_place(w, 0, parts, 0, mut got, mut out)
+    }
+    out
+}
+
+/// Lays the words from `wi` on over the way from `ti` on, and writes down every filling of the stars that works.
+fn said_place(w: Vec<str>, wi: u64, way: Vec<str>, ti: u64, mut got: Vec<str>, mut out: Vec<Vec<str>>) {
+    if out.len() >= 16 { return }
+    if ti == way.len() {
+        if wi == w.len() { out.push(got.clone()) }
+        return
+    }
+    if !way[ti].ends_with("*") {
+        if wi < w.len() && w[wi] == way[ti] { said_place(w, wi + 1, way, ti + 1, mut got, mut out) }
+        return
+    }
+    // Letters before a star are written onto the word: "ب*" in "اتصل بابنتي".
+    let glue = way[ti].len() - 1
+    // Every word of the way that follows needs one of the sentence.
+    let need = way.len() - ti - 1
+    if wi + 1 + need > w.len() || w[wi].len() <= glue || glue > 0 && !w[wi].starts_with(way[ti][0..glue]) { return }
+    let end = w.len() - need
+    while end > wi {
+        let part = w[wi][glue..w[wi].len()].clone()
+        for k in wi + 1..end { part.push(" ${w[k]}") }
+        got.push(move part)
+        said_place(w, end, way, ti + 1, mut got, mut out)
+        let _ = got.pop() ?? ""
+        end -= 1
+    }
+}
+
+/// The words without those of a row: "please" wherever it stands, or with `front` what a sentence only
+/// begins with, such as "can you". A sentence that is nothing else stays as it is.
+fn said_without(w: Vec<str>, key: str, front: bool) -> Vec<str> {
+    let ways: Vec<Vec<str>> = []
+    for p in said_row(key).split("|") { ways.push(p.split(" ")) }
+    let out: Vec<str> = []
+    let i: u64 = 0
+    let taken: u64 = 0
+    while i < w.len() {
+        let best: u64 = 0
+        if !front || i == taken && taken < 8 {
+            for p in ways {
+                if p.len() <= best || i + p.len() > w.len() { continue }
+                let same = true
+                for k in 0..p.len() { if p[k] != w[i + k] { same = false } }
+                if same { best = p.len() }
+            }
+        }
+        if best == 0 {
+            out.push(w[i].clone())
+            i += 1
+            continue
+        }
+        i += best
+        if front { taken = i }
+    }
+    if out.len() == 0 { w.clone() } else { out }
+}
+
+/// The words of a sentence without what only makes it polite: "please", "can you", "ich möchte".
+pub fn said_heard(line: str) -> Vec<str> { said_without(said_without(said_words(line), "please", false), "ask", true) }
+
+/// A part of a sentence as it was written, when it was read without marks: "Äpfel", not "apfel". With
+/// `last` it is looked for from the end, where a name stands.
+fn said_written(line: str, part: str, last: bool) -> str {
+    let raw = said_split(line.replace("’", "'").replace("،", " ").replace("؟", " ").replace("¿", " ").replace("¡", " "))
+    let want = part.split(" ")
+    let n = want.len()
+    if n == 0 || raw.len() < n { return part.clone() }
+    for i in 0..raw.len() - n + 1 {
+        let at = if last { raw.len() - n - i } else { i }
+        let same = true
+        for k in 0..n { if tongue_fold(raw[at + k]) != want[k] { same = false } }
+        if same { return std.text.join([raw[at + k].clone() for k in 0..n], " ") }
+    }
+    part.clone()
+}
+
+// What a thing is called
+
+/// The words of a name that say which thing it is: without "the" and "my" of any language and the Arabic
+/// "ال" that is written onto a word. With `lists`, also without "list" and numbers: "my to-do list" and
+/// `todo-2` are the same then.
+fn thing_key(w: Vec<str>, small: str, lists: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in w {
+        // "المؤقت" is "the timer" in one word.
+        let x = if word.starts_with("ال") && word.len() > 6 { word[4..word.len()].clone() } else { word.clone() }
+        if x == "" || said_listed(small, x) { continue }
+        if lists != "" && (said_listed(lists, x) || x.byte(0) >= '0' && x.byte(0) <= '9') { continue }
+        out.push(x)
+    }
+    out
+}
+
+fn said_letters(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// Whether two words are near enough to mean the same thing: one begins the other and is long ("Einkauf" in
+/// "Einkaufsliste"), they are one and several ("note", "notes"), or one key was missed.
+fn thing_near(a: str, b: str) -> bool {
+    if a == b { return true }
+    let (short, long) = if a.len() <= b.len() { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) }
+    if long.starts_with(short) && (said_letters(short) >= 5 || in_list("s es n en e x", long[short.len()..long.len()])) { return true }
+    short.len() >= 5 && one_slip(a, b)
+}
+
+/// Every name a thing goes by: its file's, the one that is shown, and its kind in each language, so that
+/// "Einkauf", "Courses" and "التسوق" find a list that was made as "shopping".
+fn Desk.thing_names(d: Desk, name: str) -> Vec<str> {
+    let out: Vec<str> = [name.clone(), d.shown_name(name)]
+    let kind = title_kind(name)
+    for t in WORDS_TONGUES.split(" ") {
+        let k = words_in(t, "kind.$kind")
+        if k != "" { out.push(k) }
+    }
+    out
+}
+
+/// How well words name a thing: 4 is one of its names as it is, 3 the same without "list" and numbers, 2
+/// every word is in its names or near one of them, 0 not at all.
+fn Desk.thing_fits(d: Desk, name: str, full: Vec<str>, short: Vec<str>, small: str, lists: str) -> u64 {
+    if full.len() == 0 { return 0 }
+    let whole = std.text.join(full, " ")
+    let bare = std.text.join(short, " ")
+    let close = false
+    let all: Vec<str> = []
+    for called in d.thing_names(name) {
+        let n = said_words(called)
+        if std.text.join(thing_key(n, small, ""), " ") == whole { return 4 }
+        let b = thing_key(n, small, lists)
+        // "todo" and "to do" are one name, however it was broken into words.
+        if bare != "" && std.text.join(b, "") == std.text.join(short, "") { close = true }
+        for x in b { all.push(x.clone()) }
+    }
+    if close { return 3 }
+    if short.len() == 0 { return 0 }
+    for x in short {
+        let found = false
+        for y in all { if thing_near(x, y) { found = true } }
+        if !found { return 0 }
+    }
+    2
+}
+
+/// The lists that are out: things with a field to write in that keep what was written.
+fn Desk.lists_here(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in d.glass.live { if l.source.contains("  input ") && l.source.contains("keep items") && !d.is_draft(l.name) { out.push(l.name.clone()) } }
+    out
+}
+
+// What is done about them
+
+@derive(Eq)
+pub enum Said { None, Back, All, Copy, Moving, Broke }
+
+/// What a line means of the things in this file, or `.None`.
+pub fn Desk.said(d: Desk, line: str) -> Said {
+    if line.len() > 120 { return .None }
+    let w = said_heard(line)
+    if said_is(w, "back") { return .Back }
+    if said_is(w, "all") { return .All }
+    if said_is(w, "copy") { return .Copy }
+    if said_is(w, "moving") { return .Moving }
+    if said_is(w, "broke") { return .Broke }
+    .None
+}
+
+/// How many other devices of this person are known.
+fn Desk.said_others(d: Desk) -> u64 { if d.link.in_circle() { d.link.peers().len() } else { 0 } }
+
+/// An answer in the person's words, with lines to press. Each line is said as its button reads.
+fn Desk.said_answer(mut d: Desk, key: str, lines: Vec<str>) {
+    d.glass.answer = [Line { text: d.word(key), tone: 0 }]
+    let out: Vec<NextUp> = []
+    for l in lines { next_add(mut out, l, l) }
+    d.offer(move out, "")
+}
+
+/// Does it. False when the line is something else.
+pub fn Desk.said_hears(mut d: Desk, line: str) -> bool {
+    match d.said(line) {
+        .None => return false
+        .Back => {
+            // Whatever lay over the things is closed; nothing is undone or dropped by going back.
+            d.over = .None
+            d.go(0)
+            d.said_answer("said.back", ["undo that", "help"])
+        }
+        .All => {
+            let names: Vec<str> = []
+            for f in d.store.files {
+                if !f.path.starts_with("widgets/") || is_copy(f.path) { continue }
+                let name = f.path[8..f.path.len()].clone()
+                names.push(d.shown_name(name))
+            }
+            if names.len() == 0 {
+                d.glass.answer = [Line { text: d.word("said.all.none"), tone: 0 }]
+                let ideas = d.said_ideas()
+                d.offer_lines([ideas[k].clone() for k in 0..smaller(ideas.len(), 3)])
+            }
+            // A watch has no room for a list to choose from, so it names them.
+            else if d.tiny() { d.glass.answer = [Line { text: clipped(std.text.join(names, ", "), 120), tone: 0 }] }
+            else {
+                d.launch()
+                d.glass.answer = [Line { text: d.word_with("said.all", "n", "${names.len()}"), tone: 0 }]
+            }
+        }
+        .Copy => {
+            if d.said_others() > 0 { d.said_answer("said.copy.circle", ["my devices"]) } else { d.said_answer("said.copy.alone", ["add a device"]) }
+        }
+        .Moving => d.said_answer("said.moving", ["add a device"])
+        .Broke => {
+            if d.said_others() > 0 { d.said_answer("said.broke.circle", ["my devices", "add a device"]) } else { d.said_answer("said.broke.alone", ["add a device"]) }
+        }
+    }
+    d.settle.focus = false
+    d.stale = true
+    true
+}
