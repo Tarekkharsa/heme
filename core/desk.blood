@@ -64,6 +64,8 @@ pub struct Desk {
     card: Option<Card>
     /// The first row that is shown of a card without room for all of it.
     card_skip: u64
+    /// Until then a yes to the card doesn't count: it came from outside, perhaps under a finger that meant something else.
+    card_from: u64
     /// True while a key from another device is carried out. See `only_here`.
     remote: bool
     /// Set once the ledger is loaded. An invitation that comes earlier waits in `invited`.
@@ -115,6 +117,8 @@ pub struct NetAnswer { id: u32, status: u32, body: str }
 
 pub const SPACES: u64 = 5
 pub const FUEL: u64 = 1_500_000
+/// How long a question that came from outside stands before a yes counts.
+const CARD_SETTLES: u64 = 700
 
 pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
     let d = Desk {
@@ -124,7 +128,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         wins: [], next_id: 1, space: 0, focus: 0, over: .None, query: "", query_back: 0, pick: 0
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), spare: Spare.new(), net_out: [], net_in: []
-        glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
+        glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, card_from: 0, remote: false, loaded: false, invited: ""
         touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), outward: "", heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), things: Things.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
@@ -213,6 +217,8 @@ pub fn Desk.set_seed(mut d: Desk, seed: [u8]) {
     if !d.loaded { d.link.rename(device_name(d.body, seed)) }
 }
 
+/// Takes what a body was opened with: a link in a page's address, a scanned code, an argument. Anybody can have written
+/// it, and a page or a message can open it without a person meaning to. So a device that has something to lose asks first.
 pub fn Desk.join(mut d: Desk, invitation: str) {
     if !d.loaded {
         d.invited = invitation.clone()
@@ -233,6 +239,34 @@ pub fn Desk.join(mut d: Desk, invitation: str) {
         let _ = d.spare_line(invitation)
         return
     }
+    if d.join_asks(invitation) {
+        if d.over == .Card {
+            // Nothing from outside may take the place of a question the person is reading.
+            d.say("An invitation came while a question was open. Answer it, then open the invitation again.")
+            return
+        }
+        let typing = d.glass.line != ""
+        d.ask_join(invitation)
+        // Whoever is in the middle of a sentence goes on with it, and no letter of it is an answer.
+        d.glass.past_card = typing
+        d.card_from = d.now + CARD_SETTLES
+        return
+    }
+    d.join_now(invitation)
+}
+
+/// Whether an invitation from outside needs a yes: it leads to another circle, and this device is in one or holds something
+/// that would go there. Heme's own settings and what never leaves the device don't count.
+fn Desk.join_asks(d: Desk, invitation: str) -> bool {
+    let .Some(i) = link_read_invite(invitation) else { return false }
+    if d.seed.len() == 0 || d.link.was_left(invitation) { return false }
+    if d.link.in_circle() { return !std.crypto.ct_eq(i.secret, d.link.secret) }
+    for f in d.store.files { if !f.path.starts_with("system/") && !f.path.starts_with("private/") && f.path != THEME_FILE { return true } }
+    false
+}
+
+/// The person said yes, or there is nothing to ask about.
+fn Desk.join_now(mut d: Desk, invitation: str) {
     if d.link.join(invitation) {
         d.circle_changed()
         d.settle_circle(true)
@@ -265,6 +299,7 @@ pub fn Desk.ask_join(mut d: Desk, invitation: str) {
 pub fn Desk.show_card(mut d: Desk, move c: Card) {
     d.card = .Some(move c)
     d.card_skip = 0
+    d.card_from = 0
     d.glass.past_card = false
     d.over = .Card
     d.stale = true
@@ -272,7 +307,7 @@ pub fn Desk.show_card(mut d: Desk, move c: Card) {
 
 /// The one place where a card is answered.
 fn Desk.card_answer(mut d: Desk, yes: bool) {
-    if d.only_here() { return }
+    if d.only_here() || yes && d.now < d.card_from { return }
     if yes && d.card_part().1 {
         // Not all of it was on the screen yet, so this only reads on.
         d.card_skip += larger(less(d.card_shape().0.h, 5), 1)
@@ -294,7 +329,7 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
         return
     }
     match c.act {
-        .Join { invitation } => d.join(invitation)
+        .Join { invitation } => d.join_now(invitation)
         .Without { out } => d.go_without(out)
         .Follow { secret, out } => d.follow_move(secret, out)
         .ShareMake { name, who } => d.share_make(name, who)
