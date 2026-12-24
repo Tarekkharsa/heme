@@ -176,10 +176,11 @@ final class Speech {
                 if (b.getBoolean("final_result")) { sure = sofar(); soon = ""; }
             }
             @Override public void onError(int e) {
+                Log.i(Core.TAG, "speech: ears " + id + " error " + e);
                 if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) { finish(id, true, sofar()); return; }
                 if (e == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE && here) {
-                    try { ear.triggerModelDownload(i); } catch (RuntimeException x) { Log.w(Core.TAG, "download", x); }
-                    finish(id, false, "Android is fetching what it needs to understand " + l.getDisplayLanguage(Locale.ENGLISH) + " on this device. Try again in a minute.");
+                    fetch(l);
+                    finish(id, false, "Android first has to fetch what it needs to understand " + l.getDisplayLanguage(Locale.ENGLISH) + " on this device. Say yes when it asks, and talk again in a minute.");
                     return;
                 }
                 finish(id, false, e == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ? "Android can't write down " + l.getDisplayLanguage(Locale.ENGLISH) + " on this device." : "Android's speech recognition stopped (" + e + ").");
@@ -203,6 +204,22 @@ final class Speech {
         }, "ears").start();
         // As long as the sound, and a while: then what was heard is what was said.
         main.postDelayed(late, (body.length - at) / 32 + 6000);
+    }
+    private final java.util.Set<String> fetching = new java.util.HashSet<>();
+    /**
+     * Asks Android for what it needs to understand a language here. With a recogniser and a wish of its own: Android
+     * passes them on a moment later, when those of the sound are closed already.
+     */
+    private void fetch(Locale l) {
+        if (!fetching.add(l.toLanguageTag())) return;
+        try {
+            final SpeechRecognizer r = SpeechRecognizer.createOnDeviceSpeechRecognizer(app);
+            r.triggerModelDownload(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, l.toLanguageTag()));
+            // Android asks the person first. Who said no by mistake, or had no net, is asked again at the next try.
+            main.postDelayed(() -> { fetching.remove(l.toLanguageTag()); r.destroy(); }, 3000);
+        } catch (RuntimeException e) { fetching.remove(l.toLanguageTag()); Log.w(Core.TAG, "no fetching", e); }
     }
     /** Where the sound of a WAV begins, after its "data" mark. */
     private static int data(byte[] b, int from) {

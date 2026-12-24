@@ -484,6 +484,10 @@ def speech():
             if m := re.search(rx, line): return int(s["left"]) + (m.start() + m.end()) * int(s["cell"]) // 2, int(s["top"]) + (y * 2 + 1) * int(s["cell"])
     def tap(rx):
         at = until(lambda: spot(rx)); sh(f"input tap {at[0]} {at[1]}") if at else None; return at
+    def fetch(t):
+        """A new phone hasn't fetched its ears yet: Android asks whether it may."""
+        if not until(lambda: "DownloadActivity" in focus(), t): return
+        time.sleep(1); shot("speech-fetching"); check("a phone that must first fetch what it needs to understand asks for that, and gets a yes", tap_text("download"), focus()); time.sleep(15)
     def hold(ms=4500 if shutil.which("espeak-ng") else 2500):
         # Where it stands still: the keyboard slides away and takes the button along.
         def rests(): a = spot(TALK); time.sleep(0.6); return a if a and a == spot(TALK) else None
@@ -520,7 +524,7 @@ def speech():
     if ears:
         adb("logcat", "-c"); at = hold()
         check("the first press: Heme says why, then Android asks for the microphone", until(lambda: "ermission" in focus()) and shows("keeps no\\W+recording", 4), (at, s, words(), focus()))
-        check("allowed", tap_text("while using the app")); time.sleep(1); key("KEYCODE_ESCAPE"); time.sleep(0.8)
+        check("allowed", tap_text("while using the app")); fetch(4); key("KEYCODE_ESCAPE"); time.sleep(0.8)
         if away:
             adb("logcat", "-c"); hold()
             check("before any sound goes to the system's ears, Heme asks by touch", shows("Where your voice goes") and "speech: ears" not in log(), (words(), log()))
@@ -529,7 +533,10 @@ def speech():
         adb("logcat", "-c"); hold()
         check("Android writes it down" + (" with its own recogniser" if away else ", on the device"), until(lambda: re.search(r"speech: ears \d+ " + ("system" if away else "here"), log()), 10), log())
         check("and answers", until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing|failed)", log()), 30), log())
-        if real and "failed" in log(): print("     it said:", " ".join(words().split())[-400:])
+        if "error 13" in log(): # a new phone hasn't fetched its ears yet
+            def again(): fetch(6); adb("logcat", "-c"); hold(); return until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing)", log()), 20)
+            check("and hears a little later", until(again, 150), log())
+        if "failed" in log(): print("     it said:", " ".join(words().split())[-400:], "\n    ", " | ".join(re.findall(r"speech: .*", log())))
         if real: check("what was said makes the list", shows("not kept yet", 20) and shows("○ Milk"), words()); shot("speech-list")
         else: check("a tone is no wish", shows("heard nothing", 20), words())
         check("no recording is kept", not re.search(r"\.(wav|pcm|3gp|amr)\b", sh(f"run-as {APP} ls -R files", check=False).replace("speech.pcm", "")), sh(f"run-as {APP} ls -R files", check=False))
