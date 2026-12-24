@@ -10,12 +10,17 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.print.PrintAttributes;
+import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.window.OnBackInvokedDispatcher;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -105,6 +110,8 @@ public final class Heme extends Activity implements Core.Host {
         else if (Intent.ACTION_SEND.equals(i.getAction())) text = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
         if (text == null) return;
         String all = text.length() > 10_000 ? text.subSequence(0, 10_000).toString() : text.toString();
+        // The code on a printed sheet. It only shows a list or a page that is already on this device, so it needs no question.
+        if (all.startsWith("heme:open/") && all.length() <= 600) { core.join(all); return; }
         Matcher m = INVITATION.matcher(all);
         if (m.find()) ask(m.group(), m.group(1));
         else core.send(Core.NOTE, 0, 0, 0, "There is no invitation in that text.".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
@@ -181,6 +188,26 @@ public final class Heme extends Activity implements Core.Host {
     private void go(Intent... ways) {
         for (Intent i : ways) try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; } catch (RuntimeException e) { android.util.Log.w(Core.TAG, "no app", e); }
         core.send(Core.NOTE, 0, 0, 0, "No app on this device opens that.".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    }
+    /** Android's own print window, with the printers and paper sizes its print services know. The sheet is text the kernel
+     *  escaped: the page that shows it runs no script and loads nothing, so a stranger's words on a list stay words. */
+    private WebView paper; // until Android has the pages; dropped earlier, it prints nothing
+    @SuppressWarnings("deprecation")
+    @Override public void print(String sheet) {
+        PrintManager printing = (PrintManager) getSystemService(PRINT_SERVICE);
+        if (printing == null) { core.send(Core.NOTE, 0, 0, 0, "This device did not allow printing.".getBytes(java.nio.charset.StandardCharsets.US_ASCII)); return; }
+        WebView w = new WebView(this);
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(false); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setBlockNetworkLoads(true); s.setBlockNetworkImage(true);
+        w.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, String url) { return true; }
+            @Override public void onPageFinished(WebView v, String url) {
+                if (v != paper) return;
+                printing.print("Heme", v.createPrintDocumentAdapter("Heme"), new PrintAttributes.Builder().build());
+            }
+        });
+        paper = w;
+        w.loadDataWithBaseURL(null, sheet, "text/html", "utf-8", null);
     }
     @Override public void type() { screen.keyboard(true); }
     @Override public void letters() { screen.measureCells(); }

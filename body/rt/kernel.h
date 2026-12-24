@@ -91,6 +91,7 @@ bool kernel_guest_out(kernel_t*, uint32_t* len);
 bool kernel_rings(kernel_t*, uint32_t* len);      /* text at kernel_at(k, k->buf) */
 bool kernel_parts(kernel_t*, uint32_t* len);      /* what is on the screen, for a screen reader: docs/DESIGN.md */
 bool kernel_open(kernel_t*, uint32_t* len);       /* the same, after WANT_OPEN */
+bool kernel_sheet(kernel_t*, uint32_t* len);      /* the sheet to print, after the address print: (power 8388608) */
 bool kernel_rang(kernel_t*, const char* text);    /* "done KEY AT", "later KEY AT", "rang KEY AT", "why" or "no" */
 /* A computer that runs only Heme: core/machine.blood says what the lines mean. */
 bool kernel_machine_out(kernel_t*, uint32_t* len); /* the next order at kernel_at(k, k->buf), after WANT_MACHINE, until 0 */

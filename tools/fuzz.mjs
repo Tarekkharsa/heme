@@ -263,7 +263,7 @@ export function run(seed, { steps = 400, record = true } = {}) {
     if (want & 256) for (let n = 0; n < 50 && k.bytes('heme_play_out', 1 << 16).length; n++);
     if (want & 2048) for (let n = 0; n < 50 && k.text('heme_guest_out', 1 << 16); n++);
     if (want & 8192) { const s = k.text('heme_rings', 1 << 20); state.ringKeys = s.split('\n').slice(1).map(l => l.split('\t')[0]).filter(Boolean) }
-    if (want & 16384) k.text('heme_open', 4096)
+    if (want & 16384) { const at = k.text('heme_open', 4096); if (at === 'print:') k.text('heme_sheet', 8 << 20) }
     if (want & 32768) for (let n = 0; n < 20; n++) if (!k.text('heme_machine_out', R.pick([4096, 4096, 8]))) break
     if (want & 1024) k.call('heme_unlocked', R(3))
     if (want & 16) state.dial = k.text('heme_dial', 512)

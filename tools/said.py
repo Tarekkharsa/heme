@@ -100,6 +100,13 @@ ROWS = [
     ("broke", "my phone broke|my phone is broken|my phone died|i broke my phone|my phone was stolen|my phone got stolen|my phone doesn't work|my phone fell in the water|my computer broke|my computer is broken|my tablet broke|my tablet is broken|my device broke|my device is broken|i lost my device",
      "هاتفي تعطل|هاتفي انكسر|تعطل هاتفي|ضاع هاتفي|هاتفي مكسور|انكسر هاتفي|سرق هاتفي|هاتفي لا يعمل|جهازي تعطل", "mein handy ist kaputt|mein handy ist kaputt gegangen|mein handy wurde gestohlen|mein handy geht nicht mehr|mein computer ist kaputt|mein tablet ist kaputt|mein gerät ist kaputt",
      "mon téléphone est cassé|j'ai cassé mon téléphone|on m'a volé mon téléphone|mon téléphone ne marche plus|mon ordinateur est cassé|ma tablette est cassée|mon appareil est cassé", "mi teléfono se rompió|mi teléfono está roto|se me rompió el teléfono|me robaron el teléfono|mi teléfono no funciona|mi ordenador está roto|mi tableta está rota|mi dispositivo está roto"),
+    # Paper: a star is the thing to print. The sentences of print.this mean what is on the screen.
+    ("print", "print out *|print * out|print me *|make a printout of *|print a copy of *|print *",
+     "اطبع لي *|اطبعي *|اطبع *|طباعة *", "druck mir * aus|drucke mir * aus|drucke * aus|druck * aus|drucke *|druck *|* ausdrucken|* drucken",
+     "imprime-moi *|imprimez *|imprimer *|imprime *", "imprímeme *|imprima *|imprimir *|imprime *"),
+    ("print.this", "print|print it|print this|print that|print it out|print this out|print the screen|print this page|print what i see|printout",
+     "اطبع|اطبعي|اطبعه|اطبعها|اطبع هذا|اطبع هذه|اطبع الشاشة|طباعة", "drucken|ausdrucken|drucke|druck|drucke das|druck das|drucke es|drucke das aus|druck das aus|drucke es aus|das drucken|das ausdrucken",
+     "imprime|imprimer|imprimez|imprime ça|imprime cela|imprime-le|imprime-la|imprimer ça", "imprime|imprimir|imprima|imprímelo|imprímela|imprime esto|imprime eso|imprimir esto"),
     # Wishes that nothing here can do: one of these words is enough, and what is said is `cannot.` and the key.
     ("not.later", "tomorrow|next week|next month|on monday|on tuesday|on wednesday|on thursday|on friday|on saturday|on sunday", "غدا|الأسبوع القادم|الشهر القادم|يوم الاثنين|يوم الثلاثاء|يوم الأربعاء|يوم الخميس|يوم الجمعة|يوم السبت|يوم الأحد",
      "morgen|nächste woche|nächsten monat|am montag|am dienstag|am mittwoch|am donnerstag|am freitag|am samstag|am sonntag", "demain|la semaine prochaine|le mois prochain|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche",
@@ -111,7 +118,7 @@ ROWS = [
     ("not.buy", "order|book|taxi|ticket|tickets|flight|hotel|pizza|pay", "اطلب|احجز|تاكسي|تذكرة|تذاكر|رحلة|فندق|بيتزا|ادفع", "bestell|bestelle|bestellen|buche|buchen|taxi|ticket|tickets|flug|hotel|pizza|bezahle|bezahlen", "commande|commander|réserve|réserver|taxi|billet|billets|vol|hôtel|pizza|paie|payer", "pide|pedir|reserva|reservar|taxi|billete|billetes|entrada|vuelo|hotel|pizza|paga|pagar"),
     ("not.sum", "plus|minus|divided|multiplied|percent", "زائد|ناقص|مقسوم|مضروب|بالمئة", "geteilt|multipliziert|prozent", "divisé|multiplié|pourcent", "dividido|multiplicado|por ciento"),
     ("not.translate", "translate|translation", "ترجم|ترجمة", "übersetze|übersetzen|übersetzung", "traduis|traduire|traduction", "traduce|traducir|traducción"),
-    ("not.print", "print|printer", "اطبع|طباعة|طابعة", "drucke|drucken|drucker|ausdrucken", "imprime|imprimer|imprimante", "imprime|imprimir|impresora"),
+    ("not.print", "print|printer", "اطبع|طباعة|طابعة|طابعتي|الطابعة", "drucke|drucken|drucker|ausdrucken", "imprime|imprimer|imprimante", "imprime|imprimir|impresora"),
     ("not.know", "what's|what is|who|why|joke|story|tell me|how do|how does|how old|how can", "ما هو|ما هي|من هو|لماذا|نكتة|قصة|قل لي|كيف", "was ist|wer|warum|witz|geschichte|erzähl|wie alt|wie kann|wie macht", "qu'est-ce que|qui|pourquoi|blague|histoire|raconte|comment", "qué es|quién|por qué|chiste|cuento|historia|cuéntame|cómo"),
 ]
 

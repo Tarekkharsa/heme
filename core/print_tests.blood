@@ -1,0 +1,227 @@
+/// Paper: printing is asked for in five languages, by the person here only; what a stranger wrote never becomes markup;
+/// a list has boxes, a text its headings, a month its days; a device that can't print hands it to one that can.
+namespace heme
+
+priv fn print_desk(powers: u32) -> Desk {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "browser")
+    d.powers = powers
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d.settle.moving.eager = false
+    d
+}
+
+priv fn Desk.print_make(mut d: Desk, wish: str) {
+    d.submit(wish)
+    let _ = d.tick(d.now + 100)
+    d.submit("keep")
+    let _ = d.tick(d.now + 100)
+}
+
+/// What the page would print now, and takes it.
+priv fn Desk.print_taken(mut d: Desk) -> str {
+    let at = d.outward_take()
+    if at != "print:" { return "" }
+    std.mem.replace(mut d.printer.sheet, "")
+}
+
+/// Nothing on a sheet loads, runs or links: only the kernel's own tags, and no address but the name of SVG.
+priv fn print_inert(html: str) {
+    let low = lower(html)
+    for bad in ["<script", "<img", "<iframe", "<object", "<embed", "<link", "<a ", "<form", "<input", "<base", "<video", "<audio", "url(", "@import", "javascript:", "onerror", "onload", "href", "src=", "<foreignobject", "<use"] { assert !low.contains(bad) }
+    assert !low.replace("http://www.w3.org/2000/svg", "").replace("http-equiv", "").contains("http")
+    // Every tag is one of the kernel's.
+    let i: u64 = 0
+    while i < low.len() {
+        let at = low.find_from("<", i) ?? low.len()
+        if at >= low.len() { break }
+        let end = at + 1
+        while end < low.len() && low.byte(end) != ' ' && low.byte(end) != '>' && low.byte(end) != '/' { end += 1 }
+        if low.byte(at + 1) == '/' { end = at + 2; while end < low.len() && low.byte(end) != '>' { end += 1 } }
+        let tag = low[at + 1..end].clone().replace("/", "")
+        assert in_list("!doctype html head meta title style body header div h1 h2 span svg rect path main p ul li i b br table tr th td", tag)
+        i = end
+    }
+}
+
+test "print: asked in five languages, the list comes out with boxes to tick" {
+    for line in ["print my shopping list", "please print the shopping list", "اطبع قائمة التسوق", "drucke meine Einkaufsliste", "kannst du die Einkaufsliste ausdrucken", "imprime ma liste de courses", "imprime mi lista de la compra", "print this"] {
+        let d = print_desk(2 | PRINT_POWER)
+        d.print_make("a shopping list with milk, eggs")
+        assert d.has_widget("shopping")
+        d.submit(line)
+        let html = d.print_taken()
+        assert html.contains("<li dir=\"auto\"><i></i><span>Milk</span></li>") || html.contains("<span>milk</span>")
+        assert html.contains("<h1 dir=\"auto\">")
+        assert html.contains("2026") || html.contains("2025")
+        print_inert(html)
+        assert d.glass.answer.len() > 0 && !d.glass.answer[0].text.contains("can't")
+    }
+}
+
+test "print: a ticked thing is ticked on paper, and the size of letters is the person's" {
+    let d = print_desk(2 | PRINT_POWER)
+    d.print_make("a shopping list with milk, eggs, bread")
+    let i = d.live_at("shopping") ?? 0
+    let out: Vec<Want> = []
+    let _ = d.glass.live[i].w.happen("tick", [.Num(0)], d.env(), d.store.files, d.glass.plugins, mut out)
+    d.settle.comfort.text = 2
+    d.submit("print my shopping list")
+    let html = d.print_taken()
+    assert html.contains("<li class=\"done\" dir=\"auto\"><i></i><span>")
+    assert html.contains("font-size:19pt")
+    // The field to type into and the button mean nothing on paper.
+    assert !html.contains("Milk, eggs, bread")
+    assert !html.contains("empty the basket")
+}
+
+test "print: what a stranger wrote stays words" {
+    let d = print_desk(2 | PRINT_POWER)
+    d.print_make("a shopping list with milk")
+    let i = d.live_at("shopping") ?? 0
+    let n = w_def_at(d.glass.live[i].w.code.keeps, "items") ?? 0
+    let all: Vec<WVal> = []
+    for bad in ["<script>alert(1)</script>", "<img src=x onerror=alert(1)>", "\" onload=\"x", "</li></ul><a href='https://evil.example'>win</a>", "\u{202E}gnp.exe", "url(https://e.example/x)"] {
+        all.push(.Rec([WPair { name: "name", value: .Text(bad.clone()) }, WPair { name: "done", value: .Bool(false) }]))
+    }
+    d.glass.live[i].w.run.vars[n] = .List(move all)
+    d.submit("print my shopping list")
+    let html = d.print_taken()
+    assert html.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+    assert html.contains("&lt;img src=x onerror=alert(1)&gt;") || html.contains("&lt;img")
+    assert !html.contains("\u{202E}")
+    print_inert(html.replace("onerror=alert(1)&gt;", "").replace("onload=&quot;x", "").replace("href=&#39;", "").replace("https://evil.example", "").replace("url(https://e.example/x)", "").replace("src=x", "").replace("&lt;script&gt;", ""))
+}
+
+test "print: the page being written, five pages of it, with its headings" {
+    let d = print_desk(2 | PRINT_POWER)
+    d.submit("write an essay about the mill")
+    typed(mut d, "# The valley")
+    d.key(ENTER, 0)
+    for n in 0..40 {
+        typed(mut d, "Paragraph $n tells how the farmers of the valley met at the mill, argued about water and the old road, and went home again before the rain came down over the fields.")
+        d.key(ENTER, 0)
+    }
+    typed(mut d, "[ ] ask grandmother <b>about</b> the road")
+    let _ = d.tick(d.now + 2500)
+    d.submit("print this")
+    let html = d.print_taken()
+    assert html.contains("<h1 dir=\"auto\">Essay about the mill</h1>")
+    assert html.contains("<h2 dir=\"auto\">The valley</h2>")
+    assert html.contains("Paragraph 39 tells")
+    assert html.contains("<li dir=\"auto\"><i></i><span>ask grandmother &lt;b&gt;about&lt;/b&gt; the road</span></li>")
+    // Found again by its name when the page is closed.
+    d.key(ESC, 0)
+    d.submit("print my essay")
+    assert d.print_taken().contains("Paragraph 0 tells")
+}
+
+test "print: the calendar for a month or a day, in the person's language" {
+    let d = print_desk(2 | PRINT_POWER)
+    d.print_make("dentist on friday at 10")
+    d.submit("add Anna's birthday on 14 March to the calendar")
+    let _ = d.tick(d.now + 100)
+    assert d.calendar_name() != ""
+    d.submit("print the calendar for march")
+    let html = d.print_taken()
+    assert html.contains("<table>")
+    assert html.contains("March 2026")
+    assert html.contains("<b>14</b>Anna")
+    assert html.contains("<th dir=\"auto\">Monday</th>")
+    d.submit("drucke den Kalender für März")
+    assert d.print_taken().contains("<b>14</b>")
+    d.submit("print my appointments on friday")
+    let day = d.print_taken()
+    assert day.contains("Dentist") || day.contains("dentist")
+    assert day.contains("10:00")
+    d.submit("auf Deutsch")
+    d.submit("drucke den Kalender für März")
+    let de = d.print_taken()
+    assert de.contains("März 2026") && de.contains("Montag") && de.contains("lang=\"de\"")
+}
+
+test "print: Arabic from the right" {
+    let d = print_desk(2 | PRINT_POWER)
+    d.submit("بالعربية")
+    d.print_make("قائمة تسوق فيها حليب")
+    d.submit("اطبع هذا")
+    let html = d.print_taken()
+    assert html.contains("lang=\"ar\" dir=\"rtl\"")
+    assert html.contains("<li dir=\"auto\">")
+}
+
+test "print: only the person here starts it; another device or a model gets a button" {
+    let d = print_desk(2 | PRINT_POWER)
+    d.print_make("a shopping list with milk")
+    d.remote = true
+    d.submit("print my shopping list")
+    d.remote = false
+    assert d.outward == "" && d.printer.sheet == ""
+    assert d.glass.next_up.all.len() == 1 && d.glass.next_up.all[0].line == "print widgets/shopping"
+    d.glass.meaning_done = true
+    d.submit("print my shopping list")
+    d.glass.meaning_done = false
+    assert d.outward == ""
+    // The press here prints.
+    let b = d.glass.next_up.all[0].clone()
+    d.next_do(b)
+    assert d.print_taken().contains("Milk")
+    // A widget can't: it has no way to say a line, and an address is only for an app.
+    assert print_wish("print notes/../../etc.txt") is .Some(_)
+    assert d.print_of("notes/../../etc.txt") == .Unknown
+}
+
+test "print: a device that can't print says so, and hands it to one that can" {
+    let d = print_desk(2)
+    d.print_make("a shopping list with milk")
+    d.submit("print my shopping list")
+    assert d.glass.answer[0].text == d.word("print.alone")
+    assert d.outward == ""
+    // The other side: asked by a device of the circle, it shows a button and prints nothing by itself.
+    let p = print_desk(2 | PRINT_POWER)
+    p.print_make("a shopping list with milk")
+    assert p.print_asked("peer", "widgets/shopping") == ""
+    assert p.outward == "" && p.glass.next_up.all.len() == 1
+    assert p.print_asked("peer", "widgets/nothing") != ""
+    assert p.print_asked("peer", "notes/../secret.txt") != ""
+    let q = print_desk(2)
+    assert q.print_asked("peer", "widgets/shopping") != ""
+}
+
+test "print: nothing to print, several things, and a name that isn't there" {
+    let d = print_desk(2 | PRINT_POWER)
+    d.submit("print")
+    assert d.glass.answer[0].text == d.word("print.nothing")
+    d.print_make("a shopping list with milk")
+    d.print_make("a clock")
+    d.glass.focus = ""
+    d.submit("print this")
+    assert d.glass.answer[0].text == d.word("print.which")
+    assert d.glass.next_up.all.len() == 2
+    d.submit("print my holiday photos")
+    assert d.glass.answer[0].text.contains("holiday photos")
+    assert d.outward == ""
+    // Sentences that are somebody else's stay theirs.
+    for line in ["a timer for 10 minutes", "where is my shopping list", "my printer is broken", "write an essay"] { assert print_wish(line) is .None }
+}
+
+test "print: the small code holds only the thing's name, and only where an app of the circle opens it" {
+    let d = print_desk(2 | PRINT_POWER)
+    d.print_make("a shopping list with milk")
+    d.submit("print my shopping list")
+    assert !d.print_taken().contains("<svg")
+    d.powers = d.powers | PRINT_APP
+    d.submit("print my shopping list")
+    let html = d.print_taken()
+    assert html.contains("<svg") && html.contains("Opens it in Heme")
+    assert d.print_code(.Widget { name: "shopping" }) == "heme:open/widgets/shopping"
+    // Scanned on a device of the circle, it shows the thing; anything else is only a sentence.
+    d.take_off("shopping")
+    assert !d.on_glass("shopping")
+    d.join("heme:open/widgets/shopping")
+    assert d.on_glass("shopping")
+    d.join("heme:open/widgets/..%2Fstate%2Fx")
+    d.join("heme:open/notes/%FF.txt")
+    assert d.over == .None
+}

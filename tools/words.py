@@ -128,7 +128,6 @@ DAY = [
     ("machine.sleep.not", "I can't put this computer to sleep yet. I can turn it off: everything is kept.", "لا أستطيع وضع هذا الحاسوب في السكون بعد. أستطيع إطفاءه: كل شيء محفوظ.", "Ich kann diesen Computer noch nicht schlafen legen. Ausschalten kann ich ihn: Alles bleibt erhalten.", "Je ne sais pas encore mettre cet ordinateur en veille. Je peux l’éteindre : tout est gardé.", "Todavía no sé poner este ordenador en reposo. Puedo apagarlo: todo se guarda."),
     ("machine.bright.not", "I can't change the light of this screen yet. A darker or lighter look I can do.", "لا أستطيع تغيير إضاءة هذه الشاشة بعد. أستطيع مظهراً أغمق أو أفتح.", "Das Licht dieses Bildschirms kann ich noch nicht ändern. Ein dunkleres oder helleres Aussehen geht.", "Je ne sais pas encore changer la lumière de cet écran. Un aspect plus sombre ou plus clair, oui.", "Todavía no sé cambiar la luz de esta pantalla. Un aspecto más oscuro o más claro sí."),
     ("machine.lock", "I can't lock this screen yet. You can turn the computer off: everything is kept.", "لا أستطيع قفل هذه الشاشة بعد. يمكنك إطفاء الحاسوب: كل شيء محفوظ.", "Diesen Bildschirm kann ich noch nicht sperren. Sie können den Computer ausschalten: Alles bleibt erhalten.", "Je ne sais pas encore verrouiller cet écran. Vous pouvez éteindre l’ordinateur : tout est gardé.", "Todavía no sé bloquear esta pantalla. Puede apagar el ordenador: todo se guarda."),
-    ("machine.print", "I can't print yet.", "لا أستطيع الطباعة بعد.", "Drucken kann ich noch nicht.", "Je ne sais pas encore imprimer.", "Todavía no sé imprimir."),
     ("machine.photo", "This computer has no camera and no photos in Heme yet.", "ليس لهذا الحاسوب كاميرا ولا صور في Heme بعد.", "Dieser Computer hat in Heme noch keine Kamera und keine Fotos.", "Cet ordinateur n’a pas encore d’appareil photo ni de photos dans Heme.", "Este ordenador aún no tiene cámara ni fotos en Heme."),
     # what a said setting did, and the way back
     ("did.text.normal", "The text has its normal size again. Say: larger text, to make it bigger.", "عاد النص إلى حجمه العادي. للتكبير قل: نص أكبر.", "Die Schrift ist wieder normal groß. Für größer sagen Sie: größere Schrift.", "Le texte a de nouveau sa taille normale. Pour l’agrandir, dites : texte plus grand.", "El texto vuelve a su tamaño normal. Para agrandarlo diga: letra más grande."),
@@ -424,7 +423,7 @@ EVERYDAY = [
     ("cannot.buy", "I can't order or pay for things. I can remind you, or put it on a list.", "لا أستطيع طلب الأشياء أو دفع ثمنها. أستطيع أن أذكّرك، أو أن أضعه في قائمة.", "Ich kann nichts bestellen oder bezahlen. Ich kann Sie erinnern, oder es auf eine Liste setzen.", "Je ne peux rien commander ni payer. Je peux vous le rappeler, ou le mettre sur une liste.", "No puedo pedir ni pagar cosas. Puedo recordárselo, o ponerlo en una lista."),
     ("cannot.sum", "I can't work that out from words yet. Here is a calculator for it.", "لا أستطيع حساب ذلك من الكلمات بعد. هذه آلة حاسبة لذلك.", "Das kann ich aus Worten noch nicht ausrechnen. Hier ist ein Rechner dafür.", "Je ne sais pas encore calculer cela à partir de mots. Voici une calculatrice.", "Todavía no sé calcular eso a partir de palabras. Aquí tiene una calculadora."),
     ("cannot.translate", "I can't translate by myself yet. You can keep the words in a note.", "لا أستطيع الترجمة وحدي بعد. يمكنك حفظ الكلمات في ملاحظة.", "Ich kann allein noch nicht übersetzen. Sie können die Wörter in einer Notiz behalten.", "Je ne sais pas encore traduire seul. Vous pouvez garder les mots dans une note.", "Todavía no sé traducir solo. Puede guardar las palabras en una nota."),
-    ("cannot.print", "I can't print yet. On most devices you can take a picture of the screen and print that.", "لا أستطيع الطباعة بعد. في معظم الأجهزة يمكنك أخذ صورة للشاشة وطباعتها.", "Ich kann noch nicht drucken. Auf den meisten Geräten können Sie ein Bild des Bildschirms machen und das drucken.", "Je ne peux pas encore imprimer. Sur la plupart des appareils, vous pouvez prendre une image de l’écran et l’imprimer.", "Todavía no puedo imprimir. En casi todos los dispositivos puede hacer una imagen de la pantalla e imprimirla."),
+    ("cannot.print", "I can't do anything about a printer itself. To print a thing, say “print” and its name, like “print my shopping list”.", "لا أستطيع فعل شيء للطابعة نفسها. لطباعة شيء قل «اطبع» واسمه، مثل «اطبع قائمة التسوق».", "An einem Drucker selbst kann ich nichts tun. Um etwas zu drucken, sagen Sie „drucke“ und seinen Namen, etwa „drucke meine Einkaufsliste“.", "Je ne peux rien faire à une imprimante elle-même. Pour imprimer une chose, dites « imprime » et son nom, par exemple « imprime ma liste de courses ».", "No puedo hacer nada con la impresora misma. Para imprimir algo, diga «imprime» y su nombre, por ejemplo «imprime mi lista de la compra»."),
     ("cannot.know", "I can't answer questions by myself. An AI could, once one of your devices has one.", "لا أستطيع الإجابة عن الأسئلة وحدي. يستطيع ذلك ذكاء اصطناعي، حين يكون لأحد أجهزتك واحد.", "Fragen kann ich allein nicht beantworten. Eine KI könnte es, sobald eines Ihrer Geräte eine hat.", "Je ne sais pas répondre seul aux questions. Une IA le pourrait, dès qu’un de vos appareils en a une.", "No sé responder preguntas yo solo. Una IA podría, cuando uno de sus dispositivos tenga una."),
     # the apps of the device
     ("out.long", "That is too long for one message.", "هذا طويل جداً لرسالة واحدة.", "Das ist zu lang für eine Nachricht.", "C’est trop long pour un seul message.", "Es demasiado largo para un solo mensaje."),
@@ -723,6 +722,24 @@ FIRST = [
     ("ring.said.later", "In Ordnung. Es klingelt wieder um {time}.", "D’accord. Il sonnera de nouveau à {time}.", "De acuerdo. Sonará otra vez a las {time}."),
 ]
 
+# Paper is a device: core/print.blood.
+PRINTING = [
+    ("print.sent", "Printing “{name}”: choose the printer and the paper in the window that opens.", "طباعة «{name}»: اختر الطابعة والورق في النافذة التي تُفتح.", "„{name}“ wird gedruckt: Wählen Sie Drucker und Papier im Fenster, das sich öffnet.", "Impression de « {name} » : choisissez l’imprimante et le papier dans la fenêtre qui s’ouvre.", "Imprimiendo «{name}»: elija la impresora y el papel en la ventana que se abre."),
+    ("print.press", "Press the button to print it.", "اضغط الزر لطباعته.", "Drücken Sie den Knopf, um es zu drucken.", "Appuyez sur le bouton pour l’imprimer.", "Pulse el botón para imprimirlo."),
+    ("print.button", "print {name}", "اطبع {name}", "{name} drucken", "imprimer {name}", "imprimir {name}"),
+    ("print.which", "Which one should I print?", "أيّها أطبع؟", "Was soll ich drucken?", "Lequel dois-je imprimer ?", "¿Cuál imprimo?"),
+    ("print.nothing", "There is nothing here to print yet. Say what, like “print my shopping list”.", "لا يوجد هنا ما يُطبع بعد. قل ماذا، مثل «اطبع قائمة التسوق».", "Hier ist noch nichts zum Drucken. Sagen Sie, was, etwa „drucke meine Einkaufsliste“.", "Il n’y a encore rien à imprimer ici. Dites quoi, par exemple « imprime ma liste de courses ».", "Aquí todavía no hay nada que imprimir. Diga qué, por ejemplo «imprime mi lista de la compra»."),
+    ("print.none", "I can't find “{name}” to print.", "لا أجد «{name}» لأطبعه.", "Ich finde „{name}“ nicht zum Drucken.", "Je ne trouve pas « {name} » à imprimer.", "No encuentro «{name}» para imprimir."),
+    ("print.alone", "This device can't print, and none of your devices can yet. A phone, or a computer with a browser, can once it is in your circle.", "هذا الجهاز لا يطبع، ولا أي جهاز من أجهزتك بعد. يستطيع ذلك هاتف أو حاسوب فيه متصفح حين ينضم إلى دائرتك.", "Dieses Gerät kann nicht drucken, und noch keines Ihrer Geräte. Ein Handy oder ein Computer mit Browser kann es, sobald er in Ihrem Kreis ist.", "Cet appareil ne sait pas imprimer, et aucun de vos appareils pour l’instant. Un téléphone, ou un ordinateur avec un navigateur, le peut dès qu’il est dans votre cercle.", "Este dispositivo no puede imprimir, y ninguno de los suyos todavía. Un teléfono, o un ordenador con navegador, puede en cuanto esté en su círculo."),
+    ("print.there", "This device can't print. {device} can: press the button for “{name}” there.", "هذا الجهاز لا يطبع. {device} يستطيع: اضغط هناك زر «{name}».", "Dieses Gerät kann nicht drucken. {device} kann es: Drücken Sie dort den Knopf für „{name}“.", "Cet appareil ne sait pas imprimer. {device} le peut : appuyez là-bas sur le bouton pour « {name} ».", "Este dispositivo no puede imprimir. {device} sí: pulse allí el botón de «{name}»."),
+    ("print.later", "This device can't print. {device} can, when it is on: say it there.", "هذا الجهاز لا يطبع. {device} يستطيع حين يكون شغّالاً: قلها هناك.", "Dieses Gerät kann nicht drucken. {device} kann es, wenn es an ist: Sagen Sie es dort.", "Cet appareil ne sait pas imprimer. {device} le peut quand il est allumé : dites-le là-bas.", "Este dispositivo no puede imprimir. {device} sí, cuando esté encendido: dígalo allí."),
+    ("print.asked", "{device} asks to print “{name}” here.", "{device} يطلب طباعة «{name}» هنا.", "{device} möchte „{name}“ hier drucken.", "{device} demande d’imprimer « {name} » ici.", "{device} pide imprimir «{name}» aquí."),
+    ("print.scan", "Opens it in Heme", "يفتحه في Heme", "Öffnet es in Heme", "L’ouvre dans Heme", "Lo abre en Heme"),
+    ("print.allday", "all day", "طوال اليوم", "ganztägig", "toute la journée", "todo el día"),
+    ("print.day.empty", "Nothing on this day", "لا شيء في هذا اليوم", "Nichts an diesem Tag", "Rien ce jour-là", "Nada este día"),
+    ("print.gone", "That isn't on this device.", "هذا ليس على هذا الجهاز.", "Das ist nicht auf diesem Gerät.", "Ce n’est pas sur cet appareil.", "Eso no está en este dispositivo."),
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -736,13 +753,13 @@ def table(rows):
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY:
+    for row in DAY + EVERYDAY + PRINTING:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
     for row in LABELS + EVERYDAY_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + PRINTING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"
