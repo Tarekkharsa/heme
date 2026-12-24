@@ -61,7 +61,7 @@ remembers what was said during the call, so "and send it to Anna" works.
 
 | You want | Do this |
 | --- | --- |
-| To begin | press the talk key (F9) or the button twice, tap **call** beside it, or type or say "call" |
+| To begin | press the talk key (F9) or the button twice, tap **chat** beside it, or type or say "chat" or "let's talk" |
 | To interrupt | just speak: Heme is silent at once |
 | To close the microphone for a moment | F9, or tap **mute** |
 | To end | say "hang up" or "goodbye", press Esc, or tap **hang up** |
@@ -80,6 +80,36 @@ remembers what was said during the call, so "and send it to Anna" works.
   clearly louder for you. With a loud speaker and no such help from the browser, come closer to interrupt, or press F9. Headphones avoid all of this.
 - When the call ends, the conversation is forgotten. The ledger notes that there was a call and how long, not what was said.
 
+The button beside talk says **chat** (Gespräch, discussion, charla, محادثة), so nobody takes it for the telephone. "call Sara" still
+calls Sara on the telephone. "chat", "let's talk", "lass uns reden", "parlons", "hablemos" and "لنتحدث" begin a conversation, and so does "call"
+on its own, as before.
+
+## Reading aloud
+
+These work in English, Arabic, German, French and Spanish, typed or said, on every device that has a voice:
+
+| You want | Say |
+| --- | --- |
+| To hear what is on the screen | "read the screen", "read this to me", "lies mir das vor", "lis-moi l'écran", "léeme esto", "اقرأ الشاشة" |
+| Quiet | "stop reading", "hör auf zu lesen", "arrête de lire", "deja de leer", "توقف عن القراءة" |
+| Slower or faster | "slower", "faster", "langsamer", "plus vite", "más despacio", "أبطأ" |
+| As it was | "normal speed", "normales Tempo", "vitesse normale", "velocidad normal" |
+
+The speed is kept (`system/speed`). What was just made is dropped by voice too, and kept by voice when it may see and change nothing, such
+as a list or a timer: "keep it", "behalte es", "garde-le", "guárdalo", "احتفظ به". What would get any right needs a touch on keep.
+
+## On a device alone
+
+A phone or a browser with no computer beside it hears and speaks with its own system:
+
+- **Android 13 and later** writes down what you say with Android's speech recognition, and reads with Android's voice. Only voices that work
+  without the internet are used. An older Android reads aloud but doesn't hear by itself.
+- **A browser** reads with its own voice, where the browser has one on the device (Chrome, Edge and Safari mostly do). It hears by itself only
+  where it can say whether the sound stays on the device (Chrome 139 and later, once its speech pack for your language is on the device).
+- **Where nothing can write speech down**, there is no talk button, and the talk key says so. Typing always works, and "read the screen" still
+  reads.
+- The first time you press talk, Heme says why it needs the microphone, and then the system asks.
+
 ## A voice never approves anything
 
 A voice can be misheard, and others may talk near you. So "yes" and "approve it" never allow a risky action. You get a card with exactly
@@ -96,6 +126,10 @@ what will happen, and you touch it. Ordinary questions, such as "Postgres or SQL
   after 20 seconds.
 - Your device wipes each piece once it is handed on. Heme writes no sound to a file or to the ledger.
 - The words and the answer leave the screen after two minutes.
+- On a device alone the sound Heme recorded is handed to the system's speech recognition, and nothing else opens the microphone. Where the
+  system says its recognition stays on the device, that is all. Where it may send the sound to the company that made it, Heme asks you
+  first, once, on a card you touch: a voice can't answer it. Until you say yes, a computer in your circle with ears is used instead, if
+  there is one.
 - It stays that way unless you connect a voice service yourself. Then that service gets the sound.
 
 ## When it doesn't work

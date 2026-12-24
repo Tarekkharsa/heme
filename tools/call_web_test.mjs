@@ -93,7 +93,7 @@ try {
   pc.line('circle new'); const link = await until(() => pc.text().match(/https?:\/\/[^\s]*#[\w-]+/)?.[0])
   await send('Page.navigate', { url: `http://localhost:${port}/#${link.split('#')[1]}` }); await until(() => js('!!window.heme && !!heme.text()'))
   check('a phone joins the circle', await has('● linux-', 8000), await text()); await sleep(1500)
-  check('a phone has the big button and a small one beside it', await has(' talk ') && /call/.test(await text()), await text()); await shot('call-before')
+  check('a phone has the big button and a small one beside it, a chat and not a call', await has(' talk ') && /chat/.test(await text()) && !/\bcall\b/.test(await text()), await text()); await shot('call-before')
 
   const typed = () => js('document.activeElement === typing')
   await js('typing.blur()'); await tap([195, 300]); await sleep(300); check('a tap beside any text leaves the keyboard closed', !(await typed()))

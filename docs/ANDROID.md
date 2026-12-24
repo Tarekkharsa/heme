@@ -41,7 +41,7 @@ Heme doesn't list Android's apps yet. As the home screen, reach them from the ov
 | tap, drag | the same |
 | tap the prompt | the keyboard opens. A tap on a button or a card never opens it |
 | hold the talk button, or F9 | it listens until you let go. A short tap listens until you stop talking |
-| tap "call", or press talk twice | a call: it listens and answers until you hang up. Tapping talk mutes it |
+| tap "chat", or press talk twice | a call: it listens and answers until you hang up. Tapping talk mutes it |
 | Back | Esc. It never leaves Heme; Home does, unless Heme is the home screen |
 | crown, bezel or mouse wheel, channel up and down | PgUp and PgDn |
 | Menu on a remote | the launcher |
@@ -65,7 +65,11 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
 - An app that was ended with "Force stop" can't ring until it is opened again. That is Android's rule. Some makers' own battery savers do the same.
 - **Microphone.** Android asks when you first want to talk, not before. It is open only while Heme shows that it listens, and it closes at once when you
   let go, leave Heme or a call takes it. Coming back never opens it again by itself. After two refusals Android stops asking: allow it in
-  Settings, Apps, Heme, Permissions. Heme keeps no sound; it goes to the computer in your circle that writes it down.
+  Settings, Apps, Heme, Permissions. Heme says why just before Android asks. Heme keeps no sound; it goes to the computer in your circle that
+  writes it down, or, on Android 13 and later, to Android's own speech recognition through a pipe: Android opens no microphone of its own.
+  Where Android says its recognition stays on the phone, that is used as it is; any other may send the sound to its maker, and Heme asks
+  first, once, on a card you touch. Without a computer in the circle, Heme reads aloud with Android's voice, using only voices that need no
+  internet. A phone or watch with neither shows no talk button. `docs/VOICE.md`, "On a device alone".
 - **A call** goes on for 30 seconds while you look at another app, and ends at once when the screen goes off. The screen stays on during a call. Newer Android gives
   an app that isn't in sight only silence from the microphone, so it hears you again when you come back.
 - **Screen lock.** When the device has a PIN, pattern or password, a yes to something risky also asks for that (or your finger or face), in Android's own window.
@@ -89,7 +93,7 @@ phone and a changed clock; `Card` is the screen over the lock screen. None of th
 a moment without a screen, so that it knows and gives the next list. What was pressed waits in the app's preferences until a kernel has heard it.
 
 `jni.c` is the native half: events in, bytes out, one function that draws. In Java, `Core` has the kernel's thread, the ledger and
-the clock; `Ear` and `Mouth` are the microphone and the speaker; `Screen` has the picture and all input; `Link` is the connection to the hub; `Web` does the web requests; `Heme` is the Activity.
+the clock; `Ear` and `Mouth` are the microphone and the speaker; `Speech` is Android's own speech recognition and voice; `Screen` has the picture and all input; `Link` is the connection to the hub; `Web` does the web requests; `Heme` is the Activity.
 
 - A cell is 10x20, 15x30 or 20x40 pixels, and larger ones are stretched from those. On a phone it is about 8 dp wide.
 - The kernel is told the time only when it starts. When the clock or the time zone changes, it starts again from the ledger.
@@ -111,8 +115,8 @@ python3 tools/android_test.py
 ```
 
 It makes an emulator of its own in a temporary folder in `out` and removes it at the end. Pictures go to `out/android/shots`.
-It has four parts, and `--part` runs one: `alone`, `rings` (sets the clock forward and restarts the phone), `circle` (with a real hub and a computer in a terminal; needs `out/heme-hub`
-and `out/heme-linux-x64`) and `plain`. The microphone is a file, and the emulator has no sound, so nobody has heard Heme on Android yet.
+It has six parts, and `--part` runs one: `alone`, `leaves`, `rings` (sets the clock forward and restarts the phone), `circle` (with a real hub and a computer in a terminal; needs `out/heme-hub`
+and `out/heme-linux-x64`; Android's own speech is turned off there), `speech` (Android's own ears and voice, with real words where `espeak-ng` is installed) and `plain`. The microphone is a file, and the emulator has no sound, so nobody has heard Heme on Android yet.
 That emulator runs x86-64, and arm64 translated. The kernels for all four CPUs run without Android too:
 
 ```
