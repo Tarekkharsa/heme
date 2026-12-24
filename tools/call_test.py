@@ -109,7 +109,7 @@ phone = Term("--ledger", f"{d}/phone", "--mic", mic, "--speaker", speaker, "--no
 try:
     both(lambda: "Nothing here yet" in pc.text() and "Nothing here yet" in phone.text())
     line(pc, "circle new"); link = both(lambda: re.search(r"http://127\.0\.0\.1:\d+/#[\w-]+", pc.text()))
-    line(phone, f"circle join {link[0]}"); both(lambda: "join this circle?" in phone.text()); phone.send("y"); both(lambda: "joined" in pc.text() or "joined" in phone.text()); rest(1)
+    line(phone, f"circle join {link[0]}"); both(lambda: "join this circle?" in phone.text()); phone.send("y"); both(lambda: "let this device in?" in pc.text()); rest(1); pc.send("y"); both(lambda: "joined" in pc.text() or "joined" in phone.text()); rest(1)
     line(pc, "name desk"); rest(4); line(pc, "hands on"); rest(2); line(phone, "use desk")
     both(lambda: re.search(r"\b\d{3} ?\d{3}\b", pc.text()) and re.search(r"\b\d{3} ?\d{3}\b", phone.text())); rest(1); pc.send("3"); phone.send("y"); rest(4)
 
