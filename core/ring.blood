@@ -69,13 +69,43 @@ fn ring_local(utc: u64, zone: i64) -> u64 {
 }
 
 /// Whether it rings on this day since 1970, which began with a Thursday.
-fn Ring.on_day(r: Ring, day: u64) -> bool { r.days >> ((day + 4) % 7).to_u8() & 1 == 1 }
+fn Ring.on_day(r: Ring, day: u64) -> bool {
+    if r.days == RING_YEARLY { return ring_yearly_on(r.day, day) }
+    r.days >> ((day + 4) % 7).to_u8() & 1 == 1
+}
+
+/// Whether `day` is the date of `first` in another year. One of 29 February comes on the 28th in other years.
+fn ring_yearly_on(first: u64, day: u64) -> bool {
+    if day < first { return false }
+    let a = w_date((first * 86400).to_i64(), 0)
+    let b = w_date((day * 86400).to_i64(), 0)
+    if a.month == b.month && a.day == b.day { return true }
+    let leap = b.year % 4 == 0 && (b.year % 100 != 0 || b.year % 400 == 0)
+    a.month == 2 && a.day == 29 && !leap && b.month == 2 && b.day == 28
+}
+
+/// The day since 1970 on which one that comes every year comes in `year`.
+fn ring_yearly_day(first: u64, year: i64) -> u64 {
+    let a = w_date((first * 86400).to_i64(), 0)
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let d = days_to(year, a.month, if a.month == 2 && a.day == 29 && !leap { 28 } else { a.day })
+    if d > 0 { d.to_u64() } else { 0 }
+}
 
 /// The moment of one that rings once.
 fn Ring.once(r: Ring, zone: i64) -> u64 { if r.day != 0 { ring_moment(r.day, r.time, zone) } else { r.at * 1000 } }
 
 /// The last moment up to `utc` at which it should have rung.
 fn Ring.last(r: Ring, utc: u64, zone: i64) -> Option<u64> {
+    if r.days == RING_YEARLY {
+        let year = w_date((ring_local(utc, zone) / 1000).to_i64(), 0).year
+        for y in [year, year - 1] {
+            let day = ring_yearly_day(r.day, y)
+            let at = ring_moment(day, r.time, zone)
+            if day >= r.day && at <= utc && at > 0 { return if at >= r.from_ * 1000 { .Some(at) } else { .None } }
+        }
+        return .None
+    }
     if r.days == 0 {
         let at = r.once(zone)
         return if at <= utc && at >= r.from_ * 1000 { .Some(at) } else { .None }
@@ -94,6 +124,16 @@ fn Ring.next(r: Ring, utc: u64, zone: i64) -> Vec<u64> {
     let out: Vec<u64> = []
     if r.days == 0 {
         if r.once(zone) > utc { out.push(r.once(zone)) }
+        return out
+    }
+    // The next one only: it may be most of a year away.
+    if r.days == RING_YEARLY {
+        let start = larger(utc, less(r.from_ * 1000, 1))
+        let year = w_date((ring_local(start, zone) / 1000).to_i64(), 0).year
+        for y in [year, year + 1] {
+            let at = ring_moment(ring_yearly_day(r.day, y), r.time, zone)
+            if at > start && ring_yearly_day(r.day, y) >= r.day { out.push(at); return out }
+        }
         return out
     }
     // One that starts later is looked for from there.

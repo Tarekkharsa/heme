@@ -91,7 +91,32 @@ fn month_item(mut it: WItem, now: WDate, shift: i64, marks: Vec<WVal>, sunday: b
     // The two letters over each column, from Sunday.
     it.name = w_names(tongue, "time.days.short", W_DAYS_SHORT)
     it.nums = [if sunday { weekday } else { (weekday + 6) % 7 }, long, if shift == 0 { now.day } else { 0 }, if sunday { 1 } else { 0 }]
+    // The first day as days since 1970, for a press on a day.
+    it.part = first
     for m in marks {
+        // A day since 1970, or a calendar's record: day, the last of several, and every: "year".
+        let from_: i64 = -1
+        let to: i64 = -1
+        if m is .Num(n) { from_ = n / W_ONE; to = from_ }
+        if m is .Rec(_) {
+            if w_ring_field(m, "day") is .Num(n) { from_ = n / W_ONE }
+            to = if w_ring_field(m, "last") is .Num(n) { n / W_ONE } else { from_ }
+            if from_ > 0 && to >= from_ && w_show(w_ring_field(m, "every")) == "year" {
+                let start = ring_yearly_day(from_.to_u64(), year).to_i64()
+                // One that began last year may reach into January.
+                if start > first + long { start = ring_yearly_day(from_.to_u64(), year - 1).to_i64() }
+                to = start + std.num.min(to - from_, 366)
+                from_ = start
+            }
+        }
+        if from_ >= 0 {
+            let d = std.num.max(from_, first)
+            while d <= std.num.min(to, first + long - 1) && it.nums.len() < 40 {
+                it.nums.push(d - first + 1)
+                d += 1
+            }
+            continue
+        }
         let p = w_show(m).split("-")
         if p.len() != 3 { continue }
         let y = std.num.parse_i64(p[0].trim()) catch { _ => 0 }
@@ -106,7 +131,8 @@ fn month_rows(it: WItem) -> u64 { if it.nums.len() < 4 { 1 } else { 2 + ((it.num
 /// Where the column of a weekday begins. On a watch the last ones touch, and their colours keep them apart.
 fn month_at(i: u64, w: u64) -> u64 { if w >= 20 { i * std.num.min((w - 2) / 6, 5) } else { std.num.min(i * 3, less(w, (7 - i) * 2)) } }
 
-fn w_paint_month(mut g: Grid, it: WItem, x: u64, y: u64, w: u64, h: u64, t: Theme) {
+/// `focus` is the day that has the focus, or 0.
+fn w_paint_month(mut g: Grid, it: WItem, x: u64, y: u64, w: u64, h: u64, t: Theme, focus: u64) {
     w_line(mut g, x, y, it.chars, 0, it.chars.len(), w, false, .Auto, t.cool, t.panel)
     if it.nums.len() < 4 || h < 2 { return }
     let sunday = it.nums[3] == 1
@@ -124,14 +150,16 @@ fn w_paint_month(mut g: Grid, it: WItem, x: u64, y: u64, w: u64, h: u64, t: Them
         for m in 4..it.nums.len() { if it.nums[m] == d { marked = true } }
         let today = d == it.nums[2]
         let rest = if sunday { k % 7 == 0 || k % 7 == 6 } else { k % 7 > 4 }
-        let bg = if today { t.hot } else if marked { t.line } else { t.panel }
-        let fg = if today { t.panel } else if marked { t.fg } else if rest { t.dim } else { t.fg }
-        if (today || marked) && wide {
+        let held = focus != 0 && d.to_u64() == focus
+        let bg = if held { t.fg } else if today { t.hot } else if marked { t.line } else { t.panel }
+        let fg = if held || today { t.panel } else if marked { t.fg } else if rest { t.dim } else { t.fg }
+        if (today || marked || held) && wide {
             if x + col > 0 { g.put(x + col - 1, y + row, 0x2590, bg, t.panel) }
             g.put(x + col + 2, y + row, 0x258C, bg, t.panel)
         }
         g.put(x + col, y + row, if d > 9 { (48 + d / 10).to_u32() } else { 32 }, fg, bg)
         g.put(x + col + 1, y + row, (48 + d % 10).to_u32(), fg, bg)
+        if it.event != "" { g.mark(Rect { x: x + col, y: y + row, w: 2, h: 1 }, PART_BUTTON, "$d ${w_str(it.chars, 0, it.chars.len())}${if marked { " •" } else { "" }}", held) }
     }
 }
 

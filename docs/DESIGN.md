@@ -161,7 +161,8 @@ Durations: `10s 5m 2h 1d`. Show elements, one per line: `text`, `big` (large dig
 `hot`, `good`, `warn`, `bad` (each + EXPR); `bar EXPR of EXPR`; `spark LIST`; `dots LIST` (texts; any character but space
 or `.` is a lit half-cell) or a picture by name, `dots NAME, EXPR of EXPR` for a smaller one; `stamp EXPR` (a red label);
 `pair EXPR, EXPR` (both ends of a line); `dial EXPR of EXPR, TEXT` (a ring with a short text inside); `face TIME` (a clock with hands);
-`month N, DATES`; `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
+`month N, DATES` or `month N, DATES -> EVENT` (DATES are texts like `"2027-01-31"`, days since 1970, or a calendar's records with `day`, `last` and
+`every: "year"`; each day is then a button that gives EVENT the day since 1970); `bars LIST, NAMES` (columns); `line`; `gap`; `button EXPR -> EVENT(args)`; `check EXPR EXPR -> EVENT(args)` (on?, label);
 `input NAME EXPR -> EVENT` (a text field; EXPR is its hint; in the event `typed` is what was entered and the field is cleared);
 `row` + block (children side by side); `column` + block (below each other, inside a row); `if`/`else if`/`else`; `for X in LIST` or `for X, I in LIST` (I starts at 0).
 
@@ -174,6 +175,7 @@ Values: numbers (decimal, exact to six places, no floats, so every machine agree
 
 Functions: `round floor ceil abs min max sum len upper lower trim join(list, sep) split(text, sep) slice(x, from, to) contains(x, y)
 range(n) sort(list) number(text) text(x) fixed(x, places) pad(x, width) clock(format, hours) random(n) file(path)` (needs read)
+`date(day)` (`(year, month, day, weekday)` of a day since 1970) `days(year, month, day)` (the other way round)
 `now` (seconds since 1970, UTC), `today` (`(year, month, day, weekday, hour, minute, second)`, local), `device`.
 `clock` fills `HH H12 MM SS AM DDDD DDD D MMMM MMM YYYY MO`; without `hours` it is local time, with it UTC plus that many hours.
 
@@ -196,6 +198,7 @@ needs `net` (or uses a plugin that does).
 | `glass/DEVICE` | lines `NAME X Y W H`, in the order made. A first line `page W H` says for which size; without it the places count as they are |
 | `system/theme` | the look |
 | `fonts/NAME.pack` | letters the kernel doesn't have, see `docs/WRITING.md` |
+| `notes/NAME.txt` | a text from the page to write on: the first line is its title, see "A page to write on" |
 
 ## The border (exports)
 
@@ -223,6 +226,7 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_rings(h, out)` | what rings and what will, see "Rings". Ask when tick says RINGS (8192) |
 | `heme_rang(h, line)` | `done KEY AT`, `later KEY AT`, `rang KEY AT`, `why` or `no`, see "Rings" |
 | `heme_open(h, out)` | an address for another app, see "The apps that are there already". Ask when tick says OPEN (16384) |
+| `heme_copy(h, how, out)` | text for the system's clipboard from the page to write on: 0 what is chosen, 1 the same cut out, 2 what its copy button or Ctrl X copied. A body asks for 0 or 1 on its own copy and cut, and for 2 after a key or a press. 0 when there is none |
 | `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
 | `heme_seal(key, how, salt, fresh, plain, out)` | a sealed ledger, see "Sealed at rest". These five need no kernel started |
 | `heme_unseal(key, file, out)` | the ledger inside, as length + 1; 0 when the key doesn't fit or the file was changed |
@@ -404,6 +408,7 @@ letting time run, also for a widget that isn't on the screen (`core/ring_cell.bl
 | `at` | once, at that second since 1970 |
 | `time`, `day` | once, at that minute of the day by the clock on the wall, on that day since 1970 |
 | `time`, `days` | again and again, on those weekdays (Sunday 0). `days` may be left out for every day |
+| `time`, `day`, `every: "year"` | every year on the date of that day, a birthday. One of 29 February comes on the 28th in other years |
 
 `from` is optional: nothing before that second counts. Times by the wall are kept as such, and not as seconds, so nine in the morning stays nine
 through summer time and a journey. EVENT is optional and gets the record when the person says "done", with `due`, the moment it was for.
@@ -438,6 +443,46 @@ before it is kept.
 Only copies run. What they would ask of the web, write or tell is thrown away, and closing it leaves nothing behind. It is what happens if nobody does anything, with
 three limits: what comes from the web stands as it is now, a widget's timers run 300 times at most on the way, and engines aren't run ahead. The words on the
 screen say the first one when it matters.
+
+## The calendar
+
+"Dentist on Friday at 10", "add Anna's birthday on 14 March to the calendar", "holiday from 3 to 10 August" and "move the dentist to
+Monday" are understood in English, German, French, Spanish and Arabic without a model (`core/calendar.blood`): the words of another language are put
+into English one by one, and what is left of the sentence is what the appointment is called, as it was written. The first one makes the calendar,
+shown before it is kept; the next go straight into it, and "undo" takes one back. A sentence without a time needs the word calendar, appointment
+or a span of days, since "lunch with Sara tomorrow" may be meant for a list.
+
+- **Plain entries.** The calendar widget (`catalogue/calendar.cell`) keeps `items`, each `(what, day, time, last, every)`: the day since 1970,
+  the minute of the day or none for the whole day, the last day of several, and `every: "year"`. Heme hands it what was said through
+  `on appointment(a)` and `on moved(i, a)`. So [sharing](SHARING.md) merges a calendar entry by entry like any list.
+- **Rings.** Its `rings` line calls 30 minutes before something starts, and at 8:00 on a day that has no time. Only the 64 soonest are told,
+  from the day something was last put in.
+- **By touch.** A day of the month is pressed; the day is shown in words with what is on it, a field asks what, and large buttons give the
+  hour, the quarter and "all day".
+- **Looking ahead** shows what rings, and in a sentence what lasts the whole day. "Was habe ich am Freitag" and the like open it in all five languages.
+- **A file from another calendar program.** "Put family.ics into my calendar" reads an iCalendar file that is here: its events, days and
+  times, those in UTC put on this zone's clock, and yearly ones. It is text from outside: at most 200 events of 120 letters each, cleaned like
+  the words of a ring.
+
+## A page to write on
+
+"Write an essay", "a letter to the bank", "a document", "schreibe einen Brief an die Bank" or "اكتب رسالة الى البنك" open a page with a title
+and lines that wrap (`core/paper.blood`, `core/paper_words.blood`). The title is the person's words from the kind of text on. It is not the editor
+of programs: no line numbers, a column of at most 68 letters in the middle of a large screen, the whole width of a phone, and a line in Arabic or
+Hebrew stands at the right. Headings and lists are only plain text: a line that begins with `#` is drawn like the title.
+
+- **A plain file.** A text is `notes/NAME.txt`, its first line the title, so it goes round the circle, is sealed and can be rewound like every
+  other file. It is kept two seconds after the last change and when the page closes, never before something is written. At most 900 KB,
+  under the size the circle carries as one file. Text from outside stays marked when it is changed.
+- **Quick when long.** A line is broken into rows only when it is on the screen. Where one is in the text is kept as the first line seen and
+  how many of its rows are above the screen, so a hundred pages cost what one costs; Ctrl Home, Page Down and taps break only the lines they pass.
+- **Writing.** The caret goes where one taps or clicks. Shift with the arrows, a drag of the mouse or a held finger choose; Ctrl A all. Ctrl C,
+  Ctrl X and Ctrl V, and buttons for undo, copy and paste. A paste of 64 KB is one step to undo, like the letters typed without a pause; Ctrl Y or
+  Ctrl Shift Z does it again. On a phone a finger slides the page.
+- **Finding it again.** "Where is my essay", "open my letter", "wo ist mein Aufsatz" find a text by the words of its title or its file's name,
+  and by words inside when the sentence names a kind of text: "where is my essay about the quarrel". Search (F2) looks into what texts say. "My
+  texts" lists them, the newest first.
+- **Voice.** While a page is open, what is said is written at the caret; "new line" and "close" are understood in the five languages.
 
 ## The apps that are there already
 

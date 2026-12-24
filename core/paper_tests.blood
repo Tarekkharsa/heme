@@ -1,0 +1,186 @@
+/// The page to write on: asked for in five languages, written, wrapped, kept by itself, undone, found again by
+/// a word inside after a reload, a hundred pages long, written from the right, and used by touch alone.
+namespace heme
+
+fn paper_desk(w: u64, h: u64) -> Desk {
+    let d = glass_desk(w, h)
+    d.settle.moving.eager = false
+    d
+}
+
+fn Desk.paper_file(d: Desk, path: str) -> str { if file_at(d.store.files, path) is .Some(f) { f.text.clone() } else { "" } }
+
+/// Keys as a body sends a paste: one after the other, and only then the clock.
+fn Desk.paper_paste(mut d: Desk, s: str) {
+    for c in s.chars() { d.key(if c == '\n' { ENTER } else { c }, 0) }
+    let _ = d.tick(d.now + 50)
+}
+
+fn paper_paragraph(n: u64) -> str { "Paragraph $n tells how the farmers of the valley met at the mill, argued about water and the old road, and went home again before the rain." }
+
+test "paper: a page is asked for in five languages, and other wishes go elsewhere" {
+    for (line, title) in [
+        ("i want to write an essay", "Essay"), ("write a letter to the bank", "Letter to the bank"), ("a document", "Document"), ("write a text", "Text")
+        ("new document", "Document"), ("I want to write", "Text"), ("write a short story about my cat", "Short story about my cat")
+        ("schreibe einen Brief an die Bank", "Brief an die Bank"), ("ich möchte einen Aufsatz schreiben", "Aufsatz")
+        ("je veux écrire une lettre à la banque", "Lettre à la banque"), ("écrire une dissertation", "Dissertation")
+        ("quiero escribir una carta al banco", "Carta al banco"), ("nuevo documento", "Documento"), ("اكتب رسالة الى البنك", "رسالة الى البنك")
+    ] {
+        let d = paper_desk(100, 34)
+        d.submit(line)
+        assert d.over == .Paper
+        assert d.paper.lines[0] == title
+        assert d.paper.row == 1
+    }
+    for line in ["write down that the plumber comes on tuesday", "text anna", "a timer for 10 minutes", "where is my shopping list", "send a letter to anna", "open the calendar", "new"] {
+        let d = paper_desk(100, 34)
+        d.submit(line)
+        assert d.over != .Paper
+    }
+}
+
+test "paper: what is written wraps, keeps itself, is undone, and is found by a word inside after a reload" {
+    let d = paper_desk(100, 34)
+    d.submit("write an essay")
+    assert d.paper.path == "notes/essay.txt"
+    typed(mut d, "The quarrel began over a cow that nobody had seen, and it went on for years after the cow was found again.")
+    let _ = d.tick(d.now + 100)
+    let s = screen_text(d)
+    assert s.contains("Essay")
+    assert s.contains("Not saved yet")
+    // Wrapped at a space, within a column of at most 68 letters.
+    let a = d.paper_area()
+    assert a.w <= 69
+    assert paper_rows(d.paper.lines[1], a.w - 1).len() == 2
+    assert d.paper_file("notes/essay.txt") == ""
+    let _ = d.tick(d.now + 2100)
+    assert d.paper_file("notes/essay.txt").starts_with("Essay\nThe quarrel began")
+    assert screen_text(d).contains("Saved")
+    // A word, then undo takes back only what came after the pause.
+    let _ = d.tick(d.now + 1500)
+    typed(mut d, " The end.")
+    assert d.paper.lines[1].ends_with("The end.")
+    d.key('z', CTRL)
+    assert d.paper.lines[1].ends_with("found again.")
+    d.key('y', CTRL)
+    assert d.paper.lines[1].ends_with("The end.")
+    d.key(ESC, 0)
+    assert d.over == .None
+    assert d.paper_file("notes/essay.txt").ends_with("The end.")
+    // Another device or a reload: the words inside find it.
+    let raw = pack_kept(d.store, d.link.save(), d.link.name, d.far.hands.save()).into_vec()
+    let again = Desk.new(100, 34, 1_750_000_000_000, "Linux test")
+    assert again.load(raw, false) == 1
+    let _ = again.tick(1000)
+    again.submit("where is my essay")
+    assert again.over == .Paper
+    assert again.paper.path == "notes/essay.txt"
+    again.key(ESC, 0)
+    again.submit("where is my essay about the cow")
+    assert again.paper.path == "notes/essay.txt"
+    again.key(ESC, 0)
+    again.query = "quarrel"
+    let found = false
+    for c in again.choices() { if c.run == "paper notes/essay.txt" && c.name == "Essay" { found = true } }
+    assert found
+}
+
+test "paper: a hundred pages stay whole, and only what is seen is measured" {
+    let d = paper_desk(100, 34)
+    d.submit("write a document")
+    let text = ""
+    for n in 0..2000u64 { text.push("${paper_paragraph(n)}\n") }
+    d.paper_paste(text)
+    assert d.paper.lines.len() == 2002
+    assert d.paper.size > 250_000
+    // One step to undo for the whole paste, and the end of it in sight.
+    assert d.paper.undo.len() == 1
+    assert screen_text(d).contains("Paragraph 1999 tells")
+    d.key(HOME, CTRL)
+    let _ = d.tick(d.now + 50)
+    assert d.paper.top == 0
+    assert screen_text(d).contains("Document")
+    d.key(PGDN, 0)
+    d.key(PGDN, 0)
+    let _ = d.tick(d.now + 50)
+    assert d.paper.top > 5
+    let _ = d.tick(d.now + 2500)
+    assert d.paper_file("notes/document.txt").len() == d.paper.size
+    // Chosen with the keys, copied, pasted at the end.
+    d.key(END, CTRL)
+    d.key(HOME, SHIFT)
+    d.key(HOME, CTRL | SHIFT)
+    assert d.paper.chosen() is .Some(_)
+    // Up goes a row as it is seen, so Home and End are those of the last row.
+    d.key(END, CTRL)
+    d.key(UP, 0)
+    d.key(HOME, 0)
+    d.key(END, SHIFT)
+    assert d.paper_copy(0) == "rain."
+    d.paper.mark = .Some((2000, 0))
+    assert d.paper_copy(0) == "${paper_paragraph(1999)}"
+    d.key(END, CTRL)
+    d.key('v', CTRL)
+    assert d.paper.lines[d.paper.lines.len() - 1] == paper_paragraph(1999)
+    assert d.paper_copy(1) == ""
+}
+
+test "paper: Arabic is written from the right, and a phone works by touch" {
+    let d = paper_desk(40, 40)
+    d.settle_put("system/tongue", "ar")
+    d.submit("اكتب رسالة الى البنك")
+    assert d.over == .Paper
+    typed(mut d, "السلام عليكم")
+    let _ = d.tick(d.now + 100)
+    let a = d.paper_area()
+    // The line ends at the right of the column, where Arabic begins.
+    let y = a.y + 2
+    let row = ""
+    for x in a.x..a.x + a.w { row.push(char_text(cell_char(d.grid.cells[y * d.grid.w + x].ch))) }
+    assert row.trim_end().len() > 0
+    assert row.starts_with(" ")
+    assert d.takes_text(a.x + 2, a.y + 2)
+    // A tap on the title puts the caret there; a held finger chooses a word.
+    d.point(0, a.x + 1, a.y)
+    d.point(2, a.x + 1, a.y)
+    assert d.paper.row == 0
+    d.point(0, a.x + a.w - 3, a.y + 2)
+    let _ = d.tick(d.now + 700)
+    d.point(2, a.x + a.w - 3, a.y + 2)
+    assert d.paper.chosen() is .Some(_)
+    assert d.paper_copy(0) == "السلام"
+    // The bar: copy, then the list of texts and back.
+    let _ = d.tick(d.now + 2500)
+    d.paper_run("list")
+    assert d.paper.listing
+    // The screen holds the joined forms of the letters, so the list itself is asked.
+    assert d.paper_title(d.paper_texts()[0].0) == "رسالة الى البنك"
+    let _ = d.tick(d.now + 50)
+    let at = d.paper_area()
+    d.point(0, at.x + 2, at.y + 2)
+    d.point(2, at.x + 2, at.y + 2)
+    assert !d.paper.listing
+    assert d.paper.lines[1] == "السلام عليكم"
+}
+
+test "paper: the list has the newest first, and a voice writes on the open page" {
+    let d = paper_desk(100, 34)
+    d.store.write(d.time(), "you", "notes/old-letter.txt", "Old letter\nDear Sir")
+    d.store.write(d.time(), "you", "notes/history.txt", "History essay\nThe quarrel")
+    d.submit("my texts")
+    assert d.paper.listing
+    let texts = d.paper_texts()
+    assert texts[0].0 == "notes/history.txt"
+    assert texts[1].0 == "notes/old-letter.txt"
+    d.key(DOWN, 0)
+    d.key(ENTER, 0)
+    assert d.paper.path == "notes/old-letter.txt"
+    d.submit("thank you for your letter")
+    assert d.paper.lines[1] == "Dear Sir thank you for your letter"
+    d.submit("new line")
+    d.submit("Yours")
+    assert d.paper.lines[2] == "Yours"
+    d.submit("close")
+    assert d.over == .None
+    assert d.paper_file("notes/old-letter.txt") == "Old letter\nDear Sir thank you for your letter\nYours"
+}

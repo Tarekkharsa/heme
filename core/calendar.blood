@@ -1,0 +1,522 @@
+/// Appointments as people say them: "dentist on Friday at 10", "holiday from 3 to 10 August", "move the dentist
+/// to Monday", in five languages. They go into the calendar widget as plain entries of its list, so that
+/// sharing merges them entry by entry, and its `rings` line calls the person before each one. The words of
+/// other languages are put into English first, word by word; what is left of the sentence is what the
+/// appointment is called, in the person's own words.
+namespace heme
+
+/// Words of other languages, as `tongue_fold` writes them, and the English of each. One row, ";" between them.
+const CAL_WORDS: str = "montag=monday;dienstag=tuesday;mittwoch=wednesday;donnerstag=thursday;freitag=friday;samstag|sonnabend=saturday;sonntag=sunday;lundi=monday;mardi=tuesday;mercredi=wednesday;jeudi=thursday;vendredi=friday;samedi=saturday;dimanche=sunday;lunes=monday;martes=tuesday;miercoles=wednesday;jueves=thursday;viernes=friday;sabado=saturday;domingo=sunday;الاثنين|اثنين=monday;الثلاثاء|ثلاثاء=tuesday;الاربعاء|اربعاء=wednesday;الخميس|خميس=thursday;الجمعه|جمعه=friday;السبت|سبت=saturday;الاحد=sunday;januar|janner|janvier|enero|يناير|كانون الثاني=january;februar|fevrier|febrero|فبراير|شباط=february;marz|mars|marzo|مارس|اذار=march;avril|abril|ابريل|نيسان=april;mai|mayo|مايو|ايار=may;juni|juin|junio|يونيو|حزيران=june;juli|juillet|julio|يوليو|تموز=july;aout|agosto|اغسطس=august;septembre|septiembre|setiembre|سبتمبر|ايلول=september;oktober|octobre|octubre|اكتوبر|تشرين الاول=october;novembre|noviembre|نوفمبر|تشرين الثاني=november;dezember|decembre|diciembre|ديسمبر|كانون الاول=december;ubermorgen|apres-demain|apres demain|pasado manana|بعد غد|بعد الغد=the day after tomorrow;am morgen|morgens|fruh|du matin|le matin|de la manana|por la manana|صباحا|الصباح|في الصباح=in the morning;am nachmittag|nachmittags|de l'apres-midi|l'apres-midi|de la tarde|por la tarde|بعد الظهر=in the afternoon;am abend|abends|du soir|le soir|de la noche|por la noche|مساء|مساءا|المساء|في المساء=in the evening;morgen|demain|manana|غدا|بكره=tomorrow;heute|aujourd'hui|hoy|اليوم=today;um|a las|a la|الساعه|عند الساعه|في الساعه=at;von|vom|desde=from;bis|bis zum|bis zur|jusqu'au|jusqu'a|hasta|hasta el|الي|حتي=to;jedes jahr|jahrlich|chaque annee|tous les ans|cada ano|todos los anos|كل سنه|كل عام|سنويا=every year;kalender|terminkalender|calendrier|agenda|calendario|التقويم|تقويم|الروزنامه|المفكره=calendar;بالتقويم|للتقويم=to the calendar;termin|rendez-vous|rdv|cita|موعد=appointment;trag|trage|fuge|setz|setze|notier|notiere|schreib|schreibe|ajoute|ajouter|mets|inscris|anade|agrega|agregar|pon|apunta|anota|اضف|ضع|سجل=add;verschiebe|verschieb|verlege|verleg|deplace|deplacer|decale|decaler|reporte|mueve|mover|aplaza|cambia|انقل|اجل=move;was habe ich|was hab ich|was steht|qu'est-ce que j'ai|qu'ai-je|que tengo|ماذا لدي|ماذا عندي|شو عندي=what do i have"
+
+/// Small words that join only before what they lead to: "am Freitag", "le 3 août", "del 3 al 10".
+const CAL_BEFORE_DAY: str = "am:on;an:on;le:on;el:on;يوم:on;du:from;del:from;من:from;au:to;al:to;auf:to;para:to;a:at;de:of"
+/// Words that say "the next one", which a weekday alone says already.
+const CAL_NEXT: str = "nachsten nachste kommenden diesen prochain prochaine ce cet proximo proxima este القادم القادمه هذا next coming this"
+/// Words that leave a sentence when they stand at its end: "trag … ein", "füge … hinzu".
+const CAL_TAIL: str = "ein hinzu eintragen dazu"
+const CAL_BIRTHDAY: str = "birthday geburtstag anniversaire cumpleanos ميلاد"
+/// What may stand before the name of the calendar without being part of what is planned.
+const CAL_INTO: str = "in into to on onto the my our den meinen meinem im zum dans le mon ma en el mi mis a al au في الى الي"
+const CAL_NO_TIME: u64 = 9999
+
+/// A wish about the calendar. `day` and `until` are in the words of `ring_time`: "week 5", "day 1", "date 3 8 0".
+struct CalWish { what: str, day: str, until: str, minute: u64, sure: bool, half: u64, yearly: bool, moving: bool, named: bool }
+
+fn cal_digits(s: str) -> bool { s.len() > 0 && ask_all_digits(s) }
+
+/// "10h", "10h30", "15uhr": a time as the maker reads it, or "".
+fn cal_clock(low: str) -> str {
+    let s = low.replace("uhr", "h")
+    let at = s.find("h") ?? s.len()
+    if at == 0 || at >= s.len() || at > 2 || !cal_digits(s[0..at]) { return "" }
+    let rest = s[at + 1..s.len()].clone()
+    if rest != "" && (rest.len() != 2 || !cal_digits(rest)) { return "" }
+    let h = ask_small_number(s[0..at])
+    if h > 23 { return "" }
+    "$h:${if rest == "" { "00" } else { rest }}"
+}
+
+fn cal_is_day(low: str) -> bool { ring_weekday(low) is .Some(_) && low.len() > 3 || ask_listed("today tomorrow", low) }
+fn cal_is_number(low: str) -> bool { cal_digits(low.replace(".", "").replace(":", "")) && low.len() <= 5 }
+fn cal_is_month(low: str) -> bool { ask_month_named(low) > 0 && low.len() > 2 }
+
+/// The sentence with the words of other languages put into English. Words that are not known stay as they were
+/// written, capitals and accents too: they are what the appointment is called.
+fn cal_english(line: str) -> str {
+    let w = tongue_words(line)
+    let out: Vec<str> = []
+    let lows: Vec<str> = []
+    let i: u64 = 0
+    while i < w.len() {
+        let (means, n, _) = tongue_find(CAL_WORDS, w, i)
+        if n > 0 {
+            for x in means.split(" ") { out.push(x.clone()); lows.push(x.clone()) }
+            i += n
+            continue
+        }
+        let low = w[i].low.clone()
+        let clock = cal_clock(low)
+        if clock != "" { out.push(clock.clone()); lows.push(clock); i += 1; continue }
+        // "10 Uhr", "10 h"
+        if cal_digits(low) && low.len() <= 2 && i + 1 < w.len() && (w[i + 1].low == "uhr" || w[i + 1].low == "h") {
+            out.push("$low:00")
+            lows.push("$low:00")
+            i += 2
+            continue
+        }
+        out.push(w[i].raw.clone())
+        lows.push(low)
+        i += 1
+    }
+    // Then the small words, which mean something only before a day, a number or a month.
+    let said: Vec<str> = []
+    for k in 0..out.len() {
+        let next = if k + 1 < lows.len() { lows[k + 1].clone() } else { "" }
+        let leads = cal_is_day(next) || cal_is_number(next) || cal_is_month(next) || next == "the"
+        let word = out[k].clone()
+        for pair in CAL_BEFORE_DAY.split(";") {
+            let p = pair.split(":")
+            if p[0] != lows[k] || !leads { continue }
+            // "de" belongs to a month only: "10 de agosto". "a" is English too, before anything but a time.
+            if p[0] == "de" && !cal_is_month(next) || p[0] == "a" && !cal_is_number(next) { continue }
+            // "9 am" is a time.
+            if p[0] == "am" && k > 0 && cal_is_number(lows[k - 1]) { continue }
+            word = p[1].clone()
+        }
+        if ask_listed(CAL_NEXT, lows[k]) && (cal_is_day(next) || k > 0 && cal_is_day(lows[k - 1])) && lows[k] != "next" && lows[k] != "this" && lows[k] != "coming" { continue }
+        if k + 1 == out.len() && ask_listed(CAL_TAIL, lows[k]) { continue }
+        said.push(word)
+    }
+    std.text.join(said, " ")
+}
+
+/// "3 to 10 August" and "3-10 August" become "3 August to 10 August", so that each day is a whole date.
+fn cal_spans(english: str) -> str {
+    let w: Vec<str> = []
+    for p in english.split(" ") {
+        let bare = moving_bare_word(p)
+        let parts = bare.split("-")
+        if parts.len() == 2 && cal_digits(parts[0]) && cal_digits(parts[1]) && parts[0].len() <= 2 && parts[1].len() <= 2 {
+            w.push(parts[0].clone())
+            w.push("to")
+            w.push(parts[1].clone())
+        } else if p != "" { w.push(p.clone()) }
+    }
+    for k in 0..w.len() {
+        if k + 3 >= w.len() { break }
+        let a = lower(moving_bare_word(w[k]))
+        // "10 of August"
+        let of = if lower(w[k + 3]) == "of" && k + 4 < w.len() { 1u64 } else { 0u64 }
+        let m = lower(moving_bare_word(w[k + 3 + of]))
+        if ask_day_named(a) > 0 && ask_listed("to until till through and -", lower(w[k + 1])) && ask_day_named(lower(moving_bare_word(w[k + 2]))) > 0 && cal_is_month(m) {
+            w[k] = "$a ${w[k + 3 + of]}"
+        }
+    }
+    std.text.join(w, " ")
+}
+
+/// Which words a day took: what `ring_day` says, and the first and last of them, or "" when there is none.
+fn AskText.cal_day(mut r: AskText) -> (str, u64, u64) {
+    let had = r.words.map({ w => w.used })
+    let day = r.ring_day()
+    if day == "" { return ("", 0, 0) }
+    let first = r.words.len()
+    let last: u64 = 0
+    for i in 0..had.len() { if r.words[i].used && !had[i] {
+        if first == r.words.len() { first = i }
+        last = i
+    } }
+    (day, first, last)
+}
+
+/// What is left: what the appointment is called.
+fn AskText.cal_what(mut r: AskText) -> str {
+    let all: Vec<str> = []
+    let lows: Vec<str> = []
+    for i in 0..r.words.len() { if !r.words[i].used {
+        all.push(r.words[i].raw.clone())
+        lows.push(tongue_fold(r.words[i].low))
+        r.words[i].used = true
+    } }
+    let from: u64 = 0
+    let to = all.len()
+    let lead = "a an the my our i we you have has had there is are add put write enter note please set book schedule plan and on at in for to with of der den die das dem le la les l' el los las un una une ein eine einen ich wir هناك لدي عندي"
+    while from < to && ask_listed(lead, lows[from]) { from += 1 }
+    while to > from && ask_listed("on at in the and to for of from a by is are was will be", lows[to - 1]) { to -= 1 }
+    ask_capital(ask_plain(std.text.join(all.slice(from, to), " ")))
+}
+
+/// A wish about the calendar, or `.None` when the sentence is about something else.
+fn cal_wish(english: str) -> Option<CalWish> {
+    let .Some(r) = ask_read(cal_spans(english)) else { return .None }
+    // A question, a reminder or something that comes again is for others.
+    let first = r.words[0].low.clone()
+    if ask_listed("what when where which who how why is are do does did can could will would was were show tell", first) { return .None }
+    if r.has("remind|reminder|reminders|alarm|wake|timer|every day|every week|daily|weekly|weekdays|every monday|every tuesday|every wednesday|every thursday|every friday|every saturday|every sunday") { return .None }
+    let named = false
+    for i in 0..r.words.len() {
+        if r.words[i].low != "calendar" && r.words[i].low != "diary" { continue }
+        named = true
+        r.use_words(i, 1)
+        // "into my calendar", "in den Kalender"
+        let k = i
+        while k > 0 && i - k < 3 && !r.words[k - 1].used && ask_listed(CAL_INTO, tongue_fold(r.words[k - 1].low)) { k -= 1; r.use_words(k, 1) }
+    }
+    let moving = false
+    let at = 0u64
+    while at < r.words.len() && ask_listed("please can you could would let's lets i want to", r.words[at].low) { at += 1 }
+    if at < r.words.len() && ask_listed("move reschedule postpone shift push", r.words[at].low) {
+        moving = true
+        r.use_words(at, 1)
+        // "move the dentist to 11": a time after "to".
+        for i in at..r.words.len() { if r.words[i].low == "to" && i + 1 < r.words.len() && cal_is_number(r.words[i + 1].low) && !cal_is_month(if i + 2 < r.words.len() { r.words[i + 2].low } else { "" }) { r.words[i].low = "at" } }
+    }
+    let added = !moving && at < r.words.len() && ask_listed("add put write enter note save book schedule plan", r.words[at].low)
+    if added { r.use_words(at, 1) }
+    let asked = r.take("an appointment with|appointment with|an appointment for|appointment for|an appointment|appointment|appointments")
+    let every_year = r.take("every year|each year|yearly|annually|once a year")
+    let yearly = every_year
+    if r.has("every|each") { return .None }
+    for w in r.words { if ask_listed(CAL_BIRTHDAY, tongue_fold(w.low)) || w.low.ends_with("geburtstag") { yearly = true } }
+    // The days: one, or one to another.
+    let (day, a, _) = r.cal_day()
+    let until = ""
+    if day != "" {
+        if a > 0 && !r.words[a - 1].used && ask_listed("from between on", r.words[a - 1].low) { r.use_words(a - 1, 1) }
+        let more = r.clone()
+        let (other, b, _) = more.cal_day()
+        if other != "" && b > 0 && ask_listed("to until till through and -", more.words[b - 1].low) {
+            more.use_words(b - 1, 1)
+            r = move more
+            until = move other
+        }
+    }
+    let half = r.ring_half()
+    // "from 10 to 11": the start is enough.
+    for i in 0..r.words.len() { if i + 2 < r.words.len() && !r.words[i].used && !r.words[i + 1].used && r.words[i].low == "from" && cal_is_number(r.words[i + 1].low) && ask_listed("to until till -", r.words[i + 2].low) {
+        r.words[i].low = "at"
+        r.words[i].used = false
+    } }
+    let times = r.ring_times()
+    // The end of "from 10 to 11", and what led to it.
+    let _ = r.take("to|until|till")
+    // "Make the calendar bigger" changes the calendar; only "add …" or an appointment without a day asks which day.
+    if !moving && day == "" && (!named || !added && !asked) { return .None }
+    let what = r.cal_what()
+    if what == "" { return .None }
+    // Without a time it has to be meant for the calendar: "lunch with Sara tomorrow" may be a list.
+    if !moving && times.len() == 0 && until == "" && !named && !asked && !every_year { return .None }
+    if moving && day == "" && times.len() == 0 { return .None }
+    let minute = if times.len() > 0 { times[0].0 } else { CAL_NO_TIME }
+    let sure = times.len() > 0 && times[0].1
+    .Some(CalWish { what: move what, day: move day, until: move until, minute, sure, half, yearly, moving, named: named || asked })
+}
+
+// On the device, with its clock
+
+/// The calendar widget that takes appointments, or "".
+fn Desk.calendar_name(d: Desk) -> str {
+    let found = ""
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || is_copy(f.path) || !f.text.contains("\non appointment(") { continue }
+        let name = f.path[8..f.path.len()].clone()
+        if found == "" || name == "calendar" { found = move name }
+    }
+    found
+}
+
+/// The day since 1970 that words of `ring_time` mean, or why there is none. `minute` decides whether today is over.
+fn Desk.cal_day_of(d: Desk, when: str, minute: u64) -> (u64, str) {
+    let (fields, _, why) = ring_time("$when $minute", d.env(), false)
+    if why != "" { return (0, why) }
+    let at = fields.find("day: ") ?? fields.len()
+    if at >= fields.len() { return (0, "I didn't understand that day") }
+    let end = fields.find_from(",", at) ?? fields.len()
+    (ask_small_number(fields[at + 5..end]), "")
+}
+
+/// "Friday 8 January", in the person's language.
+fn Desk.cal_date(d: Desk, day: u64) -> str {
+    let t = w_date((day * 86400).to_i64(), 0)
+    let tongue = d.env().tongue
+    let name = w_nth(w_names(tongue, "time.days", W_DAYS), t.weekday)
+    let month = w_nth(w_names(tongue, "time.months", W_MONTHS), t.month - 1)
+    if tongue == "ar" { return "$name ${t.day} $month" }
+    if tongue == "de" { return "$name, ${t.day}. $month" }
+    "$name ${t.day} $month"
+}
+
+fn cal_clock_text(m: u64) -> str { "${m / 60}:${two(m % 60)}" }
+
+/// When an entry is, in words: "Friday 8 January, 10:00", "3 August to 10 August".
+fn Desk.cal_when(d: Desk, day: u64, last: u64, minute: u64) -> str {
+    let out = d.cal_date(day)
+    if last > day { out.push(" – ${d.cal_date(last)}") }
+    if minute != CAL_NO_TIME { out.push(", ${cal_clock_text(minute)}") }
+    out
+}
+
+fn cal_pair(name: str, move v: WVal) -> WPair { WPair { name: name.clone(), value: v } }
+fn cal_num(n: u64) -> WVal { .Num(n.to_i64() * W_ONE) }
+
+/// An entry as the calendar keeps it.
+fn cal_entry(what: str, day: u64, last: u64, minute: u64, yearly: bool) -> WVal {
+    let ps: Vec<WPair> = [cal_pair("what", .Text(ring_clean(what))), cal_pair("day", cal_num(day))]
+    if minute != CAL_NO_TIME { ps.push(cal_pair("time", cal_num(minute))) }
+    if last > day { ps.push(cal_pair("last", cal_num(last))) }
+    if yearly { ps.push(cal_pair("every", .Text("year"))) }
+    .Rec(move ps)
+}
+
+/// An entry as it is written in a widget's source.
+fn cal_source(v: WVal) -> str {
+    let out = "(what: ${ask_quoted(w_show(w_ring_field(v, "what")))}, day: ${cal_field(v, "day")}"
+    if w_ring_field(v, "time") is .Num(_) { out.push(", time: ${cal_field(v, "time")}") }
+    if cal_field(v, "last") > 0 { out.push(", last: ${cal_field(v, "last")}") }
+    if w_show(w_ring_field(v, "every")) == "year" { out.push(", every: \"year\"") }
+    out.push(")")
+    out
+}
+
+fn cal_field(v: WVal, name: str) -> u64 { if w_ring_field(v, name) is .Num(n) { if n > 0 { (n / W_ONE).to_u64() } else { 0 } } else { 0 } }
+
+/// Runs an on block of a widget with these values, as a press would. False when it has none such.
+pub fn Widget.happen(mut w: Widget, event: str, args: Vec<WVal>, env: Env, files: Vec<File>, plugins: Vec<Widget>, mut out: Vec<Want>) -> bool {
+    let .Some(n) = w_def_at(w.code.events, event) else { return false }
+    if w.code.events[n].args.len() != args.len() { return false }
+    let _ = w_happen(mut w, w.code.events[n].kids.clone(), args, "", env, files, plugins, mut out)
+    w.fault == ""
+}
+
+/// What a kept value of a widget holds now, or none.
+pub fn Widget.kept(w: Widget, name: str) -> WVal {
+    let .Some(n) = w_def_at(w.code.keeps, name) else { return .None }
+    if n < w.run.vars.len() { w.run.vars[n].clone() } else { .None }
+}
+
+/// Hands something to the calendar's on block, with the calendar on the screen.
+fn Desk.cal_give(mut d: Desk, name: str, event: str, args: Vec<WVal>) -> bool {
+    d.sync()
+    if !d.on_glass(name) { d.put_on(name) }
+    d.sync()
+    let .Some(i) = d.live_at(name) else { return false }
+    let out: Vec<Want> = []
+    if !d.glass.live[i].w.happen(event, args, d.env(), d.store.files, d.glass.plugins, mut out) { return false }
+    d.after_event(name, i, move out)
+    d.show_on(name)
+    true
+}
+
+/// The entries of the calendar.
+fn Desk.cal_items(d: Desk, name: str) -> Vec<WVal> {
+    let .Some(i) = d.live_at(name) else { return [] }
+    if d.glass.live[i].w.kept("items") is .List(xs) { xs.clone() } else { [] }
+}
+
+/// Answers a sentence about the calendar. False when it is about something else.
+pub fn Desk.calendar_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 300 || line.trim() == "" { return false }
+    if d.ical_hears(line) { return true }
+    let english = cal_english(line)
+    // "Was habe ich am Freitag": looking ahead, in any of the five languages.
+    if english != line { if ahead_asked(comfort_said(english), d.ahead_today()) is .Some(days) {
+        d.open_ahead(days)
+        return true
+    } }
+    let .Some(w) = cal_wish(english) else { return false }
+    let name = d.calendar_name()
+    if w.moving { return d.cal_move(name, w) }
+    if w.day == "" {
+        d.glass.answer = [Line { text: d.settle_word("cal.which"), tone: 6 }]
+        return true
+    }
+    // An hour without am or pm is the likelier one: nobody sees the dentist at 3 in the morning.
+    let minute = w.minute
+    if minute != CAL_NO_TIME && !w.sure { minute = ring_hour(minute, w.half, false, false, false, true).0 }
+    let when = if w.yearly && w.day.starts_with("date ") { "${std.text.join(w.day.split(" ").slice(0, 3), " ")} 0" } else { w.day.clone() }
+    let (day, why) = d.cal_day_of(when, if minute == CAL_NO_TIME { 1439 } else { minute })
+    if why != "" {
+        d.glass.answer = [Line { text: d.settle_word("cal.over"), tone: 6 }]
+        return true
+    }
+    let last = day
+    if w.until != "" {
+        let (end, why2) = d.cal_day_of(w.until, 1439)
+        if why2 != "" || end < day && !w.until.starts_with("week ") || end > day + 366 {
+            d.glass.answer = [Line { text: d.settle_word("cal.order"), tone: 6 }]
+            return true
+        }
+        last = end
+        while last < day { last += 7 }
+    }
+    let entry = cal_entry(w.what, day, last, minute, w.yearly)
+    let said = d.settle_word("cal.added").replace("{what}", w.what).replace("{when}", d.cal_when(day, last, minute))
+    let rings = d.settle_word(if minute == CAL_NO_TIME { "cal.rings.day" } else { "cal.rings" })
+    if name == "" {
+        // The first one makes the calendar, shown before it is kept like anything made.
+        let src = ask_with_value(catalogue_source("calendar"), "items", "[${cal_source(entry)}]")
+        src = ask_with_value(src, "since", "${less(day, 1)}")
+        let fault = d.propose(Made { path: "widgets/calendar", source: made_in_source(d, src), say: said.clone() }, "", line)
+        if fault != "" { d.glass.answer = [Line { text: d.word_with("made.failed", "why", fault), tone: 4 }] }
+        else { d.glass.answer.push(Line { text: rings, tone: 1 }) }
+        return true
+    }
+    if !d.cal_give(name, "appointment", [entry]) { return false }
+    d.glass.answer = [Line { text: said, tone: 0 }, Line { text: rings, tone: 1 }]
+    true
+}
+
+/// The source of a calendar in the person's language.
+fn made_in_source(d: Desk, src: str) -> str { source_in(words_tongue(d.settle_tongue()), src) }
+
+/// What an entry is called, without the small words of any language: "the dentist" is "Dentist".
+fn cal_key(s: str) -> str { std.text.join(thing_key(said_words(s), said_row("small"), ""), " ") }
+
+/// "move the dentist to Monday": the next entry of that name gets the new day, its time stays unless another is said.
+fn Desk.cal_move(mut d: Desk, name: str, w: CalWish) -> bool {
+    let items = if name == "" { [] } else { d.cal_items(name) }
+    let want = cal_key(w.what)
+    let today = d.ahead_today()
+    let best = items.len()
+    for i in 0..items.len() {
+        let called = cal_key(w_show(w_ring_field(items[i], "what")))
+        if want == "" || !(called.contains(want) || want.contains(called) && called != "") { continue }
+        let day = cal_field(items[i], "day")
+        // The next one that is still to come, else the last one.
+        if best == items.len() || day >= today && (cal_field(items[best], "day") < today || day < cal_field(items[best], "day")) { best = i }
+    }
+    if best == items.len() {
+        d.glass.answer = [Line { text: d.settle_word("cal.none").replace("{what}", w.what), tone: 6 }]
+        return true
+    }
+    let old = items[best].clone()
+    let first = cal_field(old, "day")
+    let span = less(cal_field(old, "last"), first)
+    let minute = if w_ring_field(old, "time") is .Num(_) { cal_field(old, "time") } else { CAL_NO_TIME }
+    if w.minute != CAL_NO_TIME { minute = if w.sure { w.minute } else { ring_hour(w.minute, w.half, false, false, false, true).0 } }
+    let day = first
+    if w.day != "" {
+        let (to, why) = d.cal_day_of(w.day, if minute == CAL_NO_TIME { 1439 } else { minute })
+        if why != "" {
+            d.glass.answer = [Line { text: d.settle_word("cal.over"), tone: 6 }]
+            return true
+        }
+        day = to
+    }
+    let what = w_show(w_ring_field(old, "what"))
+    let entry = cal_entry(what, day, if span > 0 { day + span } else { day }, minute, w_show(w_ring_field(old, "every")) == "year")
+    if !d.cal_give(name, "moved", [cal_num(best), entry]) { return false }
+    d.glass.answer = [Line { text: d.settle_word("cal.moved").replace("{what}", what).replace("{when}", d.cal_when(day, if span > 0 { day + span } else { day }, minute)), tone: 0 }]
+    true
+}
+
+/// What lies on a day without ringing then: the whole day, or one of several days. For "show me Tuesday".
+fn Desk.cal_all_day(d: Desk, day: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let name = d.calendar_name()
+    if name == "" { return out }
+    for e in d.cal_items(name) {
+        if w_ring_field(e, "time") is .Num(_) { continue }
+        let first = cal_field(e, "day")
+        let last = larger(cal_field(e, "last"), first)
+        let on = first <= day && day <= last || w_show(w_ring_field(e, "every")) == "year" && ring_yearly_on(first, day)
+        if on && out.len() < 4 { out.push(w_show(w_ring_field(e, "what"))) }
+    }
+    out
+}
+
+// iCalendar: the file another calendar program writes. It is text from outside, so every line is checked.
+
+/// The entries of an iCalendar text, at most 200. Times written in UTC are put on the wall's clock of this zone.
+fn ical_entries(text: str, zone: i64) -> Vec<WVal> {
+    let out: Vec<WVal> = []
+    if text.len() > 1_000_000 { return out }
+    // A line that goes on starts with a space.
+    let lines: Vec<str> = []
+    for l in text.replace("\r\n", "\n").split("\n") {
+        if (l.starts_with(" ") || l.starts_with("\t")) && lines.len() > 0 { let k = lines.len() - 1; lines[k].push(l[1..l.len()]) }
+        else { lines.push(l.clone()) }
+        if lines.len() > 50_000 { break }
+    }
+    let inside = false
+    let what = ""
+    let start = ""
+    let end = ""
+    let yearly = false
+    for l in lines {
+        if l.starts_with("BEGIN:VEVENT") { inside = true; what = ""; start = ""; end = ""; yearly = false; continue }
+        if !inside { continue }
+        if l.starts_with("END:VEVENT") {
+            inside = false
+            let (day, minute) = ical_moment(start, zone)
+            if day == 0 || what == "" { continue }
+            // The end of a day long one is the morning after it.
+            let (stop, _) = ical_moment(end, zone)
+            let last = if stop > day + 1 && minute == CAL_NO_TIME { stop - 1 } else if stop > day && minute != CAL_NO_TIME { stop } else { day }
+            if last > day + 366 { last = day }
+            out.push(cal_entry(ask_short(what, 120), day, last, minute, yearly))
+            if out.len() >= 200 { break }
+            continue
+        }
+        let colon = l.find(":") ?? l.len()
+        if colon >= l.len() { continue }
+        let key = l[0..colon].clone()
+        let value = l[colon + 1..l.len()].clone()
+        if key == "SUMMARY" || key.starts_with("SUMMARY;") { what = value.replace("\\,", ",").replace("\\;", ";").replace("\\n", " ").replace("\\N", " ").replace("\\\\", "\\") }
+        else if key == "DTSTART" || key.starts_with("DTSTART;") { start = value.clone() }
+        else if key == "DTEND" || key.starts_with("DTEND;") { end = value.clone() }
+        else if key == "RRULE" && value.contains("FREQ=YEARLY") { yearly = true }
+    }
+    out
+}
+
+/// "20270108" or "20270108T100000", with a Z when in UTC: the day since 1970 and the minute, or no time.
+fn ical_moment(v: str, zone: i64) -> (u64, u64) {
+    if v.len() < 8 || !cal_digits(v[0..8]) { return (0, CAL_NO_TIME) }
+    // Days before 1970 can't be counted here; a birthday from then comes on its date in 2000, a year with 29 February.
+    let y = ask_small_number(v[0..4])
+    if y < 1971 { y = 2000 }
+    let m = ask_small_number(v[4..6])
+    let dd = ask_small_number(v[6..8])
+    let day = ring_day_of(AskDay { year: y, month: m, day: dd })
+    if day == 0 { return (0, CAL_NO_TIME) }
+    if v.len() < 13 || v.byte(8) != 'T' || !cal_digits(v[9..13]) { return (day, CAL_NO_TIME) }
+    let minute = ask_small_number(v[9..11]) * 60 + ask_small_number(v[11..13])
+    if minute >= 1440 { return (day, CAL_NO_TIME) }
+    if !v.ends_with("Z") { return (day, minute) }
+    let local = ring_local(ring_moment(day, minute, 0), zone)
+    (local / RING_DAY, local % RING_DAY / 60_000)
+}
+
+/// "put calendar.ics into my calendar": the events of a file that is here, or of a text that was pasted.
+fn Desk.ical_hears(mut d: Desk, line: str) -> bool {
+    let text = ""
+    if line.contains("BEGIN:VCALENDAR") { text = line.clone() }
+    else {
+        let low = lower(line)
+        if !low.contains(".ics") { return false }
+        let .Some(p) = path_in(d.store.files, line) else { return false }
+        let .Some(f) = find_file(d.store.files, p) else { return false }
+        if !d.store.files[f].text.starts_with("BEGIN:VCALENDAR") { return false }
+        text = d.store.files[f].text.clone()
+    }
+    let all = ical_entries(text, d.zone)
+    if all.len() == 0 {
+        d.glass.answer = [Line { text: d.settle_word("cal.ical.none"), tone: 6 }]
+        return true
+    }
+    let name = d.calendar_name()
+    if name == "" {
+        // As many as the source has room for; the rest can be put in once it is kept.
+        let shown: Vec<str> = []
+        let room: u64 = 0
+        for e in all { let one = cal_source(e); room += one.len() + 2; if room < 9000 { shown.push(one) } }
+        let src = ask_with_value(catalogue_source("calendar"), "items", "[${std.text.join(shown, ", ")}]")
+        let fault = d.propose(Made { path: "widgets/calendar", source: made_in_source(d, src), say: d.settle_word("cal.ical").replace("{n}", "${shown.len()}") }, "", "")
+        if fault != "" { d.glass.answer = [Line { text: d.word_with("made.failed", "why", fault), tone: 4 }] }
+        return true
+    }
+    for e in all { if !d.cal_give(name, "appointment", [e.clone()]) { return false } }
+    d.glass.answer = [Line { text: d.settle_word("cal.ical").replace("{n}", "${all.len()}"), tone: 0 }]
+    true
+}

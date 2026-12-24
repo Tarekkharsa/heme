@@ -1,19 +1,119 @@
 widget calendar
-about One month, with today marked
-size 34 13
+about A month with what is planned on its days. It rings before each one
+size 42 24
+let title = "Calendar"
 let monday = true
+# It rings this many minutes before something starts, and in the morning of a day with no time.
+let early = 30
+let morning = 480
 keep shift = 0
+# Each one: what, day (counted from 1970), time (a minute of the day, none for the whole day), last (its last day, for several) and every ("year").
+keep items = []
+# The day that was pressed, and what is being put on it.
+keep picked = 0
+keep adding = ""
+keep quarter = 0
+# Nothing before this day is told to ring: so that a long past does not use up the 64 that may.
+keep since = 0
+let names = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+let now_day = days(today.year, today.month, today.day)
+# The day each one comes next: a birthday this year or the next.
+let next = [days(today.year + (1 if date(e.day).month * 100 + date(e.day).day < today.month * 100 + today.day else 0), date(e.day).month, date(e.day).day) if e.every == "year" else e.day for e in items]
+let ends = [next[i] + (e.last - e.day if e.last != none else 0) for e, i in items]
+let order = sort([next[i] * 1440000 + (e.time if e.time != none else 0) * 1000 + i for e, i in items])
+let coming = [k % 1000 for k in order if ends[k % 1000] >= now_day]
+# What is on the day that was pressed.
+let there = [k % 1000 for k in order if (next[k % 1000] <= picked) and (ends[k % 1000] >= picked) or (items[k % 1000].every == "year") and (date(items[k % 1000].day).month == date(picked).month) and (date(items[k % 1000].day).day == date(picked).day)]
+let soon = slice(sort([(0 if e.every == "year" else e.day) * 10000 + i for e, i in items if (e.every == "year") or (e.day >= since)]), 0, 64)
 
 show
-  month shift, "monday" if monday else "sunday"
-  row
-    button "←" -> turn(-1)
-    if shift != 0
-      button "today" -> home
-    button "→" -> turn(1)
+  if picked == 0
+    month shift, items, "monday" if monday else "sunday" -> pick
+    row
+      button "←" -> turn(-1)
+      if shift != 0
+        button "today" -> home
+      button "→" -> turn(1)
+    if len(coming) == 0
+      dim "Press a day to put something on it"
+    for i in slice(coming, 0, 4)
+      pair items[i].what, ("today" if next[i] == now_day else "tomorrow" if next[i] == now_day + 1 else names[date(next[i]).weekday] if next[i] < now_day + 7 else "{date(next[i]).day} {months[date(next[i]).month - 1]}") + ("" if items[i].time == none else " {floor(items[i].time / 60)}:{"0" if items[i].time % 60 < 10 else ""}{items[i].time % 60}")
+  else
+    title "{names[date(picked).weekday]} {date(picked).day} {months[date(picked).month - 1]}"
+    if len(there) == 0
+      dim "Nothing on this day"
+    for i in there
+      row
+        text "all day" if items[i].time == none else "{floor(items[i].time / 60)}:{"0" if items[i].time % 60 < 10 else ""}{items[i].time % 60}"
+        text items[i].what
+        button "×" -> toss(i)
+    if adding == ""
+      input what "What is on this day?" -> enter
+    else
+      row
+        hot adding
+        dim "When?"
+      row
+        for q in [0, 15, 30, 45]
+          button "•:{q}" if (q == quarter) and (q > 0) else ":00" if q == 0 else ":{q}" -> minutes(q)
+      row
+        for h in [7, 8, 9, 10, 11, 12]
+          button "{h}" -> at(h)
+      row
+        for h in [13, 14, 15, 16, 17, 18]
+          button "{h}" -> at(h)
+      row
+        for h in [19, 20, 21]
+          button "{h}" -> at(h)
+        button "all day" -> at(-1)
+    button "back" -> back
+
+rings [(what: items[k % 10000].what if items[k % 10000].time == none else "{items[k % 10000].what}, {floor(items[k % 10000].time / 60)}:{"0" if items[k % 10000].time % 60 < 10 else ""}{items[k % 10000].time % 60}", day: items[k % 10000].day - (1 if (items[k % 10000].time != none) and (items[k % 10000].time < early) else 0), time: morning if items[k % 10000].time == none else (items[k % 10000].time + 1440 - early) % 1440, every: items[k % 10000].every) for k in soon]
 
 on turn(by)
   shift += by
 
 on home
   shift = 0
+
+on pick(day)
+  picked = day
+  adding = ""
+  quarter = 0
+
+on back
+  picked = 0
+  adding = ""
+
+on enter
+  if trim(typed) != ""
+    adding = trim(typed)
+
+on minutes(q)
+  quarter = q
+
+on at(h)
+  if h < 0
+    add (what: adding, day: picked) to items
+  else
+    add (what: adding, day: picked, time: h * 60 + quarter) to items
+  adding = ""
+  quarter = 0
+  since = now_day - 1
+
+on toss(i)
+  drop i from items
+
+# Heme itself puts here what was said, such as "dentist on Friday at 10", and shows its month.
+on appointment(a)
+  add a to items
+  picked = 0
+  since = now_day - 1
+  shift = (date(a.day).year - today.year) * 12 + date(a.day).month - today.month
+
+on moved(i, a)
+  drop i from items
+  add a to items
+  picked = 0
+  shift = (date(a.day).year - today.year) * 12 + date(a.day).month - today.month
