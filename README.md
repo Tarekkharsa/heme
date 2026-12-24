@@ -25,21 +25,21 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **No apps.** There are *widgets*, small programs in Heme's own language that you ask for in words, and *plugins*, which teach
   the system new words and data. A widget says what it may touch, and you see that before you keep it.
 - **Your devices are a circle.** One link or QR code joins a device. What you make is on all of them. Everything between them
-  is sealed, so the hub that passes it on can't read it. No account.
+  is sealed, so the hub that passes it on can't read it; it sees only when and how much. No account. Nobody independent has checked this yet.
 - **One thing for somebody else.** "Share my shopping list with Anna" gives a link to that list and nothing else. Anna keeps her own
   circle, both change the list, and either can stop.
 - **One device lends to another.** A browser without a model uses your computer's. A phone without the net borrows it.
 - **It uses what your phone already has.** "Call Anna", "text Anna saying on my way", "take a photo", "directions to the station": the phone's
   own app opens with everything filled in, and you press call or send. Heme never does that by itself.
 - **Say it in your language.** The screen itself is in English, Arabic, German, French or Spanish: say which. An AI understands the sentences that Heme's own rules don't, and answers questions. A small one can run on
-  your own computer, for all your devices, so nothing you say leaves them. Claude is there if you choose it. Without any AI Heme still works.
+  your own computer, for all your devices, so what you say goes to nobody else. Claude is there if you choose it. Without any AI Heme still works.
 - **Your voice, their hands.** Hold a button on the phone and say "open Firefox on my computer". You allow each device once, at the
   computer, by comparing six digits. A risky action shows a card with exactly what will be done, and only a touch says yes. A voice never does.
 - **One card brings everything back.** "Make me a card" keeps a locked copy of your things where your devices meet, and shows a picture
   and eight groups of letters. If your only device is lost, scan or type the card on a new one. No account, and the hub can't read the copy.
 - **Agents propose, people decide.** Text from outside is marked, and an agent that read some can't act on it alone.
 - **All of them work as one.** Work goes to the device that does it best now: by battery, heat, how busy it is and how fast it answered before.
-  A device where nothing happens really sleeps.
+  A device where nothing happens may sleep.
 - **You can see what happened.** `trace` shows what came of a wish, `why` where it failed, and each device keeps its part. Never what was said in it.
 - **See tomorrow.** "Show me tomorrow" runs your widgets ahead: what will ring, what comes too close together, and how your screen looks then.
 - **A page to write on.** "Write an essay" or "a letter to the bank" opens a calm page with a title that keeps itself; "where is my essay" and the words inside find it again.
@@ -52,7 +52,7 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **What the old phone was for.** Prayer times worked out from the sun on the device ("when is maghrib"), a price list and a till
   ("croissants are 1.60 now"), flashcards with a quiz by voice, a timetable, "5 miles in km", and the recovery card on one page to fold.
   No AI and no net needed, in all five languages.
-- **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.
+- **Changes can be taken back.** Every change is an entry in a ledger. Rewind to an earlier moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 
 [Why Heme exists](docs/WHY.md) has the longer story, and [the words, checked](docs/WORDS.md) says what is still missing.
@@ -75,7 +75,7 @@ Every other way:
 | --- | --- |
 | Browser, phone | open `out/heme.html`, or start `out/heme-hub --lan --page out/heme.html` and open the address it shows |
 | Linux terminal alone | `out/heme-linux-x64 --ledger my.ledger` (also `arm64`, `riscv64`; static). `--updates URL` allows signed updates, which go back by themselves ([updates](docs/DESIGN.md#updates)) |
-| Windows 10 and 11 | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
+| Windows 10 and 11 (tried on 11 and Server 2025) | `tools/build-windows.sh`, then `out/heme-windows-x64.exe` or `-arm64.exe`: one file, no installer ([more](docs/WINDOWS.md)) |
 | Android 5 and later, watches and televisions too | `tools/build-android.sh`, then `out/heme.apk` ([more](docs/ANDROID.md)) |
 | iPhone, iPad, Apple Watch, Mac | needs a Mac with Xcode 26 and an Apple ID, a free one is enough ([how](docs/APPLE.md)) |
 | with a model | `./heme --model claude` if you have Claude Code, or `--model 'COMMAND'`: any program that reads the prompt on stdin and answers on stdout, such as `ollama run NAME` |
@@ -150,3 +150,7 @@ The last one puts eleven devices of every kind this computer can hold into one c
 
 The look follows the [Blood website](https://blood-lang.org). The letters are [OpenMono](https://github.com/anomalyco/openmono) and
 [Anton](https://github.com/googlefonts/AntonFont), both under the SIL Open Font License; the texts are in `licenses/`.
+Everything else that came from somewhere is in [THIRD-PARTY.md](THIRD-PARTY.md). Heme is made by one person. Neither Blood's
+authors nor any other company named here make it, check it or stand behind it.
+
+Heme is under the [MIT License](LICENSE). A safety problem goes to [SECURITY.md](SECURITY.md), not to an open issue.
