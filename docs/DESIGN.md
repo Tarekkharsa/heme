@@ -222,6 +222,8 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_rings(h, out)` | what rings and what will, see "Rings". Ask when tick says RINGS (8192) |
 | `heme_rang(h, line)` | `done KEY AT`, `later KEY AT`, `rang KEY AT`, `why` or `no`, see "Rings" |
 | `heme_open(h, out)` | an address for another app, see "The apps that are there already". Ask when tick says OPEN (16384) |
+| `heme_machine_out(h, out)` | the next order for a computer that runs only Heme, see "The computer itself". Ask when tick says MACHINE (32768), until 0 |
+| `heme_machine_in(h, text)` | what such a body found out about the computer: the networks near it, whether the net answers |
 | `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
 | `heme_seal(key, how, salt, fresh, plain, out)` | a sealed ledger, see "Sealed at rest". These five need no kernel started |
 | `heme_unseal(key, file, out)` | the ledger inside, as length + 1; 0 when the key doesn't fit or the file was changed |
@@ -236,7 +238,7 @@ start the microphone. The kernel takes the bit with any character, and every oth
 
 `heme_paint(h, px, stride, scale, mode)`: `scale` 1 to 6 are cells of 10x20 pixels times that; from 10 to 64 it is the width of a cell, which is twice as high.
 
-Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 4096, RINGS 8192, OPEN 16384. The others are with what they belong to.
+Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 4096, RINGS 8192, OPEN 16384, MACHINE 32768. The others are with what they belong to.
 
 A body whose model failed replies `FAIL ` and one line that says why, best the model program's own. The person sees it, also on a
 device that only borrowed the model.
@@ -305,6 +307,10 @@ password instead. A TPM there is still to do.
 for a password, 16 fresh random bytes, then ChaCha20-Poly1305 of the ledger. The key for it is HKDF-SHA256 extract
 of the key and these first 42 bytes, so every save has a key of its own and the nonce can be 0; the 42 bytes are the
 associated data. A password becomes a key with Argon2id (19 MiB, 2 passes). `body/rt/keep.h` does it for C bodies.
+
+The Linux image remembers Wi-Fi networks in `wifi.kept` beside the ledger: a file of root's alone (0600) on a system where
+nothing else runs, and sealed with the same password where the ledger is. A password of a network is never in the ledger,
+which goes round the circle, and never in a log.
 
 A ledger from before is read as it is and sealed at the next save. A ledger that can't be opened is never written
 over: Heme says, in one sentence, that its key is gone and that starting over here and joining the circle from
@@ -446,6 +452,45 @@ body opens it.
 - **Emergencies.** On a telephone the answer is two buttons, 112 and 911, the one for this part of the world first.
 - **For the body.** Open these kinds and no others, only while Heme is in sight, and say so when there is no app for it.
   A browser opens other apps only shortly after a press, so what was spoken there waits for one more.
+
+## The computer itself
+
+On the Linux image Heme is all the computer runs (power bit 65536), so nothing under it has a network chooser, a
+browser or keys for the light. `core/machine.blood` hears the sentences about the computer in the five languages
+("connect to wifi", "forget this network", "turn off", "louder", "sleep") before the answers that send a person to
+their system, and no answer names a place that isn't there.
+
+**Wi-Fi.** "wifi" opens a panel (`core/machine_wifi.blood`): the networks with their strength, one to choose, its
+password, "forget". It needs nothing set up, and a computer with a radio, no net and no network it remembers says so
+on its first screen with a button. The kernel orders and the body reports, in lines:
+
+| Kernel to body (`heme_machine_out`) | |
+| --- | --- |
+| `wifi look` | look for networks again |
+| `wifi join HEX`, a new line, the password | join it; without a password: the one remembered, or an open one |
+| `wifi forget HEX` | leave it and don't use it again |
+| `board` | a password is asked where somebody pointed: show the keyboard on the screen, if that was a finger |
+
+| Body to kernel (`heme_machine_in`) | |
+| --- | --- |
+| `net 0\|1`, `cable 0\|1` | whether the net answers, whether a network cable is in. The kernel changes power bit 2 by it, with no restart |
+| `wifi none` | there is no radio |
+| `wifi list`, then `n HEX STRENGTH LOCK KNOWN NOW` each | the networks in the order to show them: strength 0 to 100; lock 0 open, 1 a password, 2 more than Heme can give; remembered; in use |
+| `wifi joining\|joined\|wrong\|failed HEX`, `wifi idle` | how it goes |
+
+- **Names are anybody's.** A name travels in hex, is at most 32 bytes, and is shown without control characters or
+  characters that turn the writing. At most 24 networks are listed.
+- **The password** is typed in the panel, hidden unless asked for, and leaves the kernel in one order. It is in no file
+  of the ledger, no remembered line and no log. The body gives it to wpa_supplicant and keeps it in `wifi.kept`, see
+  "Sealed at rest". A password that didn't work is not kept.
+- **Only for who is there.** A voice or another device may open the panel. Joining, forgetting and typing the password
+  are for the keys and the screen of the computer itself, and so is "turn off".
+- **The body** (`body/linux/wifi.c`) talks to wpa_supplicant's control socket; PID 1 keeps wpa_supplicant running on
+  every radio. The settings file `wifi` still works; a network from it that was forgotten is listed in
+  `wifi.forgotten` and left out from then on. A cable needs nothing.
+- **Tests.** `heme.stage=PROGRAM` on the kernel's command line starts a program from the first image once the extra
+  drivers are there, and `heme.leave=CARD` keeps Heme off one card: `tools/linux_vm_test.py wifi` sets up a pretended
+  radio (`mac80211_hwsim`) and a network at home with them.
 
 ## Who does what
 

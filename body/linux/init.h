@@ -122,6 +122,16 @@ bool ui_leaving(void); /* switched off while it was asked: that was no answer */
 void ui_words(const char* text); /* a few lines on the screen, before the kernel runs */
 bool ui_online(void);
 
+/* wifi.c: the network of a computer that is only Heme, see core/machine.blood */
+void wifi_fresh(void);                           /* the kernel has started: it is told everything again */
+int wifi_poll(struct pollfd* p);
+void wifi_run(uint64_t now, bool online);
+void wifi_order(char* text, uint64_t now);       /* an order of the kernel; a password may be in it */
+void on_machine(const char* text);               /* what the kernel is told */
+/* ui.c: small files of Heme's own beside the ledger, read by nobody else and sealed as the ledger is */
+size_t kept_read(const char* name, char* out, size_t cap); /* its length, with a 0 after it; 0 when there is none */
+bool kept_write(const char* name, const char* text);
+
 /* update.c: signed updates of the installed image, see docs/DESIGN.md "Updates" */
 extern const char* update_note;  /* to tell the person once the kernel runs */
 void update_before(kernel_t* k); /* may not return: the new version starts */

@@ -131,6 +131,8 @@ u32 EXPORT(heme_rings)(u64 h, u8* to, u32 cap) { return 0; }
 u32 EXPORT(heme_parts)(u64 h, u8* to, u32 cap) { return 0; }
 u32 EXPORT(heme_open)(u64 h, u8* to, u32 cap) { return 0; }
 void EXPORT(heme_rang)(u64 h, const u8* s, u32 n) {}
+u32 EXPORT(heme_machine_out)(u64 h, u8* to, u32 cap) { return 0; }
+void EXPORT(heme_machine_in)(u64 h, const u8* s, u32 n) {}
 u32 EXPORT(heme_dial)(u64 h, u8* to, u32 cap) { return 0; }
 void EXPORT(heme_linked)(u64 h, u32 up) {}
 u32 EXPORT(heme_link_out)(u64 h, u8* to, u32 cap) { return 0; }

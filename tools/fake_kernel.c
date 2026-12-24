@@ -179,6 +179,8 @@ u32 EXPORT(heme_parts)(u64 h, u8* to, u32 cap) {
 }
 u32 EXPORT(heme_open)(u64 h, u8* to, u32 cap) { u32 n = address_len; address_len = 0; return give(to, cap, address, n); }
 void EXPORT(heme_rang)(u64 h, const u8* s, u32 n) { str("rang"); text(s, n); end(); }
+u32 EXPORT(heme_machine_out)(u64 h, u8* to, u32 cap) { return 0; }
+void EXPORT(heme_machine_in)(u64 h, const u8* s, u32 n) {}
 void EXPORT(heme_guest)(u64 h, u32 id, u32 state, u32 w, u32 hh, const u8* s, u32 n) { str("guest "); num(id); ch(' '); num(state); text(s, n); end(); }
 void EXPORT(heme_guest_programs)(u64 h, const u8* s, u32 n) { str("programs"); text(s, n); end(); }
 u32 EXPORT(heme_guest_out)(u64 h, u8* to, u32 cap) { return 0; }

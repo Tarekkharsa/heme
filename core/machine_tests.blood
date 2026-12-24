@@ -26,12 +26,12 @@ test "machine: no answer sends a person to a system that isn't there" {
     let nowhere = ["corner", "browser", "swipe", "keys with", "window and L", "side of", "own app", "take a picture", "maker can"]
     for line in ["connect to wifi", "the internet doesn't work", "open wikipedia.org", "sleep", "louder", "brighter", "make it darker", "lock the screen", "print this", "my photos", "turn on bluetooth", "mute"] {
         let d = machine_desk(MACHINE | SETTLE_SCALES)
-        let said = machine_said(mut d, line)
+        let said = "${machine_said(mut d, line)}${d.mt_panel()}"
         assert said != "" && !said.contains("can't make that")
         for word in nowhere { assert !said.contains(word) }
         // Another body still says where its system has it.
         let other = machine_desk(SETTLE_SCALES)
-        assert machine_said(mut other, line) != said
+        assert machine_said(mut other, line) != said && other.over == .None
     }
     let d = machine_desk(MACHINE)
     assert machine_said(mut d, "open wikipedia.org").contains("wikipedia.org")
@@ -39,16 +39,16 @@ test "machine: no answer sends a person to a system that isn't there" {
 
 test "machine: the same in five languages, each answered in the language of the person" {
     for (tongue, lines, part) in [
-        ("de", ["mit wlan verbinden", "Das Internet geht nicht", "lauter", "heller", "schlafen", "Bildschirm sperren"], ["WLAN", "WLAN", "Ton", "Licht", "schlafen", "sperren"])
-        ("fr", ["connecter au wifi", "Internet ne marche pas", "plus fort", "plus clair", "en veille", "verrouiller"], ["Wi-Fi", "Wi-Fi", "son", "lumière", "veille", "verrouiller"])
-        ("es", ["conectar al wifi", "No hay internet", "más alto", "más brillo", "suspender", "bloquear"], ["wifi", "wifi", "sonido", "luz", "reposo", "bloquear"])
-        ("ar", ["اتصل بالواي فاي", "الإنترنت لا يعمل", "ارفع الصوت", "زد السطوع", "وضع السكون", "اقفل الشاشة"], ["واي فاي", "واي فاي", "صوت", "إضاءة", "السكون", "قفل"])
+        ("de", ["mit wlan verbinden", "Das Internet geht nicht", "lauter", "heller", "schlafen", "Bildschirm sperren"], ["Netzwerken", "Netzwerken", "Ton", "Licht", "schlafen", "sperren"])
+        ("fr", ["connecter au wifi", "Internet ne marche pas", "plus fort", "plus clair", "en veille", "verrouiller"], ["réseaux", "réseaux", "son", "lumière", "veille", "verrouiller"])
+        ("es", ["conectar al wifi", "No hay internet", "más alto", "más brillo", "suspender", "bloquear"], ["redes", "redes", "sonido", "luz", "reposo", "bloquear"])
+        ("ar", ["اتصل بالواي فاي", "الإنترنت لا يعمل", "ارفع الصوت", "زد السطوع", "وضع السكون", "اقفل الشاشة"], ["الشبكات", "الشبكات", "صوت", "إضاءة", "السكون", "قفل"])
     ] {
         for i in 0..lines.len() {
             let d = machine_desk(MACHINE)
             d.submit("in ${tongue_name(tongue)}")
             let _ = d.tick(d.now + 200)
-            let said = machine_said(mut d, lines[i])
+            let said = "${machine_said(mut d, lines[i])}${d.mt_panel()}"
             assert said.contains(part[i])
         }
     }
@@ -74,4 +74,224 @@ test "machine: turn off switches the computer off, in any language and on any sc
     other.resize(40, 30)
     let _ = machine_said(mut other, "ausschalten")
     assert other.tick(other.now + 10) & WANT_OFF == 0
+}
+
+priv fn Desk.mt_screen(mut d: Desk) -> str {
+    d.draw()
+    let out = ""
+    for y in 0..d.grid.h {
+        for x in 0..d.grid.w {
+            let c = d.grid.cells[y * d.grid.w + x].ch
+            if c >= 32 && c < 0xD800 { out.push(char_text(c)) }
+        }
+        out.push("\n")
+    }
+    out
+}
+
+/// What the panel says above its rows, as it was written: the screen has Arabic in the order it is read.
+priv fn Desk.mt_panel(d: Desk) -> str {
+    let out = ""
+    if d.over == .Machine { for l in d.machine_lines() { out.push(" ${l.text}") } }
+    out
+}
+
+priv fn mt_hex(s: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(s).view_of() { out.push("0123456789abcdef"[(b / 16).to_u64()..(b / 16).to_u64() + 1]); out.push("0123456789abcdef"[(b % 16).to_u64()..(b % 16).to_u64() + 1]) }
+    out
+}
+
+priv fn Desk.mt_type(mut d: Desk, s: str) { for c in s.chars() { d.key(c, 0) } }
+
+/// Every order that waits, as a body would fetch them.
+priv fn Desk.mt_orders(mut d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    while d.tick(d.now + 10) & WANT_MACHINE != 0 { out.push(d.machine_order()) }
+    out
+}
+
+/// Everything of the desk that is kept, goes round the circle or is read by somebody later.
+priv fn Desk.mt_kept(mut d: Desk) -> str {
+    let out = std.text.from_utf8_lossy(d.store.save().view_of())
+    for f in d.store.files { out.push("${f.path}\n${f.text}\n") }
+    for l in d.glass.past { out.push("$l\n") }
+    for l in d.glass.answer { out.push("${l.text}\n") }
+    out.push(d.toast)
+    out.push(d.glass.line)
+    out
+}
+
+/// What a body says after it looked: a network at home, an open one, one that asks for a name too, and
+/// one whose name is made to break the screen.
+priv fn mt_found(known: str, now: str) -> str {
+    "net 0\ncable 0\nwifi list\nn ${mt_hex("Home")} 82 1 $known $now\nn ${mt_hex("Café Luna")} 40 0 0 0\nn ${mt_hex("Office")} 55 2 0 0\nn 1b5b324a0a41e280ae42 20 1 0 0\nn zz 90 0 0 0\nn ${mt_hex("Home")} 10 1 0 0\n"
+}
+
+test "machine: wifi shows the networks the body found, each with its strength, and never trusts a name" {
+    let d = machine_desk(MACHINE)
+    let _ = machine_said(mut d, "connect to wifi")
+    assert d.over == .Machine && d.mt_screen().contains("Looking for networks")
+    let orders = d.mt_orders()
+    assert orders.len() == 1 && orders[0] == "wifi look"
+    d.machine_told(mt_found("0", "0"))
+    let s = d.mt_screen()
+    assert s.contains("●●●●  Home") && s.contains("needs a password") && s.contains("●●○○  Café Luna") && s.contains("open") && s.contains("Office") && s.contains("not possible yet")
+    // A name twice is one network, a name that isn't hex is none, and one with an escape and a turn of
+    // the writing is shown without them.
+    assert d.machine.nets.len() == 4 && d.machine.nets[3].name == "[2JAB" && !s.contains("zz")
+    // For somebody who doesn't see it: the name, how near it is and what it needs, as a button.
+    assert d.parts_text().contains("Home, strong, needs a password") && d.parts_text().contains("Café Luna, good, open")
+    // Lines that mean nothing, and far too many of them, change nothing and trap nothing.
+    d.machine_told("wifi\nn\nn a b\nwifi joined zz\nwifi list extra\n\n \nnet\n")
+    let many = "wifi list\n"
+    for i in 0u64..60 { many.push("n ${mt_hex("net $i")} $i 1 0 0\n") }
+    d.machine_told(many)
+    assert d.machine.nets.len() == 24
+    // While the list is open the body is asked to look again now and then; not once it is closed.
+    assert d.mt_orders().len() == 0
+    let _ = d.tick(d.now + 11_000)
+    let more = d.mt_orders()
+    assert more.len() == 1 && more[0] == "wifi look"
+    d.key(ESC, 0)
+    let _ = d.tick(d.now + 30_000)
+    assert d.over == .None && d.mt_orders().len() == 0
+    // No radio at all is said in words.
+    let e = machine_desk(MACHINE)
+    e.machine_told("net 0\ncable 1\nwifi none\n")
+    let _ = machine_said(mut e, "wifi")
+    assert e.mt_screen().contains("no Wi-Fi that Heme can use") && e.mt_screen().contains("The cable is in") && !e.mt_screen().contains("look again")
+}
+
+test "machine: the password is typed, hidden, handed to the body and kept nowhere else" {
+    let d = machine_desk(MACHINE)
+    let _ = machine_said(mut d, "wifi")
+    let _ = d.mt_orders()
+    d.machine_told(mt_found("0", "0"))
+    d.key(ENTER, 0)
+    assert d.machine.view == .Secret && d.mt_screen().contains("The password of Home") && d.mt_screen().contains("sticker")
+    // Too short is said at once, and nothing is asked of the body.
+    d.mt_type("abc")
+    d.key(ENTER, 0)
+    assert d.mt_screen().contains("at least 8") && d.mt_orders().len() == 0
+    d.mt_type("de Zebra9!")
+    let s = d.mt_screen()
+    assert !s.contains("Zebra9") && s.contains("•••••••••••••") && !d.parts_text().contains("Zebra9")
+    // It can be looked at when the person asks.
+    d.key(DOWN, 0)
+    d.key(ENTER, 0)
+    assert d.mt_screen().contains("abcde Zebra9!") && d.mt_screen().contains("hide it")
+    d.key(UP, 0)
+    d.key(ENTER, 0)
+    let orders = d.mt_orders()
+    assert orders.len() == 1 && orders[0] == "wifi join ${mt_hex("Home")}\nabcde Zebra9!"
+    assert d.machine.secret == "" && d.mt_screen().contains("Connecting to Home") && !d.mt_screen().contains("Zebra9")
+    assert !d.mt_kept().contains("Zebra9")
+    // It didn't fit: asked again at once, with why.
+    d.machine_told("wifi wrong ${mt_hex("Home")}\n")
+    assert d.machine.view == .Secret && d.mt_screen().contains("didn't fit Home") && d.machine.secret == ""
+    d.mt_type("abcde Zebra9?")
+    d.key(ENTER, 0)
+    let _ = d.mt_orders()
+    d.machine_told("wifi joined ${mt_hex("Home")}\n${mt_found("1", "1")}")
+    assert d.mt_screen().contains("Connected to Home, but the internet doesn't answer yet") && d.mt_screen().contains("forget Home")
+    // The net answers: the kernel knows without being started again.
+    d.machine_told("net 1\n")
+    assert d.powers & 2 != 0 && d.mt_screen().contains("Connected to Home.") && d.parts_text().contains("Home, strong, connected")
+    assert !d.mt_kept().contains("Zebra9")
+    d.key(ESC, 0)
+    assert d.over == .None
+    // A remembered one, and an open one, need no typing.
+    let k = machine_desk(MACHINE)
+    let _ = machine_said(mut k, "wifi")
+    let _ = k.mt_orders()
+    k.machine_told(mt_found("1", "0"))
+    k.key(ENTER, 0)
+    let again = k.mt_orders()
+    assert again.len() == 1 && again[0] == "wifi join ${mt_hex("Home")}\n"
+    // A body that never answers isn't waited for forever.
+    let _ = k.tick(k.now + 61_000)
+    assert k.mt_screen().contains("Home didn't answer")
+}
+
+test "machine: forget this network, by its button and by words, and only for who is there" {
+    let d = machine_desk(MACHINE)
+    d.machine_told("${mt_found("1", "1")}wifi joined ${mt_hex("Home")}\nnet 1\n")
+    assert machine_said(mut d, "forget this network").contains("I forgot Home")
+    let orders = d.mt_orders()
+    assert orders.len() == 1 && orders[0] == "wifi forget ${mt_hex("Home")}"
+    assert !d.machine.nets[0].known && !d.machine.nets[0].now
+    // In German, from the panel, by the finger.
+    let g = machine_desk(MACHINE)
+    g.submit("in German")
+    let _ = g.tick(g.now + 200)
+    g.machine_told("${mt_found("1", "1")}wifi joined ${mt_hex("Home")}\n")
+    let _ = machine_said(mut g, "wlan")
+    let _ = g.mt_orders()
+    let s = g.mt_screen()
+    assert s.contains("Home vergessen") && s.contains("verbunden")
+    let rows = s.split("\n")
+    let y: u64 = 0
+    for i in 0..rows.len() { if rows[i].contains("Home vergessen") { y = i } }
+    g.point(0, 30, y)
+    g.point(2, 30, y)
+    let asked = g.mt_orders()
+    assert asked.len() == 1 && asked[0] == "wifi forget ${mt_hex("Home")}" && g.mt_screen().contains("vergessen.")
+    // A finger on a network that needs a password: the keyboard on the screen is asked for.
+    let f = machine_desk(MACHINE)
+    let _ = machine_said(mut f, "wifi")
+    let _ = f.mt_orders()
+    f.machine_told(mt_found("0", "0"))
+    let lines = f.mt_screen().split("\n")
+    let at: u64 = 0
+    for i in 0..lines.len() { if lines[i].contains("Home") { at = i } }
+    f.point(0, 30, at)
+    f.point(2, 30, at)
+    let wants = f.mt_orders()
+    assert f.machine.view == .Secret && wants.len() == 1 && wants[0] == "board"
+    // Another device may open the panel and look. It joins nothing, forgets nothing and types no password.
+    let r = machine_desk(MACHINE)
+    r.machine_told("${mt_found("1", "1")}wifi joined ${mt_hex("Home")}\n")
+    r.remote = true
+    let _ = machine_said(mut r, "forget this network")
+    r.remote = false
+    assert r.mt_orders().len() == 0
+    r.remote_key('w', 0)
+    r.remote_key('i', 0)
+    r.remote_key('f', 0)
+    r.remote_key('i', 0)
+    r.remote_key(ENTER, 0)
+    assert r.over == .Machine
+    let _ = r.mt_orders()
+    r.machine_told(mt_found("0", "0"))
+    r.remote_key(DOWN, 0)
+    r.remote_key(ENTER, 0)
+    r.remote_key(UP, 0)
+    r.remote_key(ENTER, 0)
+    assert r.mt_orders().len() == 0 && r.machine.view == .List
+    r.key(ENTER, 0)
+    assert r.machine.view == .Secret
+    r.remote_key('x', 0)
+    assert r.machine.secret == ""
+}
+
+test "machine: a computer with a radio and no net says so on the first screen, in the person's language" {
+    let d = machine_desk(MACHINE)
+    d.submit("in Spanish")
+    let _ = d.tick(d.now + 200)
+    d.glass.answer = []
+    d.machine_told(mt_found("0", "0"))
+    let said = ""
+    for l in d.glass.answer { said.push(l.text) }
+    assert said.contains("aún no está en internet") && d.glass.next_up.all.len() == 1 && d.glass.next_up.all[0].say == "conectar al wifi"
+    d.next_do(d.glass.next_up.all[0].clone())
+    assert d.over == .Machine
+    // Not when a cable is in, when a network is remembered, or a second time.
+    d.over = .None
+    d.glass.answer = []
+    d.machine_told(mt_found("0", "0"))
+    assert d.glass.answer.len() == 0
+    let c = machine_desk(MACHINE)
+    c.machine_told(mt_found("1", "0"))
+    assert c.glass.answer.len() == 0 && c.over == .None
 }

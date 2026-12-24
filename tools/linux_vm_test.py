@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boots the Linux images in QEMU and uses them as a person would.
-linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, arm64 or pi
+linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, arm64 or pi
 arm64 and pi start themselves again in the build container, which has QEMU for ARM; the others use KVM.
 Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
 Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
@@ -303,6 +303,92 @@ def with_init(packed, init):
         out += (b"070701" + b"".join(b"%08X" % v for v in f) + n).ljust(110 + len(n) + 3 & ~3, b"\0") + body.ljust(len(body) + 3 & ~3, b"\0")
     return subprocess.run(["zstd", "-q", "-19", "-T0", "-c"], input=out, capture_output=True, check=True).stdout
 
+def with_files(packed, files):
+    """The same first image with more in it: {name: (mode, bytes)}, folders first."""
+    data = subprocess.run(["zstd", "-d", "-c"], input=packed, capture_output=True, check=True).stdout; out, lead = b"", ""
+    def entry(name, f, body):
+        n = name.encode() + b"\0"; f[11] = len(n); f[6] = len(body)
+        return (b"070701" + b"".join(b"%08X" % v for v in f) + n).ljust(110 + len(n) + 3 & ~3, b"\0") + body.ljust(len(body) + 3 & ~3, b"\0")
+    for name, f, body in newc(data):
+        if name.startswith("./"): lead = "./"
+        if name == "TRAILER!!!":
+            for i, (more, (mode, text)) in enumerate(files.items()): out += entry(lead + more, [900000 + i, mode, 0, 0, 2 if mode & 0o40000 else 1, 0, 0, 0, 0, 0, 0, 0, 0], text)
+        out += entry(name, f, body)
+    return subprocess.run(["zstd", "-q", "-19", "-T0", "-c"], input=out, capture_output=True, check=True).stdout
+
+HOME, HOME_WORD = "Home", "helphelp"  # a password the keyboard on the screen can be made to type: see `whole`
+STAGE = f"""#!/bin/busybox sh
+# A pretended radio with two cards: Heme gets wlan0, and on wlan1 wpa_supplicant plays the box at home.
+/sbin/modprobe mac80211_hwsim
+i=0; while [ ! -e /sys/class/net/wlan1 ] && [ $i -lt 100 ]; do /bin/busybox sleep 0.1; i=$((i+1)); done
+echo "STAGE radios: $(/bin/busybox ls /sys/class/net | /bin/busybox tr '\\n' ' ')"
+exec /usr/sbin/wpa_supplicant -i wlan1 -D nl80211 -c /stage/home.conf
+"""
+STAGE_HOME = f'network={{\n ssid="{HOME}"\n mode=2\n frequency=2437\n key_mgmt=WPA-PSK\n proto=RSN\n pairwise=CCMP\n group=CCMP\n psk="{HOME_WORD}"\n}}\n'
+
+def wifi(name, out):
+    """Choosing a network on a machine that is only Heme. The radio is pretended (mac80211_hwsim), and so is
+    the network at home; the cable of the virtual machine is pulled out, so that Wi-Fi is all there is.
+    No address is handed out there (the image has nothing that could), so "joined" is the radio's word."""
+    def machine(lock=False):
+        m = Machine("bios", out, "console=ttyS0 heme.stage=/stage/run heme.leave=wlan1")
+        files = {"stage": (0o40755, b""), "stage/run": (0o100755, STAGE.encode()), "stage/home.conf": (0o100600, STAGE_HOME.encode())}
+        open(f"{m.tmp}/f", "wb").write(with_files(m.fat("mtype", "::/heme/initramfs"), files)); m.fat("mcopy", "-o", f"{m.tmp}/f", "::/heme/initramfs")
+        if lock: m.setting("lock", "password\n")
+        return m
+    def start(m): m.start(); m.ask("set_link", name="n", up=False)
+    def kept(m):
+        table = open(m.disk, "rb").read(512)[446:510]; first, count = struct.unpack("<II", table[24:32]); part = f"{m.tmp}/part"
+        with open(m.disk, "rb") as d, open(part, "wb") as o: d.seek(first * 512); o.write(d.read(count * 512))
+        return subprocess.run(["debugfs", "-R", "stat /wifi.kept", part], capture_output=True, text=True).stdout
+    home, word = HOME.encode().hex(), HOME_WORD.encode().hex()
+    m = machine()
+    try:
+        start(m); check("starts to a picture", m.wait("picture up", 60))
+        check("the pretended radio is found, with no network remembered", m.wait("HEME wifi: a radio is here", 60) and "HEME wifi: on a network" not in m.text())
+        time.sleep(8); a = m.settle("wifi-1-first-screen")
+        m.press("ret"); m.type("wifi\n"); check("wifi looks and finds the network at home", m.wait("HEME wifi: 1 near", 30))
+        b = m.settle("wifi-2-list"); check("and opens the list", changed(a, b) > 0.05, f"{changed(a, b):.1%}")
+        m.press("ret"); c = m.settle("wifi-3-password"); check("choosing one asks for its password", changed(b, c) > 0.01, f"{changed(b, c):.1%}")
+        m.type("helpless\n"); check("a wrong password is tried", m.wait("HEME wifi: joining a network", 10))
+        check("and said not to fit", m.wait("HEME wifi: the password didn't fit", 40)); m.settle("wifi-4-wrong")
+        m.type(HOME_WORD + "\n"); check("the right one joins", m.wait("HEME wifi: joining a network", 10) and m.wait("HEME wifi: joined", 40)); time.sleep(1); m.settle("wifi-5-joined")
+        m.press("esc"); m.press("ret"); m.type("off\n"); m.ended()
+        text, clean = m.files("wifi.kept"); ledger = m.files()[0]
+        check("the network is remembered beside the ledger", text.decode(errors="replace").strip() == f"{home} {word}" and clean, text[:80])
+        check("in a file only Heme reads", "Mode:  0600" in kept(m) and "User:     0" in kept(m), kept(m)[:120])
+        secret = lambda blob: any(w in blob for w in (HOME_WORD.encode(), word.encode(), b"helpless"))
+        check("the password is not in the ledger", ledger and not secret(ledger), f"{len(ledger)} bytes")
+        check("nor in what the machine wrote to its log", not secret(m.text().encode()) and HOME not in m.text().replace("STAGE", ""))
+
+        start(m); check("after a restart it joins by itself", m.wait("HEME wifi: on a network", 90)); m.wait("picture up", 60); time.sleep(3)
+        m.press("ret"); m.type("wifi\n"); m.settle("wifi-6-remembered"); m.press("esc")
+        m.press("ret"); m.type("forget this network\n"); check("forget this network leaves it", m.wait("HEME wifi: forgotten", 10) and m.wait("HEME wifi: on none", 20)); m.settle("wifi-7-forgotten")
+        # By a finger alone: the list, the network, the keyboard on the screen, the password on it.
+        m.press("ret"); m.type("wifi\n"); d = m.settle("wifi-8-list-again"); m.tap(0.5, 0.14); e = m.settle("wifi-9-board")
+        check("a finger on a network brings the keyboard on the screen", changed(d, e, 0.75, 1) > 0.3, f"{changed(d, e, 0.75, 1):.1%} of the lower quarter")
+        top, row = 0.7, 0.05; keys = {"h": (0.55, 2), "e": (0.25, 1), "l": (0.85, 2), "p": (0.95, 1), "enter": (0.9, 4)}
+        for k in [*HOME_WORD, "enter"]: m.tap(keys[k][0], top + row * (keys[k][1] + 0.5))
+        check("and the password typed on it joins", m.wait("HEME wifi: joined", 40)); time.sleep(1); m.settle("wifi-10-joined-by-finger")
+        m.ask("system_powerdown"); m.ended()
+        check("and it is remembered again", m.files("wifi.kept")[0].decode(errors="replace").strip() == f"{home} {word}")
+        shutil.copy(m.log, m.log.replace(".log", "-open.log"))
+    finally: m.stop()
+    # With a password on the ledger, what is remembered is sealed with it.
+    m = machine(lock=True)
+    try:
+        start(m); m.wait("HEME asks: Choose a password", 60); m.type("pear tree\n"); m.wait("HEME asks: Type the same password", 10); m.type("pear tree\n")
+        check("locked: Heme starts and finds the radio", m.wait("picture up", 60) and m.wait("HEME wifi: a radio is here", 60)); time.sleep(8)
+        m.press("ret"); m.type("wifi\n"); m.wait("HEME wifi: 1 near", 30); m.settle("wifi-11-locked-list"); m.press("ret"); m.type(HOME_WORD + "\n")
+        check("locked: it joins", m.wait("HEME wifi: joined", 40)); time.sleep(1); m.press("esc"); m.press("ret"); m.type("off\n"); m.ended()
+        text = m.files("wifi.kept")[0]
+        check("locked: what is remembered is sealed with the password", text[:8] == b"HEMESEAL" and text[9] == 2 and home.encode() not in text and word.encode() not in text, text[:12])
+        start(m); m.wait("HEME asks: This Heme is locked", 60); time.sleep(3)
+        check("locked: nothing is joined before the password", "HEME wifi: on a network" not in m.text()); m.type("pear tree\n")
+        check("locked: and with it, it joins by itself", m.wait("HEME wifi: on a network", 90))
+        m.wait("picture up", 60); time.sleep(2); m.ask("system_powerdown"); m.ended()
+    finally: m.stop()
+
 class Releases:
     """Where updates come from, on this computer: keys made here, files signed here, every request kept."""
     def __init__(s, base_initramfs):
@@ -421,5 +507,5 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
         sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
-    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update}.get(name, whole)(name, out)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi}.get(name, whole)(name, out)
     print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

@@ -1,0 +1,256 @@
+/// The panel for the network of a computer that runs only Heme: the networks near it with their strength,
+/// one to choose, its password to type, and "forget". Keys, a mouse and a finger all work, and every row is
+/// marked for somebody who doesn't see it. The password is typed here and handed to the body as one order;
+/// it is in no file of the ledger, no log and no line that is remembered.
+namespace heme
+
+/// One row that can be chosen: a network (`net:` and its name in hex) or a deed.
+struct MachineRow { what: str, label: str, hint: str, read: str }
+
+/// Where everything in the panel stands, for drawing it and for the finger alike.
+struct MachinePlan { r: Rect, says: Vec<Line>, field: Rect, rows: Vec<(u64, Rect)>, more: u64 }
+
+fn machine_dots(strength: u64) -> str {
+    let lit = if strength >= 75 { 4u64 } else if strength >= 50 { 3 } else if strength >= 25 { 2 } else { 1 }
+    let out = ""
+    for i in 0u64..4 { out.push(if i < lit { "●" } else { "○" }) }
+    out
+}
+
+/// What can be chosen now, in the order it stands.
+fn Desk.machine_list(d: Desk) -> Vec<MachineRow> {
+    let out: Vec<MachineRow> = []
+    if d.machine.view == .Secret {
+        out.push(MachineRow { what: "show", label: d.label(if d.machine.shown { "hide it" } else { "show the letters" }), hint: "", read: "" })
+        out.push(MachineRow { what: "join", label: d.label("connect"), hint: "", read: "" })
+        out.push(MachineRow { what: "back", label: d.label("go back"), hint: "", read: "" })
+        return out
+    }
+    for n in d.machine.nets {
+        let hint = d.label(if n.now { "connected" } else if n.lock == 2 { "not possible yet" } else if n.known { "remembered" } else if n.lock == 0 { "open" } else { "needs a password" })
+        let near = d.label(if n.strength >= 66 { "strong" } else if n.strength >= 33 { "good" } else { "weak" })
+        out.push(MachineRow { what: "net:${n.raw}", label: "${machine_dots(n.strength)}  ${n.name}", hint: hint.clone(), read: "${n.name}, $near, $hint" })
+    }
+    if d.machine.radio != 1 { out.push(MachineRow { what: "look", label: d.label("look again"), hint: "", read: "" }) }
+    let on = d.machine_on()
+    if on != "" { out.push(MachineRow { what: "forget", label: d.word_with("machine.wifi.forget", "name", machine_name(on)), hint: "", read: "" }) }
+    out.push(MachineRow { what: "close", label: d.label("close"), hint: "", read: "" })
+    out
+}
+
+/// How many rows can be chosen: in the list, and with the field for the password before them.
+pub fn Desk.machine_rows(d: Desk) -> u64 { d.machine_list().len() + (if d.machine.view == .Secret { 1 } else { 0 }) }
+
+/// What the panel says above its rows.
+fn Desk.machine_lines(d: Desk) -> Vec<Line> {
+    let m = d.machine
+    let out: Vec<Line> = []
+    if m.view == .Secret {
+        out.push(Line { text: d.word_with("machine.wifi.ask", "name", machine_name(m.target)), tone: 0 })
+        out.push(Line { text: if m.note != "" { m.note.clone() } else { d.word("machine.wifi.ask.why") }, tone: if m.note != "" { 6 } else { 1 } })
+        return out
+    }
+    let name = machine_name(m.with)
+    let now = if m.radio == 1 { d.word("machine.wifi.none") }
+        else if m.state == "joined" { d.word_with(if d.powers & 2 != 0 { "machine.wifi.joined" } else { "machine.wifi.joined.dry" }, "name", name) }
+        else if m.state == "joining" || m.state == "wrong" || m.state == "failed" { d.word_with("machine.wifi.${m.state}", "name", name) }
+        else if m.looking && m.nets.len() == 0 { d.word("machine.wifi.looking") }
+        else if m.nets.len() == 0 { d.word("machine.wifi.empty") }
+        else { d.word("machine.wifi.choose") }
+    out.push(Line { text: now, tone: if m.state == "wrong" || m.state == "failed" { 6 } else { 0 } })
+    if m.cable { out.push(Line { text: d.word("machine.wifi.cable"), tone: 3 }) }
+    if m.note != "" { out.push(Line { text: m.note.clone(), tone: 5 }) }
+    out
+}
+
+fn Desk.machine_frame(d: Desk) -> Rect {
+    if d.narrow() || d.grid.w < 50 || d.grid.h < 16 { return Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
+    let w = smaller(d.grid.w - 8, 68)
+    let h = smaller(d.grid.h - 4, 30)
+    Rect { x: (d.grid.w - w) / 2, y: 2, w, h }
+}
+
+fn Desk.machine_plan(d: Desk) -> MachinePlan {
+    let r = d.machine_frame()
+    let a = inner(r)
+    let says = wrapped(d.machine_lines(), a.w)
+    let y = a.y + says.len() + 1
+    let none = Rect { x: 0, y: 0, w: 0, h: 0 }
+    let field = none
+    let first: u64 = 0
+    if d.machine.view == .Secret {
+        field = Rect { x: a.x, y, w: a.w, h: 1 }
+        y += 2
+        first = 1
+    }
+    let all = d.machine_list().len()
+    // Rows are two high while they all fit, so that a finger meets the one it means. Not by whether a
+    // finger was seen: the first touch would move every row under it.
+    let each: u64 = if all * 2 <= less(a.y + a.h, y) { 2 } else { 1 }
+    let fit = larger(less(a.y + a.h, y) / each, 1)
+    // The chosen one stays in sight.
+    let at = less(d.machine.pick, first)
+    let top = if at >= fit { at + 1 - fit } else { 0 }
+    let rows: Vec<(u64, Rect)> = []
+    for k in 0..fit {
+        if top + k >= all { break }
+        rows.push((top + k, Rect { x: a.x, y: y + k * each, w: a.w, h: each }))
+    }
+    MachinePlan { r, says: move says, field, rows: move rows, more: less(all, top + fit) }
+}
+
+pub fn Desk.draw_machine(mut d: Desk, t: Theme) {
+    let p = d.machine_plan()
+    let whole = p.r.w == d.grid.w
+    if whole { d.grid.fill(p.r, 32, t.fg, t.panel) }
+    else { d.grid.frame(p.r, d.word("machine.wifi.title"), t.hot, t.hot, t.panel) }
+    let _ = d.grid.text(p.r.x + less(p.r.w, 4), p.r.y, " × ", t.hot, t.panel, 3)
+    d.grid.mark(Rect { x: p.r.x + less(p.r.w, 4), y: p.r.y, w: 3, h: 1 }, PART_BUTTON, d.label("close"), false)
+    let a = inner(p.r)
+    if a.w < 8 || a.h < 4 { return }
+    for i in 0..p.says.len() { if a.y + i < a.y + a.h { let _ = d.grid.text(a.x, a.y + i, p.says[i].text, tone(t, p.says[i].tone), t.panel, a.w) } }
+    let keys = !d.by_finger()
+    if d.machine.view == .Secret {
+        let on = d.machine.pick == 0
+        let f = p.field
+        // The letters stay hidden unless the person asks to see them: somebody may stand behind them.
+        let seen = if d.machine.shown { d.machine.secret.clone() } else { machine_hidden(d.machine.secret) }
+        let back = if d.machine.shown { d.machine.secret_back } else { machine_hidden(d.machine.secret[cursor_at(d.machine.secret, d.machine.secret_back)..d.machine.secret.len()]).len() }
+        d.grid.fill(f, 32, t.fg, t.bg)
+        d.grid.prompt(f.x + 1, f.y, less(f.w, 2), "› ", seen, back, t.fg, t.hot, t.bg, on)
+        d.grid.mark(f, PART_FIELD, if d.machine.shown { d.machine.secret.clone() } else { d.word_with("machine.wifi.ask", "name", machine_name(d.machine.target)) }, on)
+    }
+    let list = d.machine_list()
+    let first: u64 = if d.machine.view == .Secret { 1 } else { 0 }
+    for (k, b) in p.rows {
+        let row = list[k]
+        let on = keys && d.machine.pick == k + first
+        let y = b.y + (b.h - 1) / 2
+        let deed = !row.what.starts_with("net:")
+        let bg = if on { t.hot } else { t.panel }
+        if on { d.grid.fill(Rect { y, h: 1, ..b }, 32, t.panel, bg) }
+        else if deed && !d.narrow() { d.grid.add_art(art(.Key, Rect { x: b.x, y, w: columns(row.label) + 2, h: 1 }, t.line, t.panel)) }
+        let own = columns(row.hint)
+        let _ = d.grid.text(b.x + 1, y, clip_words(row.label, less(b.w, own + 4)), if on { t.panel } else if deed { t.cool } else { t.fg }, bg, less(b.w, own + 4))
+        if own > 0 { let _ = d.grid.text(b.x + less(b.w, own + 1), y, row.hint, if on { t.panel } else { t.dim }, bg, own) }
+        d.grid.mark(Rect { y, h: 1, ..b }, PART_BUTTON, if row.read != "" { row.read.clone() } else { row.label.clone() }, on)
+    }
+    if p.more > 0 { let _ = d.grid.text(a.x + 1, a.y + a.h, "↓ ${p.more}", t.cool, t.panel, 8) }
+}
+
+/// A dot for each letter.
+fn machine_hidden(s: str) -> str {
+    let out = ""
+    for _ in s.chars() { out.push("•") }
+    out
+}
+
+/// A key while the panel is open.
+pub fn Desk.machine_key(mut d: Desk, code: u32, mods: u32) {
+    let n = d.machine_rows()
+    let secret = d.machine.view == .Secret
+    if code == ESC {
+        if secret { d.machine_back() } else { d.over = .None }
+        return
+    }
+    if mods & (CTRL | ALT | SUPER) != 0 { return }
+    if code == UP { d.machine.pick = less(d.machine.pick, 1) }
+    else if code == DOWN || code == TAB { d.machine.pick = if d.machine.pick + 1 < n { d.machine.pick + 1 } else if code == TAB { 0 } else { d.machine.pick } }
+    else if code == PGUP { d.machine.pick = less(d.machine.pick, 8) }
+    else if code == PGDN { d.machine.pick = smaller(d.machine.pick + 8, less(n, 1)) }
+    else if code == ENTER { d.machine_choose(d.machine.pick) }
+    else if secret && !d.remote {
+        // Whatever is typed here is for the password, wherever the choice stood. Another device types none.
+        d.machine.pick = 0
+        d.machine.note = ""
+        let _ = line_key(mut d.machine.secret, mut d.machine.secret_back, code, 63)
+    }
+    d.stale = true
+}
+
+fn Desk.machine_back(mut d: Desk) {
+    d.machine.view = .List
+    d.machine.secret = ""
+    d.machine.secret_back = 0
+    d.machine.shown = false
+    d.machine.note = ""
+    d.machine.pick = 0
+}
+
+/// Does what row `k` stands for; with the field for the password it is row 0.
+fn Desk.machine_choose(mut d: Desk, k: u64) {
+    if d.only_here() { return }
+    let list = d.machine_list()
+    let first: u64 = if d.machine.view == .Secret { 1 } else { 0 }
+    let what = if k < first { "join" } else if k - first < list.len() { list[k - first].what.clone() } else { return }
+    d.stale = true
+    match what {
+        "close" => { d.over = .None }
+        "look" => {
+            d.machine.note = ""
+            d.machine_look()
+        }
+        "forget" => d.machine_forget(d.machine_on())
+        "back" => d.machine_back()
+        "show" => { d.machine.shown = !d.machine.shown }
+        "join" => {
+            // Shorter ones the radio refuses anyway, and saying so here saves a wait.
+            if d.machine.secret.len() < 8 { d.machine.note = d.word("machine.wifi.short") } else { d.machine_join(d.machine.target.clone(), d.machine.secret.clone()) }
+        }
+        _ => {
+            let raw = what[4..what.len()].clone()
+            let .Some(i) = d.machine_net(raw) else { return }
+            let n = d.machine.nets[i].clone()
+            d.machine.note = ""
+            if n.now { return }
+            if n.lock == 2 { d.machine.note = d.word_with("machine.wifi.eap", "name", n.name) }
+            else if n.known || n.lock == 0 { d.machine_join(raw, "") }
+            else {
+                d.machine.view = .Secret
+                d.machine.target = raw
+                d.machine.secret = ""
+                d.machine.secret_back = 0
+                d.machine.shown = false
+                d.machine.pick = 0
+            }
+        }
+    }
+}
+
+/// The pointer while the panel is open: a press counts where it is let go.
+pub fn Desk.machine_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    if kind == 0 { d.machine.pressed = true }
+    // The touch that opened the panel ends here too, and means nothing.
+    if !d.machine.pressed || kind != 2 { return }
+    d.machine.pressed = false
+    d.stale = true
+    let p = d.machine_plan()
+    if !inside(p.r, x, y) || y == p.r.y && x + 5 >= p.r.x + p.r.w {
+        d.over = .None
+        return
+    }
+    if d.machine.view == .Secret && inside(Rect { y: less(p.field.y, 1), h: 3, ..p.field }, x, y) {
+        d.machine.pick = 0
+        if d.machine.shown { d.machine.secret_back = prompt_tap(p.field.x + 1, less(p.field.w, 2), "› ", d.machine.secret, d.machine.secret_back, x) }
+        d.machine_board()
+        return
+    }
+    let first: u64 = if d.machine.view == .Secret { 1 } else { 0 }
+    let was = d.machine.view
+    for (k, b) in p.rows { if inside(b, x, y) {
+        d.machine.pick = k + first
+        d.machine_choose(k + first)
+        if was == .List && d.machine.view == .Secret { d.machine_board() }
+        return
+    } }
+}
+
+/// A password is asked where somebody pointed: a body brings up its keyboard on the screen if that was a finger.
+fn Desk.machine_board(mut d: Desk) { d.machine_do("board") }
+
+/// Whether a tap here is on the field for the password, so that a keyboard on the screen comes up.
+pub fn Desk.machine_takes(d: Desk, x: u64, y: u64) -> bool {
+    if d.machine.view != .Secret { return false }
+    let f = d.machine_plan().field
+    inside(Rect { y: less(f.y, 1), h: 3, ..f }, x, y)
+}

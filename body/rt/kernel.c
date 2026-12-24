@@ -283,6 +283,14 @@ bool kernel_rang(kernel_t* k, const char* s) {
   w2c_heme_blood_free(&inst, p, n < 16 ? 16 : n);
   return true;
 }
+bool kernel_machine_out(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_machine_out(&inst, k->h, k->buf, k->buf_cap); return true; }
+bool kernel_machine_in(kernel_t* k, const char* s) {
+  GUARD(k);
+  uint32_t n = (uint32_t)str_len(s), p = give(s, n);
+  w2c_heme_heme_machine_in(&inst, k->h, p, n);
+  w2c_heme_blood_free(&inst, p, n < 16 ? 16 : n);
+  return true;
+}
 #ifdef HEME_HAS_TEXT /* the same for heme_text */
 bool kernel_text(kernel_t* k, uint32_t* len) { GUARD(k); *len = w2c_heme_heme_text(&inst, k->h, k->buf, k->buf_cap); return true; }
 #endif
