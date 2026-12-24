@@ -74,6 +74,23 @@ export const writePrivate = (file, text) => {
   renameSync(next, file)
 }
 export const writeJson = (file, value) => writePrivate(file, JSON.stringify(value, null, 2) + "\n")
+const nap = new Int32Array(new SharedArrayBuffer(4))
+/** Runs `work`, which reads and writes `file`, while no other process of Heme does the same. It takes milliseconds, so a lock older than ten seconds is one that a process left behind when it ended. */
+export const locked = (file, work) => {
+  const lock = `${file}.lock`
+  for (let tries = 0; ; tries++) {
+    try {
+      closeSync(openSync(lock, "wx", 0o600))
+      break
+    } catch (error) {
+      if (error.code !== "EEXIST") throw new Fail(`${file} cannot be written.`, error.message)
+      if (tries >= 600) throw new Fail(`${file} is in use.`)
+      try { if (Math.abs(Date.now() - statSync(lock).mtimeMs) > 10_000) rmSync(lock, { force: true }) } catch {}
+      Atomics.wait(nap, 0, 0, 25)
+    }
+  }
+  try { return work() } finally { rmSync(lock, { force: true }) }
+}
 export const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value)
 export const isWords = (value) => Array.isArray(value) && value.length > 0 && value.every((word) => typeof word === "string") && value[0] !== ""
 

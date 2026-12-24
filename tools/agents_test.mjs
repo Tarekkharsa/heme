@@ -192,11 +192,13 @@ try {
   fake.deaf.add('t3_thread_launch')
   r = await deed(h, 'agent_start', { project: 'proj-garden', called: 'garden', task: 'Water the beans', hours: '1', may: 'asks', ticket: 'tk-start-0007' })
   fake.deaf.delete('t3_thread_launch')
+  // Meanwhile the person starts one of their own in the same project: the newest is not the lost one.
+  const own = fake.thread({ title: 'My own work', items: [{ type: 'user_message', text: 'Water the roses' }] })
   const beans = fake.threads.find(t => t.clientRequestId === 'heme-tk-start-0007')
   check('a start whose answer never came says it may have arrived', r.code === 1 && /may have arrived/.test(r.out) && beans, r.out)
   const passNow = () => JSON.parse(fs.readFileSync(passFile(h), 'utf8')).passes.find(one => one.ticket === 'tk-start-0007')
   await deed(h, 'agents_look')
-  check('and its pass finds the agent by the ticket', passNow()?.agent === `t3:${beans?.threadId}`, JSON.stringify(passNow()))
+  check('ATTACK its pass finds the agent by its task, not the newest one', passNow()?.agent === `t3:${beans?.threadId}`, JSON.stringify(passNow()))
   // Its time is over while T3 Code refuses to stop it: the pass stays open and is tried again, and nothing more is sent.
   const file = JSON.parse(fs.readFileSync(passFile(h), 'utf8'))
   file.passes.find(one => one.ticket === 'tk-start-0007').until = Date.now() - 1000
@@ -208,10 +210,67 @@ try {
   check('and is told nothing more', r.code === 1 && /pass has ended/.test(r.out), r.out)
   fake.refuse.delete('t3_thread_interrupt')
   await deed(h, 'agents_look')
-  check('it is stopped as soon as T3 Code takes it', passNow().ended === 'time' && beans.status === 'interrupted', JSON.stringify(passNow()))
+  check('it is stopped as soon as T3 Code takes it, and the person\'s own agent works on', passNow().ended === 'time' && beans.status === 'interrupted' && own.status === 'running', JSON.stringify(passNow()))
+  // The same start pressed again after a lost answer: the same number, so T3 Code does it once, under the pass it has.
+  fake.deaf.add('t3_thread_launch')
+  const pump = { project: 'proj-garden', called: 'garden', task: 'Mend the pump', hours: '1', may: 'asks', ticket: 'tk-start-0010' }
+  r = await deed(h, 'agent_start', pump)
+  fake.deaf.delete('t3_thread_launch')
+  r = await deed(h, 'agent_start', pump)
+  const pumps = fake.threads.filter(t => t.clientRequestId === 'heme-tk-start-0010')
+  check('pressed again after a lost answer: one agent, one pass', r.code === 0 && pumps.length === 1 && JSON.parse(fs.readFileSync(passFile(h), 'utf8')).passes.filter(one => one.ticket === 'tk-start-0010' && one.agent === `t3:${pumps[0].threadId}`).length === 1, r.out)
+  // Its answer lost, and then an answer and a stop whose replies are lost: what is said is true.
+  pumps[0].status = 'waiting'
+  pumps[0].pending = { requestId: 'req-30', questions: [{ id: 'q1', header: '', question: 'New seal?', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }
+  r = await deed(h, 'agents_look')
+  const seal = lines(r.out).find(x => x[0] === 'ask' && x[2] === 'req-30')
+  fake.lose.add('t3_pending_request:respond')
+  r = await deed(h, 'agent_answer', { agent: `t3:${pumps[0].threadId}`, question: 'req-30', asked: seal?.[3], choice: 'Yes' })
+  check('an answer that arrived and whose reply was lost is never called a failure', r.code === 1 && pumps[0].answered?.q1 === 'Yes' && /may have arrived/.test(r.out), r.out)
+  fake.lose.add('t3_thread_interrupt')
+  r = await deed(h, 'agent_stop', { agent: `t3:${pumps[0].threadId}` })
+  check('a stop whose reply was lost says it stopped', r.code === 0 && r.out.trim() === 'Stopped.' && pumps[0].status === 'interrupted', r.out)
+  // Many devices look while passes are written: none is lost.
+  const many = await Promise.all([1, 2, 3, 4, 5, 6].flatMap(n => [deed(h, 'agent_start', { ...pump, task: `Job ${n}`, ticket: `tk-many-000${n}` }), deed(h, 'agents_look')]))
+  const after = JSON.parse(fs.readFileSync(passFile(h), 'utf8')).passes.filter(one => one.ticket.startsWith('tk-many'))
+  check('six starts and six looks at once: every pass is kept, with its agent', many.every(x => x.code === 0) && after.length === 6 && after.every(one => one.agent), JSON.stringify(after) + many.map(x => x.out).join(''))
+  const watchers = await new Promise(done => { let s = ''; const c = spawn('pgrep', ['-fc', `${root}/companion/heme-companion passes`]); c.stdout.on('data', d => s += d); c.on('close', () => done(Number(s))) })
+  check('and one process watches them all', watchers === 1, watchers)
+  // The clock on the wall is turned back: the time since the computer started ends the pass all the same.
+  const back2 = JSON.parse(fs.readFileSync(passFile(h), 'utf8'))
+  Object.assign(back2.passes.find(one => one.ticket === 'tk-many-0001'), { until: Date.now() + 9 * 3_600_000, up: os.uptime() - 1 })
+  Object.assign(back2.passes.find(one => one.ticket === 'tk-many-0002'), { until: Date.now() + 9 * 3_600_000, started: Date.now() + 8 * 3_600_000, up: undefined })
+  fs.writeFileSync(passFile(h), JSON.stringify(back2))
+  await deed(h, 'agents_look')
+  const job = n => fake.threads.find(t => t.clientRequestId === `heme-tk-many-000${n}`)
+  check('ATTACK a clock turned back gives no pass more time', job(1).status === 'interrupted' && job(2).status === 'interrupted' && job(3).status === 'running', `${job(1).status} ${job(2).status} ${job(3).status}`)
+  // The list of passes is damaged: the copy beside it holds, and nothing is lost.
+  fs.writeFileSync(passFile(h), '{"passes": [')
+  r = await deed(h, 'agents_look')
+  check('a damaged list of passes: the copy beside it holds', r.code === 0 && lines(r.out).find(x => x[1] === `t3:${job(3).threadId}`)?.[9] === 'asks' && lines(r.out)[0].length === 3, r.out)
+  // Both are: looking and stopping work, and the list says that passes were lost.
+  fs.writeFileSync(passFile(h), '{"passes": [')
+  fs.writeFileSync(`${passFile(h)}.spare`, 'x')
+  r = await deed(h, 'agents_look')
+  check('both damaged: the list says that passes were lost, and when', r.code === 0 && Math.abs(Number(lines(r.out)[0][3]) - Date.now() / 1000) < 60, r.out)
+  r = await deed(h, 'agent_stop', { agent: `t3:${job(3).threadId}` })
+  check('and Stop still stops', r.code === 0 && job(3).status === 'interrupted', r.out)
+  r = await deed(h, 'agent_start', { ...pump, task: 'After the damage', ticket: 'tk-start-0011' })
+  r = await deed(h, 'agents_look')
+  check('a new pass is kept, and the loss is still said', r.code === 0 && lines(r.out)[0].length === 4 && JSON.parse(fs.readFileSync(passFile(h), 'utf8')).passes.some(one => one.ticket === 'tk-start-0011') && fs.existsSync(`${passFile(h)}.damaged`), r.out)
+  for (const n of [4, 5, 6]) await deed(h, 'agent_stop', { agent: `t3:${job(n).threadId}` })
+  await new Promise(r => spawn('pkill', ['-f', `${root}/companion/heme-companion passes`]).on('close', r))
+  // The computer started again, and nobody watches: asking what is allowed begins it.
+  await run(h, ['offers'])
+  await new Promise(r => setTimeout(r, 700))
+  check('after a restart the watch begins again when Heme starts', fs.existsSync(`${h}/.local/share/heme-companion/agent-passes.watch`) && Number(process.kill(Number(fs.readFileSync(`${h}/.local/share/heme-companion/agent-passes.watch`, 'utf8')), 0)) === 1, '')
+  await new Promise(r => spawn('pkill', ['-f', `${root}/companion/heme-companion passes`]).on('close', r))
+  fs.rmSync(`${h}/.local/share/heme-companion/agent-passes.watch`, { force: true })
   // Nobody looks: the small process ends it in time.
   const timed = fake.thread({ title: 'Timed', clientRequestId: 'heme-tk-timed-0001' })
   const q = JSON.parse(fs.readFileSync(passFile(h), 'utf8'))
+  // Alone, so that the process ends when this one has.
+  for (const one of q.passes) one.ended ??= 'stopped'
   q.passes.push({ ticket: 'tk-timed-0001', agent: `t3:${timed.threadId}`, project: 'proj-garden', called: 'garden', may: 'asks', until: Date.now() + 1500, started: Date.now() })
   fs.writeFileSync(passFile(h), JSON.stringify(q))
   let t0 = Date.now()

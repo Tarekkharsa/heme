@@ -50,7 +50,7 @@ the pass in `~/.local/share/heme-companion/agent-passes.json` (only you can read
 
 | Who holds it | What |
 | --- | --- |
-| **Heme** | The time: a small process (`heme-companion passes`) stops the agent when it is over, also when no device looks. If the computer was off, at the next look. A mode raised in T3 Code above the pass, or the agent moved to another project: Heme stops it, at the next look or within ten minutes. After a pass ended, Heme sends that agent nothing more. |
+| **Heme** | The time: a small process (`heme-companion passes`) stops the agent when it is over, also when no device looks. If the computer was off, as soon as Heme starts on it again. Its time counts by the clock and by the time since the computer started, so a clock turned back gives no more. A mode raised in T3 Code above the pass, or the agent moved to another project: Heme stops it, at the next look or within a minute. After a pass ended, Heme sends that agent nothing more. |
 | **T3 Code** | Whether the agent asks before commands and file changes (its mode), which folder it works in (the project), and what Heme's key may do at all (the access chosen on its page). |
 | **Nobody** | What the agent does in the minutes before Heme notices a raised mode, and what a mode allows within the project. A pass is a promise kept from outside, not a box around the agent. |
 
@@ -66,13 +66,14 @@ What an agent wrote is text from outside, like a web page. Kernel tests are in `
 | A choice means more than its name, two look alike, or its end is cut | What a choice means is shown with the question and bound to the answer; a long one is read whole above its button; two alike, more than six, or several at once get no buttons | "ATTACK a choice…", companion "Picks" |
 | Free words slip through as an "answer" | Only a choice that was shown counts; words of one's own are `agent_send`, which asks | companion "words of its own as an answer" |
 | A yes to one question becomes a yes to another | The answer carries the question's id and a hash of its words; the companion reads the question again and refuses if either changed: "look again" | "ATTACK a question swapped meanwhile…", companion "answer binding" |
-| The list moves under the finger | A press within 0.7 s of the rows changing does nothing | "ATTACK the rows move under the finger…" |
+| The list moves under the finger | A press or a key within 0.7 s of the buttons moving, or of another question taking the place, does nothing. An answer said or typed counts only for a question that stood there for 4 s | "ATTACK the rows move under the finger…", "ATTACK another question with the same choices…" |
 | A question and its buttons split on a watch | Words and buttons are one list: the choices come after the last word | "on a watch the question is read to its end…" |
 | A command approved half seen | The whole command, on as many lines as it takes; no yes at all | "approving a command shows all of it…" |
 | Money spent unasked | Start and tell are `ask`: a card on the device, a finger or a key; a voice's "yes" is not enough | "starting says the pass…" |
 | Whoever may only look answers | The computer refuses `safe` deeds from a look-only device | "whoever may only look can't answer…" |
-| A lost connection sends twice | "It may have arrived: look again"; the same ticket goes again as `clientRequestId`, so T3 Code does it once | "a lost answer says it may have arrived…", companion "send once" |
-| A pass outlived, or a mode raised behind it | Stopped, and nothing more is sent. While T3 Code doesn't take the stop, it is tried again every half minute, for a day | companion "pass time", "raised mode", "send after the end" |
+| A lost connection sends twice | "It may have arrived: look again"; the same ticket goes again as `clientRequestId`, so T3 Code does it once. A start whose answer is lost for good is found by its project, its time and its first message, never by being the newest: that may be your own | "a lost answer says it may have arrived…", companion "send once", "by its task, not the newest one" |
+| A pass outlived, or a mode raised behind it | Stopped, and nothing more is sent. While T3 Code doesn't take the stop, it is tried again every half minute, for a day | companion "pass time", "raised mode", "send after the end", "a clock turned back" |
+| The list of passes damaged, or written by two at once | Each writer waits for the other, and a copy stands beside it. With both damaged, looking and stopping still work, and the list says since when passes are lost | companion "six starts and six looks at once", "both damaged" |
 | A device outside the circle, or not allowed | It never gets the sealed way's key | "a device nobody allowed sees nothing…" |
 
 ## Quiet

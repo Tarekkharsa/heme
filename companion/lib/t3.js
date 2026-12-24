@@ -19,6 +19,8 @@ const send = async (url, options, seconds = 15) => {
     const answer = await fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(seconds * 1000) })
     return { status: answer.status, id: answer.headers.get("mcp-session-id"), text: await answer.text() }
   } catch (error) {
+    // Nobody listens there, so nothing can have arrived.
+    if (error.cause?.code === "ECONNREFUSED") throw Object.assign(new Fail("T3 Code did not answer on this computer, so nothing was sent. Open it, then try again.", error.message), { never: true })
     throw new Fail("T3 Code did not answer on this computer. Open it, then try again.", error.message)
   }
 }
@@ -89,7 +91,8 @@ const rpc = async (method, params) => {
 }
 export const tool = async (name, args) => {
   if (session === undefined) {
-    const { id } = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "heme", version: "0.2" } })
+    // Without a session the tool itself was never asked.
+    const { id } = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "heme", version: "0.2" } }).catch((error) => { throw Object.assign(error, { never: true }) })
     if (!id) throw new Fail("T3 Code answered something strange.")
     session = id
   }

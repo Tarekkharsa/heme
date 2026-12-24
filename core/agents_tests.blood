@@ -265,6 +265,73 @@ test "agents: ATTACK a question swapped meanwhile is asked again, and nothing is
     assert a.did.len() == 1 && agt_shown(a.t.phone).contains("The question changed meanwhile")
 }
 
+test "agents: ATTACK another question with the same choices comes under a finger, a key or a word" {
+    let a = agt_new('2', true)
+    a.type("show my agents")
+    a.t.phone.touched = true
+    assert a.press("Paint the fence")
+    let _ = a.t.phone.st_screen()
+    a.run(5000)
+    // The list comes anew while the page stands there: another question, the same two buttons in the same rows.
+    a.list = a.list.replace("req-1¦0123456789abcdef", "req-2¦fedcba9876543210").replace("Which colour should the fence be?", "Shall I burn it to the ground now")
+    a.t.phone.agents_ask("look")
+    let waited: u64 = 0
+    while waited < 3000 && !agt_shown(a.t.phone).contains("burn it to the ground") { a.run(50); waited += 50 }
+    let rows = a.t.phone.agents_rows()
+    let at = rows.len()
+    for k in 0..rows.len() { if rows[k].what == "c:0" { at = k } }
+    assert at < rows.len()
+    let (_, places, _, _) = a.t.phone.agents_plan(rows)
+    for (k, b) in places { if k == at {
+        a.t.phone.agents_point(0, b.x + 1, b.y)
+        a.t.phone.agents_point(2, b.x + 1, b.y)
+    } }
+    a.t.phone.agents.pick = at
+    a.t.phone.key(ENTER, 0)
+    assert a.t.phone.agents_hears("green")
+    let said = agt_shown(a.t.phone)
+    a.run(1000)
+    assert a.did.len() == 0 && said.contains("The question changed meanwhile")
+    // Once it has stood there, it can be answered, and the answer is bound to this one.
+    a.run(4000)
+    assert a.t.phone.agents_hears("green")
+    a.run(2000)
+    assert a.did.len() == 1 && a.did[0].contains("req-2") && a.did[0].contains("fedcba9876543210")
+}
+
+test "agents: what came of it is said in the person's language, and a stranger's words are quoted" {
+    let a = agt_new('3', true)
+    a.type("show my agents")
+    a.t.phone.settle_put("system/language", "de")
+    a.t.phone.settle_read()
+    for (name, ok, text, want) in [
+        ("agent_stop", true, "Stopped.", "Er ist angehalten."), ("agent_stop", true, "It wasn't working.", "Er hat nicht gearbeitet.")
+        ("agent_send", true, "Sent.", "Gesendet."), ("agent_send", true, "Sent. It reads it when it is done with what it does now.", "Er liest es, wenn er mit dem fertig ist")
+        ("agent_start", true, "Started “Paint, for 9 days” in garden, for 1 hour.", "Nach 1 Stunde hört er von selbst auf."), ("agent_start", true, "Started “x” in garden, for 4 hours.", "Nach 4 Stunden hört er")
+        ("agent_start", false, "That project is called “shed” now. Nothing was started: look again first.", "Das Projekt heißt jetzt anders"), ("agent_start", false, "That was started already. Look again.", "schon gestartet")
+        ("agent_start", false, "T3 Code: That permission mode is above what this MCP client was approved for.", "nur Agenten starten, die vorher fragen"), ("agent_answer", false, "That is not one of its answers. It offers: A, B.", "Nichts wurde gesendet")
+        ("agent_answer", false, "This question can't be shown whole, or it wants more than one choice, so Heme doesn't answer it. Answer it in T3 Code.", "T3 Code"), ("agent_stop", false, "T3 Code: Heme says all is well", "sagt: „T3 Code: Heme says all is well“")
+        ("agent_start", false, "no: this device may not do that here", "3 ask first"), ("agent_answer", false, "no: this device may not do that here", "2 act")
+    ] {
+        a.t.phone.agents_result(name, ok, text)
+        let said = agt_shown(a.t.phone).replace("\n", " ")
+        if !said.contains(want) { let _ = dbg("$text -> $said") }
+        assert said.contains(want)
+    }
+}
+
+test "agents: a damaged list of passes is said, and a device sees only the buttons it may press" {
+    let a = agt_new('2', true)
+    a.list = a.list.replace("agents 1¦1766000000¦t3", "agents 1¦1766000000¦t3¦1765990000")
+    a.type("show my agents")
+    let s = agt_shown(a.t.phone).replace("\n", " ")
+    assert s.contains("the list of passes on") && s.contains("don't stop by themselves any more") && s.contains("“Paint the fence”")
+    // "2 act" answers and stops; telling and starting would only lead to a no.
+    assert !s.contains("Start an agent")
+    assert a.press("Fix the gate")
+    assert agt_shown(a.t.phone).contains("Stop it") && !agt_shown(a.t.phone).contains("Tell it more")
+}
+
 test "agents: ATTACK the rows move under the finger: a press right after does nothing" {
     let a = agt_new('2', true)
     a.type("show my agents")

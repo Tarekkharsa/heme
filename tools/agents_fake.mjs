@@ -3,6 +3,7 @@
 // apps/server/src/mcp/toolkits/*/tools.ts in github.com/pingdotgg/t3code, read in December 2026):
 //   t3_thread_list, t3_thread_read, t3_project_list, t3_pending_request (questions only: it cannot approve a permission
 //   request), t3_thread_send, t3_thread_interrupt, t3_thread_launch.
+// An argument that T3 Code's own tool doesn't have is refused here, so that nothing can rest on a stand-in that knows more.
 // A read-only key is refused every tool that changes something, as T3 Code does. It can also lose an answer after
 // doing the deed, stall, and lie in what its agents write. Nothing of the real T3 Code is used.
 import { createHash, randomBytes } from 'crypto'
@@ -32,17 +33,27 @@ export const startAgents = async () => {
   }
   const fail = (message) => { throw Object.assign(new Error(message), { tool: true }) }
   const writes = new Set(['t3_thread_send', 't3_thread_interrupt', 't3_thread_launch'])
+  const takes = {
+    t3_thread_list: 'allProjects cursor environmentId includeSubagents limit projectId settled snoozed statuses titleContains',
+    t3_project_list: 'cursor environmentId limit',
+    t3_thread_read: 'afterPosition beforePosition environmentId itemId limit maxCharsPerItem runLimit textOffset threadId view',
+    t3_pending_request: 'action answers environmentId requestId threadId',
+    t3_thread_send: 'clientRequestId environmentId freshContext message mode outputSchema threadId',
+    t3_thread_interrupt: 'clientRequestId environmentId reason runId stop threadId',
+    t3_thread_launch: 'attachments clientRequestId delegatedFrom environmentId generateTitle interactionMode message modelSelection notifyOnCompletion outputSchema projectId runtimeMode scratch title workflowRun workspaceStrategy'
+  }
   const tools = {
     t3_thread_list: (a) => {
-      let list = fake.threads.filter(t => a.settled === undefined || t.settled === a.settled)
-      if (a.clientRequestId) list = list.filter(t => t.clientRequestId === a.clientRequestId)
+      if (!a.allProjects && !a.projectId) fail('Say which project, or allProjects.')
+      const list = fake.threads.filter(t => (a.settled === undefined || t.settled === a.settled) && (!a.projectId || t.projectId === a.projectId) && (!a.titleContains || t.title.includes(a.titleContains))).reverse()
       return { projectId: null, currentThreadId: null, threads: list.slice(0, Math.min(a.limit ?? 50, 100)).map(row), nextCursor: null, total: list.length }
     },
     t3_project_list: () => ({ projects: fake.projects, nextCursor: null }),
     t3_thread_read: (a) => {
       const t = fake.find(a.threadId) ?? fail('No thread has that id.')
       const view = a.view ?? 'messages'
-      const items = (view === 'messages' ? t.items.filter(i => /message/.test(i.type)) : t.items).slice().reverse().slice(0, Math.min(a.limit ?? 20, 100))
+      const all = view === 'messages' ? t.items.filter(i => /message/.test(i.type)) : t.items
+      const items = (a.afterPosition === undefined ? all.slice().reverse() : all.slice(a.afterPosition + 1)).slice(0, Math.min(a.limit ?? 20, 100))
       const max = Math.min(a.maxCharsPerItem ?? 20000, 20000)
       const pendingQuestionRequestIds = t.pending ? [t.pending.requestId] : undefined
       return {
@@ -142,6 +153,7 @@ export const startAgents = async () => {
     let reply
     try {
       if (!tools[name]) fail(`No tool called ${name}.`)
+      for (const key of Object.keys(args ?? {})) if (!takes[name].split(' ').includes(key)) fail(`${name} has no argument called ${key}.`)
       if (fake.refuse.has(name)) fail('Something went wrong.')
       if (writes.has(name) && fake.access === 'read-only') fail('This tool changes the environment, and this MCP client was approved for read-only access.')
       const result = tools[name](args ?? {})
@@ -151,7 +163,7 @@ export const startAgents = async () => {
       reply = { jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ code: 'tool_failed', message: error.message }) }] } }
     }
     // The deed is done, and then the answer is lost on its way: the connection breaks.
-    if (fake.lose.has(name)) { fake.lose.delete(name); return req.socket.destroy() }
+    for (const one of [name, `${name}:${args?.action}`]) if (fake.lose.has(one)) { fake.lose.delete(one); return req.socket.destroy() }
     if (fake.deaf.has(name)) return req.socket.destroy()
     // T3 Code answers as an event stream.
     res.writeHead(200, { 'content-type': 'text/event-stream' }).end(`event: message\ndata: ${JSON.stringify(reply)}\n\n`)
