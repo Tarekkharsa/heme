@@ -75,6 +75,8 @@ pub struct Keys {
     news: Vec<KeyNews>
     /// Only a test sets this: the device behaves like a Heme from before circles had keys of their own. Never saved.
     past: bool
+    /// Until when a device of the old lock that was told to ask shows that it waits. Never saved.
+    asked_until: u64
 }
 
 pub fn Keys.new() -> Keys {
@@ -82,7 +84,7 @@ pub fn Keys.new() -> Keys {
         way: 1, kind: 1, seals: SEAL_X25519, sign: NO_KEY, signs: NO_KEY, once: NO_KEY, once_open: NO_KEY
         group: NO_KEY, step: 0, stepped: 0, door: NO_KEY, list: KeyList.none(), wait: false, ask_at: 0
         knocks: [], shut: [], welcomed: [], next: .None, offers: [], older: [], wall: 0, tell: false, told_at: 0
-        card: false, strange: 0, noticed_at: 0, news: [], past: false
+        card: false, strange: 0, noticed_at: 0, news: [], past: false, asked_until: 0
     }
 }
 
@@ -109,7 +111,9 @@ fn Link.keys_session(mut l: Link) {
 pub fn Link.own_keys(l: Link) -> bool { l.inside && l.keys.way == 2 }
 
 /// Whether this device asks to be let in and waits for a yes on a device inside.
-pub fn Link.waiting(l: Link) -> bool { l.inside && l.keys.way == 2 && l.keys.wait }
+/// Whether this device stands at the door: it asked to be let in and has no answer yet. That is so after an
+/// invitation of a circle with own keys, and for a while after a circle of the old lock said that it has changed over.
+pub fn Link.waiting(l: Link) -> bool { l.inside && (l.keys.way == 2 && l.keys.wait || l.keys.way == 1 && l.now < l.keys.asked_until) }
 
 /// Forgets everything of the circle, and keeps the device's own keys.
 fn Link.keys_leave(mut l: Link) {
@@ -129,6 +133,7 @@ fn Link.keys_leave(mut l: Link) {
     l.keys.older = []
     l.keys.tell = false
     l.keys.strange = 0
+    l.keys.asked_until = 0
 }
 
 fn Link.keys_line(l: Link) -> KeyLine {
@@ -271,7 +276,12 @@ fn Link.keys_frame(mut l: Link, frame: [u8], mut s: Store, wall: u64) {
     }
     else {
         // Only a hello opens a session. A step that is behind ours can't be read any more: its sender hears us and follows.
-        if n > 8192 || step < l.keys.step || step - l.keys.step > KEYS_JUMP { return }
+        if n > 8192 || step < l.keys.step { return }
+        if step - l.keys.step > KEYS_JUMP {
+            // Too far ahead to follow by stepping: this device was away for years, and asks to be told.
+            l.keys.strange = l.now
+            return
+        }
         let group = l.keys.group
         for _ in l.keys.step..step { group = keys_step_on(group) }
         let key = keys_send_key(group, l.keys.list.id, dev, salt)
@@ -413,6 +423,7 @@ fn Link.keys_adopt(mut l: Link, move g: KeyGift) {
     l.keys.door = g.door
     l.keys.list = move g.list
     l.keys.wait = false
+    l.keys.asked_until = 0
     l.keys.knocks = []
     l.keys.offers = []
     l.keys.next = .None
@@ -450,8 +461,9 @@ fn Link.keys_tick(mut l: Link, wall: u64) {
         }
         return
     }
-    // A clock that was put back must not hold the step for longer than a day from now.
-    if wall < l.keys.stepped { l.keys.stepped = wall }
+    // A circle that was founded before this device knew the time counts its first day from now. And a clock
+    // that was put back must not hold the step for longer than a day.
+    if l.keys.stepped == 0 || wall < l.keys.stepped { l.keys.stepped = wall }
     if wall >= l.keys.stepped + KEYS_STEP_EVERY {
         let next = keys_step_on(l.keys.group)
         l.keys_follow(l.keys.step + 1, next)
@@ -466,8 +478,9 @@ fn Link.keys_tick(mut l: Link, wall: u64) {
         l.keys.list.put(mut b)
         let _ = l.queue(b.into_vec(), true)
     }
-    // Frames that don't open may be those of a list founded at the same time elsewhere: ask, and the lower one follows.
-    if l.keys.list.n == 0 && l.keys.strange != 0 && now < l.keys.strange + 10_000 && now >= l.keys.ask_at {
+    // Frames that don't open may be those of a list founded at the same time elsewhere, or of a step too far ahead:
+    // ask. A device of the list is told what it missed, and of two foundings the lower one follows.
+    if l.keys.strange != 0 && now < l.keys.strange + 10_000 && now >= l.keys.ask_at {
         l.keys.ask_at = now + 10_000
         l.keys_ask()
     }

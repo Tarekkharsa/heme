@@ -9,3 +9,141 @@ fn door_yes(mut d: Desk) -> bool {
     } }
     false
 }
+
+fn door_devices(names: [str]) -> Many {
+    let t = Many { all: [], rooms: [], dead: [], now: 90_000_000, tape: [] }
+    for i in 0..names.len() {
+        t.all.push(ft_desk("=${names[i]}", 100, 34, 0, 80 + i))
+        t.rooms.push([])
+        t.dead.push(false)
+    }
+    t.run(300)
+    t
+}
+
+/// Everything an open card says.
+fn door_card(d: Desk) -> str {
+    let .Some(c) = d.card else { return "" }
+    let out = "${c.title}\n${c.yes}|${c.no}"
+    for r in c.rows { out.push("\n${r.text}") }
+    out
+}
+
+/// What the devices panel says.
+fn door_panel(mut d: Desk) -> str {
+    let was = d.over
+    d.over = .Circle
+    d.draw()
+    let out = ""
+    for y in 0..d.grid.h {
+        let row = ""
+        for x in 0..d.grid.w { row.push(char_text(d.grid.cells[y * d.grid.w + x].ch)) }
+        out.push("${row.trim()} ")
+    }
+    d.over = was
+    d.stale = true
+    // Lines are broken where the room ends: one blank between any two words.
+    while out.contains("  ") { out = out.replace("  ", " ") }
+    out
+}
+
+test "door: both devices show the same numbers, a no keeps it out, and only a yes at a device inside lets it in" {
+    let t = door_devices(["desk", "phone"])
+    t.all[0].shell_line("circle new 10.0.0.1:7000")
+    t.all[0].shell_line("write notes/p.txt inside")
+    assert door_panel(mut t.all[0]).contains("Then say yes here.")
+    t.all[1].join(t.all[0].link.invitation())
+    t.run(1500)
+    let digits = t.all[1].link.digits()
+    // The one that asks says where the yes has to come from, with its numbers.
+    assert digits.len() == 7 && door_card(t.all[1]).contains("say yes on your other device") && door_card(t.all[1]).contains(digits) && door_card(t.all[1]).contains("I have no other device")
+    // The one inside names it, shows the same numbers and says what a yes gives away.
+    let asked = door_card(t.all[0])
+    assert asked.contains("let this device in?") && asked.contains("phone asks to join your devices") && asked.contains(digits) && asked.contains("gets all your files") && !asked.contains("put out")
+    assert t.sees(0) == "" && !t.has(1, "notes/p.txt")
+    // Closed on the device that waits, the numbers still stand in its devices panel.
+    t.all[1].key('y', 0)
+    assert t.all[1].card is .None && door_panel(mut t.all[1]).contains(digits) && t.all[1].link.waiting()
+    // No.
+    t.all[0].key('n', 0)
+    t.run(20_000)
+    assert t.all[0].card is .None && t.all[1].link.waiting() && t.sees(0) == "" && !t.has(1, "notes/p.txt")
+    // It asks again once the no has run out. A key that comes from another device answers nothing.
+    t.run(50_000)
+    assert door_card(t.all[0]).contains(t.all[1].link.digits())
+    t.all[0].remote = true
+    t.all[0].key('y', 0)
+    t.all[0].remote = false
+    t.run(1000)
+    assert door_card(t.all[0]).contains("let this device in?") && t.all[1].link.waiting()
+    // Yes, at the device itself.
+    assert door_yes(mut t.all[0])
+    t.run(2000)
+    assert t.all[0].toast.contains("phone is in the circle now") || t.sees(0) == "phone "
+    t.run(6000)
+    assert t.sees(0) == "phone " && !t.all[1].link.waiting() && t.all[1].card is .None && t.has(1, "notes/p.txt")
+    assert door_panel(mut t.all[1]).contains("Then say yes here.") && !door_panel(mut t.all[1]).contains("Waiting for a yes")
+}
+
+test "door: a question about one device goes away on the others when one of them answered" {
+    let t = door_devices(["desk", "tablet", "phone"])
+    t.all[0].shell_line("circle new 10.0.0.1:7000")
+    t.all[1].join(t.all[0].link.invitation())
+    t.run(1500)
+    assert door_yes(mut t.all[0])
+    t.run(6000)
+    t.all[2].join(t.all[0].link.invitation())
+    t.run(1500)
+    assert door_card(t.all[0]).contains("let this device in?") && door_card(t.all[1]).contains("let this device in?")
+    assert door_yes(mut t.all[1])
+    t.run(6000)
+    assert t.all[0].card is .None && t.all[1].card is .None && t.all[2].card is .None && t.sees(2).contains("desk ") && t.sees(2).contains("tablet ")
+    // The desk knows which of them said yes, and says so when the tablet is put out.
+    t.all[0].shell_line("circle without tablet")
+    assert door_card(t.all[0]).contains("It let these in: phone.")
+}
+
+test "door: with no other device left, the one that waits goes on alone with what it has" {
+    let t = door_devices(["desk", "phone"])
+    t.all[0].shell_line("circle new 10.0.0.1:7000")
+    t.all[1].shell_line("write notes/mine.txt my own")
+    let code = t.all[0].link.invitation()
+    // The desk is gone for good.
+    t.dead[0] = true
+    t.all[1].join(code)
+    t.run(1000)
+    // It has something of its own, so it is asked before it joins.
+    t.all[1].key('y', 0)
+    t.run(3000)
+    assert door_card(t.all[1]).contains("say yes on your other device")
+    t.all[1].key('n', 0)
+    t.run(3000)
+    assert !t.all[1].link.waiting() && t.all[1].link.own_keys() && t.all[1].link.invitation() != code && t.all[1].link.invitation() != ""
+    assert t.has(1, "notes/mine.txt") && t.all[1].card is .None
+}
+
+test "door: the devices panel names the one with an older Heme, and says when every device has its own key" {
+    let t = door_devices(["desk", "phone", "tablet"])
+    // A circle from before, with one device that still has the Heme from before.
+    t.all[2].link.keys.past = true
+    let _ = t.all[0].link.begin_old("10.0.0.1:7000")
+    t.all[0].circle_changed()
+    for i in 1u64..3 { t.all[i].join(t.all[0].link.invitation()) }
+    t.run(8000)
+    assert t.sees(0).contains("phone ") && t.sees(0).contains("tablet ") && t.all[0].link.old_lock()
+    let panel = door_panel(mut t.all[0])
+    assert panel.contains("tablet needs a newer Heme.") && panel.contains("share one key") && panel.contains("Whoever has it gets all your files.")
+    // The same in the other languages a person may have chosen.
+    for tongue in ["ar", "de", "fr", "es"] {
+        assert label_in(tongue, "{name} needs a newer Heme. Until then your devices share one key.") != "{name} needs a newer Heme. Until then your devices share one key."
+        assert label_in(tongue, "let this device in?") != "let this device in?" && label_in(tongue, "It must show the same numbers: {digits}").contains("{digits}")
+    }
+    // The tablet gets the new Heme.
+    t.all[2].link.keys.past = false
+    t.all[2].link.set_up(false, t.now)
+    t.all[2].link.set_up(true, t.now)
+    t.run(12_000)
+    assert t.all[0].link.own_keys() && t.all[1].link.own_keys() && t.all[2].link.own_keys()
+    let now = door_panel(mut t.all[0])
+    assert !now.contains("needs a newer Heme") && now.contains("Then say yes here.")
+}
