@@ -14,7 +14,7 @@ Helpful to know:
 - the steps, or a ledger or recording that shows it (`node tools/replay.mjs FILE` plays one again);
 - which body and which commit.
 
-We try to answer within a week. When it is fixed, the fix and an advisory are published together, and you are named
+When it is fixed, the fix and an advisory are published together, and you are named
 there unless you would rather not be. This is a project of one person in their own time: there is no money for
 reports, and no promise of a date.
 
