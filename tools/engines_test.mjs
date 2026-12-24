@@ -179,12 +179,12 @@ async function inside() {
       note(e, 'processor with a clock that changes once a second', `${Math.round(still * 100)}% of one, ${(await c.js(() => frames2)) - f1} frames in 4 s`)
       const tree = await c.page.locator('#screen').ariaSnapshot()
       fs.writeFileSync(`${shots}/${e}-reader.txt`, tree + '\n')
-      check(e, 'a screen reader finds the screen as text and buttons', /region "Heme's screen"/.test(tree) && /button/.test(tree) && /textbox "Type to Heme"/.test(tree), tree)
+      check(e, 'a screen reader finds the screen as text and buttons', /region "Heme"/.test(tree) && /button "take Clock away"/.test(tree) && /textbox "Say what you want, write here"/.test(tree), tree)
       await c.close()
 
       // Printing: the sheet the kernel makes, laid out by the engine for paper.
       const pr = await open(e, 'computer', file, { script: `window.printed = 0; window.print = () => { window.top.printed++ }` })
-      await pr.say('a shopping list with milk and eggs\n'); await pr.shows(/not kept yet/); await sleep(300); await pr.say('y'); await until(async () => !/not kept yet/.test(await pr.text()))
+      await pr.say('a shopping list with milk and eggs\n'); await pr.shows(/It is kept/); await sleep(300)
       await pr.say('print my shopping list\n'); await pr.page.mouse.click(700, 450)
       const html = await until(() => pr.page.evaluate(() => document.querySelector('iframe[title=Sheet]')?.srcdoc))
       check(e, 'a sheet goes to the print dialog', !!html && await until(() => pr.js(() => window.printed > 0), 3000), html?.slice(0, 200))
@@ -215,8 +215,8 @@ async function inside() {
       const tap = async re => { const at = await ph.where(re); if (at) await ph.page.touchscreen.tap(...at); await sleep(300); return !!at }
       check(e, 'a tap on the line to write in brings the keyboard', await tap(/What do you want/) && await ph.js(() => document.activeElement?.id === 'type'))
       await ph.page.keyboard.insertText('a timer for 10 minutes'); await ph.page.keyboard.press('Enter')
-      check(e, 'words from a phone keyboard', await ph.shows(/not kept yet/), await ph.text()); await ph.shot('phone-typed')
-      check(e, 'a tap on a button presses it', await tap(/\bdrop\b/) && await until(async () => !/not kept yet/.test(await ph.text())) && await tap(/a clock/) && await ph.shows(/Clock · not kept yet/), await ph.text())
+      check(e, 'words from a phone keyboard', await ph.shows(/Timer is running/), await ph.text()); await ph.shot('phone-typed')
+      check(e, 'a tap on a button presses it', await tap(/^ *undo /) && await until(async () => !/─ Timer/.test(await ph.text())) && await tap(/a clock/) && await ph.shows(/─ Clock/), await ph.text())
       await tap(/\bdrop\b/); await tap(/What do you want|Say it/); await ph.page.keyboard.insertText('directions to Paris'); await ph.page.keyboard.press('Enter')
       const map = e === 'webkit' ? 'https://maps.apple.com/?q=Paris' : 'geo:0,0?q=Paris'
       check(e, 'a link opens the phone\'s own map', await until(() => ph.js(() => went.length)) && (await ph.js(() => went[0])) === map, JSON.stringify(await ph.js(() => went)) + ph.errors.join('\n') + await ph.text())
