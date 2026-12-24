@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Boots the Linux images in QEMU and uses them as a person would.
-linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, power, stick, install, strange, arm64 or pi
+linux_vm_test.py NAME [OUTDIR]    NAME: bios, uefi, simple, phone, turned, guest, locked, update, wifi, power, stick, install, strange, sound, arm64 or pi
 arm64 and pi start themselves again in the build container, which has QEMU for ARM; the others use KVM.
 Every machine works on a copy of the image, so the image stays as it was made. guest is heme-init on an ordinary
 Alpine, started by linux/openrc/heme; `linux/guest-root.sh` makes that system. What the screens say
@@ -80,7 +80,7 @@ class Machine:
         s.arm = s.slow; image = disk or os.path.join(ROOT, "out", "heme-linux-arm64.img" if s.arm else "heme-linux-pc.img")
         s.disk = f"{s.tmp}/disk.img"; subprocess.run(["cp", "--sparse=always", image, s.disk], check=True)
         if name == "pi": os.truncate(s.disk, 256 << 20)  # an SD card's size is a power of two here
-        s.log = f"{out}/{name}.log"; open(s.log, "w").close(); s.touch = touch; s.extra = extra
+        s.log = f"{out}/{name}.log"; open(s.log, "w").close(); s.touch = touch; s.extra = extra; s.more = []  # more for QEMU
         if extra and name != "pi": s.options(extra)
     def fat(s, *args): return subprocess.run([args[0], "-i", s.disk + "@@1M", *args[1:]], check=True, capture_output=True).stdout
     def options(s, extra):
@@ -121,6 +121,7 @@ class Machine:
             elif s.name != "bios": cmd += flash("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd")
             cmd += block
         if s.touch: cmd += ["-device", "virtio-multitouch-pci,id=touch"]
+        cmd += s.more
         s.begun = time.time()
         s.p = subprocess.Popen(cmd + net + ["-display", "none", "-serial", f"file:{s.log}", "-qmp", f"unix:{q},server,wait=off", "-no-reboot"], stderr=open(f"{s.out}/{s.name}.err", "w"))
         for _ in range(200):
@@ -618,6 +619,51 @@ def strange(name, out):
         m.ask("system_powerdown"); m.ended(); shutil.copy(m.log, f"{out}/strange-3.log")
     finally: m.stop()
 
+def wav_samples(path):
+    """The sound QEMU wrote, as (rate, mono samples): its header may say 0 bytes when QEMU didn't close it."""
+    data = open(path, "rb").read()
+    channels, rate, bits = struct.unpack("<H", data[22:24])[0], struct.unpack("<I", data[24:28])[0], struct.unpack("<H", data[34:36])[0]
+    at = data.find(b"data") + 8; raw = data[at:]; raw = raw[:len(raw) // (2 * channels) * 2 * channels]
+    if bits != 16: return rate, []
+    both = struct.unpack(f"<{len(raw) // 2}h", raw)
+    return rate, [sum(both[i:i + channels]) // channels for i in range(0, len(both), channels)]
+
+def tones(rate, samples, piece=0.05):
+    """The loud moments of a recording: (second, loudness, pitch by zero crossings) for each 50 ms that isn't quiet."""
+    n, out = int(rate * piece), []
+    for i in range(0, len(samples) - n, n):
+        w = samples[i:i + n]; loud = (sum(x * x for x in w) / n) ** 0.5
+        if loud > 300: out.append((i / rate, int(loud), int(sum(1 for a, b in zip(w, w[1:]) if (a < 0) != (b < 0)) / 2 / piece)))
+    return out
+
+def sound(name, out):
+    """Sound on a PC that is only Heme, through QEMU's Intel HDA into a file, never a real speaker: a reminder rings
+    in it, the volume changes by words and keys and is kept, off is off, and the microphone of a second codec is
+    opened and heard (QEMU gives it silence)."""
+    m = Machine("uefi", out, "console=ttyS0 heme.hear-test", touch=False); wav = f"{m.tmp}/heard.wav"
+    m.more = ["-audiodev", f"wav,id=snd,path={wav}", "-audiodev", "none,id=mic", "-device", "intel-hda,id=hda",
+              "-device", "hda-output,audiodev=snd,bus=hda.0", "-device", "hda-micro,audiodev=mic,bus=hda.0"]
+    try:
+        m.start(); found = m.wait(r"HEME sound: plays on ([^;]*); (.*)", 60); check("the sound card is found, and a microphone", found and "microphone on" in found[2], found and found[0])
+        check("starts to a picture", re.search("picture up", m.text()) or m.wait("picture up", 60))
+        check("the microphone is opened and heard", m.wait(r"HEME sound: heard (\d+) bytes from the microphone", 30) and int(re.search(r"heard (\d+) bytes", m.text())[1]) > 16000, re.findall(r"HEME sound: (?:listening|heard).*", m.text()))
+        time.sleep(3); m.press("ret")
+        m.type("louder\n"); check("louder in words", m.wait(r"HEME sound: volume 70\b", 10)); m.settle("sound-1-louder")
+        m.press("esc"); m.type("remind me to water the plants in 1 minute\n"); time.sleep(1.5); m.settle("sound-2-draft"); m.press("y"); time.sleep(1)
+        rang = m.wait(r"HEME sound: playing on", 90); time.sleep(8); m.settle("sound-3-ringing")
+        check("the reminder rings through the card", rang, re.findall(r"HEME sound: .*", m.text())[-3:])
+        m.press("ret"); time.sleep(3)  # done: it stops
+        m.type("mute\n"); check("mute in words, and it says so", m.wait(r"HEME sound: volume 70, muted", 10)); m.settle("sound-4-muted")
+        m.type("sound on\n"); time.sleep(2); check("and on again, as loud as before", len(re.findall(r"HEME sound: volume 70\r?\n", m.text())) == 2)
+        m.ask("system_powerdown"); m.ended(60)
+        rate, samples = wav_samples(wav); heard = tones(rate, samples)
+        pitches = sorted(p for _, _, p in heard); middle = pitches[len(pitches) // 2] if pitches else 0
+        check("the file holds a bell: loud moments with a steady pitch", len(heard) >= 4 and 300 < middle < 4000, f"{len(heard)} loud pieces of 50 ms in {len(samples) / max(rate, 1):.0f} s, pitch about {middle} Hz, at {[round(t, 1) for t, _, _ in heard[:6]]}")
+        # Started again, the volume it had is kept.
+        m.start(); check("the volume is kept across a start", m.wait(r"HEME sound: volume 70, as it was kept", 60))
+        m.ask("system_powerdown"); m.ended(60)
+    finally: m.stop()
+
 class Releases:
     """Where updates come from, on this computer: keys made here, files signed here, every request kept."""
     def __init__(s, base_initramfs):
@@ -736,5 +782,5 @@ if __name__ == "__main__":
     os.makedirs(out, exist_ok=True)
     if name in ("arm64", "pi") and not shutil.which("qemu-system-aarch64"):
         sys.exit(subprocess.run([os.path.join(ROOT, "in.sh"), "python3", os.path.abspath(__file__), name, out], cwd=ROOT).returncode)
-    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power, "stick": stick, "install": install, "strange": strange}.get(name, whole)(name, out)
+    print(f"== {name}", flush=True); {"simple": simple, "phone": phone, "turned": phone, "guest": guest, "locked": locked, "update": update, "wifi": wifi, "power": power, "stick": stick, "install": install, "strange": strange, "sound": sound}.get(name, whole)(name, out)
     print(f"== {name}: {bad} failed"); sys.exit(bad > 0)

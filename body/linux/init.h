@@ -145,6 +145,15 @@ void install_fresh(void);
 void install_run(void);
 bool install_order(const char* text, bool by_hand); /* by_hand: a key, click or touch of this machine came just now */
 bool disk_of(const char* part, char* out, size_t size); /* the disk a part of it belongs to: sda for sda1 */
+/* sound.c: playing and hearing, for the same computer */
+void sound_fresh(void);
+void sound_rescan(void);                         /* a sound device came or went */
+uint32_t sound_powers(void);                     /* 64 a speaker, 32 a microphone */
+bool sound_order(const char* text);              /* "volume N", "mute 0|1" */
+bool sound_hungry(void);                         /* the card has room for more */
+void sound_feed(const uint8_t* pcm, uint32_t len); /* 16-bit mono at 24,000 a second */
+void sound_run(uint64_t now, bool playing, bool listening, void (*hear)(const uint8_t* pcm, uint32_t len));
+int sound_poll(struct pollfd* p);
 /* ui.c: small files of Heme's own beside the ledger, read by nobody else and sealed as the ledger is */
 size_t kept_read(const char* name, char* out, size_t cap); /* its length, with a 0 after it; 0 when there is none */
 bool kept_write(const char* name, const char* text);

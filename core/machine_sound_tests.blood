@@ -1,0 +1,114 @@
+/// The sound of a computer that is only Heme, played with a pretended body: louder, quieter, off and on again, by
+/// words in five languages, by the computer's keys and by the buttons under the answer.
+namespace heme
+
+priv fn ms_desk(told: str) -> Desk {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "pc")
+    d.powers = MACHINE
+    d.set_seed(seed_of(11))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d.machine_told(told)
+    d
+}
+
+priv fn ms_said(mut d: Desk, line: str) -> str {
+    d.submit(line)
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    let out = d.toast.clone()
+    for l in d.glass.answer { out.push(" ${l.text}") }
+    for n in d.glass.next_up.all { out.push(" [${n.say}]") }
+    out
+}
+
+priv fn Desk.ms_orders(mut d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    while d.tick(d.now + 10) & WANT_MACHINE != 0 { out.push(d.machine_order()) }
+    out
+}
+
+test "machine sound: louder, quieter, off and on in five languages" {
+    for (tongue, lines, orders) in [
+        ("en", ["louder", "Make it quieter.", "mute", "sound on"], ["volume 60", "volume 40", "mute 1", "volume 50"])
+        ("de", ["lauter", "leiser", "Ton aus", "Ton an"], ["volume 60", "volume 40", "mute 1", "volume 50"])
+        ("fr", ["plus fort", "baisse le son", "coupe le son", "remets le son"], ["volume 60", "volume 40", "mute 1", "volume 50"])
+        ("es", ["más alto", "baja el volumen", "silencio", "activa el sonido"], ["volume 60", "volume 40", "mute 1", "volume 50"])
+        ("ar", ["ارفع الصوت", "اخفض الصوت", "اكتم الصوت", "شغّل الصوت"], ["volume 60", "volume 40", "mute 1", "volume 50"])
+    ] {
+        for i in 0..lines.len() {
+            let d = ms_desk(if i == 3 { "sound 50 1\n" } else { "sound 50 0\n" })
+            if tongue != "en" {
+                d.submit("in ${tongue_name(tongue)}")
+                let _ = d.tick(d.now + 200)
+            }
+            let said = ms_said(mut d, lines[i])
+            let got = d.ms_orders()
+            assert got.len() == 1 && got[0] == orders[i]
+            // Answered in the person's language, with the three buttons for a finger.
+            assert said.contains(["60", "40", "", "50"][i]) && d.glass.next_up.all.len() == 3
+        }
+    }
+}
+
+test "machine sound: the keys of a laptop, and the buttons under the answer" {
+    let d = ms_desk("sound 95 0\n")
+    d.machine_told("key louder\n")
+    assert d.ms_orders()[0] == "volume 100" && d.toast.contains("100")
+    d.machine_told("key louder\n")
+    assert d.ms_orders().len() == 0 && d.machine.volume == 100
+    // The mute key turns it off, and the second press on again, at the volume it had.
+    d.machine_told("key mute\n")
+    assert d.ms_orders()[0] == "mute 1" && d.machine.muted
+    d.machine_told("key mute\n")
+    assert d.ms_orders()[0] == "volume 100" && !d.machine.muted
+    // Quieter stops at 10; off is its own word.
+    let q = ms_desk("sound 10 0\n")
+    assert ms_said(mut q, "quieter").contains("mute") && q.ms_orders().len() == 0 && q.machine.volume == 10
+    // Pressing the button under the answer does what the word does.
+    let b = ms_desk("sound 30 0\n")
+    let _ = ms_said(mut b, "louder")
+    let _ = b.ms_orders()
+    b.next_do(b.glass.next_up.all[1].clone())
+    let _ = b.tick(b.now + 10)
+    assert b.machine.volume == 30 && b.ms_orders()[0] == "volume 30"
+    // Off, and louder turns it on again.
+    let m = ms_desk("sound 70 1\n")
+    assert m.machine.muted && ms_said(mut m, "louder").contains("80") && m.ms_orders()[0] == "volume 80" && !m.machine.muted
+}
+
+test "machine sound: who may change it, and where there is none" {
+    // What the body found gives the kernel its speaker and microphone, which it hadn't when it started.
+    let p = ms_desk("sound 50 0\nmicrophone 1\n")
+    assert p.powers & FAR_SPEAKER != 0 && p.powers & FAR_MIC != 0
+    p.machine_told("sound none\nmicrophone 0\n")
+    assert p.powers & (FAR_SPEAKER | FAR_MIC) == 0
+    // Another device and a voice may, as they may change the light.
+    let r = ms_desk("sound 50 0\n")
+    r.remote = true
+    let _ = ms_said(mut r, "louder")
+    assert r.ms_orders()[0] == "volume 60"
+    // A model may turn it up or down, but not off: a reminder would then ring for nobody.
+    let m = ms_desk("sound 50 0\n")
+    m.glass.meaning_done = true
+    assert ms_said(mut m, "mute").contains("this computer itself") && m.ms_orders().len() == 0 && !m.machine.muted
+    // No card: it says so, by words and by keys, and orders nothing.
+    let n = ms_desk("sound none\n")
+    assert ms_said(mut n, "louder").contains("sound card") && n.ms_orders().len() == 0
+    n.machine_told("key mute\n")
+    assert n.toast.contains("sound card") && n.ms_orders().len() == 0
+}
+
+test "machine sound: sentences that only sound like it stay somebody else's" {
+    for line in ["remind me to turn the music louder at 5pm", "write notes/loud.txt louder", "make the font louder and bigger", "a timer for 5 minutes called mute", "mute the chat with Sam"] {
+        let d = ms_desk("sound 50 0\n")
+        let _ = ms_said(mut d, line)
+        for o in d.ms_orders() { assert !o.starts_with("volume") && !o.starts_with("mute") }
+        assert d.machine.volume == 50 && !d.machine.muted
+    }
+    // On a body that isn't the whole computer, louder is not this computer's to do.
+    let o = Desk.new(100, 40, 1_750_000_000_000, "pc")
+    let _ = o.load([], false)
+    o.machine_told("sound 50 0\n")
+    assert !o.machine.sounds && o.ms_orders().len() == 0
+}

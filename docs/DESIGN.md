@@ -449,7 +449,7 @@ what could hide or turn text. It needs no right, since it can only call the pers
   the likelier one, and the other one stands beside the draft. What can't be noticed ("when I leave work") is said, and nothing is made.
 
 What each body does: Android `docs/ANDROID.md`, Apple `docs/APPLE.md`. A page adds a notification, if allowed, and the name of its tab; while it is closed nothing
-rings. A terminal without a speaker rings its bell. Windows adds a note at the tray. The session wakes a dark screen. A computer that starts straight into Heme shows the card, and has no sound.
+rings. A terminal without a speaker rings its bell. Windows adds a note at the tray. The session wakes a dark screen. A computer that starts straight into Heme shows the card and rings through its sound card, if it has one.
 
 ## Looking ahead
 
@@ -657,6 +657,7 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `wifi forget HEX` | leave it and don't use it again |
 | `board` | a password is asked where somebody pointed: show the keyboard on the screen, if that was a finger |
 | `light N` | the screen's light, 5 to 100 percent |
+| `volume N`, `mute 0\|1` | the sound's volume, 0 to 100, which turns it on again; off or on |
 | `stick ask ID`, a new line, a shelf's question | what is on the USB stick: `list` and `read` of [docs/BRING.md](BRING.md) |
 | `stick out` | let go of the stick |
 | `sleep` | save, then sleep |
@@ -669,6 +670,7 @@ on its first screen with a button. The kernel orders and the body reports, in li
 | `wifi list`, then `n HEX STRENGTH LOCK KNOWN NOW` each | the networks in the order to show them: strength 0 to 100; lock 0 open, 1 a password, 2 more than Heme can give; remembered; in use |
 | `wifi joining\|joined\|wrong\|failed HEX`, `wifi idle` | how it goes |
 | `light none\|N`, `sleep 0\|1` | whether the screen's light can be changed and where it is, whether the computer can sleep |
+| `sound none\|N M`, `microphone 0\|1` | whether there is a card to play on, its volume and 1 when off; whether there is a microphone. The kernel sets power bits 64 and 32 by them |
 | `stick in\|here\|out\|safe\|unreadable` | a stick was put in, is still in after a new start, was pulled out, was let go as asked, can't be read |
 | `stick answer ID 1\|2`, a new line, the answer | 1 with the answer of a shelf, 2 with `{"why"}`: a word for the reason, which the kernel says in the person's language |
 | `key brighter\|darker\|louder\|quieter\|mute\|sleep` | a key of the computer for it was pressed; a lid that closes is `key sleep` |
@@ -691,8 +693,25 @@ keys of a laptop and by the buttons under the answer, and never below 5 percent,
 screen. "sleep", the key for it and a closing lid save everything, put the computer to sleep in memory
 (`body/linux/power.c`, `/sys/power/state`) and start the kernel again on waking, because its clock stood still. Only
 where Linux says it can sleep; an old computer may still not wake, and then nothing is lost but the time. A voice may
-do these, a model's deed never sends the computer to sleep. The image has no sound drivers yet: "louder" and the keys
-for it say so. The battery is in the bar and in the answer to "how much battery is left".
+do these, a model's deed never sends the computer to sleep. The battery is in the bar and in the answer to "how much battery is left".
+
+**Sound.** The body (`body/linux/sound.c`) talks to Linux's sound cards through ALSA's own ioctls, with no library.
+It plays a USB card first, then the computer's own, then a screen's (HDMI), and turns the kernel's sound (16-bit mono,
+24,000 a second) into what the card takes; the microphone's sound becomes 16-bit mono at 16,000. A card is open only
+while something plays or the kernel listens. The card's own controls are set once to a little under full, since a
+fresh Linux leaves many silent; microphones that would play into the speakers stay off. Then it has power bits 64
+and 32, and says `sound N M` (volume 0 to 100, 1 when off), or `sound none`. "louder", "quieter", "mute" and "sound
+on", in five languages, the laptop's keys and the buttons under the answer change it in steps of ten; quieter stops
+at 10, since off is "mute" and says that reminders then show without ringing. Orders: `volume N` (which turns sound on
+again) and `mute 0|1`. The body keeps the volume beside the ledger. A voice or another device may change it; a model
+may turn it up or down but not off. Drivers: the HDA of most PCs since about 2005 (Intel, AMD, NVIDIA and VIA
+chipsets), older PCI cards, USB sound, Intel Atom's HDMI, AMD's microphones and the Pi's jack. Intel's newer sound
+processors (SOF) need firmware the image doesn't carry: `snd_intel_dspcfg.dsp_driver=1` (body/linux/modules.c) has
+them play through HDA instead, and their built-in microphones are silent. AMD's SOF is left out for the same reason. The
+drivers are in `extra-pc.sqfs`, which they make 4.1 MB larger (48.7 to 52.9 MB); the PC image grows by 8.4 MB, as
+HEME-BOOT keeps room for a second copy for updates. `heme.hear-test` on the command line opens the microphone for two
+seconds at the start and logs what came, for `tools/linux_vm_test.py sound`, since only a call or a held button with a
+device that has ears opens it otherwise.
 
 **A USB stick.** It appears when it is put in, with "show the stick" and "take the stick out" to press. The panel is
 the one for the shelves of other devices (`Nook` in `core/shelf.blood`, hosted by `core/machine_stick.blood`): folders,

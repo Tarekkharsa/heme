@@ -123,7 +123,15 @@ can't be joined yet.
 screen where the computer lets Linux do that. "sleep", its key or closing the lid puts the computer to sleep after saving
 everything; some old computers don't wake from it, and then nothing is lost. A USB stick appears when it is put in: "show
 the stick" lists what is on it and opens texts, "keep" copies one into Heme, "take the stick out" lets it go. Heme only
-reads a stick (FAT or exFAT), so it can't copy onto one yet, and it can't show pictures from one yet. There is no sound yet.
+reads a stick (FAT or exFAT), so it can't copy onto one yet, and it can't show pictures from one yet.
+
+**Sound.** Reminders ring, and calls and a voice from your other devices are heard, through the computer's own
+speakers, a USB headset or a screen's speakers, in that order: USB first, then the computer's own, then HDMI. "louder",
+"quieter", "mute" and "sound on", the volume keys of a laptop and the buttons under the answer change it, and the
+volume is kept. A microphone is used in calls. The drivers are those for the HDA of most PCs since about 2005, older
+PCI cards, USB sound, AMD's built-in microphones, and the Pi's headphone jack. Newer Intel laptops play through their
+speakers, but their built-in microphone stays silent, since its sound processor needs firmware the image doesn't carry;
+a USB headset works there. None of this has been tried on a real computer yet.
 
 A Wi-Fi password in the file `wifi` and the invitation are readable by anyone who has the stick, and whoever has the invitation is in your circle for good. A cable needs no settings: the address comes by DHCP.
 Heme contacts nobody by itself, with one exception: a machine whose clock is plainly wrong, such as a Pi, asks
@@ -185,6 +193,7 @@ Everything here ran in QEMU, driven by `tools/linux_vm_test.py`, and nowhere els
 | Kernel crash, program killed, restarted | yes | yes | yes | yes | no |
 | Link frames, HTTPS with a checked certificate | yes | yes | yes | yes | no |
 | Installed from the stick onto an empty disk and over Windows, then started from it | yes | yes | no | no | no |
+| A reminder rings through Intel HDA (into a file), volume and mute, a microphone opened | no | yes | no | no | no |
 
 The link and HTTPS were tried with test frames and addresses named at boot, not by the kernel. One virtual PC also
 joined a circle from the `circle` file, and its first two frames reached a hub; syncing files with a second device was not tried.
