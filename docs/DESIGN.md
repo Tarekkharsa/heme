@@ -219,7 +219,7 @@ needs `net` (or uses a plugin that does).
 As in 0.1 (`heme_boot` … `heme_note`), plus:
 
 A body tells its device's language once after each `heme_load`, as the note `@language` and the setting: `@language de-AT`
-from a browser, `@language ar` from Android or Windows, `@language de_DE.UTF-8` from a terminal's `LANG`. The kernel keeps
+from a browser, `@language ar` from Android, Windows or Apple, `@language de_DE.UTF-8` from a terminal's `LANG`. The kernel keeps
 it in `private/language` when it is one of its five, speaks it until the person says which language they read
 (`system/language`), and never sends it to the circle (`core/here_tongue.blood`). The terminal body takes its time zone
 from `TZ` or `/etc/localtime` itself (`body/rt/zone.h`), unless `HEME_UTC_OFFSET` names one.
