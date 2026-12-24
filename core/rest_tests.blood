@@ -227,3 +227,62 @@ test "rest: a call never sleeps so long that it ends itself, and an open microph
     t.run(3000)
     assert t.phone.far.call.on && t.phone.rest() <= 1000
 }
+
+test "rest: out of sight and back, a device that is alone sleeps on" {
+    for how in [0u32, 1, 2] {
+        let d = ft_desk("=alone", 100, 34, 1, 5)
+        let _ = d.tick(1000)
+        d.key(F0 + 3, 0)
+        let _ = d.tick(1100)
+        let _ = d.tick(40_000)
+        d.follows_leaving(how)
+        for k in 0u64..4 { let _ = d.tick(40_100 + k * 400) }
+        // Nothing but the terminal's seconds may wake it.
+        assert "$how ${d.follows.due} ${d.rest() >= 100}" == "$how 0 true"
+    }
+}
+
+/// Wakes it as a body does for `ms`, and answers how often that was.
+fn Desk.rt_nap(mut d: Desk, ms: u64) -> u64 {
+    let end = d.now + ms
+    let n: u64 = 0
+    while d.now < end {
+        let _ = d.tick(d.now + larger(d.rest(), 16))
+        if d.outward != "" { let _ = d.outward_take() }
+        n += 1
+    }
+    n
+}
+
+/// Whatever was said, pressed and left half done, a device that nobody touches sleeps after a while: a moment that is
+/// over and still waited for would wake it sixty times a second until the battery is empty.
+test "rest: whatever was done, a device left alone sleeps" {
+    let said = "a clock|remind me to drink water every 2 hours|a timer for 10 minutes|dentist tomorrow at 10|a shopping list with milk|weather in Cairo|headlines|what's 7 times 8|open the calendar|write a note|call mum|play music|show my photos|save power|make the letters bigger|undo|help|settings|print the list|who is at home|turn on the light|ask claude for a poem|share the list with Sam|lock|search the web for bread|my routine|budget of 300 a month|read this to me|find my phone|what can you do"
+    let all = said.split("|")
+    let odd = dice(77)
+    for round in 0u64..24 {
+        let powers = [1u32, 0, 2, 3, FAR_SPEAKER | 1, FAR_MIC | FAR_SPEAKER | 1, FAR_HANDS | SETTLE_LOOK | 3, 4 | 8 | 16][round % 8]
+        let d = ft_desk("=alone", if round % 3 == 0 { 44 } else { 110 }, 36, powers, round + 1)
+        let _ = d.tick(1000)
+        let did: Vec<str> = []
+        for _ in 0u64..6 {
+            match odd.roll(6) {
+                0 => { let f = odd.roll(12); d.key(F0 + 1 + f.to_u32(), 0); did.push("F${f + 1}") }
+                1 => { let how = odd.roll(3); d.follows_leaving(how.to_u32()); did.push("leaving $how") }
+                2 => { let (x, y) = (odd.roll(d.grid.w), odd.roll(d.grid.h)); d.point(0, x, y); d.point(2, x, y); did.push("press $x $y") }
+                3 => { d.key(ESC, 0); did.push("esc") }
+                _ => {
+                    let s = all[odd.roll(all.len())].clone()
+                    for c in s.chars() { d.key(c, 0) }
+                    d.key(ENTER, 0)
+                    did.push(s)
+                }
+            }
+            let _ = d.rt_nap(700)
+        }
+        let _ = d.rt_nap(400_000)
+        let looks = d.rt_nap(60_000)
+        // What moves on the screen, a game or a picture, is drawn as often as it moves.
+        if looks > 150 && !d.moves() && !d.turns() && !d.look.fading() { assert "$round, powers $powers, ${std.text.join(did, " / ")}: $looks looks, rest ${d.rest()}, stale ${d.stale}, space ${d.space}, over ${d.over is .None}, follows ${d.follows.due}, moving ${d.glass.moving is .Some(_)}, now ${d.now}" == "it sleeps" }
+    }
+}
