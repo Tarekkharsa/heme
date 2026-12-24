@@ -1,0 +1,313 @@
+/// The home, as two whole systems see it: a phone that asks and the computer whose companion talks to Home Assistant.
+/// The companion is played here; tools/home_test.mjs tests the real one against a pretend Home Assistant, and
+/// tools/home_people_test.mjs both with people at a phone, a watch and a computer.
+namespace heme
+
+const HMT_OFFERS: str = "{\"name\":\"home_look\",\"risk\":\"look\",\"about\":\"What is at home\",\"args\":[]}
+{\"name\":\"home_watch\",\"risk\":\"look\",\"about\":\"The same, when something changes\",\"args\":[]}
+{\"name\":\"home_set\",\"risk\":\"safe\",\"about\":\"Turn something at home on or off, or set it\",\"args\":[{\"name\":\"thing\",\"about\":\"which\",\"max\":64},{\"name\":\"called\",\"about\":\"its name\",\"max\":48},{\"name\":\"to\",\"about\":\"what\",\"max\":8}]}
+{\"name\":\"home_open\",\"risk\":\"ask\",\"about\":\"Locks, doors, alarms, water\",\"args\":[{\"name\":\"thing\",\"about\":\"which\",\"max\":64},{\"name\":\"called\",\"about\":\"its name\",\"max\":48},{\"name\":\"to\",\"about\":\"what\",\"max\":8}]}"
+
+/// A small home as the companion lists it.
+fn hmt_list() -> str {
+    std.text.join([
+        "home 1¦1766000000¦2026.12.3¦°C",
+        "room¦kitchen¦Kitchen¦Cuisine|Cocina|المطبخ", "room¦living_room¦Living room¦", "room¦bedroom¦Bedroom¦Schlafzimmer|Chambre", "room¦hall¦Hall¦Flur",
+        "thing¦light.kitchen¦kitchen¦light¦¦0¦on¦80¦¦¦1766000000¦Kitchen light¦Küchenlicht",
+        "thing¦light.lamp_left¦living_room¦light¦¦0¦off¦¦¦¦1766000000¦Lamp¦",
+        "thing¦light.lamp_right¦living_room¦light¦¦0¦on¦40¦¦¦1766000000¦Lamp¦",
+        "thing¦light.hall¦hall¦light¦¦0¦off¦¦¦¦1766000000¦Hall light¦",
+        "thing¦climate.bedroom¦bedroom¦heat¦¦0¦heat¦19.5¦20¦°C¦1766000000¦Bedroom heating¦",
+        "thing¦cover.living¦living_room¦cover¦shutter¦0¦open¦100¦¦¦1766000000¦Living room blinds¦",
+        "thing¦lock.front_door¦hall¦lock¦¦1¦locked¦¦¦¦1766000000¦Front door¦main door",
+        "thing¦sensor.kitchen_temp¦kitchen¦sensor¦temperature¦0¦value¦21.5¦¦°C¦1766000000¦Kitchen temperature¦",
+        "thing¦switch.kettle¦kitchen¦switch¦¦1¦off¦¦¦¦1766000000¦Kettle¦",
+    ], "\n")
+}
+
+/// What the companion answers to one deed or look, by the deed's name.
+fn hmt_answer(body: str, list: str) -> (u32, str) {
+    if body.contains("\"name\":\"home_look\"") || body.contains("\"name\":\"home_watch\"") { return if list == "" { (0, "Home Assistant does not answer at 10.0.0.9:8123. Is it switched on?") } else { (200, list.clone()) } }
+    let at = (body.find("\"thing\":\"") ?? return (0, "no thing")) + 9
+    let thing = body[at..(body.find_from("\"", at) ?? at)].clone()
+    let to_at = (body.find("\"to\":\"") ?? return (0, "no to")) + 6
+    let to = body[to_at..(body.find_from("\"", to_at) ?? to_at)].clone()
+    let state = if to == "unlock" { "unlocked" } else if to == "lock" { "locked" } else if to == "open" { "open" } else if to == "close" { "closed" } else if to == "on" || to == "off" { to.clone() } else { "on" }
+    (200, "home done¦yes\nthing¦$thing¦$state¦x")
+}
+
+struct HomeT { t: Two, list: str, did: Vec<str>, hold: bool }
+
+fn hmt_new(phone_powers: u32, pair: bool) -> HomeT { hmt_level(phone_powers, pair, '2') }
+
+/// Level 3 asks first: only then may a phone ask for what opens the house, and always with a card.
+fn hmt_level(phone_powers: u32, pair: bool, level: u32) -> HomeT {
+    let h = HomeT { t: ft_two(phone_powers), list: hmt_list(), did: [], hold: false }
+    // The computer asks its companion again what it offers, and now the home is part of it.
+    h.t.pc.far.offers_at = 0
+    if pair { h.pair(level) }
+    h
+}
+
+/// The bodies, with the computer's companion talking to a home.
+fn HomeT.run(mut h: HomeT, ms: u64) {
+    let end = h.t.now + ms
+    while h.t.now < end {
+        h.t.now += 50
+        let a = h.t.phone.tick(h.t.now)
+        let b = h.t.pc.tick(h.t.now)
+        if a & WANT_SAVE != 0 { h.t.phone.ft_save() }
+        if b & WANT_SAVE != 0 { h.t.pc.ft_save() }
+        if a & WANT_DIAL != 0 { h.t.phone.dialed = h.t.phone.link.dial(); h.t.phone.link.set_up(h.t.phone.dialed != "", h.t.now) }
+        if b & WANT_DIAL != 0 { h.t.pc.dialed = h.t.pc.link.dial(); h.t.pc.link.set_up(h.t.pc.dialed != "", h.t.now) }
+        if a & WANT_UNLOCK != 0 { h.t.unlock += 1 }
+        while h.t.phone.link.next_out() is .Some(f) { let w = h.t.pc.time(); h.t.pc.link.receive(f, mut h.t.pc.store, h.t.now, w) }
+        while h.t.pc.link.next_out() is .Some(f) { let w = h.t.phone.time(); h.t.phone.link.receive(f, mut h.t.phone.store, h.t.now, w) }
+        while h.t.pc.next_job() is .Some(j) {
+            let s = ft_text(j)
+            let nl = s.find("\n") ?? s.len()
+            let head = s[0..nl].clone()
+            let w = head.split(" ")
+            let id = std.num.parse_u64(w[0]) ?? 0
+            let body = s[nl..].trim()
+            if w[1] == "offers" { h.t.pc.job_done(id, 200, std.bytes.of_str("$FT_OFFERS\n$HMT_OFFERS").view_of()) }
+            else if w[1] == "do" && body.contains("\"name\":\"home_") {
+                if !body.contains("home_look") && !body.contains("home_watch") { h.did.push(body.clone()) }
+                // A watch waits for a change: here it never comes, as when nothing at home moves.
+                if body.contains("home_watch") || h.hold { continue }
+                let (status, text) = hmt_answer(body, h.list)
+                h.t.pc.job_done(id, status, std.bytes.of_str(text).view_of())
+            }
+            else { h.t.help(s) }
+        }
+    }
+}
+
+fn HomeT.pair(mut h: HomeT, level: u32) {
+    h.run(1000)
+    h.t.pc.shell_line("hands on")
+    h.run(1000)
+    h.t.phone.shell_line("use ${h.t.pc.link.name}")
+    h.run(2000)
+    assert h.t.pc.far.panels.len() == 1 && h.t.phone.far.panels.len() == 1
+    h.t.pc.key(level, 0)
+    h.t.phone.key('y', 0)
+    h.run(8000)
+}
+
+fn HomeT.type(mut h: HomeT, line: str) {
+    h.t.phone.shell_line(line)
+    h.run(4000)
+}
+
+fn hmt_answer_of(d: Desk) -> str {
+    let out: Vec<str> = []
+    for l in d.glass.answer { out.push(l.text.clone()) }
+    std.text.join(out, " ")
+}
+
+test "home: the companion's list is read strictly, and its names are only text" {
+    let .Some(l) = home_read(hmt_list()) else { assert false
+        return }
+    assert l.rooms.len() == 4 && l.things.len() == 9 && l.things[0].aliases[0] == "Küchenlicht" && l.things[6].risky
+    // What turns writing around or hides it goes; a line that isn't one is left out; a room nobody listed is none.
+    let odd = "${hmt_list()}\nthing¦light.x¦attic¦light¦¦0¦on¦¦¦¦1¦a\u{202E}b\u{200B}c¦\nthing¦LIGHT.Y¦¦light¦¦0¦on¦¦¦¦1¦Upper¦\nthing¦light.z¦¦rocket¦¦0¦on¦¦¦¦1¦Rocket¦\nnonsense"
+    let .Some(m) = home_read(odd) else { assert false
+        return }
+    assert m.things.len() == 10 && m.things[9].name == "abc" && m.things[9].room == ""
+    assert home_read("not a list") is .None && home_read("") is .None
+    // Any size: a list far too long is nothing, and a name far too long is cut.
+    let big = "${hmt_list()}\n"
+    while big.len() <= HOME_TEXT { big.push("thing¦light.k¦kitchen¦light¦¦0¦on¦¦¦¦1¦K¦\n") }
+    assert home_read(big) is .None
+    let long = ""
+    for _ in 0u64..200 { long.push("ab") }
+    let .Some(n) = home_read("home 1¦1¦v¦°C\nthing¦light.l¦¦light¦¦0¦on¦¦¦¦1¦$long¦") else { assert false
+        return }
+    assert n.things[0].name.len() == 48
+    // A state that isn't one of Home Assistant's words, and a number that isn't one.
+    let .Some(o) = home_read("home 1¦1¦v¦°C\nthing¦sensor.t¦¦sensor¦temperature¦0¦value¦1e400¦¦°C¦1¦T¦\nthing¦light.m¦¦light¦¦0¦rm -rf¦¦¦¦1¦M¦") else { assert false
+        return }
+    assert o.things[0].now == "" && o.things[1].state == "other"
+}
+
+test "home: sentences in five languages name the thing, and never by guessing" {
+    let .Some(l) = home_read(hmt_list()) else { assert false
+        return }
+    for (line, verb, id) in [
+        ("Turn off the light in the kitchen", "off", "light.kitchen"), ("turn the kitchen light off", "off", "light.kitchen"), ("switch on the hall light", "on", "light.hall")
+        ("Mach das Licht in der Küche aus", "off", "light.kitchen"), ("schalte das Küchenlicht aus", "off", "light.kitchen"), ("Licht im Flur an", "on", "light.hall")
+        ("éteins la lumière de la cuisine", "off", "light.kitchen"), ("allume la lumière du hall", "on", "light.hall")
+        ("apaga la luz de la cocina", "off", "light.kitchen"), ("enciende la luz del hall", "on", "light.hall")
+        ("أطفئ ضوء المطبخ", "off", "light.kitchen"), ("close the living room blinds", "close", "cover.living"), ("unlock the front door", "unlock", "lock.front_door")
+        ("is the front door locked", "is", "lock.front_door"), ("Ist die Haustür main door abgeschlossen", "is", "lock.front_door"),
+    ] {
+        let .Some(s) = home_said(line) else { assert false
+            return }
+        assert s.verb == verb && !s.later
+        let f = home_find(l, s.phrase, if verb == "is" { "" } else { home_can(s) })
+        assert f.picks.len() == 1 && l.things[f.picks[0]].id == id
+    }
+    // Two lamps of one name: both fit, and Heme asks.
+    let .Some(s) = home_said("turn on the lamp") else { assert false
+        return }
+    assert home_find(l, s.phrase, home_can(s)).picks.len() == 2
+    // Numbers and their units.
+    for (line, amount, unit, id) in [("make it 21 degrees in the bedroom", "21", "deg", "climate.bedroom"), ("stell die Heizung im Schlafzimmer auf 21,5 Grad", "21.5", "deg", "climate.bedroom"), ("mets le chauffage de la chambre à 22°", "22", "deg", "climate.bedroom"), ("dim the kitchen light to 40%", "40", "pct", "light.kitchen"), ("pon la luz de la cocina al 30 por ciento", "30", "pct", "light.kitchen")] {
+        let .Some(s) = home_said(line) else { assert false
+            return }
+        assert s.verb == "set" && s.amount == amount && s.unit == unit
+        let f = home_find(l, home_phrase(s), home_can(s))
+        assert f.picks.len() == 1 && l.things[f.picks[0]].id == id && home_to(l.things[f.picks[0]], s) == amount
+    }
+    for (line, verb) in [("what is still on", "still"), ("Was ist noch an", "still"), ("qu'est-ce qui est encore allumé", "still"), ("qué sigue encendido", "still"), ("ما الذي ما زال يعمل", "still"), ("all lights off", "all.off"), ("Alle Lichter aus", "all.off"), ("éteins toutes les lumières", "all.off"), ("apaga todas las luces", "all.off"), ("أطفئ كل الأضواء", "all.off")] {
+        let .Some(s) = home_said(line) else { assert false
+            return }
+        assert s.verb == verb
+    }
+    // At a moment to come: understood, and not done.
+    for line in ["turn the hall light on at sunset", "turn off the kitchen light when I go to bed", "mach das Licht im Flur bei Sonnenuntergang an", "turn on the heating at 7", "allume la lumière à 19 heures", "enciende la luz a las 7", "turn the light off in 10 minutes"] {
+        let .Some(s) = home_said(line) else { assert false
+            return }
+        assert s.later
+    }
+    // Not about the home at all.
+    for line in ["open budget", "what time is it", "add milk to my shopping list", "turn on the timer for 10 minutes please now"] {
+        if home_said(line) is .Some(s) { assert home_find(l, s.phrase, home_can(s)).score == 0 || s.later }
+    }
+    // A light can't be unlocked, a lock can't be turned on, a scene can't be set to 40.
+    let unlock = home_said("unlock the kitchen light") ?? home_saying("", "")
+    assert home_to(l.things[0], unlock) == ""
+}
+
+test "home: a phone turns off the kitchen light through the computer, and reads the front door" {
+    let h = hmt_new(0, true)
+    assert h.t.phone.home.list is .Some(_)
+    h.type("Turn off the light in the kitchen")
+    assert h.did.len() == 1 && h.did[0].contains("\"name\":\"home_set\"") && h.did[0].contains("\"thing\":\"light.kitchen\"") && h.did[0].contains("\"called\":\"Kitchen light\"") && h.did[0].contains("\"to\":\"off\"")
+    assert hmt_answer_of(h.t.phone).contains("Done.") && hmt_answer_of(h.t.phone).contains("Kitchen light: off.")
+    h.type("is the front door locked")
+    assert hmt_answer_of(h.t.phone) == "Front door: locked."
+    h.type("make it 21 degrees in the bedroom")
+    assert h.did.len() == 2 && h.did[1].contains("\"thing\":\"climate.bedroom\"") && h.did[1].contains("\"to\":\"21\"")
+    h.type("all lights off")
+    assert h.did.len() == 3 && h.did[2].contains("\"thing\":\"lights:all\"") && h.did[2].contains("\"to\":\"off\"")
+    h.type("what is still on")
+    let said = hmt_answer_of(h.t.phone)
+    assert said.starts_with("Still on:") && said.contains("Living room blinds")
+    // Nothing of what was read went into the ledger: only the deeds did.
+    let looks: u64 = 0
+    for e in h.t.phone.store.log { if e.note.contains("home_look") || e.note.contains("home_watch") || e.note.contains("Kitchen temperature") { looks += 1 } }
+    assert looks == 0
+}
+
+test "home: what opens the house asks with a card at the phone, and only a touch there says yes" {
+    // A phone that may only do easy things is told what it takes.
+    let e = hmt_new(0, true)
+    e.type("unlock the front door")
+    assert e.did.len() == 0 && hmt_answer_of(e.t.phone).contains("3 ask first")
+    let h = hmt_level(FAR_MIC, true, '3')
+    h.type("unlock the front door")
+    assert h.did.len() == 0 && h.t.phone.far.panels.len() == 1 && h.t.phone.far.panels[0].kind == .Card
+    let (_, rows, _) = h.t.phone.panel_words(56)
+    assert rows[0] == "Unlock “Front door”? Then anyone can open it." && std.text.join(rows, "\n").contains("home_open")
+    // A voice saying yes is no yes.
+    h.t.heard = "yes"
+    h.t.phone.key(TALK, 0)
+    h.run(200)
+    h.t.phone.key(TALKED, 0)
+    h.run(3000)
+    assert h.did.len() == 0
+    h.t.phone.key('y', 0)
+    h.run(4000)
+    assert h.did.len() == 1 && h.did[0].contains("\"name\":\"home_open\"") && h.did[0].contains("\"to\":\"unlock\"")
+    // The kettle is risky too: the easy deed is never asked for it.
+    h.type("turn on the kettle")
+    assert h.did.len() == 1 && h.t.phone.far.panels.len() == 1
+    h.t.phone.key('n', 0)
+    h.run(3000)
+    assert h.did.len() == 1 && hmt_answer_of(h.t.phone) == "All right, nothing was done."
+}
+
+test "home: two that fit are asked about with buttons, and a button names its thing by id" {
+    let h = hmt_new(0, true)
+    h.type("turn on the lamp")
+    assert h.did.len() == 0 && hmt_answer_of(h.t.phone).starts_with("Which one:")
+    let ups = h.t.phone.glass.next_up.all.clone()
+    assert ups.len() == 2 && ups[0].does == .Home && ups[0].line == "light.lamp_left" && ups[0].say.contains("Lamp")
+    h.t.phone.next_do(ups[1])
+    h.run(4000)
+    assert h.did.len() == 1 && h.did[0].contains("\"thing\":\"light.lamp_right\"")
+}
+
+test "home: at a time is said not to be possible, in words, and nothing is done" {
+    let h = hmt_new(0, true)
+    h.type("turn the hall light on at sunset")
+    assert h.did.len() == 0 && hmt_answer_of(h.t.phone).contains("at a set time")
+}
+
+test "home: a device nobody allowed reads and does nothing, and the circle's secret opens nothing" {
+    let h = hmt_new(0, false)
+    h.run(3000)
+    h.type("turn off the kitchen light")
+    assert h.did.len() == 0 && h.t.phone.home.list is .None && hmt_answer_of(h.t.phone).contains("heme-companion setup home")
+    // A question of kind "home" without a key gets "key" and nothing else.
+    let before = h.t.pc.far.jobs.len()
+    h.t.pc.home_asked(h.t.phone.link.id(), 77, "1\nAAAA")
+    assert h.t.pc.far.jobs.len() == before && h.t.pc.home.opens.len() == 0
+    // Allowed, then not any more: the key stops working at once.
+    let u = hmt_new(0, true)
+    assert u.t.pc.home.given.len() == 1
+    u.t.pc.shell_line("hands off")
+    u.run(2000)
+    assert u.t.pc.home.given.len() == 0
+}
+
+test "home: the view shows rooms and things, follows changes, and says honestly when the home is away" {
+    let h = hmt_new(0, true)
+    h.type("show my home")
+    assert h.t.phone.over == .Home
+    let s = h.t.phone.st_screen()
+    assert s.contains("Kitchen") && s.contains("Living room") && s.contains("Front door")
+    // A question that waits for a change is open while the view is.
+    let watch = false
+    for o in h.t.phone.home.out { if o.watch { watch = true } }
+    assert watch
+    // The home goes away: the view says so, and how old what it shows is.
+    h.list = ""
+    h.t.phone.home.got = less(h.t.phone.home.got, 200_000)
+    h.t.phone.home.out = []
+    h.t.phone.home.later = 0
+    h.type("is the front door locked")
+    assert h.t.phone.home.note.contains("doesn't answer") || h.t.phone.st_screen().contains("doesn't answer")
+    let t = h.t.phone.st_screen()
+    assert t.contains("The home doesn't answer now") || t.contains("Home Assistant doesn't answer")
+    // A press on a thing in the view does it.
+    h.list = hmt_list()
+    h.t.phone.over = .None
+    h.type("show the kitchen")
+    assert h.t.phone.over == .Home && h.t.phone.home.room == "kitchen"
+    // "All rooms", then the kitchen light.
+    h.t.phone.key(DOWN, 0)
+    h.t.phone.key(ENTER, 0)
+    h.run(3000)
+    assert h.did.len() == 1 && h.did[0].contains("\"thing\":\"light.kitchen\"") && h.did[0].contains("\"to\":\"off\"")
+}
+
+test "home: at the computer itself, a sentence is a job of its own companion, and what is risky asks here" {
+    let h = hmt_new(0, false)
+    h.run(4000)
+    assert h.t.pc.home_here() && h.t.pc.home.list is .Some(_)
+    h.t.pc.shell_line("turn off the kitchen light")
+    h.run(2000)
+    assert h.did.len() == 1 && h.did[0].contains("\"thing\":\"light.kitchen\"")
+    h.t.pc.shell_line("unlock the front door")
+    h.run(2000)
+    assert h.did.len() == 1 && h.t.pc.far.panels.len() == 1 && h.t.pc.far.panels[0].kind == .Mine
+    let (_, rows, _) = h.t.pc.panel_words(56)
+    assert rows[0].starts_with("Unlock “Front door”?")
+    h.run(1000)
+    h.t.pc.key('y', 0)
+    h.run(2000)
+    assert h.did.len() == 2 && h.did[1].contains("home_open")
+}

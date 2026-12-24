@@ -1,0 +1,953 @@
+/// The home from every device of the circle: sentences, a view with buttons, and the way to the one computer whose
+/// companion talks to the family's Home Assistant. home.blood reads what the companion sends; docs/HOME.md says why.
+///
+/// Reading goes a sealed way of its own, as the shelves and the browser do: a key from hands, then questions of kind
+/// "home" that only an allowed device can open. So the view follows changes without a line in the ledger for each.
+/// Doing is always a deed of hands: home_set for what is easy to undo, home_open for whatever opens or guards the
+/// house, which always gets a card that is answered at the device in the person's hand.
+namespace heme
+
+const HOME_DEED: str = "open-home"
+/// A key nobody used for this long is worth nothing.
+const HOME_AGE: u64 = 1_800_000
+/// How long a look may take, and one that waits for a change: the companion answers that after 25 seconds.
+const HOME_WAIT: u64 = 30_000
+const HOME_WATCH_WAIT: u64 = 50_000
+/// What was read longer ago is said to be old.
+const HOME_OLD: u64 = 90_000
+/// A list this young answers a question without asking again.
+const HOME_FRESH: u64 = 8_000
+/// How long a deed may stay on its way before the view stops showing it so.
+const HOME_BUSY: u64 = 60_000
+const HOME_KEY: u64 = 20_000
+/// Questions of other devices that this one works on at once.
+const HOME_LENT: u64 = 6
+
+/// A question on its way: a job here, or a question `link` with number `n` to another device.
+struct HomeOut { job: u64, link: u64, n: u64, watch: bool, until: u64 }
+/// A question of another device that has no answer yet.
+struct HomeOpen { peer: str, id: u64, n: u64, job: u64, watch: bool }
+/// A row of the view: a room (`room:ID`), all rooms, a thing (its place in the list), or close.
+struct HomeRow { what: str, at: u64, label: str, hint: str, read: str, on: bool }
+struct HomePlan { r: Rect, says: Vec<Line>, rows: Vec<(u64, Rect)>, more: u64 }
+
+pub struct Home {
+    /// The computer that talks to the home, what it sent last, and when that came by this device's clock.
+    from_: str, list: Option<HomeList>, got: u64
+    /// Why the last question got no list, as a key of `home_why`, and Home Assistant's own words when it said no.
+    why: str, said: str, asked: u64
+    out: Vec<HomeOut>
+    key: Option<ShelfLock>, key_at: u64, since: u64, waiting: bool
+    /// A sentence that waits for the list.
+    wish: Option<HomeSaid>, wish_until: u64
+    /// When two or more things fit: which, and what the sentence asked.
+    choice: Vec<str>, choice_said: Option<HomeSaid>
+    /// The view: a room or "" for all, the row chosen, a press, and what the last deed said.
+    room: str, pick: u64, pressed: bool, note: str
+    later: u64, fails: u64
+    /// Things a deed is on its way for, with when it was asked.
+    busy: Vec<(str, u64)>
+    given: Vec<ShelfLock>, opens: Vec<HomeOpen>
+}
+
+pub fn Home.new() -> Home {
+    Home {
+        from_: "", list: .None, got: 0, why: "", said: "", asked: 0, out: [], key: .None, key_at: 0, since: 0, waiting: false
+        wish: .None, wish_until: 0, choice: [], choice_said: .None, room: "", pick: 0, pressed: false, note: "", later: 0, fails: 0
+        busy: [], given: [], opens: []
+    }
+}
+
+// Which computer
+
+/// Whether this computer's companion talks to a home.
+fn Desk.home_here(d: Desk) -> bool { d.powers & FAR_HANDS != 0 && hands_find_offer(d.far.hands.offers, "home_look") is .Some(_) }
+
+/// The computer whose companion talks to the home: this one, or one that a person allowed this device to use.
+fn Desk.home_from(d: Desk) -> str {
+    if d.home_here() { return d.far_id() }
+    let any = ""
+    for h in d.far.hands.hosts {
+        if hands_find_offer(h.offers, HOME_DEED) is .None { continue }
+        for p in d.link.peers() { if p.id == h.id && p.here {
+            if h.id == d.home.from_ { return h.id.clone() }
+            if any == "" { any = h.id.clone() }
+        } }
+    }
+    any
+}
+
+fn Desk.home_use(mut d: Desk, from_: str) {
+    if d.home.from_ == from_ { return }
+    d.home.from_ = from_.clone()
+    d.home.list = .None
+    d.home.key = .None
+    d.home.out = []
+    d.home.why = ""
+}
+
+// Asking for the list
+
+/// Asks for the list, or with `watch` for the list as soon as something changes. False when nobody can be asked.
+fn Desk.home_ask(mut d: Desk, watch: bool) -> bool {
+    let from_ = d.home_from()
+    if from_ == "" { return false }
+    d.home_use(from_)
+    for o in d.home.out { if o.watch == watch { return true } }
+    let until = d.now + if watch { HOME_WATCH_WAIT } else { HOME_WAIT }
+    let name = if watch { "home_watch" } else { "home_look" }
+    if from_ == d.far_id() {
+        let job = d.far.next
+        d.far_job(if watch { .HomeWatch } else { .Home }, "do", far_bytes(hands_json_deed(job, name, [])), "", 0, 0, "")
+        d.home.out.push(HomeOut { job, link: 0, n: 0, watch, until })
+        return true
+    }
+    let .Some(l) = d.home.key.clone() else {
+        if !watch { d.home.waiting = true }
+        if d.home.since == 0 { d.home.since = d.now }
+        d.home_want()
+        return true
+    }
+    let n = l.last + 1
+    d.home.key = .Some(ShelfLock { peer: from_.clone(), key: l.key, who: ZERO, last: n, until: 0 })
+    let sealed = shelf_seal(l.key, false, d.link.id(), from_, n, std.bytes.of_str(if watch { "watch" } else { "look" }))
+    let link = d.link.ask(from_, "home", "$n\n$sealed")
+    d.home.out.push(HomeOut { job: 0, link, n, watch, until })
+    true
+}
+
+fn Desk.home_want(mut d: Desk) {
+    if d.now < d.home.key_at { return }
+    d.home.key_at = d.now + 6000
+    d.far.hands.want(Deed { to: d.home.from_.clone(), name: HOME_DEED.clone(), args: [] }, false, d.now)
+}
+
+/// The deed's result: the key, or why there is none.
+pub fn Desk.home_got(mut d: Desk, from_: str, ok: bool, text: str) {
+    if from_ != d.home.from_ { return }
+    d.home.key_at = 0
+    d.home.key = .None
+    if ok && text.len() == 64 {
+        let key = ZERO
+        let raw = std.bytes.of_str(text)
+        for i in 0u64..32 {
+            let v: u32 = 0
+            for c in raw[i * 2..i * 2 + 2] { v = v * 16 + if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { return } }
+            key[i] = v.to_u8()
+        }
+        d.home.key = .Some(ShelfLock { peer: from_.clone(), key, who: ZERO, last: 0, until: 0 })
+        d.home.since = 0
+        if d.home.waiting {
+            d.home.waiting = false
+            let _ = d.home_ask(false)
+        }
+        return
+    }
+    d.home.waiting = false
+    d.home.since = 0
+    d.home_failed("denied", "")
+}
+
+/// An answer: the list, or why there is none.
+fn Desk.home_in(mut d: Desk, at: u64, ok: bool, text: str) {
+    let .Some(o) = (try d.home.out.remove(at)).ok() else { return }
+    d.stale = true
+    if ok {
+        if move home_read(text) is .Some(l) {
+            d.home.list = .Some(move l)
+            d.home.got = d.now
+            d.home.why = ""
+            d.home.said = ""
+            d.home.fails = 0
+            d.home.later = 0
+            if d.home.wish.clone() is .Some(s) {
+                d.home.wish = .None
+                d.home_run(s)
+            }
+            return
+        }
+        // Something answered that is no list: the same as no answer, for whoever waits.
+        d.home_failed("wrong", "")
+        return
+    }
+    let (why, said) = home_why_of(text)
+    d.home_failed(why, said)
+    if o.watch { d.home.later = d.now + (5000u64 << smaller(d.home.fails, 6)) }
+}
+
+/// Nothing came. Whoever waits for it hears why.
+fn Desk.home_failed(mut d: Desk, why: str, said: str) {
+    d.stale = true
+    d.home.why = why.clone()
+    d.home.said = said.clone()
+    d.home.fails += 1
+    if d.home.wish is .Some(_) {
+        d.home.wish = .None
+        d.home_tell(d.home_why_words(), 4)
+    }
+}
+
+/// What a failure of the companion is, by how it begins. Home Assistant's own words are kept only when it said no.
+fn home_why_of(text: str) -> (str, str) {
+    let t = home_clean(text, 300)
+    if t.contains("does not answer") { return ("off", "") }
+    if t.contains("does not accept this key") { return ("key", "") }
+    if t.contains("is not Home Assistant") || t.contains("not Home Assistant") { return ("wrong", "") }
+    if t.contains("No device is called") || t.contains("certificate") { return ("address", "") }
+    if t.contains("may have happened") { return ("broke", "") }
+    if t.contains(" now. Nothing was done") || t.contains("not in Home Assistant any more") { return ("renamed", "") }
+    if t.contains("needs its code") { return ("code", "") }
+    if t.contains("not connected") || t.contains("is turned off") || t.contains("not allowed") || t.contains("no action called") { return ("notset", "") }
+    if t.contains("too long") || t.contains("gave no answer") || t.contains("didn't answer") { return ("slow", "") }
+    if t.contains("always asks first") { return ("asks", "") }
+    if t.contains("may not do that here") || t.contains("may not do risky things") { return ("level", "") }
+    if t.starts_with("Home Assistant said no: ") { return ("said", clipped(t[24..t.len()].clone(), 160)) }
+    if t.contains("cannot") || t.contains("can be set from") || t.contains("must be a number") || t.contains("can only be") { return ("cant", "") }
+    ("other", clipped(t, 160))
+}
+
+/// Why there is no list, in the person's words, with what to do.
+fn Desk.home_why_words(d: Desk) -> str {
+    let name = if d.home.from_ == d.far_id() { d.link.name.clone() } else { d.peer_name(d.home.from_) }
+    let w = d.home.why
+    if w == "said" || w == "other" { return d.word_with("home.why.$w", "text", d.home.said) }
+    if w == "" { return d.word("home.why.slow") }
+    d.word_with("home.why.$w", "name", name)
+}
+
+/// An answer of the circle. True when it was for the home. Only what opens with the key is believed.
+pub fn Desk.home_answered(mut d: Desk, link: u64, status: u32, text: str) -> bool {
+    let at = d.home.out.len()
+    for i in 0..d.home.out.len() { if d.home.out[i].link == link && link != 0 { at = i } }
+    if at == d.home.out.len() { return false }
+    let n = d.home.out[at].n
+    if status == 0 && text == "key" {
+        // The computer started anew, or the key grew old: another one, and the question again.
+        let watch = d.home.out[at].watch
+        let _ = d.home.out.remove(at) catch { std.NotFound { .. } => return true }
+        if d.home.key is .Some(l) { if l.last <= n + 8 { d.home.key = .None } }
+        if !watch { let _ = d.home_ask(false) }
+        return true
+    }
+    if status != 0 { if d.home.key is .Some(l) { if shelf_unseal(l.key, true, d.home.from_, d.link.id(), n, text) is .Some(raw) {
+        if raw.len() > 0 {
+            if raw[0] == 2 {
+                // A newer question of this device waits for the change instead.
+                let _ = d.home.out.remove(at) catch { std.NotFound { .. } => return true }
+                return true
+            }
+            d.home_in(at, raw[0] == 1, std.text.from_utf8_lossy(raw.view_range(1, raw.len())))
+            return true
+        }
+    } } }
+    d.home_in(at, false, "${d.peer_name(d.home.from_)} didn't answer.")
+    true
+}
+
+/// A job of the companion here is done: for this device, or for another one.
+pub fn Desk.home_job(mut d: Desk, j: FarJob, ok: bool, text: str) {
+    if j.peer != "" {
+        d.home_reply(j.id, ok, text)
+        return
+    }
+    for i in 0..d.home.out.len() { if d.home.out[i].job == j.id && j.id != 0 {
+        d.home_in(i, ok, text)
+        return
+    } }
+}
+
+// At the computer that talks to the home
+
+fn Desk.home_allows(d: Desk, peer: str) -> Option<[u8; 32]> {
+    if !d.far.hands.on || !d.home_here() { return .None }
+    let i = d.far.hands.trusted_at(peer)?
+    if d.far.hands.trusted[i].level == .None { .None } else { .Some(d.far.hands.trusted[i].key) }
+}
+
+/// Hands says that this is really that device and that a person allowed it. The key travels as the deed's result,
+/// which only that device can open.
+pub fn Desk.home_give(mut d: Desk, peer: str, deed: u64) {
+    let .Some(who) = d.home_allows(peer) else {
+        d.far.hands.finished(deed, false, "this computer doesn't talk to a home", d.now)
+        return
+    }
+    let key = d.far.hands.draw()
+    d.home.given.retain { l => l.peer != peer }
+    d.home_shut(peer)
+    d.home.given.push(ShelfLock { peer: peer.clone(), key, who, last: 0, until: d.now + HOME_AGE })
+    d.far.hands.finished(deed, true, hex(key, 32), d.now)
+}
+
+/// A question of kind "home": "look" or "watch", sealed with the key that device got.
+pub fn Desk.home_asked(mut d: Desk, from_: str, id: u64, text: str) {
+    let nl = text.find("\n") ?? 0
+    let n = std.num.parse_u64(text[0..nl]) ?? 0
+    let who = d.home_allows(from_)
+    for i in 0..d.home.given.len() {
+        let l = d.home.given[i]
+        if l.peer != from_ || d.now >= l.until { continue }
+        let .Some(key) = who else { break }
+        if !hands_same(key, l.who) { break }
+        // An old number is a question that somebody plays again.
+        if n <= l.last || n > 0xFFFF_FFFF { return }
+        let .Some(raw) = shelf_unseal(l.key, false, from_, d.link.id(), n, text[nl..].trim()) else { break }
+        d.home.given[i].last = n
+        d.home.given[i].until = d.now + HOME_AGE
+        d.home_lend(from_, id, n, std.text.from_utf8_lossy(raw.view_of()))
+        return
+    }
+    // Says nothing about who is allowed. A device that is gets a new key and asks again.
+    d.link.answer(from_, id, 0, "key")
+}
+
+fn Desk.home_lend(mut d: Desk, from_: str, id: u64, n: u64, text: str) {
+    let watch = text == "watch"
+    if !watch && text != "look" {
+        d.home_seal(from_, id, n, 0, "the question makes no sense")
+        return
+    }
+    // Only the newest question of a device waits for a change.
+    let old: Vec<u64> = []
+    let busy: u64 = 0
+    for o in d.home.opens { if o.peer == from_ && o.watch == watch { old.push(o.job) } else { busy += 1 } }
+    for j in old {
+        for o in d.home.opens { if o.job == j { d.home_seal(o.peer, o.id, o.n, 2, "") } }
+        d.home.opens.retain { o => o.job != j }
+        d.far_end_job(j)
+    }
+    if busy >= HOME_LENT {
+        d.home_seal(from_, id, n, 0, "The home is busy with your other devices.")
+        return
+    }
+    let job = d.far.next
+    d.home.opens.push(HomeOpen { peer: from_.clone(), id, n, job, watch })
+    d.far_job(if watch { .HomeWatch } else { .Home }, "do", far_bytes(hands_json_deed(job, if watch { "home_watch" } else { "home_look" }, [])), from_, id, 0, "")
+}
+
+/// Answers a question of another device, sealed: 1 and the list, 0 and why not, 2 when a newer one waits instead.
+fn Desk.home_seal(mut d: Desk, peer: str, id: u64, n: u64, status: u8, text: str) {
+    for l in d.home.given {
+        if l.peer != peer { continue }
+        let b = std.bytes.Bytes.new()
+        b.push_byte(status)
+        b.push_str(clipped(text, 9000))
+        d.link.answer(peer, id, 200, shelf_seal(l.key, true, d.link.id(), peer, n, b.view_of()))
+        return
+    }
+}
+
+fn Desk.home_reply(mut d: Desk, job: u64, ok: bool, text: str) {
+    let at = d.home.opens.len()
+    for i in 0..d.home.opens.len() { if d.home.opens[i].job == job { at = i } }
+    if at == d.home.opens.len() { return }
+    let .Some(o) = (try d.home.opens.remove(at)).ok() else { return }
+    d.home_seal(o.peer, o.id, o.n, if ok { 1 } else { 0 }, text)
+}
+
+/// Whoever may not use the home any more gets nothing more, at once.
+fn Desk.home_guard(mut d: Desk) {
+    let gone: Vec<str> = []
+    for l in d.home.given {
+        let good = false
+        if d.home_allows(l.peer) is .Some(key) { good = hands_same(key, l.who) && d.now < l.until }
+        if !good { gone.push(l.peer.clone()) }
+    }
+    for g in gone {
+        d.home_shut(g)
+        d.home.given.retain { l => l.peer != g }
+    }
+}
+
+fn Desk.home_shut(mut d: Desk, peer: str) {
+    let jobs: Vec<u64> = []
+    for o in d.home.opens { if o.peer == peer { jobs.push(o.job) } }
+    for j in jobs { d.far_end_job(j) }
+    d.home.opens.retain { o => o.peer != peer }
+}
+
+// Sentences
+
+/// Whether a sentence is for the home, and what it asks. With a list its names decide; without one, only a sentence
+/// that names a kind of thing ("light", "Heizung") or the whole home is taken.
+fn Desk.home_claim(d: Desk, line: str) -> Option<HomeSaid> {
+    if d.settle.typing != "" || d.over == .Letters { return .None }
+    let s = home_said(line)?
+    if s.verb is "still" | "all.on" | "all.off" | "warm" || s.verb == "show" && s.phrase == "" { return .Some(s) }
+    if d.home.list is .Some(l) {
+        let f = home_find(l, home_phrase(s), if s.verb is "is" | "show" { "" } else { home_can(s) })
+        if f.score > 0 || f.room != "" { return .Some(s) }
+    }
+    if s.verb == "show" { return .None }
+    let kind = false
+    for x in home_key(s.phrase) { if home_kind_word(x) != "" { kind = true } }
+    if kind || s.verb == "set" && s.unit == "deg" { .Some(s) } else { .None }
+}
+
+/// A line at the prompt.
+pub fn Desk.home_hears(mut d: Desk, line: str) -> bool {
+    let .Some(s) = d.home_claim(line) else { return false }
+    d.home_run(s)
+    true
+}
+
+/// A spoken line: the same, before the voice's own rules take "lock" and "open" for the computer.
+pub fn Desk.home_spoken(mut d: Desk, said: str) -> bool {
+    let .Some(s) = d.home_claim(said) else { return false }
+    d.far.voice.doing(d.now)
+    d.home_run(s)
+    true
+}
+
+/// Says what came of it: on the screen, and aloud when it was asked aloud.
+fn Desk.home_tell(mut d: Desk, text: str, tone: u32) {
+    d.stale = true
+    if d.far.voice.phase is .Doing | .Thinking { if d.far.call.on { d.call_result(tone != 4, text) } else { d.far_answer(text) } }
+    if d.over == .Home { d.home.note = text.clone() } else { d.glass.answer = [Line { text: text.clone(), tone }] }
+}
+
+/// Does what a sentence asked, now or as soon as the list is there.
+fn Desk.home_run(mut d: Desk, s: HomeSaid) {
+    d.home.choice = []
+    if s.later {
+        d.home_tell(d.word("home.later"), 6)
+        return
+    }
+    if d.home_from() == "" {
+        d.home_tell(d.word("home.none"), 6)
+        return
+    }
+    // A question wants what is so now; a deed is checked by name at the companion anyway.
+    let asks = s.verb is "is" | "still" | "warm"
+    let young = d.home.list is .Some(_) && d.now < d.home.got + (if d.home_watching() { HOME_OLD } else { HOME_FRESH })
+    if d.home.list is .None || asks && !young {
+        d.home.wish = .Some(s.clone())
+        d.home.wish_until = d.now + HOME_WAIT + 5000
+        if !d.home_ask(false) { d.home.wish = .None }
+        if d.over != .Home && !(d.far.voice.phase is .Doing | .Thinking) { d.glass.answer = [Line { text: d.word("home.asking"), tone: 1 }] }
+        return
+    }
+    let .Some(l) = d.home.list.clone() else { return }
+    if s.verb == "show" {
+        let f = home_find(l, s.phrase, "")
+        d.home_view(f.room)
+        return
+    }
+    if s.verb == "still" {
+        let on: Vec<str> = []
+        for t in l.things { if home_still_on(t) { on.push(t.name.clone()) } }
+        if on.len() == 0 { d.home_tell(d.word("home.still.none"), 0) } else { d.home_tell(d.word_with("home.still.some", "list", home_list_words(on, 8)), 0) }
+        return
+    }
+    if s.verb == "all.on" || s.verb == "all.off" {
+        d.home_group("", if s.verb == "all.on" { "on" } else { "off" })
+        return
+    }
+    if s.verb == "is" || s.verb == "warm" {
+        let f = if s.verb == "warm" { home_find(l, if s.phrase == "" { "temperature" } else { "${s.phrase} temperature" }, "") } else { home_find(l, s.phrase, "") }
+        let picks: Vec<u64> = []
+        for i in f.picks { if s.verb != "warm" || home_is_kind(l.things[i], "temperature") { picks.push(i) } }
+        // "How warm is it" without a room: the rooms that say it.
+        if picks.len() == 0 && s.verb == "warm" { for i in 0..l.things.len() { if home_is_kind(l.things[i], "temperature") && picks.len() < 6 { picks.push(i) } } }
+        if picks.len() == 0 {
+            d.home_tell(d.word_with("home.unknown", "name", s.phrase), 6)
+            return
+        }
+        let out: Vec<str> = []
+        for i in picks { if out.len() < 6 { out.push(d.home_reads(l.things[i])) } }
+        d.home_tell(std.text.join(out, " "), 0)
+        return
+    }
+    let f = home_find(l, home_phrase(s), home_can(s))
+    // "Lights off in the kitchen", and a room alone: its lights, all at once.
+    if f.group && (s.verb == "on" || s.verb == "off") {
+        let lights = true
+        for i in f.picks { if l.things[i].kind != "light" { lights = false } }
+        if lights && f.picks.len() > 1 || f.picks.len() == 0 && f.room != "" || f.picks.len() > 0 && f.score == 1 && lights {
+            d.home_group(f.room, s.verb)
+            return
+        }
+    }
+    if f.picks.len() == 0 {
+        // A name of something that can't do this is said so; a word nobody uses at home too.
+        let any = home_find(l, s.phrase, "")
+        if any.picks.len() == 1 { d.home_tell(d.word_with("home.cant", "thing", l.things[any.picks[0]].name), 6) } else { d.home_tell(d.word_with("home.unknown", "name", s.phrase), 6) }
+        return
+    }
+    if f.picks.len() > 1 {
+        d.home_ask_which(l, f.picks, s)
+        return
+    }
+    d.home_do(l.things[f.picks[0]], s)
+}
+
+/// The names, at most `most` of them, then how many more.
+fn home_list_words(names: Vec<str>, most: u64) -> str {
+    let out: Vec<str> = []
+    for k in 0..smaller(names.len(), most) { out.push(names[k].clone()) }
+    let s = std.text.join(out, ", ")
+    if names.len() > most { "$s +${names.len() - most}" } else { s }
+}
+
+/// Two or more fit: Heme asks with a button for each, and never guesses.
+fn Desk.home_ask_which(mut d: Desk, l: HomeList, picks: Vec<u64>, s: HomeSaid) {
+    d.home.choice = []
+    let offers: Vec<NextUp> = []
+    let names: Vec<str> = []
+    for i in picks {
+        if d.home.choice.len() >= 3 { break }
+        let t = l.things[i]
+        d.home.choice.push(t.id.clone())
+        let room = d.home_room_name(l, t.room)
+        // Two of one name tell apart by their room.
+        let say = if room != "" && home_same_names(l, picks, t.name) { "${t.name} · $room" } else { t.name.clone() }
+        names.push(say.clone())
+        offers.push(NextUp { say: clipped(say, 40), line: t.id.clone(), does: .Home })
+    }
+    d.home.choice_said = .Some(s.clone())
+    d.home_tell(d.word_with("home.which", "list", std.text.join(names, ", ")), 6)
+    // The buttons are no sentence: pressing one names a thing by its place, never by its words.
+    d.glass.next_up = NextSteps { all: move offers, about: "", until: d.now + 120_000 }
+}
+
+fn home_same_names(l: HomeList, picks: Vec<u64>, name: str) -> bool {
+    let n: u64 = 0
+    for i in picks { if l.things[i].name == name { n += 1 } }
+    n > 1
+}
+
+fn Desk.home_room_name(d: Desk, l: HomeList, id: str) -> str {
+    for r in l.rooms { if r.id == id { return r.name.clone() } }
+    ""
+}
+
+/// A button of the question was pressed, or its words said.
+pub fn Desk.home_chosen(mut d: Desk, id: str) {
+    let .Some(s) = d.home.choice_said.clone() else { return }
+    if !d.home.choice.contains(id) { return }
+    d.home.choice = []
+    d.home.choice_said = .None
+    d.glass.next_up = NextSteps.new()
+    let .Some(l) = d.home.list.clone() else { return }
+    for t in l.things { if t.id == id {
+        d.home_do(t, s)
+        return
+    } }
+    d.home_tell(d.word("home.why.renamed"), 4)
+}
+
+// Doing
+
+/// Asks the computer to do it, with a card first for whatever opens or guards the house.
+fn Desk.home_do(mut d: Desk, t: HomeThing, s: HomeSaid) {
+    let to = home_to(t, s)
+    if to == "" {
+        d.home_tell(d.word_with("home.cant", "thing", t.name), 6)
+        return
+    }
+    d.home_deed(t.id, t.name, to, t.risky)
+}
+
+fn Desk.home_deed(mut d: Desk, thing: str, called: str, to: str, risky: bool) {
+    let from_ = d.home_from()
+    if from_ == "" {
+        d.home_tell(d.word("home.none"), 6)
+        return
+    }
+    d.home.busy.retain { b => b.0 != thing }
+    d.home.busy.push((thing.clone(), d.now))
+    d.stale = true
+    // The computer judges again by its own list: home_set refuses whatever is risky there.
+    d.far_deed(Deed { to: from_, name: if risky { "home_open" } else { "home_set" }, args: [("thing", thing.clone()), ("called", called.clone()), ("to", to.clone())] }, false)
+}
+
+/// All lights of a room, or of the whole home, on or off together.
+fn Desk.home_group(mut d: Desk, room: str, to: str) {
+    let .Some(l) = d.home.list.clone() else { return }
+    let name = if room == "" { "all" } else { d.home_room_name(l, room) }
+    d.home_deed(if room == "" { "lights:all" } else { "lights:$room" }, name, to, false)
+}
+
+/// What came of home_set or home_open.
+pub fn Desk.home_result(mut d: Desk, name: str, ok: bool, text: str) {
+    d.stale = true
+    if name == "home_look" || name == "home_watch" { return }
+    let done = home_done(text)
+    if !ok || done is .None {
+        d.home.busy = []
+        let (why, said) = home_why_of(text)
+        // A no at the card is the person's own: said as it is.
+        if text == "you said no" {
+            d.home_tell(d.word("home.no"), 1)
+            return
+        }
+        d.home.why = why.clone()
+        d.home.said = said.clone()
+        let words = d.home_why_words()
+        // That was about this deed, not about reading the home.
+        d.home.why = ""
+        d.home.said = ""
+        d.home_tell(words, 4)
+        return
+    }
+    let .Some((all, states)) = done else { return }
+    let out: Vec<str> = []
+    for (id, state) in states {
+        d.home.busy.retain { b => b.0 != id }
+        let shown = id.clone()
+        if d.home.list is .Some(_) {
+            let l = d.home.list ?? return
+            for t in l.things { if t.id == id { shown = t.name.clone() } }
+        }
+        if move std.mem.replace(mut d.home.list, .None) is .Some(l) {
+            let kept = l.clone()
+            for x in mut kept.things { if x.id == id { x.state = state.clone() } }
+            d.home.list = .Some(move kept)
+        }
+        if out.len() < 4 {
+            let t = HomeThing { id: id.clone(), room: "", kind: "", class: "", risky: false, state: state.clone(), now: "", target: "", unit: "", changed: 0, name: shown, aliases: [] }
+            out.push(d.word_with("home.is", "thing", t.name).replace("{state}", d.word("home.state.${home_state_key(t)}")))
+        }
+    }
+    if states.len() > 4 { out.push("+${states.len() - 4}") }
+    d.home.busy.retain { b => !b.0.starts_with("lights:") }
+    d.home_tell(d.word_with(if all { "home.done" } else { "home.done.not" }, "list", std.text.join(out, " ")), if all { 3 } else { 6 })
+    // What the view shows is asked again, so that what else changed is there too.
+    if d.over == .Home { let _ = d.home_ask(false) }
+}
+
+/// A thing in words: what it is doing, its value, what heating is set to.
+fn Desk.home_reads(d: Desk, t: HomeThing) -> str {
+    let state = d.word("home.state.${home_state_key(t)}")
+    if t.kind == "sensor" && t.state == "value" && t.now != "" { return d.word_with("home.is", "thing", t.name).replace("{state}", "${t.now} ${t.unit}".trim()) }
+    if (t.kind == "heat" || t.kind == "water") && t.now != "" {
+        let unit = if t.unit != "" { t.unit.clone() } else { "°" }
+        if t.target != "" { return d.word_with("home.is.heat", "thing", t.name).replace("{now}", "${t.now}$unit").replace("{target}", "${t.target}$unit").replace("{state}", state) }
+        return d.word_with("home.is", "thing", t.name).replace("{state}", "${t.now}$unit")
+    }
+    if (t.kind == "light" || t.kind == "cover" || t.kind == "media") && t.now != "" && home_state_key(t) != "off" { return d.word_with("home.is", "thing", t.name).replace("{state}", "$state, ${t.now}%") }
+    d.word_with("home.is", "thing", t.name).replace("{state}", state)
+}
+
+/// The first line of a card for a deed at home: what happens to which thing, in the person's words. The card below it
+/// holds the deed itself, exactly as the computer will do it.
+pub fn Desk.home_card_head(d: Desk, deed: Deed) -> str {
+    if deed.name != "home_set" && deed.name != "home_open" || deed.args.len() != 3 { return "" }
+    let called = deed.args[1].1
+    let to = deed.args[2].1
+    let key = if in_list("on off open close lock unlock arm disarm stop", to) { to.clone() } else { "set" }
+    d.word_with("home.card.$key", "thing", home_clean(called, 48)).replace("{to}", to)
+}
+
+// The view
+
+/// Opens the view of the home, or of one room.
+pub fn Desk.home_view(mut d: Desk, room: str) {
+    if d.home_from() == "" {
+        d.glass.answer = [Line { text: d.word("home.none"), tone: 6 }]
+        return
+    }
+    d.over = .Home
+    d.home.room = room.clone()
+    d.home.pick = 0
+    d.home.pressed = false
+    d.home.note = ""
+    d.home.later = 0
+    d.stale = true
+    if d.home.list is .None || d.now >= d.home.got + HOME_FRESH { let _ = d.home_ask(false) }
+}
+
+/// Whether a question that waits for a change is open, so that what is shown is as it is.
+fn Desk.home_watching(d: Desk) -> bool {
+    for o in d.home.out { if o.watch { return d.home.why == "" } }
+    false
+}
+
+fn Desk.home_rows(d: Desk) -> Vec<HomeRow> {
+    let out: Vec<HomeRow> = []
+    let .Some(l) = d.home.list else {
+        out.push(HomeRow { what: "close", at: 0, label: d.label("close"), hint: "", read: "", on: false })
+        return out
+    }
+    if d.home.room != "" { out.push(HomeRow { what: "all", at: 0, label: "‹ ${d.word("home.rooms.all")}", hint: "", read: d.word("home.rooms.all"), on: false }) }
+    let rooms: Vec<(str, str)> = []
+    for r in l.rooms { rooms.push((r.id.clone(), r.name.clone())) }
+    rooms.push(("", d.word("home.room.other")))
+    for (id, name) in rooms {
+        if d.home.room != "" && id != d.home.room { continue }
+        let here: Vec<u64> = []
+        // What can be done first, what can only be read after it.
+        for pass in 0u64..2 { for i in 0..l.things.len() {
+            let t = l.things[i]
+            if t.room != id || (t.kind == "sensor") != (pass == 1) { continue }
+            here.push(i)
+        } }
+        if here.len() == 0 { continue }
+        if d.home.room == "" { out.push(HomeRow { what: "room:$id", at: 0, label: "$name ›", hint: "${here.len()}", read: name.clone(), on: false }) }
+        for i in here {
+            let t = l.things[i]
+            let busy = false
+            for b in d.home.busy { if b.0 == t.id || b.0 == "lights:all" && t.kind == "light" || b.0 == "lights:${t.room}" && t.kind == "light" { busy = true } }
+            let hint = if busy { "…" } else { d.home_hint(t) }
+            out.push(HomeRow { what: "t", at: i, label: t.name.clone(), hint: hint.clone(), read: "${t.name}, $hint", on: home_still_on(t) })
+        }
+    }
+    out.push(HomeRow { what: "close", at: 0, label: d.label("close"), hint: "", read: "", on: false })
+    out
+}
+
+/// The few words beside a thing in the view.
+fn Desk.home_hint(d: Desk, t: HomeThing) -> str {
+    if t.kind == "sensor" && t.state == "value" { return if t.now != "" { "${t.now} ${t.unit}".trim() } else { "–" } }
+    if (t.kind == "heat" || t.kind == "water") && t.now != "" {
+        let unit = if t.unit != "" { t.unit.clone() } else { "°" }
+        return if t.target != "" && home_state_key(t) != "off" { "${t.now}$unit → ${t.target}$unit" } else { "${t.now}$unit · ${d.word("home.state.${home_state_key(t)}")}" }
+    }
+    let s = d.word("home.state.${home_state_key(t)}")
+    if t.now != "" && (t.kind == "light" || t.kind == "cover" || t.kind == "media") && home_state_key(t) != "off" { "$s ${t.now}%" } else { s }
+}
+
+/// What the view says above its rows: the home's state, honestly, and what the last deed said.
+fn Desk.home_lines(d: Desk) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let title = if d.home.room != "" && d.home.list is .Some(l) { d.home_room_name(l, d.home.room) } else { d.word("home.title") }
+    if d.tiny() { out.push(Line { text: title, tone: 2 }) }
+    if d.home.list is .None {
+        if d.home.why != "" { out.push(Line { text: d.home_why_words(), tone: 4 }) } else { out.push(Line { text: d.word("home.asking"), tone: 1 }) }
+        return out
+    }
+    let at = w_date(w_seconds(less(d.time(), less(d.now, d.home.got))), 0)
+    let clock = "${two(at.hour.to_u64())}:${two(at.minute.to_u64())}"
+    if d.home.why != "" {
+        out.push(Line { text: d.home_why_words(), tone: 4 })
+        out.push(Line { text: d.word_with("home.old", "time", clock), tone: 6 })
+    } else if d.now >= d.home.got + HOME_OLD && !d.home_watching() {
+        out.push(Line { text: d.word_with("home.old", "time", clock), tone: 6 })
+    } else if !d.tiny() { out.push(Line { text: d.word_with("home.asof", "time", clock), tone: 1 }) }
+    if d.home.list is .Some(l) {
+        if l.things.len() == 0 { out.push(Line { text: d.word("home.empty"), tone: 6 }) }
+        if l.more > 0 && !d.tiny() { out.push(Line { text: d.word_with("home.more", "n", "${l.more}"), tone: 1 }) }
+    }
+    if d.home.note != "" { out.push(Line { text: d.home.note.clone(), tone: 0 }) }
+    out
+}
+
+fn Desk.home_frame(d: Desk) -> Rect {
+    if d.narrow() || d.grid.w < 50 || d.grid.h < 16 { return Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
+    let w = smaller(d.grid.w - 8, 72)
+    let h = smaller(d.grid.h - 4, 34)
+    Rect { x: (d.grid.w - w) / 2, y: 2, w, h }
+}
+
+fn Desk.home_plan(d: Desk) -> HomePlan {
+    let r = d.home_frame()
+    let a = if d.tiny() { Rect { x: 1, y: 0, w: less(r.w, 2), h: r.h } } else { inner(r) }
+    let says = wrapped(d.home_lines(), a.w)
+    // On a watch the rows matter more than what stands above them.
+    if d.tiny() && says.len() > 2 { says.truncate(2) }
+    let y = a.y + says.len() + (if d.tiny() { 0 } else { 1 })
+    let all = d.home_rows().len()
+    let room = less(a.y + a.h, y)
+    let each: u64 = if all * 2 <= room || d.by_finger() && room >= 4 { 2 } else { 1 }
+    let fit = larger(room / each, 1)
+    let top = if d.home.pick >= fit { d.home.pick + 1 - fit } else { 0 }
+    let rows: Vec<(u64, Rect)> = []
+    for k in 0..fit {
+        if top + k >= all { break }
+        rows.push((top + k, Rect { x: a.x, y: y + k * each, w: a.w, h: each }))
+    }
+    HomePlan { r, says: move says, rows: move rows, more: less(all, top + fit) }
+}
+
+/// Where the two buttons for heating stand in a row: one degree less, one more.
+fn Desk.home_chips(d: Desk, row: HomeRow, b: Rect) -> Option<(Rect, Rect)> {
+    if row.what != "t" || b.w < 20 { return .None }
+    let .Some(l) = d.home.list else { return .None }
+    let t = l.things[row.at]
+    if !(t.kind is "heat" | "water") || home_tenths(t.target) is .None { return .None }
+    let y = b.y + (b.h - 1) / 2
+    .Some((Rect { x: b.x + b.w - 8, y, w: 3, h: 1 }, Rect { x: b.x + b.w - 4, y, w: 3, h: 1 }))
+}
+
+pub fn Desk.draw_home(mut d: Desk, t: Theme) {
+    let p = d.home_plan()
+    let whole = p.r.w == d.grid.w
+    if whole { d.grid.fill(p.r, 32, t.fg, t.panel) } else { d.grid.frame(p.r, d.word("home.title"), t.hot, t.hot, t.panel) }
+    if !d.tiny() {
+        let _ = d.grid.text(p.r.x + less(p.r.w, 4), p.r.y, " × ", t.hot, t.panel, 3)
+        d.grid.mark(Rect { x: p.r.x + less(p.r.w, 4), y: p.r.y, w: 3, h: 1 }, PART_BUTTON, d.label("close"), false)
+    }
+    let a = if d.tiny() { Rect { x: 1, y: 0, w: less(p.r.w, 2), h: p.r.h } } else { inner(p.r) }
+    if a.w < 6 || a.h < 2 { return }
+    let side = if d.from_right() { Side.Rtl } else { Side.Ltr }
+    for i in 0..p.says.len() { let _ = d.grid.text_aligned(a.x, a.y + i, a.w, p.says[i].text, side, tone(t, p.says[i].tone), t.panel) }
+    let keys = !d.by_finger()
+    let list = d.home_rows()
+    for (k, b) in p.rows {
+        let row = list[k]
+        let on = keys && d.home.pick == k
+        let y = b.y + (b.h - 1) / 2
+        let bg = if on { t.hot } else { t.panel }
+        if on { d.grid.fill(Rect { y, h: 1, ..b }, 32, t.panel, bg) }
+        let chips = d.home_chips(row, b)
+        let right: u64 = if chips is .Some(_) { 9 } else { 0 }
+        let own = smaller(columns(row.hint), less(b.w, right + 8) / 2)
+        let room = row.what.starts_with("room:") || row.what == "all"
+        let fore = if on { t.panel } else if row.what == "close" || room { t.cool } else { t.fg }
+        let label = clip_words(if row.what == "t" { "${if row.on { "●" } else { "○" }} ${row.label}" } else { row.label.clone() }, less(b.w, own + right + 3))
+        let _ = d.grid.text_aligned(b.x + 1, y, less(b.w, own + right + 3), label, side, fore, bg)
+        if own > 0 { let _ = d.grid.text(b.x + less(b.w, own + right + 1), y, clip_words(row.hint, own), if on { t.panel } else if row.on { t.warn } else { t.dim }, bg, own) }
+        d.grid.mark(Rect { y, h: 1, w: less(b.w, right), ..b }, if row.what == "t" && d.home_flips(row.at) == "" { PART_TEXT } else { PART_BUTTON }, if row.read != "" { row.read.clone() } else { row.label.clone() }, on)
+        if chips is .Some((minus, plus)) {
+            let _ = d.grid.text(minus.x, minus.y, " − ", t.fg, t.line, 3)
+            let _ = d.grid.text(plus.x, plus.y, " + ", t.fg, t.line, 3)
+            d.grid.mark(minus, PART_BUTTON, d.word_with("home.less", "thing", row.label), false)
+            d.grid.mark(plus, PART_BUTTON, d.word_with("home.more.warm", "thing", row.label), false)
+        }
+    }
+    if p.more > 0 { let _ = d.grid.text(a.x + less(a.w, 6), a.y + a.h - (if d.tiny() { 1 } else { 0 }), "↓ ${p.more}", t.cool, t.panel, 6) }
+}
+
+/// What a press on a thing does: the opposite of what it does now, or "" for one that can only be read.
+fn Desk.home_flips(d: Desk, at: u64) -> str {
+    let .Some(l) = d.home.list else { return "" }
+    if at >= l.things.len() { return "" }
+    home_flip(l.things[at])
+}
+
+pub fn Desk.home_key(mut d: Desk, code: u32, mods: u32) {
+    let n = d.home_rows().len()
+    d.stale = true
+    if code == ESC {
+        if d.home.room != "" { d.home.room = ""; d.home.pick = 0 } else { d.over = .None }
+        return
+    }
+    if mods & (CTRL | ALT | SUPER) != 0 { return }
+    if code == UP { d.home.pick = less(d.home.pick, 1) }
+    else if code == DOWN || code == TAB { d.home.pick = if d.home.pick + 1 < n { d.home.pick + 1 } else if code == TAB { 0 } else { d.home.pick } }
+    else if code == PGUP { d.home.pick = less(d.home.pick, 8) }
+    else if code == PGDN { d.home.pick = smaller(d.home.pick + 8, less(n, 1)) }
+    else if code == ENTER || code == ' ' { d.home_choose(d.home.pick, 0) }
+    else if code == LEFT || code == '-' { d.home_choose(d.home.pick, 1) }
+    else if code == RIGHT || code == '+' { d.home_choose(d.home.pick, 2) }
+}
+
+/// Does what row `k` stands for. `how` is 0 for the row itself, 1 and 2 for one degree less or more.
+fn Desk.home_choose(mut d: Desk, k: u64, how: u64) {
+    let list = d.home_rows()
+    if k >= list.len() { return }
+    let row = list[k]
+    d.stale = true
+    if row.what == "close" {
+        d.over = .None
+        return
+    }
+    if row.what == "all" {
+        d.home.room = ""
+        d.home.pick = 0
+        return
+    }
+    if row.what.starts_with("room:") {
+        d.home.room = row.what[5..row.what.len()].clone()
+        d.home.pick = 0
+        return
+    }
+    let .Some(l) = d.home.list.clone() else { return }
+    let t = l.things[row.at]
+    if how != 0 {
+        let .Some(now) = home_tenths(t.target) else { return }
+        let to = if how == 1 { less(now, 10) } else { now + 10 }
+        d.home.note = ""
+        d.home_deed(t.id, t.name, home_of_tenths(to), t.risky)
+        return
+    }
+    let to = home_flip(t)
+    if to == "" {
+        d.home.note = d.home_reads(t)
+        return
+    }
+    d.home.note = ""
+    d.home_deed(t.id, t.name, to, t.risky)
+}
+
+/// The pointer while the view is open: a press counts where it is let go.
+pub fn Desk.home_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    if kind == 0 { d.home.pressed = true }
+    if !d.home.pressed || kind != 2 { return }
+    d.home.pressed = false
+    d.stale = true
+    let p = d.home_plan()
+    if !inside(p.r, x, y) || !d.tiny() && y == p.r.y && x + 5 >= p.r.x + p.r.w {
+        d.over = .None
+        return
+    }
+    let list = d.home_rows()
+    for (k, b) in p.rows { if inside(b, x, y) {
+        d.home.pick = k
+        let how: u64 = if d.home_chips(list[k], b) is .Some((minus, plus)) { if x + 1 >= minus.x && x < minus.x + minus.w { 1 } else if x >= plus.x { 2 } else { 0 } } else { 0 }
+        d.home_choose(k, how)
+        return
+    } }
+}
+
+pub fn Desk.home_takes(d: Desk, x: u64, y: u64) -> bool { false }
+
+// By itself
+
+pub fn Desk.home_tick(mut d: Desk) {
+    if d.home.given.len() > 0 { d.home_guard() }
+    let late: Vec<u64> = []
+    for i in 0..d.home.out.len() { if d.now >= d.home.out[i].until { late.push(i) } }
+    // From the end, so that the places stay right.
+    let k = late.len()
+    while k > 0 {
+        k -= 1
+        d.home_in(late[k], false, "took too long")
+    }
+    if d.home.wish is .Some(_) && d.now >= d.home.wish_until {
+        d.home.wish = .None
+        if d.home.why == "" { d.home.why = "slow" }
+        d.home_tell(d.home_why_words(), 4)
+    }
+    if d.home.since != 0 && d.home.key is .None && d.now >= d.home.since + HOME_KEY {
+        d.home.since = 0
+        d.home.waiting = false
+        d.home_failed("denied", "")
+    }
+    d.home.busy.retain { b => d.now < b.1 + HOME_BUSY }
+    if d.home.choice.len() > 0 && d.glass.next_up.all.len() == 0 {
+        d.home.choice = []
+        d.home.choice_said = .None
+    }
+    let from_ = d.home_from()
+    if from_ == "" { return }
+    // Once at the start, so that the names are known before the first sentence.
+    if d.home.asked == 0 && d.home.list is .None && d.loaded {
+        d.home.asked = d.now
+        let _ = d.home_ask(false)
+    }
+    if d.over != .Home || d.now < d.home.later { return }
+    if d.home.list is .None {
+        for o in d.home.out { if !o.watch { return } }
+        d.home.later = d.now + (5000u64 << smaller(d.home.fails, 6))
+        let _ = d.home_ask(false)
+        return
+    }
+    let _ = d.home_ask(true)
+}
+
+/// Shortens `least` to when something here runs out. Answers come as events of their own.
+pub fn Desk.home_rest(d: Desk, mut least: u64) {
+    for l in d.home.given { until(mut least, l.until, d.now) }
+    for o in d.home.out { until(mut least, o.until, d.now) }
+    if d.home.wish is .Some(_) { until(mut least, d.home.wish_until, d.now) }
+    if d.home.since != 0 { until(mut least, d.home.since + HOME_KEY, d.now) }
+    if d.over == .Home && d.home.out.len() == 0 { until(mut least, larger(d.home.later, d.now + 200), d.now) }
+    for b in d.home.busy { until(mut least, b.1 + HOME_BUSY, d.now) }
+}
+
+/// The head of a card for the panel: from this device's own deed, which hands checked to be the card's to the letter.
+pub fn Desk.panel_home_head(d: Desk, p: Panel) -> str {
+    if p.deed is .Some(deed) { return d.home_card_head(deed) }
+    if p.kind == .Card { for x in d.far.hands.wants { if x.id == p.id && x.stage == .Card { return d.home_card_head(x.deed) } } }
+    ""
+}

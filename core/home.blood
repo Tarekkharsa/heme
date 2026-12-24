@@ -1,0 +1,439 @@
+/// What is at home, as Heme's companion reads it from the family's Home Assistant (companion/lib/home.js): the list
+/// it sends, which things a sentence names, and words for what they are doing. Everything in the list is somebody
+/// else's text, written by whoever may change the home: names are cleaned, compared and shown, and never obeyed.
+/// docs/HOME.md says why the home is reached this way.
+namespace heme
+
+pub struct HomeRoom { id: str, name: str, aliases: Vec<str> }
+/// One thing Heme may use. `now` is its value now (brightness, position, volume or what a sensor reads), `target`
+/// what heating is set to, `changed` the second it last changed. `risky`: it opens or guards the house, or lets
+/// water, gas or heat run, as the companion judged from its kind; it always asks with a card.
+pub struct HomeThing { id: str, room: str, kind: str, class: str, risky: bool, state: str, now: str, target: str, unit: str, changed: u64, name: str, aliases: Vec<str> }
+/// `at` is the second at which the companion read the home, by its clock. `more` were left out for room.
+pub struct HomeList { at: u64, version: str, unit: str, rooms: Vec<HomeRoom>, things: Vec<HomeThing>, more: u64 }
+
+const HOME_KINDS: str = "light switch fan heat cover scene media lock alarm valve water sensor"
+const HOME_STATES: str = "on off open closed opening closing locked unlocked locking unlocking jammed heat cool heat_cool auto dry fan_only playing paused idle standby buffering armed_home armed_away armed_night armed_vacation armed_custom_bypass disarmed arming disarming pending triggered unavailable unknown eco electric gas heat_pump high_demand performance value other"
+const HOME_THINGS: u64 = 200
+const HOME_ROOMS: u64 = 64
+/// What a list may be: a little more than the companion ever sends.
+const HOME_TEXT: u64 = 20_000
+const HOME_SEP: str = "¦"
+
+/// Text of the home fit for a screen: no control or invisible characters, none that turn the writing, at most `most` bytes.
+pub fn home_clean(s: str, most: u64) -> str {
+    let out = ""
+    let space = true
+    for c in s.chars() {
+        if c < 32 || c >= 0x7F && c < 0xA0 || hands_hidden(c) || c == 0x2028 || c == 0x2029 { continue }
+        if c == ' ' { if space { continue }; space = true } else { space = false }
+        let before = out.len()
+        std.text.push_scalar(mut out, c)
+        if out.len() > most {
+            out = out[0..before].clone()
+            break
+        }
+    }
+    out.trim()
+}
+
+fn home_word_ok(s: str, dot: bool, most: u64) -> bool {
+    if s == "" || s.len() > most { return false }
+    let dots: u64 = 0
+    for c in s.chars() {
+        if c == '.' { dots += 1; continue }
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') { return false }
+    }
+    if dot { dots == 1 && s.byte(0) >= 'a' && s.byte(0) <= 'z' } else { dots == 0 }
+}
+
+fn home_names(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in s.split("|") { let c = home_clean(a, 32); if c != "" && out.len() < 3 { out.push(c) } }
+    out
+}
+
+/// The companion's list, read strictly. A line that doesn't fit is left out; a list that isn't one is nothing.
+pub fn home_read(text: str) -> Option<HomeList> {
+    if text.len() > HOME_TEXT { return .None }
+    let rows = text.trim().split("\n")
+    if rows.len() == 0 { return .None }
+    let head = rows[0].split(HOME_SEP)
+    if head.len() != 4 || head[0] != "home 1" { return .None }
+    let out = HomeList { at: std.num.parse_u64(head[1]) ?? 0, version: home_clean(head[2], 20), unit: home_clean(head[3], 4), rooms: [], things: [], more: 0 }
+    for k in 1..rows.len() {
+        let p = rows[k].split(HOME_SEP)
+        if p.len() == 4 && p[0] == "room" {
+            if !home_word_ok(p[1], false, 48) || out.rooms.len() >= HOME_ROOMS { continue }
+            let name = home_clean(p[2], 48)
+            if name == "" { continue }
+            out.rooms.push(HomeRoom { id: p[1].clone(), name, aliases: home_names(p[3]) })
+        } else if p.len() == 13 && p[0] == "thing" {
+            if !home_word_ok(p[1], true, 64) || !in_list(HOME_KINDS, p[3]) || out.things.len() >= HOME_THINGS { continue }
+            let name = home_clean(p[11], 48)
+            if name == "" { continue }
+            let room = if home_word_ok(p[2], false, 48) { p[2].clone() } else { "" }
+            out.things.push(HomeThing {
+                id: p[1].clone(), room, kind: p[3].clone(), class: if home_word_ok(p[4], false, 24) { p[4].clone() } else { "" }
+                risky: p[5] == "1", state: if in_list(HOME_STATES, p[6]) { p[6].clone() } else { "other" }
+                now: home_number(p[7]), target: home_number(p[8]), unit: home_clean(p[9], 8), changed: std.num.parse_u64(p[10]) ?? 0
+                name, aliases: home_names(p[12])
+            })
+        } else if p.len() == 2 && p[0] == "more" { out.more = smaller(std.num.parse_u64(p[1]) ?? 0, 1_000_000) }
+    }
+    // A thing in a room that isn't listed stands without a room.
+    for t in mut out.things { if t.room != "" && !home_has_room(out.rooms, t.room) { t.room = "" } }
+    .Some(out)
+}
+
+fn home_has_room(rooms: Vec<HomeRoom>, id: str) -> bool { for r in rooms { if r.id == id { return true } }; false }
+
+/// A number as the companion writes it: digits, one point and one digit after it, a minus in front.
+fn home_number(s: str) -> str {
+    if s == "" || s.len() > 12 { return "" }
+    let point = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '-' && i == 0 { continue }
+        if c == '.' && !point && i > 0 { point = true; continue }
+        if c < '0' || c > '9' { return "" }
+    }
+    s.clone()
+}
+
+/// What came of a deed: whether everything is as asked, and each thing's state now.
+pub fn home_done(text: str) -> Option<(bool, Vec<(str, str)>)> {
+    let rows = text.trim().split("\n")
+    if rows.len() == 0 { return .None }
+    let head = rows[0].split(HOME_SEP)
+    if head.len() != 2 || head[0] != "home done" { return .None }
+    let out: Vec<(str, str)> = []
+    for k in 1..smaller(rows.len(), 41) {
+        let p = rows[k].split(HOME_SEP)
+        if p.len() == 4 && p[0] == "thing" && home_word_ok(p[1], true, 92) { out.push((p[1].clone(), if in_list(HOME_STATES, p[2]) { p[2].clone() } else { "other" })) }
+    }
+    .Some((head[1] == "yes", move out))
+}
+
+// Which things a sentence names
+
+/// Things that fit what was said, the best first. `room` is a room that was named, `group` a wish for all its lights.
+pub struct HomeFound { picks: Vec<u64>, room: str, group: bool, score: u64 }
+
+/// The words of a name that say which it is, without "the", "my" or the Arabic "ال" of any language.
+fn home_key(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in thing_key(said_words(s), said_row("small"), "") { if !said_listed(said_row("home.of"), x) { out.push(x.clone()) } }
+    out
+}
+
+fn home_called(name: str, aliases: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = [name.clone()]
+    for a in aliases { out.push(a.clone()) }
+    out
+}
+
+fn home_near_in(x: str, all: Vec<str>) -> bool { for y in all { if thing_near(x, y) { return true } }; false }
+
+/// Which kind of thing a word names, by the rows `home.kind.*` of every language: "light", "Licht", "الضوء".
+fn home_kind_word(x: str) -> str {
+    for k in ["light", "heat", "cover", "switch", "lock", "garage", "media", "fan", "alarm", "water", "scene", "temperature", "window"] {
+        if said_listed(said_row("home.kind.$k"), x) { return k.clone() }
+    }
+    ""
+}
+
+/// Whether a thing is of the kind a word named.
+fn home_is_kind(t: HomeThing, k: str) -> bool {
+    if k == "heat" { return t.kind == "heat" || t.kind == "water" }
+    if k == "cover" { return t.kind == "cover" && !in_list("garage gate door", t.class) }
+    if k == "garage" { return t.kind == "cover" && in_list("garage gate", t.class) }
+    if k == "lock" { return t.kind == "lock" || t.kind == "cover" && t.class == "door" || t.kind == "sensor" && in_list("door lock opening", t.class) }
+    if k == "window" { return t.kind == "sensor" && t.class == "window" || t.kind == "cover" && t.class == "window" }
+    if k == "temperature" { return t.kind == "heat" || t.kind == "sensor" && t.class == "temperature" }
+    if k == "water" { return t.kind == "valve" || t.kind == "water" || t.kind == "sensor" && t.class == "moisture" }
+    t.kind == k
+}
+
+/// Whether a word says many: "lights", "Lichter", "الأضواء".
+fn home_many(w: Vec<str>) -> bool { for x in w { if said_listed(said_row("home.many"), x) { return true } }; false }
+
+/// What `phrase` names among the things whose kind is in `can` ("light switch"; "" for all). 4 is a name as it is,
+/// 3 all words of a name were said, 2 the words said are part of a name, 1 a room and a kind, or a kind alone.
+pub fn home_find(l: HomeList, phrase: str, can: str) -> HomeFound {
+    let w = home_key(phrase)
+    let out = HomeFound { picks: [], room: "", group: home_many(said_words(phrase)), score: 0 }
+    if w.len() == 0 { return out }
+    // A room, by its name or another one: the one of which most words were said.
+    let best_room: u64 = 0
+    let room_words: Vec<str> = []
+    for r in l.rooms {
+        for called in home_called(r.name, r.aliases) {
+            let rw = home_key(called)
+            if rw.len() == 0 || rw.len() <= best_room { continue }
+            let all = true
+            for x in rw { if !home_near_in(x, w) { all = false } }
+            if all { best_room = rw.len(); out.room = r.id.clone(); room_words = rw.clone() }
+        }
+    }
+    let rest: Vec<str> = []
+    let kind = ""
+    for x in w {
+        if out.room != "" && home_near_in(x, room_words) { continue }
+        let k = home_kind_word(x)
+        if k != "" && kind == "" { kind = k; continue }
+        rest.push(x.clone())
+    }
+    for i in 0..l.things.len() {
+        let t = l.things[i]
+        if can != "" && !in_list(can, t.kind) { continue }
+        let s: u64 = 0
+        for called in home_called(t.name, t.aliases) {
+            let n = home_key(called)
+            if n.len() == 0 { continue }
+            let said_all = true
+            for x in n { if !home_near_in(x, w) { said_all = false } }
+            let in_name = rest.len() > 0
+            for x in rest { if !home_near_in(x, n) { in_name = false } }
+            let here = out.room == "" || t.room == out.room || said_all
+            let v = if said_all && n.len() == w.len() { 4 } else if said_all { 3 } else if in_name && here && (kind == "" || home_is_kind(t, kind)) { 2 } else { 0 }
+            if v > s { s = v }
+        }
+        if s == 0 && rest.len() == 0 && kind != "" && home_is_kind(t, kind) && (out.room == "" || t.room == out.room) { s = 1 }
+        // A room alone: "turn off the kitchen" means its lights.
+        if s == 0 && rest.len() == 0 && kind == "" && out.room != "" && t.room == out.room && t.kind == "light" { s = 1; out.group = true }
+        if s == 0 { continue }
+        if s > out.score { out.score = s; out.picks = [] }
+        if s == out.score { out.picks.push(i) }
+    }
+    out
+}
+
+// Words for what a thing is doing
+
+/// The key of the words for a thing's state: a door sensor that is "on" is open, a leak sensor that is "on" is wet.
+pub fn home_state_key(t: HomeThing) -> str {
+    if t.kind == "sensor" && (t.state == "on" || t.state == "off") {
+        let on = t.state == "on"
+        if in_list("door window garage_door opening", t.class) { return if on { "open" } else { "closed" } }
+        if t.class == "lock" { return if on { "unlocked" } else { "locked" } }
+        if t.class == "moisture" { return if on { "wet" } else { "dry" } }
+        if in_list("motion occupancy presence", t.class) { return if on { "someone" } else { "nobody" } }
+        if in_list("smoke gas carbon_monoxide safety problem", t.class) { return if on { "alarm" } else { "clear" } }
+    }
+    if t.state.starts_with("armed") { return "armed" }
+    if in_list("heat cool heat_cool auto dry fan_only eco electric gas heat_pump high_demand performance", t.state) { return "on" }
+    if in_list("standby buffering", t.state) { return "idle" }
+    if in_list("arming disarming pending", t.state) { return "pending" }
+    t.state.clone()
+}
+
+/// Whether it is on or open, for "what is still on": lights, plugs, a television, open blinds, doors and windows, unlocked locks.
+pub fn home_still_on(t: HomeThing) -> bool {
+    let k = home_state_key(t)
+    if t.kind == "sensor" { return in_list("door window garage_door opening lock", t.class) && (k == "open" || k == "unlocked") }
+    if in_list("light switch fan", t.kind) { return k == "on" }
+    if t.kind == "media" { return k == "playing" || k == "on" || k == "paused" || k == "idle" }
+    if t.kind == "cover" || t.kind == "valve" { return k == "open" || k == "opening" }
+    if t.kind == "lock" { return k == "unlocked" || k == "jammed" }
+    false
+}
+
+/// What a press on the thing does, from what it is doing now: the opposite, or nothing.
+pub fn home_flip(t: HomeThing) -> str {
+    let k = home_state_key(t)
+    if in_list("light switch fan media heat water", t.kind) { return if k == "off" || k == "unavailable" { "on" } else { "off" } }
+    if t.kind == "cover" || t.kind == "valve" { return if k == "open" || k == "opening" { "close" } else { "open" } }
+    if t.kind == "lock" { return if k == "locked" { "unlock" } else { "lock" } }
+    if t.kind == "alarm" { return if k == "armed" || k == "triggered" { "disarm" } else { "arm" } }
+    if t.kind == "scene" { return "on" }
+    ""
+}
+
+// What a sentence asks of the home
+
+/// A sentence about the home, before anything in it is looked up. `verb` is on, off, open, close, lock, unlock,
+/// set, is, warm, still, all.on, all.off or show; `phrase` names the thing or the room in the person's words;
+/// `amount` is a number with `unit` "deg", "pct" or "". `later` when it was asked for a time or a moment to come.
+pub struct HomeSaid { verb: str, phrase: str, amount: str, unit: str, later: bool }
+
+fn home_saying(verb: str, phrase: str) -> HomeSaid { HomeSaid { verb: verb.clone(), phrase: phrase.clone(), amount: "", unit: "", later: false } }
+
+/// The number in a sentence: its place, its digits with at most one after a point, and its unit: "21°", "40 %",
+/// "21 Grad", "٢١ درجة". A comma is a point too.
+fn home_amount(w: Vec<str>) -> Option<(u64, u64, str, str)> {
+    for i in 0..w.len() {
+        let x = w[i]
+        if x.len() == 0 || x.byte(0) < '0' || x.byte(0) > '9' { continue }
+        let digits = ""
+        let k: u64 = 0
+        let point = false
+        let after: u64 = 0
+        while k < x.len() {
+            let c = x.byte(k)
+            if c >= '0' && c <= '9' {
+                if point { after += 1 }
+                if after > 1 || digits.len() >= 5 { return .None }
+                std.text.push_scalar(mut digits, c.to_u32())
+            } else if (c == '.' || c == ',') && !point && k + 1 < x.len() { point = true; digits.push(".") }
+            else { break }
+            k += 1
+        }
+        let rest = x[k..x.len()].clone()
+        let unit = if rest == "%" { "pct" } else if rest == "°" || rest == "°c" || rest == "°f" { "deg" } else if rest == "" { "" } else { continue }
+        let n: u64 = 1
+        if unit == "" && i + 1 < w.len() {
+            if said_listed(said_row("home.unit.deg"), w[i + 1]) { unit = "deg"; n = 2 }
+            else if said_listed(said_row("home.unit.pct"), w[i + 1]) { unit = "pct"; n = 2 }
+            // "pour cent", "por ciento": two words.
+            else if i + 2 < w.len() && said_listed(said_row("home.unit.pct"), "${w[i + 1]} ${w[i + 2]}") { unit = "pct"; n = 3 }
+        }
+        return .Some((i, n, digits, unit))
+    }
+    .None
+}
+
+fn home_join(w: Vec<str>, from_: u64, to: u64) -> str {
+    let out: Vec<str> = []
+    for k in from_..smaller(to, w.len()) { out.push(w[k].clone()) }
+    std.text.join(out, " ")
+}
+
+/// The words without what says when: "at sunset", "when I go to bed", "um 7 Uhr", "at 7", "19:30", "in 10 minutes".
+/// The same words when nothing in them says when.
+fn home_untimed(w: Vec<str>) -> Vec<str> {
+    let cut: Vec<bool> = []
+    for _ in w { cut.push(false) }
+    let any = false
+    for way in said_row("home.when").split("|") {
+        let p = way.split(" ")
+        if p.len() == 0 || p.len() > w.len() { continue }
+        for i in 0..w.len() - p.len() + 1 {
+            let same = true
+            for k in 0..p.len() { if w[i + k] != p[k] { same = false } }
+            if !same { continue }
+            any = true
+            for k in 0..p.len() { cut[i + k] = true }
+        }
+    }
+    for i in 0..w.len() {
+        let x = w[i]
+        if x.len() == 0 || x.byte(0) < '0' || x.byte(0) > '9' { continue }
+        let clock = i + 1 < w.len() && said_listed(said_row("home.clock"), w[i + 1])
+        // "at 7" is a time; "to 21" and "auf 21" are degrees.
+        let unit = x.ends_with("%") || x.ends_with("°") || i + 1 < w.len() && (said_listed(said_row("home.unit.deg"), w[i + 1]) || said_listed(said_row("home.unit.pct"), w[i + 1]))
+        if x.contains(":") || x.ends_with("am") || x.ends_with("pm") || clock || i > 0 && said_listed(said_row("home.at"), w[i - 1]) && !unit {
+            any = true
+            cut[i] = true
+            if clock { cut[i + 1] = true }
+        }
+    }
+    if !any { return w.clone() }
+    // What leads up to it goes with it: "at", "in 10", "bei".
+    let k = w.len()
+    while k > 1 {
+        k -= 1
+        if !cut[k] || cut[k - 1] { continue }
+        let j = k
+        while j > 0 && !cut[j - 1] && (said_listed(said_row("home.when.lead"), w[j - 1]) || w[j - 1].byte(0) >= '0' && w[j - 1].byte(0) <= '9') {
+            j -= 1
+            cut[j] = true
+        }
+    }
+    let out: Vec<str> = []
+    for i in 0..w.len() { if !cut[i] { out.push(w[i].clone()) } }
+    out
+}
+
+/// Reads a sentence about the home, or nothing. Nothing in it is looked up yet.
+pub fn home_said(line: str) -> Option<HomeSaid> {
+    if line.len() > 200 { return .None }
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 16 { return .None }
+    let now = home_untimed(w)
+    if now.len() == w.len() { return home_said_now(w) }
+    // "Turn the hall light on at sunset": a deed at a time, which isn't done yet (docs/HOME.md).
+    let s = home_said_now(now)?
+    if s.verb is "still" | "show" | "warm" | "is" { return .None }
+    let out = s.clone()
+    out.later = true
+    .Some(out)
+}
+
+fn home_said_now(w: Vec<str>) -> Option<HomeSaid> {
+    if said_is(w, "home.still") { return .Some(home_saying("still", "")) }
+    if said_is(w, "home.all.off") { return .Some(home_saying("all.off", "")) }
+    if said_is(w, "home.all.on") { return .Some(home_saying("all.on", "")) }
+    if said_is(w, "home.show") { return .Some(home_saying("show", "")) }
+    if said_is(w, "home.warm") { return .Some(home_saying("warm", "")) }
+    for f in said_fits(w, "home.warm.in") { if f.len() == 1 { return .Some(home_saying("warm", f[0])) } }
+    // A number: "make it 21 degrees in the bedroom", "dim the kitchen light to 40%".
+    if home_amount(w) is .Some((at, n, digits, unit)) {
+        let set = unit != ""
+        let rest: Vec<str> = []
+        for k in 0..w.len() {
+            if k >= at && k < at + n { continue }
+            if said_listed(said_row("home.set"), w[k]) { set = true; continue }
+            if said_listed(said_row("home.fill"), w[k]) { continue }
+            rest.push(w[k].clone())
+        }
+        if set && rest.len() > 0 { return .Some(HomeSaid { verb: "set", phrase: std.text.join(rest, " "), amount: digits, unit, later: false }) }
+        return .None
+    }
+    for verb in ["unlock", "lock", "off", "on", "open", "close"] {
+        for f in said_fits(w, "home.$verb") { if f.len() == 1 { return .Some(home_saying(verb, f[0])) } }
+    }
+    for f in said_fits(w, "home.show.one") { if f.len() == 1 { return .Some(home_saying("show", f[0])) } }
+    for f in said_fits(w, "home.is") {
+        if f.len() == 0 { continue }
+        // "Is the front door locked": what it should be isn't part of the name.
+        let rest: Vec<str> = []
+        for part in f { for x in part.split(" ") { if !said_listed(said_row("home.state.words"), x) { rest.push(x.clone()) } } }
+        if rest.len() > 0 { return .Some(home_saying("is", std.text.join(rest, " "))) }
+    }
+    .None
+}
+
+/// Which kinds a verb can be done to.
+pub fn home_can(s: HomeSaid) -> str {
+    if s.verb == "on" { return "light switch fan heat media water valve alarm scene cover" }
+    if s.verb == "off" { return "light switch fan heat media water valve alarm cover" }
+    if s.verb == "open" || s.verb == "close" { return "cover valve lock" }
+    if s.verb == "lock" || s.verb == "unlock" { return "lock alarm" }
+    if s.verb == "set" { return if s.unit == "deg" { "heat water" } else if s.unit == "pct" { "light cover media fan" } else { "heat water light cover media fan" } }
+    ""
+}
+
+/// What the companion is asked to make of a thing, or "" when the thing can't do what was said.
+pub fn home_to(t: HomeThing, s: HomeSaid) -> str {
+    let v = s.verb
+    if v == "set" {
+        if s.unit == "deg" && !(t.kind is "heat" | "water") || s.unit == "pct" && !(t.kind is "light" | "cover" | "media" | "fan") { return "" }
+        if t.kind is "heat" | "water" | "light" | "cover" | "media" { return s.amount.clone() }
+        return ""
+    }
+    if t.kind == "lock" { return if v == "open" || v == "unlock" { "unlock" } else if v == "close" || v == "lock" { "lock" } else { "" } }
+    if t.kind == "alarm" { return if v == "on" || v == "lock" { "arm" } else if v == "off" || v == "unlock" { "disarm" } else { "" } }
+    if t.kind == "cover" || t.kind == "valve" { return if v == "on" || v == "open" { "open" } else if v == "off" || v == "close" { "close" } else { "" } }
+    if t.kind == "scene" { return if v == "on" { "on" } else { "" } }
+    if t.kind == "sensor" { return "" }
+    if v == "on" || v == "off" { v.clone() } else { "" }
+}
+
+/// Tenths of a number as the companion writes it, for one degree more or less.
+pub fn home_tenths(s: str) -> Option<u64> {
+    if s == "" || s.starts_with("-") { return .None }
+    let dot = s.find(".") ?? s.len()
+    let whole = std.num.parse_u64(s[0..dot]) ?? return .None
+    let part: u64 = if dot < s.len() { std.num.parse_u64(s[dot + 1..s.len()]) ?? 0 } else { 0 }
+    .Some(whole * 10 + smaller(part, 9))
+}
+
+pub fn home_of_tenths(n: u64) -> str { if n % 10 == 0 { "${n / 10}" } else { "${n / 10}.${n % 10}" } }
+
+/// What a sentence names, with the kind it implies: "21 degrees in the bedroom" is the bedroom's heating.
+pub fn home_phrase(s: HomeSaid) -> str {
+    if s.verb != "set" || s.unit != "deg" { return s.phrase.clone() }
+    for x in home_key(s.phrase) { if home_kind_word(x) != "" { return s.phrase.clone() } }
+    "${s.phrase} heating"
+}
