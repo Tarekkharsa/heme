@@ -377,10 +377,10 @@ fn Desk.easy_choices(d: Desk, q: str, mut out: Vec<Choice>) {
         ("look at tomorrow", "", "ahead", "tomorrow plan day ahead future calendar reminders")
         ("tidy up the screen", "Alt G", "arrange", "arrange the glass order"), ("what you can do here", "F1", "keys", "help keys mouse keyboard shortcuts"),
     ]
-    for (n, h, r, known) in all { if easy_finds(q, n, known) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    for (n, h, r, known) in all { if easy_finds(q, n, "$known ${lower(d.label(n))}") { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     for (n, h, r) in settle_choices() {
         let easy = match r { "settle programs" => "the programs you had before", "settle files" => "files on your other devices", "settle setup" => "make it fit you", _ => n.clone() }
-        if easy_finds(q, easy, "$n $h settings") { out.push(Choice { name: easy.clone(), hint: if r == "settle setup" { "a few questions" } else { "" }, run: r.clone() }) }
+        if easy_finds(q, easy, "$n $h settings ${lower(d.label(easy))}") { out.push(Choice { name: easy.clone(), hint: if r == "settle setup" { "a few questions" } else { "" }, run: r.clone() }) }
     }
 }
 
@@ -390,7 +390,7 @@ fn Desk.inside_choices(d: Desk, q: str, mut out: Vec<Choice>) {
         ("an AI for longer jobs", "F4", "agent", "agent ai"), ("files", "Alt F", "files", "files folders"), ("terminal", "F3", "term", "terminal shell command line")
         ("all that ever happened", "Alt L", "ledger", "ledger log history"), ("how busy this device is", "Alt M", "monitor", "monitor memory speed"),
     ]
-    for (n, h, r, known) in all { if easy_finds(q, n, known) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    for (n, h, r, known) in all { if easy_finds(q, n, "$known ${lower(d.label(n))}") { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
 }
 
 // Going back in time, in plain words
@@ -399,25 +399,32 @@ fn Desk.inside_choices(d: Desk, q: str, mut out: Vec<Choice>) {
 fn Desk.easy_path(d: Desk, path: str) -> str {
     let at = path.find("/") ?? 0
     let name = if at > 0 { path[at + 1..path.len()].clone() } else { path.clone() }
-    if path == THEME_FILE { return "the look" }
-    if path == d.glass_file() { return "where things stand" }
-    if path.starts_with("widgets/") { return name }
-    if path.starts_with(RING_FILE) { return "what has rung" }
-    if path.starts_with("state/") { return "what $name remembers" }
-    if path.starts_with("glass/") { return "where things stand on $name" }
-    if path.starts_with("system/") { return "a setting" }
+    if path == THEME_FILE { return d.label("the look") }
+    if path == d.glass_file() { return d.label("where things stand") }
+    if path.starts_with("widgets/") { return d.shown_name(name) }
+    if path.starts_with(RING_FILE) { return d.label("what has rung") }
+    if path.starts_with("state/") { return d.label("what {name} remembers").replace("{name}", d.shown_name(name)) }
+    if path.starts_with("glass/") { return d.label("where things stand on {name}").replace("{name}", name) }
+    if path.starts_with("system/") { return d.label("a setting") }
     path.clone()
 }
 
-/// Who did what, as one would tell it.
+/// Who did what, as one would tell it. A note of the ledger is told as it was written only when it has
+/// words in the person's language, else by what was done.
 fn Desk.easy_entry(d: Desk, e: Entry) -> str {
-    let who = if e.who == "you" { "You" } else if e.who == "agent" || e.who == "heme" { "Heme" } else { e.who.clone() }
-    if e.note != "" && !e.note.contains("#") { return "$who: ${e.note.replace("on the glass", "on the screen").replace("off the glass", "off the screen")}" }
-    let what = d.easy_path(e.path)
-    match e.verb {
-        .Write => "$who changed $what", .Remove => "$who removed $what", .Merge => "Two devices changed $what, and both were joined", .Rewind => "$who went back in time", .Boot => "$who started"
-        .Grant => "$who allowed something", .Blocked => "Heme stopped something", .Send => "$who sent $what", .Fold => "Heme put old moments away", .Forget => "$who erased something for good"
+    let who = if e.who == "you" { d.label("You") } else if e.who == "agent" || e.who == "heme" { "Heme" } else { e.who.clone() }
+    let note = e.note.replace("on the glass", "on the screen").replace("off the glass", "off the screen")
+    if note != "" && !note.contains("#") {
+        let own = d.label(note)
+        for lead in ["shared by ", "renamed to "] { if note.starts_with(lead) { own = d.label("$lead{name}").replace("{name}", note[lead.len()..note.len()]) } }
+        if own != note || words_tongue(d.settle_tongue()) == "en" { return "$who: $own" }
     }
+    let what = d.easy_path(e.path)
+    let said = match e.verb {
+        .Write => "{who} changed {what}", .Remove => "{who} removed {what}", .Merge => "Two devices changed {what}, and both were joined", .Rewind => "{who} went back in time", .Boot => "{who} started"
+        .Grant => "{who} allowed something", .Blocked => "Heme stopped something", .Send => "{who} sent {what}", .Fold => "Heme put old moments away", .Forget => "{who} erased something for good"
+    }
+    d.label(said).replace("{who}", who).replace("{what}", what)
 }
 
 /// What going back would mean. One line for each thing, not for each line of its file.
@@ -426,18 +433,21 @@ fn Desk.easy_changes(d: Desk, changes: Vec<Change>) -> Vec<Row> {
     let small: u64 = 0
     for c in changes {
         let what = d.easy_path(c.path)
-        if c.path.starts_with("widgets/") {
-            if c.now is .None { out.push(Row { text: "$what goes, it wasn't made yet", tone: 6 }) }
-            else if c.was is .None { out.push(Row { text: "$what comes back", tone: 3 }) }
-            else { out.push(Row { text: "$what is as it was before", tone: 0 }) }
+        let row: (str, u32) = if c.path.starts_with("widgets/") {
+            if c.now is .None { ("{what} goes, it wasn't made yet", 6) } else if c.was is .None { ("{what} comes back", 3) } else { ("{what} is as it was before", 0) }
         }
-        else if c.path == THEME_FILE { out.push(Row { text: "the look is ${if c.now is .Some(f) { f.text.trim() } else { "the first one" }}", tone: 0 }) }
-        else if c.path == d.glass_file() { out.push(Row { text: "everything stands where it stood", tone: 0 }) }
-        else if c.path.starts_with("state/") || c.path.starts_with("glass/") || c.path.starts_with("system/") { small += 1 }
-        else if c.now is .None { out.push(Row { text: "the file $what goes", tone: 6 }) }
-        else if c.was is .None { out.push(Row { text: "the file $what comes back", tone: 3 }) }
-        else { out.push(Row { text: "the file $what is as it was before", tone: 0 }) }
+        else if c.path == THEME_FILE { ("the look is {what}", 0) }
+        else if c.path == d.glass_file() { ("everything stands where it stood", 0) }
+        else if c.path.starts_with("state/") || c.path.starts_with("glass/") || c.path.starts_with("system/") {
+            small += 1
+            continue
+        }
+        else if c.now is .None { ("the file {what} goes", 6) }
+        else if c.was is .None { ("the file {what} comes back", 3) }
+        else { ("the file {what} is as it was before", 0) }
+        if c.path == THEME_FILE { what = if c.now is .Some(f) { f.text.trim() } else { d.label("the first one") } }
+        out.push(Row { text: d.label(row.0).replace("{what}", what), tone: row.1 })
     }
-    if small > 0 { out.push(Row { text: if out.len() == 0 { "a few small things are as they were" } else { "and a few small things with it" }, tone: 1 }) }
+    if small > 0 { out.push(Row { text: d.label(if out.len() == 0 { "a few small things are as they were" } else { "and a few small things with it" }), tone: 1 }) }
     out
 }

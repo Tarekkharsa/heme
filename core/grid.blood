@@ -7,8 +7,12 @@ namespace heme
 @derive(Copy, Eq)
 pub struct Cell { ch: u32, fg: u32, bg: u32 }
 
-/// `art` is what a screen with pixels draws in place of cells: see core/look.blood.
-pub struct Grid { w: u64, h: u64, cells: Vec<Cell>, art: Vec<Art> }
+/// `art` is what a screen with pixels draws in place of cells: see core/look.blood. `cuts` are the lines
+/// that did not fit where they were written, so that a test can tell when words of Heme's own are cut.
+pub struct Grid { w: u64, h: u64, cells: Vec<Cell>, art: Vec<Art>, cuts: Vec<CutLine> }
+
+/// A line and how many of its columns can be seen. One that ends in "…" was shortened before.
+pub struct CutLine { s: str, seen: u64 }
 
 @derive(Copy, Eq)
 pub struct Rect { x: u64, y: u64, w: u64, h: u64 }
@@ -19,7 +23,7 @@ pub fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
 pub fn Grid.new(w: u64, h: u64) -> Grid {
     let cells: Vec<Cell> = Vec.with_capacity(w * h)
     for _ in 0..w * h { cells.push(Cell { ch: 32, fg: 0, bg: 0 }) }
-    Grid { w, h, cells: move cells, art: [] }
+    Grid { w, h, cells: move cells, art: [], cuts: [] }
 }
 
 /// Puts one cell. What is left of a wide character when half of it is written over becomes a space.
@@ -41,14 +45,29 @@ pub fn Grid.text(mut g: Grid, x: u64, y: u64, s: str, fg: u32, bg: u32, max: u64
             g.put(x + n, y, t.ch, fg, bg)
             n += 1
         }
+        g.cut_unless(x, y, s, n, columns(s))
         return n
     }
     for c in s.chars() {
-        if n >= max { return n }
+        if n >= max {
+            g.cut_at(s, n)
+            return n
+        }
         g.put(x + n, y, if c < 32 { 32 } else { c }, fg, bg)
         n += 1
     }
+    g.cut_unless(x, y, s, n, n)
     n
+}
+
+/// Notes a line of which only `seen` columns are on the screen.
+pub fn Grid.cut_at(mut g: Grid, s: str, seen: u64) { if g.cuts.len() < 64 && s.len() < 600 && s.trim() != "" { g.cuts.push(CutLine { s: "$s", seen }) } }
+
+/// Notes it when `n` of the `all` columns of a line written at (x, y) went past the edge, or it was shortened.
+fn Grid.cut_unless(mut g: Grid, x: u64, y: u64, s: str, n: u64, all: u64) {
+    if y >= g.h { g.cut_at(s, 0) }
+    else if n < all || x + n > g.w { g.cut_at(s, smaller(n, less(g.w, x))) }
+    else if s.ends_with("…") { g.cut_at(s, n) }
 }
 
 pub fn Grid.fill(mut g: Grid, r: Rect, ch: u32, fg: u32, bg: u32) {

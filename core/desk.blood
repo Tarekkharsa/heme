@@ -307,7 +307,8 @@ pub fn Desk.theme(d: Desk) -> Theme {
 }
 
 pub fn Desk.say(mut d: Desk, s: str) {
-    d.toast = s.clone()
+    // A fixed sentence, Heme's own or a body's, is said in the person's language.
+    d.toast = d.label(s)
     d.toast_until = d.now + 4000
     d.stale = true
 }
@@ -618,7 +619,7 @@ pub fn Desk.set_theme(mut d: Desk, name: str) {
     if theme_named(name) is .None { return }
     d.store.write(d.time(), "you", THEME_FILE, name)
     if theme_named(name) is .Some(i) { d.settle_theme(i) }
-    d.say("theme $name")
+    d.say(d.label("the look is {what}").replace("{what}", d.label(name)))
 }
 
 pub fn Desk.open_term(mut d: Desk) {
@@ -680,7 +681,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
                 let to = n - d.pick
                 let k = d.store.rewind(to, d.time(), "you")
                 d.over = .None
-                d.say(if k == 0 { "already there" } else if d.narrow() { "back to #$to: $k files changed" } else { "You are back there. Undo brings the present again." })
+                d.say(if k == 0 { "already there" } else { "You are back there. Undo brings the present again." })
             }
         }
         .None => {}
@@ -705,9 +706,8 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
         if !f.path.starts_with("widgets/") { continue }
         if is_copy(f.path) { continue }
         let name = f.path[8..f.path.len()].clone()
-        // What a person reads on it, when that is more than its file's name in other letters.
-        let title = title_of(name, f.text, "", d.settle_tongue())
-        let shown = if lower(title) == name.replace("-", " ") { name.clone() } else { title }
+        // What a person reads on it, as the screen shows it.
+        let shown = d.shown_name(name)
         if fuzzy(q, name) || fuzzy(q, lower(shown)) { out.push(Choice { name: shown, hint: if !d.on_glass(name) { "bring back" } else if d.narrow() { "on your page" } else { "here" }, run: "put $name" }) }
     }
     d.guest_choices(q, mut out)
@@ -719,24 +719,35 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
     // A wide screen has the words for everybody first, and what is for makers after them.
     let easy = !d.narrow()
     if easy { d.easy_choices(q, mut out) } else {
-        for (n, h, r) in page_tools() { if fuzzy(q, n) || r.starts_with(q) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
-        for (n, h, r) in settle_choices() { if fuzzy(q, n) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+        for (n, h, r) in page_tools() { if fuzzy(q, n) || r.starts_with(q) || fuzzy(q, lower(d.label(n))) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+        for (n, h, r) in settle_choices() { if fuzzy(q, n) || fuzzy(q, lower(d.label(n))) { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     }
     d.paper_choices(q, mut out)
     d.web_choices(q, mut out)
     for i in 0..THEMES {
         let n = "theme ${theme_name(i)}"
-        if fuzzy(q, n) || easy_finds(q, theme_name(i), "look colours colors") { out.push(Choice { name: if easy { theme_name(i) } else { "colours: ${theme_name(i)}" }, hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
+        if fuzzy(q, n) || easy_finds(q, theme_name(i), "look colours colors ${lower(d.label("look"))}") { out.push(Choice { name: if easy { theme_name(i) } else { "${d.label("colours")}: ${theme_name(i)}" }, hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
     }
     if easy { d.inside_choices(q, mut out) }
-    for (n, h, r) in [("close this", if easy { "Alt W" } else { "" }, "close"), (if easy { "turn it off" } else { "power off" }, "", "off")] { if fuzzy(q, n) || easy && r == "off" && fuzzy(q, "power off") { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
+    for (n, h, r) in [("close this", if easy { "Alt W" } else { "" }, "close"), (if easy { "turn it off" } else { "power off" }, "", "off")] { if fuzzy(q, n) || fuzzy(q, lower(d.label(n))) || easy && r == "off" && fuzzy(q, "power off") { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
     if q == "" { d.program_choices(q, mut out) }
     if q != "" {
         for f in d.store.files { if fuzzy(q, f.path) { out.push(Choice { name: f.path.clone(), hint: "file", run: "edit ${f.path}" }) } }
-        out.push(Choice { name: if easy { "make ${d.query}" } else { "make: ${d.query}" }, hint: if easy { "new" } else { "widget" }, run: "make ${d.query}" })
-        out.push(Choice { name: if easy { "let the AI do it" } else { "ask: ${d.query}" }, hint: if easy { "AI" } else { "agent" }, run: "ask ${d.query}" })
+        out.push(Choice { name: d.label("make {what}").replace("{what}", d.query), hint: "new", run: "make ${d.query}" })
+        out.push(Choice { name: if easy { d.label("let the AI do it") } else { d.label("ask the AI: {what}").replace("{what}", d.query) }, hint: "AI", run: "ask ${d.query}" })
+    }
+    // The words of Heme in the person's language. What is theirs keeps its name.
+    for c in mut out {
+        c.hint = d.label(c.hint)
+        if !choice_theirs(c.run) { c.name = d.label(c.name) }
     }
     out
+}
+
+/// Whether a choice is one of the person's own things, a program or a file, whose name nobody translates.
+fn choice_theirs(run: str) -> bool {
+    for lead in ["put ", "guest ", "say ", "paper ", "start ", "edit ", "make ", "ask ", "web ", "theme "] { if run.starts_with(lead) { return true } }
+    false
 }
 
 fn Desk.launcher_key(mut d: Desk, code: u32) {
@@ -814,7 +825,7 @@ fn Desk.files_key(mut d: Desk, i: u64, code: u32) {
     if (code == DELETE || code == 'x') && files_own(path) { d.say(d.word("files.own")); return }
     if code == DELETE || code == 'x' {
         d.store.record(d.time(), "you", .Remove, path, .None, "")
-        d.say("removed $path. Alt Z brings it back.")
+        d.say(d.label("removed {name}. Alt Z brings it back.").replace("{name}", path))
         d.scroll_key(i, 0, n - 1)
     }
 }

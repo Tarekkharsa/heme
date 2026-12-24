@@ -423,7 +423,7 @@ pub fn Desk.goes_on(d: Desk) -> (str, bool) {
 /// The model that a question goes to, by the device it runs on, or "" when there is none.
 pub fn Desk.model_name(d: Desk) -> str {
     match d.brain() {
-        .Some(p) => if p == "" { "the AI here" } else { "the AI on ${clipped(d.peer_name(p), 24)}" }
+        .Some(p) => if p == "" { d.label("the AI here") } else { d.label("the AI on {name}").replace("{name}", clipped(d.peer_name(p), 24)) }
         .None => ""
     }
 }
@@ -431,19 +431,19 @@ pub fn Desk.model_name(d: Desk) -> str {
 /// What Enter does with a wish, and who does it.
 fn Desk.wish_does(d: Desk, words: str, target: str) -> str {
     let model = d.model_name()
-    let ask = "Enter asks $model"
+    let ask = d.label("Enter asks {name}").replace("{name}", model)
     if d.glass.forming is .Some(f) {
         if f.asks != "" { return "" }
         let target = f.base.clone()
-        if target != "" && f.rows.len() == 0 { return "It is like that already" }
-        if f.left.len() == 0 { return if target != "" { "Enter changes $target here, at once" } else { "Enter makes it here, at once" } }
+        if target != "" && f.rows.len() == 0 { return d.label("It is like that already") }
+        if f.left.len() == 0 { return if target != "" { d.label("Enter changes {name} here, at once").replace("{name}", d.shown_name(target)) } else { d.label("Enter makes it here, at once") } }
         if model != "" { return ask }
-        return if f.left.len() == 1 { "Enter does it without ${quoted_words(f.left)}" } else { "Enter does the rest here" }
+        return if f.left.len() == 1 { d.label("Enter does it without {what}").replace("{what}", quoted_words(f.left)) } else { d.label("Enter does the rest here") }
     }
     if model != "" { return ask }
-    if target == "" && engine_made(words, d.store.files) is .Some(_) { return "Enter makes it here, at once" }
+    if target == "" && engine_made(words, d.store.files) is .Some(_) { return d.label("Enter makes it here, at once") }
     // The first words of anything mean nothing yet.
-    if shell_words(words).len() < 3 { "" } else { "I can't make this by myself yet" }
+    if shell_words(words).len() < 3 { "" } else { d.label("I can't make this by myself yet") }
 }
 
 /// What Enter does with the line as it is now.
@@ -451,24 +451,24 @@ pub fn Desk.enter_does(d: Desk) -> str {
     let line = d.glass.line.clone()
     match d.plain(line) {
         .None => {}
-        .Show { .. } | .Past | .Devices => return "Enter shows it"
-        .Away { .. } => return "Enter puts it away"
-        .Delete { .. } => return "Enter deletes it, and undo brings it back"
-        .Undo => return "Enter undoes the last thing"
-        .Help => return "Enter shows what you can do"
-        .Ahead { .. } => return "Enter shows that day"
+        .Show { .. } | .Past | .Devices => return d.label("Enter shows it")
+        .Away { .. } => return d.label("Enter puts it away")
+        .Delete { .. } => return d.label("Enter deletes it, and undo brings it back")
+        .Undo => return d.label("Enter undoes the last thing")
+        .Help => return d.label("Enter shows what you can do")
+        .Ahead { .. } => return d.label("Enter shows that day")
     }
-    if d.answer_to(line) is .Some(_) { return "Enter answers it" }
+    if d.answer_to(line) is .Some(_) { return d.label("Enter answers it") }
     match d.meaning(line) {
         .Nothing => ""
-        .Plugin => "Enter asks your plugin"
-        .Quiet | .Shell => "Enter runs this command"
-        .Agent => if d.model_name() == "" { "Enter gives this to the agent here" } else { "Enter gives this to the agent and ${d.model_name()}" }
+        .Plugin => d.label("Enter asks your plugin")
+        .Quiet | .Shell => d.label("Enter runs this command")
+        .Agent => if d.model_name() == "" { d.label("Enter gives this to the AI here") } else { d.label("Enter gives this to {name}").replace("{name}", d.model_name()) }
         .Change => {
             let (name, what) = d.change_of(line)
-            if what == "" { "Enter chooses it" } else { d.wish_does(what, name) }
+            if what == "" { d.label("Enter chooses it") } else { d.wish_does(what, name) }
         }
-        .Make => if intent(line, d.computers(), d.far_id(), []) is .Deed { .. } { "Enter does it" } else { d.wish_does(line, "") }
+        .Make => if intent(line, d.computers(), d.far_id(), []) is .Deed { .. } { d.label("Enter does it") } else { d.wish_does(line, "") }
     }
 }
 
@@ -536,15 +536,17 @@ pub fn Desk.forming_at(d: Desk) -> Option<Rect> { if d.form_shape() is .Some(s) 
 /// The words on the lower edge: what isn't known here, and who would make it. The longest that fits.
 fn Desk.form_foot(d: Desk, w: u64) -> (str, u32) {
     let .Some(f) = d.glass.forming else { return ("", 1) }
-    if f.held { return ("${d.model_name()} works on it", 5) }
+    if f.held { return (d.label("{name} works on it").replace("{name}", d.model_name()), 5) }
     if f.asks != "" { return ("", 6) }
     let known: Vec<str> = f.left.clone()
     if f.open { let _ = known.remove(less(known.len(), 1)) ?? "" }
     let model = d.model_name()
-    let does = if f.heard { if f.left.len() == 0 { "made here, at once" } else if model != "" { "$model makes it" } else { "made without ${quoted_words(f.left)}" } } else { d.enter_does() }
+    // A finger has no Enter: it is told what happens, as for words that were said.
+    let said = f.heard || d.by_finger()
+    let does = if said { if f.left.len() == 0 { d.label("made here, at once") } else if model != "" { d.label("{name} makes it").replace("{name}", model) } else { d.label("made without {what}").replace("{what}", quoted_words(f.left)) } } else { d.enter_does() }
     // On a narrow screen the row under the prompt, right below, says the same.
-    if known.len() == 0 { return (if d.narrow() && !f.heard && !d.by_finger() { "" } else { does }, 1) }
-    let unknown = "I don't know ${quoted_words(known)}"
+    if known.len() == 0 { return (if d.narrow() && !said { "" } else { does }, 1) }
+    let unknown = d.label("I don't know {what}").replace("{what}", quoted_words(known))
     let all = "$unknown   $does"
     if columns(all) <= w && model != "" { return (all, 6) }
     if model == "" || columns(does) > w { (unknown, 6) } else { (does, 6) }
@@ -562,7 +564,8 @@ fn Desk.draw_forming(mut d: Desk, t: Theme) {
     let g = Grid.new(s.r.w, s.r.h)
     let whole = Rect { x: 0, y: 0, w: s.r.w, h: s.r.h }
     let edge = mix(t.hot, t.bg, 8)
-    g.frame(whole, if f.base != "" { "${f.live.name} would change" } else { f.live.name.clone() }, edge, t.fg, t.panel)
+    let title = if f.base != "" { d.shown_name(f.base) } else { title_of(f.live.name, f.live.source, "", d.settle_tongue()) }
+    g.frame(whole, if f.base != "" { d.label("{name} would change").replace("{name}", title) } else { title }, edge, t.fg, t.panel)
     if s.old.w > 0 {
         if d.live_at(f.base) is .Some(i) {
             let n = g.art.len()
@@ -577,17 +580,21 @@ fn Desk.draw_forming(mut d: Desk, t: Theme) {
                 g.art[k].bg = mix(g.art[k].bg, t.panel, 6)
             }
         }
-        let _ = g.text(s.old.x, 1, "now", t.dim, t.panel, s.old.w)
-        let _ = g.text(s.new.x, 1, "then", t.good, t.panel, s.new.w)
+        let _ = g.text(s.old.x, 1, d.label("now"), t.dim, t.panel, s.old.w)
+        let _ = g.text(s.new.x, 1, d.label("then"), t.good, t.panel, s.new.w)
         for y in 1..less(g.h, s.rows + 2) { g.put(s.new.x - 2, y, 0x2502, t.line, t.panel) }
     }
     if f.asks == "" { paste(mut g, f.live.pic, s.new.x, s.new.y, 0, Rect { x: s.new.x, y: s.new.y, w: s.new.w, h: s.new.h }) }
     else {
         // Without the day there is nothing true to show.
-        let cut = (f.asks.find("?") ?? 0) + 1
+        let asks = d.label(f.asks)
+        // The question, and below it the example. Arabic has a question mark of its own.
+        let q = asks.find("?") ?? asks.len()
+        let r = asks.find("؟") ?? asks.len()
+        let cut = if q < r { q + 1 } else if r < asks.len() { r + 2 } else { asks.len() }
         let mid = less(g.h, 2) / 2
-        g.text_aligned(2, mid, g.w - 4, f.asks[0..cut].clone(), .Auto, t.warn, t.panel)
-        g.text_aligned(2, mid + 1, g.w - 4, f.asks[cut..f.asks.len()].trim(), .Auto, t.dim, t.panel)
+        g.text_aligned(2, mid, g.w - 4, asks[0..cut].clone(), .Auto, t.warn, t.panel)
+        g.text_aligned(2, mid + 1, g.w - 4, asks[cut..asks.len()].trim(), .Auto, t.dim, t.panel)
     }
     if s.says > 0 && f.asks == "" {
         let lines = wrap(f.say, less(s.new.w, 1))

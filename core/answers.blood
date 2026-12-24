@@ -76,22 +76,22 @@ pub fn Desk.answer_to(d: Desk, line: str) -> Option<Answer> {
     if said == "" { return .None }
     if answer_danger(said) { return .Some(Answer { what: "emergency", say: "", next: [] }) }
     for p in ANSWER_HURT.split("|") {
-        if everyday_at(said, p) is .Some(_) { return .Some(Answer { what: "hurt", say: "Please don't stay alone with this. Call somebody you trust now, or the emergency number: 112 from a mobile phone almost everywhere, 911 in America. On findahelpline.com there are people to talk to in your country, at any hour.", next: [] }) }
+        if everyday_at(said, p) is .Some(_) { return .Some(Answer { what: "hurt", say: d.word("answer.hurt"), next: [] }) }
     }
-    let day = answer_day(said, d.clock_here())
+    let day = answer_day(said, d.clock_here(), d.settle_tongue())
     if day.0 != "" { return .Some(Answer { what: "day", say: day.0, next: [day.1] }) }
     let sum = answer_sum(said)
-    if sum != "" { return .Some(Answer { what: "sum", say: sum, next: ["a calculator"] }) }
+    if sum != "" { return .Some(Answer { what: "sum", say: d.label(sum), next: ["a calculator"] }) }
     if in_list_of(ANSWER_BATTERY, said) { return .Some(Answer { what: "battery", say: d.battery_words(), next: [] }) }
     if in_list_of(ANSWER_LOUD, said) && !d.can_do("volume") {
-        return .Some(Answer { what: "loud", say: "I can't change the sound from here. The buttons on the side of the phone do it, or the keys with a loudspeaker on a computer.", next: [] })
+        return .Some(Answer { what: "loud", say: d.word("answer.loud"), next: [] })
     }
     if in_list_of("lock the screen|lock my screen|lock it", said) && d.can_do("lock_screen") { return .None }
     if in_list_of(ANSWER_TIME, said) { return .Some(Answer { what: "time", say: d.time_said(), next: ["a clock"] }) }
     let site = answer_site(line)
     if site != "" && !(intent(line, d.computers(), d.far_id(), []) is .Deed { .. }) { return .Some(Answer { what: "site", say: site, next: [] }) }
     if (d.powers & FAR_SPEAKER == 0 || d.far_lender(FAR_VOICE) is .None) && in_list_of("read to me|read the screen to me|read this to me|read it to me|read answers to me|voice first", said) {
-        return .Some(Answer { what: "mute", say: "I can't speak on this device yet. Larger letters I may be able to do.", next: ["larger text"] })
+        return .Some(Answer { what: "mute", say: d.word("answer.mute"), next: ["larger text"] })
     }
     for l in ANSWERS.split("\n") {
         let f = l.split(";")
@@ -105,7 +105,9 @@ pub fn Desk.answer_to(d: Desk, line: str) -> Option<Answer> {
         let next: Vec<str> = []
         for x in f[3].split("|") { if x != "" { next.push(x.clone()) } }
         // An AI reads far more languages than the lists of this device.
-        let say = if f[0] == "tongues" && d.brain() is .Some(_) { ANSWER_TONGUES_AI.clone() } else { f[2].clone() }
+        let key = if f[0] == "tongues" && d.brain() is .Some(_) { "answer.tongues.ai" } else { "answer.${f[0]}" }
+        // Somebody who chose a language is answered in it, whatever language the sentence was in.
+        let say = if words_tongue(d.settle_tongue()) != "en" { d.word(key) } else if key == "answer.tongues.ai" { ANSWER_TONGUES_AI.clone() } else { f[2].clone() }
         return .Some(Answer { what: f[0].clone(), say, next: move next })
     }
     .None
@@ -193,7 +195,7 @@ fn answer_easter(y: i64) -> i64 {
 fn answer_moon(y: i64, m: i64, d: i64) -> i64 { d + (59 * (m - 1) + 1) / 2 + (y - 1) * 354 + (3 + 11 * y) / 30 + 1948439 - 2440588 }
 
 /// When a feast is that has another day every year, and the line that counts the days to it.
-fn answer_day(said: str, now: WDate) -> (str, str) {
+fn answer_day(said: str, now: WDate, tongue: str) -> (str, str) {
     let name = said.clone()
     for lead in ["when is ", "when's ", "what day is ", "how many days until ", "how many days till ", "how many days to ", "days until ", "how long until ", "how many sleeps until ", "how many sleeps till ", "countdown to ", "quand est ", "combien de jours avant ", "wann ist ", "wie viele tage bis ", "cuando es ", "cuantos dias faltan para ", "متي ", "كم باقي علي ", "كم يوم باقي علي "] {
         if said.starts_with(lead) { name = said[lead.len()..said.len()].clone(); break }
@@ -217,9 +219,12 @@ fn answer_day(said: str, now: WDate) -> (str, str) {
     let t = w_date(at * 86400, 0)
     let when = "${t.day} ${w_nth(W_MONTHS, t.month - 1)} ${t.year}"
     let left = at - today
-    let how = if left == 0 { "today" } else if left == 1 { "tomorrow" } else { "in $left days" }
-    let sure = if which == 1 { "" } else { " The moon decides, so it can be a day earlier or later." }
-    ("$title is on ${w_nth(W_DAYS, t.weekday)}, $when, $how.$sure", "countdown to $when called $title")
+    // Said in the person's language; the line to press stays in the words the maker reads.
+    let how = if left == 0 { moving_say(tongue, "answer.feast.today") } else if left == 1 { moving_say(tongue, "answer.feast.tomorrow") } else { moving_say(tongue, "answer.feast.in").replace("{n}", "$left") }
+    let day = "${w_nth(w_names(tongue, "time.days", W_DAYS), t.weekday)}${if words_tongue(tongue) == "ar" { "،" } else { "," }} ${t.day} ${w_nth(w_names(tongue, "time.months", W_MONTHS), t.month - 1)} ${t.year}"
+    let said = moving_say(tongue, "answer.feast").replace("{name}", moving_say(tongue, ["answer.easter", "answer.ramadan", "answer.eid", "answer.adha"][which - 1])).replace("{what}", day).replace("{time}", how)
+    if which != 1 { said.push(" ${moving_say(tongue, "answer.feast.moon")}") }
+    (said, "countdown to $when called $title")
 }
 
 fn in_list_of(list: str, said: str) -> bool { for p in list.split("|") { if p == said { return true } }; false }
@@ -391,7 +396,9 @@ fn Desk.answers(mut d: Desk, line: str) -> bool {
         return true
     }
     d.glass.answer = [Line { text: a.say, tone: 0 }]
-    d.offer_lines(a.next)
+    // The line that counts the days is long and in the maker's words: its button says what it does.
+    if a.what == "day" && a.next.len() == 1 { d.offer([NextUp { say: d.word("answer.feast.count"), line: a.next[0].clone(), does: .Line }], "") }
+    else { d.offer_lines(a.next) }
     true
 }
 

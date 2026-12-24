@@ -58,16 +58,16 @@ priv fn voice_colour(p: VoicePhase, t: Theme) -> u32 {
     }
 }
 
-priv fn voice_phase_word(p: VoicePhase) -> str {
-    match p {
-        .Idle => "Talk to Heme"
-        .Listening => "listening"
-        .Hearing => "got it"
-        .Thinking => "thinking"
-        .Doing => "on it"
-        .Speaking => "speaking"
-        .Failed => "that didn't work"
-    }
+priv fn voice_phase_word(p: VoicePhase, tongue: str) -> str {
+    moving_say(tongue, match p {
+        .Idle => "voice.idle"
+        .Listening => "call.listening"
+        .Hearing => "voice.got"
+        .Thinking => "call.thinking"
+        .Doing => "call.doing"
+        .Speaking => "call.speaking"
+        .Failed => "call.failed"
+    })
 }
 
 @derive(Copy, Eq)
@@ -304,15 +304,18 @@ priv fn voice_text(mut g: Grid, r: Rect, s: str, fg: u32, bg: u32) -> u64 {
 
 /// "thinking" and the dots that show it still is.
 priv fn voice_status(v: Voice, now: u64) -> str {
-    let s = voice_phase_word(v.phase)
+    let s = voice_phase_word(v.phase, v.tongue)
     if v.phase is .Hearing | .Thinking | .Doing { for _ in 0..now / 300 % 4 { s.push("·") } }
     s
 }
 
-priv fn voice_label(v: Voice, short: bool) -> str {
-    if v.phase != .Listening { return if short { "talk" } else { "● hold to talk" } }
-    if v.free { return if short { "done" } else { "tap when done" } }
-    if short { "let go" } else { "let go to send" }
+/// What the button does, in `room` columns: the whole of it, else its short form.
+priv fn voice_label(v: Voice, room: u64) -> str {
+    let key = if v.phase != .Listening { "voice.hold" } else if v.free { "voice.free" } else { "voice.send" }
+    let long = moving_say(v.tongue, key)
+    if columns(long) <= room { return long }
+    let short = moving_say(v.tongue, "$key.short")
+    if columns(short) <= room { short } else { cut_end(short, room) }
 }
 
 /// What there is to say besides the wave: the problem, else the answer, else the words.
@@ -341,7 +344,7 @@ pub fn Voice.draw(v: Voice, mut g: Grid, r: Rect, t: Theme, now: u64) {
     let key = if main { t.hot } else { t.line }
     if p.shape == .Line {
         g.fill(r, 32, t.fg, t.bg)
-        let label = if main { voice_label(v, r.w < 14) } else { voice_status(v, now) }
+        let label = if main { voice_label(v, r.w) } else { voice_status(v, now) }
         g.fill(p.button, 32, ink, if main { t.hot } else { colour })
         voice_middle(mut g, r.x, r.y, r.w, label, t.bg, if main { t.hot } else { colour })
         if r.h > 1 { let _ = voice_text(mut g, Rect { y: r.y + 1, h: r.h - 1, ..r }, voice_news(v), t.fg, t.bg) }
@@ -356,13 +359,14 @@ pub fn Voice.draw(v: Voice, mut g: Grid, r: Rect, t: Theme, now: u64) {
     if p.shape == .Panel { g.frame(r, "", if v.phase == .Listening { t.hot } else { t.line }, t.dim, back) } else { g.fill(r, 32, t.fg, back) }
     voice_face(mut g, p.face, eyes, mouth, colour, back, if v.phase == .Failed { back } else { t.bg }, now)
     if p.middle.w > 0 {
-        voice_capsule(mut g, p.button, voice_label(v, false), ink, key, back)
+        voice_capsule(mut g, p.button, voice_label(v, less(p.button.w, 2)), ink, key, back)
         if waves { voice_wave(mut g, p.middle, v.level, colour, back) }
         else {
             let m = Rect { y: p.middle.y + (p.middle.h - 3) / 2, h: 3, ..p.middle }
             // Two lines sit in the middle of three better one half lower, so a lone title moves down.
-            let below = if p.sheet.h >= 3 && v.why == "" { if v.phase == .Idle { "or tap and speak" } else { "" } } else if voice_below(v, p) { "" } else { voice_news(v) }
-            if below == "" && v.phase == .Idle { below = "or tap and speak" }
+            let tap = moving_say(v.tongue, "voice.tap")
+            let below = if p.sheet.h >= 3 && v.why == "" { if v.phase == .Idle { tap.clone() } else { "" } } else if voice_below(v, p) { "" } else { voice_news(v) }
+            if below == "" && v.phase == .Idle { below = tap.clone() }
             let title = Rect { y: if below == "" { m.y + 1 } else { m.y }, h: 1, ..m }
             let _ = voice_text(mut g, title, voice_status(v, now), t.fg, back)
             let _ = voice_text(mut g, Rect { y: m.y + 1, h: 2, ..m }, below, t.dim, back)
@@ -376,13 +380,16 @@ pub fn Voice.draw(v: Voice, mut g: Grid, r: Rect, t: Theme, now: u64) {
 priv fn voice_small(v: Voice, mut g: Grid, p: VoicePlan, ink: u32, key: u32, colour: u32, back: u32, t: Theme, now: u64) {
     let b = p.button
     if v.phase is .Listening | .Speaking {
-        voice_wave(mut g, Rect { w: b.w - 9, ..b }, v.level, colour, back)
-        voice_capsule(mut g, Rect { x: b.x + b.w - 8, w: 8, ..b }, voice_label(v, true), ink, key, back)
+        // The button is as wide as its short word, which is longer in some languages.
+        let key_name = if v.free { "voice.free.short" } else { "voice.send.short" }
+        let cw = smaller(larger(8, columns(moving_say(v.tongue, key_name)) + 2), less(b.w, 6))
+        voice_wave(mut g, Rect { w: b.w - cw - 1, ..b }, v.level, colour, back)
+        voice_capsule(mut g, Rect { x: b.x + b.w - cw, w: cw, ..b }, voice_label(v, cw - 2), ink, key, back)
         return
     }
     let news = if p.sheet.h > 0 && v.why == "" || voice_below(v, p) { "" } else { voice_news(v) }
     if v.phase is .Idle | .Failed && news == "" {
-        voice_capsule(mut g, b, voice_label(v, false), ink, key, back)
+        voice_capsule(mut g, b, voice_label(v, less(b.w, 2)), ink, key, back)
         return
     }
     let rows: u64 = 2
@@ -392,7 +399,7 @@ priv fn voice_small(v: Voice, mut g: Grid, p: VoicePlan, ink: u32, key: u32, col
     }
     let _ = voice_text(mut g, Rect { y: b.y + 2 - rows, h: rows, ..b }, news, t.fg, back)
     g.fill(Rect { y: b.y + 2, h: 1, ..b }, 32, ink, key)
-    voice_middle(mut g, b.x, b.y + 2, b.w, voice_label(v, false), ink, key)
+    voice_middle(mut g, b.x, b.y + 2, b.w, voice_label(v, b.w), ink, key)
 }
 
 /// What was heard, and the answer, below the pill.
@@ -411,8 +418,9 @@ priv fn voice_sheet(v: Voice, mut g: Grid, p: VoicePlan, r: Rect, back: u32, t: 
     }
     if v.words == "" && v.answer == "" {
         if v.phase is .Idle | .Listening && s.h >= 3 {
-            let hints = ["remind me to call home at six", "what needs me?", "how long until Christmas?", "open Firefox on my computer", "turn it down a bit"]
-            let _ = g.text(s.x, s.y, "You can say", t.dim, back, s.w)
+            // In another language the ideas of the empty screen, which are understood in every one of them.
+            let hints: Vec<str> = if words_tongue(v.tongue) == "en" { ["remind me to call home at six", "what needs me?", "how long until Christmas?", "open Firefox on my computer", "turn it down a bit"] } else { ideas_in(v.tongue, "") }
+            let _ = g.text(s.x, s.y, moving_say(v.tongue, "voice.can"), t.dim, back, s.w)
             for i in 0..hints.len() {
                 if i + 1 >= s.h || columns(hints[i]) + 2 > s.w { continue }
                 let _ = g.text(s.x, s.y + 1 + i, "›", t.hot, back, 1)
@@ -437,7 +445,7 @@ priv fn voice_watch(v: Voice, mut g: Grid, p: VoicePlan, colour: u32, eyes: Voic
     let body = if v.phase == .Failed { t.hot } else { colour }
     let round: u64 = if b.h >= 6 { 5 } else if b.h >= 4 { 3 } else { 1 }
     voice_blob(mut g, b, round, round, body, t.bg)
-    let label = if v.phase is .Idle | .Listening | .Failed { voice_label(v, b.w < 18) } else { voice_status(v, now) }
+    let label = if v.phase is .Idle | .Listening | .Failed { voice_label(v, less(b.w, 2)) } else { voice_status(v, now) }
     let low = if b.h >= 5 { b.h - 2 } else { b.h / 2 }
     voice_middle(mut g, b.x + 1, b.y + low, b.w - 2, label, t.bg, body)
     if b.h >= 5 {
@@ -465,7 +473,7 @@ priv fn voice_watch(v: Voice, mut g: Grid, p: VoicePlan, colour: u32, eyes: Voic
     }
     if p.sheet.h > 0 {
         let news = voice_news(v)
-        if news == "" && v.phase == .Idle { news = "or tap and speak" }
+        if news == "" && v.phase == .Idle { news = moving_say(v.tongue, "voice.tap") }
         let rows = voice_wrap(news, p.sheet.w, p.sheet.h)
         for i in 0..rows.len() { voice_middle(mut g, p.sheet.x, p.sheet.y + i, p.sheet.w, rows[i], if v.why != "" { t.fg } else { t.dim }, t.bg) }
     }

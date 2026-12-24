@@ -103,7 +103,14 @@ pub struct Nook {
     touch: bool
     hits: Vec<NookHit>, view_w: u64, view_h: u64, list_h: u64
     held: Option<(u64, u64, u64)>, dragged: bool
+    /// The person's language, for the words of the panel. Set by whoever draws it.
+    tongue: str = ""
 }
+
+/// One of the panel's own words in the person's language.
+fn Nook.w(x: Nook, english: str) -> str { label_in(x.tongue, english) }
+
+fn nook_undot(s: str) -> str { if s.ends_with(".") { drop_last(s) } else { s.clone() } }
 
 fn nook_list() -> NookList { NookList { items: [] } }
 fn nook_page() -> NookPage { NookPage { bytes: [], early: [], rows: [], dots: [] } }
@@ -344,7 +351,7 @@ fn Nook.peer_at(x: Nook, id: str) -> Option<u64> {
     .None
 }
 fn Nook.awake(x: Nook) -> bool { if x.peer_at(x.peer) is .Some(i) { x.peers[i].here } else { false } }
-fn Nook.peer_name(x: Nook) -> str { if x.peer_at(x.peer) is .Some(i) { nook_short(x.peers[i].name, 24) } else { "that device" } }
+fn Nook.peer_name(x: Nook) -> str { if x.peer_at(x.peer) is .Some(i) { nook_short(x.peers[i].name, 24) } else { x.w("that device") } }
 
 /// Who offers shelves, and who is awake. What was under way at one that fell asleep goes on from
 /// there when it is back.
@@ -702,7 +709,7 @@ fn Nook.may_keep(mut x: Nook) -> bool {
     let most = if x.page.kind == .Text { NOOK_KEEP } else { NOOK_KEEP_RAW }
     if x.page.size <= most { return true }
     x.page.keep = false
-    x.tell("Too large to keep: ${nook_size(x.page.size)}, and ${nook_size(most)} is the most. It stays on ${x.peer_name()}.")
+    x.tell(x.w("Too large to keep: {n}, and {m} is the most. It stays on {name}.").replace("{n}", nook_size(x.page.size)).replace("{m}", nook_size(most)).replace("{name}", x.peer_name()))
     false
 }
 
@@ -716,7 +723,7 @@ pub fn Nook.keep(mut x: Nook) {
     x.dirty = true
     if x.page.stamp != "" && x.page.bytes.len() == x.page.size { x.finish_keep() }
     else {
-        if !x.awake() { x.tell("${x.peer_name()} is asleep. It will be kept when it is back.") }
+        if !x.awake() { x.tell(x.w("{name} is asleep. It will be kept when it is back.").replace("{name}", x.peer_name())) }
         x.think()
     }
 }
@@ -764,11 +771,11 @@ pub fn Nook.settle(mut x: Nook, mut s: Store, wall: u64) -> u64 {
             path = "${base[..dot]}-$i${base[dot..]}"
         }
         if there {
-            x.tell("You have it already, at $path.")
+            x.tell(x.w("You have it already, at {name}.").replace("{name}", path))
             continue
         }
         s.record(wall, "you", .Write, path, .Some(File { path: path.clone(), text: k.text.clone(), foreign: true }), k.note)
-        x.tell("Kept at $path.")
+        x.tell(x.w("Kept at {name}.").replace("{name}", path))
         n += 1
     }
     n
@@ -1074,9 +1081,9 @@ pub fn Nook.tick(mut x: Nook, now: u64) -> bool {
 
 /// The way here, from the outside in.
 fn Nook.crumbs(x: Nook) -> Vec<str> {
-    let out: Vec<str> = ["Shelves"]
+    let out: Vec<str> = [x.w("Shelves")]
     if x.peer == "" { return out }
-    out.push(if x.peer_at(x.peer) is .Some(i) { x.peers[i].name.clone() } else { "gone" })
+    out.push(if x.peer_at(x.peer) is .Some(i) { x.peers[i].name.clone() } else { x.w("gone") })
     if x.shelf != "" { out.push(x.shelf.clone()) }
     if x.path != "" { for p in x.path.split("/") { out.push(p.clone()) } }
     if x.words != "" { out.push("\"${x.words}\"") }
@@ -1086,31 +1093,32 @@ fn Nook.crumbs(x: Nook) -> Vec<str> {
 
 /// One line on how things stand, and its colour.
 fn Nook.standing(x: Nook, t: Theme) -> (str, u32) {
-    if x.said != "" { return (x.said.clone(), t.good) }
+    if x.said != "" { return (x.w(x.said), t.good) }
     if x.peer == "" {
         let n = x.peers.len()
-        return (if n == 0 { "No other device offers folders yet." } else if n == 1 { "1 device" } else { "$n devices" }, t.dim)
+        return (if n == 0 { x.w("No other device offers folders yet.") } else if n == 1 { x.w("1 device") } else { x.w("{n} devices").replace("{n}", "$n") }, t.dim)
     }
     if !x.awake() {
-        let kept = if !x.open && x.list.loaded && x.list.items.len() > 0 { " This is how it was." } else { " It goes on by itself when it wakes." }
-        return ("${x.peer_name()} is asleep or out of reach.$kept", t.warn)
+        let kept = x.w(if !x.open && x.list.loaded && x.list.items.len() > 0 { "This is how it was." } else { "It goes on by itself when it wakes." })
+        return ("${x.w("{name} is asleep or out of reach.").replace("{name}", x.peer_name())} $kept", t.warn)
     }
     if x.open {
-        if x.page.why != "" { return (x.page.why.clone(), t.warn) }
-        if x.page.keep { return ("Keeping… ${nook_size(x.page.bytes.len())} of ${nook_size(x.page.size)}", t.cool) }
-        if x.asks.len() > 0 && x.page.rows.len() == 0 && x.page.dots.len() == 0 { return ("Opening…", t.cool) }
+        if x.page.why != "" { return (x.w(x.page.why), t.warn) }
+        if x.page.keep { return (x.w("Keeping… {n} of {m}").replace("{n}", nook_size(x.page.bytes.len())).replace("{m}", nook_size(x.page.size)), t.cool) }
+        if x.asks.len() > 0 && x.page.rows.len() == 0 && x.page.dots.len() == 0 { return (x.w("Opening…"), t.cool) }
         let day = nook_day(x.page.at)
         return ("${nook_size(x.page.size)}${if day == "" { "" } else { "  $day" }}", t.dim)
     }
-    if x.list.why != "" { return (x.list.why.clone(), t.warn) }
-    if !x.list.loaded { return (if x.words != "" { "Searching…" } else { "Looking…" }, t.cool) }
+    if x.list.why != "" { return (x.w(x.list.why), t.warn) }
+    if !x.list.loaded { return (x.w(if x.words != "" { "Searching…" } else { "Looking…" }), t.cool) }
     let n = x.list.items.len()
-    if x.shelf == "" { return (if n == 0 { "It offers no folders. Add one there: heme-bring shelves add FOLDER" } else { "Only what was put on a shelf there can be seen." }, t.dim) }
-    if x.words != "" { return (if n == 0 { "Nothing has that name." } else { "$n found${if x.list.more { ", and there may be more" } else { "" }}" }, t.dim) }
+    if x.shelf == "" { return (x.w(if n == 0 { "It offers no folders. Add one there: heme-bring shelves add FOLDER" } else { "Only what was put on a shelf there can be seen." }), t.dim) }
+    if x.words != "" { return (if n == 0 { x.w("Nothing has that name.") } else { x.w(if x.list.more { "{n} found, and there may be more" } else { "{n} found" }).replace("{n}", "$n") }, t.dim) }
     let all = if x.list.total > n { x.list.total } else { n }
-    let rest = if x.list.hidden > 0 { ", ${x.list.hidden} not shown" } else { "" }
-    let far = if n >= NOOK_ROWS && x.list.next > 0 { ". The first $n are here; search for the others" } else { "" }
-    (if all == 0 { "Nothing here$rest." } else { "$all ${if all == 1 { "thing" } else { "things" }}$rest$far" }, t.dim)
+    let said = if all == 0 { x.w("Nothing here.") } else if all == 1 { x.w("1 thing") } else { x.w("{n} things").replace("{n}", "$all") }
+    if x.list.hidden > 0 { said = "${nook_undot(said)}, ${x.w("{n} not shown").replace("{n}", "${x.list.hidden}")}" }
+    if n >= NOOK_ROWS && x.list.next > 0 { said = "${nook_undot(said)}. ${x.w("The first {n} are here; search for the others").replace("{n}", "$n")}" }
+    (said, t.dim)
 }
 
 fn Nook.hit(mut x: Nook, r: Rect, tap: NookTap) { x.hits.push(NookHit { r, tap }) }
@@ -1127,8 +1135,9 @@ pub fn Nook.draw(mut x: Nook, mut g: Grid, r: Rect, t: Theme, on: bool) {
     x.draw_crumbs(mut g, r, t)
     let y = r.y + 1
     if x.typing {
-        g.prompt(r.x, y, r.w, "find › ", x.typed, x.typed_back, t.fg, t.hot, t.panel, on)
-        if x.typed == "" { let _ = g.text(r.x + 9, y, "part of a name", t.dim, t.panel, less(r.w, 11)) }
+        let lead = "${x.w("find")} › "
+        g.prompt(r.x, y, r.w, lead, x.typed, x.typed_back, t.fg, t.hot, t.panel, on)
+        if x.typed == "" { let _ = g.text(r.x + columns(lead) + 2, y, x.w("part of a name"), t.dim, t.panel, less(r.w, columns(lead) + 4)) }
     } else {
         let (s, c) = x.standing(t)
         let lines = wrap(s, r.w)
@@ -1209,8 +1218,8 @@ fn Nook.draw_list(mut x: Nook, mut g: Grid, r: Rect, t: Theme, on: bool) {
         let fg = if hit && on { t.panel } else { t.fg }
         let dim = if hit && on { t.panel } else { t.dim }
         g.put(row.x + 1, row.y, sign, if hit && on { t.panel } else { tint }, bg)
-        let right = if x.peer == "" { if x.peers[i].here { "awake" } else { "asleep" } }
-            else if x.shelf == "" { if item.size == 0 { "not there now" } else { "" } }
+        let right = if x.peer == "" { x.w(if x.peers[i].here { "awake" } else { "asleep" }) }
+            else if x.shelf == "" { if item.size == 0 { x.w("not there now") } else { "" } }
             else if item.dir { "" }
             else { nook_size(item.size) }
         // The day only where there is room for it.
@@ -1250,7 +1259,7 @@ fn Nook.draw_about(mut x: Nook, mut g: Grid, r: Rect, t: Theme) {
         y += 1
     }
     let day = nook_day(i.at)
-    let facts = [if i.dir { "a folder" } else { nook_size(i.size) }, if day == "" { "" } else { "changed $day" }, if i.dir { "" } else { "Enter opens it. k keeps a copy here." }]
+    let facts = [if i.dir { x.w("a folder") } else { nook_size(i.size) }, if day == "" { "" } else { x.w("changed {what}").replace("{what}", day) }, if i.dir { "" } else if x.touch { x.w("A tap opens it.") } else { x.w("Enter opens it. k keeps a copy here.") }]
     for f in facts {
         if f == "" || y >= r.y + r.h { continue }
         let _ = g.text(r.x, y, f, t.dim, t.panel, r.w)
@@ -1299,12 +1308,12 @@ fn Nook.draw_page(mut x: Nook, mut g: Grid, r: Rect, t: Theme) {
         }
         if x.page.top + r.h >= n && x.page.size > NOOK_KEEP && x.page.bytes.len() >= NOOK_KEEP {
             g.fill(Rect { x: r.x, y: r.y + r.h - 1, w: r.w, h: 1 }, 32, t.dim, t.panel)
-            let _ = g.text(r.x, r.y + r.h - 1, "The rest of this large file stays where it is.", t.dim, t.panel, r.w)
+            let _ = g.text(r.x, r.y + r.h - 1, x.w("The rest of this large file stays where it is."), t.dim, t.panel, r.w)
         }
         return
     }
     let y = r.y + r.h / 3
-    let lines: Vec<str> = if x.page.kind == .Other { [nook_short(x.page.name, r.w), nook_size(x.page.size), if x.page.size <= NOOK_KEEP_RAW { "It can't be shown here, but k keeps a copy." } else { "It can't be shown here, and is too large to keep." }] } else { [nook_short(x.page.name, r.w)] }
+    let lines: Vec<str> = if x.page.kind == .Other { [nook_short(x.page.name, r.w), nook_size(x.page.size), x.w(if x.page.size <= NOOK_KEEP_RAW { if x.touch { "It can't be shown here, but it can be kept." } else { "It can't be shown here, but k keeps a copy." } } else { "It can't be shown here, and is too large to keep." })] } else { [nook_short(x.page.name, r.w)] }
     for l in lines {
         if y >= r.y + r.h { return }
         let _ = g.text(r.x + less(r.w, columns(l)) / 2, y, l, if y == r.y + r.h / 3 { t.fg } else { t.dim }, t.panel, r.w)
@@ -1315,13 +1324,13 @@ fn Nook.draw_page(mut x: Nook, mut g: Grid, r: Rect, t: Theme) {
 /// The last row: what can be done, for eyes and fingers alike.
 fn Nook.draw_keys(mut x: Nook, mut g: Grid, r: Rect, t: Theme) {
     let keys: Vec<(str, NookTap)> = []
-    if !x.open && x.count() > 0 { keys.push(("⏎ open", .Open)) }
-    if x.peer != "" { keys.push(("← back", .Back)) }
+    if !x.open && x.count() > 0 { keys.push(("⏎ ${x.w("open")}", .Open)) }
+    if x.peer != "" { keys.push(("← ${x.w("back")}", .Back)) }
     if x.shelf != "" {
-        if !x.open { keys.push(("/ find", .Find)) }
-        if x.open || x.list.pick < x.list.items.len() && !x.list.items[x.list.pick].dir { keys.push(("k keep", .Keep)) }
+        if !x.open { keys.push(("/ ${x.w("find")}", .Find)) }
+        if x.open || x.list.pick < x.list.items.len() && !x.list.items[x.list.pick].dir { keys.push(("k ${x.w("keep")}", .Keep)) }
     }
-    if x.list.halt || x.page.halt { keys.push(("r again", .Again)) }
+    if x.list.halt || x.page.halt { keys.push(("r ${x.w("again")}", .Again)) }
     let at = r.x
     for (word, tap) in keys {
         let n = columns(word)
