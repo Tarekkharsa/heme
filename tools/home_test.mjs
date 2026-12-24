@@ -43,7 +43,7 @@ try {
   r = await setup(h, fake, 'short')
   check('half a key: copy all of it', /Copy all of it/.test(r.out), r.out)
   r = await setup(h, fake)
-  check('the right address and key: what Heme may use and why', /2026\.12\.3 answers\. Heme may use 18 things in 5 rooms/.test(r.out) && /own voice assistant/.test(r.out), r.out)
+  check('the right address and key: what Heme may use and why', /2026\.12\.3 answers\. Heme may use 22 things in 5 rooms/.test(r.out) && /own voice assistant/.test(r.out), r.out)
   check('and what always asks first', /always ask[^\n]*\n  [^\n]*Front door[^\n]*Garage door[^\n]*House alarm[^\n]*Garden water/.test(r.out), r.out)
   const kept = fs.statSync(keyFile(h))
   check('the key is in a file of its own that only the person can read', (kept.mode & 0o777) === 0o600 && (fs.statSync(path.dirname(keyFile(h))).mode & 0o077) === 0, kept.mode.toString(8))
@@ -55,7 +55,7 @@ try {
   const offers = r.out.trim().split('\n').map(l => JSON.parse(l))
   check('offers: looking is look, switching is safe, opening asks', offers.find(o => o.name === 'home_look')?.risk === 'look' && offers.find(o => o.name === 'home_set')?.risk === 'safe' && offers.find(o => o.name === 'home_open')?.risk === 'ask', r.out)
   r = await run(h, ['check'])
-  check('check says Home Assistant is there', /✓ Home Assistant\s+2026\.12\.3 at http:\/\/127\.0\.0\.1:\d+: 18 things/.test(r.out), r.out)
+  check('check says Home Assistant is there', /✓ Home Assistant\s+2026\.12\.3 at http:\/\/127\.0\.0\.1:\d+: 22 things/.test(r.out), r.out)
 
   // What there is.
   r = await deed(h, 'home_look')
@@ -69,6 +69,8 @@ try {
   check('a garage door, an alarm and water are risky; a light, blinds and a fan are not', ['cover.garage', 'alarm_control_panel.house', 'valve.garden'].every(id => thing(id)?.[5] === '1') && ['light.hall', 'cover.living_room', 'fan.desk'].every(id => thing(id)?.[5] === '0'), r.out)
   check('a plug for a kettle is risky by its name', thing('switch.kettle')?.[5] === '1', r.out)
   check('what Home Assistant keeps from its voice assistant is not there, nor automations', !thing('switch.router') && !r.out.includes('automation.'), r.out)
+  check('a scene with only lights is calm; one that holds the front door or says nothing, a gate and a skylight are risky',
+    thing('scene.movie')?.[5] === '0' && ['scene.morning', 'scene.bridge', 'cover.drive', 'cover.roof'].every(id => thing(id)?.[5] === '1'), r.out)
   check('every line has the same parts', look.slice(1).every(l => l[0] === 'room' ? l.length === 4 : l[0] === 'thing' ? l.length === 13 : false), r.out)
 
   // Watching: the list comes again as soon as somebody changes something at home.
@@ -95,6 +97,8 @@ try {
   check('the television to volume 20', r.code === 0 && fake.calls[4]?.data.volume_level === 0.2, r.out)
   r = await deed(h, 'home_set', { thing: 'scene.movie', called: 'Movie night', to: 'on' })
   check('a scene', r.code === 0 && fake.calls[5]?.domain === 'scene', r.out)
+  r = await deed(h, 'home_set', { thing: 'scene.morning', called: 'Good morning', to: 'on' })
+  check('a scene that unlocks the front door does nothing without a card', r.code === 1 && /always asks first/.test(r.out + r.err) && fake.calls.length === 6, r.out + r.err)
   r = await deed(h, 'home_set', { thing: 'lights:all', called: 'all', to: 'off' })
   check('all lights off is one call for all of them', r.code === 0 && fake.calls[6]?.target.entity_id.length === 6 && /home done¦yes/.test(r.out), r.out)
   r = await deed(h, 'home_set', { thing: 'lights:kitchen', called: 'Kitchen', to: 'on' })
@@ -134,7 +138,7 @@ try {
   // An administrator's key: the list of what the voice assistant may use comes from Home Assistant itself.
   fake.admin = true
   r = await deed(h, 'home_look')
-  check('with an administrator\'s key, the same things from expose_entity/list', lines(r.out).filter(l => l[0] === 'thing').length === 18 && !r.out.includes('switch.router'), r.out)
+  check('with an administrator\'s key, the same things from expose_entity/list', lines(r.out).filter(l => l[0] === 'thing').length === 22 && !r.out.includes('switch.router'), r.out)
   fake.admin = false
 
   // A Home Assistant that goes wrong.

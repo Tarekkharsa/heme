@@ -187,7 +187,9 @@ const usualBinary = new Set(["door", "garage_door", "lock", "moisture", "opening
 const usualSensor = new Set(["aqi", "carbon_dioxide", "carbon_monoxide", "humidity", "pm10", "pm25", "temperature", "volatile_organic_compounds"])
 // Whatever opens the house, guards it, or lets water, gas or heat run. Names can only add to this, never take away.
 const riskyDomains = new Set(["lock", "alarm_control_panel", "valve", "water_heater"])
-const riskyCovers = new Set(["garage", "gate", "door"])
+const riskyCovers = new Set(["garage", "gate", "door", "window"])
+// What a scene may set without a card. It can hold anything, also the lock of the front door.
+const calmDomains = new Set(["light", "media_player", "climate", "fan", "humidifier", "input_number", "input_select", "input_boolean", "switch", "cover"])
 const riskyWords = /oven|stove|cooker|hob|heater|iron|kettle|boiler|garage|gate|door|lock|alarm|water|gas|pump|herd|ofen|backofen|bügeleisen|wasserkocher|heizlüfter|tür|tor|schloss|four|cuisinière|plaque|fer à repasser|bouilloire|radiateur|porte|portail|serrure|eau|horno|cocina|estufa|plancha|hervidor|calentador|puerta|cerradura|agua|فرن|موقد|مكواة|غلاية|سخان|باب|قفل|بوابة|ماء|غاز/i
 const stateWords = new Set(["on", "off", "open", "closed", "opening", "closing", "locked", "unlocked", "locking", "unlocking", "jammed", "open", "heat", "cool", "heat_cool", "auto", "dry", "fan_only", "playing", "paused", "idle", "standby", "buffering", "armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass", "disarmed", "arming", "disarming", "pending", "triggered", "unavailable", "unknown", "eco", "electric", "gas", "heat_pump", "high_demand", "performance"])
 
@@ -209,6 +211,23 @@ const seconds = (value) => {
 }
 const list = (value, cap = 5000) => Array.isArray(value) ? value.slice(0, cap).filter(isObject) : []
 
+/** Whether it opens or guards the house, or lets water, gas or heat run. `states` are all of them, for what a scene holds. */
+const isRisky = (one, name, chosen, states) => {
+  const id = one.entity_id, domain = id.split(".")[0], attributes = isObject(one.attributes) ? one.attributes : {}, cls = word(attributes.device_class)
+  if (riskyDomains.has(domain) || chosen.risky.includes(id)) return true
+  if (domain === "cover" && riskyCovers.has(cls)) return true
+  // A cover without a kind may be the gate. Its name can only make it risky, never safe.
+  if ((["switch", "input_boolean", "fan"].includes(domain) || domain === "cover" && cls === "") && (riskyWords.test(name) || riskyWords.test(id))) return true
+  if (domain !== "scene") return false
+  // Home Assistant's own scenes say what they hold. One that doesn't is asked about.
+  const held = attributes.entity_id
+  if (!Array.isArray(held) || held.length === 0) return true
+  return held.some((other) => {
+    const that = typeof other === "string" ? states.get(other) : undefined
+    return that === undefined || !calmDomains.has(other.split(".")[0]) || isRisky(that, plain(that.attributes?.friendly_name ?? "", 48), chosen, states)
+  })
+}
+
 /** Asks Home Assistant what there is, and keeps only what Heme may use. */
 export const readHome = async (session, chosen = choices()) => {
   const [states, areas, devices, entities, config] = await Promise.all([
@@ -228,7 +247,7 @@ export const readHome = async (session, chosen = choices()) => {
   for (const one of list(devices, 5000)) if (typeof one.id === "string") deviceRoom.set(one.id, word(one.area_id, 48))
   const registry = new Map()
   for (const one of list(entities, 20000)) if (typeof one.entity_id === "string") registry.set(one.entity_id, one)
-  const things = []
+  const things = [], all = new Map(list(states, 20000).filter((one) => typeof one.entity_id === "string").map((one) => [one.entity_id, one]))
   for (const one of list(states, 20000)) {
     const id = one.entity_id
     if (typeof id !== "string" || !entityId.test(id)) continue
@@ -248,8 +267,7 @@ export const readHome = async (session, chosen = choices()) => {
     if (!allowed) continue
     const name = plain(attributes.friendly_name ?? entry.name ?? entry.original_name ?? id, 48) || id
     const room = word(entry.area_id, 48) || deviceRoom.get(entry.device_id) || ""
-    const risky = riskyDomains.has(domain) || domain === "cover" && riskyCovers.has(cls) || chosen.risky.includes(id)
-      || ["switch", "input_boolean", "fan"].includes(domain) && (riskyWords.test(name) || riskyWords.test(id))
+    const risky = isRisky(one, name, chosen, all)
     const state = typeof one.state === "string" && stateWords.has(one.state) ? one.state : kind === "sensor" || kind === "scene" ? "value" : "other"
     let now = "", target = "", unit = ""
     if (kind === "sensor") { now = number(one.state); unit = plain(attributes.unit_of_measurement, 8) }
@@ -444,7 +462,7 @@ export const actions = [
   },
   {
     name: "home_set", risk: "safe", on: false, args: [arg("thing", "Which thing, as home_look names it", 64), arg("called", "Its name, as home_look shows it", 48), arg("to", "on, off, open, close, stop, or a number", 8)],
-    about: "Turn something at home on or off, or set it: lights, plugs, heating, blinds, scenes, volume",
+    about: "Turn something at home on or off, or set it: lights, plugs, heating, blinds, calm scenes, volume",
     why: "Easy to undo. Whatever opens or guards the house is refused here and always asks.",
     missing: notSet, setup: "home",
     run: async (values) => doHome(values, false)

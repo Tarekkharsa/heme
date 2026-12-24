@@ -18,7 +18,8 @@ which only you can read. It is in no ledger, log or message of the circle, and n
 Home Assistant that is off each say what to do, and nothing is kept until it answers. `heme-companion check` says whether it still does.
 
 Then `hands on` at that computer and allow each device as always (`docs/HANDS.md`). **"1 look"** reads, **"2 act"** switches lights, plugs,
-heating, blinds, scenes and volume, **"3 ask first"** also opens locks and doors, always with a card.
+heating, blinds, scenes and volume, **"3 ask first"** also opens locks and doors, always with a card. A scene can hold the lock of the
+front door: only one that says what it holds, and holds nothing of that kind, starts without a card.
 
 ## What Heme may use, and why
 
