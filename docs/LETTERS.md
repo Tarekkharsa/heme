@@ -13,6 +13,7 @@ message app stays the way (`core/outside.blood`).
 | "answer her: yes" | To whoever wrote last |
 | "a family chat", "a group called Dinner" | One link for several people |
 | "send my shopping list to Sara" | A list, a reminder or an appointment. The other side takes it with one press, and "undo that" takes it back |
+| "Sara may see that I took my tablets", "ask Mum whether I may see her tablets" | Letting somebody see what one ticks, or asking for it: it goes in the conversation and does nothing until the person it is about presses yes (`docs/CARE.md`) |
 | "block Sara", "leave the conversation with Dinner", "delete my conversation with Sara" | One sentence each, and a card says what it does to the other side |
 | "always wait for messages", "wait for messages only while charging", "stop waiting for messages", "do messages ring when Heme is closed?" | How a phone waits while Heme is closed, below |
 

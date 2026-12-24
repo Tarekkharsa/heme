@@ -545,6 +545,53 @@ LETTERS = [
 ]
 ROWS += LETTERS
 
+
+# Letting somebody see what was ticked (core/care*.blood). Stars: who, then what.
+CARE = [
+    ("care.offer", "* may see that i took my *|* may see that i take my *|* may see that i ticked my *|* may see when i take my *|* may see when i tick my *|* may see whether i took my *|* may see my *|* can see that i took my *|* can see my *|let * see that i took my *|let * see when i take my *|let * see whether i took my *|let * see my *|show * that i took my *",
+     "يمكن ل* أن ترى أنني أخذت *|يمكن ل* أن يرى أنني أخذت *|يمكن ل* أن ترى *|يمكن ل* أن يرى *|دع * ترى أنني أخذت *|دع * يرى أنني أخذت *|دع * ترى *|دع * يرى *|اسمح ل* أن ترى *|اسمح ل* أن يرى *|اسمح ل* برؤية *",
+     "* darf sehen dass ich meine * genommen habe|* darf sehen ob ich meine * genommen habe|* darf sehen wann ich meine * nehme|* darf meine * sehen|lass * sehen dass ich meine * genommen habe|lass * sehen ob ich meine * genommen habe|lass * meine * sehen",
+     "* peut voir que j'ai pris mes *|* peut voir si j'ai pris mes *|* peut voir quand je prends mes *|* peut voir mes *|laisse * voir que j'ai pris mes *|laisse * voir si j'ai pris mes *|laisse * voir mes *",
+     "* puede ver que tomé mis *|* puede ver si tomé mis *|* puede ver cuándo tomo mis *|* puede ver mis *|deja que * vea que tomé mis *|deja que * vea si tomé mis *|deja que * vea mis *|deja a * ver mis *"),
+    ("care.offer.up", "* may see that i am up|* may see that im up|* may see that i used heme today|* may see that i am all right|* may see that im all right|let * see that i am up|let * see that im up|let * know that i am up|let * know that im up|let * see that i used heme today",
+     "يمكن ل* أن ترى أنني استيقظت|يمكن ل* أن يرى أنني استيقظت|يمكن ل* أن ترى أنني بخير|يمكن ل* أن يرى أنني بخير|دع * ترى أنني استيقظت|دع * يرى أنني استيقظت",
+     "* darf sehen dass ich auf bin|* darf sehen dass ich heme benutzt habe|lass * sehen dass ich auf bin|lass * wissen dass ich auf bin",
+     "* peut voir que je suis levé|* peut voir que je suis levée|* peut voir que j'ai utilisé heme|laisse * voir que je suis levé|laisse * voir que je suis levée",
+     "* puede ver que estoy levantado|* puede ver que estoy levantada|* puede ver que usé heme hoy|deja que * vea que estoy levantado|deja que * vea que estoy levantada"),
+    ("care.ask", "ask * whether i may see her *|ask * whether i may see his *|ask * whether i may see their *|ask * if i may see her *|ask * if i may see his *|ask * if i may see their *|ask * if i can see her *|ask * if i can see his *|ask * to let me see her *|ask * to let me see his *|ask * whether i can see her *|ask * whether i can see his *",
+     "اسأل * إن كان يمكنني أن أرى *|اسأل * هل يمكنني أن أرى *|اسأل * أن تسمح لي برؤية *|اسأل * أن يسمح لي برؤية *|اسأل * إن كنت أستطيع رؤية *",
+     "frag * ob ich ihre * sehen darf|frag * ob ich seine * sehen darf|frage * ob ich ihre * sehen darf|frage * ob ich seine * sehen darf|frag * ob ich ihre * sehen kann|frag * ob ich seine * sehen kann",
+     "demande à * si je peux voir ses *|demande à * si je peux voir son *|demande à * si je peux voir sa *|demande à * de me laisser voir ses *",
+     "pregunta a * si puedo ver sus *|pregunta a * si puedo ver su *|pregúntale a * si puedo ver sus *|pregúntale a * si puedo ver su *|pide a * que me deje ver sus *"),
+    ("care.nudge", "tell * if i haven't ticked my *|tell * if i havent ticked my *|tell * if i haven't taken my *|tell * if i havent taken my *|tell * if i forget my *|let * know if i forget my *|* may get a notice if i forget my *|* may get a notice if i haven't ticked my *",
+     "أخبر * إن لم أعلّم *|أخبر * إن نسيت *|نبه * إن نسيت *|نبه * إن لم آخذ *",
+     "sag * bescheid wenn ich meine * vergesse|sag * bescheid wenn ich meine * nicht abgehakt habe|* darf einen hinweis bekommen wenn ich meine * vergesse",
+     "préviens * si j'oublie mes *|préviens * si je n'ai pas coché mes *|* peut recevoir un avis si j'oublie mes *",
+     "avisa a * si olvido mis *|avisa a * si no marqué mis *|* puede recibir un aviso si olvido mis *"),
+    ("care.nudge.one", "tell * if i haven't ticked|tell * if i havent ticked|tell * if i forget|let * know if i forget|tell * if i don't use heme|tell * if i dont use heme|tell * if nothing was touched",
+     "أخبر * إن لم أعلّم|أخبر * إن نسيت|نبه * إن نسيت|أخبر * إن لم أستخدم هيمي",
+     "sag * bescheid wenn ich es vergesse|sag * bescheid wenn ich heme nicht benutze", "préviens * si j'oublie|préviens * si je n'utilise pas heme", "avisa a * si lo olvido|avisa a * si no uso heme"),
+    ("care.nudge.off", "* gets no notices|* gets no notice|no notices for *|stop the notices for *|don't tell * when i forget|dont tell * when i forget",
+     "لا تنبه *|أوقف التنبيهات ل*|لا تخبر * إن نسيت", "keine hinweise für *|keine hinweise mehr für *|sag * nicht bescheid", "plus d'avis pour *|pas d'avis pour *|ne préviens pas *", "sin avisos para *|no avises a *|ya no avises a *"),
+    ("care.stop", "stop * seeing my *|stop letting * see my *|* may no longer see my *|* may not see my * any more|* may not see my * anymore|* can no longer see my *",
+     "أوقف رؤية * ل*|لا تدع * ترى *|لا تدع * يرى *|لم يعد يمكن ل* أن ترى *|لم يعد يمكن ل* أن يرى *",
+     "* soll meine * nicht mehr sehen|* darf meine * nicht mehr sehen|lass * meine * nicht mehr sehen",
+     "* ne voit plus mes *|* ne peut plus voir mes *|ne laisse plus * voir mes *",
+     "que * deje de ver mis *|* ya no puede ver mis *|no dejes que * vea mis *"),
+    ("care.stop.who", "stop * seeing|stop * watching|stop letting * see|* may no longer see|* may not see anything any more",
+     "أوقف رؤية *|لا تدع * ترى|لا تدع * يرى", "* soll nichts mehr sehen|* darf nichts mehr sehen", "* ne voit plus rien|* ne peut plus rien voir", "que * deje de ver|* ya no puede ver nada"),
+    ("care.stop.all", "nobody may see my *|nobody may see what i tick|stop sharing my ticks|stop showing my ticks|stop all watching|nobody may watch me",
+     "لا أحد يرى *|لا أحد يرى ما أعلّمه|أوقف مشاركة علاماتي", "niemand darf meine * sehen|niemand darf sehen was ich abhake|hör auf meine haken zu teilen", "personne ne voit mes *|personne ne voit ce que je coche|arrête de partager mes coches", "nadie puede ver mis *|nadie puede ver lo que marco|deja de compartir mis marcas"),
+    ("care.who", "who sees my *|who can see my *|who sees what i tick|who sees my ticks|who sees what|who can see what i tick|who watches me|who is watching me",
+     "من يرى *|من يرى ما أعلّمه|من يرى ماذا|من يراقبني", "wer sieht meine *|wer sieht was ich abhake|wer sieht was|wer beobachtet mich", "qui voit mes *|qui voit ce que je coche|qui voit quoi|qui me surveille", "quién ve mis *|quién ve lo que marco|quién ve qué|quién me vigila"),
+    ("care.fine", "i'm fine|im fine|i am fine|i'm ok|im ok|i am ok|i'm okay|i am okay|i'm all right|i am all right|i'm alright|all is well",
+     "أنا بخير|انا بخير|أنا تمام|كل شيء بخير", "mir geht es gut|mir gehts gut|mir geht's gut|alles in ordnung|alles gut bei mir", "je vais bien|tout va bien|je suis bien", "estoy bien|todo bien|estoy bien gracias"),
+    # What "who sees my *" and "* may see my *" are about.
+    ("care.what.medicine", "tablets|tablet|pills|pill|medicine|medicines|meds|medication|drops", "حبوبي|حبوب|الحبوب|دوائي|دواء|الدواء|أدويتي", "tabletten|tablette|pillen|medikamente|medizin|tropfen", "comprimés|comprimé|pilules|médicaments|cachets|gouttes", "pastillas|pastilla|medicinas|medicamentos|gotas"),
+    ("care.what.ticks", "ticks|tick|routine|habits", "علاماتي|علامات|روتيني", "haken|routine", "coches|routine", "marcas|rutina"),
+]
+ROWS += CARE
+
 def fold(s):
     out = []
     for ch in s:

@@ -87,6 +87,9 @@ Not worth it now: a hotspot from the phone (forbidden), a whole phone's traffic 
 A circle is the devices of one person. "Share my shopping list with Anna" lets one widget, and only that, live in two circles at once. The code is `core/share*.blood`;
 the circle's own code (`core/link*.blood`) does the sealing and the merging, and `docs/CIRCLE.md` says what that is worth.
 
+Medicine times and routines are never shared whole: "share my medicine with Sara" becomes letting Sara see only what is ticked (`docs/CARE.md`), which
+stops without writing `end`.
+
 ## What the two people see
 
 - **"Share my shopping list with Anna"** shows a link and its picture to scan, like an invitation. It is the key to that one thing: whoever opens it can take part.

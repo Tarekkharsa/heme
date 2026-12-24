@@ -1019,3 +1019,11 @@ deed which device it is. A computer looks at its own shelves without any of that
 A conversation is a shared thing of the kind `heme letters 1` (`core/letters*.blood`, `docs/LETTERS.md`): the state holds the newest 12 messages and who has
 what; older ones are files of each device's own under `letters/`. Each person is a name of their own in each conversation, so two conversations
 can't be tied together. What others write is text from outside. Sent, arrived and read are said only when known.
+
+## Letting somebody see what one ticks
+
+"Sara may see that I took my tablets" is a shared thing of the kind `heme care 1` (`core/care*.blood`, `docs/CARE.md`). Only the person it is about
+starts it, with a press at their own device; the other can ask. The state holds each agreed thing's name, its times today, today's ticks and when that
+device last wrote, and nothing else; it is written on a change, a new day, or once for a time still unticked an hour after it, never for being there.
+The kernel draws the view itself for whoever looks: ticked at, not ticked yet as of, or no news since, never "not taken". Stopping writes nothing to
+the room. The care state is in no model's files and not in the card's sealed copy.
