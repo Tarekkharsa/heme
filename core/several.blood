@@ -1,0 +1,807 @@
+/// Several things in one wish: "swimming moves to Thursdays, sort out what clashes and tell Omar". A model
+/// writes a few lines, and none of them is done as it stands. Each is tried on a copy of the desk that has
+/// no model, no circle and no ledger behind it, by the sentences and the fields a person could use
+/// themselves. What really changed in the copy is held against what the line named, and shown as one draft:
+/// every entry that comes, goes or changes. Nothing is written before the person says yes, and then each
+/// file stands in the ledger with who ("model") and why (the wish), and "undo" takes all of it back.
+///
+/// What others wrote can be read for a wish that names it, and it marks the answer: such an answer can't
+/// take anything away except from the thing those words live in, prepares no message, remembers nothing and
+/// is kept only by a key or a finger of this device. So is every answer that takes something away.
+namespace heme
+
+/// One line of what a model wants done.
+pub enum PlanStep {
+    Say { text: str }
+    Ask { text: str, choices: Vec<str> }
+    Make { wish: str }
+    Do { deed: str }
+    Put { thing: str, text: str }
+    Take { thing: str, which: str }
+    Remember { text: str }
+}
+
+/// More lines than this are not a wish any more.
+pub const PLAN_STEPS: u64 = 8
+
+/// One row of the draft: an entry that comes, goes or changes.
+pub struct PlanRow { text: str, takes: bool }
+
+/// A change that waits for the person's yes.
+pub struct Plan {
+    words: str
+    /// What would be written, with what stood there when it was worked out.
+    changes: Vec<Change>
+    rows: Vec<Line>
+    /// For another app of this device: a button each, which only the person presses.
+    outs: Vec<NextUp>
+    /// It takes something away, or the model had read what others wrote.
+    takes: bool, outside: bool
+    /// What the model wrote, for the talk that goes on.
+    lines: str
+}
+
+/// A question that a model asked instead of guessing.
+pub struct PlanAsk { words: str, text: str, choices: Vec<str> }
+
+pub struct Several {
+    wait: Option<Plan>, asked: Option<PlanAsk>
+    /// Whether the model that is asked now was told what others wrote, and how often it was asked for this wish.
+    outside: bool, round: u64
+}
+
+pub fn Several.new() -> Several { Several { wait: .None, asked: .None, outside: false, round: 0 } }
+
+// Reading what a model wrote
+
+/// Without the marks that models put before a line.
+fn plan_bare(raw: str) -> str {
+    let l = raw.replace("**", "").replace("`", "").trim().clone()
+    for mark in ["- ", "* ", "• "] { if l.starts_with(mark) { l = l[mark.len()..l.len()].trim().clone() } }
+    // "1. DO …" and "2) PUT …"
+    let n: u64 = 0
+    while n < l.len() && n < 3 && l.byte(n) >= '0' && l.byte(n) <= '9' { n += 1 }
+    if n > 0 && n + 1 < l.len() && (l.byte(n) == '.' || l.byte(n) == ')') && l.byte(n + 1) == ' ' { l = l[n + 2..l.len()].trim().clone() }
+    l
+}
+
+fn plan_step(l: str) -> Option<PlanStep> {
+    for word in ["SAY", "ASK", "MAKE", "DO", "PUT", "TAKE", "REMEMBER"] {
+        if !l.starts_with(word) || l.len() <= word.len() { continue }
+        let after = l.byte(word.len())
+        if after != ' ' && after != ':' { continue }
+        let rest = l[word.len() + 1..l.len()].trim().clone()
+        if rest == "" { continue }
+        if word == "SAY" { return .Some(.Say { text: guest_words(rest, MEANT_SAY) }) }
+        if word == "REMEMBER" { return .Some(.Remember { text: guest_words(meant_bare(rest), 200) }) }
+        if word == "DO" { return .Some(.Do { deed: guest_words(meant_bare(rest), 200) }) }
+        if word == "MAKE" {
+            // Small models call a deed a wish.
+            let bare = meant_bare(rest)
+            if meant_may(bare) && !lower(bare).starts_with("add ") { return .Some(.Do { deed: guest_words(bare, 200) }) }
+            return .Some(.Make { wish: guest_words(bare, 600) })
+        }
+        let parts = rest.split("|")
+        let first = guest_words(parts[0], 200)
+        if word == "ASK" {
+            let choices: Vec<str> = []
+            for k in 1..parts.len() { if choices.len() < 3 && parts[k].trim() != "" { choices.push(guest_words(meant_bare(parts[k]), 40)) } }
+            return .Some(.Ask { text: move first, choices })
+        }
+        let second = if parts.len() > 1 { guest_words(rest[parts[0].len() + 1..rest.len()], 400) } else { "" }
+        if word == "PUT" { return .Some(.Put { thing: meant_bare(first), text: move second }) }
+        return .Some(.Take { thing: meant_bare(first), which: meant_bare(second) })
+    }
+    .None
+}
+
+/// The lines of a reply, one more than are allowed when there are too many. Words in no form after a SAY belong to it.
+pub fn read_plan(reply: str) -> Vec<PlanStep> {
+    let out: Vec<PlanStep> = []
+    if reply.len() > 400_000 { return out }
+    let text = reply.replace("\r", "\n")
+    let end = text.find("</think>") ?? text.len()
+    if end < text.len() { text = text[end + 8..text.len()].clone() }
+    for raw in text.split("\n") {
+        let l = plan_bare(raw)
+        if l == "" { continue }
+        let got = plan_step(l)
+        if move got is .Some(s) {
+            if out.len() <= PLAN_STEPS { out.push(move s) }
+            continue
+        }
+        if out.len() == 0 { continue }
+        let last = out.len() - 1
+        let more = if out[last] is .Say { text } { guest_words("$text $l", MEANT_SAY) } else { "" }
+        if more != "" { out[last] = .Say { text: move more } }
+    }
+    out
+}
+
+/// A step as the model wrote it.
+pub fn plan_wrote(s: PlanStep) -> str {
+    match s {
+        .Say { text } => "SAY $text"
+        .Ask { text, choices } => "ASK $text | ${std.text.join(choices, " | ")}"
+        .Make { wish } => "MAKE $wish"
+        .Do { deed } => "DO $deed"
+        .Put { thing, text } => "PUT $thing | $text"
+        .Take { thing, which } => "TAKE $thing | $which"
+        .Remember { text } => "REMEMBER $text"
+    }
+}
+
+// What changed
+
+/// Files that Heme keeps for itself while anything is done. They are no part of a wish and aren't written for one.
+fn plan_own(path: str) -> bool { path.starts_with("private/") || path.starts_with("state/rung.") || path == "system/moving" }
+
+/// Where a wish may write: what things hold, where they stand, the person's notes, and a thing that comes or goes
+/// as a whole. Never a program that is there, the system, or what is private.
+fn plan_may(c: Change) -> bool {
+    if c.path.starts_with("state/") || c.path.starts_with("glass/") || c.path.starts_with("notes/") { return true }
+    c.path.starts_with("widgets/") && !is_copy(c.path) && (c.was is .None || c.now is .None)
+}
+
+/// What differs between two trees, without Heme's own files. The first path a wish may not write is in `bad`.
+fn plan_changes(from_: Vec<File>, to: Vec<File>, mut bad: str) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for c in diff_trees(from_, to) {
+        if plan_own(c.path) { continue }
+        if !plan_may(c) {
+            if bad == "" { bad = c.path.clone() }
+            continue
+        }
+        out.push(c.clone())
+    }
+    out
+}
+
+/// The texts in `a` that aren't in `b`, each as often as it is missing.
+fn plan_minus(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let used: Vec<bool> = Vec.filled(b.len(), false)
+    let out: Vec<str> = []
+    for x in a {
+        let found = false
+        for k in 0..b.len() { if !found && !used[k] && b[k] == x {
+            used[k] = true
+            found = true
+        } }
+        if !found { out.push(x.clone()) }
+    }
+    out
+}
+
+fn plan_list(lists: Vec<(str, Vec<str>)>, name: str) -> Vec<str> {
+    for (n, all) in lists { if n == name { return all.clone() } }
+    []
+}
+
+/// What changed in what a thing holds, a row for each entry: "+" it comes, "−" it goes, "→" it changes.
+/// Where a thing looks at the moment, which month or which row, is no change.
+pub fn plan_rows(shown: str, was: str, now: str) -> Vec<PlanRow> {
+    let out: Vec<PlanRow> = []
+    let a = told_lists(was)
+    let b = told_lists(now)
+    let names: Vec<str> = []
+    for (n, _) in a { names.push(n.clone()) }
+    for (n, _) in b { if !names.contains(n) { names.push(n.clone()) } }
+    for n in names {
+        let old = plan_list(a, n)
+        let new = plan_list(b, n)
+        let gone = plan_minus(old, new)
+        let came = plan_minus(new, old)
+        // An entry that goes and one of the same name that comes are one entry that changed.
+        let used: Vec<bool> = Vec.filled(came.len(), false)
+        let left: Vec<str> = []
+        for g in gone {
+            let found = false
+            for k in 0..came.len() { if !found && !used[k] && plan_head(came[k]) == plan_head(g) {
+                used[k] = true
+                found = true
+                let rest = came[k][plan_head(g).len()..came[k].len()].clone()
+                out.push(PlanRow { text: "$shown: $g → ${if rest.starts_with(", ") { rest[2..rest.len()].clone() } else { came[k].clone() }}", takes: false })
+            } }
+            if !found { left.push(g.clone()) }
+        }
+        let fresh: Vec<str> = []
+        for k in 0..came.len() { if !used[k] { fresh.push(came[k].clone()) } }
+        for g in left { out.push(PlanRow { text: "$shown: − $g", takes: true }) }
+        for c in fresh { out.push(PlanRow { text: "$shown: + $c", takes: false }) }
+    }
+    out
+}
+
+/// What an entry is called: its words up to the first comma.
+fn plan_head(entry: str) -> str { entry[0..entry.find(", ") ?? entry.len()].clone() }
+
+/// A deed for another app of the device: a call, a message, a page.
+fn plan_out(deed: str) -> bool {
+    let low = lower(deed)
+    for way in MEANT_OUTSIDE.split("|") { if low.starts_with(way) { return true } }
+    false
+}
+
+/// Without the numbers of people, which a model is never told.
+fn plan_no_numbers(s: str) -> str {
+    let out = ""
+    let run = ""
+    for c in s.chars() {
+        if c >= '0' && c <= '9' { run.push(char_text(c)) } else {
+            out.push(if run.len() >= 5 { "…" } else { run.clone() })
+            run = ""
+            out.push(char_text(c))
+        }
+    }
+    out.push(if run.len() >= 5 { "…" } else { run.clone() })
+    out
+}
+
+/// A line of a model as the person reads it: without the word of its form.
+fn plan_shown(line: str) -> str { clipped(line[(line.find(" ") ?? 0)..line.len()].trim(), 80) }
+
+/// The name of the thing a file belongs to, or "".
+fn plan_thing(path: str) -> str {
+    if path.starts_with("state/") { path[6..path.len()].clone() } else if path.starts_with("widgets/") { path[8..path.len()].clone() } else { "" }
+}
+
+fn plan_text(f: Option<File>) -> str { if f is .Some(x) { x.text.clone() } else { "" } }
+
+// Trying it on a copy
+
+/// A copy of this desk for trying things. It has no ledger behind it and no model to ask, and what it would
+/// tell the body or the circle is thrown away with it.
+pub fn Desk.shadow(d: Desk) -> Desk {
+    let s = d.clone()
+    s.store.base = Base { count: d.store.count(), mark: ZERO, files: [] }
+    s.store.log = []
+    s.powers = s.powers - (s.powers & 1)
+    s.remote = false
+    s.glass.meaning_done = true
+    s.glass.making = .None
+    s.glass.errand = .None
+    s.glass.several = Several.new()
+    s.glass.draft = .None
+    s.outward = ""
+    s
+}
+
+fn plan_said(lines: Vec<Line>) -> str {
+    let out: Vec<str> = []
+    for l in lines { out.push(l.text.clone()) }
+    clipped(std.text.join(out, " "), 240)
+}
+
+/// The thing after "to my", "on the" and the like, when the sentence says where it goes, or "".
+fn Desk.plan_aim(d: Desk, deed: str) -> str {
+    let low = lower(deed)
+    for name in d.told_things() {
+        for called in [lower(d.shown_name(name)), lower(name)] {
+            if called.len() < 3 { continue }
+            if low.starts_with("$called:") { return name.clone() }
+            for before in ["to my ", "to the ", "on my ", "on the ", "onto my ", "onto the ", "from my ", "from the ", "off my ", "off the ", "in my ", "in the "] { if low.contains("$before$called") { return name.clone() } }
+        }
+    }
+    ""
+}
+
+/// Writes onto a thing by its own field, as a finger would. Says what is wrong, or "".
+fn Desk.plan_put(mut s: Desk, name: str, text: str) -> str {
+    if text.trim() == "" { return s.word("several.fault.nothing") }
+    if name == s.calendar_name() && title_kind(name) == "calendar" {
+        s.submit("calendar: $text")
+        return ""
+    }
+    if s.source_of(name).contains(TALLY_MARK) {
+        // A table takes a name and an amount, through its own block as words do (tally.blood).
+        let (said, cents) = tally_row(tally_words(text))
+        if said == "" || cents < 0 { return s.word("several.fault.nothing") }
+        return if s.thing_do(name, "put", [.Text(tally_name(said)), .Num(cents * W_ONE)]) { "" } else { s.word("several.fault.nothing") }
+    }
+    if s.list_names().contains(name) {
+        let things: Vec<str> = []
+        for t in text.replace("،", ",").split(",") { if t.trim() != "" && things.len() < 30 { things.push(t.trim().clone()) } }
+        return if s.list_add(name, things) { "" } else { s.word("several.fault.nothing") }
+    }
+    s.sync()
+    if !s.on_glass(name) { s.put_on(name) }
+    s.sync()
+    let .Some(i) = s.live_at(name) else { return s.word("several.fault.nothing") }
+    let out: Vec<Want> = []
+    if !s.glass.live[i].w.write_in(text, s.env(), s.store.files, s.glass.plugins, mut out) { return s.word("several.fault.nothing") }
+    s.after_event(name, i, move out)
+    ""
+}
+
+/// Takes the one entry off a thing that the words name. Says what is wrong, or "".
+fn Desk.plan_take(mut s: Desk, name: str, which: str) -> str {
+    if which.trim() == "" { return s.word("several.fault.which") }
+    s.sync()
+    if !s.on_glass(name) { s.put_on(name) }
+    s.sync()
+    let .Some(i) = s.live_at(name) else { return s.word("several.fault.nothing") }
+    // The best fit wins, and two that fit alike are a question for the person.
+    let best: u64 = 0
+    let hits: Vec<(str, u64)> = []
+    for def in s.glass.live[i].w.code.keeps {
+        let .List(xs) = s.glass.live[i].w.kept(def.name) else { continue }
+        for k in 0..xs.len() {
+            let fits = list_fits(told_entry(xs[k]), which)
+            if fits == 0 || fits < best { continue }
+            if fits > best { hits = [] }
+            best = fits
+            hits.push((def.name.clone(), k))
+        }
+    }
+    if hits.len() != 1 { return s.word(if hits.len() == 0 { "several.fault.nothing" } else { "several.fault.which" }) }
+    let (list, at) = hits[0]
+    if list == "items" && s.list_names().contains(name) { return if s.list_change(name, "toss", [at]) { "" } else { s.word("several.fault.nothing") } }
+    let .List(xs) = s.glass.live[i].w.kept(list) else { return s.word("several.fault.nothing") }
+    let keep: Vec<WVal> = []
+    for k in 0..xs.len() { if k != at { keep.push(xs[k].clone()) } }
+    if !s.glass.live[i].w.set_kept(list, .List(move keep)) { return s.word("several.fault.nothing") }
+    s.after_event(name, i, [])
+    ""
+}
+
+/// Makes what Heme can make by itself, all of it or not at all: half a reminder is worse than none.
+fn Desk.plan_make(mut s: Desk, wish: str, words: str) -> str {
+    if ring_cannot(wish).0 != "" { return ring_cannot(wish).0 }
+    let left: Vec<str> = []
+    let made = make_partly(wish, "", s.store.files, mut left)
+    if made is .None { made = engine_made(wish, s.store.files) }
+    let .Some(m) = move made else { return s.word("several.fault.alone") }
+    if left.len() > 0 { return s.word("several.fault.alone") }
+    s.propose(m, "", words)
+}
+
+/// Tries one line on the copy. Says what is wrong with it, or "". `outs` gets what it prepared for another app.
+fn Desk.plan_try(mut s: Desk, step: PlanStep, words: str, outside: bool, mut outs: Vec<NextUp>) -> str {
+    let before = s.store.files.clone()
+    let had = outs.len()
+    s.glass.answer = []
+    s.glass.next_up = NextSteps.new()
+    s.glass.draft = .None
+    s.toast = ""
+    // The one thing this line may change, when it names one.
+    let aim = ""
+    let fault = ""
+    let outward = false
+    match step {
+        .Say { .. } => {}
+        .Ask { .. } => {}
+        .Do { deed } => {
+            // "Text Omar saying swimming is on Thursdays at 4" is a message and never an appointment.
+            if plan_out(deed) {
+                outward = true
+                if !s.outside_hears(deed) { return s.word("several.fault.nothing") }
+            } else {
+                aim = s.plan_aim(deed)
+                s.submit(deed)
+            }
+        }
+        .Make { wish } => fault = s.plan_make(wish, words)
+        .Put { thing, text } => {
+            aim = s.told_thing(thing)
+            fault = if aim == "" { s.word_with("several.fault.thing", "name", clipped(thing, 40)) } else { s.plan_put(aim, text) }
+        }
+        .Take { thing, which } => {
+            aim = s.told_thing(thing)
+            fault = if aim == "" { s.word_with("several.fault.thing", "name", clipped(thing, 40)) } else { s.plan_take(aim, which) }
+        }
+        .Remember { text } => {
+            if outside { return s.word("several.fault.outside") }
+            let was = if file_at(s.store.files, TOLD_MEMORY) is .Some(f) { f.text.clone() } else { "" }
+            if !"\n$was".contains("\n$text\n") { s.store.record(s.time(), "model", .Write, TOLD_MEMORY, .Some(File { path: TOLD_MEMORY, text: "$was$text\n", foreign: false }), "") }
+        }
+    }
+    if fault != "" { return fault }
+    if s.glass.draft is .Some(_) {
+        // A thing with rights of its own is asked for by itself, and kept by a touch.
+        if s.draft_asks() { return s.word("several.fault.alone") }
+        s.keep_draft()
+        if s.glass.draft is .Some(_) { return s.word("several.fault.alone") }
+    }
+    s.flush()
+    s.sync()
+    if s.outward != "" || s.glass.making is .Some(_) { return s.word("several.fault.alone") }
+    let said = plan_said(s.glass.answer)
+    for b in s.glass.next_up.all { if b.does is .Out {
+        // A message that a stranger's text asked for is not even prepared.
+        if outside { return s.word("several.fault.outside") }
+        if outs.len() < 4 { outs.push(b.clone()) }
+    } }
+    let bad = ""
+    let changed = plan_changes(before, s.store.files, mut bad)
+    if bad != "" { return s.word("several.fault.alone") }
+    let real = false
+    for c in changed {
+        let thing = plan_thing(c.path)
+        let whole = c.path.starts_with("widgets/") || c.path.starts_with("notes/")
+        // What others wrote takes no thing away and writes no note: not what is remembered, not whose number is whose.
+        if outside && (c.now is .None || c.path.starts_with("notes/")) { return s.word("several.fault.outside") }
+        if whole { real = true }
+        if !c.path.starts_with("state/") { continue }
+        let rows = plan_rows(thing, plan_text(c.was), plan_text(c.now))
+        if rows.len() == 0 { continue }
+        real = true
+        // It went somewhere else than the line said.
+        let fresh = find_file(before, "widgets/$thing") is .None
+        if aim != "" && thing != aim && !fresh { return s.word_with("several.fault.other", "name", s.shown_name(thing)) }
+        if !outside { continue }
+        let there = s.told_outside(thing)
+        for r in rows {
+            // What others wrote takes nothing away, except from where it stands itself. And all of it is read before it is kept.
+            if r.takes && !there { return s.word("several.fault.outside") }
+            if r.text.len() > 300 { return s.word("several.fault.long") }
+        }
+    }
+    if !real && outs.len() == had { return if said != "" { said } else { s.word("several.fault.nothing") } }
+    if outward && real { return s.word("several.fault.alone") }
+    ""
+}
+
+// On the desk
+
+/// Things in the calendar that are at the same time within two weeks: what to compare by, and how to say it.
+fn Desk.plan_clashes(d: Desk) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let name = d.calendar_name()
+    let items = d.cal_items(name)
+    let today = d.ahead_today()
+    for i in 0..items.len() { for j in i + 1..items.len() {
+        let (a, b) = (cal_minute(items[i]), cal_minute(items[j]))
+        if a == CAL_NO_TIME || b == CAL_NO_TIME || less(a, b) + less(b, a) >= 15 { continue }
+        let found = false
+        for day in today..today + 14 { if !found && cal_on(items[i], day) && cal_on(items[j], day) {
+            found = true
+            let (x, y) = (w_show(w_ring_field(items[i], "what")), w_show(w_ring_field(items[j], "what")))
+            out.push(("${told_entry(items[i])} + ${told_entry(items[j])}", "$x + $y: ${d.cal_said_when(items[j], day)}"))
+        } }
+    } }
+    out
+}
+
+/// Does what several lines of a model ask, as far as showing what would change.
+fn Desk.several_run(mut d: Desk, words: str, steps: Vec<PlanStep>) {
+    let outside = d.glass.several.outside
+    let s = d.shadow()
+    let says: Vec<str> = []
+    let faults: Vec<(str, str)> = []
+    let outs: Vec<NextUp> = []
+    let lines: Vec<str> = []
+    for step in steps {
+        lines.push(plan_wrote(step))
+        if step is .Say { text } {
+            says.push(text.clone())
+            continue
+        }
+        let back = s.clone()
+        let fault = s.plan_try(step, words, outside, mut outs)
+        if fault != "" {
+            s = move back
+            faults.push((plan_wrote(step), move fault))
+        }
+    }
+    let bad = ""
+    let all = plan_changes(d.store.files, s.store.files, mut bad)
+    let rows: Vec<Line> = []
+    let changes: Vec<Change> = []
+    let takes = false
+    for c in all {
+        let thing = plan_thing(c.path)
+        if c.path.starts_with("widgets/") {
+            if c.now is .None {
+                takes = true
+                rows.push(Line { text: "− ${d.word_with("several.whole", "name", d.shown_name(thing))}", tone: 6 })
+            } else {
+                let holds = told_holds(plan_text(file_at(s.store.files, "state/$thing")))
+                rows.push(Line { text: "+ ${s.shown_name(thing)}${if holds == "nothing yet" { "" } else { ": $holds" }}", tone: 0 })
+            }
+            changes.push(c.clone())
+            continue
+        }
+        if c.path.starts_with("state/") {
+            let fresh = find_file(d.store.files, "widgets/$thing") is .None
+            let found = plan_rows(if fresh { thing } else { d.shown_name(thing) }, plan_text(c.was), plan_text(c.now))
+            // A thing that comes or goes as a whole has its row already.
+            if fresh || find_file(s.store.files, "widgets/$thing") is .None { changes.push(c.clone()) }
+            else if found.len() > 0 {
+                for r in found {
+                    if r.takes { takes = true }
+                    rows.push(Line { text: r.text.clone(), tone: if r.takes { 6 } else { 0 } })
+                }
+                changes.push(c.clone())
+            }
+            continue
+        }
+        if c.path.starts_with("notes/") {
+            // A note is read line by line, like a thing entry by entry.
+            let (old, new) = (plan_text(c.was).split("\n"), plan_text(c.now).split("\n"))
+            let what = if c.path == TOLD_MEMORY { "" } else { "${c.path}: " }
+            for l in plan_minus(old, new) { if l.trim() != "" && rows.len() < 40 {
+                takes = true
+                rows.push(Line { text: "− $what${clipped(guest_words(l, 200), 200)}", tone: 6 })
+            } }
+            for l in plan_minus(new, old) { if l.trim() != "" && rows.len() < 40 { rows.push(Line { text: "+ ${if what == "" { d.word_with("several.remembers", "what", l) } else { "$what${clipped(guest_words(l, 200), 200)}" }}", tone: 0 }) } }
+        }
+        changes.push(c.clone())
+    }
+    // Where things stand is written along, and is nothing to read.
+    let real = rows.len() > 0
+    let clashes: Vec<(str, str)> = []
+    if real {
+        let were = d.plan_clashes()
+        for c in s.plan_clashes() {
+            let old = false
+            for w in were { if w.0 == c.0 { old = true } }
+            if !old { clashes.push(c.clone()) }
+        }
+    }
+    // Once more, with what went wrong: the model sees the answer of the desk and not only its own lines.
+    if (faults.len() > 0 || clashes.len() > 0) && d.glass.several.round == 0 && bad == "" {
+        let again = "\nYou wrote:\n${std.text.join(lines, "\n")}\n"
+        if faults.len() > 0 {
+            again.push("These lines could not be done:\n")
+            for (line, why) in faults { again.push("$line => ${meant_quote(plan_no_numbers(why), 200)}\n") }
+        }
+        for c in clashes { again.push("After your lines these are at the same time: ${meant_quote(c.0, 300)}\n") }
+        again.push("Write all your lines again and put this right. If the person asked you to sort out what clashes, move one of the two to a free day. Leave out what can't be done, and tell the person in one SAY line what you left out or what is still at the same time.\n")
+        if d.several_asks_again(words, again) { return }
+    }
+    let out: Vec<Line> = []
+    if !real && outs.len() == 0 {
+        for t in says { out.push(Line { text: t.clone(), tone: 0 }) }
+        for (line, why) in faults { out.push(Line { text: "✗ ${plan_shown(line)}: $why", tone: 4 }) }
+        if out.len() == 0 { out.push(Line { text: d.word("several.none"), tone: 1 }) }
+        d.glass.answer = move out
+        if !outside && says.len() > 0 { d.glass.talk.push((words.clone(), clipped(std.text.join(lines, " / "), 300))) }
+        return
+    }
+    if real { out.push(Line { text: d.word(if outside { "several.draft.outside" } else { "several.draft" }), tone: 1 }) }
+    for r in rows { out.push(r.clone()) }
+    for c in clashes { out.push(Line { text: "⚠ ${d.word_with("several.clash", "what", c.1)}", tone: 6 }) }
+    for (line, why) in faults { out.push(Line { text: "✗ ${plan_shown(line)}: $why", tone: 4 }) }
+    for b in outs { out.push(Line { text: "→ ${d.word_with("several.out", "what", b.say)}", tone: 0 }) }
+    for t in says { out.push(Line { text: t.clone(), tone: 0 }) }
+    if !real {
+        // Only something for another app: its button is all there is to say yes to.
+        out.push(Line { text: d.word("out.press"), tone: 0 })
+        d.glass.answer = move out
+        d.offer(move outs, "")
+        if !outside { d.glass.talk.push((words.clone(), clipped(std.text.join(lines, " / "), 300))) }
+        return
+    }
+    d.glass.several.wait = .Some(Plan { words: words.clone(), changes: move changes, rows: move out, outs: move outs, takes, outside, lines: clipped(std.text.join(lines, " / "), 300) })
+    d.several_shows()
+}
+
+/// Shows what waits, with its two buttons.
+fn Desk.several_shows(mut d: Desk) {
+    let .Some(p) = d.glass.several.wait else { return }
+    d.glass.answer = p.rows.clone()
+    // A watch shows one thing at a time, and now it is this. Its few rows are for what changes: the yes and the no say the rest.
+    if d.tiny() {
+        d.glass.focus = ""
+        if d.glass.answer.len() > 1 && d.glass.answer[0].tone == 1 { let _ = d.glass.answer.remove(0) catch { std.NotFound { .. } => Line { text: "", tone: 0 } } }
+    }
+    d.offer([NextUp { say: d.word("several.yes"), line: "yes", does: .Line }, NextUp { say: d.word("several.no"), line: "no", does: .Line }], "")
+    d.stale = true
+}
+
+/// What a finger can press on a watch, which has no row of offers: the yes and the no, or the answers to a question.
+/// Each has a row above the prompt.
+pub fn Desk.several_ideas(d: Desk) -> Vec<(str, Rect)> {
+    let all: Vec<str> = if d.glass.several.wait is .Some(_) { [d.word("several.yes"), d.word("several.no")] } else if d.glass.several.asked is .Some(a) { a.choices.clone() } else { [] }
+    let out: Vec<(str, Rect)> = []
+    if d.glass.line != "" || d.glass.focus != "" || d.grid.h < all.len() + 3 { return out }
+    for i in 0..all.len() { out.push((all[i].clone(), Rect { x: 0, y: d.grid.h - 1 - all.len() + i, w: d.grid.w, h: 1 })) }
+    out
+}
+
+/// Asks the model once more about the same wish. False when there is none.
+fn Desk.several_asks_again(mut d: Desk, words: str, again: str) -> bool {
+    if d.brain() is .None { return false }
+    let told = d.told(words, again)
+    let id = d.next_id_of()
+    if !d.think(Asker { kind: .Maker, id, peer: "" }, told.text) { return false }
+    d.glass.several.round = 1
+    d.glass.several.outside = d.glass.several.outside || told.outside
+    d.errand_begins(.Make, words)
+    d.errand_step(d.word("several.checks"), .Now, true, "")
+    d.glass.making = .Some(Making { id, words: words.clone(), now: "", target: "", tried: "", fault: "", round: 0 })
+    true
+}
+
+/// The model answered a wish. True when it is taken here: several lines, a question, something to write or to
+/// take away, or any answer after it read what others wrote. One plain line is left to `understood`.
+fn Desk.several_plans(mut d: Desk, words: str, reply: str) -> bool {
+    let outside = d.glass.several.outside
+    let steps = read_plan(reply)
+    if steps.len() == 0 { return false }
+    if steps.len() == 1 && !outside && d.glass.several.round == 0 {
+        if steps[0] is .Say { .. } | .Make { .. } { return false }
+        // Text size, the look and the like: seen at once and taken back by a word.
+        if steps[0] is .Do { deed } { if in_list_of(MEANT_DEEDS, lower(deed)) { return false } }
+    }
+    d.errand_drop()
+    d.glass.next_up = NextSteps.new()
+    let asked = false
+    for s in steps { if s is .Ask { text, choices } { if !asked && text != "" {
+        asked = true
+        d.glass.answer = [Line { text: text.clone(), tone: 0 }]
+        if d.tiny() { d.glass.focus = "" }
+        let all: Vec<NextUp> = []
+        for c in choices { all.push(NextUp { say: c.clone(), line: c.clone(), does: .Line }) }
+        d.glass.several.asked = .Some(PlanAsk { words: words.clone(), text: text.clone(), choices: choices.clone() })
+        d.offer(move all, "")
+    } } }
+    if !asked {
+        if steps.len() > PLAN_STEPS { d.glass.answer = [Line { text: d.word("several.many"), tone: 4 }] } else { d.several_run(words, steps) }
+    }
+    while d.glass.talk.len() > MEANT_TALK { let _ = d.glass.talk.remove(0) catch { std.NotFound { .. } => ("", "") } }
+    d.stale = true
+    if d.far.voice.phase == .Thinking && d.glass.making is .None { d.far_answer(d.wish_told()) }
+    true
+}
+
+/// Keeps what waits: every file goes into the ledger with who and why, and "undo" takes all of it back.
+fn Desk.several_keep(mut d: Desk) {
+    let taken = std.mem.replace(mut d.glass.several.wait, .None)
+    let .Some(p) = move taken else { return }
+    // A voice in the room and a key from another device don't take away, and don't keep what a stranger's text led to.
+    if (p.takes || p.outside) && d.remote {
+        d.glass.several.wait = .Some(move p)
+        d.several_shows()
+        d.glass.answer.push(Line { text: d.word("several.touch"), tone: 6 })
+        return
+    }
+    for c in p.changes { if file_at(d.store.files, c.path) != c.was {
+        d.glass.answer = [Line { text: d.word("several.stale"), tone: 4 }]
+        return
+    } }
+    let t = d.time()
+    let began = d.store.count()
+    let note = "wish: ${clipped(guest_words(p.words, 160), 160)}"
+    for c in p.changes {
+        if c.now is .Some(f) { d.store.record(t, "model", .Write, c.path, .Some(f.clone()), note) } else { d.store.record(t, "model", .Remove, c.path, .None, note) }
+    }
+    d.sync()
+    // What was set here and now begins now, as when the person sets it (`keep_draft`).
+    for c in p.changes { if d.live_at(plan_thing(c.path)) is .Some(i) { d.glass.live[i].w.rings_own = true } }
+    d.undoing_from(began)
+    d.glass.answer = [Line { text: d.word("several.done"), tone: 3 }]
+    let next = p.outs.clone()
+    next.push(NextUp { say: d.label("undo"), line: "", does: .Undo })
+    d.offer(move next, "")
+    if !p.outside { d.glass.talk.push((p.words.clone(), p.lines.clone())) }
+    while d.glass.talk.len() > MEANT_TALK { let _ = d.glass.talk.remove(0) catch { std.NotFound { .. } => ("", "") } }
+    d.stale = true
+}
+
+/// Hears the yes or the no to what waits, and the answer to a question a model asked. False when the line is something else.
+pub fn Desk.several_hears(mut d: Desk, line: str) -> bool {
+    if d.glass.several.wait is .Some(_) {
+        let low = lower(line.trim())
+        if line == "yes" || reading_is(DRAFT_KEEP, line) || low == lower(d.word("several.yes")) {
+            d.several_keep()
+            return true
+        }
+        d.glass.several.wait = .None
+        if line == "no" || reading_is(DRAFT_DROP, line) || low == lower(d.word("several.no")) {
+            d.glass.next_up = NextSteps.new()
+            d.glass.answer = [Line { text: d.word("several.dropped"), tone: 1 }]
+            return true
+        }
+        // Something else is asked for: what waited is over, and nothing of it was done.
+    }
+    let taken = std.mem.replace(mut d.glass.several.asked, .None)
+    let .Some(a) = move taken else { return false }
+    let low = lower(line.trim())
+    for c in a.choices { if lower(c) == low { return d.ask_meaning("${a.words} (${a.text} $c)") } }
+    false
+}
+
+const SEVERAL_JOINTS: str = ", |، | and | then | und | dann | et | puis | y | luego | ثم | و"
+/// Words that point at other things, which no sentence of Heme's own can follow: "everything Lina has", "except the rice".
+const SEVERAL_REFERS: str = "everything|whatever|what is on the|what's on the|all of|all the|all my|each of|except|instead of|the same|alles was|was auf|außer|statt|jeden|beide|tout ce|ce qui est|sauf|au lieu|chacun|les deux|todo lo|lo que hay|excepto|salvo|en vez|cada uno|ambos|كل ما|ما في|ما عدا|بدلا|كلا"
+const SEVERAL_ORDERS: str = "not but instead except only nicht aber sondern statt außer nur pas mais sauf seulement no pero sino excepto solo ليس لكن بدل إلا فقط tell remind add put move cancel sort text call send write make check take remove delete tick plan find set book note ask let then also and sag sage erinnere füge fuge setz setze verschiebe streich streiche schreib schreibe lösch lösche mach mache sortier sortiere trag trage dis rappelle ajoute mets déplace annule écris supprime fais préviens enlève note di dile recuerda recuérdame añade pon mueve cancela escribe borra haz avisa avísale quita apunta أخبر أخبري ذكر ذكرني أضف ضع انقل ألغ اكتب احذف اشطب رتب أرسل"
+
+/// "Remember that Omar is allergic to nuts" is for the file of what Heme remembers.
+const SEVERAL_REMEMBER: str = "remember that |merk dir|merke dir|souviens-toi que |retiens que |recuerda que |تذكر أن |تذكري أن |تذكر ان "
+
+/// "What did I promise people this week?" asks what the person's own notes say, and is no question about the calendar's week.
+const SEVERAL_PAST: str = "what did i |what have i |did i |have i |who did i |whom did i |when did i |was habe ich |wem habe ich |wann habe ich |habe ich |qu'ai-je |qu'est-ce que j'ai |est-ce que j'ai |à qui ai-je |qué he |a quién he |cuándo he |¿qué he |¿a quién he "
+
+/// Whether a line asks for one thing and then for another: after a comma or an "and" comes a word that orders.
+pub fn several_joined(line: str) -> bool {
+    let low = lower(line)
+    if low.split(" ").len() < 6 { return false }
+    for joint in SEVERAL_JOINTS.split("|") {
+        let rest = low.clone()
+        let n: u64 = 0
+        while n < 12 {
+            n += 1
+            let at = rest.find(joint) ?? rest.len()
+            if at >= rest.len() { break }
+            rest = rest[at + joint.len()..rest.len()].clone()
+            // "وأخبر" is "and tell" in one word, so the order follows the joint at once.
+            let word = rest.trim().split(" ")[0].replace(",", "").replace(".", "")
+            if word != "" && in_list(SEVERAL_ORDERS, word) { return true }
+        }
+    }
+    false
+}
+
+/// A wish that is several things, or that holds a text somebody else wrote, goes to a model first when there
+/// is one: the sentences Heme knows by itself would take the first thing and guess at the rest.
+pub fn Desk.several_first(mut d: Desk, line: str) -> bool {
+    if d.glass.meaning_done || d.settle.typing != "" || line.starts_with("/") || line.len() > 4000 { return false }
+    if d.brain() is .None { return false }
+    let low = lower(line)
+    let words = low.split(" ").len()
+    let first = several_joined(line) || told_pasted(line) || words >= 4 && d.told_letter(low)
+    for way in SEVERAL_REMEMBER.split("|") { if low.starts_with(way) { first = true } }
+    if words >= 4 { for way in SEVERAL_PAST.split("|") { if low.starts_with(way) { first = true } } }
+    if words >= 6 { for way in SEVERAL_REFERS.split("|") { if low.contains(way) { first = true } } }
+    if !first && words >= 7 && several_stuffs(d, line) { first = true }
+    if !first { return false }
+    d.ask_meaning(line)
+}
+
+/// Whether Heme's own sentences would write most of a line with an "and" in it into one entry of a list or of the
+/// calendar: "Bred and tom needs new football socks" is two things, not one to buy. It is tried on a copy.
+fn several_stuffs(d: Desk, line: str) -> bool {
+    let low = lower(line)
+    let joint = false
+    for j in SEVERAL_JOINTS.split("|") { if low.contains(j) { joint = true } }
+    if !joint { return false }
+    let s = d.shadow()
+    let before = s.store.files.clone()
+    s.submit(line)
+    // A second thing of a kind that is there, when the person has one already: they more likely mean theirs.
+    if s.glass.draft is .Some(m) { for name in d.told_things() { if name != m.live.name && title_kind(name) == title_kind(m.live.name) { return true } } }
+    s.flush()
+    let bad = ""
+    for c in plan_changes(before, s.store.files, mut bad) {
+        let thing = plan_thing(c.path)
+        if !c.path.starts_with("state/") { continue }
+        // A thing to buy has a few words, and an appointment no "and tell" in it. Notes are sentences: those are left alone.
+        let list = s.list_names().contains(thing)
+        if !list && title_kind(thing) != "calendar" { continue }
+        for r in plan_rows("", plan_text(c.was), plan_text(c.now)) {
+            let entry = lower(r.text)
+            let holds = false
+            for j in SEVERAL_JOINTS.split("|") { if j.trim().len() > 1 && entry.contains(j) { holds = true } }
+            // The row begins with ": +", which are two words more.
+            if !r.takes && (list || holds) && entry.split(" ").len() >= (if list { 7 } else { 10 }) { return true }
+        }
+    }
+    false
+}
+
+/// Whether a spoken sentence that the rules of the voice don't know is a wish for a model to read, and not a
+/// deed on one of the person's computers or an answer to a card.
+pub fn Desk.several_spoken(d: Desk, said: str) -> bool {
+    if d.brain() is .None || d.far.call.on || d.far.cards.len() > 0 { return false }
+    d.computers().len() == 0 || several_joined(said)
+}
+
+/// A question that none of Heme's own sentences answered goes to a model, and is never taken for a wish to make something.
+pub fn Desk.several_question(mut d: Desk, line: str) -> bool {
+    if d.glass.meaning_done || d.settle.typing != "" || line.starts_with("/") { return false }
+    let t = line.trim()
+    if !(t.ends_with("?") || t.ends_with("؟") || t.ends_with("？")) || t.split(" ").len() < 3 { return false }
+    d.ask_meaning(line)
+}
+
+/// One of Heme's own sentences took the line and found nothing to do it to: "There is no lesson in your calendar."
+/// A model may know which one is meant, or ask. `before` is the newest entry of the ledger when the line came.
+pub fn Desk.several_instead(mut d: Desk, line: str, before: u64) {
+    if d.glass.meaning_done || d.settle.typing != "" || d.glass.answer.len() != 1 || d.glass.draft is .Some(_) || d.glass.next_up.all.len() > 0 { return }
+    if d.glass.answer[0].tone != 6 || line.split(" ").len() < 3 || d.glass.making is .Some(_) { return }
+    for n in before + 1..d.store.count() + 1 { if d.store.entry(n) is .Some(e) { if !plan_own(e.path) { return } } }
+    let said = d.glass.answer.clone()
+    // What Heme said stays when there is no model to ask.
+    if !d.ask_meaning(line) { d.glass.answer = move said }
+}
