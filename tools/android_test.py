@@ -85,7 +85,9 @@ def ledger():
 def crashes():
     """How Heme stopped, if it did. Other apps of the emulator crash too, such as its home screen, and that says nothing about Heme."""
     all_ = re.split(r"(?=^.*FATAL EXCEPTION)", adb("logcat", "-d", "-b", "crash"), flags=re.M)
-    return "".join(c for c in all_ if re.search(rf"Process: {re.escape(APP)}\b|>>> {re.escape(APP)} <<<", c))
+    ours = [c for c in all_ if re.search(rf"Process: {re.escape(APP)}\b|>>> {re.escape(APP)} <<<", c)]
+    # While the test puts a new Heme over the old one, Android may start it with its files just taken away, and stops before any line of Heme ran.
+    return "".join(c for c in ours if "handleBindApplication" not in c or f"at {APP}." in c)
 def holds(s, t=6): return bool(until(lambda: s.encode() in ledger(), t))
 def key(*k): sh("input keyevent " + " ".join(k))
 def text(s): sh("input text " + q(s.replace(" ", "%s")))
@@ -484,7 +486,7 @@ def letters():
     message comes as a quiet notification, through the one connection Keep holds on the charger or when asked; and after a
     restart a reminder rings before the first unlock, without its words."""
     words = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
-    flat = lambda: " ".join(words().split())
+    flat = lambda: " ".join(re.sub("[│╭╮╰╯─]", " ", words()).split()) # a sentence goes on after the edge of its card
     def note():
         out = sh("dumpsys notification --noredact"); out = out.split("Notification List:")[1].split("\n  mArchive")[0] if "Notification List:" in out else ""
         return [r for r in re.split(r"(?=NotificationRecord\()", out) if f"pkg={APP} " in r]
@@ -497,14 +499,20 @@ def letters():
     shows = lambda rx, t=8: pc.until(lambda: re.search(rx, flat()), t)
     typed = lambda line: (text(line), key("KEYCODE_ENTER"), time.sleep(0.5))
     def home(): key("KEYCODE_HOME"); pc.pump(2)
+    def link():
+        """The whole link: beside its picture it takes two lines."""
+        rows = [re.split("[▀▄█]", r.strip(" │"))[0].strip() for r in pc.text().split("\n")]
+        at = next((i for i, r in enumerate(rows) if "/#share-" in r), None)
+        if at is None: return None
+        return rows[at] + (rows[at + 1] if re.fullmatch(r"[0-9A-Z-]+", rows[at + 1]) else "")
     try:
         sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset")
         adb("install", f"{ROOT}/out/heme-debug.apk"); adb("reverse", f"tcp:{port}", f"tcp:{port}"); sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS", check=False)
         sh("dumpsys battery set ac 1"); start("--ez words true"); pc.pump(3)
         pc.shows("Nothing here yet"); pc_line("circle new"); pc.pump(2); pc_line("write to Anna: are you there?")
         if pc_shows("What", 4): pc_type("Tom")
-        pc_shows("Write to Anna with Heme"); pc.send("y"); m = pc_shows(r"http://127\.0\.0\.1:\d+/#share-[0-9A-Za-z-]+", 10); check("Tom gets a link to give to Anna", m, pc.text()); pc.send("y")
-        typed(m.group() if m else "no link"); check("the phone is asked, plainly, and says Heme does nothing a message says", shows("Tom wants to write with you", 15) and "never does" in flat(), words()); text("y")
+        pc_shows("Write to Anna with Heme"); pc.send("y"); m = pc.until(link, 10); check("Tom gets a link to give to Anna", m, pc.text()); pc.send("y")
+        typed(m or "no link"); check("the phone is asked, plainly, and says Heme does nothing a message says", shows("Tom wants to write with you", 15) and "never does" in flat(), words()); text("y")
         check("the conversation opens with his words", shows("are you there", 15), words()); time.sleep(1); shot("letters-phone")
         typed("yes, on my way"); pc_line("open the conversation with Anna"); check("Tom has her answer", pc_shows("yes, on my way", 15), pc.text()); check("and that it was read", pc_shows("read", 15), pc.text())
 
@@ -513,7 +521,7 @@ def letters():
         pc_line("write to Anna: dinner is at 8"); check("a message rings while Heme is closed", pc.until(lambda: any("dinner is at 8" in n for n in note()), 30), note())
         n = "".join(r for r in note() if "dinner is at 8" in r); check("quietly, as a message: not insistent, no alarm sound", n and "INSISTENT" not in n and "USAGE_ALARM" not in n, n[:2000])
         sh("cmd statusbar expand-notifications"); time.sleep(1.5); shot("letters-shade"); check("read, on the notification", tap_text("read") and pc.until(lambda: not any("dinner is at 8" in r for r in note()), 10), note()); sh("cmd statusbar collapse")
-        check("and Tom sees it was read", pc_shows(r"dinner is at 8.{0,80}read", 20), pc.text())
+        pc_line("open the conversation with Anna"); check("and Tom sees it was read", pc_shows(r"dinner is at 8.{0,80}read", 20), pc.text())
         sh("dumpsys battery set ac 0; dumpsys battery unplug"); check("off the charger it stops waiting", pc.until(lambda: not keeps(), 10))
 
         # When the person says so, always, with the cost said; and back.
@@ -529,7 +537,7 @@ def letters():
         sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); time.sleep(1); text("1234"); key("KEYCODE_ENTER"); time.sleep(3)
         check("nothing crashed on the way", "FATAL EXCEPTION" not in adb("logcat", "-d", "-b", "crash"), adb("logcat", "-d", "-b", "crash")[-1500:])
     finally:
-        sh("dumpsys battery reset", check=False); sh("locksettings clear --old 1234", check=False); sh(f"su 0 date @{int(time.time())} > /dev/null", check=False)
+        sh("dumpsys battery reset", check=False); sh("locksettings clear --old 1234", check=False); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard", check=False); sh(f"su 0 date @{int(time.time())} > /dev/null", check=False)
         hub.kill(); pc.p.kill(); adb("uninstall", APP, check=False)
 
 def speech():
