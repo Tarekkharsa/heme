@@ -202,6 +202,7 @@ needs `net` (or uses a plugin that does).
 | `system/theme` | the look |
 | `fonts/NAME.pack` | letters the kernel doesn't have, see `docs/WRITING.md` |
 | `notes/NAME.txt` | a text from the page to write on: the first line is its title, see "A page to write on" |
+| `media/p-ID`, `media/sounds.DEVICE` | a photo's name, hash, size and small picture; the songs a device holds. The bytes stay with the body: [MEDIA.md](MEDIA.md) |
 
 ## The border (exports)
 
@@ -233,6 +234,9 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_copy(h, how, out)` | text for the system's clipboard from the page to write on: 0 what is chosen, 1 the same cut out, 2 what its copy button or Ctrl X copied. A body asks for 0 or 1 on its own copy and cut, and for 2 after a key or a press. 0 when there is none |
 | `heme_machine_out(h, out)` | the next order for a computer that runs only Heme, see "The computer itself". Ask when tick says MACHINE (32768), until 0 |
 | `heme_machine_in(h, text)` | what such a body found out about the computer: the networks near it, whether the net answers |
+| `heme_media_out(h, out)` | the next order for a body that keeps photos and sound: choose, play, pause, drop, read a piece. Ask when tick says MEDIA (65536), until 0. [MEDIA.md](MEDIA.md), "The border" |
+| `heme_media_in(h, bytes)` | what such a body tells: what it holds, a photo or a sound that was kept, what plays now, a piece |
+| `heme_pictures(h, out)` | where the photos on the screen are, a line each, for a body that lays the real picture over the small one. Ask after a tick that drew |
 | `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
 | `heme_seal(key, how, salt, fresh, plain, out)` | a sealed ledger, see "Sealed at rest". These five need no kernel started |
 | `heme_unseal(key, file, out)` | the ledger inside, as length + 1; 0 when the key doesn't fit or the file was changed |
@@ -247,7 +251,7 @@ start the microphone. The kernel takes the bit with any character, and every oth
 
 `heme_paint(h, px, stride, scale, mode)`: `scale` 1 to 6 are cells of 10x20 pixels times that; from 10 to 64 it is the width of a cell, which is twice as high.
 
-Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 4096, RINGS 8192, OPEN 16384, MACHINE 32768. The others are with what they belong to.
+Tick bits: SAVE 1, MODEL 2, OFF 4, DREW 8, DIAL 16, LINK 32, NET 64, RINGING 4096, RINGS 8192, OPEN 16384, MACHINE 32768, MEDIA 65536. The others are with what they belong to.
 
 A body whose model failed replies `FAIL ` and one line that says why, best the model program's own. The person sees it, also on a
 device that only borrowed the model.
@@ -746,6 +750,8 @@ with no bytes once it was said, and a `stop` silences it. `docs/VOICE.md`, "On a
 2097152 Heme is all this computer runs (`core/machine.blood`): no answer may send the person to a system under it.
 4194304 the network this device is on costs money or is slow, as its system says: the copy for the card is then sent once a day at most.
 8388608 it can print: `heme_open` may give `print:`, see "Paper".
+16777216 it keeps the person's photos and sound, sealed, and plays sound (`core/media.blood`): without it the kernel shows only names and small
+pictures and says that this device can't. 33554432 it can take a photo into Heme with the device's camera. [MEDIA.md](MEDIA.md).
 
 Helper programs (the terminal body starts them, each without a shell):
 
