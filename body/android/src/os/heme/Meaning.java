@@ -92,6 +92,8 @@ final class Meaning {
         w.setAllowFileAccess(false);
         w.setAllowContentAccess(false);
         w.setBlockNetworkImage(true);
+        // A test serves the files from this computer without https. In the app people get, `from` is always empty.
+        if (from.startsWith("http://")) w.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         view.addJavascriptInterface(new Answers(), "body");
         view.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView v, String url) {
