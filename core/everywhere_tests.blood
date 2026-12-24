@@ -1,0 +1,200 @@
+/// Somebody who chose Arabic, German, French or Spanish walks through the screens, panels, cards, calls and
+/// answers on a watch, a phone and a computer. Nothing Heme says itself may be English there, and none of its
+/// own lines may be cut. What a person wrote and names are theirs, and the test writes those in their language.
+namespace heme
+
+/// Words that only English has, as one of Heme's sentences would use them. A word that is also German,
+/// French or Spanish ("in", "die", "computer", "stick", "change") is not here.
+const EV_ENGLISH: str = " the you your yours it its it's is are isn't aren't to and of with for this that these those what which who can can't cannot don't doesn't didn't won't not here there now would should could has have be been from by at when where how why my we they them their please only yet again back more keep kept drop dropped press tap let go goes say says said talk send sent done mute unmute muted hang up end open close closed show shows shown brings makes make made changed nothing something everything thing things device devices file files shared share shares take taken listening speaking thinking hears thinks phone screen shelf shelves removed written lost new old just than then about after before over under into out off because but if else every all any some much many very each other another same first next later today tomorrow yesterday hour hours day days week ready right left wrong works work way copy somebody nobody anybody everybody people help find found looks look or i'm i'll you're let's here's there's undo call hold "
+
+/// The sizes: a round watch, a phone and a computer.
+const EV_SIZES: [(u64, u64, str); 3] = [(22, 11, "wear"), (53, 52, "browser"), (120, 40, "pc")]
+
+struct EvTongue { t: str, pieces: Vec<str>, labels: Vec<str> }
+
+/// Heme's own lines in one language, in pieces between the things put in, and the English of every short
+/// word whose translation differs.
+priv fn ev_tongue(t: str) -> EvTongue {
+    let pieces: Vec<str> = []
+    let labels: Vec<str> = []
+    let keys = words_keys("\n$DAY_ENGLISH")
+    for k in words_keys("\n$MOVING_ENGLISH") { keys.push(k.clone()) }
+    for key in keys {
+        let line = words_in(t, key)
+        if key.starts_with("=") && line != "" && lower(line) != lower(key[1..key.len()]) { labels.push(lower(key[1..key.len()])) }
+        let rest = line.clone()
+        while rest != "" {
+            let open = rest.find("{") ?? rest.len()
+            let piece = rest[0..open].trim()
+            if columns(piece) >= 4 { pieces.push(piece.clone()) }
+            let shut = rest.find_from("}", open) ?? rest.len()
+            rest = if shut + 1 < rest.len() { rest[shut + 1..rest.len()].clone() } else { "" }
+        }
+    }
+    EvTongue { t: t.clone(), pieces: move pieces, labels: move labels }
+}
+
+priv fn ev_letter(c: u32) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '\'' || c == 0x2019 || c >= 0xC0 && c < 0x250 }
+
+/// English words of Heme in a stretch of the screen that belongs together: two of them, or one in a stretch
+/// of at most two words, or a short word whose translation differs.
+priv fn ev_english(e: EvTongue, part: str) -> bool {
+    let words: Vec<str> = []
+    let w = ""
+    for c in "$part ".chars() {
+        if ev_letter(c) { w.push_scalar(if c == 0x2019 { '\'' } else { c }) } else if w != "" { words.push(std.mem.replace(mut w, "")) }
+    }
+    if words.len() == 0 { return false }
+    let n: u64 = 0
+    for x in words { if x == "I" || EV_ENGLISH.contains(" ${lower(x)} ") { n += 1 } }
+    let whole = lower(part.trim())
+    n >= 2 || n == 1 && words.len() <= 2 || e.labels.contains(whole)
+}
+
+/// The stretches of a row: what stands apart by two empty cells or a line.
+priv fn ev_parts(d: Desk, y: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    let gap: u64 = 0
+    for x in 0..d.grid.w {
+        let ch = d.grid.cells[y * d.grid.w + x].ch
+        if ch >> 21 == CELL_RIGHT { continue }
+        let c = cell_char(ch)
+        if part_silent(c) {
+            gap += 1
+            if gap >= 2 && now.trim() != "" { out.push(std.mem.replace(mut now, "")) }
+            if gap == 1 { now.push(" ") }
+            continue
+        }
+        gap = 0
+        now.push(char_text(c))
+    }
+    if now.trim() != "" { out.push(now) }
+    out
+}
+
+/// Whether a line that didn't fit cuts one of Heme's own lines.
+priv fn ev_cut(e: EvTongue, c: CutLine) -> str {
+    let soft = c.s.ends_with("…") && c.seen >= columns(c.s)
+    if soft {
+        for p in e.pieces { if p.ends_with("…") && c.s.ends_with(p) { return "" } }
+        let shown = c.s[0..c.s.len() - 3].trim_end()
+        for p in e.pieces {
+            if c.s.contains(p) { continue }
+            // The end of what is shown is the beginning of one of the lines.
+            let k = p.len()
+            while k > 0 {
+                k = p.floor_char_boundary(k - 1)
+                if k < 2 { break }
+                if !shown.ends_with(p[0..k]) { continue }
+                let at = shown.len() - k
+                if at == 0 || !ev_letter(std.text.decode_char(shown, shown.floor_char_boundary(at - 1)).c) { return p.clone() }
+            }
+        }
+        return ""
+    }
+    let seen = fit_head(c.s, c.seen)
+    for p in e.pieces {
+        let from_: u64 = 0
+        while from_ < c.s.len() {
+            let at = c.s.find_from(p, from_) ?? c.s.len()
+            if at < seen && at + p.len() > seen { return p.clone() }
+            from_ = at + 1
+        }
+    }
+    ""
+}
+
+/// Draws the screen and notes what is English or cut on it.
+priv fn ev_look(mut d: Desk, e: EvTongue, what: str, mut bad: str) {
+    d.stale = true
+    let _ = d.tick(d.now + 50)
+    d.draw()
+    let at = "${e.t} ${d.grid.w}x${d.grid.h} $what"
+    for y in 0..d.grid.h { for p in ev_parts(d, y) { if ev_english(e, p) { bad.push("$at: English “${p.trim()}”\n") } } }
+    for a in d.grid.art { if a.kind is .Part | .Stamp && a.text != "" && ev_english(e, a.text) { bad.push("$at: English for a reader “${a.text}”\n") } }
+    for c in d.grid.cuts {
+        let p = ev_cut(e, c)
+        if p != "" { bad.push("$at: cut “${c.s}” at ${c.seen}, in “$p”\n") }
+    }
+}
+
+priv fn ev_desk(tongue: str, w: u64, h: u64, body: str, powers: u32) -> Desk {
+    let d = Desk.new(w, h, 1_797_750_000_000, body)
+    d.powers = powers
+    d.set_seed(seed_of(4))
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d.settle.moving.eager = false
+    d.submit("in ${tongue_name(tongue)}")
+    let _ = d.tick(d.now + 200)
+    d.glass.answer = []
+    d
+}
+
+priv fn ev_say(mut d: Desk, e: EvTongue, line: str, mut bad: str) {
+    d.submit(line)
+    let _ = d.tick(d.now + 200)
+    ev_look(mut d, e, "after “$line”", mut bad)
+    d.over = .None
+    d.card = .None
+    if d.glass.draft is .Some(_) { d.drop_draft() }
+    d.glass.answer = []
+    d.toast = ""
+}
+
+priv fn ev_report(bad: str) {
+    if bad == "" { return }
+    let lines = bad.split("\n")
+    let _ = dbg("${lines.len()} lines:\n${std.text.join(lines.slice(0, smaller(lines.len(), 3000)), "\n")}")
+}
+
+test "everywhere: the screens of every day, in four languages and three sizes" {
+    let bad = ""
+    for t in ["ar", "de", "fr", "es"] {
+        let e = ev_tongue(t)
+        for (w, h, body) in EV_SIZES {
+            let d = ev_desk(t, w, h, body, 2 | SETTLE_SCALES)
+            ev_look(mut d, e, "the empty screen", mut bad)
+            for c in ideas_in(t, "")[0].chars() { d.key(c, 0) }
+            ev_look(mut d, e, "while typing", mut bad)
+            d.key(ENTER, 0)
+            let _ = d.tick(d.now + 300)
+            ev_look(mut d, e, "a draft", mut bad)
+            d.keep_draft()
+            ev_look(mut d, e, "what was kept", mut bad)
+            d.over = .Help
+            ev_look(mut d, e, "help", mut bad)
+            d.launch()
+            ev_look(mut d, e, "the launcher", mut bad)
+            d.query = "e"
+            ev_look(mut d, e, "the launcher, searching", mut bad)
+            d.over = .None
+            d.open_rewind()
+            ev_look(mut d, e, "going back in time", mut bad)
+            d.over = .Circle
+            ev_look(mut d, e, "your devices", mut bad)
+            d.over = .None
+            d.query = ""
+        }
+    }
+    ev_report(bad)
+    assert bad == ""
+}
+
+test "everywhere: the short form of an idea makes the same thing as the idea" {
+    let wrong = ""
+    for t in WORDS_TONGUES.split(" ") {
+        let d = ev_desk(t, 22, 11, "wear", 0)
+        let all = ideas_in(t, "")
+        for i in 0..IDEA_KEYS.len() {
+            let short = d.word("idea.${IDEA_KEYS[i]}.short")
+            if short == "" || i >= all.len() { continue }
+            let want = if make_offline(all[i], "", d.store.files) is .Some(m) { m.path.clone() } else { "?" }
+            let got = if make_offline(short, "", d.store.files) is .Some(m) { m.path.clone() } else { "" }
+            if got != want || columns(short) >= columns(all[i]) { wrong.push("$t “$short” makes “$got”, not $want; ") }
+        }
+    }
+    if wrong != "" { let _ = dbg(wrong.clone()) }
+    assert wrong == ""
+}
