@@ -361,7 +361,8 @@ function essay(w, d, sentence) {
 function share(w, who, what) {
   const p = w[who] = new Device(w, who, 60, 30, 'phone')
   p.start(); p.wake(); p.type('circle new'); p.sleep()
-  w.phone.wake(); w.phone.type(`share my ${what} with ${who[0].toUpperCase() + who.slice(1)}`); w.step(1500, [w.phone])
+  // What rings is answered first: its card would take the question's answer.
+  w.phone.wake(); w.answerRings(w.phone); w.step(600, [w.phone]); w.phone.type(`share my ${what} with ${who[0].toUpperCase() + who.slice(1)}`); w.step(1500, [w.phone])
   if (/called|your name/i.test(w.phone.screen())) { w.phone.type('Sam'); w.step(1500, [w.phone]) }
   if (/share .* with .*\?/i.test(w.phone.screen())) { w.phone.type('y', false); w.step(2000, [w.phone]) }
   const link = linkOn(w.phone, 'share-')
