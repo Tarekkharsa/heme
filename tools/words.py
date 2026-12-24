@@ -145,6 +145,11 @@ DAY = [
     ("cal.ical", "{n} things from that file are in your calendar.", "{n} أشياء من ذلك الملف في تقويمك.", "{n} Dinge aus dieser Datei stehen in Ihrem Kalender.", "{n} choses de ce fichier sont dans votre calendrier.", "{n} cosas de ese archivo están en su calendario."),
     ("cal.ical.none", "That file has nothing for a calendar in it.", "لا يوجد في ذلك الملف شيء للتقويم.", "In dieser Datei steht nichts für einen Kalender.", "Ce fichier ne contient rien pour un calendrier.", "Ese archivo no tiene nada para un calendario."),
     ("ahead.all.day", "All day: {what}.", "طوال اليوم: {what}.", "Den ganzen Tag: {what}.", "Toute la journée : {what}.", "Todo el día: {what}."),
+    ("paper.new", "A page to write on. It keeps itself as you write.", "صفحة للكتابة. تُحفظ وحدها وأنت تكتب.", "Eine Seite zum Schreiben. Sie speichert sich beim Schreiben selbst.", "Une page pour écrire. Elle s’enregistre toute seule pendant que vous écrivez.", "Una página para escribir. Se guarda sola mientras escribe."),
+    ("paper.opened", "Here is “{what}”.", "هذا هو «{what}».", "Hier ist „{what}“.", "Voici « {what} ».", "Aquí está «{what}»."),
+    ("paper.none", "There is no text like that yet. Say “write an essay” to begin one.", "لا يوجد نص كهذا بعد. قل «اكتب مقالاً» لتبدأ واحداً.", "So einen Text gibt es noch nicht. Sagen Sie „schreibe einen Aufsatz“, um einen anzufangen.", "Il n’y a pas encore de texte comme ça. Dites « écrire une dissertation » pour en commencer un.", "Todavía no hay un texto así. Diga «escribir un ensayo» para empezar uno."),
+    ("paper.list", "Your texts, the newest first.", "نصوصك، الأحدث أولاً.", "Ihre Texte, die neuesten zuerst.", "Vos textes, les plus récents d’abord.", "Sus textos, los más nuevos primero."),
+    ("paper.full", "This text is as long as a text can be here. Begin another one.", "هذا النص بأقصى طول ممكن هنا. ابدأ نصاً آخر.", "Dieser Text ist so lang, wie ein Text hier sein kann. Fangen Sie einen neuen an.", "Ce texte est aussi long qu’un texte peut l’être ici. Commencez-en un autre.", "Este texto es tan largo como puede ser aquí. Empiece otro."),
 ]
 
 # Short words: on the bar, in menus, in help, and inside the widgets this device makes by itself.
@@ -305,7 +310,8 @@ LABELS = [
     ("Notes", "ملاحظات", "Notizen", "Notes", "Notas"),
     ("Write a note", "اكتب ملاحظة", "Notiz schreiben", "Écrivez une note", "Escriba una nota"),
     ("Enter keeps a note", "Enter يحفظ الملاحظة", "Enter behält die Notiz", "Entrée garde la note", "Intro guarda la nota"),
-    ("Nothing here yet", "لا شيء هنا بعد", "Hier ist noch nichts", "Encore rien ici", "Aquí no hay nada todavía"),    ("Calendar", "التقويم", "Kalender", "Calendrier", "Calendario"),
+    ("Nothing here yet", "لا شيء هنا بعد", "Hier ist noch nichts", "Encore rien ici", "Aquí no hay nada todavía"),
+    ("Calendar", "التقويم", "Kalender", "Calendrier", "Calendario"),
     ("Press a day to put something on it", "اضغط على يوم لتضع فيه شيئاً", "Tippen Sie auf einen Tag, um etwas einzutragen", "Touchez un jour pour y mettre quelque chose", "Toque un día para poner algo"),
     ("Nothing on this day", "لا شيء في هذا اليوم", "An diesem Tag ist nichts", "Rien ce jour-là", "Nada este día"),
     ("What is on this day?", "ماذا في هذا اليوم؟", "Was ist an diesem Tag?", "Qu’y a-t-il ce jour-là ?", "¿Qué hay este día?"),
@@ -324,6 +330,20 @@ LABELS = [
     ("October", "أكتوبر", "Oktober", "octobre", "octubre"),
     ("November", "نوفمبر", "November", "novembre", "noviembre"),
     ("December", "ديسمبر", "Dezember", "décembre", "diciembre"),
+    ("Your texts", "نصوصك", "Ihre Texte", "Vos textes", "Sus textos"),
+    ("texts", "النصوص", "Texte", "textes", "textos"),
+    ("text", "نص", "Text", "texte", "texto"),
+    ("Text", "نص", "Text", "Texte", "Texto"),
+    ("new text", "نص جديد", "neuer Text", "nouveau texte", "texto nuevo"),
+    ("Title", "العنوان", "Titel", "Titre", "Título"),
+    ("Write here", "اكتب هنا", "Hier schreiben", "Écrivez ici", "Escriba aquí"),
+    ("Saved", "محفوظ", "Gespeichert", "Enregistré", "Guardado"),
+    ("Not saved yet", "لم يُحفظ بعد", "Noch nicht gespeichert", "Pas encore enregistré", "Aún no guardado"),
+    ("words", "كلمة", "Wörter", "mots", "palabras"),
+    ("From outside", "من الخارج", "Von außen", "De l’extérieur", "De fuera"),
+    ("Nothing written yet", "لم يُكتب شيء بعد", "Noch nichts geschrieben", "Rien d’écrit pour l’instant", "Nada escrito todavía"),
+    ("copy", "نسخ", "kopieren", "copier", "copiar"),
+    ("paste", "لصق", "einfügen", "coller", "pegar"),
 ]
 
 # Lines of core/moving_words.blood that a person meets on the first day: German, French, Spanish.

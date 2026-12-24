@@ -53,6 +53,8 @@ export async function person(o = {}) {
     key(c, mods = 0) { e.heme_key(h, c, mods); return p.tick() },
     type(s) { for (const c of s) p.key(c === '\n' ? 13 : c.codePointAt(0)); p.tick(3); return p },
     say(s) { return p.type(s + '\n') },
+    /// Text as a body pastes it: every letter at once, and only then the clock.
+    paste(s) { for (const c of s) e.heme_key(h, c === '\n' ? 13 : c.codePointAt(0), 0); return p.tick(3) },
     text() { return out(e.heme_text) },
     parts() { return out(e.heme_parts) },
     /// Where words are: the cell of their first letter, or nothing.

@@ -1,0 +1,859 @@
+/// A page to write on: a title, then lines that wrap, large and calm, kept by themselves a moment after the
+/// last change. Each text is a plain file under notes/ whose first line is its title, so it goes round the
+/// circle and into the ledger like every other file. Only the lines on the screen are measured and drawn,
+/// so a hundred pages are as quick as one. The editor of programs in desk.blood stays for programs.
+namespace heme
+
+/// The most a text may hold: what still goes round the circle as one file.
+const PAPER_MOST: u64 = 900_000
+/// How long after the last change a text is kept, and how close together changes are one step to undo.
+const PAPER_SAVE: u64 = 2000
+const PAPER_JOIN: u64 = 1200
+const PAPER_STEPS: u64 = 200
+/// The widest line, so that the eye finds the next one.
+const PAPER_WIDE: u64 = 68
+/// A finger held this long on a word chooses it.
+const PAPER_HOLD: u64 = 500
+
+/// What undo takes back: from line `at` on, `old` stood where `n` lines stand now, and the caret was at `row`, `col`.
+struct PaperStep { at: u64, old: Vec<str>, n: u64, row: u64, col: u64 }
+
+pub struct Paper {
+    path: str, lines: Vec<str>, foreign: bool, size: u64
+    /// The caret as line and byte, and the other end of what is chosen.
+    row: u64, col: u64, mark: Option<(u64, u64)>
+    /// The first line on the screen and how many of its rows are above it. `follow` brings the caret into sight.
+    top: u64, skip: u64, follow: bool
+    undo: Vec<PaperStep>, redo: Vec<PaperStep>, joins: bool, edited_at: u64
+    /// Changed since it was kept, the ledger's count then, and its words.
+    dirty: bool, seen: u64, words: u64
+    /// What was copied here, and what waits for the body to put on the system's clipboard.
+    clip: str, clip_out: str
+    /// The list of texts instead of one, and the line chosen in it.
+    listing: bool, pick: u64
+    press: Option<(u64, u64, u64)>, pressed_at: u64, dragged: bool, choosing: bool
+}
+
+pub fn Paper.new() -> Paper {
+    Paper {
+        path: "", lines: [""], foreign: false, size: 0, row: 0, col: 0, mark: .None, top: 0, skip: 0, follow: false
+        undo: [], redo: [], joins: false, edited_at: 0, dirty: false, seen: 0, words: 0, clip: "", clip_out: ""
+        listing: false, pick: 0, press: .None, pressed_at: 0, dragged: false, choosing: false
+    }
+}
+
+fn paper_before(a: (u64, u64), b: (u64, u64)) -> bool { a.0 < b.0 || a.0 == b.0 && a.1 < b.1 }
+
+pub fn Paper.text(p: Paper) -> str { std.text.join(p.lines, "\n") }
+
+/// What is chosen, from its beginning to its end.
+fn Paper.chosen(p: Paper) -> Option<((u64, u64), (u64, u64))> {
+    let .Some(m) = p.mark else { return .None }
+    let c = (p.row, p.col)
+    if m.0 == c.0 && m.1 == c.1 { return .None }
+    if paper_before(m, c) { .Some((m, c)) } else { .Some((c, m)) }
+}
+
+fn Paper.text_of(p: Paper, a: (u64, u64), b: (u64, u64)) -> str {
+    if a.0 == b.0 { return p.lines[a.0][a.1..b.1].clone() }
+    let out = p.lines[a.0][a.1..p.lines[a.0].len()].clone()
+    for k in a.0 + 1..b.0 {
+        out.push("\n")
+        out.push(p.lines[k])
+    }
+    out.push("\n")
+    out.push(p.lines[b.0][0..b.1])
+    out
+}
+
+fn paper_count(s: str) -> u64 {
+    let n: u64 = 0
+    let gap = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let space = b == ' ' || b == '\n'
+        if gap && !space { n += 1 }
+        gap = space
+    }
+    n
+}
+
+/// Lines `from_` to `to` become `new`.
+fn Paper.splice(mut p: Paper, from_: u64, to: u64, move new: Vec<str>) {
+    let old: Vec<str> = std.mem.replace(mut p.lines, [])
+    let made: Vec<str> = Vec.with_capacity(old.len() + new.len())
+    // At the end nothing comes after the new lines.
+    let at = smaller(from_, old.len())
+    let k: u64 = 0
+    for l in move old {
+        if k == at { for n in new { made.push(n.clone()) } }
+        if k < from_ || k >= to { made.push(move l) }
+        k += 1
+    }
+    if at == k { for n in move new { made.push(move n) } }
+    if made.len() == 0 { made.push("") }
+    p.lines = move made
+}
+
+/// Notes for undo that lines `from_` to `to` are about to become `n` lines. Changes close together, such as the
+/// letters of a word or a whole paste, are one step.
+fn Paper.remember(mut p: Paper, from_: u64, to: u64, n: u64, now: u64) {
+    p.redo = []
+    p.dirty = true
+    p.follow = true
+    let join = p.joins && now < p.edited_at + PAPER_JOIN && p.undo.len() > 0
+    p.edited_at = now
+    p.joins = true
+    if !join {
+        let old: Vec<str> = []
+        for k in from_..to { old.push(p.lines[k].clone()) }
+        p.undo.push(PaperStep { at: from_, old, n, row: p.row, col: p.col })
+        if p.undo.len() > PAPER_STEPS { let _ = (try p.undo.remove(0)).ok() }
+        return
+    }
+    let last = p.undo.len() - 1
+    let at = p.undo[last].at
+    // Lines beside the step that it didn't cover yet go into it as they are now.
+    if from_ < at {
+        let more: Vec<str> = []
+        for k in from_..at { more.push(p.lines[k].clone()) }
+        let was: Vec<str> = std.mem.replace(mut p.undo[last].old, [])
+        for o in move was { more.push(move o) }
+        p.undo[last].old = move more
+        p.undo[last].n += at - from_
+        p.undo[last].at = from_
+    }
+    let end = p.undo[last].at + p.undo[last].n
+    if to > end {
+        for k in end..to { p.undo[last].old.push(p.lines[k].clone()) }
+        p.undo[last].n += to - end
+    }
+    p.undo[last].n = p.undo[last].n - (to - from_) + n
+}
+
+/// Puts `text` where `a` to `b` is, as a step to undo, with the caret after it.
+fn Paper.put(mut p: Paper, a: (u64, u64), b: (u64, u64), text: str, now: u64) {
+    let gone: u64 = 0
+    if a.0 == b.0 { gone = b.1 - a.1 } else {
+        gone = p.lines[a.0].len() - a.1 + b.1
+        for k in a.0 + 1..b.0 + 1 { gone += 1 + (if k < b.0 { p.lines[k].len() } else { 0 }) }
+    }
+    p.size = p.size - smaller(gone, p.size) + text.len()
+    if !text.contains("\n") && a.0 == b.0 {
+        p.remember(a.0, a.0 + 1, 1, now)
+        // Typing and pasting at the end of a line, the usual case, adds to it.
+        if a.1 == b.1 && a.1 == p.lines[a.0].len() { p.lines[a.0].push(text) }
+        else { p.lines[a.0] = "${p.lines[a.0][0..a.1]}$text${p.lines[a.0][b.1..p.lines[a.0].len()]}" }
+        p.row = a.0
+        p.col = a.1 + text.len()
+        p.mark = .None
+        return
+    }
+    let parts = text.split("\n")
+    let tail = p.lines[b.0][b.1..p.lines[b.0].len()].clone()
+    let new: Vec<str> = []
+    for i in 0..parts.len() {
+        let s = if i == 0 { "${p.lines[a.0][0..a.1]}${parts[0]}" } else { parts[i].clone() }
+        if i + 1 == parts.len() {
+            p.col = s.len()
+            s.push(tail)
+        }
+        new.push(move s)
+    }
+    p.remember(a.0, b.0 + 1, parts.len(), now)
+    p.splice(a.0, b.0 + 1, move new)
+    p.row = a.0 + parts.len() - 1
+    p.mark = .None
+}
+
+/// Takes back the last step, or does again what was taken back.
+fn Paper.swap(mut p: Paper, back: bool) {
+    let taken = if back { (try p.undo.pop()).ok() } else { (try p.redo.pop()).ok() }
+    let .Some(s) = move taken else { return }
+    let now_there: Vec<str> = []
+    for k in s.at..smaller(s.at + s.n, p.lines.len()) { now_there.push(p.lines[k].clone()) }
+    let other = PaperStep { at: s.at, old: move now_there, n: s.old.len(), row: p.row, col: p.col }
+    p.splice(s.at, s.at + s.n, s.old.clone())
+    if back { p.redo.push(move other) } else { p.undo.push(move other) }
+    p.row = smaller(s.row, p.lines.len() - 1)
+    p.col = p.lines[p.row].floor_char_boundary(smaller(s.col, p.lines[p.row].len()))
+    p.size = p.text().len()
+    p.mark = .None
+    p.joins = false
+    p.dirty = true
+    p.follow = true
+}
+
+// Rows: where a line breaks at a width. Only lines that are seen are ever broken.
+
+/// The byte each row of `s` begins with, at `w` columns.
+fn paper_rows(s: str, w: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    if s.len() <= w && is_plain(s) || columns(s) <= w { return out }
+    let at: u64 = 0
+    let pieces = fold_line(s, w)
+    for i in 0..pieces.len() {
+        if i > 0 { out.push(at) }
+        at += pieces[i].len()
+    }
+    out
+}
+
+fn paper_row_of(starts: Vec<u64>, col: u64) -> u64 {
+    let r: u64 = 0
+    for i in 0..starts.len() { if starts[i] <= col { r = i } }
+    r
+}
+
+fn paper_side(s: str) -> Side { if base_direction(s) == .Rtl { .Rtl } else { .Ltr } }
+
+/// Rows a line takes on the screen. Under the title there is a row of air.
+fn Paper.rows_of(p: Paper, k: u64, w: u64) -> u64 { paper_rows(p.lines[k], w).len() + (if k == 0 { 1 } else { 0 }) }
+
+/// Moves what is seen by `by` rows.
+fn Paper.scroll(mut p: Paper, by: i64, w: u64) {
+    let n: i64 = by
+    while n > 0 {
+        if p.skip + 1 < p.rows_of(p.top, w) { p.skip += 1 } else if p.top + 1 < p.lines.len() {
+            p.top += 1
+            p.skip = 0
+        } else { break }
+        n -= 1
+    }
+    while n < 0 {
+        if p.skip > 0 { p.skip -= 1 } else if p.top > 0 {
+            p.top -= 1
+            p.skip = p.rows_of(p.top, w) - 1
+        } else { break }
+        n += 1
+    }
+}
+
+/// Brings the caret into sight in `h` rows, looking only at the lines between.
+fn Paper.bring(mut p: Paper, w: u64, h: u64) {
+    if h == 0 { return }
+    let cr = paper_row_of(paper_rows(p.lines[p.row], w), p.col)
+    if p.top >= p.lines.len() || p.row < p.top || p.row == p.top && cr < p.skip {
+        p.top = p.row
+        p.skip = cr
+        return
+    }
+    let seen: u64 = 0
+    let k = p.top
+    let skip = p.skip
+    while k < p.row && seen < h {
+        seen += p.rows_of(k, w) - skip
+        skip = 0
+        k += 1
+    }
+    if k == p.row && seen + cr - skip < h { return }
+    // It stands in the last row, with what comes before it above.
+    p.top = p.row
+    p.skip = cr
+    let need = h - 1
+    while need > 0 {
+        if p.skip > 0 {
+            let take = smaller(p.skip, need)
+            p.skip -= take
+            need -= take
+        } else if p.top > 0 {
+            p.top -= 1
+            p.skip = p.rows_of(p.top, w)
+        } else { break }
+    }
+}
+
+/// The caret one row up or down, as near as can be to the column it was at.
+fn Paper.updown(mut p: Paper, down: bool, w: u64) {
+    let starts = paper_rows(p.lines[p.row], w)
+    let r = paper_row_of(starts, p.col)
+    let want = columns(p.lines[p.row][starts[r]..p.col])
+    let k = p.row
+    let rr = r
+    if down {
+        if r + 1 < starts.len() { rr = r + 1 } else if p.row + 1 < p.lines.len() {
+            k = p.row + 1
+            rr = 0
+        } else {
+            p.col = p.lines[p.row].len()
+            return
+        }
+    } else {
+        if r > 0 { rr = r - 1 } else if p.row > 0 {
+            k = p.row - 1
+            rr = paper_rows(p.lines[k], w).len() - 1
+        } else {
+            p.col = 0
+            return
+        }
+    }
+    let s2 = paper_rows(p.lines[k], w)
+    let begin = s2[rr]
+    let end = if rr + 1 < s2.len() { s2[rr + 1] } else { p.lines[k].len() }
+    let piece = p.lines[k][begin..end].clone()
+    let at = begin + fit_head(piece, want)
+    if rr + 1 < s2.len() && at >= end { at = begin + prev_stop(piece, piece.len()) }
+    p.row = k
+    p.col = at
+}
+
+/// The beginning or the end of the row the caret is in.
+fn Paper.row_end(mut p: Paper, end: bool, w: u64) {
+    let starts = paper_rows(p.lines[p.row], w)
+    let r = paper_row_of(starts, p.col)
+    if !end {
+        p.col = starts[r]
+        return
+    }
+    if r + 1 >= starts.len() {
+        p.col = p.lines[p.row].len()
+        return
+    }
+    p.col = prev_stop(p.lines[p.row], starts[r + 1])
+}
+
+/// The word the caret is in, chosen.
+fn Paper.choose_word(mut p: Paper) {
+    let line = p.lines[p.row].clone()
+    let a = p.col
+    while a > 0 {
+        let b = prev_stop(line, a)
+        if line.byte(b) == ' ' { break }
+        a = b
+    }
+    let e = p.col
+    while e < line.len() && line.byte(e) != ' ' { e = next_stop(line, e) }
+    p.mark = .Some((p.row, a))
+    p.col = e
+}
+
+// Where it is on the screen
+
+fn Desk.paper_frame(d: Desk) -> Rect { if d.tiny() { Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } } else { Rect { x: 0, y: 1, w: d.grid.w, h: less(d.grid.h, 1) } } }
+
+/// Rows of the bar: a thumb needs more than a mouse.
+fn Desk.paper_bar(d: Desk) -> u64 { if d.narrow() && d.grid.h >= 24 { 3 } else { 1 } }
+
+/// The column the text stands in, and one more column for the caret after a full row.
+fn Desk.paper_area(d: Desk) -> Rect {
+    let r = d.paper_frame()
+    let bar = d.paper_bar()
+    let gap: u64 = if d.tiny() { 0 } else { 1 }
+    let w = smaller(less(r.w, if d.narrow() { 2 } else { 6 }), PAPER_WIDE + 1)
+    Rect { x: r.x + less(r.w, w) / 2, y: r.y + bar + gap, w, h: less(r.h, bar + 2 * gap + 1) }
+}
+
+/// The buttons of the bar: place, what it does, label.
+fn Desk.paper_buttons(d: Desk) -> Vec<(Rect, str, str)> {
+    let out: Vec<(Rect, str, str)> = []
+    let r = d.paper_frame()
+    let bar = d.paper_bar()
+    let pad: u64 = if bar > 1 { 4 } else { 2 }
+    let close = "×"
+    let right = less(r.x + r.w, columns(close) + pad + 1)
+    out.push((Rect { x: right, y: r.y, w: columns(close) + pad, h: bar }, "close", close.clone()))
+    let x = r.x + 1
+    let words: Vec<(str, str)> = if d.paper.listing { [("new", d.label("new text"))] } else { [("list", "‹ ${d.label("texts")}")] }
+    if !d.paper.listing {
+        if d.paper.undo.len() > 0 { words.push(("undo", d.label("undo"))) }
+        if d.paper.chosen() is .Some(_) { words.push(("copy", d.label("copy"))) }
+        if d.paper.clip != "" { words.push(("paste", d.label("paste"))) }
+    }
+    for (run, label) in words {
+        let w = columns(label) + pad
+        if x + w + 1 > right { break }
+        out.push((Rect { x, y: r.y, w, h: bar }, run.clone(), label.clone()))
+        x += w + 1
+    }
+    out
+}
+
+/// Whether a tap here is on the page, so that a phone opens its keyboard.
+pub fn Desk.paper_takes(d: Desk, x: u64, y: u64) -> bool { !d.paper.listing && inside(d.paper_area(), x, y) }
+
+/// The line and byte at a cell of the page.
+fn Desk.paper_spot(d: Desk, x: u64, y: u64) -> (u64, u64) {
+    let a = d.paper_area()
+    let w = less(a.w, 1)
+    let want = less(y, a.y)
+    let k = d.paper.top
+    let skip = d.paper.skip
+    while k < d.paper.lines.len() {
+        let starts = paper_rows(d.paper.lines[k], w)
+        let rows = starts.len() + (if k == 0 { 1 } else { 0 })
+        if want < rows - smaller(skip, rows) {
+            let r = skip + want
+            let line = d.paper.lines[k].clone()
+            if r >= starts.len() { return (k, line.len()) }
+            let end = if r + 1 < starts.len() { starts[r + 1] } else { line.len() }
+            let piece = line[starts[r]..end].clone()
+            let at = starts[r] + line_within(piece, paper_side(line), w).tap(less(x, a.x), w)
+            if r + 1 < starts.len() && at >= end { at = starts[r] + prev_stop(piece, piece.len()) }
+            return (k, at)
+        }
+        want -= rows - smaller(skip, rows)
+        skip = 0
+        k += 1
+    }
+    let last = d.paper.lines.len() - 1
+    (last, d.paper.lines[last].len())
+}
+
+// Drawing
+
+pub fn Desk.draw_paper(mut d: Desk, t: Theme) {
+    let r = d.paper_frame()
+    d.grid.fill(r, 32, t.fg, t.panel)
+    let bar = d.paper_bar()
+    d.grid.fill(Rect { x: r.x, y: r.y, w: r.w, h: bar }, 32, t.fg, t.bg)
+    for (b, run, label) in d.paper_buttons() {
+        let bg = if run == "close" { t.bg } else { t.line }
+        d.grid.fill(b, 32, t.fg, bg)
+        let _ = d.grid.text(b.x + less(b.w, columns(label)) / 2, b.y + bar / 2, label, t.fg, bg, b.w)
+        d.grid.mark(b, PART_BUTTON, if run == "close" { d.label("close") } else { label.clone() }, false)
+    }
+    if d.paper.listing {
+        d.paper_draw_list(t)
+        return
+    }
+    let a = d.paper_area()
+    let w = less(a.w, 1)
+    if d.paper.follow {
+        d.paper.bring(w, a.h)
+        d.paper.follow = false
+    }
+    let chosen = d.paper.chosen()
+    let k = d.paper.top
+    let skip = d.paper.skip
+    let y = a.y
+    let end_y = a.y + a.h
+    while y < end_y && k < d.paper.lines.len() {
+        let line = d.paper.lines[k].clone()
+        let starts = paper_rows(line, w)
+        let side = paper_side(line)
+        let fg = if k == 0 || line.starts_with("#") { t.hot } else { t.fg }
+        // Before anything is written, what goes where.
+        let empty = if k == 0 { d.label("Title") } else if k == 1 && d.paper.lines.len() == 2 { d.label("Write here") } else { "" }
+        if line == "" && empty != "" && skip == 0 { d.grid.text_aligned(a.x, y, w, empty, if d.from_right() { .Rtl } else { .Ltr }, t.dim, t.panel) }
+        for r in skip..starts.len() {
+            if y >= end_y { break }
+            let begin = starts[r]
+            let stop = if r + 1 < starts.len() { starts[r + 1] } else { line.len() }
+            let l = line_within(line[begin..stop], side, w)
+            let start = l.start(w)
+            for j in 0..l.spots.len() {
+                if start + j >= a.w { break }
+                let s = l.spots[j]
+                let on = false
+                if chosen is .Some((ca, cb)) { on = !paper_before((k, begin + s.from_), ca) && paper_before((k, begin + s.from_), cb) }
+                d.grid.put(a.x + start + j, y, s.ch, if on { t.bg } else { fg }, if on { t.cool } else { t.panel })
+            }
+            if k == d.paper.row && paper_row_of(starts, d.paper.col) == r {
+                let at = d.paper.col - begin
+                let cx = l.caret(at, w)
+                // On an empty line the caret stands on the first letter of what goes there.
+                if cx < a.w { if at >= l.end && (line != "" || empty == "") { d.grid.put(a.x + cx, y, 0x2588, t.hot, t.panel) } else { d.grid.cursor_on(a.x + cx, y, t.hot, t.panel) } }
+            }
+            y += 1
+        }
+        if k == 0 && y < end_y {
+            d.grid.fill(Rect { x: a.x, y, w, h: 1 }, 0x2500, mix(t.line, t.panel, 8), t.panel)
+            y += 1
+        }
+        k += 1
+        skip = 0
+    }
+    d.grid.mark(a, PART_FIELD, "", true)
+    let low = r.y + less(r.h, 1)
+    let says = if d.paper.dirty { d.label("Not saved yet") } else if find_file(d.store.files, d.paper.path) is .None { "" } else { "${d.label("Saved")} · ${d.paper.words} ${d.label("words")}" }
+    if d.paper.foreign { says = "${d.label("From outside")} · $says" }
+    let _ = d.grid.text(a.x, low, says, if d.paper.foreign { t.warn } else { t.dim }, t.panel, a.w)
+}
+
+fn Desk.paper_draw_list(mut d: Desk, t: Theme) {
+    let a = d.paper_area()
+    // Who reads from the right finds the titles there, and the days at the left.
+    let side: Side = if d.from_right() { .Rtl } else { .Ltr }
+    d.grid.text_aligned(a.x, a.y, a.w, d.label("Your texts"), side, t.hot, t.panel)
+    d.grid.mark(Rect { x: a.x, y: a.y, w: a.w, h: 1 }, PART_HEAD, "", false)
+    let texts = d.paper_texts()
+    if texts.len() == 0 {
+        let _ = d.grid.text(a.x, a.y + 2, d.label("Nothing written yet"), t.dim, t.panel, a.w)
+        return
+    }
+    let (first, rows, each) = d.paper_list_rows(texts.len())
+    let today = d.time() / RING_DAY
+    for i in first..smaller(first + rows, texts.len()) {
+        let y = a.y + 2 + (i - first) * each
+        let (path, at) = texts[i].clone()
+        let on = i == d.paper.pick && d.keyed
+        let bg = if on { t.line } else { t.panel }
+        if on { d.grid.fill(Rect { x: a.x, y, w: a.w, h: 1 }, 32, t.fg, bg) }
+        let when = if at == 0 { "" } else if at / RING_DAY == today { cal_clock_text(at % RING_DAY / 60_000) } else { d.cal_date(at / RING_DAY) }
+        let room = less(a.w, columns(when) + 2)
+        let right = side == .Rtl
+        d.grid.text_aligned(if right { a.x + a.w - room } else { a.x }, y, room, nook_short(plain_line(d.paper_title(path)), room), side, t.fg, bg)
+        let _ = d.grid.text(if right { a.x } else { a.x + less(a.w, columns(when)) }, y, when, t.dim, bg, columns(when))
+        d.grid.mark(Rect { x: a.x, y, w: a.w, h: each }, PART_BUTTON, "", on)
+    }
+}
+
+/// The first text the list shows, how many fit and the rows of each.
+fn Desk.paper_list_rows(d: Desk, n: u64) -> (u64, u64, u64) {
+    let a = d.paper_area()
+    let each: u64 = if d.paged() { 2 } else { 1 }
+    let rows = larger(less(a.h, 2) / each, 1)
+    let first = if d.paper.pick >= rows { d.paper.pick + 1 - rows } else { 0 }
+    (smaller(first, less(n, 1)), rows, each)
+}
+
+// Keys, fingers and the mouse
+
+pub fn Desk.paper_key(mut d: Desk, code: u32, mods: u32) {
+    d.stale = true
+    if d.paper.listing {
+        d.paper_list_key(code)
+        return
+    }
+    let a = d.paper_area()
+    let w = less(a.w, 1)
+    let ctrl = mods & CTRL != 0
+    let c = typed_char(code)
+    // A body without the Ctrl bit sends Ctrl and a letter as one code below 27.
+    let letter: u32 = if ctrl && c != 0 { c | 32 } else if code >= 1 && code <= 26 && code != BACK && code != TAB && code != ENTER { code + 96 } else { 0 }
+    if letter != 0 {
+        if letter == 'z' { d.paper.swap(mods & SHIFT == 0) }
+        else if letter == 'y' { d.paper.swap(false) }
+        else if letter == 'a' {
+            d.paper.mark = .Some((0, 0))
+            d.paper.row = d.paper.lines.len() - 1
+            d.paper.col = d.paper.lines[d.paper.row].len()
+        }
+        else if letter == 'c' || letter == 'x' { d.paper_run(if letter == 'c' { "copy" } else { "cut" }) }
+        else if letter == 'v' { d.paper_run("paste") }
+        else if letter == 's' {
+            d.paper_save()
+            d.say(d.label("Saved"))
+        }
+        return
+    }
+    if code == ESC {
+        if d.paper.chosen() is .Some(_) { d.paper.mark = .None } else { d.paper_close() }
+        return
+    }
+    if code is LEFT | RIGHT | UP | DOWN | HOME | END | PGUP | PGDN {
+        let shift = mods & SHIFT != 0
+        let chosen = d.paper.chosen()
+        if shift && d.paper.mark is .None { d.paper.mark = .Some((d.paper.row, d.paper.col)) }
+        if !shift { d.paper.mark = .None }
+        d.paper.joins = false
+        d.paper.follow = true
+        let line = d.paper.lines[d.paper.row].clone()
+        // With something chosen, Left and Right go to its side.
+        if !shift && code is LEFT | RIGHT && chosen is .Some((ca, cb)) {
+            let to = if goes_on(line, code) { cb } else { ca }
+            d.paper.row = to.0
+            d.paper.col = to.1
+        }
+        else if code is LEFT | RIGHT {
+            if goes_on(line, code) {
+                if d.paper.col < line.len() { d.paper.col = next_stop(line, d.paper.col) } else if d.paper.row + 1 < d.paper.lines.len() {
+                    d.paper.row += 1
+                    d.paper.col = 0
+                }
+            } else if d.paper.col > 0 { d.paper.col = prev_stop(line, d.paper.col) } else if d.paper.row > 0 {
+                d.paper.row -= 1
+                d.paper.col = d.paper.lines[d.paper.row].len()
+            }
+        }
+        else if code is UP | DOWN { d.paper.updown(code == DOWN, w) }
+        else if code is PGUP | PGDN { for _ in 0..less(a.h, 2) { d.paper.updown(code == PGDN, w) } }
+        else if ctrl {
+            d.paper.row = if code == HOME { 0 } else { d.paper.lines.len() - 1 }
+            d.paper.col = if code == HOME { 0 } else { d.paper.lines[d.paper.row].len() }
+        }
+        else { d.paper.row_end(code == END, w) }
+        return
+    }
+    if code == ENTER { d.paper_type("\n") }
+    else if code == BACK || code == DELETE {
+        if d.paper.chosen() is .Some((ca, cb)) {
+            d.paper.put(ca, cb, "", d.now)
+            return
+        }
+        let row = d.paper.row
+        let col = d.paper.col
+        let line = d.paper.lines[row].clone()
+        if code == BACK && col > 0 { d.paper.put((row, prev_stop(line, col)), (row, col), "", d.now) }
+        else if code == BACK && row > 0 { d.paper.put((row - 1, d.paper.lines[row - 1].len()), (row, 0), "", d.now) }
+        else if code == DELETE && col < line.len() { d.paper.put((row, col), (row, next_stop(line, col)), "", d.now) }
+        else if code == DELETE && row + 1 < d.paper.lines.len() { d.paper.put((row, col), (row + 1, 0), "", d.now) }
+    }
+    else if c != 0 { d.paper_type(char_text(c)) }
+}
+
+/// Writes `s` where the caret is, over what is chosen.
+pub fn Desk.paper_type(mut d: Desk, s: str) {
+    if d.paper.size + s.len() > PAPER_MOST {
+        d.say(d.word("paper.full"))
+        return
+    }
+    let at = (d.paper.row, d.paper.col)
+    if d.paper.chosen() is .Some((ca, cb)) { d.paper.put(ca, cb, s, d.now) } else { d.paper.put(at, at, s, d.now) }
+}
+
+fn Desk.paper_list_key(mut d: Desk, code: u32) {
+    let n = d.paper_texts().len()
+    if code == ESC { d.paper_close() }
+    else if code == UP { d.paper.pick = less(d.paper.pick, 1) }
+    else if code == DOWN { d.paper.pick = smaller(d.paper.pick + 1, less(n, 1)) }
+    else if code == HOME { d.paper.pick = 0 }
+    else if code == END { d.paper.pick = less(n, 1) }
+    else if code == ENTER && d.paper.pick < n { d.paper_open(d.paper_texts()[d.paper.pick].0) }
+}
+
+/// What a button of the bar does.
+fn Desk.paper_run(mut d: Desk, run: str) {
+    d.stale = true
+    if run == "close" { d.paper_close() }
+    else if run == "list" { d.paper_list() }
+    else if run == "new" { d.paper_begin(d.label("Text")) }
+    else if run == "undo" { d.paper.swap(true) }
+    else if run == "copy" || run == "cut" {
+        let .Some((ca, cb)) = d.paper.chosen() else { return }
+        d.paper.clip = d.paper.text_of(ca, cb)
+        d.paper.clip_out = d.paper.clip.clone()
+        if run == "cut" { d.paper.put(ca, cb, "", d.now) }
+    }
+    else if run == "paste" && d.paper.clip != "" {
+        d.paper.joins = false
+        d.paper_type(d.paper.clip.clone())
+        d.paper.joins = false
+    }
+}
+
+/// For the body's clipboard: 0 copies what is chosen, 1 cuts it, 2 takes what a button copied.
+pub fn Desk.paper_copy(mut d: Desk, how: u32) -> str {
+    if d.over != .Paper || d.paper.listing { return "" }
+    if how == 2 { return std.mem.replace(mut d.paper.clip_out, "") }
+    if d.paper.chosen() is .None { return "" }
+    d.paper_run(if how == 1 { "cut" } else { "copy" })
+    d.paper.clip_out = ""
+    d.stale = true
+    d.paper.clip.clone()
+}
+
+/// A finger or the mouse. A finger slides the page; the mouse chooses. A held finger chooses a word.
+pub fn Desk.paper_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    d.stale = true
+    let a = d.paper_area()
+    if kind >= 3 {
+        d.paper.press = .None
+        return
+    }
+    if kind == 0 {
+        d.paper.press = .Some((x, y, y))
+        d.paper.pressed_at = d.now
+        d.paper.dragged = false
+        d.paper.choosing = !d.narrow() && !d.paper.listing && inside(a, x, y)
+        if d.paper.choosing {
+            let (k, b) = d.paper_spot(x, y)
+            d.paper.row = k
+            d.paper.col = b
+            d.paper.mark = .Some((k, b))
+            d.paper.joins = false
+        }
+        return
+    }
+    let .Some(p) = d.paper.press else { return }
+    if d.paper.choosing {
+        let (k, b) = d.paper_spot(x, smaller(larger(y, a.y), a.y + less(a.h, 1)))
+        d.paper.row = k
+        d.paper.col = b
+        if y < a.y || y >= a.y + a.h { d.paper.follow = true }
+        if kind == 2 { d.paper.press = .None }
+        return
+    }
+    if y != p.2 && (d.paper.dragged || y + 1 < p.1 || y > p.1 + 1) {
+        let by = p.2.to_i64() - y.to_i64()
+        d.paper.dragged = true
+        d.paper.press = .Some((p.0, p.1, y))
+        if d.paper.listing {
+            let n = d.paper_texts().len()
+            d.paper.pick = if by > 0 { smaller(d.paper.pick + by.to_u64(), less(n, 1)) } else { less(d.paper.pick, (0 - by).to_u64()) }
+        } else { d.paper.scroll(by, less(a.w, 1)) }
+    }
+    if kind != 2 { return }
+    d.paper.press = .None
+    if d.paper.dragged || less(x, p.0) + less(p.0, x) > 3 { return }
+    d.paper_tap(p.0, p.1, d.now >= d.paper.pressed_at + PAPER_HOLD)
+}
+
+fn Desk.paper_tap(mut d: Desk, x: u64, y: u64, held: bool) {
+    for (b, run, _) in d.paper_buttons() { if inside(b, x, y) {
+        d.paper_run(run)
+        return
+    } }
+    let a = d.paper_area()
+    if d.paper.listing {
+        let texts = d.paper_texts()
+        let (first, rows, each) = d.paper_list_rows(texts.len())
+        if y < a.y + 2 { return }
+        let i = first + (y - a.y - 2) / each
+        if i < texts.len() && i < first + rows { d.paper_open(texts[i].0.clone()) }
+        return
+    }
+    let (k, b) = d.paper_spot(x, y)
+    d.paper.row = k
+    d.paper.col = b
+    d.paper.mark = .None
+    d.paper.joins = false
+    if held { d.paper.choose_word() }
+}
+
+/// The menu that a long press or the other button asks for chooses the word there.
+pub fn Desk.paper_hold(mut d: Desk, x: u64, y: u64) {
+    if d.paper.listing || !inside(d.paper_area(), x, y) { return }
+    d.paper.press = .None
+    d.paper_tap(x, y, true)
+}
+
+// Opening, keeping and closing
+
+/// The texts here, the newest first, with when each was last changed.
+pub fn Desk.paper_texts(d: Desk) -> Vec<(str, u64)> {
+    let found: Vec<(str, u64, u64)> = []
+    for f in d.store.files { if paper_is_text(f.path) { found.push((f.path.clone(), 0, 0)) } }
+    if found.len() == 0 { return [] }
+    for i in 0..d.store.log.len() {
+        let e = d.store.log[i]
+        if !e.verb.moves() || !paper_is_text(e.path) { continue }
+        for f in mut found { if f.0 == e.path {
+            f.1 = i + 1
+            f.2 = e.at
+        } }
+    }
+    let out: Vec<(str, u64)> = []
+    let used: Vec<bool> = Vec.filled(found.len(), false)
+    for _ in 0..found.len() {
+        let best = found.len()
+        for j in 0..found.len() { if !used[j] && (best == found.len() || found[j].1 > found[best].1) { best = j } }
+        used[best] = true
+        out.push((found[best].0.clone(), found[best].2))
+    }
+    out
+}
+
+pub fn paper_is_text(path: str) -> bool { path.starts_with("notes/") && path.ends_with(".txt") && path != OUT_NUMBERS }
+
+/// What a text is called: its first line, or its file's name.
+pub fn Desk.paper_title(d: Desk, path: str) -> str {
+    if file_at(d.store.files, path) is .Some(f) {
+        let first = f.text[0..f.text.find("\n") ?? f.text.len()].trim()
+        if first != "" { return first[0..first.floor_char_boundary(smaller(first.len(), 120))].clone() }
+    }
+    path[smaller(6, path.len())..less(path.len(), 4)].clone().replace("-", " ")
+}
+
+/// A file name for a new text, from its title, that isn't taken.
+fn Desk.paper_free(d: Desk, title: str) -> str {
+    let slug = ""
+    for c in lower(title).chars() {
+        let v: u32 = c
+        if v == ' ' || v == '-' || v == '_' { if slug != "" && !slug.ends_with("-") { slug.push("-") } }
+        else if v >= 'a' && v <= 'z' || v >= '0' && v <= '9' || v >= 0xC0 && v < 0x2000 || v >= 0x3000 && v < 0xFE00 { slug.push(char_text(v)) }
+        if slug.len() >= 40 { break }
+    }
+    while slug.ends_with("-") { slug = drop_last(slug) }
+    if slug == "" || !clean_path("notes/$slug.txt") { slug = "text" }
+    let n: u64 = 1
+    while true {
+        let path = if n == 1 { "notes/$slug.txt" } else { "notes/$slug-$n.txt" }
+        if find_file(d.store.files, path) is .None { return path }
+        n += 1
+    }
+    ""
+}
+
+fn Desk.paper_load(mut d: Desk, path: str, text: str, foreign: bool) {
+    d.paper_save()
+    let clip = std.mem.replace(mut d.paper.clip, "")
+    d.paper = Paper.new()
+    d.paper.clip = move clip
+    d.paper.path = path.clone()
+    d.paper.lines = text.split("\n")
+    if d.paper.lines.len() < 2 { d.paper.lines.push("") }
+    d.paper.foreign = foreign
+    d.paper.size = text.len()
+    d.paper.words = paper_count(text[text.find("\n") ?? text.len()..text.len()])
+    d.paper.seen = d.store.count()
+    d.paper.follow = true
+    d.over = .Paper
+    d.stale = true
+}
+
+/// Opens a text that is here, with the caret at its end, where one goes on writing.
+pub fn Desk.paper_open(mut d: Desk, path: str) {
+    let .Some(f) = file_at(d.store.files, path) else { return }
+    d.paper_load(path, f.text, f.foreign)
+    d.paper.row = d.paper.lines.len() - 1
+    d.paper.col = d.paper.lines[d.paper.row].len()
+}
+
+/// A new page with this title. It becomes a file once something is written.
+pub fn Desk.paper_begin(mut d: Desk, title: str) {
+    let path = d.paper_free(title)
+    d.paper_load(path, "$title\n", false)
+    d.paper.row = 1
+    d.paper.col = 0
+}
+
+pub fn Desk.paper_list(mut d: Desk) {
+    d.paper_save()
+    d.paper.listing = true
+    d.paper.pick = 0
+    d.over = .Paper
+    d.stale = true
+}
+
+pub fn Desk.paper_close(mut d: Desk) {
+    d.paper_save()
+    d.paper.listing = false
+    d.paper.press = .None
+    d.over = .None
+    d.stale = true
+}
+
+/// Keeps the text. Text from outside stays marked when it is changed, as in the editor of programs.
+pub fn Desk.paper_save(mut d: Desk) {
+    if !d.paper.dirty || d.paper.path == "" { return }
+    d.paper.dirty = false
+    let text = d.paper.text()
+    let path = d.paper.path.clone()
+    if find_file(d.store.files, path) is .None && text.trim() == "" { return }
+    d.paper.words = paper_count(text[text.find("\n") ?? text.len()..text.len()])
+    d.store.record(d.time(), "you", .Write, path.clone(), .Some(File { path, text: move text, foreign: d.paper.foreign }), "")
+    d.paper.seen = d.store.count()
+    d.stale = true
+}
+
+/// Keeps it a moment after the last change, and takes what came from elsewhere (another device, the rewind)
+/// while nothing here waits to be kept.
+pub fn Desk.paper_tick(mut d: Desk) {
+    if d.paper.dirty && (d.over != .Paper || d.now >= d.paper.edited_at + PAPER_SAVE) {
+        d.paper_save()
+        return
+    }
+    if d.paper.dirty || d.paper.path == "" || d.over != .Paper || d.store.count() == d.paper.seen { return }
+    d.paper.seen = d.store.count()
+    let .Some(f) = file_at(d.store.files, d.paper.path) else { return }
+    if f.text == d.paper.text() { return }
+    // Undo would take back lines that are not there any more, so it begins again.
+    let (row, col, top) = (d.paper.row, d.paper.col, d.paper.top)
+    d.paper_load(d.paper.path.clone(), f.text, f.foreign)
+    d.paper.row = smaller(row, d.paper.lines.len() - 1)
+    d.paper.col = d.paper.lines[d.paper.row].floor_char_boundary(smaller(col, d.paper.lines[d.paper.row].len()))
+    d.paper.top = smaller(top, d.paper.lines.len() - 1)
+}
+
+pub fn Desk.paper_rest(d: Desk, mut least: u64) { if d.paper.dirty { until(mut least, d.paper.edited_at + PAPER_SAVE, d.now) } }

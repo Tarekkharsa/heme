@@ -197,6 +197,7 @@ needs `net` (or uses a plugin that does).
 | `glass/DEVICE` | lines `NAME X Y W H`, in the order made. A first line `page W H` says for which size; without it the places count as they are |
 | `system/theme` | the look |
 | `fonts/NAME.pack` | letters the kernel doesn't have, see `docs/WRITING.md` |
+| `notes/NAME.txt` | a text from the page to write on: the first line is its title, see "A page to write on" |
 
 ## The border (exports)
 
@@ -224,6 +225,7 @@ As in 0.1 (`heme_boot` … `heme_note`), plus:
 | `heme_rings(h, out)` | what rings and what will, see "Rings". Ask when tick says RINGS (8192) |
 | `heme_rang(h, line)` | `done KEY AT`, `later KEY AT`, `rang KEY AT`, `why` or `no`, see "Rings" |
 | `heme_open(h, out)` | an address for another app, see "The apps that are there already". Ask when tick says OPEN (16384) |
+| `heme_copy(h, how, out)` | text for the system's clipboard from the page to write on: 0 what is chosen, 1 the same cut out, 2 what its copy button or Ctrl X copied. A body asks for 0 or 1 on its own copy and cut, and for 2 after a key or a press. 0 when there is none |
 | `heme_log_out(h, out)` | what came of the wishes since the last time, as lines of JSON, 0 when there is no more. Only for a body that keeps a log |
 | `heme_seal(key, how, salt, fresh, plain, out)` | a sealed ledger, see "Sealed at rest". These five need no kernel started |
 | `heme_unseal(key, file, out)` | the ledger inside, as length + 1; 0 when the key doesn't fit or the file was changed |
@@ -443,6 +445,26 @@ or a span of days, since "lunch with Sara tomorrow" may be meant for a list.
 - **A file from another calendar program.** "Put family.ics into my calendar" reads an iCalendar file that is here: its events, days and
   times, those in UTC put on this zone's clock, and yearly ones. It is text from outside: at most 200 events of 120 letters each, cleaned like
   the words of a ring.
+
+## A page to write on
+
+"Write an essay", "a letter to the bank", "a document", "schreibe einen Brief an die Bank" or "اكتب رسالة الى البنك" open a page with a title
+and lines that wrap (`core/paper.blood`, `core/paper_words.blood`). The title is the person's words from the kind of text on. It is not the editor
+of programs: no line numbers, a column of at most 68 letters in the middle of a large screen, the whole width of a phone, and a line in Arabic or
+Hebrew stands at the right. Headings and lists are only plain text: a line that begins with `#` is drawn like the title.
+
+- **A plain file.** A text is `notes/NAME.txt`, its first line the title, so it goes round the circle, is sealed and can be rewound like every
+  other file. It is kept two seconds after the last change and when the page closes, never before something is written. At most 900 KB,
+  under the size the circle carries as one file. Text from outside stays marked when it is changed.
+- **Quick when long.** A line is broken into rows only when it is on the screen. Where one is in the text is kept as the first line seen and
+  how many of its rows are above the screen, so a hundred pages cost what one costs; Ctrl Home, Page Down and taps break only the lines they pass.
+- **Writing.** The caret goes where one taps or clicks. Shift with the arrows, a drag of the mouse or a held finger choose; Ctrl A all. Ctrl C,
+  Ctrl X and Ctrl V, and buttons for undo, copy and paste. A paste of 64 KB is one step to undo, like the letters typed without a pause; Ctrl Y or
+  Ctrl Shift Z does it again. On a phone a finger slides the page.
+- **Finding it again.** "Where is my essay", "open my letter", "wo ist mein Aufsatz" find a text by the words of its title or its file's name,
+  and by words inside when the sentence names a kind of text: "where is my essay about the quarrel". Search (F2) looks into what texts say. "My
+  texts" lists them, the newest first.
+- **Voice.** While a page is open, what is said is written at the caret; "new line" and "close" are understood in the five languages.
 
 ## The apps that are there already
 

@@ -94,5 +94,25 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   plain(who, p)
   p.wait(2500); p.shot(`${shots}/people-family.png`, 16)
 }
+{ // A student who writes an essay on a computer, pastes most of it, comes back the next day and finds it by a word inside.
+  const who = 'student', p = await person({ cols: 110, rows: 34 })
+  p.say('i want to write an essay'); p.wait(400)
+  check(who, 'a page with a title opens', p.shows(/Essay/) && p.shows(/Write here/), p)
+  const words = ['valley', 'mill', 'river', 'harvest', 'road', 'winter']
+  const essay = Array.from({ length: 60 }, (_, n) => `${n === 41 ? 'Then came the quarrel about the water. ' : ''}Paragraph ${n + 1}: the farmers of the ${words[n % 6]} met again, spoke of the old ${words[(n + 2) % 6]} and went home before the rain.`).join('\n')
+  p.paste(essay); p.wait(2500)
+  check(who, '60 pasted paragraphs wrap and keep themselves', p.shows(/Paragraph 60:/) && p.shows(/Saved/) && !p.shows(/^\s*\d+ /m), p)
+  p.shot(`${shots}/people-student.png`, 12)
+  p.key(27); p.wait(300)
+  const q = await person({ cols: 110, rows: 34, saved: p.save() })
+  q.key(0x10022); q.type('quarrel'); q.wait(300)
+  check(who, 'after a reload search finds it by a word inside', q.shows(/Essay/), q)
+  q.key(13); q.wait(400)
+  check(who, 'it opens where one goes on writing', q.shows(/Paragraph 60:/) && q.shows(/Saved/), q)
+  q.key(27); q.wait(300)
+  q.say('where is my essay'); q.wait(400)
+  check(who, '"where is my essay" brings it', q.shows(/Paragraph 60:/), q)
+  plain(who, q)
+}
 console.log(failed ? `${failed} failed` : 'all five got through')
 process.exit(failed ? 1 : 0)
