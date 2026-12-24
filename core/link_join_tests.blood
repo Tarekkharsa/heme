@@ -383,3 +383,27 @@ test "join: the person hears of a kept text in plain words" {
     assert said.contains("Our trip") && said.contains("phone") && !said.contains("notes/") && !said.contains(".txt")
     assert !d.clash_words("notes/trip.txt", "").contains("notes/")
 }
+
+test "join: undo takes back one's own change and leaves what another device did in between" {
+    for (mine, theirs, want, gone) in [("remove bread from the shopping list", "add honey to the shopping list", "bread honey milk", ""), ("add tea to the shopping list", "add honey to the shopping list", "bread honey milk", "tea"), ("I bought the milk", "add honey to the shopping list", "bread honey milk", "\"done\":true"), ("remove bread from the shopping list", "remove milk from the shopping list", "bread", "milk")] {
+        let t = many(["phone", "desk"])
+        t.all[0].submit("a shopping list with milk and bread")
+        t.run(3000)
+        assert t.has(1, "state/shopping")
+        t.all[0].submit(mine)
+        t.run(2500)
+        t.all[1].submit(theirs)
+        t.run(2500)
+        // The other one's change is the newest, so the phone asks which is meant; its own is taken back by its number.
+        let d = t.all[0].clone()
+        let last: u64 = 0
+        for i in 0..d.store.log.len() { if d.store.log[i].path == "state/shopping" && d.store.log[i].who != d.peer_name(t.all[1].link.id()) && past_meant(d.store.log[i]) { last = i } }
+        t.all[0].past_revert(last, last, "undo #${d.past_number(last)}")
+        t.run(4000)
+        for i in 0u64..2 {
+            let text = lower((file_at(t.all[i].store.files, "state/shopping") ?? File { path: "", text: "", foreign: false }).text)
+            for x in want.split(" ") { assert text.split("\"$x\"").len() == 2 }
+            assert gone == "" || !text.contains(gone)
+        }
+    }
+}
