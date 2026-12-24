@@ -4,7 +4,8 @@ import fs from 'fs'
 import zlib from 'zlib'
 import path from 'path'
 const root = path.resolve(import.meta.dirname, '..')
-const bytes = fs.readFileSync(`${root}/out/heme.wasm`)
+// HEME_WASM names another build of the kernel, to hold two against each other.
+const bytes = fs.readFileSync(process.env.HEME_WASM ?? `${root}/out/heme.wasm`)
 const utf8 = new TextEncoder(), plain = new TextDecoder()
 
 const crcs = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0 })
@@ -41,7 +42,8 @@ export async function person(o = {}) {
       let r = 0
       while (n-- > 0) {
         now += 40; r = e.heme_tick(h, BigInt(now))
-        if (r & 2) { const q = out(e.heme_outbox); if (q) { p.asked.push(q); const a = utf8.encode(o.model ? o.model(q) : 'FAIL no AI here'); e.heme_reply(h, give(a), a.length) } }
+        // A model that answers nothing yet (null) is one that takes its time: `reply` hands the answer in later.
+        if (r & 2) { const q = out(e.heme_outbox); if (q) { p.asked.push(q); const said = o.model ? o.model(q) : 'FAIL no AI here'; if (said != null) p.reply(said) } }
         if (r & 64) for (let q; (q = out(e.heme_net_out));) {
           const at = q.indexOf('\n'), id = +q.slice(0, at), url = q.slice(at + 1); p.fetched.push(url)
           const a = o.web?.(url), b = utf8.encode(a ?? 'no connection'); e.heme_net_in(h, id, a == null ? 0 : 200, give(b), b.length)
@@ -51,6 +53,7 @@ export async function person(o = {}) {
       }
       return r
     },
+    reply(said) { const a = utf8.encode(said); e.heme_reply(h, give(a), a.length) },
     wait(ms) { return p.tick(Math.ceil(ms / 40)) },
     key(c, mods = 0) { e.heme_key(h, c, mods); return p.tick() },
     type(s) { for (const c of s) p.key(c === '\n' ? 13 : c.codePointAt(0)); p.tick(3); return p },
