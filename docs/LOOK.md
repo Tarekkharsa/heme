@@ -76,16 +76,55 @@ Tests of text can't see pixels. `node tools/look_shots.mjs after` draws the same
 typing, a call, Arabic, light, large letters) on a phone, an old small phone, two watches, a tablet, a laptop, a monitor
 and a television, at the cells and pixels each really has, into `out/shots/look/`; with pictures of an earlier kernel in
 `before/` it puts both side by side. `node tools/look_shots.mjs readme` makes the pictures of the README.
+`node tools/large_shots.mjs` opens the real page in Chrome on eight screens from a foldable phone to an ultrawide monitor,
+with none, one, two, three and twelve things, and lays the pictures on one sheet, `out/shots/sheet-large.png`; with an
+older page as its argument it shows both.
 `node tools/look_cost.mjs` says how long a frame takes and how often an idle minute wakes a body and makes it draw.
 
 The cell on an empty glass turns for 12 seconds after somebody was there. Then it stands still and costs nothing.
 
-## A wide screen
+## A wide screen: the room
 
-From 76 columns on, a screen is a page (`core/canvas.blood`). One thing stands large in the middle, the rest in
-columns around it, and all of them begin on the same line. The columns come from the size of the page only, so a new
-thing takes a free place and nothing that is there ever moves. What a person puts somewhere stays there; what is let
-go within two cells of a line goes to that line. "tidy up" makes the page again, and undo takes it back.
+From 76 columns on, a screen is a room (`core/room.blood`). One rule holds from an open foldable phone to a television:
+**what a person put somewhere stays there; everything else Heme places, from the size of the screen and the order of
+the things and from nothing else.**
+
+- **Sharing.** The things Heme places share the largest empty part of the screen, in strips side by side or below
+  each other. Every such cut is tried. The one that writes everything largest wins, then the one that writes the
+  first thing larger (by one size at most), then the one whose shape is nearest to the screen's. So one thing fills a
+  tablet as it fills a watch, two stand side by side on a screen that lies and below each other on one that stands,
+  three are one large and two beside it, and twelve are a grid.
+- **Larger, not only more.** A thing is laid out on the cells it asks for and drawn with cells up to four times as
+  large, in half steps (`core/inset.blood`). Letters, pictures and buttons grow together, a press is counted back to
+  the cell it meant, and somebody who doesn't see is told the same words. All things of a page are written alike;
+  only the first may be larger. A game and a photo keep sizes of their own. A screen of letters alone writes
+  everything at one size, and is only placed.
+- **Too many** make a page that scrolls, in rows of as many as stand side by side. There they are written larger
+  only while two of them still stand on the screen together.
+- **Nothing is remembered** about a thing Heme places, so the same things look right again after the screen was
+  turned, the window halved or the device changed. `glass/DEVICE` says who placed a thing (`heme NAME`,
+  `you NAME`). A thing with neither line is from before this rule: it stays where it was and is drawn as it was, so
+  nobody's screen changed with the update.
+- **A hand makes it yours.** Moving and sizing, by finger, mouse, keys or voice, and "bigger" and "smaller" put a
+  thing where it then stays, written as large as the place given to it allows. It keeps clear only of what stays;
+  what Heme placed makes room. "tidy up" gives everything back to Heme, "in the middle" only the thing in focus, as
+  the first and largest, and undo takes either back.
+- **Edges.** The margin grows with the screen and is never less than a television hides. A few rows above the prompt
+  stay free for what Heme says. A longer answer moves the page up for as long as it stands, as a keyboard does, and
+  never against a hand that turns the page. A question of Heme's lies over what Heme placed, and beside what a
+  person placed.
+- Where one reads from the right, the first thing stands on the right.
+
+It is whole numbers throughout, so the same events give the same picture. Of a thing that is written large only the
+part that changed is painted, and a still screen is not painted at all. On a page and on a watch every thing is
+written as usual, also when the window was a room a moment ago.
+
+Today's systems sort a window into classes (Android by widths of 600, 840, 1200 and 1600, Windows by 640 and 1008,
+Apple by two size classes), give a widget a few fixed sizes, and keep a twentieth free at the edge of a television.
+Heme has one rule and no classes, and its things have no fixed sizes. What it rests on: that the cell a body chooses
+is right for Heme's own rows, so only the things have to grow. The other way is to grow the cell itself with the
+screen and the distance, as those systems do with their units. That grows everything, and it changes how many cells
+a screen has, which moves every thing a person placed; see "What is not good yet".
 
 **Nobody has to know a key** (`core/easy.blood`):
 
@@ -137,16 +176,21 @@ One kernel, but not one layout made smaller:
   pressed is two or three rows high, and a notice is one sentence where the dots are. A new thing is answered with two halves.
 - **Phone:** one flowing page (`core/pages.blood`), with the prompt and the voice under the thumb. What came last is on top and
   largest. Two small things after it stand side by side. Each is as high as what it shows, whatever size its file asks for.
-- **Computer:** on an empty screen the prompt stands in the middle. Later it is a wide canvas, with the prompt at the foot.
+- **Tablet, computer, television:** on an empty screen the prompt stands in the middle, under the cell, which is as large as
+  a third of the glass. Later it is the room above, with the prompt at the foot: the same rule gives a tablet that stands a
+  column, a monitor a grid, and a television one or two things that can be read from across the room.
 - **Terminal:** the same cells, with frames.
 
-What nobody uses just now stands open on the ground, without a box. An edge shows what is in use. On a page that is
-full a new thing lies on an older one, and then it keeps its box, so that the two can be told apart.
+What nobody uses just now stands open on the ground, without a box. An edge shows what is in use. A thing that a
+person laid on another keeps its box, so that the two can be told apart.
 
-What is not good yet: a television is drawn as a small computer and not as a room with one large thing; a tablet has
-the computer's page, whose buttons are one row high, which is small for a finger; a full page of a computer leaves its
-top fifth empty and lets things lie on each other instead; all text has one width of letter, which is plain to read and
-looks like a typewriter.
+What is not good yet: the top row, the prompt and the words at the foot keep the size of a cell on every screen, which
+is small on a large monitor and from across a room. For that the body has to choose a larger cell and say so, and what
+people placed has to be carried over. A thing that is only tried is shown at its usual size and grows when it is kept.
+"In the middle" makes a thing the first, which is the middle only while it is alone. Three things are already a page
+that scrolls on a television. Buttons that are one row high are small for a finger wherever a thing is written at its
+usual size. A thing written three times as large has nine times the dots and costs about as much more to paint:
+a clock that fills a laptop's screen costs about eight times as much each second as a small one. All text has one width of letter, which is plain to read and looks like a typewriter.
 
 A wish **forms while it is typed** (`Desk.form`): what this device can make by itself is shown at once, before Enter. It has no
 rights, is not in the ledger, and can't be pressed. The dim rest of the line is what Tab would add, and the last row says what

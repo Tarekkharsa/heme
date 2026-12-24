@@ -1,0 +1,315 @@
+/// Tests of the room: how things stand and how large they are written on every screen that is wider than a
+/// phone (core/room.blood, core/inset.blood).
+namespace heme
+
+const ROOM_THING: str = "widget tally\nabout Counts\nsize 30 8\nkeep n = 0\n\nshow\n  text \"{n} so far\"\n  button \"more\" -> more\non more\n  n += 1\n"
+
+/// A tablet that stands and one that lies, a laptop, a large monitor, an ultrawide one, a television, half a
+/// window beside another program, an open foldable phone, and a strip of a window.
+priv fn room_screens() -> Vec<(u64, u64)> { [(82, 59), (118, 41), (144, 45), (256, 72), (344, 72), (96, 27), (96, 54), (76, 42), (200, 24)] }
+
+priv fn room_desk(w: u64, h: u64, pixels: bool) -> Desk {
+    let d = Desk.new(w, h, 1_750_000_000_000, "Linux test")
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d.pixels = pixels
+    d
+}
+
+priv fn room_put(mut d: Desk, name: str) {
+    d.store.write(d.time(), "you", "widgets/$name", renamed(ROOM_THING, false, name))
+    d.put_on(name)
+}
+
+priv fn room_names(n: u64) -> Vec<str> { ["t$k" for k in 0..n] }
+
+priv fn room_full(w: u64, h: u64, n: u64, pixels: bool) -> Desk {
+    let d = room_desk(w, h, pixels)
+    for name in room_names(n) { room_put(mut d, name) }
+    d
+}
+
+/// The middle of the button that is drawn inside `r` of the screen.
+priv fn room_button(d: Desk, r: Rect) -> Option<(u64, u64)> {
+    for p in parts_of(d.grid) {
+        if p.what == PART_BUTTON && p.text.contains("more") && p.r.x >= r.x && p.r.y >= r.y && p.r.x + p.r.w <= r.x + r.w && p.r.y + p.r.h <= r.y + r.h { return .Some((p.r.x + p.r.w / 2, p.r.y + p.r.h / 2)) }
+    }
+    .None
+}
+
+priv fn room_file(d: Desk) -> str { if file_at(d.store.files, d.glass_file()) is .Some(f) { f.text.clone() } else { "" } }
+
+test "room: one, two, three and twelve things stand whole and apart on every screen" {
+    for (w, h) in room_screens() {
+        for n in [1u64, 2, 3, 12] {
+            for pixels in [true, false] {
+                let d = room_full(w, h, n, pixels)
+                let a = d.glass_area()
+                let places = d.glass_places()
+                assert places.len() == n
+                let long = d.glass_long()
+                for i in 0..n {
+                    let r = places[i].r
+                    // Inside the screen and no higher than it: also a page that scrolls shows each thing whole.
+                    assert r.x + r.w <= a.w && r.h <= a.h
+                    assert long || r.y + r.h <= a.h
+                    for j in 0..i { assert !too_near(r, places[j].r, 0, 0) }
+                    // Written at a size that its place holds, and all but the first alike.
+                    let u = d.zoom_of(places[i].name, r)
+                    let (zw, zh) = zoomed_size(30, 8, u)
+                    assert u >= ZOOM_PLAIN && zw <= r.w && zh <= r.h
+                    assert pixels || (u == ZOOM_PLAIN && r.w == 30 && r.h == 8)
+                    if i > 1 { assert u == d.zoom_of(places[1].name, places[1].r) }
+                    if i == 1 { assert u <= d.zoom_of(places[0].name, places[0].r) }
+                }
+                // One thing alone is as large as the screen can write it: an almost empty screen is not empty.
+                if n == 1 && pixels {
+                    let room = free_room([], a.w, a.h)
+                    let u = d.zoom_of(places[0].name, places[0].r)
+                    let (zw, zh) = zoomed_size(30, 8, u + 1)
+                    assert u > ZOOM_PLAIN && (u == ZOOM_MOST || zw > room.w || zh > room.h)
+                }
+                // Twelve are too many only where the screen is small: on a large one nothing scrolls.
+                if n <= 2 || w >= 256 { assert !long }
+            }
+        }
+    }
+}
+
+test "room: a press lands on what is drawn there, at every size of writing" {
+    for (w, h) in room_screens() {
+        for n in [1u64, 2, 3, 12] {
+            let d = room_full(w, h, n, true)
+            for name in room_names(n) {
+                d.reveal(name)
+                d.draw()
+                let a = d.glass_area()
+                let .Some(r) = d.place_of(name) else { assert false; return }
+                let .Some((x, y)) = room_button(d, Rect { x: r.x, y: less(r.y + a.y, d.glass.scroll), w: r.w, h: r.h }) else { assert false; return }
+                let before: Vec<str> = [l.kept.clone() for l in d.glass.live]
+                d.point(0, x, y)
+                d.point(2, x, y)
+                for i in 0..d.glass.live.len() { assert (d.glass.live[i].kept != before[i]) == (d.glass.live[i].name == name) }
+            }
+        }
+    }
+}
+
+test "room: what a person put somewhere stays there, whatever comes, goes or turns" {
+    let d = room_full(144, 45, 3, true)
+    let mine = Rect { x: 90, y: 20, w: 40, h: 10 }
+    d.set_spot("t1", mine)
+    d.put_layout("you", "moved t1")
+    assert d.place_of("t1") == Option<Rect>.Some(mine)
+    // More come. They share the room that is left, and none of them lies on it.
+    for k in 3u64..12 {
+        room_put(mut d, "t$k")
+        assert d.place_of("t1") == Option<Rect>.Some(mine)
+        for s in d.glass_places() { assert s.name == "t1" || !too_near(s.r, mine, 0, 0) }
+    }
+    d.take_off("t5")
+    assert d.place_of("t1") == Option<Rect>.Some(mine)
+    // The window is made small and large again.
+    d.resize(82, 59)
+    assert d.place_of("t1") is .Some(_)
+    d.resize(144, 45)
+    assert d.place_of("t1") == Option<Rect>.Some(mine)
+    // Heme writes it as large as the place the person gave it allows, and no larger.
+    d.set_spot("t1", Rect { x: 80, y: 20, w: 62, h: 17 })
+    assert d.zoom_of("t1", Rect { x: 80, y: 20, w: 62, h: 17 }) == 4
+    // A thing that was moved with the mouse is one a person placed.
+    let e = room_full(144, 45, 2, true)
+    e.draw()
+    let a = e.glass_area()
+    let .Some(r) = e.place_of("t0") else { assert false; return }
+    e.point(0, r.x + 3, r.y + a.y)
+    e.point(1, r.x + 9, r.y + a.y + 3)
+    e.point(1, r.x + 15, r.y + a.y + 6)
+    e.point(2, r.x + 15, r.y + a.y + 6)
+    let .Some(to) = e.place_of("t0") else { assert false; return }
+    let by_hand = false
+    for s in e.glass.spots { if s.name == "t0" { by_hand = s.how == BY_HAND } }
+    assert by_hand && to != r
+    room_put(mut e, "t7")
+    room_put(mut e, "t8")
+    assert e.place_of("t0") == Option<Rect>.Some(to)
+}
+
+test "room: a screen from before this rule stands as it stood and is written as it was" {
+    let d = room_desk(144, 45, true)
+    for name in room_names(3) { d.store.write(d.time(), "you", "widgets/$name", renamed(ROOM_THING, false, name)) }
+    d.store.write(d.time(), "you", d.glass_file(), "page 144 41\nt0 4 2 30 8\nt1 40 2 30 8\nt2 4 12 60 16\n")
+    d.sync()
+    let old = [Rect { x: 4, y: 2, w: 30, h: 8 }, Rect { x: 40, y: 2, w: 30, h: 8 }, Rect { x: 4, y: 12, w: 60, h: 16 }]
+    for round in 0u64..2 {
+        for k in 0u64..3 {
+            assert d.place_of("t$k") == Option<Rect>.Some(old[k])
+            // Also the one that has twice the room it wants: it was drawn at its usual size, and still is.
+            assert d.zoom_of("t$k", old[k]) == ZOOM_PLAIN
+        }
+        // Something new comes, and takes none of their room.
+        if round == 0 { room_put(mut d, "t3") }
+    }
+    let .Some(r) = d.place_of("t3") else { assert false; return }
+    for o in old { assert !too_near(r, o, 0, 0) }
+    // The file says who placed what only for what is new. A Heme from before skips those lines, and finds
+    // every thing where it stands now.
+    let text = room_file(d)
+    assert text.contains("heme t3\n") && !text.contains("heme t0") && !text.contains("you t")
+    let known: u64 = 0
+    for l in text.lines() { if l.split(" ").len() == 5 { known += 1 } }
+    assert known == 4
+    let back = read_spots(text)
+    assert back.len() == 4 && back[0].how == AS_BEFORE && back[3].how == BY_HEME && back[3].r == r
+    assert read_spots(write_spots([Spot { name: "a", r: old[0], how: BY_HAND }]))[0].how == BY_HAND
+    // Text from outside is never trusted: a line that names nothing changes nothing.
+    assert read_spots("heme nobody\nyou\nheme\nt0 4 2 30 8\nyou t0 t1\n").len() == 1
+}
+
+test "room: the same things on the same screen stand the same, whatever the screen was before" {
+    let a = room_full(144, 45, 3, true)
+    let b = room_full(82, 59, 3, true)
+    b.resize(344, 72)
+    b.draw()
+    b.resize(144, 45)
+    a.draw()
+    b.draw()
+    let pa = a.glass_places()
+    let pb = b.glass_places()
+    assert pa.len() == 3 && pb.len() == 3
+    for i in 0u64..3 { assert pa[i].name == pb[i].name && pa[i].r == pb[i].r }
+    assert screen_words(a.grid) == screen_words(b.grid) && a.grid.insets.len() == b.grid.insets.len() && a.grid.insets.len() == 3
+    // Tidying up hands everything back to Heme, and "undo" gives the person their places again.
+    let mine = Rect { x: 90, y: 20, w: 40, h: 10 }
+    a.set_spot("t1", mine)
+    a.put_layout("you", "moved t1")
+    a.glass.focus = ""
+    a.hand("tidy")
+    let tidy = a.glass_places()
+    for i in 0u64..3 { assert tidy[i].r == pb[i].r }
+    a.hand("undo")
+    a.sync()
+    assert a.place_of("t1") == Option<Rect>.Some(mine)
+}
+
+test "room: a room is shared in strips, the first thing largest, from the right where one reads so" {
+    let lies = Rect { x: 4, y: 2, w: 136, h: 36 }
+    let stands = Rect { x: 2, y: 2, w: 76, h: 50 }
+    let one = (30u64, 8u64)
+    // Two stand side by side on a screen that lies and below each other on one that stands, alike.
+    let two = room_share([one, one], lies, ZOOM_MOST)
+    assert two[0].y == two[1].y && two[0].x < two[1].x && two[0].w == two[1].w && two[0].w > 30
+    let two = room_share([one, one], stands, ZOOM_MOST)
+    assert two[0].x == two[1].x && two[0].y < two[1].y && two[0].w == two[1].w && two[0].w > 30
+    // Of three the first is the largest, by no more than one size.
+    let three = room_share([one, one, one], Rect { x: 4, y: 2, w: 150, h: 36 }, ZOOM_MOST)
+    assert three[0].w > three[1].w && three[1].w == three[2].w && three[0].w <= 2 * three[1].w
+    // Everything stays in its room while it fits, at any number.
+    for n in 1u64..13 {
+        let all = room_share(Vec.filled(n, one), Rect { x: 10, y: 3, w: 236, h: 60 }, ZOOM_MOST)
+        assert all.len() == n
+        for i in 0..n {
+            assert all[i].x >= 10 && all[i].y >= 3 && all[i].x + all[i].w <= 246 && all[i].y + all[i].h <= 63
+            for j in 0..i { assert !too_near(all[i], all[j], 0, 0) }
+        }
+    }
+    // A screen of letters alone writes everything at its usual size.
+    for r in room_share([one, one, one], lies, ZOOM_PLAIN) { assert r.w == 30 && r.h == 8 }
+    // Too many make a page that goes on below the room: rows, nothing beside the room, nothing on another.
+    let many = room_share(Vec.filled(40u64, one), lies, ZOOM_MOST)
+    assert many.len() == 40 && many[39].y + many[39].h > lies.y + lies.h && many[0].y == lies.y
+    for i in 0u64..40 {
+        assert many[i].x >= lies.x && many[i].x + many[i].w <= lies.x + lies.w
+        for j in 0..i { assert !too_near(many[i], many[j], 0, 0) }
+    }
+    // A thing wider than the room is as wide as the room, and nothing has no room at all.
+    assert room_share([(400u64, 8u64)], lies, ZOOM_MOST)[0].w == lies.w
+    assert room_share([one], Rect { x: 0, y: 0, w: 0, h: 0 }, ZOOM_MOST).len() == 0 && room_share([], lies, ZOOM_MOST).len() == 0
+    // Arabic is read from the right: there the first thing stands on the right, as far from its edge.
+    let spots = [Spot { name: "a", r: Rect { x: 0, y: 0, w: 0, h: 0 }, how: BY_HEME }, Spot { name: "b", r: Rect { x: 0, y: 0, w: 0, h: 0 }, how: BY_HEME }]
+    let ltr = room_places(spots.to_vec(), [one, one], 144, 41, false, ZOOM_MOST)
+    let rtl = room_places(spots.to_vec(), [one, one], 144, 41, true, ZOOM_MOST)
+    assert ltr[0].r.x < ltr[1].r.x && rtl[0].r.x > rtl[1].r.x && rtl[0].r.w == ltr[0].r.w && !too_near(rtl[0].r, rtl[1].r, 0, 0)
+    assert less(144, rtl[0].r.x + rtl[0].r.w) == ltr[0].r.x
+}
+
+test "room: a thing written larger says the same words, and every cell of it is found again" {
+    for u in ZOOM_PLAIN..ZOOM_MOST + 1 {
+        for n in 0u64..200 {
+            assert zoom_down(zoom_up(n, u), u) == n
+            assert unzoomed(zoom_up(n, u), zoom_up(n, u), u) == (n, n)
+        }
+    }
+    let d = room_full(144, 45, 1, true)
+    d.draw()
+    let large = screen_words(d.grid)
+    let e = room_full(144, 45, 1, false)
+    e.draw()
+    let plain = screen_words(e.grid)
+    assert d.grid.insets.len() == 1 && e.grid.insets.len() == 0
+    for words in ["0 so far", "more", "t0"] { assert large.contains(words) && plain.contains(words) }
+    // Somebody who doesn't see is told the same things of both.
+    let said: Vec<str> = []
+    for p in parts_of(d.grid) { if p.what == PART_BUTTON && p.text.contains("more") { said.push(p.text.clone()) } }
+    assert said.len() == 1
+}
+
+test "room: a long answer does not hide the thing it is about" {
+    let d = room_full(76, 42, 2, true)
+    d.focus_on("t1")
+    d.draw()
+    assert d.glass.scroll == 0
+    let lines: Vec<Line> = []
+    for k in 0u64..9 { lines.push(Line { text: "what Heme says, line $k", tone: 0 }) }
+    d.glass.answer = move lines
+    d.draw()
+    d.draw()
+    let a = d.glass_area()
+    let .Some(r) = d.place_of("t1") else { assert false; return }
+    assert d.rows_under_words() > room_foot(a.h)
+    assert less(r.y + r.h, d.glass.scroll) <= less(a.h, d.rows_under_words()) && r.y >= d.glass.scroll
+    // When the words go, the page comes back.
+    d.glass.answer = []
+    d.draw()
+    d.draw()
+    assert d.glass.scroll == 0
+}
+
+test "room: of a thing written large only the part that changed is painted again" {
+    let t = look(0)
+    let inner = Grid.new(40, 12)
+    let _ = inner.text(4, 3, "seven", t.fg, t.panel, 20)
+    let a = zoom_picture(inner.clone(), 80, 24, 4, t, "en").insets[0].clone()
+    // Nothing changed: nothing to paint.
+    let same = Rect { x: 9, y: 9, w: 9, h: 9 }
+    if inset_part(a, zoom_picture(inner.clone(), 80, 24, 4, t, "en").insets[0], 144, 45) is .Some(r) { same = r }
+    assert same.w == 0 && same.h == 0
+    // One letter changed: its cell and one around it, twice as large, and not the whole thing.
+    let _ = inner.text(30, 9, "x", t.fg, t.panel, 1)
+    let b = zoom_picture(inner.clone(), 80, 24, 4, t, "en").insets[0].clone()
+    let part = Rect { x: 0, y: 0, w: 0, h: 0 }
+    if inset_part(a, b, 144, 45) is .Some(r) { part = r }
+    assert part == Rect { x: 58, y: 16, w: 6, h: 6 }
+    // Somewhere else, or cut differently, all of it is painted.
+    let moved = b.clone()
+    moved.x = 5
+    assert inset_part(a, moved, 144, 45) is .None
+    assert inset_part(a, zoom_picture(inner.clone(), 60, 18, 3, t, "en").insets[0], 144, 45) is .None
+}
+
+test "room: a thing written large is written as usual again on a page and on a watch" {
+    let d = room_desk(144, 45, true)
+    room_put(mut d, "t0")
+    d.draw()
+    let .Some(i) = d.live_at("t0") else { assert false; return }
+    assert d.glass.live[i].zoom > ZOOM_PLAIN && d.glass.live[i].pic.insets.len() == 1
+    for (w, h) in [(40u64, 30u64), (20, 10), (60, 40)] {
+        d.resize(w, h)
+        d.draw()
+        assert d.glass.live[i].zoom == ZOOM_PLAIN && d.glass.live[i].pic.insets.len() == 0
+        assert d.grid.insets.len() == 0
+    }
+    d.resize(144, 45)
+    d.draw()
+    assert d.glass.live[i].zoom > ZOOM_PLAIN && d.grid.insets.len() == 1
+}

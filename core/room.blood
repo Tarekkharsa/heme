@@ -1,0 +1,440 @@
+/// The room: how things stand on a screen that is wider than a phone. One rule for every size.
+///
+/// What a person put somewhere stays there. Everything else is placed by Heme, from the size of the screen and
+/// the order of the things and from nothing else: they share the room that is left, in strips, each in a
+/// place of its own, and each is written as large as its place allows. One thing fills a tablet as it fills a
+/// watch; two stand side by side on a screen that lies and below each other on one that stands; twelve stand
+/// in a grid; and when they are too many for the screen, the page is as long as it has to be. Because nothing
+/// is remembered, the same things look right again after the screen was turned or the window halved.
+/// See docs/LOOK.md, "The room".
+namespace heme
+
+/// How a thing came to its place: as files from before this rule say it (it stays, and is drawn as it always
+/// was), put there by a person since (it stays, and is written as large as its place allows), or placed by Heme.
+pub const AS_BEFORE: u64 = 0
+pub const BY_HAND: u64 = 1
+pub const BY_HEME: u64 = 2
+
+/// Columns and rows between two things.
+const ROOM_GAP_W: u64 = 2
+const ROOM_GAP_H: u64 = 1
+/// No strips are tried past this many: nothing that many across can be read.
+const STRIPS_MOST: u64 = 12
+
+/// The size of a thing that wants `w` by `h` when it is written `u` halves as large.
+pub fn zoomed_size(w: u64, h: u64, u: u64) -> (u64, u64) { (zoom_up(w, u), zoom_up(h, u)) }
+
+/// How large a thing that wants `w` by `h` can be written in a place: in halves, 2 is its usual size, and 0 says
+/// that it has no room there at all.
+pub fn zoom_for(w: u64, h: u64, place_w: u64, place_h: u64) -> u64 {
+    let u = ZOOM_MOST
+    while u >= ZOOM_PLAIN {
+        let (a, b) = zoomed_size(w, h, u)
+        if a <= place_w && b <= place_h { return u }
+        u -= 1
+    }
+    0
+}
+
+/// The margin Heme keeps to the edge of a screen: more on a large one, and never less than a television hides.
+fn room_edge(aw: u64, ah: u64) -> (u64, u64) { (larger(aw / 24, 2) / 2 * 2, larger(ah / 20, 1)) }
+
+/// The rows above the prompt where Heme answers. Things keep out of them, so that a usual answer covers nothing.
+fn room_foot(ah: u64) -> u64 { 2 + ah / 16 }
+
+/// The first thing is written at most this much larger than the rest, in halves: one whole size.
+const FIRST_MORE: u64 = 2
+
+/// One way to cut the room into strips, side by side or below each other: how many things each strip holds, how
+/// large that lets them be written (all of them, and the first), and how near their shape together is to the
+/// shape of the room.
+struct Cut { across: bool, counts: Vec<u64>, u: u64, first: u64, fill: (u64, u64) }
+
+/// Whether a cut is better than another: it writes everything larger, or then the first thing, or then the
+/// things together have more of the shape of the room. Of two that are as good, the one tried first stays.
+fn Cut.beats(c: Cut, o: Cut) -> bool {
+    if c.u != o.u { return c.u > o.u }
+    if c.first != o.first { return c.first > o.first }
+    c.fill.0 * o.fill.1 > o.fill.0 * c.fill.1
+}
+
+/// How many things each of `n` strips holds. The first strips hold fewer, so what came first has more room.
+fn strip_counts(things: u64, n: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..n { out.push(things / n + (if k + things % n >= n { 1 } else { 0 })) }
+    out
+}
+
+/// The rows of a page that scrolls: in each as many things as stand side by side at their usual size.
+fn page_counts(wants: Vec<(u64, u64)>, wide: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n: u64 = 0
+    let used: u64 = 0
+    for w in wants {
+        if n > 0 && used + ROOM_GAP_W + w.0 > wide {
+            out.push(n)
+            n = 0
+            used = 0
+        }
+        used += w.0 + (if n > 0 { ROOM_GAP_W } else { 0 })
+        n += 1
+    }
+    if n > 0 { out.push(n) }
+    out
+}
+
+/// The size of thing `i` when all are written at `u` and the first at `first`.
+fn cut_size(wants: Vec<(u64, u64)>, i: u64, u: u64, first: u64) -> (u64, u64) { zoomed_size(wants[i].0, wants[i].1, if i == 0 { first } else { u }) }
+
+/// How thick each strip of a cut is, and how long: across its things and along them.
+fn cut_strips(wants: Vec<(u64, u64)>, across: bool, counts: Vec<u64>, u: u64, first: u64) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0
+    for c in counts {
+        let thick: u64 = 0
+        let long: u64 = 0
+        for k in 0..c {
+            let (w, h) = cut_size(wants, i, u, first)
+            if across {
+                thick = larger(thick, w)
+                long += h + (if k > 0 { ROOM_GAP_H } else { 0 })
+            } else {
+                thick = larger(thick, h)
+                long += w + (if k > 0 { ROOM_GAP_W } else { 0 })
+            }
+            i += 1
+        }
+        out.push((thick, long))
+    }
+    out
+}
+
+/// The width and the height a cut needs.
+fn cut_needs(wants: Vec<(u64, u64)>, across: bool, counts: Vec<u64>, u: u64, first: u64) -> (u64, u64) {
+    let thick: u64 = 0
+    let long: u64 = 0
+    for s in cut_strips(wants, across, counts, u, first) {
+        thick += s.0 + (if thick > 0 { if across { ROOM_GAP_W } else { ROOM_GAP_H } } else { 0 })
+        long = larger(long, s.1)
+    }
+    if across { (thick, long) } else { (long, thick) }
+}
+
+/// Whether a cut fits its room. A room that is `open` has no end below, its page scrolls: there only the width
+/// counts.
+fn cut_fits(wants: Vec<(u64, u64)>, across: bool, counts: Vec<u64>, room: Rect, u: u64, first: u64, open: bool) -> bool {
+    let (w, h) = cut_needs(wants, across, counts, u, first)
+    if !open { return w <= room.w && h <= room.h }
+    // Written larger only while two of them still stand on the screen together: a page is not read one thing at a time.
+    if u > ZOOM_PLAIN { for i in 0..wants.len() { if 2 * cut_size(wants, i, u, first).1 + ROOM_GAP_H > room.h { return false } } }
+    w <= room.w
+}
+
+/// A cut with the largest writing that fits it; `u` is 0 when the things don't fit at their usual size.
+fn cut_try(wants: Vec<(u64, u64)>, across: bool, move counts: Vec<u64>, room: Rect, most: u64, open: bool) -> Cut {
+    let u = most
+    while u >= ZOOM_PLAIN && !cut_fits(wants, across, counts, room, u, u, open) { u -= 1 }
+    if u < ZOOM_PLAIN { return Cut { across, counts, u: 0, first: 0, fill: (0, 1) } }
+    // What came first may be larger than the rest where that takes nothing from them.
+    let first = if open { u } else { smaller(most, u + FIRST_MORE) }
+    while first > u && !cut_fits(wants, across, counts, room, u, first, open) { first -= 1 }
+    let (w, h) = cut_needs(wants, across, counts, u, first)
+    let (a, b) = (w * room.h, h * room.w)
+    Cut { across, counts, u, first, fill: (smaller(a, b), larger(larger(a, b), 1)) }
+}
+
+fn even(n: u64) -> u64 { n / 2 * 2 }
+
+/// Where the things of a cut stand. Each strip has the room it needs and a share of what is left over, never
+/// more than a quarter of itself: on a very large screen things stay together as one page, in its middle.
+fn cut_places(wants: Vec<(u64, u64)>, cut: Cut, room: Rect) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    let strips = cut_strips(wants, cut.across, cut.counts, cut.u, cut.first)
+    let n = strips.len()
+    let (room_t, room_l) = if cut.across { (room.w, room.h) } else { (room.h, room.w) }
+    let (gap_t, gap_l) = if cut.across { (ROOM_GAP_W, ROOM_GAP_H) } else { (ROOM_GAP_H, ROOM_GAP_W) }
+    let need: u64 = less(n, 1) * gap_t
+    for s in strips { need += s.0 }
+    let spare = less(room_t, need)
+    let airs: Vec<u64> = [smaller(spare / larger(n, 1), s.0 / 4) for s in strips]
+    let all = need
+    for a in airs { all += a }
+    let at_t = less(room_t, all) / 2
+    let i: u64 = 0
+    for k in 0..n {
+        let c = cut.counts[k]
+        let spare_l = less(room_l, strips[k].1)
+        let all_l = strips[k].1
+        for j in 0..c {
+            let (w, h) = cut_size(wants, i + j, cut.u, cut.first)
+            all_l += smaller(spare_l / c, (if cut.across { h } else { w }) / 4)
+        }
+        let at_l = less(room_l, all_l) / 2
+        for j in 0..c {
+            let (w, h) = cut_size(wants, i, cut.u, cut.first)
+            let (thick, long) = if cut.across { (w, h) } else { (h, w) }
+            let air = smaller(spare_l / c, long / 4)
+            let t = at_t + less(strips[k].0 + airs[k], thick) / 2
+            let l = at_l + air / 2
+            out.push(if cut.across { Rect { x: room.x + even(t), y: room.y + l, w, h } } else { Rect { x: room.x + even(l), y: room.y + t, w, h } })
+            at_l += long + air + gap_l
+            i += 1
+        }
+        at_t += strips[k].0 + airs[k] + gap_t
+    }
+    out
+}
+
+/// Nothing is wider than its room or higher: what still wants to be scrolls inside itself.
+fn room_wants(wants: Vec<(u64, u64)>, room: Rect) -> Vec<(u64, u64)> { [(smaller(w.0, room.w), smaller(w.1, room.h)) for w in wants] }
+
+/// Shares a room among things that want these sizes, and answers where each stands. All are written the same
+/// size, so that a page reads as one, and as large as the best cut of the room allows; only the first may be
+/// larger. `most` is the largest a thing can be written here, in halves: a screen of letters alone writes
+/// everything at one size. When the things are too many for the room, they make a page that scrolls.
+pub fn room_share(wants: Vec<(u64, u64)>, room: Rect, most: u64) -> Vec<Rect> {
+    let n = wants.len()
+    if n == 0 || room.w == 0 || room.h == 0 { return [] }
+    let fitted = room_wants(wants, room)
+    let best = Cut { across: false, counts: [], u: 0, first: 0, fill: (0, 1) }
+    for across in [false, true] {
+        for strips in 1..smaller(n, STRIPS_MOST) + 1 {
+            let c = cut_try(fitted, across, strip_counts(n, strips), room, most, false)
+            if c.u > 0 && (best.u == 0 || c.beats(best)) { best = move c }
+        }
+    }
+    if best.u == 0 { return room_page(wants, room, most) }
+    cut_places(fitted, best, room)
+}
+
+/// A page that scrolls, from the top of a room: rows of as many things as stand side by side at their usual
+/// size, written as large as the width then allows.
+pub fn room_page(wants: Vec<(u64, u64)>, room: Rect, most: u64) -> Vec<Rect> {
+    let n = wants.len()
+    if n == 0 || room.w == 0 || room.h == 0 { return [] }
+    let fitted = room_wants(wants, room)
+    let cut = cut_try(fitted, false, page_counts(fitted, room.w), room, most, true)
+    if cut.u == 0 {
+        cut.u = ZOOM_PLAIN
+        cut.first = ZOOM_PLAIN
+    }
+    cut_places(fitted, cut, room)
+}
+
+/// The largest part of a screen that nothing stands on, with air to what does. With nothing placed by hand that
+/// is the whole screen inside its margins.
+pub fn free_room(taken: Vec<Rect>, aw: u64, ah: u64) -> Rect {
+    let (ex, ey) = room_edge(aw, ah)
+    let foot = room_foot(ah)
+    let whole = Rect { x: ex, y: ey, w: less(aw, 2 * ex), h: less(ah, ey + foot) }
+    if taken.len() == 0 { return whole }
+    let ys: Vec<u64> = [0, ah]
+    for o in taken { for y in [o.y, o.y + o.h] { if y < ah && !ys.contains(y) { ys.push(y) } } }
+    ys.sort()
+    let best = Rect { x: 0, y: 0, w: 0, h: 0 }
+    for i in 0..ys.len() {
+        for j in i + 1..ys.len() {
+            // What reaches into this band, from the left.
+            let walls: Vec<u64> = []
+            for o in taken { if o.y < ys[j] && o.y + o.h > ys[i] { walls.push(o.x * 65536 + o.x + o.w) } }
+            walls.sort()
+            walls.push(aw * 65536 + aw)
+            let x: u64 = 0
+            for wall in walls {
+                let (a, b) = (wall / 65536, wall % 65536)
+                if a > x {
+                    let r = Rect { x, y: ys[i], w: a - x, h: ys[j] - ys[i] }
+                    // A row is as high as two columns are wide.
+                    if r.w * r.h > best.w * best.h { best = r }
+                }
+                x = larger(x, b)
+            }
+        }
+    }
+    // Air to what stands around it, and the margin where it touches the edge of the screen.
+    let x0 = if best.x == 0 { ex } else { best.x + ROOM_GAP_W }
+    let y0 = if best.y == 0 { ey } else { best.y + ROOM_GAP_H }
+    let x1 = if best.x + best.w >= aw { less(aw, ex) } else { less(best.x + best.w, ROOM_GAP_W) }
+    let y1 = if best.y + best.h >= ah { less(ah, foot) } else { less(best.y + best.h, ROOM_GAP_H) }
+    Rect { x: (x0 + 1) / 2 * 2, y: y0, w: less(x1, (x0 + 1) / 2 * 2), h: less(y1, y0) }
+}
+
+/// Where everything stands on a screen of `aw` by `ah`. `sizes` are what the things placed by Heme want. What
+/// was placed by hand is where it was put, moved only when it doesn't fit this screen; the rest shares the room
+/// that leaves. In a language that is read from the right, the first thing stands on the right.
+pub fn room_places(spots: Vec<Spot>, sizes: Vec<(u64, u64)>, aw: u64, ah: u64, rtl: bool, most: u64) -> Vec<Spot> {
+    let held: Vec<Spot> = []
+    let wants: Vec<(u64, u64)> = []
+    for i in 0..spots.len() {
+        if spots[i].how == BY_HEME { wants.push(if i < sizes.len() { (smaller(larger(sizes[i].0, LEAST_W), aw), larger(sizes[i].1, LEAST_H)) } else { (spots[i].r.w, spots[i].r.h) }) }
+        else { held.push(spots[i].clone()) }
+    }
+    let fixed = fit(held, aw, ah)
+    if wants.len() == 0 { return fixed }
+    let taken: Vec<Rect> = [s.r for s in fixed]
+    let room = free_room(taken, aw, ah)
+    // A room in which one of them cannot stand at its usual size is no room for them: they go below everything.
+    let tight = false
+    for w in wants { if w.0 > room.w || smaller(w.1, less(ah, 2)) > room.h { tight = true } }
+    let shared = if tight { [] } else { room_share(wants, room, most) }
+    // And so they do when their page ran out of its room onto what stands below it.
+    for r in shared { if !clear_of(r, taken, 0, 0) { tight = true } }
+    if tight {
+        let (ex, ey) = room_edge(aw, ah)
+        let low: u64 = 0
+        for o in taken { low = larger(low, o.y + o.h) }
+        room = Rect { x: ex, y: low + ROOM_GAP_H, w: less(aw, 2 * ex), h: larger(less(ah, ey + room_foot(ah)), LEAST_H) }
+        shared = room_page(wants, room, most)
+    }
+    let out: Vec<Spot> = []
+    let k: u64 = 0
+    let f: u64 = 0
+    for s in spots {
+        if s.how == BY_HEME {
+            let r = shared[k]
+            if rtl { r.x = room.x + less(room.x + room.w, r.x + r.w) }
+            out.push(Spot { name: s.name.clone(), r, how: BY_HEME })
+            k += 1
+        } else {
+            out.push(fixed[f].clone())
+            f += 1
+        }
+    }
+    out
+}
+
+// On the desk
+
+/// Whether Heme's own words are read from the right here.
+fn Desk.reads_right(d: Desk) -> bool { d.settle_tongue() == "ar" }
+
+/// The largest a thing is written on this screen, in halves. Only a screen of pixels can write larger than its cells.
+fn Desk.writes_most(d: Desk) -> u64 { if d.pixels { ZOOM_MOST } else { ZOOM_PLAIN } }
+
+/// What a thing placed by Heme asks for: its own size, and nothing of where it last stood.
+fn Desk.room_sizes(d: Desk, here: Vec<Spot>) -> Vec<(u64, u64)> { [if s.how == BY_HEME { d.size_of(s.name) } else { (s.r.w, s.r.h) } for s in here] }
+
+/// Everything on a wide glass, where it stands now. A new thing that is still being tried has its place already,
+/// so that the others make room for it once and not again when it is kept.
+pub fn Desk.room(d: Desk, move here: Vec<Spot>) -> Vec<Spot> {
+    let a = d.glass_area()
+    let sizes = d.room_sizes(here)
+    let trying = if d.glass.draft is .Some(m) { m.base == "" && !m.hand && !m.live.w.plugin && !d.on_glass(m.live.name) } else { false }
+    if trying { if d.glass.draft is .Some(m) {
+        here.push(Spot { name: "", r: Rect { x: 0, y: 0, w: 0, h: 0 }, how: BY_HEME })
+        sizes.push(wanted(m.live.w))
+    } }
+    let out = room_places(here, sizes, a.w, a.h, d.reads_right(), d.writes_most())
+    if trying { let _ = out.pop() ?? Spot { name: "", r: Rect { x: 0, y: 0, w: 0, h: 0 } } }
+    out
+}
+
+/// Where something new would stand on a wide glass, and how large: the place Heme gives it beside what is there.
+pub fn Desk.room_for(d: Desk, name: str, w: u64, h: u64) -> Rect {
+    let a = d.glass_area()
+    let here: Vec<Spot> = []
+    for s in d.glass.spots { if s.name != name && d.has_widget(s.name) { here.push(s.clone()) } }
+    for s in d.guest_spots() { if s.name != name { here.push(s.clone()) } }
+    let sizes = d.room_sizes(here)
+    here.push(Spot { name: name.clone(), r: Rect { x: 0, y: 0, w, h }, how: BY_HEME })
+    sizes.push((w, h))
+    let all = room_places(here, sizes, a.w, a.h, d.reads_right(), d.writes_most())
+    all[all.len() - 1].r
+}
+
+/// Every place that is taken on the glass just now, also those Heme may still change.
+pub fn Desk.places_now(d: Desk) -> Vec<Rect> { [s.r for s in d.glass_places()] }
+
+/// Whether the page of a wide glass is longer than the screen: then it scrolls like the page of a phone.
+pub fn Desk.glass_long(d: Desk) -> bool {
+    if d.narrow() { return false }
+    let h = d.glass_area().h
+    for s in d.glass_places() { if s.r.y + s.r.h > h { return true } }
+    false
+}
+
+/// The rows at the foot of the glass that Heme's words stand on just now, above the prompt.
+pub fn Desk.rows_under_words(d: Desk) -> u64 {
+    let a = d.glass_area()
+    less(a.y + a.h, d.guests.words_at)
+}
+
+/// A long answer stands over the foot of the glass. When that covers the thing it is about, the page moves up
+/// for as long as the words stand there, as a page does above a keyboard, and comes back when they go. This
+/// looks only when the words or the thing changed, so it never works against somebody who turns the page.
+fn Desk.heed_words(mut d: Desk) {
+    // The words, what they are about and the screen: a thing is tried under one answer and kept under the next.
+    let at = d.guests.words_at ^ w_hash("${d.glass.focus} ${d.grid.w} ${d.grid.h} ${d.pixels}") << 16
+    if at == d.words_seen { return }
+    d.words_seen = at
+    if d.narrow() || d.space != 0 || d.glass.spots.len() == 0 { return }
+    let h = d.glass_area().h
+    let seen = less(h, d.rows_under_words())
+    if d.place_of(d.glass.focus) is .Some(r) {
+        // Only what the words hide: a thing further down the page is not fetched. Its foot comes above the
+        // words, but never its head off the screen for that.
+        let to = smaller(less(r.y + r.h, seen), r.y)
+        if seen < h && r.y + r.h <= d.glass.scroll + h && to > d.glass.scroll { d.glass.scroll = to }
+    }
+    // The picture just made was laid out for the words before these.
+    d.stale = true
+}
+
+/// Whether this key turns the page: the arrows on a phone, and the keys and the wheel that turn pages wherever
+/// the page is longer than the screen.
+fn Desk.page_turns(d: Desk, code: u32) -> bool {
+    if d.narrow() { return code is UP | DOWN | PGUP | PGDN }
+    code is PGUP | PGDN && d.glass_long()
+}
+
+/// The person put the draft somewhere themselves.
+fn Desk.draft_by_hand(mut d: Desk) {
+    let taken = std.mem.replace(mut d.glass.draft, .None)
+    let .Some(m) = move taken else { return }
+    m.hand = true
+    d.glass.draft = .Some(move m)
+}
+
+/// Hands a thing that is on the glass to Heme to place: it then shares the room with the others.
+pub fn Desk.let_loose(mut d: Desk, name: str) {
+    for s in mut d.glass.spots { if s.name == name { s.how = BY_HEME } }
+    d.stale = true
+}
+
+/// What the file keeps for a thing Heme places is where it stands just now. Nothing here reads it again: it is
+/// for a device that still runs an older Heme, which then shows the thing where it was.
+fn Desk.note_room(mut d: Desk) {
+    if d.narrow() { return }
+    let now = d.glass_places()
+    for s in mut d.glass.spots { if s.how == BY_HEME { for p in now { if p.name == s.name { s.r = p.r } } } }
+}
+
+/// How large the thing at `r` is written, in halves. Only a screen with pixels can write larger, and only a
+/// thing of words and pictures: a game and a photo have sizes of their own.
+pub fn Desk.zoom_of(d: Desk, name: str, r: Rect) -> u64 {
+    if !d.pixels || d.narrow() { return ZOOM_PLAIN }
+    let how = AS_BEFORE
+    for s in d.glass.spots { if s.name == name { how = s.how } }
+    let .Some(i) = d.live_at(name) else { return ZOOM_PLAIN }
+    if how == AS_BEFORE || !zooms(d.glass.live[i].w) { return ZOOM_PLAIN }
+    let (w, h) = wanted(d.glass.live[i].w)
+    larger(zoom_for(w, h, r.w, r.h), ZOOM_PLAIN)
+}
+
+fn zooms(w: Widget) -> bool {
+    if w.runs != "" || w.plugin { return false }
+    for l in w.source.lines() { if l.trim().starts_with("photo ") { return false } }
+    true
+}
+
+/// Sets how large a thing is written. Its picture is made again when that changed.
+fn LiveWidget.write_at(mut l: LiveWidget, u: u64) {
+    if l.zoom == u { return }
+    l.zoom = u
+    l.fresh = false
+}
+
+/// The cell of a thing's own picture that is seen at cell (x, y) of its place.
+pub fn Desk.into_thing(d: Desk, name: str, x: u64, y: u64) -> (u64, u64) {
+    if d.live_at(name) is .Some(i) { unzoomed(x, y, d.glass.live[i].zoom) } else { (x, y) }
+}
