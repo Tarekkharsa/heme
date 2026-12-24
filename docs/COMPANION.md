@@ -44,6 +44,7 @@ characters that would make the card show something else than what happens.
 | `~/.config/heme/hands.json` | what is allowed |
 | `~/.config/heme/home.json` | which things of Home Assistant Heme may use, and which always ask ([HOME.md](HOME.md)) |
 | `~/.local/share/heme-companion/home-key.json` | Home Assistant's address and key, readable by you only |
+| `~/.local/share/heme-companion/agent-passes.json` | the pass of each agent started from a device: where, until when, and why it ended ([AGENTS-IN-HAND.md](AGENTS-IN-HAND.md)) |
 | `~/.config/heme/companion.json` | which ears and voice, and where to look for what waits |
 | `~/.local/share/heme-companion/` | Hex, Kokoro, the small AI, the key for T3 Code, the desktop's token for typing |
 | `~/.local/share/heme-companion/keep/` | what ends by itself: which process, until when, and what to put back. Never a password |
@@ -121,6 +122,10 @@ The question behind each risk was: what is the worst a misheard sentence, or a m
 | `home_look`, `home_watch` | look | off | What is at home, from Home Assistant: only what you let Heme use. `home_watch` answers when something changes, or after 25 seconds. `setup home` turns these four on ([HOME.md](HOME.md)). |
 | `home_set(thing, called, to)` | safe | off | Lights, plugs, heating, blinds, scenes, volume. Refuses whatever opens or guards the house, and a thing whose name is not `called` any more. |
 | `home_open(thing, called, to)` | ask | off | Locks, doors, gates, alarms, water and heat. Never a code. |
+| `agents_look`, `agents_watch`, `agent_read(agent)` | look | off | What T3 Code's agents do, what they ask, and what one said. `agents_watch` answers when one changes, or after 25 seconds. `setup t3` turns these on ([AGENTS-IN-HAND.md](AGENTS-IN-HAND.md)). |
+| `agent_answer(agent, question, asked, choice)` | safe | off | Answers a question with one of its own choices, only if the question still has that id and those words. Never a command's approval: T3 Code does not let outside programs give that. |
+| `agent_stop(agent)` | safe | off | T3 Code's Stop button. |
+| `agent_send(agent, words, ticket)`, `agent_start(project, called, task, hours, may, ticket)` | ask | off | Cost money. A start has a pass that ends by itself; the ticket makes a retry arrive once. |
 
 `risk` in `hands.json` can always raise a risk. It lowers only the two that say so.
 
@@ -245,13 +250,18 @@ one none of that leaves the circle.
 ## T3 Code
 
 `setup t3` signs Heme in the way T3 Code offers to outside programs: you approve on its own page, and Heme gets its own key, which ends after some weeks and which
-T3 Code can take back. It asks only to read, unless `start_thread` is on; turn that on first, or connect again after. `needs` then shows threads that wait for an answer or an approval.
-Answers and approvals are given in T3 Code.
+T3 Code can take back. It asks only to read, unless devices may act on agents or `start_thread` is on. `needs` then shows threads that wait for an answer or an approval.
+
+Devices of the circle see the agents and answer them through the `agent*` actions: [AGENTS-IN-HAND.md](AGENTS-IN-HAND.md). Approvals of
+commands and file changes are given in T3 Code only. `heme-companion passes` is the small process that ends passes in time; a start begins
+it, and it ends when no pass is open.
 
 ## Tests
 
 `tools/companion_test.sh` runs everything in a container without a network: stand-ins for each program, a real X11 session, a real Sway session, a stand-in for the portal
 on a real D-Bus, a silent PulseAudio, and a second user who tries the socket. The hardware has stand-ins too (`tools/companion_hardware.py`): a private D-Bus with the power daemon, TuneD, NetworkManager, BlueZ, UPower,
 logind and the portal, and a made-up `/sys` and `/proc`. So no test changes the computer it runs on. `tools/companion_test.sh --speech` downloads the real models through `setup`, speaks three sentences and listens to them.
+
+`node tools/agents_test.mjs` tests the agents' actions against a stand-in of T3 Code, without a container.
 
 Not tested: the hardware actions with the real services and real radios, a real GNOME or KDE session (the portal was a stand-in), the real T3 Code, `ydotool`, `wpctl` beyond a stand-in, and anything on a Mac.

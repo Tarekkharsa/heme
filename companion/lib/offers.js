@@ -2,10 +2,13 @@
 import { look } from "./desktop.js"
 import { hands, missing, today } from "./hands.js"
 import { recover } from "./keep.js"
+import { endPasses } from "./agents.js"
 
 export const main = async () => {
   // Heme asks for this list again and again, so whatever a crash left behind does not stay for long.
   await recover().catch((error) => console.error(error.message))
+  // A pass whose time is over ends here too, at the latest when Heme asks for this list again.
+  await endPasses().catch((error) => console.error(error.message))
   const desk = look(), lines = []
   for (const action of hands((text) => console.error(text))) {
     if (!action.on || await missing(action, desk) !== undefined) continue

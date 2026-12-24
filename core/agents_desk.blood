@@ -1,0 +1,864 @@
+/// Agents from every device of the circle: a view with buttons, sentences, and the way to the one computer whose
+/// companion talks to T3 Code. agents.blood reads what the companion sends; docs/AGENTS-IN-HAND.md says why.
+///
+/// Reading goes a sealed way of its own, as the home's does: a key from hands, then questions of kind "agents" that only
+/// an allowed device can open, so following the agents adds nothing to the ledger. Answering, stopping, telling and
+/// starting are deeds of hands. An answer names the question's id and the hash of its words, so a yes counts only for
+/// the question that was on the screen; telling and starting get a card on the device, and starting says the pass.
+namespace heme
+
+const AGENTS_DEED: str = "open-agents"
+const AGENTS_AGE: u64 = 1_800_000
+const AGENTS_WAIT: u64 = 30_000
+const AGENTS_WATCH_WAIT: u64 = 50_000
+const AGENTS_OLD: u64 = 90_000
+const AGENTS_KEY: u64 = 20_000
+const AGENTS_LENT: u64 = 6
+/// Without the view open, a look this often: enough for a quiet mark, never a noise.
+const AGENTS_EVERY: u64 = 60_000
+/// A press this soon after the rows changed was meant for what stood there before.
+const AGENTS_STILL: u64 = 700
+
+struct AgentsOut { job: u64, link: u64, n: u64, ask: str, until: u64 }
+struct AgentsOpen { peer: str, id: u64, n: u64, job: u64, watch: bool }
+/// A row of the view: "text" only reads; the others do what their name says.
+struct AgentRow { what: str, label: str, tone: u32 }
+
+pub struct Agents {
+    from_: str, list: Option<AgentList>, got: u64, why: str, said: str, asked: u64, fails: u64, later: u64, every: u64
+    out: Vec<AgentsOut>
+    key: Option<ShelfLock>, key_at: u64, since: u64, waiting: str
+    given: Vec<ShelfLock>, opens: Vec<AgentsOpen>
+    /// The view: an agent's id or "" for all, its words once read, the row chosen, a press, what the last deed said.
+    at: str, read: Option<(str, str, Vec<AgentSaid>)>, pick: u64, pressed: bool, note: str, changed: u64, sig: str
+    /// Starting one, or telling one more: "place", "task", "pass" or "words"; then for whom and what.
+    stage: str, stage_until: u64, place: str, task: str, hours: u64, may: str, to: str, ticket: str, words: str
+    /// How many waited at the last list: a mark only when more do.
+    seen: u64
+}
+
+pub fn Agents.new() -> Agents {
+    Agents {
+        from_: "", list: .None, got: 0, why: "", said: "", asked: 0, fails: 0, later: 0, every: 0, out: [], key: .None, key_at: 0, since: 0, waiting: ""
+        given: [], opens: [], at: "", read: .None, pick: 0, pressed: false, note: "", changed: 0, sig: ""
+        stage: "", stage_until: 0, place: "", task: "", hours: 2, may: "asks", to: "", ticket: "", words: "", seen: 0
+    }
+}
+
+// Which computer
+
+fn Desk.agents_here(d: Desk) -> bool { d.powers & FAR_HANDS != 0 && hands_find_offer(d.far.hands.offers, "agents_look") is .Some(_) }
+
+fn Desk.agents_from(d: Desk) -> str {
+    if d.agents_here() { return d.far_id() }
+    let any = ""
+    for h in d.far.hands.hosts {
+        if hands_find_offer(h.offers, AGENTS_DEED) is .None { continue }
+        for p in d.link.peers() { if p.id == h.id && p.here {
+            if h.id == d.agents.from_ { return h.id.clone() }
+            if any == "" { any = h.id.clone() }
+        } }
+    }
+    any
+}
+
+/// Whether the computer offers a deed, so that its button is shown.
+fn Desk.agents_can(d: Desk, name: str) -> bool {
+    let from_ = d.agents.from_
+    if from_ == d.far_id() { return hands_find_offer(d.far.hands.offers, name) is .Some(_) }
+    for h in d.far.hands.hosts { if h.id == from_ { return hands_find_offer(h.offers, name) is .Some(_) } }
+    false
+}
+
+fn Desk.agents_name(d: Desk) -> str { if d.agents.from_ == d.far_id() { d.link.name.clone() } else { d.peer_name(d.agents.from_) } }
+
+// Asking
+
+/// Asks for "look", "watch" or "read ID". False when nobody can be asked.
+fn Desk.agents_ask(mut d: Desk, ask: str) -> bool {
+    let from_ = d.agents_from()
+    if from_ == "" { return false }
+    if d.agents.from_ != from_ {
+        d.agents.from_ = from_.clone()
+        d.agents.list = .None
+        d.agents.key = .None
+        d.agents.out = []
+    }
+    let watch = ask == "watch"
+    for o in d.agents.out { if o.ask == ask || watch && o.ask == "watch" { return true } }
+    let until = d.now + if watch { AGENTS_WATCH_WAIT } else { AGENTS_WAIT }
+    if from_ == d.far_id() {
+        let job = d.far.next
+        d.far_job(if watch { .AgentsWatch } else { .Agents }, "do", far_bytes(agents_job(job, ask)), "", 0, 0, "")
+        d.agents.out.push(AgentsOut { job, link: 0, n: 0, ask: ask.clone(), until })
+        return true
+    }
+    let .Some(l) = d.agents.key.clone() else {
+        if !watch { d.agents.waiting = ask.clone() }
+        if d.agents.since == 0 { d.agents.since = d.now }
+        if d.now >= d.agents.key_at {
+            d.agents.key_at = d.now + 6000
+            d.far.hands.want(Deed { to: from_.clone(), name: AGENTS_DEED.clone(), args: [] }, false, d.now)
+        }
+        return true
+    }
+    let n = l.last + 1
+    d.agents.key = .Some(ShelfLock { peer: from_.clone(), key: l.key, who: ZERO, last: n, until: 0 })
+    let link = d.link.ask(from_, "agents", "$n\n${shelf_seal(l.key, false, d.link.id(), from_, n, std.bytes.of_str(ask))}")
+    d.agents.out.push(AgentsOut { job: 0, link, n, ask: ask.clone(), until })
+    true
+}
+
+/// The companion's job for a question: agents_look, agents_watch or agent_read.
+fn agents_job(job: u64, ask: str) -> str {
+    if ask.starts_with("read ") { return hands_json_deed(job, "agent_read", [("agent", ask[5..ask.len()].clone())]) }
+    hands_json_deed(job, if ask == "watch" { "agents_watch" } else { "agents_look" }, [])
+}
+
+pub fn Desk.agents_got(mut d: Desk, from_: str, ok: bool, text: str) {
+    if from_ != d.agents.from_ { return }
+    d.agents.key_at = 0
+    d.agents.key = .None
+    d.agents.since = 0
+    if ok && text.len() == 64 {
+        let key = ZERO
+        let raw = std.bytes.of_str(text)
+        for i in 0u64..32 {
+            let v: u32 = 0
+            for c in raw[i * 2..i * 2 + 2] { v = v * 16 + if c >= '0' && c <= '9' { (c - '0').to_u32() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 } else { return } }
+            key[i] = v.to_u8()
+        }
+        d.agents.key = .Some(ShelfLock { peer: from_.clone(), key, who: ZERO, last: 0, until: 0 })
+        let w = d.agents.waiting.clone()
+        d.agents.waiting = ""
+        if w != "" { let _ = d.agents_ask(w) }
+        return
+    }
+    d.agents.waiting = ""
+    d.agents_failed("denied", "")
+}
+
+fn Desk.agents_in(mut d: Desk, at: u64, ok: bool, text: str) {
+    let .Some(o) = (try d.agents.out.remove(at)).ok() else { return }
+    d.stale = true
+    if o.ask.starts_with("read ") {
+        if ok { if move agents_read_one(text) is .Some(r) { if r.0 == d.agents.at { d.agents.read = .Some(move r) } ; return } }
+        let (why, said) = agents_why_of(text)
+        d.agents.note = d.agents_why_words(why, said)
+        return
+    }
+    if ok { if move agents_read(text) is .Some(l) {
+        let n = agents_waiting(l)
+        // A quiet mark, never a sound: one line for all that wait, and only when more wait than before.
+        if n > d.agents.seen && d.over != .Agents {
+            d.toast = if n == 1 { d.word("agents.mark.one") } else { d.word_with("agents.mark.many", "n", "$n") }
+            d.toast_until = d.now + 8000
+        }
+        d.agents.seen = n
+        d.agents.list = .Some(move l)
+        d.agents.got = d.now
+        d.agents.why = ""
+        d.agents.said = ""
+        d.agents.fails = 0
+        d.agents.later = 0
+        return
+    } }
+    let (why, said) = if ok { ("other", "") } else { agents_why_of(text) }
+    d.agents_failed(why, said)
+    if o.ask == "watch" { d.agents.later = d.now + (5000u64 << smaller(d.agents.fails, 6)) }
+}
+
+fn Desk.agents_failed(mut d: Desk, why: str, said: str) {
+    d.stale = true
+    d.agents.why = why.clone()
+    d.agents.said = said.clone()
+    d.agents.fails += 1
+}
+
+/// What a failure of the companion or of T3 Code is, by how it begins. Its own words are kept only when nothing else fits.
+fn agents_why_of(text: str) -> (str, str) {
+    let t = home_clean(text, 300)
+    if t.contains("no answer came") || t.contains("may have arrived") { return ("maybe", "") }
+    if t.contains("you said no") { return ("no", "") }
+    if t.contains("read-only") { return ("ro", "") }
+    if t.contains("changed meanwhile") || t.contains("something else now") { return ("changed", "") }
+    if t.contains("pass has ended") { return ("ended", "") }
+    if t.contains("did not answer") || t.contains("took too long") || t.contains("gave no answer") { return ("off", "") }
+    if t.contains("does not know Heme") || t.contains("not connected") || t.contains("is turned off") { return ("key", "") }
+    if t.contains("may not do that here") || t.contains("may not do risky things") { return ("level", "") }
+    ("other", clipped(t, 200))
+}
+
+fn Desk.agents_why_words(d: Desk, why: str, said: str) -> str {
+    if why == "other" { return if said == "" { d.word("agents.why.off").replace("{name}", d.agents_name()) } else { said.clone() } }
+    d.word_with("agents.why.$why", "name", d.agents_name())
+}
+
+pub fn Desk.agents_answered(mut d: Desk, link: u64, status: u32, text: str) -> bool {
+    let at = d.agents.out.len()
+    for i in 0..d.agents.out.len() { if d.agents.out[i].link == link && link != 0 { at = i } }
+    if at == d.agents.out.len() { return false }
+    let n = d.agents.out[at].n
+    if status == 0 && text == "key" {
+        let ask = d.agents.out[at].ask.clone()
+        let _ = d.agents.out.remove(at) catch { std.NotFound { .. } => return true }
+        if d.agents.key is .Some(l) { if l.last <= n + 8 { d.agents.key = .None } }
+        if ask != "watch" { let _ = d.agents_ask(ask) }
+        return true
+    }
+    if status != 0 { if d.agents.key is .Some(l) { if shelf_unseal(l.key, true, d.agents.from_, d.link.id(), n, text) is .Some(raw) {
+        if raw.len() > 0 {
+            if raw[0] == 2 {
+                let _ = d.agents.out.remove(at) catch { std.NotFound { .. } => return true }
+                return true
+            }
+            d.agents_in(at, raw[0] == 1, std.text.from_utf8_lossy(raw.view_range(1, raw.len())))
+            return true
+        }
+    } } }
+    d.agents_in(at, false, "${d.peer_name(d.agents.from_)} didn't answer.")
+    true
+}
+
+pub fn Desk.agents_job(mut d: Desk, j: FarJob, ok: bool, text: str) {
+    if j.peer != "" {
+        d.agents_reply(j.id, ok, text)
+        return
+    }
+    for i in 0..d.agents.out.len() { if d.agents.out[i].job == j.id && j.id != 0 {
+        d.agents_in(i, ok, text)
+        return
+    } }
+}
+
+// At the computer that runs the agents
+
+fn Desk.agents_allows(d: Desk, peer: str) -> Option<[u8; 32]> {
+    if !d.far.hands.on || !d.agents_here() { return .None }
+    let i = d.far.hands.trusted_at(peer)?
+    if d.far.hands.trusted[i].level == .None { .None } else { .Some(d.far.hands.trusted[i].key) }
+}
+
+pub fn Desk.agents_give(mut d: Desk, peer: str, deed: u64) {
+    let .Some(who) = d.agents_allows(peer) else {
+        d.far.hands.finished(deed, false, "this computer shows no agents", d.now)
+        return
+    }
+    let key = d.far.hands.draw()
+    d.agents.given.retain { l => l.peer != peer }
+    d.agents_shut(peer)
+    d.agents.given.push(ShelfLock { peer: peer.clone(), key, who, last: 0, until: d.now + AGENTS_AGE })
+    d.far.hands.finished(deed, true, hex(key, 32), d.now)
+}
+
+pub fn Desk.agents_asked(mut d: Desk, from_: str, id: u64, text: str) {
+    let nl = text.find("\n") ?? 0
+    let n = std.num.parse_u64(text[0..nl]) ?? 0
+    let who = d.agents_allows(from_)
+    for i in 0..d.agents.given.len() {
+        let l = d.agents.given[i]
+        if l.peer != from_ || d.now >= l.until { continue }
+        let .Some(key) = who else { break }
+        if !hands_same(key, l.who) { break }
+        if n <= l.last || n > 0xFFFF_FFFF { return }
+        let .Some(raw) = shelf_unseal(l.key, false, from_, d.link.id(), n, text[nl..].trim()) else { break }
+        d.agents.given[i].last = n
+        d.agents.given[i].until = d.now + AGENTS_AGE
+        d.agents_lend(from_, id, n, std.text.from_utf8_lossy(raw.view_of()))
+        return
+    }
+    d.link.answer(from_, id, 0, "key")
+}
+
+fn Desk.agents_lend(mut d: Desk, from_: str, id: u64, n: u64, text: str) {
+    let watch = text == "watch"
+    let read = text.starts_with("read ") && agent_id_ok(text[5..text.len()], true)
+    if !watch && !read && text != "look" {
+        d.agents_seal(from_, id, n, 0, "the question makes no sense")
+        return
+    }
+    let old: Vec<u64> = []
+    let busy: u64 = 0
+    for o in d.agents.opens { if o.peer == from_ && o.watch && watch { old.push(o.job) } else { busy += 1 } }
+    for j in old {
+        for o in d.agents.opens { if o.job == j { d.agents_seal(o.peer, o.id, o.n, 2, "") } }
+        d.agents.opens.retain { o => o.job != j }
+        d.far_end_job(j)
+    }
+    if busy >= AGENTS_LENT {
+        d.agents_seal(from_, id, n, 0, "The agents are busy with your other devices.")
+        return
+    }
+    let job = d.far.next
+    d.agents.opens.push(AgentsOpen { peer: from_.clone(), id, n, job, watch })
+    d.far_job(if watch { .AgentsWatch } else { .Agents }, "do", far_bytes(agents_job(job, text)), from_, id, 0, "")
+}
+
+fn Desk.agents_seal(mut d: Desk, peer: str, id: u64, n: u64, status: u8, text: str) {
+    for l in d.agents.given {
+        if l.peer != peer { continue }
+        let b = std.bytes.Bytes.new()
+        b.push_byte(status)
+        b.push_str(clipped(text, 9000))
+        d.link.answer(peer, id, 200, shelf_seal(l.key, true, d.link.id(), peer, n, b.view_of()))
+        return
+    }
+}
+
+fn Desk.agents_reply(mut d: Desk, job: u64, ok: bool, text: str) {
+    let at = d.agents.opens.len()
+    for i in 0..d.agents.opens.len() { if d.agents.opens[i].job == job { at = i } }
+    if at == d.agents.opens.len() { return }
+    let .Some(o) = (try d.agents.opens.remove(at)).ok() else { return }
+    d.agents_seal(o.peer, o.id, o.n, if ok { 1 } else { 0 }, text)
+}
+
+fn Desk.agents_guard(mut d: Desk) {
+    let gone: Vec<str> = []
+    for l in d.agents.given {
+        let good = false
+        if d.agents_allows(l.peer) is .Some(key) { good = hands_same(key, l.who) && d.now < l.until }
+        if !good { gone.push(l.peer.clone()) }
+    }
+    for g in gone {
+        d.agents_shut(g)
+        d.agents.given.retain { l => l.peer != g }
+    }
+}
+
+fn Desk.agents_shut(mut d: Desk, peer: str) {
+    let jobs: Vec<u64> = []
+    for o in d.agents.opens { if o.peer == peer { jobs.push(o.job) } }
+    for j in jobs { d.far_end_job(j) }
+    d.agents.opens.retain { o => o.peer != peer }
+}
+
+// Words
+
+fn Desk.agents_clock(d: Desk, second: u64) -> str {
+    let at = w_date(second.to_i64(), d.zone)
+    "${two(at.hour.to_u64())}:${two(at.minute.to_u64())}"
+}
+
+fn Desk.agents_hours(d: Desk, n: u64) -> str { if n == 1 { d.word("agents.hours.one") } else { d.word_with("agents.hours", "n", "$n") } }
+
+/// What an agent may do, in a sentence: its pass, or that it has none.
+pub fn Desk.agents_pass_words(d: Desk, a: Agent) -> str {
+    if a.until == 0 { return d.word("agents.pass.none") }
+    let time = d.agents_clock(a.until)
+    if a.ended != "" { return d.word_with("agents.pass.ended.${a.ended}", "time", time) }
+    d.word_with("agents.pass.${if a.may == "edits" { "edits" } else { "asks" }}", "place", a.place).replace("{time}", time)
+}
+
+/// The same before it starts: for how long, from the hours chosen.
+fn Desk.agents_plan_words(d: Desk, place: str, hours: u64, may: str) -> str {
+    d.word_with("agents.plan.${if may == "edits" { "edits" } else { "asks" }}", "place", place).replace("{hours}", d.agents_hours(hours))
+}
+
+/// "Two are working, one asks you something": the agents in one line.
+pub fn Desk.agents_sum(d: Desk, l: AgentList) -> str {
+    let parts: Vec<str> = []
+    let work = agents_working(l)
+    let wait = agents_waiting(l)
+    let done: u64 = 0
+    for a in l.agents { if a.state is "done" | "failed" | "stopped" { done += 1 } }
+    if work > 0 { parts.push(if work == 1 { d.word("agents.sum.working.one") } else { d.word_with("agents.sum.working", "n", "$work") }) }
+    if wait > 0 { parts.push(if wait == 1 { d.word("agents.sum.waits.one") } else { d.word_with("agents.sum.waits", "n", "$wait") }) }
+    if done > 0 { parts.push(if done == 1 { d.word("agents.sum.done.one") } else { d.word_with("agents.sum.done", "n", "$done") }) }
+    if parts.len() == 0 { return d.word_with("agents.sum.none", "name", d.agents_name()) }
+    // The first letter of a sentence is a capital one in the languages that have them.
+    "${ask_capital(std.text.join(parts, ", "))}."
+}
+
+fn Desk.agents_state_words(d: Desk, a: Agent) -> str { d.word("agents.state.${a.state}") }
+
+fn Desk.agents_find(d: Desk, id: str) -> Option<Agent> {
+    let .Some(l) = d.agents.list else { return .None }
+    for a in l.agents { if a.id == id { return .Some(a.clone()) } }
+    .None
+}
+
+fn Desk.agents_place_name(d: Desk, id: str) -> str {
+    let .Some(l) = d.agents.list else { return "" }
+    for p in l.places { if p.id == id { return p.name.clone() } }
+    ""
+}
+
+/// The first line of a card: what happens, in the person's words. Below it the card holds the deed itself.
+pub fn Desk.agents_card_head(d: Desk, deed: Deed) -> str {
+    if deed.name == "agent_start" && deed.args.len() == 6 {
+        let hours = std.num.parse_u64(deed.args[3].1) ?? 1
+        return d.word_with("agents.card.start", "plan", d.agents_plan_words(home_clean(deed.args[1].1, 48), hours, deed.args[4].1))
+    }
+    if deed.name == "agent_send" && deed.args.len() == 3 {
+        let who = if d.agents_find(deed.args[0].1) is .Some(a) { a.title.clone() } else { "…" }
+        return d.word_with("agents.card.send", "title", who)
+    }
+    ""
+}
+
+pub fn Desk.panel_agents_head(d: Desk, p: Panel) -> str {
+    if p.deed is .Some(deed) { return d.agents_card_head(deed) }
+    if p.kind == .Card { for x in d.far.hands.wants { if x.id == p.id && x.stage == .Card { return d.agents_card_head(x.deed) } } }
+    ""
+}
+
+// Sentences
+
+/// A line at the prompt: what to tell an agent or the task of a new one, a choice of the question on the screen, or a sentence about agents.
+pub fn Desk.agents_hears(mut d: Desk, line: str) -> bool {
+    if d.agents_typed(line) { return true }
+    d.agents_says(line)
+}
+
+/// The line the view asked for: what to tell an agent, or the task of a new one. First of all, since the person was asked for it.
+pub fn Desk.agents_typed(mut d: Desk, line: str) -> bool {
+    if (d.agents.stage == "task" || d.agents.stage == "words") && d.now < d.agents.stage_until {
+        let words = home_clean(line, 4000)
+        if words == "" { return false }
+        if d.agents.stage == "task" {
+            d.agents.task = words
+            d.agents.stage = "pass"
+            let at = d.agents.at.clone()
+            d.agents_open(at)
+        } else {
+            d.agents.words = words
+            d.agents.stage = ""
+            d.agents_send()
+        }
+        return true
+    }
+    false
+}
+
+fn Desk.agents_says(mut d: Desk, line: str) -> bool {
+    let c = d.agents_choice_of(line)
+    if c != "" {
+        let .Some(a) = d.agents_find(d.agents.at) else { return false }
+        let .Some(q) = a.ask else { return false }
+        d.agents_answer(a, q, c)
+        return true
+    }
+    let .Some((verb, what)) = agents_said(line) else { return false }
+    if d.agents_from() == "" {
+        d.glass.answer = [Line { text: d.word("agents.none"), tone: 6 }]
+        return true
+    }
+    if verb == "show" {
+        d.agents_open("")
+        let _ = d.agents_ask("look")
+        // Said aloud to a voice; the view already shows it as its first line.
+        if d.agents.list is .Some(l) {
+            d.agents_tell(d.agents_sum(l), 0)
+            d.agents.note = ""
+        }
+        return true
+    }
+    if verb == "stop.all" {
+        d.agents_stop_all()
+        return true
+    }
+    d.agents_start(what)
+    true
+}
+
+/// The choice of the question on the screen that a line names, or "". Only while that question is in view.
+fn Desk.agents_choice_of(d: Desk, line: str) -> str {
+    if d.over != .Agents || d.agents.at == "" || d.agents.stage != "" { return "" }
+    let .Some(a) = d.agents_find(d.agents.at) else { return "" }
+    let .Some(q) = a.ask else { return "" }
+    if q.cut { "" } else { agent_choice_said(q, line) }
+}
+
+/// A spoken line: the same. A question's choice can be said as well as touched; nothing an agent said is ever heard as a wish.
+pub fn Desk.agents_spoken(mut d: Desk, said: str) -> bool {
+    if d.agents.stage != "task" && d.agents.stage != "words" && agents_said(said) is .None && d.agents_choice_of(said) == "" { return false }
+    d.far.voice.doing(d.now)
+    d.agents_hears(said)
+}
+
+fn Desk.agents_tell(mut d: Desk, text: str, tone: u32) {
+    d.stale = true
+    if d.far.voice.phase is .Doing | .Thinking { if d.far.call.on { d.call_result(tone != 4, text) } else { d.far_answer(text) } }
+    if d.over == .Agents { d.agents.note = text.clone() } else { d.glass.answer = [Line { text: text.clone(), tone }] }
+}
+
+// Doing
+
+fn Desk.agents_ticket(mut d: Desk) -> str { hex(d.far.hands.draw(), 8) }
+
+fn Desk.agents_answer(mut d: Desk, a: Agent, q: AgentAsk, choice: str) {
+    d.agents.note = ""
+    d.far_deed(Deed { to: d.agents.from_.clone(), name: "agent_answer", args: [("agent", a.id.clone()), ("question", q.request.clone()), ("asked", q.hash.clone()), ("choice", choice.clone())] }, false)
+}
+
+fn Desk.agents_stop(mut d: Desk, id: str) {
+    d.agents.note = ""
+    d.far_deed(Deed { to: d.agents.from_.clone(), name: "agent_stop", args: [("agent", id.clone())] }, false)
+}
+
+fn Desk.agents_stop_all(mut d: Desk) {
+    let .Some(l) = d.agents.list.clone() else {
+        d.agents_tell(d.word("agents.asking"), 1)
+        let _ = d.agents_ask("look")
+        return
+    }
+    let n: u64 = 0
+    for a in l.agents { if a.state is "working" | "waits" { n += 1; d.agents_stop(a.id) } }
+    d.agents_tell(if n == 0 { d.word("agents.stop.none") } else { d.word_with("agents.stop.some", "n", "$n") }, 0)
+}
+
+/// Telling an agent more. The same ticket goes again after "it may have arrived", so it arrives once.
+fn Desk.agents_send(mut d: Desk) {
+    if d.agents.ticket == "" { d.agents.ticket = d.agents_ticket() }
+    d.far_deed(Deed { to: d.agents.from_.clone(), name: "agent_send", args: [("agent", d.agents.to.clone()), ("words", d.agents.words.clone()), ("ticket", d.agents.ticket.clone())] }, false)
+}
+
+fn Desk.agents_start(mut d: Desk, words: str) {
+    d.agents.stage = "place"
+    d.agents.place = ""
+    d.agents.task = ""
+    d.agents.ticket = ""
+    if words != "" { if d.agents.list is .Some(l) {
+        let p = agent_place_named(l, words)
+        if p != "" { d.agents_pick_place(p); return }
+    } }
+    d.agents_open("")
+}
+
+fn Desk.agents_pick_place(mut d: Desk, id: str) {
+    d.agents.place = id.clone()
+    d.agents.stage = "task"
+    d.agents.stage_until = d.now + 300_000
+    d.over = .None
+    d.glass.answer = [Line { text: d.word_with("agents.task.ask", "place", d.agents_place_name(id)), tone: 1 }]
+    d.stale = true
+}
+
+fn Desk.agents_go(mut d: Desk) {
+    if d.agents.ticket == "" { d.agents.ticket = d.agents_ticket() }
+    let place = d.agents_place_name(d.agents.place)
+    d.far_deed(Deed { to: d.agents.from_.clone(), name: "agent_start", args: [("project", d.agents.place.clone()), ("called", place), ("task", d.agents.task.clone()), ("hours", "${d.agents.hours}"), ("may", d.agents.may.clone()), ("ticket", d.agents.ticket.clone())] }, false)
+}
+
+/// What came of a deed of the agents.
+pub fn Desk.agents_result(mut d: Desk, name: str, ok: bool, text: str) {
+    d.stale = true
+    if ok {
+        // Done: the next start or message gets a ticket of its own.
+        if name == "agent_start" { d.agents.stage = ""; d.agents.ticket = "" }
+        if name == "agent_send" { d.agents.ticket = ""; d.agents.words = "" }
+        let said = if name == "agent_answer" { d.word_with("agents.answered", "choice", home_clean(text.replace("Answered: ", ""), 60)) } else { home_clean(text, 200) }
+        d.agents_tell(said, 3)
+        let _ = d.agents_ask("look")
+        return
+    }
+    let (why, said) = agents_why_of(text)
+    // A no at the card is the person's own: nothing was sent, and the next try is a new one.
+    if why == "no" { d.agents.ticket = "" }
+    d.agents_tell(d.agents_why_words(why, said), if why == "maybe" { 6 } else { 4 })
+    if why == "changed" || why == "maybe" { let _ = d.agents_ask("look") }
+}
+
+// The view
+
+pub fn Desk.agents_open(mut d: Desk, at: str) {
+    if d.agents_from() == "" {
+        d.glass.answer = [Line { text: d.word("agents.none"), tone: 6 }]
+        return
+    }
+    if d.agents.at != at { d.agents.read = .None }
+    d.over = .Agents
+    d.agents.at = at.clone()
+    d.agents.pick = 0
+    d.agents.pressed = false
+    d.agents.later = 0
+    d.stale = true
+}
+
+fn Desk.agents_width(d: Desk) -> u64 {
+    let r = d.agents_frame()
+    if d.tiny() { less(r.w, 2) } else { less(r.w, 4) }
+}
+
+fn agents_add(mut out: Vec<AgentRow>, text: str, w: u64, tone: u32) {
+    for l in wrap(text, larger(w, 8)) { out.push(AgentRow { what: "text", label: l.clone(), tone }) }
+}
+
+/// Every row of the view, words and buttons alike, so that a watch scrolls through the words before it reaches a button:
+/// whatever an agent asks is read to its end before it can be answered.
+fn Desk.agents_rows(d: Desk) -> Vec<AgentRow> {
+    let w = d.agents_width()
+    let out: Vec<AgentRow> = []
+    let name = d.agents_name()
+    if d.agents.note != "" { agents_add(mut out, d.agents.note, w, 0) }
+    let .Some(l) = d.agents.list.clone() else {
+        if d.agents.why != "" { agents_add(mut out, d.agents_why_words(d.agents.why, d.agents.said), w, 4) } else { agents_add(mut out, d.word("agents.asking"), w, 1) }
+        out.push(AgentRow { what: "close", label: d.label("close"), tone: 0 })
+        return out
+    }
+    if d.agents.why != "" {
+        agents_add(mut out, d.agents_why_words(d.agents.why, d.agents.said), w, 4)
+        agents_add(mut out, d.word_with("agents.old", "time", d.agents_clock(l.at)), w, 6)
+    } else if d.now >= d.agents.got + AGENTS_OLD && !d.agents_watching() { agents_add(mut out, d.word_with("agents.old", "time", d.agents_clock(l.at)), w, 6) }
+    if d.agents.stage == "place" {
+        agents_add(mut out, d.word("agents.place.ask"), w, 2)
+        for p in l.places { out.push(AgentRow { what: "p:${p.id}", label: p.name.clone(), tone: 0 }) }
+        out.push(AgentRow { what: "cancel", label: d.word("agents.cancel"), tone: 0 })
+        return out
+    }
+    if d.agents.stage == "pass" {
+        let place = d.agents_place_name(d.agents.place)
+        agents_add(mut out, "“${d.agents.task}”", w, 0)
+        agents_add(mut out, d.agents_plan_words(place, d.agents.hours, d.agents.may), w, 2)
+        for h in [1u64, 2, 4, 8] { out.push(AgentRow { what: "h:$h", label: "${if d.agents.hours == h { "●" } else { "○" }} ${d.agents_hours(h)}", tone: 0 }) }
+        for m in ["asks", "edits"] { out.push(AgentRow { what: "m:$m", label: "${if d.agents.may == m { "●" } else { "○" }} ${d.word("agents.may.$m")}", tone: 0 }) }
+        out.push(AgentRow { what: "go", label: d.word("agents.go"), tone: 3 })
+        out.push(AgentRow { what: "cancel", label: d.word("agents.cancel"), tone: 0 })
+        return out
+    }
+    if d.agents.at == "" {
+        agents_add(mut out, d.agents_sum(l), w, 2)
+        // Waiting first, as the companion sent them.
+        for a in l.agents {
+            let mark = if a.state == "waits" { "◆" } else if a.state == "working" { "●" } else { "○" }
+            let place = if a.place != "" { " · ${a.place}" } else { "" }
+            out.push(AgentRow { what: "a:${a.id}", label: "$mark ${a.title}$place — ${d.agents_state_words(a)}", tone: if a.state == "waits" { 6 } else { 0 } })
+        }
+        if l.more > 0 { agents_add(mut out, d.word_with("agents.more", "n", "${l.more}"), w, 1) }
+        if d.agents_can("agent_start") { out.push(AgentRow { what: "start", label: d.word("agents.start"), tone: 0 }) }
+        out.push(AgentRow { what: "close", label: d.label("close"), tone: 0 })
+        return out
+    }
+    let .Some(a) = d.agents_find(d.agents.at) else {
+        agents_add(mut out, d.word("agents.gone"), w, 6)
+        out.push(AgentRow { what: "back", label: "‹ ${d.word("agents.back")}", tone: 0 })
+        return out
+    }
+    agents_add(mut out, "“${a.title}”", w, 2)
+    agents_add(mut out, "${if a.place != "" { "${a.place} · " } else { "" }}${d.agents_state_words(a)}", w, 1)
+    agents_add(mut out, d.agents_pass_words(a), w, if agent_has_pass(a) { 0 } else { 1 })
+    if d.agents.read is .Some(r) {
+        for s in r.2 { agents_add(mut out, "${d.word(if s.who == "you" { "agents.you" } else { "agents.it" })} “${s.text}”", w, if s.who == "you" { 1 } else { 0 }) }
+    } else if a.last != "" { agents_add(mut out, d.word_with("agents.last", "text", a.last), w, 1) }
+    // What it asks stands under its name and in quotes, never as Heme's own words; its choices come after its last word.
+    if a.ask is .Some(q) {
+        agents_add(mut out, d.word_with("agents.asks", "title", a.title), w, 6)
+        if q.header != "" { agents_add(mut out, "“${q.header}”", w, 0) }
+        agents_add(mut out, "“${q.text}”", w, 0)
+        if q.cut || q.choices.len() == 0 { agents_add(mut out, d.word_with("agents.asks.cut", "name", name), w, 6) }
+        else { for i in 0..q.choices.len() { out.push(AgentRow { what: "c:$i", label: "→ “${q.choices[i]}”", tone: 0 }) } }
+    }
+    if a.okay is .Some(o) {
+        agents_add(mut out, d.word_with("agents.okay.${o.kind}", "title", a.title), w, 6)
+        // The whole command: every word of it, on as many lines as it takes.
+        if o.what != "" { agents_add(mut out, o.what, w, 0) }
+        if o.cut { agents_add(mut out, d.word("agents.okay.cut"), w, 6) }
+        agents_add(mut out, d.word_with("agents.okay.only", "name", name), w, 1)
+        if d.agents_can("agent_stop") { out.push(AgentRow { what: "stop", label: d.word("agents.no.stop"), tone: 4 }) }
+    }
+    if d.agents.read is .None { out.push(AgentRow { what: "read", label: d.word("agents.read"), tone: 0 }) }
+    if d.agents_can("agent_send") && !(a.until > 0 && a.ended != "") { out.push(AgentRow { what: "tell", label: d.word("agents.tell"), tone: 0 }) }
+    if a.okay is .None && a.state is "working" | "waits" && d.agents_can("agent_stop") { out.push(AgentRow { what: "stop", label: d.word("agents.stop"), tone: 4 }) }
+    out.push(AgentRow { what: "back", label: "‹ ${d.word("agents.back")}", tone: 0 })
+    out
+}
+
+fn Desk.agents_watching(d: Desk) -> bool {
+    for o in d.agents.out { if o.ask == "watch" { return d.agents.why == "" } }
+    false
+}
+
+fn Desk.agents_frame(d: Desk) -> Rect {
+    if d.narrow() || d.grid.w < 50 || d.grid.h < 16 { return Rect { x: 0, y: 0, w: d.grid.w, h: d.grid.h } }
+    let w = smaller(d.grid.w - 8, 76)
+    let h = smaller(d.grid.h - 4, 36)
+    Rect { x: (d.grid.w - w) / 2, y: 2, w, h }
+}
+
+/// Where each row stands: the chosen one is always in view.
+fn Desk.agents_plan(d: Desk, all: u64) -> (Rect, Vec<(u64, Rect)>, u64) {
+    let r = d.agents_frame()
+    let a = if d.tiny() { Rect { x: 1, y: 0, w: less(r.w, 2), h: r.h } } else { inner(r) }
+    let fit = larger(a.h, 1)
+    let top = if d.agents.pick >= fit { d.agents.pick + 1 - fit } else { 0 }
+    let rows: Vec<(u64, Rect)> = []
+    for k in 0..fit {
+        if top + k >= all { break }
+        rows.push((top + k, Rect { x: a.x, y: a.y + k, w: a.w, h: 1 }))
+    }
+    (r, move rows, less(all, top + fit))
+}
+
+pub fn Desk.draw_agents(mut d: Desk, t: Theme) {
+    let list = d.agents_rows()
+    // The rows changed under the finger: a press only counts a moment later.
+    let sig = ""
+    for r in list { if r.what != "text" { sig.push("${r.what}|") } }
+    if sig != d.agents.sig {
+        d.agents.sig = sig
+        d.agents.changed = d.now
+    }
+    let lit = d.agents_lit(list)
+    let (r, rows, more) = d.agents_plan(list.len())
+    let whole = r.w == d.grid.w
+    if whole { d.grid.fill(r, 32, t.fg, t.panel) } else { d.grid.frame(r, d.word("agents.view"), t.hot, t.hot, t.panel) }
+    if !d.tiny() {
+        let _ = d.grid.text(r.x + less(r.w, 4), r.y, " × ", t.hot, t.panel, 3)
+        d.grid.mark(Rect { x: r.x + less(r.w, 4), y: r.y, w: 3, h: 1 }, PART_BUTTON, d.label("close"), false)
+    }
+    let side = if d.from_right() { Side.Rtl } else { Side.Ltr }
+    let keys = !d.by_finger()
+    for (k, b) in rows {
+        let row = list[k]
+        let text = row.what == "text"
+        // Going down a long question passes through its words; only a button is lit as the one Enter presses.
+        let on = keys && !text && lit == k
+        let bg = if on { t.hot } else if text { t.panel } else { t.line }
+        if !text { d.grid.fill(b, 32, t.fg, bg) }
+        let fore = if on { t.panel } else { tone(t, row.tone) }
+        let _ = d.grid.text_aligned(b.x + (if text { 0 } else { 1 }), b.y, less(b.w, if text { 0 } else { 2 }), clip_words(row.label, less(b.w, if text { 0 } else { 2 })), side, fore, bg)
+        d.grid.mark(b, if text { PART_TEXT } else { PART_BUTTON }, row.label.clone(), on)
+    }
+    if more > 0 { let _ = d.grid.text(r.x + less(r.w, 7), r.y + less(r.h, 1), " ↓ $more ", t.cool, t.panel, 7) }
+}
+
+pub fn Desk.agents_key(mut d: Desk, code: u32, mods: u32) {
+    let n = d.agents_rows().len()
+    d.stale = true
+    if code == ESC {
+        d.agents_back()
+        return
+    }
+    if mods & (CTRL | ALT | SUPER) != 0 { return }
+    let lit = d.agents_lit(d.agents_rows())
+    if code == UP { d.agents.pick = less(lit, 1) }
+    else if code == DOWN || code == TAB { d.agents.pick = if lit + 1 < n { lit + 1 } else if code == TAB { 0 } else { lit } }
+    else if code == PGUP { d.agents.pick = less(lit, 8) }
+    else if code == PGDN { d.agents.pick = smaller(lit + 8, less(n, 1)) }
+    else if code == ENTER || code == ' ' { d.agents_choose(lit) }
+}
+
+/// The row Enter presses. In a list of agents, places or hours the first button from the pick on is lit at once; in one
+/// agent's page the pick goes through what it wrote row by row, so a choice is lit only after its question was passed.
+fn Desk.agents_lit(d: Desk, rows: Vec<AgentRow>) -> u64 {
+    if d.agents.at != "" && d.agents.stage == "" { return d.agents.pick }
+    for k in d.agents.pick..rows.len() { if rows[k].what != "text" { return k } }
+    d.agents.pick
+}
+
+fn Desk.agents_back(mut d: Desk) {
+    d.stale = true
+    if d.agents.stage != "" { d.agents.stage = ""; d.agents.pick = 0; return }
+    if d.agents.at != "" { d.agents.at = ""; d.agents.read = .None; d.agents.pick = 0; return }
+    d.over = .None
+}
+
+fn Desk.agents_choose(mut d: Desk, k: u64) {
+    let list = d.agents_rows()
+    if k >= list.len() { return }
+    let w = list[k].what.clone()
+    d.stale = true
+    if w == "text" { return }
+    d.agents.note = ""
+    if w == "close" { d.over = .None; return }
+    if w == "back" || w == "cancel" { d.agents_back(); return }
+    if w.starts_with("a:") {
+        d.agents.at = w[2..w.len()].clone()
+        d.agents.read = .None
+        d.agents.pick = 0
+        return
+    }
+    if w == "start" { d.agents_start(""); return }
+    if w.starts_with("p:") { d.agents_pick_place(w[2..w.len()].clone()); return }
+    if w.starts_with("h:") { d.agents.hours = std.num.parse_u64(w[2..w.len()]) ?? 2; return }
+    if w.starts_with("m:") { d.agents.may = w[2..w.len()].clone(); return }
+    if w == "go" { d.agents_go(); return }
+    let .Some(a) = d.agents_find(d.agents.at) else { return }
+    if w == "read" { let _ = d.agents_ask("read ${a.id}"); return }
+    if w == "stop" { d.agents_stop(a.id); return }
+    if w == "tell" {
+        d.agents.stage = "words"
+        d.agents.stage_until = d.now + 300_000
+        d.agents.to = a.id.clone()
+        d.agents.ticket = ""
+        d.over = .None
+        d.glass.answer = [Line { text: d.word_with("agents.words.ask", "title", a.title), tone: 1 }]
+        return
+    }
+    if w.starts_with("c:") {
+        let .Some(q) = a.ask else { return }
+        let i = std.num.parse_u64(w[2..w.len()]) ?? 99
+        if i < q.choices.len() && !q.cut { d.agents_answer(a, q, q.choices[i]) }
+    }
+}
+
+pub fn Desk.agents_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    if kind == 0 { d.agents.pressed = true }
+    if !d.agents.pressed || kind != 2 { return }
+    d.agents.pressed = false
+    d.stale = true
+    let list = d.agents_rows()
+    let (r, rows, _) = d.agents_plan(list.len())
+    if !inside(r, x, y) || !d.tiny() && y == r.y && x + 5 >= r.x + r.w {
+        d.over = .None
+        return
+    }
+    // What stood under the finger a moment ago is not what stands there now.
+    if d.now < d.agents.changed + AGENTS_STILL { return }
+    for (k, b) in rows { if inside(b, x, y) {
+        d.agents.pick = k
+        d.agents_choose(k)
+        return
+    } }
+}
+
+pub fn Desk.agents_takes(d: Desk, x: u64, y: u64) -> bool { false }
+
+// By itself
+
+pub fn Desk.agents_tick(mut d: Desk) {
+    if d.agents.given.len() > 0 { d.agents_guard() }
+    // A line asked for and never given: a later line is for something else.
+    if (d.agents.stage == "task" || d.agents.stage == "words") && d.now >= d.agents.stage_until { d.agents.stage = "" }
+    let late: Vec<u64> = []
+    for i in 0..d.agents.out.len() { if d.now >= d.agents.out[i].until { late.push(i) } }
+    let k = late.len()
+    while k > 0 {
+        k -= 1
+        d.agents_in(late[k], false, "took too long")
+    }
+    if d.agents.since != 0 && d.agents.key is .None && d.now >= d.agents.since + AGENTS_KEY {
+        d.agents.since = 0
+        d.agents.waiting = ""
+        d.agents_failed("denied", "")
+    }
+    let from_ = d.agents_from()
+    if from_ == "" || !d.loaded { return }
+    if d.over == .Agents {
+        if d.now < d.agents.later { return }
+        if d.agents.list is .None {
+            for o in d.agents.out { if o.ask == "look" { return } }
+            d.agents.later = d.now + (5000u64 << smaller(d.agents.fails, 6))
+            let _ = d.agents_ask("look")
+            return
+        }
+        let _ = d.agents_ask("watch")
+        return
+    }
+    // Without the view, a quiet look now and then, for the mark.
+    if d.now >= d.agents.every {
+        d.agents.every = d.now + AGENTS_EVERY
+        let _ = d.agents_ask("look")
+    }
+}
+
+pub fn Desk.agents_rest(d: Desk, mut least: u64) {
+    for l in d.agents.given { until(mut least, l.until, d.now) }
+    for o in d.agents.out { until(mut least, o.until, d.now) }
+    if d.agents.since != 0 { until(mut least, d.agents.since + AGENTS_KEY, d.now) }
+    if d.agents.stage == "task" || d.agents.stage == "words" { until(mut least, d.agents.stage_until, d.now) }
+    if d.agents_from() != "" { until(mut least, d.agents.every, d.now) }
+    if d.over == .Agents && d.agents.out.len() == 0 { until(mut least, larger(d.agents.later, d.now + 200), d.now) }
+    if d.over == .Agents && d.now < d.agents.changed + AGENTS_STILL { until(mut least, d.agents.changed + AGENTS_STILL, d.now) }
+}

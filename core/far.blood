@@ -12,7 +12,7 @@ pub enum PanelKind { Knock, Digits, Card, Mine, Code, Web }
 pub struct Panel { kind: PanelKind, who: str, name: str, id: u64, text: str, at: u64, skip: u64, deed: Option<Deed> }
 
 @derive(Copy, Eq)
-enum FarWork { Ears, EarsSoon, Voice, CallEars, CallVoice, Offers, Do, Mine, Needs, GuestNeeds, Finds, Bring, Shelf, Shelves, Web, WebWatch, Meaning, Home, HomeWatch }
+enum FarWork { Ears, EarsSoon, Voice, CallEars, CallVoice, Offers, Do, Mine, Needs, GuestNeeds, Finds, Bring, Shelf, Shelves, Web, WebWatch, Meaning, Home, HomeWatch, Agents, AgentsWatch }
 
 /// A helper program at work. `peer` and `ask` say whom to answer; without a peer it is for here.
 /// `begun` once the body has it.
@@ -90,7 +90,7 @@ fn Desk.far_job(mut d: Desk, work: FarWork, kind: str, move body: Vec<u8>, peer:
     d.far.next += 1
     d.far.jobs.push(FarJob { id, work, peer: peer.clone(), ask, deed, text: text.clone(), until: d.now + FAR_JOB_AGE, begun: false })
     // Waiting for a page to change isn't worth a line.
-    if !(work is .WebWatch | .EarsSoon | .HomeWatch) { d.step_begins("job $id", "helper", "does", [("what", log_word(kind)), ("bytes", log_num(body.len()))]) }
+    if !(work is .WebWatch | .EarsSoon | .HomeWatch | .AgentsWatch) { d.step_begins("job $id", "helper", "does", [("what", log_word(kind)), ("bytes", log_num(body.len()))]) }
     d.far.out.push(FarOut { id, kind: kind.clone(), body: move body })
 }
 
@@ -103,7 +103,7 @@ fn far_bytes(s: str) -> Vec<u8> {
 /// Work done for other devices that hasn't ended.
 fn Desk.far_lent(d: Desk) -> u64 {
     let n: u64 = 0
-    for j in d.far.jobs { if j.ask != 0 && !(j.work is .Web | .WebWatch | .EarsSoon | .Home | .HomeWatch) { n += 1 } }
+    for j in d.far.jobs { if j.ask != 0 && !(j.work is .Web | .WebWatch | .EarsSoon | .Home | .HomeWatch | .Agents | .AgentsWatch) { n += 1 } }
     n
 }
 
@@ -121,7 +121,7 @@ fn Desk.far_end_job(mut d: Desk, id: u64) {
 fn Desk.far_due(d: Desk) -> Option<u64> {
     for i in 0..d.far.out.len() { if d.far.out[i].kind == "stop" { return .Some(i) } }
     let n: u64 = 0
-    for j in d.far.jobs { if j.begun && !(j.work is .WebWatch | .HomeWatch) { n += 1 } }
+    for j in d.far.jobs { if j.begun && !(j.work is .WebWatch | .HomeWatch | .AgentsWatch) { n += 1 } }
     if d.far.out.len() > 0 && n < FAR_AT_WORK { .Some(0) } else { .None }
 }
 
@@ -156,6 +156,11 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
         d.home_job(j, status != 0, std.text.from_utf8_lossy(body))
         return
     }
+    if j.work is .Agents | .AgentsWatch {
+        if j.work == .Agents { d.step_ends("job $id", status != 0, [("bytes", log_num(body.len()))]) }
+        d.agents_job(j, status != 0, std.text.from_utf8_lossy(body))
+        return
+    }
     d.stale = true
     let ok = status != 0
     d.step_ends("job $id", ok, [("bytes", log_num(body.len()))])
@@ -187,14 +192,14 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
         .Offers => if ok { d.far_offers(text) }
         .Do => { d.far.hands.finished(j.deed, ok, text, d.now) }
         .GuestNeeds => { d.far.hands.finished(j.deed, ok, text, d.now) }
-        .Mine => { if j.text.starts_with("home_") { d.home_result(j.text, ok, text) } else { d.far_result(ok, text) } }
+        .Mine => { if j.text.starts_with("home_") { d.home_result(j.text, ok, text) } else if j.text.starts_with("agent_") { d.agents_result(j.text, ok, text) } else { d.far_result(ok, text) } }
         .Needs => d.far_needs_in(d.link.id(), if ok { text } else { "" })
         .Finds => d.settle_found(ok, text)
         .Bring => d.settle_carried(ok, text)
         .Shelf => d.shelf_done(j.deed, ok, text)
         .Shelves => d.shelf_counted(ok, text)
         .Meaning => d.sense_done(j.id, ok, text)
-        .Web | .WebWatch | .EarsSoon | .Home | .HomeWatch => {}
+        .Web | .WebWatch | .EarsSoon | .Home | .HomeWatch | .Agents | .AgentsWatch => {}
     }
 }
 
@@ -205,6 +210,7 @@ fn Desk.far_offers(mut d: Desk, lines: str) {
     if d.powers & FAR_HANDS != 0 { all.push("\n{\"name\":\"needs\",\"risk\":\"look\",\"about\":\"Says what is waiting for the person\",\"args\":[]}") }
     if d.powers & SETTLE_LOOK != 0 { all.push("\n{\"name\":\"$SHELF_DEED\",\"risk\":\"look\",\"about\":\"Lets a device look into the folders shared here\",\"args\":[]}") }
     if d.powers & WEB_LEND != 0 { all.push("\n{\"name\":\"$WEB_DEED\",\"risk\":\"look\",\"about\":\"Lets a device open web pages with the browser here\",\"args\":[]}") }
+    if d.powers & FAR_HANDS != 0 && lines.contains("\"name\":\"agents_look\"") { all.push("\n{\"name\":\"$AGENTS_DEED\",\"risk\":\"look\",\"about\":\"Lets a device see the agents that work on this computer\",\"args\":[]}") }
     if d.powers & FAR_HANDS != 0 && lines.contains("\"name\":\"home_look\"") { all.push("\n{\"name\":\"$HOME_DEED\",\"risk\":\"look\",\"about\":\"Lets a device read the home that this computer talks to\",\"args\":[]}") }
     d.far.hands.set_offers(all)
 }
@@ -299,6 +305,7 @@ fn Desk.far_words(mut d: Desk, words: str) {
     }
     let said = d.far.voice.words.clone()
     if d.far_next(said) { return }
+    if d.agents_spoken(said) { return }
     if d.home_spoken(said) { return }
     // What is said to the voice itself is for this device, never a deed on a computer. So is dropping what was just made, and
     // keeping it when that allows nothing: somebody who can't see makes a list by voice alone. What would get rights needs a touch.
@@ -599,6 +606,10 @@ pub fn Desk.far_asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) ->
         d.home_asked(from_, id, text)
         return true
     }
+    if kind == "agents" {
+        d.agents_asked(from_, id, text)
+        return true
+    }
     let why = if kind == "hear" { d.far_hear(from_, id, text) } else if kind == "say" { d.far_say(from_, id, text) } else { return false }
     if why != "" { d.link.answer(from_, id, 0, why) }
     true
@@ -606,7 +617,7 @@ pub fn Desk.far_asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) ->
 
 /// An answer to one of our questions. Answers whether it was ours.
 pub fn Desk.far_answered(mut d: Desk, id: u64, status: u32, text: str) -> bool {
-    if d.shelf_answered(id, status, text) || d.web_answered(id, status, text) || d.home_answered(id, status, text) { return true }
+    if d.shelf_answered(id, status, text) || d.web_answered(id, status, text) || d.home_answered(id, status, text) || d.agents_answered(id, status, text) { return true }
     let at: Option<u64> = .None
     for i in 0..d.far.asks.len() { if d.far.asks[i].id == id { at = .Some(i) } }
     let .Some(i) = at else { return false }
@@ -660,6 +671,7 @@ fn Desk.far_events(mut d: Desk) {
                 else if json.contains("\"name\":\"$SHELF_DEED\"") { d.shelf_give(from_, id) }
                 else if json.contains("\"name\":\"$WEB_DEED\"") { d.web_give(from_, id) }
                 else if json.contains("\"name\":\"$HOME_DEED\"") { d.home_give(from_, id) }
+                else if json.contains("\"name\":\"$AGENTS_DEED\"") { d.agents_give(from_, id) }
                 else { d.far_job(.Do, "do", far_bytes(json), "", 0, id, "") }
             }
             .Say { text, bad } => {
@@ -674,6 +686,8 @@ fn Desk.far_events(mut d: Desk) {
                 else if name == WEB_DEED { d.web_got(to, ok, text) }
                 else if name == HOME_DEED { d.home_got(to, ok, text) }
                 else if name.starts_with("home_") { d.home_result(name, ok, text) }
+                else if name == AGENTS_DEED { d.agents_got(to, ok, text) }
+                else if name.starts_with("agent_") { d.agents_result(name, ok, text) }
                 else { d.far_result(ok, text) }
             }
         }
@@ -830,7 +844,7 @@ fn Desk.panel_words(d: Desk, w: u64) -> (str, Vec<str>, Vec<(u32, str)>) {
         .Web => return ("may it?", d.web_panel(w), [('y', if d.far.unlocking { "…" } else { "y yes, once" }), ('n', "n no")])
         _ => {
             // At home it says first, in the person's words, what happens to which thing.
-            let head = d.panel_home_head(p)
+            let head = "${d.panel_home_head(p)}${d.panel_agents_head(p)}"
             if head != "" {
                 far_add(mut rows, w, head)
                 rows.push("")
