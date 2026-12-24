@@ -1,0 +1,93 @@
+/// The two answers of a card where a finger gives them. They were small words with the letter of a key before
+/// each, "y copy it   n close", on a screen that has no keys: there they are two buttons a finger can't miss,
+/// and no letter is named. Whoever has keys on such a screen can still use them.
+namespace heme
+
+/// Rows the answers of a card take: the height of a finger on a phone, one row elsewhere.
+pub fn Desk.card_tall(d: Desk) -> u64 { if d.paged() { 3 } else { 1 } }
+
+/// What the two answers say on this screen: with their keys where there is a keyboard to press them on.
+pub fn Desk.card_words(d: Desk, c: Card) -> (str, str) { if d.narrow() { (c.yes.clone(), c.no.clone()) } else { c.words() } }
+
+/// Where the two answers of the open card are.
+pub fn Desk.card_keys(d: Desk) -> (Rect, Rect) {
+    let (r, row) = d.card_shape()
+    let .Some(c) = d.card else { return (Rect { x: 0, y: 0, w: 0, h: 0 }, Rect { x: 0, y: 0, w: 0, h: 0 }) }
+    let tall = d.card_tall()
+    if tall == 1 {
+        let (yes, no) = d.card_words(c)
+        return (Rect { x: r.x + 3, y: row, w: columns(yes), h: 1 }, Rect { x: r.x + 6 + columns(yes), y: row, w: columns(no), h: 1 })
+    }
+    let all = less(r.w, 5)
+    let half = all / 2
+    (Rect { x: r.x + 2, y: row, w: half, h: tall }, Rect { x: r.x + 3 + half, y: row, w: all - half, h: tall })
+}
+
+/// A press on the open card. A finger may also hit the row beside an answer. Anywhere else nothing happens.
+pub fn Desk.card_tapped(mut d: Desk, x: u64, y: u64) {
+    let (r, row) = d.card_shape()
+    if d.glass.past_card || y + 1 < row || y > row + d.card_tall() || x < r.x || x >= r.x + r.w { return }
+    let (yes, no) = d.card_keys()
+    if d.card_tall() > 1 { d.card_answer(x < no.x) }
+    else if x + 1 < no.x { d.card_answer(true) } else if x < no.x + no.w + 2 { d.card_answer(false) }
+    let _ = yes
+}
+
+/// Draws the two answers: buttons for a finger, words with a key beside each for a keyboard.
+pub fn Desk.draw_card_keys(mut d: Desk, c: Card, t: Theme) {
+    let (yes, no) = d.card_keys()
+    let (says, denies) = d.card_words(c)
+    if d.card_tall() == 1 {
+        if !d.narrow() {
+            d.grid.add_art(art(.Key, yes, t.hot, mix(t.hot, t.panel, 4)))
+            d.grid.add_art(art(.Key, no, t.line, t.panel))
+        }
+        let r = d.card_shape().0
+        let n = d.grid.text(yes.x, yes.y, says, t.good, t.panel, less(r.w, 6))
+        let _ = d.grid.text(yes.x + 3 + n, yes.y, denies, t.bad, t.panel, less(r.w, 9 + n))
+        // A watch has no keys either: its two words are buttons for whoever hears the screen.
+        if d.narrow() {
+            d.grid.mark(yes, PART_BUTTON, c.yes, false)
+            d.grid.mark(no, PART_BUTTON, c.no, false)
+        }
+        return
+    }
+    for (b, label, first) in [(yes, says, true), (no, denies, false)] {
+        let ink = if first { t.panel } else { t.fg }
+        let bg = if first { t.hot } else { t.line }
+        d.grid.fill(b, 32, ink, bg)
+        // Long words take the rows the button has.
+        let lines = wrap(label, less(b.w, 2))
+        let shown = smaller(lines.len(), b.h)
+        for k in 0..shown {
+            let n = smaller(columns(lines[k]), less(b.w, 2))
+            let _ = d.grid.text(b.x + (b.w - n) / 2, b.y + (b.h - shown) / 2 + k, lines[k], ink, bg, n)
+        }
+        d.grid.mark(b, PART_BUTTON, label, false)
+    }
+}
+
+/// How long a question waits in its row before it is put off by itself, in minutes: a day. It stood there every
+/// day until somebody answered, also for a person who never will. Put off, it comes back after a week, then
+/// after a month, and then no more, like one the person put off by hand.
+const STOOD_LONG: u64 = 1440
+
+/// Called while Heme thinks about what to ask. True when the question in sight was put off just now.
+pub fn Desk.settle_stood(mut d: Desk) -> bool {
+    let .Some(a) = d.settle.ask else { return false }
+    if a.id == "first" || !ask_listed(MOVING_ORDER, a.id) || d.settle.focus || d.settle.typing != "" { return false }
+    let now = std.num.max(d.time() / 60_000, 1)
+    let since = d.settle.moving.mark("stood")
+    if since is .Some(x) { if x.key == a.id {
+        if now < x.at || now - x.at < STOOD_LONG { return false }
+        d.settle.moving.keep("stood", "", now, 0)
+        d.settle_choose(a.id.clone(), "later")
+        return true
+    } }
+    d.settle.moving.keep("stood", a.id, now, 0)
+    d.settle_later()
+    false
+}
+
+/// Whether a finger answers here, not a key: on a phone also when its own keyboard typed a moment ago.
+pub fn Desk.answers_by_finger(d: Desk) -> bool { d.by_finger() || d.narrow() && (d.touched || !d.keyed) }

@@ -1408,6 +1408,7 @@ WAITING = [
 
 # Nothing typed is lost (core/listens.blood, core/ring.blood, core/tongue_sure.blood, core/past.blood, core/parts.blood)
 WEEK = [
+    ("share.give.plain", "Give this to {who} and to nobody else: it opens on their device.", "أعطِ هذا إلى {who} ولا أحد غيره: يُفتح على جهازه.", "Geben Sie das {who} und niemandem sonst: Es wird auf dem Gerät dort geöffnet.", "Donnez ceci à {who} et à personne d’autre : à ouvrir sur son appareil.", "Dé esto a {who} y a nadie más: se abre en su dispositivo."),
     # the prompt while a thing's own field takes the letters
     ("prompt.field", "Writing in {name}. Press here to talk to Heme", "الكتابة في {name}. اضغط هنا للتحدث مع Heme", "Sie schreiben in {name}. Hier drücken, um mit Heme zu sprechen", "Vous écrivez dans {name}. Appuyez ici pour parler à Heme", "Escribe en {name}. Pulse aquí para hablar con Heme"),
     ("prompt.field.short", "Writing in {name}", "الكتابة في {name}", "Sie schreiben in {name}", "Vous écrivez dans {name}", "Escribe en {name}"),

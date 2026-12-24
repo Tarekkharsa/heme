@@ -593,3 +593,90 @@ test "week: the page to write on is a field with its text, its lines and its car
     assert parts.contains("\t29 December 2026: Holiday\n") && parts.contains("\t25 December 2026\n")
     assert !parts.contains("•")
 }
+
+/// A shopping list on a phone that shares, and the card that asks whether to share it.
+priv fn wk_share(w: u64, h: u64) -> Desk {
+    let d = wk_desk(w, h, "browser")
+    d.shares.unnamed = true
+    let _ = wk_say(mut d, "a shopping list")
+    d.shell_line("circle new hub.example:443")
+    let _ = d.tick(d.now + 500)
+    let _ = wk_say(mut d, "share the shopping list with sara")
+    // Who it comes from is asked the first time.
+    if d.over != .Card { let _ = wk_say(mut d, "Tom") }
+    let _ = d.tick(d.now + 1500)
+    d
+}
+
+test "week: on a phone a card has two buttons for a finger, the share card shows its picture or says nothing of one, and no question stands for ever" {
+    let d = wk_share(53, 52)
+    assert d.over == .Card
+    let s = wk_screen(mut d)
+    // No letter of a key is named, and each answer is as tall as a finger and half the card wide.
+    assert s.contains("share it") && !s.contains("y share it") && !s.contains("n don't")
+    let (yes, no) = d.card_keys()
+    assert yes.h == 3 && no.h == 3 && yes.w >= 20 && no.w >= 20 && no.x > yes.x + yes.w
+    assert d.parts_text().contains("button\t${yes.x} ${yes.y} ${yes.w} ${yes.h}\tshare it\n") && d.parts_text().contains("button\t${no.x} ${no.y} ${no.w} ${no.h}\tdon't\n")
+    assert d.parts_text().contains("share it, don't?") && !d.parts_text().contains("y share it")
+    // A finger anywhere on the button answers. The link comes with its picture, and only then is it spoken of.
+    wk_tap(mut d, yes.x + yes.w - 2, yes.y + 2)
+    let _ = d.tick(d.now + 1500)
+    s = wk_screen(mut d)
+    assert d.over == .Card && d.card_lay().side > 0 && s.contains("scan the picture")
+    // The picture is on the screen: black and white halves of cells, as wide as it says.
+    let dots: u64 = 0
+    for c in d.grid.cells { if c.ch == 0x2580 && (c.fg == 0 || c.fg == 0xFFFFFF) && (c.bg == 0 || c.bg == 0xFFFFFF) { dots += 1 } }
+    assert dots >= d.card_lay().side * d.card_lay().tall - d.card_lay().side
+    let (_, close) = d.card_keys()
+    wk_tap(mut d, close.x + 2, close.y)
+    assert d.over != .Card
+    // A phone too narrow for the picture says how to hand the link over, and nothing about a picture.
+    let n = wk_share(34, 40)
+    let (share, _) = n.card_keys()
+    wk_tap(mut n, share.x + 2, share.y + 1)
+    let _ = n.tick(n.now + 1500)
+    s = wk_screen(mut n)
+    assert n.over == .Card && n.card_lay().side == 0 && !s.contains("picture") && s.contains("opens on") && s.contains("#share-")
+    // With a keyboard the two answers keep their keys, in one row.
+    let k = wk_share(110, 34)
+    s = wk_screen(mut k)
+    assert s.contains("y share it") && s.contains("n don't") && k.card_keys().0.h == 1
+    k.key('n', 0)
+    assert k.over != .Card
+    // A watch has two words to press, and they are buttons for whoever hears the screen.
+    let w = wk_desk(22, 11, "wear")
+    w.show_card(Card { title: "Sure?", rows: [Line { text: "It goes.", tone: 0 }], yes: "yes", no: "no", act: .ShareDone })
+    s = wk_screen(mut w)
+    assert s.contains("yes") && !s.contains("y yes") && w.parts_text().contains("\tyes\n") && w.parts_text().contains("\tno\n")
+
+    // The question about the language: asked on a phone it says what a finger does, also after its keyboard typed.
+    let p = wk_desk(53, 52, "browser")
+    p.settle.comfort.language = ""
+    p.shell_line("a clock")
+    if p.glass.draft is .Some(_) { p.keep_draft() }
+    p.glass.answer = []
+    // Its row is free once what the last answer offered is gone.
+    p.glass.next_up.all = []
+    let _ = p.tick(p.now + 8000)
+    assert p.st_ask() == "tongue"
+    wk_tap(mut p, 2, 20)
+    p.key('a', 0)
+    p.key(BACK, 0)
+    let _ = p.tick(p.now + 3000)
+    s = wk_screen(mut p)
+    assert s.contains("Which language do you prefer?") && s.contains("touch to answer") && !s.contains("Tab to answer")
+    // It stands for a day. Then it is put off like one the person put off, and the row is free.
+    let _ = p.tick(p.now + 23 * 3_600_000)
+    assert p.st_ask() == "tongue"
+    let _ = p.tick(p.now + 2 * 3_600_000)
+    let _ = p.tick(p.now + 5000)
+    assert p.st_ask() != "tongue" && p.settle.moving.picked("tongue") == "later"
+    assert !wk_screen(mut p).contains("Which language")
+    // A clear sentence answers it before it is ever asked.
+    let q = wk_desk(53, 52, "browser")
+    q.settle.comfort.language = ""
+    let _ = wk_say(mut q, "remind me to take my tablets at 8")
+    q.glass.answer = []
+    let _ = q.tick(q.now + 8000)
+    assert q.st_ask() != "tongue" && moving_language_known(q.settle.comfort.language)
+}
