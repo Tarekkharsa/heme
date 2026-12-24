@@ -474,6 +474,14 @@ final class PartTests: XCTestCase {
         XCTAssertEqual(Invitation("heme://10.0.0.2:7000/#\(code)")?.link, "http://10.0.0.2:7000/#\(code)")
         XCTAssertEqual(Invitation("Come in: https://Hub.example/#\(code) see you")?.hub, "hub.example:443")
         XCTAssertEqual(Invitation("https://hub.example#\(code)")?.sealed, true)
+        XCTAssertEqual(["ABCDEFGH-JKMNPQRS-TVWXYZ01", "share-ABCDEFGHJKMNPQRSTVWXYZ", "card-ABCDEFGHJKMNPQRSTVWXYZ"].map { Invitation("http://10.0.0.2:7000/#\($0)")?.circle }, [true, false, false])
+        // A hub this device has used is never reached in another way without a question.
+        let hub = "changes-\(UUID().uuidString.lowercased()).example:7443", plain = Invitation("http://\(hub)/#\(code)")!, sealed = Invitation("https://\(hub)/#\(code)")!
+        XCTAssertFalse(HubPipe.changes(sealed))
+        HubPipe.remember(sealed)
+        _ = HubPipe.direct(hub, .main)
+        XCTAssertTrue(HubPipe.changes(plain))
+        XCTAssertFalse(HubPipe.changes(sealed))
         for bad in ["", "heme://", "heme://host/#short", "javascript:alert(1)", "http://u:p@host/#\(code)", "http://host/\(code)"] { XCTAssertNil(Invitation(bad), bad) }
     }
     func testWords() {

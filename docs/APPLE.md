@@ -48,7 +48,7 @@ object to an app that makes programs from words (rule 2.5.2), although Heme only
 | Typing | tap near the prompt, or the first key of the bar; also a real keyboard and dictation | tap the last row: speak, scribble or type | keys. The left Option is Alt, the right one types symbols |
 | Pages | a mouse wheel or trackpad | the crown | wheel or trackpad |
 | Letters | pinch | fixed, at least 18 across | Command + and - |
-| Joining a circle | open a `heme://` link, or "scan" in the bar | from the iPhone: "Join, and ask on the watch too" | open a link |
+| Joining a circle | open a `heme://` link, or "scan" in the bar | from the iPhone, which asks "Ask on the watch too?" | open a link |
 | The circle | direct, while Heme is open | through the iPhone | direct, also when the window is hidden |
 | Microphone, speaker | yes | yes | yes |
 | Turns speech into words itself | where Apple has the language on the device | no | the same |

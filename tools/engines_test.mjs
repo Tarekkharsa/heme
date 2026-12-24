@@ -272,7 +272,8 @@ async function inside() {
         const inside = Object.entries(all).filter(([o]) => o !== e).map(([, p]) => p); let asks
         for (let t = 0; t < 40 && !asks; t++) for (const p of inside) if (!asks && await p.shows(/let this device in\?/, 300)) asks = p
         if (asks) { await sleep(900); await asks.say('y') }
-        check(e, 'joins a circle from the link', await all[e].shows(/● desk/, 15000), await all[e].text())
+        // A phone's first line has room for one name: with three inside it may be another one, and "+1" is the rest.
+        check(e, 'joins a circle from the link', await all[e].shows(/● desk|\+1 ● /, 15000), await all[e].text())
       }
       await sleep(2000)
       for (const [e, p] of Object.entries(all)) await p.say(`\nwrite notes/from-${e}.txt written in ${e}\n`)

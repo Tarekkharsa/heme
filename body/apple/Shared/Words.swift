@@ -88,6 +88,8 @@ enum Words {
 struct Invitation: Equatable, Identifiable {
     let link: String, hub: String, sealed: Bool
     var id: String { link }
+    /// Whether it leads into a circle. A link to one shared thing and one of a card say what they are.
+    var circle: Bool { let code = link.split(separator: "#", maxSplits: 1).last?.lowercased() ?? ""; return !["share-", "card-"].contains { code.hasPrefix($0) } }
 
     init?(_ text: String) {
         let pattern = #"(?i)\b(heme|https?)://([a-z0-9._-]{1,253}|\[[0-9a-f:.]{2,45}\])(:\d{1,5})?/?#([!-~]{16,512})"#

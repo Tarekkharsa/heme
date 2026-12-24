@@ -11,7 +11,10 @@ import WatchKit
 final class Front: ObservableObject {
     static let shared = Front()
 
-    @Published var invitation: Invitation?
+    /// A link that would reach a hub this device already uses in another way, with or without encryption on the way there.
+    @Published var other: (link: Invitation, outside: Bool)?
+    /// An invitation that a watch could take too. A watch can't scan or type one.
+    @Published var forWatch: Invitation?
     /// Words from Siri, a shortcut or the Action button.
     @Published var words: String?
     @Published var stopped: String?
@@ -142,10 +145,19 @@ final class Front: ObservableObject {
     /// Any app and any web page can send a link, so a person decides.
     func open(_ url: URL) {
         let at = url.absoluteString
-        if at.hasPrefix("heme:open/") && at.count <= 600 { host?.reopen(at) } else { offer(at) }
+        if at.hasPrefix("heme:open/") && at.count <= 600 { host?.reopen(at) } else { offer(at, outside: true) }
     }
-    func offer(_ text: String) {
-        if let i = Invitation(text) { invitation = i } else { host?.say("There is no invitation in that.") }
+    /// The kernel asks before it joins or takes anything, in the person's own language, and knows what the link is: a circle,
+    /// one shared thing or a card that brings things back. `outside`: no person scanned it here.
+    func offer(_ text: String, outside: Bool) {
+        guard let i = Invitation(text) else { host?.say("There is no invitation in that."); return }
+        if HubPipe.changes(i) { other = (i, outside) } else { take(i, outside) }
+    }
+    func take(_ i: Invitation, _ outside: Bool) {
+        host?.join(i, outside: outside)
+        #if os(iOS)
+        if i.circle && Relay.shared.hasWatch { forWatch = i }
+        #endif
     }
     /// Only after a touch or a key on the question.
     func say(_ words: String) {
@@ -177,15 +189,18 @@ struct Questions: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onOpenURL { front.open($0) }
-            .alert("Join this circle?", isPresented: open(\.invitation), presenting: front.invitation) { i in
-                Button("Join") { front.host?.join(i) }
-                #if os(iOS)
-                if Relay.shared.hasWatch { Button("Join, and ask on the watch too") { front.host?.join(i); Relay.shared.pass(i) } }
-                #endif
+            .alert("Use this link?", isPresented: open(\.other), presenting: front.other) { o in
+                Button("Use it") { front.take(o.link, o.outside) }
                 Button("Cancel", role: .cancel) {}
-            } message: { i in
-                Text("Its hub is \(i.hub). The devices of a circle share everything you make. Join only a circle of your own.")
+            } message: { o in
+                Text("It leads to \(o.link.hub), which this device already uses, but in another way than before. Use it only if it is yours.")
             }
+            #if os(iOS)
+            .alert("Ask on the watch too?", isPresented: open(\.forWatch), presenting: front.forWatch) { i in
+                Button("Ask there too") { Relay.shared.pass(i) }
+                Button("Only here", role: .cancel) {}
+            } message: { _ in Text("Your watch can come into this circle as well.") }
+            #endif
             .alert("Ask Heme this?", isPresented: open(\.words), presenting: front.words) { w in
                 Button("Ask") { front.say(w) }
                 Button("Cancel", role: .cancel) {}

@@ -125,7 +125,7 @@ final class Relay: NSObject, WCSessionDelegate {
     }
     func session(_ s: WCSession, didReceiveUserInfo info: [String: Any] = [:]) {
         guard let link = info["invitation"] as? String else { return }
-        DispatchQueue.main.async { Front.shared.offer(link) }
+        DispatchQueue.main.async { Front.shared.offer(link, outside: true) }
     }
 
     final class PhonePipe: HubPipe {

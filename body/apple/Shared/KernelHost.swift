@@ -163,12 +163,12 @@ final class KernelHost: NSObject {
             host.stir()
         }
     }
-    func join(_ i: Invitation) {
+    func join(_ i: Invitation, outside: Bool = false) {
         HubPipe.remember(i)
         post { host in
             if !host.running { host.begin(false) }
             guard host.running else { return }
-            host.ok(kernel_join(host.k, i.link))
+            host.ok(kernel_join(host.k, (outside ? "outside " : "") + i.link))
             host.stir()
         }
     }

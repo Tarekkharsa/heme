@@ -91,12 +91,11 @@ final class ScreenTests: XCTestCase {
     }
     func testInvitationIsAskedAbout() {
         start()
-        app.open(URL(string: "heme://192.168.1.5:7000/#ABCDEFGHJKMNPQRSTVWXYZ0123456789")!)
-        let no = app.alerts.buttons["Cancel"]
-        XCTAssertTrue(no.waitForExistence(timeout: 60))
-        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS '192.168.1.5:7000'")).firstMatch.exists)
+        app.open(URL(string: "heme://127.0.0.1:9/#144GJ289-144GJ289-144GJ289-144GJ289-144GJ289-144GJ289-144GJ289-144MSA0H")!)
+        // Heme asks, once and in its own words, and no alert of the app stands before it.
+        until("Heme's question") { text.contains("join this circle?") && text.contains("Another app sent") }
+        XCTAssertFalse(app.alerts.firstMatch.exists)
         shot("5 invitation")
-        no.tap()
     }
     func testSideways() {
         XCUIDevice.shared.orientation = .landscapeLeft

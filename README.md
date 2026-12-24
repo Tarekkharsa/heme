@@ -55,6 +55,9 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
   computer, by comparing six digits. A risky action shows a card with exactly what will be done, and only a touch says yes. A voice never does.
 - **One card brings everything back.** "Make me a card" keeps a locked copy of your things where your devices meet, and shows a picture
   and eight groups of letters. If your only device is lost, scan or type the card on a new one. No account, and the hub can't read the copy.
+- **Agents in your hand.** "What are my agents doing?" shows the coding agents of [T3 Code](https://github.com/pingdotgg/t3code) on your computer, from a
+  phone or a watch: answer what they ask, stop one, or start one with a pass that says what it may do and ends by itself after some
+  hours. Tried only with a stand-in of T3 Code so far. [How](docs/AGENTS-IN-HAND.md)
 - **Agents propose, people decide.** Text from outside is marked, and an agent that read some can't act on it alone.
 - **All of them work as one.** Work goes to the device that does it best now: by battery, heat, how busy it is and how fast it answered before.
   A device where nothing happens may sleep.

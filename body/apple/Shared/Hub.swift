@@ -55,6 +55,8 @@ class HubPipe {
 
     /// The hubs that were invited to with https, where the kernel only keeps HOST:PORT.
     static func sealed(_ at: String) -> Bool { at.hasSuffix(":443") || (UserDefaults.standard.stringArray(forKey: "sealed") ?? []).contains(at) }
+    /// Whether the link would change how a hub this device has used is reached. A stranger's link could cut it off that way.
+    static func changes(_ i: Invitation) -> Bool { !i.hub.hasSuffix(":443") && (UserDefaults.standard.stringArray(forKey: "used") ?? []).contains(i.hub) && sealed(i.hub) != i.sealed }
     static func remember(_ i: Invitation) {
         var all = (UserDefaults.standard.stringArray(forKey: "sealed") ?? []).filter { $0 != i.hub }
         if i.sealed { all.append(i.hub) }
@@ -62,6 +64,8 @@ class HubPipe {
     }
     static func direct(_ at: String, _ queue: DispatchQueue) -> HubPipe? {
         guard let (host, port) = split(at) else { return nil }
+        let used = UserDefaults.standard.stringArray(forKey: "used") ?? []
+        if !used.contains(at) { UserDefaults.standard.set(Array((used + [at]).suffix(20)), forKey: "used") }
         return sealed(at) ? SocketPipe(at, queue) : StreamPipe(host, port, queue)
     }
 }

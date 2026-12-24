@@ -8,7 +8,7 @@ struct Scanning: ViewModifier {
     @State private var found: String?
 
     func body(content: Content) -> some View {
-        content.sheet(isPresented: $front.scanning, onDismiss: { if let f = found { found = nil; front.offer(f) } }) {
+        content.sheet(isPresented: $front.scanning, onDismiss: { if let f = found { found = nil; front.offer(f, outside: false) } }) {
             Scanner { found = $0; front.scanning = false }
                 .ignoresSafeArea()
                 .overlay(alignment: .bottom) { Text("Point the camera at an invitation").padding().background(.regularMaterial, in: Capsule()).padding(.bottom, 40) }
