@@ -85,6 +85,8 @@ DAY = [
     # the computer that runs only Heme (core/machine.blood)
     ("machine.here", "That can only be done at this computer itself.", "لا يمكن فعل ذلك إلا من هذا الحاسوب نفسه.", "Das geht nur an diesem Computer selbst.", "Cela ne peut se faire que sur cet ordinateur même.", "Eso solo se puede hacer en este mismo ordenador."),
     ("machine.web", "I can't show web pages yet, and this computer has nothing but Heme. On a phone or another computer: {name}", "لا أستطيع عرض صفحات الإنترنت بعد، وليس على هذا الحاسوب غير Heme. على هاتف أو حاسوب آخر: {name}", "Webseiten kann ich noch nicht zeigen, und auf diesem Computer ist nur Heme. Auf einem Handy oder einem anderen Computer: {name}", "Je ne sais pas encore montrer de pages web, et cet ordinateur n’a que Heme. Sur un téléphone ou un autre ordinateur : {name}", "Todavía no sé mostrar páginas web, y este ordenador solo tiene Heme. En un teléfono u otro ordenador: {name}"),
+    ("files.own", "This is one of Heme's own settings, so I keep it. Say what you want different instead.", "هذا من إعدادات Heme نفسه، لذلك أُبقيه. قل ما تريد تغييره بدلاً من ذلك.", "Das ist eine von Hemes eigenen Einstellungen, also bleibt sie. Sag lieber, was anders sein soll.", "C’est un des réglages de Heme lui-même, je le garde donc. Dis plutôt ce que tu veux changer.", "Es uno de los ajustes del propio Heme, así que lo conservo. Di mejor qué quieres cambiar."),
+    ("files.new", "A new page. Write on it, then save it.", "صفحة جديدة. اكتب فيها ثم احفظها.", "Eine neue Seite. Schreib darauf und speichere sie dann.", "Une nouvelle page. Écris dessus, puis enregistre-la.", "Una página nueva. Escribe en ella y luego guárdala."),
     ("battery.none", "This device doesn't tell me about a battery.", "هذا الجهاز لا يخبرني عن بطارية.", "Dieses Gerät sagt mir nichts über einen Akku.", "Cet appareil ne me dit rien d’une batterie.", "Este dispositivo no me dice nada de una batería."),
     ("battery.full", "The battery is full.", "البطارية ممتلئة.", "Der Akku ist voll.", "La batterie est pleine.", "La batería está llena."),
     ("battery.charging", "{n} percent, and charging.", "{n} بالمئة، وهي تُشحن.", "{n} Prozent, und er lädt.", "{n} pour cent, et elle se charge.", "{n} por ciento, y se está cargando."),
@@ -197,6 +199,7 @@ LABELS = [
     ("in the middle", "في الوسط", "in die Mitte", "au milieu", "al centro"),
     ("send it", "أرسله", "senden", "l’envoyer", "enviarlo"),
     ("delete it", "احذفه", "löschen", "le supprimer", "eliminarlo"),
+    ("a new page", "صفحة جديدة", "neue Seite", "une nouvelle page", "una página nueva"),
     ("undo the last thing", "تراجع عن آخر شيء", "das Letzte rückgängig", "annuler la dernière chose", "deshacer lo último"),
     ("show what you can do", "أرني ما تستطيع", "zeigen, was geht", "montrer ce qui est possible", "mostrar qué se puede hacer"),
     ("show that day", "أظهر ذلك اليوم", "den Tag zeigen", "montrer ce jour", "mostrar ese día"),
