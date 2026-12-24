@@ -304,6 +304,9 @@ static bool online(void) {
   return clock_right() || now_ms() - since > 30000;
 }
 
+/* What this body can do. As the whole system there is nothing under Heme to send a person to. */
+static uint32_t powers_now(void) { return (online() ? 2u : 0u) | POWER_LETTERS | (opt.system ? POWER_MACHINE : 0u); }
+
 static uint32_t probe_frames; enum { PROBE_ID = 0xFFFFFFF0u };
 void on_link(bool up) {
   if (probe_hub[0]) {
@@ -378,7 +381,7 @@ int ui_main(void) {
   K.arena = arena;
   input_open(); lay_out(); count_cells(); all_dirty = true;
   mouse_x = screen.w / 2; mouse_y = screen.h / 2;
-  uint64_t t0 = now_ms(), net_at = 0; K.powers = (online() ? 2u : 0u) | POWER_LETTERS;
+  uint64_t t0 = now_ms(), net_at = 0; K.powers = powers_now();
   int64_t clock_gap = (int64_t)unix_ms() - (int64_t)t0;
   update_before(&K); /* when a new version is taken, it starts instead, before anything is opened */
   wake_kernel(); enter_circle(); awake = true; used_at = 0;
@@ -416,7 +419,7 @@ int ui_main(void) {
       const char* news = update_look(&K, online()); if (news) TRY(kernel_note(&K, news));
       /* The kernel hears of the network, and of the right time, only when it starts. Everything it
          has is in the ledger, so it is started again when nobody is in the middle of something. */
-      uint32_t have = (online() ? 2u : 0u) | POWER_LETTERS; int64_t gap = (int64_t)unix_ms() - (int64_t)now; bool jumped = llabs(gap - clock_gap) > 5000;
+      uint32_t have = powers_now(); int64_t gap = (int64_t)unix_ms() - (int64_t)now; bool jumped = llabs(gap - clock_gap) > 5000;
       if (((have & ~K.powers) || jumped) && (!used_at || now - used_at > 60000)) {
         K.powers = have; clock_gap = gap;
         TRY(kernel_save(&K)); TRY(kernel_start(&K, wall(), false, 0)); all_dirty = true;

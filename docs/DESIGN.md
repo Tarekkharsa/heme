@@ -532,7 +532,8 @@ A body with a microphone records only while the kernel says so (tick bit LISTEN 
 Power bits for `heme_boot`: 1 model, 2 net, 4 ears, 8 voice, 16 hands, 32 microphone, 64 speaker, 128 screen lock,
 256 guests, 512 can look at an old system, 1024 lends a web browser, 2048 can make its letters larger,
 4096 the system under it also rings what the kernel lists when Heme is closed,
-8192 it opens web pages, 16384 it has a telephone, 32768 it has a camera app and photos.
+8192 it opens web pages, 16384 it has a telephone, 32768 it has a camera app and photos,
+65536 Heme is all this computer runs (`core/machine.blood`): no answer may send the person to a system under it.
 
 Helper programs (the terminal body starts them, each without a shell):
 
