@@ -374,7 +374,7 @@ esac
     with wave.open(f"{work}/answer.wav", "wb") as f: f.setparams((1, 2, 24000, 0, "NONE", "")); f.writeframes(b"".join(struct.pack("<h", int(9000 * math.sin(i * 0.1))) for i in range(48000)))
     # Loud and soft like a voice, 30 seconds.
     put("page.html", "<title>a page</title>"); open(f"{work}/talk.pcm", "wb").write(b"".join(struct.pack("<h", int(16000 * math.sin(i / 16000 * 2 * math.pi * 220) * (0.4 + 0.6 * abs(math.sin(i / 16000 * 9))))) for i in range(480000)))
-    port = free(18800); hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--page", f"{work}/page.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    port = free(18800); hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--page", f"{work}/page.html", "--letters", "none"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pc = Term("--ledger", f"{work}/pc", "--companion", helper, "--hub", f"127.0.0.1:{port}", "--no-net", exe=f"{ROOT}/out/heme-linux-x64", cols=110, rows=34)
     pc_line = lambda s: [pc.send(k, 0.06) for k in ("\x1b", *s, "\r")]
     pc_shows = lambda rx, t=8: pc.until(lambda: re.search(rx, pc.text()), t)
@@ -489,7 +489,7 @@ def letters():
         out = sh("dumpsys notification --noredact"); out = out.split("Notification List:")[1].split("\n  mArchive")[0] if "Notification List:" in out else ""
         return [r for r in re.split(r"(?=NotificationRecord\()", out) if f"pkg={APP} " in r]
     keeps = lambda: "isForeground=true" in sh(f"dumpsys activity services {APP}/.Keep", check=False)
-    port = free(18900); hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--page", f"{ROOT}/out/heme.html"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    port = free(18900); hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--page", f"{ROOT}/out/heme.html", "--letters", "none"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     pc = Term("--ledger", f"{work}/tom", "--hub", f"127.0.0.1:{port}", "--no-net", exe=f"{ROOT}/out/heme-linux-x64", cols=110, rows=34)
     pc_type = lambda s: [pc.send(k, 0.06) for k in (*s, "\r")]
     pc_line = lambda s: [pc.send(k, 0.06) for k in ("\x1b", *s, "\r")]

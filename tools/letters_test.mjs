@@ -1,6 +1,7 @@
 // Messages between people who both have Heme, through the real hub: Tom in a browser on a computer, Anna in a
 // browser on a phone, Eve with a watch and Layla with an Arabic phone as kernels in Node. Each person has a circle
-// of their own. `node tools/letters_test.mjs` after tools/build-core.sh, build-hub.sh and build-web.py.
+// of their own. First Tom and Anna are never there together: he writes and closes his browser, she opens hers and
+// has it, from the hub's letterbox. `node tools/letters_test.mjs` after tools/build-core.sh, build-hub.sh and build-web.py.
 // Pictures go to out/shots/letters-*.png. Chrome runs without a screen and without sound.
 import { spawn } from 'child_process'
 import fs from 'fs'
@@ -27,7 +28,8 @@ const linkIn = (text, what = 'share-') => {
 }
 
 const port = await new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)) }) })
-const hub = spawn(`${root}/out/heme-hub`, ['--port', port, '--page', `${root}/out/heme.html`], { stdio: 'ignore' }); await sleep(500)
+// The letterbox is a folder of this test, never the one a real hub of this user has.
+const hub = spawn(`${root}/out/heme-hub`, ['--port', port, '--page', `${root}/out/heme.html`, '--letters', `${dir}/letters`], { stdio: 'ignore' }); await sleep(500)
 
 /// A device as a kernel in Node, at the real hub, with its own randomness.
 async function device(name, cols, rows, o = {}) {
@@ -86,18 +88,22 @@ async function browser(who) {
     key: c => js(`heme.key(${c})`),
     shot: async n => fs.writeFileSync(`${shots}/letters-${n}.png`, Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')),
     stop: () => { cdp.close(); chrome.kill() },
+    // The person closes the browser: it ends as it does for them, and what the page saved is still in its folder.
+    quit: async () => { const gone = new Promise(r => chrome.on('exit', r)); raw('Browser.close'); await Promise.race([gone, sleep(5000)]); chrome.kill() },
   }
 }
 
-const tom = await browser('tom'), anna = await browser('anna')
+let tom = await browser('tom'), anna = null
+const errors = [], restarts = async p => (await p.js('heme.restarts')) ?? 0
+let restarted = 0
 const eve = await device('wear', 22, 11, { round: true }), layla = await device('android', 53, 52, { powers: 2048 })
 /// Arabic stands on the screen in the order it is seen, from the right.
 const seen = (text, s) => text.includes(s) || text.includes([...s].reverse().join(''))
 const has = (p, s, t) => until(async () => seen((await p.text()) ?? '', s), t)
 try {
-  await tom.view(1280, 800, 1, false); await anna.view(390, 844, 3, true)
-  await tom.go(`http://localhost:${port}/`); await anna.go(`http://localhost:${port}/`)
-  for (const p of [tom, anna]) await p.line('circle new')
+  await tom.view(1280, 800, 1, false)
+  await tom.go(`http://localhost:${port}/`)
+  await tom.line('circle new')
   for (const d of [eve, layla]) d.line('circle new')
   await sleep(2000)
 
@@ -111,6 +117,19 @@ try {
   check('a link to give to Anna', link.includes('#share-'), await tom.text())
   await tom.key('y'.codePointAt(0))
 
+  // Anna's browser was never open. His words lie in the hub's letterbox, and that is all he is told.
+  await tom.key(27); await tom.line('open the conversation with Anna')
+  check('with nobody of Anna there it says: in the letterbox', await has(tom, 'in the letterbox', 15000), await tom.text())
+  check('and that this device needn\'t stay on', (await tom.text()).includes('waits in the letterbox'), await tom.text())
+  check('never sent, arrived or read', !/\b(sent|arrived|read)\b/.test((await tom.text()).split('\n').filter(l => l.includes('letterbox')).join(' ')), await tom.text())
+  await sleep(1000); await tom.shot('letterbox-tom')
+  const boxes = () => fs.existsSync(`${dir}/letters`) ? fs.readdirSync(`${dir}/letters`).map(f => fs.readFileSync(`${dir}/letters/${f}`)) : []
+  check('the hub holds sealed boxes, and none of his words', boxes().length === 1 && !boxes()[0].includes("I'm late") && !boxes()[0].includes('Tom'), boxes().length)
+  // Tom closes his browser. Only now does Anna open hers.
+  errors.push(...tom.errors); restarted += await restarts(tom); await tom.quit()
+  anna = await browser('anna'); await anna.view(390, 844, 3, true); await anna.go(`http://localhost:${port}/`)
+  await anna.line('circle new'); await sleep(2000)
+
   // Anna opens it on her phone: who wants to write, and that it is text from outside.
   await anna.line(link)
   check('Anna is asked, plainly', await has(anna, 'Tom wants to write with you', 12000) && (await anna.text()).includes('never does'), await anna.text())
@@ -118,15 +137,23 @@ try {
   check('the conversation opens with his words', await has(anna, "I'm late", 12000), await anna.text())
   await sleep(1500); await anna.shot('phone')
 
-  // She answers in the field; Tom sees it, and that it was read.
+  // She answers in the field, and closes her browser when it lies in the letterbox. Then Tom opens his: her
+  // answer is there, and that his own words were read, which her phone wrote into the conversation.
   await anna.line('on my way, 10 minutes')
+  check('her answer lies in the letterbox too', await has(anna, 'in the letterbox', 15000), await anna.text())
+  await sleep(1000); await anna.shot('letterbox-anna')
+  errors.push(...anna.errors); restarted += await restarts(anna); await anna.quit()
+  tom = await browser('tom'); await tom.view(1280, 800, 1, false); await tom.go(`http://localhost:${port}/`)
   await tom.line('open the conversation with Anna')
   check("Tom's computer has her answer", await has(tom, 'on my way, 10 minutes', 12000), await tom.text())
   check('and says what is known of his own', await has(tom, 'read', 12000), await tom.text())
   await sleep(1000); await tom.shot('computer')
   await tom.key(27)
+  // From here on both are there.
+  anna = await browser('anna'); await anna.view(390, 844, 3, true); await anna.go(`http://localhost:${port}/`)
 
-  // A sentence is enough now, both ways.
+  // A sentence is enough now, both ways. Her conversation is open: what a page says when it starts doesn't hide it.
+  await anna.line('open the conversation with Tom'); await has(anna, 'on my way, 10 minutes', 12000)
   await tom.line('tell Anna dinner is at 8')
   check('a sentence goes at once', await has(anna, 'dinner is at 8', 12000), await anna.text())
 
@@ -152,6 +179,7 @@ try {
   check('so has the Arabic phone, from the right', await until(() => layla.parts().includes('الخبز'), 12000), layla.parts())
   await sleep(1500)
   eve.shot(`${shots}/letters-watch.png`, 20); layla.shot(`${shots}/letters-arabic.png`, 16); await tom.shot('group')
-  check('nothing went wrong in the pages', tom.errors.length === 0 && anna.errors.length === 0 && await tom.js('heme.restarts') === 0 && await anna.js('heme.restarts') === 0, [...tom.errors, ...anna.errors])
-} finally { tom.stop(); anna.stop(); eve.stop(); layla.stop(); hub.kill() }
+  errors.push(...tom.errors, ...anna.errors); restarted += await restarts(tom) + await restarts(anna)
+  check('nothing went wrong in the pages', errors.length === 0 && restarted === 0, [...errors, `restarts: ${restarted}`])
+} finally { tom.stop(); anna?.stop(); eve.stop(); layla.stop(); hub.kill() }
 await sleep(300); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); console.log('failed:', bad); process.exit(bad ? 1 : 0)

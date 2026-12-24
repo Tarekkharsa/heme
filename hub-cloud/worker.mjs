@@ -93,11 +93,13 @@ export class Room extends DurableObject {
     }
     const me = this.of(ws, now); me.heard = now
     const others = this.sockets(true).filter(s => s !== ws)
-    // A frame about the copy for a card is for the hub itself. This one keeps none: it answers the question
-    // with that at once, so that the person is told instead of waiting, and passes nothing of it on.
-    if (frame.byteLength > 5 && Buffer.from(frame, 0, 5).toString('latin1') === 'HEME3') {
+    // A frame about the copy for a card (HEME3) or about the letterbox of shared rooms (HEME4) is for the hub
+    // itself. This one keeps neither: it answers the question with that at once, so that the person is told
+    // instead of waiting, and passes nothing of it on. What a letterbox here would take: docs/SHARING.md.
+    const kind = frame.byteLength > 5 ? Buffer.from(frame, 0, 5).toString('latin1') : ''
+    if (kind === 'HEME3' || kind === 'HEME4') {
       if (!me.frames.take(1, now)) return end(ws, 1013)
-      if (frame.byteLength === 6 && new Uint8Array(frame)[5] === 0x3f) try { ws.send(Buffer.from('HEME3!')) } catch {} // it just left
+      if (frame.byteLength === 6 && new Uint8Array(frame)[5] === 0x3f) try { ws.send(Buffer.from(kind + '!')) } catch {} // it just left
       return
     }
     if (!me.frames.take(1, now) || !me.bytes.take(frame.byteLength, now) || !this.whole.take(frame.byteLength * others.length, now)) return end(ws, 1013)

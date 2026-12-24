@@ -204,7 +204,7 @@ Messages are such a thing: `docs/LETTERS.md`.
 ## Stopping
 
 Stopping writes `end`, which every device of both people takes as the last word: from then on it copies nothing in either direction. For thirty days the
-devices stay in the room, only to tell `end` to latecomers, and then forget the key. Taking the widget away is stopping too, and empties nothing on the
+devices stay in the room, only to tell `end` to latecomers, and then forget the key. At a hub with a letterbox `end` lies there too, alone (below). Taking the widget away is stopping too, and empties nothing on the
 other side. A person's other devices also hear of the end through their circle.
 
 What stopping can't undo, and the screen says so:
@@ -214,6 +214,177 @@ What stopping can't undo, and the screen says so:
 - Devices that have not heard of the end yet go on among themselves until they do. One that stays away for more than thirty days never hears of it, and
   tells its person's other devices that the thing is shared. Nothing crosses to the other person unless a device of theirs did the same.
 - To share the same thing again you make a new link. The old one opens nothing, and says so.
+
+## The letterbox
+
+Two people's devices are seldom on at the same moment. So the hub keeps, for each shared thing, what its devices last put there, sealed, and a device
+that comes later takes it. The code is `core/share_box.blood` and `hub/letterbox.blood`. Nothing here is audited either.
+
+**What it rests on:** a shared thing is four small files that are merged, each with a version that says what it was made knowing. So no queue is needed:
+one sealed box for each file, the newest, and an older one is simply behind. **The other way, weighed:** a queue of sealed messages for each device, as a
+messenger's server keeps. It needs a key of its own for every device that the others know, an order, and room per device that a stranger could fill; and
+the same state would travel in two forms. Not taken (see "Better" at the end of this section).
+
+### Keys
+
+All of them come from the thing's secret, so whoever holds the link holds them, and the hub holds none.
+
+| Key | From `ring` with | Used for |
+| --- | --- | --- |
+| the place's key, Ed25519 | `"heme share 1 box post"` as its seed | The place is `SHA-256("heme box place" + public key)`. A connection is let at a place when it signs the hub's number for this connection with it. The hub sees the public key, which opens nothing |
+| the number key | `"heme share 1 box number"` | `number = HMAC-SHA256(format, slot, padded content)`, 32 bytes in the box's head |
+| the seal key | `"heme share 1 box seal"` | the key of one box is `HKDF-Expand(seal key, "heme box 1 lock " + head)`; ChaCha20-Poly1305 with the head as associated data |
+
+A box is: format (1), slot (0 `about`, 1 `end`, 2 `source`, 3 `state`), the number, then sealed: a length, the file's version exactly as it travels in the
+room (who made it, what it knew, its hash) and its text, filled with zeros to a multiple of 512. It is 562 to 66,098 bytes. It opens only when the seal
+opens, the number is the HMAC of what came out, the slot is the head's, the file is that slot's, and the text has the version's hash.
+
+**No nonce can repeat, because there is none.** The key of a box is made from everything in the box (a synthetic IV). No device counts or draws anything
+for it, so a restart, a copy brought back, two devices from one save or a bad random source change nothing: two boxes have one key only when they are the
+same box. The price is that the same file and version give the same box on every device. The hub sees that two devices put the same thing, which it
+could tell anyway, and devices use it: a box is known by its hash without being fetched. Version numbers are the other thing that must not repeat: a
+device that takes a box moves its clock above every number the box knows, its own earlier ones too, so one brought back from an old copy numbers on above them.
+
+### Frames
+
+On the connection a device has anyway, frames that begin with `HEME4` are for the hub. A device asks only when it holds a shared thing at that hub.
+
+| Device says | Hub answers |
+| --- | --- |
+| `HEME4?` | `HEME4=` a number for this connection (16 bytes), the largest box (u32), the days it keeps one (u32); `HEME4!` when it has no letterbox |
+| `HEME4W` place, public key, signature over `"heme box 1 watch"`, place, the number | `HEME4w` place, 0 and what lies there (four times: SHA-256, size, day; zeros for none), or why not. From then on `HEME4*` place and the same list whenever another connection changes a box |
+| `HEME4P` place, slot, size, SHA-256 of the box, SHA-256 of the box it takes the place of (left out for none) | `HEME4p` place, slot, 0 go on, or why not, and what lies there. `HEME4k` at once when that very box lies there already: it then stays for its days again |
+| `HEME4+` place, slot, offset, up to 48,000 bytes | after the last piece `HEME4k` place, slot, 0 kept or why not, and what lies there |
+| `HEME4G` place, slot, offset | `HEME4<` place, slot, offset, up to 48,000 bytes |
+| `HEME4D` place, which slots (a bit each) | `HEME4d` place, 0, what lies there |
+| `HEME4-` place | nothing: this connection is no longer told about it |
+
+Why not: 1 too large, 2 full, 3 too often, 4 wrong key, 5 another box lies there than the one named, 6 not whole, 7 not written, 8 too many at once,
+9 this connection hasn't shown the key. **A box only takes the place of the one it names.** A device that hasn't seen what another one put gets 5,
+fetches that box, merges, and puts the result. So no change is written over unseen.
+
+What comes out of a box goes the way a version from a device in the room goes (`Link.settle`): a newer one that knew ours takes its place, an older
+one is dropped, and one made apart is merged value by value from the newest state both knew ("Merging" above). The letterbox counts as a device for that:
+the state a device and the letterbox both held is remembered as agreed on.
+
+### What the hub learns
+
+Which connections show the key of one place, so which circles share something (it knew that from the rooms); when each comes and goes; when a box
+changes, which of the four it is, and its size to the next 512 bytes. From that it can guess that somebody wrote. It never learns what a thing is, a name,
+a word, or who of the two wrote: every device puts the same kind of box. It can't tie a place to a room except by the connection both are asked on.
+
+### A hub that means harm
+
+| It | What comes of it |
+| --- | --- |
+| drops a box, or says "kept" and keeps nothing | The device that was away doesn't get it until one of each side is on at once, as before the letterbox. The writer can't see this: "in the letterbox" is the hub's word, and that is why it never counts as arrived |
+| holds back: shows an old list, or tells nobody | The same, for as long as it does. Nothing is lost: every device keeps what it has until a newer version covers it |
+| puts an old box back | A device that holds something newer sees that its version knew the old one, drops it, and puts its own again. A device that never held anything newer (a new one, or one from an old copy) takes the old state for the present one, which is as much as a hub that drops everything would leave it with; it takes the newer one whenever it meets it, and what it changed meanwhile is merged as made apart |
+| the same, to bring something back | No box can take a file away, so `end` once seen stays; a thing that ended is never taken up again by a device that saw its end, and a person's other devices hear of the end in their own circle. Who is blocked is a file of the person's own circle, where no box reaches |
+| gives answers in another order, or twice | Every answer is held against what was asked (place, slot, offset, size), and a box counts only when its SHA-256 is the listed one and it opens. The order of boxes means nothing; versions do |
+| hands over the box of another room, or of another file | Another room's box doesn't open: other keys. Another file's doesn't either: slot is in the number and in the head. Such a box is fetched once, never again, and written over with the next change |
+| makes one up | It can't: it has no key |
+| says no, or "full" | The message waits on the device, and the words say so |
+
+Somebody at the hub's address who is **not** the hub can read no list and no box and put nothing without the key of the place; eight wrong signatures end the connection.
+
+### Somebody who gets the link or a device later
+
+They hold the keys. They can read what lies there now (the newest state: for a conversation the last 12 messages and the marks; `about`; `source`), put
+boxes (as they could write in the room) and empty the place. Earlier states are gone from an honest hub, which keeps one box for a file. A hub or a
+listener that kept old boxes or old frames can open all of them with the link, for ever: neither rooms nor boxes have keys that move forward. After a
+thing ended only `end` lies there, as far as the hub obeys.
+
+### Limits, since anybody can reach a hub
+
+| What | Limit | At the limit |
+| --- | --- | --- |
+| One box | 73,728 bytes | 1: the device keeps the change and says the letterbox is full |
+| One room, four boxes | 131,072 bytes | 1 |
+| Rooms | `--letters-most`, 256 unless said | 2 for a new room; rooms that are there go on |
+| All rooms together | 65,536 bytes for each room allowed (16 MiB) | 2: nothing may grow |
+| How long a box waits | 60 days after it was last put. A device that is there puts it again every week, without sending it | it is removed; the next device that holds the file puts it again |
+| Boxes put at one place | 30 at once, then one every 2 seconds | 3: the device tries again half a minute later |
+| New places | 64 at once, then one a minute, for the whole hub; for one address 32 at once, then one every half hour | 3 |
+| Boxes arriving at once | 16 for the hub, one for a connection, each within a minute | 8, or the box is dropped |
+| Places one connection watches | 32 | 8 |
+| Wrong signatures | 8 | the connection ends |
+
+Whoever fills the hub with rooms of their own keeps new rooms out and old ones from growing, until their boxes are 60 days old. Nothing that people
+wrote is lost by that: it waits on their devices and crosses when both are there, as on a hub without a letterbox. `--letters DIR` says where the boxes
+are (one file for a room), `--letters none` keeps none; without either it is `heme-hub/letters` beside the copies.
+
+### Old and new
+
+- **A hub from before** passes `HEME4?` into the circle's room, where every kernel drops it, and never answers. After six seconds the device goes on as
+  before the letterbox, and asks again at the next connection. It sends nothing else about boxes.
+- **A Heme from before** never asks, so a new hub does nothing for it. It still gets everything from a newer Heme in the room, which puts the boxes for both.
+  What it writes reaches a newer device that is in use at once, and one that waits at the letterbox within five minutes (`letterbox: a Heme that knows no
+  letterbox…`). What a device knows of the letterbox is saved behind the shared things, where an older Heme stops reading.
+- **The hub on Cloudflare** answers `HEME4!`. It has no shared rooms yet either. A letterbox there would take: an object for each place with its four boxes in
+  its own SQLite storage (a box is far below the largest value, and that storage is in the free plan), its one alarm for the 60 days, and the signature
+  checked with the platform's Ed25519; the number of a connection in the socket's attachment, which outlives hibernation; the same passing from one object to
+  another that rooms need, so that `HEME4*` reaches a connection that ends in another object; and one more object, or the platform's own rate limits, for
+  what counts for the whole hub. How one object calls another, and what that costs, we did not read up on.
+- **The container in `hub-cloud/own`** has no folder for it and keeps none until it is started with `--letters` and a volume.
+
+### What the person is told
+
+| Words | Said when |
+| --- | --- |
+| waiting | none of the below. Also at a hub without a letterbox while the other side is away: a hub that keeps nothing was handed nothing |
+| in the letterbox | the hub's last word was that the box with this message lies there |
+| sent | a device that is not this person's own was here, proved it holds the key, and holds this state |
+| arrived, read | a device of the other person wrote so into the shared state. Never from the hub |
+
+Under the conversation, while something written here has not arrived: "It waits in the letterbox, locked, until one of Anna's devices comes. This
+device needn't stay on." The fact comes first, since a phone shows one line of it. Once everything arrived it says nothing: with a letterbox the other
+side's devices come and go by themselves. With a full letterbox it says that, and that both must be on at once. All in five languages
+(`letters.fate.5`, `letters.wait.box`, `letters.link.box`, `letters.box.full`).
+
+### Waiting made cheap
+
+A device that nobody has touched for 20 seconds, and whose every file of a thing lies in the letterbox, leaves that thing's room. It then says no hello
+there, and the hub tells it when a box changes. It comes back into the room when it is used, when the letterbox is full or refuses, and every five
+minutes for twenty seconds, since a Heme from before the letterbox says what it has only in the room. So two phones that lie on tables exchange a
+message through the letterbox with no hello in between (`letterbox: a device nobody uses waits at the letterbox…`).
+
+Not built, and what it would need: the circle's own room still has its hello every 3 to 12 seconds, so a waiting phone still wakes for that. `Keep.java`
+would need (1) a kernel that, while closed and with nothing to say to the circle, tells the body "only wake me for a frame", (2) the socket's own
+keep-alive every few minutes in place of the kernel's tick, and (3) a hub that pings so seldom. The circle's hello is the circle's business and is left alone here.
+
+### Leaving, blocking, stopping
+
+- **Stopping, leaving, deleting** write `end` as before. The device then puts `end` into the letterbox and asks the hub to empty the other three boxes.
+  Whoever comes later reads the end and nothing else. It does not depend on the hub: a device that saw `end` takes nothing more.
+- **Blocking** asks the hub to empty the state's box once, and this device doesn't put that state back as it is. The others' devices put theirs again when
+  they come, since it is their conversation too. What hides a blocked person's words is the list in the person's own circle.
+- A thing that is forgotten on a device (thirty days after it ended) is no longer watched from there.
+
+### Not reached
+
+- **A person's second device** hears of a new shared thing from the first one in their own circle, and the circle has no letterbox: the two must be on
+  together once. After that each gets everything from the letterbox by itself.
+- **No key moves forward**, and nobody signs as themselves: whoever has the link reads and writes, as in the room.
+- A thing whose every device forgot it leaves boxes behind until they are 60 days old.
+
+### What we looked up (24 December 2026), and what we took
+
+- **RFC 9750**, the architecture of MLS (April 2025): its delivery service is not trusted with content, may reorder, show different members different
+  things, or refuse; nobody but the service should be able to deny service cheaply; padding is the application's. Taken: the list of what the hub may do
+  above, the key that a place needs, the limits, and the padding.
+- **RFC 9771** (May 2025) on what AEADs promise: ChaCha20-Poly1305 does not resist a repeated nonce, and the SIV construction is the general way to get
+  that. **RFC 8452** makes a key for each nonce and, with a repeated one, only shows whether two messages were equal. Taken: the number and the key of a box.
+- **RFC 8937**: mix a long-term key into what is drawn at random. Heme's draws already do; the boxes need no draw at all.
+- **Signal**: its server queues sealed messages for devices that are away, must know where to deliver, and lets a sender in with a token that proves the
+  right to send without saying who it is (sealed sender); a server that means harm can make communication fail (PQXDH). Taken: the signature that lets a
+  device at a place without saying which device it is. Not taken: the queue, for the reason at the top.
+- **Cloudflare's Durable Objects** pages, for the paragraph above.
+
+**Better, and larger than this:** give every device of a shared thing a key pair of its own, told to the others inside the sealed `about`. Then a box can
+be sealed for each receiving device (HPKE, as the circle's new lock does for its notes), with a sender's key that moves forward at every box. That gives
+what is missing here: old boxes that a later holder of the link can't open, messages signed by their writer, and one person put out of a group without
+ending it. It needs the device keys and the signed list that the circle is getting, in the small circle of a shared thing too.
 
 ## Who can do what
 
@@ -227,6 +398,7 @@ What stopping can't undo, and the screen says so:
 **One of the two people** can do all of that, and stop it. Neither can prove to a third who wrote what: both hold the same key.
 
 **The hub** learns one more thing than before: which connections are in a shared room together, so which circles share something, how often and how much. It still reads nothing.
+With a letterbox it also keeps four sealed boxes for the room; what it learns from them, and what it can do with them, is in "The letterbox".
 
 **Not covered:** a person who took the thing and is then put out of it keeps the key. Stopping ends it for everybody, and sharing again with the others makes a new link.
 Somebody who gets a device gets its shared things with it. A link is for two people in what the screen says ("with Anna"), but nothing counts who opened it:
@@ -240,4 +412,9 @@ person's own is known from their own circle, not from what a device says of itse
   restart, a room that is slower than the circle, and somebody who holds only the link and a whole (not narrow) link to go with it.
 - `tools/share_test.py`: four real Hemes in two circles through the real hub, which is also stopped and started again in the middle.
 - `hub/conn_tests.blood` and `tools/hub_test.mjs`: several rooms on one connection.
+- `core/share_box_tests.blood`: the letterbox. Two and three people who are never there together, through a hub that loses, repeats, turns round and holds
+  back its frames, puts old boxes back, starts again, and loses all it kept; devices that start again, one of them from an old copy; left, deleted and
+  blocked; a hub from before and a full one; a device nobody uses; and the seal.
+- `hub/letterbox_tests.blood` and `tools/hub_test.mjs`: the key, a box that takes the place only of the one it names, every limit, 60 days, a restart.
+- `tools/letters_test.mjs`: Tom writes and closes his browser, then Anna opens hers and has it (`out/shots/letters-letterbox-*.png`).
 

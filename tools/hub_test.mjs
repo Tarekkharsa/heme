@@ -12,7 +12,8 @@ const page = '<!doctype html><title>page</title>' + 'x'.repeat(3 << 20);
 writeFileSync(join(dir, 'page.html'), page);
 // Copies for cards go into a folder of this test, never into the one a real hub of this user has.
 const copies = join(dir, 'copies'), start = (...more) => spawn(program, ['--port', '0', '--page', join(dir, 'page.html'), ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
-const hub = start('--copies', copies, '--copies-most', '5');
+const letters = join(dir, 'letters');
+const hub = start('--copies', copies, '--copies-most', '5', '--letters', letters, '--letters-most', '3');
 const exited = new Promise(r => hub.on('exit', (code, signal) => r({ code, signal })));
 const began = Date.now();
 let failed = 0;
@@ -376,6 +377,123 @@ await test('five copies and no more, six writes at once and no more, and eight w
   a.send(about('R', first.place, first.opens, sign(null, Buffer.from('nothing'), sixth.keys.read.key)));
   ok(await within(a.gone, 'the door') === 1008, 'the eighth wrong signature');
 });
+// The letterbox of shared rooms: four sealed boxes for a room, for whoever shows the room's key. docs/SHARING.md.
+const sha = b => createHash('sha256').update(b).digest();
+const shared = () => { const k = pair(); return { ...k, place: createHash('sha256').update('heme box place').update(k.pub).digest() }; };
+const post = (op, place, ...rest) => Buffer.concat([Buffer.from('HEME4' + op), place, ...rest]);
+const answer = async (c, op, place) => {
+  const f = await c.next('an answer ' + op + ' about a box');
+  ok(f.subarray(0, 5).toString() === 'HEME4' && f[5] === op.charCodeAt(0) && f.subarray(6, 38).equals(place), 'another answer than ' + op + ': ' + f.subarray(0, 6));
+  return f.subarray(38);
+};
+const lies = b => [0, 1, 2, 3].map(s => ({ hash: b.subarray(s * 40, s * 40 + 32), size: b.readUInt32LE(s * 40 + 32), day: b.readUInt32LE(s * 40 + 36) }));
+// Asks whether there is a letterbox: the number to sign on this connection, and the largest box.
+const postDoor = async c => { c.send(Buffer.from('HEME4?')); const f = await c.next('the hub to say whether it has a letterbox'); return { op: String.fromCharCode(f[5]), fresh: f.subarray(6, 22), most: f.length === 30 ? f.readUInt32LE(22) : 0, days: f.length === 30 ? f.readUInt32LE(26) : 0 }; };
+// Shows the key of a place. `by` signs, which is the right key unless a test wants the wrong one.
+const watch = async (c, k, fresh, by = k.key) => {
+  c.send(post('W', k.place, k.pub, sign(null, Buffer.concat([Buffer.from('heme box 1 watch'), k.place, fresh]), by)));
+  const r = await answer(c, 'w', k.place);
+  return { status: r[0], lies: r.length === 161 ? lies(r.subarray(1)) : [] };
+};
+// Puts a box in place of the one with hash `prev`, and answers the hub's last word and what lies there then.
+const box = async (c, k, slot, data, prev) => {
+  c.send(post('P', k.place, Buffer.from([slot]), u32(data.length), sha(data), prev ?? Buffer.alloc(0)));
+  let f = await c.next('an answer about a box');
+  ok(f.subarray(0, 5).toString() === 'HEME4' && f.subarray(6, 38).equals(k.place) && f[38] === slot, 'an answer about another box');
+  if (f[5] === 0x70 && f[39] === 0) {
+    for (let at = 0; at < data.length; at += PIECE) c.send(post('+', k.place, Buffer.from([slot]), u32(at), data.subarray(at, at + PIECE)));
+    f = await c.next('the box to be kept');
+    ok(f[5] === 0x6b, 'not the end of a box');
+  }
+  return { op: String.fromCharCode(f[5]), status: f[39], hash: f.subarray(40, 72), size: f.readUInt32LE(72) };
+};
+const handed = async (c, k, slot, size) => {
+  const parts = [];
+  for (let at = 0; at < size; at += PIECE) {
+    c.send(post('G', k.place, Buffer.from([slot]), u32(at)));
+    const r = await answer(c, '<', k.place);
+    ok(r[0] === slot && r.readUInt32LE(1) === at, 'a piece out of order');
+    parts.push(r.subarray(5));
+  }
+  return Buffer.concat(parts);
+};
+const boxFile = k => join(letters, k.place.toString('hex') + '.box');
+const kept = shared(), keptBox = randomBytes(60050);
+
+await test('a box is kept for whoever shows the room\'s key, told to who watches, and the room hears nothing of it', async ({ web, raw, room }) => {
+  const [a, b, c] = await meet(web(room), raw(room), web(room));
+  ok(!existsSync(letters), 'the folder was made before any box');
+  const d = await postDoor(a);
+  ok(d.op === '=' && d.fresh.length === 16 && d.most === 73728 && d.days === 60, 'the hub did not say that it has a letterbox');
+  const w = await watch(a, kept, d.fresh);
+  ok(w.status === 0 && w.lies.every(x => x.size === 0), 'an empty place was not shown empty');
+  ok((await watch(b, kept, (await postDoor(b)).fresh)).status === 0, 'the second device was not let in');
+  const put = await box(a, kept, 3, keptBox);
+  ok(put.op === 'k' && put.status === 0 && put.hash.equals(sha(keptBox)) && put.size === keptBox.length, 'the box was not kept: ' + put.status);
+  // The other one who watches is told what lies there now, and only that one.
+  const news = lies(await answer(b, '*', kept.place));
+  ok(news[3].hash.equals(sha(keptBox)) && news[3].size === keptBox.length && news[0].size === 0, 'the news is not what lies there');
+  ok((await handed(b, kept, 3, keptBox.length)).equals(keptBox), 'the box came back changed');
+  const onDisk = readFileSync(boxFile(kept));
+  ok(onDisk.subarray(0, 8).toString() === 'HEMEBOX1' && onDisk.subarray(40).equals(keptBox) && readdirSync(letters).length === 1, 'the file is not the box');
+  await silent(a, 'the one who put it was told too'); await silent(c, 'a frame about the letterbox reached the room');
+});
+
+await test('without the key: no listing, no box, nothing put and nothing emptied', async ({ web, room }) => {
+  const [a, b, c] = await meet(web(room), web(room), web(room));
+  const d = await postDoor(a), other = shared();
+  ok((await watch(a, kept, d.fresh, other.key)).status === 4, 'a wrong signature was taken');
+  // A signature made for another connection's number means nothing here.
+  ok((await watch(a, kept, (await postDoor(b)).fresh)).status === 4, 'a signature for another connection was taken');
+  a.send(post('G', kept.place, Buffer.from([3]), u32(0))); a.send(post('D', kept.place, Buffer.from([15])));
+  await silent(a, 'a stranger was handed something');
+  const put = await box(a, kept, 3, randomBytes(600), sha(keptBox));
+  ok(put.op === 'p' && put.status === 9, 'a stranger was allowed to put: ' + put.status);
+  ok(readFileSync(boxFile(kept)).subarray(40).equals(keptBox), 'the box changed');
+  // Who never asked has no number, and is answered nothing at all.
+  c.send(post('W', kept.place, kept.pub, randomBytes(64))); await silent(c, 'an answer without a question');
+});
+
+await test('a box takes the place only of the one it names, the same box again costs nothing, and emptying is said', async ({ web, room }) => {
+  const [a, b] = await meet(web(room), web(room));
+  const k = shared(), one = randomBytes(1074), two = randomBytes(2098);
+  ok((await watch(a, k, (await postDoor(a)).fresh)).status === 0 && (await watch(b, k, (await postDoor(b)).fresh)).status === 0, 'not let in');
+  ok((await box(a, k, 3, one)).status === 0, 'the first box'); await answer(b, '*', k.place);
+  // B hasn't seen what A put: it is told what lies there, and its own box is not taken.
+  const late = await box(b, k, 3, two);
+  ok(late.op === 'p' && late.status === 5 && late.hash.equals(sha(one)), 'a box written over unseen: ' + late.status);
+  ok((await box(b, k, 3, two, sha(two))).status === 5, 'a wrong guess of what lies there');
+  ok((await box(b, k, 3, two, sha(one))).status === 0, 'the box that names what lies there'); await answer(a, '*', k.place);
+  const again = await box(a, k, 3, two, sha(two));
+  ok(again.op === 'k' && again.status === 0, 'the same box again was not just kept');
+  await silent(b, 'the same box again was news');
+  ok((await box(a, k, 0, one)).status === 0, 'a second file'); await answer(b, '*', k.place);
+  a.send(post('D', k.place, Buffer.from([8])));
+  const left = lies((await answer(a, 'd', k.place)).subarray(1));
+  ok(left[3].size === 0 && left[0].size === one.length && lies(await answer(b, '*', k.place))[3].size === 0, 'the box was not emptied, or not said');
+  a.send(post('D', k.place, Buffer.from([15]))); await answer(a, 'd', k.place); await answer(b, '*', k.place);
+  ok(!existsSync(boxFile(k)), 'an empty place left a file');
+});
+
+await test('the limits of the letterbox: one box, one room, all rooms, and how many rooms', async ({ web, room }) => {
+  const [a] = await meet(web(room));
+  const fresh = (await postDoor(a)).fresh, k = shared(), k3 = shared(), k4 = shared();
+  for (const x of [k, k3, k4]) ok((await watch(a, x, fresh)).status === 0, 'not let in');
+  ok((await box(a, k, 3, randomBytes(73729))).status === 1, 'a box larger than the largest');
+  ok((await box(a, k, 3, randomBytes(70000))).status === 0 && (await box(a, k, 2, randomBytes(61000))).status === 0, 'two boxes that fit a room');
+  ok((await box(a, k, 0, randomBytes(100))).status === 1, 'more than a room may hold');
+  // Three rooms here, with 65,536 bytes for each: the first test's box, these two, and then no byte more.
+  ok((await box(a, k3, 3, randomBytes(5600))).status === 2, 'more than all rooms together may hold');
+  ok((await box(a, k3, 3, randomBytes(5400))).status === 0, 'the third room');
+  ok((await box(a, k4, 3, randomBytes(600))).status === 2, 'a fourth room');
+  ok(readdirSync(letters).length === 3, 'the folder holds ' + readdirSync(letters).length);
+  // What didn't fit left nothing behind, and what was there stayed.
+  ok(readFileSync(boxFile(kept)).subarray(40).equals(keptBox), 'the first box changed');
+  a.send(post('D', k.place, Buffer.from([15]))); await answer(a, 'd', k.place);
+  a.send(post('D', k3.place, Buffer.from([15]))); await answer(a, 'd', k3.place);
+  ok(readdirSync(letters).length === 1, 'the folder was not emptied');
+});
+
 await test('a client that never says anything makes way', async ({ web, room }) => {
   const idle = Array.from({ length: 140 }, () => { const s = net.connect(port, '127.0.0.1'); s.on('error', () => {}); return s; });
   await sleep(200);
@@ -394,7 +512,8 @@ await test('a clean end on SIGTERM', async ({ web, room }) => {
 // file that is no copy is left alone and counts for nothing, and a hub told to keep none says so.
 writeFileSync(join(copies, 'ab'.repeat(32) + '.copy'), randomBytes(2000));
 writeFileSync(join(copies, 'notes.txt'), 'not a copy');
-const again = start('--copies', copies, '--copies-most', '2');
+writeFileSync(join(letters, 'cd'.repeat(32) + '.box'), randomBytes(700));
+const again = start('--copies', copies, '--copies-most', '2', '--letters', letters, '--letters-most', '2');
 port = Number(/127\.0\.0\.1:(\d+)/.exec(await started(again))[1]);
 await test('after a restart the copy is still there, whole', async ({ web, room }) => {
   const [a] = await meet(web(room));
@@ -407,13 +526,26 @@ await test('after a restart the copy is still there, whole', async ({ web, room 
   ok(w.status === 0 && (await put(a, card(), randomBytes(100), w.fresh)).status === 2, 'what was there was not counted');
   ok(existsSync(join(copies, 'notes.txt')) && existsSync(join(copies, 'ab'.repeat(32) + '.copy')), 'a file of somebody else was removed');
 });
+await test('after a restart the box is still there, whole, and a file that is no box counts for nothing', async ({ web, room }) => {
+  const [a] = await meet(web(room));
+  const fresh = (await postDoor(a)).fresh, w = await watch(a, kept, fresh);
+  ok(w.status === 0 && w.lies[3].hash.equals(sha(keptBox)), 'the box did not outlive the hub');
+  ok((await handed(a, kept, 3, keptBox.length)).equals(keptBox), 'the box came back changed');
+  // Two rooms at most here: the one that was kept counts, the file that is no box does not.
+  const second = shared(), third = shared();
+  ok((await watch(a, second, fresh)).status === 0 && (await watch(a, third, fresh)).status === 0, 'not let in');
+  ok((await box(a, second, 3, randomBytes(600))).status === 0 && (await box(a, third, 3, randomBytes(600))).status === 2, 'what was there was not counted');
+  ok(existsSync(join(letters, 'cd'.repeat(32) + '.box')), 'a file of somebody else was removed');
+});
 again.kill('SIGKILL');
-const none = start('--copies', 'none');
+const none = start('--copies', 'none', '--letters', 'none');
 port = Number(/127\.0\.0\.1:(\d+)/.exec(await started(none))[1]);
 await test('a hub that keeps no copies says so and answers nothing else', async ({ web, room }) => {
   const [a] = await meet(web(room)), d = await door(a);
   ok(d.op === '!', 'it did not say that it keeps none');
   a.send(about('R', first.place, first.opens, randomBytes(64))); await silent(a, 'it answered about a copy');
+  ok((await postDoor(a)).op === '!', 'it did not say that it has no letterbox');
+  a.send(post('W', kept.place, kept.pub, randomBytes(64))); await silent(a, 'it answered about a box');
 });
 none.kill('SIGKILL');
 

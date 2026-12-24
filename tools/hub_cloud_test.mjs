@@ -125,6 +125,10 @@ async function rooms({ at, said }) {
       b.send(Buffer.from('HEME3?')); same(await b.next(), Buffer.from('HEME3!'), 'nor to a client that did not say its room')
       a.send(Buffer.concat([Buffer.from('HEME3R'), randomBytes(192)])); await sleep(200)
       ok(a.got.length + b.got.length === 0, 'a frame about copies was passed on or answered')
+      // The same for the letterbox of shared rooms: none here, said at once, and nothing of it reaches the room.
+      a.send(Buffer.from('HEME4?')); same(await a.next(), Buffer.from('HEME4!'), 'it did not say that it has no letterbox')
+      a.send(Buffer.concat([Buffer.from('HEME4W'), randomBytes(128)])); a.send(Buffer.concat([Buffer.from('HEME4P'), randomBytes(69)])); await sleep(200)
+      ok(a.got.length + b.got.length === 0, 'a frame about the letterbox was passed on or answered')
       a.send(Buffer.from('circle')); same(await b.next(), Buffer.from('circle'), 'the room')
     }),
     test('the hash of a room does not open it, and only a hello does', async (web, room) => {

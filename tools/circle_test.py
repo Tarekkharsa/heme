@@ -67,7 +67,7 @@ esac
 """, 0o755)
 
 with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
-hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--letters", "none"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 pc = Term("--ledger", f"{d}/pc", "--companion", helper, "--bring", old, "--hub", f"127.0.0.1:{port}", "--no-net", exe=HEME, cols=110, rows=34)
 phone = Term("--ledger", f"{d}/phone", "--mic", mic, "--speaker", speaker, "--no-net", exe=HEME, cols=60, rows=40)
 def say(words):

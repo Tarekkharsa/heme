@@ -34,7 +34,7 @@ fs.writeFileSync(`${dir}/mic.wav`, wav(room, 48000))
 
 // The computer
 const port = await new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)) }) })
-const hub = spawn(`${root}/out/heme-hub`, ['--port', port, '--page', `${root}/out/heme.html`], { stdio: 'ignore' }); await sleep(500)
+const hub = spawn(`${root}/out/heme-hub`, ['--port', port, '--page', `${root}/out/heme.html`, '--letters', 'none'], { stdio: 'ignore' }); await sleep(500)
 const ears = [], spoken = [], asked = []
 const answer = wav(voice(3, 1200, 24000, 190, 9000), 24000)
 const pc = await (async () => {

@@ -42,7 +42,7 @@ async function inside() {
   const want = BigInt.asUintN(64, (await boot(80, 24)).e.heme_selftest()).toString(16)
 
   // The real hub, with its copies for cards in this container's own folder.
-  const hub = spawn(`${root}/out/heme-hub`, ['--port', '0', '--page', `${root}/out/heme.html`, '--copies', '/tmp/copies'], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const hub = spawn(`${root}/out/heme-hub`, ['--port', '0', '--page', `${root}/out/heme.html`, '--copies', '/tmp/copies', '--letters', 'none'], { stdio: ['ignore', 'pipe', 'inherit'] })
   process.on('exit', () => hub.kill())
   const port = await new Promise(r => { let s = ''; hub.stdout.on('data', d => { s += d; const m = /127\.0\.0\.1:(\d+)/.exec(s); if (m) r(m[1]) }) })
   const here = `http://127.0.0.1:${port}/`, home = `http://heme.test:${port}/`, file = `file://${root}/out/heme.html`

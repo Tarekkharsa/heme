@@ -18,12 +18,13 @@ const SILENCE: u64 = 75000
 const LISTENER: u64 = 0
 const SIGNALS: u64 = 1
 
-const USAGE: str = "usage: heme-hub [--port 7777] [--lan] [--page out/heme.html] [--copies DIR|none] [--copies-most 64] [--behind-proxy]"
+const USAGE: str = "usage: heme-hub [--port 7777] [--lan] [--page out/heme.html] [--copies DIR|none] [--copies-most 64] [--letters DIR|none] [--letters-most 256] [--behind-proxy]"
 
-pub struct Hub { conns: Vec<Conn>, page: std.bytes.Bytes, poll: std.sys.Poller, next: u64, now: u64, keep: Keeper, proxy: bool }
+pub struct Hub { conns: Vec<Conn>, page: std.bytes.Bytes, poll: std.sys.Poller, next: u64, now: u64, keep: Keeper, proxy: bool, boxes: Boxes }
 
 /// `copies` is the folder for the copies that cards open: "" for the usual one, "none" to keep none.
-struct Options { port: u16 = 7777, lan: bool = false, page: str = "out/heme.html", help: bool = false, copies: str = "", copies_most: u64 = KEEP_COPIES, proxy: bool = false }
+/// `letters` is the folder for the letterbox of shared rooms, in the same way.
+struct Options { port: u16 = 7777, lan: bool = false, page: str = "out/heme.html", help: bool = false, copies: str = "", copies_most: u64 = KEEP_COPIES, proxy: bool = false, letters: str = "", letters_most: u64 = BOX_PLACES }
 
 struct Refused { why: str }
 
@@ -38,7 +39,7 @@ priv fn options(args: Vec<str>) -> Options fails { Refused } {
             o.proxy = true
         } else if a == "--help" || a == "-h" {
             o.help = true
-        } else if a == "--port" || a == "--page" || a == "--copies" || a == "--copies-most" {
+        } else if a == "--port" || a == "--page" || a == "--copies" || a == "--copies-most" || a == "--letters" || a == "--letters-most" {
             i += 1
             if i == args.len() { fail Refused { why: "$a needs a value" } }
             if a == "--page" {
@@ -46,6 +47,13 @@ priv fn options(args: Vec<str>) -> Options fails { Refused } {
             } else if a == "--copies" {
                 if args[i] == "" { fail Refused { why: "--copies needs a folder, or none" } }
                 o.copies = args[i].clone()
+            } else if a == "--letters" {
+                if args[i] == "" { fail Refused { why: "--letters needs a folder, or none" } }
+                o.letters = args[i].clone()
+            } else if a == "--letters-most" {
+                let n = std.num.parse_u64(args[i]) ?? 0
+                if n == 0 || n > 65536 { fail Refused { why: "--letters-most must be 1 to 65536" } }
+                o.letters_most = n
             } else if a == "--copies-most" {
                 let n = std.num.parse_u64(args[i]) ?? 0
                 if n == 0 || n > 65536 { fail Refused { why: "--copies-most must be 1 to 65536" } }
@@ -194,6 +202,11 @@ priv fn Hub.take(mut h: Hub, i: u64, frame: Vec<u8>) needs { std.sys.Fs, std.sys
         h.copies(i, frame)
         return
     }
+    // And so is one about the letterbox of a shared room.
+    if frame.len() > LETTERBOX.len() && std.slice.eq(frame.view_of()[..LETTERBOX.len()], LETTERBOX) {
+        h.letters(i, frame)
+        return
+    }
     let head = ALSO.len() + 1
     match also(frame) {
         .None => h.pass(i, h.conns[i].room.clone(), frame),
@@ -203,7 +216,7 @@ priv fn Hub.take(mut h: Hub, i: u64, frame: Vec<u8>) needs { std.sys.Fs, std.sys
                 // Only who is in a room may speak in it.
                 // What it says may not look like a word of the hub itself, which goes to a room without a name in front.
                 let said = frame.view_of()[head + ROOM..]
-                let ours = said.len() >= 5 && (std.slice.eq(said[..5], b"HEME2") || std.slice.eq(said[..5], b"HEME3"))
+                let ours = said.len() >= 5 && (std.slice.eq(said[..5], b"HEME2") || std.slice.eq(said[..5], b"HEME3") || std.slice.eq(said[..5], LETTERBOX))
                 if h.conns[i].in_also(room) && !ours { h.pass(i, room, said) }
             } else {
                 let said = h.conns[i].set_also(op, room)
@@ -228,6 +241,19 @@ priv fn Hub.copies(mut h: Hub, i: u64, frame: Vec<u8>) needs { std.sys.Fs, std.s
     let said = h.keep.take(mut h.conns[i].guest, frame, fresh, busy, h.now, today())
     for f in said { h.conns[i].push(f) }
     if h.conns[i].guest.wrong >= KEEP_WRONG { h.conns[i].end(1008) }
+}
+
+/// Answers client `i` about the letterbox, and tells the others who watch a place that its boxes changed.
+priv fn Hub.letters(mut h: Hub, i: u64, frame: Vec<u8>) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } {
+    let fresh: Vec<u8> = std.sys.Random.bytes(16) catch { std.os.Errno { .. } => [] }
+    let busy: u64 = 0
+    for j in 0..h.conns.len() { if j != i && !(h.conns[j].post.upload is .None) { busy += 1 } }
+    let said = h.boxes.take(mut h.conns[i].post, h.conns[i].guest.home, frame, fresh, busy, h.now, today())
+    for f in said.back { h.conns[i].push(f) }
+    if h.conns[i].post.wrong >= BOX_WRONG { h.conns[i].end(1008) }
+    if said.news.len() == 0 { return }
+    let word = h.boxes.notice(said.news)
+    for j in 0..h.conns.len() { if j != i && h.conns[j].joined() && h.conns[j].post.watches_at(said.news) { h.conns[j].push(word) } }
 }
 
 /// Gives a frame of client `i` to everyone else in `room`: as it is where that is their first room, and
@@ -301,9 +327,11 @@ priv fn Hub.tick(mut h: Hub) needs { std.sys.Net, std.sys.Poll, std.sys.Fs, std.
     if h.now >= h.keep.swept + 3_600_000 {
         h.keep.swept = h.now
         h.keep.look_back(today(), h.now)
+        h.boxes.look_back(today(), h.now)
     }
     for i in 0..h.conns.len() {
         h.conns[i].guest.tidy(h.now)
+        h.conns[i].post.tidy(h.now)
         if h.now > h.conns[i].deadline { h.conns[i].dead = true }
         if h.conns[i].joined() && h.conns[i].kind is .Socket {
             if h.now - h.conns[i].heard > SILENCE {
@@ -356,7 +384,7 @@ priv fn Hub.goodbye(mut h: Hub) needs { std.sys.Net, std.sys.Poll } {
 }
 
 /// Where to open the page.
-priv fn addresses(lan: bool, port: u16, copies: str) -> str needs { std.sys.Net } {
+priv fn addresses(lan: bool, port: u16, copies: str, letters: str) -> str needs { std.sys.Net } {
     let s = "Heme hub\n  this machine  http://127.0.0.1:$port/\n"
     if lan {
         let found: Vec<std.sys.Ipv4Addr> = std.sys.Net.local_addrs() ?? []
@@ -369,6 +397,7 @@ priv fn addresses(lan: bool, port: u16, copies: str) -> str needs { std.sys.Net 
         s.push("  other devices can't reach it: start it with --lan\n")
     }
     s.push(if copies == "" { "  copies        none are kept: start it with --copies DIR\n" } else { "  copies        sealed, in $copies\n" })
+    s.push(if letters == "" { "  letterbox     none: start it with --letters DIR\n" } else { "  letterbox     sealed, in $letters\n" })
     s
 }
 
@@ -377,6 +406,13 @@ priv fn copies_dir(o: Options) -> str needs { std.sys.Env } {
     if o.copies == "none" { return "" }
     if o.copies != "" { return o.copies.clone() }
     if std.sys.state_dir() is .Some(d) { "$d/heme-hub/copies" } else { "" }
+}
+
+/// Where the letterbox of shared rooms is kept, in the same way.
+priv fn letters_dir(o: Options) -> str needs { std.sys.Env } {
+    if o.letters == "none" { return "" }
+    if o.letters != "" { return o.letters.clone() }
+    if std.sys.state_dir() is .Some(d) { "$d/heme-hub/letters" } else { "" }
 }
 
 priv fn serve(o: Options, move page: std.bytes.Bytes) needs { std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc } fails { std.sys.IoError } {
@@ -388,10 +424,11 @@ priv fn serve(o: Options, move page: std.bytes.Bytes) needs { std.sys.Net, std.s
     let stop = std.sys.Signals.open([.Term, .Int, .Hup])?
     defer std.sys.Signals.close(move stop) ?? ()
     let copies = copies_dir(o)
-    let h = Hub { conns: [], page: move page, poll: std.sys.Poll.open()?, next: 2, now: clock(), keep: Keeper.new(copies, o.copies_most), proxy: o.proxy }
+    let letters = letters_dir(o)
+    let h = Hub { conns: [], page: move page, poll: std.sys.Poll.open()?, next: 2, now: clock(), keep: Keeper.new(copies, o.copies_most), proxy: o.proxy, boxes: Boxes.new(letters, o.letters_most) }
     std.sys.Poll.register(mut h.poll, l.borrow().raw_fd(), token(LISTENER), std.sys.Interest.of(.Readable))?
     if std.sys.Signals.poll_fd(stop) is .Some(fd) { std.sys.Poll.register(mut h.poll, fd.raw_fd(), token(SIGNALS), std.sys.Interest.of(.Readable))? }
-    std.sys.Stdio.write_out(addresses(o.lan, port, copies))?
+    std.sys.Stdio.write_out(addresses(o.lan, port, copies, letters))?
     h.run(l.borrow().raw_fd())?
     h.goodbye()
     std.sys.Poll.close(mut h.poll) ?? ()

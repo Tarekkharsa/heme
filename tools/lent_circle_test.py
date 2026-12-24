@@ -39,7 +39,7 @@ subprocess.run([WEB, "allow", f"127.0.0.1:{site.server_port}"], env={**os.enviro
 model = put("model", f"#!/bin/sh\ncat > {d}/prompt; echo x >> {d}/turns\nhead -n 1 {d}/plan; sed -i 1d {d}/plan\n", 0o755)
 
 with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
-hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--letters", "none"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 pc = Term("--ledger", f"{d}/pc", "--web", WEB, "--model", model, "--hub", f"127.0.0.1:{port}", "--no-net", exe=HEME, env=env, cols=110, rows=34)
 phone = Term("--ledger", f"{d}/phone", "--no-net", exe=HEME, cols=44, rows=40)
 def both(f, t=10):
