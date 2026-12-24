@@ -773,7 +773,7 @@ HOME = [
     ("home.kind.switch", "plug|plugs|socket|outlet|switch", "مقبس|قابس|فيشة", "steckdose|stecker|schalter", "prise|prises|interrupteur", "enchufe|interruptor"),
     ("home.kind.lock", "lock|door|deadbolt", "قفل|باب|الباب", "schloss|tür|haustür|türschloss", "serrure|porte|verrou", "cerradura|puerta|cerrojo"),
     ("home.kind.garage", "garage|gate", "كراج|جراج|مرآب|بوابة|البوابة", "garage|garagentor|tor", "garage|portail", "garaje|cochera|portón"),
-    ("home.kind.media", "tv|television|speaker|speakers|music|radio|stereo", "تلفزيون|التلفزيون|تلفاز|التلفاز|سماعة|موسيقى|الموسيقى|راديو", "fernseher|tv|lautsprecher|musik|radio", "télé|télévision|tv|enceinte|musique|radio", "tele|televisión|tv|altavoz|música|radio"),
+    ("home.kind.media", "tv|television|speaker|speakers|stereo", "تلفزيون|التلفزيون|تلفاز|التلفاز|سماعة", "fernseher|tv|lautsprecher", "télé|télévision|tv|enceinte", "tele|televisión|tv|altavoz"),
     ("home.kind.fan", "fan|fans|ventilator", "مروحة|المروحة", "ventilator|lüfter", "ventilateur", "ventilador"),
     ("home.kind.alarm", "security|burglar", "إنذار|الإنذار", "alarmanlage", "alarme", "seguridad"),
     ("home.kind.water", "water|valve|boiler", "ماء|الماء|مياه|المياه|محبس", "wasser|ventil|boiler|warmwasser", "eau|vanne|ballon", "agua|válvula|calentador|termo"),
