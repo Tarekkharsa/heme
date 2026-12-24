@@ -752,7 +752,8 @@ UTF-8, else base64, and of a buffer for answers only its size is written.
 - **Fuzzing.** `tools/fuzz.mjs` drives every export with sensible and hostile input: keys, pointers, sizes down to 1 by 1, time
   that jumps or goes back, zones, ledgers that are cut, flipped or older, frames of a member that holds the secret and of a
   stranger (`tools/circle_peer.mjs` is a member written in JavaScript), answers of the web, the model and the helpers, guests,
-  rings, sound, sentences in five languages and widget sources changed from the catalogue's. After every step: no trap, memory
+  rings, sound, sentences in five languages and widget sources changed from the catalogue's, cards and their copies at the hub, printing,
+  wishes that wait, prayer times, tables, flashcards, calendar words and `.ics` files. After every step: no trap, memory
   under a limit, paint inside its buffer, `heme_parts` well formed and inside the grid, and `heme_rest` between 1 and a minute.
   Every save must load again to the same files, and an hour without input must neither grow memory nor keep the body awake.
   What fails is written to `out/fuzz/` as a recording, and a trap is shrunk. `tools/fuzz_test.mjs` runs fixed seeds for a minute, also on GitHub;
@@ -937,3 +938,36 @@ one JSON record: `{"do":"shelves"}`, `{"do":"list","shelf","path","from"}`, `{"d
 `{"do":"read","shelf","path","at","n"}` (n up to 128 KB, answered as base64), `{"do":"picture","shelf","path","w","h"}` (a small picture as rows of colours). Read-only.
 A device must be allowed (as in Hands, level `look` or more, hands turned on) before it may look at a shelf, and proves with a signed
 deed which device it is. A computer looks at its own shelves without any of that. `keep` copies one file into the reader's own store.
+
+## What is kept, and for how long
+
+A person is promised their things, the past of the last month, and that nothing they kept goes because room runs out. All else has a limit.
+
+| What | Kept | Where |
+| --- | --- | --- |
+| Files (widgets, state, notes, glass) | always, until the person removes them | the ledger's base and log |
+| Each change, for undo and rewind | 30 days; older changes are folded into the base once the ledger passes 2 MB (`LEDGER_SOFT`) | `core/ledger_keep.blood` |
+| The whole ledger | at most the body's room, 8 MB; past that the oldest changes fold whatever their age, and at the last the person is told that new changes are not kept (`keep.room`) | `Desk.fold_ledger` |
+| A reminder answered, with nothing more to come | 7 days, then it is put away from the desk and its files removed by "heme" (rewind still reaches it) | `core/tidy.blood` |
+| Removals a circle remembers | the last 4000 | `LINK_GONE` |
+| The log | the last 512 records, in memory | `LOG_ROOM` |
+| What was answered to a ring | 2 days after it is no longer due | `state/rung.DEVICE` |
+| Wishes that wait | 12, each at most 30 days | `private/waiting` |
+| Shares | 32, an ended one 30 days | `SHARES`, `SHARE_LINGER` |
+| The card's copy at the hub | 8 MB, 400 days after its last write | `hub/keep.blood` |
+
+**Two devices apart.** When both changed the same widget's `state/` while apart, the device whose version lost merges both, value by value, as
+shares do (`share_merge`, with the last merged version as the base); without a base, what either added is kept, so a removal may come back once.
+Sources and glass still go to the newest whole.
+
+**When room runs out.** Every body writes a save next to the old one and renames it over, so a cut save leaves the old one; a damaged file is set
+aside, not overwritten. A page whose storage is full tries again with a smaller ledger (older changes folded) before it says `keep.full`.
+A disk that fails says `keep.disk`. A card copy above 8 MB is not sent, and the copy before stays (`card.why.large`).
+
+**A year in minutes.** `tools/year.mjs` lets four devices and two friends live a year through the kernel, from a seed: lists, reminders that
+ring, weekly entries, an essay, shares, days away and offline, summer time, a clock a day ahead, a low battery, a restart each morning, a device
+lost and brought back with the card, a widget's source changed, and the first day on an older kernel. At the end all devices must agree and
+hold what each kept; `--measure N` writes sizes and times every N days. `tools/year_test.mjs` is its short form, with the other tests.
+
+**On a quiet day** four devices awake send about 9 MB to the hub: a hello every `LINK_REST` (12 s) for the 20 s bound on freshness.
+Each thing shared adds its own hello, about 2.5 MB a day for each device awake. A device asleep sends nothing.
