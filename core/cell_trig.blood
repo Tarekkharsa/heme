@@ -1,0 +1,113 @@
+/// Sines and their inverses for the widget language, in degrees. Numbers there are millionths and the kernel has no
+/// floats, so the series are summed in billionths of whole numbers: every machine gets the same answer, good to about
+/// a millionth of a degree. The sun needs them, and prayer times with it.
+namespace heme
+
+const TRIG_ONE: i64 = 1_000_000_000
+/// Pi, the root of 3 and the tangent of 15 degrees, in billionths.
+const TRIG_PI: i64 = 3_141_592_654
+const TRIG_ROOT3: i64 = 1_732_050_808
+const TRIG_TAN15: i64 = 267_949_192
+/// A turn and a right angle in millionths of a degree.
+const TRIG_TURN: i64 = 360_000_000
+const TRIG_RIGHT: i64 = 90_000_000
+
+/// Radians in billionths of an angle in millionths of a degree, for angles up to a right one.
+fn trig_rad(m: i64) -> i64 { m * TRIG_PI / 180_000_000 }
+
+/// The sine and cosine of `x` billionths of a radian, for `x` up to a quarter of pi either way.
+fn trig_near(x: i64) -> (i64, i64) {
+    let x2 = x * x / TRIG_ONE
+    let s = x
+    let c = TRIG_ONE
+    let ts = x
+    let tc = TRIG_ONE
+    for n in 1i64..9 {
+        ts = 0 - ts * x2 / TRIG_ONE / ((2 * n) * (2 * n + 1))
+        tc = 0 - tc * x2 / TRIG_ONE / ((2 * n - 1) * (2 * n))
+        s += ts
+        c += tc
+    }
+    (s, c)
+}
+
+/// The sine and cosine of `m` millionths of a degree, in billionths.
+fn trig_both(m: i64) -> (i64, i64) {
+    let r = (m % TRIG_TURN + TRIG_TURN) % TRIG_TURN
+    let q = r / TRIG_RIGHT
+    let rest = r % TRIG_RIGHT
+    // Past half a right angle the other one is nearer: sin(90 - a) is cos(a).
+    let (s, c) = if rest * 2 <= TRIG_RIGHT { trig_near(trig_rad(rest)) } else {
+        let (a, b) = trig_near(trig_rad(TRIG_RIGHT - rest))
+        (b, a)
+    }
+    match q { 0 => (s, c), 1 => (c, 0 - s), 2 => (0 - s, 0 - c), _ => (0 - c, s) }
+}
+
+/// The arc tangent of `u` billionths, for `u` up to the tangent of 15 degrees either way, in billionths of a radian.
+fn trig_atan_near(u: i64) -> i64 {
+    let u2 = u * u / TRIG_ONE
+    let p = u
+    let sum: i64 = 0
+    for k in 0i64..12 {
+        if k % 2 == 0 { sum += p / (2 * k + 1) } else { sum -= p / (2 * k + 1) }
+        p = p * u2 / TRIG_ONE
+    }
+    sum
+}
+
+/// The arc tangent of `t` billionths from 0 to 1, in billionths of a radian.
+fn trig_atan_unit(t: i64) -> i64 {
+    if t <= TRIG_TAN15 { return trig_atan_near(t) }
+    // atan(t) = 30 degrees + atan((t√3 - 1) / (√3 + t)), which is small again.
+    let u = (t * TRIG_ROOT3 / TRIG_ONE - TRIG_ONE) * TRIG_ONE / (TRIG_ROOT3 + t)
+    TRIG_PI / 6 + trig_atan_near(u)
+}
+
+/// The angle of the point (x, y) from the x axis, in millionths of a degree from -180 to 180. Both in any one unit.
+fn trig_angle(y: i64, x: i64) -> i64 {
+    if x == 0 && y == 0 { return 0 }
+    let ax = if x < 0 { 0 - x } else { x }
+    let ay = if y < 0 { 0 - y } else { y }
+    while ax > 4 * TRIG_ONE || ay > 4 * TRIG_ONE {
+        ax = ax / 2
+        ay = ay / 2
+    }
+    let a = if ay <= ax { trig_atan_unit(ay * TRIG_ONE / ax) } else { TRIG_PI / 2 - trig_atan_unit(ax * TRIG_ONE / ay) }
+    if x < 0 { a = TRIG_PI - a }
+    if y < 0 { a = 0 - a }
+    trig_round(a * 180_000_000 / TRIG_PI, 1)
+}
+
+/// Billionths, or anything divided by `by`, to the nearest whole one.
+fn trig_round(v: i64, by: i64) -> i64 {
+    if by <= 1 { return v }
+    if v < 0 { 0 - (0 - v + by / 2) / by } else { (v + by / 2) / by }
+}
+
+/// The root of 1 - x² in billionths, for x in millionths from -1 to 1.
+fn trig_rest(x: i64) -> i64 {
+    let left = W_ONE * W_ONE - x * x
+    isqrt((left * 1000).to_u64() * 1000).to_i64()
+}
+
+/// The functions themselves, as the language calls them: degrees in and out, values in millionths. `.None` for an arc
+/// sine or cosine of more than 1, and for the tangent of a right angle.
+fn trig_call(name: str, args: Vec<i64>) -> Option<i64> {
+    let a = args[0]
+    match name {
+        "sin" => .Some(trig_round(trig_both(a).0, 1000))
+        "cos" => .Some(trig_round(trig_both(a).1, 1000))
+        "tan" => {
+            let (s, c) = trig_both(a)
+            if c == 0 || (if s < 0 { 0 - s } else { s }) / 1_000_000 > (if c < 0 { 0 - c } else { c }) { return .None }
+            .Some(s * W_ONE / c)
+        }
+        "asin" | "acos" => {
+            if a > W_ONE || a < 0 - W_ONE { return .None }
+            let c = trig_rest(a)
+            .Some(if name == "asin" { trig_angle(a * 1000, c) } else { trig_angle(c, a * 1000) })
+        }
+        _ => .Some(trig_angle(a, if args.len() > 1 { args[1] } else { W_ONE }))
+    }
+}
