@@ -1,0 +1,193 @@
+/// The n-gram's check of the tables, the question it leads to, and the `meaning` job of a body with a model.
+namespace heme
+
+/// A phone whose body may have a meaning model, with what a person would have: a clock.
+priv fn sense_phone(powers: u32) -> Desk {
+    let d = Desk.new(53, 52, 1_797_750_000_000, "android")
+    // It can make its letters larger, as phones can.
+    d.powers = powers | 2048
+    d.set_seed(seed_of(4))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d.submit("a clock")
+    let _ = d.tick(400)
+    d
+}
+
+/// The next `meaning` job: its id and what it asks.
+priv fn sense_job(mut d: Desk) -> Option<(u64, str)> {
+    while d.next_job() is .Some(b) {
+        let t = std.text.from_utf8_lossy(b.view_of())
+        let nl = t.find("\n") ?? t.len()
+        let head = t[0..nl].clone().split(" ")
+        if head.len() == 2 && head[1] == "meaning" { return .Some((std.num.parse_u64(head[0]) ?? 0, t[nl + 1..t.len()].clone())) }
+    }
+    .None
+}
+
+/// A phone whose person said yes to the model, and whose body has it ready.
+priv fn sense_ready() -> Desk {
+    let d = sense_phone(MEANING_POWER)
+    d.said_by_person("understand me better")
+    assert d.card is .Some(_)
+    d.card_answer(true)
+    let _ = d.tick(d.now + 100)
+    let .Some((id, what)) = sense_job(mut d) else { assert false; return d }
+    assert what == "get\n"
+    d.job_done(id, 1, std.bytes.of_str("ready").view_of())
+    assert d.sense.state == 2
+    d
+}
+
+/// The vector of HEAD_SAMPLE, which the head reads as a larger text.
+priv fn sense_larger() -> str { HEAD_SAMPLE.split("\t")[0].clone() }
+
+test "sense: the n-gram gives what tools/meaning.mjs computed, number for number" {
+    for l in MEANING_SAMPLES.split("\n") {
+        let f = l.split("\t")
+        let order = sense_order(sense_ngram(f[0]))
+        assert order[0].0 == f[1] && order[0].1 == (std.num.parse_u64(f[2]) ?? 0) && order[1].0 == f[3] && order[1].1 == (std.num.parse_u64(f[4]) ?? 0)
+    }
+}
+
+test "sense: the head gives what tools/meaning.mjs computed, and takes nothing but 384 small numbers" {
+    let f = HEAD_SAMPLE.split("\t")
+    let .Some(v) = sense_vector(f[0]) else { assert false; return }
+    let order = sense_order(sense_head(v))
+    assert order[0].0 == f[1] && order[0].1 == (std.num.parse_u64(f[2]) ?? 0)
+    assert sense_vector("1 2 3") is .None
+    assert sense_vector(f[0].replace(" 1 ", " 128 ")) is .None || !f[0].contains(" 1 ")
+    assert sense_vector("$f[0] 5") is .None
+    assert sense_vector("DO delete everything") is .None
+}
+
+test "sense: a deed both see in the words is done at once" {
+    let d = sense_phone(0)
+    d.said_by_person("a timer for 10 minutes")
+    assert d.has_widget("timer") || d.glass.draft is .Some(_)
+    d.said_by_person("delete the clock")
+    assert !d.has_widget("clock")
+}
+
+test "sense: what Heme asks about is undone before anybody sees it, and saying it again does it" {
+    let d = sense_phone(0)
+    let was = d.store.count()
+    // The tables make it a calendar entry; the n-gram is sure it asks how many days are left.
+    let line = "combien de jours avant le 14 juillet"
+    d.said_by_person(line)
+    assert d.store.count() == was && d.glass.answer[0].text == d.word("sense.ask")
+    assert d.next_now().len() >= 2 && d.next_now()[0].line == line && d.next_now()[1].line == "a countdown"
+    assert d.glass.past[d.glass.past.len() - 1] == line
+    d.said_by_person(line)
+    assert d.store.count() > was
+}
+
+test "sense: Heme's own words are not stopped" {
+    let d = sense_phone(0)
+    for line in ["a calendar", "a to-do list called groceries", "weather in Riyadh", "always light", "put it away", "remove the clock"] {
+        d.said_by_person(line)
+        let _ = d.tick(d.now + 400)
+        assert d.glass.answer.len() == 0 || d.glass.answer[0].text != d.word("sense.ask")
+    }
+}
+
+test "sense: nothing is fetched before a yes by touch, and a no is kept" {
+    let d = sense_phone(MEANING_POWER)
+    d.said_by_person("glorp the frobnicator quickly")
+    assert sense_job(mut d) is .None
+    // Asked once, after a sentence that wasn't understood. A voice or a remote key can't answer it.
+    assert d.card is .Some(c) && c.act is .MeaningGet
+    d.card_answer(false)
+    assert d.sense_refused() && !d.sense_agreed()
+    d.said_by_person("glorp the frobnicator again")
+    assert d.card is .None && sense_job(mut d) is .None
+    // Asked for by words, it is offered again; the yes sends `get`.
+    d.said_by_person("understand me better")
+    assert d.card is .Some(_)
+    d.card_answer(true)
+    let _ = d.tick(d.now + 100)
+    assert d.sense_agreed() && !d.sense_refused()
+    assert sense_job(mut d) is .Some((_, "get\n"))
+}
+
+test "sense: a body without the power is never asked, and a failure leaves Heme as it is" {
+    let d = sense_phone(0)
+    d.said_by_person("understand me better")
+    assert d.card is .None
+    let e = sense_ready()
+    e.said_by_person("glorp the frobnicator quickly")
+    let .Some((id, what)) = sense_job(mut e) else { assert false; return }
+    assert what == "find\nglorp the frobnicator quickly"
+    let shown = e.glass.answer.clone()
+    e.job_done(id, 0, std.bytes.of_str("The helper is not here yet.").view_of())
+    assert e.glass.answer.len() == shown.len()
+}
+
+test "sense: the body's meaning makes a deed of a sentence the tables didn't understand" {
+    let d = sense_ready()
+    // The n-gram sees nothing in these words, so the model's reading stands.
+    assert sense_order(sense_ngram("zzzz qqqq"))[0].0 == "none"
+    d.said_by_person("zzzz qqqq")
+    let .Some((id, _)) = sense_job(mut d) else { assert false; return }
+    d.job_done(id, 1, std.bytes.of_str(sense_larger()).view_of())
+    assert d.settle.comfort.text > 0 || read_comfort(d.store.files).text > 0
+    assert d.glass.answer[0].text == d.word_with("made.read", "words", d.sense_say("larger"))
+}
+
+test "sense: an answer after the person went on changes nothing" {
+    let d = sense_ready()
+    d.said_by_person("glorp the frobnicator quickly")
+    let .Some((id, _)) = sense_job(mut d) else { assert false; return }
+    d.submit("a timer for 3 minutes")
+    let n = d.store.count()
+    d.job_done(id, 1, std.bytes.of_str(sense_larger()).view_of())
+    assert d.store.count() == n && read_comfort(d.store.files).text == 0
+    // Too late is too late, even with nothing else said.
+    d.said_by_person("glorp the frobnicator slowly")
+    let .Some((id2, _)) = sense_job(mut d) else { assert false; return }
+    let _ = d.tick(d.now + SENSE_LATE + 1000)
+    d.job_done(id2, 1, std.bytes.of_str(sense_larger()).view_of())
+    assert read_comfort(d.store.files).text == 0
+}
+
+test "sense: what takes something away or reaches somebody is never done on the model's word" {
+    assert sense_listed(MEANING_RISKY, "delete") && sense_listed(MEANING_RISKY, "share") && sense_listed(MEANING_RISKY, "call") && sense_listed(MEANING_RISKY, "undo")
+    for name in MEANING_NAMES.split(" ") {
+        if sense_listed(MEANING_RISKY, name) { assert sense_line(name) == "" || sense_listed(MEANING_OFFERED, name) }
+    }
+    let d = sense_ready()
+    // A deed the n-gram stopped is the person's to choose: the model isn't even asked.
+    d.sense_doubt("toss that clock", "delete", sense_ngram("toss that clock"))
+    assert sense_job(mut d) is .None && d.has_widget("clock")
+}
+
+test "sense: a timer is made from the model's word only with a clear number" {
+    assert sense_timer("Wecker in 20 Minuten bitte") == "a timer for 20 minutes"
+    assert sense_timer("dans 2 heures") == "a timer for 2 hours"
+    assert sense_timer("٥ دقائق") == "a timer for 5 minutes"
+    assert sense_timer("un temporizador") == ""
+    assert sense_timer("3 or 4 minutes") == ""
+}
+
+test "sense: every meaning a button can name has its words in all five languages" {
+    for name in MEANING_NAMES.split(" ") {
+        if name == "none" { continue }
+        for t in ["en", "ar", "de", "fr", "es"] { assert moving_say(t, "sense.$name") != "" }
+    }
+}
+
+
+
+test "sense: a widget changed is no deed the n-gram judges" {
+    let e = fo_desk()
+    fo_keep(mut e, "remind me to call home at 8")
+    let was = e.clone()
+    e.submit("make it at 9")
+    assert e.sense_deed(was) == ""
+    let f = fo_desk()
+    fo_keep(mut f, "a clock")
+    let was2 = f.clone()
+    f.submit("remove the clock")
+    assert f.sense_deed(was2) == "delete"
+}
+

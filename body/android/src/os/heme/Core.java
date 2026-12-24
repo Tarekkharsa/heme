@@ -45,7 +45,7 @@ final class Core implements Runnable {
     static final int KEY = 0, POINTER = 1, RESIZE = 2, NOTE = 3, JOIN = 4, LINKED = 5, LINK_IN = 6, NET_IN = 7, REPLY = 8, HEAR = 9, JOB_IN = 10, UNLOCKED = 11, NOW = 12, BATTERY = 13, STRAIN = 14, RANG = 15, MEDIA_IN = 16;
     private static final int SAVE = 0, DIAL = 1, LINK_OUT = 2, NET_OUT = 3, OUTBOX = 4, PLAY = 5, JOB_OUT = 6, TEXT = 7, LOG = 8, RINGS = 9, OPEN = 10, PARTS = 11, SHEET = 12, MEDIA_OUT = 13, PICTURES = 14;
     private static final int WANT_SAVE = 1, WANT_MODEL = 2, WANT_OFF = 4, DREW = 8, WANT_DIAL = 16, WANT_LINK = 32, WANT_NET = 64, WANT_LISTEN = 128, WANT_PLAY = 256, WANT_JOB = 512, WANT_UNLOCK = 1024, RINGING = 4096, WANT_RINGS = 8192, WANT_OPEN = 16384, WANT_MEDIA = 65536;
-    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768, SHARE = 65536, PRINT = 8388608, MEDIA = 16777216, MEDIA_CAMERA = 33554432; // powers
+    private static final int NET = 2, MICROPHONE = 32, SPEAKER = 64, LOCK = 128, LETTERS = 2048, CLOSED = 4096, BROWSER = 8192, PHONE = 16384, CAMERA = 32768, SHARE = 65536, PRINT = 8388608, MEDIA = 16777216, MEDIA_CAMERA = 33554432, MEANING = 134217728; // powers
     static final int TEST = -1; // the kernel a test speaks for
     private static final long FOREVER = Long.MAX_VALUE;
 
@@ -151,6 +151,8 @@ final class Core implements Runnable {
     long heard, played; // bytes
     int powers;
     private String said = "";
+    private final Meaning meaning;
+    private final boolean canMean;
     private boolean forText; // whether the finger came down on something text goes into
     private int readEvery;
 
@@ -163,6 +165,9 @@ final class Core implements Runnable {
             tell(JOB_IN, id, ok ? 1 : 0, 0, words.getBytes(StandardCharsets.UTF_8));
             if (!ok && running && powers != powersNow()) renew();
         }));
+        // The meaning of a sentence, from a model on the device, once the person said yes (Meaning.java).
+        canMean = Meaning.can(app);
+        meaning = new Meaning(app, (mine, id, ok, text) -> post(() -> { if (running && mine == life) tell(JOB_IN, id, ok ? 1 : 0, 0, text.getBytes(StandardCharsets.UTF_8)); }));
         // The kernel's calls go deep, and the usual 1 MB is not much for that.
         new Thread(null, this, "kernel", 8 << 20).start();
     }
@@ -378,7 +383,8 @@ final class Core implements Runnable {
             for (; i < b.length && b[i] >= '0' && b[i] <= '9'; i++) id = id * 10 + b[i] - '0';
             int nl = i; while (nl < b.length && b[nl] != '\n') nl++;
             String kind = i + 1 < nl ? new String(b, i + 1, nl - i - 1, StandardCharsets.US_ASCII) : "";
-            if (!speech.job(id, kind, java.util.Arrays.copyOfRange(b, Math.min(nl + 1, b.length), b.length)))
+            if (kind.equals("meaning") && canMean) meaning.job(life, id, java.util.Arrays.copyOfRange(b, Math.min(nl + 1, b.length), b.length));
+            else if (!speech.job(id, kind, java.util.Arrays.copyOfRange(b, Math.min(nl + 1, b.length), b.length)))
                 tell(JOB_IN, id, 0, 0, "Android has no helper programs.".getBytes(StandardCharsets.US_ASCII));
         }
         if ((want & WANT_RINGS) != 0) {
@@ -592,6 +598,7 @@ final class Core implements Runnable {
             | (has.hasSystemFeature("android.software.print") ? PRINT : 0)
             // Photos and sound of the person's own are kept sealed here; the camera is whatever app the device has for it.
             | (media != null ? MEDIA | (opens(has, new Intent(MediaStore.ACTION_IMAGE_CAPTURE)) ? MEDIA_CAMERA : 0) : 0)
+            | (canMean ? MEANING : 0)
             | speech.powers();
     }
     private static boolean opens(PackageManager has, Intent i) { return has.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY) != null; }

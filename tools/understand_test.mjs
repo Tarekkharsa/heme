@@ -6,6 +6,7 @@
 //   node tools/understand_test.mjs              # both ways: without a model, and with the meaning job
 //   node tools/understand_test.mjs --update     # keep the new numbers, after looking at what changed
 //   node tools/understand_test.mjs --held       # also name the held-out sentences that changed
+//   node tools/understand_test.mjs --wrong      # name what was wrongly done in the tuned part
 //
 // A third of the sentences is held out (`held`): whoever changes rows or weights looks only at the others, and the
 // held-out part says honestly whether it helped. Both are counted and must not get worse.
@@ -46,7 +47,8 @@ if (isMainThread && process.argv[1]?.endsWith('understand_test.mjs')) {
   const t0 = performance.now()
   const out = []
   for (const [way, powers] of ways) {
-    const base = await desk({ powers, job: way === 'meaning' ? meaningJob(vecs) : undefined })
+    let base = await desk({ powers, job: way === 'meaning' ? meaningJob(vecs) : undefined })
+    if (way === 'meaning') base = await agreed(base, powers, meaningJob(vecs))
     const parts = Array.from({ length: n }, (_, k) => rows.filter((_, i) => i % n === k))
     const done = await Promise.all(parts.map(part => new Promise((res, rej) => {
       const w = new Worker(new URL(import.meta.url), { workerData: { part, base, powers, way } })
@@ -68,6 +70,7 @@ if (isMainThread && process.argv[1]?.endsWith('understand_test.mjs')) {
       console.log(`${worse ? 'FAIL' : 'ok  '} ${way.padEnd(8)} ${part.padEnd(6)} ${String(rs.length).padStart(4)} sentences: right ${pct(now.right, rs.length)}% (${now.right}${was.length ? `, was ${then.right}` : ''})  wrongly done ${pct(now.wrong, rs.length)}% (${now.wrong}${was.length ? `, was ${then.wrong}` : ''})`)
       if (worse) bad++
       if (part === 'held' && !showHeld) continue
+      if (process.argv.includes('--wrong')) for (const r of rs.filter(r => r.verdict === 'wrong')) console.log(`       wrong ${r.id} ${r.meant} -> ${r.how} ${r.label}: ${r.sentence}  [${r.said.slice(0, 90)}]`)
       for (const r of rs) {
         const k = kept.get(`${way} ${r.id}`)
         if (!k || k.v === V[r.verdict]) continue
@@ -84,6 +87,15 @@ if (isMainThread && process.argv[1]?.endsWith('understand_test.mjs')) {
       out.map(r => [r.way, r.id, V[r.verdict], r.how, r.label].join('\t')).join('\n') + '\n')
     console.log('kept in tools/understand.tsv')
   } else if (bad) process.exit(1)
+}
+
+/// The same desk after its person said yes, by touch, to fetching the model: asked by words, answered with the key of yes.
+async function agreed(saved, powers, job) {
+  const { person } = await import('./person.mjs'), { phone } = await import(`${lab}/tables.mjs`)
+  const p = await person({ ...phone, powers, job, saved })
+  p.say('understand me better'); p.wait(800); p.key(121); p.wait(800)
+  if (!/meaning/.test(new TextDecoder().decode(p.save()))) throw new Error('the yes to the meaning model was not kept')
+  return p.save()
 }
 
 /// A body whose meaning model gives the recorded vector of each sentence, and fails for any other.

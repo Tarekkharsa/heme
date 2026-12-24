@@ -23,6 +23,7 @@ is skipped. Pictures go to `out/shots/engines/`, with what a screen reader finds
 | Printing: the sheet goes to the browser's own dialog | yes | yes | yes |
 | A link to a map opens the phone's own map (Apple Maps on an iPhone) | yes | yes | yes |
 | The microphone (https or this machine only) | yes | yes | yes |
+| Understands more of what you say with a model on the device, after a yes (the `meaning` job; `node tools/meaning_web_test.mjs`) | yes, tried | not tried; needs WebAssembly SIMD | not tried; needs WebAssembly SIMD |
 | Heme hears by itself, without a computer in the circle | Chrome 139 and later, where the speech pack is on the device | no | no |
 | A notice of the system when something rings | yes | yes | only from the home screen, see below |
 | Shaking when something rings | Android | no | no |

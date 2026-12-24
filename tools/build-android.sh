@@ -72,6 +72,9 @@ with zipfile.ZipFile(out, "a", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for n in names:
         info = zipfile.ZipInfo(n.removeprefix("dex/"), (2008, 1, 1, 0, 0, 0)); info.compress_type = zipfile.ZIP_DEFLATED; info.external_attr = 0o644 << 16
         with open(f"{root}/{n}", "rb") as f: z.writestr(info, f.read(), compresslevel=9)
+    # The meaning of a sentence: the same file as in a browser, run by Meaning.java in a WebView.
+    info = zipfile.ZipInfo("assets/meaning.js", (2008, 1, 1, 0, 0, 0)); info.compress_type = zipfile.ZIP_DEFLATED; info.external_attr = 0o644 << 16
+    with open("body/web/meaning.js", "rb") as f: z.writestr(info, f.read(), compresslevel=9)
 PY
   "$TOOLS/zipalign" -f -p 4 "$1.zip" "$1.aligned"
   "$TOOLS/apksigner" sign --ks $KEY --ks-pass pass:android --min-sdk-version 21 --out "$2" "$1.aligned"

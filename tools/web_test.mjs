@@ -156,7 +156,7 @@ async function served() {
   check('a page from a hub has no secure context, like at home', await p.js('isSecureContext') === false)
   await p.log('^join'); let out = await p.kept()
   check('the kernel gets its seed, zone, hub and invitation, in order', (out.match(/^(boot|seed|zone|hub|load|join)\b/gm) ?? []).join() === 'boot,seed,zone,hub,load,join', out)
-  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=8398914 /.test(out), out)
+  check('the hub is where the page came from', out.includes(`\nhub heme.test:${hub.port}\n`) && / powers=142616642 /.test(out), out) // 134217728 of that: the meaning job, also over plain http
   check('the invitation arrives whole', out.includes(`\njoin ${home}#secret-code\n`), out)
   const history = (await p.send('Page.getNavigationHistory')).result.entries.map(e => e.url)
   check('and leaves the address and the history', await p.js('location.href') === home && !history.some(u => u.includes('secret')), history)

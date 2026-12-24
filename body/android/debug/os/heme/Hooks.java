@@ -34,6 +34,7 @@ final class Hooks {
         if (i.getBooleanExtra("opened", false)) opened(screen.getContext().getFilesDir());
         if (i.getBooleanExtra("forget", false)) forget();
         if (core.media != null) media(i, core.media, screen.getContext().getFilesDir());
+        if (i.hasExtra("meaningfrom")) Meaning.from = i.getStringExtra("meaningfrom"); // the model's files from a test's server
     }
 
     /** Photos and sound without Android's chooser: "choose" names files beside the ledger that the person chooses the next

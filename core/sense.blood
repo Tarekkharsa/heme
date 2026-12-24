@@ -1,0 +1,512 @@
+/// Understanding what a person says in their own words without guessing (docs/DESIGN.md, "Meaning"). The tables of
+/// everyday sentences answer at once, as they always did. A small n-gram that learned another way (sense_tables.blood,
+/// written by tools/meaning.mjs) checks what they did: a deed it doesn't see in the words is taken back before anybody
+/// sees it, and the person chooses with a press. A body with a sentence model of its own (power bit MEANING_POWER,
+/// e5-small after a yes) is asked for the meaning afterwards and may only make the answer better: it picks among Heme's
+/// meanings, never deletes, sends or reaches anybody on its own word, and an answer that comes after the person went
+/// on is dropped. Everything here is integers, so the same answer gives the same deed on every device.
+namespace heme
+
+/// A body that can find the meaning of a sentence with a model on the device: the `meaning` job.
+pub const MEANING_POWER: u32 = 134217728
+/// The ids of the devices whose person said yes to fetching the model, one a line. "no ID" when they said no.
+const SENSE_FILE: str = "private/meaning"
+const SENSE_COUNT: u64 = 45
+const SENSE_DIMS: u64 = 384
+/// After a failure the body is asked again after this long.
+const SENSE_RETRY: u64 = 600_000
+/// An answer later than this is about a sentence nobody looks at any more.
+const SENSE_LATE: u64 = 5000
+/// The least a meaning needs to be offered as a button, per mille.
+const SENSE_OFFER: u64 = 150
+/// Asking for the model by words: "understand me better".
+const SENSE_WANT: str = "understand me better|understand more|learn to understand me|fetch the helper|verstehe mich besser|versteh mich besser|lerne mich zu verstehen|comprends-moi mieux|apprends à me comprendre|entiéndeme mejor|aprende a entenderme|افهمني أكثر|افهمني بشكل أفضل|تعلم أن تفهمني"
+/// What kind of widget a deed made, as the meaning it is. Kinds come from a widget's first line, "widget KIND".
+const SENSE_KINDS: str = "timer=timer reminder=remind clock=clock worldclock=world_clock world-clock=world_clock weather=weather list=list_new shopping=list_new to-do=list_new todo=list_new notes=note note=note countdown=countdown days=countdown counter=counter habits=habit habit=habit mood=habit calendar=event convert=convert converter=convert money=convert currency=convert units=convert split=split costs=split calculator=calculator stopwatch=stopwatch breathe=breathing breathing=breathing dice=dice pick=dice picker=dice news=news headlines=news cards=flashcards flashcards=flashcards prayer=prayer prayers=prayer prices=price_list price=price_list timetable=timetable essay=write writer=write document=write snake=game game=game medicine=remind birthdays=event"
+
+pub struct Sense {
+    /// The `meaning` job about the last sentence the tables didn't understand, the sentence, and how long the list of
+    /// said lines was then.
+    job: u64, line: str, past: u64, at: u64
+    /// A sentence said again just after Heme asked about it: the tables do it as they read it.
+    again: str
+    /// The model: 0 not asked for, 1 asked, 2 ready, 3 failed at `failed`. `fresh` while a yes of this session waits for it.
+    state: u8, get: u64, failed: u64, fresh: bool
+    /// Asked once in this session whether to fetch it.
+    asked: bool
+}
+
+pub fn Sense.new() -> Sense { Sense { job: 0, line: "", past: 0, at: 0, again: "", state: 0, get: 0, failed: 0, fresh: false, asked: false } }
+
+// Letters, words and the n-gram. tools/meaning.mjs does the same, number for number.
+
+/// One code point folded: none for a mark, 32 a space, 48 any digit.
+fn sense_fold(c: u32) -> Option<u32> {
+    if c >= 0x41 && c <= 0x5a { return .Some(c + 32) }
+    if c >= 0x61 && c <= 0x7a { return .Some(c) }
+    if c >= 0x30 && c <= 0x39 || c >= 0x660 && c <= 0x669 || c >= 0x6f0 && c <= 0x6f9 || c >= 0x966 && c <= 0x96f { return .Some(48) }
+    if c < 0xc0 { return .Some(32) }
+    if c < 0x250 {
+        let f = MEANING_LATIN[(c - 0xc0).to_u64()].to_u32()
+        return .Some(if f == 0 { c } else { f })
+    }
+    if c >= 0x300 && c <= 0x36f || c >= 0x64b && c <= 0x65f || c == 0x670 || c == 0x640 || c == 0x93c { return .None }
+    if c == 0x622 || c == 0x623 || c == 0x625 || c == 0x671 { return .Some(0x627) }
+    if c == 0x649 { return .Some(0x64a) }
+    if c == 0x629 { return .Some(0x647) }
+    if c >= 0x958 && c <= 0x95f {
+        let base: [u32; 8] = [0x915, 0x916, 0x917, 0x91c, 0x921, 0x922, 0x92b, 0x92f]
+        return .Some(base[(c - 0x958).to_u64()])
+    }
+    if c == 0x60c || c == 0x61b || c == 0x61f || c >= 0x66a && c <= 0x66d || c == 0x6d4 || c == 0x964 || c == 0x965 { return .Some(32) }
+    if c >= 0x2000 && c <= 0x2bff || c >= 0x3000 && c <= 0x303f || c >= 0xfe30 && c <= 0xfe4f || c >= 0xff00 && c <= 0xff0f || c >= 0x1f000 { return .Some(32) }
+    .Some(c)
+}
+
+/// The words of a sentence, folded. A run of digits is one '0'. At most 40 words of 24 letters, from 400 code points.
+fn sense_words(s: str) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    let w: Vec<u32> = []
+    let n: u64 = 0
+    for c in s.chars() {
+        n += 1
+        if n > 400 { break }
+        let .Some(f) = sense_fold(c) else { continue }
+        if f == 32 {
+            if w.len() > 0 { out.push(std.mem.replace(mut w, [])) }
+            continue
+        }
+        if f == 48 && w.len() > 0 && w[w.len() - 1] == 48 { continue }
+        if w.len() < 24 { w.push(f) }
+    }
+    if w.len() > 0 { out.push(move w) }
+    while out.len() > 40 { let _ = out.pop() catch { std.NotFound { .. } => break } }
+    out
+}
+
+@overflow(wrap)
+fn sense_hash(h: u32, c: u32) -> u32 { (h ^ c) * 16777619 }
+
+/// The buckets a sentence hits, sorted: the word, its letters in twos to fours with a space at each end, two words.
+fn sense_hits(s: str) -> Vec<u64> {
+    let mask: u32 = (1u32 << NG_BITS.to_u32()) - 1
+    let hits: Vec<u64> = []
+    let ws = sense_words(s)
+    for i in 0..ws.len() {
+        let h = sense_hash(2166136261, 1)
+        for c in ws[i] { h = sense_hash(h, c) }
+        hits.push((h & mask).to_u64())
+        let g: Vec<u32> = [32]
+        for c in ws[i] { g.push(c) }
+        g.push(32)
+        for n in 2..5 {
+            if n > g.len() { continue }
+            for a in 0..g.len() - n + 1 {
+                let h3 = sense_hash(2166136261, 3)
+                for k in a..a + n { h3 = sense_hash(h3, g[k]) }
+                hits.push((h3 & mask).to_u64())
+            }
+        }
+        if i + 1 < ws.len() {
+            let h2 = sense_hash(2166136261, 2)
+            for c in ws[i] { h2 = sense_hash(h2, c) }
+            h2 = sense_hash(h2, 32)
+            for c in ws[i + 1] { h2 = sense_hash(h2, c) }
+            hits.push((h2 & mask).to_u64())
+        }
+    }
+    hits.sort()
+    hits
+}
+
+fn sense_isqrt(n: u64) -> u64 {
+    if n < 2 { return n }
+    let x = n
+    let y = (x + 1) / 2
+    while y < x {
+        x = y
+        y = (x + n / x) / 2
+    }
+    x
+}
+
+/// Logits in sixteenths of a nat, to per mille for each meaning.
+fn sense_softmax(l: Vec<i64>) -> Vec<u64> {
+    let top = l[0]
+    for x in l { if x > top { top = x } }
+    let e: Vec<u64> = []
+    let sum: u64 = 0
+    for x in l {
+        let gap = (top - x).to_u64()
+        let v = if gap < MEANING_EXP.len() { MEANING_EXP[gap].to_u64() } else { 0 }
+        e.push(v)
+        sum += v
+    }
+    e.map({ v => v * 1000 / sum })
+}
+
+/// What the n-gram makes of a sentence: per mille for each meaning, in the order of MEANING_NAMES.
+fn sense_ngram(s: str) -> Vec<u64> {
+    let hits = sense_hits(s)
+    let acc: Vec<i64> = []
+    for _ in 0..SENSE_COUNT { acc.push(0) }
+    let ss: u64 = 0
+    let i: u64 = 0
+    while i < hits.len() {
+        let b = hits[i]
+        let n: u64 = 0
+        while i < hits.len() && hits[i] == b {
+            n += 1
+            i += 1
+        }
+        ss += n * n
+        for k in NG_START[b].to_u64()..NG_START[b + 1].to_u64() { acc[NG_CLASS[k].to_u64()] += n.to_i64() * NG_WEIGHT[k].to_i64() }
+    }
+    let nrm = sense_isqrt(ss * 65536)
+    let div = if nrm == 0 { 1i64 } else { nrm.to_i64() }
+    let l: Vec<i64> = []
+    for c in 0..SENSE_COUNT { l.push(NG_BIAS[c].to_i64() + acc[c] * NG_K / div) }
+    sense_softmax(l)
+}
+
+/// What the head makes of the vector a body sent: per mille for each meaning.
+fn sense_head(v: Vec<i64>) -> Vec<u64> {
+    let l: Vec<i64> = []
+    for c in 0..SENSE_COUNT {
+        let s: i64 = 0
+        for i in 0..SENSE_DIMS { s += HEAD_W[c * SENSE_DIMS + i].to_i64() * v[i] }
+        l.push(HEAD_BIAS[c].to_i64() + s * 256 / HEAD_DIV)
+    }
+    sense_softmax(l)
+}
+
+/// A body's answer to `find`: exactly 384 whole numbers from -127 to 127, else nothing.
+fn sense_vector(text: str) -> Option<Vec<i64>> {
+    if text.len() > 4000 { return .None }
+    let out: Vec<i64> = []
+    for w in text.trim().split(" ") {
+        let n = std.num.parse_i64(w) catch { _ => return .None }
+        if n < -127 || n > 127 { return .None }
+        out.push(n)
+    }
+    if out.len() == SENSE_DIMS { .Some(move out) } else { .None }
+}
+
+fn sense_name(i: u64) -> str { MEANING_NAMES.split(" ").get_cloned(i) ?? "none" }
+
+/// The meanings best first, with their per mille. The first of two that are as good comes first in the table.
+fn sense_order(p: Vec<u64>) -> Vec<(str, u64)> {
+    let idx: Vec<u64> = []
+    for i in 0..p.len() { idx.push(i) }
+    idx.sort_by({ a, b => if p[a] != p[b] { if p[a] > p[b] { .Less } else { .Greater } } else if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    idx.map({ i => (sense_name(i), p[i]) })
+}
+
+fn sense_listed(list: str, name: str) -> bool { list.split(" ").contains(name) }
+
+/// Whether a meaning does what the deed did: the same, or one that does the same for the person.
+fn sense_same(a: str, deed: str) -> bool {
+    if a == deed { return true }
+    for pair in MEANING_ALSO.split(" ") {
+        let p = pair.clone()
+        if p.starts_with("$deed=") && p[deed.len() + 1..p.len()].clone().split(",").contains(a) { return true }
+    }
+    false
+}
+
+/// The English line the tables do a meaning with, or "".
+fn sense_line(name: str) -> str {
+    for pair in MEANING_LINES.split("|") { if pair.starts_with("$name=") { return pair[name.len() + 1..pair.len()].clone() } }
+    ""
+}
+
+/// Whether the n-gram lets a deed of the tables stand. It is right about a sentence only a little more than half the time,
+/// so it stops a deed only when it is sure of another meaning and gives the deed almost nothing; a deed that takes
+/// something away or reaches somebody needs twice as much to stand.
+fn sense_agrees(p: Vec<u64>, deed: str) -> bool {
+    let order = sense_order(p)
+    let (best, sure) = order[0].clone()
+    if best == "none" || sense_same(best, deed) || sure < MEANING_VETO { return true }
+    let has: u64 = 0
+    for (name, v) in order { if sense_same(name, deed) { has += v } }
+    has >= MEANING_SURE * (if sense_listed(MEANING_RISKY, deed) { 2 } else { 1 })
+}
+
+// What the tables did
+
+fn sense_kind(source: str) -> str {
+    let first = source.lines().get_cloned(0) ?? ""
+    if !first.starts_with("widget ") { return "" }
+    let kind = first[7..first.len()].trim()
+    // A second one of a kind is called "shopping-2".
+    let parts = kind.split("-")
+    if parts.len() > 1 && (std.num.parse_u64(parts[parts.len() - 1]) ?? 0) > 0 { kind = kind[0..kind.len() - parts[parts.len() - 1].len() - 1].clone() }
+    for pair in SENSE_KINDS.split(" ") { if pair.starts_with("$kind=") { return pair[kind.len() + 1..pair.len()].clone() } }
+    ""
+}
+
+/// The meaning of what changed since `was`, or "" when nothing changed that the n-gram could judge: an answer, a
+/// question, opening a page, or a change it has no meaning for.
+fn Desk.sense_deed(d: Desk, was: Desk) -> str {
+    if d.glass.draft is .Some(m) {
+        let before = if was.glass.draft is .Some(w) { w.live.name.clone() } else { "" }
+        if m.live.name != before { return sense_kind(m.live.source) }
+    }
+    let a = read_comfort(was.store.files)
+    let b = read_comfort(d.store.files)
+    if b.text > a.text { return "larger" }
+    if b.text < a.text { return "smaller" }
+    if b.light != a.light { return if b.light == "dark" { "dark" } else { "light" } }
+    let n0 = was.store.log.len()
+    let n1 = d.store.log.len()
+    if n1 < n0 { return "" }
+    // A widget taken away and made again in one go was changed, and a change is no meaning the n-gram judges.
+    let gone: Vec<str> = []
+    for i in n0..n1 { if d.store.log[i].path.starts_with("widgets/") && d.store.log[i].verb == .Remove { gone.push(d.store.log[i].path.clone()) } }
+    for i in n0..n1 { if d.store.log[i].verb != .Remove && gone.contains(d.store.log[i].path) { return "" } }
+    let deed: str = ""
+    for i in n0..n1 {
+        let e = d.store.log[i].clone()
+        if deed != "" { break }
+        if e.verb == .Rewind { deed = "undo" }
+        else if e.note.starts_with("take ") && e.note.ends_with(" off the glass") { deed = "hide" }
+        else if e.path.starts_with("widgets/") && (e.verb == .Remove || e.note.starts_with("remove ")) { deed = "delete" }
+        else if e.path.starts_with("widgets/") && e.verb is .Write | .Merge && e.was is .None { if e.now is .Some(f) { deed = sense_kind(f.text) } }
+        else if e.path.starts_with("state/") && e.verb is .Write | .Merge {
+            let name = e.path[6..e.path.len()].clone()
+            let kind = if file_at(d.store.files, "widgets/$name") is .Some(f) { sense_kind(f.text) } else { "" }
+            if kind == "event" { deed = "event" }
+            else if kind == "list_new" {
+                // A list keeps its things as JSON: one more name is a thing added, one more done is one ticked off.
+                let was = if e.was is .Some(f) { f.text.clone() } else { "" }
+                let now = if e.now is .Some(f) { f.text.clone() } else { "" }
+                if now.split("\"name\":").len() > was.split("\"name\":").len() { deed = "list_add" }
+                else if now.split("\"done\":true").len() > was.split("\"done\":true").len() { deed = "list_tick" }
+            }
+        }
+    }
+    deed
+}
+
+// The person's sentence
+
+/// Whether a sentence is checked: it is a new wish, and nothing waits for an answer that it could be.
+fn Desk.sense_checks(d: Desk, line: str) -> bool {
+    if line == "" || line.starts_with("/") || line.len() > 400 { return false }
+    if d.glass.draft is .Some(_) || d.card is .Some(_) || d.over != .None || d.settle.typing != "" || d.things.quiz != "" { return false }
+    if d.ring_up() || d.now < d.waits.offer_until || d.glass.errand is .Some(_) || d.dictating() || d.asks_first() { return false }
+    for s in d.next_now() { if lower(s.say) == lower(line) || lower(s.line) == lower(line) { return false } }
+    true
+}
+
+/// A sentence the person typed or said. The tables do it on a copy first; what they did stands when the n-gram sees it
+/// in the words too, and otherwise the person is asked.
+pub fn Desk.said_by_person(mut d: Desk, line: str) {
+    let text = line.trim()
+    if reading_is(SENSE_WANT, text) && d.powers & MEANING_POWER != 0 {
+        d.glass.line = ""
+        d.sense_offer_model(true)
+        return
+    }
+    let again = d.sense.again == text
+    d.sense.again = ""
+    if again || !d.sense_checks(text) {
+        d.submit(line)
+        return
+    }
+    let was = d.clone()
+    d.submit(line)
+    let deed = d.sense_deed(was)
+    let p = sense_ngram(text)
+    if deed != "" {
+        if sense_agrees(p, deed) { return }
+        let sense = d.sense.clone()
+        d = move was
+        d.sense = move sense
+        d.sense_doubt(text, deed, p)
+        return
+    }
+    if d.sense_lost() {
+        d.sense_offers(text, p, "")
+        d.sense_find(text)
+    }
+}
+
+/// The tables said they didn't understand.
+fn Desk.sense_lost(d: Desk) -> bool {
+    if d.glass.answer.len() == 0 { return false }
+    let t = d.glass.answer[0].text.clone()
+    t == d.word("cannot.none") || t == d.word("cannot.near")
+}
+
+/// What a meaning is called on a button, in the person's language.
+fn Desk.sense_say(d: Desk, name: str) -> str { d.word("sense.$name") }
+
+/// The tables would have done something the n-gram doesn't see in these words. Nothing is done; the person chooses
+/// between what the tables read and what the n-gram reads, and saying the sentence again does it as the tables read it.
+fn Desk.sense_doubt(mut d: Desk, text: str, deed: str, p: Vec<u64>) {
+    d.glass.line = ""
+    d.glass.back = 0
+    d.toast = ""
+    d.stale = true
+    d.glass.past.push(text.clone())
+    if d.glass.past.len() > 100 { let _ = d.glass.past.remove(0) ?? "" }
+    d.glass.past_at = d.glass.past.len()
+    d.sense.again = text.clone()
+    d.log_note(.Info, "meaning", "asked", [("deed", log_word(deed))])
+    d.glass.answer = [Line { text: d.word("sense.ask"), tone: 1 }]
+    let out: Vec<NextUp> = [NextUp { say: d.sense_say(deed), line: text.clone(), does: .Line }]
+    for (name, v) in sense_order(p) {
+        if out.len() >= 2 || v < SENSE_OFFER { break }
+        if name != deed && name != "none" && sense_line(name) != "" { out.push(NextUp { say: d.sense_say(name), line: sense_line(name), does: .Line }) }
+    }
+    d.offer(move out, "")
+}
+
+/// Buttons for what the words most likely mean, before the tables' own nearest things.
+fn Desk.sense_offers(mut d: Desk, text: str, p: Vec<u64>, but: str) {
+    let out: Vec<NextUp> = []
+    for (name, v) in sense_order(p) {
+        if out.len() >= 2 || v < SENSE_OFFER { break }
+        if name != "none" && name != but && sense_line(name) != "" { out.push(NextUp { say: d.sense_say(name), line: sense_line(name), does: .Line }) }
+    }
+    if out.len() == 0 { return }
+    for n in d.glass.next_up.all.clone() {
+        let have = false
+        for o in out { if o.line == n.line { have = true } }
+        if out.len() < 3 && !have { out.push(n.clone()) }
+    }
+    d.glass.answer = [Line { text: d.word("sense.ask"), tone: 1 }]
+    d.offer(move out, "")
+}
+
+// The model of the body
+
+fn Desk.sense_agreed(d: Desk) -> bool {
+    let .Some(f) = file_at(d.store.files, SENSE_FILE) else { return false }
+    let me = d.far_id()
+    f.text.lines().any({ l => l.trim() == me })
+}
+
+fn Desk.sense_refused(d: Desk) -> bool {
+    let .Some(f) = file_at(d.store.files, SENSE_FILE) else { return false }
+    let no = "no ${d.far_id()}"
+    f.text.lines().any({ l => l.trim() == no })
+}
+
+/// Asks the body for the meaning of a sentence, when its model is there.
+fn Desk.sense_find(mut d: Desk, text: str) {
+    if d.powers & MEANING_POWER == 0 { return }
+    if d.sense.state != 2 {
+        d.sense_offer_model(false)
+        return
+    }
+    if d.sense.job != 0 { d.far_end_job(d.sense.job) }
+    d.far_job(.Meaning, "meaning", far_bytes("find\n$text"), "", 0, 0, "")
+    d.sense.job = less(d.far.next, 1)
+    d.sense.line = text.clone()
+    d.sense.past = d.glass.past.len()
+    d.sense.at = d.now
+}
+
+/// Offers to fetch the model: by words at any time, else once a session after a sentence that wasn't understood,
+/// unless the person said no here before.
+fn Desk.sense_offer_model(mut d: Desk, asked: bool) {
+    if d.powers & MEANING_POWER == 0 || d.card is .Some(_) { return }
+    if d.sense_agreed() {
+        if asked { d.say(d.word(if d.sense.state == 2 { "sense.ready" } else { "sense.getting" })) }
+        return
+    }
+    if !asked && (d.sense.asked || d.sense_refused()) { return }
+    d.sense.asked = true
+    let rows: Vec<Line> = [Line { text: d.word("sense.what"), tone: 0 }, Line { text: d.word("sense.size"), tone: 0 }, Line { text: d.word("sense.else"), tone: 1 }]
+    d.show_card(Card { title: d.word("sense.title"), rows: move rows, yes: d.word("sense.yes"), no: d.word("sense.no"), act: .MeaningGet })
+}
+
+/// The yes of that card, given by touch on this device.
+fn Desk.sense_yes(mut d: Desk) {
+    let me = d.far_id()
+    let kept = if file_at(d.store.files, SENSE_FILE) is .Some(f) { f.text.lines().filter({ l => l.trim() != "no $me" }) } else { [] }
+    kept.push(me)
+    d.store.write(d.time(), "heme", SENSE_FILE, std.text.join(kept, "\n"))
+    d.sense.fresh = true
+    d.sense.state = 0
+    d.sense_tick()
+    d.say(d.word("sense.getting"))
+}
+
+fn Desk.sense_no(mut d: Desk, act: CardYes) {
+    if !(act is .MeaningGet) || d.sense_refused() { return }
+    let was = if file_at(d.store.files, SENSE_FILE) is .Some(f) { f.text.clone() } else { "" }
+    d.store.write(d.time(), "heme", SENSE_FILE, if was == "" { "no ${d.far_id()}" } else { "$was\nno ${d.far_id()}" })
+}
+
+/// Loads the model where it was allowed, also after a start; asks again a while after it failed.
+fn Desk.sense_tick(mut d: Desk) {
+    if d.powers & MEANING_POWER == 0 || !d.loaded { return }
+    let due = d.sense.state == 0 || d.sense.state == 3 && d.now >= d.sense.failed + SENSE_RETRY
+    if !due || !d.sense_agreed() { return }
+    d.far_job(.Meaning, "meaning", far_bytes("get\n"), "", 0, 0, "")
+    d.sense.get = less(d.far.next, 1)
+    d.sense.state = 1
+}
+
+/// A `meaning` job ended.
+fn Desk.sense_done(mut d: Desk, id: u64, ok: bool, text: str) {
+    if id == d.sense.get {
+        d.sense.get = 0
+        d.sense.state = if ok { 2 } else { 3 }
+        if !ok { d.sense.failed = d.now }
+        if d.sense.fresh { d.say(if ok { d.word("sense.ready") } else { d.label(clipped(text.trim(), 200)) }) }
+        d.sense.fresh = false
+        return
+    }
+    if id != d.sense.job { return }
+    d.sense.job = 0
+    if !ok { return }
+    let .Some(v) = sense_vector(text) else { return }
+    // The person went on, typed, or something else is shown: the answer is too late to help.
+    if d.glass.past.len() != d.sense.past || d.glass.line != "" || d.glass.draft is .Some(_) || d.card is .Some(_) || d.over != .None || d.now > d.sense.at + SENSE_LATE { return }
+    let order = sense_order(sense_head(v))
+    let (best, p1) = order[0].clone()
+    let p2 = order[1].1
+    let line = d.sense.line.clone()
+    d.log_note(.Info, "meaning", "found", [("best", log_word(best)), ("sure", log_num(p1))])
+    let does = sense_line(best)
+    if best != "none" && p1 >= MEANING_ACT && less(p1, p2) >= MEANING_MARGIN && does != "" && !sense_listed(MEANING_OFFERED, best) && !sense_listed(MEANING_RISKY, best) {
+        let wish = if best == "timer" { sense_timer(line) } else { does }
+        if wish != "" {
+            d.submit(wish)
+            let said: Vec<Line> = [Line { text: d.word_with("made.read", "words", d.sense_say(best)), tone: 1 }]
+            for l in d.glass.answer { said.push(l.clone()) }
+            d.glass.answer = move said
+            return
+        }
+    }
+    let p: Vec<u64> = sense_head(v)
+    d.sense_offers(line, p, "")
+}
+
+/// A timer by the one number in the sentence, in minutes, or in hours where an hour is named. "" when the number
+/// isn't clear: then it is offered, not made.
+fn sense_timer(line: str) -> str {
+    let numbers: Vec<u64> = []
+    let n: u64 = 0
+    let inside = false
+    for c in line.chars() {
+        let digit: Option<u32> = if c >= 0x30 && c <= 0x39 { .Some(c - 0x30) } else if c >= 0x660 && c <= 0x669 { .Some(c - 0x660) } else if c >= 0x6f0 && c <= 0x6f9 { .Some(c - 0x6f0) } else if c >= 0x966 && c <= 0x96f { .Some(c - 0x966) } else { .None }
+        if digit is .Some(k) {
+            n = if n > 100_000 { n } else { n * 10 + k.to_u64() }
+            inside = true
+        } else if inside {
+            numbers.push(n)
+            n = 0
+            inside = false
+        }
+    }
+    if inside { numbers.push(n) }
+    if numbers.len() != 1 || numbers[0] == 0 || numbers[0] > 600 { return "" }
+    let low = lower(line)
+    let hours = ["hour", "stunde", "heure", "hora", "ساعة", "ساعات", "saat", "jam", "घंट"].any({ w => low.contains(w) })
+    if hours { "a timer for ${numbers[0]} hours" } else { "a timer for ${numbers[0]} minutes" }
+}

@@ -1786,6 +1786,71 @@ WEEK_LABELS = [
     ("yes, go back", "نعم، عد", "ja, zurück", "oui, revenir", "sí, volver"),
 ]
 
+# Meaning (core/sense.blood): what Heme asks when it isn't sure what a sentence means, the buttons for meanings, and
+# fetching the helper that understands more.
+MEANING = [
+    ("sense.ask", "Did you mean one of these?", "هل تقصد واحداً من هذه؟", "Meinten Sie eines davon?", "Vouliez-vous dire l’un de ceux-ci ?", "¿Quería decir uno de estos?"),
+    ("sense.title", "Understand you better?", "أن أفهمك أفضل؟", "Sie besser verstehen?", "Mieux vous comprendre ?", "¿Entenderle mejor?"),
+    ("sense.what", "Heme can fetch a helper once, so that it understands more of what you say and write in your own words.", "يستطيع Heme أن يجلب مساعداً مرة واحدة، ليفهم أكثر مما تقوله وتكتبه بكلماتك.", "Heme kann einmal einen Helfer holen, damit es mehr von dem versteht, was Sie mit Ihren eigenen Worten sagen und schreiben.", "Heme peut chercher une aide une seule fois, pour mieux comprendre ce que vous dites et écrivez avec vos propres mots.", "Heme puede traer una ayuda una sola vez, para entender mejor lo que dice y escribe con sus propias palabras."),
+    ("sense.size", "It is about 150 MB, as much as a short film. It stays on this device, and what you say never leaves it.", "حجمه نحو 150 ميغابايت، مثل فيلم قصير. يبقى على هذا الجهاز، وما تقوله لا يغادره أبداً.", "Er ist etwa 150 MB groß, so viel wie ein kurzer Film. Er bleibt auf diesem Gerät, und was Sie sagen, verlässt es nie.", "Elle pèse environ 150 Mo, autant qu’un court film. Elle reste sur cet appareil, et ce que vous dites n’en sort jamais.", "Ocupa unos 150 MB, lo que una película corta. Se queda en este dispositivo y lo que dice nunca sale de él."),
+    ("sense.else", "Without it everything works as now.", "بدونه يعمل كل شيء كما الآن.", "Ohne ihn geht alles wie jetzt.", "Sans elle, tout marche comme maintenant.", "Sin ella todo funciona como ahora."),
+    ("sense.yes", "fetch it", "اجلبه", "holen", "la chercher", "traerla"),
+    ("sense.no", "not now", "ليس الآن", "jetzt nicht", "pas maintenant", "ahora no"),
+    ("sense.getting", "Fetching the helper. Heme works as before meanwhile.", "جارٍ جلب المساعد. يعمل Heme كما كان في هذه الأثناء.", "Der Helfer wird geholt. Heme arbeitet so lange wie bisher.", "L’aide arrive. En attendant, Heme marche comme avant.", "Trayendo la ayuda. Mientras tanto Heme funciona como antes."),
+    ("sense.ready", "The helper is here. Now I understand more of what you say.", "المساعد هنا. الآن أفهم أكثر مما تقوله.", "Der Helfer ist da. Jetzt verstehe ich mehr von dem, was Sie sagen.", "L’aide est là. Maintenant je comprends mieux ce que vous dites.", "La ayuda ya está. Ahora entiendo más de lo que dice."),
+    ("sense.timer", "A timer", "مؤقت", "Ein Timer", "Un minuteur", "Un temporizador"),
+    ("sense.remind", "A reminder", "تذكير", "Eine Erinnerung", "Un rappel", "Un recordatorio"),
+    ("sense.event", "In the calendar", "في التقويم", "In den Kalender", "Dans le calendrier", "En el calendario"),
+    ("sense.agenda", "What’s on today", "ماذا لدي اليوم", "Was heute ansteht", "Le programme du jour", "Lo de hoy"),
+    ("sense.calendar", "The calendar", "التقويم", "Der Kalender", "Le calendrier", "El calendario"),
+    ("sense.time", "The time", "الوقت", "Die Uhrzeit", "L’heure", "La hora"),
+    ("sense.clock", "A clock", "ساعة", "Eine Uhr", "Une horloge", "Un reloj"),
+    ("sense.world_clock", "Time in other cities", "الوقت في مدن أخرى", "Uhrzeit in anderen Städten", "L’heure dans d’autres villes", "La hora en otras ciudades"),
+    ("sense.weather", "The weather", "الطقس", "Das Wetter", "La météo", "El tiempo"),
+    ("sense.list_new", "A new list", "قائمة جديدة", "Eine neue Liste", "Une nouvelle liste", "Una lista nueva"),
+    ("sense.list_add", "Put it on a list", "أضفه إلى قائمة", "Auf eine Liste", "Sur une liste", "Ponerlo en una lista"),
+    ("sense.list_tick", "Tick it off", "علّم أنه تم", "Abhaken", "Le cocher", "Tacharlo"),
+    ("sense.note", "A note", "ملاحظة", "Eine Notiz", "Une note", "Una nota"),
+    ("sense.countdown", "Count the days", "عدّ الأيام", "Tage zählen", "Compter les jours", "Contar los días"),
+    ("sense.counter", "A counter", "عداد", "Ein Zähler", "Un compteur", "Un contador"),
+    ("sense.habit", "Habits", "عادات", "Gewohnheiten", "Habitudes", "Hábitos"),
+    ("sense.convert", "Convert", "تحويل", "Umrechnen", "Convertir", "Convertir"),
+    ("sense.split", "Split the bill", "تقسيم الفاتورة", "Rechnung teilen", "Partager l’addition", "Dividir la cuenta"),
+    ("sense.calculator", "A calculator", "آلة حاسبة", "Ein Rechner", "Une calculatrice", "Una calculadora"),
+    ("sense.stopwatch", "A stopwatch", "ساعة توقيف", "Eine Stoppuhr", "Un chronomètre", "Un cronómetro"),
+    ("sense.breathing", "Breathe calmly", "تنفس بهدوء", "Ruhig atmen", "Respirer calmement", "Respirar con calma"),
+    ("sense.dice", "Dice", "نرد", "Würfel", "Des dés", "Dados"),
+    ("sense.news", "The news", "الأخبار", "Nachrichten", "Les nouvelles", "Las noticias"),
+    ("sense.flashcards", "Flashcards", "بطاقات للحفظ", "Lernkarten", "Des fiches", "Tarjetas para estudiar"),
+    ("sense.quiz", "Quiz me", "اختبرني", "Frag mich ab", "Interroge-moi", "Pregúntame"),
+    ("sense.prayer", "Prayer times", "أوقات الصلاة", "Gebetszeiten", "Heures de prière", "Horas de oración"),
+    ("sense.price_list", "A price list", "قائمة أسعار", "Eine Preisliste", "Une liste de prix", "Una lista de precios"),
+    ("sense.timetable", "A timetable", "جدول الحصص", "Ein Stundenplan", "Un emploi du temps", "Un horario"),
+    ("sense.write", "A page to write", "صفحة للكتابة", "Eine Seite zum Schreiben", "Une page pour écrire", "Una página para escribir"),
+    ("sense.game", "A game", "لعبة", "Ein Spiel", "Un jeu", "Un juego"),
+    ("sense.print", "Print it", "اطبعه", "Drucken", "L’imprimer", "Imprimirlo"),
+    ("sense.larger", "Bigger letters", "خط أكبر", "Größere Schrift", "Texte plus grand", "Letra más grande"),
+    ("sense.smaller", "Smaller letters", "خط أصغر", "Kleinere Schrift", "Texte plus petit", "Letra más pequeña"),
+    ("sense.dark", "A dark screen", "شاشة داكنة", "Ein dunkler Bildschirm", "Un écran sombre", "Una pantalla oscura"),
+    ("sense.light", "A light screen", "شاشة فاتحة", "Ein heller Bildschirm", "Un écran clair", "Una pantalla clara"),
+    ("sense.undo", "Take it back", "تراجع عنه", "Zurücknehmen", "L’annuler", "Deshacerlo"),
+    ("sense.delete", "Delete it", "احذفه", "Löschen", "Le supprimer", "Borrarlo"),
+    ("sense.hide", "Put it away", "أخفه", "Wegräumen", "Le ranger", "Guardarlo"),
+    ("sense.show", "Show it", "أظهره", "Zeigen", "Le montrer", "Mostrarlo"),
+    ("sense.share", "Share it", "شاركه", "Teilen", "Le partager", "Compartirlo"),
+    ("sense.call", "Call", "اتصل", "Anrufen", "Appeler", "Llamar"),
+    ("sense.help", "Help", "مساعدة", "Hilfe", "Aide", "Ayuda"),
+    ("sense.past", "What happened", "ما حدث", "Was passiert ist", "Ce qui s’est passé", "Lo que pasó"),
+    ("sense.language", "Language", "اللغة", "Sprache", "Langue", "Idioma"),
+]
+
+MEANING_LABELS = [
+    ("No connection. Heme will try again later.", "لا يوجد اتصال. سيحاول Heme مرة أخرى لاحقاً.", "Keine Verbindung. Heme versucht es später noch einmal.", "Pas de connexion. Heme réessaiera plus tard.", "Sin conexión. Heme lo intentará más tarde."),
+    ("What came was not what Heme asked for, so it was thrown away.", "ما وصل لم يكن ما طلبه Heme، فتم التخلص منه.", "Was kam, war nicht das, worum Heme gebeten hatte. Es wurde weggeworfen.", "Ce qui est arrivé n’était pas ce que Heme avait demandé, alors c’est jeté.", "Lo que llegó no era lo que Heme pidió, así que se tiró."),
+    ("There is not enough room on this device.", "لا توجد مساحة كافية على هذا الجهاز.", "Auf diesem Gerät ist nicht genug Platz.", "Il n’y a pas assez de place sur cet appareil.", "No hay espacio suficiente en este dispositivo."),
+    ("The helper is not here yet.", "المساعد ليس هنا بعد.", "Der Helfer ist noch nicht da.", "L’aide n’est pas encore là.", "La ayuda todavía no está."),
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -1799,13 +1864,13 @@ def table(rows):
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + MEANING:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + MEANING_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + MEANING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + MEANING_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

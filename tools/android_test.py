@@ -13,7 +13,7 @@ from term import Term
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Android/Sdk")
 ap = argparse.ArgumentParser(); ap.add_argument("--keep", action="store_true", help="leave the emulator running"); ap.add_argument("--serial", help="use this running emulator, started by --keep"); ap.add_argument("--shots", default=f"{ROOT}/out/android/shots")
-ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "speech", "media", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
+ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "speech", "media", "meaning", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
 opt = ap.parse_args()
 APP, MAIN = "os.heme", "os.heme/.Heme"
 os.makedirs(opt.shots, exist_ok=True)
@@ -638,6 +638,35 @@ def media():
     check("nothing crashed on the way", not crashes(), crashes()[:1500])
     adb("uninstall", APP)
 
+def meaning():
+    """The `meaning` job: body/web/meaning.js in a WebView nobody sees, with e5-small from a server of this test instead of
+    the internet (out/ai/meaning, see tools/meaning_e5.mjs). Nothing is fetched before the yes; then a sentence the tables
+    alone don't do becomes a deed. Skipped where the WebView is older than 91 or the device too small (Meaning.can)."""
+    files = f"{ROOT}/out/ai/meaning"
+    if not os.path.exists(f"{files}/model.onnx"): print("skip meaning: no out/ai/meaning"); return
+    asked = []
+    class Shelf(http.server.BaseHTTPRequestHandler):
+        def do_GET(s):
+            asked.append(s.path); n = s.path.rsplit("/", 1)[-1]
+            if n not in ("ort.mjs", "ort.wasm", "tokenizer.json", "model.onnx"): s.send_response(404); s.end_headers(); return
+            b = open(f"{files}/{n}", "rb").read()
+            try: s.send_response(200); s.send_header("Access-Control-Allow-Origin", "*"); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
+            except OSError: pass
+        def log_message(s, *a): pass
+    web = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Shelf); threading.Thread(target=web.serve_forever, daemon=True).start()
+    words = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
+    def tell(line): text(line); key("KEYCODE_ENTER"); time.sleep(0.5)
+    sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+    adb("install", "-g", f"{ROOT}/out/heme-debug.apk"); start(f"--ez words true --es meaningfrom http://10.0.2.2:{web.server_port}/"); time.sleep(2.5)
+    if not int(state().get("powers", "0")) & 134217728: print("skip meaning: this device has no power for it"); adb("uninstall", APP); return
+    tell("zorp the blarg"); check("a sentence nobody knows offers the helper, with its size", until(lambda: "Understand you better?" in words() and "150 MB" in words(), 8), words())
+    check("nothing is fetched before the yes", not asked, asked); shot("meaning-card")
+    text("y"); check("after the yes the four files come, each once", until(lambda: len(asked) == 4, 180), asked)
+    check("and Heme says the helper is here", until(lambda: "The helper is here" in " ".join(words().split()), 120), words())
+    tell("start a stopwatch"); check("a sentence the tables alone don't do becomes a deed", until(lambda: "I read that as" in " ".join(words().split()), 15), words()); shot("meaning-deed")
+    check("nothing crashed on the way", not crashes(), crashes()[:1500])
+    web.shutdown(); adb("uninstall", APP)
+
 def plain():
     want = want_hash()
     if "arm64" in sh("getprop ro.product.cpu.abilist"):
@@ -659,7 +688,7 @@ try:
     if not serial: begin()
     for s in ("secure immersive_mode_confirmations confirmed", "system accelerometer_rotation 0", "system user_rotation 0", "global auto_time 0", "global auto_time_zone 0", "secure show_ime_with_hard_keyboard 1"): sh("settings put " + s)
     if opt.join: member(opt.join)
-    for part in () if opt.join else (alone, leaves, rings, circle, speech, media, plain):
+    for part in () if opt.join else (alone, leaves, rings, circle, speech, media, meaning, plain):
         if opt.part in (None, part.__name__): part()
     print("failed:", bad)
 finally:

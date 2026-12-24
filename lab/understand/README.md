@@ -220,6 +220,36 @@ node lab/understand/wasm_time.mjs e5 100    # one core in WebAssembly; --native 
 node lab/understand/summary.mjs             # the first table
 ```
 
+Steps 1 and 2 are built (docs/DESIGN.md, "Meaning"). Their tools:
+
+```
+node tools/understand_test.mjs              # the gate: 669 sentences through the real kernel, the tables way and the meaning way, ~40 s
+node tools/understand_test.mjs --wrong      # also each sentence that got worse; --update keeps the numbers in tools/understand.tsv
+node tools/meaning_e5.mjs                   # e5 vectors of the training rows and of the 669 sentences (needs the four files of
+                                            #   body/web/meaning.js in out/ai/meaning, and onnxruntime-web in its node_modules)
+node tools/meaning.mjs                      # trains the n-gram and the head, writes core/sense_tables.blood
+node tools/meaning.mjs --try | --cascade    # what they do on the tuned two thirds; --held only to report, never to tune
+node tools/meaning_web_test.mjs             # the job in Chrome, with the model served from out/ai/meaning
+```
+
+A third of the 669 sentences (`held()` in `tools/understand_test.mjs`, by a hash of the id) were held out: nothing was tuned
+on them. The tuning used the other 447: the n-gram's size and its rule (`SURE`, `VETO`), the head's `ACT` and `MARGIN`, which
+meanings the model may do alone, and the lines it does them with. The simulations need what the tables did before the check:
+`git show a6e3a70:tools/understand.tsv > out/tsv_base.tsv` and `--tables out/tsv_base.tsv`.
+
+What came out (Heme as of 24 December 2026, right / wrongly done):
+
+| | tuned 447 | held out 222 |
+| --- | --- | --- |
+| tables alone, before step 1 | 236 / 5 | 118 / 7 |
+| step 1: tables checked by the n-gram | 235 / 4 | 117 / 7 |
+| step 2: and the `meaning` job | 280 / 4 | 137 / 8 |
+
+The rule that the n-gram stops every deed it doesn't see (as measured in the study) stopped Heme's own words in its tests ("a
+calendar", "remove a", "put it away"), so it stops only when it is sure of something else. The one wrong deed the model adds
+in the held-out part: "make the writing smaller" made the text larger. Embeddings put opposites close together; larger, smaller,
+dark and light are candidates for buttons only. That was seen after tuning ended and is not changed here.
+
 ## Limits
 
 One author wrote the test sentences, the seeds and the labels; the models translated the seeds, not the person, and

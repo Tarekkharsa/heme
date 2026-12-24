@@ -38,6 +38,7 @@ programs, the UEFI image, the Linux images and the hub's page.
 
 `heme-companion setup` downloads these only when the person says yes, from their own makers, and checks each file
 against a SHA-256 kept in `companion/lib/setup.js` (Kokoro's libraries: against `companion/kokoro/package-lock.json`).
+The `meaning` job's files (the last two rows) are fetched the same way by the page and the Android app.
 
 | What | From | Licence |
 | --- | --- | --- |
@@ -47,6 +48,8 @@ against a SHA-256 kept in `companion/lib/setup.js` (Kokoro's libraries: against 
 | Kokoro-82M, the voice | huggingface.co/onnx-community | Apache-2.0 |
 | kokoro-js, Transformers.js, ONNX Runtime and their libraries | npmjs.org | Apache-2.0, MIT and others; the `phonemizer` library inside contains eSpeak NG, which is GPL-3.0-or-later. Fine for a person's own use; whoever hands out a bundle of it must follow the GPL |
 | Claude, through the person's own Claude Code | Anthropic | the person's own terms with Anthropic. Heme ships nothing of it |
+| multilingual-e5-small (`model_qint8_avx512_vnni.onnx`, `tokenizer.json`), which the page and Android fetch for the `meaning` job after the person's yes, checked against the SHA-256 in `body/web/meaning.js` | huggingface.co/intfloat | MIT |
+| ONNX Runtime Web 1.31.1 (`ort.wasm.bundle.min.mjs`, `ort-wasm-simd-threaded.wasm`), the same way | cdn.jsdelivr.net, npm `onnxruntime-web` | MIT |
 
 ## Only for building and testing
 

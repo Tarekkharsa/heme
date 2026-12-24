@@ -124,9 +124,9 @@ python3 tools/android_test.py
 ```
 
 It makes an emulator of its own in a temporary folder in `out` and removes it at the end. Pictures go to `out/android/shots`.
-It has seven parts, and `--part` runs one: `alone`, `leaves`, `rings` (sets the clock forward and restarts the phone), `circle` (with a real hub and a computer in a terminal; needs `out/heme-hub`
+It has eight parts, and `--part` runs one: `alone`, `leaves`, `rings` (sets the clock forward and restarts the phone), `circle` (with a real hub and a computer in a terminal; needs `out/heme-hub`
 and `out/heme-linux-x64`; Android's own speech is turned off there), `speech` (Android's own ears and voice, with real words where `espeak-ng` is installed), `media` (a generated photo with a place hidden in it and two generated
-songs, through a stand-in for the chooser; needs Pillow) and `plain`. The microphone is a file, and the emulator has no sound, so nobody has heard Heme on Android yet.
+songs, through a stand-in for the chooser; needs Pillow), `meaning` (the `meaning` job in a WebView nobody sees, with e5-small served from `out/ai/meaning`; skipped on a WebView older than 91) and `plain`. The microphone is a file, and the emulator has no sound, so nobody has heard Heme on Android yet.
 That emulator runs x86-64, and arm64 translated. The kernels for all four CPUs run without Android too:
 
 ```

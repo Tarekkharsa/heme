@@ -855,6 +855,7 @@ with no bytes once it was said, and a `stop` silences it. `docs/VOICE.md`, "On a
 8388608 it can print: `heme_open` may give `print:`, see "Paper".
 16777216 it keeps the person's photos and sound, sealed, and plays sound (`core/media.blood`): without it the kernel shows only names and small
 pictures and says that this device can't. 33554432 it can take a photo into Heme with the device's camera. [MEDIA.md](MEDIA.md).
+134217728 it can find the meaning of a sentence with a model on the device, once the person said yes: the `meaning` job, see "Meaning".
 
 Helper programs (the terminal body starts them, each without a shell):
 
@@ -868,6 +869,7 @@ Helper programs (the terminal body starts them, each without a shell):
 | `finds` | nothing | one JSON record per line, see "Moving in". 25 s |
 | `bring` | one JSON record `{"kind","id"}` | one JSON record per line: `{"path","text"}`. 40 s |
 | `shelf` | one JSON record, the question | one JSON record. 20 s. When it refuses, its stdout `{"why"}` is the reason, not its stderr |
+| `meaning` | `get\n`, or `find\n` + a sentence. Only a body with power bit 134217728 | `ready`, or 384 whole numbers from -127 to 127. See "Meaning" |
 | `web` | one JSON record, a step | one JSON record, the page as cells. 130 s, because a step may wait for a change. Refusals as with `shelf`. `docs/WEB.md` |
 
 `finds`, `bring` and `shelf` are one program of its own (`--bring PATH` in the terminal body, power bit 512), so a computer can lend
@@ -1005,3 +1007,28 @@ one JSON record: `{"do":"shelves"}`, `{"do":"list","shelf","path","from"}`, `{"d
 `{"do":"read","shelf","path","at","n"}` (n up to 128 KB, answered as base64), `{"do":"picture","shelf","path","w","h"}` (a small picture as rows of colours). Read-only.
 A device must be allowed (as in Hands, level `look` or more, hands turned on) before it may look at a shelf, and proves with a signed
 deed which device it is. A computer looks at its own shelves without any of that. `keep` copies one file into the reader's own store.
+
+## Meaning
+
+What a person types or says is read by the tables (`core/said.blood` and the rest), at once and the same everywhere. Two checks
+come after them, and neither may do more than the tables could ([lab/understand](../lab/understand/README.md)):
+
+- **The n-gram** (`core/sense.blood`, weights in `core/sense_tables.blood`, made by `tools/meaning.mjs`) sees which of 45 meanings the
+  words are like: hashed words and letter groups, whole numbers only, 56 KB. It never does anything itself, and it is right only a little
+  more than half the time, so it only stops: the tables first act on a copy of the desk, and what they did stands unless the n-gram is
+  sure of another meaning (750 per mille) and gives the deed almost nothing (less than 60, 120 for a deed that takes something away or
+  reaches somebody). Then nothing is done: "Did you mean one of these?" offers what the tables read and what the n-gram reads, and
+  saying the same sentence again does it as the tables read it. A widget changed (taken away and made again) is not judged. When the
+  tables didn't understand, the n-gram's best guesses are the buttons.
+- **The `meaning` job**, for a body with power bit 134217728 (the page and Android, `body/web/meaning.js`), after the person said yes by
+  touch on that device (`private/meaning`, a line per device; `no ID` when they said no). The body fetches e5-small and ONNX Runtime
+  Web once (about 150 MB, each file checked by its SHA-256), keeps them on the device, and answers a sentence with its vector. The kernel
+  reads the vector with its own head and decides. Its answer is never trusted to be more than numbers: it can only choose among
+  meanings the kernel has a line for, it never deletes, sends, pays, shares or reaches another device (those need the words and the
+  person's yes as before), and it is dropped when it comes after the person went on or later than 5 seconds. It is asked only about
+  sentences the tables didn't understand, and acts alone only when it is sure (600 per mille, 200 ahead of the next) of a meaning that
+  needs no detail; otherwise its best guesses are the buttons. Without the power, before the yes, offline or while it is fetched,
+  everything works as above.
+
+`node tools/understand_test.mjs` runs the study's 669 sentences through the real kernel both ways, and fails when right answers go down
+or wrong deeds go up against `tools/understand.tsv`. A third of the sentences are held out of all tuning (`held()` in it).

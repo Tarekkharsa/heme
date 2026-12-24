@@ -22,6 +22,8 @@ def icon(size=512):
 
 b64 = lambda b: base64.b64encode(b).decode()
 page = open(f"{out}/../body/web/index.html").read().replace("@ICON@", b64(icon()))
+# The worker that finds the meaning of a sentence (body/web/meaning.js) goes inside too, as text the page starts it from.
+page = page.replace("@MEANING@", open(f"{out}/../body/web/meaning.js").read().replace("</", "<\\/"))
 for name in ["heme", "fake/heme"]:
     if not os.path.exists(f"{out}/{name}.wasm"): continue
     open(f"{out}/{name}.html", "w").write(page.replace("@WASM@", b64(open(f"{out}/{name}.wasm", "rb").read())))
