@@ -49,6 +49,10 @@ Without containers, `heme-hub` is one static file, and Caddy is another. Put `hu
     out/heme-hub &
     HEME_HOST=heme.example.org HEME_HUB=127.0.0.1:7777 caddy run --config hub-cloud/own/Caddyfile
 
+`heme-hub` keeps the sealed copies for people's cards (CIRCLE.md, "The card") as files: `--copies DIR` says where, and without it they go
+to its user's own folder for data. The container has no such folder, so it keeps none until `--copies /copies` and a volume there are added
+to `compose.yaml`; Heme then tells a person who asks for a card that this meeting place keeps no copies.
+
 Terminals connect without https: open port 7777 too (see `compose.yaml`) and give them `heme://heme.example.org:7777/#CODE`. What they
 send is sealed all the same, but the room name passes in the open. Anyone who finds the hub can use it: it takes 64
 clients in all and has no limit per address.

@@ -35,6 +35,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
   your own computer, for all your devices, so nothing you say leaves them. Claude is there if you choose it. Without any AI Heme still works.
 - **Your voice, their hands.** Hold a button on the phone and say "open Firefox on my computer". You allow each device once, at the
   computer, by comparing six digits. A risky action shows a card with exactly what will be done, and only a touch says yes. A voice never does.
+- **One card brings everything back.** "Make me a card" keeps a locked copy of your things where your devices meet, and shows a picture
+  and eight groups of letters. If your only device is lost, scan or type the card on a new one. No account, and the hub can't read the copy.
 - **Agents propose, people decide.** Text from outside is marked, and an agent that read some can't act on it alone.
 - **All of them work as one.** Work goes to the device that does it best now: by battery, heat, how busy it is and how fast it answered before.
   A device where nothing happens really sleeps.
