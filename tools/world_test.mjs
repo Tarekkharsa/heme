@@ -75,6 +75,12 @@ try {
   await pcLine('hands on'); await sleep(1500); await type('use desk\n')
   const a = (await phoneShows(/\b\d{3} ?\d{3}\b/))?.[0], b = (await pcShows(/\b\d{3} ?\d{3}\b/))?.[0]; check('the same six digits on both', a && a === b, `${a} ${b}\n${await phone()}`)
   await shot('phone-digits'); await sleep(900); await tap(/y the same   /); await pc({ send: ['3'] }); await sleep(3500)
+  // It asks at the door like any device, and a key at the computer says yes. Esc would be a no, so the question is looked for first.
+  // Its card lies over both screens until somebody answers, so that comes before anything else is tried.
+  check('the computer lets in and sees the PC that runs on bare metal', await until(async () => {
+    if (/let this device in\?/.test(await pc({}))) { await sleep(1000); await pc({ send: ['y'] }); await sleep(2000) } else await pcLine('circle')
+    const t = await pc({}); return !/let this device in\?/.test(t) && /machine-\w+/.exec(t) }, 180000), await pc({}) + metal)
+  check('the question is gone from the phone too', await until(async () => !/let this device in\?/.test(await phone())), await phone())
   check('the phone has a talk button', await phoneShows(/\btalk\b\W*$/m), await phone()); await shot('phone-ready')
   await say('Open Firefox on my computer.')
   check('a sentence held into the phone opens a program on the computer', await until(() => read('done').includes('"open_app"'), 15000), await phone())
@@ -83,10 +89,6 @@ try {
   check('a risky wish is a card', await phoneShows(/example\.com[^]*do it/), await phone()); await shot('phone-card'); await sleep(900)
   check('and nothing happened yet', !read('done').includes('example.com')); await tap(/y do it/)
   check('a touch on it does it', await until(() => read('done').includes('example.com')), await phone())
-  // It asks at the door like any device, and a key at the computer says yes. Esc would be a no, so the question is looked for first.
-  check('the computer lets in and sees the PC that runs on bare metal', await until(async () => {
-    if (/let this device in\?/.test(await pc({}))) { await sleep(1000); await pc({ send: ['y'] }); await sleep(2000) } else await pcLine('circle')
-    const t = await pc({}); return !/let this device in\?/.test(t) && /machine-\w+/.exec(t) }, 180000), await pc({}) + metal)
   await pc({ send: ['\x1b'] }); await ended; console.log(metal.split('\n').slice(-4).join('\n'))
   check('no page errors', errors.length === 0, errors)
 } finally { ws.close(); chrome.kill(); hub.kill(); pcProcess.stdin.end(); await sleep(400); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }) }
