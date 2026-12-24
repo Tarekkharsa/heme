@@ -1,0 +1,264 @@
+/// What a device and the hub say to each other about the copy for a card: frames that begin with `HEME3`,
+/// on the connection the device has anyway. One thing at a time: write a copy, read it, or remove it.
+/// Nothing here knows what is inside a copy. docs/CIRCLE.md, "The card", has the frames.
+namespace heme
+
+const SPARE_PIECE: u64 = 48_000
+/// How long a hub may take to say whether it keeps copies. One from before never does.
+const SPARE_DOOR: u64 = 6000
+/// How long the hub may be silent in the middle of something, and how long to wait for a connection.
+const SPARE_PATIENCE: u64 = 30_000
+const SPARE_REACH: u64 = 45_000
+/// Pieces handed to the body in one tick, so that a slow line isn't given eight megabytes at once.
+const SPARE_BURST: u64 = 4
+const SPARE_ASKING: u64 = 4
+
+/// Why it did not work. 1 to 8 are the hub's own words: too large, full, too often, wrong keys, no such
+/// copy, not whole, could not write, too many at once.
+pub const SPARE_LARGE: u8 = 1
+pub const SPARE_ABSENT: u8 = 5
+/// The hub keeps no copies, it is too old to know of them, it can't be reached, or what it handed over is damaged.
+pub const SPARE_KEEPS_NONE: u8 = 20
+pub const SPARE_OLD: u8 = 21
+pub const SPARE_AWAY: u8 = 22
+pub const SPARE_DAMAGED: u8 = 23
+
+/// How one thing ended. `day` is when the hub says the copy was written, in days since 1970: only a hint.
+pub enum SpareEnd { Kept, Got { sealed: Vec<u8>, day: u64 }, Gone, Failed { why: u8 } }
+
+pub struct SpareWire {
+    up: bool
+    /// What is known of the hub on this connection: 0 nothing, 1 asked at `asked`, 2 it keeps copies,
+    /// 3 it says that it keeps none, 4 it never answered.
+    door: u8, asked: u64
+    /// The hub's number for the next signature, the largest copy it takes and how many days it keeps one.
+    fresh: Vec<u8>, most: u64, days: u64
+    /// 0 nothing to do, 1 write, 2 read, 3 remove.
+    job: u8
+    /// 0 not begun on this connection, 1 asked, 2 pieces are going or coming, 3 all pieces went.
+    step: u8
+    place: [u8; 32], opens: Vec<u8>, seed: [u8; 32]
+    data: Vec<u8>, at: u64, wanted: u64, size: u64, hash: [u8; 32], day: u64
+    since: u64, heard: u64
+    out: Vec<Vec<u8>>
+    end: Option<SpareEnd>
+}
+
+pub fn SpareWire.new() -> SpareWire {
+    SpareWire {
+        up: false, door: 0, asked: 0, fresh: [], most: SPARE_MOST, days: 0, job: 0, step: 0, place: NO_KEY, opens: [], seed: NO_KEY
+        data: [], at: 0, wanted: 0, size: 0, hash: NO_KEY, day: 0, since: 0, heard: 0, out: [], end: .None
+    }
+}
+
+pub fn SpareWire.busy(w: SpareWire) -> bool { w.job != 0 }
+
+fn SpareWire.begin(mut w: SpareWire, job: u8, k: SpareKeys, seed: [u8; 32], move data: Vec<u8>, now: u64) -> bool {
+    if w.job != 0 { return false }
+    w.job = job
+    w.step = 0
+    w.place = k.place
+    w.opens = k.opens.clone()
+    w.seed = seed
+    w.data = move data
+    w.at = 0
+    w.wanted = 0
+    w.size = 0
+    w.since = now
+    w.heard = now
+    w.end = .None
+    true
+}
+
+/// Puts a sealed copy at the card's place. False while something else is under way.
+pub fn SpareWire.put(mut w: SpareWire, k: SpareKeys, move sealed: Vec<u8>, now: u64) -> bool { w.begin(1, k, k.write, move sealed, now) }
+pub fn SpareWire.get(mut w: SpareWire, k: SpareKeys, now: u64) -> bool { w.begin(2, k, k.read, [], now) }
+pub fn SpareWire.drop(mut w: SpareWire, k: SpareKeys, now: u64) -> bool { w.begin(3, k, k.drop, [], now) }
+
+/// What came of the last thing, once.
+pub fn SpareWire.take_end(mut w: SpareWire) -> Option<SpareEnd> { std.mem.replace(mut w.end, .None) }
+
+fn SpareWire.finish(mut w: SpareWire, move e: SpareEnd) {
+    w.job = 0
+    w.step = 0
+    w.data = []
+    w.out = []
+    std.mem.volatile_zero(mut w.seed)
+    w.end = .Some(move e)
+}
+
+/// Gives up without a word to anybody: the person went on to something else.
+pub fn SpareWire.stop(mut w: SpareWire) {
+    w.finish(.Failed { why: SPARE_AWAY })
+    w.end = .None
+}
+
+/// The connection to the hub opened or closed. What was under way begins again on the next one.
+pub fn SpareWire.set_up(mut w: SpareWire, up: bool) {
+    w.up = up
+    w.door = 0
+    w.fresh = []
+    w.out = []
+    w.step = 0
+    w.at = 0
+    w.wanted = 0
+    if w.job == 2 { w.data = [] }
+}
+
+fn spare_frame(op: u8, place: [u8], rest: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(6 + place.len() + rest.len())
+    b.push_str("HEME3")
+    b.push_byte(op)
+    b.push_bytes(place)
+    b.push_bytes(rest)
+    b.into_vec()
+}
+
+/// The first frame of a thing: the three public keys and a signature over the hub's number.
+fn SpareWire.ask(mut w: SpareWire) {
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(w.opens)
+    let more = std.bytes.Bytes.new()
+    if w.job == 1 {
+        more.push_u32_le(w.data.len().to_u32())
+        more.push_bytes(std.crypto.sha256(w.data))
+        rest.push_bytes(more.view_of())
+    }
+    let word = if w.job == 1 { "write" } else if w.job == 2 { "read" } else { "drop" }
+    rest.push_bytes(std.crypto.ed25519_sign_bytes(w.seed, spare_signed(word, w.place, w.fresh, more.view_of())))
+    w.out.push(spare_frame(if w.job == 1 { 'W' } else if w.job == 2 { 'R' } else { 'D' }, w.place, rest.view_of()))
+    w.step = 1
+}
+
+/// Does what is due. `now` is the clock of ticks.
+pub fn SpareWire.tick(mut w: SpareWire, now: u64) {
+    if w.job == 0 { return }
+    if !w.up {
+        if now >= w.since + SPARE_REACH { w.finish(.Failed { why: SPARE_AWAY }) }
+        return
+    }
+    if w.door == 0 {
+        w.out.push(spare_frame('?', [], []))
+        w.door = 1
+        w.asked = now
+        w.heard = now
+    }
+    if w.door == 1 && now >= w.asked + SPARE_DOOR { w.door = 4 }
+    if w.door == 3 || w.door == 4 {
+        w.finish(.Failed { why: if w.door == 3 { SPARE_KEEPS_NONE } else { SPARE_OLD } })
+        return
+    }
+    if w.door != 2 { return }
+    if w.step == 0 {
+        if w.job == 1 && w.data.len() > w.most {
+            w.finish(.Failed { why: SPARE_LARGE })
+            return
+        }
+        w.ask()
+        w.heard = now
+    }
+    if w.step == 2 && w.job == 1 && w.out.len() == 0 {
+        for _ in 0..SPARE_BURST {
+            if w.at >= w.data.len() { break }
+            let end = smaller(w.at + SPARE_PIECE, w.data.len())
+            let rest = std.bytes.Bytes.with_capacity(4 + end - w.at)
+            rest.push_u32_le(w.at.to_u32())
+            rest.push_bytes(w.data.view_of()[w.at..end])
+            w.out.push(spare_frame('+', w.place, rest.view_of()))
+            w.at = end
+            w.heard = now
+        }
+        if w.at >= w.data.len() { w.step = 3 }
+    }
+    if w.step == 2 && w.job == 2 { w.want_more() }
+    if now >= w.heard + SPARE_PATIENCE { w.finish(.Failed { why: SPARE_AWAY }) }
+}
+
+/// Asks for the next pieces of a copy that is being read, a few ahead of what came.
+fn SpareWire.want_more(mut w: SpareWire) {
+    while w.wanted < w.size && w.wanted < w.at + SPARE_ASKING * SPARE_PIECE {
+        let rest = std.bytes.Bytes.new()
+        rest.push_u32_le(w.wanted.to_u32())
+        w.out.push(spare_frame('-', w.place, rest.view_of()))
+        w.wanted = smaller(w.wanted + SPARE_PIECE, w.size)
+    }
+}
+
+pub fn SpareWire.has_out(w: SpareWire) -> bool { w.out.len() > 0 }
+
+pub fn SpareWire.next_out(mut w: SpareWire) -> Option<Vec<u8>> {
+    if w.out.len() == 0 { return .None }
+    (try w.out.remove(0)).ok()
+}
+
+/// For how long nothing is due.
+pub fn SpareWire.rest(w: SpareWire, now: u64) -> u64 {
+    if w.job == 0 { return 60_000 }
+    if w.out.len() > 0 || w.up && (w.door == 0 || w.door == 2 && w.step == 0) { return 1 }
+    if !w.up { return less(w.since + SPARE_REACH, now) + 1 }
+    if w.door == 1 { return less(w.asked + SPARE_DOOR, now) + 1 }
+    if w.step == 2 && w.job == 1 { return 50 }
+    less(w.heard + SPARE_PATIENCE, now) + 1
+}
+
+/// A frame from the hub. True when it was about copies, whatever came of it.
+pub fn SpareWire.frame_in(mut w: SpareWire, frame: [u8], now: u64) -> bool {
+    if frame.len() < 6 || !std.bytes.eq(frame[..5], b"HEME3") { return false }
+    let op = frame[5]
+    if op == '=' && frame.len() == 30 && w.door == 1 {
+        w.door = 2
+        w.fresh = std.slice.to_vec(frame[6..22])
+        w.most = smaller(std.bytes.load_u32_le(frame, 22).to_u64(), SPARE_MOST)
+        w.days = std.bytes.load_u32_le(frame, 26).to_u64()
+        return true
+    }
+    if op == '!' && w.door == 1 {
+        w.door = 3
+        return true
+    }
+    // Everything else names the place it is about, and is for the one thing under way.
+    if w.job == 0 || w.door != 2 || frame.len() < 38 || !std.bytes.eq(frame[6..38], w.place) { return true }
+    w.heard = now
+    if op == '<' {
+        if w.job != 2 || w.step != 2 || frame.len() < 42 { return true }
+        let off = std.bytes.load_u32_le(frame, 38).to_u64()
+        let n = frame.len() - 42
+        // In order, and never more than was announced.
+        if off != w.at || n == 0 || n > SPARE_PIECE || w.at + n > w.size { return true }
+        w.data.push_bytes(frame[42..])
+        w.at += n
+        if w.at < w.size {
+            w.want_more()
+            return true
+        }
+        let whole = std.bytes.eq(std.crypto.sha256(w.data), w.hash)
+        let sealed = std.mem.replace(mut w.data, [])
+        let day = w.day
+        if whole { w.finish(.Got { sealed: move sealed, day }) } else { w.finish(.Failed { why: SPARE_DAMAGED }) }
+        return true
+    }
+    if frame.len() < 55 { return true }
+    let status = frame[38]
+    // A number is used once: the next signature needs this one.
+    w.fresh = std.slice.to_vec(frame[39..55])
+    if status != 0 {
+        if (op == 'w' || op == 'k') && w.job == 1 || op == 'r' && w.job == 2 || op == 'd' && w.job == 3 { w.finish(.Failed { why: if status < 20 { status } else { SPARE_AWAY } }) }
+        return true
+    }
+    if op == 'w' && w.job == 1 && w.step == 1 { w.step = 2 }
+    else if op == 'k' && w.job == 1 && w.step == 3 { w.finish(.Kept) }
+    else if op == 'd' && w.job == 3 && w.step == 1 { w.finish(.Gone) }
+    else if op == 'r' && w.job == 2 && w.step == 1 && frame.len() == 95 {
+        w.size = std.bytes.load_u32_le(frame, 55).to_u64()
+        for i in 0u64..32 { w.hash[i] = frame[59 + i] }
+        w.day = std.bytes.load_u32_le(frame, 91).to_u64()
+        if w.size < SEAL_HEAD + 16 || w.size > SPARE_MOST {
+            w.finish(.Failed { why: SPARE_DAMAGED })
+            return true
+        }
+        w.data = Vec.with_capacity(w.size)
+        w.step = 2
+        w.want_more()
+    }
+    true
+}

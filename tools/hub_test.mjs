@@ -1,7 +1,7 @@
 // Tests out/heme-hub from outside: node tools/hub_test.mjs [program]. Needs Node 22 and nothing else.
 import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,9 @@ const program = process.argv[2] ?? new URL('../out/heme-hub', import.meta.url).p
 const dir = mkdtempSync(join(tmpdir(), 'heme-hub-'));
 const page = '<!doctype html><title>page</title>' + 'x'.repeat(3 << 20);
 writeFileSync(join(dir, 'page.html'), page);
-const hub = spawn(program, ['--port', '0', '--page', join(dir, 'page.html')], { stdio: ['ignore', 'pipe', 'inherit'] });
+// Copies for cards go into a folder of this test, never into the one a real hub of this user has.
+const copies = join(dir, 'copies'), start = (...more) => spawn(program, ['--port', '0', '--page', join(dir, 'page.html'), ...more], { stdio: ['ignore', 'pipe', 'inherit'] });
+const hub = start('--copies', copies, '--copies-most', '5');
 const exited = new Promise(r => hub.on('exit', (code, signal) => r({ code, signal })));
 const began = Date.now();
 let failed = 0;
@@ -103,8 +105,9 @@ async function test(name, body) {
   await Promise.all(open.map(c => Promise.race([c.gone, sleep(500)])));
 }
 
-const said = await within(new Promise(r => { let s = ''; hub.stdout.on('data', d => { s += d; if (s.includes('--lan')) r(s); }); }), 'the hub to start');
-const port = Number(/127\.0\.0\.1:(\d+)/.exec(said)[1]);
+const started = h => within(new Promise(r => { let s = ''; h.stdout.on('data', d => { s += d; if (s.includes('copies ')) r(s); }); }), 'the hub to start');
+const said = await started(hub);
+let port = Number(/127\.0\.0\.1:(\d+)/.exec(said)[1]);
 
 await test('the page', async () => {
   const r = await fetch(`http://127.0.0.1:${port}/`), h = r.headers, csp = h.get('content-security-policy');
@@ -236,6 +239,143 @@ await test('one connection in several rooms, and each room hears only its own', 
   a1.send(also('>', shared, 'bare')); same(await lone.next(), Buffer.from('bare'), 'a first room gets frames as they are');
   lone.send(Buffer.from('sealed')); same(await a1.next(), also('<', shared, 'sealed'), 'and what it says is named for the others');
 });
+// Copies for cards (hub/keep.blood). A card here is three key pairs: to read, to write and to remove.
+const pair = () => { const k = generateKeyPairSync('ed25519'); return { pub: k.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32), key: k.privateKey }; };
+const card = () => {
+  const keys = { read: pair(), write: pair(), drop: pair() }, opens = Buffer.concat([keys.read.pub, keys.write.pub, keys.drop.pub]);
+  return { keys, opens, place: createHash('sha256').update('heme card place').update(opens).digest() };
+};
+const u32 = n => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
+const about = (op, place, ...rest) => Buffer.concat([Buffer.from('HEME3' + op), place, ...rest]);
+// Asks whether copies are kept: the number for the next signature, the largest copy and the days one is kept.
+const door = async c => { c.send(Buffer.from('HEME3?')); const f = await c.next('the hub to say whether it keeps copies'); return { op: String.fromCharCode(f[5]), fresh: f.subarray(6, 22), most: f.length >= 30 ? f.readUInt32LE(22) : 0, days: f.length >= 30 ? f.readUInt32LE(26) : 0 }; };
+// One signed question. `by` signs it, which is the right key unless a test wants the wrong one.
+const asks = async (c, k, op, word, fresh, more = Buffer.alloc(0), by = k.keys[word].key, place = k.place) => {
+  c.send(about(op, place, k.opens, more, sign(null, Buffer.concat([Buffer.from('heme card 1 ' + word), place, fresh, more]), by)));
+  const f = await c.next('an answer to ' + op);
+  ok(f.subarray(0, 5).toString() === 'HEME3' && f[5] === op.toLowerCase().charCodeAt(0) && f.subarray(6, 38).equals(place), 'an answer about something else');
+  return { status: f[38], fresh: f.subarray(39, 55), rest: f.subarray(55) };
+};
+const PIECE = 48000;
+// Writes a copy and answers the hub's last status and its next number.
+const put = async (c, k, data, fresh) => {
+  const w = await asks(c, k, 'W', 'write', fresh, Buffer.concat([u32(data.length), createHash('sha256').update(data).digest()]));
+  if (w.status) return w;
+  for (let at = 0; at < data.length; at += PIECE) c.send(about('+', k.place, u32(at), data.subarray(at, at + PIECE)));
+  const f = await c.next('the copy to be kept');
+  ok(f[5] === 0x6b, 'not the end of a write');
+  return { status: f[38], fresh: f.subarray(39, 55) };
+};
+const get = async (c, k, fresh) => {
+  const r = await asks(c, k, 'R', 'read', fresh);
+  if (r.status) return r;
+  const size = r.rest.readUInt32LE(0), hash = r.rest.subarray(4, 36), parts = [];
+  for (let at = 0; at < size; at += PIECE) {
+    c.send(about('-', k.place, u32(at)));
+    const f = await c.next('a piece');
+    ok(f[5] === 0x3c && f.readUInt32LE(38) === at, 'a piece out of order');
+    parts.push(f.subarray(42));
+  }
+  const data = Buffer.concat(parts);
+  ok(data.length === size && createHash('sha256').update(data).digest().equals(hash), 'the copy is not what the hub said');
+  return { status: 0, fresh: r.fresh, data, day: r.rest.readUInt32LE(36) };
+};
+const silent = async (c, what) => { await sleep(250); ok(c.got.length === 0, what); };
+const file = k => join(copies, k.place.toString('hex') + '.copy');
+const first = card(), firstData = randomBytes(150000);
+
+await test('a copy for a card is kept on the disk and read back whole, and the room hears nothing of it', async ({ web, raw, room }) => {
+  const [a, b] = await meet(web(room), raw(room));
+  ok(!existsSync(copies), 'the folder was made before any copy');
+  const d = await door(a);
+  ok(d.op === '=' && d.most === 8388608 && d.days === 400, 'what the hub keeps');
+  const w = await put(a, first, firstData, d.fresh);
+  ok(w.status === 0, 'the copy was refused: ' + w.status);
+  const kept = readFileSync(file(first));
+  ok(kept.subarray(0, 8).toString() === 'HEMEKEEP' && kept[8] === 1 && kept.subarray(45).equals(firstData), 'the file is not the copy');
+  ok(Math.abs(kept.readUInt32LE(9) - Math.floor(Date.now() / 86400000)) <= 1, 'the day it was written');
+  ok(readdirSync(copies).length === 1, 'something else was left in the folder');
+  // Over the raw pipe, by somebody else who has the card.
+  const r = await get(b, first, (await door(b)).fresh);
+  ok(r.status === 0 && r.data.equals(firstData), 'it did not come back');
+  // A second copy takes the place of the first.
+  const next = randomBytes(70000), w2 = await put(a, first, next, w.fresh);
+  ok(w2.status === 0 && (await get(b, first, r.fresh)).data.equals(next), 'the newer copy');
+  ok((await put(a, first, firstData, w2.fresh)).status === 0 && readdirSync(copies).length === 1, 'and back');
+  await silent(a, 'a frame about copies reached the room'); await silent(b, 'a frame about copies reached the room');
+  a.send(Buffer.from('circle')); same(await b.next(), Buffer.from('circle'), 'the room still works');
+});
+await test('the wrong writer changes nothing', async ({ web, room }) => {
+  const [a] = await meet(web(room)), thief = card(), data = randomBytes(1000), more = Buffer.concat([u32(data.length), createHash('sha256').update(data).digest()]);
+  let { fresh } = await door(a), r;
+  // Keys of their own for somebody else's place: the place is the hash of the keys.
+  r = await asks(a, thief, 'W', 'write', fresh, more, thief.keys.write.key, first.place); ok(r.status === 4, 'other keys were taken for this place');
+  // The right public keys, signed by the key for reading, by a stranger's, and for another word.
+  r = await asks(a, first, 'W', 'write', r.fresh, more, first.keys.read.key); ok(r.status === 4, 'the reading key wrote');
+  r = await asks(a, first, 'W', 'write', r.fresh, more, thief.keys.write.key); ok(r.status === 4, 'a stranger wrote');
+  r = await asks(a, first, 'D', 'drop', r.fresh, undefined, first.keys.write.key); ok(r.status === 4, 'the writing key removed');
+  // A right signature counts once: said again, its number is spent. And a number of another connection is none.
+  const old = r.fresh, ok1 = await asks(a, first, 'R', 'read', old); ok(ok1.status === 0, 'the right key was refused');
+  r = await asks(a, first, 'R', 'read', old); ok(r.status === 4, 'a signature counted twice');
+  const [b] = await meet(web(room)), other = await door(b);
+  r = await asks(a, first, 'W', 'write', other.fresh, more); ok(r.status === 4, 'the number of another connection');
+  // Pieces without a write that began go nowhere.
+  a.send(about('+', first.place, u32(0), data)); await silent(a, 'a piece was answered');
+  ok(readFileSync(file(first)).subarray(45).equals(firstData), 'the copy changed');
+});
+await test('the wrong reader gets nothing, not even the sealed bytes', async ({ web, raw, room }) => {
+  const [a, b] = await meet(web(room), raw(room)), thief = card();
+  let { fresh } = await door(a), r;
+  r = await asks(a, first, 'R', 'read', fresh, undefined, first.keys.write.key); ok(r.status === 4 && r.rest.length === 0, 'the writing key read');
+  r = await asks(a, thief, 'R', 'read', r.fresh, undefined, thief.keys.read.key, first.place); ok(r.status === 4, 'other keys read this place');
+  // No pieces before the reading key was shown, and none of another place after.
+  a.send(about('-', first.place, u32(0))); await silent(a, 'a piece without a signature');
+  b.send(about('-', first.place, u32(0))); await silent(b, 'a piece to somebody who never asked');
+  const own = card(), w = await put(a, own, randomBytes(500), r.fresh);
+  ok(w.status === 0 && (await asks(a, own, 'R', 'read', w.fresh)).status === 0, 'their own copy');
+  a.send(about('-', first.place, u32(0))); await silent(a, 'a piece of another place');
+  ok((await asks(a, card(), 'R', 'read', (await door(a)).fresh)).status === 5, 'a place with no copy');
+  ok((await asks(a, own, 'D', 'drop', (await door(a)).fresh)).status === 0 && !existsSync(file(own)), 'removing their own');
+});
+await test('too large, not whole and cut off: the copy that was there stays', async ({ web, room }) => {
+  const [a] = await meet(web(room));
+  let { fresh } = await door(a), r;
+  r = await asks(a, first, 'W', 'write', fresh, Buffer.concat([u32(8388609), randomBytes(32)])); ok(r.status === 1, 'more than 8 MiB was let in: ' + r.status);
+  r = await asks(a, first, 'W', 'write', r.fresh, Buffer.concat([u32(0), randomBytes(32)])); ok(r.status === 6, 'an empty copy');
+  // More bytes than announced, and bytes with another hash.
+  const data = randomBytes(60000);
+  r = await asks(a, first, 'W', 'write', r.fresh, Buffer.concat([u32(1000), createHash('sha256').update(data).digest()])); ok(r.status === 0, 'a write did not begin');
+  a.send(about('+', first.place, u32(0), data.subarray(0, 2000)));
+  let f = await a.next('the refusal'); ok(f[5] === 0x6b && f[38] === 6, 'more than was announced');
+  r = await asks(a, first, 'W', 'write', f.subarray(39, 55), Buffer.concat([u32(data.length), randomBytes(32)])); ok(r.status === 0, 'a write did not begin');
+  for (let at = 0; at < data.length; at += PIECE) a.send(about('+', first.place, u32(at), data.subarray(at, at + PIECE)));
+  f = await a.next('the refusal'); ok(f[5] === 0x6b && f[38] === 6, 'a copy with another hash was kept');
+  // Half of a copy, and then the connection is gone.
+  const [b] = await meet(web(room)), d = await door(b);
+  r = await asks(b, first, 'W', 'write', d.fresh, Buffer.concat([u32(data.length), createHash('sha256').update(data).digest()])); ok(r.status === 0, 'a write did not begin');
+  b.send(about('+', first.place, u32(0), data.subarray(0, PIECE))); await sleep(100); b.close(); await sleep(200);
+  ok(readFileSync(file(first)).subarray(45).equals(firstData) && readdirSync(copies).length === 1, 'a broken write left something behind');
+  ok((await get(a, first, f.subarray(39, 55))).data.equals(firstData), 'the copy that was there');
+});
+await test('five copies and no more, six writes at once and no more, and eight wrong signatures end it', async ({ web, room }) => {
+  const [a] = await meet(web(room)), more = [];
+  let { fresh } = await door(a), r;
+  for (let i = 0; i < 4; i++) { more.push(card()); r = await put(a, more[i], randomBytes(300), fresh); ok(r.status === 0, 'copy ' + (i + 2) + ' was refused: ' + r.status); fresh = r.fresh; }
+  const sixth = card();
+  r = await put(a, sixth, randomBytes(300), fresh); ok(r.status === 2, 'a sixth copy was let in: ' + r.status);
+  ok(readdirSync(copies).length === 5, 'the folder holds ' + readdirSync(copies).length);
+  // One is removed, and there is room again.
+  r = await asks(a, more[0], 'D', 'drop', r.fresh); ok(r.status === 0, 'removing');
+  r = await put(a, sixth, randomBytes(300), r.fresh); ok(r.status === 0, 'the room that was made');
+  // A place takes six writes at once: this one had one.
+  for (let i = 0; i < 5; i++) { r = await put(a, sixth, randomBytes(300), r.fresh); ok(r.status === 0, 'write ' + (i + 2) + ' was refused: ' + r.status); }
+  r = await put(a, sixth, randomBytes(300), r.fresh); ok(r.status === 3, 'a seventh write at once: ' + r.status);
+  for (const k of [sixth, ...more.slice(1)]) { r = await asks(a, k, 'D', 'drop', r.fresh); ok(r.status === 0, 'removing'); }
+  ok(readdirSync(copies).length === 1, 'the folder was not emptied');
+  for (let i = 0; i < 7; i++) { r = await asks(a, first, 'R', 'read', r.fresh, undefined, sixth.keys.read.key); ok(r.status === 4, 'a wrong key'); }
+  a.send(about('R', first.place, first.opens, sign(null, Buffer.from('nothing'), sixth.keys.read.key)));
+  ok(await within(a.gone, 'the door') === 1008, 'the eighth wrong signature');
+});
 await test('a client that never says anything makes way', async ({ web, room }) => {
   const idle = Array.from({ length: 140 }, () => { const s = net.connect(port, '127.0.0.1'); s.on('error', () => {}); return s; });
   await sleep(200);
@@ -249,6 +389,33 @@ await test('a clean end on SIGTERM', async ({ web, room }) => {
   ok(e.code === 0 && e.signal === null, `it ended with ${e.code ?? e.signal}`);
   ok(await within(a.gone, 'a goodbye') === 1001, 'no goodbye');
 });
+
+// The hub is started again on the same folder, as after the power went: what was kept is still there, a
+// file that is no copy is left alone and counts for nothing, and a hub told to keep none says so.
+writeFileSync(join(copies, 'ab'.repeat(32) + '.copy'), randomBytes(2000));
+writeFileSync(join(copies, 'notes.txt'), 'not a copy');
+const again = start('--copies', copies, '--copies-most', '2');
+port = Number(/127\.0\.0\.1:(\d+)/.exec(await started(again))[1]);
+await test('after a restart the copy is still there, whole', async ({ web, room }) => {
+  const [a] = await meet(web(room));
+  const r = await get(a, first, (await door(a)).fresh);
+  ok(r.status === 0 && r.data.equals(firstData), 'the copy did not outlive the hub');
+  const junk = { ...card(), place: Buffer.from('ab'.repeat(32), 'hex') };
+  ok((await asks(a, junk, 'R', 'read', r.fresh, undefined, junk.keys.read.key)).status === 4, 'a file that is no copy');
+  // Two at most here: the one that was kept counts, the file that is no copy does not.
+  const second = card(), w = await put(a, second, randomBytes(100), (await door(a)).fresh);
+  ok(w.status === 0 && (await put(a, card(), randomBytes(100), w.fresh)).status === 2, 'what was there was not counted');
+  ok(existsSync(join(copies, 'notes.txt')) && existsSync(join(copies, 'ab'.repeat(32) + '.copy')), 'a file of somebody else was removed');
+});
+again.kill('SIGKILL');
+const none = start('--copies', 'none');
+port = Number(/127\.0\.0\.1:(\d+)/.exec(await started(none))[1]);
+await test('a hub that keeps no copies says so and answers nothing else', async ({ web, room }) => {
+  const [a] = await meet(web(room)), d = await door(a);
+  ok(d.op === '!', 'it did not say that it keeps none');
+  a.send(about('R', first.place, first.opens, randomBytes(64))); await silent(a, 'it answered about a copy');
+});
+none.kill('SIGKILL');
 
 hub.kill('SIGKILL');
 rmSync(dir, { recursive: true });

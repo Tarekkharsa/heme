@@ -47,7 +47,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Timeout, retry with backoff, idempotent | has | the circle and helpers |
 | Structured logging, distributed trace | has | [the log](DESIGN.md#the-log) |
 | Metrics, SLO | missing | `work` shows usual answer times, nothing is kept |
-| Backup, restore test | half | another device of the circle is a copy. A lost secret can't be recovered |
+| Backup, restore, recovery key | has | another device of the circle is a copy. For one device, or all of them lost: [a card](CIRCLE.md) opens a sealed copy at the hub, a picture or eight groups of letters. A lost card can't be recovered |
 | Atomic update, A/B update, roll back | half | the Linux terminal and the Linux image on a PC swap whole and go back by themselves ([updates](DESIGN.md#updates)); ARM, the Pi and bare metal not yet |
 
 ## Nice

@@ -1,0 +1,63 @@
+namespace hub
+
+fn kt_fresh(n: u8) -> Vec<u8> { [n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] }
+
+/// A copy written straight into the keeper, as a finished upload would be.
+fn kt_put(mut k: Keeper, n: u8, day: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let place: Vec<u8> = []
+    for i in 0u64..32 { place.push(n ^ i.to_u8()) }
+    assert k.store(place, [n, n, n], day, 1000) == 0
+    place
+}
+
+test "copies: so many at once, then one every so often" {
+    let a = Allow { left: 6, at: 0 }
+    for _ in 0u64..6 { assert a.take(6, 600_000, 5000) }
+    assert !a.take(6, 600_000, 5000) && !a.take(6, 600_000, 604_999)
+    assert a.take(6, 600_000, 605_000) && !a.take(6, 600_000, 605_001)
+    // A long rest fills it again, and never above what goes at once.
+    for _ in 0u64..6 { assert a.take(6, 600_000, 90_000_000) }
+    assert !a.take(6, 600_000, 90_000_000)
+    // A clock that went back gives nothing.
+    assert !a.take(6, 600_000, 1)
+}
+
+test "copies: one that nobody wrote for four hundred days is removed, and a newer one stays" {
+    provide { std.sys.MemFs() } {
+        let k = Keeper.new("/copies", 8)
+        let none: Vec<u8> = []
+        let g = Guest {}
+        assert k.take(mut g, b"HEME3?", kt_fresh(1), 0, 1000, 20_000).len() == 1 && k.looked
+        let old = kt_put(mut k, 1, 20_000)
+        let young = kt_put(mut k, 2, 20_300)
+        k.sweep(20_400)
+        assert k.all.len() == 2
+        k.sweep(20_401)
+        assert k.all.len() == 1 && k.at(young) is .Some(_) && k.at(old) is .None
+        assert !(std.sys.Fs.exists(k.path(old)) ?? true) && (std.sys.Fs.exists(k.path(young)) ?? false)
+        // Another hub on the same folder finds the one that is left, with its day.
+        let again = Keeper.new("/copies", 8)
+        let h = Guest {}
+        let _ = again.take(mut h, b"HEME3?", kt_fresh(2), 0, 1000, 20_401)
+        assert again.all.len() == 1 && again.all[0].day == 20_300 && again.all[0].size == 3
+        // Without random bytes, and without a folder, no copies are kept.
+        assert std.slice.eq(k.take(mut g, b"HEME3?", none, 0, 1000, 20_401)[0].view_of(), b"HEME3!")
+        let off = Keeper.new("", 8)
+        assert std.slice.eq(off.take(mut g, b"HEME3?", kt_fresh(3), 0, 1000, 20_401)[0].view_of(), b"HEME3!")
+    }
+}
+
+test "copies: a write that takes more than two minutes is dropped, and four at once are the most" {
+    let k = Keeper.new("/copies", 8)
+    k.looked = true
+    let g = Guest {}
+    let place: Vec<u8> = []
+    for i in 0u64..32 { place.push(i.to_u8()) }
+    assert k.begin(mut g, place, 100, place, 0, 1000) == 0 && g.upload is .Some(_)
+    g.tidy(121_000)
+    assert g.upload is .Some(_)
+    g.tidy(121_001)
+    assert g.upload is .None
+    assert k.begin(mut g, place, 100, place, 4, 1000) == KEEP_BUSY && k.begin(mut g, place, 100, place, 3, 1000) == 0
+    assert k.begin(mut g, place, KEEP_LARGEST + 1, place, 0, 1000) == KEEP_LARGE && g.upload is .None
+}

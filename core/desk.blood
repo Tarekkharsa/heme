@@ -33,6 +33,8 @@ pub enum CardYes {
     ShareSend { id: str }
     /// This device's system may write down speech, which can send the sound to its maker (reading.blood).
     EarsAway
+    /// The card that brings everything back, spare_desk.blood.
+    SpareMake, SpareShow, SpareDone, SpareTake, SpareForget, SpareOut
 }
 
 /// A question only the person at this device can answer: with its own keys, mouse or screen,
@@ -50,7 +52,7 @@ pub struct Desk {
     toast: str, toast_until: u64
     fuel: Vec<u64>, power: u32, body: str
     /// 1 a model answers, 2 the net answers.
-    powers: u32, zone: i64, hub: str, link: Link, dialed: str, shares: Shares
+    powers: u32, zone: i64, hub: str, link: Link, dialed: str, shares: Shares, spare: Spare
     net_out: Vec<NetAsk>, net_in: Vec<NetAnswer>
     glass: Glass
     /// The body's random bytes, kept because loading a saved circle replaces the link.
@@ -111,7 +113,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         leashes: [], dream: .None, dream_id: 0, outbox: ""
         wins: [], next_id: 1, space: 0, focus: 0, over: .None, query: "", query_back: 0, pick: 0
         toast: "", toast_until: 0, fuel: [], power: 0, body: body.clone()
-        powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), net_out: [], net_in: []
+        powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), spare: Spare.new(), net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, remote: false, loaded: false, invited: ""
         touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), outward: "", heard: Aloud { was: [], focus: "" }, guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new()
     }
@@ -211,6 +213,11 @@ pub fn Desk.join(mut d: Desk, invitation: str) {
         d.share_open(invitation)
         return
     }
+    // And the address on a card, which brings a person's things back.
+    if spare_in(invitation) != "" {
+        let _ = d.spare_line(invitation)
+        return
+    }
     if d.link.join(invitation) {
         d.circle_changed()
         d.settle_circle(true)
@@ -268,6 +275,7 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
     let .Some(c) = move taken else { return }
     if !yes {
         d.share_no(c.act)
+        d.spare_no(c.act)
         return
     }
     match c.act {
@@ -282,6 +290,12 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
         .ShareDone => {}
         .ShareSend { id } => d.share_send(id)
         .EarsAway => d.ears_away_yes()
+        .SpareMake => d.spare_make()
+        .SpareShow => d.spare_show()
+        .SpareDone => {}
+        .SpareTake => d.spare_take()
+        .SpareForget => d.spare_forget()
+        .SpareOut => d.spare_out()
     }
 }
 
@@ -1142,6 +1156,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     let time = d.time()
     d.link.tick(mut d.store, now, time)
     d.share_tick()
+    d.spare_tick()
     d.move_tick()
     d.glass_tick()
     d.far_seed()
@@ -1177,11 +1192,11 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     }
     // Something new is still coming up.
     if d.look.fading() { out = out | DREW }
-    if d.store.count() != d.saved || d.link.version() + d.shares.version() != d.link_saved { out = out | WANT_SAVE }
+    if d.store.count() != d.saved || d.link.version() + d.shares.version() + d.spare.edition != d.link_saved { out = out | WANT_SAVE }
     if d.outbox != "" { out = out | WANT_MODEL }
     if d.power == 1 { out = out | WANT_OFF }
     if d.link.dial() != d.dialed { out = out | WANT_DIAL }
-    if d.link.has_out() || d.shares.has_out() { out = out | WANT_LINK }
+    if d.link.has_out() || d.shares.has_out() || d.spare.wire.has_out() { out = out | WANT_LINK }
     if d.net_out.len() > 0 { out = out | WANT_NET }
     out | d.far_wants() | d.guests_wants() | d.ring_wants() | (if d.outward != "" { WANT_OPEN } else { 0 }) | d.machine_wants()
 }

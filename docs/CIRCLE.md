@@ -162,3 +162,171 @@ new changes no longer win.
 **Not covered:** two devices with the same saved state that change files *before* they first meet share an id for those
 changes, and one may silently replace the other (each ledger has its own). Wall clocks that are far off decide clashes wrongly, but
 nothing is lost by that.
+
+# The card: a sealed copy of everything, kept by the hub
+
+Somebody with one device has no copy anywhere, and somebody whose devices are all gone has nothing to join from. So a device can
+keep one **sealed copy** of the person's things at the hub, and show a **card** that opens it: a picture to scan and eight groups of
+letters to write down. On any new device the card brings everything back. There is no account, and the hub can read nothing.
+The code is `core/spare.blood` (keys, the code on the card, the copy), `core/spare_wire.blood` (the talk with the hub),
+`core/spare_desk.blood` (what the person sees) and `hub/keep.blood` (what the hub does).
+
+Nothing here is new cryptography, and none of it is audited: see the warning at the top.
+
+## What the person sees
+
+- **"Make me a card"**, "keep a copy of my things", "what if I lose my phone". Heme also offers it once by itself, as one of its
+  questions after the first day (`core/moving.blood`): on a device that has things and knows a hub, not on a watch or a television,
+  and never again after a no. A question says what will happen: a locked copy goes to the place where the devices meet,
+  only the card opens it. **Nothing leaves the device before a yes by touch or key on this device.** A voice, another device and a
+  model can ask for the question and can't answer it.
+- **The card** is on the screen: the picture, the eight groups, and when the copy was made. Take a photo of it with another device, or
+  write the groups on paper. A screen too narrow for the picture shows the groups and says to type them; a watch shows them numbered,
+  a few at a time. "Show my card" shows it again, at the device itself only: asked by a voice or from another device, Heme first asks
+  on the screen whether to show it, and only a touch or a key there says yes.
+- **"Put my things here"** on a new device asks for the card: scan the picture with the device's camera (it is the address of the page with
+  the secret after `#`), or type the groups. A whole card typed without being asked is known for what it is. A wrong letter is named by
+  its group, and the line stays to be mended. Heme then says what is in the copy, from which device and from when, and takes nothing
+  before a yes. What is already on the device stays: where both have a file, the copy's is used and the device's own is kept beside it.
+- **"How old is my copy"** says from when it is, which copy it is (the first, the twelfth) and whether anything changed since.
+- **"Forget the card"** removes the copy at the hub and the secret on the device, and on every other device that holds the same card
+  (below). The old card opens nothing after that. A new card can be made.
+- **"Take the lost device out"** is offered after things came back: it names the device the copy came from.
+
+## The secret, the code and the keys
+
+- The card's secret is 32 random bytes of its own. It has nothing to do with the circle's secret, so the circle can move on to a new
+  secret and the card still fits.
+- **The code** is the secret and three check bytes (the first three of SHA-256 of `heme card code ` and the secret) in the letters of an
+  invitation, 56 of them, written as eight groups of seven. Each group gets an eighth letter that is a check of that group alone
+  (five bits of SHA-256 of `heme card group`, the group's number and its seven letters). So a slip is found, and Heme can say in
+  which group it is: 31 times of 32 by the group's letter, and the three check bytes catch the rest. Case, blanks and dashes don't
+  matter, `O` reads as 0 and `I`, `L` as 1.
+- **The address on the picture** is `http://HOST:PORT/#card-CODE`. What follows `#` never goes to the hub. A browser does keep it in its
+  history until Heme takes it out, which the page does at once.
+- `ring = HKDF-Extract("heme card", secret)`. Every other value is `HKDF-Expand(ring, "heme card 1 " + label)`, as in a circle:
+
+| Label | What it is | Who needs it |
+| --- | --- | --- |
+| `seal` | the key the copy is sealed with | whoever reads or writes what is *inside* |
+| `read` | the seed of an Ed25519 key | to be handed the sealed bytes |
+| `write` | the seed of another one | to put a copy there, or replace it |
+| `drop` | the seed of a third | to make the copy go away |
+
+- **The place** of a copy at the hub is SHA-256 of `heme card place` and the three public keys. So the hub can check by itself that
+  three keys belong to a place, needs no list of keys, and nobody can ever put other keys at a place that somebody else's card leads to.
+- **The copy is sealed like a ledger at rest** (`heme_seal`, with 4 for "a card" where a ledger says how its key is kept): 16 fresh
+  random bytes, a key for this one copy from HKDF over the `seal` key and the head, ChaCha20-Poly1305 with the head as associated data.
+
+## What the device and the hub say to each other
+
+On the connection a device has anyway, frames that begin with `HEME3` are for the hub itself. No body changes: it passes frames as before.
+
+| From the device | Meaning | The hub answers |
+| --- | --- | --- |
+| `HEME3?` | do you keep copies? | `HEME3=` a number used once (16 bytes), the largest copy it takes (u32), how many days it keeps one (u32). `HEME3!` when it keeps none |
+| `HEME3W` place, three public keys, size (u32), SHA-256 of the sealed copy, signature | here comes a copy | `HEME3w` place, 0 go on, or why not; a new number |
+| `HEME3+` place, offset (u32), up to 48,000 bytes | the next piece, in order | after the last one `HEME3k` place, 0 kept, or why not; a new number |
+| `HEME3R` place, three public keys, signature | give me the copy | `HEME3r` place, 0, its size, its SHA-256 and the day it was written; or why not; a new number |
+| `HEME3-` place, offset (u32) | a piece of it | `HEME3<` place, offset, up to 48,000 bytes |
+| `HEME3D` place, three public keys, signature | remove it | `HEME3d` place, 0 gone, or why not; a new number |
+
+- **A signature** is over `heme card 1 `, the word `read`, `write` or `drop`, the place, the hub's number and, for a write, the size and the
+  hash. Each is by the key of that word. The hub checks that the three keys make the place, then the signature.
+- **Fresh, not just genuine.** The hub's number is random, belongs to one connection and is replaced after every use. A recorded write
+  can't be played again to bring an old copy back, and a recorded removal removes nothing later.
+- **Pieces only after the key.** `HEME3-` is answered only on a connection that just showed the `read` key for that place, and `HEME3+`
+  only after a `HEME3W` that was let in. Whoever only knows a place gets no byte of it.
+- **Why not** is one byte: 1 too large, 2 the hub is full, 3 too often, 4 the keys or the signature are wrong, 5 there is no such copy,
+  6 it did not arrive whole, 7 the hub could not write it, 8 too many at once.
+- **An old hub** passes `HEME3?` into the room, where every kernel drops it, and never answers. After six seconds Heme says that this
+  meeting place keeps no copies yet. Nothing was sent to it but the question.
+
+## What the hub does, and its limits
+
+- **Blind.** It sees a place, three public keys, sizes, times, and sealed bytes. Nothing of that leads back to the secret, the names,
+  the room of the circle or the circle's secret. The place and the room have nothing in common, but they arrive on the same connection:
+  a hub can tell which room keeps which copy.
+- **Whole or not at all.** A copy is taken into memory piece by piece, its hash is checked, and only then is it written: to a new file
+  beside the old one, flushed to the disk, renamed over it, and the folder flushed. A copy that didn't arrive whole changes nothing, and
+  after a power cut there is the old copy or the new one. Copies are files, so they are there after a restart of the hub.
+- **Limits**, so that a stranger can't fill the hub:
+
+| What | Limit |
+| --- | --- |
+| One copy | 8 MiB |
+| Copies in all | 64, or what `--copies-most` says. A full hub takes no new place and never removes one for it |
+| Age | a copy that was not written for 400 days is removed. A device writes at least every 30 days, changed or not |
+| Writes to one place | 6 at once, then one every 10 minutes |
+| New places | 8 at once, then one every 8 minutes, for the whole hub |
+| Wrong keys or signatures | the eighth on one connection closes it |
+| Copies arriving at the same time | 4, each within 2 minutes, one for each connection |
+
+- `--copies DIR` says where they are kept, `--copies none` keeps none. Without either it is `heme-hub/copies` in the folder for
+  programs' own data of whoever runs the hub. The hub looks into the folder when the first device asks about copies, and makes it when
+  the first copy comes: a hub that nobody asks never touches it. The container in `hub-cloud/own` has no such folder and keeps none
+  until it is started with `--copies` and a volume for it.
+- **The hub on Cloudflare** keeps no copies for now. It answers `HEME3!`, and Heme says that this meeting place keeps no copies and that a
+  hub of one's own does.
+
+## What is in the copy, and what never is
+
+In it: when it was made and its number (1 for the first copy of a card, one more each time), the name of the device that made it and
+the id the circle's other devices know it by (so that "take the lost device out" takes the right one), the circle's hub and secret,
+the keys of the things shared with other people, and every file that goes round a circle, as it is now.
+
+Never in it, and so never at the hub even sealed:
+
+- `private/`, as in a circle.
+- **Keys that belong to one device**: its own X25519 key, the Ed25519 key its hands sign with, which devices it allowed to use it, and
+  the key that seals its ledger on its disk. Its id in the circle is no key: every device of the circle sees it, the copy names it,
+  and a device that brings things back draws a new one for itself.
+- **Wi-Fi passwords.** They are in no file of the ledger at all (`wifi.kept`, DESIGN.md, "Sealed at rest").
+- **Screen-lock secrets.** Heme never has them: it only hears from the system that the person unlocked.
+- The card's own secret, which whoever restores holds in their hand, and the history of the files: the copy is what is there now.
+
+A copy is at most 8 MiB. When a person's things are more than that, Heme says so and sends nothing, rather than half.
+
+## Bringing it back
+
+- **Untrusted until it opens.** What the hub hands over is checked against the size and hash it announced, and then opened with the `seal`
+  key. Bytes that don't open are dropped, and Heme says that this card opens nothing there. Only then is it read, with limits: 2,000
+  files, 1 MB each, paths that a circle would take, names cleaned like every name from outside.
+- **An old copy is noticeable.** A dishonest hub can keep an older copy and hand that out; it can't make one. So the question before
+  anything is taken says the date, the number of the copy and the device that made it. A device that made copies itself remembers its
+  last number, and says so when the hub's is lower.
+- **The device joins its circle again, as a new device.** It takes the circle's secret from the copy and enters like any device that
+  joins: a new id, its own keys, its own name. Its files count as a newcomer's, so what the circle's other devices have wins over the
+  copy where they differ, and what only the copy has goes to them. What the lost device was allowed (hands, shelves) the new one is
+  not: that was given to a key which is gone.
+- **Where things stand.** The layout of the device that made the copy becomes this device's, unless it has one.
+- **The lost device is one touch away from out.** After bringing things back Heme names it and offers "take NAME out", which is
+  `circle without NAME` above: the circle goes on with a new secret.
+- **A card ends everywhere at once.** Forgetting it writes half of its place into `system/cards-gone`, a file that goes round the
+  circle. Every other device that holds the same card gives it up when it sees that, and none writes the copy back.
+- **A card belongs to one circle.** It remembers a hash of the secret of the circle it was made in. A device that is put out knew the
+  card, so when a circle goes on without a device, moves to another hub, or the device joins another circle, each device that holds
+  the card removes the copy at the hub, forgets the card and says that a new one is needed. The new copy holds the new secret, under
+  a card the lost device never saw. A device that was away meanwhile does the same when it comes back, before it sends anything.
+- **The restored device holds the card from then on** and keeps the copy fresh, since the person still has the paper. A device that
+  holds a card may use it on itself too: it then hears whether the hub's copy is older than its own last one.
+
+## Keeping it fresh
+
+A device that holds a card looks now and then whether its things changed, and sends a new copy: not before 15 minutes of quiet after
+the last change, not more often than every 6 hours, and at least every 30 days. It waits while the battery is used and below 30
+percent, while the device saves power or is strained (the steward, DESIGN.md), and on a network that costs money (power bit 4194304,
+which a body sets when its system says so) it sends once a day at most. It looks once a minute, sends only when the hub was there
+at the look before, and after a failure tries again an hour later. "Copy my things now" sends at once.
+
+## Who can do what
+
+- **The hub** can keep, lose, or refuse a copy, and hand out an older one. It can't read one, change one unnoticed, or make one. It
+  knows which connection wrote which place, and so which room and address a copy belongs to.
+- **Whoever sees the place** (on the network path, or in the hub's folder) can do nothing with it: reading, replacing and removing
+  each need a signature by a key they don't have, over a number the hub just made.
+- **Whoever gets the card** (a photo of it, the paper) has everything: the copy, the circle's secret in it, and with that every device
+  of the circle. Keep it like the key to a house. "Forget the card" ends what it opens at the hub; it can't take back what somebody
+  already fetched, and the circle's secret they got then is still the circle's. `circle without` makes a new one.
+- **A lost device** that is unlocked can show the card, like everything else on it.
+- **A page from a bad hub** gets everything a browser types into it, the card too: see "The page is the weak spot" in ANYWHERE.md.

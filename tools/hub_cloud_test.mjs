@@ -119,6 +119,14 @@ async function rooms({ at, said }) {
       same(await b.next(), Buffer.from('one'), 'room one'); same(await c.next(), Buffer.from('two'), 'room two')
       await meet(a, b); await meet(c, d); ok(a.got.length + b.got.length + c.got.length + d.got.length === 0, 'a frame crossed')
     }),
+    test('asked about copies for a card it says that it keeps none, and the room hears nothing of it', async (web, room) => {
+      const [a, b] = await meet(web(at, room), web(at, room, { direct: false }))
+      a.send(Buffer.from('HEME3?')); same(await a.next(), Buffer.from('HEME3!'), 'it did not say that it keeps none')
+      b.send(Buffer.from('HEME3?')); same(await b.next(), Buffer.from('HEME3!'), 'nor to a client that did not say its room')
+      a.send(Buffer.concat([Buffer.from('HEME3R'), randomBytes(192)])); await sleep(200)
+      ok(a.got.length + b.got.length === 0, 'a frame about copies was passed on or answered')
+      a.send(Buffer.from('circle')); same(await b.next(), Buffer.from('circle'), 'the room')
+    }),
     test('the hash of a room does not open it, and only a hello does', async (web, room) => {
       const [a, b] = await meet(web(at, room), web(at, room))
       const code = async (query, first) => { const c = web(at, null, { query }); await c.ready; c.send(first); return within(c.gone, 'the close') }
