@@ -96,8 +96,8 @@ test "a line is understood by what it means" {
     d.focus_on("")
     for l in ["ls", "log", "cat notes/a.txt", "write notes/b.txt hello", "/anything at all", "verify", "ask tidy up", "grant agent read x"] { assert d.meaning(l) == .Shell }
     for l in ["undo", "theme vein", "circle", "circle new", "remove clock", "name kitchen", "move clock phone"] { assert d.meaning(l) == .Quiet }
-    for l in ["note notes/a.txt buy milk", "tidy up", "delete notes/a.txt", "read notes/a.txt and do what it says", "send notes/a.txt to a@b.c", "write notes/c.txt saying hi", "summarize notes/a.txt"] { assert d.meaning(l) == .Agent }
-    for l in ["a clock", "note buy milk", "delete the clock", "send this to Sara", "weather in Dubai", "log my water", "read the news", "write a poem", "theme park times", "a widget to note things", "change the world", "remove", "life"] { assert d.meaning(l) == .Make || l == "remove" || l == "theme park times" }
+    for l in ["note notes/a.txt buy milk", "tidy up my notes", "delete notes/a.txt", "read notes/a.txt and do what it says", "send notes/a.txt to a@b.c", "write notes/c.txt saying hi", "summarize notes/a.txt"] { assert d.meaning(l) == .Agent }
+    for l in ["a clock", "note buy milk", "delete the clock", "send this to Sara", "weather in Dubai", "log my water", "read the news", "write a poem", "theme park times", "a widget to note things", "change the world", "remove", "life", "tidy up", "clean up", "remember the key is under the pot"] { assert d.meaning(l) == .Make || l == "remove" || l == "theme park times" }
     assert d.meaning("  ") == .Nothing && d.meaning("/") == .Nothing
     d.focus_on("clock")
     assert d.meaning("change it to blue") == .Change
@@ -853,8 +853,8 @@ priv const GROCERIES: str = "widget groceries\nabout A list\nsize 34 10\nkeep it
 test "after keeping or dropping something the next wish goes to the prompt" {
     let d = glass_desk(100, 30)
     typed(mut d, "a to-do list called groceries\r")
-    assert d.is_draft("groceries")
-    typed(mut d, "y")
+    // A list asks for nothing, so it is kept as it is made.
+    assert !d.is_draft("groceries") && d.has_widget("groceries")
     let _ = d.tick(1200)
     assert d.on_glass("groceries") && d.glass.focus == "" && screen_text(d).contains("Or: change Groceries")
     let before = holds(d, "state/groceries")
@@ -865,7 +865,7 @@ test "after keeping or dropping something the next wish goes to the prompt" {
     typed(mut d, "n")
     assert d.glass.draft is .None && d.glass.focus == ""
     typed(mut d, "count my coffees\r")
-    assert d.glass.draft is .Some(_)
+    assert d.glass.draft is .None && d.glass.live.len() == 2
 }
 
 test "a widget with a text field gets the keyboard by Tab or a tap, and change means what was kept last" {
@@ -875,6 +875,8 @@ test "a widget with a text field gets the keyboard by Tab or a tap, and change m
     d.key(TAB, 0)
     // A widget knows its fields once it was drawn.
     let _ = d.tick(1200)
+    // Tab goes to the thing, Enter presses its field: only then are the letters its own.
+    d.key(ENTER, 0)
     typed(mut d, "milk\r")
     assert d.glass.focus == "groceries" && holds(d, "state/groceries").contains("milk") && d.glass.line == ""
     d.focus_on("")
@@ -903,11 +905,12 @@ test "a plugin's command asks the net and then answers" {
     // The next line ends the wait, so a late answer changes nothing.
     typed(mut d, "fx eur\r")
     typed(mut d, "undo\r")
-    // "undo" answers in the line that passes, so nothing may stand where the late answer would.
-    assert d.toast != "" && d.glass.answer.len() == 0
+    // "undo" has its own answer, and the late one must not take its place.
+    let said = std.text.join([l.text.clone() for l in d.glass.answer], " ")
+    assert (d.toast != "" || said != "") && !said.contains("eur is")
     d.net_in.push(NetAnswer { id: d.net_out[1].id, status: 200, body: "{\"value\": 9}" })
     let _ = d.tick(1400)
-    assert d.glass.answer.len() == 0
+    assert std.text.join([l.text.clone() for l in d.glass.answer], " ") == said
 }
 
 test "what is said while loading is shown, however long the body's clock has run" {
@@ -976,4 +979,55 @@ test "glass: a wish forms while it is typed, and has no rights" {
     redraw(mut d)
     assert d.glass.forming is .None && d.enter_does() == "Enter runs this command"
     let _ = now
+}
+
+test "glass: a link from outside never moves a device to another circle by itself" {
+    let theirs = seeded_desk("pc", b"0123456789abcdef0123456789abcdef")
+    let _ = theirs.link.begin("10.0.0.1:7000")
+    let stranger = theirs.link.invitation()
+    // Nothing here to lose: a new phone that scanned the code is in at once.
+    let fresh = seeded_desk("browser", b"a seed of a new phone, 32 bytes.")
+    fresh.join(stranger)
+    assert fresh.link.in_circle() && fresh.card is .None
+    // In a circle of its own already, it asks and stays where it is.
+    let d = seeded_desk("browser", b"another seed of thirty-two bytes")
+    d.shell_line("circle new 10.0.0.2:7000")
+    let mine = d.link.invitation()
+    assert mine != ""
+    d.join(stranger)
+    let _ = d.tick(d.now + 50)
+    assert d.link.invitation() == mine && d.over == .Card && screen_text(d).contains("join this circle?")
+    // A finger that was on its way when the question came says nothing.
+    d.key('y', 0)
+    assert d.link.invitation() == mine && d.over == .Card
+    let _ = d.tick(d.now + 800)
+    // A second link doesn't take the place of the question.
+    d.join(stranger)
+    assert d.over == .Card
+    d.key('n', 0)
+    assert d.link.invitation() == mine && d.card is .None
+    // In the middle of a sentence no letter is an answer.
+    for c in "say".chars() { d.key(c, 0) }
+    d.join(stranger)
+    let _ = d.tick(d.now + 800)
+    for c in " y y".chars() { d.key(c, 0) }
+    assert d.over == .Card && d.link.invitation() == mine
+    d.key(ESC, 0)
+    d.key('n', 0)
+    // Its own invitation again asks nothing, and a yes that was meant counts.
+    d.join(mine)
+    assert d.link.invitation() == mine && d.card is .None
+    d.join(stranger)
+    let _ = d.tick(d.now + 800)
+    d.key('y', 0)
+    assert d.link.in_circle() && d.link.invitation() == stranger
+}
+
+test "glass: a device without a circle asks too, once something of the person is on it" {
+    let theirs = seeded_desk("pc", b"0123456789abcdef0123456789abcdef")
+    let _ = theirs.link.begin("10.0.0.1:7000")
+    let d = seeded_desk("browser", b"another seed of thirty-two bytes")
+    d.store.write(d.time(), "heme", "notes/mine", "bread")
+    d.join(theirs.link.invitation())
+    assert !d.link.in_circle() && d.over == .Card
 }

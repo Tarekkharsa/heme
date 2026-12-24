@@ -6,7 +6,7 @@ namespace heme
 /// What a piece of art is. Card and Cover hide what was drawn before them. Field, Key and Strike lie under
 /// their cells, the others stand in their place.
 @derive(Copy, Eq)
-pub enum ArtKind { Card, Cover, Field, Key, Stamp, Head, Big, Bar, Curve, Lit, Logo, Dial, Face, Bars, Tick, Strike, Title, Ring, Trace, Part }
+pub enum ArtKind { Card, Cover, Field, Key, Stamp, Head, Big, Bar, Curve, Lit, Logo, Dial, Face, Bars, Tick, Strike, Title, Ring, Trace, Part, Photo }
 
 /// Something drawn in pixels. Places are in cells and may lie outside the screen when a widget is
 /// scrolled; only what is inside `clip` is seen.
@@ -93,12 +93,14 @@ pub fn stamp_face(words: str) -> bool {
 
 /// Words on a button that fills `r`.
 pub fn Grid.add_stamp(mut g: Grid, r: Rect, words: str, fg: u32, bg: u32) {
-    // The face for buttons has Latin letters only. Other words stay as the cells under it write them,
-    // or a button in Arabic would be an empty box.
-    if !stamp_face(words) { return }
     let a = art(.Stamp, r, fg, bg)
-    a.text = words.clone()
-    a.a = 1
+    // The face for buttons has Latin letters only. Other words stay as the cells under it write them, or a
+    // button in Arabic would be an empty box: then the art is the button alone, and it says that its words
+    // are to stand in its middle, which between two rows no cell can.
+    if stamp_face(words) {
+        a.text = words.clone()
+        a.a = 1
+    } else { a.a = 2 }
     g.add_art(move a)
 }
 
@@ -127,16 +129,18 @@ pub struct Look {
     inks: Vec<u8>, slots: Vec<Ink>, used: u64
     /// Places still on their way to `want`, and how many steps they have left.
     fades: Vec<(Box4, u64)>
+    /// What happened to things since the last picture, and what still moves because of it: core/motion.blood.
+    cues: Vec<Cue>, moves: Vec<Motion>, things: Vec<Shown>, known: bool
 }
 
 const INK_KEYS: u64 = 1024
 const LOOK_INKS: u64 = 3 * 1024 * 1024
 const FADE_STEPS: u64 = 4
 
-pub fn Look.new() -> Look { Look { want: [], w: 0, h: 0, cells: [], art: [], theme: 99, cell: 0, inks: [], slots: [], used: 0, fades: [] } }
+pub fn Look.new() -> Look { Look { want: [], w: 0, h: 0, cells: [], art: [], theme: 99, cell: 0, inks: [], slots: [], used: 0, fades: [], cues: [], moves: [], things: [], known: false } }
 /// Everything is drawn again next time.
 pub fn Look.forget(mut l: Look) { l.w = 0 }
-pub fn Look.fading(l: Look) -> bool { l.fades.len() > 0 }
+pub fn Look.fading(l: Look) -> bool { l.fades.len() > 0 || l.moves.len() > 0 }
 
 /// Pixels from (x0, y0) up to but not including (x1, y1).
 @derive(Copy, Eq)
@@ -317,23 +321,25 @@ fn wander(x: i64, seed: i64, every: i64) -> i64 {
     (grain(k, seed) * (every - f) + grain(k + 1, seed) * f) / every
 }
 
-/// The ground everything stands on, with a little dust.
+/// The ground everything stands on. It is plain: specks on it looked like dirt on a small screen, and what
+/// stands on it is the picture.
 fn Look.ground(mut l: Look, t: Theme, b: Box4) {
-    let s = std.num.max(l.cell.to_i64() / 8, 1)
-    let every = l.cell.to_i64() * 3
-    let dust = mix(t.fg, t.bg, 3)
     for y in b.y0..b.y1 {
         let at = y * l.w.to_i64()
         for x in b.x0..b.x1 { l.want[(at + x).to_u64()] = t.bg }
     }
-    for cy in b.y0 / every..b.y1 / every + 1 {
-        for cx in b.x0 / every..b.x1 / every + 1 {
-            if grain(cx, cy * 3 + 1) > 34 { continue }
-            let x = cx * every + grain(cx, cy + 9000) * (every - s) / 256
-            let y = cy * every + grain(cx + 9000, cy) * (every - s) / 256
-            l.block(b, Box4 { x0: x, y0: y, x1: x + s, y1: y + s }, dust)
-        }
-    }
+}
+
+/// How round the corners of what is pressed and typed into are.
+fn soft_corner(cw: i64) -> i64 { std.num.max(cw * 2 / 5, 2) }
+
+/// A key to press: a little light falls on its upper edge, so that it stands out of the ground also where
+/// its colour is near the ground's.
+fn Look.key_cap(mut l: Look, clip: Box4, b: Box4, fill: u32, t: Theme) {
+    let r = std.num.min(soft_corner(l.cell.to_i64()), (b.y1 - b.y0) / 2)
+    let one = std.num.max(l.cell.to_i64() / 12, 1)
+    l.round(clip, b, r, mix(t.fg, fill, 3), fill, 0)
+    l.round(clip, Box4 { y0: b.y0 + one, ..b }, r, fill, fill, 0)
 }
 
 fn Look.block(mut l: Look, clip: Box4, b: Box4, c: u32) {
@@ -495,7 +501,9 @@ fn Look.lit(mut l: Look, clip: Box4, b: Box4, which: u64, turn: i64, colour: u32
 @derive(Copy)
 struct Patch { b: Box4, c: u32, rows: u64, words: bool, ends: bool }
 
-struct Page { hide: Vec<bool>, panel: Vec<u32>, blocks: Vec<Patch> }
+/// `own` is 1 where a button keeps its words in its cells, and 2 where they also stand half a row lower: a
+/// button with an even number of rows has its middle between two of them.
+struct Page { hide: Vec<bool>, panel: Vec<u32>, blocks: Vec<Patch>, own: Vec<u8> }
 
 /// The caret is a cell in the loudest colour between two others.
 fn is_caret(g: Grid, t: Theme, x: u64, y: u64) -> bool {
@@ -508,7 +516,7 @@ fn is_frame_sign(c: u32) -> bool { c >= 0x2500 && c <= 0x2570 }
 /// What the art says about each cell: whether it stands in its place, and which colour lies under it.
 fn look_page(g: Grid, t: Theme, cw: i64) -> Page {
     let n = g.w * g.h
-    let p = Page { hide: Vec.filled(n, false), panel: Vec.filled(n, t.bg), blocks: [] }
+    let p = Page { hide: Vec.filled(n, false), panel: Vec.filled(n, t.bg), blocks: [], own: Vec.filled(n, 0u8) }
     for a in g.art {
         let r = a.seen(g.w, g.h)
         for y in r.y..r.y + r.h {
@@ -524,6 +532,13 @@ fn look_page(g: Grid, t: Theme, cw: i64) -> Page {
                     .Field | .Key | .Strike | .Part => {}
                     // Its dots of light stand for those in the cells.
                     .Ring => { if g.cells[i].ch == 0xB7 { p.hide[i] = true } }
+                    .Stamp => {
+                        p.hide[i] = true
+                        if a.a == 2 {
+                            p.own[i] = if a.h % 2 == 0 { 2 } else { 1 }
+                            p.panel[i] = a.bg
+                        }
+                    }
                     _ => { p.hide[i] = true }
                 }
             }
@@ -571,13 +586,15 @@ fn look_page(g: Grid, t: Theme, cw: i64) -> Page {
 /// The cells of one row that are not art.
 fn Look.row_words(mut l: Look, g: Grid, p: Page, t: Theme, y: u64, clip: Box4, mut fonts: Fonts) {
     let cw = l.cell.to_i64()
-    let top = y.to_i64() * 2 * cw
+    let row_top = y.to_i64() * 2 * cw
     // A cell is six tenths of the size wide.
     let size = cw * 80 / 3
     for x in 0..g.w {
         let i = y * g.w + x
         let x0 = x.to_i64() * cw
-        if x0 + cw * 2 <= clip.x0 || x0 - cw >= clip.x1 || p.hide[i] { continue }
+        // The words of a button the face can't write are the only cells that stand in art.
+        if x0 + cw * 2 <= clip.x0 || x0 - cw >= clip.x1 || p.hide[i] && p.own[i] == 0 { continue }
+        let top = if p.own[i] == 2 { row_top + cw } else { row_top }
         let c = g.cells[i]
         let caret = is_caret(g, t, x, y)
         if caret { l.stamp(clip, Box4 { x0, y0: top + cw / 5, x1: x0 + cw, y1: top + 2 * cw - cw / 5 }, t.hot) }
@@ -586,7 +603,7 @@ fn Look.row_words(mut l: Look, g: Grid, p: Page, t: Theme, y: u64, clip: Box4, m
         let loud = c.bg == t.hot && c.bg != p.panel[i]
         let face = if loud { BOLD } else { TEXT }
         let .Some((wide, _)) = letter(face, c.ch) else {
-            l.old_sign(clip, c.ch, x, y, c.fg, mut fonts)
+            l.old_sign(clip, c.ch, x, top, c.fg, mut fonts)
             continue
         }
         // Arrows and dots of this face are made for two cells; here they have one.
@@ -596,9 +613,9 @@ fn Look.row_words(mut l: Look, g: Grid, p: Page, t: Theme, y: u64, clip: Box4, m
 }
 
 /// A sign the typeface doesn't have: other alphabets, pictures, and what is drawn by rule.
-fn Look.old_sign(mut l: Look, clip: Box4, ch: u32, x: u64, y: u64, fg: u32, mut fonts: Fonts) {
+fn Look.old_sign(mut l: Look, clip: Box4, ch: u32, x: u64, top: i64, fg: u32, mut fonts: Fonts) {
     let cw = l.cell
-    let at = Box4 { x0: (x * cw).to_i64(), y0: (y * 2 * cw).to_i64(), x1: ((x + 1) * cw).to_i64(), y1: ((y + 1) * 2 * cw).to_i64() }
+    let at = Box4 { x0: (x * cw).to_i64(), y0: top, x1: ((x + 1) * cw).to_i64(), y1: top + (2 * cw).to_i64() }
     let q = box_both(clip, at)
     if q.none() { return }
     let rule = by_rule(ch)
@@ -652,19 +669,20 @@ fn Look.paint_art(mut l: Look, clip: Box4, g: Grid, a: Art, t: Theme) {
                 l.ground(t, box_both(q, b))
                 return
             }
-            l.round(q, Box4 { x0: b.x0 + cw / 4, y0: b.y0, x1: b.x1 - cw / 4, y1: b.y1 - cw / 5 }, std.num.max(cw / 4, 2), a.bg, a.fg, one)
+            l.round(q, Box4 { x0: b.x0 + cw / 4, y0: b.y0, x1: b.x1 - cw / 4, y1: b.y1 - cw / 5 }, std.num.max(cw * 3 / 5, 2), a.bg, a.fg, one)
         }
         .Cover => { if a.bg == t.bg { l.ground(t, box_both(q, b)) } else { l.block(q, b, a.bg) } }
-        .Field => { l.round(q, Box4 { x0: b.x0, y0: b.y0 - cw / 4, x1: b.x1, y1: b.y1 + cw / 4 }, std.num.max(cw / 5, 2), a.bg, a.fg, one) }
-        .Key => { l.round(q, Box4 { x0: b.x0 - cw / 2, y0: b.y0 + one, x1: b.x1 + cw / 2, y1: b.y1 - one }, std.num.max(cw / 5, 2), a.bg, a.fg, one) }
+        .Field => { l.round(q, Box4 { x0: b.x0, y0: b.y0 - cw / 4, x1: b.x1, y1: b.y1 + cw / 4 }, soft_corner(cw), a.bg, a.fg, one) }
+        .Key => { l.round(q, Box4 { x0: b.x0 - cw / 2, y0: b.y0 + one, x1: b.x1 + cw / 2, y1: b.y1 - one }, soft_corner(cw), a.bg, a.fg, one) }
         .Stamp => {
             // Around its words only, or all of its place when `a` says so.
             let s = w_chars(a.text)
             let size = cw * 80 / 3
             let wide = text_wide(BOLD, s, size) / 256
             let x0 = (b.x0 + b.x1 - wide) / 2
-            let k = if a.a == 1 { Box4 { y0: b.y0 + one, y1: b.y1 - one, ..b } } else { Box4 { x0: x0 - cw * 3 / 2, y0: b.y0 + one, x1: x0 + wide + cw * 3 / 2, y1: b.y0 + 2 * cw - one } }
-            if a.bg == t.line { l.round(q, k, std.num.max(cw / 5, 2), a.bg, a.bg, 0) } else { l.stamp(q, k, a.bg) }
+            let k = if a.a != 0 { Box4 { y0: b.y0 + one, y1: b.y1 - one, ..b } } else { Box4 { x0: x0 - cw * 3 / 2, y0: b.y0 + one, x1: x0 + wide + cw * 3 / 2, y1: b.y0 + 2 * cw - one } }
+            // The loud one is a stamp in ink. The others are keys.
+            if a.bg == t.hot { l.stamp(q, k, a.bg) } else { l.key_cap(q, k, a.bg, t) }
             l.words(q, BOLD, s, size, x0 * 256, (k.y0 + k.y1) / 2 + cw * 9 / 20, a.fg)
         }
         .Head => {
@@ -729,6 +747,7 @@ fn Look.paint_art(mut l: Look, clip: Box4, g: Grid, a: Art, t: Theme) {
         }
         .Ring => l.ring(q, b, a.fg)
         .Trace => l.trace(q, b, a, t)
+        .Photo => l.photo(q, b, a)
         // Only words for somebody who doesn't look, see core/parts.blood.
         .Part => {}
         .Curve => l.curve(q, b, a, t)
@@ -888,7 +907,10 @@ pub fn Look.paint(mut l: Look, g: Grid, t: Theme, mut px: [u32], stride: u64, sc
         l.cell = cw
         l.theme = t.id
         l.fades = []
+        l.moves = []
+        l.cues = []
     } else { places = l.changed(g) }
+    l.begin_moves(soft, cw.to_i64(), whole)
     if places.len() > 0 {
         let page = look_page(g, t, cw.to_i64())
         let one = std.num.max(cw.to_i64() / 8, 1)
@@ -901,6 +923,7 @@ pub fn Look.paint(mut l: Look, g: Grid, t: Theme, mut px: [u32], stride: u64, sc
             for k in page.blocks {
                 let b = if k.rows == 1 && k.words { Box4 { y0: k.b.y0 + one, y1: k.b.y1 - one, ..k.b } } else { k.b }
                 if k.c == t.hot && k.words { l.stamp(c, b, k.c) }
+                else if k.ends && k.words { l.key_cap(c, b, k.c, t) }
                 else { l.round(c, b, if k.ends { one * 2 } else { 0 }, k.c, k.c, 0) }
             }
             for y in (c.y0 / two).to_u64()..smaller(((c.y1 + two - 1) / two).to_u64(), g.h) { l.row_words(g, page, t, y, c, mut fonts) }
@@ -930,6 +953,9 @@ pub fn Look.paint(mut l: Look, g: Grid, t: Theme, mut px: [u32], stride: u64, sc
         if n > 1 { left.push((b, n - 1)) }
     }
     l.fades = move left
+    let (a, b) = l.step_moves(t, mut px, stride, mode)
+    first = smaller(first, a)
+    last = larger(last, b)
     if last == 0 { return 0 }
     (first / (2 * cw) << 16 | smaller((last + 2 * cw - 1) / (2 * cw), g.h)).to_u32()
 }

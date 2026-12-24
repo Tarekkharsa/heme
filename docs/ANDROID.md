@@ -54,7 +54,8 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
 ## What it may do, and what it keeps
 
 - Permissions: the internet, knowing whether there is a network, the microphone, and for reminders: notifications, exact alarms, showing
-  a card over the lock screen, starting after a restart, and vibration; for messages, a foreground service of the kind `remoteMessaging`. Nothing else.
+  a card over the lock screen, starting after a restart, and vibration; for music: a service in the foreground that plays, and keeping the phone awake
+  while it does; for messages: a service in the foreground of the kind `remoteMessaging`. Nothing else: no permission for files, photos or the camera.
 - **Reminders** ring when Heme is closed, when the screen is off, and after a restart of the phone, also before it is first unlocked: then with only the title, since the words are locked away. Android's own alarm clock calls, with the
   sound and the volume of alarms, for a minute or until somebody answers. "done" and "in 10 minutes" are on the notification. On a locked or
   sleeping phone a card fills the screen with only the words, the time and the two buttons; if you hide notifications on the lock screen, the words are left out. While Heme is in sight it rings by itself.
@@ -79,6 +80,12 @@ Heme does not offer itself for `http://` links, because Android can't tell an in
   Cancelling is a no: nothing is done, and the card stays until you answer it. Without a lock, a touch on yes is enough.
 - **Screen readers.** With TalkBack on, each thing on the screen is a button, a box to tick, a heading or words of its own, and pressing one is a tap in its middle. What is new is said once a
   second at most. Where only a number moved, nothing is said.
+- **Photos and music** ([MEDIA.md](MEDIA.md)). "Add a picture" and "add music" open Android's own chooser, which gives Heme only what you pick. "Take a photo" opens
+  the phone's camera app, which hands the one photo back. A photo is drawn anew before it is kept, so where and when it was taken is not in it. Everything is kept
+  in pieces in `files/media`, sealed like the ledger, out of backups, on Android 6 and later; before that Heme says that this device can't.
+- **Music goes on** while the screen is off or another app is in sight: a notice with back, pause and next, the same buttons on the lock screen, a headset, a watch
+  and a car. Pulling the headphones out pauses. A phone call or another app's sound makes it wait or go quiet. "Stop in 20 minutes" stops it then. While nothing
+  plays, there is no service, no notice and nothing awake. The words on those buttons are English for now.
 - The ledger is `files/ledger` in the app's private folder. It holds the secret of your circle, so it is kept out of Android's backups and transfers to a new phone.
 - On Android 6 and later the ledger is sealed with a key in the Android Keystore, which never leaves it. A copy of the file, or a phone
   opened up, gives nothing. An older ledger is sealed at the next save. On Android 5 it stays as before.
@@ -99,6 +106,8 @@ kernel running without a screen, in the circle and in its shared rooms.
 
 `jni.c` is the native half: events in, bytes out, one function that draws. In Java, `Core` has the kernel's thread, the ledger and
 the clock; `Ear` and `Mouth` are the microphone and the speaker; `Speech` is Android's own speech recognition and voice; `Screen` has the picture and all input; `Link` is the connection to the hub; `Web` does the web requests; `Heme` is the Activity.
+`Media` keeps photos and sound in sealed pieces and reads them piece by piece (a song is never whole in memory); `Tune` plays, with the media session, the
+sound focus and the notice; `Player` is the service that keeps the app alive while something plays; `Shot` lends the camera app one file to write the photo into.
 
 - A cell is 10x20, 15x30 or 20x40 pixels, and larger ones are stretched from those. On a phone it is about 8 dp wide.
 - The kernel is told the time only when it starts. When the clock or the time zone changes, it starts again from the ledger.
@@ -120,8 +129,9 @@ python3 tools/android_test.py
 ```
 
 It makes an emulator of its own in a temporary folder in `out` and removes it at the end. Pictures go to `out/android/shots`.
-It has six parts, and `--part` runs one: `alone`, `leaves`, `rings` (sets the clock forward and restarts the phone), `circle` (with a real hub and a computer in a terminal; needs `out/heme-hub`
-and `out/heme-linux-x64`; Android's own speech is turned off there), `speech` (Android's own ears and voice, with real words where `espeak-ng` is installed) and `plain`. The microphone is a file, and the emulator has no sound, so nobody has heard Heme on Android yet.
+It has seven parts, and `--part` runs one: `alone`, `leaves`, `rings` (sets the clock forward and restarts the phone), `circle` (with a real hub and a computer in a terminal; needs `out/heme-hub`
+and `out/heme-linux-x64`; Android's own speech is turned off there), `speech` (Android's own ears and voice, with real words where `espeak-ng` is installed), `media` (a generated photo with a place hidden in it and two generated
+songs, through a stand-in for the chooser; needs Pillow) and `plain`. The microphone is a file, and the emulator has no sound, so nobody has heard Heme on Android yet.
 That emulator runs x86-64, and arm64 translated. The kernels for all four CPUs run without Android too:
 
 ```

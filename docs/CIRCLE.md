@@ -14,6 +14,9 @@ something that must not leak.
 - An invitation is `http://HOST:PORT/#CODE`. The code is the secret and three check bytes in Crockford's
   base32: 56 letters in groups of eight. Case, blanks, `-`, `_` and `.` don't matter, `O` reads as 0 and `I`, `L`
   as 1. A typo gets through once in 16 million. `heme://`, `https://` and `HOST:PORT CODE` work too.
+- **A link moves nobody by itself.** Any page or message can open an address with somebody else's code. A device that is in another circle, or that holds
+  something of its person, asks first. The question never takes the place of another one, no letter of a sentence being typed answers it, and a yes in
+  its first 0.7 seconds doesn't count. An empty device joins at once: look at whose circle it says it is in before you put something there.
 - A browser doesn't send what follows `#`. It does keep it in its history, and a page served by a bad hub can read it.
 - `root = HKDF-Extract("heme circle", secret)`. Every other value is `HKDF-Expand(root, "heme circle 1 " + label + more)`.
 - The room name is the one with label `room`. The hub sees it and can't get back to the secret.
@@ -257,14 +260,15 @@ On the connection a device has anyway, frames that begin with `HEME3` are for th
 | --- | --- |
 | One copy | 8 MiB |
 | Copies in all | 64, or what `--copies-most` says. A full hub takes no new place and never removes one for it |
-| Age | a copy that was not written for 400 days is removed. A device writes at least every 30 days, changed or not |
+| Age | a copy that was not written for 400 days is removed. A device writes at least every 30 days, changed or not. The hub's clock must have gone evenly for a day first, so one that jumps ahead removes nothing |
 | Writes to one place | 6 at once, then one every 10 minutes |
-| New places | 8 at once, then one every 8 minutes, for the whole hub. For one address 4 at once, then one every 6 hours |
+| New places | 8 at once, then one every 8 minutes, for the whole hub. For one address 4 at once, then one every 6 hours. Counted when the copy is all there: announcing one takes no place |
 | Wrong keys or signatures | the eighth on one connection closes it |
 | Copies arriving at the same time | 4, each within 2 minutes, one for each connection and two for each address |
 
-- An address is remembered only in memory, for these limits. One that is the hub's own machine is a proxy in front of it, and only the
-  limits for the whole hub count there.
+- An address is remembered only in memory, for these limits. A proxy on the hub's own machine is
+  believed when it names the visitor (the last address in `X-Forwarded-For`); without that only the limits for the whole hub count there. For a proxy in
+  a container beside the hub, start the hub with `--behind-proxy`: then every address of a private network is believed, so let nobody else in it.
 - `--copies DIR` says where they are kept, `--copies none` keeps none. Without either it is `heme-hub/copies` in the folder for
   programs' own data of whoever runs the hub. The hub looks into the folder when the first device asks about copies, and makes it when
   the first copy comes: a hub that nobody asks never touches it. The container in `hub-cloud/own` has no such folder and keeps none

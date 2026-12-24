@@ -1,0 +1,124 @@
+/// Motion: what happened moves once, ends in the picture that would have been drawn at once, and costs nothing
+/// when nothing happens or when somebody asked for calm.
+namespace heme
+
+const MOTION_THING: str = "widget tally\nsize 20 8\nkeep n = 0\nshow\n  title \"Tally\"\n  big text(n)\n"
+
+fn motion_desk() -> Desk {
+    let d = Desk.new(100, 34, 1_790_000_000_000, "pc")
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d
+}
+
+/// Paints until nothing is on its way, softly as a body would. Answers how many pictures that took.
+fn motion_settle(mut d: Desk, mut px: Vec<u32>) -> u64 {
+    let n: u64 = 0
+    while n < 100 {
+        let soft = d.soft_now()
+        if d.look.paint(d.grid, d.theme(), mut px, d.grid.w * 10, 10, 0, soft, mut d.fonts) == 0 { break }
+        n += 1
+    }
+    n
+}
+
+fn motion_same_as_fresh(mut d: Desk, px: Vec<u32>) {
+    let other = Look.new()
+    let fresh: Vec<u32> = Vec.filled(px.len(), 0u32)
+    let _ = other.paint(d.grid, d.theme(), mut fresh, d.grid.w * 10, 10, 0, false, mut d.fonts)
+    for i in 0..px.len() { if px[i] != fresh[i] { let _ = dbg("pixel ${i % (d.grid.w * 10)} ${i / (d.grid.w * 10)}"); assert false; return } }
+}
+
+fn motion_kinds(d: Desk) -> Vec<CueKind> {
+    let out: Vec<CueKind> = []
+    for c in d.look.cues { out.push(c.kind) }
+    out
+}
+
+test "motion: a thing that is made comes up in steps and ends as if drawn at once" {
+    let d = motion_desk()
+    let px: Vec<u32> = Vec.filled(100 * 34 * 200, 0u32)
+    let _ = motion_settle(mut d, mut px)
+    assert !d.look.fading()
+    d.key(32, 0)
+    d.key(8, 0)
+    page_put(mut d, "tally", MOTION_THING)
+    let _ = d.tick(1100)
+    assert motion_kinds(d) == [CueKind.Made]
+    let n = motion_settle(mut d, mut px)
+    assert n == MOTION_STEPS.to_u64() && !d.look.fading() && d.look.cues.len() == 0
+    motion_same_as_fresh(mut d, px)
+}
+
+test "motion: taken away it sinks, put back by nobody here it arrives" {
+    let d = motion_desk()
+    let px: Vec<u32> = Vec.filled(100 * 34 * 200, 0u32)
+    page_put(mut d, "tally", MOTION_THING)
+    let _ = d.tick(1100)
+    let _ = motion_settle(mut d, mut px)
+    d.key(32, 0)
+    d.key(8, 0)
+    d.take_off("tally")
+    let _ = d.tick(1200)
+    assert motion_kinds(d) == [CueKind.Gone]
+    assert motion_settle(mut d, mut px) == MOTION_STEPS.to_u64()
+    motion_same_as_fresh(mut d, px)
+    // Long after the last key: it was not done here.
+    let _ = d.tick(60_000)
+    let _ = motion_settle(mut d, mut px)
+    d.put_on("tally")
+    let _ = d.tick(60_100)
+    assert motion_kinds(d) == [CueKind.Arrived]
+    assert motion_settle(mut d, mut px) == MOTION_STEPS.to_u64()
+    motion_same_as_fresh(mut d, px)
+}
+
+test "motion: none for somebody who wants calm or whose battery is low" {
+    for how in 0u64..2 {
+        let d = motion_desk()
+        let px: Vec<u32> = Vec.filled(100 * 34 * 200, 0u32)
+        if how == 0 { d.submit("less motion") } else { d.set_battery(10, 1) }
+        assert d.settle.comfort.calm || d.saves()
+        let _ = d.tick(1050)
+        let _ = motion_settle(mut d, mut px)
+        d.key(32, 0)
+        d.key(8, 0)
+        page_put(mut d, "tally", MOTION_THING)
+        let _ = d.tick(1100)
+        assert d.look.cues.len() == 0
+        assert motion_settle(mut d, mut px) == 1 && !d.look.fading()
+        motion_same_as_fresh(mut d, px)
+    }
+}
+
+test "motion: what changes by itself is drawn at once, and nothing waits when nothing happens" {
+    let d = motion_desk()
+    let px: Vec<u32> = Vec.filled(100 * 34 * 200, 0u32)
+    d.submit("a clock")
+    let _ = d.tick(1100)
+    d.key(121, 0)
+    let now: u64 = 1100
+    // Twenty seconds later nobody is near, and the cell on the glass has stopped turning.
+    while now < 40_000 {
+        now += 500
+        let _ = d.tick(now)
+        let _ = motion_settle(mut d, mut px)
+    }
+    assert !d.soft_now() && d.look.cues.len() == 0 && !d.look.fading()
+    // The next minute changes the clock: one picture, no steps.
+    let _ = d.tick(125_000)
+    assert motion_settle(mut d, mut px) <= 1
+    // Whatever else is due, it is not the next step of a picture.
+    assert !d.look.fading() && d.rest() > 16
+}
+
+test "motion: a body that never paints keeps no heap of cues" {
+    let d = motion_desk()
+    for k in 0u64..40 {
+        d.key(32, 0)
+        d.key(8, 0)
+        if k % 2 == 0 { page_put(mut d, "tally", MOTION_THING) } else { d.take_off("tally") }
+        let _ = d.tick(1100 + k * 100)
+    }
+    assert d.look.cues.len() <= 12 && !d.look.fading()
+}

@@ -23,6 +23,8 @@ import android.util.Log;
  */
 public final class Keep extends Service {
     private static final String CHANNEL = "keep";
+    /** Asked for, and not begun yet. Android stops an app that ends such a service before it has shown its note. */
+    private static volatile boolean starting;
     private BroadcastReceiver unplugged;
 
     /** What the kernel said last: "", "charging" or "always". */
@@ -43,18 +45,22 @@ public final class Keep extends Service {
     static void check(Context c) {
         boolean want = wanted(c) && !Core.inSight;
         Intent i = new Intent(c, Keep.class);
-        if (!want) { c.stopService(i); return; }
+        // One that is about to begin finds out by itself that nobody needs it any more.
+        if (!want) { if (!starting) c.stopService(i); return; }
         try {
+            starting = true;
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
-        } catch (RuntimeException e) { Log.w(Core.TAG, "Android doesn't let Heme wait for messages now", e); }
+        } catch (RuntimeException e) { starting = false; Log.w(Core.TAG, "Android doesn't let Heme wait for messages now", e); }
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
-        if (!wanted(this)) { stopSelf(); return START_NOT_STICKY; }
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(2, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
             else startForeground(2, note());
-        } catch (RuntimeException e) { Log.w(Core.TAG, "no quiet connection", e); stopSelf(); return START_NOT_STICKY; }
+        } catch (RuntimeException e) { starting = false; Log.w(Core.TAG, "no quiet connection", e); stopSelf(); return START_NOT_STICKY; }
+        starting = false;
+        // Heme was opened again, or the cable came out, while this began.
+        if (Core.inSight || !wanted(this)) { stopSelf(); return START_NOT_STICKY; }
         // On the charger only: it ends when the cable comes out.
         if (unplugged == null && how(this).equals("charging")) {
             unplugged = new BroadcastReceiver() { @Override public void onReceive(Context c, Intent x) { stopSelf(); } };

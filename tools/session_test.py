@@ -415,7 +415,7 @@ def glass():
         def shown(n): g = s.list().get(n); return g and g[0]
         def front(n): g = s.list().get(n); return g and g[3] and "keys 1" in s.cmd("list")
         def keys_home(): return "keys 0" in s.cmd("list")
-        time.sleep(1); s.type("a clock\n"); time.sleep(0.6); s.type("y"); time.sleep(0.6); empty = s.shot("glass-widget")
+        time.sleep(1); s.type("a clock\n"); time.sleep(0.6); empty = s.shot("glass-widget")
         s.type("open letter writer\n"); g = s.guests(1, 20); check("a program asked for at the prompt starts, and its window has the keys", g and s.until(lambda: front(1)), (g, s.said()))
         time.sleep(1); s.type("Dear Ada"); check("typing reaches it", s.until(lambda: read(entry) == "Dear Ada"), lambda: read(entry))
         both = s.shot("glass-side-by-side"); _, x, y, _, _ = s.list()[1]

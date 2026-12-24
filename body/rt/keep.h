@@ -34,6 +34,9 @@ static inline int keep_open(keep_t* d, kernel_t* k) {
   if (n == KEEP_CANT) return KEEP_UNREADABLE;
   if (!n) return KEEP_NEW;
   if (!sealed_ledger(d->room, n)) {
+    /* Where a key is, the ledger was sealed. A plain one in its place came from somebody else, who can write here but not read. */
+    uint8_t had[33]; bool strange = d->how == SEAL_FILE && d->read(d->key_path, had, sizeof had) != 0; memset(had, 0, sizeof had);
+    if (strange) return KEEP_STRANGE;
     if (n > k->saved_cap) return KEEP_STRANGE;
     memcpy(k->saved, d->room, n); k->saved_len = n;
     return KEEP_PLAIN;

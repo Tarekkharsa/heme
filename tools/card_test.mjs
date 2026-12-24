@@ -69,8 +69,8 @@ const pictured = async p => ((await p.text()).match(/[▀▄█]{20,}/g) ?? []).
 try {
   // A computer, with a list on it.
   const a = await profile('computer')
-  await a.type('a shopping list with milk and eggs\n'); await a.shows(/not kept yet/); await sleep(1200); await a.key('y')
-  check('a list is made and kept', await a.shows(/Milk/i) && await until(async () => !/not kept yet/.test(await a.text())), await a.text()); await sleep(800)
+  await a.type('a shopping list with milk and eggs\n')
+  check('a list is made and kept', await a.shows(/Milk/i) && await a.shows(/It is kept/), await a.text()); await sleep(800)
   await a.type('make me a card\n')
   check('Heme says what will happen and asks', await a.shows(/Keep a copy of your things\?/) && await a.shows(new RegExp(`127\\.0\\.0\\.1:${port}`)) && await a.shows(/Only a card opens it/), await a.text())
   await a.shot('ask'); await sleep(1500)
@@ -95,7 +95,7 @@ try {
     if (size === 'watch') { await a.view(size); await sleep(900) }
     await a.key(13); await a.shows(/Your card/)
     const seen = new Set(await groups(a)); await a.shot(size)
-    for (let turn = 0; turn < 12 && seen.size < 8 && /\by\b/.test(await a.text()); turn++) { await a.key('y'); await sleep(250); for (const g of await groups(a)) seen.add(g); if (turn === 0) await a.shot(size + '-2') }
+    for (let turn = 0; turn < 12 && seen.size < 8 && /more/.test(await a.text()); turn++) { await a.key('y'); await sleep(250); for (const g of await groups(a)) seen.add(g); if (turn === 0) await a.shot(size + '-2') }
     check(`on a ${size} every group of the card can be read`, letters.every(g => seen.has(g)), [...seen].join(' ') + '\n' + await a.text())
     for (let i = 0; i < 12 && /Your card|[0-9A-Z]{8}/.test(await a.text()); i++) await a.key(27)
   }
@@ -109,14 +109,14 @@ try {
   // The only profile is thrown away, with everything that was kept in it.
   await a.gone()
   const b = await profile('phone')
-  check('a new profile has nothing', !/Milk|Shopping/i.test(await b.text()), await b.text())
+  check('a new profile has nothing', !/Milk/i.test(await b.text()), await b.text())
   // The address in the picture: the page, and the letters after #.
   await b.go(`${base}#card-${letters.join('')}`)
   check('the address on the card finds the copy and says whose it is and from when', await b.shows(/Put these things here\?/, 15000) && await b.says(/A copy from browser-\w+, made .* It is copy number 1\./), await b.text())
   check('nothing is taken before the yes', !/Milk/i.test(await b.text()), await b.text())
   check('the letters are gone from the address', !(await b.js('location.href')).includes('card'), await b.js('location.href'))
   await b.shot('take-phone')
-  check('a finger says yes', await b.tap(/y take them/), await b.text())
+  check('a finger says yes', await b.tap(/take them/), await b.text())
   check('everything is back', await b.shows(/Your things are here/, 15000) && await b.shows(/Milk/i), await b.text())
   check('and the device the copy came from can be taken out', await b.says(/browser-\w+ is still in your circle\. If it is lost, take it out\./) && await b.shows(/take the lost device out/), await b.text())
   await sleep(600); await b.shot('back-phone')

@@ -1,0 +1,385 @@
+/// Routines and habits by words and by voice (catalogue/routine.cell): "a morning routine", "after breakfast I want to
+/// walk 10 minutes", "start my evening routine", then "done" or "skip" at each step. A new habit holds when it hangs on
+/// something the person does anyway, so that is what Heme asks for before a time. Nothing here counts what was missed.
+namespace heme
+
+/// The `on` block only routines have.
+const ROUTINE_MARK: str = "\non easy"
+/// The kinds with steps to begin with. Bedtime before evening, which "bedtime" is too in some languages.
+const ROUTINE_KINDS: str = "bedtime|study|morning|evening"
+const ROUTINE_STEPS: u64 = 20
+
+struct RoutineStep { what: str, mins: u64 }
+/// What a line wants of a routine. `kind` or `named` says which, both are "" when the line only says "a routine".
+struct RoutineWish { ours: bool, kind: str, named: str, begin: bool, did: bool, minute: i64, steps: Vec<RoutineStep> }
+
+fn routine_wish_none() -> RoutineWish { RoutineWish { ours: false, kind: "", named: "", begin: false, did: false, minute: -1, steps: [] } }
+
+/// The kind of a routine from its words, or "".
+fn routine_kind(w: Vec<str>) -> str {
+    for kind in ROUTINE_KINDS.split("|") {
+        let row = said_row("routine.kind.$kind")
+        for x in w { if said_listed(row, x) { return kind.clone() } }
+    }
+    ""
+}
+
+/// One step as said: "read for 10 minutes", "Read 10", "drink water".
+fn routine_step(text: str) -> RoutineStep {
+    let words = [x.clone() for x in text.trim().split(" ") if x != ""]
+    let row = said_row("routine.minutes")
+    let at = words.len()
+    let mins: u64 = 0
+    let len: u64 = 1
+    for i in 0..words.len() {
+        let n = answer_number(moving_bare_word(words[i])) ?? 0
+        if n < W_ONE || n > 180 * W_ONE { continue }
+        if i + 1 < words.len() && said_listed(row, tongue_fold(moving_bare_word(words[i + 1]))) {
+            at = i
+            len = 2
+            mins = (n / W_ONE).to_u64()
+            break
+        }
+        if i > 0 && i + 1 == words.len() && ask_all_digits(moving_bare_word(words[i])) {
+            at = i
+            mins = (n / W_ONE).to_u64()
+        }
+    }
+    let kept = words.slice(0, at)
+    if mins > 0 {
+        let small = said_row("routine.for")
+        while kept.len() > 0 && said_listed(small, tongue_fold(kept[kept.len() - 1])) { let _ = kept.pop() ?? "" }
+        for i in at + len..words.len() { kept.push(words[i].clone()) }
+    }
+    let what = std.text.join(kept, " ")
+    while what.ends_with(".") || what.ends_with("!") { what = what[0..what.len() - 1].clone() }
+    RoutineStep { what: ask_capital(what.trim()), mins }
+}
+
+/// The steps of a list: at commas, and the last one at "and". "Wash and dress, breakfast" keeps its first "and".
+fn routine_steps(text: str) -> Vec<RoutineStep> {
+    let parts = [x.trim().clone() for x in text.replace("،", ",").replace(";", ",").replace("؛", ",").split(",") if x.trim() != ""]
+    let ands = said_row("list.and")
+    let out: Vec<RoutineStep> = []
+    for i in 0..parts.len() {
+        let words = parts[i].split(" ")
+        let now: Vec<str> = []
+        let last = i + 1 == parts.len()
+        for x in words {
+            if said_listed(ands, tongue_fold(x)) && (last || now.len() == 0) {
+                if now.len() > 0 { out.push(routine_step(std.text.join(now, " "))) }
+                now = []
+                continue
+            }
+            now.push(x.clone())
+        }
+        if now.len() > 0 { out.push(routine_step(std.text.join(now, " "))) }
+    }
+    let good: Vec<RoutineStep> = []
+    for s in out { if s.what != "" && good.len() < ROUTINE_STEPS { good.push(s.clone()) } }
+    good
+}
+
+/// The steps of a row of words, "Bath:15, A story:10".
+fn routine_ready(text: str) -> Vec<RoutineStep> {
+    let out: Vec<RoutineStep> = []
+    for x in text.split(", ") {
+        let cut = x.find(":") ?? x.len()
+        out.push(RoutineStep { what: x[0..cut].clone(), mins: if cut < x.len() { ask_small_number(x[cut + 1..x.len()]) } else { 0 } })
+    }
+    out
+}
+
+/// The steps as the widget's source writes them.
+fn routine_source(steps: Vec<RoutineStep>) -> str {
+    let out = [ "(what: ${ask_quoted(s.what)}, mins: ${s.mins}, least: false)" for s in steps]
+    "[${std.text.join(out, ", ")}]"
+}
+
+/// The head of a line and the steps after it: "morning routine: water, stretch 5", "a morning routine with water and yoga".
+fn routine_cut(line: str) -> (str, str) {
+    let colon = line.find(": ") ?? line.len()
+    if colon < line.len() { return (line[0..colon].clone(), line[colon + 2..line.len()].clone()) }
+    let words = line.split(" ")
+    let row = said_row("routine.word")
+    let with = said_row("routine.with")
+    let named = false
+    for i in 0..words.len() {
+        let low = tongue_fold(moving_bare_word(words[i]))
+        if said_listed(row, low) { named = true }
+        if named && i + 1 < words.len() && said_listed(with, low) {
+            return (std.text.join(words.slice(0, i), " "), std.text.join(words.slice(i + 1, words.len()), " "))
+        }
+    }
+    (line.clone(), "")
+}
+
+/// Reads a line about a routine. Every word of its head has to be known, so that "share my morning routine with Anna"
+/// or "a routine check at the dentist" stays somebody else's.
+fn routine_wish(line: str) -> RoutineWish {
+    let none = routine_wish_none()
+    let (head, tail) = routine_cut(line)
+    let w = said_heard(head)
+    if w.len() == 0 || w.len() > 12 { return none }
+    let row = said_row("routine.word")
+    let has = false
+    for x in w { if said_listed(row, x) { has = true } }
+    if !has { return none }
+    let told = said_without(w, "routine.did", true)
+    let did = told.len() < w.len()
+    let begun = said_without(told, "routine.begin", true)
+    let begin = begun.len() < told.len()
+    let bare = said_without(begun, "routine.verb", true)
+    let asked = begin || did || bare.len() < begun.len()
+    // The time goes first: "at 7", "um 7 Uhr".
+    let english = cal_english(head)
+    let minute: i64 = -1
+    if ask_read(english) is .Some(t) {
+        let r = t.clone()
+        if r.time_of_day() is .Some(m) { minute = m.to_i64() }
+    }
+    let kind = routine_kind(bare)
+    if minute >= 4 * 60 && minute < 12 * 60 && (kind == "evening" || kind == "bedtime") && !lower(english).contains("am") { minute += 12 * 60 }
+    let small = said_row("small")
+    let day = said_row("routine.day")
+    let link = said_row("routine.for")
+    let at = said_row("routine.at")
+    let left: Vec<str> = []
+    let word_at = bare.len()
+    for i in 0..bare.len() {
+        let x = bare[i].clone()
+        if said_listed(row, x) {
+            // "Morgenroutine" says its kind in the same word.
+            word_at = left.len()
+            continue
+        }
+        if kind != "" && said_listed(said_row("routine.kind.$kind"), x) || said_listed(day, x) || said_listed(small, x) || in_list("a an ein eine einen une un una", x) { continue }
+        if minute >= 0 && (x.byte(0) >= '0' && x.byte(0) <= '9' || in_list("am pm uhr h heures heure", x) || said_listed(at, x) || x == "الساعه") { continue }
+        if said_listed(link, x) && (left.len() == 0 || word_at < bare.len()) { continue }
+        left.push(x)
+    }
+    let steps = routine_steps(tail)
+    if left.len() == 0 { return RoutineWish { ours: true, kind, named: "", begin, did, minute, steps } }
+    // "A reading routine", "a routine for reading". Without a word that asks, the line has to begin like a thing.
+    if kind != "" || left.len() > 3 { return none }
+    if !asked && !in_list("a an my ein eine meine une ma una mi", bare[0]) && !said_listed(row, bare[0]) { return none }
+    let whole = std.text.join(left, " ")
+    RoutineWish { ours: word_at == 0 || word_at == left.len(), kind, named: said_written(head, whole, false), begin, did, minute, steps }
+}
+
+/// "After breakfast I want to walk": what the person does anyway, and what is new. ("", "") for any other line, and for one
+/// that is about a day: "after work I want to go to the dentist tomorrow".
+fn routine_habit(line: str, key: str) -> (str, str) {
+    let w = said_without(said_words(line), "please", false)
+    if w.len() < 4 || w.len() > 24 { return ("", "") }
+    let anchors = said_row("routine.anchor")
+    for f in said_fits(w, key) {
+        if f.len() != 2 { continue }
+        for k in 0..2 {
+            let anchor = std.text.join(said_without(said_words(f[k]), "small", true), " ")
+            if !said_listed(anchors, anchor) && !said_listed(anchors, f[k]) { continue }
+            let what = f[1 - k].clone()
+            for x in cal_english(what).split(" ") { if in_list("today tomorrow tonight monday tuesday wednesday thursday friday saturday sunday", lower(x)) { return ("", "") } }
+            return (said_written(line, f[k], false), said_written(line, what, k == 0))
+        }
+    }
+    ("", "")
+}
+
+/// What a routine is called for the person.
+fn Desk.routine_called(d: Desk, name: str) -> str {
+    let s = w_show(d.thing_kept(name, "name"))
+    if s == "" { d.label("Routine") } else { s }
+}
+
+/// The routine a wish is about, or "". One made in another language is found by its kind.
+fn Desk.routine_for(d: Desk, kind: str, named: str) -> str {
+    let all = d.things_of(ROUTINE_MARK)
+    if kind == "" && named == "" { return d.routine_front() }
+    for name in all {
+        let called = w_show(d.thing_kept(name, "name"))
+        if kind != "" && routine_kind(said_words(called)) == kind { return name.clone() }
+        if named != "" {
+            let words = said_words(called)
+            let same = true
+            for x in said_words(named) { if !words.contains(x) { same = false } }
+            if same { return name.clone() }
+        }
+    }
+    ""
+}
+
+/// The routine in front, else the only one, else "".
+fn Desk.routine_front(d: Desk) -> str {
+    let all = d.things_of(ROUTINE_MARK)
+    let front = d.focus_name()
+    if all.contains(front) { front } else if all.len() == 1 { all[0].clone() } else { "" }
+}
+
+fn Desk.routine_count(d: Desk, name: str) -> u64 { if d.thing_kept(name, "steps") is .List(xs) { xs.len() } else { 0 } }
+
+/// The step it is at, with its minutes.
+fn Desk.routine_now(d: Desk, name: str) -> Line {
+    let mine = d.thing_let(name, "mine")
+    let what = w_show(w_ring_field(mine, "what"))
+    let mins = thing_whole(w_ring_field(mine, "mins"), 0)
+    let told = if mins > 1 { d.word("routine.minutes").replace("{what}", what).replace("{n}", "$mins") } else { what }
+    Line { text: d.word_with("routine.now", "what", told), tone: 0 }
+}
+
+/// How often it was done: a count of what was, over a month, so that a missed day changes little.
+fn Desk.routine_month(d: Desk, name: str) -> str {
+    let n = thing_whole(d.thing_let(name, "month"), 0)
+    d.word(if n == 0 { "routine.count.none" } else { "routine.count" }).replace("{name}", d.routine_called(name)).replace("{n}", "$n")
+}
+
+/// Begins a routine, the short one with `short`. One that was only shown is kept first: whoever begins it wants it.
+fn Desk.routine_start(mut d: Desk, name: str, short: bool) -> bool {
+    if d.routine_count(name) == 0 {
+        if d.draft_name() != name { d.show_on(name) }
+        d.glass.answer = [Line { text: d.word_with("routine.empty", "name", d.routine_called(name)), tone: 0 }]
+        return true
+    }
+    if d.draft_name() == name { d.keep_draft() }
+    if !d.thing_do(name, if short { "easy" } else { "start" }, []) { return false }
+    d.glass.answer = [d.routine_now(name)]
+    true
+}
+
+/// Shows a new routine. `after` is what it hangs on, "" when that isn't known yet.
+fn Desk.routine_make(mut d: Desk, called: str, after: str, minute: i64, steps: Vec<RoutineStep>, say: str, line: str) -> bool {
+    let src = catalogue_source("routine")
+    if called != "" { src = ask_with_value(src, "name", ask_quoted(called)) }
+    if after != "" { src = ask_with_value(src, "after", ask_quoted(after)) }
+    if minute >= 0 { src = ask_with_value(src, "at", "$minute") }
+    if steps.len() > 0 { src = ask_with_value(src, "steps", routine_source(steps)) }
+    let told = if minute >= 0 { "$say ${d.word_with("routine.rings", "time", things_clock(minute))}" } else { say.clone() }
+    d.thing_make(src, told, line)
+}
+
+/// Which routine, when the line didn't say. One is enough to begin with: whoever begins five keeps none.
+fn Desk.routine_ask(mut d: Desk) -> bool {
+    d.glass.answer = [Line { text: d.word("routine.which"), tone: 6 }]
+    let out: Vec<NextUp> = []
+    for kind in ["morning", "evening", "study"] { next_add(mut out, d.word("routine.name.$kind"), d.word("routine.line.$kind")) }
+    d.offer(move out, "")
+    true
+}
+
+fn Desk.routine_wished(mut d: Desk, x: RoutineWish, line: str) -> bool {
+    let name = d.routine_for(x.kind, x.named)
+    if name == "" {
+        // "I did my evening routine" with none here is news, not a wish.
+        if x.did { return false }
+        if x.kind == "" && x.named == "" && x.steps.len() == 0 { return d.routine_ask() }
+        let called = if x.kind != "" { d.word("routine.name.${x.kind}") } else if x.named != "" { d.word_with("routine.called", "which", ask_capital(x.named)) } else { "" }
+        let steps = if x.steps.len() > 0 || x.kind == "" { x.steps.clone() } else { routine_ready(d.word("routine.steps.${x.kind}")) }
+        let key = if steps.len() == 0 { "routine.empty" } else { "routine.made" }
+        return d.routine_make(called, "", x.minute, steps, d.word_with(key, "name", if called == "" { d.label("Routine") } else { called }), line)
+    }
+    if x.steps.len() > 0 {
+        let _ = d.thing_do(name, "clear", [])
+        for s in x.steps { let _ = d.thing_do(name, "put", [.Text(s.what.clone()), .Num(s.mins.to_i64() * W_ONE)]) }
+    }
+    if x.minute >= 0 { let _ = d.thing_do(name, "ring", [.Num(x.minute * W_ONE)]) }
+    if x.begin { return d.routine_start(name, false) }
+    if x.did {
+        if d.draft_name() == name { d.keep_draft() }
+        if !d.thing_do(name, "tick", []) { return false }
+        d.glass.answer = [Line { text: d.word("routine.over"), tone: 0 }, Line { text: d.routine_month(name), tone: 1 }]
+        return true
+    }
+    if d.draft_name() != name { d.show_on(name) }
+    if x.minute >= 0 {
+        d.list_told(d.word_with("routine.rings", "time", things_clock(x.minute)))
+        return true
+    }
+    d.glass.answer = [Line { text: d.routine_month(name), tone: 0 }]
+    true
+}
+
+/// A new habit after something the person does anyway. A second one after the same goes behind the first.
+fn Desk.routine_hang(mut d: Desk, after: str, wish: str, line: str) -> bool {
+    let s = routine_step(wish)
+    if s.what == "" { return false }
+    let say = d.word("routine.made.cue").replace("{after}", after).replace("{what}", s.what)
+    for name in d.things_of(ROUTINE_MARK) {
+        if tongue_fold(w_show(d.thing_kept(name, "after"))) != tongue_fold(after) || d.routine_count(name) >= ROUTINE_STEPS { continue }
+        if !d.thing_do(name, "put", [.Text(s.what.clone()), .Num(s.mins.to_i64() * W_ONE)]) { return false }
+        d.list_told(say)
+        return true
+    }
+    d.routine_make(s.what, after, -1, [s.clone()], say, line)
+}
+
+/// An answer while a routine is going: "done", "skip", "stop". False for any other line, and when none is.
+pub fn Desk.routine_answer(mut d: Desk, line: str) -> bool {
+    if d.dictating() || line.len() > 60 { return false }
+    let w = said_heard(line)
+    let ok = said_is(w, "routine.done")
+    let skip = said_is(w, "routine.skip")
+    let stop = said_is(w, "routine.stop")
+    if !ok && !skip && !stop { return false }
+    let name = ""
+    for n in d.things_of(ROUTINE_MARK) { if d.thing_let(n, "going") is .Bool(true) { if name == "" || n == d.focus_name() { name = n.clone() } } }
+    if name == "" { return false }
+    let did = thing_whole(d.thing_kept(name, "did"), 0) + (if ok { 1 } else { 0 })
+    if stop { let _ = d.thing_do(name, "stop", []) } else { let _ = d.thing_do(name, "next", [.Bool(ok)]) }
+    if d.thing_let(name, "going") is .Bool(true) {
+        d.glass.answer = [d.routine_now(name)]
+        return true
+    }
+    if did == 0 {
+        d.glass.answer = [Line { text: d.word("routine.over.none"), tone: 0 }]
+        return true
+    }
+    let said: Vec<Line> = if stop { [] } else { [Line { text: d.word("routine.over"), tone: 0 }] }
+    said.push(Line { text: d.routine_month(name), tone: 1 })
+    d.glass.answer = move said
+    true
+}
+
+/// Answers a sentence about a routine or a habit. False when it is somebody else's.
+pub fn Desk.routine_hears(mut d: Desk, line: str) -> bool {
+    let w = said_without(said_words(line), "please", false)
+    if w.len() == 0 || w.len() > 60 { return false }
+    if said_is(w, "routine.new") { return d.routine_ask() }
+    let (after, wish) = routine_habit(line, "routine.habit.day")
+    if after != "" { return d.routine_hang(after, wish, line) }
+    let (once, what) = routine_habit(line, "routine.habit")
+    if once != "" {
+        // With its minutes it is a habit. "After work I want to buy milk" is one or an errand: the person says which.
+        if routine_step(what).mins > 0 { return d.routine_hang(once, what, line) }
+        d.glass.answer = [Line { text: d.word("routine.ask.day").replace("{what}", ask_capital(what)).replace("{after}", once), tone: 6 }]
+        d.offer([NextUp { say: d.word("routine.day.button"), line: d.word("routine.day.line").replace("{after}", once).replace("{what}", what), does: .Line }, NextUp { say: d.word("routine.today.button"), line: "a to-do list with $what", does: .Line }], "")
+        return true
+    }
+    let x = routine_wish(line)
+    if x.ours { return d.routine_wished(x, line) }
+    // What follows needs a routine that is there: "I failed" is somebody's whole evening otherwise.
+    let all = d.things_of(ROUTINE_MARK)
+    if all.len() == 0 { return false }
+    let front = d.routine_front()
+    if said_is(w, "routine.how") {
+        d.glass.answer = [Line { text: d.routine_month(name), tone: 0 } for name in all]
+        return true
+    }
+    if said_is(w, "routine.missed") {
+        d.glass.answer = [Line { text: d.word("routine.missed"), tone: 0 }]
+        if front != "" { d.offer_lines([d.word("routine.short.line")]) }
+        return true
+    }
+    if front == "" { return false }
+    if said_is(w, "routine.short") { return d.routine_start(front, true) }
+    if d.focus_name() != front { return false }
+    if said_is(w, "routine.begin") { return d.routine_start(front, false) }
+    for f in said_fits(w, "routine.cue") {
+        let anchor = if f.len() == 1 { std.text.join(said_without(said_words(f[0]), "small", true), " ") } else { "" }
+        if anchor == "" || !said_listed(said_row("routine.anchor"), anchor) { continue }
+        let cue = said_written(line, f[0], true)
+        if !d.thing_do(front, "follow", [.Text(cue.clone())]) { return false }
+        d.list_told(d.word_with("routine.cue.set", "after", cue))
+        return true
+    }
+    false
+}

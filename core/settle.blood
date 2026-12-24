@@ -22,6 +22,8 @@ pub struct Settle {
     typing: str, focus: bool, pick: u64
     /// Requests to have ready, waiting for a moment when nobody is busy.
     due: Vec<str>, key_at: u64
+    /// The answer on the glass: how many lines, the first of them, and since when.
+    stood: (u64, str, u64)
     view: SettleView, at: u64, pressed: bool, advice: Vec<Advice>
     looking: bool, bring: Vec<str>, bringing: bool, haul: Vec<File>, spilt: u64
     shelf: ShelfDesk
@@ -38,7 +40,7 @@ const SETTLE_HAUL_BYTES: u64 = 3_000_000
 pub fn Settle.new() -> Settle {
     Settle {
         moving: Moving.new(), habits: read_habits(""), comfort: read_comfort([]), seen: std.u64.MAX, person: "", device: "", noticed: "", write_at: 0
-        ask: .None, think_at: 0, minute: 0, follow: [], habit: .None, typing: "", focus: false, pick: 0, due: [], key_at: 0
+        ask: .None, think_at: 0, minute: 0, follow: [], habit: .None, typing: "", focus: false, pick: 0, due: [], key_at: 0, stood: (0, "", 0)
         view: .Shelves, at: 0, pressed: false, advice: [], looking: false, bring: [], bringing: false, haul: [], spilt: 0, shelf: ShelfDesk.new()
     }
 }
@@ -206,6 +208,7 @@ fn Desk.settle_think(mut d: Desk) {
         }
     }
     d.settle_due()
+    if d.settle_stood() { return }
     // The first thing a person makes answers the first question. The empty glass with its ideas asked it.
     if s.widgets.len() > 0 && d.settle.moving.picked("first") == "" {
         d.settle.moving.keep("first", "made", larger(moving_now(s), 1), 0)
@@ -233,6 +236,26 @@ fn Desk.settle_think(mut d: Desk) {
         d.awake = larger(d.awake, d.now + 2500)
     }
     d.settle.ask = move next
+    d.settle_read_out()
+}
+
+/// What was answered stands on the glass until something else is said, and Heme's next question and the wishes of the
+/// hour wait for an empty glass. Who made one clock and looked at it would never have been asked anything. That a thing
+/// is kept has been read after ten quiet seconds, and a short answer after a minute; "undo" still works, by its key and
+/// its word. A long answer may be a recipe somebody cooks by, and stays.
+fn Desk.settle_read_out(mut d: Desk) {
+    if d.settle.ask is .None && d.settle.due.len() == 0 { return }
+    let n = d.glass.answer.len()
+    if n != d.settle.stood.0 || n > 0 && d.glass.answer[0].text != d.settle.stood.1 { d.settle.stood = (n, if n > 0 { d.glass.answer[0].text.clone() } else { "" }, d.now) }
+    if n == 0 || n > 3 { return }
+    let said = d.glass.kept_said.clone()
+    let quiet: u64 = if said != "" && d.glass.answer.any({ l => l.text == said }) { 10_000 } else { 60_000 }
+    if d.now < larger(d.settle.key_at, d.settle.stood.2) + quiet { return }
+    if d.glass.line != "" || d.over != .None || d.asks_person() || d.glass.draft is .Some(_) || d.glass.making is .Some(_) { return }
+    d.glass.answer = []
+    d.glass.kept_said = ""
+    d.stale = true
+    d.awake = larger(d.awake, d.now + 2500)
 }
 
 /// Has the requests of the hour ready, but never in front of somebody who is busy. They run like keys
@@ -332,7 +355,7 @@ pub fn Desk.draw_settle_card(mut d: Desk, t: Theme) {
     let .Some(p) = d.settle_plan() else { return }
     let .Some(a) = d.settle.ask else { return }
     if p.line {
-        let hint = d.settle_word(if d.by_finger() { "settle.touch" } else { "settle.tab" })
+        let hint = d.settle_word(if d.answers_by_finger() { "settle.touch" } else { "settle.tab" })
         let title = d.settle_lines(a.title)[0].clone()
         // The question matters more than how to answer it.
         if columns(title) + columns(hint) + 3 > p.r.w {

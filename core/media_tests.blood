@@ -1,0 +1,358 @@
+/// Photos and sound: the ledger holds a line and never the bytes, limits hold, a strange file does nothing,
+/// the sentences are heard in five languages and those of others stay theirs, and what plays is told by the body.
+namespace heme
+
+priv fn media_desk(powers: u32) -> Desk {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "browser")
+    d.powers = powers
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d.settle.moving.eager = false
+    d
+}
+
+priv fn media_say(mut d: Desk, line: str) -> str {
+    d.glass.answer = []
+    d.toast = ""
+    d.submit(line)
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    if d.glass.answer.len() > 0 { d.glass.answer[0].text.clone() } else { d.toast.clone() }
+}
+
+/// A hash as a body would tell it, a different one for each number.
+priv fn media_hash(n: u64) -> str {
+    let out = ""
+    for k in 0u64..32 { out.push(hex([(if k == 0 { n % 256 } else if k == 1 { n / 256 % 256 } else { (n * 37 + k * 11) % 256 }).to_u8()], 1)) }
+    out
+}
+
+/// A preview of two dots by two: red, green, blue, white.
+priv const MEDIA_FOUR: str = "/wAAAP8AAAD/////"
+
+/// Every order that waits for the body, as text.
+priv fn Desk.media_orders(mut d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    while d.media_wants() != 0 { out.push(std.text.from_utf8_lossy(d.media_order())) }
+    out
+}
+
+/// The person chooses a photo and the body tells it. Answers its id.
+priv fn Desk.media_photo_in(mut d: Desk, n: u64) -> str {
+    d.submit("add a picture")
+    let _ = d.media_orders()
+    let h = media_hash(n)
+    d.media_told(std.bytes.of_str("photo $h 123456 image/jpeg 640 480 2 2 $MEDIA_FOUR\n"))
+    let _ = d.tick(d.now + 10)
+    media_id(h)
+}
+
+priv fn Desk.media_song_in(mut d: Desk, n: u64, title: str, artist: str) -> str {
+    d.submit("add music")
+    let _ = d.media_orders()
+    let h = media_hash(n)
+    d.media_told(std.bytes.of_str("sound $h 4000000 audio/mpeg 180000\t$title\t$artist\tAlbum\n"))
+    let _ = d.tick(d.now + 10)
+    media_id(h)
+}
+
+test "media: a photo is a line in the ledger, with a name, a hash, a size and a small picture" {
+    let d = media_desk(2 | MEDIA_POWER)
+    d.submit("add a picture")
+    assert d.media_orders() == ["choose photo"]
+    let id = d.media_photo_in(1)
+    let .Some(f) = file_at(d.store.files, "media/p-$id") else { assert false; return }
+    assert f.text.len() < 400 && f.text.contains("hash ${media_hash(1)}") && f.text.contains("size 123456") && f.text.contains("small 2 2 ")
+    let .Some(p) = media_photo_at(d.store.files, id) else { assert false; return }
+    assert p.wide == 640 && p.high == 480 && p.name == "" && media_dots(p) == [0xff0000, 0x00ff00, 0x0000ff, 0xffffff]
+    assert d.media_here(id) && d.over == .Media
+    // The same again changes nothing.
+    let n = d.store.count()
+    let _ = d.media_photo_in(1)
+    assert d.store.count() == n
+}
+
+test "media: a body that was not asked adds nothing, and what doesn't hold together is not kept" {
+    let d = media_desk(2 | MEDIA_POWER)
+    d.media_told(std.bytes.of_str("photo ${media_hash(1)} 123456 image/jpeg 640 480 2 2 $MEDIA_FOUR\n"))
+    assert media_photos(d.store.files).len() == 0
+    for bad in ["photo ${media_hash(2)} 123456 image/jpeg 640 480 2 2 AAAA", "photo ${media_hash(2)} 123456 image/jpeg 640 480 40 40 $MEDIA_FOUR", "photo ${media_hash(2)} 99999999999 image/jpeg 640 480 2 2 $MEDIA_FOUR",
+        "photo zz 123456 image/jpeg 640 480 2 2 $MEDIA_FOUR", "photo ${media_hash(2)} 123456 text/html 640 480 2 2 $MEDIA_FOUR", "photo ${media_hash(2)} 123456 image/jpeg 0 480 2 2 $MEDIA_FOUR", "photo ${media_hash(2)} 0 image/jpeg 640 480 2 2 $MEDIA_FOUR"] {
+        d.submit("add a picture")
+        let _ = d.media_orders()
+        d.media_told(std.bytes.of_str(bad))
+        assert media_photos(d.store.files).len() == 0
+    }
+    // Without the power the border is shut.
+    let e = media_desk(2)
+    e.media.asked = "photo"
+    e.media_told(std.bytes.of_str("photo ${media_hash(1)} 123456 image/jpeg 640 480 2 2 $MEDIA_FOUR\n"))
+    assert media_photos(e.store.files).len() == 0 && e.media_wants() == 0
+}
+
+test "media: what a file says about itself is shown as plain letters" {
+    let d = media_desk(2 | MEDIA_POWER)
+    let id = d.media_song_in(3, "<b>Zahrat\u{202E} al Mada'en</b>\u{7}", "Fai\nruz")
+    let all = media_songs(d.store.files, d.media_me())
+    assert all.len() == 1 && all[0].id == id && all[0].long == 180000
+    assert !all[0].title.contains("\u{202E}") && !all[0].title.contains("\u{7}") && all[0].title.contains("Zahrat")
+    assert media_clean("a|b\tc\u{202E}d", 50) == "abcd" && media_clean("abcdef", 3) == "abc"
+    // A list another device wrote is read as strictly.
+    let f = File { path: "media/sounds.other", text: "nonsense\n$id\tzz\t1\taudio/mpeg\t1\tT\tA\tB\n${media_id(media_hash(4))}\t${media_hash(4)}\t999999999999\taudio/mpeg\t1\tT\tA\tB\n", foreign: true }
+    assert media_songs_of(f).len() == 0
+}
+
+test "media: no more photos than the limit, and the one too many is given back" {
+    let d = media_desk(2 | MEDIA_POWER)
+    for n in 0..MEDIA_PHOTOS {
+        let h = media_hash(n + 1)
+        d.store.write(d.time(), "you", "media/p-${media_id(h)}", "photo\nhash $h\nsize 10\nkind image/jpeg\nwide 4\nhigh 4\nname \nat ${n + 1}\nby here\nsmall 2 2 $MEDIA_FOUR\n")
+    }
+    assert media_photos(d.store.files).len() == MEDIA_PHOTOS
+    d.submit("add a picture")
+    let _ = d.media_orders()
+    let h = media_hash(5000)
+    d.media_told(std.bytes.of_str("photo $h 123456 image/jpeg 640 480 2 2 $MEDIA_FOUR\n"))
+    assert media_photos(d.store.files).len() == MEDIA_PHOTOS && d.media_orders().contains("drop ${media_id(h)}")
+}
+
+test "media: a photo is named in words, found by its name, and a screen reader hears it" {
+    let d = media_desk(2 | MEDIA_POWER)
+    let id = d.media_photo_in(1)
+    let _ = media_say(mut d, "this is Lina at the lake")
+    assert (media_photo_at(d.store.files, id) ?? Photo { id: "", hash: "", size: 0, kind: "", wide: 0, high: 0, name: "", at: 0, by: "", pw: 0, ph: 0, dots: "" }).name == "Lina at the lake"
+    d.draw()
+    assert d.parts_text().contains("Lina at the lake")
+    d.key(ESC, 0)
+    let _ = d.media_photo_in(2)
+    d.key(ESC, 0)
+    d.media.last = ""
+    assert d.over == .None
+    let _ = media_say(mut d, "show me the photo of lina")
+    assert d.over == .Media && d.media.view == id
+    d.key(ESC, 0)
+    // The picture is in the cells too, for a terminal, and as art for a screen with dots.
+    let _ = media_say(mut d, "a picture frame")
+    let _ = media_say(mut d, "keep")
+    d.draw()
+    assert d.grid.art.any({ a => a.kind == .Photo && a.nums.len() == 9 })
+    assert media_pictures(d.grid).contains(" 640 480 ")
+    assert d.parts_text().contains("Lina at the lake") || d.parts_text().contains("A photo")
+}
+
+test "media: delete can be undone, and after seven days the bytes go" {
+    let d = media_desk(2 | MEDIA_POWER)
+    let id = d.media_photo_in(1)
+    let said = media_say(mut d, "delete this photo")
+    assert said == d.word("media.photo.deleted") && media_photos(d.store.files).len() == 0 && d.over == .None
+    // The bytes stay, and nothing told the body to drop them.
+    assert d.media_here(id) && !d.media_orders().any({ o => o.starts_with("drop") })
+    let _ = media_say(mut d, "undo")
+    assert media_photos(d.store.files).len() == 1
+    let _ = d.tick(d.now + 3_700_000)
+    assert !d.media_orders().any({ o => o.starts_with("drop") })
+    // Written under the photo with the keys, the same sentence is no name for it.
+    let _ = media_say(mut d, "show my photos")
+    typed(mut d, "delete this photo")
+    d.key(ENTER, 0)
+    assert media_photos(d.store.files).len() == 0 && d.over == .None
+    // And so it is after the name that stands there already.
+    let _ = media_say(mut d, "undo")
+    let _ = media_say(mut d, "show my photos")
+    let _ = media_say(mut d, "this is Lina")
+    typed(mut d, "delete this photo")
+    d.key(ENTER, 0)
+    assert media_photos(d.store.files).len() == 0 && d.over == .None
+    let _ = d.tick(d.now + 6 * 86_400_000)
+    assert !d.media_orders().any({ o => o.starts_with("drop") }) && d.media_here(id)
+    let _ = d.tick(d.now + 86_400_000 + 3_700_000)
+    assert d.media_orders().contains("drop $id") && !d.media_here(id)
+}
+
+test "media: play, pause, next, louder and a time to stop, told to the body and by it" {
+    let d = media_desk(2 | MEDIA_POWER)
+    let a = d.media_song_in(1, "Nassam Alayna El Hawa", "Fairuz")
+    let b = d.media_song_in(2, "Blue in Green", "Miles Davis")
+    let said = media_say(mut d, "play my music")
+    assert said.contains("Nassam")
+    let o = d.media_orders()
+    assert o.len() == 3 && o[0].starts_with("list\n$a\tNassam Alayna El Hawa\tFairuz\n$b\t") && o[1] == "loud 70" && o[2] == "play 0 0"
+    assert d.media_env().contains("\tplaying\tNassam Alayna El Hawa\tFairuz\t0\t180\t70\t1\t2\t")
+    // The place moves with the ticks, without a clock of the kernel's own.
+    let _ = d.tick(d.now + 5000)
+    assert d.media_pos() >= 5000 && d.media_pos() < 5100
+    let _ = media_say(mut d, "pause")
+    assert d.media_orders() == ["pause"] && d.media.state == 2
+    let at = d.media_pos()
+    let _ = d.tick(d.now + 5000)
+    assert d.media_pos() == at
+    let _ = media_say(mut d, "continue")
+    assert d.media_orders() == ["play 0 $at"]
+    let _ = media_say(mut d, "next")
+    assert d.media_orders() == ["play 1 0"] && d.media_env().contains("Blue in Green")
+    let _ = media_say(mut d, "louder")
+    assert d.media_orders() == ["loud 85"]
+    let _ = media_say(mut d, "stop in 20 minutes")
+    assert d.media_orders() == ["sleep 1200000"] && d.media_env().contains("\t20\t")
+    // The body's player goes on by itself and says where it is.
+    d.media_told(std.bytes.of_str("at 0 42000 playing\n"))
+    assert d.media.at == 0 && d.media_pos() == 42000
+    d.media_told(std.bytes.of_str("key pause\n"))
+    assert d.media.state == 2 && d.media_orders() == ["pause"]
+    d.media_told(std.bytes.of_str("at 1 0 ended\n"))
+    assert d.media.state == 0 && d.media_env().contains("\t\t\t\t0\t0\t85\t")
+    // "Play Fairuz" is the songs of that name.
+    let _ = media_say(mut d, "play fairuz")
+    let p = d.media_orders()
+    assert p.len() == 3 && p[0] == "list\n$a\tNassam Alayna El Hawa\tFairuz"
+}
+
+test "media: it is quiet while Heme rings, and nothing waits for the body while nothing plays" {
+    let d = media_desk(2 | MEDIA_POWER)
+    let _ = d.media_song_in(1, "One", "A")
+    let _ = d.tick(d.now + 100_000)
+    assert d.media_wants() == 0 && d.media_env().split("\t")[1] == ""
+    let _ = media_say(mut d, "play my music")
+    let _ = d.media_orders()
+    assert d.media_hush() == 0
+    d.far.call.on = true
+    assert d.media_hush() == 2
+    d.media_tick()
+    assert d.media_orders() == ["hush 2"]
+    d.far.call.on = false
+    d.media_tick()
+    assert d.media_orders() == ["hush 0"]
+}
+
+test "media: the sentences are heard in five languages" {
+    for (tongue, add, play, pause, next, louder, stop, frame) in [("en", "add a photo", "play my music", "pause the music", "next song", "turn it up", "stop in 20 minutes", "a picture frame"),
+        ("ar", "أضف صورة", "شغّل موسيقاي", "أوقف الموسيقى", "الأغنية التالية", "ارفع الصوت", "توقف بعد ٢٠ دقيقة", "إطار صور"),
+        ("de", "Füge ein Foto hinzu", "Spiel meine Musik", "Musik pausieren", "Nächstes Lied", "Mach lauter", "Stopp in 20 Minuten", "ein Bilderrahmen"),
+        ("fr", "Ajoute une photo", "Joue ma musique", "Mets en pause", "Chanson suivante", "Monte le son", "Arrête dans 20 minutes", "un cadre photo"),
+        ("es", "Añade una foto", "Pon mi música", "Para la música", "Siguiente canción", "Sube el volumen", "Para en 20 minutos", "un marco de fotos")] {
+        let d = media_desk(2 | MEDIA_POWER)
+        d.settle_put("system/language", tongue)
+        let _ = d.media_song_in(1, "One", "A")
+        let _ = d.media_song_in(2, "Two", "B")
+        let _ = media_say(mut d, add)
+        assert d.media_orders() == ["choose photo"]
+        let _ = media_say(mut d, play)
+        assert d.media_orders().contains("play 0 0")
+        let _ = media_say(mut d, louder)
+        assert d.media_orders() == ["loud 85"]
+        let _ = media_say(mut d, next)
+        assert d.media_orders() == ["play 1 0"]
+        let _ = media_say(mut d, stop)
+        assert d.media_orders() == ["sleep 1200000"]
+        let _ = media_say(mut d, pause)
+        assert d.media_orders() == ["pause"]
+        let _ = media_say(mut d, frame)
+        assert d.glass.draft is .Some(_)
+        // Every word Heme says about them is there in this language.
+        assert d.settle_tongue() == tongue
+        if tongue != "en" { for key in ["media.none", "media.photo.added", "media.photo.deleted", "media.plays", "media.room", "media.station.say"] { assert d.word(key) != moving_say("en", key) } }
+    }
+}
+
+test "media: sentences that are somebody else's stay theirs" {
+    let d = media_desk(2 | MEDIA_POWER)
+    let _ = d.media_photo_in(1)
+    d.key(ESC, 0)
+    d.media.last = ""
+    let _ = d.media_song_in(1, "One", "A")
+    for line in ["play chess", "play snake", "a picture of a cat", "next", "pause", "louder", "continue", "this is great", "a clock", "delete my shopping list", "show my shopping list", "stop", "a timer for 20 minutes", "photo paper", "play"] {
+        assert !d.media_hears(line)
+    }
+    assert d.media_orders().len() == 0 && d.media.state == 0
+    // A device that can't says so, and keeps what its own app does.
+    let e = media_desk(2)
+    assert media_say(mut e, "add a picture") == e.word("media.none")
+    assert !e.media_hears("take a photo") && !e.media_hears("my photos")
+    assert media_say(mut e, "play my music") == e.word("media.none") && media_say(mut e, "play some music") == e.word("media.none")
+    // One that keeps photos but has no camera says that, and offers what it can.
+    let f = media_desk(2 | MEDIA_POWER)
+    assert media_say(mut f, "take a photo") == f.word("media.camera.none")
+}
+
+test "media: a station is a plugin kept by hand that names its host" {
+    let d = media_desk(2 | MEDIA_POWER)
+    let said = media_say(mut d, "add the station Night Radio https://radio.example.org/live.mp3")
+    assert said.contains("radio.example.org")
+    let .Some(dr) = d.glass.draft else { assert false; return }
+    assert dr.live.w.plugin && dr.live.w.needs.any({ n => n.power == "net" && n.target == "radio.example.org" })
+    // Before it is kept nothing plays from there.
+    assert d.media_stations().len() == 0 && !d.media_hears("play night radio")
+    let _ = media_say(mut d, "keep")
+    let st = d.media_stations()
+    assert st.len() == 1 && st[0].title == "Night Radio" && st[0].id == "https://radio.example.org/live.mp3"
+    let _ = media_say(mut d, "play night radio")
+    assert d.media_orders()[0] == "list\nhttps://radio.example.org/live.mp3\tNight Radio\t"
+    // An address that isn't https, or that would write more than itself into a source, is none.
+    for bad in ["add the station X http://radio.example.org/a", "add the station X https://radio.example.org/a\"b", "add the station X https://radio.example.org/{now}"] {
+        d.glass.draft = .None
+        let _ = media_say(mut d, bad)
+        assert d.glass.draft is .None
+    }
+}
+
+test "media: a widget needs the right to see them, and only a press of the person plays" {
+    let no = try { let _ = parse_widget("widget t\nshow\n  text len(photos)\n")?; "" } catch { Mistake { why, .. } => why.clone() }
+    assert no.contains("needs read media/")
+    let d = media_desk(2 | MEDIA_POWER)
+    let _ = d.media_song_in(1, "One", "A")
+    let _ = media_say(mut d, "a music player")
+    // A draft shows the songs and plays nothing.
+    assert d.glass.draft is .Some(_) && d.media_orders().len() == 0
+    let _ = media_say(mut d, "keep")
+    d.draw()
+    assert d.parts_text().contains("One · A")
+    assert d.media.state == 0 && d.media_orders().len() == 0
+}
+
+test "media: a song plays on the device that holds it, and its bytes come only when asked" {
+    let d = media_desk(2 | MEDIA_POWER)
+    let h = media_hash(7)
+    let id = media_id(h)
+    d.store.write(d.time(), "you", "media/sounds.aaaa", "$id\t$h\t200000\taudio/mpeg\t60000\tFar Song\tSomeone\t\n")
+    let _ = d.tick(d.now + 10)
+    // Its line is here, its bytes are not, and nothing was fetched.
+    assert media_songs(d.store.files, d.media_me()).len() == 1 && !d.media_here(id) && d.media_orders().len() == 0
+    let said = media_say(mut d, "play far song")
+    assert said == d.word_with("media.away", "name", "Far Song") && d.media.state == 0
+    // A device that holds it is asked for a piece only of what the ledger names.
+    let e = media_desk(2 | MEDIA_POWER)
+    e.media_asked("peer", 5, "get $h 0")
+    assert e.media_orders().len() == 0
+    e.media_asked("peer", 6, "do nonsense")
+    e.media_asked("peer", 7, "rm -rf")
+    assert e.media.state == 0 && e.media_orders().len() == 0
+}
+
+test "media: how much room, and what the card's copy holds, is said" {
+    let d = media_desk(2 | MEDIA_POWER)
+    let _ = d.media_photo_in(1)
+    d.key(ESC, 0)
+    let _ = d.media_song_in(2, "One", "A")
+    let said = media_say(mut d, "how much room do my photos take")
+    assert said.contains("1 ") && said.contains("4 MB")
+    assert d.glass.answer.len() == 2 && d.glass.answer[1].text == d.word("media.room.card")
+}
+
+test "media: a photo stands on a page and is printed with it, and its name stays words" {
+    let d = media_desk(2 | MEDIA_POWER | PRINT_POWER)
+    let id = d.media_photo_in(1)
+    let _ = media_say(mut d, "this is <b>Lina</b> at the lake")
+    d.media_run("page")
+    assert d.over == .Paper && d.paper.lines.any({ l => l == "[photo $id]" })
+    d.draw()
+    assert d.grid.art.any({ a => a.kind == .Photo && a.h > 3 }) && d.parts_text().contains("Lina")
+    let html = d.print_sheet(.Text { path: d.paper.path.clone() }).html()
+    assert html.contains("<figure><img data-photo=\"$id\" src=\"data:image/bmp;base64,Qk") && html.contains("&lt;b&gt;Lina&lt;/b&gt; at the lake") && !html.contains("<b>")
+    // Only a whole line that names a photo is one, and one that was deleted leaves no hole in the sheet.
+    assert paper_photo("[photo $id]") == id && paper_photo("see [photo $id]") == "" && paper_photo("[photo zzzzzzzzzzzz]") == "" && paper_photo_rows("[photo $id]", 40) == 10
+    let _ = d.media_delete_photo(id)
+    assert !d.print_sheet(.Text { path: d.paper.path.clone() }).html().contains("<figure")
+    d.draw()
+    assert d.parts_text().contains(d.word("media.photo.gone"))
+}

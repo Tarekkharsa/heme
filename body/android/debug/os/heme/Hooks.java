@@ -33,12 +33,35 @@ final class Hooks {
         if (i.hasExtra("words")) watch(core, new File(screen.getContext().getFilesDir(), "screen.txt"));
         if (i.getBooleanExtra("opened", false)) opened(screen.getContext().getFilesDir());
         if (i.getBooleanExtra("forget", false)) forget();
+        if (core.media != null) media(i, core.media, screen.getContext().getFilesDir());
+    }
+
+    /** Photos and sound without Android's chooser: "choose" names files beside the ledger that the person chooses the next
+     *  times Heme asks ("" is Android's own chooser again), "show" writes what is kept under an id beside the ledger as
+     *  media.opened, "tunekey" is a button of the lock screen, and "tune" says what plays. */
+    private static void media(Intent i, Media m, File dir) {
+        String names = i.getStringExtra("choose");
+        if (names != null) {
+            java.util.ArrayList<android.net.Uri> all = new java.util.ArrayList<>();
+            for (String n : names.split(",")) if (!n.isEmpty()) all.add(android.net.Uri.fromFile(new File(dir, n)));
+            m.instead = names.isEmpty() ? null : what -> all;
+            Log.i(Core.TAG, "HEME chooses " + all.size());
+        }
+        String id = i.getStringExtra("show"), key = i.getStringExtra("tunekey");
+        if (id != null) {
+            byte[] b = m.opened(id);
+            try (FileOutputStream out = new FileOutputStream(new File(dir, "media.opened"))) { out.write(b == null ? new byte[0] : b); } catch (IOException e) { Log.i(Core.TAG, "HEME media: " + e); }
+            File kept = new File(new File(dir, "media"), id);
+            Log.i(Core.TAG, "HEME media " + (b == null ? -1 : b.length) + " sealed=" + kept.length());
+        }
+        if (key != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> m.tune.key(key));
+        if (i.getBooleanExtra("tune", false)) new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> Log.i(Core.TAG, "HEME tune " + m.tune.describe()));
     }
 
     /** What the sealed ledger holds, beside it as ledger.opened, or "locked" when it can't be opened. */
     private static void opened(File dir) {
         try (FileInputStream in = new FileInputStream(new File(dir, "ledger")); FileOutputStream out = new FileOutputStream(new File(dir, "ledger.opened"))) {
-            byte[] b = new byte[in.available() + 1 << 16]; int n = 0;
+            byte[] b = new byte[in.available() + (1 << 16)]; int n = 0;
             for (int r; (r = in.read(b, n, b.length - n)) > 0; ) { n += r; if (n == b.length) b = java.util.Arrays.copyOf(b, b.length * 2); }
             byte[] plain = Seal.open(java.util.Arrays.copyOf(b, n));
             out.write(plain == null ? "locked".getBytes(StandardCharsets.US_ASCII) : plain);

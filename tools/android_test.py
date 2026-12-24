@@ -13,7 +13,7 @@ from term import Term
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Android/Sdk")
 ap = argparse.ArgumentParser(); ap.add_argument("--keep", action="store_true", help="leave the emulator running"); ap.add_argument("--serial", help="use this running emulator, started by --keep"); ap.add_argument("--shots", default=f"{ROOT}/out/android/shots")
-ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "speech", "plain", "letters")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
+ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "speech", "media", "plain", "letters")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
 opt = ap.parse_args()
 APP, MAIN = "os.heme", "os.heme/.Heme"
 os.makedirs(opt.shots, exist_ok=True)
@@ -73,7 +73,7 @@ def q(s): return "'" + s.replace("'", "'\\''") + "'"
 def start(extra="", action=""): return sh(f"am start -W -n {MAIN} {action} {extra}")
 def logged(rx, ask, t=20):
     """Asks through a debug hook, and waits for the line that answers."""
-    adb("logcat", "-c"); ask()
+    adb("logcat", "-b", "main", "-c"); ask()
     m = until(lambda: re.search(rx, adb("logcat", "-d", "-v", "raw", "-s", "Heme")), t)
     return m
 def state(): return dict(re.findall(r"(\w+)=(\S+)", logged(r"HEME state (.*)", lambda: start("--ez state true")).group(1)))
@@ -82,6 +82,10 @@ def ledger():
     """What the ledger holds. It is sealed with a key in the Keystore, so the app opens it for the test."""
     if not logged(r"HEME opened (-?\d+)", lambda: start("--ez opened true"), 5): return b""
     return adb("exec-out", f"run-as {APP} cat files/ledger.opened", check=False, raw=True)
+def crashes():
+    """How Heme stopped, if it did. Other apps of the emulator crash too, such as its home screen, and that says nothing about Heme."""
+    all_ = re.split(r"(?=^.*FATAL EXCEPTION)", adb("logcat", "-d", "-b", "crash"), flags=re.M)
+    return "".join(c for c in all_ if re.search(rf"Process: {re.escape(APP)}\b|>>> {re.escape(APP)} <<<", c))
 def holds(s, t=6): return bool(until(lambda: s.encode() in ledger(), t))
 def key(*k): sh("input keyevent " + " ".join(k))
 def text(s): sh("input text " + q(s.replace(" ", "%s")))
@@ -230,6 +234,9 @@ def alone():
     sh(f"am start -W -a android.intent.action.VIEW -d {q(link)}"); time.sleep(1); shot("phone-invitation")
     check("an invitation asks first", tap_text("not now")); time.sleep(1); b = shot(); check("and no means no", differ(a, b) < 0.02, differ(a, b))
     sh(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {q('Come in: http://10.0.2.2:%d/#%s :)' % (hub.port, code))} -n {MAIN}"); check("shared text can hold one too", tap_text("join")); time.sleep(0.5)
+    # This phone holds notes, so Heme asks once more before they are shared.
+    start("--ez words true"); screen = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
+    check("and Heme asks before the notes here are shared", until(lambda: "join this circle?" in screen(), 8), screen()[:600]); time.sleep(1); key("KEYCODE_Y")
     check("and the kernel dials that hub and greets the room", until(lambda: hub.met > met and hub.frames, 15) and hub.frames[0][:5] == b"HEME1" and len(hub.frames[0]) == 37, hub.frames[:1])
     n = hub.met; key("KEYCODE_HOME"); f = hub.frames; until(lambda: f and f[-1] is None, 8); start(); check("after hiding, it links again", until(lambda: hub.met > n and hub.frames, 15))
     n = hub.met; run("crash"); check("after a crash too", until(lambda: hub.met > n and hub.frames, 15) and state()["running"] == "true")
@@ -278,8 +285,8 @@ def leaves():
     """Calls, messages, pages, maps and the camera, in the apps that are there already."""
     words = lambda: " ".join(adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False).split())
     sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); adb("install", "-g", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
-    sh("uiautomator dump /sdcard/w.xml", check=False); tree = sh("cat /sdcard/w.xml", check=False); check("a screen reader finds the ideas as buttons", re.search(r'text="a timer for 10 minutes"[^>]*class="android.widget.Button"', tree), tree[-1500:])
-    m = logged(r"HEME pressed (.*)", lambda: start("--es press " + q("a timer for 10 minutes"))); check("and can go to one and press it", m and m.group(1) == "android.widget.Button true true" and until(lambda: "not kept yet" in words()), (m and m.group(1), words())); sh("uiautomator dump /sdcard/w.xml", check=False); logged(r"HEME pressed", lambda: start("--es press drop")); check("and drop it again", until(lambda: "not kept yet" not in words()), words()); time.sleep(1)
+    sh("uiautomator dump /sdcard/w.xml", check=False); tree = sh("cat /sdcard/w.xml", check=False); check("a screen reader finds the ideas as buttons", re.search(r'text="a clock"[^>]*class="android.widget.Button"', tree), tree[-1500:])
+    m = logged(r"HEME pressed (.*)", lambda: start("--es press " + q("a clock"))); check("and can go to one and press it", m and m.group(1) == "android.widget.Button true true" and until(lambda: "It is kept" in words()), (m and m.group(1), words())); sh("uiautomator dump /sdcard/w.xml", check=False); logged(r"HEME pressed", lambda: start("--es press undo")); check("and take it back again", until(lambda: "It is kept" not in words()), words()); time.sleep(1)
     powers = int(state()["powers"]); print("     telephone", bool(powers & 16384), "browser", bool(powers & 8192), "camera", bool(powers & 32768))
     def goes(line, name, bit, held=None):
         if not powers & bit: return
@@ -295,7 +302,7 @@ def leaves():
     start("--es out " + q("share:Open%20this%3A%20https%3A%2F%2Fa.example%2F%23b")); time.sleep(1)
     def sheet(): sh("uiautomator dump /sdcard/w.xml", check=False); return sh("cat /sdcard/w.xml", check=False)
     check("a link goes to the phone's own list of apps, as it was meant", powers & 65536 and until(lambda: "https://a.example/#b" in sheet(), 15), (powers, sheet()[-1500:])); shot("leaves-share"); key("KEYCODE_BACK")
-    time.sleep(1); start("--ez words true"); time.sleep(1); text("make a shopping list with milk and bread"); key("KEYCODE_ENTER"); time.sleep(1); text("y"); time.sleep(1); text("print my shopping list"); key("KEYCODE_ENTER")
+    time.sleep(1); start("--ez words true"); time.sleep(1); text("make a shopping list with milk and bread"); key("KEYCODE_ENTER"); time.sleep(2); text("print my shopping list"); key("KEYCODE_ENTER")
     check("a list goes to Android's own print window", powers & 8388608 and until(lambda: "printspooler" in focus(), 20), (powers, focus(), words())); time.sleep(6); shot("leaves-print"); key("KEYCODE_BACK"); time.sleep(1)
     adb("uninstall", APP)
 
@@ -315,7 +322,7 @@ def rings():
     alarm = lambda: [int(v) // 1000 for v in re.findall(r"tag=\*walarm\*:os\.heme\.RING\n(?:.*\n){1,4}?.*?triggerTime=(\d+)", sh("dumpsys alarm"))]
     def remind(what):
         # Just installed, Heme is some seconds behind the typing: wait for the whole sentence to come back.
-        text(f"remind me to {what}"); key("KEYCODE_ENTER"); until(lambda: "Reminds you " + what[what.index("in "):] in flat() and "remind me to" not in flat()); time.sleep(0.8); seen = flat(); text("y"); time.sleep(0.8); return seen
+        text(f"remind me to {what}"); key("KEYCODE_ENTER"); until(lambda: "Reminds you " + what[what.index("in "):] in flat() and "remind me to" not in flat()); time.sleep(0.8); seen = flat(); time.sleep(0.8); return seen
     def fresh():
         sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); adb("install", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
     asleep = lambda: "mWakefulness=Awake" not in sh("dumpsys power")
@@ -413,30 +420,30 @@ esac
         if keyboard(): key("KEYCODE_BACK"); time.sleep(1)
         s = state(); time.sleep(0.6)
 
-        adb("logcat", "-c"); say("[BLANK_AUDIO]"); check("first Heme says why, then Android asks", shows("keeps no recording", 4) and waits(lambda: "ermission" in focus()), focus()); shot("circle-asks"); time.sleep(24); check("a late no is explained", tap_text("don.t allow") and shows("microphone"), words()); shot("circle-refused"); check("and nothing was recorded", "mic open" not in log() and state()["heard"] == "0")
+        adb("logcat", "-b", "main", "-c"); say("[BLANK_AUDIO]"); check("first Heme says why, then Android asks", shows("keeps no recording", 4) and waits(lambda: "ermission" in focus()), focus()); shot("circle-asks"); time.sleep(24); check("a late no is explained", tap_text("don.t allow") and shows("microphone"), words()); shot("circle-refused"); check("and nothing was recorded", "mic open" not in log() and state()["heard"] == "0")
         ready(); say("[BLANK_AUDIO]"); check("a yes the next time", tap_text("while using the app") and waits(granted)); check("and it listens at once", waits(lambda: "mic open" in log()), log()); time.sleep(1); tap("tap when done"); check("until a tap says it is done", waits(lambda: "mic closed" in log(), 2), log()); check("noise is not a wish", shows("heard nothing"), words())
-        ready(); adb("logcat", "-c")
+        ready(); adb("logcat", "-b", "main", "-c")
 
         at = spot(TALK); put("words", "Open Firefox on my computer."); finger("DOWN", at); check("a held finger opens the microphone", waits(lambda: "mic open" in log()), log()); pc.pump(2); shot("circle-listening")
         check("and it stays open", "mic closed" not in log()); finger("UP", at); check("letting go closes it", waits(lambda: "mic closed" in log(), 2), log()); check("no keyboard for that", not keyboard())
         check("a sentence said to the phone opens a program on the computer", waits(lambda: '"open_app"' in read("done"), 15), words() + pc.text()); check("the computer got the sound", os.path.exists(f"{work}/sound.wav") and os.path.getsize(f"{work}/sound.wav") > 30000)
         check("the answer is on the phone", shows("It is open"), words()); shot("circle-answer"); check("and is spoken", waits(lambda: int(state()["played"]) >= 90000, 6), state())
 
-        time.sleep(2.5); ready(); adb("logcat", "-c"); tap(TALK); check("a tap listens without a finger", waits(lambda: "mic open" in log())); key("KEYCODE_HOME")
-        check("leaving Heme closes the microphone", waits(lambda: "mic closed" in log(), 3), log()); adb("logcat", "-c"); start(); time.sleep(2); check("and coming back doesn't open it", "mic open" not in log(), log())
-        at = ready(); adb("logcat", "-c"); finger("DOWN", at); waits(lambda: "mic open" in log()); time.sleep(0.5); finger("CANCEL", at); check("a cancelled touch lets go", waits(lambda: "mic closed" in log(), 2), log())
+        time.sleep(2.5); ready(); adb("logcat", "-b", "main", "-c"); tap(TALK); check("a tap listens without a finger", waits(lambda: "mic open" in log())); key("KEYCODE_HOME")
+        check("leaving Heme closes the microphone", waits(lambda: "mic closed" in log(), 3), log()); adb("logcat", "-b", "main", "-c"); start(); time.sleep(2); check("and coming back doesn't open it", "mic open" not in log(), log())
+        at = ready(); adb("logcat", "-b", "main", "-c"); finger("DOWN", at); waits(lambda: "mic open" in log()); time.sleep(0.5); finger("CANCEL", at); check("a cancelled touch lets go", waits(lambda: "mic closed" in log(), 2), log())
         ready()
 
-        adb("logcat", "-c"); start("--es edit " + q("t\U00010029")); pc.pump(1.5); check("a pasted character with the number of F9 is only a letter", "mic open" not in log() and re.search("\U00010029|10029", words()), log() + words()); start("--es edit d1"); ready()
+        adb("logcat", "-b", "main", "-c"); start("--es edit " + q("t\U00010029")); pc.pump(1.5); check("a pasted character with the number of F9 is only a letter", "mic open" not in log() and re.search("\U00010029|10029", words()), log() + words()); start("--es edit d1"); ready()
         key("KEYCODE_F9"); check("the key F9 listens", waits(lambda: "mic open" in log()), log()); time.sleep(1); key("KEYCODE_F9"); check("and F9 again ends it", waits(lambda: "mic closed" in log(), 3), log()); ready()
 
         # A call: it records and speaks at the same time. One sentence, then a quiet room.
         voice = lambda i: int(9000 * ((0.6 if i * 380 // 16000 % 2 else -0.6) + (0.4 if i * 1900 // 16000 % 2 else -0.4)) * min(1, (i % 3200) / 400, max(0, 2600 - i % 3200) / 400)) if 24000 <= i < 56000 else i * 7919 % 41 - 20
         open(f"{work}/call.pcm", "wb").write(b"".join(struct.pack("<h", voice(i)) for i in range(16000 * 60))); adb("push", f"{work}/call.pcm", "/data/local/tmp/call.pcm"); sh(f"run-as {APP} cp /data/local/tmp/call.pcm files/call.pcm")
-        put("words", "Open Firefox on my computer."); put("done", ""); start("--es mic call.pcm --ez log true"); n = int(state()["played"]); ready(); adb("logcat", "-c"); tap(r"\bchat\b"); check("a tap starts a call", waits(lambda: "mic open" in log()) and shows("hang up"), log() + words()); check("what is said in it is done", waits(lambda: "open_app" in read("done"), 20), words() + pc.text()); pc.pump(1); shot("circle-call"); at = spot("Open Firefox"); sh(f"input tap {at[0]} {at[1]}") if at else None; pc.pump(1); check("a tap on what was said opens no keyboard", at and not keyboard(), words())
+        put("words", "Open Firefox on my computer."); put("done", ""); start("--es mic call.pcm --ez log true"); n = int(state()["played"]); ready(); adb("logcat", "-b", "main", "-c"); tap(r"\bchat\b"); check("a tap starts a call", waits(lambda: "mic open" in log()) and shows("hang up"), log() + words()); check("what is said in it is done", waits(lambda: "open_app" in read("done"), 20), words() + pc.text()); pc.pump(1); shot("circle-call"); at = spot("Open Firefox"); sh(f"input tap {at[0]} {at[1]}") if at else None; pc.pump(1); check("a tap on what was said opens no keyboard", at and not keyboard(), words())
         pc.pump(3); a = log(); now = int(state()["played"]); check("and answered aloud, with the microphone open", now > n + 40000 and "mic closed" not in a, (n, now, a)); check("the log says what happened, and never the words", '"' in a and "Firefox" not in a, a)
-        adb("logcat", "-c"); key("KEYCODE_HOME"); pc.pump(15); a = log(); check("a call outlives a look at another app", "mic closed" not in a and "link" not in a, a); check("but not 30 seconds", waits(lambda: "mic closed" in log() and "link: " in log() and "ended" in log(), 30), log()); adb("logcat", "-c"); start(); pc.pump(2); check("and coming back doesn't open the microphone", "mic open" not in log() and "hang up" not in words(), log() + words())
-        waits(lambda: state()["linked"] == "true"); ready(); adb("logcat", "-c"); tap(r"\bchat\b"); waits(lambda: "mic open" in log()); time.sleep(1); sh("input keyevent KEYCODE_SLEEP"); check("turning the screen off hangs up", waits(lambda: "mic closed" in log(), 4), log()); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1.5); start("--ez log false --es mic talk.pcm"); waits(lambda: state()["linked"] == "true"); ready()
+        adb("logcat", "-b", "main", "-c"); key("KEYCODE_HOME"); pc.pump(15); a = log(); check("a call outlives a look at another app", "mic closed" not in a and "link" not in a, a); check("but not 30 seconds", waits(lambda: "mic closed" in log() and "link: " in log() and "ended" in log(), 30), log()); adb("logcat", "-b", "main", "-c"); start(); pc.pump(2); check("and coming back doesn't open the microphone", "mic open" not in log() and "hang up" not in words(), log() + words())
+        waits(lambda: state()["linked"] == "true"); ready(); adb("logcat", "-b", "main", "-c"); tap(r"\bchat\b"); waits(lambda: "mic open" in log()); time.sleep(1); sh("input keyevent KEYCODE_SLEEP"); check("turning the screen off hangs up", waits(lambda: "mic closed" in log(), 4), log()); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1.5); start("--ez log false --es mic talk.pcm"); waits(lambda: state()["linked"] == "true"); ready()
 
         def card(site):
             ready(); typed(f"open {site} on desk"); ok = shows("y do it") and site in words(); time.sleep(1)
@@ -449,7 +456,7 @@ esac
 
         # A reminder rings on both, and an answer on one is enough. In real time, since the computer's clock stays as it is.
         def rung(what):
-            pc_line(f"remind me to {what} in 1 minute"); pc_shows("Reminds you in 1 minute"); pc.send("y"); ok = waits(set_, 15)
+            pc_line(f"remind me to {what} in 1 minute"); pc_shows("Reminds you in 1 minute"); ok = waits(set_, 15)
             if waits(lambda: "ermission" in focus(), 5): tap_text("allow")
             key("KEYCODE_HOME"); time.sleep(1); key("KEYCODE_SLEEP"); return ok and waits(lambda: "os.heme.Card" in focus(), 80) and pc_shows("in 10 minutes", 10)
         check("a reminder rings on the computer and on the sleeping phone", rung("feed the cat"), (focus(), set_(), words(), pc.text())); pc.pump(2); pc.send("\t"); pc.send("\r"); check("done on the computer ends it on the phone", waits(lambda: "Card" not in focus(), 10), focus())
@@ -571,28 +578,28 @@ def speech():
     check("talk is offered exactly where something hears", bool(shows("What do you") and spot(TALK)) == bool(ears), words())
     check("nobody is told to join a computer first", not re.search("circle first|Join your computer", words()), words())
     if voice:
-        typed(sentence); time.sleep(1.5); adb("logcat", "-c"); typed("read the screen")
+        typed(sentence); time.sleep(1.5); adb("logcat", "-b", "main", "-c"); typed("read the screen")
         check("typed 'read the screen' is said by Android's voice, and the log has no words", until(lambda: re.search(r"speech: voice \d+ said", log()), 60) and "milk" not in log().lower(), (log(), words()))
         typed("slower"); check("'slower' is kept", holds("system/speed"), words())
-        adb("logcat", "-c"); typed("stop reading"); check("'stop reading' is quiet at once", "speech: voice" not in log() or "stopped" in log(), log())
+        adb("logcat", "-b", "main", "-c"); typed("stop reading"); check("'stop reading' is quiet at once", "speech: voice" not in log() or "stopped" in log(), log())
         typed("drop"); key("KEYCODE_ESCAPE")
     if ears:
-        adb("logcat", "-c"); at = hold()
+        adb("logcat", "-b", "main", "-c"); at = hold()
         check("the first press: Heme says why, then Android asks for the microphone", until(lambda: "ermission" in focus()) and shows("keeps no\\W+recording", 4), (at, s, words(), focus()))
         check("allowed", tap_text("while using the app")); fetch(4); key("KEYCODE_ESCAPE"); time.sleep(0.8)
         if away:
-            adb("logcat", "-c"); hold()
+            adb("logcat", "-b", "main", "-c"); hold()
             check("before any sound goes to the system's ears, Heme asks by touch", shows("Where your voice goes") and "speech: ears" not in log(), (words(), log()))
             tap("not now"); time.sleep(1); check("and 'not now' sends nothing", "speech: ears" not in log(), log())
             hold(); shows("Where your voice goes"); tap("use it"); time.sleep(0.8); key("KEYCODE_ESCAPE"); time.sleep(0.8)
-        adb("logcat", "-c"); hold()
+        adb("logcat", "-b", "main", "-c"); hold()
         check("Android writes it down" + (" with its own recogniser" if away else ", on the device"), until(lambda: re.search(r"speech: ears \d+ " + ("system" if away else "here"), log()), 10), log())
         check("and answers", until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing|failed)", log()), 30), log())
         if "error 13" in log(): # a new phone hasn't fetched its ears yet
-            def again(): fetch(6); adb("logcat", "-c"); hold(); return until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing)", log()), 20)
+            def again(): fetch(6); adb("logcat", "-b", "main", "-c"); hold(); return until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing)", log()), 20)
             check("and hears a little later", until(again, 150), log())
         if "failed" in log(): print("     it said:", " ".join(words().split())[-400:], "\n    ", " | ".join(re.findall(r"speech: .*", log())))
-        if real: check("what was said makes the list", shows("not kept yet", 20) and shows("○ Milk"), words()); shot("speech-list")
+        if real: check("what was said makes the list", shows(r"It is[\s│]+kept", 20) and shows("○ Milk"), words()); shot("speech-list")
         else: check("a tone is no wish", shows("heard nothing", 20), words())
         check("no recording is kept", not re.search(r"\.(wav|pcm|3gp|amr)\b", sh(f"run-as {APP} ls -R files", check=False).replace("speech.pcm", "")), sh(f"run-as {APP} ls -R files", check=False))
     # Without Android's ears: no button, and the key says so.
@@ -606,6 +613,87 @@ def speech():
     for p in found: sh(f"pm enable --user 0 {p}", check=False)
     sh("wm size reset; wm density reset"); adb("uninstall", APP)
 
+def media():
+    """Photos and sound of the person's own: chosen in Android's chooser, kept sealed and without hidden data, shown as they are, and played with Android's own buttons while the screen is off."""
+    import io
+    words = lambda: " ".join(adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False).split())
+    def tune():
+        m = logged(r"HEME tune (.*)", lambda: start("--ez tune true"), 8); return dict(re.findall(r"(\w+)=(\S*)", m.group(1))) if m else {}
+    def session(): return sh("dumpsys media_session", check=False)
+    def vivid(im):
+        """The share of dots that are pure magenta or green: the real photo has many, its small picture is a grey blur."""
+        b = im.resize((im.width // 4, im.height // 4), Image.NEAREST).tobytes(); return sum(1 for i in range(0, len(b), 3) if b[i] > 180 and b[i + 2] > 180 and b[i + 1] < 90 or b[i + 1] > 180 and b[i] < 90 and b[i + 2] < 90) * 3 / len(b)
+    # A sentence goes to the line where everybody writes; F3 is the window for commands.
+    def tell(line): text(line); key("KEYCODE_ENTER"); time.sleep(0.5)
+    def choose(names): return logged(r"HEME chooses (\d+)", lambda: start("--es choose " + q(names)), 8)
+    sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); adb("install", "-g", f"{ROOT}/out/heme-debug.apk"); start("--ez words true"); time.sleep(2.5)
+    powers = int(state()["powers"]); check("this phone keeps photos and sound inside Heme", powers & 16777216, powers); print("     takes photos into Heme", bool(powers & 33554432))
+    asks = sh(f"dumpsys package {APP}"); check("no permission for files or the camera is asked for", not re.search(r"android\.permission\.(READ_MEDIA|READ_EXTERNAL|WRITE_EXTERNAL|CAMERA|MANAGE_EXTERNAL)", asks))
+
+    # A photo of small squares, taken with the phone on its side, that says where it was taken, with what, and a note.
+    im = Image.new("RGB", (400, 300)); im.putdata([(255, 0, 255) if (x // 10 + y // 10) % 2 else (0, 255, 0) for y in range(300) for x in range(400)])
+    ex = Image.Exif(); ex[0x010F] = "HemeCam"; ex[0x0112] = 6; ex[0x8825] = {1: "N", 2: (25.0, 12.0, 0.0), 3: "E", 4: (55.0, 16.0, 0.0)}
+    out = io.BytesIO(); im.save(out, "JPEG", quality=92, subsampling=0, exif=ex.tobytes()); raw = out.getvalue(); raw = raw[:2] + b"\xff\xfe" + struct.pack(">H", 13) + b"secret note" + raw[2:]
+    check("the test photo carries a place, a camera and a note", b"HemeCam" in raw and b"secret note" in raw and len(Image.open(io.BytesIO(raw)).getexif().get_ifd(0x8825)) == 4 and Image.open(io.BytesIO(raw)).size == (400, 300))
+    files = {"lake.jpg": raw, "nothing.jpg": b"this is no picture, only words\n" * 40, "nothing.mp3": b"this is no sound, only words\n" * 400}
+    for name, secs in (("Morning.wav", 40), ("Evening.wav", 6)):
+        w = io.BytesIO()
+        with wave.open(w, "wb") as f: f.setparams((1, 2, 8000, 0, "NONE", "")); f.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(i * (0.2 if secs > 10 else 0.3)))) for i in range(8000 * secs)))
+        files[name] = w.getvalue()
+    for name, b in files.items():
+        open(f"{work}/{name}", "wb").write(b); adb("push", f"{work}/{name}", f"/data/local/tmp/{name}"); sh(f"run-as {APP} cp /data/local/tmp/{name} files/{name}")
+
+    tell("add a picture")
+    check("Android's own chooser opens for pictures", until(lambda: APP not in focus() and re.search(r"documentsui|photopicker|providers\.media", focus()), 12), focus()); shot("media-chooser")
+    key("KEYCODE_BACK"); time.sleep(1); key("KEYCODE_BACK") if APP not in focus() else None; time.sleep(1); start("--ez words true"); time.sleep(1)
+    check("choosing nothing keeps nothing", APP in focus() and b"media/p-" not in ledger(), focus())
+
+    choose("nothing.jpg"); tell("add a picture")
+    check("a file that is no picture is not kept, and Heme says so", until(lambda: "can't read that file" in words(), 8) and b"media/p-" not in ledger(), words())
+    choose("lake.jpg"); tell("add a picture")
+    m = until(lambda: re.search(rb"media/p-([0-9a-f]{12})", ledger()), 12); pid_ = m.group(1).decode() if m else "none"
+    check("the photo is a line in the ledger, and Heme asks who or what it is", m and until(lambda: "Who or what is it" in words(), 6), words())
+    logged(r"HEME media (-?\d+) sealed=(\d+)", lambda: start(f"--es show {pid_}"), 8); kept = adb("exec-out", f"run-as {APP} cat files/media.opened", check=False, raw=True)
+    check("what is kept is a picture again", kept[:3] == b"\xff\xd8\xff", kept[:8])
+    check("the place, the camera and the note are gone from it", kept[:2] == b"\xff\xd8" and not any(t in kept for t in (b"HemeCam", b"secret note", b"Exif")) and len(Image.open(io.BytesIO(kept)).getexif()) == 0, [t for t in (b"HemeCam", b"secret note", b"Exif") if t in kept])
+    check("and it stands upright, as it was held", kept[:2] == b"\xff\xd8" and Image.open(io.BytesIO(kept)).size == (300, 400), kept[:2] == b"\xff\xd8" and Image.open(io.BytesIO(kept)).size)
+    sealed = adb("exec-out", f"run-as {APP} cat files/media/{pid_}", check=False, raw=True)
+    check("at rest it is sealed: no picture can be read from the file", sealed[:8] == b"HEMEMED1" and b"JFIF" not in sealed and b"\xff\xd8\xff" not in sealed[:64], sealed[:16])
+    time.sleep(1.5); a = shot("media-viewer"); check("the real photo is on the screen, not only its small picture", vivid(a) > 0.1, vivid(a))
+    text("Lina at the lake"); key("KEYCODE_ENTER"); check("a name written under it is kept", holds("name Lina at the lake"))
+    sh("uiautomator dump /sdcard/w.xml", check=False); tree = sh("cat /sdcard/w.xml", check=False); check("a screen reader hears its name", "Lina at the lake" in tree, tree[-1500:])
+    key("KEYCODE_ESCAPE"); time.sleep(0.5)
+
+    tell("a picture frame"); until(lambda: "not kept yet" in words(), 8); time.sleep(1); text("y"); time.sleep(2)
+    a = shot("media-frame"); check("a frame on the glass shows it", vivid(a) > 0.02, vivid(a))
+    tell("show the photo of lina"); check("it is found by its name", until(lambda: "on a page" in words(), 6), words())
+    text("delete this photo"); key("KEYCODE_ENTER"); check("it can be deleted, and its bytes wait for undo", until(lambda: "For 7 days" in words(), 6) and pid_ in sh(f"run-as {APP} ls files/media"), words())
+    tell("undo"); time.sleep(1); check("undo brings it back", holds("name Lina at the lake"))
+
+    choose("nothing.mp3"); tell("add music")
+    check("a file that is no sound is not kept", until(lambda: "can't read that file" in words(), 10) and len(sh(f"run-as {APP} ls files/media").split()) == 2, (words(), sh(f"run-as {APP} ls files/media")))
+    choose("Morning.wav,Evening.wav"); tell("add music"); check("two songs are in Heme, called by their names", holds("\tMorning\t", 15) and holds("\tEvening\t"))
+    tell("a music player"); until(lambda: "not kept yet" in words(), 8); time.sleep(1); text("y"); time.sleep(1.5)
+    tell("play my music"); t = until(lambda: (lambda t: t if t.get("sounds") == "true" else None)(tune()), 15) or {}
+    check("it plays", t.get("at") == "0" and t.get("title") == "Morning", t); shot("media-player")
+    check("Android is told what plays, and a service keeps it going", t.get("session") == "true" and t.get("service") == "true" and "Morning" in session() and "isForeground=true" in sh(f"dumpsys activity services {APP}"), (t, session()[-800:]))
+    key("KEYCODE_MEDIA_PAUSE"); t = until(lambda: (lambda t: t if t.get("sounds") == "false" else None)(tune()), 8) or {}; check("the pause button of a headset or the lock screen pauses it", t.get("playing") == "false", t)
+    key("KEYCODE_MEDIA_PLAY"); t = until(lambda: (lambda t: t if t.get("sounds") == "true" else None)(tune()), 8) or {}; check("and its play button goes on", t.get("playing") == "true", t)
+    tell("louder"); t = tune(); check("louder is louder", t.get("loud") == "85", t)
+    before = int(tune().get("ms", 0)); key("KEYCODE_SLEEP"); time.sleep(5); dark = session(); in_front = sh(f"dumpsys activity services {APP}")
+    sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1); start("--ez words true"); time.sleep(1.5); t = tune()
+    check("it goes on while the screen is off", t.get("sounds") == "true" and int(t.get("ms", 0)) >= before + 3500 and "isForeground=true" in in_front and "Morning" in dark, (before, t))
+    key("KEYCODE_MEDIA_NEXT"); t = until(lambda: (lambda t: t if t.get("at") == "1" and t.get("sounds") == "true" else None)(tune()), 8) or {}
+    check("the next button plays the next one, and Heme shows it", t.get("title") == "Evening" and until(lambda: "Evening" in words(), 5), (t, words()))
+    t = until(lambda: (lambda t: t if t.get("at") == "-1" else None)(tune()), 15) or {}
+    check("the list ends by itself, and then nothing runs", t.get("service") == "false" and t.get("session") == "false" and "Player" not in sh(f"dumpsys activity services {APP}"), (t, sh(f"dumpsys activity services {APP}")[-600:]))
+
+    tell("play my music"); until(lambda: tune().get("sounds") == "true", 10); sh(f"am force-stop {APP}"); size(450, 450, 320); start("--ez round true --ez words true"); time.sleep(2.5)
+    tell("a music player"); time.sleep(1.5); shot("media-watch"); w = words(); check("on a watch the player is play, pause and next", "play" in w and "louder" not in w and "Add music" not in w, w)
+    sh("wm size reset; wm density reset"); time.sleep(2)
+    check("nothing crashed on the way", not crashes(), crashes()[:1500])
+    adb("uninstall", APP)
+
 def plain():
     want = want_hash()
     if "arm64" in sh("getprop ro.product.cpu.abilist"):
@@ -613,9 +701,9 @@ def plain():
         check("the arm64 library computes the same, translated", m and m.group(1) == want and "arm64" in sh(f"dumpsys package {APP} | grep primaryCpuAbi"), m and m.group(0)); adb("uninstall", APP)
     def inside(apk): z = zipfile.ZipFile(f"{ROOT}/out/{apk}"); return b"".join(z.read(n) for n in z.namelist() if n.endswith((".dex", ".so")))
     a, b = inside("heme.apk"), inside("heme-debug.apk"); hooks = (b"HEME mic", b"screen.txt", b"HEME selftest", b"Hooks_selftest", b"Tape;"); check("no hook is in the plain build, and all are in the other", all(h in b and h not in a for h in hooks), [(h, h in a, h in b) for h in hooks])
-    adb("install", f"{ROOT}/out/heme.apk"); adb("logcat", "-c"); start("--ez selftest true --ez state true"); time.sleep(3)
+    adb("install", f"{ROOT}/out/heme.apk"); adb("logcat", "-b", "main", "-c"); start("--ez selftest true --ez state true"); time.sleep(3)
     check("the plain build has no hooks and keeps its files", "HEME" not in adb("logcat", "-d", "-v", "raw", "-s", "Heme") and "not debuggable" in sh(f"run-as {APP} ls 2>&1", check=False) and APP in focus())
-    check("nothing crashed on the way", "FATAL EXCEPTION" not in adb("logcat", "-d", "-b", "crash"), adb("logcat", "-d", "-b", "crash")[-1500:])
+    check("nothing crashed on the way", not crashes(), crashes()[:1500])
 
 def member(link):
     """The plain app, as a person has it: opened by the invitation, named on its own keyboard."""
@@ -627,7 +715,7 @@ try:
     if not serial: begin()
     for s in ("secure immersive_mode_confirmations confirmed", "system accelerometer_rotation 0", "system user_rotation 0", "global auto_time 0", "global auto_time_zone 0", "secure show_ime_with_hard_keyboard 1"): sh("settings put " + s)
     if opt.join: member(opt.join)
-    for part in () if opt.join else (alone, leaves, rings, circle, speech, plain, letters):
+    for part in () if opt.join else (alone, leaves, rings, circle, speech, media, plain, letters):
         if opt.part in (None, part.__name__): part()
     print("failed:", bad)
 finally:

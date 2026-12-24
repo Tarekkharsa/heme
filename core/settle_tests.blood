@@ -67,8 +67,9 @@ fn Desk.st_type(mut d: Desk, s: str) { for c in s.chars() { d.key(c, 0) } }
 
 /// Makes and keeps a clock, after which there is something to ask.
 fn StDesk.moved_in(mut t: StDesk) {
+    // A clock asks for nothing, so it is kept as it is made. Esc puts away what was said about it.
     t.d.shell_line("a clock")
-    t.d.key('y', 0)
+    t.d.key(ESC, 0)
     t.run(8000)
 }
 
@@ -81,6 +82,67 @@ test "settle: the first start is an empty glass, and the first question waits fo
     assert t.d.st_ask() == "tongue"
     s = t.d.st_screen()
     assert s.contains("Which language do you prefer?") && s.contains("What do you want?")
+}
+
+test "settle: that a thing is kept is read first, and then the first question comes" {
+    let t = st_desk("browser", 2)
+    t.d.st_type("clock")
+    t.d.key(ENTER, 0)
+    t.run(6000)
+    assert t.d.glass.answer.len() > 0 && !t.d.st_screen().contains("Which language")
+    t.run(8000)
+    assert t.d.glass.answer.len() == 0 && t.d.st_screen().contains("Which language do you prefer?")
+    // It can still be taken back, by its word.
+    t.d.st_type("undo")
+    t.d.key(ENTER, 0)
+    assert !t.d.has_widget("clock") && !t.d.has_widget("Clock")
+}
+
+test "settle: a week of the same wish, and then it is there before it is asked for" {
+    let t = st_desk("browser", 2)
+    let day = MOVING_DAY * 60_000
+    let seen = ""
+    for _ in 0..6 {
+        t.d.st_type("a shopping list with milk")
+        t.d.key(ENTER, 0)
+        t.run(75_000)
+        if t.d.st_ask().starts_with("habit ") { seen = t.d.st_screen(); break }
+        t.now += day - 75_000
+        t.run(100)
+    }
+    // Nobody pressed Esc: a person makes a thing, looks at it and puts the phone away.
+    assert seen.contains("You often ask")
+    t.d.key(TAB, 0)
+    t.d.key('1', 0)
+    assert t.d.st_file("private/habits").starts_with("yes ")
+    // The list is gone when the shopping is done. In the morning a new one is there, and nobody asked.
+    t.d.shell_line("delete the shopping list")
+    if t.d.over == .Card { t.d.key('y', 0) }
+    t.run(2000)
+    let without = t.d.glass.live.len()
+    t.now += day - 100_000
+    t.run(90_000)
+    assert t.d.glass.live.len() == without + 1 && t.d.st_screen().contains("Milk")
+}
+
+test "settle: the same thing twice is one thing, unless another is asked for" {
+    let t = st_desk("browser", 2)
+    for line in ["a shopping list with milk", "a shopping list with milk", "eine Einkaufsliste mit Milch"] { t.d.shell_line(line) }
+    let n = t.d.glass.live.len()
+    assert n == 2
+    t.d.shell_line("a shopping list with milk")
+    assert t.d.glass.live.len() == 2 && t.d.glass.answer.len() == 1 && !t.d.st_screen().contains(t.d.glass.kept_said)
+    t.d.shell_line("another shopping list with milk")
+    assert t.d.glass.live.len() == 3
+}
+
+test "settle: whoever is writing keeps the note under it" {
+    let t = st_desk("browser", 2)
+    t.d.st_type("clock")
+    t.d.key(ENTER, 0)
+    t.d.st_type("a")
+    t.run(30_000)
+    assert t.d.glass.line == "a" && t.d.glass.answer.len() > 0
 }
 
 test "settle: a question never takes a letter from the prompt, and is answered by key" {
@@ -249,8 +311,9 @@ test "settle: a habit is had ready, and not made twice" {
     let now = t.d.time() / 60_000
     t.d.store.write(5, "you", "private/habits", "yes ${now / 1440 - 1} 1 ${now % 1440} 7 ${now - 1440} a clock\n")
     t.run(70_000)
-    assert t.d.glass.draft is .Some(_)
-    t.d.key('y', 0)
+    // What is had ready asks for nothing, so it is there, and undo takes it away.
+    assert t.d.glass.draft is .None && t.d.has_widget("clock")
+    t.d.key(ESC, 0)
     t.run(1000)
     let was = t.d.store.count()
     t.d.settle.due = ["a clock"]

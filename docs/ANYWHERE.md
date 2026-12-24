@@ -141,7 +141,9 @@ invitation. It is good on a computer. On phones a page from a file can't use the
 - **iPhone, iPad:** open the address in Safari, then Share, *Add to Home Screen*, and open it from there. That app has a memory of its own, apart from Safari's,
   so join your circle inside it. Do this even if you don't care for the icon: Safari
   [forgets a site's data](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/) after seven days of use without a visit to it, and with it
-  your place in the circle. Apps on the home screen are not touched by that.
+  your place in the circle. Apps on the home screen are not touched by that. A link or a card scanned with the camera opens in Safari, not in that
+  app: open Heme from the home screen and type the card's letters there. In Safari itself Heme says once that it may forget, and offers a card.
+  More in [BROWSERS.md](BROWSERS.md).
 - **Android:** open the address in Chrome, then the menu, *Install*.
 - An https page can't connect to a hub at home that has no certificate. Use one hub that all devices reach.
 

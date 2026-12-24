@@ -148,8 +148,8 @@ function madeLedgers() {
   let now = 1000; const tick = () => k.call('heme_tick', now += 40)
   const type = s => { for (const c of s) { k.call('heme_key', c.codePointAt(0), 0); tick() } for (let i = 0; i < 8; i++) tick() }
   made = []
-  for (const w of ['a clock\r', 'y', 'a shopping list with milk and eggs\r', 'y', 'write notes/a.txt one two\r', 'a timer for 10 minutes\r', 'y', 'count my coffees\r', 'y', 'circle new\r', 'remind me at 9 to call mum\r', 'y']) {
-    type(w); if (w === 'y') made.push(k.save())
+  for (const w of ['a clock\r', 'a shopping list with milk and eggs\r', 'write notes/a.txt one two\r', 'a timer for 10 minutes\r', 'count my coffees\r', 'circle new\r', 'remind me at 9 to call mum\r']) {
+    type(w); if (!/^(write|circle) /.test(w)) made.push(k.save()) // a plain thing is kept as it is made
   }
   return made
 }
@@ -275,6 +275,8 @@ export function run(seed, { steps = 400, record = true } = {}) {
     for (const line of s.split('\n').filter(Boolean)) {
       const f = line.split('\t')
       if ((f[0] === 'said' || f[0] === 'focus') && f.length === 2) continue
+      // What the places without words are called, in the person's language.
+      if (line.startsWith('names\x1f') && line.split('\x1f').length === 4) continue
       if (f[0] === 'button' && /keep/.test(f[2])) saw('a draft to keep')
       if (f.length !== 3 || !['text', 'button', 'off', 'on', 'field', 'picture', 'head'].includes(f[0])) throw new Check(`a part that isn't well formed: ${JSON.stringify(line)}`)
       const n = f[1].split(' ')

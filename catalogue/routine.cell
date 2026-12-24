@@ -1,0 +1,185 @@
+widget routine
+about Small steps after something you do anyway, one at a time. It counts what you did and never what you missed
+size 40 17
+let title = "Routine"
+keep name = ""
+# after: what the person does anyway, "breakfast". at: the minute of the day it rings, or none for never.
+keep after = ""
+keep at = none
+# Each step: what, and how many minutes, 0 for no time. least: it stays on a short day.
+keep steps = []
+# The step it is at, -1 for none, when that began, and how many were really done this time.
+keep step = -1
+keep began = 0
+keep did = 0
+keep short = false
+# The days it was done, counted from 1970.
+keep done = []
+keep asked = false
+keep editing = false
+let day = days(today.year, today.month, today.day)
+let least = len([s for s in steps if s.least == true])
+let plan = [i for s, i in steps if (not short) or (s.least == true) or ((least == 0) and (i == 0))]
+# One left standing in the evening is over by the morning.
+let going = (step >= 0) and (step < len(plan)) and (now - began < 14400)
+let mine = steps[plan[step]] if going else (what: "", mins: 0)
+let coming = steps[plan[step + 1]].what if going and (step + 1 < len(plan)) else ""
+let left = max(0, ceil(began + mine.mins * 60 - now))
+let clocked = "" if at == none else "{floor(at / 60)}:0{at % 60}" if at % 60 < 10 else "{floor(at / 60)}:{at % 60}"
+# One step with the routine's own name is said once.
+let single = (len(steps) == 1) and (not editing) and (steps[0].what == name)
+let month = len([x for x in done if x > day - 30])
+
+show
+  title name if name != "" else title
+  if going
+    row
+      if mine.mins > 0
+        dial left of mine.mins * 60, text(ceil(left / 60))
+      else
+        dots "star"
+      column
+        hot mine.what
+        if mine.mins > 0 and left == 0
+          dim "Take the time you need"
+        if coming != ""
+          dim "then: {coming}"
+        else
+          dim "This is the last step"
+    bar step of len(plan)
+    row
+      button "done" -> next(true)
+      button "skip" -> next(false)
+      button "stop" -> stop
+  else
+    if contains(done, day)
+      good "Done for today"
+    else if after != ""
+      dim "after {after}"
+    else if at != none
+      dim "at {clocked}"
+    if len(steps) == 0
+      dim "Write the first step, like: Stretch 5"
+    if single and (steps[0].mins > 0)
+      dim "{steps[0].mins} min"
+    for s, i in [] if single else steps
+      row
+        text s.what
+        if s.mins > 0
+          dim "{s.mins} min"
+        if editing
+          button "★" if s.least == true else "☆" -> keep_it(i)
+          button "×" -> toss(i)
+    if editing
+      dim "★ stays on a short day"
+    if editing or (len(steps) == 0)
+      input what "Another step: Read 10" -> enter
+      input when "When: 7:30, or after breakfast" -> cue
+    row
+      if len(steps) > 0
+        button "start" -> start
+        if len(steps) > 1 and not contains(done, day)
+          button "short day" -> easy
+        # Whoever did it without looking here only says so.
+        if not contains(done, day)
+          button "did it" -> tick
+        button "done" if editing else "change" -> edit
+    if month > 0
+      dim "on {month} of the last 30 days"
+    # Whoever knows it by heart needs no bell: the bell would be what they wait for.
+    if at != none and (len(done) >= 21) and not asked
+      text "You know this one by now. Shall it stop ringing?"
+      row
+        button "stop ringing" -> quiet
+        button "keep ringing" -> louder
+
+rings [(what: steps[0].what if name == "" else "{name}: {steps[0].what}", time: at, days: [0, 1, 2, 3, 4, 5, 6])] if at != none and len(steps) > 0 else []
+
+on start
+  short = false
+  step = 0
+  did = 0
+  began = now
+
+on easy
+  short = true
+  step = 0
+  did = 0
+  began = now
+
+# What was done counts, all of it or one step.
+on stop
+  step = -1
+  if did > 0 and not contains(done, day)
+    done = slice(done, max(0, len(done) - 60), len(done)) + [day]
+
+on tick
+  step = -1
+  if not contains(done, day)
+    done = slice(done, max(0, len(done) - 60), len(done)) + [day]
+
+on next(ok)
+  if going
+    if ok
+      did = did + 1
+    if step + 1 < len(plan)
+      step = step + 1
+      began = now
+    else
+      step = -1
+      if did > 0 and not contains(done, day)
+        done = slice(done, max(0, len(done) - 60), len(done)) + [day]
+
+on edit
+  editing = not editing
+
+on toss(i)
+  step = -1
+  drop i from steps
+
+on keep_it(i)
+  set steps[i].least = not (steps[i].least == true)
+
+on clear
+  step = -1
+  steps = []
+
+on put(what, mins)
+  if len(steps) < 20
+    add (what: what, mins: mins, least: false) to steps
+
+on enter
+  for w in split(typed, ",")
+    for words in [split(trim(w), " ")]
+      for n in [number(words[len(words) - 1])]
+        if trim(w) != "" and (len(steps) < 20)
+          if n != none and (len(words) > 1)
+            add (what: join(slice(words, 0, len(words) - 1), " "), mins: min(180, max(0, round(n))), least: false) to steps
+          else
+            add (what: trim(w), mins: 0, least: false) to steps
+
+on cue
+  for h in [number(split(typed, ":")[0])]
+    for m in [number(split(typed, ":")[1]) if len(split(typed, ":")) == 2 else none]
+      if h != none and (m != none)
+        if (h >= 0) and (h < 24) and (m >= 0) and (m < 60)
+          at = h * 60 + m
+          asked = false
+      else if trim(typed) != ""
+        after = trim(slice(trim(typed), 6, 200)) if lower(slice(trim(typed), 0, 6)) == "after " else trim(typed)
+        at = none
+
+on follow(what)
+  after = what
+  at = none
+
+on ring(minute)
+  at = minute
+  asked = false
+
+on quiet
+  at = none
+  asked = true
+
+on louder
+  asked = true
