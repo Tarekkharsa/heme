@@ -1406,6 +1406,58 @@ WAITING = [
     ("wait.forgot", "Forgotten. Nothing is waiting now.", "نُسيت. لا شيء ينتظر الآن.", "Vergessen. Jetzt wartet nichts mehr.", "Oublié. Plus rien n’attend.", "Olvidado. Ya no espera nada."),
 ]
 
+# Things people opened an old phone for (core/things.blood and the files next to it).
+THINGS = [
+    ("prayer.next", "Next is {name} at {time}, in {left}.", "التالية {name} الساعة {time}، بعد {left}.", "Als Nächstes {name} um {time}, in {left}.", "Prochaine : {name} à {time}, dans {left}.", "La próxima es {name} a las {time}, dentro de {left}."),
+    ("prayer.at", "{name} is at {time} {day}.", "{name} الساعة {time} {day}.", "{name} ist {day} um {time}.", "{name} est à {time} {day}.", "{name} es a las {time} {day}."),
+    ("prayer.today", "today", "اليوم", "heute", "aujourd’hui", "hoy"),
+    ("prayer.tomorrow", "tomorrow", "غداً", "morgen", "demain", "mañana"),
+    ("prayer.for", "Worked out on this device for {town}, from the sun.", "محسوبة على هذا الجهاز لـ{town} من الشمس.", "Auf diesem Gerät für {town} aus dem Sonnenstand berechnet.", "Calculé sur cet appareil pour {town}, d’après le soleil.", "Calculado en este dispositivo para {town}, a partir del sol."),
+    ("prayer.polar", "The sun doesn't sink that far there today.", "الشمس لا تنزل إلى هذا الحد هناك اليوم.", "Die Sonne sinkt dort heute nicht so tief.", "Le soleil ne descend pas si bas là-bas aujourd’hui.", "El sol no baja tanto allí hoy."),
+    ("prayer.where", "I don't know where {town} is on the map. Say the nearest big city, like “prayer times in Cairo”.", "لا أعرف موقع {town} على الخريطة. قل أقرب مدينة كبيرة، مثل «أوقات الصلاة في القاهرة».", "Ich weiß nicht, wo {town} auf der Karte liegt. Nennen Sie die nächste große Stadt, etwa „Gebetszeiten in Kairo“.", "Je ne sais pas où se trouve {town} sur la carte. Dites la grande ville la plus proche, par exemple « horaires de prière à Caire ».", "No sé dónde está {town} en el mapa. Diga la ciudad grande más cercana, por ejemplo «horarios de oración en El Cairo»."),
+    ("prayer.button", "prayer times", "أوقات الصلاة", "Gebetszeiten", "horaires de prière", "horarios de oración"),
+    ("prayer.ring.on", "I'll ring at Fajr, Dhuhr, Asr, Maghrib and Isha.", "سأنبهك عند الفجر والظهر والعصر والمغرب والعشاء.", "Ich klingle zu Fadschr, Dhuhr, Asr, Maghrib und Ischa.", "Je sonnerai à Fajr, Dhuhr, Asr, Maghrib et Isha.", "Sonaré en Fajr, Dhuhr, Asr, Maghrib e Isha."),
+    ("prayer.ring.off", "No more ringing for the prayers.", "لن أنبهك للصلوات بعد الآن.", "Kein Klingeln mehr zu den Gebeten.", "Je ne sonne plus pour les prières.", "Ya no suena para las oraciones."),
+    ("prayer.how", "Worked out on this device from the sun and the place, by the {way}. In its settings you can choose another way, Asr by the Hanafi school, and move each prayer by minutes.", "محسوبة على هذا الجهاز من الشمس والمكان، حسب {way}. في إعداداتها يمكنك اختيار طريقة أخرى، والعصر حسب المذهب الحنفي، وتقديم كل صلاة أو تأخيرها بدقائق.", "Auf diesem Gerät aus Sonne und Ort berechnet, nach {way}. In den Einstellungen können Sie eine andere Methode wählen, Asr nach der hanafitischen Schule, und jedes Gebet um Minuten verschieben.", "Calculé sur cet appareil d’après le soleil et le lieu, selon {way}. Dans ses réglages, vous pouvez choisir une autre méthode, l’asr hanafite, et décaler chaque prière de quelques minutes.", "Calculado en este dispositivo a partir del sol y del lugar, según {way}. En sus ajustes puede elegir otro método, el asr hanafí y mover cada oración unos minutos."),
+    ("prayer.high", "Where the sun doesn't sink far enough, Fajr and Isha are a share of the night; beyond latitude 65° the times of 65° are used.", "حيث لا تنزل الشمس بما يكفي، يكون الفجر والعشاء جزءاً من الليل؛ وبعد خط العرض 65° تُستعمل أوقات خط 65°.", "Wo die Sonne nicht tief genug sinkt, sind Fadschr und Ischa ein Teil der Nacht; jenseits von 65° Breite gelten die Zeiten von 65°.", "Là où le soleil ne descend pas assez, Fajr et Isha sont une part de la nuit ; au-delà de 65° de latitude, on prend les heures de 65°.", "Donde el sol no baja lo suficiente, Fajr e Isha son una parte de la noche; más allá de 65° de latitud se usan las horas de 65°."),
+    ("prayer.hanafi.on", "Asr by the Hanafi school now: when a shadow is twice as long as what casts it.", "العصر الآن حسب المذهب الحنفي: حين يصير الظل مثلي طول الشيء.", "Asr jetzt nach der hanafitischen Schule: wenn der Schatten doppelt so lang ist wie das, was ihn wirft.", "L’asr est maintenant hanafite : quand l’ombre est deux fois plus longue que l’objet.", "Asr ahora según la escuela hanafí: cuando la sombra mide el doble que lo que la proyecta."),
+    ("prayer.hanafi.off", "Asr when a shadow is as long as what casts it, as most schools have it.", "العصر حين يصير الظل مثل طول الشيء، كما عند الجمهور.", "Asr, wenn der Schatten so lang ist wie das, was ihn wirft, wie bei den meisten Schulen.", "L’asr quand l’ombre est aussi longue que l’objet, comme pour la plupart des écoles.", "Asr cuando la sombra mide lo mismo que lo que la proyecta, como en la mayoría de escuelas."),
+    ("prayer.method.set", "Now by the {way}.", "الآن حسب {way}.", "Jetzt nach {way}.", "Maintenant selon {way}.", "Ahora según {way}."),
+    ("prayer.later", "{name} {n} minutes later now.", "{name} متأخرة {n} دقائق الآن.", "{name} jetzt {n} Minuten später.", "{name} {n} minutes plus tard maintenant.", "{name} {n} minutos más tarde ahora."),
+    ("prayer.earlier", "{name} {n} minutes earlier now.", "{name} مقدّمة {n} دقائق الآن.", "{name} jetzt {n} Minuten früher.", "{name} {n} minutes plus tôt maintenant.", "{name} {n} minutos antes ahora."),
+    ("sun.set", "The sun sets at {time} {day}.", "تغرب الشمس الساعة {time} {day}.", "Die Sonne geht {day} um {time} unter.", "Le soleil se couche à {time} {day}.", "El sol se pone a las {time} {day}."),
+    ("sun.rise", "The sun rises at {time} {day}.", "تشرق الشمس الساعة {time} {day}.", "Die Sonne geht {day} um {time} auf.", "Le soleil se lève à {time} {day}.", "El sol sale a las {time} {day}."),
+]
+
+THINGS_LABELS = [
+    ("Prayer times", "أوقات الصلاة", "Gebetszeiten", "Horaires de prière", "Horarios de oración"),
+    ("Fajr", "الفجر", "Fadschr", "Fajr", "Fajr"),
+    ("Sunrise", "الشروق", "Sonnenaufgang", "Lever du soleil", "Salida del sol"),
+    ("Dhuhr", "الظهر", "Dhuhr", "Dhuhr", "Dhuhr"),
+    ("Asr", "العصر", "Asr", "Asr", "Asr"),
+    ("Maghrib", "المغرب", "Maghrib", "Maghrib", "Maghrib"),
+    ("Isha", "العشاء", "Ischa", "Isha", "Isha"),
+    ("time left", "الوقت المتبقي", "noch", "reste", "faltan"),
+    ("Muslim World League", "رابطة العالم الإسلامي", "Islamische Weltliga", "Ligue islamique mondiale", "Liga Mundial Musulmana"),
+    ("Umm al-Qura, Makkah", "أم القرى، مكة", "Umm al-Qura, Mekka", "Umm al-Qura, La Mecque", "Umm al-Qura, La Meca"),
+    ("Egyptian General Authority of Survey", "الهيئة المصرية العامة للمساحة", "Ägyptische Vermessungsbehörde", "Autorité générale égyptienne d’arpentage", "Autoridad General Egipcia de Topografía"),
+    ("Islamic Society of North America", "الجمعية الإسلامية لأمريكا الشمالية", "Islamische Gesellschaft Nordamerikas", "Société islamique d’Amérique du Nord", "Sociedad Islámica de Norteamérica"),
+    ("University of Islamic Sciences, Karachi", "جامعة العلوم الإسلامية، كراتشي", "Universität für Islamische Wissenschaften, Karatschi", "Université des sciences islamiques, Karachi", "Universidad de Ciencias Islámicas, Karachi"),
+    ("Diyanet, Turkey", "ديانت، تركيا", "Diyanet, Türkei", "Diyanet, Turquie", "Diyanet, Turquía"),
+    ("United Arab Emirates", "الإمارات العربية المتحدة", "Vereinigte Arabische Emirate", "Émirats arabes unis", "Emiratos Árabes Unidos"),
+    ("MUIS, Singapore", "موئيس، سنغافورة", "MUIS, Singapur", "MUIS, Singapour", "MUIS, Singapur"),
+    ("France, 12 degrees", "فرنسا، 12 درجة", "Frankreich, 12 Grad", "France, 12 degrés", "Francia, 12 grados"),
+    ("Asr by the Hanafi school", "العصر حسب المذهب الحنفي", "Asr nach der hanafitischen Schule", "Asr selon l’école hanafite", "Asr según la escuela hanafí"),
+    ("High latitudes:", "خطوط العرض العليا:", "Hohe Breiten:", "Hautes latitudes :", "Latitudes altas:"),
+    ("by the angle", "حسب الزاوية", "nach dem Winkel", "selon l’angle", "según el ángulo"),
+    ("a seventh", "سُبع الليل", "ein Siebtel", "un septième", "un séptimo"),
+    ("half the night", "نصف الليل", "die halbe Nacht", "la moitié de la nuit", "la mitad de la noche"),
+    ("ring", "نبّه", "klingeln", "sonner", "sonar"),
+    ("settings", "الإعدادات", "Einstellungen", "réglages", "ajustes"),
+    ("Here the sun may not rise or set: these are the times of latitude 65°", "هنا قد لا تشرق الشمس أو لا تغرب: هذه أوقات خط العرض 65°", "Hier geht die Sonne vielleicht nicht auf oder unter: Das sind die Zeiten von 65° Breite", "Ici le soleil peut ne pas se lever ou se coucher : ce sont les heures de la latitude 65°", "Aquí el sol puede no salir o no ponerse: son las horas de la latitud 65°"),
+    ("The sun doesn't sink far enough tonight: Fajr and Isha are a share of the night", "الشمس لا تنزل بما يكفي الليلة: الفجر والعشاء جزء من الليل", "Die Sonne sinkt heute Nacht nicht tief genug: Fadschr und Ischa sind ein Teil der Nacht", "Le soleil ne descend pas assez cette nuit : Fajr et Isha sont une part de la nuit", "El sol no baja lo suficiente esta noche: Fajr e Isha son una parte de la noche"),
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -1419,13 +1471,13 @@ def table(rows):
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

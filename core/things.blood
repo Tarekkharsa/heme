@@ -1,0 +1,107 @@
+/// What people still opened an old phone for, made without an AI and without the net: prayer times, flashcards, a
+/// timetable, a price list and a till, units. Each is a catalogue cell (catalogue/*.cell), so it syncs, is shared
+/// and undone like anything made; the files next to this one hear the sentences about them. Here is what they share.
+namespace heme
+
+/// A line to go on with once the person said where they live: "prayer times" asked before the town was known.
+pub struct Things { after: str }
+pub fn Things.new() -> Things { Things { after: "" } }
+
+/// The kept widgets whose source has `mark`, an `on` block only that kind has.
+fn Desk.things_of(d: Desk, mark: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in d.store.files {
+        if f.path.starts_with("widgets/") && !is_copy(f.path) && f.text.contains(mark) { out.push(f.path[8..f.path.len()].clone()) }
+    }
+    // One that is shown to be kept counts: "when is maghrib" right after "prayer times".
+    if d.glass.draft is .Some(m) { if m.live.source.contains(mark) && !out.contains(m.live.name) { out.push(m.live.name.clone()) } }
+    out
+}
+
+/// The one of that kind that is shown in front, else the one called `like`, else the only one, else "".
+fn Desk.thing_of(d: Desk, mark: str, like: str) -> str {
+    let all = d.things_of(mark)
+    if all.len() == 0 { return "" }
+    let front = d.focus_name()
+    if all.contains(front) { return front }
+    if all.contains(like) || all.len() > 1 { return if all.contains(like) { like.clone() } else { "" } }
+    all[0].clone()
+}
+
+/// The name of the widget in front, or "".
+fn Desk.focus_name(d: Desk) -> str { if d.draft_name() != "" { d.draft_name() } else { d.glass.focus.clone() } }
+
+/// The widget a name has now: the draft when it is the one shown, else the live one.
+fn Desk.thing_widget(d: Desk, name: str) -> Option<Widget> {
+    if d.glass.draft is .Some(m) { if m.live.name == name { return .Some(m.live.w.clone()) } }
+    let .Some(i) = d.live_at(name) else { return .None }
+    .Some(d.glass.live[i].w.clone())
+}
+
+/// What a `let` of a thing comes to now, or none.
+fn Desk.thing_let(d: Desk, name: str, what: str) -> WVal {
+    let .Some(w) = d.thing_widget(name) else { return .None }
+    w.worked(what, d.env(), d.store.files, d.glass.plugins)
+}
+
+/// A kept value of a thing, or none.
+fn Desk.thing_kept(d: Desk, name: str, what: str) -> WVal {
+    let .Some(w) = d.thing_widget(name) else { return .None }
+    w.kept(what)
+}
+
+/// Makes a thing from its cell, shown before it is kept like anything made. False, with what went wrong said, when it can't be.
+fn Desk.thing_make(mut d: Desk, src: str, say: str, line: str) -> bool {
+    let fault = d.propose(Made { path: "", source: made_in_source(d, src), say: say.clone() }, "", line)
+    if fault == "" { return true }
+    d.glass.answer = [Line { text: d.word_with("made.failed", "why", fault), tone: 4 }]
+    false
+}
+
+/// The name a draft has, when there is one.
+fn Desk.draft_name(d: Desk) -> str { if d.glass.draft is .Some(m) { m.live.name.clone() } else { "" } }
+
+/// Runs an `on` block of a thing as a press would: of the draft while it is one, else of the kept one, which is put in front.
+fn Desk.thing_do(mut d: Desk, name: str, event: str, args: Vec<WVal>) -> bool {
+    if d.draft_name() == name {
+        let out: Vec<Want> = []
+        let ok = false
+        if d.glass.draft is .Some(m) { ok = m.live.w.happen(event, args, d.env(), d.store.files, d.glass.plugins, mut out) }
+        d.stale = true
+        return ok
+    }
+    d.cal_give(name, event, args)
+}
+
+/// Words as the person wrote them, back from the folded ones: "Mitochondria", not "mitochondria".
+fn things_written(line: str, folded: str) -> str { said_written(line, folded, false) }
+
+/// A whole number of a widget's value, or `none`.
+fn thing_whole(v: WVal, none: i64) -> i64 { if v is .Num(n) { n / W_ONE } else { none } }
+
+/// The value of a list at an index, or none.
+fn thing_at(v: WVal, i: u64) -> WVal {
+    if v is .List(xs) { if i < xs.len() { return xs[i].clone() } }
+    .None
+}
+
+/// Minutes of a day as a clock shows them: "5:07".
+fn things_clock(m: i64) -> str {
+    let n = ((m % 1440) + 1440) % 1440
+    "${n / 60}:${if n % 60 < 10 { "0" } else { "" }}${n % 60}"
+}
+
+/// A number as a widget's source writes it, "-33.93", as a widget's value.
+fn thing_num(s: str) -> WVal {
+    let neg = s.starts_with("-")
+    let n = answer_number(if neg { s[1..s.len()].clone() } else { s.clone() }) ?? 0
+    .Num(if neg { 0 - n } else { n })
+}
+
+/// Answers a sentence about one of these things. False when it is somebody else's.
+pub fn Desk.things_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 300 { return false }
+    // The question of the place is over: what waited for it is forgotten.
+    d.things.after = ""
+    d.prayer_hears(line)
+}

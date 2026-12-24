@@ -221,3 +221,69 @@ test "prayer: JAKIM's timetable for Kuala Lumpur, with the person's own minutes"
     dbg("Kuala Lumpur: off by at most $worst minutes")
     for k in 0..6 { assert worst[k] <= 2 }
 }
+
+/// A desk where the person said they live in Cairo, with prayer times kept when `kept`.
+priv fn pt_is(ok: bool, what: str) {
+    if !ok { let _ = dbg(what.clone()) }
+    assert ok
+}
+
+priv fn pt_desk(kept: bool) -> Desk {
+    let d = cal_desk(100, 40)
+    d.cal_say("I live in Cairo")
+    if kept { d.cal_say("prayer times") }
+    d
+}
+
+priv fn pt_kept(d: Desk, what: str) -> str { w_show(d.thing_kept(d.thing_of(PRAYER_MARK, ""), what)) }
+
+test "prayer: sentences in five languages" {
+    // 15 June 2025, 15:06 by this device's clock, which is UTC: in Cairo the sun sets at 16:58 UTC.
+    for line in ["prayer times", "show me the prayer times", "أوقات الصلاة", "مواقيت الصلاة", "Gebetszeiten", "zeig mir die Gebetszeiten", "horaires de prière", "les heures de prière", "horarios de oración", "prayer times in Istanbul", "أوقات الصلاة في القاهرة"] {
+        let d = pt_desk(false)
+        d.submit(line)
+        pt_is(d.draft_name() == "prayer-times", line)
+        pt_is(d.glass.answer.len() > 0, line)
+    }
+    for line in ["when is maghrib", "what time is maghrib", "maghrib", "متى المغرب", "متى صلاة المغرب", "موعد المغرب", "wann ist Maghrib", "à quelle heure est maghrib", "a qué hora es el maghrib", "when does it get dark", "متى تغرب الشمس", "wann wird es dunkel", "quand fait-il nuit", "cuándo anochece"] {
+        let d = pt_desk(false)
+        d.submit(line)
+        let said = cal_answer(d)
+        pt_is(said.contains("16:58") || said.contains("16:59"), "$line: $said")
+    }
+    let d = pt_desk(true)
+    assert d.thing_of(PRAYER_MARK, "") == "prayer-times"
+    assert pt_kept(d, "method") == "egypt"
+    for (line, what, want) in [
+        ("use the karachi method", "method", "karachi"), ("استخدم أم القرى", "method", "makkah"), ("nimm Diyanet", "method", "turkey")
+        ("utilise la méthode isna", "method", "isna"), ("usa egipto", "method", "egypt"), ("hanafi", "asr", "2"), ("asr standard", "asr", "1")
+        ("fajr 2 minutes later", "shifts", "[2,0,0,0,0,0]"), ("أخر العشاء ٣ دقائق", "shifts", "[2,0,0,0,0,3]"), ("Maghrib 1 Minute später", "shifts", "[2,0,0,0,1,3]")
+        ("ring for prayers", "ringing", "true"), ("arrête l'adhan", "ringing", "false"), ("recuérdame las oraciones", "ringing", "true")
+    ] {
+        d.submit(line)
+        let _ = d.tick(d.now + 200)
+        pt_is(pt_kept(d, what) == want, "$line: ${pt_kept(d, what)}")
+    }
+    // Rings the five, not sunrise, from now on.
+    let .Some(w) = d.thing_widget("prayer-times") else { assert false; return }
+    let rings = w_rings(mut w, d.env()) catch { _ => [] }
+    pt_is(rings.len() >= 40, "${rings.len()}")
+}
+
+test "prayer: the town is asked once, then the times come" {
+    let d = cal_desk(100, 40)
+    d.submit("prayer times")
+    assert d.settle.typing == "place"
+    d.submit("Cairo")
+    assert d.lives_in() == "Cairo"
+    pt_is(d.draft_name() == "prayer-times", cal_answer(d))
+}
+
+test "prayer: sentences that stay somebody else's" {
+    let d = pt_desk(true)
+    for line in ["when is the dentist", "what time is it", "remind me later", "5 minutes later", "use the timer", "make it earlier", "a timer for 5 minutes", "when is my next appointment", "متى الموعد", "wann ist der Zahnarzt", "à quelle heure est le dentiste", "a qué hora es el dentista", "the weather", "egypt", "time for bed"] {
+        pt_is(!d.prayer_hears(line), line)
+    }
+    let e = pt_desk(false)
+    for line in ["hanafi", "use egypt", "fajr 2 minutes later", "stop the adhan"] { pt_is(!e.prayer_hears(line), line) }
+}
