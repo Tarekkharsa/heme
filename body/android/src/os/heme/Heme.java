@@ -5,6 +5,7 @@ import android.annotation.TargetApi;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.KeyguardManager;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -136,7 +137,8 @@ public final class Heme extends Activity implements Core.Host {
 
     // What the kernel asks for.
 
-    private static final int LOCK = 1, MICROPHONE = 2, RINGS = 3;
+    private static final int LOCK = 1, MICROPHONE = 2, RINGS = 3, PICK = 4, SHOOT = 5;
+    private String picking = "photo";
     private int proving; // the kernel that waits for the lock, or 0
     private final Runnable tooLate = () -> { finishActivity(LOCK); proved(false); core.hide(); };
 
@@ -160,7 +162,35 @@ public final class Heme extends Activity implements Core.Host {
         try { if (ask != null) { startActivityForResult(ask, LOCK); return; } } catch (RuntimeException e) { android.util.Log.w(Core.TAG, "no screen lock", e); }
         proved(false);
     }
-    @Override protected void onActivityResult(int what, int result, Intent data) { if (what == LOCK) proved(result == RESULT_OK); }
+    @Override protected void onActivityResult(int what, int result, Intent data) {
+        if (what == LOCK) proved(result == RESULT_OK);
+        if ((what == PICK || what == SHOOT) && core.media != null) {
+            java.util.ArrayList<Uri> all = new java.util.ArrayList<>();
+            ClipData many = data == null ? null : data.getClipData();
+            if (result != RESULT_OK) { /* the person chose nothing */ }
+            else if (what == SHOOT) all.add(Shot.AT);
+            else if (many != null) for (int i = 0; i < many.getItemCount(); i++) all.add(many.getItemAt(i).getUri());
+            else if (data != null && data.getData() != null) all.add(data.getData());
+            core.media.chosen(what == SHOOT ? "camera" : picking, all);
+        }
+    }
+
+    /** Android's own chooser shows the person's files to the person, and Heme gets only what they choose. The
+     *  camera is the app of the device, which writes one photo to a place only it was let into. Neither needs a permission. */
+    @Override public void choose(String what) {
+        Intent i;
+        if (what.equals("camera")) {
+            i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, Shot.AT).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            i.setClipData(ClipData.newRawUri(null, Shot.AT));
+        } else i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(what.equals("sound") ? "audio/*" : "image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        picking = what;
+        try { startActivityForResult(i, what.equals("camera") ? SHOOT : PICK); }
+        catch (RuntimeException e) {
+            android.util.Log.w(Core.TAG, "no chooser", e);
+            if (core.media != null) core.media.tell("not none");
+            core.send(Core.NOTE, 0, 0, 0, "No app on this device opens that.".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+    }
     private void proved(boolean yes) { if (proving != 0) { core.unlocked(proving, yes); proving = 0; } }
 
     /** The person calls or sends in that app, so Heme needs no permission for either. */

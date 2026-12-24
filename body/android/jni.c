@@ -2,6 +2,7 @@
    Surface. Only the kernel's own thread calls it, so nothing here needs a lock. */
 #include "kernel.h"
 #include <android/native_window_jni.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 #include <time.h>
 
@@ -9,8 +10,8 @@
 bool kernel_shape(kernel_t*, uint32_t round);
 bool kernel_text(kernel_t*, uint32_t* len);
 
-enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED, NOW, BATTERY, STRAIN, RANG };  /* Core.java has the same lists */
-enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT, LOG, RINGS, OPEN, PARTS, SHEET };
+enum { KEY, POINTER, RESIZE, NOTE, JOIN, LINKED, LINK_IN, NET_IN, REPLY, HEAR, JOB_IN, UNLOCKED, NOW, BATTERY, STRAIN, RANG, MEDIA_IN };  /* Core.java has the same lists */
+enum { SAVE, DIAL, LINK_OUT, NET_OUT, OUTBOX, PLAY, JOB_OUT, TEXT, LOG, RINGS, OPEN, PARTS, SHEET, MEDIA_OUT, PICTURES };
 enum { ROOM = 1 << 18, WIDEST = 8192 };
 
 static kernel_t K;
@@ -18,6 +19,10 @@ static uint8_t data[ROOM + 1];
 static char name[41];
 static uint32_t line[WIDEST];
 static uint32_t edge;  /* the colour around the cells: whatever the first pixel has */
+/* A person's photo as the system decoded it, laid over the small one the kernel paints. Places are in pixels
+   from the first cell; only what is inside `cx cy cw ch` is seen, and nothing while cw is 0. */
+enum { PICS = 6 };
+static struct { uint32_t* px; int32_t w, h, x, y, cx, cy, cw, ch; } pics[PICS];
 
 #define FN(r, n) JNIEXPORT r JNICALL Java_os_heme_Core_##n
 static uint64_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
@@ -86,6 +91,7 @@ FN(jboolean, call)(JNIEnv* e, jclass c, jint what, jint x, jint y, jint z, jbyte
     case BATTERY: return kernel_battery(&K, (uint32_t)x, (uint32_t)y);
     case RANG: return kernel_rang(&K, (char*)data);
     case STRAIN: return kernel_strain(&K, (uint32_t)x, (uint32_t)y, (uint32_t)z);
+    case MEDIA_IN: return kernel_media_in(&K, data, n);
   }
   return true;
 }
@@ -107,6 +113,8 @@ FN(jbyteArray, take)(JNIEnv* e, jclass c, jint what) {
     case OPEN: ok = kernel_open(&K, &n); break;
     case PARTS: ok = kernel_parts(&K, &n); break;
     case SHEET: ok = kernel_sheet(&K, &n); break;
+    case MEDIA_OUT: ok = kernel_media_out(&K, &n); break;
+    case PICTURES: ok = kernel_pictures(&K, &n); break;
     case TEXT:
 #ifdef HEME_HAS_TEXT
       ok = kernel_text(&K, &n);
@@ -124,6 +132,21 @@ FN(jint, rest)(JNIEnv* e, jclass c) { uint32_t rest; return kernel_rest(&K, &res
 FN(jint, letters)(JNIEnv* e, jclass c) { uint32_t size; return kernel_letters(&K, &size) ? (jint)size : -1; }
 FN(jint, wide)(JNIEnv* e, jclass c, jint cell, jint size, jint wide) { return (jint)kernel_cell((uint32_t)cell, (uint32_t)size, (uint32_t)wide); }
 FN(jstring, why)(JNIEnv* e, jclass c) { return (*e)->NewStringUTF(e, K.trap ? K.trap : ""); }
+/* The dots of a photo for a place, or none. They come as Android has them and are kept as the window wants them. */
+FN(void, picture)(JNIEnv* e, jclass c, jint slot, jintArray dots, jint w, jint h) {
+  if (slot < 0 || slot >= PICS) return;
+  free(pics[slot].px); pics[slot].px = 0; pics[slot].cw = 0;
+  if (!dots || w <= 0 || h <= 0 || (int64_t)w * h > 1 << 24 || (*e)->GetArrayLength(e, dots) < w * h) return;
+  uint32_t* px = malloc((size_t)w * (size_t)h * 4);
+  if (!px) return;
+  (*e)->GetIntArrayRegion(e, dots, 0, w * h, (jint*)px);
+  for (int32_t i = 0; i < w * h; i++) px[i] = 0xff000000u | (px[i] & 0xff00) | (px[i] >> 16 & 0xff) | (px[i] & 0xff) << 16;
+  pics[slot].px = px; pics[slot].w = w; pics[slot].h = h;
+}
+FN(void, place)(JNIEnv* e, jclass c, jint slot, jint x, jint y, jint cx, jint cy, jint cw, jint ch) {
+  if (slot < 0 || slot >= PICS) return;
+  pics[slot].x = x; pics[slot].y = y; pics[slot].cx = cx; pics[slot].cy = cy; pics[slot].cw = cw; pics[slot].ch = ch;
+}
 #ifdef HOOKS /* only in heme-debug.apk, for body/android/debug */
 JNIEXPORT jlong JNICALL Java_os_heme_Hooks_selftest(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }
 #endif
@@ -158,7 +181,16 @@ FN(jint, draw)(JNIEnv* e, jclass c, jobject surface, jint left, jint top, jint c
       held = out;
       for (int32_t x = 0; x < wide; x++) line[x] = edge;
     }
-    if (!out) memcpy(line + left, px + (size_t)in * w, (size_t)w * 4);
+    if (!out) {
+      memcpy(line + left, px + (size_t)in * w, (size_t)w * 4);
+      for (int i = 0; i < PICS; i++) {
+        if (!pics[i].px || pics[i].cw <= 0 || in < pics[i].y || in >= pics[i].y + pics[i].h || in < pics[i].cy || in >= pics[i].cy + pics[i].ch) continue;
+        int32_t a = pics[i].x > pics[i].cx ? pics[i].x : pics[i].cx, z = pics[i].x + pics[i].w < pics[i].cx + pics[i].cw ? pics[i].x + pics[i].w : pics[i].cx + pics[i].cw;
+        if (a < 0) a = 0;
+        if (z > (int32_t)w) z = (int32_t)w;
+        if (z > a) memcpy(line + left + a, pics[i].px + (size_t)(in - pics[i].y) * (size_t)pics[i].w + (size_t)(a - pics[i].x), (size_t)(z - a) * 4);
+      }
+    }
     memcpy((uint32_t*)b.bits + (size_t)y * (size_t)b.stride, line, (size_t)wide * 4);
   }
   ANativeWindow_unlockAndPost(win); ANativeWindow_release(win);
