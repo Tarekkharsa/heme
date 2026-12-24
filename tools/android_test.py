@@ -13,7 +13,7 @@ from term import Term
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK = os.environ.get("ANDROID_HOME") or os.path.expanduser("~/Android/Sdk")
 ap = argparse.ArgumentParser(); ap.add_argument("--keep", action="store_true", help="leave the emulator running"); ap.add_argument("--serial", help="use this running emulator, started by --keep"); ap.add_argument("--shots", default=f"{ROOT}/out/android/shots")
-ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
+ap.add_argument("--part", choices=("alone", "leaves", "rings", "circle", "speech", "plain")); ap.add_argument("--join", metavar="LINK", help="test nothing: be a phone called android in this circle, until the input ends")
 opt = ap.parse_args()
 APP, MAIN = "os.heme", "os.heme/.Heme"
 os.makedirs(opt.shots, exist_ok=True)
@@ -392,7 +392,7 @@ esac
     def hook():
         """The real microphone is never opened after this, and the screen is there as text."""
         nonlocal s
-        time.sleep(1); start("--es mic talk.pcm --ez words true"); s = state(); time.sleep(0.6)
+        time.sleep(1); start("--es mic talk.pcm --ez words true --ez speech false"); s = state(); time.sleep(0.6)
     granted = lambda: "RECORD_AUDIO: granted=true" in sh(f"dumpsys package {APP}")
     s = {}
     try:
@@ -400,7 +400,9 @@ esac
         adb("install", f"{ROOT}/out/heme-debug.apk"); adb("push", f"{work}/talk.pcm", "/data/local/tmp/talk.pcm"); start(); time.sleep(2)
         sh(f"run-as {APP} cp /data/local/tmp/talk.pcm files/talk.pcm"); hook(); adb("reverse", f"tcp:{port}", f"tcp:{port}")
         check("the microphone isn't asked for at the start", APP in focus() and not granted(), focus()); check("it says it has a microphone and a speaker, and no lock", int(s["powers"]) & 224 == 96, s)
-        tap(TALK); check("talking without a circle says what is missing", shows("circle first"), words()); check("and opens no keyboard", not keyboard()); key("KEYCODE_ESCAPE")
+        # Android's own ears are turned off here: this phone hears only through the computer.
+        check("with nothing that writes speech down, there is no talk button", shows("What do you") and not spot(TALK), words())
+        key("KEYCODE_F9"); check("and the talk key says so, and that typing works", shows("write down what you say"), words()); check("and opens no keyboard", not keyboard()); key("KEYCODE_ESCAPE")
 
         pc.shows("Nothing here yet"); pc_line("name desk"); pc_line("circle new"); m = pc_shows(r"http://127\.0\.0\.1:\d+/#[\w-]+"); check("the computer starts a circle", m, pc.text())
         sh(f"am start -W -a android.intent.action.VIEW -d {q(m.group().replace('http', 'heme', 1))}"); tap_text("join"); check("the phone joins from the invitation", pc_shows("joined|● "), pc.text())
@@ -409,7 +411,7 @@ esac
         if keyboard(): key("KEYCODE_BACK"); time.sleep(1)
         s = state(); time.sleep(0.6)
 
-        adb("logcat", "-c"); say("[BLANK_AUDIO]"); check("the first time, Android asks", waits(lambda: "ermission" in focus()), focus()); shot("circle-asks"); time.sleep(24); check("a late no is explained", tap_text("don.t allow") and shows("microphone"), words()); shot("circle-refused"); check("and nothing was recorded", "mic open" not in log() and state()["heard"] == "0")
+        adb("logcat", "-c"); say("[BLANK_AUDIO]"); check("first Heme says why, then Android asks", shows("keeps no recording", 4) and waits(lambda: "ermission" in focus()), focus()); shot("circle-asks"); time.sleep(24); check("a late no is explained", tap_text("don.t allow") and shows("microphone"), words()); shot("circle-refused"); check("and nothing was recorded", "mic open" not in log() and state()["heard"] == "0")
         ready(); say("[BLANK_AUDIO]"); check("a yes the next time", tap_text("while using the app") and waits(granted)); check("and it listens at once", waits(lambda: "mic open" in log()), log()); time.sleep(1); tap("tap when done"); check("until a tap says it is done", waits(lambda: "mic closed" in log(), 2), log()); check("noise is not a wish", shows("heard nothing"), words())
         ready(); adb("logcat", "-c")
 
@@ -429,10 +431,10 @@ esac
         # A call: it records and speaks at the same time. One sentence, then a quiet room.
         voice = lambda i: int(9000 * ((0.6 if i * 380 // 16000 % 2 else -0.6) + (0.4 if i * 1900 // 16000 % 2 else -0.4)) * min(1, (i % 3200) / 400, max(0, 2600 - i % 3200) / 400)) if 24000 <= i < 56000 else i * 7919 % 41 - 20
         open(f"{work}/call.pcm", "wb").write(b"".join(struct.pack("<h", voice(i)) for i in range(16000 * 60))); adb("push", f"{work}/call.pcm", "/data/local/tmp/call.pcm"); sh(f"run-as {APP} cp /data/local/tmp/call.pcm files/call.pcm")
-        put("words", "Open Firefox on my computer."); put("done", ""); start("--es mic call.pcm --ez log true"); n = int(state()["played"]); ready(); adb("logcat", "-c"); tap(r"\bcall\b"); check("a tap starts a call", waits(lambda: "mic open" in log()) and shows("hang up"), log() + words()); check("what is said in it is done", waits(lambda: "open_app" in read("done"), 20), words() + pc.text()); pc.pump(1); shot("circle-call"); at = spot("Open Firefox"); sh(f"input tap {at[0]} {at[1]}") if at else None; pc.pump(1); check("a tap on what was said opens no keyboard", at and not keyboard(), words())
+        put("words", "Open Firefox on my computer."); put("done", ""); start("--es mic call.pcm --ez log true"); n = int(state()["played"]); ready(); adb("logcat", "-c"); tap(r"\bchat\b"); check("a tap starts a call", waits(lambda: "mic open" in log()) and shows("hang up"), log() + words()); check("what is said in it is done", waits(lambda: "open_app" in read("done"), 20), words() + pc.text()); pc.pump(1); shot("circle-call"); at = spot("Open Firefox"); sh(f"input tap {at[0]} {at[1]}") if at else None; pc.pump(1); check("a tap on what was said opens no keyboard", at and not keyboard(), words())
         pc.pump(3); a = log(); now = int(state()["played"]); check("and answered aloud, with the microphone open", now > n + 40000 and "mic closed" not in a, (n, now, a)); check("the log says what happened, and never the words", '"' in a and "Firefox" not in a, a)
         adb("logcat", "-c"); key("KEYCODE_HOME"); pc.pump(15); a = log(); check("a call outlives a look at another app", "mic closed" not in a and "link" not in a, a); check("but not 30 seconds", waits(lambda: "mic closed" in log() and "link: " in log() and "ended" in log(), 30), log()); adb("logcat", "-c"); start(); pc.pump(2); check("and coming back doesn't open the microphone", "mic open" not in log() and "hang up" not in words(), log() + words())
-        waits(lambda: state()["linked"] == "true"); ready(); adb("logcat", "-c"); tap(r"\bcall\b"); waits(lambda: "mic open" in log()); time.sleep(1); sh("input keyevent KEYCODE_SLEEP"); check("turning the screen off hangs up", waits(lambda: "mic closed" in log(), 4), log()); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1.5); start("--ez log false --es mic talk.pcm"); waits(lambda: state()["linked"] == "true"); ready()
+        waits(lambda: state()["linked"] == "true"); ready(); adb("logcat", "-c"); tap(r"\bchat\b"); waits(lambda: "mic open" in log()); time.sleep(1); sh("input keyevent KEYCODE_SLEEP"); check("turning the screen off hangs up", waits(lambda: "mic closed" in log(), 4), log()); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1.5); start("--ez log false --es mic talk.pcm"); waits(lambda: state()["linked"] == "true"); ready()
 
         def card(site):
             ready(); typed(f"open {site} on desk"); ok = shows("y do it") and site in words(); time.sleep(1)
@@ -468,6 +470,77 @@ esac
         sh("locksettings clear --old 1234", check=False); hub.kill(); pc.p.kill()
         adb("uninstall", APP, check=False)
 
+def speech():
+    """Android's own ears and voice, with no computer beside it: docs/VOICE.md, "On a device alone". The microphone
+    is a file. Where this computer has espeak-ng, the file says real words, so Android's ears have something to
+    write down; otherwise only the way there is checked. The emulator has no sound, so what the voice said is read
+    from the log, which never holds the words."""
+    words = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
+    shows = lambda rx, t=8: until(lambda: re.search(rx, words()), t)
+    log = lambda: adb("logcat", "-d", "-v", "raw", "-s", "Heme")
+    TALK = r"\btalk\b\W*$"
+    def spot(rx):
+        for y, line in enumerate(words().split("\n")):
+            if m := re.search(rx, line): return int(s["left"]) + (m.start() + m.end()) * int(s["cell"]) // 2, int(s["top"]) + (y * 2 + 1) * int(s["cell"])
+    def tap(rx):
+        at = until(lambda: spot(rx)); sh(f"input tap {at[0]} {at[1]}") if at else None; return at
+    def hold(ms=2500):
+        at = spot(TALK)
+        if at: sh(f"input swipe {at[0]} {at[1]} {at[0]} {at[1]} {ms}")
+        return at
+    def typed(line): text(line); key("KEYCODE_ENTER")
+    sentence, real = "a shopping list with milk and bread", bool(shutil.which("espeak-ng"))
+    silence = bytes(16000)  # half a second
+    if real:
+        subprocess.run(["espeak-ng", "-v", "en-us", "-s", "140", "-w", f"{work}/said.wav", sentence], check=True)
+        with wave.open(f"{work}/said.wav") as f: rate, raw = f.getframerate(), f.readframes(f.getnframes())
+        got = struct.unpack(f"<{len(raw) // 2}h", raw); n = len(got) * 16000 // rate
+        pcm = b"".join(struct.pack("<h", got[min(len(got) - 1, i * rate // 16000)]) for i in range(n))
+    else:
+        pcm = b"".join(struct.pack("<h", int(16000 * math.sin(i / 16000 * 2 * math.pi * 220) * (0.4 + 0.6 * abs(math.sin(i / 16000 * 9))))) for i in range(48000))
+    open(f"{work}/speech.pcm", "wb").write(silence + pcm + silence * 12)
+    s = {}
+    sh(f"am force-stop {APP}", check=False); adb("uninstall", APP, check=False); sh("wm size reset; wm density reset; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+    adb("install", f"{ROOT}/out/heme-debug.apk"); adb("push", f"{work}/speech.pcm", "/data/local/tmp/speech.pcm"); start(); time.sleep(2)
+    sh(f"run-as {APP} cp /data/local/tmp/speech.pcm files/speech.pcm"); start("--es mic speech.pcm --ez words true --ez log true"); s = state(); time.sleep(0.6)
+    powers = int(s["powers"]); ears, voice, away = powers & 4, powers & 8, powers & 524288
+    print("     ears", bool(ears), "(they may send the sound away)" if away else "(on the device)" if ears else "", "voice", bool(voice), "real words", real)
+    check("Android's own speech is told as the system's", not (ears or voice) or powers & 262144, powers)
+    check("its voice speaks by itself", not voice or powers & 1048576, powers)
+    check("talk is offered exactly where something hears", bool(shows("What do you") and spot(TALK)) == bool(ears), words())
+    check("nobody is told to join a computer first", not re.search("circle first|Join your computer", words()), words())
+    if voice:
+        typed(sentence); time.sleep(1.5); adb("logcat", "-c"); typed("read the screen")
+        check("typed 'read the screen' is said by Android's voice, and the log has no words", until(lambda: re.search(r"speech: voice \d+ said", log()), 20) and "milk" not in log().lower(), log())
+        typed("slower"); check("'slower' is kept", holds("system/speed"))
+        adb("logcat", "-c"); typed("stop reading"); check("'stop reading' is quiet at once", "speech: voice" not in log() or "stopped" in log(), log())
+        typed("drop"); key("KEYCODE_ESCAPE")
+    if ears:
+        adb("logcat", "-c"); hold()
+        check("the first press: Heme says why, then Android asks for the microphone", shows("keeps no recording", 4) and until(lambda: "ermission" in focus()), (words(), focus()))
+        check("allowed", tap_text("while using the app")); time.sleep(1); key("KEYCODE_ESCAPE"); time.sleep(0.8)
+        if away:
+            adb("logcat", "-c"); hold()
+            check("before any sound goes to the system's ears, Heme asks by touch", shows("Where your voice goes") and "speech: ears" not in log(), (words(), log()))
+            tap("not now"); time.sleep(1); check("and 'not now' sends nothing", "speech: ears" not in log(), log())
+            hold(); shows("Where your voice goes"); tap("use it"); time.sleep(0.8); key("KEYCODE_ESCAPE"); time.sleep(0.8)
+        adb("logcat", "-c"); hold()
+        check("Android writes it down" + (" with its own recogniser" if away else ", on the device"), until(lambda: re.search(r"speech: ears \d+ " + ("system" if away else "here"), log()), 10), log())
+        check("and answers", until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing|failed)", log()), 30), log())
+        if real: check("what was said makes the list", shows("[Mm]ilk", 20), words()); shot("speech-list")
+        else: check("a tone is no wish", shows("heard nothing", 20), words())
+        check("no recording is kept", not re.search(r"\.(wav|pcm|3gp|amr)\b", sh(f"run-as {APP} ls -R files", check=False).replace("speech.pcm", "")), sh(f"run-as {APP} ls -R files", check=False))
+    # Without Android's ears: no button, and the key says so.
+    found = re.findall(r"^\s+(\S+)/", sh("cmd package query-services -a android.speech.RecognitionService", check=False), re.M)
+    for p in found: sh(f"pm disable-user --user 0 {p}", check=False)
+    sh(f"am force-stop {APP}"); start("--es mic speech.pcm --ez words true"); time.sleep(2); s = state()
+    check("a phone without speech recognition shows no talk button", not int(s["powers"]) & 4 and shows("What do you") and not spot(TALK), (s, words()))
+    key("KEYCODE_F9"); check("and the talk key says it can't write down speech", shows("write down what you say"), words()); shot("speech-none")
+    sh(f"am force-stop {APP}"); size(450, 450, 320); start("--ez round true --es mic speech.pcm --ez words true"); time.sleep(2); s = state()
+    check("nor does a watch without it become one large button", not spot(TALK), words()); shot("speech-watch")
+    for p in found: sh(f"pm enable --user 0 {p}", check=False)
+    sh("wm size reset; wm density reset"); adb("uninstall", APP)
+
 def plain():
     want = want_hash()
     if "arm64" in sh("getprop ro.product.cpu.abilist"):
@@ -489,7 +562,7 @@ try:
     if not serial: begin()
     for s in ("secure immersive_mode_confirmations confirmed", "system accelerometer_rotation 0", "system user_rotation 0", "global auto_time 0", "global auto_time_zone 0", "secure show_ime_with_hard_keyboard 1"): sh("settings put " + s)
     if opt.join: member(opt.join)
-    for part in () if opt.join else (alone, leaves, rings, circle, plain):
+    for part in () if opt.join else (alone, leaves, rings, circle, speech, plain):
         if opt.part in (None, part.__name__): part()
     print("failed:", bad)
 finally:

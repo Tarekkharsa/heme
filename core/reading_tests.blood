@@ -1,0 +1,281 @@
+/// A phone or a browser with nothing beside it: its system's ears and voice, and what a person says to the voice.
+namespace heme
+
+/// One device and its body: the system writes down `heard`, and speaks what it is given. With `hold` the
+/// voice goes on speaking until `finish`.
+struct Alone { d: Desk, now: u64, heard: str, ears: Vec<str>, said: Vec<str>, open: Vec<u64>, stops: u64, hold: bool }
+
+const RA_PHONE: u32 = FAR_MIC | FAR_SPEAKER | FAR_EARS | FAR_VOICE | FAR_SYSTEM | FAR_SAYS
+
+fn ra_alone(powers: u32) -> Alone {
+    let t = Alone { d: ft_desk("Android test", 44, 40, powers, 3), now: 90_000_000, heard: "", ears: [], said: [], open: [], stops: 0, hold: false }
+    t.run(500)
+    t
+}
+
+fn Alone.run(mut t: Alone, ms: u64) {
+    let end = t.now + ms
+    while t.now < end {
+        t.now += 50
+        let want = t.d.tick(t.now)
+        if want & WANT_SAVE != 0 { t.d.ft_save() }
+        if want & WANT_PLAY != 0 { while t.d.sound_out() is .Some(_) {} }
+        while t.d.next_job() is .Some(j) {
+            let s = ft_text(j)
+            let nl = s.find("\n") ?? s.len()
+            let head = s[0..nl].clone()
+            let w = head.split(" ")
+            let id = std.num.parse_u64(w[0]) ?? 0
+            let body = s[smaller(nl + 1, s.len())..s.len()].clone()
+            if w[1] == "ears" {
+                t.ears.push(body[0..body.floor_char_boundary(smaller(body.len(), 8))].clone())
+                t.d.job_done(id, 200, std.bytes.of_str(t.heard).view_of())
+            } else if w[1] == "voice" {
+                t.said.push(body.clone())
+                if t.hold { t.open.push(id) }
+                else if t.d.powers & FAR_SAYS != 0 { t.d.job_done(id, 200, b"") }
+                else { t.d.job_done(id, 200, voice_test_wav(24_000, 2400)) }
+            } else if w[1] == "stop" {
+                t.stops += 1
+                t.open.retain { o => o != id }
+            } else { t.d.job_done(id, 0, b"no") }
+        }
+    }
+}
+
+/// The system said everything it was given.
+fn Alone.finish(mut t: Alone) {
+    let all = std.mem.replace(mut t.open, [])
+    for id in all { t.d.job_done(id, 200, b"") }
+    t.run(100)
+}
+
+/// Holds the talk key, speaks, and lets go.
+fn Alone.say(mut t: Alone, words: str) {
+    t.heard = words.clone()
+    t.d.key(TALK, 0)
+    for k in 0u64..30 {
+        let b = std.bytes.Bytes.new()
+        for i in 0u64..800 { b.push_u16_le(if (i / 20 + k) % 2 == 0 { 4000 } else { 61536 }) }
+        t.d.sound_in(b.view_of())
+        t.run(50)
+    }
+    t.d.key(TALKED, 0)
+    t.run(1500)
+}
+
+fn Alone.last(t: Alone) -> str { if t.said.len() == 0 { "" } else { t.said[t.said.len() - 1].clone() } }
+
+test "reading: talking is offered only where something can write it down" {
+    // A microphone alone: no button, no chat, and the key says why.
+    let d = ft_desk("browser", 44, 40, FAR_MIC | FAR_SPEAKER, 4)
+    let _ = d.tick(1000)
+    assert d.talk_chip() is .None && d.call_chip() is .None
+    let s = d.st_screen()
+    assert !s.contains("talk") && !s.contains("chat") && !s.contains("call")
+    d.key(TALK, 0)
+    assert d.far.voice.why == d.word("hear.none") && d.far.voice.phase != .Listening
+    // A watch with nothing that hears doesn't become one large button.
+    let w = ft_desk("watch", 20, 10, FAR_MIC, 5)
+    let _ = w.tick(1000)
+    assert w.voice_place() is .None
+    // Ears of its own: both buttons, and the open conversation isn't called a call.
+    let e = ft_desk("phone", 44, 40, FAR_MIC | FAR_SPEAKER | FAR_EARS, 6)
+    let _ = e.tick(1000)
+    assert e.talk_chip() is .Some(_) && e.call_chip() is .Some(_)
+    assert e.st_screen().contains("chat") && !e.st_screen().contains("call")
+    for (tongue, word) in [("auf deutsch", "Gespräch"), ("en français", "discussion"), ("en español", "charla"), ("بالعربية", "محادثة")] {
+        e.submit(tongue)
+        let _ = e.tick(2000)
+        let c = e.call_chip() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
+        let t = e.talk_chip() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
+        assert e.parts_text().contains(word) && c.w >= columns(word) + 2 && (c.x + c.w <= t.x || t.x + t.w <= c.x)
+    }
+}
+
+test "reading: a phone alone hears with its system, in the person's language, and speaks with its voice" {
+    let t = ra_alone(RA_PHONE)
+    t.say("a shopping list with milk and bread")
+    // The sound went to the system with the language first, and nothing went to anybody else.
+    assert t.ears.len() == 1 && t.ears[0].starts_with("en\nRIFF")
+    assert t.d.glass.draft is .Some(_)
+    assert t.said.len() == 1 && t.said[0].starts_with("en 1.00\n")
+    // Read back by voice alone.
+    t.hold = true
+    t.say("read the screen")
+    assert t.last().starts_with("en 1.00\n") && t.last().contains("ilk")
+    assert t.d.far.voice.phase == .Speaking && t.d.far.voice.outside && t.d.far.voice.answer.contains("Done") == false
+    // A press makes it quiet at once, and the system is told.
+    t.d.key(TALK, 0)
+    t.run(100)
+    assert t.stops >= 1 && t.open.len() == 0 && t.d.far.voice.phase == .Listening
+    t.run(400)
+    t.d.key(TALKED, 0)
+    t.run(4000)
+    // German: heard and said in German.
+    t.hold = false
+    t.d.submit("auf deutsch")
+    t.run(500)
+    assert t.d.settle_tongue() == "de"
+    t.say("wie spät ist es")
+    assert t.ears[t.ears.len() - 1].starts_with("de\n") && t.last().starts_with("de 1.00\n")
+}
+
+test "reading: slower, faster and the usual speed, in five languages" {
+    let t = ra_alone(RA_PHONE)
+    t.hold = true
+    t.d.submit("read the screen")
+    t.run(200)
+    let first = t.said.len()
+    assert first == 1
+    for (line, speed) in [("slower", "80"), ("langsamer", "60"), ("plus lentement", "50"), ("más despacio", "50"), ("أسرع", "70"), ("schneller", "90"), ("normal speed", "100"), ("lis plus vite", "120"), ("velocidad normal", "100")] {
+        t.d.glass.line = ""
+        t.d.submit(line)
+        t.run(200)
+        assert t.d.st_file("system/speed") == speed
+        let p = std.num.parse_u64(speed) ?? 0
+        // The voice follows the language, which a line in Arabic may have changed.
+        assert t.last().starts_with("${words_tongue(t.d.settle_tongue())} ${p / 100}.${two(p % 100)}\n")
+    }
+    // What was being read comes again, once, after a word about the speed.
+    assert t.last().contains(t.d.word("read.normal")) && !t.last().contains(t.d.word("read.slower")) && !t.last().contains(t.d.word("read.slowest"))
+    assert t.said.len() == first + 9
+    // Without a voice it says so, in the person's language.
+    let m = ft_desk("phone", 44, 40, FAR_MIC | FAR_EARS, 8)
+    m.submit("slower")
+    assert m.glass.answer.len() == 1 && m.glass.answer[0].text == m.word("read.mute")
+    m.submit("lies vor")
+    assert m.glass.answer.len() == 1 && m.glass.answer[0].text == m.word("read.mute")
+}
+
+test "reading: read this and stop reading, typed or said, in five languages" {
+    let t = ra_alone(RA_PHONE)
+    t.hold = true
+    t.d.submit("a timer for 10 minutes")
+    t.run(500)
+    for line in ["read this to me", "read the screen", "lies mir das vor", "lis l'écran", "léeme esto", "اقرأ الشاشة"] {
+        let n = t.said.len()
+        t.d.glass.line = ""
+        t.d.submit(line)
+        t.run(200)
+        assert t.said.len() == n + 1 && t.last().contains("imer") && t.d.far.voice.phase == .Speaking
+    }
+    for line in ["stop reading", "hör auf zu lesen", "arrête de lire", "deja de leer", "توقف عن القراءة"] {
+        t.d.glass.line = ""
+        t.d.submit("read the screen")
+        t.run(200)
+        let stops = t.stops
+        t.d.glass.line = ""
+        t.d.submit(line)
+        t.run(200)
+        assert t.d.far.voice.phase != .Speaking && t.stops == stops + 1 && t.open.len() == 0
+    }
+    // Said, these are their own answer: nothing else is read after them.
+    t.say("read this to me")
+    let n = t.said.len()
+    t.say("stop reading")
+    assert t.said.len() == n && t.d.far.voice.phase != .Speaking
+}
+
+test "reading: sound leaves the device only after a yes that only a touch gives" {
+    let t = ra_alone(FAR_MIC | FAR_SPEAKER | FAR_EARS | FAR_SYSTEM | FAR_EARS_AWAY)
+    // Offered, because there is an answer. The first press asks instead of listening.
+    let c = t.d.talk_chip() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
+    assert c.w > 0
+    t.d.point(0, c.x + 1, c.y + c.h / 2)
+    t.run(100)
+    t.d.point(2, c.x + 1, c.y + c.h / 2)
+    t.run(100)
+    assert t.d.card is .Some(_) && t.d.far.voice.phase != .Listening
+    assert t.d.st_screen().contains(t.d.word("ears.title"))
+    // A key from another device, or a voice, can't answer it.
+    t.d.remote = true
+    t.d.card_answer(true)
+    t.d.remote = false
+    assert t.d.card is .Some(_) && t.d.st_file("system/ears away") == "-"
+    t.d.key('y', 0)
+    t.run(300)
+    assert t.d.card is .None && t.d.st_file("system/ears away").contains(t.d.far_id())
+    t.say("a clock")
+    assert t.ears.len() == 1 && t.d.glass.draft is .Some(_)
+    // Asked once only.
+    t.say("a timer for 10 minutes")
+    assert t.ears.len() == 2 && t.d.card is .None
+    // A no keeps it as it was; the next press asks again.
+    let n = ra_alone(FAR_MIC | FAR_EARS | FAR_SYSTEM | FAR_EARS_AWAY)
+    n.d.key(TALK, 0)
+    n.d.key(TALKED, 0)
+    n.d.key('n', 0)
+    n.run(300)
+    assert n.d.card is .None && n.ears.len() == 0 && n.d.st_file("system/ears away") == "-"
+    n.d.key(TALK, 0)
+    assert n.d.card is .Some(_)
+}
+
+test "reading: chat begins a conversation, and calling somebody is left to the telephone" {
+    let d = ft_desk("phone", 60, 40, FAR_MIC | FAR_SPEAKER | FAR_EARS | OUT_PHONE, 9)
+    let _ = d.tick(1000)
+    for line in ["chat", "let's talk", "lass uns reden", "parlons", "hablemos", "لنتحدث", "call", "call heme", "start a call"] {
+        d.glass.line = ""
+        d.submit(line)
+        assert d.far.call.on
+        d.call_end("")
+    }
+    d.glass.line = ""
+    d.submit("Sara's number is 050 123 4567")
+    d.glass.line = ""
+    d.submit("call Sara")
+    let _ = d.tick(d.now + 100)
+    assert d.outward_take() == "tel:0501234567" && !d.far.call.on
+}
+
+test "reading: a chat with the system's voice says one sentence at a time, and a press silences it" {
+    let t = ra_alone(RA_PHONE)
+    t.hold = true
+    t.d.call_start()
+    assert t.d.far.call.on
+    t.d.call_speak("This is the first sentence of the answer. And this one is the second sentence.")
+    t.run(200)
+    assert t.said.len() == 1 && t.said[0].starts_with("en 1.00\nThis is the first") && t.d.far.call.mouth.outside
+    t.finish()
+    t.run(200)
+    assert t.said.len() == 2 && t.last().contains("second")
+    // The talk key silences it, and the system is told.
+    t.d.key(TALK, 0)
+    t.run(100)
+    t.d.key(TALKED, 0)
+    t.run(100)
+    assert t.stops >= 1 && t.open.len() == 0 && !t.d.far.call.mouth.outside
+    t.d.call_end("")
+}
+
+test "reading: a device lends neither ears that send sound away nor a voice without sound" {
+    let t = ft_two(FAR_MIC | FAR_SPEAKER | FAR_EARS | FAR_VOICE | FAR_SYSTEM | FAR_EARS_AWAY | FAR_SAYS)
+    // The computer asks the phone for neither.
+    assert t.pc.place_away(FAR_EARS) is .None && t.pc.place_away(FAR_VOICE) is .None
+    assert t.phone.far_hear("x", 1, "1 0 1\nAAAA") == "no ears here" && t.phone.far_say("x", 1, "0\nhello") == "no voice here"
+}
+
+
+test "reading: what was made is kept or dropped as a voice writes it, in five languages" {
+    for (keep, drop) in [("Keep it.", "Drop it."), ("Behalte es.", "Verwirf es."), ("Garde-le.", "Jette-le."), ("Guárdalo.", "Descártalo."), ("احتفظ به", "تجاهله")] {
+        let t = ra_alone(RA_PHONE)
+        t.say("a shopping list with milk and bread")
+        assert t.d.glass.draft is .Some(_)
+        t.say(keep)
+        assert t.d.glass.draft is .None && t.d.st_screen().contains("ilk")
+        t.say("a shopping list with eggs")
+        assert t.d.glass.draft is .Some(_)
+        t.say(drop)
+        assert t.d.glass.draft is .None
+    }
+}
+
+test "reading: before the system asks for the microphone, the person hears why, in their language" {
+    let d = ft_desk("Android test", 44, 40, RA_PHONE, 7)
+    let _ = d.tick(1000)
+    assert d.body_note("@hear.why").contains("no recording") && d.body_note("The disk is full.") == "The disk is full."
+    d.submit("auf deutsch")
+    let _ = d.tick(2000)
+    assert d.body_note("@hear.why").contains("Mikrofon")
+}

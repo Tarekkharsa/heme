@@ -104,6 +104,8 @@ final class Core implements Runnable {
     private final ExecutorService disk = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     final Web web = new Web(this);
+    /** Android's own ears and voice. Their answers come back here, and a voice that could not start is no power any more. */
+    final Speech speech;
     volatile Host host;
 
     // Shared with the main thread, which may take the Surface away at any moment.
@@ -146,6 +148,11 @@ final class Core implements Runnable {
     private Core(Context app) {
         this.app = app;
         ledger = new File(app.getFilesDir(), "ledger");
+        speech = new Speech(app, (id, ok, words) -> post(() -> {
+            if (!running) return;
+            tell(JOB_IN, id, ok ? 1 : 0, 0, words.getBytes(StandardCharsets.UTF_8));
+            if (!ok && running && powers != powersNow()) renew();
+        }));
         // The kernel's calls go deep, and the usual 1 MB is not much for that.
         new Thread(null, this, "kernel", 8 << 20).start();
     }
@@ -355,9 +362,12 @@ final class Core implements Runnable {
         if ((want & WANT_MODEL) != 0) { if (take(OUTBOX) == null) { revive(); return; } tell(REPLY, 0, 0, 0, "FAIL There is no model on this device.".getBytes(StandardCharsets.US_ASCII)); }
         if ((want & WANT_JOB) != 0) for (byte[] b; ; ) {
             b = take(JOB_OUT); if (b == null) { revive(); return; } if (b.length == 0) break;
-            int id = 0;
-            for (int i = 0; i < b.length && b[i] >= '0' && b[i] <= '9'; i++) id = id * 10 + b[i] - '0';
-            tell(JOB_IN, id, 0, 0, "Android has no helper programs.".getBytes(StandardCharsets.US_ASCII));
+            int id = 0, i = 0;
+            for (; i < b.length && b[i] >= '0' && b[i] <= '9'; i++) id = id * 10 + b[i] - '0';
+            int nl = i; while (nl < b.length && b[nl] != '\n') nl++;
+            String kind = i + 1 < nl ? new String(b, i + 1, nl - i - 1, StandardCharsets.US_ASCII) : "";
+            if (!speech.job(id, kind, java.util.Arrays.copyOfRange(b, Math.min(nl + 1, b.length), b.length)))
+                tell(JOB_IN, id, 0, 0, "Android has no helper programs.".getBytes(StandardCharsets.US_ASCII));
         }
         if ((want & WANT_RINGS) != 0) {
             byte[] b = take(RINGS); if (b == null) { revive(); return; }
@@ -556,7 +566,8 @@ final class Core implements Runnable {
             | (opens(has, new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")).addCategory(Intent.CATEGORY_BROWSABLE)) ? BROWSER : 0)
             | (has.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && opens(has, new Intent(Intent.ACTION_DIAL)) ? PHONE : 0)
             | (opens(has, new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)) ? CAMERA : 0)
-            | (opens(has, new Intent(Intent.ACTION_SEND).setType("text/plain")) ? SHARE : 0);
+            | (opens(has, new Intent(Intent.ACTION_SEND).setType("text/plain")) ? SHARE : 0)
+            | speech.powers();
     }
     private static boolean opens(PackageManager has, Intent i) { return has.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY) != null; }
 
@@ -570,7 +581,9 @@ final class Core implements Runnable {
         // Android asks the person, once, when they first want to talk.
         if (app.checkCallingOrSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             asked = true;
-            main.post(() -> { if (host != null) host.askMicrophone(); });
+            // First why, in the person's language, so that Android's question isn't a surprise.
+            tell(NOTE, 0, 0, 0, "@hear.why".getBytes(StandardCharsets.US_ASCII));
+            main.postDelayed(() -> { if (host != null) host.askMicrophone(); }, 2000);
             return;
         }
         try { mic = microphone.open(this); }
@@ -622,7 +635,7 @@ final class Core implements Runnable {
         return true;
     }
     /** No sound in or out from here on. */
-    private void quiet() { listen(false, false); if (mouth != null) { mouth.hush(); mouth = null; } playUntil = 0; }
+    private void quiet() { listen(false, false); if (mouth != null) { mouth.hush(); mouth = null; } playUntil = 0; speech.quiet(); }
     /** Something covers Heme, so it stops listening, and must not begin again by itself. If that is
      *  the question about the microphone, the listening waits for the answer. A call goes on. */
     void covered() { post(() -> { if (!asked && !inCall()) endTalk(); }); }

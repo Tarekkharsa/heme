@@ -26,6 +26,7 @@ final class Hooks {
         if (steps != null) edit(screen, steps);
         if (i.hasExtra("round")) { screen.asRound = i.getBooleanExtra("round", false); screen.measureCells(); }
         if (i.hasExtra("log")) core.logs = i.getBooleanExtra("log", false);
+        if (i.hasExtra("speech")) { core.speech.off = !i.getBooleanExtra("speech", true); core.front(); }
         if (sound != null) core.post(() -> core.microphone = c -> new Tape(c, new File(screen.getContext().getFilesDir(), sound)));
         if (i.hasExtra("out")) ((Core.Host) screen.getContext()).open(i.getStringExtra("out"));
         if (i.hasExtra("press")) press(screen, i.getStringExtra("press"));
