@@ -141,6 +141,7 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
         if (at < 0) return true;
         int x = (int) Math.floor((e.getX(at) - left) / (float) cell), y = (int) Math.floor((e.getY(at) - top) / (2f * cell));
         x = Math.max(0, Math.min(cols - 1, x)); y = Math.max(0, Math.min(rows - 1, y));
+        boolean under = (e.getFlags() & MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0;
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if ((e.getButtonState() & MotionEvent.BUTTON_SECONDARY) != 0) { // a mouse: the menu
@@ -150,7 +151,7 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
                 pressed = true; moved = false; cellX = x; cellY = y;
                 requestFocus();
                 forget();
-                core.point(0, x, y, false);
+                core.point(0, x, y, false, under);
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (!pressed || x == cellX && y == cellY) return true;
@@ -162,7 +163,7 @@ final class Screen extends SurfaceView implements SurfaceHolder.Callback {
             case MotionEvent.ACTION_UP:
                 if (!pressed) return true;
                 pressed = false;
-                core.point(2, x, y, !moved);
+                core.point(2, x, y, !moved, under);
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 letGo();

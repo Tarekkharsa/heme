@@ -48,7 +48,7 @@ Heme doesn't list Android's apps yet. As the home screen, reach them from the ov
 | hold the middle button of a remote | the keyboard |
 | a keyboard over USB or Bluetooth | every key |
 
-**Joining a circle:** open a `heme://HOST:PORT/#CODE` link, or share the invitation from any app to Heme. It always asks first.
+**Joining a circle:** open a `heme://HOST:PORT/#CODE` link, or share the invitation from any app to Heme. Heme asks once, in your language, and says that another app sent it. While another app lies over the screen, no question of Heme can be answered by touch.
 Heme does not offer itself for `http://` links, because Android can't tell an invitation from any other page; share those instead.
 
 ## What it may do, and what it keeps

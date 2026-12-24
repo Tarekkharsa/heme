@@ -233,12 +233,11 @@ def alone():
     r = fetch("file:///etc/hosts"); check("only web addresses", r and r[0] == 0, r)
 
     met = hub.met; code = invitation(bytes(range(32))); link = f"heme://10.0.2.2:{hub.port}/#{code}"; a = shot()
-    sh(f"am start -W -a android.intent.action.VIEW -d {q(link)}"); time.sleep(1); shot("phone-invitation")
-    check("an invitation asks first", tap_text("not now")); time.sleep(1); b = shot(); check("and no means no", differ(a, b) < 0.02, differ(a, b))
-    sh(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {q('Come in: http://10.0.2.2:%d/#%s :)' % (hub.port, code))} -n {MAIN}"); check("shared text can hold one too", tap_text("join")); time.sleep(0.5)
-    # This phone holds notes, so Heme asks once more before they are shared.
-    start("--ez words true"); screen = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False)
-    check("and Heme asks before the notes here are shared", until(lambda: "join this circle?" in screen(), 8), screen()[:600]); time.sleep(1); key("KEYCODE_Y")
+    # The kernel asks, once and in the person's language.
+    start("--ez words true"); screen = lambda: adb("exec-out", f"run-as {APP} cat files/screen.txt", check=False); asks = lambda: until(lambda: "join this circle?" in screen(), 8)
+    sh(f"am start -W -a android.intent.action.VIEW -d {q(link)}"); check("an invitation asks first, and says that another app sent it", asks() and "Another app sent" in screen(), screen()[:900]); shot("phone-invitation")
+    time.sleep(1); key("KEYCODE_N"); time.sleep(1); b = shot(); check("and no means no", differ(a, b) < 0.02, differ(a, b))
+    sh(f"am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {q('Come in: http://10.0.2.2:%d/#%s :)' % (hub.port, code))} -n {MAIN}"); check("shared text can hold one too", asks(), screen()[:900]); time.sleep(1); key("KEYCODE_Y")
     check("and the kernel dials that hub and greets the room", until(lambda: hub.met > met and hub.frames, 15) and hub.frames[0][:5] == b"HEME1" and len(hub.frames[0]) == 37, hub.frames[:1])
     n = hub.met; key("KEYCODE_HOME"); f = hub.frames; until(lambda: f and f[-1] is None, 8); start(); check("after hiding, it links again", until(lambda: hub.met > n and hub.frames, 15))
     n = hub.met; run("crash"); check("after a crash too", until(lambda: hub.met > n and hub.frames, 15) and state()["running"] == "true")
@@ -416,7 +415,7 @@ esac
         key("KEYCODE_F9"); check("and the talk key says so, and that typing works", shows("write down what you say"), words()); check("and opens no keyboard", not keyboard()); key("KEYCODE_ESCAPE")
 
         pc.shows("Nothing here yet"); pc_line("name desk"); pc_line("circle new"); m = pc_shows(r"http://127\.0\.0\.1:\d+/#[\w-]+"); check("the computer starts a circle", m, pc.text())
-        sh(f"am start -W -a android.intent.action.VIEW -d {q(m.group().replace('http', 'heme', 1))}"); tap_text("join"); check("the computer asks whether to let the phone in", pc_shows("let this device in"), pc.text()); time.sleep(1); pc.send("y"); check("the phone joins from the invitation", pc_shows("joined|● "), pc.text())
+        sh(f"am start -W -a android.intent.action.VIEW -d {q(m.group().replace('http', 'heme', 1))}"); check("the phone asks", shows("join this circle")); time.sleep(1); key("KEYCODE_Y"); check("the computer asks whether to let the phone in", pc_shows("let this device in"), pc.text()); time.sleep(1); pc.send("y"); check("the phone joins from the invitation", pc_shows("joined|● "), pc.text())
         pc_line("hands on"); time.sleep(1.5); typed("use desk"); a, b = shows(r"\b\d{3} ?\d{3}\b"), pc_shows(r"\b\d{3} ?\d{3}\b"); check("the same six digits on both", a and b and a.group() == b.group(), words() + pc.text()); shot("circle-digits")
         time.sleep(1); tap("y the same  "); pc.send("3"); check("both say yes, and the phone can talk", waits(lambda: "y the same" not in words() and spot(TALK)), words())
         if keyboard(): key("KEYCODE_BACK"); time.sleep(1)
@@ -746,7 +745,7 @@ def plain():
 def member(link):
     """The plain app, as a person has it: opened by the invitation, named on its own keyboard."""
     port = re.search(r":(\d+)/", link)[1]; adb("install", f"{ROOT}/out/heme.apk"); adb("reverse", f"tcp:{port}", f"tcp:{port}")
-    start(); time.sleep(3); sh(f"am start -W -a android.intent.action.VIEW -d {q(link.replace('http', 'heme', 1))}"); tap_text("join"); time.sleep(2)
+    start(); time.sleep(3); sh(f"am start -W -a android.intent.action.VIEW -d {q(link.replace('http', 'heme', 1))}"); time.sleep(2.5); key("KEYCODE_Y"); time.sleep(2)
     text("name android"); key("KEYCODE_ENTER"); time.sleep(1); shot("android"); print("up", flush=True); sys.stdin.read(); shot("android-end")
 
 try:

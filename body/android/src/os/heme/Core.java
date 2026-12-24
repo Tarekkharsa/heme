@@ -130,6 +130,7 @@ final class Core implements Runnable {
     private boolean kept; // Keep holds one quiet connection to the hub while nobody sees Heme
     private final java.util.ArrayList<Runnable> visitors = new java.util.ArrayList<>();
     private boolean ringing, asking;
+    private String invited = "";
     private long shookAt;
     private long next, writeAt = FOREVER, wrote, skew;
     int zone, restarts;
@@ -178,9 +179,12 @@ final class Core implements Runnable {
     /** An event for the kernel, from any thread. */
     void send(int what, int a, int b, int c, byte[] data) { post(() -> { if (running) tell(what, a, b, c, data); }); }
     /** A finger: 0 down, 1 moved, 2 up. */
-    void point(int kind, int x, int y, boolean tap) {
+    void point(int kind, int x, int y, boolean tap) { point(kind, x, y, tap, false); }
+    /** With `under`, another app lies over Heme there. It could hide what Heme asks, so no question is answered that way. */
+    void point(int kind, int x, int y, boolean tap, boolean under) {
         post(() -> {
             if (!running) return;
+            if (under && (typing(x, y) & 8) != 0) { if (kind != 0) tell(POINTER, 3, x, y, null); else tell(NOTE, 0, 0, 0, "Another app lies over the screen. Close it, then answer.".getBytes(StandardCharsets.US_ASCII)); return; }
             if (kind == 1) { tell(POINTER, 1, x, y, null); return; }
             if (kind == 0) { talked = false; forText = (typing(x, y) & 1) != 0; }
             tell(POINTER, kind, x, y, null);
@@ -310,7 +314,9 @@ final class Core implements Runnable {
      *  THE PLACE TO CHANGE when it says so itself. */
     private boolean inCall() { return running && !stopped && (typing(0, 0) & 2) != 0; }
 
-    void join(String invitation) { post(() -> { if (running) tell(JOIN, 0, 0, 0, invitation.getBytes(StandardCharsets.UTF_8)); }); }
+    /** A link. One that opened Heme is here before the kernel runs, and waits for it. */
+    void join(String invitation) { post(() -> { invited = invitation; if (running && !stopped) join(); }); }
+    private void join() { String s = invited; invited = ""; if (!s.isEmpty()) tell(JOIN, 0, 0, 0, s.getBytes(StandardCharsets.UTF_8)); }
 
     @Override public void run() {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
@@ -357,6 +363,7 @@ final class Core implements Runnable {
         running = true; redraw = true; next = 0; dialed = ""; hub = ""; endAt = 0; listening = false; strainAt = batteryAt = 0;
         tellRings();
         if (media != null) media.born();
+        join();
     }
 
     /** Hands something to the kernel. After a trap a new kernel carries on from the ledger. */

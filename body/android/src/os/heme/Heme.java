@@ -32,7 +32,6 @@ public final class Heme extends Activity implements Core.Host {
     private static final Pattern INVITATION = Pattern.compile("(?i)\\b(?:heme|https?)://([a-z0-9._:\\[\\]-]{1,255})/?#[!-~]{16,512}");
     private Core core;
     private Screen screen;
-    private AlertDialog asking;
 
     @Override protected void onCreate(Bundle old) {
         super.onCreate(old);
@@ -77,7 +76,6 @@ public final class Heme extends Activity implements Core.Host {
     @Override protected void onDestroy() {
         proved(false);
         screen.removeCallbacks(tooLate);
-        if (asking != null) asking.dismiss();
         if (core.host == this) core.host = null;
         super.onDestroy();
     }
@@ -114,25 +112,8 @@ public final class Heme extends Activity implements Core.Host {
         // The code on a printed sheet. It only shows a list or a page that is already on this device, so it needs no question.
         if (all.startsWith("heme:open/") && all.length() <= 600) { core.join(all); return; }
         Matcher m = INVITATION.matcher(all);
-        if (m.find()) ask(m.group(), m.group(1));
-        else core.send(Core.NOTE, 0, 0, 0, "There is no invitation in that text.".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-    }
-
-    /** Any app and any web page can send an invitation, so a person decides. */
-    private void ask(String invitation, String at) {
-        if (asking != null) asking.dismiss();
-        String link = invitation.replaceFirst("(?i)^heme://", "http://");
-        asking = new AlertDialog.Builder(this)
-            .setTitle(R.string.join_title)
-            .setMessage(getString(R.string.join_text, at))
-            .setPositiveButton(R.string.join_yes, (d, w) -> core.join(link))
-            .setNegativeButton(R.string.join_no, null)
-            .create();
-        asking.setOnDismissListener(d -> fullScreen());
-        asking.show();
-        // Another app may not lay something over the question and collect the tap.
-        asking.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
-        asking.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+        // Any app and any web page can send an invitation, so Heme asks the person, in the person's language.
+        core.join("outside " + (m.find() ? m.group().replaceFirst("(?i)^heme://", "http://") : ""));
     }
 
     // What the kernel asks for.
