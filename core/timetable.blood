@@ -1,0 +1,85 @@
+/// A timetable for school or work (catalogue/timetable.cell): "a timetable", "maths on Monday at 9". The same words make
+/// a calendar entry, so a lesson goes to the timetable only when the line names it, or a timetable is there and it is in
+/// front, or has that lesson, or the line says every week. When a timetable is there and none of that holds, Heme asks.
+namespace heme
+
+const TIMETABLE_MARK: str = "\non hour("
+/// What nobody has a lesson of. Such a line asks where it belongs, also right after the timetable was made.
+const TIMETABLE_NOT: str = "dentist doctor hairdresser barber vet appointment meeting interview party dinner lunch breakfast flight zahnarzt arzt friseur frisör tierarzt termin besprechung essen flug dentiste médecin medecin docteur coiffeur coiffeuse vétérinaire réunion rendez-vous dîner déjeuner vol dentista médico medico doctor peluquero peluquería veterinario cita reunión cena almuerzo vuelo طبيب الطبيب أسنان الأسنان دكتور الدكتور حلاق الحلاق موعد اجتماع عشاء غداء رحلة"
+
+/// A lesson in a line: what, the day of the week (1 Monday to 7 Sunday) and the minute it starts. What is "" when the
+/// line holds no day of the week and time.
+fn timetable_wish(line: str) -> (str, u64, u64, bool, bool) {
+    let english = cal_english(line)
+    let every = false
+    let words: Vec<str> = []
+    for x in english.split(" ") {
+        let low = lower(x)
+        // "add maths on Monday at 9 to the calendar" is the calendar's.
+        if low == "calendar" || low == "diary" { return ("", 0, 0, false, false) }
+        if low == "every" || low == "each" { every = true } else if low != "" { words.push(x.clone()) }
+    }
+    // "… in the timetable", "… im Stundenplan": the timetable is named, and its words are no part of the lesson.
+    let named = false
+    let row = said_row("timetable.word")
+    let kept: Vec<str> = []
+    for x in words {
+        if said_listed(row, tongue_fold(x)) {
+            named = true
+            while kept.len() > 0 && ask_listed(CAL_INTO, tongue_fold(lower(kept[kept.len() - 1]))) { let _ = kept.pop() ?? "" }
+            continue
+        }
+        kept.push(x.clone())
+    }
+    let .Some(w) = cal_wish(std.text.join(kept, " ")) else { return ("", 0, 0, named, every) }
+    if !w.day.starts_with("week ") || w.minute == CAL_NO_TIME || w.until != "" || w.what == "" { return ("", 0, 0, named, every) }
+    let n = ask_small_number(w.day[5..w.day.len()]) % 7
+    // A lesson at 3 is in the afternoon: nobody has school at 3 in the night.
+    let minute = if !w.sure && w.minute < 7 * 60 { w.minute + 12 * 60 } else { w.minute }
+    (w.what.clone(), if n == 0 { 7 } else { n }, minute, named, every)
+}
+
+/// Whether a timetable already has a lesson of that name.
+fn Desk.timetable_has(d: Desk, name: str, what: str) -> bool {
+    if d.thing_kept(name, "lessons") is .List(xs) { for x in xs { if tally_same(w_show(w_ring_field(x, "what")), what) { return true } } }
+    false
+}
+
+/// Answers a sentence about the timetable. False when it is somebody else's, which a lesson is when no timetable is there.
+pub fn Desk.timetable_hears(mut d: Desk, line: str) -> bool {
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 16 { return false }
+    let name = d.thing_of(TIMETABLE_MARK, "timetable")
+    if said_is(w, "timetable") {
+        if name == "" { return d.thing_make(catalogue_source("timetable"), d.word("timetable.made"), line) }
+        if d.draft_name() != name { d.show_on(name) }
+        d.glass.answer = [Line { text: d.word("timetable.how"), tone: 0 }]
+        return true
+    }
+    let (what, day, minute, named, every) = timetable_wish(line)
+    if what == "" { return false }
+    let said = d.word("timetable.added").replace("{what}", what).replace("{when}", "${d.cal_date_weekday(day)} ${cal_clock_text(minute)}")
+    if name == "" {
+        if !named { return false }
+        // "maths on Monday at 9 in my timetable" with none yet makes it with that lesson.
+        let src = ask_with_value(catalogue_source("timetable"), "lessons", "[(what: ${ask_quoted(what)}, day: $day, from: $minute)]")
+        return d.thing_make(src, said, line)
+    }
+    let elsewhere = false
+    for x in said_words(what) { if ask_listed(TIMETABLE_NOT, tongue_fold(x)) || ask_listed(TIMETABLE_NOT, x) { elsewhere = true } }
+    if !named && !every && (elsewhere || d.focus_name() != name) && !d.timetable_has(name, what) {
+        // The same words make an entry on one day: which is meant is the person's to say.
+        d.glass.answer = [Line { text: d.word_with("timetable.which", "what", what), tone: 6 }]
+        d.offer([NextUp { say: d.word("timetable.button"), line: "$line ${d.word("timetable.in")}", does: .Line }, NextUp { say: d.word("timetable.cal.button"), line: d.word("timetable.cal.line").replace("{line}", line), does: .Line }], "")
+        return true
+    }
+    if !d.thing_do(name, "add", [.Text(what.clone()), .Num(day.to_i64() * W_ONE), .Num(minute.to_i64() * W_ONE)]) { return false }
+    d.list_told(said)
+    true
+}
+
+/// "Monday", in the person's language.
+fn Desk.cal_date_weekday(d: Desk, day: u64) -> str {
+    let names = w_names(words_tongue(d.settle_tongue()), "time.days", W_DAYS).split(" ")
+    if day % 7 < names.len() { names[day % 7].clone() } else { "" }
+}

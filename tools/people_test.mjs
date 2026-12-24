@@ -244,9 +244,9 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
     const who = `parent on a ${dev}`, p = await person(o)
     p.say('we need a shopping list for the family'); p.wait(600); p.press(/keep/, 0, 0, true); p.wait(1200)
     p.say('add milk, nappies and pasta'); p.wait(400)
-    check(who, 'three things go on the list', p.shows(/milk, nappies and pasta are on Family now/i), p)
+    check(who, 'three things go on the list', p.shows(/milk, nappies and pasta are on Shopping now/i), p)
     p.say('I bought the milk'); p.wait(400)
-    check(who, 'the milk is ticked, and it says how to undo', p.shows(/Milk: ticked on Family/) && p.shows(/undo that/), p)
+    check(who, 'the milk is ticked, and it says how to undo', p.shows(/Milk: ticked on Shopping/) && p.shows(/undo that/), p)
     if (dev === 'phone') { p.wait(1500); p.shot(`${shots}/people-parent-list.png`, 16) }
     p.say('football practice for Tom every tuesday at 5pm'); p.wait(500); p.press(/keep/, 0, 0, true); p.wait(1200)
     p.say('dentist on thursday at 3'); p.wait(500)
@@ -263,6 +263,43 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
   check(who, 'the doctor moves to Saturday, with no digit in the name', p.text().normalize('NFKC').includes('15:00') && !/الطبيب ?٣/.test(p.text()), p)
   p.say('كم الساعة الآن'); p.wait(400); plain(who, p)
   p.wait(1500); p.shot(`${shots}/people-parent-arabic.png`, 16)
+}
+{ // What people opened their old phone for, without an AI and without the net: prayer times, a price list and a till,
+  // flashcards, a timetable, units. Pictures: out/shots/people-things-*.png.
+  const who = 'old phone things', p = await person({ ...phone, powers: 2048 | 8192 | 16384, zone: 120 })
+  p.say('I live in Cairo'); p.wait(300)
+  p.say('prayer times'); p.wait(900)
+  check(who, 'prayer times come for the town, worked out here', p.shows(/Fajr/) && p.shows(/Maghrib/) && p.shows(/Egyptian/), p)
+  p.press(/keep/, 0, 0, true); p.wait(1200); p.shot(`${shots}/people-things-prayer.png`, 16)
+  p.say('when is maghrib'); p.wait(300)
+  check(who, '"when is maghrib" is a time', p.shows(/Maghrib is at \d+:\d\d/), p)
+  p.say('20 euros in dollars'); p.wait(300)
+  check(who, 'money without the net is said kindly', p.shows(/need the net/), p)
+  p.say('5 miles in km'); p.wait(300)
+  check(who, 'units are worked out here', p.shows(/8\.05 km/), p)
+  p.say('a price list: bread 2, croissant 1.50, coffee 2.50'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(1200)
+  p.say('croissants are 1.60 now'); p.wait(300); p.say('add up 2 breads and 3 coffees'); p.wait(300)
+  check(who, 'the price list adds up in cents', p.shows(/11\.50/), p)
+  p.shot(`${shots}/people-things-prices.png`, 16)
+  p.say('make flashcards for biology'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(1200)
+  p.say('mitochondria is the power house of the cell'); p.wait(300); p.say('DNA is the code of life'); p.wait(300)
+  p.say('quiz me on biology'); p.wait(300)
+  check(who, 'a quiz asks the first card', p.shows(/Mitochondria\?/), p)
+  p.say('no'); p.wait(300)
+  check(who, '"no" answers the card, and the next comes', p.shows(/power house/) && p.shows(/DNA\?/), p)
+  p.say('stop'); p.wait(300); p.shot(`${shots}/people-things-cards.png`, 16); plain(who, p)
+}
+{ // The same in Arabic, and a timetable on a computer: the week side by side.
+  const who = 'old phone things in Arabic', p = await person({ ...phone, powers: 2048 | 8192 | 16384, zone: 180 })
+  p.say('بالعربية'); p.wait(300); p.say('أسكن في القاهرة'); p.wait(300)
+  p.say('أوقات الصلاة'); p.wait(900); p.key('y'.codePointAt(0)); p.wait(1200)
+  check(who, 'prayer times in Arabic', p.text().normalize('NFKC').includes([...'المغرب'].reverse().join('')) || p.text().includes('المغرب'), p)
+  p.shot(`${shots}/people-things-prayer-arabic.png`, 16)
+  const c = await person({ cols: 110, rows: 34, powers: 2048 | 8192 | 16384 })
+  c.say('a timetable'); c.wait(900); c.press(/keep/, 0, 0, true); c.wait(1200)
+  for (const s of ['maths on monday at 9', 'physics on tuesday at 10', 'art on friday at 2']) { c.say(s); c.wait(300) }
+  check(who, 'the timetable shows the week on a computer', c.shows(/Mon/) && c.shows(/Fri/) && c.shows(/Physics/), c)
+  c.shot(`${shots}/people-things-timetable.png`, 16)
 }
 { // Paper: somebody prints a list, an essay, a list in Arabic and a month. Each sheet is laid out on A4 and Letter
   // by headless Chrome, and its pages are kept as pictures to look at: out/shots/paper-*.png.
@@ -300,6 +337,13 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
     sheets.push(['month', sheet(who, 'a month', p, h => /August 2027/.test(h) && /<table/.test(h) && /Dentist/.test(h))])
     p.say('print my appointments on 14 august'); p.wait(400)
     sheet(who, 'a day', p, h => /10:00/.test(h) && /Dentist/.test(h)) }
+  { const who = 'printing for the fridge', p = await person({ ...phone, powers: phone.powers | printer })
+    p.say('a shopping list with milk, eggs and bread'); p.wait(900); p.press(/keep/, 0, 0, true); p.wait(1200)
+    p.say('dentist tomorrow at 10'); p.wait(500); p.press(/keep/, 0, 0, true); p.wait(1200)
+    p.say('print for the fridge'); p.wait(400)
+    sheets.push(['fridge', sheet(who, 'the next days and the shopping list', p, h => /Dentist/.test(h) && /<li[^>]*><i><\/i><span>Milk</.test(h))])
+    p.say('print my card'); p.wait(400)
+    check(who, 'without a card, printing one prints nothing', p.sheets.length === 0, p) }
   { const who = 'a watch that cannot print', p = await person({ cols: 22, rows: 11, body: 'wear', round: true })
     p.say('print my shopping list'); p.wait(400)
     check(who, 'it says so and what would help, and prints nothing', p.sheets.length === 0 && p.shows(/can't print/), p) }

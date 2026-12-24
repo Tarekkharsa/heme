@@ -1,0 +1,231 @@
+/// Prayer times, sunrise and sunset, worked out on the device from the place and the date: no net and no AI. The sums
+/// are those of catalogue/prayer-times.cell, in the widget language with its whole-number sines, so what the person
+/// sees, what rings and what Heme says aloud come from one place. This file hears the sentences about them.
+namespace heme
+
+/// What a `let` of a widget comes to now, worked out on a copy so that nothing of it changes. `.None` when it fails.
+pub fn Widget.worked(w: Widget, name: str, env: Env, files: Vec<File>, plugins: Vec<Widget>) -> WVal {
+    let .Some(n) = w_def_at(w.code.lets, name) else { return .None }
+    let c = w.clone()
+    c.run.fresh(c.code)
+    c.run.drawing = false
+    let got = try w_let(mut c.run, c.code, n, [], env, files, plugins, 0)
+    match move got { .Ok(v) => v, .Err(_) => .None }
+}
+
+/// The `on` block only prayer times have.
+const PRAYER_MARK: str = "\non reckon("
+const PRAYER_KEYS: [str; 6] = ["prayer.fajr", "prayer.sunrise", "prayer.dhuhr", "prayer.asr", "prayer.maghrib", "prayer.isha"]
+/// The ways of reckoning, as the cell has them. Each has a row `prayer.way.KEY` of its names.
+const PRAYER_WAYS: str = "mwl makkah egypt isna karachi turkey gulf singapore france"
+/// The way most people of a town keep, when it is a town of the list; elsewhere the Muslim World League's.
+const PRAYER_TOWN_WAYS: str = "Mecca=makkah|Medina=makkah|Riyadh=makkah|Jeddah=makkah|Cairo=egypt|Istanbul=turkey|Karachi=karachi|Lahore=karachi|Dhaka=karachi|Delhi=karachi|Mumbai=karachi|Bangalore=karachi|Dubai=gulf|Abu Dhabi=gulf|Sharjah=gulf|Singapore=singapore|Kuala Lumpur=singapore|Jakarta=singapore|New York=isna|Boston=isna|Washington=isna|Miami=isna|Toronto=isna|Montreal=isna|Chicago=isna|Houston=isna|Dallas=isna|Denver=isna|Phoenix=isna|Los Angeles=isna|San Francisco=isna|Seattle=isna|Vancouver=isna"
+
+/// Which of the six these words are, or 6.
+fn prayer_which(w: Vec<str>) -> u64 {
+    for k in 0u64..6 { if said_is(w, PRAYER_KEYS[k]) { return k } }
+    6
+}
+
+/// The way of reckoning these words name, or "".
+fn prayer_way_named(w: Vec<str>) -> str {
+    for key in PRAYER_WAYS.split(" ") { if said_is(w, "prayer.way.$key") { return key.clone() } }
+    ""
+}
+
+/// One of the six named among the words, and where, or 6.
+fn prayer_named(w: Vec<str>) -> u64 {
+    for i in 0..w.len() { for n in 1u64..4 {
+        if i + n > w.len() { continue }
+        let k = prayer_which(w.slice(i, i + n))
+        if k < 6 { return k }
+    } }
+    6
+}
+
+/// A place: its name, latitude and longitude as the widget language writes them. Empty when it isn't a town of the list.
+fn prayer_town(said: str) -> (str, str, str) {
+    let town = where_clean(said)
+    if town == "" { return ("", "", "") }
+    for row in ASK_CITIES.split("\n") {
+        let f = row.split("|")
+        if f.len() == 6 && f[0] == town { return (town, f[2].clone(), f[3].clone()) }
+    }
+    (town, "", "")
+}
+
+/// Where the times are for: the town of a prayer widget, else where the person lives, else the home of a weather. The
+/// name alone when Heme knows the town but not where on earth it is.
+fn Desk.prayer_place(d: Desk) -> (str, str, str) {
+    let name = d.thing_of(PRAYER_MARK, "prayer-times")
+    if name != "" {
+        let .Some(w) = d.thing_widget(name) else { return ("", "", "") }
+        return (w_show(w.kept("town")), w_show(w.kept("lat")), w_show(w.kept("lon")))
+    }
+    let lives = d.lives_in()
+    if lives != "" {
+        let t = prayer_town(lives)
+        if t.1 != "" { return t }
+    }
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || !f.text.contains("let homelat = ") { continue }
+        let lat = ask_value_of(f.text, "homelat")
+        let lon = ask_value_of(f.text, "homelon")
+        if lat != "" && lon != "" { return (ask_value_of(f.text, "home").replace("\"", ""), lat, lon) }
+    }
+    (lives, "", "")
+}
+
+/// The cell for a place, with the way its people keep.
+fn prayer_source(town: str, lat: str, lon: str) -> str {
+    let way = "mwl"
+    for p in PRAYER_TOWN_WAYS.split("|") { if p.starts_with("$town=") { way = p[town.len() + 1..p.len()].clone() } }
+    let src = ask_with_value(catalogue_source("prayer-times"), "town", ask_quoted(town))
+    ask_with_value(ask_with_value(ask_with_value(src, "lat", lat), "lon", lon), "method", "\"$way\"")
+}
+
+/// The widget to work the times out with: the one kept, else one for the place that isn't kept.
+fn Desk.prayer_widget(d: Desk) -> Option<Widget> {
+    let name = d.thing_of(PRAYER_MARK, "prayer-times")
+    if name != "" { return d.thing_widget(name) }
+    let (town, lat, lon) = d.prayer_place()
+    if lat == "" { return .None }
+    try { .Some(parse_widget(prayer_source(town, lat, lon))?) } catch { _ => .None }
+}
+
+/// When one of the six is, today or, when it is over, tomorrow: "Maghrib is at 16:52 today." Sunset and sunrise
+/// without what a way of reckoning adds, with `sun`.
+fn Desk.prayer_say(mut d: Desk, w: Widget, k: u64, sun: bool) {
+    let env = d.env()
+    let here = w.worked(if sun { "sun" } else { "here" }, env, d.store.files, d.glass.plugins)
+    let minute = thing_whole(w.worked("minute", env, d.store.files, d.glass.plugins), 0)
+    let col = if sun { if k == 1 { 0u64 } else { 1u64 } } else { k }
+    let at = thing_whole(thing_at(thing_at(here, 0), col), -1)
+    let day = "prayer.today"
+    if at >= 0 && at <= minute {
+        at = thing_whole(thing_at(thing_at(here, 1), col), -1)
+        day = "prayer.tomorrow"
+    }
+    if at < 0 {
+        d.glass.answer = [Line { text: d.word("prayer.polar"), tone: 0 }]
+        return
+    }
+    let key = if sun { if k == 1 { "sun.rise" } else { "sun.set" } } else { "prayer.at" }
+    let names = w.worked("names", env, d.store.files, d.glass.plugins)
+    d.glass.answer = [Line { text: d.word(key).replace("{name}", w_show(thing_at(names, k))).replace("{time}", things_clock(at)).replace("{day}", d.word(day)), tone: 0 }]
+    let town = w_show(w.kept("town"))
+    if town != "" { d.glass.answer.push(Line { text: d.word_with("prayer.for", "town", town), tone: 1 }) }
+}
+
+/// The next prayer, as the widget shows it on top.
+fn Desk.prayer_next(d: Desk, w: Widget) -> str {
+    let env = d.env()
+    let c = w.worked("coming", env, d.store.files, d.glass.plugins)
+    let at = thing_whole(w_ring_field(c, "at"), 0)
+    let late = thing_whole(w.worked("late", env, d.store.files, d.glass.plugins), 0)
+    d.word("prayer.next").replace("{name}", w_show(w_ring_field(c, "name"))).replace("{time}", things_clock(at)).replace("{left}", things_clock(late))
+}
+
+/// Shows prayer times, making them for the place when there are none: "prayer times", "أوقات الصلاة", "prayer times in Cairo".
+fn Desk.prayer_open(mut d: Desk, said_town: str, line: str, ring: bool) -> bool {
+    let name = d.thing_of(PRAYER_MARK, "prayer-times")
+    if name != "" && said_town == "" && !ring {
+        if !d.on_glass(name) { d.put_on(name) }
+        d.show_on(name)
+        if d.thing_widget(name) is .Some(w) { d.glass.answer = [Line { text: d.prayer_next(w), tone: 0 }] }
+        return true
+    }
+    let (town, lat, lon) = if said_town != "" { prayer_town(said_town) } else { d.prayer_place() }
+    if lat == "" {
+        if said_town != "" || town != "" {
+            d.glass.answer = [Line { text: d.word_with("prayer.where", "town", if town == "" { said_town } else { town }), tone: 4 }]
+            return true
+        }
+        // Asked once, kept for everything that needs it: then the line is heard again.
+        d.things.after = line.clone()
+        d.where_ask()
+        return true
+    }
+    if name != "" {
+        let _ = d.thing_do(name, "place", [.Text(town.clone()), thing_num(lat), thing_num(lon)])
+        d.glass.answer = [Line { text: d.word_with("prayer.for", "town", town), tone: 0 }]
+        return true
+    }
+    let src = prayer_source(town, lat, lon)
+    if ring {
+        let env = d.env()
+        src = ask_with_value(ask_with_value(ask_with_value(src, "ringing", "true"), "since", "${env.utc / 1000}"), "from", "${(env.utc / 1000 + env.zone.to_u64() * 60) / 86400}")
+    }
+    let .Ok(w) = try parse_widget(src) else { return false }
+    d.thing_make(src, d.prayer_next(w), line)
+}
+
+/// Answers a sentence about prayer times, sunrise or sunset. False when it is somebody else's.
+pub fn Desk.prayer_hears(mut d: Desk, line: str) -> bool {
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 14 { return false }
+    if said_is(w, "prayer.times") { return d.prayer_open("", line, false) }
+    for f in said_fits(w, "prayer.times.in") { if f.len() == 1 && prayer_town(f[0]).0 != "" { return d.prayer_open(f[0], line, false) } }
+    let sun = said_is(w, "sun.set") || said_is(w, "sun.rise")
+    let k = prayer_which(w)
+    if k == 6 { for f in said_fits(w, "prayer.when") { if f.len() == 1 && prayer_which(said_words(f[0])) < 6 { k = prayer_which(said_words(f[0])) } } }
+    if sun || k < 6 {
+        let .Some(pw) = d.prayer_widget() else {
+            if d.prayer_place().0 != "" {
+                d.glass.answer = [Line { text: d.word_with("prayer.where", "town", d.prayer_place().0), tone: 4 }]
+                return true
+            }
+            d.things.after = line.clone()
+            d.where_ask()
+            return true
+        }
+        d.prayer_say(pw, if sun { if said_is(w, "sun.rise") { 1 } else { 4 } } else { k }, sun)
+        if d.thing_of(PRAYER_MARK, "prayer-times") == "" && !sun { d.offer_lines([d.word("prayer.button")]) }
+        return true
+    }
+    let name = d.thing_of(PRAYER_MARK, "prayer-times")
+    let ring = said_is(w, "prayer.ring")
+    if ring || said_is(w, "prayer.quiet") {
+        if name == "" { return if ring { d.prayer_open("", line, true) } else { false } }
+        let on = d.thing_kept(name, "ringing") is .Bool(true)
+        if on != ring { let _ = d.thing_do(name, "ring", []) }
+        d.glass.answer = [Line { text: d.word(if ring { "prayer.ring.on" } else { "prayer.ring.off" }), tone: 0 }]
+        return true
+    }
+    // The rest changes prayer times that are there; without them each is somebody else's.
+    if name == "" { return false }
+    let .Some(pw) = d.thing_widget(name) else { return false }
+    if said_is(w, "prayer.how") {
+        d.glass.answer = [Line { text: d.word("prayer.how").replace("{way}", w_show(w_ring_field(pw.worked("way", d.env(), d.store.files, d.glass.plugins), "name"))), tone: 0 }, Line { text: d.word("prayer.high"), tone: 1 }]
+        return true
+    }
+    if said_is(w, "prayer.hanafi") || said_is(w, "prayer.shafii") {
+        let hanafi = said_is(w, "prayer.hanafi")
+        if (thing_whole(pw.kept("asr"), 1) == 2) != hanafi { let _ = d.thing_do(name, "school", []) }
+        d.glass.answer = [Line { text: d.word(if hanafi { "prayer.hanafi.on" } else { "prayer.hanafi.off" }), tone: 0 }]
+        return true
+    }
+    let key = ""
+    for f in said_fits(w, "prayer.method") { if f.len() == 1 && prayer_way_named(said_words(f[0])) != "" { key = prayer_way_named(said_words(f[0])) } }
+    if key != "" {
+        let _ = d.thing_do(name, "reckon", [.Text(key.clone())])
+        let way = if d.thing_widget(name) is .Some(now) { w_show(w_ring_field(now.worked("way", d.env(), d.store.files, d.glass.plugins), "name")) } else { key.clone() }
+        d.glass.answer = [Line { text: d.word_with("prayer.method.set", "way", way), tone: 0 }]
+        return true
+    }
+    // "Fajr 2 minutes later", "أخر العشاء ٥ دقائق": one of the six, a number and which way.
+    let p = prayer_named(w)
+    let later = false
+    let earlier = false
+    let by: i64 = -1
+    for x in w {
+        if said_listed(said_row("prayer.later"), x) { later = true }
+        if said_listed(said_row("prayer.earlier"), x) { earlier = true }
+        if x.len() > 0 && x.len() < 3 && ask_all_digits(x) { by = ask_small_number(x).to_i64() }
+    }
+    if p == 6 || later == earlier || by < 0 { return false }
+    let shift = if later { by } else { 0 - by }
+    let _ = d.thing_do(name, "shift", [.Num(p.to_i64() * W_ONE), .Num(shift * W_ONE)])
+    d.glass.answer = [Line { text: d.word(if later { "prayer.later" } else { "prayer.earlier" }).replace("{name}", w_show(thing_at(pw.worked("names", d.env(), d.store.files, d.glass.plugins), p))).replace("{n}", "$by"), tone: 0 }]
+    true
+}

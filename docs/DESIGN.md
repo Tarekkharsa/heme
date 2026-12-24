@@ -178,8 +178,8 @@ Values: numbers (decimal, exact to six places, no floats, so every machine agree
 
 Functions: `round floor ceil abs min max sum len upper lower trim join(list, sep) split(text, sep) slice(x, from, to) contains(x, y)
 range(n) sort(list) number(text) text(x) fixed(x, places) pad(x, width) clock(format, hours) random(n) file(path)` (needs read)
-`date(day)` (`(year, month, day, weekday)` of a day since 1970) `days(year, month, day)` (the other way round)
-`now` (seconds since 1970, UTC), `today` (`(year, month, day, weekday, hour, minute, second)`, local), `device`.
+`date(day)` (`(year, month, day, weekday)` of a day since 1970) `days(year, month, day)` (the other way round) `sin cos tan(degrees)` `asin acos(x)` `atan(y, x)` (degrees, in whole millionths: prayer times are worked out with them)
+`now` (seconds since 1970, UTC), `today` (`(year, month, day, weekday, hour, minute, second)`, local), `device`, `wide` (true when the glass has room for a week side by side, false on a phone or a watch).
 `clock` fills `HH H12 MM SS AM DDDD DDD D MMMM MMM YYYY MO`; without `hours` it is local time, with it UTC plus that many hours.
 
 Limits: source 16 KB, state 64 KB, 20,000 steps per event or picture, lists 2,000 long. Passing one stops that event with
@@ -551,6 +551,38 @@ shows or the day chosen in it, any other widget what it says, line by line.
   session, Windows, the terminal and a computer that runs only Heme don't say it: they have no engine that lays out a page, and handing
   HTML to CUPS or the old Windows one would print it badly. They pass the print to a phone or a browser in the circle.
 - **The log** keeps that a sheet was made and how many parts it had, never its words.
+- **For the fridge.** "Print for the fridge" is one sheet of the next seven days in the calendar and what is still on the shopping
+  list. It is a sheet like the others, `print fridge` to another device.
+- **The card** (`core/card_print.blood`). "Print my card" prints the card that brings everything back as one page to fold: its picture
+  and eight groups above a dashed line, what to do with it below. Whoever holds it holds the person's things, so it is asked by a card
+  that only a touch or a key at this device answers, after a sentence of that person (not another device's keys, not a model); it is
+  never sent to another device to print and never kept as a wish that waits; and the sheet leaves memory once `heme_sheet` gave it,
+  or after two minutes.
+
+## Things of the old phone
+
+What people still opened an old phone for, made without a model and without the net, by words in the five languages and by touch
+(`core/things.blood` and the files it names). Each is a catalogue cell, so it goes round the circle, is shared and undone like any widget.
+Words are about the thing in focus or, for six lines, the one just made or changed; where another meaning fits as well, Heme asks.
+
+- **Prayer times** (`catalogue/prayer-times.cell`, `core/prayer.blood`): "prayer times", "أوقات الصلاة", "when is maghrib", "when does it
+  get dark". Worked out in the cell from the place and the date with the widget language's whole-number sines, after the US Naval
+  Observatory's formulas, twice per time; within 2 minutes of timeanddate.com's sun for seven towns in four seasons, of Diyanet's
+  timetable for Istanbul and of JAKIM's for Kuala Lumpur (`core/prayer_tests.blood`). The place is the one the person lives in, asked
+  once. Nine ways of reckoning (the town's own by default), Asr by the Hanafi school, minutes added to each. Where the sun doesn't sink
+  far enough, Fajr and Isha are a share of the night (the angle's sixtieth part, a seventh, or half, as chosen), and beyond latitude 65°
+  the times of 65° are used; the widget says so. "Ring for prayers" rings the five like a reminder.
+- **Tables of amounts** (`catalogue/price-list.cell`, `core/tally.blood`): "a price list: bread 2, croissant 1.50", "my budget: rent 800,
+  food 300" (with a total), "croissants are 1.60 now", "take the coffee out", "add up 2 breads and 3 coffees", "a till". Amounts are whole
+  cents; commas and points are read as either language writes them, Arabic digits too, and shown with the person's.
+- **Flashcards** (`catalogue/flashcards.cell`, `core/study.blood`): "make flashcards for biology", then "mitochondria is the power house of
+  the cell". "Quiz me on biology" says each front; "turn", "I knew it", "no" and "stop" answer, also by voice. A card that wasn't known
+  comes back after the next one, a known one later and later.
+- **A timetable** (`catalogue/timetable.cell`, `core/timetable.blood`): "maths on Monday at 9". The week side by side where `wide`, today
+  (or the next day with lessons) on a phone or a watch. A lesson goes in when the line names the timetable, it is in focus, has that
+  lesson or the line says every week; otherwise, with a timetable there, Heme asks: every week, or once in the calendar.
+- **Units** (`core/units.blood`): "5 miles in km", "a cup in ml", "180 °C in Fahrenheit" are answered on the device. Money is not a unit:
+  without the net "20 euros in dollars" says that today's rate needs it.
 
 ## Wishes that wait
 

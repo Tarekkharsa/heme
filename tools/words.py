@@ -1439,6 +1439,136 @@ WAITING = [
     ("wait.forgot", "Forgotten. Nothing is waiting now.", "نُسيت. لا شيء ينتظر الآن.", "Vergessen. Jetzt wartet nichts mehr.", "Oublié. Plus rien n’attend.", "Olvidado. Ya no espera nada."),
 ]
 
+# Things people opened an old phone for (core/things.blood and the files next to it).
+THINGS = [
+    ("prayer.next", "Next is {name} at {time}, in {left}.", "التالية {name} الساعة {time}، بعد {left}.", "Als Nächstes {name} um {time}, in {left}.", "Prochaine : {name} à {time}, dans {left}.", "La próxima es {name} a las {time}, dentro de {left}."),
+    ("prayer.at", "{name} is at {time} {day}.", "{name} الساعة {time} {day}.", "{name} ist {day} um {time}.", "{name} est à {time} {day}.", "{name} es a las {time} {day}."),
+    ("prayer.today", "today", "اليوم", "heute", "aujourd’hui", "hoy"),
+    ("prayer.tomorrow", "tomorrow", "غداً", "morgen", "demain", "mañana"),
+    ("prayer.for", "Worked out on this device for {town}, from the sun.", "محسوبة على هذا الجهاز لـ{town} من الشمس.", "Auf diesem Gerät für {town} aus dem Sonnenstand berechnet.", "Calculé sur cet appareil pour {town}, d’après le soleil.", "Calculado en este dispositivo para {town}, a partir del sol."),
+    ("prayer.polar", "The sun doesn't sink that far there today.", "الشمس لا تنزل إلى هذا الحد هناك اليوم.", "Die Sonne sinkt dort heute nicht so tief.", "Le soleil ne descend pas si bas là-bas aujourd’hui.", "El sol no baja tanto allí hoy."),
+    ("prayer.where", "I don't know where {town} is on the map. Say the nearest big city, like “prayer times in Cairo”.", "لا أعرف موقع {town} على الخريطة. قل أقرب مدينة كبيرة، مثل «أوقات الصلاة في القاهرة».", "Ich weiß nicht, wo {town} auf der Karte liegt. Nennen Sie die nächste große Stadt, etwa „Gebetszeiten in Kairo“.", "Je ne sais pas où se trouve {town} sur la carte. Dites la grande ville la plus proche, par exemple « horaires de prière à Caire ».", "No sé dónde está {town} en el mapa. Diga la ciudad grande más cercana, por ejemplo «horarios de oración en El Cairo»."),
+    ("prayer.button", "prayer times", "أوقات الصلاة", "Gebetszeiten", "horaires de prière", "horarios de oración"),
+    ("prayer.ring.on", "I'll ring at Fajr, Dhuhr, Asr, Maghrib and Isha.", "سأنبهك عند الفجر والظهر والعصر والمغرب والعشاء.", "Ich klingle zu Fadschr, Dhuhr, Asr, Maghrib und Ischa.", "Je sonnerai à Fajr, Dhuhr, Asr, Maghrib et Isha.", "Sonaré en Fajr, Dhuhr, Asr, Maghrib e Isha."),
+    ("prayer.ring.off", "No more ringing for the prayers.", "لن أنبهك للصلوات بعد الآن.", "Kein Klingeln mehr zu den Gebeten.", "Je ne sonne plus pour les prières.", "Ya no suena para las oraciones."),
+    ("prayer.how", "Worked out on this device from the sun and the place, by the {way}. In its settings you can choose another way, Asr by the Hanafi school, and move each prayer by minutes.", "محسوبة على هذا الجهاز من الشمس والمكان، حسب {way}. في إعداداتها يمكنك اختيار طريقة أخرى، والعصر حسب المذهب الحنفي، وتقديم كل صلاة أو تأخيرها بدقائق.", "Auf diesem Gerät aus Sonne und Ort berechnet, nach {way}. In den Einstellungen können Sie eine andere Methode wählen, Asr nach der hanafitischen Schule, und jedes Gebet um Minuten verschieben.", "Calculé sur cet appareil d’après le soleil et le lieu, selon {way}. Dans ses réglages, vous pouvez choisir une autre méthode, l’asr hanafite, et décaler chaque prière de quelques minutes.", "Calculado en este dispositivo a partir del sol y del lugar, según {way}. En sus ajustes puede elegir otro método, el asr hanafí y mover cada oración unos minutos."),
+    ("prayer.high", "Where the sun doesn't sink far enough, Fajr and Isha are a share of the night; beyond latitude 65° the times of 65° are used.", "حيث لا تنزل الشمس بما يكفي، يكون الفجر والعشاء جزءاً من الليل؛ وبعد خط العرض 65° تُستعمل أوقات خط 65°.", "Wo die Sonne nicht tief genug sinkt, sind Fadschr und Ischa ein Teil der Nacht; jenseits von 65° Breite gelten die Zeiten von 65°.", "Là où le soleil ne descend pas assez, Fajr et Isha sont une part de la nuit ; au-delà de 65° de latitude, on prend les heures de 65°.", "Donde el sol no baja lo suficiente, Fajr e Isha son una parte de la noche; más allá de 65° de latitud se usan las horas de 65°."),
+    ("prayer.hanafi.on", "Asr by the Hanafi school now: when a shadow is twice as long as what casts it.", "العصر الآن حسب المذهب الحنفي: حين يصير الظل مثلي طول الشيء.", "Asr jetzt nach der hanafitischen Schule: wenn der Schatten doppelt so lang ist wie das, was ihn wirft.", "L’asr est maintenant hanafite : quand l’ombre est deux fois plus longue que l’objet.", "Asr ahora según la escuela hanafí: cuando la sombra mide el doble que lo que la proyecta."),
+    ("prayer.hanafi.off", "Asr when a shadow is as long as what casts it, as most schools have it.", "العصر حين يصير الظل مثل طول الشيء، كما عند الجمهور.", "Asr, wenn der Schatten so lang ist wie das, was ihn wirft, wie bei den meisten Schulen.", "L’asr quand l’ombre est aussi longue que l’objet, comme pour la plupart des écoles.", "Asr cuando la sombra mide lo mismo que lo que la proyecta, como en la mayoría de escuelas."),
+    ("prayer.method.set", "Now by the {way}.", "الآن حسب {way}.", "Jetzt nach {way}.", "Maintenant selon {way}.", "Ahora según {way}."),
+    ("prayer.later", "{name} {n} minutes later now.", "{name} متأخرة {n} دقائق الآن.", "{name} jetzt {n} Minuten später.", "{name} {n} minutes plus tard maintenant.", "{name} {n} minutos más tarde ahora."),
+    ("prayer.earlier", "{name} {n} minutes earlier now.", "{name} مقدّمة {n} دقائق الآن.", "{name} jetzt {n} Minuten früher.", "{name} {n} minutes plus tôt maintenant.", "{name} {n} minutos antes ahora."),
+    ("sun.set", "The sun sets at {time} {day}.", "تغرب الشمس الساعة {time} {day}.", "Die Sonne geht {day} um {time} unter.", "Le soleil se couche à {time} {day}.", "El sol se pone a las {time} {day}."),
+    ("sun.rise", "The sun rises at {time} {day}.", "تشرق الشمس الساعة {time} {day}.", "Die Sonne geht {day} um {time} auf.", "Le soleil se lève à {time} {day}.", "El sol sale a las {time} {day}."),
+    ("table.made", "A price list with {n} rows.", "قائمة أسعار فيها {n} بنود.", "Eine Preisliste mit {n} Zeilen.", "Une liste de prix de {n} lignes.", "Una lista de precios con {n} filas."),
+    ("table.made.sums", "A table with {n} rows and their total.", "جدول فيه {n} بنود ومجموعها.", "Eine Tabelle mit {n} Zeilen und ihrer Summe.", "Un tableau de {n} lignes avec leur total.", "Una tabla con {n} filas y su total."),
+    ("table.empty", "A price list. Say the prices, like “bread 2.50, coffee 3”.", "قائمة أسعار. قل الأسعار، مثل «خبز 2.50، قهوة 3».", "Eine Preisliste. Sagen Sie die Preise, etwa „Brot 2,50, Kaffee 3“.", "Une liste de prix. Dites les prix, par exemple « pain 2,50, café 3 ».", "Una lista de precios. Diga los precios, por ejemplo «pan 2,50, café 3»."),
+    ("table.till", "The till: press what is sold, and “paid” when it is paid.", "الصندوق: اضغط ما يُباع، ثم «دُفع» حين يُدفع.", "Die Kasse: Drücken Sie, was verkauft wird, und „bezahlt“, wenn bezahlt ist.", "La caisse : appuyez sur ce qui est vendu, puis « payé » quand c’est payé.", "La caja: pulse lo que se vende y «pagado» cuando se pague."),
+    ("table.till.first", "A till needs prices: say them, like “bread 2.50, coffee 3”.", "الصندوق يحتاج أسعاراً: قلها، مثل «خبز 2.50، قهوة 3».", "Eine Kasse braucht Preise: Sagen Sie sie, etwa „Brot 2,50, Kaffee 3“.", "Une caisse a besoin de prix : dites-les, par exemple « pain 2,50, café 3 ».", "Una caja necesita precios: dígalos, por ejemplo «pan 2,50, café 3»."),
+    ("table.put", "{name}: {amount} now.", "{name}: {amount} الآن.", "{name}: jetzt {amount}.", "{name} : {amount} maintenant.", "{name}: {amount} ahora."),
+    ("table.added", "Added {name}: {amount}.", "أضفت {name}: {amount}.", "{name} hinzugefügt: {amount}.", "{name} ajouté : {amount}.", "Añadido {name}: {amount}."),
+    ("table.out", "{name} is off the table.", "حذفت {name} من الجدول.", "{name} ist gestrichen.", "{name} est retiré du tableau.", "{name} está fuera de la tabla."),
+    ("table.sum", "{items}: {sum}.", "{items}: {sum}.", "{items}: {sum}.", "{items} : {sum}.", "{items}: {sum}."),
+    ("table.unknown", "“{name}” isn't on the price list, so it isn't in that sum.", "«{name}» ليس في قائمة الأسعار، فليس في هذا المجموع.", "„{name}“ steht nicht auf der Preisliste und ist darum nicht in der Summe.", "« {name} » n’est pas sur la liste de prix, donc pas dans ce total.", "«{name}» no está en la lista de precios, así que no entra en la suma."),
+    ("units.is", "{a} is {b}.", "{a} = {b}.", "{a} sind {b}.", "{a} font {b}.", "{a} son {b}."),
+    ("units.cup", "A cup here is the American one, 237 ml; a metric cup is 250 ml.", "الكوب هنا هو الأمريكي، 237 مل؛ والكوب المتري 250 مل.", "Eine Tasse ist hier die amerikanische, 237 ml; eine metrische hat 250 ml.", "Une tasse est ici l’américaine, 237 ml ; une tasse métrique fait 250 ml.", "Una taza aquí es la americana, 237 ml; una taza métrica tiene 250 ml."),
+    ("units.net", "What {from} are in {to} changes every day, so I need the net for it, and this device isn't online now. Ask me again when it is.", "قيمة {from} بـ{to} تتغير كل يوم، فأحتاج الإنترنت لذلك، وهذا الجهاز غير متصل الآن. اسألني مرة أخرى حين يتصل.", "Was {from} in {to} wert sind, ändert sich jeden Tag. Dafür brauche ich das Netz, und dieses Gerät ist gerade nicht online. Fragen Sie mich wieder, wenn es das ist.", "Ce que valent des {from} en {to} change chaque jour : il me faut Internet pour cela, et cet appareil n’est pas en ligne. Redemandez-moi quand il le sera.", "Lo que valen {from} en {to} cambia cada día, así que necesito internet, y este dispositivo no está conectado ahora. Pregúnteme otra vez cuando lo esté."),
+    ("cards.made", "Flashcards for {subject}. Say a card like “mitochondria is the power house of the cell”, or add them by touch.", "بطاقات تعليمية لـ{subject}. قل بطاقة مثل «الميتوكوندريا هي مصنع طاقة الخلية»، أو أضفها باللمس.", "Karteikarten für {subject}. Sagen Sie eine Karte wie „Mitochondrien sind das Kraftwerk der Zelle“, oder fügen Sie sie per Tippen hinzu.", "Des fiches pour {subject}. Dites une carte comme « la mitochondrie est la centrale de la cellule », ou ajoutez-les au toucher.", "Tarjetas para {subject}. Diga una como «la mitocondria es la central de la célula», o añádalas tocando."),
+    ("cards.made.none", "Flashcards. Say a card like “mitochondria is the power house of the cell”, or add them by touch.", "بطاقات تعليمية. قل بطاقة مثل «الميتوكوندريا هي مصنع طاقة الخلية»، أو أضفها باللمس.", "Karteikarten. Sagen Sie eine Karte wie „Mitochondrien sind das Kraftwerk der Zelle“, oder fügen Sie sie per Tippen hinzu.", "Des fiches. Dites une carte comme « la mitochondrie est la centrale de la cellule », ou ajoutez-les au toucher.", "Tarjetas de estudio. Diga una como «la mitocondria es la central de la célula», o añádalas tocando."),
+    ("cards.empty", "There are no cards in it yet. Say one, like “mitochondria is the power house of the cell”.", "لا بطاقات فيها بعد. قل واحدة، مثل «الميتوكوندريا هي مصنع طاقة الخلية».", "Es sind noch keine Karten darin. Sagen Sie eine, etwa „Mitochondrien sind das Kraftwerk der Zelle“.", "Il n’y a pas encore de carte. Dites-en une, comme « la mitochondrie est la centrale de la cellule ».", "Todavía no hay tarjetas. Diga una, como «la mitocondria es la central de la célula»."),
+    ("cards.how", "Say “turn” for the answer, then “I knew it” or “no”. “Stop” ends it.", "قل «اقلب» للجواب، ثم «عرفتها» أو «لا». «توقف» تنهي.", "Sagen Sie „umdrehen“ für die Antwort, dann „wusste ich“ oder „nein“. „Stopp“ beendet es.", "Dites « retourne » pour la réponse, puis « je savais » ou « non ». « Stop » arrête.", "Diga «voltea» para la respuesta, luego «lo sabía» o «no». «Para» termina."),
+    ("cards.ask", "{front}?", "{front}؟", "{front}?", "{front} ?", "¿{front}?"),
+    ("cards.back", "It is: {back}.", "الجواب: {back}.", "Das ist: {back}.", "C’est : {back}.", "Es: {back}."),
+    ("cards.knew.ask", "Did you know it?", "هل عرفتها؟", "Wussten Sie es?", "Le saviez-vous ?", "¿Lo sabía?"),
+    ("cards.good", "Good. It comes back later.", "أحسنت. ستعود لاحقاً.", "Gut. Sie kommt später wieder.", "Bien. Elle reviendra plus tard.", "Bien. Volverá más tarde."),
+    ("cards.stopped", "Stopped: {k} known, {m} not yet.", "توقفنا: {k} عرفتها، {m} ليس بعد.", "Beendet: {k} gewusst, {m} noch nicht.", "Arrêté : {k} sues, {m} pas encore.", "Terminado: {k} sabidas, {m} todavía no."),
+    ("cards.none.any", "You have no flashcards yet.", "ليست لديك بطاقات تعليمية بعد.", "Sie haben noch keine Karteikarten.", "Vous n’avez pas encore de fiches.", "Aún no tiene tarjetas de estudio."),
+    ("cards.button", "flashcards", "بطاقات تعليمية", "Karteikarten", "fiches de révision", "tarjetas de estudio"),
+    ("cards.which", "Which cards?", "أي بطاقات؟", "Welche Karten?", "Quelles fiches ?", "¿Qué tarjetas?"),
+    ("cards.quiz.line", "quiz me on {subject}", "اختبرني في {subject}", "frag mich zu {subject}", "interroge-moi sur {subject}", "pregúntame sobre {subject}"),
+    ("cards.none", "There are no flashcards for {subject} yet.", "لا توجد بطاقات تعليمية لـ{subject} بعد.", "Es gibt noch keine Karteikarten für {subject}.", "Il n’y a pas encore de fiches pour {subject}.", "Todavía no hay tarjetas para {subject}."),
+    ("cards.make.line", "make flashcards for {subject}", "اعمل بطاقات تعليمية ل{subject}", "mach karteikarten für {subject}", "fais des fiches pour {subject}", "haz tarjetas para {subject}"),
+    ("cards.added", "A card: {front} — {back}.", "بطاقة: {front} — {back}.", "Eine Karte: {front} — {back}.", "Une carte : {front} — {back}.", "Una tarjeta: {front} — {back}."),
+    ("timetable.made", "A timetable. Say a lesson like “maths on Monday at 9”, or add it by touch.", "جدول حصص. قل حصة مثل «رياضيات يوم الاثنين الساعة 9»، أو أضفها باللمس.", "Ein Stundenplan. Sagen Sie eine Stunde wie „Mathe am Montag um 9“, oder fügen Sie sie per Tippen hinzu.", "Un emploi du temps. Dites un cours comme « maths lundi à 9h », ou ajoutez-le au toucher.", "Un horario. Diga una clase como «matemáticas el lunes a las 9», o añádala tocando."),
+    ("timetable.how", "Say a lesson like “maths on Monday at 9”.", "قل حصة مثل «رياضيات يوم الاثنين الساعة 9».", "Sagen Sie eine Stunde wie „Mathe am Montag um 9“.", "Dites un cours comme « maths lundi à 9h ».", "Diga una clase como «matemáticas el lunes a las 9»."),
+    ("timetable.added", "In the timetable: {what}, every {when}.", "في الجدول: {what}، كل {when}.", "Im Stundenplan: {what}, jeden {when}.", "Dans l’emploi du temps : {what}, chaque {when}.", "En el horario: {what}, cada {when}."),
+    ("timetable.which", "{what}: every week in the timetable, or once in the calendar?", "{what}: كل أسبوع في الجدول، أم مرة واحدة في التقويم؟", "{what}: jede Woche im Stundenplan oder einmal im Kalender?", "{what} : chaque semaine dans l’emploi du temps, ou une fois dans le calendrier ?", "{what}: ¿cada semana en el horario o una vez en el calendario?"),
+    ("timetable.button", "every week", "كل أسبوع", "jede Woche", "chaque semaine", "cada semana"),
+    ("timetable.cal.button", "once", "مرة واحدة", "einmal", "une fois", "una vez"),
+    ("timetable.cal.line", "add {line} to the calendar", "أضف {line} إلى التقويم", "{line} in den Kalender", "ajoute {line} au calendrier", "añade {line} al calendario"),
+    ("timetable.in", "in the timetable", "في الجدول", "im Stundenplan", "dans le planning", "en el horario"),
+    ("card.print.hand", "Printing your card needs a hand at this device: say it or type it here yourself.", "طباعة بطاقتك تحتاج يداً عند هذا الجهاز: قلها أو اكتبها هنا بنفسك.", "Ihre Karte druckt nur, wer an diesem Gerät ist: Sagen oder tippen Sie es hier selbst.", "Imprimer votre carte demande une main sur cet appareil : dites-le ou tapez-le ici vous-même.", "Imprimir su tarjeta necesita una mano en este dispositivo: dígalo o escríbalo aquí usted."),
+    ("card.print.cant", "This device can't print. Your card is printed only where it is shown, never sent to another device: say it on a phone or computer that prints.", "هذا الجهاز لا يطبع. تُطبع بطاقتك فقط حيث تظهر، ولا تُرسل أبداً إلى جهاز آخر: قلها على هاتف أو حاسوب يطبع.", "Dieses Gerät kann nicht drucken. Ihre Karte wird nur dort gedruckt, wo sie gezeigt wird, nie an ein anderes Gerät geschickt: Sagen Sie es an einem Handy oder Computer, der druckt.", "Cet appareil ne sait pas imprimer. Votre carte s’imprime seulement là où elle s’affiche, jamais envoyée à un autre appareil : dites-le sur un téléphone ou un ordinateur qui imprime.", "Este dispositivo no puede imprimir. Su tarjeta se imprime solo donde se muestra, nunca se envía a otro dispositivo: dígalo en un teléfono u ordenador que imprima."),
+    ("card.print.ask", "Print your card?", "أطبع بطاقتك؟", "Ihre Karte drucken?", "Imprimer votre carte ?", "¿Imprimir su tarjeta?"),
+    ("card.print.what", "One page to fold, with your card's picture and letters. Whoever holds it can open your things.", "صفحة واحدة تُطوى، فيها صورة بطاقتك وحروفها. من يحملها يستطيع فتح أشيائك.", "Eine Seite zum Falten, mit Bild und Zeichen Ihrer Karte. Wer sie hat, kann Ihre Sachen öffnen.", "Une page à plier, avec l’image et les lettres de votre carte. Qui la détient peut ouvrir vos affaires.", "Una página para doblar, con la imagen y las letras de su tarjeta. Quien la tenga puede abrir sus cosas."),
+    ("card.print.sent", "Printing your card: choose the printer in the window that opens. Nothing of the sheet stays on this device.", "أطبع بطاقتك: اختر الطابعة في النافذة التي تُفتح. لا يبقى شيء من الورقة على هذا الجهاز.", "Ihre Karte wird gedruckt: Wählen Sie den Drucker im Fenster, das sich öffnet. Vom Blatt bleibt nichts auf diesem Gerät.", "Impression de votre carte : choisissez l’imprimante dans la fenêtre qui s’ouvre. Rien de la feuille ne reste sur cet appareil.", "Imprimiendo su tarjeta: elija la impresora en la ventana que se abre. Nada de la hoja se queda en este dispositivo."),
+    ("card.paper.how", "This page brings everything back on a new device.", "هذه الصفحة تعيد كل شيء على جهاز جديد.", "Diese Seite bringt auf einem neuen Gerät alles zurück.", "Cette page ramène tout sur un nouvel appareil.", "Esta página lo devuelve todo en un dispositivo nuevo."),
+    ("card.paper.fold", "fold here, with the card inside", "اطوِ هنا، والبطاقة إلى الداخل", "hier falten, die Karte nach innen", "pliez ici, la carte à l’intérieur", "doble aquí, con la tarjeta dentro"),
+    ("card.paper.what", "What to do with it", "ماذا تفعل بها", "Was Sie damit tun", "Qu’en faire", "Qué hacer con ella"),
+    ("card.paper.keep", "Keep it folded where you keep your passport. Don't put it on the fridge or take a photo of it. If it is lost, say “forget the card” and make a new one.", "احفظها مطويّة حيث تحفظ جواز سفرك. لا تضعها على الثلاجة ولا تصوّرها. إن ضاعت فقل «انس البطاقة» واصنع واحدة جديدة.", "Bewahren Sie sie gefaltet beim Reisepass auf. Nicht an den Kühlschrank hängen und nicht fotografieren. Ist sie weg, sagen Sie „vergiss die Karte“ und machen Sie eine neue.", "Gardez-la pliée avec votre passeport. Ne la mettez pas sur le frigo et ne la photographiez pas. Si elle est perdue, dites « oublie la carte » et faites-en une nouvelle.", "Guárdela doblada donde guarda el pasaporte. No la ponga en la nevera ni le haga fotos. Si se pierde, diga «olvida la tarjeta» y haga una nueva."),
+    ("fridge.title", "For the fridge", "للثلاجة", "Für den Kühlschrank", "Pour le frigo", "Para la nevera"),
+    ("fridge.week", "The next seven days", "الأيام السبعة القادمة", "Die nächsten sieben Tage", "Les sept prochains jours", "Los próximos siete días"),
+    ("fridge.shopping", "To buy", "للشراء", "Einkaufen", "À acheter", "Para comprar"),
+    ("fridge.nothing", "Nothing to buy.", "لا شيء للشراء.", "Nichts einzukaufen.", "Rien à acheter.", "Nada que comprar."),
+]
+
+THINGS_LABELS = [
+    ("print it", "اطبعها", "drucken", "l’imprimer", "imprimirla"),
+    ("Timetable", "جدول الحصص", "Stundenplan", "Emploi du temps", "Horario"),
+    ("Mon", "إثن", "Mo", "lun", "lun"),
+    ("Tue", "ثلا", "Di", "mar", "mar"),
+    ("Wed", "أرب", "Mi", "mer", "mié"),
+    ("Thu", "خمي", "Do", "jeu", "jue"),
+    ("Fri", "جمع", "Fr", "ven", "vie"),
+    ("Sat", "سبت", "Sa", "sam", "sáb"),
+    ("Sun", "أحد", "So", "dim", "dom"),
+    ("What: Maths", "ماذا: رياضيات", "Was: Mathe", "Quoi : Maths", "Qué: Matemáticas"),
+    ("Nothing yet: say “maths on Monday at 9”", "لا شيء بعد: قل «رياضيات يوم الاثنين الساعة 9»", "Noch nichts: Sagen Sie „Mathe am Montag um 9“", "Rien encore : dites « maths lundi à 9h »", "Nada aún: diga «matemáticas el lunes a las 9»"),
+    ("Nothing today", "لا شيء اليوم", "Heute nichts", "Rien aujourd’hui", "Nada hoy"),
+    ("Flashcards", "بطاقات تعليمية", "Karteikarten", "Fiches", "Tarjetas"),
+    ("No cards yet: say “mitochondria is the power house of the cell”", "لا بطاقات بعد: قل «الميتوكوندريا هي مصنع طاقة الخلية»", "Noch keine Karten: Sagen Sie „Mitochondrien sind das Kraftwerk der Zelle“", "Pas encore de cartes : dites « la mitochondrie est la centrale de la cellule »", "Aún no hay tarjetas: diga «la mitocondria es la central de la célula»"),
+    ("I knew it", "عرفتها", "wusste ich", "je savais", "lo sabía"),
+    ("turn", "اقلب", "umdrehen", "retourner", "voltear"),
+    ("Front = back", "الوجه = الظهر", "Vorderseite = Rückseite", "Recto = verso", "Anverso = reverso"),
+    ("{knew} known, {missed} not yet", "{knew} عرفتها، {missed} ليس بعد", "{knew} gewusst, {missed} noch nicht", "{knew} sues, {missed} pas encore", "{knew} sabidas, {missed} todavía no"),
+    ("quiz", "اختبرني", "abfragen", "interroger", "preguntar"),
+    ("Prices", "الأسعار", "Preise", "Prix", "Precios"),
+    ("Total", "المجموع", "Summe", "Total", "Total"),
+    ("paid", "دُفع", "bezahlt", "payé", "pagado"),
+    ("prices", "الأسعار", "Preise", "prix", "precios"),
+    ("till", "الصندوق", "Kasse", "caisse", "caja"),
+    ("Nothing here yet: say “bread 2.50”, or add a row", "لا شيء هنا بعد: قل «خبز 2.50» أو أضف بنداً", "Noch nichts hier: Sagen Sie „Brot 2,50“ oder fügen Sie eine Zeile hinzu", "Rien pour l’instant : dites « pain 2,50 » ou ajoutez une ligne", "Aún no hay nada: diga «pan 2,50» o añada una fila"),
+    ("Name and amount: Tea 1.20", "الاسم والمبلغ: شاي 1.20", "Name und Betrag: Tee 1,20", "Nom et montant : Thé 1,20", "Nombre e importe: Té 1,20"),
+    ("Press what is sold", "اضغط ما يُباع", "Drücken Sie, was verkauft wird", "Appuyez sur ce qui est vendu", "Pulse lo que se vende"),
+    ("{sold} sold", "{sold} مباع", "{sold} verkauft", "{sold} vendus", "{sold} vendidos"),
+    ("Prayer times", "أوقات الصلاة", "Gebetszeiten", "Horaires de prière", "Horarios de oración"),
+    ("Fajr", "الفجر", "Fadschr", "Fajr", "Fajr"),
+    ("Sunrise", "الشروق", "Sonnenaufgang", "Lever du soleil", "Salida del sol"),
+    ("Dhuhr", "الظهر", "Dhuhr", "Dhuhr", "Dhuhr"),
+    ("Asr", "العصر", "Asr", "Asr", "Asr"),
+    ("Maghrib", "المغرب", "Maghrib", "Maghrib", "Maghrib"),
+    ("Isha", "العشاء", "Ischa", "Isha", "Isha"),
+    ("time left", "الوقت المتبقي", "noch", "reste", "faltan"),
+    ("Muslim World League", "رابطة العالم الإسلامي", "Islamische Weltliga", "Ligue islamique mondiale", "Liga Mundial Musulmana"),
+    ("Umm al-Qura, Makkah", "أم القرى، مكة", "Umm al-Qura, Mekka", "Umm al-Qura, La Mecque", "Umm al-Qura, La Meca"),
+    ("Egyptian General Authority of Survey", "الهيئة المصرية العامة للمساحة", "Ägyptische Vermessungsbehörde", "Autorité générale égyptienne d’arpentage", "Autoridad General Egipcia de Topografía"),
+    ("Islamic Society of North America", "الجمعية الإسلامية لأمريكا الشمالية", "Islamische Gesellschaft Nordamerikas", "Société islamique d’Amérique du Nord", "Sociedad Islámica de Norteamérica"),
+    ("University of Islamic Sciences, Karachi", "جامعة العلوم الإسلامية، كراتشي", "Universität für Islamische Wissenschaften, Karatschi", "Université des sciences islamiques, Karachi", "Universidad de Ciencias Islámicas, Karachi"),
+    ("Diyanet, Turkey", "ديانت، تركيا", "Diyanet, Türkei", "Diyanet, Turquie", "Diyanet, Turquía"),
+    ("United Arab Emirates", "الإمارات العربية المتحدة", "Vereinigte Arabische Emirate", "Émirats arabes unis", "Emiratos Árabes Unidos"),
+    ("MUIS, Singapore", "موئيس، سنغافورة", "MUIS, Singapur", "MUIS, Singapour", "MUIS, Singapur"),
+    ("France, 12 degrees", "فرنسا، 12 درجة", "Frankreich, 12 Grad", "France, 12 degrés", "Francia, 12 grados"),
+    ("Asr by the Hanafi school", "العصر حسب المذهب الحنفي", "Asr nach der hanafitischen Schule", "Asr selon l’école hanafite", "Asr según la escuela hanafí"),
+    ("High latitudes:", "خطوط العرض العليا:", "Hohe Breiten:", "Hautes latitudes :", "Latitudes altas:"),
+    ("by the angle", "حسب الزاوية", "nach dem Winkel", "selon l’angle", "según el ángulo"),
+    ("a seventh", "سُبع الليل", "ein Siebtel", "un septième", "un séptimo"),
+    ("half the night", "نصف الليل", "die halbe Nacht", "la moitié de la nuit", "la mitad de la noche"),
+    ("ring", "نبّه", "klingeln", "sonner", "sonar"),
+    ("settings", "الإعدادات", "Einstellungen", "réglages", "ajustes"),
+    ("Here the sun may not rise or set: these are the times of latitude 65°", "هنا قد لا تشرق الشمس أو لا تغرب: هذه أوقات خط العرض 65°", "Hier geht die Sonne vielleicht nicht auf oder unter: Das sind die Zeiten von 65° Breite", "Ici le soleil peut ne pas se lever ou se coucher : ce sont les heures de la latitude 65°", "Aquí el sol puede no salir o no ponerse: son las horas de la latitud 65°"),
+    ("The sun doesn't sink far enough tonight: Fajr and Isha are a share of the night", "الشمس لا تنزل بما يكفي الليلة: الفجر والعشاء جزء من الليل", "Die Sonne sinkt heute Nacht nicht tief genug: Fadschr und Ischa sind ein Teil der Nacht", "Le soleil ne descend pas assez cette nuit : Fajr et Isha sont une part de la nuit", "El sol no baja lo suficiente esta noche: Fajr e Isha son una parte de la noche"),
+]
+
 LANGS = [("en", "ENGLISH"), ("ar", "ARABIC"), ("de", "GERMAN"), ("fr", "FRENCH"), ("es", "SPANISH")]
 
 
@@ -1452,13 +1582,13 @@ def table(rows):
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING:
+    for row in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

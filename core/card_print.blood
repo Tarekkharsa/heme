@@ -1,0 +1,93 @@
+/// Two sheets of paper. The card that brings everything back (spare_desk.blood), as one page to fold: its picture and
+/// eight groups above the fold, what to do with it below. Whoever holds that page holds the person's things, so it is
+/// printed only for a hand at this device after a question of its own, never sent to another device of the circle,
+/// never kept as a wish that waits, and the sheet leaves memory as soon as it is handed over, or after two minutes.
+/// And a sheet for the fridge: this week of the calendar and the shopping list.
+namespace heme
+
+/// How long a card's sheet may wait for the body to take it.
+const CARD_SHEET_WAIT: u64 = 120_000
+
+/// "print my card": the question, which only a touch or a key here answers.
+pub fn Desk.card_print_ask(mut d: Desk) {
+    // Another device, or a model reading words, may not even bring the question up.
+    if d.only_here() { return }
+    if d.glass.meaning_done {
+        d.glass.answer = [Line { text: d.word("card.print.hand"), tone: 6 }]
+        return
+    }
+    if !d.spare.has || d.spare.doing == 1 {
+        d.spare_answer(d.word(if d.spare.has { "card.making" } else { "card.none" }), 1, if d.spare.has { [] } else { ["make me a card"] })
+        return
+    }
+    if d.powers & PRINT_POWER == 0 {
+        d.glass.answer = [Line { text: d.word("card.print.cant"), tone: 6 }]
+        return
+    }
+    let rows: Vec<Line> = [Line { text: d.word("card.print.what"), tone: 0 }, Line { text: d.word("card.show.keep"), tone: 6 }]
+    d.show_card(Card { title: d.word("card.print.ask"), rows: move rows, yes: d.label(if d.tiny() { "ok" } else { "print it" }), no: d.label(if d.tiny() { "no" } else { "don't" }), act: .SparePrint })
+}
+
+/// After the yes: the sheet, handed to the body once.
+pub fn Desk.card_print(mut d: Desk) {
+    if d.remote || !d.spare.has || d.powers & PRINT_POWER == 0 { return }
+    let s = Sheet.new(d.word("card.yours"), d.print_today(), d.env().tongue, d.settle.comfort.text)
+    s.add(SHEET_TEXT, d.word("card.paper.how"), "")
+    s.add(SHEET_CODE, spare_link(d.spare.hub, d.spare.secret), "")
+    let g = spare_groups(d.spare.secret)
+    for k in [0u64, 4] { s.add(SHEET_BIG, "${g[k]} ${g[k + 1]} ${g[k + 2]} ${g[k + 3]}", "") }
+    s.add(SHEET_FOLD, d.word("card.paper.fold"), "")
+    s.add(SHEET_HEAD, d.word("card.paper.what"), "")
+    s.add(SHEET_TEXT, d.word("card.show.use"), "")
+    s.add(SHEET_TEXT, d.word("card.show.say"), "")
+    s.add(SHEET_TEXT, d.word("card.paper.keep"), "")
+    s.add(SHEET_DIM, d.word("card.show.keep"), "")
+    d.printer.sheet = s.html()
+    d.outward = "print:"
+    d.things.card_at = d.now
+    d.log_note(.Info, "print", "made a sheet", [("of", log_word("card"))])
+    d.glass.answer = [Line { text: d.word("card.print.sent"), tone: 0 }]
+}
+
+/// A card's sheet that the body didn't take goes.
+pub fn Desk.things_tick(mut d: Desk) {
+    if d.things.card_at == 0 || d.now < d.things.card_at + CARD_SHEET_WAIT { return }
+    if d.printer.sheet.contains(SHEET_CARD_SIGN) { d.printer.sheet = "" }
+    d.things.card_at = 0
+}
+
+/// What only a card's sheet has: the class of its big code.
+const SHEET_CARD_SIGN: str = "class=\"big-code\""
+
+/// The fridge: the seven days from today in the calendar, then what is still to buy.
+fn Desk.fridge_sheet(d: Desk, mut s: Sheet) {
+    let cal = d.calendar_name()
+    let t = d.clock_here()
+    let today = days_to(t.year, t.month, t.day).to_u64()
+    // Seven days from today: on a Sunday the week that comes is the one to plan.
+    let first = today
+    s.add(SHEET_HEAD, d.word("fridge.week"), "")
+    for k in 0u64..7 {
+        let day = first + k
+        let all = if cal == "" { [] } else { d.print_on(cal, day) }
+        if all.len() == 0 { s.add(SHEET_PAIR, d.cal_date(day), "—") }
+        let first = true
+        for (when, what) in all {
+            s.add(SHEET_PAIR, if first { "${d.cal_date(day)}: $what" } else { what.clone() }, when)
+            first = false
+        }
+    }
+    s.add(SHEET_HEAD, d.word("fridge.shopping"), "")
+    let any = false
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || is_copy(f.path) { continue }
+        let name = f.path[8..f.path.len()].clone()
+        if title_kind(name) != "shopping" { continue }
+        if d.thing_kept(name, "items") is .List(xs) { for x in xs {
+            if w_ring_field(x, "done") is .Bool(true) { continue }
+            s.add(SHEET_BOX, w_show(w_ring_field(x, "name")), "")
+            any = true
+        } }
+    }
+    if !any { s.add(SHEET_DIM, d.word("fridge.nothing"), "") }
+}

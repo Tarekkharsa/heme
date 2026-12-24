@@ -49,6 +49,9 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
   A day can be pressed and a time chosen with large buttons, and the calendar is shared like a list.
 - **Changed in words.** "I bought the milk", "remove pasta", "football practice every Tuesday at 5", "cancel the dentist" or "annule le
   coiffeur" change lists and the calendar without an AI, and the answer says what changed, with "undo that" beside it.
+- **What the old phone was for.** Prayer times worked out from the sun on the device ("when is maghrib"), a price list and a till
+  ("croissants are 1.60 now"), flashcards with a quiz by voice, a timetable, "5 miles in km", and the recovery card on one page to fold.
+  No AI and no net needed, in all five languages.
 - **Nothing is lost.** Every change is an entry in a ledger. Rewind to any moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 

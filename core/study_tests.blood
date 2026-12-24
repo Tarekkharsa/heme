@@ -1,0 +1,69 @@
+/// Flashcards held to what people say: a set by words, cards by words, a quiz by voice that brings missed cards back sooner.
+namespace heme
+
+priv fn st_is(ok: bool, what: str) {
+    if !ok { let _ = dbg(what.clone()) }
+    assert ok
+}
+
+/// The fronts of a set's cards, with spaces between.
+priv fn st_fronts(d: Desk, name: str) -> str {
+    let out: Vec<str> = []
+    if d.thing_kept(name, "cards") is .List(xs) { for x in xs { out.push(w_show(w_ring_field(x, "front"))) } }
+    std.text.join(out, "|")
+}
+
+test "study: a set of flashcards in five languages" {
+    for (line, subject) in [("make flashcards for biology", "Biology"), ("flashcards for history", "History"), ("اعمل بطاقات تعليمية للكيمياء", "الكيمياء"), ("Karteikarten für Biologie", "Biologie"), ("fais des fiches pour la géographie", "La géographie"), ("haz tarjetas para química", "Química"), ("flashcards", "")] {
+        let d = cal_desk(100, 40)
+        d.submit(line)
+        st_is(d.draft_name() == "flashcards" && (subject == "" || w_show(d.thing_kept("flashcards", "subject")).contains(subject)), "$line: ${w_show(d.thing_kept("flashcards", "subject"))} ${cal_answer(d)}")
+    }
+}
+
+test "study: cards by words, and a quiz by voice" {
+    let d = cal_desk(100, 40)
+    d.cal_say("make flashcards for biology")
+    let name = d.cards_for("biology")
+    assert name != ""
+    d.show_on(name)
+    for line in ["mitochondria is the power house of the cell", "DNA is the code of life", "الريبوسوم هو مصنع البروتين", "Osmose ist Wanderung von Wasser", "la photosynthèse est la cuisine de la plante"] { d.submit(line) }
+    st_is(st_fronts(d, name) == "Mitochondria|DNA|الريبوسوم|Osmose|La photosynthèse", st_fronts(d, name))
+    d.submit("quiz me on biology")
+    st_is(cal_answer(d).contains("Mitochondria"), cal_answer(d))
+    d.submit("turn")
+    st_is(cal_answer(d).contains("the power house of the cell"), cal_answer(d))
+    d.submit("I knew it")
+    st_is(cal_answer(d).contains("DNA"), cal_answer(d))
+    // "No" is about the card: its back is said, then the next one, and it comes back right after that one.
+    d.submit("no")
+    st_is(cal_answer(d).contains("the code of life") && cal_answer(d).contains("الريبوسوم"), cal_answer(d))
+    d.submit("نعم")
+    st_is(cal_answer(d).contains("Osmose") || cal_answer(d).contains("DNA"), cal_answer(d))
+    d.submit("nein")
+    d.submit("non")
+    // After two more, the missed DNA is back before Mitochondria, which was known.
+    let seen = ""
+    for _ in 0..3 {
+        seen.push(cal_answer(d))
+        d.submit("wusste ich")
+    }
+    st_is(seen.contains("DNA"), seen)
+    d.submit("stop")
+    st_is(cal_answer(d).contains("5") && cal_answer(d).contains("3") && !(d.thing_kept(name, "quizzing") is .Bool(true)), cal_answer(d))
+    assert d.things.quiz == ""
+    // Now "no" is nobody's answer again.
+    d.submit("no")
+    st_is(cal_answer(d).trim() == d.word("said.nothing.waits"), cal_answer(d))
+}
+
+test "study: sentences that stay somebody else's" {
+    let d = cal_desk(100, 40)
+    for line in ["practise piano", "no", "yes", "stop", "turn", "the weather is nice", "my name is Sam", "a timer for 5 minutes", "ask me later"] {
+        st_is(!d.study_hears(line) && !d.study_card(line) && !d.study_answer(line), line)
+    }
+    d.cal_say("make flashcards for biology")
+    // A card needs the set in front: with the clock in front, "the sky is blue" is not a card.
+    d.cal_say("a clock")
+    assert !d.study_card("the sky is blue")
+}
