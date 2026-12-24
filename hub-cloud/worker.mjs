@@ -1,5 +1,6 @@
 // The blind hub on Cloudflare: one Durable Object per room passes sealed frames between the devices
-// in it. The protocol is that of hub/. It stores nothing and writes no log.
+// in it. The protocol is that of hub/. It stores nothing and writes no log, so it keeps no copies for
+// cards either (hub/keep.blood), and says so to a device that asks.
 import { DurableObject } from 'cloudflare:workers'
 import { createHash } from 'node:crypto'
 
@@ -92,6 +93,13 @@ export class Room extends DurableObject {
     }
     const me = this.of(ws, now); me.heard = now
     const others = this.sockets(true).filter(s => s !== ws)
+    // A frame about the copy for a card is for the hub itself. This one keeps none: it answers the question
+    // with that at once, so that the person is told instead of waiting, and passes nothing of it on.
+    if (frame.byteLength > 5 && Buffer.from(frame, 0, 5).toString('latin1') === 'HEME3') {
+      if (!me.frames.take(1, now)) return end(ws, 1013)
+      if (frame.byteLength === 6 && new Uint8Array(frame)[5] === 0x3f) try { ws.send(Buffer.from('HEME3!')) } catch {} // it just left
+      return
+    }
     if (!me.frames.take(1, now) || !me.bytes.take(frame.byteLength, now) || !this.whole.take(frame.byteLength * others.length, now)) return end(ws, 1013)
     for (const s of others) try { s.send(frame) } catch {} // it just left
   }
