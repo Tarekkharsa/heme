@@ -2,8 +2,8 @@
 
 Heme draws cells: a letter, its colour and the colour behind it. A terminal, a screen reader and the tests see
 exactly those. A body with pixels gets a better picture of the same thing from `core/look.blood`, in the manner of
-the [Blood website](https://blood-lang.org): near-black ground, one red, stamps, names in capitals with a line drawn
-under them by hand, and solid things made of dots. The ground is plain: what stands on it is the picture.
+the [Blood website](https://blood-lang.org): near-black ground, one red, names in capitals, and solid things made of dots. The ground is plain. What a person has
+stands on it on cards with round corners, and the cards of a page begin and end on common lines.
 
 ## Cells and art
 
@@ -11,11 +11,11 @@ While something draws its cells, it may add **art**: what a screen with pixels s
 
 | Kind | What it is | In a terminal |
 | --- | --- | --- |
-| `Card` | a panel with a thin edge | a frame of line signs |
+| `Card` | a panel with round corners and a thin edge. The one of a thing begins a little above its first row | a frame of line signs |
 | `Cover` | what is written over older art | nothing |
 | `Field` `Key` | a box under the prompt, or under a word that can be pressed | nothing |
-| `Stamp` | words on a button: the loud one a stamp in ink, the others keys with round corners and a lit upper edge. Words the button face can't write, such as Arabic or an arrow, stay in their cells and stand in the middle of the key all the same | the words on a colour |
-| `Head` | the name of a panel, underlined in red when it is in use | the name |
+| `Stamp` | words on a button with round corners and a lit upper edge, the loud one in red. Words the button face can't write, such as Arabic or an arrow, stay in their cells and stand in the middle of the key all the same | the words on a colour |
+| `Head` | the name of a panel. Which one is in use, the edge of its card says | the name |
 | `Big` | large figures in one heavy face | figures of half blocks |
 | `Bar` `Curve` `Bars` | how much, a line through numbers, and numbers side by side | half blocks, and eighths |
 | `Dial` `Face` | a ring that is partly full, and a clock with hands | the same in the small dots of braille signs |
@@ -39,7 +39,9 @@ cover over what was there.
 these steps itself (`Desk.rest`). Drawing only what changed has to give the same picture as drawing everything, and
 `core/look_tests.blood` checks it.
 
-The rough edges of a stamp are worked out from where they are (`grain`), so they never flicker.
+Where there is room (28 rows or more, and not a narrow screen) the prompt, the examples and the buttons reach a little
+over their rows, so that they look like something to press; cells and presses stay where they are. A button that looks
+like one names no letter. A terminal has only letters to show it with, so there it says `y join`. The key works on both.
 
 ## Motion that explains
 
@@ -183,8 +185,8 @@ One kernel, but not one layout made smaller:
   column, a monitor a grid, and a television one or two things that can be read from across the room.
 - **Terminal:** the same cells, with frames.
 
-What nobody uses just now stands open on the ground, without a box. An edge shows what is in use. A thing that a
-person laid on another keeps its box, so that the two can be told apart.
+Every thing stands on a card, so that a page of several reads as a tidy one and not as pictures that float. Cards in a row
+or a column begin and end on common lines, whatever they hold. The edge of the one in use is a little redder.
 
 What is not good yet: the top row, the prompt and the words at the foot keep the size of a cell on every screen, which
 is small on a large monitor and from across a room. For that the body has to choose a larger cell and say so, and what

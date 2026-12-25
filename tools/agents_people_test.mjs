@@ -117,7 +117,7 @@ try {
   const inside = [pc]
   for (const d of [phone, watch]) {
     const b = Buffer.from(link), p = d.e.blood_alloc(Math.max(16, b.length), 16) >>> 0; new Uint8Array(d.e.memory.buffer).set(b, p); d.e.heme_join(d.h, p, b.length)
-    await until(() => d.find(/y join/) || inside.some(x => /let this device in/.test(x.text())), 10000); if (d.find(/y join/)) d.key('y')
+    await until(() => d.find(/\bjoin {3}/) || inside.some(x => /let this device in/.test(x.text())), 10000); if (d.find(/\bjoin {3}/)) d.key('y')
     // A device already inside is asked whether this one may come in, with numbers this one shows too; a watch has them
     // further down its card.
     const asked = await until(() => inside.find(x => /let this device in/.test(x.text())), 20000)

@@ -104,7 +104,7 @@ try {
   await tapOn('unmute'); await sleep(500)
   await js(`fake.says('input', 'Goodbye. ', 9000)`); check('"Goodbye" hangs up, here and there', await until(() => js(`fake.heard.at(-1)?.type === 'session.close'`), 6000) && await until(async () => !(await text()).includes('hang up'), 3000), await text())
   check('and the microphone is closed', await until(() => js(`fake.mine.readyState === 'ended'`), 3000))
-  check('the list is still there', (await text()).includes('bread'), await text())
+  check('the list is still there', (await text()).includes('Bread'), await text())
   // No credit.
   await js('fake.limit = true'); await sleep(6000); await tapOn('talk'); check('a key without credit is said in plain words', await has('credit of your key'), await text())
   // Claude, and away with it.

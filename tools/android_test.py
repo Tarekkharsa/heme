@@ -427,7 +427,7 @@ esac
         pc_line("carry on here"); check("what was half typed on it goes on at the computer", pc_shows("buy milk and"), pc.text()); pc.send("\x1b", 0.5); pc.send("\x1b", 0.5)
         hook(); check("and is not on the phone too", waits(lambda: state()["linked"] == "true") and waits(lambda: "buy milk and" not in words()), words())
         pc_line("hands on"); time.sleep(1.5); typed("use desk"); a, b = shows(r"\b\d{3} ?\d{3}\b"), pc_shows(r"\b\d{3} ?\d{3}\b"); check("the same six digits on both", a and b and a.group() == b.group(), words() + pc.text()); shot("circle-digits")
-        time.sleep(1); tap("y the same  "); pc.send("3"); check("both say yes, and the phone can talk", waits(lambda: "y the same" not in words() and spot(TALK)), words())
+        time.sleep(1); tap("the same  "); pc.send("3"); check("both say yes, and the phone can talk", waits(lambda: "the same  " not in words() and spot(TALK)), words())
         if keyboard(): key("KEYCODE_BACK"); time.sleep(1)
         s = state(); time.sleep(0.6)
 
@@ -460,13 +460,13 @@ esac
         waits(lambda: state()["linked"] == "true"); ready(); adb("logcat", "-b", "main", "-c"); tap(TALK); waits(lambda: "mic open" in log()); time.sleep(1); sh("input keyevent KEYCODE_SLEEP"); check("turning the screen off hangs up", waits(lambda: "mic closed" in log(), 4), log()); sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"); time.sleep(1.5); start("--ez log false --es mic talk.pcm"); waits(lambda: state()["linked"] == "true"); ready()
 
         def card(site):
-            ready(); typed(f"open {site} on desk"); ok = shows("y do it") and site in words(); time.sleep(1)
+            ready(); typed(f"open {site} on desk"); ok = shows("do it  ") and site in words(); time.sleep(1)
             if keyboard(): key("KEYCODE_BACK"); time.sleep(1)
             return ok
         global_state = lambda: (words(), pc.text(), read("done"))
         check("a risky wish is a card", card("example.com"), words()); shot("circle-card"); check("and nothing happened yet", "example.com" not in read("done"))
-        at = spot("y do it"); finger("DOWN", at); finger("CANCEL", at); pc.pump(2); check("a cancelled touch on yes says nothing", "example.com" not in read("done") and spot("y do it"), global_state())
-        tap("y do it"); check("a touch on yes does it", waits(lambda: "example.com" in read("done")), global_state()); check("and opens no keyboard", not keyboard())
+        at = spot("do it  "); finger("DOWN", at); finger("CANCEL", at); pc.pump(2); check("a cancelled touch on yes says nothing", "example.com" not in read("done") and spot("do it  "), global_state())
+        tap("do it  "); check("a touch on yes does it", waits(lambda: "example.com" in read("done")), global_state()); check("and opens no keyboard", not keyboard())
 
         # A reminder rings on both, and an answer on one is enough. In real time, since the computer's clock stays as it is.
         def rung(what):
@@ -480,9 +480,9 @@ esac
 
         # With a screen lock.
         sh("locksettings set-pin 1234"); key("KEYCODE_HOME"); time.sleep(1); start(); hook(); check("a new screen lock is noticed", int(s["powers"]) & 128, s); waits(lambda: state()["linked"] == "true"); pc.pump(32) # a kernel that starts asks what the computer can do before it is linked, and again after 30 seconds
-        check("another card", card("example.org"), words()); tap("y do it"); check("now Android asks who it is", waits(lambda: APP not in focus()), focus()); time.sleep(1); shot("circle-lock"); key("KEYCODE_BACK"); waits(lambda: APP in focus()); pc.pump(2)
-        check("a cancelled question is a no", APP in focus() and "example.org" not in read("done"), focus()); shot("circle-lock-no"); check("and the phone doesn't wait for more", spot("y do it") or "example.org" not in words(), words())
-        check("a third card", card("example.net"), words()); tap("y do it"); check("Android asks again", waits(lambda: APP not in focus()), focus()); time.sleep(1.5); text("1234"); key("KEYCODE_ENTER"); check("the right PIN is a yes", waits(lambda: "example.net" in read("done"), 12), global_state()); check("and it stayed in the circle", state()["linked"] == "true")
+        check("another card", card("example.org"), words()); tap("do it  "); check("now Android asks who it is", waits(lambda: APP not in focus()), focus()); time.sleep(1); shot("circle-lock"); key("KEYCODE_BACK"); waits(lambda: APP in focus()); pc.pump(2)
+        check("a cancelled question is a no", APP in focus() and "example.org" not in read("done"), focus()); shot("circle-lock-no"); check("and the phone doesn't wait for more", spot("do it  ") or "example.org" not in words(), words())
+        check("a third card", card("example.net"), words()); tap("do it  "); check("Android asks again", waits(lambda: APP not in focus()), focus()); time.sleep(1.5); text("1234"); key("KEYCODE_ENTER"); check("the right PIN is a yes", waits(lambda: "example.net" in read("done"), 12), global_state()); check("and it stayed in the circle", state()["linked"] == "true")
 
         key("KEYCODE_ESCAPE"); time.sleep(1); sh("uiautomator dump /sdcard/ui.xml", check=False); m = re.search(r'text="([^"]*What do you want[^"]*)"[^>]*class="android.widget.\w+"', sh("cat /sdcard/ui.xml", check=False)); check("a screen reader finds the words, without the lines", m and not re.search("[\u2500-\u25ff]", m.group(1)), m or sh("cat /sdcard/ui.xml", check=False)[:1500])
 

@@ -71,7 +71,7 @@ try {
   await tablet.type('medicine times\n'); await tablet.type('keep\n')
   check('Medicine is on the tablet', await tablet.shows(/Morning pills/) && await tablet.shows(/Evening pills/), await tablet.text())
   await phone.go(link); await sleep(1500)
-  if (await phone.where(/y join/)) await phone.tap(/y join/)
+  if (await phone.where(/\bjoin {3}/)) await phone.tap(/\bjoin {3}/)
   // A circle that lets nobody in by the link alone asks at the tablet.
   await sleep(1500); if (await tablet.where(/y let .* in|let it in/)) await tablet.key('y')
   check('the phone has Medicine from the circle', await until(async () => (await asked(phone)).includes('Morning pills: not ticked today'), 20000), await phone.text())

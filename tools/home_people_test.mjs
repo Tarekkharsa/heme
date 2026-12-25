@@ -85,7 +85,7 @@ try {
   const link = (await pcShows(/http:\/\/127\.0\.0\.1:\d+\/#[\w-]+/))?.[0]; check('the computer starts a circle', link)
   await view(PHONE)
   await send('Page.navigate', { url: link }); await until(() => js('!!window.heme'))
-  await sleep(1500); if (await where(/y join/)) await tap(/y join/)
+  await sleep(1500); if (await where(/\bjoin {3}/)) await tap(/\bjoin {3}/)
   // The link alone lets nobody in: the computer asks, and a key there says yes.
   check('the computer asks whether to let the phone in', await pcShows(/let this device in\?/), await pc({}))
   // The y counts when nothing comes right after it: it could be the first letter of a sentence.
@@ -94,7 +94,7 @@ try {
   await pcLine('hands on'); await sleep(1500); await type('use desk')
   const a = (await until(async () => /\b\d{3} ?\d{3}\b/.exec(await phone())))?.[0], b = (await pcShows(/\b\d{3} ?\d{3}\b/))?.[0]
   check('the same six digits on both', a && a === b, `${a} ${b}\n${await phone()}`)
-  await sleep(900); await tap(/y the same   /); await pc({ send: ['3'] }); await sleep(3500)
+  await sleep(900); await tap(/the same   /); await pc({ send: ['3'] }); await sleep(3500)
 
   // The home, as a view: rooms and things, from the computer's companion.
   await type('show my home')
@@ -124,9 +124,9 @@ try {
 
   n = calls().length
   await type('unlock the front door')
-  check('unlocking is a card on the phone, and nothing is done yet', await shows('Front door', 15000) && /\by\b/.test(await phone()) && calls().length === n, await phone())
+  check('unlocking is a card on the phone, and nothing is done yet', await shows('Front door', 15000) && /\bdo it {3}/.test(await phone()) && calls().length === n, await phone())
   await sleep(900); await shot('card-phone')
-  await tap(/\by [^ ]+/)
+  await tap(/\bdo it {3}/)
   check('a finger on yes unlocks it', await done(n + 1) && calls().at(-1).includes('lock.unlock'), calls() + '\n' + await phone())
 
   await type('what is still on')

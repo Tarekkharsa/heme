@@ -61,7 +61,7 @@ try {
   await pc({ wait: ['Nothing here yet'] }); await pcLine('name desk'); await pcLine('circle new')
   const link = (await pcShows(/http:\/\/127\.0\.0\.1:\d+\/#[\w-]+/))?.[0]; check('the computer starts a circle', link)
   await send('Page.navigate', { url: link }); await until(() => js('!!window.heme'))
-  await sleep(1500); if (await where(/y join/)) await tap(/y join/)
+  await sleep(1500); if (await where(/\bjoin {3}/)) await tap(/\bjoin {3}/)
   // The link alone lets nobody in: the computer asks, and a key there says yes.
   check('the computer asks whether to let the phone in', await pcShows(/let this device in\?/), await pc({}))
   await sleep(1000); await pc({ send: ['y'] })
@@ -74,7 +74,7 @@ try {
   check('a widget made on the phone', await phoneShows(/[Kk]ept|─ .* ×/), await phone())
   await pcLine('hands on'); await sleep(1500); await type('use desk\n')
   const a = (await phoneShows(/\b\d{3} ?\d{3}\b/))?.[0], b = (await pcShows(/\b\d{3} ?\d{3}\b/))?.[0]; check('the same six digits on both', a && a === b, `${a} ${b}\n${await phone()}`)
-  await shot('phone-digits'); await sleep(900); await tap(/y the same   /); await pc({ send: ['3'] }); await sleep(3500)
+  await shot('phone-digits'); await sleep(900); await tap(/the same   /); await pc({ send: ['3'] }); await sleep(3500)
   // It asks at the door like any device, and a key at the computer says yes. Esc would be a no, so the question is looked for first.
   // Its card lies on one screen, the phone's or the computer's, until somebody answers, so that comes before anything else is tried.
   check('the computer lets in and sees the PC that runs on bare metal', await until(async () => {
@@ -88,7 +88,7 @@ try {
   check('the answer is on the phone', await phoneShows(/It is open/), await phone()); await shot('phone-answer')
   await sleep(2500); await tap(/It is open/); await type('open example.com on desk\n')
   check('a risky wish is a card', await phoneShows(/example\.com[^]*do it/), await phone()); await shot('phone-card'); await sleep(900)
-  check('and nothing happened yet', !read('done').includes('example.com')); await tap(/y do it/)
+  check('and nothing happened yet', !read('done').includes('example.com')); await tap(/do it   /)
   check('a touch on it does it', await until(() => read('done').includes('example.com')), await phone())
   await pc({ send: ['\x1b'] }); await ended; console.log(metal.split('\n').slice(-4).join('\n'))
   check('no page errors', errors.length === 0, errors)
