@@ -41,6 +41,9 @@ pub struct WRun {
     asks: u64
     seen: Vec<WSeen>
     drawing: bool
+    /// Words that go straight to the screen are being put together, for somebody who writes 2,5: never an address, a
+    /// key or what a `let` holds, which others read too.
+    comma: bool
     /// The plugin whose code is running, or none for the widget's own.
     unit: Option<u64>
 }
@@ -48,11 +51,12 @@ pub struct WRun {
 pub fn WRun.new() -> WRun {
     WRun {
         vars: [], lets: [], srcs: [], locals: [], base: 0, args: [], args_at: 0, steps: 0, work: 0, rolls: 0, serial: 0
-        typed: "", out: [], clocked: false, secs: false, asks: 0, seen: [], drawing: false, unit: .None
+        typed: "", out: [], clocked: false, secs: false, asks: 0, seen: [], drawing: false, comma: false, unit: .None
     }
 }
 
 fn WRun.fresh(mut m: WRun, c: WCode) {
+    m.comma = false
     m.locals = []
     m.base = 0
     m.args = []
@@ -141,6 +145,12 @@ fn w_ev(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<Wi
     m.step(line)?
     if deep >= W_NESTED { fail w_fail(line, "values refer to each other too deeply; look for a let or give that uses itself") }
     let op = c.ex[i].op
+    if m.comma && !(op is .Join | .Pick | .Text | .Call) {
+        m.comma = false
+        let out = w_ev(mut m, c, i, e, files, plugins, deep)?
+        m.comma = true
+        return out
+    }
     match op {
         .None => .None
         .Num => .Num(c.ex[i].n)
@@ -174,7 +184,7 @@ fn w_ev(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<Wi
             let out = ""
             for k in c.ex[i].kids {
                 if c.ex[k].op == .Text { out.push(c.ex[k].s) }
-                else { out.push(w_show(w_ev(mut m, c, k, e, files, plugins, deep + 1)?)) }
+                else { out.push(w_seen(w_ev(mut m, c, k, e, files, plugins, deep + 1)?, m.comma)) }
                 if out.len() > W_TEXT { fail w_fail(line, "this text is over 64 KB") }
             }
             m.spend(out.len(), line)?
@@ -187,7 +197,10 @@ fn w_ev(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<Wi
         }
         .Not => .Bool(!w_truth(w_ev(mut m, c, c.ex[i].kids[0], e, files, plugins, deep + 1)?, line)?)
         .Pick => {
+            let comma = m.comma
+            m.comma = false
             let yes = w_truth(w_ev(mut m, c, c.ex[i].kids[0], e, files, plugins, deep + 1)?, line)?
+            m.comma = comma
             let side: u64 = if yes { 1 } else { 2 }
             w_ev(mut m, c, c.ex[i].kids[side], e, files, plugins, deep + 1)?
         }
@@ -212,7 +225,11 @@ fn w_ev(mut m: WRun, c: WCode, i: u64, e: Env, files: Vec<File>, plugins: Vec<Wi
         .Give => w_give(mut m, c, i, e, files, plugins, deep)?
         .Call => {
             let args: Vec<WVal> = []
+            let comma = m.comma
+            // What is padded is still on its way to the screen; what is compared or read again isn't.
+            m.comma = comma && W_FNS[c.ex[i].n.to_u64()] == "pad"
             for k in c.ex[i].kids { args.push(w_ev(mut m, c, k, e, files, plugins, deep + 1)?) }
+            m.comma = comma
             w_call(mut m, c, c.ex[i].n.to_u64(), args, line, e, files)?
         }
         _ => {
@@ -675,14 +692,15 @@ fn w_call(mut m: WRun, c: WCode, f: u64, args: Vec<WVal>, line: u64, e: Env, fil
             match args[0] {
                 .Num(n) => .Num(n)
                 .Bool(b) => .Num(if b { W_ONE } else { 0 })
-                .Text(s) => if w_read_num(s.trim()) is .Some(n) { .Num(n) } else { .None }
+                // As people type it: "2,5". Without a comma it may be a number this widget wrote itself.
+                .Text(s) => if w_read_num(if s.contains(",") { number_plain(s.trim(), w_comma(e.tongue)) } else { s.trim().clone() }) is .Some(n) { .Num(n) } else { .None }
                 _ => .None
             }
         }
-        "text" => .Text(w_show(args[0]))
+        "text" => .Text(w_seen(args[0], m.comma))
         "fixed" => {
             let n = w_num(args[0], f, line)?
-            .Text(w_num_text(n, std.num.clamp(w_whole(args[1], line, "the places")?, 0, 6).to_u64()))
+            .Text(w_marked(w_num_text(n, std.num.clamp(w_whole(args[1], line, "the places")?, 0, 6).to_u64()), m.comma))
         }
         "pad" => {
             let width = w_whole(args[1], line, "the width")?

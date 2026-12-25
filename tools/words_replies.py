@@ -3,6 +3,10 @@ the ones without a hole among the labels, and the ones with {a} and {b} into cor
 `holes_in` finds them by the words around the holes. English, Arabic, German, French, Spanish."""
 
 REPLIES = [
+    # a sum of hundredths (core/answers.blood)
+    ("{a}% of {b} = {c}", "{a}% من {b} = {c}", "{a} % von {b} = {c}", "{a} % de {b} = {c}", "El {a} % de {b} = {c}"),
+    ("{a}% is {b}. Together {c}.", "{a}% تساوي {b}. المجموع {c}.", "{a} % sind {b}. Zusammen {c}.", "{a} % font {b}. En tout {c}.", "El {a} % son {b}. En total {c}."),
+    ("{a}% is {b}. That leaves {c}.", "{a}% تساوي {b}. يبقى {c}.", "{a} % sind {b}. Es bleiben {c}.", "{a} % font {b}. Il reste {c}.", "El {a} % son {b}. Quedan {c}."),
     # what was heard, and what wasn't (core/voice.blood, core/voice_intent.blood)
     ("I heard nothing.", "لم أسمع شيئاً.", "Ich habe nichts gehört.", "Je n’ai rien entendu.", "No he oído nada."),
     ("I heard nothing. Is the microphone allowed?", "لم أسمع شيئاً. هل الميكروفون مسموح به؟", "Ich habe nichts gehört. Ist das Mikrofon erlaubt?", "Je n’ai rien entendu. Le micro est-il autorisé ?", "No he oído nada. ¿Está permitido el micrófono?"),

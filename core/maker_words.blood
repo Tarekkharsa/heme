@@ -107,12 +107,25 @@ fn ask_edge(b: u8) -> bool {
     false
 }
 
+/// A comma ends a word, but not inside "2,5": half of that would be a timer of 5 minutes.
+fn ask_commas(text: str) -> str {
+    if !text.contains(",") { return text.clone() }
+    let out = ""
+    for w in text.split(" ") {
+        if out != "" || w == "" { out.push(" ") }
+        let at = w.find(",") ?? w.len()
+        let one = at > 0 && at + 1 < w.len() && !w[at + 1..w.len()].contains(",") && ask_is_digit(w.byte(at - 1)) && ask_is_digit(w.byte(at + 1))
+        out.push(if one { w.clone() } else { w.replace(",", ", ") })
+    }
+    out
+}
+
 /// `.None` when the request is too long to be a simple one.
 pub fn ask_read(text: str) -> Option<AskText> {
     if text.len() > 600 { return .None }
     let out: Vec<AskWord> = []
-    let flat = text.replace("\n", " ").replace("\r", " ").replace("\t", " ").replace("’", "'").replace("“", "\"").replace("”", "\"").replace(",", ", ").replace("&", " and ")
-    for p in flat.split(" ") {
+    let flat = text.replace("\n", " ").replace("\r", " ").replace("\t", " ").replace("’", "'").replace("“", "\"").replace("”", "\"").replace("&", " and ")
+    for p in ask_commas(flat).split(" ") {
         let from: u64 = 0
         let to = p.len()
         let comma = false
@@ -148,12 +161,30 @@ pub fn ask_read(text: str) -> Option<AskText> {
     .Some(AskText { words: move out })
 }
 
+/// A number's marks as this code reads them: "2,5" is 2.5 and "1,000.50" is 1000.50. Before three figures a single mark
+/// may stand for thousands: in German, French and Spanish (`comma`) that is the point, in English and Arabic the comma.
+pub fn number_plain(s: str, comma: bool) -> str {
+    let commas = s.split(",").len() - 1
+    let dots = s.split(".").len() - 1
+    if commas == 0 && dots == 0 { return s.clone() }
+    if commas > 0 && dots > 0 {
+        let last = if (s.rfind(",") ?? 0) > (s.rfind(".") ?? 0) { "," } else { "." }
+        return s.replace(if last == "," { "." } else { "," }, "").replace(",", ".")
+    }
+    let mark = if commas > 0 { "," } else { "." }
+    let parts = s.split(mark)
+    let threes = parts[0].len() > 0 && parts[0].len() <= 3 && parts[0] != "0"
+    for i in 1..parts.len() { if parts[i].len() != 3 { threes = false } }
+    if threes && (parts.len() > 2 || comma == (mark == ".")) { return s.replace(mark, "") }
+    s.replace(",", ".")
+}
+
 /// A number written in digits (perhaps with a point) or as a word, in digits; else "".
 pub fn ask_number_word(low: str) -> str {
     if low.len() == 0 || low.len() > 9 && !low.contains("-") { return "" }
     let named = ask_pair_of(ASK_NUMBERS, low)
     if named != "" { return named }
-    let bare = low.replace(",", "")
+    let bare = number_plain(low, false)
     let dots: u64 = 0
     for i in 0..bare.len() {
         if bare.byte(i) == '.' { dots += 1 } else if !ask_is_digit(bare.byte(i)) { return "" }
@@ -321,14 +352,15 @@ fn ask_compact(low: str) -> u64 {
     let i: u64 = 0
     while i < low.len() {
         let from = i
-        while i < low.len() && ask_is_digit(low.byte(i)) { i += 1 }
+        while i < low.len() && (ask_is_digit(low.byte(i)) || i > from && (low.byte(i) == '.' || low.byte(i) == ',')) { i += 1 }
         if i == from || i - from > 5 { return 0 }
-        let n = ask_small_number(low[from..i])
+        let n = ask_number_word(low[from..i].clone())
+        if n == "" { return 0 }
         let u = i
         while i < low.len() && low.byte(i) >= 'a' && low.byte(i) <= 'z' { i += 1 }
         let by = ask_unit_seconds(low[u..i])
         if by == 0 { return 0 }
-        sum += n * by
+        sum += ask_times(n, by)
     }
     sum
 }

@@ -129,8 +129,11 @@ pub fn Desk.answer_to(d: Desk, line: str) -> Option<Answer> {
     }
     let day = answer_day(said, d.clock_here(), d.settle_tongue())
     if day.0 != "" { return .Some(Answer { what: "day", say: day.0, next: [day.1] }) }
-    let sum = answer_sum(said)
-    if sum != "" { return .Some(Answer { what: "sum", say: d.label(sum), next: ["a calculator"] }) }
+    // In the language of the sentence, when the person has none yet: "2,5 mal 3" is 7,5.
+    let tongue = words_tongue(d.settle_tongue())
+    if tongue == "en" { let own = answer_sum_tongue(said); if own == "" { own = tongue_of(line) }; if own != "" { tongue = own } }
+    let sum = answer_sum(said, tongue)
+    if sum != "" { return .Some(Answer { what: "sum", say: reply_in(tongue, sum), next: ["a calculator"] }) }
     if in_list_of(ANSWER_BATTERY, said) { return .Some(Answer { what: "battery", say: d.battery_words(), next: [] }) }
     if in_list_of(ANSWER_LOUD, said) && !d.can_do("volume") {
         return .Some(Answer { what: "loud", say: d.word("answer.loud"), next: [] })
@@ -319,10 +322,16 @@ fn Desk.battery_words(d: Desk) -> str {
 
 // Sums
 
+/// How a sum is asked for says its language, even in a sentence too short to be sure of otherwise.
+fn answer_sum_tongue(said: str) -> str {
+    for (tongue, leads) in [("de", "wie viel |wieviel |was ist |was macht |was sind |rechne "), ("fr", "combien |calcule "), ("es", "cuanto |calcula ")] { for l in leads.split("|") { if said.starts_with(l) { return tongue.clone() } } }
+    ""
+}
+
 /// "12 * 7", "what is 15% of 240", "15% vat on 230", "half of 90": the sum with its result, or "".
-fn answer_sum(said: str) -> str {
+fn answer_sum(said: str, tongue: str) -> str {
     let s = said.clone()
-    for lead in ["what is ", "what's ", "how much is ", "how much are ", "calculate ", "work out ", "compute ", "combien font ", "combien fait ", "wie viel ist ", "was ist ", "cuanto es ", "cuanto son ", "كم يساوي "] {
+    for lead in ["what is ", "what's ", "how much is ", "how much are ", "calculate ", "work out ", "compute ", "combien font ", "combien fait ", "combien donne ", "combien vaut ", "wie viel ist ", "wieviel ist ", "wie viel sind ", "wieviel sind ", "wie viel macht ", "was ist ", "was macht ", "was sind ", "rechne ", "calcule ", "calcula ", "cuanto es ", "cuanto son ", "cuanto da ", "كم يساوي "] {
         if s.starts_with(lead) { s = s[lead.len()..s.len()].clone(); break }
     }
     if s.ends_with(" =") || s.ends_with("=") { s = s[0..s.len() - 1].trim().clone() }
@@ -331,15 +340,15 @@ fn answer_sum(said: str) -> str {
     let t = answer_parts(s)
     if t.len() < 3 { return "" }
     // "15 % of 240", "15 % vat on 230", "add 15 % to 230", "230 plus 15 %"
-    if t[0] == "add" && t.len() == 5 && t[2] == "%" && t[3] == "to" { return answer_added(t[1], t[4], true) }
-    if t[0] == "take" && t.len() == 5 && t[2] == "%" && t[3] == "off" { return answer_added(t[1], t[4], false) }
+    if t[0] == "add" && t.len() == 5 && t[2] == "%" && t[3] == "to" { return answer_added(t[1], t[4], true, tongue) }
+    if t[0] == "take" && t.len() == 5 && t[2] == "%" && t[3] == "off" { return answer_added(t[1], t[4], false, tongue) }
     if t[1] == "%" {
-        if t.len() == 4 && in_list("of off from von de", t[2]) { return if in_list("off from", t[2]) { answer_added(t[0], t[3], false) } else { answer_part(t[0], t[3]) } }
-        if t.len() == 5 && in_list("vat tax tip", t[2]) && in_list("on of for", t[3]) { return answer_added(t[0], t[4], true) }
-        if t.len() == 5 && t[2] == "off" { return answer_added(t[0], t[4], false) }
-        if t.len() == 4 && in_list("on", t[2]) { return answer_added(t[0], t[3], true) }
+        if t.len() == 4 && in_list("of off from von de", t[2]) { return if in_list("off from", t[2]) { answer_added(t[0], t[3], false, tongue) } else { answer_part(t[0], t[3], tongue) } }
+        if t.len() == 5 && in_list("vat tax tip", t[2]) && in_list("on of for", t[3]) { return answer_added(t[0], t[4], true, tongue) }
+        if t.len() == 5 && t[2] == "off" { return answer_added(t[0], t[4], false, tongue) }
+        if t.len() == 4 && in_list("on", t[2]) { return answer_added(t[0], t[3], true, tongue) }
     }
-    if t.len() == 4 && t[3] == "%" && (t[1] == "+" || t[1] == "-") { return answer_added(t[2], t[0], t[1] == "+") }
+    if t.len() == 4 && t[3] == "%" && (t[1] == "+" || t[1] == "-") { return answer_added(t[2], t[0], t[1] == "+", tongue) }
     // NUMBER SIGN NUMBER SIGN NUMBER, with * and / first.
     if t.len() % 2 == 0 || t.len() > 21 { return "" }
     let first: Vec<i64> = []
@@ -352,9 +361,9 @@ fn answer_sum(said: str) -> str {
             shown.push(if t[i] == "*" { " × " } else if t[i] == "/" { " ÷ " } else { " ${t[i]} " })
             continue
         }
-        let .Some(n) = answer_number(t[i]) else { return "" }
+        let .Some(n) = answer_number_in(t[i], tongue) else { return "" }
         first.push(n)
-        shown.push(answer_shown(n))
+        shown.push(w_num_text(n, 9).replace(".", tally_point(tongue)))
     }
     // A date and a phone number are written with these signs too.
     if signs.len() == 2 && signs[0] == signs[1] && signs[0] != "+" && signs[0] != "*" && !said.contains(" ") { return "" }
@@ -375,31 +384,33 @@ fn answer_sum(said: str) -> str {
         sign = if signs[i] == "+" { 1 } else { -1 }
     }
     let .Some(all) = w_add(sum, now * sign) else { return "That is too large for me." }
-    "$shown = ${answer_shown(all)}"
+    "$shown = ${answer_shown(all, tongue)}"
 }
 
 /// A part of a hundred.
-fn answer_part(part: str, of: str) -> str {
-    let (.Some(p), .Some(x)) = (answer_number(part), answer_number(of)) else { return "" }
+fn answer_part(part: str, of: str, tongue: str) -> str {
+    let (.Some(p), .Some(x)) = (answer_number_in(part, tongue), answer_number_in(of, tongue)) else { return "" }
     let .Some(y) = w_mul(x, p) else { return "That is too large for me." }
-    "${answer_shown(p)}% of ${answer_shown(x)} = ${answer_shown(y / 100)}"
+    "${answer_shown(p, tongue)}% of ${answer_shown(x, tongue)} = ${answer_shown(y / 100, tongue)}"
 }
 
-fn answer_added(part: str, of: str, more: bool) -> str {
-    let (.Some(p), .Some(x)) = (answer_number(part), answer_number(of)) else { return "" }
+fn answer_added(part: str, of: str, more: bool, tongue: str) -> str {
+    let (.Some(p), .Some(x)) = (answer_number_in(part, tongue), answer_number_in(of, tongue)) else { return "" }
     let .Some(y) = w_mul(x, p) else { return "That is too large for me." }
     let all = if more { x + y / 100 } else { x - y / 100 }
-    "${answer_shown(p)}% is ${answer_shown(y / 100)}. ${if more { "Together" } else { "That leaves" }} ${answer_shown(all)}."
+    "${answer_shown(p, tongue)}% is ${answer_shown(y / 100, tongue)}. ${if more { "Together" } else { "That leaves" }} ${answer_shown(all, tongue)}."
 }
 
-fn answer_shown(n: i64) -> str {
+fn answer_shown(n: i64, tongue: str) -> str {
     let s = w_num_text(n, 2)
     if s.contains(".") {
         while s.ends_with("0") { s = s[0..s.len() - 1].clone() }
         if s.ends_with(".") { s = s[0..s.len() - 1].clone() }
     }
-    s
+    s.replace(".", tally_point(tongue))
 }
+
+fn answer_number_in(s: str, tongue: str) -> Option<i64> { answer_number(number_plain(s, tally_point(tongue) == ",")) }
 
 fn answer_number(s: str) -> Option<i64> {
     let digits = ask_number_word(s)
@@ -415,7 +426,7 @@ fn answer_number(s: str) -> Option<i64> {
 /// Numbers and signs apart, with the words for the signs as signs: "12 times 7", "12x7", "15%".
 fn answer_parts(s: str) -> Vec<str> {
     let flat = " $s "
-    for (word, sign) in [(" times ", " * "), (" multiplied by ", " * "), (" fois ", " * "), (" mal ", " * "), (" por ", " * "), (" ضرب ", " * "), (" plus ", " + "), (" and ", " + "), (" mas ", " + "), (" زائد ", " + "), (" minus ", " - "), (" less ", " - "), (" moins ", " - "), (" menos ", " - "), (" ناقص ", " - "), (" divided by ", " / "), (" over ", " / "), (" durch ", " / "), (" geteilt durch ", " / "), (" entre ", " / "), (" percent ", " % "), (" per cent ", " % "), (" prozent ", " % "), (" pour cent ", " % "), (" por ciento ", " % ")] { flat = flat.replace(word, sign) }
+    for (word, sign) in [(" times ", " * "), (" multiplied by ", " * "), (" multiplie par ", " * "), (" multipliziert mit ", " * "), (" multiplicado por ", " * "), (" fois ", " * "), (" mal ", " * "), (" dividido por ", " / "), (" por ", " * "), (" ضرب ", " * "), (" plus ", " + "), (" and ", " + "), (" mas ", " + "), (" زائد ", " + "), (" minus ", " - "), (" less ", " - "), (" moins ", " - "), (" menos ", " - "), (" ناقص ", " - "), (" divided by ", " / "), (" over ", " / "), (" geteilt durch ", " / "), (" durch ", " / "), (" divise par ", " / "), (" dividido entre ", " / "), (" dividido ", " / "), (" entre ", " / "), (" percent ", " % "), (" per cent ", " % "), (" prozent ", " % "), (" pour cent ", " % "), (" por ciento ", " % ")] { flat = flat.replace(word, sign) }
     let out: Vec<str> = []
     let now = ""
     let all = [c for c in flat.chars()]
