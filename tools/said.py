@@ -707,7 +707,14 @@ HABITS = [habit_week(n) for n in range(1, 7)] + [
     # Colours that no thing can have: its colours come from the look (core/meant.blood answers them), and the words beside them.
     ("colour.none", "blue|purple|violet|pink|brown|black|cyan|turquoise|navy|magenta|lilac|teal|beige|gold|golden|silver|indigo", "أزرق|ازرق|زرقاء|بنفسجي|وردي|زهري|بني|أسود|اسود|سوداء|ذهبي|فضي|بالأزرق|بالازرق",
      "blau|blaue|blauen|blauer|lila|violett|rosa|pink|braun|schwarz|turkis|golden|silbern", "bleu|bleue|bleus|violet|violette|rose|marron|brun|noir|noire|turquoise|dore|argente", "azul|morado|violeta|rosa|rosado|marron|negro|negra|turquesa|dorado|plateado"),
-    ("colour.change", "make|change|turn|paint|colour|color|in|into", "اجعله|اجعلها|اجعل|غير|لون|اللون|لونه|لونها", "mach|mache|machen|andere|andern|farbe|farbe|farben|in", "mets|mettez|met|change|changez|rends|rendez|couleur|en", "pon|ponlo|ponla|ponga|hazlo|hazla|haga|cambia|cambie|color|en|pinta"),
+    # The colours a thing can have (ASK_PAINT in core/maker.blood), by the English word the maker reads.
+    ("colour.is.red", "red", "أحمر|احمر|حمراء|بالأحمر|بالاحمر", "rot|rote|roten|roter|rotes", "rouge|rouges", "rojo|roja|rojos|rojas"),
+    ("colour.is.green", "green", "أخضر|اخضر|خضراء|بالأخضر|بالاخضر", "grün|grüne|grünen|grüner|grünes", "vert|verte|verts|vertes", "verde|verdes"),
+    ("colour.is.yellow", "yellow", "أصفر|اصفر|صفراء|بالأصفر|بالاصفر", "gelb|gelbe|gelben|gelber|gelbes", "jaune|jaunes", "amarillo|amarilla|amarillos|amarillas"),
+    ("colour.is.orange", "orange", "برتقالي|برتقالية|بالبرتقالي", "orange|orangen", "orange|oranges", "naranja|naranjas|anaranjado|anaranjada"),
+    ("colour.is.grey", "grey|gray", "رمادي|رمادية|بالرمادي", "grau|graue|grauen|grauer|graues", "gris|grise|grises", "gris|grises"),
+    ("colour.is.white", "white", "أبيض|ابيض|بيضاء|بالأبيض|بالابيض", "weiß|weiss|weiße|weisse|weißen|weissen|weißer|weisser", "blanc|blanche|blancs|blanches", "blanco|blanca|blancos|blancas"),
+    ("colour.change", "make|change|turn|paint|colour|color|in|into", "اجعله|اجعلها|اجعل|خليه|خليها|خله|خلها|غير|لون|اللون|لونه|لونها", "mach|mache|machen|andere|andern|farbe|farbe|farben|in", "mets|mettez|met|change|changez|rends|rendez|couleur|en", "pon|ponlo|ponla|ponga|hazlo|hazla|haga|cambia|cambie|color|en|pinta"),
     ("colour.new", "a|an|new|another", "جديد|جديدة|آخر", "ein|eine|einen|neue|neuen|neues|neu", "un|une|nouveau|nouvelle|autre", "un|una|nuevo|nueva|otro|otra"),
     ("colour.fill", "it|the|to|please|its|set|be|should|can|you|could|would|of|this|that|text|numbers|letters|background|instead|now|i|want|like|lets|and|me",
      "إلى|الى|من|فضلك|أريد|اريد|ه|ها", "sie|es|ihn|die|der|das|den|auf|bitte|zu|soll|sein|konnen|konnten|ich|mochte|hatte|gern|schrift|jetzt|stattdessen|bitte",
@@ -1477,6 +1484,13 @@ MEANT = [
      "eigentlich *|nein *|nein lieber *|lieber *|doch *|doch lieber *|ich meinte *|ich meine *|mach * daraus|besser *|* stattdessen|sorry *|entschuldigung *|warte *|nicht * sondern *",
      "en fait *|non *|non plutôt *|plutôt *|finalement *|je voulais dire *|je veux dire *|* plutôt|* à la place|pardon *|attends *|pas * mais *",
      "en realidad *|no *|no mejor *|mejor *|quise decir *|quiero decir *|* mejor|* en su lugar|perdón *|espera *|no * sino *"),
+    # "Mets 15 minutes", "mach 15 Minuten", "pon las 6": a new length or time for what was just made, said with a verb
+    # that also puts things on a list. Only a time or a length counts (core/meant.blood).
+    ("meant.set", "set it to *|set it for *|set that to *|put it on *|put it to *",
+     "خليه *|خليها *|خله *|خلها *|غيره إلى *|غيرها إلى *|غيره ل*|غيرها ل*",
+     "mach *|mache *|mach es *|mach ihn *|mach sie *|mache es *|mache ihn *|mache sie *|stell es auf *|stell ihn auf *|stell sie auf *|stelle es auf *|stelle ihn auf *|stelle sie auf *|ändere es auf *|ändere ihn auf *|ändere sie auf *",
+     "mets *|mets-le *|mets-la *|mets-le à *|mets-la à *|mettez *|mettez-le *|mettez-la *|mettez-le à *|mettez-la à *|fais-en *|faites-en *|change-le à *|change-la à *",
+     "pon *|ponlo *|ponla *|ponlo a *|ponla a *|ponlo en *|ponla en *|ponga *|póngalo *|póngala *|póngalo a *|póngala a *|hazlo de *|hazla de *|cámbialo a *|cámbiala a *|déjalo en *|déjala en *"),
     # The thing that was meant, and the one that was taken instead: "the list, not the clock".
     ("meant.not", "* not *|* not the *|i meant * not *|i mean * not *|no * not *|not * but *",
      "* وليس *|* مش *|* لا *|ليس * بل *|أقصد * وليس *",
