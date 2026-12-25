@@ -58,17 +58,24 @@ final class ScreenTests: XCTestCase {
         #if os(iOS)
         app.buttons["keyboard"].tap()
         #endif
+        #if os(watchOS)
+        // One of the ideas in the middle: the strip at the top is the system's, and its simulator loses taps there.
+        let name = screen.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.45))
+        #else
         let name = screen.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 24, dy: 10))
+        #endif
         #if os(macOS)
         name.click() // a tap is no click there, and nothing hears it
         #else
         name.tap()
         #endif
-        // The simulator of a watch now and then loses a tap right after the start. A person taps again, once.
+        // The simulator of a watch now and then loses a tap right after the start. A person taps again.
         #if os(watchOS)
-        let first = Date() + 15
-        while text == before && Date() < first { RunLoop.current.run(until: Date() + 0.2) }
-        if text == before { print("HEME the first tap was lost"); name.tap() }
+        for n in 1 ... 2 {
+            let end = Date() + 15
+            while text == before && Date() < end { RunLoop.current.run(until: Date() + 0.2) }
+            if text == before { print("HEME tap \(n) was lost"); name.tap() }
+        }
         #endif
         until("a different screen after a tap") { text != before }
         shot("3 tapped")

@@ -444,7 +444,8 @@ esac
 
         time.sleep(2.5); ready(); adb("logcat", "-b", "main", "-c"); finger("DOWN", spot(TALK)); check("a held finger listens", waits(lambda: "mic open" in log())); key("KEYCODE_HOME")
         check("leaving Heme closes the microphone", waits(lambda: "mic closed" in log(), 3), log()); adb("logcat", "-b", "main", "-c"); start(); time.sleep(2); check("and coming back doesn't open it", "mic open" not in log(), log())
-        at = ready(); adb("logcat", "-b", "main", "-c"); finger("DOWN", at); check("a finger opens it again", waits(lambda: "mic open" in log()), (at, words(), state(), log())); time.sleep(0.5); finger("CANCEL", at); check("a cancelled touch lets go", waits(lambda: "mic closed" in log(), 2), log())
+        # The held finger goes up at last: Android takes no second one of these while the first is down.
+        finger("UP", (540, 1200)); at = ready(); adb("logcat", "-b", "main", "-c"); finger("DOWN", at); check("a finger opens it again", waits(lambda: "mic open" in log()), (at, words(), state(), log())); time.sleep(0.5); finger("CANCEL", at); check("a cancelled touch lets go", waits(lambda: "mic closed" in log(), 2), log())
         ready()
 
         adb("logcat", "-b", "main", "-c"); start("--es edit " + q("t\U00010029")); pc.pump(1.5); check("a pasted character with the number of F9 is only a letter", "mic open" not in log() and re.search("\U00010029|10029", words()), log() + words()); start("--es edit d1"); ready()
