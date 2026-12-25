@@ -26,9 +26,11 @@ export function rng(seed) {
   return R
 }
 
-// Sentences. Real ones in five languages come from core/sentences_tests.blood; a grammar makes more.
-const REAL = fs.readFileSync(`${root}core/sentences_tests.blood`, 'utf8').split('const SENTENCES: str = "')[1].split('"\n')[0]
-  .split('\n').map(l => l.replace(/^\?/, '').split(' => ')[0].replace(/\\"/g, '"')).filter(Boolean)
+// Sentences. Real ones in five languages come from the tables in core/sentences_tests.blood; a grammar makes more.
+const TABLES = fs.readFileSync(`${root}core/sentences_tests.blood`, 'utf8')
+const rows = name => TABLES.split(`const ${name}: str = "`)[1].split('"\n')[0].split('\n').map(l => l.replace(/\\"/g, '"'))
+const REAL = [...['SENTENCES', 'HOUSEHOLD', 'HOUSEHOLD_FOUR', 'EVERYDAY_FIVE', 'EVERYDAY_DAYS'].flatMap(rows).map(l => l.replace(/^\?/, '').split(' => ')[0]),
+  ...rows('SENTENCES_FIVE').flatMap(l => l.split(' | ').slice(1))].filter(Boolean)
 const WORDS = {
   en: { thing: ['timer', 'clock', 'shopping list', 'to-do list', 'stopwatch', 'calculator', 'calendar', 'notes', 'weather', 'counter', 'dice', 'news', 'habit tracker'],
     item: ['milk', 'eggs', 'bread', 'coffees', 'glasses of water', 'push-ups'], task: ['call mum', 'take my pills', 'water the plants', 'buy milk'],
@@ -70,6 +72,8 @@ function sentence(R) {
   const n = R.pick([1, 2, 5, 9, 10, 30, 90, 0, 1000000, -3, 2.5])
   const forms = [
     () => R.pick(REAL), () => R.pick(COMMANDS),
+    // The start of one and the end of another, slips and all: halves meet rules that were written for whole sentences.
+    () => R.pick(REAL), () => { const [a, b] = [R.pick(REAL).split(' '), R.pick(REAL).split(' ')]; return mutate(R, [...a.slice(0, 1 + R(a.length)), ...b.slice(R(b.length))].join(' '), 0.5) },
     () => `${R.pick(w.lead)} ${R.pick(w.thing)} ${R.pick(w.tail)}`.trim(),
     () => `${R.pick(w.lead)} ${R.pick(w.thing)} ${n} ${R.pick(['minutes', 'min', 'minutos', 'Minuten', 'دقائق', 'h', 's'])}`,
     () => `${R.pick(w.lead)} ${R.pick(w.thing)} ${R.pick(['with', 'con', 'avec', 'mit', 'مع'])} ${R.pick(w.item)} ${R.pick(['and', 'y', 'et', 'und', 'و'])} ${R.pick(w.item)}`,
@@ -307,6 +311,13 @@ export function run(seed, { steps = 400, record = true } = {}) {
       if ((f[0] === 'said' || f[0] === 'focus') && f.length === 2) continue
       // What the places without words are called, in the person's language.
       if (line.startsWith('names\x1f') && line.split('\x1f').length === 4) continue
+      // The page being written: where it is, the caret, the other end of what is chosen, its name, its text.
+      if (line.startsWith('edit\x1f')) {
+        const e = line.split('\x1f'), inside = n => /^\d+$/.test(n) && +n <= e[5].length
+        if (e.length !== 6 || !/^\d+ \d+ \d+ \d+$/.test(e[1]) || !inside(e[2]) || !inside(e[3])) throw new Check(`a page that isn't well formed: ${JSON.stringify(line.slice(0, 300))}`)
+        saw('a page being written')
+        continue
+      }
       if (f[0] === 'button' && /keep/.test(f[2])) saw('a draft to keep')
       if (f.length !== 3 || !['text', 'button', 'off', 'on', 'field', 'picture', 'head'].includes(f[0])) throw new Check(`a part that isn't well formed: ${JSON.stringify(line)}`)
       const n = f[1].split(' ')
