@@ -431,6 +431,82 @@ fn goal_glasses(w: Vec<str>) -> i64 {
     0
 }
 
+/// "Log 2 glasses of water", "add 3000 steps": (what, how many) toward the day's goal, or ("", 0). Water must be named, or
+/// a goal of glasses be there; "add 2 cups of flour" is somebody else's.
+fn Desk.goal_logged(d: Desk, w: Vec<str>) -> (str, i64) {
+    for f in said_fits(w, "goal.log") {
+        if f.len() != 1 { continue }
+        let p = f[0].split(" ")
+        if p.len() < 2 || p.len() > 4 { continue }
+        let n = if said_listed(said_row("time.one"), p[0]) { W_ONE } else { answer_number(p[0]) ?? spoken_number(p[0]).to_i64() * W_ONE }
+        if n <= 0 || n > 100000 * W_ONE { continue }
+        let k: u64 = 2
+        if k < p.len() && said_listed(said_row("goal.of"), p[k]) { k += 1 }
+        let thing = ""
+        for i in k..p.len() { thing = if thing == "" { p[i].clone() } else { "$thing ${p[i]}" } }
+        for what in ["water", "steps"] {
+            if !said_listed(said_row("goal.unit.$what"), p[1]) { continue }
+            let named = what == "water" && said_listed(said_row("goal.water.thing"), thing)
+            if named || thing == "" && d.goal_of(what) != "" { return (what.clone(), n) }
+        }
+    }
+    ("", 0)
+}
+
+/// The goal that counts this, as `goal.unit.{what}` names it, or "".
+fn Desk.goal_of(d: Desk, what: str) -> str {
+    let row = said_row("goal.unit.$what")
+    for name in d.things_of(GOAL_MARK) { if said_listed(row, tongue_fold(w_show(d.thing_let(name, "unit")))) { return name.clone() } }
+    ""
+}
+
+/// Whether a word the person said is a form of a habit's word: "meditated" of "meditate", "run" of "running",
+/// "gelaufen" of "laufen".
+fn habit_same_word(a: str, b: str) -> bool {
+    if a == b { return true }
+    if a.len() > 5 && a.starts_with("ge") && habit_same_word(a[2..a.len()], b) { return true }
+    let short = if a.len() < b.len() { a.len() } else { b.len() }
+    let i: u64 = 0
+    while i < short && a.byte(i) == b.byte(i) { i += 1 }
+    i >= 3 && i + 2 >= short
+}
+
+/// The habit a sentence says was done today: "I went running today" for "Go running". "" when none, or when more
+/// than one fits as well.
+fn Desk.habit_done(d: Desk, line: str) -> str {
+    let w = said_words(line)
+    if w.len() < 2 || w.len() > 10 { return "" }
+    let did = false
+    for x in w { if said_listed(said_row("habit.did"), x) { did = true } }
+    if !did { return "" }
+    let fill = said_row("habit.did.fill")
+    let own: Vec<str> = []
+    for x in w {
+        // A number is a measure ("I ran 5 km"), another day is no tick for today.
+        if answer_number(x) is .Some(_) { return "" }
+        if !said_listed(fill, x) { own.push(x.clone()) }
+    }
+    if own.len() == 0 { return "" }
+    let best = ""
+    let tie = false
+    let most: u64 = 0
+    for name in d.things_of(ROUTINE_MARK) {
+        let called = w_show(d.thing_kept(name, "name"))
+        let theirs: Vec<str> = []
+        for x in said_words(called) { if !said_listed(fill, x) { theirs.push(x.clone()) } }
+        if theirs.len() == 0 { continue }
+        let all = true
+        for x in own {
+            let found = false
+            for y in theirs { if habit_same_word(x, y) || habit_same_word(y, x) { found = true } }
+            if !found { all = false }
+        }
+        if !all { continue }
+        if own.len() > most { best = name.clone(); most = own.len(); tie = false } else if own.len() == most { tie = true }
+    }
+    if tie { "" } else { best }
+}
+
 /// What a sentence measures: (kind, first, second), the kind alone when it only asks for one, or ("", -1, -1).
 fn habit_measures(line: str) -> (str, i64, i64) {
     let w = said_heard(line)
@@ -477,6 +553,10 @@ pub fn Desk.habit_hears(mut d: Desk, line: str) -> bool {
     if habit_is(w, raw, "habit.phone") { return d.habit_make(HabitWish { what: d.word("habit.phone"), days: [x for x in 0u64..7], times: 7, part: "evening", minute: -1 }, line) }
     let glasses = goal_glasses(w)
     if glasses > 0 { return d.goal_counts("water", glasses, line) }
+    let (what, n) = d.goal_logged(w)
+    if what != "" && d.goal_counts(what, n, line) { return true }
+    let done = d.habit_done(line)
+    if done != "" { return d.routine_ticked(done) }
     let (kind, a, b) = habit_measures(line)
     if kind != "" {
         if kind == "steps" && a > 0 && d.goal_counts("steps", a, line) { return true }

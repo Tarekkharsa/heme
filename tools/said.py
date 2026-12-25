@@ -681,6 +681,18 @@ HABITS = [habit_week(n) for n in range(1, 7)] + [
     # A glass drunk counts toward the day's goal.
     ("goal.water", "i drank * glasses of water|i drank * glass of water|i drank * glasses|i had * glasses of water|i had * glass of water|i drank * glasses of water today|i have drunk * glasses of water", "شربت * أكواب ماء|شربت * كوب ماء|شربت * أكواب من الماء|شربت * كوب من الماء|شربت * كأس ماء|شربت * كؤوس ماء",
      "ich habe * gläser wasser getrunken|ich habe * glas wasser getrunken|ich habe heute * gläser wasser getrunken|ich hab * gläser wasser getrunken|ich hab * glas wasser getrunken", "j'ai bu * verres d'eau|j'ai bu * verre d'eau|j'ai bu * verres d'eau aujourd'hui", "he bebido * vasos de agua|he bebido * vaso de agua|bebí * vasos de agua|bebí * vaso de agua|he tomado * vasos de agua|he tomado * vaso de agua"),
+    # Counting toward a goal that is there: "log 2 glasses of water", "add 3000 steps". The star is the number, its unit, and maybe what.
+    ("goal.log", "log *|add *|count *|record *|track *|note down *|note *|put down *|i had another *|i drank another *|another *|plus *", "سجل *|أضف *|اضف *|احسب *|شربت * أخرى|كوب آخر *",
+     "trage * ein|notiere *|zähle *|erfasse *|füge * hinzu|noch *|plus *", "note *|ajoute *|compte *|enregistre *|encore *|plus *", "anota *|apunta *|añade *|suma *|registra *|cuenta *|otro *|otros *|más *"),
+    ("goal.of", "of", "من", "von|an", "de|d'", "de"),
+    ("goal.water.thing", "water", "ماء|الماء|مياه", "wasser", "eau|d'eau", "agua"),
+    # "I went running today", "I meditated": a habit that was done. What tells that the person did it, and the small words beside the habit's own.
+    ("habit.did", "i|i've|ive|we|we've", "أنا|انا|لقد|قد", "ich|wir|hab|habe|bin|war", "je|j'ai|j|nous|suis|ai", "yo|hoy|fui|hice|sali|ya"),
+    ("habit.did.fill", "i|i've|ive|we|we've|have|has|went|did|done|my|our|today|this|morning|afternoon|evening|tonight|already|just|for|a|an|go|going|got|had|some|bit|of|little|to|the|do|finally|again|also|too|and|did|it",
+     "أنا|انا|لقد|قد|اليوم|ذهبت|فعلت|إلى|الى|صباحا|مساء|هذا|الصباح|المساء|بعض|قليلا|أيضا|ايضا",
+     "ich|wir|hab|habe|haben|bin|sind|war|waren|heute|schon|gerade|mein|meine|meinen|gemacht|gegangen|einen|eine|ein|morgens|abends|morgen|abend|zum|zur|zu|bisschen|gehen|machen|endlich|auch|wieder|und|es",
+     "je|j'ai|j|nous|suis|sommes|ai|avons|alle|allee|alles|fait|faire|aller|aujourd'hui|aujourd|hui|deja|mon|ma|mes|du|de|la|le|les|un|une|ce|matin|soir|peu|enfin|aussi|encore|et|l",
+     "yo|hoy|fui|fuimos|he|hemos|hice|ido|hecho|ya|mi|mis|a|al|un|una|esta|manana|tarde|noche|ir|hacer|sali|salir|poco|de|el|la|por|fin|tambien|otra|vez|y|lo"),
     # What a day's goal counts: its unit, as Heme or a person wrote it.
     ("goal.unit.water", "glass|glasses|cup|cups", "كوب|أكواب|كأس|كؤوس", "glas|gläser|becher|tasse|tassen", "verre|verres|tasse|tasses", "vaso|vasos|taza|tazas"),
     ("goal.unit.steps", "step|steps", "خطوة|خطوات", "schritt|schritte", "pas", "paso|pasos"),
