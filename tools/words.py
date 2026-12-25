@@ -477,7 +477,7 @@ LABELS = [
     ("Saturday", "السبت", "Samstag", "samedi", "sábado"),
     ("Notes", "ملاحظات", "Notizen", "Notes", "Notas"),
     ("Write a note", "اكتب ملاحظة", "Notiz schreiben", "Écrivez une note", "Escriba una nota"),
-    ("Enter keeps a note", "Enter يحفظ الملاحظة", "Enter behält die Notiz", "Entrée garde la note", "Intro guarda la nota"),
+    ("Notes you write stay here", "ملاحظاتك تبقى هنا", "Ihre Notizen bleiben hier", "Vos notes restent ici", "Sus notas se quedan aquí"),
     ("Nothing here yet", "لا شيء هنا بعد", "Hier ist noch nichts", "Encore rien ici", "Aquí no hay nada todavía"),
     # beside the button to talk: a conversation with Heme, which a person must not take for the telephone
 ]
