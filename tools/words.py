@@ -86,6 +86,10 @@ DAY = [
     ("said.nothing.waits", "Nothing waits for a yes or a no now.", "لا شيء ينتظر نعم أو لا الآن.", "Gerade wartet nichts auf ein Ja oder Nein.", "Rien n’attend un oui ou un non pour l’instant.", "Ahora nada espera un sí o un no."),
     ("cannot.make", "I can't make that by myself yet. These I can:", "لا أستطيع صنع ذلك وحدي بعد. هذه أستطيعها:", "Das kann ich allein noch nicht machen. Diese kann ich:", "Je ne sais pas encore faire cela seul. Ceci, je sais le faire :", "Eso todavía no sé hacerlo solo. Esto sí:"),
     ("cannot.change", "I can't change that by myself yet. These changes work:", "لا أستطيع تغيير ذلك وحدي بعد. هذه التغييرات تعمل:", "Das kann ich allein noch nicht ändern. Diese Änderungen gehen:", "Je ne sais pas encore changer cela seul. Ces changements marchent :", "Eso todavía no sé cambiarlo solo. Estos cambios funcionan:"),
+    # The same while the things to press aren't there, under a card or after they went: no list is announced that isn't shown.
+    ("cannot.make.alone", "I can't make that by myself yet.", "لا أستطيع صنع ذلك وحدي بعد.", "Das kann ich allein noch nicht machen.", "Je ne sais pas encore faire cela seul.", "Eso todavía no sé hacerlo solo."),
+    ("cannot.change.alone", "I can't change that by myself yet.", "لا أستطيع تغيير ذلك وحدي بعد.", "Das kann ich allein noch nicht ändern.", "Je ne sais pas encore changer cela seul.", "Eso todavía no sé cambiarlo solo."),
+    ("cannot.near.alone", "I can't do that by myself yet.", "لا أستطيع فعل ذلك وحدي بعد.", "Das kann ich allein noch nicht.", "Je ne sais pas encore faire cela seul.", "Eso todavía no puedo hacerlo solo."),
     # the computer that runs only Heme (core/machine.blood)
     ("machine.here", "That can only be done at this computer itself.", "لا يمكن فعل ذلك إلا من هذا الحاسوب نفسه.", "Das geht nur an diesem Computer selbst.", "Cela ne peut se faire que sur cet ordinateur même.", "Eso solo se puede hacer en este mismo ordenador."),
     ("machine.web", "I can't show web pages yet, and this computer has nothing but Heme. On a phone or another computer: {name}", "لا أستطيع عرض صفحات الإنترنت بعد، وليس على هذا الحاسوب غير Heme. على هاتف أو حاسوب آخر: {name}", "Webseiten kann ich noch nicht zeigen, und auf diesem Computer ist nur Heme. Auf einem Handy oder einem anderen Computer: {name}", "Je ne sais pas encore montrer de pages web, et cet ordinateur n’a que Heme. Sur un téléphone ou un autre ordinateur : {name}", "Todavía no sé mostrar páginas web, y este ordenador solo tiene Heme. En un teléfono u otro ordenador: {name}"),
@@ -204,6 +208,7 @@ DAY = [
     ("did.contrast.normal", "The colours are as they were. Say: strong colours, to change them again.", "عادت الألوان كما كانت. للتغيير قل: ألوان قوية.", "Die Farben sind wie vorher. Für kräftiger sagen Sie: kräftige Farben.", "Les couleurs sont comme avant. Pour les renforcer, dites : couleurs fortes.", "Los colores están como antes. Para reforzarlos diga: colores fuertes."),
     ("did.light.light", "The screen stays light now. Say: dark, to change it.", "تبقى الشاشة فاتحة الآن. للتغيير قل: داكن.", "Der Bildschirm bleibt jetzt hell. Zum Ändern sagen Sie: dunkel.", "L’écran reste clair maintenant. Pour changer, dites : sombre.", "La pantalla se queda clara ahora. Para cambiarla diga: oscuro."),
     ("did.light.dark", "The screen stays dark now. Say: light, to go back.", "تبقى الشاشة داكنة الآن. للرجوع قل: فاتح.", "Der Bildschirm bleibt jetzt dunkel. Zurück mit: hell.", "L’écran reste sombre maintenant. Pour revenir, dites : clair.", "La pantalla se queda oscura ahora. Para volver diga: claro."),
+    ("did.light.normal", "The screen has its usual colours again. Say: dark, or: light, to keep one.", "عادت الشاشة إلى ألوانها المعتادة. لتثبيت واحدة قل: داكن، أو: فاتح.", "Der Bildschirm hat wieder seine üblichen Farben. Für immer gleich sagen Sie: dunkel, oder: hell.", "L’écran a de nouveau ses couleurs habituelles. Pour en garder une, dites : sombre, ou : clair.", "La pantalla tiene otra vez sus colores de siempre. Para dejar uno diga: oscuro, o: claro."),
     ("did.light.auto", "The screen is light by day and dark in the evening now. Say: light, or: dark, to keep one.", "الشاشة الآن فاتحة نهاراً وداكنة مساءً. لتثبيت واحدة قل: فاتح، أو: داكن.", "Der Bildschirm ist jetzt am Tag hell und am Abend dunkel. Für immer gleich sagen Sie: hell, oder: dunkel.", "L’écran est clair le jour et sombre le soir maintenant. Pour en garder un, dites : clair, ou : sombre.", "La pantalla es clara de día y oscura por la tarde ahora. Para dejar una diga: claro, u: oscuro."),
     ("did.hand.left", "The buttons are on the left now. Say: right hand, to go back.", "الأزرار على اليسار الآن. للرجوع قل: اليد اليمنى.", "Die Knöpfe sind jetzt links. Zurück mit: rechte Hand.", "Les boutons sont à gauche maintenant. Pour revenir, dites : main droite.", "Los botones están a la izquierda ahora. Para volver diga: mano derecha."),
     ("did.hand.right", "The buttons are on the right now. Say: left hand, to change it.", "الأزرار على اليمين الآن. للتغيير قل: اليد اليسرى.", "Die Knöpfe sind jetzt rechts. Zum Ändern sagen Sie: linke Hand.", "Les boutons sont à droite maintenant. Pour changer, dites : main gauche.", "Los botones están a la derecha ahora. Para cambiarlo diga: mano izquierda."),
@@ -472,7 +477,7 @@ LABELS = [
     ("Saturday", "السبت", "Samstag", "samedi", "sábado"),
     ("Notes", "ملاحظات", "Notizen", "Notes", "Notas"),
     ("Write a note", "اكتب ملاحظة", "Notiz schreiben", "Écrivez une note", "Escriba una nota"),
-    ("Enter keeps a note", "Enter يحفظ الملاحظة", "Enter behält die Notiz", "Entrée garde la note", "Intro guarda la nota"),
+    ("Notes you write stay here", "ملاحظاتك تبقى هنا", "Ihre Notizen bleiben hier", "Vos notes restent ici", "Sus notas se quedan aquí"),
     ("Nothing here yet", "لا شيء هنا بعد", "Hier ist noch nichts", "Encore rien ici", "Aquí no hay nada todavía"),
     # beside the button to talk: a conversation with Heme, which a person must not take for the telephone
 ]
@@ -1012,7 +1017,7 @@ MORE_LABELS = [
     ("all that ever happened", "كل ما حدث", "alles, was je geschah", "tout ce qui s’est passé", "todo lo que ha pasado"),
     ("how busy this device is", "كم هذا الجهاز مشغول", "wie viel dieses Gerät tut", "ce que fait cet appareil", "cuánto trabaja este dispositivo"),
     ("what happened here", "ما حدث هنا", "was hier geschah", "ce qui s’est passé ici", "qué pasó aquí"),
-    ("my files", "ملفاتي", "meine Dateien", "mes fichiers", "archivos de mis aparatos"),
+    ("my files", "ملفاتي", "meine Dateien", "mes fichiers", "mis archivos"),
     ("ask for help with my files", "اطلب مساعدة في ملفاتي", "Hilfe mit meinen Dateien", "de l’aide pour mes fichiers", "ayuda con mis archivos"),
     ("type commands", "اكتب أوامر", "Befehle tippen", "taper des commandes", "escribir órdenes"),
     ("files on my devices", "ملفات على أجهزتي", "Dateien auf meinen Geräten", "fichiers sur mes appareils", "archivos de mis aparatos"),
@@ -2045,7 +2050,7 @@ WEEK = [
     ("kept.at.once", "It is kept. “Undo” takes it away again.", "تم حفظه. «تراجع» يزيله مرة أخرى.", "Es ist behalten. „Rückgängig“ nimmt es wieder weg.", "C’est gardé. « Annuler » l’enlève de nouveau.", "Está guardado. «Deshacer» lo quita otra vez."),
     ("timer.said", "A timer for {time}.", "مؤقت لمدة {time}.", "Ein Timer für {time}.", "Un minuteur de {time}.", "Un temporizador de {time}."),
     ("timer.units", "hour hours minute minutes second seconds", "ساعة ساعات دقيقة دقائق ثانية ثوانٍ", "Stunde Stunden Minute Minuten Sekunde Sekunden", "heure heures minute minutes seconde secondes", "hora horas minuto minutos segundo segundos"),
-    ("timer.runs", "{name} is running.", "{name} يعمل الآن.", "{name} läuft.", "{name} est en marche.", "{name} está en marcha."),
+    ("timer.runs", "{name} is running.", "{name} يعمل الآن.", "{name} läuft.", "{name} : en marche.", "{name}: en marcha."),
     ("kept.at.once.named", "{name} is kept. “Undo” takes it away again.", "تم حفظ {name}. «تراجع» يزيله مرة أخرى.", "{name} ist behalten. „Rückgängig“ nimmt es wieder weg.", "{name} est gardé. « Annuler » l’enlève de nouveau.", "{name} está guardado. «Deshacer» lo quita otra vez."),
     ("changed.at.once", "It is changed. “Undo” brings back what it was.", "تم تغييره. «تراجع» يعيده كما كان.", "Es ist geändert. „Rückgängig“ bringt zurück, was es war.", "C’est changé. « Annuler » le remet comme avant.", "Está cambiado. «Deshacer» lo deja como estaba."),
     # undo says what it took back, and the past is told in words (core/past.blood)

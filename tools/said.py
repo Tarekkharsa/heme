@@ -167,6 +167,9 @@ ROWS = [
      "schreib auf dass *|schreibe auf dass *|schreib dir auf dass *|schreib * auf|notiere dass *|notier dass *|notiere *|notier *|halte fest dass *",
      "note que *|notez que *|écris que *|prends note que *|prends note de *",
      "apunta que *|anota que *|anota *|apunta *|escribe que *|toma nota de que *"),
+    # A wish that begins with its kind and a colon, "a note: the key is under the pot", is that kind.
+    ("note.named", "note|a note|new note|a new note|my note", "ملاحظة|ملاحظة جديدة|ملاحظه|مذكرة", "notiz|eine notiz|neue notiz|eine neue notiz|meine notiz",
+     "note|une note|nouvelle note|une nouvelle note|ma note", "nota|una nota|nueva nota|una nueva nota|mi nota"),
     # What stands on it, to be told: "what is on the shopping list".
     ("list.what", "what is on *|what's on *|whats on *|what is still on *|what's still on *|what is left on *|what's left on *|what do i have on *|what do we have on *|read * to me|read me *|read out *|read *|tell me what is on *|tell me what's on *",
      "ماذا في *|ما الموجود في *|ماذا يوجد في *|ما في *|وش في *|شو في *|ايش في *|اقرأ *|اقرأ لي *",
