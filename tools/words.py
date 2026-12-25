@@ -1917,6 +1917,8 @@ HABITS = [
     ("measure.made.pages", "Next time say “I read 20 pages”.", "في المرة القادمة قل «قرأت 20 صفحة».", "Sagen Sie nächstes Mal „ich habe 20 Seiten gelesen“.", "La prochaine fois, dites « j’ai lu 20 pages ».", "La próxima vez diga «he leído 20 páginas»."),
     ("measure.made.running", "Next time say “I ran 5 km”.", "في المرة القادمة قل «جريت 5 كم».", "Sagen Sie nächstes Mal „ich bin 5 km gelaufen“.", "La prochaine fois, dites « j’ai couru 5 km ».", "La próxima vez diga «he corrido 5 km»."),
     ("measure.made.walking", "Next time say “I walked 3 km”.", "في المرة القادمة قل «مشيت 3 كم».", "Sagen Sie nächstes Mal „ich bin 3 km gegangen“.", "La prochaine fois, dites « j’ai marché 3 km ».", "La próxima vez diga «he caminado 3 km»."),
+    ("goal.none", "Nothing counts your water yet. Shall I?", "لا شيء يحسب ماءك بعد. هل أبدأ؟", "Noch zählt nichts Ihr Wasser. Soll ich es tun?", "Rien ne compte encore votre eau. Je commence ?", "Todavía nada cuenta su agua. ¿Empiezo?"),
+    ("goal.none.do", "count my water", "احسب مائي", "mein Wasser zählen", "compter mon eau", "contar mi agua"),
     ("goal.count", "{name}: {n} of {goal} today.", "{name}: {n} من {goal} اليوم.", "{name}: {n} von {goal} heute.", "{name} : {n} sur {goal} aujourd’hui.", "{name}: {n} de {goal} hoy."),
     ("goal.water.name", "Water", "الماء", "Wasser", "Eau", "Agua"),
     ("goal.water.unit", "glasses", "أكواب", "Gläser", "verres", "vasos"),
