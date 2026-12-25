@@ -148,6 +148,8 @@ fn parts_of(g: Grid) -> Vec<Part> { parts_in(g, "en") }
 fn parts_in(g: Grid, tongue: str) -> Vec<Part> {
     let size = g.w * g.h
     if size == 0 { return [] }
+    // Arabic is read from the right: so is each row of its screen.
+    let right = tongue == "ar" || moving_is_arabic(tongue)
     // Which box each cell is in, and which piece of art speaks for it.
     let inbox: Vec<u64> = Vec.filled(size, 0u64)
     let owner: Vec<u64> = Vec.filled(size, 0u64)
@@ -221,39 +223,45 @@ fn parts_in(g: Grid, tongue: str) -> Vec<Part> {
             }
             let text = g.words_in(x, to, y)
             let r = Rect { x, y, w: to - x, h: 1 }
-            if text != "" && !part_goes_on(mut out, r, text, inbox[i], g.cells[i].fg, g.w) { out.push(Part { what: PART_TEXT, r, text, inbox: inbox[i], at: i, fg: g.cells[i].fg }) }
+            if text != "" && !part_goes_on(mut out, r, text, inbox[i], g.cells[i].fg, right) { out.push(Part { what: PART_TEXT, r, text, inbox: inbox[i], at: i, fg: g.cells[i].fg }) }
             x = to
         }
     }
     // A box stands where it begins, and what is in it follows.
     let places: Vec<u64> = []
     for p in out {
-        let at = p.at
+        let at = part_at(p.r, g.w, right)
         if p.inbox > 0 {
             let c = g.art[p.inbox - 1].seen(g.w, g.h)
-            at = c.y * g.w + c.x
+            at = part_at(c, g.w, right)
         }
         places.push(at)
     }
     let order: Vec<u64> = []
-    for k in 0..out.len() { order.push(((places[k] * 2 + (if out[k].inbox > 0 { 1 } else { 0 })) * size + out[k].at) * 4096 + smaller(k, 4095)) }
+    for k in 0..out.len() { order.push(((places[k] * 2 + (if out[k].inbox > 0 { 1 } else { 0 })) * size + part_at(out[k].r, g.w, right)) * 4096 + smaller(k, 4095)) }
     order.sort()
     let sorted: Vec<Part> = []
     for o in order { if sorted.len() < PARTS_MOST { sorted.push(out[o % 4096].clone()) } }
     sorted
 }
 
-/// Whether a row is the next line of a sentence. It is then read as one.
-fn part_goes_on(mut out: Vec<Part>, r: Rect, text: str, inbox: u64, fg: u32, w: u64) -> bool {
+/// Where a piece is met when the screen is read: its row, and in it its first column, or from the right its last.
+fn part_at(r: Rect, w: u64, right: bool) -> u64 { r.y * w + (if right { less(w, r.x + r.w) } else { r.x }) }
+
+/// Whether a row is the next line of a sentence. It is then read as one. Its lines begin at one edge: the left, or
+/// from the right the right one.
+fn part_goes_on(mut out: Vec<Part>, r: Rect, text: str, inbox: u64, fg: u32, right: bool) -> bool {
     for i in 0..smaller(out.len(), 12) {
         let k = out.len() - 1 - i
-        if out[k].what != PART_TEXT || out[k].inbox != inbox || out[k].r.x != r.x || out[k].fg != fg || out[k].r.y + out[k].r.h != r.y { continue }
+        let edge = if right { out[k].r.x + out[k].r.w != r.x + r.w } else { out[k].r.x != r.x }
+        if out[k].what != PART_TEXT || out[k].inbox != inbox || edge || out[k].fg != fg || out[k].r.y + out[k].r.h != r.y { continue }
         // A short row before it was a line of its own.
         if out[k].r.w < 18 || out[k].r.w * 3 < r.w * 2 { return false }
         let c = text.byte(0)
         if c >= 'A' && c <= 'Z' && !(out[k].text.ends_with(",")) || c == '-' { return false }
         out[k].text = "${out[k].text} $text"
-        out[k].r = Rect { w: larger(out[k].r.w, r.w), h: out[k].r.h + 1, ..out[k].r }
+        let x0 = smaller(out[k].r.x, r.x)
+        out[k].r = Rect { x: x0, w: larger(out[k].r.x + out[k].r.w, r.x + r.w) - x0, h: out[k].r.h + 1, y: out[k].r.y }
         return true
     }
     false

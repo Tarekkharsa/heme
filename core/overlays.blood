@@ -271,7 +271,17 @@ fn Desk.help_always(d: Desk) -> Vec<str> { ["undo that", if d.powers & SETTLE_SC
 /// The three parts: what to say, what to do with the mouse, and the keys. With the rows of each step apart.
 struct Help { head: Option<Rect>, say: Rect, point: Rect, keys: Rect, step: u64 }
 
-fn help_parts(g: Grid) -> Help {
+/// Read from the right, the parts are a mirror: what to say stands at the right.
+fn help_parts(g: Grid, right: bool) -> Help {
+    let h = help_sides(g)
+    if !right { return h }
+    Help { head: if h.head is .Some(r) { .Some(flipped(g.w, r)) } else { .None }, say: flipped(g.w, h.say), point: flipped(g.w, h.point), keys: flipped(g.w, h.keys), step: h.step }
+}
+
+/// The same room in a mirror as wide as `w`.
+fn flipped(w: u64, r: Rect) -> Rect { Rect { x: less(w, r.x + r.w), ..r } }
+
+fn help_sides(g: Grid) -> Help {
     let step: u64 = if g.h >= 40 { 2 } else { 1 }
     if g.w >= 140 && g.h >= 36 {
         let each = smaller((g.w - 8) / 3, 50)
@@ -289,33 +299,49 @@ fn help_parts(g: Grid) -> Help {
 
 /// Sentences that can be pressed: what is shown, what it sends, and where it stands.
 fn Desk.help_says(d: Desk) -> Vec<(str, str, Rect)> {
-    let h = help_parts(d.grid)
+    let h = help_parts(d.grid, d.from_right())
     let out: Vec<(str, str, Rect)> = []
-    for s in d.starters(h.say.w) { if out.len() < HELP_SAID { out.push((s.clone(), s.clone(), Rect { x: h.say.x, y: h.say.y + h.step * (out.len() + 1), w: columns(s), h: 1 })) } }
+    // Read from the right, each sentence ends at the right edge of its part.
+    let right = d.from_right()
+    for s in d.starters(h.say.w) { if out.len() < HELP_SAID { out.push((s.clone(), s.clone(), Rect { x: if right { h.say.x + less(h.say.w, columns(s)) } else { h.say.x }, y: h.say.y + h.step * (out.len() + 1), w: columns(s), h: 1 })) } }
     for s in d.help_always() {
         let shown = d.label(s)
-        out.push((shown.clone(), s.clone(), Rect { x: h.say.x, y: h.say.y + h.step * (out.len() + 1), w: columns(shown), h: 1 }))
+        out.push((shown.clone(), s.clone(), Rect { x: if right { h.say.x + less(h.say.w, columns(shown)) } else { h.say.x }, y: h.say.y + h.step * (out.len() + 1), w: columns(shown), h: 1 }))
     }
     out
 }
 
 fn Desk.draw_keys(mut d: Desk, t: Theme) {
     d.make_room(t)
-    let h = help_parts(d.grid)
+    let right = d.from_right()
+    let h = help_parts(d.grid, right)
     let mic = d.powers & FAR_MIC != 0
-    if h.head is .Some(r) { d.grid.headline(r, d.label("Just say what you want"), BIG, 0, t.fg, t.bg) }
-    for (r, name) in [(h.say, "Say it"), (h.point, "Point at it"), (h.keys, "Or use keys")] { d.grid.headline(Rect { y: less(r.y, h.step - 1), w: smaller(r.w, 30), h: h.step, ..r }, d.label(name), HEAD, 0, t.hot, t.bg) }
+    let side: u64 = if right { 2 } else { 0 }
+    if h.head is .Some(r) { d.grid.headline(r, d.label("Just say what you want"), BIG, side, t.fg, t.bg) }
+    for (r, name) in [(h.say, "Say it"), (h.point, "Point at it"), (h.keys, "Or use keys")] {
+        let w = smaller(r.w, 30)
+        d.grid.headline(Rect { x: if right { r.x + r.w - w } else { r.x }, y: less(r.y, h.step - 1), w, h: h.step }, d.label(name), HEAD, side, t.hot, t.bg)
+    }
     for (s, _, r) in d.help_says() { let _ = d.grid.text(r.x, r.y, s, t.cool, t.bg, r.w) }
     let y = h.say.y + h.step * (HELP_SAID + HELP_ALWAYS + 1)
     let more = d.word(if mic { "help.type.speak" } else { "help.type" })
     if h.step > 1 { for l in wrap(more, h.say.w) {
-        let _ = d.grid.text(h.say.x, y, l, t.dim, t.bg, h.say.w)
+        d.help_line(h.say.x, y, h.say.w, l, t.dim, t.bg)
         y += 1
     } }
     for i in 0..HELP_POINT.len() {
         let y = h.point.y + h.step * (i + 1)
         // The names of things on the screen stay as they are written there.
         let cap = if i == 3 || i == 5 { HELP_POINT[i].0.clone() } else { d.label(HELP_POINT[i].0) }
+        if right {
+            // The key first, at the right, and what it does at its left.
+            let end = h.point.x + h.point.w
+            let from = less(end, 1 + columns(cap))
+            let _ = d.grid.keycap(from, y, cap, t, false)
+            let upto = smaller(less(end, 14), less(from, 2))
+            d.help_line(h.point.x, y, less(upto, h.point.x), d.label(HELP_POINT[i].1), t.dim, t.bg)
+            continue
+        }
         let to = d.grid.keycap(h.point.x + 1, y, cap, t, false)
         let at = larger(h.point.x + 14, to + 2)
         let _ = d.grid.text(at, y, d.label(HELP_POINT[i].1), t.dim, t.bg, less(h.point.x + h.point.w, at))
@@ -324,15 +350,24 @@ fn Desk.draw_keys(mut d: Desk, t: Theme) {
     let per = if h.head is .Some(_) { HELP_KEYS.len() } else { (HELP_KEYS.len() + 1) / 2 }
     let wide = if h.head is .Some(_) { h.keys.w } else { h.keys.w / 2 }
     for i in 0..HELP_KEYS.len() {
-        let x = h.keys.x + i / per * wide
+        // Read from the right, the first column is the right one, and in each row the key comes first.
+        let x = if right { h.keys.x + less(h.keys.w, (i / per + 1) * wide) } else { h.keys.x + i / per * wide }
         let y = h.keys.y + h.step + i % per
         if y + 1 >= d.grid.h { continue }
         let (key, f, says) = HELP_KEYS[i]
-        let _ = d.grid.text(x, y, d.label(key), t.fg, t.bg, 14)
+        let (name_at, f_at, says_at) = if right { (x + less(wide, 14), x + less(wide, 18), x + 1) } else { (x, x + 15, x + 20) }
+        // A key is written as on the keyboard, left to right, also where it stands at the right.
+        let name = d.label(key)
+        let _ = d.grid.text(if right { name_at + less(14, columns(name)) } else { name_at }, y, name, t.fg, t.bg, 14)
         // With a microphone F9 is for talking.
-        if !(f == "F9" && mic) { let _ = d.grid.text(x + 15, y, f, t.cool, t.bg, 3) }
-        let _ = d.grid.text(x + 20, y, d.label(says), t.dim, t.bg, less(wide, 21))
+        if !(f == "F9" && mic) { let _ = d.grid.text(f_at, y, f, t.cool, t.bg, 3) }
+        d.help_line(says_at, y, less(wide, 21), d.label(says), t.dim, t.bg)
     }
+}
+
+/// A line of the help in `w` cells: from their right end on a screen read from the right.
+fn Desk.help_line(mut d: Desk, x: u64, y: u64, w: u64, l: str, fg: u32, bg: u32) {
+    if d.from_right() { d.grid.text_aligned(x, y, w, l, .Rtl, fg, bg) } else { let _ = d.grid.text(x, y, l, fg, bg, w) }
 }
 
 // --- the devices around this one
@@ -364,15 +399,22 @@ fn Desk.peer_can(d: Desk, p: Peer) -> str {
     std.text.join(can, ", ")
 }
 
-/// The room for the ring and the room for the invitation.
-fn circle_parts(g: Grid, side: u64) -> (Rect, Rect) {
+/// The room for the ring and the room for the invitation. Read from the right, the ring comes first at the right and
+/// the words stand at its left.
+fn circle_parts(g: Grid, side: u64, mirrored: bool) -> (Rect, Rect) {
     // On a very large screen they stay near each other.
     let wide = smaller(g.w - 4, 168)
     let all = Rect { x: (g.w - wide) / 2, y: 2, w: wide, h: less(g.h, 3) }
     if side == 0 { return (all, Rect { h: 0, ..all }) }
     let right = smaller(larger(side, 40) + 6, all.w)
     if all.w < right + 38 { return (Rect { h: less(all.h, 5), ..all }, Rect { y: all.y + less(all.h, 5), h: smaller(all.h, 5), ..all }) }
+    if mirrored { return (Rect { x: all.x + right, w: all.w - right, ..all }, Rect { w: right, ..all }) }
     (Rect { w: all.w - right, ..all }, Rect { x: all.x + all.w - right, w: right, ..all })
+}
+
+/// A line of the words beside the ring: from the right edge of their room on a screen read from the right.
+fn Desk.around_line(mut d: Desk, b: Rect, y: u64, l: str, fg: u32, bg: u32) {
+    if d.from_right() { d.grid.text_aligned(b.x, y, b.w, l, .Rtl, fg, bg) } else { let _ = d.grid.text(b.x, y, l, fg, bg, b.w) }
 }
 
 fn Desk.draw_around(mut d: Desk, t: Theme) {
@@ -380,22 +422,23 @@ fn Desk.draw_around(mut d: Desk, t: Theme) {
     let code = d.link.invitation()
     let pic = if code == "" { Option<Qr>.None } else { qr(code) }
     let side: u64 = if pic is .Some(q) { q.n + 8 } else { 0 }
-    let (a, b) = circle_parts(d.grid, if side == 0 && d.link.in_circle() { 0 } else { larger(side, 40) })
+    let (a, b) = circle_parts(d.grid, if side == 0 && d.link.in_circle() { 0 } else { larger(side, 40) }, d.from_right())
     d.draw_ring(a, t)
-    let beside = b.x > a.x
+    let beside = b.x != a.x
+    let side_ = if d.from_right() { 2u64 } else { 0 }
     if !d.link.in_circle() {
         let x = b.x
         let y = if beside { b.y + less(b.h, 14) / 2 } else { b.y }
-        if beside { d.grid.headline(Rect { x, y, w: b.w, h: 4 }, d.label("Only this one"), BIG, 0, t.fg, t.bg) }
+        if beside { d.grid.headline(Rect { x, y, w: b.w, h: 4 }, d.label("Only this one"), BIG, side_, t.fg, t.bg) }
         if beside { y += 5 }
         for l in wrap(d.label("Your phone, computers and watch can share everything you make. There is no account and nothing to install."), b.w - 2) {
-            let _ = d.grid.text(x, y, l, t.dim, t.bg, b.w)
+            d.around_line(b, y, l, t.dim, t.bg)
             y += 1
         }
         if beside { y += 1 }
         for one in [if d.hub != "" { "Add your first device with the button below." } else { "Your devices meet through a computer at home. Start Heme there and say: add a device." }, "Have you one already? Open its invitation here."] {
             for l in wrap(d.label(one), b.w - 2) {
-                let _ = d.grid.text(x, y, l, t.cool, t.bg, b.w)
+                d.around_line(b, y, l, t.cool, t.bg)
                 y += 1
             }
         }
@@ -414,25 +457,25 @@ fn Desk.draw_around(mut d: Desk, t: Theme) {
         let head: u64 = if b.h >= all + 6 { 4 } else { 0 }
         y += less(b.h, all + head + (if head > 0 { 1 } else { 0 })) / 2
         if head > 0 {
-            d.grid.headline(Rect { x: b.x, y, w: b.w, h: head }, d.label("Add a device"), BIG, 0, t.fg, t.bg)
+            d.grid.headline(Rect { x: b.x, y, w: b.w, h: head }, d.label("Add a device"), BIG, side_, t.fg, t.bg)
             y += head + 1
         }
-        draw_qr(mut d.grid, q, b.x, y)
+        draw_qr(mut d.grid, q, if d.from_right() { b.x + less(b.w, side) } else { b.x }, y)
         y += tall + 1
     }
     for l in words {
-        if y < d.grid.h { let _ = d.grid.text(b.x, y, l, t.dim, t.bg, b.w) }
+        if y < d.grid.h { d.around_line(b, y, l, t.dim, t.bg) }
         y += 1
     }
     for one in d.keys_notice() { for l in wrap(one, less(b.w, 2)) {
-        if y < d.grid.h { let _ = d.grid.text(b.x, y, l, t.warn, t.bg, b.w) }
+        if y < d.grid.h { d.around_line(b, y, l, t.warn, t.bg) }
         y += 1
     } }
     for l in link {
-        if y < d.grid.h { let _ = d.grid.text(b.x, y, l, t.cool, t.bg, b.w) }
+        if y < d.grid.h { d.around_line(b, y, l, t.cool, t.bg) }
         y += 1
     }
-    if (!beside || b.h < tall) && y < d.grid.h { let _ = d.grid.text(b.x, y, d.label("The window is too small for the picture."), t.warn, t.bg, b.w) }
+    if (!beside || b.h < tall) && y < d.grid.h { d.around_line(b, y, d.label("The window is too small for the picture."), t.warn, t.bg) }
 }
 
 /// The ring in `a`, and how tall the thing in its middle and those on it are.
@@ -451,7 +494,7 @@ fn ring_sizes(a: Rect) -> (Rect, u64, u64) {
 fn Desk.circle_now(d: Desk) -> (Rect, Rect) {
     let code = d.link.invitation()
     let side: u64 = if code == "" { 0 } else if qr(code) is .Some(q) { q.n + 8 } else { 0 }
-    circle_parts(d.grid, if side == 0 && d.link.in_circle() { 0 } else { larger(side, 40) })
+    circle_parts(d.grid, if side == 0 && d.link.in_circle() { 0 } else { larger(side, 40) }, d.from_right())
 }
 
 /// What can be done here, and with the device that was pressed. `query` holds its id.

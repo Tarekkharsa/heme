@@ -809,3 +809,49 @@ test "voice picture moves only when something changes" {
     v.hear(voice_test_sound(100, 3000), 20_100)
     assert v.tick(20_100) && v.level.len() == 1
 }
+
+/// Holds the talk button of `d` and speaks into it for a moment, without letting go.
+priv fn voice_held(mut d: Desk) {
+    d.key(TALK, 0)
+    for k in 0u64..30 {
+        let b = std.bytes.Bytes.new()
+        for i in 0u64..800 { b.push_u16_le(if (i / 20 + k) % 2 == 0 { 4000 } else { 61536 }) }
+        d.far.voice.hear(b.view_of(), d.now)
+        let _ = d.tick(d.now + 50)
+    }
+}
+
+/// The ids of the jobs for the ears that the desk gave out since the last look.
+priv fn voice_ears_jobs(mut d: Desk) -> Vec<u64> {
+    let out: Vec<u64> = []
+    while d.next_job() is .Some(j) {
+        let s = std.text.from_utf8_lossy(j.view_of())
+        let head = s[0..(s.find("\n") ?? s.len())].clone()
+        let w = head.split(" ")
+        if w.len() > 1 && w[1] == "ears" { out.push(std.num.parse_u64(w[0]) ?? 0) }
+    }
+    out
+}
+
+test "voice: the button held again while the last sentence is still being written down keeps that sentence" {
+    let d = Desk.new(110, 34, 1_750_000_000_000, "browser")
+    d.set_seed(seed_of(4))
+    let _ = d.load([], false)
+    d.powers = 2 | FAR_MIC | FAR_EARS
+    let _ = d.tick(100)
+    voice_held(mut d)
+    d.key(TALKED, 0)
+    let _ = d.tick(d.now + 100)
+    let first = voice_ears_jobs(mut d)
+    assert first.len() == 1 && d.far.voice.phase == .Hearing
+    // Before its words are back, the person holds the button again, and the words come while it is down.
+    voice_held(mut d)
+    d.job_done(first[0], 200, std.bytes.of_str("a clock").view_of())
+    let _ = d.tick(d.now + 100)
+    // Nothing more was said this time: the first sentence is done as if the button had stayed up.
+    d.key(TALKED, 0)
+    let _ = d.tick(d.now + 100)
+    for id in voice_ears_jobs(mut d) { d.job_done(id, 200, std.bytes.of_str("").view_of()) }
+    for _ in 0..20 { let _ = d.tick(d.now + 100) }
+    assert d.glass.spots.len() == 1
+}

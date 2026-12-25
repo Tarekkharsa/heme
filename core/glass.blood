@@ -255,6 +255,15 @@ pub fn on_close(r: Rect, x: u64, y: u64) -> bool { y == r.y && x < r.x + r.w && 
 /// The same for a finger, which is broader than a pointer: also the row below, and two columns more.
 pub fn on_close_by_finger(r: Rect, x: u64, y: u64) -> bool { y >= r.y && y <= r.y + 1 && x < r.x + r.w && x + 6 >= r.x + r.w }
 
+/// Whether a press at (x, y) is on the mark that takes the thing at `r` away. From the right it stands at the left
+/// end of the top edge, so there the same columns count from the other end.
+pub fn Desk.closes_at(d: Desk, r: Rect, x: u64, y: u64) -> bool {
+    if !d.from_right() { return on_close(r, x, y) || d.finger_wide() && on_close_by_finger(r, x, y) }
+    let wide: u64 = if d.finger_wide() { 6 } else { 4 }
+    let low = if d.finger_wide() { r.y + 1 } else { r.y }
+    y >= r.y && y <= low && x >= r.x && x < r.x + wide
+}
+
 /// A screen as wide as a computer's that a finger uses: a phone turned on its side, or a tablet. Its keyboard on the
 /// glass types too, and it is still a finger that presses.
 pub fn Desk.finger_wide(d: Desk) -> bool { !d.narrow() && d.touched && (!d.keyed || d.powers & OUT_PHONE != 0) }
@@ -342,6 +351,8 @@ pub struct Saying { w: Widget, line: str }
 pub struct Ready { widget: str, key: str, why: str, draft: bool }
 
 pub struct Glass {
+    /// The ideas of the empty screen as they stood when Tab began to write them into the prompt one after another.
+    tabbed: Vec<str> = []
     live: Vec<LiveWidget>, plugins: Vec<Widget>, broken: Vec<Broken>
     /// `page` is the size of the glass that these places were made for, or 0 when nobody knows.
     spots: Vec<Spot>, page: (u64, u64), synced: u64
@@ -2612,6 +2623,14 @@ fn Desk.more_rights(d: Desk, code: u32) -> bool {
 }
 
 /// The first thing that starts like the line, for Tab.
+/// The sentences among the ideas on the screen, without the button to more of them.
+fn Desk.idea_sentences(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    let more = d.more_word()
+    for (text, _) in d.ideas() { if text != more { out.push(text.clone()) } }
+    out
+}
+
 fn Desk.guess(d: Desk) -> str {
     let have = lower(d.glass.line)
     for s in d.said_ideas() { if lower(s).starts_with(have) { return s.clone() } }
@@ -2686,12 +2705,21 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
             d.begin_change()
             return
         }
-        // A widget says no to Up and Down when there is nothing further that way in it.
-        if code == TAB || code == RIGHT || code == DOWN && focus != "" {
+        // A widget says no to Up and Down when there is nothing further that way in it. From the right the next
+        // thing stands to the left, and Left goes to it.
+        let ahead = if d.from_right() { LEFT } else { RIGHT }
+        // On an empty screen there is nothing to go to but the ideas: Tab writes the first one where it is sent from.
+        if code == TAB && focus == "" && d.glass_places().len() == 0 && d.idea_sentences().len() > 0 {
+            d.glass.tabbed = d.idea_sentences()
+            d.glass.line = d.glass.tabbed[0].clone()
+            d.glass.back = 0
+            return
+        }
+        if code == TAB || code == ahead || code == DOWN && focus != "" {
             d.focus_step(1)
             return
         }
-        if code == LEFT || code == UP && focus != "" {
+        if code == (if d.from_right() { RIGHT } else { LEFT }) || code == UP && focus != "" {
             d.focus_step(0)
             return
         }
@@ -2729,7 +2757,11 @@ fn Desk.glass_key(mut d: Desk, code: u32, mods: u32) {
     }
     else if code == TAB {
         let whole = d.whole_line()
-        d.glass.line = if whole != d.glass.line { whole } else { d.guess() }
+        // An idea that Tab wrote gives way to the next one, round again after the last.
+        let at = d.glass.tabbed.find_index({ s => s == d.glass.line })
+        if at is .Some(i) { d.glass.line = d.glass.tabbed[(i + 1) % d.glass.tabbed.len()].clone() }
+        else { d.glass.line = if whole != d.glass.line { whole } else { d.guess() } }
+        d.glass.back = 0
     }
     else if code == UP || code == DOWN {
         let n = d.glass.past.len()
@@ -2875,7 +2907,7 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
     }
     let gy = y - a.y + d.glass.scroll
     if d.widget_under(gx, gy) is .Some(s) {
-        if !d.narrow() && (on_close(s.r, gx, gy) || d.finger_wide() && on_close_by_finger(s.r, gx, gy)) {
+        if !d.narrow() && d.closes_at(s.r, gx, gy) {
             d.take_off(s.name)
             return
         }
@@ -3143,15 +3175,26 @@ pub fn Desk.ideas(d: Desk) -> Vec<(str, Rect)> {
         return out
     }
     if d.glass.draft is .Some(_) || d.glass.making is .Some(_) || d.glass_places().len() > 0 || d.glass.forming is .Some(_) { return out }
-    if d.paged() { return d.page_ideas() }
+    if d.paged() { return d.ideas_above(d.page_ideas()) }
     let a = d.glass_area()
     let some = d.starters(less(a.w, 4))
     let n = smaller(smaller(some.len(), 6), less(a.h, 6))
     let wide: u64 = 0
     for i in 0..n { wide = larger(wide, columns(some[i])) }
-    // Under the prompt they begin where its words begin: one left edge for everything on the empty page.
-    let x = if d.front() is .Some(_) && wide + 2 <= d.prompt_at().w { d.prompt_at().x + 2 } else { less(a.w, wide) / 2 }
+    // Under the prompt they begin where its words begin: one left edge for everything on the empty page. In Arabic that
+    // edge is the right one, where its words end.
+    let p = d.prompt_at()
+    let x = if d.front() is .Some(_) && wide + 2 <= p.w { if d.from_right() { p.x + p.w - 2 - wide } else { p.x + 2 } } else { less(a.w, wide) / 2 }
     let y = if d.front() is .Some(p) { p + 4 } else { a.y + less(a.h, n + 3) / 2 + 3 }
     for i in 0..n { out.push((some[i].clone(), Rect { x, y: y + i, w: wide, h: 1 })) }
+    d.ideas_above(move out)
+}
+
+/// The ideas that stand above the panel of a call or of the voice. One under it would peek out at its side, half
+/// covered, and could be pressed through it; the panel says itself what can be said.
+fn Desk.ideas_above(d: Desk, move all: Vec<(str, Rect)>) -> Vec<(str, Rect)> {
+    let .Some(v) = d.voice_place() else { return all }
+    let out: Vec<(str, Rect)> = []
+    for (text, r) in all { if r.y + r.h <= v.y { out.push((text.clone(), r)) } }
     out
 }
