@@ -493,7 +493,7 @@ const speechKnown = Promise.race([Promise.all([
   })().catch(() => {}) : null, earAsked]), new Promise(r => setTimeout(r, 300))]);
 /* With ears of Heme's own, the browser's are used only until those are here, and only where they stay on the device. */
 const speechPowers = () => (canSpeak ? 8 | 262144 | 1048576 : 0) | (canEar ? 1073741824 | 262144 | (canWrite === 1 ? 4 : 0) : (canWrite ? 4 | 262144 : 0) | (canWrite === 2 ? 524288 : 0));
-let saying = null, writing = null;
+let saying = null, writing = null, unwritten = []; /* one sentence at a time, and the others wait */
 /* "de 0.80" and a sentence: said in that language, at that speed, and answered when it was said. */
 function speak(id, head, text) {
   speechSynthesis.cancel(); /* a new one is always instead of the one before */
@@ -504,9 +504,16 @@ function speak(id, head, text) {
   u.onend = () => done(1, ''); u.onerror = ev => done(0, ev.error === 'not-allowed' ? 'The browser lets this page speak only after it was pressed once.' : 'The voice of this browser stopped: ' + ev.error);
   saying = { id }; speechSynthesis.speak(u);
 }
-/* "en" and a WAV: the browser's ears write it down. It takes as long as the sound. */
+/* "en" and a WAV: the browser's ears write it down. It takes as long as the sound, and in a call the next sentence
+   may come before that. */
+function wroteDown(id, ok, text) {
+  if (writing?.id !== id) return;
+  writing = null; guard(() => pass(bytes(text), (p, n) => e.heme_job_in(h, id, ok, p, n)));
+  if (!writing && unwritten.length) write(...unwritten.shift());
+}
 async function write(id, lang, wav) {
-  const fail = why => { if (writing?.id === id) { writing = null; guard(() => pass(bytes(why), (p, n) => e.heme_job_in(h, id, 0, p, n))); } };
+  if (writing) return void unwritten.push([id, lang, wav]);
+  const fail = why => wroteDown(id, 0, why);
   writing = { id, stop() {} };
   try {
     let here = (await Recog.available({ langs: [lang], processLocally: true })) !== 'unavailable';
@@ -526,14 +533,15 @@ async function write(id, lang, wav) {
     writing.stop = () => { r.onend = null; r.abort(); end(); };
     r.onresult = ev => { words = Array.from(ev.results, x => x[0].transcript).join(' ').trim(); };
     r.onerror = ev => { if (ev.error !== 'no-speech' && ev.error !== 'aborted') { r.onend = null; end(); fail('The ears of this browser stopped: ' + ev.error); } };
-    r.onend = () => { end(); if (writing?.id !== id) return; writing = null; guard(() => pass(bytes(words), (p, n) => e.heme_job_in(h, id, 1, p, n))); };
-    await ctx.resume(); r.start(track); src.onended = () => setTimeout(() => r.stop(), 300); src.start();
+    r.onend = () => { end(); wroteDown(id, 1, words); };
+    await ctx.resume(); if (writing?.id !== id) return;
+    r.start(track); src.onended = () => setTimeout(() => r.stop(), 300); src.start();
   } catch (err) { fail('The ears of this browser could not be used: ' + (err.message || err)); }
 }
 /* A key of the person's own: a larger AI, and a live call. */
 const own = Own(s => note(s), () => soon());
 /* A new kernel knows nothing of the jobs of the one before. */
-function quiet() { own.quiet(); meaningGen++; earGen++; earPart = -1; if (saying) speechSynthesis.cancel(); saying = null; writing?.stop(); writing = null; }
+function quiet() { own.quiet(); meaningGen++; earGen++; earPart = -1; if (saying) speechSynthesis.cancel(); saying = null; unwritten = []; writing?.stop(); writing = null; }
 /* The meaning of a sentence, from e5-small on this device (body/web/meaning.js, docs/DESIGN.md, Meaning). The kernel fetches
    nothing before the person said yes, decides everything itself, and goes on without the answer; the worker keeps the
    model between kernels, and what it answers a kernel that is gone is dropped. Not on small devices or without SIMD. */
@@ -559,7 +567,7 @@ function job(b) {
   }
   if (kind === 'meaning' && canMean) { const t = new TextDecoder().decode(rest), i = t.indexOf('\n'); return mean(id, t.slice(0, i), t.slice(i + 1)); }
   if (kind === 'own' || kind === 'live') return own.job(kind, new TextDecoder().decode(rest));
-  if (kind === 'stop') { if (earReady) earer?.postMessage({ id: [earGen, id, false], kind: 'stop' }); if (saying?.id === id) { saying = null; speechSynthesis.cancel(); } if (writing?.id === id) { writing.stop(); writing = null; } return; }
+  if (kind === 'stop') { if (earReady) earer?.postMessage({ id: [earGen, id, false], kind: 'stop' }); if (saying?.id === id) { saying = null; speechSynthesis.cancel(); } unwritten = unwritten.filter(j => j[0] !== id); if (writing?.id === id) { writing.stop(); writing = null; if (unwritten.length) write(...unwritten.shift()); } return; }
   pass(bytes('A browser has no helper programs.'), (p, n) => e.heme_job_in(h, id, 0, p, n));
 }
 

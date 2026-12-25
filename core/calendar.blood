@@ -286,6 +286,48 @@ fn cal_wish(english: str) -> Option<CalWish> {
     .Some(CalWish { what: move what, day: move day, until: move until, minute, sure, half, yearly, moving, named: named || asked, weekly: weekly && !once, weekdays, ask: ask && !once && !weekly, end, again: move again })
 }
 
+/// The pieces of a sentence that names several appointments, each with its own day, or [] when it names one.
+/// It is cut at commas and at "and" in the five languages; a piece without a day stays with the one before it,
+/// so "lunch with Sam and Tom on Friday" stays one. A sentence of its own without a day, such as "I need to
+/// plan my week.", is left out.
+fn cal_parts(line: str) -> Vec<str> {
+    if line.len() > 300 { return [] }
+    let pieces: Vec<str> = []
+    let own: Vec<bool> = []
+    for sentence in line.replace("! ", ". ").replace("? ", ". ").split(". ") {
+        let cut = sentence.replace(";", ",")
+        for and in [" and ", " und ", " et ", " y ", " e ", " و "] { cut = cut.replace(and, ",") }
+        let first = true
+        for p in cut.split(",") {
+            if p.trim() == "" { continue }
+            pieces.push(p.trim().clone())
+            own.push(first)
+            first = false
+        }
+    }
+    if pieces.len() < 2 { return [] }
+    let out: Vec<str> = []
+    let dated = 0u64
+    // What came before the first day belongs to it: "lunch with Sam, Tom and Anna on Friday".
+    let before = ""
+    for k in 0..pieces.len() {
+        let p = pieces[k].clone()
+        let day = if cal_wish(cal_english(p)) is .Some(w) { w.day != "" && !w.moving && !w.weekly && w.weekdays.len() < 2 } else { false }
+        if day {
+            dated += 1
+            out.push(if before == "" { p } else { "$before and $p" })
+            before = ""
+            continue
+        }
+        // A sentence alone with no day in it is left out.
+        if own[k] && (k + 1 == pieces.len() || own[k + 1]) { continue }
+        let n = out.len()
+        if n == 0 { before = if before == "" { p } else { "$before and $p" } } else { out[n - 1] = "${out[n - 1]} and $p" }
+    }
+    if dated < 2 { return [] }
+    out
+}
+
 // On the device, with its clock
 
 /// The calendar widget that takes appointments, or "".
@@ -423,6 +465,23 @@ pub fn Desk.calendar_hears(mut d: Desk, line: str) -> bool {
     if list_for(english) is .Some(_) || tongue_list_for(line) != "" { return false }
     // "Arroser les plantes tous les 3 jours" is no day of the calendar: it rings.
     if ask_read(everyday(line)) is .Some(r) { if ask_often_wish(r) { return false } }
+    // "A team meeting on Monday at 9, lunch on Tuesday at 12:30 and the dentist on Thursday": each its own.
+    let parts = cal_parts(line)
+    if parts.len() > 1 {
+        let said: Vec<Line> = []
+        let rest: Vec<Line> = []
+        for p in parts {
+            d.glass.answer = []
+            if !d.calendar_hears(p) || d.glass.answer.len() == 0 { continue }
+            said.push(d.glass.answer[0].clone())
+            rest = d.glass.answer.slice(1, d.glass.answer.len())
+        }
+        if said.len() > 0 {
+            for l in rest { said.push(l.clone()) }
+            d.glass.answer = move said
+            return true
+        }
+    }
     let .Some(w) = cal_wish(english) else { return false }
     if w.what == CAL_BARE { w.what = d.label(CAL_BARE) } else if back_foreign(line) { w.what = words_back(line, w.what) }
     let name = d.calendar_name()
