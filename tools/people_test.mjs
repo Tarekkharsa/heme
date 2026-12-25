@@ -52,8 +52,8 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
 }
 { // Somebody whose hand shakes: beside the button, sliding, twice.
   const who = 'shaking hand', p = await person({ ...phone, web: weather })
-  // The weather reaches the net, so it waits to be kept. A timer asks for nothing and is kept as it is made.
-  p.say('the weather in Lyon'); p.wait(900)
+  // The news reaches the net, so it waits to be kept. A timer asks for nothing and is kept as it is made.
+  p.say('the news'); p.wait(900)
   const keep = p.find(/keep/, true); p.shaky(keep[0] + 6, keep[1], 2, 1); p.wait(1200)
   check(who, 'a slide beside keep keeps', p.shows(/Kept/), p)
   p.say('a timer'); p.wait(600)
@@ -63,6 +63,7 @@ const plain = (who, p) => check(who, 'no word from the engine room', !engine.tes
   check(who, 'two taps two columns beside a button count', p.shows(/0?7:00/), p)
   p.say('lager text'); p.wait(400)
   check(who, 'a missed key is read as it was meant', p.shows(/larger text/) && !p.shows(/messages/), p)
+  p.say('the weather in Lyon'); p.wait(900)
   p.say('whats the wether'); p.wait(400)
   check(who, 'a misspelt weather is that of the town that is there', p.shows(/Lyon/) && !p.shows(/Type your town/), p)
   p.wait(2500); p.shot(`${shots}/people-shaking.png`, 16)
