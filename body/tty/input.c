@@ -49,8 +49,8 @@ static void mouse(uint32_t b, uint32_t x, uint32_t y, bool press) {
   else { down = true; ok(kernel_pointer(&K, 0, x - 1, y - 1)); }
 }
 
-/* A terminal doesn't say when a key is let go. So F9 is down and up at once, which listens until the
-   person is silent. Only a key that repeats is one that is held, and it's up once it stops. */
+/* A terminal doesn't say when a key is let go. So F9 is down and up at once, which is a tap and begins a call.
+   Only a key that repeats is one that is held, and it's up once it stops. */
 static uint64_t talked; static bool talking;
 void talk_pump(uint64_t now) { if (talking && now > talked + 200) { talking = false; key(K_TALKED, 0); } }
 static void talk(void) {

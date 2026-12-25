@@ -56,7 +56,7 @@ class Sound {
             // Asked on the first press, when it is plain what it is for.
             AVAudioApplication.requestRecordPermission { [self] allowed in
                 queue.async { [self] in
-                    if !allowed { trouble?("Heme may not use the microphone. Allow it in Settings.") } else if wanted { open() }
+                    if !allowed { trouble?("@hear.fails Heme may not use the microphone. Allow it in Settings.") } else if wanted { open() }
                 }
             }
         }
@@ -74,7 +74,7 @@ class Sound {
         if Sound.together { silence() }
         session(true, listening: true)
         if !start(clear: true) && !start(clear: false) {
-            trouble?("The microphone didn't start.")
+            trouble?("@hear.fails The microphone didn't start.")
             if voice == nil && still.isEmpty { session(false) }
         }
         still.forEach(say)

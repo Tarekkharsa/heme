@@ -38,6 +38,8 @@ pub struct Far {
     ear: str, aloud: bool
     say_to: str, say_text: str, wav: Vec<u8>, saids: Vec<FarSaid>
     cards: Vec<NeedCard>, needs_left: u64, needs_until: u64
+    /// Whose key the body keeps for the person, own_key.blood.
+    own: OwnKey
     offers_at: u64, hands_at: u64
     /// What is being said, as far as it is known, and until when the ears here only take whole sentences.
     heard: Heard, soon_rests: u64
@@ -79,7 +81,7 @@ pub fn Far.new() -> Far {
         out: [], jobs: [], asks: [], next: 1, panels: [], pressed: false, holding: false
         unlocking: false, unlock_due: false, ear: "", aloud: false
         say_to: "", say_text: "", wav: [], saids: [], cards: [], needs_left: 0, needs_until: 0
-        offers_at: 0, hands_at: 0, heard: Heard { take: 0, text: "" }, soon_rests: 0, call: Call.new(), voiced: 0, says_job: 0, again: ""
+        offers_at: 0, hands_at: 0, heard: Heard { take: 0, text: "" }, soon_rests: 0, own: OwnKey.new(), call: Call.new(), voiced: 0, says_job: 0, again: ""
     }
 }
 
@@ -119,7 +121,7 @@ fn Desk.far_end_job(mut d: Desk, id: u64) {
 /// Which job may go to the body now: a stop at once, anything else while fewer than three run. One that
 /// only waits for a page to change isn't work.
 fn Desk.far_due(d: Desk) -> Option<u64> {
-    for i in 0..d.far.out.len() { if d.far.out[i].kind == "stop" { return .Some(i) } }
+    for i in 0..d.far.out.len() { if d.far.out[i].kind is "stop" | "own" | "live" { return .Some(i) } }
     let n: u64 = 0
     for j in d.far.jobs { if j.begun && !(j.work is .WebWatch | .HomeWatch | .AgentsWatch | .AiWatch) { n += 1 } }
     if d.far.out.len() > 0 && n < FAR_AT_WORK { .Some(0) } else { .None }
@@ -232,10 +234,16 @@ fn Desk.far_lender(d: Desk, power: u32) -> Option<str> {
     d.place(power)
 }
 
-/// The talk button went down or up. Twice in a row starts a call.
+/// The talk button went down or up. A tap begins a call, and a held button says one sentence.
 pub fn Desk.talk(mut d: Desk, down: bool) {
     d.stale = true
     if d.call_press(down) { return }
+    // With the person's own key every press begins a live call. A letter is still dictated to Heme's ears.
+    if d.own_live() && d.over != .Letters {
+        d.call_start()
+        d.far.call.press_at = d.now
+        return
+    }
     if d.far.voice.phase == .Speaking { d.far.voice.hush() }
     let .Some(ear) = d.ear_for() else {
         d.far_no_ears()
@@ -249,7 +257,32 @@ pub fn Desk.talk(mut d: Desk, down: bool) {
     d.log.voice = d.log.story
 }
 
-fn Desk.far_no_ears(mut d: Desk) { d.far.voice.fail(d.word(if d.link.in_circle() { "hear.circle" } else { "hear.none" }), d.now) }
+/// The system took the finger off the talk button. That is no tap, so no call begins, unless it is the question
+/// about the microphone that lies over the button now: whoever answers that wants to talk.
+fn Desk.talk_lost(mut d: Desk) {
+    if d.far.voice.phase != .Listening || d.far.voice.waits != "" || d.far.voice.spoke {
+        d.talk(false)
+        return
+    }
+    d.far.voice.hold(false, d.now)
+    voice_forget_sound(mut d.far.voice)
+    d.far.voice.free = false
+    voice_enter(mut d.far.voice, .Idle, d.now)
+    d.stale = true
+}
+
+/// Talk was pressed and nothing can write down what is said. Where the person can do something about it, that is offered.
+fn Desk.far_no_ears(mut d: Desk) {
+    if d.hear_offers() {
+        d.glass.answer = [Line { text: d.word("hear.offer"), tone: 0 }]
+        d.offer([NextUp { say: d.word("own.title"), line: "use my own key", does: .Line }], "")
+        return
+    }
+    d.far.voice.fail(d.word(if d.link.in_circle() { "hear.circle" } else { "hear.none" }), d.now)
+}
+
+/// Nothing hears here yet, and there is a way to change that.
+fn Desk.hear_offers(d: Desk) -> bool { d.powers & OWN_POWER != 0 && d.powers & FAR_MIC != 0 && !d.can_hear() }
 
 /// Passes recorded sound on to whoever has ears.
 fn Desk.far_sound(mut d: Desk) {
@@ -1034,7 +1067,7 @@ fn Desk.voice_busy(d: Desk) -> bool { d.far.voice.phase != .Idle || d.far.voice.
 
 /// The small button while nobody talks.
 fn Desk.talk_chip(d: Desk) -> Option<Rect> {
-    if d.powers & FAR_MIC == 0 || !d.can_hear() || d.settle_silent() || d.tiny() || d.grid.h < 12 || d.glass.line != "" || d.space != 0 || d.voice_place() is .Some(_) { return .None }
+    if d.powers & FAR_MIC == 0 || d.far.call.on || !(d.can_hear() || d.hear_offers()) || d.settle_silent() || d.tiny() || d.grid.h < 12 || d.glass.line != "" || d.space != 0 || d.voice_place() is .Some(_) { return .None }
     // A thumb needs more room than a mouse, also after its keyboard was used.
     let big = d.touched || d.narrow()
     let w: u64 = larger(if big && d.grid.w < 60 { 8 } else if big { 16 } else { 12 }, columns(d.talk_word(big)) + 2)
@@ -1046,7 +1079,7 @@ fn Desk.talk_chip(d: Desk) -> Option<Rect> {
 pub fn Desk.talk_above(d: Desk) -> u64 { if d.paged() { return 0 }; if d.talk_chip() is .Some(c) { if c.h > 2 { return d.talk_room() } }; 0 }
 
 /// Columns of the prompt's rows that belong to the button.
-pub fn Desk.talk_room(d: Desk) -> u64 { if d.talk_chip() is .Some(c) { c.w + 2 + d.call_wide() } else { 0 } }
+pub fn Desk.talk_room(d: Desk) -> u64 { if d.talk_chip() is .Some(c) { c.w + 1 } else { 0 } }
 
 /// How far the prompt moves to the right, when the button is under a left thumb.
 pub fn Desk.talk_left(d: Desk) -> u64 { if d.settle.comfort.left { d.talk_room() } else { 0 } }
@@ -1074,7 +1107,6 @@ pub fn Desk.draw_voice(mut d: Desk, t: Theme) {
         let label = d.talk_word(c.h > 1)
         let _ = d.grid.text(c.x + less(c.w, columns(label)) / 2, c.y + (c.h - 1) / 2, label, t.panel, t.hot, c.w)
         d.grid.add_stamp(c, label, t.panel, t.hot)
-        d.draw_call_chip(t)
     }
 }
 
@@ -1114,7 +1146,6 @@ pub fn Desk.far_point(mut d: Desk, kind: u32, x: u64, y: u64) -> bool {
         }
     }
     if d.talk_chip() is .Some(c) { if inside(d.thumb_reach(c), x, y) {
-        d.far.call.box = c
         d.far.holding = true
         d.talk(true)
         return true

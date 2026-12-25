@@ -670,27 +670,27 @@ final class Core implements Runnable {
     void microphone(boolean yes) { post(() -> {
         if (yes) {
             asked = false;
-            // Whoever held the button has let go of it by now, and meant to talk: a short press listens without a hand.
+            // Heme gave up while the person was still reading the question. They meant to talk, so a tap begins it again.
             if (!listening && running) { tell(KEY, Screen.TALK, 0, 0, null); tell(KEY, Screen.TALKED, 0, 0, null); }
         } else deaf("Allow the microphone for Heme in Android's settings.");
     }); }
     private void deaf(String why) {
-        // The kernel gave up while the person was still thinking about it, and its words are gone.
-        // A listening that hears nothing makes it say them again.
-        if (!listening && running) { tell(KEY, Screen.TALK, 0, 0, null); listening = true; }
-        endTalk();
-        if (running) tell(NOTE, 0, 0, 0, why.getBytes(StandardCharsets.US_ASCII));
+        if (mic != null) { mic.close(); mic = null; }
+        asked = true;
+        // The kernel ends its listening or its call, and says why.
+        if (running) tell(NOTE, 0, 0, 0, ("@hear.fails " + why).getBytes(StandardCharsets.US_ASCII));
     }
     /**
-     * Closes the microphone now, and tells the kernel. Letting go ends its listening, except after a
-     * short press, which began to listen without a hand. That needs a second press, and not at once,
-     * because two quick ones start a call. In a call the press mutes.
+     * Closes the microphone now, and tells the kernel. Letting go ends its listening. If the press was so
+     * short that it was a tap, it began a call, which ends here too, or in a letter a listening without a
+     * hand, which a second press ends a little later.
      */
     private void endTalk() {
         if (!listening || !running) return;
         if (mic != null) { mic.close(); mic = null; }
         asked = true;
         tell(KEY, Screen.TALKED, 0, 0, null);
+        tell(KEY, Screen.HANG_UP, 0, 0, null);
         if (endAt == 0) endAt = SystemClock.elapsedRealtime() + 600;
     }
     /** 16-bit mono at 16,000 a second. */

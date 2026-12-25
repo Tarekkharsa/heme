@@ -30,7 +30,7 @@ import android.view.inputmethod.InputMethodManager;
 final class Screen extends SurfaceView implements SurfaceHolder.Callback {
     static final int ENTER = 13, ESC = 27, BACK = 8, TAB = 9;
     private static final int UP = 0x10001, DOWN = 0x10002, LEFT = 0x10003, RIGHT = 0x10004, HOME = 0x10005, END = 0x10006, PGUP = 0x10007, PGDN = 0x10008, DELETE = 0x10009, F0 = 0x10020;
-    static final int TALK = 0x10029, TALKED = 0x10049, HANG_UP = 0x1004A; // F9 is held to talk, and the second says it was let go
+    static final int TALK = 0x10029, TALKED = 0x10049, HANG_UP = 0x1004A; // F9 talks, and the second says it was let go
     private static final int SHIFT = 1, CTRL = 2, ALT = 4, SUPER = 8;
 
     private final Core core;

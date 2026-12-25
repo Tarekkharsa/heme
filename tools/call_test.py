@@ -147,7 +147,7 @@ try:
     phone.send("\x1b[20~", 0.1); check("F9 mutes, and the microphone program ends", both(gone) and both(lambda: "unmute" in phone.text()), phone); rest(1)
     phone.send("\x1b[20~", 0.1); check("and once more opens it again", both(lambda: "unmute" not in phone.text() and int(read("mic.on")) != mic_pid), phone); mic_pid = int(read("mic.on")); rest(1)
     says("Goodbye, Heme.", 51, 900); check("goodbye ends the call and closes the microphone", both(lambda: "hang up" not in phone.text()) and both(gone), phone)
-    rest(1); phone.send("\x1b", 0.1); phone.send("\x1b[20~", 0.25); phone.send("\x1b[20~", 0.1); check("two presses of F9 begin another", both(lambda: "hang up" in phone.text(), 3), phone); rest(1); mic_pid = int(read("mic.on"))
+    rest(1); phone.send("\x1b", 0.1); phone.send("\x1b[20~", 0.1); check("one press of F9 begins another", both(lambda: "hang up" in phone.text(), 3), phone); rest(1); mic_pid = int(read("mic.on"))
     phone.send("\x1b", 0.1); check("and Escape ends it", both(lambda: "hang up" not in phone.text()) and both(gone), phone)
     waits.sort(); print(f"from the end of speech to the first sound: {waits[0]:.2f} to {waits[-1]:.2f} s, middle {waits[1]:.2f} s; with a model {model:.2f} s; silent {last - started:.2f} s after the person began")
     check("the person waits less than two seconds when the helpers take no time", waits[1] < 2)

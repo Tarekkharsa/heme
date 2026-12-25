@@ -1,0 +1,168 @@
+/// The person's own key, and a live call with it.
+namespace heme
+
+fn ok_desk() -> Desk {
+    let d = ft_desk("phone", 60, 40, FAR_MIC | FAR_SPEAKER | OWN_POWER, 9)
+    let _ = d.tick(1000)
+    d
+}
+
+/// Everything the body was told to do since the last time, as "KIND first line|rest".
+fn ok_jobs(mut d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    while d.next_job() is .Some(b) {
+        let s = std.text.from_utf8_lossy(b.view_of())
+        let at = s.find(" ") ?? 0
+        out.push(s[at + 1..s.len()].clone().replace("\n", "|"))
+    }
+    out
+}
+
+fn ok_live(mut d: Desk) {
+    let _ = d.body_note("@own has openai WXYZ 1")
+    d.key(TALK, 0)
+    d.key(TALKED, 0)
+    let _ = d.body_note("@live up")
+    let _ = ok_jobs(mut d)
+}
+
+test "own key: asked for in five languages, on a page of the body, and never by another device" {
+    for (tongue, line, title) in [("in english", "use my own key", "Use your own key"), ("auf deutsch", "mein eigener Schlüssel", "Ihren eigenen Schlüssel benutzen"), ("en français", "ma propre clé", "Utiliser votre propre clé"), ("en español", "mi propia clave", "Usar su propia clave"), ("بالعربية", "مفتاحي الخاص", "استخدم مفتاحك الخاص")] {
+        let d = ok_desk()
+        d.submit(tongue)
+        let _ = ok_jobs(mut d)
+        d.submit(line)
+        let jobs = ok_jobs(mut d)
+        assert jobs.len() == 1 && jobs[0].starts_with("own|ask|$title|")
+        // Every line the body reads by its place.
+        assert jobs[0].split("|").len() == 2 + OWN_PAGE.split("|").len()
+    }
+    let d = ok_desk()
+    d.remote = true
+    d.submit("use my own key")
+    d.remote = false
+    assert ok_jobs(mut d).len() == 0
+    // A body without such a page leaves the line to the others.
+    let t = ft_desk("terminal", 80, 24, FAR_MIC, 9)
+    assert !t.own_hears("use my own key")
+}
+
+test "own key: the kernel knows whose it is and its end, never the key, and a larger AI answers from then on" {
+    let d = ok_desk()
+    assert d.brain() is .None && !d.can_hear() && d.talk_chip() is .Some(_)
+    // Talk is there before anything hears, and says how to change that.
+    d.key(TALK, 0)
+    d.key(TALKED, 0)
+    assert d.far.voice.phase != .Listening && !d.far.call.on && d.glass.next_up.all.len() == 1 && d.glass.next_up.all[0].line == "use my own key"
+    d.glass.answer = []
+    let _ = d.body_note("@own now claude 7890 0")
+    assert d.brain() is .Some(_) && !d.own_live() && d.toast.contains("7890")
+    assert d.think(Asker { kind: .Nobody, id: 1, peer: "" }, "a question") && d.outbox == "a question"
+    d.submit("forget my key")
+    let jobs = ok_jobs(mut d)
+    assert jobs.len() == 1 && jobs[0].starts_with("own|forget|")
+    let _ = d.body_note("@own gone")
+    assert d.brain() is .None && d.far.own.kind == ""
+    d.submit("forget my key")
+    assert d.glass.answer.len() == 1 && d.glass.answer[0].text == d.word("own.none")
+    // At a start nothing is said about it, and nonsense changes nothing.
+    let e = ok_desk()
+    for bad in ["@own has", "@own has other 1234 1", "@own has openai", "@own"] { let _ = e.body_note(bad) }
+    assert e.far.own.kind == ""
+    let was = e.toast.clone()
+    let _ = e.body_note("@own has openai WXYZ 1")
+    assert e.own_live() && e.can_hear() && e.talk_chip() is .Some(_) && e.toast == was
+}
+
+test "own key: one tap is a live call, what is handed over is done, and the answer is said there" {
+    let d = ok_desk()
+    let _ = d.body_note("@own has openai WXYZ 1")
+    d.key(TALK, 0)
+    d.key(TALKED, 0)
+    assert d.far.call.on && d.far.call.live.on && !d.sound_needs().mic
+    let jobs = ok_jobs(mut d)
+    assert jobs.len() == 1 && jobs[0].starts_with("live|start|en|You are the voice of Heme")
+    assert d.st_screen().contains("connecting")
+    let _ = d.body_note("@live up")
+    d.draw()
+    assert d.st_screen().contains("with OpenAI") && d.st_screen().contains("hang up")
+    let _ = d.body_note("@live hears a shopping list with")
+    assert d.far.voice.words == "a shopping list with"
+    let _ = d.body_note("@live you A shopping list with milk and bread.")
+    let _ = d.body_note("@live ask item_1\nA shopping list with milk and bread.")
+    let now = d.now
+    for i in 1u64..30 { let _ = d.tick(now + i * 100) }
+    let done = ok_jobs(mut d)
+    assert d.has_widget("shopping") && done.len() >= 1 && done[0].starts_with("live|say|item_1|")
+    // Muted here, and the service is told to hear nothing.
+    d.key(TALK, 0)
+    assert d.far.call.muted && ok_jobs(mut d) == ["live|mute|1"]
+    // What was said without a handover is remembered for Heme's own model.
+    let _ = d.body_note("@live heme The red one or the blue one?")
+    let _ = d.body_note("@live you The second one.")
+    let p = d.call_prompt()
+    assert p.contains("you: The red one or the blue one?") && p.contains("person: The second one.")
+    // Hanging up is heard at once, without a handover.
+    let _ = d.body_note("@live you Goodbye.")
+    assert !d.far.call.on && ok_jobs(mut d) == ["live|end|"]
+}
+
+test "own key: a voice in a live call has the rights of a voice and no more" {
+    let d = ok_desk()
+    ok_live(mut d)
+    d.show_card(Card { title: "Really?", rows: [], yes: "yes", no: "no", act: .SpareForget })
+    let _ = d.body_note("@live you Yes, do it.")
+    let _ = d.body_note("@live ask item_2\nYes, do it.")
+    let now = d.now
+    for i in 1u64..30 { let _ = d.tick(now + i * 100) }
+    assert d.card is .Some(_) && std.text.join(ok_jobs(mut d), "; ").contains("live|say|item_2|That needs your touch")
+    // Another device can't begin one, nor can a note without a call do anything.
+    let e = ok_desk()
+    let _ = e.body_note("@own has openai WXYZ 1")
+    e.remote = true
+    e.submit("let's talk")
+    e.remote = false
+    assert !e.far.call.on
+    let _ = e.body_note("@live ask item_3\na shopping list with milk")
+    let _ = e.tick(e.now + 500)
+    assert !e.has_widget("shopping")
+}
+
+test "own key: a live call ends when nobody speaks, when it never begins, and with the reason of the service" {
+    let d = ok_desk()
+    ok_live(mut d)
+    let now = d.now
+    for i in 1u64..130 { let _ = d.tick(now + i * 1000) }
+    assert !d.far.call.on && ok_jobs(mut d).contains("live|end|")
+    let e = ok_desk()
+    let _ = e.body_note("@own has openai WXYZ 1")
+    e.call_start()
+    let was = e.now
+    for i in 1u64..90 { let _ = e.tick(was + i * 1000) }
+    assert !e.far.call.on
+    e.call_start()
+    let _ = e.body_note("@live end The credit of your key is used up, or its limit is reached.")
+    assert !e.far.call.on && e.far.voice.why.contains("credit of your key")
+    // Handed over without a word that was understood: the service asks again.
+    let f = ok_desk()
+    ok_live(mut f)
+    let _ = f.body_note("@live ask item_9\n")
+    let jobs = ok_jobs(mut f)
+    assert jobs.len() == 1 && jobs[0].starts_with("live|say|item_9|")
+}
+
+test "own key: any note of the body is read or refused" {
+    let d = ok_desk()
+    ok_live(mut d)
+    let bits = ["@live ", "@own ", "ask ", "you ", "heme ", "level ", "says ", "up", "\n", "item", " ", "1", "999999999999999999999999", "é", "\x00", "has openai ", "a list", "end "]
+    let seed: u64 = 11
+    for i in 0u64..400 {
+        let s = if i % 5 == 0 { "" } else { "@live " }
+        for _ in 0..voice_test_dice(mut seed, 7) { s.push(bits[voice_test_dice(mut seed, bits.len())]) }
+        let _ = d.body_note(s)
+        let _ = d.tick(d.now + 40)
+        if !d.far.call.on { d.call_start() }
+        d.draw()
+        let _ = ok_jobs(mut d)
+    }
+}

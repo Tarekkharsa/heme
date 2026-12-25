@@ -26,6 +26,8 @@ page = open(f"{out}/../body/web/index.html").read().replace("@ICON@", b64(icon()
 # inside too, as text the page starts them from.
 page = page.replace("@MEANING@", open(f"{out}/../body/web/meaning.js").read().replace("</", "<\\/"))
 page = page.replace("@EARS@", open(f"{out}/../body/web/ears.js").read().replace("</", "<\\/"))
+# And the person's own key with its live call (body/web/own.js).
+page = page.replace("@OWN@", open(f"{out}/../body/web/own.js").read().replace("</", "<\\/"))
 for name in ["heme", "fake/heme"]:
     if not os.path.exists(f"{out}/{name}.wasm"): continue
     open(f"{out}/{name}.html", "w").write(page.replace("@WASM@", b64(open(f"{out}/{name}.wasm", "rb").read())))

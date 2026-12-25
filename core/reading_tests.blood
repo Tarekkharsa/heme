@@ -67,10 +67,10 @@ fn Alone.say(mut t: Alone, words: str) {
 fn Alone.last(t: Alone) -> str { if t.said.len() == 0 { "" } else { t.said[t.said.len() - 1].clone() } }
 
 test "reading: talking is offered only where something can write it down" {
-    // A microphone alone: no button, no chat, and the key says why.
+    // A microphone alone: no button, and the key says why.
     let d = ft_desk("browser", 44, 40, FAR_MIC | FAR_SPEAKER, 4)
     let _ = d.tick(1000)
-    assert d.talk_chip() is .None && d.call_chip() is .None
+    assert d.talk_chip() is .None
     let s = d.st_screen()
     assert !s.contains("talk") && !s.contains("chat") && !s.contains("call")
     d.key(TALK, 0)
@@ -79,17 +79,17 @@ test "reading: talking is offered only where something can write it down" {
     let w = ft_desk("watch", 20, 10, FAR_MIC, 5)
     let _ = w.tick(1000)
     assert w.voice_place() is .None
-    // Ears of its own: both buttons, and the open conversation isn't called a call.
+    // Ears of its own: one button, which fits its word in every language.
     let e = ft_desk("phone", 44, 40, FAR_MIC | FAR_SPEAKER | FAR_EARS, 6)
     let _ = e.tick(1000)
-    assert e.talk_chip() is .Some(_) && e.call_chip() is .Some(_)
-    assert e.st_screen().contains("chat") && !e.st_screen().contains("call")
-    for (tongue, word) in [("auf deutsch", "Gespräch"), ("en français", "discussion"), ("en español", "charla"), ("بالعربية", "محادثة")] {
+    assert e.talk_chip() is .Some(_) && e.st_screen().contains("talk")
+    for tongue in ["auf deutsch", "en français", "en español", "بالعربية"] {
         e.submit(tongue)
         let _ = e.tick(2000)
-        let c = e.call_chip() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
         let t = e.talk_chip() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
-        assert e.parts_text().contains(word) && c.w >= columns(word) + 2 && (c.x + c.w <= t.x || t.x + t.w <= c.x)
+        let word = e.talk_word(true)
+        assert word != "talk" && e.parts_text().contains(word)
+        assert t.w >= columns(word) + 2
     }
 }
 
@@ -109,7 +109,7 @@ test "reading: a phone alone hears with its system, in the person's language, an
     t.d.key(TALK, 0)
     t.run(100)
     assert t.stops >= 1 && t.open.len() == 0 && t.d.far.voice.phase == .Listening
-    t.run(400)
+    t.run(1200)
     t.d.key(TALKED, 0)
     t.run(4000)
     // German: heard and said in German.
@@ -195,7 +195,10 @@ test "reading: sound leaves the device only after a yes that only a touch gives"
     assert t.d.card is .Some(_) && t.d.st_file("private/ears away") == "-"
     t.d.key('y', 0)
     t.run(300)
-    assert t.d.card is .None && t.d.st_file("private/ears away").contains(t.d.far_id())
+    // The yes opens the talk that was asked for, without another press.
+    assert t.d.card is .None && t.d.st_file("private/ears away").contains(t.d.far_id()) && t.d.far.call.on
+    t.d.call_end("")
+    t.run(300)
     t.say("a clock")
     assert t.ears.len() == 1 && t.d.has_widget("clock")
     // Asked once only.
@@ -301,11 +304,11 @@ test "reading: whoever tapped to talk has a minute to answer the system's questi
     d.say(d.body_note("@hear.why"))
     let now: u64 = 1100
     for _ in 0..50 { now += 1000; let _ = d.tick(now) }
-    assert d.far.voice.phase == .Listening
+    assert d.far.call.on && screen_text(d).contains("microphone")
     // The answer was yes: the time to speak begins now.
     let quiet: Vec<u8> = Vec.filled(640, 0)
-    for _ in 0..20 { d.far.voice.hear(quiet, now); now += 1000; let _ = d.tick(now) }
-    assert d.far.voice.phase == .Listening && !screen_text(d).contains("microphone")
+    for _ in 0..20 { d.sound_in(quiet); now += 1000; let _ = d.tick(now) }
+    assert d.far.call.on && !screen_text(d).contains("microphone")
     // Without an answer it doesn't listen for ever.
     let e = ft_desk("Android test", 44, 40, RA_PHONE, 7)
     let _ = e.tick(1000)
@@ -313,7 +316,6 @@ test "reading: whoever tapped to talk has a minute to answer the system's questi
     let _ = e.tick(1100)
     e.talk(false)
     e.say(e.body_note("@hear.why"))
-    let _ = e.tick(40_000)
-    let _ = e.tick(62_000)
-    assert e.far.voice.phase != .Listening
+    for i in 2u64..65 { let _ = e.tick(i * 1000) }
+    assert !e.far.call.on && e.far.voice.phase != .Listening
 }
