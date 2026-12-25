@@ -4,7 +4,9 @@ namespace heme
 
 /// A widget or plugin ready to be tried. `say` is one sentence for the person.
 /// `runs`: it begins as soon as it is kept: a timer whose length was said (atonce.blood).
-pub struct Made { path: str, source: str, say: str, runs: bool }
+/// `parts` is what a change did, a part for each thing, as `change_made` notes them: what `say` says in English, for
+/// the other languages to say in their own words.
+pub struct Made { path: str, source: str, say: str, runs: bool, parts: Vec<str> = [] }
 
 /// How the answer about a timer begins whose length was said.
 const TIMER_SAID: str = "A timer for "
@@ -847,47 +849,54 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
     let .Some(path) = ask_path_of(now) else { return .None }
     let src = now.clone()
     let said: Vec<str> = []
+    // The same as `said`, as a key and what is put in, with tabs between them (core/widgets_in.blood).
+    let parts: Vec<str> = []
     let title = r.title("change the title to|change title to|set the title to|set title to|change the name to|rename the title to|rename the widget to|rename it to|rename this to|rename it|rename to|title it|name it|call it|call this|called|titled|named")
     let w = ask_wishes(mut r)
     if title == "" { title = w.title.clone() }
     if title != "" {
         src = if ask_value_of(src, "title") != "" { ask_with_value(src, "title", ask_quoted(title)) } else if src.contains("\nshow\n") { ask_add_title(src, title) } else { return .None }
         said.push("is called ${ask_plain(title)}")
+        parts.push("called\t${ask_plain(title)}")
     }
     if w.wide != 10 || w.tall != 10 {
         let sized = ask_with_size(src, w.wide, w.tall)
         if sized == src { return .None }
         src = move sized
         said.push(if w.wide > 10 || w.tall > 10 { "is bigger" } else { "is smaller" })
+        parts.push(if w.wide > 10 || w.tall > 10 { "bigger" } else { "smaller" })
     }
     if w.hours != "" {
         if ask_value_of(src, "hours24") == "" { return .None }
         src = ask_with_value(src, "hours24", w.hours)
         said.push(if w.hours == "true" { "counts 24 hours" } else { "uses AM and PM" })
+        parts.push(if w.hours == "true" { "hours24" } else { "hours12" })
     }
     if w.seconds != "" {
         if ask_value_of(src, "seconds") == "" { return .None }
         src = ask_with_value(src, "seconds", w.seconds)
         said.push(if w.seconds == "true" { "shows seconds" } else { "hides the seconds" })
+        parts.push(if w.seconds == "true" { "seconds" } else { "noseconds" })
     }
     if ask_value_of(src, "monday") != "" && r.take("sunday|sundays|monday|mondays") {
         src = ask_with_value(src, "monday", if ask_value_of(src, "monday") == "true" { "false" } else { "true" })
         said.push("starts its week on another day")
+        parts.push("week")
         let _ = r.take("week|weeks|start|starts|starting|first|begin|begins")
     }
     if ask_value_of(src, "unit") == "\"celsius\"" || ask_value_of(src, "unit") == "\"fahrenheit\"" {
-        if r.take("fahrenheit") { src = ask_with_value(src, "unit", "\"fahrenheit\""); said.push("uses °F") }
-        else if r.take("celsius") { src = ask_with_value(src, "unit", "\"celsius\""); said.push("uses °C") }
+        if r.take("fahrenheit") { src = ask_with_value(src, "unit", "\"fahrenheit\""); said.push("uses °F"); parts.push("unit\t°F") }
+        else if r.take("celsius") { src = ask_with_value(src, "unit", "\"celsius\""); said.push("uses °C"); parts.push("unit\t°C") }
     }
     if ask_value_of(src, "homelat") != "" {
         let c = r.cities()
         if c.len() > 1 { return .None }
-        if c.len() == 1 { src = ask_with_city(src, c[0]); said.push("shows ${c[0].name}") }
+        if c.len() == 1 { src = ask_with_city(src, c[0]); said.push("shows ${c[0].name}"); parts.push("shows\t${c[0].name}") }
         else {
             let _ = r.take("weather|forecast|city|place")
             for i in 0..r.words.len() { if r.words[i].low == "to" { r.words[i].low = "in" } }
             let place = r.place()
-            if place != "" { src = ask_with_place(src, place); said.push("shows $place") }
+            if place != "" { src = ask_with_place(src, place); said.push("shows $place"); parts.push("shows\t$place") }
         }
     }
     // A clock on the wall knows one time only. For another place it becomes a clock of that place.
@@ -904,6 +913,7 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
             world = ask_with_value(world, "title", ask_quoted("Time in ${ask_in_words(names)}"))
             src = ask_with_line(world, "size ", "size 36 ${c.len() + 8 + (if ask_odd_ones(c) == "" { 0u64 } else { 1u64 })}")
             said.push("shows the time in ${ask_in_words(names)}")
+            parts.push("clocks\t${std.text.join(names, "\n")}")
             let _ = r.take("time|times|clock|clocks|instead|local")
         }
     } else if ask_value_of(src, "cities") != "" && ask_value_of(src, "hours24") != "" {
@@ -921,6 +931,7 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
             let names: Vec<str> = []
             for x in all { names.push(x.name.clone()) }
             said.push("shows ${ask_in_words(names)}")
+            parts.push("shows\t${std.text.join(names, "\n")}")
             let _ = r.take("only|instead|clock|clocks|time|times|cities|city|plus")
         }
     }
@@ -929,15 +940,17 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
         if new != "" {
             src = move new
             said.push(if src.contains("when: \"") { "reminds you {when}" } else { "reminds you ${ring_again_words(src)}" })
+            parts.push(if src.contains("when: \"") { "reminds" } else { "remindsat\t${ring_again_said(src)}\t${ring_field(src, "time")}" })
         }
     }
     if ask_numeric(src, "length") && ask_value_of(src, "extra") != "" {
-        if r.duration() is .Some(s) { src = ask_with_value(src, "length", "$s"); said.push("runs for ${ask_spoken(s)}") }
+        if r.duration() is .Some(s) { src = ask_with_value(src, "length", "$s"); said.push("runs for ${ask_spoken(s)}"); parts.push("runs\t$s") }
     } else if ask_numeric(src, "work") && ask_numeric(src, "rest") {
         let rest = r.has("rest|break|breaks")
         if r.duration_at_first() is .Some(s) {
             src = ask_with_value(src, if rest { "rest" } else { "work" }, "${std.num.max(s / 60, 1)}")
             said.push(if rest { "rests for ${ask_spoken(s)}" } else { "works for ${ask_spoken(s)}" })
+            parts.push("${if rest { "rests" } else { "works" }}\t${std.num.max(s / 60, 1) * 60}")
             let _ = r.take("rest|break|breaks|rests|work|works|focus|rounds|round")
         }
     }
@@ -946,6 +959,7 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
             src = ask_with_date(src, p.0)
             if title == "" { src = ask_with_value(src, "title", ask_quoted(p.1)) }
             said.push("counts to ${p.1}")
+            parts.push("counts\t${p.0.day}\t${p.0.month}")
             let _ = r.take("count|counts|countdown|down|date|until|days")
         }
     }
@@ -960,6 +974,7 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
             src = ask_with_value(src, "sides", "${p.1}")
             src = ask_with_value(src, "dice", "${p.0}")
             said.push("rolls ${p.0}d${p.1}")
+            parts.push("rolls\t${p.0}d${p.1}")
             let _ = r.take("dice|die|roll|rolls")
         }
     }
@@ -969,6 +984,7 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
             if ask_small_number(n.split(".")[0]) == 0 { return .None }
             src = ask_with_value(src, "goal", n)
             said.push("aims for $n")
+            parts.push("aims\t$n")
             let _ = r.take("goal|target|aim|day|daily|per")
             let unit = ask_value_of(src, "unit").replace("\"", "")
             if unit != "" { let _ = r.take(unit) }
@@ -982,6 +998,7 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
             src = ask_with_value(src, "have", ask_quoted(m[0]))
             src = ask_with_value(src, "want", ask_quoted(m[1]))
             said.push("turns ${m[0]} into ${m[1]}")
+            parts.push("turns\t${m[0]}\t${m[1]}")
             let _ = r.take("convert|currency|exchange|into")
         }
     }
@@ -1000,6 +1017,7 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
         src = move painted
         // The colour that was asked for is said back, so that the person knows it was heard.
         said.push(if named != "" && !ask_listed("bright accent plain", named) { "is $named" } else { "has another colour" })
+        parts.push(if named != "" && !ask_listed("bright accent plain", named) { "colour\t$named" } else { "colour" })
     }
     let _ = r.take("use|change|turn|set|switch|title|widget|colour|color|bit|little|much|instead|into|be|size|text|until|minutes")
     if said.len() == 0 || src.len() > ASK_MAX_SOURCE { return .None }
@@ -1008,7 +1026,7 @@ fn change_made(move r: AskText, now: str, mut left: Vec<str>) -> Option<Made> {
         if left.len() == 0 { return .None }
     }
     let say = if said.len() == 1 && said[0].starts_with("is ") && named != "" { "It ${said[0]} now." } else { "It now ${ask_in_words(said)}." }
-    .Some(Made { path: move path, source: move src, say, runs: false })
+    .Some(Made { path: move path, source: move src, say, runs: false, parts: move parts })
 }
 
 fn ask_clone_city(c: AskCity) -> AskCity { AskCity { name: c.name.clone(), lat: c.lat.clone(), lon: c.lon.clone(), hours: c.hours.clone(), rule: c.rule.clone() } }

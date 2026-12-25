@@ -16,7 +16,65 @@ pub fn tongue_name(tongue: str) -> str {
 /// A made widget in one language, with what is said about it.
 pub fn made_in(tongue: str, m: Made) -> Made {
     if tongue == "en" || !m.path.starts_with("widgets/") { return m.clone() }
-    Made { path: m.path.clone(), source: source_in(tongue, m.source), say: said_made_in(tongue, m.say), runs: m.runs }
+    Made { path: m.path.clone(), source: source_in(tongue, m.source), say: if m.parts.len() > 0 { change_said_in(tongue, m.parts) } else { said_made_in(tongue, m.say) }, runs: m.runs }
+}
+
+/// "1 hour 30 minutes" in the person's language, from seconds.
+fn spoken_in(tongue: str, s: u64) -> str {
+    let units = moving_say(tongue, "timer.units").split(" ")
+    if units.len() < 6 { return ask_spoken(s) }
+    let out: Vec<str> = []
+    for (n, k) in [(s / 3600, 0u64), (s % 3600 / 60, 2), (s % 60, 4)] {
+        if n == 0 { continue }
+        // Arabic has one word for 3 to 10 of a thing, and another for more.
+        let many = if words_tongue(tongue) == "ar" { n > 1 && n <= 10 } else { n != 1 }
+        out.push("$n ${units[if many { k + 1 } else { k }]}")
+    }
+    std.text.join(out, if words_tongue(tongue) == "ar" { " و" } else { " " })
+}
+
+/// What a change did, in the person's language: a sentence of its own for each part that `change_made` noted, with
+/// what was put in said as that language says it. Names of places, titles and currencies stay as they are.
+fn change_said_in(tongue: str, parts: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for p in parts {
+        let f = p.split("\t")
+        let key = f[0].clone()
+        let a = if f.len() > 1 { f[1].clone() } else { "" }
+        let b = if f.len() > 2 { f[2].clone() } else { "" }
+        let text = match key {
+            "colour" => if a == "" { moving_say(tongue, "change.colour.other") } else {
+                // Grey has three words in English, and one colour.
+                let c = if a == "gray" || a == "faint" { "grey" } else { a.clone() }
+                let named = moving_say(tongue, "change.colour.$c")
+                if named == "" { moving_say(tongue, "change.colour.other") } else { moving_say(tongue, "change.colour").replace("{colour}", named) }
+            }
+            "runs" | "works" | "rests" => moving_say(tongue, "change.$key").replace("{time}", spoken_in(tongue, ask_small_number(a)))
+            "shows" | "clocks" => moving_say(tongue, "change.$key").replace("{place}", ring_and(tongue, a.split("\n")))
+            "called" => moving_say(tongue, "change.called").replace("{name}", a)
+            "unit" => moving_say(tongue, "change.unit").replace("{unit}", a)
+            "rolls" => moving_say(tongue, "change.rolls").replace("{dice}", a)
+            "aims" => moving_say(tongue, "change.aims").replace("{n}", if w_comma(tongue) { a.replace(".", ",") } else { a.clone() })
+            "turns" => moving_say(tongue, "change.turns").replace("{a}", a).replace("{b}", b)
+            "counts" => moving_say(tongue, "change.counts").replace("{date}", change_date_in(tongue, ask_small_number(a), ask_small_number(b)))
+            // `{when}` is filled in later, when the moment is known (core/ring_words.blood).
+            "remindsat" => {
+                let at = moving_say(tongue, "change.at").replace("{time}", ring_minute_text(ask_small_number(b), false))
+                moving_say(tongue, "change.reminds").replace("{when}", if a == "" { at } else { "${reply_in(tongue, a)} $at" })
+            }
+            _ => moving_say(tongue, "change.$key")
+        }
+        // A part nobody has put into words yet gets the sentence that is true of every draft.
+        if text == "" { return moving_say(tongue, "draft.look") }
+        out.push(move text)
+    }
+    std.text.join(out, " ")
+}
+
+/// A day of a month as each language writes it after "to": "3. Mai", "3 mai", "3 de mayo".
+fn change_date_in(tongue: str, day: u64, month: u64) -> str {
+    let name = w_nth(w_names(tongue, "time.months", W_MONTHS), less(month, 1).to_i64())
+    match words_tongue(tongue) { "de" => "$day. $name", "es" => "$day de $name", _ => "$day $name" }
 }
 
 /// The source with each whole piece of text that the table knows in that language. A piece that names a
