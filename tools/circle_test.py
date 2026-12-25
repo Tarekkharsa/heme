@@ -48,10 +48,10 @@ put("offers", '{"name":"open_app","risk":"safe","about":"Opens a program","args"
               '{"name":"open_url","risk":"ask","about":"Opens a page","args":[{"name":"url","about":"its address","max":500}]}\n')
 put("waiting", '{"id":"q1","kind":"question","title":"Which colour for the button?","text":"","options":["red","blue"],"link":""}\n')
 pcm = b"".join(((i // 20 % 2) * 8000 - 4000).to_bytes(2, "little", signed=True) for i in range(16000 * 3))
-open(f"{d}/tone", "wb").write(pcm)
+open(f"{d}/tone", "wb").write(pcm); open(f"{d}/still", "wb").write(bytes(len(pcm)))
 def wav(n): return b"RIFF" + (36 + n).to_bytes(4, "little") + b"WAVEfmt \x10\0\0\0\1\0\1\0" + (24000).to_bytes(4, "little") + (48000).to_bytes(4, "little") + b"\2\0\x10\0data" + n.to_bytes(4, "little")
 open(f"{d}/answer.wav", "wb").write(wav(400000) + b"\1\0" * 200000)
-mic = put("mic", f"#!/bin/sh\nwhile :; do dd if={d}/tone bs=1280 2>/dev/null; sleep 0.05; done\n", 0o755)
+mic = put("mic", f"#!/bin/sh\nwhile :; do if [ -e {d}/loud ]; then dd if={d}/tone bs=1280 count=1 2>/dev/null; else dd if={d}/still bs=1280 count=1 2>/dev/null; fi; sleep 0.035; done\n", 0o755)
 speaker = put("speaker", f"#!/bin/sh\ncat >> {d}/heard\n", 0o755)
 
 old = put("old", f"""#!/bin/sh
@@ -71,8 +71,10 @@ with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
 hub = subprocess.Popen([f"{ROOT}/out/heme-hub", "--port", str(port), "--letters", "none"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 pc = Term("--ledger", f"{d}/pc", "--companion", helper, "--bring", old, "--hub", f"127.0.0.1:{port}", "--no-net", exe=HEME, cols=110, rows=34)
 phone = Term("--ledger", f"{d}/phone", "--mic", mic, "--speaker", speaker, "--no-net", exe=HEME, cols=60, rows=40)
-def say(words):
-    put("words", words); phone.send("\x1b[20~", 1.2); phone.send("\x1b[20~", 0.1)
+def say(words, hang_up=True):
+    """One press is a call. The person speaks, and is silent when the sentence is over."""
+    if hang_up: phone.send("\x1b", 0.3)
+    put("words", words); phone.send("\x1b[20~", 0.8); put("loud", ""); rest(1.5); os.remove(f"{d}/loud"); rest(0.1)
 
 try:
     check("both start empty", both(lambda: "Nothing here yet" in pc.text() and "Nothing here yet" in phone.text()), pc, phone)
@@ -109,7 +111,7 @@ try:
     check("and is heard there", both(lambda: os.path.exists(f"{d}/heard") and os.path.getsize(f"{d}/heard") == 400000, 15))
     say("What needs me?"); check("the phone tells what waits at the computer", both(lambda: "Which colour" in phone.text(), 15), phone)
     line(phone, "open example.com on desk"); check("a risky wish shows a card with the whole deed", both(lambda: "open_url" in phone.text() and "example.com" in phone.text() and "do it" in phone.text(), 15), pc, phone)
-    n = read("done").count("\n"); say("Yes, do it."); rest(3); check("a voice can't say yes to it", read("done").count("\n") == n and "do it" in phone.text(), phone)
+    n = read("done").count("\n"); say("Yes, do it.", hang_up=False); rest(4); check("a voice can't say yes to it", read("done").count("\n") == n and "do it" in phone.text(), phone)
     phone.send("y"); check("a key can", both(lambda: "example.com" in read("done")), pc, phone)
     put("slow", ""); line(phone, "open Files on desk"); both(lambda: read("pid").strip(), 10); pid = int(read("pid") or 0)
     line(phone, "stop"); gone = both(lambda: not os.path.exists(f"/proc/{pid}") or open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] == "Z")
