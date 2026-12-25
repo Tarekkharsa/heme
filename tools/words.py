@@ -2042,7 +2042,7 @@ WEEK = [
     ("kept.at.once", "It is kept. “Undo” takes it away again.", "تم حفظه. «تراجع» يزيله مرة أخرى.", "Es ist behalten. „Rückgängig“ nimmt es wieder weg.", "C’est gardé. « Annuler » l’enlève de nouveau.", "Está guardado. «Deshacer» lo quita otra vez."),
     ("timer.said", "A timer for {time}.", "مؤقت لمدة {time}.", "Ein Timer für {time}.", "Un minuteur de {time}.", "Un temporizador de {time}."),
     ("timer.units", "hour hours minute minutes second seconds", "ساعة ساعات دقيقة دقائق ثانية ثوانٍ", "Stunde Stunden Minute Minuten Sekunde Sekunden", "heure heures minute minutes seconde secondes", "hora horas minuto minutos segundo segundos"),
-    ("timer.runs", "{name} is running.", "{name} يعمل الآن.", "{name} läuft.", "{name} est en marche.", "{name} está en marcha."),
+    ("timer.runs", "{name} is running.", "{name} يعمل الآن.", "{name} läuft.", "{name} : en marche.", "{name}: en marcha."),
     ("kept.at.once.named", "{name} is kept. “Undo” takes it away again.", "تم حفظ {name}. «تراجع» يزيله مرة أخرى.", "{name} ist behalten. „Rückgängig“ nimmt es wieder weg.", "{name} est gardé. « Annuler » l’enlève de nouveau.", "{name} está guardado. «Deshacer» lo quita otra vez."),
     ("changed.at.once", "It is changed. “Undo” brings back what it was.", "تم تغييره. «تراجع» يعيده كما كان.", "Es ist geändert. „Rückgängig“ bringt zurück, was es war.", "C’est changé. « Annuler » le remet comme avant.", "Está cambiado. «Deshacer» lo deja como estaba."),
     # undo says what it took back, and the past is told in words (core/past.blood)
