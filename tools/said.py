@@ -135,9 +135,9 @@ ROWS = [
      "اطبع|اطبعي|اطبعه|اطبعها|اطبع هذا|اطبع هذه|اطبع الشاشة|طباعة", "drucken|ausdrucken|drucke|druck|drucke das|druck das|drucke es|drucke das aus|druck das aus|drucke es aus|das drucken|das ausdrucken",
      "imprime|imprimer|imprimez|imprime ça|imprime cela|imprime-le|imprime-la|imprimer ça", "imprime|imprimir|imprima|imprímelo|imprímela|imprime esto|imprime eso|imprimir esto"),
     # Wishes that wait (core/waits.blood). "waits.them" counts only right after they were listed.
-    ("waits", "what couldn't you do|what could you not do|what couldn't you do yet|what didn't you manage|what did you not manage|what is waiting|what's waiting|what wishes are waiting|what did i ask that you couldn't do|what you couldn't do",
-     "ماذا لم تستطع أن تفعل|ما الذي لم تستطع فعله|ماذا لم تستطع|ما الذي ينتظر|ما لم تستطع فعله", "was konntest du nicht|was konntest du nicht machen|was konntest du nicht tun|was wartet noch|was hast du nicht geschafft",
-     "qu'est-ce que tu n'as pas pu faire|qu'est-ce que tu n'as pas pu|qu'est-ce qui attend|ce que tu n'as pas pu faire", "qué no pudiste hacer|qué no has podido hacer|qué está esperando|lo que no pudiste hacer"),
+    ("waits", "what couldn't you do|what could you not do|what couldn't you do yet|what didn't you manage|what did you not manage|what wishes are waiting|what did i ask that you couldn't do|what you couldn't do",
+     "ماذا لم تستطع أن تفعل|ما الذي لم تستطع فعله|ماذا لم تستطع|ما لم تستطع فعله", "was konntest du nicht|was konntest du nicht machen|was konntest du nicht tun|was hast du nicht geschafft",
+     "qu'est-ce que tu n'as pas pu faire|qu'est-ce que tu n'as pas pu|ce que tu n'as pas pu faire", "qué no pudiste hacer|qué no has podido hacer|lo que no pudiste hacer"),
     ("waits.forget", "forget what you couldn't do|forget the wishes|forget those wishes|forget all the wishes|forget the waiting wishes",
      "انس ما لم تستطع فعله|انس الأمنيات|انس كل الأمنيات", "vergiss was du nicht konntest|vergiss die wünsche|vergiss alle wünsche",
      "oublie ce que tu n'as pas pu faire|oublie les souhaits|oublie tous les souhaits", "olvida lo que no pudiste hacer|olvida los deseos|olvida todos los deseos"),
@@ -924,6 +924,53 @@ AGENTS = [
      "inicia un agente en *|nuevo agente en *"),
 ]
 ROWS += AGENTS
+
+# What the person told Heme (core/know.blood), and what needs them (core/needs.blood).
+KNOW = [
+    ("know.keep", "remember that *|always remember that *|please remember that *|don't forget that *|do not forget that *|never forget that *|keep in mind that *|you should know that *|bear in mind that *",
+     "تذكر أن *|تذكري أن *|لا تنس أن *|لا تنسي أن *|اعلم أن *|احفظ أن *|ضع في بالك أن *",
+     "merk dir dass *|merke dir dass *|merken sie sich dass *|denk daran dass *|denk dran dass *|denken sie daran dass *|vergiss nicht dass *|vergessen sie nicht dass *|behalte dass *|du sollst wissen dass *|merk dir *|merke dir *",
+     "souviens-toi que *|souvenez-vous que *|retiens que *|retenez que *|rappelle-toi que *|n'oublie pas que *|n'oubliez pas que *|sache que *",
+     "recuerda que *|recuerde que *|acuérdate de que *|no olvides que *|no olvide que *|ten en cuenta que *|que sepas que *"),
+    # Without "that", only when a whole sentence follows.
+    ("know.keep.bare", "remember *|don't forget *|keep in mind *", "تذكر *", "denk daran *", "retiens *", "recuerda *"),
+    ("know.and", "and that|and also", "وأن", "und dass", "et que", "y que"),
+    ("know.ask", "what do you know about me|what do you know of me|what do you remember about me|what do you remember|what have you remembered|what did i tell you|what have i told you|what did i ask you to remember|what did i tell you to remember|show what you know about me|show me what you know about me|what you know about me|what you told me|what i told you|your memory|show your memory|show me your memory|what is in your memory|what's in your memory",
+     "ماذا تعرف عني|ما الذي تعرفه عني|ماذا تعرفين عني|ماذا تتذكر عني|ماذا تتذكر|ماذا قلت لك|أرني ما تعرفه عني|ذاكرتك|أرني ذاكرتك",
+     "was weißt du über mich|was wissen sie über mich|was weißt du von mir|was hast du dir gemerkt|was haben sie sich gemerkt|was habe ich dir gesagt|was habe ich dir erzählt|was hast du dir über mich gemerkt|zeig was du über mich weißt|zeig mir was du über mich weißt|dein gedächtnis|zeig dein gedächtnis",
+     "que sais-tu de moi|que savez-vous de moi|qu'est-ce que tu sais de moi|qu'est-ce que tu sais sur moi|que sais-tu sur moi|qu'est-ce que tu as retenu|que te rappelles-tu|qu'est-ce que je t'ai dit|montre ce que tu sais de moi|montre-moi ce que tu sais de moi|ta mémoire|montre ta mémoire",
+     "qué sabes de mí|qué sabe de mí|qué sabes sobre mí|qué recuerdas de mí|qué recuerdas|qué te he dicho|qué te dije|muestra lo que sabes de mí|muéstrame lo que sabes de mí|tu memoria|muestra tu memoria"),
+    ("know.about", "what do you know about *|what do you remember about *|what did i tell you about *|what have i told you about *|do you remember *",
+     "ماذا تعرف عن *|ماذا تتذكر عن *|ماذا قلت لك عن *", "was weißt du über *|was wissen sie über *|was habe ich dir über * gesagt|was habe ich dir über * erzählt|was hast du dir über * gemerkt",
+     "que sais-tu de *|que sais-tu sur *|qu'est-ce que tu sais de *|qu'est-ce que tu sais sur *|qu'est-ce que je t'ai dit sur *|qu'est-ce que je t'ai dit de *", "qué sabes de *|qué sabes sobre *|qué recuerdas de *|qué te dije de *|qué te dije sobre *|qué te he dicho de *"),
+    ("know.forget", "forget that *|forget what i told you about *|forget what you know about *|forget what i said about *|don't remember that *|you can forget that *",
+     "انس أن *|انس ما قلته لك عن *|انس ما تعرفه عن *", "vergiss dass *|vergessen sie dass *|vergiss was ich dir über * gesagt habe|vergiss was ich dir über * erzählt habe|vergiss was du über * weißt",
+     "oublie que *|oubliez que *|oublie ce que je t'ai dit sur *|oublie ce que tu sais sur *|oublie ce que tu sais de *", "olvida que *|olvide que *|olvida lo que te dije de *|olvida lo que te dije sobre *|olvida lo que sabes de *"),
+    ("know.clear", "forget everything about me|forget everything you know about me|forget all about me|forget everything i told you|forget everything you remember|clear your memory|empty your memory|delete your memory",
+     "انس كل شيء عني|انس كل ما تعرفه عني|انس كل ما قلته لك|امسح ذاكرتك", "vergiss alles über mich|vergiss alles was du über mich weißt|vergiss alles was ich dir gesagt habe|lösche dein gedächtnis|leere dein gedächtnis",
+     "oublie tout sur moi|oublie tout ce que tu sais de moi|oublie tout ce que tu sais sur moi|oublie tout ce que je t'ai dit|efface ta mémoire|vide ta mémoire", "olvida todo sobre mí|olvida todo lo que sabes de mí|olvida todo lo que te he dicho|olvida todo lo que te dije|borra tu memoria"),
+    # The word between what a sentence is about and what it says of it.
+    ("know.is", "is|are|was|were|has|have|likes|like|loves|hates|lives|live|works|work|needs|takes|goes|go|sleeps|eats|drinks|speaks|stands|lies|costs|belongs|starts|ends|opens|closes|wants|can|can't|cannot|doesn't|don't|must|called|cannot|am",
+     "هو|هي|كان|كانت|يحب|تحب|يكره|تكره|يسكن|تسكن|يعمل|تعمل|عنده|عندها|لديه|لديها", "ist|sind|war|waren|hat|haben|mag|mögen|liebt|hasst|wohnt|wohnen|arbeitet|braucht|heißt|liegt|steht|kostet|gehört|schläft|isst|trinkt|kann|darf|muss|bin|habe|wohne|heiße",
+     "est|sont|était|a|ont|aime|aiment|déteste|habite|habitent|travaille|s'appelle|appelle|dort|mange|boit|coûte|se trouve|trouve|peut|doit|suis|ai|commence|finit", "es|son|está|están|era|tiene|tienen|vive|viven|trabaja|necesita|se llama|llama|duerme|come|bebe|cuesta|puede|debe|soy|tengo|vivo|odia|gusta"),
+    ("know.secret", "password|passwords|passcode|pin|code|codes|combination|iban|puk", "كلمة|رمز|الرمز|الباسورد|باسورد|رقمي", "passwort|kennwort|passwörter|geheimzahl|zahlencode|türcode|zugangscode|wlan-passwort",
+     "code|mot|codes|combinaison", "contraseña|clave|código|combinación"),
+    ("know.asks", "what|what's|whats|who|who's|whos|which|how|where|where's|wheres|when|when's|whens", "ما|ماذا|من|كم|أين|وين|متى|كيف", "was|wer|wen|wem|welche|welcher|welches|wie|wo|wann|wogegen|worauf", "que|qui|quel|quelle|quels|quelles|comment|où|quand|combien|quoi|à", "qué|quién|cuál|cuáles|cómo|dónde|cuándo|cuánto|a"),
+    ("know.asks.where", "where|where's|wheres", "أين|وين", "wo", "où", "dónde"),
+    ("know.asks.when", "when|when's|whens", "متى", "wann", "quand", "cuándo"),
+    ("know.place", "in|on|at|under|behind|next|beside|near|above|below|inside|between|over|with|lives|by", "في|على|تحت|خلف|وراء|بجانب|عند|فوق|بين|داخل|قرب", "in|im|auf|unter|hinter|neben|bei|beim|über|am|an|zwischen|vor|wohnt",
+     "dans|sur|sous|derrière|à|au|chez|près|devant|entre|habite|côté", "en|sobre|bajo|debajo|detrás|junto|cerca|encima|entre|vive|al"),
+    # Words of a question that don't say what it is about.
+    ("know.idle", "do|does|did|i|you|he|she|it|we|they|me|him|them|to|of|for|a|an|his|her|their|be|been|again|now|size's|name's|what|who|which|how|much|many|long|old|with|about|in|on|at|from|by|and|kind|sort|there",
+     "هل|أنا|أنت|من|إلى|عن|في|على|و|أي", "ich|du|er|sie|es|wir|ihr|ein|eine|einen|zu|von|für|noch|mal|sein|seine|ihre|und|mit|auf|an|in|im|gegen|viel|viele|alt|lang|denn|eigentlich|mir|mich|uns",
+     "je|tu|il|elle|on|nous|vous|un|une|à|pour|et|avec|en|sur|dans|contre|son|sa|ses|quel|quelle|que|qui|déjà|est-ce|ce|cela|y|t|m", "yo|tú|él|ella|nosotros|un|una|a|para|y|con|en|sobre|su|sus|que|qué|me|te|se|lo|ya"),
+    ("needs", "what needs me|what needs my attention|what needs an answer|does anything need me|does anybody need me|does anyone need me|is anything waiting|is anything waiting for me|is anyone waiting for me|anything for me|anything new|is there anything new|is there anything for me|what is waiting|what's waiting|what is waiting for me|what's waiting for me|what's new|what is new|what did i miss|do i have to answer anything|my notifications|show my notifications|notifications|do i have notifications|any notifications|what do i have to answer|what needs you",
+     "ماذا يحتاجني|ما الذي يحتاجني|ما الذي ينتظرني|ما الذي ينتظر|ماذا ينتظرني|هل هناك شيء جديد|هل من جديد|ما الجديد|ماذا فاتني|إشعاراتي|الإشعارات|هل ينتظرني شيء|هل ينتظرني أحد",
+     "was braucht mich|wer braucht mich|was wartet auf mich|was wartet|was wartet noch|wartet etwas auf mich|wartet jemand auf mich|gibt es etwas neues|gibt's was neues|was gibt es neues|was gibt's neues|was habe ich verpasst|muss ich etwas beantworten|benachrichtigungen|meine benachrichtigungen|zeig meine benachrichtigungen",
+     "qu'est-ce qui m'attend|qui m'attend|qu'est-ce qui attend|qu'est-ce qui a besoin de moi|quelque chose m'attend|y a-t-il du nouveau|quoi de neuf|qu'est-ce que j'ai manqué|qu'est-ce que j'ai raté|notifications|mes notifications|montre mes notifications|dois-je répondre à quelque chose",
+     "qué me espera|qué me necesita|quién me espera|qué está esperando|hay algo nuevo|qué hay de nuevo|qué me he perdido|qué me perdí|notificaciones|mis notificaciones|muestra mis notificaciones|tengo que responder algo|hay algo para mí"),
+]
+ROWS += KNOW
 
 def fold(s):
     out = []

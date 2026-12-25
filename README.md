@@ -80,6 +80,9 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **It follows you.** Ask on the phone and sit down at the computer: the running work and its answer are there, once. A device that
   goes to sleep hands its work on, nothing that sends or pays is ever done twice, and "carry on here" opens the page, the line or
   the song that was in front on another device ([docs/FOLLOWS.md](docs/FOLLOWS.md)).
+- **It remembers what you tell it, and you can see all of it.** "Remember that Omar is allergic to nuts", "what do you know about me". Each
+  line can be changed or forgotten, and a password stays on the one device. "What needs me" is one list on every device; a line goes away
+  when it is done ([docs/MEMORY.md](docs/MEMORY.md)).
 - **Changes can be taken back.** Every change is an entry in a ledger. Rewind to an earlier moment. A crash is a restart from it.
 - **You don't have to move.** Start with one widget in a browser, and go on only as far as you like.
 

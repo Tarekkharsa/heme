@@ -1,0 +1,176 @@
+/// One plain page for lists that a person goes through: rows of words, and rows to press. It is the same on a watch, a
+/// phone and a large screen, by finger, by keys and by voice. What needs somebody (needs.blood) and what they told
+/// Heme (know.blood) stand on it; the agents of a computer (agents_desk.blood) are drawn by the same hand.
+namespace heme
+
+/// A press counts only on rows that stood so long: a list that changes under a finger isn't pressed by accident.
+const ROLL_STILL: u64 = 700
+
+/// `kind` "needs" or "know". `at` is the row that is open, "" for the list. `sig` and `changed`: the buttons as they
+/// were last, and since when.
+pub struct Roll { kind: str, at: str, pick: u64, pressed: bool, note: str, sig: str, changed: u64 }
+
+pub fn Roll.new() -> Roll { Roll { kind: "", at: "", pick: 0, pressed: false, note: "", sig: "", changed: 0 } }
+
+pub fn Desk.roll_open(mut d: Desk, kind: str, at: str) {
+    d.over = .Roll
+    d.roll = Roll { kind: kind.clone(), at: at.clone(), ..Roll.new() }
+    d.stale = true
+}
+
+fn Desk.roll_rows(d: Desk) -> Vec<AgentRow> { if d.roll.kind == "know" { d.know_rows() } else { d.needs_rows() } }
+
+fn Desk.roll_title(d: Desk) -> str { d.word(if d.roll.kind == "know" { "know.view" } else { "needs.view" }) }
+
+/// The row Enter presses: the first button from the pick on.
+fn Desk.roll_lit(d: Desk, rows: Vec<AgentRow>) -> u64 {
+    for k in d.roll.pick..rows.len() { if rows[k].what != "text" { return k } }
+    d.roll.pick
+}
+
+fn Desk.roll_fresh(mut d: Desk, list: Vec<AgentRow>) {
+    let sig = "${d.roll.at}|"
+    for k in 0..list.len() { if list[k].what != "text" { sig.push("$k ${list[k].what}|") } }
+    if sig == d.roll.sig { return }
+    d.roll.sig = sig
+    d.roll.changed = d.now
+}
+
+pub fn Desk.draw_roll(mut d: Desk, t: Theme) {
+    let list = d.roll_rows()
+    d.roll_fresh(list)
+    // Rows that went away by themselves leave the pick on what is there.
+    if d.roll.pick >= list.len() { d.roll.pick = less(list.len(), 1) }
+    let lit = d.roll_lit(list)
+    d.roll_paint(d.roll_title(), list, d.roll.pick, lit, t)
+}
+
+pub fn Desk.roll_key(mut d: Desk, code: u32, mods: u32) {
+    d.stale = true
+    if code == ESC { return d.roll_back() }
+    if mods & (CTRL | ALT | SUPER) != 0 { return }
+    let list = d.roll_rows()
+    let n = list.len()
+    let lit = d.roll_lit(list)
+    if code == UP {
+        // To the button before, or to the first words when there is none.
+        let k = lit
+        while k > 0 {
+            k -= 1
+            if list[k].what != "text" { break }
+        }
+        d.roll.pick = k
+    }
+    else if code == DOWN || code == TAB { d.roll.pick = if lit + 1 < n { lit + 1 } else if code == TAB { 0 } else { lit } }
+    else if code == PGUP { d.roll.pick = less(lit, 8) }
+    else if code == PGDN { d.roll.pick = smaller(lit + 8, less(n, 1)) }
+    else if code == ENTER || code == ' ' {
+        d.roll_fresh(list)
+        if d.now >= d.roll.changed + ROLL_STILL { d.roll_choose(lit) }
+    }
+}
+
+fn Desk.roll_back(mut d: Desk) {
+    d.stale = true
+    if d.roll.at == "" { d.over = .None } else { let kind = d.roll.kind.clone(); d.roll_open(kind, "") }
+}
+
+fn Desk.roll_choose(mut d: Desk, k: u64) {
+    let list = d.roll_rows()
+    if k >= list.len() { return }
+    let w = list[k].what.clone()
+    d.stale = true
+    if w == "text" { return }
+    d.roll.note = ""
+    if w == "close" { d.over = .None; return }
+    if w == "back" { return d.roll_back() }
+    if d.roll.kind == "know" { d.know_choose(w) } else { d.needs_choose(w) }
+}
+
+pub fn Desk.roll_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    if kind == 0 { d.roll.pressed = true }
+    if !d.roll.pressed || kind != 2 { return }
+    d.roll.pressed = false
+    d.stale = true
+    let list = d.roll_rows()
+    let (r, rows, more, _) = d.roll_plan(list, d.roll.pick)
+    if !inside(r, x, y) || !d.tiny() && y == r.y && x + 5 >= r.x + r.w {
+        d.over = .None
+        return
+    }
+    // A finger has no keys to go on with: the last line brings what is below, the first what is above.
+    if rows.len() > 0 {
+        if more > 0 && y + 1 == r.y + r.h { d.roll.pick = smaller(rows[rows.len() - 1].0 + larger(less(rows.len(), 1), 1), list.len() - 1); return }
+        if rows[0].0 > 0 && !d.tiny() && y == r.y { d.roll.pick = less(rows[0].0, 1); return }
+    }
+    d.roll_fresh(list)
+    if d.now < d.roll.changed + ROLL_STILL { return }
+    for (k, b) in rows { if inside(b, x, y) {
+        d.roll.pick = k
+        d.roll_choose(k)
+        return
+    } }
+}
+
+/// Where each row stands: the chosen one is always in view. A button counts as pressed down to the next one.
+fn Desk.roll_plan(d: Desk, list: Vec<AgentRow>, pick: u64) -> (Rect, Vec<(u64, Rect)>, u64, u64) {
+    let r = d.agents_frame()
+    let a = if d.tiny() { Rect { x: 1, y: 0, w: less(r.w, 2), h: r.h } } else { inner(r) }
+    let (high, step) = d.agents_step(list, a.h)
+    let top: u64 = 0
+    let rows: Vec<(u64, Rect)> = []
+    // From the first row on; and as long as the chosen one is not in view, from the one after it.
+    loop {
+        rows = []
+        let y: u64 = 0
+        let seen = false
+        for k in top..list.len() {
+            let text = list[k].what == "text"
+            // The first button after words stands a little apart from them.
+            if !text && step > 1 && k > top && list[k - 1].what == "text" { y += 1 }
+            let h = if text { 1 } else { high }
+            if y + h > larger(a.h, 1) { break }
+            let next = if text { 1 } else { step }
+            rows.push((k, Rect { x: a.x, y: a.y + y, w: a.w, h: smaller(next, larger(a.h, 1) - y) }))
+            if k == pick { seen = true }
+            y += next
+        }
+        if seen || top >= pick || top + 1 >= list.len() { break }
+        top += 1
+    }
+    let shown = if rows.len() == 0 { top } else { rows[rows.len() - 1].0 + 1 }
+    (r, move rows, less(list.len(), shown), high)
+}
+
+/// Draws such a page: words to read and buttons to press, the one Enter presses lit.
+fn Desk.roll_paint(mut d: Desk, title: str, list: Vec<AgentRow>, pick: u64, lit: u64, t: Theme) {
+    let (r, rows, more, high) = d.roll_plan(list, pick)
+    let whole = r.w == d.grid.w
+    if whole { d.grid.fill(r, 32, t.fg, t.panel) } else { d.grid.frame(r, title, t.hot, t.hot, t.panel) }
+    if !d.tiny() {
+        let _ = d.grid.text(r.x + less(r.w, 4), r.y, " × ", t.hot, t.panel, 3)
+        d.grid.mark(Rect { x: r.x + less(r.w, 4), y: r.y, w: 3, h: 1 }, PART_BUTTON, d.label("close"), false)
+    }
+    let side = if d.from_right() { Side.Rtl } else { Side.Ltr }
+    let keys = !d.by_finger()
+    for (k, place) in rows {
+        let row = list[k]
+        let text = row.what == "text"
+        let b = Rect { h: smaller(if text { 1 } else { high }, place.h), ..place }
+        // Going down a long question passes through its words; only a button is lit as the one Enter presses.
+        let on = keys && !text && lit == k
+        let bg = if on { t.hot } else if text { t.panel } else { t.line }
+        if !text { d.grid.fill(b, 32, t.fg, bg) }
+        let fore = if on { t.panel } else { tone(t, row.tone) }
+        // A broad button has room for a label of two or three lines.
+        let wide = less(b.w, if text { 0 } else { 2 })
+        let lines: Vec<str> = [clip_words(row.label, wide)]
+        if b.h > 1 { let all = wrap(row.label, larger(wide, 8)); if all.len() <= b.h { lines = move all } }
+        let down = less(b.h, lines.len()) / 2
+        for i in 0..lines.len() { let _ = d.grid.text_aligned(b.x + (if text { 0 } else { 1 }), b.y + down + i, wide, lines[i], side, fore, bg) }
+        d.grid.mark(b, if text { PART_TEXT } else { PART_BUTTON }, row.label.clone(), on)
+    }
+    if more > 0 { let _ = d.grid.text(r.x + less(r.w, 7), r.y + less(r.h, 1), " ↓ $more ", t.cool, t.panel, 7) }
+    if rows.len() > 0 && !d.tiny() { if rows[0].0 > 0 { let _ = d.grid.text(r.x + less(r.w, 12), r.y, " ↑ ", t.cool, t.panel, 7) } }
+}
+

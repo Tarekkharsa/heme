@@ -1,0 +1,161 @@
+/// What needs the person, in one list on every device: somebody at the door, a child's question, an agent that asks, a
+/// message nobody read, an answer that is ready. Nothing is written down for it. Every line is read from what it is
+/// about, each time the list is looked at, so it is gone the moment it is done, on whichever device that was.
+namespace heme
+
+/// How often the list is counted for the button above the prompt while nobody looks at it.
+const NEEDS_EVERY: u64 = 2000
+/// How often computers are asked again while the page is open.
+const NEEDS_ASK: u64 = 30_000
+const NEEDS_MOST: u64 = 30
+
+/// `n` as counted last. `quiet`: computers were asked for the page and not by a voice, so nothing is said when they answer.
+pub struct Needs { n: u64, look_at: u64, ask_at: u64, quiet: bool }
+pub fn Needs.new() -> Needs { Needs { n: 0, look_at: 0, ask_at: 0, quiet: false } }
+
+/// One line of the list: what it says, and what a press does.
+struct NeedLine { say: str, does: str }
+
+fn need_add(mut out: Vec<NeedLine>, say: str, does: str) { if out.len() < NEEDS_MOST { out.push(NeedLine { say: plain_line(clipped(say, 160)), does: does.clone() }) } }
+
+/// Everything that waits for this person now, what is most urgent first.
+fn Desk.needs_list(d: Desk) -> Vec<NeedLine> {
+    let out: Vec<NeedLine> = []
+    for k in d.link.knocks() { need_add(mut out, d.word_with("needs.door", "name", if k.name == "" { d.word("share.somebody") } else { link_name(k.name, 24) }), "door") }
+    for r in d.ring.due { need_add(mut out, r.what, "card") }
+    for name in d.mayi_names() {
+        let .Some(i) = d.shares.of(name) else { continue }
+        if !d.shares.all[i].owner { continue }
+        let (how, q, _, _) = d.mayi_state(i, name)
+        if how is .Open { need_add(mut out, "${d.word_with("mayi.asks", "name", d.mayi_who(i))} ${d.mayi_words(q.what)}?", "thing $name") }
+    }
+    let titles: Vec<str> = []
+    if d.agents.list is .Some(l) { for a in l.agents { if a.state == "waits" {
+        titles.push(a.title.clone())
+        need_add(mut out, d.word_with("needs.agent", "title", a.title), "agent ${a.id}")
+    } } }
+    for i in 0..d.far.cards.len() {
+        let c = d.far.cards[i]
+        // The same question may come from the agents too.
+        if titles.contains(c.title) || c.kind == "done" { continue }
+        need_add(mut out, d.word_with("needs.card.${c.kind}", "title", c.title), "tell ${c.id}")
+    }
+    if d.shares.wait { need_add(mut out, d.word("needs.share"), "share") }
+    let from_: Vec<str> = []
+    for x in d.letters.news { if !from_.contains(x.name) { from_.push(x.name.clone()) } }
+    for name in from_ {
+        let n: u64 = 0
+        let words = ""
+        for x in d.letters.news { if x.name == name { n += 1; words = x.words.clone() } }
+        need_add(mut out, if n == 1 { words } else { d.word_with("needs.letters", "name", d.letters_title(name)).replace("{n}", "$n") }, "letters $name")
+    }
+    for w in d.follows_shown() {
+        if w.state == .Done { need_add(mut out, "${d.follows_head(w)} ${d.word("follow.ready")}", "line follow show #${w.id}") }
+        else if d.follows_weight(w) == 0 { let (text, _) = d.follows_stands(w); need_add(mut out, "${d.follows_head(w)} $text", "line follow all") }
+    }
+    for c in d.far.cards { if c.kind == "done" && !titles.contains(c.title) { need_add(mut out, d.word_with("needs.card.done", "title", c.title), "tell ${c.id}") } }
+    let (_, wishes) = d.waits_load()
+    for w in wishes { if d.waits_can(w) { need_add(mut out, d.word_with("wait.offer", "words", d.waits_shown(w.words)), "line waiting do ${w.at}") } }
+    out
+}
+
+/// "2 things need you", or "" when nothing does.
+fn Desk.needs_words(d: Desk, n: u64) -> str { if n == 0 { "" } else if n == 1 { d.word("needs.one") } else { d.word_with("needs.many", "n", "$n") } }
+
+/// The list in a few sentences, for a voice.
+fn Desk.needs_said(d: Desk) -> str {
+    let all = d.needs_list()
+    if all.len() == 0 { return d.word("needs.none") }
+    let out = "${d.needs_words(all.len())}."
+    for i in 0..all.len() {
+        if i == 3 { out.push(" ${d.word_with("needs.more", "n", "${all.len() - 3}")}"); break }
+        out.push(" ${voice_cut(aloud(all[i].say), 160)}")
+        if !out.ends_with(".") && !out.ends_with("?") && !out.ends_with("!") { out.push(".") }
+    }
+    out
+}
+
+pub fn Desk.needs_open(mut d: Desk) {
+    d.roll_open("needs", "")
+    d.needs.ask_at = 0
+    d.needs_ask()
+}
+
+/// Asks the computers what waits there, for the page. Their answers come later, and the page has the rest already.
+fn Desk.needs_ask(mut d: Desk) {
+    if d.now < d.needs.ask_at || d.far.needs_left > 0 { return }
+    d.needs.ask_at = d.now + NEEDS_ASK
+    d.needs.quiet = true
+    let _ = d.far_want_needs()
+}
+
+/// "What needs me", typed. A voice comes in at `far_ask_needs`, which says it aloud.
+pub fn Desk.needs_means(d: Desk, line: str) -> bool { line.len() <= 200 && said_is(said_heard(line), "needs") }
+
+pub fn Desk.needs_hears(mut d: Desk, line: str) -> bool {
+    if d.settle.typing != "" || !d.needs_means(line) { return false }
+    if d.remote { d.go(0); d.glass.answer = [Line { text: d.needs_said(), tone: 0 }] }
+    d.needs_open()
+    true
+}
+
+pub fn Desk.needs_tick(mut d: Desk) {
+    if d.over == .Roll && d.roll.kind == "needs" { d.needs_ask() }
+    if !d.loaded || d.now < d.needs.look_at { return }
+    d.needs.look_at = d.now + NEEDS_EVERY
+    let n = d.needs_list().len()
+    if n == d.needs.n { return }
+    d.needs.n = n
+    d.stale = true
+}
+
+/// The button above the prompt, when nothing else is offered there.
+fn Desk.needs_chip(d: Desk) -> Vec<NextUp> { if d.needs.n == 0 { [] } else { [NextUp { say: d.needs_words(d.needs.n), line: "what needs me", does: .Line }] } }
+
+// The page
+
+fn Desk.needs_rows(d: Desk) -> Vec<AgentRow> {
+    let w = d.agents_width()
+    let out: Vec<AgentRow> = []
+    if d.roll.note != "" { agents_add(mut out, d.roll.note, w, 3) }
+    if d.roll.at != "" {
+        for c in d.far.cards { if c.id == d.roll.at {
+            agents_add(mut out, voice_plain(c.title, 200), w, 0)
+            if c.text != "" { agents_add(mut out, voice_plain(c.text, 600), w, 1) }
+            for o in c.options { agents_add(mut out, "• ${voice_plain(o, 100)}", w, 1) }
+            if c.kind != "done" { agents_add(mut out, d.word_with("needs.there", "name", if c.from_ == d.link.id() { d.link.name.clone() } else { d.peer_name(c.from_) }), w, 6) }
+        } }
+        out.push(AgentRow { what: "back", label: "‹ ${d.word("roll.back")}", tone: 0 })
+        return out
+    }
+    let all = d.needs_list()
+    agents_add(mut out, if all.len() == 0 { d.word("needs.none") } else { d.needs_words(all.len()) }, w, 2)
+    for x in all { out.push(AgentRow { what: x.does.clone(), label: x.say.clone(), tone: 0 }) }
+    if d.far.needs_left > 0 { agents_add(mut out, d.word("needs.asking"), w, 1) }
+    out.push(AgentRow { what: "close", label: d.label("close"), tone: 0 })
+    out
+}
+
+/// Goes where a line can be answered. The list itself answers nothing: each question keeps its own page and its own rules.
+fn Desk.needs_choose(mut d: Desk, what: str) {
+    let cut = what.find(" ") ?? what.len()
+    let kind = what[0..cut].clone()
+    let rest = if cut < what.len() { what[cut + 1..what.len()].clone() } else { "" }
+    if kind == "tell" { d.roll_open("needs", rest); return }
+    d.over = .None
+    d.go(0)
+    if kind == "agent" { d.agents_open(rest) }
+    else if kind == "letters" { d.letters_open(rest) }
+    else if kind == "thing" {
+        if !d.on_glass(rest) { d.put_on(rest) }
+        d.show_on(rest)
+    }
+    else if kind == "share" { d.share_look() }
+    else if kind == "door" {
+        // The card with the numbers comes again.
+        d.at_door.told = ""
+        d.at_door.quiet = false
+    }
+    else if kind == "line" { d.submit(rest) }
+    d.needs.look_at = 0
+}

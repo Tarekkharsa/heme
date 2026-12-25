@@ -1022,7 +1022,6 @@ MORE_LABELS = [
     ("what is in use", "ما هو مستخدم", "was in Gebrauch ist", "ce qui sert", "lo que se usa"),
     ("what is new", "ما هو جديد", "was neu ist", "ce qui est nouveau", "lo que es nuevo"),
     ("what went well", "ما نجح", "was gut ging", "ce qui a réussi", "lo que salió bien"),
-    ("what needs you", "ما يحتاجك", "was Sie braucht", "ce qui a besoin de vous", "lo que le necesita"),
     # help on a narrow screen with keys
     ("keys", "المفاتيح", "Tasten", "touches", "teclas"),
     ("type", "اكتب", "tippen", "taper", "escribir"),
@@ -2939,16 +2938,67 @@ def holes():
             "/// Answers with something put in, in English and then in the languages of WORDS_TONGUES. `reply_in` reads them.\nnamespace heme\n\n"
             'const HOLES: str = "' + "\n".join("|".join(r) for r in HOLES) + '"\n')
 
+# What the person told Heme (core/know.blood), and what needs them (core/needs.blood).
+KNOWING = [
+    ("roll.back", "Back", "رجوع", "Zurück", "Retour", "Volver"),
+    ("know.view", "What you told me", "ما قلته لي", "Was Sie mir gesagt haben", "Ce que vous m’avez dit", "Lo que me ha dicho"),
+    ("know.told", "You told me:", "قلت لي:", "Sie haben mir gesagt:", "Vous m’avez dit :", "Me ha dicho:"),
+    ("know.none", "You haven't told me anything yet. Say, for example: remember that I am allergic to nuts.", "لم تقل لي شيئاً بعد. قل مثلاً: تذكر أن عندي حساسية من المكسرات.", "Sie haben mir noch nichts gesagt. Sagen Sie zum Beispiel: merk dir, dass ich gegen Nüsse allergisch bin.", "Vous ne m’avez encore rien dit. Dites par exemple : retiens que je suis allergique aux noix.", "Todavía no me ha dicho nada. Diga, por ejemplo: recuerda que soy alérgico a las nueces."),
+    ("know.kept", "I will remember: {what}.", "سأتذكر: {what}.", "Ich merke mir: {what}.", "Je retiens : {what}.", "Recordaré: {what}."),
+    ("know.already", "I know that already: {what}.", "أعرف ذلك: {what}.", "Das weiß ich schon: {what}.", "Je le sais déjà : {what}.", "Ya lo sé: {what}."),
+    ("know.instead", "I will remember: {what}. Before, it was: {was}.", "سأتذكر: {what}. كان من قبل: {was}.", "Ich merke mir: {what}. Vorher war es: {was}.", "Je retiens : {what}. Avant, c’était : {was}.", "Recordaré: {what}. Antes era: {was}."),
+    ("know.before", "You also told me: {what}.", "وقلت لي أيضاً: {what}.", "Sie haben mir auch gesagt: {what}.", "Vous m’avez aussi dit : {what}.", "También me ha dicho: {what}."),
+    ("know.old", "forget the old one", "انس القديم", "das alte vergessen", "oublier l’ancien", "olvidar lo anterior"),
+    ("know.how", "To see it, change it or take it out, say: what do you know about me.", "لتراه أو تغيره أو تحذفه قل: ماذا تعرف عني.", "Zum Ansehen, Ändern oder Löschen sagen Sie: was weißt du über mich.", "Pour le voir, le changer ou l’effacer, dites : que sais-tu de moi.", "Para verlo, cambiarlo o borrarlo diga: qué sabes de mí."),
+    ("know.here", "It stays on this device, and no AI is told.", "يبقى على هذا الجهاز ولا يعرفه أي ذكاء اصطناعي.", "Es bleibt auf diesem Gerät, und keine KI erfährt es.", "Cela reste sur cet appareil et aucune IA ne le sait.", "Se queda en este dispositivo y ninguna IA lo sabe."),
+    ("know.quiet", "I don't say this one aloud. Type the question to see it.", "لا أقول هذا بصوت عالٍ. اكتب السؤال لتراه.", "Das sage ich nicht laut. Tippen Sie die Frage, um es zu sehen.", "Je ne le dis pas à voix haute. Tapez la question pour le voir.", "Esto no lo digo en voz alta. Escriba la pregunta para verlo."),
+    ("know.secret", "a password", "كلمة سر", "ein Passwort", "un mot de passe", "una contraseña"),
+    ("know.full", "I remember as much as I can. Take something out first: what do you know about me.", "ذاكرتي ممتلئة. احذف شيئاً أولاً: ماذا تعرف عني.", "Mehr kann ich mir nicht merken. Nehmen Sie zuerst etwas heraus: was weißt du über mich.", "Je ne peux pas retenir plus. Retirez d’abord quelque chose : que sais-tu de moi.", "No puedo recordar más. Quite algo primero: qué sabes de mí."),
+    ("know.fix", "Change it", "غيّره", "Ändern", "Le changer", "Cambiarlo"),
+    ("know.fix.how", "Change the words and press Enter. They take the place of the old ones.", "غيّر الكلمات واضغط إدخال. ستحل محل القديمة.", "Ändern Sie die Worte und drücken Sie Enter. Sie ersetzen die alten.", "Changez les mots et appuyez sur Entrée. Ils remplacent les anciens.", "Cambie las palabras y pulse Intro. Sustituyen a las anteriores."),
+    ("know.off", "Forget it", "انسه", "Vergessen", "L’oublier", "Olvidarlo"),
+    ("know.forgot", "Forgotten: {what}. Undo brings it back.", "نسيت: {what}. التراجع يعيده.", "Vergessen: {what}. Rückgängig holt es zurück.", "Oublié : {what}. Annuler le ramène.", "Olvidado: {what}. Deshacer lo recupera."),
+    ("know.not", "You haven't told me that: {what}.", "لم تقل لي ذلك: {what}.", "Das haben Sie mir nicht gesagt: {what}.", "Vous ne m’avez pas dit cela : {what}.", "No me ha dicho eso: {what}."),
+    ("know.which", "Which one should I forget?", "أيها أنسى؟", "Was soll ich vergessen?", "Lequel dois-je oublier ?", "¿Cuál debo olvidar?"),
+    ("know.all", "show all", "أظهر الكل", "alles zeigen", "tout montrer", "mostrar todo"),
+    ("know.ai", "An AI that you ask is told these lines and what stands in your things, but not what is marked •••.", "الذكاء الاصطناعي الذي تسأله يعرف هذه الأسطر وما في أشيائك، لكن ليس ما عليه •••.", "Eine KI, die Sie fragen, erfährt diese Zeilen und was in Ihren Dingen steht, aber nicht, was mit ••• markiert ist.", "Une IA que vous interrogez connaît ces lignes et le contenu de vos choses, mais pas ce qui est marqué •••.", "Una IA a la que pregunte conoce estas líneas y lo que hay en sus cosas, pero no lo marcado con •••."),
+    ("know.ai.none", "Only your own devices have this. No AI is told.", "هذا على أجهزتك فقط. لا يعرفه أي ذكاء اصطناعي.", "Das haben nur Ihre eigenen Geräte. Keine KI erfährt es.", "Seuls vos appareils l’ont. Aucune IA ne le sait.", "Solo lo tienen sus dispositivos. Ninguna IA lo sabe."),
+    ("know.clear", "Forget everything", "انس كل شيء", "Alles vergessen", "Tout oublier", "Olvidar todo"),
+    ("know.clear.ask", "Forget everything you told me ({n})?", "أنسى كل ما قلته لي ({n})؟", "Alles vergessen, was Sie mir gesagt haben ({n})?", "Oublier tout ce que vous m’avez dit ({n}) ?", "¿Olvidar todo lo que me ha dicho ({n})?"),
+    ("know.clear.yes", "yes, forget everything", "نعم، انس كل شيء", "ja, alles vergessen", "oui, tout oublier", "sí, olvidar todo"),
+    ("know.clear.no", "no, show me", "لا، أرني", "nein, zeig es mir", "non, montre-moi", "no, muéstrame"),
+    ("know.cleared", "Forgotten. I know nothing about you now. Undo brings it back.", "نسيت. لا أعرف عنك شيئاً الآن. التراجع يعيده.", "Vergessen. Ich weiß jetzt nichts mehr über Sie. Rückgängig holt es zurück.", "Oublié. Je ne sais plus rien de vous. Annuler le ramène.", "Olvidado. Ya no sé nada de usted. Deshacer lo recupera."),
+    ("needs.view", "What needs you", "ما يحتاجك", "Was Sie braucht", "Ce qui vous attend", "Lo que le espera"),
+    ("needs.none", "Nothing needs you.", "لا شيء يحتاجك.", "Nichts braucht Sie.", "Rien ne vous attend.", "Nada le espera."),
+    ("needs.one", "One thing needs you", "شيء واحد يحتاجك", "Eine Sache braucht Sie", "Une chose vous attend", "Una cosa le espera"),
+    ("needs.many", "{n} things need you", "{n} أشياء تحتاجك", "{n} Dinge brauchen Sie", "{n} choses vous attendent", "{n} cosas le esperan"),
+    ("needs.more", "And {n} more.", "و{n} أخرى.", "Und {n} mehr.", "Et {n} de plus.", "Y {n} más."),
+    ("needs.asking", "I am asking your computers…", "أسأل حواسيبك…", "Ich frage Ihre Computer …", "J’interroge vos ordinateurs…", "Pregunto a sus ordenadores…"),
+    ("needs.door", "{name} wants to join your devices", "{name} يريد الانضمام إلى أجهزتك", "{name} möchte zu Ihren Geräten", "{name} veut rejoindre vos appareils", "{name} quiere unirse a sus dispositivos"),
+    ("needs.agent", "An agent asks you something: {title}", "وكيل يسألك شيئاً: {title}", "Ein Agent fragt Sie etwas: {title}", "Un agent vous pose une question : {title}", "Un agente le pregunta algo: {title}"),
+    ("needs.share", "Something shared waits for your yes or no", "شيء مشترك ينتظر نعم أو لا منك", "Etwas Geteiltes wartet auf Ihr Ja oder Nein", "Un partage attend votre oui ou non", "Algo compartido espera su sí o no"),
+    ("needs.letters", "{n} new messages: {name}", "{n} رسائل جديدة: {name}", "{n} neue Nachrichten: {name}", "{n} nouveaux messages : {name}", "{n} mensajes nuevos: {name}"),
+    ("needs.card.question", "A question: {title}", "سؤال: {title}", "Eine Frage: {title}", "Une question : {title}", "Una pregunta: {title}"),
+    ("needs.card.approval", "It needs your yes: {title}", "يحتاج موافقتك: {title}", "Es braucht Ihr Ja: {title}", "Il faut votre accord : {title}", "Necesita su sí: {title}"),
+    ("needs.card.failed", "This did not work: {title}", "هذا لم ينجح: {title}", "Das hat nicht geklappt: {title}", "Cela n’a pas marché : {title}", "Esto no funcionó: {title}"),
+    ("needs.card.done", "Done: {title}", "تم: {title}", "Fertig: {title}", "Terminé : {title}", "Hecho: {title}"),
+    ("needs.there", "Answer it on {name}.", "أجب عنه على {name}.", "Beantworten Sie es auf {name}.", "Répondez-y sur {name}.", "Respóndalo en {name}."),
+]
+KNOWING_LABELS = [
+    ("what needs you", "ما يحتاجك", "was Sie braucht", "ce qui vous attend", "lo que le espera"),
+    ("what you told me", "ما قلته لي", "was Sie mir gesagt haben", "ce que vous m’avez dit", "lo que me ha dicho"),
+]
+
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS:
+    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS + KNOWING:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + REPLY_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + KNOWING_LABELS + REPLY_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + REPLY_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS + KNOWING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + KNOWING_LABELS + REPLY_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

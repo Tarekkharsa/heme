@@ -22,7 +22,7 @@ pub struct Win {
 pub struct Named { name: str, leash: Leash }
 
 @derive(Copy, Eq)
-pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper, Machine, Media, Letters, Home, Agents }
+pub enum Over { None, Launcher, Help, Rewind, Ahead, Circle, Menu, Card, Settle, Web, Paper, Machine, Media, Letters, Home, Agents, Roll }
 
 /// What a yes on a card does.
 pub enum CardYes {
@@ -142,6 +142,8 @@ pub struct Desk {
     home: Home
     /// Agents on a computer of the circle, through its companion (agents_desk.blood).
     agents: Agents
+    /// The page of lists to go through (roll.blood), what needs the person, and the words of theirs that are being put right.
+    roll: Roll, needs: Needs, know: Know
     /// The body asks for pixels, so things can be written larger than a cell (core/inset.blood).
     pixels: bool = false
     /// Where Heme's words above the prompt began when the page last made room for them (core/room.blood).
@@ -165,7 +167,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, unkept: "", fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), spare: Spare.new(), net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, card_from: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), media: Media.new(), letters: Letters.new(), care: Care.new(), outward: "", heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), day: Day.new(), follows: Follows.new(), things: Things.new(), sense: Sense.new(), at_door: AtDoor.new(), home: Home.new(), agents: Agents.new(), mayi: MayDesk.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), media: Media.new(), letters: Letters.new(), care: Care.new(), outward: "", heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), day: Day.new(), follows: Follows.new(), things: Things.new(), sense: Sense.new(), at_door: AtDoor.new(), home: Home.new(), agents: Agents.new(), roll: Roll.new(), needs: Needs.new(), know: Know.new(), mayi: MayDesk.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -658,7 +660,7 @@ pub fn Desk.local_key(mut d: Desk, code: u32, mods: u32) {
         return
     }
     if d.over != .None {
-        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else if d.over == .Machine { d.machine_key(code, mods) } else if d.over == .Letters { d.letters_key(code, mods) } else if d.over == .Media { d.media_view_key(code, mods) } else if d.over == .Home { d.home_key(code, mods) } else if d.over == .Agents { d.agents_key(code, mods) } else { d.over_key(code) }
+        if d.over == .Settle { d.settle_over(code, mods) } else if d.over == .Web { d.web_key(code, mods) } else if d.over == .Paper { d.paper_key(code, mods) } else if d.over == .Machine { d.machine_key(code, mods) } else if d.over == .Letters { d.letters_key(code, mods) } else if d.over == .Media { d.media_view_key(code, mods) } else if d.over == .Home { d.home_key(code, mods) } else if d.over == .Agents { d.agents_key(code, mods) } else if d.over == .Roll { d.roll_key(code, mods) } else { d.over_key(code) }
         return
     }
     if cmd {
@@ -815,7 +817,7 @@ fn Desk.over_key(mut d: Desk, code: u32) {
             }
         }
         .Launcher => d.launcher_key(code)
-        .Card | .Settle | .Web | .Paper | .Machine | .Media | .Letters | .Home | .Agents => {}
+        .Card | .Settle | .Web | .Paper | .Machine | .Media | .Letters | .Home | .Agents | .Roll => {}
         .Ahead => d.ahead_key(code)
         .Rewind => {
             let n = d.store.count()
@@ -933,6 +935,8 @@ pub fn Desk.action(mut d: Desk, run: str) {
     else if run == "monitor" { let _ = d.show(.Monitor, "monitor") }
     else if run == "rewind" { d.open_rewind() }
     else if run == "ahead" { d.open_ahead(1) }
+    else if run == "needs" { d.needs_open() }
+    else if run == "know" { d.roll_open("know", "") }
     else if run == "theme" { d.next_theme() }
     else if run == "arrange" { d.arrange() }
     else if run == "keys" { d.over = .Help }
@@ -1311,6 +1315,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.web_tick()
     d.home_tick()
     d.agents_tick()
+    d.needs_tick()
     d.paper_tick()
     d.letters_tick()
     d.care_tick()
@@ -1374,6 +1379,7 @@ fn Desk.menu_wanted(mut d: Desk, x: u64, y: u64) {
 /// when it is let go.
 pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
     d.stale = true
+    let first = !d.touched
     d.touched = true
     d.used_at = d.now
     d.story_over()
@@ -1408,9 +1414,12 @@ pub fn Desk.point(mut d: Desk, kind: u32, ax: u64, ay: u64) {
         d.letters_point(kind, x, y)
         return
     }
-    if d.over == .Agents {
+    if d.over == .Agents || d.over == .Roll {
         d.glass.press = .None
-        d.agents_point(kind, x, y)
+        // The first finger on a device makes the rows broader. Not under that finger: it is let go on the row it came down on.
+        if first { d.touched = false }
+        if d.over == .Agents { d.agents_point(kind, x, y) } else { d.roll_point(kind, x, y) }
+        if kind == 2 { d.touched = true }
         return
     }
     if d.over == .Machine || d.over == .Media || d.over == .Home {

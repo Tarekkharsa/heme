@@ -1,0 +1,474 @@
+/// What the person told Heme about themselves and their people: "remember that Omar is allergic to nuts". Every line
+/// is theirs to see, to put right and to take out, by touch or by a sentence. It is kept as they said it, without a
+/// model, in the file a model is told for a wish (`TOLD_MEMORY`), and only Heme's own hand or the person's writes there.
+/// A password or a number to open something with stays in a second file that never leaves this device, that no model is
+/// told, and that is neither read aloud nor shown before somebody presses it.
+namespace heme
+
+pub const KNOW_HERE: str = "private/remembered"
+/// Enough for a household, too few to become a diary.
+const KNOW_MOST: u64 = 200
+const KNOW_LETTERS: u64 = 200
+/// How long a line that is being put right waits for its new words.
+const KNOW_FIX: u64 = 300_000
+
+/// `fixing` is the line whose new words the prompt waits for, until `fix_until`.
+pub struct Know { fixing: str, fix_until: u64 }
+pub fn Know.new() -> Know { Know { fixing: "", fix_until: 0 } }
+
+/// One thing that was told. `here`: only on this device.
+struct KnowFact { text: str, here: bool }
+
+fn know_clean(s: str) -> str {
+    let t = waits_clean(s)
+    while t.ends_with(".") || t.ends_with("!") || t.ends_with(",") || t.ends_with(";") { t = t[0..t.len() - 1].trim() }
+    if t.len() <= KNOW_LETTERS { t } else { t[0..t.floor_char_boundary(KNOW_LETTERS)].clone() }
+}
+
+fn Desk.know_file(d: Desk, path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(f) = file_at(d.store.files, path) else { return out }
+    // A file of this name that came from outside is nobody's memory.
+    if f.foreign { return out }
+    for l in f.text.split("\n") {
+        let t = know_clean(l)
+        if t != "" && out.len() < KNOW_MOST { out.push(t) }
+    }
+    out
+}
+
+/// Everything told, the newest first.
+fn Desk.know_facts(d: Desk) -> Vec<KnowFact> {
+    let out: Vec<KnowFact> = []
+    for (path, here) in [(KNOW_HERE, true), (TOLD_MEMORY, false)] {
+        let all = d.know_file(path)
+        let k = all.len()
+        while k > 0 {
+            k -= 1
+            out.push(KnowFact { text: all[k].clone(), here })
+        }
+    }
+    out
+}
+
+fn Desk.know_save(mut d: Desk, path: str, all: Vec<str>) {
+    if all.len() == 0 {
+        if file_at(d.store.files, path) is .Some(_) { d.store.record(d.time(), "you", .Remove, path, .None, "") }
+        return
+    }
+    d.store.write(d.time(), "you", path, "${std.text.join(all, "\n")}\n")
+}
+
+/// The words of a fact as they are compared: in small letters without marks, "the" of Arabic taken off.
+fn know_words(text: str) -> Vec<str> { said_words(text).map({ w => if w.starts_with("ال") && w.len() > 6 { w[4..w.len()].clone() } else { w.clone() } }) }
+
+/// Whether a fact opens something: a password, a PIN, the code of a door.
+fn know_secret(text: str) -> bool {
+    let row = said_row("know.secret").split("|")
+    for w in know_words(text) { if row.contains(w) { return true } }
+    false
+}
+
+/// What a fact is about: the words before "is", as "my shoe size". "" when the sentence isn't built so.
+fn know_subject(text: str) -> str {
+    let row = said_row("know.is").split("|")
+    let w = know_words(text)
+    for i in 1..w.len() { if row.contains(w[i]) { return std.text.join([w[k].clone() for k in 0..i], " ") } }
+    ""
+}
+
+/// A fact with its numbers taken out: two that are the same then differ only in a number.
+fn know_but_numbers(text: str) -> str {
+    let out: Vec<str> = []
+    let any = false
+    for w in know_words(text) {
+        let digits = false
+        for c in w.chars() { if c >= '0' && c <= '9' { digits = true } }
+        if digits { any = true }
+        out.push(if digits { "#" } else { w.clone() })
+    }
+    if any { std.text.join(out, " ") } else { "" }
+}
+
+/// A fact as a list shows it: one that opens something only by what it is about.
+fn Desk.know_shown(d: Desk, f: KnowFact) -> str {
+    if !f.here { return plain_line(f.text) }
+    let row = said_row("know.is").split("|")
+    let words = f.text.split(" ")
+    for i in 1..words.len() { if row.contains(tongue_fold(words[i])) { return "${plain_line(std.text.join([words[k].clone() for k in 0..i], " "))} •••" } }
+    "${d.word("know.secret")} •••"
+}
+
+/// The end of a line as it was written whose words are `part`, which was read without marks.
+fn know_written(line: str, part: str) -> str {
+    let raw: Vec<str> = []
+    for w in line.replace("\n", " ").split(" ") { if w != "" { raw.push(w.clone()) } }
+    let n = raw.len()
+    for less_ in 0u64..4 {
+        if less_ >= n { break }
+        for k in 0..n - less_ {
+            let end = std.text.join([raw[i].clone() for i in k..n - less_], " ")
+            if std.text.join(said_words(end), " ") == part { return end }
+        }
+    }
+    said_written(line, part, true)
+}
+
+/// The facts in a sentence that asks to remember something, or none. German keeps its "dass": the list reads "Sie
+/// haben mir gesagt: dass Omar gegen Nüsse allergisch ist".
+fn know_told(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let w = said_heard(line)
+    let part = ""
+    for got in said_fits(w, "know.keep") { if part == "" { part = got[0].clone() } }
+    if part == "" {
+        // Without "that" it has to be a sentence: "remember milk" and "remember to call" are none.
+        for got in said_fits(w, "know.keep.bare") { if part == "" && !got[0].starts_with("to ") && know_subject(got[0]) != "" { part = got[0].clone() } }
+        if part == "" { return out }
+    }
+    let rest = know_written(line, part)
+    let german = tongue_fold(line).contains("dass ")
+    let ands = said_row("know.and").split("|")
+    let words = rest.split(" ")
+    let one: Vec<str> = []
+    let i: u64 = 0
+    while i < words.len() {
+        // "…, and that Lina hates fish" is a second thing.
+        if i + 1 < words.len() && one.len() >= 2 && ands.contains(tongue_fold("${words[i]} ${words[i + 1]}")) {
+            out.push(std.text.join(one, " "))
+            one = []
+            i += 2
+            continue
+        }
+        one.push(words[i].clone())
+        i += 1
+    }
+    out.push(std.text.join(one, " "))
+    let clean: Vec<str> = []
+    for f in out {
+        let t = know_clean(f)
+        if t.len() < 3 { continue }
+        clean.push(if german && !tongue_fold(t).starts_with("dass ") { "dass $t" } else { t })
+    }
+    clean
+}
+
+/// Writes one fact down and says what became of it, as (what is said, the line it took the place of).
+fn Desk.know_keep(mut d: Desk, fact: str) -> (str, str) {
+    let here = know_secret(fact)
+    let path = if here { KNOW_HERE } else { TOLD_MEMORY }
+    let all = d.know_file(path)
+    let same = std.text.join(know_words(fact), " ")
+    let number = know_but_numbers(fact)
+    for f in all { if std.text.join(know_words(f), " ") == same { return (d.word_with("know.already", "what", d.know_shown(KnowFact { text: fact.clone(), here })), "") } }
+    let was = ""
+    for i in 0..all.len() {
+        // The size of a shoe was another number before. Two numbers for one thing would only mislead.
+        if was == "" && number != "" && know_but_numbers(all[i]) == number {
+            was = all[i].clone()
+            all[i] = fact.clone()
+        }
+    }
+    if was == "" {
+        if all.len() >= KNOW_MOST { return (d.word("know.full"), "") }
+        all.push(fact.clone())
+    }
+    d.know_save(path, all)
+    let shown = d.know_shown(KnowFact { text: fact.clone(), here })
+    let said = if was != "" && !here { d.word("know.instead").replace("{was}", plain_line(was)).replace("{what}", shown) } else { d.word_with("know.kept", "what", shown) }
+    (if here { "$said ${d.word("know.here")}" } else { said }, was)
+}
+
+/// Takes one line out, wherever it is. False when it isn't there.
+fn Desk.know_drop(mut d: Desk, text: str) -> bool {
+    for path in [TOLD_MEMORY, KNOW_HERE] {
+        let all = d.know_file(path)
+        let left = [f.clone() for f in all if f != text]
+        if left.len() == all.len() { continue }
+        d.know_save(path, left)
+        return true
+    }
+    false
+}
+
+/// The words of a question that say what it is about, without "is", "my" and the like.
+fn know_content(words: str) -> Vec<str> {
+    let idle = said_row("know.idle").split("|")
+    let small = said_row("small").split("|")
+    let is = said_row("know.is").split("|")
+    let out: Vec<str> = []
+    for w in know_words(words) { if !idle.contains(w) && !small.contains(w) && !is.contains(w) && !out.contains(w) { out.push(w.clone()) } }
+    out
+}
+
+/// "Omar's" is Omar, and "allergy" is near "allergic" but another word.
+fn know_same_word(a: str, b: str) -> bool {
+    if a == b { return true }
+    let (short, long) = if a.len() < b.len() { (a.clone(), b.clone()) } else { (b.clone(), a.clone()) }
+    short.len() >= 3 && long.len() == short.len() + 1 && long.starts_with(short) && in_list("s n e", long[short.len()..long.len()].clone())
+}
+
+fn know_holds(have: Vec<str>, want: Vec<str>) -> bool {
+    for w in want {
+        let any = false
+        for h in have { if know_same_word(h, w) { any = true } }
+        if !any { return false }
+    }
+    want.len() > 0
+}
+
+/// The facts that hold every word of `about`.
+fn Desk.know_about(d: Desk, about: str) -> Vec<KnowFact> {
+    let want = know_content(about)
+    [f.clone() for f in d.know_facts() if know_holds(know_words(f.text), want)]
+}
+
+/// The facts that answer a question, or none: "what is my shoe size", "where is the key", "what is Omar allergic to".
+fn Desk.know_answers(d: Desk, line: str) -> Vec<KnowFact> {
+    let none: Vec<KnowFact> = []
+    let all = d.know_facts()
+    if all.len() == 0 || line.len() > 200 { return none }
+    let w = said_heard(line)
+    if w.len() < 2 || !said_row("know.asks").split("|").contains(w[0]) { return none }
+    let want = know_content(std.text.join([w[k].clone() for k in 1..w.len()], " "))
+    if want.len() == 0 || want.len() > 6 { return none }
+    let where_ = said_row("know.asks.where").split("|").contains(w[0])
+    let when = said_row("know.asks.when").split("|").contains(w[0])
+    // Something on the screen is where the screen says, and a day is the calendar's.
+    if where_ { for got in said_fits(w, "where") { if d.plain_thing(got[0]) != "" { return none } } }
+    if ahead_asked(comfort_said(line.replace("’", "'")), d.ahead_today()) is .Some(_) { return none }
+    let places = said_row("know.place").split("|")
+    let out: Vec<KnowFact> = []
+    for f in all {
+        let have = know_words(f.text)
+        if !know_holds(have, want) { continue }
+        if where_ {
+            let any = false
+            for h in have { if places.contains(h) { any = true } }
+            if !any { continue }
+        }
+        else if when { if know_but_numbers(f.text) == "" && !know_days(f.text) { continue } }
+        else if want.len() < 2 {
+            // One word is enough only when the fact is about exactly that.
+            let about = know_content(know_subject(f.text))
+            if about.len() != 1 || !know_holds(about, want) { continue }
+        }
+        out.push(f.clone())
+    }
+    out
+}
+
+fn know_days(text: str) -> bool {
+    let low = tongue_fold(text)
+    for w in "${lower(W_DAYS)} ${lower(W_MONTHS)}".split(" ") { if w.len() > 2 && low.contains(w) { return true } }
+    cal_english(text) != text
+}
+
+/// Whether a sentence is for this file. A voice asks it before it goes to a model with it, and the n-gram that checks what the
+/// tables did leaves such a sentence alone: it says itself what it is.
+pub fn Desk.know_means(d: Desk, line: str) -> bool {
+    if line.len() > 600 || line.starts_with("/") { return false }
+    let w = said_heard(line)
+    if said_is(w, "know.ask") || said_is(w, "know.clear") { return true }
+    if know_told(line).len() > 0 && !d.know_leaves(line) { return true }
+    if said_fits(w, "know.forget").len() > 0 { return true }
+    for got in said_fits(w, "know.about") { if d.know_about(got[0]).len() > 0 { return true } }
+    d.know_answers(line).len() > 0
+}
+
+/// A sentence that also asks for something else is for a model when there is one.
+fn Desk.know_leaves(d: Desk, line: str) -> bool { d.brain() is .Some(_) && several_joined(line) }
+
+/// "Don't forget the dentist on Friday at 9" is an appointment: "the dentist on Friday at 9". "" for anything else.
+fn know_appointment(line: str) -> str {
+    let w = said_heard(line)
+    for key in ["know.keep", "know.keep.bare"] { for got in said_fits(w, key) {
+        if got[0].starts_with("to ") { continue }
+        let rest = know_written(line, got[0])
+        if cal_wish(cal_english(rest)) is .Some(c) { if c.day != "" && c.minute != CAL_NO_TIME { return rest } }
+    } }
+    ""
+}
+
+/// "Remember that …", "what do you know about me", "forget that …", and what the page does with a line.
+pub fn Desk.know_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 600 || line.starts_with("/") || d.settle.typing != "" { return false }
+    let fixing = if d.now < d.know.fix_until { d.know.fixing.clone() } else { "" }
+    d.know.fix_until = 0
+    let w = said_heard(line)
+    if line == "know clear" && !d.remote {
+        d.know_save(TOLD_MEMORY, [])
+        d.know_save(KNOW_HERE, [])
+        d.know_says(d.word("know.cleared"))
+        return true
+    }
+    if said_is(w, "know.ask") {
+        if d.remote { d.know_aloud() }
+        d.roll_open("know", "")
+        return true
+    }
+    if said_is(w, "know.clear") {
+        let n = d.know_facts().len()
+        if n == 0 { d.know_says(d.word("know.none")); return true }
+        d.know_says(d.word_with("know.clear.ask", "n", "$n"))
+        d.offer([NextUp { say: d.word("know.clear.yes"), line: "know clear", does: .Line }, NextUp { say: d.word("know.clear.no"), line: "what do you know about me", does: .Line }], "")
+        return true
+    }
+    let day = know_appointment(line)
+    if day != "" && !d.know_leaves(line) { d.submit(day); return true }
+    let told = know_told(line)
+    if told.len() > 0 && !d.know_leaves(line) {
+        d.know_tell(told, fixing)
+        return true
+    }
+    for got in said_fits(w, "know.forget") {
+        d.know_forget(line, got[0])
+        return true
+    }
+    for got in said_fits(w, "know.about") {
+        let found = d.know_about(got[0])
+        if found.len() > 0 { d.know_show(found); return true }
+    }
+    let found = d.know_answers(line)
+    if found.len() == 0 { return false }
+    d.know_show(found)
+    true
+}
+
+fn Desk.know_says(mut d: Desk, text: str) {
+    d.go(0)
+    d.over = .None
+    d.glass.answer = [Line { text: text.clone(), tone: 0 }]
+    d.stale = true
+}
+
+/// Keeps what was told. `fixing` is the line these words take the place of, or "".
+fn Desk.know_tell(mut d: Desk, told: Vec<str>, fixing: str) {
+    let first = d.know_facts().len() == 0
+    d.know_says("")
+    d.glass.answer = []
+    if fixing != "" { let _ = d.know_drop(fixing) }
+    let offers: Vec<NextUp> = []
+    for fact in told {
+        let (said, was) = d.know_keep(fact)
+        d.glass.answer.push(Line { text: move said, tone: 0 })
+        if was != "" || know_secret(fact) || offers.len() > 0 { continue }
+        // Something else that was said about the same: both may be true, so the person decides.
+        let about = know_subject(fact)
+        if about == "" { continue }
+        for f in d.know_file(TOLD_MEMORY) { if f != fact && know_subject(f) == about && offers.len() == 0 {
+            d.glass.answer.push(Line { text: d.word_with("know.before", "what", plain_line(f)), tone: 1 })
+            offers.push(NextUp { say: d.word("know.old"), line: "forget that $f", does: .Line })
+        } }
+    }
+    if first { d.glass.answer.push(Line { text: d.word("know.how"), tone: 1 }) }
+    if offers.len() > 0 { d.offer(move offers, "") }
+}
+
+fn Desk.know_forget(mut d: Desk, line: str, part: str) {
+    let same = std.text.join(know_words(part), " ")
+    let found: Vec<KnowFact> = []
+    for f in d.know_facts() { if std.text.join(know_words(f.text), " ").replace("dass ", "") == same.replace("dass ", "") && found.len() == 0 { found.push(f.clone()) } }
+    if found.len() == 0 { found = d.know_about(part) }
+    if found.len() == 0 { d.know_says(d.word_with("know.not", "what", plain_line(clipped(know_written(line, part), 60)))); return }
+    if found.len() == 1 {
+        let _ = d.know_drop(found[0].text)
+        d.know_says(d.word_with("know.forgot", "what", d.know_shown(found[0])))
+        return
+    }
+    // More than one fits: the person says which, and nothing is taken out by a guess.
+    d.know_says(d.word("know.which"))
+    let out: Vec<NextUp> = []
+    for f in found {
+        d.glass.answer.push(Line { text: "• ${d.know_shown(f)}", tone: 1 })
+        if out.len() < 3 && !f.here { out.push(NextUp { say: clipped(f.text, 24), line: "forget that ${f.text}", does: .Line }) }
+    }
+    out.push(NextUp { say: d.word("know.all"), line: "what do you know about me", does: .Line })
+    d.offer(move out, "")
+}
+
+/// Facts as an answer. One that opens something isn't read to a room.
+fn Desk.know_show(mut d: Desk, found: Vec<KnowFact>) {
+    d.know_says(d.word("know.told"))
+    for f in found {
+        if d.glass.answer.len() > 6 { break }
+        d.glass.answer.push(Line { text: "• ${if f.here && !d.remote { plain_line(f.text) } else { d.know_shown(f) }}", tone: 1 })
+        if f.here && d.remote { d.glass.answer.push(Line { text: d.word("know.quiet"), tone: 1 }) }
+    }
+}
+
+/// The page in a few sentences, for a voice.
+fn Desk.know_aloud(mut d: Desk) {
+    let all = d.know_facts()
+    if all.len() == 0 { d.know_says(d.word("know.none")); return }
+    d.know_says(d.word("know.told"))
+    for f in all { if d.glass.answer.len() < 6 { d.glass.answer.push(Line { text: d.know_shown(f), tone: 1 }) } }
+}
+
+// The page
+
+fn Desk.know_rows(d: Desk) -> Vec<AgentRow> {
+    let w = d.agents_width()
+    let out: Vec<AgentRow> = []
+    if d.roll.note != "" { agents_add(mut out, d.roll.note, w, 3) }
+    if d.roll.at == "town" {
+        agents_add(mut out, d.word_with("place.is", "name", d.town_shown(d.lives_in())), w, 0)
+        out.push(AgentRow { what: "town.off", label: d.word("know.off"), tone: 4 })
+        out.push(AgentRow { what: "back", label: "‹ ${d.word("roll.back")}", tone: 0 })
+        return out
+    }
+    if d.roll.at != "" {
+        for f in d.know_facts() { if f.text == d.roll.at {
+            agents_add(mut out, f.text, w, 0)
+            if f.here { agents_add(mut out, d.word("know.here"), w, 1) }
+            out.push(AgentRow { what: "fix", label: d.word("know.fix"), tone: 0 })
+            out.push(AgentRow { what: "off", label: d.word("know.off"), tone: 4 })
+        } }
+        out.push(AgentRow { what: "back", label: "‹ ${d.word("roll.back")}", tone: 0 })
+        return out
+    }
+    let all = d.know_facts()
+    agents_add(mut out, d.word(if all.len() == 0 { "know.none" } else { "know.told" }), w, 2)
+    for f in all { out.push(AgentRow { what: "f:${f.text}", label: d.know_shown(f), tone: 0 }) }
+    let town = d.lives_in()
+    if town != "" { out.push(AgentRow { what: "town", label: d.word_with("place.is", "name", d.town_shown(town)), tone: 0 }) }
+    if !d.tiny() {
+        // Who else reads it, said where it stands and not in a paper nobody opens.
+        agents_add(mut out, d.word(if d.brain() is .Some(_) { "know.ai" } else { "know.ai.none" }), w, 1)
+    }
+    if all.len() > 1 && !d.tiny() { out.push(AgentRow { what: "clear", label: d.word("know.clear"), tone: 4 }) }
+    out.push(AgentRow { what: "close", label: d.label("close"), tone: 0 })
+    out
+}
+
+fn Desk.know_choose(mut d: Desk, what: str) {
+    let at = d.roll.at.clone()
+    if what.starts_with("f:") { d.roll_open("know", what[2..what.len()].clone()); return }
+    if what == "town" { d.roll_open("know", "town"); return }
+    if what == "town.off" {
+        d.settle_put(WHERE_FILE, "")
+        d.roll_open("know", "")
+        d.roll.note = d.word("place.forgot")
+        return
+    }
+    if what == "clear" { d.submit("forget everything about me"); return }
+    if what == "off" {
+        let shown = ""
+        for f in d.know_facts() { if f.text == at { shown = d.know_shown(f) } }
+        let _ = d.know_drop(at)
+        d.roll_open("know", "")
+        d.roll.note = d.word_with("know.forgot", "what", shown)
+        return
+    }
+    if what == "fix" {
+        // The line stands at the prompt as it was said, ready to be changed.
+        d.know_says(d.word("know.fix.how"))
+        let tongue = d.settle_tongue()
+        let bare = if at.starts_with("dass ") { at[5..at.len()].clone() } else { at.clone() }
+        let lead = if at.starts_with("dass ") { "merk dir dass" } else if tongue == "ar" { "تذكر أن" } else if tongue == "fr" { "retiens que" } else if tongue == "es" { "recuerda que" } else { "remember that" }
+        d.glass.line = "$lead $bare"
+        d.glass.back = 0
+        d.know.fixing = at
+        d.know.fix_until = d.now + KNOW_FIX
+    }
+}

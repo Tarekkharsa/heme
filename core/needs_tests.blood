@@ -1,0 +1,90 @@
+/// What needs the person (needs.blood): one list, read from what it is about, on every device; a line goes when it is done.
+namespace heme
+
+priv fn nd_list(d: Desk) -> str { std.text.join([x.say.clone() for x in d.needs_list()], "\n") }
+
+priv fn nd_desk() -> Desk {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "browser")
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d.settle.moving.eager = false
+    d
+}
+
+test "needs: nothing needs you, said in five languages, typed or in the list of everything" {
+    for (line, said) in [("what needs me?", "Nothing needs you."), ("was wartet auf mich", "Nichts braucht Sie."), ("quoi de neuf ?", "Rien ne vous attend."), ("¿qué me espera?", "Nada le espera."), ("ما الجديد", "لا شيء يحتاجك.")] {
+        let d = nd_desk()
+        d.said_by_person(line)
+        assert d.over == .Roll && d.roll.kind == "needs" && d.roll_rows()[0].label == said
+        assert d.needs_chip().len() == 0
+    }
+    let d = nd_desk()
+    d.hand("needs")
+    assert d.over == .Roll && d.roll_rows().len() == 2
+    d.draw()
+    let _ = d.tick(d.now + 1000)
+    d.key(ENTER, 0)
+    assert d.over == .None
+}
+
+test "needs: a message nobody read is on every device of the person, and gone from all when one read it" {
+    let t = lt_begun()
+    t.all[2].letters_close()
+    t.run(3000)
+    t.say(2, "write to Tom: can you call me?")
+    t.run(5000)
+    for i in 0u64..2 {
+        t.all[i].over = .None
+        t.run(3000)
+        assert nd_list(t.all[i]).contains("can you call me?") && t.all[i].needs.n == 1
+        t.all[i].glass.answer = []
+        t.all[i].glass.next_up = NextSteps.new()
+        assert t.all[i].next_now()[0].say == "One thing needs you"
+    }
+    // The button above the prompt opens the list, and its line the conversation.
+    t.say(0, "One thing needs you")
+    assert t.all[0].over == .Roll
+    t.all[0].needs_choose(t.all[0].needs_list()[0].does)
+    assert t.all[0].over == .Letters
+    t.all[0].used_at = t.all[0].now
+    t.run(6000)
+    for i in 0u64..2 { assert nd_list(t.all[i]) == "" && t.all[i].needs.n == 0 }
+}
+
+test "needs: a child's question stands for the parent only, until it is answered" {
+    let t = mt_begun()
+    t.say(2, "ask Tom whether I may go to the park with Noor")
+    t.run(4000)
+    assert nd_list(t.all[0]).contains("park with Noor") && nd_list(t.all[1]).contains("park with Noor") && nd_list(t.all[2]) == ""
+    let name = mt_name(t.all[0])
+    t.all[0].over = .None
+    t.all[0].needs_choose("thing $name")
+    assert t.all[0].on_glass(name)
+    t.run(8000)
+    assert t.all[0].mayi_reply(name, "yes")
+    t.run(5000)
+    assert nd_list(t.all[0]) == "" && nd_list(t.all[1]) == ""
+}
+
+test "needs: agents that ask, and what computers say, each once" {
+    let a = agt_new('2', true)
+    a.type("what are my agents doing")
+    a.run(2000)
+    a.t.needs = "{\"id\":\"a1\",\"kind\":\"question\",\"title\":\"Which name?\",\"text\":\"For the shop\",\"options\":[\"red\",\"blue\"],\"link\":\"\"}\n{\"id\":\"a2\",\"kind\":\"question\",\"title\":\"Paint the fence\",\"text\":\"\",\"options\":[],\"link\":\"\"}"
+    a.t.phone.over = .None
+    a.type("what needs me")
+    a.run(4000)
+    let all = nd_list(a.t.phone)
+    assert all.contains("An agent asks you something: Paint the fence") && all.contains("Clean up")
+    assert std.text.count(all, "Paint the fence") == 1 && all.contains("A question: Which name?")
+    // A question of a computer is read here and answered there.
+    a.t.phone.needs_choose("tell a1")
+    let rows = std.text.join([r.label.clone() for r in a.t.phone.roll_rows()], "\n")
+    assert rows.contains("For the shop") && rows.contains("• red") && rows.contains("Answer it on")
+    // Answered there, it is gone here at the next look.
+    a.t.needs = ""
+    a.t.phone.needs_open()
+    a.run(4000)
+    assert !nd_list(a.t.phone).contains("Which name?")
+}
