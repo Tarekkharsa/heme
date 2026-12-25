@@ -79,18 +79,6 @@ fn Grid.cover_art(mut g: Grid, r: Rect, bg: u32) {
     if hit { g.add_art(art(.Cover, r, bg, bg)) }
 }
 
-/// Takes the box away from a picture whose first art is its card: it stands on the bare ground.
-pub fn Grid.open_art(mut g: Grid, t: Theme) {
-    for a in mut g.art {
-        if a.kind == .Card { a.a = 1 }
-        else {
-            if a.bg == t.panel { a.bg = t.bg }
-            if a.kind == .Head { a.fg = t.fg }
-        }
-    }
-    for s in mut g.insets { s.open = true }
-}
-
 /// Whether the face for buttons can write these words.
 pub fn stamp_face(words: str) -> bool {
     for c in words.chars() { if letter(BOLD, c) is .None { return false } }
@@ -389,26 +377,6 @@ fn Look.round(mut l: Look, clip: Box4, b: Box4, r: i64, fill: u32, line: u32, wi
     }
 }
 
-/// A stamp in ink: the edges are not straight and some specks took no colour.
-fn Look.stamp(mut l: Look, clip: Box4, b: Box4, c: u32) {
-    let cw = l.cell.to_i64()
-    let q = box_both(clip, Box4 { x0: b.x0 - cw / 4, y0: b.y0 - cw / 4, x1: b.x1 + cw / 4, y1: b.y1 + cw / 4 })
-    if q.none() { return }
-    let s = std.num.max(cw / 10, 1)
-    let every = std.num.max(cw / 3, 3)
-    let far = std.num.max(cw / 5, 2)
-    let worn = mix(c, 0, 12)
-    for y in q.y0..q.y1 {
-        let left = b.x0 + (wander(y, b.x0, every) - 128) * far / 256
-        let right = b.x1 + (wander(y, b.x1 + 7, every) - 128) * far / 256
-        for x in std.num.max(q.x0, left)..std.num.min(q.x1, right) {
-            if y < b.y0 + (wander(x, b.y0, every * 2) - 128) * far / 256 || y >= b.y1 + (wander(x, b.y1 + 3, every * 2) - 128) * far / 256 { continue }
-            let g = grain(x / s, y / s)
-            l.want[(y * l.w.to_i64() + x).to_u64()] = if g < 9 { worn } else { c }
-        }
-    }
-}
-
 /// A line drawn by hand from x0 to x1.
 fn Look.scratch(mut l: Look, clip: Box4, x0: i64, x1: i64, y: i64, thick: i64, c: u32) {
     let cw = l.cell.to_i64()
@@ -612,10 +580,20 @@ fn Look.row_words(mut l: Look, g: Grid, p: Page, t: Theme, y: u64, clip: Box4, m
         let top = if p.own[i] == 2 { row_top + cw } else { row_top }
         let c = g.cells[i]
         let caret = is_caret(g, t, x, y)
-        if caret { l.stamp(clip, Box4 { x0, y0: top + cw / 5, x1: x0 + cw, y1: top + 2 * cw - cw / 5 }, t.hot) }
+        if caret {
+            // A thin line before the letter, which keeps the colour of the line it is in. What is read from the right has
+            // it behind.
+            let ink = if x + 1 < g.w { g.cells[i + 1].fg } else { t.fg }
+            let sign = cell_char(c.ch)
+            let back = sign >= 0x590 && sign < 0x900 || sign >= 0xFB1D && sign < 0xFEFF
+            let wide = std.num.max(cw / 5, 1)
+            let from_ = if back { x0 + cw } else { x0 - wide }
+            l.block(clip, Box4 { x0: from_, y0: top + cw / 4, x1: from_ + wide, y1: top + 2 * cw - cw / 4 }, t.hot)
+            c.fg = if ink == t.bg || ink == t.panel || ink == t.hot { t.fg } else { ink }
+        }
         if c.ch == 32 || c.ch == 0 { continue }
         if (c.ch == 0x2590 || c.ch == 0x258C) && (x + 1 < g.w && g.cells[i + 1].bg == c.fg || x > 0 && g.cells[i - 1].bg == c.fg) { continue }
-        let loud = c.bg == t.hot && c.bg != p.panel[i]
+        let loud = !caret && c.bg == t.hot && c.bg != p.panel[i]
         let face = if loud { BOLD } else { TEXT }
         let .Some((wide, _)) = letter(face, c.ch) else {
             l.old_sign(clip, c.ch, x, top, c.fg, mut fonts)
@@ -673,8 +651,12 @@ fn Look.paint_art(mut l: Look, clip: Box4, g: Grid, a: Art, t: Theme) {
     let b = Box4 { x0: a.x * cw, y0: a.y * 2 * cw, x1: (a.x + a.w) * cw, y1: (a.y + a.h) * 2 * cw }
     let cut = Box4 { x0: seen.x.to_i64() * cw, y0: seen.y.to_i64() * 2 * cw, x1: (seen.x + seen.w).to_i64() * cw, y1: (seen.y + seen.h).to_i64() * 2 * cw }
     // Only what stands free may reach past its cells.
-    if a.kind == .Field { cut = Box4 { y0: cut.y0 - cw / 4, y1: cut.y1 + cw / 4, ..cut } }
+    let pad = if a.kind == .Field { cw / 4 + a.a * cw / 20 } else if a.kind == .Stamp { a.b * cw / 20 } else if a.kind == .Key { a.a * cw / 20 } else { 0 }
+    if pad > 0 { cut = Box4 { y0: cut.y0 - pad, y1: cut.y1 + pad, ..cut } }
     if a.kind == .Key { cut = Box4 { x0: cut.x0 - cw / 2, x1: cut.x1 + cw / 2, ..cut } }
+    // A card begins a little above its first row, so that its name has air over it.
+    let rise = if a.kind == .Card && a.y > 1 && seen.y.to_i64() == a.y && seen.h > 0 { cw / 2 } else { 0 }
+    cut = Box4 { y0: cut.y0 - rise, ..cut }
     let q = box_both(clip, cut)
     if q.none() { return }
     let one = std.num.max(cw / 10, 1)
@@ -684,32 +666,28 @@ fn Look.paint_art(mut l: Look, clip: Box4, g: Grid, a: Art, t: Theme) {
                 l.ground(t, box_both(q, b))
                 return
             }
-            l.round(q, Box4 { x0: b.x0 + cw / 4, y0: b.y0, x1: b.x1 - cw / 4, y1: b.y1 - cw / 5 }, std.num.max(cw * 3 / 5, 2), a.bg, a.fg, one)
+            l.round(q, Box4 { x0: b.x0 + cw / 4, y0: b.y0 - rise, x1: b.x1 - cw / 4, y1: b.y1 - cw / 5 }, std.num.max(cw, 2), a.bg, a.fg, one)
         }
         .Cover => { if a.bg == t.bg { l.ground(t, box_both(q, b)) } else { l.block(q, b, a.bg) } }
-        .Field => { l.round(q, Box4 { x0: b.x0, y0: b.y0 - cw / 4, x1: b.x1, y1: b.y1 + cw / 4 }, soft_corner(cw), a.bg, a.fg, one) }
-        .Key => { l.round(q, Box4 { x0: b.x0 - cw / 2, y0: b.y0 + one, x1: b.x1 + cw / 2, y1: b.y1 - one }, soft_corner(cw), a.bg, a.fg, one) }
+        .Field => { l.round(q, Box4 { x0: b.x0, y0: b.y0 - pad, x1: b.x1, y1: b.y1 + pad }, soft_corner(cw) + pad / 3, a.bg, a.fg, one) }
+        .Key => { l.round(q, Box4 { x0: b.x0 - cw / 2, y0: b.y0 + one - pad, x1: b.x1 + cw / 2, y1: b.y1 - one + pad }, soft_corner(cw) + pad / 3, a.bg, a.fg, one) }
         .Stamp => {
             // Around its words only, or all of its place when `a` says so.
             let s = w_chars(a.text)
             let size = cw * 80 / 3
             let wide = text_wide(BOLD, s, size) / 256
             let x0 = (b.x0 + b.x1 - wide) / 2
-            let k = if a.a != 0 { Box4 { y0: b.y0 + one, y1: b.y1 - one, ..b } } else { Box4 { x0: x0 - cw * 3 / 2, y0: b.y0 + one, x1: x0 + wide + cw * 3 / 2, y1: b.y0 + 2 * cw - one } }
-            // The loud one is a stamp in ink. The others are keys.
-            if a.bg == t.hot { l.stamp(q, k, a.bg) } else { l.key_cap(q, k, a.bg, t) }
+            let k = if a.a != 0 { Box4 { y0: b.y0 + one - pad, y1: b.y1 - one + pad, ..b } } else { Box4 { x0: x0 - cw * 3 / 2, y0: b.y0 + one, x1: x0 + wide + cw * 3 / 2, y1: b.y0 + 2 * cw - one } }
+            l.key_cap(q, k, a.bg, t)
             l.words(q, BOLD, s, size, x0 * 256, (k.y0 + k.y1) / 2 + cw * 9 / 20, a.fg)
         }
         .Head => {
-            // A name in capitals with a line drawn under it by hand; thick in the loud colour when it is the one in use.
+            // A name in capitals. Which one is in use, its card says.
             let s: Vec<u32> = []
             for c in a.text.chars() { s.push(capital(c)) }
             let size = cw * 80 / 3
-            let wide = text_wide(HEAD, s, size) / 256
             let y = b.y0 + cw * 29 / 20
             l.words(q, HEAD, s, size, b.x0 * 256, y, a.fg)
-            if a.a != t.line.to_i64() { l.scratch(q, b.x0, b.x0 + wide, y + cw / 3, std.num.max(cw / 5, 2), t.hot) }
-            else { l.block(q, Box4 { x0: b.x0, y0: y + cw * 2 / 5, x1: b.x0 + wide, y1: y + cw * 2 / 5 + one }, t.line) }
         }
         .Logo => {
             let s: Vec<u32> = [72, 69, 77, 69]
@@ -955,9 +933,9 @@ fn Look.page_in(mut l: Look, g: Grid, page: Page, t: Theme, c: Box4, mut fonts: 
     let two = (2 * l.cell).to_i64()
     for k in page.blocks {
         let b = if k.rows == 1 && k.words { Box4 { y0: k.b.y0 + one, y1: k.b.y1 - one, ..k.b } } else { k.b }
-        if k.c == t.hot && k.words { l.stamp(c, b, k.c) }
-        else if k.ends && k.words { l.key_cap(c, b, k.c, t) }
-        else { l.round(c, b, if k.ends { one * 2 } else { 0 }, k.c, k.c, 0) }
+        if k.words && (k.ends || k.c == t.hot) { l.key_cap(c, b, k.c, t) }
+        // A place to type in, or a chosen row: soft corners like everything else that is pressed.
+        else { l.round(c, b, if k.ends { one * 2 } else if k.rows == 1 && k.b.x1 - k.b.x0 >= 3 * l.cell.to_i64() { soft_corner(l.cell.to_i64()) } else { 0 }, k.c, k.c, 0) }
     }
     for y in (c.y0 / two).to_u64()..smaller(((c.y1 + two - 1) / two).to_u64(), g.h) { l.row_words(g, page, t, y, c, mut fonts) }
 }

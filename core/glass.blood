@@ -705,7 +705,7 @@ pub fn Desk.tiny(d: Desk) -> bool { is_tiny(d.grid.w, d.grid.h) }
 /// Used by fingers only, as far as anyone can tell.
 pub fn Desk.by_finger(d: Desk) -> bool { d.touched && !d.keyed }
 
-pub fn Desk.glass_area(d: Desk) -> Rect { Rect { x: 0, y: 1, w: less(d.grid.w, if d.call_beside() { CALL_SIDE } else { 0 }), h: less(d.grid.h, if d.tiny() { 1 } else if d.narrow() { 5 } else { 4 }) } }
+pub fn Desk.glass_area(d: Desk) -> Rect { Rect { x: 0, y: 1, w: less(d.grid.w, if d.call_beside() { CALL_SIDE } else { 0 }), h: less(d.grid.h, if d.tiny() { 1 } else if d.narrow() { 5 } else { 2 + d.prompt_up() }) } }
 
 pub fn Desk.narrow(d: Desk) -> bool { d.grid.w < WIDE || d.tiny() }
 
@@ -1093,7 +1093,19 @@ pub fn Desk.draft_shape(d: Desk) -> DraftShape {
     for l in d.answer_shown() { said += wrap(l.text, less(a.w, 6)).len() }
     let high = larger(less(a.h, less(smaller(said, 4) + d.next_rows(), 1)), smaller(a.h, 8))
     let h = smaller(hh + rows.len() + 2, high)
-    let r = clamp_in(Rect { x: m.x, y: m.y, w, h }, a.w, high)
+    // What nobody moved stands in the place that is kept for it.
+    let at = Rect { x: m.x, y: m.y, w, h }
+    if d.room_trying() {
+        let here = [s.clone() for s in d.glass.spots if d.has_widget(s.name)]
+        for s in d.guest_spots() { here.push(s.clone()) }
+        let all = d.room_all(move here)
+        let own = all[all.len() - 1].r
+        at = Rect { x: own.x, y: own.y, w: larger(smaller(w, own.w), smaller(40, a.w)), h: smaller(h, larger(own.h, 8)) }
+        w = at.w
+        rows = d.draft_rows(less(w, 4))
+        h = at.h
+    }
+    let r = clamp_in(at, a.w, high)
     let room = rights_room(rows.len(), less(h, 4))
     let pic = less(h, room + 4)
     DraftShape { r, x: r.x + 2, y: r.y + 1, w: less(w, 4), pic, full: pic, room, rows: move rows }
@@ -1231,33 +1243,46 @@ pub fn Desk.front(d: Desk) -> Option<u64> {
     .Some(a.y + less(a.h, 22) / 2 + 12)
 }
 
+/// Rows from the prompt of a wide screen to the end. Where there is room an empty row parts it from the words at the
+/// foot, and it is drawn higher than its row: it is the first thing somebody uses here.
+pub fn Desk.prompt_up(d: Desk) -> u64 { if d.airy() { 3 } else { 2 } }
+fn Desk.airy(d: Desk) -> bool { d.pixels && !d.narrow() && d.grid.h >= 28 }
+
+/// How far the box of the prompt reaches over its row, in twentieths of a column. At the front door it is as high as the
+/// button beside it.
+fn Desk.prompt_pad(d: Desk) -> i64 { if d.front() is .Some(_) { 0 - 7 } else if d.airy() { 9 } else { 0 } }
+
 /// Where the prompt is typed, without its button.
 pub fn Desk.prompt_at(d: Desk) -> Rect {
     if d.front() is .Some(y) {
         let all = d.glass_area().w
         let w = smaller(less(all, 4), 72)
-        return Rect { x: (all - w) / 2, y, w, h: 1 }
+        // With the button to talk beside it the two stand in the middle together.
+        let more = columns(d.talk_word(true)) + 9
+        let x = (all - w) / 2
+        if d.powers & FAR_MIC != 0 && (d.can_hear() || d.hear_offers()) && all >= w + more + 8 { x = if d.thumb_left() { (all - w + more) / 2 } else { (all - w - more) / 2 } }
+        return Rect { x, y, w, h: 1 }
     }
     if d.paged() { return d.thumb_line() }
-    Rect { x: 2, y: less(d.grid.h, 2), w: less(d.grid.w, 4), h: 1 }
+    Rect { x: 2, y: less(d.grid.h, d.prompt_up()), w: less(d.grid.w, 4), h: 1 }
 }
 
 /// The words on the last row of a draft, and shorter ones for a very small screen.
 pub fn draft_words(w: u64) -> str { draft_words_in("en", w) }
 
-/// Its three parts in one language: keep, change, drop. With room, English puts before each the letter that
-/// is its key. Other languages have no such letters (y is not "ja"), so their words stand alone as buttons.
+/// Its three parts in one language: keep, change, drop. Each is a button and says what it does, without the letter that
+/// does the same: "y keep" was a riddle to whoever doesn't answer computers with letters.
 fn draft_parts(tongue: str, w: u64) -> Vec<str> {
     let keep = moving_say(tongue, "draft.keep")
     let drop = moving_say(tongue, "draft.drop")
     if !draft_roomy(tongue, w) { return [keep.clone(), moving_say(tongue, "draft.edit"), drop.clone()] }
-    if words_tongue(tongue) == "en" { ["y $keep", "e ${moving_say(tongue, "draft.change")}", "n $drop"] } else { [keep.clone(), moving_say(tongue, "draft.change"), drop.clone()] }
+    [keep.clone(), moving_say(tongue, "draft.change"), drop.clone()]
 }
 
 /// Whether the long words fit with room between them.
 fn draft_roomy(tongue: str, w: u64) -> bool {
     let n = columns(moving_say(tongue, "draft.keep")) + columns(moving_say(tongue, "draft.change")) + columns(moving_say(tongue, "draft.drop"))
-    w >= 28 && n + 6 + (if words_tongue(tongue) == "en" { 6 } else { 0 }) <= w
+    w >= 28 && n + 6 <= w
 }
 
 pub fn draft_words_in(tongue: str, w: u64) -> str {
@@ -3189,8 +3214,16 @@ pub fn Desk.ideas(d: Desk) -> Vec<(str, Rect)> {
     let p = d.prompt_at()
     let x = if d.front() is .Some(_) && wide + 2 <= p.w { if d.from_right() { p.x + p.w - 2 - wide } else { p.x + 2 } } else { less(a.w, wide) / 2 }
     let y = if d.front() is .Some(p) { p + 4 } else { a.y + less(a.h, n + 3) / 2 + 3 }
-    for i in 0..n { out.push((some[i].clone(), Rect { x, y: y + i, w: wide, h: 1 })) }
+    let step = d.ideas_step()
+    for i in 0..n { out.push((some[i].clone(), Rect { x, y: y + i * step, w: wide, h: 1 })) }
     d.ideas_above(move out)
+}
+
+/// Rows from one idea to the next at the front door: two where they all fit like that.
+fn Desk.ideas_step(d: Desk) -> u64 {
+    if !d.airy() { return 1 }
+    if d.front() is .Some(p) { if p + 4 + 2 * 6 <= d.glass_area().h + 1 { return 2 } }
+    1
 }
 
 /// The ideas that stand above the panel of a call or of the voice. One under it would peek out at its side, half

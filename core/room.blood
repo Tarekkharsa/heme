@@ -149,6 +149,55 @@ fn cut_try(wants: Vec<(u64, u64)>, across: bool, move counts: Vec<u64>, room: Re
 
 fn even(n: u64) -> u64 { n / 2 * 2 }
 
+/// Where the things of a cut stand on a screen of pixels, where each has a card of its own: cards beside each other
+/// begin on one line and end on one line, and cards below each other are as wide as the widest. So a page has edges the
+/// eye can follow. A card grows for that by a part of itself only, or it would be an empty box with something in it.
+fn cut_cards(wants: Vec<(u64, u64)>, cut: Cut, room: Rect) -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    let strips = cut_strips(wants, cut.across, cut.counts, cut.u, cut.first)
+    let n = strips.len()
+    let (room_t, room_l) = if cut.across { (room.w, room.h) } else { (room.h, room.w) }
+    let (gap_t, gap_l) = if cut.across { (ROOM_GAP_W, ROOM_GAP_H) } else { (ROOM_GAP_H, ROOM_GAP_W) }
+    let all: u64 = less(n, 1) * gap_t
+    let longest: u64 = 0
+    for s in strips {
+        all += s.0
+        longest = larger(longest, s.1)
+    }
+    let spare = less(room_t, all)
+    let airs: Vec<u64> = [smaller(spare / larger(n, 1), s.0 / 12) for s in strips]
+    // A place keeps an even number of columns while it has air to give, so that the next one begins where it should.
+    if cut.across { for k in 0..n { if (strips[k].0 + airs[k]) % 2 == 1 && airs[k] > 0 { airs[k] -= 1 } } }
+    for a in airs { all += a }
+    let to = smaller(room_l, longest + longest / 12)
+    let at_t = less(room_t, all) / 2
+    let at_l = less(room_l, to) / 2
+    let i: u64 = 0
+    for k in 0..n {
+        let c = cut.counts[k]
+        let thick = strips[k].0 + airs[k]
+        let extra = less(to, strips[k].1)
+        let own = larger(less(strips[k].1, less(c, 1) * gap_l), 1)
+        let at = at_l
+        for j in 0..c {
+            let (w, h) = cut_size(wants, i, cut.u, cut.first)
+            let long = if cut.across { h } else { w }
+            // The last one takes what the shares left over.
+            let more = if j + 1 == c { less(at_l + to, at + long) } else { extra * long / own }
+            long += smaller(more, long / (if cut.across { 2 } else { 3 }))
+            if !cut.across && long % 2 == 1 && more > 0 { long -= 1 }
+            out.push(if cut.across { Rect { x: room.x + even(at_t), y: room.y + at, w: thick, h: long } } else { Rect { x: room.x + even(at), y: room.y + at_t, w: long, h: thick } })
+            at += long + gap_l
+            i += 1
+        }
+        at_t += thick + gap_t
+    }
+    out
+}
+
+/// A screen of letters alone writes everything at its usual size, and there a thing is as large as it asks to be.
+fn cut_stands(wants: Vec<(u64, u64)>, cut: Cut, room: Rect, most: u64) -> Vec<Rect> { if most > ZOOM_PLAIN { cut_cards(wants, cut, room) } else { cut_places(wants, cut, room) } }
+
 /// Where the things of a cut stand. Each strip has the room it needs and a share of what is left over, never
 /// more than a quarter of itself: on a very large screen things stay together as one page, in its middle.
 fn cut_places(wants: Vec<(u64, u64)>, cut: Cut, room: Rect) -> Vec<Rect> {
@@ -207,9 +256,9 @@ pub fn room_share(wants: Vec<(u64, u64)>, room: Rect, most: u64) -> Vec<Rect> {
             if c.u > 0 && (best.u == 0 || c.beats(best)) { best = move c }
         }
     }
-    if best.u > 0 { return cut_places(fitted, best, room) }
+    if best.u > 0 { return cut_stands(fitted, best, room, most) }
     let (lower_, cut) = room_lower(fitted, room)
-    if cut.u > 0 { cut_places(lower_, cut, room) } else { room_page(wants, room, most) }
+    if cut.u > 0 { cut_stands(lower_, cut, room, most) } else { room_page(wants, room, most) }
 }
 
 /// A few things that nearly fit: the tallest give up rows until all stand on the screen together. A thing with
@@ -246,7 +295,7 @@ pub fn room_page(wants: Vec<(u64, u64)>, room: Rect, most: u64) -> Vec<Rect> {
         cut.u = ZOOM_PLAIN
         cut.first = ZOOM_PLAIN
     }
-    cut_places(fitted, cut, room)
+    cut_stands(fitted, cut, room, most)
 }
 
 /// The largest part of a screen that nothing stands on, with air to what does. With nothing placed by hand that
@@ -345,16 +394,26 @@ fn Desk.room_sizes(d: Desk, here: Vec<Spot>) -> Vec<(u64, u64)> { [if s.how == B
 /// Everything on a wide glass, where it stands now. A new thing that is still being tried has its place already,
 /// so that the others make room for it once and not again when it is kept.
 pub fn Desk.room(d: Desk, move here: Vec<Spot>) -> Vec<Spot> {
+    let out = d.room_all(move here)
+    if d.room_trying() { let _ = out.pop() ?? Spot { name: "", r: Rect { x: 0, y: 0, w: 0, h: 0 } } }
+    out
+}
+
+/// Whether something new is being tried that nobody has moved.
+pub fn Desk.room_trying(d: Desk) -> bool { if d.glass.draft is .Some(m) { m.base == "" && !m.hand && !m.live.w.plugin && !d.on_glass(m.live.name) } else { false } }
+
+/// The same with the new thing as the last one. It asks for the room that what it may do takes as well, or it would
+/// lie on its neighbour.
+pub fn Desk.room_all(d: Desk, move here: Vec<Spot>) -> Vec<Spot> {
     let a = d.glass_area()
     let sizes = d.room_sizes(here)
-    let trying = if d.glass.draft is .Some(m) { m.base == "" && !m.hand && !m.live.w.plugin && !d.on_glass(m.live.name) } else { false }
-    if trying { if d.glass.draft is .Some(m) {
+    if d.room_trying() { if d.glass.draft is .Some(m) {
         here.push(Spot { name: "", r: Rect { x: 0, y: 0, w: 0, h: 0 }, how: BY_HEME })
-        sizes.push(wanted(m.live.w))
+        let (w, h) = wanted(m.live.w)
+        let rows = d.draft_rows(36).len()
+        sizes.push(if rows == 0 { (w, h) } else { (larger(w, 40), h + rows + 2) })
     } }
-    let out = room_places(here, sizes, a.w, a.h, d.reads_right(), d.writes_most())
-    if trying { let _ = out.pop() ?? Spot { name: "", r: Rect { x: 0, y: 0, w: 0, h: 0 } } }
-    out
+    room_places(here, sizes, a.w, a.h, d.reads_right(), d.writes_most())
 }
 
 /// Where something new would stand on a wide glass, and how large: the place Heme gives it beside what is there.

@@ -46,7 +46,7 @@ def tap(t, words):
     return False
 def add(t, item):
     """Writes into the list's field and sends it."""
-    ok = tap(t, "Milk, eggs, bread"); t.send(item + "\r", 0.2); return ok
+    ok = tap(t, "Add something"); t.send(item + "\r", 0.2); return ok
 def circle(first, second):
     line(first, "circle new"); link = all_(lambda: link_on(first, "(?!share-)"))
     line(second, f"circle join {link}"); all_(lambda: "join this circle?" in second.text()); second.send("y")
