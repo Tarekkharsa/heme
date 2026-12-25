@@ -52,6 +52,9 @@ pub fn Desk.meant_known(d: Desk, line: str) -> bool {
     if line.len() > 160 { return false }
     let w = said_heard(line)
     if w.len() == 0 || w.len() > 14 { return false }
+    if d.several_own_parts(line).len() > 0 { return true }
+    let cal_ = d.calendar_name()
+    if cal_ != "" { for got in said_fits(w, "cal.until") { if d.cal_find(cal_, got[0]).len() > 0 { return true } } }
     if said_is(w, "meant.it") || said_is(w, "meant.again") || meant_nth(w) > 0 || d.colour_none(w) != "" || said_is(w, "meant.ok") || said_is(w, "meant.drop") || said_is(w, "meant.snooze") { return true }
     for got in said_fits(w, "meant.not") { if got.len() == 2 && d.meant_thing(got[0]) != "" && d.meant_thing(got[1]) != "" { return true } }
     // A timer or a list changes by its maker, which shows the change while it is typed; these two don't.
@@ -67,23 +70,9 @@ pub fn Desk.meant_hears(mut d: Desk, line: str) -> bool {
     if line.len() > 160 || d.settle.typing != "" || d.dictating() { return false }
     let w = said_heard(line)
     if w.len() == 0 || w.len() > 14 { return false }
-    // "Ok", "not now", "nevermind": yes or no to what waits, else nothing is done, and that is said.
-    let ok = said_is(w, "meant.ok")
-    if ok || said_is(w, "meant.drop") {
-        if d.waits_hears(if ok { "yes" } else { "no" }) { return true }
-        if d.glass.draft is .Some(_) {
-            if ok { d.keep_draft() } else { d.drop_draft() }
-            return true
-        }
-        d.glass.answer = [Line { text: d.word(if ok { "said.ok" } else { "said.fine" }), tone: 1 }]
-        d.offer([], "")
-        return true
-    }
-    // A card that rings took "snooze" already.
-    if said_is(w, "meant.snooze") {
-        d.glass.answer = [Line { text: d.word("ring.nothing"), tone: 1 }]
-        return true
-    }
+    // "How long until the dentist": the calendar has it, before a countdown asks which day.
+    let cal = d.calendar_name()
+    if cal != "" { for got in said_fits(w, "cal.until") { if d.cal_until_hears(cal, got[0]) { return true } } }
     let colour = d.colour_none(w)
     if colour != "" {
         d.glass.answer = [Line { text: d.word_with("colour.none", "colour", said_written(line, colour, false)), tone: 6 }]
@@ -320,4 +309,103 @@ fn greet_rest(line: str) -> str {
         }
     }
     ""
+}
+
+/// "A clock and the weather for Lyon and a list", "weather in Paris and Berlin": each part a thing Heme makes by
+/// itself, as written. A part that is only a town takes the kind of the part before it. Empty when any part is no
+/// such wish: "a shopping list with milk and eggs" is one thing, and "a timer for 5 minutes and 30 seconds" too.
+fn Desk.several_own_parts(d: Desk, line: str) -> Vec<str> {
+    let none: Vec<str> = []
+    if line.len() > 200 || line.contains("\n") { return none }
+    let parts: Vec<str> = [line.trim().clone()]
+    for joint in [", and ", ", ", " and ", " And ", " und ", " et ", " y ", " و "] {
+        let next: Vec<str> = []
+        for p in parts { for q in p.split(joint) { if q.trim() != "" { next.push(q.trim().clone()) } } }
+        parts = move next
+    }
+    if parts.len() < 2 || parts.len() > 5 { return none }
+    let out: Vec<str> = []
+    let kind = ""
+    for p in parts {
+        let w = said_words(p)
+        // "… and 30 seconds" is more of the same thing. "A" is one, but no number here.
+        if w.len() == 0 || answer_number(w[0]) is .Some(_) || spoken_number(w[0]) > 0 && !said_listed(said_row("time.one"), w[0]) { return none }
+        // "… et 20h" is a second time of the same thing: a part needs a word of letters.
+        let word = false
+        for x in w {
+            let digits = false
+            for c in x.chars() { if c >= '0' && c <= '9' { digits = true } }
+            if !digits && said_letters(x) > 1 { word = true }
+        }
+        if !word { return none }
+        let wish = p.clone()
+        // "… and Berlin": the town alone is another one of the kind before.
+        if kind == "widgets/weather" && ask_read(p) is .Some(t) && t.cities().len() == 1 { wish = "weather in $p" }
+        // "Eine Uhr": the maker reads English, which the other four languages are read into.
+        let english = tongue_english(wish)
+        let made = make_offline(wish, "", d.store.files)
+        if made is .None && english != "" { made = make_offline(english, "", d.store.files) }
+        let .Some(m) = made else { return none }
+        kind = m.path.clone()
+        out.push(move wish)
+    }
+    out
+}
+
+/// Makes each part of `several_own_parts`, and says what each became. One that waits for a yes is made last, so that
+/// its question is the one on the screen.
+fn Desk.several_own(mut d: Desk, line: str) -> bool {
+    if d.settle.typing != "" || d.dictating() { return false }
+    let parts = d.several_own_parts(line)
+    if parts.len() == 0 { return false }
+    let said: Vec<Line> = []
+    let waits: Vec<str> = []
+    for p in parts {
+        d.make(p, "")
+        d.keep_fresh()
+        if d.glass.draft is .Some(_) {
+            d.drop_draft()
+            waits.push(p.clone())
+            continue
+        }
+        if d.glass.answer.len() > 0 { said.push(Line { text: d.glass.answer[0].text.clone(), tone: 0 }) }
+    }
+    d.sync()
+    if waits.len() > 0 {
+        d.make(waits[0], "")
+        for l in d.glass.answer { said.push(l.clone()) }
+    }
+    if said.len() > 0 { d.glass.answer = move said }
+    // The others that wait are not lost: each is a button.
+    if waits.len() > 1 {
+        d.glass.answer.push(Line { text: d.word("several.waits"), tone: 1 })
+        let out: Vec<NextUp> = []
+        for k in 1..waits.len() { next_add(mut out, ask_capital(waits[k]), waits[k]) }
+        d.offer(move out, "")
+    }
+    true
+}
+
+/// "Ok", "not now", "nevermind", "snooze", when nothing else took them: yes or no to what waits, else nothing is done,
+/// and that is said. A card that rings took "snooze" already.
+fn Desk.meant_small(mut d: Desk, line: str) -> bool {
+    if line.len() > 60 || d.settle.typing != "" || d.dictating() { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    let ok = said_is(w, "meant.ok")
+    if ok || said_is(w, "meant.drop") {
+        if d.waits_hears(if ok { "yes" } else { "no" }) { return true }
+        if d.glass.draft is .Some(_) {
+            if ok { d.keep_draft() } else { d.drop_draft() }
+            return true
+        }
+        d.glass.answer = [Line { text: d.word(if ok { "said.ok" } else { "said.fine" }), tone: 1 }]
+        d.offer([], "")
+        return true
+    }
+    if said_is(w, "meant.snooze") {
+        d.glass.answer = [Line { text: d.word("ring.nothing"), tone: 1 }]
+        return true
+    }
+    false
 }

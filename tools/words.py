@@ -273,6 +273,10 @@ DAY = [
     ("cal.rings", "It rings 30 minutes before.", "يرن قبل 30 دقيقة.", "Es klingelt 30 Minuten vorher.", "Il sonne 30 minutes avant.", "Suena 30 minutos antes."),
     ("cal.rings.day", "It rings that morning at 8:00.", "يرن صباح ذلك اليوم الساعة 8:00.", "Es klingelt an dem Morgen um 8:00.", "Il sonne ce matin-là à 8:00.", "Suena esa mañana a las 8:00."),
     # what "it", "that one" and "again" mean (core/meant.blood)
+    ("cal.days.left", "{what}: {when}, in {n} days.", "{what}: {when}، بعد {n} من الأيام.", "{what}: {when}, in {n} Tagen.", "{what} : {when}, dans {n} jours.", "{what}: {when}, dentro de {n} días."),
+    ("cal.days.left.today", "{what}: {when}, today.", "{what}: {when}، اليوم.", "{what}: {when}, heute.", "{what} : {when}, aujourd’hui.", "{what}: {when}, hoy."),
+    ("cal.days.left.tomorrow", "{what}: {when}, tomorrow.", "{what}: {when}، غداً.", "{what}: {when}, morgen.", "{what} : {when}, demain.", "{what}: {when}, mañana."),
+    ("several.waits", "These wait for the same yes; press one below to see it:", "هذه تنتظر الموافقة نفسها؛ اضغط واحداً أدناه لتراه:", "Diese warten auf dasselbe Ja; drücken Sie unten darauf, um sie zu sehen:", "Ceux-ci attendent le même oui ; appuyez dessous pour les voir :", "Estos esperan el mismo sí; pulse uno abajo para verlo:"),
     ("know.noted", "In your notes:", "في ملاحظاتك:", "In Ihren Notizen:", "Dans vos notes :", "En sus notas:"),
     ("grew.bigger", "{name} is bigger now.", "{name} أكبر الآن.", "{name} ist jetzt größer.", "{name} est plus grand maintenant.", "{name} es más grande ahora."),
     ("grew.smaller", "{name} is smaller now.", "{name} أصغر الآن.", "{name} ist jetzt kleiner.", "{name} est plus petit maintenant.", "{name} es más pequeño ahora."),
