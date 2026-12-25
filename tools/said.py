@@ -681,6 +681,14 @@ HABITS = [habit_week(n) for n in range(1, 7)] + [
     # A glass drunk counts toward the day's goal.
     ("goal.water", "i drank * glasses of water|i drank * glass of water|i drank * glasses|i had * glasses of water|i had * glass of water|i drank * glasses of water today|i have drunk * glasses of water", "شربت * أكواب ماء|شربت * كوب ماء|شربت * أكواب من الماء|شربت * كوب من الماء|شربت * كأس ماء|شربت * كؤوس ماء",
      "ich habe * gläser wasser getrunken|ich habe * glas wasser getrunken|ich habe heute * gläser wasser getrunken|ich hab * gläser wasser getrunken|ich hab * glas wasser getrunken", "j'ai bu * verres d'eau|j'ai bu * verre d'eau|j'ai bu * verres d'eau aujourd'hui", "he bebido * vasos de agua|he bebido * vaso de agua|bebí * vasos de agua|bebí * vaso de agua|he tomado * vasos de agua|he tomado * vaso de agua"),
+    # Colours that no thing can have: its colours come from the look (core/meant.blood answers them), and the words beside them.
+    ("colour.none", "blue|purple|violet|pink|brown|black|cyan|turquoise|navy|magenta|lilac|teal|beige|gold|golden|silver|indigo", "أزرق|ازرق|زرقاء|بنفسجي|وردي|زهري|بني|أسود|اسود|سوداء|ذهبي|فضي|بالأزرق|بالازرق",
+     "blau|blaue|blauen|blauer|lila|violett|rosa|pink|braun|schwarz|turkis|golden|silbern", "bleu|bleue|bleus|violet|violette|rose|marron|brun|noir|noire|turquoise|dore|argente", "azul|morado|violeta|rosa|rosado|marron|negro|negra|turquesa|dorado|plateado"),
+    ("colour.change", "make|change|turn|paint|colour|color|in|into", "اجعله|اجعلها|اجعل|غير|لون|اللون|لونه|لونها", "mach|mache|machen|andere|andern|farbe|farbe|farben|in", "mets|mettez|met|change|changez|rends|rendez|couleur|en", "pon|ponlo|ponla|ponga|hazlo|hazla|haga|cambia|cambie|color|en|pinta"),
+    ("colour.new", "a|an|new|another", "جديد|جديدة|آخر", "ein|eine|einen|neue|neuen|neues|neu", "un|une|nouveau|nouvelle|autre", "un|una|nuevo|nueva|otro|otra"),
+    ("colour.fill", "it|the|to|please|its|set|be|should|can|you|could|would|of|this|that|text|numbers|letters|background|instead|now|i|want|like|lets|and|me",
+     "إلى|الى|من|فضلك|أريد|اريد|ه|ها", "sie|es|ihn|die|der|das|den|auf|bitte|zu|soll|sein|konnen|konnten|ich|mochte|hatte|gern|schrift|jetzt|stattdessen|bitte",
+     "le|la|les|l|s'il|vous|plait|te|sa|son|de|du|je|voudrais|veux|plutot|maintenant|a", "el|la|lo|a|de|por|favor|su|quiero|me|gustaria|ahora|mejor"),
     # Counting toward a goal that is there: "log 2 glasses of water", "add 3000 steps". The star is the number, its unit, and maybe what.
     ("goal.log", "log *|add *|count *|record *|track *|note down *|note *|put down *|i had another *|i drank another *|another *|plus *", "سجل *|أضف *|اضف *|احسب *|شربت * أخرى|كوب آخر *",
      "trage * ein|notiere *|zähle *|erfasse *|füge * hinzu|noch *|plus *", "note *|ajoute *|compte *|enregistre *|encore *|plus *", "anota *|apunta *|añade *|suma *|registra *|cuenta *|otro *|otros *|más *"),
