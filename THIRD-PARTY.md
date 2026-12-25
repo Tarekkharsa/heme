@@ -39,7 +39,8 @@ programs, the UEFI image, the Linux images and the hub's page.
 
 `heme-companion setup` downloads these only when the person says yes, from their own makers, and checks each file
 against a SHA-256 kept in `companion/lib/setup.js` (Kokoro's libraries: against `companion/kokoro/package-lock.json`).
-The `meaning` job's files (the last two rows) are fetched the same way by the page and the Android app.
+The `meaning` job's files (the two rows about it) are fetched the same way by the page and the Android app, and the
+page's own ears (the last two rows) by the page.
 
 | What | From | Licence |
 | --- | --- | --- |
@@ -51,6 +52,8 @@ The `meaning` job's files (the last two rows) are fetched the same way by the pa
 | Claude, through the person's own Claude Code | Anthropic | the person's own terms with Anthropic. Heme ships nothing of it |
 | multilingual-e5-small (`model_qint8_avx512_vnni.onnx`, `tokenizer.json`), which the page and Android fetch for the `meaning` job after the person's yes, checked against the SHA-256 in `body/web/meaning.js` | huggingface.co/intfloat | MIT |
 | ONNX Runtime Web 1.31.1 (`ort.wasm.bundle.min.mjs`, `ort-wasm-simd-threaded.wasm`), the same way | cdn.jsdelivr.net, npm `onnxruntime-web` | MIT |
+| Cohere Transcribe 2 Nano as ONNX (the two halves of the model with their data, 4-bit, and `tokenizer.json`), which the page fetches for its own ears after the person's yes, checked against the SHA-256 in `body/web/ears.js` | huggingface.co/onnx-community, made from huggingface.co/CohereLabs/cohere-transcribe-2.0-nano | Apache-2.0 |
+| ONNX Runtime Web 1.31.1 (`ort.webgpu.bundle.min.mjs`, `ort-wasm-simd-threaded.asyncify.wasm`), the same way | cdn.jsdelivr.net, npm `onnxruntime-web` | MIT |
 
 ## Only for building and testing
 
@@ -58,6 +61,10 @@ The build image (`Dockerfile`, Ubuntu with Clang, QEMU, wabt; Blood, pinned by S
 images (`linux/Dockerfile`, Alpine, pinned by digest), the Windows headers of MinGW-w64, the Android SDK, Xcode,
 Python for Windows in `tools/windows_test.Dockerfile`, and Node. They make Heme but are not part of what is handed out,
 except the Alpine packages listed in `linux/NOTICE.md`.
+
+`tools/ears_files.mjs` fetches five voices from huggingface.co/rhasspy/piper-voices (each under the licence its own card
+names) to say the sentences that `tools/ears_web_test.mjs real` gives to the page's ears. The sounds of those sentences
+were written down with eSpeak NG (GPL-3.0-or-later) and are kept in that file as text. Neither is handed out.
 
 ## Licence texts
 

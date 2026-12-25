@@ -130,11 +130,16 @@ A phone or a browser with no computer beside it hears and speaks with its own sy
 
 - **Android 13 and later** writes down what you say with Android's speech recognition, and reads with Android's voice. Only voices that work
   without the internet are used. An older Android reads aloud but doesn't hear by itself.
-- **A browser** reads with its own voice, where the browser has one on the device (Chrome, Edge and Safari mostly do). It hears by itself only
-  where it can say whether the sound stays on the device (Chrome 139 and later, once its speech pack for your language is on the device).
-- **Where nothing can write speech down**, a browser offers to use a key of your own when you press talk. Other devices have no talk button
-  then, and the talk key says so. Typing always works, and "read the screen" still
-  reads.
+- **A browser** reads with its own voice, where the browser has one on the device (Chrome, Edge and Safari mostly do). It hears with ears
+  of Heme's own, in Chrome, Edge, Safari and Firefox, on a computer and on a phone: a helper that understands English, Arabic, German,
+  French and Spanish and finds out by itself which one you speak. The first time you press talk, Heme asks: it can fetch the helper once,
+  for nothing, about 400 MB (570 MB on a device whose graphics chip can't help), or you can use a key of your own, or not now. While it
+  comes you can type, the screen says how far it is, and after a break it goes on where it stopped. After that Heme hears you without
+  the internet. On a device with a graphics chip a short sentence is written down in a second or two. Without one it takes several
+  seconds, and Heme tells you how many when the helper is ready. Where Chrome has a speech pack for your language on the device, that
+  hears you until the helper is here.
+- **Where nothing can write speech down** and the device can't run the helper, a browser offers to use a key of your own when you press
+  talk. Other devices have no talk button then, and the talk key says so. Typing always works, and "read the screen" still reads.
 - The first time you press talk, Heme says why it needs the microphone, and then the system asks.
 
 ## A voice never approves anything
@@ -158,6 +163,8 @@ what will happen, and you touch it. Ordinary questions, such as "Postgres or SQL
   system says its recognition stays on the device, that is all. Where it may send the sound to the company that made it, Heme asks you
   first, once, on a card you touch: a voice can't answer it. Until you say yes, a computer in your circle with ears is used instead, if
   there is one.
+- With Heme's own ears in a browser the sound stays in the page: the helper runs there, and nothing but its files, once, came from the
+  internet. What is not speech, and what the helper isn't sure of, is thrown away as nothing.
 - It stays that way unless you connect a voice service yourself, such as with a key of your own. Then that service gets the sound.
 
 ## When it doesn't work

@@ -257,8 +257,7 @@ async function real(name, open, asked) {
   const t0 = Date.now(); await t.type('hear me here')
   ok('the fetch is told on the screen as it goes', await until(async () => /on its way: \d+ of 100/.test(await t.text()), 120000), await t.text())
   // The first line breaks off in the middle of the largest file. A press of talk takes it up from there.
-  const broke = await until(async () => /The connection broke off/.test(await t.text()) || await t.js('earsReady.length > 0'), 300000)
-  ok('a line that broke off is said', broke && /The connection broke off/.test(await t.text()), await t.text())
+  ok('a line that broke off is said', await until(async () => /The connection broke off/.test(await t.text()), 300000), [await t.text(), await t.js('earsReady')])
   await sleep(1000); await t.tap()
   const ready = await until(() => t.js('earsReady.find(r => r.ok)?.text'), 900000)
   ok('after the next press it goes on, and the model is ready', /^ready \d+$/.test(ready ?? ''), [ready, await t.js('earsReady'), await t.text()])

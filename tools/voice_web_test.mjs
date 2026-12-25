@@ -88,7 +88,7 @@ try {
     const s = await t.text()
     check('talk is there, and nobody is told to join a computer', / talk /.test(s) && !/Join your computer/.test(s), s)
     await t.tap(await t.spot(' talk ')); await sleep(600)
-    check('where nothing hears, a tap offers a way', /Nothing here can hear you/.test(await t.text()) && /Use your own key/.test(await t.text()), await t.text())
+    check('where nothing hears, a tap offers both ways in one question', /Hear me here/.test(await t.text()) && /Use your own key/.test(await t.text()), await t.text())
     await t.shot('none'); await t.close()
   }
   { // A voice but no ears: "read to me" works, there is still no talk.
