@@ -132,7 +132,8 @@ A phone or a browser with no computer beside it hears and speaks with its own sy
   without the internet are used. An older Android reads aloud but doesn't hear by itself.
 - **A browser** reads with its own voice, where the browser has one on the device (Chrome, Edge and Safari mostly do). It hears by itself only
   where it can say whether the sound stays on the device (Chrome 139 and later, once its speech pack for your language is on the device).
-- **Where nothing can write speech down**, there is no talk button, and the talk key says so. Typing always works, and "read the screen" still
+- **Where nothing can write speech down**, a browser offers to use a key of your own when you press talk. Other devices have no talk button
+  then, and the talk key says so. Typing always works, and "read the screen" still
   reads.
 - The first time you press talk, Heme says why it needs the microphone, and then the system asks.
 

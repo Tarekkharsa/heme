@@ -83,15 +83,16 @@ async function tab(ears, voices) {
 }
 
 try {
-  { // Neither ears nor voice: no talking is offered, and nothing says to join a computer first.
+  { // Neither ears nor voice: talk says what would help, and nothing says to join a computer first.
     const t = await tab(false, false); await sleep(1200)
     const s = await t.text()
-    check('a browser that can neither hear nor speak offers no talk', !/ talk |\bchat\b|\bcall\b/.test(s) && !/Join your computer/.test(s), s)
+    check('talk is there, and nobody is told to join a computer', / talk /.test(s) && !/Join your computer/.test(s), s)
+    await t.tap(await t.spot(' talk ')); await sleep(600)
+    check('where nothing hears, a tap offers a way', /Nothing here can hear you/.test(await t.text()) && /Use your own key/.test(await t.text()), await t.text())
     await t.shot('none'); await t.close()
   }
   { // A voice but no ears: "read to me" works, there is still no talk.
     const t = await tab(false, true); await sleep(1200)
-    check('a voice alone offers no talk', !/ talk /.test(await t.text()), await t.text())
     await t.js(`for (const c of 'a shopping list with milk and bread\\r') heme.key(c.charCodeAt(0))`); await sleep(800)
     await t.js(`for (const c of 'read the screen\\r') heme.key(c.charCodeAt(0))`)
     check('typed "read the screen" is read by the browser\'s own voice', await until(() => t.js(`spoken.some(s => /milk/i.test(s.text))`), 4000), await t.js('spoken'))
