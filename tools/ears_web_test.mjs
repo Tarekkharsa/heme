@@ -41,18 +41,32 @@ const MADE = wav(voice(5, 2000, 16000, 140, 14000)).toString('base64')
 const HISS = (() => { let s = 9; return wav(Array.from({ length: 32000 }, () => (s = s * 48271 % 2147483647, (s % 6000) - 3000))).toString('base64') })()
 
 // The page's microphone: whatever the test plays with micSay, and silence otherwise. Each time the page opens the
-// microphone it gets a new line, as from a real one.
+// microphone it gets a new line, as from a real one. Where a browser has no sound card to run on (Firefox in the
+// container), no sound flows through a page at all: there the test hands the kernel the same pieces the page's own
+// sound worklet would hand it, 640 samples at 16 kHz at a time, silence between the words.
 const MIC = `(() => {
-  let ctx = null, out = null
-  navigator.mediaDevices.getUserMedia = async () => { ctx ??= new AudioContext(); await ctx.resume(); out = ctx.createMediaStreamDestination(); return out.stream }
+  let ctx = null, out = null, runs = false, feed = null, queue = []; window.micLog = []
+  // On what all of them share: WebKit forgets what was put on navigator.mediaDevices itself when it tidies up.
+  MediaDevices.prototype.getUserMedia = async () => {
+    micLog.push('asked'); ctx ??= new AudioContext(); runs = await Promise.race([ctx.resume().then(() => true), new Promise(r => setTimeout(r, 1500, false))]); out = ctx.createMediaStreamDestination()
+    if (!runs) { clearInterval(feed); queue = []; const mine = out, began = performance.now(); let given = 0
+      feed = setInterval(() => { if (!mine.stream.getAudioTracks().some(t => t.readyState === 'live')) return clearInterval(feed)
+        for (; given < (performance.now() - began) / 40; given++) { const piece = queue.shift() ?? new Int16Array(640); if (running) pass(new Uint8Array(piece.buffer), (p, n) => e.heme_hear(h, p, n)) } }, 20) }
+    return out.stream }
   window.micOpen = () => !!out && out.stream.getAudioTracks().some(t => t.readyState === 'live')
-  window.micSay = b64 => { const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0)), v = new DataView(raw.buffer), n = (raw.length - 44) >> 1, b = ctx.createBuffer(1, n, v.getUint32(24, true)), to = b.getChannelData(0)
-    for (let i = 0; i < n; i++) to[i] = v.getInt16(44 + 2 * i, true) / 32768
-    const s = ctx.createBufferSource(); s.buffer = b; s.connect(out); s.start(); return n / v.getUint32(24, true) }
+  window.micRuns = () => runs
+  window.micSay = b64 => { const raw = Uint8Array.from(atob(b64), c => c.charCodeAt(0)), v = new DataView(raw.buffer), n = (raw.length - 44) >> 1, rate = v.getUint32(24, true), at = i => v.getInt16(44 + 2 * Math.min(n - 1, Math.max(0, i)), true)
+    if (!runs) { // to 16 kHz: smoothed over what a slower rate can't carry, then taken between the two nearest samples
+      const wide = Math.max(1, Math.round(rate / 16000)), soft = i => { let x = 0; for (let k = 0; k < wide; k++) x += at(i + k); return x / wide }, m = Math.floor(n * 16000 / rate)
+      for (let i = 0; i < m; i += 640) { const piece = new Int16Array(640); for (let j = 0; j < 640 && i + j < m; j++) { const x = (i + j) * rate / 16000, f = Math.floor(x); piece[j] = soft(f) + (soft(f + 1) - soft(f)) * (x - f) } queue.push(piece) }
+      return n / rate }
+    const b = ctx.createBuffer(1, n, rate), to = b.getChannelData(0)
+    for (let i = 0; i < n; i++) to[i] = at(i) / 32768
+    const s = ctx.createBufferSource(); s.buffer = b; s.connect(out); s.start(); return n / rate }
 })()`
 // What the worker and the page tell each other, kept for the test: `earsSeen` what the stand-in was given, `earsHeard`
 // every answer to a sentence, `earsReady` every answer to a `get`.
-const WATCH = `window.earsSeen = []; window.earsHeard = []; window.earsReady = []; { const was = earer.onmessage; earer.onmessage = ev => { const m = ev.data; if (m.seen) return void earsSeen.push(m.seen); if (Array.isArray(m.id) && !m.of) (m.id[2] ? earsReady : earsHeard).push({ ok: m.ok, text: m.text, at: Date.now() }); was(ev) } }`
+const WATCH = `window.earsSeen = []; window.earsHeard = []; window.earsReady = []; { const heard = listen; window.listen = on => { window.micLog?.push('listen ' + on); return heard(on) } } { const was = earer.onmessage; earer.onmessage = ev => { const m = ev.data; if (m.seen) return void earsSeen.push(m.seen); if (Array.isArray(m.id) && !m.of) (m.id[2] ? earsReady : earsHeard).push({ ok: m.ok, text: m.text, at: Date.now() }); was(ev) } }`
 
 // A server for the model's files, by the names of body/web/ears.js, giving parts when asked. Under /cut/ the first
 // answer for the largest file breaks off after a third, as a line does.
@@ -74,7 +88,9 @@ const norm = s => s.normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f\u067
 
 /// What a browser gives the test, whoever drives it: `js` reckons in the page, `key` presses and lets go.
 function person(t) {
-  const text = async () => ((await t.js('window.heme?.text?.() ?? ""')) ?? '').replace(/\s+/g, ' ')
+  const seen = [], began = Date.now()
+  // What the screen said on the way, shortly: a failure is read from that.
+  const text = async () => { const s = ((await t.js('window.heme?.text?.() ?? ""')) ?? '').replace(/\s+/g, ' '), said = s.replace(/\d\d:\d\d/, '').replace(/[─│╭╮╰╯]+/g, '|'); if (seen.at(-1)?.[1] !== said) { seen.push([Math.round((Date.now() - began) / 1000), said]); if (seen.length > 30) seen.shift() } return s }
   const type = s => t.js(`(() => { for (const c of ${JSON.stringify(s + '\r')}) heme.key(c.charCodeAt(0)) })()`)
   // F9 is the page's talk key: a tap begins a call, held it takes one sentence.
   const tap = async () => { await t.key('down', 'F9'); await sleep(80); await t.key('up', 'F9') }
@@ -84,17 +100,18 @@ function person(t) {
     const secs = sound ? await t.js(`micSay(${JSON.stringify(sound)})`) : 1.2
     await sleep(secs * 1000 + more); await t.key('up', 'F9'); return open
   }
-  return { ...t, text, type, tap, hold }
+  return { ...t, text, type, tap, hold, seen }
 }
 
 // In Node: the fetch, and what is nothing
 
 async function alone() {
   const big = crypto.randomBytes(10 << 20), f = { name: 'big.bin', url: '', size: big.length, sha256: crypto.createHash('sha256').update(big).digest('hex') }
-  const asked = []; let breaks = 0, parts = true, wrong = false
+  const asked = []; let breaks = 0, parts = true, wrong = false, short = false
   const server = http.createServer((q, r) => {
     const from = parts ? +(/bytes=(\d+)-/.exec(q.headers.range ?? '')?.[1] ?? 0) : 0; asked.push(q.headers.range ?? '')
     let b = big.subarray(from); if (wrong) { b = Buffer.from(b); b[b.length - 5] ^= 1 }
+    if (short) { short = false; r.writeHead(from ? 206 : 200); return r.end(b.subarray(0, 5 << 20)) }
     r.writeHead(from ? 206 : 200, { 'content-length': b.length })
     if (breaks) { breaks--; r.write(b.subarray(0, 5 << 20), () => r.destroy()) } else r.end(b)
   })
@@ -111,6 +128,8 @@ async function alone() {
   check('a file that is not what was asked for is thrown away, and said so', await why(fetchFile(other, f, from)) === 'What came was not what Heme asked for, so it was thrown away.' && await other.get('big.bin#0') === undefined)
   wrong = false; breaks = 1; parts = false; await why(fetchFile(other, f, from)); got = await fetchFile(other, f, from)
   check('a server that gives no parts gives all of it again', asked.at(-1) === `bytes=${4 << 20}-` && Buffer.compare(Buffer.from(got), big) === 0)
+  const third = shelf(); parts = true; short = true
+  check('a line that ends early without a word counts as broken, and the whole pieces stay', await why(fetchFile(third, f, from)) === 'The connection broke off. Heme will go on from there later.' && (await third.get('big.bin#0'))?.byteLength === 4 << 20)
   server.close(); server.closeAllConnections()
   check('no connection is said in plain words', await why(fetchFile(shelf(), f, from)) === 'No connection. Heme will try again later.')
 
@@ -255,26 +274,33 @@ async function real(name, open, asked) {
   await t.tap(); await sleep(800)
   ok('the question names that size, and nothing is fetched yet', new RegExp(`about ${size} MB`).test(await t.text()) && asked.length === 0, [await t.text(), asked])
   const t0 = Date.now(); await t.type('hear me here')
-  ok('the fetch is told on the screen as it goes', await until(async () => /on its way: \d+ of 100/.test(await t.text()), 120000), await t.text())
-  // The first line breaks off in the middle of the largest file. A press of talk takes it up from there.
-  ok('a line that broke off is said', await until(async () => /The connection broke off/.test(await t.text()), 300000), [await t.text(), await t.js('earsReady')])
+  // The first line breaks off in the middle of the largest file. A fast browser is there before the first tenth
+  // was told, so the two are looked for together, in whichever order they come. A press of talk takes it up from there.
+  let parts = false, broke = false
+  const look = async () => { const s = await t.text(); parts ||= /on its way: \d+ of 100/.test(s); broke ||= /The connection broke off/.test(s) }
+  await until(async () => { await look(); return broke }, 180000)
+  ok('a line that broke off is said', broke, await t.js('earsReady')); if (!broke) console.log('     the screen on the way:', JSON.stringify(t.seen.map(([at, x]) => [at, x.replace(/^.*10 minutes /, '').replace(/F9 to talk.*$/, '')])))
   await sleep(1000); await t.tap()
-  const ready = await until(() => t.js('earsReady.find(r => r.ok)?.text'), 900000)
+  const ready = await until(async () => { await look(); return t.js('earsReady.find(r => r.ok)?.text') }, 900000)
+  ok('the fetch is told on the screen as it goes', parts, t.seen.slice(-6))
   ok('after the next press it goes on, and the model is ready', /^ready \d+$/.test(ready ?? ''), [ready, await t.js('earsReady'), await t.text()])
   const again = asked.filter(a => a.from > 0)
   ok('it went on where it broke off, in whole pieces, and fetched no file twice', again.length === 1 && again[0].from % (4 << 20) === 0 && new Set(asked.map(a => a.name)).size === asked.length - 1, asked)
   told.push(`${name}: about ${size} MB, ${await t.js('navigator.gpu ? "a graphics chip may be there" : "no graphics chip for pages"')}; fetched, checked and loaded in ${Math.round((Date.now() - t0) / 1000)} s; ${ready}: ${ready?.split(' ')[1]} ms for three seconds of sound and twelve words`)
   if (await until(async () => /hang up/.test(await t.text()), 3000)) { await t.key('down', 'Escape'); await t.key('up', 'Escape'); await sleep(500) }
-  let right = 0; const times = []
+  let right = 0, lost = 0; const times = []
   for (const s of said) {
     const n = await t.js('earsHeard.length'); await t.hold(fs.readFileSync(`${saidDir}/${s.file}`).toString('base64'), 400); const let_go = Date.now()
-    const got = await until(() => t.js(`earsHeard.length > ${n} ? earsHeard.at(-1) : null`), 120000), ms = (got?.at ?? Date.now()) - let_go, good = norm(got?.text ?? '') === norm(s.text)
+    const got = await until(() => t.js(`earsHeard.length > ${n} ? earsHeard.at(-1) : null`), 40000), ms = (got?.at ?? Date.now()) - let_go, good = norm(got?.text ?? '') === norm(s.text)
     if (good) right++; times.push(ms)
     console.log(`     ${name} ${s.lang} ${String(s.seconds).padEnd(4)} s said, ${String(ms).padStart(5)} ms after the button: ${good ? 'right' : 'NOT'}  ${JSON.stringify(got?.text)}${good ? '' : '  for  ' + JSON.stringify(s.text)}`)
+    if (!got && !lost++) console.log('     no answer came. The screen on the way, and the microphone:', JSON.stringify([t.seen.slice(-5), await t.js('[...new Set(window.micLog)]'), await t.js('[earReady, earGen, running, canSpeak, canWrite, !!saying, speechSynthesis.speaking, speechSynthesis.pending, speechSynthesis.getVoices().length]')]))
+    if (lost >= 3) break
     if (s.text === 'show me the clock') ok('"show me the clock", said, shows a clock', await until(async () => /clock/i.test(await t.text()), 8000), await t.text())
     await sleep(1200)
   }
   ok(`at least 8 of the ${said.length} sentences in five languages are written down right (${right})`, right >= 8, right)
+  if (!(await t.js('micRuns()'))) told.push(`${name}: no sound card here, so the test gave the kernel the pieces the page's microphone would have given`)
   times.sort((a, b) => a - b); told.push(`${name}: ${right} of ${said.length} sentences right; after the button was let go, half were written down within ${times[times.length >> 1]} ms, the slowest took ${times.at(-1)} ms`)
   for (const [what, sound] of [['silence', ''], ['noise', HISS]]) {
     const n = await t.js('earsHeard.length'); await t.hold(sound, 400)

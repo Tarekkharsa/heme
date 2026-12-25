@@ -244,6 +244,8 @@ export async function fetchFile(place, f, from, said = () => {}) {
     if (have + fill > f.size) break
   }
   clearTimeout(still)
+  // Some lines end early without saying that they broke. The whole pieces stay, the rest comes next time.
+  if (have + fill < f.size) throw new Error('The connection broke off. Heme will go on from there later.')
   if (fill) await keep(fill)
   buf = null
   const b = have === f.size ? await all(place, f) : null
