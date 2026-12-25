@@ -338,6 +338,11 @@ fn Link.consider(mut l: Link, m: u64, path: str, v: LinkVersion, mut s: Store, w
     l.files.wants.insert(path.clone(), LinkWant { v: v.clone(), dev, tries: 0 })
 }
 
+/// A device came back with a new connection: what was asked over the old one is asked again now, not when the wait is over.
+fn LinkFiles.ask_again(mut f: LinkFiles, dev: u64) {
+    for x in mut f.flights { if x.dev == dev { x.next = 0; x.asked = 0 } }
+}
+
 /// Forgets what was wanted from a device that is gone. Another one will show it has them.
 fn LinkFiles.forget_from(mut f: LinkFiles, dev: u64) {
     f.flights.retain { x => x.dev != dev }
@@ -421,12 +426,16 @@ fn Link.answer_tell(mut l: Link, m: u64, mask: u16, s: Store, wall: u64) {
 /// Sends the pieces asked for, as long as there is room. What doesn't fit is asked for again.
 fn Link.answer_fetch(mut l: Link, start: std.bytes.Reader, s: Store, wall: u64) {
     l.notice(s, wall)
+    // A version that has been replaced here will never come. Whoever still waits for it asks for nothing else
+    // meanwhile, so it hears at once what there is now.
+    let changed: Vec<str> = []
     let r = start
     while r.remaining() > 0 && l.waiting < LINK_BULK {
-        let .Some(path) = link_get_short(mut r) else { return }
-        let .Some(dot) = link_get_dot(mut r) else { return }
+        let .Some(path) = link_get_short(mut r) else { break }
+        let .Some(dot) = link_get_dot(mut r) else { break }
         let k = (r.u8() ?? 255).to_u64()
         let .Some(e) = l.files.index.get_view(path) else { continue }
+        if e.v.dot != dot && !changed.contains(path) { changed.push(path.clone()) }
         if e.v.gone || e.v.dot != dot || k * LINK_PIECE >= e.v.size { continue }
         let .Some(at) = link_seek(s.files, path) else { continue }
         let text: [u8] = s.files[at].text
@@ -441,6 +450,7 @@ fn Link.answer_fetch(mut l: Link, start: std.bytes.Reader, s: Store, wall: u64) 
         let small = text.len() < 2000
         if !l.queue(b.into_vec(), small) { return }
     }
+    if changed.len() > 0 { l.list(changed, true) }
 }
 
 fn Link.hear_piece(mut l: Link, m: u64, body: [u8], mut s: Store, wall: u64) {
