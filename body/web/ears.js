@@ -8,7 +8,8 @@
 //
 // Jobs: `get` fetches or loads the files, tries a sentence and answers `ready MS`: how long this device takes for three
 // seconds of speech. `hear` with a language and a WAV (16 kHz mono 16-bit) answers the words, or nothing for
-// silence, noise and whatever the model isn't sure of. `ask` answers what it would fetch, without fetching.
+// silence, noise and whatever the model isn't sure of. `ask` answers what it would fetch, without fetching. `stop` with
+// the id of a `hear` that still waits takes it out of the row.
 
 const HF = 'https://huggingface.co/onnx-community/cohere-transcribe-2.0-nano-ONNX/resolve/772ddbc4c50b683b944afd58dc48e1bbc9040797/'
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/'
@@ -214,8 +215,9 @@ const all = async (place, f) => {
   return out
 }
 const forget = async (place, f) => { await place.drop(f.name).catch(() => {}); for (let i = 0; i <= f.size / PIECE; i++) await place.drop(`${f.name}#${i}`).catch(() => {}) }
-/// One file: what is kept of it, then the rest from where it broke off, piece by piece. `said(bytes)` hears of each step.
-async function fetchOne(place, f, from, said) {
+/// One file, `{ name, url, size, sha256 }`: what is kept of it in `place`, then the rest from where it broke off, piece
+/// by piece. `said(bytes)` hears of each step.
+export async function fetchFile(place, f, from, said = () => {}) {
   if (await place.get(f.name).catch(() => null) === f.size) { const b = await all(place, f); if (b) { said(f.size); return b } }
   let have = 0, pieces = 0
   for (; ; pieces++) { const b = await place.get(`${f.name}#${pieces}`).catch(() => null); if (!b || b.byteLength !== PIECE) break; have += PIECE }
@@ -253,7 +255,7 @@ async function fetchOne(place, f, from, said) {
 /// names under it. `said(done, of)` hears how many bytes are here.
 export async function fetchAll(place, set, from, said = () => {}) {
   const out = {}, of = SETS[set].reduce((n, f) => n + f.size, 0); let before = 0
-  for (const f of SETS[set]) { out[f.name] = await fetchOne(place, f, from, n => said(before + n, of)); before += f.size }
+  for (const f of SETS[set]) { out[f.name] = await fetchFile(place, f, from, n => said(before + n, of)); before += f.size }
   return out
 }
 
@@ -283,9 +285,14 @@ export function helper(answer) {
       return { hear, ms: Date.now() - t }
     } catch { throw new Error("This device can't run the helper that hears. Typing always works.") }
   })().catch(e => { ready = null; throw e })
+  // Several sentences may wait, as in a call: each is answered in its turn. One the kernel no longer wants is
+  // answered with nothing, and costs no reckoning.
+  const dropped = new Set()
   return ({ id, kind, lang, wav, from, want }) => {
+    if (kind === 'stop') { dropped.add(String(id)); return }
     chain = chain.then(async () => {
       try {
+        if (dropped.delete(String(id))) return answer({ id, ok: false, text: '' })
         if (kind === 'ask') { const { gpu, set } = await choose(); return answer({ id, ok: true, text: `${megabytes(set)} ${gpu ? 1 : 0}` }) }
         if (kind === 'get') { const { ms } = await get(id, from, want); return answer({ id, ok: true, text: `ready ${ms}` }) }
         if (!ready) return answer({ id, ok: false, text: 'The helper is not here yet.' })
