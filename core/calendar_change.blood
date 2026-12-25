@@ -215,9 +215,11 @@ fn Desk.cal_keep(mut d: Desk, name: str, move items: Vec<WVal>) -> bool {
 pub fn Desk.cal_change_hears(mut d: Desk, line: str, english: str) -> bool {
     let name = d.calendar_name()
     if line.len() > 200 { return false }
+    let w = said_heard(line)
+    // "What's next", "what's on my calendar": also without a calendar, where the answer is that nothing comes.
+    if said_is(w, "cal.next") || said_is(w, "cal.coming") { return d.cal_coming(name, said_is(w, "cal.next")) }
     // Without a calendar there is still an answer to "what do I have next week": nothing.
     if name == "" { return d.cal_span_hears("", english) }
-    let w = said_heard(line)
     if w.len() == 0 { return false }
     for got in said_fits(w, "cal.cancel") { if d.cal_cancel(name, got[0], true) { return true } }
     for got in said_fits(w, "delete") {
@@ -228,6 +230,36 @@ pub fn Desk.cal_change_hears(mut d: Desk, line: str, english: str) -> bool {
     if d.cal_span_hears(name, english) { return true }
     for got in said_fits(w, "cal.when") { if d.cal_when_hears(name, line, got[0]) { return true } }
     d.cal_month_hears(name, english)
+}
+
+/// The next thing in the calendar from now on, or what comes in the weeks ahead, the first eight.
+fn Desk.cal_coming(mut d: Desk, name: str, one: bool) -> bool {
+    let items = if name == "" { [] } else { d.cal_items(name) }
+    let today = d.ahead_today()
+    let minute_now = ring_local(d.env().utc, d.zone) % RING_DAY / 60_000
+    let found: Vec<(u64, str)> = []
+    for day in today..today + 60 {
+        if found.len() >= 8 { break }
+        for e in items {
+            if !cal_on(e, day) || found.len() >= 40 { continue }
+            let minute = cal_minute(e)
+            // What was earlier today is over.
+            if day == today && minute != CAL_NO_TIME && minute < minute_now { continue }
+            let when = d.cal_date(day)
+            if minute != CAL_NO_TIME { when.push("${d.cal_comma()} ${cal_clock_text(minute)}") }
+            found.push((day * 2000 + (if minute == CAL_NO_TIME { 0 } else { minute + 1 }), "${w_show(w_ring_field(e, "what"))}${d.cal_comma()} $when"))
+        }
+    }
+    found.sort_by { a, b => a.0.cmp(b.0) }
+    if found.len() == 0 { d.glass.answer = [Line { text: d.word("cal.coming.none"), tone: 0 }] }
+    else if one { d.glass.answer = [Line { text: d.word_with("cal.next.one", "what", found[0].1), tone: 0 }] }
+    else {
+        let out: Vec<Line> = [Line { text: d.word("cal.coming"), tone: 0 }]
+        for k in 0..smaller(found.len(), 8) { out.push(Line { text: found[k].1.clone(), tone: 0 }) }
+        d.glass.answer = move out
+    }
+    if name != "" { d.show_on(name) }
+    true
 }
 
 /// "cancel the dentist", "delete the dentist on Friday": takes it out and says which it was. `sure` when the
