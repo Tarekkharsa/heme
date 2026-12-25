@@ -11,7 +11,8 @@ const RING_WEEKEND: u64 = 65
 const RING_ALL_DAYS: u64 = 127
 
 /// Things that are taken at the next such hour, whether that is in the morning or in the evening.
-const RING_PILLS: str = "pill pills medicine medicines medication meds tablet tablets vitamin vitamins drops insulin antibiotic antibiotics syrup inhaler"
+/// In the other four languages too: what is taken stays in the person's own words.
+const RING_PILLS: str = "pill pills medicine medicines medication meds tablet tablets vitamin vitamins drops insulin antibiotic antibiotics syrup inhaler tablette tabletten medikament medikamente pille pillen antibiotikum tropfen médicament médicaments comprimé comprimés pilule pilules antibiotique gouttes pastilla pastillas medicamento medicamentos medicina medicinas antibiótico gotas دواء الدواء دوائي الأدوية أدويتي ادويتي حبوب حبوبي حبة الحبوب"
 const RING_MORNING: str = "in the morning|this morning|morning|mornings"
 const RING_EVENING: str = "in the evening|in the afternoon|this evening|this afternoon|at night|evening|evenings|afternoon|afternoons|night|nights"
 
@@ -157,6 +158,35 @@ fn ring_hour(m: u64, half: u64, wake: bool, pills: bool, every: bool, day: bool)
     (m, if day { "" } else { "?" })
 }
 
+/// "20:00", with nothing before or after it.
+fn ring_clock(s: str) -> bool {
+    let p = s.split(":")
+    p.len() == 2 && p[1].len() == 2 && p[0].len() <= 2 && ask_all_digits(p[0]) && ask_all_digits(p[1])
+}
+
+/// "8 in the morning and 8 in the evening" as "8am and 8pm", so that each keeps its own half of the day. One time alone
+/// is left to `ring_half`, which knows more ways to say it.
+fn AskText.ring_halves(mut r: AskText) {
+    let found: Vec<(u64, u64, bool)> = []
+    for i in 0..r.words.len() {
+        if r.words[i].used || !(ask_all_digits(r.words[i].low) && r.words[i].low.len() <= 2 || ring_clock(r.words[i].low)) { continue }
+        for (way, late) in [("in the morning", false), ("in the evening", true), ("in the afternoon", true), ("at night", true)] {
+            let p = way.split(" ")
+            if i + p.len() >= r.words.len() { continue }
+            let same = true
+            for k in 0..p.len() { if r.words[i + 1 + k].low != p[k] { same = false } }
+            if same { found.push((i, p.len(), late)) }
+        }
+    }
+    if found.len() < 2 { return }
+    for (i, n, late) in found {
+        let h = ask_small_number(r.words[i].low.split(":")[0])
+        // "20 in the evening" says it already.
+        if h > 0 && h <= 12 { r.words[i].low = "${r.words[i].low}${if late { "pm" } else { "am" }}" }
+        r.use_words(i + 1, n)
+    }
+}
+
 /// One time after another: "at 8 and 20:00", each with whether am or pm was said.
 fn AskText.ring_times(mut r: AskText) -> Vec<(u64, bool)> {
     let out: Vec<(u64, bool)> = []
@@ -178,7 +208,7 @@ fn AskText.ring_times(mut r: AskText) -> Vec<(u64, bool)> {
         if last + 2 < r.words.len() && r.words[last + 1].low == "and" && ask_number_word(r.words[last + 2].low) != "" && !r.words[last + 2].used {
             let more = lower(r.words[last + 2].raw)
             let next = if last + 3 < r.words.len() { r.words[last + 3].low.clone() } else { "" }
-            if ask_all_digits(more) && more.len() <= 2 && ask_unit_seconds(next) == 0 {
+            if (ask_all_digits(more) && more.len() <= 2 || ring_clock(more)) && ask_unit_seconds(next) == 0 {
                 r.words[last + 1].low = "at"
                 r.words[last + 1].used = false
             }
@@ -262,14 +292,17 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
         // A second day, or a day beside "every", was meant in a way that isn't known here.
         if day != "" { let more = r.clone(); if every != 0 || again != "" || more.ring_day() != "" { return .None } }
         let tonight = r.has("tonight|this evening|this afternoon|this morning")
+        r.ring_halves()
         let half = r.ring_half()
         if tonight && day == "" && every == 0 { day = "day 0" }
         let times = r.ring_times()
+        // Who says "at 8 and 20" counts to 24, so 8 is the morning.
+        let whole_day = times.any({ t => t.1 && t.0 >= 780 })
         // Medicine that is taken at 9 and at 21 is taken in the morning and in the evening.
-        let several = times.len() > 1 && (pills || often != "")
+        let several = times.len() > 1 && (pills || often != "" || whole_day)
         if times.len() > 1 && !several && times.any({ t => !t.1 }) && every == 0 && again == "" { return .None }
         for (m, sure) in times {
-            let said = if sure { (m, "") } else { ring_hour(m, half, wake, pills, every != 0 || again != "" || several, day != "" && day != "day 0") }
+            let said = if sure || several && whole_day { (m, "") } else { ring_hour(m, half, wake, pills, every != 0 || again != "" || several, day != "" && day != "day 0") }
             if every != 0 { when.push("every $every ${said.0}") }
             else if again != "" { when.push("$again ${said.0}") }
             else if day == "" { when.push("next ${said.0}${said.1}") }
@@ -569,7 +602,9 @@ fn ring_and(tongue: str, xs: Vec<str>) -> str {
     if ring_english(tongue) { return ask_in_words(xs) }
     let out = ""
     for i in 0..xs.len() {
-        if i > 0 { out.push(if i + 1 == xs.len() { " ${moving_say(tongue, "when.and")} " } else { ", " }) }
+        // Arabic writes its "and" onto the next word, and has a comma of its own.
+        let arabic = words_tongue(tongue) == "ar"
+        if i > 0 { out.push(if i + 1 == xs.len() { " ${moving_say(tongue, "when.and")}${if arabic { "" } else { " " }}" } else if arabic { "، " } else { ", " }) }
         out.push(xs[i])
     }
     out

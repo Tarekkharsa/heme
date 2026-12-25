@@ -10,7 +10,9 @@ const MEASURE_MARK: str = "\non measured("
 /// "Twice a week" and up to six times: days with rest between them, Sunday 0. Once is the day it was said on.
 const HABIT_SPREAD: str = "||14|135|1246|12345|123456"
 /// What can be measured, with its unit. The longer names stand before a word they hold.
-const MEASURES: str = "pressure sugar weight sleep pulse fever steps"
+const MEASURES: str = "pressure sugar weight sleep pulse fever steps pages reading running walking"
+/// The `on` block only a goal for the day has.
+const GOAL_MARK: str = "\non change(by)"
 
 /// A habit as said. `part` is the part of the day, "morning", "evening" or "". `minute` is -1 when no time was said.
 struct HabitWish { what: str, days: Vec<u64>, times: u64, part: str, minute: i64 }
@@ -355,15 +357,16 @@ fn Desk.measure_said(d: Desk, first: i64, second: i64, unit: str) -> str {
 }
 
 /// Keeps a value, and makes the thing for it when there is none. Never says whether it is a good one, but for a blood
-/// pressure at which every guide says not to wait.
-fn Desk.measure_put(mut d: Desk, kind: str, first: i64, second: i64, pounds: bool, line: str) -> bool {
+/// pressure at which every guide says not to wait. `named` is the row of the unit that was said, "" for none.
+fn Desk.measure_put(mut d: Desk, kind: str, told_first: i64, second: i64, named: str, line: str) -> bool {
+    let first = told_first
     let had = d.measure_for(kind)
     let name = d.word("measure.name.$kind")
     let high = kind == "pressure" && (first >= 180 * W_ONE || second >= 120 * W_ONE)
     if had == "" {
         let day = d.time() / RING_DAY
         // Blood sugar is told in one of two units, whose numbers are far apart.
-        let unit = if pounds { "lb" } else if kind == "sugar" { if first > 0 && first < 40 * W_ONE { "mmol/l" } else { "mg/dl" } } else { d.word("measure.unit.$kind") }
+        let unit = if named.contains("|pounds|") { "lb" } else if named.contains("|miles|") { d.word("measure.unit.miles") } else if kind == "sugar" { if first > 0 && first < 40 * W_ONE { "mmol/l" } else { "mg/dl" } } else { d.word("measure.unit.$kind") }
         let src = ask_with_value(ask_with_value(ask_with_value(catalogue_source("measure"), "kind", ask_quoted(kind)), "name", ask_quoted(name)), "unit", ask_quoted(unit))
         src = ask_with_value(src, "title", ask_quoted(name))
         let say = d.word("measure.made.$kind")
@@ -376,6 +379,9 @@ fn Desk.measure_put(mut d: Desk, kind: str, first: i64, second: i64, pounds: boo
         let before = d.thing_let(had, "last")
         let some = d.thing_kept(had, "entries") is .List(xs) && xs.len() > 0
         let unit = w_show(d.thing_kept(had, "unit"))
+        // 160 pounds said to a list of kilos are 72.6 of them.
+        let own = units_row(tongue_fold(unit))
+        if named != "" && own != "" && named != own { first = (units_turn(first, named, own) + W_ONE / 20) / (W_ONE / 10) * (W_ONE / 10) }
         if !d.thing_do(had, "measured", [.Num(first), if second >= 0 { .Num(second) } else { .None }]) { return false }
         let told = "$name: ${d.measure_said(first, second, unit)}."
         if some {
@@ -390,6 +396,39 @@ fn Desk.measure_put(mut d: Desk, kind: str, first: i64, second: i64, pounds: boo
     }
     if high { d.glass.answer.push(Line { text: d.word("measure.pressure.high"), tone: 4 }) }
     true
+}
+
+/// Counts toward the day's goal: steps where there is one for steps, glasses of water always. False for anything else.
+fn Desk.goal_counts(mut d: Desk, what: str, n: i64, line: str) -> bool {
+    let row = said_row("goal.unit.$what")
+    for name in d.things_of(GOAL_MARK) {
+        if !said_listed(row, tongue_fold(w_show(d.thing_let(name, "unit")))) { continue }
+        if !d.thing_do(name, "change", [.Num(n)]) { return false }
+        d.list_told(d.goal_said(name))
+        return true
+    }
+    if what != "water" { return false }
+    let src = ask_with_value(ask_with_value(catalogue_source("goal"), "title", ask_quoted(d.word("goal.water.name"))), "unit", ask_quoted(d.word("goal.water.unit")))
+    if !d.thing_make(src, "", line) { return false }
+    let name = d.draft_name()
+    let _ = d.thing_do(name, "change", [.Num(n)])
+    d.glass.answer = [Line { text: d.goal_said(name), tone: 0 }]
+    true
+}
+
+fn Desk.goal_said(d: Desk, name: str) -> str {
+    d.word_with("goal.count", "name", w_show(d.thing_let(name, "title"))).replace("{n}", w_show(d.thing_let(name, "count"))).replace("{goal}", w_show(d.thing_let(name, "goal")))
+}
+
+/// How many glasses a sentence says were drunk, or 0.
+fn goal_glasses(w: Vec<str>) -> i64 {
+    for f in said_fits(w, "goal.water") {
+        if f.len() != 1 { continue }
+        if said_listed(said_row("time.one"), f[0]) { return W_ONE }
+        let n = answer_number(f[0]) ?? spoken_number(f[0]).to_i64() * W_ONE
+        if n > 0 && n <= 30 * W_ONE { return n }
+    }
+    0
 }
 
 /// What a sentence measures: (kind, first, second), the kind alone when it only asks for one, or ("", -1, -1).
@@ -420,7 +459,7 @@ fn habit_known(line: str) -> bool {
     let w = said_heard(line)
     if w.len() == 0 { return false }
     for key in ["habit.sleep", "habit.exercise", "habit.phone", "less.smoke"] { if said_is(w, key) || said_is(said_words(line), key) { return true } }
-    habit_wish(line, false, 0).what != "" || habit_leaves(habit_ago(w).1) != "" || habit_leaves(habit_ago(said_words(line)).1) != "" || habit_less(w) != "" || habit_measures(line).0 != ""
+    habit_wish(line, false, 0).what != "" || habit_leaves(habit_ago(w).1) != "" || habit_leaves(habit_ago(said_words(line)).1) != "" || habit_less(w) != "" || habit_measures(line).0 != "" || goal_glasses(w) > 0
 }
 
 fn habit_is(w: Vec<str>, raw: Vec<str>, key: str) -> bool { said_is(w, key) || said_is(raw, key) }
@@ -436,11 +475,18 @@ pub fn Desk.habit_hears(mut d: Desk, line: str) -> bool {
     if habit_is(w, raw, "habit.sleep") { return d.routine_hears(d.word("routine.line.evening")) }
     if habit_is(w, raw, "habit.exercise") { return d.habit_make(HabitWish { what: d.word("habit.exercise"), days: [1, 3, 5], times: 3, part: "", minute: -1 }, line) }
     if habit_is(w, raw, "habit.phone") { return d.habit_make(HabitWish { what: d.word("habit.phone"), days: [x for x in 0u64..7], times: 7, part: "evening", minute: -1 }, line) }
+    let glasses = goal_glasses(w)
+    if glasses > 0 { return d.goal_counts("water", glasses, line) }
     let (kind, a, b) = habit_measures(line)
     if kind != "" {
-        let pounds = false
-        for x in w { if said_listed(said_row("measure.pound"), x) { pounds = true } }
-        return d.measure_put(kind, a, b, pounds && kind == "weight", line)
+        if kind == "steps" && a > 0 && d.goal_counts("steps", a, line) { return true }
+        let named = ""
+        let sort = if kind == "weight" { "mass|" } else if kind == "running" || kind == "walking" { "length|" } else { "none" }
+        for x in w {
+            let row = units_row(x)
+            if row.starts_with(sort) { named = move row }
+        }
+        return d.measure_put(kind, a, b, named, line)
     }
     let less_ = if habit_is(w, raw, "less.smoke") { d.word("less.cigarettes") } else { habit_less(w) }
     if less_ != "" {
