@@ -90,7 +90,8 @@ function reader(on) {
 /// Starts it. `mode` says how it behaves and can be changed while it runs: good, wrongkey, notha, stall, stalllater,
 /// liar, huge, many, ids, dies, slow. Every call of an action is kept in `calls`.
 export async function startHome({ token = 'test-token-0123456789abcdefghij', mode = 'good', lang = 'en', admin = false } = {}) {
-  const fake = { token, mode, home: homeIn(lang), calls: [], sockets: new Set(), served: 0, admin, watchers: new Set() }
+  // Where the home is, as its own settings say: for its time zone, sunset and sunrise.
+  const fake = { token, mode, home: homeIn(lang), calls: [], sockets: new Set(), served: 0, admin, watchers: new Set(), zone: 'Europe/Berlin', latitude: 52.52, longitude: 13.405 }
   /// Tells every subscription what changed, in the compressed form of subscribe_entities.
   fake.changed = (id, state) => { for (const w of fake.watchers) if (w.ids.has(id)) w.send({ id: w.id, type: 'event', event: { c: { [id]: { '+': { s: state, lc: Date.now() / 1000 } } } } }) }
   const server = http.createServer((req, res) => {
@@ -173,7 +174,7 @@ function answer(fake, m, send, sock) {
   }
   switch (m.type) {
     case 'get_states': return ok(h.states)
-    case 'get_config': return ok({ version: '2026.12.3', unit_system: { temperature: '°C', length: 'km' }, location_name: 'Home' })
+    case 'get_config': return ok({ version: '2026.12.3', unit_system: { temperature: '°C', length: 'km' }, location_name: 'Home', time_zone: fake.zone, latitude: fake.latitude, longitude: fake.longitude })
     case 'config/area_registry/list': return ok(h.areas)
     case 'config/device_registry/list': return ok(h.devices)
     case 'config/entity_registry/list': return ok(h.entities.map(({ aliases, ...rest }) => rest))

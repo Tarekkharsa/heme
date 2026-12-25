@@ -49,7 +49,7 @@ try {
   check('the key is in a file of its own that only the person can read', (kept.mode & 0o777) === 0o600 && (fs.statSync(path.dirname(keyFile(h))).mode & 0o077) === 0, kept.mode.toString(8))
   check('the key is never printed', !r.out.includes(fake.token) && !r.err.includes(fake.token), r.out)
   const handsJson = JSON.parse(fs.readFileSync(`${h}/.config/heme/hands.json`, 'utf8'))
-  check('the four home actions are allowed, nothing else changed', ['home_look', 'home_watch', 'home_set', 'home_open'].every(n => handsJson.actions[n].on) && Object.keys(handsJson.actions).length === 4, JSON.stringify(handsJson))
+  check('the six home actions are allowed, nothing else changed', ['home_look', 'home_watch', 'home_set', 'home_open', 'home_plan', 'home_unplan'].every(n => handsJson.actions[n].on) && Object.keys(handsJson.actions).length === 6, JSON.stringify(handsJson))
 
   r = await run(h, ['offers'])
   const offers = r.out.trim().split('\n').map(l => JSON.parse(l))
