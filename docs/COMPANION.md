@@ -31,11 +31,15 @@ Write the input to its stdin, close stdin, read stdout to the end, then read the
 - `offers` lists only what is allowed and also works on this desktop. Ask again after `setup`.
 - A body uses `think` only when `~/.local/share/heme-companion/thinks` is there, which `setup ai` writes and removes, and when no `--model` was named.
 - To warm up, start `heme-companion serve --idle 1800` when hands are turned on. It is not needed: the first `ears` or `voice` starts it.
+- `heme-companion plans` does deeds at home planned for a time. `do` and `offers` start it by themselves when there are plans, and it ends when
+  none are left. `plans --once` does what is due now and ends.
 
 **`do` checks the request, not the right to make it.** Who may ask, the level, and the yes on a card for `ask` are the
 Heme device's work, before it starts `do`. What `do` does check, whatever happened before: the action exists, is on and works here;
 exactly the listed arguments; text, not empty, within `max` (counted in bytes); no line breaks, control characters or invisible
 characters that would make the card show something else than what happens.
+For `home_*` actions Heme also writes two fields of its own next to `args`: `by`, the device that asked, and `who`, the devices that may still
+act here, so that plans of a device that may not any more stop.
 
 ## Files
 
@@ -44,6 +48,7 @@ characters that would make the card show something else than what happens.
 | `~/.config/heme/hands.json` | what is allowed |
 | `~/.config/heme/home.json` | which things of Home Assistant Heme may use, and which always ask ([HOME.md](HOME.md)) |
 | `~/.local/share/heme-companion/home-key.json` | Home Assistant's address and key, readable by you only |
+| `~/.local/share/heme-companion/home-plans.json`, `home-plans/` | deeds at home planned for a time, readable by you only, and one claim and result for each time ([HOME.md](HOME.md)) |
 | `~/.local/share/heme-companion/agent-passes.json` | the pass of each agent started from a device: where, until when, and why it ended ([AGENTS-IN-HAND.md](AGENTS-IN-HAND.md)) |
 | `~/.config/heme/companion.json` | which ears and voice, and where to look for what waits |
 | `~/.local/share/heme-companion/` | Hex, Kokoro, the small AI, the key for T3 Code, the desktop's token for typing |
@@ -119,9 +124,10 @@ The question behind each risk was: what is the worst a misheard sentence, or a m
 | `look_at_screen(question)` | ask | off | The picture can show passwords. It goes only to the program you set as `"run"` with `{image}` and `{question}`, and is deleted after. |
 | `start_thread(project, task)` | ask | off | An agent works on your code and costs money. It starts in T3 Code's "approval required" mode unless `"mode"` says otherwise. |
 | `run_command(command)` | ask, always | off | Can do anything you can. One program with quotes, no shell: `;`, `|`, `$( )` and the like are refused. |
-| `home_look`, `home_watch` | look | off | What is at home, from Home Assistant: only what you let Heme use. `home_watch` answers when something changes, or after 25 seconds. `setup home` turns these four on ([HOME.md](HOME.md)). |
+| `home_look`, `home_watch` | look | off | What is at home, from Home Assistant: only what you let Heme use. `home_watch` answers when something changes, or after 25 seconds. `setup home` turns these six on ([HOME.md](HOME.md)). |
 | `home_set(thing, called, to)` | safe | off | Lights, plugs, heating, blinds, scenes, volume. Refuses whatever opens or guards the house, and a thing whose name is not `called` any more. |
 | `home_open(thing, called, to)` | ask | off | Locks, doors, gates, alarms, water and heat. Never a code. |
+| `home_plan(thing, called, to, when)`, `home_unplan(plan)` | safe | off | A deed of `home_set` at a time, kept and done once by `heme-companion plans` on this computer. Only an absolute state, never what `home_open` does, at most 30 plans. Refused without `by`, which only Heme on this computer writes. |
 | `agents_look`, `agents_watch`, `agent_read(agent)` | look | off | What T3 Code's agents do, what they ask, and what one said. `agents_watch` answers when one changes, or after 25 seconds. `setup t3` turns these on ([AGENTS-IN-HAND.md](AGENTS-IN-HAND.md)). |
 | `agent_answer(agent, question, asked, choice)` | safe | off | Answers a question with one of its own choices, only if the question still has that id and those words. Never a command's approval: T3 Code does not let outside programs give that. |
 | `agent_stop(agent)` | safe | off | T3 Code's Stop button. |

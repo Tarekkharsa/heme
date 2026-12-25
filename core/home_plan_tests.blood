@@ -1,0 +1,271 @@
+/// Deeds at home at a time, as a phone and the computer that keeps the plans see them. The companion is played here
+/// and keeps plans in a list; tools/home_plan_test.mjs tests the real one, with a pretend clock, crashes and all.
+namespace heme
+
+const HPT_OFFERS: str = "{\"name\":\"home_plan\",\"risk\":\"safe\",\"about\":\"Do something at home at a time\",\"args\":[{\"name\":\"thing\",\"about\":\"which\",\"max\":64},{\"name\":\"called\",\"about\":\"its name\",\"max\":48},{\"name\":\"to\",\"about\":\"what\",\"max\":8},{\"name\":\"when\",\"about\":\"when\",\"max\":40}]}
+{\"name\":\"home_unplan\",\"risk\":\"safe\",\"about\":\"Take a plan away\",\"args\":[{\"name\":\"plan\",\"about\":\"which\",\"max\":16}]}"
+
+struct HomePT { h: HomeT, plans: Vec<str>, did: Vec<str>, bodies: Vec<str>, n: u64, today: str }
+
+fn hpt_arg(body: str, name: str) -> str {
+    let key = "\"$name\":\""
+    let at = (body.find(key) ?? return "") + key.len()
+    body[at..(body.find_from("\"", at) ?? at)].clone()
+}
+
+fn hpt_new(pair: bool) -> HomePT {
+    let p = HomePT { h: hmt_new(0, false), plans: [], did: [], bodies: [], n: 0, today: "" }
+    p.today = p.h.t.phone.home_today()
+    if pair { p.pair() }
+    p
+}
+
+/// The companion here, now one that keeps plans: their lines come after the rooms and things.
+fn HomePT.list(p: HomePT) -> str {
+    let out = p.h.list.clone()
+    for x in p.plans { out.push("\n$x") }
+    for x in p.did { out.push("\n$x") }
+    out
+}
+
+fn HomePT.answer(mut p: HomePT, body: str) -> (u32, str) {
+    if body.contains("\"name\":\"home_look\"") || body.contains("\"name\":\"home_watch\"") { return (200, p.list()) }
+    if body.contains("\"name\":\"home_unplan\"") {
+        let id = hpt_arg(body, "plan")
+        for i in 0..p.plans.len() {
+            let f = p.plans[i].split("¦")
+            if f[1] != id { continue }
+            let _ = p.plans.remove(i) catch { std.NotFound { .. } => return (0, "none") }
+            return (200, "home unplanned¦$id¦${f[2]}¦${f[3]}¦${f[4]}¦${f[6]}")
+        }
+        return (0, "That plan is not there any more.")
+    }
+    if body.contains("\"name\":\"home_plan\"") {
+        if hpt_arg(body, "by") == "" { return (0, "Only Heme on this computer can plan deeds at home.") }
+        let thing = hpt_arg(body, "thing")
+        let to = hpt_arg(body, "to")
+        let called = hpt_arg(body, "called")
+        let w = hpt_arg(body, "when").split(" ")
+        let slot = w[w.len() - 1].clone()
+        let clock = if slot == "sunset" { "15:56" } else if slot == "sunrise" { "08:17" } else if w[0] == "in" { "12:20" } else { slot.clone() }
+        let when = if w[0] == "days" { "days ${w[1]} $slot" } else if w[0] == "in" { "at 1766700000" } else { "once ${p.today} $slot" }
+        p.n += 1
+        let id = "p000000000${p.n}"
+        p.plans.push("plan¦$id¦$thing¦$to¦$when¦${p.today} $clock¦$called")
+        return (200, "home planned¦$id¦new¦$when¦${p.today} $clock¦$thing¦$to¦$called")
+    }
+    hmt_answer(body, p.h.list)
+}
+
+fn HomePT.run(mut p: HomePT, ms: u64) {
+    let end = p.h.t.now + ms
+    while p.h.t.now < end {
+        p.h.t.now += 50
+        let a = p.h.t.phone.tick(p.h.t.now)
+        let b = p.h.t.pc.tick(p.h.t.now)
+        if a & WANT_SAVE != 0 { p.h.t.phone.ft_save() }
+        if b & WANT_SAVE != 0 { p.h.t.pc.ft_save() }
+        if a & WANT_DIAL != 0 { p.h.t.phone.dialed = p.h.t.phone.link.dial(); p.h.t.phone.link.set_up(p.h.t.phone.dialed != "", p.h.t.now) }
+        if b & WANT_DIAL != 0 { p.h.t.pc.dialed = p.h.t.pc.link.dial(); p.h.t.pc.link.set_up(p.h.t.pc.dialed != "", p.h.t.now) }
+        while p.h.t.phone.link.next_out() is .Some(f) { let w = p.h.t.pc.time(); p.h.t.pc.link.receive(f, mut p.h.t.pc.store, p.h.t.now, w) }
+        while p.h.t.pc.link.next_out() is .Some(f) { let w = p.h.t.phone.time(); p.h.t.phone.link.receive(f, mut p.h.t.phone.store, p.h.t.now, w) }
+        while p.h.t.pc.next_job() is .Some(j) {
+            let s = ft_text(j)
+            let nl = s.find("\n") ?? s.len()
+            let head = s[0..nl].clone()
+            let w = head.split(" ")
+            let id = std.num.parse_u64(w[0]) ?? 0
+            let body = s[nl..].trim()
+            if w[1] == "offers" { p.h.t.pc.job_done(id, 200, std.bytes.of_str("$FT_OFFERS\n$HMT_OFFERS\n$HPT_OFFERS").view_of()) }
+            else if w[1] == "do" && body.contains("\"name\":\"home_") {
+                p.bodies.push(body.clone())
+                if !body.contains("home_look") && !body.contains("home_watch") { p.h.did.push(body.clone()) }
+                if body.contains("home_watch") { continue }
+                let (status, text) = p.answer(body)
+                p.h.t.pc.job_done(id, status, std.bytes.of_str(text).view_of())
+            }
+            else { p.h.t.help(s) }
+        }
+    }
+}
+
+fn HomePT.pair(mut p: HomePT) {
+    p.run(1000)
+    p.h.t.pc.shell_line("hands on")
+    p.run(1000)
+    p.h.t.phone.shell_line("use ${p.h.t.pc.link.name}")
+    p.run(2000)
+    assert p.h.t.pc.far.panels.len() == 1 && p.h.t.phone.far.panels.len() == 1
+    p.h.t.pc.key('2', 0)
+    p.h.t.phone.key('y', 0)
+    p.run(8000)
+}
+
+fn HomePT.type(mut p: HomePT, line: str) {
+    p.h.t.phone.shell_line(line)
+    p.run(4000)
+}
+
+fn HomePT.said(p: HomePT) -> str { hmt_answer_of(p.h.t.phone) }
+
+test "home: deeds at a time are read in five languages, and what can't be read is no guess" {
+    let .Some(l) = home_read(hmt_list()) else { assert false
+        return }
+    for (line, verb, id, when) in [
+        ("turn the hall light on at sunset", "on", "light.hall", "next sunset")
+        ("turn off the heating at 10 pm", "off", "climate.bedroom", "next 22:00")
+        ("every weekday at 7 open the blinds", "open", "cover.living", "days 62 07:00")
+        ("all lights off at 23:00", "all.off", "", "next 23:00")
+        ("in 20 minutes turn off the lamp", "off", "", "in 20")
+        ("turn on the heating at 10", "on", "climate.bedroom", "next 10:00?")
+        ("turn on the hall light tomorrow at sunrise", "on", "light.hall", "day 1 sunrise")
+        ("turn on the hall light every monday and thursday at 6:30", "on", "light.hall", "days 18 06:30")
+        ("turn off the kitchen light on friday at 21:15", "off", "light.kitchen", "week 5 21:15")
+        ("make it 21 degrees in the bedroom at 6 am", "set", "climate.bedroom", "next 06:00")
+        ("turn off the lamp in two hours", "off", "", "in 120")
+        ("mach das Licht im Flur bei Sonnenuntergang an", "on", "light.hall", "next sunset")
+        ("schalte die Heizung um 22 Uhr aus", "off", "climate.bedroom", "next 22:00")
+        ("schalte das Licht im Flur am Montag um 7 Uhr an", "on", "light.hall", "week 1 07:00")
+        ("schalte das Küchenlicht in 20 Minuten aus", "off", "light.kitchen", "in 20")
+        ("allume la lumière du hall au coucher du soleil", "on", "light.hall", "next sunset")
+        ("éteins le chauffage à 22h", "off", "climate.bedroom", "next 22:00")
+        ("enciende la luz del hall a las 7 de la tarde", "on", "light.hall", "next 19:00")
+        ("apaga la luz de la cocina dentro de 10 minutos", "off", "light.kitchen", "in 10")
+        ("أطفئ ضوء المطبخ الساعة 22:00", "off", "light.kitchen", "next 22:00")
+        ("أطفئ ضوء المطبخ بعد ساعة", "off", "light.kitchen", "in 60")
+    ] {
+        let .Some(s) = home_said(line) else { assert line == ""
+            return }
+        assert "$line: ${s.verb} ${s.when}" == "$line: $verb $when"
+        assert s.later
+        if id != "" {
+            let f = home_find(l, home_phrase(s), home_can(s))
+            assert "$line: ${f.picks.len()}" == "$line: 1"
+            assert l.things[f.picks[0]].id == id
+        }
+    }
+    for (line, when) in [("turn off the kitchen light when I go to bed", "notice"), ("turn on the light later", "?"), ("turn on the hall light every day", "?")] {
+        let .Some(s) = home_said(line) else { assert false
+            return }
+        assert s.later && s.when == when
+    }
+    // Numbers that are amounts, and a number in a name, are no time.
+    for line in ["make it 21 degrees in the bedroom", "dim the kitchen light to 40%", "turn on light 2"] {
+        if home_said(line) is .Some(s) { assert !s.later && s.when == "" }
+    }
+    // What is planned, and taking a plan away.
+    for (line, verb, amount) in [("what is planned at home", "plans", ""), ("what happens at home today", "today", ""), ("stop turning on the hall light", "unplan", "on"), ("cancel the plan for the heating", "unplan", "")] {
+        let .Some(s) = home_said(line) else { assert false
+            return }
+        assert s.verb == verb && s.amount == amount
+    }
+}
+
+test "home: a phone plans a deed at the computer, signed there with who asked, and hears when it comes" {
+    let p = hpt_new(true)
+    assert p.h.t.phone.home.list is .Some(_) && p.h.t.phone.home_plans_here()
+    p.type("turn the hall light on at sunset")
+    assert p.h.did.len() == 1
+    let body = p.h.did[0]
+    assert body.contains("\"name\":\"home_plan\"") && hpt_arg(body, "thing") == "light.hall" && hpt_arg(body, "called") == "Hall light" && hpt_arg(body, "to") == "on" && hpt_arg(body, "when") == "next sunset"
+    // Who asked is written by the computer, not by the phone, and so is who still may.
+    assert hpt_arg(body, "by") == p.h.t.phone.link.id() && hpt_arg(body, "who").contains(p.h.t.phone.link.id())
+    assert p.said() == "Planned: turn on “Hall light” today at sunset (15:56). The computer that talks to the home does it then, also when no phone is open."
+    // Every weekday: when it comes next is said too.
+    p.type("every weekday at 7 open the living room blinds")
+    assert p.h.did.len() == 2 && hpt_arg(p.h.did[1], "when") == "days 62 07:00" && hpt_arg(p.h.did[1], "to") == "open"
+    assert p.said().contains("Planned: open “Living room blinds” every weekday at 7:00.")
+    // A time without am or pm is the one that comes first by the phone's clock, sent as a whole time.
+    p.type("turn off the heating in the bedroom at 10")
+    assert p.h.did.len() == 3 && hpt_arg(p.h.did[2], "when").starts_with("next ") && !hpt_arg(p.h.did[2], "when").ends_with("?")
+    p.type("all lights off at 23:00")
+    assert p.h.did.len() == 4 && hpt_arg(p.h.did[3], "thing") == "lights:all" && hpt_arg(p.h.did[3], "to") == "off"
+    p.type("what is planned at home")
+    let said = p.said()
+    assert said.starts_with("Planned at home:") && said.contains("turn on “Hall light”") && said.contains("every weekday at 7:00")
+    p.type("what happens at home today")
+    assert p.said().starts_with("Today at home:") && p.said().contains("15:56 turn on “Hall light”")
+    // Nothing was done now.
+    for b in p.h.did { assert !b.contains("home_set") && !b.contains("home_open") }
+}
+
+test "home: what opens or guards the house, a toggle and a moment nobody can see are refused in words" {
+    let p = hpt_new(true)
+    p.type("unlock the front door at 22:00")
+    assert p.h.did.len() == 0 && p.said().contains("never does it at a set time")
+    p.type("turn on the kettle at 7 am")
+    assert p.h.did.len() == 0 && p.said().starts_with("“Kettle” opens or guards the house")
+    p.type("turn off the kitchen light when I go to bed")
+    assert p.h.did.len() == 0 && p.said().starts_with("Heme can't notice when that happens.")
+    p.type("turn on the hall light later")
+    assert p.h.did.len() == 0 && p.said().starts_with("At what time?")
+    // The companion refuses again what isn't absolute, whoever asks for it.
+    let o = HomePT { h: hmt_new(0, false), plans: [], did: [], bodies: [], n: 0, today: "2026-12-25" }
+    let (status, text) = o.answer(hands_json_deed(1, "home_plan", [("thing", "light.hall"), ("called", "Hall light"), ("to", "on"), ("when", "next 22:00")]))
+    assert status == 0 && text.contains("Only Heme on this computer")
+    let (why, _) = home_why_of("“Front door” opens or guards the house, so Heme never does it at a set time.")
+    assert why == "plan.risky"
+}
+
+test "home: a plan is taken away by its words, by undo right after, and by a press in the view" {
+    let p = hpt_new(true)
+    p.type("turn the hall light on at sunset")
+    assert p.plans.len() == 1
+    p.type("undo")
+    assert p.plans.len() == 0 && p.h.did[p.h.did.len() - 1].contains("home_unplan") && p.said().starts_with("Taken away: turn on “Hall light”")
+    p.type("turn the hall light on at sunset")
+    p.type("turn off the hall light at 23:00")
+    assert p.plans.len() == 2
+    // Only the plan that turns it on.
+    p.type("stop turning on the hall light")
+    assert p.plans.len() == 1 && p.plans[0].contains("¦off¦")
+    p.type("stop turning on the hall light")
+    assert p.said().starts_with("Nothing is planned for")
+    // Undo long after, or after another sentence, is no longer about the plan.
+    p.type("is the front door locked")
+    p.type("undo")
+    assert p.plans.len() == 1
+    // The view shows the plan with a press that takes it away.
+    p.h.t.phone.home_view("")
+    p.run(3000)
+    let rows = p.h.t.phone.home_rows()
+    let at = rows.len()
+    for i in 0..rows.len() { if rows[i].what.starts_with("plan:") { at = i } }
+    assert at < rows.len() && rows[at].label == "turn off “Hall light”" && rows[at].read.starts_with("Take away:")
+    p.h.t.phone.home_choose(at, 0)
+    p.run(4000)
+    assert p.plans.len() == 0
+}
+
+test "home: what came of a plan is one quiet line, and the view says today's" {
+    let p = hpt_new(false)
+    p.did.push("did¦p0000000001¦done¦${p.today} 08:00¦light.hall¦on¦Hall light")
+    p.pair()
+    p.h.t.phone.home_view("")
+    p.run(3000)
+    let lines = p.h.t.phone.home_lines()
+    let found = false
+    for l in lines { if l.text == "8:00 turn on “Hall light”: done." && l.tone == 1 { found = true } }
+    assert found
+    p.type("what happens at home today")
+    assert p.said().contains("8:00 turn on “Hall light”: done")
+}
+
+test "home: the computer signs its own plans, and tells its companion who may still have plans done" {
+    let p = hpt_new(true)
+    let phone = p.h.t.phone.link.id()
+    let told = false
+    for b in p.bodies { if b.contains("\"name\":\"home_look\"") && hpt_arg(b, "who").contains(phone) { told = true } }
+    assert told
+    p.h.t.pc.shell_line("turn off the hall light at 22:00")
+    p.run(3000)
+    let last = p.h.did[p.h.did.len() - 1]
+    assert last.contains("home_plan") && hpt_arg(last, "by") == p.h.t.pc.far_id()
+    // A device forgotten here may not have its plans done any more: the companion hears it at once.
+    let before = p.bodies.len()
+    p.h.t.pc.shell_line("hands forget ${p.h.t.phone.link.name}")
+    p.run(2000)
+    let gone = false
+    for i in before..p.bodies.len() { if p.bodies[i].contains("\"who\":") && !hpt_arg(p.bodies[i], "who").contains(phone) { gone = true } }
+    assert gone
+}

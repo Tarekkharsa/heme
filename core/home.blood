@@ -9,8 +9,15 @@ pub struct HomeRoom { id: str, name: str, aliases: Vec<str> }
 /// what heating is set to, `changed` the second it last changed. `risky`: it opens or guards the house, or lets
 /// water, gas or heat run, as the companion judged from its kind; it always asks with a card.
 pub struct HomeThing { id: str, room: str, kind: str, class: str, risky: bool, state: str, now: str, target: str, unit: str, changed: u64, name: str, aliases: Vec<str> }
+/// A plan the computer that talks to the home keeps (companion/lib/plans.js): which thing, to what, `when` as the
+/// companion keeps it ("days 62 07:00", "once 2026-12-25 sunset", "at 1766700000"), its next time by the wall at home
+/// ("2026-12-25 22:00", or "" when none comes), and the thing's name as it was planned.
+pub struct HomeTimed { id: str, thing: str, to: str, when: str, next: str, called: str }
+/// What came of one time of a plan: done, notyet, missed, unknown, failed, renamed, refused or gone; `at` is the time it
+/// was meant for, by the wall at home.
+pub struct HomeDid { id: str, state: str, at: str, thing: str, to: str, called: str }
 /// `at` is the second at which the companion read the home, by its clock. `more` were left out for room.
-pub struct HomeList { at: u64, version: str, unit: str, rooms: Vec<HomeRoom>, things: Vec<HomeThing>, more: u64 }
+pub struct HomeList { at: u64, version: str, unit: str, rooms: Vec<HomeRoom>, things: Vec<HomeThing>, more: u64, plans: Vec<HomeTimed>, did: Vec<HomeDid> }
 
 const HOME_KINDS: str = "light switch fan heat cover scene media lock alarm valve water sensor"
 const HOME_STATES: str = "on off open closed opening closing locked unlocked locking unlocking jammed heat cool heat_cool auto dry fan_only playing paused idle standby buffering armed_home armed_away armed_night armed_vacation armed_custom_bypass disarmed arming disarming pending triggered unavailable unknown eco electric gas heat_pump high_demand performance value other"
@@ -60,7 +67,7 @@ pub fn home_read(text: str) -> Option<HomeList> {
     if rows.len() == 0 { return .None }
     let head = rows[0].split(HOME_SEP)
     if head.len() != 4 || head[0] != "home 1" { return .None }
-    let out = HomeList { at: std.num.parse_u64(head[1]) ?? 0, version: home_clean(head[2], 20), unit: home_clean(head[3], 4), rooms: [], things: [], more: 0 }
+    let out = HomeList { at: std.num.parse_u64(head[1]) ?? 0, version: home_clean(head[2], 20), unit: home_clean(head[3], 4), rooms: [], things: [], more: 0, plans: [], did: [] }
     for k in 1..rows.len() {
         let p = rows[k].split(HOME_SEP)
         if p.len() == 4 && p[0] == "room" {
@@ -80,10 +87,62 @@ pub fn home_read(text: str) -> Option<HomeList> {
                 name, aliases: home_names(p[12])
             })
         } else if p.len() == 2 && p[0] == "more" { out.more = smaller(std.num.parse_u64(p[1]) ?? 0, 1_000_000) }
+        else if p.len() == 7 && p[0] == "plan" {
+            let called = home_clean(p[6], 48)
+            if !home_plan_id_ok(p[1]) || !home_target_ok(p[2]) || !home_plan_to_ok(p[3]) || !home_when_ok(p[4]) || !(p[5] == "" || home_wall_ok(p[5])) || called == "" || out.plans.len() >= 32 { continue }
+            out.plans.push(HomeTimed { id: p[1].clone(), thing: p[2].clone(), to: p[3].clone(), when: p[4].clone(), next: p[5].clone(), called })
+        } else if p.len() == 7 && p[0] == "did" {
+            let called = home_clean(p[6], 48)
+            if !home_plan_id_ok(p[1]) || !in_list(HOME_DIDS, p[2]) || !home_wall_ok(p[3]) || !home_target_ok(p[4]) || !home_plan_to_ok(p[5]) || called == "" || out.did.len() >= 8 { continue }
+            out.did.push(HomeDid { id: p[1].clone(), state: p[2].clone(), at: p[3].clone(), thing: p[4].clone(), to: p[5].clone(), called })
+        }
     }
     // A thing in a room that isn't listed stands without a room.
     for t in mut out.things { if t.room != "" && !home_has_room(out.rooms, t.room) { t.room = "" } }
     .Some(out)
+}
+
+const HOME_DIDS: str = "done notyet missed unknown failed renamed refused gone"
+
+fn home_plan_id_ok(s: str) -> bool {
+    if s.len() != 11 || s.byte(0) != 'p' { return false }
+    for i in 1..s.len() { let c = s.byte(i); if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false } }
+    true
+}
+
+/// A thing as a plan names it: its id, or all the lights of a room or of the home.
+fn home_target_ok(s: str) -> bool {
+    if s.starts_with("lights:") { return s == "lights:all" || home_word_ok(s[7..s.len()], false, 48) }
+    home_word_ok(s, true, 92)
+}
+
+/// Only an absolute state is ever planned: never a press that turns something the other way.
+fn home_plan_to_ok(s: str) -> bool { in_list("on off open close", s) || s != "" && home_number(s) == s && !s.starts_with("-") && s.len() <= 5 }
+
+fn home_digits(s: str) -> bool {
+    if s == "" { return false }
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}
+
+/// HH:MM by the wall, or the sun.
+fn home_slot_ok(s: str) -> bool {
+    if s == "sunset" || s == "sunrise" { return true }
+    s.len() == 5 && s.byte(2) == ':' && home_digits(s[0..2]) && home_digits(s[3..5]) && (std.num.parse_u64(s[0..2]) ?? 99) < 24 && (std.num.parse_u64(s[3..5]) ?? 99) < 60
+}
+
+fn home_date_ok(s: str) -> bool { s.len() == 10 && s.byte(4) == '-' && s.byte(7) == '-' && home_digits(s[0..4]) && home_digits(s[5..7]) && home_digits(s[8..10]) }
+
+/// "2026-12-25 22:00"
+fn home_wall_ok(s: str) -> bool { s.len() == 16 && home_date_ok(s[0..10]) && s.byte(10) == ' ' && home_slot_ok(s[11..16]) }
+
+/// A plan's time as the companion keeps it.
+fn home_when_ok(s: str) -> bool {
+    let p = s.split(" ")
+    if p.len() == 2 && p[0] == "at" { return home_digits(p[1]) && p[1].len() <= 11 }
+    if p.len() != 3 || !home_slot_ok(p[2]) { return false }
+    if p[0] == "once" { return home_date_ok(p[1]) }
+    p[0] == "days" && home_digits(p[1]) && p[1].len() <= 3 && (std.num.parse_u64(p[1]) ?? 0) >= 1 && (std.num.parse_u64(p[1]) ?? 0) <= 127
 }
 
 fn home_has_room(rooms: Vec<HomeRoom>, id: str) -> bool { for r in rooms { if r.id == id { return true } }; false }
@@ -254,10 +313,11 @@ pub fn home_flip(t: HomeThing) -> str {
 
 /// A sentence about the home, before anything in it is looked up. `verb` is on, off, open, close, lock, unlock,
 /// set, is, warm, still, all.on, all.off or show; `phrase` names the thing or the room in the person's words;
-/// `amount` is a number with `unit` "deg", "pct" or "". `later` when it was asked for a time or a moment to come.
-pub struct HomeSaid { verb: str, phrase: str, amount: str, unit: str, later: bool }
+/// `amount` is a number with `unit` "deg", "pct" or "". `later` when it was asked for a time or a moment to come, and
+/// `when` what that is in the words of `home_when`.
+pub struct HomeSaid { verb: str, phrase: str, amount: str, unit: str, later: bool, when: str }
 
-fn home_saying(verb: str, phrase: str) -> HomeSaid { HomeSaid { verb: verb.clone(), phrase: phrase.clone(), amount: "", unit: "", later: false } }
+fn home_saying(verb: str, phrase: str) -> HomeSaid { HomeSaid { verb: verb.clone(), phrase: phrase.clone(), amount: "", unit: "", later: false, when: "" } }
 
 /// The number in a sentence: its place, its digits with at most one after a point, and its unit: "21°", "40 %",
 /// "21 Grad", "٢١ درجة". A comma is a point too.
@@ -299,64 +359,31 @@ fn home_join(w: Vec<str>, from_: u64, to: u64) -> str {
     std.text.join(out, " ")
 }
 
-/// The words without what says when: "at sunset", "when I go to bed", "um 7 Uhr", "at 7", "19:30", "in 10 minutes".
-/// The same words when nothing in them says when.
-fn home_untimed(w: Vec<str>) -> Vec<str> {
-    let cut: Vec<bool> = []
-    for _ in w { cut.push(false) }
-    let any = false
-    for way in said_row("home.when").split("|") {
-        let p = way.split(" ")
-        if p.len() == 0 || p.len() > w.len() { continue }
-        for i in 0..w.len() - p.len() + 1 {
-            let same = true
-            for k in 0..p.len() { if w[i + k] != p[k] { same = false } }
-            if !same { continue }
-            any = true
-            for k in 0..p.len() { cut[i + k] = true }
-        }
-    }
-    for i in 0..w.len() {
-        let x = w[i]
-        if x.len() == 0 || x.byte(0) < '0' || x.byte(0) > '9' { continue }
-        let clock = i + 1 < w.len() && said_listed(said_row("home.clock"), w[i + 1])
-        // "at 7" is a time; "to 21" and "auf 21" are degrees.
-        let unit = x.ends_with("%") || x.ends_with("°") || i + 1 < w.len() && (said_listed(said_row("home.unit.deg"), w[i + 1]) || said_listed(said_row("home.unit.pct"), w[i + 1]))
-        if x.contains(":") || x.ends_with("am") || x.ends_with("pm") || clock || i > 0 && said_listed(said_row("home.at"), w[i - 1]) && !unit {
-            any = true
-            cut[i] = true
-            if clock { cut[i + 1] = true }
-        }
-    }
-    if !any { return w.clone() }
-    // What leads up to it goes with it: "at", "in 10", "bei".
-    let k = w.len()
-    while k > 1 {
-        k -= 1
-        if !cut[k] || cut[k - 1] { continue }
-        let j = k
-        while j > 0 && !cut[j - 1] && (said_listed(said_row("home.when.lead"), w[j - 1]) || w[j - 1].byte(0) >= '0' && w[j - 1].byte(0) <= '9') {
-            j -= 1
-            cut[j] = true
-        }
-    }
-    let out: Vec<str> = []
-    for i in 0..w.len() { if !cut[i] { out.push(w[i].clone()) } }
-    out
-}
-
 /// Reads a sentence about the home, or nothing. Nothing in it is looked up yet.
 pub fn home_said(line: str) -> Option<HomeSaid> {
     if line.len() > 200 { return .None }
-    let w = said_heard(line)
-    if w.len() == 0 || w.len() > 16 { return .None }
-    let now = home_untimed(w)
-    if now.len() == w.len() { return home_said_now(w) }
-    // "Turn the hall light on at sunset": a deed at a time, which isn't done yet (docs/HOME.md).
+    // "Halb acht", "sept heures et demie": figures first (core/spoken.blood).
+    let w = said_heard(spoken_times(line))
+    if w.len() == 0 || w.len() > 18 { return .None }
+    // What is planned, and taking a plan away (core/home_plan.blood).
+    if said_is(w, "home.plans") { return .Some(home_saying("plans", "")) }
+    if said_is(w, "home.today") { return .Some(home_saying("today", "")) }
+    // "Stop turning on the hall light": only the plans that turn it on.
+    for verb in ["on", "off", "open", "close", ""] {
+        for f in said_fits(w, if verb == "" { "home.unplan" } else { "home.unplan.$verb" }) { if f.len() == 1 {
+            let s = home_saying("unplan", f[0])
+            s.amount = verb.clone()
+            return .Some(s)
+        } }
+    }
+    let (now, when) = home_when(w)
+    if when == "" { return home_said_now(w) }
+    // "Turn the hall light on at sunset": a deed at a time, which the computer that talks to the home keeps.
     let s = home_said_now(now)?
     if s.verb is "still" | "show" | "warm" | "is" { return .None }
     let out = s.clone()
     out.later = true
+    out.when = when
     .Some(out)
 }
 
@@ -377,7 +404,7 @@ fn home_said_now(w: Vec<str>) -> Option<HomeSaid> {
             if said_listed(said_row("home.fill"), w[k]) { continue }
             rest.push(w[k].clone())
         }
-        if set && rest.len() > 0 { return .Some(HomeSaid { verb: "set", phrase: std.text.join(rest, " "), amount: digits, unit, later: false }) }
+        if set && rest.len() > 0 { return .Some(HomeSaid { verb: "set", phrase: std.text.join(rest, " "), amount: digits, unit, later: false, when: "" }) }
         return .None
     }
     for verb in ["unlock", "lock", "off", "on", "open", "close"] {
