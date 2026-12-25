@@ -35,7 +35,8 @@ const DEVICES = {
   tv: { cols: 96, rows: 27, cell: 20, body: 'android', powers: DESK },
 }
 
-const yes = p => { p.key(121); p.wait(1500) }
+// Most things are kept by themselves: there a y would only be typed.
+const yes = p => { if (/\by (keep|do it)|\bkeep\b/.test(p.text())) p.key(121); p.wait(1500) }
 const make = (p, s) => { p.say(s); p.wait(900); yes(p) }
 const six = p => { for (const s of ['a clock', 'a timer for 10 minutes', 'shopping list with milk, bread and eggs', 'count my coffees', 'days until Christmas', 'the weather in Lyon']) make(p, s); p.wait(3000) }
 const SCENES = {
@@ -105,7 +106,7 @@ if (tag === 'readme') {
     await shoot('phone-4', phone, p => { for (const s of ['a timer for 10 minutes', 'shopping list with milk, bread and eggs', 'the weather in Lyon']) make(p, s); p.wait(3000) }, 10),
   ], `${root}/docs/img/phone.png`)
   // What a new device asks on its first day is answered with "not now" as often as it asks, so that the picture is of an ordinary day.
-  await shoot('computer', { ...DEVICES.laptop }, p => { for (const s of ['a clock', 'the weather in Lyon', 'a timer for 10 minutes', 'shopping list with milk, bread and eggs']) make(p, s); for (let k = 0; k < 6; k++) { p.wait(4000); if (!p.press(/Not now/, 0, 0, true)) break } p.wait(5000) }, 10)
+  await shoot('computer', { ...DEVICES.laptop }, p => { for (const s of ['a clock', 'the weather in Lyon', 'a timer for 10 minutes', 'shopping list with milk, bread and eggs']) make(p, s); for (let k = 0; k < 12; k++) { p.wait(4000); p.press(/Not now/, 0, 0, true) } p.wait(5000) }, 10)
   fs.copyFileSync(`${dir}/computer.png`, `${root}/docs/img/computer.png`)
   beside([
     await shoot('watch-1', watch, SCENES.empty, 20),
