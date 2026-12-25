@@ -169,7 +169,7 @@ static void point(uint32_t kind, int x, int y) {
   else if (kind == 1 && held_x == (uint32_t)x && held_y == (uint32_t)y) return;
   if (kind == 2) down = false;
   held_x = (uint32_t)x; held_y = (uint32_t)y; reader_input(false);
-  ok(kernel_pointer(&K, kind, held_x, held_y)); soon();
+  ok(kernel_pointer(&K, kind + (finger ? 0 : 8), held_x, held_y)); soon(); /* 8: it was a mouse */
 }
 static void let_go(void) { if (down) { down = false; ok(kernel_pointer(&K, 2, held_x, held_y)); soon(); } }
 RECT window_cells(int x, int y, int w, int h) {
