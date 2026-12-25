@@ -70,15 +70,15 @@ try {
     await t.js('heme.key(121)') // y: the card's yes
     check('after the yes the four files are fetched from where the page says, each once', await until(() => asked.length === 4, 60000) && asked.every(u => u.startsWith('/good/')), asked)
     check('and Heme says the helper is here', await until(async () => /The helper is here/.test(await t.text()), 60000), await t.text()); await t.shot('ready')
-    // One of the study's sentences (en-53) that the tables alone don't do, and that the model reads as a stopwatch.
+    // One of the study's sentences (en-6) that the tables alone don't do, and that the model reads as a timer.
     // The model answers in a few hundredths of a second here; held back for a second and a half, it shows that the
     // tables' answer is drawn without waiting for it.
     await t.js(`{ const send = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m) { if (m?.kind === 'find') setTimeout(() => send.call(this, m), 1500); else send.call(this, m) } }`)
     const before = await t.text()
-    await t.type('start a stopwatch'); await sleep(700)
+    await t.type('1 minit timer pls'); await sleep(700)
     s = await t.text()
     check('the tables\' answer shows at once, before the model answers', s !== before && /Did you mean one of these\?/.test(s) && !/I read that as/.test(s), s); await t.shot('tables')
-    check('the model\'s answer makes it a deed a moment later', await until(async () => /I read that as “A stopwatch”/.test(await t.text()), 6000), await t.text()); await t.shot('deed')
+    check('the model\'s answer makes it a deed a moment later', await until(async () => /I read that as “[^”]*timer/i.test(await t.text()), 6000), await t.text()); await t.shot('deed')
     kept = t.browserContextId; await t.close(true)
   }
   { // The same browser again: the model is kept on the device and not fetched again.

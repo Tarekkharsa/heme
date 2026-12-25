@@ -739,7 +739,7 @@ def meaning():
     check("nothing is fetched before the yes", not asked, asked); shot("meaning-card")
     text("y"); check("after the yes the four files come, each once", until(lambda: len(asked) == 4, 180), asked)
     check("and Heme says the helper is here", until(lambda: "The helper is here" in " ".join(words().split()), 120), words())
-    tell("start a stopwatch"); check("a sentence the tables alone don't do becomes a deed", until(lambda: "I read that as" in " ".join(words().split()), 15), words()); shot("meaning-deed")
+    tell("1 minit timer pls"); check("a sentence the tables alone don't do becomes a deed", until(lambda: "I read that as" in " ".join(words().split()), 15), words()); shot("meaning-deed")
     check("nothing crashed on the way", not crashes(), crashes()[:1500])
     web.shutdown(); adb("uninstall", APP)
 
