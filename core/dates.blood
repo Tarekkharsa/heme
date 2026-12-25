@@ -42,6 +42,21 @@ fn Desk.dates_wish(d: Desk, line: str) -> DatesWish {
     if said_is(w, "date.week") { return DatesWish { kind: "week", from_: today, to: 0 } }
     if said_is(w, "car.where") { return DatesWish { kind: "car", from_: 0, to: 0 } }
     if dates_parked(w) { return DatesWish { kind: "parked", from_: 0, to: 0 } }
+    for f in said_fits(w, "age.born") {
+        if f.len() != 1 { continue }
+        let words = [x.clone() for x in f[0].split(" ") if !in_list("im jahr am year the in le en el عام سنه", x)]
+        let year = if words.len() == 1 && words[0].len() == 4 && cal_digits(tongue_digits(words[0])) { ask_small_number(tongue_digits(words[0])) } else { 0 }
+        let now = w_date((today * 86400).to_i64(), 0)
+        let this = now.year.to_u64()
+        // Only the year: the birthday of this year may be over or not.
+        if year > 1880 && year < this { return DatesWish { kind: "age", from_: this - year - 1, to: this - year } }
+        let .Some(born) = dates_read(f[0]) else { continue }
+        if born.year < 1880 || born.year > this { continue }
+        let had = now.month.to_u64() * 100 + now.day.to_u64() >= born.month * 100 + born.day
+        if born.year == this && !had { continue }
+        let n = this - born.year - (if had { 0u64 } else { 1u64 })
+        return DatesWish { kind: "age", from_: n, to: n }
+    }
     for f in said_fits(w, "date.between") {
         if f.len() != 2 { continue }
         let (.Some(a), .Some(b)) = (dates_read(f[0]), dates_read(f[1])) else { continue }
@@ -85,6 +100,7 @@ pub fn Desk.dates_hears(mut d: Desk, line: str) -> bool {
     let today = d.time() / RING_DAY
     let said = ""
     if x.kind == "week" { said = d.word_with("date.week.is", "n", "${dates_week(x.from_)}") }
+    if x.kind == "age" { said = if x.from_ == x.to { d.word_with("age.is", "n", "${x.to}") } else { d.word("age.about").replace("{a}", "${x.from_}").replace("{b}", "${x.to}") } }
     if x.kind == "span" { said = d.word("date.span").replace("{n}", "${x.to - x.from_}").replace("{a}", d.dates_said(x.from_)).replace("{b}", d.dates_said(x.to)) }
     if x.kind == "day" {
         let far = if x.from_ > today { x.from_ - today } else { today - x.from_ }
@@ -107,5 +123,66 @@ pub fn Desk.dates_hears(mut d: Desk, line: str) -> bool {
     }
     d.glass.answer = [Line { text: said, tone: 0 }]
     d.stale = true
+    true
+}
+
+// Where things are
+
+/// "My keys are in the blue bag", "I put the passport under the bed": the thing, or "". The place has to be one to go to,
+/// so no day, no hour and no number: "the plumber is on Friday" and "my phone is on 5 percent" are something else.
+fn place_said(line: str) -> str {
+    let w = said_heard(line)
+    if w.len() < 4 || w.len() > 14 || line.contains("?") { return "" }
+    let places = said_row("place.at").split("|")
+    let heads = said_row("place.the").split("|")
+    for f in said_fits(w, "place.said") {
+        if f.len() != 2 || f[0].split(" ").len() > 4 { continue }
+        let to = f[1].split(" ")
+        if !places.contains(to[0]) || to.len() > 7 { continue }
+        // "In pain", "on fire" are no places: "the", "my" or a room written together with it are.
+        let whole = in_list("im am beim ins au", to[0])
+        if !whole && !(to.len() > 1 && (heads.contains(to[1]) || to[1].starts_with("ال") || to[1].len() > 2 && to[1].ends_with("ي"))) || whole && to.len() < 2 { continue }
+        if ask_read(cal_english(f[1])) is .Some(r) { let probe = r.clone(); if probe.cal_day().0 != "" || probe.time_of_day() is .Some(_) { continue } }
+        let digits = false
+        for c in f[1].chars() { if c >= '0' && c <= '9' { digits = true } }
+        if digits || in_list("fire flammen brand feu llamas hospital krankenhaus hopital مستشفي المستشفي", to[to.len() - 1]) { continue }
+        return f[0].clone()
+    }
+    ""
+}
+
+/// What somebody looks for: "where are my keys", "I can't find my glasses". "" for anything else.
+fn place_sought(line: str) -> str {
+    for f in said_fits(said_heard(line), "place.where") { if f.len() == 1 && f[0].split(" ").len() <= 4 { return f[0].clone() } }
+    ""
+}
+
+/// Keeps where a thing is, or says it. Nobody has to say "remember": the last place told is the one that counts.
+fn Desk.place_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 160 || d.dictating() { return false }
+    let thing = place_said(line)
+    if thing != "" {
+        let want = know_content(thing)
+        // A thing on the glass is no thing in the house, and "the clock is on the left" is about the glass.
+        if want.len() == 0 || d.plain_thing(thing) != "" { return false }
+        for f in d.know_facts() {
+            let had = know_content(place_said(f.text))
+            if had.len() == want.len() && know_holds(had, want) { let _ = d.know_drop(f.text) }
+        }
+        d.know_says(d.know_keep(know_clean(line)).0)
+        return true
+    }
+    let sought = place_sought(line)
+    if sought == "" || d.plain_thing(sought) != "" { return false }
+    let found = [f.clone() for f in d.know_about(sought) if know_content(sought).len() > 0 && place_said(f.text) != ""]
+    if found.len() > 0 {
+        d.know_show(found)
+        return true
+    }
+    let lost = false
+    for x in know_words(sought) { if said_listed(said_row("place.lost"), x) { lost = true } }
+    // A lost wallet or bank card has cards to block first: that answer comes before "I don't know where it is".
+    if !lost || d.know_answers(line).len() > 0 || d.answer_to(line) is .Some(_) { return false }
+    d.know_says(d.word("place.unknown"))
     true
 }

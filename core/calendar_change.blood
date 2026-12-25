@@ -224,6 +224,7 @@ pub fn Desk.cal_change_hears(mut d: Desk, line: str, english: str) -> bool {
         if d.plain_thing(got[0]) != "" { continue }
         if d.cal_cancel(name, got[0], false) { return true }
     }
+    if d.cal_shift_hears(name, line, w) || d.cal_before_hears(name, line, w) { return true }
     if d.cal_span_hears(name, english) { return true }
     for got in said_fits(w, "cal.when") { if d.cal_when_hears(name, line, got[0]) { return true } }
     d.cal_month_hears(name, english)
@@ -274,6 +275,94 @@ fn Desk.cal_cancel(mut d: Desk, name: str, words: str, sure: bool) -> bool {
     if !d.cal_keep(name, move keep) { return false }
     d.list_told(d.word("cal.cancelled").replace("{what}", what).replace("{when}", when))
     true
+}
+
+/// "The dentist is at 11, not 10", "Zahnarzt auf Freitag verschieben", "the meeting is now on Monday": an entry that is
+/// there gets the day and the time that were said. Anything whose name isn't in the calendar is about something else.
+fn Desk.cal_shift_hears(mut d: Desk, name: str, line: str, w: Vec<str>) -> bool {
+    for only_time in [false, true] {
+        for got in said_fits(w, if only_time { "cal.at" } else { "cal.shift" }) {
+            let found = d.cal_find(name, got[0])
+            if found.len() == 0 { continue }
+            let (day, rest) = d.cal_day_in(got[1])
+            let minute = alarm_minute(rest)
+            // "The dentist is at 9 on Friday" is one of its own.
+            if only_time && (day != 0 || minute == CAL_NO_TIME) || day == 0 && minute == CAL_NO_TIME { continue }
+            let when = if day == 0 { "" } else {
+                let t = w_date((day * 86400).to_i64(), 0)
+                "date ${t.day} ${t.month} ${t.year}"
+            }
+            let what = w_show(w_ring_field(d.cal_items(name)[found[0]], "what"))
+            // The half of the day stays as it was: the dentist at 15:00 who is "at 4" now is there at 16:00.
+            let had = cal_minute(d.cal_items(name)[found[0]])
+            let sure = minute != CAL_NO_TIME && had != CAL_NO_TIME && minute < 720 && had >= 720
+            return d.cal_move(name, CalWish { what, day: when, until: "", minute: if sure { minute + 720 } else { minute }, sure: sure || rest.contains(":"), half: 0, yearly: false, moving: true, named: true, weekly: false, weekdays: [], ask: false, end: CAL_NO_TIME })
+        }
+    }
+    false
+}
+
+/// "Remind me the day before the dentist", "eine Stunde vor dem Zahnarzt": a reminder that hangs on an entry which is
+/// there, at a time that is worked out once and shown.
+fn Desk.cal_before_hears(mut d: Desk, name: str, line: str, w: Vec<str>) -> bool {
+    for got in said_fits(w, "cal.before") {
+        // "La veille du dentiste": the day before, in one word.
+        let eve = got.len() == 1 && got[0].starts_with("la veille d")
+        if got.len() < 2 && !eve { continue }
+        let who = if eve { got[0]["la veille d".len()..got[0].len()].clone() } else { got[1].clone() }
+        if eve && who.contains(" ") { who = who[who.find(" ") ?? 0..who.len()].trim().clone() }
+        let long = got[0].clone()
+        let found = d.cal_find(name, who)
+        // "ذكرني قبل الطبيب بساعة": in Arabic how long before may come last.
+        if found.len() == 0 && !eve && d.env().tongue == "ar" { found = d.cal_find(name, got[0]); long = got[1].clone() }
+        if found.len() == 0 { continue }
+        let e = d.cal_items(name)[found[0]].clone()
+        let today = d.ahead_today()
+        let day = larger(cal_next(e, today), cal_field(e, "day"))
+        let minute = cal_minute(e)
+        let far = if eve { 1u64 } else { cal_days_long(long) }
+        let at: u64 = 540
+        if far == 0 {
+            let s = timer_length(long)
+            if s == 0 || s >= 86400 || minute == CAL_NO_TIME { continue }
+            let less_ = s / 60
+            if less_ > minute { far = 1; at = minute + 1440 - less_ } else { at = minute - less_ }
+        }
+        if far > day { return false }
+        let what = w_show(w_ring_field(e, "what"))
+        // The morning of the day before may be over: then the evening of it, and after that there is nothing to ring.
+        let now = ring_local(d.env().utc, d.zone)
+        if day - far == now / RING_DAY && at <= now % RING_DAY / 60_000 {
+            if at == 540 && now % RING_DAY / 60_000 < 1140 { at = 1140 } else { far = day + 1 }
+        }
+        if far > day || day - far < now / RING_DAY {
+            d.glass.answer = [Line { text: d.settle_word("cal.over"), tone: 6 }]
+            return true
+        }
+        d.make("remind me on ${cal_iso(day - far)} at ${cal_clock_text(at)} to $what", "")
+        return true
+    }
+    false
+}
+
+/// "The day", "2 days", "a week", "den Tag", "يومين": how many days that is, or 0.
+fn cal_days_long(words: str) -> u64 {
+    let n: u64 = 1
+    let unit: u64 = 0
+    for x in said_words(words) {
+        if ask_listed("day days evening tag tagen tage abend jour jours soir dia dias noche يوم ايام بيوم", x) { unit = 1 }
+        else if ask_listed("week weeks woche wochen semaine semaines semana semanas اسبوع اسابيع باسبوع", x) { unit = 7 }
+        else if ask_listed("يومين بيومين", x) { unit = 1; n = 2 }
+        else if ask_listed("اسبوعين باسبوعين", x) { unit = 7; n = 2 }
+        else if ask_listed("the a an on one am den einen eine ein im le la un une el una uno", x) { continue }
+        else {
+            let say = ask_small_number(ask_number_word(x))
+            for (word, k) in [("zwei", 2u64), ("drei", 3), ("deux", 2), ("trois", 3), ("dos", 2), ("tres", 3)] { if x == word { say = k } }
+            if say == 0 || say > 60 { return 0 }
+            n = say
+        }
+    }
+    n * unit
 }
 
 /// A day as the sentences of the calendar read it in any language: "14 January 2026".

@@ -1,0 +1,133 @@
+/// Days as people say them, put into the few forms that the readers of days know: "in zwei Wochen" is in 14 days,
+/// "am 3.7." and "le 3/7" are 3 July, "Freitagabend" is Friday in the evening, "la veille du 3 juillet" 1 day before.
+/// A sentence without one stays as it is.
+namespace heme
+
+const DAYS_AHEAD: str = "in dans en بعد خلال"
+const DAYS_ONE: str = "tag tage tagen jour jours dia dias day days يوم ايام يوما"
+const DAYS_WEEK: str = "woche wochen semaine semaines semana semanas week weeks اسبوع اسابيع اسبوعا"
+const DAYS_MONTH: str = "monat monate monaten mois mes meses month months شهر اشهر شهور شهرا"
+/// What stands before a date in figures. The first row leaves no doubt that the day comes first.
+const DAYS_LEAD: str = "am vom bis zum den ab le du au jusqu'au el del al hasta يوم من الي حتي"
+const DAYS_LEAD_EN: str = "on from until till by since to"
+const DAYS_THEN: str = "um a à الساعه"
+const DAYS_GERMAN: str = "montag dienstag mittwoch donnerstag freitag samstag sonnabend sonntag"
+const DAYS_PARTS: str = "abend abends nacht nachts fruh morgen morgens vormittag vormittags nachmittag nachmittags mittag mittags"
+const DAYS_FRENCH: str = "lundi mardi mercredi jeudi vendredi samedi dimanche"
+/// How the day before something is said, and how many days before it that is.
+const DAYS_BEFORE: str = "am tag vor=1|den tag vor=1|einen tag vor=1|am abend vor=1|eine woche vor=7|la veille de=1|la veille du=1|un jour avant=1|une semaine avant=7|el dia antes de=1|el dia antes del=1|un dia antes de=1|un dia antes del=1|la vispera de=1|la vispera del=1|una semana antes de=7|una semana antes del=7|قبل يوم من=1|اليوم قبل=1|قبل اسبوع من=7"
+
+/// A date in figures at word `i`: "3.7.", "3/7", "03.07.2026". The day, the month and the year, and whether the two
+/// could be the other way round. A month of 0 is no date.
+fn days_figures(w: Vec<SpokenWord>, i: u64) -> (u64, u64, u64, bool) {
+    let none = (0u64, 0u64, 0u64, false)
+    let low = spoken_low(w, i)
+    let slash = low.contains("/")
+    if !slash && !low.contains(".") { return none }
+    let p = low.split(if slash { "/" } else { "." })
+    if p.len() < 2 || p.len() > 3 { return none }
+    for x in p { if !cal_digits(x) || x.len() > 4 { return none } }
+    if p[0].len() > 2 || p[1].len() > 2 { return none }
+    let (a, b) = (ask_small_number(p[0]), ask_small_number(p[1]))
+    let year: u64 = if p.len() < 3 { 0 } else if p[2].len() == 2 { 2000 + ask_small_number(p[2]) } else if p[2].len() == 4 { ask_small_number(p[2]) } else { return none }
+    let before = if i > 0 { w[i - 1].low.clone() } else { "" }
+    let ours = in_list(DAYS_LEAD, before) || in_list(DAYS_THEN, spoken_low(w, i + 1)) && !in_list(DAYS_LEAD_EN, before)
+    // "Um 10.30" and "3.50" are none, "3.7." with its second point is one anywhere.
+    let ended = !slash && p.len() == 2 && w[i].raw.ends_with(".")
+    if in_list("um gegen at around", before) || !ours && !in_list(DAYS_LEAD_EN, before) && !(p.len() == 3 || ended && i + 1 < w.len() || slash && spoken_low(w, i + 1) == "at") { return none }
+    if a >= 1 && a <= 31 && b >= 1 && b <= 12 { return (a, b, year, slash && !ours && a <= 12 && a != b) }
+    if slash && !ours && a >= 1 && a <= 12 && b >= 1 && b <= 31 { return (b, a, year, false) }
+    none
+}
+
+/// The part of the day that a weekday is said with, as every reader knows it.
+fn days_part(low: str) -> str {
+    if in_list("abend abends nacht nachts", low) { "abends" } else if low.starts_with("nachmittag") { "nachmittags" } else if low.starts_with("mittag") { "um 12:00" } else { "morgens" }
+}
+
+/// One of these ways at word `i`: what is written instead, and how many words it takes.
+fn days_at(w: Vec<SpokenWord>, i: u64) -> (str, u64) {
+    let low = spoken_low(w, i)
+    // "Freitagabend", "Freitag Abend"
+    for day in DAYS_GERMAN.split(" ") {
+        if !low.starts_with(day) { continue }
+        if low == day { if in_list(DAYS_PARTS, spoken_low(w, i + 1)) { return ("${w[i].raw} ${days_part(spoken_low(w, i + 1))}", 2) } }
+        else if in_list(DAYS_PARTS, low[day.len()..low.len()]) { return ("$day ${days_part(low[day.len()..low.len()])}", 1) }
+    }
+    if in_list(DAYS_FRENCH, low) {
+        let part = match spoken_low(w, i + 1) { "soir" => "le soir", "matin" => "le matin", "apres-midi" => "de l'après-midi", "midi" => "à 12:00", _ => "" }
+        if part != "" { return ("${w[i].raw} $part", 2) }
+        if spoken_low(w, i + 1) == "en" && in_list("huit quinze", spoken_low(w, i + 2)) { return ("${w[i].raw} in ${if spoken_low(w, i + 2) == "huit" { "7" } else { "14" }} days", 3) }
+    }
+    for row in DAYS_BEFORE.split("|") {
+        let eq = row.find("=") ?? row.len()
+        if !row.starts_with(low) || low == "" { continue }
+        let way = row[0..eq].clone().split(" ")
+        let same = true
+        for k in 0..way.len() { if spoken_low(w, i + k) != way[k] { same = false } }
+        // "La veille du 3" leaves the 3 with the word that leads to a day.
+        if same { return ("${row[eq + 1..row.len()]} days before${if in_list("du del", way[way.len() - 1]) { " ${way[way.len() - 1]}" } else { "" }}", way.len()) }
+    }
+    let k = if low == "dentro" && spoken_low(w, i + 1) == "de" { i + 2 } else if in_list(DAYS_AHEAD, low) { i + 1 } else { 0 }
+    if k > 0 {
+        for (two, said) in [("يومين", "2 days"), ("اسبوعين", "14 days"), ("شهرين", "2 months")] { if spoken_low(w, k) == two { return ("in $said", k + 1 - i) } }
+        let n = spoken_number(spoken_low(w, k))
+        let unit = spoken_low(w, k + 1)
+        let words = k + 2 - i
+        if n == 0 && low == "بعد" && k < w.len() { n = 1; unit = spoken_low(w, k); words = k + 1 - i }
+        if n > 0 && in_list(DAYS_ONE, unit) { return ("in $n days", words) }
+        if n > 0 && in_list(DAYS_WEEK, unit) { return ("in ${n * 7} days", words) }
+        if n > 0 && in_list(DAYS_MONTH, unit) { return ("in $n months", words) }
+        if low == "in" && spoken_low(w, k) == "a" && spoken_low(w, k + 1) == "fortnight" { return ("in 14 days", 3) }
+    }
+    let (day, month, year, _) = days_figures(w, i)
+    if month > 0 { return ("$day ${lower(ask_month_name(month))}${if year > 0 { " $year" } else { "" }}", 1) }
+    ("", 0)
+}
+
+/// The sentence with these days in the words that are read.
+pub fn spoken_days(s: str) -> str {
+    if s.len() > 300 { return s.clone() }
+    let w = spoken_words(s)
+    let out = ""
+    let changed = false
+    let i: u64 = 0
+    while i < w.len() {
+        let (said, n) = days_at(w, i)
+        // Which of the two is meant is asked, see `Desk.days_which`.
+        if n == 0 || days_figures(w, i).3 {
+            out.push(w[i].raw)
+            if !w[i].glued { out.push(" ") }
+            i += 1
+            continue
+        }
+        changed = true
+        let last = w[i + n - 1].raw.clone()
+        out.push("$said${if last.ends_with(",") || last.ends_with("?") { last[last.len() - 1..last.len()].clone() } else { "" }} ")
+        i += n
+    }
+    if changed { out.trim_end().clone() } else { s.clone() }
+}
+
+/// "Meeting on 3/7 at 14:00" is the 3rd of July for some and the 7th of March for others: both are offered, and
+/// nothing is written into a calendar on a guess.
+pub fn Desk.days_which(mut d: Desk, line: str) -> bool {
+    if line.len() > 300 || !line.contains("/") || d.dictating() { return false }
+    let w = spoken_words(line)
+    for i in 0..w.len() {
+        let (a, b, year, both) = days_figures(w, i)
+        if !both { continue }
+        let offers: Vec<NextUp> = []
+        for (day, month) in [(a, b), (b, a)] {
+            let date = "$day ${ask_month_name(month)}"
+            let new = line.replace(moving_bare_word(w[i].raw), if year > 0 { "$date $year" } else { date })
+            // Only what a day belongs to is asked about: "3/4 on 1/2" may be anything.
+            if cal_wish(cal_english(new)) is .None { if make_offline(new, "", []) is .None { return false } }
+            offers.push(NextUp { say: month_date_said(d.settle_tongue(), day, month), line: new, does: .Line })
+        }
+        d.glass.answer = [Line { text: d.word("days.which"), tone: 0 }]
+        d.offer(move offers, "")
+        return true
+    }
+    false
+}

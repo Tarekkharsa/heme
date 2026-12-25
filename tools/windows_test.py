@@ -74,6 +74,13 @@ def until(f, t=5):
     while not (r := f()) and time.time() < end: time.sleep(0.03)
     return r
 
+def gone(path):
+    """Windows may still read a new shortcut for its search when the test is done with it."""
+    try: os.remove(path)
+    except FileNotFoundError: return True
+    except PermissionError: return False
+    return True
+
 # --- windows ---
 def windows(pid=None, name=None, visible=None):
     found = []
@@ -359,7 +366,7 @@ def hands():
     try:
         if check("a shortcut for the test", shortcut(link, sys.executable.replace("python.exe", "pythonw.exe"), f'"{ME}" --target "{shown}" "{f}"')): r = h.do("open_app", name=shown[:-1].upper()); check("open_app", r == (1, f"Opened {shown}."), r); check("the program is there", until(lambda: u.FindWindowW(None, shown), 10))
     finally:
-        if os.path.exists(link): os.remove(link)
+        if not until(lambda: gone(link), 20): print("     the shortcut is still held by Windows")
     w = u.FindWindowW(None, shown); r = h.do("open_app", name="no such program 7"); check("an unknown program", r[0] == 0 and "no program of that name" in r[1], r); r = h.do("open_app", name="..\\..\\evil.exe"); check("a path is not a program", r[0] == 0, r); r = h.do("list_windows"); check("list_windows", r[0] == 1 and shown in r[1], r)
     if w:
         front(h.w); r = h.do("focus_window", title="test target"); check("focus_window", r[0] == 0 if WINE else r == (1, f"In front: {shown}") and u.GetForegroundWindow() == w, r)
