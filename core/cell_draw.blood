@@ -923,6 +923,27 @@ fn w_first_size(items: Vec<WItem>, w: u64, h: u64, mode: u64) -> u64 {
     std.num.max(less(h, words) / std.num.max(round, 1), least)
 }
 
+/// Leaves out pictures and writes large figures as plain words, what a list on a small phone gives away first. False
+/// when there was nothing to leave out.
+fn w_lean(mut items: Vec<WItem>) -> bool {
+    let was = items.len()
+    items.retain({ it => !(it.does == .Dots && w_sized(it)) })
+    let changed = items.len() != was
+    for it in mut items {
+        if it.role == "big" {
+            it.role = ""
+            it.rows = 0
+            it.part = 0
+            changed = true
+        }
+        if it.kids.len() > 0 && w_lean(mut it.kids) {
+            it.cols = []
+            changed = true
+        }
+    }
+    changed
+}
+
 /// Gives every item its room on a canvas as tall as it needs, and finds the controls.
 fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     v.bare = v.at.w >= 20 && v.at.w < 24 && items.any({ it => it.does == .Month })
@@ -932,8 +953,9 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     items = w_fold(std.mem.take(mut items), w)
     stage_items(mut v, mut items, w)
     v.slim = slim
-    // On a watch the one large thing stands in the middle, and the words around it too.
-    let narrow = w < 26
+    // On a watch the one large thing stands in the middle, and the words around it too. A phone with large letters is
+    // as narrow, and no watch: there the things of a list matter more than a picture or a large figure.
+    let narrow = w < 26 && !(v.stage.thumb && !v.stage.watch)
     let large = false
     for i in 0..std.num.min(items.len(), 2) { if w_sized(items[i]) || items[i].role == "big" { large = true } }
     if narrow && large { for it in mut items { it.mid = true } }
@@ -974,6 +996,15 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
         // Large words stay large on a watch: rather the rest scrolls.
         if tall <= h || mode >= last || mode == 5 && narrow && round > 0 && large_words { break }
         mode += 1
+    }
+    // A list on a phone keeps its things in sight: a picture and large figures above them give way first, when the rows
+    // a person sees at once can't hold all of it.
+    if v.stage.seen > 0 && tall > v.stage.seen && v.stage.thumb && !v.stage.watch && items.any({ it => has_check(it) }) && w_lean(mut items) {
+        round = 0
+        for it in items { if w_has_sized(it) { round += 1 } }
+        mode = 0
+        tall = 0
+        for i in 0..items.len() { tall += w_tall(items[i], w, mode) + w_air(items, i, w, mode) }
     }
     // It has to scroll anyway, so large letters may stay. A dial or a clock comes first and fills a small screen.
     if tall > h {
