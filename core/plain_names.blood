@@ -1,0 +1,90 @@
+/// A thing asked for by its bare name: "Kalender", "show me the calendar", "ich hätte gern eine Uhr", "أرني التقويم".
+/// Nothing in such a sentence is left to guess, so nobody is asked what they meant.
+namespace heme
+
+/// A widget in a row: its kind, then what people call it in English, German, French, Spanish and Arabic, as
+/// `tongue_fold` folds it and without "the".
+const PLAIN_NAMES: str = "clock;clock;uhr;horloge;reloj;ساعه
+timer;timer;timer|kurzzeitwecker|eieruhr;minuteur|minuterie;temporizador;موقت
+stopwatch;stopwatch|stop watch;stoppuhr;chronometre|chrono;cronometro;ساعه ايقاف|ساعه توقيف
+calendar;calendar;kalender;calendrier|agenda;calendario|agenda;تقويم|رزنامه
+notes;notes|notepad;notizen|notizzettel;notes|bloc-notes;notas|bloc de notas;ملاحظات
+shopping;shopping list|grocery list|groceries;einkaufsliste|einkaufszettel;liste de courses|liste des courses;lista de la compra|lista de compras;قائمه تسوق|قائمه مشتريات
+to-do;to-do list|todo list|to do list|task list;aufgabenliste|to-do-liste|todo-liste;liste de taches;lista de tareas;قائمه مهام
+calculator;calculator;taschenrechner|rechner;calculatrice;calculadora;اله حاسبه|حاسبه
+habits;habits|habit tracker;gewohnheiten;habitudes;habitos;عادات
+weather;weather|weather forecast;wetter|wetterbericht;meteo;tiempo;طقس
+budget;money book|budget|expenses;ausgaben|haushaltsbuch;depenses|budget;gastos|presupuesto;مصاريف|ميزانيه
+medicine;medicine|medication|pills;medikamente|tabletten;medicaments;medicinas|medicamentos|pastillas;ادويه|دواء
+dice;dice;wurfel;des a jouer;dado|dados;نرد
+headlines;news|headlines;schlagzeilen;actualites|actus;noticias;اخبار"
+
+/// What may stand before the name when somebody wants to see it.
+const PLAIN_LEADS: str = "can you show me|can i see|show me|show|open|open up|bring up|i want to see|let me see|i want|i need|i'd like|i would like|can i have|give me|make me|make|start|starte|starten sie|demarre|demarrez|lance|lancez|inicia|inicie|empieza|ابدا|شغل|zeig mir|zeige mir|zeig|zeige|zeigen sie mir|offne|offnen sie|mach auf|ich will|ich mochte|ich hatte gern|ich hatte gerne|ich brauche|gib mir|geben sie mir|mach mir|mach|mache mir|machen sie mir|montre-moi|montre moi|montrez-moi|montrez moi|montre|affiche|affichez|ouvre|ouvrez|je veux|je veux voir|je voudrais|j'aimerais|j'ai besoin d'|j'ai besoin de|j'ai besoin d' une|donne-moi|donnez-moi|fais-moi|faites-moi|muestrame|muestreme|muestra|ensename|abre|abra|quiero|quiero ver|quisiera|necesito|dame|deme|hazme|ponme|pon|ارني|اريني|اعرض|اعرض لي|اظهر|اظهر لي|افتح|افتح لي|اريد|اريد ان اري|احتاج|احتاج الي|اعطني|اعمل لي|اصنع لي"
+const PLAIN_SMALL: str = "the a an my mein meine meinen den die das der ein eine einen le la les l mon ma mes un une el los las mi mis una unos unas"
+const PLAIN_KIND: str = "please|bitte|s'il te plait|s'il vous plait|por favor|من فضلك|لو سمحت|رجاء"
+
+/// The kind of widget a sentence names and nothing else, the language of the name or "" when two share it, and the
+/// name alone in the person's own letters. The first is "" for any other sentence.
+pub fn thing_named(line: str) -> (str, str, str) {
+    let none = ("", "", "")
+    if line.len() == 0 || line.len() > 80 { return none }
+    let w = tongue_words(line)
+    if w.len() == 0 || w.len() > 9 { return none }
+    let low = [x.low.clone() for x in w]
+    let from: u64 = 0
+    let to = low.len()
+    for way in PLAIN_KIND.split("|") {
+        let k = thing_tail(low, from, to, way)
+        to -= k
+        from += thing_head(low, from, to, way)
+    }
+    let long: u64 = 0
+    for way in PLAIN_LEADS.split("|") { long = larger(long, thing_head(low, from, to, way)) }
+    from += long
+    // "Zeig mir bitte den Kalender".
+    if from + 1 < to && in_list("please bitte", low[from]) { from += 1 }
+    if from + 1 < to && in_list(PLAIN_SMALL, low[from].replace("'", "")) { from += 1 }
+    if from >= to { return none }
+    let name = std.text.join([low[i].clone() for i in from..to], " ")
+    // "The" is written onto Arabic words, and onto each of two.
+    let bare = std.text.join([thing_bare(low[i]) for i in from..to], " ")
+    let kind = ""
+    let tongue = ""
+    for row in PLAIN_NAMES.split("\n") {
+        let f = row.split(";")
+        for (i, t) in [(1u64, "en"), (2u64, "de"), (3u64, "fr"), (4u64, "es"), (5u64, "ar")] {
+            for way in f[i].split("|") {
+                if way != name && !(t == "ar" && way == bare) { continue }
+                tongue = if kind == "" { t.clone() } else { "" }
+                kind = f[0].clone()
+            }
+        }
+    }
+    if kind == "" { return none }
+    // "Tiempo" alone could be time.
+    if name == "tiempo" { return (kind, tongue, "el tiempo") }
+    (kind, tongue, std.text.join([moving_bare_word(w[i].raw) for i in from..to], " "))
+}
+
+fn thing_bare(x: str) -> str { if x.starts_with("ال") && x.len() > 6 { x[4..x.len()].clone() } else { x.clone() } }
+
+/// How many words of `low` between `from` and `to` are the ones of `way`, at the front.
+fn thing_head(low: Vec<str>, from: u64, to: u64, way: str) -> u64 {
+    let want = way.split(" ")
+    if from + want.len() >= to { return 0 }
+    for i in 0..want.len() { if low[from + i] != want[i] { return 0 } }
+    want.len()
+}
+
+fn thing_tail(low: Vec<str>, from: u64, to: u64, way: str) -> u64 {
+    let want = way.split(" ")
+    if from + want.len() >= to { return 0 }
+    for i in 0..want.len() { if low[to - want.len() + i] != want[i] { return 0 } }
+    want.len()
+}
+
+/// Whether a widget of this kind is there, whatever it is called.
+fn Desk.thing_there(d: Desk, kind: str) -> bool {
+    d.store.files.any({ f => f.path.starts_with("widgets/") && (f.text.starts_with("widget $kind\n") || f.text.starts_with("widget $kind-") || f.text.starts_with("widget $kind ")) })
+}
