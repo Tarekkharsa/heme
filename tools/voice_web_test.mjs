@@ -47,7 +47,7 @@ const PRETEND = (ears, voices) => `
   window.SpeechRecognition = class {
     static async available(o) { return o.processLocally ? 'available' : 'available' }
     start(track) { this.track = track; written.push({ lang: this.lang, here: this.processLocally, track: track instanceof MediaStreamTrack, live: track?.readyState }) }
-    stop() { const said = hears.shift() ?? ''; setTimeout(() => { this.onresult?.({ results: [[{ transcript: said }]] }); this.onend?.() }, 20) }
+    stop() { const said = hears.shift() ?? ''; setTimeout(() => { this.onresult?.({ results: [[{ transcript: said }]] }); this.onend?.() }, window.slow ?? 20) }
     abort() { setTimeout(() => this.onend?.()) } }` : `delete window.SpeechRecognition; delete window.webkitSpeechRecognition`}`
 
 // Chrome
@@ -123,6 +123,14 @@ try {
     await t.say('lies den Bildschirm vor', ' sprechen ')
     check('German is written down and said in German', await until(() => t.js(`written.at(-1)?.lang.startsWith('de') && spoken.at(-1)?.voice === 'Hier'`), 6000), await t.js('[written, spoken]'))
     await t.shot('de'); await t.close()
+  }
+  { // A call, hands free, with ears that need longer than the person: the second sentence waits, and none is lost.
+    const t = await tab(true, true); await sleep(1200); await t.js(`window.slow = 2500; hears.push('a clock', 'a shopping list with milk and bread')`)
+    await t.tap(await t.spot(' talk '))
+    check('one tap begins a call with the ears of the browser', await until(async () => /hang up/.test(await t.text()), 4000), await t.text())
+    check('two sentences soon after each other are both done', await until(async () => /milk/i.test(await t.text()) && await t.js(`heme.text().length > 0 && written.length >= 2`), 20000), [await t.js('[hears, written.length]'), await t.text()]); await t.shot('call')
+    await t.js(`for (const c of 'have I a clock?\r') heme.key(c.charCodeAt(0))`); await sleep(500); check('the first one too', /clock/i.test(await t.text()), await t.text())
+    await t.close()
   }
   check('nothing went wrong in the page', errors.length === 0, errors)
 } finally { cdp.close(); chrome.kill(); hub.kill() }
