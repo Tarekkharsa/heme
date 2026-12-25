@@ -410,7 +410,10 @@ const own = (who, what, p) => check(who, `${what}: nothing is left in English`, 
     check(who, 'a press ticks the box', await p.press('[role=checkbox]', 'حليب') && (await see(), has('checkbox', 'حليب', n => String(n.checked) === 'true')), shown)
     await p.say('طبيب الأسنان الجمعة الساعة 10'); await see()
     check(who, 'a sentence after a tick is an appointment and no item of the list', !has('checkbox', /طبيب/) && has('StaticText', /في تقويمك/), shown)
-    check(who, 'and its day says the date and what is on it', has('button', /^\d+ \S+ \d{4}: طبيب الأسنان 10:00$/), shown); arabic('a calendar')
+    // On the last Fridays of a month the next one is on another page of the calendar. Then the answer names the date.
+    const today = new Date(), friday = new Date(today); friday.setDate(today.getDate() + ((5 - today.getDay() + 7) % 7 || (today.getHours() < 10 ? 0 : 7)))
+    const on = friday.getMonth() === today.getMonth() ? has('button', /^\d+ \S+ \d{4}: طبيب الأسنان 10:00$/) : has('StaticText', new RegExp(`طبيب الأسنان، الجمعة ${friday.getDate()} \\S+، 10:00`))
+    check(who, 'and its day says the date and what is on it', on, shown); arabic('a calendar')
     await p.shot(`${shots}/people-page-arabic.png`)
     await p.say('اكتب مقالاً'); await p.keys('عن البحر\nسطر ثان'); await see()
     const field = tree.find(n => n.role === 'textbox'), caret = await p.js(`(() => { const t = document.getElementById('type'); return t.selectionStart === t.value.length && t.selectionEnd === t.value.length })()`)
