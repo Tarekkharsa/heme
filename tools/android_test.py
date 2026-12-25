@@ -432,7 +432,7 @@ esac
         s = state(); time.sleep(0.6)
 
         adb("logcat", "-b", "main", "-c"); say("[BLANK_AUDIO]"); check("first Heme says why, then Android asks", shows("keeps no recording", 4) and waits(lambda: "ermission" in focus()), focus()); shot("circle-asks"); time.sleep(24); check("a late no is explained", tap_text("don.t allow") and shows("microphone"), words()); shot("circle-refused"); check("and nothing was recorded", "mic open" not in log() and state()["heard"] == "0")
-        ready(); say("[BLANK_AUDIO]"); check("a yes the next time", tap_text("while using the app") and waits(granted)); check("and it listens at once", waits(lambda: "mic open" in log()), log()); time.sleep(1); tap("tap when done"); check("until a tap says it is done", waits(lambda: "mic closed" in log(), 2), log()); check("noise is not a wish", shows("heard nothing"), words())
+        ready(); say("[BLANK_AUDIO]"); check("a yes the next time", tap_text("while using the app") and waits(granted)); check("and it listens at once", waits(lambda: "mic open" in log()), log()); check("in a call, since the question took the finger away", shows("hang up"), words()); time.sleep(1); tap("hang up"); check("until a tap hangs up", waits(lambda: "mic closed" in log(), 2), log()); ready(); say("[BLANK_AUDIO]"); check("noise is not a wish", shows("heard nothing"), words())
         ready(); adb("logcat", "-b", "main", "-c")
 
         # It was open when Android asked, and Android brings it back after that.
