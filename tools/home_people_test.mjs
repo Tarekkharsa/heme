@@ -134,9 +134,12 @@ try {
 
   n = calls().length
   await type('turn the hall light on at sunset')
-  await sleep(4000)
-  check('a timed deed is said honestly and not half built', calls().length === n && /time|later|not yet/i.test(flat(await phone())), await phone())
+  check('a deed for sunset is planned, and not done now', await shows('Planned: turn on', 15000) && /at sunset \(\d\d?:\d\d\)/.test(flat(await phone())) && calls().length === n, await phone())
   await shot('later-phone')
+  await type('what is planned at home')
+  check('the plan is in the list', await shows('Hall light', 15000) && /sunset/.test(flat(await phone())), await phone())
+  await type('stop turning on the hall light'); await sleep(3000); await type('what is planned at home')
+  check('and one sentence takes it away', await until(async () => !/sunset/.test(flat(await phone())), 15000) && calls().length === n, await phone())
 
   n = calls().length
   await type('all lights off')
