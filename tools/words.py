@@ -276,6 +276,7 @@ DAY = [
     ("meant.again.none", "There is nothing to do again yet.", "لا يوجد شيء لأكرره بعد.", "Es gibt noch nichts, was ich wiederholen könnte.", "Il n’y a encore rien à refaire.", "Todavía no hay nada que repetir."),
     ("meant.renamed", "{old} is now called {new}.", "{old} اسمه الآن {new}.", "{old} heißt jetzt {new}.", "{old} s’appelle maintenant {new}.", "{old} ahora se llama {new}."),
     ("cal.moved", "{what} is now on {when}.", "{what} الآن في {when}.", "{what} ist jetzt am {when}.", "{what} est maintenant le {when}.", "{what} es ahora el {when}."),
+    ("cal.moved.every", "{what} is now {when}.", "{what} الآن {when}.", "{what} ist jetzt {when}.", "{what} est maintenant {when}.", "{what} es ahora {when}."),
     ("cal.none", "There is no {what} in your calendar.", "لا يوجد {what} في تقويمك.", "In Ihrem Kalender steht kein {what}.", "Il n’y a pas de {what} dans votre calendrier.", "No hay {what} en su calendario."),
     ("cal.which", "Which day is that? Say it with the day, such as on Friday at 10.", "أي يوم؟ قله مع اليوم، مثل يوم الجمعة الساعة 10.", "Welcher Tag ist das? Sagen Sie es mit dem Tag, zum Beispiel am Freitag um 10.", "Quel jour ? Dites-le avec le jour, par exemple vendredi à 10h.", "¿Qué día es? Dígalo con el día, por ejemplo el viernes a las 10."),
     ("cal.over", "That day is over already. Say another one.", "هذا اليوم انتهى. قل يوماً آخر.", "Dieser Tag ist schon vorbei. Sagen Sie einen anderen.", "Ce jour est déjà passé. Dites-en un autre.", "Ese día ya pasó. Diga otro."),

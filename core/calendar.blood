@@ -619,8 +619,13 @@ fn Desk.cal_move(mut d: Desk, name: str, w: CalWish) -> bool {
     let span = less(cal_field(old, "last"), first)
     let minute = if w_ring_field(old, "time") is .Num(_) { cal_field(old, "time") } else { CAL_NO_TIME }
     if w.minute != CAL_NO_TIME { minute = if w.sure { w.minute } else { ring_hour(w.minute, w.half, false, false, false, true).0 } }
+    let weekly = w_show(w_ring_field(old, "every")) == "week"
+    // A weekly one is moved from the next time it comes, not from the first time it came.
+    let from = if weekly { larger(cal_next(old, today), first) } else { first }
     let day = first
-    if w.day != "" {
+    if w.day.starts_with("week ") && ask_small_number(w.day[5..w.day.len()]) < 7 {
+        day = d.cal_move_weekday(from, ask_small_number(w.day[5..w.day.len()]), minute)
+    } else if w.day != "" {
         let (to, why) = d.cal_day_of(w.day, if minute == CAL_NO_TIME { 1439 } else { minute })
         if why != "" {
             d.glass.answer = [Line { text: d.settle_word("cal.over"), tone: 6 }]
@@ -630,11 +635,41 @@ fn Desk.cal_move(mut d: Desk, name: str, w: CalWish) -> bool {
     }
     let what = w_show(w_ring_field(old, "what"))
     let end = if w_ring_field(old, "end") is .Num(_) { cal_field(old, "end") } else { CAL_NO_TIME }
+    // "Push the standup to 9:30" of one that comes every weekday: every one of them gets the new time.
+    if weekly && w.day == "" {
+        let all: Vec<WVal> = []
+        let moved: Vec<WVal> = []
+        for e in items {
+            if w_show(w_ring_field(e, "what")) == what && w_show(w_ring_field(e, "every")) == "week" {
+                let one = cal_record(what, cal_field(e, "day"), cal_field(e, "day"), minute, if w_ring_field(e, "end") is .Num(_) { cal_field(e, "end") } else { CAL_NO_TIME }, "week", cal_field(e, "until"))
+                moved.push(one.clone())
+                all.push(one)
+            } else { all.push(e.clone()) }
+        }
+        if !d.cal_keep(name, move all) { return false }
+        d.glass.entry = what.clone()
+        d.glass.answer = [Line { text: d.settle_word("cal.moved.every").replace("{what}", what).replace("{when}", d.cal_all_when(moved)), tone: 0 }]
+        return true
+    }
     let entry = cal_record(what, day, if span > 0 { day + span } else { day }, minute, end, w_show(w_ring_field(old, "every")), cal_field(old, "until"))
-    if !d.cal_give(name, "moved", [cal_num(best), entry]) { return false }
+    if !d.cal_give(name, "moved", [cal_num(best), entry.clone()]) { return false }
     d.glass.entry = what.clone()
-    d.glass.answer = [Line { text: d.settle_word("cal.moved").replace("{what}", what).replace("{when}", d.cal_when(day, if span > 0 { day + span } else { day }, minute)), tone: 0 }]
+    if weekly { d.glass.answer = [Line { text: d.settle_word("cal.moved.every").replace("{what}", what).replace("{when}", d.cal_said_when(entry, day)), tone: 0 }] }
+    else { d.glass.answer = [Line { text: d.settle_word("cal.moved").replace("{what}", what).replace("{when}", d.cal_when(day, if span > 0 { day + span } else { day }, minute)), tone: 0 }] }
     true
+}
+
+/// The day a weekday names for an entry that is moved: the next one from now, today while its time is still to come,
+/// and a week later when that is the day it is on already. "Move the dentist to Friday", "change the dentist to Friday"
+/// and "the dentist is now on Friday" agree.
+fn Desk.cal_move_weekday(d: Desk, was: u64, weekday: u64, minute: u64) -> u64 {
+    let today = d.ahead_today()
+    let now = ring_local(d.env().utc, d.zone) % RING_DAY / 60_000
+    let start = if minute != CAL_NO_TIME && minute > now { today } else { today + 1 }
+    let day = start
+    for k in 0u64..7 { if cal_weekday(start + k) == weekday { day = start + k; break } }
+    if day == was { day += 7 }
+    day
 }
 
 /// What lies on a day without ringing then: the whole day, or one of several days. For "show me Tuesday".
