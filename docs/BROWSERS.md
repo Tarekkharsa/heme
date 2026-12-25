@@ -28,13 +28,13 @@ is skipped. Pictures go to `out/shots/engines/`, with what a screen reader finds
 | Understands more of what you say with a model on the device, after a yes (the `meaning` job; `node tools/meaning_web_test.mjs`) | yes, tried | not tried; needs WebAssembly SIMD | not tried; needs WebAssembly SIMD |
 | Understands free talk and answers plain questions with an AI in the page, after a yes (the `brain` job, 3.4 GB; `node tools/brain_web_test.mjs`, and `tools/brain_real_test.mjs` with the real model) | on a computer with a graphics card the browser can use (WebGPU) and 8 GB of memory; tried in Chrome 158 on Linux with WebGPU switched on. Not on a phone | not tried; needs WebGPU and JSPI | not tried; needs WebGPU, JSPI and relaxed SIMD |
 | Heme hears by itself, without a computer in the circle, with ears it fetches once after a yes (the `ears` job; `node tools/ears_web_test.mjs real`) | yes, tried | yes, tried | yes, tried |
-| The browser's own ears, used until Heme's are here | Chrome 139 and later, where the speech pack is on the device | no | no |
+| The browser's own ears, fetched at the first press of talk, with the words on the screen while they are spoken | Chrome 139 and later, on the device, for the languages it has a pack for (not Arabic) | no | no |
 | A notice of the system when something rings | yes | yes | only from the home screen, see below |
 | Shaking when something rings | Android | no | no |
 | Full screen button | yes | yes | not on an iPhone |
 | The phone's share sheet | Android | Android | yes |
 
-Heme hears by itself in all three: after one yes it fetches a helper that understands English, Arabic, German, French and Spanish
+Heme hears by itself in all three. Chrome uses its own ears on the device where it has them. Everywhere else, after one yes, Heme fetches a helper that understands English, Arabic, German, French and Spanish
 (about 570 MB, or about 400 MB where the graphics chip reckons with half-size numbers), keeps it on the device and hears with it from
 then on, also without the internet. The sound never leaves the device. `node tools/ears_web_test.mjs real` fetches it in each engine over
 a line that breaks off once, and lets it hear ten sentences said by natural voices in the five languages, silence and noise. In the

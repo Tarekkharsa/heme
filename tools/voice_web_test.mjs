@@ -44,11 +44,21 @@ const PRETEND = (ears, voices) => `
     speak(u) { spoken.push({ text: u.text, lang: u.lang, rate: u.rate, voice: u.voice?.name }); now = u; setTimeout(() => { if (now === u) { now = null; u.onend?.() } }, 60 * u.text.length) },
     cancel() { const u = now; now = null; if (u) setTimeout(() => u.onerror?.({ error: 'interrupted' })) } } })` : `delete window.speechSynthesis; delete window.SpeechSynthesisUtterance`};
   ${ears ? `
+  // As Chrome's: one that listens along writes while the person speaks, and one that is given a recording when that ends.
+  window.deaf = false;
   window.SpeechRecognition = class {
-    static async available(o) { return o.processLocally ? 'available' : 'available' }
-    start(track) { this.track = track; written.push({ lang: this.lang, here: this.processLocally, track: track instanceof MediaStreamTrack, live: track?.readyState }) }
-    stop() { const said = hears.shift() ?? ''; setTimeout(() => { this.onresult?.({ results: [[{ transcript: said }]] }); this.onend?.() }, window.slow ?? 20) }
-    abort() { setTimeout(() => this.onend?.()) } }` : `delete window.SpeechRecognition; delete window.webkitSpeechRecognition`}`
+    static async available(o) { return 'available' }
+    start(track) { this.track = track; this.along = this.interimResults; if (this.along) { this.results = []; this.quiet = 1e9; const c = this.ctx = new AudioContext(), a = this.level = c.createAnalyser(); c.createMediaStreamSource(new MediaStream([track])).connect(a); this.beat = setInterval(() => this.hear(), 50); return }
+      written.push({ lang: this.lang, here: this.processLocally, track: track instanceof MediaStreamTrack, live: track?.readyState }) }
+    // A sentence begins where there is sound after half a second without.
+    hear() { const b = new Float32Array(2048); this.level.getFloatTimeDomainData(b); if (!b.some(x => Math.abs(x) > .05)) return void (this.quiet += 50)
+      const begins = this.quiet >= 500; this.quiet = 0; if (deaf || !begins || !hears.length) return
+      const said = hears.shift(); this.results.push([{ transcript: said }]); this.results.at(-1).isFinal = false; const i = this.results.length - 1
+      written.push({ lang: this.lang, here: this.processLocally, track: this.track instanceof MediaStreamTrack, live: this.track?.readyState, along: true })
+      const tell = () => this.onresult?.({ resultIndex: i, results: this.results }); setTimeout(tell, 300); setTimeout(() => { this.results[i].isFinal = true; tell() }, window.slow ?? 1900) }
+    stop() { if (this.along) { clearInterval(this.beat); if (this.ctx.state !== 'closed') this.ctx.close(); return void setTimeout(() => this.onend?.(), 10) }
+      const said = hears.shift() ?? ''; setTimeout(() => { this.onresult?.({ results: [[{ transcript: said }]] }); this.onend?.() }, window.slow ?? 20) }
+    abort() { clearInterval(this.beat); if (this.ctx && this.ctx.state !== 'closed') this.ctx.close(); setTimeout(() => this.onend?.()) } }` : `delete window.SpeechRecognition; delete window.webkitSpeechRecognition`}`
 
 // Chrome
 const port = await new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)) }) })

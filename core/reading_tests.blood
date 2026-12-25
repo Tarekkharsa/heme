@@ -336,7 +336,7 @@ test "reading: in a call the next wish is done while the answer to the last one 
     t.d.call_start()
     t.run(200)
     for (id, _) in [(90_000_900u64, 0u64), (90_000_901, 0)] {
-        t.d.far.call.takes.push(CallTake { id, seq: 1, ear: "", over: false, loud: false, open: false, words: .None, since: t.now })
+        t.d.far.call.takes.push(CallTake { id, seq: 1, ear: "", over: false, loud: false, mixed: false, open: false, words: .None, since: t.now })
     }
     // Somebody goes on speaking all the while.
     t.d.far.call.hear.on = true
@@ -349,4 +349,42 @@ test "reading: in a call the next wish is done while the answer to the last one 
     t.d.far.call.hear.on = false
     t.run(3000)
     assert t.said.len() >= 2 && t.d.far.call.says.len() == 0 && t.d.far.call.on
+}
+
+/// Sound at the microphone for `ms`, while the browser's ears write along what they have in `so_far`.
+fn Alone.talks(mut t: Alone, ms: u64, so_far: str) {
+    let a = ct_voice(77, ms, 12_000, 125, 16_000)
+    for i in 0..ms / 50 {
+        let part: Vec<i64> = []
+        for x in i * 800..i * 800 + 800 { part.push(a[x]) }
+        t.d.sound_in(ct_pcm(part))
+        if i == ms / 100 && so_far != "" { t.d.ears_note("@ears.words $so_far") }
+        t.run(50)
+    }
+    for _ in 0u64..30 { t.d.sound_in(ct_pcm(ct_noise(5, 50, 60))); t.run(50) }
+}
+
+test "reading: whoever talks while the browser's own voice speaks is heard, and Heme never answers itself" {
+    let t = ra_alone(RA_PHONE)
+    t.d.call_start()
+    t.run(200)
+    for _ in 0u64..20 { t.d.sound_in(ct_pcm(ct_noise(5, 50, 60))); t.run(50) }
+    t.heard = "a clock"
+    t.hold = true
+    t.talks(1200, "a clock")
+    assert t.d.has_widget("clock") && t.d.far.call.saying && t.said.len() == 1
+    // Its own voice comes back, a little wrong: it goes on, and nothing is shown or done.
+    let turns = t.d.far.call.turn
+    t.heard = "a clock with a date"
+    t.talks(1200, "a clock with a")
+    assert t.d.far.call.saying && t.stops == 0 && t.d.far.call.turn == turns && t.d.hearing() == ""
+    // Somebody speaks behind it: Heme is silent as soon as that is known, and does what was said.
+    t.heard = "a clock with the date a shopping list with milk and bread"
+    t.talks(1600, "a clock with the date a shopping list with")
+    assert t.stops == 1 && t.d.has_widget("shopping") && t.d.far.call.turn == turns + 1
+    // One word is enough when it is "stop".
+    assert t.d.far.call.saying
+    t.heard = "stop"
+    t.talks(600, "stop")
+    assert t.stops == 2 && !t.d.far.call.saying && t.d.far.call.on
 }

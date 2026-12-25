@@ -46,6 +46,8 @@ pub struct Far {
     call: Call
     /// Counts what the voice was told to do, so that a spoken line that did that isn't answered aloud as well.
     voiced: u64
+    /// What is the same after every wish and was said aloud once: that it is kept, and that it rings only while Heme is open.
+    told_once: Vec<str>
     /// The job in which the system's own voice says `say_text`, and the text that a new speed says again.
     says_job: u64, again: str
     /// The sentence that was still being written down when the button went down again, and its words once they came:
@@ -84,7 +86,7 @@ pub fn Far.new() -> Far {
         out: [], jobs: [], asks: [], next: 1, panels: [], pressed: false, holding: false
         unlocking: false, unlock_due: false, ear: "", aloud: false
         say_to: "", say_text: "", wav: [], saids: [], cards: [], needs_left: 0, needs_until: 0
-        offers_at: 0, hands_at: 0, heard: Heard { take: 0, text: "" }, soon_rests: 0, own: OwnKey.new(), call: Call.new(), voiced: 0, says_job: 0, again: ""
+        offers_at: 0, hands_at: 0, heard: Heard { take: 0, text: "" }, soon_rests: 0, own: OwnKey.new(), call: Call.new(), voiced: 0, told_once: [], says_job: 0, again: ""
     }
 }
 
@@ -389,7 +391,7 @@ fn Desk.far_words(mut d: Desk, words: str) {
         return
     }
     let said = d.far.voice.words.clone()
-    if d.far_next(said) { return }
+    if d.far_page_shuts(said) || d.far_next(said) { return }
     if d.agents_spoken(said) { return }
     if d.home_spoken(said) { return }
     // What is said to the voice itself is for this device, never a deed on a computer. So is dropping what was just made, and
@@ -406,14 +408,57 @@ fn Desk.far_words(mut d: Desk, words: str) {
     // What this device can make by itself needs no model to be understood.
     if means is .Unsure { .. } { if d.is_wish(said) || d.several_spoken(said) { means = .Make { words: said.clone() } } }
     if means is .Unsure { why } {
+        // While cards wait, what is asked back about one of them comes first.
+        let general = why == VOICE_LOST || why == VOICE_NOT_LATER
+        if (general || d.far.cards.len() == 0) && d.far_typed(said, false) { return }
         // The rules are sure of what they know. For the rest a model may look, if there is one.
         let id = d.far.voice.take
         let ask = if d.far.call.on { d.call_prompt() } else { intent_prompt(said, d.computers(), d.far.cards) }
         if d.think(Asker { kind: .Voice, id, peer: "" }, ask) { return }
+        // What comes nearest is offered, as it is under a typed line.
+        if general && d.far_typed(said, true) { return }
         d.far_answer(why)
         return
     }
     d.far_act(means, false)
+}
+
+const PAGE_SHUTS: str = "close|close it|close this|close that|close the page|go back|back"
+
+/// A page that only shows something goes away at the next sentence, or it would cover what that sentence makes. True
+/// when closing it was all that was asked.
+fn Desk.far_page_shuts(mut d: Desk, said: str) -> bool {
+    if d.over != .Ahead && d.over != .Help && d.over != .Rewind && d.over != .Launcher { return false }
+    d.over = .None
+    d.stale = true
+    if !reading_is(PAGE_SHUTS, said) { return false }
+    d.far_answer("Done.")
+    true
+}
+
+/// Does with a spoken sentence what the same sentence does when it is typed. False, and nothing is done, when Heme would
+/// not know it there either; with `nearest` its offers of what comes near are an answer too.
+fn Desk.far_typed(mut d: Desk, said: str, nearest: bool) -> bool {
+    // The page of help is there to be read, with a hand on it. Whoever asks aloud is told.
+    if d.plain(said) is .Help || d.meaning(said) is .Quiet && reading_is("help", said) {
+        d.far_answer("${d.settle_word("plain.help.1")} ${d.settle_word("plain.help.2")} ${d.settle_word("plain.help.4")}")
+        return true
+    }
+    // Commands are typed. A sentence that only sounds like one is no reason to run it.
+    if d.meaning(said) is .Nothing | .Plugin | .Quiet | .Shell { return false }
+    let was = d.clone()
+    let voiced = d.far.voiced
+    let asked = d.glass.making is .Some(_)
+    d.remote = true
+    d.said_by_person(said)
+    d.remote = false
+    // A model that is only asked what this means is asked by the voice itself, which knows what was said before.
+    if !asked && d.glass.making is .Some(_) || !nearest && d.brain_lacks() {
+        d = move was
+        return false
+    }
+    d.far_made(voiced)
+    true
 }
 
 /// A model said what the words meant.
@@ -445,15 +490,7 @@ fn Desk.far_act(mut d: Desk, means: Intent, foreign: bool) {
             d.remote = true
             d.said_by_person(words)
             d.remote = false
-            // It was something to read, or to stop reading: that is the answer.
-            if d.far.voiced != voiced {
-                d.far.aloud = false
-                if d.far.voice.phase is .Thinking { voice_enter(mut d.far.voice, .Idle, d.now) }
-                return
-            }
-            // A model is asked what that means, and then there is something to say.
-            if d.glass.making is .Some(k) { if k.round == 0 { return } }
-            d.far_answer(d.wish_told())
+            d.far_made(voiced)
         }
         .Reply { .. } => d.far_answer("Answer that one where it was asked, for now.")
         .Stop => d.stop_all()
@@ -466,6 +503,19 @@ fn Desk.far_act(mut d: Desk, means: Intent, foreign: bool) {
         }
         .Unsure { why } => d.far_answer(why)
     }
+}
+
+/// Answers for a sentence that was just done. `voiced` is how much had been read aloud before it.
+fn Desk.far_made(mut d: Desk, voiced: u64) {
+    // It was something to read, or to stop reading: that is the answer.
+    if d.far.voiced != voiced {
+        d.far.aloud = false
+        if d.far.voice.phase is .Thinking { voice_enter(mut d.far.voice, .Idle, d.now) }
+        return
+    }
+    // A model is asked what that means, and then there is something to say.
+    if d.glass.making is .Some(k) { if k.round == 0 { return } }
+    d.far_answer(d.wish_told())
 }
 
 /// Shows an answer, and says it aloud when it was asked aloud.

@@ -178,7 +178,7 @@ async function chromeHere(dir, more = []) {
     const send = (m, p) => raw(m, p, sessionId), js = async x => (await send('Runtime.evaluate', { expression: x, awaitPromise: true, returnByValue: true, userGesture: true })).result?.result?.value
     await send('Page.enable'); await send('Runtime.enable')
     await send('Emulation.setDeviceMetricsOverride', phone ? { width: 390, height: 844, deviceScaleFactor: 3, mobile: true } : { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
-    await send('Page.addScriptToEvaluateOnNewDocument', { source: MIC + ';\n' + script })
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: MIC + ';\ndelete window.SpeechRecognition; delete window.webkitSpeechRecognition;\n' + script })
     await send('Page.navigate', { url: `http://localhost:${port}/` }); await until(() => js('!!window.heme && !!heme.text()'), 15000)
     await until(() => js('typeof earer === "object" && !!earer'), 5000); await js(WATCH)
     const key = (how, k) => send('Input.dispatchKeyEvent', { type: how === 'down' ? 'rawKeyDown' : 'keyUp', key: k, code: k, windowsVirtualKeyCode: 120, nativeVirtualKeyCode: 120 })
@@ -256,6 +256,26 @@ async function fast() {
       await t.tap(); await sleep(600)
       const s = await t.text()
       check('ears that would send the sound away are not offered where Heme can fetch its own', /To hear you, Heme fetches a helper once/.test(s) && !/Where your voice goes/.test(s) && (await t.js('written.length')) === 0, s)
+      await t.close()
+    }
+    { // Chrome can fetch a small pack of its own that stays on the device: one press, no question, nothing of 400 MB, and
+      // the words stand on the screen while they are spoken.
+      const own = `window.written = []; window.got = 0; window.heardNow = null; window.SpeechRecognition = class {
+        static async available(o) { return o.processLocally && !got ? 'downloadable' : 'available' }
+        static async install() { await new Promise(r => setTimeout(r, 1500)); got = 1; return true }
+        start(track) { this.results = []; written.push({ lang: this.lang, here: this.processLocally, along: this.interimResults, track: track instanceof MediaStreamTrack }); if (this.interimResults) window.heardNow = (text, done) => { const i = this.results.findIndex(r => !r.isFinal), at = i < 0 ? this.results.length : i; this.results[at] = [{ transcript: text }]; this.results[at].isFinal = !!done; this.onresult?.({ resultIndex: at, results: this.results }) } }
+        stop() { setTimeout(() => this.onend?.()) } abort() { this.stop() } }`
+      const t = await chrome.tab(port, { script: own, phone: false }); await sleep(1200)
+      await t.tap(); await sleep(500)
+      check('where the browser can get ears of its own, a tap gets them, and says so without a question', /getting ready to hear you/.test(await t.text()) && !/Hear me here|400 MB/.test(await t.text()), await t.text()); await t.shot('near')
+      check('then the call begins by itself', await until(async () => /hang up/.test(await t.text()), 8000), await t.text())
+      check('nothing large was fetched', (await t.js('earsSeen.length')) === 0, await t.js('earsSeen'))
+      await until(() => t.js('micOpen() && !!heardNow'), 5000); await sleep(500)
+      await t.js(`micSay(${JSON.stringify(MADE)})`); await sleep(700); await t.js(`heardNow('a shopping list with')`)
+      check('the words are there while they are spoken', await until(async () => /a shopping list with…/.test(await t.text()), 2000), await t.text()); await t.shot('along')
+      await sleep(900); await t.js(`heardNow('a shopping list with milk and bread', true)`)
+      check('and done soon after the last one', await until(async () => /milk/i.test(await t.text()) && /bread/i.test(await t.text()) && /starts with/.test(await t.text()), 4000), await t.text())
+      check('all of it was heard on this device, and only once', (await t.js('written.length')) === 1 && (await t.js('written[0].here && written[0].along && written[0].track')), await t.js('written'))
       await t.close()
     }
     check('nothing went wrong in the page', chrome.errors.length === 0, chrome.errors)

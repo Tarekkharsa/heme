@@ -444,7 +444,7 @@ test "call: Heme doesn't answer its own voice, and words that are its own are dr
     assert k.t.phone.far.call.said.len() == 2 && last > 0 && k.t.phone.far.call.says.len() == 0
     // Should its voice get through after all, the words give it away.
     k.t.phone.far.call.says.push(CallSay { id: 1, text: "Open the big door.", wav: [], made: true, tries: 0 })
-    k.t.phone.far.call.takes.push(CallTake { id: 7, seq: 0, ear: "", over: true, loud: true, open: false, words: .None, since: k.t.now })
+    k.t.phone.far.call.takes.push(CallTake { id: 7, seq: 0, ear: "", over: true, loud: true, mixed: false, open: false, words: .None, since: k.t.now })
     k.t.phone.call_words(7, true, "open the big door")
     k.wait(1000)
     assert k.prompts.len() == 1 && k.t.done.len() == 0
@@ -504,7 +504,7 @@ test "call: a held button can ask for one, and a device that is locked by it han
     let _ = d.tick(1000)
     d.far.hands.set_offers("{\"name\":\"lock_screen\",\"risk\":\"safe\",\"about\":\"Locks the screen\",\"args\":[]}")
     d.call_start()
-    d.far.call.takes.push(CallTake { id: 2000, seq: 0, ear: "", over: false, loud: false, open: false, words: .None, since: 1000 })
+    d.far.call.takes.push(CallTake { id: 2000, seq: 0, ear: "", over: false, loud: false, mixed: false, open: false, words: .None, since: 1000 })
     d.call_words(2000, true, "Lock the screen.")
     assert !d.far.call.on && !d.sound_needs().mic && d.far.jobs[d.far.jobs.len() - 1].work == .Mine
 }
@@ -714,9 +714,110 @@ test "call: no idea of the empty page peeks out beside the panel of a call, in a
         d.draw()
         let .Some(v) = d.call_room() else { assert false; return }
         assert d.far.call.on
-        for (_, r) in d.ideas() { assert r.y + r.h <= v.y }
+        for (_, r) in d.ideas() { assert r.y + r.h <= v.y || r.x + r.w <= v.x }
         // Nor does a button's picture stand beside the panel in its rows.
         let (vx, vy, vw, vh) = (v.x.to_i64(), v.y.to_i64(), v.w.to_i64(), v.h.to_i64())
-        for a in d.grid.art { if a.kind == .Stamp && a.y + a.h > vy && a.y < vy + vh { assert a.x >= vx && a.x + a.w <= vx + vw } }
+        for a in d.grid.art { if a.kind == .Stamp && a.y + a.h > vy && a.y < vy + vh { assert a.x >= vx && a.x + a.w <= vx + vw || a.x + a.w <= vx } }
     }
+}
+
+test "call: on a large screen nothing that is there or being said stands behind the panel, and all goes back when it ends" {
+    let d = ft_desk("pc", 128, 40, FAR_MIC | FAR_SPEAKER | FAR_EARS | FAR_VOICE, 6)
+    for line in ["a timer for 10 minutes", "a shopping list with milk", "a clock"] {
+        d.submit(line)
+        let _ = d.tick(d.now + 600)
+    }
+    let before = [(s.name.clone(), s.r) for s in d.glass_places()]
+    d.call_start()
+    let _ = d.tick(d.now + 100)
+    assert d.far.call.on && d.call_room() is .Some(p) && p.x + p.w <= 128 && p.y > 0
+    let .Some(p) = d.call_room() else { assert false; return }
+    let places = d.glass_places()
+    assert places.len() == 3
+    for s in places { assert s.r.x + s.r.w <= p.x }
+    assert d.prompt_at().w > 60
+    d.call_end("")
+    let _ = d.tick(d.now + 100)
+    assert [(s.name.clone(), s.r) for s in d.glass_places()] == before
+    // On a screen without that much room it stands over the middle, as before.
+    let small = ft_desk("pc", 100, 36, FAR_MIC | FAR_SPEAKER | FAR_EARS | FAR_VOICE, 6)
+    small.call_start()
+    assert small.glass_area().w == 100
+}
+
+/// What a sentence leaves behind, typed or said in a call: the files, the answer, and what is open.
+fn ct_after(before: [str], spoken: bool) -> str {
+    let d = ft_desk("pc", 110, 40, FAR_MIC | FAR_SPEAKER | FAR_EARS | FAR_VOICE | SETTLE_SCALES, 9)
+    let _ = d.store.write(d.time(), "heme", "system/language", "en")
+    let _ = d.tick(100)
+    if spoken { d.call_start() }
+    let id: u64 = 0
+    for line in before {
+        id += 1
+        if spoken { d.call_turn(id, line) } else { d.said_by_person(line) }
+    }
+    let out = "over ${d.over != .None} help ${d.over == .Help} window ${d.space}"
+    // A wish is kept for later when it was typed: what a microphone hears may be anybody's.
+    for l in d.glass.answer { if l.text != d.word("wait.kept") { out.push(" | ${l.text}") } }
+    for n in d.glass.next_up.all { out.push(" [${n.say}]") }
+    if d.glass.draft is .Some(m) { out.push(" draft ${m.live.source}") }
+    // Which language somebody writes in is learned from what is typed, never from what a microphone hears.
+    for f in d.store.files { if !f.path.starts_with("private/") { out.push("\n${f.path} ${f.text}") } }
+    out
+}
+
+test "call: a sentence that is said does what it does when it is typed" {
+    let wrong: u64 = 0
+    let all: u64 = 0
+    for table in [SENTENCES, HOUSEHOLD] {
+        for row in table.split("\n") {
+            let cut = row.find(" => ") ?? 0
+            if cut == 0 { continue }
+            let line = row[if row.starts_with("?") { 1u64 } else { 0u64 }..cut].clone()
+            let typed = ct_after([line.clone()], false)
+            // Typing in another language changes the language, and speaking doesn't.
+            if !typed.contains("system/language en") { continue }
+            // The page of help is for the eye: aloud its first lines are said.
+            if typed.contains("help true") { continue }
+            all += 1
+            let said = ct_after([line.clone()], true)
+            if typed != said {
+                wrong += 1
+let a = typed.split("\n")
+                let b = said.split("\n")
+                for k in 0..smaller(a.len(), b.len()) { if a[k] != b[k] { let _ = dbg("$line\n   typed ${a[k]}\n   said  ${b[k]}"); break } }
+            }
+        }
+    }
+    let _ = dbg("$wrong of $all")
+    assert wrong == 0
+}
+
+/// Says it in the call, and gives what Heme says back.
+fn Desk.ct_says(mut d: Desk, line: str) -> str {
+    d.call_turn(d.far.call.last + 1, line)
+    d.far.voice.answer.clone()
+}
+
+test "call: what is said back is short, and what only stands on the screen is said" {
+    let d = ft_desk("pc", 128, 40, FAR_MIC | FAR_SPEAKER | FAR_EARS | FAR_VOICE | MEANING_POWER, 6)
+    d.call_start()
+    // That it is kept is said the first time, for whoever can't see it, and not with every wish.
+    assert d.ct_says("a clock").contains("It is kept")
+    assert d.ct_says("a calculator") == "A small calculator."
+    assert d.ct_says("Keep it.").contains("It is kept")
+    // That it rings only while Heme is open is said once in a session, and not with every timer.
+    assert d.ct_says("a timer for 10 minutes").contains("When Heme is closed")
+    assert !d.ct_says("a timer for 5 minutes").contains("When Heme is closed")
+    assert d.ct_says("what can you do").contains("in your own words") && d.over == .None
+    assert d.ct_says("what do I have tomorrow").starts_with("Tomorrow, ") && d.over == .Ahead
+    // The page about tomorrow doesn't cover what comes next.
+    assert d.ct_says("a shopping list with milk").contains("milk") && d.over == .None
+    let _ = d.ct_says("what do I have tomorrow")
+    assert d.ct_says("close this") == "Done." && d.over == .None && d.has_widget("shopping")
+    // What wasn't understood gets the offers read out, and the question about a helper waits until the call is over.
+    let lost = d.ct_says("zorbel the quintic frame")
+    assert lost != "" && d.card is .None && d.sense.after
+    d.call_end("")
+    assert d.card is .Some(_)
 }

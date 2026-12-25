@@ -1271,6 +1271,17 @@ come after them, and neither may do more than the tables could ([lab/understand]
   Silence, noise and whatever the model wasn't sure of come back as nothing (the bounds are in `body/web/ears.js`, measured on speech
   and on seventy sounds that are not speech). Other ears of the browser are used meanwhile only where they stay on the device, and the
   question comes when they fail; ears that would send the sound away are not offered by a body that can fetch these.
+- **Ears the browser gets by itself** come before those: Chrome's own speech pack, which stays on the device. The body says at its start
+  that it can be had (`@ears.near 1`). A press of talk then sends `ears` with `near` and no question, because it is small, quick and the
+  browser's own; only on a line that costs money is the person asked. While the microphone is open they write along: `@ears.words TEXT` is
+  what they have so far, the kernel still finds where a sentence begins and ends, and the `ears` job of a sentence is answered from what
+  was written meanwhile (or by hearing the recording, when nothing was). The kernel can't know the sound of the system's own voice, so with
+  ears that write along the words decide who spoke: a take that began while that voice was heard is `mixed`, Heme's own words are taken
+  off its front (`call_without_echo`), and only what is left interrupts and is done.
+- **Said is typed.** A spoken sentence that the voice's own rules (`intent`: deeds on the person's computers, stop, undo, cards) don't know
+  goes through the typed path on a copy of the desk (`far_typed`), as a line from another device does, so it gives no rights. What it did
+  stands unless Heme only said that it doesn't know; then a model is asked, and without one the nearest things are offered aloud. Commands
+  are never run from a voice. A test says the sentence tables both ways and compares what is left behind.
 - **The `meaning` job**, for a body with power bit 134217728 (the page and Android, `body/web/meaning.js`), after the person said yes by
   touch on that device (`private/meaning`, a line per device; `no ID` when they said no). The body fetches e5-small and ONNX Runtime
   Web once (about 150 MB, each file checked by its SHA-256), keeps them on the device, and answers a sentence with its vector. The kernel
