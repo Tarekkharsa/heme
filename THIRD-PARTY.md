@@ -40,7 +40,7 @@ programs, the UEFI image, the Linux images and the hub's page.
 `heme-companion setup` downloads these only when the person says yes, from their own makers, and checks each file
 against a SHA-256 kept in `companion/lib/setup.js` (Kokoro's libraries: against `companion/kokoro/package-lock.json`).
 The `meaning` job's files (the two rows about it) are fetched the same way by the page and the Android app, and the
-page's own ears (the last two rows) by the page.
+page's own ears and the `brain` job's files (the last four rows) by the page.
 
 | What | From | Licence |
 | --- | --- | --- |
@@ -54,6 +54,8 @@ page's own ears (the last two rows) by the page.
 | ONNX Runtime Web 1.31.1 (`ort.wasm.bundle.min.mjs`, `ort-wasm-simd-threaded.wasm`), the same way | cdn.jsdelivr.net, npm `onnxruntime-web` | MIT |
 | Cohere Transcribe 2 Nano as ONNX (the two halves of the model with their data, 4-bit, and `tokenizer.json`), which the page fetches for its own ears after the person's yes, checked against the SHA-256 in `body/web/ears.js` | huggingface.co/onnx-community, made from huggingface.co/CohereLabs/cohere-transcribe-2.0-nano | Apache-2.0 |
 | ONNX Runtime Web 1.31.1 (`ort.webgpu.bundle.min.mjs`, `ort-wasm-simd-threaded.asyncify.wasm`), the same way | cdn.jsdelivr.net, npm `onnxruntime-web` | MIT |
+| Gemma 4 E2B (`gemma-4-E2B_q4_0-it.gguf`), which the page fetches for the `brain` job after the person's yes, each piece checked against the SHA-256 in `body/web/brain.js` | huggingface.co/google | Apache-2.0 |
+| wllama 4.1.0 (`index.min.js`, `wllama.wasm`), llama.cpp built for the web, the same way | cdn.jsdelivr.net, npm `@wllama/wllama`; llama.cpp from github.com/ggml-org/llama.cpp | MIT, both |
 
 ## Only for building and testing
 

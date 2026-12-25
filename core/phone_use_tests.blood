@@ -1,0 +1,358 @@
+/// What somebody met when using Heme on a phone, each kept from coming back.
+namespace heme
+
+priv fn use_desk(w: u64, h: u64) -> Desk {
+    let d = Desk.new(w, h, 1_750_000_000_000, "browser")
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    d.powers = 2
+    let _ = d.tick(100)
+    d
+}
+
+/// Typed letter by letter and sent with Enter, as a person does it, and the screen drawn after it.
+priv fn use_type(mut d: Desk, s: str) {
+    for c in s.chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+}
+
+priv fn use_screen(d: Desk) -> str {
+    let out = ""
+    for y in 0..d.grid.h {
+        for x in 0..d.grid.w { out.push(char_text(d.grid.cells[y * d.grid.w + x].ch)) }
+        out.push("\n")
+    }
+    out
+}
+
+/// The text of every notes thing there is.
+priv fn use_notes(d: Desk) -> str {
+    let out = ""
+    for f in d.store.files { if f.path.starts_with("widgets/") && title_kind(f.path[8..f.path.len()].clone()) == "notes" { out.push(f.text.clone()) } }
+    out
+}
+
+test "phone use: a wish that names a note first is a note, with its own words" {
+    for (line, kept) in [
+        ("a note: read chapter 3 and call Sara about the exam on Monday", "Read chapter 3 and call Sara about the exam on Monday"),
+        ("a note: read chapter 3 tomorrow", "Read chapter 3 tomorrow"),
+        ("Notiz: Kapitel 3 lesen und Oma anrufen", "Kapitel 3 lesen und Oma anrufen"),
+        ("une note : lire le chapitre 3 demain", "Lire le chapitre 3 demain"),
+        ("una nota: leer el capítulo 3 mañana", "Leer el capítulo 3 mañana"),
+        ("ملاحظة: اقرأ الفصل 3 غدا", "اقرأ الفصل 3 غدا")
+    ] {
+        let d = use_desk(39, 42)
+        use_type(mut d, line)
+        assert use_notes(d).contains(kept)
+        // Nothing is asked: the person said what it is.
+        assert d.glass.answer.len() == 0 || d.glass.answer[0].text != d.word("sense.ask")
+    }
+    // A second one goes on the notes that are there.
+    let d = use_desk(39, 42)
+    use_type(mut d, "a note: buy stamps")
+    let n = d.store.count()
+    use_type(mut d, "a note: the key is under the pot")
+    let seen = use_screen(d)
+    assert seen.contains("Buy stamps") && seen.contains("The key is") && d.word_with("said.added", "what", "The key is under the pot").len() > 0
+    assert named_note_words("note: ") == "" && named_note_words("dentist: Friday at 10") == "" && named_note_words("10:30 dentist") == ""
+    assert n > 0
+}
+
+test "phone use: an answer never announces things to press that aren't there" {
+    for w in [39u64, 100] {
+        let d = use_desk(w, 42)
+        d.powers = d.powers | MEANING_POWER
+        use_type(mut d, "a piano")
+        // The card that offers to understand more covers the presses: the answer doesn't name them.
+        assert d.card is .Some(_) && d.glass.next_up.all.len() > 0
+        assert !use_screen(d).contains("Did you mean")
+        d.card_answer(false)
+        d.stale = true
+        let _ = d.tick(d.now + 10)
+        assert use_screen(d).contains("Did you mean") && d.next_places().len() > 0
+        // They go after a while, and so does what announced them.
+        let _ = d.tick(d.now + 200_000)
+        d.stale = true
+        let _ = d.tick(d.now + 10)
+        assert d.next_places().len() == 0 && !use_screen(d).contains("Did you mean")
+    }
+    // "The nearest things I can make:" says only its first sentence without them.
+    let d = use_desk(39, 42)
+    d.glass.answer = [Line { text: d.word("cannot.near"), tone: 6 }]
+    assert d.answer_shown()[0].text == d.word("cannot.near.alone")
+    d.offer([NextUp { say: "a timer", line: "a timer", does: .Line }], "")
+    assert d.answer_shown()[0].text == d.word("cannot.near")
+}
+
+/// A phone that a finger used, in Arabic.
+priv fn use_arabic() -> Desk {
+    let d = use_desk(39, 42)
+    d.touched = true
+    use_type(mut d, "مرحبا")
+    d
+}
+
+test "phone use: what is said on an empty phone doesn't cover the ideas" {
+    let all = [use_arabic(), use_desk(39, 42)]
+    for d in mut all {
+        if d.glass.answer.len() == 0 { use_type(mut d, "hello") }
+        d.stale = true
+        let _ = d.tick(d.now + 5000)
+        assert d.thumb_said().0.len() > 0 && d.ideas().len() > 0
+        for (_, r) in d.ideas() { assert r.y + r.h < d.thumb_said_top() }
+    }
+}
+
+test "phone use: Arabic buttons are as large for a finger as any, and read from the right" {
+    let d = use_arabic()
+    use_type(mut d, "قائمة تسوق: حليب وخبز وبيض")
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    assert d.from_right()
+    let places = d.next_places()
+    assert places.len() > 1
+    // The first stands at the right edge, the next to its left.
+    assert places[0].1.x + places[0].1.w + 1 == d.grid.w && places[1].1.x < places[0].1.x
+    for (_, r) in places {
+        assert r.h == 2
+        // Its stamp covers both rows, and its words stand in the middle of them.
+        assert d.grid.art.any({ a => a.kind == .Stamp && a.a == 2 && a.y == r.y.to_i64() && a.h == 2 && a.x == r.x.to_i64() })
+    }
+    // The boxes of a list stand at the right of their things, and the name of a thing at the right of its frame.
+    let ticks = [a.x for a in d.grid.art if a.kind == .Tick]
+    assert ticks.len() == 3
+    for x in ticks { assert x > (d.grid.w / 2).to_i64() }
+    let g = framed("التسوق", 30, 6, false, true, look(0))
+    assert g.cells[24].ch != 32 && g.cells[25].ch == 32 && g.cells[3].ch == 0x2500
+    let l = framed("Shopping", 30, 6, false, true, look(0))
+    assert l.cells[3].ch == 'S'
+}
+
+test "phone use: with large letters a list keeps its things in sight, and its picture gives way" {
+    // 360 by 640 points with larger letters, and an ordinary phone of 390 by 844.
+    for (w, h, small) in [(30u64, 26u64, true), (39, 42, false)] {
+        let d = use_desk(w, h)
+        d.touched = true
+        use_type(mut d, "Einkaufsliste mit Milch, Brot, Eiern, Butter und Käse")
+        d.stale = true
+        let _ = d.tick(d.now + 10)
+        // Three things or more are in sight, above what Heme says about them.
+        let top = d.thumb_said_top().to_i64()
+        let ticks = [a.y for a in d.grid.art if a.kind == .Tick && a.seen(d.grid.w, d.grid.h).h > 0 && a.y < top]
+        assert ticks.len() >= 3
+        assert d.grid.art.any({ a => a.kind == .Lit }) != small
+    }
+}
+
+test "phone use: a phone on its side gives a finger presses of its size" {
+    let d = use_desk(84, 19)
+    d.powers = d.powers | OUT_PHONE
+    d.point(0, 83, 4)
+    d.point(2, 83, 4)
+    use_type(mut d, "a timer for 10 minutes")
+    assert !d.narrow() && d.finger_wide()
+    let places = d.next_places()
+    assert places.len() > 0
+    for (_, r) in places { assert r.h == 2 }
+    // The × of a thing is hit a row below it and beside it too.
+    let a = d.glass_area()
+    let s = d.glass_places()[0].clone()
+    let x = s.r.x + s.r.w - 6
+    let y = a.y + s.r.y + 1 - d.glass.scroll
+    d.point(0, x, y)
+    d.point(2, x, y)
+    let _ = d.tick(d.now + 10)
+    assert !d.on_glass(s.name)
+    // A computer that a mouse uses keeps its smaller presses.
+    let c = use_desk(84, 19)
+    use_type(mut c, "a timer for 10 minutes")
+    assert !c.finger_wide()
+    for (_, r) in c.next_places() { assert r.h == 1 }
+}
+
+test "phone use: a long reminder is said whole, and what the screen cuts of it ends in an ellipsis" {
+    let d = use_desk(36, 30)
+    use_type(mut d, "remind me to call the insurance company about the broken kitchen window and ask them to send the claim form tomorrow at 9")
+    let made = d.glass.answer.len()
+    assert made > 1 && d.glass.answer[0].text.contains("insurance company")
+    // The browser asks whether Heme may send notifications, and Heme says why: in its answer, which stays whole.
+    d.ring_told("why")
+    assert d.toast == "" && d.glass.answer.len() == made && d.glass.answer[0].text.contains("insurance company")
+    assert d.glass.answer.any({ l => l.text == d.settle_word("ring.why.open") }) && !d.glass.answer.any({ l => l.text == d.settle_word("ring.open") })
+    d.ring_told("why")
+    assert d.glass.answer.len() == made
+    // The answer to the browser's question takes the place of what announced it.
+    d.ring_told("no")
+    assert d.glass.answer.len() == made && d.glass.answer.any({ l => l.text == d.settle_word("ring.no") }) && !d.glass.answer.any({ l => l.text == d.settle_word("ring.why.open") })
+    // What is said covers the reminder below its first lines: the last line seen of it says that it goes on.
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    let cut = false
+    for l in use_screen(d).split("\n") { if l.starts_with("│") && !l.starts_with("│ ─") && l.contains("…") && !l.contains("╭") { cut = true } }
+    assert cut
+    // Arabic ends at the left, and so does what goes on of it.
+    let a = use_desk(36, 30)
+    use_type(mut a, "مرحبا")
+    use_type(mut a, "ذكرني أن أتصل بشركة التأمين بخصوص نافذة المطبخ المكسورة وأن أطلب استمارة المطالبة غدا الساعة 9")
+    a.stale = true
+    let _ = a.tick(a.now + 10)
+    let left = false
+    for i in 0..a.grid.cells.len() {
+        if cell_char(a.grid.cells[i].ch) == 0x2026 && i + 1 < a.grid.cells.len() {
+            let c = cell_char(a.grid.cells[i + 1].ch)
+            if c >= 0xFB50 && c < 0xFF00 || c >= 0x0600 && c < 0x0700 { left = true }
+        }
+    }
+    assert left
+    // With nothing said, nothing is said to be cut.
+    let e = use_desk(36, 30)
+    use_type(mut e, "a clock")
+    let _ = e.tick(e.now + 200_000)
+    e.glass.answer.clear()
+    e.stale = true
+    let _ = e.tick(e.now + 10)
+    assert !use_screen(e).contains("…")
+}
+
+test "phone use: undo after a setting takes it back and says what it is now" {
+    for w in [39u64, 100] {
+        let d = use_desk(w, 42)
+        d.powers = d.powers | MEANING_POWER | SETTLE_SCALES
+        use_type(mut d, "bigger letters")
+        assert d.settle.comfort.text == 1
+        use_type(mut d, "undo")
+        // Nobody is asked what "undo" meant, and the letters are back.
+        assert d.settle.comfort.text == 0 && d.card is .None
+        assert !use_screen(d).contains(d.word("sense.ask")) && !use_screen(d).contains(d.word("sense.smaller"))
+        let said = std.text.join([l.text.clone() for l in d.glass.answer], " ")
+        assert said == comfort_did("en", "text", "normal") || said == "" && d.toast == comfort_did("en", "text", "normal")
+    }
+    let d = use_desk(39, 42)
+    use_type(mut d, "dark mode")
+    use_type(mut d, "undo")
+    let said = std.text.join([l.text.clone() for l in d.glass.answer], " ")
+    assert said != d.word("plain.undone") && d.toast != d.word("plain.undone") && "$said${d.toast}" != ""
+}
+
+test "phone use: a timer that ended says so for a while, and is ready again the next day" {
+    let d = use_desk(39, 42)
+    use_type(mut d, "a timer for 1 minute")
+    assert d.has_widget("timer")
+    for _ in 0u64..4 { let _ = d.tick(d.now + 30_000) }
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    assert use_screen(d).contains("TIME IS UP")
+    // The next day it stands at its length again, to be started.
+    for _ in 0u64..3 { let _ = d.tick(d.now + 3_600_000 * 8) }
+    d.card = .None
+    d.over = .None
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    let seen = use_screen(d)
+    assert !seen.contains("TIME IS UP") && seen.contains("01:00") && seen.contains("start")
+    // The same for a child's timer: one minute, pressed.
+    let k = use_desk(39, 42)
+    use_type(mut k, "a kids timer")
+    let _ = k.tick(k.now + 200_000)
+    let at = (0u64, 0u64)
+    for y in 0..k.grid.h { for x in 0..less(k.grid.w, 7) {
+        if cell_char(k.grid.cells[y * k.grid.w + x].ch) == 49 && cell_char(k.grid.cells[y * k.grid.w + x + 6].ch) == 53 { at = (x, y) }
+    } }
+    assert at.1 > 0
+    k.point(0, at.0, at.1)
+    k.point(2, at.0, at.1)
+    for _ in 0u64..4 { let _ = k.tick(k.now + 30_000) }
+    k.stale = true
+    let _ = k.tick(k.now + 10)
+    assert use_screen(k).contains("TIME IS UP")
+    for _ in 0u64..3 { let _ = k.tick(k.now + 3_600_000 * 8) }
+    k.card = .None
+    k.over = .None
+    k.stale = true
+    let _ = k.tick(k.now + 10)
+    assert !use_screen(k).contains("TIME IS UP") && use_screen(k).contains("How many")
+}
+
+test "phone use: notes name no key, in any language" {
+    for (lang, wish) in [("", "notes"), ("Deutsch", "Notizen"), ("français", "des notes"), ("español", "notas"), ("العربية", "ملاحظات")] {
+        let d = use_desk(39, 42)
+        d.touched = true
+        if lang != "" { use_type(mut d, lang) }
+        use_type(mut d, wish)
+        assert d.has_widget("notes")
+        let seen = use_screen(d)
+        for key in ["Enter", "Entrée", "Intro"] { assert !seen.contains(key) }
+    }
+}
+
+test "phone use: the menu of more things names each once, and its hints alike and apart" {
+    for (lang, w) in [("", 39u64), ("español", 39), ("Deutsch", 39), ("العربية", 39), ("español", 36)] {
+        let d = use_desk(w, 42)
+        d.touched = true
+        if lang != "" { use_type(mut d, lang) }
+        d.launch()
+        d.stale = true
+        let _ = d.tick(d.now + 10)
+        let c = d.choices()
+        for i in 0..c.len() { for j in i + 1..c.len() { assert c[i].name != c[j].name } }
+        // Every idea says "make", or none does.
+        let make = d.label("make")
+        let rows = use_screen(d).split("\n")
+        let with: u64 = 0
+        let without: u64 = 0
+        let first: u64 = 0
+        for y in 0..rows.len() { if first == 0 && rows[y].contains("─────") { first = y - 1 } }
+        for k in 0..c.len() {
+            if c[k].hint != make { continue }
+            let y = first + k * 2
+            if y >= rows.len() { continue }
+            if rows[y].trim().ends_with(make) { with += 1 } else { without += 1 }
+            // A hint never touches the name before it.
+            if rows[y].trim().ends_with(make) { assert rows[y].trim_end().ends_with("  $make") }
+        }
+        assert with + without > 3 && (with == 0 || without == 0)
+        assert with + without > 3 && (with == 0 || without == 0)
+    }
+}
+
+test "phone use: an Arabic calendar begins its week on Sunday, and a French timer says it runs as French does" {
+    let d = use_arabic()
+    use_type(mut d, "تقويم")
+    assert d.has_widget("calendar")
+    let src = if find_file(d.store.files, "widgets/calendar") is .Some(i) { d.store.files[i].text.clone() } else { "" }
+    assert ask_value_of(src, "monday") == "false"
+    // In English and the others it stays Monday.
+    let e = use_desk(39, 42)
+    use_type(mut e, "a calendar")
+    let src2 = if find_file(e.store.files, "widgets/calendar") is .Some(i) { e.store.files[i].text.clone() } else { "" }
+    assert ask_value_of(src2, "monday") == "true"
+    // Friday and Saturday rest in an Arabic month.
+    let it = w_item(.Month)
+    month_item(mut it, w_date(w_seconds(d.time()), 0), 0, [], true, "ar")
+    assert it.nums[3] == 2
+    let en = w_item(.Month)
+    month_item(mut en, w_date(w_seconds(d.time()), 0), 0, [], true, "en")
+    assert en.nums[3] == 1
+    let f = use_desk(39, 42)
+    use_type(mut f, "français")
+    use_type(mut f, "un minuteur de 10 minutes")
+    let said = std.text.join([l.text.clone() for l in f.glass.answer], " ")
+    assert said.contains("Minuteur") && !said.contains("Minuteur est")
+}
+
+test "phone use: a phone on its side names no keys at its foot, also after its keyboard typed" {
+    let d = use_desk(84, 19)
+    d.powers = d.powers | OUT_PHONE
+    d.point(0, 83, 4)
+    d.point(2, 83, 4)
+    use_type(mut d, "a shopping list")
+    assert d.keyed && d.foot().len() > 0
+    for b in d.foot() { assert b.key == "" }
+    assert !use_screen(d).contains("F2")
+    // A computer still names them.
+    let c = use_desk(100, 30)
+    use_type(mut c, "a shopping list")
+    assert c.foot().any({ b => b.key != "" })
+}

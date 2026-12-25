@@ -86,6 +86,10 @@ DAY = [
     ("said.nothing.waits", "Nothing waits for a yes or a no now.", "لا شيء ينتظر نعم أو لا الآن.", "Gerade wartet nichts auf ein Ja oder Nein.", "Rien n’attend un oui ou un non pour l’instant.", "Ahora nada espera un sí o un no."),
     ("cannot.make", "I can't make that by myself yet. These I can:", "لا أستطيع صنع ذلك وحدي بعد. هذه أستطيعها:", "Das kann ich allein noch nicht machen. Diese kann ich:", "Je ne sais pas encore faire cela seul. Ceci, je sais le faire :", "Eso todavía no sé hacerlo solo. Esto sí:"),
     ("cannot.change", "I can't change that by myself yet. These changes work:", "لا أستطيع تغيير ذلك وحدي بعد. هذه التغييرات تعمل:", "Das kann ich allein noch nicht ändern. Diese Änderungen gehen:", "Je ne sais pas encore changer cela seul. Ces changements marchent :", "Eso todavía no sé cambiarlo solo. Estos cambios funcionan:"),
+    # The same while the things to press aren't there, under a card or after they went: no list is announced that isn't shown.
+    ("cannot.make.alone", "I can't make that by myself yet.", "لا أستطيع صنع ذلك وحدي بعد.", "Das kann ich allein noch nicht machen.", "Je ne sais pas encore faire cela seul.", "Eso todavía no sé hacerlo solo."),
+    ("cannot.change.alone", "I can't change that by myself yet.", "لا أستطيع تغيير ذلك وحدي بعد.", "Das kann ich allein noch nicht ändern.", "Je ne sais pas encore changer cela seul.", "Eso todavía no sé cambiarlo solo."),
+    ("cannot.near.alone", "I can't do that by myself yet.", "لا أستطيع فعل ذلك وحدي بعد.", "Das kann ich allein noch nicht.", "Je ne sais pas encore faire cela seul.", "Eso todavía no puedo hacerlo solo."),
     # the computer that runs only Heme (core/machine.blood)
     ("machine.here", "That can only be done at this computer itself.", "لا يمكن فعل ذلك إلا من هذا الحاسوب نفسه.", "Das geht nur an diesem Computer selbst.", "Cela ne peut se faire que sur cet ordinateur même.", "Eso solo se puede hacer en este mismo ordenador."),
     ("machine.web", "I can't show web pages yet, and this computer has nothing but Heme. On a phone or another computer: {name}", "لا أستطيع عرض صفحات الإنترنت بعد، وليس على هذا الحاسوب غير Heme. على هاتف أو حاسوب آخر: {name}", "Webseiten kann ich noch nicht zeigen, und auf diesem Computer ist nur Heme. Auf einem Handy oder einem anderen Computer: {name}", "Je ne sais pas encore montrer de pages web, et cet ordinateur n’a que Heme. Sur un téléphone ou un autre ordinateur : {name}", "Todavía no sé mostrar páginas web, y este ordenador solo tiene Heme. En un teléfono u otro ordenador: {name}"),
@@ -204,6 +208,7 @@ DAY = [
     ("did.contrast.normal", "The colours are as they were. Say: strong colours, to change them again.", "عادت الألوان كما كانت. للتغيير قل: ألوان قوية.", "Die Farben sind wie vorher. Für kräftiger sagen Sie: kräftige Farben.", "Les couleurs sont comme avant. Pour les renforcer, dites : couleurs fortes.", "Los colores están como antes. Para reforzarlos diga: colores fuertes."),
     ("did.light.light", "The screen stays light now. Say: dark, to change it.", "تبقى الشاشة فاتحة الآن. للتغيير قل: داكن.", "Der Bildschirm bleibt jetzt hell. Zum Ändern sagen Sie: dunkel.", "L’écran reste clair maintenant. Pour changer, dites : sombre.", "La pantalla se queda clara ahora. Para cambiarla diga: oscuro."),
     ("did.light.dark", "The screen stays dark now. Say: light, to go back.", "تبقى الشاشة داكنة الآن. للرجوع قل: فاتح.", "Der Bildschirm bleibt jetzt dunkel. Zurück mit: hell.", "L’écran reste sombre maintenant. Pour revenir, dites : clair.", "La pantalla se queda oscura ahora. Para volver diga: claro."),
+    ("did.light.normal", "The screen has its usual colours again. Say: dark, or: light, to keep one.", "عادت الشاشة إلى ألوانها المعتادة. لتثبيت واحدة قل: داكن، أو: فاتح.", "Der Bildschirm hat wieder seine üblichen Farben. Für immer gleich sagen Sie: dunkel, oder: hell.", "L’écran a de nouveau ses couleurs habituelles. Pour en garder une, dites : sombre, ou : clair.", "La pantalla tiene otra vez sus colores de siempre. Para dejar uno diga: oscuro, o: claro."),
     ("did.light.auto", "The screen is light by day and dark in the evening now. Say: light, or: dark, to keep one.", "الشاشة الآن فاتحة نهاراً وداكنة مساءً. لتثبيت واحدة قل: فاتح، أو: داكن.", "Der Bildschirm ist jetzt am Tag hell und am Abend dunkel. Für immer gleich sagen Sie: hell, oder: dunkel.", "L’écran est clair le jour et sombre le soir maintenant. Pour en garder un, dites : clair, ou : sombre.", "La pantalla es clara de día y oscura por la tarde ahora. Para dejar una diga: claro, u: oscuro."),
     ("did.hand.left", "The buttons are on the left now. Say: right hand, to go back.", "الأزرار على اليسار الآن. للرجوع قل: اليد اليمنى.", "Die Knöpfe sind jetzt links. Zurück mit: rechte Hand.", "Les boutons sont à gauche maintenant. Pour revenir, dites : main droite.", "Los botones están a la izquierda ahora. Para volver diga: mano derecha."),
     ("did.hand.right", "The buttons are on the right now. Say: left hand, to change it.", "الأزرار على اليمين الآن. للتغيير قل: اليد اليسرى.", "Die Knöpfe sind jetzt rechts. Zum Ändern sagen Sie: linke Hand.", "Les boutons sont à droite maintenant. Pour changer, dites : main gauche.", "Los botones están a la derecha ahora. Para cambiarlo diga: mano izquierda."),
@@ -482,7 +487,7 @@ LABELS = [
     ("Saturday", "السبت", "Samstag", "samedi", "sábado"),
     ("Notes", "ملاحظات", "Notizen", "Notes", "Notas"),
     ("Write a note", "اكتب ملاحظة", "Notiz schreiben", "Écrivez une note", "Escriba una nota"),
-    ("Enter keeps a note", "Enter يحفظ الملاحظة", "Enter behält die Notiz", "Entrée garde la note", "Intro guarda la nota"),
+    ("Notes you write stay here", "ملاحظاتك تبقى هنا", "Ihre Notizen bleiben hier", "Vos notes restent ici", "Sus notas se quedan aquí"),
     ("Nothing here yet", "لا شيء هنا بعد", "Hier ist noch nichts", "Encore rien ici", "Aquí no hay nada todavía"),
     # beside the button to talk: a conversation with Heme, which a person must not take for the telephone
 ]
@@ -1022,7 +1027,7 @@ MORE_LABELS = [
     ("all that ever happened", "كل ما حدث", "alles, was je geschah", "tout ce qui s’est passé", "todo lo que ha pasado"),
     ("how busy this device is", "كم هذا الجهاز مشغول", "wie viel dieses Gerät tut", "ce que fait cet appareil", "cuánto trabaja este dispositivo"),
     ("what happened here", "ما حدث هنا", "was hier geschah", "ce qui s’est passé ici", "qué pasó aquí"),
-    ("my files", "ملفاتي", "meine Dateien", "mes fichiers", "archivos de mis aparatos"),
+    ("my files", "ملفاتي", "meine Dateien", "mes fichiers", "mis archivos"),
     ("ask for help with my files", "اطلب مساعدة في ملفاتي", "Hilfe mit meinen Dateien", "de l’aide pour mes fichiers", "ayuda con mis archivos"),
     ("type commands", "اكتب أوامر", "Befehle tippen", "taper des commandes", "escribir órdenes"),
     ("files on my devices", "ملفات على أجهزتي", "Dateien auf meinen Geräten", "fichiers sur mes appareils", "archivos de mis aparatos"),
@@ -1174,6 +1179,11 @@ MORE_LABELS = [
     ("{what} comes back", "{what} يعود", "{what} kommt zurück", "{what} revient", "{what} vuelve"),
     ("{what} is as it was before", "{what} كما كان من قبل", "{what} ist wie vorher", "{what} est comme avant", "{what} queda como antes"),
     ("the look is {what}", "المظهر {what}", "das Aussehen ist {what}", "l’apparence est {what}", "el aspecto es {what}"),
+    ("black and red", "أسود وأحمر", "Schwarz und Rot", "noir et rouge", "negro y rojo"),
+    ("blue", "أزرق", "Blau", "bleu", "azul"),
+    ("light paper", "ورق فاتح", "helles Papier", "papier clair", "papel claro"),
+    ("gold", "ذهبي", "Gold", "doré", "dorado"),
+    ("violet", "بنفسجي", "Violett", "violet", "violeta"),
     ("the first one", "الأول", "das erste", "la première", "el primero"),
     ("everything stands where it stood", "كل شيء في مكانه السابق", "alles steht, wo es stand", "tout est où c’était", "todo está donde estaba"),
     ("the file {what} goes", "الملف {what} يختفي", "die Datei {what} geht", "le fichier {what} part", "el archivo {what} se va"),
@@ -2050,7 +2060,7 @@ WEEK = [
     ("kept.at.once", "It is kept. “Undo” takes it away again.", "تم حفظه. «تراجع» يزيله مرة أخرى.", "Es ist behalten. „Rückgängig“ nimmt es wieder weg.", "C’est gardé. « Annuler » l’enlève de nouveau.", "Está guardado. «Deshacer» lo quita otra vez."),
     ("timer.said", "A timer for {time}.", "مؤقت لمدة {time}.", "Ein Timer für {time}.", "Un minuteur de {time}.", "Un temporizador de {time}."),
     ("timer.units", "hour hours minute minutes second seconds", "ساعة ساعات دقيقة دقائق ثانية ثوانٍ", "Stunde Stunden Minute Minuten Sekunde Sekunden", "heure heures minute minutes seconde secondes", "hora horas minuto minutos segundo segundos"),
-    ("timer.runs", "{name} is running.", "{name} يعمل الآن.", "{name} läuft.", "{name} est en marche.", "{name} está en marcha."),
+    ("timer.runs", "{name} is running.", "{name} يعمل الآن.", "{name} läuft.", "{name} : en marche.", "{name}: en marcha."),
     ("kept.at.once.named", "{name} is kept. “Undo” takes it away again.", "تم حفظ {name}. «تراجع» يزيله مرة أخرى.", "{name} ist behalten. „Rückgängig“ nimmt es wieder weg.", "{name} est gardé. « Annuler » l’enlève de nouveau.", "{name} está guardado. «Deshacer» lo quita otra vez."),
     ("changed.at.once", "It is changed. “Undo” brings back what it was.", "تم تغييره. «تراجع» يعيده كما كان.", "Es ist geändert. „Rückgängig“ bringt zurück, was es war.", "C’est changé. « Annuler » le remet comme avant.", "Está cambiado. «Deshacer» lo deja como estaba."),
     # undo says what it took back, and the past is told in words (core/past.blood)
@@ -2160,6 +2170,19 @@ MEANING = [
     ("sense.help", "Help", "مساعدة", "Hilfe", "Aide", "Ayuda"),
     ("sense.past", "What happened", "ما حدث", "Was passiert ist", "Ce qui s’est passé", "Lo que pasó"),
     ("sense.language", "Language", "اللغة", "Sprache", "Langue", "Idioma"),
+    # a small AI that a browser runs itself (core/brain.blood): the question before it is fetched, and how it goes
+    ("brain.title", "An AI on this device?", "ذكاء اصطناعي على هذا الجهاز؟", "Eine KI auf diesem Gerät?", "Une IA sur cet appareil ?", "¿Una IA en este dispositivo?"),
+    ("brain.what", "Heme can fetch a small AI once. Then it understands what you say in your own words and answers simple questions. It is small: it can be wrong, and it knows no news.", "يستطيع Heme أن يجلب ذكاءً اصطناعياً صغيراً مرة واحدة. بعدها يفهم ما تقوله بكلماتك ويجيب عن الأسئلة البسيطة. هو صغير: قد يخطئ، ولا يعرف الأخبار.", "Heme kann einmal eine kleine KI holen. Dann versteht es, was Sie mit Ihren eigenen Worten sagen, und beantwortet einfache Fragen. Sie ist klein: Sie kann sich irren und kennt keine Nachrichten.", "Heme peut chercher une petite IA une seule fois. Ensuite il comprend ce que vous dites avec vos propres mots et répond aux questions simples. Elle est petite : elle peut se tromper et ne connaît pas les nouvelles.", "Heme puede traer una IA pequeña una sola vez. Después entiende lo que usted dice con sus propias palabras y responde preguntas sencillas. Es pequeña: puede equivocarse y no conoce las noticias."),
+    ("brain.size", "It is about 3.4 GB, as much as five films. Wi-Fi is best for that.", "حجمه نحو 3.4 غيغابايت، مثل خمسة أفلام. الأفضل جلبه عبر الواي فاي.", "Sie ist etwa 3,4 GB groß, so viel wie fünf Filme. Am besten über WLAN.", "Elle pèse environ 3,4 Go, autant que cinq films. Le mieux est le Wi-Fi.", "Ocupa unos 3,4 GB, lo que cinco películas. Lo mejor es usar wifi."),
+    ("brain.cannot", "An AI doesn't fit on this device: it needs a strong computer. Here Heme does what it knows by itself. If one of your computers gets an AI, it thinks for all your devices.", "لا يتسع هذا الجهاز لذكاء اصطناعي: يحتاج إلى حاسوب قوي. هنا يفعل Heme ما يعرفه وحده. إذا حصل أحد حواسيبك على ذكاء اصطناعي، فسيفكر لكل أجهزتك.", "Eine KI passt nicht auf dieses Gerät: Sie braucht einen starken Computer. Hier tut Heme, was es allein kann. Bekommt einer Ihrer Computer eine KI, denkt er für alle Ihre Geräte.", "Une IA ne tient pas sur cet appareil : il lui faut un ordinateur puissant. Ici, Heme fait ce qu’il sait faire seul. Si l’un de vos ordinateurs reçoit une IA, il pense pour tous vos appareils.", "Una IA no cabe en este dispositivo: necesita un ordenador potente. Aquí Heme hace lo que sabe hacer solo. Si uno de sus ordenadores recibe una IA, piensa por todos sus dispositivos."),
+    ("brain.stays", "It stays on this device, and what you say or write never leaves it.", "يبقى على هذا الجهاز، وما تقوله أو تكتبه لا يغادره أبداً.", "Sie bleibt auf diesem Gerät, und was Sie sagen oder schreiben, verlässt es nie.", "Elle reste sur cet appareil, et ce que vous dites ou écrivez n’en sort jamais.", "Se queda en este dispositivo, y lo que usted dice o escribe nunca sale de él."),
+    ("brain.else", "Without it everything works as now. Say “take the AI away” and it is gone again.", "بدونه يعمل كل شيء كما الآن. قل «أزل الذكاء الاصطناعي» فيزول.", "Ohne sie geht alles wie jetzt. Sagen Sie „nehmen Sie die KI weg“, dann ist sie wieder fort.", "Sans elle, tout marche comme maintenant. Dites « enlevez l’IA » et elle s’en va.", "Sin ella todo funciona como ahora. Diga «quite la IA» y desaparece."),
+    ("brain.yes", "fetch it", "اجلبه", "holen", "la chercher", "traerla"),
+    ("brain.no", "not now", "ليس الآن", "jetzt nicht", "pas maintenant", "ahora no"),
+    ("brain.getting", "Fetching the AI. Heme works as before meanwhile.", "جارٍ جلب الذكاء الاصطناعي. يعمل Heme كما كان في هذه الأثناء.", "Die KI wird geholt. Heme arbeitet so lange wie bisher.", "L’IA arrive. En attendant, Heme marche comme avant.", "Trayendo la IA. Mientras tanto Heme funciona como antes."),
+    ("brain.part", "Fetching the AI: {n} of 100 are here.", "جارٍ جلب الذكاء الاصطناعي: وصل {n} من 100.", "Die KI wird geholt: {n} von 100 sind da.", "L’IA arrive : {n} sur 100 sont là.", "Trayendo la IA: ya hay {n} de 100."),
+    ("brain.ready", "The AI is here. Ask me something in your own words.", "الذكاء الاصطناعي هنا. اسألني شيئاً بكلماتك.", "Die KI ist da. Fragen Sie mich etwas mit Ihren eigenen Worten.", "L’IA est là. Demandez-moi quelque chose avec vos propres mots.", "La IA ya está. Pregúnteme algo con sus propias palabras."),
+    ("brain.gone", "The AI is gone from this device. Say “get an AI” to bring it back.", "أُزيل الذكاء الاصطناعي من هذا الجهاز. قل «اجلب ذكاء اصطناعيا» ليعود.", "Die KI ist von diesem Gerät weg. Sagen Sie „holen Sie eine KI“, dann kommt sie wieder.", "L’IA n’est plus sur cet appareil. Dites « cherchez une IA » pour la faire revenir.", "La IA ya no está en este dispositivo. Diga «traiga una IA» para que vuelva."),
 ]
 
 MEANING_LABELS = [
@@ -2169,6 +2192,7 @@ MEANING_LABELS = [
     ("The helper is not here yet.", "المساعد ليس هنا بعد.", "Der Helfer ist noch nicht da.", "L’aide n’est pas encore là.", "La ayuda todavía no está."),
     ("The connection broke off. Heme will go on from there later.", "انقطع الاتصال. سيكمل Heme من حيث توقف لاحقاً.", "Die Verbindung ist abgebrochen. Heme macht später dort weiter.", "La connexion s’est coupée. Heme reprendra plus tard là où il en était.", "La conexión se cortó. Heme seguirá desde ahí más tarde."),
     ("This device can't run the helper that hears. Typing always works.", "لا يستطيع هذا الجهاز تشغيل المساعد الذي يسمع. الكتابة تعمل دائماً.", "Dieses Gerät kann den Helfer, der hört, nicht ausführen. Schreiben geht immer.", "Cet appareil ne peut pas faire marcher l’aide qui entend. Écrire marche toujours.", "Este dispositivo no puede hacer funcionar la ayuda que oye. Escribir siempre funciona."),
+    ("The AI could not start on this device.", "لم يستطع الذكاء الاصطناعي أن يبدأ على هذا الجهاز.", "Die KI konnte auf diesem Gerät nicht starten.", "L’IA n’a pas pu démarrer sur cet appareil.", "La IA no pudo arrancar en este dispositivo."),
 ]
 
 # Messages between people who both have Heme (core/letters*.blood).

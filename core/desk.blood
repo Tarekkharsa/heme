@@ -47,6 +47,8 @@ pub enum CardYes {
     MeaningGet
     /// Fetching a model that writes down what a person says on this device (ears.blood).
     EarsGet
+    /// Fetching a small language model that the body runs itself (brain.blood).
+    BrainGet
     /// A device at the door of the circle, and this one waiting at it, keys_desk.blood.
     LetIn { key: [u8; 32], digits: str }, LetWait
     /// Devices of the circle that can't read each other, and somebody who keeps asking at the door.
@@ -147,6 +149,8 @@ pub struct Desk {
     /// What the n-gram and a body's model make of the person's sentences (sense.blood).
     sense: Sense
     ears: Ears
+    /// The small language model of the body, when it has one (brain.blood).
+    mind: Brain
     /// Who waits to be let into the circle, keys_desk.blood.
     at_door: AtDoor
     /// The family's Home Assistant, through the computer whose companion talks to it (home_desk.blood).
@@ -181,7 +185,7 @@ pub fn Desk.new(w: u64, h: u64, wall: u64, body: str) -> Desk {
         toast: "", toast_until: 0, unkept: "", fuel: [], power: 0, body: body.clone()
         powers: 0, zone: 0, hub: "", link: Link.new(device_name(body, [])), dialed: "", shares: Shares.new(), spare: Spare.new(), net_out: [], net_in: []
         glass: Glass.new(), seed: [], link_saved: 0, card: .None, card_skip: 0, card_from: 0, tap_down: 0, tap_alone: true, tap_last: 0, card_self: false, card_held: 0, card_held_at: 0, remote: false, loaded: false, invited: ""
-        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), media: Media.new(), letters: Letters.new(), care: Care.new(), outward: "", ai: Ai.new(), keyring: Keyring.new(), heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), day: Day.new(), follows: Follows.new(), things: Things.new(), sense: Sense.new(), ears: Ears.new(), at_door: AtDoor.new(), home: Home.new(), agents: Agents.new(), roll: Roll.new(), needs: Needs.new(), know: Know.new(), mayi: MayDesk.new()
+        touched: false, keyed: false, round: false, face: Grid.new(0, 0), far: Far.new(), fonts: Fonts.new(), packs: [], look: Look.new(), found: ("", .None), machine: Machine.new(), media: Media.new(), letters: Letters.new(), care: Care.new(), outward: "", ai: Ai.new(), keyring: Keyring.new(), heard: Aloud { was: [], focus: "" }, out_held: "", guests: Guests.new(), settle: Settle.new(), web: Web.new(), awake: 0, used_at: 0, battery: 0, log: Log.new(), steward: Steward.new(), ring: Rings.new(), ahead: Ahead.new(), paper: Paper.new(), printer: Printer.new(), waits: Waits.new(), day: Day.new(), follows: Follows.new(), things: Things.new(), sense: Sense.new(), ears: Ears.new(), mind: Brain.new(), at_door: AtDoor.new(), home: Home.new(), agents: Agents.new(), roll: Roll.new(), needs: Needs.new(), know: Know.new(), mayi: MayDesk.new()
     }
     d.leashes.push(Named { name: "agent", leash: Leash { grants: [
         Grant { power: .Read, prefix: "", uses: FOREVER, until: FOREVER }
@@ -435,6 +439,7 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
         d.spare_no(c.act)
         d.letters_no(c.act)
         d.sense_no(c.act)
+        d.brain_no(c.act)
         d.keys_no(c.act)
         if c.act is .AiDo { mark } { d.ai_no(mark) }
         return
@@ -463,6 +468,7 @@ fn Desk.card_answer(mut d: Desk, yes: bool) {
         .Family { what, arg } => d.family_yes(what, arg)
         .MeaningGet => d.sense_yes()
         .EarsGet => d.ears_get_yes()
+        .BrainGet => d.brain_yes()
         .LetIn { key, digits } => d.keys_let_in(key, digits)
         .LetWait => d.keys_alone()
         .Mend => d.keys_mend()
@@ -826,8 +832,10 @@ pub fn Desk.next_theme(mut d: Desk) { d.set_theme(theme_name(d.theme().id + 1)) 
 pub fn Desk.set_theme(mut d: Desk, name: str) {
     if theme_named(name) is .None { return }
     d.store.write(d.time(), "you", THEME_FILE, name)
-    if theme_named(name) is .Some(i) { d.settle_theme(i) }
-    d.say(d.label("the look is {what}").replace("{what}", d.label(name)))
+    if theme_named(name) is .Some(i) {
+        d.settle_theme(i)
+        d.say(d.label("the look is {what}").replace("{what}", d.label(theme_shown(i))))
+    }
 }
 
 pub fn Desk.open_term(mut d: Desk) {
@@ -942,12 +950,12 @@ pub fn Desk.choices(d: Desk) -> Vec<Choice> {
     }
     d.paper_choices(q, mut out)
     d.web_choices(q, mut out)
-    // The looks have names of their own ("marrow", "plasma", "vein"), which say nothing to somebody who asked to see
-    // everything they have. They are found by asking for them: "look", "colours", or one of the names.
+    // The looks would only be in the way of somebody who asked to see everything they have. They are found by asking for
+    // them: "look", "colours", "gold", or a name that makers know ("plasma").
     for i in 0..THEMES {
         if q == "" { break }
         let n = "theme ${theme_name(i)}"
-        if fuzzy(q, n) || easy_finds(q, theme_name(i), "look colours colors ${lower(d.label("look"))}") { out.push(Choice { name: "${d.label("colours")}: ${theme_name(i)}", hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
+        if fuzzy(q, n) || easy_finds(q, theme_name(i), "look colours colors ${lower(d.label("look"))} ${theme_shown(i)} ${lower(d.label(theme_shown(i)))}") { out.push(Choice { name: "${d.label("colours")}: ${d.label(theme_shown(i))}", hint: if d.theme().id % THEMES == i { "now" } else { "look" }, run: n.clone() }) }
     }
     if easy { d.inside_choices(q, mut out) }
     for (n, h, r) in [("close this", if easy { "Alt W" } else { "" }, "close"), (if easy { "turn it off" } else { "power off" }, "", "off")] { if fuzzy(q, n) || fuzzy(q, lower(d.label(n))) || easy && r == "off" && fuzzy(q, "power off") { out.push(Choice { name: n.clone(), hint: h.clone(), run: r.clone() }) } }
@@ -1400,6 +1408,7 @@ pub fn Desk.tick(mut d: Desk, now: u64) -> u32 {
     d.media_tick()
     d.sense_tick()
     d.ears_tick()
+    d.brain_tick()
     if first || time / 3_600_000 != turned / 3_600_000 { d.tidy() }
     let out: u32 = 0
     let second = d.shows_seconds() && time / 1000 != turned / 1000

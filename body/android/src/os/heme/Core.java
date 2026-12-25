@@ -289,7 +289,8 @@ final class Core implements Runnable {
             if (shown) { tellRings(); leave(); return; }
             if (cols == 0) { cols = 40; rows = 40; cell = 20; } // the first Activity says the real size
             if (stopped) { stopped = false; running = false; }
-            visit = SystemClock.elapsedRealtime() + 500;
+            // With the circle there already, the others still have to hear what was pressed, and an earlier visit isn't cut short.
+            visit = Math.max(visit, SystemClock.elapsedRealtime() + (link != null ? 3000 : 500));
             if (!running) begin(false); else tellRings();
             if (!running) { leave(); return; }
             if (!hub.isEmpty()) dial(hub);

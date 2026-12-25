@@ -1,0 +1,300 @@
+/// A small language model in the body itself, for a device that stands alone: a page in a browser with no computer
+/// beside it (body/web/brain.js, docs/DESIGN.md "A model in the page"). The tables come first, as always. What they
+/// don't understand goes to this model once the person said yes by touch on this device and the body has fetched it.
+/// It is asked like any model, through the outbox, and what it answers is read by the same readers and held against
+/// the same checks. It is small, so it is asked only what a small model can do, it is never lent to the circle, and a
+/// model that a computer of the circle has is asked before it.
+namespace heme
+
+/// A body that can run a small language model of its own: the `brain` job. A body says so only when the device is
+/// strong enough for a model that is right; a smaller one that is often wrong would be worse than none.
+pub const BRAIN_POWER: u32 = 2147483648
+
+/// Who said yes or no, a line per device: its id, or `no ID`. Never leaves the device.
+const BRAIN_FILE: str = "private/brain"
+/// A fetch that failed is tried again after this.
+const BRAIN_RETRY: u64 = 600_000
+/// While it is fetched, the body is asked this often how far it is.
+const BRAIN_LOOKS: u64 = 3000
+/// The longest question it is asked, in bytes. A longer one wants a widget written, which a small model can't.
+const BRAIN_LONGEST: u64 = 16_000
+/// Asking for the model by words, and sending it away again.
+const BRAIN_WANT: str = "get an ai|fetch an ai|fetch the ai|bring an ai|i want an ai|an ai on this device|an ai for this device|hol eine ki|holen sie eine ki|ich möchte eine ki|ich will eine ki|eine ki auf diesem gerät|eine ki für dieses gerät|cherche une ia|cherchez une ia|je veux une ia|une ia sur cet appareil|une ia pour cet appareil|trae una ia|traiga una ia|quiero una ia|una ia en este dispositivo|una ia para este dispositivo|اجلب ذكاء اصطناعيا|أريد ذكاء اصطناعيا|ذكاء اصطناعي على هذا الجهاز|ذكاء اصطناعي لهذا الجهاز"
+const BRAIN_DROP: str = "take the ai away|remove the ai|delete the ai|forget the ai|nimm die ki weg|nehmen sie die ki weg|entferne die ki|entfernen sie die ki|lösche die ki|löschen sie die ki|enlève l'ia|enlevez l'ia|supprime l'ia|supprimez l'ia|retire l'ia|retirez l'ia|quita la ia|quite la ia|borra la ia|borre la ia|elimina la ia|elimine la ia|أزل الذكاء الاصطناعي|احذف الذكاء الاصطناعي|أبعد الذكاء الاصطناعي"
+/// What Heme says when it would need an AI: after one of these the model is offered.
+const BRAIN_LACKS: str = "cannot.none|cannot.near|cannot.know|cannot.translate|answer.translate|sense.ask"
+
+pub struct Brain {
+    /// The model: 0 not asked for, 1 being fetched, 2 ready, 3 failed at `failed`.
+    state: u8, failed: u64
+    /// The job that waits for the body's answer, and the one that takes the model away.
+    job: u64, drop: u64
+    /// How much of it is on the device, in per cent; how much the person was last told; when the body was last asked.
+    part: u64, told: u64, looked: u64
+    /// It is being fetched in this session: the person is told how far it is and when it is there.
+    fresh: bool
+    /// Asked once in this session whether to fetch it.
+    asked: bool
+}
+
+pub fn Brain.new() -> Brain { Brain { state: 0, failed: 0, job: 0, drop: 0, part: 0, told: 0, looked: 0, fresh: false, asked: false } }
+
+/// The model in the body can be asked now.
+pub fn Desk.brain_ready(d: Desk) -> bool { d.powers & BRAIN_POWER != 0 && d.mind.state == 2 }
+
+fn Desk.brain_agreed(d: Desk) -> bool {
+    let .Some(f) = file_at(d.store.files, BRAIN_FILE) else { return false }
+    let me = d.far_id()
+    f.text.lines().any({ l => l.trim() == me })
+}
+
+fn Desk.brain_refused(d: Desk) -> bool {
+    let .Some(f) = file_at(d.store.files, BRAIN_FILE) else { return false }
+    let no = "no ${d.far_id()}"
+    f.text.lines().any({ l => l.trim() == no })
+}
+
+/// The smaller helper for meanings (sense.blood) isn't offered while this one is wanted or still to be offered:
+/// one question about a download is enough.
+pub fn Desk.brain_instead(d: Desk) -> bool { d.powers & BRAIN_POWER != 0 && d.powers & 1 == 0 && !d.brain_refused() }
+
+/// What a small model is told in place of the long rules of understand.blood. It writes one line, and of the deeds
+/// only those it gets right: several things in one wish are for a larger model.
+const BRAIN_RULES: str = "You are Heme, a calm helper on one person's own screen. The person may be a child or a grandparent and may write any language. Reply with exactly one line that begins with SAY, MAKE or DO.
+
+SAY the answer
+  For a question, a chat, a joke, a story, what a word means, a translation, a recipe. Write the answer itself, in the language the person wrote in, in plain words, at most 60 words. You have no internet and you don't know the person: for news, results of games, prices, or anything about the person and the people around them, SAY that you can't know that. When somebody may be very ill or in danger, SAY to call a doctor or the emergency number now.
+MAKE one wish in simple English
+  When the person wants a thing on the screen: to keep, count, track, remember or see something, also the weather, money in another currency, a bill to split, the days until a day. Write it like one of these wishes, with what this person said and nothing else. Names, items and what to remember stay in the person's language:
+  a timer for 10 minutes | a timer for 5 minutes called Tea | remind me to call Anna at 17:00 | remind me to take my pills at 8:00 every day | a clock | a world clock for Tokyo and Paris | the weather in Cairo | a shopping list with milk and bread | a list called Holiday with sunscreen and hat | notes saying the key is under the pot | days until 24 December | a counter called Coffee | a habit tracker with walk and read | birthdays with Mia on 4 May | a calculator | convert 5 miles to km | 100 USD to EUR | split 90 by 4 | a stopwatch | the news | a dice | a calendar
+DO one deed in simple English
+  When the person wants to change how Heme looks or something that is there. Only these deeds:
+  larger text | smaller text | a dark look | a light look | undo that | delete the THING | add WHAT to my THING"
+/// What a person says and what Heme answers, a pair on each line. A small model follows what it is shown far better
+/// than what it is told, so each form and each of the languages is shown, and each way to say "I can't know that".
+const BRAIN_SHOWN: str = "the letters are tiny => DO larger text
+hola, necesito comprar huevos y arroz => MAKE a shopping list with huevos and arroz
+ما هي عاصمة فرنسا => SAY عاصمة فرنسا هي باريس.
+morgen um 10 muss ich zur Bank => MAKE remind me to zur Bank gehen tomorrow at 10:00
+who is winning the election => SAY I can't know that: I have no news here.
+il fait trop sombre sur cet écran => DO a light look
+was heißt danke auf Italienisch => SAY Danke heißt auf Italienisch grazie.
+çamaşır bitince haber ver, 40 dakika => MAKE a timer for 40 minutes called Çamaşır
+¿cuántos años tiene mi hermana? => SAY No puedo saberlo: no conozco a su hermana.
+fait-il froid à Lyon ? => MAKE the weather in Lyon
+احك لي قصة قصيرة => SAY كان يا ما كان قطة صغيرة تحب القمر. كل ليلة كانت تصعد إلى السطح وتقول له: تصبح على خير.
+quanto sono 20 sterline in dollari => MAKE 20 GBP to USD
+how do I make lemonade => SAY Squeeze 4 lemons, stir in 100 g of sugar and a litre of cold water, and add ice.
+recuérdame sacar la basura todos los días a las 19 => MAKE remind me to sacar la basura at 19:00 every day
+wann kommt mein Bus => SAY Das kann ich nicht wissen: Ich habe hier keinen Fahrplan.
+we were 3 and dinner cost 96 => MAKE split 96 by 3
+que veut dire « éphémère » ? => SAY Éphémère veut dire : qui ne dure que très peu de temps.
+الخط صغير جدا => DO larger text
+combien de jours avant le 14 juillet => MAKE days until 14 July
+cuéntame algo gracioso => SAY ¿Qué le dice una pared a otra pared? Nos vemos en la esquina.
+my baby is not breathing => SAY Call the emergency number now and stay with your baby.
+quita la lista de libros => DO delete the lista de libros
+I should read more => MAKE a habit tracker with read
+ما نتيجة مباراة اليوم => SAY لا أستطيع أن أعرف ذلك: ليس لدي أخبار ولا نتائج."
+/// The lines that begin what the person said and what Heme answered, and what the person has. The body makes a
+/// conversation of them (body/web/brain.js).
+const BRAIN_PERSON: str = "=== person"
+const BRAIN_HEME: str = "=== heme"
+const BRAIN_DATA: str = "=== data"
+
+/// The one place where a question changes for the small model. It is asked what it was measured on and nothing
+/// else: one typed or spoken wish that the tables didn't understand (understand.blood). The first line names the form
+/// of the answer, so the body can hold the answer to that form (a grammar). The source of a widget, a question about
+/// computers of the circle or one in a call is none for it: then Heme says what it would say without a model.
+pub fn Desk.brain_question(d: Desk, by: AskerKind, text: str) -> Option<str> {
+    if text.len() > BRAIN_LONGEST || by != .Maker || !text.starts_with(MEANT_RULES) { return .None }
+    .Some(brain_sentence(text) ?? "heme-brain meant\n$text")
+}
+
+/// The question about one sentence, as the small model gets it: its own short rules and what this device can do,
+/// then the pairs as a conversation and after them what was said just before, then what the person has. The
+/// sentence stands on the second line and what the person has stands last, so nothing that somebody else wrote can
+/// pass for a line of the conversation. The body asks what the person has as a turn of its own and then the
+/// sentence alone, as the pairs show it: all before those two is the same every time, and the engine reads it once.
+/// Nothing when the kernel's question isn't built as this expects, or asks a second time: that needs several lines.
+fn brain_sentence(text: str) -> Option<str> {
+    let none = text.len()
+    let has = text.find("\nWhat the person has, as data") ?? none
+    let says = text.rfind("\nThe person says: ") ?? none
+    if has == none || says == none || says < has { return .None }
+    let rest = text[says + 18..text.len()].clone()
+    let end = rest.find("\n") ?? rest.len()
+    let words = rest[0..end].trim()
+    if words == "" || rest[end..rest.len()].trim() != "" { return .None }
+    let out = "heme-brain meant turns\n$words\n$BRAIN_RULES\n"
+    let can = text.find("\nThis device ") ?? none
+    if can < has {
+        let line = text[can + 1..has].clone()
+        out.push(line[0..line.find("\n") ?? line.len()])
+        out.push("\n")
+    }
+    for pair in BRAIN_SHOWN.split("\n") { brain_turn(mut out, pair, "") }
+    let data = text[has + 1..says].trim()
+    // What was said before goes on as the conversation it was.
+    let before = data.find("\nSaid just before:\n") ?? data.len()
+    if before < data.len() {
+        let said = data[before + 19..data.len()].clone()
+        for pair in said.split("\n") { brain_turn(mut out, pair, "SAY ") }
+    }
+    out.push("$BRAIN_DATA\n${data[0..before].trim()}")
+    // A small model drifts into the language of the last example. Told which one this is, it stays in it.
+    let tongue = tongue_of(words)
+    if tongue != "" { out.push("\nThis person writes ${tongue_name(tongue)}: after SAY, write ${tongue_name(tongue)}.") }
+    .Some(out)
+}
+
+/// One pair, `said => answered`, as two lines of the conversation. An answer in none of the three forms was said.
+fn brain_turn(mut out: str, pair: str, form: str) {
+    let at = pair.find(" => ") ?? pair.len()
+    if at == pair.len() || pair[at + 4..pair.len()].trim() == "" { return }
+    let got = pair[at + 4..pair.len()].clone()
+    let formed = form == "" || got.starts_with("SAY ") || got.starts_with("MAKE ") || got.starts_with("DO ")
+    out.push("$BRAIN_PERSON\n${pair[0..at]}\n$BRAIN_HEME\n${if formed { "" } else { form }}$got\n")
+}
+
+/// "Get an AI" and "take the AI away", in the five languages. True when the sentence was one of them.
+pub fn Desk.brain_said(mut d: Desk, text: str) -> bool {
+    if d.powers & BRAIN_POWER == 0 {
+        // A page on a device that can't carry one says so plainly, and where an AI can be instead.
+        if d.body != "browser" || d.brain() is .Some(_) || !reading_is(BRAIN_WANT, text) { return false }
+        d.glass.line = ""
+        d.settle_tell(d.word("brain.cannot"))
+        return true
+    }
+    if reading_is(BRAIN_WANT, text) {
+        d.glass.line = ""
+        let _ = d.brain_offer(true)
+        return true
+    }
+    if reading_is(BRAIN_DROP, text) && d.brain_agreed() {
+        d.glass.line = ""
+        d.brain_away()
+        return true
+    }
+    false
+}
+
+/// After a sentence: when Heme said that it can't do or answer this by itself, the model is offered.
+pub fn Desk.brain_after(mut d: Desk) {
+    if d.powers & BRAIN_POWER == 0 || d.glass.answer.len() == 0 { return }
+    for key in BRAIN_LACKS.split("|") {
+        let lacks = d.word(key)
+        if d.glass.answer.any({ l => l.text == lacks }) {
+            let _ = d.brain_offer(false)
+            return
+        }
+    }
+}
+
+/// Offers to fetch the model: by words at any time, else once a session, unless the person said no here before or a
+/// device of the circle has a model. True when there is something to read about it.
+fn Desk.brain_offer(mut d: Desk, asked: bool) -> bool {
+    if d.powers & BRAIN_POWER == 0 || d.powers & 1 != 0 || d.card is .Some(_) { return false }
+    if d.brain_agreed() {
+        if asked {
+            // Asked for again after a failure, it is tried now and not later.
+            if d.mind.state == 3 {
+                d.mind.state = 0
+                d.mind.fresh = true
+            }
+            d.say(d.word(if d.mind.state == 2 { "brain.ready" } else { "brain.getting" }))
+        }
+        return asked
+    }
+    // Not by itself on a network that costs money: the person can still ask for it.
+    if !asked && (d.mind.asked || d.brain_refused() || d.place(1) is .Some(_) || d.powers & SPARE_METERED != 0) { return false }
+    d.mind.asked = true
+    let rows: Vec<Line> = [
+        Line { text: d.word("brain.what"), tone: 0 },
+        Line { text: d.word("brain.size"), tone: 0 },
+        Line { text: d.word("brain.stays"), tone: 0 },
+        Line { text: d.word("brain.else"), tone: 1 },
+    ]
+    d.show_card(Card { title: d.word("brain.title"), rows: move rows, yes: d.word("brain.yes"), no: d.word("brain.no"), act: .BrainGet })
+    true
+}
+
+fn Desk.brain_writes(mut d: Desk, line: str) {
+    let me = d.far_id()
+    let kept = if file_at(d.store.files, BRAIN_FILE) is .Some(f) { f.text.lines().filter({ l => l.trim() != me && l.trim() != "no $me" && l.trim() != "" }) } else { [] }
+    kept.push(line.clone())
+    d.store.write(d.time(), "heme", BRAIN_FILE, std.text.join(kept, "\n"))
+}
+
+/// The yes of that card, given by touch on this device.
+pub fn Desk.brain_yes(mut d: Desk) {
+    d.brain_writes(d.far_id())
+    d.mind = Brain.new()
+    d.mind.fresh = true
+    d.mind.asked = true
+    d.brain_tick()
+    d.say(d.word("brain.getting"))
+}
+
+pub fn Desk.brain_no(mut d: Desk, act: CardYes) {
+    if !(act is .BrainGet) || d.brain_refused() { return }
+    d.brain_writes("no ${d.far_id()}")
+}
+
+/// Takes the model off this device again. It isn't offered by itself after that, and "get an AI" brings it back.
+fn Desk.brain_away(mut d: Desk) {
+    if d.only_here() { return }
+    d.brain_writes("no ${d.far_id()}")
+    if d.mind.job != 0 { d.far_end_job(d.mind.job) }
+    d.mind = Brain.new()
+    d.mind.asked = true
+    d.far_job(.Brain, "brain", far_bytes("drop\n"), "", 0, 0, "")
+    d.mind.drop = less(d.far.next, 1)
+}
+
+/// Fetches the model where it was allowed, also after a start or a break: the body keeps what it has and goes on.
+/// While it is fetched the body is asked how far it is; after a failure it is tried again later.
+pub fn Desk.brain_tick(mut d: Desk) {
+    if d.powers & BRAIN_POWER == 0 || !d.loaded || d.mind.job != 0 || d.mind.drop != 0 { return }
+    let begin = d.mind.state == 0 || d.mind.state == 3 && d.now >= d.mind.failed + BRAIN_RETRY
+    let look = d.mind.state == 1 && d.now >= d.mind.looked + BRAIN_LOOKS
+    if !begin && !look || !d.brain_agreed() { return }
+    d.far_job(.Brain, "brain", far_bytes(if begin { "get\n" } else { "how\n" }), "", 0, 0, "")
+    d.mind.job = less(d.far.next, 1)
+    if begin { d.mind.state = 1 }
+}
+
+/// A `brain` job ended: `ready`, `part N` while N per cent are on the device, `gone`, or a failure and why.
+pub fn Desk.brain_done(mut d: Desk, id: u64, ok: bool, text: str) {
+    if id == d.mind.drop {
+        d.mind.drop = 0
+        d.say(d.word("brain.gone"))
+        return
+    }
+    if id != d.mind.job { return }
+    d.mind.job = 0
+    d.mind.looked = d.now
+    let t = text.trim()
+    if ok && t == "ready" {
+        d.mind.state = 2
+        if d.mind.fresh { d.say(d.word("brain.ready")) }
+        d.mind.fresh = false
+        d.stale = true
+        return
+    }
+    if ok && t.starts_with("part ") {
+        let n = smaller(std.num.parse_u64(t[5..t.len()].trim()) ?? 0, 100)
+        d.mind.state = 1
+        d.mind.fresh = true
+        d.mind.part = n
+        if n >= d.mind.told + 5 {
+            d.mind.told = n
+            d.say(d.word_with("brain.part", "n", "$n"))
+        }
+        return
+    }
+    d.mind.state = 3
+    d.mind.failed = d.now
+    if d.mind.fresh { d.say(d.label(clipped(t, 200))) }
+    d.mind.fresh = false
+}

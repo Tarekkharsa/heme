@@ -28,6 +28,8 @@ pub struct WView {
     controls: Vec<WControl>, fields: Vec<WField>, focus: u64
     /// The person went to the control in focus. Until then it is one that takes nothing away.
     chosen: bool
+    /// Which control is today in a month, counted from 1, or 0 without one: there the keys begin.
+    today: u64
     /// The field in focus was pressed, by a finger or with Enter: only then letters are for it, and it shows a caret.
     /// What is typed at any other time is a sentence for Heme.
     writes: bool
@@ -48,7 +50,7 @@ pub struct WView {
 
 pub fn WView.new() -> WView {
     WView {
-        at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0, chosen: false, writes: false
+        at: Rect { x: 0, y: 0, w: 0, h: 0 }, theme: look(0), on: false, controls: [], fields: [], focus: 0, chosen: false, today: 0, writes: false
         scroll: 0, tall: 0, snap: true, bare: false, secs: 0, zone: 0, stage: PLAIN_STAGE, slim: false, titled: false, wide: false
     }
 }
@@ -463,6 +465,12 @@ fn w_share(kids: Vec<WItem>, cols: Vec<u64>, w: u64, mode: u64) -> Vec<u64> {
         for i in 0..n { ws[i] = room / n }
         return ws
     }
+    // Columns that line up are not worth a word cut in a row that has room for all of its own.
+    if all > room && cols.len() > 0 {
+        let own: u64 = 0
+        for k in kids { own += w_wish(k, std.num.max(mode, 2)).0 }
+        if own <= room { return w_share(kids, [], w, mode) }
+    }
     if all > room && w < 26 {
         // On a watch buttons are no wider than they must be.
         for i in 0..n { if kids[i].does == .Button && ws[i] > 4 {
@@ -756,8 +764,10 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                     let row = 2 + k / 7
                     let col = month_at(k % 7, w)
                     if row >= h || col + 2 > w { continue }
-                    if v.on && v.focus == v.controls.len() { focus = d }
+                    // A day nobody went to would look like one that was picked.
+                    if v.on && v.chosen && v.focus == v.controls.len() { focus = d }
                     v.controls.push(WControl { does: .Button, x: x + col, y: y + row, w: 2, h: 1, event: it.event.clone(), args: [.Num((it.part + d.to_i64() - 1) * W_ONE)], name: "", away: false })
+                    if d.to_i64() == it.nums[2] { v.today = v.controls.len() }
                 }
             }
             w_paint_month(mut g, it, x, y, w, h, t, focus)
@@ -812,15 +822,20 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
         .Check => {
             let bg = if live && (v.stage.keys || !v.stage.thumb) { t.line } else { t.panel }
             for i in 0..w { g.put(x + i, y, 32, t.fg, bg) }
-            g.put(x, y, if it.on { 0x2713 } else { 0x25CB }, if it.on { t.good } else { t.cool }, bg)
+            // Arabic is read from the right: the box stands at the right edge, and the words end beside it.
+            let side = w_begins(it.chars)
+            let right = side == .Rtl && w > 2
+            let box_x = if right { x + w - 2 } else { x }
+            g.put(if right { x + w - 1 } else { x }, y, if it.on { 0x2713 } else { 0x25CB }, if it.on { t.good } else { t.cool }, bg)
             if w > 2 {
-                w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), w - 2, false, .Auto, if it.on { t.dim } else { t.fg }, bg)
-                let a = art(.Tick, Rect { x, y, w: 2, h: 1 }, if live { t.hot } else { t.dim }, bg)
+                let long = std.num.min(w_cells(it.chars, 0, it.chars.len()), w - 2)
+                w_line(mut g, if right { x } else { x + 2 }, y, it.chars, 0, it.chars.len(), if right { w - 3 } else { w - 2 }, false, if right { side } else { .Auto }, if it.on { t.dim } else { t.fg }, bg)
+                let a = art(.Tick, Rect { x: box_x, y, w: 2, h: 1 }, if live { t.hot } else { t.dim }, bg)
                 a.a = if it.on { 1 } else { 0 }
                 g.add_art(move a)
                 // A line through what is done.
                 g.mark(Rect { x, y, w, h: 1 }, if it.on { PART_ON } else { PART_OFF }, w_str(it.chars, 0, it.chars.len()), live)
-                if it.on { g.add_art(art(.Strike, Rect { x: x + 2, y, w: std.num.min(w_cells(it.chars, 0, it.chars.len()), w - 2), h: 1 }, t.dim, bg)) }
+                if it.on { g.add_art(art(.Strike, Rect { x: if right { x + less(w - 3, long) } else { x + 2 }, y, w: long, h: 1 }, t.dim, bg)) }
             }
         }
         .Input => {
@@ -918,6 +933,27 @@ fn w_first_size(items: Vec<WItem>, w: u64, h: u64, mode: u64) -> u64 {
     std.num.max(less(h, words) / std.num.max(round, 1), least)
 }
 
+/// Leaves out pictures and writes large figures as plain words, what a list on a small phone gives away first. False
+/// when there was nothing to leave out.
+fn w_lean(mut items: Vec<WItem>) -> bool {
+    let was = items.len()
+    items.retain({ it => !(it.does == .Dots && w_sized(it)) })
+    let changed = items.len() != was
+    for it in mut items {
+        if it.role == "big" {
+            it.role = ""
+            it.rows = 0
+            it.part = 0
+            changed = true
+        }
+        if it.kids.len() > 0 && w_lean(mut it.kids) {
+            it.cols = []
+            changed = true
+        }
+    }
+    changed
+}
+
 /// Gives every item its room on a canvas as tall as it needs, and finds the controls.
 fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     v.bare = v.at.w >= 20 && v.at.w < 24 && items.any({ it => it.does == .Month })
@@ -927,8 +963,9 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     items = w_fold(std.mem.take(mut items), w)
     stage_items(mut v, mut items, w)
     v.slim = slim
-    // On a watch the one large thing stands in the middle, and the words around it too.
-    let narrow = w < 26
+    // On a watch the one large thing stands in the middle, and the words around it too. A phone with large letters is
+    // as narrow, and no watch: there the things of a list matter more than a picture or a large figure.
+    let narrow = w < 26 && !(v.stage.thumb && !v.stage.watch)
     let large = false
     for i in 0..std.num.min(items.len(), 2) { if w_sized(items[i]) || items[i].role == "big" { large = true } }
     if narrow && large { for it in mut items { it.mid = true } }
@@ -969,6 +1006,15 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
         // Large words stay large on a watch: rather the rest scrolls.
         if tall <= h || mode >= last || mode == 5 && narrow && round > 0 && large_words { break }
         mode += 1
+    }
+    // A list on a phone keeps its things in sight: a picture and large figures above them give way first, when the rows
+    // a person sees at once can't hold all of it.
+    if v.stage.seen > 0 && tall > v.stage.seen && v.stage.thumb && !v.stage.watch && items.any({ it => has_check(it) }) && w_lean(mut items) {
+        round = 0
+        for it in items { if w_has_sized(it) { round += 1 } }
+        mode = 0
+        tall = 0
+        for i in 0..items.len() { tall += w_tall(items[i], w, mode) + w_air(items, i, w, mode) }
     }
     // It has to scroll anyway, so large letters may stay. A dial or a clock comes first and fills a small screen.
     if tall > h {
@@ -1012,6 +1058,7 @@ fn w_layout(mut v: WView, mut items: Vec<WItem>) -> Grid {
     g.fill(Rect { x: 0, y: 0, w, h: tall }, 32, v.theme.fg, v.theme.panel)
     v.tall = tall
     v.controls = []
+    v.today = 0
     let y: u64 = 0
     for i in 0..items.len() {
         let it = items[i]
@@ -1281,9 +1328,10 @@ fn w_takes_away(it: WItem) -> bool {
     match it.args[0] { .Num(_) => true, _ => false }
 }
 
-/// Where the keys begin: a place to write in, else the first button that takes nothing away.
+/// Where the keys begin: a place to write in, else today in a month, else the first button that takes nothing away.
 fn WView.first_control(v: WView) -> u64 {
     for i in 0..v.controls.len() { if v.controls[i].does == .Input { return i } }
+    if v.today > 0 && v.today <= v.controls.len() { return v.today - 1 }
     for i in 0..v.controls.len() { if !v.takes_away(i) { return i } }
     0
 }

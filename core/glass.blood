@@ -252,6 +252,13 @@ pub fn on_corner(r: Rect, x: u64, y: u64, finger: bool) -> bool {
 /// The mark that takes a widget off the glass, four columns wide.
 pub fn on_close(r: Rect, x: u64, y: u64) -> bool { y == r.y && x < r.x + r.w && x + 4 >= r.x + r.w }
 
+/// The same for a finger, which is broader than a pointer: also the row below, and two columns more.
+pub fn on_close_by_finger(r: Rect, x: u64, y: u64) -> bool { y >= r.y && y <= r.y + 1 && x < r.x + r.w && x + 6 >= r.x + r.w }
+
+/// A screen as wide as a computer's that a finger uses: a phone turned on its side, or a tablet. Its keyboard on the
+/// glass types too, and it is still a finger that presses.
+pub fn Desk.finger_wide(d: Desk) -> bool { !d.narrow() && d.touched && (!d.keyed || d.powers & OUT_PHONE != 0) }
+
 /// A list of `n` words near where the finger is, two rows for each when there is room and need.
 /// Answers its frame and the rows for each word.
 pub fn menu_box(n: u64, widest: u64, px: u64, py: u64, gw: u64, gh: u64, finger: bool) -> (Rect, u64) {
@@ -876,8 +883,20 @@ fn Desk.reveal(mut d: Desk, name: str) {
     if d.place_of(name) is .Some(r) {
         let h = d.glass_area().h
         if r.y < d.glass.scroll { d.glass.scroll = r.y }
-        if r.y + r.h > d.glass.scroll + h { d.glass.scroll = r.y + r.h - h }
+        if r.y + r.h > d.glass.scroll + h {
+            let down = r.y + r.h - h
+            d.glass.scroll = down + smaller(d.last_edge(down), less(r.y, down))
+        }
     }
+}
+
+/// How many rows of widgets above are left at the top when the glass is scrolled that far, if that is only their last
+/// edge. An edge without its widget looks like a mistake of the screen.
+fn Desk.last_edge(d: Desk, scroll: u64) -> u64 {
+    if d.paged() { return 0 }
+    let rest: u64 = 0
+    for s in d.glass_places() { if s.r.y < scroll && s.r.y + s.r.h > scroll { rest = larger(rest, s.r.y + s.r.h - scroll) } }
+    if rest > 2 { 0 } else { rest }
 }
 
 /// The prompt, then each widget, then the draft, and round again.
@@ -896,7 +915,8 @@ pub fn Desk.clamp_scroll(mut d: Desk) {
     if !d.tiny() { for s in d.glass_places() { tall = larger(tall, s.r.y + s.r.h) } }
     if d.paged() && tall > 0 { tall += MORE_ROWS }
     if !d.narrow() && tall > 0 { tall += d.rows_under_words() }
-    d.glass.scroll = smaller(d.glass.scroll, less(tall, d.glass_area().h))
+    let end = less(tall, d.glass_area().h)
+    d.glass.scroll = smaller(d.glass.scroll, end + d.last_edge(end))
 }
 
 // Drafts
@@ -1055,7 +1075,7 @@ pub fn Desk.draft_shape(d: Desk) -> DraftShape {
     let rows = d.draft_rows(less(w, 4))
     // What Heme says about it, and what could come next, stand below it and not on it.
     let said: u64 = 0
-    for l in d.glass.answer { said += wrap(l.text, less(a.w, 6)).len() }
+    for l in d.answer_shown() { said += wrap(l.text, less(a.w, 6)).len() }
     let high = larger(less(a.h, less(smaller(said, 4) + d.next_rows(), 1)), smaller(a.h, 8))
     let h = smaller(hh + rows.len() + 2, high)
     let r = clamp_in(Rect { x: m.x, y: m.y, w, h }, a.w, high)
@@ -1287,7 +1307,9 @@ fn Desk.draft_key(mut d: Desk, code: u32) -> bool {
 
 /// Where questions for a model go: "" is this device's own model, else a peer's id.
 pub fn Desk.brain(d: Desk) -> Option<str> {
-    d.place(1)
+    if d.place(1) is .Some(p) { return .Some(p) }
+    // A small model that the body runs itself is the last to be asked, and only by this device (brain.blood).
+    if d.brain_ready() { .Some("") } else { .None }
 }
 
 /// The files a model may be told about. `private/` never leaves the device; the wishes that wait, conversations with other people,
@@ -1308,8 +1330,14 @@ pub fn Desk.think(mut d: Desk, move by: Asker, text: str) -> bool {
     if text == "" { return false }
     let .Some(peer) = d.brain() else { return false }
     if peer == "" {
-        let step = d.model_step(by.kind, text)
-        d.glass.questions.push(ModelAsk { by: move by, text: text.clone(), step: move step, at: d.now })
+        // The small model of the body gets the form of its answer named, and no question that is too much for it.
+        let asked = text.clone()
+        if d.powers & 1 == 0 {
+            let .Some(shaped) = d.brain_question(by.kind, text) else { return false }
+            asked = move shaped
+        }
+        let step = d.model_step(by.kind, asked)
+        d.glass.questions.push(ModelAsk { by: move by, text: move asked, step: move step, at: d.now })
         d.pump()
         return true
     }
@@ -2451,6 +2479,8 @@ fn Desk.submit_heard(mut d: Desk, text: str) {
     // A card that rings is in front of everything: "done" and "later" are for it, any other sentence goes on.
     d.past_said(line)
     if d.ring_hears(line) { return }
+    // Before it is taken apart at its "and": a note keeps all of its words.
+    if d.named_note(line) { return }
     if d.several_hears(line) { return }
     if d.glass.draft is .Some(_) {
         // As a voice writes it too: "Keep it." A spoken one comes here only for a draft that allows nothing (`far_words`).
@@ -2810,7 +2840,7 @@ fn Desk.glass_tap(mut d: Desk, x: u64, y: u64) {
     }
     let gy = y - a.y + d.glass.scroll
     if d.widget_under(gx, gy) is .Some(s) {
-        if !d.narrow() && on_close(s.r, gx, gy) {
+        if !d.narrow() && (on_close(s.r, gx, gy) || d.finger_wide() && on_close_by_finger(s.r, gx, gy)) {
             d.take_off(s.name)
             return
         }

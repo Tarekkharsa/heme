@@ -444,7 +444,8 @@ esac
 
         time.sleep(2.5); ready(); adb("logcat", "-b", "main", "-c"); finger("DOWN", spot(TALK)); check("a held finger listens", waits(lambda: "mic open" in log())); key("KEYCODE_HOME")
         check("leaving Heme closes the microphone", waits(lambda: "mic closed" in log(), 3), log()); adb("logcat", "-b", "main", "-c"); start(); time.sleep(2); check("and coming back doesn't open it", "mic open" not in log(), log())
-        at = ready(); adb("logcat", "-b", "main", "-c"); finger("DOWN", at); waits(lambda: "mic open" in log()); time.sleep(0.5); finger("CANCEL", at); check("a cancelled touch lets go", waits(lambda: "mic closed" in log(), 2), log())
+        # The held finger goes up at last: Android takes no second one of these while the first is down.
+        finger("UP", (540, 1200)); at = ready(); adb("logcat", "-b", "main", "-c"); finger("DOWN", at); check("a finger opens it again", waits(lambda: "mic open" in log()), (at, words(), state(), log())); time.sleep(0.5); finger("CANCEL", at); check("a cancelled touch lets go", waits(lambda: "mic closed" in log(), 2), log())
         ready()
 
         adb("logcat", "-b", "main", "-c"); start("--es edit " + q("t\U00010029")); pc.pump(1.5); check("a pasted character with the number of F9 is only a letter", "mic open" not in log() and re.search("\U00010029|10029", words()), log() + words()); start("--es edit d1"); ready()
@@ -474,7 +475,7 @@ esac
             key("KEYCODE_HOME"); time.sleep(1); key("KEYCODE_SLEEP"); return ok and waits(lambda: "os.heme.Card" in focus(), 80) and pc_shows("in 10 minutes", 10)
         check("a reminder rings on the computer and on the sleeping phone", rung("feed the cat"), (focus(), set_(), words(), pc.text())); pc.pump(2); pc.send("\t"); pc.send("\r"); check("done on the computer ends it on the phone", waits(lambda: "Card" not in focus(), 10), focus())
         sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); start(); waits(lambda: state()["linked"] == "true")
-        check("and once more", rung("walk the dog"), (focus(), pc.text())); pc.pump(2); check("done on the closed phone ends it on the computer", tap_text("done") and pc.until(lambda: "in 10 minutes" not in pc.text(), 12), pc.text())
+        check("and once more", rung("walk the dog"), (focus(), pc.text())); pc.pump(2); check("done can be pressed on the closed phone", tap_text("done") and waits(lambda: "Card" not in focus(), 8), (focus(), log())); check("and ends it on the computer", pc.until(lambda: "in 10 minutes" not in pc.text(), 12), (log(), pc.text()))
         sh("input keyevent KEYCODE_WAKEUP"); sh("wm dismiss-keyguard"); start(); time.sleep(1)
 
         # With a screen lock.

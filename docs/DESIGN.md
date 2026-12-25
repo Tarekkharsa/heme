@@ -1032,6 +1032,7 @@ person's own".
 1073741824 its ears are a speech model it fetches once, after the person said yes (`core/ears.blood`, the page's `body/web/ears.js`): an
 `ears` job that says `get` where the language would stand, see below. Bit 4 beside it at the start means other ears of the body that stay
 on the device and hear meanwhile; the kernel sets bit 4 itself once the model answered `ready`.
+2147483648 it can run a small language model of its own, once the person said yes: the `brain` job, see "A model in the page".
 
 Helper programs (the terminal body starts them, each without a shell):
 
@@ -1046,6 +1047,7 @@ Helper programs (the terminal body starts them, each without a shell):
 | `bring` | one JSON record `{"kind","id"}` | one JSON record per line: `{"path","text"}`. 40 s |
 | `shelf` | one JSON record, the question | one JSON record. 20 s. When it refuses, its stdout `{"why"}` is the reason, not its stderr |
 | `meaning` | `get\n`, or `find\n` + a sentence. Only a body with power bit 134217728 | `ready`, or 384 whole numbers from -127 to 127. See "Meaning" |
+| `brain` | `get\n`, `how\n` or `drop\n`. Only a body with power bit 2147483648 | `ready`, `part N` while N per cent are on the device, or `gone`. See "A model in the page" |
 | `web` | one JSON record, a step | one JSON record, the page as cells. 130 s, because a step may wait for a change. Refusals as with `shelf`. `docs/WEB.md` |
 
 `finds`, `bring` and `shelf` are one program of its own (`--bring PATH` in the terminal body, power bit 512), so a computer can lend
@@ -1281,6 +1283,76 @@ come after them, and neither may do more than the tables could ([lab/understand]
 
 `node tools/understand_test.mjs` runs the study's 669 sentences through the real kernel both ways, and fails when right answers go down
 or wrong deeds go up against `tools/understand.tsv`. A third of the sentences are held out of all tuning (`held()` in it).
+
+## A model in the page
+
+A page in a browser that stands alone has no computer beside it to think for it. Where the device is strong enough, the page can
+run a small language model itself (`core/brain.blood`, `body/web/brain.js`): power bit 2147483648 and the `brain` job. It is the last
+to be asked: the tables first, then a model of the body or of a computer in the circle (`Desk.brain`), and only then this one. It is
+never lent to the circle, and the copy of the desk that tries a wish out has none.
+
+- **The question to the person.** After a sentence that Heme could not do or answer by itself ("I can't answer questions by myself",
+  "Did you mean one of these?"), once a session, or when somebody says "get an AI", a card says what it is, that it is about 3.4 GB,
+  that it stays on the device and that everything works without it. Only a yes by touch or key at this device counts
+  (`private/brain`, a line per device; `no ID` after a no, and then it is offered only when asked for). On a network that costs money
+  it is not offered unasked. "Take the AI away" removes every byte again. A page on a device that can't carry it answers "get an AI"
+  with that, in plain words.
+- **The job.** `get` fetches what is missing and answers `ready` or `part N`; `how` says how far it is (asked every 3 seconds while it
+  is fetched, and the person is told every 5 per cent); `drop` removes it. The worker fetches in pieces of 16 MiB with a range
+  request each, checks every piece against a SHA-256 in its table before it is written, and keeps them in the browser's own folder for
+  this site (OPFS). After a break or a new start it goes on with the first piece that is missing. Nothing is fetched before the yes,
+  and after it nothing but those pieces: a question never leaves the device. The engine is loaded once for the first question,
+  never twice, and leaves the memory after three minutes without a question.
+- **What it is asked.** Only what it was measured on: one sentence that the tables didn't understand (`core/understand.blood`). Not
+  the source of a widget (Heme then says what it can do instead), not a second round about several things, not a question about
+  computers of the circle, nothing over 16 000 bytes. `Desk.brain_question` is the one place where the question changes for it: short
+  rules of its own (one line that begins with SAY, MAKE or DO; an honest "I can't know that" for news, results and anything about
+  people), 24 pairs of a sentence and its line in seven languages, what was said just before, and what the person has. The body
+  sends the pairs as a conversation and the sentence alone at its end, with what the person has as a turn of its own just before
+  it. That order is measured: with the kernel's long rules and its examples as a list the same model was right far less often, and
+  with anything else in the same message as the sentence it only repeated the sentence. All before the last two turns is the same
+  every time, so the engine keeps what it has read of it.
+- **What it can write.** One line in the form the kernel's reader takes, and nothing else: the engine holds it to a grammar
+  (`FORMS` in `brain.js`). What comes back goes through `read_meant` and the same checks as any model's answer: a wish is made by
+  Heme's own maker, a deed is one of the short list that can be seen and undone, and words that came from outside stay marked as
+  foreign. What the person has stands after the line `=== data` at the end of the question, and no line in it is read as a line of
+  the conversation.
+- **Which device.** The page gives the power only with a graphics card the browser can use (WebGPU), the wasm features the engine
+  needs (JSPI, relaxed SIMD), 8 GB of memory where the browser tells, room for 8 GB, and not on a phone. On the processor alone
+  it is too slow on anything but a fast desktop computer (below), and a model small enough for a phone was wrong too often. There
+  Heme works with its tables and the `meaning` job, and says so.
+
+The model is Gemma 4 E2B (QAT, 4 bit, 3.35 GB, Apache-2.0) from `google/gemma-4-E2B-it-qat-q4_0-gguf`, and the engine llama.cpp as
+wasm (wllama 4.1.0, MIT), both pinned by release and by SHA-256 in `tools/brain_get.mjs`, which also writes the table of pieces
+into `brain.js` (`--pin`). Chrome's built-in Prompt API was weighed and not taken: it knows no Arabic, exists only in desktop
+Chrome, and comes under Google's terms.
+
+`node tools/brain_measure.mjs` says the sentences of `tools/brain_said.mjs` to the real kernel as a page boots it, lets the model
+answer what the tables don't know, exactly as the worker asks it, and reads the verdict from the ledger: the kernel is the judge.
+There are 85 sentences in the five languages (deeds, plain questions, and questions nobody can know the answer to), and 40 more that
+were written after the question was done and never used to shape it (`--held`):
+
+| Model | Size | 85 sentences: right, wrong, nothing | 40 held out: right, wrong, nothing |
+| --- | --- | --- | --- |
+| Gemma 4 E2B, QAT 4 bit | 3.35 GB | 79, 1, 5 | 39, 0, 1 |
+| Qwen3.5 2B, Q4_K_M | 1.28 GB | 70, 12, 3 | 33, 7, 0 |
+| Gemma 4 E2B, QAT 2 bit | 2.19 GB | 39, 12, 34 | not tried |
+| Qwen3.5 0.8B, Q4_K_M | 0.53 GB | English 12 of 17, Arabic 5 of 17, then stopped | not tried |
+
+Wrong means that something else was made or something false was said: the 2B model named Sydney as Australia's capital, made up
+what a neighbour had for lunch, and made a weather widget when asked for the colour of a car. So there is one model, and no smaller
+one for weaker devices. `node tools/brain_web_test.mjs` runs the page with a stand-in engine and model in the normal round (nothing
+before the yes, a break, a wrong piece, one load, the rest, taking it away). `node tools/brain_real_test.mjs` does it with the real
+ones in a Chrome of its own that can reach nothing but the test. On a desktop computer with integrated Intel graphics (UHD 770,
+through Vulkan, one thread, the page not isolated, headless Chrome 158 on Linux with WebGPU switched on) all 36 layers ran on the
+graphics card. The first answer came after 32 s (the engine starts, loads the model and reads 1 277 tokens of rules and pairs), each
+one after it in 5 to 7 s (about 1 200 tokens are kept, 100 to 170 are read, about 5 a second are written), and seven sentences in
+the five languages got the line they should. The whole browser held 1.8 GB before, 3.7 GB with the model loaded and 1.3 GB after
+three minutes of rest; the first answer after a rest took 32 s again. On the same computer without a graphics card the first
+answer took 64 s and the next 10 s, with 4.7 GB held. The 3 360 MB were fetched and checked in 13 s, but from a server on the same
+machine, which says nothing about a real network. The table above was measured with the same model file in llama.cpp outside a
+browser, on four threads of a desktop processor: 7.5 s for the first answer, about 1 s for one after it. Not tried: a graphics
+card of its own, a Mac, Windows, Firefox, Safari, and any phone.
 
 ## What is kept, and for how long
 

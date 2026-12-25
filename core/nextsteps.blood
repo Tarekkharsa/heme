@@ -186,23 +186,42 @@ pub fn Desk.next_places(d: Desk) -> Vec<(NextUp, Rect)> {
     if d.far.call.on || voice && d.far.voice.phase is .Listening | .Hearing | .Thinking | .Doing { return out }
     // While the voice shows something, its small button isn't there.
     let thumb = d.paged()
+    // A finger on a wide screen gets presses as large as on a phone.
+    let big = thumb || d.finger_wide()
     // What isn't kept yet has buttons of its own, and on a small phone its picture needs the room.
     if thumb && d.glass.draft is .Some(_) && d.grid.h < 40 { return out }
     let above = if voice || thumb { 0 } else { d.talk_above() }
     let x = (if thumb { 1 } else { 3 }) + (if above == 0 { 0 } else { d.talk_left() })
     let end = less(d.grid.w, 1 + (if above == 0 { 0 } else { less(above, d.talk_left()) }))
+    let begin = x
     for s in d.next_now() {
         let w = columns(s.say) + 2
         // Whole or not at all: half a word can't be pressed with trust.
         if x + w > end { continue }
-        out.push((s.clone(), Rect { x, y: d.next_top(), w, h: if thumb { 2 } else { 1 } }))
-        x += w + (if thumb { 1 } else { 2 })
+        out.push((s.clone(), Rect { x, y: d.next_top(), w, h: if big { 2 } else { 1 } }))
+        x += w + (if big { 1 } else { 2 })
+    }
+    // Arabic is read from the right: the first one stands there, and the others follow to the left.
+    if d.from_right() { for (_, r) in mut out { r.x = begin + less(end, r.x + r.w) } }
+    out
+}
+
+/// The answer as the screen shows it. One that announces things to press says only its first sentence while they
+/// aren't there: under a card, after they went, or where none fits.
+pub fn Desk.answer_shown(d: Desk) -> Vec<Line> {
+    if d.glass.answer.len() == 0 || d.next_places().len() > 0 { return d.glass.answer.clone() }
+    let out: Vec<Line> = []
+    for l in d.glass.answer {
+        if l.text == d.word("sense.ask") { continue }
+        let alone = ""
+        for k in ["cannot.near", "cannot.make", "cannot.change"] { if l.text == d.word(k) { alone = d.word("$k.alone") } }
+        out.push(if alone != "" { Line { text: alone, tone: l.tone } } else { l.clone() })
     }
     out
 }
 
 /// With an empty row to the prompt, a finger doesn't meet both.
-fn Desk.next_room(d: Desk) -> u64 { if d.paged() { 3 } else if d.grid.h < 28 { 1 } else { 2 } }
+fn Desk.next_room(d: Desk) -> u64 { if d.paged() || d.finger_wide() { 3 } else if d.grid.h < 28 { 1 } else { 2 } }
 
 /// The first of those rows. The prompt of a phone is three rows high.
 fn Desk.next_top(d: Desk) -> u64 { less(d.grid.h, (if d.paged() { 3 } else { 2 }) + d.next_room()) }
@@ -216,7 +235,7 @@ fn Desk.draw_next(mut d: Desk, t: Theme) {
     d.grid.fill(Rect { x: 0, y: d.next_top(), w: less(d.grid.w, d.talk_above()), h: d.next_room() }, 32, t.fg, t.bg)
     for (s, r) in all {
         let c = match s.does { .Stop => t.bad, .Undo => t.warn, .Line | .Better | .Again => t.cool, _ => t.fg }
-        if d.paged() {
+        if r.h == 2 {
             stamp_words(mut d.grid, r, s.say, c, t.line)
             continue
         }
