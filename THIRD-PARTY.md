@@ -32,6 +32,7 @@ programs, the UEFI image, the Linux images and the hub's page.
 | Terminal programs, UEFI image, Windows, Android, Apple | nothing else: no C library is linked in. Windows, Android and Apple programs call the system's own libraries | — |
 | Linux desktop session (`tools/build-session.sh`) | links wlroots, Wayland, xkbcommon, pixman, libdrm, xcb from the system | MIT and alike; they stay on the system and are not handed out with Heme |
 | The hub (`out/heme-hub`) and its container (`hub-cloud/own`) | the GNU C Library of the build image, linked in statically by `tools/build-hub.sh` | LGPL-2.1-or-later. It asks that whoever hands out the hub also offers glibc's source and lets the receiver link the hub again with another glibc: Heme's source and `tools/build-hub.sh` do that, glibc's source is Ubuntu's `glibc` package of the build image. Linking with musl instead would end this |
+| The website (`site/`) | the letters OpenMono Kinky and Anton as web fonts, with fewer signs and under names of their own, "Heme Text" and "Heme Head" | SIL OFL 1.1; the site hands out this file and `licenses/` |
 | The hub on Cloudflare (`hub-cloud/`) | the worker is Heme's; `wrangler` is a tool to put it there, not shipped | wrangler: MIT OR Apache-2.0 |
 
 ## Fetched on a person's behalf, never handed out by Heme

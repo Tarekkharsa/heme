@@ -4,6 +4,8 @@ An operating system that starts empty. You say what you want, an agent makes it,
 drop it. Its kernel is one [Blood](https://blood-lang.org/) program that runs the same on every device, and your
 devices act as one.
 
+**[See it and try it in your browser](https://tarekkharsa.github.io/heme/)**, in English, Arabic, German, French or Spanish, with nothing to install.
+
 **This is an early version.** Nobody independent has checked how safe it is, and most of it has only run in virtual
 machines, emulators and headless browsers. Keep nothing important in it. [What is tested](#what-is-tested-and-what-isnt) says exactly what.
 
@@ -95,7 +97,10 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 
 ## Run it
 
-**There is no release yet.** Nothing is signed or offered for download, so every way in starts with somebody building
+**The quickest way:** open [tarekkharsa.github.io/heme/try](https://tarekkharsa.github.io/heme/try/) on any phone, tablet or computer, and add it to the
+home screen. That is one device by itself: what you make stays in that browser, and nothing there passes messages between devices.
+
+**There is no release yet.** Nothing is signed or offered for download, so every other way in starts with somebody building
 Heme from this repository on Linux. Whoever did can hand on the rest: the address of their hub opens Heme in any browser,
 and the Android app, the Windows program and the USB stick image are files like any other. Take them only from somebody
 you trust.
@@ -126,7 +131,7 @@ Heme, delete those and this folder.
 
 | Where | How to get it today | Then |
 | --- | --- | --- |
-| A browser on a phone or a computer | from a computer where `./heme` runs: `~/.heme/hub.log` names its address for other devices, such as `http://192.168.1.20:7777/`. Or the file `out/heme.html` (15 MB) | open the address, or the file from the disk. Chrome, Firefox and Safari ([what each can do](docs/BROWSERS.md)); a file doesn't open on an iPhone |
+| A browser on a phone or a computer, together with your other devices | from a computer where `./heme` runs: `~/.heme/hub.log` names its address for other devices, such as `http://192.168.1.20:7777/`. Or the file `out/heme.html` (15 MB) | open the address, or the file from the disk. Chrome, Firefox and Safari ([what each can do](docs/BROWSERS.md)); a file doesn't open on an iPhone |
 | Linux terminal alone | `out/heme-linux-x64` from the build above (also `arm64`, `riscv64`; one static file each) | `out/heme-linux-x64 --ledger my.ledger`. `--updates URL` allows signed updates, which go back by themselves ([updates](docs/DESIGN.md#updates)) |
 | Windows 10 and 11 (tried on 11 and Server 2025) | `tools/build-windows.sh` after the build above, or, with a GitHub account, from the newest green run of the **windows** workflow (`heme-windows`, kept 14 days) | start `heme-windows-x64.exe` or `-arm64.exe`: one file, no installer. Windows warns about it ([more](docs/WINDOWS.md)) |
 | Android 5 and later, watches and televisions too | `tools/build-android.sh`, which needs an Android SDK and a JDK | copy `out/heme.apk` to the phone and open it ([more](docs/ANDROID.md)) |
@@ -186,6 +191,10 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     node tools/people_test.mjs
     node tools/follows_test.mjs
     python3 tools/together_test.py
+
+The website is `site/`, in five languages, with pictures that Heme makes itself: `node tools/site_shots.mjs out/site/img`, `python3 tools/build-site.py out/site`,
+`node tools/site_test.mjs`. `tools/bundle.sh` packs what a release would hand out into `out/release/`, and `python3 tools/install_test.py` tries
+`install.sh`, the one line for Linux, against it.
 
 `node tools/fuzz.mjs --minutes 30` fuzzes the kernel for longer, and `node tools/replay.mjs FILE` plays a recording again:
 [Record and replay](docs/DESIGN.md#record-and-replay).
