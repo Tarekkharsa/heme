@@ -37,6 +37,7 @@ DAY = [
     ("who.skip", "Not now", "ليس الآن", "Jetzt nicht", "Pas maintenant", "Ahora no"),
     ("page.hint.change", "Say what should be different.", "قل ما الذي يجب أن يتغير.", "Sagen Sie, was anders sein soll.", "Dites ce qui doit changer.", "Diga qué debe cambiar."),
     ("page.hint.move", "Hold to move, swipe for more", "اضغط مطولاً للتحريك، واسحب للمزيد", "Halten zum Verschieben, wischen für mehr", "Appui long pour déplacer, glisser pour la suite", "Mantenga para mover, deslice para ver más"),
+    ("page.hint.move.short", "Hold to move", "اضغط مطولاً للتحريك", "Halten zum Verschieben", "Appui long pour déplacer", "Mantenga para mover"),
     ("idea.clock", "a clock", "ساعة", "eine Uhr", "une horloge", "un reloj"),
     ("idea.weather", "the weather", "الطقس", "das Wetter", "la météo", "el tiempo"),
     ("idea.weather.in", "the weather in {name}", "الطقس في {name}", "das Wetter in {name}", "la météo à {name}", "el tiempo en {name}"),
