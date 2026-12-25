@@ -61,6 +61,7 @@ DAY = [
     ("draft.readon", "read on", "تابع القراءة", "weiterlesen", "lire la suite", "seguir leyendo"),
     ("draft.waits", "waits for you to keep it", "ينتظر أن تحتفظ به", "wartet darauf, dass Sie es behalten", "attend que vous le gardiez", "espera a que lo guarde"),
     ("draft.kept", "Kept. It is yours now.", "تم الحفظ. صار لك الآن.", "Behalten. Es gehört jetzt Ihnen.", "Gardé. C’est à vous maintenant.", "Guardado. Ya es suyo."),
+    ("draft.left", "{what} was not kept: it waited for your yes. Press it below to see it again.", "لم يُحفظ {what}: كان ينتظر موافقتك. اضغط عليه في الأسفل لتراه مرة أخرى.", "{what} wurde nicht behalten: es wartete auf Ihr Ja. Drücken Sie unten darauf, um es wieder zu sehen.", "{what} n’a pas été gardé : il attendait votre oui. Appuyez dessus en bas pour le revoir.", "{what} no se guardó: esperaba su sí. Púlselo abajo para verlo otra vez."),
     ("draft.dropped", "Dropped. Nothing was kept.", "تم التجاهل. لم يُحفظ شيء.", "Verworfen. Nichts wurde behalten.", "Jeté. Rien n’a été gardé.", "Descartado. No se guardó nada."),
     ("draft.look", "Look at it first. It is yours when you keep it.", "انظر إليه أولاً. يصير لك حين تحتفظ به.", "Sehen Sie es sich erst an. Es gehört Ihnen, wenn Sie es behalten.", "Regardez-le d’abord. Il est à vous quand vous le gardez.", "Mírelo primero. Es suyo cuando lo guarde."),
     ("right.any", "any file", "أي ملف", "jede Datei", "tout fichier", "cualquier archivo"),
