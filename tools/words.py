@@ -1902,6 +1902,8 @@ HABITS = [
     ("alarm.none.reminder", "There is no reminder.", "لا يوجد تذكير.", "Es gibt keine Erinnerung.", "Il n’y a pas de rappel.", "No hay ningún recordatorio."),
     ("alarm.none.tomorrow", "No alarm rings tomorrow. You can sleep in.", "لا منبه يرن غداً. نم كما تشاء.", "Morgen klingelt kein Wecker. Sie können ausschlafen.", "Aucun réveil ne sonne demain. Vous pouvez dormir.", "Mañana no suena ninguna alarma. Puede dormir."),
     ("alarm.which", "Which one?", "أيّ واحد؟", "Welche Zeit meinen Sie?", "Lequel ?", "¿Cuál?"),
+    ("alarm.which.reminder", "Which reminder do you mean?", "أيّ تذكير تقصد؟", "Welche Erinnerung meinen Sie?", "De quel rappel parlez-vous ?", "¿Qué recordatorio quiere decir?"),
+    ("alarm.which.both", "Which one do you mean?", "أيّ واحد تقصد؟", "Welches davon meinen Sie?", "Lequel voulez-vous dire ?", "¿Cuál quiere decir?"),
     ("alarm.gone", "Cancelled: {what}.", "أُلغي: {what}.", "Ausgeschaltet: {what}.", "Annulé : {what}.", "Cancelado: {what}."),
     ("alarm.moved", "{what} now rings {when}.", "{what}: يرن الآن {when}.", "{what} klingelt jetzt {when}.", "{what} sonne maintenant {when}.", "{what} suena ahora {when}."),
     ("alarm.skipped", "{what} stays quiet {when}. After that: {next}.", "{what} لا يرن {when}. بعد ذلك: {next}.", "{what} klingelt {when} nicht. Danach wieder {next}.", "{what} ne sonne pas {when}. Ensuite : {next}.", "{what} no suena {when}. Después: {next}."),
