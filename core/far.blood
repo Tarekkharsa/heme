@@ -48,6 +48,9 @@ pub struct Far {
     voiced: u64
     /// The job in which the system's own voice says `say_text`, and the text that a new speed says again.
     says_job: u64, again: str
+    /// The sentence that was still being written down when the button went down again, and its words once they came:
+    /// they go before what is said now, or alone if nothing is.
+    late: u64 = 0, late_words: str = ""
 }
 
 const FAR_EARS: u32 = 4
@@ -181,6 +184,7 @@ pub fn Desk.job_done(mut d: Desk, id: u64, status: u32, body: [u8]) {
     match j.work {
         .Ears => {
             if j.ask != 0 { d.link.answer(j.peer, j.ask, status, clipped(text, 4000)) }
+            else if j.deed != 0 && j.deed == d.far.late { d.far_late(ok, text) }
             else if j.deed == d.far.voice.take {
                 if ok { d.far_words(text) } else {
                     d.far.voice.fail(text, d.now)
@@ -251,6 +255,11 @@ pub fn Desk.talk(mut d: Desk, down: bool) {
         return
     }
     if d.far.voice.phase == .Speaking { d.far.voice.hush() }
+    // The last sentence isn't written down yet: its end goes out first, and its words are kept when they come.
+    if down && !d.far.voice.down && d.far.voice.phase == .Hearing {
+        d.far_sound()
+        d.far.late = d.far.voice.take
+    }
     let .Some(ear) = d.ear_for() else {
         d.far_no_ears()
         return
@@ -335,8 +344,31 @@ fn Desk.far_hear(mut d: Desk, from_: str, id: u64, text: str) -> str {
     ""
 }
 
+/// The words of a sentence that was still being written down when the button went down again.
+fn Desk.far_late(mut d: Desk, ok: bool, words: str) {
+    d.far.late = 0
+    let said = voice_plain(words, 1000)
+    if !ok || said == "" || voice_noise(said) { return }
+    d.far.late_words = if d.far.late_words == "" { said } else { "${d.far.late_words} $said" }
+    d.stale = true
+}
+
+/// Kept words go before the next sentence. When the voice is at rest without one, they are the sentence.
+fn Desk.far_late_tick(mut d: Desk) {
+    if d.far.late_words == "" || d.far.late != 0 || d.far.voice.phase != .Idle || d.far.voice.down || d.far.call.on { return }
+    voice_enter(mut d.far.voice, .Hearing, d.now)
+    d.far.voice.why = ""
+    let words = std.mem.replace(mut d.far.late_words, "")
+    d.far_words(words)
+}
+
 /// The words are known.
 fn Desk.far_words(mut d: Desk, words: str) {
+    if d.far.late_words != "" && d.far.late == 0 {
+        let before = std.mem.replace(mut d.far.late_words, "")
+        if voice_plain(words, 1000) == "" { return d.far_words(before) }
+        return d.far_words("$before $words")
+    }
     d.story_is(d.log.voice)
     d.log_note(.Info, "voice", "understood", [("bytes", log_num(words.len()))])
     d.far.voice.understood(clock_dots(words), d.now)
@@ -700,6 +732,10 @@ pub fn Desk.far_answered(mut d: Desk, id: u64, status: u32, text: str) -> bool {
         if status != 0 { d.call_sound_in(a.take, text) } else { d.call_sound(a.take, []) }
         return true
     }
+    if a.kind == .Words && a.take != 0 && a.take == d.far.late {
+        d.far_late(status != 0, text)
+        return true
+    }
     if a.kind == .Hands || a.take != d.far.voice.take { return true }
     let hearing = d.far.voice.phase is .Listening | .Hearing
     match a.kind {
@@ -772,6 +808,7 @@ pub fn Desk.far_tick(mut d: Desk) {
     if d.far.voice.tick(d.now) { d.stale = true }
     d.hear_tick()
     d.far_sound()
+    d.far_late_tick()
     d.call_tick()
     d.says_tick()
     if d.now >= d.far.hands_at + 1000 {
