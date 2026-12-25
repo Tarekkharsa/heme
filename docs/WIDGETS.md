@@ -120,6 +120,27 @@ on refresh
 - Everything else after the dot is read from the JSON answer. When the answer is a list, `NAME[0]`, `len(NAME)` and `for x in NAME` work.
 - When a server fails, the old answer stays and Heme tries again after 15 seconds, then 30, 60 and so on.
 
+A service that wants a key of yours is named with `needs key` instead:
+
+```
+widget tasks
+about My open tasks
+size 40 12
+needs key api.example.com
+get now every 15m "https://api.example.com/v1/tasks"
+
+show
+  if now.ready
+    for t in now
+      text t.title
+  else
+    dim now.why
+```
+
+- The key is never written into a widget. You give it once, on your computer, under "keys for services", and say yes to the widget there.
+- Heme adds it as a bearer key. When the service wants it elsewhere, say where: `needs key HOST header X-Api-Key` or `needs key HOST query appid`.
+- Such a widget needs nothing else: no other host, no files, no agent, no plugin. So what it reads has no way out. [How](SERVICE-KEYS.md)
+
 One source may use another. It waits until the first has answered:
 
 ```

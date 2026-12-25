@@ -1092,6 +1092,14 @@ AIDOOR = [
      "* ya no puede ver mis cosas|* ya no puede ver nada"),
 ]
 ROWS += AIDOOR
+# Keys for services on the web (core/keyring.blood). A sentence only opens the page: it never gives a key or a yes.
+ROWS += [
+    ("keys.show", "keys for services|keys for my services|my service keys|show my keys for services|which keys do you keep|which keys do you have|my api keys|show my api keys",
+     "مفاتيح الخدمات|مفاتيح خدماتي|أرني مفاتيح الخدمات|أي مفاتيح تحفظ",
+     "schlüssel für dienste|meine schlüssel für dienste|zeig die schlüssel für dienste|welche schlüssel bewahrst du auf|welche schlüssel hast du|meine api-schlüssel",
+     "clés des services|mes clés des services|montre les clés des services|quelles clés gardes-tu|quelles clés as-tu|mes clés api",
+     "claves de servicios|mis claves de servicios|muestra las claves de servicios|qué claves guardas|qué claves tienes|mis claves api"),
+]
 
 def fold(s):
     out = []

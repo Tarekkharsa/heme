@@ -446,7 +446,7 @@ fn has_need(ns: Vec<Need>, power: str) -> bool {
 /// Whether what the widget holds may have come from outside.
 pub fn tainted(w: Widget, plugins: Vec<Widget>, files: Vec<File>) -> bool {
     let ns = reach_of(w, plugins)
-    if has_need(ns, "net") { return true }
+    if has_need(ns, "net") || has_need(ns, "key") { return true }
     for n in ns {
         if n.power != "read" { continue }
         for f in files { if f.foreign && f.path.starts_with(n.target) { return true } }
@@ -472,6 +472,7 @@ pub fn right_words(n: Need) -> str { right_words_in("en", n) }
 pub fn right_words_in(tongue: str, n: Need) -> str {
     let what = if n.target == "" { moving_say(tongue, "right.any") } else { moving_say(tongue, if n.target.ends_with("/") { "right.dir" } else { "right.file" }).replace("{x}", n.target) }
     if n.power == "net" { return moving_say(tongue, "right.net").replace("{x}", n.target) }
+    if n.power == "key" { return moving_say(tongue, "right.key").replace("{x}", keyring_host(n)) }
     if n.power == "read" { return moving_say(tongue, "right.read").replace("{x}", what) }
     if n.power == "write" { return moving_say(tongue, "right.write").replace("{x}", what) }
     if n.power == "agent" { return moving_say(tongue, "right.agent") }
@@ -1620,6 +1621,8 @@ fn Desk.want_get(mut d: Desk, name: str, key: str, url: str, draft: bool) {
         for j in d.glass.jobs { if j.kind == .Get && j.widget == name { busy += 1 } }
         if !clean_url(url) || !may_get(d.glass.live[i].w, d.glass.plugins, url) { why = "it may not reach that address" }
         else if busy >= 8 { why = "too many requests at once" }
+        // Never without its key by another way: this is the only one.
+        else if keyring_of(d.glass.live[i].w.needs) is .Some(_) { why = d.keyring_get(name, key, url) }
         else { why = d.send_get(.Get, name, key, url) }
     }
     else { return }
@@ -1728,6 +1731,7 @@ fn Desk.peer_name(d: Desk, id: str) -> str {
 fn Desk.asked(mut d: Desk, from_: str, id: u64, kind: str, text: str) {
     if kind == "media" { return d.media_asked(from_, id, text) }
     let why = if kind == "net" { d.lend_net(from_, id, text) }
+        else if kind == "keyed" { d.keyring_lend(from_, id, text) }
         else if kind == "model" { d.lend_model(from_, id, text) }
         else if kind == "move" { d.asked_to_move(from_, text) }
         else if kind == "share" { d.share_told(text) }
@@ -1746,7 +1750,7 @@ fn Desk.lend_net(mut d: Desk, from_: str, id: u64, text: str) -> str {
     let name = text[0..cut].clone()
     let url = if cut < text.len() { text[cut + 1..text.len()].clone() } else { "" }
     let may = false
-    if d.live_at(name) is .Some(i) { may = clean_url(url) && may_get(d.glass.live[i].w, d.glass.plugins, url) }
+    if d.live_at(name) is .Some(i) { may = clean_url(url) && keyring_of(d.glass.live[i].w.needs) is .None && may_get(d.glass.live[i].w, d.glass.plugins, url) }
     for p in d.glass.plugins { if p.name == name && clean_url(url) && may_get(p, d.glass.plugins, url) { may = true } }
     if d.powers & 2 == 0 { return "no network here either" }
     if !may { return "refused: that widget may not reach that address" }
@@ -2430,7 +2434,7 @@ fn Desk.submit_heard(mut d: Desk, text: str) {
     if d.glass.errand is .Some(e) { if e.ended != 0 { d.glass.errand = .None } }
     if d.settle_number(line) || d.tongue_follows(line) { return }
     // What the person tells about themselves is kept as they said it, and needs no model.
-    if d.know_hears(line) || d.needs_hears(line) { return }
+    if d.know_hears(line) || d.needs_hears(line) || d.keyring_hears(line) { return }
     if d.several_first(line) { return }
     let before = d.store.count()
     // What an offer wrote, "change calendar start on Sunday", is a change of that thing and nobody else's sentence.

@@ -1,0 +1,387 @@
+/// Keys for services on the web. A widget that shows your tasks or your bills needs a key of yours at that service. It
+/// never gets one, and neither does an AI, another device or the ledger: the key is typed here into a line of its own,
+/// goes straight to the companion on this computer, and from there only to the one service it is for.
+///
+/// The widget says at its top `needs key api.example.com`. Then it may ask that one host and do nothing else: no other
+/// host, no file, no agent, no plugin, so what it reads has no way out. The person says yes to this widget as it is
+/// written now, on a card at the computer that keeps the key; written anew, it asks again. The yes is kept with this
+/// device's own keys and not as a file, so no widget, no agent, no rewind and no other device can write one.
+/// companion/lib/keyring.js makes the request; docs/SERVICE-KEYS.md says why it is built so.
+namespace heme
+
+/// Said by a computer that keeps a key for at least one service, so that the person's other devices ask it.
+pub const KEYRING_POWER: u32 = 268_435_456
+/// How often the companion is asked again which keys it has, and how soon after it said no.
+const KEYRING_ASK: u64 = 600_000
+const KEYRING_LATER: u64 = 60_000
+const KEYRING_MOST: u64 = 64
+const KEYRING_SHORT: u64 = 8
+const KEYRING_LONG: u64 = 2000
+
+/// One yes: this widget, as it was written then, may use the key for this host.
+struct KeyringYes { name: str, host: str, mark: str }
+pub struct Keyring {
+    /// The services this computer has a key for, once the companion said so. `off`: it keeps none, or there is none.
+    hosts: Vec<str>, known: bool, off: bool, job: u64, ask_at: u64
+    yes: Vec<KeyringYes>, dirty: bool
+    /// The service a key is being typed for, "" for none, and what was typed. It is shown as dots, and gone with the page.
+    host: str, typed: str
+}
+pub fn Keyring.new() -> Keyring { Keyring { hosts: [], known: false, off: false, job: 0, ask_at: 0, yes: [], dirty: false, host: "", typed: "" } }
+
+// What a widget writes
+
+/// Reads `needs key HOST`, `needs key HOST header NAME` or `needs key HOST query NAME`. The first is a bearer key.
+fn keyring_need(line: u64, words: Vec<str>) -> Need fails { Mistake } {
+    let how = "write needs key api.example.com, or with where the service wants it: needs key api.example.com header X-Api-Key, or query appid"
+    if words.len() != 2 && words.len() != 4 { fail w_oops(line, how) }
+    let host = w_no_quotes(words[1]).clone()
+    if host.starts_with("https://") { host = host[8..host.len()].clone() }
+    if host.ends_with("/") { host = host[0..host.len() - 1].clone() }
+    let last = ""
+    for part in host.split(".") { last = part.clone() }
+    let letters = false
+    for i in 0..last.len() { if !ask_is_digit(last.byte(i)) { letters = true } }
+    let .Some(h) = w_host(host) else { fail w_oops(line, "$host is not a host. $how") }
+    if h.port > 0 || !h.name.contains(".") || !letters || h.name.contains("_") { fail w_oops(line, "a key is for a service on the internet, named in full and without a port. $how") }
+    if words.len() == 2 { return Need { power: "key", target: h.name.clone() } }
+    let kind = std.text.ascii_lower_str(words[2])
+    let name = w_no_quotes(words[3])
+    if kind != "header" && kind != "query" || name == "" || name.len() > 41 { fail w_oops(line, how) }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let letter = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+        if !(letter || i > 0 && (ask_is_digit(c) || c == '-' || c == '_')) { fail w_oops(line, "$name is no name for a $kind. $how") }
+    }
+    Need { power: "key", target: "${h.name} $kind $name" }
+}
+
+/// What uses a key does nothing else, so that nothing it reads can go anywhere.
+fn keyring_check(c: WCode, w: Widget) fails { Mistake } {
+    if !w_has_need(c.needs, "key") { return }
+    if w.plugin { fail w_oops(1, "a plugin can't need a key: only a widget that shows what it reads can") }
+    if c.needs.len() != 1 || w.uses.len() > 0 || w.runs != "" { fail w_oops(1, "a widget that needs a key needs nothing else: one line needs key HOST, no other needs and no uses") }
+}
+
+pub fn keyring_of(needs: Vec<Need>) -> Option<Need> {
+    for n in needs { if n.power == "key" { return .Some(n.clone()) } }
+    .None
+}
+
+pub fn keyring_host(n: Need) -> str { n.target[0..n.target.find(" ") ?? n.target.len()].clone() }
+fn keyring_how(n: Need) -> str {
+    let k = n.target.find(" ") ?? n.target.len()
+    if k < n.target.len() { n.target[k + 1..n.target.len()].clone() } else { "bearer" }
+}
+
+/// Whether an address is one this need covers: that host, over https, at the usual port.
+pub fn keyring_covers(n: Need, url: str) -> bool { url.starts_with("https://") && w_covers(keyring_host(n), url) }
+
+// The yes
+
+/// What a yes is bound to: the widget's name, the host, and every letter of how it is written.
+fn Desk.keyring_mark(d: Desk, name: str) -> str {
+    let text = plan_text(file_at(d.store.files, "widgets/$name"))
+    if text == "" { return "" }
+    hex(std.crypto.sha256(std.bytes.of_str("heme key yes\n$name\n$text")), 32)
+}
+
+fn Desk.keyring_may(d: Desk, name: str, host: str) -> bool {
+    let mark = d.keyring_mark(name)
+    for y in d.keyring.yes { if y.name == name && y.host == host && y.mark == mark && mark != "" { return true } }
+    false
+}
+
+/// Every widget here that needs a key, with the service.
+fn Desk.keyring_wanted(d: Desk) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for l in d.glass.live { if keyring_of(l.w.needs) is .Some(n) { out.push((l.name.clone(), keyring_host(n))) } }
+    out
+}
+
+/// Whether keys can be kept at this computer.
+fn Desk.keyring_here(d: Desk) -> bool { d.powers & FAR_HANDS != 0 }
+
+/// What waits for the person, for the list of what needs them: the widget, and whether its key is missing.
+fn Desk.keyring_waits(d: Desk) -> Vec<(str, str, bool)> {
+    let out: Vec<(str, str, bool)> = []
+    if !d.keyring_here() || !d.keyring.known { return out }
+    for (name, host) in d.keyring_wanted() { if !d.keyring.hosts.contains(host) { out.push((name.clone(), host.clone(), true)) } else if !d.keyring_may(name, host) { out.push((name.clone(), host.clone(), false)) } }
+    out
+}
+
+/// The yes of the card, from `card_answer` and from nowhere else. The mark is made anew: what was written differently
+/// while the card stood there gets nothing.
+pub fn Desk.keyring_yes(mut d: Desk, name: str, host: str, mark: str) {
+    if mark == "" || d.keyring_mark(name) != mark { return d.keyring_note(d.word("keys.changed")) }
+    d.keyring.yes.retain { y => y.name != name }
+    if d.keyring.yes.len() >= KEYRING_MOST { d.keyring.yes.drop_front(1) }
+    d.keyring.yes.push(KeyringYes { name: name.clone(), host: host.clone(), mark: mark.clone() })
+    d.keyring.dirty = true
+    d.log_note(.Info, "keys", "allowed", [("for", log_word(name)), ("host", log_word(host))])
+    // It asks at once, and not when its last failure would let it.
+    if d.live_at(name) is .Some(i) { d.glass.live[i].w.ask_again() }
+    d.keyring_open("")
+}
+
+fn Desk.keyring_take_back(mut d: Desk, name: str) {
+    d.keyring.yes.retain { y => y.name != name }
+    d.keyring.dirty = true
+}
+
+/// Everything to keep, or nothing. A key itself is never in here: only the companion has it.
+pub fn Desk.keyring_kept(d: Desk) -> Vec<u8> {
+    if d.keyring.yes.len() == 0 { return [] }
+    let out = "keys 1\n"
+    for y in d.keyring.yes { out.push("${y.name}\t${y.host}\t${y.mark}\n") }
+    far_bytes(out)
+}
+
+/// Reads what `keyring_kept` wrote. False when it is damaged: then no widget may use a key.
+pub fn Desk.keyring_load(mut d: Desk, raw: [u8]) -> bool {
+    d.keyring = Keyring.new()
+    if raw.len() == 0 { return true }
+    let lines = std.text.from_utf8_lossy(raw).split("\n")
+    if lines[0] != "keys 1" { return false }
+    let yes: Vec<KeyringYes> = []
+    for k in 1..lines.len() {
+        if lines[k] == "" { continue }
+        let f = lines[k].split("\t")
+        if f.len() != 3 || f[2].len() != 64 || yes.len() >= KEYRING_MOST { return false }
+        yes.push(KeyringYes { name: f[0].clone(), host: f[1].clone(), mark: f[2].clone() })
+    }
+    d.keyring.yes = move yes
+    true
+}
+
+// Reading from a service
+
+/// Why this widget may not ask this address with a key at this computer, or "".
+fn Desk.keyring_why(d: Desk, name: str, url: str) -> str {
+    let .Some(i) = d.live_at(name) else { return "refused" }
+    let .Some(n) = keyring_of(d.glass.live[i].w.needs) else { return "refused" }
+    let host = keyring_host(n)
+    if !clean_url(url) || !keyring_covers(n, url) { return "it may not reach that address" }
+    if d.keyring.off { return d.word("keys.off") }
+    if !d.keyring.known { return d.word("keys.wait") }
+    if !d.keyring.hosts.contains(host) { return d.word_with("keys.missing", "host", host) }
+    if !d.keyring_may(name, host) { return d.word("keys.unsure") }
+    ""
+}
+
+/// A widget asks its service. The computer that keeps the key does it; every other device of the person asks that one.
+fn Desk.keyring_get(mut d: Desk, name: str, key: str, url: str) -> str {
+    let away = d.lender(KEYRING_POWER)
+    let host = if d.live_at(name) is .Some(i) { if keyring_of(d.glass.live[i].w.needs) is .Some(n) { keyring_host(n) } else { "" } } else { "" }
+    if d.keyring_here() && (d.keyring.hosts.contains(host) || away is .None) { return d.keyring_send(.Get, name, key, url, Asker { kind: .Nobody, id: 0, peer: "" }) }
+    let .Some(peer) = away else { return d.word("keys.nowhere") }
+    let id = d.ask_peer(peer, "keyed", "$name\n$url")
+    d.glass.jobs.push(Job { id, far: true, kind: .Get, widget: name.clone(), key: key.clone(), by: Asker { kind: .Nobody, id: 0, peer: "" }, until: d.now + NET_WAIT })
+    ""
+}
+
+/// Checks everything and hands the address to the companion, which has the key.
+fn Desk.keyring_send(mut d: Desk, kind: JobKind, name: str, key: str, url: str, by: Asker) -> str {
+    let why = d.keyring_why(name, url)
+    if why != "" { return why }
+    let how = "bearer"
+    if d.live_at(name) is .Some(i) { if keyring_of(d.glass.live[i].w.needs) is .Some(n) { how = keyring_how(n) } }
+    let id = d.next_id_of()
+    d.step_begins("net $id", "net", "asked", [("for", log_word(name)), ("host", log_host(url))])
+    d.far_job(.Keys, "do", far_bytes(hands_json_deed(d.far.next, "service_get", [("url", url.clone()), ("how", how.clone())])), "", 0, id, "get")
+    d.glass.jobs.push(Job { id, far: false, kind, widget: name.clone(), key: key.clone(), by: by.clone(), until: d.now + NET_WAIT })
+    ""
+}
+
+/// Another device of the person asks for a widget. It names the widget and the address, and gets the answer and never
+/// the key. Its word that it may is worth nothing: the widget, the address and the yes are this computer's own.
+fn Desk.keyring_lend(mut d: Desk, from_: str, id: u64, text: str) -> str {
+    let lent: u64 = 0
+    for j in d.glass.jobs { if j.kind == .Lend { lent += 1 } }
+    if lent >= 16 { return "busy" }
+    if !d.keyring_here() { return d.word("keys.nowhere") }
+    let cut = text.find("\n") ?? text.len()
+    let url = if cut < text.len() { text[cut + 1..text.len()].clone() } else { "" }
+    d.keyring_send(.Lend, text[0..cut].clone(), "", url, Asker { kind: .Peer, id, peer: from_.clone() })
+}
+
+struct KeyringSaid { status: u64, body: str }
+
+/// The companion answered.
+fn Desk.keyring_job(mut d: Desk, j: FarJob, ok: bool, text: str) {
+    if j.text == "get" {
+        let said: Option<KeyringSaid> = if !ok { .None } else { try {
+            let c = std.json.Cursor.new(text.trim())
+            .Some(KeyringSaid { status: c.u64_or("status", 0)?, body: c.str_or("body", "")? })
+        } catch { std.json.Bad { .. } => .None } }
+        if move said is .Some(s) { d.finish(false, j.deed, s.status.to_u32(), s.body) } else { d.finish(false, j.deed, 0, if ok { "that answer can't be read" } else { clipped(plain_line(text.trim()), 160) }) }
+        return
+    }
+    d.stale = true
+    if j.id == d.keyring.job { d.keyring.job = 0 }
+    if !ok {
+        // Keeping or forgetting went wrong: the companion says why. Without a list there is nobody who keeps keys here.
+        if j.text != "list" { return d.keyring_note(clipped(plain_line(text.trim()), 200)) }
+        d.keyring.known = false
+        d.keyring.off = true
+        d.keyring.hosts = []
+        d.keyring.ask_at = d.now + KEYRING_LATER
+    } else {
+        let hosts: Vec<str> = []
+        for l in text.split("\n") { if l.trim() != "" && hosts.len() < KEYRING_MOST { hosts.push(l.trim().clone()) } }
+        d.keyring.hosts = move hosts
+        d.keyring.known = true
+        d.keyring.off = false
+        d.keyring.ask_at = d.now + KEYRING_ASK
+        if j.text == "keep" { d.keyring_note(d.word("keys.kept")) } else if j.text == "forget" { d.keyring_note(d.word("keys.forgotten")) }
+    }
+    let powers = if d.keyring.hosts.len() > 0 { d.powers | KEYRING_POWER } else { d.powers & (0xFFFFFFFF - KEYRING_POWER) }
+    if powers != d.powers {
+        d.powers = powers
+        d.tell_circle()
+    }
+}
+
+fn Desk.keyring_note(mut d: Desk, text: str) {
+    if d.over == .Roll && d.roll.kind == "keys" { d.roll.note = text.clone() } else { d.say(text) }
+    d.stale = true
+}
+
+pub fn Desk.keyring_tick(mut d: Desk) {
+    let open = d.over == .Roll && d.roll.kind == "keys"
+    // What was typed is gone with the page it was typed on.
+    if !open && d.keyring.host != "" { d.keyring_end() }
+    if !d.keyring_here() || !d.loaded || d.keyring.job != 0 || d.now < d.keyring.ask_at { return }
+    if !open && d.keyring_wanted().len() == 0 { return }
+    d.keyring.job = d.far.next
+    d.keyring.ask_at = d.now + KEYRING_ASK
+    d.far_job(.Keys, "do", far_bytes(hands_json_deed(d.far.next, "service_keys", [])), "", 0, 0, "list")
+}
+
+// Typing a key
+
+fn Desk.keyring_end(mut d: Desk) {
+    d.keyring.host = ""
+    d.keyring.typed = ""
+}
+
+/// A key pressed on the page while a service's key is being typed. False when the page has to deal with it.
+/// Only this device's own keyboard types here: never a voice, a sentence, or keys that another device sends.
+fn Desk.keyring_types(mut d: Desk, code: u32, mods: u32) -> bool {
+    if d.keyring.host == "" { return false }
+    if d.remote { return !(code == ESC || code == UP || code == DOWN || code == TAB) }
+    if mods & (CTRL | ALT | SUPER) != 0 { return true }
+    if code == BACK {
+        if d.keyring.typed.len() > 0 { d.keyring.typed = d.keyring.typed[0..d.keyring.typed.len() - 1].clone() }
+        return true
+    }
+    if code == ENTER {
+        if d.keyring.typed == "" { return false }
+        d.keyring_keep()
+        return true
+    }
+    if code <= ' ' || code >= 127 { return code == ' ' }
+    if d.keyring.typed.len() < KEYRING_LONG { d.keyring.typed.push(char_text(code)) }
+    true
+}
+
+/// Gives what was typed to the companion, and keeps nothing of it here.
+fn Desk.keyring_keep(mut d: Desk) {
+    if d.only_here() || d.keyring.host == "" { return }
+    if d.keyring.typed.len() < KEYRING_SHORT { return d.keyring_note(d.word("keys.short")) }
+    let body = far_bytes(hands_json_deed(d.far.next, "service_key_keep", [("host", d.keyring.host.clone()), ("key", d.keyring.typed.clone())]))
+    d.keyring_end()
+    d.far_job(.Keys, "do", move body, "", 0, 0, "keep")
+}
+
+// The page
+
+pub fn Desk.keyring_open(mut d: Desk, name: str) {
+    d.roll_open("keys", name)
+    d.keyring_end()
+    // The companion may have been set up since it was last asked.
+    if d.keyring.off { d.keyring.ask_at = 0 }
+}
+
+/// "Keys for services", typed or said.
+pub fn Desk.keyring_hears(mut d: Desk, line: str) -> bool {
+    if d.settle.typing != "" || line.len() > 200 || !said_is(said_heard(line), "keys.show") { return false }
+    d.keyring_open("")
+    true
+}
+
+fn Desk.keyring_rows(d: Desk) -> Vec<AgentRow> {
+    let w = d.agents_width()
+    let out: Vec<AgentRow> = []
+    if d.roll.note != "" { agents_add(mut out, d.roll.note, w, 5) }
+    let wanted = d.keyring_wanted()
+    for (name, host) in wanted { if name == d.roll.at && name != "" {
+        let has = d.keyring.hosts.contains(host)
+        agents_add(mut out, d.word_with("keys.ask", "name", d.shown_name(name)).replace("{host}", host), w, 0)
+        agents_add(mut out, d.word("keys.only"), w, 1)
+        if !d.keyring_here() { agents_add(mut out, d.word("keys.elsewhere"), w, 6) }
+        else if d.keyring.off { agents_add(mut out, d.word("keys.off"), w, 6) }
+        else if !d.keyring.known { agents_add(mut out, d.word("keys.wait"), w, 1) }
+        else if !has || d.keyring.host != "" {
+            agents_add(mut out, d.word_with("keys.make", "host", host), w, 1)
+            if d.keyring.host != "" {
+                agents_add(mut out, if d.keyring.typed == "" { d.word("keys.type") } else { "› ${std.text.repeat("•", smaller(d.keyring.typed.len(), 24))}" }, w, 2)
+                out.push(AgentRow { what: "keep", label: d.word("keys.keep"), tone: 3 })
+            } else { out.push(AgentRow { what: "type $host", label: d.word("keys.give"), tone: 3 }) }
+        }
+        else {
+            if d.keyring_may(name, host) { out.push(AgentRow { what: "undo $name", label: d.word("keys.back"), tone: 4 }) }
+            else { out.push(AgentRow { what: "let $name", label: d.word("keys.allow"), tone: 3 }) }
+            out.push(AgentRow { what: "type $host", label: d.word("keys.new"), tone: 0 })
+        }
+        out.push(AgentRow { what: "back", label: "‹ ${d.word("roll.back")}", tone: 0 })
+        return out
+    } }
+    agents_add(mut out, d.word("keys.head"), w, 0)
+    if !d.keyring_here() { agents_add(mut out, d.word("keys.elsewhere"), w, 6) } else if d.keyring.off { agents_add(mut out, d.word("keys.off"), w, 6) }
+    if wanted.len() == 0 { agents_add(mut out, d.word("keys.none"), w, 1) }
+    for (name, host) in wanted {
+        let state = if !d.keyring.hosts.contains(host) { "keys.row.miss" } else if d.keyring_may(name, host) { "keys.row.may" } else { "keys.row.ask" }
+        out.push(AgentRow { what: "open $name", label: d.word_with(state, "name", d.shown_name(name)).replace("{host}", host), tone: if state == "keys.row.may" { 0 } else { 2 } })
+    }
+    for h in d.keyring.hosts { out.push(AgentRow { what: "forget $h", label: d.word_with("keys.forget", "host", h), tone: 4 }) }
+    out.push(AgentRow { what: "close", label: d.label("close"), tone: 0 })
+    out
+}
+
+fn Desk.keyring_choose(mut d: Desk, what: str) {
+    let cut = what.find(" ") ?? what.len()
+    let kind = what[0..cut].clone()
+    let rest = if cut < what.len() { what[cut + 1..what.len()].clone() } else { "" }
+    if kind == "open" { return d.keyring_open(rest) }
+    // Everything else gives something, takes it away or takes in a key, so it is done at this computer only.
+    if d.only_here() || !d.keyring_here() { return }
+    if kind == "type" { d.keyring_end(); d.keyring.host = rest }
+    else if kind == "keep" { d.keyring_keep() }
+    else if kind == "let" { d.keyring_card(rest) }
+    else if kind == "undo" {
+        d.keyring_take_back(rest)
+        d.roll.note = d.word("keys.taken")
+    }
+    else if kind == "forget" {
+        // A new key for the same service later needs a new yes.
+        d.keyring.yes.retain { y => y.host != rest }
+        d.keyring.dirty = true
+        d.far_job(.Keys, "do", far_bytes(hands_json_deed(d.far.next, "service_key_forget", [("host", rest.clone())])), "", 0, 0, "forget")
+    }
+}
+
+/// Asks whether a widget may use a key, in the words of what it means.
+fn Desk.keyring_card(mut d: Desk, name: str) {
+    for (one, host) in d.keyring_wanted() { if one == name {
+        let mark = d.keyring_mark(name)
+        let rows: Vec<Line> = [
+            Line { text: d.word_with("keys.card.what", "host", host), tone: 0 }
+            Line { text: d.word("keys.only"), tone: 0 }
+            Line { text: d.word("keys.card.until"), tone: 1 }
+        ]
+        d.show_card(Card { title: d.word_with("keys.card.title", "name", d.shown_name(name)).replace("{host}", host), rows: move rows, yes: d.word("keys.card.yes"), no: d.label("don't"), act: .KeyringMay { name: name.clone(), host: host.clone(), mark } })
+        d.card_from = d.now + CARD_SETTLES
+        return
+    } }
+}

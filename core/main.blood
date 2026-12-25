@@ -14,7 +14,7 @@ pub fn heme_boot(cols: u32, rows: u32, wall_ms: u64, powers: u32, body: [u8]) ->
 }
 
 /// What was kept: the ledger, the circle and this device's name.
-pub struct Kept { store: Store, link: Vec<u8>, name: str, hands: Vec<u8>, hurt: bool, shares: Vec<u8> = [], spare: Vec<u8> = [], ai: Vec<u8> = [] }
+pub struct Kept { store: Store, link: Vec<u8>, name: str, hands: Vec<u8>, hurt: bool, shares: Vec<u8> = [], spare: Vec<u8> = [], ai: Vec<u8> = [], keys: Vec<u8> = [] }
 
 const KEPT: u32 = 0x32534d48
 
@@ -66,8 +66,10 @@ pub fn unpack_kept(raw: [u8]) -> Option<Kept> {
     let spare: Option<Vec<u8>> = if r.remaining() > 0 { get_part(mut r) } else { .Some([]) }
     // And last what AI programs on this computer may see, when one ever asked (aipass.blood).
     let ai: Option<Vec<u8>> = if r.remaining() > 0 { get_part(mut r) } else { .Some([]) }
-    let hurt = link is .None || name is .None || more && hands is .None || shares is .None || spare is .None || ai is .None
-    .Some(Kept { store: move store, link: link ?? [], name: std.text.from_utf8_lossy(name ?? []), hands: hands ?? [], hurt, shares: shares ?? [], spare: spare ?? [], ai: ai ?? [] })
+    // And after that which widgets may use a key of the person (keyring.blood). Never a key.
+    let keys: Option<Vec<u8>> = if r.remaining() > 0 { get_part(mut r) } else { .Some([]) }
+    let hurt = link is .None || name is .None || more && hands is .None || shares is .None || spare is .None || ai is .None || keys is .None
+    .Some(Kept { store: move store, link: link ?? [], name: std.text.from_utf8_lossy(name ?? []), hands: hands ?? [], hurt, shares: shares ?? [], spare: spare ?? [], ai: ai ?? [], keys: keys ?? [] })
 }
 
 /// Restores what was saved, or starts a new ledger when `raw` is empty. Answers 0 when there was
@@ -102,6 +104,7 @@ pub fn Desk.load(mut d: Desk, raw: [u8], after_crash: bool) -> u32 {
             if !d.share_load(k.shares) { hurt = true }
             if !d.spare_load(k.spare) { hurt = true }
             if !d.ai_load(k.ai) { hurt = true }
+            if !d.keyring_load(k.keys) { hurt = true }
             d.store = k.store.clone()
             d.saved = d.store.count()
         }
@@ -263,10 +266,9 @@ pub fn heme_save(h: u64, mut out: [u8]) -> u32 {
     if d.link.in_circle() { d.link.notice(d.store, d.time()) }
     d.shares.notice(d.time())
     if out.len() > 0 {
-        let shared = d.share_kept().len()
-        let card = d.spare_kept().len()
-        let ai = d.ai_kept().len()
-        let extra = kept_extra(d.link.save(), d.link.name, d.far.hands.save()) + (if shared > 0 || card > 0 || ai > 0 { shared + 36 } else { 0 }) + (if card > 0 || ai > 0 { card + 36 } else { 0 }) + (if ai > 0 { ai + 36 } else { 0 })
+        let more = std.bytes.Bytes.new()
+        d.kept_more(mut more)
+        let extra = kept_extra(d.link.save(), d.link.name, d.far.hands.save()) + more.len()
         d.fold_ledger(less(out.len(), extra))
     }
     // After folding, and together with the ledger it belongs to. It holds the circle's secret.

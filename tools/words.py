@@ -66,6 +66,7 @@ DAY = [
     ("right.dir", "files in {x}", "الملفات في {x}", "Dateien in {x}", "les fichiers de {x}", "archivos en {x}"),
     ("right.file", "the file {x}", "الملف {x}", "die Datei {x}", "le fichier {x}", "el archivo {x}"),
     ("right.net", "may reach {x}", "يمكنه الوصول إلى {x}", "darf {x} erreichen", "peut joindre {x}", "puede conectar con {x}"),
+    ("right.key", "may read {x} with your key for it, and never sees the key", "يمكنه قراءة {x} بمفتاحك لها، ولا يرى المفتاح أبداً", "darf {x} mit Ihrem Schlüssel dafür lesen und sieht den Schlüssel nie", "peut lire {x} avec votre clé, sans jamais voir la clé", "puede leer {x} con su clave, y nunca ve la clave"),
     ("right.read", "may read {x}", "يمكنه قراءة {x}", "darf {x} lesen", "peut lire {x}", "puede leer {x}"),
     ("right.write", "may write {x}", "يمكنه الكتابة في {x}", "darf {x} schreiben", "peut écrire {x}", "puede escribir {x}"),
     ("right.agent", "may ask the agent for things. You still decide.", "يمكنه أن يطلب أشياء من المساعد. القرار يبقى لك.", "darf den Helfer um Dinge bitten. Sie entscheiden weiterhin.", "peut demander des choses à l’assistant. Vous décidez toujours.", "puede pedir cosas al asistente. Usted sigue decidiendo."),
@@ -3077,7 +3078,42 @@ KNOWING = [
     ("needs.card.done", "Done: {title}", "تم: {title}", "Fertig: {title}", "Terminé : {title}", "Hecho: {title}"),
     ("needs.there", "Answer it on {name}.", "أجب عنه على {name}.", "Beantworten Sie es auf {name}.", "Répondez-y sur {name}.", "Respóndalo en {name}."),
 ]
+# Keys for services on the web (core/keyring.blood).
+SERVICES = [
+    ("keys.view", "Keys for services", "مفاتيح الخدمات", "Schlüssel für Dienste", "Clés des services", "Claves de servicios"),
+    ("keys.head", "Some things read a service with a key of yours. This computer keeps the keys. No AI, and nothing you made, ever sees one.", "بعض الأشياء تقرأ خدمة بمفتاح لك. هذا الحاسوب يحفظ المفاتيح. لا يراها أي ذكاء اصطناعي ولا أي شيء صنعته.", "Manche Dinge lesen einen Dienst mit einem Schlüssel von Ihnen. Dieser Computer bewahrt die Schlüssel auf. Keine KI und nichts, was Sie gemacht haben, sieht je einen.", "Certaines choses lisent un service avec une de vos clés. Cet ordinateur garde les clés. Aucune IA, et rien de ce que vous avez créé, n’en voit jamais une.", "Algunas cosas leen un servicio con una clave suya. Este ordenador guarda las claves. Ninguna IA, ni nada que usted haya hecho, ve jamás una."),
+    ("keys.none", "Nothing here needs a key.", "لا شيء هنا يحتاج مفتاحاً.", "Hier braucht nichts einen Schlüssel.", "Rien ici n’a besoin d’une clé.", "Nada aquí necesita una clave."),
+    ("keys.row.may", "{name} may use your key for {host}", "{name} يستخدم مفتاحك لـ {host}", "{name} darf Ihren Schlüssel für {host} benutzen", "{name} peut utiliser votre clé pour {host}", "{name} puede usar su clave de {host}"),
+    ("keys.row.ask", "{name} wants to use your key for {host}", "{name} يريد استخدام مفتاحك لـ {host}", "{name} möchte Ihren Schlüssel für {host} benutzen", "{name} veut utiliser votre clé pour {host}", "{name} quiere usar su clave de {host}"),
+    ("keys.row.miss", "{name} needs your key for {host}", "{name} يحتاج مفتاحك لـ {host}", "{name} braucht Ihren Schlüssel für {host}", "{name} a besoin de votre clé pour {host}", "{name} necesita su clave de {host}"),
+    ("keys.ask", "{name} reads {host} with your key.", "{name} يقرأ {host} بمفتاحك.", "{name} liest {host} mit Ihrem Schlüssel.", "{name} lit {host} avec votre clé.", "{name} lee {host} con su clave."),
+    ("keys.only", "It can ask this one service and nothing else. It never sees the key.", "يمكنه سؤال هذه الخدمة وحدها ولا شيء غيرها. ولا يرى المفتاح أبداً.", "Es kann nur diesen einen Dienst fragen und sonst nichts. Den Schlüssel sieht es nie.", "Cela ne peut interroger que ce service, rien d’autre. La clé reste invisible pour cela.", "Solo puede preguntar a este servicio y a nada más. Nunca ve la clave."),
+    ("keys.make", "Sign in at {host} or its website and make a key there, often called API key or token. If you can choose, take one that may only read.", "ادخل إلى {host} أو موقعها واصنع هناك مفتاحاً، ويسمى غالباً API key أو token. إن أمكنك الاختيار فخذ مفتاحاً للقراءة فقط.", "Melden Sie sich bei {host} oder auf der Website des Dienstes an und machen Sie dort einen Schlüssel, oft API-Key oder Token genannt. Wenn Sie wählen können, nehmen Sie einen, der nur lesen darf.", "Connectez-vous à {host} ou au site du service et créez-y une clé, souvent appelée clé API ou jeton. Si vous avez le choix, prenez-en une qui peut seulement lire.", "Entre en {host} o en la web del servicio y cree allí una clave, a menudo llamada clave API o token. Si puede elegir, tome una que solo pueda leer."),
+    ("keys.give", "Give the key", "أعطِ المفتاح", "Schlüssel eingeben", "Donner la clé", "Dar la clave"),
+    ("keys.type", "Type or paste the key, then press Enter", "اكتب المفتاح أو الصقه، ثم اضغط Enter", "Schlüssel eintippen oder einfügen, dann Enter", "Tapez ou collez la clé, puis Entrée", "Escriba o pegue la clave y pulse Intro"),
+    ("keys.keep", "Keep the key", "احفظ المفتاح", "Schlüssel behalten", "Garder la clé", "Guardar la clave"),
+    ("keys.new", "Use another key", "استخدم مفتاحاً آخر", "Anderen Schlüssel nehmen", "Utiliser une autre clé", "Usar otra clave"),
+    ("keys.allow", "Let it use the key", "اسمح باستخدام المفتاح", "Schlüssel benutzen lassen", "Autoriser l’usage de la clé", "Permitir que use la clave"),
+    ("keys.back", "Take it back", "اسحب الإذن", "Zurücknehmen", "Retirer", "Retirar"),
+    ("keys.taken", "It can’t use the key any more.", "لم يعد يستخدم المفتاح.", "Es kann den Schlüssel nicht mehr benutzen.", "La clé n’est plus utilisable pour cela.", "Ya no puede usar la clave."),
+    ("keys.forget", "Forget the key for {host}", "انسَ مفتاح {host}", "Schlüssel für {host} vergessen", "Oublier la clé pour {host}", "Olvidar la clave de {host}"),
+    ("keys.kept", "The key is kept on this computer.", "المفتاح محفوظ على هذا الحاسوب.", "Der Schlüssel ist auf diesem Computer aufbewahrt.", "La clé est gardée sur cet ordinateur.", "La clave está guardada en este ordenador."),
+    ("keys.forgotten", "The key is forgotten.", "نُسي المفتاح.", "Der Schlüssel ist vergessen.", "La clé est oubliée.", "La clave está olvidada."),
+    ("keys.short", "That is too short for a key.", "هذا أقصر من أن يكون مفتاحاً.", "Das ist zu kurz für einen Schlüssel.", "C’est trop court pour une clé.", "Es demasiado corto para una clave."),
+    ("keys.changed", "It was changed meanwhile. Look at it again first.", "لقد تغيّر في هذه الأثناء. انظر إليه مرة أخرى أولاً.", "Es wurde inzwischen geändert. Sehen Sie es sich zuerst noch einmal an.", "Cela a changé entre-temps. Regardez d’abord à nouveau.", "Ha cambiado mientras tanto. Mírelo primero otra vez."),
+    ("keys.card.title", "Let {name} use your key for {host}?", "هل يستخدم {name} مفتاحك لـ {host}؟", "Darf {name} Ihren Schlüssel für {host} benutzen?", "Autoriser {name} à utiliser votre clé pour {host} ?", "¿Permitir que {name} use su clave de {host}?"),
+    ("keys.card.what", "It reads at {host} what your key opens, again and again, and shows it on your devices.", "يقرأ من {host} ما يفتحه مفتاحك، مرة بعد مرة، ويعرضه على أجهزتك.", "Es liest bei {host}, was Ihr Schlüssel öffnet, immer wieder, und zeigt es auf Ihren Geräten.", "Cela lit chez {host} ce que votre clé ouvre, encore et encore, et l’affiche sur vos appareils.", "Lee en {host} lo que abre su clave, una y otra vez, y lo muestra en sus dispositivos."),
+    ("keys.card.until", "Until you take it back, or until it is written anew.", "حتى تسحب الإذن أو تُعاد كتابته.", "Bis Sie es zurücknehmen oder es neu geschrieben wird.", "Jusqu’à ce que vous le retiriez ou que cela soit réécrit.", "Hasta que lo retire o se vuelva a escribir."),
+    ("keys.card.yes", "let it", "اسمح", "erlauben", "autoriser", "permitir"),
+    ("keys.off", "This computer doesn’t keep keys yet. To turn that on, type in a terminal here: heme-companion setup keys", "هذا الحاسوب لا يحفظ المفاتيح بعد. لتفعيل ذلك اكتب في طرفية هنا: heme-companion setup keys", "Dieser Computer bewahrt noch keine Schlüssel auf. Zum Einschalten hier in einem Terminal eintippen: heme-companion setup keys", "Cet ordinateur ne garde pas encore de clés. Pour l’activer, tapez ici dans un terminal : heme-companion setup keys", "Este ordenador aún no guarda claves. Para activarlo, escriba aquí en una terminal: heme-companion setup keys"),
+    ("keys.elsewhere", "A computer of yours keeps the keys. Open this page there.", "أحد حواسيبك يحفظ المفاتيح. افتح هذه الصفحة هناك.", "Ein Computer von Ihnen bewahrt die Schlüssel auf. Öffnen Sie diese Seite dort.", "Un de vos ordinateurs garde les clés. Ouvrez cette page là-bas.", "Un ordenador suyo guarda las claves. Abra esta página allí."),
+    ("keys.wait", "Looking for your key …", "يبحث عن مفتاحك …", "Ihr Schlüssel wird gesucht …", "Recherche de votre clé …", "Buscando su clave …"),
+    ("keys.missing", "Needs your key for {host}. On your computer say: keys for services", "يحتاج مفتاحك لـ {host}. قل على حاسوبك: مفاتيح الخدمات", "Braucht Ihren Schlüssel für {host}. Sagen Sie am Computer: Schlüssel für Dienste", "A besoin de votre clé pour {host}. Dites sur votre ordinateur : clés des services", "Necesita su clave de {host}. Diga en su ordenador: claves de servicios"),
+    ("keys.unsure", "Waits for your yes. On your computer say: keys for services", "ينتظر موافقتك. قل على حاسوبك: مفاتيح الخدمات", "Wartet auf Ihr Ja. Sagen Sie am Computer: Schlüssel für Dienste", "Attend votre oui. Dites sur votre ordinateur : clés des services", "Espera su sí. Diga en su ordenador: claves de servicios"),
+    ("keys.nowhere", "Needs your key, and no computer that keeps it is on.", "يحتاج مفتاحك، ولا يوجد حاسوب يحفظه قيد التشغيل.", "Braucht Ihren Schlüssel, und kein Computer, der ihn aufbewahrt, ist an.", "A besoin de votre clé, et aucun ordinateur qui la garde n’est allumé.", "Necesita su clave, y ningún ordenador que la guarde está encendido."),
+]
 KNOWING_LABELS = [
+    ("keys for services", "مفاتيح الخدمات", "Schlüssel für Dienste", "clés des services", "claves de servicios"),
     ("what needs you", "ما يحتاجك", "was Sie braucht", "ce qui vous attend", "lo que le espera"),
     ("what you told me", "ما قلته لي", "was Sie mir gesagt haben", "ce que vous m’avez dit", "lo que me ha dicho"),
 ]
@@ -3085,13 +3121,13 @@ KNOWING_LABELS = [
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + AIDOOR + FAMILY + FOLLOWS + HOUSEHOLD + HABITS + KNOWING:
+    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + AIDOOR + FAMILY + FOLLOWS + HOUSEHOLD + HABITS + KNOWING + SERVICES:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
     for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + KNOWING_LABELS + REPLY_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + AIDOOR + FAMILY + FOLLOWS + HOUSEHOLD + HABITS + KNOWING] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + KNOWING_LABELS + REPLY_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + AIDOOR + FAMILY + FOLLOWS + HOUSEHOLD + HABITS + KNOWING + SERVICES] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + KNOWING_LABELS + REPLY_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

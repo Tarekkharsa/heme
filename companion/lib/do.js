@@ -29,7 +29,10 @@ export const main = async () => {
   if (lack !== undefined) throw new Fail(`${action.name} does not work here: ${lack.why}.${lack.fix ? ` To fix it: ${lack.fix}` : ""}`)
   const values = readArgs(await today(action, desk), asked.args)
   if (action.name.startsWith("home_")) wakePlans()
-  const text = clean(await action.run(values, { desk, settings: action.settings, by: asked.by, who: asked.who })).trimEnd()
+  const said = await action.run(values, { desk, settings: action.settings, by: asked.by, who: asked.who })
+  // An answer for a widget is one line of JSON that Heme reads as text from outside, so it is neither cut nor cleaned.
+  if (action.long) return said + "\n"
+  const text = clean(said).trimEnd()
   // A device shows a result with this mark as a code to scan. A window's title or a program must not get one onto a screen.
   return (text.startsWith(codeMark) && !action.code ? `"${text}` : text) + "\n"
 }

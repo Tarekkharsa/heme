@@ -1,0 +1,244 @@
+/// Keys for services, against the kernel alone: what the companion would answer is given to the desk as it would arrive.
+/// tools/keyring_test.mjs tries the companion's half.
+namespace heme
+
+const KEYRING_REPOS: str = "widget repos\nabout What is open at my code host\nneeds key api.example.com\nget now every 30m \"https://api.example.com/user/repos\"\n\nshow\n  if now.ready\n    text now.name\n  else\n    dim now.why\n"
+const KEYRING_KEY: str = "sk-topsecret-0123456789"
+
+/// A computer with a companion, and a widget that needs a key.
+fn keyring_desk() -> Desk {
+    let d = glass_desk(100, 40)
+    d.settle.moving.eager = false
+    d.powers = d.powers | FAR_HANDS | 2
+    door_file(mut d, "widgets/repos", KEYRING_REPOS, false)
+    d.sync()
+    d.put_on("repos")
+    d
+}
+
+/// The last thing the companion was asked, "" for nothing, and its number.
+fn keyring_asked(d: Desk, name: str) -> (u64, str) {
+    let k = d.far.jobs.len()
+    while k > 0 {
+        k -= 1
+        let j = d.far.jobs[k]
+        if j.work != .Keys { continue }
+        for o in d.far.out { if o.id == j.id { let body = std.text.from_utf8_lossy(o.body); if body.contains("\"name\":\"$name\"") { return (j.id, body) } } }
+    }
+    (0, "")
+}
+
+fn keyring_says(mut d: Desk, name: str, ok: bool, text: str) -> str {
+    let (id, body) = keyring_asked(d, name)
+    if id != 0 { d.job_done(id, if ok { 1 } else { 0 }, std.bytes.of_str(text)) }
+    body
+}
+
+/// The companion answers that it has a key for the service, and the person allowed the widget.
+fn keyring_ready(mut d: Desk) {
+    let _ = d.tick(d.now + 100)
+    let _ = keyring_says(mut d, "service_keys", true, "api.example.com")
+    d.keyring_yes("repos", "api.example.com", d.keyring_mark("repos"))
+    let _ = d.tick(d.now + 100)
+}
+
+/// Everything the desk keeps, shows and writes down, to look for a key in it.
+fn keyring_everywhere(mut d: Desk) -> str {
+    d.draw()
+    let out = "${screen_text(d)}\n${std.text.from_utf8_lossy(d.keyring_kept())}\n${std.text.from_utf8_lossy(d.ai_kept())}\n${std.text.from_utf8_lossy(d.store.save())}\n${std.text.from_utf8_lossy(d.log_out(1_000_000).view_of())}\n${d.glass.line}\n${d.outbox}"
+    for l in d.glass.answer { out.push(l.text) }
+    out
+}
+
+fn keyring_bad(src: str) -> str {
+    let _ = parse_widget(src) catch { Mistake { why, .. } => return why.clone() }
+    ""
+}
+
+test "keys: a widget that needs a key asks one service and can do nothing else" {
+    assert keyring_bad(KEYRING_REPOS) == ""
+    for more in ["needs net evil.example", "needs read notes/", "needs write notes/", "needs agent", "needs key api.other.com", "uses rates"] {
+        assert keyring_bad(KEYRING_REPOS.replace("needs key api.example.com", "needs key api.example.com\n$more")).contains("needs nothing else")
+    }
+    assert keyring_bad(KEYRING_REPOS.replace("https://api.example.com/", "https://evil.example/")).contains("only that host")
+    assert keyring_bad(KEYRING_REPOS.replace("https://api.example.com/", "http://api.example.com/")).contains("only that host")
+    assert keyring_bad("plugin repos\nabout x\nneeds key api.example.com\ngive a() = 1\n").contains("plugin")
+    // Only a name on the internet, and only a place a key can stand in.
+    for host in ["localhost", "10.0.0.1", "api.example.com:8443", "*.example.com", "a_b.example.com", "0x7f.1"] { assert keyring_bad(KEYRING_REPOS.replace("needs key api.example.com", "needs key $host")) != "" }
+    for how in ["header X-Api-Key", "query appid"] { assert keyring_bad(KEYRING_REPOS.replace("needs key api.example.com", "needs key api.example.com $how")) == "" }
+    for how in ["cookie sid", "header", "header X:Y", "query a&b", "header X-Api-Key more"] { assert keyring_bad(KEYRING_REPOS.replace("needs key api.example.com", "needs key api.example.com $how")) != "" }
+    // Said in plain words before it is kept, and never shared with another person.
+    let w = parse_widget(KEYRING_REPOS)?
+    assert right_words(w.needs[0]).contains("your key") && right_words(w.needs[0]).contains("never sees")
+    assert share_refuses(w).contains("key of yours")
+    assert tainted(w, [], [])
+}
+
+test "keys: nothing is asked before the person gave the key and said yes at this computer" {
+    let d = keyring_desk()
+    let _ = d.tick(d.now + 100)
+    assert keyring_asked(d, "service_get").0 == 0 && d.net_out.len() == 0
+    // The companion keeps no key yet. The list of what needs the person says so, and leads to the page.
+    assert keyring_says(mut d, "service_keys", true, "") != ""
+    let _ = d.tick(d.now + 20_000)
+    assert keyring_asked(d, "service_get").0 == 0 && d.net_out.len() == 0
+    let needs = d.needs_list()
+    assert needs.len() == 1 && needs[0].say.contains("needs your key for api.example.com")
+    d.needs_choose(needs[0].does)
+    assert d.over == .Roll && d.roll.kind == "keys" && d.roll.at == "repos"
+    d.keyring_choose("type api.example.com")
+    for c in KEYRING_KEY.chars() { d.key(c, 0) }
+    d.draw()
+    assert screen_text(d).contains("••••") && !keyring_everywhere(mut d).contains("topsecret")
+    d.key(ENTER, 0)
+    let asked = keyring_says(mut d, "service_key_keep", true, "api.example.com")
+    assert asked.contains(KEYRING_KEY) && asked.contains("\"host\":\"api.example.com\"")
+    // Kept, and still nobody may use it.
+    assert d.keyring.typed == "" && d.keyring.host == "" && d.powers & KEYRING_POWER != 0
+    let _ = d.tick(d.now + 20_000)
+    assert keyring_asked(d, "service_get").0 == 0
+    d.keyring_choose("let repos")
+    assert d.over == .Card
+    // Neither at once, nor from another device, nor by a sentence.
+    d.key('y', 0)
+    let _ = d.tick(d.now + 800)
+    d.remote_key('y', 0)
+    d.remote = true
+    d.submit("yes")
+    d.remote = false
+    assert d.keyring.yes.len() == 0
+    d.key('y', 0)
+    assert d.keyring_may("repos", "api.example.com")
+    let _ = d.tick(d.now + 100)
+    let (id, body) = keyring_asked(d, "service_get")
+    assert id != 0 && body.contains("https://api.example.com/user/repos") && body.contains("\"how\":\"bearer\"") && !body.contains("topsecret")
+    // Never by the way that has no key.
+    assert d.net_out.len() == 0
+    d.job_done(id, 1, std.bytes.of_str("{\"status\":200,\"body\":\"{\\\"name\\\":\\\"seven open\\\"}\"}"))
+    let _ = d.tick(d.now + 100)
+    d.over = .None
+    d.draw()
+    assert screen_text(d).contains("seven open") && d.needs_list().len() == 0
+}
+
+test "keys: a widget written anew needs a new yes, and one that takes its name gets nothing" {
+    let d = keyring_desk()
+    keyring_ready(mut d)
+    let (first, _) = keyring_asked(d, "service_get")
+    assert first != 0
+    d.job_done(first, 1, std.bytes.of_str("{\"status\":200,\"body\":\"{}\"}"))
+    // One letter is enough, whoever wrote it.
+    door_file(mut d, "widgets/repos", KEYRING_REPOS.replace("/user/repos", "/user/emails"), false)
+    d.sync()
+    let _ = d.tick(d.now + 100)
+    let _ = d.tick(d.now + 20_000)
+    let (id, _) = keyring_asked(d, "service_get")
+    assert id == 0 || id == first
+    assert !d.keyring_may("repos", "api.example.com") && d.needs_list().len() == 1
+    // The card stands for what it showed. Changed while it stands there, the yes gives nothing.
+    d.keyring_open("repos")
+    d.keyring_choose("let repos")
+    let _ = d.tick(d.now + 800)
+    door_file(mut d, "widgets/repos", KEYRING_REPOS.replace("/user/repos", "/user/keys"), false)
+    d.key('y', 0)
+    assert !d.keyring_may("repos", "api.example.com")
+}
+
+test "keys: another device of the person asks the computer, which believes nothing it is told" {
+    let d = keyring_desk()
+    keyring_ready(mut d)
+    let before = d.far.jobs.len()
+    for bad in ["repos\nhttps://evil.example/", "repos\nhttp://api.example.com/user", "repos\nhttps://api.example.com:8443/user", "repos\nhttps://api.example.com@evil.example/", "nothere\nhttps://api.example.com/user", "repos", ""] {
+        assert d.keyring_lend("p", 1, bad) != ""
+        assert d.far.jobs.len() == before
+    }
+    assert d.keyring_lend("p", 2, "repos\nhttps://api.example.com/user/repos") == "" && d.far.jobs.len() == before + 1
+    // The way for requests without a key does nothing for such a widget.
+    d.link_event(.Ask { from_: "p", id: 3, kind: "net", text: "repos\nhttps://api.example.com/user/repos", story: no_story() })
+    assert d.net_out.len() == 0
+    // Taken back, it ends at once, and a phone has nothing to give.
+    d.keyring_take_back("repos")
+    assert d.keyring_lend("p", 4, "repos\nhttps://api.example.com/user/repos").contains("yes")
+    d.powers = 2
+    assert d.keyring_lend("p", 5, "repos\nhttps://api.example.com/user/repos") != ""
+    // The companion's actions are no deeds another device could ask for.
+    for name in ["service_get", "service_keys", "service_key_keep", "service_key_forget"] { assert hands_find_offer(d.far.hands.offers, name) is .None }
+}
+
+test "keys: a phone says what is missing, and asks nobody when no computer keeps a key" {
+    let d = keyring_desk()
+    d.powers = 2
+    // Without a computer the reason stands there right after the first look.
+    let _ = d.tick(d.now + 100)
+    let _ = d.tick(d.now + 100)
+    d.draw()
+    assert d.net_out.len() == 0 && keyring_asked(d, "service_keys").0 == 0 && screen_text(d).contains("Needs your key")
+    assert d.needs_list().len() == 0
+    d.keyring_open("repos")
+    d.draw()
+    assert screen_text(d).contains("A computer of yours keeps the keys")
+    d.keyring_choose("type api.example.com")
+    assert d.keyring.host == ""
+}
+
+test "keys: what is typed for a key is gone with the page, and no other device types there" {
+    let d = keyring_desk()
+    let _ = d.tick(d.now + 100)
+    let _ = keyring_says(mut d, "service_keys", true, "")
+    d.keyring_open("repos")
+    d.keyring_choose("type api.example.com")
+    d.remote_key('x', 0)
+    d.remote = true
+    d.key('x', 0)
+    d.keyring_keep()
+    d.remote = false
+    assert d.keyring.typed == ""
+    for c in "abc".chars() { d.key(c, 0) }
+    d.key(BACK, 0)
+    assert d.keyring.typed == "ab"
+    // Too short is no key, and is said.
+    d.key(ENTER, 0)
+    assert keyring_asked(d, "service_key_keep").0 == 0 && d.roll.note.contains("too short")
+    d.over = .None
+    let _ = d.tick(d.now + 100)
+    assert d.keyring.typed == "" && d.keyring.host == ""
+    d.keyring_open("repos")
+    d.keyring_choose("type api.example.com")
+    d.key('a', 0)
+    d.key(ESC, 0)
+    assert d.keyring.typed == "" && d.keyring.host == "" && d.roll.at == ""
+}
+
+test "keys: a yes is kept over a restart, a damaged one is none, and forgetting a key ends every yes for it" {
+    let d = keyring_desk()
+    keyring_ready(mut d)
+    let kept = d.keyring_kept()
+    let again = keyring_desk()
+    assert again.keyring_load(kept) && again.keyring_may("repos", "api.example.com")
+    assert !again.keyring_load(std.bytes.of_str("keys 1\nrepos\tapi.example.com\tshort\n")) && again.keyring.yes.len() == 0
+    // In its place behind everything else that is saved.
+    let b = pack_kept(d.store, d.link.save(), d.link.name, d.far.hands.save())
+    d.kept_more(mut b)
+    let .Some(k) = unpack_kept(b.view_of()) else { assert false; return }
+    assert !k.hurt && std.text.from_utf8_lossy(k.keys) == std.text.from_utf8_lossy(kept)
+    d.keyring_open("")
+    d.keyring_choose("forget api.example.com")
+    assert d.keyring.yes.len() == 0 && keyring_says(mut d, "service_key_forget", true, "") != "" && d.powers & KEYRING_POWER == 0
+}
+
+test "keys: a computer whose companion keeps no keys is asked rarely, and says how to turn it on" {
+    let d = keyring_desk()
+    let _ = d.tick(d.now + 100)
+    let (id, _) = keyring_asked(d, "service_keys")
+    assert id != 0
+    d.job_done(id, 0, std.bytes.of_str("service_keys is turned off on this computer."))
+    let _ = d.tick(d.now + 1000)
+    assert d.keyring.off && d.keyring.job == 0
+    d.keyring_open("")
+    d.draw()
+    assert screen_text(d).contains("setup keys")
+    for line in ["keys for services", "مفاتيح الخدمات", "Schlüssel für Dienste", "clés des services", "claves de servicios"] {
+        d.over = .None
+        assert d.keyring_hears(line) && d.over == .Roll && d.roll.kind == "keys"
+    }
+}

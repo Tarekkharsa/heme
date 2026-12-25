@@ -61,6 +61,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 - **An AI program may look, and only propose.** Claude Code, Cursor or another AI program on your computer finds and reads what you
   allowed it (calendar, lists, notes) for some days, over MCP, and proposes changes; each waits for your yes on a card. One press takes it
   back. Tried only with the test's own client so far. [How](docs/AI-DOOR.md)
+- **Keys the AI never sees.** A widget may read a service with a key of yours. You give the key once on your computer and say yes to that one widget; the key goes
+  only to that service, and no AI, widget or other device ever gets it. [How](docs/SERVICE-KEYS.md)
 - **Agents propose, people decide.** Text from outside is marked, and an agent that read some can't act on it alone.
 - **All of them work as one.** Work goes to the device that does it best now: by battery, heat, how busy it is and how fast it answered before.
   A device where nothing happens may sleep.

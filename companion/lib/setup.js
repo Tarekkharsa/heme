@@ -429,9 +429,20 @@ const allowDoor = (on) => {
   privateDir(configDir)
   writeJson(handsFile, { ...old, actions, own: Array.isArray(old.own) ? old.own : [] })
 }
+// ------------------------------------------------------------------------------ keys for services
+const keyActions = ["service_keys", "service_key_keep", "service_key_forget", "service_get"]
+const setupKeys = async () => {
+  const old = readJson(handsFile) ?? {}, actions = isObject(old.actions) ? old.actions : {}
+  const allow = (on) => {
+    for (const name of keyActions) actions[name] = { ...actions[name], on }
+    privateDir(configDir)
+    writeJson(handsFile, { ...old, actions, own: Array.isArray(old.own) ? old.own : [] })
+  }
+  await (await import("./keyring.js")).setup({ say, yes, allow, on: actions.service_get?.on === true })
+}
 const setupDoor = async (name) => (await import("./door.js")).setup({ say, answer, allow: allowDoor }, name)
 
-const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, ai: setupAi, typing: setupTyping, t3: setupT3, home: setupHome, door: setupDoor, login: setupLogin }
+const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, ai: setupAi, typing: setupTyping, t3: setupT3, home: setupHome, door: setupDoor, keys: setupKeys, login: setupLogin }
 export const main = async (args) => {
   if (args.length === 2 && args[0] === "ai" && args[1] === "first") return void await setupAi(true)
   // The name of the AI program may stand behind it: heme-companion setup door "Claude Code"
@@ -440,7 +451,7 @@ export const main = async (args) => {
   if (args.length === 1) await parts[args[0]]()
   else {
     say("This sets up the computer side of Heme. Nothing changes and nothing is downloaded before you say yes.")
-    for (const name of ["hands", "ears", "voice", "ai", "t3", "home", "door", "login"]) await parts[name]()
+    for (const name of ["hands", "ears", "voice", "ai", "t3", "home", "keys", "door", "login"]) await parts[name]()
     say("\nWhat works now: heme-companion check")
   }
 }
