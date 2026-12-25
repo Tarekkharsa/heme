@@ -26,6 +26,7 @@ is skipped. Pictures go to `out/shots/engines/`, with what a screen reader finds
 | A link to a map opens the phone's own map (Apple Maps on an iPhone) | yes | yes | yes |
 | The microphone (https or this machine only) | yes | yes | yes |
 | Understands more of what you say with a model on the device, after a yes (the `meaning` job; `node tools/meaning_web_test.mjs`) | yes, tried | not tried; needs WebAssembly SIMD | not tried; needs WebAssembly SIMD |
+| Understands free talk and answers plain questions with an AI in the page, after a yes (the `brain` job, 3.4 GB; `node tools/brain_web_test.mjs`, and `tools/brain_real_test.mjs` with the real model) | on a computer with a graphics card the browser can use (WebGPU) and 8 GB of memory; tried in Chrome 158 on Linux with WebGPU switched on. Not on a phone | not tried; needs WebGPU and JSPI | not tried; needs WebGPU, JSPI and relaxed SIMD |
 | Heme hears by itself, without a computer in the circle | Chrome 139 and later, where the speech pack is on the device | no | no |
 | A notice of the system when something rings | yes | yes | only from the home screen, see below |
 | Shaking when something rings | Android | no | no |
