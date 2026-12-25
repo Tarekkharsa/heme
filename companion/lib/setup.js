@@ -422,14 +422,25 @@ const setupHome = async () => {
   say("A device you allowed at this computer can use the home now: with look it sees, with act it switches, with ask also locks and doors, each time after a card.")
 }
 
-const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, ai: setupAi, typing: setupTyping, t3: setupT3, home: setupHome, login: setupLogin }
+// ------------------------------------------------------------------------------------ AI programs
+const allowDoor = (on) => {
+  const old = readJson(handsFile) ?? {}, actions = isObject(old.actions) ? old.actions : {}
+  actions.ai_door_watch = { ...actions.ai_door_watch, on }
+  privateDir(configDir)
+  writeJson(handsFile, { ...old, actions, own: Array.isArray(old.own) ? old.own : [] })
+}
+const setupDoor = async (name) => (await import("./door.js")).setup({ say, answer, allow: allowDoor }, name)
+
+const parts = { hands: setupHands, ears: setupEars, voice: setupVoice, ai: setupAi, typing: setupTyping, t3: setupT3, home: setupHome, door: setupDoor, login: setupLogin }
 export const main = async (args) => {
   if (args.length === 2 && args[0] === "ai" && args[1] === "first") return void await setupAi(true)
+  // The name of the AI program may stand behind it: heme-companion setup door "Claude Code"
+  if (args.length === 2 && args[0] === "door") return void await setupDoor(args[1])
   if (args.length > 1 || (args.length === 1 && !Object.hasOwn(parts, args[0]))) throw new Fail(`Use: heme-companion setup [${Object.keys(parts).join("|")}]`)
   if (args.length === 1) await parts[args[0]]()
   else {
     say("This sets up the computer side of Heme. Nothing changes and nothing is downloaded before you say yes.")
-    for (const name of ["hands", "ears", "voice", "ai", "t3", "home", "login"]) await parts[name]()
+    for (const name of ["hands", "ears", "voice", "ai", "t3", "home", "door", "login"]) await parts[name]()
     say("\nWhat works now: heme-companion check")
   }
 }

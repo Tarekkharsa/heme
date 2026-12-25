@@ -1,0 +1,421 @@
+/// The AI door as the person meets it: the view that says which AI programs may look, at what and until when, what
+/// they were given and what waits; the two cards, one that allows and one that does a change; the sentences; and the
+/// one job of the companion that carries questions in and answers out. aipass.blood is what is kept and checked.
+///
+/// Both cards are answered in `card_answer`, so by a key or a touch at this device only: never by a voice, by keys
+/// that another device sends, or by anything a model writes.
+namespace heme
+
+/// A press before this was meant for what stood there before.
+const AI_STILL: u64 = 700
+
+// The companion
+
+/// Whether this device has a companion that could have a door: a computer, not a phone or a watch.
+fn Desk.ai_here(d: Desk) -> bool { d.powers & FAR_HANDS != 0 }
+
+/// This device listens only while a program has or wants a pass, or while the person looks at the view, where a new
+/// program is let in. Otherwise no process waits and nothing is read.
+fn Desk.ai_listens(d: Desk) -> bool { d.ai_here() && d.loaded && (d.ai.programs.len() > 0 || d.over == .Ai || d.ai.outs.len() > 0) }
+
+/// Who this device listens for: the programs it knows, and with the view open whoever knocks.
+fn Desk.ai_ear(d: Desk) -> str {
+    let mine: Vec<str> = []
+    for p in d.ai.programs { mine.push(p.id.clone()) }
+    "${if d.over == .Ai { "yes" } else { "no" }} ${std.text.join(mine, ",")}"
+}
+
+/// Gives the companion the answers that wait, and asks it for the next question.
+fn Desk.ai_listen(mut d: Desk) {
+    let me = d.ai_me()
+    let out = ""
+    let n: u64 = 0
+    while n < d.ai.outs.len() && (n == 0 || out.len() + d.ai.outs[n].len() + 1 <= AI_OUT) {
+        out.push("${d.ai.outs[n]}\n")
+        n += 1
+    }
+    d.ai.outs.drop_front(n)
+    let ear = d.ai_ear()
+    let space = ear.find(" ") ?? 0
+    let mine = ear[space + 1..ear.len()].clone()
+    let job = d.far.next
+    d.far_job(.AiWatch, "do", far_bytes(hands_json_deed(job, AI_WATCH, [
+        ("out", if out == "" { "-" } else { std.enc.base64_str(far_bytes(out).view_of(), .Standard) })
+        ("me", me)
+        ("mine", if mine == "" { "-" } else { mine })
+        ("knocks", ear[0..space].clone())
+    ])), "", 0, 0, "")
+    d.ai.job = job
+    d.ai.ear = ear
+}
+
+/// The companion found a question, or waited long enough, or cannot be asked.
+pub fn Desk.ai_job(mut d: Desk, j: FarJob, ok: bool, text: str) {
+    if j.id != d.ai.job { return }
+    d.ai.job = 0
+    if !ok && d.now >= j.until {
+        // The clock jumped while the companion waited, as after the computer slept. That is no failure. Its program
+        // is ended, so that it takes no question whose answer nobody would carry back, and a new one is asked.
+        d.far.out.push(FarOut { id: j.id, kind: "stop", body: [] })
+        return
+    }
+    if !ok {
+        // No door here, or it is turned off: asked again after a while, and less and less often.
+        d.ai.fails += 1
+        d.ai.later = d.now + smaller(30_000u64 << smaller(d.ai.fails, 5), 600_000)
+        if d.over == .Ai { d.stale = true }
+        return
+    }
+    d.ai.fails = 0
+    d.ai.later = 0
+    let line = text.trim()
+    if line == "" { return }
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(line), .Standard) catch { std.Malformed { .. } => return }
+    d.ai_asked(std.text.from_utf8_lossy(raw))
+}
+
+pub fn Desk.ai_tick(mut d: Desk) {
+    d.ai_clock()
+    d.ai_passes_end()
+    // The clock that never goes back is kept now and then, so a restart loses little of it.
+    if d.ai.programs.len() > 0 && d.now >= d.ai.kept_at + 600_000 {
+        d.ai.kept_at = d.now
+        d.ai.dirty = true
+    }
+    if d.ai.job != 0 && (!d.ai_listens() || d.ai.ear != d.ai_ear()) {
+        d.far_end_job(d.ai.job)
+        d.ai.job = 0
+    }
+    if d.ai.job == 0 && d.ai_listens() && d.now >= d.ai.later { d.ai_listen() }
+    if d.over == .Ai { d.ai_fresh() }
+}
+
+pub fn Desk.ai_rest(d: Desk, mut least: u64) {
+    let now = d.ai_now()
+    for p in d.ai.programs { if p.state == "may" { until(mut least, p.until, now) } }
+    for q in d.ai.proposals { if q.state == "pending" { until(mut least, q.until, now) } }
+    if d.ai.job == 0 && d.ai_listens() { until(mut least, larger(d.ai.later, d.now + 50), d.now) }
+    if d.over == .Ai && d.now < d.ai.changed + AI_STILL { until(mut least, d.ai.changed + AI_STILL, d.now) }
+}
+
+// Words
+
+fn Desk.ai_tell(mut d: Desk, text: str, tone: u32) {
+    d.glass.answer = [Line { text: text.clone(), tone }]
+    d.ai.note = text.clone()
+    d.stale = true
+}
+
+/// The areas in the person's words: "calendar and reminders, lists".
+fn Desk.ai_areas_said(d: Desk, areas: u32) -> str {
+    let out: Vec<str> = []
+    for a in [AI_CALENDAR, AI_LISTS, AI_NOTES] { if areas & a != 0 { out.push(d.word("ai.area.$a")) } }
+    std.text.join(out, ", ")
+}
+
+/// A moment as the person reads it: "14 January, 09:30".
+fn Desk.ai_when(d: Desk, at: u64) -> str {
+    let t = w_date((at / 1000).to_i64(), 0)
+    "${month_date_said(words_tongue(d.settle_tongue()), t.day.to_u64(), t.month.to_u64())}, ${two(t.hour.to_u64())}:${two(t.minute.to_u64())}"
+}
+
+/// Something new waits. A card is shown at once when nothing else is open; otherwise a line says where it waits.
+fn Desk.ai_knocked(mut d: Desk) {
+    d.stale = true
+    if d.over == .Ai { return }
+    let waits: Option<u64> = .None
+    for i in 0..d.ai.proposals.len() { if waits is .None && d.ai.proposals[i].state == "pending" { waits = .Some(i) } }
+    if waits is .Some(i) {
+        if d.over == .None && d.card is .None && !d.remote { d.ai_card(i) }
+        else { d.say(d.word_with("ai.proposed", "name", d.ai_name(d.ai.proposals[i].who))) }
+        return
+    }
+    for p in d.ai.programs { if p.state == "asks" {
+        d.say(d.word_with("ai.knock", "name", p.name))
+        return
+    } }
+}
+
+// The cards
+
+/// The change exactly as it will be done, row by row, and under it the reason as the program's own words.
+fn Desk.ai_card(mut d: Desk, i: u64) {
+    let q = d.ai.proposals[i].clone()
+    let name = d.ai_name(q.who)
+    let rows: Vec<Line> = []
+    for r in q.rows { rows.push(Line { text: r.clone(), tone: 0 }) }
+    rows.push(Line { text: d.word("ai.card.why"), tone: 1 })
+    rows.push(Line { text: "“${q.reason}”", tone: 1 })
+    let typing = d.glass.line != ""
+    d.show_card(Card { title: d.word_with("ai.card.title", "name", name), rows: move rows, yes: d.word("ai.card.yes"), no: d.label("don't"), act: .AiDo { mark: q.mark.clone() } })
+    d.card_came(typing)
+}
+
+/// What a program would get, in plain words, before the person allows it.
+fn Desk.ai_allow_card(mut d: Desk, who: str, areas: u32, days: u64) {
+    if d.only_here() || areas & 7 == 0 { return }
+    let .Some(i) = d.ai_program(who) else { return }
+    let name = d.ai.programs[i].name.clone()
+    let rows: Vec<Line> = [
+        Line { text: d.word_with("ai.allow.what", "what", d.ai_areas_said(areas)), tone: 0 }
+        Line { text: d.word_with("ai.allow.until", "when", d.ai_when(d.ai_now() + days * AI_DAY)), tone: 0 }
+        Line { text: d.word("ai.servers"), tone: 6 }
+        Line { text: d.word("ai.allow.only"), tone: 0 }
+    ]
+    d.show_card(Card { title: d.word_with("ai.allow.title", "name", name), rows: move rows, yes: d.word("ai.allow.yes"), no: d.label("don't"), act: .AiMay { who: who.clone(), areas, days } })
+    d.card_from = d.now + CARD_SETTLES
+}
+
+// The view
+
+pub fn Desk.ai_open(mut d: Desk, at: str) {
+    d.over = .Ai
+    d.ai.at = at.clone()
+    d.ai.pick = 0
+    d.ai.pressed = false
+    d.ai.note = ""
+    d.ai.changed = d.now
+    if d.ai_program(at) is .Some(i) {
+        let p = d.ai.programs[i]
+        d.ai.areas = if d.ai_live(p) { p.areas } else { 0 }
+        d.ai.days = 7
+    }
+    // The companion may have got its door since it was last asked.
+    d.ai.later = 0
+    d.stale = true
+}
+
+fn ai_tick_mark(on: bool) -> str { if on { "●" } else { "○" } }
+
+/// Every row of the view, words and buttons alike.
+fn Desk.ai_rows(d: Desk) -> Vec<AgentRow> {
+    let r = d.agents_frame()
+    let w = if d.tiny() { less(r.w, 2) } else { less(r.w, 4) }
+    let out: Vec<AgentRow> = []
+    if d.ai.note != "" { agents_add(mut out, d.ai.note, w, 5) }
+    if d.ai_program(d.ai.at) is .Some(i) {
+        let p = d.ai.programs[i]
+        agents_add(mut out, d.word_with("ai.page", "name", p.name), w, 0)
+        agents_add(mut out, d.word("ai.servers"), w, 6)
+        if d.ai_live(p) { agents_add(mut out, d.word_with("ai.row.may", "name", p.name).replace("{what}", d.ai_areas_said(p.areas)).replace("{when}", d.ai_when(p.until)), w, 3) }
+        for a in [AI_CALENDAR, AI_LISTS, AI_NOTES] { out.push(AgentRow { what: "a:$a", label: "${ai_tick_mark(d.ai.areas & a != 0)} ${d.word("ai.area.$a")}", tone: 0 }) }
+        for n in [1u64, 7, 30] { out.push(AgentRow { what: "d:$n", label: "${ai_tick_mark(d.ai.days == n)} ${d.word("ai.days.$n")}", tone: 0 }) }
+        out.push(AgentRow { what: "go", label: d.word("ai.allow"), tone: 3 })
+        if d.ai_live(p) { out.push(AgentRow { what: "b:${p.id}", label: d.word("ai.back"), tone: 4 }) }
+        else { out.push(AgentRow { what: "f:${p.id}", label: d.word("ai.forget"), tone: 4 }) }
+        out.push(AgentRow { what: "back", label: "‹ ${d.word("ai.all")}", tone: 0 })
+        return out
+    }
+    agents_add(mut out, d.word("ai.head"), w, 0)
+    if d.ai.programs.len() == 0 { agents_add(mut out, d.word(if d.ai_here() && d.ai.fails == 0 { "ai.none" } else { "ai.off" }), w, 1) }
+    for p in d.ai.programs {
+        let label = if d.ai_live(p) { d.word_with("ai.row.may", "name", p.name).replace("{what}", d.ai_areas_said(p.areas)).replace("{when}", d.ai_when(p.until)) }
+            else { d.word_with(if p.state == "asks" { "ai.row.asks" } else { "ai.row.back" }, "name", p.name) }
+        out.push(AgentRow { what: "p:${p.id}", label, tone: if p.state == "asks" { 2 } else { 0 } })
+        if d.ai_live(p) { out.push(AgentRow { what: "b:${p.id}", label: d.word("ai.back"), tone: 4 }) }
+    }
+    let waits = false
+    for q in d.ai.proposals { if q.state == "pending" {
+        if !waits { agents_add(mut out, d.word("ai.waits"), w, 2) }
+        waits = true
+        out.push(AgentRow { what: "q:${q.id}", label: "${d.ai_name(q.who)}: ${std.text.join(q.rows, "; ")}", tone: 0 })
+    } }
+    if d.ai.reads.len() > 0 { agents_add(mut out, d.word("ai.reads"), w, 1) }
+    let k = d.ai.reads.len()
+    // The newest first.
+    while k > 0 && k + 12 > d.ai.reads.len() {
+        k -= 1
+        let r = d.ai.reads[k]
+        let line = if r.areas == 0 { d.word_with("ai.read", "name", r.who).replace("{what}", r.what) }
+            else { d.word_with(if r.what == "" { "ai.listed" } else { "ai.searched" }, "name", r.who).replace("{what}", d.ai_areas_said(r.areas)).replace("{words}", "“${r.what}”") }
+        agents_add(mut out, line.replace("{when}", d.ai_when(r.at)), w, 1)
+    }
+    out.push(AgentRow { what: "close", label: d.label("close"), tone: 0 })
+    out
+}
+
+/// Notes when the buttons changed or moved: a press just after that was meant for what stood there before.
+fn Desk.ai_fresh(mut d: Desk) {
+    let list = d.ai_rows()
+    let sig = "${d.ai.at}|"
+    for k in 0..list.len() { if list[k].what != "text" { sig.push("$k ${list[k].what}|") } }
+    if sig != d.ai.sig {
+        d.ai.sig = sig
+        d.ai.changed = d.now
+    }
+}
+
+/// The row Enter presses: the first button from the pick on.
+fn Desk.ai_lit(d: Desk, rows: Vec<AgentRow>) -> u64 {
+    for k in d.ai.pick..rows.len() { if rows[k].what != "text" { return k } }
+    d.ai.pick
+}
+
+pub fn Desk.draw_ai(mut d: Desk, t: Theme) {
+    let list = d.ai_rows()
+    let lit = d.ai_lit(list)
+    d.roll_paint(d.word("ai.view"), list, d.ai.pick, lit, t)
+}
+
+fn Desk.ai_back(mut d: Desk) {
+    d.stale = true
+    d.ai.note = ""
+    if d.ai.at != "" {
+        d.ai.at = ""
+        d.ai.pick = 0
+        return
+    }
+    d.over = .None
+}
+
+pub fn Desk.ai_key(mut d: Desk, code: u32, mods: u32) {
+    let n = d.ai_rows().len()
+    d.stale = true
+    if code == ESC {
+        d.ai_back()
+        return
+    }
+    if mods & (CTRL | ALT | SUPER) != 0 { return }
+    let lit = d.ai_lit(d.ai_rows())
+    if code == UP { d.ai.pick = less(lit, 1) }
+    else if code == DOWN || code == TAB { d.ai.pick = if lit + 1 < n { lit + 1 } else if code == TAB { 0 } else { lit } }
+    else if code == PGUP { d.ai.pick = less(lit, 8) }
+    else if code == PGDN { d.ai.pick = smaller(lit + 8, less(n, 1)) }
+    else if code == ENTER || code == ' ' {
+        d.ai_fresh()
+        if d.now >= d.ai.changed + AI_STILL { d.ai_choose(lit) }
+    }
+}
+
+fn Desk.ai_choose(mut d: Desk, k: u64) {
+    let list = d.ai_rows()
+    if k >= list.len() { return }
+    let w = list[k].what.clone()
+    d.stale = true
+    if w == "text" { return }
+    d.ai.note = ""
+    if w == "close" { d.over = .None; return }
+    if w == "back" { d.ai_back(); return }
+    let rest = if w.len() > 2 { w[2..w.len()].clone() } else { "" }
+    if w.starts_with("p:") { d.ai_open(rest); return }
+    // Ticking is no decision yet: the card says all of it, and only its yes allows.
+    if w.starts_with("a:") { d.ai.areas = d.ai.areas ^ (ai_num(rest).to_u32() & 7); return }
+    if w.starts_with("d:") { d.ai.days = ai_num(rest); return }
+    if w == "go" {
+        if d.ai.areas & 7 == 0 { d.ai.note = d.word("ai.choose"); return }
+        d.ai_allow_card(d.ai.at.clone(), d.ai.areas, d.ai.days)
+        return
+    }
+    // Taking back gives nothing away, so it needs no card, and one press does it. It still has to be a press here.
+    if w.starts_with("b:") {
+        if d.only_here() { return }
+        let name = d.ai_name(rest)
+        d.ai_take_back(rest)
+        d.ai.areas = 0
+        d.ai.note = d.word_with("ai.taken", "name", name)
+        return
+    }
+    if w.starts_with("f:") {
+        if d.only_here() { return }
+        d.ai_forget(rest)
+        d.ai.at = ""
+        d.ai.pick = 0
+        return
+    }
+    if w.starts_with("q:") {
+        for i in 0..d.ai.proposals.len() { if d.ai.proposals[i].id == rest && d.ai.proposals[i].state == "pending" {
+            d.ai_card(i)
+            return
+        } }
+    }
+}
+
+pub fn Desk.ai_point(mut d: Desk, kind: u32, x: u64, y: u64) {
+    if kind == 0 { d.ai.pressed = true }
+    if !d.ai.pressed || kind != 2 { return }
+    d.ai.pressed = false
+    d.stale = true
+    let list = d.ai_rows()
+    let (r, rows, _, _) = d.roll_plan(list, d.ai.pick)
+    if !inside(r, x, y) || !d.tiny() && y == r.y && x + 5 >= r.x + r.w {
+        d.over = .None
+        return
+    }
+    d.ai_fresh()
+    if d.now < d.ai.changed + AI_STILL { return }
+    for (k, b) in rows { if inside(b, x, y) {
+        d.ai.pick = k
+        d.ai_choose(k)
+        return
+    } }
+}
+
+// Sentences
+
+/// Whether one of the ways of a row stands among the words.
+fn ai_said_has(w: Vec<str>, key: str) -> bool {
+    let text = " ${std.text.join(w, " ")} "
+    for way in said_row(key).split("|") { if way != "" && text.contains(" $way ") { return true } }
+    false
+}
+
+/// The program that words name: by its whole name, or the only one whose name holds them. "" for none or two.
+fn Desk.ai_named(d: Desk, words: str) -> str {
+    let said = std.text.join(said_words(words), " ")
+    if said == "" { return "" }
+    for p in d.ai.programs { if std.text.join(said_words(p.name), " ") == said { return p.id.clone() } }
+    let found = ""
+    for p in d.ai.programs { if " ${std.text.join(said_words(p.name), " ")} ".contains(" $said ") {
+        if found != "" { return "" }
+        found = p.id.clone()
+    } }
+    found
+}
+
+/// "Which AIs can see my things", "Claude may see my calendar for a week", "take it back". A sentence opens the view
+/// or fills in what is ticked; it never allows. Taking back gives nothing away, so a sentence may do that.
+pub fn Desk.ai_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 200 { return false }
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 16 { return false }
+    if said_is(w, "ai.show") {
+        d.ai_open("")
+        return true
+    }
+    if d.ai.programs.len() == 0 { return false }
+    for f in said_fits(w, "ai.allow") {
+        if f.len() != 2 { continue }
+        let who = d.ai_named(f[0])
+        if who == "" { continue }
+        let rest = said_words(f[1])
+        let areas: u32 = (if ai_said_has(rest, "ai.area.calendar") { AI_CALENDAR } else { 0 }) | (if ai_said_has(rest, "ai.area.lists") { AI_LISTS } else { 0 }) | (if ai_said_has(rest, "ai.area.notes") { AI_NOTES } else { 0 })
+        d.ai_open(who)
+        d.ai.areas = areas
+        d.ai.days = if ai_said_has(rest, "ai.for.day") { 1 } else if ai_said_has(rest, "ai.for.month") { 30 } else { 7 }
+        return true
+    }
+    for f in said_fits(w, "ai.back.one") {
+        if f.len() != 1 { continue }
+        let who = d.ai_named(f[0])
+        if who == "" { continue }
+        d.ai_said_back(who)
+        return true
+    }
+    // "Take it back" alone means the last thing done, unless the person looks at the passes.
+    if said_is(w, "ai.back") || d.over == .Ai && said_is(w, "ai.back.here") {
+        let live: Vec<str> = []
+        for p in d.ai.programs { if d.ai_live(p) { live.push(p.id.clone()) } }
+        if d.over == .Ai && d.ai_program(d.ai.at) is .Some(_) { d.ai_said_back(d.ai.at.clone()) }
+        else if live.len() == 1 { d.ai_said_back(live[0]) }
+        else { d.ai_open("") }
+        return true
+    }
+    false
+}
+
+fn Desk.ai_said_back(mut d: Desk, who: str) {
+    let name = d.ai_name(who)
+    d.ai_take_back(who)
+    d.ai.areas = 0
+    d.ai_tell(d.word_with("ai.taken", "name", name), 3)
+}
