@@ -735,6 +735,8 @@ HABITS = [habit_week(n) for n in range(1, 7)] + [
     ("colour.change", "make|change|turn|paint|colour|color|in|into", "اجعله|اجعلها|اجعل|خليه|خليها|خله|خلها|غير|لون|اللون|لونه|لونها", "mach|mache|machen|andere|andern|farbe|farbe|farben|in", "mets|mettez|met|change|changez|rends|rendez|couleur|en", "pon|ponlo|ponla|ponga|hazlo|hazla|haga|cambia|cambie|color|en|pinta"),
     # The size of the thing in sight: "mach sie größer", "rends-la plus grande", "hazlo más pequeño", "كبرها". A word here changes it alone.
     ("size.bigger", "bigger|larger", "أكبر|كبرها|كبره|كبريها|كبريه", "größer|grösser|vergrößere|vergrößern|vergrössere|vergrössern", "grand|grande|gros|grosse|agrandis|agrandissez|agrandir", "grande|agrandalo|agrandala|agrándalo|agrándala|agrande|agránde|agrándelo|agrándela"),
+    # The letters of the screen, whose size is the person's comfort and not the thing's: "larger text", "schrift größer".
+    ("size.text", "text|letters|letter|writing|font|words|buttons|everything", "الخط|خط|النص|نص|الكتابه|الكتابة|الحروف", "schrift|text|buchstaben|alles", "texte|lettres|ecriture|écriture|police|tout", "letra|letras|texto|todo"),
     ("size.smaller", "smaller", "أصغر|اصغر|صغرها|صغره|صغريها|صغريه", "kleiner|verkleinere|verkleinern", "petit|petite|rapetisse|rapetissez|réduis|réduisez", "pequeño|pequeña|chico|chica|achícalo|achícala|achíquelo|achíquela"),
     ("colour.new", "a|an|new|another", "جديد|جديدة|آخر", "ein|eine|einen|neue|neuen|neues|neu", "un|une|nouveau|nouvelle|autre", "un|una|nuevo|nueva|otro|otra"),
     ("colour.fill", "it|the|to|please|its|set|be|should|can|you|could|would|of|this|that|text|numbers|letters|background|instead|now|i|want|like|lets|and|me",
