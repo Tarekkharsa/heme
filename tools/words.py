@@ -2097,6 +2097,36 @@ WEEK = [
     ("timer.units", "hour hours minute minutes second seconds", "ساعة ساعات دقيقة دقائق ثانية ثوانٍ", "Stunde Stunden Minute Minuten Sekunde Sekunden", "heure heures minute minutes seconde secondes", "hora horas minuto minutos segundo segundos"),
     ("timer.runs", "{name} is running.", "{name} يعمل الآن.", "{name} läuft.", "{name} : en marche.", "{name}: en marcha."),
     ("kept.at.once.named", "{name} is kept. “Undo” takes it away again.", "تم حفظ {name}. «تراجع» يزيله مرة أخرى.", "{name} ist behalten. „Rückgängig“ nimmt es wieder weg.", "{name} est gardé. « Annuler » l’enlève de nouveau.", "{name} está guardado. «Deshacer» lo quita otra vez."),
+    # what a change did, a sentence for each part (core/maker.blood, change_made; core/widgets_in.blood)
+    ("change.called", "It is called {name} now.", "صار اسمه {name}.", "Es heißt jetzt {name}.", "Son nom est maintenant {name}.", "Ahora se llama {name}."),
+    ("change.bigger", "It is bigger now.", "صار أكبر.", "Es ist jetzt größer.", "C’est maintenant plus grand.", "Ahora es más grande."),
+    ("change.smaller", "It is smaller now.", "صار أصغر.", "Es ist jetzt kleiner.", "C’est maintenant plus petit.", "Ahora es más pequeño."),
+    ("change.hours24", "It counts 24 hours now.", "صار يعدّ 24 ساعة.", "Es zählt jetzt 24 Stunden.", "L’heure va maintenant jusqu’à 24.", "Ahora cuenta 24 horas."),
+    ("change.hours12", "It uses AM and PM now.", "صار يكتب صباحاً ومساءً.", "Es zeigt jetzt AM und PM.", "L’heure s’affiche maintenant avec AM et PM.", "Ahora usa a. m. y p. m."),
+    ("change.seconds", "It shows the seconds now.", "صار يعرض الثواني.", "Es zeigt jetzt die Sekunden.", "Les secondes s’affichent maintenant.", "Ahora muestra los segundos."),
+    ("change.noseconds", "It hides the seconds now.", "صار يخفي الثواني.", "Es zeigt jetzt keine Sekunden.", "Les secondes ne s’affichent plus.", "Ahora oculta los segundos."),
+    ("change.week", "Its week starts on another day now.", "صار أسبوعه يبدأ في يوم آخر.", "Die Woche beginnt jetzt an einem anderen Tag.", "La semaine commence maintenant un autre jour.", "Ahora la semana empieza otro día."),
+    ("change.unit", "It uses {unit} now.", "صار يستخدم {unit}.", "Es zeigt jetzt {unit}.", "L’affichage est maintenant en {unit}.", "Ahora usa {unit}."),
+    ("change.shows", "It shows {place} now.", "صار يعرض {place}.", "Es zeigt jetzt {place}.", "On y voit maintenant {place}.", "Ahora muestra {place}."),
+    ("change.clocks", "It shows the time in {place} now.", "صار يعرض الوقت في {place}.", "Es zeigt jetzt die Zeit in {place}.", "On y voit maintenant l’heure à {place}.", "Ahora muestra la hora en {place}."),
+    ("change.reminds", "It reminds you {when} now.", "صار يذكّرك {when}.", "Es erinnert Sie jetzt {when}.", "Le rappel sonne maintenant {when}.", "Ahora le recuerda {when}."),
+    ("change.at", "at {time}", "الساعة {time}", "um {time}", "à {time}", "a las {time}"),
+    ("change.runs", "It runs for {time} now.", "صار يعمل لمدة {time}.", "Es läuft jetzt {time}.", "Il dure maintenant {time}.", "Ahora dura {time}."),
+    ("change.works", "Work lasts {time} now.", "صار العمل {time}.", "Die Arbeit dauert jetzt {time}.", "Le travail dure maintenant {time}.", "Ahora el trabajo dura {time}."),
+    ("change.rests", "The rest lasts {time} now.", "صارت الاستراحة {time}.", "Die Pause dauert jetzt {time}.", "La pause dure maintenant {time}.", "Ahora la pausa dura {time}."),
+    ("change.counts", "It counts to {date} now.", "صار يعدّ حتى {date}.", "Es zählt jetzt bis zum {date}.", "Le compte va maintenant jusqu’au {date}.", "Ahora cuenta hasta el {date}."),
+    ("change.rolls", "It rolls {dice} now.", "صار يرمي {dice}.", "Es würfelt jetzt {dice}.", "On lance maintenant {dice}.", "Ahora tira {dice}."),
+    ("change.aims", "The goal is {n} now.", "صار الهدف {n}.", "Das Ziel ist jetzt {n}.", "L’objectif est maintenant de {n}.", "Ahora el objetivo es {n}."),
+    ("change.turns", "It turns {a} into {b} now.", "صار يحوّل {a} إلى {b}.", "Es rechnet jetzt {a} in {b} um.", "La conversion est maintenant de {a} en {b}.", "Ahora convierte {a} en {b}."),
+    ("change.colour", "It is {colour} now.", "صار {colour}.", "Es ist jetzt {colour}.", "C’est maintenant en {colour}.", "Ahora está en {colour}."),
+    ("change.colour.other", "It has another colour now.", "صار له لون آخر.", "Es hat jetzt eine andere Farbe.", "La couleur a changé.", "Ahora tiene otro color."),
+    ("change.colour.red", "red", "أحمر", "rot", "rouge", "rojo"),
+    ("change.colour.green", "green", "أخضر", "grün", "vert", "verde"),
+    ("change.colour.yellow", "yellow", "أصفر", "gelb", "jaune", "amarillo"),
+    ("change.colour.orange", "orange", "برتقالياً", "orange", "orange", "naranja"),
+    ("change.colour.amber", "amber", "كهرمانياً", "bernsteinfarben", "ambre", "ámbar"),
+    ("change.colour.grey", "grey", "رمادياً", "grau", "gris", "gris"),
+    ("change.colour.white", "white", "أبيض", "weiß", "blanc", "blanco"),
     ("changed.at.once", "It is changed. “Undo” brings back what it was.", "تم تغييره. «تراجع» يعيده كما كان.", "Es ist geändert. „Rückgängig“ bringt zurück, was es war.", "C’est changé. « Annuler » le remet comme avant.", "Está cambiado. «Deshacer» lo deja como estaba."),
     # undo says what it took back, and the past is told in words (core/past.blood)
     ("past.you", "You", "أنت", "Sie", "Vous", "Usted"),
@@ -3103,6 +3133,10 @@ FIRST_HOUR_LABELS = [
 
 HOUSEHOLD = [
     # what comes back each month, every few weeks or each year (core/ring_month.blood)
+    # a second reminder joins the list that is there (core/ring_join.blood)
+    ("ring.joined", "It is with your other reminders now. “Undo” takes it away again.", "صار مع تذكيراتك الأخرى. «تراجع» يزيله مرة أخرى.", "Es steht jetzt bei Ihren anderen Erinnerungen. „Rückgängig“ nimmt es wieder weg.", "Il est maintenant avec vos autres rappels. « Annuler » l’enlève de nouveau.", "Ahora está con sus otros recordatorios. «Deshacer» lo quita otra vez."),
+    ("ring.had", "That reminder is there already: {what}.", "هذا التذكير موجود أصلاً: {what}.", "Diese Erinnerung gibt es schon: {what}.", "Ce rappel existe déjà : {what}.", "Ese recordatorio ya existe: {what}."),
+    ("kind.reminders", "Reminders", "تذكيرات", "Erinnerungen", "Rappels", "Recordatorios"),
     ("ring.reminds", "Reminds you {when}: {what}.", "يذكّرك {when}: {what}.", "Erinnert Sie {when}: {what}.", "Vous rappelle {when} : {what}.", "Le recuerda {when}: {what}."),
     ("when.at", "{when} at {time}", "{when} الساعة {time}", "{when} um {time}", "{when} à {time}", "{when} a las {time}"),
     ("when.today", "today", "اليوم", "heute", "aujourd’hui", "hoy"),
@@ -3163,6 +3197,7 @@ HOUSEHOLD = [
 ]
 
 HOUSEHOLD_LABELS = [
+    ("Reminders", "تذكيرات", "Erinnerungen", "Rappels", "Recordatorios"),
     ("Money", "المصاريف", "Haushaltsbuch", "Dépenses", "Gastos"),
     ("spent this month", "مصروف هذا الشهر", "diesen Monat ausgegeben", "dépensé ce mois-ci", "gastado este mes"),
     ("Plan", "الخطة", "Plan", "Plan", "Plan"),

@@ -78,6 +78,12 @@ fn AskText.ring_every(mut r: AskText) -> u64 {
     out
 }
 
+/// What may stand between "before" and what is on that day: "the", "der", "la", "el".
+const RING_BEFORE_SMALL: str = "the on my our der die das den dem des la le les el los las du del de al au mi mis ma mon mes meine meinen meiner unsere"
+
+/// Words of an hour, which say nothing of what a reminder is for.
+const RING_BEFORE_TIME: str = "at in the morning evening afternoon night noon midnight am pm o'clock oclock half past quarter"
+
 /// "The day before 3 July", "a week before Friday", "2 days before Christmas": so many days before a day, or "".
 /// What comes before a thing that isn't a day is no time that Heme knows.
 fn AskText.ring_before(mut r: AskText) -> str {
@@ -91,10 +97,17 @@ fn AskText.ring_before(mut r: AskText) -> str {
         more.use_words(0, i + 1)
         let day = more.ring_day()
         if day == "" || day == "day 0" || day.starts_with("before ") { continue }
-        // The day follows at once: "the day before the party on Friday" is about the party.
+        // The day follows, or a few words of what is on it and then the day: "the day before the party on Friday" is
+        // Thursday, and the reminder is about the party. Its small words, in any language, are no part of that.
         let k = i + 1
-        while k < r.words.len() && ask_listed("the on my our", r.words[k].low) { k += 1 }
-        if k >= r.words.len() || !more.words[k].used { continue }
+        while k < r.words.len() && !more.words[k].used && ask_listed(RING_BEFORE_SMALL, r.words[k].low) { k += 1 }
+        let j = k
+        while j < r.words.len() && j < k + 4 && !more.words[j].used && !ask_listed("to that about at for", r.words[j].low) { j += 1 }
+        if j >= r.words.len() || !more.words[j].used { continue }
+        // When the person's own words follow ("… to buy wine"), they are what it says, and the party only says when.
+        let own = false
+        for x in j..r.words.len() { if !more.words[x].used && !ask_listed(RING_BEFORE_TIME, r.words[x].low) && !cal_is_number(r.words[x].low) { own = true } }
+        if own { k = j }
         for x in i + 1..r.words.len() { if more.words[x].used { r.use_words(x, 1) } }
         let from_ = if i > 1 { i - 2 } else { i - 1 }
         r.use_words(from_, k - from_)
@@ -819,12 +832,17 @@ fn ring_change(src: str, mut r: AskText) -> str {
 
 /// How the only record of one that comes back is said, with its hour: "on the 1st of every month at 20:00".
 fn ring_again_words(src: str) -> str {
+    let said = ring_again_said(src)
+    let m = ask_small_number(ring_field(src, "time"))
+    if said == "" { "at ${ring_minute_text(m, false)}" } else { "$said at ${ring_minute_text(m, false)}" }
+}
+
+/// How often the only record of a reminder comes, as its `said` says it, or "".
+fn ring_again_said(src: str) -> str {
     let items = ask_value_of(src, "items")
     let at = items.find("said: \"") ?? items.len()
     let end = if at < items.len() { items.find_from("\"", at + 7) ?? items.len() } else { items.len() }
-    let said = if end < items.len() { items[at + 7..end].clone() } else { "" }
-    let m = ask_small_number(ring_field(src, "time"))
-    if said == "" { "at ${ring_minute_text(m, false)}" } else { "$said at ${ring_minute_text(m, false)}" }
+    if end < items.len() { items[at + 7..end].clone() } else { "" }
 }
 
 /// What may be meant instead, for one press: the other half of the day, or more time.
