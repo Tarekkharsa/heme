@@ -109,7 +109,9 @@ fn alarm_which(all: Vec<AlarmOne>, words: str) -> Vec<AlarmOne> {
 
 /// Asks which one, with a button for each. `line` has a star where the hour goes.
 fn Desk.alarm_ask(mut d: Desk, all: Vec<AlarmOne>, line: str) {
-    d.glass.answer = [Line { text: d.word("alarm.which"), tone: 0 }]
+    // A question about reminders asks about reminders: "which time" is how one tells alarms apart.
+    let key = if all.all({ a => a.wakes }) { "alarm.which" } else if all.all({ a => !a.wakes }) { "alarm.which.reminder" } else { "alarm.which.both" }
+    d.glass.answer = [Line { text: d.word(key), tone: 0 }]
     let out: Vec<NextUp> = []
     for a in all {
         if out.len() >= 4 { break }
@@ -269,6 +271,18 @@ fn Desk.alarm_hears(mut d: Desk, line: str) -> bool {
         d.show_on(all[0].widget)
         return true
     }
+    // "When is my dentist reminder": the ones its words name, as the list says them.
+    for got in said_fits(w, "cal.when") {
+        let (kind, rest) = alarm_about(got[0])
+        if kind == 0 { continue }
+        let all = d.alarms(kind)
+        if all.len() == 0 { if kind == 1 && d.home.list is .Some(_) { return false }; d.alarm_none(kind); return true }
+        let some = alarm_which(all, rest)
+        if some.len() == 0 { d.alarm_none(kind); return true }
+        d.glass.answer = [Line { text: d.alarm_line(a), tone: 0 } for a in some[0..smaller(some.len(), 8)]]
+        d.show_on(some[0].widget)
+        return true
+    }
     for got in said_fits(w, "alarm.cancel") {
         let (kind, rest) = alarm_about(got[0])
         if kind == 0 { continue }
@@ -417,6 +431,11 @@ fn Desk.timer_hears(mut d: Desk, line: str) -> bool {
     for key in TIMER_DEEDS { if deed == "" && said_is(w, key) { deed = key.clone() } }
     if deed == "" && d.timer_named(w) is .Some((key, name)) { deed = key; meant = name }
     let more: u64 = 0
+    // "Pause it", "stopp": only while a timer runs, or is the thing in front.
+    if deed == "" && said_is(w, "timer.stop.it") {
+        let about = d.about()
+        for i in 0..d.glass.live.len() { if d.timer_at(i) is .Some((_, runs)) { if runs || d.glass.live[i].name == about { deed = "timer.stop" } } }
+    }
     if deed == "" { for got in said_fits(w, "timer.more") { if more == 0 { more = timer_length(got[0]) } } }
     // "2 more minutes": the word stands in the middle.
     if deed == "" && more == 0 && w.len() > 2 && w[1] == "more" { more = timer_length("${w[0]} ${std.text.join(w.slice(2, w.len()), " ")}") }
@@ -481,7 +500,7 @@ fn timer_length(words: str) -> u64 {
     // One and two have words of their own in Arabic.
     for (one, s) in [("دقيقه", 60u64), ("دقيقتين", 120), ("ساعه", 3600), ("ساعتين", 7200), ("نصف ساعه", 1800), ("ربع ساعه", 900)] { if words == one { return s } }
     // Two words are too few to tell the language by.
-    let plain = std.text.join([match x { "minutos" | "minuten" => "minutes", "minuto" => "minute", "segundos" | "sekunden" | "secondes" => "seconds", "horas" | "stunden" | "heures" => "hours", "hora" | "stunde" | "heure" => "hour", "eine" | "une" | "una" | "un" | "einer" => "a", _ => x.clone() } for x in words.split(" ")], " ")
+    let plain = std.text.join([match x { "minutos" | "minuten" | "دقائق" | "دقيقه" => "minutes", "minuto" => "minute", "segundos" | "sekunden" | "secondes" | "ثواني" | "ثانيه" => "seconds", "horas" | "stunden" | "heures" | "ساعات" | "ساعه" => "hours", "hora" | "stunde" | "heure" => "hour", "eine" | "une" | "una" | "un" | "einer" => "a", _ => x.clone() } for x in words.split(" ")], " ")
     let said = tongue_english("timer $plain")
     let .Some(r) = ask_read(if said == "" { spoken_times("timer $plain") } else { said }) else { return 0 }
     let s = r.duration() ?? 0

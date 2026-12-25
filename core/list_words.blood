@@ -42,6 +42,8 @@ fn list_key(s: str) -> Vec<str> {
     let fresh = said_row("new")
     for w in said_words(s) {
         let x = if w.starts_with("ال") && w.len() > 6 { w[4..w.len()].clone() } else { w.clone() }
+        // "بالمورد", "للمورد", "والخبز": "the" with "with", "for" or "and" written before it.
+        for p in ["بال", "وال", "فال", "كال", "لل"] { if w.starts_with(p) && w.len() >= p.len() + 6 { x = w[p.len()..w.len()].clone() } }
         if x == "" || said_listed(small, x) || said_listed(fresh, x) { continue }
         out.push(x)
     }
@@ -125,9 +127,58 @@ fn list_split(line: str, what: str) -> Vec<str> {
         }
     }
     if now.len() > 0 { out.push(std.text.join(now, " ")) }
+    // Said, not typed: no commas, and "bananas yogurt and olive oil" is three things.
+    let joined = out.len() > 1
     let kept: Vec<str> = []
-    for o in out { if o.trim() != "" && !kept.contains(o) && kept.len() < 20 { kept.push(o.trim()) } }
+    for o in out { for p in list_spoken(o.trim(), joined, cut.len() > 0) { if p.trim() != "" && !kept.contains(p.trim()) && kept.len() < 20 { kept.push(p.trim()) } } }
     kept
+}
+
+/// "Bananas yogurt": a spoken list has no commas. Words that are each a thing bought are taken apart, when the sentence
+/// joined things with "and" or names three or more, unless two of them are one thing together: "toilet paper", "apple
+/// juice". "Olive oil" and "ice cream" stay whole, since nobody buys "olive" or "ice" alone.
+pub fn list_spoken(one: str, joined: bool, commas: bool) -> Vec<str> {
+    [std.text.join([list_dative(x) for x in p.split(" ")], " ") for p in list_spoken_parts(one, joined, commas)]
+}
+
+/// "Mit Milch und Eiern": the German "with" puts an n on a plural, and the list says "Eier". Only where it is certain:
+/// "-ern" and "-eln" whose word without the n is a thing bought, and is not one itself ("Kartoffeln", "Nudeln").
+/// "Keksen" stays, since "Gurken" looks the same and is no "Gurke".
+pub fn list_dative(x: str) -> str {
+    if x.len() < 5 || !(x.ends_with("ern") || x.ends_with("eln")) { return x.clone() }
+    let food = said_row("list.food")
+    // The table's words are small and without marks: "Äpfeln" is "apfeln".
+    let low = tongue_fold(x)
+    if said_listed(food, low) || !said_listed(food, low[0..low.len() - 1]) { return x.clone() }
+    x[0..x.len() - 1].clone()
+}
+
+fn list_spoken_parts(one: str, joined: bool, commas: bool) -> Vec<str> {
+    let food = said_row("list.food")
+    // "سكر ورز": the Arabic "and" is written onto the next thing that is bought.
+    let w: Vec<str> = []
+    let and = joined
+    for x in one.split(" ") {
+        if x == "" { continue }
+        if w.len() > 0 && x.starts_with("و") && x.len() > 4 && said_listed(food, tongue_fold(x[2..x.len()])) { w.push(x[2..x.len()].clone()); and = true } else { w.push(x.clone()) }
+    }
+    if commas || w.len() < 2 || w.len() > 8 || !and && w.len() < 3 { return [one.clone()] }
+    let whole = said_row("list.whole")
+    for x in w { if !said_listed(food, tongue_fold(x)) { return [one.clone()] } }
+    let out: Vec<str> = []
+    let now = w[0].clone()
+    for k in 1..w.len() {
+        let pair = tongue_fold("${w[k - 1]} ${w[k]}")
+        if said_listed(whole, pair) || said_listed(food, pair) {
+            now.push(" ")
+            now.push(w[k])
+        } else {
+            out.push(now.clone())
+            now = w[k].clone()
+        }
+    }
+    out.push(now)
+    out
 }
 
 /// Whether a thing is one that is bought: one of its words is food or for the house, in any language.

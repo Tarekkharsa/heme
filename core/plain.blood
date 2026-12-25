@@ -4,7 +4,7 @@
 namespace heme
 
 @derive(Eq)
-pub enum Plain { None, Show { name: str }, Away { name: str }, Delete { name: str }, Undo, Help, Past, Ahead { days: u64 }, Devices }
+pub enum Plain { None, Show { name: str }, Away { name: str }, Delete { name: str }, Undo, Help, Past, Ahead { days: u64 }, Devices, AwayAll, Wrong }
 
 /// What a line asks about things that exist, or `.None`: then it is a wish like any other. The ways to say
 /// it are rows of the table in said_table.blood, in every language.
@@ -16,7 +16,15 @@ pub fn Desk.plain(d: Desk, line: str) -> Plain {
     if said_is(w, "undo") { return .Undo }
     if said_is(w, "past") { return .Past }
     if said_is(w, "devices") { return .Devices }
+    if said_is(w, "away.all") { return .AwayAll }
+    if said_is(w, "wrong") { return .Wrong }
     if ahead_asked(comfort_said(line.replace("’", "'")), d.ahead_today()) is .Some(days) { return .Ahead { days } }
+    // "Enlève-la", "quítalo", "weg damit": the thing in front, whose word is written onto the verb.
+    for (key, gone) in [("delete.it", true), ("away.it", false)] {
+        if !said_is(w, key) { continue }
+        let it = d.about()
+        if it != "" && !d.is_draft(it) && d.has_widget(it) { return if gone { .Delete { name: it } } else { .Away { name: it } } }
+    }
     // Deleting comes first: "i don't want" also starts like nothing else.
     for got in said_fits(w, "delete") { let name = d.plain_thing(got[0]); if name != "" { return .Delete { name } } }
     for got in said_fits(w, "away") { let name = d.plain_thing(got[0]); if name != "" { return .Away { name } } }
@@ -51,7 +59,11 @@ fn Desk.plain_thing(d: Desk, words: str) -> str {
 
 fn Desk.thing_called(d: Desk, w: Vec<str>, words: str) -> str {
     if w.len() == 0 || w.len() > 8 { return "" }
-    if said_listed(said_row("this"), std.text.join(w, " ")) { return if d.glass.focus != "" && !d.is_draft(d.glass.focus) && d.has_widget(d.glass.focus) { d.glass.focus.clone() } else { "" } }
+    // "Remove it" right after a clock was made is about that clock, also when nothing has the focus.
+    if said_listed(said_row("this"), std.text.join(w, " ")) {
+        let it = d.about()
+        return if it != "" && !d.is_draft(it) && d.has_widget(it) { it } else { "" }
+    }
     // Somebody who says "a clock" or "una lista nueva" wants one made.
     let fresh = said_row("new")
     if said_listed(fresh, w[0]) || said_listed(fresh, w[w.len() - 1]) { return "" }
@@ -92,8 +104,35 @@ pub fn slip_said(line: str) -> str {
 /// Takes back the last thing and says so, also when there was nothing: silence looks like a broken key.
 pub fn Desk.undo_last(mut d: Desk) { d.past_undo() }
 
+/// Words for the look of the whole screen, and the colours of each look (grid.blood, theme_shown), folded.
+const PLAIN_LOOK: str = "background backgrounds colour color colours colors theme look screen hintergrund farbe farben design fond couleur couleurs theme fondo colores tema خلفيه الخلفيه لون الوان الالوان"
+const PLAIN_CHANGE: str = "change different another new other switch andern andere anderer anderes wechsle changer change autre changez cambia cambiar otro otra غير بدل اخرى"
+const PLAIN_LOOKS: [str; 5] = ["red black rot schwarz rouge noir rojo negro احمر اسود", "blue blau bleu azul ازرق", "white paper light weiss hell papier blanc clair papel blanco claro ابيض", "gold golden yellow gelb or dore jaune oro dorado amarillo ذهبي اصفر", "violet purple lila violett pourpre mauve morado violeta بنفسجي"]
+
+/// "Change the background colour", "a blue background", and "change the colour to blue" with nothing on the screen: the
+/// look of the whole screen. A colour that one of the looks has is that look; else the next look.
+fn Desk.look_hears(mut d: Desk, line: str) -> bool {
+    let w = said_words(line)
+    if w.len() == 0 || w.len() > 9 || !w.any({ x => in_list(PLAIN_LOOK, x) }) { return false }
+    let named = w.any({ x => in_list("background backgrounds theme screen hintergrund fond fondo tema خلفيه الخلفيه", x) })
+    if !named && d.about() != "" { return false }
+    for i in 0..PLAIN_LOOKS.len() {
+        if w.any({ x => in_list(PLAIN_LOOKS[i], x) }) {
+            d.set_theme(theme_name(i))
+            return true
+        }
+    }
+    if !w.any({ x => in_list(PLAIN_CHANGE, x) }) { return false }
+    d.next_theme()
+    true
+}
+
 /// Does it. False when the line is something else.
 fn Desk.plain_hears(mut d: Desk, line: str) -> bool {
+    if d.look_hears(line) {
+        d.stale = true
+        return true
+    }
     match d.plain(line) {
         .None => return false
         .Show { name } => {
@@ -120,6 +159,20 @@ fn Desk.plain_hears(mut d: Desk, line: str) -> bool {
         .Past => d.open_rewind()
         .Ahead { days } => d.open_ahead(days)
         .Devices => { d.over = .Circle }
+        .AwayAll => {
+            let names: Vec<str> = []
+            for s in d.glass.spots { if d.has_widget(s.name) && !d.is_draft(s.name) && !names.contains(s.name) { names.push(s.name.clone()) } }
+            for n in names { d.take_off(n) }
+            d.say(d.settle_word(if names.len() == 0 { "plain.away.none" } else { "plain.away.all" }))
+        }
+        // "That's not what I meant": a sorry, what was made a moment ago taken back, and the wish asked for again.
+        .Wrong => {
+            // What the last wish made is still there as it was made: that is what was meant wrongly.
+            let fresh = d.undoing_holds()
+            if fresh { d.errand_undo() }
+            d.glass.next_up = NextSteps.new()
+            d.glass.answer = [Line { text: d.settle_word(if fresh { "wrong.undone" } else { "wrong.ask" }), tone: 0 }]
+        }
     }
     d.settle.focus = false
     d.stale = true
