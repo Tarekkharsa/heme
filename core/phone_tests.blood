@@ -1,0 +1,191 @@
+/// What a person on a phone ran into, each found by trying Heme on a small screen with a finger.
+namespace heme
+
+priv fn ph_desk(w: u64, h: u64) -> Desk {
+    let d = Desk.new(w, h, 1_797_750_000_000, "browser")
+    d.powers = 2 | SETTLE_SCALES
+    d.set_seed(seed_of(4))
+    let _ = d.load([], false)
+    let _ = d.tick(1000)
+    d
+}
+
+/// A finger on the first place where these words stand.
+priv fn ph_press(mut d: Desk, words: str) -> bool {
+    let _ = wk_screen(mut d)
+    let .Some((x, y)) = wk_find(d, words) else { return false }
+    d.point(0, x + 1, y)
+    d.point(2, x + 1, y)
+    let _ = d.tick(d.now + 200)
+    true
+}
+
+test "phone: a thing's field takes letters when pressed, also a minute after the last key" {
+    let d = ph_desk(39, 42)
+    let _ = wk_say(mut d, "notes")
+    assert ph_press(mut d, "Write a note")
+    assert d.listening() == "notes"
+    d.key(ESC, 0)
+    // A minute later the field let go long ago; a finger on it must take it again, and it must stay taken.
+    let _ = d.tick(d.now + 61_000)
+    assert ph_press(mut d, "Write a note")
+    assert d.listening() == "notes"
+    let _ = wk_type(mut d, "chapter 3")
+    assert wk_file(d, "state/notes").contains("chapter 3")
+}
+
+/// A phone that has a question ready: something was made, typed with the phone's own keyboard, and a finger touched it.
+priv fn ph_asked(w: u64, h: u64) -> StDesk {
+    let t = StDesk { d: ft_desk("browser", w, h, 2 | SETTLE_SCALES, 5), now: 90_000_000 }
+    t.run(500)
+    t.d.point(0, 1, 1)
+    t.d.point(2, 1, 1)
+    t.d.st_type("a clock")
+    t.d.key(ENTER, 0)
+    t.d.key(ESC, 0)
+    t.run(70_000)
+    t
+}
+
+/// Opens the question by a finger on its line. The card, or nothing.
+priv fn ph_open(mut t: StDesk) -> Option<SettlePlan> {
+    let .Some(p) = t.d.settle_plan() else { return .None }
+    if p.line {
+        t.d.point(0, p.r.x, p.r.y)
+        t.d.point(2, p.r.x, p.r.y)
+    }
+    let .Some(q) = t.d.settle_plan() else { return .None }
+    if q.line { .None } else { .Some(q) }
+}
+
+test "phone: a question is answered by a finger after the phone's own keyboard typed" {
+    let t = ph_asked(36, 32)
+    assert t.d.keyed
+    assert t.d.touched
+    assert t.d.has_widget("clock")
+    assert t.d.st_ask() != ""
+    let .Some(p) = ph_open(mut t) else { assert false; return }
+    // Answers a finger can hit, and no keys named on a phone.
+    for b in p.picks { assert b.h == 2 }
+    for l in p.rows { assert l.text != t.d.settle_word("settle.keys") }
+}
+
+test "phone: with large letters a question still opens, and can be answered" {
+    let t = ph_asked(30, 20)
+    assert t.d.st_ask() != ""
+    let .Some(p) = ph_open(mut t) else { assert false; return }
+    assert p.picks.len() > 1
+    let first = t.d.st_ask()
+    t.d.point(0, p.picks[0].x + 1, p.picks[0].y)
+    t.d.point(2, p.picks[0].x + 1, p.picks[0].y)
+    t.run(500)
+    assert t.d.st_ask() != first
+}
+
+test "phone: turned sideways, the words at the foot name no keys once a finger touched it" {
+    let d = ph_desk(84, 19)
+    let _ = wk_say(mut d, "a clock")
+    assert ph_press(mut d, "Clock")
+    let foot = d.foot()
+    assert foot.len() > 0
+    for b in foot { assert b.key == "" }
+    let screen = wk_screen(mut d)
+    assert !screen.contains("F1") && !screen.contains("F2") && !screen.contains("Alt C")
+}
+
+test "phone: the hint under the things is whole on a small phone in German" {
+    let d = ph_desk(36, 32)
+    d.settle_put("system/language", "de")
+    let _ = wk_say(mut d, "eine Uhr")
+    let _ = d.tick(d.now + 61_000)
+    // Somebody new, to whom the hint is shown.
+    d.settle.comfort.explain = 2
+    d.settle.ask = .None
+    let screen = wk_screen(mut d)
+    assert d.has_widget("clock")
+    assert d.glass.answer.len() == 0
+    assert d.settle.comfort.explain > 0
+    assert screen.contains("Halten zum")
+    assert !screen.contains("Verschieben, wisch")
+}
+
+test "phone: two things added in Arabic are two things on the list" {
+    let d = ph_desk(39, 42)
+    d.settle_put("system/language", "ar")
+    let _ = wk_say(mut d, "قائمة تسوق")
+    let _ = wk_say(mut d, "أضف طماطم وأرز إلى قائمة التسوق")
+    let list = wk_file(d, "state/shopping")
+    assert list.contains("طماطم") && list.contains("أرز") && !list.contains("وأرز")
+}
+
+test "phone: the clock writes the date as each language does" {
+    let day = w_date(1_798_200_000, 0)
+    assert w_clock_in("D MMMM YYYY", day, "de") == "25. Dezember 2026"
+    assert w_clock_in("D MMMM YYYY", day, "es") == "25 de diciembre de 2026"
+    assert w_clock_in("D MMMM YYYY", day, "fr") == "25 décembre 2026"
+    assert w_clock_in("D MMMM YYYY", day, "en") == "25 December 2026"
+    assert w_clock_in("DD.MO.YYYY", day, "de") == "25.12.2026"
+}
+
+test "phone: a question waiting on its line looks like something to press" {
+    let t = ph_asked(36, 32)
+    let .Some(p) = t.d.settle_plan() else { assert false; return }
+    assert p.line
+    let _ = wk_screen(mut t.d)
+    let .Some(a) = t.d.settle.ask else { assert false; return }
+    let found = false
+    for l in t.d.parts_text().split("\n") { if l.starts_with("button\t") && l.ends_with("\t${t.d.settle_lines(a.title)[0]}") { found = true } }
+    assert found
+}
+
+test "phone: a question too long for its line is cut after a whole word" {
+    assert cut_words("¿Tiene este texto un tamaño cómodo?", 30) == "¿Tiene este texto un tamaño…"
+    assert cut_words("Is this text a comfortable size?", 40) == "Is this text a comfortable size?"
+}
+
+test "phone: after a thing is put away, undo brings it back and the old offers are gone" {
+    let d = ph_desk(39, 42)
+    let _ = wk_say(mut d, "a shopping list")
+    assert d.has_widget("shopping") && d.next_places().len() > 0
+    d.take_off("shopping")
+    let _ = wk_screen(mut d)
+    // "undo" of making it would delete the list, and "bigger" is for a thing that isn't there.
+    assert d.next_places().len() == 0
+    let _ = wk_say(mut d, "undo")
+    assert d.has_widget("shopping") && d.on_glass("shopping")
+}
+
+test "phone: undo answers in the person's language" {
+    let d = ph_desk(39, 42)
+    d.settle_put("system/language", "es")
+    let _ = wk_say(mut d, "una lista de la compra")
+    d.errand_undo()
+    assert d.glass.answer[0].text == "Deshecho. Está como antes."
+}
+
+test "phone: a long name at the top of a thing is cut after a whole word" {
+    let d = ph_desk(36, 32)
+    let _ = wk_say(mut d, "remind me to call the insurance company about the broken washing machine at 10")
+    let screen = wk_screen(mut d)
+    assert screen.contains("Call the insurance company…")
+}
+
+
+test "phone: a list with its things after a colon has them in Arabic" {
+    for line in ["قائمة تسوق: حليب وأرز", "قائمة تسوق : حليب وأرز", "قائمة تسوق: حليب، أرز"] {
+        let d = ph_desk(36, 32)
+        d.settle_put("system/language", "ar")
+        let said = wk_say(mut d, line)
+        let list = wk_file(d, "state/shopping")
+        assert !said.contains("لا أعرف")
+        assert list.contains("حليب") && list.contains("أرز") && !list.contains("وأرز")
+    }
+}
+
+test "phone: a list with its things after a colon apart from the name has them in French" {
+    let d = ph_desk(36, 32)
+    d.settle_put("system/language", "fr")
+    let _ = wk_say(mut d, "liste de courses : lait et pain")
+    let list = wk_file(d, "state/shopping")
+    assert list.contains("Lait") && list.contains("Pain")
+}

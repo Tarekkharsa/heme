@@ -300,33 +300,64 @@ fn Desk.settle_lines(d: Desk, s: str) -> Vec<str> {
 fn Desk.settle_plan(d: Desk) -> Option<SettlePlan> {
     let .Some(a) = d.settle.ask else { return .None }
     if d.tiny() || d.grid.w < 30 || d.grid.h < 14 || !d.settle_calm() { return .None }
+    let area = d.glass_area()
+    // With large letters on a small phone the whole card may not fit: what it says about why goes first, then
+    // the sentence under the question. The question and its answers always stay, or a finger could never answer.
+    let card = d.settle_card(a, 0)
+    if card.r.h > area.h { card = d.settle_card(a, 1) }
+    if card.r.h > area.h { card = d.settle_card(a, 2) }
+    if card.r.h > area.h { card = d.settle_card(a, 3) }
+    let r = card.r
+    let h = r.h
+    let free = h <= area.h
+    if !d.settle.focus {
+        // What Heme placed itself is no reason to hide the question: the card lies over it until it is answered.
+        for s in d.glass_places() { if s.how != BY_HEME && settle_meet(Rect { y: area.y + less(s.r.y, d.glass.scroll), ..s.r }, r) { free = false } }
+        for (_, i) in d.ideas() { if settle_meet(Rect { y: less(i.y, 3), h: i.h + 3, ..i }, r) { free = false } }
+        if d.front() is .Some(_) && settle_meet(Rect { h: 3, ..d.prompt_at() }, r) { free = false }
+        if d.narrow() { free = false }
+    }
+    if h > area.h && d.settle.focus { return .None }
+    if free { return .Some(card) }
+    // The notice of the moment is in the same row, and goes by itself.
+    if d.toast != "" || d.next_rows() > 0 { return .None }
+    .Some(SettlePlan { r: Rect { x: (if d.paged() { 3 } else { 4 }) + (if d.settle.comfort.left { d.talk_above() } else { 0 }), y: d.grid.h - (if d.paged() { 4 } else { 3 }), w: less(d.grid.w, (if d.paged() { 4 } else { 6 }) + d.talk_above()), h: 1 }, rows: [], picks: [], line: true })
+}
+
+/// The whole card, standing on the prompt. `less_` leaves out its why (1), also the sentence under the question (2),
+/// and also puts the answers side by side (3).
+fn Desk.settle_card(d: Desk, a: SetupAsk, less_: u64) -> SettlePlan {
     let w = smaller(d.grid.w - 2, 58)
     let room = w - 4
     let rows: Vec<Line> = []
     for l in d.settle_lines(a.title) { rows.push(Line { text: l.clone(), tone: 0 }) }
-    for l in d.settle_lines(a.text) { rows.push(Line { text: l.clone(), tone: 1 }) }
+    if less_ < 2 { for l in d.settle_lines(a.text) { rows.push(Line { text: l.clone(), tone: 1 }) } }
     rows = wrapped(rows, room)
     let top = rows.len() + 1
-    let finger = d.by_finger()
+    // A phone whose own keyboard typed a moment ago is still answered by a finger: large answers, and no keys named.
+    let finger = d.answers_by_finger()
+    // Each answer has a row of its own, unless there is no room for that: then they stand side by side.
+    let step: u64 = if finger { 2 } else { 1 }
     let picks: Vec<Rect> = []
     let x: u64 = 0
     let y = top
     for i in 0..a.picks.len() {
         let n = smaller(columns(a.picks[i].label) + 2, room)
-        if finger {
+        if finger && less_ < 3 {
             picks.push(Rect { x: 2, y: top + i * 2, w: room, h: 2 })
             y = top + i * 2 + 1
             continue
         }
         if x > 0 && x + n > room {
             x = 0
-            y += 1
+            y += step
         }
-        picks.push(Rect { x: 2 + x, y, w: n, h: 1 })
+        picks.push(Rect { x: 2 + x, y, w: n, h: step })
         x += n + 3
     }
+    if finger && less_ >= 3 { y += 1 }
     let why: Vec<Line> = []
-    for l in d.settle_lines(a.why) { why.push(Line { text: l.clone(), tone: 1 }) }
+    if less_ == 0 { for l in d.settle_lines(a.why) { why.push(Line { text: l.clone(), tone: 1 }) } }
     if d.settle.focus && !finger { why.push(Line { text: d.settle_word("settle.keys"), tone: 5 }) }
     let below = wrapped(why, room)
     while rows.len() < y { rows.push(Line { text: "", tone: 0 }) }
@@ -338,19 +369,7 @@ fn Desk.settle_plan(d: Desk) -> Option<SettlePlan> {
         p.x += r.x
         p.y += r.y
     }
-    let free = h <= area.h
-    if !d.settle.focus {
-        // What Heme placed itself is no reason to hide the question: the card lies over it until it is answered.
-        for s in d.glass_places() { if s.how != BY_HEME && settle_meet(Rect { y: area.y + less(s.r.y, d.glass.scroll), ..s.r }, r) { free = false } }
-        for (_, i) in d.ideas() { if settle_meet(Rect { y: less(i.y, 3), h: i.h + 3, ..i }, r) { free = false } }
-        if d.front() is .Some(_) && settle_meet(Rect { h: 3, ..d.prompt_at() }, r) { free = false }
-        if d.narrow() { free = false }
-    }
-    if h > area.h && d.settle.focus { return .None }
-    if free { return .Some(SettlePlan { r, rows: move rows, picks: move picks, line: false }) }
-    // The notice of the moment is in the same row, and goes by itself.
-    if d.toast != "" || d.next_rows() > 0 { return .None }
-    .Some(SettlePlan { r: Rect { x: (if d.paged() { 3 } else { 4 }) + (if d.settle.comfort.left { d.talk_above() } else { 0 }), y: d.grid.h - (if d.paged() { 4 } else { 3 }), w: less(d.grid.w, (if d.paged() { 4 } else { 6 }) + d.talk_above()), h: 1 }, rows: [], picks: [], line: true })
+    SettlePlan { r, rows: move rows, picks: move picks, line: false }
 }
 
 pub fn Desk.draw_settle_card(mut d: Desk, t: Theme) {
@@ -361,6 +380,16 @@ pub fn Desk.draw_settle_card(mut d: Desk, t: Theme) {
         let title = d.settle_lines(a.title)[0].clone()
         // The question matters more than how to answer it.
         if columns(title) + columns(hint) + 3 > p.r.w {
+            if d.answers_by_finger() {
+                // With no room to say how it is answered, the question looks like what it is: something to press.
+                let words = cut_words(title, less(p.r.w, 2))
+                let r = Rect { x: p.r.x, y: p.r.y, w: columns(words) + 2, h: 1 }
+                d.grid.fill(r, 32, t.fg, t.line)
+                let _ = d.grid.text(r.x + 1, r.y, words, t.fg, t.line, columns(words))
+                d.grid.add_art(art(.Key, r, t.line, t.line))
+                d.grid.mark(r, PART_BUTTON, title, false)
+                return
+            }
             let _ = d.grid.text(p.r.x, p.r.y, nook_short(title, p.r.w), t.cool, t.bg, p.r.w)
             return
         }
@@ -377,6 +406,12 @@ pub fn Desk.draw_settle_card(mut d: Desk, t: Theme) {
     for i in 0..p.picks.len() {
         let on = d.settle.focus && d.settle.pick == i
         let b = p.picks[i]
+        if b.h >= 2 {
+            // An answer for a finger is a button, without the number that only a key needs.
+            stamp_words(mut d.grid, b, a.picks[i].label, if on { t.panel } else { t.fg }, if on { t.hot } else { t.line })
+            d.grid.mark(b, PART_BUTTON, a.picks[i].label, on)
+            continue
+        }
         if !on && !d.narrow() { d.grid.add_art(art(.Key, Rect { h: 1, ..b }, t.line, t.panel)) }
         let m = d.grid.text(b.x, b.y, "${i + 1} ", if on { t.panel } else { t.dim }, if on { t.hot } else { t.panel }, b.w)
         let _ = d.grid.text(b.x + m, b.y, a.picks[i].label, if on { t.panel } else { t.cool }, if on { t.hot } else { t.panel }, less(b.w, m))
