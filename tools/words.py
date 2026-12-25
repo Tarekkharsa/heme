@@ -2128,6 +2128,7 @@ WEEK = [
     ("timer.units", "hour hours minute minutes second seconds", "ساعة ساعات دقيقة دقائق ثانية ثوانٍ", "Stunde Stunden Minute Minuten Sekunde Sekunden", "heure heures minute minutes seconde secondes", "hora horas minuto minutos segundo segundos"),
     ("timer.runs", "{name} is running.", "{name} يعمل الآن.", "{name} läuft.", "{name} : en marche.", "{name}: en marcha."),
     ("kept.at.once.named", "{name} is kept. “Undo” takes it away again.", "تم حفظ {name}. «تراجع» يزيله مرة أخرى.", "{name} ist behalten. „Rückgängig“ nimmt es wieder weg.", "{name} est gardé. « Annuler » l’enlève de nouveau.", "{name} está guardado. «Deshacer» lo quita otra vez."),
+    ("kept.sky", "It comes from open-meteo.com on the internet, which is told the town.", "يأتي من open-meteo.com على الإنترنت، ويُرسَل إليه اسم المدينة.", "Es kommt von open-meteo.com aus dem Internet, dem dafür der Ort genannt wird.", "Elle vient d’open-meteo.com, sur Internet, à qui la ville est indiquée.", "Viene de open-meteo.com, en internet, que recibe el nombre de la ciudad."),
     # what a change did, a sentence for each part (core/maker.blood, change_made; core/widgets_in.blood)
     ("change.called", "It is called {name} now.", "صار اسمه {name}.", "Es heißt jetzt {name}.", "Son nom est maintenant {name}.", "Ahora se llama {name}."),
     ("change.bigger", "It is bigger now.", "صار أكبر.", "Es ist jetzt größer.", "C’est maintenant plus grand.", "Ahora es más grande."),

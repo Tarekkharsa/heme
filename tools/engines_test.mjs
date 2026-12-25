@@ -164,10 +164,11 @@ async function inside() {
       const sealed = await c.js(() => (localStorage.heme || '').startsWith('HEMESEAL1:'))
       await c.page.reload(); await until(() => c.page.evaluate(() => !!window.heme && heme.text().length > 0))
       check(e, 'saves, sealed, and remembers after starting again', sealed && await c.keeps('typed with keys'), sealed)
-      // Started again with something to lose: at the next press the browser is asked to keep it, and if it won't, Heme says so.
+      // Started again with something to lose: at the next press the browser is asked to keep it, and if Safari won't, Heme says so.
+      // The others only clear up when the disk is full, so there nobody is worried by it.
       await c.page.keyboard.press('Escape')
       const kept = await c.js(() => navigator.storage.persisted()), told = await c.shows(/seven days without a visit/, 4000)
-      check(e, 'a browser that may throw things away says so, once', kept || told, await c.text())
+      check(e, 'Safari, which may throw things away, says so, and no other', kept || !!told === (e === 'webkit'), await c.text())
       note(e, 'the browser keeps a page\'s things for good', kept ? 'yes' : told ? 'no: Heme says so' : 'no, and Heme said nothing')
       await c.page.goto('about:blank'); await c.page.goBack(); await until(() => c.page.evaluate(() => !!window.heme && heme.text().length > 0))
       check(e, 'the back button: away and back again, everything is there', !(await c.notice()) && await c.keeps('typed with keys'), await c.notice())

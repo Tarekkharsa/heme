@@ -21,8 +21,8 @@ static uint32_t line[WIDEST];
 static uint32_t edge;  /* the colour around the cells: whatever the first pixel has */
 /* A person's photo as the system decoded it, laid over the small one the kernel paints. Places are in pixels
    from the first cell; only what is inside one of its parts is seen, and nothing while it has none. */
-enum { PICS = 6, PARTS = 8 }; /* PARTS as MEDIA_PARTS in core/media.blood */
-static struct { uint32_t* px; int32_t w, h, x, y, parts, part[PARTS][4]; } pics[PICS];
+enum { PICS = 6, CUTS = 8 }; /* CUTS as MEDIA_PARTS in core/media.blood */
+static struct { uint32_t* px; int32_t w, h, x, y, parts, part[CUTS][4]; } pics[PICS];
 
 #define FN(r, n) JNIEXPORT r JNICALL Java_os_heme_Core_##n
 static uint64_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
@@ -148,7 +148,7 @@ FN(void, picture)(JNIEnv* e, jclass c, jint slot, jintArray dots, jint w, jint h
 FN(void, place)(JNIEnv* e, jclass c, jint slot, jint x, jint y, jintArray parts) {
   if (slot < 0 || slot >= PICS) return;
   int32_t n = parts ? (*e)->GetArrayLength(e, parts) / 4 : 0;
-  if (n > PARTS) n = PARTS;
+  if (n > CUTS) n = CUTS;
   pics[slot].x = x; pics[slot].y = y; pics[slot].parts = n;
   if (n) (*e)->GetIntArrayRegion(e, parts, 0, n * 4, (jint*)pics[slot].part);
 }
