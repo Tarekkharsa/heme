@@ -4,7 +4,7 @@
 namespace heme
 
 @derive(Eq)
-pub enum Plain { None, Show { name: str }, Away { name: str }, Delete { name: str }, Undo, Help, Past, Ahead { days: u64 }, Devices }
+pub enum Plain { None, Show { name: str }, Away { name: str }, Delete { name: str }, Undo, Help, Past, Ahead { days: u64 }, Devices, AwayAll, Wrong }
 
 /// What a line asks about things that exist, or `.None`: then it is a wish like any other. The ways to say
 /// it are rows of the table in said_table.blood, in every language.
@@ -16,6 +16,8 @@ pub fn Desk.plain(d: Desk, line: str) -> Plain {
     if said_is(w, "undo") { return .Undo }
     if said_is(w, "past") { return .Past }
     if said_is(w, "devices") { return .Devices }
+    if said_is(w, "away.all") { return .AwayAll }
+    if said_is(w, "wrong") { return .Wrong }
     if ahead_asked(comfort_said(line.replace("’", "'")), d.ahead_today()) is .Some(days) { return .Ahead { days } }
     // Deleting comes first: "i don't want" also starts like nothing else.
     for got in said_fits(w, "delete") { let name = d.plain_thing(got[0]); if name != "" { return .Delete { name } } }
@@ -51,7 +53,11 @@ fn Desk.plain_thing(d: Desk, words: str) -> str {
 
 fn Desk.thing_called(d: Desk, w: Vec<str>, words: str) -> str {
     if w.len() == 0 || w.len() > 8 { return "" }
-    if said_listed(said_row("this"), std.text.join(w, " ")) { return if d.glass.focus != "" && !d.is_draft(d.glass.focus) && d.has_widget(d.glass.focus) { d.glass.focus.clone() } else { "" } }
+    // "Remove it" right after a clock was made is about that clock, also when nothing has the focus.
+    if said_listed(said_row("this"), std.text.join(w, " ")) {
+        let it = d.about()
+        return if it != "" && !d.is_draft(it) && d.has_widget(it) { it } else { "" }
+    }
     // Somebody who says "a clock" or "una lista nueva" wants one made.
     let fresh = said_row("new")
     if said_listed(fresh, w[0]) || said_listed(fresh, w[w.len() - 1]) { return "" }
@@ -120,6 +126,20 @@ fn Desk.plain_hears(mut d: Desk, line: str) -> bool {
         .Past => d.open_rewind()
         .Ahead { days } => d.open_ahead(days)
         .Devices => { d.over = .Circle }
+        .AwayAll => {
+            let names: Vec<str> = []
+            for s in d.glass.spots { if d.has_widget(s.name) && !d.is_draft(s.name) && !names.contains(s.name) { names.push(s.name.clone()) } }
+            for n in names { d.take_off(n) }
+            d.say(d.settle_word(if names.len() == 0 { "plain.away.none" } else { "plain.away.all" }))
+        }
+        // "That's not what I meant": a sorry, what was made a moment ago taken back, and the wish asked for again.
+        .Wrong => {
+            // What the last wish made is still there as it was made: that is what was meant wrongly.
+            let fresh = d.undoing_holds()
+            if fresh { d.errand_undo() }
+            d.glass.next_up = NextSteps.new()
+            d.glass.answer = [Line { text: d.settle_word(if fresh { "wrong.undone" } else { "wrong.ask" }), tone: 0 }]
+        }
     }
     d.settle.focus = false
     d.stale = true
