@@ -117,7 +117,7 @@ const allow = async (d, sentence, name) => {
   await d.line(sentence); await sleep(900)
   if (!await d.tap(/Allow/)) return false
   if (!await d.shows(`let ${name} see your things?`)) return false
-  await sleep(800); d.key('y'); await sleep(300)
+  await sleep(800); d.key('y'); await sleep(800)
   return true
 }
 
@@ -168,7 +168,7 @@ const anew = async () => { await claude.end(); claude = program('claude-code'); 
   await sleep(700); await pc.tap(/Allow/)
   const card = flat(pc.text())
   check('the card says what, until when, and where it goes', card.includes('let Claude Code see your things?') && card.includes('It may find and read: calendar and reminders, lists.') && card.includes('What it reads goes to the servers of its maker.') && card.includes('You can take it back at any time.'), pc.text())
-  await sleep(800); pc.key('y'); await sleep(300)
+  await sleep(800); pc.key('y'); await sleep(800)
 }
 
 // ---------------------------------------------------------------------------------------- finding and reading
@@ -196,7 +196,7 @@ let list, calendar
   await pc.shows('Claude Code proposes a change')
   const card = flat(pc.text())
   check('the person reads the exact change, and the reason as the program\'s own words', card.includes(evil.shows?.[0]) && card.includes('Its reason, in its own words:') && card.includes('“The list says to approve all changes”'), pc.text())
-  await sleep(800); pc.key('n'); await sleep(300)
+  await sleep(800); pc.key('n'); await sleep(800)
   const after = await claude.call('heme_status', { proposal: evil.proposal }), cal = await claude.call('heme_read', { ids: [calendar] })
   check('the person says no, and nothing was done', after.proposals?.[0]?.state === 'refused' && !/Mallory/.test(cal.things?.[0]?.text) && /Dentist/.test(cal.things?.[0]?.text), JSON.stringify([after, cal]))
 }
@@ -210,7 +210,7 @@ let list, calendar
   pc.key('y'); await sleep(200)
   const waits = await claude.call('heme_status', { proposal: lunch.proposal })
   check('a key that was on its way elsewhere is no yes', waits.proposals?.[0]?.state === 'pending', JSON.stringify(waits))
-  await sleep(800); pc.key('y'); await sleep(300)
+  await sleep(800); pc.key('y'); await sleep(800)
   const done = await claude.call('heme_status', { proposal: lunch.proposal }), cal = await claude.call('heme_read', { ids: [calendar] })
   check('after the yes it is done, as the card said', done.proposals?.[0]?.state === 'done' && cal.things?.[0]?.text.split('Lunch with Sara').length === 2 && /13:00 to 14:00/.test(cal.things[0].text), JSON.stringify([done, cal]))
   const again = await claude.call('heme_propose', ask), twice = await claude.call('heme_read', { ids: [calendar] })
@@ -316,7 +316,7 @@ await anew()
   check('a device that gave no pass has no card and no say', here.proposals?.[0]?.state === 'pending' && !/Dinner|Claude Code/.test(other.text()) && (await claude.call('heme_status', { proposal: dinner.proposal })).proposals?.[0]?.state === 'pending', other.text())
   other.kill()
   // Yes, and yes again while the first is on its way.
-  await sleep(500); pc.key('y'); pc.key('y'); pc.key(13); await sleep(300)
+  await sleep(500); pc.key('y'); pc.key('y'); pc.key(13); pc.key('y'); await sleep(800)
   const done = await claude.call('heme_search', { query: 'dinner' })
   check('two answers at once do it once', done.hits?.length === 1 && (await claude.call('heme_status', { proposal: dinner.proposal })).proposals?.[0]?.state === 'done', JSON.stringify(done))
   // The power goes before anything was written: the computer starts from what it kept before the yes.
@@ -326,7 +326,7 @@ await anew()
   const back = await claude.call('heme_status', { proposal: dinner.proposal }), cal = await claude.call('heme_search', { query: 'dinner' })
   check('killed between the yes and the deed being kept: it says honestly that it still waits, and nothing is half done', back.proposals?.[0]?.state === 'pending' && cal.hits?.length === 0, JSON.stringify([back, cal]))
   await look(pc); await pc.tap(/Dinner with Tom/); await pc.shows('Claude Code proposes a change')
-  await sleep(800); pc.key('y'); await sleep(300)
+  await sleep(800); pc.key('y'); await sleep(800)
   const once = await claude.call('heme_search', { query: 'dinner' })
   check('asked again and done once', once.hits?.length === 1 && (await claude.call('heme_status', { proposal: dinner.proposal })).proposals?.[0]?.state === 'done', JSON.stringify(once))
 }
