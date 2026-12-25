@@ -324,8 +324,14 @@ fn Desk.settle_plan(d: Desk) -> Option<SettlePlan> {
     if free { return .Some(card) }
     // The notice of the moment is in the same row, and goes by itself.
     if d.toast != "" || d.next_rows() > 0 { return .None }
-    .Some(SettlePlan { r: Rect { x: (if d.paged() { 3 } else { 4 }) + (if d.thumb_left() { d.talk_above() } else { 0 }), y: d.grid.h - (if d.paged() { 4 } else { 3 }), w: less(d.grid.w, (if d.paged() { 4 } else { 6 }) + d.talk_above()), h: 1 }, rows: [], picks: [], line: true })
+    let w = less(d.grid.w, (if d.paged() { 4 } else { 6 }) + d.talk_above())
+    // On a phone the question is the line, and the whole question: it takes as many rows as it needs, up to three.
+    let tall: u64 = if d.narrow() { smaller(larger(d.settle_wrapped(a, w).len(), 1), 3) } else { 1 }
+    .Some(SettlePlan { r: Rect { x: (if d.paged() { 3 } else { 4 }) + (if d.thumb_left() { d.talk_above() } else { 0 }), y: d.grid.h - (if d.paged() { 4 } else { 3 }) - (tall - 1), w, h: tall }, rows: [], picks: [], line: true })
 }
+
+/// The question in rows `w` wide, room left for the frame of a button where a finger answers.
+fn Desk.settle_wrapped(d: Desk, a: SetupAsk, w: u64) -> Vec<str> { wrap(d.settle_lines(a.title)[0], less(w, if d.answers_by_finger() { 2 } else { 0 })) }
 
 /// The card at its usual side (0), the other one (1) or in the middle (2), and above the offered buttons where it would
 /// lie on them.
@@ -428,6 +434,22 @@ fn Desk.settle_card(d: Desk, a: SetupAsk, less_: u64) -> SettlePlan {
 pub fn Desk.draw_settle_card(mut d: Desk, t: Theme) {
     let .Some(p) = d.settle_plan() else { return }
     let .Some(a) = d.settle.ask else { return }
+    if p.line && p.r.h > 1 {
+        let rows = d.settle_wrapped(a, p.r.w)
+        let finger = d.answers_by_finger()
+        let (ink, back) = if finger { (t.fg, t.line) } else { (t.cool, t.bg) }
+        // A finger presses the question to answer it, so it looks like something to press.
+        if finger { d.grid.fill(p.r, 32, ink, back) }
+        for i in 0..smaller(rows.len(), p.r.h) {
+            let words = if i + 1 == p.r.h && rows.len() > p.r.h { cut_words("${rows[i]} …", less(p.r.w, 2)) } else { rows[i].clone() }
+            let pad: u64 = if finger { 1 } else { 0 }
+            if d.from_right() { d.grid.text_aligned(p.r.x + pad, p.r.y + i, less(p.r.w, 2 * pad), words, .Rtl, ink, back) }
+            else { let _ = d.grid.text(p.r.x + pad, p.r.y + i, words, ink, back, p.r.w) }
+        }
+        if finger { d.grid.add_art(art(.Key, p.r, t.line, t.line)) }
+        d.grid.mark(p.r, PART_BUTTON, d.settle_lines(a.title)[0], false)
+        return
+    }
     if p.line {
         let hint = d.settle_word(if d.answers_by_finger() { "settle.touch" } else { "settle.tab" })
         let title = d.settle_lines(a.title)[0].clone()
