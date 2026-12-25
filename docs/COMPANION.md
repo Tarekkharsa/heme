@@ -45,6 +45,7 @@ characters that would make the card show something else than what happens.
 | `~/.config/heme/home.json` | which things of Home Assistant Heme may use, and which always ask ([HOME.md](HOME.md)) |
 | `~/.local/share/heme-companion/home-key.json` | Home Assistant's address and key, readable by you only |
 | `~/.local/share/heme-companion/agent-passes.json` | the pass of each agent started from a device: where, until when, and why it ended ([AGENTS-IN-HAND.md](AGENTS-IN-HAND.md)) |
+| `~/.local/share/heme-companion/door/` | the key of each AI program that may ask, and questions and answers on their way ([AI-DOOR.md](AI-DOOR.md)). Readable by you only |
 | `~/.config/heme/companion.json` | which ears and voice, and where to look for what waits |
 | `~/.local/share/heme-companion/` | Hex, Kokoro, the small AI, the key for T3 Code, the desktop's token for typing |
 | `~/.local/share/heme-companion/keep/` | what ends by itself: which process, until when, and what to put back. Never a password |
@@ -126,6 +127,7 @@ The question behind each risk was: what is the worst a misheard sentence, or a m
 | `agent_answer(agent, question, asked, choice)` | safe | off | Answers a question with one of its own choices, only if the question still has that id and those words. Never a command's approval: T3 Code does not let outside programs give that. |
 | `agent_stop(agent)` | safe | off | T3 Code's Stop button. |
 | `agent_send(agent, words, ticket)`, `agent_start(project, called, task, hours, may, ticket)` | ask | off | Cost money. A start has a pass that ends by itself; the ticket makes a retry arrive once. |
+| `ai_door_watch` | look | off | Carries what AI programs on this computer ask to this computer's own Heme, and its answers back. Never offered to another device. `setup door` turns it on ([AI-DOOR.md](AI-DOOR.md)). |
 
 `risk` in `hands.json` can always raise a risk. It lowers only the two that say so.
 
@@ -256,12 +258,18 @@ Devices of the circle see the agents and answer them through the `agent*` action
 commands and file changes are given in T3 Code only. `heme-companion passes` is the small process that ends passes in time; a start begins
 it, and it ends when no pass is open.
 
+## AI programs
+
+`setup door` lets an AI program on this computer, such as Claude Code or Cursor, find and read what you allow it in Heme and propose changes
+over MCP; you say yes to each change on a card in Heme. The program starts `heme-companion door NAME` itself, and no port is opened:
+[AI-DOOR.md](AI-DOOR.md). The action `ai_door_watch` carries its questions to this computer's own Heme and is never offered to another device.
+
 ## Tests
 
 `tools/companion_test.sh` runs everything in a container without a network: stand-ins for each program, a real X11 session, a real Sway session, a stand-in for the portal
 on a real D-Bus, a silent PulseAudio, and a second user who tries the socket. The hardware has stand-ins too (`tools/companion_hardware.py`): a private D-Bus with the power daemon, TuneD, NetworkManager, BlueZ, UPower,
 logind and the portal, and a made-up `/sys` and `/proc`. So no test changes the computer it runs on. `tools/companion_test.sh --speech` downloads the real models through `setup`, speaks three sentences and listens to them.
 
-`node tools/agents_test.mjs` tests the agents' actions against a stand-in of T3 Code, without a container.
+`node tools/agents_test.mjs` tests the agents' actions against a stand-in of T3 Code, without a container. `node tools/ai_door_test.mjs` (after `tools/build-core.sh`) tests the AI door with the real kernel, in a home folder of its own.
 
 Not tested: the hardware actions with the real services and real radios, a real GNOME or KDE session (the portal was a stand-in), the real T3 Code, `ydotool`, `wpctl` beyond a stand-in, and anything on a Mac.

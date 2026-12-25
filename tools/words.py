@@ -2597,6 +2597,51 @@ HOME = [
 ]
 
 
+# AI programs on this computer that may look and propose (core/aipass_desk.blood, docs/AI-DOOR.md).
+AIDOOR = [
+    ("ai.view", "AI programs", "برامج الذكاء الاصطناعي", "KI-Programme", "Programmes d’IA", "Programas de IA"),
+    ("ai.head", "AI programs on this computer that may see some of your things. What an AI reads goes to the servers of its maker.", "برامج الذكاء الاصطناعي على هذا الحاسوب التي يُسمح لها برؤية بعض أشيائك. ما يقرؤه برنامج ذكاء اصطناعي يذهب إلى خوادم صانعه.", "KI-Programme auf diesem Computer, die einige Ihrer Dinge sehen dürfen. Was eine KI liest, geht an die Server ihres Herstellers.", "Programmes d’IA sur cet ordinateur qui peuvent voir certaines de vos affaires. Ce qu’une IA lit part sur les serveurs de son fabricant.", "Programas de IA en este ordenador que pueden ver algunas de sus cosas. Lo que una IA lee va a los servidores de su fabricante."),
+    ("ai.none", "No AI program has asked yet. To let one ask, type on this computer: heme-companion setup door", "لم يطلب أي برنامج ذكاء اصطناعي شيئاً بعد. ليطلب أحدها، اكتب على هذا الحاسوب: heme-companion setup door", "Noch hat kein KI-Programm gefragt. Damit eines fragen kann, tippen Sie auf diesem Computer: heme-companion setup door", "Aucun programme d’IA n’a encore demandé. Pour qu’un programme puisse demander, tapez sur cet ordinateur : heme-companion setup door", "Ningún programa de IA ha preguntado todavía. Para que uno pueda preguntar, escriba en este ordenador: heme-companion setup door"),
+    ("ai.off", "AI programs ask at the computer where they run. On that computer, type: heme-companion setup door", "برامج الذكاء الاصطناعي تطلب على الحاسوب الذي تعمل عليه. على ذلك الحاسوب اكتب: heme-companion setup door", "KI-Programme fragen an dem Computer, auf dem sie laufen. Tippen Sie dort: heme-companion setup door", "Les programmes d’IA demandent sur l’ordinateur où ils tournent. Sur cet ordinateur-là, tapez : heme-companion setup door", "Los programas de IA preguntan en el ordenador donde funcionan. En ese ordenador escriba: heme-companion setup door"),
+    ("ai.row.asks", "{name} asks to see some of your things", "{name} يطلب رؤية بعض أشيائك", "{name} möchte einige Ihrer Dinge sehen", "{name} demande à voir certaines de vos affaires", "{name} pide ver algunas de sus cosas"),
+    ("ai.row.may", "{name} may see {what} until {when}", "{name} يرى {what} حتى {when}", "{name} darf {what} sehen, bis {when}", "{name} peut voir {what} jusqu’au {when}", "{name} puede ver {what} hasta el {when}"),
+    ("ai.row.back", "{name} may see nothing", "{name} لا يرى شيئاً", "{name} darf nichts sehen", "{name} ne peut rien voir", "{name} no puede ver nada"),
+    ("ai.back", "Take it back", "اسحب الإذن", "Zurücknehmen", "Retirer", "Retirar"),
+    ("ai.waits", "Waits for your answer:", "ينتظر جوابك:", "Wartet auf Ihre Antwort:", "Attend votre réponse :", "Espera su respuesta:"),
+    ("ai.reads", "What they were given:", "ما أُعطي لها:", "Was sie bekommen haben:", "Ce qu’ils ont reçu :", "Lo que han recibido:"),
+    ("ai.read", "{name} read {what}, {when}", "{name} قرأ {what}، {when}", "{name} hat {what} gelesen, {when}", "{name} a lu {what}, {when}", "{name} leyó {what}, {when}"),
+    ("ai.searched", "{name} searched {what} for {words}, {when}", "{name} بحث في {what} عن {words}، {when}", "{name} hat in {what} nach {words} gesucht, {when}", "{name} a cherché {words} dans {what}, {when}", "{name} buscó {words} en {what}, {when}"),
+    ("ai.listed", "{name} looked through {what}, {when}", "{name} تصفح {what}، {when}", "{name} hat {what} durchgesehen, {when}", "{name} a parcouru {what}, {when}", "{name} revisó {what}, {when}"),
+    ("ai.area.1", "calendar and reminders", "التقويم والتذكيرات", "Kalender und Erinnerungen", "calendrier et rappels", "calendario y recordatorios"),
+    ("ai.area.2", "lists", "القوائم", "Listen", "listes", "listas"),
+    ("ai.area.4", "notes", "الملاحظات", "Notizen", "notes", "notas"),
+    ("ai.page", "{name} is an AI program on this computer. Choose what it may see. It can only propose changes, and each one waits for your yes at this device.", "{name} برنامج ذكاء اصطناعي على هذا الحاسوب. اختر ما يُسمح له برؤيته. لا يستطيع إلا اقتراح التغييرات، وكل اقتراح ينتظر موافقتك على هذا الجهاز.", "{name} ist ein KI-Programm auf diesem Computer. Wählen Sie, was es sehen darf. Es kann Änderungen nur vorschlagen, und jede wartet auf Ihr Ja an diesem Gerät.", "{name} est un programme d’IA sur cet ordinateur. Choisissez ce qu’il peut voir. Il ne peut que proposer des changements, et chacun attend votre oui sur cet appareil.", "{name} es un programa de IA en este ordenador. Elija lo que puede ver. Solo puede proponer cambios, y cada uno espera su sí en este dispositivo."),
+    ("ai.servers", "What it reads goes to the servers of its maker.", "ما يقرؤه يذهب إلى خوادم صانعه.", "Was es liest, geht an die Server seines Herstellers.", "Ce qu’il lit part sur les serveurs de son fabricant.", "Lo que lee va a los servidores de su fabricante."),
+    ("ai.days.1", "for one day", "ليوم واحد", "für einen Tag", "pour un jour", "durante un día"),
+    ("ai.days.7", "for 7 days", "لمدة 7 أيام", "für 7 Tage", "pour 7 jours", "durante 7 días"),
+    ("ai.days.30", "for 30 days", "لمدة 30 يوماً", "für 30 Tage", "pour 30 jours", "durante 30 días"),
+    ("ai.allow", "Allow", "اسمح", "Erlauben", "Autoriser", "Permitir"),
+    ("ai.choose", "Choose first what it may see.", "اختر أولاً ما يُسمح له برؤيته.", "Wählen Sie zuerst, was es sehen darf.", "Choisissez d’abord ce qu’il peut voir.", "Elija primero lo que puede ver."),
+    ("ai.forget", "Forget this program", "انسَ هذا البرنامج", "Dieses Programm vergessen", "Oublier ce programme", "Olvidar este programa"),
+    ("ai.all", "All AI programs", "كل برامج الذكاء الاصطناعي", "Alle KI-Programme", "Tous les programmes d’IA", "Todos los programas de IA"),
+    ("ai.allow.title", "let {name} see your things?", "هل تسمح لـ {name} برؤية أشيائك؟", "{name} Ihre Dinge sehen lassen?", "laisser {name} voir vos affaires ?", "¿dejar que {name} vea sus cosas?"),
+    ("ai.allow.what", "It may find and read: {what}.", "يمكنه البحث والقراءة في: {what}.", "Es darf finden und lesen: {what}.", "Il peut trouver et lire : {what}.", "Puede buscar y leer: {what}."),
+    ("ai.allow.until", "Until {when}. You can take it back at any time.", "حتى {when}. يمكنك سحب الإذن في أي وقت.", "Bis {when}. Sie können es jederzeit zurücknehmen.", "Jusqu’au {when}. Vous pouvez le retirer à tout moment.", "Hasta el {when}. Puede retirarlo en cualquier momento."),
+    ("ai.allow.only", "It can propose changes. Nothing changes without your yes at this device.", "يمكنه اقتراح تغييرات. لا يتغير شيء دون موافقتك على هذا الجهاز.", "Es kann Änderungen vorschlagen. Ohne Ihr Ja an diesem Gerät ändert sich nichts.", "Il peut proposer des changements. Rien ne change sans votre oui sur cet appareil.", "Puede proponer cambios. Nada cambia sin su sí en este dispositivo."),
+    ("ai.allow.yes", "allow", "اسمح", "erlauben", "autoriser", "permitir"),
+    ("ai.card.title", "{name} proposes a change", "{name} يقترح تغييراً", "{name} schlägt eine Änderung vor", "{name} propose un changement", "{name} propone un cambio"),
+    ("ai.card.why", "Its reason, in its own words:", "سببه، بكلماته هو:", "Sein Grund, in seinen eigenen Worten:", "Sa raison, avec ses propres mots :", "Su motivo, con sus propias palabras:"),
+    ("ai.card.yes", "do it", "نفّذ", "ausführen", "faire", "hacerlo"),
+    ("ai.done", "Done, as {name} proposed.", "تم، كما اقترح {name}.", "Erledigt, wie {name} es vorgeschlagen hat.", "C’est fait, comme {name} l’a proposé.", "Hecho, como propuso {name}."),
+    ("ai.changed", "That has changed meanwhile. Nothing was done.", "تغيّر ذلك في هذه الأثناء. لم يُنفَّذ شيء.", "Das hat sich inzwischen geändert. Es wurde nichts getan.", "Cela a changé entre-temps. Rien n’a été fait.", "Eso ha cambiado mientras tanto. No se ha hecho nada."),
+    ("ai.over", "That proposal is over. Nothing was done.", "انتهى ذلك الاقتراح. لم يُنفَّذ شيء.", "Dieser Vorschlag ist abgelaufen. Es wurde nichts getan.", "Cette proposition est terminée. Rien n’a été fait.", "Esa propuesta ha terminado. No se ha hecho nada."),
+    ("ai.draft", "Keep or drop what you are making first. The proposal waits.", "احتفظ أولاً بما تصنعه أو اتركه. الاقتراح ينتظر.", "Behalten oder verwerfen Sie zuerst, was Sie gerade machen. Der Vorschlag wartet.", "Gardez ou abandonnez d’abord ce que vous êtes en train de faire. La proposition attend.", "Guarde o descarte primero lo que está haciendo. La propuesta espera."),
+    ("ai.copied", "The key of {name} was used twice, so somebody may have copied it. It may see nothing any more.", "استُخدم مفتاح {name} مرتين، فربما نسخه أحد. لم يعد يرى شيئاً.", "Der Schlüssel von {name} wurde zweimal benutzt, vielleicht hat ihn jemand kopiert. Es darf nichts mehr sehen.", "La clé de {name} a servi deux fois, quelqu’un l’a peut-être copiée. Il ne peut plus rien voir.", "La clave de {name} se usó dos veces, quizá alguien la copió. Ya no puede ver nada."),
+    ("ai.knock", "{name} asks to see some of your things. Say: which AIs can see my things", "{name} يطلب رؤية بعض أشيائك. قل: أي برامج الذكاء الاصطناعي ترى أشيائي", "{name} möchte einige Ihrer Dinge sehen. Sagen Sie: welche KIs sehen meine Sachen", "{name} demande à voir certaines de vos affaires. Dites : quelles IA voient mes affaires", "{name} pide ver algunas de sus cosas. Diga: qué IA ven mis cosas"),
+    ("ai.proposed", "{name} proposes a change. Say: which AIs can see my things", "{name} يقترح تغييراً. قل: أي برامج الذكاء الاصطناعي ترى أشيائي", "{name} schlägt eine Änderung vor. Sagen Sie: welche KIs sehen meine Sachen", "{name} propose un changement. Dites : quelles IA voient mes affaires", "{name} propone un cambio. Diga: qué IA ven mis cosas"),
+    ("ai.taken", "{name} may see nothing any more.", "{name} لم يعد يرى شيئاً.", "{name} darf nichts mehr sehen.", "{name} ne peut plus rien voir.", "{name} ya no puede ver nada."),
+]
+
 # Agents on a computer of the circle (core/agents_desk.blood, docs/AGENTS-IN-HAND.md).
 AGENTS = [
     ("agents.view", "Agents", "الوكلاء", "Agenten", "Agents", "Agentes"),
@@ -2942,13 +2987,13 @@ def holes():
 
 def files():
     day = {k: [] for k, _ in LANGS}
-    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS:
+    for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + AIDOOR + FAMILY + FOLLOWS + HOUSEHOLD + HABITS:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
     for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + REPLY_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + REPLY_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + AIDOOR + FAMILY + FOLLOWS + HOUSEHOLD + HABITS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + REPLY_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"

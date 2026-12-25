@@ -1120,6 +1120,15 @@ secret is not enough to use a computer.
 - **Record.** Both sides write every request, refusal and result in the ledger, without the spoken words.
 - **Foreign text.** When the agent that plans has read text from outside, every action it plans is treated as `ask`.
 
+### AI programs on the same computer
+
+An AI program that the person runs on their computer reaches Heme through a door of its own, not through hands ([AI-DOOR.md](AI-DOOR.md)).
+The process that speaks MCP runs under the AI program and is trusted with nothing: it signs each question with the program's key and a
+number that only grows. The kernel checks signature, number, pass, area and end on every call (`aipass.blood`), answers only from the
+calendar, lists and notes that `files_for` would also give an AI, and keeps every change as a proposal. A proposal is done by the same
+`card_answer` as every other card, so only by this device's own keys and screen, and only if a new try of the change still gives the
+rows that were shown.
+
 ## Guests
 
 A guest is a window of a program made for another system, on a body that is a desktop itself. The kernel gives it a place

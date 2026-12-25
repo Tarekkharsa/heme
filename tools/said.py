@@ -925,6 +925,39 @@ AGENTS = [
 ]
 ROWS += AGENTS
 
+# AI programs on this computer (core/aipass_desk.blood). A sentence opens the view or fills it in; it never allows.
+AIDOOR = [
+    ("ai.show", "which ais can see my things|which ai can see my things|which ai programs can see my things|what can ais see|what can the ai see|what do the ais see|ai programs|show the ai programs",
+     "أي برامج الذكاء الاصطناعي ترى أشيائي|أي ذكاء اصطناعي يرى أشيائي|ماذا يرى الذكاء الاصطناعي|برامج الذكاء الاصطناعي",
+     "welche kis sehen meine sachen|welche ki sieht meine sachen|welche kis können meine sachen sehen|welche ki kann meine sachen sehen|welche ki-programme sehen meine sachen|was sieht die ki|ki-programme",
+     "quelles ia voient mes affaires|quelle ia voit mes affaires|quelles ia peuvent voir mes affaires|que voit l'ia|que voient les ia|programmes d'ia",
+     "qué ia ven mis cosas|qué ia ve mis cosas|qué ia pueden ver mis cosas|qué ve la ia|qué ven las ia|programas de ia"),
+    # Who, then what and for how long. The words after the second star are looked through for an area and a time.
+    ("ai.allow", "* may see *|* can see *|let * see *|allow * to see *",
+     "* يمكنه رؤية *|* يمكنه أن يرى *|دع * يرى *|اسمح ل* برؤية *|اسمح ل* أن يرى *",
+     "* darf * sehen|* kann * sehen|* darf * lesen",
+     "* peut voir *|laisse * voir *|autorise * à voir *",
+     "* puede ver *|deja que * vea *|permite que * vea *"),
+    ("ai.area.calendar", "calendar|appointments|reminders", "تقويم|التقويم|تقويمي|المواعيد|مواعيدي", "kalender|termine", "calendrier|agenda", "calendario|citas"),
+    ("ai.area.lists", "list|lists", "قائمة|القوائم|قوائمي", "liste|listen", "liste|listes", "lista|listas"),
+    ("ai.area.notes", "note|notes", "ملاحظة|الملاحظات|ملاحظاتي", "notiz|notizen", "note|notes", "nota|notas"),
+    ("ai.for.day", "a day|one day|1 day|today", "يوم|ليوم|يوما|اليوم", "einen tag|ein tag|1 tag|heute", "un jour|une journée|1 jour|aujourd'hui", "un día|1 día|hoy"),
+    ("ai.for.month", "a month|one month|1 month|30 days", "شهر|لشهر|شهرا", "einen monat|ein monat|1 monat|30 tage", "un mois|1 mois|30 jours", "un mes|1 mes|30 días"),
+    ("ai.back", "take it back from the ai|take it back from the ais|no ai may see my things|the ai may see nothing",
+     "اسحب الإذن من الذكاء الاصطناعي|لا يرى الذكاء الاصطناعي شيئا",
+     "nimm es der ki weg|keine ki darf meine sachen sehen|die ki darf nichts mehr sehen",
+     "retire-le à l'ia|aucune ia ne peut voir mes affaires|l'ia ne peut plus rien voir",
+     "quítaselo a la ia|ninguna ia puede ver mis cosas|la ia ya no puede ver nada"),
+    # While the person looks at the passes, "take it back" is about them and not about the last thing done.
+    ("ai.back.here", "take it back|take that back|take back", "اسحب الإذن|اسحبه", "nimm es zurück|nimm das zurück|zurücknehmen", "retire-le|retire ça|reprends-le", "retíralo|retira eso|quítaselo"),
+    ("ai.back.one", "* may not see my things any more|* may not see my things anymore|* may no longer see my things|* may see nothing|take it back from *",
+     "* لا يرى أشيائي بعد الآن|اسحب الإذن من *",
+     "* darf meine sachen nicht mehr sehen|* darf nichts mehr sehen",
+     "* ne peut plus voir mes affaires|* ne peut plus rien voir",
+     "* ya no puede ver mis cosas|* ya no puede ver nada"),
+]
+ROWS += AIDOOR
+
 def fold(s):
     out = []
     for ch in s:

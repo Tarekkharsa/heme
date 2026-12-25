@@ -16,6 +16,7 @@ import { install } from "./desktop.js"
 import { actions as hardware } from "./hardware.js"
 import { actions as house } from "./home.js"
 import { actions as agents } from "./agents.js"
+import { actions as door } from "./door.js"
 import { harmless, readKeys } from "./keys.js"
 import * as portal from "./portal.js"
 import * as t3 from "./t3.js"
@@ -386,6 +387,7 @@ export const builtIn = [
   ...hardware,
   ...house,
   ...agents,
+  ...door,
   {
     name: "look_at_screen", risk: "ask", on: false, args: [arg("question", "What to find out", 500)], about: "Take a picture of the screen and answer a question about it",
     why: "The picture can show passwords and private messages, and it goes to the program you chose.",

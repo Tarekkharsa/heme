@@ -1,0 +1,785 @@
+/// An AI program on the person's own computer may look at what the person allowed, and may propose a change. It never
+/// changes anything: the person reads the change on a card at this device and says yes by key or touch. This file is
+/// what the kernel keeps and checks; aipass_desk.blood is the view, the card and the way to the companion, and
+/// docs/AI-DOOR.md says why it is built so.
+///
+/// The program that carries the questions here (`heme-companion door`) is started by the AI program and runs under its
+/// hand, so nothing it says is believed. Every question is signed with the key of one AI program and carries a number
+/// that only goes up. The kernel checks the signature, the number, the pass, its areas and its end on every question,
+/// and answers "no pass" in the same words whether the program is unknown, lies about who it is, or was taken back.
+///
+/// Passes are kept with this device's own keys and not as files of the ledger: no widget, no agent, no plan of a
+/// model, no rewind and no other device can write them.
+namespace heme
+
+/// The action of the companion that carries questions and answers. The companion offers it to no device, so only
+/// the Heme on the same computer can ask for it, and it finds out by asking whether there is one.
+const AI_WATCH: str = "ai_door_watch"
+/// What a signature is made over begins with this, so that it can never be taken for a signature of something else.
+const AI_SIGNED: str = "heme-ai-door 1"
+const AI_CALENDAR: u32 = 1
+const AI_LISTS: u32 = 2
+const AI_NOTES: u32 = 4
+const AI_DAY: u64 = 86_400_000
+/// Questions one program may ask in a minute.
+const AI_CALLS: u64 = 30
+/// Changes of one program that may wait for an answer at once.
+const AI_WAITING: u64 = 5
+const AI_PROGRAMS: u64 = 8
+/// Bytes of what a search answers, and of what one reading answers.
+const AI_FOUND: u64 = 4000
+const AI_READ: u64 = 24_000
+const AI_IDS: u64 = 10
+/// Letters of a title or of a thing on a list, of a note, and of the reason. A card shows all of them, never a part.
+const AI_TITLE: u64 = 120
+const AI_NOTE: u64 = 200
+const AI_REASON: u64 = 200
+/// A change waits a day for its answer, and never longer than the pass lasts.
+const AI_LASTS: u64 = AI_DAY
+const AI_LOG: u64 = 40
+/// What goes to the companion at once, before it is written as base64.
+const AI_OUT: u64 = 40_000
+
+/// One AI program: who it says it is, the key it signs with, what it may see and until when. `state` is "asks" while
+/// the person hasn't answered, "may", or "back" when it was taken back. `last` is the highest number it used.
+pub struct AiProgram { id: str, name: str, key: str, areas: u32, until: u64, last: u64, state: str, calls: Vec<u64> }
+/// What a program was given: `areas` it searched for `what`, or with no areas the thing called `what` that it read.
+pub struct AiRead { who: str, at: u64, areas: u32, what: str }
+/// A change as it will be done. `target` is the file of the thing it goes into, "" for a reminder, which is new.
+pub struct AiChange { kind: str, text: str, day: u64, minute: u64, end: u64, target: str }
+/// A change that waits or waited. `rows` is what the card shows; `mark` binds a yes to exactly this.
+pub struct AiProposal { id: str, who: str, key: str, change: AiChange, reason: str, rows: Vec<str>, mark: str, once: str, made: u64, until: u64, state: str }
+struct AiThing { path: str, area: u32, name: str, title: str }
+struct AiAsk { to: str, from_: str, n: u64, body: str, sig: str }
+struct AiSaid { ask: str, q: str, area: str, ids: Vec<str>, cursor: str, kind: str, text: str, date: str, time: str, end: str, list: str, reason: str, key: str, proposal: str, name: str, public: str }
+
+pub struct Ai {
+    /// This device's name for the companion, so that a question reaches the device that gave the pass.
+    me: str
+    /// The latest time this device has seen, and when that was by the clock that only runs forward.
+    seen: u64, seen_now: u64
+    programs: Vec<AiProgram>, reads: Vec<AiRead>, proposals: Vec<AiProposal>
+    /// Answers on their way to the companion, the job that waits for the next question, and when to try again.
+    outs: Vec<str>, job: u64, ear: str, later: u64, kept_at: u64, dirty: bool
+    /// How often in a row the companion had no door, or said no.
+    fails: u64
+    /// The view: a program's id or "" for all, what is ticked for it, the row chosen, a press, when the buttons moved.
+    at: str, areas: u32, days: u64, pick: u64, pressed: bool, changed: u64, sig: str, note: str
+}
+
+pub fn Ai.new() -> Ai {
+    Ai {
+        me: "", seen: 0, seen_now: 0, programs: [], reads: [], proposals: [], outs: [], job: 0, ear: "", later: 0, kept_at: 0, dirty: false, fails: 0
+        at: "", areas: 0, days: 7, pick: 0, pressed: false, changed: 0, sig: "", note: ""
+    }
+}
+
+// The clock
+
+/// The time passes are measured by. It follows the clock of the device, and never goes back: when that clock is set
+/// back, time goes on from the latest moment seen, as fast as this device runs.
+pub fn Desk.ai_now(d: Desk) -> u64 { larger(d.time(), d.ai.seen + less(d.now, d.ai.seen_now)) }
+
+fn Desk.ai_clock(mut d: Desk) {
+    d.ai.seen = d.ai_now()
+    d.ai.seen_now = d.now
+}
+
+// Keeping
+
+fn ai_field(s: str) -> str { s.replace("\t", " ").replace("\n", " ") }
+
+/// Everything to keep, or nothing when no AI ever asked.
+pub fn Desk.ai_kept(d: Desk) -> Vec<u8> {
+    if d.ai.programs.len() == 0 && d.ai.proposals.len() == 0 && d.ai.reads.len() == 0 { return [] }
+    let out = "ai 1\t${d.ai.me}\t${d.ai_now()}\n"
+    for p in d.ai.programs { out.push("p\t${p.id}\t${ai_field(p.name)}\t${p.key}\t${p.areas}\t${p.until}\t${p.last}\t${p.state}\n") }
+    for r in d.ai.reads { out.push("r\t${ai_field(r.who)}\t${r.at}\t${r.areas}\t${ai_field(r.what)}\n") }
+    for q in d.ai.proposals {
+        let c = q.change
+        out.push("q\t${q.id}\t${q.who}\t${q.key}\t${c.kind}\t${ai_field(c.text)}\t${c.day}\t${c.minute}\t${c.end}\t${ai_field(c.target)}\t${ai_field(q.reason)}\t${q.mark}\t${q.once}\t${q.made}\t${q.until}\t${q.state}")
+        for r in q.rows { out.push("\t${ai_field(r)}") }
+        out.push("\n")
+    }
+    far_bytes(out)
+}
+
+fn ai_num(s: str) -> u64 { std.num.parse_u64(s) ?? 0 }
+
+/// Reads what `ai_kept` wrote. False when it is damaged: then nobody has a pass, which is where a device begins.
+pub fn Desk.ai_load(mut d: Desk, raw: [u8]) -> bool {
+    d.ai = Ai.new()
+    d.ai.seen_now = d.now
+    if raw.len() == 0 { return true }
+    let lines = std.text.from_utf8_lossy(raw).split("\n")
+    let head = lines[0].split("\t")
+    if head.len() != 3 || head[0] != "ai 1" { return false }
+    let got = Ai.new()
+    got.me = head[1].clone()
+    got.seen = ai_num(head[2])
+    got.seen_now = d.now
+    for k in 1..lines.len() {
+        let f = lines[k].split("\t")
+        if f[0] == "p" && f.len() == 8 { got.programs.push(AiProgram { id: f[1].clone(), name: f[2].clone(), key: f[3].clone(), areas: ai_num(f[4]).to_u32() & 7, until: ai_num(f[5]), last: ai_num(f[6]), state: f[7].clone(), calls: [] }) }
+        else if f[0] == "r" && f.len() == 5 { got.reads.push(AiRead { who: f[1].clone(), at: ai_num(f[2]), areas: ai_num(f[3]).to_u32() & 7, what: f[4].clone() }) }
+        else if f[0] == "q" && f.len() >= 16 {
+            let rows: Vec<str> = []
+            for i in 16..f.len() { rows.push(f[i].clone()) }
+            let change = AiChange { kind: f[4].clone(), text: f[5].clone(), day: ai_num(f[6]), minute: ai_num(f[7]), end: ai_num(f[8]), target: f[9].clone() }
+            got.proposals.push(AiProposal { id: f[1].clone(), who: f[2].clone(), key: f[3].clone(), change, reason: f[10].clone(), rows, mark: f[11].clone(), once: f[12].clone(), made: ai_num(f[13]), until: ai_num(f[14]), state: f[15].clone() })
+        }
+        else if lines[k] != "" { return false }
+    }
+    d.ai = move got
+    true
+}
+
+// Programs and passes
+
+pub fn Desk.ai_program(d: Desk, id: str) -> Option<u64> {
+    for i in 0..d.ai.programs.len() { if d.ai.programs[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Whether a program may ask now. Asked anew for every question, so a pass ends and is taken back at once.
+pub fn Desk.ai_live(d: Desk, p: AiProgram) -> bool { p.state == "may" && p.areas != 0 && d.ai_now() < p.until }
+
+fn Desk.ai_name(d: Desk, id: str) -> str { if d.ai_program(id) is .Some(i) { d.ai.programs[i].name.clone() } else { "?" } }
+
+fn ai_hash(s: str) -> str { hex(std.crypto.sha256(std.bytes.of_str(s)), 32) }
+
+/// A number nobody can guess, as letters.
+fn Desk.ai_draw(mut d: Desk, n: u64) -> str { hex(d.far.hands.draw(), n) }
+
+fn Desk.ai_me(mut d: Desk) -> str {
+    if d.ai.me == "" {
+        d.ai.me = d.ai_draw(8)
+        d.ai.dirty = true
+    }
+    d.ai.me.clone()
+}
+
+/// The person allows a program: what, and for how many days. Only `card_answer` calls this, after a yes at this device.
+pub fn Desk.ai_allow(mut d: Desk, who: str, areas: u32, days: u64) {
+    let .Some(i) = d.ai_program(who) else { return }
+    if areas & 7 == 0 || days == 0 || days > 366 { return }
+    d.ai_clock()
+    d.ai.programs[i].areas = areas & 7
+    d.ai.programs[i].until = d.ai_now() + days * AI_DAY
+    d.ai.programs[i].state = "may"
+    d.ai.dirty = true
+    d.stale = true
+}
+
+/// Takes a pass back. What the program proposed and nobody answered is over with it.
+pub fn Desk.ai_take_back(mut d: Desk, who: str) {
+    let .Some(i) = d.ai_program(who) else { return }
+    d.ai.programs[i].state = "back"
+    d.ai.programs[i].areas = 0
+    d.ai.programs[i].until = 0
+    d.ai_ends(who)
+    d.ai.dirty = true
+    d.stale = true
+}
+
+/// Forgets a program altogether: a later knock is a new program that asks.
+pub fn Desk.ai_forget(mut d: Desk, who: str) {
+    d.ai_ends(who)
+    d.ai.programs.retain { p => p.id != who }
+    d.ai.proposals.retain { q => q.who != who }
+    d.ai.dirty = true
+    d.stale = true
+}
+
+/// What a program proposed is over, and a card that asks about it goes away.
+fn Desk.ai_ends(mut d: Desk, who: str) {
+    for q in mut d.ai.proposals { if q.who == who && q.state == "pending" {
+        q.state = "expired"
+        q.once = ""
+    } }
+    d.ai_card_gone()
+}
+
+/// Puts away a card whose change no longer waits.
+fn Desk.ai_card_gone(mut d: Desk) {
+    let gone = false
+    if d.card is .Some(c) { if c.act is .AiDo { mark } {
+        gone = true
+        for q in d.ai.proposals { if q.mark == mark && q.state == "pending" { gone = false } }
+    } }
+    if gone {
+        d.card = .None
+        if d.over == .Card { d.over = .None }
+        d.stale = true
+    }
+}
+
+// What an AI may see
+
+fn ai_area_name(a: u32) -> str { if a == AI_CALENDAR { "calendar" } else if a == AI_LISTS { "lists" } else { "notes" } }
+fn ai_area_of(name: str) -> u32 { if name == "calendar" { AI_CALENDAR } else if name == "lists" { AI_LISTS } else if name == "notes" { AI_NOTES } else { 0 } }
+
+fn ai_areas_json(areas: u32) -> str {
+    let out: Vec<str> = []
+    for a in [AI_CALENDAR, AI_LISTS, AI_NOTES] { if areas & a != 0 { out.push("\"${ai_area_name(a)}\"") } }
+    "[${std.text.join(out, ",")}]"
+}
+
+/// The things of the areas named, and nothing else. A thing is in only when it is one of the three kinds: whatever
+/// is new in Heme later stays out until somebody puts it in here. What no model and no other person is ever told
+/// (`files_for`, `told_never`) is left out first, and so are drafts, copies, what is shared with other people, and
+/// things that fetch or run something.
+fn Desk.ai_things(d: Desk, areas: u32) -> Vec<AiThing> {
+    let out: Vec<AiThing> = []
+    if areas & 7 == 0 { return out }
+    let open = files_for(d.store.files, "ai")
+    let lists = d.list_names()
+    for f in open {
+        if f.path.starts_with("notes/") {
+            if areas & AI_NOTES != 0 && told_readable(f) && f.path.ends_with(".txt") && f.path.len() > 10 { out.push(AiThing { path: f.path.clone(), area: AI_NOTES, name: "", title: f.path[6..f.path.len() - 4].clone() }) }
+            continue
+        }
+        if !f.path.starts_with("widgets/") || is_copy(f.path) || told_never(f.text) { continue }
+        let name = f.path[8..f.path.len()].clone()
+        if d.is_draft(name) || d.shared(name) || f.text.contains("\nneeds ") || f.text.contains("\nuses ") || f.text.contains("\nruns ") { continue }
+        // What it holds must be open as well.
+        if find_file(d.store.files, "state/$name") is .Some(_) && find_file(open, "state/$name") is .None { continue }
+        let area: u32 = if f.text.contains("\non appointment(") || title_kind(name) == "reminder" && f.text.contains("\nrings ") { AI_CALENDAR }
+            else if lists.contains(name) && !f.text.contains("\nrings ") { AI_LISTS }
+            else if title_kind(name) == "notes" && f.text.contains("keep notes") { AI_NOTES }
+            else { 0 }
+        if area & areas == 0 { continue }
+        out.push(AiThing { path: f.path.clone(), area, name: name.clone(), title: d.shown_name(name) })
+    }
+    out
+}
+
+/// What a thing holds, line by line, without characters that hide or turn the text.
+fn Desk.ai_lines(d: Desk, t: AiThing) -> Vec<str> {
+    let out: Vec<str> = []
+    if t.name == "" {
+        for l in plan_text(file_at(d.store.files, t.path)).split("\n") {
+            let w = guest_words(l, 400)
+            if w != "" { out.push(w) }
+        }
+        return out
+    }
+    let state = if d.live_at(t.name) is .Some(i) { d.glass.live[i].w.state() } else { plan_text(file_at(d.store.files, "state/${t.name}")) }
+    let lists = told_lists(state)
+    for (name, all) in lists { for e in all { out.push(if lists.len() > 1 { "$name: $e" } else { e.clone() }) } }
+    out
+}
+
+/// Whether others may have written what a thing holds. An AI is told so; it is a help for it and no boundary.
+fn Desk.ai_outside(d: Desk, t: AiThing) -> bool {
+    if t.name != "" { return d.told_outside(t.name) }
+    if file_at(d.store.files, t.path) is .Some(f) { f.foreign } else { false }
+}
+
+/// The name a program knows a thing by. It is made from the program's key, so one program's ids mean nothing to
+/// another, and they say nothing about what else there is.
+fn ai_id(key: str, path: str) -> str { hex(std.crypto.sha256(std.bytes.of_str("heme ai thing\n$key\n$path")), 6) }
+
+fn Desk.ai_thing(d: Desk, p: AiProgram, areas: u32, id: str) -> Option<AiThing> {
+    if id.len() != 12 { return .None }
+    for t in d.ai_things(p.areas & areas) { if ai_id(p.key, t.path) == id { return .Some(t.clone()) } }
+    .None
+}
+
+/// Written down where the person sees it. The same again within a minute is one line.
+fn Desk.ai_wrote(mut d: Desk, who: str, areas: u32, what: str) {
+    let t = d.ai_now()
+    let n = d.ai.reads.len()
+    if n > 0 { if d.ai.reads[n - 1].who == who && d.ai.reads[n - 1].areas == areas && d.ai.reads[n - 1].what == what && t < d.ai.reads[n - 1].at + 60_000 { return } }
+    if n >= AI_LOG { d.ai.reads.drop_front(n + 1 - AI_LOG) }
+    d.ai.reads.push(AiRead { who: who.clone(), at: t, areas, what: what.clone() })
+    d.ai.dirty = true
+    if d.over == .Ai { d.stale = true }
+}
+
+fn ai_bool(b: bool) -> str { if b { "true" } else { "false" } }
+
+/// What a program may know about its own pass.
+fn Desk.ai_pass_json(d: Desk, p: AiProgram) -> str { "\"at\":\"${d.ai.me}\",\"state\":\"${if p.state == "may" && !d.ai_live(p) { "ended" } else { p.state.clone() }}\",\"areas\":${ai_areas_json(if d.ai_live(p) { p.areas } else { 0 })},\"until\":${if d.ai_live(p) { p.until } else { 0 }},\"now\":${d.ai_now()}" }
+
+fn Desk.ai_search(mut d: Desk, at: u64, q: str, area: str) -> str {
+    let p = d.ai.programs[at].clone()
+    let only: u32 = if area == "" { 7 } else { ai_area_of(area) }
+    let words: Vec<str> = []
+    for w in lower(guest_words(q, 200)).split(" ") { if w != "" && words.len() < 8 { words.push(w.clone()) } }
+    let hits = ""
+    let more = false
+    for t in d.ai_things(p.areas & only) {
+        let id = ai_id(p.key, t.path)
+        let lines = d.ai_lines(t)
+        let found: Vec<str> = []
+        // A thing whose name fits, or every thing when nothing is looked for, is one hit that says how much it holds.
+        if ai_holds(lower(t.title), words) { found.push("") }
+        else { for l in lines { if ai_holds(lower("${t.title} $l"), words) { found.push(l.clone()) } } }
+        for l in found {
+            let hit = "{\"id\":\"$id\",\"area\":\"${ai_area_name(t.area)}\",\"title\":${hands_json_text(t.title)},\"line\":${hands_json_text(l)},\"lines\":${lines.len()}}"
+            if hits.len() + hit.len() + 1 > AI_FOUND {
+                more = true
+                break
+            }
+            if hits != "" { hits.push(",") }
+            hits.push(hit)
+        }
+        if more { break }
+    }
+    if p.areas & only != 0 { d.ai_wrote(p.name, p.areas & only, guest_words(q, 60)) }
+    "{\"ok\":true,\"hits\":[$hits],\"more\":${ai_bool(more)},${d.ai_pass_json(p)}}"
+}
+
+fn ai_holds(low: str, words: Vec<str>) -> bool {
+    for w in words { if !low.contains(w) { return false } }
+    true
+}
+
+/// Up to ten things, as much as fits; `cursor` goes on where the last answer ended. An id that is not known and one
+/// that is not allowed are the same here: both are simply not among what this program may see.
+fn Desk.ai_read(mut d: Desk, at: u64, ids: Vec<str>, cursor: str) -> str {
+    let p = d.ai.programs[at].clone()
+    if ids.len() == 0 || ids.len() > AI_IDS { return "{\"error\":\"ids\"}" }
+    let dot = cursor.find(".") ?? cursor.len()
+    let first = if cursor == "" { 0 } else { std.num.parse_u64(cursor[0..dot]) ?? ids.len() }
+    let skip = if dot < cursor.len() { std.num.parse_u64(cursor[dot + 1..cursor.len()]) ?? 0 } else { 0 }
+    if first >= ids.len() { return "{\"error\":\"cursor\"}" }
+    let things = ""
+    let missing: Vec<str> = []
+    let next = ""
+    let size: u64 = 0
+    for k in first..ids.len() {
+        let .Some(t) = d.ai_thing(p, 7, ids[k]) else {
+            missing.push(hands_json_text(clipped(guest_words(ids[k], 40), 40)))
+            continue
+        }
+        let lines = d.ai_lines(t)
+        let from_ = if k == first { smaller(skip, lines.len()) } else { 0 }
+        let text = ""
+        let upto = from_
+        size += 200
+        while upto < lines.len() {
+            let n = hands_json_text(lines[upto]).len() + 2
+            if size + n > AI_READ && size > 200 { break }
+            text.push("${lines[upto]}\n")
+            size += n
+            upto += 1
+        }
+        if upto > from_ || lines.len() == from_ {
+            if things != "" { things.push(",") }
+            things.push("{\"id\":${hands_json_text(ids[k])},\"area\":\"${ai_area_name(t.area)}\",\"title\":${hands_json_text(t.title)},\"outside\":${ai_bool(d.ai_outside(t))},\"from\":$from_,\"lines\":${lines.len()},\"text\":${hands_json_text(text)}}")
+            d.ai_wrote(p.name, 0, t.title)
+        }
+        if upto < lines.len() {
+            next = "$k.$upto"
+            break
+        }
+    }
+    "{\"ok\":true,\"things\":[$things],\"missing\":[${std.text.join(missing, ",")}],\"next\":\"$next\",${d.ai_pass_json(p)}}"
+}
+
+// Proposing
+
+fn ai_digits(s: str) -> bool {
+    for i in 0..s.len() { if !ask_is_digit(s.byte(i)) { return false } }
+    s.len() > 0
+}
+
+/// "2027-01-14" as a day since 1970, or 0 when there is no such day.
+fn ai_day(s: str) -> u64 {
+    if s.len() != 10 || s.byte(4) != '-' || s.byte(7) != '-' || !ai_digits(s[0..4]) || !ai_digits(s[5..7]) || !ai_digits(s[8..10]) { return 0 }
+    let year = ai_num(s[0..4])
+    if year < 1971 { return 0 }
+    ring_day_of(AskDay { year, month: ai_num(s[5..7]), day: ai_num(s[8..10]) })
+}
+
+/// "09:30" as minutes of the day.
+fn ai_minute(s: str) -> Option<u64> {
+    if s.len() != 5 || s.byte(2) != ':' || !ai_digits(s[0..2]) || !ai_digits(s[3..5]) { return .None }
+    let (h, m) = (ai_num(s[0..2]), ai_num(s[3..5]))
+    if h > 23 || m > 59 { .None } else { .Some(h * 60 + m) }
+}
+
+/// Whether a text has line breaks or characters that are not seen or that turn the direction of what follows.
+/// Such a text is refused and not cleaned: what stands on the card must be what was asked for.
+fn ai_odd(s: str) -> bool {
+    for c in s.chars() { if c < 32 || c == 0x7F || hands_hidden(c) || c == 0x2028 || c == 0x2029 { return true } }
+    false
+}
+
+fn ai_letters(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+fn ai_refused(why: str, limit: u64) -> str { "{\"error\":\"refused\",\"why\":\"$why\",\"limit\":$limit}" }
+
+fn ai_same(a: AiChange, b: AiChange) -> bool { a.kind == b.kind && a.text == b.text && a.day == b.day && a.minute == b.minute && a.end == b.end && a.target == b.target }
+
+/// What binds a yes: who asks, the change in every part, the rows the card shows, the reason, the end and a number
+/// used once. A yes counts for the proposal that has exactly this mark, and for no other.
+fn ai_mark(p: AiProgram, q: AiProposal) -> str {
+    let c = q.change
+    ai_hash("heme ai yes\n${p.id}\n${p.key}\n${c.kind}\n${c.text}\n${c.day}\n${c.minute}\n${c.end}\n${c.target}\n${std.text.join(q.rows, "\n")}\n\n${q.reason}\n${q.until}\n${q.once}")
+}
+
+/// Does a change. The same lines try it on a copy of the desk and do it for real, so the card says what happens.
+fn Desk.ai_apply(mut d: Desk, c: AiChange) -> bool {
+    let name = if c.target.starts_with("widgets/") { c.target[8..c.target.len()].clone() } else { "" }
+    if c.kind == "reminder" {
+        if d.glass.draft is .Some(_) { return false }
+        let t = w_date((c.day * 86400).to_i64(), 0)
+        let src = ask_with_value(catalogue_source("reminder"), "items", "[(what: ${ask_quoted_own(c.text)}, when: \"date ${t.day} ${t.month} ${t.year} ${c.minute}\")]")
+        if d.propose(Made { path: "widgets/reminder", source: made_in_source(d, src), say: "", runs: false }, "", "") != "" { return false }
+        // A reminder asks for nothing but to ring; what it may do is read page by page, and then it is kept.
+        for _ in 0u64..8 { if d.glass.draft is .Some(_) { d.keep_draft() } }
+        if d.glass.draft is .Some(_) {
+            d.glass.draft = .None
+            return false
+        }
+        return true
+    }
+    if name == "" || !d.has_widget(name) { return false }
+    if c.kind == "calendar_entry" { return d.cal_give(name, "appointment", [cal_record(c.text, c.day, 0, c.minute, c.end, "", 0)]) }
+    if c.kind == "list_item" { return d.list_add(name, [c.text.clone()]) }
+    if c.kind != "note" { return false }
+    d.sync()
+    if !d.on_glass(name) { d.put_on(name) }
+    d.sync()
+    let .Some(i) = d.live_at(name) else { return false }
+    let out: Vec<Want> = []
+    if !d.glass.live[i].w.write_in(c.text, d.env(), d.store.files, d.glass.plugins, mut out) { return false }
+    d.after_event(name, i, move out)
+    d.show_on(name)
+    true
+}
+
+/// Tries a change on a copy of the desk and says, row by row, what would come of it; or why it cannot be.
+/// A change that takes something away, writes anywhere else, or cannot be shown whole is none.
+fn Desk.ai_try(d: Desk, c: AiChange) -> (Vec<str>, str) {
+    let none: Vec<str> = []
+    let s = d.shadow()
+    if !s.ai_apply(c) { return (none, "cannot") }
+    s.flush()
+    let bad = ""
+    let rows: Vec<str> = []
+    for ch in plan_changes(d.store.files, s.store.files, mut bad) {
+        let thing = plan_thing(ch.path)
+        if ch.path.starts_with("widgets/") {
+            if ch.now is .None || ch.was is .Some(_) { return (none, "cannot") }
+            rows.push("+ ${s.shown_name(thing)}: ${told_holds(plan_text(file_at(s.store.files, "state/$thing")))}")
+        } else if ch.path.starts_with("state/") {
+            // A thing that comes as a whole has its row already.
+            if find_file(d.store.files, "widgets/$thing") is .None { continue }
+            for r in plan_rows(d.shown_name(thing), plan_text(ch.was), plan_text(ch.now)) {
+                if r.takes || r.text.contains(" → ") { return (none, "cannot") }
+                rows.push(r.text.clone())
+            }
+        } else if !ch.path.starts_with("glass/") { return (none, "cannot") }
+    }
+    if bad != "" { return (none, "cannot") }
+    if rows.len() == 0 { return (none, "nothing") }
+    // One change is one row, and the row holds every letter of what was asked for.
+    if rows.len() != 1 || !rows[0].contains(c.text) || rows[0].ends_with("…") { return (none, "long") }
+    (rows, "")
+}
+
+fn Desk.ai_proposal_json(d: Desk, q: AiProposal) -> str {
+    let rows: Vec<str> = []
+    for r in q.rows { rows.push(hands_json_text(r)) }
+    "{\"proposal\":\"${q.id}\",\"state\":\"${q.state}\",\"shows\":[${std.text.join(rows, ",")}],\"until\":${q.until}}"
+}
+
+/// One typed change with a reason. It changes nothing: it waits for the person, and the answer says so.
+fn Desk.ai_propose(mut d: Desk, at: u64, s: AiSaid) -> str {
+    let p = d.ai.programs[at].clone()
+    let need: u32 = if s.kind == "calendar_entry" || s.kind == "reminder" { AI_CALENDAR } else if s.kind == "list_item" { AI_LISTS } else if s.kind == "note" { AI_NOTES } else { 0 }
+    if need == 0 { return ai_refused("kind", 0) }
+    if p.areas & need == 0 { return ai_refused("area", 0) }
+    if s.key.len() == 0 || s.key.len() > 64 || ai_odd(s.key) || s.key.contains(" ") { return ai_refused("key", 64) }
+    let text = s.text.trim()
+    let reason = s.reason.trim()
+    let limit = if s.kind == "note" { AI_NOTE } else { AI_TITLE }
+    if text == "" { return ai_refused("empty", 0) }
+    if ai_odd(text) || ai_odd(reason) { return ai_refused("hidden", 0) }
+    if ai_letters(text) > limit { return ai_refused("long", limit) }
+    if reason == "" || ai_letters(reason) > AI_REASON { return ai_refused("reason", AI_REASON) }
+    let today = d.time() / AI_DAY
+    let minute_now = d.time() % AI_DAY / 60_000
+    let c = AiChange { kind: s.kind.clone(), text: text.clone(), day: 0, minute: CAL_NO_TIME, end: CAL_NO_TIME, target: "" }
+    if need == AI_CALENDAR {
+        c.day = ai_day(s.date)
+        // Not in the past, and not further away than anybody plans.
+        if c.day < today || c.day > today + 3660 { return ai_refused("date", 0) }
+        if s.time != "" {
+            let .Some(m) = ai_minute(s.time) else { return ai_refused("time", 0) }
+            c.minute = m
+        }
+        if s.kind == "reminder" {
+            if c.minute == CAL_NO_TIME { return ai_refused("time", 0) }
+            if c.day == today && c.minute <= minute_now { return ai_refused("date", 0) }
+            if s.end != "" { return ai_refused("time", 0) }
+        } else {
+            if s.end != "" {
+                let .Some(m) = ai_minute(s.end) else { return ai_refused("time", 0) }
+                if c.minute == CAL_NO_TIME || m <= c.minute { return ai_refused("time", 0) }
+                c.end = m
+            }
+            let name = d.calendar_name()
+            let found = false
+            for t in d.ai_things(p.areas & AI_CALENDAR) { if t.path == "widgets/$name" { found = true } }
+            if !found { return ai_refused("target", 0) }
+            c.target = "widgets/$name"
+        }
+    } else if need == AI_LISTS {
+        let .Some(t) = d.ai_thing(p, AI_LISTS, s.list) else { return ai_refused("target", 0) }
+        c.target = t.path.clone()
+    } else {
+        for t in d.ai_things(p.areas & AI_NOTES) { if t.name != "" && c.target == "" { c.target = t.path.clone() } }
+        if c.target == "" { return ai_refused("target", 0) }
+    }
+    // The same key is the same proposal: asked twice, it is answered twice and made once.
+    for q in d.ai.proposals { if q.who == p.id && q.key == s.key {
+        if ai_same(q.change, c) && q.reason == reason { return "{\"ok\":true,${d.ai_proposal_json(q)[1..d.ai_proposal_json(q).len()]}" }
+        return ai_refused("key", 64)
+    } }
+    let waiting: u64 = 0
+    for q in d.ai.proposals { if q.who == p.id && q.state == "pending" { waiting += 1 } }
+    if waiting >= AI_WAITING { return ai_refused("many", AI_WAITING) }
+    let (rows, why) = d.ai_try(c)
+    if why != "" { return ai_refused(why, limit) }
+    let now = d.ai_now()
+    let q = AiProposal { id: d.ai_draw(6), who: p.id.clone(), key: s.key.clone(), change: c, reason: reason.clone(), rows: move rows, mark: "", once: d.ai_draw(16), made: now, until: smaller(now + AI_LASTS, p.until), state: "pending" }
+    q.mark = ai_mark(p, q)
+    let answer = "{\"ok\":true,${d.ai_proposal_json(q)[1..d.ai_proposal_json(q).len()]}"
+    // Old answers make room, the ones that wait stay.
+    if d.ai.proposals.len() >= 40 {
+        let old: Option<u64> = .None
+        for i in 0..d.ai.proposals.len() { if old is .None && d.ai.proposals[i].state != "pending" { old = .Some(i) } }
+        if old is .Some(i) { let _ = d.ai.proposals.remove(i) catch { std.NotFound { .. } => return ai_refused("many", AI_WAITING) } }
+    }
+    d.ai.proposals.push(move q)
+    d.ai.dirty = true
+    d.ai_knocked()
+    answer
+}
+
+fn Desk.ai_status(d: Desk, at: u64, id: str) -> str {
+    let p = d.ai.programs[at]
+    let all: Vec<str> = []
+    let k = d.ai.proposals.len()
+    // The newest first, and only this program's own.
+    while k > 0 && all.len() < 10 {
+        k -= 1
+        let q = d.ai.proposals[k]
+        if q.who == p.id && (id == "" || q.id == id) { all.push(d.ai_proposal_json(q)) }
+    }
+    "{\"ok\":true,\"proposals\":[${std.text.join(all, ",")}],${d.ai_pass_json(p)}}"
+}
+
+// The person's answer
+
+/// Yes to the change with this mark, from `card_answer` and from nowhere else. Everything is looked at again: the
+/// pass, the end, and whether the change would still come out as the card showed it. Then it is done, once.
+pub fn Desk.ai_yes(mut d: Desk, mark: str) {
+    let at: Option<u64> = .None
+    for i in 0..d.ai.proposals.len() { if d.ai.proposals[i].state == "pending" && d.ai.proposals[i].once != "" && mark != "" && d.ai.proposals[i].mark == mark { at = .Some(i) } }
+    let .Some(i) = at else { return }
+    let q = d.ai.proposals[i].clone()
+    d.ai_clock()
+    d.ai.dirty = true
+    let who = d.ai_program(q.who)
+    let live = if who is .Some(k) { d.ai_live(d.ai.programs[k]) } else { false }
+    let .Some(k) = who else { return }
+    if !live || d.ai_now() >= q.until {
+        d.ai.proposals[i].state = "expired"
+        d.ai.proposals[i].once = ""
+        d.ai_tell(d.word("ai.over"), 6)
+        return
+    }
+    // Something the person is making is not put aside for this. The proposal waits.
+    if q.change.kind == "reminder" && d.glass.draft is .Some(_) {
+        d.ai_tell(d.word("ai.draft"), 6)
+        return
+    }
+    let (rows, why) = d.ai_try(q.change)
+    let again = AiProposal { rows: move rows, ..q.clone() }
+    // The number is spent before anything is done, so no yes does it twice.
+    d.ai.proposals[i].once = ""
+    // What would be done now must be, row for row, what the card showed, and the mark must be the one made from it.
+    if why != "" || again.rows != q.rows || ai_mark(d.ai.programs[k], again) != q.mark || !d.ai_apply(q.change) {
+        d.ai.proposals[i].state = "changed"
+        d.ai_tell(d.word("ai.changed"), 6)
+        return
+    }
+    d.ai.proposals[i].state = "done"
+    d.ai_tell(d.word_with("ai.done", "name", d.ai.programs[k].name), 3)
+}
+
+pub fn Desk.ai_no(mut d: Desk, mark: str) {
+    for q in mut d.ai.proposals { if q.mark == mark && q.state == "pending" {
+        q.state = "refused"
+        q.once = ""
+        d.ai.dirty = true
+    } }
+}
+
+// Questions
+
+fn ai_read_ask(line: str) -> Option<AiAsk> {
+    if line.len() > 8000 { return .None }
+    try {
+        let c = std.json.Cursor.new(line)
+        .Some(AiAsk { to: c.str_or("to", "")?, from_: c.str_or("from", "")?, n: c.u64_or("n", 0)?, body: c.str_or("body", "")?, sig: c.str_or("sig", "")? })
+    } catch { std.json.Bad { .. } => .None }
+}
+
+fn ai_read_said(body: str) -> Option<AiSaid> {
+    try {
+        let c = std.json.Cursor.new(body)
+        let s = AiSaid { ask: c.str_or("ask", "")?, q: c.str_or("q", "")?, area: c.str_or("area", "")?, ids: [], cursor: c.str_or("cursor", "")?, kind: c.str_or("kind", "")?, text: c.str_or("text", "")?, date: c.str_or("date", "")?, time: c.str_or("time", "")?, end: c.str_or("end", "")?, list: c.str_or("list", "")?, reason: c.str_or("reason", "")?, key: c.str_or("key", "")?, proposal: c.str_or("proposal", "")?, name: c.str_or("name", "")?, public: c.str_or("public", "")? }
+        if s.ask == "read" {
+            let list = c.field("ids")?
+            while list.next_elem()? is .Some(e) { if s.ids.len() <= AI_IDS { s.ids.push(e.as_str()?) } }
+        }
+        .Some(s)
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// Whether `sig` is the signature of this question by the key, both as letters.
+fn ai_signed(key: str, a: AiAsk) -> bool {
+    let k = std.enc.hex_decode_vec(key) ?? []
+    let sig = std.enc.hex_decode_vec(a.sig) ?? []
+    if k.len() != 32 || sig.len() != 64 { return false }
+    std.crypto.ed25519_verify_bytes(seal_key32(k), std.bytes.of_str("$AI_SIGNED\n${a.to}\n${a.from_}\n${a.n}\n${a.body}"), sig) == .Valid
+}
+
+fn ai_is_id(s: str) -> bool {
+    if s.len() != 16 { return false }
+    for i in 0..s.len() { if !(ask_is_digit(s.byte(i)) || s.byte(i) >= 'a' && s.byte(i) <= 'f') { return false } }
+    true
+}
+
+/// The same answer for a program nobody knows, for one that signs with another's name, and for one whose pass is over.
+const AI_NO_PASS: str = "{\"error\":\"no_pass\"}"
+
+fn Desk.ai_answer(mut d: Desk, a: AiAsk, body: str) {
+    if !ai_is_id(a.from_) { return }
+    if d.ai.outs.len() >= 64 { d.ai.outs.drop_front(1) }
+    d.ai.outs.push("{\"for\":\"${a.from_}\",\"n\":${a.n},\"body\":${if body.len() > AI_OUT - 200 { "{\"error\":\"big\"}" } else { body.clone() }}}")
+}
+
+/// One question as the companion found it. What makes no sense is dropped without a word and changes nothing.
+pub fn Desk.ai_asked(mut d: Desk, line: str) {
+    let .Some(a) = ai_read_ask(line) else { return }
+    if !ai_is_id(a.from_) || a.n == 0 { return }
+    let .Some(s) = ai_read_said(a.body) else {
+        d.ai_answer(a, "{\"error\":\"ask\"}")
+        return
+    }
+    d.ai_clock()
+    let me = d.ai_me()
+    let found = d.ai_program(a.from_)
+    if s.ask == "knock" && found is .None {
+        // A new program says who it is. Its id is its key, so nobody can ask under an id that is taken.
+        if a.to != "" || !ai_signed(s.public, a) || ai_hash_key(s.public) != a.from_ { return }
+        let name = home_clean(s.name, 40)
+        if name == "" || ai_odd(s.name) || d.ai.programs.len() >= AI_PROGRAMS {
+            d.ai_answer(a, "{\"error\":\"knock\"}")
+            return
+        }
+        // Two programs that call themselves the same are told apart by the person.
+        let same: u64 = 0
+        for p in d.ai.programs { if p.name == name || p.name.starts_with("$name (") { same += 1 } }
+        d.ai.programs.push(AiProgram { id: a.from_.clone(), name: if same == 0 { name } else { "$name (${same + 1})" }, key: s.public.clone(), areas: 0, until: 0, last: a.n, state: "asks", calls: [] })
+        d.ai.dirty = true
+        d.ai_knocked()
+        d.ai_answer(a, "{\"ok\":true,\"at\":\"$me\",\"state\":\"asks\",\"areas\":[],\"until\":0,\"now\":${d.ai_now()}}")
+        return
+    }
+    let .Some(i) = found else {
+        d.ai_answer(a, AI_NO_PASS)
+        return
+    }
+    if !ai_signed(d.ai.programs[i].key, a) || a.to != me && !(s.ask == "knock" && a.to == "") {
+        d.ai_answer(a, AI_NO_PASS)
+        return
+    }
+    // A number that was used already: the same question again, or a second copy of this program's key. Either way
+    // somebody else may hold the key, so the pass is over and the person is told.
+    if a.n <= d.ai.programs[i].last {
+        if d.ai.programs[i].state == "may" {
+            let name = d.ai.programs[i].name.clone()
+            d.ai_take_back(a.from_)
+            d.ai_tell(d.word_with("ai.copied", "name", name), 6)
+        }
+        d.ai_answer(a, AI_NO_PASS)
+        return
+    }
+    d.ai.programs[i].last = a.n
+    d.ai.dirty = true
+    let p = d.ai.programs[i].clone()
+    if s.ask == "knock" {
+        d.ai_answer(a, "{\"ok\":true,${d.ai_pass_json(p)}}")
+        return
+    }
+    if !d.ai_live(p) {
+        d.ai_answer(a, "{\"error\":\"no_pass\",${d.ai_pass_json(p)}}")
+        return
+    }
+    // Not more in a minute than a program that works for a person needs.
+    let t = d.now
+    let recent: Vec<u64> = []
+    for c in d.ai.programs[i].calls { if c + 60_000 > t { recent.push(c) } }
+    d.ai.programs[i].calls = move recent
+    if d.ai.programs[i].calls.len() >= AI_CALLS {
+        d.ai_answer(a, "{\"error\":\"slow\",\"wait\":${less(d.ai.programs[i].calls[0] + 60_000, t) / 1000 + 1}}")
+        return
+    }
+    d.ai.programs[i].calls.push(t)
+    let out = if s.ask == "search" { d.ai_search(i, s.q, s.area) }
+        else if s.ask == "read" { d.ai_read(i, s.ids, s.cursor) }
+        else if s.ask == "propose" { d.ai_propose(i, s) }
+        else if s.ask == "status" { d.ai_status(i, s.proposal) }
+        else { "{\"error\":\"ask\"}" }
+    d.ai_answer(a, out)
+}
+
+/// A program's id is the start of the hash of its key.
+fn ai_hash_key(key: str) -> str {
+    let k = std.enc.hex_decode_vec(key) ?? []
+    if k.len() != 32 { return "" }
+    hex(std.crypto.sha256(k.view_of()), 8)
+}
+
+/// What ends by itself: passes, and changes nobody answered.
+fn Desk.ai_passes_end(mut d: Desk) {
+    let now = d.ai_now()
+    let over: Vec<str> = []
+    for p in d.ai.programs { if p.state == "may" && now >= p.until { over.push(p.id.clone()) } }
+    for id in over {
+        if d.ai_program(id) is .Some(i) {
+            d.ai.programs[i].state = "ended"
+            d.ai.programs[i].areas = 0
+        }
+        d.ai_ends(id)
+        d.ai.dirty = true
+        d.stale = true
+    }
+    let late = false
+    for q in mut d.ai.proposals { if q.state == "pending" && now >= q.until {
+        q.state = "expired"
+        q.once = ""
+        late = true
+    } }
+    if late {
+        d.ai.dirty = true
+        d.ai_card_gone()
+    }
+    // What is long answered is forgotten after a week.
+    let had = d.ai.proposals.len()
+    d.ai.proposals.retain { q => q.state == "pending" || now < q.made + 7 * AI_DAY }
+    if d.ai.proposals.len() != had { d.ai.dirty = true }
+}

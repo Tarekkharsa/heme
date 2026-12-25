@@ -12,7 +12,8 @@ export const main = async () => {
   wakePasses()
   const desk = look(), lines = []
   for (const action of hands((text) => console.error(text))) {
-    if (!action.on || await missing(action, desk) !== undefined) continue
+    // What is for the Heme on this computer alone is offered to no device.
+    if (!action.on || action.hidden || await missing(action, desk) !== undefined) continue
     const { about, args, name, risk } = await today(action, desk)
     lines.push(JSON.stringify({ name, risk, about, args: args.map(({ about, max, name, only }) => ({ name, about: only === undefined ? about : `${about}. One of: ${only.join(", ")}`, max })) }) + "\n")
   }

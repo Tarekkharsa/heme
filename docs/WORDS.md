@@ -72,7 +72,7 @@ scrum) are left out. **Has**: it is there and a test uses it. **Half**: it works
 | Bring your own model, local model | has | any program that reads a question and writes an answer |
 | Context engineering | half | only what a wish needs is sent; long talks aren't summed up |
 | Eval, golden dataset | missing | tests use pretended models; nothing measures how good real answers are |
-| MCP | missing | plugins are Heme's own |
+| MCP | half | [the AI door](AI-DOOR.md): an AI program on the same computer finds, reads and proposes over stdio, and a person says yes on a card. Heme uses no MCP server of others except T3 Code's, plugins are Heme's own, and an AI in a vendor's cloud cannot reach it |
 
 ## How it is built
 
