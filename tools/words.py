@@ -3103,6 +3103,10 @@ FIRST_HOUR_LABELS = [
 
 HOUSEHOLD = [
     # what comes back each month, every few weeks or each year (core/ring_month.blood)
+    # a second reminder joins the list that is there (core/ring_join.blood)
+    ("ring.joined", "It is with your other reminders now. “Undo” takes it away again.", "صار مع تذكيراتك الأخرى. «تراجع» يزيله مرة أخرى.", "Es steht jetzt bei Ihren anderen Erinnerungen. „Rückgängig“ nimmt es wieder weg.", "Il est maintenant avec vos autres rappels. « Annuler » l’enlève de nouveau.", "Ahora está con sus otros recordatorios. «Deshacer» lo quita otra vez."),
+    ("ring.had", "That reminder is there already: {what}.", "هذا التذكير موجود أصلاً: {what}.", "Diese Erinnerung gibt es schon: {what}.", "Ce rappel existe déjà : {what}.", "Ese recordatorio ya existe: {what}."),
+    ("kind.reminders", "Reminders", "تذكيرات", "Erinnerungen", "Rappels", "Recordatorios"),
     ("ring.reminds", "Reminds you {when}: {what}.", "يذكّرك {when}: {what}.", "Erinnert Sie {when}: {what}.", "Vous rappelle {when} : {what}.", "Le recuerda {when}: {what}."),
     ("when.at", "{when} at {time}", "{when} الساعة {time}", "{when} um {time}", "{when} à {time}", "{when} a las {time}"),
     ("when.today", "today", "اليوم", "heute", "aujourd’hui", "hoy"),
@@ -3163,6 +3167,7 @@ HOUSEHOLD = [
 ]
 
 HOUSEHOLD_LABELS = [
+    ("Reminders", "تذكيرات", "Erinnerungen", "Rappels", "Recordatorios"),
     ("Money", "المصاريف", "Haushaltsbuch", "Dépenses", "Gastos"),
     ("spent this month", "مصروف هذا الشهر", "diesen Monat ausgegeben", "dépensé ce mois-ci", "gastado este mes"),
     ("Plan", "الخطة", "Plan", "Plan", "Plan"),

@@ -1,0 +1,127 @@
+/// A second reminder joins the list that is there, as a second appointment joins the calendar: one thing on the screen
+/// called Reminders, its lines in the order they ring, instead of a large card for each that fills the screen. Each line
+/// rings, snoozes, moves and goes on its own, on every device, since the list is the plain kept list of the reminder
+/// widget and a circle merges it line by line. An alarm stays a thing of its own: it is set at night, asked about in
+/// bed ("when is my alarm") and turned off for a morning, and a line among the errands of the day hides it.
+namespace heme
+
+/// More lines than this don't fit on the list's card: the next one gets a card of its own.
+const RING_JOIN_MOST: u64 = 12
+
+/// Whether a widget is a list of reminders, by what it can do: "a reminder called Tea" has another name.
+fn ring_list_like(w: Widget) -> bool {
+    w_def_at(w.code.events, "toss") is .Some(_) && w_def_at(w.code.events, "over") is .Some(_) && w_def_at(w.code.keeps, "delay") is .Some(_)
+}
+
+/// Whether one line of such a list wakes somebody up.
+fn ring_wakes(v: WVal) -> bool {
+    let what = w_show(w_ring_field(v, "what"))
+    if lower(what) == "wake up" { return true }
+    for w in said_words(what) { if alarm_word("alarm.word", w) { return true } }
+    false
+}
+
+/// The `rings` line of a source. Two lists that read their lines alike can hold each other's.
+fn ring_line_of(src: str) -> str {
+    for l in src.split("\n") { if l.starts_with("rings ") { return l.clone() } }
+    ""
+}
+
+/// Whether a list is still called what Heme called it, in any of the languages. One the person named ("Tablets") is
+/// theirs for that, and nothing else goes into it.
+fn ring_title_plain(src: str) -> bool {
+    let value = title_value(src, "title")
+    let parts = value.split("\"")
+    // Between the quotes stand the texts: the second, the fourth and so on.
+    let k: u64 = 1
+    while k < parts.len() {
+        let t = parts[k].clone()
+        let known = t == "Reminder" || t == "Reminders"
+        for tongue in ["ar", "de", "fr", "es"] { if t == words_in(tongue, "=Reminder") || t == words_in(tongue, "=Reminders") { known = true } }
+        if !known { return false }
+        k += 2
+    }
+    true
+}
+
+/// The list that a new reminder with this source joins, or "": one of the person's own, never one that is shared or
+/// holds words from outside, with no alarm in it, room left, still called as it was made, and reading its lines as the
+/// new one does. The first one made wins, so that all of them go to one place.
+fn Desk.ring_list_for(d: Desk, src: str) -> str {
+    let rings = ring_line_of(src)
+    if rings == "" { return "" }
+    let found = ""
+    for l in d.glass.live {
+        if !ring_list_like(l.w) || ring_line_of(l.source) != rings || !ring_title_plain(l.source) || d.holds_outside(l.name) { continue }
+        let .List(xs) = l.w.kept("items") else { continue }
+        if xs.len() >= RING_JOIN_MOST || xs.any({ x => ring_wakes(x) }) { continue }
+        if found == "" || l.name == "reminder" { found = l.name.clone() }
+    }
+    found
+}
+
+/// What a line rings for, and when, the way its widget keeps it: two that say the same are one reminder.
+fn ring_same(a: WVal, b: WVal) -> bool { tongue_fold(alarm_source(a)) == tongue_fold(alarm_source(b)) }
+
+/// Puts the lines of a list in the order they ring: the next one first, those that will never ring again last.
+fn Desk.ring_order(mut d: Desk, name: str) -> bool {
+    let all = d.alarms(0)
+    let .Some(i) = d.live_at(name) else { return false }
+    let .List(xs) = d.glass.live[i].w.kept("items") else { return false }
+    let order: Vec<u64> = [a.place for a in all if a.widget == name]
+    if order.len() != xs.len() { return true }
+    let sorted: Vec<WVal> = []
+    let moved = false
+    for k in 0..order.len() {
+        if order[k] >= xs.len() { return true }
+        if order[k] != k { moved = true }
+        sorted.push(xs[order[k]].clone())
+    }
+    if !moved { return true }
+    d.cal_keep(name, move sorted)
+}
+
+/// Puts what a fresh reminder draft would ring into the list that is there, instead of keeping it as a card of its
+/// own. `said` is what was answered when it was made. True when that was done; false leaves the draft to be kept.
+fn Desk.ring_join(mut d: Desk, m: Draft, said: Vec<Line>) -> bool {
+    if m.base != "" || m.live.w.plugin || !ring_list_like(m.live.w) { return false }
+    let .List(new) = m.live.w.kept("items") else { return false }
+    if new.len() == 0 || new.any({ x => ring_wakes(x) }) { return false }
+    let into = d.ring_list_for(m.live.source)
+    if into == "" { return false }
+    let .Some(i) = d.live_at(into) else { return false }
+    let .List(had) = d.glass.live[i].w.kept("items") else { return false }
+    if had.len() + new.len() > RING_JOIN_MOST { return false }
+    let what = w_show(w_ring_field(new[0], "what"))
+    d.glass.next_up = NextSteps.new()
+    d.toast = ""
+    // The same one said again is the one there is.
+    let fresh: Vec<WVal> = [x.clone() for x in new if !had.any({ y => ring_same(x, y) })]
+    if fresh.len() == 0 {
+        d.glass.last = into.clone()
+        d.glass.entry = what.clone()
+        d.show_on(into)
+        d.glass.answer = [Line { text: d.word_with("ring.had", "what", what), tone: 0 }]
+        return true
+    }
+    let all: Vec<WVal> = [x.clone() for x in had]
+    for x in fresh { all.push(x.clone()) }
+    if !d.cal_keep(into, move all) || !d.ring_order(into) { return false }
+    d.ring.old = true
+    d.glass.last = into.clone()
+    d.glass.entry = what.clone()
+    let out: Vec<Line> = [l.clone() for l in said]
+    out.push(Line { text: d.word("ring.joined"), tone: 1 })
+    d.glass.answer = move out
+    d.glass.kept_said = d.word("ring.joined")
+    // "At 18:00" for one Heme took for the morning goes to the line just added, by the words "make it".
+    // Undo is the sentence: what it takes back is a kept value, which the button of a made thing doesn't reach.
+    let offers: Vec<NextUp> = [NextUp { say: d.label("undo"), line: "undo that", does: .Line }]
+    // A morning hour is written as a clock writes it, "06:00", or the evening it had would stay.
+    for x in ring_changes(m.live.source) {
+        let line = if x.starts_with("at ") && x.len() == 7 && x.byte(4) == ':' { "make it at 0${x[3..x.len()]}" } else { "make it $x" }
+        if offers.len() < 3 { next_add(mut offers, x, line) }
+    }
+    d.offer(move offers, into)
+    true
+}

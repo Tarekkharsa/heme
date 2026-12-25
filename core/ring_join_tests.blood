@@ -1,0 +1,128 @@
+/// A second reminder joins the list that is there. The clock starts on Sunday, 15 June 2025, at 15:06:40.
+namespace heme
+
+/// A computer that heard these sentences one after the other.
+fn rj_desk(lines: str) -> Desk {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "pc")
+    d.powers = 2 | SETTLE_SCALES
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    for x in lines.split(" >> ") { d.rj_say(x) }
+    d
+}
+
+fn Desk.rj_say(mut d: Desk, x: str) {
+    d.glass.answer = []
+    d.toast = ""
+    d.submit(x)
+    d.stale = true
+    let _ = d.tick(d.now + 200)
+}
+
+/// The names of the widgets there are.
+fn Desk.rj_widgets(d: Desk) -> str { std.text.join([f.path[8..f.path.len()].clone() for f in d.store.files if f.path.starts_with("widgets/")], " ") }
+
+/// What each line of a list rings for, in its order.
+fn Desk.rj_whats(d: Desk, name: str) -> str {
+    let .Some(i) = d.live_at(name) else { return "" }
+    let .List(xs) = d.glass.live[i].w.kept("items") else { return "" }
+    std.text.join([w_show(w_ring_field(x, "what")) for x in xs], " | ")
+}
+
+fn Desk.rj_said(d: Desk) -> str { std.text.join([l.text.clone() for l in d.glass.answer], " ") }
+
+test "ring join: a second reminder joins the list in the order of time, and undo takes back only that one, in five languages" {
+    for (first, second, early, name, undo) in [
+        ("remind me at 6 to take my pills", "remind me at 5 to call mum", "Call mum", "Reminders", "undo"),
+        ("erinnere mich um 6 an die Tabletten", "erinnere mich um 5, Mama anzurufen", "Mama anzurufen", "Erinnerungen", "rückgängig"),
+        ("rappelle-moi à 18h de prendre mes comprimés", "rappelle-moi à 17h d'appeler maman", "Appeler maman", "Rappels", "annuler"),
+        ("recuérdame a las 6 tomar las pastillas", "recuérdame a las 5 llamar a mamá", "Llamar a mamá", "Recordatorios", "deshacer"),
+        ("ذكرني الساعة 6 بأخذ الدواء", "ذكرني الساعة 5 بالاتصال بأمي", "الاتصال بأمي", "تذكيرات", "تراجع"),
+    ] {
+        let d = rj_desk("$first >> $second")
+        let late = d.rj_whats("reminder").split(" | ")
+        assert d.rj_widgets() == "reminder"
+        assert late.len() == 2 && late[0] == early
+        assert d.shown_name("reminder") == name
+        assert d.rj_said().contains(d.word("ring.joined"))
+        // Its own title says so too, in the person's language.
+        assert d.source_of("reminder").contains("\"$name\" if len(items) > 1")
+        d.rj_say(undo)
+        assert d.rj_widgets() == "reminder" && d.rj_whats("reminder") == late[1]
+    }
+}
+
+test "ring join: it, actually, rename and cancel go to the line just added, and its offers change only that line" {
+    let d = rj_desk("remind me at 5 to call mum >> remind me at 6 to take my pills")
+    d.rj_say("actually 4")
+    assert d.rj_whats("reminder") == "Take my pills | Call mum"
+    d.rj_say("rename it to Tablets")
+    assert d.rj_whats("reminder") == "Tablets | Call mum"
+    d.rj_say("cancel it")
+    assert d.rj_whats("reminder") == "Call mum" && d.rj_widgets() == "reminder"
+    // "At 6:00" under the answer is the other half of the day, for the one just added.
+    let e = rj_desk("remind me at 5 to call mum >> remind me at 6 to take my pills")
+    let offer = [s.clone() for s in e.glass.next_up.all if s.say == "at 6:00"]
+    assert offer.len() == 1 && e.glass.next_up.all.any({ s => s.say == "every day" })
+    e.next_do(offer[0])
+    let _ = e.tick(e.now + 200)
+    assert e.rj_whats("reminder") == "Call mum | Take my pills"
+    let rows = [a.clone() for a in e.alarms(2) if a.what == "Take my pills"]
+    assert rows.len() == 1 && e.alarm_when(rows[0]).contains("6:00") && e.alarm_when(rows[0]).contains("tomorrow")
+    // Said by its name, any line goes; the same one said again is the one there is.
+    let f = rj_desk("remind me at 5 to call mum >> remind me at 6 to take my pills >> cancel the reminder to call mum")
+    assert f.rj_whats("reminder") == "Take my pills"
+    let g = rj_desk("remind me at 5 to call mum >> remind me at 5 to call mum")
+    assert g.rj_whats("reminder") == "Call mum" && g.rj_said().contains("already")
+}
+
+test "ring join: an alarm stays apart, a list the person named keeps to itself, and saved lists stay where they are" {
+    assert rj_desk("wake me at 7 >> remind me at 6 to take my pills").rj_widgets() == "reminder reminder-2"
+    assert rj_desk("remind me at 6 to take my pills >> wake me at 7").rj_widgets() == "reminder reminder-2"
+    // Two lists saved before this: the new one goes to the first, and the second is as it was.
+    let old = catalogue_source("reminder").replace("let title = \"Reminders\" if len(items) > 1 else \"Reminder\"", "let title = \"Reminder\"")
+    assert old != catalogue_source("reminder")
+    let d = rj_desk("")
+    d.store.write(d.time(), "you", "widgets/reminder", old)
+    d.store.write(d.time(), "you", "state/reminder", "{\"items\": [{\"what\": \"Call mum\", \"time\": 1020, \"day\": 20254}]}")
+    d.store.write(d.time(), "you", "widgets/reminder-2", old.replace("widget reminder", "widget reminder-2"))
+    d.store.write(d.time(), "you", "state/reminder-2", "{\"items\": [{\"what\": \"Water the plants\", \"time\": 1140, \"day\": 20254}]}")
+    let _ = d.tick(d.now + 200)
+    d.rj_say("remind me at 6 to take my pills")
+    assert d.rj_widgets() == "reminder reminder-2"
+    assert d.rj_whats("reminder") == "Call mum | Take my pills" && d.rj_whats("reminder-2") == "Water the plants"
+    assert d.shown_name("reminder") == "Reminders"
+    // A list the person called "Tablets" is for that alone.
+    let e = rj_desk("")
+    e.store.write(e.time(), "you", "widgets/reminder", catalogue_source("reminder").replace("let title = \"Reminders\" if len(items) > 1 else \"Reminder\"", "let title = \"Tablets\""))
+    e.store.write(e.time(), "you", "state/reminder", "{\"items\": [{\"what\": \"Morning pill\", \"time\": 480, \"days\": [0, 1, 2, 3, 4, 5, 6]}]}")
+    let _ = e.tick(e.now + 200)
+    e.rj_say("remind me at 5 to call mum")
+    assert e.rj_widgets() == "reminder reminder-2" && e.rj_whats("reminder") == "Morning pill"
+}
+
+test "ring join: each line of the list rings, waits and is done on its own, on both devices of a circle" {
+    let t = ft_two(FAR_SPEAKER)
+    t.pc.shell_line("remind me to feed the cat in 1 minute")
+    t.run(3000)
+    t.phone.shell_line("remind me to walk the dog in 3 minutes")
+    t.run(4000)
+    assert t.pc.rj_widgets() == "reminder" && t.phone.rj_widgets() == "reminder"
+    assert t.pc.rj_whats("reminder") == "Feed the cat | Walk the dog" && t.phone.rj_whats("reminder") == "Feed the cat | Walk the dog"
+    t.run(60_000)
+    assert t.pc.ring_up() && t.phone.ring_up() && t.pc.ring.due.len() == 1 && t.pc.ring.due[0].what == "Feed the cat"
+    // Later on the phone is later on the computer, and the other line still comes at its own time.
+    t.phone.rj_say("later")
+    t.run(2000)
+    assert !t.pc.ring_up() && !t.phone.ring_up()
+    t.run(120_000)
+    assert t.pc.ring_up() && t.pc.ring.due.len() == 1 && t.pc.ring.due[0].what == "Walk the dog" && t.phone.ring.due.len() == 1
+    t.pc.rj_say("done")
+    t.run(3000)
+    assert !t.pc.ring_up() && !t.phone.ring_up() && t.phone.rj_whats("reminder") == "Feed the cat"
+    t.run(600_000)
+    assert t.pc.ring_up() && t.phone.ring_up() && t.phone.ring.due[0].what == "Feed the cat"
+    for f in t.pc.store.files { assert !f.path.contains(".from-") }
+}
+
