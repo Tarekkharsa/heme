@@ -44,7 +44,7 @@ static void ch(u8 c) { if (len < CAP) log[len++] = c; }
 static void str(const char* s) { while (*s) ch(*s++); }
 static void num(u64 n) { char t[24]; int i = 0; do t[i++] = '0' + n % 10; while (n /= 10); while (i) ch(t[--i]); }
 static void field(const char* name, u64 n) { ch(' '); str(name); ch('='); num(n); }
-static void text(const u8* p, u32 n) { ch(' '); for (u32 i = 0; i < n && i < 160; i++) ch(p[i] >= 32 && p[i] < 127 ? p[i] : '~'); }
+static void text(const u8* p, u32 n) { ch(' '); for (u32 i = 0; i < n && i < 240; i++) ch(p[i] >= 32 && p[i] < 127 ? p[i] : '~'); }
 static u32 sum(const u8* p, u32 n) { u32 h = 2166136261u; for (u32 i = 0; i < n; i++) h = (h ^ p[i]) * 16777619; return h; }
 static void end(void) { ch('\n'); dirty = drew = 1; }
 static u32 give(u8* to, u32 cap, const void* s, u32 n) { if (n > cap) return 0; for (u32 i = 0; i < n; i++) to[i] = ((const u8*)s)[i]; return n; }
