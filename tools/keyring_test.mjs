@@ -117,6 +117,41 @@ try {
   // Forgetting.
   r = await deed('service_key_forget', { host }); check('a key is forgotten', r.code === 0 && r.out.trim() === '' && !fs.readFileSync(keyring.keysFile, 'utf8').includes('topsecret'), r.out)
   await deed('service_key_keep', { host, key: KEY })
+
+  // One person, from the wish to the widget: the real kernel and the real companion. The service's name ends in "invalid",
+  // which no computer ever finds, so the last step is that the companion looked for it and said so.
+  {
+    const { person } = await import('./person.mjs')
+    const there = 'tasks.heme-test.invalid', widget = `widget tasks\nabout My open tasks\nsize 60 8\nneeds key ${there}\nget now every 15m "https://${there}/v1"\n\nshow\n  if now.ready\n    text now.name\n  else\n    dim now.why\n`
+    const did = []; let p
+    p = await person({
+      powers: 1 | 2 | 16, model: q => q.includes('TOP LEVEL') ? widget : 'MAKE show my open tasks',
+      job: (kind, body, id) => {
+        did.push(kind === 'do' ? JSON.parse(Buffer.from(body)).name : kind)
+        run([kind], Buffer.from(body)).then(({ code, out }) => { const b = Buffer.from(out), at = p.e.blood_alloc(Math.max(16, b.length), 16) >>> 0; new Uint8Array(p.e.memory.buffer).set(b, at); p.e.heme_job_in(p.h, id, code === 0 ? 1 : 0, at, b.length) })
+        return null
+      }
+    })
+    const until = async re => { for (let k = 0; k < 200 && !p.shows(re); k++) { p.tick(); await new Promise(r => setTimeout(r, 30)) } return p.shows(re) }
+    p.key(27); p.say('show my open tasks from my task service'); p.wait(1500)
+    check('the person reads before keeping it that it uses a key and never sees it', p.shows(/with your key/) && p.shows(/sees the key/), p.text())
+    p.type('y')
+    check('the widget says that it needs a key, and for what', await until(/Needs your key for tasks/), p.text())
+    p.key(27); p.say('what needs me'); p.wait(900)
+    check('and it stands under what needs the person', p.press(/needs your key for/), p.text()); p.wait(900)
+    p.press(/Give the key/); p.wait(200); p.paste(KEY)
+    check('the key shows as dots', p.shows(/•••••/) && !p.text().includes('topsecret'), p.text())
+    p.key(13)
+    check('the companion keeps it', await until(/The key is kept/) && JSON.parse(fs.readFileSync(keyring.keysFile)).keys[there].key === KEY, p.text())
+    check('and nothing was asked of the service yet', !did.includes('service_get'), did)
+    p.wait(900); p.press(/Let it use the key/); p.wait(1000)
+    check('a card names the widget and the service', p.shows(/use your key for tasks\.heme-test\.invalid/), p.text())
+    p.key('y'.charCodeAt(0)); p.wait(200); p.key(27)
+    check('after the yes the companion looks for the service', await until(/cannot be found/) && did.includes('service_get'), p.text() + did)
+    const everything = Buffer.concat([Buffer.from(p.save()), Buffer.from(p.text()), Buffer.from(p.asked.join())])
+    check('the key is in nothing Heme saves, shows or tells an AI, and nothing went out without it', p.asked.length > 0 && !everything.includes('topsecret') && p.fetched.length === 0, p.fetched)
+  }
+
   r = await run(['setup', 'keys'], 'y\n'); check('turned off, no key is left', /Off\./.test(r.out) && !fs.existsSync(keyring.keysFile), r.out)
   r = await deed('service_keys'); check('and nothing is answered', r.code === 1)
 } finally {
