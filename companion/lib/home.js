@@ -8,6 +8,7 @@
 import { rmSync } from "node:fs"
 import { join } from "node:path"
 import { configDir, dataDir, Fail, isObject, oneLine, privateDir, readJson, sleep, writeJson } from "./common.js"
+import { planLines } from "./plans.js"
 
 export const keyFile = join(dataDir, "home-key.json")
 export const choicesFile = join(configDir, "home.json")
@@ -293,13 +294,14 @@ export const readHome = async (session, chosen = choices()) => {
  * The list a device gets: a line for each room and each thing, with "¦" between the parts (a tab would not
  * survive the cleaning of every answer) and "|" between other names. Names hold neither. It has to fit the
  * 8,000 bytes of an answer, so what matters least goes first: sensors without a room, other sensors, things without a room.
+ * The plans of this computer and what came of them stand before the things (companion/lib/plans.js).
  */
 export const listed = (home, now = Date.now()) => {
   const order = (one) => one.kind === "sensor" ? (one.room ? (["temperature", "humidity", "door", "window", "garage_door", "moisture", "lock"].includes(one.cls) ? 2 : 3) : 4) : one.room ? 0 : 1
   const things = [...home.things].sort((a, b) => order(a) - order(b) || a.room.localeCompare(b.room) || a.name.localeCompare(b.name))
   const head = [`home 1¦${Math.floor(now / 1000)}¦${plain(home.version, 20)}¦${home.unit}`]
   const rooms = home.rooms.filter((room) => things.some((one) => one.room === room.id)).map((room) => `room¦${room.id}¦${room.name}¦${room.aliases.join("|")}`)
-  const lines = [...head, ...rooms]
+  const lines = [...head, ...rooms, ...planLines()]
   let size = lines.reduce((n, line) => n + Buffer.byteLength(line) + 1, 0), shown = 0
   for (const one of things) {
     const line = ["thing", one.id, one.room, one.kind, one.cls, one.risky ? "1" : "0", one.state, one.now, one.target, one.unit, one.changed, one.name, one.aliases.join("|")].join("¦")

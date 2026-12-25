@@ -17,6 +17,7 @@ import { settings, voices } from "./settings.js"
 import { aiDir, engineFile, engineVersion, thinks } from "./think.js"
 import * as t3 from "./t3.js"
 import * as house from "./home.js"
+import { forgetPlans } from "./plans.js"
 
 const say = (text = "") => process.stdout.write(text + "\n")
 let lines
@@ -366,7 +367,7 @@ const setupLogin = async () => {
 }
 
 // ------------------------------------------------------------------------------------------- home
-const homeActions = ["home_look", "home_watch", "home_set", "home_open"]
+const homeActions = ["home_look", "home_watch", "home_set", "home_open", "home_plan", "home_unplan"]
 const allowHome = (on) => {
   const old = readJson(handsFile) ?? {}, actions = isObject(old.actions) ? old.actions : {}
   for (const name of homeActions) actions[name] = { ...actions[name], on }
@@ -382,6 +383,7 @@ const setupHome = async () => {
     say(`It is connected to ${was.address} now.`)
     if (await yes("Forget the key, so that no device can use the home through this computer?")) {
       house.forget()
+      forgetPlans()
       allowHome(false)
       return say("Forgotten. You can also delete the key in Home Assistant: your name, Security, Long-lived access tokens.")
     }

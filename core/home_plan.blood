@@ -1,0 +1,449 @@
+/// Deeds at home at a time: "turn on the hall light at sunset", "turn off the heating at 10 pm", "every weekday at 7 open
+/// the blinds", "in 20 minutes turn off the lamp". Every device of a circle would ring by itself, so no device keeps such a
+/// deed: it proposes it to the one computer whose companion talks to Home Assistant, which keeps it and does it once
+/// (companion/lib/plans.js). Here: reading the time out of a sentence, proposing, showing what is planned and what came of
+/// it, and taking a plan away. docs/HOME.md says why it is done this way.
+namespace heme
+
+/// How long "undo" right after a plan takes that plan away.
+const HOME_UNDO: u64 = 600_000
+/// A deed that was done this long ago or less is told once, quietly, when the list shows it.
+const HOME_TELL: u64 = 1_800_000
+
+// Reading the time
+
+/// Marks where a way of row `key` stands among the words not marked yet, the longest ways first. True when one did.
+fn home_mark(w: Vec<str>, mut cut: Vec<bool>, key: str) -> bool {
+    let ways: Vec<Vec<str>> = []
+    for way in said_row(key).split("|") { if way != "" { ways.push(way.split(" ")) } }
+    let any = false
+    let size: u64 = 6
+    while size > 0 {
+        for p in ways {
+            if p.len() != size || p.len() > w.len() { continue }
+            for i in 0..w.len() - p.len() + 1 {
+                let same = true
+                for k in 0..p.len() { if cut[i + k] || w[i + k] != p[k] { same = false } }
+                if !same { continue }
+                any = true
+                for k in 0..p.len() { cut[i + k] = true }
+            }
+        }
+        size -= 1
+    }
+    any
+}
+
+/// A time of day written as one word: "19:30", "7", "7pm", "22h", "22h30", "19.30". Its minute, whether it was marked
+/// as a time by its writing, and 1 for am, 2 for pm, 0 for neither.
+fn home_clock_word(x: str) -> Option<(u64, bool, u64)> {
+    if x.len() == 0 || x.len() > 7 || x.byte(0) < '0' || x.byte(0) > '9' { return .None }
+    let half: u64 = 0
+    let s = x.clone()
+    if s.ends_with("am") { half = 1; s = s[0..s.len() - 2].clone() } else if s.ends_with("pm") { half = 2; s = s[0..s.len() - 2].clone() }
+    let sep = s.len()
+    for i in 0..s.len() { if sep == s.len() && (s.byte(i) == ':' || s.byte(i) == 'h' || s.byte(i) == '.') { sep = i } }
+    let hh = s[0..sep].clone()
+    let mm = if sep + 1 < s.len() { s[sep + 1..s.len()].clone() } else { "" }
+    if !home_digits(hh) || hh.len() > 2 || mm != "" && (!home_digits(mm) || mm.len() != 2) { return .None }
+    // "21.5" is a number, "7." a sentence's end; a point is a time only before two figures.
+    if sep < s.len() && s.byte(sep) == '.' && mm == "" { return .None }
+    let h = std.num.parse_u64(hh) ?? 99
+    let m = if mm == "" { 0 } else { std.num.parse_u64(mm) ?? 99 }
+    if h > 24 || m > 59 || h == 24 && m > 0 || half != 0 && (h == 0 || h > 12) { return .None }
+    .Some((h % 24 * 60 + m, sep < s.len(), half))
+}
+
+fn home_slot_text(m: u64) -> str { "${two(m / 60 % 24)}:${two(m % 60)}" }
+fn home_slot_minute(s: str) -> u64 { if s.len() < 5 { 0 } else { (std.num.parse_u64(s[0..2]) ?? 0) * 60 + (std.num.parse_u64(s[3..5]) ?? 0) } }
+
+/// Days since 1970 of "2026-12-25".
+fn home_day_number(s: str) -> u64 {
+    if !home_date_ok(s) { return 0 }
+    let y = std.num.parse_u64(s[0..4]) ?? 0
+    let m = std.num.parse_u64(s[5..7]) ?? 0
+    let d = std.num.parse_u64(s[8..10]) ?? 0
+    less(367 * y + 275 * m / 9 + d, 7 * (y + (m + 9) / 12) / 4 + 719_574)
+}
+
+/// What leads up to a time goes with it: "at", "um", "a las", "every"; and an "and" between two days.
+fn home_lead(w: Vec<str>, mut cut: Vec<bool>) {
+    let k = w.len()
+    while k > 1 {
+        k -= 1
+        if !cut[k] || cut[k - 1] { continue }
+        let j = k
+        while j > 0 && !cut[j - 1] && (said_listed(said_row("home.when.lead"), w[j - 1]) || said_listed(said_row("home.at"), w[j - 1]) || said_listed(said_row("home.every"), w[j - 1])) {
+            j -= 1
+            cut[j] = true
+        }
+    }
+    for i in 1..w.len() { if i + 1 < w.len() && !cut[i] && cut[i - 1] && cut[i + 1] && said_listed(said_row("home.and"), w[i]) { cut[i] = true } }
+}
+
+fn home_left(w: Vec<str>, cut: Vec<bool>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..w.len() { if !cut[i] { out.push(w[i].clone()) } }
+    out
+}
+
+/// The words without what says when, and what that is: `next 22:00`, `next 07:00?` (7 or 19, whichever comes first),
+/// `day 1 07:00` (tomorrow), `week 1 07:00` (next Monday), `days 62 07:00` (every weekday; Sunday is 1, as in the rings),
+/// `in 20` (minutes), each with sunset or sunrise for the hour. `notice` for a moment nobody can see ("when I go to bed"),
+/// `?` for a time that isn't understood whole, "" when nothing in the words says when.
+pub fn home_when(w: Vec<str>) -> (Vec<str>, str) {
+    let cut: Vec<bool> = []
+    for _ in w { cut.push(false) }
+    if home_mark(w, mut cut, "home.notice") { return (home_left(w, cut), "notice") }
+    let slot = ""
+    if home_mark(w, mut cut, "home.sunset") { slot = "sunset" } else if home_mark(w, mut cut, "home.sunrise") { slot = "sunrise" }
+    let half: u64 = 0
+    if home_mark(w, mut cut, "home.pm") { half = 2 }
+    // "am" alone is English only after a time: "am Montag" is German for on Monday.
+    let held: Vec<u64> = []
+    for i in 0..w.len() {
+        if cut[i] || w[i] != "am" || i > 0 && home_clock_word(w[i - 1]) is .Some(_) { continue }
+        if i + 1 < w.len() && said_listed(said_row("home.am"), "am ${w[i + 1]}") { continue }
+        cut[i] = true
+        held.push(i)
+    }
+    if home_mark(w, mut cut, "home.am") { half = if half == 2 { 0 } else { 1 } }
+    for i in held { cut[i] = false }
+    // Days of the week: a habit ("mondays", "every Monday", "les lundis", "كل يوم اثنين"), or one alone, the next one.
+    let mask: u64 = 0
+    let week: u64 = 7
+    for k in 0u64..7 { if home_mark(w, mut cut, "home.days.$k") { mask = mask | 1u64 << k.to_u8() } }
+    for k in 0u64..7 {
+        for i in 0..w.len() {
+            if cut[i] || !said_listed(said_row("home.day.$k"), w[i]) { continue }
+            cut[i] = true
+            let j = i
+            if j > 0 && !cut[j - 1] && said_listed(said_row("home.day.word"), w[j - 1]) { j -= 1; cut[j] = true }
+            if j > 0 && !cut[j - 1] && said_listed(said_row("home.every"), w[j - 1]) {
+                cut[j - 1] = true
+                mask = mask | 1u64 << k.to_u8()
+            } else { week = k }
+        }
+    }
+    if home_mark(w, mut cut, "home.every.weekday") { mask = mask | 62 }
+    if home_mark(w, mut cut, "home.every.weekend") { mask = mask | 65 }
+    if home_mark(w, mut cut, "home.every.day") { mask = 127 }
+    // "Every Monday and Thursday": the second day is a habit too.
+    if mask != 0 && week < 7 { mask = mask | 1u64 << week.to_u8(); week = 7 }
+    let tomorrow = home_mark(w, mut cut, "home.tomorrow")
+    // How long from now: "in 20 minutes", "dans 2 heures", "dentro de 10 minutos", "بعد ساعة".
+    let after: u64 = 0
+    for k in 0..w.len() {
+        if cut[k] || after != 0 { continue }
+        let hours = said_listed(said_row("home.hours"), w[k])
+        // "Two hours", "zwei Stunden", "ساعتين": two of them, in one word or two.
+        let pair2 = hours && k > 0 && !cut[k - 1] && said_listed(said_row("home.hours.two"), "${w[k - 1]} ${w[k]}")
+        let pair = pair2 || said_listed(said_row("home.hours.two"), w[k])
+        if !hours && !pair && !said_listed(said_row("home.minutes"), w[k]) { continue }
+        let n: u64 = if pair { 2 } else { 0 }
+        let from_ = if pair2 { k - 1 } else { k }
+        if n == 0 && k > 0 && !cut[k - 1] && home_digits(w[k - 1]) && w[k - 1].len() <= 4 { n = std.num.parse_u64(w[k - 1]) ?? 0; from_ = k - 1 }
+        else if n == 0 && k > 0 && !cut[k - 1] && said_listed(said_row("home.one"), w[k - 1]) { n = 1; from_ = k - 1 }
+        let one = from_ > 0 && !cut[from_ - 1] && said_listed(said_row("home.in"), w[from_ - 1])
+        let two_ = from_ > 1 && !cut[from_ - 2] && said_listed(said_row("home.in"), "${w[from_ - 2]} ${w[from_ - 1]}")
+        if !one && !two_ { continue }
+        // "بعد ساعة": an hour without a number is one.
+        if n == 0 { n = 1 }
+        let m = if hours || pair { n * 60 } else { n }
+        if m == 0 || m > 1440 { continue }
+        after = m
+        for i in (if two_ { from_ - 2 } else { from_ - 1 })..k + 1 { cut[i] = true }
+    }
+    // A time of day: written as one ("19:30", "7pm", "22h"), or a number after "at" or before "o'clock".
+    let q = ""
+    for i in 0..w.len() {
+        if cut[i] || slot != "" { continue }
+        let .Some((m, marked, own)) = home_clock_word(w[i]) else { continue }
+        let next = if i + 1 < w.len() { w[i + 1].clone() } else { "" }
+        // "to 21 degrees", "auf 40 Prozent": an amount, not a time.
+        if said_listed(said_row("home.unit.deg"), next) || said_listed(said_row("home.unit.pct"), next) || w[i].ends_with("%") || w[i].ends_with("°") { continue }
+        let clock = said_listed(said_row("home.clock"), next)
+        let led = i > 0 && said_listed(said_row("home.at"), w[i - 1])
+        if !(marked || own != 0 || clock || led) { continue }
+        cut[i] = true
+        if clock { cut[i + 1] = true }
+        let h = if own != 0 { own } else { half }
+        let sure = h == 0 && (m >= 720 || m == 0 || w[i].starts_with("0"))
+        // "At 10" today is whichever 10 comes first; on a day or every day the rings' own rule decides.
+        let (minute, maybe) = if sure { (m, "") } else if h == 0 && mask == 0 && !tomorrow && week == 7 { (m, "?") } else { ring_hour(m, h, false, false, mask != 0, tomorrow || week < 7) }
+        slot = home_slot_text(minute)
+        q = maybe.clone()
+    }
+    let vague = home_mark(w, mut cut, "home.when")
+    if slot == "" && mask == 0 && week == 7 && !tomorrow && after == 0 && !vague && half == 0 { return (w.clone(), "") }
+    home_lead(w, mut cut)
+    let rest = home_left(w, cut)
+    if after != 0 { return (rest, if slot == "" && mask == 0 && week == 7 && !tomorrow { "in $after" } else { "?" }) }
+    if slot == "" { return (rest, "?") }
+    if mask != 0 { return (rest, if tomorrow || week < 7 { "?" } else { "days $mask $slot" }) }
+    if tomorrow { return (rest, if week < 7 { "?" } else { "day 1 $slot" }) }
+    if week < 7 { return (rest, "week $week $slot") }
+    (rest, "next $slot$q")
+}
+
+// Who planned, and who still may
+
+/// The devices that may still have plans done at this computer: those a person allowed here to act, and this computer.
+fn Desk.home_who(d: Desk) -> str {
+    let out: Vec<str> = [d.far_id()]
+    for t in d.far.hands.trusted { if t.level is .Act | .Ask { out.push(t.id.clone()) } }
+    std.text.join(out, " ")
+}
+
+/// A deed for the companion here, with who asked for it and who may still have plans done: fields that only this device
+/// writes, outside the arguments the asking device chose (companion/lib/do.js).
+pub fn Desk.home_signed(d: Desk, json: str, by: str) -> str {
+    if !json.ends_with("}") { return json.clone() }
+    "${json[0..json.len() - 1]},\"by\":${hands_json_text(by)},\"who\":${hands_json_text(d.home_who())}}"
+}
+
+/// The computer's companion hears at once when a device may not act any more, so that its plans stop with it.
+fn Desk.home_who_tick(mut d: Desk) {
+    if !d.far.hands_kept || !d.home_here() || hands_find_offer(d.far.hands.offers, "home_plan") is .None { return }
+    let who = d.home_who()
+    if who == d.home.who_sent { return }
+    d.home.who_sent = who
+    let job = d.far.next
+    d.far_job(.Home, "do", far_bytes(d.home_signed(hands_json_deed(job, "home_look", []), d.far_id())), "", 0, 0, "")
+}
+
+/// Whether the computer that talks to the home keeps plans: its companion offers home_plan.
+fn Desk.home_plans_here(d: Desk) -> bool {
+    if d.home_here() { return hands_find_offer(d.far.hands.offers, "home_plan") is .Some(_) }
+    for h in d.far.hands.hosts { if h.id == d.home.from_ && hands_find_offer(h.offers, "home_plan") is .Some(_) { return true } }
+    false
+}
+
+/// Now by this device's wall clock. The home's own zone decides at the companion; this is only for the words.
+fn Desk.home_local(d: Desk) -> u64 { ring_local(d.time(), d.zone) }
+
+// Proposing
+
+/// A timed sentence before anything is looked up: what can't be planned is said at once.
+fn Desk.home_plan_first(mut d: Desk, s: HomeSaid) -> bool {
+    if !d.home_plans_here() {
+        let name = if d.home.from_ == d.far_id() || d.home_here() { d.link.name.clone() } else { d.peer_name(d.home.from_) }
+        d.home_tell(d.word_with("home.later", "name", name), 6)
+        return true
+    }
+    if s.when == "notice" { d.home_tell(d.word("home.plan.notice"), 6); return true }
+    if s.when == "?" || s.when == "" { d.home_tell(d.word("home.plan.when"), 6); return true }
+    if s.verb is "lock" | "unlock" { d.home_tell(d.word("home.why.risky"), 6); return true }
+    false
+}
+
+/// The time as the companion takes it: "next 07:00?" is whichever of 7:00 and 19:00 comes first by this device's clock,
+/// "week 1 07:00" the next Monday.
+fn Desk.home_when_send(d: Desk, when: str) -> str {
+    let p = when.split(" ")
+    let now_m = d.home_local() / 60_000 % 1440
+    if p.len() == 2 && p[0] == "next" && p[1].ends_with("?") {
+        let m = home_slot_minute(p[1])
+        let pick = if m > now_m { m } else if m + 720 < 1440 && m + 720 > now_m { m + 720 } else { m }
+        return "next ${home_slot_text(pick)}"
+    }
+    if p.len() == 3 && p[0] == "week" {
+        let k = std.num.parse_u64(p[1]) ?? 0
+        let n = (k + 7 - (d.home_local() / RING_DAY + 4) % 7) % 7
+        if n == 0 && p[2] is "sunset" | "sunrise" { return "next ${p[2]}" }
+        if n == 0 && home_slot_minute(p[2]) <= now_m { n = 7 }
+        return "day $n ${p[2]}"
+    }
+    when.clone()
+}
+
+/// Proposes a plan to the computer that talks to the home. Whatever opens or guards the house is refused here already,
+/// and the companion refuses it again.
+fn Desk.home_plan_deed(mut d: Desk, thing: str, called: str, to: str, risky: bool, when: str) {
+    if risky {
+        d.home_tell(d.word_with("home.plan.risky", "thing", called), 6)
+        return
+    }
+    let from_ = d.home_from()
+    if from_ == "" {
+        d.home_tell(d.word("home.none"), 6)
+        return
+    }
+    d.home.made_said = d.glass.said_last.clone()
+    d.stale = true
+    d.far_deed(Deed { to: from_, name: "home_plan", args: [("thing", thing.clone()), ("called", called.clone()), ("to", to.clone()), ("when", d.home_when_send(when))] }, false)
+}
+
+/// Takes a plan away, at the computer that keeps it.
+fn Desk.home_unplan(mut d: Desk, id: str) {
+    let from_ = d.home_from()
+    if from_ == "" {
+        d.home_tell(d.word("home.none"), 6)
+        return
+    }
+    d.stale = true
+    d.far_deed(Deed { to: from_, name: "home_unplan", args: [("plan", id.clone())] }, false)
+}
+
+// Words
+
+/// "turn on “Hall light”", "set “Bedroom heating” to 21". A plan for all lights of a room names the room.
+fn Desk.home_deed_words(d: Desk, to: str, called: str) -> str {
+    let key = if in_list("on off open close", to) { to.clone() } else { "set" }
+    d.word_with("home.plan.$key", "thing", if called == "all" { d.word("home.rooms.all") } else { called.clone() }).replace("{to}", to)
+}
+
+/// When a plan comes, in the person's words: "today at 22:00", "every weekday at 7:00", "every day at sunset",
+/// "tomorrow at sunrise (8:17)".
+fn Desk.home_when_words(d: Desk, when: str, next: str) -> str {
+    let tongue = d.settle_tongue()
+    let twelve = d.settle.comfort.clock == 12
+    let today = d.home_local() / RING_DAY
+    let p = when.split(" ")
+    let next_time = if next.len() == 16 { ring_minute_text(home_slot_minute(next[11..16]), twelve) } else { "" }
+    if p.len() == 3 && p[0] == "days" {
+        let base = ring_days_said(tongue, std.num.parse_u64(p[1]) ?? 127)
+        if p[2] is "sunset" | "sunrise" { return "$base ${d.word("home.${p[2]}")}" }
+        return ring_at_said(tongue, base, ring_minute_text(home_slot_minute(p[2]), twelve))
+    }
+    let day = if p.len() == 3 && p[0] == "once" { home_day_number(p[1]) } else if next.len() == 16 { home_day_number(next[0..10]) } else { today }
+    let said = ring_day_said(tongue, day, today)
+    if p.len() == 3 && p[2] is "sunset" | "sunrise" { return if next_time != "" { "$said ${d.word("home.${p[2]}")} ($next_time)" } else { "$said ${d.word("home.${p[2]}")}" } }
+    ring_at_said(tongue, said, if p.len() == 3 { ring_minute_text(home_slot_minute(p[2]), twelve) } else { next_time })
+}
+
+/// What came of one time of a plan, in one quiet line: "22:00 turn on “Hall light”: done."
+fn Desk.home_did_words(d: Desk, x: HomeDid) -> str {
+    let time = ring_minute_text(home_slot_minute(x.at[11..16]), d.settle.comfort.clock == 12)
+    d.word("home.did.${x.state}").replace("{time}", time).replace("{deed}", d.home_deed_words(x.to, x.called))
+}
+
+/// Today by this device's clock, as the companion writes a day.
+fn Desk.home_today(d: Desk) -> str {
+    let t = w_date(w_seconds(d.home_local()), 0)
+    "${t.year}-${two(t.month.to_u64())}-${two(t.day.to_u64())}"
+}
+
+// Answers
+
+/// What came of home_plan or home_unplan.
+fn Desk.home_planned(mut d: Desk, name: str, ok: bool, text: str) {
+    let p = text.trim().split("¦")
+    if ok && name == "home_plan" && p.len() == 8 && p[0] == "home planned" && home_plan_id_ok(p[1]) && home_when_ok(p[3]) && (p[4] == "" || home_wall_ok(p[4])) && home_plan_to_ok(p[6]) {
+        d.home.made = p[1].clone()
+        d.home.made_at = d.now
+        let words = d.word(if p[2] == "same" { "home.plan.same" } else { "home.plan.new" }).replace("{deed}", d.home_deed_words(p[6], home_clean(p[7], 48))).replace("{when}", d.home_when_words(p[3], p[4]))
+        // One that comes again says when it comes next.
+        if p[3].starts_with("days ") && p[4] != "" { words = "$words ${d.word_with("home.plan.next", "when", d.home_when_words("once ${p[4][0..10]} ${p[4][11..16]}", ""))}" }
+        d.home_tell(words, 3)
+        let _ = d.home_ask(false)
+        return
+    }
+    if ok && name == "home_unplan" && p.len() == 6 && p[0] == "home unplanned" && home_plan_id_ok(p[1]) && home_when_ok(p[4]) && home_plan_to_ok(p[3]) {
+        if d.home.made == p[1] { d.home.made = "" }
+        if move std.mem.replace(mut d.home.list, .None) is .Some(l) {
+            let kept = l.clone()
+            kept.plans.retain { x => x.id != p[1] }
+            d.home.list = .Some(move kept)
+        }
+        d.home_tell(d.word("home.unplanned").replace("{deed}", d.home_deed_words(p[3], home_clean(p[5], 48))).replace("{when}", d.home_when_words(p[4], "")), 3)
+        let _ = d.home_ask(false)
+        return
+    }
+    if text == "you said no" {
+        d.home_tell(d.word("home.no"), 1)
+        return
+    }
+    let (why, said) = home_why_of(text)
+    d.home.why = why.clone()
+    d.home.said = said.clone()
+    let words = d.home_why_words()
+    d.home.why = ""
+    d.home.said = ""
+    d.home_tell(words, 4)
+}
+
+/// "What is planned at home", or with `today` "what happens at home today": plans, and what came of today's.
+fn Desk.home_plans_say(mut d: Desk, today: bool) {
+    let .Some(l) = d.home.list.clone() else { return }
+    let day = d.home_today()
+    let out: Vec<str> = []
+    let twelve = d.settle.comfort.clock == 12
+    if today {
+        // What happened already, then what is to come, each by its time.
+        let k = l.did.len()
+        while k > 0 {
+            k -= 1
+            let x = l.did[k]
+            if x.at.starts_with(day) && out.len() < 8 { let said = d.home_did_words(x)
+                out.push(if said.ends_with(".") { said[0..said.len() - 1].clone() } else { said }) }
+        }
+        let coming: Vec<(u64, str)> = []
+        for x in l.plans { if x.next.starts_with(day) { coming.push((home_slot_minute(x.next[11..16]), "${ring_minute_text(home_slot_minute(x.next[11..16]), twelve)} ${d.home_deed_words(x.to, x.called)}")) } }
+        coming.sort_by { a, b => a.0.cmp(b.0) }
+        for c in coming { if out.len() < 12 { out.push(c.1.clone()) } }
+        d.home_tell(if out.len() == 0 { d.word("home.today.none") } else { d.word_with("home.today.some", "list", std.text.join(out, "; ")) }, 0)
+        return
+    }
+    for x in l.plans { if out.len() < 12 { out.push("${d.home_deed_words(x.to, x.called)} ${d.home_when_words(x.when, x.next)}") } }
+    if l.plans.len() > 12 { out.push("+${l.plans.len() - 12}") }
+    d.home_tell(if out.len() == 0 { d.word("home.plans.none") } else { d.word_with("home.plans.some", "list", std.text.join(out, "; ")) }, 0)
+}
+
+/// "Stop turning on the hall light": the plans for what the words name, and with a verb only those that do that.
+fn Desk.home_unplan_said(mut d: Desk, s: HomeSaid) {
+    let .Some(l) = d.home.list.clone() else { return }
+    let f = home_find(l, s.phrase, "")
+    let all = home_many(said_words(s.phrase)) && f.room == "" && f.picks.len() == 0
+    let ids: Vec<str> = []
+    let names: Vec<str> = []
+    let offers: Vec<NextUp> = []
+    for x in l.plans {
+        let fits = all && x.thing == "lights:all" || f.room != "" && x.thing == "lights:${f.room}"
+        for i in f.picks { if l.things[i].id == x.thing { fits = true } }
+        if s.amount != "" && !(x.to == s.amount || s.amount == "on" && x.to != "off" && x.to != "close" || s.amount == "off" && x.to == "off" || s.amount == "open" && x.to == "open" || s.amount == "close" && x.to == "close") { fits = false }
+        if !fits || ids.len() >= 3 { continue }
+        ids.push("plan:${x.id}")
+        let say = "${d.home_deed_words(x.to, x.called)} ${d.home_when_words(x.when, x.next)}"
+        names.push(say.clone())
+        offers.push(NextUp { say: clipped(say, 40), line: "plan:${x.id}", does: .Home })
+    }
+    if ids.len() == 0 {
+        d.home_tell(d.word_with("home.unplan.none", "name", s.phrase), 6)
+        return
+    }
+    if ids.len() == 1 {
+        d.home_unplan(ids[0][5..ids[0].len()].clone())
+        return
+    }
+    d.home.choice = ids
+    d.home.choice_said = .Some(s.clone())
+    d.home_tell(d.word_with("home.which", "list", std.text.join(names, ", ")), 6)
+    d.glass.next_up = NextSteps { all: move offers, about: "", until: d.now + 120_000 }
+}
+
+/// "Undo" right after a plan, before any other sentence: the plan goes again.
+fn Desk.home_undo(mut d: Desk) -> bool {
+    if d.home.made == "" || d.now >= d.home.made_at + HOME_UNDO || d.glass.said_last != d.home.made_said { return false }
+    let id = d.home.made.clone()
+    d.home.made = ""
+    d.home_unplan(id)
+    true
+}
+
+/// A deed that was done a moment ago is told once, quietly: one line, never a sound.
+fn Desk.home_news(mut d: Desk) {
+    let .Some(l) = d.home.list.clone() else { return }
+    if l.did.len() == 0 { return }
+    let x = l.did[0]
+    let key = "${x.id} ${x.at}"
+    if key == d.home.told { return }
+    let first = d.home.told == ""
+    d.home.told = key
+    // What came before this device looked the first time is no news.
+    if first { return }
+    let at = (home_day_number(x.at[0..10]) * 1440 + home_slot_minute(x.at[11..16])) * 60_000
+    if d.home_local() >= at + HOME_TELL || d.glass.answer.len() > 0 || d.over != .None { return }
+    d.glass.answer = [Line { text: d.home_did_words(x), tone: 1 }]
+    d.stale = true
+}

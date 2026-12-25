@@ -50,13 +50,17 @@ pub struct Home {
     given: Vec<ShelfLock>, opens: Vec<HomeOpen>
     /// The person's last sentence, to do once more after a fresh look when its thing was renamed meanwhile.
     last: Option<HomeSaid>, redone: bool
+    /// The plan made last, when, and the sentence that made it: "undo" takes it away right after.
+    made: str, made_at: u64, made_said: str
+    /// Who may have plans done, as last told to the companion here, and the last deed of a plan that was told.
+    who_sent: str, told: str
 }
 
 pub fn Home.new() -> Home {
     Home {
         from_: "", list: .None, got: 0, why: "", said: "", asked: 0, out: [], key: .None, key_at: 0, since: 0, waiting: false
         wish: .None, wish_until: 0, choice: [], choice_said: .None, room: "", pick: 0, pressed: false, note: "", later: 0, fails: 0
-        busy: [], given: [], opens: [], last: .None, redone: false
+        busy: [], given: [], opens: [], last: .None, redone: false, made: "", made_at: 0, made_said: "", who_sent: "", told: ""
     }
 }
 
@@ -162,6 +166,7 @@ fn Desk.home_in(mut d: Desk, at: u64, ok: bool, text: str) {
             d.home.said = ""
             d.home.fails = 0
             d.home.later = 0
+            d.home_news()
             if d.home.wish.clone() is .Some(s) {
                 d.home.wish = .None
                 d.home_run(s)
@@ -199,6 +204,15 @@ fn home_why_of(text: str) -> (str, str) {
     if t.contains("may have happened") { return ("broke", "") }
     if t.contains(" now. Nothing was done") || t.contains("not in Home Assistant any more") { return ("renamed", "") }
     if t.contains("needs its code") { return ("code", "") }
+    // What a plan was refused for (companion/lib/plans.js).
+    if t.contains("never does it at a set time") { return ("plan.risky", "") }
+    if t.contains("Only an absolute state") { return ("cant", "") }
+    if t.starts_with("That one is called") { return ("renamed", "") }
+    if t.contains("plans at home already") { return ("plan.many", "") }
+    if t.contains("passed already") { return ("plan.passed", "") }
+    if t.contains("doesn't say where the home is") { return ("plan.where", "") }
+    if t.contains("not there any more") { return ("plan.gone", "") }
+    if t.contains("Only Heme on this computer can plan") { return ("level", "") }
     if t.contains("not connected") || t.contains("is turned off") || t.contains("not allowed") || t.contains("no action called") { return ("notset", "") }
     if t.contains("too long") || t.contains("gave no answer") || t.contains("didn't answer") { return ("slow", "") }
     if t.contains("always asks first") { return ("asks", "") }
@@ -213,6 +227,7 @@ fn Desk.home_why_words(d: Desk) -> str {
     let name = if d.home.from_ == d.far_id() { d.link.name.clone() } else { d.peer_name(d.home.from_) }
     let w = d.home.why
     if w == "said" || w == "other" { return d.word_with("home.why.$w", "text", d.home.said) }
+    if w.starts_with("plan.") { return d.word("home.why.${w[5..w.len()]}") }
     if w == "" { return d.word("home.why.slow") }
     d.word_with("home.why.$w", "name", name)
 }
@@ -376,7 +391,7 @@ fn Desk.home_claim(d: Desk, line: str) -> Option<HomeSaid> {
     let s = home_said(line)?
     // Where no home was ever reached, only the view says how to get one; the rest is answered as before.
     if d.home.from_ == "" && d.home_from() == "" { return if s.verb == "show" && s.phrase == "" { .Some(s) } else { .None } }
-    if s.verb is "still" | "all.on" | "all.off" | "warm" || s.verb == "show" && s.phrase == "" { return .Some(s) }
+    if s.verb is "still" | "all.on" | "all.off" | "warm" | "plans" | "today" | "unplan" || s.verb == "show" && s.phrase == "" { return .Some(s) }
     if d.home.list is .Some(l) {
         let f = home_find(l, home_phrase(s), if s.verb is "is" | "show" { "" } else { home_can(s) })
         if f.score > 0 || f.room != "" { return .Some(s) }
@@ -419,10 +434,6 @@ fn Desk.home_tell(mut d: Desk, text: str, tone: u32) {
 /// Does what a sentence asked, now or as soon as the list is there.
 fn Desk.home_run(mut d: Desk, s: HomeSaid) {
     d.home.choice = []
-    if s.later {
-        d.home_tell(d.word("home.later"), 6)
-        return
-    }
     if d.home_from() == "" {
         d.home_tell(if d.home.from_ != "" { d.word_with("home.why.lost", "name", d.peer_name(d.home.from_)) } else { d.word("home.none") }, 6)
         return
@@ -437,7 +448,17 @@ fn Desk.home_run(mut d: Desk, s: HomeSaid) {
         if d.over != .Home && !(d.far.voice.phase is .Doing | .Thinking) { d.glass.answer = [Line { text: d.word("home.asking"), tone: 1 }] }
         return
     }
+    // Before the list: what can't be planned anyway needs no look at the home.
+    if s.later && d.home_plan_first(s) { return }
     let .Some(l) = d.home.list.clone() else { return }
+    if s.verb == "plans" || s.verb == "today" {
+        d.home_plans_say(s.verb == "today")
+        return
+    }
+    if s.verb == "unplan" {
+        d.home_unplan_said(s)
+        return
+    }
     if s.verb == "show" {
         let f = home_find(l, s.phrase, "")
         d.home_view(f.room)
@@ -450,7 +471,7 @@ fn Desk.home_run(mut d: Desk, s: HomeSaid) {
         return
     }
     if s.verb == "all.on" || s.verb == "all.off" {
-        d.home_group("", if s.verb == "all.on" { "on" } else { "off" })
+        d.home_group("", if s.verb == "all.on" { "on" } else { "off" }, s)
         return
     }
     if s.verb == "is" || s.verb == "warm" {
@@ -475,7 +496,7 @@ fn Desk.home_run(mut d: Desk, s: HomeSaid) {
         let lights = true
         for i in f.picks { if l.things[i].kind != "light" { lights = false } }
         if lights && f.picks.len() > 1 || f.picks.len() == 0 && f.room != "" || f.picks.len() > 0 && f.score == 1 && lights {
-            d.home_group(f.room, s.verb)
+            d.home_group(f.room, s.verb, s)
             return
         }
     }
@@ -553,6 +574,10 @@ pub fn Desk.home_chosen(mut d: Desk, id: str) {
     d.home.choice = []
     d.home.choice_said = .None
     d.glass.next_up = NextSteps.new()
+    if id.starts_with("plan:") {
+        d.home_unplan(id[5..id.len()].clone())
+        return
+    }
     let .Some(l) = d.home.list.clone() else { return }
     for t in l.things { if t.id == id {
         d.home_do(t, s)
@@ -568,6 +593,10 @@ fn Desk.home_do(mut d: Desk, t: HomeThing, s: HomeSaid) {
     let to = home_to(t, s)
     if to == "" {
         d.home_tell(d.word_with("home.cant", "thing", t.name), 6)
+        return
+    }
+    if s.later {
+        d.home_plan_deed(t.id, t.name, to, t.risky || to is "lock" | "unlock" | "arm" | "disarm", s.when)
         return
     }
     d.home_deed(t.id, t.name, to, t.risky)
@@ -587,9 +616,13 @@ fn Desk.home_deed(mut d: Desk, thing: str, called: str, to: str, risky: bool) {
 }
 
 /// All lights of a room, or of the whole home, on or off together.
-fn Desk.home_group(mut d: Desk, room: str, to: str) {
+fn Desk.home_group(mut d: Desk, room: str, to: str, s: HomeSaid) {
     let .Some(l) = d.home.list.clone() else { return }
     let name = if room == "" { "all" } else { d.home_room_name(l, room) }
+    if s.later {
+        d.home_plan_deed(if room == "" { "lights:all" } else { "lights:$room" }, name, to, false, s.when)
+        return
+    }
     d.home_deed(if room == "" { "lights:all" } else { "lights:$room" }, name, to, false)
 }
 
@@ -597,6 +630,10 @@ fn Desk.home_group(mut d: Desk, room: str, to: str) {
 pub fn Desk.home_result(mut d: Desk, name: str, ok: bool, text: str) {
     d.stale = true
     if name == "home_look" || name == "home_watch" { return }
+    if name == "home_plan" || name == "home_unplan" {
+        d.home_planned(name, ok, text)
+        return
+    }
     let done = home_done(text)
     if !ok || done is .None {
         d.home.busy = []
@@ -724,6 +761,14 @@ fn Desk.home_rows(d: Desk) -> Vec<HomeRow> {
             out.push(HomeRow { what: "t", at: i, label: t.name.clone(), hint: hint.clone(), read: "${t.name}, $hint", on: home_still_on(t) })
         }
     }
+    // What is planned, each with a press that takes it away. Only in the view of the whole home.
+    if d.home.room == "" && l.plans.len() > 0 {
+        out.push(HomeRow { what: "plans", at: 0, label: d.word("home.plans.title"), hint: "${l.plans.len()}", read: d.word("home.plans.title"), on: false })
+        for x in l.plans {
+            let deed = d.home_deed_words(x.to, x.called)
+            out.push(HomeRow { what: "plan:${x.id}", at: 0, label: deed.clone(), hint: d.home_when_words(x.when, x.next), read: d.word_with("home.plan.take", "deed", deed), on: false })
+        }
+    }
     out.push(HomeRow { what: "close", at: 0, label: d.label("close"), hint: "", read: "", on: false })
     out
 }
@@ -759,6 +804,12 @@ fn Desk.home_lines(d: Desk) -> Vec<Line> {
     if d.home.list is .Some(l) {
         if l.things.len() == 0 { out.push(Line { text: d.word("home.empty"), tone: 6 }) }
         if l.more > 0 && !d.tiny() { out.push(Line { text: d.word_with("home.more", "n", "${l.more}"), tone: 1 }) }
+    }
+    // What came of today's plans, quietly, the newest first.
+    if d.home.room == "" && !d.tiny() && d.home.list is .Some(l) {
+        let day = d.home_today()
+        let n: u64 = 0
+        for x in l.did { if x.at.starts_with(day) && n < 3 { out.push(Line { text: d.home_did_words(x), tone: 1 }); n += 1 } }
     }
     if d.home.note != "" { out.push(Line { text: d.home.note.clone(), tone: 0 }) }
     out
@@ -827,7 +878,7 @@ pub fn Desk.draw_home(mut d: Desk, t: Theme) {
         let half = less(b.w, right + 8) / 2
         let hint = if columns(row.hint) > half && row.hint.contains(" ") { row.hint.split(" ")[0].clone() } else { row.hint.clone() }
         let own = smaller(columns(hint), half)
-        let room = row.what.starts_with("room:") || row.what == "all"
+        let room = row.what.starts_with("room:") || row.what == "all" || row.what == "plans"
         let fore = if on { t.panel } else if row.what == "close" || room { t.cool } else { t.fg }
         // Narrow, "Kitchen ceiling" under Kitchen is "ceiling": otherwise every row of a room is cut to its room's name.
         let name = if row.what == "t" && b.w < 30 && d.home.list is .Some(l) && row.at < l.things.len() { home_short(row.label, d.home_room_name(l, l.things[row.at].room)) } else { row.label.clone() }
@@ -897,6 +948,12 @@ fn Desk.home_choose(mut d: Desk, k: u64, how: u64) {
         d.home.pick = 0
         return
     }
+    if row.what == "plans" { return }
+    if row.what.starts_with("plan:") {
+        d.home.note = ""
+        d.home_unplan(row.what[5..row.what.len()].clone())
+        return
+    }
     let .Some(l) = d.home.list.clone() else { return }
     let t = l.things[row.at]
     if how != 0 {
@@ -941,6 +998,7 @@ pub fn Desk.home_takes(d: Desk, x: u64, y: u64) -> bool { false }
 
 pub fn Desk.home_tick(mut d: Desk) {
     if d.home.given.len() > 0 { d.home_guard() }
+    d.home_who_tick()
     let late: Vec<u64> = []
     for i in 0..d.home.out.len() { if d.now >= d.home.out[i].until { late.push(i) } }
     // From the end, so that the places stay right.
