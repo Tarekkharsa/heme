@@ -529,7 +529,16 @@ pub fn is_copy(path: str) -> bool { path.contains(".from-") }
 pub fn gives_rights(path: str, text: str) -> bool {
     if path.starts_with("plugins/") { return true }
     if !path.starts_with("widgets/") { return false }
-    for l in text.lines() { for w in ["needs", "uses"] { if l.trim() == w || l.trim().starts_with("$w ") { return true } } }
+    asks_right(text, ["needs", "uses"])
+}
+
+/// Whether a widget's text has a line that begins with one of these words, read the way `read_widget` reads it: with a
+/// space, a tab or a colon after the word, and also when all of it is set in.
+pub fn asks_right(text: str, words: [str]) -> bool {
+    for l in text.lines() {
+        let first = w_first(l.trim())
+        for w in words { if first == w { return true } }
+    }
     false
 }
 
@@ -586,6 +595,11 @@ pub fn Desk.sync(mut d: Desk) {
     }
     d.glass.plugins = move plugins
 
+    // What was read with a key stays behind when something else takes the widget's place: it goes with the old one.
+    let wiped: Vec<str> = []
+    for l in d.glass.live { if keyring_of(l.w.needs) is .Some(n) { if !keyring_stays(d.store.files, l.name, n) { wiped.push(l.name.clone()) } } }
+    for name in wiped { d.keyring_wipe(name) }
+
     let live: Vec<LiveWidget> = []
     let old = std.mem.replace(mut d.glass.live, [])
     let gone: Vec<str> = []
@@ -598,8 +612,8 @@ pub fn Desk.sync(mut d: Desk) {
                 gone.push(l.name.clone())
                 let (w, _, _) = read_widget(l.name, f.text, false)
                 if move w is .Some(g) {
-                    let again = revive(l.name, f.text, move g, l.w.state(), d.now)
-                    again.kept = l.kept.clone()
+                    let again = revive(l.name, f.text, move g, if wiped.contains(l.name) { "" } else { l.w.state() }, d.now)
+                    again.kept = if wiped.contains(l.name) { "" } else { l.kept.clone() }
                     live.push(move again)
                 }
             }
@@ -1273,10 +1287,10 @@ pub fn Desk.brain(d: Desk) -> Option<str> {
 }
 
 /// The files a model may be told about. `private/` never leaves the device; the wishes that wait, conversations with other people,
-/// who sees the person's ticks and a child's routine and questions aren't told to any model.
+/// who sees the person's ticks, a child's routine and questions and what was read with a key aren't told to any model.
 pub fn files_for(files: Vec<File>, peer: str) -> Vec<File> {
     let out: Vec<File> = []
-    for f in files { if (peer == "" || !f.path.starts_with("private/")) && f.path != WAITS_FILE && f.path != KNOW_HERE && f.path != DAY_THREADS && !f.path.starts_with(FOLLOWS_FILE) && !care_private(files, f.path) && !family_private(files, f.path) && !money_private(files, f.path) && !plan_between(files, f.path) { out.push(f.clone()) } }
+    for f in files { if (peer == "" || !f.path.starts_with("private/")) && f.path != WAITS_FILE && f.path != KNOW_HERE && f.path != DAY_THREADS && !f.path.starts_with(FOLLOWS_FILE) && !care_private(files, f.path) && !family_private(files, f.path) && !money_private(files, f.path) && !plan_between(files, f.path) && !keyring_private(files, f.path) { out.push(f.clone()) } }
     out
 }
 
@@ -1809,7 +1823,7 @@ pub fn Desk.link_event(mut d: Desk, move e: LinkEvent) {
             d.glass.steered_until = d.now + 5000
             // Never passed on, or two devices steering each other would never stop.
             // While this device asks its person something, nobody else types here.
-            if !d.asks_person() && code != TALK && code != TALKED { d.remote_key(code, mods) }
+            if !d.asks_person() && d.keyring.host == "" && code != TALK && code != TALKED { d.remote_key(code, mods) }
         }
         .Joined(name) => {
             d.log_note(.Info, "circle", "joined", [("name", log_word(name))])
@@ -1974,9 +1988,11 @@ fn Desk.glass_tick(mut d: Desk) {
     d.page_pull()
     d.stir()
     let env = d.env()
-    for k in 0..d.glass.spots.len() {
-        if k >= d.glass.spots.len() { break }
-        let name = d.glass.spots[k].name.clone()
+    let awake = d.keyring_awake()
+    let spots = d.glass.spots.len()
+    for k in 0..spots + awake.len() {
+        if k < spots && k >= d.glass.spots.len() { continue }
+        let name = if k < spots { d.glass.spots[k].name.clone() } else { awake[k - spots].clone() }
         let .Some(i) = d.live_at(name) else { continue }
         let out: Vec<Want> = []
         if d.glass.live[i].w.runs == "" {

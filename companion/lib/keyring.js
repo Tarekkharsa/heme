@@ -87,11 +87,63 @@ const addresses = async (host, look) => {
   return found
 }
 
-/** What a service said, without the key should it stand in there: a service that repeats what it was sent is no way out for it. */
-const without = (text, key) => {
-  const ways = new Set([key, encodeURIComponent(key), Buffer.from(key).toString("base64").replace(/=+$/, ""), Buffer.from(key).toString("base64url"), JSON.stringify(key).slice(1, -1)])
-  for (const way of [...ways].sort((a, b) => b.length - a.length)) text = text.replaceAll(way, "•••")
-  return text
+const named = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", sol: "/", plus: "+", equals: "=", colon: ":", period: ".", comma: ",", semi: ";", num: "#", dollar: "$", percnt: "%", lowbar: "_", ast: "*", excl: "!", quest: "?", commat: "@", lpar: "(", rpar: ")", bsol: "\\", Hat: "^", grave: "`", lbrace: "{", lcub: "{", rcub: "}", rbrace: "}", vert: "|", verbar: "|", lsqb: "[", lbrack: "[", rsqb: "]", rbrack: "]", tilde: "~" }
+const escapes = /%([0-9a-f]{2})|\\u\{?0{0,4}([0-9a-f]{2})\}?|\\x([0-9a-f]{2})|&#x0{0,6}([0-9a-f]{2});?|&#0{0,6}(\d{2,3});?|&([a-z]{2,8});|\\([!-\/:-@[-`{-~])/gi
+/** Text with one layer of the ways to write a letter undone, and for each of its letters where in the original it stands. */
+const undone = (text, from, to) => {
+  let out = "", at = 0
+  const starts = [], ends = []
+  const plain = (end) => { for (; at < end; at++) { out += text[at]; starts.push(from[at]); ends.push(to[at]) } }
+  for (const found of text.matchAll(escapes)) {
+    const hex = found[1] ?? found[2] ?? found[3] ?? found[4], code = hex !== undefined ? parseInt(hex, 16) : found[5] !== undefined ? Number(found[5]) : 0
+    const letter = found[6] !== undefined ? named[found[6]] : found[7] ?? (code > 32 && code < 127 ? String.fromCharCode(code) : undefined)
+    if (letter === undefined) continue
+    const last = found.index + found[0].length
+    plain(found.index)
+    out += letter; starts.push(from[at]); ends.push(to[last - 1])
+    at = last
+  }
+  plain(text.length)
+  return { text: out, from: starts, to: ends }
+}
+/** So many letters of a key in a row give too much of it away. */
+const run = 8
+/**
+ * What a service said, without the key should it stand in there: a service that repeats what it was sent is no way out for
+ * it. Any eight letters of it in a row are blotted out, in small letters or large ones, however the answer writes them:
+ * plain, or up to three layers deep in the escapes of addresses, JSON, scripts and pages; in base64, also behind
+ * another text; and in hexadecimal. This is the last net and not the wall: a service can always write a key so that
+ * nobody knows it again.
+ */
+export const without = (text, key) => {
+  const bytes = Buffer.from(key), runs = new Map()
+  const learn = (way, long, exact) => { for (let k = 0; k + long <= way.length; k++) runs.set(exact ? way.slice(k, k + long) : way.slice(k, k + long).toLowerCase(), long) }
+  learn(key, run, false)
+  learn(bytes.toString("hex"), 2 * run, false)
+  // What stands before the key moves the letters of base64 by a part of one. Those that hold a part of it too are left out.
+  for (const before of [0, 1, 2]) {
+    const whole = Buffer.concat([Buffer.alloc(before), bytes.subarray(0, bytes.length - (before + bytes.length) % 3)])
+    learn(whole.toString("base64").slice(before === 0 ? 0 : 4), 10, true)
+    learn(whole.toString("base64url").slice(before === 0 ? 0 : 4), 10, true)
+  }
+  const longs = [...new Set(runs.values())], hide = new Uint8Array(text.length)
+  let now = { text, from: Array.from({ length: text.length }, (_, k) => k), to: Array.from({ length: text.length }, (_, k) => k + 1) }
+  for (let layer = 0; layer < 4; layer++) {
+    const low = now.text.toLowerCase(), same = low.length === now.text.length ? low : now.text
+    for (const long of longs) for (let k = 0; k + long <= now.text.length; k++) {
+      if (runs.get(same.slice(k, k + long)) === long || runs.get(now.text.slice(k, k + long)) === long) hide.fill(1, now.from[k], now.to[k + long - 1])
+    }
+    const next = undone(now.text, now.from, now.to)
+    if (next.text.length === now.text.length) break
+    now = next
+  }
+  let out = "", at = 0
+  while (at < text.length) {
+    if (hide[at] === 0) { out += text[at++]; continue }
+    while (at < text.length && hide[at] === 1) at++
+    out += "•••"
+  }
+  return out
 }
 
 /** Asks a service with the person's key and answers `{ status, body }`. `net` is for tests: another way to look up names and to connect. */

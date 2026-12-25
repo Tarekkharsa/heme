@@ -73,6 +73,7 @@ try {
   const names = address => async () => { asked++; return [{ address, family: address.includes(':') ? 6 : 4 }] }
   // What the names say is checked as in the real thing. Only the last step leads here instead of out.
   const played = { lookup: names('93.184.215.14'), connect: { ca: cert, port: server.address().port, lookup: (_, o, back) => o.all ? back(null, [{ address: '127.0.0.1', family: 4 }]) : back(null, '127.0.0.1', 4) } }
+  const unescapeAll = t => t.replace(/%([0-9a-f]{2})|\\u00([0-9a-f]{2})|\\x([0-9a-f]{2})|&#x([0-9a-f]{2});/gi, (_, a, b, c, d) => String.fromCharCode(parseInt(a ?? b ?? c ?? d, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCharCode(n)).replace(/\\(.)/g, '$1')
   const get = (url, how = 'bearer', more = {}) => keyring.get(url, how, { ...played, ...more }).then(v => ({ v }), e => ({ e }))
 
   r = await get(`https://${host}/user/repos?page=2`)
@@ -84,6 +85,21 @@ try {
   check('a service that repeats the address gives no key away', r.v && !r.v.body.includes('topsecret'), r.v?.body)
   r = await get(`https://${host}/echo`)
   check('nor one that repeats the header, plain or encoded', r.v && !r.v.body.includes('topsecret') && !r.v.body.includes(Buffer.from(KEY).toString('base64').slice(0, -1)), r.v?.body)
+  const KEY2 = 'sk~topsecret/0123+456789=', { without } = keyring, pct = t => encodeURIComponent(t).replace('~', '%7E')
+  const written = [['as it is', KEY2], ['in an address', pct(KEY2)], ['in small letters', pct(KEY2).toLowerCase()], ['twice encoded', encodeURIComponent(pct(KEY2))], ['PHP', JSON.stringify(KEY2).replaceAll('/', '\\/')],
+    ['Gson', KEY2.replaceAll('=', '\\u003d').replaceAll('+', '\\u002b')], ['a page', KEY2.replaceAll('+', '&#43;').replaceAll('/', '&#x2F;').replaceAll('=', '&equals;')], ['a script', KEY2.replaceAll('/', '\\x2f')],
+    ['only its beginning', KEY2.slice(0, 20) + '...'], ['only its end', '...' + KEY2.slice(-12)], ['every letter in its code', [...KEY2].map(c => '%' + c.charCodeAt(0).toString(16)).join('')],
+    ['base64', Buffer.from(KEY2).toString('base64')], ['base64 behind a name', Buffer.from('user:' + KEY2).toString('base64')], ['base64 behind another', Buffer.from('user1:' + KEY2).toString('base64')], ['base64 for addresses', Buffer.from('Bearer ' + KEY2).toString('base64url')],
+    ['hexadecimal', Buffer.from(KEY2).toString('hex').toUpperCase()]]
+  for (const [how, body] of written) {
+    const left = without(`{"before":1,"sent":"${body}","after":"seven open"}`, KEY2)
+    let whole = left; for (let k = 0; k < 3; k++) whole += '\n' + unescapeAll(whole)
+    check(`the key is blotted out: ${how}`, left.startsWith('{"before":1,"sent":"') && left.endsWith('","after":"seven open"}') && left.includes('•••') && !/topsec|456789/i.test(whole) && !left.includes(Buffer.from('topsecret/012').toString('base64').slice(2, 12)), left)
+  }
+  const plainly = JSON.stringify({ name: 'secret santa', link: 'https://example.com/a%20b?x=1&amp;y=2', text: 'line\nline \u00e9 “…”' })
+  check('and nothing else is touched', without(plainly, KEY2) === plainly, without(plainly, KEY2))
+  const t0 = performance.now(); without('%41\\u0042x&amp;'.repeat(18_000), KEY2)
+  check('also in the longest answer, quickly', performance.now() - t0 < 5000, performance.now() - t0)
   r = await get(`https://${host}/no`)
   check('a key the service refuses is said, without what the service wrote', r.v?.status === 401 && r.v.body === `${host} does not accept this key.`, r.v?.body)
   r = await get(`https://${host}/away`)

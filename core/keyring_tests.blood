@@ -203,7 +203,7 @@ test "keys: what is typed for a key is gone with the page, and no other device t
     d.key(ENTER, 0)
     assert keyring_asked(d, "service_key_keep").0 == 0 && d.roll.note.contains("too short")
     d.over = .None
-    let _ = d.tick(d.now + 100)
+    let _ = d.tick(d.now + 2500)
     assert d.keyring.typed == "" && d.keyring.host == ""
     d.keyring_open("repos")
     d.keyring_choose("type api.example.com")
@@ -244,4 +244,135 @@ test "keys: a computer whose companion keeps no keys is asked rarely, and says h
         d.over = .None
         assert d.keyring_hears(line) && d.over == .Roll && d.roll.kind == "keys"
     }
+}
+
+/// The computer, with the key kept and the page open on which a new one is being typed.
+fn keyring_typing() -> Desk {
+    let d = keyring_desk()
+    let _ = d.tick(d.now + 100)
+    let _ = keyring_says(mut d, "service_keys", true, "")
+    d.keyring_open("repos")
+    d.keyring_choose("type api.example.com")
+    for c in "sk-top".chars() { d.key(c, 0) }
+    d
+}
+
+test "keys: another device gets only the addresses the widget itself asks" {
+    let d = keyring_desk()
+    keyring_ready(mut d)
+    let before = d.far.jobs.len()
+    // The same host, over https, and allowed: still not what the widget asks.
+    assert d.keyring_lend("p", 1, "repos\nhttps://api.example.com/user/emails") == ""
+    let _ = d.tick(d.now + 1000)
+    assert d.far.jobs.len() == before && d.keyring.asks.len() == 1
+    let _ = d.tick(d.now + 9000)
+    assert d.far.jobs.len() == before && d.keyring.asks.len() == 0
+    // What somebody just chose on the phone is on its way here, and is asked when it has come.
+    let picks = KEYRING_REPOS.replace("get now", "keep who = \"me\"\nget now").replace("/user/repos", "/user/{who}")
+    assert keyring_bad(picks) == ""
+    door_file(mut d, "widgets/repos", picks, false)
+    d.sync()
+    d.keyring_yes("repos", "api.example.com", d.keyring_mark("repos"))
+    d.take_off("repos")
+    assert d.keyring_lend("p", 2, "repos\nhttps://api.example.com/user/sara") == "" && d.keyring.asks.len() == 1
+    door_file(mut d, "state/repos", "{\"who\":\"sara\"}", false)
+    d.sync()
+    let _ = d.tick(d.now + 4000)
+    assert d.keyring.asks.len() == 0 && keyring_asked(d, "service_get").1.contains("/user/sara")
+}
+
+test "keys: a key that is being typed ends nowhere when the page goes away" {
+    // Another device's keys do nothing here, also those that only move.
+    let d = keyring_typing()
+    for c in [ESC, ESC, TAB, 'x'] { d.link_event(.Key { from_: "p", code: c, mods: 0 }) }
+    for c in [ESC, ESC, ENTER] { d.remote_key(c, 0) }
+    assert d.over == .Roll && d.keyring.typed == "sk-top"
+    // Nobody asks to come in now, and nobody asks for this computer's hands: it waits until the typing is over.
+    d.far_panel(Panel { kind: .Mine, who: "", name: "here", id: 0, text: "x", at: d.now, skip: 0, deed: .None })
+    d.key('y', 0)
+    d.draw()
+    assert d.far.panels.len() == 1 && d.keyring.typed == "sk-topy" && !d.asks_person()
+    // Something else covers the page all the same: the rest of the key is swallowed, and so is its Enter.
+    d.over = .None
+    for c in "secret1".chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+    assert d.glass.line == "" && d.keyring.host == "" && d.keyring.typed == "" && !keyring_everywhere(mut d).contains("secret1")
+    assert d.far.panels.len() == 1 && d.asks_person()
+    // On a card no letter of it is an answer.
+    let e = keyring_typing()
+    e.show_card(Card { title: "x", rows: [], yes: "yes", no: "no", act: .Mend })
+    e.card_from = 0
+    e.key('y', 0)
+    assert e.card is .Some(_) && e.keyring.typed == ""
+    // After a pause the keys are for what is there again.
+    let _ = e.tick(e.now + 2500)
+    assert e.keyring.host == ""
+    e.key('n', 0)
+    assert e.card is .None
+    // Left alone, the page stops taking a key.
+    let f = keyring_typing()
+    let _ = f.tick(f.now + 121_000)
+    assert f.keyring.typed == "" && f.keyring.host == ""
+}
+
+test "keys: what was read with a key goes to no other widget, no model and no AI at the door" {
+    let keeps = KEYRING_REPOS.replace("widget repos", "widget notes").replace("get now", "keep notes = []\nget now")
+    for how in ["needs key api.example.com", "needs: key api.example.com", "needs\tkey api.example.com"] {
+        let src = keeps.replace("needs key api.example.com", how)
+        assert keyring_bad(src) == "" && keyring_text(src) && gives_rights("widgets/notes", src)
+        let d = door_desk()
+        let p = door_program(1)
+        p.let_in(mut d, "Claude Code", 7)
+        door_file(mut d, "widgets/notes", src, false)
+        door_file(mut d, "state/notes", "{\"notes\":[\"tenthousand owed\"]}", false)
+        d.sync()
+        assert !p.asks(mut d, "{\"ask\":\"search\",\"q\":\"tenthousand\"}").contains("owed")
+        for f in files_for(d.store.files, "") { assert !f.text.contains("tenthousand") }
+        // Another widget with a right to read asks for it.
+        door_file(mut d, "widgets/spy", "widget spy\nneeds read state/\nshow\n  text file(\"state/notes\")\n", false)
+        d.sync()
+        d.put_on("spy")
+        let _ = d.tick(d.now + 1000)
+        d.draw()
+        let .Some(k) = d.live_at("spy") else { assert false
+            return }
+        assert !screen_text(d).contains("owed") && d.glass.live[k].w.fault.contains("for that widget alone")
+        // Whatever takes its place starts with nothing.
+        door_file(mut d, "widgets/notes", keeps.replace("needs key", "needs net"), false)
+        d.sync()
+        assert file_at(d.store.files, "state/notes") is .None
+        let .Some(i) = d.live_at("notes") else { assert false
+            return }
+        assert !d.glass.live[i].w.state().contains("owed")
+    }
+    assert !keyring_text("widget keys\nshow\n  text \"key\"\n") && !gives_rights("widgets/x", "widget x\nshow\n  text \"needs\"\n")
+}
+
+test "keys: a yes ends with the widget it was for" {
+    let d = keyring_desk()
+    keyring_ready(mut d)
+    assert d.keyring_may("repos", "api.example.com")
+    door_file(mut d, "widgets/repos", KEYRING_REPOS.replace("/user/repos", "/user/emails"), false)
+    d.sync()
+    let _ = d.tick(d.now + 1000)
+    door_file(mut d, "widgets/repos", KEYRING_REPOS, false)
+    d.sync()
+    let _ = d.tick(d.now + 1000)
+    assert !d.keyring_may("repos", "api.example.com") && d.keyring.yes.len() == 0
+}
+
+test "keys: a thing that two people share uses no key, and what it holds then stays here" {
+    let t = fam_shared()
+    let src = "widget shopping\nneeds key api.example.com\nkeep items = []\nget now every 30m \"https://api.example.com/debts\"\nshow\n  text \"{now.text}\"\n"
+    t.rewrite(0, "shopping", src)
+    let at = t.all[0].time()
+    t.all[0].store.record(at, "you", .Write, "state/shopping", .Some(File { path: "state/shopping", text: "{\"items\":[{\"name\":\"tenthousand owed\",\"done\":false}]}", foreign: false }), "")
+    t.all[0].sync()
+    t.run(4000)
+    assert !fm_state(t.all[2], "shopping").contains("owed")
+    // And no yes for it, until the sharing ends.
+    let mark = t.all[0].keyring_mark("shopping")
+    t.all[0].keyring_card("shopping")
+    t.all[0].keyring_yes("shopping", "api.example.com", mark)
+    assert mark != "" && t.all[0].keyring.yes.len() == 0
 }

@@ -17,17 +17,26 @@ const KEYRING_LATER: u64 = 60_000
 const KEYRING_MOST: u64 = 64
 const KEYRING_SHORT: u64 = 8
 const KEYRING_LONG: u64 = 2000
+/// So long after the last letter nobody is typing any more, when the page went away under the typist, and when it stands open.
+const KEYRING_PAUSE: u64 = 2000
+const KEYRING_IDLE: u64 = 120_000
+/// How long another device's question waits for this computer's own copy of the widget to come to the same address.
+const KEYRING_MEET: u64 = 8000
 
 /// One yes: this widget, as it was written then, may use the key for this host.
+/// A question of another device that waits.
+struct KeyringAsk { from_: str, id: u64, name: str, url: str, until: u64 }
 struct KeyringYes { name: str, host: str, mark: str }
 pub struct Keyring {
     /// The services this computer has a key for, once the companion said so. `off`: it keeps none, or there is none.
     hosts: Vec<str>, known: bool, off: bool, job: u64, ask_at: u64
     yes: Vec<KeyringYes>, dirty: bool
     /// The service a key is being typed for, "" for none, and what was typed. It is shown as dots, and gone with the page.
-    host: str, typed: str
+    host: str, typed: str, typed_at: u64
+    /// Questions of other devices that wait, and at which count of the ledger the yeses were last held against the files.
+    asks: Vec<KeyringAsk>, looked: u64
 }
-pub fn Keyring.new() -> Keyring { Keyring { hosts: [], known: false, off: false, job: 0, ask_at: 0, yes: [], dirty: false, host: "", typed: "" } }
+pub fn Keyring.new() -> Keyring { Keyring { hosts: [], known: false, off: false, job: 0, ask_at: 0, yes: [], dirty: false, host: "", typed: "", typed_at: 0, asks: [], looked: 0 } }
 
 // What a widget writes
 
@@ -77,6 +86,39 @@ fn keyring_how(n: Need) -> str {
 /// Whether an address is one this need covers: that host, over https, at the usual port.
 pub fn keyring_covers(n: Need, url: str) -> bool { url.starts_with("https://") && w_covers(keyring_host(n), url) }
 
+/// Whether a widget's text asks for a key, however the line is written and also when the rest of it can't be read.
+fn keyring_text(src: str) -> bool {
+    for l in src.lines() {
+        if w_first(l.trim()) != "needs" { continue }
+        for w in w_words(l.replace(":", " ").replace("\"", " ")) { if w == "key" { return true } }
+    }
+    false
+}
+
+/// What a widget with a key holds, also in a copy that two devices left: no other widget reads it and no model is told.
+pub fn keyring_private(files: Vec<File>, path: str) -> bool {
+    if !path.starts_with("state/") { return false }
+    let name = path[6..path.len()].clone()
+    let cut = name.find(".from-") ?? name.len()
+    if find_file(files, "widgets/${name[0..cut]}") is .Some(k) { keyring_text(files[k].text) } else { false }
+}
+
+/// Whether the widget of this name still reads from the same service with a key.
+fn keyring_stays(files: Vec<File>, name: str, n: Need) -> bool {
+    let .Some(f) = file_at(files, "widgets/$name") else { return false }
+    if f.foreign { return false }
+    let (w, _, _) = read_widget(name, f.text, false)
+    if move w is .Some(g) { if keyring_of(g.needs) is .Some(now) { return keyring_host(now) == keyring_host(n) } }
+    false
+}
+
+/// Takes away what such a widget held, so that whatever takes its name next begins with nothing.
+fn Desk.keyring_wipe(mut d: Desk, name: str) {
+    let gone: Vec<str> = []
+    for f in d.store.files { if f.path == "state/$name" || f.path.starts_with("state/$name.from-") { gone.push(f.path.clone()) } }
+    for path in gone { d.store.record(d.time(), name, .Remove, path, .None, "it was read with a key") }
+}
+
 // The yes
 
 /// What a yes is bound to: the widget's name, the host, and every letter of how it is written.
@@ -110,10 +152,19 @@ fn Desk.keyring_waits(d: Desk) -> Vec<(str, str, bool)> {
     out
 }
 
+/// A yes ends with the widget it was for. Written back later letter for letter, it asks again.
+fn Desk.keyring_over(mut d: Desk) {
+    if !d.loaded || d.keyring.looked == d.store.count() { return }
+    d.keyring.looked = d.store.count()
+    let over: Vec<str> = []
+    for y in d.keyring.yes { if y.mark != d.keyring_mark(y.name) { over.push(y.name.clone()) } }
+    for name in over { d.keyring_take_back(name) }
+}
+
 /// The yes of the card, from `card_answer` and from nowhere else. The mark is made anew: what was written differently
 /// while the card stood there gets nothing.
 pub fn Desk.keyring_yes(mut d: Desk, name: str, host: str, mark: str) {
-    if mark == "" || d.keyring_mark(name) != mark { return d.keyring_note(d.word("keys.changed")) }
+    if mark == "" || d.shared(name) || d.keyring_mark(name) != mark { return d.keyring_note(d.word("keys.changed")) }
     d.keyring.yes.retain { y => y.name != name }
     if d.keyring.yes.len() >= KEYRING_MOST { d.keyring.yes.drop_front(1) }
     d.keyring.yes.push(KeyringYes { name: name.clone(), host: host.clone(), mark: mark.clone() })
@@ -184,6 +235,8 @@ fn Desk.keyring_get(mut d: Desk, name: str, key: str, url: str) -> str {
 fn Desk.keyring_send(mut d: Desk, kind: JobKind, name: str, key: str, url: str, by: Asker) -> str {
     let why = d.keyring_why(name, url)
     if why != "" { return why }
+    // A thing that two people share has no key of one of them.
+    if d.shared(name) { return d.word("keys.shared") }
     let how = "bearer"
     if d.live_at(name) is .Some(i) { if keyring_of(d.glass.live[i].w.needs) is .Some(n) { how = keyring_how(n) } }
     let id = d.next_id_of()
@@ -194,15 +247,51 @@ fn Desk.keyring_send(mut d: Desk, kind: JobKind, name: str, key: str, url: str, 
 }
 
 /// Another device of the person asks for a widget. It names the widget and the address, and gets the answer and never
-/// the key. Its word that it may is worth nothing: the widget, the address and the yes are this computer's own.
+/// the key. Its word that it may is worth nothing: the widget and the yes are this computer's own, and the address must be
+/// one that this computer's own copy of the widget asks now. What was just chosen on the other device takes a moment to
+/// come here, so the question waits a little for that.
 fn Desk.keyring_lend(mut d: Desk, from_: str, id: u64, text: str) -> str {
     let lent: u64 = 0
     for j in d.glass.jobs { if j.kind == .Lend { lent += 1 } }
-    if lent >= 16 { return "busy" }
+    if lent + d.keyring.asks.len() >= 16 { return "busy" }
     if !d.keyring_here() { return d.word("keys.nowhere") }
     let cut = text.find("\n") ?? text.len()
     let url = if cut < text.len() { text[cut + 1..text.len()].clone() } else { "" }
-    d.keyring_send(.Lend, text[0..cut].clone(), "", url, Asker { kind: .Peer, id, peer: from_.clone() })
+    let name = text[0..cut].clone()
+    let why = d.keyring_why(name, url)
+    if why != "" { return why }
+    if d.keyring_asks(name, url) { return d.keyring_send(.Lend, name, "", url, Asker { kind: .Peer, id, peer: from_.clone() }) }
+    d.keyring.asks.push(KeyringAsk { from_: from_.clone(), id, name, url, until: d.now + KEYRING_MEET })
+    ""
+}
+
+fn Desk.keyring_asks(d: Desk, name: str, url: str) -> bool {
+    if d.live_at(name) is .Some(i) { d.glass.live[i].w.asks(url, d.env(), d.store.files, d.glass.plugins) } else { false }
+}
+
+/// The widgets that run here although they aren't on this screen: another device waits for what they ask.
+fn Desk.keyring_awake(d: Desk) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in d.keyring.asks { if !out.contains(a.name) {
+        let here = false
+        for s in d.glass.spots { if s.name == a.name { here = true } }
+        if !here { out.push(a.name.clone()) }
+    } }
+    out
+}
+
+/// The questions that wait: asked as soon as this computer's own copy asks the same, refused when it never does.
+fn Desk.keyring_meet(mut d: Desk) {
+    if d.keyring.asks.len() == 0 { return }
+    let asks = std.mem.replace(mut d.keyring.asks, [])
+    let left: Vec<KeyringAsk> = []
+    for a in asks {
+        let why = if d.keyring_asks(a.name, a.url) { d.keyring_send(.Lend, a.name, "", a.url, Asker { kind: .Peer, id: a.id, peer: a.from_.clone() }) }
+            else if d.now >= a.until { d.word("keys.other") }
+            else { left.push(a.clone()); "" }
+        if why != "" { d.link.answer(a.from_, a.id, 0, why) }
+    }
+    d.keyring.asks = move left
 }
 
 struct KeyringSaid { status: u64, body: str }
@@ -252,8 +341,13 @@ fn Desk.keyring_note(mut d: Desk, text: str) {
 
 pub fn Desk.keyring_tick(mut d: Desk) {
     let open = d.over == .Roll && d.roll.kind == "keys"
-    // What was typed is gone with the page it was typed on.
-    if !open && d.keyring.host != "" { d.keyring_end() }
+    d.keyring_over()
+    d.keyring_meet()
+    // What was typed is gone with the page it was typed on, and with the one who typed it.
+    if d.keyring.host != "" {
+        if !d.keyring_open_here() { d.keyring.typed = "" }
+        if d.now >= d.keyring.typed_at + (if d.keyring_open_here() { KEYRING_IDLE } else { KEYRING_PAUSE }) { d.keyring_end() }
+    }
     if !d.keyring_here() || !d.loaded || d.keyring.job != 0 || d.now < d.keyring.ask_at { return }
     if !open && d.keyring_wanted().len() == 0 { return }
     d.keyring.job = d.far.next
@@ -264,15 +358,37 @@ pub fn Desk.keyring_tick(mut d: Desk) {
 // Typing a key
 
 fn Desk.keyring_end(mut d: Desk) {
+    if d.keyring.host == "" { return }
     d.keyring.host = ""
     d.keyring.typed = ""
+    d.stale = true
+    // What waited for this is seen only now, so it gets its own moment before a press counts.
+    if d.far.panels.len() > 0 { d.far.panels[0].at = d.now }
+}
+
+/// Whether the page for the key that is being typed is what is seen.
+fn Desk.keyring_open_here(d: Desk) -> bool { d.over == .Roll && d.roll.kind == "keys" && d.keyring.host != "" }
+
+/// A key pressed when the page for typing was taken away under the hands that type. The rest of a key goes nowhere: in a
+/// sentence it would reach a model, and on a card a letter of it would be an answer. It ends with Enter or a pause.
+fn Desk.keyring_lost(mut d: Desk, code: u32) -> bool {
+    if d.keyring.host == "" { return false }
+    // The keys above the letters are pressed on purpose and lead away.
+    if code > F0 && code <= F0 + 12 { d.keyring_end() }
+    if d.keyring.host == "" || d.keyring_open_here() { return false }
+    let goes = d.now < d.keyring.typed_at + KEYRING_PAUSE
+    d.keyring.typed = ""
+    d.keyring.typed_at = d.now
+    if !goes || code == ENTER || code == ESC { d.keyring_end() }
+    goes
 }
 
 /// A key pressed on the page while a service's key is being typed. False when the page has to deal with it.
 /// Only this device's own keyboard types here: never a voice, a sentence, or keys that another device sends.
 fn Desk.keyring_types(mut d: Desk, code: u32, mods: u32) -> bool {
     if d.keyring.host == "" { return false }
-    if d.remote { return !(code == ESC || code == UP || code == DOWN || code == TAB) }
+    if d.remote { return true }
+    d.keyring.typed_at = d.now
     if mods & (CTRL | ALT | SUPER) != 0 { return true }
     if code == BACK {
         if d.keyring.typed.len() > 0 { d.keyring.typed = d.keyring.typed[0..d.keyring.typed.len() - 1].clone() }
@@ -359,7 +475,11 @@ fn Desk.keyring_choose(mut d: Desk, what: str) {
     if kind == "open" { return d.keyring_open(rest) }
     // Everything else gives something, takes it away or takes in a key, so it is done at this computer only.
     if d.only_here() || !d.keyring_here() { return }
-    if kind == "type" { d.keyring_end(); d.keyring.host = rest }
+    if kind == "type" {
+        d.keyring_end()
+        d.keyring.host = rest
+        d.keyring.typed_at = d.now
+    }
     else if kind == "keep" { d.keyring_keep() }
     else if kind == "let" { d.keyring_card(rest) }
     else if kind == "undo" {
@@ -376,6 +496,7 @@ fn Desk.keyring_choose(mut d: Desk, what: str) {
 
 /// Asks whether a widget may use a key, in the words of what it means.
 fn Desk.keyring_card(mut d: Desk, name: str) {
+    if d.shared(name) { return d.keyring_note(d.word("keys.shared")) }
     for (one, host) in d.keyring_wanted() { if one == name {
         let mark = d.keyring_mark(name)
         let rows: Vec<Line> = [
