@@ -88,7 +88,8 @@ try {
   await sleep(1500); if (await where(/y join/)) await tap(/y join/)
   // The link alone lets nobody in: the computer asks, and a key there says yes.
   check('the computer asks whether to let the phone in', await pcShows(/let this device in\?/), await pc({}))
-  await sleep(1000); await pc({ send: ['y'] })
+  // The y counts when nothing comes right after it: it could be the first letter of a sentence.
+  await sleep(1000); await pc({ send: ['y'] }); await sleep(1000)
   check('the phone is in the circle after a yes at the computer', await pcShows(/joined|● /), await pc({}))
   await pcLine('hands on'); await sleep(1500); await type('use desk')
   const a = (await until(async () => /\b\d{3} ?\d{3}\b/.exec(await phone())))?.[0], b = (await pcShows(/\b\d{3} ?\d{3}\b/))?.[0]
