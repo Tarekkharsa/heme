@@ -156,6 +156,8 @@ final class KernelHost: NSObject {
     func pointer(_ kind: UInt32, _ x: Int, _ y: Int, text: (() -> Void)? = nil) {
         post { host in
             guard host.running, host.glass.cols > 0 else { return }
+            // Whoever touches it sees it, whatever the system said last.
+            if kind & 7 == 0 && !host.shown { host.show() }
             let x = min(max(x, 0), host.glass.cols - 1), y = min(max(y, 0), host.glass.rows - 1)
             if kind & 7 == 0 {
                 var say: UInt32 = 0

@@ -16,7 +16,7 @@ final class ScreenTests: XCTestCase {
         let end = Date() + seconds
         while Date() < end { if yes() { return }; RunLoop.current.run(until: Date() + 0.2) }
         shot("failed")
-        XCTFail("waited \(seconds) s for: \(what). The screen says:\n\(text)")
+        XCTFail("waited \(seconds) s for: \(what). The app says: \(screen.label). The screen says:\n\(text)")
     }
     private func shot(_ name: String) {
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -72,12 +72,13 @@ final class ScreenTests: XCTestCase {
         #else
         name.tap()
         #endif
-        // The simulator of a watch now and then loses a tap right after the start. A person taps again.
+        // The simulator of a watch now and then brings the app no touches at all until it is opened again. The app
+        // counts them, so a touch that came and did nothing still fails.
         #if os(watchOS)
         for n in 1 ... 2 {
             let end = Date() + 15
             while text == before && Date() < end { RunLoop.current.run(until: Date() + 0.2) }
-            if text == before { print("HEME tap \(n) was lost"); name.tap() }
+            if text == before && screen.label.hasPrefix("0 touches") { print("HEME tap \(n) never came: \(screen.label)"); app.terminate(); start(); name.tap() }
         }
         #endif
         until("a different screen after a tap") { text != before }

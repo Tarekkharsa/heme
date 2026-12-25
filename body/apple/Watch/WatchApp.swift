@@ -39,6 +39,9 @@ struct WatchScreen: View {
     @State private var page = 0
     @State private var cell: (x: Int, y: Int)?
     @State private var moved = false
+    @GestureState private var down = false
+    @State private var touches = 0
+    @Environment(\.scenePhase) private var phase
     @State private var typing = false
     @State private var typed = ""
     @FocusState private var turning: Bool
@@ -56,8 +59,11 @@ struct WatchScreen: View {
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
+                .updating($down) { _, now, _ in now = true }
                 .onChanged { drag(room.cell($0.location), glass) }
                 .onEnded { _ in up(glass) })
+            // The system may take a touch away without an end. Kept, the next tap would count as the rest of this one.
+            .onChange(of: down) { _, now in if !now { lost() } }
             .ignoresSafeArea()
             .onAppear { Front.shared.host?.resize(glass); Front.shared.host?.show(); turning = true }
             .onChange(of: glass) { _, now in Front.shared.host?.resize(now) }
@@ -71,7 +77,7 @@ struct WatchScreen: View {
             page = to
         }
         .onChange(of: hears, initial: true) { _, on in Front.shared.host?.speak(on || Front.speaking) }
-        .modifier(Told(picture: picture, press: press))
+        .modifier(Told(picture: picture, touches: "\(touches) touches, \(phase)", press: press))
         // Only where the system's own way to ask for text is missing.
         .sheet(isPresented: $typing) { TextField("What do you want?", text: $typed).onSubmit { typing = false; Front.shared.say(typed); typed = "" } }
     }
@@ -85,10 +91,11 @@ struct WatchScreen: View {
     /// For VoiceOver each thing on the screen is a thing of its own. The tests read one text.
     private struct Told: ViewModifier {
         @ObservedObject var picture: Picture
+        let touches: String
         let press: (Part) -> Void
         func body(content: Content) -> some View {
             if Front.asText {
-                content.accessibilityElement(children: .ignore).accessibilityLabel("Heme").accessibilityValue(picture.spoken).accessibilityIdentifier("screen")
+                content.accessibilityElement(children: .ignore).accessibilityLabel(touches).accessibilityValue(picture.spoken).accessibilityIdentifier("screen")
             } else {
                 content.accessibilityElement(children: .ignore).accessibilityLabel("Heme").accessibilityChildren {
                     VStack {
@@ -126,6 +133,7 @@ struct WatchScreen: View {
             Front.shared.host?.pointer(1, now.x, now.y)
         } else {
             moved = false
+            touches += 1
             Front.shared.host?.pointer(0, now.x, now.y)
         }
         cell = now
@@ -136,6 +144,11 @@ struct WatchScreen: View {
         Front.shared.host?.pointer(2, c.x, c.y)
         // The prompt is the last row, and a finger is two rows large.
         if !moved && c.y >= g.rows - 2 { ask() }
+    }
+    private func lost() {
+        guard let c = cell else { return }
+        cell = nil
+        Front.shared.host?.pointer(3, c.x, c.y)
     }
     /// The system's sheet: speaking, scribbling or the small keyboard.
     private func ask() {
