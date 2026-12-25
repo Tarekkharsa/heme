@@ -668,25 +668,60 @@ fn Desk.letters_send_thing(mut d: Desk, who: str, words: str) -> bool {
     let name = d.letters_with(who)
     if name == "" { return false }
     let widget = d.plain_thing(words)
+    // "The dentist reminder" is no name of a thing, but of a line in one.
+    if widget == "" {
+        let (kind, rest) = alarm_about(lower(words))
+        if kind != 0 && rest != "" {
+            let some = alarm_which([a.clone() for a in d.alarms(kind) if a.at > 0], rest)
+            if some.len() > 0 { widget = some[0].widget.clone() }
+        }
+    }
     if widget == "" || d.letters_of(widget) { return false }
-    let thing = d.letters_thing_of(widget)
+    // Reminders: the one the words name, "the dentist reminder", or the only one to come. With several, which one.
+    let arg = widget.clone()
+    if d.source_of(widget).contains("\non over(ring)") {
+        let (_, rest) = alarm_about(lower(words))
+        let all = [a.clone() for a in d.alarms(0) if a.widget == widget && a.at > 0]
+        if all.len() > 0 {
+            let some = alarm_which(all, rest)
+            if some.len() == 0 { d.alarm_none(2); return true }
+            if some.len() > 1 { d.alarm_ask(some, "send $who the *"); return true }
+            arg = "$widget\n${some[0].place}"
+        }
+    }
+    let thing = d.letters_thing_for(arg)
     if thing.kind == "" {
         d.letters_answer(d.word("letters.thing.cannot"), 1)
         return true
     }
     // What a voice or another device asks to give away needs a yes here.
     if d.remote {
-        d.show_card(Card { title: d.word_with("letters.give.title", "name", d.letters_title(name)).replace("{text}", clipped(share_thing(d.shown_name(widget)), 40)), rows: [Line { text: d.letters_thing_words(thing), tone: 0 }], yes: d.label("send"), no: d.label("don't"), act: .Letters { name: name.clone(), what: "thing", arg: widget.clone() } })
+        d.show_card(Card { title: d.word_with("letters.give.title", "name", d.letters_title(name)).replace("{text}", clipped(d.letters_thing_name(arg, thing), 40)), rows: [Line { text: d.letters_thing_words(thing), tone: 0 }], yes: d.label("send"), no: d.label("don't"), act: .Letters { name: name.clone(), what: "thing", arg: arg.clone() } })
         return true
     }
-    d.letters_give_thing(name, widget)
+    d.letters_give_thing(name, arg)
     true
 }
 
-fn Desk.letters_give_thing(mut d: Desk, name: str, widget: str) {
-    let thing = d.letters_thing_of(widget)
+/// What goes in the message for a thing: `arg` is its widget, and for one reminder of many, a line and its place.
+fn Desk.letters_thing_for(mut d: Desk, arg: str) -> LetterThing {
+    let nl = arg.find("\n") ?? arg.len()
+    if nl == arg.len() { return d.letters_thing_of(arg) }
+    let widget = arg[0..nl].clone()
+    let place = ask_small_number(arg[nl + 1..arg.len()])
+    for a in d.alarms(0) { if a.widget == widget && a.place == place && a.at > 0 { return LetterThing { kind: "reminder", what: letters_clean(a.what, 160), items: [], day: 0, time: -1, when: a.at / 1000 } } }
+    LetterThing.none()
+}
+
+/// "Reminders", or for one reminder of many, what it is for.
+fn Desk.letters_thing_name(d: Desk, arg: str, thing: LetterThing) -> str {
+    if arg.contains("\n") { thing.what.clone() } else { share_thing(d.shown_name(arg)) }
+}
+
+fn Desk.letters_give_thing(mut d: Desk, name: str, arg: str) {
+    let thing = d.letters_thing_for(arg)
     if thing.kind == "" { return }
-    if d.letters_send(name, "", thing) { d.letters_answer(d.word_with("letters.sent.thing", "name", d.letters_title(name)).replace("{text}", clipped(share_thing(d.shown_name(widget)), 40)), 0) }
+    if d.letters_send(name, "", thing) { d.letters_answer(d.word_with("letters.sent.thing", "name", d.letters_title(name)).replace("{text}", clipped(d.letters_thing_name(arg, thing), 40)), 0) }
 }
 
 /// One press on "take it": the thing becomes the person's own, as text from outside, and "undo that" takes it back.
