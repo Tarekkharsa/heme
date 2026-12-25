@@ -49,11 +49,17 @@ fn Desk.near_reset(mut d: Desk, w: Vec<str>) -> bool {
     false
 }
 
+/// Words that name a medicine, in the five languages, as `said_words` gives them.
+const MED_WORDS: str = "medicine medicines medication meds pill pills tablet tablets vitamins insulin antibiotics drops dose injection دوائي دواء الدواء حبوبي الحبوب حبة الحبة ادويتي الادوية tabletten tablette medikamente medikament pillen pille tropfen medicaments medicament comprimes comprime cachets pilule medicinas medicina pastillas pastilla"
+
 /// "Did I take my tablets today": what the medicine list ticked today, and that nothing knows it when there is none.
 fn Desk.near_med(mut d: Desk, w: Vec<str>) -> bool {
     let fits = said_fits(w, "med.taken")
-    if fits.len() == 0 { return false }
-    let what = said_words(fits[0][0])
+    // "I took my son to school" is no medicine: what was taken has to be named as one.
+    let took = false
+    if fits.len() == 0 { for got in said_fits(w, "med.took") { for k in said_words(got[0]) { if MED_WORDS.split(" ").contains(k) { took = true } } } }
+    if fits.len() == 0 && !took { return false }
+    let what = if took { [] } else { said_words(fits[0][0]) }
     let med = ""
     for f in d.store.files {
         if med != "" || !f.path.starts_with("widgets/") || is_copy(f.path) { continue }
@@ -61,11 +67,23 @@ fn Desk.near_med(mut d: Desk, w: Vec<str>) -> bool {
         // The medicine times keep when each was taken; a list that is only called so doesn't.
         if title_kind(name) == "medicine" && f.text.contains("took: ") { med = name }
     }
+    // "I took my pills" is told, not asked: only a ticked list can keep it, so Heme says where to tick
+    // instead of pretending to remember it.
+    if took && med == "" {
+        d.glass.answer = [Line { text: d.word("med.took.none"), tone: 0 }]
+        d.offer_lines([d.word("med.took.line")])
+        return true
+    }
     if med == "" {
         d.glass.answer = [Line { text: d.word("med.unknown"), tone: 0 }]
         return true
     }
     if d.live_at(med) is .None { d.put_on(med); d.sync() }
+    if took {
+        d.glass.answer = [Line { text: d.word_with("med.took.tick", "name", d.shown_name(med)), tone: 0 }]
+        d.show_on(med)
+        return true
+    }
     let .Some(i) = d.live_at(med) else { return false }
     let .List(xs) = d.glass.live[i].w.kept("items") else { return false }
     // The day as the medicine list counts it, in this place.
@@ -113,7 +131,7 @@ fn Desk.heard_here(d: Desk, line: str) -> bool {
     if line.len() > 300 { return false }
     let w = said_heard(line)
     if w.len() == 0 { return false }
-    for key in ["words.count", "reset", "med.taken"] { if said_fits(w, key).len() > 0 { return true } }
+    for key in ["words.count", "reset", "med.taken", "med.took"] { if said_fits(w, key).len() > 0 { return true } }
     let name = d.calendar_name()
     if name == "" { return false }
     for key in ["cal.when", "cal.cancel"] { for got in said_fits(w, key) { if d.cal_find(name, got[0]).len() > 0 { return true } } }

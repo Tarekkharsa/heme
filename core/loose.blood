@@ -5,10 +5,25 @@
 namespace heme
 
 /// Beginnings that change nothing, as `loose_bare` writes words. Longer ones are tried first.
-const LOOSE_LEADS: str = "um|umm|uhm|uh|uhh|erm|er|hmm|hm|ok so|okay so|alright so|so|hey heme|ok heme|okay heme|hello heme|hi heme|heme|hey|yo|please|can you please|could you please|would you please|will you please|can you|could you|would you|will you|would you mind|i'd like you to|i would like you to|i want you to|i need you to|i'd like to|i would like to|let's|lets"
+const LOOSE_LEADS: str = "um|umm|uhm|uh|uhh|erm|er|hmm|hm|ok so|okay so|alright so|so|hang on|hold on|oh dear|wait sorry|sorry wait|oh sorry|sorry|i meant|i mean|can we|could we|shall we|hey heme|ok heme|okay heme|hello heme|hi heme|heme|hey|yo|please|can you please|could you please|would you please|will you please|can you|could you|would you|will you|would you mind|i'd like you to|i would like you to|i want you to|i need you to|i'd like to|i would like to|let's|lets"
 
 /// Small words that are said twice when a sentence stumbles: "the the clock".
 const LOOSE_TWICE: str = "a an the to for at in on my me i of and it"
+
+/// Kind words at the end of a short wish: "what's the time, love", "thank you dear".
+const LOOSE_TAILS: str = "love|dear|darling|sweetheart|sweetie|pet|mate|hun|honey"
+
+/// A little more or less, said after a wish that has no amount: "turn the sound up a bit".
+const LOOSE_BIT: str = "a little bit|a bit more|a little more|a tiny bit|a bit|a little"
+
+/// Where the person begins again in the middle: "on Sunday, no, Saturday", "no wait, set a timer".
+const LOOSE_AGAIN: str = "no wait|no sorry|sorry no|or rather|i mean|i meant|no actually|actually no|sorry|no"
+
+/// What only says why: "make the writing bigger, I can't see it". The wish stands before it.
+const LOOSE_WHY: str = "because|cause|cos|i can't see it|i can't see|i cannot see|i can't read it|i can't read|it's too small|it is too small|it's too big|it's too loud|it's too quiet|it's too dark|it's too bright|it's hard to read|my eyes are"
+
+/// Words that mean the line is something to keep word for word: a note, a message.
+const LOOSE_OWN: str = "saying|says|write|note|message|text|tell|email|letter"
 
 /// A word as it is compared: small letters, no marks at its ends, a curly apostrophe made straight.
 fn loose_bare(w: str) -> str { moving_bare_word(lower(w.replace("’", "'"))) }
@@ -20,6 +35,16 @@ pub fn loose_line(line: str) -> str {
     let words: Vec<str> = [x.clone() for x in line.trim().split(" ") if x != ""]
     let low: Vec<str> = [loose_bare(x) for x in words]
     let from: u64 = 0
+    // "It's too bright, can you make it darker": what stands before the asking only says why.
+    // Never in what is to be written down, and the asking has to have words of its own.
+    for i in 1u64..7 {
+        // Speech has no commas: a reason Heme knows needs none.
+        if from > 0 || i + 3 > low.len() { continue }
+        let why = LOOSE_WHY.split("|").contains(std.text.join(low.slice(0, i), " ").replace(",", ""))
+        if !words[i - 1].ends_with(",") && !why { continue }
+        let asks = low[i] == "please" || in_list("can could would will", low[i]) && low[i + 1] == "you"
+        if asks && !low.slice(0, i).any({ x => in_list(LOOSE_OWN, x.replace(",", "")) }) { from = i }
+    }
     let leads = LOOSE_LEADS.split("|")
     // A few rounds, for "um, hey Heme, can you please …".
     for _ in 0u64..6 {
@@ -29,7 +54,8 @@ pub fn loose_line(line: str) -> str {
             let n = parts.len()
             // Something has to be left, and "so" leads only a sentence of some length.
             // "Let's talk" keeps its "let's": with one word left it is the wish itself.
-            if took > 0 || from + n >= low.len() || lead == "so" && from + 3 > low.len() || (lead == "let's" || lead == "lets") && from + n + 1 >= low.len() { continue }
+            // "I mean" leads only a whole sentence: "I mean it" means it.
+            if took > 0 || from + n >= low.len() || lead == "so" && from + 3 > low.len() || (lead == "i mean" || lead == "i meant") && from + n + 3 > low.len() || (lead == "let's" || lead == "lets") && from + n + 1 >= low.len() { continue }
             let same = true
             for k in 0..n { if low[from + k] != parts[k] { same = false } }
             if same { took = n }
@@ -55,10 +81,164 @@ pub fn loose_line(line: str) -> str {
         out.push(words[i].clone())
         last = b
     }
+    // What follows is about the words the person meant, not about how they were wrapped. Never in a note or a message.
+    let own = out.any({ x => in_list(LOOSE_OWN, loose_bare(x)) }) || line.contains(":")
+    let mended = if own { out.clone() } else { loose_dates(loose_why(loose_again(loose_tail(out.clone())))) }
+    if mended.len() != out.len() || mended.len() > 0 && mended[mended.len() - 1] != out[out.len() - 1] { out = mended }
     if from == 0 && out.len() == words.len() { return line.trim().clone() }
     // A comma that stood after "um" or "hey Heme" goes with it.
     let joined = std.text.join(out, " ")
     let begin: u64 = 0
     while begin < joined.len() && (joined.byte(begin) == ',' || joined.byte(begin) == ' ') { begin += 1 }
     if begin >= joined.len() { line.trim().clone() } else { joined[begin..joined.len()].clone() }
+}
+
+/// "What's the time, love": a kind word at the end of a short wish goes. "Thank you dear" is thanks.
+fn loose_tail(words: Vec<str>) -> Vec<str> {
+    let n = words.len()
+    // "Turn the sound up a bit": Heme changes things by one step anyway, so the amount says nothing more.
+    for bit in LOOSE_BIT.split("|") {
+        let parts = bit.split(" ")
+        let m = parts.len()
+        if n < m + 2 || n > 10 { continue }
+        let same = true
+        for j in 0..m { if loose_bare(words[n - m + j]).replace(",", "") != parts[j] { same = false } }
+        if same { return loose_tail(words.slice(0, n - m)) }
+    }
+    if n < 2 || n > 8 || !in_list(LOOSE_TAILS.replace("|", " "), loose_bare(words[n - 1])) { return words.clone() }
+    // "Add honey", "buy some honey": after a word that asks for a thing, the word is that thing.
+    if !words[n - 2].ends_with(",") && in_list("add buy get put need want some more the a an my of and with", loose_bare(words[n - 2])) { return words.clone() }
+    let out = words.slice(0, n - 1)
+    // The comma that stood before it goes with it.
+    let last = out[out.len() - 1].clone()
+    if last.ends_with(",") { out[out.len() - 1] = last[0..last.len() - 1].clone() }
+    out
+}
+
+/// Whether a word names a day: "Saturday", "tomorrow".
+fn loose_day(w: str) -> bool { in_list("monday tuesday wednesday thursday friday saturday sunday today tomorrow tonight", w) }
+
+/// Whether a word is a time or a number of one: "4", "4:30", "four", "thirty", "pm".
+fn loose_time(w: str) -> bool { ask_number_word(w) != "" || in_list("o'clock oclock pm am half quarter past", w) }
+
+/// The sentence as the person corrected it while saying it. "Ring my sister on Sunday, no, Saturday" is Saturday;
+/// "remind me, no wait, set a timer for ten minutes" is the timer. A bare "no" only takes a day or a time after it,
+/// since "remind me to say no to Tom" means its "no".
+fn loose_again(words: Vec<str>) -> Vec<str> {
+    let low: Vec<str> = [loose_bare(x).replace(",", "") for x in words]
+    for k in 2u64..low.len() {
+        for marker in LOOSE_AGAIN.split("|") {
+            let parts = marker.split(" ")
+            let m = parts.len()
+            if k + m >= low.len() { continue }
+            let same = true
+            for j in 0..m { if low[k + j] != parts[j] { same = false } }
+            if !same { continue }
+            let rest: Vec<str> = [words[j].clone() for j in k + m..words.len()]
+            let rest_low: Vec<str> = [low[j].clone() for j in k + m..low.len()]
+            // "Make that", "make it": the new words follow.
+            let skip: u64 = 0
+            while skip + 1 < rest_low.len() && in_list("wait make that it at on", rest_low[skip]) { skip += 1 }
+            let new = rest.slice(skip, rest.len())
+            let new_low = rest_low.slice(skip, rest_low.len())
+            let bare = marker == "no" || marker == "sorry"
+            // "El dentista es a las 11, no a las 10": a bare "no" right before a day or time that begins with its
+            // small word says what it is not. "Tomorrow, no, on Thursday" has its comma after the "no".
+            if bare && !words[k + m - 1].ends_with(",") && rest_low.len() > 0 && in_list("at a on um am à el la le en in", rest_low[0]) { continue }
+            // Only after a comma, or with words that can only begin again, is a bare "no" a new beginning.
+            let comma = words[k - 1].ends_with(",") || words[k + m - 1].ends_with(",")
+            // The new day or time may end with a comma and the rest of the sentence after it:
+            // "remind me at 3, no, half past 3, to pick up the kids".
+            let run: u64 = 0
+            while run < new_low.len() && run < 3 && loose_time(new_low[run]) { run += 1 }
+            let ends = run > 0 && (run == new.len() || new[run - 1].ends_with(",") || new_low[run] == "to")
+            if new.len() > 0 && loose_day(new_low[0]) && (new.len() <= 3 || new[0].ends_with(",")) {
+                let at = k
+                while at > 0 && !loose_day(low[at - 1]) { at -= 1 }
+                if at > 0 { return loose_put(words, at - 1, at, k, if new.len() <= 3 { new } else { new.slice(0, 1) }, if new.len() <= 3 { [] } else { new.slice(1, new.len()) }) }
+            }
+            if ends {
+                let at = k
+                while at > 0 && !loose_time(low[at - 1]) { at -= 1 }
+                if at > 0 {
+                    // The whole time that was said: "three fifteen", "4 pm".
+                    let first = at - 1
+                    while first > 0 && loose_time(low[first - 1]) { first -= 1 }
+                    return loose_put(words, first, at, k, new.slice(0, run), new.slice(run, new.len()))
+                }
+            }
+            if new.len() >= 3 && (!bare || comma) { return new.clone() }
+        }
+    }
+    words.clone()
+}
+
+/// The words with `from..to` put in place of the new ones, and what was said between them and the correction left out.
+/// `after` is what was said after the correction, and goes at the end.
+fn loose_put(words: Vec<str>, from: u64, to: u64, k: u64, new: Vec<str>, after: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = [words[j].clone() for j in 0..from]
+    for x in new { out.push(x.replace(",", "")) }
+    for j in to..k { out.push(words[j].replace(",", "")) }
+    // A comma that ended what came before the correction is gone with it.
+    if out.len() > 0 { let l = out[out.len() - 1].clone(); if l.ends_with(",") { out[out.len() - 1] = l[0..l.len() - 1].clone() } }
+    for x in after { out.push(x.clone()) }
+    out
+}
+
+/// "Make the writing bigger, I can't see it": the wish without its reason.
+fn loose_why(words: Vec<str>) -> Vec<str> {
+    let low: Vec<str> = [loose_bare(x).replace(",", "") for x in words]
+    for k in 2u64..low.len() {
+        for why in LOOSE_WHY.split("|") {
+            let parts = why.split(" ")
+            if k + parts.len() > low.len() { continue }
+            let same = true
+            for j in 0..parts.len() { if low[k + j] != parts[j] { same = false } }
+            if !same { continue }
+            let out = words.slice(0, k)
+            let last = out[out.len() - 1].clone()
+            if last.ends_with(",") { out[out.len() - 1] = last[0..last.len() - 1].clone() }
+            return out
+        }
+    }
+    words.clone()
+}
+
+/// "The 3rd of August" and "August the 3rd" as the rest of Heme reads a day: "3 August".
+fn loose_dates(words: Vec<str>) -> Vec<str> {
+    let low: Vec<str> = [loose_bare(x).replace(",", "") for x in words]
+    let months = lower(W_MONTHS).split(" ")
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < low.len() {
+        // "the 3rd of August", "3rd of August"
+        let at = if low[i] == "the" { i + 1 } else { i }
+        if at + 2 < low.len() && low[at + 1] == "of" && months.contains(low[at + 2]) && loose_nth(low[at]) != "" {
+            out.push(loose_nth(low[at]))
+            out.push(words[at + 2].clone())
+            i = at + 3
+            continue
+        }
+        // "August the 3rd"
+        if i + 2 < low.len() && months.contains(low[i]) && low[i + 1] == "the" && loose_nth(low[i + 2]) != "" {
+            out.push(loose_nth(low[i + 2]))
+            out.push(words[i].replace(",", ""))
+            i += 3
+            continue
+        }
+        out.push(words[i].clone())
+        i += 1
+    }
+    out
+}
+
+/// The number of a day said as "3rd", "3", "third": "3"; "" when it is none.
+fn loose_nth(w: str) -> str {
+    let n = w.clone()
+    for end in ["st", "nd", "rd", "th"] { if n.len() > 2 && n.ends_with(end) && ask_is_digit(n.byte(0)) { n = n[0..n.len() - 2].clone() } }
+    let all = n.len() > 0 && n.len() <= 2
+    for i in 0..n.len() { if !ask_is_digit(n.byte(i)) { all = false } }
+    if all { return n }
+    let named = ask_pair_of("first 1 second 2 third 3 fourth 4 fifth 5 sixth 6 seventh 7 eighth 8 ninth 9 tenth 10 eleventh 11 twelfth 12 thirteenth 13 fourteenth 14 fifteenth 15 sixteenth 16 seventeenth 17 eighteenth 18 nineteenth 19 twentieth 20 thirtieth 30", w)
+    named
 }

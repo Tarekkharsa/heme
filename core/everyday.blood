@@ -259,6 +259,11 @@ pub fn list_for(words: str) -> Option<(str, str)> {
 /// "a packing list for the beach" is a list with that name.
 fn everyday_list(words: str) -> str {
     let low = lower(words)
+    // "A list of things to pack for the holiday" is the packing list, said the long way.
+    for long in ["list of things to pack for ", "list of what to pack for ", "things to pack for "] {
+        let at = low.find(long) ?? low.len()
+        if at < low.len() { return everyday_list("a packing list for ${words[at + long.len()..words.len()]}") }
+    }
     if list_for(words) is .Some((before, what)) {
         let plain = true
         for w in before.split(" ") { if w != "" && !ask_listed(ASK_FILLER, lower(w)) { plain = false } }
@@ -303,6 +308,103 @@ fn day_wanted(words: str) -> str {
     let low = lower(words.trim())
     if left.len() == 0 && (low.starts_with("how ") || low.ends_with(" until") || low.ends_with(" till")) { return "it" }
     if left.len() == 0 || left.len() > 5 { "" } else { std.text.join(left, " ") }
+}
+
+/// The day of a named thing that Heme was told already, as the maker writes it ("14 March"), or "": an entry of the
+/// calendar, a countdown, or a line the person asked to be remembered. "My birthday" is never Anna's.
+fn Desk.day_known(mut d: Desk, name: str, wish: str) -> str {
+    let (day, month) = d.day_known_dm(name, wish)
+    if month == 0 { "" } else { "$day ${W_MONTHS.split(" ")[month - 1]}" }
+}
+
+/// The same as a day and a month, or (0, 0).
+fn Desk.day_known_dm(mut d: Desk, name: str, wish: str) -> (u64, u64) {
+    let small = said_row("small")
+    // The maker reads "my" as a small word, so whose it is comes from the whole wish.
+    let mine = said_words(wish).any({ x => in_list("my mine mein meine meinen meinem mon ma mes mi mis", x) })
+    let key: Vec<str> = [x.clone() for x in said_words(name) if !said_listed(small, x) && x != "my" && x != "to" && x != "until" && x != "till"]
+    if key.len() == 0 { return (0, 0) }
+    let months = W_MONTHS.split(" ")
+    let cal = d.calendar_name()
+    if cal != "" {
+        if d.live_at(cal) is .None { d.put_on(cal); d.sync() }
+        if d.live_at(cal) is .Some(i) {
+            if d.glass.live[i].w.kept("items") is .List(xs) {
+                for x in xs {
+                    let what = w_ring_field(x, "what")
+                    let day = w_ring_field(x, "day")
+                    if !(what is .Text(_)) || !day_fits(key, mine, w_show(what)) { continue }
+                    let .Num(n) = day else { continue }
+                    if n <= 0 { continue }
+                    let t = w_date((n / W_ONE * 86400), 0)
+                    let m = t.month.to_u64()
+                    if m >= 1 && m <= 12 { return (t.day.to_u64(), m) }
+                }
+            }
+        }
+    }
+    for f in d.store.files {
+        if !f.path.starts_with("widgets/") || is_copy(f.path) || title_kind(f.path[8..f.path.len()].clone()) != "countdown" { continue }
+        let title = ask_value_of(f.text, "title").replace("\"", "")
+        let m = ask_small_number(ask_value_of(f.text, "month"))
+        let day = ask_small_number(ask_value_of(f.text, "day"))
+        if title != "" && day_fits(key, mine, title) && m >= 1 && m <= 12 && day >= 1 && day <= 31 { return (day, m) }
+    }
+    // "My birthday is 12 March", kept as the person said it.
+    let .Some(f) = file_at(d.store.files, TOLD_MEMORY) else { return (0, 0) }
+    if f.text.len() > 20_000 { return (0, 0) }
+    for line in f.text.split("\n") {
+        if !day_fits(key, mine, line) { continue }
+        let w = said_words(line)
+        for k in 0..w.len() {
+            for m in 0u64..12 {
+                if lower(months[m]) != w[k] { continue }
+                let n = if k > 0 { ask_small_number(w[k - 1]) } else { 0 }
+                if n == 0 && k + 1 < w.len() { n = ask_small_number(w[k + 1]) }
+                if n >= 1 && n <= 31 { return (n, m + 1) }
+            }
+        }
+    }
+    (0, 0)
+}
+
+/// "When is my birthday", "wann ist mein Zahnarzttermin": the day Heme was told, from a reminder, the calendar or what it
+/// was asked to remember; and when it wasn't told, that it doesn't know, never a countdown to a day it would guess.
+/// False for what others answer: an entry of the calendar, Christmas.
+fn Desk.when_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 120 || d.settle.typing != "" { return false }
+    let fits = said_fits(said_heard(line), "when.mine")
+    if fits.len() == 0 || fits[0].len() != 1 || fits[0][0] == "" { return false }
+    let what = fits[0][0].clone()
+    // "When is my dentist reminder": reminders and appointments asked by that name are answered where they are kept.
+    if said_words(what).any({ w => in_list("reminder alarm timer appointment termin erinnerung wecker rappel alarme rendez-vous recordatorio alarma cita تذكير منبه موعد", w) }) { return false }
+    // "متى رمضان", "when is Easter": a day everybody knows is answered elsewhere.
+    if d.answer_to(line) is .Some(_) { return false }
+    let cal = d.calendar_name()
+    if cal != "" && d.cal_find(cal, what).len() > 0 { return false }
+    let key = list_key(what)
+    if key.len() == 0 { return false }
+    for a in d.alarms(0) {
+        if !key.all({ k => list_key(a.what).contains(k) }) { continue }
+        d.glass.answer = [Line { text: d.word_with("when.ring", "what", a.what).replace("{when}", d.alarm_when(a)), tone: 0 }]
+        return true
+    }
+    let (day, month) = d.day_known_dm(what, line)
+    if month > 0 {
+        d.glass.answer = [Line { text: d.word_with("when.known", "when", month_date_said(words_tongue(d.settle_tongue()), day, month)), tone: 0 }]
+        return true
+    }
+    if make_offline(line, "", d.store.files) is .Some(_) || make_offline("days until $what", "", []) is .Some(_) { return false }
+    d.glass.answer = [Line { text: d.word("when.unknown"), tone: 0 }]
+    true
+}
+
+/// Whether some words name the same thing: all of its words, and nobody else's when it is the person's own.
+fn day_fits(key: Vec<str>, mine: bool, text: str) -> bool {
+    let w = said_words(text)
+    // said_words takes "'s" off, so whose it is is read from the words as they were written.
+    let raw = lower(text.replace("’", "'"))
+    key.all({ k => w.contains(k) }) && !(mine && (raw.contains("'s ") || raw.ends_with("'s") || raw.contains("s' ")))
 }
 
 // Slips of the finger

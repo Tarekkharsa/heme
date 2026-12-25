@@ -388,6 +388,8 @@ pub struct Glass {
     /// How many bytes of the line come after the cursor.
     back: u64
     line: str, past: Vec<str>, past_at: u64, answer: Vec<Line>
+    /// What Heme answered last, for "say that again".
+    told: str = ""
     draft: Option<Draft>, making: Option<Making>
     /// What was said to a model last and what came of it, and whether a deed of its is being done.
     talk: Vec<(str, str)>, meaning_done: bool
@@ -1485,6 +1487,11 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
         return
     }
     if target == "" && asks_town(words) && d.ask_town(words) { return }
+    // "What time does school finish" asks about the world, not for a clock: said plainly, nothing made.
+    if target == "" && asks_when_of(words) {
+        d.cannot(words, target)
+        return
+    }
     // A reminder that would ring at the wrong time is worse than none, also when an AI makes it.
     if target == "" && ring_cannot(words).0 != "" {
         d.cannot(words, target)
@@ -1492,7 +1499,13 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
     }
     let made = make_partly(words, now, d.store.files, mut left)
     if made is .None && target == "" { made = engine_made(words, d.store.files) }
-    // Only the person knows the day.
+    // Only the person knows the day. When they told it already, it is used.
+    let wanted = if (made is .None || left.len() > 0) && target == "" { day_wanted(words) } else { "" }
+    let known = if wanted != "" && wanted != "it" { d.day_known(wanted, words) } else { "" }
+    if known != "" {
+        d.make("${words.trim_end()} on $known", target)
+        return
+    }
     if (made is .None || left.len() > 0) && target == "" && day_wanted(words) != "" {
         d.glass.answer = [Line { text: d.label("Which day is that? Add it, such as 1 September."), tone: 6 }]
         d.glass.line = if day_wanted(words) == "it" { "${words.trim_end()} " } else { "${words.trim_end()} on " }
@@ -1536,6 +1549,14 @@ pub fn Desk.make(mut d: Desk, words: str, target: str) {
     // On a phone the sheet of a draft says it. What is kept at once has no sheet.
     if fault == "" && d.powers & RING_CLOSED == 0 && target == "" && (!d.thumb_draft() || d.glass.fresh_plain) && d.made_rings() { d.glass.answer.push(Line { text: d.settle_word("ring.open"), tone: 1 }) }
     if fault == "" && left.len() > 0 { d.glass.answer.push(Line { text: d.word_with("made.left", "words", quoted_words(left)), tone: 6 }) }
+}
+
+/// Whether a sentence asks when something out in the world happens: "what time does the shop close". What is
+/// kept here (a timer, an alarm, an appointment) is answered before a sentence comes this far.
+fn asks_when_of(words: str) -> bool {
+    let low = lower(words.trim())
+    if !["what time does ", "what time do ", "what time will ", "what time did ", "when does ", "when do the ", "when will the "].any({ p => low.starts_with(p) }) { return false }
+    !["timer", "alarm", "remind", "calendar", "appointment"].any({ k => low.contains(k) })
 }
 
 /// Asks a model for a widget. False when there is none.
@@ -2536,6 +2557,9 @@ fn Desk.submit_heard(mut d: Desk, text: str) {
     d.stop_saying()
     d.glass.line = ""
     d.glass.back = 0
+    let told = std.text.join([l.text.clone() for l in d.glass.answer], " ")
+    if told == "" { told = d.far.voice.answer.clone() }
+    if told != "" { d.glass.told = told }
     d.glass.answer = []
     d.stale = true
     if line == "" { return }
@@ -2566,6 +2590,9 @@ fn Desk.submit_heard(mut d: Desk, text: str) {
     // A card that rings is in front of everything: "done" and "later" are for it, any other sentence goes on.
     d.past_said(line)
     if d.ring_hears(line) { return }
+    // "Where do you live?" waits for its answer, and what is said instead is read as itself.
+    if d.where_turn(line) { return }
+    if d.told_again(line) { return }
     // Before it is taken apart at its "and": a note keeps all of its words.
     if d.named_note(line) { return }
     if d.several_hears(line) { return }
@@ -2614,6 +2641,8 @@ fn Desk.submit_heard(mut d: Desk, text: str) {
     if d.several_question(line) { return }
     // "Ok", "not now", "snooze" that nothing else took change nothing, and say so.
     if d.meant_small(line) { return }
+    // "When is my birthday": after everything that keeps days of its own (calendar, prayer times) had its turn.
+    if d.when_hears(line) { return }
     let easy = d.easy_wish(line)
     if easy != "" {
         d.easy_do(easy)

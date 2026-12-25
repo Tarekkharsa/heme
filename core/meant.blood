@@ -62,7 +62,7 @@ pub fn Desk.meant_known(d: Desk, line: str) -> bool {
     if about == "" { return false }
     let cal = about == d.calendar_name() && d.glass.entry != ""
     if cal && (said_fits(w, "cal.it.move").len() > 0 || said_is(w, "cal.it.cancel")) { return true }
-    (cal || d.meant_rings(about)) && (said_is(w, "cal.it.cancel") || said_fits(w, "meant.instead").len() > 0 || said_fits(w, "rename").len() > 0 || said_fits(w, "alarm.instead").len() > 0)
+    (cal || d.meant_rings(about)) && (said_is(w, "cal.it.cancel") || said_fits(w, "meant.instead").len() > 0 || said_fits(w, "meant.rather").len() > 0 || said_fits(w, "meant.later").len() > 0 || said_fits(w, "meant.earlier").len() > 0 || said_fits(w, "rename").len() > 0 || said_fits(w, "alarm.instead").len() > 0)
 }
 
 /// Answers a sentence that points at what was just made, shown or asked. False when it is about something else.
@@ -147,6 +147,14 @@ pub fn Desk.meant_hears(mut d: Desk, line: str) -> bool {
     for got in said_fits(w, "rename") {
         if got.len() == 2 && d.meant_rename(got[0], said_written(line, got[1], true)) { return true }
     }
+    // "An hour later", "eine halbe Stunde früher": the time that was just said, moved by that much.
+    for (row, later) in [("meant.later", true), ("meant.earlier", false)] {
+        for got in said_fits(w, row) { if got.len() == 1 && d.meant_shift(got[0], later) { return true } }
+    }
+    // "At 10 instead of 9", "um 10 statt um 9": the first is the new time, the second only says which.
+    for got in said_fits(w, "meant.rather") {
+        if got.len() == 2 && got[0] != "" && d.meant_instead(got[0]) { return true }
+    }
     // "Actually 15", "make it 6", "lieber um 8": a new length, time or day for what was just made.
     for got in said_fits(w, "meant.instead") {
         if got.len() == 1 && got[0] != "" && d.meant_instead(got[0]) { return true }
@@ -185,9 +193,17 @@ fn Desk.cal_entry_moved(mut d: Desk, entry: str, words: str) -> bool {
 
 /// A new length for a timer, a new time for a reminder, a new day or time for the calendar's entry. False for
 /// anything else, which goes on to the others.
-fn Desk.meant_instead(mut d: Desk, words: str) -> bool {
+fn Desk.meant_instead(mut d: Desk, said: str) -> bool {
     let about = d.about()
     if about == "" { return false }
+    // "Make that three thirty": a time in words is the same as in figures.
+    let words = said.clone()
+    let digits = false
+    for c in said.chars() { if c >= '0' && c <= '9' { digits = true } }
+    if !digits {
+        let timed = everyday_times("at $said")
+        if timed != "at $said" && timed.starts_with("at ") { words = timed[3..timed.len()].clone() }
+    }
     if d.live_at(about) is .Some(i) {
         if d.timer_at(i) is .Some(_) {
             let secs = timer_length(words)
@@ -213,6 +229,35 @@ fn Desk.meant_instead(mut d: Desk, words: str) -> bool {
     }
     if about == d.calendar_name() && d.glass.entry != "" { return d.cal_entry_moved(d.glass.entry.clone(), words) }
     false
+}
+
+/// Moves the calendar's entry or the reminder in sight by a length, within its day. False when the words are no length
+/// or the thing has no time.
+fn Desk.meant_shift(mut d: Desk, words: str, later: bool) -> bool {
+    let bare = words.clone()
+    for lead in ["by ", "um ", "de ", "of "] { if lower(bare).starts_with(lead) { bare = bare[lead.len()..bare.len()].clone() } }
+    let secs = timer_length(bare)
+    if secs == 0 || secs % 60 != 0 || secs > 12 * 3600 { return false }
+    let mins = secs / 60
+    let about = d.about()
+    if about == "" { return false }
+    let cal = d.calendar_name()
+    let had = CAL_NO_TIME
+    let ring: Option<AlarmOne> = .None
+    if about == cal && d.glass.entry != "" {
+        let found = d.cal_find(cal, d.glass.entry)
+        if found.len() == 0 { return false }
+        had = cal_minute(d.cal_items(cal)[found[0]])
+    } else if d.meant_rings(about) {
+        let .Some(a) = d.alarm_it() else { return false }
+        if w_ring_field(a.val, "time") is .Num(_) { had = cal_field(a.val, "time") }
+        ring = .Some(a)
+    } else { return false }
+    if had == CAL_NO_TIME || !later && had < mins || later && had + mins >= 1440 { return false }
+    let now = if later { had + mins } else { had - mins }
+    let at = "${now / 60}:${two(now % 60)}"
+    if move ring is .Some(a) { return d.alarm_move(a, at) }
+    d.cal_entry_moved(d.glass.entry.clone(), at)
 }
 
 /// "The list, not the clock": what the last sentence did to the one is taken back, and it is said again of the other.
