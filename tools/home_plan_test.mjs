@@ -95,7 +95,27 @@ try {
   h.set(at('2026-12-25T21:00:30Z'))
   await h.pass()
   check('the clock set back over it, and forward again: still once', callsOf(fake, 'turn_on', 'light.hall') === 1, JSON.stringify(fake.calls))
+  // The clock of the whole computer is wrong for a while, by years and in both directions, as with an empty battery.
+  const wrong = path.join(h.home, 'clock.mjs')
+  fs.writeFileSync(wrong, "import fs from 'fs'\nDate.now = () => Number(fs.readFileSync(process.env.HEME_CLOCK_FILE, 'utf8'))\n")
+  for (const year of ['2036', '1999']) {
+    h.set(at(`${year}-01-01T00:00:00Z`))
+    await h.pass({ NODE_OPTIONS: `--import=${wrong}` })
+    h.set(at('2026-12-25T21:00:40Z'))
+    await h.pass({ NODE_OPTIONS: `--import=${wrong}` })
+  }
+  check('a clock that was years ahead and years behind: still once', callsOf(fake, 'turn_on', 'light.hall') === 1, JSON.stringify(fake.calls))
   fake.set('light.hall', 'off')
+
+  // Turned off at this computer after a plan was made.
+  h = await computer(fake)
+  r = await h.plan('light.hall', 'Hall light', 'on', 'next 22:00')
+  const rights = path.join(h.home, '.config/heme/hands.json'), allowed = JSON.parse(fs.readFileSync(rights, 'utf8'))
+  allowed.actions.home_plan.on = false
+  fs.writeFileSync(rights, JSON.stringify(allowed), { mode: 0o600 })
+  fake.calls.length = 0
+  h.set(at('2026-12-25T21:00:10Z')); await h.pass()
+  check('deeds at a time are turned off at this computer: a plan from before is not done', r.code === 0 && fake.calls.length === 0 && (await h.did())[0]?.[2] === 'gone', JSON.stringify(fake.calls) + JSON.stringify(await h.did()))
 
   // A hundred runners look at the same minute: one does it.
   h = await computer(fake)
@@ -185,6 +205,14 @@ try {
   check('a second device plans the bedroom light', r.code === 0 && (await h.plans()).length === 1, r.out)
   await h.deed('home_look', {}, { who: `${A} here` })
   check('the computer says it is not allowed any more: its plan goes at once', (await h.plans()).length === 0, JSON.stringify(await h.plans()))
+  // Also when what brings that word can't be done, because looking at the home is turned off.
+  r = await h.plan('light.bedroom', 'Bedroom light', 'off', 'days 127 18:00', B)
+  const file = path.join(h.home, '.config/heme/hands.json'), was = fs.readFileSync(file, 'utf8'), off = JSON.parse(was)
+  off.actions.home_look.on = false
+  fs.writeFileSync(file, JSON.stringify(off), { mode: 0o600 })
+  await h.deed('home_look', {}, { who: `${A} here` })
+  fs.writeFileSync(file, was, { mode: 0o600 })
+  check('also when looking at the home is turned off', r.code === 0 && (await h.plans()).length === 0, JSON.stringify(await h.plans()))
   r = await h.plan('light.bedroom', 'Bedroom light', 'off', 'days 127 18:00', A)
   const kept2 = JSON.parse(fs.readFileSync(h.file, 'utf8'))
   kept2.who = ['here']

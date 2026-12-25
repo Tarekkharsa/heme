@@ -20,7 +20,8 @@ Home Assistant that is off each say what to do, and nothing is kept until it ans
 
 Then `hands on` at that computer and allow each device as always (`docs/HANDS.md`). **"1 look"** reads, **"2 act"** switches lights, plugs,
 heating, blinds, scenes and volume, **"3 ask first"** also opens locks and doors, always with a card. A scene can hold the lock of the
-front door: only one that says what it holds, and holds nothing of that kind, starts without a card.
+front door: only one that says what it holds, and holds nothing of that kind, starts without a card. A group is as careful as the most
+careful thing in it, also a group inside a scene. A heater, an oven or a sauna asks too, by its name; the heating of a room does not.
 
 ## What Heme may use, and why
 
@@ -65,7 +66,7 @@ takes one away, and "stop turning on the hall light" or "undo" right after takes
   by itself while there are plans, also when no phone is open, and starts again with Heme on that computer after a restart.
 - **Once, whatever happens.** Before the deed the companion writes a claim for that plan and that time to disk, made only if none is there yet,
   and after it the result. A second runner, a deed proposed twice by two devices, a crash, a restart, a sleep or a clock set back or forward
-  finds the claim and does nothing again. A crash between the claim and the call is redone once, and only if the thing isn't as wanted yet;
+  finds the claim and does nothing again. The newest 300 claims stay whatever the clock says. A crash between the claim and the call is redone once, and only if the thing isn't as wanted yet;
   one after the call whose result is not known is said as "not known whether it happened". A repeated hour in autumn runs once; a missing one
   in spring runs at the first minute after it.
 - **Missed is said.** A time is done up to 10 minutes late. After that it is written down as missed, because the computer was off or asleep,
@@ -77,7 +78,7 @@ takes one away, and "stop turning on the hall light" or "undo" right after takes
   plan is taken away, and that is said.
 - **Who may.** Heme on the computer writes which device asked (`by`) and which devices may still act there (`who`); a device can't write these
   itself. The device's level is checked when planning and again when the deed runs: a device forgotten or set to "1 look" has its plans
-  stopped at once. At most 30 plans in all and 10 for each device.
+  stopped at once, and Heme says so again until the companion took it. With `home_plan` turned off, older plans do nothing either. At most 30 plans in all and 10 for each device.
 - **Sunset and sunrise** are worked out by the companion from the home's place in Home Assistant (Settings, System, General, Location) with
   the usual sun formula, in the home's own time zone. Not Home Assistant's `sun.sun`: that only knows the next sunset, while a plan for
   Monday, and the decision whether a time was missed, need any day's. Where the sun doesn't set or rise that day, the plan waits for a day

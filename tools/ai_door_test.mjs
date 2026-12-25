@@ -5,7 +5,7 @@
 // `node tools/ai_door_test.mjs` after tools/build-core.sh.
 // Nothing touches the real home folder and no AI program is told of this server: the companion runs with a home
 // folder of the test's own, and the test itself plays the AI program.
-import { spawn } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
@@ -101,6 +101,8 @@ const stop = async () => { clearInterval(clock); for (const d of devices) d.kill
   check('setup door says what the program may do, and that what it reads goes to its maker', made.status === 0 && /servers of its maker/.test(said) && /waits for your yes/.test(said) && /take it back/.test(said), said)
   check('setup door says that an AI in a vendor\'s cloud cannot use this', /ChatGPT or claude\.ai, cannot use this/.test(said), said)
   check('it gives the command the AI program starts, and registers it nowhere', /heme-companion door claude-code/.test(said) && !fs.existsSync(`${home}/.claude`) && !fs.existsSync(`${home}/.claude.json`) && !fs.existsSync(`${home}/.cursor`) && !fs.existsSync(`${home}/.codex`), said)
+  const code = JSON.parse(fs.readFileSync(`${door}/programs/claude-code.json`)).id.replace(/^(.{4})(.{4}).*/, '$1 $2')
+  check('it says the code by which the person knows this program from another of that name', said.includes(`with the code ${code}`), said)
   const key = fs.statSync(`${door}/programs/claude-code.json`)
   check('the program\'s key is a file only the person can read', (key.mode & 0o077) === 0 && (fs.statSync(door).mode & 0o077) === 0)
   const offers = (await companion(['offers'])).out.toString()
@@ -257,6 +259,17 @@ const forge = async (signer, as, n, body) => {
   fs.writeFileSync(`${door}/in/${a.at}.${a.id}.${pad(a.n + 500)}.json`, '{"to":"x","from":')
   fs.writeFileSync(`${door}/in/${a.at}.${a.id}.${pad(a.n + 501)}.json`, crypto.randomBytes(300))
   fs.writeFileSync(`${door}/in/strange name.json`, 'x')
+  // Neither a pipe, which never ends, nor a link, a folder or something huge holds up what comes after it.
+  const lies = `${door}/in/${a.at}.${a.id}.`
+  execFileSync('mkfifo', [`${lies}${pad(1)}.json`])
+  fs.symlinkSync('/dev/zero', `${lies}${pad(2)}.json`)
+  fs.mkdirSync(`${lies}${pad(3)}.json`)
+  fs.writeFileSync(`${lies}${pad(4)}.json`, 'x'.repeat(3_000_000))
+  // Many who say they have waited since 1970 don't come before a program the person knows.
+  for (let i = 0; i < 40; i++) {
+    const lying = `${door}/in/any.${crypto.randomBytes(8).toString('hex')}.${pad(1)}.json`
+    fs.writeFileSync(lying, '{}'); fs.utimesSync(lying, 1, 1)
+  }
   await sleep(1500)
   // Cursor signs with its own key and says it is Claude Code.
   const posed = await forge(b, a, a.n + 600, { ask: 'search', q: '', area: '' })
@@ -272,7 +285,7 @@ const forge = async (signer, as, n, body) => {
 
   // Somebody copies Cursor's key file, as it was a while ago, and asks with it.
   fs.writeFileSync(`${door}/programs/cursor-copy.json`, JSON.stringify({ ...b, n: 1 }), { mode: 0o600 })
-  const copy = program('cursor-copy'), stolen = await copy.call('heme_search', {})
+  const copy = program('cursor-copy'), stolen = await copy.call('heme_search', { query: 'something else' })
   check('a copied key gets nothing', /no pass/.test(stolen.error) && !/Notes/.test(JSON.stringify(stolen.hits ?? '')), JSON.stringify(stolen))
   check('and the person is told, and the pass is over for the key', await pc.shows('The key of Cursor was used twice') && /no pass/.test((await cursor.call('heme_search', {})).error), pc.text())
   await copy.end(); await cursor.end()

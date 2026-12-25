@@ -192,6 +192,8 @@ const riskyCovers = new Set(["garage", "gate", "door", "window"])
 // What a scene may set without a card. It can hold anything, also the lock of the front door.
 const calmDomains = new Set(["light", "media_player", "climate", "fan", "humidifier", "input_number", "input_select", "input_boolean", "switch", "cover"])
 const riskyWords = /oven|stove|cooker|hob|heater|iron|kettle|boiler|garage|gate|door|lock|alarm|water|gas|pump|herd|ofen|backofen|bügeleisen|wasserkocher|heizlüfter|tür|tor|schloss|four|cuisinière|plaque|fer à repasser|bouilloire|radiateur|porte|portail|serrure|eau|horno|cocina|estufa|plancha|hervidor|calentador|puerta|cerradura|agua|فرن|موقد|مكواة|غلاية|سخان|باب|قفل|بوابة|ماء|غاز/i
+// Heating is planned like light. A heater that somebody carried into the room, an oven or a sauna is not.
+const riskyHeat = /heater|oven|stove|sauna|ofen|öfen|heizlüfter|heizstrahler|appoint|soufflant|poêle|estufa|calefactor|horno|دفاية|مدفأة|فرن|ساونا/i
 const stateWords = new Set(["on", "off", "open", "closed", "opening", "closing", "locked", "unlocked", "locking", "unlocking", "jammed", "open", "heat", "cool", "heat_cool", "auto", "dry", "fan_only", "playing", "paused", "idle", "standby", "buffering", "armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass", "disarmed", "arming", "disarming", "pending", "triggered", "unavailable", "unknown", "eco", "electric", "gas", "heat_pump", "high_demand", "performance"])
 
 /** Text from the home made fit for a line: no tabs, breaks or marks that turn writing, at most `bytes` long. */
@@ -213,19 +215,25 @@ const seconds = (value) => {
 const list = (value, cap = 5000) => Array.isArray(value) ? value.slice(0, cap).filter(isObject) : []
 
 /** Whether it opens or guards the house, or lets water, gas or heat run. `states` are all of them, for what a scene holds. */
-const isRisky = (one, name, chosen, states) => {
+const isRisky = (one, name, chosen, states, above = []) => {
   const id = one.entity_id, domain = id.split(".")[0], attributes = isObject(one.attributes) ? one.attributes : {}, cls = word(attributes.device_class)
   if (riskyDomains.has(domain) || chosen.risky.includes(id)) return true
   if (domain === "cover" && riskyCovers.has(cls)) return true
   // A cover without a kind may be the gate. Its name can only make it risky, never safe.
   if ((["switch", "input_boolean", "fan"].includes(domain) || domain === "cover" && cls === "") && (riskyWords.test(name) || riskyWords.test(id))) return true
-  if (domain !== "scene") return false
-  // Home Assistant's own scenes say what they hold. One that doesn't is asked about.
+  if (domain === "climate" && (riskyHeat.test(name) || riskyHeat.test(id))) return true
+  // A scene and a group of any kind say what they hold, and are as risky as the riskiest of it: a group of covers can
+  // hold the garage door. A scene that says nothing is asked about.
   const held = attributes.entity_id
-  if (!Array.isArray(held) || held.length === 0) return true
+  if (held === undefined && domain !== "scene") return false
+  if (!Array.isArray(held) || held.length === 0 || above.length > 8) return true
   return held.some((other) => {
-    const that = typeof other === "string" ? states.get(other) : undefined
-    return that === undefined || !calmDomains.has(other.split(".")[0]) || isRisky(that, plain(that.attributes?.friendly_name ?? "", 48), chosen, states)
+    if (typeof other !== "string") return true
+    // A group that holds itself has nothing new in it.
+    if (other === id || above.includes(other)) return false
+    const that = states.get(other), kind = other.split(".")[0]
+    if (that === undefined) return domain === "scene" || !["light", "media_player"].includes(kind)
+    return !calmDomains.has(kind) || isRisky(that, plain(that.attributes?.friendly_name ?? "", 48), chosen, states, [...above, id])
   })
 }
 

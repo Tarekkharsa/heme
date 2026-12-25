@@ -292,6 +292,65 @@ test "door: two programs cannot pose as one another, and a key used twice ends i
     assert a.asks(mut d, "{\"ask\":\"search\",\"q\":\"\"}").contains("no_pass")
 }
 
+test "door: the same question once more does nothing, and an old number nobody remembers takes no pass away" {
+    let d = door_desk()
+    let a = door_program(1)
+    a.let_in(mut d, "Claude Code", AI_CALENDAR)
+    let me = d.ai.me.clone()
+    a.n += 1
+    let line = a.line(me, a.n, "{\"ask\":\"search\",\"q\":\"dentist\"}")
+    assert door_gives(mut d, line).contains("Dentist")
+    let had = d.ai.outs.len()
+    let reads = d.ai.reads.len()
+    d.ai_asked(line)
+    assert d.ai.outs.len() == had && d.ai.reads.len() == reads && d.ai.programs[0].state == "may"
+    // After a restart the marks are gone, and a number from before says nothing about a copy.
+    d.ai.seen_asks = []
+    assert door_gives(mut d, line).contains("no_pass") && d.ai.programs[0].state == "may"
+    assert a.asks(mut d, "{\"ask\":\"search\",\"q\":\"dentist\"}").contains("Dentist")
+}
+
+test "door: two programs with one name are told apart by their codes, and a sentence chooses neither" {
+    let d = door_desk()
+    let a = door_program(1)
+    let b = door_program(2)
+    let _ = a.knocks(mut d, "Claude Code")
+    let _ = b.knocks(mut d, "Claude Code")
+    assert d.ai_hears("Claude Code may see my calendar for a week")
+    assert d.over == .Ai && d.ai.at == "" && d.card is .None
+    let rows = ""
+    for r in d.ai_rows() { rows = "$rows\n${r.label}" }
+    assert rows.contains(ai_code(a.id)) && rows.contains(ai_code(b.id)) && ai_code(a.id) != ai_code(b.id)
+    // The card that allows says the code as well.
+    d.ai_open(a.id)
+    d.ai_allow_card(a.id, AI_CALENDAR, 7)
+    let .Some(c) = d.card else { assert false
+        return }
+    assert c.rows[0].text.contains(ai_code(a.id))
+}
+
+test "door: a finger that was tapping along, or was down already, says nothing to a card that came by itself" {
+    for (before, down, after, counts) in [(100u64, 2000u64, 40u64, true), (900, 1100, 40, false), (100, 600, 900, false)] {
+        let d = door_desk()
+        let a = door_program(1)
+        a.let_in(mut d, "Claude Code", AI_CALENDAR)
+        d.over = .None
+        d.card = .None
+        let start = d.now
+        let _ = a.asks(mut d, DOOR_ENTRY)
+        assert d.card is .Some(_) && d.card_self
+        let (yes, _no) = d.card_keys()
+        d.now = start + before
+        d.point(0, 0, 0)
+        d.point(2, 0, 0)
+        d.now = start + down
+        d.point(0, yes.x + 1, yes.y)
+        d.now = start + down + after
+        d.point(2, yes.x + 1, yes.y)
+        assert d.card is .None == counts
+    }
+}
+
 test "door: a pass taken back or over stops in the middle of what was going on" {
     let d = door_desk()
     let p = door_program(1)
@@ -450,7 +509,7 @@ test "door: only a key or a touch at this device says yes" {
     d.ai_open(p.id)
     d.ai.areas = AI_CALENDAR
     d.ai_allow_card(p.id, AI_CALENDAR, 7)
-    assert d.over == .Card && d.card is .Some(c) && c.rows[0].text.contains("calendar and reminders") && c.rows[2].text.contains("servers of its maker")
+    assert d.over == .Card && d.card is .Some(c) && c.rows[1].text.contains("calendar and reminders") && c.rows[3].text.contains("servers of its maker")
     let _ = d.tick(d.now + 800)
     d.remote_key('y', 0)
     assert d.ai.programs[0].state == "asks" && d.over == .Card

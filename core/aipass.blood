@@ -23,6 +23,8 @@ const AI_NOTES: u32 = 4
 const AI_DAY: u64 = 86_400_000
 /// Questions one program may ask in a minute.
 const AI_CALLS: u64 = 30
+/// So many questions of each program are remembered by their mark.
+const AI_SEEN: u64 = 64
 /// Changes of one program that may wait for an answer at once.
 const AI_WAITING: u64 = 5
 const AI_PROGRAMS: u64 = 8
@@ -49,6 +51,8 @@ pub struct AiRead { who: str, at: u64, areas: u32, what: str }
 pub struct AiChange { kind: str, text: str, day: u64, minute: u64, end: u64, target: str }
 /// A change that waits or waited. `rows` is what the card shows; `mark` binds a yes to exactly this.
 pub struct AiProposal { id: str, who: str, key: str, change: AiChange, reason: str, rows: Vec<str>, mark: str, once: str, made: u64, until: u64, state: str }
+/// The mark of a question that was taken, to tell the same one once more from another one under its number.
+struct AiSeen { who: str, n: u64, mark: str }
 struct AiThing { path: str, area: u32, name: str, title: str }
 struct AiAsk { to: str, from_: str, n: u64, body: str, sig: str }
 struct AiSaid { ask: str, q: str, area: str, ids: Vec<str>, cursor: str, kind: str, text: str, date: str, time: str, end: str, list: str, reason: str, key: str, proposal: str, name: str, public: str }
@@ -60,7 +64,7 @@ pub struct Ai {
     seen: u64, seen_now: u64
     programs: Vec<AiProgram>, reads: Vec<AiRead>, proposals: Vec<AiProposal>
     /// Answers on their way to the companion, the job that waits for the next question, and when to try again.
-    outs: Vec<str>, job: u64, ear: str, later: u64, kept_at: u64, dirty: bool
+    outs: Vec<str>, seen_asks: Vec<AiSeen>, job: u64, ear: str, later: u64, kept_at: u64, dirty: bool
     /// How often in a row the companion had no door, or said no.
     fails: u64
     /// The view: a program's id or "" for all, what is ticked for it, the row chosen, a press, when the buttons moved.
@@ -69,7 +73,7 @@ pub struct Ai {
 
 pub fn Ai.new() -> Ai {
     Ai {
-        me: "", seen: 0, seen_now: 0, programs: [], reads: [], proposals: [], outs: [], job: 0, ear: "", later: 0, kept_at: 0, dirty: false, fails: 0
+        me: "", seen: 0, seen_now: 0, programs: [], reads: [], proposals: [], outs: [], seen_asks: [], job: 0, ear: "", later: 0, kept_at: 0, dirty: false, fails: 0
         at: "", areas: 0, days: 7, pick: 0, pressed: false, changed: 0, sig: "", note: ""
     }
 }
@@ -671,6 +675,25 @@ fn Desk.ai_answer(mut d: Desk, a: AiAsk, body: str) {
     d.ai.outs.push("{\"for\":\"${a.from_}\",\"n\":${a.n},\"body\":${if body.len() > AI_OUT - 200 { "{\"error\":\"big\"}" } else { body.clone() }}}")
 }
 
+fn ai_ask_mark(a: AiAsk) -> str { hex(std.crypto.sha256(std.bytes.of_str("${a.to}\n${a.body}")), 16) }
+
+/// The mark of the question that came under this number, "" when none is remembered.
+fn Desk.ai_seen(d: Desk, a: AiAsk) -> str {
+    for one in d.ai.seen_asks { if one.who == a.from_ && one.n == a.n { return one.mark.clone() } }
+    ""
+}
+
+/// Keeps the marks of the last questions of each program, so that one of them can't push out those of another.
+fn Desk.ai_took(mut d: Desk, who: str, n: u64, mark: str) {
+    let has: u64 = 0
+    for one in d.ai.seen_asks { if one.who == who { has += 1 } }
+    if has >= AI_SEEN { for k in 0..d.ai.seen_asks.len() { if d.ai.seen_asks[k].who == who {
+        let _ = d.ai.seen_asks.remove(k) catch { std.NotFound { .. } => return }
+        break
+    } } }
+    d.ai.seen_asks.push(AiSeen { who: who.clone(), n, mark: mark.clone() })
+}
+
 /// One question as the companion found it. What makes no sense is dropped without a word and changes nothing.
 pub fn Desk.ai_asked(mut d: Desk, line: str) {
     let .Some(a) = ai_read_ask(line) else { return }
@@ -684,7 +707,7 @@ pub fn Desk.ai_asked(mut d: Desk, line: str) {
     let found = d.ai_program(a.from_)
     if s.ask == "knock" && found is .None {
         // A new program says who it is. Its id is its key, so nobody can ask under an id that is taken.
-        if a.to != "" || !ai_signed(s.public, a) || ai_hash_key(s.public) != a.from_ { return }
+        if a.to != "" || !ai_signed(s.public, a) || ai_hash_key(s.public) != a.from_ || d.ai_seen(a) != "" { return }
         let name = home_clean(s.name, 40)
         if name == "" || ai_odd(s.name) || d.ai.programs.len() >= AI_PROGRAMS {
             d.ai_answer(a, "{\"error\":\"knock\"}")
@@ -694,6 +717,7 @@ pub fn Desk.ai_asked(mut d: Desk, line: str) {
         let same: u64 = 0
         for p in d.ai.programs { if p.name == name || p.name.starts_with("$name (") { same += 1 } }
         d.ai.programs.push(AiProgram { id: a.from_.clone(), name: if same == 0 { name } else { "$name (${same + 1})" }, key: s.public.clone(), areas: 0, until: 0, last: a.n, state: "asks", calls: [] })
+        d.ai_took(a.from_, a.n, ai_ask_mark(a))
         d.ai.dirty = true
         d.ai_knocked()
         d.ai_answer(a, "{\"ok\":true,\"at\":\"$me\",\"state\":\"asks\",\"areas\":[],\"until\":0,\"now\":${d.ai_now()}}")
@@ -707,10 +731,14 @@ pub fn Desk.ai_asked(mut d: Desk, line: str) {
         d.ai_answer(a, AI_NO_PASS)
         return
     }
-    // A number that was used already: the same question again, or a second copy of this program's key. Either way
-    // somebody else may hold the key, so the pass is over and the person is told.
+    // A number that was used already. Another question under it means a second copy of this program's key, so the pass is
+    // over and the person is told. The very same question once more needs no key, only a copy of the file: it does
+    // nothing, and it gets no answer, which would lie where the first one's answer lies.
+    let mark = ai_ask_mark(a)
+    let before = d.ai_seen(a)
+    if before == mark { return }
     if a.n <= d.ai.programs[i].last {
-        if d.ai.programs[i].state == "may" {
+        if before != "" && d.ai.programs[i].state == "may" {
             let name = d.ai.programs[i].name.clone()
             d.ai_take_back(a.from_)
             d.ai_tell(d.word_with("ai.copied", "name", name), 6)
@@ -719,6 +747,7 @@ pub fn Desk.ai_asked(mut d: Desk, line: str) {
         return
     }
     d.ai.programs[i].last = a.n
+    d.ai_took(a.from_, a.n, mark)
     d.ai.dirty = true
     let p = d.ai.programs[i].clone()
     if s.ask == "knock" {

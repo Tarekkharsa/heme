@@ -72,6 +72,17 @@ try {
   check('a scene with only lights is calm; one that holds the front door or says nothing, a gate and a skylight are risky',
     thing('scene.movie')?.[5] === '0' && ['scene.morning', 'scene.bridge', 'cover.drive', 'cover.roof'].every(id => thing(id)?.[5] === '1'), r.out)
   check('every line has the same parts', look.slice(1).every(l => l[0] === 'room' ? l.length === 4 : l[0] === 'thing' ? l.length === 13 : false), r.out)
+  // Groups, and a heater somebody carried into the bathroom, for this look only.
+  const { states, entities } = fake.home, had = [states.length, entities.length]
+  for (const [entity_id, friendly_name, held] of [['cover.house', 'All blinds', ['cover.living_room', 'cover.garage']], ['cover.blinds', 'Shutters', ['cover.living_room']], ['switch.plugs', 'Plugs', ['switch.kettle']],
+    ['light.all', 'All lights', ['light.hall', 'light.bedroom']], ['scene.evening', 'Good evening', ['light.all', 'cover.house']], ['climate.bath', 'Bathroom heater']]) {
+    states.push({ ...states[0], entity_id, state: 'off', attributes: { friendly_name, ...(held ? { entity_id: held } : {}) } })
+    entities.push({ ...entities[0], entity_id })
+  }
+  const grouped = lines((await deed(h, 'home_look')).out), risk = id => grouped.find(l => l[1] === id)?.[5]
+  states.length = had[0]; entities.length = had[1]
+  check('a group is as risky as the riskiest it holds, also inside a scene; a heater is risky and the heating is not',
+    ['cover.house', 'switch.plugs', 'scene.evening', 'climate.bath'].every(id => risk(id) === '1') && ['cover.blinds', 'light.all', 'climate.bedroom'].every(id => risk(id) === '0'), JSON.stringify(grouped))
 
   // Watching: the list comes again as soon as somebody changes something at home.
   let t0 = Date.now()

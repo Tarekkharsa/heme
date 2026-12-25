@@ -21,10 +21,11 @@ export const main = async () => {
   if (asked.who !== undefined && (typeof asked.who !== "string" || asked.who.length > 2000)) throw new Fail("The request names devices in a way this computer does not know.")
   const action = hands((text) => console.error(text)).find((one) => one.name === asked.name)
   if (action === undefined) throw new Fail(`This computer has no action called "${oneLine(asked.name, 40)}".`)
+  // Before anything else can stop this: a device that lost its right must lose its plans too.
+  if (asked.who !== undefined && action.name.startsWith("home_")) setWho(asked.who)
   if (!action.on) throw new Fail(`${action.name} is turned off on this computer.`)
   readArgs({ ...action, args: action.args.map((one) => ({ ...one, only: undefined })) }, asked.args)
   await recover().catch((error) => console.error(error.message))
-  if (asked.who !== undefined && action.name.startsWith("home_")) setWho(asked.who)
   const desk = look(), lack = await missing(action, desk)
   if (lack !== undefined) throw new Fail(`${action.name} does not work here: ${lack.why}.${lack.fix ? ` To fix it: ${lack.fix}` : ""}`)
   const values = readArgs(await today(action, desk), asked.args)

@@ -30,6 +30,8 @@ const LOOK_BACK = 8 * 86_400_000
 /** What was done is told for a day, and its file kept a little longer. */
 const TOLD = 86_400_000
 const KEPT = 9 * 86_400_000
+/** So many of the newest stay in any case. */
+const NEWEST = 300
 /** A claim whose process ended, or that is older than any deed takes, is left behind. */
 const STUCK = 90_000
 const tick = () => Number(process.env.HEME_PLANS_TICK) || 20_000
@@ -355,6 +357,10 @@ const finish = (file, record, state, why = "") => {
  * then it is done only if the thing isn't as wanted yet, which an absolute state allows.
  */
 const perform = async (p, time, file, record, again) => {
+  // Turned off by the person at this computer, a plan made before does nothing either.
+  // Loaded here, because the list of actions holds the ones of this file.
+  const { hands } = await import("./hands.js")
+  if (hands().find((one) => one.name === "home_plan")?.on !== true) return finish(file, record, "gone", "Deeds at a set time are turned off on this computer.")
   const all = readPlans()
   if (all.who === null || !all.who.includes(p.by)) return finish(file, record, "gone", "The device that planned it may not act at home any more.")
   if (homeKey() === undefined) return finish(file, record, "failed", "Home Assistant is not connected to this computer any more.")
@@ -427,14 +433,23 @@ export const pass = async (at = now()) => {
   tidy(at)
 }
 
-/** Old results go. */
+/**
+ * Old results go. A claim is what keeps a deed from being done twice, so a clock that is wrong for a while must not take
+ * one away: before the time of a claim nothing of it is old, and the newest ones stay whatever the clock says.
+ */
 const tidy = (at) => {
   let names = []
   try { names = readdirSync(claimDir) } catch { return }
-  for (const name of names) {
+  if (names.length <= NEWEST) return
+  const claims = names.map((name) => {
     const file = claimPath(name)
-    try { if (Math.abs(at - statSync(file).mtimeMs) > KEPT && Math.abs(Date.now() - statSync(file).mtimeMs) > KEPT) rmSync(file, { force: true }) } catch {}
-  }
+    let made = 0
+    try { made = statSync(file).mtimeMs } catch {}
+    let due
+    try { due = readClaim(file)?.due } catch {}
+    return { file, made, due: Number.isFinite(due) ? due : made }
+  }).sort((a, b) => b.made - a.made)
+  for (const { file, due } of claims.slice(NEWEST)) if (at - due > KEPT) rmSync(file, { force: true })
 }
 
 // ----------------------------------------------------------------------------------------- the runner

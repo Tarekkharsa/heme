@@ -157,6 +157,7 @@ fn Desk.ai_allow_card(mut d: Desk, who: str, areas: u32, days: u64) {
     let .Some(i) = d.ai_program(who) else { return }
     let name = d.ai.programs[i].name.clone()
     let rows: Vec<Line> = [
+        Line { text: d.word_with("ai.code", "code", ai_code(who)), tone: 1 }
         Line { text: d.word_with("ai.allow.what", "what", d.ai_areas_said(areas)), tone: 0 }
         Line { text: d.word_with("ai.allow.until", "when", d.ai_when(d.ai_now() + days * AI_DAY)), tone: 0 }
         Line { text: d.word("ai.servers"), tone: 6 }
@@ -185,6 +186,9 @@ pub fn Desk.ai_open(mut d: Desk, at: str) {
     d.stale = true
 }
 
+/// The start of a program's id, for the person to compare. The id is the hash of its key, so no other program has it.
+fn ai_code(id: str) -> str { if id.len() < 8 { id.clone() } else { "${id[0..4]} ${id[4..8]}" } }
+
 fn ai_tick_mark(on: bool) -> str { if on { "●" } else { "○" } }
 
 /// Every row of the view, words and buttons alike.
@@ -196,6 +200,7 @@ fn Desk.ai_rows(d: Desk) -> Vec<AgentRow> {
     if d.ai_program(d.ai.at) is .Some(i) {
         let p = d.ai.programs[i]
         agents_add(mut out, d.word_with("ai.page", "name", p.name), w, 0)
+        agents_add(mut out, d.word_with("ai.code", "code", ai_code(p.id)), w, 1)
         agents_add(mut out, d.word("ai.servers"), w, 6)
         if d.ai_live(p) { agents_add(mut out, d.word_with("ai.row.may", "name", p.name).replace("{what}", d.ai_areas_said(p.areas)).replace("{when}", d.ai_when(p.until)), w, 3) }
         for a in [AI_CALENDAR, AI_LISTS, AI_NOTES] { out.push(AgentRow { what: "a:$a", label: "${ai_tick_mark(d.ai.areas & a != 0)} ${d.word("ai.area.$a")}", tone: 0 }) }
@@ -211,7 +216,7 @@ fn Desk.ai_rows(d: Desk) -> Vec<AgentRow> {
     for p in d.ai.programs {
         let label = if d.ai_live(p) { d.word_with("ai.row.may", "name", p.name).replace("{what}", d.ai_areas_said(p.areas)).replace("{when}", d.ai_when(p.until)) }
             else { d.word_with(if p.state == "asks" { "ai.row.asks" } else { "ai.row.back" }, "name", p.name) }
-        out.push(AgentRow { what: "p:${p.id}", label, tone: if p.state == "asks" { 2 } else { 0 } })
+        out.push(AgentRow { what: "p:${p.id}", label: "$label · ${ai_code(p.id)}", tone: if p.state == "asks" { 2 } else { 0 } })
         if d.ai_live(p) { out.push(AgentRow { what: "b:${p.id}", label: d.word("ai.back"), tone: 4 }) }
     }
     let waits = false
@@ -359,16 +364,13 @@ fn ai_said_has(w: Vec<str>, key: str) -> bool {
     false
 }
 
-/// The program that words name: by its whole name, or the only one whose name holds them. "" for none or two.
-fn Desk.ai_named(d: Desk, words: str) -> str {
+/// The programs that words name: every one whose name holds them. A program chooses its own name, so where two fit,
+/// also when one of them fits exactly, the person chooses in the view, where each has its code.
+fn Desk.ai_named(d: Desk, words: str) -> Vec<str> {
     let said = std.text.join(said_words(words), " ")
-    if said == "" { return "" }
-    for p in d.ai.programs { if std.text.join(said_words(p.name), " ") == said { return p.id.clone() } }
-    let found = ""
-    for p in d.ai.programs { if " ${std.text.join(said_words(p.name), " ")} ".contains(" $said ") {
-        if found != "" { return "" }
-        found = p.id.clone()
-    } }
+    let found: Vec<str> = []
+    if said == "" { return found }
+    for p in d.ai.programs { if " ${std.text.join(said_words(p.name), " ")} ".contains(" $said ") { found.push(p.id.clone()) } }
     found
 }
 
@@ -385,8 +387,13 @@ pub fn Desk.ai_hears(mut d: Desk, line: str) -> bool {
     if d.ai.programs.len() == 0 { return false }
     for f in said_fits(w, "ai.allow") {
         if f.len() != 2 { continue }
-        let who = d.ai_named(f[0])
-        if who == "" { continue }
+        let fits = d.ai_named(f[0])
+        if fits.len() == 0 { continue }
+        if fits.len() > 1 {
+            d.ai_open("")
+            return true
+        }
+        let who = fits[0].clone()
         let rest = said_words(f[1])
         let areas: u32 = (if ai_said_has(rest, "ai.area.calendar") { AI_CALENDAR } else { 0 }) | (if ai_said_has(rest, "ai.area.lists") { AI_LISTS } else { 0 }) | (if ai_said_has(rest, "ai.area.notes") { AI_NOTES } else { 0 })
         d.ai_open(who)
@@ -396,9 +403,9 @@ pub fn Desk.ai_hears(mut d: Desk, line: str) -> bool {
     }
     for f in said_fits(w, "ai.back.one") {
         if f.len() != 1 { continue }
-        let who = d.ai_named(f[0])
-        if who == "" { continue }
-        d.ai_said_back(who)
+        let fits = d.ai_named(f[0])
+        if fits.len() == 0 { continue }
+        if fits.len() > 1 { d.ai_open("") } else { d.ai_said_back(fits[0]) }
         return true
     }
     // "Take it back" alone means the last thing done, unless the person looks at the passes.

@@ -21,7 +21,9 @@ It asks for the program's name, makes a key for it, and prints the command to gi
 
 Then in Heme on that computer say or type **"which AIs can see my things"**. The program stands there and may see nothing. Pick what
 (calendar and reminders, lists, notes; none is picked) and how long (1, 7 or 30 days; never for ever), press "Allow", read the card, and say yes.
-"Claude may see my calendar for a week" fills the same page in; a sentence never allows by itself. "Take it back" is one press, or the
+Every program on this computer can call itself Claude Code, so each stands there with a code made from its key, such as `a1b2 c3d4`. The
+setup shows the same code: compare it before you allow. "Claude may see my calendar for a week" fills the same page in; a sentence never
+allows by itself, and where two names fit it only opens the list. "Take it back" is one press, or the
 sentence "take it back"; it works at once, also in the middle of what the program was doing.
 
 The same view says, in plain words, who may look, at what, until when, what each was given ("Claude Code read Calendar, 25 December, 10:05")
@@ -68,7 +70,10 @@ program would, with the real kernel as your computer, and tries them again from 
 | A yes used twice | the number is spent before the deed | a yes does exactly what the card showed, once | the same key again… nothing is done twice |
 | A yes for one proposal used for another | the mark does not fit | a yes for one proposal does nothing for another | |
 | Two programs posing as one another | the signature is of another key: nothing | two programs cannot pose as one another… | a program that poses as another gets nothing |
-| A copied key file | a number used twice takes the pass back and tells you | …a key used twice ends its pass | a copied key gets nothing |
+| A copied key file | another question under a used number takes the pass back and tells you (the last 64 of each program are remembered, until Heme restarts) | …a key used twice ends its pass | a copied key gets nothing |
+| The same question laid down again | nothing is done and nothing is answered, so nobody can take a pass away with an old copy | the same question once more does nothing… | |
+| A program with a name that is taken | its code is another one, and a sentence chooses neither | two programs with one name are told apart by their codes… | setup says the code |
+| Pipes, links, folders, huge files, or files dated 1970 in the folder | only plain small files are read; programs you know come first, and chance decides among them, not a file's date | | and the other one loses nothing by it… |
 | A pass that ended or was taken back mid-call | the next page, search or status gets nothing; what waited is over | a pass taken back or over stops in the middle… | at once, in the middle of its work; a pass ends by itself |
 | Hidden or right-to-left characters | refused, not cleaned | hidden and turning characters… | hidden and turning characters are refused |
 | A proposal too long to show whole | refused, not cut | …texts too long to show are refused, never cut | what is too long to show whole is refused |
@@ -78,7 +83,10 @@ program would, with the real kernel as your computer, and tries them again from 
 | A broken or half JSON line | an error, or nothing; the door stays open | a broken or half line changes nothing | a broken or half line gets an error… |
 | Two devices answering at once | the first answer counts, once; a device that gave no pass has no card | two answers at once do it once… | a device that gave no pass has no card and no say; two answers at once do it once |
 | Killed between yes and deed | one step, so never half; a yes that was not kept is asked again | what is kept comes back, and a yes that was never saved… | killed between the yes and the deed being kept… |
-| A voice, another device's keys, or a sentence says yes | refused; a card that comes while you type, or just before, takes no letter of the sentence | only a key or a touch at this device says yes | a sentence allows nothing; a key that was on its way elsewhere is no yes |
+| A voice, another device's keys, or a sentence says yes | refused; a card that comes while you type, or just before, takes no letter of the sentence, and no tap of a finger that was tapping along or was down already | only a key or a touch at this device says yes; a finger that was tapping along… | a sentence allows nothing; a key that was on its way elsewhere is no yes |
+
+**What it can't keep out:** another program that runs as you on the same computer. It can read the folder with the answers and the key files,
+as it can read everything else of yours there. The door is a border for programs that keep to it, not a wall against a virus.
 
 ## Limits
 

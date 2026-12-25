@@ -5,7 +5,7 @@ namespace heme
 const HPT_OFFERS: str = "{\"name\":\"home_plan\",\"risk\":\"safe\",\"about\":\"Do something at home at a time\",\"args\":[{\"name\":\"thing\",\"about\":\"which\",\"max\":64},{\"name\":\"called\",\"about\":\"its name\",\"max\":48},{\"name\":\"to\",\"about\":\"what\",\"max\":8},{\"name\":\"when\",\"about\":\"when\",\"max\":40}]}
 {\"name\":\"home_unplan\",\"risk\":\"safe\",\"about\":\"Take a plan away\",\"args\":[{\"name\":\"plan\",\"about\":\"which\",\"max\":16}]}"
 
-struct HomePT { h: HomeT, plans: Vec<str>, did: Vec<str>, bodies: Vec<str>, n: u64, today: str }
+struct HomePT { h: HomeT, plans: Vec<str>, did: Vec<str>, bodies: Vec<str>, n: u64, today: str, deaf: bool }
 
 fn hpt_arg(body: str, name: str) -> str {
     let key = "\"$name\":\""
@@ -14,7 +14,7 @@ fn hpt_arg(body: str, name: str) -> str {
 }
 
 fn hpt_new(pair: bool) -> HomePT {
-    let p = HomePT { h: hmt_new(0, false), plans: [], did: [], bodies: [], n: 0, today: "" }
+    let p = HomePT { h: hmt_new(0, false), plans: [], did: [], bodies: [], n: 0, today: "", deaf: false }
     p.today = p.h.t.phone.home_today()
     if pair { p.pair() }
     p
@@ -81,7 +81,7 @@ fn HomePT.run(mut p: HomePT, ms: u64) {
                 p.bodies.push(body.clone())
                 if !body.contains("home_look") && !body.contains("home_watch") { p.h.did.push(body.clone()) }
                 if body.contains("home_watch") { continue }
-                let (status, text) = p.answer(body)
+                let (status, text) = if p.deaf { (0u32, "not now") } else { p.answer(body) }
                 p.h.t.pc.job_done(id, status, std.bytes.of_str(text).view_of())
             }
             else { p.h.t.help(s) }
@@ -107,6 +107,21 @@ fn HomePT.type(mut p: HomePT, line: str) {
 }
 
 fn HomePT.said(p: HomePT) -> str { hmt_answer_of(p.h.t.phone) }
+
+test "home: who may have plans done is told again until it arrived" {
+    let p = hpt_new(true)
+    p.run(2000)
+    assert p.h.t.pc.home.who_sent != "" && p.h.t.pc.home.who_job == 0
+    // The phone loses its right while the companion refuses to listen.
+    let sent = p.h.t.pc.home.who_sent.clone()
+    p.deaf = true
+    p.h.t.pc.far.hands.trusted[0].level = .None
+    p.run(3000)
+    assert p.h.t.pc.home.who_sent == sent && p.h.t.pc.home.who_at > p.h.t.now
+    p.deaf = false
+    p.run(62_000)
+    assert p.h.t.pc.home.who_sent != sent
+}
 
 test "home: deeds at a time are read in five languages, and what can't be read is no guess" {
     let .Some(l) = home_read(hmt_list()) else { assert false
@@ -200,7 +215,7 @@ test "home: what opens or guards the house, a toggle and a moment nobody can see
     p.type("turn on the hall light later")
     assert p.h.did.len() == 0 && p.said().starts_with("At what time?")
     // The companion refuses again what isn't absolute, whoever asks for it.
-    let o = HomePT { h: hmt_new(0, false), plans: [], did: [], bodies: [], n: 0, today: "2026-12-25" }
+    let o = HomePT { h: hmt_new(0, false), plans: [], did: [], bodies: [], n: 0, today: "2026-12-25", deaf: false }
     let (status, text) = o.answer(hands_json_deed(1, "home_plan", [("thing", "light.hall"), ("called", "Hall light"), ("to", "on"), ("when", "next 22:00")]))
     assert status == 0 && text.contains("Only Heme on this computer")
     let (why, _) = home_why_of("“Front door” opens or guards the house, so Heme never does it at a set time.")

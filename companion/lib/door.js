@@ -5,8 +5,8 @@
 // with the key of one program and puts it into a folder; the Heme on this computer takes it from there, checks who asks,
 // the pass, its areas and its end, and writes the answer back. There is no port, and nothing here approves anything:
 // only the person does, on a card in Heme.
-import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto"
-import { readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs"
+import { createHash, createPrivateKey, generateKeyPairSync, randomInt, sign } from "node:crypto"
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { dataDir, Fail, isObject, locked, oneLine, privateDir, program as companion, readJson, sleep, writeJson } from "./common.js"
 
@@ -21,6 +21,8 @@ const signed = "heme-ai-door 1"
 
 // ------------------------------------------------------------------------------- who a program is
 export const slugOf = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40)
+/** The start of a program's id, as Heme shows it beside the name: names can be alike, this cannot be chosen. */
+export const codeOf = (id) => `${id.slice(0, 4)} ${id.slice(4, 8)}`
 const programFile = (slug) => join(programsDir, `${slug}.json`)
 const readProgram = (slug) => {
   const found = readJson(programFile(slug))
@@ -118,28 +120,36 @@ const sweep = () => {
     try { if (now - statSync(join(dir, name)).mtimeMs > (dir === inDir && name.startsWith("any.") ? staleKnock : age)) rmSync(join(dir, name), { force: true }) } catch {}
   }
 }
-/** The next question for this Heme: one sent to it, a knock of a program it knows, or with `open` any knock. */
+/** What lies there, if it is a plain file of the size of a question. A pipe would never end, and a link leads elsewhere. */
+const readQuestion = (file) => {
+  let fd
+  try {
+    fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    const about = fstatSync(fd)
+    return about.isFile() && about.size <= largest ? readFileSync(fd).toString("base64") : undefined
+  } catch { return undefined } finally { if (fd !== undefined) closeSync(fd) }
+}
+/**
+ * The next question for this Heme: one sent to it, a knock of a program it knows, or with `open` any knock. The programs
+ * it knows come before strangers, and among them chance decides: a date can be written on a file by anybody, so who
+ * claims to have waited longest would always be first and nobody else ever heard.
+ */
 const next = (me, mine, open) => {
   const first = new Map()
   for (const name of readdirSync(inDir)) {
     const [, to, from, n] = /^(any|[0-9a-f]{16})\.([0-9a-f]{16})\.(\d{15})\.json$/.exec(name) ?? []
     if (to === undefined || !(to === me || to === "any" && (open || mine.has(from)))) continue
     // Of one program the lowest number first, as it asked them.
-    if (!first.has(from) || n < first.get(from).n) first.set(from, { n, name })
+    if (first.has(from) && n >= first.get(from).n) continue
+    try { if (lstatSync(join(inDir, name)).isFile()) first.set(from, { n, name }) } catch {}
   }
-  let best
-  for (const one of first.values()) {
-    try { one.at = statSync(join(inDir, one.name)).mtimeMs } catch { continue }
-    if (best === undefined || one.at < best.at) best = one
-  }
-  if (best === undefined) return undefined
+  const all = [...first], known = all.filter(([from]) => mine.has(from)), some = known.length > 0 ? known : all
+  if (some.length === 0) return undefined
+  const best = some[randomInt(some.length)][1]
   // Two Hemes on one computer may look at once. Whoever takes the file away has it.
   const mine_ = join(doorDir, `${best.name}.${process.pid}.taken`)
   try { renameSync(join(inDir, best.name), mine_) } catch { return undefined }
-  try {
-    const text = readFileSync(mine_)
-    return text.length > largest ? undefined : text.toString("base64")
-  } finally { rmSync(mine_, { force: true }) }
+  try { return readQuestion(mine_) } finally { rmSync(mine_, { force: true }) }
 }
 const changed = (dir, ms) => new Promise((resolve) => {
   let watcher
@@ -412,7 +422,8 @@ export const setup = async ({ say, answer, allow }, given) => {
   say(`  ${process.execPath} ${companion} door ${made.slug}\n`)
   say(`In Claude Code that is: claude mcp add heme -- ${process.execPath} ${companion} door ${made.slug}`)
   say("\nThen, in Heme on this computer, say or type: which AIs can see my things")
-  say(`${made.name} stands there and may see nothing until you choose what, and for how long.`)
+  say(`${made.name} stands there with the code ${codeOf(made.id)}, and may see nothing until you choose what, and for how long.`)
+  say("Any program on this computer can call itself by that name. Only this one has that code, so compare it before you allow anything.")
   // So that it stands in the view when the person looks, without the AI program having asked first.
   await knock(made.slug, 1).catch(() => undefined)
 }
