@@ -1014,7 +1014,7 @@ MORE_LABELS = [
     ("all that ever happened", "كل ما حدث", "alles, was je geschah", "tout ce qui s’est passé", "todo lo que ha pasado"),
     ("how busy this device is", "كم هذا الجهاز مشغول", "wie viel dieses Gerät tut", "ce que fait cet appareil", "cuánto trabaja este dispositivo"),
     ("what happened here", "ما حدث هنا", "was hier geschah", "ce qui s’est passé ici", "qué pasó aquí"),
-    ("my files", "ملفاتي", "meine Dateien", "mes fichiers", "archivos de mis aparatos"),
+    ("my files", "ملفاتي", "meine Dateien", "mes fichiers", "mis archivos"),
     ("ask for help with my files", "اطلب مساعدة في ملفاتي", "Hilfe mit meinen Dateien", "de l’aide pour mes fichiers", "ayuda con mis archivos"),
     ("type commands", "اكتب أوامر", "Befehle tippen", "taper des commandes", "escribir órdenes"),
     ("files on my devices", "ملفات على أجهزتي", "Dateien auf meinen Geräten", "fichiers sur mes appareils", "archivos de mis aparatos"),
