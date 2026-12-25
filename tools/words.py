@@ -3244,6 +3244,8 @@ HOUSEHOLD = [
     ("money.left.part", "{left} of your plan is left.", "بقي {left} من خطتك.", "Vom Plan sind noch {left} übrig.", "Il reste {left} sur votre plan.", "Quedan {left} de su plan."),
     ("money.over.part", "That is {over} over your plan.", "هذا يزيد {over} على خطتك.", "Das sind {over} über dem Plan.", "C’est {over} de plus que votre plan.", "Son {over} por encima de su plan."),
     ("money.when.month", "this month", "هذا الشهر", "diesen Monat", "ce mois-ci", "este mes"),
+    ("money.when.today", "today", "اليوم", "heute", "aujourd’hui", "hoy"),
+    ("money.when.yesterday", "yesterday", "أمس", "gestern", "hier", "ayer"),
     ("money.when.week", "this week", "هذا الأسبوع", "diese Woche", "cette semaine", "esta semana"),
     ("money.when.in", "in {month}", "في {month}", "im {month}", "en {month}", "en {month}"),
     ("money.total", "Spent {when}: {amount}.", "المصروف {when}: {amount}.", "Ausgegeben {when}: {amount}.", "Dépensé {when} : {amount}.", "Gastado {when}: {amount}."),
