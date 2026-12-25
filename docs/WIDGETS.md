@@ -248,6 +248,7 @@ show
 | --- | --- |
 | `text X` `dim X` `title X` | plain, quiet, and heading |
 | `hot X` `good X` `warn X` `bad X` | in the accent colour, and in green, yellow and red of the theme |
+| `let paint = "blue"` | a line under `size`: the whole widget in that colour. Red, green, yellow, orange, blue, purple, pink, brown, turquoise, gold, silver, beige, grey or white |
 | `stamp X` | a red label for one or two words |
 | `big X` | large digits and capitals, or plain text where they do not fit |
 | `pair LEFT, RIGHT` | a name and what belongs to it, at both ends of a line |

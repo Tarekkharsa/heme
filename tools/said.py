@@ -739,16 +739,23 @@ HABITS = [habit_week(n) for n in range(1, 7)] + [
      "ليس الآن|ليس الان|لا يهم|انس الأمر|انس الامر|انسى|انساها|خلاص|مش مهم|ربما لاحقا|لا شيء", "nicht jetzt|vergiss es|egal|lass es|lass mal|schon gut|vielleicht spater|ein andermal|nichts|jetzt nicht", "pas maintenant|laisse tomber|oublie|oublie ca|tant pis|peut-etre plus tard|rien|une autre fois", "ahora no|olvidalo|dejalo|no importa|da igual|quizas mas tarde|nada|otro dia"),
     ("meant.snooze", "snooze|snooze it|snooze that", "غفوة|أجل|اجل", "schlummern|snooze|schlummer", "rappel|repeter|snooze", "posponer|pospon|snooze"),
     ("timer.pause.word", "pause|hold", "جمد|مؤقتا", "pausiere|pausieren|pause|anhalten|an|halte|halt", "pause|suspends", "pausa"),
-    # Colours that no thing can have: its colours come from the look (core/meant.blood answers them), and the words beside them.
-    ("colour.none", "blue|purple|violet|pink|brown|black|cyan|turquoise|navy|magenta|lilac|teal|beige|gold|golden|silver|indigo", "أزرق|ازرق|زرقاء|بنفسجي|وردي|زهري|بني|أسود|اسود|سوداء|ذهبي|فضي|بالأزرق|بالازرق",
-     "blau|blaue|blauen|blauer|lila|violett|rosa|pink|braun|schwarz|turkis|golden|silbern", "bleu|bleue|bleus|violet|violette|rose|marron|brun|noir|noire|turquoise|dore|argente", "azul|morado|violeta|rosa|rosado|marron|negro|negra|turquesa|dorado|plateado"),
-    # The colours a thing can have (ASK_PAINT in core/maker.blood), by the English word the maker reads.
+    # A colour that can't be read on a dark look (core/meant.blood answers it), and the words beside one.
+    ("colour.none", "black", "أسود|اسود|سوداء|بالأسود|بالاسود", "schwarz|schwarze|schwarzen|schwarzer|schwarzes", "noir|noire|noirs|noires", "negro|negra|negros|negras"),
+    # The colours a thing can have (core/paint.blood), by the English word the maker reads.
     ("colour.is.red", "red", "أحمر|احمر|حمراء|بالأحمر|بالاحمر", "rot|rote|roten|roter|rotes", "rouge|rouges", "rojo|roja|rojos|rojas"),
     ("colour.is.green", "green", "أخضر|اخضر|خضراء|بالأخضر|بالاخضر", "grün|grüne|grünen|grüner|grünes", "vert|verte|verts|vertes", "verde|verdes"),
     ("colour.is.yellow", "yellow", "أصفر|اصفر|صفراء|بالأصفر|بالاصفر", "gelb|gelbe|gelben|gelber|gelbes", "jaune|jaunes", "amarillo|amarilla|amarillos|amarillas"),
     ("colour.is.orange", "orange", "برتقالي|برتقالية|بالبرتقالي", "orange|orangen", "orange|oranges", "naranja|naranjas|anaranjado|anaranjada"),
     ("colour.is.grey", "grey|gray", "رمادي|رمادية|بالرمادي", "grau|graue|grauen|grauer|graues", "gris|grise|grises", "gris|grises"),
     ("colour.is.white", "white", "أبيض|ابيض|بيضاء|بالأبيض|بالابيض", "weiß|weiss|weiße|weisse|weißen|weissen|weißer|weisser", "blanc|blanche|blancs|blanches", "blanco|blanca|blancos|blancas"),
+    ("colour.is.blue", "blue|navy", "أزرق|ازرق|زرقاء|بالأزرق|بالازرق", "blau|blaue|blauen|blauer|blaues", "bleu|bleue|bleus|bleues", "azul|azules"),
+    ("colour.is.purple", "purple|violet|lilac|indigo", "بنفسجي|بنفسجية|بالبنفسجي", "lila|violett|violette|violetten", "violet|violette|violets|mauve", "morado|morada|violeta|lila"),
+    ("colour.is.pink", "pink|magenta", "وردي|وردية|زهري|زهرية|بالوردي", "rosa|pink", "rose|roses", "rosa|rosado|rosada"),
+    ("colour.is.brown", "brown", "بني|بنية|بالبني", "braun|braune|braunen", "marron|brun|brune", "marrón|marron"),
+    ("colour.is.turquoise", "turquoise|cyan|teal", "تركواز|فيروزي|فيروزية", "türkis|turkis|cyan", "turquoise|cyan", "turquesa|cian"),
+    ("colour.is.gold", "gold|golden", "ذهبي|ذهبية|بالذهبي", "gold|golden|goldene", "doré|dorée|dore", "dorado|dorada"),
+    ("colour.is.silver", "silver", "فضي|فضية|بالفضي", "silber|silbern|silberne", "argenté|argentée|argente", "plateado|plateada"),
+    ("colour.is.beige", "beige", "بيج", "beige", "beige", "beige|beis"),
     ("colour.change", "make|change|turn|paint|colour|color|in|into", "اجعله|اجعلها|اجعل|خليه|خليها|خله|خلها|غير|لون|اللون|لونه|لونها", "mach|mache|machen|andere|andern|farbe|farbe|farben|in", "mets|mettez|met|change|changez|rends|rendez|couleur|en", "pon|ponlo|ponla|ponga|hazlo|hazla|haga|cambia|cambie|color|en|pinta"),
     # The size of the thing in sight: "mach sie größer", "rends-la plus grande", "hazlo más pequeño", "كبرها". A word here changes it alone.
     ("size.bigger", "bigger|larger", "أكبر|كبرها|كبره|كبريها|كبريه", "größer|grösser|vergrößere|vergrößern|vergrössere|vergrössern", "grand|grande|gros|grosse|agrandis|agrandissez|agrandir", "grande|agrandalo|agrandala|agrándalo|agrándala|agrande|agránde|agrándelo|agrándela"),
