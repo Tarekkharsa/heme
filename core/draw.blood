@@ -144,14 +144,16 @@ fn Desk.draw_glass(mut d: Desk, t: Theme) {
             heading = false
             if d.front() is .Some(y) {
                 d.draw_cell_above(a, y - 1, t)
-                let _ = d.grid.text(r.x, r.y - 2, d.word("empty.example"), t.dim, t.bg, a.w)
+                let example = d.word("empty.example")
+                if d.from_right() { d.grid.text_aligned(less(r.x + r.w, columns(example)), r.y - 2, columns(example), example, .Rtl, t.dim, t.bg) }
+                else { let _ = d.grid.text(r.x, r.y - 2, example, t.dim, t.bg, a.w) }
             } else {
                 d.draw_cell_above(a, r.y - 4, t)
                 let _ = d.grid.text(less(a.w, columns(d.word("empty.nothing")) + 1) / 2, r.y - 3, d.word("empty.nothing"), t.fg, t.bg, a.w)
                 let _ = d.grid.text(less(a.w, columns(d.word("empty.say")) + 3) / 2, r.y - 2, d.word("empty.say"), t.dim, t.bg, a.w)
             }
         }
-        let _ = d.grid.text(r.x, r.y, text, t.cool, t.bg, r.w)
+        d.grid.text_aligned(r.x, r.y, r.w, text, if d.from_right() { .Rtl } else { .Ltr }, t.cool, t.bg)
         d.grid.mark(r, PART_BUTTON, text, false)
     }
     if places.len() == 0 && heading && !d.paged() && d.glass.forming is .None && d.glass.draft is .None && d.glass.making is .None {
@@ -198,13 +200,16 @@ fn Desk.draw_widget(mut d: Desk, name: str, r: Rect, on: bool, lies: bool, t: Th
         d.draw_guest(i, r, on, t)
         return
     }
-    let g = framed(d.page_title(name), r.w, r.h, on, !d.narrow(), t)
-    g.mark(Rect { x: 0, y: 0, w: less(r.w, if r.w > 8 { 4 } else { 0 }), h: 1 }, PART_HEAD, d.shown_name(name), on)
-    if !d.narrow() && r.w > 8 { g.mark(Rect { x: r.w - 4, y: 0, w: 3, h: 1 }, PART_BUTTON, d.word_with("mark.away", "name", d.shown_name(name)), false) }
+    let right = d.from_right()
+    let g = framed(d.page_title(name), r.w, r.h, on, !d.narrow(), right, t)
+    // Its mark to take it away stands where the name ends: at the right, and at the left from the right.
+    let away = if right { 1 } else { less(r.w, 4) }
+    g.mark(Rect { x: if right && r.w > 8 { 4 } else { 0 }, y: 0, w: less(r.w, if r.w > 8 { 4 } else { 0 }), h: 1 }, PART_HEAD, d.shown_name(name), on)
+    if !d.narrow() && r.w > 8 { g.mark(Rect { x: away, y: 0, w: 3, h: 1 }, PART_BUTTON, d.word_with("mark.away", "name", d.shown_name(name)), false) }
     // It is there for a hand, but it isn't what the page is about.
-    if !on && !d.narrow() && r.w > 8 { g.put(r.w - 3, 0, 0xD7, mix(t.dim, t.bg, 7), t.panel) }
+    if !on && !d.narrow() && r.w > 8 { g.put(away + 1, 0, 0xD7, mix(t.dim, t.bg, 7), t.panel) }
     // A finger needs to see that it is something to press, and it hits it also a little below and beside (`on_close`).
-    if d.finger_wide() && r.w > 8 { g.add_art(art(.Key, Rect { x: r.w - 4, y: 0, w: 3, h: 1 }, t.line, t.panel)) }
+    if d.finger_wide() && r.w > 8 { g.add_art(art(.Key, Rect { x: away, y: 0, w: 3, h: 1 }, t.line, t.panel)) }
     d.draw_shared(mut g, name, r.w, t)
     let whole = Rect { x: 0, y: 0, w: r.w, h: r.h }
     let q = inner(whole)
@@ -238,11 +243,12 @@ fn Desk.draw_widget(mut d: Desk, name: str, r: Rect, on: bool, lies: bool, t: Th
     d.lay_frame(d.with_aside(name, move g, t), r)
 }
 
-/// An empty frame of the glass with its title and, for a mouse, its closing mark, for whoever fills it.
-fn framed(name: str, w: u64, h: u64, on: bool, closes: bool, t: Theme) -> Grid {
+/// An empty frame of the glass with its title and, for a mouse, its closing mark, for whoever fills it. From the
+/// right the title stands at the right and the mark at the left.
+fn framed(name: str, w: u64, h: u64, on: bool, closes: bool, right: bool, t: Theme) -> Grid {
     let g = Grid.new(w, h)
-    g.frame_room(Rect { x: 0, y: 0, w, h }, name, if on { t.hot } else { t.line }, if on { t.fg } else { t.dim }, t.panel, if closes && w > 8 { 5 } else { 3 })
-    if closes && w > 8 { let _ = g.text(w - 4, 0, " × ", if on { t.hot } else { t.dim }, t.panel, 3) }
+    g.frame_side(Rect { x: 0, y: 0, w, h }, name, if on { t.hot } else { t.line }, if on { t.fg } else { t.dim }, t.panel, if closes && w > 8 && !right { 5 } else { 3 }, right)
+    if closes && w > 8 { let _ = g.text(if right { 1 } else { w - 4 }, 0, " × ", if on { t.hot } else { t.dim }, t.panel, 3) }
     g
 }
 
@@ -498,14 +504,11 @@ fn Desk.draw_prompt(mut d: Desk, t: Theme) {
     let left = if front || d.glass.line != "" { 0 } else { d.talk_left() }
     if p.w > own { d.grid.add_art(art(.Field, Rect { x: p.x - 1 + left, y: p.y, w: p.w + 2 - own, h: 1 }, if on { mix(t.hot, t.line, 6) } else { t.line }, t.panel)) }
     if d.glass.line == "" {
-        let x = p.x + left
-        let m = d.grid.text(x, p.y, "› ", if on { t.hot } else { t.dim }, t.bg, w)
         let about = if d.about() == "" || d.settle.typing != "" { "" } else { d.shown_name(d.about()) }
         let ask = d.prompt_words(room)
         let or = d.word_with("prompt.or", "name", about)
         let hint = if about == "" || columns(ask) + columns(or) + 2 > room { ask.clone() } else { if ask.ends_with("?") || ask.ends_with("؟") { "$ask $or" } else { "$ask. $or" } }
-        let n = d.grid.text(x + m, p.y, hint, t.dim, t.bg, room)
-        if on { d.hint_cursor(x + m, p.y, n, hint, t) }
+        d.prompt_hint(p.x + left, p.y, if front { p.w } else { less(p.w, own) }, hint, on, on, t)
     } else {
         d.grid.prompt(p.x, p.y, p.w, "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.bg, true)
         // How the line goes on. What Enter takes as well is brighter than what is only there for Tab.
@@ -618,16 +621,25 @@ fn wrapped(rows: Vec<Line>, w: u64) -> Vec<Line> {
 
 /// A panel of the system: it floats above everything, in the middle, with room for `tall` rows.
 /// Answers its frame and the first row below `lines`.
-fn draw_panel(mut g: Grid, title: str, lines: Vec<Line>, across: u64, tall: u64, wide: u64, t: Theme) -> (Rect, u64) {
+/// When `right` the screen is read from the right: the title and every line end at the right edge, and a picture beside
+/// them stands at the left.
+fn draw_panel(mut g: Grid, title: str, lines: Vec<Line>, across: u64, tall: u64, wide: u64, right: bool, t: Theme) -> (Rect, u64) {
     let r = middle(g, across, tall + 4)
-    g.frame(r, title, t.hot, t.hot, t.panel)
+    g.frame_side(r, title, t.hot, t.hot, t.panel, 3, right)
+    let x = if right { r.x + less(r.w, 3 + wide) } else { r.x + 3 }
     let y = r.y + 2
     for l in lines {
-        if y < r.y + less(r.h, 2) { let _ = g.text(r.x + 3, y, l.text, tone(t, l.tone), t.panel, wide) }
+        if y < r.y + less(r.h, 2) {
+            if right { g.text_aligned(x, y, wide, l.text, .Rtl, tone(t, l.tone), t.panel) }
+            else { let _ = g.text(x, y, l.text, tone(t, l.tone), t.panel, wide) }
+        }
         y += 1
     }
     (r, y)
 }
+
+/// Where a picture `side` cells wide stands beside the words of a panel: at the side the words don't begin from.
+fn beside_at(r: Rect, side: u64, right: bool) -> u64 { if right { r.x + 3 } else { r.x + less(r.w, side + 3) } }
 
 /// The frame of the open card and the row of its two answers.
 pub fn Desk.card_shape(d: Desk) -> (Rect, u64) {
@@ -658,8 +670,8 @@ fn Desk.draw_card(mut d: Desk, t: Theme) {
     let .Some(c) = d.card else { return }
     let lines = d.card_part().0
     let lay = d.card_lay()
-    let (_, under) = draw_panel(mut d.grid, c.title, lines, r.w, less(r.h, 4), lay.wide, t)
-    if lay.side > 0 { if qr(c.pic) is .Some(q) { draw_qr(mut d.grid, q, if lay.beside { r.x + less(r.w, lay.side + 3) } else { r.x + less(r.w, lay.side) / 2 }, if lay.beside { r.y + 2 } else { under + 1 }) } }
+    let (_, under) = draw_panel(mut d.grid, c.title, lines, r.w, less(r.h, 4), lay.wide, d.from_right(), t)
+    if lay.side > 0 { if qr(c.pic) is .Some(q) { draw_qr(mut d.grid, q, if lay.beside { beside_at(r, lay.side, d.from_right()) } else { r.x + less(r.w, lay.side) / 2 }, if lay.beside { r.y + 2 } else { under + 1 }) } }
     // A sentence typed over the card stands where its answers were: a tap there means none of them now.
     if d.glass.past_card {
         d.grid.prompt(r.x + 3, row + d.card_tall() / 2, less(r.w, 6), "› ", d.glass.line, d.glass.back, t.fg, t.hot, t.panel, true)
@@ -693,16 +705,16 @@ fn Desk.draw_circle(mut d: Desk, t: Theme) {
         rows.push(Line { text: d.label("To join, paste an invitation where you say what you want."), tone: 5 })
     }
     let lines = wrapped(rows, wide)
-    let (r, y) = draw_panel(mut d.grid, d.label("your devices"), lines, across, if beside { larger(tall, lines.len()) } else if side > 0 { tall + lines.len() + 1 } else { lines.len() }, wide, t)
+    let (r, y) = draw_panel(mut d.grid, d.label("your devices"), lines, across, if beside { larger(tall, lines.len()) } else if side > 0 { tall + lines.len() + 1 } else { lines.len() }, wide, d.from_right(), t)
     let keys = d.circle_keys()
     if keys.len() > 0 { d.grid.fill(Rect { x: 0, y: keys[0].1.y, w: d.grid.w, h: keys[0].1.h }, 32, t.fg, t.bg) }
     for (word, b) in keys {
         stamp_words(mut d.grid, b, d.label(word), if word == "close" { t.fg } else { t.bg }, if word == "close" { t.line } else { t.hot })
     }
-    let x = r.x + 3
+    let x = if d.from_right() { r.x + less(r.w, 3 + wide) } else { r.x + 3 }
     let end = r.y + less(r.h, 2)
     let .Some(q) = pic else { return }
-    let qx = if beside { r.x + less(r.w, side + 3) } else { r.x + less(r.w, side) / 2 }
+    let qx = if beside { beside_at(r, side, d.from_right()) } else { r.x + less(r.w, side) / 2 }
     let qy = if beside { r.y + 2 } else { y + 1 }
     if qx + side > d.grid.w || qy + tall > r.y + r.h || side + 2 > r.w {
         if y < end { let _ = d.grid.text(x, y, d.label(if d.paged() { "Turn it sideways for the picture." } else { "The window is too small for the picture." }), t.warn, t.panel, wide) }

@@ -14,9 +14,9 @@ const EARS_FILE: str = "private/ears"
 const EARS_RETRY: u64 = 20_000
 const EARS_RETRY_MOST: u64 = 600_000
 /// A device that needs longer than this for a short sentence is slow, and its person is told how slow.
-const EARS_SLOW: u64 = 2500
+const EARS_SLOW: u64 = 5000
 /// Whoever pressed talk this long ago at most is still there, waiting to talk.
-const EARS_STILL: u64 = 30_000
+const EARS_STILL: u64 = 90_000
 /// The wish for them, as the button under the question says it and as a person may type it.
 const EARS_WANTS: str = "hear me here|hear me on this device|listen to me here|learn to hear me|fetch the helper that hears|höre mich hier|hör mich hier|hören sie mich hier|lerne mich zu hören|écoute-moi ici|ecoute moi ici|écoutez-moi ici|apprends à m'entendre|escúchame aquí|escuchame aqui|escúcheme aquí|aprende a oírme|اسمعني هنا|استمع إلي هنا|تعلم أن تسمعني"
 
@@ -31,9 +31,14 @@ pub struct Ears {
     asked: bool, asked_at: u64, fresh: bool
     /// When talk was last pressed in vain, because they weren't ready.
     pressed: u64
+    /// The browser has ears of its own for the person's language, which stay on the device and are there within
+    /// seconds: 0 no, 1 they can be fetched, 2 they are on their way, by the job `near_get`.
+    near: u8, near_get: u64
+    /// They write along while somebody speaks, so words are there before a sentence ends.
+    along: bool
 }
 
-pub fn Ears.new() -> Ears { Ears { state: 0, get: 0, failed: 0, fails: 0, size: 0, part: 0, why: "", takes: 0, asked: false, asked_at: 0, fresh: false, pressed: 0 } }
+pub fn Ears.new() -> Ears { Ears { state: 0, get: 0, failed: 0, fails: 0, size: 0, part: 0, why: "", takes: 0, asked: false, asked_at: 0, fresh: false, pressed: 0, near: 0, near_get: 0, along: false } }
 
 /// This body can fetch ears, and has said how large they are.
 fn Desk.ears_fetched(d: Desk) -> bool { d.powers & EARS_FETCH != 0 && d.ears.size != 0 }
@@ -63,9 +68,13 @@ fn Desk.ears_tells(d: Desk) -> Vec<Line> {
 /// Talk was pressed on a device whose own ears aren't ready. True when the press is used up: by the question, or
 /// by telling how far the fetching is.
 fn Desk.ears_wait(mut d: Desk) -> bool {
-    if !d.ears_fetched() || d.ears.state == 2 { return false }
     // Other ears of the body that stay on the device hear meanwhile, and nothing is asked while they do.
-    if d.powers & FAR_EARS != 0 { return false }
+    if d.ears.state == 2 || d.powers & FAR_EARS != 0 { return false }
+    if d.ears.near != 0 {
+        d.ears_near()
+        return true
+    }
+    if !d.ears_fetched() { return false }
     if d.ears_wanted() {
         d.ears.pressed = d.now
         // A press is a wish to go on now, not in a while.
@@ -81,6 +90,54 @@ fn Desk.ears_wait(mut d: Desk) -> bool {
     if d.card is .Some(_) { return true }
     d.ears_question()
     true
+}
+
+/// Talk was pressed where the browser gets ears of its own in seconds. The press is the wish, so nothing is asked and
+/// the call begins when they are here. Only a line that may cost money is asked about first.
+fn Desk.ears_near(mut d: Desk) {
+    d.ears.pressed = d.now
+    if d.ears.near == 1 && d.powers & SPARE_METERED != 0 && d.ears.asked_at == 0 {
+        d.ears.asked_at = d.now
+        d.glass.answer = [Line { text: d.word("ears.near.what"), tone: 0 }, Line { text: d.word("ears.get.costly"), tone: 0 }]
+        d.offer([NextUp { say: d.word("ears.get.yes"), line: "hear me here", does: .Line }, NextUp { say: d.word("sense.no"), line: "not now", does: .Line }], "")
+        return
+    }
+    if d.only_here() { return }
+    d.ears.asked_at = 0
+    if d.ears.near == 1 {
+        d.far_job(.EarsGet, "ears", far_bytes("near\n"), "", 0, 0, "")
+        d.ears.near_get = less(d.far.next, 1)
+        d.ears.near = 2
+    }
+    d.glass.answer = [Line { text: d.word("ears.near"), tone: 0 }]
+    d.stale = true
+}
+
+/// The browser's own ears are here, or can't come. Then the others are offered, where there are any.
+fn Desk.ears_near_done(mut d: Desk, ok: bool, text: str) {
+    d.ears.near = 0
+    d.ears.near_get = 0
+    if d.glass.answer.any({ l => l.text == d.word("ears.near") }) { d.glass.answer = [] }
+    if !ok {
+        if d.ears_fetched() { d.ears_question() } else { d.say(d.label(clipped(text.trim(), 200))) }
+        return
+    }
+    d.powers = d.powers | FAR_EARS | FAR_SYSTEM
+    d.stale = true
+    let waits = d.ears_waited()
+    d.ears.pressed = 0
+    if waits { d.call_start() } else { d.ears_told_ready() }
+}
+
+/// Whether whoever pressed talk is still waiting for it, with nothing else before them.
+fn Desk.ears_waited(d: Desk) -> bool { d.ears.pressed != 0 && d.now < d.ears.pressed + EARS_STILL && d.over == .None && d.card is .None }
+
+/// They are ready and nobody waited at the button. It is said where it stays, with the button to begin: a word that
+/// is gone after a few seconds leaves whoever looked away waiting for ever.
+fn Desk.ears_told_ready(mut d: Desk) {
+    if d.far.call.on || d.asks_person() { return }
+    d.glass.answer = [Line { text: d.word("ears.ready"), tone: 0 }]
+    d.offer([NextUp { say: d.label("tap to talk"), line: "talk to me", does: .Line }], "")
 }
 
 /// The body's other ears failed at a sentence. That is the moment to offer ears that work: once, not every time.
@@ -108,7 +165,7 @@ fn Desk.ears_question(mut d: Desk) {
 /// "Hear me here", pressed under the question or typed, is the yes. Said aloud it is only a wish: then a card asks,
 /// which a voice can't answer. "Not now" under the question takes the question away. True when the line was one of them.
 fn Desk.ears_hears(mut d: Desk, line: str) -> bool {
-    if !d.ears_fetched() { return false }
+    if !d.ears_fetched() && d.ears.near == 0 { return false }
     if line == "not now" && d.ears.asked_at != 0 && d.now < d.ears.asked_at + NEXT_STAY {
         d.ears.asked_at = 0
         d.glass.answer = []
@@ -116,6 +173,11 @@ fn Desk.ears_hears(mut d: Desk, line: str) -> bool {
     }
     if !reading_is(EARS_WANTS, line) { return false }
     if d.only_here() { return true }
+    // The browser's own come first: they are here in seconds. The yes to a line that costs money is this line.
+    if d.ears.near != 0 && d.powers & FAR_EARS == 0 && !d.far.aloud {
+        d.ears_near()
+        return true
+    }
     d.ears.asked_at = 0
     if d.ears.state == 2 {
         d.glass.answer = [Line { text: d.word("ears.ready"), tone: 0 }]
@@ -167,8 +229,16 @@ fn Desk.ears_tick(mut d: Desk) {
 }
 
 /// The body told something about its ears: `@ears MEGABYTES` once at its start, `@ears.part N` of a hundred while
-/// it fetches.
+/// it fetches, `@ears.near 1` when the browser can get ears of its own at once, and `@ears.words TEXT` with what they
+/// have so far of a sentence that is still being spoken.
 fn Desk.ears_note(mut d: Desk, note: str) {
+    if note.starts_with("@ears.words ") {
+        let call = d.far.call.takes.len()
+        let take = if !d.far.call.on { d.far.voice.take } else if call > 0 { d.far.call.takes[call - 1].id } else { 0 }
+        d.ears.along = true
+        d.heard_so_far(take, d.call_mixed_words(note["@ears.words ".len()..note.len()].clone()))
+        return
+    }
     let w = note.split(" ")
     if w.len() != 2 { return }
     let n = std.num.parse_u64(w[1]) ?? 0
@@ -177,6 +247,11 @@ fn Desk.ears_note(mut d: Desk, note: str) {
             d.ears.size = n
             d.stale = true
         }
+        return
+    }
+    if w[0] == "@ears.near" {
+        if d.ears.near != 2 { d.ears.near = if n == 1 { 1 } else { 0 } }
+        d.stale = true
         return
     }
     if w[0] != "@ears.part" || n > 100 || d.ears.state != 1 { return }
@@ -192,6 +267,7 @@ fn Desk.ears_note(mut d: Desk, note: str) {
 
 /// The `get` ended: `ready MS` with how long three seconds of speech take here, or why it didn't work.
 fn Desk.ears_done(mut d: Desk, id: u64, ok: bool, text: str) {
+    if id == d.ears.near_get && d.ears.near == 2 { return d.ears_near_done(ok, text) }
     if id != d.ears.get { return }
     d.ears.get = 0
     if !ok {
@@ -215,9 +291,9 @@ fn Desk.ears_done(mut d: Desk, id: u64, ok: bool, text: str) {
     let slow = d.ears.takes > EARS_SLOW
     // Whoever pressed talk a moment ago wants to talk now, not to press again. A slow device says first how slow:
     // a call would cover that.
-    let waits = d.ears.pressed != 0 && d.now < d.ears.pressed + EARS_STILL && d.over == .None && d.card is .None
+    let waits = d.ears_waited()
     if slow && (d.ears.fresh || waits) { d.say(d.word_with("ears.slow", "n", "${(d.ears.takes + 500) / 1000}")) }
-    else if d.ears.fresh && !waits { d.say(d.word("ears.ready")) }
+    else if d.ears.fresh && !waits { d.ears_told_ready() }
     d.ears.fresh = false
     d.ears.pressed = 0
     if waits && !slow { d.call_start() }

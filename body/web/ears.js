@@ -128,6 +128,8 @@ const half = h => { const e = (h >> 10) & 31, f = h & 1023, s = h & 32768 ? -1 :
 
 /// How sure the model has to be of what it wrote, as the mean of the logarithms of its words' chances. Below this
 /// it was noise, a cough, or speech too unclear to act on, and the answer is nothing. Measured: tools/ears_web_test.mjs.
+/// At -0.3 it would keep 3 more of 120 sentences that were written down right, 8 more that were mostly wrong, and take
+/// two laughs and a bark out of 70 noises for words.
 export const SURE = -0.2
 /// Writing that none of Heme's five languages uses is believed only when the model is very sure: a snore or a bark
 /// comes out as a word of a far-away language more often than a person says one.

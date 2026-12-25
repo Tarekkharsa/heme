@@ -71,6 +71,9 @@ remembers what was said during the call, so "and send it to Anna" works.
   Tap the picture below to put it away; the red row stays.
 - **It ends by itself** after two minutes in which nobody spoke, when the page stays hidden for half a minute, when the device sleeps or is locked by
   Heme, when it leaves the circle, and when the computer with ears goes away.
+- **Heme does what it does when you type.** Every sentence goes the way a typed one goes, so whatever can be typed can be said. The answer
+  is shorter, because the rest stands on the screen, and a page that only shows something goes away at your next sentence. When Heme
+  didn't understand, it says what comes near.
 - **Several steps.** With a model connected, Heme can do one thing after the other and says what it did: "I opened the budget. Shall I send it?"
   It does at most six steps before it asks you again.
 - **It may do no more than with the button.** A call hears everybody in the room, also a television. So a risky step still waits for your touch, and no
@@ -120,7 +123,8 @@ These work in English, Arabic, German, French and Spanish, typed or said, on eve
 | Slower or faster | "slower", "faster", "langsamer", "plus vite", "más despacio", "أبطأ" |
 | As it was | "normal speed", "normales Tempo", "vitesse normale", "velocidad normal" |
 
-The speed is kept (`system/speed`). A list or a timer asked for by voice is kept as it is said, and the voice says so. A draft that
+The speed is kept (`system/speed`). A list or a timer asked for by voice is kept as it is said, and the voice
+says so the first time. A draft that
 waits is dropped by voice too, and kept by voice when it may see and change nothing: "keep it", "behalte es", "garde-le", "guárdalo",
 "احتفظ به". What would get any right needs a touch on keep.
 
@@ -130,14 +134,18 @@ A phone or a browser with no computer beside it hears and speaks with its own sy
 
 - **Android 13 and later** writes down what you say with Android's speech recognition, and reads with Android's voice. Only voices that work
   without the internet are used. An older Android reads aloud but doesn't hear by itself.
-- **A browser** reads with its own voice, where the browser has one on the device (Chrome, Edge and Safari mostly do). It hears with ears
+- **A browser** reads with its own voice, where the browser has one on the device (Chrome, Edge and Safari mostly do).
+- **Chrome** has ears of its own for many languages, English, German, French and Spanish among them, that stay on the device. The first
+  time you press talk Heme has Chrome fetch them, which takes some seconds, and the call begins by itself. Your words stand on the screen
+  while you speak, and what you asked for is done within a second after the last one. You can talk over Heme's answer: it is silent when
+  your words come, and its own voice is never taken for yours.
+- **Where a browser has no such ears** it hears with ears
   of Heme's own, in Chrome, Edge, Safari and Firefox, on a computer and on a phone: a helper that understands English, Arabic, German,
   French and Spanish and finds out by itself which one you speak. The first time you press talk, Heme asks: it can fetch the helper once,
   for nothing, about 400 MB (570 MB on a device whose graphics chip can't help), or you can use a key of your own, or not now. While it
   comes you can type, the screen says how far it is, and after a break it goes on where it stopped. After that Heme hears you without
   the internet. On a device with a graphics chip a short sentence is written down in a second or two. Without one it takes several
-  seconds, and Heme tells you how many when the helper is ready. Where Chrome has a speech pack for your language on the device, that
-  hears you until the helper is here.
+  seconds, and Heme tells you how many when the helper is ready.
 - **Where nothing can write speech down** and the device can't run the helper, a browser offers to use a key of your own when you press
   talk. Other devices have no talk button then, and the talk key says so. Typing always works, and "read the screen" still reads.
 - The first time you press talk, Heme says why it needs the microphone, and then the system asks.

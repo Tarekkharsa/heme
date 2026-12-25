@@ -153,7 +153,7 @@ fn stage_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: 
         let wide = w_big_width(it.chars)
         let fits = wide > 0 && wide <= w
         let own = if fits { wide } else { n }
-        let at = x + (if v.stage.watch { less(w, own) / 2 } else { 0 })
+        let at = x + (if v.stage.watch { less(w, own) / 2 } else if v.right { less(w, own) } else { 0 })
         if fits { w_paint_big(mut g, it.chars, at, y + (h - 3) / 2, 1, t) } else { w_line(mut g, at, y + h / 2, it.chars, 0, n, w, false, .Auto, t.hot, t.panel) }
         let a = art(.Big, Rect { x, y, w, h }, t.fg, t.panel)
         a.text = w_str(it.chars, 0, n)
@@ -181,7 +181,8 @@ fn stage_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: 
         for i in from_..to {
             let own = w_cells(kids[i].chars, 0, kids[i].chars.len())
             let wide = smaller(if w < SLENDER { own + 2 + left / many + (if i - from_ < left % many { 1 } else { 0 }) } else { own + 4 }, less(x + w, at))
-            thumb_button(mut g, mut v, kids[i], Rect { x: at, y: row, w: wide, h: 2 })
+            // From the right, the first stands at the right edge and the next to its left.
+            thumb_button(mut g, mut v, kids[i], Rect { x: if v.right { x + less(w, at - x + wide) } else { at }, y: row, w: wide, h: 2 })
             at += wide + 1
         }
         row += 2
@@ -194,16 +195,17 @@ fn thumb_button(mut g: Grid, mut v: WView, it: WItem, r: Rect) {
     let t = v.theme
     let live = v.on && v.stage.keys && v.controls.len() == v.focus
     v.controls.push(WControl { does: it.does, x: r.x, y: r.y, w: r.w, h: r.h, event: it.event.clone(), args: it.args.clone(), name: it.name.clone(), away: w_takes_away(it) })
-    let n = it.chars.len()
-    let own = w_cells(it.chars, 0, n)
+    let chars = w_turned(it.chars, v.right)
+    let n = chars.len()
+    let own = w_cells(chars, 0, n)
     let bg = if live { t.hot } else { t.line }
     let ink = if live { t.panel } else { t.fg }
     g.fill(r, 32, ink, bg)
     // In the middle row, where the words stay when the face for buttons can't write them.
-    w_line(mut g, r.x + less(r.w, own) / 2, r.y + less(r.h, 1) / 2, it.chars, 0, n, r.w, false, .Auto, ink, bg)
+    w_line(mut g, r.x + less(r.w, own) / 2, r.y + less(r.h, 1) / 2, chars, 0, n, r.w, false, .Auto, ink, bg)
     // Also for words the face for buttons can't write: then they stay in their cells, and stand in the middle all the same.
-    if own <= r.w { g.add_stamp(r, w_str(it.chars, 0, n), ink, bg) }
-    g.mark(r, PART_BUTTON, w_str(it.chars, 0, n), live)
+    if own <= r.w { g.add_stamp(r, w_str(chars, 0, n), ink, bg) }
+    g.mark(r, PART_BUTTON, w_str(chars, 0, n), live)
 }
 
 /// The control at a cell of the picture. A finger may also hit the row beside one, when nothing else is
@@ -577,7 +579,7 @@ fn Desk.draft_choices(d: Desk, shape: DraftShape) -> Vec<(u32, str, Rect)> {
         let y = less(shape.r.h, h)
         // Two halves when both words can be read whole in them, else each as wide as its word, the one
         // that keeps with the rest; else shorter words.
-        let lead = d.settle.comfort.left
+        let lead = d.thumb_left()
         let k: Vec<str> = [keep.clone(), d.word("draft.keep.short")]
         let n: Vec<str> = [drop.clone(), d.word("draft.drop.short")]
         let ways: Vec<Vec<str>> = if lead { [k, n] } else { [n, k] }
@@ -592,7 +594,7 @@ fn Desk.draft_choices(d: Desk, shape: DraftShape) -> Vec<(u32, str, Rect)> {
     let each = smaller(shape.w / 4, 12)
     let x = shape.x
     // Each is as wide as its word needs, and the one that keeps has the rest.
-    let left = d.settle.comfort.left
+    let left = d.thumb_left()
     let row = fit_row(if left { [[keep.clone(), d.word("draft.keep.short")], [change.clone()], [drop.clone(), d.word("draft.drop.short")]] } else { [[drop.clone(), d.word("draft.drop.short")], [change.clone()], [keep.clone(), d.word("draft.keep.short")]] }, x, shape.w, each, if left { 0 } else { 2 })
     if row.len() == 3 {
         let codes: Vec<u32> = if left { ['y', 'e', 'n'] } else { ['n', 'e', 'y'] }
@@ -654,14 +656,14 @@ fn Desk.send_key(d: Desk) -> Option<(str, Rect)> {
     // As wide as its word in this language, and never less than a thumb needs.
     let said = d.label(word)
     let wide = larger(9, columns(said) + 2)
-    .Some((said, Rect { x: if d.settle.comfort.left { 1 } else { less(d.grid.w, wide + 1) }, y: less(d.grid.h, 3), w: wide, h: 3 }))
+    .Some((said, Rect { x: if d.thumb_left() { 1 } else { less(d.grid.w, wide + 1) }, y: less(d.grid.h, 3), w: wide, h: 3 }))
 }
 
 /// The field of the prompt on a phone, with its edge.
 fn Desk.thumb_field(d: Desk) -> Rect {
     let own = if d.send_key() is .Some(k) { k.1.w + 2 } else if d.glass.line == "" { d.talk_room() } else { 0 }
     let gap: u64 = if own > 0 { 1 } else { 0 }
-    Rect { x: if d.settle.comfort.left { 1 + own } else { 1 }, y: less(d.grid.h, 3), w: less(d.grid.w, 2 + own + gap), h: 3 }
+    Rect { x: if d.thumb_left() { 1 + own } else { 1 }, y: less(d.grid.h, 3), w: less(d.grid.w, 2 + own + gap), h: 3 }
 }
 
 /// Where the line is typed in it.
@@ -730,11 +732,8 @@ fn Desk.draw_thumb(mut d: Desk, t: Theme) {
     let p = d.thumb_line()
     d.grid.add_art(art(.Key, f, if on && d.glass.line != "" { t.hot } else if on { mix(t.hot, t.line, 5) } else { t.line }, t.panel))
     if d.glass.line == "" {
-        let m = d.grid.text(p.x, p.y, "› ", if on { t.hot } else { t.dim }, t.bg, p.w)
-        let ask = d.prompt_words(less(p.w, m))
-        let n = d.grid.text(p.x + m, p.y, ask, t.dim, t.bg, less(p.w, m))
         // A finger needs no caret to know where it will type.
-        if on && d.keyed && !d.touched { d.hint_cursor(p.x + m, p.y, n, ask, t) }
+        d.prompt_hint(p.x, p.y, p.w, d.prompt_words(less(p.w, 2)), on, on && d.keyed && !d.touched, t)
         d.grid.mark(f, PART_FIELD, "", false)
         return
     }
@@ -797,7 +796,9 @@ fn Desk.more_at(d: Desk) -> Option<Rect> {
     if !d.paged() { return .None }
     let foot: u64 = 0
     for s in d.glass_places() { foot = larger(foot, s.r.y + s.r.h) }
-    if foot == 0 { .None } else { .Some(Rect { x: 3, y: foot + 1, w: columns(d.more_word()) + 3, h: 3 }) }
+    let w = columns(d.more_word()) + 3
+    // Below the last thing, on the side where reading begins.
+    if foot == 0 { .None } else { .Some(Rect { x: if d.from_right() { less(d.grid.w, 3 + w) } else { 3 }, y: foot + 1, w, h: 3 }) }
 }
 
 fn Desk.draw_more(mut d: Desk, t: Theme) {
@@ -828,7 +829,9 @@ fn Desk.circle_keys(d: Desk) -> Vec<(str, Rect)> {
     let y = less(d.grid.h, h)
     if d.link.in_circle() || d.hub == "" { return [("close", Rect { x: 1, y, w: less(d.grid.w, 2), h })] }
     let half = less(d.grid.w, 3) / 2
-    [("close", Rect { x: 1, y, w: half, h }), (if d.tiny() { "start" } else { "start one here" }, Rect { x: 2 + half, y, w: half, h })]
+    // Read from the right, the way out stands at the right as the first button.
+    let (shut, start): (u64, u64) = if d.from_right() { (2 + half, 1) } else { (1, 2 + half) }
+    [("close", Rect { x: shut, y, w: half, h }), (if d.tiny() { "start" } else { "start one here" }, Rect { x: start, y, w: half, h })]
 }
 
 /// Whether a watch shows only the button to talk, and nobody talks.
@@ -891,7 +894,8 @@ fn Desk.page_ideas(d: Desk) -> Vec<(str, Rect)> {
 fn Desk.draw_ideas(mut d: Desk, t: Theme) {
     let all = d.ideas()
     let a = d.glass_area()
-    let first = if all.len() > 0 { all[0].1.y } else { a.y + a.h }
+    // With none, the words stand above the panel of a call, if there is one, or at the foot of the page.
+    let first = if all.len() > 0 { all[0].1.y } else if d.voice_place() is .Some(v) { smaller(v.y, a.y + a.h) } else { a.y + a.h }
     let empty = d.glass_places().len() == 0 && d.glass.forming is .None && d.glass.draft is .None && d.glass.making is .None
     // The sentence is longer in some languages: it wraps, and what stands above it moves up.
     let says = wrap(d.word("empty.try"), less(a.w, 4))
@@ -954,20 +958,38 @@ fn page_tools() -> Vec<(str, str, str)> {
 }
 
 /// The launcher on a phone: the whole page, with rows for a finger and a way out in sight.
+/// The button that closes the list on a phone, beside its field: at the right end, and at the left from the right.
+/// It is as wide as its word, which is longer in some languages.
+fn Desk.list_shut(d: Desk, r: Rect) -> Rect {
+    let sw = smaller(larger(8, columns(d.label("close")) + 2), r.w / 3)
+    Rect { x: if d.from_right() { r.x + 1 } else { r.x + less(r.w, sw + 1) }, y: r.y, w: sw, h: 3 }
+}
+
+/// Whether a finger in the first rows of the list at column `x` is on that button. A finger is not exact: the
+/// nine columns at its end count.
+fn Desk.on_list_shut(d: Desk, r: Rect, x: u64) -> bool { if d.from_right() { x < r.x + 9 } else { x + 9 >= r.x + r.w } }
+
+/// Where the words are typed in the field of the list: the first column and how many there are.
+fn Desk.list_line(d: Desk, r: Rect) -> (u64, u64) {
+    let sw = d.list_shut(r).w
+    (if d.from_right() { r.x + sw + 3 } else { r.x + 3 }, less(r.w, sw + 6))
+}
+
 fn Desk.draw_page_list(mut d: Desk, r: Rect, skip: u64, rows: u64, t: Theme) {
     let c = d.choices()
     d.grid.fill(r, 32, t.fg, t.bg)
-    // The button is as wide as its word, which is longer in some languages.
     let shut = d.label("close")
-    let sw = smaller(larger(8, columns(shut) + 2), r.w / 3)
-    let field = Rect { x: r.x + 1, y: r.y, w: less(r.w, sw + 3), h: 3 }
+    let b = d.list_shut(r)
+    let right = d.from_right()
+    let field = Rect { x: if right { b.x + b.w + 1 } else { r.x + 1 }, y: r.y, w: less(r.w, b.w + 3), h: 3 }
     d.grid.add_art(art(.Key, field, mix(t.hot, t.line, 5), t.panel))
+    let (lx, lw) = d.list_line(r)
     let ask = d.label("What are you looking for?")
-    if columns(ask) + 2 > less(r.w, sw + 6) { ask = d.label("find") }
-    if d.query == "" { let _ = d.grid.text(r.x + 3, r.y + 1, "› $ask", t.dim, t.bg, less(r.w, sw + 6)) }
-    else { d.grid.prompt(r.x + 3, r.y + 1, less(r.w, sw + 6), "› ", d.query, d.query_back, t.fg, t.hot, t.bg, true) }
+    if columns(ask) + 2 > lw { ask = d.label("find") }
+    if d.query == "" { d.prompt_hint(lx, r.y + 1, lw, ask, false, false, t) }
+    else { d.grid.prompt(lx, r.y + 1, lw, "› ", d.query, d.query_back, t.fg, t.hot, t.bg, true) }
     d.grid.mark(field, PART_FIELD, "", false)
-    stamp_words(mut d.grid, Rect { x: r.x + less(r.w, sw + 1), y: r.y, w: sw, h: 3 }, shut, t.fg, t.line)
+    stamp_words(mut d.grid, b, shut, t.fg, t.line)
     let top = if d.pick >= rows { d.pick + 1 - rows } else { 0 }
     // A hint such as "make" stands beside every row it belongs to, or beside none: a few that say it would
     // make the others look as if they did something else. Two columns keep it apart from the name.
@@ -986,12 +1008,14 @@ fn Desk.draw_page_list(mut d: Desk, r: Rect, skip: u64, rows: u64, t: Theme) {
         // A name that has no room beside its hint takes the room of the hint.
         let own = if cramped.contains(c[k].hint) { 0 } else { columns(c[k].hint) }
         let room = less(r.w, if own > 0 { own + 8 } else { 7 })
-        let _ = d.grid.text(r.x + 3, y, d.choice_seen(c[k], room), if hit { t.bg } else { t.fg }, bg, room)
-        if own > 0 { let _ = d.grid.text(r.x + less(r.w, own + 3), y, c[k].hint, if hit { t.bg } else { t.dim }, bg, own) }
+        // From the right the name ends at the right edge, and its hint stands at the left.
+        if right { d.grid.text_aligned(r.x + less(r.w, room + 3), y, room, d.choice_seen(c[k], room), .Rtl, if hit { t.bg } else { t.fg }, bg) }
+        else { let _ = d.grid.text(r.x + 3, y, d.choice_seen(c[k], room), if hit { t.bg } else { t.fg }, bg, room) }
+        if own > 0 { let _ = d.grid.text(if right { r.x + 3 } else { r.x + less(r.w, own + 3) }, y, c[k].hint, if hit { t.bg } else { t.dim }, bg, own) }
         d.grid.mark(Rect { x: r.x + 1, y, w: less(r.w, 2), h: 1 }, PART_BUTTON, c[k].name, hit)
         for x in r.x + 3..r.x + less(r.w, 3) { d.grid.put(x, y + 1, 0x2500, mix(t.line, t.bg, 8), t.bg) }
     }
-    if c.len() == 0 { let _ = d.grid.text(r.x + 3, r.y + skip, d.label("Nothing like that here."), t.dim, t.bg, less(r.w, 6)) }
+    if c.len() == 0 { d.grid.text_aligned(r.x + 3, r.y + skip, less(r.w, 6), d.label("Nothing like that here."), if right { .Rtl } else { .Ltr }, t.dim, t.bg) }
 }
 
 // The watch

@@ -1,0 +1,313 @@
+/// Arabic is read from the right, so its screens are a mirror of the usual ones: what is read first stands at the
+/// right, and what is pressed, touched and read aloud follows what is seen. Clocks, dials and numbers stay as they are.
+namespace heme
+
+/// A desk of this size that hears, in Arabic when `arabic`, after one sentence.
+priv fn mirror_desk(w: u64, h: u64, arabic: bool) -> Desk {
+    let d = Desk.new(w, h, 1_750_000_000_000, "browser")
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    d.powers = 2 | FAR_MIC | FAR_EARS
+    d.touched = w < WIDE
+    let _ = d.tick(100)
+    for c in (if arabic { "مرحبا" } else { "hello" }).chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    d
+}
+
+priv fn mirror_at(d: Desk, x: u64, y: u64) -> u32 { cell_char(d.grid.cells[y * d.grid.w + x].ch) }
+
+test "mirror: in Arabic the talk button stands at the left and the prompt is read from the right" {
+    for size in [(39u64, 42u64), (110u64, 34u64)] {
+        let ar = mirror_desk(size.0, size.1, true)
+        let en = mirror_desk(size.0, size.1, false)
+        assert ar.from_right() && !en.from_right()
+        let .Some(talk) = ar.talk_chip() else { assert false; return }
+        let .Some(usual) = en.talk_chip() else { assert false; return }
+        assert talk.x == 1 && usual.x + usual.w + 1 == en.grid.w
+        // The line to type on is beside the button, and its mark stands at its right end, where the hint ends.
+        let p = ar.prompt_at()
+        let start = if ar.paged() { p.x } else { p.x + ar.talk_left() }
+        assert ar.glass.line == "" && ar.front() is .None && start > talk.x + talk.w
+        assert mirror_at(ar, p.x + p.w - 1, p.y) == 0x2039 && mirror_at(ar, p.x + p.w - 3, p.y) != 32
+        let q = en.prompt_at()
+        assert mirror_at(en, q.x, q.y) == 0x203A
+    }
+}
+
+/// A widget of every kind of row, drawn as large as a phone's page, for somebody who reads this language.
+priv fn mirror_widget(tongue: str) -> Widget {
+    let w = wt_new("widget m\nshow\n  row\n    face \"10:08\"\n    big \"3\"\n  pair \"left\", \"5\"\n  check false \"milk\" -> go\n  input f \"hint\" -> go\n  row\n    button \"one\" -> go\n    button \"two\" -> go\n  month 0, [\"2026-12-25\"], \"sunday\" -> pick\non go\n  tell \"yes\"\non pick(day)\n  tell \"yes\"\n")
+    let g = Grid.new(36, 60)
+    w.draw(mut g, Rect { x: 0, y: 0, w: 36, h: 60 }, look(0), true, Env { utc: WT_UTC, zone: 240, device: "desk", seed: 7, tongue: tongue.clone() }, [], [])
+    w.view.at = Rect { x: 0, y: 0, w: 36, h: 60 }
+    w
+}
+
+priv fn mirror_art(mut w: Widget, tongue: str, kind: ArtKind) -> i64 {
+    let g = Grid.new(36, 60)
+    w.draw(mut g, Rect { x: 0, y: 0, w: 36, h: 60 }, look(0), true, Env { utc: WT_UTC, zone: 240, device: "desk", seed: 7, tongue: tongue.clone() }, [], [])
+    for a in g.art { if a.kind == kind { return a.x } }
+    -1
+}
+
+test "mirror: inside a thing the picture stands at the right of its figure in Arabic, and touches follow" {
+    let ar = mirror_widget("ar")
+    let en = mirror_widget("en")
+    // The clock face is the first of its row: at the left usually, at the right from the right. It is not turned.
+    let face_ar = mirror_art(mut ar, "ar", .Face)
+    let face_en = mirror_art(mut en, "en", .Face)
+    assert face_en >= 0 && face_ar > face_en
+    // The box of the list stands at the right.
+    assert mirror_art(mut ar, "ar", .Tick) > 18 && mirror_art(mut en, "en", .Tick) < 4
+    // The first button is the one at the right, and a press there is a press on it.
+    let one = 0u64
+    let two = 0u64
+    let input = 0u64
+    let days: Vec<u64> = []
+    for k in 0..ar.view.controls.len() {
+        let c = ar.view.controls[k].clone()
+        if c.does == .Input { input = k }
+        else if c.does == .Button && c.h == 1 && c.w == 2 { days.push(k) }
+        else if c.does == .Button { if one == 0 { one = k } else { two = k } }
+    }
+    assert ar.view.controls[one].x > ar.view.controls[two].x
+    // The field is written from the right, with its mark at the right end.
+    let f = ar.view.controls[input].clone()
+    let g = Grid.new(36, 60)
+    ar.draw(mut g, Rect { x: 0, y: 0, w: 36, h: 60 }, look(0), true, Env { utc: WT_UTC, zone: 240, device: "desk", seed: 7, tongue: "ar" }, [], [])
+    let row = if f.h == 3 { f.y + 1 } else { f.y }
+    assert cell_char(g.cells[row * 36 + ar.view.side() + f.x + f.w - 1].ch) == 0x2039
+    // A week begins at the right: the first day stands right of the second, which is the next day to the left.
+    assert days.len() > 7 && ar.view.controls[days[0]].x > ar.view.controls[days[1]].x
+}
+
+test "mirror: an arrow on a button that goes back points to the right, where back is from the right" {
+    let back: Vec<u32> = [0x2190, 32, 'a']
+    assert w_turned(back, true) == [0x2192u32, 32, 'a'] && w_turned(back, false) == back
+}
+
+test "mirror: the button to more things stands at the right on an Arabic phone" {
+    let d = mirror_desk(39, 42, true)
+    for c in "قائمة تسوق: حليب وخبز وبيض".chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    let .Some(r) = d.more_at() else { assert false; return }
+    assert r.x + r.w + 3 == d.grid.w
+}
+
+test "mirror: the list of more things on an Arabic phone reads from the right, and a finger finds its button" {
+    let d = mirror_desk(39, 42, true)
+    d.launch()
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    let r = launcher_rect(d.grid)
+    // The button that closes stands at the left.
+    assert d.grid.art.any({ a => a.kind == .Stamp && a.y == r.y.to_i64() && a.x == 1 })
+    // The hint of the field ends at its right edge, beside its mark.
+    assert mirror_at(d, r.x + r.w - 4, r.y + 1) == 0x2039 && mirror_at(d, r.x + r.w - 6, r.y + 1) != 32
+    // Each name ends at the right, and "make" stands at the left.
+    let (skip, _) = d.launcher_rows()
+    let first = r.y + skip
+    assert mirror_at(d, r.x + r.w - 4, first) != 32 && mirror_at(d, r.x + 3, first) != 32
+    // The field takes letters at the right; the button at the left closes.
+    assert d.takes_text(r.x + r.w - 6, r.y + 1) && !d.takes_text(2, r.y + 1)
+    d.touch(2, r.y + 1)
+    assert d.over == .None
+}
+
+test "mirror: the words at the foot of an Arabic computer begin at the right, each before its key" {
+    let ar = mirror_desk(110, 34, true)
+    let en = mirror_desk(110, 34, false)
+    let a = ar.foot()
+    let e = en.foot()
+    assert a.len() > 2 && a.len() == e.len()
+    // The first at the right, the next to its left; in English the other way round.
+    assert a[0].r.x > a[1].r.x && e[0].r.x < e[1].r.x
+    assert a[0].r.x + a[0].r.w > 100
+    // A word stands at the right of its key, which is read after it.
+    let b = a[0].clone()
+    if b.key != "" { assert mirror_at(ar, b.r.x, ar.grid.h - 1) == b.key.byte(0).to_u32() }
+    // A press lands on the word that is drawn there.
+    ar.over = .None
+    assert ar.foot_tap(a[0].r.x + 1, ar.grid.h - 1)
+}
+
+test "mirror: on an empty Arabic computer the ideas end where the prompt's words end" {
+    let d = Desk.new(144, 41, 1_750_000_000_000, "browser")
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    d.powers = 2
+    d.submit("بالعربية")
+    d.glass.answer = []
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    assert d.from_right() && d.front() is .Some(_)
+    let p = d.prompt_at()
+    let ideas = d.ideas()
+    assert ideas.len() > 2
+    for (_, r) in ideas {
+        assert r.x + r.w + 2 == p.x + p.w
+        // Each is read from its right end.
+        assert mirror_at(d, r.x + r.w - 1, r.y) != 32
+    }
+}
+
+test "mirror: on an Arabic computer the mark that takes a thing away stands at the left of its top edge" {
+    let d = mirror_desk(110, 34, true)
+    for c in "قائمة تسوق: حليب وخبز وبيض".chars() { d.key(c, 0) }
+    d.key(ENTER, 0)
+    d.focus_on("")
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    let places = d.glass_places()
+    assert places.len() == 1
+    let r = places[0].r
+    let a = d.glass_area()
+    let top = a.y + r.y - d.glass.scroll
+    assert mirror_at(d, r.x + 2, top) == 0xD7 && mirror_at(d, r.x + r.w - 3, top) != 0x2500
+    // A press on it takes the thing away.
+    d.touch(r.x + 2, top)
+    assert d.glass_places().len() == 0
+}
+
+test "mirror: a screen reader reads each row of an Arabic screen from the right" {
+    let g = Grid.new(40, 6)
+    let _ = g.text(1, 1, "ساعة", 0xffffff, 0, 10)
+    let _ = g.text(30, 1, "الطقس", 0xffffff, 0, 10)
+    g.mark(Rect { x: 1, y: 3, w: 6, h: 1 }, PART_BUTTON, "ثانية", false)
+    g.mark(Rect { x: 30, y: 3, w: 6, h: 1 }, PART_BUTTON, "أولى", false)
+    let ar = parts_in(g, "ar")
+    let en = parts_in(g, "en")
+    assert ar.len() == 4 && en.len() == 4
+    assert ar[0].text == "الطقس" && ar[2].text == "أولى" && ar[3].text == "ثانية"
+    assert en[0].text == "ساعة" && en[2].text == "ثانية"
+    // Two lines that end at the same right edge are one sentence, read whole.
+    let h = Grid.new(40, 4)
+    let _ = h.text(10, 1, "كلمات كثيرة في سطر طويل", 0xffffff, 0, 30)
+    let _ = h.text(24, 2, "وما بعدها", 0xffffff, 0, 10)
+    let both = parts_in(h, "ar")
+    assert columns("كلمات كثيرة في سطر طويل") == 23 && both.len() == 1 && both[0].r.x == 10 && both[0].r.w == 23
+}
+
+test "mirror: from the right the arrow to the left goes to the next button, inside a thing and between things" {
+    let ar = mirror_widget("ar")
+    let one = 0u64
+    for k in 0..ar.view.controls.len() { if one == 0 && ar.view.controls[k].does == .Button && ar.view.controls[k].w > 2 { one = k } }
+    assert one > 0
+    ar.view.focus = one
+    let out: Vec<Want> = []
+    let e = Env { utc: WT_UTC, zone: 240, device: "desk", seed: 7, tongue: "ar" }
+    assert w_key_in(mut ar, LEFT, e, [], [], mut out) && ar.view.focus == one + 1
+    assert ar.view.controls[one + 1].x < ar.view.controls[one].x
+    assert w_key_in(mut ar, RIGHT, e, [], [], mut out) && ar.view.focus == one
+    // On the glass of a computer the next thing is to the left as well.
+    let d = mirror_desk(110, 34, true)
+    for line in ["ساعة", "قائمة تسوق: حليب وخبز"] {
+        for c in line.chars() { d.key(c, 0) }
+        d.key(ENTER, 0)
+        d.stale = true
+        let _ = d.tick(d.now + 10)
+    }
+    let places = d.glass_places()
+    assert places.len() == 2 && places[1].r.x < places[0].r.x
+    d.focus_on(places[0].name)
+    d.key(LEFT, 0)
+    assert d.glass.focus == places[1].name
+}
+
+/// A desk of this size with a question open on a card, longer than the card, in Arabic when `arabic`.
+priv fn mirror_card(w: u64, h: u64, arabic: bool) -> Desk {
+    let d = mirror_desk(w, h, arabic)
+    let rows: Vec<Line> = []
+    for _ in 0..40 { rows.push(Line { text: if arabic { "سطر قصير" } else { "short line" }, tone: 0 }) }
+    d.show_card(Card { title: if arabic { "سؤال" } else { "question" }, rows, yes: if arabic { "نعم" } else { "yes" }, no: if arabic { "لا" } else { "no" }, act: .ShareDone })
+    d.stale = true
+    let _ = d.tick(d.now + 10)
+    d
+}
+
+test "mirror: on an Arabic card the words end at the right, the first answer stands at the right, and a finger there gives it" {
+    for size in [(110u64, 34u64), (39u64, 42u64)] {
+        let ar = mirror_card(size.0, size.1, true)
+        let en = mirror_card(size.0, size.1, false)
+        let (yes, no) = ar.card_keys()
+        let (said, denied) = en.card_keys()
+        assert ar.over == .Card && no.x + no.w <= yes.x && denied.x >= said.x + said.w
+        // A short line ends where the card's words end, at the right, and leaves the left of the card empty.
+        let (r, _) = ar.card_shape()
+        assert mirror_at(ar, r.x + 3, r.y + 2) == 32 && mirror_at(ar, r.x + r.w - 4, r.y + 2) != 32
+        // The first answer here only reads on, since there is more of the card: the card stays and has moved.
+        ar.card_tapped(yes.x + yes.w - 1, yes.y)
+        assert ar.over == .Card && ar.card_skip > 0
+        ar.card_tapped(no.x, no.y)
+        assert ar.over != .Card
+    }
+    // The panel of the devices on a phone has its way out at the right too.
+    let p = mirror_desk(39, 42, true)
+    p.hub = "hub.example"
+    let keys = p.circle_keys()
+    assert keys.len() == 2 && keys[0].0 == "close" && keys[0].1.x > keys[1].1.x + keys[1].1.w
+}
+
+test "mirror: on an Arabic computer the ring of devices stands at the right, and the words left of it end at the right" {
+    let ar = mirror_desk(110, 34, true)
+    let en = mirror_desk(110, 34, false)
+    ar.over = .Circle
+    en.over = .Circle
+    ar.stale = true
+    let _ = ar.tick(ar.now + 10)
+    let (ring, words) = ar.circle_now()
+    let (usual, beside) = en.circle_now()
+    assert words.x + words.w <= ring.x + 1 && beside.x >= usual.x + usual.w
+    // Some line ends at the very right of the room for words.
+    let ends = false
+    for y in words.y..words.y + words.h { if mirror_at(ar, words.x + words.w - 1, y) != 32 { ends = true } }
+    assert ends
+}
+
+test "mirror: the help of an Arabic computer begins at the right, and its sentences are pressed where they stand" {
+    for size in [(144u64, 41u64), (110u64, 34u64)] {
+        let ar = mirror_desk(size.0, size.1, true)
+        let en = mirror_desk(size.0, size.1, false)
+        ar.over = .Help
+        ar.stale = true
+        let _ = ar.tick(ar.now + 10)
+        // The sentences to say are the first part: at the right here, at the left usually.
+        let says = ar.help_says()
+        let usual = en.help_says()
+        assert says.len() > 1 && usual.len() > 1
+        let (_, _, r) = says[0].clone()
+        let (_, _, s) = says[1].clone()
+        let (_, _, u) = usual[0].clone()
+        assert r.x > ar.grid.w / 2 && u.x + u.w < en.grid.w / 2
+        // Each ends where the part ends, and the words stand where a press finds them.
+        assert r.x + r.w == s.x + s.w && mirror_at(ar, r.x + r.w - 1, r.y) != 32
+    }
+}
+
+test "mirror: Heme's question on an Arabic phone ends at the right, and how to answer it stands at its left" {
+    for wide in [39u64, 60u64] {
+        let d = Desk.new(wide, 42, 1_750_000_000_000, "browser")
+        d.set_seed(seed_of(5))
+        let _ = d.load([], false)
+        d.powers = 2
+        let _ = d.tick(100)
+        d.settle.comfort.language = "ar"
+        d.glass.answer = []
+        d.settle.ask = .Some(d.settle.moving.ask("size", d.sight()))
+        d.stale = true
+        d.draw()
+        let .Some(p) = d.settle_plan() else { assert false; return }
+        assert p.line && p.r.h == 1
+        // The question ends at the end of the line, and its first cell is empty or holds how to answer.
+        let last: u64 = 0
+        for x in 0..d.grid.w { if mirror_at(d, x, p.r.y) != 32 { last = x } }
+        // A lam and an alef share one cell, which the measure of the line counts as two: the end may be a cell short.
+        assert last + 3 >= p.r.x + p.r.w
+        assert mirror_at(d, p.r.x, p.r.y) == 32 || d.grid.words_in(p.r.x, p.r.w / 2, p.r.y).contains("Tab")
+    }
+}

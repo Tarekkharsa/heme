@@ -46,6 +46,10 @@ pub struct WView {
     titled: bool
     /// On a wide screen, see `on_wide`.
     wide: bool
+    /// Its reader reads from the right, as in Arabic: the picture is then a mirror of the usual one. What stands first
+    /// in a row stands at the right, and words, figures and boxes stand at the right of their room. A clock, a dial
+    /// and a figure itself are never turned around.
+    right: bool = false
 }
 
 pub fn WView.new() -> WView {
@@ -722,7 +726,8 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                 let s = w_scale(it, w, mode)
                 if s > 0 {
                     let own = 5 * s / 2 + s % 2
-                    w_paint_big(mut g, it.chars, if it.mid { x + less(w, w_big_width(it.chars) * s) / 2 } else { x }, y + less(h, own) / 2, s, t)
+                    let free = less(w, w_big_width(it.chars) * s)
+                    w_paint_big(mut g, it.chars, if it.mid { x + free / 2 } else if v.right { x + free } else { x }, y + less(h, own) / 2, s, t)
                     let a = art(.Big, Rect { x, y, w, h: std.num.max(h, own) }, t.fg, t.panel)
                     a.text = w_str(it.chars, 0, it.chars.len())
                     a.a = if it.mid { 1 } else { 0 }
@@ -743,7 +748,7 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             for i in 0..std.num.min(lines.len(), h) {
                 let more = i + 1 == h && lines.len() > h
                 let own = w_cells(it.chars, lines[i].0, lines[i].1)
-                let at = if it.mid && own < w && side != .Rtl { (w - own) / 2 } else { 0 }
+                let at = if it.mid && own < w && side != .Rtl { (w - own) / 2 } else if v.right && side != .Rtl { less(w, own) } else { 0 }
                 w_line(mut g, x + at, y + i, it.chars, lines[i].0, lines[i].1, w - at, more, side, w_role(it.role, t), t.panel)
             }
         }
@@ -762,7 +767,7 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                 for d in 1..it.nums[1].to_u64() + 1 {
                     let k = it.nums[0].to_u64() + d - 1
                     let row = 2 + k / 7
-                    let col = month_at(k % 7, w)
+                    let col = month_seat(k % 7, w, v.right)
                     if row >= h || col + 2 > w { continue }
                     // A day nobody went to would look like one that was picked.
                     if v.on && v.chosen && v.focus == v.controls.len() { focus = d }
@@ -770,9 +775,9 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                     if d.to_i64() == it.nums[2] { v.today = v.controls.len() }
                 }
             }
-            w_paint_month(mut g, it, x, y, w, h, t, focus)
+            w_paint_month(mut g, it, x, y, w, h, t, focus, v.right)
         }
-        .Pair => w_paint_pair(mut g, it, x, y, w, t)
+        .Pair => w_paint_pair(mut g, it, x, y, w, t, v.right)
         .Column => {
             let at = y
             // Buttons below each other are all as wide as the widest.
@@ -808,28 +813,31 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
         .Button => {
             let bg = if live { t.hot } else { t.line }
             let fg = if live { t.panel } else { t.fg }
-            let n = it.chars.len()
+            let chars = w_turned(it.chars, v.right)
+            let n = chars.len()
             for i in 0..w { g.put(x + i, y, 32, fg, bg) }
             if w >= 5 {
                 g.put(x, y, 0x2590, bg, t.panel)
                 g.put(x + w - 1, y, 0x258C, bg, t.panel)
             }
             let room = if w >= 5 { w - 2 } else { w }
-            let long = std.num.min(w_cells(it.chars, 0, n), room)
-            w_line(mut g, x + (w - long) / 2, y, it.chars, 0, n, long, false, .Auto, fg, bg)
-            g.mark(Rect { x, y, w, h: 1 }, PART_BUTTON, w_str(it.chars, 0, n), live)
+            let long = std.num.min(w_cells(chars, 0, n), room)
+            w_line(mut g, x + (w - long) / 2, y, chars, 0, n, long, false, .Auto, fg, bg)
+            g.mark(Rect { x, y, w, h: 1 }, PART_BUTTON, w_str(chars, 0, n), live)
         }
         .Check => {
             let bg = if live && (v.stage.keys || !v.stage.thumb) { t.line } else { t.panel }
             for i in 0..w { g.put(x + i, y, 32, t.fg, bg) }
-            // Arabic is read from the right: the box stands at the right edge, and the words end beside it.
+            // Arabic is read from the right: the box stands at the right edge, and the words end beside it. So does a thing
+            // in other letters on a list of somebody who reads from the right.
             let side = w_begins(it.chars)
-            let right = side == .Rtl && w > 2
+            let right = (side == .Rtl || v.right) && w > 2
             let box_x = if right { x + w - 2 } else { x }
             g.put(if right { x + w - 1 } else { x }, y, if it.on { 0x2713 } else { 0x25CB }, if it.on { t.good } else { t.cool }, bg)
             if w > 2 {
                 let long = std.num.min(w_cells(it.chars, 0, it.chars.len()), w - 2)
-                w_line(mut g, if right { x } else { x + 2 }, y, it.chars, 0, it.chars.len(), if right { w - 3 } else { w - 2 }, false, if right { side } else { .Auto }, if it.on { t.dim } else { t.fg }, bg)
+                let lead = if right && side != .Rtl { less(w - 3, long) } else { 0 }
+                w_line(mut g, if right { x + lead } else { x + 2 }, y, it.chars, 0, it.chars.len(), if right { w - 3 - lead } else { w - 2 }, false, if right { side } else { .Auto }, if it.on { t.dim } else { t.fg }, bg)
                 let a = art(.Tick, Rect { x: box_x, y, w: 2, h: 1 }, if live { t.hot } else { t.dim }, bg)
                 a.a = if it.on { 1 } else { 0 }
                 g.add_art(move a)
@@ -848,20 +856,23 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             }
             let y = if h == 3 { y + 1 } else { y }
             for i in 0..w { g.put(x + i, y, 32, t.fg, bg) }
-            g.put(x, y, 0x203A, if live { t.hot } else { t.dim }, bg)
+            // Its mark points into it from the side where writing begins.
+            let mirror = v.right && w >= 4
+            if mirror { g.put(x + w - 1, y, 0x2039, if live { t.hot } else { t.dim }, bg) } else { g.put(x, y, 0x203A, if live { t.hot } else { t.dim }, bg) }
             if w < 4 { return }
             let room = w - 3
+            let begin = if mirror { x + 1 } else { x + 2 }
             let f = v.field(it.name)
             let typed = w_str(v.fields[f].chars, 0, v.fields[f].chars.len())
             g.mark(Rect { x, y: if h == 3 { y - 1 } else { y }, w, h: if h == 3 { 3 } else { 1 } }, PART_FIELD, if typed == "" { w_str(it.chars, 0, it.chars.len()) } else { typed }, live)
             if v.fields[f].chars.len() > 0 {
                 // Long text slides so that the caret stays in sight.
-                g.typed(x + 2, y, v.fields[f].seen(room), t.fg, t.hot, bg, live)
+                g.typed(begin, y, v.fields[f].seen(room), t.fg, t.hot, bg, live)
                 return
             }
-            let side = w_begins(it.chars)
-            w_line(mut g, x + 2, y, it.chars, 0, it.chars.len(), room, false, side, t.dim, bg)
-            if live { g.cursor_on(if side == .Rtl { x + 1 + room } else { x + 2 }, y, t.hot, t.panel) }
+            let side = if mirror { Side.Rtl } else { w_begins(it.chars) }
+            w_line(mut g, begin, y, it.chars, 0, it.chars.len(), room, false, side, t.dim, bg)
+            if live { g.cursor_on(if side == .Rtl { begin + room - 1 } else { begin }, y, t.hot, t.panel) }
         }
         .Row => {
             let ws = w_share(it.kids, it.cols, w, mode)
@@ -876,8 +887,10 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
             for i in 0..it.kids.len() {
                 if i > 0 { at += w_between(it.kids[i - 1], it.kids[i]) }
                 if ws[i] == 0 { continue }
+                // From the right, the first stands at the right edge and the next to its left.
+                let px = if v.right { x + less(w, at - x + ws[i]) } else { at }
                 if it.rows > 1 && it.kids[i].does == .Button {
-                    thumb_button(mut g, mut v, it.kids[i], Rect { x: at, y, w: ws[i], h: if it.rows == 3 { 3 } else { 2 } })
+                    thumb_button(mut g, mut v, it.kids[i], Rect { x: px, y, w: ws[i], h: if it.rows == 3 { 3 } else { 2 } })
                     at += ws[i]
                     continue
                 }
@@ -885,12 +898,19 @@ fn w_paint(mut g: Grid, mut v: WView, it: WItem, x: u64, y: u64, w: u64, h: u64,
                 // Low things stand in the middle beside a picture, and at the top beside long text.
                 let grows = it.kids[i].does == .Spark
                 let down = if grows || !art { 0 } else { (h - own) / 2 }
-                w_paint(mut g, mut v, it.kids[i], at, y + down, ws[i], if grows { h } else { own }, inner)
+                w_paint(mut g, mut v, it.kids[i], px, y + down, ws[i], if grows { h } else { own }, inner)
                 at += ws[i]
             }
         }
         _ => {}
     }
+}
+
+/// The words of a button as somebody who reads from the right sees them: an arrow points the other way, since the
+/// button that went back now stands at the right, and back is that way there.
+fn w_turned(chars: Vec<u32>, right: bool) -> Vec<u32> {
+    if !right || !chars.any({ c => c is 0x2190 | 0x2192 | 0x25C0 | 0x25B6 }) { return chars.clone() }
+    [if c == 0x2190 { 0x2192 } else if c == 0x2192 { 0x2190 } else if c == 0x25C0 { 0x25B6 } else if c == 0x25B6 { 0x25C0 } else { c } for c in chars]
 }
 
 /// Which side a text begins at. Without letters it is the left.
@@ -1084,6 +1104,7 @@ fn w_say(role: str, s: str) -> WItem {
 fn w_arrange(mut w: Widget, e: Env, files: Vec<File>, plugins: Vec<Widget>) -> Grid {
     w.view.secs = w_seconds(e.utc)
     w.view.zone = e.zone
+    w.view.right = e.tongue == "ar"
     let items: Vec<WItem> = []
     if w.hurt != 2 {
         w.run.fresh(w.code)
@@ -1203,7 +1224,7 @@ fn w_tap(mut w: Widget, x: u64, y: u64, e: Env, files: Vec<File>, plugins: Vec<W
             let f = w.view.field(name)
             let seen = w.view.fields[f].seen(less(w.view.controls[i].w, 3))
             let chars = w.view.fields[f].chars.clone()
-            w.view.fields[f].caret = w_count(w_str(chars, 0, chars.len()), seen.tap(less(cx, w.view.controls[i].x + 2)))
+            w.view.fields[f].caret = w_count(w_str(chars, 0, chars.len()), seen.tap(less(cx, w.view.controls[i].x + (if w.view.right { 1 } else { 2 }))))
         } else { w_press(mut w, i, "", e, files, plugins, mut out) }
         return true
     }
@@ -1295,9 +1316,12 @@ fn w_key_in(mut w: Widget, code: u32, e: Env, files: Vec<File>, plugins: Vec<Wid
         }
     }
     let to = i
+    // From the right the next one stands to the left, and Left goes to it.
+    let ahead = if w.view.right { LEFT } else { RIGHT }
+    let behind = if w.view.right { RIGHT } else { LEFT }
     if code == TAB { to = (i + 1) % n }
-    else if code == DOWN || code == RIGHT { to = std.num.min(i + 1, n - 1) }
-    else if code == UP || code == LEFT { to = less(i, 1) }
+    else if code == DOWN || code == ahead { to = std.num.min(i + 1, n - 1) }
+    else if code == UP || code == behind { to = less(i, 1) }
     else if code == ENTER || code == ' ' {
         w_press(mut w, i, "", e, files, plugins, mut out)
         return true

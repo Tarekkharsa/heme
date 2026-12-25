@@ -12,8 +12,8 @@ enum CallWho { Person, Heme, Result, Outside }
 struct CallLine { who: CallWho, text: str, foreign: bool, turn: u64 }
 
 /// A sentence on its way to the ears and back. `over`: it began while Heme was still speaking or
-/// about to, `loud`: while it could be heard.
-struct CallTake { id: u64, seq: u64, ear: str, over: bool, loud: bool, open: bool, words: Option<str>, since: u64 }
+/// about to, `loud`: while it could be heard. `mixed`: Heme's voice goes on, and may be all there is in it.
+struct CallTake { id: u64, seq: u64, ear: str, over: bool, loud: bool, mixed: bool, open: bool, words: Option<str>, since: u64 }
 
 /// One sentence to say. Its sound stays until it was heard to the end.
 struct CallSay { id: u64, text: str, wav: Vec<u8>, made: bool, tries: u64 }
@@ -232,6 +232,10 @@ pub fn Desk.call_end(mut d: Desk, why: str) {
     d.far_note("call ended after $long s", false)
     d.log_note(.Info, "call", "ended", [("turns", log_num(turns)), ("seconds", log_num(long))])
     d.stale = true
+    if d.sense.after {
+        d.sense.after = false
+        if !d.brain_offer(false) { d.sense_offer_model(false) }
+    }
 }
 
 /// Closes and opens the microphone within a call.
@@ -353,9 +357,11 @@ fn Desk.call_began(mut d: Desk) {
     d.stale = true
     let loud = d.far.call.saying
     let over = d.far.call.says.len() > 0
-    // The system's own voice isn't known to the ear, so it would interrupt itself: a press does it.
-    if loud && d.far.call.mouth.outside { return }
-    if loud {
+    // The system's own voice isn't known to the ear, so it would interrupt itself: a press does it. With ears that
+    // write along, the words tell who it was, and until then Heme goes on.
+    let mixed = loud && d.far.call.mouth.outside
+    if mixed && !d.ears.along { return }
+    if loud && !mixed {
         // At once, whoever it was. If it turns out to be nobody, the sentence is said again.
         d.far.call.mouth.hush()
         d.far.call.hear.hushed(now / 20 + 10)
@@ -364,7 +370,7 @@ fn Desk.call_began(mut d: Desk) {
     }
     let id = larger(now, d.far.call.last + 1)
     d.far.call.last = id
-    d.far.call.takes.push(CallTake { id, seq: 0, ear: d.far.call.ear.clone(), over, loud, open: true, words: .None, since: now })
+    d.far.call.takes.push(CallTake { id, seq: 0, ear: d.far.call.ear.clone(), over, loud, mixed, open: true, words: .None, since: now })
 }
 
 fn Desk.call_ended(mut d: Desk) {
@@ -436,7 +442,9 @@ fn Desk.call_words(mut d: Desk, id: u64, ok: bool, text: str) {
     let words = voice_plain(text, 1000)
     if voice_noise(words) { words = "" }
     let t = d.far.call.takes[i].clone()
-    if words != "" && t.loud && d.call_is_echo(words) {
+    // The id of a take is when it began. The end of Heme's own sentence may still be in one that began right after it.
+    if t.mixed || d.ears.along && d.far.call.still != 0 && less(id, d.far.call.still) < 1500 { words = d.call_without_echo(words) }
+    if words != "" && t.loud && !t.mixed && d.call_is_echo(words) {
         // The ears wrote down Heme's own sentence, so its voice comes back louder than was thought.
         words = ""
         d.far.call.hear.louder()
@@ -466,7 +474,7 @@ fn Desk.call_words(mut d: Desk, id: u64, ok: bool, text: str) {
             d.far.voice.words = move words
             return
         }
-    } else if t.loud && d.far.call.says.len() > 0 {
+    } else if t.loud && !t.mixed && d.far.call.says.len() > 0 {
         d.far.call.says[0].tries += 1
         // A noise that comes again and again: the answer is on the screen.
         if d.far.call.says[0].tries >= 3 { d.call_unsay() }
@@ -482,6 +490,36 @@ fn Desk.call_is_echo(d: Desk, words: str) -> bool {
     let all = " "
     for s in d.far.call.said { for x in spoken(s).low { all.push("$x ") } }
     all.contains(" ${std.text.join(w, " ")} ")
+}
+
+/// What is left of the words when Heme's own, which the ears wrote down first, are taken off. They may be a little wrong,
+/// so it is enough that most of them are Heme's; fewer than three may as well be somebody's answer.
+fn Desk.call_without_echo(d: Desk, words: str) -> str {
+    let all: Vec<str> = []
+    for s in d.far.call.said { for x in spoken(s).low { all.push(x.clone()) } }
+    let parts = [w.clone() for w in words.split(" ") if w != ""]
+    let own: u64 = 0
+    let end: u64 = 0
+    for i in 0..parts.len() {
+        let low = spoken(parts[i]).low
+        if low.len() == 0 || !low.all({ x => all.contains(x) }) { continue }
+        own += 1
+        if own >= 3 && own * 10 >= (i + 1) * 6 { end = i + 1 }
+    }
+    if end == 0 { return words.clone() }
+    let rest = std.text.join(parts[end..parts.len()].to_vec(), " ")
+    // One or two words behind Heme's own are its last ones, written down wrong, unless they say something.
+    if parts.len() - end >= 3 || intent(rest, [], "", []) is .Stop || d.is_wish(rest) { rest } else { "" }
+}
+
+/// The words so far of a sentence that began while the system's voice spoke. As soon as some are the person's, Heme is
+/// silent.
+fn Desk.call_mixed_words(mut d: Desk, words: str) -> str {
+    let n = d.far.call.takes.len()
+    if !d.far.call.on || n == 0 || !d.far.call.takes[n - 1].mixed { return words.clone() }
+    let rest = d.call_without_echo(words)
+    if rest != "" && d.far.call.saying { d.call_unsay() }
+    rest
 }
 
 /// Takes the next sentence when there is nothing else to do. An answer that waits for the person to pause doesn't hold
@@ -745,8 +783,11 @@ fn Desk.call_talk(mut d: Desk) {
         if d.far.call.says.len() > 0 { d.far.call.says.drop_front(1) }
     }
     // While somebody speaks, or it isn't known yet whether that was somebody, Heme waits.
-    let waits = d.far.call.hear.on
-    for t in d.far.call.takes { if t.words is .None { waits = true } }
+    // What may be only its own voice doesn't hold it up.
+    let own = false
+    let waits = false
+    for t in d.far.call.takes { if t.words is .None { if t.mixed && d.hearing() == "" { own = true } else { waits = true } } }
+    if d.far.call.hear.on && !own { waits = true }
     if d.ring.mouth.phase == .Speaking { waits = true }
     if d.powers & FAR_SAYS != 0 && d.far_lender(FAR_VOICE) is .Some(w) { if w == "" {
         d.call_say_outside(waits)
