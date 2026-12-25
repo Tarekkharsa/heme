@@ -395,9 +395,28 @@ pub fn Look.photo(mut l: Look, clip: Box4, b: Box4, a: Art) {
 /// How many dots wide the rim of the photo is that the keys stand on. A body lays the real picture inside it.
 pub const MEDIA_RIM: i64 = 2
 
-/// The photos on a screen that nothing covers, a line each: `ID X Y W H TW TH CX CY CW CH RIM`: its place in
-/// cells, the dots of the real picture, the part of the place that is to be seen, and 1 when it has a rim.
-/// A body that holds the bytes lays the picture into that place, whole and in the middle, and cuts it there.
+/// Into how many parts what lies over a photo may cut it. One in more parts than that stays its small picture.
+const MEDIA_PARTS: u64 = 8
+
+/// What is left of `r` when `hole` is cut out of it: up to four parts, over it, under it, left and right of it.
+fn rect_without(r: Rect, hole: Rect) -> Vec<Rect> {
+    let o = rect_both(r, hole)
+    if o.w == 0 || o.h == 0 { return [r] }
+    let low = o.y + o.h
+    let right = o.x + o.w
+    let all = [
+        Rect { x: r.x, y: r.y, w: r.w, h: o.y - r.y },
+        Rect { x: r.x, y: low, w: r.w, h: r.y + r.h - low },
+        Rect { x: r.x, y: o.y, w: o.x - r.x, h: o.h },
+        Rect { x: right, y: o.y, w: r.x + r.w - right, h: o.h },
+    ]
+    [p for p in all if p.w > 0 && p.h > 0]
+}
+
+/// The photos on a screen: `ID X Y W H TW TH CX CY CW CH RIM`: its place in cells, the dots of the real picture,
+/// a part of the place that is to be seen, and 1 when it has a rim. One that something lies over has a line for
+/// each part that is left, one after another. A body that holds the bytes lays the picture into that place, whole
+/// and in the middle, and cuts it there.
 pub fn media_pictures(g: Grid) -> str {
     let out = ""
     for i in 0..g.art.len() {
@@ -405,15 +424,16 @@ pub fn media_pictures(g: Grid) -> str {
         if a.kind != .Photo || a.nums.len() < 5 { continue }
         let seen = a.seen(g.w, g.h)
         if seen.w == 0 || seen.h == 0 { continue }
-        // One that lies under something stays the preview.
-        let under = false
+        let parts: Vec<Rect> = [seen]
         for k in i + 1..g.art.len() {
             if !(g.art[k].kind is .Card | .Cover) { continue }
-            let s = rect_both(g.art[k].seen(g.w, g.h), seen)
-            if s.w > 0 && s.h > 0 { under = true }
+            let over = g.art[k].seen(g.w, g.h)
+            let left: Vec<Rect> = []
+            for p in parts { for q in rect_without(p, over) { left.push(q) } }
+            parts = move left
+            if parts.len() > MEDIA_PARTS { parts.clear() }
         }
-        if under { continue }
-        out.push("${media_id_text(a.nums[0])} ${a.x} ${a.y} ${a.w} ${a.h} ${a.nums[1]} ${a.nums[2]} ${seen.x} ${seen.y} ${seen.w} ${seen.h} ${a.b}\n")
+        for p in parts { out.push("${media_id_text(a.nums[0])} ${a.x} ${a.y} ${a.w} ${a.h} ${a.nums[1]} ${a.nums[2]} ${p.x} ${p.y} ${p.w} ${p.h} ${a.b}\n") }
     }
     out
 }

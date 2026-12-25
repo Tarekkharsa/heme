@@ -464,12 +464,13 @@ final class Media {
     private final HashSet<String> loading = new HashSet<>(), none = new HashSet<>();
     private String placed;
 
-    /** `list` is what heme_pictures says: `ID X Y W H WIDE HIGH CX CY CW CH RIM`, a line each. */
+    /** `list` is what heme_pictures says: `ID X Y W H WIDE HIGH CX CY CW CH RIM`, a line for each part to be seen. */
     void pictures(String list, int cell, int most) {
         String now = cell + "\n" + list;
         if (now.equals(placed)) return;
         placed = now;
         Arrays.fill(used, false);
+        int[][] at = new int[PICS][], parts = new int[PICS][];
         for (String l : list.split("\n")) {
             String[] f = l.split(" ");
             if (f.length < 12 || !ID.matcher(f[0]).matches()) continue;
@@ -482,9 +483,15 @@ final class Media {
             int slot = Arrays.asList(holds).indexOf(want);
             if (slot < 0) { if (!none.contains(f[0]) && loading.add(want)) load(f[0], (int) pw, (int) ph, want); continue; }
             used[slot] = true;
-            Core.place(slot, (int) (x * cell + (W - fw) / 2 + in), (int) (y * 2 * cell + (H - fh) / 2 + in), (int) (n(f[7]) * cell), (int) (n(f[8]) * 2 * cell), (int) (n(f[9]) * cell), (int) (n(f[10]) * 2 * cell));
+            int[] to = {(int) (x * cell + (W - fw) / 2 + in), (int) (y * 2 * cell + (H - fh) / 2 + in)};
+            // The parts of one photo follow each other. The same photo in a second place is shown there only.
+            int[] part = {(int) (n(f[7]) * cell), (int) (n(f[8]) * 2 * cell), (int) (n(f[9]) * cell), (int) (n(f[10]) * 2 * cell)};
+            int had = Arrays.equals(at[slot], to) ? parts[slot].length : 0;
+            int[] all = had > 0 ? Arrays.copyOf(parts[slot], had + 4) : new int[4];
+            System.arraycopy(part, 0, all, had, 4);
+            at[slot] = to; parts[slot] = all;
         }
-        for (int i = 0; i < PICS; i++) if (!used[i]) Core.place(i, 0, 0, 0, 0, 0, 0);
+        for (int i = 0; i < PICS; i++) Core.place(i, at[i] == null ? 0 : at[i][0], at[i] == null ? 0 : at[i][1], parts[i]);
     }
     private static long n(String s) { try { return Long.parseLong(s); } catch (NumberFormatException e) { return 0; } }
     /** A file that is no picture stays its small picture: Android's decoder says no, and nothing else looks at it. */

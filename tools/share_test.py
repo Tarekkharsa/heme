@@ -85,6 +85,8 @@ try:
     anna.send("y")
     check("a yes puts it on her page", all_(lambda: "○ Milk" in anna.text() and "∞" in anna.text(), 10), anna)
 
+    # In its first second a device still asks the others what they have, and its own change waits for that.
+    rest(2)
     began = time.time(); ok = add(anna, "bread")
     got = all_(lambda: "bread" in tom.text(), 5); took = time.time() - began
     check(f"what Anna adds is on Tom's screen ({took:.1f} s)", ok and got and took < 2.5, tom, anna)

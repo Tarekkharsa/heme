@@ -20,9 +20,9 @@ static char name[41];
 static uint32_t line[WIDEST];
 static uint32_t edge;  /* the colour around the cells: whatever the first pixel has */
 /* A person's photo as the system decoded it, laid over the small one the kernel paints. Places are in pixels
-   from the first cell; only what is inside `cx cy cw ch` is seen, and nothing while cw is 0. */
-enum { PICS = 6 };
-static struct { uint32_t* px; int32_t w, h, x, y, cx, cy, cw, ch; } pics[PICS];
+   from the first cell; only what is inside one of its parts is seen, and nothing while it has none. */
+enum { PICS = 6, PARTS = 8 }; /* PARTS as MEDIA_PARTS in core/media.blood */
+static struct { uint32_t* px; int32_t w, h, x, y, parts, part[PARTS][4]; } pics[PICS];
 
 #define FN(r, n) JNIEXPORT r JNICALL Java_os_heme_Core_##n
 static uint64_t ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
@@ -136,7 +136,7 @@ FN(jstring, why)(JNIEnv* e, jclass c) { return (*e)->NewStringUTF(e, K.trap ? K.
 /* The dots of a photo for a place, or none. They come as Android has them and are kept as the window wants them. */
 FN(void, picture)(JNIEnv* e, jclass c, jint slot, jintArray dots, jint w, jint h) {
   if (slot < 0 || slot >= PICS) return;
-  free(pics[slot].px); pics[slot].px = 0; pics[slot].cw = 0;
+  free(pics[slot].px); pics[slot].px = 0; pics[slot].parts = 0;
   if (!dots || w <= 0 || h <= 0 || (int64_t)w * h > 1 << 24 || (*e)->GetArrayLength(e, dots) < w * h) return;
   uint32_t* px = malloc((size_t)w * (size_t)h * 4);
   if (!px) return;
@@ -144,9 +144,13 @@ FN(void, picture)(JNIEnv* e, jclass c, jint slot, jintArray dots, jint w, jint h
   for (int32_t i = 0; i < w * h; i++) px[i] = 0xff000000u | (px[i] & 0xff00) | (px[i] >> 16 & 0xff) | (px[i] & 0xff) << 16;
   pics[slot].px = px; pics[slot].w = w; pics[slot].h = h;
 }
-FN(void, place)(JNIEnv* e, jclass c, jint slot, jint x, jint y, jint cx, jint cy, jint cw, jint ch) {
+/* Where it is, and the parts of that place to be seen: x, y, width and height of each, one after another. */
+FN(void, place)(JNIEnv* e, jclass c, jint slot, jint x, jint y, jintArray parts) {
   if (slot < 0 || slot >= PICS) return;
-  pics[slot].x = x; pics[slot].y = y; pics[slot].cx = cx; pics[slot].cy = cy; pics[slot].cw = cw; pics[slot].ch = ch;
+  int32_t n = parts ? (*e)->GetArrayLength(e, parts) / 4 : 0;
+  if (n > PARTS) n = PARTS;
+  pics[slot].x = x; pics[slot].y = y; pics[slot].parts = n;
+  if (n) (*e)->GetIntArrayRegion(e, parts, 0, n * 4, (jint*)pics[slot].part);
 }
 #ifdef HOOKS /* only in heme-debug.apk, for body/android/debug */
 JNIEXPORT jlong JNICALL Java_os_heme_Hooks_selftest(JNIEnv* e, jclass c) { uint64_t h = 0; return kernel_selftest(&K, &h) ? (jlong)h : 0; }
@@ -185,11 +189,15 @@ FN(jint, draw)(JNIEnv* e, jclass c, jobject surface, jint left, jint top, jint c
     if (!out) {
       memcpy(line + left, px + (size_t)in * w, (size_t)w * 4);
       for (int i = 0; i < PICS; i++) {
-        if (!pics[i].px || pics[i].cw <= 0 || in < pics[i].y || in >= pics[i].y + pics[i].h || in < pics[i].cy || in >= pics[i].cy + pics[i].ch) continue;
-        int32_t a = pics[i].x > pics[i].cx ? pics[i].x : pics[i].cx, z = pics[i].x + pics[i].w < pics[i].cx + pics[i].cw ? pics[i].x + pics[i].w : pics[i].cx + pics[i].cw;
-        if (a < 0) a = 0;
-        if (z > (int32_t)w) z = (int32_t)w;
-        if (z > a) memcpy(line + left + a, pics[i].px + (size_t)(in - pics[i].y) * (size_t)pics[i].w + (size_t)(a - pics[i].x), (size_t)(z - a) * 4);
+        if (!pics[i].px || in < pics[i].y || in >= pics[i].y + pics[i].h) continue;
+        for (int32_t k = 0; k < pics[i].parts; k++) {
+          const int32_t* p = pics[i].part[k];
+          if (in < p[1] || in >= p[1] + p[3]) continue;
+          int32_t a = pics[i].x > p[0] ? pics[i].x : p[0], z = pics[i].x + pics[i].w < p[0] + p[2] ? pics[i].x + pics[i].w : p[0] + p[2];
+          if (a < 0) a = 0;
+          if (z > (int32_t)w) z = (int32_t)w;
+          if (z > a) memcpy(line + left + a, pics[i].px + (size_t)(in - pics[i].y) * (size_t)pics[i].w + (size_t)(a - pics[i].x), (size_t)(z - a) * 4);
+        }
       }
     }
     memcpy((uint32_t*)b.bits + (size_t)y * (size_t)b.stride, line, (size_t)wide * 4);

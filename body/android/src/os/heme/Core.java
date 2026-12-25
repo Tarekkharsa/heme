@@ -64,9 +64,10 @@ final class Core implements Runnable {
     private static native int draw(Surface s, int left, int top, int cell, int most, boolean all);
     private static native int typing(int x, int y);
     private static native String why();
-    /** A photo as Android decoded it, for one of a few places over the kernel's picture, and where that place is now. */
+    /** A photo as Android decoded it, for one of a few places over the kernel's picture, and where that place is now
+     *  with the parts of it to be seen: x, y, width and height of each, one after another. */
     static native void picture(int slot, int[] dots, int w, int h);
-    static native void place(int slot, int x, int y, int cx, int cy, int cw, int ch);
+    static native void place(int slot, int x, int y, int[] parts);
 
     /** What the Activity does for the kernel. Called on the main thread. */
     interface Host {
