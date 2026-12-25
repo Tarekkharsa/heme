@@ -1073,3 +1073,101 @@ test "sentences: where the car stands is kept, the last place only" {
     d.submit("where is my car")
     assert d.know_about("blue garage").len() == 1
 }
+
+test "sentences: several appointments in one sentence are each one of their own" {
+    for (line, want) in [
+        ("I need to plan my week. Monday I have a team meeting at 9, Tuesday lunch with the client at 12:30 and on Thursday the dentist at 4pm", "Team meeting, Monday 16 June, 9:00|Lunch with the client, Tuesday 17 June, 12:30|Dentist, Thursday 19 June, 16:00"),
+        ("I have a meeting with Tom on Monday at 10 and a call with the bank on Wednesday at 3pm", "Meeting with Tom, Monday 16 June, 10:00|Call with the bank, Wednesday 18 June, 15:00"),
+        ("Montag um 9 Teambesprechung und Mittwoch um 15 Uhr Zahnarzt", "Teambesprechung, Montag|Zahnarzt, Mittwoch"),
+        ("lunch with Sam, Tom and Anna on Friday at 1 and dinner with my parents on Saturday at 7", "Lunch with Sam and Tom and Anna, Friday 20 June, 13:00|Dinner with my parents, Saturday 21 June, 19:00"),
+    ] {
+        let d = Desk.new(100, 40, 1_750_000_000_000, "pc")
+        d.set_seed(seed_of(9))
+        let _ = d.load([], false)
+        let _ = d.tick(100)
+        d.said_by_person(line)
+        let _ = d.tick(d.now + 300)
+        let said = std.text.join([l.text.clone() for l in d.glass.answer], " ")
+        for w in want.split("|") { if !said.contains(w) { assert "$line: $said" == w } }
+    }
+    // Two people at one lunch, or one thing on two weekdays, stay one.
+    let d = Desk.new(100, 40, 1_750_000_000_000, "pc")
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    d.said_by_person("lunch with Sam and Tom on Friday at 1")
+    let _ = d.tick(d.now + 300)
+    assert d.glass.answer.len() > 0 && d.glass.answer[0].text.contains("Lunch with Sam and Tom, Friday 20 June, 13:00")
+}
+
+test "sentences: questions about the days ahead are answered, and make nothing" {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "pc")
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    for line in ["lunch with the client on tuesday at 12:30", "dentist on thursday at 4pm"] {
+        d.said_by_person(line)
+        let _ = d.tick(d.now + 300)
+    }
+    let things = d.glass.live.len()
+    // Each of these looks at a day. Before, they offered to write something down, or made a clock.
+    for line in ["whats on tuesday", "is there anything on thursday", "am i free on wednesday?", "do i have time on wednesday afternoon", "do I have anything tomorrow", "anything on sunday?"] {
+        d.over = .None
+        d.said_by_person(line)
+        let _ = d.tick(d.now + 300)
+        if d.over != .Ahead { assert "$line: ${std.text.join([l.text.clone() for l in d.glass.answer], " ")}" == "the day" }
+    }
+    d.over = .None
+    for (line, said) in [
+        ("what's next?", "Next in your calendar: Lunch with the client, Tuesday 17 June, 12:30."),
+        ("what is my next appointment", "Next in your calendar: Lunch with the client"),
+        ("what's on my calendar", "Coming up in your calendar: Lunch with the client, Tuesday 17 June, 12:30 Dentist, Thursday 19 June, 16:00"),
+        ("what does my week look like", "Coming up in your calendar: Lunch"),
+        ("what's the date today", "Sunday, 15 June 2025"),
+    ] {
+        d.said_by_person(line)
+        let _ = d.tick(d.now + 300)
+        let got = std.text.join([l.text.clone() for l in d.glass.answer], " ")
+        if !got.contains(said) { assert "$line: $got" == said }
+    }
+    assert d.glass.live.len() == things
+}
+
+test "sentences: the weather named after other words, and the language by its name" {
+    for (line, said) in [("show me the weather in London", "The weather in London"), ("can you show me the weather in Madrid", "The weather in Madrid"), ("switch to german", "Jetzt auf Deutsch"), ("change the language to french", "Maintenant en français"), ("cambia a español", "Ahora en español")] {
+        let d = Desk.new(100, 40, 1_750_000_000_000, "browser")
+        d.powers = 2 | OUT_WEB
+        d.set_seed(seed_of(9))
+        let _ = d.load([], false)
+        let _ = d.tick(100)
+        d.said_by_person(line)
+        let _ = d.tick(d.now + 300)
+        let got = "${std.text.join([l.text.clone() for l in d.glass.answer], " ")} ${d.toast}"
+        if !got.contains(said) { assert "$line: $got" == said }
+    }
+}
+
+test "sentences: the language that is used already is not announced as new" {
+    let d = Desk.new(100, 40, 1_750_000_000_000, "browser")
+    d.powers = 2 | OUT_WEB
+    d.set_seed(seed_of(9))
+    let _ = d.load([], false)
+    let _ = d.tick(100)
+    let told = 0u64
+    for line in ["hi", "a clock", "lunch with Sam on the 3rd of January at noon", "when is lunch with Sam", "change it to friday", "weather in paris and berlin", "thanks"] {
+        d.toast = ""
+        d.said_by_person(line)
+        let _ = d.tick(d.now + 300)
+        let got = "${std.text.join([l.text.clone() for l in d.glass.answer], " ")} ${d.toast}"
+        if got.contains("Now in English") { told += 1 }
+    }
+    // The screen was in English all along: "Now in English" in the middle of a talk about lunch said that
+    // something had changed.
+    assert told == 0
+    d.toast = ""
+    d.said_by_person("je voudrais une minuterie de 5 minutes s'il vous plaît")
+    let _ = d.tick(d.now + 300)
+    let fr = "${std.text.join([l.text.clone() for l in d.glass.answer], " ")} ${d.toast}"
+    // Another language is still followed.
+    assert fr.contains("Un minuteur de 5 minutes")
+}
