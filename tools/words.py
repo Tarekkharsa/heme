@@ -731,7 +731,6 @@ EVERYDAY_LABELS = [
     ("ask", "اسأل", "fragen", "demander", "preguntar"),
     ("talk", "تحدث", "sprechen", "parler", "hablar"),
     ("tap to talk", "المس للتحدث", "tippen & sprechen", "touchez pour parler", "toque para hablar"),
-    ("F9 to talk", "F9 للتحدث", "F9 zum Sprechen", "F9 pour parler", "F9 para hablar"),
     ("call", "مكالمة", "Gespräch", "appel", "llamada"),
     ("full screen", "ملء الشاشة", "Vollbild", "plein écran", "pantalla completa"),
     ("snake", "لعبة الثعبان", "Snake spielen", "le jeu du serpent", "el juego de la serpiente"),
