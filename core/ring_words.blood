@@ -37,7 +37,7 @@ fn AskText.ring_every(mut r: AskText) -> u64 {
         let low = r.words[i].low.clone()
         let lead = low == "every" || low == "each"
         let next = if i + 1 < r.words.len() && !r.words[i + 1].used { r.words[i + 1].low.clone() } else { "" }
-        if low == "everyday" || low == "daily" {
+        if (low == "everyday" || low == "daily") && !ring_named_often(r, i) {
             r.use_words(i, 1)
             out = RING_ALL_DAYS
             continue
@@ -269,7 +269,14 @@ fn AskText.ring_times(mut r: AskText) -> Vec<(u64, bool)> {
 /// What is still to be done, in the person's own words. `from` is where they begin.
 fn AskText.ring_what(mut r: AskText) -> str {
     let from = r.words.len()
-    for i in 0..r.words.len() { if from == r.words.len() && !r.words[i].used && ask_listed("to about that", r.words[i].low) { from = i } }
+    // Only a "to" that nothing of the person's own stands before: "remind me: Flight to Rome" keeps its "to".
+    for i in 0..r.words.len() {
+        if from < r.words.len() || r.words[i].used || !ask_listed("to about that", r.words[i].low) { continue }
+        let own = false
+        // Who is reminded is no part of it: "remind everyone that rent is due".
+        for k in 0..i { if !r.words[k].used && !ask_listed(ASK_FILLER, r.words[k].low) && !ask_listed("set please and then", r.words[k].low) && !(k > 0 && ask_listed("remind reminder", r.words[k - 1].low)) { own = true } }
+        if !own { from = i }
+    }
     if from < r.words.len() {
         r.use_words(from, 1)
         // What stands before it only asks for the reminder.
@@ -299,8 +306,17 @@ fn AskText.ring_what(mut r: AskText) -> str {
 
 /// Whether what is left names a day or a repetition that wasn't understood.
 fn AskText.ring_odd(r: AskText) -> bool {
-    for w in r.words { if !w.used && (ring_weekday(w.low) is .Some(_) && w.low.len() > 3 || ask_listed("tomorrow tonight weekday weekdays weekend weekends every each daily weekly monthly yearly hourly fortnightly", w.low)) { return true } }
+    for i in 0..r.words.len() {
+        let w = r.words[i]
+        if w.used || ring_named_often(r, i) { continue }
+        if ring_weekday(w.low) is .Some(_) && w.low.len() > 3 || ask_listed("tomorrow tonight weekday weekdays weekend weekends every each daily weekly monthly yearly hourly fortnightly", w.low) { return true }
+    }
     false
+}
+
+/// "The weekly report", "my daily walk": a word of how often that is part of what a thing is called, after "the" or "my".
+fn ring_named_often(r: AskText, i: u64) -> bool {
+    i > 0 && i + 1 < r.words.len() && ask_listed("daily weekly monthly yearly hourly fortnightly", r.words[i].low) && ask_listed("the my a an our your his her their this that", r.words[i - 1].low)
 }
 
 /// A reminder in the words of somebody who wants one. `.None` when the time isn't understood whole;
@@ -324,6 +340,7 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
     }
     let every = if often.starts_with("times ") { let _ = r.ring_every(); RING_ALL_DAYS } else if again == "" { r.ring_every() } else { 0 }
     let when: Vec<str> = []
+    let kept_day = false
     // How long from now, but not how long the thing itself takes: "bake for 20 minutes at 5".
     let long = r.clone()
     let after = long.duration()
@@ -337,9 +354,21 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
         let _ = r.take("from now|later")
         when.push("in $s")
     } else {
+        let had = r.words.map({ w => w.used })
         let day = r.ring_day()
         // A second day, or a day beside "every", was meant in a way that isn't known here.
         if day != "" { let more = r.clone(); if every != 0 || again != "" || more.ring_day() != "" { return .None } }
+        // "Pay the bill before Friday": it rings the day before, and "before Friday" stays in what it says.
+        let first = r.words.len()
+        for i in 0..had.len() { if first == r.words.len() && r.words[i].used && !had[i] { first = i } }
+        if day.starts_with("week ") && first > 0 && first < r.words.len() && !r.words[first - 1].used && ask_listed("before by until till", r.words[first - 1].low) {
+            if r.words[first - 1].low == "before" { day = "before 1 $day" }
+            for i in 0..had.len() { if r.words[i].used && !had[i] { r.words[i].used = false } }
+            kept_day = true
+        }
+        // The words of the day are read again below by what it says, so they are taken out of reading the hour here.
+        let hidden = r.words.map({ w => w.used })
+        if kept_day { for i in 0..r.words.len() { if !hidden[i] && ring_weekday(r.words[i].low) is .Some(_) { r.words[i].used = true } } }
         let tonight = r.has("tonight|this evening|this afternoon|this morning")
         r.ring_halves()
         // The hour of a part of the day that was said alone. It is shown before the reminder is kept.
@@ -376,7 +405,8 @@ fn ring_wish(whole: AskText) -> Option<(RingWish, AskText)> {
             else if every != 0 || day != "" || half != 0 { return .None }
         }
     }
-    if r.ring_odd() { return .None }
+    if kept_day { for i in 0..r.words.len() { if r.words[i].used && ring_weekday(r.words[i].low) is .Some(_) && i > 0 && ask_listed("before by until till on the", r.words[i - 1].low) { r.words[i].used = false } } }
+    if !kept_day && r.ring_odd() { return .None }
     let what = r.ring_what()
     if what == "" && whole.has("wake") { what = "Wake up" }
     if what == "" && whole.has("alarm|alarms") { what = "Alarm" }

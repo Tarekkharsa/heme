@@ -1,0 +1,246 @@
+/// "That one", "the first one", "again", "actually 15", "change it to Friday", "rename it" and "the list, not the
+/// clock", typed one after the other as a person does.
+namespace heme
+
+fn mt_say(mut d: Desk, line: str) {
+    fo_type(mut d, "$line\r")
+    let _ = d.tick(d.now + 600)
+}
+
+fn mt_answer(d: Desk) -> str {
+    let out = ""
+    for l in d.glass.answer { out.push("${l.text} ") }
+    out
+}
+
+/// How long the timer runs, in seconds; 0 without one.
+fn mt_timer(d: Desk) -> u64 {
+    for l in d.glass.live { if l.name.starts_with("timer") { return ask_small_number(ask_value_of(l.source, "length")) } }
+    0
+}
+
+test "meant: that one asks which, and a correction changes the timer that was just made" {
+    let d = fo_desk()
+    mt_say(mut d, "a timer for 10 minutes")
+    assert mt_timer(d) == 600
+    mt_say(mut d, "that one")
+    // Nothing is done: "one" is no minute.
+    assert mt_timer(d) == 600 && mt_answer(d).contains("mean")
+    mt_say(mut d, "actually 15")
+    assert mt_timer(d) == 900
+    mt_say(mut d, "no, 20 minutes")
+    assert mt_timer(d) == 1200
+}
+
+test "meant: again says the last sentence once more, and the first one presses the first choice" {
+    let d = fo_desk()
+    mt_say(mut d, "what is 7 times 8")
+    let first = mt_answer(d)
+    assert first.contains("56")
+    mt_say(mut d, "again")
+    assert mt_answer(d) == first
+    mt_say(mut d, "noch einmal")
+    assert mt_answer(d) == first
+    // A question with choices: the second one is the second choice.
+    let e = fo_desk()
+    mt_say(mut e, "Sara works Tuesday and Thursday 7 to 3")
+    let choices = e.meant_choices()
+    if choices.len() < 2 { dbg("no choices: ${mt_answer(e)}"); assert false; return }
+    let second = choices[1].line.clone()
+    mt_say(mut e, "the second one")
+    assert e.glass.past.contains(second)
+    let f = fo_desk()
+    mt_say(mut f, "the first one")
+    assert mt_answer(f).contains("mean") && f.glass.live.len() == 0
+}
+
+test "meant: it is the calendar's entry said last, moved, at another time, renamed and cancelled" {
+    let d = cal_desk(120, 44)
+    d.cal_say("dinner with Sara on friday at 19:00")
+    d.cal_say("lunch with Tom tomorrow at 12 in the calendar")
+    mt_say(mut d, "change it to friday")
+    let all = d.cal_entries()
+    assert all.contains("(what: \"Lunch with Tom\", day: ${CAL_SUNDAY + 5}, time: 720)") && all.contains("(what: \"Dinner with Sara\", day: ${CAL_SUNDAY + 5}, time: 1140)")
+    // "The lunch" is the lunch that is there, not a new one.
+    mt_say(mut d, "put the lunch at 13:00")
+    all = d.cal_entries()
+    assert all.contains("(what: \"Lunch with Tom\", day: ${CAL_SUNDAY + 5}, time: 780)") && d.cal_items(d.calendar_name()).len() == 2
+    mt_say(mut d, "rename it to Brunch")
+    all = d.cal_entries()
+    assert all.contains("(what: \"Brunch\", day: ${CAL_SUNDAY + 5}, time: 780)") && !all.contains("Lunch")
+    mt_say(mut d, "cancel it")
+    all = d.cal_entries()
+    assert !all.contains("Brunch") && all.contains("Dinner with Sara")
+    // "The dinner" is found without its "the", and an entry with "it" inside its name is no "it".
+    mt_say(mut d, "cancel the dinner")
+    assert d.cal_items(d.calendar_name()).len() == 0
+    mt_say(mut d, "cancel the dinner")
+    assert mt_answer(d).contains("no dinner")
+    // In German and French too.
+    let g = cal_desk(120, 44)
+    g.cal_say("Mittagessen morgen um 12 im Kalender")
+    mt_say(mut g, "verschiebe es auf Freitag")
+    assert g.cal_entries().contains("day: ${CAL_SUNDAY + 5}, time: 720)")
+    let f = cal_desk(120, 44)
+    f.cal_say("déjeuner demain à 12h au calendrier")
+    mt_say(mut f, "annule-le")
+    assert f.cal_items(f.calendar_name()).len() == 0
+}
+
+test "meant: it is the reminder that was just made, and a reminder is cancelled by its name" {
+    let d = fo_desk()
+    mt_say(mut d, "remind me to call mum at 5")
+    let a = d.alarms(0)
+    assert a.len() == 1 && cal_field(a[0].val, "time") == 1020
+    // "Make it 7" is seven o'clock, not seven minutes.
+    mt_say(mut d, "make it 7")
+    a = d.alarms(0)
+    assert a.len() == 1 && cal_field(a[0].val, "time") == 1140
+    mt_say(mut d, "actually 6")
+    a = d.alarms(0)
+    assert a.len() == 1 && cal_field(a[0].val, "time") == 1080
+    mt_say(mut d, "rename it to call dad")
+    a = d.alarms(0)
+    assert a.len() == 1 && a[0].what == "Call dad"
+    let e = cal_desk(120, 44)
+    e.cal_say("dentist on friday at 10")
+    mt_say(mut e, "remind me about dinner at 7")
+    assert e.alarms(0).len() == 1
+    mt_say(mut e, "cancel the dinner")
+    assert e.alarms(0).len() == 0 && e.cal_items(e.calendar_name()).len() == 1
+}
+
+test "meant: the list, not the clock, takes back what was done to the clock and does it to the list" {
+    let d = fo_desk()
+    mt_say(mut d, "a shopping list")
+    mt_say(mut d, "a clock")
+    let list = d.plain_thing("shopping list")
+    let clock = d.plain_thing("clock")
+    assert list != "" && clock != "" && d.on_glass(list) && d.on_glass(clock)
+    mt_say(mut d, "put it away")
+    assert !d.on_glass(clock)
+    mt_say(mut d, "the list, not the clock")
+    assert d.on_glass(clock) && !d.on_glass(list)
+}
+
+/// The source of the clock in front.
+fn mt_clock(d: Desk) -> str {
+    for l in d.glass.live { if l.name.starts_with("clock") { return l.source.clone() } }
+    ""
+}
+
+test "meant: a colour that was asked for is said back, and one there is none of changes nothing" {
+    let d = fo_desk()
+    mt_say(mut d, "a clock")
+    let was = mt_clock(d)
+    assert was != ""
+    mt_say(mut d, "make it red")
+    if !mt_answer(d).contains("It is red now") { assert mt_answer(d) == "" }
+    let red = mt_clock(d)
+    assert red != was
+    for line in ["change the colour to blue", "blue", "make the clock purple", "mach sie blau", "change la couleur en bleu", "ponlo azul", "اجعله أزرق"] {
+        mt_say(mut d, line)
+        if !mt_answer(d).contains("blue") && !mt_answer(d).contains("purple") && !mt_answer(d).contains("blau") && !mt_answer(d).contains("bleu") && !mt_answer(d).contains("azul") && !mt_answer(d).contains("أزرق") { assert "$line: ${mt_answer(d)}" == "" }
+        if mt_clock(d) != red { assert "$line changed it" == "" }
+    }
+    mt_say(mut d, "make it green")
+    assert mt_answer(d).contains("It is green now") && mt_clock(d) != red
+    // Black coffee is for a list, and a blue clock is a new one.
+    let e = fo_desk()
+    mt_say(mut e, "a shopping list")
+    assert e.colour_none(said_heard("black coffee")) == "" && e.colour_none(said_heard("make a blue clock")) == "" && e.colour_none(said_heard("make it blue")) == "blue"
+}
+
+/// The widgets that are there, by name.
+fn mt_things(d: Desk) -> str {
+    let out = ""
+    for l in d.glass.live { out.push("${l.name} ") }
+    out
+}
+
+test "meant: small words change nothing, stop ends a timer, and undo takes back only what the person did" {
+    let d = fo_desk()
+    for line in ["ok", "not now", "nevermind", "never mind", "snooze", "alles klar", "laisse tomber", "vale", "ليس الآن"] {
+        let e = fo_desk()
+        mt_say(mut e, line)
+        if mt_things(e) != "" || mt_answer(e) == "" || mt_answer(e).contains("mean") || mt_answer(e).contains("can't") { assert "$line: ${mt_answer(e)} ${mt_things(e)}" == "" }
+    }
+    mt_say(mut d, "nevermind")
+    assert mt_answer(d) != ""
+    // Only the language was learned from what was said: there is nothing to take back.
+    mt_say(mut d, "undo")
+    assert !mt_answer(d).contains("back?")
+    mt_say(mut d, "a timer for 10 minutes")
+    assert mt_timer(d) == 600
+    mt_say(mut d, "ok")
+    assert mt_things(d) == "timer " && mt_answer(d).contains("Good")
+    // The question names what was done, not the timer starting by itself.
+    mt_say(mut d, "undo")
+    assert !mt_answer(d).contains("You changed")
+    mt_say(mut d, "pause the timer")
+    assert mt_answer(d).contains("paused")
+    mt_say(mut d, "start the timer")
+    mt_say(mut d, "stop the timer")
+    assert mt_answer(d).contains("stopped")
+    let stopped = false
+    for i in 0..d.glass.live.len() { if d.timer_at(i) is .Some((left, runs)) { stopped = !runs && left == 600 } }
+    assert stopped
+}
+
+test "meant: what is done to a thing on the screen is said, a greeting is answered with what follows, and a password is found where it was kept" {
+    let d = fo_desk()
+    mt_say(mut d, "a clock")
+    let was = d.place_of("clock")
+    mt_say(mut d, "make it smaller")
+    if !d.toast.contains("smaller now") { assert "smaller: ${d.toast}" == "" }
+    mt_say(mut d, "make it bigger")
+    assert d.toast.contains("bigger now")
+    mt_say(mut d, "move the clock to the left")
+    if !d.toast.contains("left") { assert "left: ${d.toast}" == "" }
+    let r = d.place_of("clock") ?? Rect { x: 99, y: 0, w: 0, h: 0 }
+    assert r.x == 0
+    mt_say(mut d, "move the clock to the left")
+    assert d.toast.contains("can't go further")
+    let _ = was
+    // A greeting before a question: the question is answered.
+    mt_say(mut d, "hello, who are you?")
+    if !mt_answer(d).contains("I am Heme") { assert mt_answer(d) == "" }
+    mt_say(mut d, "Bonjour, quelle heure est-il ?")
+    assert !mt_answer(d).contains("AI")
+    // A password told plainly is kept on this device and found again; one in a note is found there.
+    mt_say(mut d, "the wifi password is apple123")
+    assert mt_answer(d).contains("•••")
+    mt_say(mut d, "what's the wifi password")
+    assert mt_answer(d).contains("apple123")
+    let e = fo_desk()
+    mt_say(mut e, "note: garage code 4411")
+    mt_say(mut e, "what is the garage code")
+    if !mt_answer(e).contains("4411") { assert mt_answer(e) == "" }
+    // A code that is broken is no secret to keep.
+    assert know_told("my code is broken").len() == 0
+}
+
+test "meant: days of the year, the days to an entry, a town written in a hurry, and several things in one sentence" {
+    let d = fo_desk()
+    mt_say(mut d, "what day is christmas this year")
+    if !mt_answer(d).contains("25 December 2025") { assert mt_answer(d) == "" }
+    mt_say(mut d, "what day is christmas next year")
+    assert mt_answer(d).contains("25 December 2026")
+    mt_say(mut d, "how many days until summer")
+    if !mt_answer(d).contains("Summer") { assert mt_answer(d) == "" }
+    mt_say(mut d, "dentist next tuesday 9.30")
+    mt_say(mut d, "how long until the dentist")
+    if !mt_answer(d).contains("in 2 days") { assert mt_answer(d) == "" }
+    mt_say(mut d, "wether in lodnon")
+    if !mt_answer(d).contains("London") { assert mt_answer(d) == "" }
+    let e = fo_desk()
+    mt_say(mut e, "a clock and the weather for Lyon and a list")
+    if !mt_things(e).contains("clock") || !mt_things(e).contains("to-do") || !mt_answer(e).contains("weather") { assert "${mt_answer(e)} ${mt_things(e)}" == "" }
+    // Berlin is not lost: it is made too, or waits for the same yes as Paris.
+    mt_say(mut e, "weather in paris and berlin")
+    let berlin = mt_things(e).contains("weather-2")
+    for n in e.next_now() { if n.line.contains("berlin") { berlin = true } }
+    assert berlin
+    // One thing with an "and" in it stays one thing.
+    for line in ["a shopping list with milk and eggs", "a timer for 5 minutes and 30 seconds", "remind me to call mum and dad at 6"] { assert e.several_own_parts(line).len() == 0 }
+}

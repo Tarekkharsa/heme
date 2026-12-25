@@ -368,6 +368,10 @@ pub struct Glass {
     past_card: bool
     /// The widget that was kept last, which "change" means while the prompt has the keyboard.
     last: str, saying: Option<Saying>
+    /// What the calendar's entry said or changed last is called, which "it" means while the calendar is in sight (`core/meant.blood`).
+    entry: str
+    /// While Heme follows the language a sentence was in: what it sets is its own doing, and no change for "undo".
+    following: bool
     /// How many bytes of the line come after the cursor.
     back: u64
     line: str, past: Vec<str>, past_at: u64, answer: Vec<Line>
@@ -394,7 +398,7 @@ pub struct Glass {
 
 pub fn Glass.new() -> Glass {
     Glass {
-        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, shown: false, wrote_at: 0, said_from: 0, said_last: "", undo_at: 0, noting: "", fresh_plain: false, fresh_runs: false, kept_said: "", tongue_offer: "", patient: false, held: 0, said_of: "", said_at: 0, said_box: Rect { x: 0, y: 0, w: 0, h: 0 }, past_card: false, last: "", saying: .None
+        live: [], plugins: [], broken: [], spots: [], page: (0, 0), synced: 0, layout_at: 0, focus: "", scroll: 0, shown: false, wrote_at: 0, said_from: 0, said_last: "", undo_at: 0, noting: "", fresh_plain: false, fresh_runs: false, kept_said: "", tongue_offer: "", patient: false, held: 0, said_of: "", said_at: 0, said_box: Rect { x: 0, y: 0, w: 0, h: 0 }, past_card: false, last: "", saying: .None, entry: "", following: false
         back: 0, line: "", past: [], past_at: 0, answer: [], draft: .None, making: .None, talk: [], meaning_done: false, several: Several.new(), forming: .None, formed: "", next_up: NextSteps.new(), errand: .None, undoing: Undoing { from_: 0, to: 0 }, press: .None, aside: Aside { name: "", by: 0 }, menu: "", menu_x: 0, menu_y: 0, menu_moves: false
         jobs: [], ready: [], next: 1, questions: [], asked: .None
         moving: .None, steer: "", esc: false, steered: "", steered_until: 0, rand: 0x9E3779B97F4A7C15, ticked: 0
@@ -2440,8 +2444,27 @@ fn Desk.ask_missing(mut d: Desk, whole: str) {
 /// Does what a line at the prompt asks.
 pub fn Desk.submit(mut d: Desk, text: str) {
     d.glass.fresh_plain = false
+    // What waited for its yes, such as the weather that reaches the internet, is not dropped without a word.
+    let waiting = if d.glass.draft is .Some(m) { if m.base == "" && m.words != "" { (m.live.name.clone(), m.words.clone(), title_of(m.live.name, m.live.source, "", d.settle_tongue())) } else { ("", "", "") } } else { ("", "", "") }
     d.submit_heard(text)
     d.keep_fresh()
+    if waiting.0 != "" { d.draft_left(text, waiting.0, waiting.1, waiting.2) }
+}
+
+/// Says under the answer that a draft went unkept when another wish came, with a press to see it again.
+fn Desk.draft_left(mut d: Desk, said: str, name: str, words: str, title: str) {
+    let low = lower(said.trim())
+    if low == "drop" || low == "no" || reading_is(DRAFT_DROP, low) || low == "undo" { return }
+    if d.has_widget(name) { return }
+    // Another weather in its place has the same name, but not the same words.
+    if d.glass.draft is .Some(m) { if m.live.name == name && m.words == words { return } }
+    d.glass.answer.push(Line { text: d.word_with("draft.left", "what", title), tone: 4 })
+    let all = d.glass.next_up.all.clone()
+    if all.len() < 4 && !all.any({ s => s.line == words }) {
+        all.push(NextUp { say: clipped(title, 24), line: words.clone(), does: .Line })
+        let about = d.glass.next_up.about.clone()
+        d.offer(move all, about)
+    }
 }
 
 fn Desk.submit_heard(mut d: Desk, text: str) {
@@ -2500,6 +2523,16 @@ fn Desk.submit_heard(mut d: Desk, text: str) {
         return
     }
     if line != "undo" && d.next_hears(line) { return }
+    // "Hello, who are you?": the greeting is answered by answering what follows it.
+    let greeted = if d.settle.typing == "" && !d.dictating() { greet_rest(line) } else { "" }
+    if greeted != "" {
+        d.submit_heard(greeted)
+        return
+    }
+    // "A clock and the weather for Lyon and a list": several things Heme makes by itself, each one.
+    if d.several_own(line) { return }
+    // "That one", "the first one", "again", "actually 15": what was just made, shown or asked.
+    if d.meant_hears(line) { return }
     d.glass.next_up = NextSteps.new()
     if d.glass.errand is .Some(e) { if e.ended != 0 { d.glass.errand = .None } }
     if d.settle_number(line) || d.tongue_follows(line) { return }
@@ -2513,6 +2546,8 @@ fn Desk.submit_heard(mut d: Desk, text: str) {
         return
     }
     if d.several_question(line) { return }
+    // "Ok", "not now", "snooze" that nothing else took change nothing, and say so.
+    if d.meant_small(line) { return }
     let easy = d.easy_wish(line)
     if easy != "" {
         d.easy_do(easy)

@@ -256,3 +256,49 @@ test "calendar: what somebody can't make is no appointment, and what must not be
 test "calendar: dinner and the cinema are in the evening, the dentist and school are not" {
     for (what, evening) in [("Dinner with Anna", true), ("Kino", true), ("Concert", true), ("Cena con Ana", true), ("عشاء مع سارة", true), ("Dentist", false), ("Concert tickets", false), ("Schule", false), ("Breakfast party", false)] { assert cal_evening(what) == evening }
 }
+
+test "calendar: one of every week stays weekly when it is moved, and a weekday means the same however it is said" {
+    let d = cal_desk(120, 44)
+    d.cal_say("yoga every monday at 18:00")
+    d.cal_say("move yoga to tuesday")
+    let all = d.cal_entries()
+    assert all.contains("(what: \"Yoga\", day: ${CAL_SUNDAY + 2}, time: 1080, every: \"week\")") && cal_answer(d).contains("every Tuesday")
+    d.cal_say("standup every weekday at 9:00")
+    assert d.cal_items(d.calendar_name()).len() == 6
+    d.cal_say("push the standup to 9:30")
+    all = d.cal_entries()
+    for k in 1u64..6 { assert all.contains("(what: \"Standup\", day: ${CAL_SUNDAY + k}, time: 570, every: \"week\")") }
+    assert !all.contains("time: 540") && cal_answer(d).contains("every weekday, 9:30")
+    // One step to undo.
+    d.submit("undo")
+    let _ = d.tick(d.now + 200)
+    assert d.cal_entries().contains("(what: \"Standup\", day: ${CAL_SUNDAY + 3}, time: 540, every: \"week\")")
+    for (first, line, what) in [("dentist on wednesday at 10", "move the dentist to friday", "Dentist"), ("dentist on wednesday at 10", "change the dentist to friday", "Dentist"), ("dentist on wednesday at 10", "the dentist is now on friday", "Dentist"), ("Zahnarzt am Mittwoch um 10", "verschiebe den Zahnarzt auf Freitag", "Zahnarzt"), ("dentiste mercredi à 10h", "déplace le dentiste à vendredi", "Dentiste")] {
+        let e = cal_desk(120, 44)
+        e.cal_say(first)
+        e.cal_say(line)
+        if !e.cal_entries().contains("(what: \"$what\", day: ${CAL_SUNDAY + 5}, time: 600)") { dbg("$line: ${e.cal_entries()} ${cal_answer(e)}") }
+        assert e.cal_entries().contains("(what: \"$what\", day: ${CAL_SUNDAY + 5}, time: 600)")
+    }
+    // From Friday morning, the Friday that comes first is today; the one it is on already is a week later.
+    let f = cal_desk(120, 44)
+    f.cal_say("dentist on friday at 10")
+    f.cal_say("move the dentist to friday")
+    assert f.cal_entries().contains("(what: \"Dentist\", day: ${CAL_SUNDAY + 12}, time: 600)")
+}
+
+test "calendar: the same appointment said twice is the one there is, and is said so" {
+    for (line, again) in [("dentist next tuesday 9.30", "Dentist next Tuesday 9.30"), ("Zahnarzt nächsten Dienstag um 9.30", "Zahnarzt nächsten Dienstag um 9.30"), ("dentiste mardi prochain à 9h30", "dentiste mardi prochain à 9h30")] {
+        let d = cal_desk(120, 44)
+        d.cal_say(line)
+        assert d.cal_items(d.calendar_name()).len() == 1
+        d.cal_say(again)
+        if d.cal_items(d.calendar_name()).len() != 1 || cal_answer(d).contains("+") { assert "$again: ${cal_answer(d)}" == "" }
+        assert !cal_answer(d).contains("⚠")
+    }
+    // Another time the same day is another appointment.
+    let d = cal_desk(120, 44)
+    d.cal_say("dentist next tuesday 9.30")
+    d.cal_say("dentist next tuesday 16:00")
+    assert d.cal_items(d.calendar_name()).len() == 2
+}
