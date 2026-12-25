@@ -681,6 +681,12 @@ HABITS = [habit_week(n) for n in range(1, 7)] + [
     # A glass drunk counts toward the day's goal.
     ("goal.water", "i drank * glasses of water|i drank * glass of water|i drank * glasses|i had * glasses of water|i had * glass of water|i drank * glasses of water today|i have drunk * glasses of water", "شربت * أكواب ماء|شربت * كوب ماء|شربت * أكواب من الماء|شربت * كوب من الماء|شربت * كأس ماء|شربت * كؤوس ماء",
      "ich habe * gläser wasser getrunken|ich habe * glas wasser getrunken|ich habe heute * gläser wasser getrunken|ich hab * gläser wasser getrunken|ich hab * glas wasser getrunken", "j'ai bu * verres d'eau|j'ai bu * verre d'eau|j'ai bu * verres d'eau aujourd'hui", "he bebido * vasos de agua|he bebido * vaso de agua|bebí * vasos de agua|bebí * vaso de agua|he tomado * vasos de agua|he tomado * vaso de agua"),
+    # A plain statement of what opens something begins so: "the wifi password is …", "my PIN is …" (core/know.blood).
+    ("know.plain.lead", "the|my|our|wifi|wi-fi", "كلمة|رمز|الرمز|رقم|باسورد|الباسورد", "der|die|das|mein|meine|unser|unsere|wlan|wlan-passwort", "le|la|mon|ma|notre|code|mot", "el|la|mi|nuestro|nuestra|contrasena|clave"),
+    # A greeting before a sentence: "hello, who are you?" is answered as "who are you". Those of a part of the day need a comma after them.
+    ("greet.lead", "hello *|hi *|hello there *|hi there *", "مرحبا *|اهلا *|أهلا *|السلام عليكم *", "hallo *|servus *|moin *", "bonjour *|salut *|coucou *", "hola *"),
+    ("greet.only", "there|everyone|everybody|all|again|you|guys|folks|friend|heme|there heme", "يا|جميعا|للجميع", "zusammen|alle|ihr|du|leute", "tout le monde|a tous|vous|toi", "todos|a todos|amigo|amiga"),
+    ("greet.day.lead", "good morning *|good afternoon *|good evening *", "صباح الخير *|مساء الخير *", "guten morgen *|guten tag *|guten abend *", "bonsoir *", "buenos dias *|buenas tardes *|buenas noches *"),
     # Small words between sentences when nothing asks: they change nothing (core/meant.blood). A question that waits takes them as yes or no.
     ("meant.ok", "ok|okay|okey|k|alright|all right|fine|good|great|cool|got it|i see|sure|perfect|nice|ok good|ok great|very good|understood|ok cool",
      "حسنا|حسناً|تمام|طيب|ماشي|اوكي|أوكي|جيد|ممتاز|فهمت", "ok|okay|gut|alles klar|in ordnung|prima|super|verstanden|passt|schon|sehr gut", "ok|d'accord|dac|tres bien|parfait|entendu|super|compris|bien", "ok|vale|bien|de acuerdo|perfecto|genial|entendido|muy bien|bueno"),
