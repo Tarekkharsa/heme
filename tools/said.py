@@ -221,13 +221,13 @@ ROWS = [
      "qu'est-ce qu'il y a dans mon calendrier|qu'est-ce que j'ai dans mon calendrier|c'est quoi mon programme|quel est mon programme|à quoi ressemble ma semaine|qu'est-ce qui m'attend",
      "qué hay en mi calendario|qué tengo en mi calendario|cuál es mi agenda|qué tengo en la agenda|cómo es mi semana|qué me espera|qué viene"),
     # An entry that is there gets another day or time: what it is, and when it is now.
-    ("cal.shift", "* is now at *|* is now on *|* is at * now|* is on * now|* is at * not *|* is on * not *|* is at * instead|* is on * instead|* moved to *|* got moved to *|* has moved to *|* has been moved to *|* was moved to *|* starts at * now",
+    ("cal.shift", "* is now at *|* is now on *|* is at * now|* is on * now|* is at * not *|* is on * not *|* is at * instead|* is on * instead|* moved to *|* got moved to *|* has moved to *|* has been moved to *|* was moved to *|* starts at * now|put * on *|push * to *|push * back to *|reschedule * to *|reschedule * for *",
      "* صار الساعة *|* أصبح الساعة *|* الآن الساعة *|* الساعة * وليس *|* الساعة * مش *|* صار يوم *|* أصبح يوم *|* تأجل إلى *|* انتقل إلى *|انقل * إلى *|أجل * إلى *|غير * إلى *",
      "* ist jetzt um *|* ist jetzt am *|* ist um * nicht um *|* ist um * und nicht um *|* ist am * nicht am *|* auf * verschieben|* verschieben auf *|verschiebe * auf *|verschieb * auf *|verlege * auf *|* auf * verlegen|* wurde auf * verschoben|* ist auf * verschoben|* wurde auf * verlegt",
      "* est maintenant à *|* est maintenant le *|* est à * pas à *|* est à * et pas à *|* est à * et non à *|* est déplacé à *|* est déplacé au *|* a été déplacé à *|* a été déplacé au *|déplace * à *|déplace * au *|décale * à *|décale * au *|reporte * à *|reporte * au *|mets * plutôt à *",
      "* ahora es a las *|* ahora es el *|* es ahora a las *|* es ahora el *|* es a las * no a las *|* es a las * y no a las *|mueve * a las *|mueve * al *|cambia * a las *|cambia * al *|pasa * a las *|pasa * al *|aplaza * al *|* se ha movido al *|* pasa al *"),
     # "The dentist is at 11": only a time, for one whose day is known.
-    ("cal.at", "* is at *|* starts at *|* begins at *", "* الساعة *", "* ist um *|* beginnt um *|* fängt um * an", "* est à *|* commence à *", "* es a las *|* empieza a las *"),
+    ("cal.at", "* is at *|* starts at *|* begins at *|put * at *|set * at *|make * at *|have * at *", "* الساعة *|اجعل * الساعة *|ضع * الساعة *", "* ist um *|* beginnt um *|* fängt um * an|leg * auf *|lege * auf *|setz * auf *|setze * auf *", "* est à *|* commence à *|mets * à *|mettez * à *", "* es a las *|* empieza a las *|pon * a las *|ponga * a las *"),
     # A reminder some time before an entry: how long before, and which one.
     ("cal.before", "remind me * before *|remind me * before * starts|ring * before *|tell me * before *",
      "ذكرني قبل * من *|ذكرني قبل * ب*",
@@ -1403,6 +1403,60 @@ MONEY = [
      "lunes|martes|miércoles|jueves|viernes|sábado|domingo|cada|todos|recuérdame|mañana|próximo|divide|entre|propina|debo|minutos|horas|personas|precio|alarma|éramos|convierte|hasta"),
 ]
 ROWS += MONEY
+
+
+# What "it", "that one", "the first one", "again" and "actually 15" mean: what was just made, shown or asked (core/meant.blood).
+MEANT = [
+    ("meant.it", "it|that|this|that one|this one|the one|yes that one|this one here|that one there|that thing|this thing",
+     "هذا|هذه|ذلك|تلك|هذا هنا|هذه هنا|هذا الشيء", "das|dies|dieses|diesen|dieser|der da|die da|das da|den da|das hier|dieses hier",
+     "ça|cela|ceci|celui-ci|celle-ci|celui-là|celle-là|ce truc", "eso|esto|ese|esa|este|esta|ése|ésa|éste|ésta|ese de ahí"),
+    ("meant.nth.1", "the first one|the first|first one|first|number one|number 1|the 1st|option one|option 1",
+     "الأول|الأولى|رقم واحد|رقم 1|الخيار الأول", "der erste|die erste|das erste|den ersten|erste|erstes|nummer eins|nummer 1",
+     "le premier|la première|premier|première|numéro un|numéro 1", "el primero|la primera|primero|primera|número uno|número 1"),
+    ("meant.nth.2", "the second one|the second|second one|second|number two|number 2|the 2nd|option two|option 2",
+     "الثاني|الثانية|رقم اثنين|رقم 2|الخيار الثاني", "der zweite|die zweite|das zweite|den zweiten|zweite|zweites|nummer zwei|nummer 2",
+     "le deuxième|la deuxième|deuxième|le second|la seconde|numéro deux|numéro 2", "el segundo|la segunda|segundo|segunda|número dos|número 2"),
+    ("meant.nth.3", "the third one|the third|third one|third|number three|number 3|the 3rd|option three|option 3",
+     "الثالث|الثالثة|رقم ثلاثة|رقم 3", "der dritte|die dritte|das dritte|den dritten|dritte|drittes|nummer drei|nummer 3",
+     "le troisième|la troisième|troisième|numéro trois|numéro 3", "el tercero|la tercera|tercero|tercera|número tres|número 3"),
+    ("meant.nth.4", "the fourth one|the fourth|fourth one|fourth|number four|number 4|the 4th",
+     "الرابع|الرابعة|رقم أربعة|رقم 4", "der vierte|die vierte|das vierte|den vierten|vierte|viertes|nummer vier|nummer 4",
+     "le quatrième|la quatrième|quatrième|numéro quatre|numéro 4", "el cuarto|la cuarta|cuarto|cuarta|número cuatro|número 4"),
+    ("meant.nth.last", "the last one|the last|last one|the other one|the other",
+     "الأخير|الأخيرة|الآخر|الأخرى", "der letzte|die letzte|das letzte|den letzten|letzte|letztes|der andere|die andere|das andere",
+     "le dernier|la dernière|dernier|dernière|l'autre", "el último|la última|último|última|el otro|la otra"),
+    ("meant.again", "again|do it again|do that again|once more|one more time|same again|the same again|the same thing again|same thing again|repeat that|do the same again",
+     "مرة أخرى|مرة ثانية|كرر ذلك|كررها|أعد ذلك|نفس الشيء مرة أخرى|من جديد", "nochmal|noch mal|noch einmal|nochmals|das gleiche nochmal|dasselbe nochmal|mach das nochmal|mach es nochmal|wiederhole das|wiederhol das",
+     "encore une fois|encore|recommence|refais-le|refais ça|refais|la même chose|pareil|répète ça", "otra vez|de nuevo|una vez más|repite eso|repítelo|hazlo otra vez|hazlo de nuevo|lo mismo otra vez|lo mismo"),
+    # A correction of what was just made or said: only a new time, length or day, and only of a thing that has one.
+    ("meant.instead", "actually *|actually make it *|actually at *|actually for *|no *|no make it *|no at *|no for *|make it *|make that *|* instead|rather *|i meant *|i mean *|sorry *|sorry i meant *|oops *|wait *|no wait *|not * but *",
+     "بل *|لا *|لا بل *|أقصد *|قصدي *|اجعله *|اجعلها *|* بدلا من ذلك|* بدل ذلك|عفوا *",
+     "eigentlich *|nein *|nein lieber *|lieber *|doch *|doch lieber *|ich meinte *|ich meine *|mach * daraus|besser *|* stattdessen|sorry *|entschuldigung *|warte *|nicht * sondern *",
+     "en fait *|non *|non plutôt *|plutôt *|finalement *|je voulais dire *|je veux dire *|* plutôt|* à la place|pardon *|attends *|pas * mais *",
+     "en realidad *|no *|no mejor *|mejor *|quise decir *|quiero decir *|* mejor|* en su lugar|perdón *|espera *|no * sino *"),
+    # The thing that was meant, and the one that was taken instead: "the list, not the clock".
+    ("meant.not", "* not *|* not the *|i meant * not *|i mean * not *|no * not *|not * but *",
+     "* وليس *|* مش *|* لا *|ليس * بل *|أقصد * وليس *",
+     "* nicht *|* nicht die *|* nicht den *|* nicht das *|nicht * sondern *|ich meinte * nicht *|ich meine * nicht *",
+     "* pas *|* pas le *|* pas la *|* et pas *|* non pas *|pas * mais *|je voulais dire * pas *",
+     "* no *|* no el *|* no la *|no * sino *|quise decir * no *"),
+    # The calendar's entry that was said last, as "it".
+    ("cal.it.move", "change it to *|move it to *|put it at *|put it on *|put it to *|set it to *|set it for *|push it to *|push it back to *|move that to *|change that to *|make it at *|make it on *|it is at *|it's at *|it is on *|it's on *|it is now at *|it is now on *|it moved to *",
+     "انقله إلى *|انقلها إلى *|غيره إلى *|غيرها إلى *|أجله إلى *|أجلها إلى *|اجعله يوم *|اجعلها يوم *|اجعله الساعة *|اجعلها الساعة *",
+     "verschieb es auf *|verschiebe es auf *|verschieb ihn auf *|verschiebe ihn auf *|verleg es auf *|verlege es auf *|leg es auf *|lege es auf *|ändere es auf *|änder es auf *|mach es am *|mach es um *|es ist um *|es ist am *|es ist jetzt um *|es ist jetzt am *",
+     "déplace-le à *|déplace-le au *|déplace-la à *|déplace-la au *|mets-le à *|mets-le au *|mets-la à *|mets-la au *|change-le pour *|change-la pour *|décale-le à *|décale-le au *|décale-la à *|décale-la au *|c'est à *|c'est le *",
+     "muévelo a *|muévelo al *|muévela a *|muévela al *|cámbialo a *|cámbialo al *|cámbiala a *|cámbiala al *|ponlo a las *|ponla a las *|ponlo el *|ponla el *|pásalo al *|pásala al *|pásalo a las *|pásala a las *"),
+    ("cal.it.cancel", "cancel it|cancel that|delete it|delete that|remove it|take it out|take that out|scrap it|it is cancelled|it's cancelled|it is canceled|it's canceled|it's off|it is off",
+     "ألغه|ألغها|ألغ ذلك|احذفه|احذفها|احذف ذلك", "sag es ab|sage es ab|sag ihn ab|sage ihn ab|lösch es|lösche es|lösch ihn|lösche ihn|streich es|streiche es|es fällt aus|er fällt aus",
+     "annule-le|annule-la|annule ça|supprime-le|supprime-la|supprime ça|c'est annulé", "cancélalo|cancélala|cancela eso|bórralo|bórrala|borra eso|se cancela"),
+    # Another name for something that is there: which one, and what it is called now.
+    ("rename", "rename * to *|rename * as *|rename * into *|change the name of * to *|change the name of * into *|change * name to *|give * the name *|* should be called *|call * * instead|name * * instead|let * be called *",
+     "غير اسم * إلى *|غير اسم * ل*|أعد تسمية * إلى *|سم * باسم *|سمه *|سمها *",
+     "benenne * in * um|benenn * in * um|benenne * um in *|ändere den namen von * in *|ändere den namen von * auf *|* soll * heißen|nenne * lieber *|nenn * lieber *",
+     "renomme * en *|renommer * en *|renomme * pour *|change le nom de * en *|change le nom de * pour *|appelle * plutôt *|* doit s'appeler *",
+     "renombra * a *|renombra * como *|renombrar * a *|cambia el nombre de * a *|cambia el nombre de * por *|llama a * mejor *|* debe llamarse *"),
+]
+ROWS += MEANT
 
 
 def table():

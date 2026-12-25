@@ -1,0 +1,265 @@
+/// What "it", "that one", "the first one", "again" and "actually 15" mean: what was just made, shown or asked. A
+/// sentence that only points does nothing by itself, since a wrong deed is worse than a question back; one that points
+/// and says what to do goes to the thing pointed at, in the five languages (the rows `meant.…` of `tools/said.py`).
+namespace heme
+
+/// The choices that the last answer offered to press, without "undo" and "help", which stand under every answer.
+fn Desk.meant_choices(d: Desk) -> Vec<NextUp> {
+    let out: Vec<NextUp> = []
+    let undo = lower(d.label("undo"))
+    let help = lower(d.label("help"))
+    for s in d.next_now() {
+        let say = lower(s.say)
+        if s.does == .Undo || say == undo || say == help || say == "undo" || say == "help" || in_list("undo help", lower(s.line)) { continue }
+        out.push(s.clone())
+    }
+    out
+}
+
+/// Which of the choices an ordinal means, from 1, with 99 for the last; 0 when the words are no ordinal.
+fn meant_nth(w: Vec<str>) -> u64 {
+    for (key, n) in [("meant.nth.1", 1u64), ("meant.nth.2", 2), ("meant.nth.3", 3), ("meant.nth.4", 4), ("meant.nth.last", 99)] { if said_is(w, key) { return n } }
+    0
+}
+
+/// Whether the words only point: "it", "that one", "das da".
+fn meant_points(words: str) -> bool { said_is(said_words(words), "meant.it") }
+
+/// The sentence said before this one that can be done again: not another "again".
+fn Desk.meant_last_line(d: Desk) -> str {
+    let n = d.glass.past.len()
+    if n < 2 { return "" }
+    let i = n - 1
+    while i > 0 {
+        i -= 1
+        let w = said_heard(d.glass.past[i])
+        if w.len() == 0 || said_is(w, "meant.again") { continue }
+        return d.glass.past[i].clone()
+    }
+    ""
+}
+
+/// Whether a widget rings at a time: a reminder or an alarm.
+fn Desk.meant_rings(d: Desk, name: str) -> bool {
+    let .Some(i) = d.live_at(name) else { return false }
+    let l = d.glass.live[i]
+    w_def_at(l.w.code.events, "toss") is .Some(_) && w_def_at(l.w.code.events, "over") is .Some(_) && w_def_at(l.w.code.keeps, "delay") is .Some(_)
+}
+
+/// Whether a line is one of these, from its words alone and changing nothing: while it is typed, no sketch of a change
+/// stands under it, so that "make it 7" for a reminder isn't finished as "make it 7 minutes".
+pub fn Desk.meant_known(d: Desk, line: str) -> bool {
+    if line.len() > 160 { return false }
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 14 { return false }
+    if said_is(w, "meant.it") || said_is(w, "meant.again") || meant_nth(w) > 0 { return true }
+    for got in said_fits(w, "meant.not") { if got.len() == 2 && d.meant_thing(got[0]) != "" && d.meant_thing(got[1]) != "" { return true } }
+    // A timer or a list changes by its maker, which shows the change while it is typed; these two don't.
+    let about = d.about()
+    if about == "" { return false }
+    let cal = about == d.calendar_name() && d.glass.entry != ""
+    if cal && (said_fits(w, "cal.it.move").len() > 0 || said_is(w, "cal.it.cancel")) { return true }
+    (cal || d.meant_rings(about)) && (said_fits(w, "meant.instead").len() > 0 || said_fits(w, "rename").len() > 0 || said_fits(w, "alarm.instead").len() > 0)
+}
+
+/// Answers a sentence that points at what was just made, shown or asked. False when it is about something else.
+pub fn Desk.meant_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 160 || d.settle.typing != "" || d.dictating() { return false }
+    let w = said_heard(line)
+    if w.len() == 0 || w.len() > 14 { return false }
+    let choices = d.meant_choices()
+    // "The first one", "la deuxième": one of the choices of the last answer.
+    let nth = meant_nth(w)
+    if nth > 0 {
+        let k = if nth == 99 { less(choices.len(), 1) } else { nth - 1 }
+        if k >= choices.len() {
+            d.meant_which(choices)
+            return true
+        }
+        d.next_do(choices[k].clone())
+        return true
+    }
+    // "That one" alone says which, not what to do: it is asked, never guessed.
+    if said_is(w, "meant.it") {
+        d.meant_which(choices)
+        return true
+    }
+    // "Again": the sentence before, once more.
+    if said_is(w, "meant.again") {
+        let last = d.meant_last_line()
+        if last == "" {
+            d.glass.answer = [Line { text: d.word("meant.again.none"), tone: 0 }]
+            return true
+        }
+        d.glass.next_up = NextSteps.new()
+        d.submit(last)
+        return true
+    }
+    // "The list, not the clock": the other one was meant.
+    for got in said_fits(w, "meant.not") {
+        if got.len() == 2 && d.meant_not(line, got[0], got[1], choices) { return true }
+    }
+    // "Change it to Friday", "cancel it": the calendar's entry that was said last.
+    let cal = d.calendar_name()
+    if cal != "" && d.about() == cal && d.glass.entry != "" {
+        let entry = d.glass.entry.clone()
+        for got in said_fits(w, "cal.it.move") { if d.cal_entry_moved(entry, got[0]) { return true } }
+        if said_is(w, "cal.it.cancel") { return d.cal_cancel(cal, entry, true) }
+    }
+    for got in said_fits(w, "rename") {
+        if got.len() == 2 && d.meant_rename(got[0], said_written(line, got[1], true)) { return true }
+    }
+    // "Actually 15", "make it 6", "lieber um 8": a new length, time or day for what was just made.
+    for got in said_fits(w, "meant.instead") {
+        if got.len() == 1 && got[0] != "" && d.meant_instead(got[0]) { return true }
+    }
+    false
+}
+
+/// Asks which one: the choices again when there are some, else about the thing in sight.
+fn Desk.meant_which(mut d: Desk, choices: Vec<NextUp>) {
+    if choices.len() > 0 {
+        d.glass.answer = [Line { text: d.word("meant.which"), tone: 0 }]
+        let about = d.glass.next_up.about.clone()
+        d.offer(choices.clone(), about)
+        return
+    }
+    let about = d.about()
+    if about != "" {
+        d.glass.answer = [Line { text: d.word_with("meant.which.thing", "what", d.shown_name(about)), tone: 0 }]
+        return
+    }
+    d.glass.answer = [Line { text: d.word("meant.which.none"), tone: 0 }]
+}
+
+/// The calendar's entry gets the day or the time of these words. False when they name neither.
+fn Desk.cal_entry_moved(mut d: Desk, entry: str, words: str) -> bool {
+    let cal = d.calendar_name()
+    if cal == "" { return false }
+    let line = "$entry moved to $words"
+    d.cal_shift_hears(cal, line, said_heard(line))
+}
+
+/// A new length for a timer, a new time for a reminder, a new day or time for the calendar's entry. False for
+/// anything else, which goes on to the others.
+fn Desk.meant_instead(mut d: Desk, words: str) -> bool {
+    let about = d.about()
+    if about == "" { return false }
+    if d.live_at(about) is .Some(i) {
+        if d.timer_at(i) is .Some(_) {
+            let secs = timer_length(words)
+            // A bare number counts in minutes, as the timer was said.
+            let n = ask_number_word(words)
+            if secs == 0 && n != "" && !n.contains(".") { secs = ask_small_number(n) * 60 }
+            if secs == 0 || secs > 86400 { return false }
+            d.glass.next_up = NextSteps.new()
+            d.make("to ${ask_spoken(secs)}", about)
+            return true
+        }
+    }
+    if d.meant_rings(about) {
+        let .Some(a) = d.alarm_it() else { return false }
+        return d.alarm_move(a, words)
+    }
+    if about == d.calendar_name() && d.glass.entry != "" { return d.cal_entry_moved(d.glass.entry.clone(), words) }
+    false
+}
+
+/// "The list, not the clock": what the last sentence did to the one is taken back, and it is said again of the other.
+/// Both have to be there; when the last answer asked, the choice that names the one is pressed.
+fn Desk.meant_not(mut d: Desk, line: str, want: str, not: str, choices: Vec<NextUp>) -> bool {
+    for s in choices { if list_fits(lower(s.say), want) > 0 && list_fits(lower(s.say), not) == 0 {
+        d.next_do(s.clone())
+        return true
+    } }
+    let x = d.meant_thing(want)
+    let y = d.meant_thing(not)
+    if x == "" || y == "" || x == y { return false }
+    let last = d.meant_last_line()
+    if last == "" { return false }
+    // Only what was done to the wrong one is taken back.
+    if d.past_last() is .Some((first, end)) {
+        let touched = false
+        for k in first..end + 1 { if k < d.store.log.len() && (d.store.log[k].path.ends_with("/$y") || d.store.log[k].note.split(" ").contains(y)) { touched = true } }
+        if touched { d.past_revert(first, end, "undo #${d.past_number(end)}") }
+    }
+    d.focus_on(x)
+    // Where the last sentence named the wrong one, it names the right one now.
+    let small = said_row("small")
+    let from = std.text.join(thing_key(said_words(not), small, ""), " ")
+    let to = std.text.join(thing_key(said_words(want), small, ""), " ")
+    let said = std.text.join(said_words(last), " ")
+    let again = if from != "" && to != "" && said.contains(from) { said.replace(from, to) } else { last.clone() }
+    let _ = line
+    d.glass.next_up = NextSteps.new()
+    d.submit(again)
+    true
+}
+
+/// The thing that some words name, also "the list" when one list is there.
+fn Desk.meant_thing(d: Desk, words: str) -> str {
+    let name = d.plain_thing(words)
+    if name != "" { name } else { d.list_named(words, d.list_names()) }
+}
+
+/// A record with one field changed.
+fn meant_with(v: WVal, name: str, value: WVal) -> WVal {
+    let out: Vec<WPair> = []
+    if v is .Rec(ps) { for p in ps { out.push(if p.name == name { WPair { name: name.clone(), value: value.clone() } } else { p.clone() }) } }
+    .Rec(move out)
+}
+
+/// The words of a new name as they are kept: with a capital, as the person's other things.
+fn meant_name(s: str) -> str {
+    let t = s.trim()
+    if t == "" { return "" }
+    let first = t.byte(0)
+    if first >= 'a' && first <= 'z' { "${char_text(capital(first.to_u32()))}${t[1..t.len()]}" } else { t.clone() }
+}
+
+/// "Rename the lunch to brunch", "rename it to Call dad": the entry of the calendar or the reminder that the words name
+/// gets the new name; any other thing is told to its maker. False when nothing there is named so.
+fn Desk.meant_rename(mut d: Desk, which: str, new: str) -> bool {
+    let name = meant_name(clipped(new, 60))
+    if name == "" { return false }
+    let cal = d.calendar_name()
+    let about = d.about()
+    let pointed = meant_points(which)
+    // An entry of the calendar.
+    if cal != "" {
+        let items = d.cal_items(cal)
+        let found: Vec<u64> = if pointed { if about == cal && d.glass.entry != "" { d.cal_find(cal, d.glass.entry) } else { [] } } else { d.cal_find(cal, which) }
+        if found.len() > 0 {
+            let old = w_show(w_ring_field(items[found[0]], "what"))
+            let all: Vec<WVal> = []
+            for i in 0..items.len() {
+                // Several of one name that come every week are one thing.
+                let same = found.contains(i) && w_show(w_ring_field(items[i], "what")) == old
+                all.push(if same { meant_with(items[i], "what", .Text(clean_to(name, ASK_OWN * 2))) } else { items[i].clone() })
+            }
+            if !d.cal_keep(cal, move all) { return false }
+            d.glass.entry = name.clone()
+            d.list_told(d.word("meant.renamed").replace("{old}", old).replace("{new}", name))
+            return true
+        }
+    }
+    // A reminder or an alarm.
+    let rings: Vec<AlarmOne> = if pointed { if d.meant_rings(about) { if d.alarm_it() is .Some(a) { [a.clone()] } else { [] } } else { [] } } else { [a.clone() for a in alarm_which(d.alarms(0), which) if list_fits(a.what, which) > 0] }
+    if rings.len() == 1 {
+        let a = rings[0].clone()
+        let .Some(i) = d.live_at(a.widget) else { return false }
+        let .List(xs) = d.glass.live[i].w.kept("items") else { return false }
+        let all: Vec<WVal> = []
+        for k in 0..xs.len() { all.push(if k == a.place { meant_with(xs[k], "what", .Text(clean_to(name, ASK_OWN * 2))) } else { xs[k].clone() }) }
+        if !d.cal_keep(a.widget, move all) { return false }
+        d.ring.old = true
+        d.list_told(d.word("meant.renamed").replace("{old}", a.what).replace("{new}", name))
+        return true
+    }
+    // Any other thing that is there takes its new title from its maker.
+    let thing = if pointed { about } else { d.plain_thing(which) }
+    if thing == "" { return false }
+    d.glass.next_up = NextSteps.new()
+    d.make("rename it to $name", thing)
+    true
+}

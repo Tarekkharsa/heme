@@ -1,0 +1,124 @@
+/// "That one", "the first one", "again", "actually 15", "change it to Friday", "rename it" and "the list, not the
+/// clock", typed one after the other as a person does.
+namespace heme
+
+fn mt_say(mut d: Desk, line: str) {
+    fo_type(mut d, "$line\r")
+    let _ = d.tick(d.now + 600)
+}
+
+fn mt_answer(d: Desk) -> str {
+    let out = ""
+    for l in d.glass.answer { out.push("${l.text} ") }
+    out
+}
+
+/// How long the timer runs, in seconds; 0 without one.
+fn mt_timer(d: Desk) -> u64 {
+    for l in d.glass.live { if l.name.starts_with("timer") { return ask_small_number(ask_value_of(l.source, "length")) } }
+    0
+}
+
+test "meant: that one asks which, and a correction changes the timer that was just made" {
+    let d = fo_desk()
+    mt_say(mut d, "a timer for 10 minutes")
+    assert mt_timer(d) == 600
+    mt_say(mut d, "that one")
+    // Nothing is done: "one" is no minute.
+    assert mt_timer(d) == 600 && mt_answer(d).contains("mean")
+    mt_say(mut d, "actually 15")
+    assert mt_timer(d) == 900
+    mt_say(mut d, "no, 20 minutes")
+    assert mt_timer(d) == 1200
+}
+
+test "meant: again says the last sentence once more, and the first one presses the first choice" {
+    let d = fo_desk()
+    mt_say(mut d, "what is 7 times 8")
+    let first = mt_answer(d)
+    assert first.contains("56")
+    mt_say(mut d, "again")
+    assert mt_answer(d) == first
+    mt_say(mut d, "noch einmal")
+    assert mt_answer(d) == first
+    // A question with choices: the second one is the second choice.
+    let e = fo_desk()
+    mt_say(mut e, "Sara works Tuesday and Thursday 7 to 3")
+    let choices = e.meant_choices()
+    if choices.len() < 2 { dbg("no choices: ${mt_answer(e)}"); assert false; return }
+    let second = choices[1].line.clone()
+    mt_say(mut e, "the second one")
+    assert e.glass.past.contains(second)
+    let f = fo_desk()
+    mt_say(mut f, "the first one")
+    assert mt_answer(f).contains("mean") && f.glass.live.len() == 0
+}
+
+test "meant: it is the calendar's entry said last, moved, at another time, renamed and cancelled" {
+    let d = cal_desk(120, 44)
+    d.cal_say("dinner with Sara on friday at 19:00")
+    d.cal_say("lunch with Tom tomorrow at 12 in the calendar")
+    mt_say(mut d, "change it to friday")
+    let all = d.cal_entries()
+    assert all.contains("(what: \"Lunch with Tom\", day: ${CAL_SUNDAY + 5}, time: 720)") && all.contains("(what: \"Dinner with Sara\", day: ${CAL_SUNDAY + 5}, time: 1140)")
+    // "The lunch" is the lunch that is there, not a new one.
+    mt_say(mut d, "put the lunch at 13:00")
+    all = d.cal_entries()
+    assert all.contains("(what: \"Lunch with Tom\", day: ${CAL_SUNDAY + 5}, time: 780)") && d.cal_items(d.calendar_name()).len() == 2
+    mt_say(mut d, "rename it to Brunch")
+    all = d.cal_entries()
+    assert all.contains("(what: \"Brunch\", day: ${CAL_SUNDAY + 5}, time: 780)") && !all.contains("Lunch")
+    mt_say(mut d, "cancel it")
+    all = d.cal_entries()
+    assert !all.contains("Brunch") && all.contains("Dinner with Sara")
+    // "The dinner" is found without its "the", and an entry with "it" inside its name is no "it".
+    mt_say(mut d, "cancel the dinner")
+    assert d.cal_items(d.calendar_name()).len() == 0
+    mt_say(mut d, "cancel the dinner")
+    assert mt_answer(d).contains("no dinner")
+    // In German and French too.
+    let g = cal_desk(120, 44)
+    g.cal_say("Mittagessen morgen um 12 im Kalender")
+    mt_say(mut g, "verschiebe es auf Freitag")
+    assert g.cal_entries().contains("day: ${CAL_SUNDAY + 5}, time: 720)")
+    let f = cal_desk(120, 44)
+    f.cal_say("déjeuner demain à 12h au calendrier")
+    mt_say(mut f, "annule-le")
+    assert f.cal_items(f.calendar_name()).len() == 0
+}
+
+test "meant: it is the reminder that was just made, and a reminder is cancelled by its name" {
+    let d = fo_desk()
+    mt_say(mut d, "remind me to call mum at 5")
+    let a = d.alarms(0)
+    assert a.len() == 1 && cal_field(a[0].val, "time") == 1020
+    // "Make it 7" is seven o'clock, not seven minutes.
+    mt_say(mut d, "make it 7")
+    a = d.alarms(0)
+    assert a.len() == 1 && cal_field(a[0].val, "time") == 1140
+    mt_say(mut d, "actually 6")
+    a = d.alarms(0)
+    assert a.len() == 1 && cal_field(a[0].val, "time") == 1080
+    mt_say(mut d, "rename it to call dad")
+    a = d.alarms(0)
+    assert a.len() == 1 && a[0].what == "Call dad"
+    let e = cal_desk(120, 44)
+    e.cal_say("dentist on friday at 10")
+    mt_say(mut e, "remind me about dinner at 7")
+    assert e.alarms(0).len() == 1
+    mt_say(mut e, "cancel the dinner")
+    assert e.alarms(0).len() == 0 && e.cal_items(e.calendar_name()).len() == 1
+}
+
+test "meant: the list, not the clock, takes back what was done to the clock and does it to the list" {
+    let d = fo_desk()
+    mt_say(mut d, "a shopping list")
+    mt_say(mut d, "a clock")
+    let list = d.plain_thing("shopping list")
+    let clock = d.plain_thing("clock")
+    assert list != "" && clock != "" && d.on_glass(list) && d.on_glass(clock)
+    mt_say(mut d, "put it away")
+    assert !d.on_glass(clock)
+    mt_say(mut d, "the list, not the clock")
+    assert d.on_glass(clock) && !d.on_glass(list)
+}
