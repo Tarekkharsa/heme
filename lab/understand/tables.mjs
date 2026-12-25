@@ -20,7 +20,7 @@ const KIND = {
   convert: 'convert', money: 'convert', currency: 'convert', units: 'convert', split: 'split', costs: 'split', calculator: 'calculator',
   stopwatch: 'stopwatch', breathe: 'breathing', breathing: 'breathing', dice: 'dice', pick: 'dice', news: 'news', cards: 'flashcards',
   flashcards: 'flashcards', prayer: 'prayer', prayers: 'prayer', prices: 'price_list', table: 'price_list', timetable: 'timetable',
-  essay: 'write', writer: 'write', document: 'write', snake: 'game', game: 'game', world: 'world_clock', picker: 'dice', price: 'price_list', converter: 'convert', to: 'list_new', todo: 'list_new', medicine: 'remind', birthdays: 'event', mood: 'habit',
+  essay: 'write', writer: 'write', document: 'write', snake: 'game', game: 'game', world: 'world_clock', picker: 'dice', price: 'price_list', converter: 'convert', to: 'list_new', todo: 'list_new', medicine: 'remind', birthdays: 'event', mood: 'habit', routine: 'habit',
 }
 
 export async function desk(more = {}) {

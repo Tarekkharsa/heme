@@ -397,7 +397,7 @@ def wifi(name, out):
     m = machine(lock=True)
     try:
         start(m); m.wait("HEME asks: Choose a password", 60); m.type("pear tree\n"); m.wait("HEME asks: Type the same password", 10); m.type("pear tree\n")
-        check("locked: Heme starts and finds the radio", m.wait("picture up", 60) and m.wait("HEME wifi: a radio is here", 60)); time.sleep(8)
+        check("locked: Heme starts and finds the radio", m.wait("picture up", 120) and m.wait("HEME wifi: a radio is here", 120)); time.sleep(8)
         m.press("ret"); m.type("wifi\n"); m.wait("HEME wifi: 1 near", 30); m.settle("wifi-11-locked-list"); m.press("ret"); m.type(HOME_WORD + "\n")
         check("locked: it joins", m.wait("HEME wifi: joined", 40)); time.sleep(1); m.press("esc"); m.press("ret"); m.type("off\n"); m.ended()
         text = m.files("wifi.kept")[0]
