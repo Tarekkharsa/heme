@@ -15,7 +15,7 @@ pub struct Settle {
     seen: u64, person: str, device: str, noticed: str
     /// When counts and habits should be written. 0 when they are.
     write_at: u64
-    ask: Option<SetupAsk>, think_at: u64, minute: u64
+    ask: Option<SetupAsk>, side: u64, think_at: u64, minute: u64
     /// Questions that follow from what was just done, whatever hour it is.
     follow: Vec<str>, habit: Option<SetupAsk>
     /// The question whose answer is typed at the prompt.
@@ -40,7 +40,7 @@ const SETTLE_HAUL_BYTES: u64 = 3_000_000
 pub fn Settle.new() -> Settle {
     Settle {
         moving: Moving.new(), habits: read_habits(""), comfort: read_comfort([]), seen: std.u64.MAX, person: "", device: "", noticed: "", write_at: 0
-        ask: .None, think_at: 0, minute: 0, follow: [], habit: .None, typing: "", focus: false, pick: 0, due: [], key_at: 0, stood: (0, "", 0)
+        ask: .None, side: 0, think_at: 0, minute: 0, follow: [], habit: .None, typing: "", focus: false, pick: 0, due: [], key_at: 0, stood: (0, "", 0)
         view: .Shelves, at: 0, pressed: false, advice: [], looking: false, bring: [], bringing: false, haul: [], spilt: 0, shelf: ShelfDesk.new()
     }
 }
@@ -237,6 +237,7 @@ fn Desk.settle_think(mut d: Desk) {
         d.awake = larger(d.awake, d.now + 2500)
     }
     d.settle.ask = move next
+    if was != now { d.settle.side = d.settle_side() }
     d.settle_read_out()
 }
 
@@ -307,6 +308,7 @@ fn Desk.settle_plan(d: Desk) -> Option<SettlePlan> {
     if card.r.h > area.h { card = d.settle_card(a, 1) }
     if card.r.h > area.h { card = d.settle_card(a, 2) }
     if card.r.h > area.h { card = d.settle_card(a, 3) }
+    if !d.narrow() { d.settle_lay(mut card, d.settle.side) }
     let r = card.r
     let h = r.h
     let free = h <= area.h
@@ -322,6 +324,56 @@ fn Desk.settle_plan(d: Desk) -> Option<SettlePlan> {
     // The notice of the moment is in the same row, and goes by itself.
     if d.toast != "" || d.next_rows() > 0 { return .None }
     .Some(SettlePlan { r: Rect { x: (if d.paged() { 3 } else { 4 }) + (if d.settle.comfort.left { d.talk_above() } else { 0 }), y: d.grid.h - (if d.paged() { 4 } else { 3 }), w: less(d.grid.w, (if d.paged() { 4 } else { 6 }) + d.talk_above()), h: 1 }, rows: [], picks: [], line: true })
+}
+
+/// The card at its usual side (0), the other one (1) or in the middle (2), and above the offered buttons where it would
+/// lie on them.
+fn Desk.settle_lay(d: Desk, mut p: SettlePlan, side: u64) {
+    let x = if side == 0 { p.r.x } else if side == 2 { less(d.grid.w, p.r.w) / 2 } else if d.settle.comfort.left { less(d.grid.w, p.r.w + 1) } else { 1 }
+    let y = p.r.y
+    for (_, b) in d.next_places() { if settle_meet(b, Rect { x, ..p.r }) { y = larger(less(p.r.y, d.next_rows()), d.glass_area().y) } }
+    p.move_to(x, y)
+}
+
+/// The side where a new question hides the least. It stays there: a card that jumps can't be pressed.
+fn Desk.settle_side(d: Desk) -> u64 {
+    let .Some(a) = d.settle.ask else { return 0 }
+    if d.narrow() { return 0 }
+    let card = d.settle_card(a, 0)
+    let best: u64 = 0
+    let least = d.settle_hides(card.r)
+    for side in [1u64, 2] {
+        let other = d.settle_card(a, 0)
+        d.settle_lay(mut other, side)
+        let n = d.settle_hides(other.r)
+        if n < least {
+            best = side
+            least = n
+        }
+    }
+    best
+}
+
+/// How many cells of widgets a card there would hide.
+fn Desk.settle_hides(d: Desk, r: Rect) -> u64 {
+    let area = d.glass_area()
+    let out: u64 = 0
+    for s in d.glass_places() {
+        // The part of it that is in sight.
+        let from = area.y + less(s.r.y, d.glass.scroll)
+        let to = area.y + smaller(less(s.r.y + s.r.h, d.glass.scroll), area.h)
+        out += less(smaller(s.r.x + s.r.w, r.x + r.w), larger(s.r.x, r.x)) * less(smaller(to, r.y + r.h), larger(from, r.y))
+    }
+    out
+}
+
+fn SettlePlan.move_to(mut p: SettlePlan, x: u64, y: u64) {
+    for b in mut p.picks {
+        b.x = b.x + x - p.r.x
+        b.y = b.y + y - p.r.y
+    }
+    p.r.x = x
+    p.r.y = y
 }
 
 /// The whole card, standing on the prompt. `less_` leaves out its why (1), also the sentence under the question (2),
