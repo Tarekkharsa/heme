@@ -151,13 +151,13 @@ final class KernelHost: NSObject {
         }
     }
     func type(_ text: String, pasted: Bool = false) { keys(Words.keys(text, pasted: pasted)) }
-    /// 0 down, 1 move while down, 2 up, 3 the system took the touch away, which presses nothing.
+    /// 0 down, 1 move while down, 2 up, 3 the system took the touch away, which presses nothing. 8 more for a mouse.
     /// `text` is called on the main thread after an up, when the finger came down on something text goes into.
     func pointer(_ kind: UInt32, _ x: Int, _ y: Int, text: (() -> Void)? = nil) {
         post { host in
             guard host.running, host.glass.cols > 0 else { return }
             let x = min(max(x, 0), host.glass.cols - 1), y = min(max(y, 0), host.glass.rows - 1)
-            if kind == 0 {
+            if kind & 7 == 0 {
                 var say: UInt32 = 0
                 host.forText = host.ok(kernel_typing(host.k, UInt32(x), UInt32(y), &say)) && say & 1 != 0
             }

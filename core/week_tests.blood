@@ -412,7 +412,9 @@ test "week: in Arabic a screen reader hears Arabic, the prompt keeps its letters
     assert d.parts_text().contains("يمكنك الضغط على: الرياض؟")
     assert wk_button(mut d, "جدة؟")
     assert wk_file(d, "system/place") == "Jeddah" && wk_said(d).contains("جدة") && !wk_said(d).contains("Jeddah")
-    // The weather reaches the net, so it is still a draft, and what is said about it is Arabic.
+    // The weather is there at once. The news reaches the net and is still a draft; what is said about it is Arabic.
+    assert d.has_widget("weather")
+    let _ = wk_say(mut d, "الأخبار")
     assert d.glass.draft is .Some(_)
     let parts = d.parts_text()
     assert parts.contains("جاهز.") && parts.contains("هل تحتفظ به، أم تغيّره، أم تتركه؟")
@@ -497,8 +499,8 @@ test "week: plain things are kept at once, a miss promises only what could come,
     }
     assert wk_file(d, "widgets/timer") != "" && wk_file(d, "widgets/reminder") != "" && wk_file(d, "widgets/calendar") != ""
     // What reaches the net is still shown first, with what it may do, and nothing is kept before a press.
-    said = wk_say(mut d, "the weather in Cairo")
-    assert d.glass.draft is .Some(_) && d.draft_asks() && d.draft_rows(60).len() > 0 && wk_file(d, "widgets/weather") == ""
+    said = wk_say(mut d, "the news")
+    assert d.glass.draft is .Some(_) && d.draft_asks() && d.draft_rows(60).len() > 0 && wk_file(d, "widgets/news") == ""
     assert !said.contains(d.word("kept.at.once"))
     d.drop_draft()
     // Changing a thing that is there is shown first too: there is something it takes the place of.
@@ -728,11 +730,67 @@ test "week: what is kept at once can still be put right with one press, and only
     assert c.source_of("calendar") != before && !c.cal_entries().contains("Change")
     // What reaches the net is shown first, and so is anything that didn't come from the person's own sentence.
     let w = wk_desk(100, 34, "Linux test")
-    let _ = wk_say(mut w, "the weather in Lyon")
+    let _ = wk_say(mut w, "the news")
     assert w.glass.draft is .Some(_) && w.glass.live.len() == 0
     let p = wk_desk(100, 34, "Linux test")
     let .Some(m) = make_offline("a timer for 3 minutes", "", []) else { assert false; return }
     assert p.propose(m, "", "a timer") == "" && p.glass.draft is .Some(_)
     let _ = wk_say(mut p, "what time is it")
     assert p.glass.draft is .Some(_) && p.glass.live.len() == 0
+}
+
+test "week: the weather a person asks for is there at once and says whom it asks, and no model or other device gets that" {
+    for w in [40u64, 100] {
+        let d = wk_desk(w, 40, "browser")
+        let said = wk_say(mut d, "the weather in Cairo")
+        assert d.glass.draft is .None && wk_file(d, "widgets/weather").contains("Cairo")
+        assert said.contains(d.word("kept.at.once")) && said.contains(d.word("kept.sky")) && d.word("kept.sky").contains("open-meteo.com")
+        // Asked again it is the same one, which said it before.
+        assert !wk_say(mut d, "the weather in Cairo").contains(d.word("kept.sky")) && !d.has_widget("weather-2")
+    }
+    // A sentence from another device, and one that a model made of the person's words.
+    let r = wk_desk(100, 40, "browser")
+    r.remote = true
+    r.submit("the weather in Cairo")
+    r.remote = false
+    assert r.glass.draft is .Some(_) && !r.has_widget("weather")
+    let m = wk_desk(100, 40, "browser")
+    m.glass.meaning_done = true
+    m.submit("the weather in Cairo")
+    m.glass.meaning_done = false
+    assert m.glass.draft is .Some(_) && !m.has_widget("weather")
+    // One that was written, not made by Heme, and reaches somewhere else as well.
+    let e = wk_desk(100, 40, "browser")
+    let src = "widget weather\nabout x\nsize 30 8\nneeds net api.open-meteo.com\nneeds net example.com\n\nshow\n  text \"x\"\n"
+    assert e.propose(Made { path: "widgets/weather", source: src, say: "", runs: false }, "", "the weather") == ""
+    assert !e.draft_sky()
+}
+
+test "week: the first press on talk begins the call, with a mouse and with a finger, and moves nothing" {
+    for (w, h) in [(128u64, 40u64), (144, 45), (192, 54), (100, 34), (40, 42)] { for mouse in [0u32, 8] { for word in ["en", "ar", "de"] {
+        let d = wk_desk(w, h, "browser")
+        d.powers = d.powers | FAR_MIC | FAR_SPEAKER | FAR_EARS | FAR_VOICE
+        d.store.write(d.time(), "heme", "system/language", word)
+        let _ = d.tick(d.now + 100)
+        d.draw()
+        let .Some(at) = d.talk_chip() else { assert false; return }
+        let x = at.x + at.w / 2
+        let y = at.y + at.h / 2
+        d.point(mouse, x, y)
+        let _ = d.tick(d.now + 80)
+        d.draw()
+        // Under the finger it stays where it was.
+        if d.talk_chip() is .Some(now) { assert now == at }
+        d.point(2 + mouse, x, y)
+        assert d.far.call.on
+        // A mouse changes no layout, and beside the prompt the button has one place for everybody.
+        assert d.touched == (mouse == 0)
+        let e = wk_desk(w, h, "browser")
+        e.powers = d.powers
+        e.store.write(e.time(), "heme", "system/language", word)
+        let _ = e.tick(e.now + 100)
+        let front = e.talk_front()
+        e.touched = true
+        assert e.talk_front() == front
+    } } }
 }

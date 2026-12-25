@@ -231,7 +231,7 @@ from `TZ` or `/etc/localtime` itself (`body/rt/zone.h`), unless `HEME_UTC_OFFSET
 | `heme_zone(h, minutes + 1440)` | minutes east of UTC. `wall_ms` is local time |
 | `heme_hub(h, "host:port")` | a hub this body can reach, used by a new circle |
 | `heme_join(h, link)` | join the circle of this link. `outside ` before it: another app sent it, so a new device asks too |
-| `heme_pointer(h, kind, x, y)` | 0 down, 1 move while down, 2 up, 3 the system took the touch away: nothing is pressed, 4 the menu is wanted here: the other button of a mouse, two fingers on a pad, the menu key. The kernel never sees which button it was, so a body sends 4 in place of a press; a kernel that doesn't know 4 presses nothing |
+| `heme_pointer(h, kind, x, y)` | 0 down, 1 move while down, 2 up, 3 the system took the touch away: nothing is pressed, 4 the menu is wanted here: the other button of a mouse, two fingers on a pad, the menu key. The kernel never sees which button it was, so a body sends 4 in place of a press; a kernel that doesn't know 4 presses nothing. With 8 added it was a mouse: after a finger the buttons are larger, after a mouse all stays where it is |
 | `heme_typing(h, x, y)` | For a keyboard on the screen. Bit 1: a tap on this cell is on something text goes into. Bit 2: a call is on. Bit 3: that something is a tool, where arrows and Esc help. Bit 4: a question waits for its answer |
 | `heme_dial(h, out)` | the hub to be connected to, or nothing. Ask when tick says DIAL |
 | `heme_linked(h, up)` | the connection to the hub opened (1) or closed (0) |

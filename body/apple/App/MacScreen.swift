@@ -117,19 +117,19 @@ final class ScreenView: NSView, NSTextInputClient {
         return (min(max(Int((p.x - canvas.frame.minX) / glass.cell), 0), glass.cols - 1), min(max(Int(p.y / (glass.cell * 2)), 0), glass.rows - 1))
     }
     /// The other button, or Control and a click: the menu that a long press brings.
-    override func rightMouseDown(with e: NSEvent) { let c = at(e); held = nil; window?.makeFirstResponder(self); host?.pointer(4, c.0, c.1) }
+    override func rightMouseDown(with e: NSEvent) { let c = at(e); held = nil; window?.makeFirstResponder(self); host?.pointer(4 + 8, c.0, c.1) }
     override func mouseDown(with e: NSEvent) {
         if e.modifierFlags.contains(.control) { return rightMouseDown(with: e) }
         let c = at(e)
-        held = c; window?.makeFirstResponder(self); host?.pointer(0, c.0, c.1)
+        held = c; window?.makeFirstResponder(self); host?.pointer(0 + 8, c.0, c.1)
     }
     override func mouseDragged(with e: NSEvent) {
         let c = at(e)
         guard let h = held, h != c else { return }
         held = c
-        host?.pointer(1, c.0, c.1)
+        host?.pointer(1 + 8, c.0, c.1)
     }
-    override func mouseUp(with e: NSEvent) { guard held != nil else { return }; held = nil; let c = at(e); host?.pointer(2, c.0, c.1) }
+    override func mouseUp(with e: NSEvent) { guard held != nil else { return }; held = nil; let c = at(e); host?.pointer(2 + 8, c.0, c.1) }
     /// A notch of a wheel turns a page or less; a trackpad's many small steps add up to the same.
     override func scrollWheel(with e: NSEvent) {
         wheel += e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 34)
