@@ -39,7 +39,8 @@ programs, the UEFI image, the Linux images and the hub's page.
 
 `heme-companion setup` downloads these only when the person says yes, from their own makers, and checks each file
 against a SHA-256 kept in `companion/lib/setup.js` (Kokoro's libraries: against `companion/kokoro/package-lock.json`).
-The `meaning` job's files (the last two rows) are fetched the same way by the page and the Android app.
+The `meaning` job's files are fetched the same way by the page and the Android app, and the `brain` job's files (the last
+two rows) by the page.
 
 | What | From | Licence |
 | --- | --- | --- |
@@ -51,6 +52,8 @@ The `meaning` job's files (the last two rows) are fetched the same way by the pa
 | Claude, through the person's own Claude Code | Anthropic | the person's own terms with Anthropic. Heme ships nothing of it |
 | multilingual-e5-small (`model_qint8_avx512_vnni.onnx`, `tokenizer.json`), which the page and Android fetch for the `meaning` job after the person's yes, checked against the SHA-256 in `body/web/meaning.js` | huggingface.co/intfloat | MIT |
 | ONNX Runtime Web 1.31.1 (`ort.wasm.bundle.min.mjs`, `ort-wasm-simd-threaded.wasm`), the same way | cdn.jsdelivr.net, npm `onnxruntime-web` | MIT |
+| Gemma 4 E2B (`gemma-4-E2B_q4_0-it.gguf`), which the page fetches for the `brain` job after the person's yes, each piece checked against the SHA-256 in `body/web/brain.js` | huggingface.co/google | Apache-2.0 |
+| wllama 4.1.0 (`index.min.js`, `wllama.wasm`), llama.cpp built for the web, the same way | cdn.jsdelivr.net, npm `@wllama/wllama`; llama.cpp from github.com/ggml-org/llama.cpp | MIT, both |
 
 ## Only for building and testing
 
