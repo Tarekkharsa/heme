@@ -189,7 +189,7 @@ ROWS = [
      "vacía *|vaciar *|borra todo de *|borra todo en *|elimina todo de *|limpia *"),
     # Sure that it is for the shopping: "we are out of toothpaste". Then only with things that are bought: "we need milk".
     ("list.need", "we are out of *|we're out of *|i am out of *|i'm out of *|we ran out of *|i ran out of *|we have run out of *|we've run out of *|we need to buy *|we need to get *|need to buy *|buy *|buy some *|we're low on *|we are low on *|we're running low on *|we are running low on *|running low on *|remember to buy *|we're running out of *|we are running out of *",
-     "خلص *|خلصت *|نفد *|نفدت *|نفذ *|ما بقي *|لم يبق *|اشتر *|اشتري *|لازم نشتري *|يجب أن نشتري *|علينا شراء *",
+     "ينقصنا *|ناقصنا *|نقصنا *|ينقصنا شوية *|عندنا نقص في *|عندنا نقص *|نقص عندنا *|ناقص عندنا *|خلص عندنا *|خلصت عندنا *|عندنا خلص *|عندنا خلصت *|نفد عندنا *|خلص *|خلصت *|نفد *|نفدت *|نفذ *|ما بقي *|لم يبق *|اشتر *|اشتري *|لازم نشتري *|يجب أن نشتري *|علينا شراء *",
      "wir haben kein * mehr|wir haben keine * mehr|wir haben keinen * mehr|ich habe kein * mehr|ich habe keine * mehr|* ist alle|* sind alle|* ist aus|kauf *|kaufe *|* kaufen|wir müssen * kaufen|ich muss * kaufen|uns fehlt *|uns fehlen *",
      "il n'y a plus de *|on n'a plus de *|nous n'avons plus de *|je n'ai plus de *|il faut acheter *|achète *|acheter *|on manque de *|il manque *|il faut racheter *",
      "no queda *|no quedan *|no hay más *|se acabó *|se acabaron *|se ha acabado *|se terminó *|compra *|comprar *|hay que comprar *|tenemos que comprar *|tengo que comprar *|nos falta *|nos faltan *"),
