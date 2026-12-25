@@ -3027,7 +3027,8 @@ HOLES = [r for r in REPLIES if "{" in r[0]]
 def holes():
     for r in HOLES:
         for x in r:
-            assert not set(x) & set('|"$\\\n') and sorted(re.findall(r"\{\w\}", x)) == sorted(re.findall(r"\{\w\}", r[0])), r
+            # A language may leave one out: a city or a date that the maker wrote in English.
+            assert not set(x) & set('|"$\\\n') and set(re.findall(r"\{\w\}", x)) <= set(re.findall(r"\{\w\}", r[0])), r
     return ("/// Written by tools/words.py from tools/words_replies.py: change the words there, not here.\n"
             "/// Answers with something put in, in English and then in the languages of WORDS_TONGUES. `reply_in` reads them.\nnamespace heme\n\n"
             'const HOLES: str = "' + "\n".join("|".join(r) for r in HOLES) + '"\n')

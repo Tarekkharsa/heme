@@ -4,11 +4,12 @@ for it. Both are the real Heme in processes of their own, through the real hub. 
 are stand-ins: a microphone that gives a room, a made-up voice and what the phone's own speaker plays,
 a speaker that writes down when it got what, and a helper that says what it "heard". No sound,
 screen or program of this computer is touched. It also measures how long the person waits."""
-import array, os, random, re, socket, subprocess, sys, tempfile, time
+import array, atexit, os, random, re, shutil, socket, subprocess, sys, tempfile, time
 from term import Term
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 HEME = f"{ROOT}/out/heme-linux-x64"
 d = tempfile.mkdtemp(prefix="heme-call-"); bad = 0
+atexit.register(shutil.rmtree, d, ignore_errors=True)
 
 def check(name, ok, *terms):
     global bad

@@ -173,4 +173,4 @@ try {
   check('no error in the page', errors.length === 0, errors.join('\n'))
 } catch (err) { console.log('FAIL', err); bad++ }
 console.log(bad ? `${bad} failed` : 'all ok')
-process.exit(bad ? 1 : 0)
+fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); process.exit(bad ? 1 : 0)

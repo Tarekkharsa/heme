@@ -618,8 +618,9 @@ def speech():
             def again(): fetch(6); adb("logcat", "-b", "main", "-c"); hold(); return until(lambda: re.search(r"speech: ears \d+ (wrote|heard nothing)", log()), 20)
             check("and hears a little later", until(again, 150), log())
         if "failed" in log(): print("     it said:", " ".join(words().split())[-400:], "\n    ", " | ".join(re.findall(r"speech: .*", log())))
-        # Where the same was typed before, for the voice to read, the answer to the spoken one is that it is there.
-        if real: check("what was said makes the list", shows(r"You have that[\s│]+already" if voice else r"It is[\s│]+kept", 20) and shows("○ Milk"), words()); shot("speech-list")
+        # Where the same was typed before, for the voice to read, the answer to the spoken one is that it is there. A made-up voice
+        # is misheard now and then, "red" for "bread": then it is a list of its own.
+        if real: check("what was said makes the list", shows(r"You have that[\s│]+already|It is[\s│]+kept" if voice else r"It is[\s│]+kept", 20) and shows("○ Milk"), words()); shot("speech-list")
         else: check("a tone is no wish", shows("heard nothing", 20), words())
         check("no recording is kept", not re.search(r"\.(wav|pcm|3gp|amr)\b", sh(f"run-as {APP} ls -R files", check=False).replace("speech.pcm", "")), sh(f"run-as {APP} ls -R files", check=False))
     # Without Android's ears: no button, and the key says so.

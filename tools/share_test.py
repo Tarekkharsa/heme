@@ -2,11 +2,12 @@
 """Two people, each with a circle of two devices, and one shopping list shared between them. Each
 device is a real Heme in its own process, and all of them meet at the real hub. Nothing of this
 computer is touched but a folder of its own."""
-import os, re, socket, subprocess, sys, tempfile, time
+import atexit, os, re, shutil, socket, subprocess, sys, tempfile, time
 from term import Term
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 HEME = f"{ROOT}/out/heme-linux-x64"
 d = tempfile.mkdtemp(prefix="heme-share-"); bad = 0
+atexit.register(shutil.rmtree, d, ignore_errors=True)
 
 def check(name, ok, *terms):
     global bad

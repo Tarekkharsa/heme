@@ -3,11 +3,12 @@
 Only the programs outside are stand-ins: a microphone that plays a tone, and a helper that says
 what it "heard" and writes down what it was told to do. No sound, screen or program of this
 computer is touched."""
-import base64, hashlib, os, re, socket, subprocess, sys, tempfile, time
+import atexit, base64, hashlib, os, re, shutil, socket, subprocess, sys, tempfile, time
 from term import Term
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 HEME = f"{ROOT}/out/heme-linux-x64"
 d = tempfile.mkdtemp(prefix="heme-circle-"); bad = 0
+atexit.register(shutil.rmtree, d, ignore_errors=True)
 
 def check(name, ok, *terms):
     global bad
