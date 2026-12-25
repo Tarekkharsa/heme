@@ -1861,6 +1861,9 @@ THINGS_LABELS = [
 # What people want to do again and again, to leave or to measure (core/habit_words.blood).
 HABITS = [
     ("habit.made", "{what}, {when}. Small is enough to begin with.", "{what}، {when}. القليل يكفي للبداية.", "{what}, {when}. Klein anzufangen reicht.", "{what}, {when}. Commencer petit suffit.", "{what}, {when}. Empezar con poco basta."),
+    ("habit.ticked", "{name} is done for today.", "تم {name} لهذا اليوم.", "{name} ist für heute erledigt.", "{name}, c’est fait pour aujourd’hui.", "{name}, hecho por hoy."),
+    ("habit.offer", "Well done! Shall I count it from now on?", "أحسنت! هل أحسبه من الآن؟", "Gut gemacht! Soll ich es ab jetzt zählen?", "Bravo ! Est-ce que je le compte à partir de maintenant ?", "¡Muy bien! ¿Lo cuento a partir de ahora?"),
+    ("habit.offer.do", "count {name}", "احسب {name}", "{name} zählen", "compter {name}", "contar {name}"),
     ("habit.every.day", "every day", "كل يوم", "jeden Tag", "chaque jour", "cada día"),
     ("habit.on.days", "on {days}", "يوم {days}", "am {days}", "le {days}", "el {days}"),
     ("habit.other.days", "Any other day counts as well. Say the days that suit you, like “Tuesday and Thursday”.", "أي يوم آخر يُحسب أيضاً. قل الأيام التي تناسبك، مثل «الثلاثاء والخميس».", "Jeder andere Tag zählt auch. Sagen Sie die Tage, die Ihnen passen, etwa „Dienstag und Donnerstag“.", "Tout autre jour compte aussi. Dites les jours qui vous conviennent, comme « mardi et jeudi ».", "Cualquier otro día también cuenta. Diga los días que le convengan, como «martes y jueves»."),
@@ -2212,6 +2215,7 @@ WEEK = [
     ("past.was.same", "{name} was the same {when} as it is now.", "{name} كان {when} كما هو الآن.", "{name} war {when} so wie jetzt.", "{name} était {when} comme maintenant.", "{name} estaba {when} igual que ahora."),
     ("past.was.not", "{name} wasn't there yet {when}.", "{name} لم يكن موجوداً بعد {when}.", "{name} gab es {when} noch nicht.", "{name} n’existait pas encore {when}.", "{name} todavía no existía {when}."),
     ("past.rewind.ask", "Going back to {when} takes back {n} changes. The newest: {change}. Undo brings today back afterwards.", "العودة إلى {when} تتراجع عن {n} من التغييرات. الأحدث: {change}. والتراجع يعيد اليوم بعد ذلك.", "Zurück zu {when} nimmt {n} Änderungen zurück. Die neueste: {change}. Rückgängig bringt danach heute wieder.", "Revenir à {when} annule {n} changements. Le plus récent : {change}. Annuler ramène ensuite aujourd’hui.", "Volver a {when} deshace {n} cambios. El más nuevo: {change}. Deshacer trae después el día de hoy."),
+    ("then.same", "Nothing has changed since then.", "لم يتغير شيء منذ ذلك الحين.", "Seitdem hat sich nichts geändert.", "Rien n’a changé depuis.", "No ha cambiado nada desde entonces."),
     ("then.back", "“{what}” is on {name} again", "يعود «{what}» إلى {name}", "„{what}“ steht wieder auf {name}", "« {what} » revient dans {name}", "«{what}» vuelve a {name}"),
     ("then.gone", "“{what}” is not on {name} yet", "«{what}» ليس في {name} بعد", "„{what}“ steht noch nicht auf {name}", "« {what} » n’est pas encore dans {name}", "«{what}» todavía no está en {name}"),
     ("then.changed", "“{what}” on {name} is as it was", "«{what}» في {name} كما كان", "„{what}“ auf {name} ist wie vorher", "« {what} » dans {name} est comme avant", "«{what}» en {name} está como antes"),

@@ -6,6 +6,7 @@ namespace heme
 
 /// The `on` blocks only these two have. What a person leaves or measures is nobody's to guess about, see `told_never`.
 const WITHOUT_MARK: str = "\non slipped"
+const HABITS_MARK: str = "\nkeep habits = "
 const MEASURE_MARK: str = "\non measured("
 /// "Twice a week" and up to six times: days with rest between them, Sunday 0. Once is the day it was said on.
 const HABIT_SPREAD: str = "||14|135|1246|12345|123456"
@@ -471,40 +472,78 @@ fn habit_same_word(a: str, b: str) -> bool {
     i >= 3 && i + 2 >= short
 }
 
-/// The habit a sentence says was done today: "I went running today" for "Go running". "" when none, or when more
-/// than one fits as well.
-fn Desk.habit_done(d: Desk, line: str) -> str {
+/// The words of a sentence that name what was done today: "I went running" is "running". Empty when it says no such thing.
+fn habit_did(line: str) -> Vec<str> {
+    let none: Vec<str> = []
     let w = said_words(line)
-    if w.len() < 2 || w.len() > 10 { return "" }
+    if w.len() < 2 || w.len() > 10 { return none }
     let did = false
     for x in w { if said_listed(said_row("habit.did"), x) { did = true } }
-    if !did { return "" }
-    let fill = said_row("habit.did.fill")
+    if !did { return none }
     let own: Vec<str> = []
     for x in w {
         // A number is a measure ("I ran 5 km"), another day is no tick for today.
-        if answer_number(x) is .Some(_) { return "" }
-        if !said_listed(fill, x) { own.push(x.clone()) }
+        if answer_number(x) is .Some(_) { return none }
+        if !said_listed(said_row("habit.did.fill"), x) { own.push(x.clone()) }
     }
-    if own.len() == 0 { return "" }
+    own
+}
+
+/// Whether all those words are of one habit's name.
+fn habit_named(own: Vec<str>, called: str) -> bool {
+    let theirs = [x.clone() for x in said_words(called) if !said_listed(said_row("habit.did.fill"), x)]
+    theirs.len() > 0 && own.len() > 0 && own.all({ x => theirs.any({ y => habit_same_word(x, y) || habit_same_word(y, x) }) })
+}
+
+/// The habit a sentence says was done today: "I went running today" for "Go running". "" when none, or when more
+/// than one fits as well.
+fn Desk.habit_done(d: Desk, line: str) -> str {
+    let own = habit_did(line)
     let best = ""
-    let tie = false
-    let most: u64 = 0
     for name in d.things_of(ROUTINE_MARK) {
-        let called = w_show(d.thing_kept(name, "name"))
-        let theirs: Vec<str> = []
-        for x in said_words(called) { if !said_listed(fill, x) { theirs.push(x.clone()) } }
-        if theirs.len() == 0 { continue }
-        let all = true
-        for x in own {
-            let found = false
-            for y in theirs { if habit_same_word(x, y) || habit_same_word(y, x) { found = true } }
-            if !found { all = false }
-        }
-        if !all { continue }
-        if own.len() > most { best = name.clone(); most = own.len(); tie = false } else if own.len() == most { tie = true }
+        if !habit_named(own, w_show(d.thing_kept(name, "name"))) { continue }
+        if best != "" { return "" }
+        best = name.clone()
     }
-    if tie { "" } else { best }
+    best
+}
+
+/// The same for a tracker that holds several: its name, and which one of it. Its name is "" when none fits, or two do.
+fn Desk.habit_done_in(d: Desk, line: str) -> (str, u64) {
+    let own = habit_did(line)
+    let best = ("", 0u64)
+    if own.len() == 0 { return best }
+    for name in d.things_of(HABITS_MARK) {
+        let .List(all) = d.thing_kept(name, "habits") else { continue }
+        for i in 0..all.len() {
+            if !habit_named(own, w_show(w_ring_field(all[i], "name"))) { continue }
+            if best.0 != "" { return ("", 0) }
+            best = (name.clone(), i)
+        }
+    }
+    best
+}
+
+/// Ticks one of a tracker for today. Said twice, it stays ticked.
+fn Desk.habit_tick_in(mut d: Desk, name: str, i: u64) -> bool {
+    if d.draft_name() == name { d.keep_draft() }
+    let .List(all) = d.thing_kept(name, "habits") else { return false }
+    if i >= all.len() { return false }
+    let called = w_show(w_ring_field(all[i], "name"))
+    if w_show(w_ring_field(all[i], "last")) != w_show(d.thing_let(name, "day")) && !d.thing_do(name, "tick", [.Num(i.to_i64() * W_ONE)]) { return false }
+    d.list_told(d.word_with("habit.ticked", "name", called))
+    true
+}
+
+/// "I went running" when nothing counts that yet: Heme is glad with the person, and offers to count it.
+fn Desk.habit_offered(mut d: Desk, line: str) -> bool {
+    let own = habit_did(line)
+    // Only a doing: "I went home" and "I have a headache" are none.
+    if own.len() != 1 || own[0].len() < 6 || !own[0].ends_with("ing") || in_list("nothing something anything everything morning evening thing", own[0]) || !said_words(line).any({ x => in_list("went did done been", x) }) { return false }
+    let what = ask_capital(own[0])
+    d.glass.answer = [Line { text: d.word("habit.offer"), tone: 0 }]
+    d.offer([NextUp { say: d.word_with("habit.offer.do", "name", what), line: "a habit tracker for ${own[0]}", does: .Line }], "")
+    true
 }
 
 /// What a sentence measures: (kind, first, second), the kind alone when it only asks for one, or ("", -1, -1).
@@ -557,6 +596,8 @@ pub fn Desk.habit_hears(mut d: Desk, line: str) -> bool {
     if what != "" && d.goal_counts(what, n, line) { return true }
     let done = d.habit_done(line)
     if done != "" { return d.routine_ticked(done) }
+    let (tracker, which) = d.habit_done_in(line)
+    if tracker != "" { return d.habit_tick_in(tracker, which) }
     let (kind, a, b) = habit_measures(line)
     if kind != "" {
         if kind == "steps" && a > 0 && d.goal_counts("steps", a, line) { return true }
@@ -600,5 +641,5 @@ pub fn Desk.habit_hears(mut d: Desk, line: str) -> bool {
 pub fn Desk.habit_last(mut d: Desk, line: str) -> bool {
     if line.len() > 200 { return false }
     let x = habit_wish(line, true, d.time() / RING_DAY)
-    x.what != "" && d.habit_make(x, line)
+    if x.what != "" { d.habit_make(x, line) } else { d.habit_offered(line) }
 }
