@@ -8,7 +8,7 @@ Each row is KEY, then English, Arabic, German, French, Spanish. A key that start
 word on a button or inside a made widget, looked up by its English. In the second list English and
 Arabic are in core/moving_words.blood already, and the row adds the other three.
 """
-import os, sys
+import re, os, sys
 
 DAY = [
     # where one lives
@@ -2913,21 +2913,38 @@ HOUSEHOLD_LABELS = [
 ]
 
 
+# What is answered in a fixed sentence: the ones with something put in are looked for by the words around it.
+from words_replies import REPLIES
+KNOWN = {r[0] for name, rows in list(globals().items()) if name.endswith("LABELS") for r in rows}
+REPLY_LABELS = [r for r in REPLIES if "{" not in r[0] and r[0] not in KNOWN]
+HOLES = [r for r in REPLIES if "{" in r[0]]
+
+
+def holes():
+    for r in HOLES:
+        for x in r:
+            assert not set(x) & set('|"$\\\n') and sorted(re.findall(r"\{\w\}", x)) == sorted(re.findall(r"\{\w\}", r[0])), r
+    return ("/// Written by tools/words.py from tools/words_replies.py: change the words there, not here.\n"
+            "/// Answers with something put in, in English and then in the languages of WORDS_TONGUES. `reply_in` reads them.\nnamespace heme\n\n"
+            'const HOLES: str = "' + "\n".join("|".join(r) for r in HOLES) + '"\n')
+
+
 def files():
     day = {k: [] for k, _ in LANGS}
     for row in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS:
         for i, (k, _) in enumerate(LANGS): day[k].append((row[0], row[i + 1]))
-    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS:
+    for row in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + REPLY_LABELS:
         for i, (k, _) in enumerate(LANGS): day[k].append(("=" + row[0], row[0] if i == 0 else row[i]))
     for row in FIRST:
         for i, k in enumerate(["de", "fr", "es"]): day[k].append((row[0], row[i + 1]))
-    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS] + [r[0] for r in FIRST]
+    keys = [r[0] for r in DAY + YEAR + EVERYDAY + MORE + SPARE + PRINTING + WAITING + THINGS + MEDIA + BROWSER + WEEK + LETTERS + CARE + MEANING + SEVERAL + MYDAY + HOME + AGENTS + FAMILY + FOLLOWS + HOUSEHOLD + HABITS] + ["=" + r[0] for r in LABELS + EVERYDAY_LABELS + MORE_LABELS + SPARE_LABELS + THINGS_LABELS + MEDIA_LABELS + BROWSER_LABELS + WEEK_LABELS + LETTERS_LABELS + CARE_LABELS + MEANING_LABELS + KEYS_LABELS + FAMILY_LABELS + FOLLOWS_LABELS + FIRST_HOUR_LABELS + HOUSEHOLD_LABELS + HABITS_LABELS + REPLY_LABELS] + [r[0] for r in FIRST]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     head = "/// Written by tools/words.py from one list for all languages: change the words there, not here.\n"
     out = {"words_day.blood": head + "/// What a person meets on the first day, in English and in Arabic. The other languages have a file each.\nnamespace heme\n\n"
            + f'const DAY_ENGLISH: str = "{table(day["en"])}"\n\nconst DAY_ARABIC: str = "{table(day["ar"])}"\n'}
     for k, name in LANGS[2:]:
         out[f"words_{k}.blood"] = head + f"/// Heme's own words in {name.capitalize()}. A line that is missing here is said in English.\nnamespace heme\n\n" + f'const WORDS_{name}: str = "{table(day[k])}"\n'
+    out["words_holes.blood"] = holes()
     return out
 
 
