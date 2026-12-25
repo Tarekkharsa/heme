@@ -733,10 +733,13 @@ HABITS = [habit_week(n) for n in range(1, 7)] + [
     ("colour.is.grey", "grey|gray", "رمادي|رمادية|بالرمادي", "grau|graue|grauen|grauer|graues", "gris|grise|grises", "gris|grises"),
     ("colour.is.white", "white", "أبيض|ابيض|بيضاء|بالأبيض|بالابيض", "weiß|weiss|weiße|weisse|weißen|weissen|weißer|weisser", "blanc|blanche|blancs|blanches", "blanco|blanca|blancos|blancas"),
     ("colour.change", "make|change|turn|paint|colour|color|in|into", "اجعله|اجعلها|اجعل|خليه|خليها|خله|خلها|غير|لون|اللون|لونه|لونها", "mach|mache|machen|andere|andern|farbe|farbe|farben|in", "mets|mettez|met|change|changez|rends|rendez|couleur|en", "pon|ponlo|ponla|ponga|hazlo|hazla|haga|cambia|cambie|color|en|pinta"),
+    # The size of the thing in sight: "mach sie größer", "rends-la plus grande", "hazlo más pequeño", "كبرها". A word here changes it alone.
+    ("size.bigger", "bigger|larger", "أكبر|كبرها|كبره|كبريها|كبريه", "größer|grösser|vergrößere|vergrößern|vergrössere|vergrössern", "grand|grande|gros|grosse|agrandis|agrandissez|agrandir", "grande|agrandalo|agrandala|agrándalo|agrándala|agrande|agránde|agrándelo|agrándela"),
+    ("size.smaller", "smaller", "أصغر|اصغر|صغرها|صغره|صغريها|صغريه", "kleiner|verkleinere|verkleinern", "petit|petite|rapetisse|rapetissez|réduis|réduisez", "pequeño|pequeña|chico|chica|achícalo|achícala|achíquelo|achíquela"),
     ("colour.new", "a|an|new|another", "جديد|جديدة|آخر", "ein|eine|einen|neue|neuen|neues|neu", "un|une|nouveau|nouvelle|autre", "un|una|nuevo|nueva|otro|otra"),
     ("colour.fill", "it|the|to|please|its|set|be|should|can|you|could|would|of|this|that|text|numbers|letters|background|instead|now|i|want|like|lets|and|me",
      "إلى|الى|من|فضلك|أريد|اريد|ه|ها", "sie|es|ihn|die|der|das|den|auf|bitte|zu|soll|sein|konnen|konnten|ich|mochte|hatte|gern|schrift|jetzt|stattdessen|bitte",
-     "le|la|les|l|s'il|vous|plait|te|sa|son|de|du|je|voudrais|veux|plutot|maintenant|a", "el|la|lo|a|de|por|favor|su|quiero|me|gustaria|ahora|mejor"),
+     "le|la|les|l|s'il|vous|plait|te|sa|son|de|du|je|voudrais|veux|plutot|maintenant|a|plus|peu", "el|la|lo|a|de|por|favor|su|quiero|me|gustaria|ahora|mejor|mas|más|poco"),
     # Counting toward a goal that is there: "log 2 glasses of water", "add 3000 steps". The star is the number, its unit, and maybe what.
     ("goal.log", "log *|add *|count *|record *|track *|note down *|note *|put down *|i had another *|i drank another *|another *|plus *", "سجل *|أضف *|اضف *|احسب *|شربت * أخرى|كوب آخر *",
      "trage * ein|notiere *|zähle *|erfasse *|füge * hinzu|noch *|plus *", "note *|ajoute *|compte *|enregistre *|encore *|plus *", "anota *|apunta *|añade *|suma *|registra *|cuenta *|otro *|otros *|más *"),
