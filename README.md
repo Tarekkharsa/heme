@@ -17,7 +17,7 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
 
 *A computer. Everything on it was asked for in a sentence.*
 
-![Four pictures of a watch: the cell and hold to talk, a timer with keep and drop, the kept timer with three large keys, and a call](docs/img/watch.png)
+![Four pictures of a watch: the cell and a button to talk, a timer with keep and drop, the kept timer with three large keys, and a call](docs/img/watch.png)
 
 *A watch. One thing at a glance, a few large keys, and a button to talk.*
 
@@ -153,7 +153,7 @@ Writing an image erases the whole stick.
 
 1. Start `./heme` on the computer, add the phone, and type `hands on` at the computer.
 2. On the phone, type `use NAME`. Both show six digits. If they are the same, say so on both.
-3. Hold the button on the phone and talk.
+3. Tap the button on the phone and talk. Heme listens and answers until you hang up.
 
 A browser gives a page the microphone only over https. [Anywhere](docs/ANYWHERE.md) says how to get that.
 
@@ -185,6 +185,7 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     python3 tools/share_test.py
     python3 tools/call_test.py
     node tools/call_web_test.mjs
+    node tools/live_web_test.mjs
     node tools/lent_web_test.mjs
     python3 tools/lent_circle_test.py
     node tools/world_test.mjs

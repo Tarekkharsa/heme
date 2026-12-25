@@ -1,16 +1,17 @@
 # Talking to Heme
 
-Hold the button, say what you want, let go. Heme shows the words it heard, does it, and says the answer.
+Tap the button once and speak, as on the telephone. Heme hears when you have finished, shows the words, does it, says the answer and
+listens again, until you hang up. Nothing is held.
 
 ```
-▄████▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-██▌▐██ ▐● hold to talk ▌
-▀████▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▄████▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+██▌▐██ ▐● tap to talk ▌
+▀████▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 ```
 
-- **Hold** the button while you talk. Let go to send.
-- **Press it twice** for a call: you talk and Heme answers, without a button.
-- **Tap** it to talk without holding. It stops by itself after a pause of about a second, after half a minute, or when you tap again.
+- **Tap** the button for a call: you talk and Heme answers, with your hands free.
+- **Hold** it instead for a single sentence, for example where it is loud. Let go to send.
+- **While you write** in a text, a tap takes down what you say and stops by itself after a pause.
 - **Press while Heme speaks** and it is quiet at once and listens to you.
 - Say **"stop"** to stop everything, **"undo"** to take the last change back.
 
@@ -61,7 +62,7 @@ remembers what was said during the call, so "and send it to Anna" works.
 
 | You want | Do this |
 | --- | --- |
-| To begin | press the talk key (F9) or the button twice, tap **chat** beside it, or type or say "chat" or "let's talk" |
+| To begin | tap the button or press the talk key (F9) once, or type or say "chat" or "let's talk" |
 | To interrupt | just speak: Heme is silent at once |
 | To close the microphone for a moment | F9, or tap **mute** |
 | To end | say "hang up" or "goodbye", press Esc, or tap **hang up** |
@@ -80,9 +81,33 @@ remembers what was said during the call, so "and send it to Anna" works.
   clearly louder for you. With a loud speaker and no such help from the browser, come closer to interrupt, or press F9. Headphones avoid all of this.
 - When the call ends, the conversation is forgotten. The ledger notes that there was a call and how long, not what was said.
 
-The button beside talk says **chat** (Gespräch, discussion, charla, محادثة), so nobody takes it for the telephone. "call Sara" still
-calls Sara on the telephone. "chat", "let's talk", "lass uns reden", "parlons", "hablemos" and "لنتحدث" begin a conversation, and so does "call"
+A call is with Heme. "call Sara" still calls Sara on the telephone. "chat", "let's talk", "lass uns reden", "parlons", "hablemos" and "لنتحدث" begin a conversation, and so does "call"
 on its own, as before.
+
+## With a key of your own
+
+Somebody who has a key from OpenAI or from Claude can use it: say or type "use my own key" in the browser, and paste it on the page that
+opens. `body/web/own.js` does this; the other bodies don't have it yet.
+
+| With a key from | You get |
+| --- | --- |
+| OpenAI | a **live call** (GPT-Live): it hears you while it speaks, in your language, and you interrupt it by speaking. And answers to what Heme's own rules don't know |
+| Claude | answers to what Heme's own rules don't know. The voice stays the one of this device |
+
+- **Heme still does the work.** The voice of a live call has no hands. It hands each wish to Heme, which does it by the same rules as ever: a
+  risky step waits for your touch, and no voice answers it.
+- **What it costs.** The service bills your key: a live call about 5 US cents a minute, a question usually less than one cent (December 2026).
+  Make a key only for Heme and set a monthly limit for it.
+- **What leaves the device.** In a live call your sound, and what Heme answers. For a question, the sentence and what Heme needs to answer it.
+  Heme asks OpenAI not to store it (`store: false`). When Claude's largest model declines a question, Anthropic lets another of its models
+  answer (server-side fallback).
+- **Where the key is.** On this device only, encrypted by the browser with a key that can't be taken out of it. It goes to no other device of
+  your circle, and no widget, program or AI can ask for it. Still, whoever can change the page Heme comes from, or run code in this browser as
+  you, could use it. That is why OpenAI and Anthropic advise against keys in a browser, and why a limited key of its own is the right one here.
+- "Forget my key" deletes it.
+- The microphone closes with the call, and the call ends when the page is left.
+
+Not yet tried with a real key: the tests play OpenAI's and Anthropic's side (`tools/live_web_test.mjs`).
 
 ## Reading aloud
 
@@ -121,6 +146,7 @@ what will happen, and you touch it. Ordinary questions, such as "Postgres or SQL
 - The microphone is on only while Heme shows that it listens. Nothing from before the press is kept. In a call the last half second is
   kept until somebody speaks, so that no sentence loses its beginning.
 - Nothing is sent until there is speech. If you say nothing, Heme says "I heard nothing" and throws the sound away.
+  A live call with your own key is the exception: there the service listens as long as the call lasts and isn't muted.
 - The sound goes sealed to a computer of your own circle that has ears, in pieces of one second, so the words come sooner. The hub in between
   can't read it.
 - That computer joins the pieces in memory, gives them to its speech program and wipes them. A recording whose end never arrives is wiped
@@ -131,7 +157,7 @@ what will happen, and you touch it. Ordinary questions, such as "Postgres or SQL
   system says its recognition stays on the device, that is all. Where it may send the sound to the company that made it, Heme asks you
   first, once, on a card you touch: a voice can't answer it. Until you say yes, a computer in your circle with ears is used instead, if
   there is one.
-- It stays that way unless you connect a voice service yourself. Then that service gets the sound.
+- It stays that way unless you connect a voice service yourself, such as with a key of your own. Then that service gets the sound.
 
 ## When it doesn't work
 

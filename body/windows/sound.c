@@ -24,7 +24,7 @@ static IAudioClient* client(EDataFlow way, uint32_t rate, const IID* what, void*
 enum { PIECE = 3200 }; /* a tenth of a second */
 static volatile LONG listening; /* the number of the hold the microphone is open for, 0 for none */
 static DWORD WINAPI hear(void* with) {
-  LONG mine = (LONG)(intptr_t)with; uint32_t its = age, have = 0; static const char sorry[] = "The microphone can't be opened. Windows may not allow it: Settings, Privacy, Microphone.";
+  LONG mine = (LONG)(intptr_t)with; uint32_t its = age, have = 0; static const char sorry[] = "@hear.fails The microphone can't be opened. Windows may not allow it: Settings, Privacy, Microphone.";
   CoInitializeEx(0, COINIT_MULTITHREADED); IAudioCaptureClient* in = 0; IAudioClient* c = client(eCapture, 16000, &IID_IAudioCaptureClient, (void**)&in); uint8_t piece[PIECE];
   bool good = c && c->lpVtbl->Start(c) >= 0;
   if (!good) post(I_NOTE, its, 0, 0, sorry, sizeof sorry);

@@ -509,40 +509,68 @@ test "call: a held button can ask for one, and a device that is locked by it han
     assert !d.far.call.on && !d.sound_needs().mic && d.far.jobs[d.far.jobs.len() - 1].work == .Mine
 }
 
-test "call: two presses start it, one press talks once, and a key held in a terminal is a held key" {
+test "call: one press starts it, two presses are the same call, and so is a key held in a terminal" {
     let k = ct_talk('2')
     k.t.phone.key(TALK, 0)
     k.t.phone.key(TALKED, 0)
-    k.t.run(1000)
-    assert !k.t.phone.far.call.on && k.t.phone.far.voice.phase == .Listening && k.t.phone.far.voice.free
+    k.t.run(100)
+    assert k.t.phone.far.call.on && !k.t.phone.far.call.muted && k.t.wants & WANT_LISTEN != 0
     k.t.phone.key(TALK, 0)
     k.t.phone.key(TALKED, 0)
-    k.t.run(7000)
-    assert !k.t.phone.far.call.on && k.t.phone.far.voice.phase == .Idle
-    for _ in 0u64..2 {
-        k.t.phone.key(TALK, 0)
-        k.t.phone.key(TALKED, 0)
-        k.t.run(250)
-    }
-    assert k.t.phone.far.call.on && k.t.wants & WANT_LISTEN != 0
+    k.t.run(1000)
+    assert k.t.phone.far.call.on && !k.t.phone.far.call.muted
+    // Later it mutes, and once more opens.
+    k.t.phone.key(TALK, 0)
+    k.t.phone.key(TALKED, 0)
+    assert k.t.phone.far.call.muted
+    k.t.run(1000)
+    k.t.phone.key(TALK, 0)
+    k.t.phone.key(TALKED, 0)
+    assert !k.t.phone.far.call.muted
     k.t.phone.key(ESC, 0)
     k.t.run(7000)
+    assert !k.t.phone.far.call.on
     // Down, the wait before a key repeats, and then thirty times a second.
     k.t.phone.key(TALK, 0)
     k.t.phone.key(TALKED, 0)
     k.t.run(400)
+    for _ in 0u64..20 {
+        k.t.phone.key(TALK, 0)
+        k.t.phone.key(TALKED, 0)
+        k.t.run(50)
+    }
+    assert k.t.phone.far.call.on && !k.t.phone.far.call.muted
+    k.t.phone.key(ESC, 0)
+    k.t.run(7000)
+    // A slow finger that said nothing meant a tap. Who holds longer meant to hold, and nothing was heard.
     k.t.phone.key(TALK, 0)
+    k.t.run(700)
     k.t.phone.key(TALKED, 0)
-    k.t.run(50)
+    assert k.t.phone.far.call.on
+    k.t.phone.key(ESC, 0)
+    k.t.run(7000)
     k.t.phone.key(TALK, 0)
-    k.t.run(1000)
-    assert !k.t.phone.far.call.on && k.t.phone.far.voice.phase == .Listening && !k.t.phone.far.voice.free
+    k.t.run(1500)
+    assert k.t.phone.far.voice.phase == .Listening
     k.t.phone.key(TALKED, 0)
-    k.t.run(500)
-    assert k.t.phone.far.voice.phase != .Listening
+    assert !k.t.phone.far.call.on && k.t.phone.far.voice.phase != .Listening
 }
 
-test "call: a finger starts it, twice on the big button or once on the small one, and ends it" {
+test "call: whoever is asked about the microphone has a minute, and a no ends the call with the reason" {
+    let d = ft_desk("phone", 60, 40, FAR_MIC | FAR_EARS, 9)
+    let _ = d.tick(1000)
+    d.call_start()
+    let _ = d.body_note("@hear.why")
+    for i in 2u64..42 { let _ = d.tick(i * 1000) }
+    assert d.far.call.on && d.far.voice.why.contains("microphone")
+    let quiet: Vec<u8> = Vec.filled(640, 0)
+    d.sound_in(quiet)
+    assert d.far.voice.why == ""
+    let _ = d.body_note("@hear.fails The microphone was taken away.")
+    assert !d.far.call.on && d.far.voice.why == "The microphone was taken away."
+}
+
+test "call: a finger starts it with a tap, a second tap at once presses nothing, and a finger ends it" {
     let k = ct_talk('2')
     k.t.phone.point(0, 1, 5)
     k.t.phone.point(2, 1, 5)
@@ -565,11 +593,10 @@ test "call: a finger starts it, twice on the big button or once on the small one
     k.t.phone.point(2, end.x + 1, 0)
     assert !k.t.phone.far.call.on
     k.t.run(8000)
-    let small = k.t.phone.call_chip() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
-    assert small.w > 0 && small.x + small.w < c.x + 1
-    k.t.phone.point(0, small.x + 2, small.y + 1)
-    k.t.phone.point(2, small.x + 2, small.y + 1)
-    assert k.t.phone.far.call.on
+    k.t.phone.point(0, c.x + 2, c.y + 1)
+    k.t.phone.point(2, c.x + 2, c.y + 1)
+    assert k.t.phone.far.call.on && k.t.phone.talk_chip() is .None
+    k.t.run(600)
     // The big buttons of the panel, and the panel put aside.
     let r = k.t.phone.call_room() ?? Rect { x: 0, y: 0, w: 0, h: 0 }
     let p = call_plan(r)

@@ -131,7 +131,7 @@ static uint32_t named(WPARAM vk) {
   }
   return vk >= VK_F1 && vk <= VK_F12 ? K_F0 + 1 + (uint32_t)(vk - VK_F1) : 0;
 }
-/* F9 is held to talk. When another window takes the keys, Windows doesn't say that it was let go. */
+/* F9 talks: a tap or held. When another window takes the keys, Windows doesn't say that it was let go. */
 static bool talking;
 static void talked(void) { if (talking) { talking = false; key(K_TALKED, 0); } }
 /* True when the key was used. */

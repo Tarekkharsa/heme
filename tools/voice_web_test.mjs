@@ -86,7 +86,7 @@ try {
   { // Neither ears nor voice: no talking is offered, and nothing says to join a computer first.
     const t = await tab(false, false); await sleep(1200)
     const s = await t.text()
-    check('a browser that can neither hear nor speak offers no talk and no chat', !/ talk |\bchat\b|\bcall\b/.test(s) && !/Join your computer/.test(s), s)
+    check('a browser that can neither hear nor speak offers no talk', !/ talk |\bchat\b|\bcall\b/.test(s) && !/Join your computer/.test(s), s)
     await t.shot('none'); await t.close()
   }
   { // A voice but no ears: "read to me" works, there is still no talk.
@@ -101,7 +101,7 @@ try {
   { // Somebody who can't see, on the first start, with ears and a voice: a list made and heard back by voice alone.
     const t = await tab(true, true); await sleep(1500)
     const s = await t.text()
-    check('a browser alone has talk and chat, and no call', / talk /.test(s) && /\bchat\b/.test(s) && !/\bcall\b/.test(s) && !/Join your computer/.test(s), s); await t.shot('alone')
+    check('a browser alone has one button to talk with', / talk /.test(s) && !/\bchat\b|\bcall\b/.test(s) && !/Join your computer/.test(s), s); await t.shot('alone')
     check('holding talk opens the microphone and the browser writes it down here', await t.say('a shopping list with milk and bread') && await until(() => t.js('written.length === 1'), 6000), await t.text())
     const w = await t.js('written[0]')
     check('the browser got the sound as a track, in English, kept on the device', w?.track && w.here === true && w.lang.startsWith('en'), w)
@@ -115,10 +115,10 @@ try {
     check('"slower" makes the voice slower', await until(() => t.js('spoken.at(-1).rate < 1'), 6000), await t.js('spoken.at(-1)'))
     await t.shot('read'); await t.close()
   }
-  { // The open conversation in German is a Gespräch, and the chat chip starts it.
+  { // In German, held and then as a call: one tap, two sentences, and nothing is held.
     const t = await tab(true, true); await sleep(1200)
     await t.js(`for (const c of 'auf deutsch\\r') heme.key(c.charCodeAt(0))`); await sleep(1200)
-    check('in German the open conversation is a Gespräch', /Gespräch/.test(await t.text()), await t.text())
+    check('in German the button says so', / sprechen /.test(await t.text()), await t.text())
     await t.say('lies den Bildschirm vor', ' sprechen ')
     check('German is written down and said in German', await until(() => t.js(`written.at(-1)?.lang.startsWith('de') && spoken.at(-1)?.voice === 'Hier'`), 6000), await t.js('[written, spoken]'))
     await t.shot('de'); await t.close()

@@ -383,9 +383,9 @@ static void speaker_pump(uint64_t now) {
 void sound(bool listen, bool play, uint64_t now) {
   if (listen && !listening) {
     mic.what = "microphone program"; mic_since = now; mic_taken = heard_len = 0;
-    if (!program_known(MIC)) tell("This device has no microphone. Start Heme with --mic COMMAND to give it one.");
+    if (!program_known(MIC)) tell("@hear.fails This device has no microphone. Start Heme with --mic COMMAND to give it one.");
     else if (program_start(MIC, &mic, 0, false, true, 0)) event("microphone on", "");
-    else tell("The microphone program did not start.");
+    else tell("@hear.fails The microphone program did not start.");
   }
   if (!listen && mic.pid) { event("microphone off", ""); long pid = mic.pid; task_end(&mic, 0); retire(pid, now); }
   listening = listen;

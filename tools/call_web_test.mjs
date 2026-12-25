@@ -95,14 +95,14 @@ try {
   // The invitation alone lets nobody in: the person at the computer says yes to the phone.
   check('the computer asks whether to let the phone in', await until(() => /let this device in\?/.test(pc.text()), 8000), pc.text()); await sleep(900); pc.key('y')
   check('a phone joins the circle', await has('● linux-', 8000), await text()); await sleep(1500)
-  check('a phone has the big button and a small one beside it, a chat and not a call', await has(' talk ') && /chat/.test(await text()) && !/\bcall\b/.test(await text()), await text()); await shot('call-before')
+  check('a phone has one big button to talk with, and no second one beside it', await has(' talk ') && !/\bchat\b|\bcall\b/.test(await text()), await text()); await shot('call-before')
 
   const typed = () => js('document.activeElement === typing')
   await js('typing.blur()'); await tap([195, 300]); await sleep(300); check('a tap beside any text leaves the keyboard closed', !(await typed()))
   await tap(await spot('What do you')); check('a tap on the prompt opens it', await until(typed), await text()); await js('typing.blur()'); await sleep(300)
 
-  const button = await spot(' talk '); await tap(button); await sleep(120); await tap(button)
-  check('two taps on the talk button start a call', await has('hang up'), await text())
+  const button = await spot(' talk '); await tap(button)
+  check('one tap on the talk button starts a call', await has('hang up'), await text())
   check('the microphone is open, with the browser taking out the echo', await until(async () => await open() === 1) && (await js('wants[0]')).includes('"echoCancellation":true'), await js('wants'))
   check('a sentence is found in the open microphone', await until(() => ears.length === 1, 16000), await text())
   check('and only that sentence is sent', ears[0]?.ms > 1200 && ears[0]?.ms < 2600, ears)

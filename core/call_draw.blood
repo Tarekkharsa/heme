@@ -71,6 +71,10 @@ fn call_plan(r: Rect) -> CallPlan {
 /// What the call does now, for the face and the wave.
 fn Desk.call_phase(d: Desk) -> VoicePhase {
     let v = d.far.voice.phase
+    if d.far.call.live.on {
+        if d.far.call.live.says { return .Speaking }
+        if !d.far.call.live.up { return .Thinking }
+    }
     if d.far.call.hear.on { return .Listening }
     if d.far.call.saying { return .Speaking }
     if v == .Doing { return .Doing }
@@ -80,6 +84,7 @@ fn Desk.call_phase(d: Desk) -> VoicePhase {
 }
 
 fn Desk.call_word(d: Desk) -> str {
+    if d.far.call.live.on && !d.far.call.live.up { return d.word("call.joins") }
     if d.far.call.hear.on { return d.word("call.hear") }
     d.word(match d.call_phase() {
         .Speaking => "call.speaking"
@@ -100,6 +105,7 @@ fn call_clock(ms: u64) -> str {
 
 /// Who gets the sound and the words, by the names the person gave them.
 fn Desk.call_who(d: Desk) -> str {
+    if d.far.call.live.on { return d.word("call.live") }
     let ear = d.call_place_name(d.far.call.ear)
     let .Some(b) = d.brain() else { return d.word_with("call.hears", "name", ear) }
     let brain = d.call_place_name(b)
@@ -152,7 +158,8 @@ pub fn Desk.draw_call(mut d: Desk, r: Rect, t: Theme) {
     v.words = if soon != "" { "$soon…" } else { d.far.voice.words.clone() }
     v.answer = if soon != "" { "" } else { d.far.voice.answer.clone() }
     v.why = d.far.voice.why.clone()
-    v.level = if phase == .Speaking { d.far.call.mouth.level.clone() } else { d.far.call.hear.level.clone() }
+    if d.far.call.live.on { v.level = if phase == .Speaking { d.far.call.live.mouth.clone() } else { d.far.call.live.ear.clone() } }
+    else { v.level = if phase == .Speaking { d.far.call.mouth.level.clone() } else { d.far.call.hear.level.clone() } }
     let muted = d.far.call.muted
     let now = d.settle_motion()
     let colour = if phase == .Idle { t.dim } else if phase == .Listening && !d.far.call.hear.on { t.good } else { voice_colour(phase, t) }
@@ -181,41 +188,14 @@ pub fn Desk.draw_call(mut d: Desk, r: Rect, t: Theme) {
     call_button(mut d.grid, p.end, end, CALL_INK, CALL_RED, t.panel)
 }
 
-/// The way into a call, beside the talk button.
-fn Desk.call_chip(d: Desk) -> Option<Rect> {
-    if d.far.call.on { return .None }
-    let .Some(c) = d.talk_chip() else { return .None }
-    let left = c.x < d.grid.w / 2
-    .Some(Rect { x: if left { c.x + c.w + 1 } else { less(c.x, d.call_wide() + 1) }, w: d.call_wide(), ..c })
-}
-
-fn Desk.draw_call_chip(mut d: Desk, t: Theme) {
-    let .Some(c) = d.call_chip() else { return }
-    d.grid.fill(c, 32, t.fg, t.line)
-    let word = d.label("chat")
-    voice_middle(mut d.grid, c.x, c.y + (c.h - 1) / 2, c.w, word, t.fg, t.line)
-    d.grid.add_stamp(c, word, t.fg, t.line)
-}
-
-/// A press during a call, or on what starts one. Answers whether it was for the call.
+/// A press during a call. Answers whether it was for the call.
 fn Desk.call_point(mut d: Desk, kind: u32, x: u64, y: u64) -> bool {
     if d.far.call.pressed {
         if kind == 2 { d.far.call.pressed = false }
         return true
     }
-    if kind != 0 { return false }
-    if !d.far.call.on {
-        // The first tap put the panel where the button was. The second is meant for the button.
-        let twice = d.far.call.tap_at != 0 && d.now <= d.far.call.tap_at + CALL_TWICE_MS && inside(d.far.call.box, x, y)
-        if twice && !d.asks_person() {
-            d.far.holding = true
-            d.talk(true)
-            return true
-        }
-        if d.asks_person() || d.over != .None { return false }
-        let .Some(c) = d.call_chip() else { return false }
-        if !inside(d.thumb_reach(c), x, y) { return false }
-        d.call_start()
+    if kind != 0 || !d.far.call.on { return false }
+    if d.now < d.far.call.press_at + CALL_TWICE_MS {
         d.far.call.pressed = true
         return true
     }

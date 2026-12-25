@@ -100,7 +100,7 @@ Not possible today: replacing the system itself on Apple's phones, watches and A
 
 ## Voice and hands
 
-You hold a button on your phone and say "open the budget on my computer". The phone only records. Your computer
+You tap a button on your phone and say "open the budget on my computer". The phone only records. Your computer
 turns the sound into words, works out what you want and does it. The rules come from
 [Relay](https://github.com/Tarekkharsa/relay-voice), the voice app this grew out of:
 
@@ -110,7 +110,7 @@ turns the sound into words, works out what you want and does it. The rules come 
   allows each device by name, after both screens show the same six digits.
 - **Named actions, not a shell.** The computer offers a list of actions. Nothing outside it exists. Running any command
   is one more action that is off by default and always asks.
-- **A call is a button that nobody has to hold.** The microphone stays open, the kernel finds the sentences, and each goes the way
+- **Nobody has to hold a button.** One tap begins a call. The microphone stays open, the kernel finds the sentences, and each goes the way
   of a held button, with the same rights. It is always seen, in red, and one tap ends it.
 - **Your sound stays in the circle.** It goes sealed to your own computer and nowhere else, unless you connect a voice service yourself.
 - **It shows, and it stops.** The computer says who is using it and doing what. One key takes all hands away at once.
@@ -1026,6 +1026,9 @@ with no bytes once it was said, and a `stop` silences it. `docs/VOICE.md`, "On a
 pictures and says that this device can't. 33554432 it can take a photo into Heme with the device's camera. [MEDIA.md](MEDIA.md).
 67108864 it can keep one quiet connection to the hub while Heme is closed, so that a message rings: `heme_rings` says when (`docs/LETTERS.md`).
 134217728 it can find the meaning of a sentence with a model on the device, once the person said yes: the `meaning` job, see "Meaning".
+268435456 it has a service whose key somebody gave (`core/keyring.blood`).
+536870912 it can keep a key of the person's own for an AI service, and make live calls with it: the `own` and `live` jobs, see "A key of the
+person's own".
 
 Helper programs (the terminal body starts them, each without a shell):
 
@@ -1051,7 +1054,11 @@ its folders without lending its hands.
 A call needs nothing new of a body: LISTEN stays set, `heme_hear` gets all of the sound, and PLAY comes and goes meanwhile. So a body has to
 be able to record and play at the same time.
 
-- **Two presses of the talk key** within 450 ms start a call; the kernel counts them. In a terminal a third press within 150 ms means a key that is held.
+- **One tap of the talk key** starts a call: a press let go within 250 ms, or within a second when nothing was said. A second press within 450 ms
+  is the same tap, and so is a key that a terminal repeats. Held longer, it takes one sentence and sends it when let go. While a text is being
+  written, a tap takes down a sentence and stops by itself.
+- **The first time**, a body whose system will ask about the microphone sends the note `@hear.why`; the reason then stays on the screen while the
+  person decides, for a minute at most. When the ears of a body fail, it says `@hear.fails WHY`, and the call or the sentence ends with that reason.
 - **`HANG_UP` (key 0x1004A)** ends a call, and does nothing without one. A body sends it when its page or app stays hidden (the page: after 30
   seconds) or when its device is locked. A body that just stops ticking for 10 seconds ends the call too, at its next tick.
 - **Muted** means LISTEN is off: the microphone is closed, not ignored.
@@ -1066,6 +1073,27 @@ Between devices all of this travels as `Link.ask` with kinds `hear` (`ID SEQ LAS
 The answer to a piece of `hear` that isn't the last holds the words so far, or nothing (`core/hearing.blood`). They are only shown:
 an order comes from the last answer alone. A computer whose ears are slow or busy leaves them out.
 `shelf` and `web` are sealed as well, each with a key of its own from hands: `docs/HANDS.md`.
+
+### A key of the person's own
+
+`core/own_key.blood`, for a body with power bit 536870912 (the page, `body/web/own.js`). The key itself never reaches the kernel, so it can't get
+into the ledger, the log, another device, a widget or an AI. The kernel is told whose it is and its last four signs.
+
+| Job | Body | Answer |
+| --- | --- | --- |
+| `own` | `ask\n` + the words of the page, one per line; or `forget\n` | none; the notes `@own has KIND TAIL LIVE` (at the start), `@own now KIND TAIL LIVE` (just typed) and `@own gone` tell |
+| `live` | `start\n` + what the voice is told about itself; `say\nID\nTEXT` answers what was handed over; `mute\n1` or `0`; `end\n` | the notes below |
+
+| Note | Meaning |
+| --- | --- |
+| `@live up` | the line stands |
+| `@live hears TEXT`, `@live you TEXT` | what the person says, while they speak and when they have finished |
+| `@live speaks TEXT`, `@live heme TEXT` | the same for the voice |
+| `@live ask ID\nTEXT` | something is to be done or looked up. It goes the way of a sentence said in a call, with the rights of a voice |
+| `@live says 0` or `1`, `@live level A B` | whether the voice sounds, and how loud the person and the voice are, for the picture |
+| `@live end WHY` | the line is gone, with a reason for the person or without one |
+
+Whatever is handed over gets an answer: when only the screen changes, the voice is told so after 1.2 seconds, so nobody is left in silence.
 
 ## For people who don't see it
 

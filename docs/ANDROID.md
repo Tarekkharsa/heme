@@ -54,8 +54,8 @@ changes it.
 | --- | --- |
 | tap, drag | the same |
 | tap the prompt | the keyboard opens. A tap on a button or a card never opens it |
-| hold the talk button, or F9 | it listens until you let go. A short tap listens until you stop talking |
-| tap "chat", or press talk twice | a call: it listens and answers until you hang up. Tapping talk mutes it |
+| tap the talk button, or F9 | a call: it listens and answers until you hang up. F9 again mutes it |
+| hold the talk button | it listens until you let go |
 | Back | Esc. It never leaves Heme; Home does, unless Heme is the home screen |
 | crown, bezel or mouse wheel, channel up and down | PgUp and PgDn |
 | Menu on a remote | the launcher |

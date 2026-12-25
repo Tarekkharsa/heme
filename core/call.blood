@@ -1,6 +1,7 @@
 /// A call: an open conversation. The microphone stays open, `call_ear.blood` finds the sentences,
 /// and each one goes the way a held button's words go: `far_words`, `far_act`, `far_deed`. So a call
-/// may do what a button may do and nothing more. A call begins and is muted only at this device.
+/// may do what a button may do and nothing more. One tap on the talk button begins it, and holding the
+/// button still says one sentence. A call begins and is muted only at this device.
 /// `call_draw.blood` shows it.
 namespace heme
 
@@ -25,10 +26,11 @@ const CALL_BYTES: u64 = 3000
 const CALL_LINE: u64 = 400
 const CALL_STEPS: u64 = 6
 const CALL_TAKES: u64 = 4
-/// The second press comes within this time.
+/// Whoever taps twice out of habit meant one call. The second tap comes within this time, and must not
+/// press what the call has just put under the finger.
 const CALL_TWICE_MS: u64 = 450
-/// A terminal sends a held key as presses this close, so a call waits to see that no third one comes.
-const CALL_THIRD_MS: u64 = 150
+/// A key held in a terminal comes as many presses, the second after a while. All of them are one.
+const CALL_HELD_MS: u64 = 700
 /// A body sends it when its page is hidden for long, or the device is locked.
 pub const HANG_UP: u32 = 0x1004A
 
@@ -44,7 +46,9 @@ pub struct Call {
     memo: Option<str>, told: bool, carded: bool
     /// Heme's voice in the call. The other one goes on thinking and doing meanwhile.
     mouth: Voice, says: Vec<CallSay>, saying: bool, asking: u64, asked_at: u64, from_: str, wav: Vec<u8>, said: Vec<str>, still: u64
-    tap_at: u64, twice_at: u64, press_at: u64, box: Rect, pressed: bool
+    press_at: u64, pressed: bool, live: LiveCall
+    /// The system asks whether the microphone may be used, and a person reads slowly.
+    asked: bool
 }
 
 pub fn Call.new() -> Call {
@@ -53,7 +57,7 @@ pub fn Call.new() -> Call {
         ear: "", hear: CallEar.new(), sound_at: 0, heard: false, takes: [], last: 0, fails: 0
         memory: [], turn: 0, steps: 0, planned: false, looks: false, foreign: false, deed: "", memo: .None, told: false, carded: false
         mouth: Voice.new(), says: [], saying: false, asking: 0, asked_at: 0, from_: "", wav: [], said: [], still: 0
-        tap_at: 0, twice_at: 0, press_at: 0, box: Rect { x: 0, y: 0, w: 0, h: 0 }, pressed: false
+        press_at: 0, pressed: false, live: LiveCall.new(), asked: false
     }
 }
 
@@ -68,13 +72,15 @@ pub fn Desk.sound_needs(d: Desk) -> SoundNeeds {
     let v = d.far.voice.phase
     let busy = v is .Hearing | .Thinking | .Doing
     let c = d.far.call
+    // The service has the microphone and the speaker, not the kernel.
+    if c.on && c.live.on { return SoundNeeds { mic: false, play: d.ring.mouth.phase == .Speaking, every: if busy { 150 } else { 250 } } }
     if c.on {
         let play = c.mouth.phase == .Speaking || d.ring.mouth.phase == .Speaking
         let every: u64 = if play || c.hear.on { 50 } else if busy || c.takes.len() > 0 || c.says.len() > 0 { 150 } else if c.muted { 1000 } else { 250 }
         return SoundNeeds { mic: !c.muted, play, every }
     }
     let play = v == .Speaking || d.ring.mouth.phase == .Speaking
-    let every: u64 = if c.twice_at != 0 || play || v == .Listening { 50 } else if busy { 150 } else if d.far.voice.why != "" || d.far.voice.words != "" || d.far.voice.answer != "" { 1000 } else { 0 }
+    let every: u64 = if play || v == .Listening { 50 } else if busy { 150 } else if d.far.voice.why != "" || d.far.voice.words != "" || d.far.voice.answer != "" { 1000 } else { 0 }
     SoundNeeds { mic: d.far.voice.wants_mic(), play, every }
 }
 
@@ -88,6 +94,11 @@ pub fn Desk.sound_in(mut d: Desk, pcm: [u8]) {
     if d.far.call.muted || pcm.len() == 0 { return }
     d.far.call.sound_at = d.now
     d.far.call.heard = true
+    if d.far.call.asked {
+        d.far.call.asked = false
+        d.far.voice.why = ""
+        d.stale = true
+    }
     let at: u64 = 0
     while at < pcm.len() {
         let (n, what) = d.far.call.hear.hear(pcm[at..pcm.len()], d.now)
@@ -163,11 +174,16 @@ pub fn Desk.call_start(mut d: Desk) {
         d.say("This device has no microphone.")
         return
     }
-    let .Some(ear) = d.ear_for() else {
-        d.far_no_ears()
-        return
+    let live = d.own_live()
+    let ear = ""
+    if !live {
+        let .Some(e) = d.ear_for() else {
+            d.far_no_ears()
+            return
+        }
+        if e == "" && d.ears_ask() { return }
+        ear = e
     }
-    if ear == "" && d.ears_ask() { return }
     voice_forget_sound(mut d.far.voice)
     d.far.voice.hush()
     d.far.voice.words = ""
@@ -186,7 +202,11 @@ pub fn Desk.call_start(mut d: Desk) {
     d.far.call.sound_at = d.now
     d.far.call.circle = d.link.id()
     d.far.call.last = last
-    d.far_note("call with ${d.call_place_name(ear)} listening", false)
+    if live {
+        d.far.call.live.on = true
+        d.live_job("start", d.live_prompt())
+    }
+    d.far_note("call with ${if live { "OpenAI" } else { d.call_place_name(ear) }} listening", false)
     d.log_note(.Info, "call", "began", [])
     d.far.call.ear = move ear
     d.stale = true
@@ -200,6 +220,7 @@ pub fn Desk.call_end(mut d: Desk, why: str) {
     d.far.call.hear.rest()
     let long = less(d.now, d.far.call.began) / 1000
     let turns = d.far.call.turn
+    if d.far.call.live.on { d.live_job("end", "") }
     d.far.voice.take = larger(d.far.voice.take, d.far.call.last)
     d.far.call = Call.new()
     // A deed goes on and shows its result. A thought about the next one doesn't.
@@ -221,6 +242,10 @@ pub fn Desk.call_mute(mut d: Desk) {
     d.far.call.sound_at = d.now
     d.far.call.heard = false
     d.stale = true
+    if d.far.call.live.on {
+        d.live_job("mute", if muted { "1" } else { "0" })
+        return
+    }
     if !muted { return }
     d.far.call.hear.rest()
     // Half a sentence isn't what the person wanted to say.
@@ -233,30 +258,20 @@ fn Desk.call_press(mut d: Desk, down: bool) -> bool {
     if d.far.call.on {
         if !down { return true }
         // A held key repeats in a terminal, and that is one press.
-        let again = now < d.far.call.press_at + 700
+        let again = now < d.far.call.press_at + CALL_HELD_MS
         d.far.call.press_at = now
         if again { return true }
         // A closed microphone opens, whatever is being said.
         if d.far.call.saying && !d.far.call.muted { d.call_quiet() } else { d.call_mute() }
         return true
     }
-    if !down {
-        if d.far.call.twice_at != 0 { return true }
-        d.far.voice.hold(false, now)
-        d.far.call.tap_at = if d.far.voice.free && d.far.voice.phase == .Listening { now + 1 } else { 0 }
-        return true
+    if down { return false }
+    d.far.voice.hold(false, now)
+    // In a letter a tap listens until the person is silent. Everywhere else it begins a call.
+    if d.far.voice.free && d.far.voice.phase == .Listening && d.over != .Letters {
+        d.call_start()
+        d.far.call.press_at = now
     }
-    let tap = d.far.call.tap_at
-    d.far.call.tap_at = 0
-    if d.far.call.twice_at != 0 {
-        // The third press at once: a key held in a terminal. The second goes where it belonged.
-        d.far.call.twice_at = 0
-        d.far.voice.hold(true, now)
-        d.far.voice.hold(false, now)
-        return false
-    }
-    if tap == 0 || now > tap + CALL_TWICE_MS { return false }
-    d.far.call.twice_at = now + 1
     true
 }
 
@@ -269,10 +284,6 @@ fn Desk.call_escape(mut d: Desk) -> bool {
 
 pub fn Desk.call_tick(mut d: Desk) {
     let now = d.now
-    if d.far.call.twice_at != 0 && now > d.far.call.twice_at + CALL_THIRD_MS {
-        d.far.call.twice_at = 0
-        d.call_start()
-    }
     if !d.far.call.on { return }
     let gap = less(now, d.far.call.beat)
     d.far.call.beat = now
@@ -289,8 +300,10 @@ pub fn Desk.call_tick(mut d: Desk) {
         d.far.call.hear.fresh = false
         d.stale = true
     }
+    let live = d.far.call.live.on
+    if live && !d.live_tick() { return }
     let ear = d.far.call.ear.clone()
-    if ear == "" && d.powers & FAR_EARS == 0 || ear != "" && !d.call_is_here(ear) {
+    if !live && (ear == "" && d.powers & FAR_EARS == 0 || ear != "" && !d.call_is_here(ear)) {
         let .Some(other) = d.far_lender(FAR_EARS) else {
             d.call_end("The computer that writes down speech went away.")
             return
@@ -298,8 +311,10 @@ pub fn Desk.call_tick(mut d: Desk) {
         d.far.call.ear = other.clone()
         d.stale = true
     }
+    // Behind the system's question the reason stays, however long the person thinks about it.
+    if d.far.call.asked && d.far.voice.why == "" { d.far.voice.why = d.word("hear.why") }
     // The first sound may wait for a person who is being asked about the microphone.
-    if !d.far.call.muted && less(now, d.far.call.sound_at) > (if d.far.call.heard { 5000 } else { 15_000 }) {
+    if !live && !d.far.call.muted && less(now, d.far.call.sound_at) > (if d.far.call.heard { 5000 } else if d.far.call.asked { 60_000 } else { 15_000 }) {
         d.call_end("No sound comes from the microphone. Is it allowed?")
         return
     }
@@ -310,9 +325,10 @@ pub fn Desk.call_tick(mut d: Desk) {
         d.far.call.planned = false
         d.call_speak(d.far.voice.why.clone())
     }
-    if d.asks_person() != d.far.call.carded {
-        d.far.call.carded = d.asks_person()
-        if d.asks_person() { d.call_speak("That needs your touch. Read the card first.") }
+    let waits = d.asks_person() || d.card is .Some(_)
+    if waits != d.far.call.carded {
+        d.far.call.carded = waits
+        if waits { d.call_speak("That needs your touch. Read the card first.") }
     }
     d.call_next()
     if !d.far.call.on { return }
@@ -499,7 +515,8 @@ fn Desk.call_turn(mut d: Desk, id: u64, words: str) {
     d.far.call.memo = .None
     // What came from outside is needed for the next question about it, and then only in the way.
     d.far.call.memory.retain { l => !l.foreign || l.turn + 1 >= turn }
-    d.call_remember(.Person, words, false)
+    // In a live call everything that was said is remembered already, also what wasn't handed over.
+    if d.far.call.live.on { d.live_turn(id) } else { d.call_remember(.Person, words, false) }
     d.far.voice.take = id
     d.far.voice.answer = ""
     d.far.voice.why = ""
@@ -676,6 +693,10 @@ priv fn call_sentences(text: str) -> Vec<str> {
 }
 
 fn Desk.call_speak(mut d: Desk, text: str) {
+    if d.far.call.live.on {
+        d.live_speak(text)
+        return
+    }
     if d.powers & FAR_SPEAKER == 0 || d.far_lender(FAR_VOICE) is .None { return }
     for s in call_sentences(aloud(text)) {
         d.far.call.last += 1
