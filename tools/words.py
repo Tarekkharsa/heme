@@ -273,6 +273,11 @@ DAY = [
     ("cal.rings", "It rings 30 minutes before.", "يرن قبل 30 دقيقة.", "Es klingelt 30 Minuten vorher.", "Il sonne 30 minutes avant.", "Suena 30 minutos antes."),
     ("cal.rings.day", "It rings that morning at 8:00.", "يرن صباح ذلك اليوم الساعة 8:00.", "Es klingelt an dem Morgen um 8:00.", "Il sonne ce matin-là à 8:00.", "Suena esa mañana a las 8:00."),
     # what "it", "that one" and "again" mean (core/meant.blood)
+    ("said.ok", "Good.", "حسناً.", "Gut.", "Bien.", "Bien."),
+    ("said.fine", "All right, nothing was done.", "حسناً، لم أفعل شيئاً.", "Gut, ich habe nichts getan.", "D’accord, je n’ai rien fait.", "De acuerdo, no he hecho nada."),
+    ("ring.nothing", "Nothing is ringing now.", "لا شيء يرن الآن.", "Gerade klingelt nichts.", "Rien ne sonne en ce moment.", "Ahora no suena nada."),
+    ("timer.stopped", "{what} is stopped.", "{what} توقف.", "{what} ist gestoppt.", "{what} est arrêté.", "{what} está parado."),
+    ("timer.go.again", "start again", "ابدأ من جديد", "neu starten", "relancer", "empezar de nuevo"),
     ("colour.none", "There is no {colour} here: the colours of a thing come from the look of Heme. It can be red, green, yellow, grey or white.", "لا يوجد {colour} هنا: ألوان الشيء تأتي من مظهر Heme. يمكن أن يكون أحمر أو أخضر أو أصفر أو رمادياً أو أبيض.", "{colour} gibt es hier nicht: Die Farben kommen vom Aussehen von Heme. Es kann rot, grün, gelb, grau oder weiß sein.", "Il n’y a pas de {colour} ici : les couleurs viennent de l’apparence de Heme. Cela peut être rouge, vert, jaune, gris ou blanc.", "Aquí no hay {colour}: los colores vienen del aspecto de Heme. Puede ser rojo, verde, amarillo, gris o blanco."),
     ("colour.red", "Red", "أحمر", "Rot", "Rouge", "Rojo"),
     ("colour.green", "Green", "أخضر", "Grün", "Vert", "Verde"),
