@@ -269,13 +269,13 @@ const HELP_ALWAYS: u64 = 3
 fn Desk.help_always(d: Desk) -> Vec<str> { ["undo that", if d.powers & SETTLE_SCALES != 0 { "larger text" } else { "another look" }, "what happened today"] }
 
 /// The three parts: what to say, what to do with the mouse, and the keys. With the rows of each step apart.
-struct Help { head: Option<Rect>, say: Rect, point: Rect, keys: Rect, step: u64 }
+struct Help { head: Option<Rect>, about: Rect, say: Rect, point: Rect, keys: Rect, step: u64 }
 
 /// Read from the right, the parts are a mirror: what to say stands at the right.
 fn help_parts(g: Grid, right: bool) -> Help {
     let h = help_sides(g)
     if !right { return h }
-    Help { head: if h.head is .Some(r) { .Some(flipped(g.w, r)) } else { .None }, say: flipped(g.w, h.say), point: flipped(g.w, h.point), keys: flipped(g.w, h.keys), step: h.step }
+    Help { head: if h.head is .Some(r) { .Some(flipped(g.w, r)) } else { .None }, about: flipped(g.w, h.about), say: flipped(g.w, h.say), point: flipped(g.w, h.point), keys: flipped(g.w, h.keys), step: h.step }
 }
 
 /// The same room in a mirror as wide as `w`.
@@ -287,14 +287,16 @@ fn help_sides(g: Grid) -> Help {
         let each = smaller((g.w - 8) / 3, 50)
         let x = (g.w - 3 * each) / 2 + 2
         let y = less(g.h, 36) / 3 + 2
-        return Help { head: .Some(Rect { x, y, w: each * 3 - 4, h: 5 }), say: Rect { x, y: y + 8, w: each - 4, h: 18 }, point: Rect { x: x + each, y: y + 8, w: each - 4, h: 18 }, keys: Rect { x: x + 2 * each, y: y + 8, w: each - 2, h: 18 }, step }
+        return Help { head: .Some(Rect { x, y, w: each * 3 - 4, h: 5 }), about: Rect { x, y: y + 5, w: smaller(each * 3 - 4, 110), h: 2 }, say: Rect { x, y: y + 8, w: each - 4, h: 18 }, point: Rect { x: x + each, y: y + 8, w: each - 4, h: 18 }, keys: Rect { x: x + 2 * each, y: y + 8, w: each - 2, h: 18 }, step }
     }
     let w = smaller(g.w - 4, 104)
     let x = (g.w - w) / 2
-    let y = less(g.h, 21) / 2 + 1
+    // What this is at all stands above the rest, where there are rows for it.
+    let about: u64 = if g.h >= 28 { 4 } else { 0 }
+    let y = less(g.h, 21 + about) / 2 + 1 + about
     let half = w / 2
     // What one can say and press comes first. The keys are below, for those who like them.
-    Help { head: .None, say: Rect { x, y, w: half - 2, h: 8 }, point: Rect { x: x + half, y, w: half, h: 8 }, keys: Rect { x, y: y + 9 + (if g.h >= 24 { 1 } else { 0 }), w, h: 9 }, step: 1 }
+    Help { head: .None, about: Rect { x, y: less(y, about), w, h: less(about, 1) }, say: Rect { x, y, w: half - 2, h: 8 }, point: Rect { x: x + half, y, w: half, h: 8 }, keys: Rect { x, y: y + 9 + (if g.h >= 24 { 1 } else { 0 }), w, h: 9 }, step: 1 }
 }
 
 /// Sentences that can be pressed: what is shown, what it sends, and where it stands.
@@ -318,6 +320,11 @@ fn Desk.draw_keys(mut d: Desk, t: Theme) {
     let mic = d.powers & FAR_MIC != 0
     let side: u64 = if right { 2 } else { 0 }
     if h.head is .Some(r) { d.grid.headline(r, d.label("Just say what you want"), BIG, side, t.fg, t.bg) }
+    let at = h.about.y
+    for l in wrap(d.word("answer.who"), h.about.w) {
+        if at < h.about.y + h.about.h { d.help_line(h.about.x, at, h.about.w, l, t.fg, t.bg) }
+        at += 1
+    }
     for (r, name) in [(h.say, "Say it"), (h.point, "Point at it"), (h.keys, "Or use keys")] {
         let w = smaller(r.w, 30)
         d.grid.headline(Rect { x: if right { r.x + r.w - w } else { r.x }, y: less(r.y, h.step - 1), w, h: h.step }, d.label(name), HEAD, side, t.hot, t.bg)
@@ -436,7 +443,7 @@ fn Desk.draw_around(mut d: Desk, t: Theme) {
             y += 1
         }
         if beside { y += 1 }
-        for one in [if d.hub != "" { "Add your first device with the button below." } else { "Your devices meet through a computer at home. Start Heme there and say: add a device." }, "Have you one already? Open its invitation here."] {
+        for one in [if d.hub != "" { "Add your first device with the button below." } else { "Your devices need a place to meet: Heme on a computer at home. Until then, what you make stays on this device." }, "Have you one already? Open its invitation here."] {
             for l in wrap(d.label(one), b.w - 2) {
                 d.around_line(b, y, l, t.cool, t.bg)
                 y += 1
@@ -637,6 +644,36 @@ fn past_at(x: u64, ends: (u64, u64), w: u64) -> u64 {
     smaller(ends.0 + (x * far + less(w, 1) / 2) / larger(less(w, 1), 1), ends.1)
 }
 
+/// Whether the moment after entry `n` is one a person would know: something of theirs was done, and all that belongs
+/// to it is there. One deed is several entries, and a step between two of them seems to do nothing.
+fn Desk.past_stop(d: Desk, n: u64) -> bool {
+    let first = d.store.first()
+    if n >= d.store.count() || n <= larger(first, 1) { return true }
+    let log = d.store.log
+    if n - first >= log.len() { return true }
+    let e = log[n - first - 1]
+    log[n - first].at != e.at && past_meant(e) && !e.path.starts_with("private/")
+}
+
+/// The next earlier or later moment to look at. With every line shown it is the next entry.
+fn Desk.past_step(d: Desk, earlier: bool) -> u64 {
+    let back = d.oldest_pick()
+    let k = d.pick
+    loop {
+        if earlier && k >= back || !earlier && k == 0 { return k }
+        k = if earlier { k + 1 } else { k - 1 }
+        if d.query == "lines" || d.past_stop(less(d.store.count(), k)) { return k }
+    }
+}
+
+/// How many of a person's deeds lie between that moment and now.
+fn Desk.past_deeds(d: Desk) -> u64 {
+    if d.query == "lines" { return d.pick }
+    let n: u64 = 0
+    for k in 0..d.pick { if d.past_stop(less(d.store.count(), k)) { n += 1 } }
+    n
+}
+
 fn Desk.draw_past(mut d: Desk, t: Theme) {
     d.make_room(t)
     let n = d.store.count()
@@ -652,7 +689,8 @@ fn Desk.draw_past(mut d: Desk, t: Theme) {
     d.grid.headline(p.time, if at > 0 { clock(at) } else { d.label("the first") }, BIG, 0, if d.pick == 0 { t.fg } else { t.hot }, t.bg)
     let day = if at > 0 { w_clock_in(if p.says.w < 44 { "DDD, D MMM" } else { "DDDD, D MMMM" }, w_date(w_seconds(at), 0), d.settle_tongue()) } else { d.label("the oldest moment that is kept") }
     let y = p.says.y
-    let _ = d.grid.text(p.says.x, y, if d.pick == 0 { "$day, ${d.label("now")}" } else { d.label(if d.pick == 1 { "{what}, one change back" } else { "{what}, {n} changes back" }).replace("{what}", day).replace("{n}", "${d.pick}") }, t.cool, t.bg, p.says.w)
+    let deeds = d.past_deeds()
+    let _ = d.grid.text(p.says.x, y, if d.pick == 0 { "$day, ${d.label("now")}" } else { d.label(if deeds == 1 { "{what}, one change back" } else { "{what}, {n} changes back" }).replace("{what}", day).replace("{n}", "$deeds") }, t.cool, t.bg, p.says.w)
     y += 1
     if e is .Some(x) {
         let what = if !lines { d.easy_entry(x) } else if x.note != "" { "#$to ${x.who}: ${x.note}" } else { "#$to ${x.who}: ${x.verb.word()} ${x.path}" }
@@ -663,7 +701,7 @@ fn Desk.draw_past(mut d: Desk, t: Theme) {
     }
     let old = d.store.tree_at(to)
     let rows: Vec<Row> = []
-    let changes = diff_trees(d.store.files, old)
+    let changes = d.then_changes(old)
     if changes.len() == 0 { rows.push(Row { text: d.label(if d.pick == 0 { "This is now. Press an earlier moment on the line below, and see how it was." } else { "Everything was the same as now." }), tone: 1 }) } else { rows.push(Row { text: d.label("If you go back:"), tone: 1 }) }
     if lines { for c in changes { change_rows(c, 8, mut rows) } } else {
         let first = wrap(rows[0].text, p.says.w)
@@ -685,6 +723,28 @@ fn Desk.draw_past(mut d: Desk, t: Theme) {
     d.draw_time_line(p.line, ends, to, t)
 }
 
+/// How many things are shown with what they held. Each is read and drawn anew, and a slow computer has to keep up.
+const THEN_MOST: u64 = 8
+
+/// A thing as it was in those files, with what it held then, in the room of its card. False when there is no room to
+/// tell anything by it.
+fn Desk.draw_thing_then(mut d: Desk, files: Vec<File>, name: str, r: Rect, t: Theme) -> bool {
+    if r.w < 24 || r.h < 6 { return false }
+    let .Some(f) = file_at(files, "widgets/$name") else { return false }
+    let (w, _, _) = read_widget(name, f.text, false)
+    let .Some(good) = move w else { return false }
+    if good.runs != "" { return false }
+    let held = if file_at(files, "state/$name") is .Some(k) { k.text.clone() } else { "" }
+    let l = revive(name, f.text, move good, held, d.now)
+    l.w.on_wide(true)
+    let env = d.env()
+    let q = Rect { x: r.x + 2, y: r.y + 1, w: r.w - 4, h: r.h - 2 }
+    picture(mut l, q.w, q.h, false, t, env, files, d.glass.plugins)
+    paste(mut d.grid, l.pic, q.x, q.y, 0, q)
+    let _ = d.grid.text(r.x + 2, r.y, " ${clip_words(title_of(name, f.text, held, d.settle_tongue()), less(r.w, 6))} ", t.dim, t.panel, r.w - 4)
+    true
+}
+
 /// The page as it was, small: a card for each thing that stood there.
 fn Desk.draw_page_then(mut d: Desk, files: Vec<File>, r: Rect, t: Theme) {
     if r.w < 16 || r.h < 6 { return }
@@ -700,6 +760,7 @@ fn Desk.draw_page_then(mut d: Desk, files: Vec<File>, r: Rect, t: Theme) {
     let q = Rect { x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }
     let aw = larger(a.w, 1)
     let ah = larger(a.h, 1)
+    let shown: u64 = 0
     for s in spots {
         let x = smaller(s.r.x, aw) * q.w / aw
         let y = smaller(s.r.y, ah) * q.h / ah
@@ -710,6 +771,10 @@ fn Desk.draw_page_then(mut d: Desk, files: Vec<File>, r: Rect, t: Theme) {
         // What isn't there any more is what a person looks for here.
         let c = if same { t.line } else { t.hot }
         if h >= 3 { d.grid.frame(Rect { x: q.x + x, y: q.y + y, w, h }, "", c, c, t.panel) }
+        if shown < THEN_MOST && d.draw_thing_then(files, s.name, Rect { x: q.x + x, y: q.y + y, w, h }, t) {
+            shown += 1
+            continue
+        }
         d.grid.headline(Rect { x: q.x + x + 1, y: q.y + y + (h - 1) / 2, w: w - 2, h: 1 }, clip_words(d.shown_name(s.name), w - 2), HEAD, 1, if same { t.dim } else { t.fg }, t.panel)
     }
 }
@@ -797,6 +862,8 @@ pub fn Desk.over_tap(mut d: Desk, x: u64, y: u64) -> bool {
         let line = Rect { y: less(p.line.y, 1), h: p.line.h + 2, ..p.line }
         if inside(line, x, y) {
             d.pick = less(d.store.count(), past_at(x - line.x, d.past_ends(), line.w))
+            // Between two entries of one deed there is nothing to see: the moment it was done is meant.
+            if d.query != "lines" && !d.past_stop(less(d.store.count(), d.pick)) { d.pick = d.past_step(false) }
             return true
         }
         return true

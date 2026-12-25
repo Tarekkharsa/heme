@@ -41,6 +41,9 @@ final class ScreenTests: XCTestCase {
         if app.buttons["Continue"].waitForExistence(timeout: 3) { app.buttons["Continue"].tap() }
         app.buttons["esc"].tap()
         app.keyboards.buttons["Return"].tap()
+        // A simulator made a minute ago still moves its keyboards in, and then takes the one on the screen away. The
+        // button brings it back, as it does for a person; the first press may only tell the app that it is gone.
+        for _ in 1 ... 3 where !app.keyboards.keys["p"].waitForExistence(timeout: 5) { app.buttons["keyboard"].tap() }
         for letter in ["p", "e", "a", "r", "l"] { app.keyboards.keys[letter].tap() }
         #elseif os(macOS)
         // To the screen and not to the app: for that all of the app is looked up, its menus too, and

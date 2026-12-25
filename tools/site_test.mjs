@@ -8,7 +8,7 @@ import { browser } from './page.mjs'
 const root = path.resolve(import.meta.dirname, '..'), site = path.resolve(process.argv[2] ?? `${root}/out/site`), shots = `${root}/out/shots/site`
 let bad = 0
 const check = (what, ok, more = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}${ok ? '' : ' ' + more}`); if (!ok) bad++ }
-const KIND = { html: 'text/html; charset=utf-8', css: 'text/css', png: 'image/png', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', sh: 'text/plain' }
+const KIND = { html: 'text/html; charset=utf-8', css: 'text/css', png: 'image/png', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8', sh: 'text/plain', js: 'text/javascript', webmanifest: 'application/manifest+json' }
 const at = url => { let f = decodeURIComponent(new URL(url, 'http://x').pathname); if (!f.startsWith('/heme/')) return null; f = site + '/' + f.slice(6); if (f.endsWith('/')) f += 'index.html'; return fs.existsSync(f) && fs.statSync(f).isFile() ? f : null }
 const server = http.createServer((q, r) => { const f = at(q.url); r.writeHead(f ? 200 : 404, { 'content-type': f ? KIND[f.split('.').pop()] ?? 'application/octet-stream' : 'text/plain' }); r.end(f ? fs.readFileSync(f) : 'not here') })
 await new Promise(r => server.listen(0, '127.0.0.1', r))
@@ -50,8 +50,13 @@ if (b) {
   check('it opens on the whole screen', await until(`location.pathname.endsWith('/try/') && running`))
   await p.wait(1500); await p.keys('add a device\n'); await p.wait(2500)
   const said = await p.js(`document.getElementById('words').textContent`)
-  check('without a hub it says where devices meet, and names no command', /computer at home/.test(said) && !/HOST|circle new/.test(said), said)
+  check('without a hub it says where devices meet, and names no command', /computer at home/.test(said) && /stays on this device/.test(said) && !/HOST|circle new/.test(said), said)
   await p.shot(`${shots}/try-whole.png`)
+  // Once it was open, it opens again without a network, with everything in it.
+  check('it is kept for a time without a network', await until(`!!navigator.serviceWorker.controller`) && await p.js(`caches.open('heme-page').then(c => c.match('./')).then(r => r.text()).then(t => t.length > 1e6)`))
+  server.closeAllConnections(); await new Promise(r => server.close(r))
+  await p.js(`setTimeout(() => location.reload(), 50)`); await p.wait(1500)
+  check('and opens then, with what was made', await until(`running`) && await until(`/clock/i.test(document.getElementById('words').textContent)`))
   check('no page threw anything', !b.errors.length, b.errors.join('\n'))
   b.close()
 }

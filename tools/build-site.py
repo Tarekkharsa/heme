@@ -64,13 +64,17 @@ coming = json.dumps({l: W["loading"][k] for k, (l, _) in enumerate(LANGS)}, ensu
 def put(text, before, new):
     assert text.count(before) == 1, before
     return text.replace(before, new + before)
-heme = put(heme, '<meta name="theme-color"', f'<meta name="heme-alone" content="1">\n<meta name="description" content="{html.escape(W["lead"][0])}">\n<link rel="canonical" href="{site}try/">\n')
+heme = put(heme, '<meta name="theme-color"', f'<meta name="heme-alone" content="1">\n<meta name="description" content="{html.escape(W["lead"][0])}">\n<link rel="canonical" href="{site}try/">\n<link rel="manifest" href="app.webmanifest">\n<link rel="apple-touch-icon" href="../icon.png">\n')
 heme = put(heme, '<div id="keys" role="toolbar">', f"""<p id="coming" role="status" style="position:fixed;inset:auto 24px 45%;margin:0;text-align:center;color:#edece7;font:16px/1.5 ui-monospace,monospace;pointer-events:none"></p>
 <script>document.getElementById('coming').textContent = (t => t[(navigator.language || '').slice(0, 2)] || t.en)({coming});</script>
 """)
 end = heme.rindex("</script>")
-heme = heme[:end] + "{ const t = setInterval(() => { if (running || !$('notice').hidden) { clearInterval(t); $('coming').remove(); } }, 50); }\n" + heme[end:]
+heme = heme[:end] + "if (window.isSecureContext) navigator.serviceWorker?.register('sw.js').catch(() => {});\n{ const t = setInterval(() => { if (running || !$('notice').hidden) { clearInterval(t); $('coming').remove(); } }, 50); }\n" + heme[end:]
 os.makedirs(f"{out}/try", exist_ok=True); open(f"{out}/try/index.html", "w").write(heme)
+# It opens without a network, and can be put beside the other programs of a phone or a computer, from the browser alone.
+shutil.copy(f"{root}/site/sw.js", f"{out}/try/sw.js")
+json.dump({"name": "Heme", "short_name": "Heme", "id": "./", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#0a0a0a", "theme_color": "#0a0a0a",
+           "icons": [{"src": "../icon.png", "sizes": "512x512", "type": "image/png"}]}, open(f"{out}/try/app.webmanifest", "w"))
 open(f"{out}/icon.png", "wb").write(base64.b64decode(re.search(r'id="icon"[^>]*base64,([^"]+)', heme)[1]))
 
 # Whoever hands out a copy hands these out with it (THIRD-PARTY.md).
