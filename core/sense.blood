@@ -340,8 +340,9 @@ fn Desk.said_read(mut d: Desk, line: str) {
     }
     let again = d.sense.again == text
     d.sense.again = ""
-    // "A note: …" said what it is, and what "undo" does is what was done last, which no guess of the words can know.
-    let clear = named_note_words(text) != "" || d.plain(text) == .Undo
+    // "A note: …" said what it is, and what "undo" does is what was done last, which no guess of the words can know;
+    // nor can it know what "close everything" or "that's wrong" are about.
+    let clear = named_note_words(text) != "" || d.plain(text) is .Undo | .AwayAll | .Wrong
     if again || clear || !d.sense_checks(text) || d.know_means(text) || d.needs_means(text) || d.meant_known(text) {
         d.submit(line)
         return
@@ -359,7 +360,8 @@ fn Desk.said_read(mut d: Desk, line: str) {
     let p = sense_ngram(text)
     if deed != "" {
         // "Write down that the key is under the pot" says itself what it is; the rest is the person's own words, about anything.
-        if deed == sense_kind("widget notes") && said_fits_short(said_heard(text), "note.down").len() > 0 { return }
+        // So does "take a note": the everyday table read it as a note, and nothing else is in it.
+        if deed == sense_kind("widget notes") && (said_fits_short(said_heard(text), "note.down").len() > 0 || everyday(text).starts_with("a note saying")) { return }
         // Every word of "tablets twice a day" was understood, and medicine is named in it.
         if pill_whole(text, was.store.files) { return }
         // The same for one that names its day and its hour: "Zahnarzt heute um 10:30" is no guess.
@@ -381,7 +383,7 @@ fn Desk.said_read(mut d: Desk, line: str) {
         return
     }
     if d.sense_lost() {
-        d.sense_offers(text, p, "")
+        d.sense_offers(text, p, "", true)
         d.sense_find(text)
     }
 }
@@ -410,11 +412,29 @@ fn Desk.sense_doubt(mut d: Desk, text: str, deed: str, p: Vec<u64>) {
     d.log_note(.Info, "meaning", "asked", [("deed", log_word(deed))])
     d.glass.answer = [Line { text: d.word("sense.ask"), tone: 1 }]
     let out: Vec<NextUp> = [NextUp { say: d.sense_say(deed), line: text.clone(), does: .Line }]
+    let w = said_words(text)
     for (name, v) in sense_order(p) {
         if out.len() >= 2 || v < SENSE_OFFER { break }
-        if name != deed && name != "none" && sense_line(name) != "" { out.push(NextUp { say: d.sense_say(name), line: sense_line(name), does: .Line }) }
+        if name != deed && name != "none" && sense_line(name) != "" && sense_cued(w, name) { out.push(NextUp { say: d.sense_say(name), line: sense_line(name), does: .Line }) }
     }
     d.offer(move out, "")
+}
+
+/// Words that belong to each meaning, in the five languages, folded as `said_words` folds them. The n-gram reads
+/// letters, so "a piano" looks to it like "Arabic" and "five miles" like the weather; a meaning is offered as a button
+/// only when the sentence has one of its own words. A word of four letters or more also counts at the start of a
+/// longer one: "remind" in "reminder".
+const SENSE_CUES: str = "timer=timer timers minuteur minuterie temporizador eieruhr مؤقت تايمر|remind=remind alarm wake erinner wecker weck rappel reveil alarme recuerd recordatorio alarma despiert ذكرني تذكير منبه صحيني|event=calendar appointment meeting schedule termin kalender rendez-vous agenda cita reunion calendario موعد اجتماع تقويم|agenda=today plans planned agenda heute aujourd'hui hoy اليوم|calendar=calendar kalender calendrier calendario تقويم|time=time uhr zeit heure hora الساعه وقت|clock=clock uhr horloge reloj ساعه الساعه|world_clock=world cities welt monde mundo|weather=weather wetter meteo tiempo clima forecast rain regen pluie lluvia hot heiss chaud calor cold kalt froid frio sunny snow schnee neige nieve umbrella temperature طقس مطر حر برد|list_new=list liste lista قائمه shopping einkauf courses compras|note=note notes notiz nota ملاحظه|countdown=until countdown bis jusqu hasta متى|counter=count counter score zahl compte contar عداد|habit=habit tracker gewohnheit habitude habito عاده|convert=convert umrechnen convertir kilometer kilometers miles mile meters inches pounds kilos euro euros dollar dollars currency wahrung devise moneda تحويل|split=split bill teilen partager dividir cuenta rechnung addition فاتوره|calculator=calculator calculate rechner rechnen calcul calculadora percent حاسبه|stopwatch=stopwatch stoppuhr chronometre cronometro|breathing=breathe breathing breath atmen respirer respirar calm relax stress تنفس|dice=dice wurfel des dado dados coin munze piece نرد|news=news headlines nachrichten actualites noticias اخبار|flashcards=flashcards vocabulary karteikarten vokabeln cartes tarjetas|quiz=quiz abfragen interroge pregunta|prayer=prayer prayers pray gebet priere oracion salat صلاه اذان|price_list=price prices preis preise prix precio precios اسعار|timetable=timetable stundenplan schedule horario جدول|write=write letter essay brief schreiben ecrire lettre escribir carta اكتب رساله|game=game games play spiel spielen jeu jouer juego jugar لعبه العب snake|print=print drucken imprimer imprimir طباعه|larger=bigger larger big gross grosser grand grande agrandir كبر اكبر|smaller=smaller small klein kleiner petit pequeno pequena صغر اصغر|dark=dark night dunkel sombre nuit oscuro noche داكن ليلي|light=light hell clair claro فاتح|undo=undo wrong ruckgangig annuler deshacer تراجع|help=help hilfe aide ayuda مساعده|past=happened yesterday before gestern hier ayer passiert امس|language=language languages sprache langue idioma english arabic german french spanish englisch deutsch francais espanol arabisch anglais allemand arabe ingles aleman لغه عربي انجليزي"
+
+/// Whether a sentence has a word of its own for a meaning (SENSE_CUES).
+fn sense_cued(w: Vec<str>, name: str) -> bool {
+    for row in SENSE_CUES.split("|") {
+        if !row.starts_with("$name=") { continue }
+        for cue in said_words(row[name.len() + 1..row.len()]) {
+            for x in w { if x == cue || cue.len() >= 4 && x.starts_with(cue) { return true } }
+        }
+    }
+    false
 }
 
 /// The other one of two meanings that a model mixes up, because their sentences lie close together.
@@ -423,11 +443,13 @@ fn sense_opposite(name: str) -> str {
 }
 
 /// Buttons for what the words most likely mean, before the tables' own nearest things. Opposites come together.
-fn Desk.sense_offers(mut d: Desk, text: str, p: Vec<u64>, but: str) {
+/// `letters`: the meaning comes from the n-gram, which only reads letters, so the sentence must have a word of it.
+fn Desk.sense_offers(mut d: Desk, text: str, p: Vec<u64>, but: str, letters: bool) {
     let out: Vec<NextUp> = []
+    let w = said_words(text)
     for (name, v) in sense_order(p) {
         if out.len() >= 2 || v < SENSE_OFFER { break }
-        if name == "none" || name == but || sense_line(name) == "" || out.any({ o => o.line == sense_line(name) }) { continue }
+        if name == "none" || name == but || sense_line(name) == "" || letters && !sense_cued(w, name) || out.any({ o => o.line == sense_line(name) }) { continue }
         out.push(NextUp { say: d.sense_say(name), line: sense_line(name), does: .Line })
         let other = sense_opposite(name)
         if other != "" && out.len() < 2 { out.push(NextUp { say: d.sense_say(other), line: sense_line(other), does: .Line }) }
@@ -550,7 +572,7 @@ fn Desk.sense_done(mut d: Desk, id: u64, ok: bool, text: str) {
         }
     }
     let p: Vec<u64> = sense_head(v)
-    d.sense_offers(line, p, "")
+    d.sense_offers(line, p, "", false)
 }
 
 /// A timer by the one number in the sentence, in minutes, or in hours where an hour is named. "" when the number
