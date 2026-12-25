@@ -269,6 +269,7 @@ DAY = [
     ("read.normal", "The usual speed again.", "عدت إلى السرعة المعتادة.", "Wieder im üblichen Tempo.", "De nouveau à la vitesse habituelle.", "Otra vez a la velocidad de siempre."),
     ("read.slowest", "This is as slow as I read.", "هذه أبطأ سرعة أقرأ بها.", "Langsamer lese ich nicht.", "Je ne lis pas plus lentement.", "No leo más despacio que esto."),
     ("read.fastest", "This is as fast as I read.", "هذه أسرع سرعة أقرأ بها.", "Schneller lese ich nicht.", "Je ne lis pas plus vite.", "No leo más rápido que esto."),
+    ("cal.had", "That is in your calendar already: {what}, {when}.", "هذا في تقويمك أصلاً: {what}، {when}.", "Das steht schon in Ihrem Kalender: {what}, {when}.", "C’est déjà dans votre calendrier : {what}, {when}.", "Eso ya está en su calendario: {what}, {when}."),
     ("cal.added", "In your calendar: {what}, {when}.", "في تقويمك: {what}، {when}.", "In Ihrem Kalender: {what}, {when}.", "Dans votre calendrier : {what}, {when}.", "En su calendario: {what}, {when}."),
     ("cal.rings", "It rings 30 minutes before.", "يرن قبل 30 دقيقة.", "Es klingelt 30 Minuten vorher.", "Il sonne 30 minutes avant.", "Suena 30 minutos antes."),
     ("cal.rings.day", "It rings that morning at 8:00.", "يرن صباح ذلك اليوم الساعة 8:00.", "Es klingelt an dem Morgen um 8:00.", "Il sonne ce matin-là à 8:00.", "Suena esa mañana a las 8:00."),
