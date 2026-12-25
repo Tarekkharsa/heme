@@ -2037,6 +2037,7 @@ WEEK = [
     ("past.rewind.done", "Everything is as it was {when}. Undo takes that back.", "كل شيء كما كان {when}. التراجع يلغي ذلك.", "Alles ist, wie es {when} war. Rückgängig nimmt das zurück.", "Tout est comme c’était {when}. Annuler revient en arrière.", "Todo está como estaba {when}. Deshacer lo revierte."),
     ("past.rewind.none", "Nothing has changed since {when}.", "لم يتغيّر شيء منذ {when}.", "Seit {when} hat sich nichts geändert.", "Rien n’a changé depuis {when}.", "No ha cambiado nada desde {when}."),
     ("past.far", "I don't remember further back than that.", "لا أتذكر أبعد من ذلك.", "Weiter zurück erinnere ich mich nicht.", "Je ne me souviens pas plus loin que cela.", "No recuerdo más atrás que eso."),
+    ("undo.stays", "Taken back, but you changed {name} since, so that stays.", "تم التراجع، لكنك غيّرت {name} بعد ذلك، فبقي كما هو.", "Zurückgenommen, aber Sie haben {name} seitdem geändert, das bleibt also.", "Annulé, mais vous avez changé {name} depuis, alors cela reste.", "Deshecho, pero usted cambió {name} después, así que eso se queda."),
     ("undo.made", "{name} is gone again.", "{name} ذهب مرة أخرى.", "{name} ist wieder weg.", "{name} a de nouveau disparu.", "{name} ya no está otra vez."),
     ("undo.removed", "{name} is back.", "{name} عاد.", "{name} ist wieder da.", "{name} est de retour.", "{name} ha vuelto."),
     ("undo.added", "“{what}” is off {name} again.", "«{what}» أُزيل من {name} مرة أخرى.", "„{what}“ ist wieder von {name} weg.", "« {what} » n’est plus dans {name}.", "«{what}» ya no está en {name}."),
