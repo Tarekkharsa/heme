@@ -1,0 +1,111 @@
+/// Small questions of a day, answered at once: "what day is 24 December", "how many days between 3 March and 14 July",
+/// "what week is it", "where did I park". The first two were kept as an appointment and a countdown before, which is
+/// worse than no answer: the calendar then held a question.
+namespace heme
+
+/// `kind` is "day", "span", "week", "car", "parked" or "" for none of these. `from_` and `to` count days since 1970.
+struct DatesWish { kind: str, from_: u64, to: u64 }
+
+/// A date as it is said in any of the languages, or none. What is left over makes it something else.
+fn dates_read(said: str) -> Option<AskDay> {
+    // The days until it are read in every language already, so the date is asked for that way.
+    for lead in ["days until", "wie viele tage bis", "combien de jours avant", "cuantos dias faltan para", "كم يوم باقي على"] {
+        let english = if lead == "days until" { "days until $said" } else { tongue_english("$lead $said") }
+        if !english.starts_with("days until ") { continue }
+        let .Some(r) = ask_read(english[11..english.len()].clone()) else { continue }
+        let .Some(got) = r.date() else { continue }
+        let rest = false
+        for w in r.words { if !w.used && !in_list("the on of a", w.low) { rest = true } }
+        if !rest { return .Some(got.0) }
+    }
+    .None
+}
+
+/// The day itself. One without a year is the next one from `after` on.
+fn dates_day(d: AskDay, after: u64) -> u64 {
+    if d.year != 0 { return ring_day_of(d) }
+    let year = w_date((after * 86400).to_i64(), 0).year.to_u64()
+    // Up to eight years, for the 29th of February.
+    for y in year..year + 9 {
+        let day = ring_day_of(AskDay { year: y, month: d.month, day: d.day })
+        if day != 0 && day >= after { return day }
+    }
+    0
+}
+
+fn Desk.dates_wish(d: Desk, line: str) -> DatesWish {
+    let none = DatesWish { kind: "", from_: 0, to: 0 }
+    if line.len() > 160 || d.dictating() { return none }
+    let w = said_heard(line)
+    if w.len() < 2 { return none }
+    let today = d.time() / RING_DAY
+    if said_is(w, "date.week") { return DatesWish { kind: "week", from_: today, to: 0 } }
+    if said_is(w, "car.where") { return DatesWish { kind: "car", from_: 0, to: 0 } }
+    if dates_parked(w) { return DatesWish { kind: "parked", from_: 0, to: 0 } }
+    for f in said_fits(w, "date.between") {
+        if f.len() != 2 { continue }
+        let (.Some(a), .Some(b)) = (dates_read(f[0]), dates_read(f[1])) else { continue }
+        // Both in this year when none was said, and the second after the first.
+        let first = if a.year != 0 { ring_day_of(a) } else { dates_day(a, less(today, w_date((today * 86400).to_i64(), 0).yearday())) }
+        let last = dates_day(b, first)
+        if first != 0 && last != 0 { return DatesWish { kind: "span", from_: smaller(first, last), to: larger(first, last) } }
+    }
+    for f in said_fits(w, "date.day") {
+        if f.len() != 1 { continue }
+        let .Some(a) = dates_read(f[0]) else { continue }
+        let day = dates_day(a, today)
+        if day != 0 { return DatesWish { kind: "day", from_: day, to: 0 } }
+    }
+    none
+}
+
+/// How many days of the year are over.
+fn WDate.yearday(t: WDate) -> u64 { (answer_days(t.year, t.month, t.day) - answer_days(t.year, 1, 1)).to_u64() }
+
+/// The week as calendars number them (ISO 8601): it begins on Monday, and week 1 holds the first Thursday.
+fn dates_week(day: u64) -> u64 {
+    // 1 January 1970 was a Thursday. The Thursday of this week decides which year the week belongs to.
+    let thursday = day + 3 - (day + 3) % 7
+    w_date((thursday * 86400).to_i64(), 0).yearday() / 7 + 1
+}
+
+/// "My car is on level 3": only with a place, since "my car is broken" is no place to look.
+fn dates_parked(w: Vec<str>) -> bool {
+    let places = said_row("know.place").split("|")
+    for f in said_fits(w, "car.said") { if f.len() == 1 && places.contains(f[0].split(" ")[0]) { return true } }
+    false
+}
+
+fn Desk.dates_said(d: Desk, day: u64) -> str { "${d.cal_date(day)} ${w_date((day * 86400).to_i64(), 0).year}" }
+
+/// Answers one of these. False when the line is somebody else's.
+pub fn Desk.dates_hears(mut d: Desk, line: str) -> bool {
+    let x = d.dates_wish(line)
+    if x.kind == "" { return false }
+    let today = d.time() / RING_DAY
+    let said = ""
+    if x.kind == "week" { said = d.word_with("date.week.is", "n", "${dates_week(x.from_)}") }
+    if x.kind == "span" { said = d.word("date.span").replace("{n}", "${x.to - x.from_}").replace("{a}", d.dates_said(x.from_)).replace("{b}", d.dates_said(x.to)) }
+    if x.kind == "day" {
+        let far = if x.from_ > today { x.from_ - today } else { today - x.from_ }
+        let key = if far == 0 { "date.today" } else if x.from_ > today { if far == 1 { "date.tomorrow" } else { "date.in" } } else if far == 1 { "date.yesterday" } else { "date.ago" }
+        // Who asks about 1985 wants the day of the week, and no 14,652 days.
+        said = if far > 731 { "${d.dates_said(x.from_)}." } else { d.word(key) }
+        said = said.replace("{date}", d.dates_said(x.from_)).replace("{n}", "$far")
+    }
+    if x.kind == "car" || x.kind == "parked" {
+        // It stands in one place, so the one before is forgotten.
+        let had: Vec<KnowFact> = [f.clone() for f in d.know_facts() if dates_parked(said_heard(f.text))]
+        if x.kind == "car" && had.len() > 0 {
+            d.know_show(had)
+            return true
+        }
+        said = if x.kind == "car" { d.word("car.none") } else {
+            for f in had { let _ = d.know_drop(f.text) }
+            d.know_keep(know_clean(line)).0
+        }
+    }
+    d.glass.answer = [Line { text: said, tone: 0 }]
+    d.stale = true
+    true
+}
