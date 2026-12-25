@@ -1494,7 +1494,7 @@ MEANT = [
     # that also puts things on a list. Only a time or a length counts (core/meant.blood).
     ("meant.set", "set it to *|set it for *|set that to *|put it on *|put it to *",
      "خليه *|خليها *|خله *|خلها *|غيره إلى *|غيرها إلى *|غيره ل*|غيرها ل*",
-     "mach *|mache *|mach es *|mach ihn *|mach sie *|mache es *|mache ihn *|mache sie *|stell es auf *|stell ihn auf *|stell sie auf *|stelle es auf *|stelle ihn auf *|stelle sie auf *|ändere es auf *|ändere ihn auf *|ändere sie auf *",
+     "mach * draus|mach * daraus|mache * daraus|mach *|mache *|mach es *|mach ihn *|mach sie *|mache es *|mache ihn *|mache sie *|stell es auf *|stell ihn auf *|stell sie auf *|stelle es auf *|stelle ihn auf *|stelle sie auf *|ändere es auf *|ändere ihn auf *|ändere sie auf *",
      "mets *|mets-le *|mets-la *|mets-le à *|mets-la à *|mettez *|mettez-le *|mettez-la *|mettez-le à *|mettez-la à *|fais-en *|faites-en *|change-le à *|change-la à *",
      "pon *|ponlo *|ponla *|ponlo a *|ponla a *|ponlo en *|ponla en *|ponga *|póngalo *|póngala *|póngalo a *|póngala a *|hazlo de *|hazla de *|cámbialo a *|cámbiala a *|déjalo en *|déjala en *"),
     # The thing that was meant, and the one that was taken instead: "the list, not the clock".
