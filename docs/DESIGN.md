@@ -1029,13 +1029,16 @@ pictures and says that this device can't. 33554432 it can take a photo into Heme
 268435456 it has a service whose key somebody gave (`core/keyring.blood`).
 536870912 it can keep a key of the person's own for an AI service, and make live calls with it: the `own` and `live` jobs, see "A key of the
 person's own".
+1073741824 its ears are a speech model it fetches once, after the person said yes (`core/ears.blood`, the page's `body/web/ears.js`): an
+`ears` job that says `get` where the language would stand, see below. Bit 4 beside it at the start means other ears of the body that stay
+on the device and hear meanwhile; the kernel sets bit 4 itself once the model answered `ready`.
 2147483648 it can run a small language model of its own, once the person said yes: the `brain` job, see "A model in the page".
 
 Helper programs (the terminal body starts them, each without a shell):
 
 | Kind | Given on stdin | Answers on stdout |
 | --- | --- | --- |
-| `ears` | a WAV file, 16 kHz mono 16-bit | the words |
+| `ears` | a WAV file, 16 kHz mono 16-bit. With power bit 1073741824 also `get\n`: fetch or wake the model | the words, or nothing for silence, noise and what it isn't sure of. For `get`: `ready MS`, how long a short sentence takes here |
 | `voice` | `VOICE SPEED\n` + text. VOICE is the person's language in two letters, such as `de`; a helper picks its voice for it | a WAV file, 24 kHz mono 16-bit |
 | `offers` | nothing | one JSON record per line: `{"name","risk","about","args":[{"name","about","max"}]}` |
 | `do` | one JSON record `{"id","name","args":{...}}` | text for the person; exit status 0 when done |
@@ -1253,6 +1256,21 @@ come after them, and neither may do more than the tables could ([lab/understand]
   reaches somebody). Then nothing is done: "Did you mean one of these?" offers what the tables read and what the n-gram reads, and
   saying the same sentence again does it as the tables read it. A widget changed (taken away and made again) is not judged. When the
   tables didn't understand, the n-gram's best guesses are the buttons.
+- **Ears of Heme's own**, for a body with power bit 1073741824 (the page, `body/web/ears.js`): Cohere Transcribe 2 Nano in ONNX Runtime
+  Web, on the graphics chip where a page may use one and in WebAssembly otherwise. It writes down English, Arabic, German, French and
+  Spanish, finds the language by itself, and is asked a second time with the person's language only when it is unsure. The body says at
+  its start how large the files are for this device (`@ears MEGABYTES`: about 400, or 570 where the chip can't reckon with half-size
+  numbers or there is none). Where nothing hears yet, a press of talk puts one question with every way as a button: these ears, with
+  their size and that the sound stays on the device; the person's own key, where the body keeps one; or not now. "Hear me here", pressed
+  or typed at the device, is the yes (`private/ears`, a line per device); said aloud it only opens a card that a touch answers. Then the
+  kernel sends `ears` with `get`. The body fetches each file in pieces of 4 MB, keeps them, checks the whole file by its SHA-256 and
+  goes on from the last whole piece after a break; it tells how far it is (`@ears.part N` of a hundred), which stands on the screen at
+  every tenth and whenever talk is pressed. A fetch that failed is tried again after 20 seconds, then after twice as long each time, and
+  at once at a press. `ready MS` says how long three seconds of speech take: above 2.5 seconds the person is told the number. Whoever
+  pressed talk in the half minute before is then in a call without pressing again. After a start the model is woken without a word.
+  Silence, noise and whatever the model wasn't sure of come back as nothing (the bounds are in `body/web/ears.js`, measured on speech
+  and on seventy sounds that are not speech). Other ears of the browser are used meanwhile only where they stay on the device, and the
+  question comes when they fail; ears that would send the sound away are not offered by a body that can fetch these.
 - **The `meaning` job**, for a body with power bit 134217728 (the page and Android, `body/web/meaning.js`), after the person said yes by
   touch on that device (`private/meaning`, a line per device; `no ID` when they said no). The body fetches e5-small and ONNX Runtime
   Web once (about 150 MB, each file checked by its SHA-256), keeps them on the device, and answers a sentence with its vector. The kernel

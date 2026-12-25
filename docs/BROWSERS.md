@@ -27,19 +27,31 @@ is skipped. Pictures go to `out/shots/engines/`, with what a screen reader finds
 | The microphone (https or this machine only) | yes | yes | yes |
 | Understands more of what you say with a model on the device, after a yes (the `meaning` job; `node tools/meaning_web_test.mjs`) | yes, tried | not tried; needs WebAssembly SIMD | not tried; needs WebAssembly SIMD |
 | Understands free talk and answers plain questions with an AI in the page, after a yes (the `brain` job, 3.4 GB; `node tools/brain_web_test.mjs`, and `tools/brain_real_test.mjs` with the real model) | on a computer with a graphics card the browser can use (WebGPU) and 8 GB of memory; tried in Chrome 158 on Linux with WebGPU switched on. Not on a phone | not tried; needs WebGPU and JSPI | not tried; needs WebGPU, JSPI and relaxed SIMD |
-| Heme hears by itself, without a computer in the circle | Chrome 139 and later, where the speech pack is on the device | no | no |
+| Heme hears by itself, without a computer in the circle, with ears it fetches once after a yes (the `ears` job; `node tools/ears_web_test.mjs real`) | yes, tried | yes, tried | yes, tried |
+| The browser's own ears, used until Heme's are here | Chrome 139 and later, where the speech pack is on the device | no | no |
 | A notice of the system when something rings | yes | yes | only from the home screen, see below |
 | Shaking when something rings | Android | no | no |
 | Full screen button | yes | yes | not on an iPhone |
 | The phone's share sheet | Android | Android | yes |
 
-Heme hears speech in Firefox and Safari through a computer in the circle, as on a watch. Safari has ears of its own (`webkitSpeechRecognition`),
-but they send the sound to Apple and can't say whether they do, so Heme doesn't use them. Firefox has none.
+Heme hears by itself in all three: after one yes it fetches a helper that understands English, Arabic, German, French and Spanish
+(about 570 MB, or about 400 MB where the graphics chip reckons with half-size numbers), keeps it on the device and hears with it from
+then on, also without the internet. The sound never leaves the device. `node tools/ears_web_test.mjs real` fetches it in each engine over
+a line that breaks off once, and lets it hear ten sentences said by natural voices in the five languages, silence and noise. In the
+container, without a graphics chip for pages, each engine wrote all ten down right; after the button was let go, half of them were there
+within about 2.3 seconds in Firefox, 3.2 in WebKit and 3.5 in Chromium, and the slowest took 3.3, 5 and 9 seconds. A device that needs longer than two and a half
+seconds for a sentence is told so once, in seconds. Firefox has no sound card in the container, so there the test gives the kernel
+the sound the page's microphone would give. It was not tried on a real phone yet: a phone needs room for the helper in its memory, and one
+that says it has less than 4 GB isn't offered it. Where the helper can't run, Heme hears through a computer in the circle, as on a watch.
+
+Until its own ears are here, Heme uses the browser's where they stay on the device (Chrome 139 and later with the speech pack). Safari has
+ears of its own (`webkitSpeechRecognition`), but they send the sound to Apple and can't say whether they do, so Heme doesn't use them.
+Firefox has none.
 
 ## When the browser throws things away
 
 A browser may delete what a page keeps: when the device runs short of room, and Safari after seven days in which Safari was used but this
-page wasn't opened. A page on the home screen of an iPhone counts its days apart and is spared. Heme asks the browser to keep its things
+page wasn't opened. The helper that hears is among those things, and is fetched again when it is gone. A page on the home screen of an iPhone counts its days apart and is spared. Heme asks the browser to keep its things
 for good (`navigator.storage.persist()`) at the first press after it started with something to lose. Chrome decides by itself, Firefox asks
 the person, Safari says yes on the home screen. If the answer is no, Heme says once, on its first screen:
 

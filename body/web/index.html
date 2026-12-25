@@ -56,6 +56,7 @@
 <div id="notice" role="alert" hidden><span id="why"></span><button id="here" type="button">Use it here</button><button id="over" type="button" hidden>Start over here</button></div></div>
 <div id="keys" role="toolbar"></div>
 <script type="text/plain" id="meaning">@MEANING@</script>
+<script type="text/plain" id="ears">@EARS@</script>
 <script type="text/plain" id="brain">@BRAIN@</script>
 <script>@OWN@</script>
 <script>
@@ -237,6 +238,7 @@ function born(crashed) {
   pass(load(), (p, n) => e.heme_load(h, p, n, crashed ? 1 : 0));
   /* The browser's language, so that somebody who reads only Arabic is met in Arabic. The person's own choice wins. */
   pass(bytes('@language ' + (navigator.language || '').slice(0, 40)), (p, n) => e.heme_note(h, p, n));
+  if (earSize) pass(bytes('@ears ' + earSize), (p, n) => e.heme_note(h, p, n));
   buf = e.blood_alloc(CAP, 16) >>> 0;
   if (battery) e.heme_battery?.(h, Math.round(battery.level * 100), battery.charging ? 2 : 1);
   mediaBorn(); own.born();
@@ -452,6 +454,31 @@ function play(want) {
    is what the kernel recorded, given as a track and then let go: nothing is kept, and the browser never opens
    a microphone of its own. */
 const Recog = window.SpeechRecognition;
+/* Ears of Heme's own (body/web/ears.js): a speech model that hears English, Arabic, German, French and Spanish on this
+   device, in every browser, fetched once after the person said yes to the kernel's question. The worker says at the
+   start how large it would be here (`@ears MB`); the kernel asks, sends `ears` with `get`, hears how far the fetch is
+   (`@ears.part N` of a hundred), and after `ready` every `ears` job goes to the model. The worker keeps it between
+   kernels. Not without SIMD, and not on a device with too little memory for it. */
+const canEar = canHear && !!(window.Worker && window.indexedDB && WebAssembly.validate?.(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]))) && (navigator.deviceMemory ?? 4) >= 4;
+let earer = null, earSize = 0, earReady = false, earGen = 0, earPart = -1, earKnown = () => {};
+const earAsked = canEar ? new Promise(r => { earKnown = r; }) : null;
+function hark(id, kind, lang, wav) {
+  if (!earer) {
+    earer = new Worker(URL.createObjectURL(new Blob([document.getElementById('ears').textContent], { type: 'text/javascript' })), { type: 'module' });
+    earer.onmessage = ev => {
+      const { id, ok, text, part, of } = ev.data;
+      if (id === 'ask') { earSize = parseInt(text) || 0; earKnown(); if (earSize && e) note('@ears ' + earSize); return; }
+      if (id?.[0] !== earGen) return;
+      if (of) { const n = Math.floor(100 * part / of); if (n !== earPart) { earPart = n; note('@ears.part ' + n); } return; }
+      if (id[2] && ok) earReady = true;
+      guard(() => pass(bytes(text), (p, k) => e.heme_job_in(h, id[1], ok ? 1 : 0, p, k)));
+    };
+    earer.onerror = () => { earer = null; earReady = false; earKnown(); };
+  }
+  if (kind === 'get') navigator.storage?.persist?.().catch(() => {}); /* what was fetched should stay */
+  earer.postMessage({ id: kind === 'ask' ? 'ask' : [earGen, id, kind === 'get'], kind, lang, wav, from: window.heme?.earsFrom || '' }, wav ? [wav.buffer] : []);
+}
+if (canEar) hark(0, 'ask');
 const PLACE = { en: 'en-US', ar: 'ar-SA', de: 'de-DE', fr: 'fr-FR', es: 'es-ES' };
 const placed = code => (navigator.languages || []).find(l => l.toLowerCase().split('-')[0] === code) || PLACE[code] || code;
 let canSpeak = false, canWrite = 0; /* 0 no ears, 1 here, 2 they send the sound away */
@@ -465,8 +492,9 @@ const speechKnown = Promise.race([Promise.all([
     const here = await Recog.available({ langs, processLocally: true });
     if (here === 'available') canWrite = 1;
     else if (await Recog.available({ langs, processLocally: false }) === 'available') canWrite = 2;
-  })().catch(() => {}) : null]), new Promise(r => setTimeout(r, 300))]);
-const speechPowers = () => (canSpeak ? 8 | 262144 | 1048576 : 0) | (canWrite ? 4 | 262144 : 0) | (canWrite === 2 ? 524288 : 0);
+  })().catch(() => {}) : null, earAsked]), new Promise(r => setTimeout(r, 300))]);
+/* With ears of Heme's own, the browser's are used only until those are here, and only where they stay on the device. */
+const speechPowers = () => (canSpeak ? 8 | 262144 | 1048576 : 0) | (canEar ? 1073741824 | 262144 | (canWrite === 1 ? 4 : 0) : (canWrite ? 4 | 262144 : 0) | (canWrite === 2 ? 524288 : 0));
 let saying = null, writing = null, unwritten = []; /* one sentence at a time, and the others wait */
 /* "de 0.80" and a sentence: said in that language, at that speed, and answered when it was said. */
 function speak(id, head, text) {
@@ -515,7 +543,7 @@ async function write(id, lang, wav) {
 /* A key of the person's own: a larger AI, and a live call. */
 const own = Own(s => note(s), () => soon());
 /* A new kernel knows nothing of the jobs of the one before. */
-function quiet() { own.quiet(); meaningGen++; if (saying) speechSynthesis.cancel(); saying = null; unwritten = []; writing?.stop(); writing = null; }
+function quiet() { own.quiet(); meaningGen++; earGen++; earPart = -1; if (saying) speechSynthesis.cancel(); saying = null; unwritten = []; writing?.stop(); writing = null; }
 /* The meaning of a sentence, from e5-small on this device (body/web/meaning.js, docs/DESIGN.md, Meaning). The kernel fetches
    nothing before the person said yes, decides everything itself, and goes on without the answer; the worker keeps the
    model between kernels, and what it answers a kernel that is gone is dropped. Not on small devices or without SIMD. */
@@ -534,11 +562,15 @@ function mean(id, kind, text) {
 function job(b) {
   const nl = b.indexOf(10), [ids, kind, of] = new TextDecoder().decode(b.subarray(0, nl)).split(' '), id = parseInt(ids), rest = b.slice(nl + 1);
   if (kind === 'voice' && canSpeak) { const t = new TextDecoder().decode(rest), i = t.indexOf('\n'); return speak(id, t.slice(0, i), t.slice(i + 1)); }
-  if (kind === 'ears' && canWrite) { const i = rest.indexOf(10); return write(id, placed(new TextDecoder().decode(rest.subarray(0, i))), rest.slice(i + 1)); }
+  if (kind === 'ears' && (canEar || canWrite)) {
+    const i = rest.indexOf(10), lang = new TextDecoder().decode(rest.subarray(0, i));
+    if (canEar && (lang === 'get' || earReady)) return hark(id, lang === 'get' ? 'get' : 'hear', lang, rest.slice(i + 1));
+    if (canWrite) return write(id, placed(lang), rest.slice(i + 1));
+  }
   if (kind === 'brain' && canThink) return brain(id, new TextDecoder().decode(rest).trim());
   if (kind === 'meaning' && canMean) { const t = new TextDecoder().decode(rest), i = t.indexOf('\n'); return mean(id, t.slice(0, i), t.slice(i + 1)); }
   if (kind === 'own' || kind === 'live') return own.job(kind, new TextDecoder().decode(rest));
-  if (kind === 'stop') { if (saying?.id === id) { saying = null; speechSynthesis.cancel(); } unwritten = unwritten.filter(j => j[0] !== id); if (writing?.id === id) { writing.stop(); writing = null; if (unwritten.length) write(...unwritten.shift()); } return; }
+  if (kind === 'stop') { if (earReady) earer?.postMessage({ id: [earGen, id, false], kind: 'stop' }); if (saying?.id === id) { saying = null; speechSynthesis.cancel(); } unwritten = unwritten.filter(j => j[0] !== id); if (writing?.id === id) { writing.stop(); writing = null; if (unwritten.length) write(...unwritten.shift()); } return; }
   pass(bytes('A browser has no helper programs.'), (p, n) => e.heme_job_in(h, id, 0, p, n));
 }
 
