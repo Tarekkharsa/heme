@@ -7,7 +7,12 @@ fn Desk.house_hears(mut d: Desk, line: str) -> bool {
     if line.len() > 200 || d.settle.typing != "" { return false }
     let w = said_heard(line)
     if w.len() == 0 { return false }
-    d.house_took(line, w) || d.house_saved(w) || d.house_turn(line, w) || d.house_owes(line, w) || d.house_notes(line, w)
+    // "What can I cook with eggs and rice" is answered as "a recipe" is.
+    if said_fits(w, "recipe.with").len() > 0 {
+        let own = tongue_of(line)
+        return d.answers(if own == "de" { "ein rezept" } else if own == "fr" { "une recette" } else if own == "es" { "una receta" } else if own == "ar" { "وصفة" } else { "a recipe" })
+    }
+    d.house_took(line, w) || d.house_saved(w) || d.house_turn(line, w) || d.house_owes(line, w) || d.house_notes(line, w) || d.house_weight(w) || d.house_todo(line, w)
 }
 
 /// "I took my aspirin": ticked on the medicine list, when it is called so there and it is clear which one is meant.
@@ -163,5 +168,36 @@ fn Desk.house_notes(mut d: Desk, line: str, w: Vec<str>) -> bool {
         return true
     }
     // A widget that is called so, or nothing: others look.
+    false
+}
+
+/// "How much did I lose": the weight now, and against the first one that was told.
+fn Desk.house_weight(mut d: Desk, w: Vec<str>) -> bool {
+    if !said_is(w, "weight.change") { return false }
+    let name = d.measure_for("weight")
+    if name == "" { d.glass.answer = [Line { text: d.word("weight.none"), tone: 0 }]; return true }
+    let .List(xs) = d.thing_kept(name, "entries") else { return false }
+    if xs.len() == 0 { d.glass.answer = [Line { text: d.word("weight.none"), tone: 0 }]; return true }
+    let unit = w_show(d.thing_kept(name, "unit"))
+    let (.Num(was), .Num(now)) = (w_ring_field(xs[0], "value"), w_ring_field(xs[xs.len() - 1], "value")) else { return false }
+    let key = if now < was { "weight.less" } else if now > was { "weight.more" } else { "weight.now" }
+    let off = if now < was { was - now } else { now - was }
+    d.show_on(name)
+    d.glass.answer = [Line { text: d.word_with(key, "now", d.measure_said(now, -1, unit)).replace("{name}", d.word("measure.name.weight")).replace("{n}", d.measure_said(off, -1, unit)).replace("{was}", d.measure_said(was, -1, unit)), tone: 0 }]
+    true
+}
+
+/// "I have to clean, shop and study": three things or more are a list. One or two stay a wish, which may be a reminder
+/// or an entry in the calendar.
+fn Desk.house_todo(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    for got in said_fits(w, "todo.several") {
+        let things: Vec<str> = []
+        for t in list_split(line, got[0]) { let x = d.added_what(line, t); if x != "" { things.push(x) } }
+        // A day or an hour in it belongs to a calendar, and what is bought to the shopping list.
+        if things.len() < 3 || things.any({ t => t.split(" ").len() > 5 }) || said_words(line).any({ x => ask_is_digit(x.byte(0)) || ask_day_named(x) > 0 || in_list("tomorrow tonight buy get", x) }) { continue }
+        for l in d.list_names() { if title_kind(l) == "to-do" { return d.list_add(l, things) } }
+        d.make("a to-do list with ${std.text.join(things, ", ")}", "")
+        return true
+    }
     false
 }
