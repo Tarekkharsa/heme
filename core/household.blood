@@ -1,0 +1,167 @@
+/// Small sentences of a home about things that are there already: "I took my aspirin", "I saved 50", "whose turn is it
+/// to do the dishes", "Omar owes me 50", "read my notes". Each one is answered from the thing that keeps it, and
+/// nothing is made for it.
+namespace heme
+
+fn Desk.house_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 200 || d.settle.typing != "" { return false }
+    let w = said_heard(line)
+    if w.len() == 0 { return false }
+    d.house_took(line, w) || d.house_saved(w) || d.house_turn(line, w) || d.house_owes(line, w) || d.house_notes(line, w)
+}
+
+/// "I took my aspirin": ticked on the medicine list, when it is called so there and it is clear which one is meant.
+fn Desk.house_took(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    if habit_asks(line, said_words(line)) { return false }
+    let now = ring_local(d.env().utc, d.zone) % RING_DAY / 60_000
+    for got in said_fits(w, "med.took.any") {
+        let best: u64 = 0
+        let hits: Vec<(str, u64, str, bool)> = []
+        for name in d.things_of("took: ") {
+            if title_kind(name) != "medicine" { continue }
+            let .List(xs) = d.thing_kept(name, "items") else { continue }
+            let today = thing_whole(d.thing_let(name, "day"), -1)
+            for i in 0..xs.len() {
+                let called = w_show(w_ring_field(xs[i], "name"))
+                let fit = list_fits(called, got[0])
+                if fit == 0 || fit < best { continue }
+                if fit > best { hits.clear(); best = fit }
+                hits.push((name.clone(), i, called, thing_whole(w_ring_field(xs[i], "day"), -2) == today))
+            }
+        }
+        if hits.len() == 0 { continue }
+        // The same one twice a day, or only "my pills": the one whose hour is nearest. Far from every hour nobody can
+        // know which was meant, and a wrong tick on a medicine is worse than none.
+        let pick = hits.len()
+        let near: i64 = 181
+        for k in 0..hits.len() {
+            let .List(xs) = d.thing_kept(hits[k].0, "items") else { continue }
+            let off = thing_whole(w_ring_field(xs[hits[k].1], "at"), 0) - now.to_i64()
+            if off < 0 { off = 0 - off }
+            if hits.len() == 1 || off < near { pick = k; near = off }
+        }
+        if pick == hits.len() { return false }
+        let one = hits[pick].clone()
+        if !one.3 && !d.thing_do(one.0, "tick", [.Num(one.1.to_i64() * W_ONE)]) { return false }
+        d.show_on(one.0)
+        d.list_told(d.word_with("med.took.now", "what", one.2))
+        return true
+    }
+    false
+}
+
+/// "I saved 50": into the goal there is. With several goals it is asked which.
+fn Desk.house_saved(mut d: Desk, w: Vec<str>) -> bool {
+    for got in said_fits(w, "money.put.by") {
+        let sum = got[0].split(" ")[0]
+        if got[0].split(" ").len() > 2 || tally_cents(sum) is .None { continue }
+        for name in d.things_of(MONEY_MARK) {
+            let goals = d.money_goals(name)
+            if goals.len() == 0 { continue }
+            if goals.len() == 1 { return d.money_hears("put $sum into ${goals[0].0}") }
+            d.glass.answer = [Line { text: d.word("money.put.which"), tone: 0 }]
+            let out: Vec<NextUp> = []
+            for g in goals { if out.len() < 4 { out.push(NextUp { say: clipped(g.0, 24), line: "put $sum into ${g.0}", does: .Line }) } }
+            d.offer(move out, "")
+            return true
+        }
+        d.glass.answer = [Line { text: d.word("money.saved.none"), tone: 0 }]
+        return true
+    }
+    false
+}
+
+/// "Whose turn is it to do the dishes": as the chore chart says for this week.
+fn Desk.house_turn(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    let asks = said_is(w, "doing.who") || said_fits(w, "doing.who.what").len() > 0 || d.answer_to(line) is .Some(a) && a.what == "chores-who"
+    if !asks { return false }
+    let own = list_key(line)
+    for name in d.things_of("keep jobs = [") {
+        if title_kind(name) != "chores" { continue }
+        let .List(people) = d.thing_kept(name, "people") else { continue }
+        let .List(jobs) = d.thing_kept(name, "jobs") else { continue }
+        if people.len() == 0 || jobs.len() == 0 { continue }
+        let week = larger(thing_whole(d.thing_let(name, "week"), 0).to_u64(), 0)
+        let all: Vec<Line> = []
+        let some: Vec<Line> = []
+        for i in 0..jobs.len() {
+            let job = w_show(w_ring_field(jobs[i], "name"))
+            let l = Line { text: d.word_with("chore.turn", "job", job).replace("{name}", w_show(people[(i + week) % people.len()])), tone: 0 }
+            if list_key(job).any({ k => own.any({ x => thing_near(x, k) }) }) { some.push(l.clone()) }
+            if all.len() < 8 { all.push(move l) }
+        }
+        d.show_on(name)
+        d.glass.answer = if some.len() > 0 { some } else { all }
+        return true
+    }
+    false
+}
+
+/// "Omar owes me 50 dollars": kept in these words, with everything else that was told, until it is paid back.
+fn Desk.house_owes(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    let words = said_row("owe.word")
+    let facts = [f.clone() for f in d.know_facts() if know_words(f.text).any({ x => said_listed(words, x) })]
+    let all = said_is(w, "owe.all")
+    for key in ["owe.ask", "owe.paid"] {
+        for got in said_fits(w, key) {
+            let want = know_words(got[got.len() - 1])
+            let hits = [f.clone() for f in facts if know_holds(know_words(f.text), want)]
+            if hits.len() == 0 { d.know_says(d.word("owe.none")); return true }
+            if key == "owe.ask" { d.know_show(hits); return true }
+            if hits.len() > 1 { d.know_forget(line, got[0]); return true }
+            let _ = d.know_drop(hits[0].text)
+            d.list_told(d.word_with("owe.settled", "what", d.know_shown(hits[0])))
+            return true
+        }
+    }
+    if all {
+        if facts.len() == 0 { d.know_says(d.word("owe.none")) } else { d.know_show(facts) }
+        return true
+    }
+    // An amount has to be in it: "he owes me an apology" is no money.
+    if said_fits(w, "owe.tell").len() == 0 || !w.any({ x => x.len() > 0 && (ask_is_digit(x.byte(0)) || x.starts_with("$") || x.starts_with("€") || x.starts_with("£")) }) || habit_asks(line, said_words(line)) { return false }
+    d.know_tell([ask_capital(know_clean(line))], "")
+    true
+}
+
+/// "Read my notes", "delete the note about the school".
+fn Desk.house_notes(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    let read = said_is(w, "note.read")
+    let toss = said_fits(w, "note.toss")
+    if !read && toss.len() == 0 { return false }
+    let found: Vec<(str, u64, str)> = []
+    for name in d.note_books() {
+        let .List(xs) = d.thing_kept(name, "notes") else { continue }
+        for i in 0..xs.len() { found.push((name.clone(), i, w_show(w_ring_field(xs[i], "what")))) }
+    }
+    if read {
+        if found.len() == 0 {
+            // What was told to be remembered is what a person may mean, too.
+            let told = d.know_facts()
+            if told.len() > 0 { d.know_show(told) } else { d.glass.answer = [Line { text: d.word("note.empty"), tone: 0 }] }
+            return true
+        }
+        d.show_on(found[0].0)
+        d.glass.answer = []
+        for f in found { if d.glass.answer.len() < 6 { d.glass.answer.push(Line { text: f.2.clone(), tone: 0 }) } }
+        return true
+    }
+    for got in toss {
+        let key = list_key(got[0])
+        let hits = [f.clone() for f in found if key.len() > 0 && key.all({ k => list_key(f.2).contains(k) })]
+        if hits.len() == 0 { continue }
+        if hits.len() > 1 {
+            d.glass.answer = [Line { text: d.word("note.toss.which"), tone: 0 }]
+            let out: Vec<NextUp> = []
+            for h in hits { if out.len() < 4 { out.push(NextUp { say: clipped(h.2, 28), line: "delete the note that says ${h.2}", does: .Line }) } }
+            d.offer(move out, "")
+            return true
+        }
+        if !d.thing_do(hits[0].0, "toss", [.Num(hits[0].1.to_i64() * W_ONE)]) { return false }
+        d.show_on(hits[0].0)
+        d.list_told(d.word_with("note.tossed", "what", clipped(hits[0].2, 60)))
+        return true
+    }
+    // A widget that is called so, or nothing: others look.
+    false
+}

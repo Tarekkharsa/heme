@@ -291,6 +291,9 @@ ROWS = [
      "ich habe * genommen|ich hab * genommen|ich habe meine * genommen|ich habe schon * genommen",
      "j'ai pris *|j'ai déjà pris *",
      "tomé *|ya tomé *|me tomé *|he tomado *"),
+    # The same with the medicine's own name, which has to be on the list: "I took aspirin".
+    ("med.took.any", "i took *|i just took *|i've taken *|i have taken *|i've just taken *|i have just taken *|i already took *|i've had *|just took *|took *",
+     "أخذت *|تناولت *|شربت *", "ich habe * genommen|ich hab * genommen|ich habe * eingenommen|* genommen|* eingenommen", "j'ai pris *|je viens de prendre *", "he tomado *|me he tomado *|tomé *|me tomé *|acabo de tomar *"),
     ("med.taken", "did i take my *|i can't remember if i took my *|i can't remember whether i took my *|i don't know if i took my *|i forgot if i took my *|i can't remember if i had my *|did i take *|have i taken my *|have i taken *|did i have my *|have i had my *|did i already take my *|have i already taken my *",
      "هل أخذت *|هل أخذت * اليوم|هل شربت *|أخذت * ولا لا|هل تناولت *",
      "habe ich * genommen|hab ich * genommen|habe ich schon * genommen|hab ich schon * genommen|habe ich heute * genommen|habe ich heute schon * genommen",
@@ -787,7 +790,7 @@ HABITS = [habit_week(n) for n in range(1, 7)] + [
     ("habit.did", "i|i've|ive|we|we've", "أنا|انا|لقد|قد", "ich|wir|hab|habe|bin|war", "je|j'ai|j|nous|suis|ai", "yo|hoy|fui|hice|sali|ya"),
     # How a question begins that only asks whether it was done.
     ("habit.asks", "did|have|had|was|were|do|does|when|what|how|is|am|are|why|where|who|whether|if|can|could|should", "هل|متى|كم|ماذا|لماذا|أين", "hab|habe|haben|bin|war|wann|was|wie|warum|wo|ob", "ai|est|suis|quand|comment|pourquoi|combien", "cuándo|cuánto|cómo|qué|dónde"),
-    ("habit.did.fill", "i|i've|ive|we|we've|have|has|went|did|done|my|our|today|this|morning|afternoon|evening|tonight|already|just|for|a|an|go|going|got|had|some|bit|of|little|to|the|do|finally|again|also|too|and|did|it",
+    ("habit.did.fill", "take|takes|took|taken|i|i've|ive|we|we've|have|has|went|did|done|my|our|today|this|morning|afternoon|evening|tonight|already|just|for|a|an|go|going|got|had|some|bit|of|little|to|the|do|finally|again|also|too|and|did|it",
      "أنا|انا|لقد|قد|اليوم|ذهبت|فعلت|إلى|الى|صباحا|مساء|هذا|الصباح|المساء|بعض|قليلا|أيضا|ايضا",
      "ich|wir|hab|habe|haben|bin|sind|war|waren|heute|schon|gerade|mein|meine|meinen|gemacht|gegangen|einen|eine|ein|morgens|abends|morgen|abend|zum|zur|zu|bisschen|gehen|machen|endlich|auch|wieder|und|es",
      "je|j'ai|j|nous|suis|sommes|ai|avons|alle|allee|alles|fait|faire|aller|aujourd'hui|aujourd|hui|deja|mon|ma|mes|du|de|la|le|les|un|une|ce|matin|soir|peu|enfin|aussi|encore|et|l",
@@ -1480,6 +1483,19 @@ MONEY = [
      "spare * für *|ich will * für * sparen|ich möchte * für * sparen|* für * sparen|ich spare * für *|leg * für * zurück",
      "économiser * pour *|je veux économiser * pour *|mettre de côté * pour *|épargner * pour *|je veux épargner * pour *",
      "ahorrar * para *|quiero ahorrar * para *|ahorra * para *|guardar * para *|apartar * para *"),
+    ("money.put.by", "i saved *|i have saved *|i've saved *|we saved *|we've saved *|i saved another *|i put aside *|i put * aside|i set aside *|i set * aside|i saved * more|i saved * today",
+     "وفرت *|ادخرت *", "ich habe * gespart|ich hab * gespart|ich habe * zurückgelegt|* gespart", "j'ai économisé *|j'ai épargné *|j'ai mis * de côté", "he ahorrado *|ahorré *"),
+    # Money between people. It is kept in the person's own words.
+    ("owe.tell", "* owes me *|* owe me *|i owe *|* still owes me *|i still owe *", "لي عند *|علي دين *", "* schuldet mir *|ich schulde *", "* me doit *|je dois * euros à *", "* me debe *|le debo *|debo *"),
+    ("owe.ask", "how much does * owe me|what does * owe me|how much money does * owe me|does * owe me money|does * owe me anything|how much do i owe *|what do i owe *|do i owe * money|do i owe * anything", "كم لي عند *|كم علي ل*", "wie viel schuldet mir *|was schuldet mir *|wie viel schulde ich *", "combien me doit *|combien je dois à *", "cuánto me debe *|cuánto le debo a *"),
+    ("owe.all", "who owes me money|who owes me|who do i owe|who do i owe money|who do i owe money to|what do i owe|do i owe anyone|do i owe anyone money|does anyone owe me money", "من عليه لي", "wer schuldet mir geld|wem schulde ich geld", "qui me doit de l'argent|à qui je dois de l'argent", "quién me debe dinero|a quién le debo dinero"),
+    ("owe.paid", "* paid me back|* has paid me back|* gave me my money back|* gave me the money back|i paid * back|i've paid * back|i have paid * back|i gave * the money back", "رد لي * المال", "* hat es mir zurückgezahlt|* hat mir das geld zurückgegeben|ich habe es * zurückgezahlt", "* m'a remboursé|* m'a remboursée|j'ai remboursé *", "* me devolvió el dinero|* me ha devuelto el dinero|* me pagó"),
+    ("owe.word", "owe|owes|owed", "دين|لي", "schuldet|schulde", "doit|dois", "debe|debo"),
+    # The notes, read out or taken away.
+    ("note.read", "read my notes|read me my notes|read the notes|what are my notes|show my notes|show me my notes|what do my notes say|what is in my notes|what's in my notes|what did i note|open my notes|my notes",
+     "اقرأ ملاحظاتي|ما هي ملاحظاتي|أرني ملاحظاتي", "lies meine notizen|lies mir meine notizen vor|zeig meine notizen|was steht in meinen notizen|meine notizen", "lis mes notes|lis-moi mes notes|montre mes notes|mes notes", "lee mis notas|léeme mis notas|muestra mis notas|mis notas"),
+    ("note.toss", "delete the note about *|delete my note about *|remove the note about *|remove my note about *|throw away the note about *|delete the note *|remove the note *|delete the note that says *",
+     "احذف الملاحظة عن *|امسح الملاحظة عن *", "lösche die notiz über *|lösch die notiz über *|lösche die notiz *", "supprime la note sur *|efface la note sur *", "borra la nota sobre *|elimina la nota sobre *"),
     ("money.goal.new", "a savings goal|savings goal|a saving goal|a savings plan|savings plan|a savings jar|savings jar|start saving|i want to save money|i want to save|save money|help me save|help me save money",
      "هدف ادخار|خطة ادخار|أريد أن أوفر|أريد أن أدخر|ساعدني على الادخار",
      "ein sparziel|sparziel|ein sparplan|sparplan|ich will sparen|ich möchte sparen|geld sparen|hilf mir sparen",

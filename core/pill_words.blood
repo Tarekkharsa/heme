@@ -90,6 +90,75 @@ fn AskText.pill_times(mut r: AskText) -> Vec<u64> {
     out
 }
 
+/// Medicines that are called by name, each with its time: "aspirin at 8 and vitamin D in the evening", "drops at 8 and
+/// 20". Empty when one has no name or no time, so that nothing is made up: the other way reads those. Whatever it
+/// read is used up.
+fn AskText.pill_named(mut r: AskText) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let used: Vec<u64> = []
+    let name: Vec<str> = []
+    let last = ""
+    let i: u64 = 0
+    while i < r.words.len() {
+        let w = r.words[i].clone()
+        i += 1
+        if w.used { continue }
+        used.push(i - 1)
+        let low = w.low.clone()
+        if ask_listed("for every times twice once hours hour days daily remind reminder", low) && !(low == "every" && i < r.words.len() && ask_listed("morning evening night", r.words[i].low)) { return [] }
+        let part = if ask_listed("morning mornings breakfast", low) { PILL_MORNING } else if ask_listed("noon midday lunch lunchtime", low) { PILL_MIDDAY } else if ask_listed("evening evenings dinner", low) { PILL_EVENING } else if ask_listed("night bedtime", low) { 1320u64 } else { 0 }
+        let link = ask_listed("at in the with by every each around about before after and", low)
+        let at: Option<u64> = .None
+        if part > 0 { at = .Some(part) }
+        else if low.len() > 0 && ask_is_digit(low.byte(0)) {
+            let next = if i < r.words.len() { r.words[i].low.clone() } else { "" }
+            // "500 mg" and "2 tablets" belong to the name.
+            if !ask_listed("mg ml g mcg iu tablet tablets pill pills drops puffs", next) && !low.ends_with("mg") && !low.ends_with("ml") {
+                let said = low.clone()
+                if ask_listed("am pm", next) && !r.words[i].used { said = "$said$next"; used.push(i); i += 1 }
+                let half: u64 = 0
+                // "8 in the evening"
+                let j = i
+                while j < r.words.len() && j < i + 2 && ask_listed("in the at", r.words[j].low) { j += 1 }
+                if j > i && j < r.words.len() && ask_listed("morning evening night afternoon", r.words[j].low) {
+                    half = if r.words[j].low == "morning" { 1 } else { 2 }
+                    for k in i..j + 1 { used.push(k) }
+                    i = j + 1
+                }
+                let .Some(t) = ask_read("at ${if said.contains(":") || said.ends_with("m") { said } else { "$said:00" }}") else { return [] }
+                let one = t.clone()
+                let .Some(m) = one.time_of_day() else { return [] }
+                if half == 2 && m < 720 { m += 720 }
+                // Nobody takes it at 2 at night without saying so.
+                if half == 0 && !said.ends_with("m") && !said.starts_with("0") && m > 0 && m < 300 { m += 720 }
+                at = .Some(m)
+            }
+        }
+        if at is .Some(m) {
+            let own = [x.clone() for x in name if !ask_listed("my a an the of and take taking i", lower(x))]
+            // A name keeps its amount, and has to be more than "pills".
+            if own.len() > 0 {
+                if own.len() > 6 || own.all({ x => ask_listed(RING_PILLS, lower(x)) || ask_listed("list tracker times", lower(x)) }) { return [] }
+                last = ask_capital(std.text.join(own, " "))
+            }
+            if last == "" || last.len() > 60 || out.len() >= 12 { return [] }
+            if !out.any({ x => x.0 == last && x.1 == m }) { out.push((last.clone(), m)) }
+            name = []
+            continue
+        }
+        if link && (name.len() == 0 || !ask_listed("and", low)) { continue }
+        name.push(w.raw.clone())
+    }
+    if out.len() == 0 || name.len() > 0 { return [] }
+    for k in used { r.use_words(k, 1) }
+    out.sort_by { a, b => a.1.cmp(b.1) }
+    out
+}
+
+fn pill_named_items(all: Vec<(str, u64)>) -> str {
+    "[${std.text.join(["(name: ${ask_quoted(n)}, at: $t, day: 0, took: \"\", free: 0)" for (n, t) in all], ", ")}]"
+}
+
 /// "9:00, 14:00 and 21:30".
 fn pill_said(times: Vec<u64>) -> str {
     let out = ""

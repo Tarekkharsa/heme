@@ -1866,8 +1866,16 @@ THINGS_LABELS = [
 # What people want to do again and again, to leave or to measure (core/habit_words.blood).
 HABITS = [
     ("habit.made", "{what}, {when}. Small is enough to begin with.", "{what}، {when}. القليل يكفي للبداية.", "{what}, {when}. Klein anzufangen reicht.", "{what}, {when}. Commencer petit suffit.", "{what}, {when}. Empezar con poco basta."),
-    ("habit.yes", "Yes: {name} is ticked for today.", "نعم: {name} مؤشَّر عليه اليوم.", "Ja: {name} ist für heute abgehakt.", "Oui : {name} est coché pour aujourd’hui.", "Sí: {name} está marcado hoy."),
-    ("habit.not", "{name} is not ticked today.", "{name} غير مؤشَّر عليه اليوم.", "{name} ist heute noch nicht abgehakt.", "{name} n’est pas coché aujourd’hui.", "{name} no está marcado hoy."),
+    ("med.took.now", "Good. {what} is ticked.", "جيد. تم التأشير على {what}.", "Gut. {what} ist abgehakt.", "Très bien. {what} est coché.", "Bien. {what} está marcado."),
+    ("chore.turn", "{job}: {name}, this week.", "{job}: {name}، هذا الأسبوع.", "{job}: {name}, diese Woche.", "{job} : {name}, cette semaine.", "{job}: {name}, esta semana."),
+    ("owe.none", "You haven't told me of any money about that.", "لم تخبرني عن مال بهذا الشأن.", "Von Geld dazu haben Sie mir nichts gesagt.", "Vous ne m’avez rien dit à ce sujet.", "No me ha dicho nada de dinero sobre eso."),
+    ("owe.settled", "Good, that is settled. I took this out: {what}.", "جيد، انتهى الأمر. حذفت هذا: {what}.", "Gut, das ist erledigt. Ich habe das herausgenommen: {what}.", "Bien, c’est réglé. J’ai retiré ceci : {what}.", "Bien, queda saldado. He quitado esto: {what}."),
+    ("money.put.which", "For which goal is it?", "لأي هدف؟", "Für welches Ziel ist es?", "Pour quel objectif ?", "¿Para qué meta es?"),
+    ("note.empty", "There are no notes yet.", "لا توجد ملاحظات بعد.", "Es gibt noch keine Notizen.", "Il n’y a pas encore de notes.", "Todavía no hay notas."),
+    ("note.tossed", "The note is gone: {what}.", "حُذفت الملاحظة: {what}.", "Die Notiz ist weg: {what}.", "La note est supprimée : {what}.", "La nota ya no está: {what}."),
+    ("note.toss.which", "Which note do you mean?", "أي ملاحظة تقصد؟", "Welche Notiz meinen Sie?", "Quelle note voulez-vous dire ?", "¿Qué nota quiere decir?"),
+    ("habit.was.done", "Yes: {name} is ticked for today.", "نعم: {name} مؤشَّر عليه اليوم.", "Ja: {name} ist für heute abgehakt.", "Oui : {name} est coché pour aujourd’hui.", "Sí: {name} está marcado hoy."),
+    ("habit.was.not", "{name} is not ticked today.", "{name} غير مؤشَّر عليه اليوم.", "{name} ist heute noch nicht abgehakt.", "{name} n’est pas coché aujourd’hui.", "{name} no está marcado hoy."),
     ("habit.did.it", "I did it now", "فعلته الآن", "jetzt erledigt", "c’est fait", "ya está hecho"),
     ("list.pack.none", "There is no packing list here yet.", "لا توجد قائمة للسفر هنا بعد.", "Hier gibt es noch keine Packliste.", "Il n’y a pas encore de liste pour la valise.", "Todavía no hay ninguna lista para la maleta."),
     ("habit.ticked", "{name} is done for today.", "تم {name} لهذا اليوم.", "{name} ist für heute erledigt.", "{name}, c’est fait pour aujourd’hui.", "{name}, hecho por hoy."),
