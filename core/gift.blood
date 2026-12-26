@@ -1,0 +1,375 @@
+/// A widget for anybody: a link with the widget itself in it. "Give a copy of my timetable" makes one, and whoever opens
+/// it sees the widget run as a draft and keeps or drops it. Nothing goes through a server: the text stands after the #,
+/// which a browser never sends. Unlike a shared thing (share.blood) the two copies know nothing of each other, and what
+/// the giver wrote into theirs stays with them. docs/WIDGETS.md, "Give it to somebody".
+///
+/// `…/#add-NAME` names a widget that every Heme has, `…/#add.CODE` holds the text of one.
+namespace heme
+
+/// Where such a link leads: a Heme that anybody can open. Any other Heme takes the same link when it is pasted.
+const GIFT_AT: str = "https://tarekkharsa.github.io/heme/try/"
+const GIFT_NAMED: str = "/#add-"
+const GIFT_WHOLE: str = "/#add."
+/// The way the text is packed. Another way gets another number, so an older Heme says so and doesn't guess.
+const GIFT_KIND: u8 = 1
+/// What most widgets say, so that a small one packs well too. It is part of the format: never change it, make a new kind.
+const GIFT_BOOK: str = "keep items = []\nlet title = \"\"\nneeds net api.\nget now every 30m \"https://\n  if len(items) == 0\n  else\n    row\n      column\n        big \"{\n        dim \"{pad(floor(\n    button \"-\" -> \n    button \"+\" -> change(1)\n    check t.done t.name -> toggle(i)\n  input task \"what to do\" -> enter\n  add (name: typed, done: false) to items\n  set items[i].done = not items[i].done\n  drop i from items\n  for t, i in items\n on toggle(i)\non reset\n count = 0\n days(today.year, today.month, today.day)\nkeep count = 0\nkeep day = 0\nsize 34 14\nabout \nshow\n  title "
+/// A chain of earlier places is looked at this far for the longest match.
+const GIFT_LOOK: u64 = 48
+
+/// A link that waits until the person is done with what is in front of them.
+pub struct Gifts { wait: str, looked: u64 }
+pub fn Gifts.new() -> Gifts { Gifts { wait: "", looked: 0 } }
+
+/// What is in a link: the name of a widget every Heme has, or the text of one.
+@derive(Eq)
+pub enum GiftIn { Named(str), Whole(str), Broken, None }
+
+fn gift_mark(b: [u8], at: u64) -> u64 { ((b[at].to_u64() << 10) ^ (b[at + 1].to_u64() << 5) ^ b[at + 2].to_u64()) % 4096 }
+
+/// The text made small: runs of up to 128 letters as they are, and "the same as so far back" for what was there before.
+fn gift_pack(src: str) -> Vec<u8> {
+    let all = std.bytes.Bytes.new()
+    all.push_str(GIFT_BOOK)
+    all.push_str(src)
+    let b = all.view_of()
+    let n = b.len()
+    let last: Vec<u64> = Vec.filled(4096, 0)
+    let before: Vec<u64> = Vec.filled(n, 0)
+    let out: Vec<u8> = []
+    let from = GIFT_BOOK.len()
+    let i: u64 = 0
+    let plain = from
+    while i < n {
+        let best: u64 = 0
+        let back: u64 = 0
+        if i + 3 <= n {
+            let k = gift_mark(b, i)
+            if i >= from {
+                let at = last[k]
+                let tries: u64 = 0
+                while at > 0 && tries < GIFT_LOOK && i - (at - 1) < 65536 {
+                    let p = at - 1
+                    let m: u64 = 0
+                    while m < 130 && i + m < n && b[p + m] == b[i + m] { m += 1 }
+                    if m > best {
+                        best = m
+                        back = i - p
+                    }
+                    at = before[p]
+                    tries += 1
+                }
+            }
+        }
+        let step: u64 = if best >= 4 { best } else { 1 }
+        if best >= 4 {
+            gift_plain(b, plain, i, mut out)
+            out.push(0x80u8 | (best - 3).to_u8())
+            out.push((back >> 8).to_u8())
+            out.push((back & 255).to_u8())
+            plain = i + best
+        }
+        for j in i..i + step { if j + 3 <= n {
+            let k = gift_mark(b, j)
+            before[j] = last[k]
+            last[k] = j + 1
+        } }
+        i += step
+    }
+    gift_plain(b, plain, n, mut out)
+    out
+}
+
+fn gift_plain(b: [u8], from_: u64, to: u64, mut out: Vec<u8>) {
+    let at = from_
+    while at < to {
+        let n = smaller(to - at, 128)
+        out.push((n - 1).to_u8())
+        for j in at..at + n { out.push(b[j]) }
+        at += n
+    }
+}
+
+/// The text again, or `.None`: what comes from outside may say anything, so every step is checked and it never grows past
+/// what a widget may be.
+fn gift_unpack(raw: [u8]) -> Option<str> {
+    let out: Vec<u8> = std.bytes.of_str(GIFT_BOOK)
+    let from = out.len()
+    let most = from + SHARE_SOURCE
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = raw[i].to_u64()
+        i += 1
+        if c < 128 {
+            if i + c + 1 > raw.len() || out.len() + c + 1 > most { return .None }
+            for j in i..i + c + 1 { out.push(raw[j]) }
+            i += c + 1
+        } else {
+            if i + 2 > raw.len() { return .None }
+            let n = (c & 127) + 3
+            let back = raw[i].to_u64() << 8 | raw[i + 1].to_u64()
+            i += 2
+            if back == 0 || back > out.len() || out.len() + n > most { return .None }
+            for _ in 0u64..n { out.push(out[out.len() - back]) }
+        }
+    }
+    let own: Vec<u8> = []
+    for j in from..out.len() { own.push(out[j]) }
+    (try std.text.from_utf8(own)).ok()
+}
+
+/// The link that holds this text.
+pub fn gift_link(src: str) -> str {
+    let sum = share_hash(src)
+    let b: Vec<u8> = [GIFT_KIND, sum[0], sum[1], sum[2]]
+    for x in gift_pack(src) { b.push(x) }
+    "$GIFT_AT${GIFT_WHOLE[1..]}${gift_spell(b)}"
+}
+
+pub fn gift_named(name: str) -> str { "$GIFT_AT${GIFT_NAMED[1..]}$name" }
+
+/// Letters that stand in an address as they are.
+fn gift_spell(b: Vec<u8>) -> str { std.enc.base64_str(b.view_of(), .Standard).replace("+", "-").replace("/", "_").replace("=", "") }
+
+/// The first such link in a line, as far as it goes, or "".
+pub fn gift_in(line: str) -> str {
+    for w in shell_words(line) {
+        let at = w.find(GIFT_NAMED) ?? w.find(GIFT_WHOLE) ?? w.len()
+        if at < w.len() { return w[at..].clone() }
+    }
+    ""
+}
+
+/// What stands in it. Letters after the end, such as the full stop of a sentence, are not part of it.
+pub fn gift_read(link: str) -> GiftIn {
+    let whole = link.starts_with(GIFT_WHOLE)
+    if !whole && !link.starts_with(GIFT_NAMED) { return .None }
+    let code = ""
+    for c in link[GIFT_NAMED.len()..].chars() {
+        let small = c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-'
+        if !small && !(whole && (c >= 'A' && c <= 'Z' || c == '_')) { break }
+        code.push_char(c)
+    }
+    if !whole { return if code == "" { .Broken } else { .Named(code) } }
+    if code.len() < 8 || code.len() > SHARE_SOURCE * 2 { return .Broken }
+    let full = code.replace("-", "+").replace("_", "/")
+    while full.len() % 4 != 0 { full.push("=") }
+    let raw: Option<Vec<u8>> = try { .Some(std.enc.base64_decode_vec(std.bytes.of_str(full), .Standard)?) } catch { std.Malformed { .. } => .None }
+    let .Some(b) = move raw else { return .Broken }
+    if b.len() < 5 || b[0] != GIFT_KIND { return .Broken }
+    let rest: Vec<u8> = [b[j] for j in 4..b.len()]
+    let .Some(src) = gift_unpack(rest.view_of()) else { return .Broken }
+    let sum = share_hash(src)
+    for j in 0u64..3 { if sum[j] != b[j + 1] { return .Broken } }
+    .Whole(src)
+}
+
+/// The line of a source that gives `name` its first value, without the value.
+fn gift_head(l: str) -> str {
+    if !l.starts_with("keep ") && !l.starts_with("let ") { return "" }
+    let at = l.find(" = ") ?? 0
+    if at == 0 { "" } else { l[..at].clone() }
+}
+
+/// The widget of the catalogue this one was made from, or "": all lines of that one that no language and no person
+/// changes are still in it. Of two that fit, the longer.
+fn gift_base(src: str) -> str {
+    let mine = src.split("\n")
+    let best = ""
+    let most: u64 = 0
+    for name in catalogue_names() {
+        if name.starts_with("plugin-") { continue }
+        let n: u64 = 0
+        let all = true
+        for l in catalogue_source(name).split("\n") {
+            if !all || l == "" || l.contains("\"") || gift_head(l) != "" || l.starts_with("size ") || l.starts_with("widget ") || l.starts_with("about ") { continue }
+            if mine.contains(l) { n += 1 } else { all = false }
+        }
+        if all && n > most {
+            most = n
+            best = name.clone()
+        }
+    }
+    best
+}
+
+/// What a copy is made of: the widget as it is before anybody uses it, whether that is one every Heme has, and what a
+/// person may have written into it that goes along.
+pub struct GiftOut { src: str, name: str, along: Vec<str> }
+
+pub fn gift_out(src: str) -> GiftOut {
+    let base = gift_base(src)
+    let along: Vec<str> = []
+    if base != "" {
+        // "A shopping list with milk" has the milk in its text. The first values of the catalogue take its place.
+        for tongue in ["en", "ar", "de", "fr", "es"] {
+            let clean = source_in(tongue, catalogue_source(base))
+            let lines = [l.clone() for l in clean.split("\n")]
+            let out: Vec<str> = []
+            for l in src.split("\n") {
+                let head = gift_head(l)
+                let put = l.clone()
+                if head != "" { for c in lines { if gift_head(c) == head { put = c.clone() } } }
+                out.push(move put)
+            }
+            let empty = std.text.join(out, "\n")
+            if gift_same(empty, clean) { return GiftOut { src: clean, name: base, along: [] } }
+            if tongue == "es" {
+                // Not the same any more: another colour, or one more button. Its first values are the plain ones all the same.
+                for l in empty.split("\n") { if !lines.contains(l) { gift_words(l, mut along) } }
+                return GiftOut { src: move empty, name: "", along: move along }
+            }
+        }
+    }
+    for l in src.split("\n") { gift_words(l, mut along) }
+    GiftOut { src: src.clone(), name: "", along: move along }
+}
+
+/// The same but for its name, its size and a line at the end.
+fn gift_same(a: str, b: str) -> bool {
+    gift_bare(a) == gift_bare(b)
+}
+
+fn gift_bare(s: str) -> str { std.text.join([l.clone() for l in s.trim().split("\n") if !l.starts_with("size ") && !l.starts_with("widget ")], "\n") }
+
+/// The texts in a first value: "Omar" in `keep people = ["Omar"]`.
+fn gift_words(l: str, mut out: Vec<str>) {
+    if gift_head(l) == "" { return }
+    let parts = l.split("\"")
+    let i: u64 = 1
+    while i < parts.len() {
+        let t = parts[i].trim()
+        if t.len() > 1 && !t.contains("{") && !out.contains(t) { out.push(t.clone()) }
+        i += 2
+    }
+}
+
+/// Whether something from a link may come up now: nothing else is asked, and nobody is in the middle of a line. One link
+/// after another is somebody looking around.
+fn Desk.gift_free(d: Desk) -> bool {
+    let other = if d.glass.draft is .Some(m) { !m.gift } else { false }
+    d.card is .None && d.over == .None && !d.asks_person() && d.glass.line == "" && !other && !d.ring_up()
+}
+
+pub fn Desk.gift_tick(mut d: Desk) {
+    if d.gifts.wait == "" || d.now < d.gifts.looked + 500 { return }
+    d.gifts.looked = d.now
+    if d.gift_free() { d.gift_open(std.mem.replace(mut d.gifts.wait, "")) }
+}
+
+/// A link with a widget was opened or pasted here: it runs as a draft, which may do nothing yet.
+pub fn Desk.gift_open(mut d: Desk, link: str) {
+    if d.only_here() { return }
+    if !d.gift_free() {
+        d.gifts.wait = link.clone()
+        d.gifts.looked = d.now
+        d.say(d.word("gift.waits"))
+        return
+    }
+    let src = ""
+    let ours = false
+    match gift_read(link) {
+        .Named(name) => {
+            let known = if name.starts_with("plugin-") || !catalogue_names().contains(name) { "" } else { catalogue_source(name) }
+            if known == "" { return d.gift_says(d.word("gift.unknown"), 4) }
+            // One of these is enough: a second calendar would be a page nobody looks at.
+            for s in d.glass_places() { if d.has_widget(s.name) && gift_base(d.source_of(s.name)) == name {
+                d.put_on(s.name)
+                return d.gift_says(d.word_with("gift.have", "what", d.shown_name(s.name)), 0)
+            } }
+            src = made_in_source(d, known)
+            ours = true
+        }
+        .Whole(text) => {
+            let (w, _, _) = gift_widget(text)
+            let why = if letters_is(text) || care_is(text) || mayi_is(text) { "it belongs to other people too" } else if move w is .Some(g) { share_refuses(g) } else { "it doesn't work" }
+            if why != "" { return d.gift_says(d.word_with("gift.cannot", "why", d.label(why)), 4) }
+            src = text.clone()
+        }
+        _ => return d.gift_says(d.word("gift.broken"), 4)
+    }
+    let say = d.word(if ours { "draft.look" } else { "gift.in" })
+    let fault = d.propose(Made { path: "", source: src, say, runs: false }, "", "$GIFT_AT${link[1..]}")
+    if fault != "" { return d.gift_says(d.word_with("gift.cannot", "why", fault), 4) }
+    // Nobody here asked for it in words, so it waits for its yes however little it may do.
+    d.glass.fresh_plain = false
+    d.glass.fresh_sky = false
+    d.glass.fresh_runs = false
+    let taken = std.mem.replace(mut d.glass.draft, .None)
+    let .Some(m) = move taken else { return }
+    m.gift = true
+    m.stranger = !ours
+    d.glass.draft = .Some(move m)
+}
+
+/// Reads a text under the name it gives itself.
+fn gift_widget(src: str) -> (Option<Widget>, u64, str) {
+    let first = src[..src.find("\n") ?? src.len()].clone()
+    let name = if first.starts_with("widget ") { first[7..].trim() } else { "" }
+    if name == "" { return (.None, 1, "the first line must be: widget NAME") }
+    read_widget(name, src, false)
+}
+
+fn Desk.gift_says(mut d: Desk, text: str, tone: u32) {
+    d.go(0)
+    d.over = .None
+    d.glass.answer = [Line { text: text.clone(), tone }]
+    d.stale = true
+}
+
+/// "Give a copy of my timetable": a link that makes the same widget, empty, for whoever opens it.
+pub fn Desk.gift_give(mut d: Desk, name: str) {
+    if d.only_here() { return }
+    let shown = d.share_shown(name)
+    let .Some(f) = file_at(d.store.files, "widgets/$name") else { return }
+    let g = gift_out(f.text)
+    let why = if f.foreign { "it came from outside" } else if letters_is(f.text) || care_is(f.text) || mayi_is(f.text) { "it belongs to other people too" } else if g.name != "" { "" } else {
+        let (w, _, _) = read_widget(name, f.text, false)
+        if move w is .Some(x) { share_refuses(x) } else { "it doesn't work" }
+    }
+    if why == "" && g.src.len() > SHARE_SOURCE { why = "it is too long" }
+    if why != "" { return d.gift_says(d.word_with("gift.no", "what", shown).replace("{why}", d.label(why)), 4) }
+    if g.name != "" || g.along.len() == 0 { return d.gift_show(name) }
+    // Somebody wrote into the text itself, or had it written: that is read before it goes out.
+    let rows: Vec<Line> = [
+        Line { text: d.word_with("gift.along", "x", clipped(std.text.join(g.along, ", "), 240)), tone: 6 }
+        Line { text: d.word("gift.how"), tone: 0 }
+        Line { text: d.word("gift.back"), tone: 1 }
+    ]
+    if d.tiny() { rows.truncate(1) }
+    d.show_card(Card { title: d.word_with("gift.title", "what", shown), rows: move rows, yes: d.label(if d.tiny() { "yes" } else { "make the link" }), no: d.label(if d.tiny() { "no" } else { "don't" }), act: .GiftShow { name: name.clone() } })
+}
+
+/// The link of a widget, or "".
+fn Desk.gift_of(d: Desk, name: str) -> str {
+    let .Some(f) = file_at(d.store.files, "widgets/$name") else { return "" }
+    let g = gift_out(f.text)
+    if g.name != "" { gift_named(g.name) } else { gift_link(g.src) }
+}
+
+/// The link and, while it is short enough for a camera, its picture.
+pub fn Desk.gift_show(mut d: Desk, name: str) {
+    let link = d.gift_of(name)
+    if link == "" { return }
+    let shown = d.share_shown(name)
+    let way = if d.tiny() { "" } else { d.out_gives() }
+    let long = link.len() > 160
+    let rows: Vec<Line> = []
+    if d.tiny() || way == "" && long { rows.push(Line { text: d.word("gift.larger"), tone: 0 }) }
+    else {
+        rows.push(Line { text: d.word_with("gift.give", "what", shown), tone: 0 })
+        rows.push(Line { text: if long { "${link[..60]}…" } else { link.clone() }, tone: 2 })
+        rows.push(Line { text: d.word("gift.how"), tone: 1 })
+    }
+    let yes = d.label(if way == "share" { "send it" } else if way == "copy" { "copy it" } else { "done" })
+    d.show_card(Card { title: d.word_with("gift.for", "what", shown), rows: move rows, yes, no: d.label("close"), act: if way == "" { .ShareDone } else { .GiftSend { name: name.clone() } }, pic: if d.tiny() || long { "" } else { link.clone() } })
+}
+
+/// The link on its way out, into an app the person picks or the clipboard.
+fn Desk.gift_send(mut d: Desk, name: str) {
+    let link = d.gift_of(name)
+    if link == "" || d.remote { return }
+    let way = d.out_gives()
+    d.outward = if way == "share" { "share:${out_escape("${d.word("gift.letter")} $link")}" } else { "copy:${out_escape(link)}" }
+    d.glass.answer = [Line { text: d.word(if way == "share" { "gift.choose" } else { "gift.copied" }), tone: 0 }]
+}

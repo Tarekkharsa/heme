@@ -34,6 +34,8 @@ machines, emulators and headless browsers. Keep nothing important in it. [What i
   is sealed, so the hub that passes it on can't read it; it sees only when and how much. No account. Nobody independent has checked this yet.
 - **One thing for somebody else.** "Share my shopping list with Anna" gives a link to that list and nothing else. Anna keeps her own
   circle, both change the list, and either can stop.
+- **A widget for anybody.** "Give a copy of my timetable" makes a link with the widget itself in it, empty. Whoever opens it sees it run, reads what it may
+  do and keeps it with one press. The [gallery](https://tarekkharsa.github.io/heme/gallery/) has some to begin with. [How](docs/WIDGETS.md#give-it-to-somebody)
 - **Messages, without an account.** "Write to Sara: I'm late": the first time a link to give her, then a sentence is enough. Sent, arrived and read
   only when known, groups, and a list sent with a sentence that she takes with one press. On the charger a closed phone still rings for them. [How](docs/LETTERS.md)
 - **Letting family see that the tablets are ticked.** "Sara may see that I took my tablets", said once and allowed with a press, shows Sara "Tablets 8:00:
@@ -190,6 +192,7 @@ Needs Docker, Python 3 and Node. The first build makes the tool image, compiler 
     python3 tools/lent_circle_test.py
     node tools/world_test.mjs
     node tools/people_test.mjs
+    node tools/gift_test.mjs
     node tools/follows_test.mjs
     python3 tools/together_test.py
 

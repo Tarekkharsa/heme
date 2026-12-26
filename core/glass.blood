@@ -315,6 +315,9 @@ pub struct Draft {
     trying: bool
     /// A person moved it, so it stays where they put it when it is kept.
     hand: bool = false
+    /// It came with a link (gift.blood), and whether somebody else wrote it.
+    gift: bool = false
+    stranger: bool = false
 }
 
 pub struct Making { id: u64, words: str, now: str, target: str, tried: str, fault: str, round: u64 }
@@ -1134,7 +1137,8 @@ fn Desk.draft_rings(d: Desk) -> bool { if d.glass.draft is .Some(m) { m.live.w.c
 
 /// Keeps the draft. This is the only place where a made widget gets its rights.
 pub fn Desk.keep_draft(mut d: Desk) {
-    if d.draft_asks() && d.only_here() { return }
+    let gift = if d.glass.draft is .Some(m) { m.gift } else { false }
+    if (gift || d.draft_asks()) && d.only_here() { return }
     let shape = d.draft_shape()
     let r = shape.r
     let rows = shape.rows.len()
@@ -1158,14 +1162,17 @@ fn Desk.keep_taken(mut d: Desk, move m: Draft) {
     let t = d.time()
     let began = d.store.count()
     let name = m.live.name.clone()
+    // The link is long, and the ledger has the text already.
+    if m.gift { m.words = "a link" }
     let dir = if m.live.w.plugin { "plugins" } else { "widgets" }
     let path = "$dir/$name"
     d.store.record(t, "agent", .Merge, path, .Some(File { path: path.clone(), text: m.live.source.clone(), foreign: false }), m.words)
     if !m.live.w.plugin {
         let state = m.live.w.state()
         let was = if file_at(d.store.files, "state/$name") is .Some(f) { f.text.clone() } else { "" }
-        if state != was {
-            let foreign = tainted(m.live.w, d.glass.plugins, d.store.files) || d.holds_outside(name)
+        // What a stranger wrote is theirs in the eyes of every model that reads it later, and its values say so.
+        if state != was || m.stranger {
+            let foreign = m.stranger || tainted(m.live.w, d.glass.plugins, d.store.files) || d.holds_outside(name)
             d.store.record(t, "agent", .Merge, "state/$name", .Some(File { path: "state/$name", text: move state, foreign }), m.words)
         }
         if !d.on_glass(name) {
@@ -2608,6 +2615,11 @@ fn Desk.submit_heard(mut d: Desk, text: str) {
         d.share_open(shared)
         return
     }
+    let gift = gift_in(line)
+    if gift != "" {
+        d.gift_open(gift)
+        return
+    }
     let invitation = invitation_in(line)
     if invitation != "" {
         d.ask_join(invitation)
@@ -3160,7 +3172,7 @@ fn Desk.menu_said(d: Desk) -> Vec<str> {
     if d.guest_at(d.glass.menu) is .Some(_) { return guest_menu() }
     if !d.glass.menu_moves {
         let last = if d.shared(d.glass.menu) { "who sees it" } else { "share" }
-        return if d.narrow() { ["take off", "see how it is made", "change", "move", last] } else { ["take off", "edit", "change", "move", last] }
+        return if d.narrow() { ["take off", "see how it is made", "change", "move", last, "give a copy"] } else { ["take off", "edit", "change", "move", last, "give a copy"] }
     }
     let out: Vec<str> = []
     if d.narrow() {
@@ -3214,6 +3226,7 @@ pub fn Desk.menu_do(mut d: Desk, k: u64) {
                 d.begin_change()
             }
             4 => d.share_menu(name)
+            5 => d.gift_give(name)
             _ => {
                 d.glass.menu_moves = true
                 if d.menu_words().len() > 0 { d.over = .Menu } else { d.say("Hold it and drag it where you want it.") }

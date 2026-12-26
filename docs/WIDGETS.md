@@ -373,6 +373,21 @@ on change
 - A plugin's `get` may use the values its `give` or `command` was called with. Each different address is a source of its own, at most 8 for one widget.
 - `command WORD REST = X` answers a line typed at the prompt. `REST` is what came after the word.
 
+## Give it to somebody
+
+Say "give a copy of my timetable", or hold the widget and press "give a copy". You get a link. Whoever opens it, or pastes it into a Heme, sees
+the widget run as a draft, reads what it may do, and keeps or drops it. The [gallery](https://tarekkharsa.github.io/heme/gallery/) is a page of such links.
+
+- **The widget is in the link.** It stands after the `#`, which a browser never sends, so no server sees it, and no account is needed.
+  `…/#add-NAME` names a widget that every Heme has, and it comes in the language of whoever opens it. `…/#add.CODE` holds the packed text of one, with a check
+  that notices a cut or changed link. The code is `core/gift.blood`.
+- **What is in yours stays with you.** The link never has the saved values. What the first sentence wrote into the text itself, such as the milk of "a shopping list with
+  milk", is taken out of every widget that comes from the catalogue. For one that somebody wrote, or an AI, Heme shows the texts in it before it makes the link.
+- **The two copies know nothing of each other.** For one list that both change, [share it](SHARING.md#one-thing-shared-with-another-person) instead.
+- **From a stranger it may do less.** It can't read or write files, use an AI, a key or a plugin, or run an engine, and it can't ask a machine that is named as one at home. It may reach
+  the hosts on its card, and asks them nothing before it is kept. What it holds counts as text from outside for every AI that reads it later.
+- **A link can't be taken back**, and there are no updates: a newer one is a new link.
+
 ## An engine in a widget
 
 `runs NAME` in place of `show` puts an engine inside the frame. See [ENGINES.md](ENGINES.md).

@@ -88,15 +88,17 @@ export async function person(o = {}) {
       const need = e.heme_save(h, buf, 0), at = e.blood_alloc(need + 64, 16) >>> 0, n = e.heme_save(h, at, need + 64)
       const b = Uint8Array.from(new Uint8Array(e.memory.buffer, at, n)); e.blood_free(at, need + 64); return b
     },
-    /// A picture of the screen, as a body would show it, with `cell` pixels to a column.
-    shot(file, cell = 10) {
+    /// A link opened on the device: an invitation, something shared, or a widget.
+    join(link) { const b = utf8.encode(link); e.heme_join(h, give(b), b.length); return p.tick(3) },
+    /// A picture of the screen, as a body would show it, with `cell` pixels to a column. `only` is the first row of it and the one after the last.
+    shot(file, cell = 10, only = [0, rows]) {
       // The same pixels for every picture of one size, as a body keeps them: the kernel paints only what changed.
       const w = cols * cell, ht = rows * 2 * cell, px = (shots[cell] ??= e.blood_alloc(w * ht * 4, 16) >>> 0)
       // What changes fades from one frame to the next, so a single frame would show the middle of it.
       const frame = () => e.heme_paint(h, px, w * ht, w, cell < 10 ? 1 : cell, 1)
       for (let i = 0; i < 10; i++) { frame(); p.tick(3) }
       frame()
-      fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, png(new Uint8Array(e.memory.buffer, px, w * ht * 4), w, ht))
+      fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, png(new Uint8Array(e.memory.buffer, px + only[0] * 2 * cell * w * 4, w * (only[1] - only[0]) * 2 * cell * 4), w, (only[1] - only[0]) * 2 * cell))
     },
   }
   p.tick(3)

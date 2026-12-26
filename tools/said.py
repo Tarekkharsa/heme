@@ -54,6 +54,10 @@ ROWS = [
     # The same when only one list can be meant.
     ("put", "add *|add * too|add * as well|add * to it|put * on it|write * on it", "أضف *|زد *|أضف * أيضا|أضف * إليها", "füge * hinzu|füg * hinzu|* hinzufügen|schreib * dazu|schreib * auf|schreibe * auf|setz * drauf|setz * dazu",
      "ajoute *|ajouter *|ajoutez *|rajoute *|ajoute * aussi|mets * dessus", "añade *|añadir *|agrega *|agregar *|añade * también|pon * también"),
+    # A copy of a widget for anybody.
+    ("giveaway", "give a copy of *|give a copy of * to *|give away *|give away a copy of *|share a copy of *|share a copy of * with *|make a link for *|make a link to *|let others have *|let others copy *|let anyone have *|let anyone copy *|let people copy *|let everybody have *|let everyone have *|publish *|share * with everyone|share * with everybody|share * with anyone|share * with anybody|share * with the world|share * with strangers",
+     "أعط نسخة من *|أعطي نسخة من *|شارك نسخة من *|شارك * مع الجميع|شارك * مع الكل|انشر *|انشري *", "gib eine kopie von *|gib eine kopie von * weiter|gib * weiter|teile eine kopie von *|teile * mit allen|teile * mit jedem|veröffentliche *|mach einen link für *|mach einen link zu *",
+     "donne une copie de *|donner une copie de *|partage une copie de *|partage * avec tout le monde|partager * avec tout le monde|publie *|publier *|fais un lien vers *|fais un lien pour *", "da una copia de *|dar una copia de *|comparte una copia de *|comparte * con todos|comparte * con todo el mundo|publica *|publicar *|haz un enlace para *|haz un enlace a *"),
     # One thing for another person: the thing, then who.
     ("share", "share * with *|share *", "شارك * مع *|شاركي * مع *|شارك *|شاركي *|مشاركة * مع *|مشاركة *|أشارك * مع *|أشارك *", "teile * mit *|teil * mit *|teile *|teil *|* mit * teilen|* teilen",
      "partage * avec *|partager * avec *|partage *|partager *", "comparte * con *|compartir * con *|comparte *|compartir *"),

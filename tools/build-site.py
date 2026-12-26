@@ -6,6 +6,7 @@ import base64, html, json, os, re, shutil, struct, sys
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, f"{root}/site")
 from words import LANGS, W
+from gallery import G, GROUPS
 out = sys.argv[1]
 site, repo, release = "https://tarekkharsa.github.io/heme/", "https://github.com/Tarekkharsa/heme", os.environ.get("HEME_RELEASE", "")
 scenes = json.load(open(f"{root}/site/scenes.json"))["scenes"]
@@ -47,7 +48,7 @@ try { const l = (navigator.languages || []).map(x => x.slice(0, 2)).find(x => %s
 </script>""" % json.dumps([l for l, _ in LANGS])
     fill = {**say, "lang": lang, "dir": "rtl" if lang == "ar" else "ltr", "site": site, "own": own, "up": up, "try": links["try"], "try_word": say["try"],
             "alternates": "\n".join(f'<link rel="alternate" hreflang="{l}" href="{site}{"" if l == "en" else l + "/"}">' for l, _ in LANGS),
-            "first": first, "frames": frames, "shots": shots, "ways": "".join(ways), "full": json.dumps(say["fullscreen"], ensure_ascii=False),
+            "first": first, "own_up": "", "all": G["all"][k], "frames": frames, "shots": shots, "ways": "".join(ways), "full": json.dumps(say["fullscreen"], ensure_ascii=False),
             "langs": "".join(f'<a href="{up}{"" if l == "en" else l + "/"}" lang="{l}" hreflang="{l}"{" aria-current=page" if l == lang else ""} onclick="try{{localStorage.setItem(\'heme-site\',\'{l}\')}}catch{{}}">{name}</a>' for l, name in LANGS),
             "differences": "".join(f'<div><dt>{say[f"d{n}"]}</dt><dd>{say[f"d{n}t"]}</dd></div>' for n in range(1, 7)),
             "source_at": repo, "why_at": doc("WHY.md")}
@@ -56,7 +57,34 @@ try { const l = (navigator.languages || []).map(x => x.slice(0, 2)).find(x => %s
     os.makedirs(f"{out}/{own}", exist_ok=True)
     open(f"{out}/{own}index.html", "w").write(text)
 
-for k, (lang, _) in enumerate(LANGS): page(k, lang)
+def gallery(k, lang):
+    """The widgets to take. Each button is a link that Heme itself reads (core/gift.blood), so it works without this page's script."""
+    say = {**{n: t[k] for n, t in W.items()}, **{n: t[k] for n, t in G.items()}}
+    own, up = ("", "../") if lang == "en" else (f"{lang}/", "../../")
+    pictures = f"{out}/img/{lang}"
+    names = json.load(open(f"{pictures}/names.json"))
+    def card(n, about):
+        src = open(f"{root}/catalogue/{n}.cell", encoding="utf-8").read()
+        name = html.escape(names[n][:1].upper() + names[n][1:])
+        hosts = re.findall(r"^needs net (\S+)", src, re.M)
+        reach = f'{say["asks"]} <bdi>{", ".join(hosts)}</bdi>' if hosts else say["alone"]
+        w, h = size(f"{pictures}/w/{n}.png")
+        return (f'<article id="{n}"><a class="see" href="{up}try/#add-{n}" tabindex="-1" aria-hidden="true"><img src="{up}img/{lang}/w/{n}.png" width="{w}" height="{h}" alt="" loading="lazy"></a>'
+                f'<h3>{name}</h3><p>{html.escape(about)}</p><p class="reach">{reach}</p>'
+                f'<div class="keys"><a class="key loud" href="{up}try/#add-{n}" aria-label="{say["add"]}: {name}">{say["add"]}</a><button class="key copy" type="button" hidden>{say["copylink"]}</button></div>'
+                f'<details><summary>{say["made_how"]}</summary><pre lang="en" tabindex="0"><code>{html.escape(src.strip())}</code></pre></details></article>')
+    groups = "".join(f'<section class="shelf"><h2>{html.escape(head[k])}</h2><div class="cards">{"".join(card(n, t[k]) for n, t in all.items())}</div></section>' for head, all in GROUPS)
+    fill = {**say, "lang": lang, "dir": "rtl" if lang == "ar" else "ltr", "site": site, "own": own, "up": up, "groups": groups,
+            "alternates": "\n".join(f'<link rel="alternate" hreflang="{l}" href="{site}{"" if l == "en" else l + "/"}gallery/">' for l, _ in LANGS),
+            "langs": "".join(f'<a href="{up}{"" if l == "en" else l + "/"}gallery/" lang="{l}" hreflang="{l}"{" aria-current=page" if l == lang else ""} onclick="try{{localStorage.setItem(\'heme-site\',\'{l}\')}}catch{{}}">{name}</a>' for l, name in LANGS),
+            "says": json.dumps({n: say[n] for n in ["copied", "copylink", "close", "fullscreen"]}, ensure_ascii=False), "source_at": repo, "why_at": doc("WHY.md")}
+    text = re.sub(r"\{(\w+)\}", lambda m: fill[m[1]], open(f"{root}/site/gallery.html").read())
+    os.makedirs(f"{out}/{own}gallery", exist_ok=True)
+    open(f"{out}/{own}gallery/index.html", "w").write(text)
+
+for k, (lang, _) in enumerate(LANGS):
+    page(k, lang)
+    gallery(k, lang)
 
 # Heme itself. This server passes nothing between devices, which the page has to know; and it is large, so it says it is coming.
 heme = open(f"{root}/out/heme.html").read()

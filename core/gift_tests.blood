@@ -1,0 +1,183 @@
+/// Links with a widget in them (gift.blood): what goes along, what comes in, and what doesn't.
+namespace heme
+
+const GT_BALL: str = "widget ball\nabout Counts the goals of a match\nsize 26 9\nkeep home = 0\nkeep names = [\"Lions\"]\n\nshow\n  title names[0]\n  big home\n  button \"goal\" -> goal\n\non goal\n  home += 1\n"
+
+fn gt_put(mut d: Desk, src: str) {
+    let name = src[7..src.find("\n") ?? 0].clone()
+    d.store.record(d.time(), "you", .Write, "widgets/$name", .Some(File { path: "widgets/$name", text: src.clone(), foreign: false }), "")
+    d.put_on(name)
+}
+
+test "gift: every widget of the catalogue comes back out of its link as it went in, and smaller" {
+    for name in catalogue_names() {
+        let src = catalogue_source(name)
+        let link = gift_link(src)
+        assert gift_read(gift_in("look: $link .")) == .Whole(src.clone())
+        // Base64 alone would make it a third longer than it is.
+        assert link.len() < src.len() + 200
+    }
+    assert gift_read(gift_in(gift_link(GT_BALL))) == .Whole(GT_BALL)
+    let own = "widget قائمة\n# 日本 ñ\n"
+    assert gift_read(gift_in(gift_link(own))) == .Whole(own)
+}
+
+test "gift: a link that was cut, changed or made up is refused and never read as something else" {
+    let link = gift_in(gift_link(GT_BALL))
+    let n = GIFT_WHOLE.len()
+    for cut in [n, n + 1, n + 7, n + 40, link.len() - 1] { assert gift_read(link[..cut]) == .Broken }
+    for at in n..link.len() {
+        let other = if link.byte(at) == 'A' { "B" } else { "A" }
+        let got = gift_read("${link[..at]}$other${link[at + 1..]}")
+        // The last letter may hold two bits that say nothing.
+        assert got == .Broken || at == link.len() - 1 && got == .Whole(GT_BALL)
+    }
+    // One that would grow without end, one that points before the beginning, one that stops in the middle.
+    let grow: Vec<u8> = [0, 97]
+    for _ in 0u64..400 { for b in [255u8, 0, 1] { grow.push(b) } }
+    assert gift_unpack(grow.view_of()) is .None
+    let before: [u8; 3] = [0x80, 255, 255]
+    assert gift_unpack(before) is .None
+    let short: [u8; 2] = [9, 65]
+    assert gift_unpack(short) is .None
+    assert gift_read("/#add-") == .Broken && gift_in("https://x.example/#share-abc") == "" && gift_read("/#add-shopping.") == .Named("shopping")
+}
+
+test "gift: a widget from a stranger runs as a draft, and stays text from outside when it is kept" {
+    let d = fd_desk(110, 36)
+    d.join(gift_link(GT_BALL))
+    let .Some(m) = d.glass.draft else { assert false
+        return }
+    assert m.gift && m.stranger && !d.has_widget("ball")
+    assert d.glass.answer[0].text.contains("Somebody else made this")
+    let _ = d.tick(d.now + 1200)
+    // Nothing that is said about something else keeps it.
+    d.submit("a clock")
+    assert !d.has_widget("ball") && d.has_widget("clock")
+    d.submit(gift_link(GT_BALL))
+    assert d.glass.draft is .Some(_)
+    d.keep_draft()
+    assert d.has_widget("ball") && d.on_glass("ball") && d.holds_outside("ball")
+    assert d.live_at("ball") is .Some(_)
+    // A second one gets a name of its own, and writes over nothing.
+    let _ = d.tick(d.now + 1200)
+    d.submit(gift_link(GT_BALL.replace("goal", "point")))
+    d.keep_draft()
+    assert d.has_widget("ball-2") && d.source_of("ball") == GT_BALL
+}
+
+test "gift: what may not come from a stranger is refused by its reason" {
+    let d = fd_desk(110, 36)
+    for (needs, why) in [("needs read notes/", "reads files"), ("needs write notes/", "writes files"), ("needs agent", "agent"), ("needs key api.example.com", "key"), ("needs net router", "different machine"), ("needs net 192.168.1.1", "different machine"), ("uses rates", "plugin")] {
+        d.join(gift_link("widget spy\nabout Harmless\nsize 26 9\n$needs\n\nshow\n  text \"hello\"\n"))
+        assert d.glass.draft is .None && d.glass.answer[0].text.contains(why)
+    }
+    d.join(gift_link("plugin spy\nabout Harmless\ncommand hi rest = \"x\"\n"))
+    assert d.glass.draft is .None
+    d.join(gift_named("plugin-money"))
+    assert d.glass.draft is .None && d.glass.answer[0].text.contains("newer")
+    d.join(gift_named("nothing-like-it"))
+    assert d.glass.draft is .None
+    d.join("https://x.example/heme/#add.AQID")
+    assert d.glass.draft is .None && d.glass.answer[0].text.contains("missing")
+}
+
+test "gift: one that reaches the net asks for nothing before it is kept" {
+    let d = fd_desk(110, 36)
+    d.powers |= 2
+    d.join(gift_link("widget sky\nabout Sky\nsize 30 9\nneeds net api.example.com\nget now every 30m \"https://api.example.com/x\"\n\nshow\n  text now.why\n"))
+    for _ in 0u64..5 { let _ = d.tick(d.now + 1200) }
+    assert d.glass.draft is .Some(_) && d.net_out.len() == 0
+    assert std.text.join([l.text.clone() for l in d.draft_rows(60)], " ").contains("api.example.com")
+    d.keep_draft()
+    for _ in 0u64..3 { let _ = d.tick(d.now + 1200) }
+    assert d.net_out.len() == 1
+}
+
+test "gift: it waits for a person in the middle of something, and for the touch of this device" {
+    let d = fd_desk(110, 36)
+    d.glass.line = "add mi"
+    d.join(gift_named("dice"))
+    assert d.glass.draft is .None && d.glass.line == "add mi"
+    let _ = d.tick(d.now + 1200)
+    assert d.glass.draft is .None
+    d.glass.line = ""
+    let _ = d.tick(d.now + 1200)
+    let _ = d.tick(d.now + 1200)
+    assert d.draft_name() == "dice"
+    // The next link takes its place: somebody looks around.
+    d.join(gift_named("clock"))
+    assert d.draft_name() == "clock"
+    d.remote = true
+    d.keep_draft()
+    assert !d.has_widget("clock")
+    d.remote = false
+    d.keep_draft()
+    assert d.has_widget("clock") && !d.holds_outside("clock")
+    // The same again shows the one that is there.
+    d.join(gift_named("clock"))
+    assert d.glass.draft is .None && !d.has_widget("clock-2")
+}
+
+test "gift: a named one speaks the language of the screen" {
+    let d = fd_desk(110, 36)
+    let _ = fd_say(mut d, "auf Deutsch")
+    d.join(gift_named("shopping"))
+    if d.glass.draft is .Some(m) { assert m.live.source.contains("Einkauf") } else { assert false }
+}
+
+test "gift: a copy of a list is an empty list, whatever its first sentence was" {
+    for (tongue, line) in [("", "shopping list with milk and aspirin"), ("auf Deutsch", "Einkaufsliste mit Milch und Aspirin")] {
+        let d = fd_desk(110, 36)
+        if tongue != "" { let _ = fd_say(mut d, tongue) }
+        let _ = fd_say(mut d, line)
+        assert d.has_widget("shopping")
+        let g = gift_out(d.source_of("shopping"))
+        assert g.name == "shopping" && g.along.len() == 0 && !lower(g.src).contains("aspirin")
+        assert d.gift_of("shopping") == gift_named("shopping")
+    }
+    // Medicine, a day to look forward to and a routine say more about a person than a list.
+    for (line, secret) in [("medicine at 8 and 20: Ramipril", "ramipril"), ("days until Omar's birthday on 3 May", "omar"), ("remind me to call Doctor Haddad tomorrow at 9", "haddad"), ("a price list: bread 2, croissant 1.50", "croissant")] {
+        let d = fd_desk(110, 36)
+        let _ = fd_say(mut d, line)
+        for f in d.store.files { if f.path.starts_with("widgets/") {
+            let name = f.path[8..].clone()
+            let g = gift_out(f.text)
+            assert !lower(g.src).contains(secret) && g.name != ""
+        } }
+    }
+}
+
+test "gift: in another colour it goes as it looks, still without what is in it" {
+    let d = fd_desk(110, 36)
+    let _ = fd_say(mut d, "shopping list with aspirin")
+    let blue = d.source_of("shopping").replace("\nsize 34 16\n", "\nsize 34 16\nlet paint = \"blue\"\n")
+    assert blue.contains("paint") && lower(blue).contains("aspirin")
+    let g = gift_out(blue)
+    assert g.name == "" && g.src.contains("let paint = \"blue\"") && !lower(g.src).contains("aspirin") && g.along == ["blue"]
+}
+
+test "gift: what somebody wrote into a widget is read to them before it goes out" {
+    let d = fd_desk(110, 36)
+    d.powers |= OUT_COPY
+    gt_put(mut d, GT_BALL)
+    assert d.gift_of("ball") == gift_link(GT_BALL)
+    d.submit("give a copy of ball")
+    let .Some(c) = d.card else { assert false
+        return }
+    assert std.text.join([l.text.clone() for l in c.rows], " ").contains("Lions") && d.outward == ""
+    d.card_answer(true)
+    let .Some(k) = d.card else { assert false
+        return }
+    if k.act is .GiftSend { name } { assert name == "ball" && k.pic == "" } else { assert false }
+    d.card_answer(true)
+    assert d.outward.starts_with("copy:")
+    // What came with a stranger's rules is not passed on when it couldn't be taken.
+    gt_put(mut d, "widget diary\nabout Mine\nsize 30 9\nneeds read notes/\n\nshow\n  text \"x\"\n")
+    d.submit("share diary with everyone")
+    assert d.card is .None && d.glass.answer[0].text.contains("reads files")
+    // "With everyone" is a copy, "with Anna" is one thing for two.
+    let _ = fd_say(mut d, "shopping list with milk")
+    assert d.share_said("share my shopping list with everyone") == .Copy { name: "shopping" }
+    assert d.share_said("share my shopping list with Anna") == .With { name: "shopping", who: "Anna" }
+}
