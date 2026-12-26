@@ -204,7 +204,7 @@ ROWS = [
      "vide *|vider *|efface tout *|efface tout sur *|supprime tout sur *|supprime tout de *|supprime tout dans *",
      "vacía *|vaciar *|borra todo de *|borra todo en *|elimina todo de *|limpia *"),
     # Sure that it is for the shopping: "we are out of toothpaste". Then only with things that are bought: "we need milk".
-    ("list.need", "we are out of *|we're out of *|i am out of *|i'm out of *|we ran out of *|i ran out of *|we have run out of *|we've run out of *|we need to buy *|we need to get *|need to buy *|buy *|buy some *|we're low on *|we are low on *|we're running low on *|we are running low on *|running low on *|remember to buy *|we're running out of *|we are running out of *",
+    ("list.need", "we are out of *|we're out of *|i am out of *|i'm out of *|we ran out of *|i ran out of *|we have run out of *|we've run out of *|i have run out of *|i've run out of *|i'm all out of *|we're all out of *|i'm running out of *|i am running out of *|i'm running low on *|i'm low on *|we need to buy *|we need to get *|need to buy *|buy *|buy some *|we're low on *|we are low on *|we're running low on *|we are running low on *|running low on *|remember to buy *|we're running out of *|we are running out of *",
      "ينقصنا *|ناقصنا *|نقصنا *|ينقصنا شوية *|عندنا نقص في *|عندنا نقص *|نقص عندنا *|ناقص عندنا *|خلص عندنا *|خلصت عندنا *|عندنا خلص *|عندنا خلصت *|نفد عندنا *|خلص *|خلصت *|نفد *|نفدت *|نفذ *|ما بقي *|لم يبق *|اشتر *|اشتري *|لازم نشتري *|يجب أن نشتري *|علينا شراء *",
      "wir haben kein * mehr|wir haben keine * mehr|wir haben keinen * mehr|ich habe kein * mehr|ich habe keine * mehr|* ist alle|* sind alle|* ist aus|kauf *|kaufe *|* kaufen|wir müssen * kaufen|ich muss * kaufen|uns fehlt *|uns fehlen *",
      "il n'y a plus de *|on n'a plus de *|nous n'avons plus de *|je n'ai plus de *|il faut acheter *|achète *|acheter *|on manque de *|il manque *|il faut racheter *",
@@ -237,6 +237,9 @@ ROWS = [
      "wann ist *|wann kommt *|wann habe ich *|wann hab ich *|um wie viel uhr ist *|um wieviel uhr ist *|um wie viel uhr kommt *|an welchem tag ist *|wann fängt * an|wann beginnt *",
      "quand est *|c'est quand *|quand vient *|quand a lieu *|quand est-ce que j'ai *|à quelle heure est *|à quelle heure vient *|quel jour est *|quand commence *",
      "cuándo es *|cuándo viene *|cuándo tengo *|a qué hora es *|a qué hora viene *|qué día es *|cuándo empieza *|a qué hora tengo *"),
+    # Somebody has something: who and what are both in the entry, "My son has football".
+    ("cal.when.has", "when does * have *|what time does * have *|at what time does * have *|what day does * have *|when has * got *|what time has * got *|when do * have *",
+     "متى عند *|متى لدى *|متى يكون عند *", "wann hat *|um wie viel uhr hat *|um wieviel uhr hat *|an welchem tag hat *", "quand est-ce que * a *|quand a *|à quelle heure a *", "cuándo tiene *|a qué hora tiene *|qué día tiene *"),
     # The next thing in the calendar, and what is coming: no star, the whole sentence.
     ("cal.next", "what's next|what is next|whats next|what comes next|what's my next appointment|what is my next appointment|when is my next appointment|when's my next appointment|my next appointment|next appointment|what do i have next|what have i got next|what's on next|what is my next thing",
      "ما التالي|ماذا بعد|ما موعدي القادم|ما هو موعدي القادم|متى موعدي القادم|موعدي القادم|ماذا لدي بعد ذلك",
