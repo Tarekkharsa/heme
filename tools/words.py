@@ -1866,6 +1866,10 @@ THINGS_LABELS = [
 # What people want to do again and again, to leave or to measure (core/habit_words.blood).
 HABITS = [
     ("habit.made", "{what}, {when}. Small is enough to begin with.", "{what}، {when}. القليل يكفي للبداية.", "{what}, {when}. Klein anzufangen reicht.", "{what}, {when}. Commencer petit suffit.", "{what}, {when}. Empezar con poco basta."),
+    ("habit.yes", "Yes: {name} is ticked for today.", "نعم: {name} مؤشَّر عليه اليوم.", "Ja: {name} ist für heute abgehakt.", "Oui : {name} est coché pour aujourd’hui.", "Sí: {name} está marcado hoy."),
+    ("habit.not", "{name} is not ticked today.", "{name} غير مؤشَّر عليه اليوم.", "{name} ist heute noch nicht abgehakt.", "{name} n’est pas coché aujourd’hui.", "{name} no está marcado hoy."),
+    ("habit.did.it", "I did it now", "فعلته الآن", "jetzt erledigt", "c’est fait", "ya está hecho"),
+    ("list.pack.none", "There is no packing list here yet.", "لا توجد قائمة للسفر هنا بعد.", "Hier gibt es noch keine Packliste.", "Il n’y a pas encore de liste pour la valise.", "Todavía no hay ninguna lista para la maleta."),
     ("habit.ticked", "{name} is done for today.", "تم {name} لهذا اليوم.", "{name} ist für heute erledigt.", "{name}, c’est fait pour aujourd’hui.", "{name}, hecho por hoy."),
     ("habit.offer", "Well done! Shall I count it from now on?", "أحسنت! هل أحسبه من الآن؟", "Gut gemacht! Soll ich es ab jetzt zählen?", "Bravo ! Est-ce que je le compte à partir de maintenant ?", "¡Muy bien! ¿Lo cuento a partir de ahora?"),
     ("habit.offer.do", "count {name}", "احسب {name}", "{name} zählen", "compter {name}", "contar {name}"),

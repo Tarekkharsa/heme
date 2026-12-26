@@ -159,11 +159,11 @@ ROWS = [
     ("waits.them", "forget them|forget them all|forget all of them|forget it all", "انسها|انسها كلها|انسهم", "vergiss sie|vergiss sie alle|alle vergessen", "oublie-les|oublie-les tous|tout oublier", "olvídalos|olvídalos todos|olvidarlos"),
     # Lists and the calendar changed by words (core/list_words.blood, core/calendar_change.blood). A star is the thing on
     # the list, then the list; for the calendar what is planned.
-    ("list.tick", "i watched *|we watched *|i've watched *|watched *|i finished *|finished *|i've finished *|i read *|i've read *|i bought *|i have bought *|i've bought *|we bought *|we have bought *|we've bought *|i got *|we got *|i've got *|bought *|tick off *|tick * off|tick *|check off *|check * off|cross off *|cross * off|mark off *|mark * off|mark * as done|mark * done|* is done|* are done|* is bought|* are bought|i did *|i have done *|i've done *|done *",
-     "اشتريت *|اشترينا *|جبت *|جبنا *|أحضرت *|اشطب *|شطبت *|علم على *|ضع علامة على *|تم شراء *|عملت *",
-     "ich habe * gekauft|ich hab * gekauft|wir haben * gekauft|* gekauft|* ist gekauft|* sind gekauft|hake * ab|hak * ab|* abhaken|streich * durch|streiche * durch|* ist erledigt|* sind erledigt|* erledigt|ich habe * erledigt",
-     "j'ai acheté *|on a acheté *|nous avons acheté *|coche *|cocher *|raye *|barre *|* est acheté|* est achetée|* sont achetés|* sont achetées|* est fait|* est faite|j'ai fait *",
-     "compré *|he comprado *|ya compré *|hemos comprado *|compramos *|marca *|tacha *|* está comprado|* está comprada|* están comprados|ya hice *|hice *|* está hecho"),
+    ("list.tick", "i watched *|we watched *|i've watched *|watched *|i finished *|finished *|i've finished *|i read *|i've read *|i bought *|i have bought *|i've bought *|we bought *|we have bought *|we've bought *|i got *|we got *|i've got *|bought *|i packed *|we packed *|i've packed *|i have packed *|we've packed *|tick off *|tick * off|tick *|check off *|check * off|cross off *|cross * off|mark off *|mark * off|mark * as done|mark * done|* is done|* are done|* is bought|* are bought|i did *|i have done *|i've done *|done *",
+     "اشتريت *|اشترينا *|حزمت *|جبت *|جبنا *|أحضرت *|اشطب *|شطبت *|علم على *|ضع علامة على *|تم شراء *|عملت *",
+     "ich habe * gekauft|ich hab * gekauft|wir haben * gekauft|* gekauft|ich habe * eingepackt|ich hab * eingepackt|* eingepackt|* ist gekauft|* sind gekauft|hake * ab|hak * ab|* abhaken|streich * durch|streiche * durch|* ist erledigt|* sind erledigt|* erledigt|ich habe * erledigt",
+     "j'ai acheté *|j'ai mis * dans la valise|j'ai emballé *|on a acheté *|nous avons acheté *|coche *|cocher *|raye *|barre *|* est acheté|* est achetée|* sont achetés|* sont achetées|* est fait|* est faite|j'ai fait *",
+     "he metido * en la maleta|compré *|he comprado *|ya compré *|hemos comprado *|compramos *|marca *|tacha *|* está comprado|* está comprada|* están comprados|ya hice *|hice *|* está hecho"),
     ("list.tick.on", "tick * off *|cross * off *|check * off *|tick off * on *|cross off * on *|mark * as done on *|tick * on *",
      "اشطب * من *|علم على * في *|علم * في *",
      "hake * auf * ab|hak * auf * ab|streich * auf * durch|streiche * auf * durch|hake * in * ab",
@@ -198,6 +198,11 @@ ROWS = [
      "was muss ich einkaufen|was müssen wir einkaufen|was muss ich kaufen|was müssen wir kaufen|was muss ich noch kaufen|was müssen wir noch kaufen|was muss ich noch einkaufen|was brauchen wir|was brauchen wir noch|was soll ich einkaufen|was soll ich kaufen",
      "qu'est-ce que je dois acheter|qu'est-ce qu'on doit acheter|que dois-je acheter|que faut-il acheter|qu'est-ce qu'il faut acheter|qu'est-ce qu'il reste à acheter|il faut acheter quoi",
      "qué tengo que comprar|qué tenemos que comprar|qué hay que comprar|qué necesito comprar|qué necesitamos comprar|qué falta comprar|qué debo comprar|qué me falta comprar"),
+    # The same for the suitcase.
+    ("list.pack.ask", "what do i still need to pack|what do i need to pack|what do i have to pack|what do i still have to pack|what do we still need to pack|what do we need to pack|what do we have to pack|what is left to pack|what's left to pack|what should i pack|have i packed everything|did i pack everything|is everything packed|what's missing in my suitcase",
+     "ماذا بقي أن أحزم|ماذا يجب أن أحزم|هل حزمت كل شيء", "was muss ich noch einpacken|was muss ich einpacken|was müssen wir noch einpacken|habe ich alles eingepackt|was fehlt noch im koffer",
+     "qu'est-ce qu'il reste à emballer|que dois-je emporter|qu'est-ce que je dois emporter|est-ce que j'ai tout pris", "qué me falta en la maleta|qué tengo que meter en la maleta|qué falta por meter en la maleta|he metido todo"),
+    ("list.pack.name", "pack|packing|suitcase|luggage", "حقيبة|الحقيبة|السفر", "packliste|koffer|einpacken|gepäck", "valise|valises|bagages", "maleta|equipaje"),
     ("list.empty", "empty *|empty out *|clear *|clear out *|clear everything on *|clear everything from *|clear all of *|wipe *|delete everything on *|delete everything from *|remove everything from *|remove everything on *|start * again|start * over",
      "أفرغ *|فرغ *|امسح كل *|امسح كل ما في *|احذف كل ما في *|نظف *",
      "leere *|leer *|* leeren|lösche alles auf *|lösch alles auf *|lösche alles von *|alles von * löschen|mach * leer",
@@ -780,6 +785,8 @@ HABITS = [habit_week(n) for n in range(1, 7)] + [
     ("goal.water.thing", "water", "ماء|الماء|مياه", "wasser", "eau|d'eau", "agua"),
     # "I went running today", "I meditated": a habit that was done. What tells that the person did it, and the small words beside the habit's own.
     ("habit.did", "i|i've|ive|we|we've", "أنا|انا|لقد|قد", "ich|wir|hab|habe|bin|war", "je|j'ai|j|nous|suis|ai", "yo|hoy|fui|hice|sali|ya"),
+    # How a question begins that only asks whether it was done.
+    ("habit.asks", "did|have|had|was|were|do|does|when|what|how|is|am|are|why|where|who|whether|if|can|could|should", "هل|متى|كم|ماذا|لماذا|أين", "hab|habe|haben|bin|war|wann|was|wie|warum|wo|ob", "ai|est|suis|quand|comment|pourquoi|combien", "cuándo|cuánto|cómo|qué|dónde"),
     ("habit.did.fill", "i|i've|ive|we|we've|have|has|went|did|done|my|our|today|this|morning|afternoon|evening|tonight|already|just|for|a|an|go|going|got|had|some|bit|of|little|to|the|do|finally|again|also|too|and|did|it",
      "أنا|انا|لقد|قد|اليوم|ذهبت|فعلت|إلى|الى|صباحا|مساء|هذا|الصباح|المساء|بعض|قليلا|أيضا|ايضا",
      "ich|wir|hab|habe|haben|bin|sind|war|waren|heute|schon|gerade|mein|meine|meinen|gemacht|gegangen|einen|eine|ein|morgens|abends|morgen|abend|zum|zur|zu|bisschen|gehen|machen|endlich|auch|wieder|und|es",
