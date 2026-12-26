@@ -12,7 +12,7 @@ fn Desk.house_hears(mut d: Desk, line: str) -> bool {
         let own = tongue_of(line)
         return d.answers(if own == "de" { "ein rezept" } else if own == "fr" { "une recette" } else if own == "es" { "una receta" } else if own == "ar" { "وصفة" } else { "a recipe" })
     }
-    d.house_took(line, w) || d.house_saved(w) || d.house_turn(line, w) || d.house_owes(line, w) || d.house_notes(line, w) || d.house_weight(w) || d.house_todo(line, w)
+    d.house_took(line, w) || d.house_born(line, w) || d.house_age(line, w) || d.house_saved(w) || d.house_turn(line, w) || d.house_owes(line, w) || d.house_notes(line, w) || d.house_weight(w) || d.house_todo(line, w) || d.house_buys(line)
 }
 
 /// "I took my aspirin": ticked on the medicine list, when it is called so there and it is clear which one is meant.
@@ -199,5 +199,98 @@ fn Desk.house_todo(mut d: Desk, line: str, w: Vec<str>) -> bool {
         d.make("a to-do list with ${std.text.join(things, ", ")}", "")
         return true
     }
+    false
+}
+
+/// "I took it", "done", to nothing that rings: the button of the last answer that says so, the medicine that is due, the
+/// habit in front, or the reminder of today that "it" means. False when nothing here can be meant.
+fn Desk.house_did_it(mut d: Desk, choices: Vec<NextUp>) -> bool {
+    for c in choices { if c.line.starts_with("I did ") || c.line.starts_with("I took ") { d.next_do(c); return true } }
+    let about = d.about()
+    if about == "" { return false }
+    let kind = title_kind(about)
+    if kind == "medicine" { return d.house_took("I took my pills", said_words("I took my pills")) }
+    if kind == "routine" { d.routine_ticked(about); return true }
+    if kind == "habits" {
+        let .List(all) = d.thing_kept(about, "habits") else { return false }
+        if all.len() == 1 { return d.habit_tick_in(about, 0) }
+        return false
+    }
+    if d.alarm_it() is .Some(a) {
+        let env = d.env()
+        if a.at == 0 || ring_local(a.at, env.zone) / RING_DAY != ring_local(env.utc, env.zone) / RING_DAY { return false }
+        let had = d.ring.mark_of(a.key)
+        d.ring.learn(RingMark { key: a.key, upto: larger(had.upto, a.at), later: 0, stamp: larger(env.utc, had.stamp + 1), mine: true })
+        d.ring_write()
+        d.ring.old = true
+        d.stale = true
+        d.glass.answer = [Line { text: d.word("med.took.ring").replace("{what}", a.what).replace("{when}", d.alarm_moment(a.at)), tone: 0 }]
+        return true
+    }
+    false
+}
+
+/// A name out of a sentence: "tom's" is Tom.
+fn house_name(line: str, said: str) -> str {
+    let who = ask_capital(said_written(line, said, false))
+    // The words come without their apostrophes.
+    if who.len() > 2 && who.ends_with("s") && lower(line).replace("’", "'").contains("${lower(who[0..who.len() - 1])}'s") { who[0..who.len() - 1].clone() } else { who }
+}
+
+/// Whose birth a sentence tells, and when, as it was said.
+fn house_births(line: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for got in said_fits(said_words(line), "born.tell") { if got.len() == 2 && got[0].split(" ").len() <= 3 { out.push((house_name(line, got[0]), got[1].clone())) } }
+    out
+}
+
+/// "Tom was born on 4 June 1990", "Tom's birthday is on 4 June 1990": the year is kept, so that the age is known, and
+/// the days are counted to the next birthday, never to the day of the birth.
+fn Desk.house_born(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    if habit_asks(line, said_words(line)) { return false }
+    for (who, when) in house_births(line) {
+        let .Some(a) = d.dates_age(when) else { continue }
+        let age = d.dates_age_said(a)
+        let title = d.word_with("aim.birthday", "who", who)
+        let counted = d.day_known_dm(title, title).1 != 0
+        let _ = d.know_keep(ask_capital(know_clean(line)))
+        if dates_read(when) is .Some(day) {
+            if !said_listed(said_row("born.me"), lower(who)) && !counted {
+                let month = W_MONTHS.split(" ")[day.month - 1]
+                if make_offline("Sam's birthday on ${day.day} $month", "", []) is .Some(m) { return d.thing_make(m.source.replace("Sam's birthday", title), "$age ${d.word("aim.birthday.made")}", line) }
+            }
+        }
+        d.know_says("")
+        d.glass.answer = [Line { text: "${d.word("know.noted.short")} $age", tone: 0 }]
+        return true
+    }
+    false
+}
+
+/// "How old is Tom": from the birth that was told. A birthday without its year says so, and whom nobody told of is
+/// somebody else's question.
+fn Desk.house_age(mut d: Desk, line: str, w: Vec<str>) -> bool {
+    for got in said_fits(said_words(line), "age.whose") {
+        let who = lower(house_name(line, got[0]))
+        let mine = said_listed(said_row("born.me"), who)
+        for f in d.know_facts() {
+            for (name, when) in house_births(f.text) {
+                if lower(name) != who && lower(name) != "${who}s" && !(mine && said_listed(said_row("born.me"), lower(name))) { continue }
+                if d.dates_age(when) is .Some(a) { d.glass.answer = [Line { text: "${if mine { "" } else { "$name: " }}${d.dates_age_said(a)}", tone: 0 }]; return true }
+            }
+        }
+        let title = d.word_with("aim.birthday", "who", ask_capital(who))
+        if mine || d.day_known_dm(title, title).1 != 0 {
+            d.glass.answer = [Line { text: if mine { d.word("age.mine") } else { d.word_with("age.year", "who", ask_capital(who)) }, tone: 0 }]
+            return true
+        }
+    }
+    false
+}
+
+/// "I need to buy milk tomorrow": with its day it is a reminder, where "milk tomorrow" stood on a shopping list.
+fn Desk.house_buys(mut d: Desk, line: str) -> bool {
+    if said_fits(said_words(line), "need.to").len() == 0 { return false }
+    if make_offline(line, "", d.store.files) is .Some(m) { if m.source.starts_with("widget shopping") { return d.near_need(line) } }
     false
 }

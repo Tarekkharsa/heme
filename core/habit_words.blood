@@ -16,7 +16,7 @@ const MEASURES: str = "pressure sugar weight sleep pulse fever steps pages readi
 const GOAL_MARK: str = "\non change(by)"
 
 /// A habit as said. `part` is the part of the day, "morning", "evening" or "". `minute` is -1 when no time was said.
-struct HabitWish { what: str, days: Vec<u64>, times: u64, part: str, minute: i64 }
+struct HabitWish { what: str, days: Vec<u64>, times: u64, part: str, minute: i64, named: bool = false }
 
 fn habit_none() -> HabitWish { HabitWish { what: "", days: [], times: 0, part: "", minute: -1 } }
 
@@ -89,7 +89,6 @@ fn habit_wish(line: str, late: bool, today: u64) -> HabitWish {
     let w = said_without(said_words(line), "please", false)
     if w.len() < 2 || w.len() > 24 { return none }
     w = said_without(w, "habit.lead", true)
-    if said_listed(said_row("habit.not"), w[0]) { return none }
     let times: u64 = 0
     let part = ""
     let place = (0u64, 0u64)
@@ -100,6 +99,27 @@ fn habit_wish(line: str, late: bool, today: u64) -> HabitWish {
             times = n
         }
     }
+    // "I want to go running every Monday", with the wish said: "football every Monday" is an appointment.
+    let named: Vec<u64> = []
+    if place.1 == 0 && habit_place(said_words(line), "habit.want").1 > 0 && habit_place(said_words(line), "habit.want").0 == 0 {
+        let i: u64 = 0
+        while i + 1 < w.len() && place.1 == 0 {
+            if said_listed(said_row("habit.each"), w[i]) {
+                let k = i + 1
+                while k < w.len() && (day_weekday_of(w[k]) < 7 || named.len() > 0 && said_listed(said_row("time.and"), w[k]) && k + 1 < w.len() && day_weekday_of(w[k + 1]) < 7) {
+                    if day_weekday_of(w[k]) < 7 && !named.contains(day_weekday_of(w[k])) { named.push(day_weekday_of(w[k])) }
+                    k += 1
+                }
+                // "On Monday" is one day; "on Mondays" and "every Monday" are all of them.
+                let many = in_list("every each jeden jede chaque tous les cada los كل", w[i]) || w[k - 1].ends_with("days")
+                if named.len() > 0 && many { place = (i, k - i); times = named.len() } else { named.clear() }
+            }
+            i += 1
+        }
+        named.sort()
+    }
+    // "Play music" is for the player, but "I want to play tennis every Saturday" is not.
+    if named.len() == 0 && said_listed(said_row("habit.not"), w[0]) { return none }
     if place.1 == 0 {
         for x in ["morning", "evening"] {
             let p = habit_place(w, "habit.$x")
@@ -112,7 +132,7 @@ fn habit_wish(line: str, late: bool, today: u64) -> HabitWish {
         if place.1 == 0 { return none }
         times = 7
     }
-    if !late && (times == 1 || times == 7 && part == "") { return none }
+    if !late && named.len() == 0 && (times == 1 || times == 7 && part == "") { return none }
     // A reminder for each day or week, and what several do together, have their own places. "Remind me to train three
     // times a week" had none: it is a habit, which rings once it has a time.
     if (times == 1 || times == 7) && habit_place(said_words(line), "habit.others").1 > 0 { return none }
@@ -128,17 +148,18 @@ fn habit_wish(line: str, late: bool, today: u64) -> HabitWish {
     rest = said_without(rest, "habit.lead", true)
     // "I take vitamin D every morning" is called "Take vitamin D".
     if rest.len() > 1 && in_list("i we", rest[0]) { rest = habit_cut(rest, 0, 1) }
-    if rest.len() == 0 || rest.len() > 10 || said_listed(said_row("habit.not"), rest[0]) { return none }
+    if rest.len() == 0 || rest.len() > 10 || named.len() == 0 && said_listed(said_row("habit.not"), rest[0]) { return none }
     // A day that was named is a date, and somebody else's.
     for x in cal_english(std.text.join(rest, " ")).split(" ") { if in_list("today tomorrow tonight monday tuesday wednesday thursday friday saturday sunday", lower(x)) { return none } }
     let letters = false
     for x in rest { if answer_number(x) is .None && said_letters(x) > 1 { letters = true } }
     if !letters { return none }
     let days: Vec<u64> = []
-    if times == 1 { days.push((today + 4) % 7) }
+    if named.len() > 0 { days = named.clone() }
+    else if times == 1 { days.push((today + 4) % 7) }
     else if times == 7 { days = [x for x in 0u64..7] }
     else { for c in HABIT_SPREAD.split("|")[times].chars() { days.push((c - '0').to_u64()) } }
-    HabitWish { what: habit_written(line, rest), days, times, part, minute }
+    HabitWish { what: habit_written(line, rest), days, times, part, minute, named: named.len() > 0 }
 }
 
 /// Whether two names are the same habit.
@@ -156,7 +177,7 @@ fn Desk.habit_make(mut d: Desk, x: HabitWish, line: str) -> bool {
     let when = if x.times == 7 { d.word("habit.every.day") } else { d.word_with("habit.on.days", "days", d.day_weekdays_said(x.days)) }
     let say = d.word("habit.made").replace("{what}", s.what).replace("{when}", when)
     // Days that were chosen for the person are only a beginning.
-    if x.times < 7 { say = "$say ${d.word("habit.other.days")}" }
+    if x.times < 7 && !x.named { say = "$say ${d.word("habit.other.days")}" }
     say = if x.minute >= 0 { "$say ${d.word_with("routine.rings", "time", things_clock(x.minute))}" } else { "$say ${d.word("habit.time")}" }
     let had = d.habit_for(s.what)
     if had != "" {
@@ -504,7 +525,19 @@ fn Desk.habit_asked(mut d: Desk, line: str) -> bool {
             if habit_named(own, called) { found.push((name.clone(), called, thing_whole(w_ring_field(h, "last"), -2) == today)) }
         }
     }
-    if found.len() == 0 { return false }
+    if found.len() == 0 {
+        // Only whoever asks whether it was done: "when is the dentist" is the calendar's.
+        if !in_list("did have hab habe haben bin war ai suis he هل", w[0]) { return false }
+        // The calendar and the reminders know when it was planned, and not whether it was done.
+        let planned = ""
+        let cal = d.calendar_name()
+        if cal != "" { for e in d.cal_items(cal) { let what = w_show(w_ring_field(e, "what")); if planned == "" && habit_near(own, what) { planned = move what } } }
+        for a in d.alarms(0) { if planned == "" && habit_near(own, a.what) { planned = a.what.clone() } }
+        if planned == "" { return false }
+        d.glass.answer = [Line { text: d.word_with("habit.planned", "what", planned), tone: 0 }]
+        d.offer([NextUp { say: d.word_with("habit.offer.do", "name", planned), line: "a habit tracker for $planned", does: .Line }], "")
+        return true
+    }
     d.show_on(found[0].0)
     d.glass.answer = [Line { text: d.word_with(if done { "habit.was.done" } else { "habit.was.not" }, "name", called), tone: 0 } for (_, called, done) in found]
     if found.len() == 1 && !found[0].2 { d.offer([NextUp { say: d.word("habit.did.it"), line: "I did ${found[0].1}", does: .Line }], "") }
@@ -534,6 +567,9 @@ fn habit_named(own: Vec<str>, called: str) -> bool {
     let theirs = [x.clone() for x in said_words(called) if !said_listed(said_row("habit.did.fill"), x)]
     theirs.len() > 0 && own.len() > 0 && own.all({ x => theirs.any({ y => habit_same_word(x, y) || habit_same_word(y, x) }) })
 }
+
+/// The same for what is only planned, which may be called by less: "did I play football" is about "Football".
+fn habit_near(own: Vec<str>, called: str) -> bool { habit_named(own, called) || habit_named([x.clone() for x in said_words(called) if !said_listed(said_row("habit.did.fill"), x)], std.text.join(own, " ")) }
 
 /// The habit a sentence says was done today: "I went running today" for "Go running". "" when none, or when more
 /// than one fits as well.
