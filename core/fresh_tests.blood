@@ -1,0 +1,263 @@
+/// New versions of the widgets people have (fresh.blood): what is found, what stays, and who is asked.
+namespace heme
+
+/// Puts a version of a widget on the glass as an older Heme made it.
+fn fr_old(mut d: Desk, kind: str, version: u64) -> str {
+    let src = made_in_source(d, catalogue_was(kind, version))
+    d.store.record(d.time(), "agent", .Merge, "widgets/$kind", .Some(File { path: "widgets/$kind", text: src.clone(), foreign: false }), "a $kind")
+    d.put_on(kind)
+    src
+}
+
+fn fr_wait(mut d: Desk) { for _ in 0u64..12 { let _ = d.tick(d.now + 1000) } }
+
+fn fr_said(d: Desk) -> str { std.text.join([l.text.clone() for l in d.glass.answer], " ") }
+
+fn fr_lines(s: str) -> Vec<str> { [l.clone() for l in s.split("\n")] }
+
+test "fresh: what somebody has now is never told to be old, in any language and with any change" {
+    for kind in catalogue_names() { for t in ["en", "ar", "de", "fr", "es"] {
+        let src = source_in(t, catalogue_source(kind))
+        assert fresh_find(kind, src) is .None
+        assert fresh_find(kind, ask_with_value(paint_source(src, "green"), "title", "\"Mine\"")) is .None
+    } }
+    assert fresh_find("ball", GT_BALL) is .None && fresh_find("x", "") is .None && fresh_find("x", "show") is .None
+}
+
+test "fresh: every older version becomes the newest one, in every language" {
+    let seen: u64 = 0
+    for (kind, newest) in catalogue_newer() { for n in 1..newest { for t in ["en", "ar", "de", "fr", "es"] {
+        let .Some(f) = fresh_find("$kind-2", renamed(source_in(t, catalogue_was(kind, n)), false, "$kind-2")) else { dbg("$kind $n $t")
+            assert false
+            continue }
+        assert f.kind == kind && f.from_ == n && f.to == newest
+        assert f.src == renamed(source_in(t, catalogue_source(kind)), false, "$kind-2")
+        seen += 1
+    } } }
+    assert seen >= 25
+}
+
+test "fresh: a name, a colour, a length, a size and a button of one's own stay" {
+    let old = catalogue_was("timer", 1)
+    let mine = ask_with_value(ask_with_value(paint_source(old, "green"), "title", "\"Eggs\""), "length", "420").replace("size 40 13", "size 50 15").replace("      button \"reset\" -> reset", "      button \"reset\" -> reset\n      gap\n      button \"+5 min\" -> five").replace("on reset\n", "on five\n  extra += 300\n\non reset\n")
+    let .Some(f) = fresh_find("timer", mine) else { assert false
+        return }
+    for l in ["let title = \"Eggs\"", "let length = 420", "let paint = \"green\"", "size 50 15", "      button \"+5 min\" -> five", "on five", "  extra += 300"] { assert fr_lines(f.src).contains(l) }
+    // And all that is new.
+    for l in fr_lines(catalogue_source("timer")) { if !fr_lines(old).contains(l) { assert fr_lines(f.src).contains(l) } }
+    let (w, line, why) = read_widget("timer", f.src, false)
+    assert line == 0 && why == "" && w is .Some(_)
+}
+
+test "fresh: where both changed the same place, nothing is mixed" {
+    let old = catalogue_was("timer", 1)
+    let mine = old.replace("    dial left of whole, \"{h}:{mm}:{ss}\" if h > 0 else \"{mm}:{ss}\"", "    big \"{mm}:{ss}\"")
+    assert mine != old
+    let .Some(f) = fresh_find("timer", mine) else { assert false
+        return }
+    assert f.src == ""
+    let d = fd_desk(110, 36)
+    let _ = fr_old(mut d, "timer", 1)
+    d.store.write(d.time(), "you", "widgets/timer", mine)
+    fr_wait(mut d)
+    assert fr_said(d) == ""
+    d.submit("update my timer")
+    assert d.glass.draft is .None && fr_said(d).contains("Yours stays as it is") && d.source_of("timer") == mine
+}
+
+test "fresh: the merge keeps its promises for thousands of texts" {
+    let r: u64 = 7
+    let next = 0u64
+    for round in 0u64..1500 {
+        let base: Vec<str> = []
+        for i in 0u64..12 { base.push(if i % 4 == 1 { "let v$i = $i" } else { "line $i" }) }
+        let sides: Vec<Vec<str>> = []
+        for side in ["a", "b"] {
+            let out: Vec<str> = []
+            for i in 0..base.len() {
+                r = (r * 1103515245 + 12345) % 2147483648
+                next = r / 65536 % 12
+                if next == 0 { out.push("$side came before $i") }
+                if next == 1 { continue }
+                if next == 2 { out.push(if base[i].starts_with("let ") { "let v$i = ${round + 100}${if side == "a" { "1" } else { "2" }}" } else { "$side instead of $i" }) } else { out.push(base[i].clone()) }
+            }
+            sides.push(move out)
+        }
+        let b = std.text.join(base, "\n")
+        let m = std.text.join(sides[0], "\n")
+        let n = std.text.join(sides[1], "\n")
+        assert fresh_merge(b, b, n) == .Some(n.clone()) && fresh_merge(b, m, b) == .Some(m.clone()) && fresh_merge(b, m, m) == .Some(m.clone())
+        if fresh_merge(b, m, n) is .Some(got) {
+            let all = fr_lines(got)
+            for l in all { assert sides[0].contains(l) || sides[1].contains(l) }
+            // What the person wrote is all there, and what the new one brought too, but for a value the person chose.
+            for l in sides[0] { if !base.contains(l) { assert all.contains(l) } }
+            for l in sides[1] { if !base.contains(l) { assert all.contains(l) || l.starts_with("let ") } }
+            // What one side took out is out.
+            for i in 0..base.len() { if gift_head(base[i]) == "" && all.contains(base[i]) { assert sides[0].contains(base[i]) && sides[1].contains(base[i]) } }
+        }
+    }
+}
+
+test "fresh: it is told once, in a calm moment, and changes nothing by itself" {
+    let d = fd_desk(110, 36)
+    let old = fr_old(mut d, "timer", 1)
+    d.glass.line = "add mi"
+    fr_wait(mut d)
+    assert fr_said(d) == ""
+    d.glass.line = ""
+    fr_wait(mut d)
+    assert fr_said(d).contains("something new for Timer") && d.source_of("timer") == old && d.glass.draft is .None
+    assert d.next_now().any({ s => s.line == "update timer" })
+    d.glass.answer = []
+    for _ in 0u64..5 { fr_wait(mut d) }
+    assert fr_said(d) == "" && d.source_of("timer") == old
+    // The next start knows it, and so does every device that has the file.
+    assert d.settle_text(FRESH_FILE) == "timer 2\n"
+    // A list whose words became clearer is no news.
+    let e = fd_desk(110, 36)
+    let _ = fr_old(mut e, "shopping", 1)
+    fr_wait(mut e)
+    assert fr_said(e) == ""
+    e.submit("what's new")
+    assert fr_said(e).contains("Shopping")
+}
+
+test "fresh: it runs with what is in it before it is kept, and undo brings the old one back" {
+    let d = fd_desk(110, 36)
+    let old = fr_old(mut d, "shopping", 1)
+    d.submit("add milk to the shopping list")
+    d.submit("change shopping to green")
+    let mine = d.source_of("shopping")
+    assert mine != old
+    d.submit("is there anything new")
+    d.submit("update the shopping list")
+    let .Some(m) = d.glass.draft else { assert false
+        return }
+    assert m.base == "shopping" && lower(m.live.w.state()).contains("milk")
+    assert fr_said(d).contains("stays")
+    fr_wait(mut d)
+    // The one in the ledger is the person's as long as the draft waits.
+    if file_at(d.store.files, "widgets/shopping") is .Some(f) { assert f.text == mine } else { assert false }
+    d.submit("keep")
+    let now = d.source_of("shopping")
+    assert now.contains("\"Add something\"") && now.contains("let paint = \"green\"") && !d.has_widget("shopping-2")
+    if d.live_at("shopping") is .Some(i) { assert lower(d.glass.live[i].w.state()).contains("milk") } else { assert false }
+    fr_wait(mut d)
+    d.submit("undo")
+    assert d.source_of("shopping") == mine
+    if d.live_at("shopping") is .Some(i) { assert lower(d.glass.live[i].w.state()).contains("milk") } else { assert false }
+}
+
+test "fresh: all at once, taken back at once" {
+    let d = fd_desk(150, 50)
+    let a = fr_old(mut d, "timer", 1)
+    let b = fr_old(mut d, "kids-timer", 1)
+    let c = fr_old(mut d, "notes", 1)
+    fr_wait(mut d)
+    // The notes only have clearer words, so they are not named.
+    assert fr_said(d).contains("Timer") && fr_said(d).contains(" and ") && !fr_said(d).contains("Notes")
+    d.submit("update everything")
+    for (name, was) in [("timer", a.clone()), ("kids-timer", b.clone()), ("notes", c.clone())] { assert d.source_of(name) != was && fresh_find(name, d.source_of(name)) is .None }
+    assert fr_said(d).contains("stays")
+    d.submit("undo")
+    for (name, was) in [("timer", a), ("kids-timer", b), ("notes", c)] { assert d.source_of(name) == was }
+    d.submit("take them all")
+    d.submit("update everything")
+    assert fr_said(d).contains("newest")
+}
+
+test "fresh: a timer that runs goes on running" {
+    let d = fd_desk(110, 36)
+    let _ = fr_old(mut d, "timer", 1)
+    let _ = d.cal_give("timer", "start", [])
+    let _ = d.tick(d.now + 60_000)
+    d.submit("update everything")
+    if d.live_at("timer") is .Some(i) { assert d.glass.live[i].w.kept("running") is .Bool(true) } else { assert false }
+}
+
+test "fresh: the sentences, in five languages, and what they leave to others" {
+    for (tongue, any, one, every) in [("in English", "is there anything new", "update my timer", "update all my widgets"), ("auf Deutsch", "gibt es etwas Neues?", "aktualisiere den Timer", "alles aktualisieren"), ("en français", "quoi de neuf ?", "mets le minuteur à jour", "tout mettre à jour"), ("en español", "¿qué hay de nuevo?", "actualiza el temporizador", "actualiza todo"), ("بالعربية", "هل هناك جديد", "حدث المؤقت", "حدث كل شيء")] {
+        let d = fd_desk(110, 36)
+        let _ = fd_say(mut d, tongue)
+        let old = fr_old(mut d, "timer", 1)
+        d.submit(any)
+        assert d.next_now().any({ s => s.line == "update timer" })
+        d.submit(one)
+        assert d.glass.draft is .Some(_)
+        d.submit("drop")
+        assert d.source_of("timer") == old
+        d.submit(every)
+        assert d.source_of("timer") != old
+        d.submit(any)
+        assert d.next_now().any({ s => s.line == "update timer" }) == false
+    }
+    let d = fd_desk(110, 36)
+    let _ = fr_old(mut d, "timer", 1)
+    // Any other question about it has its own answer, and so has one about the day or a thing that isn't there.
+    d.submit("are there updates")
+    assert fr_said(d).contains("something new for Timer")
+    d.submit("what changed today")
+    assert !fr_said(d).contains("something new for")
+    d.submit("update the garden plan")
+    assert !fr_said(d).contains("newest")
+}
+
+test "fresh: the menu has it while there is something, and a link to the same widget finds the old one" {
+    let d = fd_desk(110, 36)
+    let _ = fr_old(mut d, "timer", 1)
+    fr_wait(mut d)
+    d.open_menu("timer", 5, 5)
+    let words = d.menu_said()
+    assert words.len() == 7 && words[6] == FRESH_NOTE
+    d.menu_do(6)
+    assert d.glass.draft is .Some(_)
+    d.keep_draft()
+    fr_wait(mut d)
+    d.open_menu("timer", 5, 5)
+    assert d.menu_said().len() == 6
+    let e = fd_desk(110, 36)
+    let _ = fr_old(mut e, "timer", 1)
+    e.join(gift_named("timer"))
+    assert !e.has_widget("timer-2") && fr_said(e).contains("here already")
+}
+
+test "fresh: a watch and somebody far away are not told" {
+    let d = fd_desk(110, 36)
+    let old = fr_old(mut d, "timer", 1)
+    d.remote = true
+    fr_wait(mut d)
+    assert fr_said(d) == ""
+    d.submit("update everything")
+    assert d.source_of("timer") == old
+    let w = fd_desk(24, 12)
+    let _ = fr_old(mut w, "timer", 1)
+    fr_wait(mut w)
+    assert fr_said(w) == ""
+}
+
+test "fresh: while one is tried, its neighbours stay where they are and Heme's words hide none of its buttons" {
+    for (w, h) in [(120u64, 40u64), (110, 36), (90, 30)] { for px in [false, true] {
+        let d = fd_desk(w, h)
+        d.pixels = px
+        d.touched = px
+        let _ = fr_old(mut d, "timer", 1)
+        let _ = fr_old(mut d, "shopping", 1)
+        d.put_on("clock")
+        d.draw()
+        let names = ["shopping"]
+        let was = [d.place_of(n) for n in names]
+        let own = d.place_of("timer")
+        d.fresh_show("timer")
+        d.draw()
+        d.draw()
+        for i in 0..names.len() { assert d.place_of(names[i]) == was[i] }
+        let shape = d.draft_shape()
+        if own is .Some(r) { assert shape.r.x == r.x && shape.r.y == r.y }
+        let foot = 1 + shape.r.y + shape.r.h
+        if d.guests.words_at < d.grid.h && foot > d.guests.words_at { dbg("$w $h $px foot $foot words ${d.guests.words_at}")
+            assert false }
+        d.submit("keep")
+        for i in 0..names.len() { assert d.place_of(names[i]) == was[i] }
+    } }
+}

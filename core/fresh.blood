@@ -1,0 +1,384 @@
+/// What is new in a widget somebody has. A new Heme brings better versions of its own widgets, but a widget on the glass
+/// is the person's: they called it something, made it green, put a button in. So nothing changes by itself. Heme says
+/// once that there is something new, shows it running with what they keep in it, and takes it in after a yes.
+///
+/// Nothing is looked up anywhere. The older versions are in the kernel (catalogue/was/), so what somebody has can be
+/// told apart from what they changed in it: docs/WIDGETS.md, "When a widget gets better".
+namespace heme
+
+/// Which versions were spoken of already, one "timer 2" a line. The devices of a circle share it, so one of them asks.
+pub const FRESH_FILE: str = "system/fresh"
+/// How a change that came from here is written down.
+const FRESH_NOTE: str = "what is new"
+/// Of ten lines of a version, this many have to be in a widget for it to be one.
+const FRESH_LIKE: u64 = 7
+/// Longer texts than this are nobody's timer.
+const FRESH_LINES: u64 = 500
+
+/// Something new for a widget. `src` is its text with the new things in it, or "" when both changed the same places.
+pub struct FreshFind { name: str, kind: str, from_: u64, to: u64, src: str }
+
+pub struct Fresh {
+    finds: Vec<FreshFind>
+    /// Which text of which widget was looked at, and the entry of the ledger up to which that holds.
+    looked: Vec<(str, u64)>, count: u64, next: u64
+}
+
+pub fn Fresh.new() -> Fresh { Fresh { finds: [], looked: [], count: 0, next: 0 } }
+
+/// A line that says one thing a person may choose has one name in every version: "let title", "size". Of any other
+/// line the whole text is its name.
+fn fresh_key(l: str) -> str {
+    let head = gift_head(l)
+    if head != "" { return head }
+    for w in ["size ", "about ", "widget "] { if l.starts_with(w) { return w.clone() } }
+    l.clone()
+}
+
+/// Whether a value is written out, as a person's own is, and not worked out from others.
+fn fresh_plain(l: str) -> bool {
+    let at = l.find(" = ") ?? 0
+    let v = l[smaller(at + 3, l.len())..].clone()
+    if gift_head(l) == "" || v == "" { return gift_head(l) == "" }
+    let c = v.byte(0)
+    if v == "true" || v == "false" || v.starts_with("[") { return true }
+    if c >= '0' && c <= '9' || c == '-' { return !v.contains(" ") }
+    c == '"' && v.len() > 1 && (v[1..].find("\"") ?? 0) + 2 == v.len()
+}
+
+/// What one side did to the base: `line[i]` is what stands for line `i` there, or nothing when it is gone, and `put[i]`
+/// what came in before line `i`.
+struct FreshSide { line: Vec<Option<str>>, put: Vec<Vec<str>> }
+
+fn fresh_side(base: Vec<str>, side: Vec<str>) -> FreshSide {
+    let a = [fresh_key(l) for l in base]
+    let b = [fresh_key(l) for l in side]
+    let n = a.len()
+    let m = b.len()
+    let w = m + 1
+    // The longest run of lines that both have, in order, from each place to the end.
+    let most: Vec<u64> = Vec.filled((n + 1) * w, 0)
+    for x in 0..n { for y in 0..m {
+        let i = n - 1 - x
+        let j = m - 1 - y
+        most[i * w + j] = if a[i] == b[j] { most[(i + 1) * w + j + 1] + 1 } else { larger(most[(i + 1) * w + j], most[i * w + j + 1]) }
+    } }
+    let out = FreshSide { line: [], put: [] }
+    let i: u64 = 0
+    let j: u64 = 0
+    let came: Vec<str> = []
+    let at: u64 = 0
+    for _ in 0..n + 1 { out.put.push([]) }
+    while i < n || j < m {
+        if i < n && j < m && a[i] == b[j] {
+            out.put[at] = std.mem.replace(mut came, [])
+            out.line.push(.Some(side[j].clone()))
+            i += 1
+            j += 1
+            at = i
+        } else if j < m && (i == n || most[i * w + j + 1] >= most[(i + 1) * w + j]) {
+            came.push(side[j].clone())
+            j += 1
+        } else {
+            out.line.push(.None)
+            i += 1
+        }
+    }
+    out.put[at] = move came
+    out
+}
+
+/// Whether the place before line `i` is in the middle of what is gone.
+fn FreshSide.within(s: FreshSide, i: u64) -> bool { i > 0 && i < s.line.len() && s.line[i - 1] is .None && s.line[i] is .None }
+
+/// The run of lines that are gone around line `i`: where it begins and ends.
+fn FreshSide.hole(s: FreshSide, i: u64) -> (u64, u64) {
+    let from_ = i
+    let to = i
+    while from_ > 0 && s.line[from_ - 1] is .None { from_ -= 1 }
+    while to < s.line.len() && s.line[to] is .None { to += 1 }
+    (from_, to)
+}
+
+/// `mine` with what is new in `new`, or nothing when both changed the same place. Then a person's own stays as it is:
+/// half of each would be a widget that nobody wrote.
+pub fn fresh_merge(base: str, mine: str, new: str) -> Option<str> {
+    if mine == base { return .Some(new.clone()) }
+    if new == base || new == mine { return .Some(mine.clone()) }
+    let b = base.split("\n")
+    let bl = [l.clone() for l in b]
+    let ml = [l.clone() for l in mine.split("\n")]
+    let nl = [l.clone() for l in new.split("\n")]
+    if bl.len() > FRESH_LINES || ml.len() > FRESH_LINES || nl.len() > FRESH_LINES { return .None }
+    let m = fresh_side(bl, ml)
+    let n = fresh_side(bl, nl)
+    let out: Vec<str> = []
+    for i in 0..bl.len() + 1 {
+        let own = m.put[i].len() > 0
+        let came = n.put[i].len() > 0
+        // In the middle of what the other side took out there is no place for it.
+        if own && n.within(i) || came && m.within(i) { return .None }
+        if own && came && m.put[i] == n.put[i] { for l in m.put[i] { out.push(l.clone()) } } else {
+            // What stands in the place of the next line comes after what was put before that line.
+            let first = i < bl.len() && n.line[i] is .None
+            if first { for l in m.put[i] { out.push(l.clone()) } }
+            for l in n.put[i] { out.push(l.clone()) }
+            if !first { for l in m.put[i] { out.push(l.clone()) } }
+        }
+        if i == bl.len() { break }
+        let is_ = bl[i].clone()
+        if m.line[i] is .Some(x) {
+            if n.line[i] is .Some(y) {
+                if x == y || y == is_ { out.push(x.clone()) } else if x == is_ { out.push(y.clone()) } else if fresh_plain(is_) && fresh_plain(x) { out.push(x.clone()) } else { return .None }
+            } else if x != is_ { return .None }
+        } else if n.line[i] is .Some(y) {
+            if y != is_ { return .None }
+        } else {
+            // Both took it out. That is one change only when both did the same.
+            let (f, t) = m.hole(i)
+            if m.hole(i) != n.hole(i) || m.put[f] != n.put[f] { return .None }
+            let _ = t
+        }
+    }
+    .Some(std.text.join(out, "\n"))
+}
+
+fn fresh_version(kind: str, n: u64, newest: u64) -> str { if n == newest { catalogue_source(kind) } else { catalogue_was(kind, n) } }
+
+/// How many lines of `src` a version has that no language and no person changes, and how many of them are in `mine`.
+fn fresh_fits(src: str, mine: Vec<str>) -> (u64, u64) {
+    let all: u64 = 0
+    let there: u64 = 0
+    for l in src.split("\n") {
+        if l.trim() == "" || l.contains("\"") || gift_head(l) != "" || l.starts_with("size ") || l.starts_with("widget ") || l.starts_with("about ") { continue }
+        all += 1
+        if mine.contains(l) { there += 1 }
+    }
+    (all, there)
+}
+
+/// Which of Heme's own widgets a text is one of, or was before somebody changed it, and its newest version. Only those
+/// that have older versions are looked for.
+fn fresh_kind(mine: Vec<str>) -> (str, u64) {
+    let best = ""
+    let newest: u64 = 0
+    // Compared as fractions, without dividing.
+    let of: u64 = 1
+    let most: u64 = 0
+    for (kind, last) in catalogue_newer() { for n in 1..last + 1 {
+        let (all, there) = fresh_fits(fresh_version(kind, n, last), mine)
+        if there * 10 >= all * FRESH_LIKE && there * of > most * all {
+            best = kind.clone()
+            newest = last
+            most = there
+            of = all
+        }
+    } }
+    (best, newest)
+}
+
+/// Whether a text is that widget of Heme's own in any of its versions.
+fn fresh_is(src: str, kind: str) -> bool { fresh_kind([l.clone() for l in src.split("\n")]).0 == kind }
+
+/// What is new for a widget with this text, or nothing.
+pub fn fresh_find(name: str, src: str) -> Option<FreshFind> {
+    let mine = [l.clone() for l in src.split("\n")]
+    if mine.len() > FRESH_LINES { return .None }
+    let (kind, newest) = fresh_kind(mine)
+    if kind == "" { return .None }
+    // Its version and its language are those of which the fewest lines are missing. Of two that fit as well, the newer:
+    // then the difference is where the person has something of their own.
+    let from_ = newest
+    let tongue = ""
+    let least: u64 = FRESH_LINES * 2
+    for n in 0..newest { for t in ["en", "ar", "de", "fr", "es"] {
+        let missing: u64 = 0
+        for l in source_in(t, fresh_version(kind, newest - n, newest)).split("\n") { if !mine.contains(l) && !l.starts_with("widget ") { missing += 1 } }
+        if missing < least {
+            least = missing
+            from_ = newest - n
+            tongue = t.clone()
+        }
+    } }
+    if from_ == newest { return .None }
+    let base = renamed(source_in(tongue, catalogue_was(kind, from_)), false, name)
+    let new = renamed(source_in(tongue, catalogue_source(kind)), false, name)
+    let got = fresh_merge(base, src, new)
+    if got is .Some(s) { if s == src { return .None } }
+    .Some(FreshFind { name: name.clone(), kind, from_, to: newest, src: move got ?? "" })
+}
+
+/// Where a version is spoken of in the table of words. A version without a line there has only clearer words in it, and
+/// nobody is told of that one: it comes along with the next, or when somebody asks.
+fn fresh_word(kind: str, version: u64) -> str { "fresh.$kind.$version" }
+
+/// What is new for a person who has this, a sentence for each version since.
+fn Desk.fresh_news(d: Desk, f: FreshFind) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in f.from_ + 1..f.to + 1 { if words_in("en", fresh_word(f.kind, v)) != "" { out.push(d.word(fresh_word(f.kind, v))) } }
+    out
+}
+
+fn Desk.fresh_told(d: Desk, f: FreshFind) -> bool { d.settle_text(FRESH_FILE).split("\n").contains("${f.kind} ${f.to}") }
+
+fn fresh_mark(src: str) -> u64 { std.bytes.load_u64_le(share_hash(src), 0) }
+
+/// Looks at one widget after another when something changed, and speaks up when nothing else is going on.
+pub fn Desk.fresh_tick(mut d: Desk) {
+    if !d.loaded || d.now < d.fresh.next { return }
+    d.fresh.next = d.now + 300
+    if d.fresh.count == d.store.count() {
+        d.fresh.next = d.now + 1000
+        d.fresh_tell()
+        return
+    }
+    for l in d.glass.live {
+        let mark = fresh_mark(l.source)
+        if d.fresh.looked.any({ x => x.0 == l.name && x.1 == mark }) { continue }
+        let name = l.name.clone()
+        let src = l.source.clone()
+        d.fresh.looked.retain { x => x.0 != name }
+        d.fresh.looked.push((name.clone(), mark))
+        d.fresh.finds.retain { x => x.name != name }
+        if fresh_find(name, src) is .Some(f) { d.fresh.finds.push(f.clone()) }
+        return
+    }
+    d.fresh.count = d.store.count()
+    let there = [l.name.clone() for l in d.glass.live]
+    d.fresh.finds.retain { x => there.contains(x.name) }
+    d.fresh.looked.retain { x => there.contains(x.0) }
+}
+
+/// The one that is waiting for this widget, unless both changed the same places.
+fn Desk.fresh_waits(d: Desk, name: str) -> bool { d.fresh.finds.any({ f => f.name == name && f.src != "" }) }
+
+/// "Timer, Kids timer and Reminders".
+fn Desk.fresh_names(d: Desk, names: Vec<str>) -> str {
+    let shown = [d.shown_name(n) for n in names]
+    if shown.len() < 2 { return std.text.join(shown, "") }
+    let last = shown[shown.len() - 1].clone()
+    shown.truncate(shown.len() - 1)
+    "${std.text.join(shown, if d.from_right() { "، " } else { ", " })} ${d.word("fresh.and")} $last"
+}
+
+/// Says once that there is something new, when a person has the time to hear it.
+fn Desk.fresh_tell(mut d: Desk) {
+    if d.remote || d.tiny() || d.now < d.used_at + 1500 || !d.settle_calm() { return }
+    let names: Vec<str> = []
+    let marks = d.settle_text(FRESH_FILE)
+    for f in d.fresh.finds {
+        if f.src == "" || !d.on_glass(f.name) || d.fresh_told(f) || d.fresh_news(f).len() == 0 { continue }
+        names.push(f.name.clone())
+        let mark = "${f.kind} ${f.to}"
+        if !marks.split("\n").contains(mark) { marks.push("$mark\n") }
+    }
+    if names.len() == 0 { return }
+    d.store.write(d.time(), "heme", FRESH_FILE, marks)
+    d.fresh.count = d.store.count()
+    d.fresh_list(names)
+}
+
+/// The answer that names them, with a press to see each and one to take them all.
+fn Desk.fresh_list(mut d: Desk, names: Vec<str>) {
+    d.glass.answer = [Line { text: d.word_with("fresh.there", "what", d.fresh_names(names)), tone: 0 }]
+    let next: Vec<NextUp> = []
+    if names.len() == 1 { next_add(mut next, "show me", "update ${names[0]}") } else {
+        for n in names { if next.len() < 3 { next.push(NextUp { say: clipped(d.shown_name(n), 24), line: "update $n", does: .Line }) } }
+        next_add(mut next, "take them all", "update everything")
+    }
+    d.offer(move next, "")
+}
+
+/// Shows the new one as a draft, running with what the person keeps in theirs.
+pub fn Desk.fresh_show(mut d: Desk, name: str) {
+    let shown = d.shown_name(name)
+    d.flush_widget(name)
+    let .Some(f) = fresh_find(name, d.source_of(name)) else {
+        d.glass.answer = [Line { text: d.word_with("fresh.same", "what", shown), tone: 0 }]
+        return
+    }
+    let fault = if f.src == "" { "both" } else { d.propose(Made { path: "", source: f.src.clone(), say: "", runs: false }, name, FRESH_NOTE) }
+    if fault != "" {
+        d.glass.answer = [Line { text: d.word_with("fresh.both", "what", shown), tone: 0 }]
+        return
+    }
+    // It waits for a yes, however little it may do.
+    d.glass.fresh_plain = false
+    d.glass.fresh_sky = false
+    d.glass.fresh_runs = false
+    let news = d.fresh_news(f)
+    if news.len() == 0 { news.push(d.word("fresh.small")) }
+    let out: Vec<Line> = [Line { text: "$shown: ${std.text.join(news, " ")}", tone: 0 }]
+    out.push(Line { text: d.word("fresh.stays"), tone: 1 })
+    d.glass.answer = move out
+    d.offer([], name)
+}
+
+/// After one was taken, the next is offered beside "undo".
+fn Desk.fresh_next(mut d: Desk, name: str) {
+    for f in d.fresh.finds { if f.name != name && f.src != "" && d.on_glass(f.name) && d.fresh_news(f).len() > 0 {
+        d.glass.next_up.all.push(NextUp { say: clipped(d.shown_name(f.name), 24), line: "update ${f.name}", does: .Line })
+        return
+    } }
+}
+
+/// Takes in all that is new, except where a widget would be allowed more than before: that one is looked at first.
+fn Desk.fresh_all(mut d: Desk) {
+    if d.only_here() { return }
+    d.flush()
+    d.sync()
+    let began = d.store.count()
+    let done: Vec<str> = []
+    let ask: Vec<str> = []
+    for name in [l.name.clone() for l in d.glass.live] {
+        let .Some(f) = fresh_find(name, d.source_of(name)) else { continue }
+        let .Some(i) = d.live_at(name) else { continue }
+        let (w, _, _) = read_widget(name, f.src, false)
+        let .Some(good) = move w else { continue }
+        let had = reach_of(d.glass.live[i].w, d.glass.plugins)
+        let more = reach_of(good, d.glass.plugins).any({ n => !had.contains(n) }) || good.runs != d.glass.live[i].w.runs
+        if trial(move good, d.env(), d.glass.plugins, d.glass.live[i].w.state()) != "" { continue }
+        if more { ask.push(name.clone()); continue }
+        d.store.record(d.time(), "you", .Write, "widgets/$name", .Some(File { path: "widgets/$name", text: f.src.clone(), foreign: false }), FRESH_NOTE)
+        done.push(name.clone())
+    }
+    d.sync()
+    if done.len() == 0 && ask.len() == 0 {
+        d.glass.answer = [Line { text: d.word("fresh.none"), tone: 0 }]
+        return
+    }
+    if done.len() == 0 { return d.fresh_show(ask[0]) }
+    d.undoing_from(began)
+    d.glass.answer = [Line { text: d.word_with("fresh.done", "what", d.fresh_names(done)), tone: 0 }, Line { text: d.word("fresh.stays"), tone: 1 }]
+    let next: Vec<NextUp> = [NextUp { say: d.label("undo"), line: "", does: .Undo }]
+    for n in ask { if next.len() < 4 { next.push(NextUp { say: clipped(d.shown_name(n), 24), line: "update $n", does: .Line }) } }
+    d.offer(move next, "")
+}
+
+/// "Are there updates?", "update my timer", "update everything". False when the line is something else.
+pub fn Desk.fresh_hears(mut d: Desk, line: str) -> bool {
+    if line.len() > 120 { return false }
+    let w = said_heard(line)
+    if said_is(w, "fresh.all") { d.fresh_all(); return true }
+    for got in said_fits(w, "fresh.one") {
+        let name = d.plain_thing(got[0])
+        if name != "" && !d.is_draft(name) { d.fresh_show(name); return true }
+    }
+    if !said_is(w, "fresh.any") { return false }
+    if !d.fresh_has() { d.glass.answer = [Line { text: d.word("fresh.none"), tone: 0 }] }
+    true
+}
+
+/// "What's new?" asks for whatever there is: what waits for the person (needs.blood) comes first, then the widgets, and
+/// what happened today when there is neither. True when it was answered here.
+pub fn Desk.fresh_asked(mut d: Desk, line: str) -> bool {
+    line.len() <= 120 && said_is(said_heard(line), "fresh.new") && d.needs_list().len() == 0 && d.fresh_has()
+}
+
+/// Names what has something new, clearer words too, since somebody asked. False when nothing has.
+fn Desk.fresh_has(mut d: Desk) -> bool {
+    let names: Vec<str> = []
+    for l in d.glass.live { if fresh_find(l.name, l.source) is .Some(f) { if f.src != "" { names.push(l.name.clone()) } } }
+    if names.len() > 0 { d.fresh_list(names) }
+    names.len() > 0
+}

@@ -673,6 +673,13 @@ shows or the day chosen in it, any other widget what it says, line by line.
   never sent to another device to print and never kept as a wish that waits; and the sheet leaves memory once `heme_sheet` gave it,
   or after two minutes.
 
+## New versions of Heme's own widgets
+
+`core/fresh.blood`. The kernel carries the older texts (`catalogue/was/`, `catalogue_was`), so it can tell which version a widget began as and what the
+person changed in it, with nothing looked up. `fresh_merge` puts both changes together line by line; the same place changed twice gives nothing. It
+looks at one widget a tick, tells of a version once (`system/fresh`, shared by the circle), and only a yes changes a widget: `fresh_show` runs the
+new text as a draft of the old one with its state. `fresh_all` takes at once only what may do no more than before. For people: `docs/WIDGETS.md`.
+
 ## Things of the old phone
 
 What people still opened an old phone for, made without a model and without the net, by words in the five languages and by touch

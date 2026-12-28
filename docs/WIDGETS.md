@@ -386,7 +386,30 @@ the widget run as a draft, reads what it may do, and keeps or drops it. The [gal
 - **The two copies know nothing of each other.** For one list that both change, [share it](SHARING.md#one-thing-shared-with-another-person) instead.
 - **From a stranger it may do less.** It can't read or write files, use an AI, a key or a plugin, or run an engine, and it can't ask a machine that is named as one at home. It may reach
   the hosts on its card, and asks them nothing before it is kept. What it holds counts as text from outside for every AI that reads it later.
-- **A link can't be taken back**, and there are no updates: a newer one is a new link.
+- **A link can't be taken back**, and what somebody took from it does not change when you change yours: a newer one is a new link.
+
+## When a widget gets better
+
+Heme's own widgets, the ones in `catalogue/`, get better with time. Somebody who has an older one is told so once, in a calm moment: "There is
+something new for Eggs. Nothing changes unless you say so." **Nothing is ever changed without a yes.**
+
+- **Show me** runs the new one in the place of the old one, with what is in it, and says in a sentence what is new. Then it is kept or dropped.
+- "What's new", "are there updates", "update the shopping list" and "update everything" do the same at any time. A widget's menu has "what is new" while
+  there is something.
+- **What somebody changed stays**: its name, colour, size, values, a button of their own. Heme knows the version it began as, and puts both changes
+  together. Where both changed the same lines it changes nothing and says so.
+- **Update everything** takes only those that may do no more than before. One that wants to do more is shown first, with what it asks for.
+- Undo brings the old one back. In a circle one device tells it, not each of them. Nothing is looked up on the internet: the new versions come with Heme itself.
+
+This is for Heme's own widgets. One from a link or from an AI has no newer version that Heme could know of.
+
+Whoever changes a file in `catalogue/` says which of two it is, and the build waits for it:
+
+    tools/gencatalogue.py --new timer     # people have the last one: it is kept in catalogue/was/ as an older version
+    tools/gencatalogue.py --same timer    # nobody has it yet
+
+A new version is told about when `tools/words.py` has a sentence for it, `fresh.timer.3` for the third timer: one line in five languages on what
+somebody gets from it. Without one it is still there for whoever asks.
 
 ## An engine in a widget
 
