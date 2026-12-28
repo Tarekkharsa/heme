@@ -26,30 +26,28 @@ pub enum LogFact { Word(str), Count(u64) }
 /// One record. A step is written down when it has ended, and `took` says how long it was.
 pub struct LogNote {
     at: u64, level: std.log.Level, part: str, what: str
-    story: std.log.SpanContext, parent: std.log.SpanId
+    story: Option<std.log.SpanContext>, parent: Option<std.log.SpanId>
     step: bool, took: u64, ok: bool, facts: Vec<(str, LogFact)>
 }
 
 /// Something that was begun and hasn't ended.
-pub struct LogStep { key: str, part: str, what: str, story: std.log.SpanContext, parent: std.log.SpanId, at: u64, facts: Vec<(str, LogFact)> }
+pub struct LogStep { key: str, part: str, what: str, story: std.log.SpanContext, parent: Option<std.log.SpanId>, at: u64, facts: Vec<(str, LogFact)> }
 
 pub struct Log {
     /// The first of `notes` is number `first`. Everything before number `taken` went to the body.
     notes: Vec<LogNote>, first: u64, taken: u64
     steps: Vec<LogStep>
     /// What happens now belongs to this.
-    story: std.log.SpanContext
+    story: Option<std.log.SpanContext>
     /// The last thing that was said to this device, and what other devices asked for last.
-    voice: std.log.SpanContext, heard: Vec<(str, std.log.SpanContext)>
+    voice: Option<std.log.SpanContext>, heard: Vec<(str, Option<std.log.SpanContext>)>
     base: u64, drawn: u64
     /// Widgets whose fault is written down already.
     ill: Vec<str>
 }
 
-pub fn no_story() -> std.log.SpanContext { std.log.SpanContext { trace_id: std.log.TraceId.zero(), span_id: std.log.SpanId.zero(), flags: 0 } }
-
 pub fn Log.new() -> Log {
-    Log { notes: [], first: 0, taken: 0, steps: [], story: no_story(), voice: no_story(), heard: [], base: 0, drawn: 0, ill: [] }
+    Log { notes: [], first: 0, taken: 0, steps: [], story: .None, voice: .None, heard: [], base: 0, drawn: 0, ill: [] }
 }
 
 /// The body's random bytes make the numbers of this device's stories unlike any other's.
@@ -73,8 +71,13 @@ fn Log.draw(mut g: Log) -> u64 {
 
 /// A place in the story that is on, or in a new one.
 fn Log.place(mut g: Log) -> std.log.SpanContext {
-    let trace = if g.story.trace_id.is_valid() { g.story.trace_id } else { std.log.TraceId.from_u64s(g.draw(), g.draw()) }
-    std.log.SpanContext { trace_id: trace, span_id: std.log.SpanId.from_u64(g.draw()), flags: 1 }
+    if g.story is .Some(s) { return s.child(g.span()) }
+    if std.log.TraceId.from_u64s(g.draw(), g.draw()) is .Some(trace_id) { std.log.SpanContext { trace_id, span_id: g.span(), flags: 1 } } else { g.place() }
+}
+
+/// `draw` never gives the zero that is no number of a step, so the first is good.
+fn Log.span(mut g: Log) -> std.log.SpanId {
+    if std.log.SpanId.from_u64(g.draw()) is .Some(id) { id } else { g.span() }
 }
 
 fn Log.put(mut g: Log, move n: LogNote) {
@@ -112,9 +115,9 @@ pub fn log_host(url: str) -> LogFact {
 // What the desk calls
 
 /// What comes now belongs to no story, until one begins.
-pub fn Desk.story_over(mut d: Desk) { d.story_is(no_story()) }
+pub fn Desk.story_over(mut d: Desk) { d.story_is(.None) }
 
-pub fn Desk.story_is(mut d: Desk, s: std.log.SpanContext) {
+pub fn Desk.story_is(mut d: Desk, s: Option<std.log.SpanContext>) {
     d.log.story = s
     // Questions to other devices carry it.
     d.link.story = s
@@ -125,21 +128,23 @@ pub fn Desk.story_begins(mut d: Desk, part: str, what: str, move facts: Vec<(str
     d.story_over()
     let s = d.log.place()
     let at = d.time()
-    d.log.put(LogNote { at, level: .Info, part: part.clone(), what: what.clone(), story: s, parent: std.log.SpanId.zero(), step: false, took: 0, ok: true, facts: move facts })
-    d.story_is(s)
+    d.log.put(LogNote { at, level: .Info, part: part.clone(), what: what.clone(), story: .Some(s), parent: .None, step: false, took: 0, ok: true, facts: move facts })
+    d.story_is(.Some(s))
 }
 
+/// The step that is on, which what comes now hangs on.
+fn Log.span_on(g: Log) -> Option<std.log.SpanId> { if g.story is .Some(s) { .Some(s.span_id) } else { .None } }
+
 pub fn Desk.log_note(mut d: Desk, level: std.log.Level, part: str, what: str, move facts: Vec<(str, LogFact)>) {
-    let on = d.log.story.is_valid()
-    let story = if on { d.log.place() } else { no_story() }
-    let parent = d.log.story.span_id
+    let parent = d.log.span_on()
+    let story: Option<std.log.SpanContext> = if parent is .Some(_) { .Some(d.log.place()) } else { .None }
     let at = d.time()
     d.log.put(LogNote { at, level, part: part.clone(), what: what.clone(), story, parent, step: false, took: 0, ok: !(level is .Warn | .Error), facts: move facts })
 }
 
 /// Something begins that ends later, with the same key.
 pub fn Desk.step_begins(mut d: Desk, key: str, part: str, what: str, move facts: Vec<(str, LogFact)>) {
-    let parent = d.log.story.span_id
+    let parent = d.log.span_on()
     let story = d.log.place()
     if d.log.steps.len() >= LOG_STEPS { d.log.steps.drop_front(1) }
     d.log.steps.push(LogStep { key: key.clone(), part: part.clone(), what: what.clone(), story, parent, at: d.now, facts: move facts })
@@ -154,7 +159,7 @@ fn Log.step_at(g: Log, key: str) -> Option<u64> {
 pub fn Desk.step_named(mut d: Desk, key: str, now: str) { if d.log.step_at(key) is .Some(i) { d.log.steps[i].key = now.clone() } }
 
 /// What comes now belongs to a step that was begun before.
-pub fn Desk.step_on(mut d: Desk, key: str) { if d.log.step_at(key) is .Some(i) { d.story_is(d.log.steps[i].story) } }
+pub fn Desk.step_on(mut d: Desk, key: str) { if d.log.step_at(key) is .Some(i) { d.story_is(.Some(d.log.steps[i].story)) } }
 
 /// The same for the newest step whose key starts like this.
 pub fn Desk.step_on_newest(mut d: Desk, start: str) {
@@ -162,7 +167,7 @@ pub fn Desk.step_on_newest(mut d: Desk, start: str) {
     while i > 0 {
         i -= 1
         if d.log.steps[i].key.starts_with(start) {
-            d.story_is(d.log.steps[i].story)
+            d.story_is(.Some(d.log.steps[i].story))
             return
         }
     }
@@ -175,12 +180,12 @@ pub fn Desk.step_ends(mut d: Desk, key: str, ok: bool, move facts: Vec<(str, Log
     let all = s.facts.clone()
     for f in facts { all.push(f.clone()) }
     let at = d.time()
-    d.log.put(LogNote { at, level: if ok { .Info } else { .Error }, part: s.part.clone(), what: s.what.clone(), story: s.story, parent: s.parent, step: true, took: less(d.now, s.at), ok, facts: move all })
-    d.story_is(s.story)
+    d.log.put(LogNote { at, level: if ok { .Info } else { .Error }, part: s.part.clone(), what: s.what.clone(), story: .Some(s.story), parent: s.parent, step: true, took: less(d.now, s.at), ok, facts: move all })
+    d.story_is(.Some(s.story))
 }
 
 /// Another device asked for something, and said which story of its that belongs to.
-pub fn Desk.story_came(mut d: Desk, from_: str, s: std.log.SpanContext) {
+pub fn Desk.story_came(mut d: Desk, from_: str, s: Option<std.log.SpanContext>) {
     d.story_is(s)
     d.log.heard.retain { h => h.0 != from_ }
     if d.log.heard.len() >= 16 { d.log.heard.drop_front(1) }
@@ -220,8 +225,8 @@ fn log_json(n: LogNote, zone: i64, mut out: std.bytes.Bytes) {
     std.json.push_str(mut out, std.time.format_rfc3339(std.time.Timestamp { ns: (smaller(n.at, LOG_LATEST).to_i64() - zone * 60_000) * 1_000_000 }))
     out.push_str(",\"level\":\"${n.level.as_str()}\",\"kind\":\"${if n.step { "span_end" } else { "event" }}\",\"target\":")
     std.json.push_str(mut out, n.part)
-    if n.story.is_valid() { out.push_str(",\"trace_id\":\"${n.story.trace_id.to_hex()}\",\"span_id\":\"${n.story.span_id.to_hex()}\"") }
-    if n.parent.is_valid() { out.push_str(",\"parent_id\":\"${n.parent.to_hex()}\"") }
+    if n.story is .Some(s) { out.push_str(",\"trace_id\":\"${s.trace_id.to_hex()}\",\"span_id\":\"${s.span_id.to_hex()}\"") }
+    if n.parent is .Some(p) { out.push_str(",\"parent_id\":\"${p.to_hex()}\"") }
     out.push_str(",\"msg\":")
     std.json.push_str(mut out, n.what)
     if n.step { out.push_str(",\"duration_ns\":${smaller(n.took, LOG_LATEST) * 1_000_000},\"status\":\"${if n.ok { "ok" } else { "error" }}\"") }
@@ -268,19 +273,19 @@ struct LogTale { trace: std.log.TraceId, at: u64, end: u64, name: str, steps: u6
 fn Desk.log_tales(d: Desk) -> (Vec<LogTale>, u64) {
     let all: Vec<LogTale> = []
     for n in d.log.notes {
-        if !n.story.is_valid() { continue }
+        let .Some(story) = n.story else { continue }
         let at = all.len()
         // A story's notes are near each other, so the search from the end is short.
         let i = all.len()
         while i > 0 {
             i -= 1
-            if all[i].trace == n.story.trace_id {
+            if all[i].trace == story.trace_id {
                 at = i
                 break
             }
         }
         let from_ = less(n.at, n.took)
-        if at == all.len() { all.push(LogTale { trace: n.story.trace_id, at: from_, end: n.at, name: log_line(n), steps: 0, bad: 0, wish: false }) }
+        if at == all.len() { all.push(LogTale { trace: story.trace_id, at: from_, end: n.at, name: log_line(n), steps: 0, bad: 0, wish: false }) }
         all[at].steps += 1
         all[at].at = smaller(all[at].at, from_)
         all[at].end = larger(all[at].end, n.at)
@@ -340,10 +345,12 @@ pub fn Desk.log_show(d: Desk, which: str, mut out: Vec<Line>) {
 
 fn log_clock(at: u64) -> str { "${clock(at)}:${two(at / 1000 % 60)}" }
 
+fn LogNote.in_story(n: LogNote, trace: std.log.TraceId) -> bool { if n.story is .Some(s) { s.trace_id == trace } else { false } }
+
 /// One story as a tree: what came of what, in the order it began.
 fn Desk.log_tale(d: Desk, trace: std.log.TraceId, mut out: Vec<Line>) {
     let notes: Vec<LogNote> = []
-    for n in d.log.notes { if n.story.trace_id == trace { notes.push(n.clone()) } }
+    for n in d.log.notes { if n.in_story(trace) { notes.push(n.clone()) } }
     // Steps are written down at their end, so they are put back to where they began.
     for i in 1..larger(notes.len(), 1) {
         let k = i
@@ -358,10 +365,10 @@ fn Desk.log_tale(d: Desk, trace: std.log.TraceId, mut out: Vec<Line>) {
     for n in notes {
         let deep: u64 = 0
         let up = n.parent
-        while up.is_valid() && deep < 8 {
-            let next = std.log.SpanId.zero()
-            for m in notes { if m.story.span_id == up { next = m.parent } }
-            for s in d.log.steps { if s.story.span_id == up { next = s.parent } }
+        while up is .Some(over) && deep < 8 {
+            let next: Option<std.log.SpanId> = .None
+            for m in notes { if m.story is .Some(s) && s.span_id == over { next = m.parent } }
+            for s in d.log.steps { if s.story.span_id == over { next = s.parent } }
             deep += 1
             up = next
         }

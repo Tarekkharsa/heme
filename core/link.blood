@@ -10,7 +10,7 @@ pub struct Peer { id: str, name: str, cols: u64, rows: u64, powers: u32, here: b
 pub enum LinkEvent {
     /// A peer wants to borrow: kind "net" (text is WIDGET\nURL) or "model" (text is the prompt).
     /// `from_` is the peer's id, to give back to `answer`. `story` is what it belongs to there.
-    Ask { from_: str, id: u64, kind: str, text: str, story: std.log.SpanContext }
+    Ask { from_: str, id: u64, kind: str, text: str, story: Option<std.log.SpanContext> }
     Answer { id: u64, status: u32, text: str }
     /// A peer is steering this device.
     Key { from_: str, code: u32, mods: u32 }
@@ -82,13 +82,13 @@ pub struct LinkMate {
 }
 
 /// A long question or answer on its way in.
-pub struct LinkPart { dev: u64, what: u8, id: u64, status: u32, kind: str, story: std.log.SpanContext, at: u64, left: u64, bytes: Vec<Vec<u8>> }
+pub struct LinkPart { dev: u64, what: u8, id: u64, status: u32, kind: str, story: Option<std.log.SpanContext>, at: u64, left: u64, bytes: Vec<Vec<u8>> }
 
 pub struct LinkWait { id: u64, dev: u64, until: u64, why: str }
 
 pub struct Link {
     /// What the questions asked now belong to, see log.blood.
-    story: std.log.SpanContext
+    story: Option<std.log.SpanContext>
     name: str, hub: str, events: Vec<LinkEvent>, untaken: u64
     /// Randomness: a pool that is replaced on every draw, so what was drawn can't be drawn again.
     pool: [u8; 32], seeded: bool, boots: u64
@@ -116,7 +116,7 @@ pub struct Link {
 
 pub fn Link.new(name: str) -> Link {
     Link {
-        story: no_story(), name: name.clone(), hub: "", events: [], untaken: 0, pool: NO_KEY, seeded: false, boots: 1
+        story: .None, name: name.clone(), hub: "", events: [], untaken: 0, pool: NO_KEY, seeded: false, boots: 1
         dev: 0, inside: false, secret: NO_KEY, root: NO_KEY, cols: 0, rows: 0, powers: 0, state: LINK_USED
         up: false, now: 0, hold: false, salt: NO_SALT, key: NO_KEY, sent: 0
         raw: [], quick: std.VecDeque.new(), talk: std.VecDeque.new(), bulk: std.VecDeque.new(), waiting: 0
@@ -779,9 +779,11 @@ fn Link.say(mut l: Link, m: u64, what: u8, id: u64, status: u32, kind: str, text
         b.push_u32_le(status)
         link_put_short(mut b, kind)
         if what == 0 {
-            b.push_u64_le(l.story.trace_id.hi())
-            b.push_u64_le(l.story.trace_id.lo())
-            b.push_u64_le(l.story.span_id.as_u64())
+            // Three numbers in any case: zeros say that it belongs to no story.
+            let (hi, lo, span): (u64, u64, u64) = if l.story is .Some(s) { (s.trace_id.hi(), s.trace_id.lo(), s.span_id.as_u64()) } else { (0, 0, 0) }
+            b.push_u64_le(hi)
+            b.push_u64_le(lo)
+            b.push_u64_le(span)
         }
         b.push_byte(k.to_u8())
         b.push_byte(total.to_u8())
@@ -801,12 +803,11 @@ fn Link.hear_said(mut l: Link, m: u64, age: u64, body: [u8]) {
     let id = r.u64_le() ?? 0
     let status = r.u32_le() ?? 0
     let .Some(kind) = link_get_short(mut r) else { return }
-    let story = no_story()
+    let story: Option<std.log.SpanContext> = .None
     if what == 0 {
-        story.trace_id = std.log.TraceId.from_u64s(r.u64_le() ?? 0, r.u64_le() ?? 0)
-        story.span_id = std.log.SpanId.from_u64(r.u64_le() ?? 0)
-        story.flags = 1
-        if !story.is_valid() { story = no_story() }
+        let trace = std.log.TraceId.from_u64s(r.u64_le() ?? 0, r.u64_le() ?? 0)
+        let span = std.log.SpanId.from_u64(r.u64_le() ?? 0)
+        if trace is .Some(trace_id) && span is .Some(span_id) { story = .Some(std.log.SpanContext { trace_id, span_id, flags: 1 }) }
     }
     let k = (r.u8() ?? 0).to_u64()
     let total = (r.u8() ?? 0).to_u64()
